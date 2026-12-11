@@ -79,7 +79,7 @@ def HasTransfer {α : Type} (core : Core signature α) (source : Result α) : Pr
 
 /-- Pure lifts transfer immediately. -/
 theorem hasTransfer_lift {α : Type} (source : Result α) :
-    HasTransfer (BodyImplementation.lift source).implementation.core source := by
+    HasTransfer (BodyImplementation.lift (source := Generated.sourceCall) source).implementation.core source := by
   intro q out rest h _
   replace h := (Body.MatchesCore.lift source q out rest).1 h
   obtain ⟨v, hv, heq⟩ := bind_eq_ok h
@@ -88,7 +88,7 @@ theorem hasTransfer_lift {α : Type} (source : Result α) :
 
 /-- Sequential composition of transfers (backs the generator's bind induction). -/
 theorem hasTransfer_bind {α β : Type} {first : Result α} {next : α → Result β}
-    (f : BodyImplementation first) (g : ∀ a, BodyImplementation (next a))
+    (f : BodyImplementation Generated.sourceCall first) (g : ∀ a, BodyImplementation Generated.sourceCall (next a))
     (hf : HasTransfer f.implementation.core first)
     (hg : ∀ a, HasTransfer (g a).implementation.core (next a)) :
     HasTransfer (f.bind g).implementation.core (first >>= next) := by
@@ -101,7 +101,7 @@ theorem hasTransfer_bind {α β : Type} {first : Result α} {next : α → Resul
 
 /-- Loop induction for transfers (`BodyImplementation.iterate`). -/
 theorem hasTransfer_iterate {S R : Type} {step : S → Result (Sum R S)}
-    (round : ∀ s, BodyImplementation (step s)) (start : S) {original : Result R}
+    (round : ∀ s, BodyImplementation Generated.sourceCall (step s)) (start : S) {original : Result R}
     (returns : ∀ out, original = ok out ↔ repeatSource step start = ok out)
     (hround : ∀ s, HasTransfer (round s).implementation.core (step s)) :
     HasTransfer (BodyImplementation.iterate round start returns).implementation.core original := by
@@ -135,19 +135,19 @@ theorem hasTransfer_of_recoversOn {α : Type} {core : Core signature α} {source
 under `ReplyContractOK`, then `BodyImplementation.mutual members i₀ x₀` transfers to `target i₀ x₀`. -/
 theorem hasTransfer_mutual {I : Type} {In Out : I → Type}
     {target : ∀ i, In i → Result (Out i)}
-    (members : ∀ i (x : In i), MBodyImpl target (target i x))
+    (members : ∀ i (x : In i), MBodyImpl Generated.sourceCall target (target i x))
     (hrec : ∀ i x, MBodyRecovers ReplyContractOK target (target i x) (members i x).body)
     (i₀ : I) (x₀ : In i₀) :
     HasTransfer (BodyImplementation.mutual members i₀ x₀).implementation.core (target i₀ x₀) :=
   hasTransfer_of_recoversOn (Body.mutual_recovers (fun i x => (members i x).body) hrec i₀ x₀)
 
 /-- A body implementation transfers to the source it implements. -/
-def Transfers {α : Type} {original : Result α} (b : BodyImplementation original) : Prop :=
+def Transfers {α : Type} {original : Result α} (b : BodyImplementation Generated.sourceCall original) : Prop :=
   HasTransfer b.implementation.core original
 
 /-- The casts `derive_host_body` inserts at a split keep a transfer once the two sources agree. -/
 theorem Transfers.mpr {α : Type} {o o' : Result α} (e : o = o')
-    (H : BodyImplementation o = BodyImplementation o') {b : BodyImplementation o'}
+    (H : BodyImplementation Generated.sourceCall o = BodyImplementation Generated.sourceCall o') {b : BodyImplementation Generated.sourceCall o'}
     (hb : Transfers b) : Transfers (H.mpr b) := by
   subst e
   exact hb
@@ -157,15 +157,15 @@ theorem Transfers.lift {α : Type} (source : Result α) :
   hasTransfer_lift source
 
 theorem Transfers.bind {α β : Type} {first : Result α} {next : α → Result β}
-    {f : BodyImplementation first} {g : ∀ a, BodyImplementation (next a)}
+    {f : BodyImplementation Generated.sourceCall first} {g : ∀ a, BodyImplementation Generated.sourceCall (next a)}
     (hf : Transfers f) (hg : ∀ a, Transfers (g a)) : Transfers (f.bind g) :=
   hasTransfer_bind f g hf hg
 
 /-- A `match` on a sum, as `derive_host_body` compiles it, transfers when each case does. -/
 theorem Transfers.sum_cases {A B α : Type} {o : Result α} (x : A ⊕ B)
-    (l : ∀ val, x = .inl val → BodyImplementation o) (r : ∀ val, x = .inr val → BodyImplementation o)
+    (l : ∀ val, x = .inl val → BodyImplementation Generated.sourceCall o) (r : ∀ val, x = .inr val → BodyImplementation Generated.sourceCall o)
     (hl : ∀ val h, Transfers (l val h)) (hr : ∀ val h, Transfers (r val h)) :
-    Transfers (Sum.casesOn (motive := fun t => x = t → BodyImplementation o) x l r rfl) := by
+    Transfers (Sum.casesOn (motive := fun t => x = t → BodyImplementation Generated.sourceCall o) x l r rfl) := by
   cases x with
   | inl val => exact hl val rfl
   | inr val => exact hr val rfl

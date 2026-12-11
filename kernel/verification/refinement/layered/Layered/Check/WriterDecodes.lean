@@ -802,7 +802,8 @@ caller), allowing both in-memory (`base.flat = none`) and flat-backed (`base.fla
 Keeps only genuine input invariants (`wide_masks < 2 ^ 31`, not the loader's `< 2 ^ 31 - 1` check,
 per C1) and reuses `Layered.Terms.CellMetaOK` directly for packed-node metadata. -/
 structure WriterStoreOK (input : parse.Input) : Prop where
-  packedBound : arenaLen input.t.scope.packed ≤ Usize.max
+  packedBound : arenaLen input.t.scope.packed ≤ U32.max
+  termStoreWF : Leap.Refinement.Terms.TermStoreWF input.t.scope
   extraBound : arenaLen input.t.scope.extra ≤ U32.max
   levelArgsBound : arenaLen input.t.scope.level_args < 2 ^ 31
   wideMasksBound : arenaLen input.t.scope.wide_masks < 2 ^ 31
@@ -810,6 +811,7 @@ structure WriterStoreOK (input : parse.Input) : Prop where
   strsBound : arenaLen input.t.scope.strs ≤ U32.max
   levelsPos : 0 < arenaLen input.t.u.levels
   levelsBound : arenaLen input.t.u.levels ≤ Usize.max
+  levelsWF : Leap.Refinement.Terms.ArenaWF input.t.u.levels
   namesPos : 0 < arenaLen input.env.names
   namesBound : arenaLen input.env.names ≤ Usize.max
   namesLenEq : arenaLen input.env.names = arenaLen input.env.name_keys
@@ -1159,6 +1161,36 @@ structure ExtendingBaseWitness (input : parse.Input) (baseImg : alloc.sync.Arc f
 def ExtendingBaseOK (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) : Prop :=
   Nonempty (ExtendingBaseWitness input baseImg)
 
+/-- Exact physical section-count, term-arena record, and bootstrap-payload agreement between
+`input` and a written image `(b, dir)` (`stateful-layer-m6.md` §5.2 I). Discharged directly from
+the fresh and extending section assemblies so `from_image_sim` recovers all auxiliary term arena
+cells (`TermsCellsEq`), `TermStoreWF.{extraLe, natsLe, strsLe}`, `ExtendingBaseWitness`, and
+`flat.Image.bootstrap`. -/
+structure WriterSectionsAgree (input : parse.Input) (b : ByteArray) (dir : Directory)
+    (boot : List UInt8) : Prop where
+  countPacked : dir.countOf PACKED_NODES = arenaLen input.t.scope.packed
+  countExtra : dir.countOf EXTRA = arenaLen input.t.scope.extra
+  countLevelArgs : dir.countOf LEVEL_ARGS = arenaLen input.t.scope.level_args
+  countWideMasks : dir.countOf WIDE_MASKS = arenaLen input.t.scope.wide_masks
+  countNats : dir.countOf NATS = arenaLen input.t.scope.nats
+  countStrs : dir.countOf STRS = arenaLen input.t.scope.strs
+  countLevels : dir.countOf LEVELS = arenaLen input.t.u.levels
+  countNames : dir.countOf NAMES = arenaLen input.env.names
+  packed : ∀ i < arenaLen input.t.scope.packed, ∀ (p : scope_backend.PackedNode) (rw : Array U32 4#usize),
+    arenaCell input.t.scope.packed i = some p → scope_backend.PackedNode.to_raw_words p = Result.ok rw →
+    record b dir PACKED_NODES 4 i = some (wordsN rw.val)
+  extra : ∀ i < arenaLen input.t.scope.extra, ∀ pair : Array U32 2#usize,
+    arenaCell input.t.scope.extra i = some pair → record b dir EXTRA 2 i = some (wordsN pair.val)
+  levelArgs : ∀ i < arenaLen input.t.scope.level_args, ∀ w : U32,
+    arenaCell input.t.scope.level_args i = some w → u32At b dir LEVEL_ARGS i = some w.val
+  wideMasks : ∀ i < arenaLen input.t.scope.wide_masks, ∀ w : U64,
+    arenaCell input.t.scope.wide_masks i = some w → u64At b dir WIDE_MASKS i = some w.val
+  nats : ∀ i < arenaLen input.t.scope.nats, ∀ n : alloc.sync.Arc _root_.num_bigint.biguint.BigUint,
+    arenaCell input.t.scope.nats i = some n → decodeNat b dir i = some n.val
+  strs : ∀ i < arenaLen input.t.scope.strs, ∀ s : alloc.sync.Arc String,
+    arenaCell input.t.scope.strs i = some s → decodeStr b dir i = some s
+  bootstrap : sectionBytes b dir BOOTSTRAP = some boot
+
 /-! ### 6. Modular encoder specifications (Row 16) -/
 
 /-- Branch-level specification of `encodeBody` for `base_img = none` (fresh branch) over any
@@ -1193,7 +1225,8 @@ def FreshWriterDecodes : Prop :=
       decodeProjection (formatOfWith boot source fp) (bytesOfL (abs w).bytes) = some V ∧
       DerivedAgree (formatOfWith boot source fp) (bytesOfL (abs w).bytes) V ∧
       EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
-      WriterRowsWith input reg V.rows
+      WriterRowsWith input reg V.rows ∧
+      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 bootstrap.val)
 
 
 theorem freshWriterDecodes : FreshWriterDecodes := by
@@ -1231,7 +1264,8 @@ def ExtendingWriterDecodes : Prop :=
       decodeProjection (formatOfWith boot source fp) (bytesOfL (abs w).bytes) = some V ∧
       DerivedAgree (formatOfWith boot source fp) (bytesOfL (abs w).bytes) V ∧
       EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
-      WriterRowsWith input reg V.rows
+      WriterRowsWith input reg V.rows ∧
+      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 bootstrap.val)
 
 
 theorem extendingWriterDecodes : ExtendingWriterDecodes := by
@@ -1280,9 +1314,12 @@ def WriteBootstrapDecodes : Prop :=
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
     ∃ d V R,
       loadDirectory (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) = .ok d ∧
+      decodeProjection (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) = some V ∧
+      DerivedAgree (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) V ∧
       Leap.Image.decode (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) = some V.rows ∧
       EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
       WriterRowsWith input (some R) V.rows ∧
+      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 reg.val) ∧
       BootstrapRegistryOf input sections toolchain R
 
 /-- Assembly: `WriterDecodesAny` follows mechanically from `FreshWriterDecodes`,
@@ -1298,13 +1335,13 @@ theorem writerDecodesAny_of_branches (hf : FreshWriterDecodes) (he : ExtendingWr
     obtain ⟨bimg, hbimg, henc⟩ := bind_eq_ok henc
     cases bimg with
     | none =>
-      obtain ⟨d, V, hd, hproj, hder, htab, hrows⟩ :=
+      obtain ⟨d, V, hd, hproj, hder, htab, hrows, -⟩ :=
         hf hk hb wi si abs input (Slice.from ([] : List _) (by simp)) source w0 w val false none
           hs hfp hst hrw henc hchk rfl
       exact ⟨d, V, hd, Leap.Image.decode_eq_some.mpr ⟨V, hproj, hder, rfl⟩, htab, hrows⟩
     | some img =>
       have hbi : baseOpt = some img := shared_base_image_reply_coherent hcoh hbimg
-      obtain ⟨d, V, hd, hproj, hder, htab, hrows⟩ :=
+      obtain ⟨d, V, hd, hproj, hder, htab, hrows, -⟩ :=
         he hk hb wi si abs input img (Slice.from ([] : List _) (by simp)) source w0 w val false none
           hs hfp hst (hbase img hbi) hrw henc hchk rfl
       exact ⟨d, V, hd, Leap.Image.decode_eq_some.mpr ⟨V, hproj, hder, rfl⟩, htab, hrows⟩

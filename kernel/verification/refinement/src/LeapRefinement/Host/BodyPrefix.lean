@@ -11,20 +11,20 @@ returns, so observing an entry never supplies a value to its caller. -/
 
 namespace Leap.Host.Occurrence
 
-inductive Next (Frame Output : Type) where
+inductive Next (σ : Signature) (Frame Output : Type) where
   | reduce (frame : Frame)
-  | read (site : Generated.Site) (arg : Generated.Arg site) (resume : Generated.Reply site → Frame)
+  | read (site : σ.Site) (arg : σ.Arg site) (resume : σ.Reply site → Frame)
   | done (value : Output)
   | fail (error : Aeneas.Std.Error)
   | diverge
   | unwind (error : Aeneas.Std.Error)
   | abort (error : Aeneas.Std.Error)
 
-/-- The transition function is fixed by the body, including the captures at entry. -/
-structure Body (Output : Type) where
+/-- The transition function is fixed by the body, including the captures at entry; its reads are sites of `σ`. -/
+structure Body (σ : Signature) (Output : Type) where
   Frame : Type
   entry : Frame
-  next : Frame → Next Frame Output
+  next : Frame → Next σ Frame Output
 
 inductive CursorState (Frame : Type) where
   | running (frame : Frame)
@@ -45,7 +45,7 @@ def bindEvents {A p} (owner : Activation p) (ls : List (Label A p)) : List BindE
 
 /-- Reductions may stop at any intermediate frame. Only the matching return
 resumes an outstanding instruction. This relation covers finite slices of loops. -/
-inductive BodyPrefix {α} (b : Body α) :
+inductive BodyPrefix {α} (b : Body Generated.signature α) :
     CursorState b.Frame → List BindEvent → CursorState b.Frame → Prop where
   | stop (atFrame) : BodyPrefix b atFrame [] atFrame
   | reduce {f g xs final} (atBind : b.next f = .reduce g)
@@ -58,15 +58,15 @@ inductive BodyPrefix {α} (b : Body α) :
       (tail : BodyPrefix b (.running (resume v)) xs final) :
       BodyPrefix b (.waiting f t) (.leave ⟨k, a, v, t⟩ :: xs) final
 
-def Body.finished {α} (b : Body α) (xs : List BindEvent) (value : α) : Prop :=
+def Body.finished {α} (b : Body Generated.signature α) (xs : List BindEvent) (value : α) : Prop :=
   ∃ f, BodyPrefix b (.running b.entry) xs (.running f) ∧ b.next f = .done value
 
 /-- The unwinding slice ends at its first actual unwind. The destructor and handler
 activations which follow have their own frames. -/
-def Body.unwound {α} (b : Body α) (xs : List BindEvent) (error : Aeneas.Std.Error) : Prop :=
+def Body.unwound {α} (b : Body Generated.signature α) (xs : List BindEvent) (error : Aeneas.Std.Error) : Prop :=
   ∃ f, BodyPrefix b (.running b.entry) xs (.running f) ∧ b.next f = .unwind error
 
-theorem BodyPrefix.append {α} {b : Body α} {i j k first later}
+theorem BodyPrefix.append {α} {b : Body Generated.signature α} {i j k first later}
     (h : BodyPrefix b i first j) (tail : BodyPrefix b j later k) :
     BodyPrefix b i (first ++ later) k := by
   induction h with
@@ -94,8 +94,8 @@ theorem bindEvents_replies {A p} (owner : Activation p) (ls : List (Label A p)) 
 def CursorState.frame {F} : CursorState F → F
   | .running f | .waiting f _ => f
 
-noncomputable def Body.step {α} (b : Body α) (f : b.Frame) :
-    Core Generated.signature (Sum α b.Frame) :=
+noncomputable def Body.step {σ α} (b : Body σ α) (f : b.Frame) :
+    Core σ (Sum α b.Frame) :=
   match b.next f with
   | .reduce next => pureCore (.inr next)
   | .read site arg resume => bindCore (takeReply site arg) (fun v => pureCore (.inr (resume v)))
@@ -103,9 +103,9 @@ noncomputable def Body.step {α} (b : Body α) (f : b.Frame) :
   | .fail error | .unwind error | .abort error => fun _ => .fail error
   | .diverge => fun _ => .div
 
-noncomputable def Body.eval {α} (b : Body α) (f : b.Frame) := repeatCore b.step f
+noncomputable def Body.eval {σ α} (b : Body σ α) (f : b.Frame) := repeatCore b.step f
 
-theorem BodyPrefix.eval_append {α} {b : Body α} {i j events}
+theorem BodyPrefix.eval_append {α} {b : Body Generated.signature α} {i j events}
     (h : BodyPrefix b i events j) (suffix : Cursor Generated.signature) :
     b.eval i.frame (events.filterMap BindEvent.reply ++ suffix) = b.eval j.frame suffix := by
   induction h with
@@ -123,7 +123,7 @@ theorem BodyPrefix.eval_append {α} {b : Body α} {i j events}
     rw [repeatCore]
     simpa [Body.step, atBind, bindCore, read, pureCore, Body.eval, CursorState.frame, rest] using ih
 
-theorem Body.finished_eval {α} {b : Body α} {events value}
+theorem Body.finished_eval {α} {b : Body Generated.signature α} {events value}
     (h : b.finished events value) (suffix : Cursor Generated.signature) :
     b.eval b.entry (events.filterMap BindEvent.reply ++ suffix) = ok (value, suffix) := by
   obtain ⟨f, prefixRun, done⟩ := h

@@ -20,7 +20,7 @@ private abbrev WireOperand := parse.artifact.wire.Row
 encoder used to write its reference. -/
 inductive PayloadNameWrites (declarations : Bool) :
     Writer → Encoder → List U32 → List WireOperand → Writer → Encoder → Prop
-  | nil {writer encoder} : PayloadNameWrites declarations writer encoder ([] : List _) [] writer encoder
+  | nil {writer encoder} : PayloadNameWrites declarations writer encoder ([] : List _) ([] : List _) writer encoder
   | cons {writer encoder key keys row records middle next final output}
       (selected : (if declarations then encoder.declaration key else encoder.name key) =
         Result.ok (.Ok row, next))

@@ -557,8 +557,6 @@ def WritePackedNodesFreshSpec : Prop :=
             (i, f.val) ∈ fbPairs)
 
 
-theorem writePackedNodesFreshSpec : WritePackedNodesFreshSpec := by
-  sorry
 /-- Fresh `write_extra`: writes `EXTRA` with 2 `u32` words per `extra` arena entry. -/
 def WriteExtraFreshSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -577,8 +575,189 @@ def WriteExtraFreshSpec : Prop :=
           (ws.drop (2 * i)).take 2 = pair.val
 
 
+/-! ### 2a. Shared loop helpers for fresh and extending section writers -/
+
+theorem arena_len_eq {T : Type} {a : verified_arena.Arena T} {n : Usize}
+    (hlen : verified_arena.Arena.len a = Result.ok n) (hbd : arenaLen a ≤ Usize.max) :
+    n.val = arenaLen a := by
+  unfold verified_arena.Arena.len storage.Base.impl.len at hlen
+  simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hlen
+  cases Result.ok_injective hlen
+  unfold arenaLen at hbd ⊢
+  rw [Usize.wrapping_add_val_eq]
+  have hlt : a.base.len.val + a.tail.val.length < 2 ^ UScalarTy.Usize.numBits := by
+    have : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+      simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+      have : 0 < 2 ^ System.Platform.numBits := by positivity
+      omega
+    omega
+  have htl : (alloc.vec.Vec.len a.tail).val = a.tail.val.length := rfl
+  rw [htl, UScalar.size_def, Nat.mod_eq_of_lt hlt]
+
+theorem u32_max_le_usize_max : U32.max ≤ Usize.max := by
+  rcases System.Platform.numBits_eq with h | h <;>
+    simp [U32.max, Usize.max, U32.numBits, Usize.numBits, UScalarTy.numBits, h]
+
+theorem arena_uncached_eq {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T}
+    (hu : ArenaUncachedMatches a) {iu : Usize} {er : storage.producer.EntryRef T} {v : T}
+    (hlt : iu.val < arenaLen a)
+    (hg : storage.producer.Arena.get_uncached Leap.EndStatement.ArenaRecord.record a iu = Result.ok er)
+    (hr : storage.producer.EntryRef.as_ref er = Result.ok v) :
+    arenaCell a iu.val = some v := by
+  obtain ⟨v0, hcell, hunc⟩ := hu iu.val hlt
+  obtain ⟨er0, hg0, hr0⟩ := hunc iu rfl
+  have her : er0 = er := Result.ok_injective (hg0.symm.trans hg)
+  subst her
+  have hv : v0 = v := Result.ok_injective (hr0.symm.trans hr)
+  subst hv
+  exact hcell
+
+theorem range_next_usize {iter iter' : core.ops.range.Range Usize} {o : Option Usize}
+    (h : core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = Result.ok (o, iter')) :
+    (iter.start.val < iter.end.val →
+      o = some iter.start ∧ iter'.start.val = iter.start.val + 1 ∧ iter'.end = iter.end) ∧
+    (iter.end.val ≤ iter.start.val → o = none ∧ iter' = iter) := by
+  have hsp := core.iter.range.IteratorRange.next_UScalar_spec
+    (ty := .Usize)
+    (cloneInst := core.clone.CloneUsize)
+    (partialOrdInst := core.cmp.PartialOrdUsize)
+    (fun _ => rfl)
+    (fun _ _ => rfl)
+    iter
+  change core.iter.range.IteratorRange.next core.iter.range.StepUsize iter ⦃ _ ⦄ at hsp
+  rw [h, WP.spec_ok] at hsp
+  obtain ⟨hcond, hend⟩ := hsp
+  constructor
+  · intro hlt
+    rw [ite_eq_left hlt] at hcond
+    exact ⟨hcond.1, hcond.2, hend⟩
+  · intro hge
+    have hnot : ¬ (iter.start.val < iter.end.val) := by omega
+    rw [ite_eq_right hnot] at hcond
+    refine ⟨hcond.1, ?_⟩
+    cases iter; cases iter'; simp only at hcond hend
+    have h1 := hcond.2; subst h1; subst hend; rfl
+
+theorem writer_u32s_view {W : Type} {wi : core.io.write.Write W} {si : core.io.seek.Seek W}
+    {abs : W → FileSink} (hs : SinkFollows wi si abs) {x0 x1 : flat.writer.Writer W}
+    {sec : Usize} {words : Slice U32} {d0 : List (List U8)} {c0 : List U8}
+    (hx : WriterAt abs x0 d0 c0)
+    (h : flat.writer.Writer.u32s wi si x0 sec words = Result.ok (.Ok (), x1)) :
+    ∃ d1 c1, WriterAt abs x1 d1 c1 ∧ d0.length ≤ d1.length ∧
+      (∀ j, j ≠ sec.val - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+      secView d1 c1 (sec.val - 1) = secView d0 c0 (sec.val - 1) ++ leBytes32 words.val := by
+  obtain ⟨hge, -, hx1⟩ := writer_u32s hs hx h
+  refine ⟨_, _, hx1, openAt_length_ge, fun j hj => ?_, ?_⟩
+  · rw [secView_put hge, ite_eq_right hj]
+  · rw [secView_put hge, ite_eq_left rfl]
+
+theorem writer_u64s_view {W : Type} {wi : core.io.write.Write W} {si : core.io.seek.Seek W}
+    {abs : W → FileSink} (hs : SinkFollows wi si abs) {x0 x1 : flat.writer.Writer W}
+    {sec : Usize} {words : Slice U64} {d0 : List (List U8)} {c0 : List U8}
+    (hx : WriterAt abs x0 d0 c0)
+    (h : flat.writer.Writer.u64s wi si x0 sec words = Result.ok (.Ok (), x1)) :
+    ∃ d1 c1, WriterAt abs x1 d1 c1 ∧ d0.length ≤ d1.length ∧
+      (∀ j, j ≠ sec.val - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+      secView d1 c1 (sec.val - 1) = secView d0 c0 (sec.val - 1) ++ leBytes64 words.val := by
+  obtain ⟨hge, -, hx1⟩ := writer_u64s hs hx h
+  refine ⟨_, _, hx1, openAt_length_ge, fun j hj => ?_, ?_⟩
+  · rw [secView_put hge, ite_eq_right hj]
+  · rw [secView_put hge, ite_eq_left rfl]
+
+theorem leBytes32_append (a b : List U32) : leBytes32 (a ++ b) = leBytes32 a ++ leBytes32 b :=
+  List.flatMap_append
+
+theorem leBytes64_append (a b : List U64) : leBytes64 (a ++ b) = leBytes64 a ++ leBytes64 b :=
+  List.flatMap_append
+
+theorem write_extra_loop_spec {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
+    (abs : W → FileSink) (input : parse.Input) (hs : SinkFollows wi si abs) (hok : WriterStoreOK input) :
+    ∀ (iter : core.ops.range.Range Usize) (x0 : flat.writer.Writer W)
+      (res : flat.writer.Writer W ⊕ (core.result.Result Unit core.io.error.Error × flat.writer.Writer W)),
+      iter.end.val = arenaLen input.t.scope.extra →
+      iter.start.val ≤ iter.end.val →
+      snapshot.encode.write_extra_loop wi si iter x0 input = Result.ok res →
+      match res with
+      | .inr (r, _) => r ≠ .Ok ()
+      | .inl x1 =>
+        ∀ d0 c0, WriterAt abs x0 d0 c0 →
+          ∃ d1 c1, ∃ ws : List U32,
+            WriterAt abs x1 d1 c1 ∧ d0.length ≤ d1.length ∧
+            (∀ j, j ≠ EXTRA - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+            secView d1 c1 (EXTRA - 1) = secView d0 c0 (EXTRA - 1) ++ leBytes32 ws ∧
+            ws.length = 2 * (iter.end.val - iter.start.val) ∧
+            ∀ i (pair : Array U32 2#usize), iter.start.val ≤ i → i < iter.end.val →
+              arenaCell input.t.scope.extra i = some pair →
+              (ws.drop (2 * (i - iter.start.val))).take 2 = pair.val := by
+  partial_induct snapshot.encode.write_extra_loop
+  intro loop ih iter x0 res hend hle hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall1⟩ := bind_eq_ok hcall
+  obtain ⟨hstep, hdone⟩ := range_next_usize hnext
+  by_cases hlt : iter.start.val < iter.end.val
+  · obtain ⟨rfl, hst1, hend1⟩ := hstep hlt
+    obtain ⟨pair, hpair, hcall1⟩ := bind_eq_ok hcall1
+    simp only [lift, Std.bind_ok] at hcall1
+    obtain ⟨⟨r, xmid⟩, hput, hcall1⟩ := bind_eq_ok hcall1
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hcall1
+      intro h; cases h
+    | Ok _ =>
+      have hih := ih iter1 xmid res (by rw [hend1]; exact hend) (by rw [hend1]; omega) hcall1
+      cases res with
+      | inr p => exact hih
+      | inl x1 =>
+        intro d0 c0 hx0
+        obtain ⟨dmid, cmid, hxmid, hdm0, hother1, hsec1⟩ := writer_u32s_view hs hx0 hput
+        rw [show flat.EXTRA.val = EXTRA from sec_EXTRA_val] at hother1 hsec1
+        obtain ⟨d1, c1, wsRest, hx1, hdm1, hother2, hsec2, hlenRest, hcellRest⟩ := hih dmid cmid hxmid
+        have hpairCell : arenaCell input.t.scope.extra iter.start.val = some pair := by
+          unfold scope_backend.Storage.extra_uncached at hpair
+          obtain ⟨er, hg, hr⟩ := bind_eq_ok hpair
+          exact arena_uncached_eq hok.extraUncached (by omega) hg hr
+        have hpLen : pair.val.length = 2 := pair.property
+        refine ⟨d1, c1, pair.val ++ wsRest, hx1, Nat.le_trans hdm0 hdm1,
+          fun j hj => (hother2 j hj).trans (hother1 j hj), ?_, ?_, ?_⟩
+        · rw [hsec2, hsec1, List.append_assoc, leBytes32_append]; simp [Array.to_slice]
+        · rw [List.length_append, hpLen, hlenRest, hst1, hend1]; omega
+        · intro i pair' hge hi hcell
+          by_cases heq : i = iter.start.val
+          · subst heq
+            rw [hpairCell] at hcell
+            cases Option.some.inj hcell
+            simp [hpLen]
+          · have hge' : iter1.start.val ≤ i := by omega
+            have hi' : i < iter1.end.val := by rw [hend1]; exact hi
+            have hsub : 2 * (i - iter.start.val) = 2 + 2 * (i - iter1.start.val) := by omega
+            have hdrop2 : (pair.val ++ wsRest).drop 2 = wsRest := by
+              rw [List.drop_append, List.drop_eq_nil_of_le (by omega), hpLen, Nat.sub_self, List.nil_append, List.drop_zero]
+            rw [hsub, ← List.drop_drop, hdrop2]
+            exact hcellRest i pair' hge' hi' hcell
+  · obtain ⟨rfl, rfl⟩ := hdone (by omega)
+    cases Result.ok_injective hcall1
+    intro d0 c0 hx0
+    refine ⟨d0, c0, [], hx0, Nat.le_refl _, fun _ _ => rfl, by simp [leBytes32], by simp; omega, ?_⟩
+    intro i _ h1 h2; omega
+
 theorem writeExtraFreshSpec : WriteExtraFreshSpec := by
-  sorry
+  intro W wi si abs input x0 x1 hs hok hcall d0 c0 hx0
+  unfold snapshot.encode.write_extra at hcall
+  simp only [Std.bind_ok] at hcall
+  obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+  have hnVal : n.val = arenaLen input.t.scope.extra :=
+    arena_len_eq hn (Nat.le_trans hok.extraBound u32_max_le_usize_max)
+  obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+  have hspec := write_extra_loop_spec wi si abs input hs hok ⟨0#usize, n⟩ x0 s1 hnVal (by simp) hloop
+  cases s1 with
+  | inr p =>
+    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact absurd hOk hspec
+  | inl x2 =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    obtain ⟨d1, c1, ws, hx1, hlen, hother, hsec, hwl, hcell⟩ := hspec d0 c0 hx0
+    exact ⟨d1, c1, ws, hx1, hlen, hother, hsec, by simpa [hnVal] using hwl,
+      fun i hi pair hc => by simpa using hcell i pair (Nat.zero_le _) (hnVal ▸ hi) hc⟩
 /-- Fresh `write_level_args`: writes `LEVEL_ARGS` with 1 `u32` word per `level_args` entry. -/
 def WriteLevelArgsFreshSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -597,8 +776,91 @@ def WriteLevelArgsFreshSpec : Prop :=
           ws[i]'hi = w
 
 
+theorem write_level_args_loop_spec {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
+    (abs : W → FileSink) (input : parse.Input) (hs : SinkFollows wi si abs) (hok : WriterStoreOK input) :
+    ∀ (iter : core.ops.range.Range Usize) (x0 : flat.writer.Writer W)
+      (res : flat.writer.Writer W ⊕ (core.result.Result Unit core.io.error.Error × flat.writer.Writer W)),
+      iter.end.val = arenaLen input.t.scope.level_args →
+      iter.start.val ≤ iter.end.val →
+      snapshot.encode.write_level_args_loop wi si iter x0 input = Result.ok res →
+      match res with
+      | .inr (r, _) => r ≠ .Ok ()
+      | .inl x1 =>
+        ∀ d0 c0, WriterAt abs x0 d0 c0 →
+          ∃ d1 c1, ∃ ws : List U32,
+            WriterAt abs x1 d1 c1 ∧ d0.length ≤ d1.length ∧
+            (∀ j, j ≠ LEVEL_ARGS - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+            secView d1 c1 (LEVEL_ARGS - 1) = secView d0 c0 (LEVEL_ARGS - 1) ++ leBytes32 ws ∧
+            ws.length = iter.end.val - iter.start.val ∧
+            ∀ i (hi : i - iter.start.val < ws.length) (w : U32), iter.start.val ≤ i →
+              arenaCell input.t.scope.level_args i = some w →
+              ws[i - iter.start.val]'hi = w := by
+  partial_induct snapshot.encode.write_level_args_loop
+  intro loop ih iter x0 res hend hle hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall1⟩ := bind_eq_ok hcall
+  obtain ⟨hstep, hdone⟩ := range_next_usize hnext
+  by_cases hlt : iter.start.val < iter.end.val
+  · obtain ⟨rfl, hst1, hend1⟩ := hstep hlt
+    obtain ⟨w, hw, hcall1⟩ := bind_eq_ok hcall1
+    simp only [lift, Std.bind_ok] at hcall1
+    obtain ⟨⟨r, xmid⟩, hput, hcall1⟩ := bind_eq_ok hcall1
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hcall1
+      intro h; cases h
+    | Ok _ =>
+      have hih := ih iter1 xmid res (by rw [hend1]; exact hend) (by rw [hend1]; omega) hcall1
+      cases res with
+      | inr p => exact hih
+      | inl x1 =>
+        intro d0 c0 hx0
+        obtain ⟨dmid, cmid, hxmid, hdm0, hother1, hsec1⟩ := writer_u32s_view hs hx0 hput
+        rw [show flat.LEVEL_ARGS.val = LEVEL_ARGS from sec_LEVEL_ARGS_val] at hother1 hsec1
+        obtain ⟨d1, c1, wsRest, hx1, hdm1, hother2, hsec2, hlenRest, hcellRest⟩ := hih dmid cmid hxmid
+        have hwCell : arenaCell input.t.scope.level_args iter.start.val = some w := by
+          unfold scope_backend.Storage.level_args_uncached at hw
+          obtain ⟨er, hg, hr⟩ := bind_eq_ok hw
+          exact arena_uncached_eq hok.levelArgsUncached (by omega) hg hr
+        refine ⟨d1, c1, w :: wsRest, hx1, Nat.le_trans hdm0 hdm1,
+          fun j hj => (hother2 j hj).trans (hother1 j hj), ?_, ?_, ?_⟩
+        · rw [hsec2, hsec1, List.append_assoc, show w :: wsRest = [w] ++ wsRest from rfl, leBytes32_append]
+          simp [Array.to_slice, Array.make_val]
+        · rw [List.length_cons, hlenRest, hst1, hend1]; omega
+        · intro i hi w' hge hcell
+          by_cases heq : i = iter.start.val
+          · subst heq
+            rw [hwCell] at hcell
+            cases Option.some.inj hcell
+            simp
+          · have hsub : i - iter.start.val = (i - iter1.start.val) + 1 := by omega
+            have hi' : i - iter1.start.val < wsRest.length := by rw [List.length_cons] at hi; omega
+            simp only [hsub, List.getElem_cons_succ]
+            exact hcellRest i hi' w' (by omega) hcell
+  · obtain ⟨rfl, rfl⟩ := hdone (by omega)
+    cases Result.ok_injective hcall1
+    intro d0 c0 hx0
+    refine ⟨d0, c0, [], hx0, Nat.le_refl _, fun _ _ => rfl, by simp [leBytes32], by simp; omega, ?_⟩
+    intro i hi; simp at hi
+
 theorem writeLevelArgsFreshSpec : WriteLevelArgsFreshSpec := by
-  sorry
+  intro W wi si abs input x0 x1 hs hok hcall d0 c0 hx0
+  unfold snapshot.encode.write_level_args at hcall
+  simp only [Std.bind_ok] at hcall
+  obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+  have hnVal : n.val = arenaLen input.t.scope.level_args :=
+    arena_len_eq hn (Nat.le_trans (by have := hok.levelArgsBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max)
+  obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+  have hspec := write_level_args_loop_spec wi si abs input hs hok ⟨0#usize, n⟩ x0 s1 hnVal (by simp) hloop
+  cases s1 with
+  | inr p =>
+    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact absurd hOk hspec
+  | inl x2 =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    obtain ⟨d1, c1, ws, hx1, hlen, hother, hsec, hwl, hcell⟩ := hspec d0 c0 hx0
+    exact ⟨d1, c1, ws, hx1, hlen, hother, hsec, by simpa [hnVal] using hwl,
+      fun i hi w hc => by simpa using hcell i (by simpa using hi) w (Nat.zero_le _) hc⟩
 /-- Fresh `write_wide_masks`: writes `WIDE_MASKS` with 1 `u64` word per `wide_masks` entry. -/
 def WriteWideMasksFreshSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -617,8 +879,91 @@ def WriteWideMasksFreshSpec : Prop :=
           ws[i]'hi = w
 
 
+theorem write_wide_masks_loop_spec {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
+    (abs : W → FileSink) (input : parse.Input) (hs : SinkFollows wi si abs) (hok : WriterStoreOK input) :
+    ∀ (iter : core.ops.range.Range Usize) (x0 : flat.writer.Writer W)
+      (res : flat.writer.Writer W ⊕ (core.result.Result Unit core.io.error.Error × flat.writer.Writer W)),
+      iter.end.val = arenaLen input.t.scope.wide_masks →
+      iter.start.val ≤ iter.end.val →
+      snapshot.encode.write_wide_masks_loop wi si iter x0 input = Result.ok res →
+      match res with
+      | .inr (r, _) => r ≠ .Ok ()
+      | .inl x1 =>
+        ∀ d0 c0, WriterAt abs x0 d0 c0 →
+          ∃ d1 c1, ∃ ws : List U64,
+            WriterAt abs x1 d1 c1 ∧ d0.length ≤ d1.length ∧
+            (∀ j, j ≠ WIDE_MASKS - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+            secView d1 c1 (WIDE_MASKS - 1) = secView d0 c0 (WIDE_MASKS - 1) ++ leBytes64 ws ∧
+            ws.length = iter.end.val - iter.start.val ∧
+            ∀ i (hi : i - iter.start.val < ws.length) (w : U64), iter.start.val ≤ i →
+              arenaCell input.t.scope.wide_masks i = some w →
+              ws[i - iter.start.val]'hi = w := by
+  partial_induct snapshot.encode.write_wide_masks_loop
+  intro loop ih iter x0 res hend hle hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall1⟩ := bind_eq_ok hcall
+  obtain ⟨hstep, hdone⟩ := range_next_usize hnext
+  by_cases hlt : iter.start.val < iter.end.val
+  · obtain ⟨rfl, hst1, hend1⟩ := hstep hlt
+    obtain ⟨w, hw, hcall1⟩ := bind_eq_ok hcall1
+    simp only [lift, Std.bind_ok] at hcall1
+    obtain ⟨⟨r, xmid⟩, hput, hcall1⟩ := bind_eq_ok hcall1
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hcall1
+      intro h; cases h
+    | Ok _ =>
+      have hih := ih iter1 xmid res (by rw [hend1]; exact hend) (by rw [hend1]; omega) hcall1
+      cases res with
+      | inr p => exact hih
+      | inl x1 =>
+        intro d0 c0 hx0
+        obtain ⟨dmid, cmid, hxmid, hdm0, hother1, hsec1⟩ := writer_u64s_view hs hx0 hput
+        rw [show flat.WIDE_MASKS.val = WIDE_MASKS from sec_WIDE_MASKS_val] at hother1 hsec1
+        obtain ⟨d1, c1, wsRest, hx1, hdm1, hother2, hsec2, hlenRest, hcellRest⟩ := hih dmid cmid hxmid
+        have hwCell : arenaCell input.t.scope.wide_masks iter.start.val = some w := by
+          unfold scope_backend.Storage.wide_masks_uncached at hw
+          obtain ⟨er, hg, hr⟩ := bind_eq_ok hw
+          exact arena_uncached_eq hok.wideMasksUncached (by omega) hg hr
+        refine ⟨d1, c1, w :: wsRest, hx1, Nat.le_trans hdm0 hdm1,
+          fun j hj => (hother2 j hj).trans (hother1 j hj), ?_, ?_, ?_⟩
+        · rw [hsec2, hsec1, List.append_assoc, show w :: wsRest = [w] ++ wsRest from rfl, leBytes64_append]
+          simp [Array.to_slice, Array.make_val]
+        · rw [List.length_cons, hlenRest, hst1, hend1]; omega
+        · intro i hi w' hge hcell
+          by_cases heq : i = iter.start.val
+          · subst heq
+            rw [hwCell] at hcell
+            cases Option.some.inj hcell
+            simp
+          · have hsub : i - iter.start.val = (i - iter1.start.val) + 1 := by omega
+            have hi' : i - iter1.start.val < wsRest.length := by rw [List.length_cons] at hi; omega
+            simp only [hsub, List.getElem_cons_succ]
+            exact hcellRest i hi' w' (by omega) hcell
+  · obtain ⟨rfl, rfl⟩ := hdone (by omega)
+    cases Result.ok_injective hcall1
+    intro d0 c0 hx0
+    refine ⟨d0, c0, [], hx0, Nat.le_refl _, fun _ _ => rfl, by simp [leBytes64], by simp; omega, ?_⟩
+    intro i hi; simp at hi
+
 theorem writeWideMasksFreshSpec : WriteWideMasksFreshSpec := by
-  sorry
+  intro W wi si abs input x0 x1 hs hok hcall d0 c0 hx0
+  unfold snapshot.encode.write_wide_masks at hcall
+  simp only [Std.bind_ok] at hcall
+  obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+  have hnVal : n.val = arenaLen input.t.scope.wide_masks :=
+    arena_len_eq hn (Nat.le_trans (by have := hok.wideMasksBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max)
+  obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+  have hspec := write_wide_masks_loop_spec wi si abs input hs hok ⟨0#usize, n⟩ x0 s1 hnVal (by simp) hloop
+  cases s1 with
+  | inr p =>
+    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact absurd hOk hspec
+  | inl x2 =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    obtain ⟨d1, c1, ws, hx1, hlen, hother, hsec, hwl, hcell⟩ := hspec d0 c0 hx0
+    exact ⟨d1, c1, ws, hx1, hlen, hother, hsec, by simpa [hnVal] using hwl,
+      fun i hi w hc => by simpa using hcell i (by simpa using hi) w (Nat.zero_le _) hc⟩
 /-- Fresh `write_nats`: writes `NATS` (3 `u32` words per entry) and extends `pool` so every
 written record decodes back to `arenaCell input.t.scope.nats i` under any image containing `pool`. -/
 def WriteNatsFreshSpec : Prop :=
@@ -644,8 +989,181 @@ def WriteNatsFreshSpec : Prop :=
             decodeNat b dir i = some n.val
 
 
+theorem natOfBytesLE_littleEndianBytes (n : Nat) :
+    natOfBytesLE (bytesN (_root_.num_bigint.biguint.BigUint.littleEndianBytes n)) = n := by
+  induction n using Nat.strong_induction_on with
+  | h n ih =>
+    unfold _root_.num_bigint.biguint.BigUint.littleEndianBytes
+    split
+    · rename_i hlt
+      simp only [bytesN, List.map_cons, List.map_nil, natOfBytesLE, Nat.mul_zero, Nat.add_zero]
+      change (UInt8.ofNat (n % 256)).toNat = n
+      rw [UInt8.toNat_ofNat', Nat.mod_mod]
+      exact Nat.mod_eq_of_lt hlt
+    · rename_i hge
+      have hdiv : n / 256 < n := Nat.div_lt_self (by omega) (by decide)
+      simp only [bytesN, List.map_cons, natOfBytesLE]
+      rw [show (List.map (fun b : U8 => UInt8.ofNat b.val)
+          (_root_.num_bigint.biguint.BigUint.littleEndianBytes (n / 256))) =
+          bytesN (_root_.num_bigint.biguint.BigUint.littleEndianBytes (n / 256)) from rfl,
+        ih (n / 256) hdiv]
+      change (UInt8.ofNat (n % 256)).toNat + 256 * (n / 256) = n
+      rw [UInt8.toNat_ofNat', Nat.mod_mod]
+      omega
+
+private theorem decodeNat_of_rec {b : ByteArray} {dir : Directory} {i lo hi len : Nat} {bs : List UInt8}
+    (hrec : record b dir NATS 3 i = some [lo, hi, len])
+    (hpb : poolBytes b dir lo hi len = some bs) :
+    decodeNat b dir i = some (natOfBytesLE bs) := by
+  unfold decodeNat
+  simp only [Option.bind_eq_bind]
+  rw [hrec, Option.bind_some]
+  have h0 : idx [lo, hi, len] 0 = some lo := rfl
+  have h1 : idx [lo, hi, len] 1 = some hi := rfl
+  have h2 : idx [lo, hi, len] 2 = some len := rfl
+  rw [h0, Option.bind_some, h1, Option.bind_some, h2, Option.bind_some, hpb, Option.bind_some]
+  rfl
+
+private theorem decodeStr_of_rec {b : ByteArray} {dir : Directory} {i lo hi len : Nat} {bs : List UInt8}
+    (hrec : record b dir STRS 3 i = some [lo, hi, len])
+    (hpb : poolBytes b dir lo hi len = some bs) :
+    decodeStr b dir i = utf8 bs := by
+  unfold decodeStr
+  simp only [Option.bind_eq_bind]
+  rw [hrec, Option.bind_some]
+  have h0 : idx [lo, hi, len] 0 = some lo := rfl
+  have h1 : idx [lo, hi, len] 1 = some hi := rfl
+  have h2 : idx [lo, hi, len] 2 = some len := rfl
+  rw [h0, Option.bind_some, h1, Option.bind_some, h2, Option.bind_some, hpb, Option.bind_some]
+
+theorem write_nats_loop_spec {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
+    (abs : W → FileSink) (input : parse.Input) (hs : SinkFollows wi si abs) (hok : WriterStoreOK input) :
+    ∀ (iter : core.ops.range.Range Usize) (x0 : flat.writer.Writer W) (p0 : snapshot.encode.Pools)
+      (res : (flat.writer.Writer W × snapshot.encode.Pools) ⊕
+        (core.result.Result Unit core.io.error.Error × flat.writer.Writer W × snapshot.encode.Pools)),
+      iter.end.val = arenaLen input.t.scope.nats →
+      iter.start.val ≤ iter.end.val →
+      snapshot.encode.write_nats_loop wi si iter x0 input p0 = Result.ok res →
+      match res with
+      | .inr (r, _, _) => r ≠ .Ok ()
+      | .inl (x1, p1) =>
+        PoolExt p0 p1 ∧
+        ∀ d0 c0, WriterAt abs x0 d0 c0 →
+          ∃ d1 c1, ∃ ws : List U32,
+            WriterAt abs x1 d1 c1 ∧ d0.length ≤ d1.length ∧
+            (∀ j, j ≠ NATS - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+            secView d1 c1 (NATS - 1) = secView d0 c0 (NATS - 1) ++ leBytes32 ws ∧
+            ws.length = 3 * (iter.end.val - iter.start.val) ∧
+            ∀ (b : ByteArray) (dir : Directory) (Wd : List Nat) (Bd : List UInt8),
+              PoolReads b dir Wd Bd → PoolIn Wd Bd p1 →
+              (∀ i, iter.start.val ≤ i → i < iter.end.val →
+                record b dir NATS 3 i = some (wordsN ((ws.drop (3 * (i - iter.start.val))).take 3))) →
+              ∀ i (nv : alloc.sync.Arc _root_.num_bigint.biguint.BigUint),
+                iter.start.val ≤ i → i < iter.end.val →
+                arenaCell input.t.scope.nats i = some nv →
+                decodeNat b dir i = some nv.val := by
+  partial_induct snapshot.encode.write_nats_loop
+  intro loop ih iter x0 p0 res hend hle hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall1⟩ := bind_eq_ok hcall
+  obtain ⟨hstep, hdone⟩ := range_next_usize hnext
+  by_cases hlt : iter.start.val < iter.end.val
+  · obtain ⟨rfl, hst1, hend1⟩ := hstep hlt
+    obtain ⟨natRef, hnatRef, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨a, ha, hcall1⟩ := bind_eq_ok hcall1
+    simp only [lift, Std.bind_ok] at hcall1
+    obtain ⟨v, hv, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨⟨recArr, pmid⟩, hpool, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨⟨r, xmid⟩, hput, hcall1⟩ := bind_eq_ok hcall1
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hcall1
+      intro h; cases h
+    | Ok _ =>
+      have hih := ih iter1 xmid pmid res (by rw [hend1]; exact hend) (by rw [hend1]; omega) hcall1
+      cases res with
+      | inr p => exact hih
+      | inl pair =>
+        rcases pair with ⟨x1, p1⟩
+        obtain ⟨loW, hiW, nlen, hrecVal, hoff, hnlen, hwb, hbb, hwd, hby⟩ := pools_bytes hpool
+        have hpExt1 : PoolExt p0 pmid := ⟨hwb, hbb, by rw [hwd], by rw [hby]; exact List.prefix_append _ _⟩
+        obtain ⟨hpExt2, hrest⟩ := hih
+        have haCell : arenaCell input.t.scope.nats iter.start.val = some a := by
+          unfold scope_backend.Storage.nat_uncached at hnatRef
+          exact arena_uncached_eq hok.natsUncached (by omega) hnatRef ha
+        have hvBytes : v.val = _root_.num_bigint.biguint.BigUint.littleEndianBytes a.val := by
+          unfold _root_.num_bigint.biguint.BigUint.to_bytes_le at hv
+          dsimp only at hv
+          split at hv
+          · cases Result.ok_injective hv
+            exact Slice.from_val _ _
+          · exact (fail_not_ok hv).elim
+        have hrecLen : recArr.val.length = 3 := recArr.property
+        refine ⟨hpExt1.trans hpExt2, fun d0 c0 hx0 => ?_⟩
+        obtain ⟨dmid, cmid, hxmid, hdm0, hother1, hsec1⟩ := writer_u32s_view hs hx0 hput
+        rw [show flat.NATS.val = NATS from sec_NATS_val] at hother1 hsec1
+        obtain ⟨d1, c1, wsRest, hx1, hdm1, hother2, hsec2, hlenRest, hdecRest⟩ := hrest dmid cmid hxmid
+        refine ⟨d1, c1, recArr.val ++ wsRest, hx1, Nat.le_trans hdm0 hdm1,
+          fun j hj => (hother2 j hj).trans (hother1 j hj), ?_, ?_, ?_⟩
+        · rw [hsec2, hsec1, List.append_assoc, leBytes32_append]; simp [Array.to_slice]
+        · rw [List.length_append, hrecLen, hlenRest, hst1, hend1]; omega
+        · intro b dir Wd Bd hpr hpin hrecs i nv hge hi hcell
+          by_cases heq : i = iter.start.val
+          · subst heq
+            rw [haCell] at hcell
+            cases Option.some.inj hcell
+            have hrec0 := hrecs iter.start.val (Nat.le_refl _) hlt
+            simp only [Nat.sub_self, Nat.mul_zero, List.drop_zero, hrecVal, List.cons_append,
+              List.nil_append, List.take_succ_cons, List.take_zero, wordsN, List.map_cons,
+              List.map_nil] at hrec0
+            have hpinMid : PoolIn Wd Bd pmid := hpin.of_ext hpExt2
+            have hpb := PoolIn.bytes hpr hpinMid loW.val hiW.val p0.bytes.val.length nlen.val
+              (by rw [hbb, hoff]) (by rw [hby, List.length_append, hnlen])
+            have hslice : (pmid.bytes.val.drop p0.bytes.val.length).take nlen.val = v.val := by
+              have hdv : (alloc.vec.Vec.deref v).val = v.val := by simp [alloc.vec.Vec.deref]
+              rw [hby, List.drop_left, hnlen, hdv]
+              exact List.take_length
+            rw [hslice, hvBytes] at hpb
+            rw [decodeNat_of_rec hrec0 hpb, natOfBytesLE_littleEndianBytes]
+          · have hge' : iter1.start.val ≤ i := by omega
+            have hi' : i < iter1.end.val := by rw [hend1]; exact hi
+            refine hdecRest b dir Wd Bd hpr hpin (fun j hj1 hj2 => ?_) i nv hge' hi' hcell
+            have hj0 := hrecs j (by omega) (by rw [← hend1]; exact hj2)
+            have hsub : 3 * (j - iter.start.val) = 3 + 3 * (j - iter1.start.val) := by omega
+            have hdrop3 : (recArr.val ++ wsRest).drop 3 = wsRest := by
+              rw [List.drop_append, List.drop_eq_nil_of_le (by omega), hrecLen, Nat.sub_self, List.nil_append, List.drop_zero]
+            rw [hsub, ← List.drop_drop, hdrop3] at hj0
+            exact hj0
+  · obtain ⟨rfl, rfl⟩ := hdone (by omega)
+    cases Result.ok_injective hcall1
+    refine ⟨PoolExt.refl _, fun d0 c0 hx0 =>
+      ⟨d0, c0, [], hx0, Nat.le_refl _, fun _ _ => rfl, by simp [leBytes32], by simp; omega, ?_⟩⟩
+    intro _ _ _ _ _ _ _ i _ h1 h2; omega
+
 theorem writeNatsFreshSpec : WriteNatsFreshSpec := by
-  sorry
+  intro W wi si abs input x0 x1 p0 p1 hs hok hcall
+  unfold snapshot.encode.write_nats at hcall
+  simp only [Std.bind_ok] at hcall
+  obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+  have hnVal : n.val = arenaLen input.t.scope.nats :=
+    arena_len_eq hn (Nat.le_trans hok.natsBound u32_max_le_usize_max)
+  obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+  have hspec := write_nats_loop_spec wi si abs input hs hok ⟨0#usize, n⟩ x0 p0 s1 hnVal (by simp) hloop
+  cases s1 with
+  | inr p =>
+    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact absurd hOk hspec
+  | inl pair =>
+    rcases pair with ⟨x2, p2⟩
+    obtain ⟨-, h2⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
+    obtain ⟨hext, hbody⟩ := hspec
+    refine ⟨hext, fun d0 c0 hx0 => ?_⟩
+    obtain ⟨d1, c1, ws, hx1, hlen, hother, hsec, hwl, hdec⟩ := hbody d0 c0 hx0
+    exact ⟨d1, c1, ws, hx1, hlen, hother, hsec, by simpa [hnVal] using hwl,
+      fun b dir Wd Bd hpr hpin _ hrecs i hi nv hc =>
+        hdec b dir Wd Bd hpr hpin (fun j _ hj => by simpa using hrecs j (hnVal ▸ hj))
+          i nv (Nat.zero_le _) (hnVal ▸ hi) hc⟩
 /-- Fresh `write_strs`: writes `STRS` (3 `u32` words per entry) and extends `pool` so every
 written record decodes back to `arenaCell input.t.scope.strs i` under any image containing `pool`. -/
 def WriteStrsFreshSpec : Prop :=
@@ -671,8 +1189,172 @@ def WriteStrsFreshSpec : Prop :=
             decodeStr b dir i = some s
 
 
+private theorem byteArray_toList_eq' (bs : ByteArray) : bs.toList = bs.data.toList := by
+  have h : ∀ i r, ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i := by
+    intro i r
+    fun_induction ByteArray.toList.loop bs i r with
+    | case1 i r hi ih =>
+      rw [ih, List.reverse_cons, List.append_assoc]
+      congr 1
+      have hi' : i < bs.data.toList.length := by rw [Array.length_toList]; exact hi
+      rw [List.drop_eq_getElem_cons hi']
+      simp only [List.singleton_append, List.cons.injEq, and_true, Array.getElem_toList]
+      exact getElem!_pos bs.data i hi
+    | case2 i r hi =>
+      rw [List.drop_eq_nil_of_le (by rw [Array.length_toList]; exact Nat.le_of_not_lt hi), List.append_nil]
+  unfold ByteArray.toList
+  rw [h 0 List.nil]
+  simp
+
+theorem utf8_of_as_bytes {s : String} {bs : Slice U8}
+    (h : alloc.string.String.as_bytes s = Result.ok bs) :
+    utf8 (bytesN bs.val) = some s := by
+  unfold alloc.string.String.as_bytes StdModel.strOfString at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h
+    have hmap : bytesN (s.toByteArray.toList.map (fun b : UInt8 =>
+        U8.ofNatCore b.toNat (by have := b.toNat_lt; simp only [UScalarTy.U8_numBits_eq]; omega))) =
+        s.toByteArray.toList := by
+      simp only [bytesN, List.map_map, Function.comp_def]
+      have hid : (fun b : UInt8 => UInt8.ofNat (U8.ofNatCore b.toNat
+          (by have := b.toNat_lt; simp only [UScalarTy.U8_numBits_eq]; omega)).val) = id := by
+        funext b
+        apply UInt8.eq_of_toBitVec_eq
+        apply BitVec.eq_of_toNat_eq
+        simp [UInt8.ofNat, U8.ofNatCore]
+      rw [hid, List.map_id]
+    unfold utf8
+    rw [Slice.from_val, hmap]
+    have hb : ByteArray.mk s.toByteArray.toList.toArray = s.toByteArray := by
+      rw [byteArray_toList_eq']
+    rw [hb]
+    unfold String.fromUTF8?
+    rw [dite_eq_left s.isValidUTF8]
+    rfl
+  · exact (fail_not_ok h).elim
+
+theorem write_strs_loop_spec {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
+    (abs : W → FileSink) (input : parse.Input) (hs : SinkFollows wi si abs) (hok : WriterStoreOK input) :
+    ∀ (iter : core.ops.range.Range Usize) (x0 : flat.writer.Writer W) (p0 : snapshot.encode.Pools)
+      (res : (flat.writer.Writer W × snapshot.encode.Pools) ⊕
+        (core.result.Result Unit core.io.error.Error × flat.writer.Writer W × snapshot.encode.Pools)),
+      iter.end.val = arenaLen input.t.scope.strs →
+      iter.start.val ≤ iter.end.val →
+      snapshot.encode.write_strs_loop wi si iter x0 input p0 = Result.ok res →
+      match res with
+      | .inr (r, _, _) => r ≠ .Ok ()
+      | .inl (x1, p1) =>
+        PoolExt p0 p1 ∧
+        ∀ d0 c0, WriterAt abs x0 d0 c0 →
+          ∃ d1 c1, ∃ ws : List U32,
+            WriterAt abs x1 d1 c1 ∧ d0.length ≤ d1.length ∧
+            (∀ j, j ≠ STRS - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+            secView d1 c1 (STRS - 1) = secView d0 c0 (STRS - 1) ++ leBytes32 ws ∧
+            ws.length = 3 * (iter.end.val - iter.start.val) ∧
+            ∀ (b : ByteArray) (dir : Directory) (Wd : List Nat) (Bd : List UInt8),
+              PoolReads b dir Wd Bd → PoolIn Wd Bd p1 →
+              (∀ i, iter.start.val ≤ i → i < iter.end.val →
+                record b dir STRS 3 i = some (wordsN ((ws.drop (3 * (i - iter.start.val))).take 3))) →
+              ∀ i (sv : alloc.sync.Arc String),
+                iter.start.val ≤ i → i < iter.end.val →
+                arenaCell input.t.scope.strs i = some sv →
+                decodeStr b dir i = some sv := by
+  partial_induct snapshot.encode.write_strs_loop
+  intro loop ih iter x0 p0 res hend hle hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall1⟩ := bind_eq_ok hcall
+  obtain ⟨hstep, hdone⟩ := range_next_usize hnext
+  by_cases hlt : iter.start.val < iter.end.val
+  · obtain ⟨rfl, hst1, hend1⟩ := hstep hlt
+    obtain ⟨strRef, hstrRef, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨a, ha, hcall1⟩ := bind_eq_ok hcall1
+    simp only [lift, Std.bind_ok] at hcall1
+    obtain ⟨s1, hs1, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨⟨recArr, pmid⟩, hpool, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨⟨r, xmid⟩, hput, hcall1⟩ := bind_eq_ok hcall1
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hcall1
+      intro h; cases h
+    | Ok _ =>
+      have hih := ih iter1 xmid pmid res (by rw [hend1]; exact hend) (by rw [hend1]; omega) hcall1
+      cases res with
+      | inr p => exact hih
+      | inl pair =>
+        rcases pair with ⟨x1, p1⟩
+        obtain ⟨loW, hiW, nlen, hrecVal, hoff, hnlen, hwb, hbb, hwd, hby⟩ := pools_bytes hpool
+        have hpExt1 : PoolExt p0 pmid := ⟨hwb, hbb, by rw [hwd], by rw [hby]; exact List.prefix_append _ _⟩
+        obtain ⟨hpExt2, hrest⟩ := hih
+        have haCell : arenaCell input.t.scope.strs iter.start.val = some a := by
+          unfold scope_backend.Storage.str_uncached at hstrRef
+          exact arena_uncached_eq hok.strsUncached (by omega) hstrRef ha
+        have hrecLen : recArr.val.length = 3 := recArr.property
+        refine ⟨hpExt1.trans hpExt2, fun d0 c0 hx0 => ?_⟩
+        obtain ⟨dmid, cmid, hxmid, hdm0, hother1, hsec1⟩ := writer_u32s_view hs hx0 hput
+        rw [show flat.STRS.val = STRS from sec_STRS_val] at hother1 hsec1
+        obtain ⟨d1, c1, wsRest, hx1, hdm1, hother2, hsec2, hlenRest, hdecRest⟩ := hrest dmid cmid hxmid
+        refine ⟨d1, c1, recArr.val ++ wsRest, hx1, Nat.le_trans hdm0 hdm1,
+          fun j hj => (hother2 j hj).trans (hother1 j hj), ?_, ?_, ?_⟩
+        · rw [hsec2, hsec1, List.append_assoc, leBytes32_append]; simp [Array.to_slice]
+        · rw [List.length_append, hrecLen, hlenRest, hst1, hend1]; omega
+        · intro b dir Wd Bd hpr hpin hrecs i sv hge hi hcell
+          by_cases heq : i = iter.start.val
+          · subst heq
+            rw [haCell] at hcell
+            cases Option.some.inj hcell
+            have hrec0 := hrecs iter.start.val (Nat.le_refl _) hlt
+            simp only [Nat.sub_self, Nat.mul_zero, List.drop_zero, hrecVal, List.cons_append,
+              List.nil_append, List.take_succ_cons, List.take_zero, wordsN, List.map_cons,
+              List.map_nil] at hrec0
+            have hpinMid : PoolIn Wd Bd pmid := hpin.of_ext hpExt2
+            have hpb := PoolIn.bytes hpr hpinMid loW.val hiW.val p0.bytes.val.length nlen.val
+              (by rw [hbb, hoff]) (by rw [hby, List.length_append, hnlen])
+            have hslice : (pmid.bytes.val.drop p0.bytes.val.length).take nlen.val = s1.val := by
+              rw [hby, List.drop_left, hnlen]
+              exact List.take_length
+            rw [hslice] at hpb
+            rw [decodeStr_of_rec hrec0 hpb]
+            simpa [alloc.sync.Arc.deref] using utf8_of_as_bytes hs1
+          · have hge' : iter1.start.val ≤ i := by omega
+            have hi' : i < iter1.end.val := by rw [hend1]; exact hi
+            refine hdecRest b dir Wd Bd hpr hpin (fun j hj1 hj2 => ?_) i sv hge' hi' hcell
+            have hj0 := hrecs j (by omega) (by rw [← hend1]; exact hj2)
+            have hsub : 3 * (j - iter.start.val) = 3 + 3 * (j - iter1.start.val) := by omega
+            have hdrop3 : (recArr.val ++ wsRest).drop 3 = wsRest := by
+              rw [List.drop_append, List.drop_eq_nil_of_le (by omega), hrecLen, Nat.sub_self, List.nil_append, List.drop_zero]
+            rw [hsub, ← List.drop_drop, hdrop3] at hj0
+            exact hj0
+  · obtain ⟨rfl, rfl⟩ := hdone (by omega)
+    cases Result.ok_injective hcall1
+    refine ⟨PoolExt.refl _, fun d0 c0 hx0 =>
+      ⟨d0, c0, [], hx0, Nat.le_refl _, fun _ _ => rfl, by simp [leBytes32], by simp; omega, ?_⟩⟩
+    intro _ _ _ _ _ _ _ i _ h1 h2; omega
+
 theorem writeStrsFreshSpec : WriteStrsFreshSpec := by
-  sorry
+  intro W wi si abs input x0 x1 p0 p1 hs hok hcall
+  unfold snapshot.encode.write_strs at hcall
+  simp only [Std.bind_ok] at hcall
+  obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+  have hnVal : n.val = arenaLen input.t.scope.strs :=
+    arena_len_eq hn (Nat.le_trans hok.strsBound u32_max_le_usize_max)
+  obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+  have hspec := write_strs_loop_spec wi si abs input hs hok ⟨0#usize, n⟩ x0 p0 s1 hnVal (by simp) hloop
+  cases s1 with
+  | inr p =>
+    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact absurd hOk hspec
+  | inl pair =>
+    rcases pair with ⟨x2, p2⟩
+    obtain ⟨-, h2⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
+    obtain ⟨hext, hbody⟩ := hspec
+    refine ⟨hext, fun d0 c0 hx0 => ?_⟩
+    obtain ⟨d1, c1, ws, hx1, hlen, hother, hsec, hwl, hdec⟩ := hbody d0 c0 hx0
+    exact ⟨d1, c1, ws, hx1, hlen, hother, hsec, by simpa [hnVal] using hwl,
+      fun b dir Wd Bd hpr hpin _ hrecs i hi sv hc =>
+        hdec b dir Wd Bd hpr hpin (fun j _ hj => by simpa using hrecs j (hnVal ▸ hj))
+          i sv (Nat.zero_le _) (hnVal ▸ hi) hc⟩
 /-- Pure record-level round-trip for `decodeNode` and `decodeMeta` (independent of any writer loop):
 when an image's 7 term sections and `FREE_BOUNDS` match `input.t.scope`, every node decodes to
 `nodeView (termCell input.t.scope i)` and every metadata record agrees with `MetadataAgrees`. -/
@@ -724,8 +1406,6 @@ def PackedDecodeRoundTripSpec : Prop :=
       MetadataAgrees ⟨keys, display, levels, nodes, metadata, decls, count, reg⟩
 
 
-theorem packedDecodeRoundTripSpec : PackedDecodeRoundTripSpec := by
-  sorry
 /-- Fresh `write_levels`: writes `LEVELS` (3 `u32` words per entry) and returns `level_hashes`
 matching `levelHash ∘ levelView`, with `decodeLevel` reading back `levelView`. -/
 def WriteLevelsFreshSpec : Prop :=
@@ -753,8 +1433,239 @@ def WriteLevelsFreshSpec : Prop :=
             decodeLevel b dir i = some (levelView u)
 
 
+theorem storage_mix_image_eq (h w : U64) :
+    storage.mix h w = Result.ok ⟨(Leap.Image.mix ⟨h.bv⟩ ⟨w.bv⟩).toBitVec⟩ := by
+  unfold storage.mix Leap.Image.mix
+  simp only [lift, Std.bind_ok]
+  rfl
+
+private theorem words_hash_loop_eq :
+    ∀ (iter : core.slice.iter.Iter U32) (h : U64) (out : U64),
+      storage.words_hash_loop iter h = Result.ok out →
+      out.bv = (Leap.Image.foldMix ⟨h.bv⟩ ((iter.slice.val.drop iter.i).map (·.val))).toBitVec := by
+  partial_induct storage.words_hash_loop
+  intro loop ih iter h out hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  · rename_i hlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    simp only [lift, Std.bind_ok] at hcall
+    obtain ⟨h1, hm, hcall⟩ := bind_eq_ok hcall
+    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
+    rw [storage_mix_image_eq] at hm
+    have hh1 := Result.ok_injective hm
+    subst hh1
+    have hout := ih _ _ _ hcall
+    rw [hout]
+    have hdrop : iter.slice.val.drop iter.i = (iter.slice.val[iter.i]'hlt') :: iter.slice.val.drop (iter.i + 1) :=
+      List.drop_eq_getElem_cons hlt'
+    rw [hdrop, List.map_cons]
+    unfold Leap.Image.foldMix
+    rw [List.foldl_cons]
+    have hcast : ∀ x : U32, (⟨(UScalar.cast .U64 x).bv⟩ : UInt64) = UInt64.ofNat x.val := by
+      intro x
+      apply UInt64.eq_of_toBitVec_eq
+      apply BitVec.eq_of_toNat_eq
+      change (UScalar.cast .U64 x).val = (UInt64.ofNat x.val).toBitVec.toNat
+      rw [UScalar.cast_val_eq]
+      simp [UInt64.ofNat, UScalarTy.U64_numBits_eq]
+    rw [hcast]
+    rfl
+  · rename_i hge
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective hcall
+    rw [List.drop_eq_nil_of_le (Nat.le_of_not_lt (by simpa [Slice.len] using hge))]
+    rfl
+
+theorem words_hash_image_eq {s : Slice U32} {res : U32}
+    (h : storage.words_hash s = Result.ok res) :
+    res.val = Leap.Image.wordsHash (s.val.map (·.val)) := by
+  unfold storage.words_hash SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h
+  simp only [lift, Std.bind_ok] at h
+  obtain ⟨hw, hloop, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hbv := words_hash_loop_eq _ _ _ hloop
+  change hw.bv = (Leap.Image.foldMix ⟨(0#u64 : U64).bv⟩ ((s.val.drop 0).map (·.val))).toBitVec at hbv
+  rw [List.drop_zero] at hbv
+  unfold Leap.Image.wordsHash Leap.Image.high
+  have h0 : (⟨(0#u64 : U64).bv⟩ : UInt64) = 0 := rfl
+  rw [h0] at hbv
+  have hshr : (UScalar.cast .U32 (UScalar.wrapping_shr_IScalar hw 32#i32)).val =
+      (hw.bv.ushiftRight 32).toNat := by
+    rw [UScalar.cast_val_eq]
+    change (hw.bv.ushiftRight (32 % 64)).toNat % 2 ^ 32 = _
+    rw [show hw.bv.ushiftRight (32 % 64) = hw.bv >>> 32 from rfl, BitVec.toNat_ushiftRight,
+      Nat.shiftRight_eq_div_pow]
+    have hlt : hw.bv.toNat < 2 ^ 64 := hw.bv.isLt
+    exact Nat.mod_eq_of_lt (by omega)
+  rw [hshr, hbv]
+  rfl
+
+theorem level_stable_hash_eq {u : level_ast.Univ} {res : U32}
+    (h : level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash u = Result.ok res) :
+    res.val = levelHash (levelView u) := by
+  unfold level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash at h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  simp only [lift, Std.bind_ok] at h
+  rw [words_hash_image_eq h]
+  cases u <;> unfold term.level_record at ha <;> cases Result.ok_injective ha <;>
+    simp [levelView, levelHash, Array.to_slice, Array.make_val, Array.repeat_val]
+
+theorem decodeLevel_of_level_record {b : ByteArray} {dir : Directory} {i : Nat}
+    {u : level_ast.Univ} {a : Array U32 3#usize}
+    (ha : term.level_record u = Result.ok a)
+    (hrec : record b dir LEVELS 3 i = some (wordsN a.val)) :
+    decodeLevel b dir i = some (levelView u) := by
+  unfold decodeLevel
+  simp only [hrec, bind_pure_comp]
+  cases u <;> unfold term.level_record at ha <;> cases Result.ok_injective ha <;>
+    simp [levelView, wordsN, idx, Array.make_val, Array.repeat_val]
+
+theorem write_levels_loop_spec {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
+    (abs : W → FileSink) (input : parse.Input) (hs : SinkFollows wi si abs) (hok : WriterStoreOK input) :
+    ∀ (iter : core.ops.range.Range Usize) (x0 : flat.writer.Writer W) (lh0 : alloc.vec.Vec U32)
+      (res : (flat.writer.Writer W × alloc.vec.Vec U32) ⊕
+        (core.result.Result (alloc.vec.Vec U32) core.io.error.Error × flat.writer.Writer W)),
+      iter.end.val = arenaLen input.t.u.levels →
+      iter.start.val ≤ iter.end.val →
+      lh0.val.length = iter.end.val →
+      snapshot.encode.write_levels_loop wi si iter x0 input lh0 = Result.ok res →
+      match res with
+      | .inr (r, _) => ∀ v, r ≠ .Ok v
+      | .inl (x1, lh1) =>
+        lh1.val.length = iter.end.val ∧
+        (∀ i (_hi : i < iter.start.val), ∀ h1 h0, lh1.val[i]'h1 = lh0.val[i]'h0) ∧
+        (∀ i (hi : i < lh1.val.length) (u : level_ast.Univ), iter.start.val ≤ i →
+          arenaCell input.t.u.levels i = some u →
+          (lh1.val[i]'hi).val = levelHash (levelView u)) ∧
+        ∀ d0 c0, WriterAt abs x0 d0 c0 →
+          ∃ d1 c1, ∃ ws : List U32,
+            WriterAt abs x1 d1 c1 ∧ d0.length ≤ d1.length ∧
+            (∀ j, j ≠ LEVELS - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+            secView d1 c1 (LEVELS - 1) = secView d0 c0 (LEVELS - 1) ++ leBytes32 ws ∧
+            ws.length = 3 * (iter.end.val - iter.start.val) ∧
+            ∀ (b : ByteArray) (dir : Directory),
+              (∀ i, iter.start.val ≤ i → i < iter.end.val →
+                record b dir LEVELS 3 i = some (wordsN ((ws.drop (3 * (i - iter.start.val))).take 3))) →
+              ∀ i (u : level_ast.Univ), iter.start.val ≤ i → i < iter.end.val →
+                arenaCell input.t.u.levels i = some u →
+                decodeLevel b dir i = some (levelView u) := by
+  partial_induct snapshot.encode.write_levels_loop
+  intro loop ih iter x0 lh0 res hend hle hlh0 hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall1⟩ := bind_eq_ok hcall
+  obtain ⟨hstep, hdone⟩ := range_next_usize hnext
+  by_cases hlt : iter.start.val < iter.end.val
+  · obtain ⟨rfl, hst1, hend1⟩ := hstep hlt
+    obtain ⟨er, hget, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨lv, hlv, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨recArr, hrecArr, hcall1⟩ := bind_eq_ok hcall1
+    simp only [lift, Std.bind_ok] at hcall1
+    obtain ⟨⟨r, xmid⟩, hput, hcall1⟩ := bind_eq_ok hcall1
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hcall1
+      intro _ h; cases h
+    | Ok _ =>
+      obtain ⟨hval, hsh, hcall1⟩ := bind_eq_ok hcall1
+      obtain ⟨⟨_, back⟩, himut, hcall1⟩ := bind_eq_ok hcall1
+      have hback : (back hval).val = lh0.val.set iter.start.val hval := by
+        rw [alloc.vec.Vec.index_mut_slice_index] at himut
+        unfold alloc.vec.Vec.index_mut_usize at himut
+        obtain ⟨_, _, himut⟩ := bind_eq_ok himut
+        cases Result.ok_injective himut
+        exact alloc.vec.Vec.set_val_eq lh0 iter.start hval
+      have hmidLen : (back hval).val.length = iter1.end.val := by
+        rw [hback, List.length_set, hlh0, hend1]
+      have hih := ih iter1 xmid (back hval) res (by rw [hend1]; exact hend) (by rw [hend1]; omega) hmidLen hcall1
+      cases res with
+      | inr p => exact hih
+      | inl pair =>
+        rcases pair with ⟨x1, lh1⟩
+        obtain ⟨hlh1Len, hpre, hsuf, hbody⟩ := hih
+        have hlvCell : arenaCell input.t.u.levels iter.start.val = some lv :=
+          arena_uncached_eq hok.levelsUncached (by omega) hget hlv
+        have hrecLen : recArr.val.length = 3 := recArr.property
+        refine ⟨by rw [hlh1Len, hend1], ?_, ?_, fun d0 c0 hx0 => ?_⟩
+        · intro i hi h1 h0
+          have hi' : i < iter1.start.val := by omega
+          rw [hpre i hi' h1 (by rw [hmidLen, hend1]; omega)]
+          simp only [hback, List.getElem_set_ne (by omega : iter.start.val ≠ i)]
+        · intro i hi u hge hcell
+          by_cases heq : i = iter.start.val
+          · subst heq
+            rw [hlvCell] at hcell
+            cases Option.some.inj hcell
+            have h0 := hpre iter.start.val (by omega) hi (by rw [hback, List.length_set, hlh0]; exact hlt)
+            rw [h0]
+            simp only [hback, List.getElem_set_self]
+            exact level_stable_hash_eq hsh
+          · exact hsuf i hi u (by omega) hcell
+        · obtain ⟨dmid, cmid, hxmid, hdm0, hother1, hsec1⟩ := writer_u32s_view hs hx0 hput
+          rw [show flat.LEVELS.val = LEVELS from sec_LEVELS_val] at hother1 hsec1
+          obtain ⟨d1, c1, wsRest, hx1, hdm1, hother2, hsec2, hlenRest, hdecRest⟩ := hbody dmid cmid hxmid
+          refine ⟨d1, c1, recArr.val ++ wsRest, hx1, Nat.le_trans hdm0 hdm1,
+            fun j hj => (hother2 j hj).trans (hother1 j hj), ?_, ?_, ?_⟩
+          · rw [hsec2, hsec1, List.append_assoc, leBytes32_append]; simp [Array.to_slice]
+          · rw [List.length_append, hrecLen, hlenRest, hst1, hend1]; omega
+          · intro b dir hrecs i u hge hi hcell
+            by_cases heq : i = iter.start.val
+            · subst heq
+              rw [hlvCell] at hcell
+              cases Option.some.inj hcell
+              have hrec0 := hrecs iter.start.val (Nat.le_refl _) hlt
+              have htake : ((recArr.val ++ wsRest).drop (3 * (iter.start.val - iter.start.val))).take 3 = recArr.val := by
+                rw [Nat.sub_self, Nat.mul_zero, List.drop_zero,
+                  List.take_append_of_le_length (by omega), List.take_of_length_le (by omega)]
+              rw [htake] at hrec0
+              exact decodeLevel_of_level_record hrecArr hrec0
+            · have hge' : iter1.start.val ≤ i := by omega
+              have hi' : i < iter1.end.val := by rw [hend1]; exact hi
+              refine hdecRest b dir (fun j hj1 hj2 => ?_) i u hge' hi' hcell
+              have hj0 := hrecs j (by omega) (by rw [← hend1]; exact hj2)
+              have hsub : 3 * (j - iter.start.val) = 3 + 3 * (j - iter1.start.val) := by omega
+              have hdrop3 : (recArr.val ++ wsRest).drop 3 = wsRest := by
+                rw [List.drop_append, List.drop_eq_nil_of_le (by omega), hrecLen, Nat.sub_self, List.nil_append, List.drop_zero]
+              rw [hsub, ← List.drop_drop, hdrop3] at hj0
+              exact hj0
+  · obtain ⟨rfl, rfl⟩ := hdone (by omega)
+    cases Result.ok_injective hcall1
+    refine ⟨hlh0, fun _ _ _ _ => rfl, fun i hi _ hge _ => by omega, fun d0 c0 hx0 =>
+      ⟨d0, c0, [], hx0, Nat.le_refl _, fun _ _ => rfl, by simp [leBytes32], by simp; omega, ?_⟩⟩
+    intro _ _ _ i _ h1 h2; omega
+
 theorem writeLevelsFreshSpec : WriteLevelsFreshSpec := by
-  sorry
+  intro W wi si abs input x0 x1 lh hs hok hcall
+  unfold snapshot.encode.write_levels at hcall
+  obtain ⟨total, htotal, hcall⟩ := bind_eq_ok hcall
+  have htotVal : total.val = arenaLen input.t.u.levels := arena_len_eq htotal hok.levelsBound
+  dsimp only at hcall
+  simp only [Aeneas.Std.bind_assoc, Std.bind_ok] at hcall
+  obtain ⟨v0, hv0, hcall⟩ := bind_eq_ok hcall
+  have hv0Len : v0.val.length = total.val := by
+    have hsp := alloc.vec.from_elem_spec core.clone.CloneU32 0#u32 total rfl
+    rw [hv0, WP.spec_ok] at hsp
+    exact hsp.2
+  obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+  have hspec := write_levels_loop_spec wi si abs input hs hok ⟨0#usize, total⟩ x0 v0 s1
+    htotVal (by simp) hv0Len hloop
+  cases s1 with
+  | inr p =>
+    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact absurd hOk (hspec lh)
+  | inl pair =>
+    rcases pair with ⟨x2, lh1⟩
+    obtain ⟨hOk, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    cases hOk
+    obtain ⟨hlhLen, -, hsuf, hbody⟩ := hspec
+    refine ⟨by rw [hlhLen, htotVal], fun i hi u hc => hsuf i hi u (Nat.zero_le _) hc, fun d0 c0 hx0 => ?_⟩
+    obtain ⟨d1, c1, ws, hx1, hlen, hother, hsec, hwl, hdec⟩ := hbody d0 c0 hx0
+    exact ⟨d1, c1, ws, hx1, hlen, hother, hsec, by simpa [htotVal] using hwl,
+      fun b dir _ hrecs i hi u hc =>
+        hdec b dir (fun j _ hj => by simpa using hrecs j (htotVal ▸ hj))
+          i u (Nat.zero_le _) (htotVal ▸ hi) hc⟩
 /-- Fresh `write_names`: writes `NAMES` (8 `u32` words per entry), extends `pool`, and returns
 `(name_hashes, display_hashes)` matching `keyHash`/`strHash`, with `decodeName`/`decodeDisplay`
 reading back `keyView`/`displayView`. -/
@@ -793,8 +1704,617 @@ def WriteNamesFreshSpec : Prop :=
             decodeDisplay b dir i = some ds)
 
 
+private theorem utf8_to_bytes_map {s : Str} {ds : String} (h : displayView s = some ds) :
+    s.val.map (·.val) = ds.toUTF8.toList.map UInt8.toNat := by
+  unfold displayView String.fromUTF8? at h
+  split at h
+  · rename_i hvalid
+    cases Option.some.inj h
+    have hto : (String.fromUTF8 { data := (s.val.map (fun b => b.val.toUInt8)).toArray } hvalid).toUTF8 =
+        { data := (s.val.map (fun b => b.val.toUInt8)).toArray } := rfl
+    rw [hto, byteArray_toList_eq']
+    change List.map (fun x => ↑x) s.val = List.map (fun x => x.toNat) (List.map (fun b => b.val.toUInt8) s.val)
+    rw [List.map_map]
+    apply List.map_congr_left
+    intro b _
+    have hlt : b.val < 256 := b.hBounds
+    simp [Nat.toUInt8, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hlt]
+  · cases h
+
+private theorem str_hash_loop_eq :
+    ∀ (iter : core.slice.iter.Iter U8) (h out : U64),
+      Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop iter h = Result.ok out →
+      out.bv = (Leap.Image.foldMix ⟨h.bv⟩ ((iter.slice.val.drop iter.i).map (·.val))).toBitVec := by
+  partial_induct Str.Insts.Leap_kernelStorageStableHash.stable_hash_loop
+  intro loop ih iter h out hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  · rename_i hlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    simp only [lift, Std.bind_ok] at hcall
+    obtain ⟨h1, hm, hcall⟩ := bind_eq_ok hcall
+    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
+    rw [storage_mix_image_eq] at hm
+    have hh1 := Result.ok_injective hm
+    subst hh1
+    have hout := ih _ _ _ hcall
+    rw [hout]
+    have hdrop : iter.slice.val.drop iter.i = (iter.slice.val[iter.i]'hlt') :: iter.slice.val.drop (iter.i + 1) :=
+      List.drop_eq_getElem_cons hlt'
+    rw [hdrop, List.map_cons]
+    unfold Leap.Image.foldMix
+    rw [List.foldl_cons]
+    have hcast : ∀ x : U8, (⟨(UScalar.cast .U64 x).bv⟩ : UInt64) = UInt64.ofNat x.val := by
+      intro x
+      apply UInt64.eq_of_toBitVec_eq
+      apply BitVec.eq_of_toNat_eq
+      change (UScalar.cast .U64 x).val = (UInt64.ofNat x.val).toBitVec.toNat
+      rw [UScalar.cast_val_eq]
+      simp [UInt64.ofNat, UScalarTy.U64_numBits_eq]
+    rw [hcast]
+    rfl
+  · rename_i hge
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective hcall
+    rw [List.drop_eq_nil_of_le (Nat.le_of_not_lt (by simpa [Slice.len] using hge))]
+    rfl
+
+private theorem name_key_hash_loop0_eq :
+    ∀ (iter : core.slice.iter.Iter U8) (h out : U64),
+      env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash_loop0 iter h = Result.ok out →
+      out.bv = (Leap.Image.foldMix ⟨h.bv⟩ ((iter.slice.val.drop iter.i).map (·.val))).toBitVec := by
+  partial_induct env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash_loop0
+  intro loop ih iter h out hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  · rename_i hlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    simp only [lift, Std.bind_ok] at hcall
+    obtain ⟨h1, hm, hcall⟩ := bind_eq_ok hcall
+    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
+    rw [storage_mix_image_eq] at hm
+    have hh1 := Result.ok_injective hm
+    subst hh1
+    have hout := ih _ _ _ hcall
+    rw [hout]
+    have hdrop : iter.slice.val.drop iter.i = (iter.slice.val[iter.i]'hlt') :: iter.slice.val.drop (iter.i + 1) :=
+      List.drop_eq_getElem_cons hlt'
+    rw [hdrop, List.map_cons]
+    unfold Leap.Image.foldMix
+    rw [List.foldl_cons]
+    have hcast : ∀ x : U8, (⟨(UScalar.cast .U64 x).bv⟩ : UInt64) = UInt64.ofNat x.val := by
+      intro x
+      apply UInt64.eq_of_toBitVec_eq
+      apply BitVec.eq_of_toNat_eq
+      change (UScalar.cast .U64 x).val = (UInt64.ofNat x.val).toBitVec.toNat
+      rw [UScalar.cast_val_eq]
+      simp [UInt64.ofNat, UScalarTy.U64_numBits_eq]
+    rw [hcast]
+    rfl
+  · rename_i hge
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective hcall
+    rw [List.drop_eq_nil_of_le (Nat.le_of_not_lt (by simpa [Slice.len] using hge))]
+    rfl
+
+private theorem name_key_hash_loop1_eq :
+    ∀ (iter : alloc.vec.into_iter.IntoIter U32) (h out : U64),
+      env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash_loop1 iter h = Result.ok out →
+      out.bv = (Leap.Image.foldMix ⟨h.bv⟩ (iter.val.map (·.val))).toBitVec := by
+  partial_induct env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash_loop1
+  intro loop ih iter h out hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
+  unfold alloc.vec.into_iter.IteratorIntoIter.next at hnext
+  split at hnext
+  · rename_i hv
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective hcall
+    rw [hv]; rfl
+  · rename_i w tl hv
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    simp only [lift, Std.bind_ok] at hcall
+    obtain ⟨h1, hm, hcall⟩ := bind_eq_ok hcall
+    rw [storage_mix_image_eq] at hm
+    have hh1 := Result.ok_injective hm
+    subst hh1
+    have hout := ih _ _ _ hcall
+    rw [hout, alloc.vec.Vec.from_val, hv, List.map_cons]
+    unfold Leap.Image.foldMix
+    rw [List.foldl_cons]
+    have hcast : ∀ x : U32, (⟨(UScalar.cast .U64 x).bv⟩ : UInt64) = UInt64.ofNat x.val := by
+      intro x
+      apply UInt64.eq_of_toBitVec_eq
+      apply BitVec.eq_of_toNat_eq
+      change (UScalar.cast .U64 x).val = (UInt64.ofNat x.val).toBitVec.toNat
+      rw [UScalar.cast_val_eq]
+      simp [UInt64.ofNat, UScalarTy.U64_numBits_eq]
+    rw [hcast]
+
+private theorem biguint_digits_eq_u32Digits (n : Nat) :
+    (_root_.num_bigint.biguint.BigUint.digits n).map (·.val) = u32Digits n := by
+  induction n using Nat.strong_induction_on with
+  | h n ih =>
+    unfold _root_.num_bigint.biguint.BigUint.digits u32Digits
+    split
+    · rfl
+    · rename_i hne
+      simp only [List.map_cons]
+      congr 1
+      exact ih (n / 2 ^ 32) (Nat.div_lt_self (Nat.pos_of_ne_zero hne) (by decide))
+
+private theorem u64_high_val (hw : U64) (u : UInt64) (hbv : hw.bv = u.toBitVec) :
+    (UScalar.cast .U32 (UScalar.wrapping_shr_IScalar hw 32#i32)).val = Leap.Image.high u := by
+  unfold Leap.Image.high
+  rw [UScalar.cast_val_eq]
+  change (hw.bv.ushiftRight (32 % 64)).toNat % 2 ^ 32 = _
+  rw [show hw.bv.ushiftRight (32 % 64) = hw.bv >>> 32 from rfl, hbv]
+  have hlt : (u.toBitVec >>> 32).toNat < 2 ^ 32 := by
+    rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+    have := u.toBitVec.isLt
+    omega
+  rw [Nat.mod_eq_of_lt hlt]
+  rfl
+
+theorem arc_str_stable_hash_eq {s : alloc.sync.Arc Str} {ds : String} {res : U32}
+    (h : alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash s = Result.ok res)
+    (hd : displayView s = some ds) :
+    res.val = strHash ds := by
+  unfold alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash
+    Str.Insts.Leap_kernelStorageStableHash.stable_hash at h
+  simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at h
+  obtain ⟨sb, hsb, h⟩ := bind_eq_ok h
+  unfold core.str.Str.as_bytes at hsb
+  cases Result.ok_injective hsb
+  obtain ⟨it, hit, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
+  cases Result.ok_injective hit
+  obtain ⟨hw, hloop, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hbv := str_hash_loop_eq _ _ _ hloop
+  simp only [List.drop_zero] at hbv
+  have h0 : (⟨(0#u64 : U64).bv⟩ : UInt64) = 0 := rfl
+  rw [h0, utf8_to_bytes_map hd] at hbv
+  exact u64_high_val hw _ hbv
+
+theorem name_key_stable_hash_eq {k : env.NameKey} {kv : KeyView Nat} {res : U32}
+    (h : env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash k = Result.ok res)
+    (hk : keyView k = some kv) :
+    res.val = keyHash kv := by
+  unfold env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash at h
+  obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
+  cases k with
+  | Root =>
+    simp only [keyView, Option.some.injEq] at hk
+    subst hk
+    cases Result.ok_injective hs0
+    cases Result.ok_injective h
+    rfl
+  | Str pre s =>
+    simp only [keyView, Option.map_eq_some_iff] at hk
+    obtain ⟨ds, hds, rfl⟩ := hk
+    dsimp only at hs0
+    simp only [lift, Std.bind_ok] at hs0
+    obtain ⟨h0, hm, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    rw [storage_mix_image_eq] at hm
+    have hh0 := Result.ok_injective hm
+    subst hh0
+    simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at h
+    obtain ⟨sb, hsb, h⟩ := bind_eq_ok h
+    unfold core.str.Str.as_bytes at hsb
+    cases Result.ok_injective hsb
+    obtain ⟨it, hit, h⟩ := bind_eq_ok h
+    unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
+    cases Result.ok_injective hit
+    obtain ⟨hw, hloop, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have hbv := name_key_hash_loop0_eq _ _ _ hloop
+    simp only [List.drop_zero] at hbv
+    have hcast : (⟨(UScalar.cast .U64 pre).bv⟩ : UInt64) = UInt64.ofNat pre.val := by
+      apply UInt64.eq_of_toBitVec_eq; apply BitVec.eq_of_toNat_eq
+      change (UScalar.cast .U64 pre).val = (UInt64.ofNat pre.val).toBitVec.toNat
+      rw [UScalar.cast_val_eq]; simp [UInt64.ofNat, UScalarTy.U64_numBits_eq]
+    have h1 : (⟨(1#u64 : U64).bv⟩ : UInt64) = 1 := rfl
+    have hbv0 : ∀ y : UInt64, (⟨U64.bv (y.toBitVec#uscalar)⟩ : UInt64) = y := fun _ => rfl
+    have hdv : displayView s = some ds := hds
+    rw [hbv0, h1, hcast, utf8_to_bytes_map hdv] at hbv
+    exact u64_high_val hw _ hbv
+  | Num pre n =>
+    simp only [keyView, Option.some.injEq] at hk
+    subst hk
+    simp only [lift, Std.bind_ok] at hs0
+    obtain ⟨h0, hm, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    rw [storage_mix_image_eq] at hm
+    have hh0 := Result.ok_injective hm
+    subst hh0
+    dsimp only at h
+    obtain ⟨v, hv, h⟩ := bind_eq_ok h
+    obtain ⟨it, hit, h⟩ := bind_eq_ok h
+    unfold alloc.vec.IntoIteratorVec.into_iter at hit
+    cases Result.ok_injective hit
+    obtain ⟨hw, hloop, h⟩ := bind_eq_ok h
+    simp only [lift, Std.bind_ok] at h
+    cases Result.ok_injective h
+    have hbv := name_key_hash_loop1_eq _ _ _ hloop
+    have hdig := (_root_.num_bigint.biguint.BigUint.to_u32_digits_value n v hv).1
+    have hcast : (⟨(UScalar.cast .U64 pre).bv⟩ : UInt64) = UInt64.ofNat pre.val := by
+      apply UInt64.eq_of_toBitVec_eq; apply BitVec.eq_of_toNat_eq
+      change (UScalar.cast .U64 pre).val = (UInt64.ofNat pre.val).toBitVec.toNat
+      rw [UScalar.cast_val_eq]; simp [UInt64.ofNat, UScalarTy.U64_numBits_eq]
+    have h2 : (⟨(2#u64 : U64).bv⟩ : UInt64) = 2 := rfl
+    have hbv0 : ∀ y : UInt64, (⟨U64.bv (y.toBitVec#uscalar)⟩ : UInt64) = y := fun _ => rfl
+    rw [hbv0, h2, hcast, hdig, biguint_digits_eq_u32Digits] at hbv
+    exact u64_high_val hw _ hbv
+
+private theorem decodeName_of_rec_root {b : ByteArray} {dir : Directory} {i p a b1 c d e f : Nat}
+    (hrec : record b dir NAMES 8 i = some [0, p, a, b1, c, d, e, f]) :
+    decodeName b dir i = some .root := by
+  unfold decodeName
+  simp only [Option.bind_eq_bind]
+  rw [hrec, Option.bind_some]
+  have h0 : idx [0, p, a, b1, c, d, e, f] 0 = some 0 := rfl
+  rw [h0, Option.bind_some]
+  rfl
+
+private theorem decodeName_of_rec_str {b : ByteArray} {dir : Directory} {i p lo hi len d e f : Nat}
+    {bs : List UInt8}
+    (hrec : record b dir NAMES 8 i = some [1, p, lo, hi, len, d, e, f])
+    (hpb : poolBytes b dir lo hi len = some bs) {ds : String} (hu : utf8 bs = some ds) :
+    decodeName b dir i = some (.str p ds) := by
+  unfold decodeName
+  simp only [Option.bind_eq_bind]
+  rw [hrec, Option.bind_some]
+  have h0 : idx [1, p, lo, hi, len, d, e, f] 0 = some 1 := rfl
+  rw [h0, Option.bind_some]
+  change (idx [1, p, lo, hi, len, d, e, f] 1).bind (fun p' =>
+    (idx [1, p, lo, hi, len, d, e, f] 2).bind (fun lo' =>
+    (idx [1, p, lo, hi, len, d, e, f] 3).bind (fun hi' =>
+    (idx [1, p, lo, hi, len, d, e, f] 4).bind (fun len' =>
+    (poolBytes b dir lo' hi' len').bind (fun bs' =>
+    (utf8 bs').bind (fun s' => some (KeyView.str p' s'))))))) = some (KeyView.str p ds)
+  have h1 : idx [1, p, lo, hi, len, d, e, f] 1 = some p := rfl
+  have h2 : idx [1, p, lo, hi, len, d, e, f] 2 = some lo := rfl
+  have h3 : idx [1, p, lo, hi, len, d, e, f] 3 = some hi := rfl
+  have h4 : idx [1, p, lo, hi, len, d, e, f] 4 = some len := rfl
+  rw [h1, Option.bind_some, h2, Option.bind_some, h3, Option.bind_some, h4, Option.bind_some,
+    hpb, Option.bind_some, hu, Option.bind_some]
+
+private theorem decodeName_of_rec_num {b : ByteArray} {dir : Directory} {i p lo hi len d e f : Nat}
+    {bs : List UInt8}
+    (hrec : record b dir NAMES 8 i = some [2, p, lo, hi, len, d, e, f])
+    (hpb : poolBytes b dir lo hi len = some bs) :
+    decodeName b dir i = some (.num p (natOfBytesLE bs)) := by
+  unfold decodeName
+  simp only [Option.bind_eq_bind]
+  rw [hrec, Option.bind_some]
+  have h0 : idx [2, p, lo, hi, len, d, e, f] 0 = some 2 := rfl
+  rw [h0, Option.bind_some]
+  change (idx [2, p, lo, hi, len, d, e, f] 1).bind (fun p' =>
+    (idx [2, p, lo, hi, len, d, e, f] 2).bind (fun lo' =>
+    (idx [2, p, lo, hi, len, d, e, f] 3).bind (fun hi' =>
+    (idx [2, p, lo, hi, len, d, e, f] 4).bind (fun len' =>
+    (poolBytes b dir lo' hi' len').bind (fun bs' =>
+    some (KeyView.num p' (natOfBytesLE bs'))))))) = some (KeyView.num p (natOfBytesLE bs))
+  have h1 : idx [2, p, lo, hi, len, d, e, f] 1 = some p := rfl
+  have h2 : idx [2, p, lo, hi, len, d, e, f] 2 = some lo := rfl
+  have h3 : idx [2, p, lo, hi, len, d, e, f] 3 = some hi := rfl
+  have h4 : idx [2, p, lo, hi, len, d, e, f] 4 = some len := rfl
+  rw [h1, Option.bind_some, h2, Option.bind_some, h3, Option.bind_some, h4, Option.bind_some,
+    hpb, Option.bind_some]
+
+private theorem decodeDisplay_of_rec {b : ByteArray} {dir : Directory} {i t p a b1 c lo hi len : Nat}
+    {bs : List UInt8}
+    (hrec : record b dir NAMES 8 i = some [t, p, a, b1, c, lo, hi, len])
+    (hpb : poolBytes b dir lo hi len = some bs) :
+    decodeDisplay b dir i = utf8 bs := by
+  unfold decodeDisplay
+  simp only [Option.bind_eq_bind]
+  rw [hrec, Option.bind_some]
+  have h5 : idx [t, p, a, b1, c, lo, hi, len] 5 = some lo := rfl
+  have h6 : idx [t, p, a, b1, c, lo, hi, len] 6 = some hi := rfl
+  have h7 : idx [t, p, a, b1, c, lo, hi, len] 7 = some len := rfl
+  rw [h5, Option.bind_some, h6, Option.bind_some, h7, Option.bind_some, hpb, Option.bind_some]
+
+theorem write_names_loop_spec {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
+    (abs : W → FileSink) (input : parse.Input) (hs : SinkFollows wi si abs) (hok : WriterStoreOK input) :
+    ∀ (iter : core.ops.range.Range Usize) (x0 : flat.writer.Writer W) (p0 : snapshot.encode.Pools)
+      (nh0 dh0 : alloc.vec.Vec U32)
+      (res : (flat.writer.Writer W × snapshot.encode.Pools × alloc.vec.Vec U32 × alloc.vec.Vec U32) ⊕
+        (core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec U32) core.io.error.Error ×
+          flat.writer.Writer W × snapshot.encode.Pools)),
+      iter.end.val = arenaLen input.env.names →
+      iter.start.val ≤ iter.end.val →
+      nh0.val.length = iter.end.val →
+      dh0.val.length = iter.end.val →
+      snapshot.encode.write_names_loop wi si iter x0 input p0 nh0 dh0 = Result.ok res →
+      match res with
+      | .inr (r, _, _) => ∀ v, r ≠ .Ok v
+      | .inl (x1, p1, nh1, dh1) =>
+        PoolExt p0 p1 ∧
+        nh1.val.length = iter.end.val ∧ dh1.val.length = iter.end.val ∧
+        (∀ i (_hi : i < iter.start.val), ∀ h1 h0, nh1.val[i]'h1 = nh0.val[i]'h0) ∧
+        (∀ i (_hi : i < iter.start.val), ∀ h1 h0, dh1.val[i]'h1 = dh0.val[i]'h0) ∧
+        (∀ i (hi : i < nh1.val.length) (k : env.NameKey) (kv : KeyView Nat), iter.start.val ≤ i →
+          arenaCell input.env.name_keys i = some k → keyView k = some kv →
+          (nh1.val[i]'hi).val = keyHash kv) ∧
+        (∀ i (hi : i < dh1.val.length) (s : alloc.sync.Arc Str) (ds : String), iter.start.val ≤ i →
+          arenaCell input.env.names i = some s → displayView s = some ds →
+          (dh1.val[i]'hi).val = strHash ds) ∧
+        ∀ d0 c0, WriterAt abs x0 d0 c0 →
+          ∃ d1 c1, ∃ ws : List U32,
+            WriterAt abs x1 d1 c1 ∧ d0.length ≤ d1.length ∧
+            (∀ j, j ≠ NAMES - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+            secView d1 c1 (NAMES - 1) = secView d0 c0 (NAMES - 1) ++ leBytes32 ws ∧
+            ws.length = 8 * (iter.end.val - iter.start.val) ∧
+            ∀ (b : ByteArray) (dir : Directory) (Wd : List Nat) (Bd : List UInt8),
+              PoolReads b dir Wd Bd → PoolIn Wd Bd p1 →
+              (∀ i, iter.start.val ≤ i → i < iter.end.val →
+                record b dir NAMES 8 i = some (wordsN ((ws.drop (8 * (i - iter.start.val))).take 8))) →
+              (∀ i (k : env.NameKey) (kv : KeyView Nat), iter.start.val ≤ i → i < iter.end.val →
+                arenaCell input.env.name_keys i = some k → keyView k = some kv →
+                decodeName b dir i = some kv) ∧
+              (∀ i (s : alloc.sync.Arc Str) (ds : String), iter.start.val ≤ i → i < iter.end.val →
+                arenaCell input.env.names i = some s → displayView s = some ds →
+                decodeDisplay b dir i = some ds) := by
+  partial_induct snapshot.encode.write_names_loop
+  intro loop ih iter x0 p0 nh0 dh0 res hend hle hnh0 hdh0 hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall1⟩ := bind_eq_ok hcall
+  obtain ⟨hstep, hdone⟩ := range_next_usize hnext
+  by_cases hlt : iter.start.val < iter.end.val
+  · obtain ⟨rfl, hst1, hend1⟩ := hstep hlt
+    obtain ⟨aKeys, haKeys, hcall1⟩ := bind_eq_ok hcall1
+    unfold env.Environment.impl.name_keys at haKeys
+    cases Result.ok_injective haKeys
+    obtain ⟨keyRef, hkeyRef, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨aNms, haNms, hcall1⟩ := bind_eq_ok hcall1
+    unfold env.Environment.impl.names at haNms
+    cases Result.ok_injective haNms
+    obtain ⟨dispRef, hdispRef, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨nk, hnk, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨⟨pComp, tag, pre, comp⟩, hcomp, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨dispArc, hdispArc, hcall1⟩ := bind_eq_ok hcall1
+    simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hcall1
+    obtain ⟨dispBytes, hdispBytes, hcall1⟩ := bind_eq_ok hcall1
+    unfold core.str.Str.as_bytes at hdispBytes
+    cases Result.ok_injective hdispBytes
+    obtain ⟨⟨dispArr, pMid⟩, hdispPool, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨i1, hi1, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨i2, hi2, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨i3, hi3, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨i4, hi4, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨i5, hi5, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨i6, hi6, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨⟨r, xmid⟩, hput, hcall1⟩ := bind_eq_ok hcall1
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hcall1
+      intro _ h; cases h
+    | Ok _ =>
+      obtain ⟨nk1, hnk1, hcall1⟩ := bind_eq_ok hcall1
+      obtain ⟨hKeyVal, hKeyHash, hcall1⟩ := bind_eq_ok hcall1
+      obtain ⟨⟨_, backN⟩, himutN, hcall1⟩ := bind_eq_ok hcall1
+      obtain ⟨dispArc1, hdispArc1, hcall1⟩ := bind_eq_ok hcall1
+      obtain ⟨hDispVal, hDispHash, hcall1⟩ := bind_eq_ok hcall1
+      obtain ⟨⟨_, backD⟩, himutD, hcall1⟩ := bind_eq_ok hcall1
+      have hbackN : (backN hKeyVal).val = nh0.val.set iter.start.val hKeyVal := by
+        rw [alloc.vec.Vec.index_mut_slice_index] at himutN
+        unfold alloc.vec.Vec.index_mut_usize at himutN
+        obtain ⟨_, _, himutN⟩ := bind_eq_ok himutN
+        cases Result.ok_injective himutN
+        exact alloc.vec.Vec.set_val_eq nh0 iter.start hKeyVal
+      have hbackD : (backD hDispVal).val = dh0.val.set iter.start.val hDispVal := by
+        rw [alloc.vec.Vec.index_mut_slice_index] at himutD
+        unfold alloc.vec.Vec.index_mut_usize at himutD
+        obtain ⟨_, _, himutD⟩ := bind_eq_ok himutD
+        cases Result.ok_injective himutD
+        exact alloc.vec.Vec.set_val_eq dh0 iter.start hDispVal
+      have hnhMid : (backN hKeyVal).val.length = iter1.end.val := by
+        rw [hbackN, List.length_set, hnh0, hend1]
+      have hdhMid : (backD hDispVal).val.length = iter1.end.val := by
+        rw [hbackD, List.length_set, hdh0, hend1]
+      have hih := ih iter1 xmid pMid (backN hKeyVal) (backD hDispVal) res
+        (by rw [hend1]; exact hend) (by rw [hend1]; omega) hnhMid hdhMid hcall1
+      cases res with
+      | inr p => exact hih
+      | inl quad =>
+        rcases quad with ⟨x1, p1, nh1, dh1⟩
+        obtain ⟨hpExtRest, hnh1Len, hdh1Len, hpreN, hpreD, hsufN, hsufD, hbody⟩ := hih
+        have hkeyCell : arenaCell input.env.name_keys iter.start.val = some nk :=
+          arena_uncached_eq hok.nameKeysUncached (by rw [← hok.namesLenEq]; omega) hkeyRef hnk
+        have hdispCell : arenaCell input.env.names iter.start.val = some dispArc :=
+          arena_uncached_eq hok.namesUncached (by omega) hdispRef hdispArc
+        have hnkEq : nk1 = nk := Result.ok_injective (hnk1.symm.trans hnk)
+        subst hnkEq
+        have hdispEq : dispArc1 = dispArc := Result.ok_injective (hdispArc1.symm.trans hdispArc)
+        subst hdispEq
+        obtain ⟨dLo, dHi, dLen, hdArrVal, hdOff, hdLen, hdwb, hdbb, hdwd, hdby⟩ := pools_bytes hdispPool
+        have hpExtDisp : PoolExt pComp pMid := ⟨hdwb, hdbb, by rw [hdwd], by rw [hdby]; exact List.prefix_append _ _⟩
+        have hcompInfo : PoolExt p0 pComp ∧
+            ∀ (b : ByteArray) (dir : Directory) (Wd : List Nat) (Bd : List UInt8) (kv : KeyView Nat),
+              PoolReads b dir Wd Bd → PoolIn Wd Bd pComp →
+              keyView nk1 = some kv →
+              record b dir NAMES 8 iter.start.val =
+                some [tag.val, pre.val, i1.val, i2.val, i3.val, i4.val, i5.val, i6.val] →
+              decodeName b dir iter.start.val = some kv := by
+          cases nk1 with
+          | Root =>
+            cases Result.ok_injective hcomp
+            have hi1v : i1 = 0#u32 := by simp [Array.index_usize] at hi1; exact hi1.symm
+            have hi2v : i2 = 0#u32 := by simp [Array.index_usize] at hi2; exact hi2.symm
+            have hi3v : i3 = 0#u32 := by simp [Array.index_usize] at hi3; exact hi3.symm
+            refine ⟨PoolExt.refl _, fun b dir Wd Bd kv _ _ hkv hrec => ?_⟩
+            simp only [keyView, Option.some.injEq] at hkv
+            subst hkv
+            exact decodeName_of_rec_root hrec
+          | Str pre1 s1 =>
+            simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hcomp
+            obtain ⟨s2, hs2, hcomp⟩ := bind_eq_ok hcomp
+            unfold core.str.Str.as_bytes at hs2
+            cases Result.ok_injective hs2
+            obtain ⟨⟨a2, p2⟩, hp2, hcomp⟩ := bind_eq_ok hcomp
+            cases Result.ok_injective hcomp
+            obtain ⟨cLo, cHi, cLen, hcArrVal, hcOff, hcLen, hcwb, hcbb, hcwd, hcby⟩ := pools_bytes hp2
+            have hi1v : i1 = cLo := by simp [Array.index_usize, hcArrVal] at hi1; exact hi1.symm
+            have hi2v : i2 = cHi := by simp [Array.index_usize, hcArrVal] at hi2; exact hi2.symm
+            have hi3v : i3 = cLen := by simp [Array.index_usize, hcArrVal] at hi3; exact hi3.symm
+            refine ⟨⟨hcwb, hcbb, by rw [hcwd], by rw [hcby]; exact List.prefix_append _ _⟩,
+              fun b dir Wd Bd kv hpr hpinC hkv hrec => ?_⟩
+            simp only [keyView, Option.map_eq_some_iff] at hkv
+            obtain ⟨ds, hds, rfl⟩ := hkv
+            rw [hi1v, hi2v, hi3v] at hrec
+            have hpb := PoolIn.bytes hpr hpinC cLo.val cHi.val p0.bytes.val.length cLen.val
+              (by rw [hcbb, hcOff]) (by rw [hcby, List.length_append, hcLen])
+            have hslice : (pComp.bytes.val.drop p0.bytes.val.length).take cLen.val = s1.val := by
+              rw [hcby, List.drop_left, hcLen]; exact List.take_length
+            rw [hslice] at hpb
+            exact decodeName_of_rec_str hrec hpb hds
+          | Num pre1 n1 =>
+            obtain ⟨v, hv, hcomp⟩ := bind_eq_ok hcomp
+            obtain ⟨⟨a2, p2⟩, hp2, hcomp⟩ := bind_eq_ok hcomp
+            cases Result.ok_injective hcomp
+            obtain ⟨cLo, cHi, cLen, hcArrVal, hcOff, hcLen, hcwb, hcbb, hcwd, hcby⟩ := pools_bytes hp2
+            have hi1v : i1 = cLo := by simp [Array.index_usize, hcArrVal] at hi1; exact hi1.symm
+            have hi2v : i2 = cHi := by simp [Array.index_usize, hcArrVal] at hi2; exact hi2.symm
+            have hi3v : i3 = cLen := by simp [Array.index_usize, hcArrVal] at hi3; exact hi3.symm
+            have hvBytes : v.val = _root_.num_bigint.biguint.BigUint.littleEndianBytes n1.val := by
+              unfold _root_.num_bigint.biguint.BigUint.to_bytes_le at hv
+              dsimp only at hv
+              split at hv
+              · cases Result.ok_injective hv; exact Slice.from_val _ _
+              · exact (fail_not_ok hv).elim
+            refine ⟨⟨hcwb, hcbb, by rw [hcwd], by rw [hcby]; exact List.prefix_append _ _⟩,
+              fun b dir Wd Bd kv hpr hpinC hkv hrec => ?_⟩
+            simp only [keyView, Option.some.injEq] at hkv
+            subst hkv
+            rw [hi1v, hi2v, hi3v] at hrec
+            have hpb := PoolIn.bytes hpr hpinC cLo.val cHi.val p0.bytes.val.length cLen.val
+              (by rw [hcbb, hcOff]) (by rw [hcby, List.length_append, hcLen])
+            have hslice : (pComp.bytes.val.drop p0.bytes.val.length).take cLen.val = v.val := by
+              have hdv : (alloc.vec.Vec.deref v).val = v.val := by simp [alloc.vec.Vec.deref]
+              rw [hcby, List.drop_left, hcLen, hdv]; exact List.take_length
+            rw [hslice, hvBytes] at hpb
+            rw [decodeName_of_rec_num hrec hpb, natOfBytesLE_littleEndianBytes]
+        obtain ⟨hpExtComp, hdecComp⟩ := hcompInfo
+        have hi4v : i4 = dLo := by simp [Array.index_usize, hdArrVal] at hi4; exact hi4.symm
+        have hi5v : i5 = dHi := by simp [Array.index_usize, hdArrVal] at hi5; exact hi5.symm
+        have hi6v : i6 = dLen := by simp [Array.index_usize, hdArrVal] at hi6; exact hi6.symm
+        refine ⟨(hpExtComp.trans hpExtDisp).trans hpExtRest,
+          by rw [hnh1Len, hend1], by rw [hdh1Len, hend1], ?_, ?_, ?_, ?_, fun d0 c0 hx0 => ?_⟩
+        · intro i hi h1 h0
+          rw [hpreN i (by omega) h1 (by rw [hnhMid, hend1]; omega)]
+          simp only [hbackN, List.getElem_set_ne (by omega : iter.start.val ≠ i)]
+        · intro i hi h1 h0
+          rw [hpreD i (by omega) h1 (by rw [hdhMid, hend1]; omega)]
+          simp only [hbackD, List.getElem_set_ne (by omega : iter.start.val ≠ i)]
+        · intro i hi k kv hge hc hkv
+          by_cases heq : i = iter.start.val
+          · subst heq
+            rw [hkeyCell] at hc; cases Option.some.inj hc
+            have h0 := hpreN iter.start.val (by omega) hi (by rw [hbackN, List.length_set, hnh0]; exact hlt)
+            rw [h0]; simp only [hbackN, List.getElem_set_self]
+            exact name_key_stable_hash_eq hKeyHash hkv
+          · exact hsufN i hi k kv (by omega) hc hkv
+        · intro i hi s ds hge hc hds
+          by_cases heq : i = iter.start.val
+          · subst heq
+            rw [hdispCell] at hc; cases Option.some.inj hc
+            have h0 := hpreD iter.start.val (by omega) hi (by rw [hbackD, List.length_set, hdh0]; exact hlt)
+            rw [h0]; simp only [hbackD, List.getElem_set_self]
+            exact arc_str_stable_hash_eq hDispHash hds
+          · exact hsufD i hi s ds (by omega) hc hds
+        · obtain ⟨dmid, cmid, hxmid, hdm0, hother1, hsec1⟩ := writer_u32s_view hs hx0 hput
+          rw [show flat.NAMES.val = NAMES from sec_NAMES_val] at hother1 hsec1
+          obtain ⟨d1, c1, wsRest, hx1, hdm1, hother2, hsec2, hlenRest, hdecRest⟩ := hbody dmid cmid hxmid
+          let w8 : List U32 := [tag, pre, i1, i2, i3, i4, i5, i6]
+          have hw8Len : w8.length = 8 := rfl
+          refine ⟨d1, c1, w8 ++ wsRest, hx1, Nat.le_trans hdm0 hdm1,
+            fun j hj => (hother2 j hj).trans (hother1 j hj), ?_, ?_, ?_⟩
+          · rw [hsec2, hsec1, List.append_assoc, leBytes32_append]; simp [w8, Array.to_slice, Array.make_val]
+          · rw [List.length_append, hw8Len, hlenRest, hst1, hend1]; omega
+          · intro b dir Wd Bd hpr hpin hrecs
+            have hrecsRest : ∀ j, iter1.start.val ≤ j → j < iter1.end.val →
+                record b dir NAMES 8 j = some (wordsN ((wsRest.drop (8 * (j - iter1.start.val))).take 8)) := by
+              intro j hj1 hj2
+              have hj0 := hrecs j (by omega) (by rw [← hend1]; exact hj2)
+              have hsub : 8 * (j - iter.start.val) = 8 + 8 * (j - iter1.start.val) := by omega
+              have hdrop8 : (w8 ++ wsRest).drop 8 = wsRest := by simp [w8]
+              rw [hsub, ← List.drop_drop, hdrop8] at hj0
+              exact hj0
+            have hrec0 : record b dir NAMES 8 iter.start.val =
+                some [tag.val, pre.val, i1.val, i2.val, i3.val, i4.val, i5.val, i6.val] := by
+              have h0 := hrecs iter.start.val (Nat.le_refl _) hlt
+              simpa [w8, wordsN] using h0
+            obtain ⟨hdecNRest, hdecDRest⟩ := hdecRest b dir Wd Bd hpr hpin hrecsRest
+            refine ⟨fun i k kv hge hi hc hkv => ?_, fun i s ds hge hi hc hds => ?_⟩
+            · by_cases heq : i = iter.start.val
+              · subst heq
+                rw [hkeyCell] at hc; cases Option.some.inj hc
+                exact hdecComp b dir Wd Bd kv hpr (hpin.of_ext (hpExtDisp.trans hpExtRest)) hkv hrec0
+              · exact hdecNRest i k kv (by omega) (by rw [hend1]; exact hi) hc hkv
+            · by_cases heq : i = iter.start.val
+              · subst heq
+                rw [hdispCell] at hc; cases Option.some.inj hc
+                rw [hi4v, hi5v, hi6v] at hrec0
+                have hpinMid : PoolIn Wd Bd pMid := hpin.of_ext hpExtRest
+                have hpb := PoolIn.bytes hpr hpinMid dLo.val dHi.val pComp.bytes.val.length dLen.val
+                  (by rw [hdbb, hdOff]) (by rw [hdby, List.length_append, hdLen])
+                have hslice : (pMid.bytes.val.drop pComp.bytes.val.length).take dLen.val = dispArc1.val := by
+                  rw [hdby, List.drop_left, hdLen]; exact List.take_length
+                rw [hslice] at hpb
+                rw [decodeDisplay_of_rec hrec0 hpb]
+                exact hds
+              · exact hdecDRest i s ds (by omega) (by rw [hend1]; exact hi) hc hds
+  · obtain ⟨rfl, rfl⟩ := hdone (by omega)
+    cases Result.ok_injective hcall1
+    refine ⟨PoolExt.refl _, hnh0, hdh0, fun _ _ _ _ => rfl, fun _ _ _ _ => rfl,
+      fun i hi _ _ hge _ _ => by omega, fun i hi _ _ hge _ _ => by omega, fun d0 c0 hx0 =>
+        ⟨d0, c0, [], hx0, Nat.le_refl _, fun _ _ => rfl, by simp [leBytes32], by simp; omega, ?_⟩⟩
+    intro _ _ _ _ _ _ _
+    exact ⟨fun i _ _ h1 h2 => by omega, fun i _ _ h1 h2 => by omega⟩
+
 theorem writeNamesFreshSpec : WriteNamesFreshSpec := by
-  sorry
+  intro W wi si abs input x0 x1 p0 p1 tn nh dh hs hok htn hcall
+  unfold snapshot.encode.write_names at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨v0, hv0, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨v1, hv1, hs0⟩ := bind_eq_ok hs0
+  cases Result.ok_injective hs0
+  have hv0Len : v0.val.length = tn.val := by
+    have hsp := alloc.vec.from_elem_spec core.clone.CloneU32 0#u32 tn rfl
+    rw [hv0, WP.spec_ok] at hsp; exact hsp.2
+  have hv1Len : v1.val.length = tn.val := by
+    have hsp := alloc.vec.from_elem_spec core.clone.CloneU32 0#u32 tn rfl
+    rw [hv1, WP.spec_ok] at hsp; exact hsp.2
+  dsimp only at hcall
+  obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+  have hspec := write_names_loop_spec wi si abs input hs hok ⟨0#usize, tn⟩ x0 p0 v0 v1 s1
+    htn (by simp) hv0Len hv1Len hloop
+  cases s1 with
+  | inr p =>
+    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact absurd hOk (hspec (nh, dh))
+  | inl quad =>
+    rcases quad with ⟨x2, p2, nh2, dh2⟩
+    obtain ⟨hOk, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    cases hOk
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hrest
+    obtain ⟨hext, hnhLen, hdhLen, -, -, hsufN, hsufD, hbody⟩ := hspec
+    refine ⟨hext, hnhLen, hdhLen,
+      fun i hi k kv hc hkv => hsufN i hi k kv (Nat.zero_le _) hc hkv,
+      fun i hi s ds hc hds => hsufD i hi s ds (Nat.zero_le _) hc hds,
+      fun d0 c0 hx0 => ?_⟩
+    obtain ⟨d1, c1, ws, hx1, hlen, hother, hsec, hwl, hdec⟩ := hbody d0 c0 hx0
+    refine ⟨d1, c1, ws, hx1, hlen, hother, hsec, by simpa using hwl, fun b dir Wd Bd hpr hpin _ hrecs => ?_⟩
+    obtain ⟨hN, hD⟩ := hdec b dir Wd Bd hpr hpin (fun j _ hj => by simpa using hrecs j hj)
+    exact ⟨fun i hi k kv hc hkv => hN i k kv (Nat.zero_le _) hi hc hkv,
+      fun i hi s ds hc hds => hD i s ds (Nat.zero_le _) hi hc hds⟩
 /-- Generic `storage.table` spec (reused for `LEVEL_TABLE`, `NAME_TABLE`, and `DISPLAY_TABLE` in
 both the fresh and extending branches): produces a linear-probing table obeying `TableSlotsOK`. -/
 def StorageTableSpec : Prop :=
@@ -803,8 +2323,535 @@ def StorageTableSpec : Prop :=
     TableSlotsOK (tbl.val.map (·.val)) (hashes.val.map (·.val))
 
 
+private theorem storage_slot_val {hash : U32} {cap s : Usize}
+    (hpos : 0 < cap.val) (hpow : cap.val.isPowerOfTwo)
+    (h : storage.slot hash cap = Result.ok s) :
+    s.val = slot hash.val cap.val := by
+  unfold storage.slot at h
+  simp only [lift, Std.bind_ok] at h
+  cases Result.ok_injective h
+  obtain ⟨k, hk⟩ := hpow
+  have hsub : (Usize.wrapping_sub cap 1#usize).val = cap.val - 1 := by
+    rw [Usize.wrapping_sub_val_eq]
+    have h1 : (1#usize : Usize).val = 1 := by scalar_tac
+    have hlt : cap.val < 2 ^ UScalarTy.Usize.numBits := cap.bv.isLt
+    rw [h1, UScalar.size_def]
+    have : (cap.val + (2 ^ UScalarTy.Usize.numBits - 1)) % 2 ^ UScalarTy.Usize.numBits = cap.val - 1 := by
+      rw [show cap.val + (2 ^ UScalarTy.Usize.numBits - 1) = (cap.val - 1) + 2 ^ UScalarTy.Usize.numBits by omega,
+        Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+    exact this
+  have hi2 : (UScalar.wrapping_shr_IScalar
+      (core.num.U64.wrapping_mul (UScalar.cast .U64 hash) 11400714819323198485#u64) 32#i32).val =
+      hash.val * 0x9e3779b97f4a7c15 % 2 ^ 64 / 2 ^ 32 := by
+    have hmul : (core.num.U64.wrapping_mul (UScalar.cast .U64 hash) 11400714819323198485#u64).val =
+        hash.val * 0x9e3779b97f4a7c15 % 2 ^ 64 := by
+      rw [core.num.U64.wrapping_mul_val_eq, UScalar.cast_val_eq, UScalar.size_def, UScalarTy.U64_numBits_eq]
+      have hlt32 : hash.val < 2 ^ 32 := hash.bv.isLt
+      have hconst : (11400714819323198485#u64 : U64).val = 0x9e3779b97f4a7c15 := by scalar_tac
+      rw [hconst, Nat.mod_eq_of_lt (by omega : hash.val < 2 ^ 64)]
+    change ((core.num.U64.wrapping_mul (UScalar.cast .U64 hash) 11400714819323198485#u64).bv >>> 32).toNat = _
+    rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+    exact congrArg (· / 2 ^ 32) hmul
+  have hi3 : (UScalar.cast .Usize (UScalar.wrapping_shr_IScalar
+      (core.num.U64.wrapping_mul (UScalar.cast .U64 hash) 11400714819323198485#u64) 32#i32)).val =
+      hash.val * 0x9e3779b97f4a7c15 % 2 ^ 64 / 2 ^ 32 := by
+    rw [UScalar.cast_val_eq, hi2]
+    have h32 : hash.val * 0x9e3779b97f4a7c15 % 2 ^ 64 / 2 ^ 32 < 2 ^ 32 := by omega
+    have hsz : 2 ^ 32 ≤ 2 ^ UScalarTy.Usize.numBits := by
+      rcases System.Platform.numBits_eq with hb | hb <;> simp [UScalarTy.numBits, hb]
+    exact Nat.mod_eq_of_lt (by omega)
+  change ((UScalar.cast .Usize _).val &&& (Usize.wrapping_sub cap 1#usize).val) = _
+  rw [hi3, hsub, hk, Nat.and_two_pow_sub_one_eq_mod]
+  rfl
+
+private theorem table_probe_loop_unbounded (cap : Usize) (slots : alloc.vec.Vec U64)
+    (hpos : 0 < cap.val) (hpow : cap.val.isPowerOfTwo) (hlen : slots.val.length = cap.val) :
+    ∀ (s s1 : Usize), s.val < cap.val →
+      storage.table_loop0_loop0 cap slots s = Result.ok s1 →
+      ∃ k : Nat, s1.val = (s.val + k) % cap.val ∧
+        (slots.val[(s.val + k) % cap.val]'(by rw [hlen]; exact Nat.mod_lt _ hpos)).val = 0 ∧
+        ∀ j < k, (slots.val[(s.val + j) % cap.val]'(by rw [hlen]; exact Nat.mod_lt _ hpos)).val ≠ 0 := by
+  partial_induct storage.table_loop0_loop0
+  intro loop ih s s1 hs hcall
+  dsimp only at hcall
+  obtain ⟨v, hv, hcall⟩ := bind_eq_ok hcall
+  have hvEq : v = slots.val[s.val]'(by omega) := by
+    rw [alloc.vec.Vec.index_slice_index] at hv
+    unfold alloc.vec.Vec.index_usize at hv
+    exact (Result.ok_injective (by simpa [Slice.index_usize, show s.val < slots.val.length by omega] using hv)).symm
+  split at hcall
+  · rename_i hne
+    have hvne : v.val ≠ 0 := by
+      intro hz
+      have : v = 0#u64 := UScalar.eq_of_val_eq hz
+      simp [this] at hne
+    simp only [lift, Std.bind_ok] at hcall
+    obtain ⟨k, hk⟩ := hpow
+    have hsNext : ((Usize.wrapping_add s 1#usize) &&& (Usize.wrapping_sub cap 1#usize)).val =
+        (s.val + 1) % cap.val := by
+      have hadd : (Usize.wrapping_add s 1#usize).val = s.val + 1 := by
+        rw [Usize.wrapping_add_val_eq]
+        have h1 : (1#usize : Usize).val = 1 := by scalar_tac
+        have hlt : cap.val < 2 ^ UScalarTy.Usize.numBits := cap.bv.isLt
+        rw [h1, UScalar.size_def, Nat.mod_eq_of_lt (by omega)]
+      have hsub : (Usize.wrapping_sub cap 1#usize).val = cap.val - 1 := by
+        rw [Usize.wrapping_sub_val_eq]
+        have h1 : (1#usize : Usize).val = 1 := by scalar_tac
+        have hlt : cap.val < 2 ^ UScalarTy.Usize.numBits := cap.bv.isLt
+        rw [h1, UScalar.size_def]
+        rw [show cap.val + (2 ^ UScalarTy.Usize.numBits - 1) = (cap.val - 1) + 2 ^ UScalarTy.Usize.numBits by omega,
+          Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+      change (Usize.wrapping_add s 1#usize).val &&& (Usize.wrapping_sub cap 1#usize).val = _
+      rw [hadd, hsub, hk, Nat.and_two_pow_sub_one_eq_mod]
+    obtain ⟨k', hs1, hz, hprev⟩ := ih _ s1 (by rw [hsNext]; exact Nat.mod_lt _ hpos) hcall
+    have hmodStep : ((s.val + 1) % cap.val + k') % cap.val = (s.val + (k' + 1)) % cap.val := by
+      rw [Nat.mod_add_mod, Nat.add_assoc, Nat.add_comm 1 k']
+    refine ⟨k' + 1, by rw [hs1, hsNext, hmodStep], by simpa only [hsNext, hmodStep] using hz, fun j hj => ?_⟩
+    · cases j with
+      | zero =>
+        simp only [Nat.add_zero, Nat.mod_eq_of_lt hs]
+        rw [← hvEq]; exact hvne
+      | succ j' =>
+        have hmod : (s.val + (j' + 1)) % cap.val = ((s.val + 1) % cap.val + j') % cap.val := by
+          rw [Nat.mod_add_mod, Nat.add_assoc, Nat.add_comm 1 j']
+        simpa only [hsNext, hmod] using hprev j' (by omega)
+  · rename_i heq
+    cases Result.ok_injective hcall
+    have hvz : v.val = 0 := by
+      simp only [bne_iff_ne, ne_eq, Decidable.not_not] at heq
+      rw [heq]; rfl
+    refine ⟨0, by simp [Nat.mod_eq_of_lt hs], ?_, fun j hj => by omega⟩
+    simpa [Nat.mod_eq_of_lt hs, ← hvEq] using hvz
+
+private theorem table_probe_loop_spec (cap : Usize) (slots : alloc.vec.Vec U64)
+    (hpos : 0 < cap.val) (hpow : cap.val.isPowerOfTwo) (hlen : slots.val.length = cap.val)
+    {s s1 : Usize} (hs : s.val < cap.val)
+    (hcall : storage.table_loop0_loop0 cap slots s = Result.ok s1) :
+    ∃ k < cap.val, s1.val = (s.val + k) % cap.val ∧
+      (slots.val[(s.val + k) % cap.val]'(by rw [hlen]; exact Nat.mod_lt _ hpos)).val = 0 ∧
+      ∀ j < k, (slots.val[(s.val + j) % cap.val]'(by rw [hlen]; exact Nat.mod_lt _ hpos)).val ≠ 0 := by
+  obtain ⟨k, hs1, hz, hprev⟩ := table_probe_loop_unbounded cap slots hpos hpow hlen s s1 hs hcall
+  by_cases hlt : k < cap.val
+  · exact ⟨k, hlt, hs1, hz, hprev⟩
+  · exfalso
+    have hmodLt : k % cap.val < k := lt_of_lt_of_le (Nat.mod_lt k hpos) (Nat.le_of_not_lt hlt)
+    have hne := hprev (k % cap.val) hmodLt
+    have heq : (s.val + k % cap.val) % cap.val = (s.val + k) % cap.val := by
+      rw [Nat.add_mod, Nat.mod_mod, ← Nat.add_mod]
+    simp only [heq] at hne
+    exact hne hz
+
+private structure TablePrefixOK (tbl : List Nat) (hashes : List Nat) (n : Nat) : Prop where
+  pos : 0 < tbl.length
+  entries : ∀ s (hs : s < tbl.length), tbl[s] ≠ 0 →
+    0 < tbl[s] % 2 ^ 32 ∧
+    ∃ _hlt : tbl[s] % 2 ^ 32 - 1 < n,
+      ∃ hltH : tbl[s] % 2 ^ 32 - 1 < hashes.length,
+        tbl[s] / 2 ^ 32 = hashes[tbl[s] % 2 ^ 32 - 1]'hltH
+  unique : ∀ s₁ s₂ (h₁ : s₁ < tbl.length) (h₂ : s₂ < tbl.length),
+    tbl[s₁] ≠ 0 → tbl[s₂] ≠ 0 → tbl[s₁] % 2 ^ 32 = tbl[s₂] % 2 ^ 32 → s₁ = s₂
+  reachable : ∀ i (hi : i < n) (hiH : i < hashes.length),
+    ∃ k < tbl.length,
+      let s := (slot (hashes[i]'hiH) tbl.length + k) % tbl.length
+      have hs : s < tbl.length := Nat.mod_lt _ pos
+      tbl[s] ≠ 0 ∧ tbl[s] % 2 ^ 32 = i + 1 ∧
+      ∀ j < k, tbl[(slot (hashes[i]'hiH) tbl.length + j) % tbl.length]'(Nat.mod_lt _ pos) ≠ 0
+  ordered : ∀ i j (_hi : i < n) (_hj : j < n) (hiH : i < hashes.length) (hjH : j < hashes.length),
+    i < j → hashes[i]'hiH = hashes[j]'hjH →
+    ∀ k₁ k₂, k₁ < tbl.length → k₂ < tbl.length →
+      tbl[(slot (hashes[i]'hiH) tbl.length + k₁) % tbl.length]'(Nat.mod_lt _ pos) % 2 ^ 32 = i + 1 →
+      tbl[(slot (hashes[i]'hiH) tbl.length + k₂) % tbl.length]'(Nat.mod_lt _ pos) % 2 ^ 32 = j + 1 →
+      k₁ < k₂
+
+private theorem nat_mul_two_pow_or (k : Nat) : ∀ a b, b < 2 ^ k → (a * 2 ^ k) ||| b = a * 2 ^ k + b := by
+  induction k with
+  | zero =>
+    intro a b hb
+    have hb0 : b = 0 := by omega
+    subst hb0
+    simp
+  | succ k ih =>
+    intro a b hb
+    have h1 : (a * 2 ^ (k + 1)) ||| b = 2 * ((a * 2 ^ k) ||| (b / 2)) + b % 2 := by
+      rw [Nat.pow_succ, ← Nat.mul_assoc]
+      have hdiv := Nat.div_add_mod ((a * 2 ^ k * 2) ||| b) 2
+      have hq : ((a * 2 ^ k * 2) ||| b) / 2 = (a * 2 ^ k) ||| (b / 2) := by
+        rw [← Nat.pow_one 2, ← Nat.shiftRight_eq_div_pow, Nat.shiftRight_or_distrib,
+          Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow, Nat.pow_one,
+          Nat.mul_div_cancel _ (by decide : 0 < 2)]
+      have hr : ((a * 2 ^ k * 2) ||| b) % 2 = b % 2 := by
+        have := Nat.or_mod_two_pow (a := a * 2 ^ k * 2) (b := b) (n := 1)
+        simpa using this
+      rw [hq, hr] at hdiv
+      omega
+    rw [h1, ih a (b / 2) (by rw [Nat.pow_succ] at hb; omega)]
+    rw [Nat.pow_succ, ← Nat.mul_assoc]
+    have hmul : a * 2 ^ k * 2 = 2 * (a * 2 ^ k) := Nat.mul_comm _ 2
+    omega
+
+private theorem table_pack_entry (hash id : U32) :
+    let e := (UScalar.wrapping_shl_IScalar (UScalar.cast .U64 hash) 32#i32) ||| (UScalar.cast .U64 id)
+    e.val = hash.val * 2 ^ 32 + id.val := by
+  have h1 : (UScalar.wrapping_shl_IScalar (UScalar.cast .U64 hash) 32#i32).val = hash.val * 2 ^ 32 := by
+    change ((UScalar.cast .U64 hash).bv <<< 32).toNat = _
+    rw [BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
+    have hlt32 : hash.val < 2 ^ 32 := hash.bv.isLt
+    have hc : (UScalar.cast .U64 hash).bv.toNat = hash.val := by
+      change (UScalar.cast .U64 hash).val = hash.val
+      rw [UScalar.cast_val_eq, UScalarTy.U64_numBits_eq, Nat.mod_eq_of_lt (by omega)]
+    rw [hc, UScalarTy.U64_numBits_eq, Nat.mod_eq_of_lt (by omega)]
+  have h2 : (UScalar.cast .U64 id).val = id.val := by
+    rw [UScalar.cast_val_eq, UScalarTy.U64_numBits_eq]
+    have : id.val < 2 ^ 32 := id.bv.isLt
+    exact Nat.mod_eq_of_lt (by omega)
+  change (UScalar.wrapping_shl_IScalar (UScalar.cast .U64 hash) 32#i32).val ||| (UScalar.cast .U64 id).val = _
+  rw [h1, h2]
+  exact nat_mul_two_pow_or 32 hash.val id.val id.bv.isLt
+
+private theorem add_mod_cancel_left {c s a b : Nat} (ha : a < c) (hb : b < c)
+    (h : (s + a) % c = (s + b) % c) : a = b := by
+  have h1 : (c - s % c + (s + a)) % c = a := by
+    have : c - s % c + (s + a) = (s / c + 1) * c + a := by
+      have hdm := Nat.div_add_mod s c
+      have hml := Nat.mod_lt s (by omega : 0 < c)
+      rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm (s / c) c]
+      omega
+    rw [this, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt ha]
+  have h2 : (c - s % c + (s + b)) % c = b := by
+    have : c - s % c + (s + b) = (s / c + 1) * c + b := by
+      have hdm := Nat.div_add_mod s c
+      have hml := Nat.mod_lt s (by omega : 0 < c)
+      rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm (s / c) c]
+      omega
+    rw [this, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hb]
+  rw [← h1, ← h2, Nat.add_mod, h, ← Nat.add_mod]
+
+private theorem table_loop0_spec (hashes : Slice U32) (cap : Usize)
+    (hpos : 0 < cap.val) (hpow : cap.val.isPowerOfTwo) :
+    ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
+      (slots out : alloc.vec.Vec U64),
+      iter.iter.slice = hashes →
+      iter.count.val = iter.iter.i →
+      iter.iter.i ≤ hashes.val.length →
+      slots.val.length = cap.val →
+      TablePrefixOK (slots.val.map (·.val)) (hashes.val.map (·.val)) iter.iter.i →
+      storage.table_loop0 iter cap slots = Result.ok out →
+      TableSlotsOK (out.val.map (·.val)) (hashes.val.map (·.val)) := by
+  partial_induct storage.table_loop0
+  intro loop ih iter slots out hslice hcnt hle hlen hpref hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
+  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at hnext
+  obtain ⟨⟨o0, it1⟩, hnext0, hnext⟩ := bind_eq_ok hnext
+  unfold core.iter.traits.iterator.IteratorSliceIter at hnext0
+  dsimp only at hnext0
+  unfold core.slice.iter.IteratorSliceIter.next at hnext0
+  split at hnext0
+  · rename_i hlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext0)
+    obtain ⟨cnt1, hcnt1, hnext⟩ := bind_eq_ok hnext
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hlt' : iter.iter.i < hashes.val.length := by rw [← hslice]; simpa [Slice.len] using hlt
+    have hcnt1Val : cnt1.val = iter.iter.i + 1 := by
+      have hsp := Usize.add_spec (x := iter.count) (y := 1#usize)
+      have h1 : (1#usize : Usize).val = 1 := by scalar_tac
+      have hltMax : iter.count.val + 1 ≤ Usize.max := by
+        have := hashes.property; omega
+      have hok := hsp (by omega)
+      rw [hcnt1, WP.spec_ok] at hok; omega
+    obtain ⟨rTry, hrTry, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
+    have hi1Val : i1.val = iter.iter.i := by
+      have hsp := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec iter.count
+      rw [hrTry, WP.spec_ok] at hsp
+      cases rTry with
+      | Err _ => simp [core.result.Result.expect] at hi1
+      | Ok x =>
+        simp only [core.result.Result.expect] at hi1
+        cases Result.ok_injective hi1
+        by_cases hle32 : iter.count.val ≤ U32.max
+        · obtain ⟨x', hx', hxv⟩ := hsp.1 hle32
+          cases hx'; exact hxv.trans hcnt
+        · exact absurd (hsp.2 (by omega)) (by simp)
+    simp only [lift, Std.bind_ok] at hcall
+    obtain ⟨id, hid, hcall⟩ := bind_eq_ok hcall
+    have hidVal : id.val = iter.iter.i + 1 := by
+      have hsp := U32.checked_add_bv_spec i1 1#u32
+      cases ho : U32.checked_add i1 1#u32 with
+      | none => rw [ho] at hid; simp [core.option.Option.expect] at hid
+      | some v =>
+        rw [ho] at hid hsp
+        simp only [core.option.Option.expect] at hid
+        cases Result.ok_injective hid
+        have h1 : (1#u32 : U32).val = 1 := by scalar_tac
+        omega
+    obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+    have hhashEq : (iter.iter.slice[iter.iter.i]).val = (hashes.val[iter.iter.i]'hlt').val := by
+      subst hslice; rfl
+    have hs0Val : s0.val = slot (hashes.val[iter.iter.i]'hlt').val cap.val := by
+      rw [storage_slot_val hpos hpow hs0, hhashEq]
+    obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨k, hkLt, hs1Val, hs1Zero, hs1Prev⟩ :=
+      table_probe_loop_spec cap slots hpos hpow hlen (by rw [hs0Val]; exact Nat.mod_lt _ hpos) hs1
+    obtain ⟨⟨_, back⟩, himut, hcall⟩ := bind_eq_ok hcall
+    set eVal := (UScalar.wrapping_shl_IScalar (UScalar.cast .U64 iter.iter.slice[iter.iter.i]) 32#i32) |||
+      (UScalar.cast .U64 id)
+    have hback : (back eVal).val = slots.val.set s1.val eVal := by
+      rw [alloc.vec.Vec.index_mut_slice_index] at himut
+      unfold alloc.vec.Vec.index_mut_usize at himut
+      obtain ⟨_, _, himut⟩ := bind_eq_ok himut
+      cases Result.ok_injective himut
+      exact alloc.vec.Vec.set_val_eq slots s1 eVal
+    have heVal : eVal.val = (hashes.val[iter.iter.i]'hlt').val * 2 ^ 32 + (iter.iter.i + 1) := by
+      rw [table_pack_entry, hhashEq, hidVal]
+    have hidLt32 : iter.iter.i + 1 < 2 ^ 32 := by rw [← hidVal]; exact id.bv.isLt
+    have heMod : eVal.val % 2 ^ 32 = iter.iter.i + 1 := by
+      rw [heVal, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt hidLt32]
+    have heDiv : eVal.val / 2 ^ 32 = (hashes.val[iter.iter.i]'hlt').val := by
+      rw [heVal, Nat.mul_comm, Nat.mul_add_div (by decide : 0 < 2 ^ 32), Nat.div_eq_of_lt hidLt32, Nat.add_zero]
+    have heNe : eVal.val ≠ 0 := by omega
+    have hlen1 : (back eVal).val.length = cap.val := by rw [hback, List.length_set, hlen]
+    have hs1Lt : s1.val < cap.val := by rw [hs1Val]; exact Nat.mod_lt _ hpos
+    have hmapSet : (back eVal).val.map (·.val) = (slots.val.map (·.val)).set s1.val eVal.val := by
+      rw [hback, List.map_set]
+    have hLenS : (slots.val.map (·.val)).length = cap.val := by simp [hlen]
+    have hLenSet : ((slots.val.map (·.val)).set s1.val eVal.val).length = cap.val := by
+      rw [List.length_set, hLenS]
+    have hpref1 : TablePrefixOK ((back eVal).val.map (·.val)) (hashes.val.map (·.val)) (iter.iter.i + 1) := by
+      rw [hmapSet]
+      refine ⟨by rw [hLenSet]; exact hpos, ?_, ?_, ?_, ?_⟩
+      · intro s hs hne
+        by_cases hss : s = s1.val
+        · subst hss
+          simp only [List.getElem_set_self, heMod, heDiv]
+          exact ⟨by omega, by omega, by simp [hlt'], by simp⟩
+        · have hsOld : s < (slots.val.map (·.val)).length := by rw [List.length_set] at hs; exact hs
+          simp only [List.getElem_set_ne (Ne.symm hss)] at hne ⊢
+          obtain ⟨hp, hltN, hltH, hdv⟩ := hpref.entries s hsOld hne
+          exact ⟨hp, by omega, hltH, hdv⟩
+      · intro sA sB hA hB hneA hneB hmod
+        have hsA : sA < (slots.val.map (·.val)).length := by rw [List.length_set] at hA; exact hA
+        have hsB : sB < (slots.val.map (·.val)).length := by rw [List.length_set] at hB; exact hB
+        by_cases hA1 : sA = s1.val <;> by_cases hB1 : sB = s1.val
+        · exact hA1.trans hB1.symm
+        · subst hA1
+          simp only [List.getElem_set_self, List.getElem_set_ne (Ne.symm hB1), heMod] at hneB hmod
+          obtain ⟨hp, hltN, -⟩ := hpref.entries sB hsB hneB
+          omega
+        · subst hB1
+          simp only [List.getElem_set_self, List.getElem_set_ne (Ne.symm hA1), heMod] at hneA hmod
+          obtain ⟨hp, hltN, -⟩ := hpref.entries sA hsA hneA
+          omega
+        · simp only [List.getElem_set_ne (Ne.symm hA1), List.getElem_set_ne (Ne.symm hB1)] at hneA hneB hmod
+          exact hpref.unique sA sB hsA hsB hneA hneB hmod
+      · intro i hi hiH
+        by_cases heq : i = iter.iter.i
+        · subst heq
+          refine ⟨k, by rw [hLenSet]; exact hkLt, ?_, ?_, ?_⟩
+          · have hIdx : (slot ((hashes.val.map (·.val))[iter.iter.i]'hiH)
+                ((slots.val.map (·.val)).set s1.val eVal.val).length + k) %
+                ((slots.val.map (·.val)).set s1.val eVal.val).length = s1.val := by
+              rw [hLenSet, List.getElem_map, hs1Val, hs0Val]
+            simp only [hIdx, List.getElem_set_self]
+            exact heNe
+          · have hIdx : (slot ((hashes.val.map (·.val))[iter.iter.i]'hiH)
+                ((slots.val.map (·.val)).set s1.val eVal.val).length + k) %
+                ((slots.val.map (·.val)).set s1.val eVal.val).length = s1.val := by
+              rw [hLenSet, List.getElem_map, hs1Val, hs0Val]
+            simp only [hIdx, List.getElem_set_self]
+            exact heMod
+          · intro j hj
+            have hIdxEq : (slot ((hashes.val.map (·.val))[iter.iter.i]'hiH)
+                ((slots.val.map (·.val)).set s1.val eVal.val).length + j) %
+                ((slots.val.map (·.val)).set s1.val eVal.val).length = (s0.val + j) % cap.val := by
+              rw [hLenSet, List.getElem_map, hs0Val]
+            have hneS1 : (s0.val + j) % cap.val ≠ s1.val := by
+              intro hEq
+              have hne := hs1Prev j hj
+              have hEq' : (s0.val + j) % cap.val = (s0.val + k) % cap.val := hEq.trans hs1Val
+              simp only [hEq'] at hne
+              exact hne hs1Zero
+            have hneS1' : (slot ((hashes.val.map (·.val))[iter.iter.i]'hiH)
+                ((slots.val.map (·.val)).set s1.val eVal.val).length + j) %
+                ((slots.val.map (·.val)).set s1.val eVal.val).length ≠ s1.val :=
+              hIdxEq ▸ hneS1
+            rw [List.getElem_set_ne hneS1'.symm]
+            simp only [hIdxEq]
+            rw [List.getElem_map]
+            exact hs1Prev j hj
+        · obtain ⟨ki, hkiLt, hkiNe, hkiMod, hkiPrev⟩ := hpref.reachable i (by omega) hiH
+          refine ⟨ki, by rw [List.length_set]; exact hkiLt, ?_, ?_, ?_⟩
+          · have hneS1 : (slot ((hashes.val.map (·.val))[i]'hiH) (slots.val.map (·.val)).length + ki) %
+                (slots.val.map (·.val)).length ≠ s1.val := by
+              intro hEq
+              have hZeroS : (slots.val.map (·.val))[s1.val]'(by rw [hLenS]; exact hs1Lt) = 0 := by
+                simp only [List.getElem_map, hs1Val]; exact hs1Zero
+              simp only [hEq] at hkiNe
+              exact hkiNe hZeroS
+            simp only [List.length_set, List.getElem_set_ne hneS1.symm]
+            exact hkiNe
+          · have hneS1 : (slot ((hashes.val.map (·.val))[i]'hiH) (slots.val.map (·.val)).length + ki) %
+                (slots.val.map (·.val)).length ≠ s1.val := by
+              intro hEq
+              have hZeroS : (slots.val.map (·.val))[s1.val]'(by rw [hLenS]; exact hs1Lt) = 0 := by
+                simp only [List.getElem_map, hs1Val]; exact hs1Zero
+              simp only [hEq] at hkiNe
+              exact hkiNe hZeroS
+            simp only [List.length_set, List.getElem_set_ne hneS1.symm]
+            exact hkiMod
+          · intro j hj
+            have hjNe := hkiPrev j hj
+            by_cases hEq : (slot ((hashes.val.map (·.val))[i]'hiH) (slots.val.map (·.val)).length + j) %
+                (slots.val.map (·.val)).length = s1.val
+            · simp only [List.length_set, hEq, List.getElem_set_self]; exact heNe
+            · simp only [List.length_set, List.getElem_set_ne (Ne.symm hEq)]; exact hjNe
+      · intro i j hi hj hiH hjH hij hHashEq k₁ k₂ hk₁ hk₂ hm₁ hm₂
+        have hk₁C : k₁ < cap.val := hLenSet ▸ hk₁
+        have hk₂C : k₂ < cap.val := hLenSet ▸ hk₂
+        have hget : ∀ (idx : Nat) (hidx : idx < ((slots.val.map (·.val)).set s1.val eVal.val).length),
+            ((slots.val.map (·.val)).set s1.val eVal.val)[idx]'hidx =
+              if idx = s1.val then eVal.val
+              else (slots.val.map (·.val))[idx]'(by rw [List.length_set] at hidx; exact hidx) := by
+          intro idx hidx
+          split
+          · rename_i heq; subst heq; exact List.getElem_set_self ..
+          · rename_i hne; exact List.getElem_set_ne (Ne.symm hne) ..
+        by_cases hjCur : j = iter.iter.i
+        · subst hjCur
+          have hiOld : i < iter.iter.i := by omega
+          have hSlotSame : slot ((hashes.val.map (·.val))[i]'hiH) cap.val = s0.val := by
+            rw [hHashEq, List.getElem_map, hs0Val]
+          have hm₂' : ((slots.val.map (·.val)).set s1.val eVal.val)[(s0.val + k₂) % cap.val]'(by rw [hLenSet]; exact Nat.mod_lt _ hpos) % 2 ^ 32 = iter.iter.i + 1 := by
+            have hidxEq : (slot ((hashes.val.map (·.val))[i]'hiH) ((slots.val.map (·.val)).set s1.val eVal.val).length + k₂) %
+                ((slots.val.map (·.val)).set s1.val eVal.val).length = (s0.val + k₂) % cap.val := by
+              rw [hLenSet, hSlotSame]
+            simpa only [hidxEq] using hm₂
+          have hk₂S1 : (s0.val + k₂) % cap.val = s1.val := by
+            by_contra hne
+            rw [hget _ _, ite_eq_right hne] at hm₂'
+            have hSlotLt : (s0.val + k₂) % cap.val < (slots.val.map (·.val)).length := by
+              rw [hLenS]; exact Nat.mod_lt _ hpos
+            have hneZ : (slots.val.map (·.val))[(s0.val + k₂) % cap.val]'hSlotLt ≠ 0 := by
+              intro hz; rw [hz] at hm₂'; simp at hm₂'
+            obtain ⟨_, hltN, -⟩ := hpref.entries _ hSlotLt hneZ
+            omega
+          have hk₂Eq : k₂ = k := add_mod_cancel_left hk₂C hkLt (hk₂S1.trans hs1Val)
+          have hm₁' : ((slots.val.map (·.val)).set s1.val eVal.val)[(s0.val + k₁) % cap.val]'(by rw [hLenSet]; exact Nat.mod_lt _ hpos) % 2 ^ 32 = i + 1 := by
+            have hidxEq : (slot ((hashes.val.map (·.val))[i]'hiH) ((slots.val.map (·.val)).set s1.val eVal.val).length + k₁) %
+                ((slots.val.map (·.val)).set s1.val eVal.val).length = (s0.val + k₁) % cap.val := by
+              rw [hLenSet, hSlotSame]
+            simpa only [hidxEq] using hm₁
+          have hk₁NeS1 : (s0.val + k₁) % cap.val ≠ s1.val := by
+            intro hEq
+            rw [hget _ _, ite_eq_left hEq, heMod] at hm₁'
+            omega
+          rw [hget _ _, ite_eq_right hk₁NeS1] at hm₁'
+          have hs₁Lt : (s0.val + k₁) % cap.val < (slots.val.map (·.val)).length := by
+            rw [hLenS]; exact Nat.mod_lt _ hpos
+          have hs₁Ne : (slots.val.map (·.val))[(s0.val + k₁) % cap.val]'hs₁Lt ≠ 0 := by
+            intro hz; rw [hz] at hm₁'; simp at hm₁'
+          obtain ⟨ki, hkiLt, hkiNe, hkiMod, hkiPrev⟩ := hpref.reachable i hiOld hiH
+          have hkiSlotEq : (slot ((hashes.val.map (·.val))[i]'hiH) (slots.val.map (·.val)).length + ki) %
+              (slots.val.map (·.val)).length = (s0.val + ki) % cap.val := by
+            rw [hLenS, hSlotSame]
+          have hSlotEq : (s0.val + k₁) % cap.val = (s0.val + ki) % cap.val := by
+            rw [← hkiSlotEq]
+            exact hpref.unique _ _ hs₁Lt (Nat.mod_lt _ hpref.pos) hs₁Ne hkiNe (hm₁'.trans hkiMod.symm)
+          have hk₁Eq : k₁ = ki := add_mod_cancel_left hk₁C (hLenS ▸ hkiLt) hSlotEq
+          rw [hk₁Eq, hk₂Eq]
+          by_contra hge
+          have hleK : k ≤ ki := Nat.le_of_not_lt hge
+          have hZeroS : (slots.val.map (·.val))[(s0.val + k) % cap.val]'(by rw [hLenS]; exact Nat.mod_lt _ hpos) = 0 := by
+            simp only [List.getElem_map]; exact hs1Zero
+          rcases Nat.eq_or_lt_of_le hleK with rfl | hltK
+          · simp only [hkiSlotEq] at hkiNe
+            exact hkiNe hZeroS
+          · have hne := hkiPrev k hltK
+            have hkSlotEq : (slot ((hashes.val.map (·.val))[i]'hiH) (slots.val.map (·.val)).length + k) %
+                (slots.val.map (·.val)).length = (s0.val + k) % cap.val := by
+              rw [hLenS, hSlotSame]
+            simp only [hkSlotEq] at hne
+            exact hne hZeroS
+        · have hjOld : j < iter.iter.i := by omega
+          have hiOld : i < iter.iter.i := by omega
+          have hk₁NeS1 : (slot ((hashes.val.map (·.val))[i]'hiH) ((slots.val.map (·.val)).set s1.val eVal.val).length + k₁) %
+              ((slots.val.map (·.val)).set s1.val eVal.val).length ≠ s1.val := by
+            intro hEq
+            rw [hget _ _, ite_eq_left hEq, heMod] at hm₁; omega
+          have hk₂NeS1 : (slot ((hashes.val.map (·.val))[i]'hiH) ((slots.val.map (·.val)).set s1.val eVal.val).length + k₂) %
+              ((slots.val.map (·.val)).set s1.val eVal.val).length ≠ s1.val := by
+            intro hEq
+            rw [hget _ _, ite_eq_left hEq, heMod] at hm₂; omega
+          rw [hget _ _, ite_eq_right hk₁NeS1] at hm₁
+          rw [hget _ _, ite_eq_right hk₂NeS1] at hm₂
+          exact hpref.ordered i j hiOld hjOld hiH hjH hij hHashEq k₁ k₂
+            (by rw [List.length_set] at hk₁; exact hk₁) (by rw [List.length_set] at hk₂; exact hk₂)
+            (by simpa only [List.length_set] using hm₁) (by simpa only [List.length_set] using hm₂)
+    exact ih { iter := { slice := iter.iter.slice, i := iter.iter.i + 1 }, count := cnt1 }
+      (back eVal) out hslice hcnt1Val (by dsimp only; omega) hlen1 hpref1 hcall
+  · rename_i hge
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext0)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective hcall
+    have hiEq : iter.iter.i = hashes.val.length := by
+      have hge' : hashes.val.length ≤ iter.iter.i := by
+        rw [← hslice]; exact Nat.le_of_not_lt (by simpa [Slice.len] using hge)
+      omega
+    refine ⟨hpref.pos, ?_, hpref.unique, ?_, ?_⟩
+    · intro s hs hne
+      obtain ⟨hp, _, hltH, hdv⟩ := hpref.entries s hs hne
+      exact ⟨hp, hltH, hdv⟩
+    · intro i hi
+      exact hpref.reachable i (by simp [hiEq] at hi ⊢; exact hi) hi
+    · intro i j hi hj hij hEq k₁ k₂ hk₁ hk₂ hm₁ hm₂
+      exact hpref.ordered i j (by simp [hiEq] at hi ⊢; exact hi)
+        (by simp [hiEq] at hj ⊢; exact hj) hi hj hij hEq k₁ k₂ hk₁ hk₂ hm₁ hm₂
+
 theorem storageTableSpec : StorageTableSpec := by
-  sorry
+  intro hashes tbl h
+  have hcap := table_capacity h
+  simp only [capacityOK, decide_eq_true_eq] at hcap
+  obtain ⟨hge16, hpow, _⟩ := hcap
+  unfold storage.table at h
+  have hmul := Usize.checked_mul_bv_spec (Slice.len hashes) 2#usize
+  rcases hm : (Slice.len hashes).checked_mul 2#usize with _ | z
+  · simp only [lift, Std.bind_ok, hm, core.option.Option.and_then, core.option.Option.expect, ofOption] at h
+    obtain ⟨_, hf, _⟩ := bind_eq_ok h
+    exact (fail_not_ok hf).elim
+  rw [hm] at hmul
+  simp only [lift, Std.bind_ok, hm, core.option.Option.and_then,
+    core.num.Usize.checked_next_power_of_two.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionUsize.call_once,
+    core.num.Usize.checked_next_power_of_two] at h
+  split at h
+  swap
+  · simp only [core.option.Option.expect, ofOption, Std.bind_ok] at h
+    obtain ⟨_, hf, _⟩ := bind_eq_ok h
+    exact (fail_not_ok hf).elim
+  rename_i hp
+  simp only [core.option.Option.expect, ofOption, Std.bind_ok] at h
+  obtain ⟨slots, hs, h⟩ := bind_eq_ok h
+  obtain ⟨it0, hit0, h⟩ := bind_eq_ok h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold core.slice.Slice.iter at hit0
+  cases Result.ok_injective hit0
+  unfold core.iter.traits.iterator.Iterator.enumerate.trait_default at hiter
+  cases Result.ok_injective hiter
+  set cap := core.cmp.impls.OrdUsize.max (Usize.ofNatCore z.val.nextPowerOfTwo hp) 16#usize
+  have hsp := alloc.vec.from_elem_spec core.clone.CloneU64 0#u64 cap rfl
+  rw [hs, WP.spec_ok] at hsp
+  have hslotsLen : slots.val.length = cap.val := by rw [hsp.1, List.length_replicate]
+  have hlenEq : tbl.val.length = cap.val := (table_loop_length cap _ slots tbl h).trans hslotsLen
+  have hpos : 0 < cap.val := by omega
+  have hpowCap : cap.val.isPowerOfTwo := by rw [← hlenEq]; exact hpow
+  have hpref0 : TablePrefixOK (slots.val.map (·.val)) (hashes.val.map (·.val)) 0 := by
+    refine ⟨by rw [List.length_map, hslotsLen]; exact hpos, ?_, ?_, fun _ hi => by omega, fun _ _ hi => by omega⟩
+    · intro s hs0 hne
+      exfalso; apply hne
+      simp only [hsp.1, List.map_replicate, List.getElem_replicate]; rfl
+    · intro s₁ _ h₁ _ hne
+      exfalso; apply hne
+      simp only [hsp.1, List.map_replicate, List.getElem_replicate]; rfl
+  exact table_loop0_spec hashes cap hpos hpowCap _ slots tbl rfl rfl (Nat.zero_le _) hslotsLen hpref0 h
 /-- Fresh `write_hints_fresh`: writes `HINTS` and `HINT_TABLE` satisfying `BaseHintTableOK` and
 `IndexIntegrity`'s `hintIds` validity clause. -/
 def WriteHintsFreshSpec : Prop :=
@@ -841,8 +2888,6 @@ def WriteHintsFreshSpec : Prop :=
             ∀ id ∈ ids, ∃ n, V.nodes[id]? = some n ∧ (hintKey V.nodes.size V.keys.size n).isSome
 
 
-theorem writeHintsFreshSpec : WriteHintsFreshSpec := by
-  sorry
 /-! ### 3. Proved assembly of `FreshWriterDecodes` from the section specs -/
 
 theorem arena_cells_of_uncached {T : Type} [Leap.EndStatement.ArenaRecord T] {a : verified_arena.Arena T}
@@ -1030,7 +3075,7 @@ theorem fresh_writer_decodes_of_sections
     unfold scope_backend.Storage.node_len verified_arena.Arena.len storage.Base.impl.len at hnlen
     simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hnlen
     cases Result.ok_injective hnlen
-    have hbd := hok.packedBound
+    have hbd := hok.termStoreWF.packed.bounded
     unfold arenaLen at hbd ⊢
     rw [Usize.wrapping_add_val_eq]
     have hlt : input.t.scope.packed.base.len.val + input.t.scope.packed.tail.val.length < 2 ^ UScalarTy.Usize.numBits := by
@@ -2028,8 +4073,2508 @@ theorem fresh_writer_decodes_of_sections
           | _ => exact ih hl.2 (fun j hj => hlt j (List.mem_cons_of_mem _ hj))
     exact hpw _ List.nodup_range (fun _ hi => List.mem_range.mp hi)
   -- Final assembly
-  refine ⟨dir, V, hload, hdecProj, ?_, ⟨hbaseL, hbaseN, hbaseD, hbaseH⟩, hrows⟩
+  refine ⟨dir, V, hload, hdecProj, ?_, ⟨hbaseL, hbaseN, hbaseD, hbaseH⟩, hrows,
+    ⟨hcPacked, hcExtra, hcLA, hcWM, hcNats, hcStrs, hcLevels, hcNames.trans htnVal,
+     hpackRec, hextraRec,
+     fun i hi w hw => by rw [← hlaGet i (by omega) w hw]; exact hu32LA i (by omega),
+     fun i hi w hw => by rw [← hwmGet i (by omega) w hw]; exact hu64WM i (by omega),
+     hdecNat, hdecStr, hbootSec⟩⟩
   refine ⟨⟨dir, hload, hkeysNodup, hlookN, hlookD, hlookL, hdeclsAsc, hdeclBound, hdeclIdx,
     hhintIds, hfreePairwise, fnPairs, hfnPairsDec, hfreeSpecEq ▸ hfnPerm⟩, hmetaAgree, hbootDec.2⟩
+
+
+/-! ### 4. Proved section specs: `writePackedNodesFreshSpec`, `packedDecodeRoundTripSpec`, `writeHintsFreshSpec` -/
+
+namespace PackedNodesFreshProof
+
+section packed_nodes
+
+theorem opt_some_bind_p {α β : Type} (a : α) (f : α → Option β) :
+    (some a >>= f) = f a := rfl
+
+theorem list_mapM_length {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
+    (h : xs.mapM f = some ys) : ys.length = xs.length := by
+  induction xs generalizing ys with
+  | nil => cases h; rfl
+  | cons a tl ih =>
+    simp only [List.mapM_cons] at h
+    obtain ⟨b, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨bs, hbs, h⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj h
+    simp [ih hbs]
+
+theorem list_mapM_getElem {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
+    (h : xs.mapM f = some ys) {i : Nat} (hi : i < xs.length) (hi' : i < ys.length) :
+    f (xs[i]'hi) = some (ys[i]'hi') := by
+  induction xs generalizing ys i with
+  | nil => cases hi
+  | cons a tl ih =>
+    simp only [List.mapM_cons] at h
+    obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨bs, hbs, h⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj h
+    cases i with
+    | zero => exact hb
+    | succ i' => exact ih hbs (by simpa using hi) (by simpa using hi')
+
+theorem option_expect_some {T : Type} {o : Option T} {msg : Str} {x : T}
+    (h : core.option.Option.expect o msg = Result.ok x) : o = some x := by
+  unfold core.option.Option.expect at h
+  cases o with
+  | none => exact (fail_not_ok h).elim
+  | some y => cases Result.ok_injective h; rfl
+
+theorem sec_PACKED_NODES_val : flat.PACKED_NODES.val = PACKED_NODES := by
+  unfold flat.PACKED_NODES PACKED_NODES; scalar_tac
+
+theorem sec_FREE_NAMES_val : flat.FREE_NAMES.val = FREE_NAMES := by
+  unfold flat.FREE_NAMES FREE_NAMES; scalar_tac
+
+theorem sec_FREE_BOUNDS_val : flat.FREE_BOUNDS.val = FREE_BOUNDS := by
+  unfold flat.FREE_BOUNDS FREE_BOUNDS; scalar_tac
+
+theorem inlineFree_val (p : scope_backend.PackedNode) :
+    (Layered.Terms.inlineFree p).val = p.flags.val / 2 := by
+  unfold Layered.Terms.inlineFree
+  rw [Layered.Terms.free_shift_val]
+  change (p.flags.bv >>> (1 % 8)).toNat = p.flags.val / 2
+  rw [BitVec.toNat_ushiftRight, show 1 % 8 = 1 by decide, Nat.shiftRight_eq_div_pow, Nat.pow_one]
+  rfl
+
+theorem inlineFree_le_sat (p : scope_backend.PackedNode) :
+    (Layered.Terms.inlineFree p).val ≤ scope_backend.FREE_SAT.val := by
+  rw [inlineFree_val, Layered.Terms.free_sat_val]
+  have hb : p.flags.val < 256 := by have := p.flags.hBounds; simpa [UScalarTy.numBits] using this
+  have : (127#u8 : U8).val = 127 := by scalar_tac
+  omega
+
+theorem is_free_saturated_iff (p : scope_backend.PackedNode) :
+    scope_backend.PackedNode.is_free_saturated p = Result.ok (decide (¬ Layered.Terms.inlineFree p < scope_backend.FREE_SAT)) := by
+  unfold scope_backend.PackedNode.is_free_saturated
+  rw [Layered.Terms.inline_free_eq, Std.bind_ok]
+  congr 1
+  have hle := inlineFree_le_sat p
+  by_cases h : Layered.Terms.inlineFree p < scope_backend.FREE_SAT
+  · have hlt : (Layered.Terms.inlineFree p).val < scope_backend.FREE_SAT.val := h
+    have hne : Layered.Terms.inlineFree p ≠ scope_backend.FREE_SAT := fun he => by
+      have := congrArg UScalar.val he; omega
+    simp [h, hne]
+  · have hge : ¬ (Layered.Terms.inlineFree p).val < scope_backend.FREE_SAT.val := h
+    have heq : Layered.Terms.inlineFree p = scope_backend.FREE_SAT := UScalar.eq_of_val_eq (by omega)
+    simp [heq]
+
+theorem packedKind_eq_free (pk : scope_backend.PackedKind) :
+    (pk = scope_backend.PackedKind.Free →
+      scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq pk scope_backend.PackedKind.Free = Result.ok true) ∧
+    (pk ≠ scope_backend.PackedKind.Free →
+      scope_backend.PackedKind.Insts.CoreCmpPartialEqPackedKind.eq pk scope_backend.PackedKind.Free = Result.ok false) := by
+  cases pk <;> constructor <;> intro h <;> first | rfl | exact absurd rfl h | cases h
+
+theorem cast_u32_of_usize_val {u : Usize} (h : u.val ≤ U32.max) :
+    (UScalar.cast UScalarTy.U32 u).val = u.val := by
+  rw [UScalar.cast_val_eq]
+  have hlt : u.val < 2 ^ UScalarTy.U32.numBits := by
+    simp only [U32.max, U32.numBits, UScalarTy.numBits] at h ⊢; omega
+  exact Nat.mod_eq_of_lt hlt
+
+theorem termCell_free_iff {s : scope_backend.Storage} {i : Nat} {p : scope_backend.PackedNode}
+    (hp : arenaCell s.packed i = some p) :
+    (p.kind = .Free → termCell s i = some (.Free p.a)) ∧
+    (p.kind ≠ .Free → ∀ v, termCell s i ≠ some (.Free v)) := by
+  unfold termCell
+  rw [hp, opt_some_bind_p]
+  constructor
+  · intro hk; simp [hk]
+  · intro hne v h
+    cases hk : p.kind <;> rw [hk] at h
+    · cases h
+    · exact absurd hk hne
+    · cases h
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+    · cases h
+    · cases h
+    · cases h
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h; cases h
+    · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h; cases h
+
+theorem freeBoundsOK_go_append (mid hi : Nat) (hmid : mid ≤ hi) :
+    ∀ (a b : List (Nat × Nat)) (prev : Option Nat),
+      (∀ p, prev = some p → p < mid) →
+      freeBoundsOK.go mid prev a = true →
+      freeBoundsOK.go hi none b = true →
+      (∀ q ∈ b, mid ≤ q.1) →
+      freeBoundsOK.go hi prev (a ++ b) = true := by
+  intro a
+  induction a with
+  | nil =>
+    intro b prev hprev _ hb hge
+    cases b with
+    | nil => rfl
+    | cons hd tl =>
+      rcases hd with ⟨id, bd⟩
+      simp only [List.nil_append, freeBoundsOK.go, Bool.and_eq_true, decide_eq_true_eq] at hb ⊢
+      have hidGe : mid ≤ id := hge (id, bd) (List.mem_cons_self ..)
+      refine ⟨⟨hb.1.1, hb.1.2.1, fun p hp => Nat.lt_of_lt_of_le (hprev p hp) hidGe⟩, hb.2⟩
+  | cons hd tl ih =>
+    intro b prev hprev ha hb hge
+    rcases hd with ⟨id, bd⟩
+    simp only [List.cons_append, freeBoundsOK.go, Bool.and_eq_true, decide_eq_true_eq] at ha ⊢
+    refine ⟨⟨Nat.lt_of_lt_of_le ha.1.1 hmid, ha.1.2.1, ha.1.2.2⟩, ?_⟩
+    exact ih b (some id) (fun p hp => by cases Option.some.inj hp; exact ha.1.1) ha.2 hb hge
+
+theorem freeBoundsOK_go_cons_strict (hi : Nat) (id bd : Nat) (rest : List (Nat × Nat))
+    (hid : id < hi) (hbd : freeSat ≤ bd)
+    (hrest : freeBoundsOK.go hi none rest = true)
+    (hgt : ∀ q ∈ rest, id < q.1) :
+    freeBoundsOK.go hi none ((id, bd) :: rest) = true := by
+  simp only [freeBoundsOK.go, Bool.and_eq_true, decide_eq_true_eq]
+  refine ⟨⟨hid, hbd, fun _ h => by cases h⟩, ?_⟩
+  cases rest with
+  | nil => rfl
+  | cons hd tl =>
+    rcases hd with ⟨id2, bd2⟩
+    simp only [freeBoundsOK.go, Bool.and_eq_true, decide_eq_true_eq] at hrest ⊢
+    refine ⟨⟨hrest.1.1, hrest.1.2.1, fun p hp => by cases Option.some.inj hp; exact hgt (id2, bd2) (List.mem_cons_self ..)⟩, hrest.2⟩
+
+theorem range'_add_one (a b : Nat) :
+    List.range' a (b + 1) = List.range' a b ++ [a + b] := by
+  induction b generalizing a with
+  | zero => simp
+  | succ b ih =>
+    rw [List.range'_succ, ih (a + 1)]
+    conv => rhs; rw [List.range'_succ, List.cons_append]
+    simp [show a + 1 + b = a + (b + 1) by omega]
+
+theorem range'_zero_eq_range (n : Nat) : List.range' 0 n = List.range n := by
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [range'_add_one, List.range_succ, ih, Nat.zero_add]
+
+theorem list_range_split (n m : Nat) (h : n ≤ m) :
+    List.range m = List.range n ++ List.range' n (m - n) := by
+  have haux : ∀ k, List.range (n + k) = List.range n ++ List.range' n k := by
+    intro k
+    induction k with
+    | zero => simp
+    | succ k ih =>
+      rw [← Nat.add_assoc, List.range_succ, ih, range'_add_one, List.append_assoc]
+  have hm : m = n + (m - n) := by omega
+  conv => lhs; rw [hm]
+  exact haux (m - n)
+
+/-- Shared loop 1 specification for both fresh (`n = 0`) and extending (`n = base.PACKED_NODES`). -/
+theorem write_packed_nodes_loop1_spec {W : Type}
+    (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
+    (input : parse.Input) (hs : SinkFollows wi si abs) (hok : WriterStoreOK input) :
+    ∀ (iter : core.ops.range.Range Usize) (x0 : flat.writer.Writer W)
+      (fn0 fb0 : alloc.vec.Vec U32)
+      (res : (flat.writer.Writer W × alloc.vec.Vec U32 × alloc.vec.Vec U32) ⊕
+        (core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec U32) core.io.error.Error × flat.writer.Writer W)),
+      iter.end.val = arenaLen input.t.scope.packed →
+      iter.start.val ≤ iter.end.val →
+      snapshot.encode.write_packed_nodes_loop1 wi si iter x0 input fn0 fb0 = Result.ok res →
+      match res with
+      | .inr (r, _) => ∀ v, r ≠ .Ok v
+      | .inl (x1, fn1, fb1) =>
+        (∃ fnSuf : List U32,
+          fn1.val = fn0.val ++ fnSuf ∧
+          let fnPairs := (List.range' iter.start.val (iter.end.val - iter.start.val)).filterMap fun i =>
+            match termCell input.t.scope i with
+            | some (.Free v) => some (v.val, i)
+            | _ => none
+          fnSuf.length = 2 * fnPairs.length ∧
+          ∀ k (hk : k < fnPairs.length) (h0 : 2 * k < fnSuf.length) (h1 : 2 * k + 1 < fnSuf.length),
+            (fnSuf[2 * k]'h0).val = fnPairs[k].1 ∧ (fnSuf[2 * k + 1]'h1).val = fnPairs[k].2) ∧
+        (∃ fbSuf : List U32, ∃ fbPairs : List (Nat × Nat),
+          fb1.val = fb0.val ++ fbSuf ∧
+          fbSuf.length = 2 * fbPairs.length ∧
+          (∀ k (hk : k < fbPairs.length) (h0 : 2 * k < fbSuf.length) (h1 : 2 * k + 1 < fbSuf.length),
+            (fbSuf[2 * k]'h0).val = fbPairs[k].1 ∧ (fbSuf[2 * k + 1]'h1).val = fbPairs[k].2) ∧
+          freeBoundsOK.go (arenaLen input.t.scope.packed) none fbPairs = true ∧
+          (∀ q ∈ fbPairs, iter.start.val ≤ q.1) ∧
+          (∀ i (_hi1 : iter.start.val ≤ i) (_hi2 : i < iter.end.val) (p : scope_backend.PackedNode) (e f : U32),
+            e.val = i → arenaCell input.t.scope.packed i = some p →
+            ¬ Layered.Terms.inlineFree p < scope_backend.FREE_SAT →
+            scope_backend.Storage.free_bound_lookup input.t.scope e = Result.ok (some f) →
+            (i, f.val) ∈ fbPairs)) ∧
+        ∀ d0 c0, WriterAt abs x0 d0 c0 →
+          ∃ d1 c1, ∃ ws : List U32,
+            WriterAt abs x1 d1 c1 ∧ d0.length ≤ d1.length ∧
+            (∀ j, j ≠ PACKED_NODES - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+            secView d1 c1 (PACKED_NODES - 1) = secView d0 c0 (PACKED_NODES - 1) ++ leBytes32 ws ∧
+            ws.length = 4 * (iter.end.val - iter.start.val) ∧
+            ∀ i (p : scope_backend.PackedNode), iter.start.val ≤ i → i < iter.end.val →
+              arenaCell input.t.scope.packed i = some p →
+              ∃ rw, scope_backend.PackedNode.to_raw_words p = Result.ok rw ∧
+                (ws.drop (4 * (i - iter.start.val))).take 4 = rw.val := by
+  partial_induct snapshot.encode.write_packed_nodes_loop1
+  intro loop ih iter x0 fn0 fb0 res hend hle hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall1⟩ := bind_eq_ok hcall
+  obtain ⟨hstep, hdone⟩ := range_next_usize hnext
+  by_cases hlt : iter.start.val < iter.end.val
+  · obtain ⟨rfl, hst1, hend1⟩ := hstep hlt
+    obtain ⟨p, hp, hcall1⟩ := bind_eq_ok hcall1
+    have hpCell : arenaCell input.t.scope.packed iter.start.val = some p := by
+      unfold scope_backend.Storage.packed_uncached at hp
+      obtain ⟨er, hg, hr⟩ := bind_eq_ok hp
+      exact arena_uncached_eq hok.packedUncached (by omega) hg hr
+    obtain ⟨pk, hpk, hcall1⟩ := bind_eq_ok hcall1
+    unfold scope_backend.PackedNode.impl.kind at hpk; cases Result.ok_injective hpk
+    obtain ⟨bF, hbF, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨⟨fnMid, iter2⟩, hfnStep, hcall2⟩ := bind_eq_ok hcall1
+    have hidxU32 : (UScalar.cast UScalarTy.U32 iter.start).val = iter.start.val :=
+      cast_u32_of_usize_val (by have := hok.packedBound; omega)
+    have hfnSpec : iter2 = iter1 ∧
+        (p.kind = .Free → fnMid.val = fn0.val ++ [p.a, UScalar.cast .U32 iter.start]) ∧
+        (p.kind ≠ .Free → fnMid.val = fn0.val) := by
+      by_cases hfk : p.kind = .Free
+      · rw [(packedKind_eq_free p.kind).1 hfk] at hbF; cases Result.ok_injective hbF
+        simp only [↓reduceIte] at hfnStep
+        obtain ⟨u, hu, hfnStep⟩ := bind_eq_ok hfnStep
+        unfold scope_backend.PackedNode.unary at hu; cases Result.ok_injective hu
+        obtain ⟨i3, hi3, hfnStep⟩ := bind_eq_ok hfnStep
+        simp only [lift] at hi3; cases Result.ok_injective hi3
+        obtain ⟨b1, hb1, hfnStep⟩ := bind_eq_ok hfnStep
+        have htcF : termCell input.t.scope iter.start.val = some (.Free p.a) :=
+          (termCell_free_iff hpCell).1 hfk
+        have hcanon : scope_backend.Storage.is_canonical_free input.t.scope p.a (UScalar.cast .U32 iter.start) = Result.ok true :=
+          (hok.freeCanon (UScalar.cast .U32 iter.start) p.a (by rw [hidxU32]; omega)).1 (by rw [hidxU32]; exact htcF)
+        rw [hcanon] at hb1; cases Result.ok_injective hb1
+        simp only [↓reduceIte] at hfnStep
+        obtain ⟨v1, hv1, hfnStep⟩ := bind_eq_ok hfnStep
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfnStep)
+        obtain ⟨u2, hu2, hv1⟩ := bind_eq_ok hv1
+        unfold scope_backend.PackedNode.unary at hu2; cases Result.ok_injective hu2
+        obtain ⟨i5, hi5, hv1⟩ := bind_eq_ok hv1
+        simp only [lift] at hi5; cases Result.ok_injective hi5
+        obtain ⟨sl, hsl, hv1⟩ := bind_eq_ok hv1
+        simp only [lift] at hsl; cases Result.ok_injective hsl
+        have hext := Leap.Refinement.Models.vec_extend_from_slice_val (fun _ => rfl) hv1
+        refine ⟨rfl, fun _ => by simpa [Array.to_slice] using hext, fun h => absurd hfk h⟩
+      · rw [(packedKind_eq_free p.kind).2 hfk] at hbF; cases Result.ok_injective hbF
+        simp only [Bool.false_eq_true, ↓reduceIte] at hfnStep
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfnStep)
+        exact ⟨rfl, fun h => absurd h hfk, fun _ => rfl⟩
+    obtain ⟨hiterEq, hfnFree, hfnNotFree⟩ := hfnSpec
+    subst iter2
+    obtain ⟨bSat, hbSat, hcall1⟩ := bind_eq_ok hcall2
+    rw [is_free_saturated_iff] at hbSat; cases Result.ok_injective hbSat
+    obtain ⟨fbMid, hfbStep, hcall1⟩ := bind_eq_ok hcall1
+    have hfbSpec :
+        (¬ Layered.Terms.inlineFree p < scope_backend.FREE_SAT →
+          ∃ bd : U32,
+            scope_backend.Storage.free_bound_lookup input.t.scope (UScalar.cast .U32 iter.start) = Result.ok (some bd) ∧
+            freeSat ≤ bd.val ∧
+            fbMid.val = fb0.val ++ [UScalar.cast .U32 iter.start, bd]) ∧
+        (Layered.Terms.inlineFree p < scope_backend.FREE_SAT → fbMid.val = fb0.val) := by
+      by_cases hsat : Layered.Terms.inlineFree p < scope_backend.FREE_SAT
+      · simp only [hsat, not_true_eq_false, decide_false, Bool.false_eq_true, ↓reduceIte] at hfbStep
+        cases Result.ok_injective hfbStep
+        exact ⟨fun h => absurd hsat h, fun _ => rfl⟩
+      · simp only [hsat, not_false_eq_true, decide_true, ↓reduceIte] at hfbStep
+        obtain ⟨i2, hi2, hfbStep⟩ := bind_eq_ok hfbStep
+        simp only [lift] at hi2; cases Result.ok_injective hi2
+        obtain ⟨o1, ho1, hfbStep⟩ := bind_eq_ok hfbStep
+        obtain ⟨bd, hbd, hfbStep⟩ := bind_eq_ok hfbStep
+        have hoSome : o1 = some bd := option_expect_some hbd
+        rw [hoSome] at ho1
+        obtain ⟨i3, hi3, hfbStep⟩ := bind_eq_ok hfbStep
+        simp only [lift] at hi3; cases Result.ok_injective hi3
+        obtain ⟨sl, hsl, hfbStep⟩ := bind_eq_ok hfbStep
+        simp only [lift] at hsl; cases Result.ok_injective hsl
+        have hext := Leap.Refinement.Models.vec_extend_from_slice_val (fun _ => rfl) hfbStep
+        obtain ⟨p', raw', hp', _, _, _, hsatDec⟩ := hok.termDecodes (UScalar.cast .U32 iter.start) (by rw [hidxU32]; omega)
+        rw [hidxU32, hpCell] at hp'; cases Option.some.inj hp'
+        obtain ⟨f0, hf0, h127, _⟩ := hsatDec hsat
+        have hbdEq : f0 = bd := Option.some.inj (Result.ok_injective (hf0.symm.trans ho1))
+        subst hbdEq
+        exact ⟨fun _ => ⟨f0, ho1, by simpa [freeSat] using h127, by simpa [Array.to_slice] using hext⟩,
+          fun h => absurd h hsat⟩
+    obtain ⟨rwArr, hrw, hcall1⟩ := bind_eq_ok hcall1
+    obtain ⟨slW, hslW, hcall1⟩ := bind_eq_ok hcall1
+    simp only [lift] at hslW; cases Result.ok_injective hslW
+    obtain ⟨⟨r, xmid⟩, hput, hcall1⟩ := bind_eq_ok hcall1
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hcall1
+      intro v hv; cases hv
+    | Ok _ =>
+      have hih := ih iter1 xmid fnMid fbMid res (by rw [hend1]; exact hend) (by rw [hend1]; omega) hcall1
+      cases res with
+      | inr p => exact hih
+      | inl t =>
+        rcases t with ⟨x1, fn1, fb1⟩
+        obtain ⟨hfnIH, hfbIH, hwrIH⟩ := hih
+        constructor
+        · obtain ⟨fnSufR, hfn1Eq, hfnRLen, hfnRAt⟩ := hfnIH
+          have hrangeStep : List.range' iter.start.val (iter.end.val - iter.start.val) =
+              iter.start.val :: List.range' iter1.start.val (iter1.end.val - iter1.start.val) := by
+            have hsub : iter.end.val - iter.start.val = (iter1.end.val - iter1.start.val) + 1 := by
+              rw [hend1]; omega
+            rw [hsub, List.range'_succ, hst1]
+          by_cases hfk : p.kind = .Free
+          · have htcF : termCell input.t.scope iter.start.val = some (.Free p.a) :=
+              (termCell_free_iff hpCell).1 hfk
+            refine ⟨[p.a, UScalar.cast .U32 iter.start] ++ fnSufR,
+              by rw [hfn1Eq, hfnFree hfk, List.append_assoc], ?_, ?_⟩
+            · simp only [hrangeStep, List.filterMap_cons, htcF, List.length_cons, List.length_append]
+              rw [hfnRLen]; dsimp only [List.length]; omega
+            · intro k hk h0 h1
+              simp only [hrangeStep, List.filterMap_cons, htcF] at hk ⊢
+              cases k with
+              | zero =>
+                simp only [Nat.mul_zero, Nat.zero_add, List.cons_append, List.getElem_cons_zero,
+                  List.getElem_cons_succ, hidxU32, and_self]
+              | succ k' =>
+                have hk' : k' < ((List.range' iter1.start.val (iter1.end.val - iter1.start.val)).filterMap fun i =>
+                    match termCell input.t.scope i with
+                    | some (.Free v) => some (v.val, i)
+                    | _ => none).length := by simp [List.length_cons] at hk; exact hk
+                have h0' : 2 * k' < fnSufR.length := by rw [hfnRLen]; omega
+                have h1' : 2 * k' + 1 < fnSufR.length := by rw [hfnRLen]; omega
+                have hpair := hfnRAt k' hk' h0' h1'
+                simpa [Nat.mul_succ, Nat.add_assoc] using hpair
+          · have htcNF : (match termCell input.t.scope iter.start.val with
+                | some (.Free v) => some (v.val, iter.start.val)
+                | _ => none) = none := by
+              cases htc : termCell input.t.scope iter.start.val with
+              | none => rfl
+              | some nd =>
+                cases nd with
+                | Free v => exact absurd htc ((termCell_free_iff hpCell).2 hfk v)
+                | _ => rfl
+            refine ⟨fnSufR, by rw [hfn1Eq, hfnNotFree hfk], ?_, ?_⟩
+            · simp only [hrangeStep, List.filterMap_cons, htcNF]; exact hfnRLen
+            · intro k hk h0 h1
+              simp only [hrangeStep, List.filterMap_cons, htcNF] at hk ⊢
+              exact hfnRAt k hk h0 h1
+        constructor
+        · obtain ⟨fbSufR, fbPairsR, hfb1Eq, hfbRLen, hfbRAt, hfbROK, hfbRGe, hfbRCov⟩ := hfbIH
+          by_cases hsat : Layered.Terms.inlineFree p < scope_backend.FREE_SAT
+          · refine ⟨fbSufR, fbPairsR, by rw [hfb1Eq, hfbSpec.2 hsat], hfbRLen, hfbRAt, hfbROK,
+              fun q hq => by have := hfbRGe q hq; omega, fun i hi1 hi2 p' e f he hp' hsat' hf => ?_⟩
+            by_cases heq : i = iter.start.val
+            · subst heq; rw [hpCell] at hp'; cases Option.some.inj hp'; exact absurd hsat hsat'
+            · exact hfbRCov i (by omega) (by rw [hend1]; exact hi2) p' e f he hp' hsat' hf
+          · obtain ⟨bd, hbdLk, hbdSat, hfbMidEq⟩ := hfbSpec.1 hsat
+            refine ⟨[UScalar.cast .U32 iter.start, bd] ++ fbSufR, (iter.start.val, bd.val) :: fbPairsR,
+              by rw [hfb1Eq, hfbMidEq, List.append_assoc],
+              by rw [List.length_append, List.length_cons, hfbRLen]; dsimp only [List.length]; omega,
+              fun k hk h0 h1 => ?_,
+              freeBoundsOK_go_cons_strict (arenaLen input.t.scope.packed) iter.start.val bd.val fbPairsR
+                (by omega) hbdSat hfbROK (fun q hq => by have := hfbRGe q hq; omega),
+              fun q hq => by
+                rcases List.mem_cons.mp hq with rfl | hq
+                · exact Nat.le_refl _
+                · have := hfbRGe q hq; omega,
+              fun i hi1 hi2 p' e f he hp' hsat' hf => ?_⟩
+            · cases k with
+              | zero =>
+                simp only [Nat.mul_zero, Nat.zero_add, List.cons_append, List.getElem_cons_zero,
+                  List.getElem_cons_succ, hidxU32, and_self]
+              | succ k' =>
+                have hk' : k' < fbPairsR.length := by simpa [List.length_cons] using hk
+                have h0' : 2 * k' < fbSufR.length := by rw [hfbRLen]; omega
+                have h1' : 2 * k' + 1 < fbSufR.length := by rw [hfbRLen]; omega
+                simpa [Nat.mul_succ, Nat.add_assoc] using hfbRAt k' hk' h0' h1'
+            · by_cases heq : i = iter.start.val
+              · subst heq
+                have heEq : e = UScalar.cast .U32 iter.start := UScalar.eq_of_val_eq (by rw [he, hidxU32])
+                rw [heEq] at hf
+                have hfEq : bd = f := Option.some.inj (Result.ok_injective (hbdLk.symm.trans hf))
+                subst hfEq
+                exact List.mem_cons_self ..
+              · exact List.mem_cons_of_mem _ (hfbRCov i (by omega) (by rw [hend1]; exact hi2) p' e f he hp' hsat' hf)
+        · intro d0 c0 hx0
+          obtain ⟨dmid, cmid, hxmid, hdm0, hother1, hsec1⟩ := writer_u32s_view hs hx0 hput
+          rw [show flat.PACKED_NODES.val = PACKED_NODES from sec_PACKED_NODES_val] at hother1 hsec1
+          obtain ⟨d1, c1, wsRest, hx1, hdm1, hother2, hsec2, hlenRest, hcellRest⟩ := hwrIH dmid cmid hxmid
+          have hrwLen : rwArr.val.length = 4 := rwArr.property
+          refine ⟨d1, c1, rwArr.val ++ wsRest, hx1, Nat.le_trans hdm0 hdm1,
+            fun j hj => (hother2 j hj).trans (hother1 j hj),
+            by rw [hsec2, hsec1, List.append_assoc, leBytes32_append]; simp [Array.to_slice],
+            by rw [List.length_append, hrwLen, hlenRest, hst1, hend1]; omega,
+            fun i p' hge hi hcell => ?_⟩
+          by_cases heq : i = iter.start.val
+          · subst heq
+            rw [hpCell] at hcell; cases Option.some.inj hcell
+            refine ⟨rwArr, hrw, ?_⟩
+            simp only [Nat.sub_self, Nat.mul_zero, List.drop_zero]
+            rw [List.take_append_of_le_length (by omega), List.take_of_length_le (by omega)]
+          · have hsub : 4 * (i - iter.start.val) = 4 + 4 * (i - iter1.start.val) := by omega
+            obtain ⟨rw', hrw', htake⟩ := hcellRest i p' (by omega) (by rw [hend1]; exact hi) hcell
+            refine ⟨rw', hrw', ?_⟩
+            rw [hsub, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append, hrwLen, Nat.add_sub_cancel_left]
+            exact htake
+  · obtain ⟨ho, _⟩ := hdone (by omega)
+    rw [ho] at hcall1
+    cases Result.ok_injective hcall1
+    have hsub0 : iter.end.val - iter.start.val = 0 := by omega
+    refine ⟨⟨[], by simp, by simp [hsub0], fun k hk => by simp [hsub0] at hk⟩,
+      ⟨[], [], by simp, rfl, (fun k hk => by simp at hk), rfl, (fun _ h => by cases h),
+        (fun i hi1 hi2 _ _ _ _ _ _ _ => by omega)⟩,
+      fun d0 c0 hx0 => ⟨d0, c0, [], hx0, Nat.le_refl _, (fun _ _ => rfl), by simp [leBytes32],
+        by simp [hsub0], (fun i _ hge hi _ => by omega)⟩⟩
+
+theorem writePackedNodesFreshSpec : WritePackedNodesFreshSpec := by
+  intro W wi si abs input x0 x1 fnames fbounds hs hok hcall d0 c0 hx0
+  unfold snapshot.encode.write_packed_nodes at hcall
+  simp only [Std.bind_ok] at hcall
+  obtain ⟨sc, hsc, hcall⟩ := bind_eq_ok hcall
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hsc; cases Result.ok_injective hsc
+  obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+  have hnVal : n.val = arenaLen input.t.scope.packed := by
+    unfold scope_backend.Storage.node_len at hn
+    exact arena_len_eq hn hok.termStoreWF.packed.bounded
+  obtain ⟨s2, hloop, hcall⟩ := bind_eq_ok hcall
+  have h0val : (0#usize : Usize).val = 0 := by scalar_tac
+  have hspec := write_packed_nodes_loop1_spec wi si abs input hs hok
+    { start := 0#usize, «end» := n } x0 (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) s2
+    hnVal (by dsimp only; omega) hloop
+  cases s2 with
+  | inr p =>
+    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact absurd hOk (hspec (fnames, fbounds))
+  | inl t =>
+    rcases t with ⟨x2, fn1, fb1⟩
+    obtain ⟨hOk, hxEq⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (core.result.Result.Ok.inj hOk)
+    subst hxEq
+    obtain ⟨⟨fnSuf, hfn1Eq, hfnLen, hfnAt⟩, ⟨fbSuf, fbPairs, hfb1Eq, hfbLen, hfbAt, hfbOK, -, hfbCov⟩, hwr⟩ := hspec
+    obtain ⟨d1, c1, ws, hx1, hd01, hother, hsec, hwsLen, hwsAt⟩ := hwr d0 c0 hx0
+    have hfnNil : (alloc.vec.Vec.new U32).val = [] := rfl
+    rw [hfnNil, List.nil_append] at hfn1Eq hfb1Eq
+    have hrangeEq : List.range' (0#usize : Usize).val (n.val - (0#usize : Usize).val) =
+        List.range (arenaLen input.t.scope.packed) := by
+      rw [h0val, Nat.sub_zero, hnVal, range'_zero_eq_range]
+    refine ⟨d1, c1, ws, hx1, hd01, hother, hsec,
+      by rw [hwsLen, h0val, Nat.sub_zero, hnVal],
+      fun i hi p hp => by
+        have hws' := hwsAt i p (by dsimp only; omega) (by dsimp only; omega) hp
+        simpa [h0val] using hws',
+      ⟨(List.range (arenaLen input.t.scope.packed)).filterMap (fun i =>
+          match termCell input.t.scope i with
+          | some (.Free v) => some (v.val, i)
+          | _ => none),
+        by rw [hfn1Eq, hfnLen]; dsimp only; rw [hrangeEq],
+        fun k hk h0 h1 => by
+          have hk' : k < ((List.range' (0#usize : Usize).val (n.val - (0#usize : Usize).val)).filterMap fun i =>
+              match termCell input.t.scope i with
+              | some (.Free v) => some (v.val, i)
+              | _ => none).length := by rwa [hrangeEq]
+          have h0' : 2 * k < fnSuf.length := by rwa [← hfn1Eq]
+          have h1' : 2 * k + 1 < fnSuf.length := by rwa [← hfn1Eq]
+          have hp := hfnAt k hk' h0' h1'
+          have haux : ∀ (l : List U32) (hl : l = fnSuf) (r : List Nat) (hr : r = List.range (arenaLen input.t.scope.packed))
+              (h0l : 2 * k < l.length) (h1l : 2 * k + 1 < l.length)
+              (hkr : k < (r.filterMap fun i => match termCell input.t.scope i with | some (.Free v) => some (v.val, i) | _ => none).length),
+              (l[2 * k]'h0l).val = (fnSuf[2 * k]'h0').val ∧ (l[2 * k + 1]'h1l).val = (fnSuf[2 * k + 1]'h1').val ∧
+              ((r.filterMap fun i => match termCell input.t.scope i with | some (.Free v) => some (v.val, i) | _ => none)[k]'hkr) =
+              (((List.range (arenaLen input.t.scope.packed)).filterMap fun i => match termCell input.t.scope i with | some (.Free v) => some (v.val, i) | _ => none)[k]'hk) := by
+            rintro _ rfl _ rfl _ _ _; exact ⟨rfl, rfl, rfl⟩
+          have ⟨ha, hb, hc⟩ := haux fn1.val hfn1Eq _ hrangeEq h0 h1 hk'
+          exact ⟨ha.trans (hp.1.trans (congrArg Prod.fst hc)), hb.trans (hp.2.trans (congrArg Prod.snd hc))⟩,
+        List.Perm.refl _⟩,
+      ⟨fbPairs, by rw [hfb1Eq, hfbLen],
+        fun k hk h0 h1 => by simpa [hfb1Eq] using hfbAt k hk (by rwa [← hfb1Eq]) (by rwa [← hfb1Eq]),
+        hfbOK,
+        fun i hi p e f he hp hsat hf => hfbCov i (by dsimp only; omega) (by dsimp only; omega) p e f he hp hsat hf⟩⟩
+
+
+end packed_nodes
+
+end PackedNodesFreshProof
+
+theorem writePackedNodesFreshSpec : WritePackedNodesFreshSpec :=
+  PackedNodesFreshProof.writePackedNodesFreshSpec
+
+namespace PackedDecodeRTProof
+
+section packed_rt
+
+private def kindNat : scope_backend.PackedKind → Nat
+  | .Bound => 0
+  | .Free => 1
+  | .«Sort» => 2
+  | .Const => 3
+  | .App => 4
+  | .Lam => 5
+  | .Pi => 6
+  | .Let => 7
+  | .Proj => 8
+  | .Nat => 9
+  | .Str => 10
+
+private theorem packedKind_to_u8_val (k : scope_backend.PackedKind) :
+    ∃ u : U8, scope_backend.PackedKind.to_u8 k = Result.ok u ∧ u.val = kindNat k := by
+  cases k <;> exact ⟨_, rfl, by decide⟩
+
+private theorem opt_some_bind {α β : Type} (a : α) (f : α → Option β) :
+    (some a >>= f) = f a := rfl
+
+private theorem nat_or_shift_eq_add (a b k : Nat) (ha : a < 2 ^ k) :
+    a ||| (b <<< k) = a + b * 2 ^ k := by
+  rw [Nat.shiftLeft_eq]
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_or]
+  have h1and : ∀ n, (1 &&& n != 0) = decide (n % 2 = 1) := by
+    intro n
+    have hmod : 1 &&& n = n % 2 := by
+      rw [Nat.and_comm]; exact Nat.and_two_pow_sub_one_eq_mod n 1
+    rw [hmod]
+    have hlt2 : n % 2 < 2 := Nat.mod_lt n (by decide)
+    rcases (by omega : n % 2 = 0 ∨ n % 2 = 1) with h0 | h1
+    · simp [h0]
+    · simp [h1]
+  have hadd : (a + b * 2 ^ k).testBit i =
+      if i < k then a.testBit i else b.testBit (i - k) := by
+    rw [Nat.testBit, Nat.testBit, Nat.testBit, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow,
+      h1and, h1and, h1and]
+    by_cases hi : i < k
+    · rw [ite_eq_left hi]
+      have hdiv : 2 ^ k = 2 ^ i * 2 ^ (k - i) := by rw [← Nat.pow_add, Nat.add_sub_cancel' (Nat.le_of_lt hi)]
+      have hpos : 0 < 2 ^ i := Nat.pow_pos (by decide)
+      have hmul : (a + b * 2 ^ k) / 2 ^ i = a / 2 ^ i + b * 2 ^ (k - i) := by
+        rw [hdiv, show b * (2 ^ i * 2 ^ (k - i)) = 2 ^ i * (b * 2 ^ (k - i)) by ring,
+          Nat.add_mul_div_left _ _ hpos]
+      have h2 : 2 ^ (k - i) = 2 * 2 ^ (k - i - 1) := by
+        conv => lhs; rw [show k - i = (k - i - 1) + 1 by omega, Nat.pow_succ, Nat.mul_comm]
+      have heven : (b * 2 ^ (k - i)) % 2 = 0 := by
+        rw [h2, show b * (2 * 2 ^ (k - i - 1)) = 2 * (b * 2 ^ (k - i - 1)) by ring, Nat.mul_mod_right]
+      rw [hmul, Nat.add_mod, heven, Nat.add_zero, Nat.mod_mod]
+    · rw [ite_eq_right hi]
+      have hdiv : 2 ^ i = 2 ^ k * 2 ^ (i - k) := by rw [← Nat.pow_add, Nat.add_sub_cancel' (Nat.le_of_not_lt hi)]
+      have hposK : 0 < 2 ^ k := Nat.pow_pos (by decide)
+      rw [hdiv, ← Nat.div_div_eq_div_mul, Nat.add_mul_div_right _ _ hposK, Nat.div_eq_of_lt ha, Nat.zero_add]
+  rw [hadd]
+  by_cases hi : i < k
+  · rw [ite_eq_left hi]
+    have hmul0 : (b * 2 ^ k).testBit i = false := by
+      rw [Nat.testBit, Nat.shiftRight_eq_div_pow, h1and]
+      have hdiv : 2 ^ k = 2 ^ i * 2 ^ (k - i) := by rw [← Nat.pow_add, Nat.add_sub_cancel' (Nat.le_of_lt hi)]
+      have hpos : 0 < 2 ^ i := Nat.pow_pos (by decide)
+      rw [hdiv, show b * (2 ^ i * 2 ^ (k - i)) = (b * 2 ^ (k - i)) * 2 ^ i by ring, Nat.mul_div_cancel _ hpos]
+      have h2 : 2 ^ (k - i) = 2 * 2 ^ (k - i - 1) := by
+        conv => lhs; rw [show k - i = (k - i - 1) + 1 by omega, Nat.pow_succ, Nat.mul_comm]
+      have heven : (b * 2 ^ (k - i)) % 2 = 0 := by
+        rw [h2, show b * (2 * 2 ^ (k - i - 1)) = 2 * (b * 2 ^ (k - i - 1)) by ring, Nat.mul_mod_right]
+      simp [heven]
+    simp [hmul0]
+  · rw [ite_eq_right hi]
+    have ha0 : a.testBit i = false := Nat.testBit_eq_false_of_lt (Nat.lt_of_lt_of_le ha (Nat.pow_le_pow_right (by decide) (Nat.le_of_not_lt hi)))
+    have hmul : (b * 2 ^ k).testBit i = b.testBit (i - k) := by
+      rw [Nat.testBit, Nat.testBit, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow]
+      have hdiv : 2 ^ i = 2 ^ k * 2 ^ (i - k) := by rw [← Nat.pow_add, Nat.add_sub_cancel' (Nat.le_of_not_lt hi)]
+      have hposK : 0 < 2 ^ k := Nat.pow_pos (by decide)
+      rw [hdiv, ← Nat.div_div_eq_div_mul, Nat.mul_div_cancel _ hposK]
+    simp [ha0, hmul]
+
+private theorem packedNode_to_raw_words_spec (p : scope_backend.PackedNode) :
+    ∃ rw : Array U32 4#usize,
+      scope_backend.PackedNode.to_raw_words p = Result.ok rw ∧
+      wordsN rw.val = [p.a.val, p.b.val, p.u.val, kindNat p.kind + p.flags.val * 256 + p.rng.val * 65536] := by
+  obtain ⟨k8, hk8, hkVal⟩ := packedKind_to_u8_val p.kind
+  have hklt : k8.val < 256 := by have := k8.hBounds; simpa [UScalarTy.numBits] using this
+  have hflt : p.flags.val < 256 := by have := p.flags.hBounds; simpa [UScalarTy.numBits] using this
+  have hrlt : p.rng.val < 65536 := by have := p.rng.hBounds; simpa [UScalarTy.numBits] using this
+  have hcastk : (core.convert.num.FromU32U8.from k8).val = k8.val := by
+    unfold core.convert.num.FromU32U8.from
+    change (BitVec.setWidth 32 k8.bv).toNat = k8.bv.toNat
+    rw [BitVec.toNat_setWidth]
+    exact Nat.mod_eq_of_lt (by omega)
+  have hcastf : (UScalar.cast UScalarTy.U32 p.flags).val = p.flags.val := by
+    rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by simp [UScalarTy.numBits]; omega)
+  have hcastr : (UScalar.cast UScalarTy.U32 p.rng).val = p.rng.val := by
+    rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by simp [UScalarTy.numBits]; omega)
+  have hshf : (UScalar.wrapping_shl_IScalar (UScalar.cast UScalarTy.U32 p.flags) 8#i32).val = p.flags.val * 256 := by
+    change ((UScalar.cast UScalarTy.U32 p.flags).bv <<< (8 % 32)).toNat = p.flags.val * 256
+    rw [BitVec.toNat_shiftLeft]
+    have hv : (UScalar.cast UScalarTy.U32 p.flags).bv.toNat = p.flags.val := hcastf
+    rw [hv, show 8 % 32 = 8 by decide, Nat.shiftLeft_eq]
+    exact Nat.mod_eq_of_lt (by simp [UScalarTy.numBits]; omega)
+  have hshr : (UScalar.wrapping_shl_IScalar (UScalar.cast UScalarTy.U32 p.rng) 16#i32).val = p.rng.val * 65536 := by
+    change ((UScalar.cast UScalarTy.U32 p.rng).bv <<< (16 % 32)).toNat = p.rng.val * 65536
+    rw [BitVec.toNat_shiftLeft]
+    have hv : (UScalar.cast UScalarTy.U32 p.rng).bv.toNat = p.rng.val := hcastr
+    rw [hv, show 16 % 32 = 16 by decide, Nat.shiftLeft_eq]
+    exact Nat.mod_eq_of_lt (by simp [UScalarTy.numBits]; omega)
+  have hor1 : (core.convert.num.FromU32U8.from k8 ||| UScalar.wrapping_shl_IScalar (UScalar.cast UScalarTy.U32 p.flags) 8#i32).val =
+      k8.val + p.flags.val * 256 := by
+    rw [UScalar.val_or, hcastk, hshf]
+    simpa [Nat.shiftLeft_eq] using nat_or_shift_eq_add k8.val p.flags.val 8 (by omega)
+  have hor2 : ((core.convert.num.FromU32U8.from k8 ||| UScalar.wrapping_shl_IScalar (UScalar.cast UScalarTy.U32 p.flags) 8#i32) |||
+      UScalar.wrapping_shl_IScalar (UScalar.cast UScalarTy.U32 p.rng) 16#i32).val =
+      kindNat p.kind + p.flags.val * 256 + p.rng.val * 65536 := by
+    rw [UScalar.val_or, hor1, hshr, hkVal]
+    simpa [Nat.shiftLeft_eq] using nat_or_shift_eq_add (kindNat p.kind + p.flags.val * 256) p.rng.val 16 (by rw [← hkVal]; omega)
+  let mwU32 : U32 :=
+    (core.convert.num.FromU32U8.from k8 ||| UScalar.wrapping_shl_IScalar (UScalar.cast UScalarTy.U32 p.flags) 8#i32) |||
+      UScalar.wrapping_shl_IScalar (UScalar.cast UScalarTy.U32 p.rng) 16#i32
+  refine ⟨Aeneas.Std.Array.make 4#usize ([p.a, p.b, p.u, mwU32]), ?_, ?_⟩
+  · unfold scope_backend.PackedNode.to_raw_words
+    rw [hk8]; simp only [lift, Std.bind_ok]; rfl
+  · simp only [wordsN, Aeneas.Std.Array.make, Aeneas.Std.Array.from_val, List.map_cons, List.map_nil, mwU32, hor2]
+
+private theorem u32_and_wideBit_zero_iff (x : U32) :
+    (x &&& 2147483648#u32) = 0#u32 ↔ x.val / wideBit % 2 = 0 := by
+  have hx : x.val < 2 ^ 32 := by have := x.hBounds; simpa [UScalarTy.numBits] using this
+  have hwb : (2147483648#u32 : U32).val = 2 ^ 31 := by decide
+  have h0 : (0#u32 : U32).val = 0 := by decide
+  have hand : (x &&& 2147483648#u32).val = if x.val < 2 ^ 31 then 0 else 2 ^ 31 := by
+    rw [UScalar.val_and, hwb]
+    have htest : ∀ k, (x.val &&& 2 ^ 31).testBit k = (if x.val < 2 ^ 31 then 0 else 2 ^ 31).testBit k := by
+      intro k
+      rw [Nat.testBit_and]
+      by_cases hk : k = 31
+      · subst hk
+        simp only [Nat.testBit_two_pow_self, Bool.and_true]
+        split
+        · rename_i hlt; simp [Nat.testBit_eq_false_of_lt hlt, Nat.zero_testBit]
+        · rename_i hge
+          have hbit : x.val.testBit 31 = true := by
+            rw [Nat.testBit, Nat.shiftRight_eq_div_pow, show x.val / 2 ^ 31 = 1 by omega]; rfl
+          rw [hbit]; decide
+      · have hne : (2 ^ 31).testBit k = false := by
+          rw [Nat.testBit_two_pow]; exact decide_eq_false (Ne.symm hk)
+        rw [hne, Bool.and_false]
+        split
+        · simp [Nat.zero_testBit]
+        · exact hne.symm
+    exact Nat.eq_of_testBit_eq htest
+  unfold wideBit
+  constructor
+  · intro h
+    have hv := congrArg UScalar.val h
+    rw [hand, h0] at hv
+    split at hv <;> omega
+  · intro h
+    apply UScalar.eq_of_val_eq
+    rw [hand, h0, ite_eq_left (by omega)]
+
+private theorem u32_and_low31_val (x : U32) :
+    (x &&& 2147483647#u32).val = x.val % wideBit := by
+  have hx : x.val < 2 ^ 32 := by have := x.hBounds; simpa [UScalarTy.numBits] using this
+  have hm : (2147483647#u32 : U32).val = 2 ^ 31 - 1 := by decide
+  rw [UScalar.val_and, hm, wideBit, Nat.and_two_pow_sub_one_eq_mod]
+
+private theorem u32_and_hex_wide_eq (x : U32) :
+    (x &&& 0x80000000#u32) = (x &&& 2147483648#u32) := rfl
+
+private theorem u32_and_hex_low_eq (x : U32) :
+    (x &&& 0x7fffffff#u32) = (x &&& 2147483647#u32) := rfl
+
+private theorem inlineFree_val (p : scope_backend.PackedNode) :
+    (Layered.Terms.inlineFree p).val = p.flags.val / 2 := by
+  unfold Layered.Terms.inlineFree
+  rw [Layered.Terms.free_shift_val]
+  change (p.flags.bv >>> (1 % 8)).toNat = p.flags.val / 2
+  rw [BitVec.toNat_ushiftRight, show 1 % 8 = 1 by decide, Nat.shiftRight_eq_div_pow, Nat.pow_one]
+  rfl
+
+private theorem list_mapM_length {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
+    (h : xs.mapM f = some ys) : ys.length = xs.length := by
+  induction xs generalizing ys with
+  | nil => cases h; rfl
+  | cons a tl ih =>
+    simp only [List.mapM_cons] at h
+    obtain ⟨b, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨bs, hbs, h⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj h
+    simp [ih hbs]
+
+private theorem list_mapM_getElem {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
+    (h : xs.mapM f = some ys) {i : Nat} (hi : i < xs.length) (hi' : i < ys.length) :
+    f (xs[i]'hi) = some (ys[i]'hi') := by
+  induction xs generalizing ys i with
+  | nil => cases hi
+  | cons a tl ih =>
+    simp only [List.mapM_cons] at h
+    obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨bs, hbs, h⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj h
+    cases i with
+    | zero => exact hb
+    | succ i' => exact ih hbs (by simpa using hi) (by simpa using hi')
+
+private theorem list_mapM_of_forall {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
+    (hlen : xs.length = ys.length)
+    (h : ∀ i (hi : i < xs.length) (hi' : i < ys.length), f (xs[i]'hi) = some (ys[i]'hi')) :
+    xs.mapM f = some ys := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons _ _ => simp at hlen
+  | cons a tl ih =>
+    cases ys with
+    | nil => simp at hlen
+    | cons b bs =>
+      have h0 : f a = some b := by simpa using h 0 (Nat.zero_lt_succ _) (Nat.zero_lt_succ _)
+      have htl := ih (by simpa using hlen) (fun i hi hi' => h (i + 1) (Nat.succ_lt_succ hi) (Nat.succ_lt_succ hi'))
+      simp only [List.mapM_cons, h0, opt_some_bind, htl]; rfl
+
+private theorem u8_and_one_zero_iff (x : U8) :
+    (x &&& 1#u8) = 0#u8 ↔ x.val % 2 = 0 := by
+  have h1 : (1#u8 : U8).val = 1 := by decide
+  have h0 : (0#u8 : U8).val = 0 := by decide
+  have hand : (x &&& 1#u8).val = x.val % 2 := by
+    rw [UScalar.val_and, h1]
+    exact Nat.and_two_pow_sub_one_eq_mod x.val 1
+  constructor
+  · intro h; have := congrArg UScalar.val h; rw [hand, h0] at this; exact this
+  · intro h; apply UScalar.eq_of_val_eq; rw [hand, h0]; exact h
+
+private theorem rawTerm_occurs_pred (raw : RawTerm) :
+    0 < raw.looseBound → raw.Occurs (raw.looseBound - 1) := by
+  induction raw with
+  | bound j =>
+    intro _; simp [RawTerm.looseBound, RawTerm.Occurs]
+  | free _ | sort _ | const _ _ | natLit _ | strLit _ =>
+    intro h; simp [RawTerm.looseBound] at h
+  | app f a ihf iha =>
+    intro h
+    simp only [RawTerm.looseBound] at h ⊢
+    by_cases hle : a.looseBound ≤ f.looseBound
+    · rw [Nat.max_eq_left hle] at h ⊢; exact Or.inl (ihf h)
+    · rw [Nat.max_eq_right (by omega)] at h ⊢; exact Or.inr (iha h)
+  | lam d b ihd ihb =>
+    intro h
+    simp only [RawTerm.looseBound] at h ⊢
+    by_cases hle : b.looseBound - 1 ≤ d.looseBound
+    · rw [Nat.max_eq_left hle] at h ⊢; exact Or.inl (ihd h)
+    · rw [Nat.max_eq_right (by omega)] at h ⊢
+      have hb : 0 < b.looseBound := by omega
+      have hocc := ihb hb
+      have hidx : b.looseBound - 1 - 1 + 1 = b.looseBound - 1 := by omega
+      exact Or.inr (by rw [hidx]; exact hocc)
+  | pi d b ihd ihb =>
+    intro h
+    simp only [RawTerm.looseBound] at h ⊢
+    by_cases hle : b.looseBound - 1 ≤ d.looseBound
+    · rw [Nat.max_eq_left hle] at h ⊢; exact Or.inl (ihd h)
+    · rw [Nat.max_eq_right (by omega)] at h ⊢
+      have hb : 0 < b.looseBound := by omega
+      have hocc := ihb hb
+      have hidx : b.looseBound - 1 - 1 + 1 = b.looseBound - 1 := by omega
+      exact Or.inr (by rw [hidx]; exact hocc)
+  | letE t v b iht ihv ihb =>
+    intro h
+    simp only [RawTerm.looseBound] at h ⊢
+    by_cases h1 : max v.looseBound (b.looseBound - 1) ≤ t.looseBound
+    · rw [Nat.max_eq_left h1] at h ⊢; exact Or.inl (iht h)
+    · rw [Nat.max_eq_right (by omega)] at h ⊢
+      by_cases h2 : b.looseBound - 1 ≤ v.looseBound
+      · rw [Nat.max_eq_left h2] at h ⊢; exact Or.inr (Or.inl (ihv h))
+      · rw [Nat.max_eq_right (by omega)] at h ⊢
+        have hb : 0 < b.looseBound := by omega
+        have hocc := ihb hb
+        have hidx : b.looseBound - 1 - 1 + 1 = b.looseBound - 1 := by omega
+        exact Or.inr (Or.inr (by rw [hidx]; exact hocc))
+  | proj _ _ s ihs =>
+    intro h; exact ihs h
+
+private theorem freeBoundsOK_go_gt {hi : Nat} :
+    ∀ {prev : Option Nat} {xs : List (Nat × Nat)},
+      freeBoundsOK.go hi prev xs = true →
+      ∀ p, prev = some p → ∀ q ∈ xs, p < q.1 := by
+  intro prev xs h
+  induction xs generalizing prev with
+  | nil => intro _ _ _ hmem; cases hmem
+  | cons hd tl ih =>
+    rcases hd with ⟨id, bd⟩
+    simp only [freeBoundsOK.go, Bool.and_eq_true, decide_eq_true_eq] at h
+    intro p hp q hq
+    rcases List.mem_cons.mp hq with rfl | hq
+    · exact h.1.2.2 p hp
+    · exact Nat.lt_trans (h.1.2.2 p hp) (ih h.2 id rfl q hq)
+
+private theorem freeBoundsOK_lookup_of_mem {hi : Nat} {xs : List (Nat × Nat)} {i v : Nat}
+    (hok : freeBoundsOK hi xs = true) (hmem : (i, v) ∈ xs) :
+    xs.lookup i = some v := by
+  unfold freeBoundsOK at hok
+  have hgo : ∀ (prev : Option Nat) (ys : List (Nat × Nat)),
+      freeBoundsOK.go hi prev ys = true → (i, v) ∈ ys → ys.lookup i = some v := by
+    intro prev ys
+    induction ys generalizing prev with
+    | nil => intro _ hm; cases hm
+    | cons hd tl ih =>
+      rcases hd with ⟨a, b⟩
+      intro hg hm
+      simp only [freeBoundsOK.go, Bool.and_eq_true, decide_eq_true_eq] at hg
+      simp only [List.lookup]
+      rcases List.mem_cons.mp hm with heq | htl
+      · cases heq; simp
+      · have hlt : a < i := freeBoundsOK_go_gt hg.2 a rfl (i, v) htl
+        have hne : (i == a) = false := beq_false_of_ne (by omega)
+        rw [hne]
+        exact ih (some a) hg.2 htl
+  exact hgo none xs hok hmem
+
+private def rawToTree : RawTerm → Tree
+  | .bound i => .bound i
+  | .free v => .free v.val
+  | .sort l => .sort l.val
+  | .const nm ls => .const nm.val (ls.map (·.val))
+  | .app f a => .app (rawToTree f) (rawToTree a)
+  | .lam t b => .lam (rawToTree t) (rawToTree b)
+  | .pi t b => .pi (rawToTree t) (rawToTree b)
+  | .letE t v b => .letE (rawToTree t) (rawToTree v) (rawToTree b)
+  | .proj nm idx s => .proj nm.val idx.val (rawToTree s)
+  | .natLit n => .natLit n
+  | .strLit s => .strLit s
+
+private theorem rawToTree_freeBound (raw : RawTerm) : (rawToTree raw).freeBound = raw.freeBound := by
+  induction raw with
+  | bound _ | free _ | sort _ | const _ _ | natLit _ | strLit _ => rfl
+  | app f a ihf iha => simp [rawToTree, Tree.freeBound, RawTerm.freeBound, ihf, iha]
+  | lam t b iht ihb => simp [rawToTree, Tree.freeBound, RawTerm.freeBound, iht, ihb]
+  | pi t b iht ihb => simp [rawToTree, Tree.freeBound, RawTerm.freeBound, iht, ihb]
+  | letE t v b iht ihv ihb => simp [rawToTree, Tree.freeBound, RawTerm.freeBound, iht, ihv, ihb]
+  | proj _ _ s ihs => simp [rawToTree, Tree.freeBound, RawTerm.freeBound, ihs]
+
+private theorem rawToTree_looseBound (raw : RawTerm) : (rawToTree raw).looseBound = raw.looseBound := by
+  induction raw with
+  | bound _ | free _ | sort _ | const _ _ | natLit _ | strLit _ => rfl
+  | app f a ihf iha => simp [rawToTree, Tree.looseBound, RawTerm.looseBound, ihf, iha]
+  | lam t b iht ihb => simp [rawToTree, Tree.looseBound, RawTerm.looseBound, iht, ihb]
+  | pi t b iht ihb => simp [rawToTree, Tree.looseBound, RawTerm.looseBound, iht, ihb]
+  | letE t v b iht ihv ihb => simp [rawToTree, Tree.looseBound, RawTerm.looseBound, iht, ihv, ihb]
+  | proj _ _ s ihs => simp [rawToTree, Tree.looseBound, RawTerm.looseBound, ihs]
+
+private theorem rawToTree_occurs (raw : RawTerm) : ∀ k, (rawToTree raw).Occurs k ↔ raw.Occurs k := by
+  induction raw with
+  | bound _ | free _ | sort _ | const _ _ | natLit _ | strLit _ => intro _; rfl
+  | app f a ihf iha => intro k; simp [rawToTree, Tree.Occurs, RawTerm.Occurs, ihf, iha]
+  | lam t b iht ihb => intro k; simp [rawToTree, Tree.Occurs, RawTerm.Occurs, iht, ihb]
+  | pi t b iht ihb => intro k; simp [rawToTree, Tree.Occurs, RawTerm.Occurs, iht, ihb]
+  | letE t v b iht ihv ihb => intro k; simp [rawToTree, Tree.Occurs, RawTerm.Occurs, iht, ihv, ihb]
+  | proj _ _ s ihs => intro k; exact ihs k
+
+private theorem rawToTree_levels_ok {P : U32 → Prop} {raw : RawTerm} (h : raw.LevelsOK P) :
+    ∀ l ∈ (rawToTree raw).levels, ∃ u : U32, u.val = l ∧ P u := by
+  induction raw with
+  | bound _ | free _ | natLit _ | strLit _ => intro l hl; cases hl
+  | sort u =>
+    intro l hl; simp only [rawToTree, Tree.levels, List.mem_singleton] at hl
+    exact ⟨u, hl.symm, h⟩
+  | const _ ls =>
+    intro l hl; simp only [rawToTree, Tree.levels, List.mem_map] at hl
+    obtain ⟨u, hu, rfl⟩ := hl
+    exact ⟨u, rfl, h u hu⟩
+  | app f a ihf iha =>
+    intro l hl; simp only [rawToTree, Tree.levels, List.mem_append] at hl
+    rcases hl with hl | hl
+    · exact ihf h.1 l hl
+    · exact iha h.2 l hl
+  | lam t b iht ihb =>
+    intro l hl; simp only [rawToTree, Tree.levels, List.mem_append] at hl
+    rcases hl with hl | hl
+    · exact iht h.1 l hl
+    · exact ihb h.2 l hl
+  | pi t b iht ihb =>
+    intro l hl; simp only [rawToTree, Tree.levels, List.mem_append] at hl
+    rcases hl with hl | hl
+    · exact iht h.1 l hl
+    · exact ihb h.2 l hl
+  | letE t v b iht ihv ihb =>
+    intro l hl; simp only [rawToTree, Tree.levels, List.mem_append] at hl
+    rcases hl with (hl | hl) | hl
+    · exact iht h.1 l hl
+    · exact ihv h.2.1 l hl
+    · exact ihb h.2.2 l hl
+  | proj _ _ s ihs => exact ihs h
+
+private theorem levelClosed_of_levelClosedA {L : verified_arena.Arena level_ast.Univ}
+    {levels : Array (LevelView Nat)} (hwf : ArenaWF L)
+    (hlevels : (arenaList L).map (·.map levelView) = levels.toList.map some) :
+    ∀ {u : U32}, Layered.Terms.LevelClosedA (arenaCell L) u → LevelClosed levels u.val := by
+  have hlen : levels.size = arenaLen L := by
+    have h := congrArg List.length hlevels
+    simp only [List.length_map, arenaList, List.length_range, Array.length_toList] at h
+    omega
+  have hcell : ∀ i (u : level_ast.Univ), arenaCell L i = some u → levels[i]? = some (levelView u) := by
+    intro i u hc
+    have hi : i < arenaLen L := hwf.some_lt hc
+    have hget := congrArg (fun l => l[i]?) hlevels
+    simp only [List.getElem?_map, arenaList, List.getElem?_range hi, Option.map_some, hc,
+      List.getElem?_eq_getElem (show i < levels.toList.length by simpa using (by omega : i < levels.size))] at hget
+    have hEq : levels[i]'(by omega) = levelView u := Option.some.inj (Option.some.inj (by simpa using hget.symm))
+    rw [Array.getElem?_eq_getElem (by omega), hEq]
+  intro u hc
+  induction hc with
+  | zero h => exact .zero (hcell _ _ h)
+  | succ h _ ih => exact .succ (hcell _ _ h) ih
+  | max h _ _ iha ihb => exact .max (hcell _ _ h) iha ihb
+  | imax h _ _ iha ihb => exact .imax (hcell _ _ h) iha ihb
+
+private theorem universeArgs_of_list {ls : List U32} {us : expr_ast.universe_args.UniverseArgs}
+    (h : universeArgsOfList ls = some us) :
+    universeArgs us = ls.map (·.val) := by
+  unfold universeArgsOfList at h
+  split at h
+  · rename_i hnil; subst hnil; cases Option.some.inj h; rfl
+  · split at h
+    · cases Option.some.inj h
+      simp [universeArgs, alloc.vec.Vec.val, Slice.from_val]
+    · cases h
+
+private theorem unfolds_of_rawTermDenotes {s : scope_backend.Storage} {nodes : Array (NodeView Nat)}
+    (hwf : ArenaWF s.packed)
+    (hnodes : (termList s).map (·.bind nodeView) = nodes.toList.map some) :
+    ∀ {e : U32} {raw : RawTerm}, RawTermDenotes (termCell s) e raw → Unfolds nodes e.val (rawToTree raw) := by
+  have hlen : nodes.size = arenaLen s.packed := by
+    have h := congrArg List.length hnodes
+    simp only [List.length_map, termList, List.length_range, Array.length_toList] at h
+    omega
+  have hat : ∀ {i : Nat} {nd : expr_ast.Node} {nv : NodeView Nat},
+      termCell s i = some nd → nodeView nd = some nv → nodes[i]? = some nv := by
+    intro i nd nv htc hnv
+    have hi : i < arenaLen s.packed := by
+      unfold termCell at htc
+      obtain ⟨p, hp, _⟩ := Option.bind_eq_some_iff.mp htc
+      exact hwf.some_lt hp
+    have hget := congrArg (fun l => l[i]?) hnodes
+    simp only [List.getElem?_map, termList, List.getElem?_range hi, Option.map_some, htc, Option.bind_some, hnv,
+      List.getElem?_eq_getElem (show i < nodes.toList.length by simpa using (by omega : i < nodes.size))] at hget
+    have hEq : nodes[i]'(by omega) = nv := Option.some.inj (Option.some.inj (by simpa using hget.symm))
+    rw [Array.getElem?_eq_getElem (by omega), hEq]
+  intro e raw hden
+  induction hden with
+  | bound hc => exact .bound (hat hc rfl)
+  | free hc => exact .free (hat hc rfl)
+  | sort hc => exact .sort (hat hc rfl)
+  | const hc =>
+    rename_i nm us
+    have hnv : nodeView (.Const nm us) = some (.const nm.val ((UniverseArgs.toList us).map (·.val))) := by
+      simp only [nodeView, universeArgs, UniverseArgs.toList]
+      cases us <;> rfl
+    exact .const (hat hc hnv)
+  | app hc _ _ ihf iha => exact .app (hat hc rfl) ihf iha
+  | lam hc _ _ iht ihb => exact .lam (hat hc rfl) iht ihb
+  | pi hc _ _ iht ihb => exact .pi (hat hc rfl) iht ihb
+  | letE hc _ _ _ iht ihv ihb => exact .letE (hat hc rfl) iht ihv ihb
+  | proj hc _ ihs => exact .proj (hat hc rfl) ihs
+  | natLit hc => exact .natLit (hat hc rfl)
+  | strLit hc => exact .strLit (hat hc rfl)
+
+private theorem nodeLevels_subset_rawToTree {nd : expr_ast.Node} {nv : NodeView Nat} {raw : RawTerm}
+    {s : scope_backend.Storage} {e : U32}
+    (htc : termCell s e.val = some nd) (hnv : nodeView nd = some nv)
+    (hden : RawTermDenotes (termCell s) e raw) :
+    ∀ l ∈ nodeLevels nv, l ∈ (rawToTree raw).levels := by
+  cases hden with
+  | sort hc =>
+    rw [hc] at htc; cases Option.some.inj htc; cases Option.some.inj hnv
+    intro l hl; exact hl
+  | const hc =>
+    rw [hc] at htc; cases Option.some.inj htc; cases Option.some.inj hnv
+    intro l hl
+    simp only [nodeLevels, rawToTree, Tree.levels, universeArgs, UniverseArgs.toList] at hl ⊢
+    split at hl <;> exact hl
+  | bound hc | free hc | app hc _ _ | lam hc _ _ | pi hc _ _ | letE hc _ _ _ | proj hc _ | natLit hc | strLit hc =>
+    rw [hc] at htc; cases Option.some.inj htc; cases Option.some.inj hnv
+    intro l hl; cases hl
+
+theorem packedDecodeRoundTripSpec : PackedDecodeRoundTripSpec := by
+  intro input b dir keys display levels decls count reg fbPairs
+    hok hcntP hcntE hcntLA hcntWM hcntN hcntS
+    hpacked hextra hlevelArgs hwide hnats hstrs hfb hfbOK hfbCov hlevels
+  have hU32Lt : U32.max < 2 ^ UScalarTy.U32.numBits := by
+    simp [U32.max, U32.numBits, UScalarTy.numBits]
+  -- Per-index decodePacked, decodeNode, decodeMeta
+  have hperIdx : ∀ i (hi : i < arenaLen input.t.scope.packed),
+      ∃ (nv : NodeView Nat) (m : WireMeta) (raw : RawTerm),
+        (termCell input.t.scope i).bind nodeView = some nv ∧
+        decodeNode b dir i = some nv ∧
+        decodeMeta b dir i = some m ∧
+        RawTermDenotes (termCell input.t.scope) (UScalar.ofNatCore i (by have := hok.packedBound; omega)) raw ∧
+        raw.LevelsOK (fun l => l.val < arenaLen input.t.u.levels) ∧
+        MetaSpec levels m (rawToTree raw) := by
+    intro i hi
+    let e : U32 := UScalar.ofNatCore i (by have := hok.packedBound; omega)
+    have heVal : e.val = i := U32.ofNatCore_val_eq _
+    obtain ⟨p, raw, hp, hden, hlvIn, cma, hsatDec⟩ := hok.termDecodes e (by rw [heVal]; exact hi)
+    rw [heVal] at hp
+    obtain ⟨rw, hrw, hwords⟩ := packedNode_to_raw_words_spec p
+    have hrec := hpacked i hi p rw hp hrw
+    rw [hwords] at hrec
+    have hkLe : kindNat p.kind ≤ 10 := by cases p.kind <;> decide
+    have hflt : p.flags.val < 256 := by have := p.flags.hBounds; simpa [UScalarTy.numBits] using this
+    have hrlt : p.rng.val < 65536 := by have := p.rng.hBounds; simpa [UScalarTy.numBits] using this
+    set mw := kindNat p.kind + p.flags.val * 256 + p.rng.val * 65536
+    have hmwK : mw % 256 = kindNat p.kind := by omega
+    have hmwF : mw / 256 % 256 = p.flags.val := by omega
+    have hmwR : mw / 65536 = p.rng.val := by omega
+    have hu16Val : core.num.U16.MAX.val = u16Max := by unfold core.num.U16.MAX U16.rMax u16Max; decide
+    have huAllVal : scope_backend.U_ALL.val = uAll := Layered.Terms.u_all_val
+    -- From RawTermDenotes, termCell input.t.scope i = some nd
+    have htcEx : ∃ nd, termCell input.t.scope i = some nd := by
+      cases hden with
+      | bound hc | free hc | sort hc | const hc | app hc _ _ | lam hc _ _ | pi hc _ _
+      | letE hc _ _ _ | proj hc _ | natLit hc | strLit hc =>
+        rw [heVal] at hc; exact ⟨_, hc⟩
+    obtain ⟨nd, hnd⟩ := htcEx
+    -- Step 1: decodePacked b dir i = some ⟨p.a.val, p.b.val, p.u.val, kindNat p.kind, p.flags.val, p.rng.val⟩
+    have hdecP : decodePacked b dir i = some ⟨p.a.val, p.b.val, p.u.val, kindNat p.kind, p.flags.val, p.rng.val⟩ := by
+      unfold decodePacked
+      rw [hrec]
+      simp only [idx, List.getElem?_cons_zero, List.getElem?_cons_succ, opt_some_bind, hmwK, hmwF, hmwR]
+      have hkNotGt : ¬ (kindNat p.kind > 10) := by omega
+      simp only [hkNotGt, ↓reduceIte]
+      -- Guard 1: rng = u16Max ∧ (u / wideBit % 2 = 0 ∨ u = uAll)
+      have hguard1 : ¬ (p.rng.val = u16Max ∧ (p.u.val / wideBit % 2 = 0 ∨ p.u.val = uAll)) := by
+        rintro ⟨hrEq, hbad⟩
+        have hrMax : p.rng = core.num.U16.MAX := UScalar.eq_of_val_eq (by omega)
+        obtain ⟨huWide, w, hwCell, _, _⟩ := cma.wideBound hrMax
+        have hwLt : (p.u &&& 2147483647#u32).val < arenaLen input.t.scope.wide_masks :=
+          hok.termStoreWF.wide_masks.some_lt hwCell
+        rw [u32_and_low31_val] at hwLt
+        rcases hbad with hz | hall
+        · exact huWide ((u32_and_wideBit_zero_iff p.u).2 hz)
+        · have : p.u.val % wideBit = 2 ^ 31 - 1 := by rw [hall]; decide
+          have := hok.wideMasksBound
+          omega
+      simp only [hguard1, ↓reduceIte]
+      -- Guard 2: unary kinds require b' = 0
+      have hguard2 : (match kindNat p.kind with
+          | 0 | 1 | 2 | 9 | 10 => p.b.val = 0
+          | _ => True) := by
+        cases hk : p.kind with
+        | Bound => have hb0 := cma.unaryB (.inl hk); simp [kindNat, hb0]
+        | Free => have hb0 := cma.unaryB (.inr (.inl hk)); simp [kindNat, hb0]
+        | «Sort» => have hb0 := cma.unaryB (.inr (.inr (.inl hk))); simp [kindNat, hb0]
+        | Nat => have hb0 := cma.unaryB (.inr (.inr (.inr (.inl hk)))); simp [kindNat, hb0]
+        | Str => have hb0 := cma.unaryB (.inr (.inr (.inr (.inr hk)))); simp [kindNat, hb0]
+        | Const | App | Lam | Pi | Let | Proj => trivial
+      -- Guard 3: metadata regime check
+      have hguard3 :
+          (p.rng.val = u16Max → ∃ w : U64, u64At b dir WIDE_MASKS (p.u.val % wideBit) = some w.val ∧ ¬ w.val < u16Max) ∧
+          (p.rng.val ≠ u16Max → p.u.val ≠ uAll → p.u.val / wideBit % 2 ≠ 0 →
+            ∃ mask : U64, u64At b dir WIDE_MASKS (p.u.val % wideBit) = some mask.val ∧
+              ¬ (mask.val < 2 ^ 31 ∨ mask.val = 2 ^ 64 - 1) ∧ ¬ p.rng.val > 64) := by
+        constructor
+        · intro hrEq
+          have hrMax : p.rng = core.num.U16.MAX := UScalar.eq_of_val_eq (by omega)
+          obtain ⟨_, w, hwCell, _, hwGe⟩ := cma.wideBound hrMax
+          have hwLt := hok.termStoreWF.wide_masks.some_lt hwCell
+          rw [u32_and_low31_val] at hwLt hwCell
+          exact ⟨w, hwide (p.u.val % wideBit) hwLt w hwCell, by omega⟩
+        · intro hrEq huA huZ
+          have hrNe : p.rng ≠ core.num.U16.MAX := fun he => hrEq (by rw [he]; exact hu16Val)
+          have huNeAll : p.u ≠ scope_backend.U_ALL := fun he => huA (by rw [he]; exact huAllVal)
+          have huWide : (p.u &&& 2147483648#u32) ≠ 0#u32 := fun he => huZ ((u32_and_wideBit_zero_iff p.u).1 he)
+          rcases cma.mask hrNe with h1 | ⟨h2, _⟩ | ⟨_, _, mask, hmCell, hmGe, hmNeAll, hmP⟩
+          · exact absurd h1 huNeAll
+          · exact absurd h2 huWide
+          · have hmLt := hok.termStoreWF.wide_masks.some_lt hmCell
+            rw [u32_and_low31_val] at hmLt hmCell
+            have hne64 : mask.val ≠ 2 ^ 64 - 1 := fun he => hmNeAll (UScalar.eq_of_val_eq (by
+              rw [he]; unfold scope_backend.ALL_VARIABLES core.num.U64.MAX U64.rMax; decide))
+            have hrLe64 : ¬ (p.rng.val > 64) := by
+              intro hgt
+              have hlb : p.rng.val = raw.looseBound := cma.short hrNe
+              have hocc : raw.Occurs (raw.looseBound - 1) := rawTerm_occurs_pred raw (by omega)
+              have hbit := (hmP hmNeAll (raw.looseBound - 1)).2 hocc
+              omega
+            exact ⟨mask, hwide (p.u.val % wideBit) hmLt mask hmCell, by omega, hrLe64⟩
+      -- Guard 4: payload bounds
+      have hguard4 :
+          ((p.kind = .Let ∨ p.kind = .Proj) → ¬ p.b.val ≥ dir.countOf EXTRA) ∧
+          (p.kind = .Nat → ¬ p.a.val ≥ dir.countOf NATS) ∧
+          (p.kind = .Str → ¬ p.a.val ≥ dir.countOf STRS) ∧
+          (p.kind = .Const → ¬ (p.b.val = 0 ∨ p.b.val / wideBit % 2 = 1) →
+            ∃ len xs, u32At b dir LEVEL_ARGS (p.b.val - 1) = some len ∧
+              u32Slice b dir LEVEL_ARGS (p.b.val - 1 + 1) len = some xs) := by
+        unfold termCell at hnd
+        rw [hp, opt_some_bind] at hnd
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · rintro (hk | hk) <;> rw [hk] at hnd <;>
+          · obtain ⟨pair, hpair, _⟩ := Option.bind_eq_some_iff.mp hnd
+            have hlt := hok.termStoreWF.extra.some_lt hpair
+            omega
+        · intro hk; rw [hk] at hnd
+          obtain ⟨n, hn, _⟩ := Option.bind_eq_some_iff.mp hnd
+          have hlt := hok.termStoreWF.nats.some_lt hn; omega
+        · intro hk; rw [hk] at hnd
+          obtain ⟨st, hst, _⟩ := Option.bind_eq_some_iff.mp hnd
+          have hlt := hok.termStoreWF.strs.some_lt hst; omega
+        · intro hk hcond; rw [hk] at hnd
+          obtain ⟨ls, hls, _⟩ := Option.bind_eq_some_iff.mp hnd
+          have hpbNe0 : p.b ≠ 0#u32 := fun he => hcond (Or.inl (by rw [he]; rfl))
+          have hpbNotW : (p.b &&& 0x80000000#u32) = 0#u32 := by
+            rw [u32_and_hex_wide_eq, u32_and_wideBit_zero_iff]
+            have : p.b.val / wideBit % 2 < 2 := Nat.mod_lt _ (by decide)
+            omega
+          unfold constLevels at hls
+          simp only [hpbNe0, ↓reduceIte, hpbNotW] at hls
+          obtain ⟨len, hlenCell, hmapL⟩ := Option.bind_eq_some_iff.mp hls
+          have hoffLt := hok.termStoreWF.level_args.some_lt hlenCell
+          refine ⟨len.val, ls.map (·.val), hlevelArgs (p.b.val - 1) hoffLt len hlenCell, ?_⟩
+          have hsliceBound : (p.b.val - 1) + 1 + len.val ≤ (dir.hi LEVEL_ARGS - dir.lo LEVEL_ARGS) / 4 := by
+            have hdiv : (dir.hi LEVEL_ARGS - dir.lo LEVEL_ARGS) / 4 = dir.countOf LEVEL_ARGS := by
+              simp only [Directory.hi, Directory.lo, Directory.rangeOf, Nat.add_sub_cancel_left]
+              have hw4 : widths.getD (LEVEL_ARGS - 1) 0 = 4 := by decide
+              rw [hw4, Nat.mul_div_cancel _ (by decide)]
+            rw [hdiv, hcntLA]
+            cases hlv : len.val with
+            | zero => omega
+            | succ k =>
+              have hlenLs : ls.length = k + 1 := by rw [list_mapM_length hmapL, List.length_range, hlv]
+              have hlast := list_mapM_getElem hmapL (i := k) (by rw [List.length_range, hlv]; omega) (by omega)
+              simp only [List.getElem_range] at hlast
+              have hlt := hok.termStoreWF.level_args.some_lt hlast
+              omega
+          unfold u32Slice
+          rw [ite_eq_left hsliceBound]
+          have hlenLs : ls.length = len.val := by rw [list_mapM_length hmapL, List.length_range]
+          apply list_mapM_of_forall (by simp [hlenLs])
+          intro j hj hj'
+          have hjR : j < len.val := by simpa using hj
+          have hcellJ := list_mapM_getElem hmapL (i := j) (by rw [List.length_range]; exact hjR) (by omega)
+          simp only [List.getElem_range] at hcellJ
+          have hjLt := hok.termStoreWF.level_args.some_lt hcellJ
+          have hu := hlevelArgs (p.b.val - 1 + 1 + j) hjLt (ls[j]'(by omega)) hcellJ
+          simpa [List.getElem_range, List.getElem_map] using hu
+      -- Discharge decodePacked directly by splitting the two conditions & p.kind
+      let recP : PackedRecord := ⟨p.a.val, p.b.val, p.u.val, kindNat p.kind, p.flags.val, p.rng.val⟩
+      have hfinish4 : (match kindNat p.kind with
+          | 7 | 8 => if p.b.val ≥ dir.countOf EXTRA then none else pure recP
+          | 3 =>
+            if p.b.val = 0 ∨ p.b.val / wideBit % 2 = 1 then pure recP
+            else do
+              let off := p.b.val - 1
+              let len ← u32At b dir LEVEL_ARGS off
+              let _ ← u32Slice b dir LEVEL_ARGS (off + 1) len
+              pure recP
+          | 9 => if p.a.val ≥ dir.countOf NATS then none else pure recP
+          | 10 => if p.a.val ≥ dir.countOf STRS then none else pure recP
+          | _ => pure recP) = some recP := by
+        cases hk : p.kind with
+        | Bound | Free | «Sort» | App | Lam | Pi => rfl
+        | Let => simp [kindNat, hguard4.1 (Or.inl hk)]
+        | Proj => simp [kindNat, hguard4.1 (Or.inr hk)]
+        | Nat => simp [kindNat, hguard4.2.1 hk]
+        | Str => simp [kindNat, hguard4.2.2.1 hk]
+        | Const =>
+          simp only [kindNat]
+          by_cases hcond : p.b.val = 0 ∨ p.b.val / wideBit % 2 = 1
+          · simp [hcond]
+          · obtain ⟨len, xs, hlenU, hxsU⟩ := hguard4.2.2.2 hk hcond
+            simp [hcond, hlenU, hxsU, opt_some_bind]
+      have hstep3 : ∀ (body : Option PackedRecord), body = some ⟨p.a.val, p.b.val, p.u.val, kindNat p.kind, p.flags.val, p.rng.val⟩ →
+          (if p.rng.val = u16Max then do
+              let w ← u64At b dir WIDE_MASKS (p.u.val % wideBit)
+              if w < u16Max then do none; body else body
+            else if p.u.val = uAll then body
+            else if p.u.val / wideBit % 2 = 0 then body
+            else do
+              let mask ← u64At b dir WIDE_MASKS (p.u.val % wideBit)
+              if mask < 2 ^ 31 ∨ mask = 2 ^ 64 - 1 then do none; body
+              else if p.rng.val > 64 then do none; body else body) =
+            some ⟨p.a.val, p.b.val, p.u.val, kindNat p.kind, p.flags.val, p.rng.val⟩ := by
+        intro body hbody
+        by_cases hrEq : p.rng.val = u16Max
+        · obtain ⟨w, hwU, hwGe⟩ := hguard3.1 hrEq
+          simp [hrEq, hwU, hwGe, opt_some_bind, hbody]
+        · simp only [hrEq, ↓reduceIte]
+          by_cases huA : p.u.val = uAll
+          · simp [huA, hbody]
+          · simp only [huA, ↓reduceIte]
+            by_cases huZ : p.u.val / wideBit % 2 = 0
+            · simp [huZ, hbody]
+            · obtain ⟨mask, hmU, hmOk, hrLe⟩ := hguard3.2 hrEq huA huZ
+              have hmOk' : ¬ (mask.val < 2 ^ 31 ∨ mask.val = 2 ^ 64 - 1) := hmOk
+              simp only [huZ, ↓reduceIte, hmU, opt_some_bind, hmOk', hrLe, hbody]
+      have hstep2 : ∀ (body : Option PackedRecord), body = some ⟨p.a.val, p.b.val, p.u.val, kindNat p.kind, p.flags.val, p.rng.val⟩ →
+          (match kindNat p.kind with
+            | 0 | 1 | 2 | 9 | 10 => if p.b.val ≠ 0 then do none; body else body
+            | _ => body) = some ⟨p.a.val, p.b.val, p.u.val, kindNat p.kind, p.flags.val, p.rng.val⟩ := by
+        intro body hbody
+        cases hk : p.kind <;> simp only [hk, kindNat] at hguard2 hbody ⊢ <;> simp [hguard2, hbody]
+      exact hstep2 _ (hstep3 _ hfinish4)
+    -- Step 2: decodeNode b dir i = some nv and (termCell input.t.scope i).bind nodeView = some nv
+    have hdecNode : ∃ nv, nodeView nd = some nv ∧ decodeNode b dir i = some nv := by
+      have hnd' := hnd
+      unfold termCell at hnd'
+      rw [hp, opt_some_bind] at hnd'
+      unfold decodeNode
+      rw [hdecP, opt_some_bind]
+      cases hk : p.kind with
+      | Bound => rw [hk] at hnd'; cases Option.some.inj hnd'; exact ⟨.bound p.a.val, rfl, rfl⟩
+      | Free => rw [hk] at hnd'; cases Option.some.inj hnd'; exact ⟨.free p.a.val, rfl, rfl⟩
+      | «Sort» => rw [hk] at hnd'; cases Option.some.inj hnd'; exact ⟨.sort p.a.val, rfl, rfl⟩
+      | App => rw [hk] at hnd'; cases Option.some.inj hnd'; exact ⟨.app p.a.val p.b.val, rfl, rfl⟩
+      | Lam => rw [hk] at hnd'; cases Option.some.inj hnd'; exact ⟨.lam p.a.val p.b.val, rfl, rfl⟩
+      | Pi => rw [hk] at hnd'; cases Option.some.inj hnd'; exact ⟨.pi p.a.val p.b.val, rfl, rfl⟩
+      | Let =>
+        rw [hk] at hnd'
+        obtain ⟨pair, hpair, hnd'⟩ := Option.bind_eq_some_iff.mp hnd'
+        have hplen : pair.val.length = 2 := pair.property
+        obtain ⟨v, hv, hnd'⟩ := Option.bind_eq_some_iff.mp hnd'
+        obtain ⟨b2, hb2, hnd'⟩ := Option.bind_eq_some_iff.mp hnd'
+        cases Option.some.inj hnd'
+        have hlt := hok.termStoreWF.extra.some_lt hpair
+        have hrecE := hextra p.b.val hlt pair hpair
+        have hvEq : wordsN pair.val = [v.val, b2.val] := by
+          rcases hpv : pair.val with _ | ⟨x0, _ | ⟨x1, _ | _⟩⟩ <;> simp [hpv] at hplen
+          simp only [hpv, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hv hb2
+          subst hv; subst hb2; simp [wordsN]
+        rw [hvEq] at hrecE
+        refine ⟨.letE p.a.val v.val b2.val, rfl, ?_⟩
+        simp [kindNat, hrecE, idx]
+      | Proj =>
+        rw [hk] at hnd'
+        obtain ⟨pair, hpair, hnd'⟩ := Option.bind_eq_some_iff.mp hnd'
+        have hplen : pair.val.length = 2 := pair.property
+        obtain ⟨n, hn, hnd'⟩ := Option.bind_eq_some_iff.mp hnd'
+        obtain ⟨k2, hk2, hnd'⟩ := Option.bind_eq_some_iff.mp hnd'
+        cases Option.some.inj hnd'
+        have hlt := hok.termStoreWF.extra.some_lt hpair
+        have hrecE := hextra p.b.val hlt pair hpair
+        have hvEq : wordsN pair.val = [n.val, k2.val] := by
+          rcases hpv : pair.val with _ | ⟨x0, _ | ⟨x1, _ | _⟩⟩ <;> simp [hpv] at hplen
+          simp only [hpv, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hn hk2
+          subst hn; subst hk2; simp [wordsN]
+        rw [hvEq] at hrecE
+        refine ⟨.proj n.val k2.val p.a.val, rfl, ?_⟩
+        simp [kindNat, hrecE, idx]
+      | Nat =>
+        rw [hk] at hnd'
+        obtain ⟨n, hn, hnd'⟩ := Option.bind_eq_some_iff.mp hnd'
+        cases Option.some.inj hnd'
+        have hlt := hok.termStoreWF.nats.some_lt hn
+        refine ⟨.natLit n.val, rfl, ?_⟩
+        simp [kindNat, hnats p.a.val hlt n hn]
+      | Str =>
+        rw [hk] at hnd'
+        obtain ⟨st, hst, hnd'⟩ := Option.bind_eq_some_iff.mp hnd'
+        cases Option.some.inj hnd'
+        have hlt := hok.termStoreWF.strs.some_lt hst
+        refine ⟨.strLit st, rfl, ?_⟩
+        simp [kindNat, hstrs p.a.val hlt st hst]
+      | Const =>
+        rw [hk] at hnd'
+        obtain ⟨ls, hls, hnd'⟩ := Option.bind_eq_some_iff.mp hnd'
+        obtain ⟨us, hus, hnd'⟩ := Option.bind_eq_some_iff.mp hnd'
+        cases Option.some.inj hnd'
+        have hua := universeArgs_of_list hus
+        refine ⟨.const p.a.val (ls.map (·.val)), by simp [nodeView, hua], ?_⟩
+        simp only [kindNat]
+        unfold constLevels at hls
+        by_cases hb0 : p.b = 0#u32
+        · simp only [hb0, ↓reduceIte] at hls
+          cases Option.some.inj hls
+          have hb0v : p.b.val = 0 := by rw [hb0]; rfl
+          simp only [hb0v, ↓reduceIte, List.map_nil]; rfl
+        · have hb0v : p.b.val ≠ 0 := fun h => hb0 (UScalar.eq_of_val_eq h)
+          simp only [hb0, ↓reduceIte] at hls
+          simp only [hb0v, ↓reduceIte]
+          by_cases hbw : (p.b &&& 0x80000000#u32) ≠ 0#u32
+          · rw [ite_eq_left hbw] at hls
+            cases Option.some.inj hls
+            have hbw1 : p.b.val / wideBit % 2 = 1 := by
+              have hnz : p.b.val / wideBit % 2 ≠ 0 := fun h => hbw ((u32_and_wideBit_zero_iff p.b).2 h)
+              have : p.b.val / wideBit % 2 < 2 := Nat.mod_lt _ (by decide)
+              omega
+            simp only [hbw1, ↓reduceIte, List.map_cons, List.map_nil,
+              u32_and_low31_val]; rfl
+          · rw [ite_eq_right hbw] at hls
+            have hbw0 : p.b.val / wideBit % 2 = 0 :=
+              (u32_and_wideBit_zero_iff p.b).1 (Classical.not_not.mp hbw)
+            have hbwNe1 : p.b.val / wideBit % 2 ≠ 1 := by omega
+            simp only [hbwNe1, ↓reduceIte]
+            obtain ⟨len, hlenCell, hmapL⟩ := Option.bind_eq_some_iff.mp hls
+            have hoffLt := hok.termStoreWF.level_args.some_lt hlenCell
+            rw [hlevelArgs (p.b.val - 1) hoffLt len hlenCell, opt_some_bind]
+            have hsliceBound : (p.b.val - 1) + 1 + len.val ≤ (dir.hi LEVEL_ARGS - dir.lo LEVEL_ARGS) / 4 := by
+              have hdiv : (dir.hi LEVEL_ARGS - dir.lo LEVEL_ARGS) / 4 = dir.countOf LEVEL_ARGS := by
+                simp only [Directory.hi, Directory.lo, Directory.rangeOf, Nat.add_sub_cancel_left]
+                have hw4 : widths.getD (LEVEL_ARGS - 1) 0 = 4 := by decide
+                rw [hw4, Nat.mul_div_cancel _ (by decide)]
+              rw [hdiv, hcntLA]
+              cases hlv : len.val with
+              | zero => omega
+              | succ k =>
+                have hlenLs : ls.length = k + 1 := by rw [list_mapM_length hmapL, List.length_range, hlv]
+                have hlast := list_mapM_getElem hmapL (i := k) (by rw [List.length_range, hlv]; omega) (by omega)
+                simp only [List.getElem_range] at hlast
+                have hlt := hok.termStoreWF.level_args.some_lt hlast
+                omega
+            have hsliceEq : u32Slice b dir LEVEL_ARGS (p.b.val - 1 + 1) len.val = some (ls.map (·.val)) := by
+              unfold u32Slice
+              rw [ite_eq_left hsliceBound]
+              have hlenLs : ls.length = len.val := by rw [list_mapM_length hmapL, List.length_range]
+              apply list_mapM_of_forall (by simp [hlenLs])
+              intro j hj hj'
+              have hjR : j < len.val := by simpa using hj
+              have hcellJ := list_mapM_getElem hmapL (i := j) (by rw [List.length_range]; exact hjR) (by omega)
+              simp only [List.getElem_range] at hcellJ
+              have hjLt := hok.termStoreWF.level_args.some_lt hcellJ
+              have hu := hlevelArgs (p.b.val - 1 + 1 + j) hjLt (ls[j]'(by omega)) hcellJ
+              simpa [List.getElem_range, List.getElem_map] using hu
+            rw [hsliceEq, opt_some_bind]; rfl
+    obtain ⟨nv, hnv, hdecN⟩ := hdecNode
+    -- Step 3: decodeMeta b dir i = some m and MetaSpec levels m (rawToTree raw)
+    have hfreePart : (if p.flags.val / 2 < freeSat then pure (p.flags.val / 2)
+        else do let fb ← freeBoundPairs b dir; fb.lookup i) = some raw.freeBound := by
+      have hif := inlineFree_val p
+      have hfsVal : scope_backend.FREE_SAT.val = freeSat := by
+        rw [Layered.Terms.free_sat_val]; unfold freeSat; decide
+      by_cases hltF : p.flags.val / 2 < freeSat
+      · simp only [hltF, ↓reduceIte]
+        have hltU8 : Layered.Terms.inlineFree p < scope_backend.FREE_SAT := by
+          change (Layered.Terms.inlineFree p).val < scope_backend.FREE_SAT.val; omega
+        have := cma.freeInline hltU8
+        rw [hif] at this; exact congrArg some this
+      · simp only [hltF, ↓reduceIte, hfb, opt_some_bind]
+        have hnsat : ¬ Layered.Terms.inlineFree p < scope_backend.FREE_SAT := by
+          intro hltU8; have : (Layered.Terms.inlineFree p).val < scope_backend.FREE_SAT.val := hltU8; omega
+        obtain ⟨f, hflk, _, hfRaw⟩ := hsatDec hnsat
+        have hmem := hfbCov i hi p e f heVal hp hnsat hflk
+        rw [← hfRaw]
+        exact freeBoundsOK_lookup_of_mem hfbOK hmem
+    have hpolyPart : decide (p.flags.val % 2 = 1) = false →
+        ∀ l ∈ (rawToTree raw).levels, LevelClosed levels l := by
+      intro hpf l hl
+      have hmod0 : p.flags.val % 2 = 0 := by
+        have hne : p.flags.val % 2 ≠ 1 := by simpa using hpf
+        omega
+      have hand0 : (p.flags &&& 1#u8) = 0#u8 := (u8_and_one_zero_iff p.flags).2 hmod0
+      obtain ⟨u, rfl, hcl⟩ := rawToTree_levels_ok (cma.poly hand0) l hl
+      exact levelClosed_of_levelClosedA hok.levelsWF hlevels hcl
+    have hdecMeta : ∃ m, decodeMeta b dir i = some m ∧ MetaSpec levels m (rawToTree raw) := by
+      unfold decodeMeta
+      rw [hdecP, opt_some_bind]
+      dsimp only
+      have hfreeStep : (if p.flags.val / 2 < freeSat then (pure (p.flags.val / 2) : Option Nat)
+          else do let fb ← freeBoundPairs b dir; fb.lookup i) = some raw.freeBound := hfreePart
+      have hjp : ∀ (jp : Nat → Option WireMeta),
+          (if p.flags.val / 2 < freeSat then do let free ← pure (p.flags.val / 2); jp free
+           else do let fb ← freeBoundPairs b dir; let free ← fb.lookup i; jp free) = jp raw.freeBound := by
+        intro jp
+        by_cases hltF : p.flags.val / 2 < freeSat
+        · simp only [hltF, ↓reduceIte] at hfreeStep ⊢
+          have hEq : p.flags.val / 2 = raw.freeBound := Option.some.inj hfreeStep
+          rw [hEq]; rfl
+        · simp only [hltF, ↓reduceIte, hfb, opt_some_bind] at hfreeStep ⊢
+          rw [hfreeStep]; rfl
+      rw [hjp]
+      by_cases hrEq : p.rng.val = u16Max
+      · simp only [hrEq, ↓reduceIte]
+        have hrMax : p.rng = core.num.U16.MAX := UScalar.eq_of_val_eq (by omega)
+        obtain ⟨_, w, hwCell, hwEq, _⟩ := cma.wideBound hrMax
+        have hwLt := hok.termStoreWF.wide_masks.some_lt hwCell
+        rw [u32_and_low31_val] at hwLt hwCell
+        rw [hwide (p.u.val % wideBit) hwLt w hwCell, opt_some_bind]
+        exact ⟨⟨w.val, 2 ^ 64 - 1, raw.freeBound, decide (p.flags.val % 2 = 1)⟩, rfl,
+          (rawToTree_freeBound raw).symm, hwEq.trans (rawToTree_looseBound raw).symm,
+          fun hne => absurd rfl hne, hpolyPart⟩
+      · simp only [hrEq, ↓reduceIte]
+        have hrNe : p.rng ≠ core.num.U16.MAX := fun he => hrEq (by rw [he]; exact hu16Val)
+        have hshort := cma.short hrNe
+        by_cases huA : p.u.val = uAll
+        · simp only [huA, ↓reduceIte]
+          exact ⟨⟨p.rng.val, 2 ^ 64 - 1, raw.freeBound, decide (p.flags.val % 2 = 1)⟩, rfl,
+            (rawToTree_freeBound raw).symm, hshort.trans (rawToTree_looseBound raw).symm,
+            fun hne => absurd rfl hne, hpolyPart⟩
+        · simp only [huA, ↓reduceIte]
+          have huNeAll : p.u ≠ scope_backend.U_ALL := fun he => huA (by rw [he]; exact huAllVal)
+          by_cases huZ : p.u.val / wideBit % 2 = 0
+          · simp only [huZ, ↓reduceIte]
+            have huAnd0 : (p.u &&& 2147483648#u32) = 0#u32 := (u32_and_wideBit_zero_iff p.u).2 huZ
+            rcases cma.mask hrNe with h1 | ⟨_, hmP⟩ | ⟨h3, _⟩
+            · exact absurd h1 huNeAll
+            · refine ⟨⟨p.rng.val, p.u.val, raw.freeBound, decide (p.flags.val % 2 = 1)⟩, rfl,
+                (rawToTree_freeBound raw).symm, hshort.trans (rawToTree_looseBound raw).symm,
+                fun _ j => ?_, hpolyPart⟩
+              have hcast : (core.convert.num.FromU64U32.from p.u).val = p.u.val := by
+                unfold core.convert.num.FromU64U32.from
+                change (BitVec.setWidth 64 p.u.bv).toNat = p.u.bv.toNat
+                rw [BitVec.toNat_setWidth]
+                have : p.u.val < 2 ^ 32 := by have := p.u.hBounds; simpa [UScalarTy.numBits] using this
+                exact Nat.mod_eq_of_lt (by omega)
+              have hneAll : core.convert.num.FromU64U32.from p.u ≠ scope_backend.ALL_VARIABLES := by
+                intro he
+                have hv := congrArg UScalar.val he
+                rw [hcast] at hv
+                have : p.u.val < 2 ^ 32 := by have := p.u.hBounds; simpa [UScalarTy.numBits] using this
+                have hall64 : scope_backend.ALL_VARIABLES.val = 2 ^ 64 - 1 := by
+                  unfold scope_backend.ALL_VARIABLES core.num.U64.MAX U64.rMax; decide
+                omega
+              rw [← hcast, rawToTree_occurs]
+              exact hmP hneAll j
+            · exact absurd huAnd0 h3
+          · simp only [huZ, ↓reduceIte]
+            have huWide : (p.u &&& 2147483648#u32) ≠ 0#u32 := fun he => huZ ((u32_and_wideBit_zero_iff p.u).1 he)
+            rcases cma.mask hrNe with h1 | ⟨h2, _⟩ | ⟨_, _, mask, hmCell, _, hmNeAll, hmP⟩
+            · exact absurd h1 huNeAll
+            · exact absurd h2 huWide
+            · have hmLt := hok.termStoreWF.wide_masks.some_lt hmCell
+              rw [u32_and_low31_val] at hmLt hmCell
+              rw [hwide (p.u.val % wideBit) hmLt mask hmCell, opt_some_bind]
+              refine ⟨⟨p.rng.val, mask.val, raw.freeBound, decide (p.flags.val % 2 = 1)⟩, rfl,
+                (rawToTree_freeBound raw).symm, hshort.trans (rawToTree_looseBound raw).symm,
+                fun _ j => ?_, hpolyPart⟩
+              rw [rawToTree_occurs]; exact hmP hmNeAll j
+    obtain ⟨m, hdecM, hmSpec⟩ := hdecMeta
+    exact ⟨nv, m, raw, by rw [hnd, Option.bind_some, hnv], hdecN, hdecM, hden, hlvIn, hmSpec⟩
+  -- Assemble decodeAll for decodeNode and decodeMeta
+  have hdecNodes : ∃ ns : List (NodeView Nat),
+      (List.range (dir.countOf PACKED_NODES)).mapM (decodeNode b dir) = some ns := by
+    have hrec : ∀ k (hk : k ≤ arenaLen input.t.scope.packed),
+        ∃ ns, (List.range k).mapM (decodeNode b dir) = some ns := by
+      intro k
+      induction k with
+      | zero => intro _; exact ⟨[], rfl⟩
+      | succ k ih =>
+        intro hk
+        obtain ⟨ns, hns⟩ := ih (by omega)
+        obtain ⟨nv, _, _, _, hdn, _, _, _, _⟩ := hperIdx k (by omega)
+        exact ⟨ns ++ [nv], by rw [List.range_succ, List.mapM_append, hns, List.mapM_cons, List.mapM_nil, hdn]; rfl⟩
+    rw [hcntP]; exact hrec _ (Nat.le_refl _)
+  have hdecMetas : ∃ ms : List WireMeta,
+      (List.range (dir.countOf PACKED_NODES)).mapM (decodeMeta b dir) = some ms := by
+    have hrec : ∀ k (hk : k ≤ arenaLen input.t.scope.packed),
+        ∃ ms, (List.range k).mapM (decodeMeta b dir) = some ms := by
+      intro k
+      induction k with
+      | zero => intro _; exact ⟨[], rfl⟩
+      | succ k ih =>
+        intro hk
+        obtain ⟨ms, hms⟩ := ih (by omega)
+        obtain ⟨_, m, _, _, _, hdm, _, _, _⟩ := hperIdx k (by omega)
+        exact ⟨ms ++ [m], by rw [List.range_succ, List.mapM_append, hms, List.mapM_cons, List.mapM_nil, hdm]; rfl⟩
+    rw [hcntP]; exact hrec _ (Nat.le_refl _)
+  obtain ⟨ns, hns⟩ := hdecNodes
+  obtain ⟨ms, hms⟩ := hdecMetas
+  have hnsLen : ns.length = arenaLen input.t.scope.packed := by
+    rw [list_mapM_length hns, List.length_range, hcntP]
+  have hmsLen : ms.length = arenaLen input.t.scope.packed := by
+    rw [list_mapM_length hms, List.length_range, hcntP]
+  have htermListEq : (termList input.t.scope).map (·.bind nodeView) = ns.map some := by
+    apply List.ext_getElem (by simp [termList, hnsLen])
+    intro i hi1 hi2
+    have hi : i < arenaLen input.t.scope.packed := by simpa [termList] using hi1
+    obtain ⟨nv, _, _, htc, hdn, _, _, _, _⟩ := hperIdx i hi
+    have hget := list_mapM_getElem hns (i := i) (by rw [List.length_range, hcntP]; exact hi) (by omega)
+    simp only [List.getElem_range] at hget
+    rw [hdn] at hget
+    have hnvEq : ns[i]'(by omega) = nv := Option.some.inj hget.symm
+    simp only [List.getElem_map, termList, List.getElem_range, htc, hnvEq]
+  have hlevelsSize : levels.size = arenaLen input.t.u.levels := by
+    have h := congrArg List.length hlevels
+    simp only [List.length_map, arenaList, List.length_range, Array.length_toList] at h
+    omega
+  refine ⟨ns.toArray, ms.toArray,
+    by unfold decodeAll; rw [hns]; rfl,
+    by unfold decodeAll; rw [hms]; rfl,
+    by simpa using htermListEq,
+    by simp [hmsLen, hnsLen],
+    ?_, ?_⟩
+  · intro i n hget l hl
+    obtain ⟨hi, hni⟩ := Array.getElem?_eq_some_iff.mp hget
+    have hiA : i < arenaLen input.t.scope.packed := by simpa [hnsLen] using hi
+    obtain ⟨nv, _, raw, htc, hdn, _, hden, hlvIn, _⟩ := hperIdx i hiA
+    have hgetN := list_mapM_getElem hns (i := i) (by rw [List.length_range, hcntP]; exact hiA) (by omega)
+    simp only [List.getElem_range] at hgetN
+    rw [hdn] at hgetN
+    have hnEq : n = nv := by rw [← hni]; exact Option.some.inj hgetN.symm
+    subst hnEq
+    obtain ⟨nd, hnd, hnv⟩ := Option.bind_eq_some_iff.mp htc
+    have hlMem := nodeLevels_subset_rawToTree (e := UScalar.ofNatCore i (by have := hok.packedBound; omega))
+      (by simpa [U32.ofNatCore_val_eq] using hnd) hnv hden l hl
+    obtain ⟨u, rfl, huLt⟩ := rawToTree_levels_ok hlvIn l hlMem
+    dsimp only; omega
+  · intro i hi
+    have hiA : i < arenaLen input.t.scope.packed := by simpa [hnsLen] using hi
+    obtain ⟨nv, m, raw, _, _, hdm, hden, _, hmSpec⟩ := hperIdx i hiA
+    have hgetM := list_mapM_getElem hms (i := i) (by rw [List.length_range, hcntP]; exact hiA) (by omega)
+    simp only [List.getElem_range] at hgetM
+    rw [hdm] at hgetM
+    have hmEq : ms[i]'(by omega) = m := Option.some.inj hgetM.symm
+    refine ⟨rawToTree raw, m, ?_, by dsimp only; rw [List.getElem?_toArray, List.getElem?_eq_getElem (by omega), hmEq], hmSpec⟩
+    have hunf := unfolds_of_rawTermDenotes hok.termStoreWF.packed (by simpa using htermListEq) hden
+    simpa [U32.ofNatCore_val_eq] using hunf
+
+end packed_rt
+
+end PackedDecodeRTProof
+
+theorem packedDecodeRoundTripSpec : PackedDecodeRoundTripSpec :=
+  PackedDecodeRTProof.packedDecodeRoundTripSpec
+
+namespace HintsFreshProof
+
+section hints_fresh
+
+private theorem sec_HINTS_val : flat.HINTS.val = HINTS := by
+  unfold flat.HINTS HINTS; scalar_tac
+
+private theorem sec_HINT_TABLE_val : flat.HINT_TABLE.val = HINT_TABLE := by
+  unfold flat.HINT_TABLE HINT_TABLE; scalar_tac
+
+private theorem opt_some_bind_h {α β : Type} (a : α) (f : α → Option β) :
+    (some a >>= f) = f a := rfl
+
+private theorem option_expect_some {T : Type} {o : Option T} {msg : Str} {x : T}
+    (h : core.option.Option.expect o msg = Result.ok x) : o = some x := by
+  unfold core.option.Option.expect at h
+  cases o with
+  | none => exact (fail_not_ok h).elim
+  | some y => cases Result.ok_injective h; rfl
+
+private theorem vec_push_val {T : Type} {v v' : alloc.vec.Vec T} {x : T}
+    (h : alloc.vec.Vec.push v x = Result.ok v') : v'.val = v.val ++ [x] := by
+  unfold alloc.vec.Vec.push at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; simp [alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val, List.concat_eq_append]
+  · exact (fail_not_ok h).elim
+
+private theorem u32_checked_add_some {a b c : U32} (h : U32.checked_add a b = some c) :
+    c.val = a.val + b.val ∧ a.val + b.val ≤ U32.max := by
+  have hsp := U32.checked_add_bv_spec a b
+  rw [h] at hsp
+  exact ⟨by have := hsp.2; scalar_tac, by have := hsp.1; simp [U32.max, U32.numBits] at *; omega⟩
+
+private theorem usize_cast_u32_val_h (k : U32) : (UScalar.cast UScalarTy.Usize k).val = k.val := by
+  rw [UScalar.cast_val_eq]
+  exact Nat.mod_eq_of_lt (lt_of_lt_of_le k.bv.isLt (Nat.pow_le_pow_right (by decide) (by
+    rcases System.Platform.numBits_eq with h | h <;> simp [UScalarTy.numBits, h])))
+
+private theorem range_next_u32 {iter iter' : core.ops.range.Range U32} {o : Option U32}
+    (h : core.iter.range.IteratorRange.next core.iter.range.StepU32 iter = Result.ok (o, iter')) :
+    (iter.start.val < iter.end.val →
+      o = some iter.start ∧ iter'.start.val = iter.start.val + 1 ∧ iter'.end = iter.end) ∧
+    (iter.end.val ≤ iter.start.val → o = none ∧ iter' = iter) := by
+  have hsp := core.iter.range.IteratorRange.next_UScalar_spec
+    (ty := .U32)
+    (cloneInst := core.clone.CloneU32)
+    (partialOrdInst := core.cmp.PartialOrdU32)
+    (fun _ => rfl)
+    (fun _ _ => rfl)
+    iter
+  change core.iter.range.IteratorRange.next core.iter.range.StepU32 iter ⦃ _ ⦄ at hsp
+  rw [h, WP.spec_ok] at hsp
+  obtain ⟨hcond, hend⟩ := hsp
+  constructor
+  · intro hlt
+    rw [ite_eq_left hlt] at hcond
+    exact ⟨hcond.1, hcond.2, hend⟩
+  · intro hge
+    have hnot : ¬ (iter.start.val < iter.end.val) := by omega
+    rw [ite_eq_right hnot] at hcond
+    refine ⟨hcond.1, ?_⟩
+    cases iter; cases iter'; simp only at hcond hend
+    have h1 := hcond.2; subst h1; subst hend; rfl
+
+private theorem unpack_uncached_lt_len {s : scope_backend.Storage} {e : U32} {node : expr_ast.Node}
+    (hwf : ArenaWF s.packed) (h : scope_backend.Storage.unpack_uncached s e = Result.ok node) :
+    e.val < arenaLen s.packed := by
+  unfold scope_backend.Storage.unpack_uncached at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  simp only [lift] at hi; cases Result.ok_injective hi
+  obtain ⟨er, her, _⟩ := bind_eq_ok h
+  unfold storage.producer.Arena.get_uncached at her
+  obtain ⟨bl, hbl, her⟩ := bind_eq_ok her
+  have hblEq : bl = s.packed.base.len := by
+    unfold verified_arena.Arena.base_len at hbl
+    simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hbl
+    cases Result.ok_injective hbl; rfl
+  rw [hblEq] at her
+  split at her
+  · rename_i hlt
+    have hlt' : (UScalar.cast UScalarTy.Usize e).val < s.packed.base.len.val := hlt
+    rw [usize_cast_u32_val_h] at hlt'
+    unfold arenaLen; omega
+  · obtain ⟨t, ht, _⟩ := bind_eq_ok her
+    have hc := arenaCell_of_index (a := s.packed) ht
+    rw [usize_cast_u32_val_h] at hc
+    exact hwf.some_lt hc
+
+private theorem hintKey_of_hint_index_key {node : expr_ast.Node} {nodes names k : U32}
+    (h : hint_index.key node nodes names = Result.ok (some k)) :
+    ∃ nv, nodeView node = some nv ∧ (hintKey nodes.val names.val nv).isSome := by
+  unfold hint_index.key at h
+  have hthen : ∀ f : U32,
+      hint_index.key.closure.Insts.CoreOpsFunctionFnTupleU32OptionU32.call nodes f = Result.ok (some k) →
+      f.val < nodes.val := by
+    intro f hf
+    unfold hint_index.key.closure.Insts.CoreOpsFunctionFnTupleU32OptionU32.call core.bool.Bool.then_some at hf
+    by_cases hlt : f < nodes
+    · exact hlt
+    · simp only [hlt, decide_false, Bool.false_eq_true, ↓reduceIte] at hf
+      cases Result.ok_injective hf
+  cases node with
+  | Bound i =>
+    obtain ⟨_, hle⟩ := u32_checked_add_some (Result.ok_injective h)
+    have hlt : nodes.val + names.val < 2 ^ 32 := by simp [U32.max, U32.numBits] at hle; omega
+    exact ⟨.bound i.val, rfl, by simp only [hintKey, ite_eq_left hlt]; rfl⟩
+  | Free i =>
+    obtain ⟨_, hle⟩ := u32_checked_add_some (Result.ok_injective h)
+    have hlt : nodes.val + names.val < 2 ^ 32 := by simp [U32.max, U32.numBits] at hle; omega
+    exact ⟨.free i.val, rfl, by simp only [hintKey, ite_eq_left hlt]; rfl⟩
+  | «Sort» l =>
+    obtain ⟨_, hle⟩ := u32_checked_add_some (Result.ok_injective h)
+    have hlt : nodes.val + names.val < 2 ^ 32 := by simp [U32.max, U32.numBits] at hle; omega
+    exact ⟨.sort l.val, rfl, by simp only [hintKey, ite_eq_left hlt]; rfl⟩
+  | Const c us =>
+    by_cases hltc : c < names
+    · simp only [hltc, ↓reduceIte] at h
+      obtain ⟨_, hle⟩ := u32_checked_add_some (Result.ok_injective h)
+      have hlt : c.val < names.val ∧ nodes.val + c.val < 2 ^ 32 := by
+        have hcn : c.val < names.val := hltc
+        simp [U32.max, U32.numBits] at hle; omega
+      exact ⟨.const c.val (universeArgs us), rfl, by simp only [hintKey, ite_eq_left hlt]; rfl⟩
+    · simp only [hltc, ↓reduceIte] at h
+      cases Result.ok_injective h
+  | App f a =>
+    have hfn := hthen f h
+    exact ⟨.app f.val a.val, rfl, by simp only [hintKey, ite_eq_left hfn]; rfl⟩
+  | Lam f a =>
+    have hfn := hthen f h
+    exact ⟨.lam f.val a.val, rfl, by simp only [hintKey, ite_eq_left hfn]; rfl⟩
+  | Pi f a =>
+    have hfn := hthen f h
+    exact ⟨.pi f.val a.val, rfl, by simp only [hintKey, ite_eq_left hfn]; rfl⟩
+  | Let f v b =>
+    have hfn := hthen f h
+    exact ⟨.letE f.val v.val b.val, rfl, by simp only [hintKey, ite_eq_left hfn]; rfl⟩
+  | Proj n idx f =>
+    have hfn := hthen f h
+    exact ⟨.proj n.val idx.val f.val, rfl, by simp only [hintKey, ite_eq_left hfn]; rfl⟩
+  | Nat n =>
+    obtain ⟨_, hle⟩ := u32_checked_add_some (Result.ok_injective h)
+    have hlt : nodes.val + names.val < 2 ^ 32 := by simp [U32.max, U32.numBits] at hle; omega
+    exact ⟨.natLit n.val, rfl, by simp only [hintKey, ite_eq_left hlt]; rfl⟩
+  | Str s =>
+    obtain ⟨_, hle⟩ := u32_checked_add_some (Result.ok_injective h)
+    have hlt : nodes.val + names.val < 2 ^ 32 := by simp [U32.max, U32.numBits] at hle; omega
+    exact ⟨.strLit s, rfl, by simp only [hintKey, ite_eq_left hlt]; rfl⟩
+
+private theorem unpack_uncached_hintKey_eq {sc : scope_backend.Storage} {e : U32}
+    {node nd : expr_ast.Node} {nodes names : Nat}
+    (hunc : ArenaUncachedMatches sc.packed)
+    (hlt : e.val < arenaLen sc.packed)
+    (hu : scope_backend.Storage.unpack_uncached sc e = Result.ok node)
+    (hc : termCell sc e.val = some nd) :
+    ∀ nv1 nv2, nodeView node = some nv1 → nodeView nd = some nv2 →
+      hintKey nodes names nv1 = hintKey nodes names nv2 := by
+  unfold scope_backend.Storage.unpack_uncached at hu
+  obtain ⟨iu, hiu, hu⟩ := bind_eq_ok hu
+  simp only [lift] at hiu; cases Result.ok_injective hiu
+  obtain ⟨er, her, hu⟩ := bind_eq_ok hu
+  obtain ⟨p, hp, hu⟩ := bind_eq_ok hu
+  have hiuVal : (UScalar.cast UScalarTy.Usize e).val = e.val := usize_cast_u32_val_h e
+  have hpCell : arenaCell sc.packed e.val = some p := by
+    rw [← hiuVal]; exact arena_uncached_eq hunc (by rw [hiuVal]; exact hlt) her hp
+  obtain ⟨nv, hdv, hu⟩ := bind_eq_ok hu
+  unfold termCell at hc
+  rw [hpCell, opt_some_bind_h] at hc
+  unfold scope_backend.PackedNode.decode_view at hdv
+  intro nv1 nv2 hnv1 hnv2
+  cases hk : p.kind <;> rw [hk] at hdv hc
+  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+  · cases Result.ok_injective hdv
+    obtain ⟨clt, -, hu⟩ := bind_eq_ok hu
+    have hconst : ∃ ua, node = .Const p.a ua := by
+      cases clt with
+      | Empty =>
+        obtain ⟨ua, -, hu⟩ := bind_eq_ok hu; exact ⟨ua, (Result.ok_injective hu).symm⟩
+      | Single l =>
+        obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨ua, -, hu⟩ := bind_eq_ok hu
+        exact ⟨ua, (Result.ok_injective hu).symm⟩
+      | Pooled off =>
+        obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨_, -, hu⟩ := bind_eq_ok hu
+        obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨_, -, hu⟩ := bind_eq_ok hu
+        obtain ⟨ua, -, hu⟩ := bind_eq_ok hu; exact ⟨ua, (Result.ok_injective hu).symm⟩
+    obtain ⟨ua1, rfl⟩ := hconst
+    obtain ⟨ls, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    obtain ⟨ua2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+  · obtain ⟨_, -, hdv⟩ := bind_eq_ok hdv; obtain ⟨v1, -, hdv⟩ := bind_eq_ok hdv
+    obtain ⟨b1, -, hdv⟩ := bind_eq_ok hdv
+    cases Result.ok_injective hdv; cases Result.ok_injective hu
+    obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    obtain ⟨v2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    obtain ⟨b2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+  · obtain ⟨_, -, hdv⟩ := bind_eq_ok hdv; obtain ⟨n1, -, hdv⟩ := bind_eq_ok hdv
+    obtain ⟨i1, -, hdv⟩ := bind_eq_ok hdv
+    cases Result.ok_injective hdv; cases Result.ok_injective hu
+    obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    obtain ⟨n2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    obtain ⟨i2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+  · cases Result.ok_injective hdv
+    obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨_, -, hu⟩ := bind_eq_ok hu
+    obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨a1, -, hu⟩ := bind_eq_ok hu
+    cases Result.ok_injective hu
+    obtain ⟨n2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+  · cases Result.ok_injective hdv
+    obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨_, -, hu⟩ := bind_eq_ok hu
+    obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨a1, -, hu⟩ := bind_eq_ok hu
+    cases Result.ok_injective hu
+    obtain ⟨s2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    cases Option.some.inj hc
+    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+
+private theorem iterToList_map_all {I A B F : Type}
+    {it : core.iter.traits.iterator.Iterator I A}
+    {fn : core.ops.function.FnMut F A B} {f0 : F} {P : B → Prop}
+    (hf : ∀ x y f', fn.call_mut f0 x = Result.ok (y, f') → f' = f0 ∧ P y) :
+    ∀ (m : core.iter.adapters.map.Map I F) (acc l : List B),
+      m.f = f0 → (∀ y ∈ acc, P y) →
+      alloc.vec.FromIteratorVec.iterToList
+        (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator it fn) m acc = Result.ok l →
+      ∀ y ∈ l, P y := by
+  partial_induct alloc.vec.FromIteratorVec.iterToList
+  intro loop ih m acc l hmf hacc h
+  beta_reduce at h
+  obtain ⟨⟨item, m1⟩, hn, h⟩ := bind_eq_ok h
+  unfold core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator at hn
+  dsimp only [StdModel.mapIterator] at hn
+  obtain ⟨⟨aOpt, it1⟩, _, hn⟩ := bind_eq_ok hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at hn h
+  cases aOpt with
+  | none =>
+    obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hn)
+    cases Result.ok_injective h
+    intro y hy; exact hacc y (List.mem_reverse.mp hy)
+  | some a =>
+    obtain ⟨⟨b, f1⟩, hcall, hn⟩ := bind_eq_ok hn
+    rw [hmf] at hcall
+    obtain ⟨rfl, hPb⟩ := hf a b f1 hcall
+    simp only [Aeneas.Std.uncurry_apply_pair] at hn
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hn)
+    exact ih _ (b :: acc) l rfl (fun y hy => by
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact hPb
+      · exact hacc y hy) h
+
+private theorem collect_map_all {I A B F : Type}
+    {it : core.iter.traits.iterator.Iterator I A}
+    {fn : core.ops.function.FnMut F A B} {f0 : F} {P : B → Prop}
+    (hf : ∀ x y f', fn.call_mut f0 x = Result.ok (y, f') → f' = f0 ∧ P y)
+    {m : core.iter.adapters.map.Map I F} {out : alloc.vec.Vec B}
+    (hmf : m.f = f0)
+    (h : core.iter.traits.iterator.Iterator.collect.default
+      (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator it fn)
+      (core.iter.traits.collect.FromIteratorVec B) m = Result.ok out) :
+    ∀ y ∈ out.val, P y := by
+  unfold core.iter.traits.iterator.Iterator.collect.default
+    core.iter.traits.collect.FromIteratorVec
+    alloc.vec.FromIteratorVec.from_iter at h
+  simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, Std.bind_ok] at h
+  obtain ⟨l, hl, h⟩ := bind_eq_ok h
+  split at h
+  · rename_i hlenL
+    cases Result.ok_injective h
+    have hval : (alloc.vec.Vec.from l hlenL).val = l := by
+      simp [alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]
+    rw [hval]
+    exact iterToList_map_all hf m ([] : List B) l hmf (fun _ h => by cases h) hl
+  · exact (fail_not_ok h).elim
+
+private theorem stream_hint_table_fresh_loop_spec {W : Type}
+    (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
+    (hs : SinkFollows wi si abs) :
+    ∀ (m : Nat) (back : snapshot.encode.write_hints_fresh.closure_3 W → Usize)
+      (out out' : flat.writer.Writer W) (bl : snapshot.encode.write_hints_fresh.closure_3 W)
+      (buf : alloc.vec.Vec U32) (offset finalOff : U32)
+      (iter : core.ops.range.Range U32) (backVal : Usize),
+      iter.start.val ≤ iter.end.val → iter.end.val - iter.start.val = m →
+      snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop wi si wi si back
+        out bl buf offset iter = Result.ok (.Ok finalOff, out', backVal) →
+      ∀ d0 c0, WriterAt abs out d0 c0 →
+        ∃ d1 c1, ∃ ws : List U32,
+          WriterAt abs out' d1 c1 ∧ d0.length ≤ d1.length ∧
+          (∀ j, j ≠ HINT_TABLE - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+          secView d1 c1 (HINT_TABLE - 1) = secView d0 c0 (HINT_TABLE - 1) ++ leBytes32 (buf.val ++ ws) ∧
+          ws.length = m + 1 ∧
+          (∀ (h0 : 0 < ws.length), ws[0]'h0 = offset) ∧
+          (∀ (hm : m < ws.length), ws[m]'hm = finalOff) ∧
+          ∀ k (hk : k + 1 < ws.length), (ws[k]'(by omega)).val ≤ (ws[k + 1]'hk).val := by
+  intro m
+  induction m with
+  | zero =>
+    intro back out out' bl buf offset finalOff iter backVal hle hm h
+    rw [snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop.eq_1] at h
+    rcases bl with ⟨bi, bv⟩
+    dsimp only at h
+    obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+    obtain ⟨ho, _⟩ := (range_next_u32 hnext).2 (by omega)
+    subst ho
+    obtain ⟨buf1, hpush, h⟩ := bind_eq_ok h
+    have hbuf1 : buf1.val = buf.val ++ [offset] := vec_push_val hpush
+    obtain ⟨⟨rW, out1⟩, hWrite, h⟩ := bind_eq_ok h
+    cases rW with
+    | Err _ =>
+      obtain ⟨hOk, _⟩ := Prod.mk.inj (Result.ok_injective h); cases hOk
+    | Ok _ =>
+      obtain ⟨hOk, hp2⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨rfl, _⟩ := Prod.mk.inj hp2
+      cases core.result.Result.Ok.inj hOk
+      intro d0 c0 hx0
+      obtain ⟨d1, c1, hx1, hd01, -, hv1⟩ := u32s_view hs hx0 hWrite
+      refine ⟨d1, c1, [offset], hx1, hd01, fun j hj => ?_, ?_, rfl, fun _ => rfl, fun _ => rfl,
+        fun k hk => by simp at hk⟩
+      · rw [hv1 j, show flat.HINT_TABLE.val = HINT_TABLE from sec_HINT_TABLE_val, ite_eq_right hj]
+      · rw [hv1 (HINT_TABLE - 1), show flat.HINT_TABLE.val = HINT_TABLE from sec_HINT_TABLE_val,
+          ite_eq_left rfl, show (alloc.vec.Vec.deref buf1).val = buf1.val from by simp [alloc.vec.Vec.deref], hbuf1]
+  | succ m ih =>
+    intro back out out' bl buf offset finalOff iter backVal hle hm h
+    rw [snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop.eq_1] at h
+    rcases bl with ⟨bi, bv⟩
+    dsimp only at h
+    obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+    obtain ⟨ho, hst1, hend1⟩ := (range_next_u32 hnext).1 (by omega)
+    subst ho
+    obtain ⟨buf1, hpush, h⟩ := bind_eq_ok h
+    have hbuf1 : buf1.val = buf.val ++ [offset] := vec_push_val hpush
+    obtain ⟨s, hs0, h⟩ := bind_eq_ok h
+    cases s with
+    | inr errT =>
+      obtain ⟨hOk, _⟩ := Prod.mk.inj (Result.ok_injective h)
+      by_cases hfl : alloc.vec.Vec.len buf1 = snapshot.encode.stream_hint_table.CHUNK
+      · simp only [hfl, ↓reduceIte] at hs0
+        obtain ⟨⟨rW, _⟩, _, hs0⟩ := bind_eq_ok hs0
+        cases rW with
+        | Ok _ => obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0; cases Result.ok_injective hs0
+        | Err _ => cases Sum.inr.inj (Result.ok_injective hs0); cases hOk
+      · simp only [hfl, ↓reduceIte] at hs0; cases Result.ok_injective hs0
+    | inl midT =>
+      obtain ⟨out1, buf2, iter2⟩ := midT
+      obtain ⟨⟨i2, bl1, callBack⟩, _, h⟩ := bind_eq_ok h
+      obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
+      simp only [lift] at ho1; cases Result.ok_injective ho1
+      obtain ⟨offset1, hoff1, h⟩ := bind_eq_ok h
+      obtain ⟨hoff1Val, _⟩ := u32_checked_add_some (option_expect_some hoff1)
+      have hstep : ∀ d0 c0, WriterAt abs out d0 c0 →
+          iter2 = iter1 ∧ ∃ dm cm, WriterAt abs out1 dm cm ∧ d0.length ≤ dm.length ∧
+            (∀ j, j ≠ HINT_TABLE - 1 → secView dm cm j = secView d0 c0 j) ∧
+            ∀ rest : List U32,
+              secView dm cm (HINT_TABLE - 1) ++ leBytes32 (buf2.val ++ rest) =
+                secView d0 c0 (HINT_TABLE - 1) ++ leBytes32 (buf.val ++ (offset :: rest)) := by
+        intro d0 c0 hx0
+        by_cases hfl : alloc.vec.Vec.len buf1 = snapshot.encode.stream_hint_table.CHUNK
+        · simp only [hfl, ↓reduceIte] at hs0
+          obtain ⟨⟨rW, outW⟩, hWrite, hs0⟩ := bind_eq_ok hs0
+          cases rW with
+          | Err _ => cases Result.ok_injective hs0
+          | Ok _ =>
+            obtain ⟨bufClr, hclr, hs0⟩ := bind_eq_ok hs0
+            have hclrVal : bufClr.val = [] := by
+              unfold alloc.vec.Vec.clear at hclr; cases Result.ok_injective hclr; rfl
+            obtain ⟨rfl, rfl, rfl⟩ : outW = out1 ∧ bufClr = buf2 ∧ iter1 = iter2 := by
+              simpa only [Result.ok.injEq, Sum.inl.injEq, Prod.mk.injEq] using hs0
+            obtain ⟨dm, cm, hxm, hd0m, -, hvM⟩ := u32s_view hs hx0 hWrite
+            refine ⟨rfl, dm, cm, hxm, hd0m, fun j hj => ?_, fun rest => ?_⟩
+            · rw [hvM j, show flat.HINT_TABLE.val = HINT_TABLE from sec_HINT_TABLE_val, ite_eq_right hj]
+            · rw [hvM (HINT_TABLE - 1), show flat.HINT_TABLE.val = HINT_TABLE from sec_HINT_TABLE_val,
+                ite_eq_left rfl, show (alloc.vec.Vec.deref buf1).val = buf1.val from by simp [alloc.vec.Vec.deref],
+                hclrVal, List.nil_append, List.append_assoc,
+                ← leBytes32_append, hbuf1, List.append_assoc, List.singleton_append]
+        · simp only [hfl, ↓reduceIte] at hs0
+          obtain ⟨rfl, rfl, rfl⟩ : out = out1 ∧ buf1 = buf2 ∧ iter1 = iter2 := by
+            simpa only [Result.ok.injEq, Sum.inl.injEq, Prod.mk.injEq] using hs0
+          exact ⟨rfl, d0, c0, hx0, Nat.le_refl _, fun _ _ => rfl, fun rest => by
+            rw [hbuf1, List.append_assoc, List.singleton_append]⟩
+      intro d0 c0 hx0
+      obtain ⟨hiter2Eq, dm, cm, hxm, hd0m, hotherM, hsecM⟩ := hstep d0 c0 hx0
+      have hrest := ih _ out1 out' bl1 buf2 offset1 finalOff iter2 backVal
+        (by rw [hiter2Eq, hend1]; omega) (by rw [hiter2Eq, hend1]; omega) h dm cm hxm
+      obtain ⟨d1, c1, wsR, hx1, hdm1, hother1, hsec1, hlenR, h0R, hendR, hmonoR⟩ := hrest
+      refine ⟨d1, c1, offset :: wsR, hx1, Nat.le_trans hd0m hdm1,
+        fun j hj => by rw [hother1 j hj, hotherM j hj],
+        by rw [hsec1, hsecM wsR],
+        by simp [hlenR], fun _ => rfl, fun hm' => by simpa using hendR (by omega), fun k hk => ?_⟩
+      cases k with
+      | zero =>
+        simp only [List.getElem_cons_zero, List.getElem_cons_succ, h0R (by omega)]
+        omega
+      | succ k' =>
+        have hk' : k' + 1 < wsR.length := by simp at hk; omega
+        simpa using hmonoR k' hk'
+
+private theorem write_hints_fresh_loop1_spec {W : Type}
+    (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
+    (hs : SinkFollows wi si abs) (P : U32 → Prop)
+    (totalKeys : U32) (entries : alloc.vec.Vec (U32 × U64 × U32))
+    (hP : ∀ e ∈ entries.val, P e.2.2) :
+    ∀ (m : Nat) (iter : core.slice.iter.Iter (U32 × U64 × U32))
+      (out out' : flat.writer.Writer W) (hintBuf : alloc.vec.Vec U32),
+      iter.slice.val = entries.val →
+      iter.i ≤ entries.val.length →
+      entries.val.length - iter.i = m →
+      hintBuf.val.length % 2 = 0 →
+      (∀ j (hj : 2 * j + 1 < hintBuf.val.length), P (hintBuf.val[2 * j + 1]'hj)) →
+      snapshot.encode.write_hints_fresh_loop1 wi si iter out totalKeys entries hintBuf =
+        Result.ok (.Ok (), out') →
+      ∀ d0 c0, WriterAt abs out d0 c0 →
+        ∃ d1 c1, ∃ hintWs tableWs : List U32,
+          WriterAt abs out' d1 c1 ∧ d0.length ≤ d1.length ∧
+          (∀ j, j ≠ HINTS - 1 → j ≠ HINT_TABLE - 1 → secView d1 c1 j = secView d0 c0 j) ∧
+          secView d1 c1 (HINTS - 1) = secView d0 c0 (HINTS - 1) ++ leBytes32 (hintBuf.val ++ hintWs) ∧
+          secView d1 c1 (HINT_TABLE - 1) = secView d0 c0 (HINT_TABLE - 1) ++ leBytes32 tableWs ∧
+          hintWs.length = 2 * m ∧
+          tableWs.length = totalKeys.val + 1 ∧
+          (∀ (h0 : 0 < tableWs.length), tableWs[0]'h0 = 0#u32) ∧
+          (∀ (ht : totalKeys.val < tableWs.length), (tableWs[totalKeys.val]'ht).val = entries.val.length) ∧
+          (∀ k (hk : k + 1 < tableWs.length), (tableWs[k]'(by omega)).val ≤ (tableWs[k + 1]'hk).val) ∧
+          ∀ j (hj : 2 * j + 1 < hintWs.length), P (hintWs[2 * j + 1]'hj) := by
+  intro m
+  induction m with
+  | zero =>
+    intro iter out out' hintBuf hsl hle hm hbufEven hbufP h
+    rw [snapshot.encode.write_hints_fresh_loop1.eq_1] at h
+    obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+    unfold core.slice.iter.IteratorSliceIter.next at hnext
+    have hge : ¬ iter.i < iter.slice.len := by simp only [Slice.len, hsl, Usize.ofNatCore_val_eq]; omega
+    rw [dite_eq_right hge] at hnext
+    cases Result.ok_injective hnext
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    have hbEq : b = decide (hintBuf.val.length = 0) := by
+      unfold alloc.vec.Vec.is_empty at hb; cases Result.ok_injective hb
+      cases hintBuf.val <;> rfl
+    subst hbEq
+    obtain ⟨s, hs0, h⟩ := bind_eq_ok h
+    cases s with
+    | inr errP =>
+      obtain ⟨rE, outE⟩ := errP
+      obtain ⟨hOk, _⟩ := Prod.mk.inj (Result.ok_injective h)
+      by_cases hbe : hintBuf.val.length = 0
+      · simp only [hbe, decide_true, ↓reduceIte] at hs0; cases Result.ok_injective hs0
+      · simp only [hbe, decide_false, Bool.false_eq_true, ↓reduceIte] at hs0
+        obtain ⟨⟨rW, _⟩, _, hs0⟩ := bind_eq_ok hs0
+        cases rW with
+        | Ok _ => cases Result.ok_injective hs0
+        | Err _ =>
+          obtain ⟨hEq, _⟩ := Prod.mk.inj (Sum.inr.inj (Result.ok_injective hs0))
+          rw [← hEq] at hOk; cases hOk
+    | inl out1 =>
+      obtain ⟨⟨rT, out2, c⟩, hstream, h⟩ := bind_eq_ok h
+      cases rT with
+      | Err _ => obtain ⟨hOk, _⟩ := Prod.mk.inj (Result.ok_injective h); cases hOk
+      | Ok val =>
+        rcases c with ⟨ei, _⟩
+        change (if ei = alloc.vec.Vec.len entries then
+          (do
+            let left_val ← lift (UScalar.cast .Usize val)
+            if left_val = alloc.vec.Vec.len entries then Result.ok (core.result.Result.Ok (), out2)
+            else (do let _ ← core.fmt.Arguments.from_str (toStr "hint directory total mismatch"); fail Error.panic))
+        else (do let _ ← core.fmt.Arguments.from_str (toStr "a hinted node's key beyond the index"); fail Error.panic)) =
+          Result.ok (core.result.Result.Ok (), out') at h
+        by_cases hei : ei = alloc.vec.Vec.len entries
+        · simp only [hei, ↓reduceIte] at h
+          obtain ⟨lv, hlv, h⟩ := bind_eq_ok h
+          simp only [lift] at hlv; cases Result.ok_injective hlv
+          by_cases hlvEq : UScalar.cast UScalarTy.Usize val = alloc.vec.Vec.len entries
+          · simp only [hlvEq, ↓reduceIte] at h
+            obtain ⟨_, houtEq⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hvalLen : val.val = entries.val.length := by
+              have := congrArg UScalar.val hlvEq
+              rw [usize_cast_u32_val_h] at this; exact this
+            unfold snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3 at hstream
+            obtain ⟨⟨rT', out2', backVal⟩, hloop, hstream⟩ := bind_eq_ok hstream
+            obtain ⟨hrT', hp2⟩ := Prod.mk.inj (Result.ok_injective hstream)
+            obtain ⟨hout2', _⟩ := Prod.mk.inj hp2
+            rw [hrT', hout2', houtEq] at hloop
+            have h0val : (0#u32 : U32).val = 0 := by scalar_tac
+            have hbufNil : (alloc.vec.Vec.with_capacity U32 snapshot.encode.stream_hint_table.CHUNK).val = [] := rfl
+            intro d0 c0 hx0
+            have hflush : ∃ dm cm, WriterAt abs out1 dm cm ∧ d0.length ≤ dm.length ∧
+                (∀ j, j ≠ HINTS - 1 → secView dm cm j = secView d0 c0 j) ∧
+                secView dm cm (HINTS - 1) = secView d0 c0 (HINTS - 1) ++ leBytes32 hintBuf.val := by
+              by_cases hbe : hintBuf.val.length = 0
+              · simp only [hbe, decide_true, ↓reduceIte] at hs0
+                cases Sum.inl.inj (Result.ok_injective hs0)
+                have hnil : hintBuf.val = [] := List.eq_nil_of_length_eq_zero hbe
+                exact ⟨d0, c0, hx0, Nat.le_refl _, fun _ _ => rfl, by simp [hnil, leBytes32]⟩
+              · simp only [hbe, decide_false, Bool.false_eq_true, ↓reduceIte] at hs0
+                obtain ⟨⟨rW, outW⟩, hWrite, hs0⟩ := bind_eq_ok hs0
+                cases rW with
+                | Err _ => cases Result.ok_injective hs0
+                | Ok _ =>
+                  cases Sum.inl.inj (Result.ok_injective hs0)
+                  obtain ⟨dm, cm, hxm, hd0m, -, hvM⟩ := u32s_view hs hx0 hWrite
+                  refine ⟨dm, cm, hxm, hd0m, fun j hj => ?_, ?_⟩
+                  · rw [hvM j, show flat.HINTS.val = HINTS from sec_HINTS_val, ite_eq_right hj]
+                  · rw [hvM (HINTS - 1), show flat.HINTS.val = HINTS from sec_HINTS_val, ite_eq_left rfl,
+                      show (alloc.vec.Vec.deref hintBuf).val = hintBuf.val from by simp [alloc.vec.Vec.deref]]
+            obtain ⟨dm, cm, hxm, hd0m, hotherM, hsecHM⟩ := hflush
+            obtain ⟨d1, c1, tableWs, hx1, hdm1, hother1, hsecT, hlenT, h0T, hendT, hmonoT⟩ :=
+              stream_hint_table_fresh_loop_spec wi si abs hs totalKeys.val _ out1 out' _ _ 0#u32 val
+                { start := 0#u32, «end» := totalKeys } backVal (by dsimp only; omega) (by dsimp only; omega)
+                hloop dm cm hxm
+            rw [hbufNil, List.nil_append] at hsecT
+            refine ⟨d1, c1, [], tableWs, hx1, Nat.le_trans hd0m hdm1,
+              fun j hj1 hj2 => by rw [hother1 j hj2, hotherM j hj1],
+              by rw [hother1 (HINTS - 1) (by decide), hsecHM, List.append_nil],
+              by rw [hsecT, hotherM (HINT_TABLE - 1) (by decide)],
+              rfl, hlenT, h0T, fun ht => by rw [hendT ht, hvalLen], hmonoT, fun j hj => by simp at hj⟩
+          · simp only [hlvEq, ↓reduceIte] at h
+            obtain ⟨_, _, h⟩ := bind_eq_ok h; exact (fail_not_ok h).elim
+        · simp only [hei, ↓reduceIte] at h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h; exact (fail_not_ok h).elim
+  | succ m ih =>
+    intro iter out out' hintBuf hsl hle hm hbufEven hbufP h
+    rw [snapshot.encode.write_hints_fresh_loop1.eq_1] at h
+    obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+    unfold core.slice.iter.IteratorSliceIter.next at hnext
+    have hlt : iter.i < iter.slice.len := by simp only [Slice.len, hsl, Usize.ofNatCore_val_eq]; omega
+    rw [dite_eq_left hlt] at hnext
+    cases Result.ok_injective hnext
+    set e := iter.slice[iter.i]'hlt
+    obtain ⟨i0, hi0, h⟩ := bind_eq_ok h
+    simp only [lift] at hi0; cases Result.ok_injective hi0
+    obtain ⟨hb1, hhb1, h⟩ := bind_eq_ok h
+    obtain ⟨hb2, hhb2, h⟩ := bind_eq_ok h
+    have hhb1Val : hb1.val = hintBuf.val ++ [UScalar.cast .U32 e.2.1] := vec_push_val hhb1
+    have hhb2Val : hb2.val = hintBuf.val ++ [UScalar.cast .U32 e.2.1, e.2.2] := by
+      rw [vec_push_val hhb2, hhb1Val, List.append_assoc]; rfl
+    have heMem : e ∈ entries.val := by
+      have hlt' : iter.i < iter.slice.val.length := hlt
+      have : e = iter.slice.val[iter.i]'hlt' := rfl
+      rw [this, ← hsl]; exact List.getElem_mem hlt'
+    have heP : P e.2.2 := hP e heMem
+    have hhb2Even : hb2.val.length % 2 = 0 := by rw [hhb2Val, List.length_append]; dsimp only [List.length]; omega
+    have hhb2P : ∀ j (hj : 2 * j + 1 < hb2.val.length), P (hb2.val[2 * j + 1]'hj) := by
+      intro j hj
+      have haux : ∀ (l : List U32), l = hintBuf.val ++ [UScalar.cast .U32 e.2.1, e.2.2] →
+          ∀ (hj' : 2 * j + 1 < l.length), P (l[2 * j + 1]'hj') := by
+        rintro _ rfl hj'
+        by_cases hj1 : 2 * j + 1 < hintBuf.val.length
+        · rw [List.getElem_append_left hj1]; exact hbufP j hj1
+        · rw [List.getElem_append_right (Nat.le_of_not_lt hj1)]
+          have hidx : 2 * j + 1 - hintBuf.val.length = 1 := by
+            rw [List.length_append] at hj'; dsimp only [List.length] at hj'; omega
+          simp only [hidx, List.getElem_cons_succ, List.getElem_cons_zero]; exact heP
+      exact haux hb2.val hhb2Val hj
+    by_cases hfl : alloc.vec.Vec.len hb2 = snapshot.encode.write_hints_fresh.HINT_CHUNK
+    · simp only [hfl, ↓reduceIte] at h
+      obtain ⟨⟨rW, out1⟩, hWrite, h⟩ := bind_eq_ok h
+      cases rW with
+      | Err _ => obtain ⟨hOk, _⟩ := Prod.mk.inj (Result.ok_injective h); cases hOk
+      | Ok _ =>
+        obtain ⟨hb3, hclr, h⟩ := bind_eq_ok h
+        have hclrVal : hb3.val = [] := by
+          unfold alloc.vec.Vec.clear at hclr; cases Result.ok_injective hclr; rfl
+        have hrest := ih { slice := iter.slice, i := iter.i + 1 } out1 out' hb3
+          hsl (by dsimp only; omega) (by dsimp only; omega) (by simp [hclrVal])
+          (fun j hj => by simp [hclrVal] at hj) h
+        intro d0 c0 hx0
+        obtain ⟨dm, cm, hxm, hd0m, -, hvM⟩ := u32s_view hs hx0 hWrite
+        obtain ⟨d1, c1, hintR, tableWs, hx1, hdm1, hother1, hsecH1, hsecT1, hlenR, hlenT, h0T, hendT, hmonoT, hPR⟩ :=
+          hrest dm cm hxm
+        refine ⟨d1, c1, [UScalar.cast .U32 e.2.1, e.2.2] ++ hintR, tableWs, hx1, Nat.le_trans hd0m hdm1,
+          fun j hj1 hj2 => by
+            rw [hother1 j hj1 hj2, hvM j, show flat.HINTS.val = HINTS from sec_HINTS_val, ite_eq_right hj1],
+          ?_,
+          by rw [hsecT1, hvM (HINT_TABLE - 1), show flat.HINTS.val = HINTS from sec_HINTS_val, ite_eq_right (by decide)],
+          by rw [List.length_append, hlenR]; dsimp only [List.length]; omega,
+          hlenT, h0T, hendT, hmonoT, fun j hj => ?_⟩
+        · rw [hsecH1, hvM (HINTS - 1), show flat.HINTS.val = HINTS from sec_HINTS_val, ite_eq_left rfl,
+            show (alloc.vec.Vec.deref hb2).val = hb2.val from by simp [alloc.vec.Vec.deref],
+            hclrVal, List.nil_append, List.append_assoc, ← leBytes32_append, hhb2Val, List.append_assoc]
+        · cases j with
+          | zero => exact heP
+          | succ j' =>
+            have hj' : 2 * j' + 1 < hintR.length := by rw [List.length_append] at hj; dsimp only [List.length] at hj; omega
+            simpa [Nat.mul_succ, Nat.add_assoc] using hPR j' hj'
+    · simp only [hfl, ↓reduceIte] at h
+      have hrest := ih { slice := iter.slice, i := iter.i + 1 } out out' hb2
+        hsl (by dsimp only; omega) (by dsimp only; omega) hhb2Even hhb2P h
+      intro d0 c0 hx0
+      obtain ⟨d1, c1, hintR, tableWs, hx1, hd01, hother1, hsecH1, hsecT1, hlenR, hlenT, h0T, hendT, hmonoT, hPR⟩ :=
+        hrest d0 c0 hx0
+      refine ⟨d1, c1, [UScalar.cast .U32 e.2.1, e.2.2] ++ hintR, tableWs, hx1, hd01, hother1,
+        by rw [hsecH1, hhb2Val, List.append_assoc], hsecT1,
+        by rw [List.length_append, hlenR]; dsimp only [List.length]; omega,
+        hlenT, h0T, hendT, hmonoT, fun j hj => ?_⟩
+      cases j with
+      | zero => exact heP
+      | succ j' =>
+        have hj' : 2 * j' + 1 < hintR.length := by rw [List.length_append] at hj; dsimp only [List.length] at hj; omega
+        simpa [Nat.mul_succ, Nat.add_assoc] using hPR j' hj'
+
+private theorem lawfulRustOrd_u32_f :
+    LawfulRustOrd core.cmp.OrdU32 (fun a b : U32 => compare a.val b.val) := by
+  refine ⟨⟨fun a => by simp [Ord.compare, compareOfLessAndEq],
+    fun a b => by
+      simp only [Ord.compare, compareOfLessAndEq]
+      split <;> split <;> (try split) <;> simp <;> omega,
+    fun a b c hab hbc => by
+      simp only [Ord.compare, compareOfLessAndEq] at hab hbc ⊢
+      split at hab <;> (try split at hab) <;> split at hbc <;> (try split at hbc) <;>
+        split <;> (try split) <;> simp_all; omega⟩, fun a b => ?_⟩
+  refine ⟨rfl, rfl, ?_, ?_, ?_, ?_⟩
+  · change Result.ok (core.cmp.impls.PartialOrdU32.lt a b) = Result.ok (compare a.val b.val == .lt)
+    congr 1; unfold core.cmp.impls.PartialOrdU32.lt
+    by_cases hlt : a.val < b.val <;> by_cases heq : a.val = b.val <;>
+      simp [Ord.compare, compareOfLessAndEq, hlt, heq]
+  · change Result.ok (core.cmp.impls.PartialOrdU32.le a b) = Result.ok (compare a.val b.val != .gt)
+    congr 1; unfold core.cmp.impls.PartialOrdU32.le
+    by_cases hlt : a.val < b.val
+    · simp [Ord.compare, compareOfLessAndEq, hlt, Nat.le_of_lt hlt]
+    · by_cases heq : a.val = b.val
+      · simp [Ord.compare, compareOfLessAndEq, heq]
+      · have hgt : ¬ a.val ≤ b.val := by omega
+        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
+  · change Result.ok (core.cmp.impls.PartialOrdU32.gt a b) = Result.ok (compare a.val b.val == .gt)
+    congr 1; unfold core.cmp.impls.PartialOrdU32.gt
+    by_cases hlt : a.val < b.val
+    · have hngt : ¬ b.val < a.val := by omega
+      simp [Ord.compare, compareOfLessAndEq, hlt, hngt]
+    · by_cases heq : a.val = b.val
+      · simp [Ord.compare, compareOfLessAndEq, heq]
+      · have hgt : b.val < a.val := by omega
+        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
+  · change Result.ok (core.cmp.impls.PartialOrdU32.ge a b) = Result.ok (compare a.val b.val != .lt)
+    congr 1; unfold core.cmp.impls.PartialOrdU32.ge
+    by_cases hlt : a.val < b.val
+    · have hnge : ¬ b.val ≤ a.val := by omega
+      simp [Ord.compare, compareOfLessAndEq, hlt, hnge]
+    · have hge : b.val ≤ a.val := by omega
+      by_cases heq : a.val = b.val <;> simp [Ord.compare, compareOfLessAndEq, hlt, heq, hge]
+
+private theorem lawfulRustOrd_u64_f :
+    LawfulRustOrd core.cmp.OrdU64 (fun a b : U64 => compare a.val b.val) := by
+  refine ⟨⟨fun a => by simp [Ord.compare, compareOfLessAndEq],
+    fun a b => by
+      simp only [Ord.compare, compareOfLessAndEq]
+      split <;> split <;> (try split) <;> simp <;> omega,
+    fun a b c hab hbc => by
+      simp only [Ord.compare, compareOfLessAndEq] at hab hbc ⊢
+      split at hab <;> (try split at hab) <;> split at hbc <;> (try split at hbc) <;>
+        split <;> (try split) <;> simp_all; omega⟩, fun a b => ?_⟩
+  refine ⟨rfl, rfl, ?_, ?_, ?_, ?_⟩
+  · change Result.ok (core.cmp.impls.PartialOrdU64.lt a b) = Result.ok (compare a.val b.val == .lt)
+    congr 1; unfold core.cmp.impls.PartialOrdU64.lt
+    by_cases hlt : a.val < b.val <;> by_cases heq : a.val = b.val <;>
+      simp [Ord.compare, compareOfLessAndEq, hlt, heq]
+  · change Result.ok (core.cmp.impls.PartialOrdU64.le a b) = Result.ok (compare a.val b.val != .gt)
+    congr 1; unfold core.cmp.impls.PartialOrdU64.le
+    by_cases hlt : a.val < b.val
+    · simp [Ord.compare, compareOfLessAndEq, hlt, Nat.le_of_lt hlt]
+    · by_cases heq : a.val = b.val
+      · simp [Ord.compare, compareOfLessAndEq, heq]
+      · have hgt : ¬ a.val ≤ b.val := by omega
+        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
+  · change Result.ok (core.cmp.impls.PartialOrdU64.gt a b) = Result.ok (compare a.val b.val == .gt)
+    congr 1; unfold core.cmp.impls.PartialOrdU64.gt
+    by_cases hlt : a.val < b.val
+    · have hngt : ¬ b.val < a.val := by omega
+      simp [Ord.compare, compareOfLessAndEq, hlt, hngt]
+    · by_cases heq : a.val = b.val
+      · simp [Ord.compare, compareOfLessAndEq, heq]
+      · have hgt : b.val < a.val := by omega
+        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
+  · change Result.ok (core.cmp.impls.PartialOrdU64.ge a b) = Result.ok (compare a.val b.val != .lt)
+    congr 1; unfold core.cmp.impls.PartialOrdU64.ge
+    by_cases hlt : a.val < b.val
+    · have hnge : ¬ b.val ≤ a.val := by omega
+      simp [Ord.compare, compareOfLessAndEq, hlt, hnge]
+    · have hge : b.val ≤ a.val := by omega
+      by_cases heq : a.val = b.val <;> simp [Ord.compare, compareOfLessAndEq, hlt, heq, hge]
+
+private theorem lawfulRustOrd_reverse_f {T : Type} {ord : core.cmp.Ord T} {cmp : T → T → Ordering}
+    (h : LawfulRustOrd ord cmp) :
+    LawfulRustOrd (core.cmp.Reverse.Insts.CoreCmpOrd ord)
+      (fun a b : core.cmp.Reverse T => cmp b a) := by
+  refine ⟨⟨fun a => h.1.1 a, fun a b => h.1.2.1 b a,
+    fun a b c hab hbc => h.1.2.2 c b a hbc hab⟩, fun a b => ?_⟩
+  have hm := h.2 b a
+  exact ⟨hm.1, hm.2.1, hm.2.2.1, hm.2.2.2.1, hm.2.2.2.2.1, hm.2.2.2.2.2⟩
+
+private def cmpLex4_f {W V U T : Type}
+    (cW : W → W → Ordering) (cV : V → V → Ordering) (cU : U → U → Ordering) (cT : T → T → Ordering)
+    (a b : W × V × U × T) : Ordering :=
+  match cW a.1 b.1 with
+  | .eq => match cV a.2.1 b.2.1 with
+    | .eq => match cU a.2.2.1 b.2.2.1 with
+      | .eq => cT a.2.2.2 b.2.2.2
+      | o => o
+    | o => o
+  | o => o
+
+private theorem totalPreorder_lex2_f {A B : Type} {cA : A → A → Ordering} {cB : B → B → Ordering}
+    (hA : TotalPreorder cA) (hB : TotalPreorder cB) :
+    TotalPreorder (fun (a b : A × B) => match cA a.1 b.1 with | .eq => cB a.2 b.2 | o => o) := by
+  refine ⟨fun a => by simp [hA.1, hB.1], fun a b => ?_, fun a b c hab hbc => ?_⟩
+  · have h1 := hA.2.1 a.1 b.1; have h2 := hA.2.1 b.1 a.1; have h3 := hB.2.1 a.2 b.2
+    cases c1 : cA a.1 b.1 <;> cases c2 : cA b.1 a.1 <;> simp_all
+  · dsimp only at hab hbc ⊢
+    have h1 := hA.2.2 a.1 b.1 c.1
+    have h2 := hA.2.1 a.1 b.1
+    have h3 := hA.2.1 b.1 c.1
+    have h6 := hA.2.1 a.1 c.1
+    have h4 := hA.2.2 c.1 a.1 b.1
+    have h5 := hA.2.2 b.1 c.1 a.1
+    cases cab : cA a.1 b.1 with
+    | gt => rw [cab] at hab; exact absurd rfl hab
+    | lt =>
+      cases cbc : cA b.1 c.1 with
+      | gt => rw [cbc] at hbc; exact absurd rfl hbc
+      | lt =>
+        cases cac : cA a.1 c.1 with
+        | lt => simp
+        | eq =>
+          have hba : cA b.1 a.1 = .gt := h2.mp cab
+          have hca : cA c.1 a.1 ≠ .gt := fun hgt => by rw [h6.mpr hgt] at cac; cases cac
+          exact absurd hba (h5 (by rw [cbc]; decide) hca)
+        | gt => exact absurd (h1 (by rw [cab]; decide) (by rw [cbc]; decide)) (by rw [cac]; decide)
+      | eq =>
+        cases cac : cA a.1 c.1 with
+        | lt => simp
+        | eq =>
+          have hba : cA b.1 a.1 = .gt := h2.mp cab
+          have hca : cA c.1 a.1 ≠ .gt := fun hgt => by rw [h6.mpr hgt] at cac; cases cac
+          exact absurd hba (h5 (by rw [cbc]; decide) hca)
+        | gt => exact absurd (h1 (by rw [cab]; decide) (by rw [cbc]; decide)) (by rw [cac]; decide)
+    | eq =>
+      cases cbc : cA b.1 c.1 with
+      | gt => rw [cbc] at hbc; exact absurd rfl hbc
+      | lt =>
+        cases cac : cA a.1 c.1 with
+        | lt => simp
+        | eq =>
+          have hcb : cA c.1 b.1 = .gt := h3.mp cbc
+          have hca : cA c.1 a.1 ≠ .gt := fun hgt => by rw [h6.mpr hgt] at cac; cases cac
+          exact absurd hcb (h4 hca (by rw [cab]; decide))
+        | gt => exact absurd (h1 (by rw [cab]; decide) (by rw [cbc]; decide)) (by rw [cac]; decide)
+      | eq =>
+        cases cac : cA a.1 c.1 with
+        | lt => simp
+        | eq => rw [cab] at hab; rw [cbc] at hbc; exact hB.2.2 a.2 b.2 c.2 hab hbc
+        | gt => exact absurd (h1 (by rw [cab]; decide) (by rw [cbc]; decide)) (by rw [cac]; decide)
+
+private theorem lawfulRustOrd_tuple4_f {W V U T : Type}
+    {oW : core.cmp.Ord W} {oV : core.cmp.Ord V} {oU : core.cmp.Ord U} {oT : core.cmp.Ord T}
+    {cW : W → W → Ordering} {cV : V → V → Ordering} {cU : U → U → Ordering} {cT : T → T → Ordering}
+    (hW : LawfulRustOrd oW cW) (hV : LawfulRustOrd oV cV)
+    (hU : LawfulRustOrd oU cU) (hT : LawfulRustOrd oT cT) :
+    LawfulRustOrd (TupleWVUT.Insts.CoreCmpOrd oW oV oU oT) (cmpLex4_f cW cV cU cT) := by
+  have htp : TotalPreorder (cmpLex4_f cW cV cU cT) :=
+    totalPreorder_lex2_f hW.1 (totalPreorder_lex2_f hV.1 (totalPreorder_lex2_f hU.1 hT.1))
+  refine ⟨htp, fun a b => ?_⟩
+  have mW := hW.2 a.1 b.1
+  have mV := hV.2 a.2.1 b.2.1
+  have mU := hU.2 a.2.2.1 b.2.2.1
+  have mT := hT.2 a.2.2.2 b.2.2.2
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpOrd.cmp cmpLex4_f
+    simp only [mW.1, Std.bind_ok]
+    cases cW a.1 b.1 <;> simp [mV.1]
+    cases cV a.2.1 b.2.1 <;> simp [mU.1]
+    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.1]
+  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT
+      TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.partial_cmp cmpLex4_f
+    simp only [mW.2.1, Std.bind_ok]
+    cases cW a.1 b.1 <;> simp [mV.2.1]
+    cases cV a.2.1 b.2.1 <;> simp [mU.2.1]
+    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.2.1]
+  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT
+      TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.lt cmpLex4_f
+    simp only [mW.2.1, Std.bind_ok]
+    cases cW a.1 b.1 <;> simp [mV.2.1]
+    cases cV a.2.1 b.2.1 <;> simp [mU.2.1]
+    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.2.2.1]
+  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT
+      TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.le cmpLex4_f
+    simp only [mW.2.1, Std.bind_ok]
+    cases cW a.1 b.1 <;> simp [mV.2.1]
+    cases cV a.2.1 b.2.1 <;> simp [mU.2.1]
+    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.2.2.2.1]
+  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT
+      TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.gt cmpLex4_f
+    simp only [mW.2.1, Std.bind_ok]
+    cases cW a.1 b.1 <;> simp [mV.2.1]
+    cases cV a.2.1 b.2.1 <;> simp [mU.2.1]
+    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.2.2.2.2.1]
+  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT
+      TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.ge cmpLex4_f
+    simp only [mW.2.1, Std.bind_ok]
+    cases cW a.1 b.1 <;> simp [mV.2.1]
+    cases cV a.2.1 b.2.1 <;> simp [mU.2.1]
+    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.2.2.2.2.2]
+
+theorem writeHintsFreshSpec : WriteHintsFreshSpec := by
+  intro W wi si abs input x0 x1 nodeCount nameCount totalKeys hsort hs hok hncVal hnmVal htotVal hcall
+  unfold snapshot.encode.write_hints_fresh at hcall
+  obtain ⟨s, _, hcall1⟩ := bind_eq_ok hcall
+  obtain ⟨o, _, hcall2⟩ := bind_eq_ok hcall1
+  obtain ⟨ids, _, hcall3⟩ := bind_eq_ok hcall2
+  obtain ⟨s1, _, hcall4⟩ := bind_eq_ok hcall3
+  obtain ⟨v, _, hcall5⟩ := bind_eq_ok hcall4
+  obtain ⟨iter, _, hcall6⟩ := bind_eq_ok hcall5
+  obtain ⟨ids1, _, hcall7⟩ := bind_eq_ok hcall6
+  obtain ⟨ii, _, hcall8⟩ := bind_eq_ok hcall7
+  obtain ⟨m, hm, hcall9⟩ := bind_eq_ok hcall8
+  have hmF : m.f = (input, nodeCount, nameCount) := by
+    unfold core.iter.traits.iterator.Iterator.map.default at hm
+    cases Result.ok_injective hm; rfl
+  obtain ⟨entries, hcoll, hcall10⟩ := bind_eq_ok hcall9
+  obtain ⟨⟨s2, derefBack⟩, hdm, hcall11⟩ := bind_eq_ok hcall10
+  have hs2Val : s2.val = entries.val ∧ ∀ s', (derefBack s').val = s'.val := by
+    unfold alloc.vec.Vec.deref_mut at hdm; cases Result.ok_injective hdm; exact ⟨rfl, fun _ => rfl⟩
+  obtain ⟨s3, hsortCall, hcall12⟩ := bind_eq_ok hcall11
+  obtain ⟨iter1, hiter1, hcall13⟩ := bind_eq_ok hcall12
+  have hiter1Eq : iter1 = { slice := (derefBack s3).slice, i := 0 } := by
+    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+      core.slice.Slice.iter at hiter1
+    cases Result.ok_injective hiter1; rfl
+  rw [hiter1Eq] at hcall13
+  let P : U32 → Prop := fun id =>
+    id.val < arenaLen input.t.scope.packed ∧
+    ∃ node k, scope_backend.Storage.unpack_uncached input.t.scope id = Result.ok node ∧
+      hint_index.key node nodeCount nameCount = Result.ok (some k)
+  have hcl : ∀ x y f',
+      (snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32 wi si).call_mut
+        (input, nodeCount, nameCount) x = Result.ok (y, f') →
+      f' = (input, nodeCount, nameCount) ∧ P y.2.2 := by
+    intro x y f' hc
+    unfold snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32
+      snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32.call_mut at hc
+    dsimp only at hc
+    obtain ⟨sc, hsc, hc1⟩ := bind_eq_ok hc
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hsc; cases Result.ok_injective hsc
+    obtain ⟨node, hnode, hc2⟩ := bind_eq_ok hc1
+    obtain ⟨okKey, hkey, hc3⟩ := bind_eq_ok hc2
+    obtain ⟨key, hexp, hc4⟩ := bind_eq_ok hc3
+    have hokSome : okKey = some key := option_expect_some hexp
+    rw [hokSome] at hkey
+    obtain ⟨fp, _, hc5⟩ := bind_eq_ok hc4
+    obtain ⟨hy, hf'⟩ := Prod.mk.inj (Result.ok_injective hc5)
+    subst hy; subst hf'
+    exact ⟨rfl, unpack_uncached_lt_len hok.termStoreWF.packed hnode, node, key, hnode, hkey⟩
+  have hentriesP : ∀ e ∈ entries.val, P e.2.2 :=
+    collect_map_all (P := fun e => P e.2.2) hcl hmF hcoll
+  have hperm : s3.val.Perm entries.val := by
+    have hord := lawfulRustOrd_tuple4_f lawfulRustOrd_u32_f lawfulRustOrd_u32_f
+      lawfulRustOrd_u64_f (lawfulRustOrd_reverse_f lawfulRustOrd_u32_f)
+    have hkeyFn : ∀ x : U32 × U64 × U32,
+        (snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32 wi si).call_mut () x =
+          Result.ok ((x.1, UScalar.cast .U32 x.2.1, x.2.1, x.2.2), ()) := fun ⟨_, _, _⟩ => by
+      simp [snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut, lift]
+    have hsp := (hsort _ _ _ _ () s2 s3 hord hkeyFn hsortCall).1
+    rw [hs2Val.1] at hsp; exact hsp
+  have hsortedP : ∀ e ∈ (derefBack s3).val, P e.2.2 := by
+    rw [hs2Val.2]; intro e he; exact hentriesP e (hperm.subset he)
+  have hbufNil : (alloc.vec.Vec.with_capacity U32 snapshot.encode.write_hints_fresh.HINT_CHUNK).val = [] := rfl
+  have hmain := write_hints_fresh_loop1_spec wi si abs hs P totalKeys (derefBack s3) hsortedP
+    (derefBack s3).val.length { slice := (derefBack s3).slice, i := 0 } x0 x1
+    (alloc.vec.Vec.with_capacity U32 snapshot.encode.write_hints_fresh.HINT_CHUNK)
+    (by simp [alloc.vec.Vec.val]) (Nat.zero_le _) (by simp) (by simp [hbufNil])
+    (fun j hj => by simp [hbufNil] at hj) hcall13
+  intro d0 c0 hx0
+  obtain ⟨d1, c1, hintWs, tableWs, hx1, hd01, hother, hsecH, hsecT, hlenH, hlenT, h0T, hendT, hmonoT, hPH⟩ :=
+    hmain d0 c0 hx0
+  rw [hbufNil, List.nil_append] at hsecH
+  have h0val : (0#u32 : U32).val = 0 := by scalar_tac
+  refine ⟨d1, c1, hintWs, tableWs, hx1, hd01, hother, hsecH, hsecT, by omega, hlenT,
+    fun b dir V hcntP hcntN hcntH hcntHT huH huHT hterms hkeysSize => ?_⟩
+  have hVnodesSize : V.nodes.size = nodeCount.val := by
+    have hlen := congrArg List.length hterms
+    simp only [List.length_map, termList, List.length_range, Array.length_toList] at hlen
+    omega
+  have htotEq : hintKeys (dir.countOf PACKED_NODES) (dir.countOf NAMES) = totalKeys.val := by
+    rw [hcntP, hcntN, htotVal]
+  have hids : ∃ ids, hintIds b dir = some ids ∧
+      ∀ id ∈ ids, ∃ n, V.nodes[id]? = some n ∧ (hintKey V.nodes.size V.keys.size n).isSome := by
+    let oddIds : List Nat := (List.range (hintWs.length / 2)).map fun j => (hintWs[2 * j + 1]?.getD 0#u32).val
+    have hmapM : ∀ m (hm : m ≤ hintWs.length / 2),
+        (List.range m).mapM (fun j => u32At b dir HINTS (2 * j + 1)) =
+          some ((List.range m).map fun j => (hintWs[2 * j + 1]?.getD 0#u32).val) := by
+      intro m
+      induction m with
+      | zero => intro _; rfl
+      | succ m ih =>
+        intro hm
+        rw [List.range_succ, List.mapM_append, ih (by omega), List.map_append]
+        have hmLt : 2 * m + 1 < hintWs.length := by omega
+        rw [List.mapM_cons, List.mapM_nil, huH (2 * m + 1) hmLt]
+        simp [Option.bind_eq_bind, List.getElem?_eq_getElem hmLt]
+    refine ⟨oddIds, by unfold hintIds; rw [hcntH]; exact hmapM _ (Nat.le_refl _), fun id hid => ?_⟩
+    obtain ⟨j, hjR, rfl⟩ := List.mem_map.mp hid
+    have hj : 2 * j + 1 < hintWs.length := by have := List.mem_range.mp hjR; omega
+    simp only [List.getElem?_eq_getElem hj, Option.getD_some]
+    obtain ⟨hidLt, node, k, hunp, hkey⟩ := hPH j hj
+    have hidLtV : (hintWs[2 * j + 1]'hj).val < V.nodes.size := by omega
+    have htermAt : (termCell input.t.scope (hintWs[2 * j + 1]'hj).val).bind nodeView =
+        some (V.nodes[(hintWs[2 * j + 1]'hj).val]'hidLtV) := by
+      have hget := congrArg (fun l => l[(hintWs[2 * j + 1]'hj).val]?) hterms
+      simp only [List.getElem?_map, termList, List.getElem?_range hidLt,
+        Option.map_some, List.getElem?_eq_getElem (show (hintWs[2 * j + 1]'hj).val < V.nodes.toList.length by simpa using hidLtV)] at hget
+      simpa using hget
+    obtain ⟨nd, hnd, hnv2⟩ := Option.bind_eq_some_iff.mp htermAt
+    obtain ⟨nv1, hnv1, hhk1⟩ := hintKey_of_hint_index_key hkey
+    have hEqHK := unpack_uncached_hintKey_eq (nodes := nodeCount.val) (names := nameCount.val)
+      hok.packedUncached hidLt hunp hnd nv1 _ hnv1 hnv2
+    refine ⟨V.nodes[(hintWs[2 * j + 1]'hj).val]'hidLtV, Array.getElem?_eq_getElem hidLtV, ?_⟩
+    rw [hVnodesSize, hkeysSize, ← hEqHK]; exact hhk1
+  have hendVal : (tableWs[totalKeys.val]'(by omega)).val = hintWs.length / 2 := by
+    have := hendT (by omega); omega
+  refine ⟨⟨by rw [hcntHT, hlenT, htotEq],
+    by have h0 := huHT 0 (by omega); rw [h0T (by omega)] at h0; simpa [h0val] using h0,
+    by rw [htotEq, hcntH]; have he := huHT totalKeys.val (by omega); rwa [hendVal] at he,
+    fun k hk => ?_, hids⟩, hids⟩
+  have hkT : k + 1 < tableWs.length := by omega
+  refine ⟨(tableWs[k]'(by omega)).val, (tableWs[k + 1]'hkT).val,
+    huHT k (by omega), huHT (k + 1) hkT, hmonoT k hkT, ?_⟩
+  have hleEnd : ∀ d (hd : k + 1 + d < tableWs.length),
+      (tableWs[k + 1]'hkT).val ≤ (tableWs[k + 1 + d]'hd).val := by
+    intro d; induction d with
+    | zero => intro _; exact Nat.le_refl _
+    | succ d ih =>
+      intro hd
+      exact Nat.le_trans (ih (by omega)) (hmonoT (k + 1 + d) hd)
+  have hlast := hleEnd (totalKeys.val - (k + 1)) (by omega)
+  have hidxEq : k + 1 + (totalKeys.val - (k + 1)) = totalKeys.val := by omega
+  simp only [hidxEq, hendVal] at hlast
+  omega
+
+end hints_fresh
+
+end HintsFreshProof
+
+theorem writeHintsFreshSpec : WriteHintsFreshSpec :=
+  HintsFreshProof.writeHintsFreshSpec
+
+/-- Complete fresh-branch writer decoding theorem assembled from all 11 proved section specs. -/
+theorem freshWriterDecodes_proved : FreshWriterDecodes :=
+  fresh_writer_decodes_of_sections
+    writePackedNodesFreshSpec writeExtraFreshSpec writeLevelArgsFreshSpec
+    writeWideMasksFreshSpec writeNatsFreshSpec writeStrsFreshSpec
+    packedDecodeRoundTripSpec writeLevelsFreshSpec writeNamesFreshSpec
+    storageTableSpec writeHintsFreshSpec
 
 end Layered.Check

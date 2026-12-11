@@ -9,7 +9,7 @@ public import LeapRefinement.Host.ResourceReplay
 namespace Leap.Host.Occurrence
 
 /-- Transform the final result of a generated `Body`, keeping every bind step identical. -/
-def Body.map {α β : Type} (f : α → β) (b : Body α) : Body β where
+def Body.map {α β : Type} (f : α → β) (b : Body Generated.signature α) : Body Generated.signature β where
   Frame := b.Frame
   entry := b.entry
   next fr := match b.next fr with
@@ -37,7 +37,7 @@ def Entry.Return {A} : Entry A → Type
 observed ABI return is packed with its writeback into the generated result. -/
 structure EntryCode {A : ABI} (e : Entry A) where
   Output : Type
-  body : Body Output
+  body : Body Generated.signature Output
   pack : e.Return → Output
 
 abbrev CodeTable (A : ABI) := (e : Entry A) → EntryCode e
@@ -82,7 +82,7 @@ def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
   | .leaveThread start => some (.leaveThread start)
   | .onceLockInit t k lv cell val => some (.onceLockInit t k lv cell val)
   | .worker .. | .pushScope .. | .popScope .. | .flagWrite .. | .poll ..
-  | .unwindMutex .. => none
+  | .unwindMutex .. | .envFile _ => none
 
 /-- The typed input consumed by the draw leaf at its atomic operation. These are the
 body interpreter's read and resume for one physical label. -/
@@ -91,7 +91,7 @@ def drawInputs {p} (t : ResourceId p .invocation) (arg : Generated.Arg DrawSite)
   [.enter t.serial DrawSite arg, .leave ⟨DrawSite, arg, drawReply answer, t.serial⟩]
 
 def isResourceSite : Generated.Site → Bool
-  | .atomicUpdate | .declaring_parse_Input_install => true
+  | .atomicUpdate | .localKeyGet => true
   | _ => false
 
 def Entry.resourceLeaf {A} : Entry A → Bool
@@ -101,7 +101,7 @@ def Entry.resourceLeaf {A} : Entry A → Bool
 /-- At its return, declaring reads its reply. A draw has already consumed its counter observation. -/
 def returnInputs (r : ReplyAt Generated.signature) : List BindEvent :=
   match r.site with
-  | .declaring_parse_Input_install => [.enter r.ticket r.site r.arg, .leave r]
+  | .localKeyGet => [.enter r.ticket r.site r.arg, .leave r]
   | _ => []
 
 def bracketInputs {A p} (leaf : Bool) (who emitter : Activation p) : Option (Bracket A p) → List BindEvent

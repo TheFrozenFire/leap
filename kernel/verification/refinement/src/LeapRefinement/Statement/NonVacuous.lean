@@ -35,20 +35,20 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Host Leap.Host.Generated Le
 
 /-- Whether a site's leaf return consumes a read of its own (`returnInputs` is nonempty). -/
 def siteReadsOnReturn : Generated.Site → Bool
-  | .declaring_parse_Input_install => true
+  | .localKeyGet => true
   | _ => false
 
 /-- A wildcard-free replayable cursor of immediate sites (`bodySite k = false`) on a lane with
 registered `(h, tls)` that leaves all `CellState` tables unchanged (`t = s`), emits `preds = []`,
-is not a checkpoint draw, is not a `OnceLock::get_or_init`, and is not a `catch_worker` site
-(matching `SiteEffect` in `Host/ResourceReplay.lean:132-240` and `siteEntryCode_finished` in
+is not a checkpoint draw, is not a `OnceLock::get_or_init`, is not a `catch_worker` site, reads the lane's limits
+at `DECLARING` and polls only `NEVER`, reading `false` (matching `SiteEffect` in `Host/ResourceReplay.lean:132-240` and `siteEntryCode_finished` in
 `Host/SiteCode.lean:100`). -/
 def QuietCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
     (q : Cursor Generated.signature) : Prop :=
   ∀ r ∈ q,
     match r with
-    | ⟨.declaring_parse_Input_install, _, _, _⟩ => True
-    | ⟨.cancelPoll, _, _, _⟩ => True
+    | ⟨.localKeyGet, k, reply, _⟩ => DeclaringReply tls k reply
+    | ⟨.atomicBoolLoad, arg, reply, _⟩ => Flag.ofCell (p := p) arg.1.cell = some .never ∧ reply = false
     | ⟨.exclusive _, arg, reply, _⟩ => ArcReplyOK arg reply
     | ⟨.vecCapacity _, arg, reply, _⟩ => arg.val.length ≤ reply.val
     | ⟨.hintTailCapacity, arg, reply, _⟩ => arg.contents.entries.length ≤ reply.val
@@ -186,7 +186,7 @@ def retickState {F : Type} (T : Nat → Nat) (j : Nat) : CursorState F → Curso
 
 /-- Bodies read replies by site, argument and value only, so a prefix run survives renumbering its
 tickets. -/
-theorem BodyPrefix.retick {α : Type} {b : Body α} {s s' : CursorState b.Frame}
+theorem BodyPrefix.retick {α : Type} {b : Body Generated.signature α} {s s' : CursorState b.Frame}
     {xs : List BindEvent} (h : BodyPrefix b s xs s') (T : Nat → Nat) (j : Nat) :
     BodyPrefix b (retickState T j s) (retickEvents T j xs)
       (retickState T (j + leaveCount xs) s') := by
@@ -209,7 +209,7 @@ theorem retickEvents_cursorEvents (T : Nat → Nat) (q : Cursor Generated.signat
     rw [ih (j + 1)]
 
 /-- Split a prefix run at its first instruction entry. -/
-theorem BodyPrefix.split_enter {α : Type} {b : Body α} {s s'' : CursorState b.Frame} {t : Nat}
+theorem BodyPrefix.split_enter {α : Type} {b : Body Generated.signature α} {s s'' : CursorState b.Frame} {t : Nat}
     {k : Generated.Site} {a : Generated.Arg k} {xs : List BindEvent}
     (h : BodyPrefix b s (.enter t k a :: xs) s'') :
     ∃ g, BodyPrefix b s ([.enter t k a]) (.waiting g t) ∧ BodyPrefix b (.waiting g t) xs s'' := by
@@ -227,7 +227,7 @@ theorem BodyPrefix.split_enter {α : Type} {b : Body α} {s s'' : CursorState b.
   | leave => cases hx
 
 /-- Split a prefix run waiting on an instruction at its return. -/
-theorem BodyPrefix.split_leave {α : Type} {b : Body α} {g : b.Frame} {t : Nat}
+theorem BodyPrefix.split_leave {α : Type} {b : Body Generated.signature α} {g : b.Frame} {t : Nat}
     {r : ReplyAt Generated.signature} {xs : List BindEvent} {s'' : CursorState b.Frame}
     (h : BodyPrefix b (.waiting g t) (.leave r :: xs) s'') :
     ∃ s', BodyPrefix b (.waiting g t) ([.leave r]) s' ∧ BodyPrefix b s' xs s'' := by
@@ -278,7 +278,8 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
     {parent : Option (Activation p)} {restStack : List (Saved code p)}
     {q : Cursor Generated.signature} {j : Nat}
     {s s_end : CursorState (code e).body.Frame} {hist : List (Label sessionABI p)}
-    (hatom : ∀ d, d < 2 * q.length → atom.event (hist.length + d) = some ⟨lane, [], .other⟩)
+    (hatom : ∀ i (hi : i < q.length), atom.event (hist.length + 2 * i) = some ⟨lane, [], .other⟩ ∧
+      atom.event (hist.length + 2 * i + 1) = some ⟨lane, [], siteAction q[i]⟩)
     (hcur : QuietCursorOK R.cells.heap tls q)
     (hpref : BodyPrefix (code e).body s (cursorEvents (reticket id j q)) s_end) :
     ∃ (labels : List (Label sessionABI p)) (s' : CursorState (code e).body.Frame),

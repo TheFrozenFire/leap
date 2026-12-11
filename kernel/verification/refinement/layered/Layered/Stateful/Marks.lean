@@ -519,8 +519,8 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
       ⟨notRecording, notWriting⟩⟩
     all_goals simp [noStores]
   have jobs : RepJobs s Model.K.init ⟨fun _ => none, []⟩ := by
-    refine ⟨?_, ⟨?_, ?_⟩⟩
-    all_goals simp [noJobs, Model.K.init, deferredIndices]
+    apply RepJobs.of_empty noJobs
+    constructor <;> simp [noJobs, Model.K.init, deferredIndices]
   exact ⟨notFailed, rfl, phys, rows, marks, caches, jobs⟩
 
 private theorem nameKeyDenotes_mono {k k' : Nat → Option env.NameKey}
@@ -1736,8 +1736,7 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
       repMarks_checkpoint ⟨htf, hkf, hp, hr, hm, hc, hj⟩ hquiesc hown hcall,
       ⟨hc'.cached, hc'.packageHolder, hc'.baseHolder, hc'.pool, hc'.poolPhys, hc'.entry,
         hc'.literals, hc'.fingerprints, hc'.constant⟩,
-      ⟨fun job hjob => by rw [hjobs'] at hjob; simp at hjob,
-        RepJobsModel.of_all_checked hjobs' hchk⟩⟩,
+      RepJobs.of_empty hjobs' (RepJobsModel.of_all_checked hjobs' hchk)⟩,
     hext, hext'⟩
 
 /-- `commit_checkpoint` on an owned innermost checkpoint `m` (after flush succeeds) pops `m` from
@@ -1766,8 +1765,7 @@ theorem rep_commit_checkpoint_ok {s s' : parse.Input} {k : Model.K} {m : SavedMa
   obtain ⟨hphys, hext⟩ := rep_phys_commit hp hm hquiesc hcall
   exact ⟨⟨rfl, hkf, hphys, repRows_commit hp hr hm hquiesc hcall,
       repMarks_commit hp hm hquiesc hcall, rep_caches_commit hp hc hm hquiesc hcall,
-      ⟨fun job hjob => by rw [hjobs'] at hjob; simp at hjob,
-        RepJobsModel.of_all_checked hjobs' hchk⟩⟩,
+      RepJobs.of_empty hjobs' (RepJobsModel.of_all_checked hjobs' hchk)⟩,
     hext⟩
 
 /-- `commit_checkpoint` on a non-owned (stale or wrong-input) checkpoint returns `.Err` and leaves
@@ -2756,9 +2754,9 @@ theorem rep_rollback_owned {s s' : parse.Input} {k : Model.K} {m : SavedMark}
   obtain ⟨hphys, hext, hext'⟩ := rep_phys_rollback hp hm hcall
   exact ⟨⟨hfail, rfl, hphys, repRows_rollback hp hm hcall, repMarks_rollback hp hm hcall,
       rep_caches_rollback hp hm hc hcall,
-      ⟨fun _ h => by rw [hjobs] at h; simp at h,
-        RepMarksModel.rollback_jobs (g := ⟨rows, m :: rest⟩) (k := { k with marks := cut :: krest })
-          rfl rfl hm.model hjobs⟩⟩,
+      RepJobs.of_empty hjobs
+        (RepMarksModel.rollback_jobs (g := ⟨rows, m :: rest⟩) (k := { k with marks := cut :: krest })
+          rfl rfl hm.model hjobs)⟩,
     hext, hext'⟩
 
 /-- `rollback` on a non-owned (stale or wrong-input) checkpoint returns `.Err` and leaves `s`

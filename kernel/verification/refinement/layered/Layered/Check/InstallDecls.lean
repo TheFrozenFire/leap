@@ -223,12 +223,12 @@ theorem IChecked.tables {inp s s' : parse.Input} (hk : IChecked inp s) (hc : Inp
 private theorem universe_scope_flag {a b : parse.Input} {root : U32} {params : Slice U32} {nm : U32}
     (call : parse.Input.check_universe_scope a root params nm = Result.ok (.Ok (), b)) :
     b.string_package = a.string_package := by
-  have within {i j : parse.Input} {root params flag} (h : parse.Input.params_within_fast i root params = Result.ok (flag, j)) :
+  have fastWithin {i j : parse.Input} {root params flag} (h : parse.Input.params_within_fast i root params = Result.ok (flag, j)) :
       j.string_package = i.string_package := by
     change (restoreUniverseScopeCaches i j).string_package = _
     rw [params_within_fast_frame h]
   unfold parse.Input.check_universe_scope at call
-  unwind call using [within]
+  unwind call using [fastWithin]
   all_goals first
     | (simp at call; done)
     | (cases (Prod.mk.inj (Result.ok_injective call)).1; done)

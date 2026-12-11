@@ -47,7 +47,7 @@ theorem written_name_cell_placed {ρ : Reloc}
     have limbsAt := word_values_injective (words.symm.trans digits)
     rw [num_bigint.biguint.BigUint.new_spec, limbsAt, num_bigint.biguint.BigUint.digitsValue_digits] at made
     have same : part = value := Result.ok_injective made
-    exact ⟨.Num receiver value, (intern_name_tables tables interned).2.2.1,
+    exact ⟨.Num receiver value, (num_name_tables tables hcompact interned).2.2.1,
       names _ _ _ _ memoized (selected.trans operand.symm) resolved, same⟩
 
 def levelView (level : Universe) : LevelView Nat :=

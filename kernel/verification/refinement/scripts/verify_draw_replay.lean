@@ -16,7 +16,7 @@ inductive Parent where
   | second (x : Readout)
   | done (x y : Readout)
 
-def parent (arg : Generated.Arg DrawSite) : Body (Readout × Readout) where
+def parent (arg : Generated.Arg DrawSite) : Body Generated.signature (Readout × Readout) where
   Frame := Parent
   entry := .first
   next

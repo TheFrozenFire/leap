@@ -513,6 +513,25 @@ private theorem strNameFlat {ev ev' : env.Environment} {pre n : U32} {part : Str
     obtain ⟨_, -, run⟩ := bind_eq_ok run
     exact compactStrNameLoopTables _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run
 
+/-- Looking up or interning a dotted name keeps the mapped name table. -/
+theorem env_name_flat_unconditional {ev ev' : env.Environment} {s : Str} {n : U32}
+    (h : env.Environment.name ev s = Result.ok (n, ev')) : ev'.name_map.flat = ev.name_map.flat := by
+  have nameLoop (bytes : Slice U8) :
+      ∀ (e : env.Environment) (key : U32) (start i : Usize) (res : U32 × env.Environment),
+      env.Environment.name_loop s e bytes key start i = Result.ok res → res.2.name_map.flat = e.name_map.flat := by
+    partial_induct env.Environment.name_loop
+    intro loop ih e key start i res call
+    unwind call
+    all_goals first
+      | (cases Result.ok_injective call; rfl)
+      | exact ih _ _ _ _ _ call
+      | exact (ih _ _ _ _ _ call).trans (strNameFlat ‹_›).2
+  unfold env.Environment.name at h
+  unwind h
+  · exact nameLoop _ ev 0#u32 0#usize 0#usize (n, ev') h
+  · cases Result.ok_injective h
+    rfl
+
 /-- Interning a string name preserves both flat tables in either interning mode. -/
 theorem str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
     (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
@@ -824,5 +843,25 @@ theorem str_name_tables {ev ev' : env.Environment} {pre n : U32} {part : Str} (h
   exact intern_name_tables hnt run
 
 #print axioms str_name_tables
+
+theorem num_name_tables {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
+    (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) :
+    NameTablesOK ev' ∧ (∀ q, nameGet ev' q = nameGet ev q ∨
+      ∃ d, keyDisplay ev (.Num pre num) = Result.ok (some d) ∧ q = d ∧ nameGet ev' q = Result.ok (some n)) ∧
+      arenaCell ev'.name_keys n.val = some (.Num pre num) ∧ ArenaExtends ev.name_keys ev'.name_keys := by
+  unfold env.Environment.num_name at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨n1, ev1, b1⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.num_name_in core.option.Option.as_mut at run
+  simp only [hc, bind_ok] at run
+  change env.Environment.intern_name_in { ev with compact_name_intern := none } (.Num pre num) _ true =
+    Result.ok (n, ev', b1) at run
+  have hev : { ev with compact_name_intern := none } = ev := by
+    cases ev
+    simp_all
+  rw [hev] at run
+  exact intern_name_tables hnt run
 
 end Layered.Check

@@ -70,7 +70,7 @@ def InputLogicalEq (a b : parse.Input) : Prop :=
 theorem save_decls_body_frame
     {ev ev' : env.Environment} {saved : env.SavedDecls}
     {q rest : Cursor signature}
-    (saveDeclsBody : BodyImplementation (env.Environment.save_decls ev))
+    (saveDeclsBody : BodyImplementation Generated.sourceCall (env.Environment.save_decls ev))
     (hrun : saveDeclsBody.implementation.core q = ok ((saved, ev'), rest))
     (hq : CursorContractsOK q) :
     EnvLogicalEq ev ev' := by
@@ -86,7 +86,7 @@ theorem with_saved_decls_body_sim (harc : ArcGetMutIsModel)
     {inp inp' : parse.Input} {f : T1}
     {r : core.result.Result T (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (parse.Input.with_saved_decls fnInst inp f))
+    (body : BodyImplementation Generated.sourceCall (parse.Input.with_saved_decls fnInst inp f))
     (hrun : body.implementation.core q = ok ((r, inp'), rest))
     (hq : CursorContractsOK q) :
     (∀ e, r = .Err e →
@@ -105,7 +105,7 @@ theorem generate_nested_body_sim (harc : ArcGetMutIsModel)
     {res : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × Std.Usize × Std.U32 ×
       (alloc.vec.Vec Std.U32)) (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (inductive.generate_nested inp checks inds ctors recnames records))
+    (body : BodyImplementation Generated.sourceCall (inductive.generate_nested inp checks inds ctors recnames records))
     (hrun : body.implementation.core q = ok ((res, inp', checks'), rest))
     (hq : CursorContractsOK q) :
     ∃ inp₀ checks₀,
@@ -120,7 +120,7 @@ theorem check_block_with_store_body_sim (harc : ArcGetMutIsModel)
     {header : inductive.BlockHeader} {recursors : inductive.BlockRecords}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (inductive.check_block_with_store inp checks inds ctors header recursors))
+    (body : BodyImplementation Generated.sourceCall (inductive.check_block_with_store inp checks inds ctors header recursors))
     (hrun : body.implementation.core q = ok ((res, inp', checks'), rest))
     (hq : CursorContractsOK q) :
     ∃ inp₀ checks₀,
@@ -135,7 +135,7 @@ theorem check_block_body_sim (harc : ArcGetMutIsModel)
     {header : inductive.BlockHeader} {recursors : inductive.BlockRecords}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (inductive.check_block inp inds ctors header recursors))
+    (body : BodyImplementation Generated.sourceCall (inductive.check_block inp inds ctors header recursors))
     (hrun : body.implementation.core q = ok ((res, inp'), rest))
     (hq : CursorContractsOK q) :
     ∃ inp₀, inductive.check_block inp inds ctors header recursors = ok (res, inp₀) ∧
@@ -150,7 +150,7 @@ theorem add_typed_loop0_body_sim (harc : ArcGetMutIsModel)
     {ctors : alloc.vec.Vec inductive.Ctor}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (inductive.add_typed_loop0 iter inp i names inds ctors))
+    (body : BodyImplementation Generated.sourceCall (inductive.add_typed_loop0 iter inp i names inds ctors))
     (hrun : body.implementation.core q = ok ((res, inp'), rest))
     (hq : CursorContractsOK q) :
     ∃ inp₀, inductive.add_typed_loop0 iter inp i names inds ctors = ok (res, inp₀) ∧
@@ -162,7 +162,7 @@ theorem add_typed_body_sim (harc : ArcGetMutIsModel)
     {inp inp' : parse.Input} {block : declaration.InductiveBlock}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (inductive.add_typed inp block))
+    (body : BodyImplementation Generated.sourceCall (inductive.add_typed inp block))
     (hrun : body.implementation.core q = ok ((res, inp'), rest))
     (hq : CursorContractsOK q) :
     ∃ inp₀, inductive.add_typed inp block = ok (res, inp₀) ∧
@@ -174,7 +174,7 @@ theorem declare_inner_body_sim (harc : ArcGetMutIsModel)
     {inp inp' : parse.Input} {decl : declaration.Declaration}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (declaration.Input.declare_inner inp decl))
+    (body : BodyImplementation Generated.sourceCall (declaration.Input.declare_inner inp decl))
     (hrun : body.implementation.core q = ok ((res, inp'), rest))
     (hq : CursorContractsOK q) :
     ∃ inp₀, declaration.Input.declare_inner inp decl = ok (res, inp₀) ∧
@@ -216,7 +216,7 @@ theorem declare_body_sim (harc : ArcGetMutIsModel)
     {inp inp' : parse.Input} {decl : declaration.Declaration}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (declaration.Input.declare inp decl))
+    (body : BodyImplementation Generated.sourceCall (declaration.Input.declare inp decl))
     (hrun : body.implementation.core q = ok ((res, inp'), rest))
     (hq : CursorContractsOK q) :
     ∃ inp₀, declaration.Input.declare inp decl = ok (res, inp₀) ∧
@@ -264,7 +264,7 @@ theorem map_shared_page_bytes_body_frame
     (hHash : core.hash.Hash K) (hEq : core.cmp.Eq K) (hSH : storage.StableHash K)
     {m : storage.Map K V} {bytes : Std.Usize}
     {q rest : Cursor signature}
-    (body : BodyImplementation (storage.Map.shared_page_bytes hHash hEq hSH m))
+    (body : BodyImplementation Generated.sourceCall (storage.Map.shared_page_bytes hHash hEq hSH m))
     (hrun : body.implementation.core q = ok (bytes, rest))
     (hq : CursorContractsOK q) :
     ∃ n : Nat, bytes.val = n := by
@@ -281,7 +281,7 @@ theorem pages_budget_visit_body_frame
     (hnone : ∀ c o back, inst.pages_mut c = ok (o, back) → o = none → P c → P (back none))
     {b b' : parse.pages.Budget} {c c' : T0}
     {q rest : Cursor signature}
-    (body : BodyImplementation (parse.pages.Budget.visit inst b c))
+    (body : BodyImplementation Generated.sourceCall (parse.pages.Budget.visit inst b c))
     (hrun : body.implementation.core q = ok ((b', c'), rest))
     (hq : CursorContractsOK q) (hP : P c) :
     P c' := by
@@ -292,7 +292,7 @@ theorem pages_budget_visit_body_frame
 theorem pages_budget_visit_input_body_frame
     {b b' : parse.pages.Budget} {inp inp' : parse.Input}
     {q rest : Cursor signature}
-    (body : BodyImplementation (parse.pages.Budget.visit_input b inp))
+    (body : BodyImplementation Generated.sourceCall (parse.pages.Budget.visit_input b inp))
     (hrun : body.implementation.core q = ok ((b', inp'), rest))
     (hq : CursorContractsOK q) :
     inp'.count = inp.count ∧ inp'.jobs = inp.jobs ∧ inp'.views = inp.views ∧
@@ -302,7 +302,7 @@ theorem pages_budget_visit_input_body_frame
 /-- `parse.pages.trim_decoded_pages` (`parse/pages.rs:10`) body-level preservation frame. -/
 theorem pages_trim_decoded_pages_body_frame
     {inp inp' : parse.Input} {q rest : Cursor signature}
-    (body : BodyImplementation (parse.pages.trim_decoded_pages inp))
+    (body : BodyImplementation Generated.sourceCall (parse.pages.trim_decoded_pages inp))
     (hrun : body.implementation.core q = ok (inp', rest))
     (hq : CursorContractsOK q) :
     inp'.count = inp.count ∧ inp'.jobs = inp.jobs ∧ inp'.views = inp.views ∧
@@ -314,7 +314,7 @@ theorem release_checking_memory_body_frame
     {inp inp' : parse.Input}
     {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (parse.Input.release_checking_memory inp))
+    (body : BodyImplementation Generated.sourceCall (parse.Input.release_checking_memory inp))
     (hrun : body.implementation.core q = ok ((res, inp'), rest))
     (hq : CursorContractsOK q) :
     inp'.count = inp.count ∧ inp'.jobs = inp.jobs ∧ inp'.views = inp.views ∧
@@ -331,7 +331,7 @@ theorem take_slot_body_preserves_super
     {cache cache' : Slice (std.sync.once_lock.OnceLock (Slice (std.sync.once_lock.OnceLock (Slice T))))}
     {page : Std.Usize} {taken : Option (Slice T)}
     {q rest : Cursor signature}
-    (body : BodyImplementation (storage.page_cache.take_slot cache page))
+    (body : BodyImplementation Generated.sourceCall (storage.page_cache.take_slot cache page))
     (hrun : body.implementation.core q = ok ((taken, cache'), rest))
     (hq : CursorContractsOK q) :
     cache'.val.length = cache.val.length := by
@@ -345,7 +345,7 @@ theorem pages_get_body_transfer
     {T : Type _} (inst : storage.PageRecord T)
     {p : storage.page_cache.Pages T} {i : Std.Usize} {v : T}
     {q rest : Cursor signature}
-    (body : BodyImplementation (storage.page_cache.Pages.get inst p i))
+    (body : BodyImplementation Generated.sourceCall (storage.page_cache.Pages.get inst p i))
     (hrun : body.implementation.core q = ok (v, rest))
     (hq : CursorContractsOK q) :
     inst.decode p.cache.image i = ok v := by
@@ -356,7 +356,7 @@ backing image, record length, page count, and super-block slice length (`host-in
 theorem cache_trim_body_frame
     {T : Type _} {c c' : storage.page_cache.Cache T} {limit : Std.Usize}
     {q rest : Cursor signature}
-    (body : BodyImplementation (storage.page_cache.Cache.trim c limit))
+    (body : BodyImplementation Generated.sourceCall (storage.page_cache.Cache.trim c limit))
     (hrun : body.implementation.core q = ok (c', rest))
     (hq : CursorContractsOK q) :
     c'.image = c.image ∧ c'.len = c.len ∧ c'.num_pages = c.num_pages ∧
@@ -376,7 +376,7 @@ theorem baseAppendBody_transfer (k : ArenaVector)
 /-- Branch-confluent capacity transfer for `verified_cache.Cache.release` (`verified_cache.rs:60`). -/
 theorem cacheReleaseBody_transfer
     (c : verified_cache.Cache)
-    (body : BodyImplementation (verified_cache.Cache.release c)) :
+    (body : BodyImplementation Generated.sourceCall (verified_cache.Cache.release c)) :
     HasTransfer body.implementation.core (verified_cache.Cache.release c) := by
   sorry
 
@@ -387,7 +387,7 @@ theorem internerClearLocalBody_transfer
     (hHash : core.hash.Hash K) (hEq : core.cmp.Eq K)
     (hSH : storage.StableHash K) (hClone : core.clone.Clone K)
     (i : verified_interner.Interner K V)
-    (body : BodyImplementation (verified_interner.Interner.clear_local hHash hEq hSH hClone i)) :
+    (body : BodyImplementation Generated.sourceCall (verified_interner.Interner.clear_local hHash hEq hSH hClone i)) :
     HasTransfer body.implementation.core
       (verified_interner.Interner.clear_local hHash hEq hSH hClone i) := by
   sorry
@@ -429,7 +429,7 @@ from `nbe.Failure` to `nbe.Fail`.) -/
 theorem observe_whnf_transfer_post_train
     (harc : ArcGetMutIsModel)
     (en : nbe.Engine) (v : nbe.V) (nm : Std.U32) (start : Std.Usize)
-    (body : BodyImplementation (nbe.Engine.observe_whnf en v nm start)) :
+    (body : BodyImplementation Generated.sourceCall (nbe.Engine.observe_whnf en v nm start)) :
     HasTransfer body.implementation.core (nbe.Engine.observe_whnf en v nm start) := by
   sorry
 
@@ -444,7 +444,7 @@ theorem check_one_budget_capacity_body_sim
     {base : term.TermsCheckpoint} {budget budget₁ budget₂ : parse.CheckingBudget}
     {verdict₁ verdict₂ : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q₁ rest₁ q₂ rest₂ : Cursor signature}
-    (body : BodyImplementation (parse.check_one t ev store job base budget))
+    (body : BodyImplementation Generated.sourceCall (parse.check_one t ev store job base budget))
     (hrun₁ : body.implementation.core q₁ = ok (((t₁, store₁, verdict₁), budget₁), rest₁))
     (hrun₂ : body.implementation.core q₂ = ok (((t₂, store₂, verdict₂), budget₂), rest₂))
     (hq₁ : CursorContractsOK q₁) (hq₂ : CursorContractsOK q₂) :

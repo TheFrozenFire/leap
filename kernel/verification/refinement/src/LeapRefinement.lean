@@ -21,6 +21,16 @@ public import LeapRefinement.Host.Boundary
 public import LeapRefinement.Host.Checkpoint
 public import LeapRefinement.Host.AtomicReplay
 public import LeapRefinement.Host.DrawHistory
+public import LeapRefinement.Host.BodyExpand
+public import LeapRefinement.Host.PureRun
+public import LeapRefinement.Host.Accessors
+public import LeapRefinement.Host.SameHistories
+public import LeapRefinement.Host.FinePages
+public import LeapRefinement.Host.SimpleBridge
+public import LeapRefinement.Host.Twin.FineProgram
+public import LeapRefinement.Host.Twin.RecoversAliases
+public import LeapRefinement.Host.Generated.RecoversAliases
+public import LeapRefinement.Host.ExternalPins
 public import LeapRefinement.Host.SessionABI
 public import LeapRefinement.Host.SessionProgram
 public import LeapRefinement.Host.ThreadEvents
@@ -45,6 +55,7 @@ public import LeapRefinement.Host.Transfer.MapClone
 public import LeapRefinement.Host.Transfer.Exclusive
 public import LeapRefinement.Host.Transfer.Arms
 public import LeapRefinement.Host.SiteCode
+public import LeapRefinement.Host.PageLayout
 public import LeapRefinement.Host.Transfer.PageCache
 public import LeapRefinement.Host.Transfer.DecodedBytes
 public import LeapRefinement.Statement

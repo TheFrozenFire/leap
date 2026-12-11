@@ -22,10 +22,10 @@ theorem RegistryBinds.names_decode {before after : parse.Input} {cp : parse.tran
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
-    (idleJobs : before.jobs.val = []) (idlePending : before.pending.val = []) (idleBatch : before.pending_batch = none)
+    (idleJobs : before.jobs.val = [])
     (inactive : before.views.current = none) (old : RegistryNamesDecode before)
     {text : String} (utf8 : strToUTF8? arg.name = some text) : RegistryNamesDecode after := by
-  have registry := (call.committed arc mapErr mapErrOk idleJobs idlePending idleBatch inactive).1
+  have registry := (call.committed arc mapErr mapErrOk idleJobs inactive).1
   have nameAt : alloc.sync.Arc.as_ref call.moduleName = arg.name := by
     have read := call.ownName
     unfold alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from at read
@@ -66,9 +66,9 @@ theorem WriterBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
     (mark : cp.module.views.current = none) {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
     (ready : ArtifactsReady before) {text : String} (utf8 : strToUTF8? arg.name = some text) :
     ArtifactsReady after := by
-  obtain ⟨jobs, pending, batch, inactive⟩ := call.inner_idle mapErrOk mark
+  obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
   obtain ⟨_, _, _, ⟨closedRows, closedTable⟩, rowAt⟩ := call.inner_rows arc mapErrOk table
-  have final := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
+  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
   have afterTable := final.2.2.2.2 closedRows closedTable
   have closedNames : RegistryNamesDecode call.closed := by
     intro index entry found
@@ -83,7 +83,7 @@ theorem WriterBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
   have frames := artifact_commit_inactive_views call.publish.close mapErrOk inactive
   have afterMask : after.views.partial_definitions.val = [] := by rw [frames.1]; exact mask
   have afterBlocks : after.views.installed_blocks.val = [] := by rw [frames.2]; exact blocks
-  refine ⟨call.publish.names_decode arc mapErr mapErrOk jobs pending batch inactive closedNames utf8, ?_, ?_, ?_⟩
+  refine ⟨call.publish.names_decode arc mapErr mapErrOk jobs inactive closedNames utf8, ?_, ?_, ?_⟩
   · intro key row native spelling found kind textAt
     have read := (env_get_rows closedTable key row).mpr ((env_get_rows afterTable key row).mp found)
     rcases rowAt key row read with original | ⟨saved, _⟩
@@ -295,10 +295,10 @@ theorem ReaderBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
     ArtifactsReady after := by
   obtain ⟨registry, _, effective, openedRows, mask, active⟩ := call.opened_rows_registry arc mapErrOk table unmasked
   obtain ⟨_, _, declarations, _, _, _, trace, names, _, _, _, _⟩ := call.reserved_payload_keys
-  obtain ⟨installed, inactive, jobs, pending, batch, closedMask, closedBlocks, closedRegistry⟩ :=
+  obtain ⟨installed, inactive, jobs, closedMask, closedBlocks, closedRegistry⟩ :=
     call.close_payload_rows arc mapErrOk openedRows mask active trace names
   obtain ⟨_, _, _, _, columns, _, _, _⟩ := call.directory_members
-  have final := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
+  have final := call.publish.committed arc mapErr mapErrOk jobs inactive
   have afterTable := final.2.2.2.2 _ installed
   have closedNames : RegistryNamesDecode call.closed := by
     intro index entry found
@@ -307,7 +307,7 @@ theorem ReaderBinds.after_ready {H : Type} {inst : parse.artifact.SectionHasher 
   have frames := artifact_commit_inactive_views call.publish.close mapErrOk inactive
   have afterMask : after.views.partial_definitions.val = [] := by rw [frames.1]; exact closedMask
   have afterBlocks : after.views.installed_blocks.val = [] := by rw [frames.2]; exact closedBlocks
-  refine ⟨call.publish.names_decode arc mapErr mapErrOk jobs pending batch inactive closedNames utf8, ?_, ?_, ?_⟩
+  refine ⟨call.publish.names_decode arc mapErr mapErrOk jobs inactive closedNames utf8, ?_, ?_, ?_⟩
   · intro key row tag spelling found kind textAt
     have read := (env_get_rows afterTable key row).mp found
     unfold installedByKey at read
@@ -355,9 +355,9 @@ theorem WriterBinds.after_partial_definitions {H : Type} {inst : parse.artifact.
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) {rows : U32 → Option env.Decl} (table : EnvRows before.env rows)
     (ready : ArtifactsReady before) (definitions : SourcePartialDefinitions before) : SourcePartialDefinitions after := by
-  obtain ⟨jobs, pending, batch, inactive⟩ := call.inner_idle mapErrOk mark
+  obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
   obtain ⟨_, _, _, ⟨closedRows, closedTable⟩, rowAt⟩ := call.inner_rows arc mapErrOk table
-  have afterTable := (call.publish.committed arc mapErr mapErrOk jobs pending batch inactive).2.2.2.2 closedRows closedTable
+  have afterTable := (call.publish.committed arc mapErr mapErrOk jobs inactive).2.2.2.2 closedRows closedTable
   intro key row found partialFlag
   have read := (env_get_rows closedTable key row).mpr ((env_get_rows afterTable key row).mp found)
   rcases rowAt key row read with original | ⟨saved, _⟩

@@ -119,7 +119,7 @@ exact same `(Result Unit Error × Environment)`. Once `gen-host-graph.py` emits 
 over `c34cd01426`, instantiate `insertArcBody` with the generated `BodyImplementation`. -/
 theorem insert_arc_branch_confluent (harc : ArcGetMutIsModel)
     (ev : env.Environment) (d : alloc.sync.Arc env.Decl)
-    (insertArcBody : BodyImplementation (env.Environment.insert_arc ev d)) :
+    (insertArcBody : BodyImplementation Generated.sourceCall (env.Environment.insert_arc ev d)) :
     HasTransfer insertArcBody.implementation.core (env.Environment.insert_arc ev d) := by
   sorry
 
@@ -134,7 +134,7 @@ theorem record_new_name_branch_confluent (harc : ArcGetMutIsModel)
       Result (Std.U32 × env.Environment))
     (ev : env.Environment) (n : Std.U32) (key : env.NameKey)
     (display : alloc.sync.Arc Str) (trackAllDisplays : Bool)
-    (recordNewNameBody : BodyImplementation (recordNewName ev n key display trackAllDisplays)) :
+    (recordNewNameBody : BodyImplementation Generated.sourceCall (recordNewName ev n key display trackAllDisplays)) :
     HasTransfer recordNewNameBody.implementation.core
       (recordNewName ev n key display trackAllDisplays) := by
   sorry

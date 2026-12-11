@@ -315,11 +315,7 @@ theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : A
       refine ⟨hps, show fl.sealed_len.val ≤ b1.len.val by rw [hl1]; omega,
         show fl.sealed_len.val + t'.val.length = b1.len.val by rw [hl1, ht', List.length_append]; omega,
         by rw [hvals]; exact hv0, hpg, fun pg hpg' => ?_, fun i hi1 hi2 => ?_⟩
-      · obtain ⟨hcl, hdec⟩ := hpages pg hpg'
-        exact ⟨hcl, fun i hi => by
-          have hi' : i.val < fl.prefix_len.val := hi
-          obtain ⟨v, hv, hg⟩ := hdec i hi'
-          exact ⟨v, hv, by rw [hget i (by omega)]; exact hg⟩⟩
+      · exact hpages pg hpg'
       · obtain ⟨v, hg⟩ := hchunks i hi1 hi2
         exact ⟨v, by rw [hget i hi2]; exact hg⟩
 
@@ -454,11 +450,7 @@ theorem arena_base_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a
       refine ⟨hps, by rw [hl']; exact hsn,
         show fl.sealed_len.val + t'.val.length = a'.base.len.val by rw [hl', htv, List.length_take]; omega,
         by rw [hvals]; exact hv0, hpg, fun pg hpg' => ?_, fun i hi1 hi2 => ?_⟩
-      · obtain ⟨hcl, hdec⟩ := hpages pg hpg'
-        exact ⟨hcl, fun i hi => by
-          have hi' : i.val < fl.prefix_len.val := hi
-          obtain ⟨v, hv, hg⟩ := hdec i hi'
-          exact ⟨v, hv, by rw [hget i (by omega)]; exact hg⟩⟩
+      · exact hpages pg hpg'
       · obtain ⟨v, hg⟩ := hchunks i hi1 hi2
         exact ⟨v, by rw [hget i hi2]; exact hg⟩
     · refine Leap.Refinement.Terms.arenaCell_congr fun idx hidx => ?_

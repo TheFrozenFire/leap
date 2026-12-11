@@ -57,7 +57,7 @@ def _root_.Leap.Host.Generated.Site.group : Site → LawGroup
   | .mutexNew _ | .mutexLock _ | .mutexUnlock _ | .mutexIntoInner
   | .channelNew _ | .send _ | .recv _ | .senderClone _
   | .atomicUpdate | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range => .sync
-  | .declaring_parse_Input_install | .cancelPoll => .limits
+  | .localKeyGet | .atomicBoolLoad => .limits
   | .processId | .fileOpen | .fileSyncAll | .fsRename | .bufNew | .bufWriteAll | .bufFlush | .bufSeek
   | .bufStreamPosition | .bufIntoInner | .removeFile => .files
   | .exclusive _ => .refcount
@@ -71,6 +71,7 @@ def _root_.Leap.Host.Occurrence.Label.group {A : ABI} {p : Nat} (l : Label A p) 
   | .pushScope .. | .popScope _ | .flagWrite .. | .poll .. => .limits
   | .enterThread _ | .leaveThread _ => .threads
   | .unwindMutex .. => .unwinding
+  | .envFile _ => .files
 
 /-! ### The reference rows -/
 
@@ -164,9 +165,9 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
     {preds : List Nat} (hdraw : DrawAt s.draws l t.draws) (hg : l.group = .limits)
     (heff : CellEffect s l pos t preds) : LimitsFrame s l t preds := by
   obtain ⟨act, obs⟩ := l
-  obtain ⟨tls, -, heff⟩ := heff
   cases obs with
   | pushScope heart depth flag guardId =>
+    obtain ⟨tls, -, heff⟩ := heff
     obtain ⟨id, updated, hpush, rfl, ht, rfl⟩ := heff
     have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
     have hh : t.heap = updated := congrArg CellState.heap ht
@@ -187,6 +188,7 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
       · rw [hh, hu]; simp [Heap.setEntry]
       · intro k hk; rw [hh, hu]; simp [Heap.setEntry, hk]
   | popScope guardId =>
+    obtain ⟨tls, -, heff⟩ := heff
     obtain ⟨updated, hpop, ht, rfl⟩ := heff
     have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
     have hh : t.heap = updated := congrArg CellState.heap ht
@@ -210,6 +212,7 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
         exact Heap.replace_fresh (Heap.remove_fresh fresh hrem) hpop
       · intro k; rw [hh, hu, hr]; rfl
   | flagWrite id bit =>
+    obtain ⟨tls, -, heff⟩ := heff
     obtain ⟨updated, hrep, ht, rfl⟩ := heff
     have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
     have hh : t.heap = updated := congrArg CellState.heap ht
@@ -223,6 +226,7 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
       exact Heap.replace_fresh fresh hrep
     · intro k; rw [hh, hu]; rfl
   | poll flag src bit =>
+    obtain ⟨tls, -, heff⟩ := heff
     have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
     have key : t = { s with draws := t.draws } ∧ preds = [] := by
       cases flag with
@@ -233,10 +237,13 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
     subst hts
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ => rfl, id, fun _ => rfl⟩
   | returnSite r =>
+    obtain ⟨tls, -, heff⟩ := heff
     obtain ⟨site, arg, val, ticket⟩ := r
     cases site <;> simp only [Label.group, Site.group, reduceCtorEq] at hg <;>
     · have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
-      obtain ⟨ht, rfl⟩ := heff
+      have key : t = { s with draws := t.draws } ∧ preds = [] := by
+        first | exact heff | exact heff.2
+      obtain ⟨ht, rfl⟩ := key
       have hts : t = s := by rw [ht, hd]
       subst hts
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ => rfl, id, fun _ => rfl⟩
