@@ -1716,4 +1716,70 @@ theorem MBody.Equiv.expand_call (j : I) (a : In j) (op : (k : σ.Site) → σ.Ar
 
 end MEquivExpand
 
+
+/-! ### Pairing a body with an expanded body of the same shape -/
+
+namespace Body.Same
+
+variable {σ : Signature} {op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)}
+
+theorem bind {G₁ : Body Generated.signature α} {G₂ : α → Body Generated.signature β} {T₁ : Body σ α}
+    {T₂ : α → Body σ β} (h₁ : Body.SameHistories G₁ (T₁.expand op))
+    (h₂ : ∀ v, Body.SameHistories (G₂ v) ((T₂ v).expand op)) :
+    Body.SameHistories (G₁.bind G₂) ((T₁.bind T₂).expand op) :=
+  (Body.SameHistories.bind h₁ h₂).trans (Body.expand_bind T₁ T₂ op).symm
+
+theorem lift (v : Aeneas.Std.Result α) : Body.SameHistories (Body.lift v) ((Body.lift (σ := σ) v).expand op) :=
+  (Body.expand_lift v op).symm
+
+theorem read (k : σ.Site) (a : σ.Arg k) : Body.SameHistories (op k a) ((Body.read k a).expand op) :=
+  (Body.expand_read k a op).symm
+
+theorem dite {c : Prop} [Decidable c] {Gt : c → Body Generated.signature α} {Ge : ¬c → Body Generated.signature α}
+    {Tt : c → Body σ α} {Te : ¬c → Body σ α} (ht : ∀ h, Body.SameHistories (Gt h) ((Tt h).expand op))
+    (he : ∀ h, Body.SameHistories (Ge h) ((Te h).expand op)) :
+    Body.SameHistories (dite c Gt Ge) ((dite c Tt Te).expand op) := by
+  rw [Body.expand_dite]
+  exact Body.SameHistories.dite ht he
+
+theorem mutual {I : Type} {In Out : I → Type} {GM : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {TM : ∀ i, In i → MBody σ I In Out (Out i)} (h : ∀ i x, MBody.Equiv (GM i x) ((TM i x).expand op))
+    (i₀ : I) (x₀ : In i₀) : Body.SameHistories (Body.mutual GM i₀ x₀) ((Body.mutual TM i₀ x₀).expand op) :=
+  (Body.SameHistories.mutual_of_equiv h i₀ x₀).trans (Body.expand_mutual TM i₀ x₀ op).symm
+
+end Body.Same
+
+namespace MBody.Same
+
+variable {I : Type} {In Out : I → Type} {σ : Signature}
+  {op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)}
+
+theorem bind {G₁ : MBody Generated.signature I In Out α} {G₂ : α → MBody Generated.signature I In Out β}
+    {T₁ : MBody σ I In Out α} {T₂ : α → MBody σ I In Out β} (h₁ : MBody.Equiv G₁ (T₁.expand op))
+    (h₂ : ∀ v, MBody.Equiv (G₂ v) ((T₂ v).expand op)) : MBody.Equiv (G₁.bind G₂) ((T₁.bind T₂).expand op) :=
+  (MBody.Equiv.bind h₁ h₂).trans (MBody.Equiv.expand_bind T₁ T₂ op).symm
+
+theorem ofBody {G : Body Generated.signature α} {T : Body σ α} (h : Body.SameHistories G (T.expand op)) :
+    MBody.Equiv (MBody.ofBody (I := I) (In := In) (Out := Out) G) ((MBody.ofBody T).expand op) :=
+  (MBody.Equiv.ofBody h).trans (MBody.Equiv.expand_ofBody T op).symm
+
+theorem call (j : I) (a : In j) : MBody.Equiv (MBody.call j a) ((MBody.call (σ := σ) (Out := Out) j a).expand op) :=
+  (MBody.Equiv.expand_call j a op).symm
+
+theorem dite {c : Prop} [Decidable c] {Gt : c → MBody Generated.signature I In Out α}
+    {Ge : ¬c → MBody Generated.signature I In Out α} {Tt : c → MBody σ I In Out α} {Te : ¬c → MBody σ I In Out α}
+    (ht : ∀ h, MBody.Equiv (Gt h) ((Tt h).expand op)) (he : ∀ h, MBody.Equiv (Ge h) ((Te h).expand op)) :
+    MBody.Equiv (dite c Gt Ge) ((dite c Tt Te).expand op) := by
+  rw [MBody.expand_dite]
+  exact MBody.Equiv.dite ht he
+
+/-- A local body against an embedded body of the same shape: binds against embedded binds. -/
+theorem ofBody_bind {G₁ : MBody Generated.signature I In Out α} {G₂ : α → MBody Generated.signature I In Out β}
+    {B₁ : Body Generated.signature α} {B₂ : α → Body Generated.signature β}
+    (h₁ : MBody.Equiv G₁ (MBody.ofBody B₁)) (h₂ : ∀ v, MBody.Equiv (G₂ v) (MBody.ofBody (B₂ v))) :
+    MBody.Equiv (G₁.bind G₂) (MBody.ofBody (B₁.bind B₂)) :=
+  (MBody.Equiv.bind h₁ h₂).trans (MBody.Equiv.ofBody_bind B₁ B₂).symm
+
+end MBody.Same
+
 end Leap.Host.Occurrence
