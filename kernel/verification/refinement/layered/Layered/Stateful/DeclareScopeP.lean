@@ -1,3 +1,4 @@
+import Layered.Check.UniverseScopeFrame
 import Layered.Check.Unwind
 import LeapRefinement.Transfer.Twin.DeclarationM4
 import LeapRefinement.Transfer.Twin.VerifiedLevelScope
@@ -718,5 +719,233 @@ private theorem params_within_fast_idle_loop_src
             all_goals cases Result.ok_injective finish
             all_goals subst_vars
             all_goals first | exact ⟨rfl, rfl⟩ | exact ⟨constTerms, rfl⟩
+
+private theorem level_param_bit_fields {s s' : parse.Input} {p : U32} {bit : Option U128}
+    (call : s.level_param_bit p = Result.ok (bit, s')) :
+    s'.t = s.t ∧ s'.recording_deps = s.recording_deps := by
+  unfold parse.Input.level_param_bit at call
+  obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact ⟨rfl, rfl⟩
+
+private theorem bind_nested3_ok {A B C D : Type} {step : Result A} {a : A}
+    {first : A → Result B} {second : B → Result C} {third : C → Result D}
+    (source : step = Result.ok a) :
+    Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind step first) second) third =
+      Aeneas.Std.bind (Aeneas.Std.bind (first a) second) third := by
+  rw [source, bind_ok]
+
+private theorem bind_nested4_ok {A B C D E : Type} {step : Result A} {a : A}
+    {first : A → Result B} {second : B → Result C} {third : C → Result D} {fourth : D → Result E}
+    (source : step = Result.ok a) :
+    Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind step first) second) third) fourth =
+      Aeneas.Std.bind (Aeneas.Std.bind (Aeneas.Std.bind (first a) second) third) fourth := by
+  rw [source, bind_ok]
+
+private abbrev FastOuterResult := Sum (Bool × parse.Input) parse.Input
+private abbrev FastOuterArgs := Slice U32 × parse.Input × U32 × U128 × core.slice.iter.Iter U32
+
+set_option maxHeartbeats 6000000 in
+private theorem params_outer_idle_src
+    {s : parse.Input} {params : Slice U32} {root : U32} {mask : U128}
+    {iter : core.slice.iter.Iter U32} {out : FastOuterResult}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (idle : s.recording_deps = false) (wf : TermStoreWF s.t.scope) (levels : ArenaWF s.t.u.levels)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.params_within_fast_loop0 params s root mask iter).eval
+      (Twin.Body.Kernel.parse.Input.params_within_fast_loop0 params s root mask iter).entry q =
+        Result.ok (out, rest)) :
+    parse.Input.params_within_fast_loop0 params s root mask iter = Result.ok out := by
+  rw [Twin.Body.Kernel.parse.Input.params_within_fast_loop0.eq_body] at run
+  let spec (_ : Unit) (p : FastOuterArgs) (q : Cursor pureSignature) (out : FastOuterResult) (_ : Cursor pureSignature) :=
+    let (params, s, root, mask, iter) := p
+    s.recording_deps = false → TermStoreWF s.t.scope → ArenaWF s.t.u.levels →
+      AllReplies (LegalReply pureSessionProgram.closures o) q →
+      parse.Input.params_within_fast_loop0 params s root mask iter = Result.ok out
+  refine Body.mutual_spec (spec := spec) _ ?_ () (params, s, root, mask, iter) q out rest run idle wf levels legal
+  intro _ ⟨params, s, root, mask, iter⟩ cc ih cursor out tail run idle wf levels legal
+  rw [parse.Input.params_within_fast_loop0.eq_def]
+  obtain ⟨⟨entry, iter⟩, next, run⟩ := bind_lift_ok run
+  rw [next, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases entry with
+  | none =>
+    obtain ⟨phase, _, work, finish⟩ := MBody.evalWith_bind_ok run
+    dsimp only at work ⊢
+    obtain ⟨_, isEmpty, work⟩ := bind_lift_ok work
+    rw [isEmpty, bind_ok]
+    obtain ⟨table, prepare, work⟩ := bind_lift_ok work
+    rw [prepare, bind_ok]
+    obtain ⟨cached, lookup, work⟩ := bind_lift_ok work
+    rw [lookup, bind_ok]
+    obtain ⟨route, _, work, rest⟩ := MBody.evalWith_bind_ok work
+    cases cached <;> dsimp only at work ⊢
+    case' none =>
+      by_cases fits : table.len < 65536#usize
+      case' pos =>
+        rw [ite_eq_left fits]
+        replace work := (evalWith_dite_pos fits).symm.trans work
+      case' neg =>
+        rw [ite_eq_right fits]
+        replace work := (evalWith_dite_neg fits).symm.trans work
+        obtain ⟨_, _, slow, work⟩ := bind_body_ok work
+        rw [inductive.params_within_src wf levels legal slow, bind_ok]
+        obtain ⟨_, pre⟩ := body_prefix _ _ slow
+        replace legal := allReplies_suffix (pre ▸ legal)
+    all_goals
+      obtain ⟨routeEq, rfl⟩ := MBody.evalWith_lift_ok work
+      refine (bind_nested_ok routeEq).trans ?_
+      cases route with
+      | inr checked =>
+        dsimp only at rest ⊢
+        obtain ⟨step, handed, rest⟩ := bind_lift_ok rest
+        refine (bind_nested_ok handed).trans ?_
+        cases Result.ok_injective handed
+        obtain ⟨completion, rfl⟩ := MBody.evalWith_lift_ok rest
+        refine (bind_ok_of completion).trans ?_
+        cases Result.ok_injective completion
+        exact (MBody.evalWith_lift_ok finish).1
+      | inl slot =>
+        rcases slot with ⟨table', ids, maskId⟩
+        dsimp only at rest ⊢
+        obtain ⟨step, _, scan, rest⟩ := MBody.evalWith_bind_ok rest
+        obtain ⟨storage, dereference, scan⟩ := bind_lift_ok scan
+        have stored : storage = s.t.scope := (Result.ok_injective dereference).symm
+        subst storage
+        first | erw [dereference, bind_ok] | refine (bind_nested3_ok dereference).trans ?_
+        obtain ⟨_, size, scan⟩ := bind_lift_ok scan
+        erw [size, bind_ok]
+        obtain ⟨route, cache, scan⟩ := bind_lift_ok scan
+        erw [cache, bind_ok]
+        obtain ⟨route', prepared, scan⟩ := bind_lift_ok scan
+        erw [prepared, bind_ok]
+        cases route' with
+        | inr cached =>
+          dsimp only at scan ⊢
+          obtain ⟨_, phaseEq, scan⟩ := bind_lift_ok scan
+          refine (bind_nested3_ok phaseEq).trans ?_
+          cases Result.ok_injective phaseEq
+          obtain ⟨matchEq, rfl⟩ := MBody.evalWith_lift_ok scan
+          refine (bind_nested_ok matchEq).trans ?_
+          cases Result.ok_injective matchEq
+          obtain ⟨complete, rfl⟩ := MBody.evalWith_lift_ok rest
+          refine (bind_ok_of complete).trans ?_
+          cases Result.ok_injective complete
+          exact (MBody.evalWith_lift_ok finish).1
+        | inl pending =>
+          rcases pending with ⟨sm, nm⟩
+          dsimp only at scan ⊢
+          obtain ⟨_, _, scan, remainder⟩ := MBody.evalWith_bind_ok scan
+          obtain ⟨_, cleared, scan⟩ := bind_lift_ok scan
+          first | erw [cleared, bind_ok] | refine (bind_nested4_ok cleared).trans ?_
+          obtain ⟨_, todo, scan⟩ := bind_lift_ok scan
+          erw [todo, bind_ok]
+          obtain ⟨storage, derefRun, scan⟩ := bind_lift_ok scan
+          have stored : storage = s.t.scope := (Result.ok_injective derefRun).symm
+          subst storage
+          erw [derefRun, bind_ok]
+          obtain ⟨view, viewRun, scan⟩ := bind_lift_ok scan
+          erw [viewRun, bind_ok]
+          have notRecording : ¬s.recording_deps = true := by simp [idle]
+          rw [ite_eq_right notRecording]
+          replace scan := (evalWith_dite_neg notRecording).symm.trans scan
+          obtain ⟨⟨scanned, accepted, overflow⟩, _, inner, scan⟩ := bind_body_ok scan
+          have viewStorage : view.storage = s.t.scope := by
+            unfold scope_backend.Storage.unfrozen_view at viewRun
+            obtain ⟨_, _, viewRun⟩ := bind_eq_ok viewRun
+            obtain ⟨_, _, viewRun⟩ := bind_eq_ok viewRun
+            cases Result.ok_injective viewRun
+            rfl
+          have replay := params_within_fast_idle_loop_src (viewStorage.symm ▸ wf) (by exact levels) legal inner
+          erw [replay, bind_ok]
+          obtain ⟨_, front⟩ := body_prefix _ _ inner
+          replace legal := allReplies_suffix (front ▸ legal)
+          obtain ⟨result, branch, scan⟩ := bind_lift_ok scan
+          refine (bind_nested4_ok branch).trans ?_
+          cases result with
+          | inl _ =>
+            dsimp only at scan ⊢
+            obtain ⟨_, clearMemo, scan⟩ := bind_lift_ok scan
+            refine (bind_nested4_ok clearMemo).trans ?_
+            by_cases over : overflow = true
+            · rw [ite_eq_left over]
+              replace scan := (evalWith_dite_pos over).symm.trans scan
+              obtain ⟨_, _, slow, scan⟩ := bind_body_ok scan
+              have sameTerms : scanned.t = s.t :=
+                Layered.Check.params_within_fast_scan_terms replay
+              have sourceSlow := inductive.params_within_src (sameTerms.symm ▸ wf)
+                (sameTerms.symm ▸ levels) legal slow
+              refine (bind_nested4_ok sourceSlow).trans ?_
+              obtain ⟨answer, rfl⟩ := MBody.evalWith_lift_ok scan
+              refine (bind_nested3_ok answer).trans ?_
+              cases Result.ok_injective answer
+              obtain ⟨passed, rfl⟩ := MBody.evalWith_lift_ok remainder
+              refine (bind_nested_ok passed).trans ?_
+              cases Result.ok_injective passed
+              obtain ⟨complete, rfl⟩ := MBody.evalWith_lift_ok rest
+              refine (bind_ok_of complete).trans ?_
+              cases Result.ok_injective complete
+              exact (MBody.evalWith_lift_ok finish).1
+            · rw [ite_eq_right over]
+              replace scan := (evalWith_dite_neg over).symm.trans scan
+              obtain ⟨answer, rfl⟩ := MBody.evalWith_lift_ok scan
+              refine (bind_nested3_ok answer).trans ?_
+              cases Result.ok_injective answer
+              obtain ⟨passed, rfl⟩ := MBody.evalWith_lift_ok remainder
+              refine (bind_nested_ok passed).trans ?_
+              cases Result.ok_injective passed
+              obtain ⟨complete, rfl⟩ := MBody.evalWith_lift_ok rest
+              refine (bind_ok_of complete).trans ?_
+              cases Result.ok_injective complete
+              exact (MBody.evalWith_lift_ok finish).1
+          | inr scanned =>
+            dsimp only at scan ⊢
+            obtain ⟨answer, rfl⟩ := MBody.evalWith_lift_ok scan
+            refine (bind_nested3_ok answer).trans ?_
+            cases Result.ok_injective answer
+            obtain ⟨passed, rfl⟩ := MBody.evalWith_lift_ok remainder
+            refine (bind_nested_ok passed).trans ?_
+            cases Result.ok_injective passed
+            obtain ⟨complete, rfl⟩ := MBody.evalWith_lift_ok rest
+            refine (bind_ok_of complete).trans ?_
+            cases Result.ok_injective complete
+            exact (MBody.evalWith_lift_ok finish).1
+  | some p =>
+    obtain ⟨phase, _, work, finish⟩ := MBody.evalWith_bind_ok run
+    dsimp only at work ⊢
+    obtain ⟨⟨bit, s'⟩, update, work⟩ := bind_lift_ok work
+    have ⟨sameTerms, sameRecording⟩ := level_param_bit_fields update
+    rw [update, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    cases bit with
+    | none =>
+      dsimp only at work ⊢
+      obtain ⟨_, _, slow, work⟩ := bind_body_ok work
+      rw [inductive.params_within_src (sameTerms.symm ▸ wf) (sameTerms.symm ▸ levels) legal slow, bind_ok]
+      obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
+      refine (bind_ok_of phaseEq).trans ?_
+      cases Result.ok_injective phaseEq
+      exact (MBody.evalWith_lift_ok finish).1
+    | some bit =>
+      dsimp only at work ⊢
+      obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
+      refine (bind_ok_of phaseEq).trans ?_
+      obtain ⟨mask', _, phaseEq⟩ := bind_eq_ok phaseEq
+      cases Result.ok_injective phaseEq
+      exact ih () (params, s', root, mask', iter) _ _ _ (MBody.evalWith_call_ok finish)
+        (sameRecording.trans idle) (sameTerms.symm ▸ wf) (sameTerms.symm ▸ levels) legal
+
+/-- Replay the universe-scope parameter check in a session that uses the node memo. -/
+theorem parse.Input.params_within_fast_idle_src
+    {s : parse.Input} {root : U32} {params : Slice U32} {out : Bool × parse.Input}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (idle : s.recording_deps = false) (terms : TermStoreWF s.t.scope)
+    (levels : ArenaWF s.t.u.levels) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.params_within_fast s root params).eval
+      (Twin.Body.Kernel.parse.Input.params_within_fast s root params).entry q =
+        Result.ok (out, rest)) :
+    s.params_within_fast root params = Result.ok out :=
+  parse.Input.params_within_fast_of_loop_src terms.packed
+    (params_outer_idle_src idle terms levels) legal run
 
 end Leap.Host.Transfer
