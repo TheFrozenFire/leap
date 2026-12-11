@@ -40,15 +40,15 @@ def siteReadsOnReturn : Generated.Site → Bool
 
 /-- A wildcard-free replayable cursor of immediate sites (`bodySite k = false`) on a lane with
 registered `(h, tls)` that leaves all `CellState` tables unchanged (`t = s`), emits `preds = []`,
-is not a checkpoint draw, is not a `OnceLock::get_or_init`, and is not a `catch_worker` site
-(matching `SiteEffect` in `Host/ResourceReplay.lean:132-240` and `siteEntryCode_finished` in
+is not a checkpoint draw, is not a `OnceLock::get_or_init`, is not a `catch_worker` site, reads the lane's limits
+at `DECLARING` and polls only `NEVER`, reading `false` (matching `SiteEffect` in `Host/ResourceReplay.lean:132-240` and `siteEntryCode_finished` in
 `Host/SiteCode.lean:100`). -/
 def QuietCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
     (q : Cursor Generated.signature) : Prop :=
   ∀ r ∈ q,
     match r with
-    | ⟨.localKeyGet, _, _, _⟩ => True
-    | ⟨.atomicBoolLoad, _, _, _⟩ => True
+    | ⟨.localKeyGet, k, reply, _⟩ => DeclaringReply tls k reply
+    | ⟨.atomicBoolLoad, arg, reply, _⟩ => Flag.ofCell (p := p) arg.1.cell = some .never ∧ reply = false
     | ⟨.exclusive _, arg, reply, _⟩ => ArcReplyOK arg reply
     | ⟨.vecCapacity _, arg, reply, _⟩ => arg.val.length ≤ reply.val
     | ⟨.hintTailCapacity, arg, reply, _⟩ => arg.contents.entries.length ≤ reply.val
@@ -278,7 +278,8 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
     {parent : Option (Activation p)} {restStack : List (Saved code p)}
     {q : Cursor Generated.signature} {j : Nat}
     {s s_end : CursorState (code e).body.Frame} {hist : List (Label sessionABI p)}
-    (hatom : ∀ d, d < 2 * q.length → atom.event (hist.length + d) = some ⟨lane, [], .other⟩)
+    (hatom : ∀ i (hi : i < q.length), atom.event (hist.length + 2 * i) = some ⟨lane, [], .other⟩ ∧
+      atom.event (hist.length + 2 * i + 1) = some ⟨lane, [], siteAction q[i]⟩)
     (hcur : QuietCursorOK R.cells.heap tls q)
     (hpref : BodyPrefix (code e).body s (cursorEvents (reticket id j q)) s_end) :
     ∃ (labels : List (Label sessionABI p)) (s' : CursorState (code e).body.Frame),

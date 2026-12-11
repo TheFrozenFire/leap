@@ -241,7 +241,9 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
     obtain ⟨site, arg, val, ticket⟩ := r
     cases site <;> simp only [Label.group, Site.group, reduceCtorEq] at hg <;>
     · have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
-      obtain ⟨ht, rfl⟩ := heff
+      have key : t = { s with draws := t.draws } ∧ preds = [] := by
+        first | exact heff | exact heff.2
+      obtain ⟨ht, rfl⟩ := key
       have hts : t = s := by rw [ht, hd]
       subst hts
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ => rfl, id, fun _ => rfl⟩
