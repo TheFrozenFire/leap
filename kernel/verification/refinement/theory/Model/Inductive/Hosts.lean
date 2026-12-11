@@ -829,6 +829,16 @@ theorem RuleShaped.rename {recs : List Name} {np nm nmin : Nat} {ru : Rule} (ν 
   · obtain ⟨ih0, hih0, rfl⟩ := List.mem_map.mp hih
     exact (hihs ih0 hih0).rename ν
 
+theorem IHShaped.mono {recs recs' : List Name} {np nm nmin nf : Nat} {t : Term}
+    (hs : ∀ n ∈ recs, n ∈ recs') (h : IHShaped recs np nm nmin nf t) : IHShaped recs' np nm nmin nf t := by
+  obtain ⟨xdoms, n, us, indices, field, hn, hf, rfl⟩ := h
+  exact ⟨xdoms, n, us, indices, field, hs n hn, hf, rfl⟩
+
+theorem RuleShaped.mono {recs recs' : List Name} {np nm nmin : Nat} {ru : Rule}
+    (hs : ∀ n ∈ recs, n ∈ recs') (h : RuleShaped recs np nm nmin ru) : RuleShaped recs' np nm nmin ru := by
+  obtain ⟨doms, body, hlen, hrhs, minor, fields, ihs, h1, h2, h3, hbody, hihs⟩ := h
+  exact ⟨doms, body, hlen, hrhs, minor, fields, ihs, h1, h2, h3, hbody, fun ih hih => (hihs ih hih).mono hs⟩
+
 theorem UnsafeRulesShaped.rename {rs : List Row} (ν : Renaming) (h : UnsafeRulesShaped rs) :
     UnsafeRulesShaped (rs.map (·.rename ν)) := by
   intro r hr np ni nm nmin rules k ind hk ru hru
@@ -838,15 +848,12 @@ theorem UnsafeRulesShaped.rename {rs : List Row} (ν : Renaming) (h : UnsafeRule
     simp only [Row.rename, hk0, Kind.rename, Kind.recursor.injEq] at hk
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hk
     obtain ⟨ru0, hru0, rfl⟩ := List.mem_map.mp hru
-    have hrecs : ((rs.map (·.rename ν)).filter fun r' => match r'.kind with | .recursor .. => true | _ => false).map (·.name) =
-        ((rs.filter fun r' => match r'.kind with | .recursor .. => true | _ => false).map (·.name)).map ν.f := by
-      rw [List.filter_map, List.map_map, List.map_map]
-      congr 1
-      · funext r'
-        simp only [Function.comp_apply, Row.rename]
-        cases r'.kind <;> rfl
-    rw [hrecs]
-    exact (h r0 hr0 _ _ _ _ _ _ _ hk0 ru0 hru0).rename ν
+    refine ((h r0 hr0 _ _ _ _ _ _ _ hk0 ru0 hru0).rename ν).mono fun n hn => ?_
+    simp only [List.mem_map, List.mem_filter] at hn ⊢
+    obtain ⟨n0, ⟨r1, ⟨hr1, hrec⟩, rfl⟩, rfl⟩ := hn
+    refine ⟨r1.rename ν, ⟨⟨r1, hr1, rfl⟩, ?_⟩, rfl⟩
+    simp only [Row.rename]
+    cases hk1 : r1.kind <;> simp_all [Kind.rename]
   | _ => simp [Row.rename, hk0, Kind.rename] at hk
 
 /-- Unsafe block layout transports under any recursor-stable renaming (zero predecessor lookups). -/
