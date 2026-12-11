@@ -219,7 +219,7 @@ theorem nbe.Engine.subst_root_src {self : nbe.Engine} {n : U32} {levels : nbe.Li
     (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hw : ArenaWF self.env.names)
-    (hv : ∀ u : nbe.Engine, ∀ v : nbe.View, nbe.Engine.view u = ok v → ArenaWF v.s.u.levels)
+    (hl : ArenaWF self.s.u.levels)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root self n levels).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root self n levels).entry q = ok (r, rest)) :
@@ -237,11 +237,21 @@ theorem nbe.Engine.subst_root_src {self : nbe.Engine} {n : U32} {levels : nbe.Li
     dsimp only at h ⊢
     exact (body_lift_ok h).1
   | Ok d =>
+    have heng : eng = self := by
+      unfold nbe.Engine.decl at hd'
+      obtain ⟨o, _, hd'⟩ := bind_eq_ok hd'
+      cases o with
+      | some d0 => exact (Prod.mk.inj (Result.ok_injective hd')).2.symm
+      | none =>
+        obtain ⟨p, _, hd'⟩ := bind_eq_ok hd'
+        cases (Prod.mk.inj (Result.ok_injective hd')).1
+    cases heng
     first
-      | show Std.bind (nbe.Engine.view eng) _ = Result.ok r
-      | show Bind.bind (nbe.Engine.view eng) _ = Result.ok r
+      | show Std.bind (nbe.Engine.view self) _ = Result.ok r
+      | show Bind.bind (nbe.Engine.view self) _ = Result.ok r
     obtain ⟨v, h1, h⟩ := body_bind_lift_ok h
-    have hview : nbe.Engine.view eng = ok v := h1
+    have hvs : v.s = self.s := by
+      unfold nbe.Engine.view at h1; cases Result.ok_injective h1; rfl
     rw [h1]
     first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
     dsimp only
@@ -250,7 +260,7 @@ theorem nbe.Engine.subst_root_src {self : nbe.Engine} {n : U32} {levels : nbe.Li
       | show Bind.bind (v.identity_levels d.params.deref levels) _ = Result.ok r
     obtain ⟨il, mid2, hil, h⟩ := body_bind_ok h
     have hil' : nbe.View.identity_levels v d.params.deref levels = ok il :=
-      Leap.Host.Transfer.nbe.View.identity_levels_src (hv eng v hview) hqm hil
+      Leap.Host.Transfer.nbe.View.identity_levels_src (hvs ▸ hl) hqm hil
     rw [hil', bind_ok]
     exact (body_lift_ok h).1
 
