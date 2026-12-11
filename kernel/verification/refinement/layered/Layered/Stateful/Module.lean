@@ -312,12 +312,25 @@ def NameKeyHashable : env.NameKey → Prop
   | .Num _ n => (num_bigint.biguint.BigUint.digits n.val).length ≤ Usize.max
   | _ => True
 
-/-- Flat-backed `storage.Map K V` well-formedness (`storage.rs`, `storage/producer.rs`):
-when a flat backing `fa` is present, its entry base satisfies `FlatBaseOK`, unshadowed lookups
-follow first-match semantics on `fa.entries` (matching `DISPLAY_TABLE` and `LEVEL_TABLE`
-`firstIndex` when `unique = false`, and distinct keys for `name_intern` and `decls` when
-`unique = true`), and every `keyOK` lookup returns (for `name_intern`, `keyOK = NameKeyHashable`,
-since `NameKey.stable_hash` calls `BigUint.to_u32_digits`; for all other maps, `fun _ => True`). -/
+/-- A flat table with empty local bindings and tombstones. -/
+def flatOnlyMap {K V : Type} (fa : storage.FlatMap K V) : storage.Map K V :=
+  ⟨some fa, ⟨KernelModel.FiniteMap.empty, by simp [KernelModel.FiniteMap.empty]⟩,
+    ⟨⟨KernelModel.FiniteMap.empty, by simp [KernelModel.FiniteMap.empty]⟩⟩, fa.entries.len, none⟩
+
+private theorem fromLookup_eq_flatOnlyMap {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
+    {S : storage.StableHash K} {b : storage.Base (K × V)} {index : storage.Lookup} {m : storage.Map K V}
+    (call : storage.Map.from_lookup H E S b index = .ok m) :
+    m = flatOnlyMap ⟨b, index⟩ := by
+  unfold storage.Map.from_lookup at call
+  simp only [storage.Base.impl.len, lift, alloc.sync.Arc.new, Std.bind_ok,
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default,
+    std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
+    rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default] at call
+  exact (Result.ok_injective call).symm
+
+/-- Flat-backed `storage.Map K V` well-formedness (`storage.rs`, `storage/producer.rs`).
+The flat table reads the first match in its entries, with distinct keys when `unique` is true.
+For every `keyOK`, the full map returns a lookup result after consulting its overlays. -/
 structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
     (lookup : storage.Map K V → K → Result (Option V)) (m : storage.Map K V)
     (unique : Bool) (keyOK : K → Prop) : Prop where
@@ -330,14 +343,18 @@ structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
       (if unique then (entries.map Prod.fst).Nodup else True) ∧
       (∀ (i : Nat) (hi : i < entries.length),
         (∀ j (hj : j < i), (entries[j]'(by omega)).1 ≠ (entries[i]'hi).1) →
-        KernelModel.FiniteMap.lookup m.«local».contents (entries[i]'hi).1 = none →
-        KernelModel.FiniteMap.lookup m.removed.map.contents (entries[i]'hi).1 = none →
-        lookup m (entries[i]'hi).1 = .ok (some (entries[i]'hi).2)) ∧
+        lookup (flatOnlyMap fa) (entries[i]'hi).1 = .ok (some (entries[i]'hi).2)) ∧
       (∀ k, keyOK k → (∀ v, (k, v) ∉ entries) →
-        KernelModel.FiniteMap.lookup m.«local».contents k = none →
-        KernelModel.FiniteMap.lookup m.removed.map.contents k = none →
-        lookup m k = .ok none)
+        lookup (flatOnlyMap fa) k = .ok none)
   total : ∀ k, keyOK k → ∃ o, lookup m k = .ok o
+
+/-- Writing an overlay preserves the backing's lookup rules. -/
+theorem FlatMapOK.of_flat_eq {K V : Type} {inst : storage.PageRecord (K × V)}
+    {lookup : storage.Map K V → K → Result (Option V)} {old new : storage.Map K V}
+    {unique : Bool} {keyOK : K → Prop} (h : FlatMapOK inst lookup old unique keyOK)
+    (same : new.flat = old.flat) (total : ∀ k, keyOK k → ∃ o, lookup new k = .ok o) :
+    FlatMapOK inst lookup new unique keyOK :=
+  ⟨fun fa backed => h.flatOK fa (same.symm.trans backed), total⟩
 
 /-- Mapped `OwnerMap` well-formedness (`storage/packed.rs`): lookups through any mapped base
 succeed cleanly for every name handle. -/
@@ -9565,9 +9582,14 @@ private theorem renewMap {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
       storage.Map.impl.len H E S m' = storage.Map.impl.len H E S m := by
   rcases renewMapShape H E S call with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
   · exact ⟨valid, fun _ => rfl, rfl, rfl⟩
-  obtain ⟨base, xs, n, read, uniq, unshadowed, absent⟩ := valid.flatOK flat hflat
+  obtain ⟨base, xs, n, read, uniq, first, absent⟩ := valid.flatOK flat hflat
   obtain ⟨base', len, read'⟩ := renewBase base renewed
   have get := getAfterEntryChange H E S Hq Eq Sq B R hflat read'
+  have getFlat := getAfterEntryChange H E S Hq Eq Sq B R (m := flatOnlyMap flat) rfl read'
+  have getFlat' (q : K) :
+      storage.Map.get H E S Hq Eq Sq B R (flatOnlyMap { flat with entries := entries }) q =
+        storage.Map.get H E S Hq Eq Sq B R (flatOnlyMap flat) q := by
+    simpa only [flatOnlyMap, len] using getFlat q
   have hlen : storage.Map.impl.len H E S { m with flat := some { flat with entries := entries } } =
       storage.Map.impl.len H E S m := by
     unfold storage.Map.impl.len
@@ -9579,12 +9601,12 @@ private theorem renewMap {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
   · intro i hi
     rw [read']
     exact read i hi
-  · intro i hi hfirst hl hr
-    rw [get]
-    exact unshadowed i hi hfirst hl hr
-  · intro k hk hnot hl hr
-    rw [get]
-    exact absent k hk hnot hl hr
+  · intro i hi hfirst
+    rw [getFlat']
+    exact first i hi hfirst
+  · intro k hk hnot
+    rw [getFlat']
+    exact absent k hk hnot
 
 
 /-- Freeze helper F1b (`Frozen.renew_pages`): replaces only shared image page caches without
@@ -11163,13 +11185,34 @@ private theorem declRowsLookupOfFlat {m : storage.Map U32 (alloc.sync.Arc env.De
   intro fa hfa
   obtain ⟨base, rows, size, read, unique, found, absent⟩ := wf.flatOK fa hfa
   refine ⟨rows, size, fun i hi => baseUncachedOfGet base (read i hi), unique, fun k => ?_⟩
-  have overlays (unshadowed : ¬ Shadowed m k) :
-      m.«local».contents.lookup k = none ∧ m.removed.map.contents.lookup k = none := by
-    refine ⟨(Leap.Image.finite_lookup_none _ _).mpr ?_, (Leap.Image.finite_lookup_none _ _).mpr ?_⟩
-    · exact fun v mem => unshadowed (.inl ⟨v, mem⟩)
-    · exact fun v mem => unshadowed (.inr (List.mem_map.mpr ⟨(k, v), mem, rfl⟩))
+  have noFind {V : Type} (contents : KernelModel.FiniteMap U32 V)
+      (missing : ∀ v, (k, v) ∉ contents.entries) : fmLook contents k = none := by
+    unfold fmLook
+    rw [List.find?_eq_none.mpr]
+    · rfl
+    · rintro ⟨entryKey, value⟩ mem
+      have different : entryKey ≠ k := fun eq => missing value (eq ▸ mem)
+      simp [different]
+  have readBase (no : ¬ Shadowed m k) :
+      lookupDeclInMap m k = lookupDeclInMap (flatOnlyMap fa) k := by
+    have hl := noFind m.«local».contents (fun v mem => no (.inl ⟨v, mem⟩))
+    have hr := noFind m.removed.map.contents
+      (fun v mem => no (.inr (List.mem_map.mpr ⟨(k, v), mem, rfl⟩)))
+    unfold lookupDeclInMap
+    rw [map_get_overlay _ _ _ lawfulEq_u32, map_get_overlay _ _ _ lawfulEq_u32]
+    rw [hl]
+    have unremoved : setMem m.removed k = false := by
+      unfold setMem
+      rw [hr]
+      rfl
+    rw [unremoved]
+    simp only [hfa, flatOnlyMap, setMem, fmLook, KernelModel.FiniteMap.empty,
+      List.find?_nil, Option.map_none, Option.isSome_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte]
+    apply get_base_flat
+    exact hfa
   constructor
   · intro d inRows no
+    rw [readBase no]
     obtain ⟨i, hi, row⟩ := List.getElem_of_mem inRows
     have firstMatch : ∀ j (hj : j < i), (rows[j]'(by omega)).1 ≠ (rows[i]'hi).1 := by
       intro j hj same
@@ -11178,10 +11221,10 @@ private theorem declRowsLookupOfFlat {m : storage.Map U32 (alloc.sync.Arc env.De
       have sameKey : (rows.map Prod.fst)[j]'jlt = (rows.map Prod.fst)[i]'ilt := by
         simpa only [List.getElem_map] using same
       exact Nat.ne_of_lt hj (unique.getElem_inj_iff.mp sameKey)
-    simpa only [row] using found i hi firstMatch (by rw [row]; exact (overlays no).1)
-      (by rw [row]; exact (overlays no).2)
+    simpa only [row] using found i hi firstMatch
   · intro noRow no
-    exact absent k trivial noRow (overlays no).1 (overlays no).2
+    rw [readBase no]
+    exact absent k trivial noRow
 
 set_option backward.isDefEq.respectTransparency false in
 private theorem storeCacheLookup (c : verified_cache.Cache) (v : U32) :
@@ -13229,7 +13272,7 @@ private theorem loadedHashSlots {all : Slice U8} {d : Directory} {img : flat.Ima
 private theorem mapOKOfFirst {K : Type} [DecidableEq K]
     (record : storage.PageRecord (K × U32)) (lookup : storage.Map K U32 → K → Result (Option U32))
     {m : storage.Map K U32} {flat : storage.FlatMap K U32} {unique : Bool}
-    (keyOK : K → Prop) (backing : m.flat = some flat)
+    (keyOK : K → Prop) (backing : m = flatOnlyMap flat)
     (base : FlatBaseOK record flat.entries) (entries : List (K × U32))
     (length : entries.length = flat.entries.len.val)
     (reads : ∀ (i : Usize) (hi : i.val < entries.length),
@@ -13241,12 +13284,12 @@ private theorem mapOKOfFirst {K : Type} [DecidableEq K]
         firstIndex entries.toArray (fun p => decide (p.1 = k)))
     (indices : ∀ (i : Nat) (hi : i < entries.length), (entries[i]'hi).2.val = i) :
     FlatMapOK record lookup m unique keyOK := by
+  subst m
   refine ⟨?_, fun k hk => let ⟨o, read, _⟩ := first k hk; ⟨o, read⟩⟩
   intro fa hfa
-  rw [backing] at hfa
   cases Option.some.inj hfa
   refine ⟨base, entries, length, reads, uniqueKeys, ?_, ?_⟩
-  · intro i hi before _ _
+  · intro i hi before
     let k := (entries[i]'hi).1
     have find : entries.toArray.findIdx? (fun p => decide (p.1 = k)) = some i := by
       apply _root_.Array.findIdx?_eq_some_iff_getElem.mpr
@@ -13260,7 +13303,7 @@ private theorem mapOKOfFirst {K : Type} [DecidableEq K]
     | some id =>
       have eq : id.val = (entries[i]'hi).2.val := (Readback.present.inj obs).trans (indices i hi).symm
       exact got.trans (congrArg (fun x => Result.ok (some x)) (UScalar.eq_of_val_eq eq))
-  · intro k hk absent _ _
+  · intro k hk absent
     have find : entries.toArray.findIdx? (fun p => decide (p.1 = k)) = none := by
       apply _root_.Array.findIdx?_eq_none_iff.mpr
       intro p mem
@@ -13557,12 +13600,8 @@ private theorem loadedHashMapOK (w64 : System.Platform.numBits = 64)
     (len.trans rowLen.symm) rel reads table wire
     (fun j hj => by simpa only [rowLen] using wireRows j (rowLen ▸ hj))
     (by simpa only [rowLen] using wireFirst)
-  have flatEq : m.flat = some ⟨base, .MappedHash slots⟩ := by
-    unfold storage.Map.from_mapped_hash storage.Map.from_lookup at mapped
-    simp only [storage.Base.impl.len, lift, alloc.sync.Arc.new, Std.bind_ok] at mapped
-    iterate 2 obtain ⟨_, -, mapped⟩ := bind_eq_ok mapped
-    cases Result.ok_injective mapped
-    rfl
+  have flatEq : m = flatOnlyMap ⟨base, .MappedHash slots⟩ :=
+    fromLookup_eq_flatOnlyMap (by simpa only [storage.Map.from_mapped_hash] using mapped)
   have uniqueRows : if unique then (rows.map Prod.fst).Nodup else True := by
     cases hu : unique with
     | false => trivial
@@ -15215,13 +15254,9 @@ private theorem loadedDenseMapOfImage (w64 : System.Platform.numBits = 64)
     (fun i hi => let ⟨key, row, run, _⟩ := raw i hi; ⟨(key, row), run⟩) endFits
     (fun s _ => Leap.Host.Transfer.decoded_bytes_total _ s (fun x _ => loadedDeclFootprint hsize hsizeUsize x))
   let frame : storage.FlatMap U32 (alloc.sync.Arc env.Decl) := ⟨base, .MappedDense slots⟩
-  have frameEq : m.flat = some frame := by
-    unfold storage.Map.from_mapped_dense storage.Map.from_lookup at mapped
-    simp only [storage.Base.impl.len, lift, Std.bind_ok, alloc.sync.Arc.new,
-      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default,
-      std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default,
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default] at mapped
-    rw [← Result.ok_injective mapped]
+  have mapEq : m = flatOnlyMap frame :=
+    fromLookup_eq_flatOnlyMap (by simpa only [frame, storage.Map.from_mapped_dense] using mapped)
+  have frameEq : m.flat = some frame := congrArg storage.Map.flat mapEq
   have get (i : Usize) (hi : i.val < v.decls.size) :
       ∃ (k : U32) (row : alloc.sync.Arc env.Decl),
         storage.Base.get DeclInst base i = .ok (some (k, row)) ∧
@@ -15285,16 +15320,16 @@ private theorem loadedDenseMapOfImage (w64 : System.Platform.numBits = 64)
       simp only [_root_.Array.getElem_toList] at lt'
       exact (Nat.ne_of_lt lt') ((props i (length.symm ▸ hi')).1.symm.trans
         ((congrArg UScalar.val eq).trans (props j (length.symm ▸ hj')).1))
-    · intro i hi _ _ _
-      rw [look]
+    · intro i hi _
+      rw [← mapEq, look]
       have means : v.decls.find? (fun row => row.name = (entries[i]'hi).1.val) =
           some (v.decls[i]'(length ▸ hi)) := by
         rw [(props i hi).1, ← _root_.Array.find?_toList]
         apply find?_name_of_mem sorted
         simpa using _root_.Array.getElem_mem (length ▸ hi)
       rw [means, Option.bind_some, (props i hi).2]
-    · intro k _ absent _ _
-      rw [look]
+    · intro k _ absent
+      rw [← mapEq, look]
       change Result.ok (_ : Option (alloc.sync.Arc env.Decl)) = .ok none
       congr 1
       have miss : v.decls.find? (fun row => row.name = k.val) = none := by

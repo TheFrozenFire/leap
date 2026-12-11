@@ -331,85 +331,6 @@ open Layered.Terms Layered.Check.ModuleCodec
 
 /-! #### Packed backing across structural table reads -/
 
-private theorem FlatMapOK.of_write {K V : Type} {P : storage.PageRecord (K × V)}
-    {lookup : storage.Map K V → K → Result (Option V)} {before after : storage.Map K V}
-    {unique : Bool} {keyOK : K → Prop}
-    (prior : FlatMapOK P lookup before unique keyOK)
-    (flat : after.flat = before.flat)
-    (unshadowed : ∀ q, after.local.contents.lookup q = none → after.removed.map.contents.lookup q = none →
-      before.local.contents.lookup q = none ∧ before.removed.map.contents.lookup q = none ∧
-        lookup after q = lookup before q)
-    (total : ∀ q, keyOK q → lookup after q = lookup before q ∨ ∃ v, lookup after q = .ok (some v)) :
-    FlatMapOK P lookup after unique keyOK := by
-  refine ⟨?_, ?_⟩
-  · intro fa hfa
-    obtain ⟨backing, entries, length, read, nodup, positive, absent⟩ :=
-      prior.flatOK fa (flat.symm.trans hfa)
-    refine ⟨backing, entries, length, read, nodup, ?_, ?_⟩
-    · intro i hi first localRead removedRead
-      obtain ⟨oldLocal, oldRemoved, same⟩ := unshadowed _ localRead removedRead
-      exact same.trans (positive i hi first oldLocal oldRemoved)
-    · intro q good missing localRead removedRead
-      obtain ⟨oldLocal, oldRemoved, same⟩ := unshadowed q localRead removedRead
-      exact same.trans (absent q good missing oldLocal oldRemoved)
-  · intro q good
-    rcases total q good with same | ⟨v, eq⟩
-    · rw [same]
-      exact prior.total q good
-    · exact ⟨some v, eq⟩
-
-private theorem mapInsertCells {K V : Type} [DecidableEq K] {P : storage.PageRecord (K × V)}
-    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
-    {C : core.clone.Clone K} (law : LawfulEq E)
-    {before after : storage.Map K V} {key : K} {value : V}
-    (call : storage.Map.insert H E S C P before key value = .ok after) :
-    after.local.contents = before.local.contents.put key value ∧
-    ∀ q, q ≠ key → after.removed.map.contents.lookup q = before.removed.map.contents.lookup q := by
-  unfold storage.Map.insert at call
-  obtain ⟨branch, selected, call⟩ := bind_eq_ok call
-  cases branch with
-  | inl branchUnit =>
-    cases branchUnit
-    obtain ⟨_, _, call⟩ := bind_eq_ok call
-    obtain ⟨_, _, call⟩ := bind_eq_ok call
-    obtain ⟨journal, _, call⟩ := bind_eq_ok call
-    obtain ⟨⟨_, removed⟩, remove, call⟩ := bind_eq_ok call
-    obtain ⟨⟨_, localMap⟩, insert, call⟩ := bind_eq_ok call
-    have locals := hashmap_insert _ E H law insert
-    have removedAt (q : K) (different : q ≠ key) :
-        removed.map.contents.lookup q = before.removed.map.contents.lookup q := by
-      unfold FiniteMap.lookup
-      have preserved := hashset_remove _ E H law id remove q different
-      simp only [id_eq] at preserved
-      have equal (pair : K × Unit) :
-          @decide (pair.1 = q) (Classical.propDecidable _) = decide (pair.1 = q) := by
-        by_cases hit : pair.1 = q <;> simp [hit]
-      simp only [equal, preserved]
-    cases journal with
-    | none =>
-      cases Result.ok_injective call
-      exact ⟨locals, removedAt⟩
-    | some _ =>
-      iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
-      cases Result.ok_injective call
-      exact ⟨locals, removedAt⟩
-  | inr m =>
-    cases Result.ok_injective call
-    cases flat : before.flat with
-    | some fl =>
-      simp only [flat, core.option.Option.is_none] at selected
-      cases Result.ok_injective selected
-    | none =>
-      cases undo : before.undo with
-      | some ledger =>
-        simp only [flat, undo, core.option.Option.is_none] at selected
-        cases Result.ok_injective selected
-      | none =>
-        simp only [flat, undo, core.option.Option.is_none] at selected
-        obtain ⟨⟨_, _⟩, insert, selected⟩ := bind_eq_ok selected
-        cases Sum.inr.inj (Result.ok_injective selected)
-        exact ⟨hashmap_insert _ E H law insert, fun _ _ => rfl⟩
-
 private theorem FlatMapOK.insert {K V : Type} [DecidableEq K] {P : storage.PageRecord (K × V)}
     {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
     {C : core.clone.Clone K} {Hq : core.hash.Hash K} {Eq : core.cmp.Eq K}
@@ -420,24 +341,16 @@ private theorem FlatMapOK.insert {K V : Type} [DecidableEq K] {P : storage.PageR
       before unique keyOK)
     (call : storage.Map.insert H E S C P before key value = .ok after) :
     FlatMapOK P (storage.Map.get H E S Hq Eq Sq B P) after unique keyOK := by
-  obtain ⟨hl, hr⟩ := mapInsertCells law call
   have lookup := map_get_insert H E S Hq Eq Sq P C law
     (B := B) (f := id) borrow lawQ call
-  refine prior.of_write (map_insert_flat call) ?_ ?_
-  · intro q localRead removedRead
-    have neq : q ≠ key := by
-      intro eq
-      subst q
-      rw [hl, FiniteMap.lookup_put_same] at localRead
-      cases localRead
-    rw [hl, FiniteMap.lookup_put_other _ _ _ _ neq] at localRead
-    rw [hr q neq] at removedRead
-    exact ⟨localRead, removedRead, by simpa only [id_eq, neq, ↓reduceIte] using lookup q⟩
-  · intro q _
-    by_cases same : q = key
-    · exact .inr ⟨value, by simpa only [id_eq, same, ↓reduceIte] using lookup q⟩
-    · exact .inl (by simpa only [id_eq, same, ↓reduceIte] using lookup q)
-
+  refine prior.of_flat_eq (map_insert_flat call) ?_
+  intro q good
+  by_cases same : q = key
+  · exact ⟨some value, by simpa only [id_eq, same, ↓reduceIte] using lookup q⟩
+  · rw [show storage.Map.get H E S Hq Eq Sq B P after q =
+        storage.Map.get H E S Hq Eq Sq B P before q from by
+          simpa only [id_eq, same, ↓reduceIte] using lookup q]
+    exact prior.total q good
 
 private theorem lawfulEq_universe : LawfulEq level_ast.Univ.Insts.CoreCmpEq := by
   intro a b
