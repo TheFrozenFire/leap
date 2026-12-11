@@ -314,6 +314,40 @@ theorem env.Environment.taken_src {self : env.Environment} {n : U32} {own : Opti
     rw [hrf', bind_ok]
     exact (body_lift_ok h).1
 
+/-- A returning pure run of `Environment::contains_decl` gives the source equation: two lifts, then on
+an uncached name the `decls` base's `Map::contains_key`, on a cached one a slice lookup. -/
+theorem env.Environment.contains_decl_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.contains_decl self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.contains_decl self n).entry q = ok (r, rest)) :
+    env.Environment.contains_decl self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.contains_decl.eq_body] at h
+  unfold env.Environment.contains_decl
+  obtain ⟨cc, hcc, h⟩ := body_bind_lift_ok h
+  rw [hcc, bind_ok]
+  obtain ⟨o, ho, h⟩ := body_bind_lift_ok h
+  rw [ho, bind_ok]
+  cases o with
+  | none =>
+    dsimp only at h ⊢
+    obtain ⟨d, hd, h⟩ := body_bind_lift_ok h
+    have hfm' : ∀ fm, (alloc.sync.Arc.deref d).flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+      rw [← Result.ok_injective hd]; exact hfm
+    rw [hd, bind_ok]
+    obtain ⟨o1, mid, hck, h⟩ := body_bind_ok h
+    have hck' := Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl hfm' hq hck
+    unfold storage.Map.contains_key
+    simp only [alloc.sync.Arc.deref] at hck' ⊢
+    rw [hck', bind_ok]
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
