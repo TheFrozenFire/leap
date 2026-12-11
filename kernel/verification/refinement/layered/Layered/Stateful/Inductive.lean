@@ -3318,11 +3318,141 @@ theorem ArenasExtend.failOn {s s' : parse.Input} (h : ArenasExtend s s') :
     ArenasExtend s { s' with transaction_failed := true } := by
   sorry
 
+/-- m1a §6.2–6.3, m3-inductive §1.2 step 7: an axiom is validated by `into_decl` and installed by `install` (`declare_install_sim`, with `into_decl_denotes`). -/
+theorem declare_axiom_arm_sim {reply : env.Environment → DeclMapReply}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    {sig : declaration.Signature} {u : Bool}
+    (hid : declaration.identical.Input.identical_redeclaration s (.Axiom sig u) = .ok (.Ok false))
+    (hcall : declareInnerReply reply s (.Axiom sig u) = .ok (result, s₁)) :
+    ArenasExtend s s₁ ∧
+    (result = .Ok () →
+      ∃ d k' g', DenotesDeclaration s (.Axiom sig u) d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
+  sorry
+
+/-- m1a §6.2–6.3, m3-inductive §1.2 step 7: a definition's value is validated (`valid_expr_denotes`), its signature by `into_decl`, and the row is installed (`declare_install_sim`). -/
+theorem declare_definition_arm_sim {reply : env.Environment → DeclMapReply}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    {sig : declaration.Signature} {v : U32} {h : env.Hints} {sf : declaration.Safety}
+    (hid : declaration.identical.Input.identical_redeclaration s (.Definition sig v h sf) = .ok (.Ok false))
+    (hcall : declareInnerReply reply s (.Definition sig v h sf) = .ok (result, s₁)) :
+    ArenasExtend s s₁ ∧
+    (result = .Ok () →
+      ∃ d k' g', DenotesDeclaration s (.Definition sig v h sf) d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
+  sorry
+
+/-- m1a §6.2–6.3, m3-inductive §1.2 step 7: a theorem's value is validated, its signature by `into_decl`, and `typed_theorem` installs it deferred (`declare_install_sim`). -/
+theorem declare_theorem_arm_sim {reply : env.Environment → DeclMapReply}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    {sig : declaration.Signature} {v : U32}
+    (hid : declaration.identical.Input.identical_redeclaration s (.Theorem sig v) = .ok (.Ok false))
+    (hcall : declareInnerReply reply s (.Theorem sig v) = .ok (result, s₁)) :
+    ArenasExtend s s₁ ∧
+    (result = .Ok () →
+      ∃ d k' g', DenotesDeclaration s (.Theorem sig v) d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
+  sorry
+
+/-- m1a §6.2–6.3, m3-inductive §1.2 step 7: an opaque's value is validated, its signature by `into_decl`, and the row is installed (`declare_install_sim`). -/
+theorem declare_opaque_arm_sim {reply : env.Environment → DeclMapReply}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    {sig : declaration.Signature} {v : U32} {u : Bool}
+    (hid : declaration.identical.Input.identical_redeclaration s (.Opaque sig v u) = .ok (.Ok false))
+    (hcall : declareInnerReply reply s (.Opaque sig v u) = .ok (result, s₁)) :
+    ArenasExtend s s₁ ∧
+    (result = .Ok () →
+      ∃ d k' g', DenotesDeclaration s (.Opaque sig v u) d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
+  sorry
+
+/-- m1a §6.4, m3-inductive §1.2 step 7: a quotient's signature is validated by `into_decl`, `quotient::declare` installs it (`quotient_declare_sim`, which needs `hstdQuot`), and `finish_package` closes the package (`finish_package_frame`). -/
+theorem declare_quotient_arm_sim {reply : env.Environment → DeclMapReply}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    {sig : declaration.Signature} {qk : declaration.QuotientKind}
+    (hid : declaration.identical.Input.identical_redeclaration s (.Quotient sig qk) = .ok (.Ok false))
+    (hcall : declareInnerReply reply s (.Quotient sig qk) = .ok (result, s₁)) :
+    ArenasExtend s s₁ ∧
+    (result = .Ok () →
+      ∃ d k' g', DenotesDeclaration s (.Quotient sig qk) d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
+  sorry
+
+/-- m1a §6.6, m3-inductive §1.2 step 7: a mutual definition block is installed by `mutual_definition_block` (`mutual_definition_block_sim`). -/
+theorem declare_mutual_arm_sim {reply : env.Environment → DeclMapReply}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    {defs : alloc.vec.Vec declaration.MutualDefinition} {sf : declaration.Safety}
+    (hid : declaration.identical.Input.identical_redeclaration s (.MutualDefinitions defs sf) = .ok (.Ok false))
+    (hcall : declareInnerReply reply s (.MutualDefinitions defs sf) = .ok (result, s₁)) :
+    ArenasExtend s s₁ ∧
+    (result = .Ok () →
+      ∃ d k' g', DenotesDeclaration s (.MutualDefinitions defs sf) d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
+  sorry
+
+/-- m3-inductive §1.1–1.2 step 7: an inductive block is checked and installed by `add_typed` (the §1 ↔ §2
+contract `inductive_add_typed_body_ok` / `inductive_add_typed_body_err`) and closed by `finish_package`
+(`finish_package_frame`). -/
+theorem declare_inductive_arm_sim {reply : env.Environment → DeclMapReply}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev)) {block : declaration.InductiveBlock}
+    (hid : declaration.identical.Input.identical_redeclaration s (.Inductive block) = .ok (.Ok false))
+    (hcall : declareInnerReply reply s (.Inductive block) = .ok (result, s₁)) :
+    ArenasExtend s s₁ ∧
+    (result = .Ok () →
+      ∃ d k' g', DenotesDeclaration s (.Inductive block) d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+    (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
+  unfold declareInnerReply at hcall
+  simp only [hid, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨⟨res, s₂⟩, hadd, hfin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases res with
+  | Ok u =>
+    obtain ⟨b, sp, rs, g', hden, hsp, hrows, hchecks, hcone, hext, hrep'⟩ :=
+      inductive_add_typed_body_ok hrep hinv hreply hadd
+    obtain ⟨rfl, hok, -, -, -, -, -, -, hRep⟩ :=
+      finish_package_frame (s₀ := s) (k := { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] })
+        (g := g') (ctr := ctr) hfin
+    refine ⟨by rw [hok rfl]; exact hext, fun _ => ⟨.inductive b.params b.types, _, g', hden,
+      (fun sig qk h => by cases h), .declareNow hrep.2.1 trivial hsp hrows hchecks
+        (fun np ts h hsafe => by cases h; exact hcone hsafe), hRep hrep'⟩, (fun err h => by cases h)⟩
+  | Err e =>
+    have hcore := inductive_add_typed_body_err hrep hinv hreply hadd
+    obtain ⟨rfl, -, herr, -, -, -, -, hIF, -⟩ := finish_package_frame (s₀ := s) (k := k) (g := g) (ctr := ctr) hfin
+    have hcore' := hIF hcore
+    exact ⟨hcore'.2.1, (fun h => by cases h), fun _ _ => hcore'⟩
+
 /-- m3-inductive §1.2 step 7 with m1a §6.2–6.6 per kind: after `identical_redeclaration` returned `Ok(false)`,
-`declare_inner` dispatches on the declaration's kind (`install` for axioms, definitions, theorems and opaques,
-`add_typed` + `finish_package` for inductive blocks, `quotient::declare` + `finish_package` for quotients,
-`mutual_definition_block`) and either installs the rows of the denoted declaration or is refused with the failed
-core. -/
+`declare_inner` dispatches on the declaration's kind and either installs the rows of the denoted declaration or is
+refused with the failed core. -/
 theorem declare_inner_fresh_sim {reply : env.Environment → DeclMapReply}
     {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration} {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -3337,7 +3467,14 @@ theorem declare_inner_fresh_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  cases raw with
+  | Axiom sig u => exact declare_axiom_arm_sim hrep hinv hid hcall
+  | Definition sig v h sf => exact declare_definition_arm_sim hrep hinv hid hcall
+  | Theorem sig v => exact declare_theorem_arm_sim hrep hinv hid hcall
+  | Opaque sig v u => exact declare_opaque_arm_sim hrep hinv hid hcall
+  | Inductive block => exact declare_inductive_arm_sim hrep hinv hreply hid hcall
+  | Quotient sig qk => exact declare_quotient_arm_sim hrep hinv hstdQuot hid hcall
+  | MutualDefinitions defs sf => exact declare_mutual_arm_sim hrep hinv hid hcall
 
 /-- m3-inductive §1.3, m1a §6.4: an identical redeclaration of a quotient repeats an earlier quotient entry,
 whose name is canonical by the trace invariant. -/
