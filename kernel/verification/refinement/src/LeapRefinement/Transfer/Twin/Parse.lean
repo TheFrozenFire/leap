@@ -47,4 +47,27 @@ theorem parse.Input.name_key_src {self : parse.Input} {n : U32} {own : Option In
   unfold parse.Input.name_key
   exact Leap.Host.Transfer.env.Environment.name_key_src hw hq h
 
+/-- A returning pure run of `parse::Input::name_text` on a cursor of legal replies gives the source
+equation: the names accessor, the cast, one `Arena::index` of the names arena, then `Arc::deref`. -/
+theorem parse.Input.name_text_src {self : parse.Input} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Str}
+    (hw : ArenaWF self.env.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.Input.name_text self n).eval
+      (Leap.Host.Twin.Body.Kernel.parse.Input.name_text self n).entry q = ok (r, rest)) :
+    parse.Input.name_text self n = ok r := by
+  unfold Leap.Host.Twin.Body.Kernel.parse.Input.name_text at h
+  unfold parse.Input.name_text
+  unfold env.Environment.impl.names
+  obtain ⟨w, ha, h⟩ := body_bind_lift_ok h
+  unfold env.Environment.impl.names at ha
+  cases Result.ok_injective ha
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  obtain ⟨a1, mid, hix, h⟩ := body_bind_ok h
+  have hix' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.env.names i = ok a1 :=
+    arena_index_transfer .ArcStr hw.base hq hix
+  simp only [hi, hix', bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
