@@ -10246,6 +10246,208 @@ private theorem replayTablesFailure {s s' : parse.Input} {k : Model.KM} {g : Rep
 
 end
 
+section
+open Classical KernelModel
+open Leap.Refinement.Levels Leap.Refinement.Fixpoint
+open Layered.Terms Layered.Check.ModuleCodec
+
+private theorem replayDirectorySuccessFacts {input output : parse.Input}
+    {rows : U32 → Option env.Decl} {rd tail : parse.artifact.wire.Reader}
+    {arows result : parse.artifact.arena.Rows} {dir : parse.artifact.decls.Directory}
+    {imports : Slice parse.artifact.InstalledRows} {prov : parse.artifact.manifest.Provenance}
+    (packed : RepPacked input rows) (localRoute : LocalNameRoute input) (mintedRoute : MintedNameRoute input)
+    (empty : arows.declarations.val = [])
+    (call : parse.artifact.decls.read_directory input rd imports arows prov = .ok (.Ok dir, output, tail, result)) :
+    result.names = arows.names ∧ result.levels = arows.levels ∧ result.level_parameters = arows.level_parameters ∧
+      result.terms = arows.terms ∧ LocalDeclBounds output result ∧
+      dir.groups.val.length = dir.sizes.val.length ∧ (dir.sizes.val.map (·.val)).sum = result.declarations.val.length := by
+  obtain ⟨blocks, _, _, aligned, columns, _, _, frame, trace⟩ := directory_placement_steps call
+  obtain ⟨groups, sizes, decls, _, _, _, _, _⟩ := columns
+  have decls' : result.declarations.val = declarationKeys blocks := by
+    simpa only [declarationKeys, empty, List.nil_append] using decls
+  have alignedStart : emptyDirectory.display.val.length = arows.declarations.val.length := by
+    rw [empty]
+    rfl
+  have within : (arows.declarations.val ++ declarationKeys blocks).length ≤ Usize.max := by
+    rw [empty, List.nil_append, ← decls']
+    exact result.declarations.property
+  obtain ⟨_, physical, _, _, placed⟩ := DirectoryBlockSteps.sound trace packed localRoute mintedRoute alignedStart within
+  refine ⟨frame.2.2.2.2.1, frame.2.2.1, frame.2.2.2.1, frame.2.2.2.2.2, ?_, ?_, ?_⟩
+  · intro key member
+    rw [decls', declarationKeys] at member
+    obtain ⟨block, hasBlock, member⟩ := List.mem_flatMap.mp member
+    obtain ⟨item, hasItem, rfl⟩ := List.mem_map.mp member
+    obtain ⟨b, bAt⟩ := List.mem_iff_getElem?.mp hasBlock
+    obtain ⟨j, jAt⟩ := List.mem_iff_getElem?.mp hasItem
+    obtain ⟨_, _, _, denoted, _⟩ := placed b block j item bAt jAt
+    exact denotedNameIn physical.keys.keys denoted
+  · simp [groups, sizes, emptyDirectory, alloc.vec.Vec.new, alloc.vec.Vec.from_val]
+  · rw [sizes, decls', declarationKeys_length]
+    simp only [emptyDirectory, alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append, List.map_map]
+    congr 1
+    apply List.map_congr_left
+    intro block mem
+    have length := congrArg List.length (aligned block mem).2.1
+    simpa only [Function.comp_apply, List.length_map, List.length_range'] using length.symm
+
+private theorem localUniverseBounds {levels : verified_arena.Arena level_ast.Univ}
+    {rows : parse.artifact.arena.Rows} (columns : LocalUniversesOK levels rows) :
+    ∀ h ∈ rows.levels.val, h.val < arenaLen levels := by
+  intro h present
+  obtain ⟨i, atLevel⟩ := List.mem_iff_getElem?.mp present
+  have flagIndex : i < rows.level_parameters.val.length :=
+    columns.1 ▸ (List.getElem?_eq_some_iff.mp atLevel).1
+  exact (columns.2 i h _ atLevel (List.getElem?_eq_getElem flagIndex)).1
+
+private def ReplayRollbackFrame (before after : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) : Prop :=
+  ArenasExtend before after ∧ after.transaction = before.transaction ∧
+    after.views.native_modules = before.views.native_modules ∧ after.views.native_indices = before.views.native_indices ∧
+    ∃ rows, RepPacked after rows ∧ RepMarksM after k { g with rows } ctr ∧ RepCachesFailed after
+
+private theorem ReplayRollbackFrame.prepend {before mid after : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (grow : ArenasExtend before mid) (transaction : mid.transaction = before.transaction)
+    (modules : mid.views.native_modules = before.views.native_modules)
+    (indices : mid.views.native_indices = before.views.native_indices)
+    (frame : ReplayRollbackFrame mid after k g ctr) : ReplayRollbackFrame before after k g ctr := by
+  obtain ⟨ext, tx, mn, ni, packed⟩ := frame
+  exact ⟨grow.trans ext, tx.trans transaction, mn.trans modules, ni.trans indices, packed⟩
+
+private theorem replayError_fromBlocks {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {reader : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module}
+    {prov : parse.artifact.manifest.Provenance} {error : error_ast.Error error.Diagnostic}
+    (rep : RepM s k g ctr)
+    (coupled : ∀ {refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
+        {imports : alloc.vec.Vec parse.artifact.InstalledRows} {tail : parse.artifact.wire.Reader},
+      parse.artifact.manifest.read_references reader s rawMod = .ok (.Ok refs, tail) →
+        imports.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows) →
+          ImportedNameBounds s imports.deref ∧ ImportedDeclBounds s imports.deref ∧
+            ImportedUniversesOK s.t.u.levels imports.deref)
+    (blocks : ∀ {input output : parse.Input} {imports : Slice parse.artifact.InstalledRows}
+        {r tail : parse.artifact.wire.Reader} {arows : parse.artifact.arena.Rows}
+        {dir : parse.artifact.decls.Directory} {needs : Slice parse.artifact.arena.Needs}
+        {status : BlockVerdict},
+      RepPacked input g.rows → RepMarksM input k g ctr → RepCachesFailed input →
+      BlockHandleBounds input arows imports →
+      dir.groups.val.length = dir.sizes.val.length ∧ (dir.sizes.val.map (·.val)).sum = arows.declarations.val.length →
+      parse.artifact.decls.read_blocks input r imports arows dir needs = .ok (status, output, tail) →
+      ReplayRollbackFrame input output k g ctr)
+    (call : parse.artifact.replay s reader rawMod prov = .ok (.Err error, out)) :
+    ReplayRollbackFrame s out k g ctr := by
+  let caches : RepCachesFailed s := ⟨rep.caches.baseHolder, rep.caches.constant⟩
+  rcases replay_error_binds call with rfl | ⟨refs, imports, initial, refTail, readRefs, mapped, default, tables⟩
+  · exact ⟨.refl _, rfl, rfl, rfl, g.rows, rep.packed, rep.marks, caches⟩
+  obtain ⟨depNames, depDecls, depLevels⟩ := coupled readRefs mapped
+  obtain ⟨initialNames, initialLevels, initialFlags, initialTerms, initialDecls⟩ := replayDefaultRows default
+  have emptyNames : LocalNameBounds s initial := by simp [LocalNameBounds, initialNames]
+  have emptyLevels : LocalUniversesOK s.t.u.levels initial := by simp [LocalUniversesOK, initialLevels, initialFlags]
+  obtain ⟨tableVerdict, afterTables, tableTail, tablesOut, readTables, tables⟩ := tables
+  obtain ⟨growTables, packedTables, journalTables, namesTables, depNameTables, levelsTables, depLevelTables,
+    tablesShape, declsTables, termsTables, written⟩ :=
+    replayTablesPacked rep.packed rep.marks.journaled emptyNames depNames emptyLevels depLevels readTables
+  obtain ⟨_, txTables, modulesTables, indicesTables, _, marksTables, cachesTables⟩ :=
+    replayStorageFailure rep.packed rep.marks caches growTables packedTables tablesShape journalTables written
+  cases tableVerdict with
+  | Err err =>
+    change out = afterTables at tables
+    subst out
+    exact ⟨growTables, txTables, modulesTables, indicesTables, g.rows, packedTables, marksTables, cachesTables⟩
+  | Ok done =>
+    cases done
+    obtain ⟨directoryVerdict, afterDirectory, dirTail, dirRows, readDirectory, directory⟩ := tables
+    have viewTables : afterTables.views = s.views := congrArg (·.views) tablesShape
+    have lengthTables := nameArena_le rep.packed packedTables growTables
+    have localRoute := rep.views.localNameRoute.transport rep.packed.keys.keys growTables lengthTables
+      (congrArg (·.«local») viewTables)
+    have mintedRoute := MintedNameRoute.transport rep.views.displayRouting.2.2.1 growTables lengthTables
+      (congrArg (·.minted) viewTables)
+    have declsEmpty : tablesOut.declarations.val = [] := by rw [declsTables, initialDecls]
+    have keysEmpty : LocalDeclBounds afterTables tablesOut := by simp [LocalDeclBounds, declsEmpty]
+    obtain ⟨growDirectory, packedDirectory, directoryShape, directoryJournal, directoryWritten⟩ :=
+      DirectoryReadEffects.replayPacked (read_directory_effects readDirectory) packedTables
+        localRoute mintedRoute journalTables namesTables keysEmpty depNameTables
+    have marksDirectory := replayMarks_names marksTables growDirectory directoryShape directoryJournal
+    have kept : RowsKept afterTables.env afterDirectory.env := by
+      intro h d found
+      have row := Result.ok_injective ((packedTables.envRows.map h).symm.trans found)
+      exact ⟨d, (packedDirectory.envRows.map h).trans (congrArg Result.ok row), RowKept.refl d⟩
+    have coreDirectory := directoryShape
+    unfold ReplayNameState at coreDirectory
+    have txDirectory := congrArg (·.transaction) coreDirectory
+    have modulesDirectory := congrArg (·.views.native_modules) coreDirectory
+    have indicesDirectory := congrArg (·.views.native_indices) coreDirectory
+    have termsDirectory := congrArg (·.t) coreDirectory
+    have base := congrArg (·.base_verdicts) coreDirectory
+    have recording := congrArg (·.recording_deps) coreDirectory
+    have cachesDirectory : RepCachesFailed afterDirectory := by
+      refine ⟨?_, recording.trans cachesTables.constant.1, directoryWritten.trans cachesTables.constant.2⟩
+      rw [base]
+      exact cachesTables.baseHolder.grow growDirectory.2.2.1 growDirectory.2.2.2.1
+        (.of_extends growDirectory.2.2.2.2.2) (.of_extends growDirectory.2.2.2.2.1) kept
+    have grow := growTables.trans growDirectory
+    have tx := txDirectory.trans txTables
+    have modules := modulesDirectory.trans modulesTables
+    have indices := indicesDirectory.trans indicesTables
+    cases directoryVerdict with
+    | Err err =>
+      change out = afterDirectory at directory
+      subst out
+      exact ⟨grow, tx, modules, indices, g.rows, packedDirectory, marksDirectory, cachesDirectory⟩
+    | Ok dir =>
+      obtain ⟨nameCol, levelCol, flagCol, termCol, localKeys, directorySizes⟩ :=
+        replayDirectorySuccessFacts packedTables localRoute mintedRoute declsEmpty readDirectory
+      obtain ⟨termVerdict, afterTerms, termTail, termRows, readTerms, terms⟩ := directory
+      have lengthDir := nameArena_le packedTables packedDirectory growDirectory
+      have localLevelDir : LocalUniversesOK afterDirectory.t.u.levels dirRows := by
+        simpa only [LocalUniversesOK, termsDirectory, levelCol, flagCol] using levelsTables
+      have importedLevelDir : ImportedUniversesOK afterDirectory.t.u.levels imports.deref := by
+        simpa only [termsDirectory] using depLevelTables
+      have depDeclDir : ImportedDeclBounds afterDirectory imports.deref := by
+        intro slot layout i h atSlot read
+        exact (depDecls slot layout i h atSlot read).trans_le (lengthTables.trans lengthDir)
+      have termsEmpty : ∀ h ∈ dirRows.terms.val, h.val < termLen afterDirectory.t.scope := by
+        simp [termCol, termsTables, initialTerms]
+      obtain ⟨growTerms, packedTerms, termShape, termsNames, termsLevels, _, termsDecls, termBound⟩ :=
+        replayTermsPrefixPacked packedDirectory (.of_columns localLevelDir importedLevelDir) localKeys depDeclDir termsEmpty readTerms
+      have envTerms : afterTerms.env = afterDirectory.env := congrArg (·.env) termShape
+      obtain ⟨_, txTerms, modulesTerms, indicesTerms, _, marksTerms, cachesTerms⟩ :=
+        replayStorageFailure packedDirectory marksDirectory cachesDirectory growTerms packedTerms (termShape.trans (by rw [envTerms]))
+          (envTerms.symm ▸ directoryJournal) (congrArg (·.written) envTerms)
+      have grow := grow.trans growTerms
+      have tx := txTerms.trans tx
+      have modules := modulesTerms.trans modules
+      have indices := indicesTerms.trans indices
+      cases termVerdict with
+      | Err err =>
+        change out = afterTerms at terms
+        subst out
+        exact ⟨grow, tx, modules, indices, g.rows, packedTerms, marksTerms, cachesTerms⟩
+      | Ok payload =>
+        obtain ⟨needs, literals⟩ := payload
+        obtain ⟨status, endReader, readBlocks⟩ := terms
+        have levelLength := arenaLen_le_of_extends packedDirectory.terms.phys.levels.mem
+          packedTerms.terms.phys.levels.mem growTerms.2.2.2.1
+        have blockBounds : BlockHandleBounds afterTerms termRows imports.deref := by
+          refine ⟨?_, ?_, ?_, termBound, ?_, ?_, ?_⟩
+          · intro h mem
+            rw [termsNames, nameCol] at mem
+            rw [envTerms]
+            exact (namesTables h mem).trans_le lengthDir
+          · simpa only [LocalDeclBounds, envTerms, termsDecls] using localKeys
+          · intro h mem
+            rw [termsLevels] at mem
+            exact (localUniverseBounds localLevelDir h mem).trans_le levelLength
+          · simpa only [ImportedDeclBounds, envTerms] using depDeclDir
+          · intro slot layout i h atSlot read
+            rw [envTerms]
+            exact (depNameTables slot layout i h atSlot read).trans_le lengthDir
+          · intro slot layout i h flag atSlot read
+            exact (importedLevelDir slot layout i h flag atSlot read).1.trans_le levelLength
+        have sizes := directorySizes
+        rw [← termsDecls] at sizes
+        exact (blocks packedTerms marksTerms cachesTerms blockBounds sizes readBlocks).prepend grow tx modules indices
+
+end
+
 /-- Wire-independent failure frame for `parse.artifact.replay` (arbitrary bytes, no `Encodes`
 premise): on `.Err`, preserves `ArenasExtend`, the open checkpoint transaction, the untouched
 native-module registry (`native_modules`, `native_indices`), physical `RepPacked`, saved
