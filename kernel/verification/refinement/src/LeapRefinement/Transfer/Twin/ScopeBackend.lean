@@ -864,4 +864,84 @@ theorem scope_backend.Storage.free_bound_lookup_src {own : Option InputId} {self
             simp only [hz, ↓reduceIte, Bool.false_eq_true]
             exact scope_backend.Storage.free_bound_lookup_base_src hwfb hq1 h
 
+/-- A returning twin run of `Storage::meta_slow` is the source's metadata for the node: the free value is inline or
+looked up, and the mask tag either names it or reads the wide-mask arena. -/
+theorem scope_backend.Storage.meta_slow_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
+    {p : scope_backend.PackedNode} {q rest : Cursor pureSignature} {r : scope_backend.Meta}
+    (hwp : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_slow self e p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_slow self e p).entry q = ok (r, rest)) :
+    scope_backend.Storage.meta_slow self e p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_slow.eq_body] at h
+  unfold scope_backend.Storage.meta_slow
+  obtain ⟨fi, hfi, h⟩ := body_bind_lift_ok h
+  rw [hfi, bind_ok]
+  by_cases hsat : fi < scope_backend.FREE_SAT
+  · rw [dif_pos hsat] at h
+    simp only [hsat, ↓reduceIte]
+    obtain ⟨fv, hfv, h⟩ := body_bind_lift_ok h
+    rw [hfv, bind_ok]
+    obtain ⟨pl, hpl, h⟩ := body_bind_lift_ok h
+    rw [hpl, bind_ok]
+    obtain ⟨mt, hmt, h⟩ := body_bind_lift_ok h
+    rw [hmt, bind_ok]
+    cases mt with
+    | Inline u => dsimp only at h ⊢; exact (body_lift_ok h).1
+    | AllShort => dsimp only at h ⊢; exact (body_lift_ok h).1
+    | WideMask idx =>
+      dsimp only at h ⊢
+      obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+      rw [hi, bind_ok]
+      obtain ⟨v, mid, hv, h⟩ := body_bind_ok h
+      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
+        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq hv
+      rw [hv', bind_ok]
+      exact (body_lift_ok h).1
+    | WideBound idx =>
+      dsimp only at h ⊢
+      obtain ⟨v, mid, hv, h⟩ := body_bind_ok h
+      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
+        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq hv
+      rw [hv', bind_ok]
+      exact (body_lift_ok h).1
+  · rw [dif_neg hsat] at h
+    simp only [hsat, ↓reduceIte]
+    obtain ⟨o, mid, ho, h⟩ := body_bind_ok h
+    obtain ⟨o1, midA, hl, hexp⟩ := body_bind_ok ho
+    have hl' : scope_backend.Storage.free_bound_lookup self e = ok o1 :=
+      scope_backend.Storage.free_bound_lookup_src hwp hwfb hq hl
+    obtain ⟨pre, hpre⟩ := body_prefix _ _ hl
+    have hq1 : AllReplies (LegalReply pureClosures own) midA := allReplies_suffix (hpre ▸ hq)
+    obtain ⟨-, rfl⟩ := body_lift_ok hexp
+    rw [hl', bind_ok]
+    rw [(body_lift_ok hexp).1, bind_ok]
+    obtain ⟨pl, hpl, h⟩ := body_bind_lift_ok h
+    rw [hpl, bind_ok]
+    obtain ⟨mt, hmt, h⟩ := body_bind_lift_ok h
+    rw [hmt, bind_ok]
+    cases mt with
+    | Inline u => dsimp only at h ⊢; exact (body_lift_ok h).1
+    | AllShort => dsimp only at h ⊢; exact (body_lift_ok h).1
+    | WideMask idx =>
+      dsimp only at h ⊢
+      obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+      rw [hi, bind_ok]
+      obtain ⟨v, mid2, hv, h⟩ := body_bind_ok h
+      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
+        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq1 hv
+      rw [hv', bind_ok]
+      exact (body_lift_ok h).1
+    | WideBound idx =>
+      dsimp only at h ⊢
+      obtain ⟨v, mid2, hv, h⟩ := body_bind_ok h
+      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
+        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq1 hv
+      rw [hv', bind_ok]
+      exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
