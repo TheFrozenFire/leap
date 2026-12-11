@@ -101,6 +101,37 @@ theorem replayed_quotient_sort_entry {input output : parse.Input} {d : env.Decl}
       (fun key row found => rows key row ((env_get_rows namedTable key row).mp found)) type
   exact ⟨e, start, s, ps, base, stage, checked, l, facts⟩
 
+private theorem accepted_verdict {T : Type} {en en' : nbe.Engine} {v : T}
+    {r : core.result.Result T nbe.Fail}
+    (call : nbe.diagnostic.verdict en r = Result.ok (.Ok v, en')) :
+    r = .Ok v ∧ en' = en := by
+  unfold nbe.diagnostic.verdict at call
+  cases r with
+  | Ok found =>
+    obtain ⟨eq, same⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact ⟨congrArg core.result.Result.Ok (core.result.Result.Ok.inj eq), same.symm⟩
+  | Err err =>
+    unwind call
+    all_goals have bad := (Prod.mk.inj (Result.ok_injective call)).1
+    all_goals cases bad
+
+private theorem accepted_sort_whnf {en en' : nbe.Engine} {value : nbe.V} {level : U32}
+    (call : nbe.Engine.sort_level en value = Result.ok (.Ok level, en')) :
+    ∃ whnf, nbe.Engine.whnf en value = Result.ok (.Ok whnf, en') := by
+  rw [nbe.Engine.sort_level.eq_def] at call
+  obtain ⟨⟨r, normalized⟩, whnf, call⟩ := bind_eq_ok call
+  cases r with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective call)).1
+  | Ok found =>
+    peel call as ⟨view, readView⟩
+    peel call as ⟨cell, readCell⟩
+    cases cell
+    all_goals first
+      | (cases Result.ok_injective call; exact ⟨found, whnf⟩)
+      | (obtain ⟨_, _, call⟩ := bind_eq_ok call
+         cases (Prod.mk.inj (Result.ok_injective call)).1)
+
 /-- Successful sort inference runs inference and weak-head normalization before
 its final universe writes. The accepted diagnostic conversions retain their engines. -/
 theorem infer_sort_level_steps {ck checked : check.Checker} {e l : U32}
@@ -109,6 +140,34 @@ theorem infer_sort_level_steps {ck checked : check.Checker} {e l : U32}
       nbe.Engine.infer ck.en true nbe.ROOT e = Result.ok (.Ok type, inferred) ∧
       nbe.Engine.whnf inferred type = Result.ok (.Ok whnf, normalized) ∧
       LevelSteps normalized.t checked.en.t := by
-  sorry
+  unfold check.Checker.infer_sort at call
+  obtain ⟨⟨r, inferred⟩, infer, call⟩ := bind_eq_ok call
+  cases r with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective call)).1
+  | Ok type =>
+    obtain ⟨⟨r, normalized⟩, sort, call⟩ := bind_eq_ok call
+    obtain ⟨mapped, mapAt, call⟩ := bind_eq_ok call
+    unfold core.result.Result.map_err at mapAt
+    cases r with
+    | Err err =>
+      obtain ⟨_, _, mapAt⟩ := bind_eq_ok mapAt
+      cases Result.ok_injective mapAt
+      cases (Prod.mk.inj (Result.ok_injective call)).1
+    | Ok lv =>
+      cases Result.ok_injective mapAt
+      obtain ⟨⟨_, exported⟩, exportAt, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      unfold nbe.Engine.infer_term at infer
+      obtain ⟨⟨observed, engine⟩, ran, accepted⟩ := bind_eq_ok infer
+      obtain ⟨rfl, rfl⟩ := accepted_verdict accepted
+      unfold nbe.Engine.level_of_sort at sort
+      obtain ⟨⟨observed, engine⟩, found, accepted⟩ := bind_eq_ok sort
+      obtain ⟨rfl, rfl⟩ := accepted_verdict accepted
+      obtain ⟨whnf, head⟩ := accepted_sort_whnf found
+      obtain ⟨t, terms, steps⟩ := export_level_frame _ _ _ exportAt
+      have exportedEq : exported = { normalized with t } := terms
+      subst exported
+      exact ⟨inferred, normalized, type, whnf, ran, head, steps⟩
 
 end Layered.Check

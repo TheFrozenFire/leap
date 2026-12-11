@@ -325,7 +325,7 @@ private theorem partial_definition_list :
       exact ⟨(row, decodedValue) :: remaining, by simpa [List.append_assoc] using content,
         pending.symm ▸ .cons ⟨rfl, hints, kind⟩ restPaired⟩
 
-private theorem partial_definitions_in_order {declarations : alloc.vec.Vec env.Decl}
+theorem partial_definitions_in_order {declarations : alloc.vec.Vec env.Decl}
     {m : PartialDefinitionMap} {defs : alloc.vec.Vec (env.Decl × U32)}
     (sourceAt : m.iter = declarations)
     (collected : core.iter.traits.iterator.Iterator.collect.default partialDefinitionIterator
