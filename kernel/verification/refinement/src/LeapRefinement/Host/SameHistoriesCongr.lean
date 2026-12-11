@@ -754,4 +754,279 @@ theorem Body.SameHistories.dite {c : Prop} [Decidable c] {t t' : c → Body Gene
   · simp only [h, ↓reduceDIte]; exact ht h
   · simp only [h, ↓reduceDIte]; exact he h
 
+/-! ### Mutual blocks -/
+
+/-- What a local step shows its group: a read, a call within the group, or a terminal. -/
+inductive MShown (I : Type) (In : I → Type) (α : Type) where
+  | read (site : Generated.Site) (arg : Generated.Arg site)
+  | call (j : I) (arg : In j)
+  | done (value : α)
+  | fail (error : Aeneas.Std.Error)
+  | diverge
+  | unwind (error : Aeneas.Std.Error)
+  | abort (error : Aeneas.Std.Error)
+
+section Mutual
+
+variable {I : Type} {In Out : I → Type}
+
+/-- The step a local frame shows its group; `none` for a silent step. -/
+def MNext.shownM {F : Type} : MNext Generated.signature I In Out F α → Option (MShown I In α)
+  | .reduce _ => none
+  | .read k a _ => some (.read k a)
+  | .call j a _ => some (.call j a)
+  | .done v => some (.done v)
+  | .fail e => some (.fail e)
+  | .diverge => some .diverge
+  | .unwind e => some (.unwind e)
+  | .abort e => some (.abort e)
+
+theorem MNext.eq_read_of_shownM {F : Type} {x : MNext Generated.signature I In Out F α}
+    {k : Generated.signature.Site} {a : Generated.signature.Arg k} (h : x.shownM = some (.read k a)) :
+    ∃ r, x = .read k a r := by
+  cases x with
+  | read k' a' r =>
+    simp only [MNext.shownM, Option.some.injEq, MShown.read.injEq] at h
+    obtain ⟨rfl, h⟩ := h
+    cases h
+    exact ⟨r, rfl⟩
+  | _ => simp [MNext.shownM] at h
+
+theorem MNext.eq_call_of_shownM {F : Type} {x : MNext Generated.signature I In Out F α} {j : I} {a : In j}
+    (h : x.shownM = some (.call j a)) : ∃ r, x = .call j a r := by
+  cases x with
+  | call j' a' r =>
+    simp only [MNext.shownM, Option.some.injEq, MShown.call.injEq] at h
+    obtain ⟨rfl, h⟩ := h
+    cases h
+    exact ⟨r, rfl⟩
+  | _ => simp [MNext.shownM] at h
+
+theorem MNext.eq_done_of_shownM {F : Type} {x : MNext Generated.signature I In Out F α} {v : α}
+    (h : x.shownM = some (.done v)) : x = .done v := by
+  cases x with
+  | done w => simp only [MNext.shownM, Option.some.injEq, MShown.done.injEq] at h; rw [h]
+  | _ => simp [MNext.shownM] at h
+
+theorem MNext.eq_fail_of_shownM {F : Type} {x : MNext Generated.signature I In Out F α} {e : Aeneas.Std.Error}
+    (h : x.shownM = some (.fail e)) : x = .fail e := by
+  cases x with
+  | fail e' => simp only [MNext.shownM, Option.some.injEq, MShown.fail.injEq] at h; rw [h]
+  | _ => simp [MNext.shownM] at h
+
+theorem MNext.eq_diverge_of_shownM {F : Type} {x : MNext Generated.signature I In Out F α}
+    (h : x.shownM = some .diverge) : x = .diverge := by
+  cases x with
+  | diverge => rfl
+  | _ => simp [MNext.shownM] at h
+
+theorem MNext.eq_unwind_of_shownM {F : Type} {x : MNext Generated.signature I In Out F α} {e : Aeneas.Std.Error}
+    (h : x.shownM = some (.unwind e)) : x = .unwind e := by
+  cases x with
+  | unwind e' => simp only [MNext.shownM, Option.some.injEq, MShown.unwind.injEq] at h; rw [h]
+  | _ => simp [MNext.shownM] at h
+
+theorem MNext.eq_abort_of_shownM {F : Type} {x : MNext Generated.signature I In Out F α} {e : Aeneas.Std.Error}
+    (h : x.shownM = some (.abort e)) : x = .abort e := by
+  cases x with
+  | abort e' => simp only [MNext.shownM, Option.some.injEq, MShown.abort.injEq] at h; rw [h]
+  | _ => simp [MNext.shownM] at h
+
+/-- `f` reaches `g` by `n` silent local steps. -/
+inductive MBody.ReducesN (m : MBody Generated.signature I In Out α) : Nat → m.Frame → m.Frame → Prop where
+  | refl (f : m.Frame) : MBody.ReducesN m 0 f f
+  | step {n : Nat} {f g h : m.Frame} : m.next f = .reduce g → MBody.ReducesN m n g h → MBody.ReducesN m (n + 1) f h
+
+/-- A relation of local frames that matches each step of `m` by steps of `m'`: a silent step by silent steps to a
+related frame, any other step by silent steps to a frame showing the same, whose resumptions after each reply or
+return are related. -/
+structure MBody.Simulation (m m' : MBody Generated.signature I In Out α) (R : m.Frame → m'.Frame → Prop) : Prop where
+  silent : ∀ {f f' f₁}, R f f' → m.next f = .reduce f₁ → ∃ n f₁', MBody.ReducesN m' n f' f₁' ∧ R f₁ f₁'
+  shown : ∀ {f f'}, R f f' → (m.next f).shownM ≠ none → ∃ n g', MBody.ReducesN m' n f' g' ∧
+    (m'.next g').shownM = (m.next f).shownM ∧
+    (∀ k a res res', m.next f = .read k a res → m'.next g' = .read k a res' → ∀ v, R (res v) (res' v)) ∧
+    (∀ j a res res', m.next f = .call j a res → m'.next g' = .call j a res' → ∀ v, R (res v) (res' v))
+
+variable {M : ∀ i, In i → MBody Generated.signature I In Out (Out i)} {i₀ : I} {x₀ : In i₀}
+
+theorem Body.mutual_next_reduce {c : I} {a : In c} {f f' : (M c a).Frame} {k : Cont M i₀ c}
+    (h : (M c a).next f = .reduce f') : (Body.mutual M i₀ x₀).next ⟨c, a, f, k⟩ = .reduce ⟨c, a, f', k⟩ := by
+  simp only [Body.mutual, h]
+
+theorem Body.mutual_next_read {c : I} {a : In c} {f : (M c a).Frame} {k : Cont M i₀ c}
+    {s : Generated.signature.Site} {a' : Generated.signature.Arg s} {r : Generated.signature.Reply s → (M c a).Frame}
+    (h : (M c a).next f = .read s a' r) :
+    (Body.mutual M i₀ x₀).next ⟨c, a, f, k⟩ = .read s a' fun v => ⟨c, a, r v, k⟩ := by
+  simp only [Body.mutual, h]
+
+theorem Body.mutual_next_call {c : I} {a : In c} {f : (M c a).Frame} {k : Cont M i₀ c} {j : I} {a' : In j}
+    {r : Out j → (M c a).Frame} (h : (M c a).next f = .call j a' r) :
+    (Body.mutual M i₀ x₀).next ⟨c, a, f, k⟩ = .reduce ⟨j, a', (M j a').entry, .cons r k⟩ := by
+  simp only [Body.mutual, h]
+
+theorem Body.mutual_next_done_nil {a : In i₀} {f : (M i₀ a).Frame} {v : Out i₀} (h : (M i₀ a).next f = .done v) :
+    (Body.mutual M i₀ x₀).next ⟨i₀, a, f, .nil⟩ = .done v := by
+  simp only [Body.mutual, h]
+
+theorem Body.mutual_next_done_cons {caller c : I} {arg : In caller} {a : In c} {f : (M c a).Frame}
+    {r : Out c → (M caller arg).Frame} {tail : Cont M i₀ caller} {v : Out c} (h : (M c a).next f = .done v) :
+    (Body.mutual M i₀ x₀).next ⟨c, a, f, .cons r tail⟩ = .reduce ⟨caller, arg, r v, tail⟩ := by
+  simp only [Body.mutual, h]
+
+theorem Body.mutual_next_fail {c : I} {a : In c} {f : (M c a).Frame} {k : Cont M i₀ c} {e : Aeneas.Std.Error}
+    (h : (M c a).next f = .fail e) : (Body.mutual M i₀ x₀).next ⟨c, a, f, k⟩ = .fail e := by
+  simp only [Body.mutual, h]
+
+theorem Body.mutual_next_diverge {c : I} {a : In c} {f : (M c a).Frame} {k : Cont M i₀ c}
+    (h : (M c a).next f = .diverge) : (Body.mutual M i₀ x₀).next ⟨c, a, f, k⟩ = .diverge := by
+  simp only [Body.mutual, h]
+
+theorem Body.mutual_next_unwind {c : I} {a : In c} {f : (M c a).Frame} {k : Cont M i₀ c} {e : Aeneas.Std.Error}
+    (h : (M c a).next f = .unwind e) : (Body.mutual M i₀ x₀).next ⟨c, a, f, k⟩ = .unwind e := by
+  simp only [Body.mutual, h]
+
+theorem Body.mutual_next_abort {c : I} {a : In c} {f : (M c a).Frame} {k : Cont M i₀ c} {e : Aeneas.Std.Error}
+    (h : (M c a).next f = .abort e) : (Body.mutual M i₀ x₀).next ⟨c, a, f, k⟩ = .abort e := by
+  simp only [Body.mutual, h]
+
+theorem MBody.ReducesN.mutual {c : I} {a : In c} {n : Nat} {f f' : (M c a).Frame} (k : Cont M i₀ c)
+    (r : MBody.ReducesN (M c a) n f f') :
+    Body.ReducesN (Body.mutual M i₀ x₀) n ⟨c, a, f, k⟩ ⟨c, a, f', k⟩ := by
+  induction r with
+  | refl => exact .refl _
+  | step hf _ ih => exact .step (Body.mutual_next_reduce hf) ih
+
+/-- Two call stacks whose suspended callers are related at every returned value. -/
+inductive ContRel {M' : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    (Rm : ∀ i x, (M i x).Frame → (M' i x).Frame → Prop) : {c : I} → Cont M i₀ c → Cont M' i₀ c → Prop
+  | nil : ContRel Rm .nil .nil
+  | cons {caller callee : I} {arg : In caller} {res : Out callee → (M caller arg).Frame}
+      {res' : Out callee → (M' caller arg).Frame} {tail : Cont M i₀ caller} {tail' : Cont M' i₀ caller} :
+      (∀ v, Rm caller arg (res v) (res' v)) → ContRel Rm tail tail' → ContRel Rm (.cons res tail) (.cons res' tail')
+
+theorem ContRel.flip {M' : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {Rm : ∀ i x, (M i x).Frame → (M' i x).Frame → Prop} {c : I} {k : Cont M i₀ c} {k' : Cont M' i₀ c}
+    (h : ContRel Rm k k') : ContRel (fun i x f' f => Rm i x f f') k' k := by
+  induction h with
+  | nil => exact .nil
+  | cons hr _ ih => exact .cons hr ih
+
+/-- Call frames of two blocks at the same member and argument, with related local frames and call stacks. -/
+def Body.MutualRel {M' : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    (Rm : ∀ i x, (M i x).Frame → (M' i x).Frame → Prop) (x : CallFrame M i₀) (x' : CallFrame M' i₀) : Prop :=
+  ∃ (c : I) (a : In c) (f : (M c a).Frame) (f' : (M' c a).Frame) (k : Cont M i₀ c) (k' : Cont M' i₀ c),
+    x = ⟨c, a, f, k⟩ ∧ x' = ⟨c, a, f', k'⟩ ∧ Rm c a f f' ∧ ContRel Rm k k'
+
+theorem Body.MutualRel.flip_iff {M' : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {Rm : ∀ i x, (M i x).Frame → (M' i x).Frame → Prop} (x : CallFrame M i₀) (x' : CallFrame M' i₀) :
+    Body.MutualRel (fun i x f' f => Rm i x f f') x' x ↔ Body.MutualRel Rm x x' := by
+  constructor
+  · rintro ⟨c, a, f', f, k', k, h1, h2, hR, hk⟩
+    exact ⟨c, a, f, f', k, k', h2, h1, hR, hk.flip⟩
+  · rintro ⟨c, a, f, f', k, k', h1, h2, hR, hk⟩
+    exact ⟨c, a, f', f, k', k, h2, h1, hR, hk.flip⟩
+
+theorem Body.Simulation.mutual {M' : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {Rm : ∀ i x, (M i x).Frame → (M' i x).Frame → Prop} (S : ∀ i x, MBody.Simulation (M i x) (M' i x) (Rm i x))
+    (hentry : ∀ i x, Rm i x (M i x).entry (M' i x).entry) :
+    Body.Simulation (Body.mutual M i₀ x₀) (Body.mutual M' i₀ x₀) (Body.MutualRel Rm) where
+  silent := by
+    rintro x x' x₁ ⟨c, a, f, f', k, k', rfl, rfl, hR, hk⟩ hx
+    cases hm : (M c a).next f with
+    | reduce f₁ =>
+      rw [Body.mutual_next_reduce hm] at hx
+      cases hx
+      obtain ⟨n, f₁', hn, hR₁⟩ := (S c a).silent hR hm
+      exact ⟨n, _, hn.mutual k', ⟨c, a, f₁, f₁', k, k', rfl, rfl, hR₁, hk⟩⟩
+    | call j a' r =>
+      rw [Body.mutual_next_call hm] at hx
+      cases hx
+      obtain ⟨n, g', hn, hsh, -, hres⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
+      obtain ⟨r', hg'⟩ := MNext.eq_call_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      exact ⟨n + 1, _, (hn.mutual k').snoc (Body.mutual_next_call hg'),
+        ⟨j, a', _, _, _, _, rfl, rfl, hentry j a', .cons (hres j a' r r' hm hg') hk⟩⟩
+    | done v =>
+      cases k with
+      | nil => rw [Body.mutual_next_done_nil hm] at hx; cases hx
+      | cons r tail =>
+        rw [Body.mutual_next_done_cons hm] at hx
+        cases hx
+        cases hk with
+        | cons hr htail =>
+          obtain ⟨n, g', hn, hsh, -, -⟩ := (S _ a).shown hR (by simp [hm, MNext.shownM])
+          have hg' := MNext.eq_done_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+          exact ⟨n + 1, _, (hn.mutual _).snoc (Body.mutual_next_done_cons hg'),
+            ⟨_, _, _, _, _, _, rfl, rfl, hr v, htail⟩⟩
+    | read => rw [Body.mutual_next_read hm] at hx; cases hx
+    | fail => rw [Body.mutual_next_fail hm] at hx; cases hx
+    | diverge => rw [Body.mutual_next_diverge hm] at hx; cases hx
+    | unwind => rw [Body.mutual_next_unwind hm] at hx; cases hx
+    | abort => rw [Body.mutual_next_abort hm] at hx; cases hx
+  shown := by
+    rintro x x' ⟨c, a, f, f', k, k', rfl, rfl, hR, hk⟩ hs
+    cases hm : (M c a).next f with
+    | reduce f₁ => rw [Body.mutual_next_reduce hm] at hs; simp [Next.shown] at hs
+    | call j a' r => rw [Body.mutual_next_call hm] at hs; simp [Next.shown] at hs
+    | read s a' r =>
+      obtain ⟨n, g', hn, hsh, hres, -⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
+      obtain ⟨r', hg'⟩ := MNext.eq_read_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      refine ⟨n, _, hn.mutual k', by rw [Body.mutual_next_read hg', Body.mutual_next_read hm]; rfl, ?_⟩
+      intro s' a'' res res' h1 h2 v
+      rw [Body.mutual_next_read hm] at h1
+      rw [Body.mutual_next_read hg'] at h2
+      cases h1
+      cases h2
+      exact ⟨c, a, _, _, k, k', rfl, rfl, hres s a' r r' hm hg' v, hk⟩
+    | done v =>
+      cases k with
+      | cons r tail => rw [Body.mutual_next_done_cons hm] at hs; simp [Next.shown] at hs
+      | nil =>
+        cases hk
+        obtain ⟨n, g', hn, hsh, -, -⟩ := (S _ a).shown hR (by simp [hm, MNext.shownM])
+        have hg' := MNext.eq_done_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+        refine ⟨n, _, hn.mutual .nil, by rw [Body.mutual_next_done_nil hg', Body.mutual_next_done_nil hm]; rfl, ?_⟩
+        intro _ _ _ _ h1
+        rw [Body.mutual_next_done_nil hm] at h1
+        cases h1
+    | fail e =>
+      obtain ⟨n, g', hn, hsh, -, -⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
+      have hg' := MNext.eq_fail_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      refine ⟨n, _, hn.mutual k', by rw [Body.mutual_next_fail hg', Body.mutual_next_fail hm]; rfl, ?_⟩
+      intro _ _ _ _ h1
+      rw [Body.mutual_next_fail hm] at h1
+      cases h1
+    | diverge =>
+      obtain ⟨n, g', hn, hsh, -, -⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
+      have hg' := MNext.eq_diverge_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      refine ⟨n, _, hn.mutual k', by rw [Body.mutual_next_diverge hg', Body.mutual_next_diverge hm]; rfl, ?_⟩
+      intro _ _ _ _ h1
+      rw [Body.mutual_next_diverge hm] at h1
+      cases h1
+    | unwind e =>
+      obtain ⟨n, g', hn, hsh, -, -⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
+      have hg' := MNext.eq_unwind_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      refine ⟨n, _, hn.mutual k', by rw [Body.mutual_next_unwind hg', Body.mutual_next_unwind hm]; rfl, ?_⟩
+      intro _ _ _ _ h1
+      rw [Body.mutual_next_unwind hm] at h1
+      cases h1
+    | abort e =>
+      obtain ⟨n, g', hn, hsh, -, -⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
+      have hg' := MNext.eq_abort_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      refine ⟨n, _, hn.mutual k', by rw [Body.mutual_next_abort hg', Body.mutual_next_abort hm]; rfl, ?_⟩
+      intro _ _ _ _ h1
+      rw [Body.mutual_next_abort hm] at h1
+      cases h1
+
+/-- Blocks whose members simulate each other in both directions, from related entries, admit the same histories. -/
+theorem Body.SameHistories.mutual {M' : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    {Rm : ∀ i x, (M i x).Frame → (M' i x).Frame → Prop} (S : ∀ i x, MBody.Simulation (M i x) (M' i x) (Rm i x))
+    (S' : ∀ i x, MBody.Simulation (M' i x) (M i x) fun f' f => Rm i x f f')
+    (hentry : ∀ i x, Rm i x (M i x).entry (M' i x).entry) (i₀ : I) (x₀ : In i₀) :
+    Body.SameHistories (Body.mutual M i₀ x₀) (Body.mutual M' i₀ x₀) :=
+  Body.SameHistories.of_simulation (Body.Simulation.mutual S hentry)
+    ((Body.Simulation.mutual S' hentry).of_iff fun _ _ => (Body.MutualRel.flip_iff _ _).symm)
+    ⟨i₀, x₀, _, _, .nil, .nil, rfl, rfl, hentry i₀ x₀, .nil⟩
+
+end Mutual
+
 end Leap.Host.Occurrence
