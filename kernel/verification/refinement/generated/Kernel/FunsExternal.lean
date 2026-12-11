@@ -1550,7 +1550,7 @@ axiom std.thread.builder.Builder.spawn {F : Type _} {T : Type _}
 starts at the value. -/
 def core.sync.atomic.AtomicU64Align8U64.new (v : Std.U64) :
     Result (core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)) :=
-  ok ⟨.allocated 0, v⟩
+  ok ⟨.checkpoints, v⟩
 
 /-- `AtomicU64::fetch_update`: the host's atomic read-modify-write site. -/
 axiom core.sync.atomic.AtomicU64Align8U64.fetch_update {F : Type _}

@@ -87,9 +87,11 @@ axiom core.sync.atomic.private.Align1 (T : Type _) : Type
 @[rust_type "core::sync::atomic::private::Align8"]
 axiom core.sync.atomic.private.Align8 (T : Type _) : Type
 
-/-- The host cell of an atomic: the static flag no one sets (`limits::NEVER`), or a cell the host allocated. -/
+/-- The host cell of an atomic: the static flag no one sets (`limits::NEVER`), the checkpoint counter's static
+(`parse::transaction::CHECKPOINTS`), or a flag the host allocated. -/
 inductive core.sync.atomic.AtomicCell where
   | never
+  | checkpoints
   | allocated (serial : Nat)
   deriving DecidableEq
 
