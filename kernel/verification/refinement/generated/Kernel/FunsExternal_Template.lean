@@ -5868,19 +5868,12 @@ axiom parse.artifact.io.section_hash
   : Slice Std.U8 → Result (Array Std.U8 32#usize)
 
 /-- [leap_kernel::parse::catch_worker]:
-    Source: 'src/parse.rs', lines 3502:0-3504:1 -/
+    Source: 'src/parse.rs', lines 3524:0-3526:1 -/
 axiom parse.catch_worker
   {S : Type _} {O : Type _} {R : Type _} {F : Type _}
   (coreopsfunctionFnOnceFPairSMut0ORInst : core.ops.function.FnOnce F (S × O)
   (R × O)) :
   S → O → F → Result ((core.result.Result R Unit) × O)
-
-/-- [leap_kernel::parse::claim_range]:
-    Source: 'src/parse.rs', lines 3418:0-3457:1 -/
-axiom parse.claim_range
-  :
-  Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) → Std.Usize →
-    Result (Option (Std.Usize × Std.Usize))
 
 /-- [leap_kernel::flat::bad]:
     Source: 'src/flat.rs', lines 109:0-111:1 -/
