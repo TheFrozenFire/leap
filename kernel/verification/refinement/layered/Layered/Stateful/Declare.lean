@@ -20,6 +20,7 @@ import Layered.Stateful.RepStep
 import Layered.Stateful.EqualSound
 import Layered.Check.QuotientDeclareSound
 import Layered.Check.ModuleScope
+import LeapRefinement.Statement.ConsistencyBridge
 
 /-!
 # Milestone 3 declaration building blocks (`declaration.rs`, `quotient.rs`, `parse.rs`)
@@ -326,12 +327,6 @@ theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
         (lt_arenaLen_of_cell hp.terms.store.terms.store.packed hx)
       exact ⟨⟨nm, names, tm⟩, ⟨hnm, hnames, htm⟩, ⟨hnm, hnames, htm⟩, hnd,
         rfl, rfl, rfl, rfl⟩
-
-/-- Every quotient entry of the model trace carries its canonical name (m1a §6.4). It holds along a session trace
-by induction, since an accepted quotient declaration concludes it for its own entry; a multi-module root input
-with quotient copies uses the family form of m1a §6.4 instead. -/
-def StandardQuots (k : Model.K) : Prop :=
-  ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk
 
 /-! ### Shared failed-core invariant (`IndFailCore`, `stateful-layer-m3-inductive.md` §1.1) -/
 
@@ -2178,7 +2173,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     {rawRow : env.Decl} {kindStr : Str} {sig : Model.Signature} {qk : Model.QuotKind}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hstdQuot : StandardQuots k)
+    (hstdQuot : Leap.Statement.StandardQuots k.entries)
     (hsig : DenotesSig s rawRow sig)
     (hnodup : rawRow.params.val.Nodup)
     (hrowKind : rawRow.kind = .Quot (match qk with
