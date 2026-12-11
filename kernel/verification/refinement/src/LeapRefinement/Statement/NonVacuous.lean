@@ -35,7 +35,7 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Host Leap.Host.Generated Le
 
 /-- Whether a site's leaf return consumes a read of its own (`returnInputs` is nonempty). -/
 def siteReadsOnReturn : Generated.Site → Bool
-  | .declaring_parse_Input_install => true
+  | .localKeyGet => true
   | _ => false
 
 /-- A wildcard-free replayable cursor of immediate sites (`bodySite k = false`) on a lane with
@@ -47,8 +47,8 @@ def QuietCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
     (q : Cursor Generated.signature) : Prop :=
   ∀ r ∈ q,
     match r with
-    | ⟨.declaring_parse_Input_install, _, _, _⟩ => True
-    | ⟨.cancelPoll, _, _, _⟩ => True
+    | ⟨.localKeyGet, _, _, _⟩ => True
+    | ⟨.atomicBoolLoad, _, _, _⟩ => True
     | ⟨.exclusive _, arg, reply, _⟩ => ArcReplyOK arg reply
     | ⟨.vecCapacity _, arg, reply, _⟩ => arg.val.length ≤ reply.val
     | ⟨.hintTailCapacity, arg, reply, _⟩ => arg.contents.entries.length ≤ reply.val

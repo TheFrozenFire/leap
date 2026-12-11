@@ -35,10 +35,6 @@ axiom core.mem.alignment.Alignment : Type
 @[rust_type "core::cell::Cell"]
 axiom core.cell.Cell (T : Type _) : Type
 
-/-- [leap_kernel::limits::CancelToken]
-    Source: 'src/limits.rs', lines 36:0-36:51
-    A check's cancellation flag (`&'static AtomicBool`, opaque): only its polls are observed. -/
-axiom limits.CancelToken : Type
 
 /-- [std::sync::once_lock::OnceLock]
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
@@ -96,12 +92,24 @@ axiom core.sync.atomic.private.Align8 (T : Type _) : Type
     Name pattern: [core::sync::atomic::Atomic]
     Visibility: public
     An atomic is named by its host cell and remembers the value it was created with. -/
+/-- The host cell of an atomic: the static flag no one sets (`limits::NEVER`), or a cell the host allocated. -/
+inductive core.sync.atomic.AtomicCell where
+  | never
+  | allocated (serial : Nat)
+  deriving DecidableEq
+
 @[rust_type "core::sync::atomic::Atomic"]
 structure core.sync.atomic.Atomic (T : Type) (Clause0_Storage : Type) : Type where
   /-- The host cell the atomic is. -/
-  cell : Nat
+  cell : core.sync.atomic.AtomicCell
   /-- The value it was created with, which its cell holds until the first write. -/
   init : T
+
+/-- [leap_kernel::limits::CancelToken]
+    Source: 'src/limits.rs', lines 36:0-36:51
+    A check's cancellation flag: the `&'static AtomicBool` it polls. -/
+structure limits.CancelToken : Type where
+  flag : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)
 
 /-- [std::sync::mpsc::Sender]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 340:0-340:20
@@ -131,9 +139,10 @@ axiom std.sync.mpsc.SyncSender (T : Type _) : Type
 /-- [std::thread::local::LocalKey]
     Source: '/rustc/library/std/src/thread/local.rs', lines 115:0-115:31
     Name pattern: [std::thread::local::LocalKey]
-    Visibility: public -/
+    Visibility: public
+    A thread-local key: each thread reads its own cell of it. The kernel has one (`limits::DECLARING`). -/
 @[rust_type "std::thread::local::LocalKey"]
-axiom std.thread.local.LocalKey (T : Type _) : Type
+structure std.thread.local.LocalKey.{u} (T : Type u) : Type
 
 /-- The handle of a caller's image backing (`flat::mapped::Mapped`, opaque): what the backing's `AsRef` gives, which
 does not change while the handle lives. -/

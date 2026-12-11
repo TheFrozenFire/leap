@@ -16,7 +16,6 @@ from check_external_templates import linked_declarations, parse_template_decls, 
 # Monomorphic host operations. The receiver of a wait is selected by the
 # generated Dispatched field, including the complete worker outcome type.
 BOUNDARIES = {
-    "limits.Limits.declaring": "declaring",
     "parse.claim_range": "claim",
     "parse.catch_worker": "catchWorker",
 }
@@ -55,7 +54,8 @@ REFUSED = {
     "std.sync.poison.mutex.Mutex.into_inner",
     "std.thread.builder.Builder.spawn",
     "core.sync.atomic.AtomicU64Align8U64.fetch_update",
-    "limits.CancelToken.poll",
+    "core.sync.atomic.AtomicBoolAlign1U8.load",
+    "std.thread.local.LocalKeyCell.get",
     "flat.mapped.aligned",
     "std.panic.catch_unwind",
     "std.process.id",
@@ -104,6 +104,13 @@ def declarations():
     for block in re.split(r"^/-- ", text, flags=re.M)[1:]:
         found = re.search(r"^def\s+([^\s:(]+)", block, re.M)
         if found:
+            result[found[1]] = block[found.start():].strip()
+    # An external model defined over a refused std operation (`CancelToken::poll` over `AtomicBool::load`) reaches a
+    # site as the kernel's own code does.
+    token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
+    for block in re.split(r"^/-- ", (GEN / "FunsExternal.lean").read_text(), flags=re.M)[1:]:
+        found = re.search(r"^def\s+([^\s:(]+)", block, re.M)
+        if found and set(token.findall(block[found.start():].partition(":=")[2])) & REFUSED:
             result[found[1]] = block[found.start():].strip()
     return result
 
@@ -572,9 +579,13 @@ def emit_instructions(bodies, sites):
          ".atomicUpdate => core.result.Result Std.U64 Std.U64",
          ".atomicUpdate, (a, set, fetch, f) => core.sync.atomic.AtomicU64Align8U64.fetch_update "
          "parse.transaction.next_checkpoint.closure.Insts.CoreOpsFunctionFnMutTupleU64OptionU64 a set fetch f"),
-        # A cancellation flag's read at a heartbeat (`CancelToken::poll`).
-        ("cancelPoll", ".cancelPoll => limits.CancelToken", ".cancelPoll => Bool × limits.CancelToken",
-         ".cancelPoll, t => limits.CancelToken.poll t"),
+        # A cancellation flag's read (`AtomicBool::load`, which `CancelToken::poll` makes at a heartbeat).
+        ("atomicBoolLoad", ".atomicBoolLoad => core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8) × "
+         "core.sync.atomic.Ordering", ".atomicBoolLoad => Bool",
+         ".atomicBoolLoad, (a, o) => core.sync.atomic.AtomicBoolAlign1U8.load a o"),
+        # The calling thread's declaring limits (`LocalKey<Cell<Limits>>::get` on `DECLARING`).
+        ("localKeyGet", ".localKeyGet => std.thread.local.LocalKey (core.cell.Cell limits.Limits)",
+         ".localKeyGet => limits.Limits", ".localKeyGet, k => std.thread.local.LocalKeyCell.get limits.DECLARING.limitsCopy k"),
     ):
         ctors.append("  | " + ctor)
         args.append("  | " + arg)
@@ -844,12 +855,12 @@ def emit_bodies(out):
 
 
 # The opaque in-house declarations no statement root reaches (`unused-opaque.tsv`, which check-opaque-sources.py also
-# reads), and the pinned ones that the statement does not use either: the cancellation flag's static, the declaring
-# limits' thread-local and the token's `Clone`, which only unused code reaches.
+# reads), and the pinned one that the statement does not use either: the token's `Clone`, which only unused code
+# reaches.
 UNUSED_TABLE = [line.split("\t") for line in (Path(__file__).resolve().parent / "unused-opaque.tsv")
                 .read_text().splitlines() if line and not line.startswith("#")]
 UNUSED = [lean for _, _, lean in UNUSED_TABLE] + [
-    "limits.NEVER", "limits.DECLARING", "limits.CancelToken.Insts.CoreCloneClone.clone"]
+    "limits.CancelToken.Insts.CoreCloneClone.clone"]
 
 
 def rust_segments(path):
@@ -1070,7 +1081,7 @@ def primitiveEntryCode {{A : ABI}} (k : Site) (a : Arg k) : EntryCode (Entry.sit
 /-- The code an activation entered at site `k` with argument `a` runs. -/
 def siteEntryCode {{A : ABI}} : (k : Site) → (a : Arg k) → EntryCode (Entry.site (A := A) k a)
   | .atomicUpdate, a => drawEntryCode a
-  | .declaring_parse_Input_install, a => leafEntryCode _ a
+  | .localKeyGet, a => leafEntryCode _ a
 {catch}
   | .catchWorker_parse_Input_recheck_0, (s, o, f) =>
     ⟨_, Body.bind (Leap.Host.Generated.Body.Kernel.{RECHECK_RUN}.call_once f (s, o))
