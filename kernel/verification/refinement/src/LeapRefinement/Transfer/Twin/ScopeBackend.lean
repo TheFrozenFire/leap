@@ -1056,4 +1056,39 @@ theorem scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared
     at h
   exact scope_backend.Storage.meta_at_src hwp hwfb hwm hq h
 
+/-- A returning twin run of `Storage::meta_of` is the source's metadata for the node. -/
+theorem scope_backend.Storage.meta_of_src {own : Option InputId} {self : scope_backend.Storage}
+    {node : expr_ast.Node} {leaf : Bool} {q rest : Cursor pureSignature} {r : Option scope_backend.Meta}
+    (hwp : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of self node leaf).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of self node leaf).entry q = ok (r, rest)) :
+    scope_backend.Storage.meta_of self node leaf = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of.eq_body] at h
+  unfold scope_backend.Storage.meta_of
+  cases node <;> dsimp only at h ⊢
+  all_goals first
+    | exact (body_lift_ok h).1
+    | (obtain ⟨m1, mid1, hc1, h⟩ := body_bind_ok h
+       have hc1' := scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call_src
+         hwp hwfb hwm hq hc1
+       obtain ⟨p1, hp1⟩ := body_prefix _ _ hc1
+       have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hp1 ▸ hq)
+       rw [hc1', bind_ok]
+       first
+       | exact (body_lift_ok h).1
+       | (obtain ⟨m2, mid2, hc2, h⟩ := body_bind_ok h
+          have hc2' := scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call_src
+            hwp hwfb hwm hq1 hc2
+          obtain ⟨p2, hp2⟩ := body_prefix _ _ hc2
+          have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hp2 ▸ hq1)
+          rw [hc2', bind_ok]
+          first
+          | exact (body_lift_ok h).1
+          | (obtain ⟨m3, mid3, hc3, h⟩ := body_bind_ok h
+             have hc3' := scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call_src
+               hwp hwfb hwm hq2 hc3
+             rw [hc3', bind_ok]
+             exact (body_lift_ok h).1)))
+
 end Leap.Host.Transfer
