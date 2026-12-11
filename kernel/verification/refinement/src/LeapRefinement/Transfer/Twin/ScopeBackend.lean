@@ -1332,4 +1332,185 @@ theorem scope_backend.Storage.free_variable_src {own : Option InputId} {self : s
     rw [checkEq, bind_ok]
     exact (body_lift_ok finish).1
 
+set_option hygiene false in
+local macro "packed_lift " value:ident : tactic => `(tactic| (
+  obtain ⟨$value, lifted, select⟩ := body_bind_lift_ok select
+  rw [lifted, bind_ok]
+))
+
+set_option hygiene false in
+local macro "packed_read " value:ident kind:term:max wf:term:max : tactic => `(tactic| (
+  obtain ⟨$value, mid, read, select⟩ := body_bind_ok select
+  have source := arena_index_transfer $kind ($wf).base legal read
+  erw [source, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ read
+  replace legal := allReplies_suffix (pre ▸ legal)
+))
+
+/-- The packed-node comparison reads the source payloads for matching node kinds. -/
+theorem scope_backend.Storage.same_packed_src {s : scope_backend.Storage}
+    {p : scope_backend.PackedNode} {other : expr_ast.Node}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (hextra : ArenaWF s.extra) (hlevels : ArenaWF s.level_args)
+    (hnats : ArenaWF s.nats) (hstrs : ArenaWF s.strs)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.same_packed s p other).eval
+      (Twin.Body.Kernel.scope_backend.Storage.same_packed s p other).entry q = ok (out, rest)) :
+    s.same_packed p other = ok out := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.same_packed.eq_body] at run
+  rw [Kernel.scope_backend.Storage.same_packed.eq_def]
+  obtain ⟨selected, _, select, finish⟩ := body_bind_ok run
+  refine (congrArg (fun x => Std.bind x _) (show _ = ok selected from ?_)).trans ?_
+  swap
+  · rw [bind_ok]
+    exact (body_lift_ok finish).1
+  generalize kind : p.kind = k at select ⊢
+  cases k <;> cases other <;> dsimp only at select ⊢
+  all_goals try exact (body_lift_ok select).1
+  case Const.Const nm levels =>
+    by_cases different : (p.a != nm) = true
+    · rw [ite_eq_left different]
+      exact (body_lift_ok ((body_dite_pos different).symm.trans select)).1
+    rw [ite_eq_right different]
+    replace select := (body_dite_neg different).symm.trans select
+    packed_lift args
+    packed_lift tag
+    cases tag with
+    | Empty | Single _ => exact (body_lift_ok select).1
+    | Pooled offset =>
+      dsimp only at select ⊢
+      packed_read count .U32 hlevels
+      packed_lift len
+      by_cases wrongLen : (len != args.len) = true
+      · rw [ite_eq_left wrongLen]
+        exact (body_lift_ok ((body_dite_pos wrongLen).symm.trans select)).1
+      rw [ite_eq_right wrongLen]
+      replace select := (body_dite_neg wrongLen).symm.trans select
+      obtain ⟨_, _, compare, select⟩ := body_bind_ok select
+      rw [scope_backend.Storage.same_packed_loop_src hlevels legal compare, bind_ok]
+      exact (body_lift_ok select).1
+  case Let.Let ty val body =>
+    by_cases sameType : p.a = ty
+    · rw [ite_eq_left sameType]
+      replace select := (body_dite_pos sameType).symm.trans select
+      packed_lift offset
+      packed_read parts .ArrayU322 hextra
+      exact (body_lift_ok select).1
+    · rw [ite_eq_right sameType]
+      exact (body_lift_ok ((body_dite_neg sameType).symm.trans select)).1
+  case Proj.Proj nm index subject =>
+    by_cases sameSubject : p.a = subject
+    · rw [ite_eq_left sameSubject]
+      replace select := (body_dite_pos sameSubject).symm.trans select
+      packed_lift offset
+      packed_read parts .ArrayU322 hextra
+      exact (body_lift_ok select).1
+    · rw [ite_eq_right sameSubject]
+      exact (body_lift_ok ((body_dite_neg sameSubject).symm.trans select)).1
+  case Nat.Nat value =>
+    packed_lift offset
+    packed_read literal .ArcBigUint hnats
+    exact (body_lift_ok select).1
+  case Str.Str value =>
+    packed_lift offset
+    packed_read literal .ArcString hstrs
+    exact (body_lift_ok select).1
+
+/-- A hint matches when the source's packed cell and payload agree and satisfy the leaf check. -/
+theorem scope_backend.Storage.matches_hint_src {s : scope_backend.Storage}
+    {id : U32} {node : expr_ast.Node} {leaf : Bool}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (hpacked : ArenaWF s.packed) (hextra : ArenaWF s.extra) (hlevels : ArenaWF s.level_args)
+    (hnats : ArenaWF s.nats) (hstrs : ArenaWF s.strs)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.matches_hint s id node leaf).eval
+      (Twin.Body.Kernel.scope_backend.Storage.matches_hint s id node leaf).entry q = ok (out, rest)) :
+    s.matches_hint id node leaf = ok out := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.matches_hint.eq_body] at run
+  rw [Kernel.scope_backend.Storage.matches_hint.eq_def]
+  obtain ⟨offset, castRun, run⟩ := body_bind_lift_ok run
+  rw [castRun, bind_ok]
+  obtain ⟨cell, mid, read, run⟩ := body_bind_ok run
+  have cellEq : verified_arena.Arena.try_get
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed offset = ok cell :=
+    arena_try_get_transfer .PackedNode hpacked.base legal read
+  rw [cellEq, bind_ok]
+  cases cell with
+  | none => exact (body_lift_ok run).1
+  | some p =>
+    dsimp only at run ⊢
+    obtain ⟨_, before⟩ := body_prefix _ _ read
+    obtain ⟨_, _, compare, run⟩ := body_bind_ok run
+    rw [scope_backend.Storage.same_packed_src hextra hlevels hnats hstrs
+      (allReplies_suffix (before ▸ legal)) compare, bind_ok]
+    exact (body_lift_ok run).1
+
+private abbrev HintCandidates :=
+  core.iter.adapters.map.Map
+    (core.iter.adapters.take_while.TakeWhile (core.slice.iter.ChunksExact U32)
+      hint_index.HintIndex.candidates.closure_3)
+    hint_index.HintIndex.candidates.closure_4
+
+/-- Replay the candidate scan over the packed hint index, using the same fingerprint and payload reads. -/
+theorem scope_backend.Storage.find_hinted_loop0_loop0_src
+    {iter : HintCandidates} {s : scope_backend.Storage} {hash : U64} {node : expr_ast.Node}
+    {leaf : Bool} {own : Option InputId} {q rest : Cursor pureSignature} {out : Unit ⊕ U32}
+    (hpacked : ArenaWF s.packed) (hextra : ArenaWF s.extra) (hlevels : ArenaWF s.level_args)
+    (hnats : ArenaWF s.nats) (hstrs : ArenaWF s.strs)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.find_hinted_loop0_loop0 iter s hash node leaf).eval
+      (Twin.Body.Kernel.scope_backend.Storage.find_hinted_loop0_loop0 iter s hash node leaf).entry q =
+        ok (out, rest)) :
+    scope_backend.Storage.find_hinted_loop0_loop0 iter s hash node leaf = ok out := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.find_hinted_loop0_loop0.eq_body] at run
+  let spec (_ : Unit) (p : HintCandidates × scope_backend.Storage × U64 × expr_ast.Node × Bool)
+      (cursor : Cursor pureSignature) (result : Unit ⊕ U32) (_ : Cursor pureSignature) :=
+    p.2.1 = s →
+    AllReplies (LegalReply pureClosures own) cursor →
+    scope_backend.Storage.find_hinted_loop0_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = ok result
+  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s, hash, node, leaf) q out rest run rfl legal
+  intro _ ⟨loop, store, hash, node, leaf⟩ callCore ih cursor result tail step sameStore legal
+  dsimp only at sameStore
+  subst store
+  dsimp only at step ⊢
+  rw [Kernel.scope_backend.Storage.find_hinted_loop0_loop0.eq_def]
+  obtain ⟨⟨candidate, next⟩, nextEq, step⟩ := bind_lift_ok step
+  rw [nextEq, bind_ok]
+  cases candidate with
+  | none => exact (MBody.evalWith_lift_ok step).1
+  | some id =>
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at step ⊢
+    obtain ⟨offset, castEq, step⟩ := bind_lift_ok step
+    rw [castEq, bind_ok]
+    obtain ⟨packed, mid, read, step⟩ := bind_body_ok step
+    erw [arena_try_get_transfer .PackedNode hpacked.base legal read, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ read
+    replace legal := allReplies_suffix (pre ▸ legal)
+    by_cases empty : core.option.Option.is_none packed = true
+    · rw [ite_eq_left empty]
+      replace step := (evalWith_dite_pos empty).symm.trans step
+      exact ih () (next, s, hash, node, leaf) _ _ _ (MBody.evalWith_call_ok step) rfl legal
+    rw [ite_eq_right empty]
+    replace step := (evalWith_dite_neg empty).symm.trans step
+    obtain ⟨fingerprint, mid, read, step⟩ := bind_body_ok step
+    rw [scope_backend.Storage.fingerprint_packed_src hpacked hextra hlevels hnats hstrs legal read, bind_ok]
+    obtain ⟨_, pre⟩ := body_prefix _ _ read
+    replace legal := allReplies_suffix (pre ▸ legal)
+    by_cases sameHash : fingerprint = hash
+    · rw [ite_eq_left sameHash]
+      replace step := (evalWith_dite_pos sameHash).symm.trans step
+      obtain ⟨matchesNode, mid, read, step⟩ := bind_body_ok step
+      rw [scope_backend.Storage.matches_hint_src hpacked hextra hlevels hnats hstrs legal read, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ read
+      replace legal := allReplies_suffix (pre ▸ legal)
+      by_cases sameNode : matchesNode = true
+      · rw [ite_eq_left sameNode]
+        exact (MBody.evalWith_lift_ok ((evalWith_dite_pos sameNode).symm.trans step)).1
+      rw [ite_eq_right sameNode]
+      replace step := (evalWith_dite_neg sameNode).symm.trans step
+      exact ih () (next, s, hash, node, leaf) _ _ _ (MBody.evalWith_call_ok step) rfl legal
+    rw [ite_eq_right sameHash]
+    replace step := (evalWith_dite_neg sameHash).symm.trans step
+    exact ih () (next, s, hash, node, leaf) _ _ _ (MBody.evalWith_call_ok step) rfl legal
+
 end Leap.Host.Transfer
