@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """stock-wall.py P OUT.json: stock's wall time for a build of project P's own modules on this machine's CPUs 0-7 (the
-8-core build validation measures ours on, validate-part.sh's files-P): a `lake build` of the pinned project against its
-built dependencies, from a fresh copy, timed from after the page cache drop as file_build times ours: three times from
+8-core build validation measures ours on, validate-part.sh's files-P): a `lake build` of the modules ours builds (the
+baseline's, baseline-run/out/P/files.txt; no executable is linked) of the pinned project against its built
+dependencies, from a fresh copy, timed from after the page cache drop as file_build times ours: three times from
 a dropped page cache (cold, their median `wall`) and once more from the page cache the last left (warm), into OUT.json
 (each run's wall seconds, with the CPU, cpu-id.sh's). P is one of the projects validation builds (aeneas, comppoly,
 compstark) or the verification suite's other two (strata, veil).
@@ -24,6 +25,7 @@ projects = {'comppoly': scratch / 'projects/CompPoly', 'compstark': scratch / 'p
             'strata': Path.home() / 'stock-builds/strata', 'veil': Path.home() / 'stock-builds/veil'}
 p, out = sys.argv[1], Path(sys.argv[2])
 project = projects[p]
+modules = [f'+{f.removesuffix(".lean").replace("/", ".")}' for f in (scratch / f'baseline-run/out/{p}/files.txt').read_text().split()]
 env = {k: v for k, v in os.environ.items() if k not in ('LEAN_PATH', 'LEAN_NUM_THREADS')}
 env.update(LAKE_ARTIFACT_CACHE='false', LAKE_RESTORE_ARTIFACTS='false', LAKE_NO_CACHE='true')
 def build(cold):
@@ -35,7 +37,7 @@ def build(cold):
         if cold:
             subprocess.run(['bash', '-c', 'sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null'], check=True)
         start = time.monotonic()
-        subprocess.run(['taskset', '-c', '0-7', str(Path.home() / '.elan/bin/lake'), '--old', '--no-cache', 'build'],
+        subprocess.run(['taskset', '-c', '0-7', str(Path.home() / '.elan/bin/lake'), '--old', '--no-cache', 'build', *modules],
                        cwd=tmp, env=env, check=True)
         return time.monotonic() - start
 
