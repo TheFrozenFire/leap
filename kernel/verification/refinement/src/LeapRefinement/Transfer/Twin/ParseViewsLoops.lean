@@ -526,4 +526,100 @@ theorem parse.views.ModuleViews.canonical_ranks_loop1_src
       exact (hcall () _ _ _ _ hcall1).2 hb' hqB
   exact key.2 hb hq
 
+/-- `parse.views.Input.refresh_context_loop` records the spelling of each name in the context array. -/
+theorem parse.views.Input.refresh_context_loop_src
+    {iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter Str)}
+    {self : parse.Input} {names : Array (Option U32) 25#usize}
+    (hfmN : ∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hfmL : ∀ fm, self.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hfmD : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hfmC : FlatBaseOK GetKind.VecU64.kind.record self.views.closures)
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Array (Option U32) 25#usize}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context_loop iter self names).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context_loop iter self names).entry q =
+        ok (r, rest)) :
+    parse.views.Input.refresh_context_loop iter self names = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context_loop.eq_body] at h
+  have key : (∃ used, q = used ++ rest) ∧
+      ((∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
+          FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+            (alloc.sync.Arc.deref fm).entries) →
+        (∀ fm, self.views.local.flat = some fm →
+          FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+            (alloc.sync.Arc.deref fm).entries) →
+        (∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
+          FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
+            (alloc.sync.Arc.deref fm).entries) →
+        FlatBaseOK GetKind.VecU64.kind.record self.views.closures →
+        AllReplies (LegalReply pureClosures own) q →
+        parse.views.Input.refresh_context_loop iter self names = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit)
+        (p : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter Str) × parse.Input ×
+          Array (Option U32) 25#usize)
+        (q : Cursor pureSignature) (w : Array (Option U32) 25#usize) (mid : Cursor pureSignature) =>
+        (∃ used, q = used ++ mid) ∧
+          ((∀ m, env.Environment.impl.name_map p.2.1.env = ok m → ∀ fm, m.flat = some fm →
+              FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+                (alloc.sync.Arc.deref fm).entries) →
+            (∀ fm, p.2.1.views.local.flat = some fm →
+              FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+                (alloc.sync.Arc.deref fm).entries) →
+            (∀ m, env.Environment.impl.decls p.2.1.env = ok m → ∀ fm, m.flat = some fm →
+              FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
+                (alloc.sync.Arc.deref fm).entries) →
+            FlatBaseOK GetKind.VecU64.kind.record p.2.1.views.closures →
+            AllReplies (LegalReply pureClosures own) q →
+            parse.views.Input.refresh_context_loop p.1 p.2.1 p.2.2 = ok w)) _
+      ?_ () (iter, self, names) q r rest h
+    intro _ ⟨it, sl, na⟩ callCore hcall q0 w0 mid0 hrun
+    obtain ⟨used, hused⟩ := member_prefix
+      (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
+    refine ⟨⟨used, hused⟩, ?_⟩
+    intro hN hL hD hC hq'
+    dsimp only at hrun ⊢
+    rw [parse.views.Input.refresh_context_loop]
+    obtain ⟨nx, hnx, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨ao, ar⟩ := nx
+    dsimp only at hrun ⊢
+    cases ao with
+    | none =>
+      first | show Std.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
+            | show Bind.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
+      rw [hnx]
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      show Result.ok na = Result.ok w0
+      exact (MBody.evalWith_lift_ok hrun).1
+    | some val =>
+      obtain ⟨a1, midS, hspell, hrun⟩ := bind_body_ok hrun
+      have hspell' : parse.views.Input.spelling sl val.2 = ok a1 :=
+        parse.views.Input.spelling_src hN hL hD hC hq' hspell
+      obtain ⟨pre, hpre⟩ := body_prefix _ _ hspell
+      have hqS : AllReplies (LegalReply pureClosures own) midS := by
+        rw [hpre] at hq'; exact allReplies_suffix hq'
+      first | show Std.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
+            | show Bind.bind (core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorSliceIter Str) it) _ = Result.ok w0
+      rw [hnx]
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      first | show Std.bind (parse.views.Input.spelling sl val.2) _ = Result.ok w0
+            | show Bind.bind (parse.views.Input.spelling sl val.2) _ = Result.ok w0
+      rw [hspell']
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      first | show Std.bind (na.update val.1 a1) _ = Result.ok w0
+            | show Bind.bind (na.update val.1 a1) _ = Result.ok w0
+      obtain ⟨a2, hupd, hrun⟩ := bind_lift_ok hrun
+      rw [hupd]
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      have hcall1 : callCore () (ar, sl, a2) midS = ok (w0, mid0) := MBody.evalWith_call_ok hrun
+      show parse.views.Input.refresh_context_loop ar sl a2 = ok w0
+      exact (hcall () _ _ _ _ hcall1).2 hN hL hD hC hqS
+  exact key.2 hfmN hfmL hfmD hfmC hq
+
 end Leap.Host.Transfer
