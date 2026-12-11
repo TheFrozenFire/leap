@@ -42,6 +42,120 @@ def OpenImportInv (k₀ k : Model.KM) (M : Model.ModuleArg) : Prop :=
       { len := k₀.entries.length, kind := .modOuter, view := k₀.view, masked := k₀.masked } ::
       k₀.marks }
 
+namespace ImportManifestRefsProof
+set_option maxRecDepth 8000
+open Leap.Refinement.Fixpoint
+open Layered.Check.ModuleCodec
+open Leap.EndStatement (arenaLen lookupDeclInMap)
+open Leap.Refinement.Models (vec_push_val vec_index_val slice_index_val usize_wrapping_succ_val)
+attribute [local instance] Classical.propDecidable
+
+/-! ### Generic list helpers -/
+
+/-- Pointwise relation on two images of one list. -/
+theorem forall2_map_map {α β γ : Type} {R : β → γ → Prop} {l : List α} {f : α → β} {g : α → γ}
+    (h : ∀ x ∈ l, R (f x) (g x)) : List.Forall₂ R (l.map f) (l.map g) := by
+  induction l with
+  | nil => simp
+  | cons a t ih =>
+    refine List.Forall₂.cons (h a (by simp)) (ih ?_)
+    intro x hx
+    exact h x (by simp [hx])
+
+/-- In a list whose second components are pairwise distinct, the second component determines the
+entry. -/
+theorem nodup_snd_inj {α β : Type} :
+    ∀ {l : List (α × β)}, (l.map Prod.snd).Nodup →
+      ∀ {p q : α × β}, p ∈ l → q ∈ l → p.2 = q.2 → p = q
+  | [], _, _, _, hp, _, _ => absurd hp (by simp)
+  | a :: t, h, p, q, hp, hq, he => by
+    rw [List.map_cons, List.nodup_cons] at h
+    obtain ⟨hnot, htail⟩ := h
+    rcases List.mem_cons.mp hp with rfl | hp'
+    · rcases List.mem_cons.mp hq with rfl | hq'
+      · rfl
+      · exact absurd (he.trans (by rfl) ▸ List.mem_map_of_mem (f := Prod.snd) hq') hnot
+    · rcases List.mem_cons.mp hq with rfl | hq'
+      · exact absurd (he.symm.trans (by rfl) ▸ List.mem_map_of_mem (f := Prod.snd) hp') hnot
+      · exact nodup_snd_inj htail hp' hq' he
+
+/-- In a list whose first components are pairwise distinct, the first component determines the
+entry. -/
+theorem nodup_fst_inj {α β : Type} :
+    ∀ {l : List (α × β)}, (l.map Prod.fst).Nodup →
+      ∀ {p q : α × β}, p ∈ l → q ∈ l → p.1 = q.1 → p = q
+  | [], _, _, _, hp, _, _ => absurd hp (by simp)
+  | a :: t, h, p, q, hp, hq, he => by
+    rw [List.map_cons, List.nodup_cons] at h
+    obtain ⟨hnot, htail⟩ := h
+    rcases List.mem_cons.mp hp with rfl | hp'
+    · rcases List.mem_cons.mp hq with rfl | hq'
+      · rfl
+      · exact absurd (he.trans (by rfl) ▸ List.mem_map_of_mem (f := Prod.fst) hq') hnot
+    · rcases List.mem_cons.mp hq with rfl | hq'
+      · exact absurd (he.symm.trans (by rfl) ▸ List.mem_map_of_mem (f := Prod.fst) hp') hnot
+      · exact nodup_fst_inj htail hp' hq' he
+
+/-! ### Model accessor shapes -/
+
+theorem artifactOf_eq_some {k : Model.KM} {i : Model.ModIdx} {inst : Model.Installed}
+    (h : k.artifactOf i = some inst) : ∃ p ∈ k.artifacts, p.1 = i ∧ p.2.2 = inst := by
+  unfold Model.KM.artifactOf at h
+  obtain ⟨p, hp, hpa⟩ := Option.map_eq_some_iff.mp h
+  refine ⟨p, List.mem_of_find?_eq_some hp, ?_, hpa⟩
+  have hbeq : (fun q : Model.ModIdx × Nat × Model.Installed => q.1 == i) p = true :=
+    List.find?_some (l := k.artifacts) (p := fun q => q.1 == i) (a := p) hp
+  exact beq_iff_eq.mp hbeq
+
+theorem nativeNameOf_eq_some {k : Model.KM} {i : Model.ModIdx} {n : String}
+    (h : k.nativeNameOf i = some n) : ∃ p ∈ k.natives, p.1 = i ∧ p.2 = n := by
+  unfold Model.KM.nativeNameOf at h
+  obtain ⟨p, hp, hpn⟩ := Option.map_eq_some_iff.mp h
+  refine ⟨p, List.mem_of_find?_eq_some hp, ?_, hpn⟩
+  have hbeq : (fun q : Model.ModIdx × String => q.1 == i) p = true :=
+    List.find?_some (l := k.natives) (p := fun q => q.1 == i) (a := p) hp
+  exact beq_iff_eq.mp hbeq
+
+theorem nativeIdxOf_eq_some {k : Model.KM} {n : String} {i : Model.ModIdx}
+    (h : k.nativeIdxOf n = some i) : ∃ p ∈ k.natives, p.2 = n ∧ p.1 = i := by
+  unfold Model.KM.nativeIdxOf at h
+  obtain ⟨p, hp, hpn⟩ := Option.map_eq_some_iff.mp h
+  refine ⟨p, List.mem_of_find?_eq_some hp, ?_, hpn⟩
+  have hbeq : (fun q : Model.ModIdx × String => q.2 == n) p = true :=
+    List.find?_some (l := k.natives) (p := fun q => q.2 == n) (a := p) hp
+  exact beq_iff_eq.mp hbeq
+
+theorem artifactOf_congr {k k' : Model.KM} (h : k.artifacts = k'.artifacts) :
+    k.artifactOf = k'.artifactOf := by
+  funext i
+  simp only [Model.KM.artifactOf, h]
+
+theorem nativeNameOf_congr {k k' : Model.KM} (h : k.natives = k'.natives) :
+    k.nativeNameOf = k'.nativeNameOf := by
+  funext i
+  simp only [Model.KM.nativeNameOf, h]
+
+theorem nativeIdxOf_congr {k k' : Model.KM} (h : k.natives = k'.natives) :
+    k.nativeIdxOf = k'.nativeIdxOf := by
+  funext i
+  simp only [Model.KM.nativeIdxOf, h]
+
+theorem closureOf'_congr {k k' : Model.KM} (h : k.artifacts = k'.artifacts) :
+    Model.closureOf' k = Model.closureOf' k' := by
+  funext i
+  simp only [Model.closureOf', Model.closureReach, h]
+end ImportManifestRefsProof
+
+section
+set_option maxRecDepth 8000
+set_option maxHeartbeats 4000000
+open ImportManifestRefsProof
+open Leap.Refinement.Fixpoint
+open Layered.Check.ModuleCodec
+open Leap.EndStatement (arenaLen lookupDeclInMap)
+open Leap.Refinement.Models (vec_push_val vec_index_val slice_index_val usize_wrapping_succ_val)
+attribute [local instance] Classical.propDecidable
+
 /-- Reader helper R2 (`manifest.read_references`, `artifact/manifest.rs:85-130`): consumes the sparse
 referenced-module vector (`ModuleWire.readVec 36 ModuleWire.readDependency`), verifying distinctness
 (`Nodup`), closure membership (`closureOf' k (M.imports.map Prod.fst)`), and matching installed
@@ -70,7 +184,105 @@ theorem import_manifest_references_sim {s : parse.Input} {k₀ k : Model.KM} {g 
             digestOfArray art.hash = pair.2 ∧
             mArt.name = pair.1 ∧ mArt.hash = pair.2 ∧ mArt.toolchain = M.toolchain)
         refs.val sparse := by
-  sorry
+  obtain ⟨refsL, hreads, hout, hdistinct, hrefAt⟩ := read_references_fields hcall
+  obtain ⟨hinv₀, hfailed₀, hviewNone₀, hnoun₀, hnat₀, hart₀, hflush₀, hk⟩ := hinv
+  -- reduction facts for the open view state `k`
+  have hartsK : k.artifacts = k₀.artifacts := by rw [hk]; rfl
+  have hnatsK : k.natives = k₀.natives := by rw [hk]; rfl
+  have hviewK : k.view = some ⟨M.index, Model.closureOf k₀ M, false⟩ := by rw [hk]
+  have hartM : k.artifactOf M.index = none := by
+    rw [artifactOf_congr hartsK]
+    exact hart₀
+  have hclosK : Model.closureOf' k (M.imports.map Prod.fst) =
+      Model.closureOf' k₀ (M.imports.map Prod.fst) := by
+    rw [closureOf'_congr hartsK]
+  refine ⟨refsL.map Prod.fst, hreads, ?_, ?_⟩
+  · -- distinctness of the wire names
+    have key : ∀ p ∈ refsL, ∀ q ∈ refsL, p.1.1 = q.1.1 → p.2.1 = q.2.1 := by
+      intro p hp q hq he
+      obtain ⟨sp, hsp, hidxp, -, -, -, -⟩ := hrefAt p hp
+      obtain ⟨sq, hsq, hidxq, -, -, -, -⟩ := hrefAt q hq
+      have hsq' : strToUTF8? sq = some p.1.1 := by rw [hsq, he]
+      have hspell : sp = sq := strToUTF8?_inj hsp hsq'
+      have e : (Result.ok (some p.2.1) : Result (Option U32)) = Result.ok (some q.2.1) := by
+        rw [← hidxp, ← hidxq, hspell]
+      exact Option.some.inj (Result.ok_injective e)
+    have hnames := nodup_names_of hdistinct key
+    have hshape : (List.map Prod.fst (List.map Prod.fst refsL))
+        = List.map (fun r : SparseRef => r.1.1) refsL := by
+      rw [List.map_map]
+      rfl
+    rw [hshape]
+    exact hnames
+  · rw [hout]
+    refine forall2_map_map ?_
+    intro ref hmem
+    -- wire decoding facts
+    obtain ⟨spelling, hspell, hidxOf, himport, hart, htoolArt, hhash⟩ := hrefAt ref hmem
+    -- native registration of the referenced name
+    obtain ⟨oname, hnameCall, hnameMap⟩ := hrep.views.nativesByName spelling ref.1.1 hspell
+    have honame : oname = some ref.2.1 := by
+      have : (Result.ok oname) = (Result.ok (some ref.2.1)) := by rw [← hnameCall, hidxOf]
+      exact Result.ok_injective this
+    have hnatIdx : k.nativeIdxOf ref.1.1 = some (UInt32.ofNat ref.2.1.val) := by
+      rw [honame] at hnameMap
+      exact hnameMap.symm
+    rw [nativeIdxOf_congr hnatsK] at hnatIdx
+    -- installed artifact of the referenced index
+    obtain ⟨oart, hartLookup, hisSome, hmatches⟩ := hrep.views.artifactsMatch ref.2.1
+    have e1 : moduleMapGet s.views.artifacts ref.2.1 = Result.ok oart := hartLookup
+    have e2 : Result.ok oart = Result.ok (some ref.2.2) := by rw [← e1, hart]
+    have hoart : oart = some ref.2.2 := Result.ok_injective e2
+    have hsome : (k.artifactOf (UInt32.ofNat ref.2.1.val)).isSome = true := by
+      have htrue : oart.isSome = true := by rw [hoart]; rfl
+      exact hisSome.mp htrue
+    obtain ⟨mArt, hmArt⟩ := Option.isSome_iff_exists.mp hsome
+    obtain ⟨hiamName, hiamHash, hiamTool, -, -, -⟩ := hmatches ref.2.2 mArt hoart hmArt
+    -- the model artifact carries the wire name
+    have hnatArt : k.nativeNameOf (UInt32.ofNat ref.2.1.val) = some mArt.name := by
+      obtain ⟨p, hp, hpIdx, hpArt⟩ := artifactOf_eq_some hmArt
+      have hrow := hinv₀.artifactsNodup.2.2 p (by rw [← hartsK]; exact hp)
+      rw [← nativeNameOf_congr hnatsK, hpIdx, hpArt] at hrow
+      exact hrow
+    have hnameEq : mArt.name = ref.1.1 := by
+      obtain ⟨p, hp, hpIdx, hpName⟩ := nativeNameOf_eq_some hnatArt
+      obtain ⟨q, hq, hqName, hqIdx⟩ := nativeIdxOf_eq_some hnatIdx
+      have hp' : p ∈ k₀.natives := by rw [hnatsK] at hp; exact hp
+      have hpq : p = q := nodup_fst_inj hinv₀.nativesNodup.1 hp' hq (by rw [hpIdx, hqIdx])
+      rw [← hpName, hpq, hqName]
+    -- closure membership of the referenced index
+    obtain ⟨src, dst, hsrc, hdst, hne, hincl⟩ := artifact_imports_fields himport
+    obtain ⟨rg1, rg2, rg3, rg4, rg5, rg6, rg7, rg8⟩ := hrep.views.registryMatch
+    have hsrc' : lookupModU32 s.views.modules rawMod.index = Result.ok (some src) := hsrc
+    have hdst' : lookupModU32 s.views.modules ref.2.1 = Result.ok (some dst) := hdst
+    have hinClosure : UInt32.ofNat ref.2.1.val ∈
+        Model.closureOfAt k (UInt32.ofNat rawMod.index.val) :=
+      ((rg7 rawMod.index ref.2.1 src dst hsrc' hdst').2).mp hincl
+    rw [hidx] at hinClosure
+    rw [Model.closureOfAt_of_view_some hviewK M.index] at hinClosure
+    rw [ite_eq_left rfl] at hinClosure
+    have hnotIdx : UInt32.ofNat ref.2.1.val ≠ M.index := by
+      intro same
+      rw [same, hartM] at hmArt
+      cases hmArt
+    rw [show Model.closureOf k₀ M = M.index :: Model.closureOf' k₀ (M.imports.map Prod.fst)
+      from rfl] at hinClosure
+    have htail : UInt32.ofNat ref.2.1.val ∈
+        Model.closureOf' k₀ (M.imports.map Prod.fst) := by
+      rcases List.mem_cons.mp hinClosure with same | rest
+      · exact absurd same hnotIdx
+      · exact rest
+    have heqv : digestOfArray ref.2.2.hash = ref.1.2 := by
+      have harr : (digestOfArray ref.2.2.hash).toArray = ref.1.2.toArray := hhash.symm
+      exact (Vector.toArray_inj (xs := digestOfArray ref.2.2.hash) (ys := ref.1.2)).mp harr
+    refine ⟨ref.2.1, UInt32.ofNat ref.2.1.val, mArt, rfl, hart, ?_, hmArt, ?_, heqv, hnameEq,
+      hiamHash.symm.trans heqv, ?_⟩
+    · rw [hclosK]
+      exact htail
+    · rw [hiamName, hnameEq]
+    · have htc : ref.2.2.toolchain = rawMod.toolchain := htoolArt
+      rw [← hiamTool, htc, htool]
+end
 
 section
 open Classical KernelModel
