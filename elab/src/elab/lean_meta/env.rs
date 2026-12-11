@@ -348,7 +348,7 @@ pub(crate) fn is_cold_entry_ext(name: &str) -> bool {
         )
 }
 
-/// Verified Lean 4.35 core extensions whose `addImportedFn` ignores `importedEntries` (returning an empty local state)
+/// Verified Lean core extensions whose `addImportedFn` ignores `importedEntries` (returning an empty local state)
 /// and whose imported entries are only ever read through `getModuleEntries` / `getModuleIREntries` /
 /// `declaration_entry` / `compiler::lookup` (all overridden natively in O(1)), so `build_state` in file builds can
 /// skip `collect_project_entries` (avoiding cold-entries / IR mmaps across all imports) and `lean_entries`.
@@ -367,8 +367,10 @@ fn ignores_imported_entries(name: &str) -> bool {
             | "Lean.Compiler.LCNF.UnreachableBranches.functionSummariesExt"
             | "_private.Lean.Compiler.LCNF.MonoTypes.0.Lean.Compiler.LCNF.trivialStructureInfoExt"
             | "Lean.Compiler.LCNF.monoTypeExt"
-            | "Lean.Compiler.LCNF.impureTypeExt"
-            | "Lean.Compiler.LCNF.impureTrivialStructureInfoExt"
+            | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTypeExt"
+            | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTrivialStructureInfoExt"
+            | "Lean.Compiler.LCNF.specExtension"
+            | "_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt"
             | "Lean.Compiler.LCNF.ctorLayoutExt"
             | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt"
             | "Lean.Compiler.LCNF.postponedCompileDeclsExt"
