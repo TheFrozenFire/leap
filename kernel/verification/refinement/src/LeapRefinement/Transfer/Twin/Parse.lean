@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.Accessors
+public import LeapRefinement.Transfer.Twin.Env
 
 /-! Transfers for the `parse` sources. Each is a `keep(a)` row: the twin body's returning run on a cache
 of legal replies becomes the source equation. `parse.Input.get_level` reads the level arena through one
@@ -32,5 +33,18 @@ theorem parse.Input.get_level_src {self : parse.Input} {level : U32} {own : Opti
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
   exact arena_index_transfer .Univ hw.base hq h
+
+/-- A returning pure run of `parse::Input::name_key` on a cursor of legal replies gives the source
+equation: the twin body is the `Environment::name_key` call itself. -/
+theorem parse.Input.name_key_src {self : parse.Input} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : env.NameKey}
+    (hw : ArenaWF self.env.name_keys)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.Input.name_key self n).eval
+      (Leap.Host.Twin.Body.Kernel.parse.Input.name_key self n).entry q = ok (r, rest)) :
+    parse.Input.name_key self n = ok r := by
+  unfold Leap.Host.Twin.Body.Kernel.parse.Input.name_key at h
+  unfold parse.Input.name_key
+  exact Leap.Host.Transfer.env.Environment.name_key_src hw hq h
 
 end Leap.Host.Transfer
