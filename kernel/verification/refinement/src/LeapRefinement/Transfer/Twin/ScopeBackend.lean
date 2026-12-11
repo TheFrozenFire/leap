@@ -241,4 +241,64 @@ theorem scope_backend.Storage.const_universe_args_src {own : Option InputId} {se
   rw [hp', bind_ok]
   exact scope_backend.Storage.const_universe_args_from_packed_src hwl hq1 h
 
+/-- A returning twin run of `Storage::view_packed` is the source's view of the packed node. -/
+theorem scope_backend.Storage.view_packed_src {own : Option InputId} {self : scope_backend.Storage}
+    {p : scope_backend.PackedNode} {q rest : Cursor pureSignature} {r : scope_backend.NodeView}
+    (hw : ArenaWF self.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_packed self p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_packed self p).entry q = ok (r, rest)) :
+    scope_backend.Storage.view_packed self p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_packed.eq_body] at h
+  simp only [Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i2288779563.LeapRefinement.Host.Twin.Bodies.L001_7]
+    at h
+  unfold scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view
+  obtain ⟨pa, pb, pu, kind, flags, rng⟩ := p
+  dsimp only at h
+  cases kind <;> dsimp only at h ⊢
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+    have hc' : scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        self pb = ok a :=
+      scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once_src
+        (c := self) hw hq hc
+    rw [hc', bind_ok]
+    exact (body_lift_ok h).1
+  · obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+    have hc' : scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        self pb = ok a :=
+      scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once_src
+        (c := self) hw hq hc
+    rw [hc', bind_ok]
+    exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+
+/-- A returning twin run of `Storage::view_node` is the source's view of the node. -/
+theorem scope_backend.Storage.view_node_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
+    {q rest : Cursor pureSignature} {r : scope_backend.NodeView}
+    (hw : ArenaWF self.packed) (hwe : ArenaWF self.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_node self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_node self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.view_node self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_node.eq_body] at h
+  unfold scope_backend.Storage.view_node
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
+    arena_index_transfer .PackedNode hw.base hq hp
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
+  rw [hp', bind_ok]
+  exact scope_backend.Storage.view_packed_src hwe hq1 h
+
 end Leap.Host.Transfer
