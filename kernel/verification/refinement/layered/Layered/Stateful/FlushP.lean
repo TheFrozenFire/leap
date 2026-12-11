@@ -6,22 +6,20 @@ import LeapRefinement.Host.PureRun
 import LeapRefinement.Host.Transfer.Initialization
 
 /-!
-# Milestone 4 over pure runs: the flush, its workers and the queries
+# Pure-session flush and worker simulation
 
-`stateful-layer-rep.md` §4, `stateful-layer-frame.md` §4 and `stateful-layer-plan.md` §4 row 5. The flush's stages
-restated over the generated body's runs. A stage whose body reaches only the cancellation poll, page reads, the borrow,
-memory sites and range claims takes its run on a legal cursor (`bodyAt`, `AllReplies (LegalReply …)`). A stage that
-reaches the pool, a catch site or a draw takes the connected derivation of the replies it consumes (`SimpleReplies`,
-`BodyRun`). All replies are the generated program's (`pureSessionProgram.closures`).
+A body that reaches cancellation, pages, borrow, memory, or range claims runs on a legal
+cursor (`bodyAt`, `AllReplies (LegalReply …)`). Pool, catch, and draw sites use the connected
+reply derivation over the consumed cursor (`SimpleReplies`, `BodyRun`). The reply rules use
+`pureSessionProgram.closures`.
 
-In place of the worker contracts (`FlushWorkerContracts`): a dispatched handle is recorded in the reply state with its
-work, and every legal run of that work delivers a checked outcome (`WorkRunsOK`, from `work_run_soundP`); a successful
-wait returns the outcome of that run (`ReplyOK.waitOk`), and a successful catch the run of the generated closure
-(`ReplyOK.catchOk`). A checked job is checked on a run of the generated `check_job` (`JobCheckedOKP`).
+A dispatched handle records its work in the reply state. `WorkRunsOK` supplies the checked
+outcome of a legal run, and `ReplyOK.waitOk` connects it to the wait. `ReplyOK.catchOk` supplies
+the run of the generated catch closure. `JobCheckedOKP` records a run of the generated
+`check_job` body.
 
-The (A) rows use the lemmas here in place of the source stage lemmas of `Layered.Stateful.Flush` over
-`FlushWorkerContracts`; the stages that reach no site (`covered_indices_sound`, `settle_worker_outcome_sound`)
-and the functions that reach only page reads and the borrow (through their transfer lemmas) keep their source lemmas.
+The site-free coverage, settlement, store-pool, and batch-release frames are in
+`Layered.Stateful.Flush`.
 -/
 
 namespace Layered.Stateful
@@ -176,7 +174,7 @@ def WorkReady (s₀ : parse.Input) (g : RepGhost) (batch : parse.Batch) (work : 
 
 /-! ### Job checking on a legal cursor -/
 
-/-- frame §4, plan §4 row 5: `check_typed_sound` for the checker's body run on a legal cursor. -/
+/-- A legal checker run gives soundness for an accepted typed declaration. -/
 theorem check_typed_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s : parse.Input}
@@ -215,7 +213,7 @@ theorem check_typed_soundP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.check.check_typed en job.decl job.value job.theorem) q = .ok (.Ok (), en')) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   sorry
-/-- frame §4, plan §4 row 5: `check_declaration_sound` for the body run on a legal cursor. -/
+/-- A legal declaration-checking run gives the model checks for an accepted declaration. -/
 theorem check_declaration_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s : parse.Input}
@@ -241,7 +239,7 @@ theorem check_declaration_soundP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.check.check_declaration t ev job.context st job.decl job.value job.theorem job.limits) q = .ok (t', st', .Ok ())) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   sorry
-/-- rep §4, plan §4 row 5: `check_job_sound` for the job check's body run on a legal cursor. -/
+/-- A legal run of a queued check job establishes its model checks. -/
 theorem check_job_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s : parse.Input}
@@ -266,7 +264,7 @@ theorem check_job_soundP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.check_job t ev st job) q = .ok (t', st', .Ok ())) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   sorry
-/-- frame §4, plan §4 row 5: `check_job_phys_frame` for the body run on a legal cursor. -/
+/-- Physical and store invariants for the job check on a legal cursor. -/
 theorem check_job_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -298,7 +296,7 @@ theorem check_job_phys_frameP
     StorePhysOK st' t'.scope ev.names ∧ CheckedStoreOK t' ev job.context st' ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
-/-- frame §4, plan §4 row 5: `check_one_phys_frame` for the body run on a legal cursor; a checked job is checked on such a run (`JobCheckedOKP`). -/
+/-- Physical invariants for a single worker check, with `JobCheckedOKP` on success. -/
 theorem check_one_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -335,7 +333,7 @@ theorem check_one_phys_frameP
       JobCheckedOKP o s₀ g.rows ev job) ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
-/-- frame §4, plan §4 row 5: `check_positions_phys_sound` for the body run on a legal cursor. -/
+/-- Physical and coverage invariants for the worker position loop. -/
 theorem check_positions_phys_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -377,7 +375,7 @@ theorem check_positions_phys_soundP
     (r = .Ok () → TermsForkEq t' t ∧ term.Terms.checkpoint t' = .ok base) ∧
     (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err ev.names) := by
   sorry
-/-- rep §4, plan §4 row 5: `check_job_sound_of_checkedOK` for a job checked on a pure run. -/
+/-- Derive the model checks from the recorded legal job run. -/
 theorem check_job_sound_of_checkedOKP {o : Option InputId} {s : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {ev : env.Environment} {j idx : Nat} {job : parse.Job} {e : Model.Entry}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
@@ -392,7 +390,7 @@ theorem check_job_sound_of_checkedOKP {o : Option InputId} {s : parse.Input} {k 
 
 /-! ### The workers -/
 
-/-- frame §4, plan §4 row 5: `worker_run_phys_sound` for the generated `catch_worker` closure of the cursor worker (`catchRun .workerCursor`), run on a legal cursor. A caught worker run is this run (`catchOk`). -/
+/-- Physical and coverage invariants for the cursor worker closure supplied by `ReplyOK.catchOk`. -/
 theorem worker_catch_cursor_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -429,7 +427,7 @@ theorem worker_catch_cursor_soundP
     (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err state.env.names) := by
   sorry
 
-/-- frame §4, plan §4 row 5: `worker_run_phys_sound` for the generated `catch_worker` closure of the shared worker (`catchRun .workerShared`), run on a legal cursor. A caught worker run is this run (`catchOk`). -/
+/-- Physical and coverage invariants for the shared worker closure supplied by `ReplyOK.catchOk`. -/
 theorem worker_catch_shared_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -485,7 +483,7 @@ theorem catchRun_handles {o : Option InputId} {k : CatchKind} {a : k.Arg} {q : C
     σ'.handles = σ.handles := by
   sorry
 
-/-- frame §4, plan §4 row 5: `recheck_run_phys_frame` for the body run on a legal cursor. -/
+/-- Physical invariants for the cold recheck closure on a legal cursor. -/
 theorem recheck_run_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -518,7 +516,7 @@ theorem recheck_run_phys_frameP
     StorePoolEntryOK s₀ g.rows st' ∧
     (∀ idx err, oerr = some (idx, err) → ErrorPhysOK err state.batch.env.names) := by
   sorry
-/-- frame §4, plan §4 row 5: `recheck_phys_frame` for the body run on replies that obey the simple host's rules; a caught run is the generated `recheck_run` closure's run (`catchOk`). -/
+/-- A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
 theorem recheck_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -535,7 +533,7 @@ theorem recheck_phys_frameP
     BatchActiveP s₀ k g ctr batch s' 0 ∧
     (∀ err, oerr = some err → ErrorPhysOK err batch.env.names) := by
   sorry
-/-- rep §4, frame §4, plan §4 row 5: `dispatch_batch_phys_frame` for the body run on replies that obey the simple host's rules. Each dispatched handle is recorded in the final reply state, and every work recorded with it delivers a checked outcome on every legal run (`WorkRunsOK`); this replaces the worker contracts. -/
+/-- Dispatch records each handle and its work with `WorkRunsOK` in the reply state. -/
 theorem dispatch_batch_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s' : parse.Input}
@@ -558,7 +556,7 @@ theorem dispatch_batch_phys_frameP
     (∀ err, r = .Err err →
       IndFailCore s₀ k g ctr { s' with transaction_failed := false }) := by
   sorry
-/-- frame §4, plan §4 row 5: `join_abandoned_frame` for the body run on replies that obey the simple host's rules; every work recorded with a handle it waits on delivers a checked outcome (`hreg`). -/
+/-- Joining abandoned work preserves the frame using the outcomes of its recorded handles. -/
 theorem join_abandoned_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -573,7 +571,7 @@ theorem join_abandoned_frameP
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.join_abandoned s dispatched) used rest s') :
     BatchActiveP s₀ k g ctr batch s' 0 := by
   sorry
-/-- rep §4, frame §4, plan §4 row 5: `settle_batch_loop_phys_and_coverage` for the body run on replies that obey the simple host's rules; a successful wait returns the outcome of the recorded work's run (`waitOk`). -/
+/-- The settlement loop preserves the physical frame and coverage as `ReplyOK.waitOk` supplies recorded worker outcomes. -/
 theorem settle_batch_loop_phys_and_coverageP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -604,7 +602,7 @@ theorem settle_batch_loop_phys_and_coverageP
     (∀ idx err, earliest' = some (idx, err) → ErrorPhysOK err batch.env.names) ∧
     (∀ idx err, panic1' = some (idx, err) → ErrorPhysOK err batch.env.names) := by
   sorry
-/-- frame §4, plan §4 row 5: `settle_batch_phys_frame` for the body run on replies that obey the simple host's rules. -/
+/-- Settle the batch while preserving the physical frame under connected replies. -/
 theorem settle_batch_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -622,7 +620,7 @@ theorem settle_batch_phys_frameP
     s'.transaction_failed = true ∧
     IndFailCore s₀ k g ctr { s' with transaction_failed := false } := by
   sorry
-/-- rep §4, plan §4 row 5: `settle_batch_coverage_ok` for the body run on replies that obey the simple host's rules. -/
+/-- Successful settlement verifies coverage of every queued job. -/
 theorem settle_batch_coverage_okP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -638,7 +636,7 @@ theorem settle_batch_coverage_okP
     ∀ (j : Nat) (job : parse.Job), batch.jobs.val[j]? = some job →
       JobCheckedOKP o s₀ g.rows batch.env job := by
   sorry
-/-- rep §4, plan §4 row 5: `settle_batch_sound` for the body run on replies that obey the simple host's rules. -/
+/-- Successful settlement gives the model checks for the covered jobs. -/
 theorem settle_batch_soundP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -658,7 +656,7 @@ theorem settle_batch_soundP
   sorry
 /-! ### The flush -/
 
-/-- rep §4, frame §4, plan §4 row 5: `check_queued_with_order_sim` for the body run on replies that obey the simple host's rules from a state without handles. -/
+/-- Queued checking starts without handles and consumes connected replies for its dispatched work. -/
 theorem check_queued_with_order_simP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input}
@@ -677,7 +675,7 @@ theorem check_queued_with_order_simP
     (r = .Ok () → k.FlushOK ∧ ArenasExtend s' s ∧ Rep s' k.flushed g ctr ∧ s'.jobs.val = []) ∧
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
   sorry
-/-- rep §4, plan §4 row 5: `flush_with_order_sim` for the body run on replies that obey the simple host's rules from a state without handles. -/
+/-- Ordered flush starts without handles and consumes connected replies for the worker batch. -/
 theorem flush_with_order_simP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input}
