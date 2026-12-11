@@ -8582,7 +8582,7 @@ private theorem recursor_declarations_names {ck ck' : check.Checker} {inds : Sli
       .ok (.Ok recs, ck')) :
     ∀ d ∈ recs.val, d.name ∈ recnames.val := by
   intro d hd
-  have hn := List.mem_map.mpr (f := fun d : env.Decl => d.name) ⟨d, hd, rfl⟩
+  have hn : d.name ∈ recs.val.map (·.name) := List.mem_map.mpr ⟨d, hd, rfl⟩
   rw [recursor_declarations_names_ordered h] at hn
   exact List.mem_of_mem_take hn
 
