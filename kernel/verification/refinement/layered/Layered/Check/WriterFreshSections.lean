@@ -3081,7 +3081,7 @@ theorem fresh_writer_decodes_of_sections
     unfold scope_backend.Storage.node_len verified_arena.Arena.len storage.Base.impl.len at hnlen
     simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hnlen
     cases Result.ok_injective hnlen
-    have hbd := hok.packedBound
+    have hbd := hok.termStoreWF.packed.bounded
     unfold arenaLen at hbd ⊢
     rw [Usize.wrapping_add_val_eq]
     have hlt : input.t.scope.packed.base.len.val + input.t.scope.packed.tail.val.length < 2 ^ UScalarTy.Usize.numBits := by

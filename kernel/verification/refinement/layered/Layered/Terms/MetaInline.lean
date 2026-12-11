@@ -469,7 +469,8 @@ theorem child_mask {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.
       else verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index U64.Insts.Leap_kernelStoragePageRecord
         s.wide_masks (UScalar.cast .Usize (p.u &&& 2147483647#u32))) = ok m) :
     m ≠ scope_backend.ALL_VARIABLES ∧ MaskP m r.Occurs ∧
-      ((p.u &&& 2147483648#u32) ≠ 0#u32 → arenaCell s.wide_masks (p.u &&& 2147483647#u32).val = some m) := by
+      ((p.u &&& 2147483648#u32) ≠ 0#u32 →
+        arenaCell s.wide_masks (p.u &&& 2147483647#u32).val = some m ∧ 2 ^ 31 ≤ m.val) := by
   split at h
   · rename_i hz
     cases Result.ok_injective h
@@ -480,12 +481,12 @@ theorem child_mask {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.
   · rename_i hz
     have hc := arenaCell_of_index (a := s.wide_masks) h
     rw [cast_usize_val] at hc
-    rcases cm.mask hr with hu' | ⟨hz', -⟩ | ⟨-, -, w, hw, -, hna, hm⟩
+    rcases cm.mask hr with hu' | ⟨hz', -⟩ | ⟨-, -, w, hw, hge31, hna, hm⟩
     · exact absurd hu' hu
     · exact absurd hz' hz
     · rw [hw] at hc
       cases hc
-      exact ⟨hna, hm, fun _ => hw⟩
+      exact ⟨hna, hm, fun _ => ⟨hw, hge31⟩⟩
 
 /-- The combined mask of a binary write, `ma | (mb >> binder)`, is exact for the node. -/
 theorem combined_mask {ma mb : U64} {binder : Bool} {Pa Pb P : Nat → Prop}
@@ -603,7 +604,7 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
                           · rename_i hwbit
                             cases Result.ok_injective hs2'
                             have hwbit' : (pa.u &&& 2147483648#u32) ≠ 0#u32 := by simpa using hwbit
-                            exact .inr (.inr ⟨hwbit', hpau, ma, hwa hwbit', hna, by rw [← heqa]; exact hcomb⟩)
+                            exact .inr (.inr ⟨hwbit', hpau, ma, (hwa hwbit').1, (hwa hwbit').2, hna, by rw [← heqa]; exact hcomb⟩)
                           · cases Result.ok_injective hs2'
                         · cases Result.ok_injective hs2'
                       | inl _ =>
@@ -618,7 +619,7 @@ theorem push_binary_inline_meta {L : verified_arena.Arena level_ast.Univ}
                             · rename_i hwbit
                               cases Result.ok_injective hs3'
                               have hwbit' : (pb.u &&& 2147483648#u32) ≠ 0#u32 := by simpa using hwbit
-                              exact .inr (.inr ⟨hwbit', hpbu, mb, hwb hwbit', hnb, by rw [← heqb]; exact hcomb⟩)
+                              exact .inr (.inr ⟨hwbit', hpbu, mb, (hwb hwbit').1, (hwb hwbit').2, hnb, by rw [← heqb]; exact hcomb⟩)
                             · cases Result.ok_injective hs3'
                           · cases Result.ok_injective hs3'
                         | inl _ =>
