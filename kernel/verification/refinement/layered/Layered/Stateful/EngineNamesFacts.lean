@@ -83,20 +83,20 @@ theorem StoreNamesIn.toOK {s : nbe.Store} {names : verified_arena.Arena (alloc.s
   ⟨h.1, fun i slot hi => (valNamesIn_match _ _).mp (h.2 i slot hi)⟩
 
 def EngineNamesIn (c : NamesFrameContext) (en : nbe.Engine) : Prop :=
-  en.t = c.t ∧ en.env = c.key.env ∧ en.known = c.key.known ∧
-  en.context = c.key.context ∧ en.params = c.key.params ∧
+  en.t = c.t ∧ en.env = c.key.env ∧
   en.packed.val <+: arenaVals c.t.scope.packed ∧ en.extra.val <+: arenaVals c.t.scope.extra ∧
   StoreNamesIn c.count en.s ∧ ∀ f, en.failure = some f → FailureNamesOK f c.names
 
 def ViewNamesIn (c : NamesFrameContext) (v : nbe.View) : Prop :=
-  v.t = c.t ∧ v.env = c.key.env ∧ v.known = c.key.known ∧
+  v.t = c.t ∧ v.env = c.key.env ∧
   v.packed.val <+: arenaVals c.t.scope.packed ∧ v.extra.val <+: arenaVals c.t.scope.extra ∧
   StoreNamesIn c.count v.s
 
 theorem EngineNamesIn.core {c : NamesFrameContext} {en : nbe.Engine}
-    (h : EngineNamesIn c en) : EngineNamesCore c.key en := by
-  obtain ⟨_, he, hk, hc, hp, _, _, hs, hf⟩ := h
-  exact ⟨he, hk, hc, hp, hs.toOK, hf⟩
+    (h : EngineNamesIn c en) (hk : NamesKey.of en = c.key) : EngineNamesCore c.key en := by
+  obtain ⟨_, he, _, _, hs, hf⟩ := h
+  exact ⟨he, congrArg NamesKey.known hk, congrArg NamesKey.context hk,
+    congrArg NamesKey.params hk, hs.toOK, hf⟩
 
 theorem const_name_of_packed {c : NamesFrameContext}
     (hp : TermsPhysOK c.t) (hk : NamesKeyOK c.rows c.t c.key)
@@ -139,7 +139,7 @@ theorem view_names_packed_cell {c : NamesFrameContext} {v : nbe.View} {e : U32}
     {p : scope_backend.PackedNode}
     (h : nbe.View.impl.packed v e = .ok p) (hv : ViewNamesIn c v) (ht : TermsPhysOK c.t) :
     ∃ i, arenaCell c.t.scope.packed i = some p := by
-  obtain ⟨hvt, _, _, hpre, _, _⟩ := hv
+  obtain ⟨hvt, _, hpre, _, _⟩ := hv
   unfold nbe.View.impl.packed at h
   simp only [lift, bind_ok] at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
@@ -168,7 +168,7 @@ theorem view_names_extra_cell {c : NamesFrameContext} {v : nbe.View} {e : U32}
     {a : Array U32 2#usize}
     (h : nbe.View.impl.extra v e = .ok a) (hv : ViewNamesIn c v) (ht : TermsPhysOK c.t) :
     arenaCell c.t.scope.extra e.val = some a := by
-  obtain ⟨hvt, _, _, _, hpre, _⟩ := hv
+  obtain ⟨hvt, _, _, hpre, _⟩ := hv
   unfold nbe.View.impl.extra at h
   simp only [lift, bind_ok] at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
@@ -228,7 +228,7 @@ theorem view_names_val {c : NamesFrameContext} {v : nbe.View} {x : nbe.V} {out :
   obtain ⟨sl, hs, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hi, hcell⟩ := Leap.Refinement.Models.vec_index_val hs
-  exact hv.2.2.2.2.2.2 _ sl (by rw [List.getElem?_eq_getElem hi, hcell])
+  exact hv.2.2.2.2.2 _ sl (by rw [List.getElem?_eq_getElem hi, hcell])
 
 end Layered.Stateful
 
