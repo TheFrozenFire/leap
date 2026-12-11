@@ -20,13 +20,13 @@ namespace Leap.Refinement.Terms
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 /-- A page cache whose reads below its length return the image's records: laid out as `Cache::new` lays it out,
-every record below its length decodes, the end of every page below it is representable, and `decoded_bytes`
-returns on slices of decoded records (the cache counts decoded bytes when it caches a page). -/
+every record below its length decodes, the end of every page below it is representable, and, when it holds a
+record, `decoded_bytes` returns on slices of decoded records (the cache counts decoded bytes when it caches a page). -/
 structure PagesReadOK {T : Type} (inst : storage.PageRecord T) (pg : storage.page_cache.Pages T) : Prop where
   layout : Leap.Host.CacheLayoutOK pg.cache
   decodes : ∀ i : Usize, i.val < pg.cache.len.val → ∃ v, inst.decode pg.cache.image i = .ok v
   pageEnd : ∀ i : Usize, i.val < pg.cache.len.val → (i.val / 64) * 64 + 64 ≤ Usize.max
-  bytes : ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode pg.cache.image idx = .ok x) →
+  bytes : 0 < pg.cache.len.val → ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode pg.cache.image idx = .ok x) →
     ∃ n, inst.decoded_bytes s = .ok n
 
 /-- Below its length, a cache whose reads return the image's records reads the decoded record. -/
@@ -35,7 +35,15 @@ theorem PagesReadOK.get {T : Type} {inst : storage.PageRecord T} {pg : storage.p
     ∃ v, inst.decode pg.cache.image i = .ok v ∧ storage.page_cache.Pages.get inst pg i = .ok v := by
   obtain ⟨v, hv⟩ := h.decodes i hi
   exact ⟨v, hv, Leap.Host.Transfer.pages_get_of_decoded inst hv h.layout hi (h.pageEnd i hi)
-    (fun idx _ h2 => h.decodes idx (Nat.lt_of_lt_of_le h2 (Nat.min_le_right _ _))) h.bytes⟩
+    (fun idx _ h2 => h.decodes idx (Nat.lt_of_lt_of_le h2 (Nat.min_le_right _ _))) (h.bytes (by omega))⟩
+
+/-- An empty cache in `Cache::new`'s layout reads as the image's records, at every record kind. -/
+theorem PagesReadOK.of_empty {T : Type} (inst : storage.PageRecord T) {pg : storage.page_cache.Pages T}
+    (hlay : Leap.Host.CacheLayoutOK pg.cache) (h0 : pg.cache.len.val = 0) : PagesReadOK inst pg where
+  layout := hlay
+  decodes i hi := absurd hi (by omega)
+  pageEnd i hi := absurd hi (by omega)
+  bytes hpos := absurd hpos (by omega)
 
 /-- A cache over the same image and length, in `Cache::new`'s layout, reads as the original does. -/
 theorem PagesReadOK.of_same {T : Type} {inst : storage.PageRecord T} {pg pg' : storage.page_cache.Pages T}
@@ -44,7 +52,7 @@ theorem PagesReadOK.of_same {T : Type} {inst : storage.PageRecord T} {pg pg' : s
   layout := hlay
   decodes i hi := by rw [him]; exact h.decodes i (by rw [← hl]; exact hi)
   pageEnd i hi := h.pageEnd i (by rw [← hl]; exact hi)
-  bytes := by rw [him]; exact h.bytes
+  bytes hpos := by rw [him]; exact h.bytes (by rw [← hl]; exact hpos)
 
 /-- Flat-backed `storage.Base T` well-formedness (`storage.rs`, `storage/page_cache.rs`):
 materialized values fit within `b.len` and fill it when the base is not flat; a flat base holds no materialized values, its prefix and
@@ -121,7 +129,7 @@ theorem FlatBaseOK.thaw_base {T : Type} {inst : storage.PageRecord T} {image : a
     { layout := hlay
       decodes := fun i hi => by rw [him]; exact hdec i (by rw [← hl]; exact hi)
       pageEnd := fun i hi => hrep i (by rw [← hl]; exact hi)
-      bytes := by rw [him]; exact hbytes }
+      bytes := fun _ => by rw [him]; exact hbytes }
 
 /-- An arena whose cells below its length read, in memory or from a mapped prefix, whose cells
 past it are empty, and whose length is representable. -/
