@@ -91,6 +91,68 @@ theorem body_prefix {α : Type} (b : Body pureSignature α) (f : b.Frame) {q res
        exact ⟨[_], by rw [(Prod.mk.inj (Result.ok_injective e)).2.symm]; rfl⟩)
     | simp at hs
 
+section Plain
+
+variable {α β : Type} {g : α → Body pureSignature β} {q rest : Cursor pureSignature} {y : β}
+
+/-- A body's result at a fixed cursor (`atCursor` for a body outside a group, taken with its arguments). -/
+noncomputable def bodyAt (b : Body pureSignature α) (q : Cursor pureSignature) : Result α :=
+  Std.bind (b.eval b.entry q) fun p => ok p.1
+
+theorem bodyAt_of {b : Body pureSignature α} {a : α} (h : b.eval b.entry q = ok (a, rest)) : bodyAt b q = ok a := by
+  unfold bodyAt; rw [h, bind_ok]
+
+theorem of_bodyAt {b : Body pureSignature α} {a : α} (h : bodyAt b q = ok a) :
+    ∃ mid, b.eval b.entry q = ok (a, mid) := by
+  unfold bodyAt at h
+  obtain ⟨⟨a', mid⟩, h1, h2⟩ := bind_eq_ok h
+  cases Result.ok_injective h2
+  exact ⟨mid, h1⟩
+
+/-- A returning run of a sequence of bodies runs the first, then the continuation at its value. -/
+theorem body_bind_ok {b : Body pureSignature α}
+    (h : (b.bind g).eval (b.bind g).entry q = ok (y, rest)) :
+    ∃ a mid, b.eval b.entry q = ok (a, mid) ∧ (g a).eval (g a).entry mid = ok (y, rest) := by
+  have h' := (Body.bind_eval_ok_iff b g).1 h
+  unfold bindCore at h'
+  obtain ⟨⟨a, mid⟩, h1, h2⟩ := bind_eq_ok h'
+  exact ⟨a, mid, h1, h2⟩
+
+/-- A returning lifted step returns its value and consumes nothing. -/
+theorem body_lift_ok {v : Result α} {a : α}
+    (h : (Body.lift v).eval (Body.lift v).entry q = ok (a, rest)) : v = ok a ∧ rest = q := by
+  have h' : liftCore (σ := pureSignature) v q = ok (a, rest) := by rw [← Body.lift_eval]; exact h
+  unfold liftCore at h'
+  obtain ⟨x, hx, he⟩ := bind_eq_ok h'
+  cases Prod.mk.inj (Result.ok_injective he) with
+  | intro h1 h2 => subst h1; subst h2; exact ⟨hx, rfl⟩
+
+/-- A returning site read takes exactly the next reply, at its site and argument. -/
+theorem body_read_ok {k : pureSignature.Site} {arg : pureSignature.Arg k} {v : pureSignature.Reply k}
+    (h : (Body.read k arg).eval (Body.read k arg).entry q = ok (v, rest)) : ∃ t, q = ⟨k, arg, v, t⟩ :: rest := by
+  have h' : takeReply (σ := pureSignature) k arg q = ok (v, rest) := by rw [← Body.read_eval]; exact h
+  exact (takeReply_ok_iff k arg v q rest).1 h'
+
+/-- A lifted source step in a body: the source equation, and the rest of the run on the same cursor. -/
+theorem body_bind_lift_ok {v : Result α}
+    (h : ((Body.lift v).bind g).eval ((Body.lift v).bind g).entry q = ok (y, rest)) :
+    ∃ a, v = ok a ∧ (g a).eval (g a).entry q = ok (y, rest) := by
+  obtain ⟨a, mid, h1, h2⟩ := body_bind_ok h
+  obtain ⟨hv, hq⟩ := body_lift_ok h1
+  subst hq
+  exact ⟨a, hv, h2⟩
+
+/-- A run of a body conditional is the run of its taken branch. -/
+theorem body_dite_pos {p : Prop} [Decidable p] {t : p → Body pureSignature β} {e : ¬p → Body pureSignature β}
+    (hp : p) : (dite p t e).eval (dite p t e).entry q = (t hp).eval (t hp).entry q := by
+  rw [dif_pos hp]
+
+theorem body_dite_neg {p : Prop} [Decidable p] {t : p → Body pureSignature β} {e : ¬p → Body pureSignature β}
+    (hp : ¬p) : (dite p t e).eval (dite p t e).entry q = (e hp).eval (e hp).entry q := by
+  rw [dif_neg hp]
+
+end Plain
+
 section Local
 
 variable {I : Type} {In Out : I → Type} {cc : ∀ i, In i → Core pureSignature (Out i)}
