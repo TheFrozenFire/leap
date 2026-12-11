@@ -3587,7 +3587,9 @@ theorem nested_recursor_names_stage_phys {s₀ s s' : parse.Input} {k : Model.K}
   intro row member denotes
   obtain ⟨n, raw, present, rowDenotes⟩ := stage.rowsForward row member
   have equal := DenotesName.inj phys.keys denotes rowDenotes.name
-  rw [← equal, absent p mem] at present
+  have key := equal.trans (phys.envRows.names n raw present)
+  change rowsAfter g.rows ds n = some raw at present
+  rw [← key, absent p mem] at present
   cases present
 
 private theorem generate_existing_lookup {inp out : parse.Input} {checks checks' : nbe.Store}
