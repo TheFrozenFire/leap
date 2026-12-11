@@ -1,4 +1,4 @@
-import Layered.Stateful.EngineNamesFacts
+import Layered.Stateful.EngineNamesInduction
 import Layered.Stateful.EnginePhysInduction
 import Layered.Stateful.EngineKeyFrame
 import Layered.Check.Unwind
@@ -383,13 +383,21 @@ theorem engine_level_of_sort_keeps_key {en en' : nbe.Engine} {v : nbe.V} {r : co
   obtain ⟨⟨r1, en1⟩, h1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   exact (diagnostic_verdict_keeps_key h).trans (engine_sort_level_keeps_key h1)
 
+private theorem keepEngineNames {rows : U32 → Option env.Decl} {en : nbe.Engine}
+    (hp : EngineTermsPhysOK en) (hn : EngineNamesCore (NamesKey.of en) en) :
+    KeepsNames.keeps ⟨en.t, NamesKey.of en, rows⟩ en := by
+  obtain ⟨_, _, _, _, hs, hf⟩ := hn
+  exact ⟨rfl, rfl, hp.frozen.1, hp.frozen.2, hs.toIn, hf⟩
+
 /-- The name frame of `Engine.eval`. -/
 theorem engine_eval_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
     {envId : nbe.EnvId} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
     (hn : EngineNamesCore (NamesKey.of en) en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.eval en envId e = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
-  sorry
+  have hf := Kernel.nbe.Engine.eval.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ _ h
+    hp.terms hk (keepEngineNames hp hn)
+  exact EngineNamesIn.core hf.2 (engine_eval_keeps_key h)
 
 /-- The name frame of `Engine.infer`. -/
 theorem engine_infer_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -397,7 +405,9 @@ theorem engine_infer_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.
     (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
     (hn : EngineNamesCore (NamesKey.of en) en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.infer en ck envId e = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
-  sorry
+  have hf := Kernel.nbe.Engine.infer.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ _ _ h
+    hp.terms hk (keepEngineNames hp hn)
+  exact EngineNamesIn.core hf.2 (engine_infer_keeps_key h)
 
 /-- The name frame of `Engine.whnf`. -/
 theorem engine_whnf_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -405,7 +415,9 @@ theorem engine_whnf_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.E
     (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
     (hn : EngineNamesCore (NamesKey.of en) en)
     (h : nbe.Engine.whnf en v = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
-  sorry
+  have hf := Kernel.nbe.Engine.whnf.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ h
+    hp.terms hk (keepEngineNames hp hn)
+  exact EngineNamesIn.core hf.2 (engine_whnf_keeps_key h)
 
 /-- The name frame of `Engine.conv_types`. -/
 theorem engine_conv_types_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -413,7 +425,9 @@ theorem engine_conv_types_names_frame {rows : U32 → Option env.Decl} {en en' :
     (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
     (hn : EngineNamesCore (NamesKey.of en) en)
     (h : nbe.Engine.conv_types en x y = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
-  sorry
+  have hf := Kernel.nbe.Engine.conv_types.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ _ h
+    hp.terms hk (keepEngineNames hp hn)
+  exact EngineNamesIn.core hf.2 (engine_conv_types_keeps_key h)
 
 /-- The name frame of `Engine.apply`. -/
 theorem engine_apply_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -421,7 +435,9 @@ theorem engine_apply_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.
     (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
     (hn : EngineNamesCore (NamesKey.of en) en)
     (h : nbe.Engine.apply en f x = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
-  sorry
+  have hf := Kernel.nbe.Engine.apply.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ _ h
+    hp.terms hk (keepEngineNames hp hn)
+  exact EngineNamesIn.core hf.2 (engine_apply_keeps_key h)
 
 /-- The name frame of `Engine.instantiate`. -/
 theorem engine_instantiate_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
@@ -429,7 +445,29 @@ theorem engine_instantiate_names_frame {rows : U32 → Option env.Decl} {en en' 
     (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
     (hn : EngineNamesCore (NamesKey.of en) en)
     (h : nbe.Engine.instantiate en f x = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
-  sorry
+  have hf := Kernel.nbe.Engine.instantiate.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ _ h
+    hp.terms hk (keepEngineNames hp hn)
+  exact EngineNamesIn.core hf.2 (engine_instantiate_keeps_key h)
+
+/-- The name frame of `Engine.sort_level`. -/
+theorem engine_sort_level_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
+    (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
+    (hn : EngineNamesCore (NamesKey.of en) en)
+    (h : nbe.Engine.sort_level en v = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
+  have hf := Kernel.nbe.Engine.sort_level.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ h
+    hp.terms hk (keepEngineNames hp hn)
+  exact EngineNamesIn.core hf.2 (engine_sort_level_keeps_key h)
+
+/-- The name frame of `Engine.source_sort_level`. -/
+theorem engine_source_sort_level_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    {v : nbe.V} {envId : nbe.EnvId} {e : U32} {r : core.result.Result U32 nbe.Fail}
+    (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
+    (hn : EngineNamesCore (NamesKey.of en) en)
+    (h : nbe.Engine.source_sort_level en v envId e = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
+  have hf := Kernel.nbe.Engine.source_sort_level.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ _ _ h
+    hp.terms hk (keepEngineNames hp hn)
+  exact EngineNamesIn.core hf.2 (namesKey_of_eq (Kernel.nbe.Engine.source_sort_level.key_kept _ _ _ _ _ _ h rfl).2)
 
 /-! ### Replacing the engine's terms by a prefix extension -/
 
@@ -910,47 +948,19 @@ private theorem EnginePhysOK.ofFixedTerms {rows : U32 → Option env.Decl} {en e
   exact ⟨⟨ht.1, engineNamesOK_iff.mpr ⟨by rw [ht.2, keyEq]; exact hKey,
     by rw [keyEq]; exact kept⟩⟩, ht.2⟩
 
-private def ValNamesIn (N : Nat) : nbe.Val → Prop
-  | .Neutral (.Const n _ _) _ | .Neutral (.Proj n _ _) _ => n.val < N
-  | _ => True
-
 private theorem StoreNamesOK.pushVal {s : nbe.Store}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {slot : nbe.Slot}
     {vals : alloc.vec.Vec nbe.Slot} (hs : StoreNamesOK s names)
     (hval : ValNamesIn (arenaLen names) slot.val) (h : alloc.vec.Vec.push s.vals slot = .ok vals) :
-    StoreNamesOK { s with vals } names := by
-  refine ⟨hs.lvlNames, fun i v hv => ?_⟩
-  change vals.val[i]? = some v at hv
-  rw [vec_push_val_phys h] at hv
-  by_cases hlt : i < s.vals.val.length
-  · rw [List.getElem?_append_left hlt] at hv
-    exact hs.valNames i v hv
-  · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at hv
-    have hlen := (List.getElem?_eq_some_iff.mp hv).1
-    have hzero : i - s.vals.val.length = 0 := by simpa using hlen
-    simp only [hzero, List.getElem?_cons_zero, Option.some.injEq] at hv
-    subst v
-    exact hval
+    StoreNamesOK { s with vals } names :=
+  StoreNamesIn.toOK ⟨hs.lvlNames, SlotNamesIn.push hs.toIn.2 hval h⟩
 
 private theorem StoreNamesOK.updateVal {s : nbe.Store}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {i : Usize}
     {x y : nbe.Slot} {back : nbe.Slot → alloc.vec.Vec nbe.Slot} (hs : StoreNamesOK s names)
     (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice nbe.Slot) s.vals i = .ok (x, back))
-    (hy : y.val = x.val) : StoreNamesOK { s with vals := back y } names := by
-  obtain ⟨read, write⟩ := Layered.Nbe.vec_index_mut_val h
-  refine ⟨hs.lvlNames, fun j slot hj => ?_⟩
-  change (back y).val[j]? = some slot at hj
-  rw [write] at hj
-  by_cases hij : i.val = j
-  · subst j
-    have hlt := (List.getElem?_eq_some_iff.mp read).1
-    simp only [List.getElem?_set, hlt, ite_true, Option.some.injEq] at hj
-    subst slot
-    change ValNamesIn (arenaLen names) y.val
-    rw [hy]
-    exact hs.valNames _ x read
-  · simp only [List.getElem?_set, hij, ite_false] at hj
-    exact hs.valNames j slot hj
+    (hy : y.val = x.val) : StoreNamesOK { s with vals := back y } names :=
+  StoreNamesIn.toOK ⟨hs.lvlNames, SlotNamesIn.update hs.toIn.2 h hy⟩
 
 private theorem EngineNamesOK.withStore {rows : U32 → Option env.Decl} {en : nbe.Engine}
     (hp : EngineNamesOK rows en) {s : nbe.Store} (hs : StoreNamesOK s en.env.names) :
@@ -1052,7 +1062,7 @@ private theorem viewValNames {rows : U32 → Option env.Decl} {en : nbe.Engine} 
   have read := Layered.Nbe.view_val_slot hview hval
   change (en.s.vals.val[v.val]?).map nbe.Slot.val = some val at read
   obtain ⟨slot, hslot, rfl⟩ := Option.map_eq_some_iff.mp read
-  exact hp.storeNames.valNames _ slot hslot
+  exact hp.storeNames.toIn.2 _ slot hslot
 
 private theorem lamDomainNames {rows : U32 → Option env.Decl} {en out : nbe.Engine}
     {v : nbe.V} {r : core.result.Result nbe.V nbe.Fail} (hp : EnginePhysOK rows en)
@@ -1469,6 +1479,7 @@ theorem engine_whnf_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.En
     EnginePhysOK rows en' ∧ en'.t = en.t := by
   exact hp.ofFixedTerms (engine_whnf_terms_phys_frame hp.terms h)
     (fun hk hn => engine_whnf_names_frame hp.terms hk hn h)
+
 
 private theorem lookupDiagPhys {rows : U32 → Option env.Decl} {en out : nbe.Engine} {ei : nbe.EnvId} {i : U32}
     {r : core.result.Result nbe.V nbe.Fail} (hp : EnginePhysOK rows en)
@@ -3172,6 +3183,7 @@ theorem engine_types_agree_phys_frame {rows : U32 → Option env.Decl} {en en' :
   obtain ⟨hp2, hpre, herr⟩ := diagnostic_verdict_phys_frame hp1 h
   exact ⟨hp2, hterms ▸ hpre, herr⟩
 
+
 open Leap.Refinement.Fixpoint
 
 /-- Term arenas that extend a well-formed store's are prefixes of it, and so are the level arenas'
@@ -3469,7 +3481,7 @@ local elab "name_bind_call " h:ident " for " fn:ident : tactic => withMainContex
   let some decl := decl | throwError "expected successful {head} call"
   replaceMainGoal [← (← getMainGoal).rename decl.fvarId h.getId]
 
-private theorem checker_bind_frame {ck ck' : check.Checker}
+theorem checker_bind_frame {ck ck' : check.Checker}
     {vars : Slice U32} {body res : U32} {lam : Bool}
     (hp : EngineTermsPhysOK ck.en)
     (hvars : ∀ v ∈ vars.val, v.val < termLen ck.en.t.scope)
@@ -3667,7 +3679,7 @@ theorem engine_level_of_sort_terms_phys_frame {en en' : nbe.Engine} {v : nbe.V}
   rw [← hkey]
   exact hpre2
 
-private theorem evalTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
+theorem evalTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.eval_term en e = .ok (r, en')) :
@@ -3679,7 +3691,7 @@ private theorem evalTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe
   obtain ⟨hp', pre, err⟩ := diagnostic_verdict_phys_frame hp1 h
   exact ⟨hp', terms ▸ pre, err⟩
 
-private theorem inferTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
+theorem inferTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
     {ck : Bool} {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.infer_term en ck e = .ok (r, en')) :
@@ -3688,6 +3700,28 @@ private theorem inferTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nb
   unfold nbe.Engine.infer_term at h
   obtain ⟨⟨_, en1⟩, infer, h⟩ := bind_eq_ok h
   obtain ⟨hp1, terms⟩ := engine_infer_phys_frame hp he infer
+  obtain ⟨hp', pre, err⟩ := diagnostic_verdict_phys_frame hp1 h
+  exact ⟨hp', terms ▸ pre, err⟩
+
+/-- `Engine.sort_level` keeps the full engine invariant and the terms. Route: the terms frame of the
+evaluator block and `engine_sort_level_names_frame`. -/
+theorem engine_sort_level_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result U32 nbe.Fail}
+    (hp : EnginePhysOK rows en) (h : nbe.Engine.sort_level en v = .ok (r, en')) :
+    EnginePhysOK rows en' ∧ en'.t = en.t := by
+  have hk := nbe.Engine.sort_level.phys_kept en.t en v (r, en') h hp.terms.terms hp.terms.keeps
+  obtain ⟨-, hkeeps⟩ := hk
+  exact hp.ofFixedTerms ⟨EngineTermsPhysOK.of_keeps hp.terms.terms hkeeps, hkeeps.1⟩
+    (fun hk hn => engine_sort_level_names_frame hp.terms hk hn h)
+
+/-- `Engine.level_of_sort` keeps the full engine invariant and bounds its diagnostic. -/
+theorem engine_level_of_sort_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows en) (h : nbe.Engine.level_of_sort en v = .ok (r, en')) :
+    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧ (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
+  unfold nbe.Engine.level_of_sort at h
+  obtain ⟨⟨_, en1⟩, hsl, h⟩ := bind_eq_ok h
+  obtain ⟨hp1, terms⟩ := engine_sort_level_phys_frame hp hsl
   obtain ⟨hp', pre, err⟩ := diagnostic_verdict_phys_frame hp1 h
   exact ⟨hp', terms ▸ pre, err⟩
 
