@@ -231,7 +231,7 @@ theorem RepCaches.of_repStep {s s' : parse.Input} {g : RepGhost}
   have hf := hs.fields
   have hr : s.recording_deps = false := h.constant.1
   have hr' : s'.recording_deps = false := hf.recording_deps.trans hr
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, hs.lit hr h.literals, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, hs.lit hr h.literals, ?_, ?_, ?_⟩
   · obtain ⟨h1, h2, h3, h4⟩ := h.cached
     refine ⟨by rw [hf.env, hf.context]; exact h1, by rw [hf.context]; exact h2,
       by rw [hf.context, hf.generations]; exact h3, ?_⟩
@@ -264,6 +264,7 @@ theorem RepCaches.of_repStep {s s' : parse.Input} {g : RepGhost}
       rcases hdep.closed u x hm hcell with hmem | ⟨hcs, hch⟩
       · exact .inl hmem
       · exact .inr ⟨fun n hn => (hdecl n).mpr (hcs n hn), hch⟩
+  · rw [hf.t, hf.env]; exact h.declsClosed
   · have hagree : FingerprintsAgree s s' :=
       ⟨fun _ _ h => hf.t ▸ h, fun _ _ h => hf.t ▸ h, fun _ _ h => hf.env ▸ h,
        fun n d h => by
@@ -1150,10 +1151,30 @@ theorem rep_after_name_builder {s s' : parse.Input} {k : Model.K} {g : RepGhost}
        fun root nm hdm hlat => hspelled nm (hc.literals.memo root nm
          (by unfold DepMarked at hdm ⊢; rw [hrecEq, hdepsEq, show s'.stream_memo = s.stream_memo by rw [hshape]] at hdm; exact hdm)
          (by rw [htEq] at hlat; exact hlat))⟩
+    have hdeclsClosed' : DeclsClosed s'.t s'.env := by
+      have hdeclsEq : ∀ n, lookupDeclInMap s'.env.decls n = lookupDeclInMap s.env.decls n := fun n => by
+        rw [show s'.env.decls = s.env.decls by rw [hshape]]
+      exact {
+        partialShape := by
+          obtain ⟨h1, h2⟩ := hc.declsClosed.partialShape
+          exact ⟨fun n d hd => h1 n d ((hdeclsEq n).symm.trans hd), h2⟩
+        consts := fun m d hd root hr n hc' => by
+          obtain ⟨d', hd'⟩ := hc.declsClosed.consts m d ((hdeclsEq m).symm.trans hd) root hr n (by rwa [htEq] at hc')
+          exact ⟨d', (hdeclsEq n).trans hd'⟩
+        blockMeta := fun m d hd n hn => by
+          obtain ⟨d', hd'⟩ := hc.declsClosed.blockMeta m d ((hdeclsEq m).symm.trans hd) n hn
+          exact ⟨d', (hdeclsEq n).trans hd'⟩
+        nat := fun m d hd root hr e k hb hc' nm hnm =>
+          hspelled nm (hc.declsClosed.nat m d ((hdeclsEq m).symm.trans hd) root hr e k
+            (by rwa [htEq] at hb) (by rwa [htEq] at hc') nm hnm)
+        str := fun m d hd root hr e x hb hc' nm hnm =>
+          hspelled nm (hc.declsClosed.str m d ((hdeclsEq m).symm.trans hd) root hr e x
+            (by rwa [htEq] at hb) (by rwa [htEq] at hc') nm hnm)
+      }
     have hc' : RepCaches s' g :=
       ⟨hcached', by rw [show s'.package_verdicts = s.package_verdicts by rw [hshape]]; exact hholder hc.packageHolder,
        by rw [show s'.base_verdicts = s.base_verdicts by rw [hshape]]; exact hholder hc.baseHolder,
-       hpool', hpoolPhys', hentry', hlit',
+       hpool', hpoolPhys', hentry', hlit', hdeclsClosed',
        by rw [show s'.fingerprints = s.fingerprints by rw [hshape]]; exact hc.fingerprints.mono hFpa,
        ⟨by rw [hrecEq]; exact hc.constant.1, hwritten.trans hc.constant.2⟩⟩
     have hj' : RepJobs s' k g := by

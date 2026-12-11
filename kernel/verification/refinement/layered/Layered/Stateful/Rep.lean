@@ -43,6 +43,7 @@ structure MarkOK (below : Nat) (m : SavedMark) : Prop where
     m.inpC.transaction_failed = false ∧ m.inpC.env.checking_cache = none
   entry : EntryPhys m.inpC
   literals : LiteralAdmission m.inpC
+  declsClosed : DeclsClosed m.inpC.t m.inpC.env
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   owner : m.inpC.transaction = some m.cp.owner
   terms : term.Terms.checkpoint m.inpC.t = .ok m.cp.terms
@@ -116,8 +117,30 @@ structure RepCaches (s : parse.Input) (g : RepGhost) : Prop where
   poolPhys : ∀ st ∈ s.stores.val, StorePhysOK st s.t.scope s.env.names
   entry : EntryPhys s
   literals : LiteralAdmission s
+  declsClosed : DeclsClosed s.t s.env
   fingerprints : FingerprintsValidFor s s.fingerprints
   constant : s.recording_deps = false ∧ s.env.written = none
+
+/-- Transport `DeclsClosed` across identical term cells, agreeing declaration lookups, and
+preserved spellings. -/
+theorem declsClosed_of_agree {t t' : term.Terms} {e e' : env.Environment}
+    (h : DeclsClosed t e) (hcells : termCell t'.scope = termCell t.scope)
+    (hdecls : ∀ n, lookupDeclInMap e'.decls n = lookupDeclInMap e.decls n)
+    (hspell : ∀ nm, Spelled e nm → Spelled e' nm)
+    (hshape : PartialShape e') : DeclsClosed t' e' where
+  partialShape := hshape
+  consts := fun m d hd root hr n hc' => by
+    obtain ⟨d', hd'⟩ := h.consts m d ((hdecls m).symm.trans hd) root hr n (by rwa [hcells] at hc')
+    exact ⟨d', (hdecls n).trans hd'⟩
+  blockMeta := fun m d hd n hn => by
+    obtain ⟨d', hd'⟩ := h.blockMeta m d ((hdecls m).symm.trans hd) n hn
+    exact ⟨d', (hdecls n).trans hd'⟩
+  nat := fun m d hd root hr e₀ k hb hc' nm hnm =>
+    hspell nm (h.nat m d ((hdecls m).symm.trans hd) root hr e₀ k
+      (by rwa [hcells] at hb) (by rwa [hcells] at hc') nm hnm)
+  str := fun m d hd root hr e₀ x hb hc' nm hnm =>
+    hspell nm (h.str m d ((hdecls m).symm.trans hd) root hr e₀ x
+      (by rwa [hcells] at hb) (by rwa [hcells] at hc') nm hnm)
 
 /-! ### Part 4: pending jobs (`stateful-layer-rep.md` §4) -/
 

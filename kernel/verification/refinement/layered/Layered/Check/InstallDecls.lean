@@ -139,7 +139,16 @@ theorem scope_find {scope : Slice (U32 × Usize)} {nm : U32} {p : U32 × Usize} 
     (h : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
       parse.Input.check_uninterpreted_expr.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32UsizeBool
       it nm = Result.ok (some p, it')) : ∃ q ∈ scope.val, q.1 = nm := by
-  sorry
+  have hq := find_some_spec (Q := fun q : U32 × Usize => q.1 = nm) (fun x b p' hc => by
+    simp only [parse.Input.check_uninterpreted_expr.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32UsizeBool.call_mut,
+      lift, bind_ok] at hc
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
+    exact ⟨rfl, fun hb => by simpa using hb⟩) h
+  have hrest : sliceRest it = scope.val := by
+    unfold core.slice.Slice.iter at hit
+    cases Result.ok_injective hit
+    simp [sliceRest]
+  exact ⟨p, hrest ▸ hq.1, hq.2⟩
 
 /-- The structural walk's loop returns an error input only with an error. -/
 theorem uninterp_loop_inr (params : Slice U32) (scope : Slice (U32 × Usize)) (root : U32) (rej : Bool)
@@ -169,7 +178,202 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
       UClosed inp0 scope.val seen todo.val → (hashSetMem seen root ∨ root ∈ todo.val) →
       SPOnly out inp0 ∧ (out.string_package = true → ∀ nm ∈ strLitNames, Spelled inp0.env nm) ∧
         ∃ seen' : USeen, UClosed inp0 scope.val seen' ([]) ∧ hashSetMem seen' root := by
-  sorry
+  partial_induct parse.Input.check_uninterpreted_expr_loop0
+  intro loop ih todo self seen res h out hout hsp hc hcl hroot
+  obtain ⟨⟨o, ret1⟩, hpop, h⟩ := bind_eq_ok h
+  obtain ⟨htd, ho⟩ := vec_pop_last hpop
+  obtain ⟨sp0, rfl⟩ := hsp
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    cases hout
+    have hnil : todo.val = [] := List.getLast?_eq_none_iff.mp ho.symm
+    rw [hnil] at hcl hroot
+    exact ⟨⟨sp0, rfl⟩, hc, seen, hcl, hroot.resolve_right List.not_mem_nil⟩
+  | some e =>
+    have htodo : todo.val = ret1.val ++ [e] := by
+      rw [htd]
+      exact (List.dropLast_append_getLast? e ho.symm).symm
+    rw [htodo] at hcl hroot
+    obtain ⟨⟨b, seen1⟩, hins, h⟩ := bind_eq_ok h
+    obtain ⟨hold, hmem⟩ := useen_insert hins
+    cases b with
+    | false =>
+      simp only at h
+      obtain ⟨hcl', hroot'⟩ := uclosed_skip hcl (hold rfl) hmem hroot
+      exact ih ret1 _ seen1 res h out hout ⟨sp0, rfl⟩ hc hcl' hroot'
+    | true =>
+      simp only at h
+      obtain ⟨s, hs, h⟩ := bind_eq_ok h
+      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs
+      cases Result.ok_injective hs
+      obtain ⟨idx, hidx, h⟩ := bind_eq_ok h
+      simp only [lift] at hidx
+      cases Result.ok_injective hidx
+      obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
+      have hcell : termCell inp0.t.scope e.val = some nd := by
+        have hc0 := arena_index_cell hwf hnd
+        rwa [U32.cast_Usize_val_eq] at hc0
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      have fin : ∀ self' todo', s1 = .inr (.inl (self', seen1, todo')) →
+          loop todo' self' root rej m seen1 = Result.ok res := by
+        intro self' todo' he
+        subst he
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+        cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+        cases Result.ok_injective hs3
+        exact h
+      have fin2 : ∀ a b1, s1 = .inl (seen1, ret1, a, b1) → ∃ todo' : alloc.vec.Vec U32,
+          todo'.val = ret1.val ++ [a, b1] ∧ loop todo' { inp0 with string_package := sp0 } root rej m seen1 = Result.ok res := by
+        intro a b1 he
+        subst he
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+        obtain ⟨t1, hp1, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨t2, hp2, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+        cases Result.ok_injective hs3
+        exact ⟨t2, by rw [vec_push hp2, vec_push hp1]; simp, h⟩
+      have fin_err : ∀ p, s1 = .inr (.inr p) → False := by
+        intro p he
+        subst he
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+        cases Result.ok_injective hs2
+        obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+        cases Result.ok_injective hs3
+        cases Result.ok_injective h
+        cases hout
+      have close : ∀ (self' : parse.Input) (todo' : alloc.vec.Vec U32),
+          loop todo' self' root rej m seen1 = Result.ok res → SPOnly self' inp0 →
+          (self'.string_package = true → ∀ nm ∈ strLitNames, Spelled inp0.env nm) →
+          UninterpGood inp0 scope.val nd →
+          (∀ c ∈ ret1.val, c ∈ todo'.val) → (∀ c ∈ nodeChildren nd, c ∈ todo'.val) →
+          SPOnly out inp0 ∧ (out.string_package = true → ∀ nm ∈ strLitNames, Spelled inp0.env nm) ∧
+            ∃ seen' : USeen, UClosed inp0 scope.val seen' ([]) ∧ hashSetMem seen' root := by
+        intro self' todo' hl hsp' hc' hg ht hch
+        obtain ⟨hcl', hroot'⟩ := uclosed_fresh hcl hmem hcell hg ht hch hroot
+        exact ih todo' self' seen1 res hl out hout hsp' hc' hcl' hroot'
+      have hdecl : ∀ {n : U32} {d : env.Decl},
+          parse.views.Input.get_dependency { inp0 with string_package := sp0 } n = Result.ok (.Ok d) → Declared inp0 n :=
+        fun hr => (declared_congr (inp := inp0) (inp' := { inp0 with string_package := sp0 }) rfl rfl).mp ⟨_, hr⟩
+      cases nd with
+      | «Sort» level =>
+        obtain ⟨b1, -, hs1⟩ := bind_eq_ok hs1
+        cases b1 with
+        | true =>
+          simp only [↓reduceIte] at hs1
+          exact close _ ret1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
+            ⟨by simp [nodeConsts], trivial⟩ (fun _ h => h) (by simp [nodeChildren])
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+          obtain ⟨e1, -, hs1⟩ := bind_eq_ok hs1
+          exact (fin_err _ (Result.ok_injective hs1).symm).elim
+      | Bound k | Free k =>
+        exact close _ ret1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
+          ⟨by simp [nodeConsts], trivial⟩ (fun _ h => h) (by simp [nodeChildren])
+      | App a b1 | Lam a b1 | Pi a b1 =>
+        obtain ⟨todo', hv, hl⟩ := fin2 a b1 (Result.ok_injective hs1).symm
+        exact close _ todo' hl ⟨sp0, rfl⟩ hc ⟨by simp [nodeConsts], trivial⟩
+          (fun c h => by rw [hv]; exact List.mem_append_left _ h) (fun c h => by rw [hv]; exact List.mem_append_right _ h)
+      | Let a b1 c =>
+        obtain ⟨r2, hp2, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨r3, hp3, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨r4, hp4, hs1⟩ := bind_eq_ok hs1
+        have hv : r4.val = ret1.val ++ [a, b1, c] := by rw [vec_push hp4, vec_push hp3, vec_push hp2]; simp
+        exact close _ r4 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc ⟨by simp [nodeConsts], trivial⟩
+          (fun c h => by rw [hv]; exact List.mem_append_left _ h) (fun c h => by rw [hv]; exact List.mem_append_right _ h)
+      | Nat k =>
+        obtain ⟨sl, hsl, hs1⟩ := bind_eq_ok hs1
+        simp only [lift] at hsl
+        cases Result.ok_injective hsl
+        obtain ⟨r, hr, hs1⟩ := bind_eq_ok hs1
+        cases r with
+        | Ok u =>
+          cases u
+          exact close _ ret1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
+            ⟨by simp [nodeConsts], nat_dependencies_spelled (input := { inp0 with string_package := sp0 }) hnt hr⟩ (fun _ h => h) (by simp [nodeChildren])
+        | Err e1 => exact (fin_err _ (Result.ok_injective hs1).symm).elim
+      | Str x =>
+        obtain ⟨⟨r, self1⟩, hr, hs1⟩ := bind_eq_ok hs1
+        cases r with
+        | Ok u =>
+          cases u
+          have hsp1 := string_literal_support_sp hr
+          have hsup := string_support_spelled (input := { inp0 with string_package := sp0 }) hnt hc hr
+          exact close self1 ret1 (fin _ _ (Result.ok_injective hs1).symm) (SPOnly.trans hsp1 ⟨sp0, rfl⟩)
+            (fun _ => hsup) ⟨by simp [nodeConsts], hsup⟩ (fun _ h => h) (by simp [nodeChildren])
+        | Err e1 => exact (fin_err _ (Result.ok_injective hs1).symm).elim
+      | Proj nm k arg =>
+        obtain ⟨a', -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨i1, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨o1, -, hs1⟩ := bind_eq_ok hs1
+        split at hs1
+        · obtain ⟨e1, -, hs1⟩ := bind_eq_ok hs1
+          exact (fin_err _ (Result.ok_injective hs1).symm).elim
+        · obtain ⟨r, hr, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+          cases r with
+          | Err e1 =>
+            cases Result.ok_injective hs2
+            exact (fin_err _ (Result.ok_injective hs1).symm).elim
+          | Ok val =>
+            obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+            have hs3' : s3 = .inl (seen1, ret1) ∨ ∃ r1, s3 = .inr r1 := by
+              unwind hs3
+              all_goals first
+                | (cases Result.ok_injective hs3; exact .inl rfl)
+                | (cases Result.ok_injective hs3; exact .inr ⟨_, rfl⟩)
+            rcases hs3' with rfl | ⟨r1, rfl⟩
+            · obtain ⟨t1, hp1, hs2⟩ := bind_eq_ok hs2
+              cases Result.ok_injective hs2
+              exact close _ t1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
+                ⟨fun n hn => by
+                  simp only [nodeConsts, List.mem_singleton] at hn
+                  subst hn
+                  exact .inl (hdecl hr), trivial⟩
+                (fun c h => by rw [vec_push hp1]; exact List.mem_append_left _ h)
+                (fun c h => by rw [vec_push hp1]; exact List.mem_append_right _ h)
+            · cases Result.ok_injective hs2
+              exact (fin_err _ (Result.ok_injective hs1).symm).elim
+      | Const nm levels =>
+        obtain ⟨a', -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨i1, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨o1, -, hs1⟩ := bind_eq_ok hs1
+        split at hs1
+        · obtain ⟨e1, -, hs1⟩ := bind_eq_ok hs1
+          exact (fin_err _ (Result.ok_injective hs1).symm).elim
+        · obtain ⟨it, hit, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨⟨o2, it2⟩, hfind, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+          have hs2' : (∃ ar, s2 = .inl (seen1, ret1, ar) ∧ (Declared inp0 nm ∨ ∃ p ∈ scope.val, p.1 = nm)) ∨
+              ∃ p, s2 = .inr p := by
+            cases o2 with
+            | some p =>
+              cases Result.ok_injective hs2
+              exact .inl ⟨_, rfl, .inr (scope_find hit hfind)⟩
+            | none =>
+              unwind hs2
+              all_goals first
+                | (cases Result.ok_injective hs2; exact .inr ⟨_, rfl⟩)
+                | (cases Result.ok_injective hs2; exact .inl ⟨_, rfl, .inl (hdecl ‹_›)⟩)
+          rcases hs2' with ⟨ar, rfl, hd⟩ | ⟨p, rfl⟩
+          · obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+            have hs3' : s3 = .inr ({ inp0 with string_package := sp0 }, seen1, ret1) ∨ ∃ r0 t0, s3 = .inl (r0, t0) := by
+              unwind hs3 using [check_uninterpreted_expr_loop0_loop0_eq']
+              all_goals first
+                | (cases Result.ok_injective hs3; exact .inr ⟨_, _, rfl⟩)
+                | (cases Result.ok_injective hs3; simp only [ueOut] at *; subst_vars; exact .inl rfl)
+            rcases hs3' with rfl | ⟨r0, t0, rfl⟩
+            · exact close _ ret1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
+                ⟨fun n hn => by
+                  simp only [nodeConsts, List.mem_singleton] at hn
+                  subst hn
+                  exact hd, trivial⟩ (fun _ h => h) (by simp [nodeChildren])
+            · exact (fin_err _ (Result.ok_injective hs1).symm).elim
+          · obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+            cases Result.ok_injective hs3
+            exact (fin_err _ (Result.ok_injective hs1).symm).elim
 
 /-- `check_uninterpreted_expr` (`parse.rs:1375-1457`): when it accepts, every constant below the root is declared or
 a member of the scope, every literal below it has its support spelled, and only the string-package flag changes,
@@ -181,7 +385,41 @@ theorem uninterp_ok {self self' : parse.Input} {root : U32} {params : Slice U32}
     SPOnly self' self ∧ (self'.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm) ∧
       (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n ∨ ∃ p ∈ scope.val, p.1 = n) ∧
       (∀ nm, LiteralAt (termCell self.t.scope) root nm → Spelled self.env nm) := by
-  sorry
+  unfold parse.Input.check_uninterpreted_expr at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs
+  cases Result.ok_injective hs
+  obtain ⟨i, -, h⟩ := bind_eq_ok h
+  obtain ⟨mt, -, h⟩ := bind_eq_ok h
+  obtain ⟨i1, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨e, -, h⟩ := bind_eq_ok h
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  · split at h
+    · obtain ⟨e, -, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    · obtain ⟨seen, hseen, h⟩ := bind_eq_ok h
+      obtain ⟨y, hy, h⟩ := bind_eq_ok h
+      obtain ⟨res, hres, h⟩ := bind_eq_ok h
+      obtain ⟨s0, hs0, hemp⟩ := hashSet_default_spec (T := U32) rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+        (by unfold rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default; rfl)
+      rw [hs0] at hseen
+      have hss := Result.ok_injective hseen
+      subst hss
+      simp only [lift] at hy
+      cases Result.ok_injective hy
+      have hroot : root ∈ (alloc.slice.Slice.into_vec (Std.Array.to_slice (Array.make 1#usize ([root])))).val := by
+        exact List.mem_singleton_self root
+      cases res with
+      | inr p =>
+        obtain ⟨e, he⟩ := uninterp_loop_inr params scope root rej mt _ _ _ _ hres p rfl
+        cases Result.ok_injective h
+        cases he
+      | inl self1 =>
+        cases Result.ok_injective h
+        obtain ⟨hsp, hc', seen', hcl, hm⟩ := uninterp_loop_ok self params scope root rej mt hnt hwf _ self s0 _ hres _ rfl
+          (SPOnly.refl self) hc (fun u hu => absurd hu (hemp u)) (.inr hroot)
+        exact ⟨hsp, hc', fun n hr => hcl.reach hr hm, fun nm hl => hcl.literal hm hl⟩
 
 /-! ### The checks of `install` -/
 

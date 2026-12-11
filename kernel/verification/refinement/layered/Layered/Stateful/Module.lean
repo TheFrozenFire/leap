@@ -744,6 +744,7 @@ structure MarkOKM (depth : Nat) (m : SavedMark) : Prop where
   packed : RepPacked m.inpC m.rowsC
   idle : m.inpC.jobs.val = [] ∧ m.inpC.transaction_failed = false ∧
     m.inpC.env.checking_cache = none
+  declsClosed : DeclsClosed m.inpC.t m.inpC.env
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   owner : m.inpC.transaction = some m.cp.owner
   terms : term.Terms.checkpoint m.inpC.t = .ok m.cp.terms
@@ -4886,6 +4887,13 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       rw [show out.recording_deps = false from notRecording]
       exact ⟨fun u _ h _ => (plain u h).elim, fun u h => (plain u h).elim, fun _ _ => by change memoFlag init.dependencies _ = false; simp [memoFlag, noDeps]⟩
   have caches : RepCaches out ⟨rows, []⟩ := by
+    have dc : DeclsClosed out.t out.env := by
+      have hspelled : ∀ nm, Spelled s₀.env nm → Spelled out.env nm := by
+        rintro nm ⟨n, d, hnm, hkey, hrow⟩
+        exact ⟨n, d, (displayLookup _).trans hnm, keyRead.cell.symm ▸ hkey, (declLookup n).trans hrow⟩
+      have hshape : PartialShape out.env := fun n d hd hp =>
+        oldRep.partialShape n d ((declLookup n).symm.trans hd) hp
+      exact declsClosed_of_agree oldRep.caches.declsClosed nodes declLookup hspelled hshape
     refine {
       cached := cached
       packageHolder := ?_
@@ -4894,6 +4902,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       poolPhys := fun st mem => ?_
       entry := entry
       literals := ⟨fun eq => ?_, fun u _ dep _ => ?_⟩
+      declsClosed := dc
       fingerprints := FingerprintsValidFor.empty freshFp
       constant := ⟨notRecording, written⟩
     }
@@ -15290,7 +15299,8 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
     (initial : parse.Input.new threads = .ok init)
     (fresh : FreshLoadedFields init out) (quiet : k.Quiescent)
     (packed : RepPacked out rows) (live : EnvOK out.t out.env synthetic.Context.LIVE rows)
-    (partialShape : PartialShape out.env) (views : RepViews out (k.loadBootstrap root) rows)
+    (partialShape : PartialShape out.env) (declsClosed : DeclsClosed out.t out.env)
+    (views : RepViews out (k.loadBootstrap root) rows)
     (cached : CachedContextOK out) (fp : FingerprintsValidFor out out.fingerprints)
     (journal : EnvJournaled out.env (List.nil : List env.Environment)) (undo : BootstrapViewUndoClear out)
     (written : out.env.written = none) :
@@ -15376,6 +15386,7 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
       poolPhys := fun st mem => by simp [stores] at mem
       entry := entry
       literals := ⟨fun eq => ?_, fun u _ dep _ => ?_⟩
+      declsClosed := declsClosed
       fingerprints := fp
       constant := ⟨notRecordingOut, written⟩
     }
@@ -15919,6 +15930,47 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     rw [termKeep, envKeep]
     exact loaded.live
   have partialShape : PartialShape plain.env := envKeep.symm ▸ loaded.partialShape
+  have declsClosedPlain : DeclsClosed plain.t plain.env := by
+    have hcells : termCell plain.t.scope = termCell s₀.t.scope := by
+      funext i
+      cases h : termCell s₀.t.scope i with
+      | none =>
+        cases h' : termCell plain.t.scope i with
+        | none => rfl
+        | some nd => rw [termsEq.1 i nd h'] at h; cases h
+      | some nd => exact termsEq.2.1 i nd h
+    have hdecls : ∀ n, lookupDeclInMap plain.env.decls n = lookupDeclInMap s₀.env.decls n := fun n =>
+      (packed.envRows.map n).trans (hrep₀.packed.envRows.map n).symm
+    have hkeyCells : arenaCell plain.env.name_keys = arenaCell s₀.env.name_keys := by
+      funext i
+      rw [arenaCell_eq_vals packed.keys.keys.tables.2.1,
+        arenaCell_eq_vals hrep₀.packed.keys.keys.tables.2.1, namesEq.2]
+    have hnameCells : arenaCell plain.env.names = arenaCell s₀.env.names := by
+      funext i
+      rw [arenaCell_eq_vals packed.keys.keys.tables.1,
+        arenaCell_eq_vals hrep₀.packed.keys.keys.tables.1, namesEq.1]
+    have hspellFixed : ∀ nm ∈ fixedSpellings, Spelled s₀.env nm → Spelled plain.env nm := by
+      rintro nm hmem ⟨n, d, hnm, hkey, hrow⟩
+      have hname0 := hrep₀.packed.keys.keys.tables.2.2.2.2.2.1 _ n hnm
+      refine ⟨n, d, packed.keys.keys.spelling nm hmem n _ (hkeyCells.symm ▸ hkey) (hnameCells.symm ▸ hname0),
+        hkeyCells.symm ▸ hkey, (hdecls n).trans hrow⟩
+    exact {
+      partialShape := partialShape
+      consts := fun m d hd root hr n hc' => by
+        obtain ⟨d', hd'⟩ := hrep₀.caches.declsClosed.consts m d ((hdecls m).symm.trans hd) root hr n (by rwa [hcells] at hc')
+        exact ⟨d', (hdecls n).trans hd'⟩
+      blockMeta := fun m d hd n hn => by
+        obtain ⟨d', hd'⟩ := hrep₀.caches.declsClosed.blockMeta m d ((hdecls m).symm.trans hd) n hn
+        exact ⟨d', (hdecls n).trans hd'⟩
+      nat := fun m d hd root hr e₀ k hb hc' nm hnm =>
+        hspellFixed nm (by simp [natLitNames, fixedSpellings] at hnm ⊢; tauto)
+          (hrep₀.caches.declsClosed.nat m d ((hdecls m).symm.trans hd) root hr e₀ k
+            (by rwa [hcells] at hb) (by rwa [hcells] at hc') nm hnm)
+      str := fun m d hd root hr e₀ x hb hc' nm hnm =>
+        hspellFixed nm (by simp [strLitNames, natLitNames, fixedSpellings] at hnm ⊢; tauto)
+          (hrep₀.caches.declsClosed.str m d ((hdecls m).symm.trans hd) root hr e₀ x
+            (by rwa [hcells] at hb) (by rwa [hcells] at hc') nm hnm)
+    }
   have journalPlain : EnvJournaled plain.env (List.nil : List env.Environment) := envKeep.symm ▸ journal
   have writtenPlain : plain.env.written = none := envKeep.symm ▸ written
   refine ⟨rfl, toolchainEq, ⟨g₀.rows, List.nil⟩, ?_, ?_, ?_⟩
@@ -15926,12 +15978,12 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
   · rw [rootShape]; cases isRoot <;> exact namesEq
   · rw [rootShape]
     cases isRoot
-    · exact bootstrapRepAfterViews made fresh hq₀ packed live partialShape views cached (FingerprintsValidFor.empty fps) journalPlain undo writtenPlain
+    · exact bootstrapRepAfterViews made fresh hq₀ packed live partialShape declsClosedPlain views cached (FingerprintsValidFor.empty fps) journalPlain undo writtenPlain
     · have freshRoot : FreshLoadedFields init { plain with root := true } := by
         exact congrArg (fun s : parse.Input => {s with root := true}) fresh
       have rootUndo : BootstrapViewUndoClear {plain with root := true} :=
         ⟨undo.modules, undo.ordinals, undo.artifacts, undo.copies, undo.copyOf, undo.owners⟩
-      exact bootstrapRepAfterViews made freshRoot hq₀ (bootstrapRootPacked packed) live partialShape
+      exact bootstrapRepAfterViews made freshRoot hq₀ (bootstrapRootPacked packed) live partialShape declsClosedPlain
         (bootstrapRootViews views) cached (FingerprintsValidFor.empty fps) journalPlain rootUndo writtenPlain
 
 end
