@@ -6158,9 +6158,10 @@ private def RecShapeTarget (sc : scope_backend.Storage) (target : U32) (n : Nat)
 
 /-- S4's recursive-field receipts: each constructor's slot in its family and field count, and for each recursive
 field the stored handle (`check_ctor`'s `Checker.bind`, `inductive.rs:1583-1587`) with its argument count, its
-binder count and head (`RecShapeTarget`), and its denotation: exactly the `recShapeT` that `BlockGeneratorInput`
-builds for that field from the parameters, the earlier fields, the field's own arguments, the family's head at the
-block's universes and the exit's indices. -/
+binder count and head (`RecShapeTarget`), and its denotation: the `recShapeT` over the parameters, the earlier fields
+at their unannotated domains (`check_ctor` binds the local of `unannotated(ck, a)`, `trees.unannotated`), the field's own
+arguments, the family's head at the block's universes and the exit's indices. S6 relates it to `BlockGeneratorInput`'s
+shape over the written domains: opening the shared prefix erases the earlier fields' annotations. -/
 private def BlockCtorShapes {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
     (cur : parse.Input) (ps : List Model.Name) (P : List OpenBinderT) (priv : Nat → Model.Name)
     (trees : BlockOpenedCtors roots) (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
@@ -6180,7 +6181,8 @@ private def BlockCtorShapes {b : BlockDecl} {reg : Registry} {roots : BlockExpan
             RecShapeTarget cur.t.scope target (b.params + x.val + args.val) i.d.name) ∧
           ∃ (hd : SessionHead) (tm : Model.Term), memberHeadT b reg t = some hd ∧
             GenTerm.toTerm? ((recShapeT (P.map OpenBinderT.toGen)
-              (((trees.fields j c).take x.val).map OpenBinderT.toGen)
+              (((((trees.fields j c).take x.val).map Prod.fst).zip ((trees.unannotated j c).take x.val)).map
+                OpenBinderT.toGen)
               ((trees.args j c x).map OpenBinderT.toGen)
               (OpenTermH.const (Model.SessionHead.toGen hd) (ps.map ULevel.param))
               (indices.map OpenTerm.toGen)).mapHead (GenHead.name ∘ GenHead.close priv)) = some tm ∧
