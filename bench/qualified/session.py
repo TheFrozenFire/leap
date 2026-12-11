@@ -71,7 +71,7 @@ def suite(arm, p, d):
     """One arm's cold and then warm build of project P into D: [(cache, record)]."""
     d.mkdir(parents=True)
     if arm == 'stock':
-        r = run('python3', '-B', repo / 'bench/stock-wall.py', p, d / 'stock-wall.json', 1,
+        r = run('python3', '-B', repo / 'bench/stock-wall.py', p, d / 'stock-wall.json',
                 stdout=open(d / 'stock.log', 'w'), stderr=subprocess.STDOUT)
         if r.returncode != 0 or not (d / 'stock-wall.json').exists():
             return [(c, {'ok': False, 'why': f'stock-wall.py exited {r.returncode}'}) for c in ('cold', 'warm')]
