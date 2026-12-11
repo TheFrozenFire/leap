@@ -606,6 +606,74 @@ theorem save_decls_reply_spec {s : parse.Input} {g : RepGhost} {reply : DeclMapR
     ev'.compact_name_intern = s.env.compact_name_intern := by
   sorry
 
+/-- Releasing the sole reference to a ledger holder removes its entry. -/
+private theorem mapLedger_release_singleton {ledger ledger' : env.MapLedger} {label : U64}
+    (holders : ledger.holders.val = [(label, 1#usize)])
+    (call : env.MapLedger.release ledger label = Result.ok ledger') : ledger'.holders.val = [] := by
+  let inst := core.slice.index.SliceIndexUsizeSlice (U64 × Usize)
+  have readEq : Slice.index_usize ledger.holders.slice 0#usize = Result.ok (label, 1#usize) := by
+    have sliceVal : ledger.holders.slice.val = [(label, 1#usize)] := holders
+    simp [Slice.index_usize, sliceVal]
+  have lenEq : alloc.vec.Vec.len ledger.holders = 1#usize := by
+    apply UScalar.eq_of_val_eq
+    simp [alloc.vec.Vec.len, holders]
+  have entryEq : env.MapLedger.entry ledger label = Result.ok (some 0#usize) := by
+    show Kernel.env.MapLedger.entry_loop ledger label 0#usize = _
+    rw [Kernel.env.MapLedger.entry_loop.eq_def, lenEq]
+    rw [ite_eq_left (show 0#usize < 1#usize by decide)]
+    change Std.bind (Slice.index_usize ledger.holders.slice 0#usize) _ = _
+    rw [readEq, bind_ok]
+    simp
+  let write (p : U64 × Usize) : alloc.vec.Vec (U64 × Usize) :=
+    { slice := Slice.set ledger.holders.slice 0#usize p }
+  have mutEq : alloc.vec.Vec.index_mut inst ledger.holders 0#usize = Result.ok ((label, 1#usize), write) := by
+    unfold alloc.vec.Vec.index_mut
+    change Std.bind (Slice.index_mut_usize ledger.holders.slice 0#usize) _ = _
+    unfold Slice.index_mut_usize
+    simp only [readEq, bind_tc_ok, bind_ok]
+    rfl
+  have subEq : lift (Usize.wrapping_sub 1#usize 1#usize) = Result.ok 0#usize := by
+    change Result.ok ((1#usize).wrapping_sub 1#usize) = _
+    congr 1
+    apply UScalar.eq_of_val_eq
+    simp [UScalar.wrapping_sub_val_eq]
+    have sizePositive : 0 < Usize.size := by
+      rw [Usize.size]
+      exact Nat.pow_pos (by decide)
+    rw [show 1 + (Usize.size - 1) = Usize.size by omega, Nat.mod_self]
+  let updated := write (label, 0#usize)
+  have updatedVal : updated.val = [(label, 0#usize)] := by
+    change (Slice.set ledger.holders.slice 0#usize (label, 0#usize)).val = _
+    have sliceVal : ledger.holders.slice.val = [(label, 1#usize)] := holders
+    simp [Slice.set, Slice.setAtNat, sliceVal]
+  have checkEq : alloc.vec.Vec.index inst updated 0#usize = Result.ok (label, 0#usize) := by
+    change Slice.index_usize updated.slice 0#usize = _
+    have sliceVal : updated.slice.val = [(label, 0#usize)] := updatedVal
+    simp [Slice.index_usize, sliceVal]
+  unfold env.MapLedger.release at call
+  simp only [entryEq, core.option.Option.expect, ofOption, bind_ok] at call
+  change Std.bind (alloc.vec.Vec.index_mut inst ledger.holders 0#usize) _ = _ at call
+  rw [mutEq, bind_ok] at call
+  change Std.bind (lift (Usize.wrapping_sub 1#usize 1#usize)) _ = _ at call
+  rw [subEq, bind_ok] at call
+  change Std.bind (alloc.vec.Vec.index inst updated 0#usize) _ = _ at call
+  rw [checkEq, bind_ok] at call
+  change (if 0#usize = 0#usize then _ else _) = _ at call
+  rw [ite_eq_left rfl] at call
+  obtain ⟨⟨_, remaining⟩, removed, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  cases Result.ok_injective finish
+  change remaining.val = []
+  let singleton := alloc.vec.Vec.from [(label, 0#usize)] (by
+    rw [← updatedVal]
+    exact updated.property)
+  have updatedEq := alloc.vec.Vec.ext updated singleton updatedVal
+  change alloc.vec.Vec.swap_remove alloc.alloc.Global updated 0#usize = _ at removed
+  rw [updatedEq] at removed
+  unfold alloc.vec.Vec.swap_remove at removed
+  simp [singleton, alloc.vec.Vec.from] at removed
+  cases Result.ok_injective removed
+  rfl
+
 /-- Pure source lemma for `env.Environment.restore_decls` (`Funs.lean:74262-74292`, no
 `Arc.get_mut` site): handles both `saved.map = none` (`Map.rollback`) and `saved.map = some map`
 (`MapLedger.release` + swap back), restoring `EnvRows e' g.rows`, `EnvJournaled` (using the
@@ -627,7 +695,52 @@ theorem restore_decls_ok {s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
     e'.names = s₂.env.names ∧ e'.name_keys = s₂.env.name_keys ∧
     e'.written = s₂.env.written ∧ e'.names_ledger = s₂.env.names_ledger ∧
     e'.compact_name_intern = s₂.env.compact_name_intern := by
-  sorry
+  have mode := hp₂.saveMode.2
+  unfold env.Environment.restore_decls at hcall
+  cases path : saved.map with
+  | none =>
+    rw [path] at hcall mode
+    obtain ⟨undoDepth, noHolders⟩ := mode
+    obtain ⟨_, _, asserted⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨depth, depthEq, depthRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok asserted
+    simp only [alloc.sync.Arc.make_mut, bind_ok] at depthRun
+    obtain ⟨rolled, rollbackRun, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok depthRun
+    cases Result.ok_injective finish
+    have sameDepth : depth = s.env.saved_decls_undo := by
+      change Result.ok (Usize.wrapping_sub s₂.env.saved_decls_undo 1#usize) = Result.ok depth at depthEq
+      rw [← Result.ok_injective depthEq]
+      apply UScalar.eq_of_val_eq
+      change (UScalar.wrapping_sub s₂.env.saved_decls_undo 1#usize).val = _
+      rw [UScalar.wrapping_sub_val_eq, UScalar.size_UScalarTyUsize, undoDepth]
+      have sizePositive : 0 < Usize.size := by
+        rw [Usize.size]
+        exact Nat.pow_pos (by decide)
+      have bound : s.env.saved_decls_undo.val < Usize.size := by scalar_tac
+      rw [show s.env.saved_decls_undo.val + 1 + (Usize.size - (1#usize).val) =
+        s.env.saved_decls_undo.val + Usize.size by simp; omega, Nat.add_mod, Nat.mod_self,
+        Nat.add_zero, Nat.mod_mod, Nat.mod_eq_of_lt bound]
+    rw [EnvJournaledDuringSave, path] at hjour₂
+    obtain ⟨journal, flat, entryFlat, names, namesFlat, intern, internFlat, prefixes⟩ := hjour₂
+    obtain ⟨restoredJournal, overlayEq, flatEq⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 journal rollbackRun
+    have lookups : ∀ n, lookupDeclInMap rolled n = lookupDeclInMap s.env.decls n := fun n =>
+      map_get_snap _ _ _ _ _ _ (B := core.borrow.Borrow.Blanket U32) (fun _ => rfl) lawfulEq_u32
+        (congrArg Prod.fst overlayEq) (flatEq.trans entryFlat.symm) n
+    refine ⟨hrows0.restore lookups rfl, ?_, sameDepth, noHolders, rfl, rfl, rfl, rfl, rfl⟩
+    exact ⟨restoredJournal, fun e hm => (flat e hm).trans flatEq.symm,
+      names, namesFlat, intern, internFlat, pairwise_snoc_replace prefixes rfl rfl⟩
+  | some original =>
+    rw [path] at hcall mode
+    obtain ⟨depth, rfl, holder⟩ := mode
+    obtain ⟨ledger, ledgerRun, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    have empty := mapLedger_release_singleton
+      (ledger := { s₂.env.decls_ledger with label := saved.label }) holder ledgerRun
+    cases Result.ok_injective finish
+    rw [EnvJournaledDuringSave, path] at hjour₂
+    obtain ⟨decls, declsFlat, _, _, _, _, _⟩ := hjour0
+    obtain ⟨_, _, names, namesFlat, intern, internFlat, prefixes⟩ := hjour₂
+    exact ⟨hrows0.restore (fun _ => rfl) rfl, ⟨decls, declsFlat,
+      names, namesFlat, intern, internFlat, pairwise_snoc_replace prefixes rfl rfl⟩,
+      depth, empty, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Pure source lemma for `env.Environment.discard_decls` (`Funs.lean:74150-74171`, no
 `Arc.get_mut` site): handles both `saved.map = none` (`Map.commit`) and `saved.map = some map`
