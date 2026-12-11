@@ -208,23 +208,5 @@ theorem simpleReplies_of_stateless {closures : PureClosures} {owner : Option Inp
   | cons r cs ih =>
     exact .cons (h r List.mem_cons_self σ) (ih (fun x hx => h x (List.mem_cons_of_mem _ hx)))
 
-/-- A public return whose coarse cursor uses only keys that keep the reply state: the cursor obeys the simple host's
-rules from every reply state, on a well-behaved host. -/
-theorem Run.pureEntry_stateless (hH : WellBehavedHost H) (r : Run b H) {j : Nat} (hj : j < r.log.length)
-    {owner : Activation r.p} {c : Call} {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
-    (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) (E : CoarseEntry c a)
-    (same : Body.SameHistories (sessionEntryCode c a).body (E.body.expand Twin.fineOp)) :
-    ∃ cs, pureSessionProgram.entry c (SessionArgs.toSimple c a) cs =
-        .ok (simplePack c (SessionArgs.toSimple c a) ret (SessionWriteback.toSimple c a ret out), []) ∧
-      (AllReplies (fun x : ReplyAt pureSignature => keepsReplyState x.site = true) cs →
-        ∀ σ, SimpleReplies pureSessionProgram.closures (Call.targetInput c) σ cs σ) := by
-  obtain ⟨cs, hentry, hreal⟩ := r.pureEntry hj hl E same
-  refine ⟨cs, hentry, fun hst σ => simpleReplies_of_stateless ?_ σ⟩
-  have hrow := r.cursor_fineRowOK hH (Nat.le_of_lt hj) owner
-  have key := RealizedBy.allReplies (P := fun x : ReplyAt pureSignature => keepsReplyState x.site = true → ∀ σ,
-      ReplyOK pureSessionProgram.closures (Call.targetInput c) σ x σ)
-    (fun k a q v mid run hq t hk σ =>
-      fineOp_replyOK_stateless pureSessionProgram.closures (Call.targetInput c) hk run hq σ t) hreal hrow
-  exact fun x hx => key x hx (hst x hx)
 
 end Leap.EndStatement

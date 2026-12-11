@@ -1664,22 +1664,24 @@ private theorem Run.returnSite_shows_read (r : Run b H) {j : Nat} (hj : j < r.lo
 `(coarseEntry c0 a0).body.expand Twin.fineOp`. -/
 structure LiveHandle (r : Run b H) (owner : Activation r.p) (c0 : Call) (a0 : SessionArgs c0)
     (h : WorkHandle) (work : parse.Work) where
-  p_ch : Nat
-  p_mx : Nat
-  hch_lt_mx : p_ch < p_mx
-  hmx_lt : p_mx < r.log.length
-  tx : std.sync.mpsc.Sender WorkerValue
-  rx : std.sync.mpsc.Receiver WorkerValue
-  t_ch : Nat
-  t_mx : Nat
-  hlog_ch : r.log[p_ch]'(by omega) = ⟨owner, .returnSite ⟨.channelNew .result, (), (tx, rx), t_ch⟩⟩
-  hlog_mx : r.log[p_mx]'hmx_lt = ⟨owner, .returnSite ⟨.mutexNew .handle, rx, h, t_mx⟩⟩
-  c : parse.checkers.Checkers
-  res : PureSite.Reply .checkersRun → (coarseEntry c0 a0).body.Frame
-  hsteps : StepsTo ((coarseEntry c0 a0).body.expand Twin.fineOp).step
+  channelPos : Nat
+  mutexPos : Nat
+  channelPos_lt_mutexPos : channelPos < mutexPos
+  mutexPos_lt_log : mutexPos < r.log.length
+  resultTx : std.sync.mpsc.Sender WorkerValue
+  resultRx : std.sync.mpsc.Receiver WorkerValue
+  channelTicket : Nat
+  mutexTicket : Nat
+  log_channelNew :
+    r.log[channelPos]'(by omega) = ⟨owner, .returnSite ⟨.channelNew .result, (), (resultTx, resultRx), channelTicket⟩⟩
+  log_mutexNew :
+    r.log[mutexPos]'mutexPos_lt_log = ⟨owner, .returnSite ⟨.mutexNew .handle, resultRx, h, mutexTicket⟩⟩
+  checkers : parse.checkers.Checkers
+  cont : PureSite.Reply .checkersRun → (coarseEntry c0 a0).body.Frame
+  stepsTo_checkersRun : StepsTo ((coarseEntry c0 a0).body.expand Twin.fineOp).step
     (.caller (coarseEntry c0 a0).body.entry)
-    (cursorFor owner (r.log.take p_ch))
-    (.inOp .checkersRun (c, work) res (Twin.fineOp .checkersRun (c, work)).entry) []
+    (cursorFor owner (r.log.take channelPos))
+    (.inOp .checkersRun (checkers, work) cont (Twin.fineOp .checkersRun (checkers, work)).entry) []
 
 private theorem workRunCoarseSite_cases {s : PureSite} (h : workRunCoarseSite s = true)
     (hnpg : ∀ k, s ≠ .pagesGet k) :
@@ -1804,7 +1806,7 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
     {owner : Activation r.p} {c0 : Call} {a0 : SessionArgs c0}
     (habi_owner : ∃ anc f, ⟨owner, anc, .abi c0 a0, f⟩ ∈ (r.states j).activations.stack owner.lane)
     {h : WorkHandle} {work : parse.Work}
-    (lh : LiveHandle r owner c0 a0 h work) (hlh_lt : lh.p_mx < p_cur)
+    (lh : LiveHandle r owner c0 a0 h work) (hlh_lt : lh.mutexPos < p_cur)
     {q mid : Cursor Generated.signature} {res : WorkerValue}
     (hrun : (Twin.fineOp .handleWait h).eval (Twin.fineOp .handleWait h).entry q = ok (.Ok res, mid))
     (hcur : cursorFor owner (r.log.take j) = cursorFor owner (r.log.take p_cur) ++ q) :
@@ -1815,13 +1817,13 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
   obtain ⟨mxR, rx', t₁, t₂, rfl, hmxR⟩ := handleWait_fine hrun
   obtain ⟨p_mi, hmi_ge, hmi_lt, hlog_mi, -, hrem_mi⟩ := cursorFor_split_head owner r.log hpj hj hcur
   obtain ⟨p_rv, hrv_ge, hrv_lt, hlog_rv, -, -⟩ := cursorFor_split_head owner r.log (by omega) hj hrem_mi
-  have hrx_eq : rx' = lh.rx := by
-    have hmi_res := r.handleMutex_intoInner hH (show lh.p_mx < p_mi by omega) (by omega) lh.hlog_mx hlog_mi
+  have hrx_eq : rx' = lh.resultRx := by
+    have hmi_res := r.handleMutex_intoInner hH (show lh.mutexPos < p_mi by omega) (by omega) lh.log_mutexNew hlog_mi
     rcases hmxR with h1 | h1 <;> rcases hmi_res with h2 | h2 <;> rw [h1] at h2 <;> cases h2 <;> rfl
   subst hrx_eq
-  have hch_lt_mx := lh.hch_lt_mx
+  have hch_lt_mx := lh.channelPos_lt_mutexPos
   obtain ⟨p_send, hch_lt_send, hsend_lt_rv, thr, tk_s, hlog_send⟩ :=
-    r.resultChannel_origin hH (show lh.p_ch < p_rv by omega) (by omega) lh.hlog_ch hlog_rv
+    r.resultChannel_origin hH (show lh.channelPos < p_rv by omega) (by omega) lh.log_channelNew hlog_rv
   have hp_send_lt : p_send < r.log.length := by omega
   obtain ⟨_, e_thr, evs_thr, f_thr, res_thr, _, _, hrep_thr, hpref_thr, hread_thr⟩ :=
     r.returnSite_shows_read hp_send_lt hlog_send
@@ -1846,7 +1848,7 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
     obtain ⟨p_trecv, hp_trecv_take, rfl⟩ := List.getElem_of_mem hl_tr_mem
     have hp_trecv_lt : p_trecv < p_send := by simp only [List.length_take] at hp_trecv_take; omega
     rw [List.getElem_take] at hdr_tr
-    have hlog_trecv : r.log[p_trecv]'(by omega) = ⟨thr, .returnSite ⟨.recv .task, queue, .Ok (.Check work' lh.tx), t_rv⟩⟩ := by
+    have hlog_trecv : r.log[p_trecv]'(by omega) = ⟨thr, .returnSite ⟨.recv .task, queue, .Ok (.Check work' lh.resultTx), t_rv⟩⟩ := by
       generalize hlb : r.log[p_trecv]'(by omega) = lab at hdr_tr
       obtain ⟨act', obs'⟩ := lab
       cases obs' <;> simp only [directReply, reduceCtorEq] at hdr_tr
@@ -1858,17 +1860,17 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
       r.taskChannel_origin hH (by omega) hlog_trecv
     obtain ⟨c1, a1, anc1, f1, p_ch', hp_ch'_lt, rx'', t_ch', c', res_cr, hmem1, hlog_ch', hsteps'⟩ :=
       abi_sendTask_origin hH r (by omega) hlog_tsend
-    have hp_ch_eq : p_ch' = lh.p_ch :=
-      r.channelNew_tx_unique hH (by omega) (by omega) hlog_ch' lh.hlog_ch rfl
+    have hp_ch_eq : p_ch' = lh.channelPos :=
+      r.channelNew_tx_unique hH (by omega) (by omega) hlog_ch' lh.log_channelNew rfl
     subst hp_ch_eq
     have hact_eq : act = owner := by
-      have := hlog_ch'.symm.trans lh.hlog_ch
+      have := hlog_ch'.symm.trans lh.log_channelNew
       exact congrArg Label.activation this
     subst act
     obtain ⟨anc0, f0, hmem0⟩ := habi_owner
     obtain ⟨rfl, ha1⟩ := r.abi_entry_unique (by omega) hj hmem1 hmem0
     cases eq_of_heq ha1
-    -- Both `lh.hsteps` and `hsteps'` reach the first read (`.channelNew .result`) on `cursorFor owner (r.log.take lh.p_ch)`
+    -- Both `lh.stepsTo_checkersRun` and `hsteps'` reach the first read (`.channelNew .result`) on `cursorFor owner (r.log.take lh.channelPos)`
     have hnext_run : ∀ (cx : parse.checkers.Checkers) (wx : parse.Work)
         (resx : PureSite.Reply .checkersRun → (coarseEntry c1 a1).body.Frame),
         ∃ k a rfn, ((coarseEntry c1 a1).body.expand Twin.fineOp).next
@@ -1876,9 +1878,9 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
       intro cx wx resx
       exact ⟨.channelNew .result, (), _, rfl⟩
     obtain ⟨k1, arg1, rf1, hn1⟩ := hnext_run c' work' res_cr
-    obtain ⟨k2, arg2, rf2, hn2⟩ := hnext_run lh.c work lh.res
-    have hfr_eq := stepsTo_read_unique (pre := cursorFor owner (r.log.take lh.p_ch)) (suf₁ := []) (suf₂ := [])
-      (by simpa using hsteps') hn1 (by simpa using lh.hsteps) hn2
+    obtain ⟨k2, arg2, rf2, hn2⟩ := hnext_run lh.checkers work lh.cont
+    have hfr_eq := stepsTo_read_unique (pre := cursorFor owner (r.log.take lh.channelPos)) (suf₁ := []) (suf₂ := [])
+      (by simpa using hsteps') hn1 (by simpa using lh.stepsTo_checkersRun) hn2
     have hwork_eq : work' = work := by
       cases hfr_eq
       rfl
@@ -1947,7 +1949,7 @@ theorem Run.handleWait_replyOK (hH : WellBehavedHost H) (r : Run b H)
     {owner : Activation r.p} {c0 : Call} {a0 : SessionArgs c0}
     (habi_owner : ∃ anc f, ⟨owner, anc, .abi c0 a0, f⟩ ∈ (r.states j).activations.stack owner.lane)
     {h : WorkHandle} {work : parse.Work}
-    (lh : LiveHandle r owner c0 a0 h work) (hlh_lt : lh.p_mx < p_cur)
+    (lh : LiveHandle r owner c0 a0 h work) (hlh_lt : lh.mutexPos < p_cur)
     {q mid : Cursor Generated.signature} {ret : PureSite.Reply .handleWait}
     (hrun : (Twin.fineOp .handleWait h).eval (Twin.fineOp .handleWait h).entry q = ok (ret, mid))
     (hcur : cursorFor owner (r.log.take j) = cursorFor owner (r.log.take p_cur) ++ q)
@@ -1977,7 +1979,7 @@ theorem Run.checkersRun_liveHandle (r : Run b H)
     (hrun : (Twin.fineOp .checkersRun (c, work)).eval (Twin.fineOp .checkersRun (c, work)).entry q = ok (.Ok h, mid))
     (hcur : cursorFor owner (r.log.take j) = cursorFor owner (r.log.take p_cur) ++ q) :
     ∃ (p_next : Nat) (lh : LiveHandle r owner c0 a0 h work),
-      p_cur ≤ lh.p_mx ∧ lh.p_mx < p_next ∧ p_next ≤ j ∧
+      p_cur ≤ lh.mutexPos ∧ lh.mutexPos < p_next ∧ p_next ≤ j ∧
       cursorFor owner (r.log.take j) = cursorFor owner (r.log.take p_next) ++ mid := by
   obtain ⟨tx, rx, t_ch, q1, startRes, q2, rfl, hstart, hcases⟩ := checkersRun_fine hrun
   rcases hcases with ⟨_, _, hcontra, _⟩ | ⟨rfl, h', t_mx, rfl, hh⟩
@@ -2006,11 +2008,11 @@ theorem Run.checkersRun_replyOK (hH : WellBehavedHost H) (r : Run b H)
     (hrun : (Twin.fineOp .checkersRun (c, work)).eval (Twin.fineOp .checkersRun (c, work)).entry q = ok (ret, mid))
     (hcur : cursorFor owner (r.log.take j) = cursorFor owner (r.log.take p_cur) ++ q)
     (ownerInput : Option InputId) (σ : ReplyState)
-    (hlives : ∀ hw ∈ σ.handles, ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.p_mx < p_cur) (t : Nat) :
+    (hlives : ∀ hw ∈ σ.handles, ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.mutexPos < p_cur) (t : Nat) :
     match ret with
     | .Ok h =>
         ∃ (p_next : Nat) (lh : LiveHandle r owner c0 a0 h work),
-          p_cur ≤ p_next ∧ p_next ≤ j ∧ lh.p_mx < p_next ∧
+          p_cur ≤ p_next ∧ p_next ≤ j ∧ lh.mutexPos < p_next ∧
           cursorFor owner (r.log.take j) = cursorFor owner (r.log.take p_next) ++ mid ∧
           ReplyOK pureSessionProgram.closures ownerInput σ ⟨.checkersRun, (c, work), .Ok h, t⟩
             { σ with handles := (h, work) :: σ.handles }
@@ -2030,9 +2032,9 @@ theorem Run.checkersRun_replyOK (hH : WellBehavedHost H) (r : Run b H)
     have hfresh : ∀ hw ∈ σ.handles, hw.1 ≠ h := by
       intro hw hhw_mem hhw_eq
       obtain ⟨lh', hlh'_lt⟩ := hlives hw hhw_mem
-      have hne := r.handle_cells_ne hH (show lh'.p_mx < lh.p_mx by omega)
-        (by rw [List.getElem?_eq_getElem lh'.hmx_lt]; exact congrArg some lh'.hlog_mx)
-        (by rw [List.getElem?_eq_getElem lh.hmx_lt]; exact congrArg some lh.hlog_mx)
+      have hne := r.handle_cells_ne hH (show lh'.mutexPos < lh.mutexPos by omega)
+        (by rw [List.getElem?_eq_getElem lh'.mutexPos_lt_log]; exact congrArg some lh'.log_mutexNew)
+        (by rw [List.getElem?_eq_getElem lh.mutexPos_lt_log]; exact congrArg some lh.log_mutexNew)
       exact hne (by rw [hhw_eq])
     exact ⟨p_next, lh, by omega, hpnext_le, hpmx_lt, hrem, .runOk hfresh⟩
 
