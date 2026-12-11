@@ -6152,9 +6152,9 @@ private def BlockSupportAt (host : Pred) (ν : Renaming) (ps : List Model.Name)
 
 /-- The expression `check_ctor` stores for a recursive field (`Checker.bind` over the opened parameters, the earlier
 fields and the field's arguments, `inductive.rs:1583-1587`): `n` leading `Π`s over a spine headed by the constant
-`name`, which `minor_premises` reopens by telescope and reads with `ind_app` (`:1797-1814`). -/
-private def RecShapeTarget (sc : scope_backend.Storage) (target : U32) (n : Nat) (name : U32) : Prop :=
-  ∃ body hd as ls, PeelsPis sc n target body ∧ SpineOf sc body hd as ∧ termCell sc hd.val = some (.Const name ls)
+`family`, which `minor_premises` reopens by telescope and reads with `ind_app` (`:1797-1814`). -/
+private def RecShapeTarget (sc : scope_backend.Storage) (target : U32) (n : Nat) (family : U32) : Prop :=
+  ∃ body hd args ls, PeelsPis sc n target body ∧ SpineOf sc body hd args ∧ termCell sc hd.val = some (.Const family ls)
 
 private def BlockCtorShapes {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
     (sc : scope_backend.Storage)
