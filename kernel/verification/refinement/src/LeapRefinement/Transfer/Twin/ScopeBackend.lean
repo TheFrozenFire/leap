@@ -1091,4 +1091,25 @@ theorem scope_backend.Storage.meta_of_src {own : Option InputId} {self : scope_b
              rw [hc3', bind_ok]
              exact (body_lift_ok h).1)))
 
+/-- A returning twin run of `Storage::push_node_slow` is the source's node push. -/
+theorem scope_backend.Storage.push_node_slow_src {own : Option InputId} {self : scope_backend.Storage}
+    {node : expr_ast.Node} {leaf : Bool} {q rest : Cursor pureSignature}
+    {r : Option U32 × scope_backend.Storage}
+    (hwp : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.push_node_slow self node leaf).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.push_node_slow self node leaf).entry q = ok (r, rest)) :
+    scope_backend.Storage.push_node_slow self node leaf = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.push_node_slow.eq_body] at h
+  unfold scope_backend.Storage.push_node_slow
+  obtain ⟨m, mid, hm, h⟩ := body_bind_ok h
+  have hm' : scope_backend.Storage.meta_of self node leaf = ok m :=
+    scope_backend.Storage.meta_of_src hwp hwfb hwm hq hm
+  obtain ⟨p, hp⟩ := body_prefix _ _ hm
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hp ▸ hq)
+  rw [hm', bind_ok]
+  cases m with
+  | none => exact (body_lift_ok h).1
+  | some val => exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
