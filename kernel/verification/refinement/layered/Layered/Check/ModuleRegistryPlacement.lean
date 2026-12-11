@@ -31,10 +31,10 @@ theorem LocalUniversesOK.packed {arena : verified_arena.Arena level_ast.Univ}
   obtain ⟨⟨source, sourceFlag⟩, selected, stored⟩ := Option.bind_eq_some_iff.mp (Result.ok_injective read)
   by_cases fits : source.val < bound.val
   · obtain ⟨rfl, rfl⟩ : source = key ∧ sourceFlag = flag := by
-      simpa [storage.packed.MappedArtifactRows.boundedId, fits] using stored
+      simpa [boundedId, fits] using stored
     obtain ⟨sourceAt, flagAt⟩ := List.getElem?_zip_eq_some.mp selected
     exact valid.2 index.val source sourceFlag sourceAt flagAt
-  · simp [storage.packed.MappedArtifactRows.boundedId, fits] at stored
+  · simp [boundedId, fits] at stored
 
 theorem ReplayBinds.imported_universes {opened replayed : parse.Input}
     {reader : parse.artifact.wire.Reader} {arg : parse.artifact.Module}

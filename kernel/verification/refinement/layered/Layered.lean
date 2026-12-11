@@ -218,6 +218,13 @@ import Layered.Check.JobsReady
 import Layered.Check.ModuleDirectImports
 import Layered.Check.ModuleManifestWrites
 import Layered.Check.ModuleOwnerJournal
+import Layered.Check.ModulePacked
+import Layered.Check.ModulePayloadReads
+import Layered.Check.ModulePayloadWrites
+import Layered.Check.ModuleSectionWrites
+import Layered.Check.ModuleTermPlacement
+import Layered.Check.ModuleStructuralPlacement
+import Layered.Check.ModuleInstallRows
 import Layered.Stateful.PackedArenas
 import Layered.Stateful.RepStep
 import Layered.Stateful.EqualSound
