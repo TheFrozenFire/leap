@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Terms.Store
 public import LeapRefinement.Transfer.Twin.Declaration
+public import LeapRefinement.Transfer.Twin.Env
 public import LeapRefinement.Transfer.Twin.ScopeBackendM4
 
 /-! Source transfers for the checks that lower and validate declarations. -/
@@ -261,6 +262,44 @@ theorem parse.Input.check_closed_src {s : parse.Input} {n root : U32}
   · replace afterFree := (body_dite_neg hasFree).symm.trans afterFree
     rw [ite_eq_right hasFree]
     exact (body_lift_ok afterFree).1
+
+private theorem has_root_loop_src {s : env.Environment} {n : U32} {root : Str}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (keys : ArenaWF s.name_keys) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.env.Environment.has_root_loop root s n).eval
+      (Twin.Body.Kernel.env.Environment.has_root_loop root s n).entry q = ok (out, rest)) :
+    env.Environment.has_root_loop root s n = ok out := by
+  rw [Twin.Body.Kernel.env.Environment.has_root_loop.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : Str × env.Environment × U32) q (out : Bool) (_ : Cursor pureSignature) =>
+      ArenaWF p.2.1.name_keys → AllReplies (LegalReply pureSessionProgram.closures o) q →
+        env.Environment.has_root_loop p.1 p.2.1 p.2.2 = ok out)
+    _ ?_ () (root, s, n) q out rest run keys legal
+  intro _ ⟨root, s, n⟩ cc ih cursor out tail run keys legal
+  obtain ⟨i, castRun, afterCast⟩ := bind_lift_ok run
+  obtain ⟨key, mid, keyRun, afterKey⟩ := bind_body_ok afterCast
+  obtain ⟨next, nextRun, finish⟩ := bind_lift_ok afterKey
+  have source : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      env.NameKey.Insts.Leap_kernelStoragePageRecord s.name_keys i = ok key :=
+    arena_index_transfer .NameKey keys.base legal keyRun
+  rw [env.Environment.has_root_loop.eq_def, castRun, bind_ok, source, bind_ok, nextRun, bind_ok]
+  cases next with
+  | inr _ => exact (MBody.evalWith_lift_ok finish).1
+  | inl n' =>
+    have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
+      obtain ⟨_, rfl⟩ := body_prefix _ _ keyRun
+      exact allReplies_suffix legal
+    exact ih () (root, s, n') _ _ _ (MBody.evalWith_call_ok finish) keys legalMid
+
+/-- Replay the root-name test on legal name-key reads. -/
+theorem env.Environment.has_root_src {s : env.Environment} {n : U32} {root : Str}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (keys : ArenaWF s.name_keys) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.env.Environment.has_root s n root).eval
+      (Twin.Body.Kernel.env.Environment.has_root s n root).entry q = ok (out, rest)) :
+    s.has_root n root = ok out := by
+  rw [Twin.Body.Kernel.env.Environment.has_root.eq_body] at run
+  exact has_root_loop_src keys legal run
 
 end Leap.Host.Transfer
 
