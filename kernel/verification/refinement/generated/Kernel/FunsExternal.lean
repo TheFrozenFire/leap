@@ -450,15 +450,31 @@ def num_traits.cast.ToPrimitive.to_u32.default
 @[rust_fun "alloc::fmt::format"]
 axiom alloc.fmt.format : core.fmt.Arguments → Result String
 
+/-- `AtomicBool::load`: the host's read of the flag's cell, which another thread or a signal handler may set between
+any two reads. -/
+axiom core.sync.atomic.AtomicBoolAlign1U8.load :
+  core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8) → core.sync.atomic.Ordering → Result Bool
+
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
     Source: 'src/limits.rs', lines 44:4-46:5
-    `CancelToken::poll`: the host's read of the flag, which a signal handler may set between any two reads. -/
-axiom limits.CancelToken.poll : limits.CancelToken → Result (Bool × limits.CancelToken)
+    `self.0.load(Ordering::Relaxed)`, the token unchanged. -/
+noncomputable def limits.CancelToken.poll (t : limits.CancelToken) : Result (Bool × limits.CancelToken) := do
+  let b ← core.sync.atomic.AtomicBoolAlign1U8.load t.flag core.sync.atomic.Ordering.Relaxed
+  ok (b, t)
+
+/-- [leap_kernel::limits::NEVER]
+    Source: 'src/limits.rs', lines 11:0-11:50
+    `static NEVER: AtomicBool = AtomicBool::new(false)`: the one static flag, which no one sets. Its host cell is 1;
+    cell 0 is the checkpoint counter's (`AtomicU64::new`). -/
+def limits.NEVER : Result (core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) :=
+  ok ⟨1, false⟩
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::never]:
     Source: 'src/limits.rs', lines 40:4-42:5
-    `CancelToken::never`: the token on the flag no one sets, with nothing assumed of its polls. -/
-axiom limits.CancelToken.never : Result limits.CancelToken
+    `CancelToken(&NEVER)`. -/
+def limits.CancelToken.never : Result limits.CancelToken := do
+  let f ← limits.NEVER
+  ok ⟨f⟩
 
 /-- [core::str::traits::{impl core::slice::index::SliceIndex<str, str> for core::ops::range::RangeFrom<usize>}::get_unchecked_mut]:
     Source: '/rustc/library/core/src/str/traits.rs', lines 518:4-518:75
@@ -565,9 +581,29 @@ axiom parse.claim_range
   Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) → Std.Usize →
     Result (Option (Std.Usize × Std.Usize))
 
+/-- `LocalKey<Cell<T>>::get` (`T: Copy`): the calling thread's cell of the key. -/
+axiom std.thread.local.LocalKeyCell.get {T : Type} (CopyInst : core.marker.Copy T) :
+  std.thread.local.LocalKey (core.cell.Cell T) → Result T
+
+/-- [leap_kernel::limits::DECLARING]
+    Source: '/rustc/library/std/src/thread/local.rs', lines 284:25-285:100; this code is generated from a macro invocation at: 'src/limits.rs', lines 13:0-16:1
+    `thread_local! { static DECLARING: Cell<Limits> = const { Cell::new(Limits::none()) } }`: the host's key 0, the
+    same on every thread, each thread's cell starting at `Limits::none()`. -/
+def limits.DECLARING : Result (std.thread.local.LocalKey (core.cell.Cell limits.Limits)) :=
+  ok ⟨0⟩
+
+/-- The `Limits: Copy` dictionary `DECLARING.get()` takes (`#[derive(Clone, Copy)]`, a copy is the value); the image
+declares the derived one, `limits.Limits.Insts.CoreMarkerCopy`, after the external functions. -/
+def limits.DECLARING.limitsCopy : core.marker.Copy limits.Limits := {
+  cloneInst := { clone := fun l => ok l }
+}
+
 /-- [leap_kernel::limits::{leap_kernel::limits::Limits}::declaring]:
-    Source: 'src/limits.rs', lines 64:4-66:5 -/
-axiom limits.Limits.declaring : Result limits.Limits
+    Source: 'src/limits.rs', lines 64:4-66:5
+    `DECLARING.get()`. -/
+noncomputable def limits.Limits.declaring : Result limits.Limits := do
+  let k ← limits.DECLARING
+  std.thread.local.LocalKeyCell.get limits.DECLARING.limitsCopy k
 
 /-- [core::slice::{[T]}::sort_unstable_by_key]:
     Source: '/rustc/library/core/src/slice/mod.rs', lines 3257:4-3260:15
@@ -828,18 +864,6 @@ axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.realloc
   :
   mimalloc.MiMalloc → MutRawPtr Std.U8 → core.alloc.layout.Layout → Std.Usize →
     Result (MutRawPtr Std.U8)
-
-/-- [leap_kernel::limits::NEVER]
-    Source: 'src/limits.rs', lines 11:0-11:50 -/
-axiom limits.NEVER
-  :
-  Result (core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1
-    Std.U8))
-
-/-- [leap_kernel::limits::DECLARING]
-    Source: '/rustc/library/std/src/thread/local.rs', lines 284:25-285:100; this code is generated from a macro invocation at: 'src/limits.rs', lines 13:0-16:1 -/
-axiom limits.DECLARING
-  : Result (std.thread.local.LocalKey (core.cell.Cell limits.Limits))
 
 /-- [leap_kernel::limits::with_limits]:
     Source: 'src/limits.rs', lines 24:0-32:1

@@ -368,4 +368,26 @@ theorem ArenaWF.some_lt {α : Type} [ArenaRecord α] {a : verified_arena.Arena �
   rw [h.past i (Nat.le_of_not_lt hge)] at hx
   cases hx
 
+open Aeneas.Std Result Leap.Host in
+/-- The default arena is well formed. Its base is `Base::new` over empty values and its tail is empty,
+so the length is zero: nothing reads below it and nothing reads past it. -/
+theorem arena_default_wf {T : Type} [ArenaRecord T] {ar : verified_arena.Arena T}
+    (h : verified_arena.Arena.Insts.CoreDefaultDefault.default T = ok ar) : ArenaWF ar := by
+  unfold verified_arena.Arena.Insts.CoreDefaultDefault.default at h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  obtain ⟨arc, harc, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold storage.Base.new at hb
+  cases Result.ok_injective hb
+  unfold alloc.sync.Arc.new at harc
+  simp only [lift] at harc
+  cases Result.ok_injective harc
+  have hbase : FlatBaseOK ArenaRecord.record
+      ({ values := (alloc.vec.Vec.new T), len := 0#usize, flat := none } : storage.Base T) := by
+    constructor <;> simp
+  refine ⟨?_, ?_, hbase, ?_⟩
+  · intro i hi; simp [arenaLen] at hi
+  · intro i hi; exact arenaCell_past hbase (by simp [arenaLen])
+  · simp [arenaLen]
+
 end Leap.Refinement.Terms

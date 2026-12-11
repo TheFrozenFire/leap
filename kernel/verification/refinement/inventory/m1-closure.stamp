@@ -17,23 +17,23 @@ EXCLUSION	M1_CALLBACKS	Kernel.native.reference	Kernel.native.Reference	Kernel.na
 EXCLUSION	M1_M3_CALLBACKS	Kernel.native.reference	Kernel.native.Reference	Kernel.native.authorized.mutual -> Kernel.native.Verifier.op
 
 [counts]
-template.types=52  template.funs=589  template.closure_mono=0  model.internal_axioms=2  model.internal_opaques=4  m1_m3.callsites=4324  unclassified=0
-callsites.m1_m3: total=4324  D=4046  H=270  I=1  O=7  U=0
+template.types=52  template.funs=589  template.closure_mono=0  model.internal_axioms=2  model.internal_opaques=4  m1_m3.callsites=4354  unclassified=0
+callsites.m1_m3: total=4354  D=4079  H=267  I=1  O=7  U=0
 closure.m1_public:
-  type          reachable= 32  D= 31  H=  1  I=  0  O=  0  U=  0
-  fun           reachable=318  D=281  H= 31  I=  1  O=  5  U=  0
+  type          reachable= 36  D= 34  H=  2  I=  0  O=  0  U=  0
+  fun           reachable=322  D=286  H= 30  I=  1  O=  5  U=  0
   model_axiom   reachable=  1  D=  0  H=  1  I=  0  O=  0  U=  0
   model_opaque  reachable=  4  D=  1  H=  3  I=  0  O=  0  U=  0
   lib_opaque    reachable= 50  D= 11  H= 37  I=  0  O=  2  U=  0
 closure.m1_callbacks:
-  type          reachable= 32  D= 31  H=  1  I=  0  O=  0  U=  0
-  fun           reachable=318  D=281  H= 31  I=  1  O=  5  U=  0
+  type          reachable= 36  D= 34  H=  2  I=  0  O=  0  U=  0
+  fun           reachable=322  D=286  H= 30  I=  1  O=  5  U=  0
   model_axiom   reachable=  1  D=  0  H=  1  I=  0  O=  0  U=  0
   model_opaque  reachable=  4  D=  1  H=  3  I=  0  O=  0  U=  0
   lib_opaque    reachable= 50  D= 11  H= 37  I=  0  O=  2  U=  0
 closure.m1_m3_callbacks:
-  type          reachable= 34  D= 32  H=  2  I=  0  O=  0  U=  0
-  fun           reachable=327  D=286  H= 35  I=  1  O=  5  U=  0
+  type          reachable= 37  D= 34  H=  3  I=  0  O=  0  U=  0
+  fun           reachable=331  D=291  H= 34  I=  1  O=  5  U=  0
   model_axiom   reachable=  1  D=  0  H=  1  I=  0  O=  0  U=  0
   model_opaque  reachable=  4  D=  1  H=  3  I=  0  O=  0  U=  0
   lib_opaque    reachable= 50  D= 11  H= 37  I=  0  O=  2  U=  0
@@ -46,15 +46,15 @@ ca875dec4a88e3674d7a596dc4f9e5b19f32f08904a9d5dd43b42b5a8a4f4fcf  ../aeneas/patc
 5fc3f170ce45613fecf79a7bf693c111d40e2bf5c20f4a668e0866ab30530cd3  ../aeneas/patches/07-aeneas-pp-dyn-monomorphic-u0.patch
 31d930bfd5bef7151abd2f2e4b7a60aa7dad5649a81ca3dff8501fb2335b06d6  ../aeneas/patches/08-aeneas-pp-chars-next.patch
 d55855ca416517be902c9963a8b4815fae7011dbe971b8adf4980e8cac6a088b  generated/Kernel/Funs.lean
-5cf3660fe309d4c9a736fa3829531202c4f95c7cf27b8c98a7be9a3881963cfc  generated/Kernel/FunsExternal.lean
+5e70583472434e9c49d3e67d9f77a704523516e21f9f27d15fb95c512b821456  generated/Kernel/FunsExternal.lean
 878e9e14b9125517c50597b28d84cd0b187ad05a8cc545b3d129de4fdcc4abbf  generated/Kernel/FunsExternal_Template.lean
 873ae0db9391634becf9a62d7aff63adb2e0529f39b6ec9f60d294681eac51b2  generated/Kernel/Generated.stamp
 469cfaad001e3d70ba02fce93f46b5338646c5bd9e1050cfbae7cb9c66386da5  generated/Kernel/Monotonicity.lean
 23c0ec2f080ae4dbd64ce0ade38b0ce84501a6453217d320d2512c56c9b8d4ec  generated/Kernel/Types.lean
-845166eb32df2b4c8ed6556334c7a9e061c9c0bcaac1c28d429cd46ffba32ad1  generated/Kernel/TypesExternal.lean
+eab14322631834532927dc3a11c9b0d901aa713f253c9c0b98cd2ac4a23e250c  generated/Kernel/TypesExternal.lean
 42b635a9a8522782e0ba462e47afc9f35a2d1af20c2a6bc7ea197c8766426bc7  generated/Kernel/TypesExternal_Template.lean
-904ec5da9877264568a609bea0f2f35819d79826762844a7f318aed6e19d707e  inventory/m1-callsites.tsv
-039f966ae3985a8545da98b20166f1600e3d60991539bcc63f3f304e5fb00108  inventory/m1-closure.tsv
+da1317b24da358215b35577d103986fbd6f59e7ab5e43b1499a38ba2c2b913c9  inventory/m1-callsites.tsv
+243416747e08232da380af1e3445e6815e0a5ec9e1b76ea09f12446d3460f498  inventory/m1-closure.tsv
 e3351cf4496ea718f62955f0392477a96291f76fc0eb6dd5139341f9c748a7d3  models/KernelModel/BigUint.lean
 129662aa592dddef1709a9f78ae56fc1a1811826b4c1394c47dd7c4ff8fda90b  models/KernelModel/BigUintTypes.lean
 8a9328d8fccbd03c2635b101d01ad9c36f6bdaf8b0e562851d8e0ec507d76af1  models/KernelModel/Collections.lean

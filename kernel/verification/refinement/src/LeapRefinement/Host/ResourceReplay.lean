@@ -114,11 +114,11 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
     (s : CellState p) (r : ReplyAt Generated.signature)
     (t : CellState p) (preds : List Nat) : Prop :=
   match r with
-  | ⟨.declaring_parse_Input_install, _, _, _⟩ =>
+  | ⟨.localKeyGet, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.atomicUpdate, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.cancelPoll, _, _, _⟩ =>
+  | ⟨.atomicBoolLoad, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.mappedAligned, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
