@@ -118,4 +118,118 @@ theorem verified_interner.Interner.insert_src
       simpa only [hp, hb] using (body_lift_ok h).1
 
 
+/-- A returning pure run of `verified_level_store::intern` on a cursor of legal replies gives the source
+equation. -/
+theorem verified_level_store.intern_src
+    {source : verified_arena.Arena level_ast.Univ}
+    {hints : verified_interner.Interner level_ast.Univ U32} {node : level_ast.Univ}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : Option U32 × verified_arena.Arena level_ast.Univ ×
+      verified_interner.Interner level_ast.Univ U32}
+    (hw : ArenaWF source)
+    (hfm : ∀ fm, (alloc.sync.Arc.deref hints.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.verified_level_store.intern source hints node).eval
+      (Leap.Host.Twin.Body.Kernel.verified_level_store.intern source hints node).entry q =
+        ok (r, rest)) :
+    verified_level_store.intern source hints node = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.verified_level_store.intern.eq_body] at h
+  unfold verified_level_store.intern
+  obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+  rw [ha, bind_ok]
+  obtain ⟨a_1, hf, h⟩ := body_bind_lift_ok h
+  rw [hf, bind_ok]
+  by_cases hc : a_1 = true
+  · replace h := (body_dite_pos hc).symm.trans h
+    simp only [hc, ↓reduceIte]
+    obtain ⟨a_2, mid, hg, h⟩ := body_bind_ok h
+    obtain ⟨u, hu⟩ := body_prefix _ _ hg
+    have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+    have hg' := verified_interner.Interner.get_src hfm hq hg
+    rw [hg', bind_ok]
+    cases a_2 with
+    | none =>
+      dsimp only at h ⊢
+      obtain ⟨a_3, ha3, hk⟩ := body_bind_lift_ok h
+      obtain rfl : a_3 = Sum.inl () := (Result.ok_injective ha3).symm
+      rw [bind_ok]
+      dsimp only at hk ⊢
+      by_cases hm : a = Aeneas.Std.core.num.Usize.MAX
+      · replace hk := (body_dite_pos hm).symm.trans hk
+        simp only [hm, ↓reduceIte]
+        obtain ⟨hv, -⟩ := body_lift_ok hk
+        exact hv
+      · replace hk := (body_dite_neg hm).symm.trans hk
+        simp only [hm, ↓reduceIte]
+        obtain ⟨a_4, h4, hk⟩ := body_bind_lift_ok hk
+        rw [h4, bind_ok]
+        by_cases hgt : a > a_4
+        · replace hk := (body_dite_pos hgt).symm.trans hk
+          simp only [hgt, ↓reduceIte]
+          obtain ⟨hv, -⟩ := body_lift_ok hk
+          exact hv
+        · replace hk := (body_dite_neg hgt).symm.trans hk
+          simp only [hgt, ↓reduceIte]
+          obtain ⟨a_5, h5, hk⟩ := body_bind_lift_ok hk
+          rw [h5, bind_ok]
+          obtain ⟨a_6, h6, hk⟩ := body_bind_lift_ok hk
+          rw [h6, bind_ok]
+          obtain ⟨a_7, mid3, hi, hk⟩ := body_bind_ok hk
+          have hi' := verified_interner.Interner.insert_src hfm hq1 hi
+          rw [hi', bind_ok]
+          obtain ⟨hv, -⟩ := body_lift_ok hk
+          exact hv
+    | some val =>
+      dsimp only at h ⊢
+      obtain ⟨x1, midA, hx1, hk⟩ := body_bind_ok h
+      obtain ⟨a_3, ha3, hx1⟩ := body_bind_lift_ok hx1
+      rw [ha3, bind_ok]
+      obtain ⟨a_4, mid2, ht, hx1⟩ := body_bind_ok hx1
+      obtain ⟨u2, hu2⟩ := body_prefix _ _ ht
+      have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu2 ▸ hq1)
+      have ht' : verified_arena.Arena.try_get level_ast.Univ.Insts.Leap_kernelStoragePageRecord source a_3
+          = ok a_4 :=
+        arena_try_get_transfer .Univ hw.base hq1 ht
+      rw [ht', bind_ok]
+      obtain ⟨hv, hrest⟩ := body_lift_ok hx1
+      subst hrest
+      rw [hv, bind_ok]
+      cases x1 with
+      | inl v =>
+        dsimp only at hk ⊢
+        by_cases hm : a = Aeneas.Std.core.num.Usize.MAX
+        · replace hk := (body_dite_pos hm).symm.trans hk
+          simp only [hm, ↓reduceIte]
+          obtain ⟨hv2, -⟩ := body_lift_ok hk
+          exact hv2
+        · replace hk := (body_dite_neg hm).symm.trans hk
+          simp only [hm, ↓reduceIte]
+          obtain ⟨a_5, h5, hk⟩ := body_bind_lift_ok hk
+          rw [h5, bind_ok]
+          by_cases hgt : a > a_5
+          · replace hk := (body_dite_pos hgt).symm.trans hk
+            simp only [hgt, ↓reduceIte]
+            obtain ⟨hv2, -⟩ := body_lift_ok hk
+            exact hv2
+          · replace hk := (body_dite_neg hgt).symm.trans hk
+            simp only [hgt, ↓reduceIte]
+            obtain ⟨a_6, h6, hk⟩ := body_bind_lift_ok hk
+            rw [h6, bind_ok]
+            obtain ⟨a_7, h7, hk⟩ := body_bind_lift_ok hk
+            rw [h7, bind_ok]
+            obtain ⟨a_8, mid4, hi, hk⟩ := body_bind_ok hk
+            have hi' := verified_interner.Interner.insert_src hfm hq2 hi
+            rw [hi', bind_ok]
+            obtain ⟨hv2, -⟩ := body_lift_ok hk
+            exact hv2
+      | inr v =>
+        dsimp only at hk ⊢
+        obtain ⟨hv2, -⟩ := body_lift_ok hk
+        exact hv2
+  · replace h := (body_dite_neg hc).symm.trans h
+    simp only [hc, ↓reduceIte, Bool.false_eq_true]
+    obtain ⟨hv, -⟩ := body_lift_ok h
+    exact hv
+
 end Leap.Host.Transfer
