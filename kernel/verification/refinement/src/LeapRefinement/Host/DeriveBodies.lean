@@ -383,17 +383,18 @@ partial def bodyOfM (e : Expr) : MetaM Expr := do
   let some c := e.getAppFn.constName? | throwError "no local body for {e}"
   -- A member derivation's arguments open with `[σ, call, I, In, Out, target, …]`, a local body's with
   -- `[σ, I, In, Out, …]`; the structure's own parameters are `[σ, I, In, Out, call, target, α, original]`.
-  let group := #[args[0]!, args[2]!, args[3]!, args[4]!]
-  if c == ``MBodyImpl.lift then return mkAppN (mkConst ``MBody.lift) (group ++ #[args[6]!, args[7]!])
-  if c == ``MBodyImpl.read then return mkAppN (mkConst ``MBody.read) (group ++ #[args[6]!, args[7]!])
-  if c == ``MBodyImpl.call then return mkAppN (mkConst ``MBody.call) (group ++ #[args[6]!, args[7]!])
+  -- Only an `MBodyImpl` combinator has the group's arguments; any other head is unfolded below.
+  let group (_ : Unit) := #[args[0]!, args[2]!, args[3]!, args[4]!]
+  if c == ``MBodyImpl.lift then return mkAppN (mkConst ``MBody.lift) (group () ++ #[args[6]!, args[7]!])
+  if c == ``MBodyImpl.read then return mkAppN (mkConst ``MBody.read) (group () ++ #[args[6]!, args[7]!])
+  if c == ``MBodyImpl.call then return mkAppN (mkConst ``MBody.call) (group () ++ #[args[6]!, args[7]!])
   if c == ``MBodyImpl.bind then
     return mkAppN (mkConst ``MBody.bind)
-      (group ++ #[args[6]!, args[7]!, ← bodyOfM args[10]!, ← mapFun args[11]! bodyOfM])
-  if c == ``MBodyImpl.ofBody then return mkAppN (mkConst ``MBody.ofBody) (group ++ #[args[6]!, ← bodyOf args[8]!])
+      (group () ++ #[args[6]!, args[7]!, ← bodyOfM args[10]!, ← mapFun args[11]! bodyOfM])
+  if c == ``MBodyImpl.ofBody then return mkAppN (mkConst ``MBody.ofBody) (group () ++ #[args[6]!, ← bodyOf args[8]!])
   if c == ``MBodyImpl.of_eq then return ← bodyOfM args[10]!
   if c == ``MBodyImpl.dite then
-    let α := mkAppN (mkConst ``MBody) (group ++ #[args[6]!])
+    let α := mkAppN (mkConst ``MBody) (group () ++ #[args[6]!])
     return mkAppN (mkConst ``dite [← getLevel α])
       #[α, args[8]!, args[9]!, ← mapFun args[10]! bodyOfM, ← mapFun args[11]! bodyOfM]
   if c == ``MBodyImpl.mk then return (← unproject args[8]!).headBeta
