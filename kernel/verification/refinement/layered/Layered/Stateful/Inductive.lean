@@ -3387,7 +3387,7 @@ theorem declare_inner_reply_sim {reply : env.Environment → DeclMapReply}
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
   have hcall' := hcall
   unfold declareInnerReply at hcall'
-  obtain ⟨rid, hid, hrest⟩ := bind_eq_ok hcall'
+  obtain ⟨rid, hid, hrest⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall'
   cases rid with
   | Ok b =>
     cases b with
