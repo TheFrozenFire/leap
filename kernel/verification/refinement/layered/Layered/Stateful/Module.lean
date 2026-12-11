@@ -385,13 +385,11 @@ theorem PackedNameKeysOK.keyDisplayOK {ev : env.Environment} (h : PackedNameKeys
 
 /-- Flat-aware terms/levels invariant of `RepPacked` (`stateful-layer-m6.md` §5.1 / §5.2 I):
 carries the flat-aware `TermsPhysOK` (`StoreOK` with `TermStoreOK`/`CellMetaOK`/`FreeNamesOK`/
-`TermStoreWF` bounds, `LevelArenaWF`, and `InstOK`), level-map agreement, and UTF-8 validity of
-every string literal in `t.scope.strs` (`snapshot/decode.rs:132`). -/
+`TermStoreWF` bounds, `LevelArenaWF`, and `InstOK`) and UTF-8 validity of every string literal in
+`t.scope.strs` (`snapshot/decode.rs:132`). Level-map layout is carried by `RepPacked.levelMapFlat`
+(`verified_level_store::intern` validates every candidate hit against the level arena). -/
 structure PackedTermsPhysOK (t : term.Terms) : Prop where
   phys : TermsPhysOK t
-  levelMapOK : ∀ (u : level_ast.Univ) (id : U32),
-    lookupLevelMap t.u.map.base u = .ok (some id) →
-    id.val < arenaLen t.u.levels ∧ arenaCell t.u.levels id.val = some u
   strsUtf8 : ∀ (i : Nat) (str : alloc.sync.Arc String),
     arenaCell t.scope.strs i = some str →
     ∃ bs v, alloc.string.String.as_bytes str = .ok bs ∧
@@ -735,6 +733,10 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
   fixedUnrelocated : Model.FixedNamesUnrelocated k
   writerDisplay : ∀ v, k.view = some v → (k.nativeNameOf v.module).isSome →
     WriterFixedCopyDisplay s k v.module rows
+  viewsBases :
+    FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.views.names ∧
+    FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
+  localFlatNone : s.views.«local».flat = none
 
 /-- Checkpoint mark invariant for module-layer inputs (`RepM` / `RepMFailed`): identical to
 `MarkOK` in `Rep.lean` except that it uses `RepPacked` (allowing flat-backed storage) and drops
@@ -951,11 +953,7 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
   nameKeys : BaseMatchesArena env.NameKey.Insts.Leap_kernelStoragePageRecord
     fr.name_keys s₀.env.name_keys
   levelMap : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
-    lookupLevelMap fr.level_map false (fun _ => True) ∧
-    ∀ u id, lookupLevelMap fr.level_map u = .ok (some id) →
-      id.val < fr.levels.len.val ∧
-      storage.Base.get level_ast.Univ.Insts.Leap_kernelStoragePageRecord fr.levels
-        ⟨BitVec.ofNat System.Platform.numBits id.val⟩ = .ok (some u)
+    lookupLevelMap fr.level_map false (fun _ => True)
   nameMap : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
     lookupStrU32 fr.name_map false (fun _ => True) ∧
     ∀ nm, lookupStrU32 fr.name_map nm = lookupStrU32 s₀.env.name_map nm
@@ -1229,6 +1227,7 @@ current closure returning a positive rank for every module in `closure(current)`
 theorem canonical_ranks_total {mv : parse.views.ModuleViews}
     {ranks : alloc.vec.Vec Usize} {cur : U32}
     (hcur : mv.current = some cur)
+    (hbound : cur.val < mv.closures.len.val)
     (hcall : parse.views.ModuleViews.canonical_ranks mv = .ok ranks) :
     ranks.val.length = cur.val + 1 := by
   sorry
@@ -2482,6 +2481,10 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
     ∃ h raw, DenotesName s h r.name ∧ rows h = some raw ∧ DenotesRow s raw r
   fixedUnrelocated : Model.FixedNamesUnrelocated k
   writerDisplay : WriterFixedCopyDisplay s k M.index rows
+  viewsBases :
+    FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.views.names ∧
+    FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
+  localFlatNone : s.views.«local».flat = none
 
 /-- Model-level pre-publication state relation: `k` is the post-inner-commit state obtained from a
 valid (`KM.Inv`) pre-commit state `kPre` whose active view is `M` and whose top two marks are
@@ -3714,7 +3717,7 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
   obtain ⟨freeBounds, free, stored⟩ := bind_eq_ok stored
   cases Result.ok_injective stored
   have renewLevels := renewBase hfr.levels.1 lev
-  obtain ⟨mapLevel, readLevel, _, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.levelMap.1 lm
+  obtain ⟨mapLevel, _, _, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.levelMap lm
   obtain ⟨mapName, readName, nmapUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameMap.1 nmap
   obtain ⟨mapIntern, readIntern, niUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameIntern.1 ni
   obtain ⟨rows, flatDecls, declReads, declSame, declLen, tail⟩ := hfr.declsMatch
@@ -3733,7 +3736,7 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
     levels := renewMatches hfr.levels lev
     names := renewMatches hfr.names nm
     nameKeys := renewMatches hfr.nameKeys nk
-    levelMap := ⟨mapLevel, ?_⟩
+    levelMap := mapLevel
     nameMap := ⟨mapName, ?_⟩
     nameIntern := ⟨mapIntern, ?_⟩
     declsMatch := ⟨rows, mapDecls, ?_, ?_, declLen'.trans declLen, tail⟩
@@ -3749,10 +3752,6 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
   }
   · obtain ⟨sc, flushed, kept⟩ := hfr.freeBounds
     exact ⟨sc, flushed, renewMatches kept free⟩
-  · intro u id found
-    have old := hfr.levelMap.2 u id ((readLevel u).symm.trans found)
-    exact ⟨by simpa only [renewLevels.2.1] using old.1,
-      (renewLevels.2.2 _).trans old.2⟩
   · intro key
     exact (readName key).trans (hfr.nameMap.2 key)
   · intro key
@@ -4377,6 +4376,8 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     maskOwners := h.maskOwners
     fixedUnrelocated := h.fixedUnrelocated
     writerDisplay := ?_
+    viewsBases := by simpa only [views] using h.viewsBases
+    localFlatNone := by simpa only [views] using h.localFlatNone
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
@@ -4705,26 +4706,9 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
     liveEnvOfReads oldRep.live table nameRead nodes lRead.len
       newKeys.keys.tables.2.2.2.2.2.1
   have hterms : PackedTermsPhysOK out.t := by
-    refine ⟨⟨store, levelsWF, loadedFreshInst ht sc _⟩, ?_, ?_⟩
-    · intro u id found
-      change lookupLevelMap lm.base u = .ok (some id) at found
-      rw [levelMap] at found
-      obtain ⟨inside, read⟩ := hfr.levelMap.2 u id found
-      have lvlen : arenaLen levels = fr.levels.len.val := by rw [lvEq]; simp [frozenArena, arenaLen, alloc.vec.Vec.new]
-      refine ⟨by change id.val < arenaLen levels; rwa [lvlen], ?_⟩
-      have fromBase : verified_arena.Arena.from_base fr.levels = .ok levels := by
-        rw [lvEq]; simp [verified_arena.Arena.from_base, frozenArena, lift, alloc.sync.Arc.new]
-      have got := arenaCell_of_try_get ((tryGetFromBase fromBase _).trans read)
-      change arenaCell levels id.val = some u
-      have index : (⟨BitVec.ofNat System.Platform.numBits id.val⟩ : Usize).val = id.val := by
-        change (BitVec.ofNat System.Platform.numBits id.val).toNat = id.val
-        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt]
-        have idFit : id.val ≤ U32.max := by rw [Leap.Image.u32max_eq]; have h := id.hBounds; exact Nat.le_pred_of_lt h
-        exact Nat.lt_of_le_of_lt (Nat.le_trans idFit Layered.Terms.u32_max_le_usize_max)
-          Leap.Host.Transfer.usize_max_lt_pow
-      rwa [index] at got
-    · intro i str cell
-      exact oldRep.packed.terms.strsUtf8 i str (by rwa [sRead.cell] at cell)
+    refine ⟨⟨store, levelsWF, loadedFreshInst ht sc _⟩, ?_⟩
+    intro i str cell
+    exact oldRep.packed.terms.strsUtf8 i str (by rwa [sRead.cell] at cell)
   have termsLen : termLen out.t.scope = termLen s₀.t.scope := pRead.len
   have hfrThaw : k.thaw = k := by
     have nonroot := hfr.quiescent.2.1
@@ -4786,7 +4770,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       levelsBase := by simpa only [tShape, lvEq, frozenArena] using hfr.levels.1
       namesBase := by simpa only [eShape, evNames, nmEq, frozenArena] using hfr.names.1
       nameKeysBase := by simpa only [eShape, evKeys, keyEq, frozenArena] using hfr.nameKeys.1
-      levelMapFlat := by simpa only [tShape, levelMap] using hfr.levelMap.1
+      levelMapFlat := by simpa only [tShape, levelMap] using hfr.levelMap
       nameMapFlat := by simpa only [eShape, evDisplay] using hfr.nameMap.1
       nameInternFlat := by simpa only [eShape, evIntern] using hfr.nameIntern.1
       declsFlat := by simpa only [eShape, evDecls] using flatDecls
@@ -10763,19 +10747,9 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
     scFacts.abstract_empty scFacts.subst_empty scFacts.block_empty scFacts.values_empty
   have levelWF := thawedLevelWF oldL levelRead
   have hterms : PackedTermsPhysOK out.t := by
-    refine ⟨⟨store, levelWF, loadedFreshInst ht sc _⟩, ?_, ?_⟩
-    · intro u id h
-      change lookupLevelMap lm.base u = .ok (some id) at h
-      rw [levelEq] at h
-      have cell := levelSound _ _ h
-      refine ⟨?_, ?_⟩
-      · change id.val < arenaLen levels
-        rw [levelRead.len]
-        exact oldL.mem.some_lt cell
-      · change arenaCell levels id.val = some u
-        rwa [levelRead.cell]
-    · intro i str cell
-      exact old.terms.strsUtf8 i str (by rwa [sRead.cell] at cell)
+    refine ⟨⟨store, levelWF, loadedFreshInst ht sc _⟩, ?_⟩
+    intro i str cell
+    exact old.terms.strsUtf8 i str (by rwa [sRead.cell] at cell)
   have termLenEq : termLen out.t.scope = termLen s₀.t.scope := ndRead.len
   have cells : TermsCellsEq out.t s₀.t :=
     ⟨fun i x h => by rwa [nodes] at h, fun i x h => by rwa [nodes],
@@ -13776,12 +13750,31 @@ private theorem BootstrapNativeInv.transfer {k : Model.KM} {keys : List U32} {be
   exact ⟨by simpa only [parse.views.Input.native_module_name, byIdx] using prior.byIndex,
     by simpa only [parse.views.Input.native_module_index, byRaw] using prior.byText⟩
 
+private theorem flatBaseOK_of_flat_none {T : Type} (inst : storage.PageRecord T)
+    {b : storage.Base T} (hf : b.flat = none) (hl : BaseLenWF b) :
+    FlatBaseOK inst b := by
+  unfold BaseLenWF at hl
+  rw [hf] at hl
+  exact ⟨by omega, fun _ => hl.symm, fun fl hfl => by rw [hf] at hfl; cases hfl⟩
+
+private theorem base_push_flat_none {T : Type} {b b' : storage.Base T} {x : T}
+    (hf : b.flat = none) (h : storage.Base.push b x = .ok b') : b'.flat = none := by
+  unfold storage.Base.push at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  rw [hf] at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
 private structure BootstrapRegistryView (k : Model.KM) (s : parse.Input) (keys : List U32) : Prop where
   closures : BootstrapClosureInv k s.views keys
   names : BootstrapNameSlots k s.views
   natives : BootstrapNativeInv k s keys
   modulesUndo : s.views.modules.undo = none
   namesUndo : s.views.ordinals_by_name.undo = none
+  namesFlat : s.views.names.flat = none
+  closuresFlat : s.views.closures.flat = none
 
 private theorem BootstrapRegistryView.transfer {k : Model.KM} {keys : List U32} {before after : parse.Input}
     (prior : BootstrapRegistryView k before keys) (mods : after.views.modules = before.views.modules)
@@ -13792,9 +13785,11 @@ private theorem BootstrapRegistryView.transfer {k : Model.KM} {keys : List U32} 
     (byRaw : after.views.native_indices = before.views.native_indices) : BootstrapRegistryView k after keys := by
   refine ⟨prior.closures.transfer mods closure,
     prior.names.transfer mods closure names parents identities ordinals,
-    prior.natives.transfer byIdx byRaw, ?_, ?_⟩
+    prior.natives.transfer byIdx byRaw, ?_, ?_, ?_, ?_⟩
   · simpa only [mods] using prior.modulesUndo
   · simpa only [ordinals] using prior.namesUndo
+  · simpa only [names] using prior.namesFlat
+  · simpa only [closure] using prior.closuresFlat
 
 private theorem BootstrapRegistryView.register {k : Model.KM} {keys : List U32} {before after : parse.Input}
     {idx ord : U32} {nm : Str} {imports : Slice U32} {art : Model.Installed}
@@ -13815,7 +13810,9 @@ private theorem BootstrapRegistryView.register {k : Model.KM} {keys : List U32} 
       (by rw [rename]) (by rw [rename]) (by rw [rename])).of_registration add register model spelling,
     heldNative.transfer (by rw [viewFrame]) (by rw [viewFrame]),
     (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.modulesUndo) register.moduleIndexInsert).1,
-    (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.namesUndo) register.nameInsert).1⟩
+    (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.namesUndo) register.nameInsert).1,
+    by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.namesFlat) register.nameAppend,
+    by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.closuresFlat) register.closureAppend⟩
 
 private theorem BootstrapRegistryReplay.views {old input out : parse.Input} {image : flat.Image} {k : Model.KM}
     {tc : BootstrapDigest} {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
@@ -14397,6 +14394,7 @@ private structure BootstrapInactive (s : parse.Input) : Prop where
   blocks : s.views.installed_blocks.val = []
   masked : s.views.partial_definitions.val = []
   localEmpty : ∀ n : U32, lookupModU32 s.views.«local» n = .ok none
+  localFlat : s.views.«local».flat = none
   mintedEmpty : ∀ n : U32, lookupModU32 s.views.minted n = .ok none
 
 private theorem BootstrapInactive.kept {s out : parse.Input} (prior : BootstrapInactive s)
@@ -14405,7 +14403,8 @@ private theorem BootstrapInactive.kept {s out : parse.Input} (prior : BootstrapI
     (mask : out.views.partial_definitions = s.views.partial_definitions)
     (localEmpty : out.views.«local» = s.views.«local») (mintedEmpty : out.views.minted = s.views.minted) : BootstrapInactive out := by
   exact ⟨current.trans prior.current, direct ▸ prior.direct, blocks ▸ prior.blocks, mask ▸ prior.masked,
-    by simpa only [localEmpty] using prior.localEmpty, by simpa only [mintedEmpty] using prior.mintedEmpty⟩
+    by simpa only [localEmpty] using prior.localEmpty, by simpa only [localEmpty] using prior.localFlat,
+    by simpa only [mintedEmpty] using prior.mintedEmpty⟩
 
 private theorem BootstrapRegistryReplay.inactive {old input out : parse.Input} {image : flat.Image}
     {tc : BootstrapDigest} {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
@@ -14552,7 +14551,7 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
       rw [empty] at found
       cases Result.ok_injective found
   have inactive : BootstrapInactive s := by
-    refine ⟨current, ?_, ?_, mask, localEmpty.get, mintedEmpty.get⟩
+    refine ⟨current, ?_, ?_, mask, localEmpty.get, localEmpty.1, mintedEmpty.get⟩
     · rw [shape]
       unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at directMade
       cases Result.ok_injective directMade
@@ -14562,7 +14561,9 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
       cases Result.ok_injective blocksMade
       rfl
   exact ⟨⟨observed, slots, natives, by rw [shape]; exact (Layered.Session.mapEmpty_default moduleMade).2,
-    by rw [shape]; exact (Layered.Session.mapEmpty_default ordinalsMade).2⟩, copyState, inactive,
+    by rw [shape]; exact (Layered.Session.mapEmpty_default ordinalsMade).2,
+    by rw [shape]; unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at namesMade; cases Result.ok_injective namesMade; rfl,
+    by rw [shape]; unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at closuresMade; cases Result.ok_injective closuresMade; rfl⟩, copyState, inactive,
     fun idx => by rw [shape]; exact (Layered.Session.mapEmpty_default artifactMade).1.get idx,
     by rw [shape]; exact (Layered.Session.mapEmpty_default artifactMade).2⟩
 
@@ -15646,6 +15647,9 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     maskOwners := by intro v matchView; cases matchView
     fixedUnrelocated := rep.fixedUnrelocated
     writerDisplay := by intro v matchView; cases matchView
+    viewsBases := ⟨flatBaseOK_of_flat_none _ registry.namesFlat registry.names.namesWell,
+      flatBaseOK_of_flat_none _ registry.closuresFlat registry.closures.order.length⟩
+    localFlatNone := inactive.localFlat
   }
   · intro idx
     change ∃ o, lookupArtifactMap out.views.artifacts idx = .ok o ∧
