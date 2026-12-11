@@ -464,9 +464,10 @@ noncomputable def limits.CancelToken.poll (t : limits.CancelToken) : Result (Boo
 
 /-- [leap_kernel::limits::NEVER]
     Source: 'src/limits.rs', lines 11:0-11:50
-    `static NEVER: AtomicBool = AtomicBool::new(false)`: the one static flag, which no one sets. -/
+    `static NEVER: AtomicBool = AtomicBool::new(false)`: the one static flag, which no one sets. Its host cell is 1;
+    cell 0 is the checkpoint counter's (`AtomicU64::new`). -/
 def limits.NEVER : Result (core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) :=
-  ok ⟨.never, false⟩
+  ok ⟨1, false⟩
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::never]:
     Source: 'src/limits.rs', lines 40:4-42:5
@@ -586,10 +587,10 @@ axiom std.thread.local.LocalKeyCell.get {T : Type} (CopyInst : core.marker.Copy 
 
 /-- [leap_kernel::limits::DECLARING]
     Source: '/rustc/library/std/src/thread/local.rs', lines 284:25-285:100; this code is generated from a macro invocation at: 'src/limits.rs', lines 13:0-16:1
-    `thread_local! { static DECLARING: Cell<Limits> = const { Cell::new(Limits::none()) } }`: the one key, each thread's
-    cell starting at `Limits::none()`. -/
+    `thread_local! { static DECLARING: Cell<Limits> = const { Cell::new(Limits::none()) } }`: the host's key 0, the
+    same on every thread, each thread's cell starting at `Limits::none()`. -/
 def limits.DECLARING : Result (std.thread.local.LocalKey (core.cell.Cell limits.Limits)) :=
-  ok ⟨⟩
+  ok ⟨0⟩
 
 /-- The `Limits: Copy` dictionary `DECLARING.get()` takes (`#[derive(Clone, Copy)]`, a copy is the value); the image
 declares the derived one, `limits.Limits.Insts.CoreMarkerCopy`, after the external functions. -/
@@ -1550,7 +1551,7 @@ axiom std.thread.builder.Builder.spawn {F : Type _} {T : Type _}
 starts at the value. -/
 def core.sync.atomic.AtomicU64Align8U64.new (v : Std.U64) :
     Result (core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64)) :=
-  ok ⟨.checkpoints, v⟩
+  ok ⟨0, v⟩
 
 /-- `AtomicU64::fetch_update`: the host's atomic read-modify-write site. -/
 axiom core.sync.atomic.AtomicU64Align8U64.fetch_update {F : Type _}
