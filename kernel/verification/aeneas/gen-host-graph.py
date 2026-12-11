@@ -1475,7 +1475,7 @@ def emit_pure():
     for d, what in ((out, "Bodies"), (recovers, "Recovers")):
         (d.parent / f"{what}.lean").write_text("\n".join(header +
             [f"public import LeapRefinement.Host.Twin.{what}.{name}" for name, _ in modules]) + "\n")
-    emit_twin_lowering(binders, arms, "[" + ", ".join(sorted(REFUSED)) + "]")
+    emit_twin_lowering(binders, arg_types, arms, "[" + ", ".join(sorted(REFUSED)) + "]")
     emit_pure_programs(mono, kinds)
     print(f"{len(mono)} monomorphic pure-site-reaching functions in {len(groups)} groups, {len(modules)} modules",
           file=sys.stderr)
@@ -1496,7 +1496,7 @@ def kind_values(kind_type):
 LOWERING_PLACEHOLDERS = {"arcPtrEqImage", "arcStrongCount"}
 
 
-def emit_twin_lowering(binders, arms, refused):
+def emit_twin_lowering(binders, arg_types, arms, refused):
     """The fine interpretation of each cut key (`Twin.fineOp`) with its source recovery, and the simple one
     (`Twin.pureOp`, the key's own read). A key's fine body is the `Generated` derivation of its source call at each kind:
     one monomorphic wrapper per key and kind (`TwinLower.*`), derived in `Generated/Bodies/TwinLower.lean`."""
@@ -1526,11 +1526,19 @@ def emit_twin_lowering(binders, arms, refused):
         name = ctor + "".join("_" + v for v in combo)
         names.append(name)
         site = f"(PureSite.{ctor} {' '.join(f'(.{v} : {t})' for v, t in zip(combo, tys))})" if combo else f"PureSite.{ctor}"
+        kind_vars, arg_type = arg_types[ctor]
+        for kv, v, t in zip(kind_vars, combo, tys):
+            if kv != "_":
+                arg_type = re.sub(rf"\b{kv}\b", f"(.{v} : {t})", arg_type)
         if pattern == "()":
             params, call, args = "", "()", ""
         elif pattern.startswith("("):
             vs = [v.strip() for v in pattern[1:-1].split(",")]
-            params, call, args = " ".join(f"({v})" for v in vs), f"({', '.join(vs)})", " ".join(vs)
+            parts = top_split(arg_type, " × ")
+            # A product named by its kind (`k.Arg`) leaves its components to the source call's own types.
+            typed = len(parts) == len(vs)
+            params = " ".join(f"({v} : {t})" if typed else f"({v})" for v, t in zip(vs, parts if typed else vs))
+            call, args = f"({', '.join(vs)})", " ".join(vs)
         else:
             params, call, args = f"({pattern} : PureSite.Arg {site})", pattern, pattern
         note = ["-- A placeholder until the fine reference-counting rows exist: the lifted source call."] \
