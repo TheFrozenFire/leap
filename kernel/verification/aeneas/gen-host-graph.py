@@ -1454,10 +1454,13 @@ def emit_pure():
         "/-- The worker loop's closure over `parse.Shared` ranges. -/",
         "def workerRunShared (s : parse.WorkerState parse.Shared) (o : parse.Progress) :=",
         "  parse.worker_run parse.Shared.Insts.Leap_kernelParseRanges s o"]
+    # Each kind's own record instance, not `PageRecordKind.record` (a lifted call would name every kind's instance).
+    instances = dict(re.findall(r"^  \| \.(\w+) => ([\w.]+)$", (ROOT / "src/LeapRefinement/Host/PageRecordKind.lean")
+                                .read_text().split("def PageRecordKind.record", 1)[1], re.M))
     for k in kinds:
         sources += ["", f"/-- A `{k}` page cache's decode of a page. -/",
                     f"def decodeUncached_{k} (p : storage.page_cache.Pages (PageRecordKind.Elem .{k})) (i : Std.Usize) :=",
-                    f"  storage.page_cache.Pages.decode_uncached (PageRecordKind.record .{k}) p i"]
+                    f"  storage.page_cache.Pages.decode_uncached {instances[k]} p i"]
     sources += ["", "end PureSource"]
     (ROOT / "src/LeapRefinement/Host/PureSources.lean").write_text("\n".join(sources) + "\n")
     functions = "  " + " ".join(f"PureSource.{w}" for w in wrappers)
