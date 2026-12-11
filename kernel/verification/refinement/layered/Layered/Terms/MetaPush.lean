@@ -155,8 +155,9 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
   obtain ⟨index, kind, a, b, pe, pl, pn, ps⟩ := t
   have hunary : (kind = .Bound ∨ kind = .Free ∨ kind = .Sort ∨ kind = .Nat ∨ kind = .Str) → b = 0#u32 := by
     cases node <;> simp only [lift, bind_ok] at hst <;> unwind hst <;>
-      first | (cases Result.ok_injective hst; intro hk; rcases hk with hk | hk | hk | hk | hk <;>
-        first | rfl | cases hk) | skip
+      first
+      | (cases Result.ok_injective hst; done)
+      | (cases Result.ok_injective hst; intro hk; rcases hk with hk | hk | hk | hk | hk <;> first | rfl | cases hk)
   simp only at h
   obtain ⟨rngv, hrng, h⟩ := bind_eq_ok h
   have hrngv : rngv = mt.short_bound := (Result.ok_injective hrng).symm

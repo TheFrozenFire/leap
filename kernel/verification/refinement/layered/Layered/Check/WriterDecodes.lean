@@ -803,7 +803,7 @@ Keeps only genuine input invariants (`wide_masks < 2 ^ 31`, not the loader's `< 
 per C1) and reuses `Layered.Terms.CellMetaOK` directly for packed-node metadata. -/
 structure WriterStoreOK (input : parse.Input) : Prop where
   packedBound : arenaLen input.t.scope.packed ≤ U32.max
-  termStoreWF : Layered.Terms.TermStoreWF input.t.scope
+  termStoreWF : Leap.Refinement.Terms.TermStoreWF input.t.scope
   extraBound : arenaLen input.t.scope.extra ≤ U32.max
   levelArgsBound : arenaLen input.t.scope.level_args < 2 ^ 31
   wideMasksBound : arenaLen input.t.scope.wide_masks < 2 ^ 31
