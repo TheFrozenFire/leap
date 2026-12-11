@@ -3058,7 +3058,7 @@ theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
   · cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
     · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hext', hrep'⟩ :=
         inductive_unsafe_block_body_sim hrep₁ hinv hwf hhdr hden hsafe hreply hcb
-      exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, fun h => by cases h, hext.trans hext', hrep'⟩
+      exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, (fun h => by cases h), hext.trans hext', hrep'⟩
     · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hcone, hext', hrep'⟩ :=
         check_block_reply_safe_ok hrep₁ hinv hwf hhdr hden hsafe hreply hcb
       exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, fun _ => hcone, hext.trans hext', hrep'⟩
