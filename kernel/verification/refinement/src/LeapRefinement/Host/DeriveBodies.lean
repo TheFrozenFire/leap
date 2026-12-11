@@ -959,16 +959,21 @@ elab "realize_unfold_equations" : command => liftTermElabM do
 
 namespace Leap.Host.DeriveBodies
 
-/-- The readable part of a specialization's name: the last component of each constant in its static arguments, a
-dictionary named by the type it is an instance for (`T.Insts.…` gives `T`), in order of first appearance. -/
+/-- The readable part of a specialization's name: for each constant in its static arguments, in order of first
+appearance, its last component, a dictionary named by the type it is an instance for (`T.Insts.…` gives `T`), and a
+closure by the function it closes over (`f.closure` gives `f_closure`). -/
 def staticSuffix (static : Array Expr) : Name := Id.run do
   let mut parts : Array String := #[]
   for e in static do
     for c in e.getUsedConstants do
       let owner := match c.components.findIdx? (· == `Insts) with
-        | some i => Name.fromComponents (c.components.take i)
-        | none => c
-      let part := owner.components.getLast?.map (·.toString) |>.getD ""
+        | some i => c.components.take i
+        | none => c.components
+      let names := owner.map (·.toString)
+      let closure := names.findIdx? (·.startsWith "closure")
+      let part := match closure with
+        | some i => "_".intercalate (names.drop (i - 1))
+        | none => names.getLast?.getD ""
       unless part.isEmpty || parts.contains part do parts := parts.push part
   return .mkSimple ("_".intercalate parts.toList)
 
@@ -990,7 +995,7 @@ open Leap.Host.DeriveBodies in
 elab "host_body_aliases " inst:ident : command => liftTermElabM do
   let mut seen : NameSet := {}
   for (stable, core) in ← specializations inst.getId do
-    if seen.contains stable then throwError "two specializations share the name {stable}"
+    if seen.contains stable then throwError "two specializations share the name {stable}, the second {core}"
     seen := seen.insert stable
     let info ← getConstInfo core
     declare stable info.type (mkConst core)
