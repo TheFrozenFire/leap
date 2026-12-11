@@ -1463,11 +1463,10 @@ def MBody.expand (m : MBody σ I In Out R) (op : (k : σ.Site) → σ.Arg k → 
     | .inOp k a resume g =>
       ((op k a).next g).toMNext.translate (.inOp k a resume) fun v => .reduce (.caller (resume v))
 
-variable {op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)}
-
 /-- The frames of a body's expansion as those of the embedded body's local expansion. -/
 def MBody.expandOfBodyFrame (b : Body σ R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
-    (MBody.ofBody (I := I) (In := In) (Out := Out) (b.expand op)).Frame → ((MBody.ofBody b).expand op).Frame
+    (MBody.ofBody (I := I) (In := In) (Out := Out) (b.expand op)).Frame →
+      ((MBody.ofBody (I := I) (In := In) (Out := Out) b).expand op).Frame
   | .caller f => .caller f
   | .inOp k a resume g => .inOp k a resume g
 
