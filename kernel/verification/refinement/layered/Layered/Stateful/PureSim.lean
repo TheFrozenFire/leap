@@ -410,6 +410,172 @@ theorem SimpleReplies.draws_sub {c : PureClosures} {o : Option InputId} {σ σ' 
 
 /-! ### The per-call steps -/
 
+private def updateHostInput (st : HostState) (iid : InputId) (inp : parse.Input) : HostState :=
+  { st with inputs := (st.toSimple.updateInput iid inp).inputs }
+
+private theorem updateHostInput_sim {hst : HostState} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
+    (hsim : HostSim hst k g tids ownerOf ctr) (hin : hst.inputs iid = some inp)
+    (hinv : Model.Inv nextK ∧ StandardQuots nextK.entries)
+    (hrep : if nextK.failed then RepFailed out nextK nextG (ctr iid) else Rep out nextK nextG (ctr iid))
+    (hmarks : nextG.marks = (g iid).marks) :
+    HostSim (updateHostInput hst iid out) (Function.update k iid nextK) (Function.update g iid nextG)
+      tids ownerOf ctr := by
+  refine ⟨?_, ?_, ?_, ⟨hsim.tokens.ownerInj, hsim.tokens.liveTokens, hsim.tokens.tokenIdsMatch, ?_⟩⟩
+  · intro j hj
+    have old := hsim.freshInputs j hj
+    have hne : j ≠ iid := by
+      rintro rfl
+      rw [hin] at old
+      cases old.1
+    simpa [updateHostInput, HostState.toSimple, SimpleState.updateInput, hne, Function.update_of_ne] using old
+  · intro j newIn hnew
+    by_cases hj : j = iid
+    · subst j
+      have : out = newIn := by
+        simpa [updateHostInput, HostState.toSimple, SimpleState.updateInput] using hnew
+      subst newIn
+      simpa using hrep
+    · have hprev : hst.inputs j = some newIn := by
+        simpa [updateHostInput, HostState.toSimple, SimpleState.updateInput, hj] using hnew
+      simpa [Function.update_of_ne hj] using hsim.liveInv j newIn hprev
+  · intro j
+    by_cases hj : j = iid
+    · subst j
+      simpa using hinv
+    · simpa [Function.update_of_ne hj] using hsim.allInv j
+  · intro j newIn hnew
+    by_cases hj : j = iid
+    · subst j
+      simpa [updateHostInput, hmarks] using hsim.tokens.inputMarks iid inp hin
+    · have hprev : hst.inputs j = some newIn := by
+        simpa [updateHostInput, HostState.toSimple, SimpleState.updateInput, hj] using hnew
+      simpa [updateHostInput, Function.update_of_ne hj] using hsim.tokens.inputMarks j newIn hprev
+
+private theorem updateHostInput_meaning {hst : HostState} {ms : InputId → Meaning}
+    {iid : InputId} {out : parse.Input} (hms : MeaningMatchesState hst ms) :
+    stepMeaningPost ms (updateHostInput hst iid out) = Function.update ms iid (meaningOfInput out) := by
+  funext j
+  by_cases hj : j = iid
+  · subst j
+    simp [stepMeaningPost, updateHostInput, HostState.toSimple, SimpleState.updateInput]
+  · simp only [stepMeaningPost, updateHostInput, HostState.toSimple, SimpleState.updateInput,
+      hj, ↓reduceIte, Function.update_of_ne hj]
+    cases hprev : hst.inputs j with
+    | none => rfl
+    | some inp => exact (hms.1 j inp hprev).symm
+
+private theorem rep_phys_of_live {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : if k.failed then RepFailed s k g ctr else Rep s k g ctr) :
+    RepPhysFailed s g.rows := by
+  by_cases hf : k.failed = true
+  · exact (show RepFailed s k g ctr from by simpa [hf] using h).2.2.1
+  · exact (show Rep s k g ctr from by simpa [hf] using h).2.2.1.core
+
+private theorem drawInv_mono {draws draws' : Draws} {n : Nat}
+    {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    (sub : ∀ p ∈ draws, p ∈ draws') (h : DrawInv draws n ownerOf ctr) :
+    DrawInv draws' n ownerOf ctr := by
+  refine ⟨?_, ?_⟩
+  · intro oid hold
+    obtain ⟨iid, hmem⟩ := h.1 oid hold
+    exact ⟨iid, sub _ hmem⟩
+  · intro iid
+    rcases h.2 iid with hzero | ⟨v, hmem, hle⟩
+    · exact Or.inl hzero
+    · exact Or.inr ⟨v, sub _ hmem, hle⟩
+
+private theorem updateInput_step {draws draws' : Draws} {post : SimpleState} {c : Call} {ret : CallReturn c}
+    {hst : HostState} {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
+    (hproj : hst.toSimple.updateInput iid out = post)
+    (hsim : HostSim hst k g tids ownerOf ctr) (hms : MeaningMatchesState hst ms)
+    (hdraw : DrawInv draws hst.nextTokenEvent ownerOf ctr) (hsub : ∀ p ∈ draws, p ∈ draws')
+    (hin : hst.inputs iid = some inp) (htarget : Call.targetInput c = some iid)
+    (hinput : (⟨c, ret⟩ : Event).input = iid)
+    (hplain : match (generalizing := false) c, ret with
+      | .checkpoint _, .Ok _ | .commitCp .., .Ok () | .rollbackCp .., .Ok () => False
+      | _, _ => True)
+    (hinv : Model.Inv nextK ∧ StandardQuots nextK.entries)
+    (hrep : if nextK.failed then RepFailed out nextK nextG (ctr iid) else Rep out nextK nextG (ctr iid))
+    (hmarks : nextG.marks = (g iid).marks)
+    (hext : ArenasExtend inp out)
+    (hmodel : ∀ i, ModelEventSim (fun t => if t ≤ i then ms else
+      stepMeaningPost ms (updateHostInput hst iid out)) iid i ⟨c, ret⟩ (k iid) nextK (tids iid) (tids iid))
+    (hbuild : BuilderAgrees ms ⟨c, ret⟩ (stepMeaningPost ms (updateHostInput hst iid out)))
+    (hinspect : InspectionAgrees (stepMeaningPost ms (updateHostInput hst iid out)) ⟨c, ret⟩)
+    (hdecl : match (generalizing := false) c, ret with
+      | .declare j raw, .Ok () => ((ms j).readDecl raw).isSome
+      | _, _ => True) :
+    ∃ (hpost : HostState) (obs : HostObs c) (k' : InputId → Model.K) (g' : InputId → RepGhost)
+      (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
+      hpost.toSimple = post ∧
+      StepSimStep hst ⟨c, hst, ret, hpost, obs⟩ ms (stepMeaningPost ms hpost)
+        k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
+      DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
+  let hpost := updateHostInput hst iid out
+  let obs : HostObs c := ⟨[], [], hst.limits, [], []⟩
+  have sameMarks (j : InputId) : (Function.update g iid nextG j).marks = (g j).marks := by
+    by_cases hj : j = iid
+    · subst j
+      simpa using hmarks
+    · simp [Function.update_of_ne hj]
+  refine ⟨hpost, obs, Function.update k iid nextK, Function.update g iid nextG, tids, ownerOf, ctr,
+    hproj, ?_, drawInv_mono hsub hdraw⟩
+  refine ⟨updateHostInput_sim hsim hin hinv hrep hmarks, fun _ => le_rfl,
+    fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, fun _ _ => sameMarks _⟩
+  · intro i j
+    by_cases hj : j = iid
+    · subst j
+      simpa using hmodel i
+    · simp [ModelEventSim, htarget, Ne.symm hj, Function.update_of_ne hj]
+  · have hm : stepMeaningPost ms hpost = Function.update ms iid (meaningOfInput out) :=
+      updateHostInput_meaning hms
+    refine ⟨hbuild, hinspect, ?_, ?_, hdecl, ?_⟩
+    · intro j _
+      rw [hm]
+      by_cases hj : j = iid
+      · subst j
+        simpa [hms.1 iid inp hin] using
+          meaningOfInput_le_of_arenasExtend (rep_phys_of_live (hsim.liveInv iid inp hin))
+            (rep_phys_of_live hrep) hext
+      · simpa [Function.update_of_ne hj] using (show ms j ≤ ms j from
+          ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩)
+    · intro j hj
+      rw [hm]
+      exact Function.update_of_ne (by simpa [hinput, eq_comm] using hj) _ _
+    · cases c <;> try trivial
+      cases ret <;> first | exact hplain.elim | trivial
+  · cases c <;> try exact sameMarks
+    all_goals
+      cases ret <;> first | exact hplain.elim | exact sameMarks
+
+private theorem failedDeclareSimPost {q : Cursor pureSignature} {s out : parse.Input}
+    {k : Model.K} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
+    {ret : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : RepFailed s k g ctr)
+    (hrun : bodyAt (Twin.Body.Kernel.declaration.Input.declare s raw) q = .ok (ret, out)) :
+    DeclareSimPost s k g ctr raw ret out := by
+  obtain ⟨mid, hrun⟩ := of_bodyAt hrun
+  unfold Twin.Body.Kernel.declaration.Input.declare at hrun
+  obtain ⟨ready, hready, hrun⟩ := body_bind_lift_ok hrun
+  unfold parse.transaction.Input.transaction_ready at hready
+  simp only [hrep.1, ↓reduceIte] at hready
+  obtain ⟨err, _, herr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hready
+  cases Result.ok_injective herr
+  dsimp only at hrun
+  obtain ⟨hout, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hout)
+  have hk : { k with failed := true } = k := by
+    have failed := hrep.2.1
+    cases k
+    cases failed
+    rfl
+  exact ⟨k, g, rfl, ArenasExtend.refl s, (fun h => by cases h),
+    fun _ _ => ⟨⟨Model.Decl.inductive 0 List.nil, hk ▸ Model.Step.declareRefused⟩, hk.symm, hrep⟩⟩
+
 /-- end §1.3 (A), m1a §6, m3-inductive: a `declare` step, given the pure-run declare simulation `declare_body_simP`.
 The bookkeeping around it: the entry's run is the body's run on the step's cursor, whose replies are legal one by one
 (`SimpleReplies.allLegal`). The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
@@ -422,7 +588,89 @@ theorem simple_declare_step_of_P {draws draws' : Draws} {pre post : SimpleState}
     (hcall : ev.call = .declare iid d)
     (hP : type_of% @declare_body_simP) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
-  sorry
+  obtain ⟨c, ret⟩ := ev
+  change c = .declare iid d at hcall
+  subst c
+  obtain ⟨inp, q, out, staged, resolved, ran, replies, leave⟩ := hstep
+  intro hst hproj hsim hms hdraw
+  rw [← hproj] at resolved leave
+  have hin : hst.inputs iid = some inp := resolved
+  have hleave : some (hst.toSimple.updateInput iid out) = some post := leave
+  have hrun : bodyAt (Twin.Body.Kernel.declaration.Input.declare inp d) q = .ok (ret, out) := by
+    apply bodyAt_of (rest := ([] : Cursor pureSignature))
+    simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+      simplePack, SimpleOutput] using ran
+  have hrep := hsim.liveInv iid inp hin
+  have postSim : DeclareSimPost inp (k iid) (g iid) (ctr iid) d ret out := by
+    by_cases hfail : (k iid).failed = true
+    · exact failedDeclareSimPost (by simpa [hfail] using hrep) hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1
+        (hsim.allInv iid).2 (SimpleReplies.allLegal replies) hrun
+  obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
+  cases ret with
+  | Ok u =>
+    cases u
+    obtain ⟨decl, hden, hquot, hmodel, hrepNext⟩ := hok rfl
+    have hread : (msPre iid).readDecl d = some decl := by
+      rw [hms.1 iid inp hin]
+      exact (meaningOfInput_readDecl_iff (rep_phys_of_live hrep)).2 hden
+    have hinv : Model.Inv nextK ∧ StandardQuots nextK.entries := by
+      refine ⟨Model.inv_step (hsim.allInv iid).1 hmodel, ?_⟩
+      apply standardQuots_of_step (hsim.allInv iid).2 hmodel
+      intro decl' hd _
+      cases hd
+      exact hquot
+    refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+      hin rfl rfl trivial hinv (by simpa [hrepNext.2.1] using hrepNext) hmarks hext
+      ?_ trivial trivial (by simp [hread])
+    intro i
+    simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+    exact ⟨decl, by simpa using hread, hquot, hmodel, trivial⟩
+  | Err err =>
+    obtain ⟨⟨decl, hmodel⟩, _, hrepNext⟩ := herr err rfl
+    have hinv : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+      ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
+        standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro _ _ he; cases he)⟩
+    refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+      hin rfl rfl trivial hinv (by simpa [hrepNext.2.1] using hrepNext) hmarks hext
+      ?_ trivial trivial trivial
+    intro i
+    simpa [ModelEventSim, Call.targetInput] using (show ∃ decl, Model.Step (k iid) (.declare decl) .err nextK from ⟨decl, hmodel⟩)
+
+private theorem failedFlushRun {q rest : Cursor pureSignature} {s out : parse.Input}
+    {ret : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hfailed : s.transaction_failed = true)
+    (hrun : (Twin.Body.Kernel.parse.Input.flush s).eval
+      (Twin.Body.Kernel.parse.Input.flush s).entry q = .ok ((ret, out), rest)) :
+    ∃ err, ret = .Err err ∧ out = s := by
+  simp only [Twin.Body.Kernel.parse.Input.flush,
+    Twin.Body.Kernel.parse.Input.flush_with_order] at hrun
+  obtain ⟨ready, hready, hrun⟩ := body_bind_lift_ok hrun
+  unfold parse.transaction.Input.transaction_ready at hready
+  simp only [hfailed, ↓reduceIte] at hready
+  obtain ⟨err, _, herr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hready
+  cases Result.ok_injective herr
+  dsimp only at hrun
+  obtain ⟨hout, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hout)
+  exact ⟨err, rfl, rfl⟩
+
+private theorem failedFlushSimPost {q : Cursor pureSignature} {s out : parse.Input}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {ret : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : RepFailed s k g ctr)
+    (hrun : BodyRun (Twin.Body.Kernel.parse.Input.flush s) q ([] : Cursor pureSignature) (ret, out)) :
+    FlushSimPost s k g ctr ret out := by
+  obtain ⟨err, hr, ho⟩ := failedFlushRun hrep.1 (by simpa only [BodyRun, List.append_nil] using hrun)
+  subst ret
+  subst out
+  have hk : { k with failed := true } = k := by
+    have failed := hrep.2.1
+    cases k
+    cases failed
+    rfl
+  exact ⟨k, g, hk ▸ Model.Step.flushRefused, ArenasExtend.refl s,
+    (fun h => by cases h), fun _ _ => ⟨hk.symm, rfl, hrep⟩⟩
 
 /-- end §1.3 (A), rep §4: a `flush` step, given the pure-run flush simulation `flush_simP`. The bookkeeping around it:
 the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
@@ -436,7 +684,285 @@ theorem simple_flush_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
     (hcall : ev.call = .flush iid)
     (hP : type_of% @flush_simP) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
-  sorry
+  obtain ⟨c, ret⟩ := ev
+  change c = .flush iid at hcall
+  subst c
+  obtain ⟨inp, q, out, staged, resolved, ran, replies, leave⟩ := hstep
+  intro hst hproj hsim hms hdraw
+  rw [← hproj] at resolved leave
+  have hin : hst.inputs iid = some inp := resolved
+  have hleave : some (hst.toSimple.updateInput iid out) = some post := leave
+  have hrun : BodyRun (Twin.Body.Kernel.parse.Input.flush inp) q ([] : Cursor pureSignature) (ret, out) := by
+    simpa only [BodyRun, List.append_nil, pureSessionProgram, pureSessionImpl,
+      Occurrence.BodyImplementation.implementation, simplePack, SimpleOutput] using ran
+  have hrep := hsim.liveInv iid inp hin
+  have postSim : FlushSimPost inp (k iid) (g iid) (ctr iid) ret out := by
+    by_cases hfail : (k iid).failed = true
+    · exact failedFlushSimPost (by simpa [hfail] using hrep) hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1
+        rfl replies hrun
+  obtain ⟨nextK, nextG, hmodel, hext, hok, herr⟩ := postSim
+  have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+    ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
+      standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro d h; cases h)⟩
+  have ⟨hmarks, hrepNext⟩ : nextG.marks = (g iid).marks ∧
+      (if nextK.failed then RepFailed out nextK nextG (ctr iid) else Rep out nextK nextG (ctr iid)) := by
+    cases ret with
+    | Ok u =>
+      cases u
+      obtain ⟨_, hg, _, _, h⟩ := hok rfl
+      subst nextG
+      exact ⟨rfl, by simpa only [h.2.1, Bool.false_eq_true, ↓reduceIte] using h⟩
+    | Err err =>
+      obtain ⟨_, hm, h⟩ := herr err rfl
+      exact ⟨hm, by simpa only [h.2.1, ↓reduceIte] using h⟩
+  refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+    hin rfl rfl trivial invNext hrepNext hmarks hext ?_ trivial trivial trivial
+  intro i
+  cases ret with
+  | Ok u =>
+    cases u
+    simpa [ModelEventSim, Call.targetInput] using hmodel
+  | Err err =>
+    simpa [ModelEventSim, Call.targetInput] using hmodel
+
+private def checkpointHost (hst : HostState) (iid : InputId) (out : parse.Input)
+    (cp : parse.transaction.Checkpoint) : HostState :=
+  { updateHostInput hst iid out with
+    tokens := ((hst.toSimple.updateInput iid out).allocToken cp).tokens
+    nextTokenEvent := hst.nextTokenEvent + 1
+    activeOwnerIds := Function.update hst.activeOwnerIds iid
+      (hst.nextTokenEvent :: hst.activeOwnerIds iid)
+    tokenOwnerIds := fun tid =>
+      if tid = (hst.nextTokenEvent, 0) then some hst.nextTokenEvent else hst.tokenOwnerIds tid }
+
+private theorem checkpointHost_sim {hst : HostState} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
+    {cp : parse.transaction.Checkpoint} {e0 : env.Environment} {draws : Draws}
+    (hsim : HostSim hst k g tids ownerOf ctr) (hin : hst.inputs iid = some inp)
+    (hdraw : DrawInv draws hst.nextTokenEvent ownerOf ctr) (hfresh : FreshDraw draws iid cp.owner)
+    (hinv : Model.Inv nextK ∧ StandardQuots nextK.entries)
+    (hrep : Rep out nextK nextG cp.owner.val)
+    (hmarks : nextG.marks = ⟨out, cp, (hst.nextTokenEvent, 0), e0, (g iid).rows⟩ :: (g iid).marks) :
+    HostSim (checkpointHost hst iid out cp) (Function.update k iid nextK) (Function.update g iid nextG)
+      (Function.update tids iid ((hst.nextTokenEvent, 0) :: tids iid))
+      (Function.update ownerOf hst.nextTokenEvent cp.owner)
+      (Function.update ctr iid cp.owner.val) := by
+  let oid := hst.nextTokenEvent
+  let tid : TokenId := (oid, 0)
+  let hpost := checkpointHost hst iid out cp
+  have oldTid {j : Nat} (hj : j < oid) : (j, 0) ≠ tid := fun h =>
+    Nat.ne_of_lt hj (congrArg Prod.fst h)
+  have oldToken {j : Nat} (hj : j < oid) : hpost.tokens (j, 0) = hst.tokens (j, 0) := by
+    simp [hpost, checkpointHost, HostState.toSimple, SimpleState.allocToken, SimpleState.updateInput,
+      oldTid hj, tid, oid]
+  have oldOwner {j : Nat} (hj : j < oid) : ownerOf j ≠ cp.owner := by
+    obtain ⟨source, member⟩ := hdraw.1 j hj
+    exact hfresh.2.1 (source, ownerOf j) member
+  refine ⟨?_, ?_, ?_, ⟨?_, ?_, ?_, ?_⟩⟩
+  · intro j hj
+    have old := hsim.freshInputs j hj
+    have hne : j ≠ iid := by
+      rintro rfl
+      rw [hin] at old
+      cases old.1
+    simpa [checkpointHost, updateHostInput, HostState.toSimple, SimpleState.updateInput, hne,
+      Function.update_of_ne] using old
+  · intro j newIn hnew
+    by_cases hj : j = iid
+    · subst j
+      have : out = newIn := by
+        simpa [checkpointHost, updateHostInput, HostState.toSimple, SimpleState.updateInput] using hnew
+      subst newIn
+      simpa [hrep.2.1] using hrep
+    · have hprev : hst.inputs j = some newIn := by
+        simpa [checkpointHost, updateHostInput, HostState.toSimple, SimpleState.updateInput, hj] using hnew
+      simpa [Function.update_of_ne hj] using hsim.liveInv j newIn hprev
+  · intro j
+    by_cases hj : j = iid
+    · subst j
+      simpa using hinv
+    · simpa [Function.update_of_ne hj] using hsim.allInv j
+  · intro a b ha hb he
+    change a < oid + 1 at ha
+    change b < oid + 1 at hb
+    by_cases hA : a = oid
+    · subst a
+      by_cases hB : b = oid
+      · exact hB.symm
+      · have hb' : b < oid := by omega
+        exact (oldOwner hb' (by simpa [oid, Function.update_of_ne hB] using he.symm)).elim
+    · have ha' : a < oid := by omega
+      by_cases hB : b = oid
+      · subst b
+        exact (oldOwner ha' (by simpa [oid, Function.update_of_ne hA] using he)).elim
+      · have hb' : b < oid := by omega
+        exact hsim.tokens.ownerInj a b ha' hb'
+          (by simpa [oid, Function.update_of_ne hA, Function.update_of_ne hB] using he)
+  · intro token entry hentry
+    change (if token = tid then some cp else hst.tokens token) = some entry at hentry
+    by_cases ht : token = tid
+    · subst token
+      simp only [↓reduceIte, Option.some.injEq] at hentry
+      subst entry
+      exact ⟨oid, Nat.lt_succ_self _, rfl, by simp [checkpointHost, tid, oid], by simp [oid]⟩
+    · simp only [ht, ↓reduceIte] at hentry
+      obtain ⟨j, hj, hjt, howner, hcp⟩ := hsim.tokens.liveTokens token entry hentry
+      exact ⟨j, Nat.lt_succ_of_lt hj, hjt, by simpa [checkpointHost, tid, oid, ht] using howner,
+        by simpa [oid, Function.update_of_ne (Nat.ne_of_lt hj)] using hcp⟩
+  · intro token j howner
+    change (if token = tid then some oid else hst.tokenOwnerIds token) = some j at howner
+    by_cases ht : token = tid
+    · subst token
+      simp only [↓reduceIte, Option.some.injEq] at howner
+      subst j
+      exact ⟨cp, by simp [checkpointHost, HostState.toSimple, SimpleState.allocToken, SimpleState.updateInput, tid, oid],
+        rfl, Nat.lt_succ_self _⟩
+    · simp only [ht, ↓reduceIte] at howner
+      obtain ⟨entry, hentry, hjt, hj⟩ := hsim.tokens.tokenIdsMatch token j howner
+      exact ⟨entry, by simpa [checkpointHost, HostState.toSimple, SimpleState.allocToken, SimpleState.updateInput,
+          tid, oid, ht] using hentry, hjt, Nat.lt_succ_of_lt hj⟩
+  · intro j newIn hnew
+    by_cases hj : j = iid
+    · subst j
+      obtain ⟨oldTids, oldLen, oldBound, oldAlign⟩ := hsim.tokens.inputMarks iid inp hin
+      simp only [checkpointHost, Function.update_self, hmarks, List.map_cons, oldTids,
+        List.length_cons, oldLen, true_and]
+      refine ⟨?_, ?_⟩
+      · intro t hmem
+        rcases List.mem_cons.mp hmem with he | hmem
+        · exact he.symm ▸ Nat.lt_succ_self _
+        · exact Nat.lt_succ_of_lt (oldBound _ hmem)
+      · intro pos j m hpos hm
+        cases pos with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hpos hm
+          subst j m
+          refine ⟨by simp, rfl, fun c hc => ?_⟩
+          simpa [checkpointHost, HostState.toSimple, SimpleState.allocToken, SimpleState.updateInput] using hc.symm
+        | succ pos =>
+          simp only [List.getElem?_cons_succ] at hpos hm
+          have hlt : j < oid := oldBound j (List.mem_of_getElem? hpos)
+          obtain ⟨hp, ht, hc⟩ := oldAlign pos j m hpos hm
+          exact ⟨by simpa [oid, Function.update_of_ne (Nat.ne_of_lt hlt)] using hp, ht,
+            fun c h => hc c ((oldToken hlt).symm ▸ h)⟩
+    · have hprev : hst.inputs j = some newIn := by
+        simpa [checkpointHost, updateHostInput, HostState.toSimple, SimpleState.updateInput, hj] using hnew
+      obtain ⟨oldTids, oldLen, oldBound, oldAlign⟩ := hsim.tokens.inputMarks j newIn hprev
+      simp only [checkpointHost, Function.update_of_ne hj]
+      refine ⟨oldTids, oldLen, fun t ht => Nat.lt_succ_of_lt (oldBound t ht), ?_⟩
+      intro pos x m hx hm
+      have hlt : x < oid := oldBound x (List.mem_of_getElem? hx)
+      obtain ⟨hp, ht, hc⟩ := oldAlign pos x m hx hm
+      exact ⟨by simpa [oid, Function.update_of_ne (Nat.ne_of_lt hlt)] using hp, ht,
+        fun c h => hc c ((oldToken hlt).symm ▸ h)⟩
+
+private theorem failedCheckpointSimPost {q : Cursor pureSignature} {s out : parse.Input}
+    {k : Model.K} {g : RepGhost} {ctr : Nat} {tid : TokenId}
+    {ret : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
+    (hrep : RepFailed s k g ctr)
+    (hcall : BodyRun (Twin.Body.Kernel.parse.transaction.Input.checkpoint s) q
+      ([] : Cursor pureSignature) (ret, out)) :
+    CheckpointSimPost s k g ctr tid ret out := by
+  simp only [BodyRun, List.append_nil, Twin.Body.Kernel.parse.transaction.Input.checkpoint] at hcall
+  obtain ⟨⟨r, s₁⟩, mid, hflush, hrun⟩ := body_bind_ok hcall
+  obtain ⟨err, hr, hs⟩ := failedFlushRun hrep.1 hflush
+  subst r
+  subst s₁
+  dsimp only at hrun
+  obtain ⟨hout, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hout)
+  refine ⟨k, g, ArenasExtend.refl s, (fun _ h => by cases h), fun _ _ => ?_⟩
+  exact ⟨Model.Step.refusedBefore .checkpoint (Or.inr (Or.inl rfl)), rfl,
+    (fun h => by rw [hrep.2.1] at h; cases h), fun _ => hrep⟩
+
+private theorem checkpoint_success_step {draws draws' : Draws} {post : SimpleState}
+    {hst : HostState} {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
+    {cp : parse.transaction.Checkpoint} {e0 : env.Environment}
+    (hproj : (hst.toSimple.updateInput iid out).allocToken cp = post)
+    (hsim : HostSim hst k g tids ownerOf ctr) (hms : MeaningMatchesState hst ms)
+    (hdraw : DrawInv draws hst.nextTokenEvent ownerOf ctr) (hsub : ∀ p ∈ draws, p ∈ draws')
+    (hin : hst.inputs iid = some inp)
+    (hfresh : FreshDraw draws iid cp.owner) (hmem : (iid, cp.owner) ∈ draws')
+    (hstep : Model.Step (k iid) .checkpoint .ok nextK)
+    (hrep : Rep out nextK nextG cp.owner.val)
+    (hmarks : nextG.marks = ⟨out, cp, (hst.nextTokenEvent, 0), e0, (g iid).rows⟩ :: (g iid).marks)
+    (hgrow : ArenasExtend inp out) (hshrink : ArenasExtend out inp) :
+    ∃ (hpost : HostState) (obs : HostObs (.checkpoint iid)) (k' : InputId → Model.K)
+      (g' : InputId → RepGhost) (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
+      hpost.toSimple = post ∧
+      StepSimStep hst ⟨.checkpoint iid, hst, .Ok (hst.nextTokenEvent, 0), hpost, obs⟩ ms (stepMeaningPost ms hpost)
+        k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
+      DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
+  let oid := hst.nextTokenEvent
+  let tid : TokenId := (oid, 0)
+  let hpost := checkpointHost hst iid out cp
+  let own' := Function.update ownerOf oid cp.owner
+  let ctr' := Function.update ctr iid cp.owner.val
+  let tids' := Function.update tids iid (tid :: tids iid)
+  let obs : HostObs (.checkpoint iid) := ⟨[], [], hst.limits, [], []⟩
+  have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+    ⟨Model.inv_step (hsim.allInv iid).1 hstep,
+      standardQuots_of_step (hsim.allInv iid).2 hstep (by intro d h; cases h)⟩
+  have sameMeaning : meaningOfInput out = ms iid := by
+    rw [hms.1 iid inp hin]
+    exact meaningOfInput_eq_of_mutual_arenasExtend hrep.2.2.1.core
+      (rep_phys_of_live (hsim.liveInv iid inp hin)) hshrink hgrow
+  have msPost : stepMeaningPost ms hpost = ms := by
+    change stepMeaningPost ms (updateHostInput hst iid out) = ms
+    rw [updateHostInput_meaning hms, sameMeaning]
+    funext j
+    by_cases hj : j = iid
+    · subst j; simp
+    · exact Function.update_of_ne hj _ _
+  have counter : ctr iid ≤ cp.owner.val := by
+    rcases hdraw.2 iid with hzero | ⟨v, hmem, hle⟩
+    · rw [hzero]; exact Nat.zero_le _
+    · exact hle.trans (Nat.le_of_lt (hfresh.2.2 (iid, v) hmem rfl))
+  refine ⟨hpost, obs, Function.update k iid nextK, Function.update g iid nextG,
+    tids', own', ctr', hproj, ?_, ?_⟩
+  · refine ⟨checkpointHost_sim hsim hin hdraw hfresh invNext hrep hmarks,
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro j
+      by_cases hj : j = iid
+      · subst j; simpa [ctr'] using counter
+      · simp [ctr', Function.update_of_ne hj]
+    · intro j hs
+      have hne : j ≠ iid := fun e => by subst j; exact hs tid rfl
+      exact Function.update_of_ne hne _ _
+    · intro j hj
+      exact Function.update_of_ne (Nat.ne_of_lt hj) _ _
+    · intro i j
+      by_cases hj : j = iid
+      · subst j
+        simpa [ModelEventSim, Call.targetInput, tids', tid, oid] using hstep
+      · simp [ModelEventSim, Call.targetInput, tids', Ne.symm hj, Function.update_of_ne hj]
+    · rw [msPost]
+      exact ⟨trivial, trivial, fun _ _ => ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩,
+        fun _ _ => rfl, trivial, rfl⟩
+    · exact ⟨⟨out, cp, tid, e0, (g iid).rows⟩, by simpa [tid, oid] using hmarks, rfl, sameMeaning⟩
+    · intro j hj
+      have hne : j ≠ iid := fun e => by subst j; exact hj rfl
+      rw [Function.update_of_ne hne]
+  · refine ⟨?_, ?_⟩
+    · intro j hj
+      change j < oid + 1 at hj
+      by_cases he : j = oid
+      · subst j
+        exact ⟨iid, by simpa [own'] using hmem⟩
+      · have hj' : j < oid := by omega
+        obtain ⟨source, member⟩ := hdraw.1 j hj'
+        exact ⟨source, by simpa [own', Function.update_of_ne he] using hsub _ member⟩
+    · intro j
+      by_cases hj : j = iid
+      · subst j
+        exact Or.inr ⟨cp.owner, hmem, by simp [ctr']⟩
+      · rcases hdraw.2 j with hz | ⟨v, hv, hl⟩
+        · exact Or.inl (by simpa [ctr', Function.update_of_ne hj] using hz)
+        · exact Or.inr ⟨v, hsub _ hv, by simpa [ctr', Function.update_of_ne hj] using hl⟩
 
 /-- end §1.3 (A), rep §2: a `checkpoint` step, given the pure-run checkpoint simulation `checkpoint_simP`. The
 bookkeeping around it: the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey
@@ -452,7 +978,236 @@ theorem simple_checkpoint_step_of_P {draws draws' : Draws} {pre post : SimpleSta
     (hcall : ev.call = .checkpoint iid)
     (hP : type_of% @checkpoint_simP) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
-  sorry
+  classical
+  obtain ⟨c, ret⟩ := ev
+  change c = .checkpoint iid at hcall
+  subst c
+  obtain ⟨inp, q, ⟨out, raw⟩, staged, resolved, ran, replies, leave⟩ := hstep
+  intro hst hproj hsim hms hdraw
+  rw [← hproj] at resolved leave
+  have hin : hst.inputs iid = some inp := resolved
+  let tid : TokenId := (hst.nextTokenEvent, 0)
+  have hrun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.checkpoint inp) q
+      ([] : Cursor pureSignature) (raw, out) := by
+    simpa only [BodyRun, List.append_nil, pureSessionProgram, pureSessionImpl,
+      Occurrence.BodyImplementation.implementation, simplePack, SimpleOutput] using ran
+  have hrep := hsim.liveInv iid inp hin
+  have postSim : CheckpointSimPost inp (k iid) (g iid) (ctr iid) tid raw out ∧
+      ∀ cp, raw = .Ok cp → FreshDraw draws iid cp.owner ∧ (iid, cp.owner) ∈ draws' := by
+    by_cases hfail : (k iid).failed = true
+    · have hfailed : RepFailed inp (k iid) (g iid) (ctr iid) := by simpa [hfail] using hrep
+      refine ⟨failedCheckpointSimPost hfailed hrun, ?_⟩
+      intro cp hcp
+      subst raw
+      obtain ⟨_, _, _, hok, _⟩ := failedCheckpointSimPost (tid := tid) hfailed hrun
+      obtain ⟨_, _, _, hm, _⟩ := hok cp rfl
+      cases hm with
+      | checkpoint hk _ => simp [hfail] at hk
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 (hdraw.2 iid) rfl replies hrun
+  obtain ⟨⟨nextK, nextG, hgrow, hok, herr⟩, hdrawn⟩ := postSim
+  cases raw <;> cases ret
+  case Ok.Ok cp token =>
+    change (if token = tid then some ((hst.toSimple.updateInput iid out).allocToken cp) else none) = some post at leave
+    split at leave
+    · rename_i htoken
+      subst token
+      obtain ⟨e0, _, hm, hs, hshrink, hrep'⟩ := hok cp rfl
+      obtain ⟨hfresh, hmem⟩ := hdrawn cp rfl
+      exact checkpoint_success_step (Option.some.inj leave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+        hin hfresh hmem hs hrep' (by rw [hm]) hgrow hshrink
+    · cases leave
+  case Err.Err errRaw err =>
+    change (if errRaw = err then some (hst.toSimple.updateInput iid out) else none) = some post at leave
+    split at leave
+    · obtain ⟨hs, hm, hp, hf⟩ := herr errRaw rfl
+      have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+        ⟨Model.inv_step (hsim.allInv iid).1 hs,
+          standardQuots_of_step (hsim.allInv iid).2 hs (by intro d h; cases h)⟩
+      have hrep' : if nextK.failed then RepFailed out nextK nextG (ctr iid) else Rep out nextK nextG (ctr iid) := by
+        cases he : nextK.failed
+        · simpa [he] using hp he
+        · simpa [he] using hf he
+      refine updateInput_step (Option.some.inj leave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+        hin rfl rfl trivial invNext hrep' hm hgrow ?_ trivial trivial trivial
+      intro i
+      simpa [ModelEventSim, Call.targetInput] using hs
+    · cases leave
+  all_goals contradiction
+
+private theorem rep_marks_of_live {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : if k.failed then RepFailed s k g ctr else Rep s k g ctr) :
+    RepMarks s k g ctr := by
+  by_cases hf : k.failed = true
+  · exact (show RepFailed s k g ctr from by simpa [hf] using h).2.2.2.2.1
+  · exact (show Rep s k g ctr from by simpa [hf] using h).2.2.2.2.1
+
+private theorem ownedToken_top {hst : HostState} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {iid : InputId} {inp : parse.Input} {tid : TokenId} {cp : parse.transaction.Checkpoint}
+    {m : SavedMark} {rest : List SavedMark}
+    (hsim : HostSim hst k g tids ownerOf ctr) (hin : hst.inputs iid = some inp)
+    (htoken : hst.tokens tid = some cp) (hmarks : (g iid).marks = m :: rest)
+    (hown : m.cp.owner = cp.owner) :
+    cp = m.cp ∧ m.tokenId = tid ∧ tids iid = tid :: (tids iid).tail := by
+  obtain ⟨oid, hlt, htid, _, hcp⟩ := hsim.tokens.liveTokens tid cp htoken
+  obtain ⟨htids, hlen, hbound, halign⟩ := hsim.tokens.inputMarks iid inp hin
+  cases hs : hst.activeOwnerIds iid with
+  | nil => simp [hs, hmarks] at hlen
+  | cons head owners =>
+    have hhead : head < hst.nextTokenEvent := hbound head (by simp [hs])
+    obtain ⟨hmo, hmt, hcp'⟩ := halign 0 head m (by simp [hs]) (by simp [hmarks])
+    have heq : head = oid := hsim.tokens.ownerInj head oid hhead hlt
+      (hmo.symm.trans (hown.trans hcp))
+    subst head
+    exact ⟨hcp' cp (htid ▸ htoken), hmt.trans htid.symm, by simp only [htids, hs, htid, List.map_cons, List.tail_cons]⟩
+
+private def popHostMark (hst : HostState) (iid : InputId) (out : parse.Input) : HostState :=
+  { updateHostInput hst iid out with
+    activeOwnerIds := Function.update hst.activeOwnerIds iid
+      (hst.activeOwnerIds iid).tail }
+
+private theorem popHostMark_sim {hst : HostState} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
+    {m : SavedMark} {rest : List SavedMark}
+    (hsim : HostSim hst k g tids ownerOf ctr) (hin : hst.inputs iid = some inp)
+    (hinv : Model.Inv nextK ∧ StandardQuots nextK.entries)
+    (hrep : Rep out nextK nextG (ctr iid))
+    (hmarks : (g iid).marks = m :: rest) (hmarks' : nextG.marks = rest) :
+    HostSim (popHostMark hst iid out) (Function.update k iid nextK) (Function.update g iid nextG)
+      (Function.update tids iid (tids iid).tail) ownerOf ctr := by
+  refine ⟨?_, ?_, ?_, ⟨hsim.tokens.ownerInj, hsim.tokens.liveTokens, hsim.tokens.tokenIdsMatch, ?_⟩⟩
+  · intro j hj
+    have old := hsim.freshInputs j hj
+    have hne : j ≠ iid := by
+      rintro rfl
+      rw [hin] at old
+      cases old.1
+    simpa [popHostMark, updateHostInput, HostState.toSimple, SimpleState.updateInput, hne,
+      Function.update_of_ne] using old
+  · intro j newIn hnew
+    by_cases hj : j = iid
+    · subst j
+      have : out = newIn := by
+        simpa [popHostMark, updateHostInput, HostState.toSimple, SimpleState.updateInput] using hnew
+      subst newIn
+      simpa [hrep.2.1] using hrep
+    · have hprev : hst.inputs j = some newIn := by
+        simpa [popHostMark, updateHostInput, HostState.toSimple, SimpleState.updateInput, hj] using hnew
+      simpa [Function.update_of_ne hj] using hsim.liveInv j newIn hprev
+  · intro j
+    by_cases hj : j = iid
+    · subst j
+      simpa using hinv
+    · simpa [Function.update_of_ne hj] using hsim.allInv j
+  · intro j newIn hnew
+    by_cases hj : j = iid
+    · subst j
+      obtain ⟨htids, hlen, hbound, halign⟩ := hsim.tokens.inputMarks iid inp hin
+      cases ha : hst.activeOwnerIds iid with
+      | nil => simp [ha, hmarks] at hlen
+      | cons head owners =>
+        simp only [popHostMark, updateHostInput, Function.update_self, hmarks', ha, List.tail_cons]
+        refine ⟨by simp only [htids, ha, List.map_cons, List.tail_cons], ?_, ?_, ?_⟩
+        · simpa [ha, hmarks] using hlen
+        · intro x hx
+          exact hbound x (by rw [ha]; exact List.mem_cons_of_mem _ hx)
+        · intro pos x saved hx hm
+          exact halign (pos + 1) x saved (by simpa [ha] using hx) (by simpa [hmarks] using hm)
+    · have hprev : hst.inputs j = some newIn := by
+        simpa [popHostMark, updateHostInput, HostState.toSimple, SimpleState.updateInput, hj] using hnew
+      simpa [popHostMark, updateHostInput, Function.update_of_ne hj] using hsim.tokens.inputMarks j newIn hprev
+
+private theorem failedOwnedCommitRun {s out : parse.Input} {cp : parse.transaction.Checkpoint}
+    {q : Cursor pureSignature} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hrep : RepFailed s k g ctr)
+    (hown : parse.transaction.Input.owns_checkpoint s cp = .ok (.Ok ()))
+    (hbody : BodyRun (Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s cp) q
+      ([] : Cursor pureSignature) (r, out)) :
+    ∃ err, r = .Err err ∧ out = s := by
+  simp only [BodyRun, List.append_nil, Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint] at hbody
+  obtain ⟨owned, he, next⟩ := body_bind_lift_ok hbody
+  rw [hown] at he
+  cases Result.ok_injective he
+  dsimp only at next
+  obtain ⟨inModule, hmodule, afterModule⟩ := body_bind_lift_ok next
+  have hcur := hrep.2.2.2.2.1.views.current
+  have hmod : (if core.option.Option.is_none cp.views.current = true
+      then parse.views.Input.in_module s else Result.ok false) = .ok false := by
+    split
+    · simp [parse.views.Input.in_module, hcur]
+    · rfl
+  rw [hmod] at hmodule
+  cases Result.ok_injective hmodule
+  obtain ⟨branch, mid, branchRun, afterBranch⟩ := body_bind_ok afterModule
+  replace branchRun := (body_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans branchRun
+  obtain ⟨hb, _⟩ := Leap.Host.PureRun.body_lift_ok branchRun
+  cases Result.ok_injective hb
+  dsimp only at afterBranch
+  obtain ⟨⟨fl, sFl⟩, mid', flushRun, afterFlush⟩ := body_bind_ok afterBranch
+  obtain ⟨err, fr, fo⟩ := failedFlushRun hrep.1 flushRun
+  subst fl
+  subst sFl
+  dsimp only at afterFlush
+  obtain ⟨hout, _⟩ := Leap.Host.PureRun.body_lift_ok afterFlush
+  obtain ⟨hr, ho⟩ := Prod.mk.inj (Result.ok_injective hout)
+  exact ⟨err, hr.symm, ho.symm⟩
+
+private theorem commit_success_step {draws draws' : Draws} {post : SimpleState}
+    {hst : HostState} {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
+    {tid : TokenId} {m : SavedMark} {rest : List SavedMark}
+    (hproj : hst.toSimple.updateInput iid out = post)
+    (hsim : HostSim hst k g tids ownerOf ctr) (hms : MeaningMatchesState hst ms)
+    (hdraw : DrawInv draws hst.nextTokenEvent ownerOf ctr) (hsub : ∀ p ∈ draws, p ∈ draws')
+    (hin : hst.inputs iid = some inp) (htids : tids iid = tid :: (tids iid).tail)
+    (hstep : Model.Step (k iid) .commit .ok nextK)
+    (hrep : Rep out nextK nextG (ctr iid))
+    (hmarks : (g iid).marks = m :: rest) (hmarks' : nextG.marks = rest)
+    (hext : ArenasExtend inp out) :
+    ∃ (hpost : HostState) (obs : HostObs (.commitCp iid tid)) (k' : InputId → Model.K)
+      (g' : InputId → RepGhost) (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
+      hpost.toSimple = post ∧
+      StepSimStep hst ⟨.commitCp iid tid, hst, .Ok (), hpost, obs⟩ ms (stepMeaningPost ms hpost)
+        k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
+      DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
+  let hpost := popHostMark hst iid out
+  let obs : HostObs (.commitCp iid tid) := ⟨[], [], hst.limits, [], []⟩
+  let tids' := Function.update tids iid (tids iid).tail
+  have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+    ⟨Model.inv_step (hsim.allInv iid).1 hstep,
+      standardQuots_of_step (hsim.allInv iid).2 hstep (by intro d h; cases h)⟩
+  refine ⟨hpost, obs, Function.update k iid nextK, Function.update g iid nextG,
+    tids', ownerOf, ctr, hproj, ?_, drawInv_mono hsub hdraw⟩
+  refine ⟨popHostMark_sim hsim hin invNext hrep hmarks hmarks', fun _ => le_rfl, fun _ _ => rfl,
+    fun _ _ => rfl, ?_, ?_, ?_, ?_⟩
+  · intro i j
+    by_cases hj : j = iid
+    · subst j
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+        Function.update_self, tids']
+      exact ⟨(tids iid).tail, htids, hstep, rfl⟩
+    · simp [ModelEventSim, Call.targetInput, tids', Ne.symm hj, Function.update_of_ne hj]
+  · have hm : stepMeaningPost ms hpost = Function.update ms iid (meaningOfInput out) :=
+      updateHostInput_meaning hms
+    rw [hm]
+    refine ⟨trivial, trivial, ?_, ?_, trivial, trivial⟩
+    · intro j _
+      by_cases hj : j = iid
+      · subst j
+        simpa [hms.1 iid inp hin] using
+          meaningOfInput_le_of_arenasExtend (rep_phys_of_live (hsim.liveInv iid inp hin)) hrep.2.2.1.core hext
+      · simpa [Function.update_of_ne hj] using (show ms j ≤ ms j from
+          ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩)
+    · intro j hj
+      have hne : j ≠ iid := fun e => by subst j; exact hj rfl
+      exact Function.update_of_ne hne _ _
+  · exact ⟨m, rest, hmarks, by simpa using hmarks'⟩
+  · intro j hj
+    have hne : j ≠ iid := fun e => by subst j; exact hj rfl
+    rw [Function.update_of_ne hne]
 
 /-- end §1.3 (A), rep §2: a `commitCp` step, given the pure-run commit simulation `commit_checkpoint_owned_simP`. The
 bookkeeping around it: the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey
@@ -468,7 +1223,91 @@ theorem simple_commit_step_of_P {draws draws' : Draws} {pre post : SimpleState} 
     (hcall : ev.call = .commitCp iid tid)
     (hP : type_of% @commit_checkpoint_owned_simP) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
-  sorry
+  obtain ⟨c, ret⟩ := ev
+  change c = .commitCp iid tid at hcall
+  subst c
+  obtain ⟨⟨inp, cp⟩, q, out, staged, resolved, ran, replies, leave⟩ := hstep
+  intro hst hproj hsim hms hdraw
+  rw [← hproj] at resolved leave
+  have ⟨hin, htoken⟩ : hst.inputs iid = some inp ∧ hst.tokens tid = some cp := by
+    change (hst.inputs iid).bind (fun x => (hst.tokens tid).bind fun y => some (x, y)) =
+      some (inp, cp) at resolved
+    simp only [Option.bind_eq_some_iff, Option.some.injEq] at resolved
+    obtain ⟨found, hf, token, ht, eq⟩ := resolved
+    cases eq
+    exact ⟨hf, ht⟩
+  have hleave : some (hst.toSimple.updateInput iid out) = some post := leave
+  have hrun : BodyRun (Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint inp cp) q
+      ([] : Cursor pureSignature) (ret, out) := by
+    simpa only [BodyRun, List.append_nil, pureSessionProgram, pureSessionImpl,
+      Occurrence.BodyImplementation.implementation, simplePack, SimpleOutput] using ran
+  have hrep := hsim.liveInv iid inp hin
+  have finishRefused (err : error_ast.Error error.Diagnostic) (hr : ret = .Err err) (ho : out = inp) :
+      ∃ (hpost : HostState) (obs : HostObs (.commitCp iid tid)) (k' : InputId → Model.K)
+        (g' : InputId → RepGhost) (tids' : InputId → List TokenId)
+        (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
+        hpost.toSimple = post ∧
+        StepSimStep hst ⟨.commitCp iid tid, hst, ret, hpost, obs⟩ msPre (stepMeaningPost msPre hpost)
+          k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
+        DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
+    subst ret
+    subst out
+    refine updateInput_step (c := .commitCp iid tid) (ret := .Err err) (Option.some.inj hleave) hsim hms
+      hdraw (SimpleReplies.draws_sub replies) hin rfl rfl trivial (hsim.allInv iid) hrep rfl (ArenasExtend.refl inp)
+      ?_ trivial trivial trivial
+    intro i
+    simpa [ModelEventSim, Call.targetInput] using
+      (Model.Step.refusedBefore (k := k iid) .commit (Or.inr (Or.inr rfl)))
+  have hbody := hrun
+  simp only [BodyRun, List.append_nil, Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint] at hbody
+  obtain ⟨owned, hown, afterOwned⟩ := body_bind_lift_ok hbody
+  cases owned with
+  | Err err =>
+    dsimp only at afterOwned
+    obtain ⟨he, _⟩ := Leap.Host.PureRun.body_lift_ok afterOwned
+    obtain ⟨hr, ho⟩ := Prod.mk.inj (Result.ok_injective he)
+    exact finishRefused err hr.symm ho.symm
+  | Ok u =>
+    cases u
+    by_cases hfail : (k iid).failed = true
+    · obtain ⟨err, hr, ho⟩ := failedOwnedCommitRun (by simpa [hfail] using hrep) hown hrun
+      exact finishRefused err hr ho
+    have hp : Rep inp (k iid) (g iid) (ctr iid) := by simpa [hfail] using hrep
+    have hm := rep_marks_of_live hrep
+    obtain ⟨m, rest, hmarks, howner⟩ := (owns_checkpoint_iff hm hown).1.mp rfl
+    obtain ⟨hc, _, htids⟩ := ownedToken_top hsim hin htoken hmarks howner
+    have len := hm.model.lenEq
+    rw [hmarks] at len
+    obtain ⟨cut, krest, hkMarks⟩ : ∃ cut rest, (k iid).marks = cut :: rest := by
+      cases h : (k iid).marks with
+      | nil => simp [h] at len
+      | cons cut rest => exact ⟨cut, rest, rfl⟩
+    have kEq : { k iid with marks := cut :: krest } = k iid := by
+      rw [← hkMarks]
+    have gEq : (⟨(g iid).rows, m :: rest⟩ : RepGhost) = g iid := by
+      rw [← hmarks]
+    have postSim : CommitSimPost inp (k iid) m rest (g iid).rows (ctr iid) cut krest ret out :=
+      hP (by simpa only [kEq, gEq] using hp) (by simpa only [kEq] using (hsim.allInv iid).1)
+        rfl replies (hc ▸ hrun)
+    obtain ⟨nextK, nextG, hext, hok, herr⟩ := postSim
+    cases ret with
+    | Ok u =>
+      cases u
+      obtain ⟨_, hg, hstep', hrep'⟩ := hok rfl
+      rw [kEq] at hstep'
+      exact commit_success_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+        hin htids hstep' hrep' hmarks (by rw [hg]) hext
+    | Err err =>
+      obtain ⟨hstep', hf, hg, hrep'⟩ := herr err rfl
+      rw [kEq] at hstep'
+      have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+        ⟨Model.inv_step (hsim.allInv iid).1 hstep',
+          standardQuots_of_step (hsim.allInv iid).2 hstep' (by intro d h; cases h)⟩
+      refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+        hin rfl rfl trivial invNext (by simpa [hf] using hrep') (hg.trans hmarks.symm) hext
+        ?_ trivial trivial trivial
+      intro i
+      simpa [ModelEventSim, Call.targetInput] using hstep'
 
 
 /-- end §1.3 (A), m1a §6, m3-inductive: a `declare` step of the simple host. -/
