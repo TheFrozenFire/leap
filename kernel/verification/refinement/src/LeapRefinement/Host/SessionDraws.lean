@@ -1,11 +1,13 @@
 module
 
 public import LeapRefinement.Host.FineReplies
+public import LeapRefinement.Host.RunReadsWithin
 
 /-! (B) at `nextCheckpoint` in a session run: draw ordering within an activation, caller-discipline span disjointness,
-freshness of drawn checkpoint owners (`Run.callDraws_fresh`), fine-to-coarse cursor equality (`Run.fineDraws_cursorFor`),
-and general `SimpleReplies` draw threading (`Run.realized_draws`), parameterized by the explicit attribution premise
-`Run.DrawsByCaller` (discharged later by W3's `ReadsWithin` certificate; never a binder on `kernel_refines_simple`). -/
+unconditional draw attribution (`Run.drawsByCaller` from `EntryReadsWithin` and `Run.stack_abi_span`), freshness of
+drawn checkpoint owners (`Run.callDraws_fresh`), fine-to-coarse cursor equality (`Run.fineDraws_cursorFor`),
+`Body.ReadsWithin`-based `fineDraws` preservation (`body_eval_preserves_fineDraws`, `fineOp_preserves_fineDraws`),
+and general `SimpleReplies` draw threading (`Run.realized_draws`). -/
 
 @[expose] public section
 
@@ -689,9 +691,8 @@ theorem targetInput_of_receiverAccess_exclusive {c : Call} {iid : InputId}
     (h : receiverAccess c = .exclusive iid) : Leap.Statement.Call.targetInput c = some iid := by
   cases c <;> simp [receiverAccess, Leap.Statement.Call.targetInput] at h ⊢ <;> exact h
 
-/-- Explicit code-fact hypothesis for checkpoint draws (parallel to `Run.NoSuperAlloc`, discharged later by W3's
-site-read certificate and never a binder on `kernel_refines_simple`'s path): every returned draw on a returned call's
-lane within its span has that call's ticket as parent, and that call holds its target input exclusively. -/
+/-- Every returned draw on a returned call's lane within its span has that call's ticket as parent, and that call
+holds its target input exclusively. -/
 def Run.DrawsByCaller (r : Run b H) : Prop :=
   ∀ {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {c : Call}
     {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret},
@@ -702,15 +703,71 @@ def Run.DrawsByCaller (r : Run b H) : Prop :=
       rec.call.lane = owner.lane →
       rec.call.parent = owner.ticket ∧ ∃ iid, receiverAccess c = .exclusive iid
 
+private theorem drawEvent_returned_label {p : Nat} {l : Label sessionABI p} {rec : DrawRecord p}
+    (h : l.drawEvent = some (.returned rec)) :
+    ∃ v : Generated.Reply .atomicUpdate,
+      l = ⟨⟨rec.call.lane, rec.call.parent⟩, .returnSite ⟨.atomicUpdate, rec.call.arg, v, rec.call.ticket.serial⟩⟩ := by
+  obtain ⟨⟨lane, parent⟩, obs⟩ := l
+  cases obs <;> simp [Label.drawEvent] at h
+  case returnSite rep =>
+    obtain ⟨site, arg, val, tk⟩ := rep
+    cases site <;> simp at h
+    case atomicUpdate =>
+      cases h
+      exact ⟨val, rfl⟩
+
+private theorem readsWithin_of_eq_entry_draw {A : ABI} {e : Entry A} {c₁ c₂ : EntryCode e}
+    {P : Generated.Site → Prop} {evs : List BindEvent} {g : CursorState c₁.body.Frame}
+    (heq : c₁ = c₂) (hpref : BodyPrefix c₁.body (.running c₁.body.entry) evs g)
+    (hreads : c₂.body.ReadsWithin P) {rep : ReplyAt Generated.signature} (hmem : .leave rep ∈ evs) :
+    P rep.site := by
+  subst heq
+  exact (hreads.prefix hpref).2 rep hmem
+
+/-- Unconditional draw attribution for a well-behaved caller: every returned draw on a returned call's lane within
+its span has that call's ticket as parent and that call holds its target input exclusively. -/
+theorem Run.drawsByCaller (r : Run b H) (hc : r.WellBehavedCaller) : r.DrawsByCaller := by
+  intro j hj owner c a ret out hl d rec hed hdj hd_ret hlane
+  have hd : d < r.log.length := by omega
+  rw [List.getElem?_map, List.getElem?_eq_getElem hd, Option.map_some] at hd_ret
+  obtain ⟨v, hld⟩ := drawEvent_returned_label (Option.some.inj hd_ret)
+  obtain ⟨ancestor, e, f, g, hleaf, hmem, hpref⟩ := r.returnSite_prefix hd hld
+  have hleave_mem : .leave ⟨.atomicUpdate, rec.call.arg, v, rec.call.ticket.serial⟩ ∈
+      e.events ⟨rec.call.lane, rec.call.parent⟩ (r.log.take d) ++
+        [.leave ⟨.atomicUpdate, rec.call.arg, v, rec.call.ticket.serial⟩] :=
+    List.mem_append_right _ List.mem_cons_self
+  obtain ⟨sites, f0, hstack, hsites⟩ := r.stack_abi_span hc hj hl d hed (Nat.le_of_lt hdj)
+  rw [hlane, hstack] at hmem
+  rcases List.mem_append.mp hmem with hsite_mem | hbot_mem
+  · obtain ⟨k', arg', he_eq⟩ := hsites _ hsite_mem
+    subst he_eq
+    have hne : k' ≠ .atomicUpdate := by
+      intro hk
+      subst hk
+      simp [Entry.resourceLeaf, isResourceSite] at hleaf
+    exact absurd rfl (readsWithin_of_eq_entry_draw (r.pinned.site k' arg') hpref
+      (siteEntry_noAtomicUpdate k' arg' hne) hleave_mem)
+  · have hfr := List.mem_singleton.mp hbot_mem
+    have hact_eq : (⟨owner.lane, rec.call.parent⟩ : Activation r.p) = owner := congrArg Saved.activation hfr
+    have hpar : rec.call.parent = owner.ticket := congrArg Activation.ticket hact_eq
+    have he_eq : e = .abi c a := congrArg Saved.entry hfr
+    subst he_eq
+    refine ⟨hpar, ?_⟩
+    by_contra hno
+    have hno' : ∀ iid, receiverAccess c ≠ .exclusive iid := fun iid h => hno ⟨iid, h⟩
+    exact absurd rfl (readsWithin_of_eq_entry_draw (r.pinned.abi c a) hpref
+      (sessionEntry_noAtomicUpdate_of_nonExclusive c a hno') hleave_mem)
+
 /-- Every draw of the `k`-th returned call is fresh against the call's earlier draws and the draws of all
 earlier-returning calls (`FreshDraw`, F1). -/
 theorem Run.callDraws_fresh (hH : WellBehavedHost H) (r : Run b H) (hc : r.WellBehavedCaller)
-    (hdbc : r.DrawsByCaller) {k : Nat} (hk : k < r.transcript.length)
+    {k : Nat} (hk : k < r.transcript.length)
     {owner : Activation r.p} {c : Call} {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
     (hl : r.log[r.leavePos k]'(r.leavePos_lt hk) = ⟨owner, .leaveABI c a ret out⟩)
     {iid : InputId} (hti : Leap.Statement.Call.targetInput c = some iid)
     {m : Nat} {o : U64} (hm : (r.callDraws (r.leavePos k))[m]? = some (iid, o)) :
     FreshDraw (((r.callDraws (r.leavePos k)).take m).reverse ++ r.drawsBefore k) iid o := by
+  have hdbc : r.DrawsByCaller := r.drawsByCaller hc
   set j := r.leavePos k
   have hj : j < r.log.length := r.leavePos_lt hk
   have hcd := r.callDraws_eq hj hl hti
@@ -947,13 +1004,14 @@ theorem filterMap_congr_of_mem {α β : Type} {f g : α → Option β} {xs : Lis
     simp only [List.filterMap_cons, h x List.mem_cons_self]
     cases g x <;> simp [ih fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
-/-- Under `DrawsByCaller`, the successful draws in a returned call's fine cursor are exactly `r.callDraws j`. -/
-theorem Run.fineDraws_cursorFor (r : Run b H) (hc : r.WellBehavedCaller) (hdbc : r.DrawsByCaller)
+/-- The successful draws in a returned call's fine cursor are exactly `r.callDraws j`. -/
+theorem Run.fineDraws_cursorFor (r : Run b H) (hc : r.WellBehavedCaller)
     {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {c : Call}
     {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
     (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) {iid : InputId}
     (hti : Leap.Statement.Call.targetInput c = some iid) :
     fineDraws iid (cursorFor owner (r.log.take j)) = r.callDraws j := by
+  have hdbc : r.DrawsByCaller := r.drawsByCaller hc
   rw [r.cursorFor_eq_span hc hj hl, r.callDraws_eq hj hl hti]
   unfold fineDraws cursorFor
   rw [List.filterMap_filterMap]
@@ -994,14 +1052,15 @@ theorem Run.fineDraws_cursorFor (r : Run b H) (hc : r.WellBehavedCaller) (hdbc :
   | _ =>
     simp [directReply, callDrawOf, Label.drawEvent]
 
-/-- Under `DrawsByCaller`, a call with no target input has no successful `.atomicUpdate` replies in its fine cursor. -/
-theorem Run.noDraws_of_noTarget (r : Run b H) (hc : r.WellBehavedCaller) (hdbc : r.DrawsByCaller)
+/-- A call with no target input has no successful `.atomicUpdate` replies in its fine cursor. -/
+theorem Run.noDraws_of_noTarget (r : Run b H) (hc : r.WellBehavedCaller)
     {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {c : Call}
     {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
     (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩)
     (hti : Leap.Statement.Call.targetInput c = none) :
     ∀ x ∈ cursorFor owner (r.log.take j),
       ∀ arg ans t, x = ⟨.atomicUpdate, arg, ans, t⟩ → replyDraw ans = none := by
+  have hdbc : r.DrawsByCaller := r.drawsByCaller hc
   rw [r.cursorFor_eq_span hc hj hl]
   intro x hx arg ans t hxe
   subst hxe
@@ -1029,48 +1088,36 @@ theorem Run.noDraws_of_noTarget (r : Run b H) (hc : r.WellBehavedCaller) (hdbc :
       cases this
     · cases hdr
 
-/-- A body whose `next` transition never reads site `s`. -/
-def BodyReadsNo {σ : Signature} {α : Type} (s : σ.Site) (b : Body σ α) : Prop :=
-  ∀ f site arg resume, b.next f = .read site arg resume → site ≠ s
+private theorem fineDraws_append (iid : InputId) (p q : Cursor Generated.signature) :
+    fineDraws iid (p ++ q) = fineDraws iid p ++ fineDraws iid q :=
+  List.filterMap_append ..
 
-theorem body_step_preserves_fineDraws {α : Type} (b : Body Generated.signature α) (hno : BodyReadsNo Generated.Site.atomicUpdate b)
-    (iid : InputId) (f : b.Frame) {q mid : Cursor Generated.signature} {x : Sum α b.Frame}
-    (h : b.step f q = ok (x, mid)) : fineDraws iid q = fineDraws iid mid := by
-  unfold Body.step at h
-  cases hn : b.next f with
-  | reduce next =>
-    simp only [hn, pureCore] at h
-    rw [(Prod.mk.inj (Result.ok_injective h)).2]
-  | read site arg resume =>
-    simp only [hn, bindCore] at h
-    obtain ⟨⟨v, r1⟩, h1, h2⟩ := bind_eq_ok h
-    unfold pureCore at h2
-    rw [← (Prod.mk.inj (Result.ok_injective h2)).2]
-    obtain ⟨t, rfl⟩ := (takeReply_ok_iff _ _ _ _ _).1 h1
-    have hne : site ≠ .atomicUpdate := hno f site arg resume hn
-    cases site <;> first | exact absurd rfl hne | rfl
-  | done v =>
-    simp only [hn, pureCore] at h
-    rw [(Prod.mk.inj (Result.ok_injective h)).2]
-  | fail e => simp [hn] at h
-  | diverge => simp [hn] at h
-  | unwind e => simp [hn] at h
-  | abort e => simp [hn] at h
+private theorem fineDraws_eq_nil_of_noAtomicUpdate (iid : InputId) {p : Cursor Generated.signature}
+    (h : ∀ r ∈ p, r.site ≠ .atomicUpdate) : fineDraws iid p = [] := by
+  induction p with
+  | nil => rfl
+  | cons r rs ih =>
+    have hne : r.site ≠ .atomicUpdate := h r List.mem_cons_self
+    have htl := ih (fun x hx => h x (List.mem_cons_of_mem _ hx))
+    obtain ⟨site, arg, ans, tk⟩ := r
+    cases site with
+    | atomicUpdate => exact absurd rfl hne
+    | _ => exact htl
 
-/-- Any returning run of a body that never reads `.atomicUpdate` preserves `fineDraws`. -/
-theorem body_eval_preserves_fineDraws {α : Type} (b : Body Generated.signature α) (hno : BodyReadsNo Generated.Site.atomicUpdate b)
-    (iid : InputId) : ∀ (f : b.Frame) (q : Cursor Generated.signature) (a : α) (rest : Cursor Generated.signature),
-    b.eval f q = ok (a, rest) → fineDraws iid q = fineDraws iid rest := by
-  unfold Body.eval
-  partial_induct repeatCore
-  intro loop ih f q a rest run
-  obtain ⟨⟨op, mid⟩, h, run⟩ := bind_eq_ok run
-  have hstep := body_step_preserves_fineDraws b hno iid f h
-  cases op with
-  | inl out =>
-    cases Result.ok_injective run
-    exact hstep
-  | inr g => exact hstep.trans (ih g mid a rest run)
+/-- Any returning body that reads no `.atomicUpdate` preserves `fineDraws`. -/
+theorem body_eval_preserves_fineDraws {α : Type} {b : Body Generated.signature α}
+    (hb : b.ReadsWithin (fun (s : Generated.Site) => s ≠ .atomicUpdate)) {q mid : Cursor Generated.signature} {v : α}
+    (hev : b.eval b.entry q = ok (v, mid)) (iid : InputId) :
+    fineDraws iid q = fineDraws iid mid := by
+  obtain ⟨pre, rfl, hpre⟩ := hb.eval_consumed hev
+  rw [fineDraws_append, fineDraws_eq_nil_of_noAtomicUpdate iid hpre, List.nil_append]
+
+/-- Every non-draw cut key preserves `fineDraws`. -/
+theorem fineOp_preserves_fineDraws {key : PureSite} (hk : key ≠ .nextCheckpoint)
+    {arg : PureSite.Arg key} {q mid : Cursor Generated.signature} {v : PureSite.Reply key}
+    (hev : (Twin.fineOp key arg).eval (Twin.fineOp key arg).entry q = ok (v, mid)) (iid : InputId) :
+    fineDraws iid q = fineDraws iid mid :=
+  body_eval_preserves_fineDraws (fineOp_noAtomicUpdate key arg hk) hev iid
 
 /-- Non-draw state threaded alongside `draws` in `ReplyState`. -/
 structure NonDrawState where
@@ -1209,10 +1256,10 @@ theorem simpleReplies_of_noTarget {closures : PureClosures}
           (ih hnodraw_mid hother_mid base hnd_tail)
 
 /-- Run-level draw threading at the `k`-th returned call: combines `Run.callDraws_fresh`, `Run.fineDraws_cursorFor`,
-and `Run.noDraws_of_noTarget` to thread `r.drawsBefore k` to `r.drawsBefore (k + 1)` across any realized coarse
-cursor whose non-draw keys follow `NonDrawSteps`. -/
+`Run.noDraws_of_noTarget`, and `fineOp_preserves_fineDraws` to thread `r.drawsBefore k` to `r.drawsBefore (k + 1)`
+across any realized coarse cursor whose non-draw keys follow `NonDrawSteps`. -/
 theorem Run.realized_draws (hH : WellBehavedHost H) (r : Run b H) (hc : r.WellBehavedCaller)
-    (hdbc : r.DrawsByCaller) {k : Nat} (hk : k < r.transcript.length)
+    {k : Nat} (hk : k < r.transcript.length)
     {owner : Activation r.p} {c : Call} {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
     (hl : r.log[r.leavePos k]'(r.leavePos_lt hk) = ⟨owner, .leaveABI c a ret out⟩)
     {closures : PureClosures} {StepOther : NonDrawState → ReplyAt pureSignature → NonDrawState → Prop}
@@ -1223,9 +1270,8 @@ theorem Run.realized_draws (hH : WellBehavedHost H) (r : Run b H) (hc : r.WellBe
       (v : PureSite.Reply key) (t : Nat), key ≠ .nextCheckpoint →
       (Twin.fineOp key arg).eval (Twin.fineOp key arg).entry q' = ok (v, mid) →
       q' <:+ cursorFor owner (r.log.take (r.leavePos k)) →
-      (∀ iid, fineDraws iid q' = fineDraws iid mid) ∧
-        ∀ st st' d, StepOther st ⟨key, arg, v, t⟩ st' →
-          ReplyOK closures (Leap.Statement.Call.targetInput c) (st.withDraws d) ⟨key, arg, v, t⟩ (st'.withDraws d)) :
+      ∀ st st' d, StepOther st ⟨key, arg, v, t⟩ st' →
+        ReplyOK closures (Leap.Statement.Call.targetInput c) (st.withDraws d) ⟨key, arg, v, t⟩ (st'.withDraws d)) :
     SimpleReplies closures (Leap.Statement.Call.targetInput c) (s.withDraws (r.drawsBefore k)) cs
       (s'.withDraws (r.drawsBefore (k + 1))) := by
   have hj := r.leavePos_lt hk
@@ -1238,22 +1284,22 @@ theorem Run.realized_draws (hH : WellBehavedHost H) (r : Run b H) (hc : r.WellBe
     change SimpleReplies closures none (s.withDraws (r.drawsBefore k)) cs
       (s'.withDraws ((r.callDraws (r.leavePos k)).reverse ++ r.drawsBefore k))
     rw [hcd_nil, List.reverse_nil, List.nil_append]
-    exact simpleReplies_of_noTarget hreal (r.noDraws_of_noTarget hc hdbc hj hl hti)
+    exact simpleReplies_of_noTarget hreal (r.noDraws_of_noTarget hc hj hl hti)
       (fun key arg q' mid v t hk' hrun hsuf st st' d hstep =>
-        hti ▸ (hother key arg q' mid v t hk' hrun hsuf).2 st st' d hstep)
+        hti ▸ hother key arg q' mid v t hk' hrun hsuf st st' d hstep)
       (r.drawsBefore k) hnd
   | some iid =>
-    have hfd := r.fineDraws_cursorFor hc hdbc hj hl hti
+    have hfd := r.fineDraws_cursorFor hc hj hl hti
     change SimpleReplies closures (some iid) (s.withDraws (r.drawsBefore k)) cs
       (s'.withDraws ((r.callDraws (r.leavePos k)).reverse ++ r.drawsBefore k))
     rw [← hfd]
     refine simpleReplies_of_draws hreal rfl
       (fun key arg q' mid v t hk' hrun hsuf =>
-        ⟨(hother key arg q' mid v t hk' hrun hsuf).1 iid,
-          fun st st' d hstep => hti ▸ (hother key arg q' mid v t hk' hrun hsuf).2 st st' d hstep⟩)
+        ⟨fineOp_preserves_fineDraws hk' hrun iid,
+          fun st st' d hstep => hti ▸ hother key arg q' mid v t hk' hrun hsuf st st' d hstep⟩)
       (r.drawsBefore k) hnd ?_
     intro m o hm
     rw [hfd] at hm ⊢
-    exact r.callDraws_fresh hH hc hdbc hk hl hti hm
+    exact r.callDraws_fresh hH hc hk hl hti hm
 
 end Leap.EndStatement
