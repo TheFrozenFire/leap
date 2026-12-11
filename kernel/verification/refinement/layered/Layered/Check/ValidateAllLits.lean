@@ -20,12 +20,13 @@ namespace Layered.Check
 /-- `check_dependencies` (`parse.rs:1529-1545`) in either mode: the marks keep their literal support and every
 literal below the root has its support spelled. -/
 theorem dep_literals {self self' : parse.Input} {root : U32} (hnt : NameTablesOK self.env)
-    (hwf : TermStoreWF self.t.scope) (hdc : DepClosed self) (hlit : LiteralAdmission self)
+    (hwf : TermStoreWF self.t.scope) (hcells : TermCellsDecode self.t.scope) (hdc : DepClosed self)
+    (hlit : LiteralAdmission self)
     (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
     LiteralAdmission self' ∧ ∀ nm, LiteralAt (termCell self.t.scope) root nm → Spelled self.env nm := by
   cases hr : self.recording_deps with
   | false =>
-    obtain ⟨-, kept, rootLiterals⟩ := plain_dependencies_literals hr hnt hwf hdc hlit h
+    obtain ⟨-, kept, rootLiterals⟩ := plain_dependencies_literals hr hnt hwf hcells hdc hlit h
     exact ⟨kept, rootLiterals⟩
   | true =>
     unfold parse.Input.check_dependencies at h
@@ -46,13 +47,13 @@ theorem validate_rules_lits {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
-        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → NameTablesOK input.env →
-        DepClosed input → LiteralAdmission input →
+        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → TermCellsDecode input.t.scope →
+        NameTablesOK input.env → DepClosed input → LiteralAdmission input →
         DepClosed inp' ∧ LiteralAdmission inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧
         inp'.views = input.views ∧
         ∀ r ∈ sliceRest iter, ∀ nm, LiteralAt (termCell input.t.scope) r.rhs nm → Spelled input.env nm := by
   partial_induct inductive.validate_all_loop0_loop0
-  intro loop ih iter input res h inp' hres hwf hnt hdc hlit
+  intro loop ih iter input res h inp' hres hwf hcells hnt hdc hlit
   obtain ⟨⟨o1, iter2⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hnext
   try simp only [Aeneas.Std.uncurry_apply_pair] at h1
@@ -74,10 +75,11 @@ theorem validate_rules_lits {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
       cases hres
     | Ok u =>
       cases u
-      obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hwf hdc hcd
-      obtain ⟨hlit1, hroot⟩ := dep_literals hnt hwf hdc hlit hcd
+      obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hwf hcells hdc hcd
+      obtain ⟨hlit1, hroot⟩ := dep_literals hnt hwf hcells hdc hlit hcd
       obtain ⟨hdc', hlit', ht', he', hv', hall⟩ :=
-        ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) (by rw [h1e]; exact hnt) hdc1 hlit1
+        ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) (by rw [h1t]; exact hcells) (by rw [h1e]; exact hnt)
+          hdc1 hlit1
       refine ⟨hdc', hlit', ht'.trans h1t, he'.trans h1e, hv'.trans h1v, fun r hr nm hl => ?_⟩
       rw [hcons] at hr
       rcases List.mem_cons.mp hr with rfl | hr
@@ -128,8 +130,8 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
   | Err e => cases Result.ok_injective h; cases hok
   | Ok u =>
   cases u
-  obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hsok.terms.store hdc hdep
-  obtain ⟨hlit1, hroot1⟩ := dep_literals hnt hsok.terms.store hdc hlit hdep
+  obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hsok.terms.store hsok.cellsDecode hdc hdep
+  obtain ⟨hlit1, hroot1⟩ := dep_literals hnt hsok.terms.store hsok.cellsDecode hdc hlit hdep
   try dsimp only at h
   obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
   have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
@@ -159,7 +161,8 @@ theorem validate_all_loop_lits (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
           at hit2
         cases Result.ok_injective hit2
         obtain ⟨hdc2, hlit2, ht2, he2, hv2, hall⟩ :=
-          validate_rules_lits _ _ _ hs1 _ rfl (by rw [h1t]; exact hsok.terms.store) (by rw [h1e]; exact hnt)
+          validate_rules_lits _ _ _ hs1 _ rfl (by rw [h1t]; exact hsok.terms.store)
+            (by rw [h1t]; exact hsok.cellsDecode) (by rw [h1e]; exact hnt)
             hdc1 hlit1
         refine ⟨hdc2, hlit2, ht2.trans h1t, he2.trans h1e, hv2.trans h1v, rfl,
           fun np ni nm nmin rules' k ind hk' r hr lnm hl => ?_⟩

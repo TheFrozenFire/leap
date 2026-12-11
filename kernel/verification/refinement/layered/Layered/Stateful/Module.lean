@@ -1232,7 +1232,7 @@ theorem hintBasesUnpackedOfDefault {s : scope_backend.Storage}
 
 theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
     (call : verified_interner.Interner.Insts.CoreDefaultDefault.default U32 U32 = .ok m) :
-    (∀ k, hintGet m k = .ok none) ∧
+    (∀ k, Layered.Check.hintGet m k = .ok none) ∧
     ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
       PairU32U32.Insts.Leap_kernelStoragePageRecord m = .ok v → v.val = [] := by
@@ -1256,7 +1256,7 @@ theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
   have locEntries := empty hl
   have tailEntries := empty ht
   refine ⟨fun k => ?_, fun v listed => ?_⟩
-  · simp [hintGet, verified_interner.Interner.get, storage.Map.get, std.collections.hash.map.HashMap.get,
+  · simp [Layered.Check.hintGet, verified_interner.Interner.get, storage.Map.get, std.collections.hash.map.HashMap.get,
       locEntries, tailEntries, KernelModel.FiniteMap.search, lift, alloc.sync.Arc.deref,
       core.option.Option.is_none]
   · have locOrder : KernelModel.mapOrder loc = [] :=
@@ -1308,7 +1308,7 @@ theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
 
 theorem hintChainsOfDefault {s : scope_backend.Storage}
     (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
-      .ok { s.hints with packed := none }) : HintChainsOK s := by
+      .ok { s.hints with packed := none }) : Layered.Check.HintChainsOK s := by
   unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at call
   obtain ⟨head, hh, call⟩ := bind_eq_ok call
   obtain ⟨prev, hp, call⟩ := bind_eq_ok call
@@ -1336,7 +1336,7 @@ theorem termsNewFresh {t : term.Terms} (ht : term.Terms.new = .ok t) :
     t.scope.hints.packed = none ∧ t.scope.base_len = 0#usize ∧
     (alloc.sync.Arc.deref t.scope.hints.heads.base).flat = none ∧
     (alloc.sync.Arc.deref t.scope.hints.previous.base).flat = none ∧
-    HintChainsOK t.scope := by
+    Layered.Check.HintChainsOK t.scope := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpacked, hbase⟩ :=
     terms_new_rep ht
   obtain ⟨-, -, hth⟩ := termsNewStorage ht
@@ -10060,7 +10060,7 @@ private theorem thawedStore {f : snapshot.thaw.Frozen} {k : Model.KM} {s₀ : pa
     {sc : scope_backend.Storage} (hf : RepFrozen f k s₀)
     (call : scope_backend.Storage.from_frozen f.storage = .ok sc) :
     StoreOK (frozenArena f.levels) sc ∧ termCell sc = termCell s₀.t.scope := by
-  obtain ⟨pEq, eEq, lEq, wEq, nEq, sEq, fbEq, _, fnEq, _, init, initialized, scEq⟩ := thawedScope hf call
+  obtain ⟨pEq, eEq, lEq, wEq, nEq, sEq, fbEq, _, fnEq, hintsDef, init, initialized, scEq⟩ := thawedScope hf call
   obtain ⟨_, _, hrep⟩ := hf.producerRep
   obtain ⟨flushed, flushedCall, frozenBounds⟩ := hf.freeBounds
   obtain ⟨shape, empty, oldStore⟩ := flush_free_tail_spec hrep.packed.terms.phys.store.terms flushedCall
@@ -10105,7 +10105,8 @@ private theorem thawedStore {f : snapshot.thaw.Frozen} {k : Model.KM} {s₀ : pa
     · rw [hshape]; exact strs
     · rw [baseLen']; exact Nat.zero_le _
     · exact fun ne => False.elim (ne tail')
-  refine ⟨⟨oldStore.of_same level same, ?_, ?_, ?_, ?_, ?_⟩, termReads⟩
+  refine ⟨⟨oldStore.of_same level same, ?_, ?_, ?_, ?_, ?_,
+    Layered.Terms.HintChainsOK.of_default baseLen' hintsDef⟩, termReads⟩
   · constructor
     · intro v idx known
       rw [fnEq] at known
@@ -10441,7 +10442,7 @@ private theorem hintDefaultsReadFields {h : scope_backend.TermHints}
 
 private theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
     (call : verified_interner.Interner.Insts.CoreDefaultDefault.default U32 U32 = .ok m) :
-    (∀ k, hintGet m k = .ok none) ∧
+    (∀ k, Layered.Check.hintGet m k = .ok none) ∧
     ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
       PairU32U32.Insts.Leap_kernelStoragePageRecord m = .ok v → v.val = [] := by
@@ -10465,7 +10466,7 @@ private theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
   have locEntries := empty hl
   have tailEntries := empty ht
   refine ⟨fun k => ?_, fun v listed => ?_⟩
-  · simp [hintGet, verified_interner.Interner.get, storage.Map.get, std.collections.hash.map.HashMap.get,
+  · simp [Layered.Check.hintGet, verified_interner.Interner.get, storage.Map.get, std.collections.hash.map.HashMap.get,
       locEntries, tailEntries, KernelModel.FiniteMap.search, lift, alloc.sync.Arc.deref,
       core.option.Option.is_none]
   · have locOrder : KernelModel.mapOrder loc = [] :=
@@ -10543,7 +10544,7 @@ private theorem hintBasesUnpackedOfDefault {s : scope_backend.Storage}
 
 private theorem hintChainsOfDefault {s : scope_backend.Storage}
     (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
-      .ok { s.hints with packed := none }) : HintChainsOK s := by
+      .ok { s.hints with packed := none }) : Layered.Check.HintChainsOK s := by
   unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at call
   obtain ⟨head, hh, call⟩ := bind_eq_ok call
   obtain ⟨prev, hp, call⟩ := bind_eq_ok call
@@ -13257,7 +13258,7 @@ private theorem loadedMappedHashGet (w64 : System.Platform.numBits = 64)
 private theorem loadedHashSlots {all : Slice U8} {d : Directory} {img : flat.Image}
     {sec : Usize} {slots : storage.packed.HashSlots}
     (image : Loaded all d img)
-    (one : 1 ≤ sec.val) (within : sec.val ≤ sectionCount)
+    (one : 1 ≤ sec.val) (inRange : sec.val ≤ sectionCount)
     (width : widths.getD (sec.val - 1) 0 = 8)
     (made : storage.packed.HashSlots.new img sec = .ok slots) :
     ∃ words, storage.packed.HashSlots.as_slice slots = .ok words ∧
@@ -13268,7 +13269,7 @@ private theorem loadedHashSlots {all : Slice U8} {d : Directory} {img : flat.Ima
     simp only [Directory.lo, Directory.hi, Directory.rangeOf, Nat.add_sub_cancel_left, width]
     omega
   obtain ⟨ws, hw, length, reads⟩ := spec_eq_ok (u64s_spec mapped all backing directory fromMapped
-    sec one within align)
+    sec one inRange align)
   have size : ws.val.length = d.countOf sec.val := by
     rw [length]
     simp only [Directory.lo, Directory.hi, Directory.rangeOf, Nat.add_sub_cancel_left, width]
@@ -13407,7 +13408,7 @@ private theorem mappedHashFirst (w64 : System.Platform.numBits = 64)
     {m : storage.Map K U32} (base : storage.Base (K × U32)) (slots : storage.packed.HashSlots)
     (mapped : storage.Map.from_mapped_hash H E S base slots = .ok m)
     {all : Slice U8} {d : Directory} {img : flat.Image} {sec : Usize}
-    (image : Loaded all d img) (one : 1 ≤ sec.val) (within : sec.val ≤ sectionCount)
+    (image : Loaded all d img) (one : 1 ≤ sec.val) (inRange : sec.val ≤ sectionCount)
     (width : widths.getD (sec.val - 1) 0 = 8)
     (made : storage.packed.HashSlots.new img sec = .ok slots)
     (cap : (d.countOf sec.val).isPowerOfTwo)
@@ -13432,7 +13433,7 @@ private theorem mappedHashFirst (w64 : System.Platform.numBits = 64)
         (match o with | none => .absent | some n => .present n.val) =
           firstIndex entries.toArray (fun r => decide (r.1 = k)) := by
   intro k hk
-  obtain ⟨words, slotsRead, size, readSlots⟩ := loadedHashSlots image one within width made
+  obtain ⟨words, slotsRead, size, readSlots⟩ := loadedHashSlots image one inRange width made
   obtain ⟨lg, power⟩ := cap
   obtain ⟨hash, hashRead⟩ := hashTotal k hk
   have tableWords (j : Nat) (hj : j < words.val.length) :
@@ -13551,7 +13552,7 @@ private theorem loadedHashMapOK (w64 : System.Platform.numBits = 64)
     {m : storage.Map K U32} {base : storage.Base (K × U32)} {slots : storage.packed.HashSlots}
     (mapped : storage.Map.from_mapped_hash H E S base slots = .ok m)
     {all : Slice U8} {d : Directory} {img : flat.Image} {sec n : Usize}
-    (image : Loaded all d img) (one : 1 ≤ sec.val) (within : sec.val ≤ sectionCount)
+    (image : Loaded all d img) (one : 1 ≤ sec.val) (inRange : sec.val ≤ sectionCount)
     (width : widths.getD (sec.val - 1) 0 = 8)
     (made : storage.packed.HashSlots.new img sec = .ok slots)
     (cap : (d.countOf sec.val).isPowerOfTwo)
@@ -13612,7 +13613,7 @@ private theorem loadedHashMapOK (w64 : System.Platform.numBits = 64)
       storage.Base.get R base i = .ok (some (rows[i.val]'hi)) ∧ (rows[i.val]'hi).2.val = i.val :=
     ⟨(atBase i (rowLen ▸ hi) _ (rowSpec i hi).1).1, (rowSpec i hi).2.1⟩
   have first := mappedHashFirst w64 H E S HQ EQ SQ B R borrowEq eqLaw base slots mapped image
-    one within width made cap keyOK view viewHash hashTotal hashSound injective rows values
+    one inRange width made cap keyOK view viewHash hashTotal hashSound injective rows values
     (len.trans rowLen.symm) rel reads table wire
     (fun j hj => by simpa only [rowLen] using wireRows j (rowLen ▸ hj))
     (by simpa only [rowLen] using wireFirst)
@@ -13718,7 +13719,7 @@ private theorem hashMapOfImage (w64 : System.Platform.numBits = 64)
     {m : storage.Map K U32}
     (image : Loaded all d img)
     (oneBody : 1 ≤ body.val) (withinBody : body.val ≤ sectionCount)
-    (one : 1 ≤ sec.val) (within : sec.val ≤ sectionCount)
+    (one : 1 ≤ sec.val) (inRange : sec.val ≤ sectionCount)
     (width : widths.getD (sec.val - 1) 0 = 8)
     (cap : (d.countOf sec.val).isPowerOfTwo)
     (shape : ImageHashMap R H E S img body sec m)
@@ -13758,7 +13759,7 @@ private theorem hashMapOfImage (w64 : System.Platform.numBits = 64)
     intro j hj
     rw [(decodeAll_get decoded).2 j (nVal ▸ hj), _root_.Array.getElem?_eq_getElem (len.symm ▸ hj)]
     rfl
-  exact loadedHashMapOK w64 H E S HQ EQ SQ B R borrowEq eqLaw mapped image one within width
+  exact loadedHashMapOK w64 H E S HQ EQ SQ B R borrowEq eqLaw mapped image one inRange width
     hslots cap hbase endFits charges unique keyOK view viewHash hashTotal hashSound injective values
     len uniqueValues (fun i hi => decode i (len.symm ▸ hi)) table wire wireRows
     (by simpa only [nVal] using wireFirst)
@@ -16149,6 +16150,7 @@ private structure LoadedScopeFacts (src : parse.Input) (s : scope_backend.Storag
   hints_eq : s.hints.packed = some hints
   hints_default : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
     .ok { s.hints with packed := none }
+  base_zero : s.base_len = 0#usize
   bounds_wf : InMemoryArenaWF s.free_bounds
   bounds_unleased : s.free_bounds.leases = 0#usize
   bounds : FreeBoundsOK s
@@ -16263,7 +16265,7 @@ private theorem loadedScopeFacts (w64 : System.Platform.numBits = 64)
   refine ⟨by rw [eqFinal, eqStart], by rw [eqFinal, eqStart], by rw [eqFinal, eqStart],
     by rw [eqFinal, eqStart], by rw [eqFinal, eqStart], by rw [eqFinal, eqStart],
     by rw [eqFinal, eqStart]; exact hintsMade.1,
-    by rw [eqFinal, eqStart]; exact hintsMade.2, memory, ?_, shape, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    by rw [eqFinal, eqStart]; exact hintsMade.2, base, memory, ?_, shape, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [lease, eqStart]; exact noBoundLease
   · exact loadedSaturatedRead sections directory projection derived rows source.terms
       boundWire' (ArenaWF.of_inMemory memory) shape emptyTail readCell
@@ -16345,11 +16347,12 @@ private theorem fromImageStore {u u' : verified_arena.Arena level_ast.Univ}
     (abstract : s'.abstract_cache.data.contents.entries = [])
     (subst : s'.subst_cache.data.contents.entries = [])
     (block : s'.block_cache.data.contents.entries = [])
-    (values : s'.values.val = []) :
+    (values : s'.values.val = [])
+    (hints : Layered.Terms.HintChainsOK s') :
     StoreOK u' s' ∧ termCell s' = termCell s := by
   obtain ⟨terms, cells⟩ :=
     fromImageTermStore old.terms levels packed extra args masks nats strs bounds boundShape boundReads
-  refine ⟨⟨terms, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_⟩, cells⟩
+  refine ⟨⟨terms, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_, hints⟩, cells⟩
   · intro v id cached
     rw [cells]
     exact (names v id).mp cached
@@ -16732,6 +16735,7 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
   obtain ⟨store, nodes⟩ := fromImageStore oldStore levelRead ndRead eRead aRead wRead nRead sRead
     (ArenaWF.of_inMemory scFacts.bounds_wf) scFacts.bounds scFacts.bound_reads scFacts.names
     scFacts.abstract_empty scFacts.subst_empty scFacts.block_empty scFacts.values_empty
+    (Layered.Terms.HintChainsOK.of_default scFacts.base_zero scFacts.hints_default)
   have levelWF := thawedLevelWF oldL levelRead
   have hterms : PackedTermsPhysOK out.t := by
     refine ⟨⟨store, levelWF, loadedFreshInst ht sc _⟩, ?_⟩
@@ -17180,14 +17184,14 @@ private theorem bootstrapReadRowsOwned (owners : Slice U32) :
         refine ⟨row :: rows, ?_, ?_, .push nmEq dispEq (by assumption) copies, fields⟩
         · rw [stepLeft, readBootstrapRows, cursor_bind_some head, cursor_bind_some parsed]
           rfl
-        · intro i within
+        · intro i inRange
           cases i with
           | zero =>
             refine ⟨_, iter.start, nmEq, by simp only [Nat.add_zero], ?_⟩
             exact bootstrapRowOwnerOfChecks (by assumption) (by assumption) (by assumption)
               (by assumption) (by assumption) (by assumption) (by assumption)
           | succ i =>
-            obtain ⟨key, row, nameAt, rowAt, h⟩ := readOwners i (by simpa using within)
+            obtain ⟨key, row, nameAt, rowAt, h⟩ := readOwners i (by simpa using inRange)
             refine ⟨key, row, nameAt, ?_, h⟩
             rw [rowAt, nextStart]
             omega
@@ -18629,8 +18633,8 @@ private theorem loadedIdentitiesAndPayload (w64 : System.Platform.numBits = 64)
             refine ⟨rows, rest, read, agrees, _, _, _, _, trace, ?_⟩
             have payload := bootstrapSectionPayload wire afterAnchor (by assumption) (by assumption) (by assumption)
               (by assumption) (by assumption) (by assumption) ownerFits
-            obtain ⟨ownCount, ownBytes, modulesEq, within, sliced⟩ := payload
-            refine ⟨_, ownCount, ownBytes, modulesEq, within, ?_, by assumption⟩
+            obtain ⟨ownCount, ownBytes, modulesEq, inRange, sliced⟩ := payload
+            refine ⟨_, ownCount, ownBytes, modulesEq, inRange, ?_, by assumption⟩
             simp only [parse.artifact.wire.Reader.remaining_len, Result.ok.injEq] at *
             simpa only [*] using sliced
 
@@ -18692,7 +18696,7 @@ private theorem readBootstrapRowNameAt {bound n : Nat} {xs ys : List UInt8} {row
       rw [Nat.succ_mul, Nat.add_comm (i * 44)]
       exact inner
 
-private theorem bootstrapArtifactId {raw : Slice U8} (within : 4 ≤ raw.val.length) :
+private theorem bootstrapArtifactId {raw : Slice U8} (inRange : 4 ≤ raw.val.length) :
     ∃ k, storage.packed.artifact_id raw = .ok k ∧
       k.val = u32LE ((bytesOfU8List raw.val).take 4) := by
   have atByte (n : Usize) (h : n.val < raw.val.length) :
@@ -18708,7 +18712,7 @@ private theorem bootstrapArtifactId {raw : Slice U8} (within : 4 ≤ raw.val.len
   rw [Leap.Image.from_le_bytes_u32_val]
   have exactFour : raw.val.take 4 = [raw.val[0], raw.val[1], raw.val[2], raw.val[3]] := by
     apply List.ext_getElem
-    · simp [List.length_take, Nat.min_eq_left within]
+    · simp [List.length_take, Nat.min_eq_left inRange]
     · intro i hi hj
       simp only [List.getElem_take, List.length_cons, List.length_nil] at hi hj ⊢
       rcases (show i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 by omega) with rfl | rfl | rfl | rfl <;> rfl
@@ -18917,8 +18921,8 @@ private theorem bootstrapTableDeclaration {image : flat.Image} {nameBound : Nat}
   unfold bootstrapRangeLength at divided
   simp only [Std.bind_ok, divided]
   by_cases inside : i.val < rows.length
-  · have within : ¬ i ≥ count := by change ¬ i.val ≥ count.val; omega
-    rw [ite_eq_right within]
+  · have inRange : ¬ i ≥ count := by change ¬ i.val ≥ count.val; omega
+    rw [ite_eq_right inRange]
     simp only [lift, Std.bind_ok]
     let offset := i.wrapping_mul 44#usize
     let lo := table.declarations.start.wrapping_add offset
@@ -18986,12 +18990,12 @@ private theorem bootstrapSuffixOfSuffix {full xs pref ys : List UInt8}
 private theorem bootstrapWireText {bytes : List UInt8} {text : String}
     (named : Leap.Image.utf8 bytes = some text) (len : bytes.length < 2 ^ 32) (suffix : List UInt8) :
     Leap.EndStatement.ModuleWire.readText (encBlob bytes ++ suffix) = some (text, suffix) := by
-  have within : bytes.length ≤ (bytes ++ suffix).length / 1 := by simp
+  have inRange : bytes.length ≤ (bytes ++ suffix).length / 1 := by simp
   have count : Leap.EndStatement.ModuleWire.readCount 1 (encBlob bytes ++ suffix) =
       some (bytes.length, bytes ++ suffix) := by
     unfold Leap.EndStatement.ModuleWire.readCount encBlob
     simp only [List.append_assoc, Option.bind_eq_bind, imageReaderU32, readU32_le32 len,
-      Option.bind_some, guard, Nat.one_pos, within, and_self, ↓reduceIte, Option.pure_def]
+      Option.bind_some, guard, Nat.one_pos, inRange, and_self, ↓reduceIte, Option.pure_def]
   unfold Leap.EndStatement.ModuleWire.readText
   rw [cursor_bind_some count]
   rw [cursor_bind_some (show Leap.EndStatement.ModuleWire.takeBytes bytes.length (bytes ++ suffix) =
@@ -19257,10 +19261,10 @@ private theorem bootstrapArtifactMatches {image : flat.Image} {old out before af
       change decodeArtifactTables (arenaLen old.env.names) (bytesOfU8List raw.val) = _
       rw [exactBytes]
       exact restored.parsed
-    · intro r within ru eq
-      obtain ⟨h, d, _, hVal, dVal, _⟩ := sourceRow r within ru eq
-      have ruWithin : ru.val < restored.contents.2.2.2.length := eq.symm ▸ within
-      exact ⟨h, d, callRow ru ruWithin h (by simpa only [eq] using hVal), hVal, dVal, copies r within h d hVal dVal⟩
+    · intro r inRange ru eq
+      obtain ⟨h, d, _, hVal, dVal, _⟩ := sourceRow r inRange ru eq
+      have ruWithin : ru.val < restored.contents.2.2.2.length := eq.symm ▸ inRange
+      exact ⟨h, d, callRow ru ruWithin h (by simpa only [eq] using hVal), hVal, dVal, copies r inRange h d hVal dVal⟩
     · intro e mem zero
       obtain ⟨l, val, closed⟩ := levelClosed e mem zero
       exact ⟨l, val, levels.symm ▸ closed⟩
@@ -21272,7 +21276,7 @@ private theorem mappedOwnerGetAt {di : storage.packed.DenseIndex} {data : flat.D
   rw [ite_eq_right (show ¬ recIdx ≥ count from by change ¬ recIdx.val ≥ count.val; omega)]
   rw [read, Std.bind_ok, copied, Std.bind_ok, sliced, Std.bind_ok, castWords, Std.bind_ok]
   try simp only [lift, Std.bind_ok, core.slice.Slice.get, core.slice.index.Usize.get, Slice.getElem?_Usize_eq]
-  have within := (List.getElem?_eq_some_iff.mp atRow).1
+  have inRange := (List.getElem?_eq_some_iff.mp atRow).1
   have maxBound := Slice.length_ineq words
   have scale := Usize.checked_mul_bv_spec recIdx 2#usize
   cases stepped : Usize.checked_mul recIdx 2#usize with
