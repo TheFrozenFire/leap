@@ -8980,8 +8980,10 @@ private theorem StageContextFrame.trans {a b c : parse.Input}
         rw [show b = _ from h₁.2.1], h₁.2.2.trans h₂.2.2⟩
 
 private theorem StageContextFrame.base_verdicts {s out : parse.Input}
-    (h : StageContextFrame s out) : out.base_verdicts = s.base_verdicts :=
-  congrArg parse.Input.base_verdicts (show out = _ from h.2.1)
+    (h : StageContextFrame s out) : out.base_verdicts = s.base_verdicts := by
+  have fields := h.2.1
+  unfold StageInputFields at fields
+  rw [fields]
 
 private theorem stage_context_fixed {a b : parse.Input}
     (hc : b.context = a.context) (hg : b.generations = a.generations)
@@ -13870,7 +13872,7 @@ private theorem block_flat_entry_post {s₁ cur out : parse.Input} {k : Model.K}
     have hden' := hden.mono hext
     let original := initial.keys.tables
     let target := final.keys.tables
-    have found : ∃ x, rows n = some x :=
+    have found : ∃ x, g.rows n = some x :=
       ⟨d, Result.ok_injective ((initial.envRows.map n).symm.trans hrow)⟩
     obtain ⟨d', hrow'⟩ := remaining found
     refine ⟨n, d', ?_, hden', (final.envRows.map n).trans (congrArg Result.ok hrow')⟩
