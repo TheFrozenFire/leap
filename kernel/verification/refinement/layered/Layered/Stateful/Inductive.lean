@@ -3011,6 +3011,54 @@ theorem IndFailCore.of_rep_extend {s₀ s : parse.Input} {k : Model.K} {g : RepG
     (hext : ArenasExtend s₀ s) (hrep : Rep s k g ctr) : IndFailCore s₀ k g ctr s := by
   sorry
 
+/-- m3-inductive §2.1–2.5 (stages S0–S7 / N1–N6 of §2.2 under the intra-call invariant of §2.4): an accepted run
+on a safe block gives the installed rows `rs`, the entry spellings `sp` fixed at S0 (resolved before any row of the
+block, with the reverse coverage `add_typed_refs_in_cone` needs), the witness `syn` of §2.1 with `BlockLayoutPos`,
+freshness and reserved-name admissibility, the `BlockEv` fields at every host of the cone (§2.5), arena growth and
+`Rep` of the state extended by the checked entry. -/
+theorem check_block_reply_safe_run {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {b : Model.BlockDecl}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
+    (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
+    (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
+    ∃ (rs : List Model.Row) (sp : List Model.Name) (syn : Model.BlockSyn b) (g' : RepGhost),
+      sp ⊆ Model.spelledNames ∧
+      (∀ nm, nm ∈ Model.spelledNames → (∃ r ∈ Model.logical k.entries, r.name = nm) → nm ∈ sp) ∧
+      Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs ∧
+      (∀ r ∈ rs, Model.ReservedOK (Model.logical k.entries) r) ∧
+      Model.BlockLayoutPos (Model.logical k.entries) b syn rs ∧
+      (∀ (P : Model.Pred) (ν : Model.Renaming),
+        Model.Hosts P ν (Model.cone sp k.entries (.inductive b.params b.types) rs) → Model.RecStable ν rs →
+        (∀ r ∈ rs, (r.rename ν).name ∉ P.rows.map (·.name)) →
+        Nonempty (Model.BlockEv P (b.rename ν)
+          ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν))) ∧
+      ArenasExtend s s' ∧
+      Rep s' { k with entries := k.entries ++ [⟨(.inductive b.params b.types), rs, true, sp⟩] } g' ctr := by
+  sorry
+
+/-- m3-inductive §2.5 with m1c (`BlockRows`, `BlockCheckEv`, `blockLayoutPos_hosts`): freshness, reserved-name
+admissibility and the layout of a safe block give `RowsOf`; the layout carried to each host and the `BlockEv` there
+give `Checks`. -/
+theorem safe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {syn : Model.BlockSyn b}
+    {rs : List Model.Row} {sp : List Model.Name}
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hfresh : Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs)
+    (hres : ∀ r ∈ rs, Model.ReservedOK (Model.logical k.entries) r)
+    (hpos : Model.BlockLayoutPos (Model.logical k.entries) b syn rs)
+    (hev : (∀ (P : Model.Pred) (ν : Model.Renaming),
+        Model.Hosts P ν (Model.cone sp k.entries (.inductive b.params b.types) rs) → Model.RecStable ν rs →
+        (∀ r ∈ rs, (r.rename ν).name ∉ P.rows.map (·.name)) →
+        Nonempty (Model.BlockEv P (b.rename ν)
+          ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν)))) :
+    Model.RowsOf k.entries (.inductive b.params b.types) rs ∧ Model.Checks sp k.entries (.inductive b.params b.types) rs := by
+  sorry
+
 /-- m3-inductive §2.6: an accepted `check_block` on a safe block (every former and constructor safe) runs the
 stages S0–S7 (flat route) or S0, S1, N1–N6, S7 (nested route) of §2.2 under the intra-call invariant of §2.4, and
 the witness of §2.1 gives `BlockRows` and `BlockCheckEv`: the installed rows `rs` satisfy `RowsOf`, `Checks` at a
@@ -3033,7 +3081,11 @@ theorem check_block_reply_safe_ok {reply : env.Environment → DeclMapReply}
       Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
-  sorry
+  obtain ⟨rs, sp, syn, g', hsp, hcov, hfresh, hres, hpos, hev, hext, hrep'⟩ :=
+    check_block_reply_safe_run hrep hinv hwf hhdr hden hidC hsafe hreply hrun
+  obtain ⟨hrows, hchecks⟩ := safe_block_rows_checks hsafe hfresh hres hpos hev
+  exact ⟨rs, sp, g', hsp, hrows, hchecks,
+    add_typed_refs_in_cone hrep hinv hwf hhdr hden hsafe hreply hrun hrows hcov hchecks, hext, hrep'⟩
 
 /-- Body-level §1 ↔ §2 contract on acceptance (both `Arc::get_mut` branches of `save_decls`):
 `addTypedReply` validates all type and constructor handles via `into_decl`, installs `rs`,
