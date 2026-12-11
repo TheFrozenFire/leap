@@ -301,4 +301,70 @@ theorem scope_backend.Storage.view_node_src {own : Option InputId} {self : scope
   rw [hp', bind_ok]
   exact scope_backend.Storage.view_packed_src hwe hq1 h
 
+/-- A returning twin run of `Storage::extra_at_slow` is the source's read of the extra arena. -/
+theorem scope_backend.Storage.extra_at_slow_src {own : Option InputId} {self : scope_backend.Storage}
+    {idx : U32} {q rest : Cursor pureSignature} {r : Array U32 2#usize}
+    (hw : ArenaWF self.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.extra_at_slow self idx).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.extra_at_slow self idx).entry q = ok (r, rest)) :
+    scope_backend.Storage.extra_at_slow self idx = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.extra_at_slow.eq_body] at h
+  unfold scope_backend.Storage.extra_at_slow
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  exact arena_index_transfer .ArrayU322 hw.base hq h
+
+/-- A returning twin run of `Storage::packed_ref_slow` is the source's read of the packed arena. -/
+theorem scope_backend.Storage.packed_ref_slow_src {own : Option InputId} {self : scope_backend.Storage}
+    {e : U32} {q rest : Cursor pureSignature} {r : scope_backend.PackedNode}
+    (hw : ArenaWF self.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.packed_ref_slow self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.packed_ref_slow self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.packed_ref_slow self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.packed_ref_slow.eq_body] at h
+  unfold scope_backend.Storage.packed_ref_slow
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  exact arena_index_transfer .PackedNode hw.base hq h
+
+/-- A returning twin run of `Storage::short_bound_at` is the source's loose bound for the node. -/
+theorem scope_backend.Storage.short_bound_at_src {own : Option InputId} {self : scope_backend.Storage}
+    {e : U32} {q rest : Cursor pureSignature} {r : U16}
+    (hw : ArenaWF self.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.short_bound_at self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.short_bound_at self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.short_bound_at self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.short_bound_at.eq_body] at h
+  unfold scope_backend.Storage.short_bound_at
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
+    arena_index_transfer .PackedNode hw.base hq hp
+  rw [hp', bind_ok]
+  exact (body_lift_ok h).1
+
+/-- A returning twin run of the `Storage::unpack_packed` closure's `call_once` is the source's read of the extra
+arena. -/
+theorem scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once_src
+    {own : Option InputId} {c : scope_backend.Storage.unpack_packed.closure} {a : U32}
+    {q rest : Cursor pureSignature} {r : Array U32 2#usize}
+    (hw : ArenaWF c.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        c a).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        c a).entry q = ok (r, rest)) :
+    scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once c a = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once.eq_body]
+    at h
+  unfold scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  exact arena_index_transfer .ArrayU322 hw.base hq h
+
 end Leap.Host.Transfer
