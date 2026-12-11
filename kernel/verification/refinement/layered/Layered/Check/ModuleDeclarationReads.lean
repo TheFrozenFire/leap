@@ -309,9 +309,17 @@ theorem read_payload_of_fields {before kindStart identityStart tail : WireBytes}
   simp only [reads] at header kindAt identityAt ⊢
   simp [splitPayload, Bind.bind, StateT.bind, Pure.pure, StateT.pure, header, kindAt, identityAt]
 
+/-- Guarded reads of a declaration kind's expression operands. -/
+def PayloadTermReads (block : parse.artifact.decls.BlockReader)
+    (input : parse.Input) : env.Kind → Prop
+  | .Definition value _ => ∃ ref allowed, block.term input ref allowed = Result.ok (.Ok value)
+  | .Recursor _ _ _ _ rules _ _ => ∀ rule ∈ rules.val, ∃ ref,
+      block.term input ref true = Result.ok (.Ok rule.rhs)
+  | _ => True
+
 set_option maxHeartbeats 1400000 in
 -- The decoder inverts the nested acceptance, kind and identity results.
-theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
+private theorem declaration_payload_header_with_terms {block : parse.artifact.decls.BlockReader}
     {input : parse.Input} {reader tail : parse.artifact.wire.Reader}
     {group : parse.artifact.decls.Group} {index : Usize} {row : env.Decl}
     (call : block.declaration input reader group index = Result.ok (.Ok row, tail)) :
@@ -333,7 +341,8 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
         reads readKind (remainingBytes kindStart) kind (remainingBytes identityStart) ∧
         reads readIdentity (remainingBytes identityStart) identity (remainingBytes tail) ∧
         PayloadKindRead block.rows block.imported kind row.kind ∧
-        PayloadIdentityRead block.rows block.imported identity row.identity := by
+        PayloadIdentityRead block.rows block.imported identity row.identity ∧
+        PayloadTermReads block input row.kind := by
   unfold parse.artifact.decls.BlockReader.declaration at call
   obtain ⟨⟨flag, afterUnsafe⟩, unsafeAt, call⟩ := bind_eq_ok call
   cases flag with
@@ -416,13 +425,14 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                           rcases tagged with ⟨identityStart, physicalKind⟩
                           have kindRead : ∃ rec, reads readKind (remainingBytes kindStart) rec
                               (remainingBytes identityStart) ∧
-                              PayloadKindRead block.rows block.imported rec physicalKind := by
+                              PayloadKindRead block.rows block.imported rec physicalKind ∧
+                              PayloadTermReads block input physicalKind := by
                             have tagWire := reader_byte_fields kindAt
                             simp only [reads] at tagWire
                             split at readKindAt
                             · cases Result.ok_injective readKindAt
                               exact ⟨.axiom, by simp [reads, readKind, Bind.bind, StateT.bind,
-                                Pure.pure, StateT.pure, payload_wire_tags, tagWire], trivial⟩
+                                Pure.pure, StateT.pure, payload_wire_tags, tagWire], trivial, trivial⟩
                             · read_payload_field readKindAt as body, bodyAt
                               obtain ⟨permitted, _, readKindAt⟩ := bind_eq_ok readKindAt
                               resolve_payload_field readKindAt as value, valueAt
@@ -437,12 +447,12 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                                 exact ⟨.definition (wireRow body) .opaque,
                                   by simp [reads, readKind, readHint, Bind.bind, StateT.bind, Pure.pure,
                                     StateT.pure, payload_wire_tags, tagWire, bodyWire, hintWire],
-                                  ⟨bodyResolved, trivial⟩⟩
+                                  ⟨bodyResolved, trivial⟩, ⟨body, permitted, valueAt⟩⟩
                               · cases Result.ok_injective readKindAt
                                 exact ⟨.definition (wireRow body) .abbrev,
                                   by simp [reads, readKind, readHint, Bind.bind, StateT.bind, Pure.pure,
                                     StateT.pure, payload_wire_tags, tagWire, bodyWire, hintWire],
-                                  ⟨bodyResolved, trivial⟩⟩
+                                  ⟨bodyResolved, trivial⟩, ⟨body, permitted, valueAt⟩⟩
                               · read_payload_field readKindAt as priority, priorityAt
                                 cases Result.ok_injective readKindAt
                                 have priorityWire := reader_u32_fields priorityAt
@@ -450,12 +460,12 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                                 exact ⟨.definition (wireRow body) (.regular priority.val),
                                   by simp [reads, readKind, readHint, Bind.bind, StateT.bind, Pure.pure,
                                     StateT.pure, payload_wire_tags, tagWire, bodyWire, hintWire, priorityWire],
-                                  ⟨bodyResolved, rfl⟩⟩
+                                  ⟨bodyResolved, rfl⟩, ⟨body, permitted, valueAt⟩⟩
                               · obtain ⟨_, _, readKindAt⟩ := bind_eq_ok readKindAt
                                 cases Result.ok_injective readKindAt
                             · cases Result.ok_injective readKindAt
                               exact ⟨.opaque, by simp [reads, readKind, Bind.bind, StateT.bind,
-                                Pure.pure, StateT.pure, payload_wire_tags, tagWire], trivial⟩
+                                Pure.pure, StateT.pure, payload_wire_tags, tagWire], trivial, trivial⟩
                             · read_payload_field readKindAt as params, paramsAt
                               read_payload_field readKindAt as indices, indicesAt
                               read_payload_field readKindAt as ctors, ctorsAt
@@ -480,7 +490,7 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                               simp only [reads] at paramsWire indicesWire ctorWire recursiveWire reflexiveWire nestedWire allWire
                               refine ⟨.inductive params.val indices.val (ctorRefs.map (wireRow ∘ Prod.fst))
                                 recursive reflexive nested.val (allRefs.map (wireRow ∘ Prod.fst))
-                                (wireRow resultRef) (wireRow indexRef), ?_, ?_⟩
+                                (wireRow resultRef) (wireRow indexRef), ?_, ?_, trivial⟩
                               · simp [reads, readKind, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
                                   payload_wire_tags, tagWire, paramsWire, indicesWire, ctorWire, recursiveWire,
                                   reflexiveWire, nestedWire, allWire, resultWire, indexWire]
@@ -503,8 +513,8 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                               refine ⟨.ctor (wireRow owner) params.val fields.val, ?_, ?_⟩
                               · simp [reads, readKind, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
                                   payload_wire_tags, tagWire, ownerWire, paramsWire, fieldsWire]
-                              · exact ⟨⟨owner, rfl, (block_decl_fields ownerResolved).1⟩,
-                                  (cast_u32_to_usize_val params).symm, (cast_u32_to_usize_val fields).symm⟩
+                              · exact ⟨⟨⟨owner, rfl, (block_decl_fields ownerResolved).1⟩,
+                                  (cast_u32_to_usize_val params).symm, (cast_u32_to_usize_val fields).symm⟩, trivial⟩
                             · read_payload_field readKindAt as params, paramsAt
                               read_payload_field readKindAt as indices, indicesAt
                               read_payload_field readKindAt as motives, motivesAt
@@ -532,7 +542,7 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                                 simp only [show (0#usize).val = 0 from rfl, Nat.sub_zero] at len
                                 change readCount 20 _ = _ at counted
                                 refine ⟨.recursor params.val indices.val motives.val minors.val k (wireRow owner)
-                                  (records.map Prod.fst), ?_, ?_⟩
+                                  (records.map Prod.fst), ?_, ?_, ?_⟩
                                 · simp [reads, readKind, readVec, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
                                     payload_wire_tags, tagWire, paramsWire, indicesWire, motivesWire, minorsWire,
                                     kWire, ownerWire, counted, ← len, ruleWire]
@@ -544,6 +554,12 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                                   rw [ruleVals]
                                   simp only [alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append]
                                   exact forall2_payloadRuleRead ruleReads
+                                · intro rule mem
+                                  rw [ruleVals] at mem
+                                  simp only [alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append] at mem
+                                  obtain ⟨record, found, rfl⟩ := List.mem_map.mp mem
+                                  obtain ⟨_, rhs, _, _, _, _, read⟩ := ruleReads record found
+                                  exact ⟨rhs, read⟩
                             · read_payload_field readKindAt as quotientKind, quotientAt
                               obtain ⟨isType, tested, readKindAt⟩ := bind_eq_ok readKindAt
                               obtain ⟨accepted, alternatives, readKindAt⟩ := bind_eq_ok readKindAt
@@ -564,7 +580,7 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                                   have hStr : strVal = "type" := Result.ok_injective
                                     (strAt.symm.trans (stringOfStr_eq_of_strToUTF8 quotient_wire_strings.1))
                                   exact ⟨.quotient .type, by simp [reads, readKind, readQuotKind, Bind.bind,
-                                    StateT.bind, Pure.pure, StateT.pure, payload_wire_tags, tagWire, bytes], hStr⟩
+                                    StateT.bind, Pure.pure, StateT.pure, payload_wire_tags, tagWire, bytes], hStr, trivial⟩
                                 · obtain ⟨spelling, text, bytes⟩ := reader_text_fields quotientAt
                                   simp only [quotient_wire_strings, Option.some.injEq] at text
                                   subst spelling
@@ -572,7 +588,7 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                                   have hStr : strVal = "ctor" := Result.ok_injective
                                     (strAt.symm.trans (stringOfStr_eq_of_strToUTF8 quotient_wire_strings.2.1))
                                   exact ⟨.quotient .ctor, by simp [reads, readKind, readQuotKind, Bind.bind,
-                                    StateT.bind, Pure.pure, StateT.pure, payload_wire_tags, tagWire, bytes], hStr⟩
+                                    StateT.bind, Pure.pure, StateT.pure, payload_wire_tags, tagWire, bytes], hStr, trivial⟩
                                 · obtain ⟨spelling, text, bytes⟩ := reader_text_fields quotientAt
                                   simp only [quotient_wire_strings, Option.some.injEq] at text
                                   subst spelling
@@ -580,7 +596,7 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                                   have hStr : strVal = "lift" := Result.ok_injective
                                     (strAt.symm.trans (stringOfStr_eq_of_strToUTF8 quotient_wire_strings.2.2.1))
                                   exact ⟨.quotient .lift, by simp [reads, readKind, readQuotKind, Bind.bind,
-                                    StateT.bind, Pure.pure, StateT.pure, payload_wire_tags, tagWire, bytes], hStr⟩
+                                    StateT.bind, Pure.pure, StateT.pure, payload_wire_tags, tagWire, bytes], hStr, trivial⟩
                                 · obtain ⟨spelling, text, bytes⟩ := reader_text_fields quotientAt
                                   simp only [quotient_wire_strings, Option.some.injEq] at text
                                   subst spelling
@@ -588,7 +604,7 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                                   have hStr : strVal = "ind" := Result.ok_injective
                                     (strAt.symm.trans (stringOfStr_eq_of_strToUTF8 quotient_wire_strings.2.2.2))
                                   exact ⟨.quotient .ind, by simp [reads, readKind, readQuotKind, Bind.bind,
-                                    StateT.bind, Pure.pure, StateT.pure, payload_wire_tags, tagWire, bytes], hStr⟩
+                                    StateT.bind, Pure.pure, StateT.pure, payload_wire_tags, tagWire, bytes], hStr, trivial⟩
                               · obtain ⟨_, _, readKindAt⟩ := bind_eq_ok readKindAt
                                 cases Result.ok_injective readKindAt
                             · obtain ⟨_, _, readKindAt⟩ := bind_eq_ok readKindAt
@@ -735,14 +751,56 @@ theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
                                   · obtain ⟨key, keyAt, call⟩ := bind_eq_ok call
                                     obtain ⟨mappedId, mappedIdAt, call⟩ := bind_eq_ok call
                                     cases Result.ok_injective call
-                                    obtain ⟨kind, kindWire, kindFields⟩ := kindRead
+                                    obtain ⟨kind, kindWire, kindFields, termReads⟩ := kindRead
                                     obtain ⟨identityRec, identityWire, identityFields⟩ := identityRead
                                     have idEq := option_map_arc_identity mappedIdAt
                                     exact ⟨keyAt, rfl, rfl, rfl, rfl, fun isPartial => definition isPartial permitted,
                                       identityStart, kind, identityRec, kindWire, identityWire,
-                                      kindEq ▸ kindFields, idEq ▸ identityFields⟩
+                                      kindEq ▸ kindFields, idEq ▸ identityFields, kindEq ▸ termReads⟩
                                   · reject_replay call
                                 · reject_replay call
+
+/-- Wire header, kind and identity witnesses for an accepted declaration payload. -/
+theorem declaration_payload_header {block : parse.artifact.decls.BlockReader}
+    {input : parse.Input} {reader tail : parse.artifact.wire.Reader}
+    {group : parse.artifact.decls.Group} {index : Usize} {row : env.Decl}
+    (call : block.declaration input reader group index = Result.ok (.Ok row, tail)) :
+    ∃ (unsafeFlag partialFlag : Bool) (params : alloc.vec.Vec U32)
+      (operands : List (parse.artifact.wire.Row × U32)) (typeRef : parse.artifact.wire.Row)
+      (kindStart kindBody : parse.artifact.wire.Reader) (kindTag : U8) (allowOwnBlock : Bool) (ty : U32),
+      reads readPayloadHeader (remainingBytes reader)
+        (unsafeFlag, partialFlag, operands.map (wireRow ∘ Prod.fst), wireRow typeRef)
+        (remainingBytes kindStart) ∧
+      kindStart.byte = Result.ok (.Ok kindTag, kindBody) ∧
+      (∀ op ∈ operands, PayloadNameAt block false op.1 op.2) ∧
+      params.val = operands.map Prod.snd ∧
+      block.term input typeRef allowOwnBlock = Result.ok (.Ok ty) ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.rows.declarations index =
+        Result.ok row.name ∧ row.params = params ∧ row.ty = ty ∧ row.unsafe_ = unsafeFlag ∧
+      row.«partial» = partialFlag ∧
+      (row.«partial» = true → ∃ value hints, row.kind = .Definition value hints) ∧
+      ∃ (identityStart : parse.artifact.wire.Reader) (kind : KindRec) (identity : IdentityRec),
+        reads readKind (remainingBytes kindStart) kind (remainingBytes identityStart) ∧
+        reads readIdentity (remainingBytes identityStart) identity (remainingBytes tail) ∧
+        PayloadKindRead block.rows block.imported kind row.kind ∧
+        PayloadIdentityRead block.rows block.imported identity row.identity := by
+  obtain ⟨u, p, ps, ops, ref, ks, kb, tag, ownBlock, ty, header, tagAt, opsAt, params, typeAt, nameAt,
+    psEq, tyEq, uEq, pEq, partialKind, identityStart, kind, id, kindAt, idAt, kindRead, idRead, _⟩ :=
+    declaration_payload_header_with_terms call
+  exact ⟨u, p, ps, ops, ref, ks, kb, tag, ownBlock, ty, header, tagAt, opsAt, params, typeAt, nameAt,
+    psEq, tyEq, uEq, pEq, partialKind, identityStart, kind, id, kindAt, idAt, kindRead, idRead⟩
+
+/-- Each type, definition body and recursor right-hand side goes through the
+block reader's term guard, including operands from imported sections. -/
+theorem declaration_payload_term_reads {block : parse.artifact.decls.BlockReader}
+    {input : parse.Input} {reader tail : parse.artifact.wire.Reader}
+    {group : parse.artifact.decls.Group} {index : Usize} {row : env.Decl}
+    (call : block.declaration input reader group index = Result.ok (.Ok row, tail)) :
+    (∃ ref allowed, block.term input ref allowed = Result.ok (.Ok row.ty)) ∧
+    PayloadTermReads block input row.kind := by
+  obtain ⟨_, _, _, _, ref, _, _, _, allowed, _, _, _, _, _, typeAt, _, _, tyEq, _, _, _,
+    _, _, _, _, _, _, _, kindReads⟩ := declaration_payload_header_with_terms call
+  exact ⟨⟨ref, allowed, tyEq ▸ typeAt⟩, kindReads⟩
 
 /-- The independent payload parser consumes the complete row accepted by
 the artifact reader and matches every decoded field to the installed declaration. -/
