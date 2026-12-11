@@ -267,7 +267,7 @@ Each row is one high-level lemma: the stage returned `Ok`, so the listed clauses
 | S4 | constructors: `check_ctors` with `Fields::Positive` (`:1264`; `check_ctor :1531-1614`, `positive :438-486`) | `OpenedCtorT`, `FieldWalkAtT`, the return-spine clause, `reflexive` | `ctor : CtorEv` with exits, `dims_ctor`, `FieldReadsT`, `ExitReadsT`, `ReturnReadsT`, `RootReadsT` (expanded side) | `Ctors.lean`, `CtorFieldsWF.lean`, `CtorRecFields.lean`, `CtorTargets.lean` |
 | S5 | elimination: `eliminates_only_into_prop`, `k` (`:1282-1294`) | the `onlyProp` and `kFlag` clauses | `elimination`, `support`, `inc`, `supported`, `restrictedReads` | `InductiveSoundness.lean` (`subsingleton_of_checks`), `GenerateInnerOk.lean` (`generate_phase4`) |
 | S6 | recursors: `recursor_declarations`, `dependencies::check`, `declare`, `check_computation_rules`, `install_rules` (`:1305-1313`) | the generator's input in `GenRestoreOK` (`GenSortOfT` in the form of 2.7, `GenCtorOfT`, `GenInputWFT`); `GenerateViewsT` equal to the kernel's package | none: `block_wf` derives the rules | `Recursors.lean`, `RecursorDeclarations.lean`, `RecursorSpec.lean`, `RecursorRow*.lean` |
-| N1 | `Nested::new`, `replace_ctors` (`:2368-2461`; `replace_uncached :3094-3152`, `add_auxiliary :3167`) | `ContainerCatalogueT`, the seeds clause, `ReplaceQueueAt`, the auxiliary formers clause, `expandedRoot` | `dims_prim_ctors`, `dims_aux_ctors`, `dims_aux_nf` (with `P.denotes` on the containers' rows) | `NestedDecls.lean`, `GenerateNested.lean` |
+| N1 | `Nested::new`, `replace_ctors` (`:2368-2461`; `replace_uncached :3094-3152`, `add_auxiliary :3167`) | `ContainerCatalogueT` (conditional on `BlockSeedRefs` from N5's check of the submitted constructors, through `block_catalogue`), the seeds clause, `ReplaceQueueAt`, the auxiliary formers clause, `expandedRoot` | `dims_prim_ctors`, `dims_aux_ctors`, `dims_aux_nf` (with `P.denotes` on the containers' rows) | `NestedDecls.lean`, `GenerateNested.lean` |
 | N2 | `group_order` (`:2669-2766`), `recursor_names` (`:2775-2800`) | `GroupOrderOK` with the `whole` clause; freshness of the auxiliary recursor names | none | new |
 | N3 | `generate_auxiliary` under `with_saved_decls`: S2 to S6 on the expanded block, `check_container_levels`, `restore_recursors` (`:3596-3613`) | as S2 to S6 at the expanded block; `RestoreViewsT` with `restoreMaps`; `pkg.mapM toMemberT?` | the auxiliary half of `fe`, `ctor` at the auxiliaries, the level equation of `EntryEv` | `NestedRestore.lean`, `NestedSetSupported.lean` parts 1 and 2 |
 | N4 | `check_zero_rank` (`:2488-2663`, with its free helpers at `:3350-3567`) | `ZeroCheckNestedOK` with the template clause | none | new |
@@ -287,10 +287,19 @@ Checked against the layout (read): the constructor telescope is syntactic (`Chec
 
 ```lean
 /-- When `may_have_nested` answers `false`, the discovery run of the nested route would create no
-auxiliary, so the flat run is the nested run with an empty registry. -/
-theorem may_have_nested_false (h : inductive.may_have_nested s inds ctors .Generated = ok false) :
-    ReplaceQueueAt syn.containerFn ((b.types.map (·.sig.name)).map .name) SessionHead.priv
-      sessionLitSupport b.params (syn.universes.map RawUniv.param) [] syn.seeds syn.seeds []
+auxiliary for any catalogue of rows of the same seeds, so the flat run is the nested run with an empty
+registry. -/
+theorem block_stage_route_flat
+    (hstage : BlockStageInv s₁ k g ctr [] cur checks)             -- the rows `cur` denotes
+    (hden : DenotesBlockInputs cur inds ctors header b)             -- the submitted block
+    (hwf : BlockInputsWF cur inds ctors)
+    (hunivs : inds = i₀ :: _ → Forall₂ (DenotesName cur) i₀.d.params ps)
+    (hseeds : Forall₂ (Forall₂ (fun c seed => (c.sig.type.toOpen.toClosedDExpr).bind (peelPis b.params) = some seed))
+      (b.types.map (·.ctors)) seeds)                                -- the seeds of the submitted constructors
+    (hmay : inductive.may_have_nested cur inds ctors .Generated = ok false) :
+    ∀ containers, ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds →
+      ReplaceQueueAt (containerFn containers) ((b.types.map (·.sig.name)).map .name) SessionHead.priv
+        sessionLitSupport b.params (ps.map RawUniv.param) [] seeds seeds []
 ```
 
 *Sketch.* `false` gives: the first former has `np` leading syntactic Πs (`:3660`), each constructor has them (`:3666-3669`), and no application node below them is a `nested_container_hit` whose parameter prefix mentions the block (`:3721-3736`). `Nested::replace_uncached` creates an auxiliary exactly at such a node, through the same function (`:2963-2969`, with `skip_containers = []` for a block's own run). `mentions` is `has_occ` on the nodes visited, with the same literal and projection-owner cases (`:3687-3695, :3744` against `:245-255`). So `ReplaceBodyAt` is the identity on every seed and the queue stays empty for every catalogue of rows of `logical k.entries` (`ContainerCatalogueT`): its containers are former rows, which the screen sees through the stage invariant's row denotation. A list that called some other head a container could make the queue allocate, so the statement is not for arbitrary `containers`; the catalogue itself comes from the acceptance of the stage that checks the submitted constructors (`BlockSeedRefs`, `block_catalogue`). The converse is not needed: when the answer is `true` the kernel runs the nested route, and `nnested = 0` is then an error (`:3775-3777`), so an accepted nested run has `registry ≠ []`.
