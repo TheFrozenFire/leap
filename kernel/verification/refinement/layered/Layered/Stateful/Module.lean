@@ -546,8 +546,11 @@ def InstalledArtifactMatches (s : parse.Input) (rawArt : parse.artifact.Installe
       some (names, levels, terms, bootRows) ∧
     bootRows.length = art.rows.length ∧
     (∀ (r : Nat) (hr : r < bootRows.length) (ru : Usize), ru.val = r →
-      ∃ h : U32, storage.packed.MappedArtifactRows.declaration rawArt.rows ru = .ok (some h) ∧
-        h.val = (bootRows[r]'hr).name) ∧
+      ∃ h d : U32, storage.packed.MappedArtifactRows.declaration rawArt.rows ru = .ok (some h) ∧
+        h.val = (bootRows[r]'hr).name ∧
+        d.val = (bootRows[r]'hr).display ∧
+        (d = h → lookupModU32 s.views.copy_of h = .ok none) ∧
+        (d ≠ h → lookupModU32 s.views.copy_of h = .ok (some d))) ∧
     (∀ e ∈ levels, e.2 = 0 →
       ∃ l : U32, l.val = e.1 ∧ Layered.Terms.LevelClosedA (arenaCell s.t.u.levels) l)
 
@@ -699,7 +702,8 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
       c.val < arenaLen s.env.names ∧ disp.val < arenaLen s.env.names ∧
       ∃ cn dn, DenotesName s c cn ∧ DenotesName s disp dn ∧ ViewNamePlacement dn cn) ∧
     (∀ disp cs, lookupCopiesMap s.views.copies disp = .ok (some cs) →
-      ∀ c ∈ cs.val, c.val < arenaLen s.env.names)
+      ∀ c ∈ cs.val, c.val < arenaLen s.env.names ∧
+        (c = disp ∨ lookupModU32 s.views.copy_of c = .ok (some disp)))
   quotientDisplay : ∀ h raw r qk fam eqName,
     rows h = some raw → DenotesRow s raw r → r.kind = .quotient qk fam eqName → qk ≠ .type →
     DenotesName s h (Model.quotName qk) ∨
@@ -3637,13 +3641,14 @@ private theorem thawedLiveEnv {t t' : term.Terms} {ev ev' : env.Environment} {ro
 
 private theorem artifactMatchesOfReads {s s' : parse.Input} {raw : parse.artifact.Installed}
     {art : Model.Installed} (h : InstalledArtifactMatches s raw art) (grow : ArenasExtend s s')
+    (views : s'.views = s.views)
     (names : arenaLen s'.env.names = arenaLen s.env.names)
     (levels : arenaLen s'.t.u.levels = arenaLen s.t.u.levels) :
     InstalledArtifactMatches s' raw art := by
   obtain ⟨hn, hh, ht, hp, hd, ⟨cnt, hcnt, n, forward, backward, named, leveled⟩,
     bs, ns, ls, ts, rows, payload, decoded, rowCount, rowAt, closed⟩ := h
   refine ⟨hn, hh, ht, hp, hd, ⟨cnt, hcnt, n, ?_, ?_, ?_, ?_⟩,
-    bs, ns, ls, ts, rows, payload, ?_, rowCount, rowAt, ?_⟩
+    bs, ns, ls, ts, rows, payload, ?_, rowCount, ?_, ?_⟩
   · intro j nm inside row
     obtain ⟨h, atRow, dn⟩ := forward j nm inside row
     exact ⟨h, atRow, dn.mono grow⟩
@@ -3658,6 +3663,7 @@ private theorem artifactMatchesOfReads {s s' : parse.Input} {raw : parse.artifac
     rw [levels]
     exact leveled i h p get
   · rwa [names]
+  · rw [views]; exact rowAt
   · intro e mem zero
     obtain ⟨l, hl, hclosed⟩ := closed e mem zero
     exact ⟨l, hl, hclosed.mono grow.2.2.2.1⟩
@@ -3697,7 +3703,7 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     obtain ⟨o, get, existsIff, matchesArt⟩ := h.artifactsMatch idx
     refine ⟨o, by rwa [views], existsIff, ?_⟩
     intro raw art got matched
-    exact artifactMatchesOfReads (matchesArt raw art got matched) grow names levels
+    exact artifactMatchesOfReads (matchesArt raw art got matched) grow views names levels
   · rw [views]
     exact h.registryMatch
   · refine ⟨by rw [ownerCount]; exact h.ownersMatch.1, ?_⟩
@@ -5117,7 +5123,7 @@ private theorem registryRowName {s : parse.Input} {inst : parse.artifact.Install
   have cntBound := cnt.hBounds
   let ru := Usize.ofNatCore i (by omega)
   have rv : ru.val = i := rfl
-  obtain ⟨h, get, nameVal⟩ := physicalRow i hi ru rv
+  obtain ⟨h, _, get, nameVal, _, _, _⟩ := physicalRow i hi ru rv
   obtain ⟨nm, read, denote, _⟩ := rowsBackward ru h get
   exact ⟨h, nm, nameVal, by simpa only [rv] using read, denote⟩
 
@@ -5214,7 +5220,8 @@ theorem repM_bootstrap_views {s : parse.Input} {k : Model.KM} {g : RepGhost} {ct
       tbl, ns, ls, ts, rs, bytes, decoded, rowLength, physicalRow, closed⟩ := coupled
     exact ⟨inst, art.name, tbl, ns, ls, ts, rs, read, by rwa [Leap.Image.displayView,
       ← List.map_toArray], bytes, decoded, ⟨cnt, hcnt, cntLength.trans rowLength.symm⟩,
-      physicalRow, closed⟩
+      fun r hr ru hru => let ⟨h, _, hread, hnm, _, _, _⟩ := physicalRow r hr ru hru; ⟨h, hread, hnm⟩,
+      closed⟩
   · intro ord hord inst tbl ns ls ts rs read bytes decoded row mem
     obtain ⟨art, fact, coupled⟩ := artifactOfLookup hrep.views read
     obtain ⟨stamp, hm⟩ := Model.KM.artifactOf_some fact
@@ -5292,7 +5299,7 @@ theorem repM_bootstrap_views {s : parse.Input} {k : Model.KM} {g : RepGhost} {ct
       have cntBound := cnt.hBounds
       let ru := Usize.ofNatCore i (by omega)
       have rv : ru.val = i := rfl
-      obtain ⟨h, hread, hn⟩ := physicalRow i riLt ru rv
+      obtain ⟨h, _, hread, hn, _, _, _⟩ := physicalRow i riLt ru rv
       obtain ⟨h', hread', den'⟩ := rowsForward ru r.name (rv.symm ▸ iLt) (by rwa [rv])
       have hEq := Option.some.inj (Result.ok_injective (hread'.symm.trans hread))
       subst h'
