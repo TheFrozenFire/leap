@@ -1506,7 +1506,8 @@ theorem MBody.expand_bind {β : Type} (m : MBody σ I In Out R) (g : R → MBody
   rintro ((f | ⟨k, a, res, h⟩) | ⟨v, (f | ⟨k, a, res, h⟩)⟩)
   · show ((m.next f).translate Sum.inl _).expandCaller _ _ = (((m.next f).expandCaller _ _).translate Sum.inl _).translate _ _
     cases m.next f <;> rfl
-  · show (Next.toMNext ((op k a).next h)).translate _ _ = ((Next.toMNext ((op k a).next h)).translate _ _).translate Sum.inl _ |>.translate _ _
+  · show (Next.toMNext ((op k a).next h)).translate _ _ =
+      (((Next.toMNext ((op k a).next h)).translate _ _).translate Sum.inl _).translate _ _
     cases (op k a).next h <;> rfl
   · show (((g v).next f).translate _ MNext.done).expandCaller _ _ =
       ((((g v).next f).expandCaller _ _).translate _ MNext.done).translate _ _
@@ -1518,9 +1519,9 @@ theorem MBody.expand_bind {β : Type} (m : MBody σ I In Out R) (g : R → MBody
 /-- A local call's expansion is the call. -/
 theorem MBody.expand_call (j : I) (a : In j) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
     MBody.Simulation ((MBody.call (σ := σ) (Out := Out) j a).expand op) (MBody.call j a)
-        (fun x y => x = MExpandFrame.caller y) ∧
+        (fun x y => x = MExpandFrame.caller (op := op) y) ∧
       MBody.Simulation (MBody.call j a) ((MBody.call (σ := σ) (Out := Out) j a).expand op)
-        fun y x => x = MExpandFrame.caller y := by
+        fun y x => x = MExpandFrame.caller (op := op) y := by
   refine MBody.Simulation.of_map _ ?_
   rintro (_ | _) <;> rfl
 
@@ -1567,9 +1568,9 @@ def Body.MutualExpandRel (M : ∀ i, In i → MBody σ I In Out (Out i)) (i₀ :
     Prop :=
   ∃ (c : I) (a : In c) (k : Cont M i₀ c),
     (∃ f, x = .caller (⟨c, a, f, k⟩ : CallFrame M i₀) ∧
-      y = (⟨c, a, .caller f, k.expand op⟩ : CallFrame (fun i x => (M i x).expand op) i₀)) ∨
+      y = (⟨c, a, MExpandFrame.caller f, k.expand op⟩ : CallFrame (fun i x => (M i x).expand op) i₀)) ∨
     (∃ s a' r g, x = .inOp s a' (fun v => (⟨c, a, r v, k⟩ : CallFrame M i₀)) g ∧
-      y = (⟨c, a, .inOp s a' r g, k.expand op⟩ : CallFrame (fun i x => (M i x).expand op) i₀))
+      y = (⟨c, a, MExpandFrame.inOp s a' r g, k.expand op⟩ : CallFrame (fun i x => (M i x).expand op) i₀))
 
 /-- A mutual block's expansion is the block of its expanded members. -/
 theorem Body.expand_mutual (M : ∀ i, In i → MBody σ I In Out (Out i)) (i₀ : I) (x₀ : In i₀)
@@ -1593,12 +1594,12 @@ theorem Body.expand_mutual (M : ∀ i, In i → MBody σ I In Out (Out i)) (i₀
     | call j a' r => exact .inl ⟨_, _, rfl, rfl, j, a', .cons r k, .inl ⟨_, rfl, rfl⟩⟩
     | done v =>
       cases k with
-      | nil => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+      | nil => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
       | cons r tail => exact .inl ⟨_, _, rfl, rfl, _, _, tail, .inl ⟨_, rfl, rfl⟩⟩
-    | fail e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
-    | diverge => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
-    | unwind e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
-    | abort e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | fail e => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | diverge => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | unwind e => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | abort e => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
   · have hL : ((Body.mutual M i₀ x₀).expand op).next (.inOp s a' (fun v => ⟨c, a, r v, k⟩) g) =
         ((op s a').next g).translate (ExpandFrame.inOp s a' fun v => ⟨c, a, r v, k⟩)
           (fun v => .reduce (ExpandFrame.caller ⟨c, a, r v, k⟩)) :=
@@ -1612,16 +1613,16 @@ theorem Body.expand_mutual (M : ∀ i, In i → MBody σ I In Out (Out i)) (i₀
     cases (op s a').next g with
     | reduce g' => exact .inl ⟨_, _, rfl, rfl, c, a, k, .inr ⟨s, a', r, g', rfl, rfl⟩⟩
     | read s' a'' r' =>
-      refine .inr ⟨by intro h; cases h, rfl, ?_⟩
+      refine .inr ⟨(by intro h; cases h), rfl, ?_⟩
       intro _ _ _ _ h1 h2 w
       cases h1
       cases h2
       exact ⟨c, a, k, .inr ⟨s, a', r, r' w, rfl, rfl⟩⟩
     | done w => exact .inl ⟨_, _, rfl, rfl, c, a, k, .inl ⟨r w, rfl, rfl⟩⟩
-    | fail e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
-    | diverge => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
-    | unwind e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
-    | abort e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | fail e => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | diverge => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | unwind e => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | abort e => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
 
 end MExpand
 
