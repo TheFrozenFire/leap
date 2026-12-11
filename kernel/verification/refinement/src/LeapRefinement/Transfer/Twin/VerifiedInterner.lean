@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.Accessors
+public import LeapRefinement.Transfer.Twin.Term
 
 /-! Transfers for the `verified_interner` sources. `Interner::get` looks in the `tail` map first and, on a
 miss, reads through the `base` arena into the `Map` page store; its premise is the `FlatMapOK`-shaped
@@ -272,5 +273,58 @@ theorem verified_level_store.make_max_src
       · replace h := (body_dite_neg h3).symm.trans h
         simp only [h3, ↓reduceIte]
         exact verified_level_store.intern_src hw hfm hq h
+
+/-- A returning pure run of `verified_level_store::make_imax` on a cursor of legal replies gives the source
+equation. The three trivial cases lift; otherwise the positivity of the right operand picks `make_max` or
+a direct `IMax` intern. -/
+theorem verified_level_store.make_imax_src
+    {source : verified_arena.Arena level_ast.Univ}
+    {hints : verified_interner.Interner level_ast.Univ U32} {a b : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : Option U32 × verified_arena.Arena level_ast.Univ ×
+      verified_interner.Interner level_ast.Univ U32}
+    (hw : ArenaWF source)
+    (hfm : ∀ fm, (alloc.sync.Arc.deref hints.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.verified_level_store.make_imax source hints a b).eval
+      (Leap.Host.Twin.Body.Kernel.verified_level_store.make_imax source hints a b).entry q =
+        ok (r, rest)) :
+    verified_level_store.make_imax source hints a b = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.verified_level_store.make_imax.eq_body] at h
+  unfold verified_level_store.make_imax
+  by_cases h1 : b = 0#u32
+  · replace h := (body_dite_pos h1).symm.trans h
+    simp only [h1, ↓reduceIte]
+    obtain ⟨hv, -⟩ := body_lift_ok h
+    exact hv
+  · replace h := (body_dite_neg h1).symm.trans h
+    simp only [h1, ↓reduceIte]
+    by_cases h2 : a = 0#u32
+    · replace h := (body_dite_pos h2).symm.trans h
+      simp only [h2, ↓reduceIte]
+      obtain ⟨hv, -⟩ := body_lift_ok h
+      exact hv
+    · replace h := (body_dite_neg h2).symm.trans h
+      simp only [h2, ↓reduceIte]
+      by_cases h3 : a = b
+      · replace h := (body_dite_pos h3).symm.trans h
+        simp only [h3, ↓reduceIte]
+        obtain ⟨hv, -⟩ := body_lift_ok h
+        exact hv
+      · replace h := (body_dite_neg h3).symm.trans h
+        simp only [h3, ↓reduceIte]
+        obtain ⟨a_1, mid, hd, h⟩ := body_bind_ok h
+        obtain ⟨u, hu⟩ := body_prefix _ _ hd
+        have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+        have hd' := verified_universe.definitely_positive_src hw hq hd
+        rw [hd', bind_ok]
+        by_cases h4 : a_1 = true
+        · replace h := (body_dite_pos h4).symm.trans h
+          simp only [h4, ↓reduceIte]
+          exact verified_level_store.make_max_src hw hfm hq1 h
+        · replace h := (body_dite_neg h4).symm.trans h
+          simp only [h4, ↓reduceIte]
+          exact verified_level_store.intern_src hw hfm hq1 h
 
 end Leap.Host.Transfer
