@@ -213,7 +213,7 @@ partial def proveSiteProp (g : MVarId) : MetaM Unit := g.withContext do
       if (← observing? do
           match ← Meta.injection g decl.fvarId with
           | .solved => return
-          | .subgoal g' _ => proveSiteProp g').isSome then
+          | .subgoal g' _ _ => proveSiteProp g').isSome then
         return
   throwError "reads_within: site property failed: {ty}"
 
