@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.EndStatement.ToSimple
 public import LeapRefinement.Host.WellBehaved
+public import LeapRefinement.Host.RunDraws
 public import LeapRefinement.Host.Twin.Program
 
 /-! (B), the public-state rows: a fine run's public state seen by the simple host. A call's leave updates the simple
@@ -663,5 +664,211 @@ theorem Run.open_between (r : Run b H) {e m : Nat} {act : Activation r.p} {c : C
   simp only [List.getElem_drop, List.getElem_take] at hxl
   simp only [List.length_drop, List.length_take] at hx
   exact hno (e + 1 + x) (by omega) (by omega) l (by rw [List.getElem?_eq_getElem (by omega), hxl]) hact
+
+
+theorem uses_token_commit {i : InputId} {t : TokenId} :
+    (SessionDrop.token t, Leap.Statement.Use.shared) ∈ sessionUses (.commitCp i t) := by simp [sessionUses]
+
+theorem uses_token_rollback {i : InputId} {t : TokenId} :
+    (SessionDrop.token t, Leap.Statement.Use.moved) ∈ sessionUses (.rollbackCp i t) := by simp [sessionUses]
+
+theorem uses_token_of {c : Call} {t : TokenId} (h : tokenOf c = some t) :
+    ∃ u, (SessionDrop.token t, u) ∈ sessionUses c := by
+  cases c <;> simp only [tokenOf, Option.some.injEq, reduceCtorEq] at h <;> subst h
+  · exact ⟨_, uses_token_commit⟩
+  · exact ⟨_, uses_token_rollback⟩
+
+theorem receiverOf_access {c : Call} {i : InputId} (h : receiverOf c = some i) :
+    receiverAccess c = .exclusive i ∨ receiverAccess c = .shared i := by
+  cases hr : receiverAccess c with
+  | none => simp [receiverOf, hr] at h
+  | shared i' => simp only [receiverOf, hr, Option.some.injEq] at h; subst h; exact .inr rfl
+  | exclusive i' => simp only [receiverOf, hr, Option.some.injEq] at h; subst h; exact .inl rfl
+
+theorem Run.prefix_take_succ (r : Run b H) {m : Nat} (hm : m < r.log.length) :
+    r.log.take m ++ [r.log[m]] <+: r.log := by
+  rw [← List.take_succ_eq_append_getElem hm]; exact List.take_prefix _ _
+
+/-- Obligation 0: a returned call's arguments resolve at its leave as they did at its entry. Between the two, no
+other call holds its receiver exclusively, the caller drops none of its handles, no other leave writes them (a new
+input or token takes a fresh slot), and no other call consumes its token. -/
+theorem Run.argsAtLeave (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} (hj : j < r.log.length)
+    {act : Activation r.p} {c : Call} {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
+    (hl : r.log[j] = ⟨act, .leaveABI c a ret out⟩) :
+    sessionArgsAt (r.states j).public c = some a := by
+  obtain ⟨hej, hen, hbet⟩ := r.enterPos_matches hc hj hl
+  set e := r.enterPos j
+  obtain ⟨hdisj, hbr⟩ := wellBehavedCaller_session hc
+  have hel : e < r.log.length := by omega
+  -- the log around the call, as `openPublic_no_exclusive_while_held` takes it
+  have henter : r.log[e] = ⟨act, .enterABI c a⟩ := by
+    rw [List.getElem?_eq_getElem hel] at hen; exact Option.some.inj hen
+  have hj' : r.log.take j = r.log.take e ++ ⟨act, .enterABI c a⟩ :: (r.log.take j).drop (e + 1) := by
+    conv_lhs => rw [← List.take_append_drop (e + 1) (r.log.take j)]
+    rw [List.take_take, show min (e + 1) j = e + 1 by omega, List.take_succ_eq_append_getElem hel, henter]
+    simp [List.append_assoc]
+  have hlog : r.log = r.log.take e ++ ⟨act, .enterABI c a⟩ ::
+      ((r.log.take j).drop (e + 1) ++ ⟨act, .leaveABI c a ret out⟩ :: r.log.drop (j + 1)) := by
+    conv_lhs => rw [← List.take_append_drop j r.log, List.drop_eq_getElem_cons hj, hl, hj']
+    simp [List.append_assoc]
+  have htakeM : ∀ k, e + 1 + k ≤ j →
+      r.log.take (e + 1 + k) = r.log.take e ++ ⟨act, .enterABI c a⟩ :: ((r.log.take j).drop (e + 1)).take k := by
+    intro k hk
+    have h1 : r.log.take (e + 1 + k) = (r.log.take j).take (e + 1 + k) := by
+      rw [List.take_take, show min (e + 1 + k) j = e + 1 + k by omega]
+    have hlen : (r.log.take e).length = e := by simp; omega
+    rw [h1]
+    conv_lhs => rw [hj']
+    rw [List.take_append, List.take_of_length_le (by rw [hlen]; omega),
+      show e + 1 + k - (r.log.take e).length = k + 1 by rw [hlen]; omega, List.take_succ_cons]
+  have hacc_of : ∀ i, receiverOf c = some i → receiverAccess c = .exclusive i ∨ receiverAccess c = .shared i :=
+    fun i hi => receiverOf_access hi
+  suffices key : ∀ d, e + 1 + d ≤ j → sessionArgsAt (r.states (e + 1 + d)).public c = some a by
+    have := key (j - (e + 1)) (by omega)
+    rwa [show e + 1 + (j - (e + 1)) = j by omega] at this
+  intro d
+  induction d with
+  | zero =>
+    intro _
+    have hres := r.enter_resolves hel hen
+    have hpub := (r.step e hel).publicEffect
+    unfold PublicStep at hpub
+    rw [henter] at hpub
+    obtain ⟨lim, -, hen'⟩ := hpub
+    simp only [sessionPublicOps] at hen'
+    split at hen'
+    · rw [Nat.add_zero, ← Option.some.inj hen']; exact hres
+    · cases hen'
+  | succ d ih =>
+    intro hdj
+    set m := e + 1 + d with hmdef
+    have hm : m < r.log.length := by omega
+    have hres := ih (by omega)
+    have hfresh := r.pubFresh hc m (by omega)
+    have hpre := r.prefix_take_succ hm
+    have hnoAct : ∀ l ∈ ((r.log.take j).drop (e + 1)).take d, l.activation = act → l.isABI = false := by
+      intro l hl' hact
+      obtain ⟨x, hx, hxl⟩ := List.getElem_of_mem hl'
+      simp only [List.length_take, List.length_drop] at hx
+      exact hbet (e + 1 + x) (by omega) (by omega) l
+        (by rw [List.getElem?_eq_getElem (by omega)]; rw [← hxl]; simp [List.getElem_take, List.getElem_drop]) hact
+    have hOpenCalls : (act, c) ∈ Leap.Statement.OpenCalls (A := sessionABI) (r.log.take m) := by
+      rw [htakeM d (by omega)]
+      rw [show r.log.take e ++ ⟨act, .enterABI c a⟩ :: ((r.log.take j).drop (e + 1)).take d =
+        (r.log.take e ++ [⟨act, .enterABI c a⟩]) ++ ((r.log.take j).drop (e + 1)).take d by simp]
+      exact openCalls_mem_append openCalls_mem_of_enter hnoAct
+    have hOwnerIn : (act, receiverAccess c) ∈ OpenPublic (r.log.take m) :=
+      mem_openPublic.2 ⟨c, hOpenCalls, rfl⟩
+    rw [show e + 1 + (d + 1) = m + 1 by omega]
+    rw [← hres]
+    apply sessionArgsAt_congr
+    · -- the receiver
+      intro i hi
+      have hlive := sessionArgsAt_receiver hres hi
+      have hilt := hfresh.1 i hlive
+      have hpub := (r.step m hm).publicEffect
+      unfold PublicStep at hpub
+      generalize hlm : r.log[m] = l at hpub hpre
+      obtain ⟨act', obs⟩ := l
+      cases obs with
+      | enterABI c' a' =>
+        obtain ⟨lim, -, he'⟩ := hpub
+        simp only [sessionPublicOps] at he'
+        split at he'
+        · rw [← Option.some.inj he']
+        · cases he'
+      | leaveABI c' a' ret' out' =>
+        refine leave_preserves_input hpub (fun hex => ?_) hilt
+        obtain ⟨hopen', -⟩ := hc.2.1 _ _ hpre c' a' ret' out' rfl
+        have hmem : (act', ReceiverAccess.exclusive i) ∈ OpenPublic (r.log.take m) :=
+          mem_openPublic.2 ⟨c', hopen', hex⟩
+        rw [htakeM d (by omega)] at hmem
+        have hact' := openPublic_no_exclusive_while_held hbr hdisj r.activations hlog (hacc_of i hi)
+          (((r.log.take j).drop (e + 1)).take d) (List.take_prefix _ _) act' hmem
+        subst hact'
+        have := hbet m (by omega) (by omega) _ (by rw [List.getElem?_eq_getElem hm, hlm]) rfl
+        simp [Label.isABI] at this
+      | dropPublic dr =>
+        cases dr with
+        | input id =>
+          have hd := hdisj.2 _ _ hpre id rfl act
+          have hne : i ≠ id := by
+            intro heq; subst heq
+            rcases hacc_of i hi with hx | hx
+            · rw [hx] at hOwnerIn; exact hd.1 hOwnerIn
+            · rw [hx] at hOwnerIn; exact hd.2 hOwnerIn
+          simp only [sessionPublicOps, sessionDropState] at hpub
+          rw [← Option.some.inj hpub]
+          exact setKey_ne' hne
+        | token tid =>
+          simp only [sessionPublicOps, sessionDropState] at hpub
+          rw [← Option.some.inj hpub]
+      | _ => dsimp only at hpub; rw [hpub]
+    · -- the token
+      intro t ht
+      have hlive := sessionArgsAt_token hres ht
+      have htlt : t.1 < (r.states m).public.nextTokenEvent := hfresh.2 t.1 t.2 hlive
+      obtain ⟨u, hu⟩ := uses_token_of ht
+      have hpub := (r.step m hm).publicEffect
+      unfold PublicStep at hpub
+      generalize hlm : r.log[m] = l at hpub hpre
+      obtain ⟨act', obs⟩ := l
+      cases obs with
+      | enterABI c' a' =>
+        obtain ⟨lim, -, he'⟩ := hpub
+        simp only [sessionPublicOps] at he'
+        split at he'
+        · rw [← Option.some.inj he']
+        · cases he'
+      | leaveABI c' a' ret' out' =>
+        refine leave_preserves_token hpub (fun i' hcr => ?_) htlt
+        subst hcr
+        -- the other call consumes `t`: its entry and ours cannot both be open with `t` used
+        have hlm' : r.log[m] = ⟨act', .leaveABI (.rollbackCp i' t) a' ret' out'⟩ := hlm
+        obtain ⟨he'm, hen', hbet'⟩ := r.enterPos_matches hc hm hlm'
+        set e' := r.enterPos m
+        have hactne : act' ≠ act := by
+          intro heq; subst heq
+          have := hbet m (by omega) (by omega) _ (by rw [List.getElem?_eq_getElem hm, hlm]) rfl
+          simp [Label.isABI] at this
+        have hee' : e ≠ e' := by
+          intro heq
+          rw [← heq, hen] at hen'
+          cases Option.some.inj hen'
+          exact hactne rfl
+        rcases Nat.lt_or_gt_of_ne hee' with hlt | hgt
+        · -- ours entered first: at the other call's entry ours is open
+          have hopen := r.open_between hen hlt (by omega)
+            (fun x h1 h2 l hxl hact => hbet x h1 (by omega) l hxl hact)
+          have he'l : e' < r.log.length := by omega
+          have hpre' := r.prefix_take_succ he'l
+          have henter' : r.log[e'] = ⟨act', .enterABI (.rollbackCp i' t) a'⟩ := by
+            rw [List.getElem?_eq_getElem he'l] at hen'; exact Option.some.inj hen'
+          rw [henter'] at hpre'
+          obtain ⟨-, hall⟩ := hc.1.1 _ _ hpre' _ a' rfl
+          have := ((hall _ _ uses_token_rollback).2 act c hopen u hu).1
+          cases this
+        · -- the other entered first: at our entry it is open
+          have hopen := r.open_between hen' hgt (by omega)
+            (fun x h1 h2 l hxl hact => hbet' x h1 (by omega) l hxl hact)
+          have hpre' := r.prefix_take_succ hel
+          rw [henter] at hpre'
+          obtain ⟨-, hall⟩ := hc.1.1 _ _ hpre' _ a rfl
+          have := ((hall _ _ hu).2 act' _ hopen _ uses_token_rollback).2
+          cases this
+      | dropPublic dr =>
+        cases dr with
+        | input id =>
+          simp only [sessionPublicOps, sessionDropState] at hpub
+          rw [← Option.some.inj hpub]
+        | token tid =>
+          obtain ⟨-, hall⟩ := hc.1.2 _ _ hpre (.token tid) rfl
+          have hne : t ≠ tid := by
+            intro heq; subst heq
+            exact hall act c hOpenCalls u hu
+          simp only [sessionPublicOps, sessionDropState] at hpub
+          rw [← Option.some.inj hpub]
+          exact setKey_ne' hne
+      | _ => dsimp only at hpub; rw [hpub]
 
 end Leap.EndStatement
