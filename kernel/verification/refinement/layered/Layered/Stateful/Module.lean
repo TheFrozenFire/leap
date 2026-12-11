@@ -2798,6 +2798,92 @@ private theorem renewMatches {T : Type} [ArenaRecord T] {R : storage.PageRecord 
     rw [read]
     exact valid.2.2 i (by rwa [len] at hi)⟩
 
+private theorem renewBaseImage {T : Type} {b b' : storage.Base T}
+    {baseImg : Option (alloc.sync.Arc flat.Image)}
+    (h : ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image)
+    (call : storage.Base.renew_pages b = .ok b') :
+    ∀ fl, b'.flat = some fl → ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image := by
+  unfold storage.Base.renew_pages at call
+  cases hflat : b.flat with
+  | none =>
+    rw [hflat] at call; cases Result.ok_injective call; exact h
+  | some fl =>
+    simp only [hflat] at call
+    cases hp : fl.pages with
+    | none =>
+      rw [hp] at call; cases Result.ok_injective call; exact h
+    | some p =>
+      rw [hp] at call
+      obtain ⟨p', renewed, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      obtain ⟨image, _⟩ := renewPageFields renewed
+      intro fl' hfl' pg' hpg'
+      cases Option.some.inj hfl'
+      cases Option.some.inj hpg'
+      rw [image]
+      exact h fl hflat p hp
+
+private theorem renewBaseUncached {T : Type} (R : storage.PageRecord T)
+    {b b' : storage.Base T} {i : Usize} {v : T}
+    (call : storage.Base.renew_pages b = .ok b')
+    (h : Leap.Image.BaseUncached R b i v) :
+    Leap.Image.BaseUncached R b' i v := by
+  unfold storage.Base.renew_pages at call
+  cases hflat : b.flat with
+  | none =>
+    rw [hflat] at call; cases Result.ok_injective call; exact h
+  | some fl =>
+    simp only [hflat] at call
+    cases hp : fl.pages with
+    | none =>
+      rw [hp] at call; cases Result.ok_injective call; exact h
+    | some p =>
+      rw [hp] at call
+      obtain ⟨p', renewed, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      obtain ⟨image, _⟩ := renewPageFields renewed
+      obtain ⟨er, hget, href⟩ := h
+      refine ⟨er, ?_, href⟩
+      unfold storage.producer.Base.get_uncached at hget ⊢
+      obtain ⟨o, ho, hget⟩ := bind_eq_ok hget
+      rw [ho, bind_ok]
+      cases o with
+      | some val => exact hget
+      | none =>
+        simp only [hflat, core.option.Option.as_ref, core.option.Option.expect, bind_ok] at hget ⊢
+        split at hget
+        · rename_i hge
+          simp only [hge, ↓reduceIte]
+          obtain ⟨o2, ho2, hget⟩ := bind_eq_ok hget
+          have hpacked : storage.Base.get_packed R
+              { b with flat := some { fl with pages := some p' } } i =
+              storage.Base.get_packed R b i := by
+            unfold storage.Base.get_packed
+            simp only [hflat, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+              ↓reduceIte, core.option.Option.as_ref, bind_ok,
+              show ¬ i < fl.prefix_len by omega]
+          rw [hpacked, ho2, bind_ok]
+          exact hget
+        · rename_i hlt
+          simp only [hlt, ↓reduceIte, hp, core.option.Option.as_ref,
+            core.option.Option.expect, bind_ok, storage.page_cache.Pages.decode_uncached,
+            storage.page_cache.Cache.decode_uncached, lift, alloc.sync.Arc.deref] at hget ⊢
+          rwa [image]
+
+private theorem renewMapImage {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) {m m' : storage.Map K V}
+    {baseImg : Option (alloc.sync.Arc flat.Image)}
+    (h : ∀ fa, m.flat = some fa → ∀ fl, fa.entries.flat = some fl →
+      ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image)
+    (call : storage.Map.renew_pages H E S m = .ok m') :
+    ∀ fa, m'.flat = some fa → ∀ fl, fa.entries.flat = some fl →
+      ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image := by
+  rcases renewMapShape H E S call with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
+  · exact h
+  intro fa hfa
+  cases Option.some.inj hfa
+  exact renewBaseImage (h flat hflat) renewed
+
 private theorem renewMap {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
     (S : storage.StableHash K) (Hq : core.hash.Hash K) (Eq : core.cmp.Eq K)
     (Sq : storage.StableHash K) (B : core.borrow.Borrow K K) (R : storage.PageRecord (K × V))
@@ -2805,23 +2891,27 @@ private theorem renewMap {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
     (valid : FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m)
     (call : storage.Map.renew_pages H E S m = .ok m') :
     FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m' ∧
-      ∀ q, storage.Map.get H E S Hq Eq Sq B R m' q =
-        storage.Map.get H E S Hq Eq Sq B R m q := by
+      (∀ q, storage.Map.get H E S Hq Eq Sq B R m' q =
+        storage.Map.get H E S Hq Eq Sq B R m q) ∧
+      m'.undo = m.undo ∧ m'.len = m.len := by
   rcases renewMapShape H E S call with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
-  · exact ⟨valid, fun _ => rfl⟩
-  obtain ⟨base, xs, n, read, unique, unshadowed⟩ := valid.flatOK flat hflat
+  · exact ⟨valid, fun _ => rfl, rfl, rfl⟩
+  obtain ⟨base, xs, n, read, unique, unshadowed, absent⟩ := valid.flatOK flat hflat
   obtain ⟨base', len, read'⟩ := renewBase base renewed
   have get := getAfterEntryChange H E S Hq Eq Sq B R hflat read'
-  refine ⟨⟨?_, fun q => by rw [get]; exact valid.total q⟩, get⟩
+  refine ⟨⟨?_, fun q => by rw [get]; exact valid.total q⟩, get, rfl, rfl⟩
   intro next found
   cases Option.some.inj found
-  refine ⟨base', xs, n.trans (congrArg UScalar.val len).symm, ?_, unique, ?_⟩
+  refine ⟨base', xs, n.trans (congrArg UScalar.val len).symm, ?_, unique, ?_, ?_⟩
   · intro i hi
     rw [read']
     exact read i hi
   · intro k v hmem hl hr
     rw [get]
     exact unshadowed k v hmem hl hr
+  · intro k hnot hl hr
+    rw [get]
+    exact absent k hnot hl hr
 
 
 /-- Freeze helper F1b (`Frozen.renew_pages`): replaces only shared image page caches without
@@ -2850,11 +2940,13 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
   obtain ⟨freeBounds, free, stored⟩ := bind_eq_ok stored
   cases Result.ok_injective stored
   have renewLevels := renewBase hfr.levels.1 lev
-  obtain ⟨mapLevel, readLevel⟩ := renewMap _ _ _ _ _ _ _ _ hfr.levelMap.1 lm
-  obtain ⟨mapName, readName⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameMap.1 nmap
-  obtain ⟨mapIntern, readIntern⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameIntern.1 ni
-  obtain ⟨rows, flatDecls, declReads, tail⟩ := hfr.declsMatch
-  obtain ⟨mapDecls, readDecls⟩ := renewMap _ _ _ _ _ _ _ _ flatDecls decl
+  obtain ⟨mapLevel, readLevel, lmUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.levelMap.1 lm
+  obtain ⟨mapName, readName, nmapUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameMap.1 nmap
+  obtain ⟨mapIntern, readIntern, niUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameIntern.1 ni
+  obtain ⟨rows, flatDecls, declReads, declSame, declLen, tail⟩ := hfr.declsMatch
+  obtain ⟨mapDecls, readDecls, declUndo, declLen'⟩ := renewMap _ _ _ _ _ _ _ _ flatDecls decl
+  obtain ⟨baseImg, ⟨hP, hE, hLA, hWM, hN, hS, hFB, hLv, hNm, hNK, hLM, hNM, hNI, hD, hHi⟩, hExt⟩ :=
+    hfr.baseCoherence
   refine {
     hfr with
     packedNodes := renewMatches hfr.packedNodes p
@@ -2870,7 +2962,16 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
     levelMap := ⟨mapLevel, ?_⟩
     nameMap := ⟨mapName, ?_⟩
     nameIntern := ⟨mapIntern, ?_⟩
-    declsMatch := ⟨rows, mapDecls, ?_, tail⟩
+    declsMatch := ⟨rows, mapDecls, ?_, ?_, declLen'.trans declLen, tail⟩
+    undoClear := ⟨lmUndo.trans hfr.undoClear.1, nmapUndo.trans hfr.undoClear.2.1,
+      niUndo.trans hfr.undoClear.2.2.1, declUndo.trans hfr.undoClear.2.2.2.1,
+      hfr.undoClear.2.2.2.2⟩
+    baseCoherence := ⟨baseImg,
+      ⟨renewBaseImage hP p, renewBaseImage hE e, renewBaseImage hLA l, renewBaseImage hWM w,
+       renewBaseImage hN nat, renewBaseImage hS str, renewBaseImage hFB free,
+       renewBaseImage hLv lev, renewBaseImage hNm nm, renewBaseImage hNK nk,
+       renewMapImage _ _ _ hLM lm, renewMapImage _ _ _ hNM nmap,
+       renewMapImage _ _ _ hNI ni, renewMapImage _ _ _ hD decl, hHi⟩, ?_⟩
   }
   · obtain ⟨sc, flushed, kept⟩ := hfr.freeBounds
     exact ⟨sc, flushed, renewMatches kept free⟩
@@ -2884,6 +2985,19 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
     exact (readIntern key).trans (hfr.nameIntern.2 key)
   · intro key
     exact (readDecls key).trans (declReads key)
+  · intro key
+    exact (readDecls key).trans (declSame key)
+  · intro img hImg
+    obtain ⟨wb, fa, hfa, hlen, hbi⟩ := hExt img hImg
+    rcases renewMapShape _ _ _ decl with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
+    · exact ⟨wb, fa, hfa, hlen, hbi⟩
+    · rw [hflat] at hfa; cases Option.some.inj hfa
+      have hlen' : entries.len = fa.entries.len := by
+        obtain ⟨base, -⟩ := flatDecls.flatOK fa hflat
+        exact (renewBase base renewed).2.1
+      refine ⟨wb, { fa with entries := entries }, rfl, by rw [hlen', hlen], fun bi hbiLt => ?_⟩
+      obtain ⟨k, d, hk, hd, hbu⟩ := hbi bi hbiLt
+      exact ⟨k, d, hk, hd, renewBaseUncached _ renewed hbu⟩
 
 
 end
