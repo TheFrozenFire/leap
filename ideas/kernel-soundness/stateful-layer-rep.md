@@ -198,9 +198,6 @@ structure JobOK (s : parse.Input) (rows : U32 → Option env.Decl) (job : parse.
   known  : KnownResolutions s.env job.context job.context.known
   env    : EnvOK s.t s.env job.context rows
   closed : TermClosed s.t job.decl.ty ∧ ∀ e ∈ job.value.toList, TermClosed s.t e
-  -- the reserved-name validation of the signature, run at declare (`validate_signature`, `parse.rs:1812`)
-  -- its consequence for the constant arms: the job's name denotes none of the eleven reserved names
-  constName : ∃ nm, DenotesName s job.decl.«name» nm ∧ nm ∉ constReservedNames
 
 structure RepJobs (s : parse.Input) (k : K) (g : RepGhost) : Prop where
   job        : ∀ j ∈ s.jobs.val, JobOK s g.rows j
@@ -214,6 +211,8 @@ structure RepJobs (s : parse.Input) (k : K) (g : RepGhost) : Prop where
   -- (placeholder, section 6)
   model      : RepJobsModel s k g
 ```
+
+A queued job's name denotes none of the eleven reserved constant names (`constReservedNames`), the fact the constant arms take as `ConstNameOK`. It needs no field: `RepJobsModel` gives the job's entry and row `r` with `DenotesRow s job.decl r`, so the job's name denotes `r.name`; `Inv.rows` gives the entry's `RowsOfSafeConst`, which contains `ReservedOK` of `r`; and `ReservedOK.const_not_reserved_ind_or_quot` excludes the eleven names for a constant row. `validate_signature` establishes it at declare (`parse.rs:1817-1827`), before the row enters the model.
 
 `JobOK` is the part of `JobOf` (`Session/Reach.lean:189-219`) that does not speak of the journal: its fields `row`, `safe`, `params`, `dead`, `known`, `env` and `closed`. The fields of `JobOf` that speak of the journal (`slot`, `isJob`, `body`, `dependencies`, `spell`) are `RepJobsModel`. Its field `tree`, which said that a job's terms lie in the arenas captured before its submission, has no counterpart: the job's terms denote trees by part 1's denotation at the current arenas, and that denotation is kept by growth.
 
