@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.Accessors
+public import LeapRefinement.Transfer.Twin.VerifiedInterner
 
 /-! Transfer lemmas for the `scope_backend` sources: a returning twin run of one of them on a cursor of legal
 replies is the source equation. -/
@@ -762,6 +763,22 @@ theorem scope_backend.StorageView.packed_ref_src {own : Option InputId} {self : 
     simp only [hlt, ↓reduceIte]
     exact scope_backend.Storage.packed_ref_slow_src hw hq h
 
+/-- A returning twin run of `StorageView::polymorphic_at` is the source's flag test on the node the view reads. -/
+theorem scope_backend.StorageView.polymorphic_at_src {own : Option InputId} {self : scope_backend.StorageView}
+    {e : U32} {q rest : Cursor pureSignature} {r : Bool}
+    (hw : ArenaWF self.storage.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.polymorphic_at self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.polymorphic_at self e).entry q = ok (r, rest)) :
+    scope_backend.StorageView.polymorphic_at self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.polymorphic_at.eq_body] at h
+  unfold scope_backend.StorageView.polymorphic_at
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : scope_backend.StorageView.packed_ref self e = ok pn :=
+    scope_backend.StorageView.packed_ref_src hw hq hp
+  rw [hp', bind_ok]
+  exact (body_lift_ok h).1
+
 /-- A returning twin run of `Storage::free_slow` is the source's saturated free bound: the tail slot when the
 handle is past the tail base and its entry is non-zero, else the base's search. -/
 theorem scope_backend.Storage.free_slow_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
@@ -1150,5 +1167,68 @@ theorem scope_backend.StorageView.decode_view_src {own : Option InputId} {self :
     exact (body_lift_ok h).1
   · exact (body_lift_ok h).1
   · exact (body_lift_ok h).1
+
+/-- A returning twin run of `StorageView::view_node` is the source's view of the node: the view's own packed read,
+decoded against the same store. -/
+theorem scope_backend.StorageView.view_node_src {own : Option InputId} {self : scope_backend.StorageView}
+    {e : U32} {q rest : Cursor pureSignature} {r : scope_backend.NodeView}
+    (hw : ArenaWF self.storage.packed) (hwe : ArenaWF self.storage.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.view_node self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.view_node self e).entry q = ok (r, rest)) :
+    scope_backend.StorageView.view_node self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.view_node.eq_body] at h
+  unfold scope_backend.StorageView.view_node
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : scope_backend.StorageView.packed_ref self e = ok pn :=
+    scope_backend.StorageView.packed_ref_src hw hq hp
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
+  rw [hp', bind_ok]
+  exact scope_backend.StorageView.decode_view_src hwe hq1 h
+
+/-- A returning twin run of `TermHints::insert` is the source's insert: a fresh tag is recorded in the heads interner
+and chained from the previous one, and an existing tag is remapped. -/
+theorem scope_backend.TermHints.insert_src {self : scope_backend.TermHints} {tag id : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : scope_backend.TermHints}
+    (hfmH : ∀ fm, (alloc.sync.Arc.deref self.heads.base).flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hfmP : ∀ fm, (alloc.sync.Arc.deref self.previous.base).flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.insert self tag id).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.insert self tag id).entry q = ok (r, rest)) :
+    scope_backend.TermHints.insert self tag id = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.insert.eq_body] at h
+  unfold scope_backend.TermHints.insert
+  obtain ⟨mi, hmi, h⟩ := body_bind_lift_ok h
+  rw [hmi, bind_ok]
+  obtain ⟨o, mid, ho, h⟩ := body_bind_ok h
+  have ho' := Leap.Host.Transfer.verified_interner.Interner.get_U32_src
+    (self := self.heads) (key := tag) hfmH hq ho
+  obtain ⟨p0, hp0⟩ := body_prefix _ _ ho
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hp0 ▸ hq)
+  rw [ho', bind_ok]
+  cases o with
+  | none =>
+    dsimp only at h ⊢
+    obtain ⟨hd, mid2, hi1, h⟩ := body_bind_ok h
+    have hi1' := Leap.Host.Transfer.verified_interner.Interner.insert_U32_src
+      (self := self.heads) (key := tag) (value := id) hfmH hq1 hi1
+    rw [hi1', bind_ok]
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    obtain ⟨pv, mid2, hp, h⟩ := body_bind_ok h
+    have hp' := Leap.Host.Transfer.verified_interner.Interner.insert_U32_src
+      (self := self.previous) (key := id) (value := val) hfmP hq1 hp
+    obtain ⟨p1, hp1⟩ := body_prefix _ _ hp
+    have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hp1 ▸ hq1)
+    rw [hp', bind_ok]
+    obtain ⟨hd, mid3, hi2, h⟩ := body_bind_ok h
+    have hi2' := Leap.Host.Transfer.verified_interner.Interner.insert_U32_src
+      (self := self.heads) (key := tag) (value := id) hfmH hq2 hi2
+    rw [hi2', bind_ok]
+    exact (body_lift_ok h).1
 
 end Leap.Host.Transfer

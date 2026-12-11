@@ -4228,14 +4228,12 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       exact False.elim (plain u dep)
   have noJobs' : out.jobs.val = [] := noJobs
   have jobs : RepJobs out k.thaw.toK ⟨rows, []⟩ := by
-    refine ⟨?_, RepJobsModel.of_all_checked noJobs' ?_⟩
-    · intro job mem
-      rw [noJobs'] at mem
-      cases mem
-    · intro e mem
-      rw [hfrThaw, Model.KM.toK] at mem
-      obtain ⟨m, hm, rfl⟩ := List.mem_map.mp mem
-      exact hfr.quiescent.2.2.2.2 m hm
+    apply RepJobs.of_empty noJobs'
+    apply RepJobsModel.of_all_checked noJobs'
+    intro e mem
+    rw [hfrThaw, Model.KM.toK] at mem
+    obtain ⟨m, hm, rfl⟩ := List.mem_map.mp mem
+    exact hfr.quiescent.2.2.2.2 m hm
   exact {
     notFailed := ⟨failed, by rw [hfrThaw]; exact hfr.quiescent.1⟩
     packed := hPacked

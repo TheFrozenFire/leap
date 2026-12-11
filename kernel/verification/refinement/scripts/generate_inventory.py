@@ -186,14 +186,6 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
     if name == "parse.claim_range":
         return ("I", "in-house-claim")
 
-    # A check's cancellation flag (opaque), its polls and the token no one sets, and the declaring lane's limits.
-    if name in (
-        "limits.CancelToken",
-        "limits.CancelToken.poll",
-        "limits.CancelToken.never",
-        "limits.Limits.declaring",
-    ):
-        return ("H", "host-limits-cancel-tls")
     if name.startswith("core.result.Result.map_err"):
         return ("H", "host-monomorphized-map-err")
 
@@ -220,6 +212,9 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
         return ("H", "host-io-read")
     if name.startswith("std.sync.once_lock."):
         return ("H", "host-oncelock")
+    # A thread's own cell of a thread-local key (`LocalKey<Cell<T>>::get`, the declaring limits).
+    if name.startswith("std.thread.local.") or name == "core.cell.Cell":
+        return ("H", "host-thread-local")
     if name.startswith("std.panic.catch_unwind"):
         return ("H", "host-catch-unwind")
     if name == "core.any.TypeId":

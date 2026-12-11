@@ -758,7 +758,7 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
           | queued hj => exact all _ _ (.queued hj) num
       · exact hc.fingerprints.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
     have j : RepJobs mid k g := by
-      refine ⟨fun job mem => ?_, hj.model.1, ?_⟩
+      refine ⟨fun job mem => ?_, hj.gens, hj.gensCached, hj.model.1, ?_⟩
       · have checked := hj.jobs job mem
         exact ⟨checked.row, checked.safe, checked.params, checked.dead, checked.known, checked.env, checked.closed⟩
       · intro i bounded
@@ -1438,7 +1438,7 @@ private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGh
   have len : s'.jobs.val.length = (deferredIndices k'.entries).length := by
     rw [jh, ix]
     exact jobs.model.lenEq
-  refine ⟨?_, len, ?_⟩
+  refine ⟨?_, ?_, ?_, len, ?_⟩
   · intro j mem
     have good := jobs.jobs j (jh ▸ mem)
     refine ⟨keep _ _ good.row, good.safe, good.params, ⟨good.dead.1, good.dead.2.trans progress.1⟩,
@@ -1446,6 +1446,16 @@ private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGh
     intro i text o keys hknown
     rw [resolve_nonlive_env good.dead.1 text (ev := s.env)]
     exact good.known i text o keys hknown
+  · rw [jh]
+    exact jobs.gens
+  · intro j mem same
+    have oldMem : j ∈ s.jobs.val := jh ▸ mem
+    rcases progress.2 with keepContext | freshContext
+    · rw [keepContext] at same ⊢
+      exact jobs.gensCached j oldMem same
+    · have bounded := (jobs.jobs j oldMem).dead.2
+      rw [same] at bounded
+      exact (not_lt_of_ge bounded freshContext).elim
   · intro j hj
     have inside : j < s.jobs.val.length := by simpa only [jh] using hj
     let jOld := s.jobs.val[j]'inside
@@ -2056,7 +2066,7 @@ private theorem fingerprint_of_rep {a b : parse.Input} {k : Model.K} {g : RepGho
       cases eligible with
       | captured => exact atReader _ _ .captured num
       | queued hj => exact atReader _ _ (.queued hj) num
-  · refine ⟨fun job mem => ?_, jobs.model.lenEq, fun i bounded => ?_⟩
+  · refine ⟨fun job mem => ?_, jobs.gens, jobs.gensCached, jobs.model.lenEq, fun i bounded => ?_⟩
     · have h := jobs.jobs job mem
       exact ⟨h.row, h.safe, h.params, h.dead, h.known, h.env, h.closed⟩
     · obtain ⟨entry, index, checked, ⟨row, one, hit, read⟩, body, mentions, spec, spelled⟩ :=
@@ -2625,6 +2635,8 @@ private theorem deferred_jobs_append {out : parse.Input} {jobs : alloc.vec.Vec p
     {k : Model.K} {g : RepGhost} {e : Model.Entry} {job : parse.Job}
     (old : RepJobs out { k with entries := k.entries ++ [{ e with checked := true }] } g)
     (unchecked : e.checked = false) (append : jobs.val = out.jobs.val ++ [job])
+    (sameOld : ∀ j ∈ out.jobs.val, j.context.generation = job.context.generation → j.context = job.context)
+    (sameCached : job.context.generation = out.context.generation → job.context = out.context)
     (new : JobOK out g.rows job)
     (jobRow : ∃ r, e.rows = [r] ∧ g.rows job.decl.name = some job.decl ∧ DenotesRow out job.decl r)
     (body : JobBodyMatches out job e.decl)
@@ -2667,13 +2679,28 @@ private theorem deferred_jobs_append {out : parse.Input} {jobs : alloc.vec.Vec p
       | exact read
       | obtain ⟨root, eq, body, flag⟩ := read
         exact ⟨root, eq, body.mono grow, flag⟩
-  refine ⟨?_, lengthEq, ?_⟩
+  refine ⟨?_, ?_, ?_, lengthEq, ?_⟩
   · intro j member
     change j ∈ jobs.val at member
     rw [append, List.mem_append, List.mem_singleton] at member
     rcases member with mem | rfl
     · exact keepJob j (old.jobs j mem)
     · exact keepJob _ new
+  · intro j mem j' mem' same
+    change j ∈ jobs.val at mem
+    change j' ∈ jobs.val at mem'
+    simp only [append, List.mem_append, List.mem_singleton] at mem mem'
+    rcases mem with mem | rfl <;> rcases mem' with mem' | rfl
+    · exact old.gens j mem j' mem' same
+    · exact sameOld j mem same
+    · exact (sameOld j' mem' same.symm).symm
+    · rfl
+  · intro j mem same
+    change j ∈ jobs.val at mem
+    simp only [append, List.mem_append, List.mem_singleton] at mem
+    rcases mem with mem | rfl
+    · exact old.gensCached j mem same
+    · exact sameCached same
   · intro i hi
     change i < jobs.val.length at hi
     by_cases h : i < out.jobs.val.length
@@ -2832,7 +2859,18 @@ private theorem install_deferred_single {s out : parse.Input} {jobs : alloc.vec.
         ⟨text, h, read, (resolve_nonlive_env dead text).symm.trans slot, den.mono back⟩⟩
   have jobRows : ∃ r, entry.rows = [r] ∧ rows'.rows job.decl.name = some job.decl ∧
       DenotesRow out job.decl r := ⟨row, one, rowLookup, isDecl.symm ▸ denotes.mono grow⟩
-  have nextJobs := deferred_jobs_append prefixJobs waiting append jobGood jobRows body' mentions spec' spelled'
+  have sameOld (j : parse.Job) (mem : j ∈ out.jobs.val)
+      (same : j.context.generation = job.context.generation) : j.context = job.context := by
+    rw [context] at same ⊢
+    exact oldJobs.gensCached j (atJobs ▸ mem) same
+  have sameCached (same : job.context.generation = out.context.generation) : job.context = out.context := by
+    rcases progress.2 with keepContext | freshContext
+    · exact context.trans keepContext.symm
+    · have bound : job.context.generation.val ≤ s.generations.val := context.symm ▸ caches.cached.2.2.1
+      rw [same] at bound
+      exact (not_lt_of_ge bound freshContext).elim
+  have nextJobs := deferred_jobs_append prefixJobs waiting append sameOld sameCached
+    jobGood jobRows body' mentions spec' spelled'
   have jobsGrow : ArenasExtend out final := ArenasExtend.refl out
   have finalPhys : RepPhys final rows'.rows := by
     obtain ⟨core, partialShape, live⟩ := newPhys
@@ -4334,7 +4372,7 @@ private theorem regroup_jobs {s : parse.Input} {k : Model.K} {g : RepGhost}
   have len : s.jobs.val.length = (deferredIndices (k.entries ++ [entry])).length := by
     rw [b, ← a]
     exact h.model.lenEq
-  refine ⟨h.jobs, len, fun i hi => ?_⟩
+  refine ⟨h.jobs, h.gens, h.gensCached, len, fun i hi => ?_⟩
   have agree : (deferredIndices (k.entries ++ [entry]))[i]'(len ▸ hi) =
       (deferredIndices (k.entries ++ extra))[i]'(h.model.lenEq ▸ hi) := by simp [a, b]
   rw [agree]

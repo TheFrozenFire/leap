@@ -38,6 +38,7 @@ def libraryAxioms : Array Name := #[
   `alloc.string.ToString.Blanket.to_string,
   `alloc.sync.Arc.ptr_eq,
   `alloc.sync.Arc.strong_count,
+  `core.cell.Cell,
   `core.clone.CloneToUninit.Blanket.clone_to_uninit,
   `core.cmp.Reverse.Insts.CoreCmpPartialEqReverse.eq,
   `core.io.error.Error.Insts.CoreFmtDisplay.fmt,
@@ -54,14 +55,12 @@ def libraryAxioms : Array Name := #[
   `core.slice.Slice.sort_unstable_by,
   `core.slice.Slice.sort_unstable_by_key,
   `core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt,
+  `core.sync.atomic.AtomicBoolAlign1U8.load,
   `core.sync.atomic.AtomicU64Align8U64.fetch_update,
+  `core.sync.atomic.private.Align1,
   `core.sync.atomic.private.Align8,
   `flat.invalidDataError,
   `flat.mapped.aligned,
-  `limits.CancelToken,
-  `limits.CancelToken.never,
-  `limits.CancelToken.poll,
-  `limits.Limits.declaring,
   `memchr.memchr.memchr,
   `memchr.memchr.memrchr,
   `num_bigint.Model.debugParseError,
@@ -92,6 +91,7 @@ def libraryAxioms : Array Name := #[
   `std.sync.mpsc.channel,
   `std.sync.poison.PoisonError.Insts.CoreFmtDebug.fmt,
   `std.sync.poison.mutex.Mutex.into_inner,
-  `std.thread.builder.Builder.spawn]
+  `std.thread.builder.Builder.spawn,
+  `std.thread.local.LocalKeyCell.get]
 
 end ReleaseAudit

@@ -9,9 +9,6 @@ noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated Leap.Host.Occurrence
 namespace Leap.Host.Generated.Rule
 
-def declaring_parse_Input_install  : BodyImplementation Leap.Host.Generated.sourceCall (limits.Limits.declaring) :=
-  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) Site.declaring_parse_Input_install ()
-
 def claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range  : ∀ a0 a1, BodyImplementation Leap.Host.Generated.sourceCall (parse.claim_range a0 a1) :=
   fun a0 a1 => BodyImplementation.read (source := Leap.Host.Generated.sourceCall) Site.claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range (a0, a1)
 
@@ -124,8 +121,11 @@ def spawn  : ∀ b f, BodyImplementation Leap.Host.Generated.sourceCall (std.thr
 def atomicUpdate  : ∀ a set fetch f, BodyImplementation Leap.Host.Generated.sourceCall (core.sync.atomic.AtomicU64Align8U64.fetch_update parse.transaction.next_checkpoint.closure.Insts.CoreOpsFunctionFnMutTupleU64OptionU64 a set fetch f) :=
   fun a set fetch f => BodyImplementation.read (source := Leap.Host.Generated.sourceCall) Site.atomicUpdate (a, set, fetch, f)
 
-def cancelPoll  (t : Arg Site.cancelPoll) : BodyImplementation Leap.Host.Generated.sourceCall (limits.CancelToken.poll t) :=
-  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) Site.cancelPoll t
+def atomicBoolLoad  : ∀ a o, BodyImplementation Leap.Host.Generated.sourceCall (core.sync.atomic.AtomicBoolAlign1U8.load a o) :=
+  fun a o => BodyImplementation.read (source := Leap.Host.Generated.sourceCall) Site.atomicBoolLoad (a, o)
+
+def localKeyGet  (k : Arg Site.localKeyGet) : BodyImplementation Leap.Host.Generated.sourceCall (std.thread.local.LocalKeyCell.get limits.DECLARING.limitsCopy k) :=
+  BodyImplementation.read (source := Leap.Host.Generated.sourceCall) Site.localKeyGet k
 
 end Leap.Host.Generated.Rule
 

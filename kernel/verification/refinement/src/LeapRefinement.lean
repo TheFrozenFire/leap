@@ -26,9 +26,11 @@ public import LeapRefinement.Host.PureRun
 public import LeapRefinement.Host.Accessors
 public import LeapRefinement.Host.SameHistories
 public import LeapRefinement.Host.FinePages
+public import LeapRefinement.Host.SimpleBridge
 public import LeapRefinement.Host.Twin.FineProgram
 public import LeapRefinement.Host.Twin.RecoversAliases
 public import LeapRefinement.Host.Generated.RecoversAliases
+public import LeapRefinement.Host.ExternalPins
 public import LeapRefinement.Host.SessionABI
 public import LeapRefinement.Host.SessionProgram
 public import LeapRefinement.Host.ThreadEvents
