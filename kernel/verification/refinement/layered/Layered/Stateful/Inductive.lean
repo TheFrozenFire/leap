@@ -137,7 +137,7 @@ theorem identical_inductive_sim {s : parse.Input} {k : Model.K} {g : RepGhost} {
 /-! ### §1.4 Package store and verdict lifecycle -/
 
 /-- Term-side physical well-formedness of an unpacked input (`TermsPhysOK`, `TermNamesIn`,
-`freshBase`, zero term leases, and unpacked term arenas/maps). Shared between `RepPhysFailed`
+`freshBase`, zero term leases, and unpacked term arenas, universe map, and hint bases). Shared between `RepPhysFailed`
 and `RepPhysFailedDuringSave` so `env`-preserving helpers (`native.record` rewind, nested
 container-level checks, and nested recursor restoration) work identically inside and outside
 `with_saved_decls` (including the shared-`Arc` save branch where `Unleased` is false). -/
@@ -167,6 +167,7 @@ structure TermsOnlyPhys (s : parse.Input) : Prop where
     s.t.scope.free_bounds.base.flat = none ∧
     s.t.u.levels.base.flat = none ∧
     s.t.u.map.base.flat = none
+  hintBasesUnpacked : HintBasesUnpacked s.t.scope.hints
 
 theorem RepPhysFailed.termsOnly {s : parse.Input} {rows : U32 → Option env.Decl}
     (h : RepPhysFailed s rows) : TermsOnlyPhys s where
@@ -181,6 +182,7 @@ theorem RepPhysFailed.termsOnly {s : parse.Input} {rows : U32 → Option env.Dec
   termsUnpacked := ⟨h.unpacked.1, h.unpacked.2.1, h.unpacked.2.2.1, h.unpacked.2.2.2.1,
     h.unpacked.2.2.2.2.1, h.unpacked.2.2.2.2.2.1, h.unpacked.2.2.2.2.2.2.1,
     h.unpacked.2.2.2.2.2.2.2.1, h.unpacked.2.2.2.2.2.2.2.2.1⟩
+  hintBasesUnpacked := h.hintBasesUnpacked
 
 /-- `parse.Input.stage_store` (`stateful-layer-m3-inductive.md` §1.4): preserves `StorePhysOK`
 and `HolderOK` across every intra-block checker stage, resetting values/verdicts whenever
@@ -235,7 +237,7 @@ theorem arenasExtend_of_packageVerdicts {s : parse.Input} {pv} :
 theorem RepPhysFailed.of_packageVerdicts {s : parse.Input} {rows : U32 → Option env.Decl} {pv}
     (h : RepPhysFailed s rows) : RepPhysFailed { s with package_verdicts := pv } rows :=
   ⟨h.envRows, h.keys, h.terms, h.termNames, h.envNames, h.envHandles, h.quotValid, h.unpacked,
-   h.freshBase, h.compactNone, h.unleased, h.depsTail⟩
+   h.freshBase, h.compactNone, h.unleased, h.depsTail, h.hintBasesUnpacked⟩
 
 theorem RepRowsForward.of_packageVerdicts {s : parse.Input} {k : Model.K} {g : RepGhost} {pv}
     (h : RepRowsForward s k g) : RepRowsForward { s with package_verdicts := pv } k g := by
@@ -299,7 +301,8 @@ theorem take_package_store_frame {s₀ s s' : parse.Input} {k : Model.K} {g : Re
     ⟨phys.envRows, phys.keys, hterms.terms, hterms.termNames, phys.envNames,
       envHandlesIn_mono_terms phys.terms.store.terms.store hterms.terms.store.terms.store
         phys.terms.levels.mem hterms.terms.levels.mem phys.envHandles hgrow.1,
-      phys.quotValid, hunpacked, hterms.freshBase, phys.compactNone, hunleased, phys.depsTail⟩
+      phys.quotValid, hunpacked, hterms.freshBase, phys.compactNone, hunleased, phys.depsTail,
+      hterms.hintBasesUnpacked⟩
   have chain : ((g.marks.reverse.map (·.inpC.t)) ++ [t']).Pairwise TermsPrefix := by
     have old := marks.chain
     rw [List.pairwise_append] at old ⊢
@@ -560,6 +563,7 @@ structure RepPhysFailedDuringSave (s : parse.Input) (saved : env.SavedDecls)
     s₂.t.scope.hints.previous.leases = 0#usize ∧
     s₂.t.u.levels.leases = 0#usize ∧
     s₂.t.u.map.leases = 0#usize
+  hintBasesUnpacked : HintBasesUnpacked s₂.t.scope.hints
 
 theorem RepPhysFailedDuringSave.termsOnly {s s₂ : parse.Input} {saved : env.SavedDecls}
     {rows₂ : U32 → Option env.Decl} (h : RepPhysFailedDuringSave s saved s₂ rows₂) :
@@ -571,6 +575,7 @@ theorem RepPhysFailedDuringSave.termsOnly {s s₂ : parse.Input} {saved : env.Sa
   termsUnpacked := ⟨h.unpacked.1, h.unpacked.2.1, h.unpacked.2.2.1, h.unpacked.2.2.2.1,
     h.unpacked.2.2.2.2.1, h.unpacked.2.2.2.2.2.1, h.unpacked.2.2.2.2.2.2.1,
     h.unpacked.2.2.2.2.2.2.2.1, h.unpacked.2.2.2.2.2.2.2.2.1⟩
+  hintBasesUnpacked := h.hintBasesUnpacked
 
 /-- Failed core preserved by the callback inside `with_saved_decls` on `Err`, ready for
 `env.Environment.discard_decls`. -/
@@ -877,7 +882,7 @@ theorem check_block_literals_spk {input input' : parse.Input} {inds : Slice indu
 theorem RepPhysFailed.of_stringPackage {s : parse.Input} {rows : U32 → Option env.Decl} {b : Bool}
     (h : RepPhysFailed s rows) : RepPhysFailed { s with string_package := b } rows :=
   ⟨h.envRows, h.keys, h.terms, h.termNames, h.envNames, h.envHandles, h.quotValid, h.unpacked,
-   h.freshBase, h.compactNone, h.unleased, h.depsTail⟩
+   h.freshBase, h.compactNone, h.unleased, h.depsTail, h.hintBasesUnpacked⟩
 
 /-- S0 literal check (`inductive.check_block_literals`, `.Generated`): mutates only
 `s.string_package` (leaving `t`, `env`, `marks`, `checks`, and `jobs` unchanged). -/
@@ -1364,7 +1369,8 @@ private theorem replacePhys {inp inp' : parse.Input} {rows : U32 → Option env.
     cases Result.ok_injective h
     rfl
   refine ⟨⟨envRows, Layered.Session.NameKeysOK.congr_names hp.keys names nameMap nameKeys intern, terms.symm ▸ hp.terms, ?_, ?_, ?_, ?_, ?_,
-    terms.symm ▸ hp.freshBase, compact.symm ▸ hp.compactNone, ?_, deps.symm ▸ hp.depsTail⟩, terms, names, nameKeys⟩
+    terms.symm ▸ hp.freshBase, compact.symm ▸ hp.compactNone, ?_, deps.symm ▸ hp.depsTail,
+    terms.symm ▸ hp.hintBasesUnpacked⟩, terms, names, nameKeys⟩
   · rw [terms, names]
     exact hp.termNames
   · rw [names]
@@ -1778,7 +1784,7 @@ private theorem replace_phys {s s' : parse.Input} {rows : U32 → Option env.Dec
   have phys' : RepPhysFailed s' (Function.update rows d.name (some d)) := by
     refine ⟨envRows, Layered.Session.NameKeysOK.congr_names phys.keys hn hm hk hi, ht ▸ phys.terms, ?_, ?_, ?_,
       ?_, ?_, ht ▸ phys.freshBase, compact ▸ phys.compactNone, ?_,
-      deps ▸ phys.depsTail⟩
+      deps ▸ phys.depsTail, ht ▸ phys.hintBasesUnpacked⟩
     · rw [ht, hn]; exact phys.termNames
     · rw [hn]; exact update _ names phys.envNames
     · rw [ht]; exact update _ handles phys.envHandles
