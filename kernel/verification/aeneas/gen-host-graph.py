@@ -1431,7 +1431,8 @@ def emit_pure():
     mono, groups, modules, module_of, deps_of, layer = plan_modules(bodies, reaching, graph)
     out = ROOT / "src/LeapRefinement/Host/Twin/Bodies"
     recovers = out.parent / "Recovers"
-    for d in (out, recovers):
+    same = out.parent / "Same"
+    for d in (out, recovers, same):
         d.mkdir(parents=True, exist_ok=True)
         for old in d.glob("*.lean"):
             old.unlink()
@@ -1462,6 +1463,14 @@ def emit_pure():
         spec += options + [f"derive_host_recovers Twin {refused}", functions, "", HEARTBEAT_CAP,
                            "-- The walk is linear in the module's recoveries.", "check_host_reads Twin"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
+        # The comparisons of the module's cores with the fine host's (`Host/SameCores.lean`).
+        compare = header + [f"public import LeapRefinement.Host.Twin.Bodies.{name}",
+                            "public import LeapRefinement.Host.Generated.Bodies",
+                            "public import LeapRefinement.Host.SameHistoriesCongr"]
+        compare += [f"public import LeapRefinement.Host.Twin.Same.{m}" for m in imports]
+        compare += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.SameCores", "", "@[expose] public section",
+                    "", HEARTBEAT_CAP, f"derive_same_histories LeapRefinement.Host.Twin.Bodies.{name}"]
+        (same / f"{name}.lean").write_text("\n".join(compare) + "\n")
     # The closures' monomorphic wrappers: the worker loops' closures at each ranges instance and a page cache's decode
     # at each kind, derived in a module of their own.
     kinds = re.findall(r"^  \| (\w+)$", (ROOT / "src/LeapRefinement/Host/PageRecordKind.lean").read_text()
@@ -1498,7 +1507,7 @@ def emit_pure():
     spec += options + [f"derive_host_recovers Twin {refused}", functions, "", HEARTBEAT_CAP,
                        "-- The walk is linear in the module's recoveries.", "check_host_reads Twin"]
     (recovers / "Sites.lean").write_text("\n".join(spec) + "\n")
-    for d, what in ((out, "Bodies"), (recovers, "Recovers")):
+    for d, what in ((out, "Bodies"), (recovers, "Recovers"), (same, "Same")):
         (d.parent / f"{what}.lean").write_text("\n".join(header +
             [f"public import LeapRefinement.Host.Twin.{what}.{name}" for name, _ in modules]) + "\n")
     (ROOT / "src/LeapRefinement/Host/Twin/Aliases.lean").write_text("\n".join(header + [
