@@ -212,29 +212,237 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       (∀ n ∈ nodeConsts nd, Declared a n) → (∀ c ∈ nodeChildren nd, MarkedB b.dependencies c) →
       P b next → P a (tail ++ [e])) :
     ∀ todo self, parse.Input.check_dependencies_loop_loop todo self = Result.ok out → out.1 = .Ok () →
-      TermStoreWF self.t.scope → P self todo.val := by
-  sorry
+      TermStoreWF self.t.scope → TermCellsDecode self.t.scope → P self todo.val := by
+  partial_induct parse.Input.check_dependencies_loop_loop
+  intro loop ih todo self h accepted wf hcells
+  obtain ⟨⟨o, todo1⟩, hpop, h⟩ := bind_eq_ok h
+  rcases vec_pop_spec hpop with ⟨rfl, hnil⟩ | ⟨e, rfl, htodo⟩
+  · cases Result.ok_injective h
+    rw [hnil]
+    exact done_ _ rfl
+  rw [htodo]
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+  obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
+  have hlt : e.val < termLen self.t.scope := by
+    have hnv' := hnv
+    unfold scope_backend.Storage.view_node at hnv'
+    simp only [lift, bind_ok] at hnv'
+    obtain ⟨p, hp, -⟩ := bind_eq_ok hnv'
+    have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    rw [cast_usize_val] at hc'
+    exact wf.packed.some_lt hc'
+  obtain ⟨nd, hcell⟩ := hcells e.val hlt
+  have hv := view_node_cell hnv hcell
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+  cases nv with
+  | Const n emp =>
+    obtain ⟨_, _, _, -, -, -, hnd, -⟩ := hv
+    subst hnd
+    obtain ⟨r, hr, hs1⟩ := bind_eq_ok hs1
+    cases r with
+    | Ok d =>
+      cases Result.ok_injective hs1
+      simp only at hs2
+      cases Result.ok_injective hs2
+      dsimp only at h
+      exact step self self todo1.val todo1.val e _ hcell rfl rfl rfl rfl rfl rfl (MarkStep.refl _ _)
+        (fun u hu => .inl hu)
+        (by simp only [nodeConsts, List.mem_singleton]; rintro _ rfl; exact ⟨d, hr⟩)
+        (by simp [nodeChildren]) (ih todo1 self h accepted wf hcells)
+    | Err e1 =>
+      cases Result.ok_injective hs1
+      simp only at hs2
+      cases Result.ok_injective hs2
+      dsimp only at h
+      rw [← Result.ok_injective h] at accepted
+      cases accepted
+  | App a b | Lam a b | Pi a b =>
+    subst hv
+    cases Result.ok_injective hs1
+    simp only at hs2
+    obtain ⟨i1, hi1, hs2⟩ := bind_eq_ok hs2
+    simp only [lift] at hi1
+    cases Result.ok_injective hi1
+    obtain ⟨⟨b1, nm⟩, hm1, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨nm1, v, todo3⟩, hif1, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨w1, u1, t1, ms1, nx1, mk1, hk1⟩ := mark_tail (K := fun x y z => Result.ok (x, y, z)) hm1 hif1
+    cases Result.ok_injective hk1
+    obtain ⟨i2, hi2, hs2⟩ := bind_eq_ok hs2
+    simp only [lift] at hi2
+    cases Result.ok_injective hi2
+    obtain ⟨⟨b2, nm2⟩, hm2, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨w2, u2, t2, ms2, nx2, mk2, hk2⟩ := mark_tail
+      (K := fun x y z => Result.ok (Sum.inl (({ self with dependencies := x, dependency_undo := y } :
+        parse.Input), z))) hm2 hs2
+    cases Result.ok_injective hk2
+    dsimp only at h
+    refine step self { self with dependencies := w2, dependency_undo := u2 } todo1.val t2.val e _ hcell
+      rfl rfl rfl rfl rfl rfl (ms1.trans ms2) ?_
+      (by simp [nodeConsts]) ?_ (ih t2 _ h accepted wf hcells)
+    · intro u hu
+      rcases nx2 u hu with hu | rfl
+      · rcases nx1 u hu with hu | rfl
+        · exact .inl hu
+        · exact .inr (by simp [nodeChildren])
+      · exact .inr (by simp [nodeChildren])
+    · simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false]
+      rintro c (rfl | rfl)
+      · exact ms2.1 _ mk1
+      · exact mk2
+  | Let a b c =>
+    subst hv
+    obtain ⟨i1, hi1, hs1⟩ := bind_eq_ok hs1
+    simp only [lift] at hi1
+    cases Result.ok_injective hi1
+    obtain ⟨⟨b1, nm⟩, hm1, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨nm1, v, todo3⟩, hif1, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨w1, u1, t1, ms1, nx1, mk1, hk1⟩ := mark_tail (K := fun x y z => Result.ok (x, y, z)) hm1 hif1
+    cases Result.ok_injective hk1
+    obtain ⟨i2, hi2, hs1⟩ := bind_eq_ok hs1
+    simp only [lift] at hi2
+    cases Result.ok_injective hi2
+    obtain ⟨⟨b2, nm2⟩, hm2, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨nm3, v1, todo4⟩, hif2, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨w2, u2, t2, ms2, nx2, mk2, hk2⟩ := mark_tail (K := fun x y z => Result.ok (x, y, z)) hm2 hif2
+    cases Result.ok_injective hk2
+    obtain ⟨i3, hi3, hs1⟩ := bind_eq_ok hs1
+    simp only [lift] at hi3
+    cases Result.ok_injective hi3
+    obtain ⟨⟨b3, nm4⟩, hm3, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨w3, u3, t3, ms3, nx3, mk3, hk3⟩ := mark_tail
+      (K := fun x y z => Result.ok (Sum.inr (Sum.inl (({ self with dependencies := x, dependency_undo := y } :
+        parse.Input), z)))) hm3 hs1
+    cases Result.ok_injective hk3
+    simp only at hs2
+    cases Result.ok_injective hs2
+    dsimp only at h
+    refine step self { self with dependencies := w3, dependency_undo := u3 } todo1.val t3.val e _ hcell
+      rfl rfl rfl rfl rfl rfl ((ms1.trans ms2).trans ms3) ?_
+      (by simp [nodeConsts]) ?_ (ih t3 _ h accepted wf hcells)
+    · intro u hu
+      rcases nx3 u hu with hu | rfl
+      · rcases nx2 u hu with hu | rfl
+        · rcases nx1 u hu with hu | rfl
+          · exact .inl hu
+          · exact .inr (by simp [nodeChildren])
+        · exact .inr (by simp [nodeChildren])
+      · exact .inr (by simp [nodeChildren])
+    · simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false]
+      rintro x (rfl | rfl | rfl)
+      · exact ms3.1 _ (ms2.1 _ mk1)
+      · exact ms3.1 _ mk2
+      · exact mk3
+  | Proj n k a =>
+    subst hv
+    obtain ⟨i1, hi1, hs1⟩ := bind_eq_ok hs1
+    simp only [lift] at hi1
+    cases Result.ok_injective hi1
+    obtain ⟨⟨b1, nm⟩, hm1, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨nm1, v, todo3⟩, hif1, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨w1, u1, t1, ms1, nx1, mk1, hk1⟩ := mark_tail (K := fun x y z => Result.ok (x, y, z)) hm1 hif1
+    cases Result.ok_injective hk1
+    obtain ⟨r, hr, hs1⟩ := bind_eq_ok hs1
+    cases r with
+    | Ok d =>
+      cases Result.ok_injective hs1
+      simp only at hs2
+      cases Result.ok_injective hs2
+      dsimp only at h
+      refine step self { self with dependencies := nm1, dependency_undo := v } todo1.val todo3.val e _ hcell
+        rfl rfl rfl rfl rfl rfl ms1 ?_ ?_ ?_ (ih todo3 _ h accepted wf hcells)
+      · intro u hu
+        rcases nx1 u hu with hu | rfl
+        · exact .inl hu
+        · exact .inr (by simp [nodeChildren])
+      · simp only [nodeConsts, List.mem_singleton]
+        rintro _ rfl
+        exact (declared_congr (inp' := { self with dependencies := nm1, dependency_undo := v }) rfl rfl).mp ⟨d, hr⟩
+      · simp only [nodeChildren, List.mem_singleton]
+        rintro _ rfl
+        exact mk1
+    | Err e1 =>
+      cases Result.ok_injective hs1
+      simp only at hs2
+      cases Result.ok_injective hs2
+      dsimp only at h
+      rw [← Result.ok_injective h] at accepted
+      cases accepted
+  | Nat =>
+    obtain ⟨kk, rfl⟩ := hv
+    obtain ⟨sl, hsl, hs1⟩ := bind_eq_ok hs1
+    simp only [lift] at hsl
+    cases Result.ok_injective hsl
+    obtain ⟨r, hr, hs1⟩ := bind_eq_ok hs1
+    cases r with
+    | Ok u =>
+      cases u
+      cases Result.ok_injective hs1
+      simp only at hs2
+      cases Result.ok_injective hs2
+      dsimp only at h
+      exact step self self todo1.val todo1.val e _ hcell rfl rfl rfl rfl rfl ⟨rfl, hr⟩ (MarkStep.refl _ _)
+        (fun u hu => .inl hu) (by simp [nodeConsts]) (by simp [nodeChildren])
+        (ih todo1 self h accepted wf hcells)
+    | Err e1 =>
+      cases Result.ok_injective hs1
+      simp only at hs2
+      cases Result.ok_injective hs2
+      dsimp only at h
+      rw [← Result.ok_injective h] at accepted
+      cases accepted
+  | Str =>
+    obtain ⟨kk, rfl⟩ := hv
+    obtain ⟨⟨r, self1⟩, hsl, hs1⟩ := bind_eq_ok hs1
+    cases r with
+    | Ok u =>
+      cases u
+      obtain ⟨bb, rfl⟩ := string_literal_support_package hsl
+      cases Result.ok_injective hs1
+      simp only at hs2
+      cases Result.ok_injective hs2
+      dsimp only at h
+      exact step self { self with string_package := bb } todo1.val todo1.val e _ hcell rfl rfl rfl rfl rfl
+        ⟨_, hsl, rfl⟩ (MarkStep.refl _ _)
+        (fun u hu => .inl hu) (by simp [nodeConsts]) (by simp [nodeChildren])
+        (ih todo1 _ h accepted wf hcells)
+    | Err e1 =>
+      cases Result.ok_injective hs1
+      simp only at hs2
+      cases Result.ok_injective hs2
+      dsimp only at h
+      rw [← Result.ok_injective h] at accepted
+      cases accepted
+  | Bound j | Free j | «Sort» j =>
+    subst hv
+    cases Result.ok_injective hs1
+    simp only at hs2
+    cases Result.ok_injective hs2
+    dsimp only at h
+    exact step self self todo1.val todo1.val e _ hcell rfl rfl rfl rfl rfl rfl (MarkStep.refl _ _)
+      (fun u hu => .inl hu) (by simp [nodeConsts]) (by simp [nodeChildren])
+      (ih todo1 self h accepted wf hcells)
 
 /-- `check_dependencies`' worklist loop (`parse.rs:2430-2476`): when it succeeds, every reached node
 names only declared constants at and below it, and the nodes reached before stay reached. -/
 theorem depB_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_loop_loop todo self = Result.ok out → out.1 = .Ok () →
-      TermStoreWF self.t.scope →
+      TermStoreWF self.t.scope → TermCellsDecode self.t.scope →
       ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo.val →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
         out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies ([] : List _) ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
         MarksBound (termCell self.t.scope) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo.val := by
-  intro todo self out run accepted wf
+  intro todo self out run accepted wf hcells
   let P := fun (self : parse.Input) (todo : List U32) => ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
         out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies ([] : List _) ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
         MarksBound (termCell self.t.scope) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo
-  apply depB_loop_induct (out := out) P _ _ todo self run accepted wf
+  apply depB_loop_induct (out := out) P _ _ todo self run accepted wf hcells
   · intro a eq G hcb hG
     rw [eq]
     exact ⟨rfl, rfl, rfl, rfl, hcb, hG, fun _ _ _ _ hu => .inl hu⟩
@@ -353,7 +561,7 @@ checks only nodes below its worklist. -/
 theorem depS_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok out → out.1 = .Ok () →
-      TermStoreWF self.t.scope →
+      TermStoreWF self.t.scope → TermCellsDecode self.t.scope →
       ClosedS (Declared self) (termCell self.t.scope) self.stream_memo todo.val →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
         out.2.1.recording_deps = self.recording_deps ∧ out.2.1.dependencies = self.dependencies ∧
@@ -379,7 +587,7 @@ def DepMarked (inp : parse.Input) (u : U32) : Prop :=
 `root` is declared, the dependency table stays closed, and every node it newly marks lies in every
 child-closed set containing `root`. -/
 theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : TermStoreWF self.t.scope)
-    (hdc : DepClosed self) (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
+    (hcells : TermCellsDecode self.t.scope) (hdc : DepClosed self) (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
       self'.recording_deps = self.recording_deps ∧ DepClosed self' ∧
       (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
