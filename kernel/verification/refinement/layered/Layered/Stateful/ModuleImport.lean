@@ -1,3 +1,4 @@
+import Layered.Check.ModuleReplayNames
 import Layered.Check.ModuleBinds
 import Layered.Check.ModuleReader
 import Layered.Check.ModuleTermReads
@@ -1813,10 +1814,32 @@ private theorem copyMarkerSpelling : strToUTF8? parse.views.COPY = some "_leap_c
     of_decide_eq_true (List.all_eq_true.mp checked c member)
   rw [parse.views.COPY, bv, toStr_ascii (lit_fits _ (by decide)) ascii, sbv_ascii ascii]
 
+/-- Name relocation changes the name environment and spelling context, plus the
+temporary local and minted routes of the current view. -/
+private def ReplayNameState (s out : parse.Input) : Prop :=
+  out = { s with
+    env := out.env
+    context := out.context
+    generations := out.generations
+    views := { s.views with
+      «local» := out.views.«local»
+      minted := out.views.minted
+      generation := out.views.generation } }
+
+private theorem ReplayNameState.of_env {s out : parse.Input}
+    (shape : out = { s with env := out.env }) : ReplayNameState s out := by
+  unfold ReplayNameState
+  exact shape.trans (by rw [shape])
+
+private theorem ReplayNameState.trans {r s t : parse.Input}
+    (first : ReplayNameState r s) (last : ReplayNameState s t) : ReplayNameState r t := by
+  unfold ReplayNameState at *
+  exact last.trans (by rw [first])
+
 private def ReplayNamePlacement (s s' : parse.Input) (rows : U32 → Option env.Decl)
     (source : Model.Name) (key : U32) : Prop :=
   ArenasExtend s s' ∧ RepPacked s' rows ∧ LocalNameRoute s' ∧ MintedNameRoute s' ∧
-  ∃ actual, DenotesName s' key actual ∧ ViewNamePlacement source actual
+  ReplayNameState s s' ∧ ∃ actual, DenotesName s' key actual ∧ ViewNamePlacement source actual
 
 private theorem updateNameRoutes {s s' : parse.Input} {source target : U32}
     {d a : Model.Name} (priorLocal : LocalNameRoute s) (priorMinted : MintedNameRoute s)
@@ -1908,13 +1931,18 @@ private theorem recordNamePlacement {s out : parse.Input} {rows : U32 → Option
       simpa only [id_eq, lookupModU32] using
         (map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
           (f := id) (fun _ => rfl) lawfulEq_u32 mintedAt q))
-  exact ⟨grow, packed, local', minted', _, copyDen.mono grow, placement⟩
+  have generationEq : out.views.generation = generation := congrArg (·.views.generation) shape
+  have state : ReplayNameState s out := by
+    unfold ReplayNameState
+    exact shape.trans (by rw [envEq, localMapEq, mintedMapEq, generationEq])
+  exact ⟨grow, packed, local', minted', state, _, copyDen.mono grow, placement⟩
 
 private theorem ReplayNamePlacement.prepend {s middle out : parse.Input} {rows : U32 → Option env.Decl}
-    {d : Model.Name} {copy : U32} (grow : ArenasExtend s middle)
+    {d : Model.Name} {copy : U32} (grow : ArenasExtend s middle) (shape : ReplayNameState s middle)
     (result : ReplayNamePlacement middle out rows d copy) :
-    ReplayNamePlacement s out rows d copy :=
-  ⟨grow.trans result.1, result.2⟩
+    ReplayNamePlacement s out rows d copy := by
+  obtain ⟨growth, packed, localRoute, mintedRoute, later, actual⟩ := result
+  exact ⟨grow.trans growth, packed, localRoute, mintedRoute, shape.trans later, actual⟩
 
 private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option env.Decl}
     {display key : U32} {d : Model.Name} (hp : RepPacked s rows)
@@ -1926,12 +1954,12 @@ private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option
   dsimp only at call
   split at call
   · cases Result.ok_injective call
-    exact ⟨.refl _, hp, localRoute, mintedRoute, d, den, .same _⟩
+    exact ⟨.refl _, hp, localRoute, mintedRoute, rfl, d, den, .same _⟩
   · obtain ⟨registered, get, call⟩ := bind_eq_ok call
     cases registered with
     | some found =>
       cases Result.ok_injective call
-      exact ⟨.refl _, hp, localRoute, mintedRoute, (localRoute _ _ get).2.2 _ den⟩
+      exact ⟨.refl _, hp, localRoute, mintedRoute, rfl, (localRoute _ _ get).2.2 _ den⟩
     | none =>
       obtain ⟨taken, _, call⟩ := bind_eq_ok call
       obtain ⟨choice, selected, call⟩ := bind_eq_ok call
@@ -1947,7 +1975,7 @@ private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option
             | true => exact (Sum.inr.inj (Result.ok_injective selected)).symm
         rw [same] at call
         cases Result.ok_injective call
-        exact ⟨.refl _, hp, localRoute, mintedRoute, d, den, .same _⟩
+        exact ⟨.refl _, hp, localRoute, mintedRoute, rfl, d, den, .same _⟩
       | inl idle =>
         obtain ⟨hasCopy, _, call⟩ := bind_eq_ok call
         obtain ⟨⟨named, relocated⟩, relocatedAt, call⟩ := bind_eq_ok call
@@ -1981,7 +2009,7 @@ private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option
         cases useExact with
         | true =>
           cases Result.ok_injective call
-          exact ⟨grew, namedRep, local', minted', d, den', .same _⟩
+          exact ⟨grew, namedRep, local', minted', ReplayNameState.of_env shape, d, den', .same _⟩
         | false =>
           obtain ⟨branch, selected, call⟩ := bind_eq_ok call
           have selectedPlacement : match branch with
@@ -2029,7 +2057,7 @@ private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option
           | inr found =>
             obtain ⟨_, _⟩ := found
             cases Result.ok_injective call
-            exact selectedPlacement.prepend grew
+            exact selectedPlacement.prepend grew (ReplayNameState.of_env shape)
           | inl found =>
             obtain ⟨next, opt⟩ := found
             obtain ⟨sameNext, sameOpt⟩ := selectedPlacement
@@ -2066,6 +2094,7 @@ private theorem replayNamePlacement {s out : parse.Input} {rows : U32 → Option
             have mintedMint := minted'.transport moved mintLen (congrArg (·.minted) mintViews)
             exact (recordNamePlacement mintRep localMint mintedMint (den'.mono moved) actual
               (.copy originalPlacement number) addedMinted addedLocal refreshed).prepend (grew.trans moved)
+                ((ReplayNameState.of_env shape).trans (ReplayNameState.of_env mintShape))
 
 
 private def NoCopyComponent : Model.Name → Prop
@@ -2243,7 +2272,7 @@ private theorem directoryPlacementNext {s s' : parse.Input} {rows : U32 → Opti
     generalize hg : member.wire.parent = parent at nameAt
     cases nameAt with
     | replay call =>
-      obtain ⟨grow, phys, local', minted', a, nm, place⟩ :=
+      obtain ⟨grow, phys, local', minted', _, a, nm, place⟩ :=
         replayNamePlacement hp localRoute mintedRoute denD call
       exact ⟨a, grow, phys, local', minted', nm, place, fun _ someEq => by cases someEq⟩
     | generated earlier rd ra read builder =>
@@ -9677,6 +9706,313 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
 
 end
 
+
+section
+open Classical KernelModel
+open Leap.Refinement.Levels Leap.Refinement.Fixpoint
+open Layered.Terms Layered.Check.ModuleCodec
+
+private theorem decoderNamesJournal {before after : env.Environment} {snaps : List env.Environment}
+    (steps : DecoderNameSteps before after) (keys : NameKeysOK before)
+    (compact : before.compact_name_intern = none)
+    (journal : EnvJournaled before snaps) :
+    EnvJournaled after snaps ∧ after.written = before.written := by
+  induction steps with
+  | refl => exact ⟨journal, rfl⟩
+  | num call =>
+    obtain ⟨_, _, _, _, _, _, _, shape, _⟩ := num_name_frame compact call
+    exact ⟨num_name_journaled journal keys.tables.1 keys.tables.2.1 call, congrArg (·.written) shape⟩
+  | trans first second ih₁ ih₂ =>
+    obtain ⟨midKeys, midCompact⟩ := first.name_keys keys compact
+    obtain ⟨midJournal, firstWritten⟩ := ih₁ keys compact journal
+    obtain ⟨newJournal, secondWritten⟩ := ih₂ midKeys midCompact midJournal
+    exact ⟨newJournal, secondWritten.trans firstWritten⟩
+  | str previous _ call ih =>
+    obtain ⟨midKeys, midCompact⟩ := previous.name_keys keys compact
+    obtain ⟨midJournal, written⟩ := ih keys compact journal
+    obtain ⟨_, _, _, _, _, _, _, shape, _⟩ := str_name_frame midCompact call
+    exact ⟨str_name_journaled midJournal midKeys.tables.1 midKeys.tables.2.1 call,
+      (congrArg (·.written) shape).trans written⟩
+
+
+private theorem extendCheckpointChain {α : Type} {R : α → α → Prop} {saved : List α}
+    {before after : α} (prior : (saved ++ [before]).Pairwise R)
+    (step : ∀ a, R a before → R a after) : (saved ++ [after]).Pairwise R := by
+  obtain ⟨priorSaved, _, frames⟩ := List.pairwise_append.mp prior
+  refine List.pairwise_append.mpr ⟨priorSaved, List.pairwise_singleton _ _, ?_⟩
+  intro a present b equal
+  obtain rfl := List.mem_singleton.mp equal
+  exact step a (frames a present before (List.mem_singleton_self _))
+
+private theorem replayMarks_store {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (prior : RepMarksM s k g ctr) (grow : ArenasExtend s s')
+    (shape : s' = { s with env := s'.env, t := s'.t })
+    (journal : EnvJournaled s'.env (g.marks.reverse.map (·.e0))) :
+    RepMarksM s' k g ctr := by
+  have views : s'.views = s.views := congrArg (·.views) shape
+  have transaction : s'.transaction = s.transaction := congrArg (·.transaction) shape
+  have names : s'.names = s.names := congrArg (·.names) shape
+  have levels : s'.levels = s.levels := congrArg (·.levels) shape
+  have exprs : s'.exprs = s.exprs := congrArg (·.exprs) shape
+  have dependencies : s'.dependencies = s.dependencies := congrArg (·.dependencies) shape
+  have undo : s'.dependency_undo = s.dependency_undo := congrArg (·.dependency_undo) shape
+  have base : s'.base_verdicts = s.base_verdicts := congrArg (·.base_verdicts) shape
+  have root : s'.root = s.root := congrArg (·.root) shape
+  have threads : s'.threads = s.threads := congrArg (·.threads) shape
+  refine { prior with
+    readers := by rw [names, levels, exprs]; exact prior.readers
+    transaction := transaction.trans prior.transaction
+    journaled := journal
+    modules := views ▸ prior.modules
+    ordinals := views ▸ prior.ordinals
+    artifacts := views ▸ prior.artifacts
+    copies := views ▸ prior.copies
+    copyOf := views ▸ prior.copyOf
+    ownerUndo := by rw [views]; exact prior.ownerUndo
+    viewChain := by rw [views]; exact prior.viewChain
+    chain := extendCheckpointChain prior.chain (fun _ frame => frame.trans grow.1)
+    nameChain := extendCheckpointChain prior.nameChain (fun _ frame => ⟨frame.1.trans grow.2.1.1, frame.2.trans grow.2.1.2⟩)
+    depUndo := by simpa only [DepUndoAt, dependencies, undo] using prior.depUndo
+    outermost := by rw [undo]; exact prior.outermost
+    constant := by simpa only [base, root, threads] using prior.constant }
+
+private theorem replayCaches_store {s s' : parse.Input}
+    (prior : RepCachesFailed s) (grow : ArenasExtend s s')
+    (shape : s' = { s with env := s'.env, t := s'.t })
+    (kept : RowsKept s.env s'.env) (written : s'.env.written = s.env.written) :
+    RepCachesFailed s' := by
+  have base : s'.base_verdicts = s.base_verdicts := congrArg (·.base_verdicts) shape
+  have recording : s'.recording_deps = s.recording_deps := congrArg (·.recording_deps) shape
+  refine ⟨?_, ⟨recording.trans prior.constant.1, written.trans prior.constant.2⟩⟩
+  rw [base]
+  obtain ⟨_, _, nodes, levels, names, keys⟩ := grow
+  exact prior.baseHolder.grow nodes levels (.of_extends keys) (.of_extends names) kept
+
+
+private theorem replayDirectoryNamePacked {s s' : parse.Input}
+    {rows : U32 → Option env.Decl} {snaps : List env.Environment}
+    {displays keys : List U32} {start : Usize} {position : Nat}
+    {display key : U32} {parent : Option Nat}
+    (call : DirectoryNameRead s displays keys start position display key parent s')
+    (packed : RepPacked s rows) (localRoute : LocalNameRoute s) (mintedRoute : MintedNameRoute s)
+    (journal : EnvJournaled s.env snaps)
+    (displayBound : display.val < arenaLen s.env.names)
+    (keysBound : ∀ h ∈ keys, h.val < arenaLen s.env.names) :
+    ArenasExtend s s' ∧ RepPacked s' rows ∧ LocalNameRoute s' ∧ MintedNameRoute s' ∧
+      ReplayNameState s s' ∧ EnvJournaled s'.env snaps ∧ s'.env.written = s.env.written ∧
+      key.val < arenaLen s'.env.names := by
+  obtain ⟨nm, denoted⟩ := denotesName_total_of_wf packed.keys.keys
+    (by rw [← packed.keys.keys.tables.2.2.1]; exact displayBound)
+  cases call with
+  | replay run =>
+    have viewCall := run
+    unfold parse.views.Input.replay_declaration_name at viewCall
+    obtain ⟨frame, _⟩ := view_declaration_name_frame viewCall
+    obtain ⟨nextJournal, written⟩ :=
+      decoderNamesJournal frame.2.2.2.2 packed.keys.keys packed.compactNone journal
+    obtain ⟨grow, phys, local', minted', shape, actual, den, _⟩ :=
+      replayNamePlacement packed localRoute mintedRoute denoted run
+    exact ⟨grow, phys, local', minted', shape, nextJournal, written, denotedNameIn phys.keys.keys den⟩
+  | generated _ _ parentAt nameRead run =>
+    obtain ⟨_, suffix, utf8, _, _⟩ := DenotesName.of_str_key denoted nameRead
+    have parentBound := keysBound _ (List.mem_of_getElem? parentAt)
+    obtain ⟨p, denotesParent⟩ := denotesName_total_of_wf packed.keys.keys
+      (by rw [← packed.keys.keys.tables.2.2.1]; exact parentBound)
+    obtain ⟨grow, phys, den⟩ := tableStrNameDenotes packed denotesParent utf8 run
+    have length := nameArena_le packed phys grow
+    have nextJournal := str_name_journaled journal packed.keys.keys.tables.1 packed.keys.keys.tables.2.1 run
+    obtain ⟨_, _, _, _, _, _, _, shape, _⟩ := str_name_frame packed.compactNone run
+    exact ⟨grow, phys, localRoute.transport packed.keys.keys grow length rfl,
+      mintedRoute.transport grow length rfl, ReplayNameState.of_env rfl, nextJournal,
+      congrArg (·.written) shape, denotedNameIn phys.keys.keys den⟩
+
+private theorem DirectoryDisplayRead.bound {s : parse.Input} {names : alloc.vec.Vec U32}
+    {imports : Slice parse.artifact.InstalledRows} {display : U32}
+    (call : DirectoryDisplayRead names imports display)
+    (localBound : ∀ h ∈ names.val, h.val < arenaLen s.env.names)
+    (imported : ImportedNameBounds s imports) : display.val < arenaLen s.env.names := by
+  obtain ⟨ref, rows, namesEq, selected⟩ := call
+  exact resolvedReplayNameBound (by simpa only [LocalNameBounds, namesEq] using localBound) imported selected
+
+private theorem DirectoryNameEffects.packed {s out : parse.Input} {initialDisplays initialKeys : List U32}
+    {position : Nat} {start : Usize} {names : alloc.vec.Vec U32} {imports : Slice parse.artifact.InstalledRows}
+    {rows : U32 → Option env.Decl} {snaps : List env.Environment}
+    (effects : DirectoryNameEffects imports names start s initialDisplays initialKeys position out)
+    (packed : RepPacked s rows) (localRoute : LocalNameRoute s) (mintedRoute : MintedNameRoute s)
+    (journal : EnvJournaled s.env snaps)
+    (namesBound : ∀ h ∈ names.val, h.val < arenaLen s.env.names)
+    (keysBound : ∀ h ∈ initialKeys, h.val < arenaLen s.env.names)
+    (imported : ImportedNameBounds s imports) :
+    ArenasExtend s out ∧ RepPacked out rows ∧ ReplayNameState s out ∧
+      EnvJournaled out.env snaps ∧ out.env.written = s.env.written := by
+  induction effects with
+  | nil => exact ⟨.refl _, packed, rfl, journal, rfl⟩
+  | last display nameAt =>
+    obtain ⟨grow, phys, _, _, shape, nextJournal, written, _⟩ :=
+      replayDirectoryNamePacked nameAt packed localRoute mintedRoute journal (DirectoryDisplayRead.bound display namesBound imported) keysBound
+    exact ⟨grow, phys, shape, nextJournal, written⟩
+  | cons display nameAt _ ih =>
+    obtain ⟨grow, phys, local', minted', shape, nextJournal, written, keyBound⟩ :=
+      replayDirectoryNamePacked nameAt packed localRoute mintedRoute journal (DirectoryDisplayRead.bound display namesBound imported) keysBound
+    have length := nameArena_le packed phys grow
+    obtain ⟨later, final, finalShape, finalJournal, finalWritten⟩ :=
+      ih phys local' minted' nextJournal (fun k present => (namesBound k present).trans_le length)
+        (by
+          intro k present
+          rcases List.mem_append.mp present with old | new
+          · exact (keysBound k old).trans_le length
+          · obtain rfl := List.mem_singleton.mp new
+            exact keyBound)
+        (fun slot layout index k atSlot found => (imported slot layout index k atSlot found).trans_le length)
+    exact ⟨grow.trans later, final, shape.trans finalShape, finalJournal, finalWritten.trans written⟩
+
+
+private theorem DirectoryPlacementSteps.replayPacked {s out : parse.Input} {displays keys : List U32}
+    {start : Usize} {position : Nat} {placed : List DirectoryMemberRead}
+    {arows : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
+    {rows : U32 → Option env.Decl} {snaps : List env.Environment}
+    (steps : DirectoryPlacementSteps start s displays keys position placed out)
+    (fields : ∀ member ∈ placed, DirectoryMemberFields arows imports member)
+    (packed : RepPacked s rows) (localRoute : LocalNameRoute s) (mintedRoute : MintedNameRoute s)
+    (journal : EnvJournaled s.env snaps)
+    (names : LocalNameBounds s arows) (keysBound : ∀ h ∈ keys, h.val < arenaLen s.env.names)
+    (imported : ImportedNameBounds s imports) :
+    ArenasExtend s out ∧ RepPacked out rows ∧ LocalNameRoute out ∧ MintedNameRoute out ∧
+      ReplayNameState s out ∧ EnvJournaled out.env snaps ∧ out.env.written = s.env.written ∧
+      ∀ h ∈ keys ++ placed.map (·.key), h.val < arenaLen out.env.names := by
+  induction steps with
+  | nil => exact ⟨.refl _, packed, localRoute, mintedRoute, rfl, journal, rfl, by simpa using keysBound⟩
+  | @cons s mid out displays keys position member tail _ _ nameAt _ _ ih =>
+    obtain ⟨_, _, ref, _, selected⟩ := fields member List.mem_cons_self
+    obtain ⟨grow, phys, local', minted', shape, nextJournal, written, newKey⟩ :=
+      replayDirectoryNamePacked nameAt packed localRoute mintedRoute journal
+        (resolvedReplayNameBound names imported selected) keysBound
+    have length := nameArena_le packed phys grow
+    have both : ∀ h ∈ keys ++ [member.key], h.val < arenaLen mid.env.names := by
+      intro h present
+      rcases List.mem_append.mp present with old | new
+      · exact (keysBound h old).trans_le length
+      · obtain rfl := List.mem_singleton.mp new
+        exact newKey
+    obtain ⟨later, final, finalLocal, finalMinted, finalShape, finalJournal, finalWritten, finalKeys⟩ :=
+      ih (fun m mem => fields m (List.mem_cons_of_mem _ mem)) phys local' minted' nextJournal
+        (fun h present => (names h present).trans_le length) both
+        (fun slot layout i h atSlot read => (imported slot layout i h atSlot read).trans_le length)
+    exact ⟨grow.trans later, final, finalLocal, finalMinted, shape.trans finalShape, finalJournal,
+      finalWritten.trans written, by simpa only [List.append_assoc, List.singleton_append, List.map_cons] using finalKeys⟩
+
+private theorem DirectoryReadEffects.replayPacked {s out : parse.Input}
+    {arows : parse.artifact.arena.Rows} {dir : parse.artifact.decls.Directory}
+    {imports : Slice parse.artifact.InstalledRows} {rows : U32 → Option env.Decl} {snaps : List env.Environment}
+    (effects : DirectoryReadEffects imports s dir arows out)
+    (packed : RepPacked s rows) (localRoute : LocalNameRoute s) (mintedRoute : MintedNameRoute s)
+    (journal : EnvJournaled s.env snaps)
+    (names : LocalNameBounds s arows) (keys : LocalDeclBounds s arows)
+    (imported : ImportedNameBounds s imports) :
+    ArenasExtend s out ∧ RepPacked out rows ∧ ReplayNameState s out ∧ EnvJournaled out.env snaps ∧
+      out.env.written = s.env.written := by
+  induction effects with
+  | nil => exact ⟨.refl _, packed, rfl, journal, rfl⟩
+  | rejected edits => exact DirectoryNameEffects.packed edits packed localRoute mintedRoute journal names keys imported
+  | @accepted s mid out prior nextDir arows nextRows placed steps decls fields nameCol next ih =>
+    obtain ⟨grow, phys, local', minted', shape, newJournal, written, bounded⟩ :=
+      DirectoryPlacementSteps.replayPacked steps fields packed localRoute mintedRoute journal names keys imported
+    have length := nameArena_le packed phys grow
+    have names' : LocalNameBounds mid nextRows := by
+      intro h mem
+      rw [nameCol] at mem
+      exact (names h mem).trans_le length
+    have keys' : LocalDeclBounds mid nextRows := by
+      intro h mem
+      rw [decls] at mem
+      exact bounded h mem
+    obtain ⟨later, final, finalShape, finalJournal, finalWritten⟩ :=
+      ih phys local' minted' newJournal names' keys'
+        (fun slot layout i h atSlot call => (imported slot layout i h atSlot call).trans_le length)
+    exact ⟨grow.trans later, final, shape.trans finalShape, finalJournal, finalWritten.trans written⟩
+
+
+private theorem ReplayNameState.viewPrefixes {s s' : parse.Input} {saved : parse.views.ModuleViews}
+    (shape : ReplayNameState s s') (prior : ViewPrefixes saved s.views) :
+    ViewPrefixes saved s'.views := by
+  unfold ReplayNameState at shape
+  rw [shape]
+  exact ⟨prior.lengths, prior.closures, prior.names, prior.parents, prior.identities,
+    prior.repeated, prior.blocks, prior.active⟩
+
+private theorem replayMarks_names {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (prior : RepMarksM s k g ctr) (grow : ArenasExtend s s') (shape : ReplayNameState s s')
+    (journal : EnvJournaled s'.env (g.marks.reverse.map (·.e0))) :
+    RepMarksM s' k g ctr := by
+  have preserve := shape
+  unfold ReplayNameState at preserve
+  have names : s'.names = s.names := congrArg (·.names) preserve
+  have levels : s'.levels = s.levels := congrArg (·.levels) preserve
+  have exprs : s'.exprs = s.exprs := congrArg (·.exprs) preserve
+  have deps : s'.dependencies = s.dependencies := congrArg (·.dependencies) preserve
+  have undo : s'.dependency_undo = s.dependency_undo := congrArg (·.dependency_undo) preserve
+  have base : s'.base_verdicts = s.base_verdicts := congrArg (·.base_verdicts) preserve
+  have root : s'.root = s.root := congrArg (·.root) preserve
+  have threads : s'.threads = s.threads := congrArg (·.threads) preserve
+  have modules : s'.views.modules = s.views.modules := congrArg (·.views.modules) preserve
+  have ordinals : s'.views.ordinals_by_name = s.views.ordinals_by_name := congrArg (·.views.ordinals_by_name) preserve
+  have artifacts : s'.views.artifacts = s.views.artifacts := congrArg (·.views.artifacts) preserve
+  have copies : s'.views.copies = s.views.copies := congrArg (·.views.copies) preserve
+  have copyOf : s'.views.copy_of = s.views.copy_of := congrArg (·.views.copy_of) preserve
+  have owners : s'.views.owners = s.views.owners := congrArg (·.views.owners) preserve
+  have transaction : s'.transaction = s.transaction := congrArg (·.transaction) preserve
+  refine { prior with
+    readers := by rw [names, levels, exprs]; exact prior.readers
+    transaction := transaction.trans prior.transaction
+    journaled := journal
+    modules := by simpa only [ViewMapJournaled, modules] using prior.modules
+    ordinals := by simpa only [ViewMapJournaled, ordinals] using prior.ordinals
+    artifacts := by simpa only [ViewMapJournaled, artifacts] using prior.artifacts
+    copies := by simpa only [ViewMapJournaled, copies] using prior.copies
+    copyOf := by simpa only [ViewMapJournaled, copyOf] using prior.copyOf
+    ownerUndo := by rw [owners]; exact prior.ownerUndo
+    viewChain := extendCheckpointChain prior.viewChain (fun _ savedPrefix => shape.viewPrefixes savedPrefix)
+    chain := extendCheckpointChain prior.chain (fun _ frame => frame.trans grow.1)
+    nameChain := extendCheckpointChain prior.nameChain (fun _ frame => ⟨frame.1.trans grow.2.1.1, frame.2.trans grow.2.1.2⟩)
+    depUndo := by simpa only [DepUndoAt, deps, undo] using prior.depUndo
+    outermost := by rw [undo]; exact prior.outermost
+    constant := by simpa only [base, root, threads] using prior.constant }
+
+
+private theorem replayStorageFailure {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (packed : RepPacked s g.rows) (marks : RepMarksM s k g ctr) (caches : RepCachesFailed s)
+    (grow : ArenasExtend s s') (packed' : RepPacked s' g.rows)
+    (shape : s' = { s with env := s'.env, t := s'.t })
+    (journal : EnvJournaled s'.env (g.marks.reverse.map (·.e0)))
+    (written : s'.env.written = s.env.written) :
+    ArenasExtend s s' ∧ s'.transaction = s.transaction ∧
+      s'.views.native_modules = s.views.native_modules ∧ s'.views.native_indices = s.views.native_indices ∧
+      RepPacked s' g.rows ∧ RepMarksM s' k g ctr ∧ RepCachesFailed s' := by
+  have kept : RowsKept s.env s'.env := by
+    intro n raw found
+    have row : g.rows n = some raw := Result.ok_injective ((packed.envRows.map n).symm.trans found)
+    exact ⟨raw, (packed'.envRows.map n).trans (congrArg Result.ok row), RowKept.refl raw⟩
+  exact ⟨grow, congrArg (·.transaction) shape, congrArg (·.views.native_modules) shape,
+    congrArg (·.views.native_indices) shape, packed', replayMarks_store marks grow shape journal,
+    replayCaches_store caches grow shape kept written⟩
+
+private theorem replayTablesFailure {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {imported : Slice parse.artifact.InstalledRows} {rd rd' : parse.artifact.wire.Reader}
+    {arows arows' : parse.artifact.arena.Rows} {failure : error_ast.Error error.Diagnostic}
+    (rep : RepM s k g ctr)
+    (localNames : LocalNameBounds s arows) (names : ImportedNameBounds s imported)
+    (localLevels : LocalUniversesOK s.t.u.levels arows) (levels : ImportedUniversesOK s.t.u.levels imported)
+    (call : parse.artifact.arena.read_tables s rd imported arows = .ok (.Err failure, s', rd', arows')) :
+    ArenasExtend s s' ∧ s'.transaction = s.transaction ∧
+      s'.views.native_modules = s.views.native_modules ∧ s'.views.native_indices = s.views.native_indices ∧
+      RepPacked s' g.rows ∧ RepMarksM s' k g ctr ∧ RepCachesFailed s' := by
+  obtain ⟨grow, packed, journal, _, _, _, _, shape, _, _, written⟩ :=
+    replayTablesPacked rep.packed rep.marks.journaled localNames names localLevels levels call
+  exact replayStorageFailure rep.packed rep.marks ⟨rep.caches.baseHolder, rep.caches.constant⟩
+    grow packed shape journal written
+
+
+end
 
 /-- Wire-independent failure frame for `parse.artifact.replay` (arbitrary bytes, no `Encodes`
 premise): on `.Err`, preserves `ArenasExtend`, the open checkpoint transaction, the untouched
