@@ -27,7 +27,7 @@ import Layered.Check.GenerateInner
 import Layered.Check.WriterBootstrap
 import Layered.Check.QuoteInv
 import Layered.Check.QuotientCalls
-import Layered.Check.ModuleOwnerTrace
+import Layered.Check.ModuleOwnerJournal
 import Layered.Check.ModulePrefix
 import Layered.Check.ModuleScope
 import Layered.Check.EntryPhysNew
@@ -780,17 +780,6 @@ def ViewMapJournaled {K V : Type} [DecidableEq K]
   Journaled (field mv) (marks.reverse.map fun m => mapSnap (field m.inpC.views)) ∧
   ∀ m ∈ marks, (field mv).flat = (field m.inpC.views).flat
 
-/-- Each pop of the packed owner journal restores the owner and declaration-row lookups
-of the corresponding checkpoint. Marks are innermost first. -/
-def OwnerJournaled (owners : storage.packed.OwnerMap) : List SavedMark → Prop
-  | [] => owners.undo = none
-  | m :: rest =>
-    ∃ restored, storage.packed.OwnerMap.rollback owners = .ok restored ∧
-      restored.base = m.inpC.views.owners.base ∧ restored.len = m.inpC.views.owners.len ∧
-      (∀ h, storage.packed.OwnerMap.lookup_entry restored h =
-        storage.packed.OwnerMap.lookup_entry m.inpC.views.owners h) ∧
-      OwnerJournaled restored rest
-
 /-- Reads in the saved prefix agree for both local and mapped view arrays. -/
 def ViewArrayPrefix {T : Type} (inst : storage.PageRecord T)
     (saved live : storage.Base T) : Prop :=
@@ -828,7 +817,12 @@ structure RepMarksM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) 
   artifacts : ViewMapJournaled (·.artifacts) s.views g.marks
   copies : ViewMapJournaled (·.copies) s.views g.marks
   copyOf : ViewMapJournaled (·.copy_of) s.views g.marks
-  ownerUndo : OwnerJournaled s.views.owners g.marks
+  ownerUndo :
+    ModuleCodec.OwnerJournaled s.views.owners
+      (g.marks.reverse.map fun m => ModuleCodec.ownerSnapshot m.inpC.views.owners) ∧
+    (∀ m ∈ g.marks, s.views.owners.base = m.inpC.views.owners.base) ∧
+    (g.marks = [] → s.views.owners.undo = none)
+  repeatedWF : BaseLenWF s.views.repeated
   viewChain : (g.marks.reverse.map (·.inpC.views) ++ [s.views]).Pairwise ViewPrefixes
   chain : (g.marks.reverse.map (·.inpC.t) ++ [s.t]).Pairwise TermsPrefix
   nameChain : (g.marks.reverse.map (·.inpC.env) ++ [s.env]).Pairwise NamesPrefix
@@ -983,6 +977,7 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
     RepViews { s₀ with views := fr.views } k rows ∧
     OwnerMapOK fr.views.owners
   viewsShared : parse.views.ModuleViews.share fr.views = .ok fr.views
+  repeatedWF : BaseLenWF fr.views.repeated
   undoClear :
     fr.name_map.undo = none ∧
     fr.name_intern.undo = none ∧
@@ -9057,7 +9052,8 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       artifacts := by simp [ViewMapJournaled, Journaled, vShape, artifactsUndo]
       copies := by simp [ViewMapJournaled, Journaled, vShape, copiesUndo]
       copyOf := by simp [ViewMapJournaled, Journaled, vShape, copyOfUndo]
-      ownerUndo := ownerUndo
+      ownerUndo := by rw [vShape]; simp [ModuleCodec.OwnerJournaled, ownerUndo]
+      repeatedWF := vShape.symm ▸ hfr.repeatedWF
       viewChain := ?_
       chain := ?_
       nameChain := ?_
@@ -17538,6 +17534,16 @@ private theorem BootstrapCopyTrace.fields {s out : parse.Input} {rows : List Boo
     rw [ih]
     conv_lhs => rw [first]
 
+private theorem restoreBootstrapCopyRepeated {s out : parse.Input} {nm display : U32} {seen : Bool}
+    (call : parse.views.bootstrap.Input.restore_bootstrap_copy s nm display seen = .ok out)
+    (wf : BaseLenWF s.views.repeated) : BaseLenWF out.views.repeated := by
+  unfold parse.views.bootstrap.Input.restore_bootstrap_copy at call
+  unwind call
+  all_goals cases Result.ok_injective call
+  all_goals first
+    | exact wf
+    | exact (base_push_extends_and_index (r := U32.Insts.Leap_kernelStoragePageRecord) wf (by assumption)).1.2.1
+
 private theorem restoreBootstrapRegistration {s out : parse.Input} {idx ord : U32}
     {nm : Str} {imports : Slice U32}
     (call : parse.views.bootstrap.Input.restore_bootstrap_module s idx nm imports = .ok (.Ok ord, out)) :
@@ -18447,11 +18453,13 @@ private structure BootstrapCopyInv (s : parse.Input) (rows : List BootRow) : Pro
     (∃ r ∈ rows, r.display = d.val) ∧ (h = d ∨ lookupModU32 s.views.copy_of h = .ok (some d))
   copiesUndo : s.views.copies.undo = none
   routesUndo : s.views.copy_of.undo = none
+  repeatedWF : BaseLenWF s.views.repeated
 
 private theorem BootstrapCopyInv.congr {s out : parse.Input} {rows : List BootRow}
     (prior : BootstrapCopyInv s rows) (bucket : out.views.copies = s.views.copies)
-    (routes : out.views.copy_of = s.views.copy_of) : BootstrapCopyInv out rows := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+    (routes : out.views.copy_of = s.views.copy_of)
+    (repeated : out.views.repeated = s.views.repeated) : BootstrapCopyInv out rows := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, repeated.symm ▸ prior.repeatedWF⟩
   · simpa only [routes] using prior.total
   · simpa only [routes] using prior.route
   · simpa only [BootstrapBucketMember, routes, bucket] using prior.forced
@@ -18469,7 +18477,8 @@ private theorem BootstrapCopyInv.push {s out : parse.Input} {rows : List BootRow
   have oldOther {p : BootRow} (hp : p ∈ rows) {h : U32} (hh : p.name = h.val) : h ≠ nm := by
     rintro rfl
     exact fresh (List.mem_map.mpr ⟨p, hp, hh.trans atName.symm⟩)
-  refine ⟨?_, ?_, ?_, ?_, noUndo prior.copiesUndo, (restoreBootstrapCopyFields call).2 prior.routesUndo⟩
+  refine ⟨?_, ?_, ?_, ?_, noUndo prior.copiesUndo, (restoreBootstrapCopyFields call).2 prior.routesUndo,
+    restoreBootstrapCopyRepeated call prior.repeatedWF⟩
   · intro h
     rw [rule]
     split
@@ -18618,7 +18627,7 @@ private theorem BootstrapRegistryReplay.copies {old input out : parse.Input} {im
   induction replay generalizing keys rows with
   | done _ _ _ final _ =>
     have frame := finishBootstrapFrame final
-    exact ⟨rows, prior.congr (by rw [frame]) (by rw [frame]), norepeat, across⟩
+    exact ⟨rows, prior.congr (by rw [frame]) (by rw [frame]) (by rw [frame]), norepeat, across⟩
   | @next rest idx digest input afterRows out actual written replayed stored next ih =>
     let now := replayed.contents.2.2.2
     have readNow : BootstrapSourceRows old idx now := replayed.sourceRows
@@ -18644,9 +18653,10 @@ private theorem BootstrapRegistryReplay.copies {old input out : parse.Input} {im
     have beginning : BootstrapCopyInv replayed.named rows := prior.congr
       ((congrArg (·.copies) reg).trans (congrArg (·.views.copies) rename))
       ((congrArg (·.copy_of) reg).trans (congrArg (·.views.copy_of) rename))
+      ((congrArg (·.repeated) reg).trans (congrArg (·.views.repeated) rename))
     have extended := replayed.copied.replay beginning nd
     have outInv : BootstrapCopyInv { afterRows with views := {afterRows.views with artifacts := written} } (now.reverse ++ rows) :=
-      extended.congr rfl rfl
+      extended.congr rfl rfl rfl
     have nextNd : (rest.map Prod.fst ++ idx :: keys).Nodup :=
       (List.perm_middle (a := idx) (l₁ := rest.map Prod.fst) (l₂ := keys)).nodup_iff.mpr uniqueKeys
     have nextInside : rest.map Prod.fst ++ idx :: keys ⊆ sections.val.map Prod.fst := by
@@ -18907,7 +18917,9 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
   obtain ⟨identity, identityMade, fresh⟩ := bind_eq_ok fresh
   obtain ⟨direct, directMade, fresh⟩ := bind_eq_ok fresh
   obtain ⟨blocks, blocksMade, fresh⟩ := bind_eq_ok fresh
-  iterate 8 obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
+  iterate 2 obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
+  obtain ⟨_, repeatedMade, fresh⟩ := bind_eq_ok fresh
+  iterate 5 obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
   have shape := (Result.ok_injective fresh).symm
   have initModule : ∀ idx : U32, lookupModU32 s.views.modules idx = .ok none := by
     intro idx
@@ -18971,8 +18983,11 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
     cases Result.ok_injective found
   have natives : BootstrapNativeInv k s (List.nil : List U32) := by
     exact ⟨fun idx => ⟨none, absName idx, by simp⟩, fun raw _ _ => ⟨none, absIndex raw, by simp⟩⟩
+  have repeatedWF : BaseLenWF s.views.repeated := by
+    rw [shape]
+    exact BaseLenWF.default repeatedMade
   have copyState : BootstrapCopyInv s (List.nil : List BootRow) := by
-    refine ⟨fun h => ⟨none, route.get h⟩, ?_, by simp, ?_, copyUndo, routeUndo⟩
+    refine ⟨fun h => ⟨none, route.get h⟩, ?_, by simp, ?_, copyUndo, routeUndo, repeatedWF⟩
     · intro h d hd
       have empty := route.get h
       change lookupModU32 s.views.copy_of h = _ at empty
@@ -19728,7 +19743,7 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
     (views : RepViews out (k.loadBootstrap root) rows)
     (cached : CachedContextOK out) (fp : FingerprintsValidFor out out.fingerprints)
     (journal : EnvJournaled out.env (List.nil : List env.Environment)) (undo : BootstrapViewUndoClear out)
-    (written : out.env.written = none) :
+    (repeatedWF : BaseLenWF out.views.repeated) (written : out.env.written = none) :
     RepM out (k.loadBootstrap root) ⟨rows, []⟩ 0 := by
   obtain ⟨_, _, failed, noTx, noUndo, _, nameReader, levelReader, exprReader, _, _, _,
     noStores, noJobs, _, _, notRecording⟩ := input_new_rep initial
@@ -19759,7 +19774,8 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
       artifacts := by simp [ViewMapJournaled, Journaled, undo.artifacts]
       copies := by simp [ViewMapJournaled, Journaled, undo.copies]
       copyOf := by simp [ViewMapJournaled, Journaled, undo.copyOf]
-      ownerUndo := undo.owners
+      ownerUndo := by simp [ModuleCodec.OwnerJournaled, undo.owners]
+      repeatedWF := repeatedWF
       viewChain := ?_
       chain := ?_
       nameChain := ?_
@@ -20406,13 +20422,13 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
   · rw [rootShape]; cases isRoot <;> exact namesEq
   · rw [rootShape]
     cases isRoot
-    · exact bootstrapRepAfterViews made fresh hq₀ packed live partialShape declsClosedPlain views cached (FingerprintsValidFor.empty fps) journalPlain undo writtenPlain
+    · exact bootstrapRepAfterViews made fresh hq₀ packed live partialShape declsClosedPlain views cached (FingerprintsValidFor.empty fps) journalPlain undo copies.repeatedWF writtenPlain
     · have freshRoot : FreshLoadedFields init { plain with root := true } := by
         exact congrArg (fun s : parse.Input => {s with root := true}) fresh
       have rootUndo : BootstrapViewUndoClear {plain with root := true} :=
         ⟨undo.modules, undo.ordinals, undo.artifacts, undo.copies, undo.copyOf, undo.owners⟩
       exact bootstrapRepAfterViews made freshRoot hq₀ (bootstrapRootPacked packed) live partialShape declsClosedPlain
-        (bootstrapRootViews views) cached (FingerprintsValidFor.empty fps) journalPlain rootUndo writtenPlain
+        (bootstrapRootViews views) cached (FingerprintsValidFor.empty fps) journalPlain rootUndo copies.repeatedWF writtenPlain
 
 end
 
