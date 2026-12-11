@@ -1068,6 +1068,484 @@ theorem add_module_sim {mv mv' : parse.views.ModuleViews} {modIdx ord : U32}
   exact ⟨reg.ordinalAtEnd, Layered.Check.base_push_len_succ reg.closureAppend,
     Layered.Check.base_push_len_succ reg.nameAppend⟩
 
+namespace SelectPartialAxiomsProof
+set_option maxRecDepth 8000
+open Leap.Refinement.Fixpoint
+open Leap.EndStatement (arenaLen lookupDeclInMap)
+open Leap.Refinement.Models (vec_push_val vec_index_val slice_index_val usize_wrapping_succ_val)
+attribute [local instance] Classical.propDecidable
+
+/-! ### Store and row helpers -/
+
+/-- Cloning a `Vec U32` keeps its contents. -/
+theorem clone_u32_val {v v' : alloc.vec.Vec U32}
+    (h : alloc.vec.CloneVec.clone core.clone.CloneU32 v = Result.ok v') : v'.val = v.val := by
+  unfold alloc.vec.CloneVec.clone at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hsp := Slice.clone_spec (s := v.slice) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
+  rw [hs, WP.spec_ok] at hsp
+  exact (congrArg Slice.val hsp).symm
+
+/-- A successful slice lookup selects the head of the suffix at its index. -/
+theorem slice_drop_head {α : Type} {xs : Slice α} {i : Usize} {item : α}
+    (read : Slice.index_usize xs i = Result.ok item) :
+    xs.val.drop i.val = item :: xs.val.drop (i.val + 1) := by
+  simp only [Slice.index_usize, Slice.getElem?_Usize_eq] at read
+  cases occurrence : xs.val[i.val]? with
+  | none => simp [occurrence] at read
+  | some selected =>
+    simp only [occurrence] at read
+    cases Result.ok_injective read
+    obtain ⟨within, found⟩ := List.getElem?_eq_some_iff.mp occurrence
+    rw [List.drop_eq_getElem_cons within, found]
+
+theorem replace_view_declaration_rows (arc : ArcGetMutLaw)
+    {before after : env.Environment} {rows : U32 → Option env.Decl} {row : env.Decl}
+    (envRows : EnvRows before rows)
+    (replaced : env.Environment.replace_view_declaration before row = Result.ok after) :
+    EnvRows after (Function.update rows row.name (some row)) ∧
+      ModuleCodec.envNameFields after = ModuleCodec.envNameFields before := by
+  unfold env.Environment.replace_view_declaration at replaced
+  obtain ⟨_, _, replaced⟩ := bind_eq_ok replaced
+  obtain ⟨_, _, replaced⟩ := bind_eq_ok replaced
+  obtain ⟨⟨label, next⟩, _, replaced⟩ := bind_eq_ok replaced
+  obtain ⟨⟨map, back⟩, opened, replaced⟩ := bind_eq_ok replaced
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at replaced
+  obtain ⟨newMap, updated, replaced⟩ := bind_eq_ok replaced
+  cases Result.ok_injective replaced
+  obtain ⟨rfl, written⟩ := arc_exclusive_mut_ok arc opened
+  refine ⟨⟨fun key => ?_, fun key decl found => ?_, fun _ _ absent => ?_, fun _ _ absent => ?_,
+    fun _ _ absent => ?_, fun _ _ absent => ?_, fun _ _ absent => ?_⟩, rfl⟩
+  · change lookupDeclInMap (back newMap) key = _
+    rw [written]
+    unfold lookupDeclInMap
+    rw [map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32 (f := id) (fun _ => rfl)
+      lawfulEq_u32 updated key]
+    by_cases same : key = row.name
+    · subst key
+      simp only [id_eq, ↓reduceIte, Function.update_self]
+    · simp only [id_eq, same, ↓reduceIte, Function.update_of_ne same]
+      exact envRows.map key
+  · by_cases same : key = row.name
+    · subst key
+      simp at found
+      rw [← found]
+    · rw [Function.update_of_ne same] at found
+      exact envRows.names key decl found
+  all_goals cases absent
+
+/-! ### The axiom-mask frame -/
+
+/-- Every saved partial definition keeps its original row, and its slot in the effective rows
+holds an unsafe axiom with the same type and name; unmasked keys are untouched. -/
+def AxiomMaskFrame (prior effective : U32 → Option env.Decl) (saved : List env.Decl) : Prop :=
+  (∀ row ∈ saved, prior row.name = some row ∧ row.partial = true ∧
+    ∃ masked, effective row.name = some masked ∧ masked.partial = false ∧ masked.kind = .Axiom ∧
+      masked.unsafe_ = true ∧ masked.ty = row.ty ∧ masked.name = row.name) ∧
+  (∀ key, (∀ row ∈ saved, row.name ≠ key) → effective key = prior key)
+
+/-- A saved row is never re-selected: its handle was already masked. -/
+theorem AxiomMaskFrame.fresh {prior effective : U32 → Option env.Decl} {saved : List env.Decl}
+    (frame : AxiomMaskFrame prior effective saved) {row : env.Decl}
+    (selected : effective row.name = some row) (partialAt : row.partial = true) :
+    ∀ old ∈ saved, old.name ≠ row.name := by
+  intro old found duplicate
+  obtain ⟨_, _, priorMask, atOld, closed, _, _, _⟩ := frame.1 old found
+  rw [duplicate, selected] at atOld
+  rw [← Option.some.inj atOld, partialAt] at closed
+  contradiction
+
+theorem AxiomMaskFrame.priorAt {prior effective : U32 → Option env.Decl} {saved : List env.Decl}
+    (frame : AxiomMaskFrame prior effective saved) {row : env.Decl}
+    (selected : effective row.name = some row) (partialAt : row.partial = true) :
+    prior row.name = some row :=
+  (frame.2 row.name (frame.fresh selected partialAt)).symm.trans selected
+
+theorem AxiomMaskFrame.push {prior effective : U32 → Option env.Decl}
+    {saved : List env.Decl} {row masked : env.Decl}
+    (frame : AxiomMaskFrame prior effective saved)
+    (selected : effective row.name = some row) (partialAt : row.partial = true)
+    (same : masked.name = row.name) (closed : masked.partial = false) (kind : masked.kind = .Axiom)
+    (unsafeAt : masked.unsafe_ = true) (type : masked.ty = row.ty) :
+    AxiomMaskFrame prior (Function.update effective masked.name (some masked)) (saved ++ [row]) := by
+  have fresh := frame.fresh selected partialAt
+  refine ⟨?_, ?_⟩
+  · intro old found
+    rcases List.mem_append.mp found with before | last
+    · obtain ⟨original, oldPartial, priorMask, atOld, oldClosed, oldKind, oldUnsafe, oldType,
+        oldName⟩ := frame.1 old before
+      exact ⟨original, oldPartial, priorMask,
+        by rwa [same, Function.update_of_ne (fresh old before)], oldClosed, oldKind, oldUnsafe,
+        oldType, oldName⟩
+    · simp only [List.mem_singleton] at last
+      subst old
+      exact ⟨(frame.2 row.name fresh).symm.trans selected, partialAt,
+        masked, by simp only [same, Function.update_self], closed, kind, unsafeAt, type, same⟩
+  · intro key outside
+    have notNew := outside row (List.mem_append_right saved (by simp))
+    rw [same, Function.update_of_ne (Ne.symm notNew)]
+    exact frame.2 key (fun old found => outside old (List.mem_append_left [row] found))
+
+
+/-! ### The candidate-bucket scan -/
+
+/-- The inner copy-bucket scan walks the bucket from `ci` and returns the first candidate owned
+by `val`; every candidate before the returned one has an owner of its own other than `val`. -/
+theorem select_partial_axioms_bucket_scan :
+    ∀ (mv : parse.views.ModuleViews) (env1 : env.Environment) (current : U32)
+      (module display : U32) (iter : core.slice.iter.Iter (U32 × U32)) (module1 display1 : U32)
+      (val : U32) (copies : alloc.vec.Vec U32) (s s1 : Str) (ci : Usize)
+      (scanned : List U32) (out : Option U32),
+      (∀ x ∈ scanned, ∃ o, storage.packed.OwnerMap.owner mv.owners x = Result.ok o ∧ o ≠ some val) →
+      copies.slice.val = scanned ++ copies.slice.val.drop ci.val →
+      parse.views.ModuleViews.select_partial_axioms_loop0_loop0 mv env1 current module display iter
+        module1 display1 val copies ci s s1 = Result.ok out →
+      out = none ∨ ∃ h pre post, out = some h ∧ copies.slice.val = pre ++ h :: post ∧
+        storage.packed.OwnerMap.owner mv.owners h = Result.ok (some val) ∧
+        ∀ x ∈ pre, ∃ o, storage.packed.OwnerMap.owner mv.owners x = Result.ok o ∧ o ≠ some val := by
+  intro mv env1 current module display iter module1 display1 val copies s s1
+  refine @parse.views.ModuleViews.select_partial_axioms_loop0_loop0.fixpoint_induct mv env1 current module
+    display iter module1 display1 val copies s s1
+    (fun g => ∀ (ci : Usize) (scanned : List U32) (out : Option U32),
+      (∀ x ∈ scanned, ∃ o, storage.packed.OwnerMap.owner mv.owners x = Result.ok o ∧ o ≠ some val) →
+      copies.slice.val = scanned ++ copies.slice.val.drop ci.val →
+      g ci = Result.ok out →
+      out = none ∨ ∃ h pre post, out = some h ∧ copies.slice.val = pre ++ h :: post ∧
+        storage.packed.OwnerMap.owner mv.owners h = Result.ok (some val) ∧
+        ∀ x ∈ pre, ∃ o, storage.packed.OwnerMap.owner mv.owners x = Result.ok o ∧ o ≠ some val) ?_ ?_
+  · admissible_ok_imp
+  · intro f ih ci scanned out seenOK hpre hcall
+    dsimp only at hcall
+    by_cases hlt : ci < alloc.vec.Vec.len copies
+    · rw [if_pos hlt] at hcall
+      obtain ⟨cand, hcand, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨o, ho, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨b, hb, hcall⟩ := bind_eq_ok hcall
+      have hcand' : Slice.index_usize copies.slice ci = Result.ok cand := hcand
+      obtain ⟨hbnd, hval⟩ := slice_index_val hcand'
+      have hdrop := slice_drop_head hcand'
+      have hspec := Leap.Refinement.Models.option_eq_u32_spec (x := o) (y := some val)
+      rw [hspec] at hb
+      by_cases hbt : b = true
+      · rw [hbt] at hcall
+        cases Result.ok_injective hcall
+        have hown : o = some val := of_decide_eq_true ((Result.ok_injective hb).trans hbt)
+        have howner : mv.owners.owner cand = Result.ok (some val) := by rw [ho, hown]
+        refine Or.inr ⟨cand, scanned, copies.slice.val.drop (ci.val + 1), rfl, ?_, howner, seenOK⟩
+        conv_lhs => rw [hpre, hdrop]
+      · rw [Bool.not_eq_true] at hbt
+        rw [hbt] at hcall
+        obtain ⟨ci1, hci1, hcall⟩ := bind_eq_ok hcall
+        have hci1e : ci1 = ci.wrapping_add 1#usize := by simpa [lift] using hci1.symm
+        have hci1v : ci1.val = ci.val + 1 := by
+          rw [hci1e]; exact usize_wrapping_succ_val ci hbnd (alloc.vec.Vec.len_ineq copies)
+        have hown : o ≠ some val := by
+          intro same
+          have yes : b = true := by rw [← Result.ok_injective hb]; simp [same]
+          rw [yes] at hbt
+          cases hbt
+        refine ih ci1 (scanned ++ [cand]) out ?_ ?_ hcall
+        · intro x hx
+          rcases List.mem_append.mp hx with before | last
+          · exact seenOK x before
+          · simp only [List.mem_singleton] at last
+            subst last
+            exact ⟨o, ho, hown⟩
+        · rw [hci1v]
+          show copies.slice.val = (scanned ++ [cand]) ++ copies.slice.val.drop (ci.val + 1)
+          conv_lhs => rw [hpre, hdrop]
+          simp only [List.append_assoc, List.singleton_append]
+    · rw [if_neg hlt] at hcall
+      exact Or.inl (Result.ok_injective hcall).symm
+
+
+/-! ### The bucket-free handle choice -/
+
+/-- Splitting one step of the shared-slice iterator. -/
+theorem iter_next_split {T : Type} {iter : core.slice.iter.Iter T} {o : Option T}
+    {iter1 : core.slice.iter.Iter T}
+    (h : core.slice.iter.IteratorSliceIter.next iter = Result.ok (o, iter1)) :
+    (o = none ∧ iter1 = iter ∧ iter.slice.val.drop iter.i = []) ∨
+    (∃ (hlt : iter.i < iter.slice.val.length) (x : T), o = some x ∧
+      iter1 = ⟨iter.slice, iter.i + 1⟩ ∧
+      iter.slice.val.drop iter.i = x :: iter1.slice.val.drop iter1.i) := by
+  unfold core.slice.iter.IteratorSliceIter.next at h
+  split at h
+  · next hlt =>
+    have hh := Result.ok_injective h
+    simp only [Prod.mk.injEq] at hh
+    obtain ⟨hx, hit⟩ := hh
+    refine Or.inr ⟨hlt, iter.slice[iter.i], hx.symm, hit.symm, ?_⟩
+    have hlt' : iter.i < iter.slice.val.length := hlt
+    obtain rfl := hit
+    rw [List.drop_eq_getElem_cons hlt']
+    rfl
+  · next hge =>
+    have hh := Result.ok_injective h
+    simp only [Prod.mk.injEq] at hh
+    obtain ⟨hx, hit⟩ := hh
+    refine Or.inl ⟨hx.symm, hit.symm, ?_⟩
+    exact List.drop_eq_nil_of_le (by simpa [Slice.len] using Nat.le_of_not_lt hge)
+
+
+theorem forall₂_append {α β : Type} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
+    (h₁ : List.Forall₂ R l₁ l₂) :
+    ∀ {m₁ : List α} {m₂ : List β}, List.Forall₂ R m₁ m₂ →
+      List.Forall₂ R (l₁ ++ m₁) (l₂ ++ m₂) := by
+  induction h₁ with
+  | nil => intro m₁ m₂ h₂; exact h₂
+  | cons hab _ ih => intro m₁ m₂ h₂; exact .cons hab (ih h₂)
+
+theorem ok_or_ok {T E : Type} {x : Option T} {e : E} {v : T}
+    (h : core.option.Option.ok_or x e = Result.ok (.Ok v)) : x = some v := by
+  unfold core.option.Option.ok_or at h
+  cases x with
+  | none => simp at h
+  | some y => simpa using Result.ok_injective h
+
+attribute [local instance] Classical.propDecidable in
+/-- `ModuleViews.select_partial_axioms` replaces each selected partial definition with an unsafe
+axiom and records its original row, preserving the name tables and every unmasked row. -/
+theorem select_partial_axioms_loop_spec (arc : ArcGetMutLaw)
+    {current : U32} {message : Str} {initial : parse.views.ModuleViews} {nLen : Nat} :
+    ∀ (iter : core.slice.iter.Iter (U32 × U32)) (views : parse.views.ModuleViews)
+      (environment : env.Environment) (outViews : parse.views.ModuleViews)
+      (outEnv : env.Environment) (r : core.result.Result Unit (error_ast.Error error.Diagnostic))
+      (seen full : List (U32 × U32)) (prior effective : U32 → Option env.Decl),
+      parse.views.ModuleViews.select_partial_axioms_loop0 iter views environment current message =
+        Result.ok (r, outViews, outEnv) →
+      full = seen ++ iter.slice.val.drop iter.i →
+      views.modules = initial.modules → views.owners = initial.owners →
+      views.copies = initial.copies →
+      EnvRows environment effective →
+      EnvNamesIn effective nLen → arenaLen environment.names = nLen →
+      AxiomMaskFrame prior effective views.partial_definitions.val →
+      List.Forall₂ (fun p d => SelectedPartialHandle initial p d.name ∧ prior d.name = some d ∧
+        d.partial = true) seen views.partial_definitions.val →
+      ∃ output, EnvRows outEnv output ∧ AxiomMaskFrame prior output outViews.partial_definitions.val ∧
+        EnvNamesIn output nLen ∧ arenaLen outEnv.names = nLen ∧
+        ModuleCodec.envNameFields outEnv = ModuleCodec.envNameFields environment ∧
+        (r = .Ok () → List.Forall₂ (fun p d => SelectedPartialHandle initial p d.name ∧
+          prior d.name = some d ∧ d.partial = true) full outViews.partial_definitions.val) := by
+  partial_induct parse.views.ModuleViews.select_partial_axioms_loop0
+  intro loop ih iter views environment outViews outEnv r seen full prior effective call hfull hm
+    hmOwners hmCopies rows names namesLen frame selected
+  dsimp only at call
+  obtain ⟨⟨operand, remaining⟩, hn, call⟩ := bind_eq_ok call
+  have hsplit := iter_next_split hn
+  cases operand with
+  | none =>
+    have hdropNil : iter.slice.val.drop iter.i = [] := by
+      rcases hsplit with ⟨-, -, h⟩ | ⟨-, x, hx, -, -⟩
+      · exact h
+      · simp at hx
+    cases Result.ok_injective call
+    refine ⟨effective, rows, frame, names, namesLen, rfl, fun _ => ?_⟩
+    rw [hfull, hdropNil, List.append_nil]
+    exact selected
+  | some pr =>
+    obtain ⟨module, display⟩ := pr
+    have hdropEq : iter.slice.val.drop iter.i =
+        (module, display) :: remaining.slice.val.drop remaining.i := by
+      rcases hsplit with ⟨hx, -, -⟩ | ⟨-, x, hx, -, h⟩
+      · simp at hx
+      · simp only [Option.some.injEq] at hx
+        cases hx
+        exact h
+    obtain ⟨o1, ho1, call⟩ := bind_eq_ok call
+    obtain ⟨owner, howner, call⟩ := bind_eq_ok call
+    cases owner with
+    | Err e =>
+      dsimp only at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      exact ⟨effective, rows, frame, names, namesLen, rfl, fun hr => by cases hr⟩
+    | Ok val =>
+      dsimp only at call
+      have modAt : lookupModU32 initial.modules module = Result.ok (some val) := by
+        rw [← hm]
+        exact (ok_or_ok howner).symm ▸ ho1
+      split at call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact ⟨effective, rows, frame, names, namesLen, rfl, fun hr => by cases hr⟩
+      · obtain ⟨included, _, call⟩ := bind_eq_ok call
+        cases included with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at call
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+          exact ⟨effective, rows, frame, names, namesLen, rfl, fun hr => by cases hr⟩
+        | true =>
+          simp only [↓reduceIte] at call
+          obtain ⟨o2, ho2, call⟩ := bind_eq_ok call
+          obtain ⟨n, hn2, call⟩ := bind_eq_ok call
+          obtain ⟨key, hkey, call⟩ := bind_eq_ok call
+          cases key with
+          | Err _ =>
+            dsimp only at call
+            obtain ⟨_, _, call⟩ := bind_eq_ok call
+            cases Result.ok_injective call
+            exact ⟨effective, rows, frame, names, namesLen, rfl, fun hr => by cases hr⟩
+          | Ok val1 =>
+            have nSome : n = some val1 := ok_or_ok hkey
+            have sel : SelectedPartialHandle initial (module, display) val1 := by
+              cases o2 with
+              | none =>
+                obtain ⟨o3, ho3, hn2⟩ := bind_eq_ok hn2
+                obtain ⟨b1, hb1, hn2⟩ := bind_eq_ok hn2
+                simp only [core.bool.Bool.then_some, bind_ok] at hn2
+                have hb1t : b1 = true := by
+                  cases b1 with
+                  | false =>
+                    simp only [Bool.false_eq_true, ↓reduceIte] at hn2
+                    have hnil := Result.ok_injective hn2
+                    rw [← hnil] at nSome
+                    simp at nSome
+                  | true => rfl
+                rw [hb1t] at hn2
+                have hn' : n = some display := (Result.ok_injective hn2).symm
+                have hval1 : val1 = display := by
+                  have key : some val1 = some display := by rw [← nSome, hn']
+                  exact Option.some.inj key
+                have hspec := Leap.Refinement.Models.option_eq_u32_spec (x := o3) (y := some val)
+                rw [hspec] at hb1
+                have hsame : o3 = some val := by
+                  apply of_decide_eq_true
+                  rw [hb1t] at hb1
+                  exact Result.ok_injective hb1
+                have hownerInit : storage.packed.OwnerMap.owner initial.owners val1 =
+                    Result.ok (some val) := by
+                  rw [hval1, ← hmOwners, ← hsame]
+                  exact ho3
+                refine ⟨val, modAt, hownerInit, Or.inl ⟨?_, hval1⟩⟩
+                rw [← hmCopies]
+                exact ho2
+              | some copies =>
+                have hpre0 : copies.slice.val = [] ++ copies.slice.val.drop (0#usize).val := by
+                  simp
+                have seen0 : ∀ x ∈ ([] : List U32),
+                    ∃ o, storage.packed.OwnerMap.owner views.owners x = Result.ok o ∧
+                      o ≠ some val := by simp
+                rcases select_partial_axioms_bucket_scan views environment current module display
+                  remaining module display val copies message (toStr "unknown partial axiom owner")
+                  0#usize ([] : List U32) n seen0 hpre0 hn2 with
+                  hnone | ⟨h, pre, post, hnEq, hcsEq, hsort, hpreOK⟩
+                · rw [hnone] at nSome
+                  simp at nSome
+                · have hval1 : val1 = h := Option.some.inj (by rw [← nSome, hnEq])
+                  have hownerInit : storage.packed.OwnerMap.owner initial.owners val1 =
+                      Result.ok (some val) := by
+                    rw [hval1, ← hmOwners]
+                    exact hsort
+                  refine ⟨val, modAt, hownerInit, Or.inr ⟨copies, pre, post, ?_, ?_, ?_⟩⟩
+                  · rw [← hmCopies]
+                    exact ho2
+                  · rw [hval1]
+                    exact hcsEq
+                  · intro x hx
+                    rw [← hmOwners]
+                    exact hpreOK x hx
+            dsimp only at call
+            simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at call
+            change (do let d ← lookupDeclInMap environment.decls val1; _) = _ at call
+            rw [rows.map val1] at call
+            simp only [Bind.bind, bind_ok] at call
+            cases atKey : effective val1 with
+            | none =>
+              try rw [atKey] at call
+              obtain ⟨verdict, returned, call⟩ := bind_eq_ok call
+              have rejected : verdict =
+                  .Err (toStr "partial axiom has no installed declaration") :=
+                (Result.ok_injective returned).symm
+              subst rejected
+              dsimp only at call
+              obtain ⟨_, _, call⟩ := bind_eq_ok call
+              cases Result.ok_injective call
+              exact ⟨effective, rows, frame, names, namesLen, rfl, fun hr => by cases hr⟩
+            | some row =>
+              try rw [atKey] at call
+              obtain ⟨verdict, returned, call⟩ := bind_eq_ok call
+              have accepted : verdict = .Ok row := Result.ok_injective returned |>.symm
+              subst accepted
+              simp only [lift, alloc.sync.Arc.clone, bind_ok] at call
+              split at call
+              · rename_i partialAt
+                obtain ⟨params, hparams, call⟩ := bind_eq_ok call
+                obtain ⟨saved, pushed, call⟩ := bind_eq_ok call
+                obtain ⟨next, replaced, call⟩ := bind_eq_ok call
+                have atName := rows.names val1 row atKey
+                let masked : env.Decl := { row with
+                  «name» := val1
+                  params := params
+                  kind := .Axiom
+                  unsafe_ := true
+                  «partial» := false
+                  identity := none }
+                have selectedAt : effective row.name = some row := by
+                  simpa only [atName] using atKey
+                have pushedEq : saved.val = views.partial_definitions.val ++ [row] := by
+                  simpa only [Layered.Session.vec_push_val pushed, alloc.sync.Arc.clone]
+                have extended : AxiomMaskFrame prior
+                    (Function.update effective val1 (some masked)) saved.val := by
+                  rw [pushedEq]
+                  simpa only [masked, atName] using
+                    (frame.push (masked := masked) selectedAt partialAt atName.symm rfl rfl rfl rfl)
+                obtain ⟨nextRows, namesEq⟩ := replace_view_declaration_rows arc rows replaced
+                have paramsEq : params.val = row.params.val := clone_u32_val hparams
+                have rowNames : DeclNamesIn nLen row := names val1 row atKey
+                have maskedNames : DeclNamesIn nLen masked := by
+                  refine ⟨?_, ?_, ?_⟩
+                  · simpa [atName] using rowNames.1
+                  · intro p hp
+                    show p.val < nLen
+                    exact rowNames.2.1 p (by simpa only [masked, paramsEq] using hp)
+                  · simp only [masked]
+                have namesUpd : EnvNamesIn (Function.update effective val1 (some masked)) nLen := by
+                  intro n d found
+                  by_cases same : n = val1
+                  · subst same
+                    rw [Function.update_self] at found
+                    rw [← Option.some.inj found]
+                    exact maskedNames
+                  · rw [Function.update_of_ne same] at found
+                    exact names n d found
+                have namesLen' : arenaLen next.names = nLen := by
+                  have hnames : next.names = environment.names := congrArg Prod.fst namesEq
+                  rw [hnames, namesLen]
+                have sel' : SelectedPartialHandle initial (module, display) row.name := by
+                  rw [atName]
+                  exact sel
+                have allSelected : List.Forall₂ (fun p d => SelectedPartialHandle initial p d.name ∧
+                    prior d.name = some d ∧ d.partial = true)
+                    (seen ++ [(module, display)]) saved.val := by
+                  rw [pushedEq]
+                  exact forall₂_append selected
+                    (List.Forall₂.cons ⟨sel', frame.priorAt selectedAt partialAt, partialAt⟩
+                      List.Forall₂.nil)
+                obtain ⟨final, finalRows, finalFrame, finalNames, finalLen, finalNameFields,
+                  finalSel⟩ :=
+                  ih remaining { views with partial_definitions := saved } next _ _ _
+                    (seen ++ [(module, display)]) full prior _ call
+                    (by rw [hfull, hdropEq, List.append_assoc, List.singleton_append])
+                    (hm : views.modules = initial.modules) hmOwners hmCopies nextRows namesUpd
+                    namesLen' extended allSelected
+                exact ⟨final, finalRows, finalFrame, finalNames, finalLen,
+                  finalNameFields.trans namesEq, finalSel⟩
+              · obtain ⟨_, _, call⟩ := bind_eq_ok call
+                cases Result.ok_injective call
+                exact ⟨effective, rows, frame, names, namesLen, rfl, fun hr => by cases hr⟩
+end SelectPartialAxiomsProof
+
+section
+set_option maxRecDepth 8000
+open SelectPartialAxiomsProof
+open Leap.Refinement.Fixpoint
+open Leap.EndStatement (arenaLen lookupDeclInMap)
+open Leap.Refinement.Models (vec_push_val vec_index_val slice_index_val usize_wrapping_succ_val)
+attribute [local instance] Classical.propDecidable
+
 /-- View helper V2a (`ModuleViews.select_partial_axioms`): replaces each `(ownerMod, displayName)`
 partial definition in `closure(M) \ {M}` with an unsafe axiom in `env.decls` and records the
 original `Arc<Decl>` in `partial_definitions` (`k.masked`), preserving `env.names` and `env.name_keys`
@@ -1090,7 +1568,44 @@ theorem select_partial_axioms_sim {mv mv' : parse.views.ModuleViews}
           (fun p d => SelectedPartialHandle mv p d.«name» ∧
             rows d.«name» = some d ∧ d.«partial» = true)
           axioms.val mv'.partial_definitions.val) := by
-  sorry
+  unfold parse.views.ModuleViews.select_partial_axioms at hcall
+  obtain ⟨current, hcur, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
+  have baseFrame : AxiomMaskFrame rows rows ([] : List env.Decl) := by
+    refine ⟨?_, ?_⟩
+    · intro row hrow
+      exact absurd hrow (by simp)
+    · intro key _
+      rfl
+  have hiter' : iter = ⟨axioms, 0⟩ := (Result.ok_injective hiter).symm
+  subst hiter'
+  obtain ⟨output, stepRows, stepFrame, stepNames, stepLen, stepFields, stepSel⟩ :=
+    select_partial_axioms_loop_spec (arc := arcGetMutLaw) (current := current)
+      (message := toStr "an entered module") (initial := mv) (nLen := arenaLen ev.names)
+      (iter := ⟨axioms, 0⟩) (views := mv) (environment := ev) (outViews := mv')
+      (outEnv := ev') (r := r) (seen := ([] : List (U32 × U32))) (full := axioms.val)
+      (prior := rows) (effective := rows) hcall
+      (by simp only [List.nil_append, List.drop_zero]) rfl rfl rfl hrows hnames rfl
+      (by rw [hempty]; exact baseFrame)
+      (by rw [hempty]; exact List.Forall₂.nil)
+  have hnames' : ev'.names = ev.names := congrArg Prod.fst stepFields
+  have hkeys' : ev'.name_keys = ev.name_keys :=
+    congrArg (fun f => f.2.2.1) stepFields
+  refine ⟨hnames', hkeys',
+    Layered.Session.NameKeysOK.congr_names hkeys hnames'
+      (congrArg (fun f => f.2.1) stepFields) hkeys'
+      (congrArg (fun f => f.2.2.2) stepFields),
+    output, stepRows, ?_, ?_, ?_, ?_⟩
+  · rw [stepLen]
+    exact stepNames
+  · intro h outside
+    exact stepFrame.2 h (fun row hrow same => outside row hrow same)
+  · intro d hd
+    obtain ⟨priorAt, partialAt, masked, atKey, -, kindAt, unsafeAt, -, -⟩ :=
+      stepFrame.1 d hd
+    exact ⟨priorAt, masked, atKey, kindAt, unsafeAt⟩
+  · exact stepSel
+end
 
 private def envNameFields' (e : env.Environment) :=
   (e.names, e.name_map, e.name_keys, e.name_intern)
