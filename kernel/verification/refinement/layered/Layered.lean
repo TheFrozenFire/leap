@@ -254,6 +254,7 @@ import Layered.Stateful.RepStep
 import Layered.Stateful.EqualSound
 import Layered.Stateful.RecursorDependencyWalk
 import Layered.Stateful.BlockFootprint
+import Layered.Nbe.Physical.Knot
 /-!
 # Layered Verification Root Target
 
