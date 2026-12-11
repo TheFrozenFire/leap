@@ -56,6 +56,17 @@ private theorem arc_exclusive_mut_fst {T : Type} {a : alloc.sync.Arc T} {r}
   simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at h
   rw [← h]
 
+/-- The write-back of `arc_exclusive_mut` on the source is the identity: the underlying
+`Arc::get_mut` never returns `none` there, so its restore function puts back what it was given. -/
+private theorem arc_exclusive_mut_snd {T : Type} {a : alloc.sync.Arc T}
+    {r : T × (T → alloc.sync.Arc T)}
+    (h : verified_exclusive.arc_exclusive_mut a = ok r) : ∀ x, r.2 x = x := by
+  unfold verified_exclusive.arc_exclusive_mut at h
+  rw [alloc.sync.Arc.get_mut.eq_source] at h
+  simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at h
+  intro x
+  rw [← h]
+
 /-- A returning pure run of `Interner::insert` at the `Univ`/`U32` instantiation on a cursor of legal
 replies gives the source equation: the `private` tail insert, or the `is_empty`/`leases` branches, the
 last of which takes the exclusive borrow, inserts through `Map::insert` and puts it back. -/
