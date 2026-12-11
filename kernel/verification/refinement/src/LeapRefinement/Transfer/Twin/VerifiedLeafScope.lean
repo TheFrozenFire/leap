@@ -45,6 +45,8 @@ theorem verified_leaf_scope.parameters_loop_src {source : verified_arena.Arena l
     obtain ⟨i1, h1, hrun⟩ := bind_lift_ok hrun
     rw [h1, bind_ok]
     obtain ⟨b, mid, hall, hrun⟩ := bind_body_ok hrun
+    obtain ⟨u1, hu1⟩ := body_prefix _ _ hall
+    have hqm : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu1 ▸ hq')
     have hall' : verified_level_scope.allowed src' i1 ps = ok b :=
       verified_level_scope.allowed_src hw' hq' hall
     rw [hall', bind_ok]
@@ -53,7 +55,7 @@ theorem verified_leaf_scope.parameters_loop_src {source : verified_arena.Arena l
       simp only [hb, ↓reduceIte]
       obtain ⟨ix1, h2, hrun⟩ := bind_lift_ok hrun
       rw [h2, bind_ok]
-      exact hcall () (src', ps, ls, ix1) q' w' mid' (MBody.evalWith_call_ok hrun) hw' hq'
+      exact hcall () (src', ps, ls, ix1) mid w' mid' (MBody.evalWith_call_ok hrun) hw' hqm
     · replace hrun := (evalWith_dite_neg hb).symm.trans hrun
       simp only [hb, Bool.false_eq_true, ↓reduceIte]
       exact (MBody.evalWith_lift_ok hrun).1
