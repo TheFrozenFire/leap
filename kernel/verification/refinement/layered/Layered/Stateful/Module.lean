@@ -495,6 +495,9 @@ structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wh
   ownerMapOK : OwnerMapOK s.views.owners
   hintsOK : HintIndexOK s.t.scope.hints s.t.scope s.env.names
   hintChains : Layered.Check.HintChainsOK s.t.scope
+  hintBasesUnpacked :
+    (alloc.sync.Arc.deref s.t.scope.hints.heads.base).flat = none ∧
+    (alloc.sync.Arc.deref s.t.scope.hints.previous.base).flat = none
 
 /-- Structural copy placement relation (`views.rs:736-797`): relates a display name `d` to an
 installed/minted copy `a` obtained by zero or more `_leap_copy.k` markers and/or preserving string
@@ -3889,6 +3892,35 @@ private theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
     rw [← Result.ok_injective listed]
     rfl
 
+private theorem hintBasesUnpackedOfDefault {s : scope_backend.Storage}
+    (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
+      .ok { s.hints with packed := none }) :
+    (alloc.sync.Arc.deref s.hints.heads.base).flat = none ∧
+    (alloc.sync.Arc.deref s.hints.previous.base).flat = none := by
+  have flatNone {m : verified_interner.Interner U32 U32}
+      (h : verified_interner.Interner.Insts.CoreDefaultDefault.default
+        U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        PairU32U32.Insts.Leap_kernelStoragePageRecord = .ok m) :
+      (alloc.sync.Arc.deref m.base).flat = none := by
+    unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
+    obtain ⟨base, hb, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    unfold storage.Map.Insts.CoreDefaultDefault.default at hb
+    obtain ⟨_, _, hb⟩ := bind_eq_ok hb
+    obtain ⟨_, _, hb⟩ := bind_eq_ok hb
+    cases Result.ok_injective hb
+    rfl
+  unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at call
+  obtain ⟨head, hh, call⟩ := bind_eq_ok call
+  obtain ⟨prev, hp, call⟩ := bind_eq_ok call
+  have eq := Result.ok_injective call
+  have he : head = s.hints.heads := congrArg scope_backend.TermHints.heads eq
+  have pe : prev = s.hints.previous := congrArg scope_backend.TermHints.previous eq
+  subst head prev
+  exact ⟨flatNone hh, flatNone hp⟩
+
 private theorem hintChainsOfDefault {s : scope_backend.Storage}
     (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
       .ok { s.hints with packed := none }) : HintChainsOK s := by
@@ -4106,6 +4138,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       ownerMapOK := ownerMap
       hintsOK := ?_
       hintChains := ?_
+      hintBasesUnpacked := ?_
     }
     · intro i u cell
       rw [nameRead.len]
@@ -4121,6 +4154,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       rw [termsLen, nameRead.len]
       exact hfr.hintsMatch.2 _ (by simpa only [tShape, hintsEq, hfr.hintsMatch.1] using eq)
     · exact hintChainsOfDefault defaults
+    · exact hintBasesUnpackedOfDefault defaults
   obtain ⟨_, _, failed, noTx, noUndo, _, nameReader, levelReader, exprReader, _, _, _,
     noStores, noJobs, _, _, notRecording⟩ := input_new_rep hi
   obtain ⟨built, emptyPackage, noString, noDeps, noClique, freshFp⟩ := thawSeedFields hi
@@ -10200,6 +10234,7 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
       ownerMapOK := show OwnerMapOK init.views.owners from freshOwnerMapOK hi
       hintsOK := ?_
       hintChains := hintChainsOfDefault scFacts.hints_default
+      hintBasesUnpacked := hintBasesUnpackedOfDefault scFacts.hints_default
     }
     · intro i u h
       rw [namesRead.len]
