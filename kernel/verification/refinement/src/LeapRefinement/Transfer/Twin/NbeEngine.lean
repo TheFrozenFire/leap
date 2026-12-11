@@ -80,6 +80,36 @@ theorem nbe.Engine.positive_under_loop_src {s : nbe.Store} {own : Option InputId
     simp only [hi, ↓reduceIte]
     exact (MBody.evalWith_lift_ok hrun).1
 
+/-- A returning pure run of `Engine::decl` on a cursor of legal replies gives the source equation.
+The lookup is `Environment::get_opt`; a hit re-lifts `Ok val` with the engine unchanged, a miss goes
+through `Engine::unknown_decl` and pairs the `Err` with its state. -/
+theorem nbe.Engine.decl_src {self : nbe.Engine} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : core.result.Result env.Decl nbe.Fail × nbe.Engine}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hw : ArenaWF self.env.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl self n).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl self n).entry q = ok (r, rest)) :
+    nbe.Engine.decl self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.decl.eq_body] at h
+  unfold nbe.Engine.decl
+  obtain ⟨a, mid, hg, h⟩ := body_bind_ok h
+  have hg' : env.Environment.get_opt self.env n = ok a :=
+    env.Environment.get_opt_src hfm hq hg
+  obtain ⟨u, hu⟩ := body_prefix _ _ hg
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+  rw [hg', bind_ok]
+  cases a with
+  | none =>
+    obtain ⟨e1, mid2, hd, h⟩ := body_bind_ok h
+    have hd' : nbe.Engine.unknown_decl self n = ok e1 :=
+      nbe.Engine.unknown_decl_src hw hq1 hd
+    rw [hd', bind_ok]
+    exact (body_lift_ok h).1
+  | some val =>
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
