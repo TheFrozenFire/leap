@@ -3434,6 +3434,7 @@ theorem declare_inductive_arm_sim {reply : env.Environment → DeclMapReply}
   unfold declareInnerReply at hcall
   simp only [hid, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
   obtain ⟨⟨res, s₂⟩, hadd, hfin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  dsimp only at hfin
   cases res with
   | Ok u =>
     obtain ⟨b, sp, rs, g', hden, hsp, hrows, hchecks, hcone, hext, hrep'⟩ :=
