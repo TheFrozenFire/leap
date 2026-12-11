@@ -358,7 +358,8 @@ private theorem fresh_universe_spell_total {ev ev' : env.Environment} {ps : Slic
     (hc : ev.compact_name_intern = none) (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
     NameTablesOK ev' ∧ (∀ K ∈ spellingStrings, nameGet ev' (toStr K) = nameGet ev (toStr K)) ∧
       ev'.name_map.flat = ev.name_map.flat ∧
-      ArenaExtends ev.name_keys ev'.name_keys ∧ (NameMapTotal ev → NameMapTotal ev') := by
+      ArenaExtends ev.name_keys ev'.name_keys ∧ (NameMapTotal ev → NameMapTotal ev') ∧
+      ev'.compact_name_intern = none := by
   unfold inductive.fresh_universe at h
   obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
   have hs0' : s0 = "u" := stringOfStr_toStr (lit_fits _ (by decide)) hs0
@@ -389,7 +390,7 @@ private theorem fresh_universe_spell_total {ev ev' : env.Environment} {ps : Slic
   cases o with
   | some n0 =>
     cases Result.ok_injective h
-    exact ⟨hnt, fun _ _ => rfl, rfl, ArenaExtends.refl _, id⟩
+    exact ⟨hnt, fun _ _ => rfl, rfl, ArenaExtends.refl _, id, hc⟩
   | none =>
     obtain ⟨bytes, hbytes, h⟩ := bind_eq_ok h
     simp only [core.str.Str.as_bytes] at hbytes
@@ -401,7 +402,7 @@ private theorem fresh_universe_spell_total {ev ev' : env.Environment} {ps : Slic
     have hflat := (str_name_flat hnt hstr).2
     have hdisp : ∀ ev0 d, keyDisplay ev0 (.Str 0#u32 enc) = Result.ok (some d) → d = enc :=
       fun _ _ hd => keyDisplay_root_plain hd hne h35 hb
-    refine ⟨hnt', (fun K hK => ?_), hflat, hxk, ?_⟩
+    refine ⟨hnt', (fun K hK => ?_), hflat, hxk, ?_, str_name_compact hc hstr⟩
     · rcases hgets (toStr K) with h1 | ⟨d, hd, hdq, -⟩
       · exact h1
       · have hk : toStr K = enc := hdq.trans (hdisp _ _ hd)
@@ -418,14 +419,19 @@ theorem fresh_universe_spell {ev ev' : env.Environment} {ps : Slice U32} {n : U3
     (h : inductive.fresh_universe ev ps = Result.ok (n, ev')) :
     NameTablesOK ev' ∧ (∀ K ∈ spellingStrings, nameGet ev' (toStr K) = nameGet ev (toStr K)) ∧
       ev'.name_map.flat = ev.name_map.flat ∧ ArenaExtends ev.name_keys ev'.name_keys := by
-  obtain ⟨tables, spellings, flat, keys, _⟩ := fresh_universe_spell_total hnt hc h
+  obtain ⟨tables, spellings, flat, keys, _, _⟩ := fresh_universe_spell_total hnt hc h
   exact ⟨tables, spellings, flat, keys⟩
+
+theorem fresh_universe_compact {ev ev' : env.Environment} {ps : Slice U32} {n : U32}
+    (tables : NameTablesOK ev) (compact : ev.compact_name_intern = none)
+    (h : inductive.fresh_universe ev ps = .ok (n, ev')) : ev'.compact_name_intern = none :=
+  (fresh_universe_spell_total tables compact h).2.2.2.2.2
 
 theorem CacheTrack.fresh_universe {cap inp : parse.Input} {ev' : env.Environment} {ps : Slice U32} {n : U32}
     (T : CacheTrack cap inp) (hc : inp.env.compact_name_intern = none)
     (h : inductive.fresh_universe inp.env ps = Result.ok (n, ev')) :
     CacheTrack cap { inp with env := ev' } := by
-  obtain ⟨hnt', hsp, -, -, total⟩ := fresh_universe_spell_total T.tables hc h
+  obtain ⟨hnt', hsp, -, -, total, _⟩ := fresh_universe_spell_total T.tables hc h
   obtain ⟨hd, hcc⟩ := (fresh_universe_interns h).1
   obtain ⟨rows0, rows, hr0, hrw, S⟩ := T.track
   have hrw' : EnvRows ev' rows := hrw.kept ⟨hd, hcc⟩
