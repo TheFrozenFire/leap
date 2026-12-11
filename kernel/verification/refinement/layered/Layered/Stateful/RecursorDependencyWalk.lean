@@ -60,6 +60,265 @@ end Layered.Stateful
 
 namespace Layered.Stateful
 
+/-! ### Name sets and the count of missing names -/
+
+open Layered.Check (setMem fmLook hs_insert hs_remove hm_insert lawfulEq_u32)
+open Leap.Refinement.Fixpoint
+
+private abbrev NameSet := std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private def keysOf (s : NameSet) : List U32 := s.map.contents.entries.map Prod.fst
+
+private theorem mem_keysOf {s : NameSet} {k : U32} : setMem s k = true ↔ k ∈ keysOf s := by
+  unfold setMem fmLook keysOf
+  rw [Option.isSome_map, List.find?_isSome, List.mem_map]
+  constructor
+  · rintro ⟨p, hp, hk⟩; exact ⟨p, hp, by simpa using hk⟩
+  · rintro ⟨p, hp, rfl⟩; exact ⟨p, hp, by simp⟩
+
+/-- The number of names in a set. -/
+private def card (s : NameSet) : Nat := s.map.contents.entries.length
+
+private theorem card_eq (s : NameSet) : card s = (keysOf s).toFinset.card := by
+  rw [card, keysOf, List.toFinset_card_of_nodup s.map.contents.unique, List.length_map]
+
+private theorem card_update {s s' : NameSet} {k : U32} (v : Bool)
+    (h : ∀ q, setMem s' q = Function.update (setMem s) k v q) :
+    (keysOf s').toFinset = if v then insert k (keysOf s).toFinset else (keysOf s).toFinset.erase k := by
+  ext q
+  rw [List.mem_toFinset, ← mem_keysOf, h]
+  by_cases hq : q = k
+  · subst hq; cases v <;> simp
+  · cases v <;> simp [Function.update_of_ne hq, hq, ← mem_keysOf]
+
+private theorem ins_spec {s s' : NameSet} {k : U32} {b : Bool}
+    (h : std.collections.hash.set.HashSet.insert core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher s k = Result.ok (b, s')) :
+    b = !setMem s k ∧ (∀ q, setMem s' q = true ↔ q = k ∨ setMem s q = true) ∧
+      card s' = card s + (if b then 1 else 0) := by
+  have hm := hs_insert _ _ _ lawfulEq_u32 h
+  have hb : b = !setMem s k := by
+    unfold std.collections.hash.set.HashSet.insert at h
+    obtain ⟨⟨old, m1⟩, hm1, h⟩ := bind_eq_ok h
+    have hold := (hm_insert _ _ _ lawfulEq_u32 hm1).2
+    have := (Prod.mk.inj (Result.ok_injective h)).1
+    subst this hold
+    simp [setMem]
+  refine ⟨hb, fun q => ?_, ?_⟩
+  · rw [hm]
+    by_cases hq : q = k
+    · subst hq; simp
+    · simp [Function.update_of_ne hq, hq]
+  · rw [card_eq, card_eq, card_update (s := s) (s' := s') (k := k) true (fun q => by rw [hm])]
+    subst hb
+    cases hk : setMem s k
+    · have : k ∉ (keysOf s).toFinset := by simpa [← mem_keysOf] using hk
+      simp [Finset.card_insert_eq_ite, this]
+    · have : k ∈ (keysOf s).toFinset := by simpa [← mem_keysOf] using hk
+      simp [Finset.card_insert_eq_ite, this]
+
+private theorem rem_spec {s s' : NameSet} {k : U32} {b : Bool}
+    (h : std.collections.hash.set.HashSet.remove core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher (core.borrow.Borrow.Blanket U32)
+      U32.Insts.CoreHashHash core.cmp.EqU32 s k = Result.ok (b, s')) :
+    b = setMem s k ∧ (∀ q, setMem s' q = true ↔ q ≠ k ∧ setMem s q = true) ∧
+      card s' + (if b then 1 else 0) = card s := by
+  obtain ⟨hm, hb⟩ := hs_remove _ _ _ lawfulEq_u32 h
+  refine ⟨hb, fun q => ?_, ?_⟩
+  · rw [hm]
+    by_cases hq : q = k
+    · subst hq; simp
+    · simp [Function.update_of_ne hq, hq]
+  · rw [card_eq, card_eq, card_update (s := s) (s' := s') (k := k) false (fun q => by rw [hm])]
+    subst hb
+    cases hk : setMem s k
+    · have : k ∉ (keysOf s).toFinset := by simpa [← mem_keysOf] using hk
+      simp [Finset.erase_eq_self.mpr this]
+    · have : k ∈ (keysOf s).toFinset := by simpa [← mem_keysOf] using hk
+      simp [Finset.card_erase_of_mem this]
+      have : 0 < (keysOf s).toFinset.card := Finset.card_pos.mpr ⟨k, this⟩
+      omega
+
+/-- The count of missing names is the size of the set of needed names. -/
+private def Counted (needed : NameSet) (missing : Usize) : Prop := missing.val = card needed
+
+private theorem resolve_spec {needed needed' : NameSet} {missing missing' : Usize} {n : U32}
+    (hc : Counted needed missing)
+    (h : inductive.dependencies.resolve needed missing n = Result.ok (missing', needed')) :
+    Counted needed' missing' ∧ (∀ q, setMem needed' q = true ↔ q ≠ n ∧ setMem needed q = true) := by
+  unfold inductive.dependencies.resolve at h
+  obtain ⟨⟨b, n1⟩, hr, h⟩ := bind_eq_ok h
+  obtain ⟨hb, hmem, hcard⟩ := rem_spec hr
+  unfold Counted at hc
+  cases b with
+  | true =>
+    simp only [↓reduceIte, lift, bind_ok] at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    refine ⟨?_, hmem⟩
+    simp only [↓reduceIte] at hcard
+    have h1 : (1#usize).val ≤ missing.val := by simp; omega
+    unfold Counted
+    have hw := Leap.Refinement.Models.uscalar_wrapping_sub_val missing 1#usize h1
+    erw [hw]
+    simp; omega
+  | false =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    refine ⟨?_, hmem⟩
+    simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at hcard
+    unfold Counted
+    rw [hc, hcard]
+
+/-! ### Resolving the needed names directly -/
+
+private theorem slice_mem {α : Type} {s : Slice α} {i : Usize} {x : α}
+    (h : Slice.index_usize s i = Result.ok x) : x ∈ s.val := by
+  obtain ⟨hlt, rfl⟩ := Leap.Refinement.Models.slice_index_val h
+  exact List.getElem_mem hlt
+
+/-- Every collected name is still needed or already accounted for by `R`, and `missing` counts the
+needed set. -/
+private def ResInv (L : List U32) (R : U32 → Prop) (needed : NameSet) (missing : Usize) : Prop :=
+  Counted needed missing ∧ ∀ n ∈ L, setMem needed n = true ∨ R n
+
+private theorem ResInv.resolve {L : List U32} {R : U32 → Prop} {needed needed' : NameSet}
+    {missing missing' : Usize} {x : U32} (hi : ResInv L R needed missing) (hx : R x)
+    (h : inductive.dependencies.resolve needed missing x = Result.ok (missing', needed')) :
+    ResInv L R needed' missing' := by
+  obtain ⟨hc, hm⟩ := resolve_spec hi.1 h
+  refine ⟨hc, fun n hn => ?_⟩
+  rcases hi.2 n hn with h1 | h1
+  · by_cases hnx : n = x
+    · subst hnx; exact .inr hx
+    · exact .inl ((hm n).2 ⟨hnx, h1⟩)
+  · exact .inr h1
+
+private theorem loop3_spec {L : List U32} {R : U32 → Prop} (recs : Slice env.Decl)
+    (hR : ∀ d ∈ recs.val, R d.name) :
+    ∀ i needed missing out, inductive.dependencies.check_loop3 recs i needed missing = Result.ok out →
+      ResInv L R needed missing → ResInv L R out.1 out.2 := by
+  partial_induct inductive.dependencies.check_loop3
+  intro loop ih i needed missing out h hinv
+  dsimp only at h
+  split at h
+  · obtain ⟨d, hd, h⟩ := bind_eq_ok h
+    obtain ⟨⟨m1, n1⟩, hres, h⟩ := bind_eq_ok h
+    obtain ⟨i2, -, h⟩ := bind_eq_ok h
+    exact ih _ _ _ _ h (hinv.resolve (hR d (slice_mem hd)) hres)
+  · cases Result.ok_injective h; exact hinv
+
+private theorem loop4_spec {L : List U32} {R : U32 → Prop} (inds : Slice inductive.Ind)
+    (hR : ∀ x ∈ inds.val, R x.d.name) :
+    ∀ i needed missing out, inductive.dependencies.check_loop4 inds i needed missing = Result.ok out →
+      ResInv L R needed missing → ResInv L R out.1 out.2 := by
+  partial_induct inductive.dependencies.check_loop4
+  intro loop ih i needed missing out h hinv
+  dsimp only at h
+  split at h
+  · obtain ⟨d, hd, h⟩ := bind_eq_ok h
+    obtain ⟨⟨m1, n1⟩, hres, h⟩ := bind_eq_ok h
+    obtain ⟨i2, -, h⟩ := bind_eq_ok h
+    exact ih _ _ _ _ h (hinv.resolve (hR d (slice_mem hd)) hres)
+  · cases Result.ok_injective h; exact hinv
+
+private theorem loop5_spec {L : List U32} {R : U32 → Prop} (ctors : Slice inductive.Ctor)
+    (hR : ∀ x ∈ ctors.val, R x.d.name) :
+    ∀ i needed missing out, inductive.dependencies.check_loop5 ctors i needed missing = Result.ok out →
+      ResInv L R needed missing → ResInv L R out.1 out.2 := by
+  partial_induct inductive.dependencies.check_loop5
+  intro loop ih i needed missing out h hinv
+  dsimp only at h
+  split at h
+  · obtain ⟨d, hd, h⟩ := bind_eq_ok h
+    obtain ⟨⟨m1, n1⟩, hres, h⟩ := bind_eq_ok h
+    obtain ⟨i2, -, h⟩ := bind_eq_ok h
+    exact ih _ _ _ _ h (hinv.resolve (hR d (slice_mem hd)) hres)
+  · cases Result.ok_injective h; exact hinv
+
+private theorem array_mem {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x : α}
+    (h : Array.index_usize a i = Result.ok x) : x ∈ a.val := by
+  unfold Array.index_usize at h
+  split at h
+  · simp at h
+  · rename_i y hy
+    cases Result.ok_injective h
+    exact List.mem_of_getElem? hy
+
+private theorem loop2_spec {L : List U32} {R : U32 → Prop} (natives : Array (Option U32) 5#usize)
+    (hR : ∀ x, some x ∈ natives.val → R x) :
+    ∀ i needed missing out, inductive.dependencies.check_loop2 natives i needed missing = Result.ok out →
+      ResInv L R needed missing → ResInv L R out.1 out.2 := by
+  partial_induct inductive.dependencies.check_loop2
+  intro loop ih i needed missing out h hinv
+  obtain ⟨sl, -, h⟩ := bind_eq_ok h
+  dsimp only at h
+  split at h
+  · obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    obtain ⟨⟨m1, n1⟩, hres, h⟩ := bind_eq_ok h
+    obtain ⟨i2, -, h⟩ := bind_eq_ok h
+    refine ih _ _ _ _ h ?_
+    unfold inductive.dependencies.resolve_known_name at hres
+    cases o with
+    | none => cases Result.ok_injective hres; exact hinv
+    | some x => exact hinv.resolve (hR x (array_mem ho)) hres
+  · cases Result.ok_injective h; exact hinv
+
+private theorem vec_mem_index {v : alloc.vec.Vec U32} {i : Usize} {x : U32}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) v i = Result.ok x) :
+    v.val[i.val]? = some x := by
+  rw [alloc.vec.Vec.index_slice_index] at h
+  obtain ⟨hi, rfl⟩ := Leap.Refinement.Models.vec_index_val h
+  exact List.getElem?_eq_getElem hi
+
+/-- Collecting the walk's names into the needed set. -/
+private theorem loop1_spec (names : alloc.vec.Vec U32) :
+    ∀ i needed missing out, inductive.dependencies.check_loop1 i needed missing names = Result.ok out →
+      Counted needed missing → (∀ j x, j < i.val → names.val[j]? = some x → setMem needed x = true) →
+      Counted out.1 out.2 ∧ ∀ x ∈ names.val, setMem out.1 x = true := by
+  partial_induct inductive.dependencies.check_loop1
+  intro loop ih i needed missing out h hc hpre
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    obtain ⟨x, hx, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b, n1⟩, hins, h⟩ := bind_eq_ok h
+    obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    obtain ⟨hb, hmem, hcard⟩ := ins_spec hins
+    have hlen : i.val < names.val.length := by
+      have := hlt; simp only [alloc.vec.Vec.len, UScalar.lt_equiv] at this ⊢; scalar_tac
+    have hi2v : i2.val = i.val + 1 := by
+      simp only [lift] at hi2
+      cases Result.ok_injective hi2
+      exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+        have : names.val.length ≤ Usize.max := names.property
+        simp; omega)
+    refine ih _ _ _ _ h ?_ ?_
+    · unfold Counted at hc ⊢
+      have hbound : card n1 ≤ Usize.max := n1.map.sizeBound
+      cases b with
+      | true =>
+        simp only [↓reduceIte] at hm1 hcard
+        cases Result.ok_injective hm1
+        rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by simp; omega)]
+        simp; omega
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hm1 hcard
+        cases Result.ok_injective hm1
+        omega
+    · intro j y hj hy
+      rcases Nat.lt_succ_iff_lt_or_eq.mp (hi2v ▸ hj) with hj | rfl
+      · exact (hmem y).2 (.inr (hpre j y hj hy))
+      · rw [vec_mem_index hx] at hy
+        cases hy
+        exact (hmem _).2 (.inl rfl)
+  · rename_i hge
+    cases Result.ok_injective h
+    refine ⟨hc, fun x hx => ?_⟩
+    obtain ⟨j, hj, hjx⟩ := List.getElem_of_mem hx
+    have : ¬ (i.val < names.val.length) := by
+      have := hge; simp only [alloc.vec.Vec.len, UScalar.lt_equiv] at this ⊢; scalar_tac
+    exact hpre j x (by omega) (by rw [List.getElem?_eq_getElem hj, hjx])
+
 theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
   sorry
 
