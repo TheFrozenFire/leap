@@ -541,75 +541,51 @@ theorem decodeArtifactTables_mono {n n' : Nat} {bs : List UInt8}
     {x : List Nat × List (Nat × Nat) × List Nat × List Leap.Image.BootRow}
     (hle : n ≤ n') (h : Leap.Image.decodeArtifactTables n bs = some x) :
     Leap.Image.decodeArtifactTables n' bs = some x := by
-  have readIdMono : ∀ {s : List UInt8} {a : Nat} {r : List UInt8},
-      (Leap.Image.readId n).run s = some (a, r) → (Leap.Image.readId n').run s = some (a, r) := by
-    intro s a r hid
+  have readIdMono : ∀ {s : List UInt8} {p : Nat × List UInt8},
+      (Leap.Image.readId n).run s = some p → (Leap.Image.readId n').run s = some p := by
+    intro s p hid
     unfold Leap.Image.readId at hid ⊢
     simp only [StateT.run_bind, Option.bind_eq_bind] at hid ⊢
-    cases hu : (Leap.Image.readU32).run s with
-    | none => rw [hu] at hid; cases hid
-    | some p =>
-      rw [hu] at hid ⊢
-      dsimp only at hid ⊢
-      split at hid
-      · cases hid
-      · rename_i hlt
-        have hlt' : ¬ p.1 ≥ n' := by omega
-        rw [if_neg hlt']
-        exact hid
-  have readRowMono : ∀ {s : List UInt8} {row : Leap.Image.BootRow} {r : List UInt8},
-      (Leap.Image.readRow n).run s = some (row, r) →
-      (Leap.Image.readRow n').run s = some (row, r) := by
-    intro s row r hrow
+    obtain ⟨q, hq, hid⟩ := Option.bind_eq_some_iff.mp hid
+    rw [hq, Option.bind_some]
+    split at hid
+    · cases hid
+    · rename_i hlt
+      rw [ite_eq_right (show ¬ q.1 ≥ n' by omega)]
+      exact hid
+  have readRowMono : ∀ {s : List UInt8} {p : Leap.Image.BootRow × List UInt8},
+      (Leap.Image.readRow n).run s = some p → (Leap.Image.readRow n').run s = some p := by
+    intro s p hrow
     unfold Leap.Image.readRow at hrow ⊢
     simp only [StateT.run_bind, Option.bind_eq_bind] at hrow ⊢
-    cases h1 : (Leap.Image.readId n).run s with
-    | none => rw [h1] at hrow; cases hrow
-    | some p1 =>
-      rw [h1] at hrow; rw [readIdMono h1]; dsimp only at hrow ⊢
-      cases h2 : (Leap.Image.readId n).run p1.2 with
-      | none => rw [h2] at hrow; cases hrow
-      | some p2 =>
-        rw [h2] at hrow; rw [readIdMono h2]; exact hrow
-  have mapMMono : ∀ (xs : List Nat) {s : List UInt8} {rows : List Leap.Image.BootRow} {r : List UInt8},
-      (xs.mapM (fun _ => Leap.Image.readRow n)).run s = some (rows, r) →
-      (xs.mapM (fun _ => Leap.Image.readRow n')).run s = some (rows, r) := by
+    obtain ⟨q1, hq1, hrow⟩ := Option.bind_eq_some_iff.mp hrow
+    obtain ⟨q2, hq2, hrow⟩ := Option.bind_eq_some_iff.mp hrow
+    rw [readIdMono hq1, Option.bind_some, readIdMono hq2, Option.bind_some]
+    exact hrow
+  have mapMMono : ∀ (xs : List Nat) {s : List UInt8} {p : List Leap.Image.BootRow × List UInt8},
+      (xs.mapM (fun _ => Leap.Image.readRow n)).run s = some p →
+      (xs.mapM (fun _ => Leap.Image.readRow n')).run s = some p := by
     intro xs
     induction xs with
-    | nil => intro _ _ _ hm; exact hm
+    | nil => intro _ _ hm; exact hm
     | cons _ tl ih =>
-      intro s rows r hm
+      intro s p hm
       simp only [List.mapM_cons, StateT.run_bind, Option.bind_eq_bind] at hm ⊢
-      cases hr : (Leap.Image.readRow n).run s with
-      | none => rw [hr] at hm; cases hm
-      | some p1 =>
-        rw [hr] at hm; rw [readRowMono hr]; dsimp only at hm ⊢
-        cases ht : (tl.mapM (fun _ => Leap.Image.readRow n)).run p1.2 with
-        | none => rw [ht] at hm; cases hm
-        | some p2 =>
-          rw [ht] at hm; rw [ih ht]; exact hm
+      obtain ⟨q1, hq1, hm⟩ := Option.bind_eq_some_iff.mp hm
+      obtain ⟨q2, hq2, hm⟩ := Option.bind_eq_some_iff.mp hm
+      rw [readRowMono hq1, Option.bind_some, ih hq2, Option.bind_some]
+      exact hm
   unfold Leap.Image.decodeArtifactTables at h ⊢
   simp only [StateT.run_bind, Option.bind_eq_bind] at h ⊢
-  cases h1 : (Leap.Image.readU32Table).run bs with
-  | none => rw [h1] at h; cases h
-  | some p1 =>
-    rw [h1] at h ⊢; dsimp only at h ⊢
-    cases h2 : (Leap.Image.readLevelTable).run p1.2 with
-    | none => rw [h2] at h; cases h
-    | some p2 =>
-      rw [h2] at h ⊢; dsimp only at h ⊢
-      cases h3 : (Leap.Image.readU32Table).run p2.2 with
-      | none => rw [h3] at h; cases h
-      | some p3 =>
-        rw [h3] at h ⊢; dsimp only at h ⊢
-        cases h4 : (Leap.Image.readCount 44).run p3.2 with
-        | none => rw [h4] at h; cases h
-        | some p4 =>
-          rw [h4] at h ⊢; dsimp only at h ⊢
-          cases h5 : ((List.range p4.1).mapM (fun _ => Leap.Image.readRow n)).run p4.2 with
-          | none => rw [h5] at h; cases h
-          | some p5 =>
-            rw [h5] at h; rw [mapMMono _ h5]; exact h
+  obtain ⟨⟨v, rest⟩, hgo, htail⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨q1, hq1, hgo⟩ := Option.bind_eq_some_iff.mp hgo
+  obtain ⟨q2, hq2, hgo⟩ := Option.bind_eq_some_iff.mp hgo
+  obtain ⟨q3, hq3, hgo⟩ := Option.bind_eq_some_iff.mp hgo
+  obtain ⟨q4, hq4, hgo⟩ := Option.bind_eq_some_iff.mp hgo
+  obtain ⟨q5, hq5, hgo⟩ := Option.bind_eq_some_iff.mp hgo
+  rw [hq1, Option.bind_some, hq2, Option.bind_some, hq3, Option.bind_some, hq4, Option.bind_some,
+    mapMMono _ hq5, Option.bind_some, hgo, Option.bind_some]
+  exact htail
 
 /-- Full view-layer simulation invariant replacing `ViewsIdle` (`stateful-layer-m6.md` §5.1):
 ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
