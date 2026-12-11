@@ -760,13 +760,91 @@ theorem worker_catch_shared_soundP
   intro calls rs start out tail hnext
   exact body_prefix _ _ (MBody.evalWith_ofBody_ok hnext)
 
+private theorem store_default_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {st : nbe.Store}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default
+      b.eval b.entry q = .ok (st, rest)) :
+    nbe.Store.Insts.CoreDefaultDefault.default = .ok st := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.eq_body] at run
+  obtain ⟨_, _, universeRun, tailRun⟩ := body_bind_ok run
+  have source := Leap.Host.Transfer.universes_default_src legal universeRun
+  obtain ⟨tail, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
+  unfold nbe.Store.Insts.CoreDefaultDefault.default
+  rw [source, bind_ok]
+  exact tail
+
+private theorem worker_panic_outcome {o : Option InputId} {s₀ : parse.Input}
+    {rows : U32 → Option env.Decl} {batch : parse.Batch}
+    {st : nbe.Store} {idx : Usize} {err : error_ast.Error error.Diagnostic}
+    {large : Bool}
+    (fresh : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
+    (plain : errorStorage err = none) :
+    WorkerOutcomeOKP o s₀ rows batch
+      (.Err (idx, err), st, large, true, alloc.vec.Vec.new _) := by
+  obtain ⟨_, _, empty, untagged⟩ := store_default_spec fresh
+  refine ⟨storePhysOK_default fresh, .inl ⟨untagged, (fun _ _ _ mem => by simp [empty] at mem), ?_⟩,
+    by simp [CoveredJobsCheckedP, alloc.vec.Vec.new], ?_⟩
+  · intro W reader
+    exact ⟨st.native, (store_default_inv fresh).1⟩
+  · intro i e he
+    cases he
+    simp [ErrorPhysOK, plain]
+
 /-- rep §4, frame §4, plan §4 row 5: the work `dispatch_batch` hands out runs to a checked outcome on every legal run
 (the generated `Work.run` enters `worker_entry`, whose caught run is the worker closure's, `worker_catch_*_soundP`). -/
 theorem work_run_soundP {o : Option InputId} {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {batch : parse.Batch} {work : parse.Work}
     (hrep : Rep s₀ k g ctr) (hready : WorkReady s₀ g batch work) :
     WorkRunsOK o s₀ g.rows batch work := by
-  sorry
+  intro σ σ' q outcome b _ legal run
+  rcases hready with ⟨jobs, order, env, jobsSub, terms, names, fork, rows, envNames, keys, snap,
+    store, pool, checked⟩
+  change (Twin.Body.Kernel.parse.Work.run work).eval
+    (Twin.Body.Kernel.parse.Work.run work).entry q = _ at run
+  rw [Twin.Body.Kernel.parse.Work.run.eq_body] at run
+  generalize hs : work.share = share at run
+  cases share <;> dsimp only at run
+  all_goals
+    obtain ⟨ev, hev, run⟩ := body_bind_lift_ok run
+    obtain ⟨js, hjs, run⟩ := body_bind_lift_ok run
+    obtain ⟨os, hos, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    have envRead : work.env = ev := Result.ok_injective hev
+    have jobsRead : work.jobs = js := Result.ok_injective hjs
+    have orderRead : work.order = os := Result.ok_injective hos
+    subst ev js os
+    first
+    | rw [Twin.Body.Kernel.parse.worker_entry.i463611463.LeapRefinement.Host.Twin.Bodies.L037_0.eq_body] at run
+    | rw [Twin.Body.Kernel.parse.worker_entry.i443521468.LeapRefinement.Host.Twin.Bodies.L037_0.eq_body] at run
+  all_goals
+    obtain ⟨base, cp, run⟩ := body_bind_lift_ok run
+    obtain ⟨budget, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨reply, rest, read, tail⟩ := body_bind_ok run
+    obtain ⟨ticket, rfl⟩ := body_read_ok read
+    cases legal with
+    | cons hreply hrest =>
+      cases hreply with
+      | catchOk caught caughtRun =>
+        obtain ⟨hout, _⟩ := Leap.Host.PureRun.body_lift_ok tail
+        cases Result.ok_injective hout
+        rw [WorkerOutcomeOKP, ← jobs, ← order, ← env]
+        have caughtLegal := Leap.Host.PureRun.SimpleReplies.allLegal caught
+        first
+        | have sound := worker_catch_cursor_soundP (hrun := caughtRun) (hrep := hrep) (hq := caughtLegal)
+        | have sound := worker_catch_shared_soundP (hrun := caughtRun) (hrep := hrep) (hq := caughtLegal)
+        have result := sound (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using jobsSub)
+          terms names fork rows envNames keys snap store pool cp
+          (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using checked)
+        simpa only [alloc.vec.Vec.deref, Slice.from_val] using result
+      | catchErr =>
+        obtain ⟨err, errSrc, tail⟩ := body_bind_lift_ok tail
+        obtain ⟨st, _, defaultRun, tail⟩ := body_bind_ok tail
+        obtain ⟨hout, _⟩ := Leap.Host.PureRun.body_lift_ok tail
+        cases Result.ok_injective hout
+        exact worker_panic_outcome (store_default_src (Leap.Host.PureRun.SimpleReplies.allLegal hrest) defaultRun)
+          (error_str_fact s₀.t errSrc)
 
 /-! ### Dispatch, settlement and recheck -/
 
@@ -1863,14 +1941,8 @@ private theorem release_values_src {o : Option InputId} {q rest : Cursor pureSig
   obtain ⟨⟨native, _⟩, hn, afterNative⟩ := body_bind_lift_ok hrun
   obtain ⟨⟨signatures, _⟩, hs, afterSigs⟩ := body_bind_lift_ok afterNative
   obtain ⟨clean, mid, cleanRun, tailRun⟩ := body_bind_ok afterSigs
-  unfold Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default at cleanRun
-  obtain ⟨freshU, mid', universeRun, afterUniverses⟩ := body_bind_ok cleanRun
-  have universeSource := Leap.Host.Transfer.universes_default_src hq universeRun
-  obtain ⟨cleanTail, _⟩ := Leap.Host.PureRun.body_lift_ok afterUniverses
+  have cleanSource := store_default_src hq cleanRun
   obtain ⟨endEq, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
-  have cleanSource : nbe.Store.Insts.CoreDefaultDefault.default = .ok clean := by
-    unfold nbe.Store.Insts.CoreDefaultDefault.default
-    rwa [universeSource, bind_ok]
   unfold nbe.Store.release_values
   simp only [hn, hs, cleanSource, bind_ok]
   exact endEq
