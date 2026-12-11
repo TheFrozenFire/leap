@@ -276,4 +276,88 @@ theorem Run.runsOf_of_steps (r : Run b H)
   rw [r.start.public, HostState.empty_toSimple] at h0
   exact h0
 
+
+/-! ### Obligation 0: the matching enter -/
+
+/-- The last element of a strictly increasing list is above each of its elements. -/
+theorem le_getLastD_of_mem {l : List Nat} (hs : l.Pairwise (· < ·)) {x : Nat} (hx : x ∈ l) (d : Nat) :
+    x ≤ l.getLastD d := by
+  induction l using List.reverseRecOn with
+  | nil => cases hx
+  | append_singleton l z _ =>
+    rw [List.getLastD_eq_getLast?, List.getLast?_concat, Option.getD_some]
+    rcases List.mem_append.mp hx with hx | hx
+    · exact Nat.le_of_lt ((List.pairwise_append.mp hs).2.2 x hx z (List.mem_singleton_self z))
+    · rw [List.mem_singleton.mp hx]
+
+theorem getLastD_mem {l : List Nat} (hne : l ≠ []) (d : Nat) : l.getLastD d ∈ l := by
+  rw [List.getLastD_eq_getLast?, List.getLast?_eq_getLast hne, Option.getD_some]
+  exact List.getLast_mem hne
+
+/-- The enter position of a returned call is its matching entry: the same activation, call and operands, with no
+public entry or return of that activation in between (the caller's pairing). -/
+theorem Run.enterPos_matches (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} (hj : j < r.log.length)
+    {act : Activation r.p} {c : Call} {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
+    (hl : r.log[j] = ⟨act, .leaveABI c a ret out⟩) :
+    r.enterPos j < j ∧ r.log[r.enterPos j]? = some ⟨act, .enterABI c a⟩ ∧
+      ∀ e, r.enterPos j < e → e < j → ∀ l, r.log[e]? = some l → l.activation = act → l.isABI = false := by
+  have hpre : r.log.take j ++ [r.log[j]] <+: r.log := by
+    rw [← List.take_succ_eq_append_getElem hj]; exact List.take_prefix _ _
+  obtain ⟨-, prior, inner, hsplit, hinner⟩ := hc.2.1 _ _ hpre c a ret out (by rw [hl])
+  rw [hl] at hsplit
+  dsimp only at hsplit hinner
+  have hlen : prior.length < j := by
+    have := congrArg List.length hsplit
+    simp at this
+    have hj' : (r.log.take j).length = j := by simp; omega
+    omega
+  have hat : ∀ e, e < j → r.log[e]? = (r.log.take j)[e]? := fun e he => by
+    rw [List.getElem?_take]; simp [he]
+  have henter : r.log[prior.length]? = some ⟨act, .enterABI c a⟩ := by
+    rw [hat _ hlen, hsplit]; simp
+  have hbetween : ∀ e, prior.length < e → e < j → ∀ l, r.log[e]? = some l → l.activation = act → l.isABI = false := by
+    intro e h1 h2 l hle hact
+    rw [hat _ h2, hsplit, List.getElem?_append_right (by omega)] at hle
+    have hidx : e - prior.length = (e - prior.length - 1) + 1 := by omega
+    rw [hidx, List.getElem?_cons_succ] at hle
+    exact hinner l (List.mem_of_getElem? hle) (by rw [hl]; exact hact)
+  -- the filtered positions are exactly the matching enter
+  set q : Nat → Bool := fun e =>
+    match r.log[e]?, r.log[j]? with
+    | some l, some l' =>
+      match l.observation, l'.observation with
+      | .enterABI .., .leaveABI .. => decide (l.activation = l'.activation)
+      | _, _ => false
+    | _, _ => false
+  have hq0 : q prior.length = true := by
+    simp only [q, henter, List.getElem?_eq_getElem hj, hl]; simp
+  have hqgt : ∀ e, prior.length < e → e < j → q e = false := by
+    intro e h1 h2
+    simp only [q]
+    cases hle : r.log[e]? with
+    | none => rfl
+    | some l =>
+      simp only [List.getElem?_eq_getElem hj, hl]
+      obtain ⟨act', obs⟩ := l
+      cases obs <;> try rfl
+      case enterABI c' a' =>
+        simp only [decide_eq_false_iff_not]
+        intro hact
+        have := hbetween e h1 h2 _ hle hact
+        simp [Label.isABI] at this
+  have hmem : prior.length ∈ (List.range j).filter q := by simp [hlen, hq0]
+  have hsorted : ((List.range j).filter q).Pairwise (· < ·) := (List.pairwise_lt_range).filter _
+  have hle1 := le_getLastD_of_mem hsorted hmem 0
+  have hlast := getLastD_mem (List.ne_nil_of_mem hmem) 0
+  have hlast' := List.mem_filter.mp hlast
+  have heq : r.enterPos j = prior.length := by
+    change ((List.range j).filter q).getLastD 0 = prior.length
+    by_contra hne
+    have hgt : prior.length < ((List.range j).filter q).getLastD 0 := by omega
+    have := hqgt _ hgt (List.mem_range.mp hlast'.1)
+    rw [hlast'.2] at this
+    cases this
+  rw [heq]
+  exact ⟨hlen, henter, hbetween⟩
+
 end Leap.EndStatement
