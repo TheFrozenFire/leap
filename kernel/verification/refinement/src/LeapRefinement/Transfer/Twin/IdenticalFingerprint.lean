@@ -231,7 +231,7 @@ private theorem fingerprint_level_src {o : Option InputId}
     fp.level terms ev root = ok out :=
   fingerprint_level_src_aux
     (fun legal rd => arena_index_transfer .Univ levels.base legal rd)
-    (fun legal rd => env.Environment.name_key_src keys legal rd) hq h
+    (fun legal rd => env.Environment.name_key_src keys.base legal rd) hq h
 
 private abbrev FingerprintResult :=
   core.result.Result U128 (error_ast.Error error.Diagnostic) × declaration.identical.Fingerprints
