@@ -1886,7 +1886,7 @@ theorem unannotated_phys_frame {ck ck' : check.Checker} {ty ty' : U32}
 unsafe/partial definitions and level-count mismatches, `ExposeStepT`), preserving `EnginePhysOK`. -/
 theorem expose_head_phys_frame {ck ck' : check.Checker} {e : U32} {res : Option U32}
     {rows : U32 → Option env.Decl}
-    (hp : EnginePhysOK rows ck.en) (he : e.val < termLen ck.en.t.scope)
+    (hp : EnginePhysOK rows ck.en) (hh : EnvHandlesIn ck.en.t rows) (he : e.val < termLen ck.en.t.scope)
     (hcall : inductive.expose_head ck e = .ok (res, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ e', res = some e' → e'.val < termLen ck'.en.t.scope := by
@@ -1899,7 +1899,7 @@ theorem positive_phys_frame {ck ck' : check.Checker} {e : U32}
     {xs : alloc.vec.Vec U32} {arg : U32 × Usize}
     {r : core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl}
-    (hp : EnginePhysOK rows ck.en) (he : e.val < termLen ck.en.t.scope)
+    (hp : EnginePhysOK rows ck.en) (hh : EnvHandlesIn ck.en.t rows) (he : e.val < termLen ck.en.t.scope)
     (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
     (hls : ∀ l ∈ levels.val, l.val < arenaLen ck.en.t.u.levels)
     (hear : ∀ x ∈ earlier.val, x.val < termLen ck.en.t.scope)
@@ -1915,7 +1915,7 @@ theorem check_ctor_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.C
     {params levels names : Slice U32} {result : U32} {fields : inductive.Fields}
     {r : core.result.Result (Bool × alloc.vec.Vec (Option (U32 × Usize)))
       (error_ast.Error error.Diagnostic)}
-    (hp : EnginePhysOK rows ck.en) (hc : CtorHandlesIn ck.en.t c)
+    (hp : EnginePhysOK rows ck.en) (hh : EnvHandlesIn ck.en.t rows) (hc : CtorHandlesIn ck.en.t c)
     (hinds : ∀ ind ∈ inds.val, IndHandlesIn ck.en.t ind)
     (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
     (hls : ∀ l ∈ levels.val, l.val < arenaLen ck.en.t.u.levels)
@@ -1935,7 +1935,7 @@ theorem check_ctors_phys_frame {ck ck' : check.Checker}
     {r : core.result.Result (Bool × alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
       (error_ast.Error error.Diagnostic)}
     {rows : U32 → Option env.Decl}
-    (hp : EnginePhysOK rows ck.en)
+    (hp : EnginePhysOK rows ck.en) (hh : EnvHandlesIn ck.en.t rows)
     (hctors : ∀ c ∈ ctors.val, CtorHandlesIn ck.en.t c)
     (hinds : ∀ ind ∈ inds.val, IndHandlesIn ck.en.t ind)
     (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
@@ -3508,7 +3508,7 @@ requiring `RecursorAppWF` and in-range `rule.rhs` (`inductive.rs:2078, 2090-2096
 theorem recursor_app_check_rule_phys_frame {rows : U32 → Option env.Decl}
     {app : inductive.RecursorApp} {ck ck' : check.Checker} {rule : env.Rule}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : EnginePhysOK rows ck.en)
+    (hp : EnginePhysOK rows ck.en) (hh : EnvHandlesIn ck.en.t rows)
     (happ : RecursorAppWF ck.en.t (arenaLen ck.en.env.names) app)
     (hrhs : rule.rhs.val < termLen ck.en.t.scope ∧ rule.ctor.val < arenaLen ck.en.env.names)
     (hcall : inductive.RecursorApp.check_rule app ck rule = .ok (r, ck')) :
@@ -3521,7 +3521,7 @@ checks every rule via `recursor_app_check_rule_phys_frame`, requiring both `Decl
 theorem recursor_rules_preserve_types_phys_frame {rows : U32 → Option env.Decl}
     {ck ck' : check.Checker} {d : env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : EnginePhysOK rows ck.en)
+    (hp : EnginePhysOK rows ck.en) (hh : EnvHandlesIn ck.en.t rows)
     (hd : DeclHandlesIn ck.en.t d ∧ DeclNamesIn (arenaLen ck.en.env.names) d)
     (hcall : inductive.recursor_rules_preserve_types ck d = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
