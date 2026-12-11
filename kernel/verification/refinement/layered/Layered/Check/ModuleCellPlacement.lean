@@ -83,17 +83,17 @@ theorem nodeSame_physicalNodeV {a b : expr_ast.Node} (hs : NodeSame a b) :
 /-- Artifact term construction preserves `StorageWF`, grows `nodes`, and places a node
 with the exact same `physicalNodeV` at the returned handle. -/
 theorem construct_artifact_cell {s s' : scope_backend.Storage} {node : expr_ast.Node}
-    {poly : Bool} {key : U32} (hwf : StorageWF s)
+    {poly : Bool} {key : U32} (hwf : TermStoreWF s)
     (call : scope_backend.Storage.construct_artifact s node poly = Result.ok (some key, s')) :
-    StorageWF s' ∧ ArenaExtends s.nodes s'.nodes ∧
+    TermStoreWF s' ∧ TermArenasExtend s s' ∧
       ∃ stored, termCell s' key.val = some stored ∧ physicalNodeV stored = physicalNodeV node := by
-  obtain ⟨wf', grows, ⟨stored, hCell, hSame⟩, _, _⟩ := storage_node_spec hwf call
+  obtain ⟨wf', grows, ⟨stored, hCell, hSame⟩, _⟩ := storage_node_spec hwf call
   exact ⟨wf', grows, stored, hCell, nodeSame_physicalNodeV hSame⟩
 
 theorem TermRowsRead.nodes_extends {imports input reader rows needs literals records
     out tail outRows outNeeds outLiterals}
     (trace : TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals)
-    (hwf : StorageWF input.t.scope) :
+    (hwf : TermStoreWF input.t.scope) :
     TermArenasExtend input.t.scope out.t.scope := by
   induction trace with
   | nil => exact .refl _
@@ -106,7 +106,7 @@ in the final output store of the term-table pass. -/
 theorem TermRowsRead.cell_at {imports input reader rows needs literals records
     out tail outRows outNeeds outLiterals}
     (trace : TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals)
-    (hwf : StorageWF input.t.scope)
+    (hwf : TermStoreWF input.t.scope)
     {i : Nat} {record : TermRec} {key : U32} (selected : records[i]? = some (record, key)) :
     ∃ (atRows : parse.artifact.arena.Rows) (fields : expr_ast.Node),
       atRows = { rows with terms := atRows.terms } ∧
@@ -122,10 +122,10 @@ theorem TermRowsRead.cell_at {imports input reader rows needs literals records
     cases i with
     | zero =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj selected)
-      have restGrows : TermArenasExtend scope.nodes out.t.scope :=
+      have restGrows : TermArenasExtend scope out.t.scope :=
         restRead.nodes_extends wf'
       refine ⟨rows, node, rfl, by simp, operands, ?_⟩
-      simp only [artifactCells, restGrows _ _ hStored, Option.map_some, hSame]
+      simp only [artifactCells, restGrows.cells _ _ hStored, Option.map_some, hSame]
     | succ i =>
       obtain ⟨atRows, fields, frame, termsAt, nodeAt, cellAt⟩ :=
         ih wf' (by simpa using selected)
@@ -178,7 +178,7 @@ theorem artifactCells_level_mono {a b : parse.Input} (hGrow : ArenaExtends a.t.u
   rw [hGrow i u hu, Option.map_some]
 
 theorem artifactCells_node_mono {a b : parse.Input}
-    (hGrow : TermArenasExtend a.t.scope b.t.scope)
+    (hGrow : TermCellsExtends a.t.scope b.t.scope)
     {i : Nat} {cell : NodeView Nat} (h : (artifactCells a).node i = some cell) :
     (artifactCells b).node i = some cell := by
   simp only [artifactCells] at h ⊢
