@@ -1627,4 +1627,93 @@ theorem Body.expand_mutual (M : ∀ i, In i → MBody σ I In Out (Out i)) (i₀
 
 end MExpand
 
+
+/-! ### Equivalent local bodies -/
+
+section MEquiv
+
+variable {I : Type} {In Out : I → Type}
+
+/-- Two local bodies equivalent for their group: a relation of their frames that relates their entries and is a
+simulation in both directions. -/
+def MBody.Equiv (m m' : MBody Generated.signature I In Out α) : Prop :=
+  ∃ R : m.Frame → m'.Frame → Prop, R m.entry m'.entry ∧ MBody.Simulation m m' R ∧ MBody.Simulation m' m fun y x => R x y
+
+theorem MBody.Equiv.refl (m : MBody Generated.signature I In Out α) : MBody.Equiv m m :=
+  ⟨Eq, rfl, MBody.Simulation.refl m, (MBody.Simulation.refl m).of_iff fun _ _ => eq_comm⟩
+
+theorem MBody.Equiv.symm {m m' : MBody Generated.signature I In Out α} (h : MBody.Equiv m m') : MBody.Equiv m' m := by
+  obtain ⟨R, he, S, S'⟩ := h
+  exact ⟨fun y x => R x y, he, S', S⟩
+
+theorem MBody.Equiv.trans {m₁ m₂ m₃ : MBody Generated.signature I In Out α} (h₁ : MBody.Equiv m₁ m₂)
+    (h₂ : MBody.Equiv m₂ m₃) : MBody.Equiv m₁ m₃ := by
+  obtain ⟨R, he, S, S'⟩ := h₁
+  obtain ⟨R', he', T, T'⟩ := h₂
+  exact ⟨fun x z => ∃ y, R x y ∧ R' y z, ⟨_, he, he'⟩, S.trans T,
+    (T'.trans S').of_iff fun _ _ => ⟨fun ⟨y, h, h'⟩ => ⟨y, h', h⟩, fun ⟨y, h', h⟩ => ⟨y, h, h'⟩⟩⟩
+
+theorem MBody.Equiv.bind {m m' : MBody Generated.signature I In Out α} {g g' : α → MBody Generated.signature I In Out β}
+    (h : MBody.Equiv m m') (hg : ∀ v, MBody.Equiv (g v) (g' v)) : MBody.Equiv (m.bind g) (m'.bind g') := by
+  obtain ⟨R₁, h₁, S₁, S₁'⟩ := h
+  choose R₂ h₂ S₂ S₂' using hg
+  exact ⟨MBody.BindRel R₁ R₂, .inl ⟨_, _, rfl, rfl, h₁⟩, MBody.Simulation.bind S₁ S₂ h₂,
+    (MBody.Simulation.bind S₁' S₂' h₂).of_iff fun _ _ => (MBody.BindRel.flip_iff _ _).symm⟩
+
+theorem MBody.Equiv.dite {c : Prop} [Decidable c] {t t' : c → MBody Generated.signature I In Out α}
+    {e e' : ¬c → MBody Generated.signature I In Out α} (ht : ∀ h, MBody.Equiv (t h) (t' h))
+    (he : ∀ h, MBody.Equiv (e h) (e' h)) : MBody.Equiv (dite c t e) (dite c t' e') := by
+  by_cases h : c
+  · simp only [h, ↓reduceDIte]; exact ht h
+  · simp only [h, ↓reduceDIte]; exact he h
+
+theorem MBody.Equiv.of_map {m m' : MBody Generated.signature I In Out α} (F : m'.Frame → m.Frame)
+    (hentry : F m'.entry = m.entry) (hnext : ∀ y, m.next (F y) = (m'.next y).translate F .done) : MBody.Equiv m m' :=
+  ⟨fun x y => x = F y, hentry.symm, (MBody.Simulation.of_map F hnext).1, (MBody.Simulation.of_map F hnext).2⟩
+
+/-- Bodies admitting the same histories are equivalent embedded in a group. -/
+theorem MBody.Equiv.ofBody {b b' : Body Generated.signature α} (h : Body.SameHistories b b') :
+    MBody.Equiv (MBody.ofBody (I := I) (In := In) (Out := Out) b) (MBody.ofBody b') :=
+  ⟨Body.FrameSame b b', h, Body.FrameSame.simulation.ofBody, Body.FrameSame.simulation_symm.ofBody⟩
+
+/-- An embedded bind is the bind of the embeddings. -/
+theorem MBody.Equiv.ofBody_bind (b : Body Generated.signature α) (g : α → Body Generated.signature β) :
+    MBody.Equiv (MBody.ofBody (I := I) (In := In) (Out := Out) (b.bind g))
+      ((MBody.ofBody b).bind fun v => MBody.ofBody (g v)) := by
+  refine MBody.Equiv.of_map (fun x => x) rfl ?_
+  rintro (f | ⟨v, h⟩)
+  · show (Next.toMNext ((b.next f).translate Sum.inl _)) = (((Next.toMNext (b.next f)).translate Sum.inl _)).translate _ _
+    cases b.next f <;> rfl
+  · show (Next.toMNext (((g v).next h).translate _ Next.done)) =
+      (((Next.toMNext ((g v).next h)).translate _ MNext.done)).translate _ _
+    cases (g v).next h <;> rfl
+
+/-- A block of members each equivalent to the other block's admits the same histories. -/
+theorem Body.SameHistories.mutual_of_equiv {M M' : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+    (h : ∀ i x, MBody.Equiv (M i x) (M' i x)) (i₀ : I) (x₀ : In i₀) :
+    Body.SameHistories (Body.mutual M i₀ x₀) (Body.mutual M' i₀ x₀) := by
+  choose Rm hentry S S' using h
+  exact Body.SameHistories.mutual S S' hentry i₀ x₀
+
+end MEquiv
+
+section MEquivExpand
+
+variable {I : Type} {In Out : I → Type} {σ : Signature} {R : Type}
+
+theorem MBody.Equiv.expand_ofBody (b : Body σ R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    MBody.Equiv ((MBody.ofBody (I := I) (In := In) (Out := Out) b).expand op) (MBody.ofBody (b.expand op)) :=
+  ⟨_, rfl, (MBody.expand_ofBody b op).1, (MBody.expand_ofBody b op).2⟩
+
+theorem MBody.Equiv.expand_bind {β : Type} (m : MBody σ I In Out R) (g : R → MBody σ I In Out β)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    MBody.Equiv ((m.bind g).expand op) ((m.expand op).bind fun v => (g v).expand op) :=
+  ⟨_, rfl, (MBody.expand_bind m g op).1, (MBody.expand_bind m g op).2⟩
+
+theorem MBody.Equiv.expand_call (j : I) (a : In j) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    MBody.Equiv ((MBody.call (σ := σ) (Out := Out) j a).expand op) (MBody.call j a) :=
+  ⟨_, rfl, (MBody.expand_call j a op).1, (MBody.expand_call j a op).2⟩
+
+end MEquivExpand
+
 end Leap.Host.Occurrence
