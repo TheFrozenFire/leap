@@ -1428,4 +1428,202 @@ theorem MBody.Simulation.of_map {m m' : MBody Generated.signature I In Out α} (
 
 end MBodyRules
 
+
+/-! ### Expanding local bodies and mutual blocks -/
+
+section MExpand
+
+variable {I : Type} {In Out : I → Type} {σ : Signature} {R : Type}
+
+/-- The frames of an expanded local body: the local frame, or an operation in progress with the local continuation. -/
+inductive MExpandFrame (m : MBody σ I In Out R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    Type where
+  | caller (f : m.Frame)
+  | inOp (k : σ.Site) (a : σ.Arg k) (resume : σ.Reply k → m.Frame) (g : (op k a).Frame)
+
+/-- The step of a local expansion at a caller frame: a read starts its operation, a call stays a call. -/
+def MNext.expandCaller {F G : Type} (enter : (k : σ.Site) → σ.Arg k → (σ.Reply k → F) → G) (frame : F → G) :
+    MNext σ I In Out F R → MNext Generated.signature I In Out G R
+  | .reduce f' => .reduce (frame f')
+  | .read k a resume => .reduce (enter k a resume)
+  | .call j a resume => .call j a fun v => frame (resume v)
+  | .done v => .done v
+  | .fail e => .fail e
+  | .diverge => .diverge
+  | .unwind e => .unwind e
+  | .abort e => .abort e
+
+/-- Interpret each read of a local body by the body `op k a`; calls within the group stay calls. -/
+def MBody.expand (m : MBody σ I In Out R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    MBody Generated.signature I In Out R where
+  Frame := MExpandFrame m op
+  entry := .caller m.entry
+  next
+    | .caller f => (m.next f).expandCaller (fun k a resume => .inOp k a resume (op k a).entry) .caller
+    | .inOp k a resume g =>
+      ((op k a).next g).toMNext.translate (.inOp k a resume) fun v => .reduce (.caller (resume v))
+
+variable {op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)}
+
+/-- The frames of a body's expansion as those of the embedded body's local expansion. -/
+def MBody.expandOfBodyFrame (b : Body σ R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    (MBody.ofBody (I := I) (In := In) (Out := Out) (b.expand op)).Frame → ((MBody.ofBody b).expand op).Frame
+  | .caller f => .caller f
+  | .inOp k a resume g => .inOp k a resume g
+
+/-- An embedded body's local expansion steps as the embedding of its expansion. -/
+theorem MBody.expand_ofBody (b : Body σ R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    MBody.Simulation ((MBody.ofBody (I := I) (In := In) (Out := Out) b).expand op) (MBody.ofBody (b.expand op))
+        (fun x y => x = MBody.expandOfBodyFrame b op y) ∧
+      MBody.Simulation (MBody.ofBody (b.expand op)) ((MBody.ofBody (I := I) (In := In) (Out := Out) b).expand op)
+        fun y x => x = MBody.expandOfBodyFrame b op y := by
+  refine MBody.Simulation.of_map _ ?_
+  rintro (f | ⟨k, a, resume, g⟩)
+  · show (Next.toMNext (b.next f)).expandCaller _ _ = (Next.toMNext ((b.expand op).next (.caller f))).translate _ _
+    rw [Body.expand_next_caller]
+    cases b.next f <;> rfl
+  · show (Next.toMNext ((op k a).next g)).translate _ _ =
+      (Next.toMNext ((b.expand op).next (.inOp k a resume g))).translate _ _
+    rw [Body.expand_next_inOp]
+    cases (op k a).next g <;> rfl
+
+/-- The frames of a local bind's expansion, from those of the bind of the expansions. -/
+def MBody.expandBindFrame {β : Type} (m : MBody σ I In Out R) (g : R → MBody σ I In Out β)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    ((m.expand op).bind fun v => (g v).expand op).Frame → ((m.bind g).expand op).Frame
+  | .inl (.caller f) => .caller (Sum.inl f)
+  | .inl (.inOp k a res h) => .inOp k a (fun r => Sum.inl (res r)) h
+  | .inr ⟨v, .caller h⟩ => .caller (Sum.inr ⟨v, h⟩)
+  | .inr ⟨v, .inOp k a res h⟩ => .inOp k a (fun r => Sum.inr ⟨v, res r⟩) h
+
+/-- A local bind's expansion steps as the bind of the expansions. -/
+theorem MBody.expand_bind {β : Type} (m : MBody σ I In Out R) (g : R → MBody σ I In Out β)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    MBody.Simulation ((m.bind g).expand op) ((m.expand op).bind fun v => (g v).expand op)
+        (fun x y => x = MBody.expandBindFrame m g op y) ∧
+      MBody.Simulation ((m.expand op).bind fun v => (g v).expand op) ((m.bind g).expand op)
+        fun y x => x = MBody.expandBindFrame m g op y := by
+  refine MBody.Simulation.of_map _ ?_
+  rintro ((f | ⟨k, a, res, h⟩) | ⟨v, (f | ⟨k, a, res, h⟩)⟩)
+  · show ((m.next f).translate Sum.inl _).expandCaller _ _ = (((m.next f).expandCaller _ _).translate Sum.inl _).translate _ _
+    cases m.next f <;> rfl
+  · show (Next.toMNext ((op k a).next h)).translate _ _ = ((Next.toMNext ((op k a).next h)).translate _ _).translate Sum.inl _ |>.translate _ _
+    cases (op k a).next h <;> rfl
+  · show (((g v).next f).translate _ MNext.done).expandCaller _ _ =
+      ((((g v).next f).expandCaller _ _).translate _ MNext.done).translate _ _
+    cases (g v).next f <;> rfl
+  · show (Next.toMNext ((op k a).next h)).translate _ _ =
+      (((Next.toMNext ((op k a).next h)).translate _ _).translate _ MNext.done).translate _ _
+    cases (op k a).next h <;> rfl
+
+/-- A local call's expansion is the call. -/
+theorem MBody.expand_call (j : I) (a : In j) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    MBody.Simulation ((MBody.call (σ := σ) (Out := Out) j a).expand op) (MBody.call j a)
+        (fun x y => x = MExpandFrame.caller y) ∧
+      MBody.Simulation (MBody.call j a) ((MBody.call (σ := σ) (Out := Out) j a).expand op)
+        fun y x => x = MExpandFrame.caller y := by
+  refine MBody.Simulation.of_map _ ?_
+  rintro (_ | _) <;> rfl
+
+/-- A local condition's expansion is the condition of the expansions. -/
+theorem MBody.expand_dite (c : Prop) [Decidable c] (t : c → MBody σ I In Out R) (e : ¬c → MBody σ I In Out R)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    (dite c t e).expand op = dite c (fun h => (t h).expand op) (fun h => (e h).expand op) := by
+  by_cases h : c <;> simp only [h, ↓reduceDIte]
+
+/-- A mutual block's step at a call frame, as a function of its member's local step. -/
+def Body.mutualStep {σ : Signature} (M : ∀ i, In i → MBody σ I In Out (Out i)) {i₀ c : I} (a : In c)
+    (k : Cont M i₀ c) : MNext σ I In Out (M c a).Frame (Out c) → Next σ (CallFrame M i₀) (Out i₀)
+  | .reduce f' => .reduce ⟨c, a, f', k⟩
+  | .read site a' resume => .read site a' fun reply => ⟨c, a, resume reply, k⟩
+  | .call j arg' resume => .reduce ⟨j, arg', (M j arg').entry, .cons resume k⟩
+  | .done v =>
+    match c, a, k, v with
+    | _, _, .nil, v => .done v
+    | _, _, .cons resume tail, v => .reduce ⟨_, _, resume v, tail⟩
+  | .fail e => .fail e
+  | .diverge => .diverge
+  | .unwind e => .unwind e
+  | .abort e => .abort e
+
+theorem Body.mutual_next_step {σ : Signature} (M : ∀ i, In i → MBody σ I In Out (Out i)) (i₀ : I) (x₀ : In i₀)
+    {c : I} (a : In c) (f : (M c a).Frame) (k : Cont M i₀ c) :
+    (Body.mutual M i₀ x₀).next ⟨c, a, f, k⟩ = Body.mutualStep M a k ((M c a).next f) := by
+  dsimp only [Body.mutual]
+  cases (M c a).next f with
+  | done v => cases k <;> rfl
+  | _ => rfl
+
+/-- A call stack whose suspended callers are expanded. -/
+def Cont.expand {M : ∀ i, In i → MBody σ I In Out (Out i)} {i₀ : I}
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    {c : I} → Cont M i₀ c → Cont (fun i x => (M i x).expand op) i₀ c
+  | _, .nil => .nil
+  | _, .cons r tail => .cons (fun v => .caller (r v)) (tail.expand op)
+
+/-- A frame of a mutual block's expansion and the matching frame of the block of expanded members. -/
+def Body.MutualExpandRel (M : ∀ i, In i → MBody σ I In Out (Out i)) (i₀ : I) (x₀ : In i₀)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k))
+    (x : ((Body.mutual M i₀ x₀).expand op).Frame) (y : (Body.mutual (fun i x => (M i x).expand op) i₀ x₀).Frame) :
+    Prop :=
+  ∃ (c : I) (a : In c) (k : Cont M i₀ c),
+    (∃ f, x = .caller (⟨c, a, f, k⟩ : CallFrame M i₀) ∧
+      y = (⟨c, a, .caller f, k.expand op⟩ : CallFrame (fun i x => (M i x).expand op) i₀)) ∨
+    (∃ s a' r g, x = .inOp s a' (fun v => (⟨c, a, r v, k⟩ : CallFrame M i₀)) g ∧
+      y = (⟨c, a, .inOp s a' r g, k.expand op⟩ : CallFrame (fun i x => (M i x).expand op) i₀))
+
+/-- A mutual block's expansion is the block of its expanded members. -/
+theorem Body.expand_mutual (M : ∀ i, In i → MBody σ I In Out (Out i)) (i₀ : I) (x₀ : In i₀)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    Body.SameHistories ((Body.mutual M i₀ x₀).expand op) (Body.mutual (fun i x => (M i x).expand op) i₀ x₀) := by
+  refine Body.SameHistories.of_lockstep (Body.MutualExpandRel M i₀ x₀ op) ?_ ⟨i₀, x₀, .nil, .inl ⟨_, rfl, rfl⟩⟩
+  rintro x y ⟨c, a, k, ⟨f, rfl, rfl⟩ | ⟨s, a', r, g, rfl, rfl⟩⟩
+  · have hL : ((Body.mutual M i₀ x₀).expand op).next (.caller ⟨c, a, f, k⟩) =
+        Next.expandCaller (fun k a resume => ExpandFrame.inOp k a resume (op k a).entry) ExpandFrame.caller
+          (Body.mutualStep M a k ((M c a).next f)) :=
+      (Body.expand_next_caller _ op _).trans (congrArg _ (Body.mutual_next_step M i₀ x₀ a f k))
+    have hR : (Body.mutual (fun i x => (M i x).expand op) i₀ x₀).next ⟨c, a, .caller f, k.expand op⟩ =
+        Body.mutualStep (fun i x => (M i x).expand op) a (k.expand op)
+          (((M c a).next f).expandCaller (fun k a resume => MExpandFrame.inOp k a resume (op k a).entry)
+            MExpandFrame.caller) :=
+      Body.mutual_next_step _ i₀ x₀ a (.caller f) (k.expand op)
+    rw [hL, hR]
+    cases (M c a).next f with
+    | reduce f' => exact .inl ⟨_, _, rfl, rfl, c, a, k, .inl ⟨f', rfl, rfl⟩⟩
+    | read s a' r => exact .inl ⟨_, _, rfl, rfl, c, a, k, .inr ⟨s, a', r, _, rfl, rfl⟩⟩
+    | call j a' r => exact .inl ⟨_, _, rfl, rfl, j, a', .cons r k, .inl ⟨_, rfl, rfl⟩⟩
+    | done v =>
+      cases k with
+      | nil => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+      | cons r tail => exact .inl ⟨_, _, rfl, rfl, _, _, tail, .inl ⟨_, rfl, rfl⟩⟩
+    | fail e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | diverge => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | unwind e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | abort e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+  · have hL : ((Body.mutual M i₀ x₀).expand op).next (.inOp s a' (fun v => ⟨c, a, r v, k⟩) g) =
+        ((op s a').next g).translate (ExpandFrame.inOp s a' fun v => ⟨c, a, r v, k⟩)
+          (fun v => .reduce (ExpandFrame.caller ⟨c, a, r v, k⟩)) :=
+      Body.expand_next_inOp _ op s a' _ g
+    have hR : (Body.mutual (fun i x => (M i x).expand op) i₀ x₀).next ⟨c, a, .inOp s a' r g, k.expand op⟩ =
+        Body.mutualStep (fun i x => (M i x).expand op) a (k.expand op)
+          ((Next.toMNext ((op s a').next g)).translate (MExpandFrame.inOp s a' r)
+            fun v => .reduce (MExpandFrame.caller (r v))) :=
+      Body.mutual_next_step _ i₀ x₀ a (.inOp s a' r g) (k.expand op)
+    rw [hL, hR]
+    cases (op s a').next g with
+    | reduce g' => exact .inl ⟨_, _, rfl, rfl, c, a, k, .inr ⟨s, a', r, g', rfl, rfl⟩⟩
+    | read s' a'' r' =>
+      refine .inr ⟨by intro h; cases h, rfl, ?_⟩
+      intro _ _ _ _ h1 h2 w
+      cases h1
+      cases h2
+      exact ⟨c, a, k, .inr ⟨s, a', r, r' w, rfl, rfl⟩⟩
+    | done w => exact .inl ⟨_, _, rfl, rfl, c, a, k, .inl ⟨r w, rfl, rfl⟩⟩
+    | fail e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | diverge => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | unwind e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+    | abort e => exact .inr ⟨by intro h; cases h, rfl, fun _ _ _ _ h1 => (by cases h1)⟩
+
+end MExpand
+
 end Leap.Host.Occurrence
