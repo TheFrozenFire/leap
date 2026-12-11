@@ -942,7 +942,7 @@ theorem Body.Simulation.mutual {M' : ∀ i, In i → MBody Generated.signature I
       rw [Body.mutual_next_call hm] at hx
       cases hx
       obtain ⟨n, g', hn, hsh, -, hres⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
-      obtain ⟨r', hg'⟩ := MNext.eq_call_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      obtain ⟨r', hg'⟩ := MNext.eq_call_of_shownM (j := j) (a := a') (hsh.trans (by simp [hm, MNext.shownM]))
       exact ⟨n + 1, _, (hn.mutual k').snoc (Body.mutual_next_call hg'),
         ⟨j, a', _, _, _, _, rfl, rfl, hentry j a', .cons (hres j a' r r' hm hg') hk⟩⟩
     | done v =>
@@ -954,7 +954,7 @@ theorem Body.Simulation.mutual {M' : ∀ i, In i → MBody Generated.signature I
         cases hk with
         | cons hr htail =>
           obtain ⟨n, g', hn, hsh, -, -⟩ := (S _ a).shown hR (by simp [hm, MNext.shownM])
-          have hg' := MNext.eq_done_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+          have hg' := MNext.eq_done_of_shownM (v := v) (hsh.trans (by simp [hm, MNext.shownM]))
           exact ⟨n + 1, _, (hn.mutual _).snoc (Body.mutual_next_done_cons hg'),
             ⟨_, _, _, _, _, _, rfl, rfl, hr v, htail⟩⟩
     | read => rw [Body.mutual_next_read hm] at hx; cases hx
@@ -969,7 +969,7 @@ theorem Body.Simulation.mutual {M' : ∀ i, In i → MBody Generated.signature I
     | call j a' r => rw [Body.mutual_next_call hm] at hs; simp [Next.shown] at hs
     | read s a' r =>
       obtain ⟨n, g', hn, hsh, hres, -⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
-      obtain ⟨r', hg'⟩ := MNext.eq_read_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      obtain ⟨r', hg'⟩ := MNext.eq_read_of_shownM (k := s) (a := a') (hsh.trans (by simp [hm, MNext.shownM]))
       refine ⟨n, _, hn.mutual k', by rw [Body.mutual_next_read hg', Body.mutual_next_read hm]; rfl, ?_⟩
       intro s' a'' res res' h1 h2 v
       rw [Body.mutual_next_read hm] at h1
@@ -983,14 +983,14 @@ theorem Body.Simulation.mutual {M' : ∀ i, In i → MBody Generated.signature I
       | nil =>
         cases hk
         obtain ⟨n, g', hn, hsh, -, -⟩ := (S _ a).shown hR (by simp [hm, MNext.shownM])
-        have hg' := MNext.eq_done_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+        have hg' := MNext.eq_done_of_shownM (v := v) (hsh.trans (by simp [hm, MNext.shownM]))
         refine ⟨n, _, hn.mutual .nil, by rw [Body.mutual_next_done_nil hg', Body.mutual_next_done_nil hm]; rfl, ?_⟩
         intro _ _ _ _ h1
         rw [Body.mutual_next_done_nil hm] at h1
         cases h1
     | fail e =>
       obtain ⟨n, g', hn, hsh, -, -⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
-      have hg' := MNext.eq_fail_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      have hg' := MNext.eq_fail_of_shownM (e := e) (hsh.trans (by simp [hm, MNext.shownM]))
       refine ⟨n, _, hn.mutual k', by rw [Body.mutual_next_fail hg', Body.mutual_next_fail hm]; rfl, ?_⟩
       intro _ _ _ _ h1
       rw [Body.mutual_next_fail hm] at h1
@@ -1004,14 +1004,14 @@ theorem Body.Simulation.mutual {M' : ∀ i, In i → MBody Generated.signature I
       cases h1
     | unwind e =>
       obtain ⟨n, g', hn, hsh, -, -⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
-      have hg' := MNext.eq_unwind_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      have hg' := MNext.eq_unwind_of_shownM (e := e) (hsh.trans (by simp [hm, MNext.shownM]))
       refine ⟨n, _, hn.mutual k', by rw [Body.mutual_next_unwind hg', Body.mutual_next_unwind hm]; rfl, ?_⟩
       intro _ _ _ _ h1
       rw [Body.mutual_next_unwind hm] at h1
       cases h1
     | abort e =>
       obtain ⟨n, g', hn, hsh, -, -⟩ := (S c a).shown hR (by simp [hm, MNext.shownM])
-      have hg' := MNext.eq_abort_of_shownM (hsh.trans (by simp [hm, MNext.shownM]))
+      have hg' := MNext.eq_abort_of_shownM (e := e) (hsh.trans (by simp [hm, MNext.shownM]))
       refine ⟨n, _, hn.mutual k', by rw [Body.mutual_next_abort hg', Body.mutual_next_abort hm]; rfl, ?_⟩
       intro _ _ _ _ h1
       rw [Body.mutual_next_abort hm] at h1
