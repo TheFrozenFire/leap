@@ -145,6 +145,21 @@ theorem nbe.View.mask_src {self : nbe.View} {e : U32} {own : Option InputId}
     dsimp only at h ⊢
     exact (body_lift_ok h).1
 
+/-- A returning pure run of `view_node`'s `Array U32 2` closure on a cursor of legal replies gives the source
+equation: the twin is the plain delegation `View::impl::extra`, so it is that transfer. -/
+theorem
+    nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once_src
+    {c : nbe.View.view_node.closure} {args : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Array U32 2#usize}
+    (hw : ArenaWF c.t.scope.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once c args).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once c args).entry q = ok (r, rest)) :
+    nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once c args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once.eq_body] at h
+  unfold nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+  exact nbe.View.impl.extra_src hw hq h
+
 end Leap.Host.Transfer
 
 end
