@@ -2992,8 +2992,8 @@ its rows are the ghost's rows with the fresh stage rows `ds` inserted (S0 freshn
 closed (`DeclFacts`, the semantic handoff to the next stage), the failed-level core
 (physical part, forward rows, marks, caches) holds at those rows so that a refusing stage hands `IndFailCore` to the
 frames (`BlockStageInv.failCore`), the checker store `checks` is the `stage_store` one or one a checker left over the
-same terms (physically and as a `StoreInv` at every native world, as `stage_store_inv` consumes it), the base
-verdicts are held (`stage_store_spec`), the cached context is well formed and has progressed from `s`'s, and the
+same terms (physically and as a `StoreInv` at every native world, as `stage_store_inv` consumes it; the base verdicts'
+holder is `caches.baseHolder`), the cached context is well formed and has progressed from `s`'s, and the
 input is not poisoned. -/
 structure BlockStageInv (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (ds : List env.Decl)
     (cur : parse.Input) (checks : nbe.Store) : Prop where
@@ -3007,8 +3007,8 @@ structure BlockStageInv (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Na
   stageFacts : ∀ d ∈ ds, Check.DeclFacts cur.t cur.env d
   store : StorePhysOK checks cur.t.scope cur.env.names
   holder : HolderOK cur.t cur.env checks.verdict_known checks.native
-  storeInv : ∀ W, NativeOK W ⟨checks, cur.env⟩ → StoreInv W Ghost.init checks cur.env
-  baseHolder : HolderOK cur.t cur.env cur.base_verdicts.1 cur.base_verdicts.2
+  storeInv : ∀ W, Layered.Nbe.Physical.NativeOK W ⟨checks, cur.env⟩ →
+    Layered.Nbe.Physical.StoreInv W Layered.Nbe.Physical.Ghost.init checks cur.env
   context : CachedContextOK cur
   progress : ContextProgress cur s
   unpoisoned : cur.transaction_failed = false
@@ -3038,8 +3038,8 @@ structure BlockStageInvDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls
   stageFacts : ∀ d ∈ ds, Check.DeclFacts cur.t cur.env d
   store : StorePhysOK checks cur.t.scope cur.env.names
   holder : HolderOK cur.t cur.env checks.verdict_known checks.native
-  storeInv : ∀ W, NativeOK W ⟨checks, cur.env⟩ → StoreInv W Ghost.init checks cur.env
-  baseHolder : HolderOK cur.t cur.env cur.base_verdicts.1 cur.base_verdicts.2
+  storeInv : ∀ W, Layered.Nbe.Physical.NativeOK W ⟨checks, cur.env⟩ →
+    Layered.Nbe.Physical.StoreInv W Layered.Nbe.Physical.Ghost.init checks cur.env
 
 /-- m3-inductive §1.5 at an N3 stage: the during-save invariant gives the during-save failed core. -/
 theorem BlockStageInvDuringSave.failCore {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls} {k : Model.K}
