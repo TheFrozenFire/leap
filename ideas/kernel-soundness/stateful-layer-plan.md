@@ -41,7 +41,7 @@ The kernel is frozen under Gregor's constraint of no trade-off against speed: a 
 | ID | What the kernel does | What `Rep` does not need |
 |---|---|---|
 | S1 | `Input::install` never dispatches a batch. Jobs are dispatched and settled inside one `flush`, on that call's stack. | Any batch in flight across calls: no pending batch, no returned-worker state, no join owed by a poisoned input. |
-| S2 | The spelling context is refreshed eagerly wherever a spelling's resolution can change, and `Input::context` is a plain read (`parse/views.rs`). | A conditional context clause: `ContextOK` holds at every call boundary with no antecedent. |
+| S2 | The spelling context is refreshed eagerly wherever a spelling's resolution can change, and `Input::context` is a plain read (`parse/views.rs`). | A conditional context clause: `CachedContextOK` holds at every call boundary of a healthy input with no antecedent (`RepCaches.cached`). The failed relation says nothing of the cached context, which rollback rebuilds. |
 | S3 | The input retains the package verdicts in `package_verdicts`. A block takes those verdicts into a local checking store and returns its verdicts to the input. | A cross-call store invariant for the package: `HolderOK` of the verdicts is all. |
 | S5 | `Input::install` validates a declaration's signature synchronously (`validate_signature`), on its own term checkpoint. | A worker-side validation clause in the flush argument. |
 
@@ -145,7 +145,7 @@ Consistency of the reached environment follows from `Sound` by the calculus's co
 - part 2 of `Rep` unchanged: `EnvJournaled s.env`, `DepUndoOK s`, `s.transaction` matching `k.marks`, `MarkOK` of each saved input, and the idle views and reader index maps;
 - `HolderOK` for `s.base_verdicts`, and the three facts about the spelling context that rollback keeps and the input it returns needs (`contextShape`: the context's known names are its resolutions, it is not live, and its generation is at most `generations`);
 - No batch is in flight (S1), so a failed input owes no join.
-- **Explicitly absent from `RepFailed`:** `EnvOK` (including `EnvOK.reservedSafe`), `StoreInv` on `checks` or `stores`, the conditional conjunct of `CachedContextOK`, `HolderOK` on `checks`, `LiteralAdmission`, `DepClosed`, `FingerprintsValidFor`, `JobOf`.
+- **Explicitly absent from `RepFailed`:** `EnvOK` (including `EnvOK.reservedSafe`), `StoreInv` on `checks` or `stores`, `CachedContextOK`, `HolderOK` on `checks`, `LiteralAdmission`, `DepClosed`, `FingerprintsValidFor`, `JobOf`.
 
 ### 3.4 The simulation theorems
 
