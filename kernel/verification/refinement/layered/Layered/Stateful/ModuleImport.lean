@@ -1,5 +1,6 @@
 import Layered.Check.ModuleReplayNames
 import Layered.Check.ModuleBinds
+import Layered.Check.ModuleDeclareFacts
 import Layered.Check.ModuleReader
 import Layered.Check.ModuleTermReads
 import Layered.Check.ModuleOwnerTrace
@@ -316,6 +317,12 @@ theorem import_manifest_references_sim {s : parse.Input} {k₀ k : Model.KM} {g 
     · have htc : ref.2.2.toolchain = rawMod.toolchain := htoolArt
       rw [← hiamTool, htc, htool]
 end
+
+open Lean.Parser.Tactic in
+local macro "open_block_finish " h:ident : tactic => `(tactic|
+  (try dsimp! only at $h:ident
+   try simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at $h:ident
+   try dsimp! only at $h:ident))
 
 section
 open Classical KernelModel
@@ -5791,12 +5798,6 @@ private theorem BlockFinishFrame.rechecked {input checked output : parse.Input}
     obtain ⟨pair, inDefs, rfl⟩ := List.mem_map.mp mem
     exact allRows accepted pair inDefs
 
-open Lean.Parser.Tactic in
-local macro "open_block_finish " h:ident : tactic => `(tactic|
-  (try dsimp! only at $h:ident
-   try simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at $h:ident
-   try dsimp! only at $h:ident))
-
 private def BlockQuotientFrame (input : parse.Input) (before : U32 → Option env.Decl)
     (declarations : List env.Decl) :
     (parse.artifact.decls.Directory × parse.Input) ⊕
@@ -10001,6 +10002,7 @@ private theorem replayMarks_store {s s' : parse.Input} {k : Model.KM} {g : RepGh
     copies := views ▸ prior.copies
     copyOf := views ▸ prior.copyOf
     ownerUndo := by rw [views]; exact prior.ownerUndo
+    repeatedWF := by rw [views]; exact prior.repeatedWF
     viewChain := by rw [views]; exact prior.viewChain
     chain := extendCheckpointChain prior.chain (fun _ frame => frame.trans grow.1)
     nameChain := extendCheckpointChain prior.nameChain (fun _ frame => ⟨frame.1.trans grow.2.1.1, frame.2.trans grow.2.1.2⟩)
@@ -10203,6 +10205,7 @@ private theorem replayMarks_names {s s' : parse.Input} {k : Model.KM} {g : RepGh
     copies := by simpa only [ViewMapJournaled, copies] using prior.copies
     copyOf := by simpa only [ViewMapJournaled, copyOf] using prior.copyOf
     ownerUndo := by rw [owners]; exact prior.ownerUndo
+    repeatedWF := by rw [congrArg (·.views.repeated) preserve]; exact prior.repeatedWF
     viewChain := extendCheckpointChain prior.viewChain (fun _ savedPrefix => shape.viewPrefixes savedPrefix)
     chain := extendCheckpointChain prior.chain (fun _ frame => frame.trans grow.1)
     nameChain := extendCheckpointChain prior.nameChain (fun _ frame => ⟨frame.1.trans grow.2.1.1, frame.2.trans grow.2.1.2⟩)
@@ -10311,6 +10314,814 @@ private theorem ReplayRollbackFrame.prepend {before mid after : parse.Input} {k 
     (frame : ReplayRollbackFrame mid after k g ctr) : ReplayRollbackFrame before after k g ctr := by
   obtain ⟨ext, tx, mn, ni, packed⟩ := frame
   exact ⟨grow.trans ext, tx.trans transaction, mn.trans modules, ni.trans indices, packed⟩
+
+private theorem ReplayRollbackFrame.refl {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rows : U32 → Option env.Decl} (packed : RepPacked s rows) (marks : RepMarksM s k g ctr)
+    (caches : RepCachesFailed s) : ReplayRollbackFrame s s k g ctr :=
+  ⟨ArenasExtend.refl _, rfl, rfl, rfl, rows, packed, { marks with model := { marks.model with } }, caches⟩
+
+private theorem replayRegisterEffects {before after : parse.views.ModuleViews}
+    {key display : U32} {ev : env.Environment} {changed : Bool}
+    (call : before.register key display ev = .ok (changed, after)) :
+    after = { before with
+      owners := after.owners
+      next_row := after.next_row
+      copies := after.copies
+      copy_of := after.copy_of
+      repeated := after.repeated
+      «local» := after.«local»
+      generation := after.generation } ∧
+    (∀ snaps, Journaled before.copies snaps → Journaled after.copies snaps ∧ after.copies.flat = before.copies.flat) ∧
+    (∀ snaps, Journaled before.copy_of snaps → Journaled after.copy_of snaps ∧ after.copy_of.flat = before.copy_of.flat) ∧
+    (∀ snaps, ModuleCodec.OwnerJournaled before.owners snaps →
+      ModuleCodec.OwnerJournaled after.owners snaps ∧ after.owners.base = before.owners.base) ∧
+    (BaseLenWF before.repeated → BaseExtends before.repeated after.repeated) := by
+  have registration : OwnerRegistrations [key] before after := .cons call .nil
+  have ownerFrame : ∀ stamps, ModuleCodec.OwnerJournaled before.owners stamps →
+      ModuleCodec.OwnerJournaled after.owners stamps ∧ after.owners.base = before.owners.base :=
+    fun _ journal => registration.journal journal
+  unfold parse.views.ModuleViews.register at call
+  unwind call
+  all_goals cases Result.ok_injective call
+  all_goals refine ⟨rfl, ?_, ?_, ownerFrame, ?_⟩
+  all_goals first
+    | (intro stamps journal; exact ⟨journal, rfl⟩)
+    | (intro stamps journal; exact journaled_insert _ _ _ _ lawfulKey_u32 journal (by assumption))
+    | (intro valid; exact BaseExtends.refl valid)
+    | (intro valid; exact (base_push_extends_and_index (r := U32.Insts.Leap_kernelStoragePageRecord)
+        valid (by assumption)).1)
+
+private theorem replayQuotientState {s s' : parse.Input} {row : env.Decl} {display : U32}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (call : quotient.check_replayed s row display = .ok (status, s')) :
+    s' = { s with t := s'.t, env := s'.env } ∧
+      (s'.env = s.env ∨ ∃ h, s.env.name (toStr "Quot.mk") = .ok (h, s'.env)) := by
+  unfold quotient.check_replayed at call
+  unwind call
+  all_goals first | cases Result.ok_injective call | simp at call
+  all_goals try
+    (have checked := quotient_primitive_frame
+        (by assumption : quotient.check_primitive _ _ _ _ _ _ = _)
+     rw [checked])
+  all_goals first
+    | exact ⟨rfl, .inl rfl⟩
+    | exact ⟨rfl, .inr ⟨_, by assumption⟩⟩
+
+private theorem replayRegistration_marks {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {key display : U32}
+    (prior : RepMarksM s k g ctr) (caches : RepCachesFailed s) (active : g.marks ≠ [])
+    (call : parse.views.Input.register_artifact_declaration s key display = .ok s') :
+    s'.transaction = s.transaction ∧
+      s'.views.native_modules = s.views.native_modules ∧ s'.views.native_indices = s.views.native_indices ∧
+      RepMarksM s' k g ctr ∧ RepCachesFailed s' := by
+  unfold parse.views.Input.register_artifact_declaration at call
+  obtain ⟨⟨flag, views⟩, registered, call⟩ := bind_eq_ok call
+  have shape : s' = { s with views, context := s'.context, generations := s'.generations } := by
+    cases flag
+    · cases Result.ok_injective call
+      rfl
+    · obtain ⟨_, _, rfl⟩ := Leap.Image.refresh_context_shape call
+      rfl
+  obtain ⟨viewShape, copyJournal, copyOfJournal, ownerJournal, repeats⟩ := replayRegisterEffects registered
+  have repeated := repeats prior.repeatedWF
+  obtain ⟨copies, flatCopies⟩ := copyJournal _ prior.copies.1
+  obtain ⟨routes, flatRoutes⟩ := copyOfJournal _ prior.copyOf.1
+  obtain ⟨owners, ownerBase⟩ := ownerJournal _ prior.ownerUndo.1
+  have savedPrefix (saved : parse.views.ModuleViews) (old : ViewPrefixes saved s.views) :
+      ViewPrefixes saved views := by
+    have read : ViewArrayPrefix U32.Insts.Leap_kernelStoragePageRecord saved.repeated views.repeated :=
+      ⟨old.repeated.1.trans repeated.2.2.1, fun _ within =>
+        (repeated.get_prefix (within.trans_le old.repeated.1)).trans (old.repeated.2 _ within)⟩
+    rw [viewShape] at read ⊢
+    exact ⟨old.lengths, old.closures, old.names, old.parents, old.identities,
+      read, old.blocks, old.active⟩
+  have chain := extendCheckpointChain prior.viewChain savedPrefix
+  rw [shape]
+  refine ⟨rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩⟩
+  · rw [viewShape]
+  · rw [viewShape]
+  · refine { prior with
+      modules := ?_
+      ordinals := ?_
+      artifacts := ?_
+      copies := ⟨copies, fun m mem => flatCopies.trans (prior.copies.2 m mem)⟩
+      copyOf := ⟨routes, fun m mem => flatRoutes.trans (prior.copyOf.2 m mem)⟩
+      ownerUndo := ⟨owners, fun m mem => ownerBase.trans (prior.ownerUndo.2.1 m mem),
+        fun closed => (active closed).elim⟩
+      repeatedWF := repeated.2.1
+      viewChain := chain }
+    · change ViewMapJournaled (·.modules) views g.marks
+      have same := congrArg (·.modules) viewShape
+      simpa only [ViewMapJournaled, same] using prior.modules
+    · change ViewMapJournaled (·.ordinals_by_name) views g.marks
+      have same := congrArg (·.ordinals_by_name) viewShape
+      simpa only [ViewMapJournaled, same] using prior.ordinals
+    · change ViewMapJournaled (·.artifacts) views g.marks
+      have same := congrArg (·.artifacts) viewShape
+      simpa only [ViewMapJournaled, same] using prior.artifacts
+
+
+private theorem replayPutWritten {before after : env.Environment} {d : alloc.sync.Arc env.Decl}
+    (call : before.put d = .ok after) :
+    (after.written = none ↔ before.written = none) ∧ after.compact_name_intern = before.compact_name_intern := by
+  unfold env.Environment.put at call
+  simp only [lift, bind_ok] at call
+  split at call
+  · obtain ⟨⟨map, back⟩, mutRun, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact ⟨by rw [(decls_mut_back_fields mutRun _).2.2.2.2], (decls_mut_back_fields mutRun _).2.2.2.1⟩
+  · rename_i old prior
+    obtain ⟨written, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨map, back⟩, mutRun, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact ⟨by simp [(decls_mut_back_fields mutRun _).2.2.2.2, prior], (decls_mut_back_fields mutRun _).2.2.2.1⟩
+
+private theorem replayInsertWritten {before after : env.Environment} {d : env.Decl}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (call : env.Environment.insert before d = .ok (status, after)) :
+    (after.written = none ↔ before.written = none) ∧ after.compact_name_intern = before.compact_name_intern := by
+  unfold env.Environment.insert env.Environment.insert_arc at call
+  simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok] at call
+  unwind call using [replayPutWritten]
+  all_goals
+    cases Result.ok_injective call
+    first | exact ⟨Iff.rfl, rfl⟩ | assumption
+
+
+private theorem replayMarks_fields {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (prior : RepMarksM s k g ctr) (kept : RepFieldsEq s s') :
+    RepMarksM s' k g ctr := by
+  refine { prior with
+    readers := by rw [kept.names, kept.levels, kept.exprs]; exact prior.readers
+    transaction := kept.transaction.trans prior.transaction
+    journaled := kept.env.symm ▸ prior.journaled
+    modules := kept.views.symm ▸ prior.modules
+    ordinals := kept.views.symm ▸ prior.ordinals
+    artifacts := kept.views.symm ▸ prior.artifacts
+    copies := kept.views.symm ▸ prior.copies
+    copyOf := kept.views.symm ▸ prior.copyOf
+    ownerUndo := by rw [kept.views]; exact prior.ownerUndo
+    repeatedWF := by rw [kept.views]; exact prior.repeatedWF
+    viewChain := by rw [kept.views]; exact prior.viewChain
+    chain := by rw [kept.t]; exact prior.chain
+    nameChain := by rw [kept.env]; exact prior.nameChain
+    depUndo := by simpa only [DepUndoAt, kept.dependencies, kept.dependency_undo] using prior.depUndo
+    outermost := by rw [kept.dependency_undo]; exact prior.outermost
+    constant := by simpa only [kept.base_verdicts, kept.root, kept.threads] using prior.constant }
+
+private theorem replayCaches_fields {s s' : parse.Input} (prior : RepCachesFailed s) (kept : RepFieldsEq s s') :
+    RepCachesFailed s' := by
+  refine ⟨?_, ?_⟩
+  · rw [kept.t, kept.env, kept.base_verdicts]
+    exact prior.baseHolder
+  · simpa only [kept.recording_deps, kept.env] using prior.constant
+
+
+private theorem replayCaches_kept {s s' : parse.Input}
+    (prior : RepCachesFailed s) (grow : ArenasExtend s s')
+    (base : s'.base_verdicts = s.base_verdicts) (recording : s'.recording_deps = s.recording_deps)
+    (kept : RowsKept s.env s'.env) (written : s'.env.written = none) :
+    RepCachesFailed s' := by
+  refine ⟨?_, recording.trans prior.constant.1, written⟩
+  rw [base]
+  obtain ⟨_, _, nodes, levels, names, keys⟩ := grow
+  exact prior.baseHolder.grow nodes levels (.of_extends keys) (.of_extends names) kept
+
+private theorem replayRowsKept {s s' : parse.Input} {before after : U32 → Option env.Decl}
+    (hp : RepPacked s before) (hp' : RepPacked s' after)
+    (old : ∀ n d, before n = some d → after n = some d) : RowsKept s.env s'.env := by
+  intro n d found
+  have row := Result.ok_injective ((hp.envRows.map n).symm.trans found)
+  exact ⟨d, (hp'.envRows.map n).trans (congrArg Result.ok (old n d row)), RowKept.refl d⟩
+
+private theorem replayInsert_marks {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {d : env.Decl} {status : BlockVerdict} {before after : U32 → Option env.Decl}
+    (prior : RepMarksM s k g ctr) (caches : RepCachesFailed s)
+    (pre : RepPacked s before) (post : RepPacked s' after)
+    (grow : ArenasExtend s s') (rows : ∀ n raw, before n = some raw → after n = some raw)
+    (call : s.insert_decl d = .ok (status, s')) :
+    s'.transaction = s.transaction ∧
+      s'.views.native_modules = s.views.native_modules ∧ s'.views.native_indices = s.views.native_indices ∧
+      RepMarksM s' k g ctr ∧ RepCachesFailed s' := by
+  have core := (insert_decl_frame call).1
+  have shape : ReplayNameState s s' := core.trans (by rw [core])
+  have inserted : s.env.insert d = .ok (status, s'.env) := by
+    cases status with
+    | Err _ => exact insert_decl_env_err call
+    | Ok done => cases done; exact insert_decl_env call
+  exact ⟨congrArg (·.transaction) core, congrArg (·.views.native_modules) core,
+    congrArg (·.views.native_indices) core,
+    replayMarks_names prior grow shape (env_insert_journaled prior.journaled inserted),
+    replayCaches_kept caches grow (congrArg (·.base_verdicts) core) (congrArg (·.recording_deps) core)
+      (replayRowsKept pre post rows) ((replayInsertWritten inserted).1.mpr caches.constant.2)⟩
+
+
+private def ReplayMutualInvariant (start live : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) : Prop :=
+  RepMarksM live k g ctr ∧ NameTablesOK live.env ∧ live.env.written = none ∧
+    live.views = start.views ∧ live.recording_deps = start.recording_deps ∧ live.base_verdicts = start.base_verdicts
+
+private theorem ReplayMutualInvariant.of_fields {start input output : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (prior : ReplayMutualInvariant start input k g ctr) (fields : RepFieldsEq input output) :
+    ReplayMutualInvariant start output k g ctr := by
+  obtain ⟨marks, tables, written, views, rec, verdicts⟩ := prior
+  exact ⟨replayMarks_fields marks fields, fields.env.symm ▸ tables, (congrArg (·.written) fields.env).trans written,
+    fields.views.trans views, fields.recording_deps.trans rec, fields.base_verdicts.trans verdicts⟩
+
+private theorem ReplayMutualInvariant.insert {start input output : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} {status : BlockVerdict}
+    (prior : ReplayMutualInvariant start input k g ctr)
+    (call : input.insert_decl d = .ok (status, output)) :
+    ReplayMutualInvariant start output k g ctr := by
+  obtain ⟨marks, tables, written, views, rec, verdicts⟩ := prior
+  have inserted : input.env.insert d = .ok (status, output.env) := by
+    cases status with
+    | Err _ => exact insert_decl_env_err call
+    | Ok done => cases done; exact insert_decl_env call
+  obtain ⟨names, named, keys, intern⟩ := env_insert_name_tables inserted
+  change output.env.names = input.env.names at names
+  change output.env.name_keys = input.env.name_keys at keys
+  have shape := (insert_decl_frame call).1
+  have terms := congrArg (·.t) shape
+  have grow : ArenasExtend input output := by
+    simpa only [ArenasExtend, NamesPrefix, terms, names, keys] using ArenasExtend.refl input
+  exact ⟨replayMarks_names marks grow (shape.trans (by rw [shape])) (env_insert_journaled marks.journaled inserted),
+    tables.congr names named keys intern, (replayInsertWritten inserted).1.mpr written,
+    (congrArg (·.views) shape).trans views, (congrArg (·.recording_deps) shape).trans rec,
+    (congrArg (·.base_verdicts) shape).trans verdicts⟩
+
+private theorem replayMutualInsert {start : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
+    ∀ iter input result,
+      ReplayMutualInvariant start input k g ctr →
+      parse.Input.mutual_definitions_loop0_loop0 iter input names scope = .ok result →
+      ReplayMutualInvariant start (match result with | .inl out => out | .inr (_, out) => out) k g ctr := by
+  partial_induct parse.Input.mutual_definitions_loop0_loop0
+  intro loop ih iter input result prior call
+  obtain ⟨⟨item, rest⟩, _, call⟩ := bind_eq_ok call
+  cases item with
+  | none => cases Result.ok_injective call; exact prior
+  | some entry =>
+    rcases entry with ⟨_, _⟩
+    obtain ⟨⟨status, next⟩, inserted, call⟩ := bind_eq_ok call
+    have kept := prior.insert inserted
+    cases status with
+    | Err _ => cases Result.ok_injective call; exact kept
+    | Ok done =>
+      cases done
+      simp only [lift, bind_ok] at call
+      exact ih rest _ result (kept.of_fields (.of_count _)) call
+
+private theorem ReplayMutualInvariant.checkExpr {start input output : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {root : U32}
+    {params : Slice U32} {scope : Slice (U32 × Usize)} {rejectsUnsafe : Bool} {status : BlockVerdict}
+    (prior : ReplayMutualInvariant start input k g ctr)
+    (call : input.check_uninterpreted_expr root params scope rejectsUnsafe = .ok (status, output)) :
+    ReplayMutualInvariant start output k g ctr :=
+  prior.of_fields (check_uninterpreted_expr_repStep prior.2.1 call).fields
+
+private theorem replayMutualCheck {start : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {defs : alloc.vec.Vec (env.Decl × U32)} {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
+    ∀ input iter result,
+      ReplayMutualInvariant start input k g ctr →
+      (∀ pair ∈ sliceRest iter, ∃ hints, pair.1.kind = .Definition pair.2 hints) →
+      parse.Input.mutual_definitions_loop0 input defs names scope iter = .ok result →
+      ReplayMutualInvariant start (match result with | .inr out => out | .inl (_, out) => out) k g ctr := by
+  partial_induct parse.Input.mutual_definitions_loop0
+  intro loop ih input iter result prior definitions call
+  obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
+  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨step, checked, call⟩ := bind_eq_ok call
+  cases item with
+  | none =>
+    obtain ⟨iter, _, checked⟩ := bind_eq_ok checked
+    obtain ⟨inserted, write, checked⟩ := bind_eq_ok checked
+    have frame := replayMutualInsert iter input inserted prior write
+    cases inserted with
+    | inr stopped =>
+      obtain ⟨status, out⟩ := stopped
+      cases Result.ok_injective checked
+      cases Result.ok_injective call
+      exact frame
+    | inl out =>
+      cases Result.ok_injective checked
+      cases Result.ok_injective call
+      exact frame
+  | some member =>
+    obtain ⟨head, remainder⟩ := slice_next_rest popped
+    have present : member ∈ sliceRest iter := List.mem_of_head? head.symm
+    obtain ⟨hints, defKind⟩ := definitions member present
+    have restDefs : ∀ pair ∈ sliceRest rest, ∃ hints, pair.1.kind = .Definition pair.2 hints := by
+      intro entry mem
+      rw [remainder] at mem
+      exact definitions entry (List.mem_of_mem_tail mem)
+    obtain ⟨row, term⟩ := member
+    cases step with
+    | inl rejected =>
+      simp only at call
+      cases Result.ok_injective call
+      unwind checked
+      all_goals try (cases Result.ok_injective checked)
+      all_goals first
+        | exact prior
+        | exact prior.checkExpr (by assumption)
+        | exact (prior.checkExpr (by assumption)).checkExpr (by assumption)
+        | (have next := (prior.checkExpr (by assumption)).checkExpr (by assumption)
+           have kept := validateDefinitionTerms defKind (by assumption)
+           simpa only [kept] using next)
+    | inr success =>
+      cases success with
+      | inr _ =>
+        unwind checked
+        all_goals cases Result.ok_injective checked
+      | inl state =>
+        obtain ⟨next, nextDecls, nextNames, nextScope, nextIter⟩ := state
+        have kept : ReplayMutualInvariant start next k g ctr ∧
+            nextDecls = defs ∧ nextNames = names ∧ nextScope = scope ∧ nextIter = rest := by
+          unwind checked
+          all_goals try (cases Result.ok_injective checked)
+          have next := (prior.checkExpr (by assumption)).checkExpr (by assumption)
+          have kept := validateDefinitionTerms defKind (by assumption)
+          exact ⟨by simpa only [kept] using next, rfl, rfl, rfl, rfl⟩
+        obtain ⟨frame, defsEq, namesEq, scopeEq, iterEq⟩ := kept
+        simp only [defsEq, namesEq, scopeEq, iterEq] at call
+        exact ih next rest result frame restDefs call
+
+private theorem replayRecheckMarks {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {defs : alloc.vec.Vec (env.Decl × U32)} {status : BlockVerdict}
+    (marks : RepMarksM s k g ctr) (tables : NameTablesOK s.env) (written : s.env.written = none)
+    (definitions : ∀ pair ∈ defs.val, ∃ hints, pair.1.kind = .Definition pair.2 hints)
+    (call : s.mutual_definitions defs = .ok (status, s')) :
+    ReplayMutualInvariant s s' k g ctr := by
+  let prior : ReplayMutualInvariant s s k g ctr := ⟨marks, tables, written, rfl, rfl, rfl⟩
+  unfold parse.Input.mutual_definitions at call
+  iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact prior
+  · iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨it, started, call⟩ := bind_eq_ok call
+    obtain ⟨returned, validated, call⟩ := bind_eq_ok call
+    have contents : sliceRest it = defs.val := by
+      unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+        core.slice.Slice.iter at started
+      cases Result.ok_injective started
+      simp [sliceRest, alloc.vec.Vec.val]
+    have frame := replayMutualCheck s it returned prior (fun p mem => definitions p (contents ▸ mem)) validated
+    cases returned with
+    | inr out =>
+      cases Result.ok_injective call
+      exact frame
+    | inl stopped =>
+      obtain ⟨_, _⟩ := stopped
+      cases Result.ok_injective call
+      exact frame
+
+
+private theorem replayQuotNameSteps {before after : env.Environment} {key : U32}
+    (call : before.name (toStr "Quot.mk") = .ok (key, after)) :
+    DecoderNameSteps before after := by
+  unfold env.Environment.name at call
+  simp only [lift, bind_ok] at call
+  obtain ⟨hit, _, call⟩ := bind_eq_ok call
+  cases hit with
+  | some _ =>
+    cases Result.ok_injective call
+    exact .refl _
+  | none =>
+    obtain ⟨bytes, asBytes, call⟩ := bind_eq_ok call
+    simp only [core.str.Str.as_bytes] at asBytes
+    cases Result.ok_injective asBytes
+    obtain ⟨_, _, quot, mk⟩ := quotient_mk_name_loop call
+    exact .str (.str (.refl _) (.decoded (replayQuotText (text := "Quot") (by decide) (by decide))) quot)
+      (.decoded (replayQuotText (text := "mk") (by decide) (by decide))) mk
+
+private theorem replayQuotientMarks {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {raw : env.Decl} {display : U32} {status : BlockVerdict} {rows : U32 → Option env.Decl}
+    (packed : RepPacked s rows) (row : PackedDeclOK s raw)
+    (marks : RepMarksM s k g ctr) (caches : RepCachesFailed s)
+    (call : quotient.check_replayed s raw display = .ok (status, s')) :
+    ReplayRollbackFrame s s' k g ctr := by
+  obtain ⟨shape, route⟩ := replayQuotientState call
+  obtain ⟨grow, phys⟩ := replayQuotientPacked packed row replayQuotientPrimitivePacked call
+  have journals : EnvJournaled s'.env (g.marks.reverse.map (·.e0)) ∧ s'.env.written = s.env.written := by
+    rcases route with same | ⟨_, interned⟩
+    · exact ⟨same.symm ▸ marks.journaled, congrArg (·.written) same⟩
+    · exact decoderNamesJournal (replayQuotNameSteps interned) packed.keys.keys packed.compactNone marks.journaled
+  have marked := replayMarks_store marks grow shape journals.1
+  have cached := replayCaches_store caches grow shape (replayRowsKept packed phys fun _ _ h => h) journals.2
+  exact ⟨grow, congrArg (·.transaction) shape, congrArg (·.views.native_modules) shape,
+    congrArg (·.views.native_indices) shape, rows, phys, { marked with model := { marked.model with } }, cached⟩
+
+
+private theorem replayInsertBlock {directory : parse.artifact.decls.Directory}
+    {reader : parse.artifact.wire.Reader} {start : Usize} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (active : g.marks ≠ []) :
+    ∀ declarations input index returned prior,
+      RepPacked input prior → RepMarksM input k g ctr → RepCachesFailed input →
+      (∀ d ∈ declarations.val, PackedDeclOK input d) →
+      parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory declarations input reader start index =
+        .ok returned →
+      ReplayRollbackFrame input (match returned with | .inl (out, _) => out | .inr (_, out, _) => out) k g ctr := by
+  partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop1
+  intro loop ih declarations input index returned prior before marks caches rowOK call
+  dsimp only at call
+  obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
+  obtain ⟨restEq, itemEq⟩ := vec_pop_last popped
+  cases item with
+  | none =>
+    cases Result.ok_injective call
+    exact ⟨.refl _, rfl, rfl, rfl, prior, before, { marks with model := { marks.model with } }, caches⟩
+  | some row =>
+    obtain ⟨preceding, order⟩ := List.getLast?_eq_some_iff.mp itemEq.symm
+    have restList : rest.val = preceding := by simp [restEq, order]
+    have added : row ∈ declarations.val := by simp [order]
+    have fromRest {d : env.Decl} (mem : d ∈ rest.val) : d ∈ declarations.val := by
+      rw [order, ← restList]
+      exact List.mem_append_left _ mem
+    obtain ⟨⟨status, ins⟩, inserted, call⟩ := bind_eq_ok call
+    have unchanged := (insert_decl_frame inserted).1
+    have terms : ins.t = input.t := congrArg (·.t) unchanged
+    have owners : ins.views.owners = input.views.owners := congrArg (·.views.owners) unchanged
+    cases status with
+    | Err _ =>
+      cases Result.ok_injective call
+      have env := env_insert_err (insert_decl_env_err inserted)
+      have grow : ArenasExtend input ins := by
+        simpa only [ArenasExtend, env, terms] using ArenasExtend.refl input
+      have packed := before.store_congr env terms owners
+      obtain ⟨tx, mn, ni, latter, check⟩ :=
+        replayInsert_marks marks caches before packed grow (fun _ _ h => h) inserted
+      exact ⟨grow, tx, mn, ni, prior, packed, { latter with model := { latter.model with } }, check⟩
+    | Ok admitted =>
+      cases admitted
+      simp only [lift, bind_ok] at call
+      obtain ⟨display, _, call⟩ := bind_eq_ok call
+      obtain ⟨next, registered, call⟩ := bind_eq_ok call
+      obtain ⟨absent, put⟩ := insertDeclPacked before (rowOK row added) inserted
+      have old (key) (d) (read : prior key = some d) :
+          Function.update prior row.name (some row) key = some d := by
+        by_cases hit : key = row.name
+        · rw [hit, absent] at read
+          cases read
+        · rwa [Function.update_of_ne hit]
+      obtain ⟨names, _, keys, _⟩ := env_insert_name_tables (insert_decl_env inserted)
+      change ins.env.names = input.env.names at names
+      change ins.env.name_keys = input.env.name_keys at keys
+      have grow : ArenasExtend input ins := by
+        simpa only [ArenasExtend, NamesPrefix, terms, names, keys] using ArenasExtend.refl input
+      obtain ⟨tx, mn, ni, insertedMarks, insertedCaches⟩ :=
+        replayInsert_marks marks caches before put grow old inserted
+      obtain ⟨termsKept, envKept, packed⟩ := register_artifact_declaration_sim put registered
+      obtain ⟨tx', mn', ni', nextMarks, nextCaches⟩ :=
+        replayRegistration_marks insertedMarks insertedCaches active registered
+      have grow' : ArenasExtend ins next := by
+        simpa only [ArenasExtend, termsKept, envKept] using ArenasExtend.refl ins
+      have tail := ih rest next _ returned _ packed nextMarks nextCaches (fun d mem =>
+        packedDeclOfUnchanged ((congrArg (·.names) envKept).trans names) (termsKept.trans terms)
+          (rowOK d (fromRest mem))) call
+      exact tail.prepend (grow.trans grow') (tx'.trans tx) (mn'.trans mn) (ni'.trans ni)
+
+
+private theorem replayRegisterRechecked {br : parse.artifact.decls.BlockReader}
+    {number : U32} {group : parse.artifact.decls.Group} {size start index : Usize}
+    {reader : parse.artifact.wire.Reader} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (active : g.marks ≠ []) :
+    ∀ iter input output tail rows,
+      RepPacked input rows → RepMarksM input k g ctr → RepCachesFailed input →
+      br.read_block_loop0_loop0 iter number input reader group size start index .Partial = .ok (output, tail) →
+      ReplayRollbackFrame input output k g ctr := by
+  partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop0
+  intro loop ih iter input output tail rows packed marks caches call
+  obtain ⟨⟨item, rest⟩, _, call⟩ := bind_eq_ok call
+  cases item with
+  | none =>
+    cases Result.ok_injective call
+    exact ⟨.refl _, rfl, rfl, rfl, rows, packed, { marks with model := { marks.model with } }, caches⟩
+  | some entry =>
+    rcases entry with ⟨_, _⟩
+    simp only [lift, bind_ok] at call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨next, registered, call⟩ := bind_eq_ok call
+    obtain ⟨terms, env, phys⟩ := register_artifact_declaration_sim packed registered
+    have grow : ArenasExtend input next := by
+      simpa only [ArenasExtend, terms, env] using ArenasExtend.refl input
+    obtain ⟨tx, mn, ni, marked, cached⟩ := replayRegistration_marks marks caches active registered
+    exact (ih rest next output tail rows phys marked cached call).prepend grow tx mn ni
+
+private theorem replayMutualRollback {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {defs : alloc.vec.Vec (env.Decl × U32)} {status : BlockVerdict} {rows : U32 → Option env.Decl}
+    (packed : RepPacked s rows) (marks : RepMarksM s k g ctr) (caches : RepCachesFailed s)
+    (wellFormed : ∀ pair ∈ defs.val, PackedDeclOK s pair.1)
+    (definitions : ∀ pair ∈ defs.val, ∃ hints, pair.1.kind = .Definition pair.2 hints)
+    (call : s.mutual_definitions defs = .ok (status, s')) :
+    ReplayRollbackFrame s s' k g ctr := by
+  have checked := recheckRowsPacked packed wellFormed definitions call
+  obtain ⟨rows', phys, keep, _, _⟩ := checked.packed
+  obtain ⟨marks', _, written, view, recording, verdicts⟩ :=
+    replayRecheckMarks marks packed.keys.keys.tables caches.constant.2 definitions call
+  exact ⟨checked.grows, marks'.transaction.trans marks.transaction.symm,
+    congrArg (·.native_modules) view, congrArg (·.native_indices) view,
+    rows', phys, { marks' with model := { marks'.model with } }, replayCaches_kept caches checked.grows verdicts recording
+      (replayRowsKept packed phys keep) written⟩
+
+
+private theorem finishBlockRollback {br : parse.artifact.decls.BlockReader}
+    {input output : parse.Input} {before : U32 → Option env.Decl} {grp : parse.artifact.decls.Group}
+    {reader tail : parse.artifact.wire.Reader} {size start : Usize}
+    {declarations : alloc.vec.Vec env.Decl} {res : BlockVerdict}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (hp : RepPacked input before) (marks : RepMarksM input k g ctr) (caches : RepCachesFailed input)
+    (active : g.marks ≠ []) (wellFormed : ∀ d ∈ declarations.val, PackedDeclOK input d)
+    (call : br.read_block_loop0 br.block input reader grp size start declarations size =
+      .ok (res, output, tail)) : ReplayRollbackFrame input output k g ctr := by
+  rw [parse.artifact.decls.BlockReader.read_block_loop0.eq_def] at call
+  simp only [lt_irrefl, ↓reduceIte] at call
+  obtain ⟨isPartial, _, call⟩ := bind_eq_ok call
+  obtain ⟨partialStep, partialAt, call⟩ := bind_eq_ok call
+  cases partialStep with
+  | inr rejected =>
+    cases Result.ok_injective call
+    split at partialAt
+    · obtain ⟨enabled, _, partialAt⟩ := bind_eq_ok partialAt
+      split at partialAt
+      · iterate 3 obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
+        obtain ⟨native, started, partialAt⟩ := bind_eq_ok partialAt
+        obtain ⟨mapped, mappedAt, partialAt⟩ := bind_eq_ok partialAt
+        obtain ⟨definitions, collected, partialAt⟩ := bind_eq_ok partialAt
+        have readAt : mapped.iter = declarations := by
+          cases Result.ok_injective mappedAt
+          exact (Result.ok_injective started).symm
+        have operands := partial_definitions_in_order readAt collected
+        obtain ⟨_, members⟩ := recheckedColumns wellFormed operands
+        obtain ⟨⟨status, checked⟩, rechecked, partialAt⟩ := bind_eq_ok partialAt
+        have after := replayMutualRollback hp marks caches (fun _ h => (members _ h).1) (fun _ h => (members _ h).2) rechecked
+        cases status with
+        | Err error =>
+          cases Result.ok_injective partialAt
+          exact after
+        | Ok admitted =>
+          open_block_finish partialAt
+          iterate 2 obtain ⟨_, _, partialAt⟩ := bind_eq_ok partialAt
+          obtain ⟨⟨_, _⟩, registered, partialAt⟩ := bind_eq_ok partialAt
+          cases Result.ok_injective partialAt
+          cases admitted
+          obtain ⟨grow, tx, mn, ni, _, physical, marks', caches'⟩ := after
+          exact (replayRegisterRechecked active _ _ _ _ _ physical
+            { marks' with model := { marks'.model with } } caches' registered).prepend grow tx mn ni
+      · cases Result.ok_injective partialAt
+    · cases Result.ok_injective partialAt
+  | inl proceed =>
+    cases proceed
+    open_block_finish call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨links, linksAt, call⟩ := bind_eq_ok call
+    cases links with
+    | inr rejected =>
+      cases Result.ok_injective call
+      unwind linksAt
+      all_goals first | (cases Result.ok_injective linksAt; exact ReplayRollbackFrame.refl hp marks caches) | cases Result.ok_injective linksAt
+    | inl proceed =>
+      cases proceed
+      open_block_finish call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨bootstrap, bootstrapAt, call⟩ := bind_eq_ok call
+      cases bootstrap with
+      | inr rejected =>
+        cases Result.ok_injective call
+        unwind bootstrapAt
+        all_goals first | (cases Result.ok_injective bootstrapAt; exact ReplayRollbackFrame.refl hp marks caches) | cases Result.ok_injective bootstrapAt
+      | inl proceed =>
+        cases proceed
+        open_block_finish call
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        obtain ⟨quotientStep, quotientAt, call⟩ := bind_eq_ok call
+        have checkedFrame : match quotientStep with
+          | .inl (_, checked) => ReplayRollbackFrame input checked k g ctr
+          | .inr (_, checked, _) => ReplayRollbackFrame input checked k g ctr := by
+          split at quotientAt
+          · iterate 2 obtain ⟨_, _, quotientAt⟩ := bind_eq_ok quotientAt
+            obtain ⟨selected, selectedAt, quotientAt⟩ := bind_eq_ok quotientAt
+            have stepEq : selected = quotientStep := by
+              cases selected <;> exact Result.ok_injective quotientAt
+            subst quotientStep
+            split at selectedAt
+            · obtain ⟨row, rowAt, selectedAt⟩ := bind_eq_ok selectedAt
+              obtain ⟨display, _, selectedAt⟩ := bind_eq_ok selectedAt
+              obtain ⟨⟨status, checked⟩, check, selectedAt⟩ := bind_eq_ok selectedAt
+              have post := replayQuotientMarks hp (wellFormed row (List.mem_of_getElem? (vector_index_at rowAt)))
+                marks caches check
+              cases status with
+              | Err err =>
+                cases Result.ok_injective selectedAt
+                exact post
+              | Ok _ =>
+                cases Result.ok_injective selectedAt
+                exact post
+            · cases Result.ok_injective selectedAt
+              exact ReplayRollbackFrame.refl hp marks caches
+          · cases Result.ok_injective quotientAt
+            exact ReplayRollbackFrame.refl hp marks caches
+        cases quotientStep with
+        | inr stopped =>
+          obtain ⟨status, checked, _⟩ := stopped
+          cases Result.ok_injective call
+          exact checkedFrame
+        | inl selected =>
+          obtain ⟨directory, checked⟩ := selected
+          have next := checkedFrame
+          obtain ⟨grows, tx, mn, ni, rows, physical, checkedMarks, checkedCaches⟩ := next
+          have rowOK := fun d mem => (wellFormed d mem).mono hp physical grows
+          open_block_finish call
+          iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
+          obtain ⟨status, _, call⟩ := bind_eq_ok call
+          cases status with
+          | Err _ =>
+            obtain ⟨_, _, call⟩ := bind_eq_ok call
+            cases Result.ok_injective call
+            exact checkedFrame
+          | Ok count =>
+            open_block_finish call
+            obtain ⟨installed, registered, call⟩ := bind_eq_ok call
+            have order :
+                ((alloc.vec.Vec.deref_mut declarations).2
+                  (core.slice.Slice.reverse (alloc.vec.Vec.deref_mut declarations).1)).val =
+                  declarations.val.reverse := by
+              simp [alloc.vec.Vec.deref_mut, alloc.vec.Vec.val, core.slice.Slice.reverse, Slice.from_val]
+            have physicalCount : RepPacked { checked with count } rows := physical.store_congr rfl rfl rfl
+            have countFrame : RepFieldsEq checked { checked with count } := .of_count count
+            have marked := replayMarks_fields (g := g) { checkedMarks with model := { checkedMarks.model with } } countFrame
+            have cached := replayCaches_fields checkedCaches countFrame
+            have installedRows := replayInsertBlock active _ { checked with count } 0#usize installed
+              _ physicalCount marked cached
+              (fun d mem => packedDeclOfUnchanged (a := checked) (b := { checked with count })
+                rfl rfl (rowOK d (by simpa only [order, List.mem_reverse] using mem))) registered
+            have countGrow : ArenasExtend checked { checked with count } := ArenasExtend.refl _
+            cases installed with
+            | inl returned =>
+              obtain ⟨_, _⟩ := returned
+              cases Result.ok_injective call
+              exact installedRows.prepend (grows.trans countGrow) tx mn ni
+            | inr stopped =>
+              obtain ⟨_, _, _⟩ := stopped
+              cases Result.ok_injective call
+              exact installedRows.prepend (grows.trans countGrow) tx mn ni
+
+
+
+private theorem replayReadBlocksFromBlock {arows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {dir : parse.artifact.decls.Directory}
+    {needs : Slice parse.artifact.arena.Needs} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (aligned : dir.groups.val.length = dir.sizes.val.length)
+    (block : ∀ {s s' : parse.Input} {group : parse.artifact.decls.Group} {size index : Usize} {ord : U32}
+        {r r' : parse.artifact.wire.Reader} {res : BlockVerdict} {rows},
+      RepPacked s rows → RepMarksM s k g ctr → RepCachesFailed s → BlockHandleBounds s arows imports →
+      parse.artifact.decls.BlockReader.read_block ⟨imports, arows, needs, dir, ord⟩ s r group size index =
+        .ok (res, s', r') → ReplayRollbackFrame s s' k g ctr) :
+    ∀ (index ordinal : Usize) s rd res s' rd' rows,
+      ordinal.val ≤ dir.groups.val.length →
+      index.val + ((dir.sizes.val.drop ordinal.val).map (·.val)).sum ≤ arows.declarations.val.length →
+      RepPacked s rows → RepMarksM s k g ctr → RepCachesFailed s → BlockHandleBounds s arows imports →
+      parse.artifact.decls.read_blocks_loop imports needs s rd arows dir index ordinal = .ok (res, s', rd') →
+      ReplayRollbackFrame s s' k g ctr := by
+  partial_induct parse.artifact.decls.read_blocks_loop
+  intro loop ih index ordinal s rd res s' rd' rows ordinalFits indexFits hp marks caches bounds call
+  dsimp only at call
+  by_cases more : ordinal.val < dir.groups.val.length
+  · have guard : ordinal < alloc.vec.Vec.len dir.groups := more
+    simp only [guard, ↓reduceIte, lift, bind_ok] at call
+    obtain ⟨group, _, call⟩ := bind_eq_ok call
+    obtain ⟨size, sizeAt, call⟩ := bind_eq_ok call
+    have sizeAt := vector_index_at sizeAt
+    have splitSizes := List.drop_eq_getElem_cons (l := dir.sizes.val)
+      (i := ordinal.val) (by rwa [← aligned])
+    rw [(List.getElem?_eq_some_iff.mp sizeAt).2] at splitSizes
+    have remaining :
+        ((dir.sizes.val.drop ordinal.val).map (·.val)).sum =
+          size.val + ((dir.sizes.val.drop (ordinal.val + 1)).map (·.val)).sum := by
+      conv_lhs => rw [splitSizes]
+      simp only [List.map_cons, List.sum_cons]
+    rw [remaining] at indexFits
+    obtain ⟨number, _, call⟩ := bind_eq_ok call
+    cases number with
+    | Err _ =>
+      cases Result.ok_injective call
+      exact ⟨.refl _, rfl, rfl, rfl, rows, hp, { marks with model := { marks.model with } }, caches⟩
+    | Ok number =>
+      obtain ⟨⟨blockStatus, next, middle⟩, blockCall, call⟩ := bind_eq_ok call
+      have head := block hp marks caches bounds blockCall
+      cases blockStatus with
+      | Err _ =>
+        cases Result.ok_injective call
+        exact head
+      | Ok done =>
+        cases done
+        obtain ⟨grow, transaction, nativeModules, nativeIndices, nextRows, packed, nextMarks, nextCaches⟩ := head
+        have stepOrd : (ordinal.wrapping_add 1#usize).val = ordinal.val + 1 :=
+          Leap.Refinement.Models.usize_wrapping_succ_val ordinal more dir.groups.property
+        have stepIndex : (index.wrapping_add size).val = index.val + size.val :=
+          Leap.Refinement.Models.usize_wrapping_add_val index size (by have := arows.declarations.property; omega)
+        have nextOrd : (ordinal.wrapping_add 1#usize).val ≤ dir.groups.val.length := by omega
+        have nextIdx : (index.wrapping_add size).val +
+            ((dir.sizes.val.drop (ordinal.wrapping_add 1#usize).val).map (·.val)).sum ≤
+            arows.declarations.val.length := by rw [stepOrd, stepIndex]; omega
+        have tail := ih _ _ _ _ _ _ _ _ nextOrd nextIdx packed { nextMarks with model := { nextMarks.model with } } nextCaches
+          (bounds.mono hp packed grow) call
+        exact tail.prepend grow transaction nativeModules nativeIndices
+  · simp only [show ¬ ordinal < alloc.vec.Vec.len dir.groups from more, ↓reduceIte] at call
+    cases Result.ok_injective call
+    exact ⟨.refl _, rfl, rfl, rfl, rows, hp, { marks with model := { marks.model with } }, caches⟩
+
+
+private theorem replayOneBlockRollback {br : parse.artifact.decls.BlockReader}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rd tail : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group} {size index : Usize}
+    {status : BlockVerdict} {rows : U32 → Option env.Decl}
+    (packed : RepPacked s rows) (marks : RepMarksM s k g ctr) (caches : RepCachesFailed s)
+    (bounds : BlockHandleBounds s br.rows br.imported) (active : g.marks ≠ [])
+    (call : br.read_block s rd group size index = .ok (status, s', tail)) :
+    ReplayRollbackFrame s s' k g ctr := by
+  rcases splitBlockDecoding 0#usize rd (alloc.vec.Vec.new env.Decl) (by scalar_tac) call with
+    ⟨rfl, _⟩ | ⟨decoded, _, complete, _, trace, members, finalize⟩
+  · exact .refl packed marks caches
+  simp only [alloc.vec.Vec.new, alloc.vec.Vec.from_val, List.nil_append] at members
+  have wellFormed := packedDecodedBlock packed.terms.phys bounds trace
+  exact finishBlockRollback packed marks caches active (by rwa [members]) finalize
+
+private theorem replayBlocksRollback {imports : Slice parse.artifact.InstalledRows}
+    {arows : parse.artifact.arena.Rows} {dir : parse.artifact.decls.Directory}
+    {needs : Slice parse.artifact.arena.Needs} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {input output : parse.Input} {rd tail : parse.artifact.wire.Reader} {status : BlockVerdict}
+    (packed : RepPacked input g.rows) (marks : RepMarksM input k g ctr) (caches : RepCachesFailed input)
+    (bounds : BlockHandleBounds input arows imports) (active : g.marks ≠ [])
+    (sizes : dir.groups.val.length = dir.sizes.val.length ∧
+      (dir.sizes.val.map (·.val)).sum = arows.declarations.val.length)
+    (call : parse.artifact.decls.read_blocks input rd imports arows dir needs = .ok (status, output, tail)) :
+    ReplayRollbackFrame input output k g ctr := by
+  unfold parse.artifact.decls.read_blocks at call
+  exact replayReadBlocksFromBlock (g := g) (dir := dir) (arows := arows) (imports := imports) (needs := needs)
+    sizes.1
+    (fun {_ _ _ _ _ ord _ _ _ _} hp hm hc hb row =>
+      replayOneBlockRollback (br := ⟨imports, arows, needs, dir, ord⟩) hp hm hc hb active row)
+    0#usize 0#usize input rd status output tail g.rows
+    (by simp)
+    (by simpa only [show (0#usize : Usize).val = 0 from rfl, List.drop_zero, Nat.zero_add] using Nat.le_of_eq sizes.2)
+    packed marks caches bounds call
+
+private theorem replayImportedMatches {s : parse.Input} {k : Model.KM}
+    {rows : U32 → Option env.Decl} {rd tail : parse.artifact.wire.Reader}
+    {rawMod : parse.artifact.Module} {refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
+    {imported : alloc.vec.Vec parse.artifact.InstalledRows}
+    (views : RepViews s k rows)
+    (read : parse.artifact.manifest.read_references rd s rawMod = .ok (.Ok refs, tail))
+    (columns : imported.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows))
+    {slot : Nat} {layout : parse.artifact.InstalledRows}
+    (selected : imported.val[slot]? = some layout) :
+    ∃ raw art, (alloc.sync.Arc.deref raw).rows = layout ∧ InstalledArtifactMatches s raw art := by
+  obtain ⟨observed, _, refsAt, _, properties⟩ := read_references_fields read
+  rw [columns, refsAt, List.map_map, List.getElem?_map] at selected
+  cases h : observed[slot]? with
+  | none => simp [h] at selected
+  | some entry =>
+    have equal : (alloc.sync.Arc.deref entry.2.2).rows = layout := by
+      exact Option.some.inj (by simpa only [h, Option.map_some, Function.comp_apply] using selected)
+    obtain ⟨_, _, _, _, loaded, _, _⟩ := properties entry (List.mem_of_getElem? h)
+    have actual : lookupArtifactMap s.views.artifacts entry.2.1 = .ok (some entry.2.2) := loaded
+    obtain ⟨found, lookup, present, coupled⟩ := views.artifactsMatch entry.2.1
+    have same := Result.ok_injective (lookup.symm.trans actual)
+    have modelPresent : (k.artifactOf (UInt32.ofNat entry.2.1.val)).isSome :=
+      present.mp (by simp [same])
+    obtain ⟨art, artAt⟩ := Option.isSome_iff_exists.mp modelPresent
+    exact ⟨entry.2.2, art, equal, coupled _ _ same artAt⟩
+
+private theorem replayImportedBounds {s : parse.Input} {k : Model.KM}
+    {rows : U32 → Option env.Decl} {rd tail : parse.artifact.wire.Reader}
+    {rawMod : parse.artifact.Module} {refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
+    {imported : alloc.vec.Vec parse.artifact.InstalledRows}
+    (views : RepViews s k rows)
+    (read : parse.artifact.manifest.read_references rd s rawMod = .ok (.Ok refs, tail))
+    (columns : imported.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows)) :
+    ImportedNameBounds s imported.deref ∧ ImportedDeclBounds s imported.deref ∧
+      ImportedUniversesOK s.t.u.levels imported.deref := by
+  have coupled : ∀ (slot : Nat) (layout : parse.artifact.InstalledRows), imported.deref.val[slot]? = some layout →
+      ∃ raw art, (alloc.sync.Arc.deref raw).rows = layout ∧ InstalledArtifactMatches s raw art := by
+    intro slot layout atSlot
+    exact replayImportedMatches views read columns
+      (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using atSlot)
+  refine ⟨?_, ?_, ?_⟩
+  · intro slot layout index key atSlot observed
+    obtain ⟨raw, art, rfl, _, _, _, _, _, ⟨_, _, _, _, _, bound, _⟩, _⟩ := coupled slot layout atSlot
+    exact bound index key observed
+  · intro slot layout index key atSlot observed
+    obtain ⟨raw, art, rfl, _, _, _, _, _, ⟨_, _, _, _, bound, _, _⟩, _⟩ := coupled slot layout atSlot
+    obtain ⟨_, _, _, inside⟩ := bound index key observed
+    exact inside
+  · intro slot layout index key flag atSlot observed
+    obtain ⟨raw, art, rfl, _, _, _, _, _, ⟨_, _, _, _, _, _, bound⟩, _⟩ := coupled slot layout atSlot
+    exact bound index key flag observed
 
 private theorem replayError_fromBlocks {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {reader : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module}
@@ -10470,7 +11281,13 @@ theorem import_replay_err_frame {s s' : parse.Input} {k₀ k : Model.KM} {g : Re
       RepPacked s' rows' ∧
       RepMarksM s' k { g with rows := rows' } ctr ∧
       RepCachesFailed s' := by
-  sorry
+  have active : g.marks ≠ [] := by
+    intro empty
+    have length := hrep.marks.model.lenEq
+    rw [empty, hinv.2.2.2.2.2.2.2] at length
+    simp [Model.KM.toK] at length
+  exact replayError_fromBlocks hrep (fun read mapped => replayImportedBounds hrep.views read mapped)
+    (fun packed marks caches bounds sizes call => replayBlocksRollback packed marks caches bounds active sizes call) hcall
 
 /-- Wire-independent open → failed replay → rollback recovery (`artifact/mod.rs:344-354`, arbitrary
 bytes, both session and root importers): anchored directly to a represented pre-open state
