@@ -140,6 +140,44 @@ theorem nbe.mask_slow_src {t : term.Terms} {e : U32} {own : Option InputId}
   unfold nbe.mask_slow
   exact scope_backend.Storage.mask_at_src hw hwm hq h
 
+/-- A returning pure run of `closure` on a cursor of legal replies gives the source equation: the
+`FnMut` closure's run, then a site-free projection of its pair. -/
+theorem
+    nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once_src
+    {c : nbe.Engine.check_constant.closure} {i : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool}
+    (hw : ArenaWF c.1.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once c i).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once c i).entry q = ok (r, rest)) :
+    nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once c i = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once.eq_body] at h
+  unfold nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
+  obtain ⟨a, mid, hcm, h⟩ := body_bind_ok h
+  have hcm' : nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut c i = ok a :=
+    nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut_src hw hq hcm
+  rw [hcm', bind_ok]
+  exact (body_lift_ok h).1
+
+/-- A returning pure run of `closure_1` on a cursor of legal replies gives the source equation: the
+`FnMut` closure's run, then a site-free projection of its pair. -/
+theorem
+    nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once_src
+    {c : nbe.Engine.check_constant.closure_1} {i : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool}
+    (hw : ArenaWF c.1.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once c i).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once c i).entry q = ok (r, rest)) :
+    nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once c i = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once.eq_body] at h
+  unfold nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once
+  obtain ⟨a, mid, hcm, h⟩ := body_bind_ok h
+  have hcm' : nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut c i = ok a :=
+    nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut_src hw hq hcm
+  rw [hcm', bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
