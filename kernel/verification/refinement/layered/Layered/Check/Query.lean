@@ -192,13 +192,13 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
     knownOK_of_context (fun h => by simp [synthetic.Context.LIVE] at h) hK
   have hw : WorldMatches (engineWorld en) en :=
     engineWorld_matches (rows := rows) (by rw [het]; exact hok) (by rw [het]; exact hlw)
-      (hnb en rfl rfl rfl) (engine_new_declMetaClass hE.table hE.quotKind hnew)
+      (hnb en rfl rfl rfl) (engine_new_declMetaAgrees hE.table hE.quotKind hnew)
       (by rw [het, heenv, hectx]; exact hE) (by rw [heenv, hectx, hkn]; exact hKO)
       (fun n hn => by rw [hW] at hn ⊢; exact hNat n hn)
   rw [hW] at hw
   obtain ⟨G', hinv, hsinv', -, -, -⟩ := engine_new_of_store_inv hsinv1 hfresh1 hnew hw
   refine ⟨G', _, by rw [hWo]; exact inv_on_demand hinv, ⟨by rw [het]; exact hok, by rw [het]; exact hlw,
-    by rw [het]; exact hinst, hnb _ rfl rfl rfl, (engine_new_declMetaClass hE.table hE.quotKind hnew : DeclMetaClassAgrees en.decl_meta en.env),
+    by rw [het]; exact hinst, hnb _ rfl rfl rfl, (engine_new_declMetaAgrees hE.table hE.quotKind hnew : DeclMetaAgrees en.decl_meta en.env),
     by rw [het, heenv, hectx]; exact hE,
     by rw [heenv, hectx, hkn]; exact hKO, fun n hn => by rw [hWo] at hn ⊢; exact hNat n hn⟩,
     hWo, hsinv', het, heenv, hectx, hkn, hloc, hvv, rfl, rfl, rfl⟩
