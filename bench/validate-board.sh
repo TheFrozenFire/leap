@@ -53,13 +53,17 @@ from performance import (MEMORY_HISTORY, PROJECT_MEMORY, comparable_projects, cp
 items, heads = passes(out)
 (out / 'passes.txt.tmp').write_text(''.join(f'{p}\n' for p in sorted(items)))
 # The previous run: of the other runs beside OUT, the one at the closest ancestor of OUT's revision (validations can
-# finish out of order).
+# finish out of order) on the same Lean version: across a Lean version's cutover the projects' pins and baselines are
+# another series', and the first run of the new version has no previous one.
 rev = (out / 'revision').read_text().strip()
 def git(*a):
     return subprocess.run(['git', '-C', repo, *a], capture_output=True, text=True)
+def toolchain(r):
+    return git('show', f'{r}:elab/lean-meta/lean-toolchain').stdout.strip()
+lean = toolchain(rev)
 def depth(p):
     r = (p / 'revision').read_text().strip()
-    if git('merge-base', '--is-ancestor', r, rev).returncode != 0:
+    if git('merge-base', '--is-ancestor', r, rev).returncode != 0 or toolchain(r) != lean:
         return None
     return int(git('rev-list', '--count', r).stdout), (p / 'passes.txt').stat().st_mtime
 runs = [(d, p) for p in out.parent.iterdir() if p != out and (p / 'passes.txt').exists() and (p / 'revision').exists()
