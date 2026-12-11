@@ -2690,7 +2690,8 @@ private theorem newHashEmpty {V : Type} {memo : std.collections.hash.map.HashMap
   cases Result.ok_injective h
   rfl
 
-private theorem copyLevelsScoped {t t' : term.Terms} {e r : U32} {ps ls : Slice U32} {F : Nat → Prop}
+/-- Successful level copying extends the term store and preserves the source expression's free-variable scope. -/
+theorem copyLevelsScoped {t t' : term.Terms} {e r : U32} {ps ls : Slice U32} {F : Nat → Prop}
     (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hi : InstOK t)
     (bounds : ∀ l ∈ ls.val, l.val < arenaLen t.u.levels)
     (source : RawScoped t.scope e F)
