@@ -1131,6 +1131,18 @@ private theorem mapLedger_release_singleton {ledger ledger' : env.MapLedger} {la
   cases Result.ok_injective removed
   rfl
 
+private theorem savedDeclsUndo_pred {before after out : Usize}
+    (depth : after.val = before.val + 1)
+    (pred : out = after.wrapping_sub 1#usize) : out = before := by
+  rw [pred]
+  apply UScalar.eq_of_val_eq
+  change (UScalar.wrapping_sub after 1#usize).val = _
+  rw [UScalar.wrapping_sub_val_eq, UScalar.size_UScalarTyUsize, depth]
+  have bound : before.val < Usize.size := by scalar_tac
+  rw [show before.val + 1 + (Usize.size - (1#usize).val) =
+    before.val + Usize.size by simp; omega, Nat.add_mod, Nat.mod_self,
+    Nat.add_zero, Nat.mod_mod, Nat.mod_eq_of_lt bound]
+
 /-- Pure source lemma for `env.Environment.restore_decls` (`Funs.lean:74262-74292`, no
 `Arc.get_mut` site): handles both `saved.map = none` (`Map.rollback`) and `saved.map = some map`
 (`MapLedger.release` + swap back), restoring `EnvRows e' g.rows`, `EnvJournaled` (using the
@@ -1163,19 +1175,7 @@ theorem restore_decls_ok {s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
     simp only [alloc.sync.Arc.make_mut, bind_ok] at depthRun
     obtain ⟨rolled, rollbackRun, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok depthRun
     cases Result.ok_injective finish
-    have sameDepth : depth = s.env.saved_decls_undo := by
-      change Result.ok (Usize.wrapping_sub s₂.env.saved_decls_undo 1#usize) = Result.ok depth at depthEq
-      rw [← Result.ok_injective depthEq]
-      apply UScalar.eq_of_val_eq
-      change (UScalar.wrapping_sub s₂.env.saved_decls_undo 1#usize).val = _
-      rw [UScalar.wrapping_sub_val_eq, UScalar.size_UScalarTyUsize, undoDepth]
-      have sizePositive : 0 < Usize.size := by
-        rw [Usize.size]
-        exact Nat.pow_pos (by decide)
-      have bound : s.env.saved_decls_undo.val < Usize.size := by scalar_tac
-      rw [show s.env.saved_decls_undo.val + 1 + (Usize.size - (1#usize).val) =
-        s.env.saved_decls_undo.val + Usize.size by simp; omega, Nat.add_mod, Nat.mod_self,
-        Nat.add_zero, Nat.mod_mod, Nat.mod_eq_of_lt bound]
+    have sameDepth := savedDeclsUndo_pred undoDepth (Result.ok_injective depthEq).symm
     rw [EnvJournaledDuringSave, path] at hjour₂
     obtain ⟨journal, flat, entryFlat, names, namesFlat, intern, internFlat, prefixes⟩ := hjour₂
     obtain ⟨restoredJournal, overlayEq, flatEq⟩ := journaled_rollback _ _ _ _ lawfulKey_u32 journal rollbackRun
@@ -1199,6 +1199,45 @@ theorem restore_decls_ok {s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
       names, namesFlat, intern, internFlat, pairwise_snoc_replace prefixes rfl rfl⟩,
       depth, empty, rfl, rfl, rfl, rfl, rfl⟩
 
+private theorem discardSavedEnv {s : parse.Input} {saved : env.SavedDecls} {g : RepGhost}
+    {ev out : env.Environment} (mode : SavedDeclsMode s saved ev)
+    (journal : EnvJournaledDuringSave s saved g ev)
+    (call : env.Environment.discard_decls ev saved = Result.ok out) :
+    out = { ev with decls := out.decls, decls_ledger := out.decls_ledger, saved_decls_undo := out.saved_decls_undo } ∧
+    EnvAgrees out ev ∧ EnvJournaled out (g.marks.reverse.map (·.e0)) ∧
+    out.saved_decls_undo = s.env.saved_decls_undo ∧ out.decls_ledger.holders.val = [] := by
+  have branch := mode.2
+  unfold env.Environment.discard_decls at call
+  cases path : saved.map with
+  | none =>
+    rw [path] at call branch
+    obtain ⟨depth, holders⟩ := branch
+    obtain ⟨_, _, asserted⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨count, countEq, afterCount⟩ := Leap.Refinement.Fixpoint.bind_eq_ok asserted
+    simp only [alloc.sync.Arc.make_mut, bind_ok] at afterCount
+    obtain ⟨committed, commitRun, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok afterCount
+    cases Result.ok_injective finish
+    have sameDepth := savedDeclsUndo_pred depth (Result.ok_injective countEq).symm
+    rw [EnvJournaledDuringSave, path] at journal
+    obtain ⟨decls, declsFlat, _, names, namesFlat, intern, internFlat, chain⟩ := journal
+    obtain ⟨decls', snap, flat⟩ := journaled_commit _ _ _ decls commitRun
+    exact ⟨rfl, ⟨snap, flat, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      ⟨decls', fun e mem => (declsFlat e mem).trans flat.symm,
+        names, namesFlat, intern, internFlat, pairwise_snoc_replace chain rfl rfl⟩,
+      sameDepth, holders⟩
+  | some original =>
+    rw [path] at call branch
+    obtain ⟨depth, _, holders⟩ := branch
+    simp only [core.mem.drop, bind_ok] at call
+    obtain ⟨ledger, release, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    have empty := mapLedger_release_singleton holders release
+    cases Result.ok_injective finish
+    rw [EnvJournaledDuringSave, path] at journal
+    obtain ⟨decls, declsFlat, names, namesFlat, intern, internFlat, chain⟩ := journal
+    exact ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      ⟨decls, declsFlat, names, namesFlat, intern, internFlat, pairwise_snoc_replace chain rfl rfl⟩,
+      depth, empty⟩
+
 /-- Pure source lemma for `env.Environment.discard_decls` (`Funs.lean:74150-74171`, no
 `Arc.get_mut` site): handles both `saved.map = none` (`Map.commit`) and `saved.map = some map`
 (`drop` + `MapLedger.release`), restoring `EnvJournaled` and empty `decls_ledger.holders` /
@@ -1211,7 +1250,101 @@ theorem discard_decls_err {s₀ s s₁ s₂ : parse.Input} {saved : env.SavedDec
     (hcore₂ : IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂)
     (hcall : env.Environment.discard_decls s₂.env saved = .ok e') :
     IndFailCore s₀ k g ctr { s₂ with env := e', transaction_failed := s.transaction_failed } := by
-  sorry
+  obtain ⟨unfailed, _, _, initialPhys, _, initialMarks, _⟩ := hcore0
+  obtain ⟨fromRoot, fromSave, preserved, rows, middlePhys, forward, journal, caches⟩ := hcore₂
+  obtain ⟨shape, agrees, journal, depth, holders⟩ := discardSavedEnv middlePhys.saveMode journal hcall
+  let out := { s₂ with env := e', transaction_failed := s.transaction_failed }
+  have names : e'.names = s₂.env.names := by
+    have field := congrArg env.Environment.names shape
+    exact field
+  have keys : e'.name_keys = s₂.env.name_keys := by
+    have field := congrArg env.Environment.name_keys shape
+    exact field
+  have nameMap : e'.name_map = s₂.env.name_map := by
+    have field := congrArg env.Environment.name_map shape
+    exact field
+  have intern : e'.name_intern = s₂.env.name_intern := by
+    have field := congrArg env.Environment.name_intern shape
+    exact field
+  have namesLedger : e'.names_ledger = s₂.env.names_ledger := by
+    have field := congrArg env.Environment.names_ledger shape
+    exact field
+  have cacheEq : e'.checking_cache = s₂.env.checking_cache := by
+    have field := congrArg env.Environment.checking_cache shape
+    exact field
+  have compact : e'.compact_name_intern = s₂.env.compact_name_intern :=
+    by
+      have field := congrArg env.Environment.compact_name_intern shape
+      exact field
+  have written : e'.written = s₂.env.written := by
+    have field := congrArg env.Environment.written shape
+    exact field
+  have keyOK : NameKeysOK e' :=
+    Layered.Session.NameKeysOK.congr_names middlePhys.keys names nameMap keys intern
+  have saveDepth : s.env.saved_decls_undo = 0#usize :=
+    initialPhys.unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  obtain ⟨packed, extra, args, mask, nats, strs, free, heads, prev, levels, map⟩ :=
+    middlePhys.termsUnleased
+  have physical : RepPhysFailed out rows := by
+    refine ⟨middlePhys.envRows.agree agrees (.inr cacheEq), keyOK,
+      middlePhys.terms, ?_, ?_, middlePhys.envHandles, middlePhys.quotValid, ?_,
+      middlePhys.freshBase, compact.trans middlePhys.compactNone, ?_, middlePhys.depsTail⟩
+    · exact names.symm ▸ middlePhys.termNames
+    · exact names.symm ▸ middlePhys.envNames
+    · simpa only [InputUnpacked, out, names, keys, nameMap, intern, agrees.2.1] using middlePhys.unpacked
+    · exact ⟨holders, by rw [namesLedger]; exact middlePhys.namesUnleased.1,
+        by rw [names]; exact middlePhys.namesUnleased.2.1,
+        by rw [keys]; exact middlePhys.namesUnleased.2.2,
+        packed, extra, args, mask, nats, strs, free, heads, prev, levels, map, depth.trans saveDepth⟩
+  have keep : ArenasExtend s₂ out := by
+    simpa only [ArenasExtend, NamesPrefix, out, names, keys] using ArenasExtend.refl s₂
+  obtain ⟨_, _, termsAtSave, namesAtSave, keysAtSave, start⟩ := hact
+  have grow : ArenasExtend s s₂ := by
+    simpa only [ArenasExtend, NamesPrefix, termsAtSave, namesAtSave, keysAtSave] using fromSave
+  obtain ⟨tran0, deps0, undo0, views0, ni0, li0, ei0, base0, _, _, root0, threads0, _, _, _, _⟩ := start
+  obtain ⟨tran, deps, undo, views, ni, li, ei, base, _, _, root, threads, _, _, _, _⟩ := preserved
+  have growOut := grow.trans keep
+  have nameChain := pairwise_snoc_extend initialMarks.nameChain growOut.2.1
+  have termChain : (g.marks.reverse.map (·.inpC.t) ++ [out.t]).Pairwise TermsPrefix := by
+    obtain ⟨before, _, after⟩ := List.pairwise_append.mp initialMarks.chain
+    refine List.pairwise_append.mpr ⟨before, List.pairwise_singleton _ _, ?_⟩
+    intro x hx y hy
+    rw [List.mem_singleton] at hy
+    subst y
+    exact (after x hx s.t (List.mem_singleton_self _)).trans growOut.1
+  have marks : RepMarks out k { g with rows := rows } ctr := by
+    refine ⟨initialMarks.mark, initialMarks.views.congr (views.trans views0) (root.trans root0),
+      ?_, (tran.trans tran0).trans initialMarks.transaction, initialMarks.parents,
+      initialMarks.owners, journal, termChain, nameChain, ?_, ?_, initialMarks.depUndoDesc,
+      initialMarks.outermostUndo, ?_, ⟨initialMarks.model.lenEq, initialMarks.model.markBounds, initialMarks.model.markDesc,
+        initialMarks.model.markRows, initialMarks.model.markChecked⟩⟩
+    · dsimp [out]
+      rw [ni.trans ni0, li.trans li0, ei.trans ei0]
+      exact initialMarks.readers
+    · intro m hm
+      have mark := initialMarks.depUndo m hm
+      unfold DepUndoAt at mark ⊢
+      dsimp [out]
+      rw [deps.trans deps0, undo.trans undo0]
+      exact mark
+    · intro hm
+      dsimp [out]
+      rw [undo.trans undo0]
+      exact initialMarks.outermost hm
+    · intro m hm
+      obtain ⟨b, r, t⟩ := initialMarks.constant m hm
+      exact ⟨b.trans (base.trans base0).symm, r.trans (root.trans root0).symm,
+        t.trans (threads.trans threads0).symm⟩
+  have cache : RepCachesFailed out := by
+    refine ⟨?_, caches.constant.1, written.trans caches.constant.2⟩
+    exact caches.baseHolder.grow keep.2.2.1 keep.2.2.2.1
+      (IndexExtends.of_extends keep.2.2.2.2.2) (IndexExtends.of_extends keep.2.2.2.2.1)
+      (fun n d read => ⟨d, (lookupDeclInMap_agree agrees n).trans read, RowKept.refl d⟩)
+  refine ⟨unfailed, fromRoot.trans keep, rows, physical, ?_, marks, cache⟩
+  intro r hr
+  obtain ⟨n, raw, present, denotes⟩ := forward r hr
+  exact ⟨n, raw, present, denotes.mono keep⟩
+
 
 /-- Body-level monadic unfolding of `parse.Input.with_saved_decls` at a single `Arc::get_mut` reply
 (`Funs.lean:122418-122440`). -/
@@ -1262,6 +1395,50 @@ theorem with_saved_decls_eq_deviceReply {α F : Type}
   simp only [bind_ok]
   congr 1
 
+private theorem activateSavedDecls {s : parse.Input} {saved : env.SavedDecls}
+    {ev : env.Environment} {reply : DeclMapReply}
+    (empty : s.env.decls_ledger.holders.val = [])
+    (zeroDepth : s.env.saved_decls_undo = 0#usize)
+    (replyOK : ArcReplyOK s.env.decls reply)
+    (call : saveDeclsReply s.env reply = .ok (saved, ev)) :
+    SavedDeclsActive s saved { s with env := ev, transaction_failed := true } := by
+  obtain ⟨o, back⟩ := reply
+  cases o with
+  | none =>
+    have hb : back none = s.env.decls := replyOK.2 rfl
+    unfold saveDeclsReply at call
+    obtain ⟨⟨label, ledger⟩, hold, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    simp only [hb, lift, alloc.sync.Arc.clone, bind_ok] at call
+    cases Result.ok_injective call
+    have entry : env.MapLedger.entry s.env.decls_ledger s.env.decls_ledger.label = Result.ok none := by
+      show Kernel.env.MapLedger.entry_loop s.env.decls_ledger s.env.decls_ledger.label 0#usize = _
+      rw [Kernel.env.MapLedger.entry_loop.eq_def]
+      have len : alloc.vec.Vec.len s.env.decls_ledger.holders = 0#usize := by
+        apply UScalar.eq_of_val_eq
+        simp [alloc.vec.Vec.len, empty]
+      rw [len, ite_eq_right (by decide : ¬ (0#usize < 0#usize))]
+    unfold env.MapLedger.hold at hold
+    simp only [entry, bind_ok] at hold
+    obtain ⟨holders, push, hold⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hold
+    cases Result.ok_injective hold
+    have singleton := Layered.Check.vec_push_val push
+    rw [empty, List.nil_append] at singleton
+    exact ⟨rfl, ⟨rfl, rfl, rfl, singleton⟩, rfl, rfl, rfl,
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+  | some decls =>
+    obtain ⟨heq, hb⟩ := replyOK.1 decls rfl
+    change ∀ y, back (some y) = y at hb
+    subst decls
+    unfold saveDeclsReply at call
+    obtain ⟨begun, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    simp only [hb, lift, bind_ok] at call
+    cases Result.ok_injective call
+    have depth : (s.env.saved_decls_undo.wrapping_add 1#usize).val = s.env.saved_decls_undo.val + 1 := by
+      rw [zeroDepth]
+      exact (Usize.wrapping_add_val_eq 0#usize 1#usize).trans (Nat.mod_eq_of_lt (1#usize : Usize).hSize)
+    exact ⟨rfl, ⟨rfl, depth, empty⟩, rfl, rfl, rfl,
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+
 /-- Body-level `with_saved_decls` on `.Err err` (both `Arc::get_mut` branches under `ArcReplyOK`):
 `discard_decls` releases the local save and folds any inner undo frame into the enclosing
 transaction journal, preserving `IndFailCore`. -/
@@ -1277,7 +1454,25 @@ theorem with_saved_decls_reply_err {α : Type} {reply : DeclMapReply}
         IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂)
     (hcall : withSavedDeclsReply reply f s = .ok (.Err err, s')) :
     IndFailCore s₀ k g ctr s' := by
-  sorry
+  have initial := hcore
+  obtain ⟨_, _, _, phys, _⟩ := initial
+  have empty := phys.unleased.1
+  have depth := phys.unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  unfold withSavedDeclsReply at hcall
+  obtain ⟨⟨saved, env⟩, save, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨result, middle⟩, run, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases result with
+  | Ok x =>
+    obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    exact nomatch (congrArg Prod.fst (Result.ok_injective hcall))
+  | Err error =>
+    obtain ⟨out, discard, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨sameError, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    cases sameError
+    have active := activateSavedDecls empty depth hreply save
+    exact discard_decls_err (s := s) (s₂ := middle) empty hcore active (hf _ _ active _ run) discard
+
 
 /-- Body-level monadic unfolding of the monomorphized
 `parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1`
