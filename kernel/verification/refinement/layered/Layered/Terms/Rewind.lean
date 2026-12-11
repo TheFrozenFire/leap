@@ -524,7 +524,7 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
           prevUndo := hHintsEq ▸ huP
           maps := by
             rw [hHintsEq]
-            exact (HintMapsOK.empty (termLen s') _ th.min_id).congr rfl (fun _ _ _ hf => hf) le_rfl
+            exact (HintMapsOK.empty (termLen s') _ th1.min_id).congr rfl (fun _ _ _ hf => hf) le_rfl
               (fun k => (hlu k).1) (fun k => (hlu k).2)
           baseChains := fun hpos => by rw [hBaseEq] at hpos; omega
         }
@@ -538,23 +538,26 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
         cases s2 with
         | inl s3 =>
           have e := Result.ok_injective hs1r
-          injection e with e
+          cases e
         | inr s3 =>
           have hth1 : th1 = s3.hints := Sum.inl.inj (Result.ok_injective hs1r).symm
           subst hth1
+          let sMid : scope_backend.Storage :=
+            { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v }
+          have hwMid : TermStoreWF sMid := hw
+          have hxSMid : TermArenasExtend s sMid :=
+            ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
+          have hxMidS : TermArenasExtend sMid s :=
+            ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
           have hmaps0 : HintMapsOK id0.val
-              (fun h w => scope_backend.Storage.fingerprint_packed
-                { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v } h = .ok w)
+              (fun h w => scope_backend.Storage.fingerprint_packed sMid h = .ok w)
               s.hints.min_id (internerLookup s.hints.heads) (internerLookup s.hints.previous) := by
             rw [hid0v]
-            exact hc.maps
-          have hbound : termLen { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v } ≤ U32.max := by
-            show arenaLen s.packed ≤ U32.max
-            exact hw.packedBound
+            exact hc.maps.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hxSMid hwMid hf) le_rfl
+          have hbound : termLen sMid ≤ U32.max := hw.packedBound
           obtain ⟨hfH, huH, hfP, huP, hmin, hpriv, hprH, hprP, hbH, hbP, hmaps⟩ :=
-            rewind_loop_hints_spec cp keep
-              { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v }
-              id0 s3 (by show id0.val ≤ arenaLen s.packed; omega) hbound
+            rewind_loop_hints_spec cp keep sMid
+              id0 s3 (by change id0.val ≤ arenaLen s.packed; rw [hid0v]; exact le_rfl) hbound
               hc.headsFlat hc.headsUndo hc.prevFlat hc.prevUndo hmaps0 hs2
           have hminEq : min id0.val cp.packed.val = termLen s' := by omega
           exact {
@@ -564,7 +567,8 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
             prevUndo := hHintsEq ▸ huP
             maps := by
               rw [hHintsEq]
-              exact hmaps.mono (by omega) (fun x w hxlt hfp => hfpBack x w (by omega) hfp) le_rfl
+              exact hmaps.mono (by omega)
+                (fun x w hxlt hfp => hfpBack x w (by omega) (fingerprint_packed_mono hxMidS hw hfp)) le_rfl
             baseChains := fun hpos => by
               rw [hBaseEq] at hpos ⊢
               rw [hHintsEq]
