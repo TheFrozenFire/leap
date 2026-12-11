@@ -6180,7 +6180,34 @@ private theorem BlockCtorShapes.mono {b : BlockDecl} {reg : Registry} {roots : B
     {ctors : Slice inductive.Ctor} {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
     (hx : TermCellsExtend t₀ t) (h : BlockCtorShapes t₀.scope trees inds ctors shapes) :
     BlockCtorShapes t.scope trees inds ctors shapes := by
-  sorry
+  have peel : ∀ {count target body}, PeelsPis t₀.scope count target body →
+      PeelsPis t.scope count target body := by
+    intro count target body hpeel
+    induction hpeel with
+    | zero => exact .zero
+    | succ hcell _ ih => exact .succ (hx.node hcell) ih
+  have spineAtConst : ∀ {root head args family levels}, SpineOf t₀.scope root head args →
+      termCell t₀.scope head.val = some (.Const family levels) → SpineOf t.scope root head args := by
+    intro root head args family levels hspine
+    induction hspine with
+    | head =>
+      intro hhead
+      exact .head fun a b happ => by rw [hx.node hhead] at happ; cases happ
+    | app hcell _ ih =>
+      intro hhead
+      exact .app (hx.node hcell) (ih hhead)
+  intro j c
+  obtain ⟨ind, ctor, pos, shape, hi, hc, hparent, hslot, hfields, hget, hshape⟩ := h j c
+  refine ⟨ind, ctor, pos, shape, hi, hc, hparent, hslot, hfields, hget, hshape.imp ?_⟩
+  intro actual x hread
+  cases hexit : trees.exits j c x with
+  | ordinary => simpa only [hexit] using hread
+  | recursive =>
+    rw [hexit] at hread
+    obtain ⟨target, args, hactual, hargs, family, hfamily, body, head, spine, levels,
+      hpeel, hspine, hhead⟩ := hread
+    exact ⟨target, args, hactual, hargs, family, hfamily, body, head, spine, levels,
+      peel hpeel, spineAtConst hspine hhead, hx.node hhead⟩
 
 private def BlockCtorFieldCounts {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
     (trees : BlockOpenedCtors roots) (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor) : Prop :=
@@ -7604,6 +7631,47 @@ private theorem block_flat_k_value {inds : Slice inductive.Ind} {ctors : Slice i
   · rw [if_neg hi] at h ⊢
     exact congrArg (fun x => Result.ok x.2) (Result.ok_injective h)
 
+private theorem denotesRow_functional_of_nonquot {s : parse.Input} {raw : env.Decl} {a b : Model.Row}
+    (nonquot : ∀ text, raw.kind ≠ .Quot text)
+    (ha : DenotesRow s raw a) (hb : DenotesRow s raw b) : a = b := by
+  have nameEq := DenotesName.functional ha.name hb.name
+  have paramsEq := forall₂_functional (R := DenotesName s) (fun _ _ _ l r => DenotesName.functional l r) ha.params hb.params
+  have typeEq := DenotesTerm.functional ha.type hb.type
+  have unsafeEq := ha.unsafeEq.symm.trans hb.unsafeEq
+  have partialEq := ha.partialEq.symm.trans hb.partialEq
+  have kindEq : a.kind = b.kind := by
+    have rulesDet : ∀ raw (a b : Model.Rule), DenotesRule s raw a → DenotesRule s raw b → a = b := by
+      intro rawRule a b l r
+      have ctor := DenotesName.functional l.1 r.1
+      have fields := l.2.1.symm.trans r.2.1
+      have rhs := DenotesTerm.functional l.2.2 r.2.2
+      cases a
+      cases b
+      congr
+    have l := ha.kind
+    have r := hb.kind
+    cases hraw : raw.kind <;> cases hl : a.kind <;> simp only [DenotesKind, hraw, hl] at l
+    all_goals cases hr : b.kind <;> simp only [DenotesKind, hraw, hr] at r
+    · rfl
+    · rw [DenotesTerm.functional l.1 r.1, l.2.symm.trans r.2]
+    · rfl
+    · obtain ⟨lp, li, lc, lr, lf, ln, la, ll, lu⟩ := l
+      obtain ⟨rp, ri, rc, rr, rf, rn, ra, rl, ru⟩ := r
+      rw [lp.symm.trans rp, li.symm.trans ri,
+        forall₂_functional (R := DenotesName s) (fun _ _ _ l r => DenotesName.functional l r) lc rc,
+        lr.symm.trans rr, lf.symm.trans rf, ln.symm.trans rn,
+        forall₂_functional (R := DenotesName s) (fun _ _ _ l r => DenotesName.functional l r) la ra,
+        DenotesLevel.functional ll rl, DenotesLevel.functional lu ru]
+    · rw [DenotesName.functional l.1 r.1, l.2.1.symm.trans r.2.1, l.2.2.symm.trans r.2.2]
+    · obtain ⟨lp, li, lm, ln, ls, lk, ld⟩ := l
+      obtain ⟨rp, ri, rm, rn, rs, rk, rd⟩ := r
+      rw [lp.symm.trans rp, li.symm.trans ri, lm.symm.trans rm, ln.symm.trans rn,
+        forall₂_functional rulesDet ls rs, lk.symm.trans rk, DenotesName.functional ld rd]
+    · exact (nonquot _ hraw).elim
+  cases a
+  cases b
+  congr
+
 /-- Choose the final row denotations independently of the host. This lets the stage
 readings quantify over the cone of these same rows. -/
 private noncomputable def blockFlatRows (out : parse.Input) (ds : List env.Decl) : List Model.Row := by
@@ -7806,7 +7874,9 @@ private structure BlockFlatRowsPost (out : parse.Input) (raw : List env.Decl)
 
 /-- S6's installed rows must be read back in layout order. S3 describes the provisional former
 kinds before S7's metadata update, S4 checks constructor shapes, and S6 relates the concrete
-recursor vector to the generated member views. -/
+recursor vector to the generated member views. The installed formers, constructors and recursors
+have unique denotations by `denotesRow_functional_of_nonquot`, so `blockFlatRows` reads each row
+independently of the choice of its denotation witness. -/
 private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks outStore : nbe.Store}
     {k : Model.K} {g : RepGhost} {ctr : Nat}
     {b : BlockDecl} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
