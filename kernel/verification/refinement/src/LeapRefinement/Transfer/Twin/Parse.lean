@@ -70,4 +70,22 @@ theorem parse.Input.name_text_src {self : parse.Input} {n : U32} {own : Option I
   simp only [hi, hix', bind_ok]
   exact (body_lift_ok h).1
 
+/-- A returning pure run of `parse::Input::get_decl` on a cursor of legal replies gives the source
+equation. The twin body *is* the `Environment::get` call (`derive_host_bodies` flattens a one-call
+source to its callee's twin), so this is an application of that transfer with the two premises threaded:
+the map handle for the decls store and the names arena that the error arm's `unknown_constant` reads. -/
+theorem parse.Input.get_decl_src {self : parse.Input} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature}
+    {r : core.result.Result env.Decl (error_ast.Error error.Diagnostic)}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnames : ArenaWF self.env.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.Input.get_decl self n).eval
+      (Leap.Host.Twin.Body.Kernel.parse.Input.get_decl self n).entry q = ok (r, rest)) :
+    parse.Input.get_decl self n = ok r := by
+  unfold Leap.Host.Twin.Body.Kernel.parse.Input.get_decl at h
+  unfold parse.Input.get_decl
+  exact Leap.Host.Transfer.env.Environment.get_src hfm hnames hq h
+
 end Leap.Host.Transfer
