@@ -3659,6 +3659,310 @@ theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.De
 
 end
 
+section
+open Leap.Refinement.Fixpoint
+open Leap.Refinement.Models (usize_wrapping_succ_val)
+open Layered.Terms
+open parse.artifact.decls
+
+private abbrev MemberMap :=
+  std.collections.hash.map.HashMap U32 InductiveMember rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private abbrev ConstructorSet :=
+  std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
+
+private theorem memberGet (localMap : MemberMap) (key : U32) :
+    std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+      (core.borrow.Borrow.Blanket U32) U32.Insts.CoreHashHash core.cmp.EqU32 localMap key =
+    .ok (fmLook localMap.contents key) :=
+  hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32 _ _
+
+private theorem memberCopied (m : Option InductiveMember) :
+    core.option.OptionShared0T.copied InductiveMember.Insts.CoreMarkerCopy m = .ok m := by
+  cases m <;> rfl
+
+private theorem listedContains {listed : ConstructorSet} {key : U32}
+    (h : std.collections.hash.set.HashSet.contains core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+      (core.borrow.Borrow.Blanket U32) U32.Insts.CoreHashHash core.cmp.EqU32 listed key = .ok true) :
+    SetMem listed key := by
+  rw [hashset_contains _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32] at h
+  have some := Result.ok_injective h
+  simpa [List.find?_isSome, SetMem] using some
+
+private def LocalMembers (decls : Slice env.Decl) (localMap : MemberMap) : Prop :=
+  ∀ key member, fmLook localMap.contents key = some member →
+    ∃ d ∈ decls.val, d.name = key ∧ InductiveMember.from_kind d.kind = .ok member
+
+private def ListedCtor (decls : Slice env.Decl) (key : U32) : Prop :=
+  ∃ d ∈ decls.val, ∃ p i ctors rec refl n all res idx,
+    d.kind = .Inductive p i ctors rec refl n all res idx ∧ key ∈ ctors.val
+
+private theorem collectCtorList (ctors : Slice U32) (satisfies : U32 → Prop)
+    (source : ∀ key ∈ ctors.val, satisfies key) :
+    ∀ start listed after, add_constructors_loop ctors listed start = Result.ok after →
+      (∀ key, SetMem listed key → satisfies key) →
+      ∀ key, SetMem after key → satisfies key := by
+  partial_induct add_constructors_loop
+  intro loop ih start listed after call prior
+  by_cases inside : start < Slice.len ctors
+  · simp only [inside, ↓reduceIte, lift, bind_ok] at call
+    obtain ⟨ctor, atKey, call⟩ := bind_eq_ok call
+    obtain ⟨⟨b, newSet⟩, inserted, call⟩ := bind_eq_ok call
+    have mem := List.mem_of_getElem? (slice_index_usize_val atKey)
+    have added := (hashset_insert_mem _ _ _ lawfulEq_u32 inserted).2.2
+    exact ih _ _ _ call (fun key hk => by
+      rcases (added key).mp hk with rfl | old
+      · exact source _ mem
+      · exact prior key old)
+  · simp only [inside, ↓reduceIte] at call
+    cases Result.ok_injective call
+    exact prior
+
+private theorem collectMembers (decls : Slice env.Decl) :
+    ∀ map listed count start out outListed outCount,
+      validate_inductive_links_loop0 decls map listed count start =
+        Result.ok (out, outListed, outCount) →
+      LocalMembers decls map → (∀ key, SetMem listed key → ListedCtor decls key) →
+      LocalMembers decls out ∧ ∀ key, SetMem outListed key → ListedCtor decls key := by
+  partial_induct validate_inductive_links_loop0
+  intro loop ih localMap listed count start output outListed outCount call members ctors
+  by_cases inside : start < Slice.len decls
+  · simp only [inside, ↓reduceIte, lift, bind_ok] at call
+    obtain ⟨d, fetched, call⟩ := bind_eq_ok call
+    obtain ⟨member, classified, call⟩ := bind_eq_ok call
+    obtain ⟨⟨_, newMap⟩, written, call⟩ := bind_eq_ok call
+    obtain ⟨⟨newListed, newCount⟩, nextListed, call⟩ := bind_eq_ok call
+    have dMem := List.mem_of_getElem? (slice_index_usize_val fetched)
+    have inserted := hashmap_insert _ _ _ lawfulEq_u32 written
+    have newMembers : LocalMembers decls newMap := by
+      intro key found lookup
+      rw [inserted, fmLook_put] at lookup
+      by_cases thisRow : key = d.name
+      · subst key
+        simp only [Function.update_self] at lookup
+        cases Option.some.inj lookup
+        exact ⟨d, dMem, rfl, classified⟩
+      · rw [Function.update_of_ne thisRow] at lookup
+        exact members key found lookup
+    have newCtors : ∀ key, SetMem newListed key → ListedCtor decls key := by
+      cases hKind : d.kind <;> rw [hKind] at nextListed
+      all_goals try (cases Result.ok_injective nextListed; exact ctors)
+      case Inductive params indices ctrs recursive reflexive nested all res idx =>
+        simp only [lift, bind_ok] at nextListed
+        obtain ⟨extended, adding, nextListed⟩ := bind_eq_ok nextListed
+        cases Result.ok_injective nextListed
+        exact collectCtorList ctrs.deref _ (fun key hk => by
+          refine ⟨d, dMem, params, indices, ctrs, recursive, reflexive, nested, all, res, idx, hKind, ?_⟩
+          rwa [Layered.Check.vec_deref_val] at hk) _ _ _ adding ctors
+    exact ih _ _ _ _ _ _ _ call newMembers newCtors
+  · simp only [inside, ↓reduceIte] at call
+    cases Result.ok_injective call
+    exact ⟨members, ctors⟩
+
+private theorem familyCtorLoop (localMap : MemberMap) (ctors : Slice U32) (parent : U32) (count : Usize) :
+    ∀ start, validate_family_loop0_loop0 localMap ctors parent count start = Result.ok (.inr ()) →
+      ∀ j k, start.val ≤ j → ctors.val[j]? = some k →
+        fmLook localMap.contents k = some (.Constructor parent) := by
+  partial_induct validate_family_loop0_loop0
+  intro loop ih start run j key ge atKey
+  have jBound := (List.getElem?_eq_some_iff.mp atKey).1
+  have inside : start < Slice.len ctors := by simpa [Slice.len] using Nat.lt_of_le_of_lt ge jBound
+  simp only [inside, ↓reduceIte, memberGet, memberCopied, bind_ok] at run
+  obtain ⟨k, fetched, run⟩ := bind_eq_ok run
+  cases localHit : fmLook localMap.contents k with
+  | none =>
+    rw [localHit] at run
+    simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+  | some member =>
+    rw [localHit] at run
+    cases member <;> simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at run
+    all_goals try (obtain ⟨_, _, run⟩ := bind_eq_ok run; cases Result.ok_injective run)
+    case Constructor parent' =>
+      by_cases matchParent : parent' = parent
+      · subst parent'
+        simp only [↓reduceIte, lift, bind_ok] at run
+        by_cases hit : j = start.val
+        · rw [hit, slice_index_usize_val fetched] at atKey
+          cases Option.some.inj atKey
+          exact localHit
+        · have next := usize_wrapping_succ_val start (by simpa [Slice.len] using inside) (by scalar_tac)
+          exact ih _ run j key (by omega) atKey
+      · simp only [matchParent, ↓reduceIte, bind_ok, Bool.false_eq_true] at run
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+
+private theorem familyAllLoop (localMap : MemberMap) (all ctors : Slice U32) (parent : U32) (count : Usize) :
+    ∀ start, validate_family_loop0 localMap all ctors parent count start = Result.ok (.inr ()) →
+      ∀ key ∈ ctors.val, fmLook localMap.contents key = some (.Constructor parent) := by
+  partial_induct validate_family_loop0
+  intro loop ih start run
+  by_cases inside : start < Slice.len all
+  · simp only [inside, ↓reduceIte] at run
+    wind run
+    all_goals first | (cases Result.ok_injective run; done) | exact ih _ run
+  · simp only [inside, ↓reduceIte, Aeneas.Std.bind_assoc] at run
+    obtain ⟨exit, checked, run⟩ := bind_eq_ok run
+    cases exit with
+    | inl => simp only [bind_ok] at run; cases Result.ok_injective run
+    | inr =>
+      intro key mem
+      obtain ⟨i, inside, rfl⟩ := List.mem_iff_getElem.mp mem
+      exact familyCtorLoop localMap ctors parent count 0#usize checked i _ (by scalar_tac)
+        (List.getElem?_eq_some_iff.mpr ⟨inside, rfl⟩)
+
+private theorem checkedFamilyCtor {localMap : MemberMap} {all ctors : Slice U32} {parent : U32} {count : Usize}
+    (call : validate_family localMap all ctors parent count = .ok (.Ok ())) :
+    ∀ key ∈ ctors.val, fmLook localMap.contents key = some (.Constructor parent) := by
+  unfold validate_family at call
+  wind call
+  all_goals first
+    | (cases Result.ok_injective call; done)
+    | exact familyAllLoop localMap all ctors parent count 0#usize (by assumption)
+
+private theorem resolvedFormer {decls : Slice env.Decl} {s : parse.Input} {localMap : MemberMap} {key : U32} {p : Usize}
+    (members : LocalMembers decls localMap)
+    (call : resolve_member s localMap key = .ok (.Former p)) :
+    (∃ d ∈ decls.val, d.name = key ∧ ∃ i ctors rec refl n all res idx,
+      d.kind = .Inductive p i ctors rec refl n all res idx) ∨
+    (∃ d, parse.views.Input.get_dependency s key = .ok (.Ok d) ∧ ∃ i ctors rec refl n all res idx,
+      d.kind = .Inductive p i ctors rec refl n all res idx) := by
+  unfold resolve_member at call
+  simp only [memberGet, memberCopied, bind_ok] at call
+  cases lookup : fmLook localMap.contents key with
+  | none =>
+    rw [lookup] at call
+    obtain ⟨decl, found, call⟩ := bind_eq_ok call
+    cases decl with
+    | Err => cases Result.ok_injective call
+    | Ok d =>
+      right
+      refine ⟨d, found, ?_⟩
+      change InductiveMember.from_kind d.kind = .ok (.Former p) at call
+      cases kind : d.kind <;> rw [kind] at call <;> cases Result.ok_injective call
+      exact ⟨_, _, _, _, _, _, _, _, rfl⟩
+  | some member =>
+    rw [lookup] at call
+    cases Result.ok_injective call
+    obtain ⟨d, mem, named, classified⟩ := members key _ lookup
+    left
+    refine ⟨d, mem, named, ?_⟩
+    cases kind : d.kind <;> rw [kind] at classified <;> cases Result.ok_injective classified
+    exact ⟨_, _, _, _, _, _, _, _, rfl⟩
+
+private theorem checkedRuleFormer {input : parse.Input} {localMap : MemberMap}
+    {key : U32} {rules : Slice env.Rule}
+    (call : validate_rules input localMap key rules = .ok (.Ok ())) :
+    ∃ p, resolve_member input localMap key = .ok (.Former p) := by
+  unfold validate_rules at call
+  obtain ⟨member, found, call⟩ := bind_eq_ok call
+  cases member <;> simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at call
+  all_goals try (obtain ⟨_, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call; done)
+  exact ⟨_, found⟩
+
+private def AcceptedMember (input : parse.Input) (members : MemberMap) (listed : ConstructorSet)
+    (d : env.Decl) : Prop :=
+  match d.kind with
+  | .Inductive _ _ ctors _ _ _ _ _ _ =>
+      ∀ key ∈ ctors.val, fmLook members.contents key = some (.Constructor d.name)
+  | .Constructor ind params _ =>
+      fmLook members.contents ind = some (.Former params) ∧ SetMem listed d.name
+  | .Recursor _ _ _ _ _ _ ind => ∃ p, resolve_member input members ind = .ok (.Former p)
+  | _ => False
+
+private theorem acceptedFormerGuard {members : MemberMap} {key : U32} {p q : Usize}
+    (member : fmLook members.contents key = some (.Former p))
+    (guard : (if p = q then Result.ok true else Result.ok false) = .ok true) :
+    fmLook members.contents key = some (.Former q) := by
+  by_cases same : p = q
+  · rwa [same] at member
+  · rw [if_neg same] at guard
+    cases Result.ok_injective guard
+
+private theorem linksLoopAccepted (decls : Slice env.Decl) (input : parse.Input) (members : MemberMap)
+    (listed : ConstructorSet) (count : Usize) :
+    ∀ index, validate_inductive_links_loop1 decls input members listed count index = .ok (.Ok ()) →
+      ∀ j d, index.val ≤ j → decls.val[j]? = some d → AcceptedMember input members listed d := by
+  partial_induct validate_inductive_links_loop1
+  intro loop ih index run j d fromHere dAt
+  have within := (List.getElem?_eq_some_iff.mp dAt).1
+  have inside : index < Slice.len decls :=
+    Nat.lt_of_le_of_lt fromHere within
+  simp only [inside, ↓reduceIte] at run
+  obtain ⟨atIndex, current, run⟩ := bind_eq_ok run
+  by_cases sameIndex : j = index.val
+  · rw [sameIndex, slice_index_usize_val current] at dAt
+    cases Option.some.inj dAt
+    cases kind : d.kind <;> rw [kind] at run
+    all_goals simp only [AcceptedMember, kind]
+    all_goals
+      try simp only [memberGet, memberCopied, bind_ok, lift] at run
+      wind run
+    all_goals try contradiction
+    all_goals try (cases Result.ok_injective run; done)
+    all_goals first
+      | (have good := checkedFamilyCtor (by assumption)
+         simpa only [Layered.Check.vec_deref_val] using good)
+      | exact checkedRuleFormer (by assumption)
+      | (subst_vars
+         exact ⟨acceptedFormerGuard (by assumption) (by assumption), listedContains (by assumption)⟩)
+  · have advance := usize_wrapping_succ_val index
+      (show index.val < decls.val.length from inside) (by scalar_tac)
+    simp only [lift, bind_ok] at run
+    wind run
+    all_goals first
+      | (cases Result.ok_injective run; done)
+      | exact ih _ run j d (by omega) dAt
+
+private theorem getInductiveFormer {decls : Slice env.Decl} {members : MemberMap}
+    {key : U32} {params : Usize} (map : LocalMembers decls members)
+    (lookup : fmLook members.contents key = some (.Former params)) :
+    ∃ d ∈ decls.val, d.name = key ∧ ∃ i ctors rec refl n all res idx,
+      d.kind = .Inductive params i ctors rec refl n all res idx := by
+  obtain ⟨d, included, nameAt, classAt⟩ := map _ _ lookup
+  refine ⟨d, included, nameAt, ?_⟩
+  cases shape : d.kind <;> rw [shape] at classAt <;> cases Result.ok_injective classAt
+  exact ⟨_, _, _, _, _, _, _, _, rfl⟩
+
+private theorem determinateDeclName {decls : List env.Decl}
+    (nodup : (decls.map env.Decl.name).Nodup) {d e : env.Decl}
+    (dIn : d ∈ decls) (eIn : e ∈ decls) (named : d.name = e.name) : d = e := by
+  obtain ⟨i, di, rfl⟩ := List.mem_iff_getElem.mp dIn
+  obtain ⟨j, ei, rfl⟩ := List.mem_iff_getElem.mp eIn
+  have iMap : i < (decls.map env.Decl.name).length := by simpa using di
+  have jMap : j < (decls.map env.Decl.name).length := by simpa using ei
+  have eq := List.nodup_iff_eq_of_getElem_eq.mp nodup i j iMap jMap (by simpa using named)
+  subst j
+  rfl
+
+private theorem listedCtorOwner {decls : Slice env.Decl} {members : MemberMap} {listed : ConstructorSet}
+    {input : parse.Input} {d : env.Decl} {ind : U32} {params fields : Usize}
+    (nodup : (decls.val.map env.Decl.name).Nodup) (seen : d ∈ decls.val)
+    (dKind : d.kind = .Constructor ind params fields)
+    (map : LocalMembers decls members) (ctorList : ListedCtor decls d.name)
+    (validated : ∀ f ∈ decls.val, AcceptedMember input members listed f)
+    (atFormer : fmLook members.contents ind = some (.Former params)) :
+    ∃ f ∈ decls.val, f.name = ind ∧ ∃ ni ctors rec refl nst all r i,
+      f.kind = .Inductive params ni ctors rec refl nst all r i ∧ d.name ∈ ctors.val := by
+  obtain ⟨f, fIn, p, ni, ctors, rec, reflexive, nst, all, res, idx, fKind, listedIn⟩ := ctorList
+  have checked := validated f fIn
+  simp only [AcceptedMember, fKind] at checked
+  obtain ⟨c, cIn, cName, cClass⟩ := map _ _ (checked d.name listedIn)
+  have equal := determinateDeclName nodup cIn seen cName
+  subst c
+  rw [dKind] at cClass
+  have named : f.name = ind := by cases Result.ok_injective cClass; rfl
+  obtain ⟨g, gIn, gName, ni', ctors', rec', refl', nst', all', res', idx', gKind⟩ :=
+    getInductiveFormer map atFormer
+  have sameFormer := determinateDeclName nodup fIn gIn (named.trans gName.symm)
+  subst g
+  rw [fKind] at gKind
+  cases gKind
+  exact ⟨f, fIn, named, _, _, _, _, _, _, _, _, fKind, listedIn⟩
+
 /-- Reader helper R6 (`links_valid`, `decls.validate_inductive_links`, `artifact/decls.rs:767-884`):
 on duplicate-free block declarations, read-only verification that every member is an inductive
 former, constructor, or recursor, every constructor matches a former in `decls` with the same
@@ -3683,7 +3987,47 @@ theorem import_validate_inductive_links_sim {s : parse.Input} {decls : Slice env
             ∃ np ni ctors rec refl nst all r i,
               f.kind = .Inductive np ni ctors rec refl nst all r i)
       | _ => False := by
-  sorry
+  unfold validate_inductive_links at hcall
+  obtain ⟨initial, mAt, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨empty, lAt, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨members, listed, count⟩, collected, hcall⟩ := bind_eq_ok hcall
+  have emptyMembers : LocalMembers decls initial := by
+    unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at mAt
+    obtain ⟨_, _, mAt⟩ := bind_eq_ok mAt
+    cases Result.ok_injective mAt
+    intro k member found
+    simp [fmLook, KernelModel.FiniteMap.empty] at found
+  have emptyCtors : ∀ k, SetMem empty k → ListedCtor decls k := by
+    unfold std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default at lAt
+    obtain ⟨initial, mAt, lAt⟩ := bind_eq_ok lAt
+    cases Result.ok_injective lAt
+    unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at mAt
+    obtain ⟨_, _, mAt⟩ := bind_eq_ok mAt
+    cases Result.ok_injective mAt
+    intro k found
+    simp [SetMem, KernelModel.FiniteMap.empty] at found
+  obtain ⟨map, ctors⟩ := collectMembers decls _ _ _ _ _ _ _ collected emptyMembers emptyCtors
+  have checked : ∀ d ∈ decls.val, AcceptedMember s members listed d := by
+    intro d mem
+    obtain ⟨i, bound, rfl⟩ := List.mem_iff_getElem.mp mem
+    exact linksLoopAccepted decls s members listed count _ hcall i _ (by scalar_tac)
+      (List.getElem?_eq_some_iff.mpr ⟨bound, rfl⟩)
+  intro d mem
+  have accepted := checked d mem
+  cases shape : d.kind
+  all_goals simp only [AcceptedMember, shape] at accepted
+  all_goals try exact accepted.elim
+  case Inductive => exact True.intro
+  case Constructor =>
+    exact listedCtorOwner hnodup mem shape map (ctors _ accepted.2) checked accepted.1
+  case Recursor =>
+    obtain ⟨p, read⟩ := accepted
+    rcases resolvedFormer map read with ⟨f, present, key, h⟩ | ⟨f, found, h⟩
+    · exact .inl ⟨f, present, key, p, h⟩
+    · exact .inr ⟨f, found, p, h⟩
+
+
+end
 
 section
 open Leap.Refinement.Fixpoint Leap.Refinement.Levels
