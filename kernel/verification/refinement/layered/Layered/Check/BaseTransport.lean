@@ -22,10 +22,7 @@ open Leap.EndStatement (arenaCell)
 
 namespace Layered.Check
 
-/-- Chunks that tile `[s, e)`: each starts where the previous one ends. -/
-def ChunksTile {T : Type} : Nat → List (storage.Chunk T) → Nat → Prop
-  | s, [], e => s = e
-  | s, c :: cs, e => c.start.val = s ∧ ChunksTile (s + c.values.val.length) cs e
+export Leap.Refinement.Terms (ChunksTile)
 
 /-- The value at `i` of the chunk covering `i`, if any. -/
 def tileGet {T : Type} : List (storage.Chunk T) → Nat → Option T
@@ -40,25 +37,6 @@ structure BaseLayout {T : Type} (b : storage.Base T) : Prop where
   len : BaseLenWF b
   tiles : ∀ f, b.flat = some f → f.prefix_len.val ≤ f.sealed_len.val ∧
     ChunksTile f.prefix_len.val f.chunks.val f.sealed_len.val
-
-theorem ChunksTile.le {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)}, ChunksTile s cs e → s ≤ e
-  | _, _, [], h => Nat.le_of_eq h
-  | _, _, _ :: _, ⟨_, h⟩ => Nat.le_trans (Nat.le_add_right _ _) (ChunksTile.le h)
-
-theorem ChunksTile.start_ge {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)}, ChunksTile s cs e →
-    ∀ c ∈ cs, s ≤ c.start.val
-  | _, _, [], _, _, hc => absurd hc List.not_mem_nil
-  | _, _, d :: _, ⟨hd, h⟩, c, hc => by
-    rcases List.mem_cons.mp hc with rfl | hc
-    · exact Nat.le_of_eq hd.symm
-    · exact Nat.le_trans (Nat.le_add_right _ _) (ChunksTile.start_ge h c hc)
-
-theorem ChunksTile.append {T : Type} : ∀ {s m : Nat} {cs : List (storage.Chunk T)} (c : storage.Chunk T),
-    ChunksTile s cs m → c.start.val = m → ChunksTile s (cs ++ [c]) (m + c.values.val.length)
-  | _, _, [], c, h, hc => by
-    simp only [ChunksTile] at h; subst h
-    exact ⟨hc, rfl⟩
-  | _, _, _ :: _, c, ⟨hd, h⟩, hc => ⟨hd, ChunksTile.append c h hc⟩
 
 theorem tileGet_append_old {T : Type} : ∀ {s m : Nat} {cs : List (storage.Chunk T)}
     (c : storage.Chunk T) {i : Nat}, ChunksTile s cs m → c.start.val = m → i < m →
@@ -157,7 +135,7 @@ theorem get_flat {T : Type} (inst : storage.PageRecord T) {b : storage.Base T} {
       cases f.pages <;> rfl
     · have h2 : ¬ i < f.prefix_len := by simp only [UScalar.lt_equiv]; omega
       simp only [h2, hp, ↓reduceIte]
-      obtain ⟨k, ⟨hk0, hkl⟩, hcut, hle, hget⟩ := htile.cut (i := i.val) (by omega) (by omega)
+      obtain ⟨k, ⟨hk0, hkl⟩, hcut, hle, hget⟩ := ChunksTile.cut htile (i := i.val) (by omega) (by omega)
       obtain ⟨r, hr, hrv⟩ := StdModel.partitionPoint_cut
         (storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool inst)
         (alloc.vec.Vec.deref f.chunks) i ⟨k, by simp only [alloc.vec.Vec.deref, Slice.from_val]; omega⟩ (· = i) rfl

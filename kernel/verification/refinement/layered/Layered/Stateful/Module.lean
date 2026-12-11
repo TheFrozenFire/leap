@@ -4098,13 +4098,10 @@ private theorem renewBase {T : Type} {R : storage.PageRecord T}
         rw [new] at nextEq
         cases Option.some.inj nextEq
         refine ⟨prefixLe, by rw [new]; exact sealed, by rw [new]; exact tail,
-          by rw [new]; exact values, fun _ => rfl, ?_, ?_⟩
-        · intro pg hpg
-          cases Option.some.inj hpg
-          exact ⟨by rw [len]; exact pLen, pRead'⟩
-        · intro i lo hi
-          rw [read]
-          exact chunks i lo hi
+          by rw [new]; exact values, fun _ => rfl, ?_, chunks⟩
+        intro pg hpg
+        cases Option.some.inj hpg
+        exact ⟨by rw [len]; exact pLen, pRead'⟩
 
 private theorem renewMatches {T : Type} [ArenaRecord T] {R : storage.PageRecord T}
     {b b' : storage.Base T} {a : verified_arena.Arena T} (valid : BaseMatchesArena R b a)
