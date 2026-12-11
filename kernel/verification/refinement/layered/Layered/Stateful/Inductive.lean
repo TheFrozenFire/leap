@@ -4730,8 +4730,7 @@ taken, each with its siblings and constructor trees (`Model.Inv`'s rows), form a
 private theorem block_catalogue {k : Model.K} {b : BlockDecl} {seeds : List (List (DExpr SessionHead))}
     (hinv : Model.Inv k) (hrefs : SafeRowRefs (logical k.entries))
     (hfresh : ∀ n ∈ b.types.map (·.sig.name), n ∉ (logical k.entries).map (·.name))
-    (hresolved : ∀ n ∈ seeds.flatten.flatMap Model.DExpr.constNames, n ∉ b.types.map (·.sig.name) →
-      ∃ r ∈ logical k.entries, r.name = n ∧ r.unsafeFlag = false ∧ r.partialFlag = false) :
+    (hresolved : BlockSeedRefs (logical k.entries) b seeds) :
     ∃ containers, ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds := by
   sorry
 
