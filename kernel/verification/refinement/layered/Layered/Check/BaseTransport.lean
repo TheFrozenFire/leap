@@ -67,7 +67,7 @@ theorem tileGet_append_new {T : Type} : ∀ {s m : Nat} {cs : List (storage.Chun
 
 /-- In a tiling of `[s, e)`, an index of the range has a cut: the chunks starting at or before it
 are the first `k`, and the `k`-th covers it and gives `tileGet`. -/
-theorem _root_.Leap.Refinement.Terms.ChunksTile.cut {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)} {i : Nat},
+theorem ChunksTile.cut {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)} {i : Nat},
     ChunksTile s cs e → s ≤ i → i < e →
     ∃ k, ∃ hk : 0 < k ∧ k ≤ cs.length,
       (∀ (j : Nat) (hj : j < cs.length), (cs[j].start.val ≤ i ↔ j < k)) ∧
@@ -135,7 +135,7 @@ theorem get_flat {T : Type} (inst : storage.PageRecord T) {b : storage.Base T} {
       cases f.pages <;> rfl
     · have h2 : ¬ i < f.prefix_len := by simp only [UScalar.lt_equiv]; omega
       simp only [h2, hp, ↓reduceIte]
-      obtain ⟨k, ⟨hk0, hkl⟩, hcut, hle, hget⟩ := htile.cut (i := i.val) (by omega) (by omega)
+      obtain ⟨k, ⟨hk0, hkl⟩, hcut, hle, hget⟩ := ChunksTile.cut htile (i := i.val) (by omega) (by omega)
       obtain ⟨r, hr, hrv⟩ := StdModel.partitionPoint_cut
         (storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool inst)
         (alloc.vec.Vec.deref f.chunks) i ⟨k, by simp only [alloc.vec.Vec.deref, Slice.from_val]; omega⟩ (· = i) rfl
