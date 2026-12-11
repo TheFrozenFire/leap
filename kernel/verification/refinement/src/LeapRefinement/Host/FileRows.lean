@@ -9,8 +9,14 @@ A process sees the filesystem as path bindings to inodes, the inodes' contents, 
 buffers of its `BufWriter`s. A site's `Ok` reply moves this state as std documents the call. A failed `open` changes
 nothing (POSIX `open`: on failure no file is created or modified; `create_new` is `O_CREAT | O_EXCL`, atomic). Another
 `Err` reply may leave the handle, inode, path and buffer it was called on in any state and changes nothing else, nor
-allocates an inode, handle or buffer. The rows hold for a file no other process writes, unlinks or rebinds while this
-process uses it.
+allocates an inode, handle or buffer.
+
+Other programs change the same filesystem between this process's calls: they write into or replace an inode's bytes,
+create a file at an unbound path, unlink a path or rebind it to an inode (`FileEnvEvent`, logged as
+`Observation.envFile`). An environment event changes only what it names; a creation takes the next inode. A site's row
+holds whatever events come between two calls. A write another process relies on additionally needs its staging file
+untouched between its creation and its rename: `ExecToConcurrentM6`'s `RenamedContentM6` clause and the relied-write
+clause of `SimpleStepM6`.
 -/
 
 @[expose] public section
@@ -360,6 +366,45 @@ theorem bufIntoInner_ok_fresh {fs fs' : FileState} {w : alloc.io.buffered.bufwri
     split at e
     · cases e
     · exact hBH c h pending e
+
+/-- A file event of another program, between this process's own calls. -/
+inductive FileEnvEvent where
+  /-- `data` written at `pos` of an existing inode. -/
+  | write (inode pos : Nat) (data : List U8)
+  /-- An existing inode's bytes replaced, truncation included. -/
+  | replace (inode : Nat) (content : List U8)
+  /-- A new inode with `content`, bound at the unbound `path`. -/
+  | create (path : List U8) (content : List U8)
+  /-- A bound path unbound; its inode and the handles on it stay. -/
+  | unlink (path : List U8)
+  /-- `path` bound to an existing inode. -/
+  | rebind (path : List U8) (inode : Nat)
+
+namespace FileState
+
+/-- The effect of an environment event: it changes only what it names. A write of no bytes changes nothing; a creation
+takes the inode at the counter and advances it. -/
+def EnvEffect : FileEnvEvent → FileState → FileState → Prop
+  | .write i pos data, fs, fs' => ∃ content, fs.inodes i = some content ∧
+      fs' = if data = [] then fs else
+        { fs with inodes := fun j => if j = i then some (writeAt content pos data) else fs.inodes j }
+  | .replace i content, fs, fs' => (fs.inodes i).isSome ∧
+      fs' = { fs with inodes := fun j => if j = i then some content else fs.inodes j }
+  | .create path content, fs, fs' => fs.paths path = none ∧
+      fs' = { fs with
+        paths := fun q => if q = path then some fs.nextInode else fs.paths q
+        inodes := fun j => if j = fs.nextInode then some content else fs.inodes j
+        nextInode := fs.nextInode + 1 }
+  | .unlink path, fs, fs' => (fs.paths path).isSome ∧
+      fs' = { fs with paths := fun q => if q = path then none else fs.paths q }
+  | .rebind path i, fs, fs' => (fs.inodes i).isSome ∧
+      fs' = { fs with paths := fun q => if q = path then some i else fs.paths q }
+
+end FileState
+
+/-- The row of an environment file event: its effect, after which the counters are still fresh. -/
+def FileEnvRow (e : FileEnvEvent) (fs fs' : FileState) : Prop :=
+  FileState.EnvEffect e fs fs' ∧ fs'.Fresh
 
 /-- The row of a file site: its effect, after which the counters are still fresh. -/
 def FileRow (k : Site) (a : Arg k) (r : Reply k) (fs fs' : FileState) : Prop :=

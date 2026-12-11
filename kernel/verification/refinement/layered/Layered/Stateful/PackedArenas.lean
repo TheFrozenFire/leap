@@ -27,6 +27,6 @@ theorem RepPacked.levelsWF {s : parse.Input} {rows : U32 → Option env.Decl} (h
 /-- The name map of a packed input answers every lookup. -/
 theorem RepPacked.nameMapTotal {s : parse.Input} {rows : U32 → Option env.Decl} (h : RepPacked s rows) :
     NameMapTotal s.env :=
-  h.nameMapFlat.total
+  fun k => h.nameMapFlat.total k trivial
 
 end Layered.Stateful

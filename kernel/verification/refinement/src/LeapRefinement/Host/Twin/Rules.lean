@@ -3,7 +3,7 @@ module
 
 public import LeapRefinement.Host.Twin.Instructions
 public import LeapRefinement.Host.BodyComposition
-public meta import LeapRefinement.Host.ReadCheck
+meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section

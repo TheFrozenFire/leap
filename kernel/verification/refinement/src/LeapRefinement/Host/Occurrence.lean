@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.CheckpointLog
+public import LeapRefinement.Host.FileRows
 public import LeapRefinement.Host.WorkerEvents
 public import LeapRefinement.Host.ThreadEvents
 
@@ -49,6 +50,8 @@ inductive Observation (A : ABI) (p : Nat) where
       (k : Generated.PageRecordKind) (l : Generated.OnceLockLevel)
       (cell : std.sync.once_lock.OnceLock (l.Value k)) (val : l.Value k)
   | unwindMutex (m : Generated.MutexKind) (cellId : Nat) (val : m.Value)
+  /-- Another program's file event (`FileEnvEvent`), between this process's file calls. -/
+  | envFile (e : FileEnvEvent)
 
 /-- Position is the index in the process-wide list. Atomics share this coordinate space. -/
 structure Label (A : ABI) (p : Nat) where
