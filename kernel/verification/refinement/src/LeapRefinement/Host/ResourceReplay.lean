@@ -266,11 +266,16 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
   | ⟨.bufIntoInner, arg, reply, _⟩ =>
       ∃ files', FileRow .bufIntoInner arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
 
-/-- Replay the named heap, thread-start, `OnceLock`, `Mutex` and file cells. Every observation
-and every `Generated.Site` return has an explicit clause; `draws` and call stacks are checked
-by `DrawAt` and `ActivationStep`. -/
+/-- Replay the named heap, thread-start, `OnceLock`, `Mutex` and file cells. Every observation and every
+`Generated.Site` return has an explicit clause; `draws` and call stacks are checked by `DrawAt` and `ActivationStep`.
+Another program's file event moves the file cells alone and needs no lane of this process; every other observation
+happens on a lane with its thread-local cell. -/
 def CellEffect {A p} (s : CellState p) (l : Label A p) (pos : Nat)
     (t : CellState p) (preds : List Nat) : Prop :=
+  match l.observation with
+  | .envFile e =>
+      ∃ files', FileEnvRow e s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
+  | _ =>
   ∃ tls, s.heap.read ⟨.lane, l.activation.lane, .threadLocal⟩ = some tls ∧
     match l.observation with
     | .worker op answer =>
@@ -324,6 +329,30 @@ def CellEffect {A p} (s : CellState p) (l : Label A p) (pos : Nat)
             draws := t.draws
             stdMutexes := s.stdMutexes.set m cellId (some cell') } ∧
           preds = []
+    -- Matched above, before the lane's cell is read.
+    | .envFile _ => False
+
+/-- Another program's file creation replays on the session's initial cells, before any lane exists. -/
+example {A p} (owner : Activation p) (path content : List Aeneas.Std.U8) (pos : Nat) :
+    CellEffect (A := A) (CellState.empty p) ⟨owner, .envFile (.create path content)⟩ pos
+      { CellState.empty p with
+        files := { FileState.empty with
+          paths := fun q => if q = path then some 0 else none
+          inodes := fun j => if j = 0 then some content else none
+          nextInode := 1 } } [] := by
+  refine ⟨_, ⟨⟨rfl, rfl⟩, ?_⟩, rfl, rfl⟩
+  dsimp only [FileState.Fresh, CellState.empty, FileState.empty]
+  refine ⟨?_, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_⟩
+  · intro i hi
+    exact if_neg (by omega)
+  · intro q i h
+    split at h
+    · cases h; omega
+    · cases h
+  · intro _ _ h
+    cases h
+  · intro _ _ _ h
+    cases h
 
 structure CellStep {A p} (atom : AtomicExecution p) (pos : Nat)
     (s : CellState p) (l : Label A p) (t : CellState p) : Prop where
