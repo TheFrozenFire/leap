@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.Accessors
+public import LeapRefinement.Transfer.Twin.VerifiedInterner
 
 /-! Transfer lemmas for the `scope_backend` sources: a returning twin run of one of them on a cursor of legal
 replies is the source equation. -/
@@ -1150,5 +1151,49 @@ theorem scope_backend.StorageView.decode_view_src {own : Option InputId} {self :
     exact (body_lift_ok h).1
   · exact (body_lift_ok h).1
   · exact (body_lift_ok h).1
+
+/-- A returning twin run of `TermHints::insert` is the source's insert: a fresh tag is recorded in the heads interner
+and chained from the previous one, and an existing tag is remapped. -/
+theorem scope_backend.TermHints.insert_src {self : scope_backend.TermHints} {tag id : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : scope_backend.TermHints}
+    (hfmH : ∀ fm, (alloc.sync.Arc.deref self.heads.base).flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hfmP : ∀ fm, (alloc.sync.Arc.deref self.previous.base).flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.insert self tag id).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.insert self tag id).entry q = ok (r, rest)) :
+    scope_backend.TermHints.insert self tag id = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.TermHints.insert.eq_body] at h
+  unfold scope_backend.TermHints.insert
+  obtain ⟨mi, hmi, h⟩ := body_bind_lift_ok h
+  rw [hmi, bind_ok]
+  obtain ⟨o, mid, ho, h⟩ := body_bind_ok h
+  have ho' := Leap.Host.Transfer.verified_interner.Interner.get_U32_src
+    (self := self.heads) (key := tag) hfmH hq ho
+  obtain ⟨p0, hp0⟩ := body_prefix _ _ ho
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hp0 ▸ hq)
+  rw [ho', bind_ok]
+  cases o with
+  | none =>
+    dsimp only at h ⊢
+    obtain ⟨hd, mid2, hi1, h⟩ := body_bind_ok h
+    have hi1' := Leap.Host.Transfer.verified_interner.Interner.insert_U32_src
+      (self := self.heads) (key := tag) (value := id) hfmH hq1 hi1
+    rw [hi1', bind_ok]
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    obtain ⟨pv, mid2, hp, h⟩ := body_bind_ok h
+    have hp' := Leap.Host.Transfer.verified_interner.Interner.insert_U32_src
+      (self := self.previous) (key := id) (value := val) hfmP hq1 hp
+    obtain ⟨p1, hp1⟩ := body_prefix _ _ hp
+    have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hp1 ▸ hq1)
+    rw [hp', bind_ok]
+    obtain ⟨hd, mid3, hi2, h⟩ := body_bind_ok h
+    have hi2' := Leap.Host.Transfer.verified_interner.Interner.insert_U32_src
+      (self := self.heads) (key := tag) (value := id) hfmH hq2 hi2
+    rw [hi2', bind_ok]
+    exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
