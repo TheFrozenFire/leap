@@ -9177,7 +9177,7 @@ theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
 
 /-- Freeze helper F1a (`native.record`): calls `native.authorized` for each visible native
 operation, preserving `TermsPhysOK`, `TermNamesIn`, `TermsCellsEq` (covering packed nodes,
-metadata, and levels via rewind), and `HolderOK`. -/
+metadata, and levels via rewind), the materialized free-bound arena, and `HolderOK`. -/
 theorem native_record_phys_frame {rows : U32 → Option env.Decl}
     {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {vs vs' : NativeVerdicts} {ops : Slice U32}
@@ -9188,16 +9188,16 @@ theorem native_record_phys_frame {rows : U32 → Option env.Decl}
     (hcall : native.record t ev ctx vs ops = .ok (t', vs')) :
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧
     TermsCellsEq t' t ∧ HolderOK t' ev ctx.known vs' ∧
-    TermArenasEq t'.scope t.scope ∧ PackingKeep t t' := by
-  obtain ⟨store, levels, inst, _, cells, levelCells, verdicts, arenas, packing⟩ :=
-    record_frame_verdicts (verifierFrame_of_base arcGetMutLaw.base)
+    TermArenasEq t'.scope t.scope ∧ PackingKeep t t' ∧ t'.scope.free_bounds = t.scope.free_bounds := by
+  obtain ⟨store, levels, inst, _, cells, levelCells, verdicts, arenas, packing, bounds⟩ :=
+    record_frame_verdicts_bounds (verifierFrame_of_base arcGetMutLaw.base)
       ht.store ht.levels ht.inst henv hknown hres hclosed (hhold ctx hres.headsAt) hcall
   have termLength := congrArg List.length arenas.packed
   rw [Leap.Refinement.Terms.arenaVals_length store.terms.store.packed,
     Leap.Refinement.Terms.arenaVals_length ht.store.terms.store.packed] at termLength
   have levelValues := arenaVals_eq_of_cells ht.levels.mem levels.mem (congrFun levelCells)
   refine ⟨⟨store, levels, inst⟩, ⟨?_, ?_⟩, ⟨?_, ?_, termLength, levelValues⟩,
-    verdicts.holder hres, arenas, packing⟩
+    verdicts.holder hres, arenas, packing, bounds⟩
   · intro i u read
     exact hn.levels i u (levelCells ▸ read)
   · intro i node read
@@ -9206,7 +9206,6 @@ theorem native_record_phys_frame {rows : U32 → Option env.Decl}
     exact cells ▸ read
   · intro i node read
     exact cells.symm ▸ read
-
 
 section
 
