@@ -1,6 +1,7 @@
 import Layered.Check.ModuleDirectory
 import Layered.Terms.Abstract
 import LeapRefinement.Image.DecodeAgrees
+import LeapRefinement.Image.DeclRecord
 
 /-! # Ordered term reads and their physical operands -/
 
@@ -624,7 +625,7 @@ private theorem recordFree_strs {s s' : scope_backend.Storage} {index free : U32
   (record_free_bound_arenas call).2.2.2.2.2.1
 
 set_option maxHeartbeats 4000000 in
-private theorem binaryInline_strs {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+theorem storage_push_binary_inline_strs {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
     (call : s.push_binary_inline kind binder a b = .ok r) : r.2.strs = s.strs := by
   unfold scope_backend.Storage.push_binary_inline at call
@@ -644,7 +645,7 @@ private theorem tryPushInline_strs {s : scope_backend.Storage} {node : expr_ast.
   cases node <;> unfold scope_backend.Storage.try_push_inline at call
   all_goals
     simp only [alloc.sync.Arc.clone, lift, bind_ok] at call
-    wind_using call [recordFree_strs, binaryInline_strs]
+    wind_using call [recordFree_strs, storage_push_binary_inline_strs]
   all_goals
     cases Result.ok_injective call
     first | exact .inl rfl | exact .inl (by assumption) | exact .inr ⟨_, rfl, by assumption⟩
@@ -678,6 +679,15 @@ private theorem pushSlow_strs {s : scope_backend.Storage} {node : expr_ast.Node}
   cases metadata with
   | none => cases Result.ok_injective call; exact .inl rfl
   | some => exact packPush_strs call
+
+/-- Pushing any node other than a string literal leaves the string arena intact. -/
+theorem storage_push_node_slow_strs {s : scope_backend.Storage} {node : expr_ast.Node}
+    {poly : Bool} {out : Option U32 × scope_backend.Storage}
+    (other : ∀ str, node ≠ .Str str)
+    (call : s.push_node_slow node poly = .ok out) : out.2.strs = s.strs := by
+  rcases pushSlow_strs call with same | ⟨str, kind, _⟩
+  · exact same
+  · exact (other str kind).elim
 
 private theorem freeVariable_strs {s : scope_backend.Storage} {var : U32}
     {r : Option U32 × scope_backend.Storage}
@@ -772,18 +782,42 @@ private theorem strBytesOK_of_owned {str : alloc.sync.Arc String} {field : Str}
   unfold alloc.string.String.from_utf8 core.str.converts.from_utf8
   simp only [same, valid, bind_ok, asStr]
 
-/-- The term reader's node construction preserves the UTF-8 round trip of every
-string-arena entry. A new string comes from the decoded byte slice of its wire record. -/
-theorem TermNodeAt.construct_strs_utf8 {s sc : scope_backend.Storage}
-    {a : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
-    {rec : ModuleWire.TermRec} {node : expr_ast.Node} {poly : Bool} {key : U32}
-    (operand : TermNodeAt a imports rec node) (store : TermStoreWF s)
+private theorem nodeStringBytesOK {s sc : scope_backend.Storage} {str : alloc.sync.Arc String}
+    {poly : Bool} {key : U32}
+    (call : s.node (.Str str) poly true = .ok (some key, sc)) : StringBytesOK str := by
+  unfold scope_backend.Storage.node at call
+  simp only [↓reduceIte] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨ready, _, call⟩ := bind_eq_ok call
+  cases ready with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at call
+    cases Result.ok_injective call
+  | true =>
+    simp only [↓reduceIte] at call
+    obtain ⟨hash, hashAt, _⟩ := bind_eq_ok call
+    unfold verified_node_eq.fingerprint at hashAt
+    simp only [lift, bind_ok] at hashAt
+    obtain ⟨bytes, encoded, _⟩ := bind_eq_ok hashAt
+    change StdModel.strOfString str = .ok bytes at encoded
+    have roundtrip := Leap.Image.utf8_strOfString encoded
+    have owned : StdModel.stringOfStr bytes = .ok str := by
+      unfold StdModel.stringOfStr
+      change (match Leap.Image.utf8 (Leap.Image.bytesN bytes.val) with
+        | some text => Result.ok text
+        | none => Result.fail _) = .ok str
+      rw [roundtrip]
+    exact strBytesOK_of_owned owned
+
+private theorem preserveNodeStrs {s sc : scope_backend.Storage} {node : expr_ast.Node}
+    {poly : Bool} {key : U32} (store : TermStoreWF s)
+    (stringBytes : ∀ str, node = .Str str → StringBytesOK str)
     (prior : ∀ i str, arenaCell s.strs i = some str → StringBytesOK str)
-    (call : s.construct_artifact node poly = .ok (some key, sc)) :
+    (call : s.node node poly true = .ok (some key, sc)) :
     ∀ i str, arenaCell sc.strs i = some str → StringBytesOK str := by
-  have spec := storage_node_spec store (show s.node node poly true = _ from call)
+  have spec := storage_node_spec store call
   intro i str cell
-  rcases constructArtifact_strs store call with same | ⟨added, rfl, push⟩
+  rcases constructArtifact_strs store (show s.construct_artifact node poly = _ from call) with same | ⟨added, rfl, push⟩
   · exact prior i str (by rwa [← same])
   · have room : arenaLen s.strs < Usize.max := by
       have addedCall := push
@@ -801,10 +835,36 @@ theorem TermNodeAt.construct_strs_utf8 {s sc : scope_backend.Storage}
     by_cases new : i = arenaLen s.strs
     · rw [new, latest] at cell
       cases Option.some.inj cell
-      cases rec <;> try exact operand.elim
-      obtain ⟨field, _, made⟩ := operand
-      exact strBytesOK_of_owned made
+      exact stringBytes _ rfl
     · exact prior i str (by rwa [others i new] at cell)
+
+/-- String arena entries remain UTF-8 during hinted node construction. The
+fingerprint of a newly interned string reads its UTF-8 bytes first. -/
+theorem storage_node_strs_utf8 {s sc : scope_backend.Storage} {node : expr_ast.Node}
+    {poly : Bool} {key : U32} (store : TermStoreWF s)
+    (prior : ∀ i str, arenaCell s.strs i = some str → StringBytesOK str)
+    (call : s.node node poly true = .ok (some key, sc)) :
+    ∀ i str, arenaCell sc.strs i = some str → StringBytesOK str := by
+  apply preserveNodeStrs store _ prior call
+  intro str isString
+  subst node
+  exact nodeStringBytesOK call
+
+/-- The term reader's node construction preserves the UTF-8 round trip of every
+string-arena entry. A new string comes from the decoded byte slice of its wire record. -/
+theorem TermNodeAt.construct_strs_utf8 {s sc : scope_backend.Storage}
+    {a : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
+    {rec : ModuleWire.TermRec} {node : expr_ast.Node} {poly : Bool} {key : U32}
+    (operand : TermNodeAt a imports rec node) (store : TermStoreWF s)
+    (prior : ∀ i str, arenaCell s.strs i = some str → StringBytesOK str)
+    (call : s.construct_artifact node poly = .ok (some key, sc)) :
+    ∀ i str, arenaCell sc.strs i = some str → StringBytesOK str := by
+  apply preserveNodeStrs store _ prior call
+  intro str isString
+  subst node
+  cases rec <;> try exact operand.elim
+  obtain ⟨field, _, made⟩ := operand
+  exact strBytesOK_of_owned made
 
 private theorem TermRowsRead.level_frame {imports input reader rows needs literals records
     out tail outRows outNeeds outLiterals}
