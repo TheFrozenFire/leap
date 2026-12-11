@@ -1491,6 +1491,17 @@ def emit_pure():
         "public import LeapRefinement.Host.Twin.Recovers.Sites", "public meta import LeapRefinement.Host.BodyAliases", "",
         "/-! The recoveries of the twin's specialized cores under their stable names. -/", "",
         "@[expose] public section", "noncomputable section", "", "host_recovers_aliases Twin"]) + "\n")
+    (ROOT / "src/LeapRefinement/Host/Generated/Aliases.lean").write_text("\n".join(header + [
+        "public import LeapRefinement.Host.Generated.Bodies", "public import LeapRefinement.Host.Generated.Bodies.TwinLower",
+        "public meta import LeapRefinement.Host.BodyAliases", "",
+        "/-! The specialized fine cores under stable names (`Body.<f>.<static suffix>`), each with `eq_body`. -/",
+        "", "@[expose] public section", "noncomputable section", "", "host_body_aliases Generated"]) + "\n")
+    (ROOT / "src/LeapRefinement/Host/Generated/RecoversAliases.lean").write_text("\n".join(header + [
+        "public import LeapRefinement.Host.Generated.Aliases", "public import LeapRefinement.Host.Generated.Recovers",
+        "public import LeapRefinement.Host.Generated.Recovers.TwinLower",
+        "public meta import LeapRefinement.Host.BodyAliases", "",
+        "/-! The recoveries of the specialized fine cores under their stable names. -/", "",
+        "@[expose] public section", "noncomputable section", "", "host_recovers_aliases Generated"]) + "\n")
     emit_twin_lowering(binders, arg_types, arms, "[" + ", ".join(sorted(REFUSED)) + "]")
     emit_pure_programs(mono, kinds)
     print(f"{len(mono)} monomorphic pure-site-reaching functions in {len(groups)} groups, {len(modules)} modules",
