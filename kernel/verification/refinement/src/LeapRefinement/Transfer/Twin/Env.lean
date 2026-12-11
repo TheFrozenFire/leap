@@ -348,6 +348,14 @@ theorem env.Environment.contains_decl_src {self : env.Environment} {n : U32} {ow
     dsimp only at h ⊢
     exact (body_lift_ok h).1
 
+/-- Taking the name arena exposes the input environment's name base. -/
+theorem env.Environment.impl.names_base {ev : env.Environment}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    (h : env.Environment.impl.names ev = ok names) : names.base = ev.names.base := by
+  change ok ev.names = ok names at h
+  cases Result.ok_injective h
+  rfl
+
 end Leap.Host.Transfer
 
 end
