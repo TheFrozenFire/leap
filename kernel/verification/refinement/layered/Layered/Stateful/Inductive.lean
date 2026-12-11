@@ -3058,7 +3058,7 @@ theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
   · cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
     · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hext', hrep'⟩ :=
         inductive_unsafe_block_body_sim hrep₁ hinv hwf hhdr hden hsafe hreply hcb
-      exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, (fun h => by cases h), hext.trans hext', hrep'⟩
+      exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, (fun h => by rw [hsafe] at h; cases h), hext.trans hext', hrep'⟩
     · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hcone, hext', hrep'⟩ :=
         check_block_reply_safe_ok hrep₁ hinv hwf hhdr hden hsafe hreply hcb
       exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, fun _ => hcone, hext.trans hext', hrep'⟩
@@ -3476,29 +3476,6 @@ theorem ArenasExtend.trans {s₀ s₁ s₂ : parse.Input} (h₁ : ArenasExtend s
 theorem ArenasExtend.failOn {s s' : parse.Input} (h : ArenasExtend s s') :
     ArenasExtend s { s' with transaction_failed := true } := by
   exact h
-
-/-- m3-inductive §1.2 step 7 for the installed kinds (m1a §6.2–6.3): `install` installs the denoted row, checked
-now (`Immediate`) or deferred, or is refused with the failed core. -/
-theorem declare_install_sim {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {rawRow : env.Decl} {val : Option U32} {isThm fp : Bool} {d : Model.Decl}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hden : DenotesInstallInput s rawRow val isThm d) (hfp : fp = true → isThm = true)
-    (hnotInd : ∀ np ts, d ≠ .inductive np ts)
-    (hcall : parse.Input.install s rawRow val isThm fp = .ok (r, s₁)) :
-    ArenasExtend s s₁ ∧
-    (r = .Ok () → ∃ k' g', Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
-    (∀ err, r = .Err err → IndFailCore s k g ctr s₁) := by
-  have hnf : k.failed = false := hrep.2.1
-  by_cases himm : Model.Immediate d
-  · obtain ⟨hext, hok, herr⟩ := install_immediate_sim hrep hinv hden hfp himm hcall
-    refine ⟨hext, fun hr => ?_, herr⟩
-    obtain ⟨sp, rs, g', hsp, hrows, hchecks, hrep'⟩ := hok hr
-    exact ⟨_, g', .declareNow hnf himm hsp hrows hchecks (fun np ts h => absurd h (hnotInd np ts)), hrep'⟩
-  · obtain ⟨hext, hok, herr⟩ := install_deferred_sim hrep hinv hden hfp himm hcall
-    refine ⟨hext, fun hr => ?_, herr⟩
-    obtain ⟨sp, rs, g', hsp, hrows, hrep'⟩ := hok hr
-    exact ⟨_, g', .declareDeferred hnf himm hsp hrows, hrep'⟩
 
 /-- m3-inductive §1.2 step 7 for the installed kinds (m1a §6.2–6.3): `install` installs the denoted row, checked
 now (`Immediate`) or deferred, or is refused with the failed core. -/
