@@ -139,12 +139,12 @@ partial def withUnpackedAllP (P h : Expr) (siteTy : Expr) (sites : Array Expr)
   let rec go (i : Nat) (curH : Expr) (map : Std.HashMap Expr Expr) : MetaM Expr := do
     if hlt : i < sites.size then
       let s := sites[i]
-      let pExpr ← mkAppM ``And.left #[curH]
+      let tailList ← encodeListExpr siteTy (sites.extract (i + 1) sites.size)
+      let pExpr := mkAppN (mkConst ``AllP.head [Level.zero]) #[siteTy, P, s, tailList, curH]
       let map := map.insert s pExpr
       if i + 1 < sites.size then
-        let tailList ← encodeListExpr siteTy (sites.extract (i + 1) sites.size)
         let tailTy := mkAppN (mkConst ``AllP [Level.zero]) #[siteTy, P, tailList]
-        let tailVal ← mkAppM ``And.right #[curH]
+        let tailVal := mkAppN (mkConst ``AllP.tail [Level.zero]) #[siteTy, P, s, tailList, curH]
         withLetDecl (.mkSimple s!"hr_{i}") tailTy tailVal fun nextH => do
           mkLetFVars #[nextH] (← go (i + 1) nextH map)
       else
@@ -154,8 +154,10 @@ partial def withUnpackedAllP (P h : Expr) (siteTy : Expr) (sites : Array Expr)
   go 0 h {}
 
 /-- Pack `AllP P childSites` in O(r) from `siteMap`. -/
-def packAllP (siteMap : Std.HashMap Expr Expr) (childSites : Array Expr) : MetaM Expr := do
-  let mut acc := mkConst ``True.intro
+def packAllP (siteTy P : Expr) (siteMap : Std.HashMap Expr Expr) (childSites : Array Expr) : MetaM Expr := do
+  let mut acc := mkApp2 (mkConst ``AllP.nil [Level.zero]) siteTy P
+  let mut tailList := mkApp (mkConst ``List.nil [Level.zero]) siteTy
+  let consList := mkApp (mkConst ``List.cons [Level.zero]) siteTy
   for s in childSites.reverse do
     let ps ← match siteMap[s]? with
       | some p => pure p
@@ -166,7 +168,8 @@ def packAllP (siteMap : Std.HashMap Expr Expr) (childSites : Array Expr) : MetaM
         match found with
         | some p => pure p
         | none => throwError "site {s} missing from parent site list"
-    acc ← mkAppM ``And.intro #[ps, acc]
+    acc := mkAppN (mkConst ``AllP.cons [Level.zero]) #[siteTy, P, s, tailList, ps, acc]
+    tailList := mkApp2 consList s tailList
   return acc
 
 /-- Lookup `P s` in `siteMap`, falling back to definitional equality. -/
@@ -249,7 +252,8 @@ partial def proveBody (inst? : Option Name) (P : Expr) (siteMap? : Option (Std.H
       let childSites ← readSiteList (sitesName inst c)
       match siteMap? with
       | some siteMap =>
-        let hChild ← packAllP siteMap childSites
+        let siteTy := (← whnf (← inferType P)).bindingDomain!
+        let hChild ← packAllP siteTy P siteMap childSites
         let gs ← g.apply (mkAppN (mkConst (readsName inst c)) (#[P, hChild] ++ B.getAppArgs))
         unless gs.isEmpty do throwError "{readsName inst c} leaves goals for {B}"
         return
@@ -296,7 +300,8 @@ partial def proveBody (inst? : Option Name) (P : Expr) (siteMap? : Option (Std.H
           let childSites ← readSiteList (sitesName inst m)
           match siteMap? with
           | some siteMap =>
-            let hChild ← packAllP siteMap childSites
+            let siteTy := (← whnf (← inferType P)).bindingDomain!
+            let hChild ← packAllP siteTy P siteMap childSites
             let gs ← g.apply (← mkAppM ``Body.ReadsWithin.block #[mkApp2 (mkConst (readsName inst m)) P hChild])
             unless gs.isEmpty do throwError "block {readsName inst m} failed for {B}"
             return
@@ -449,6 +454,41 @@ elab "reads_within" : tactic => Tactic.liftMetaTactic fun g => do
     prove none P none g
   return []
 
+/-- Topologically sort a module's cores so callees within the same module come before callers (including callees
+referenced by any member of a mutual block before the block is visited). -/
+partial def topoSortCores (inst : Name) (keyOf : Std.HashMap Name Expr) (cores : Array Name) : MetaM (Array Name) := do
+  let env ← getEnv
+  let coreSet : Std.HashSet Name := cores.foldl (·.insert ·) {}
+  let visited ← IO.mkRef ({} : Std.HashSet Name)
+  let out ← IO.mkRef (#[] : Array Name)
+  let rec visit (c : Name) : MetaM Unit := do
+    if (← visited.get).contains c then return
+    visited.modify (·.insert c)
+    let mut vals : Array Expr := #[]
+    if let some v := (env.find? c).bind (·.value?) then vals := vals.push v
+    if let some key := keyOf[c]? then
+      if let some fn := key.getAppFn.constName? then
+        let info ← getConstInfo fn
+        if info.all.length > 1 then
+          for f in info.all do
+            if let some v := (env.find? (bodyNs inst ++ f ++ `member)).bind (·.value?) then vals := vals.push v
+        else if let some v := (env.find? (c ++ `member)).bind (·.value?) then vals := vals.push v
+    let depsRef ← IO.mkRef (#[] : Array Name)
+    for val in vals do
+      val.forEach fun e => do
+        if let .const n _ := e then
+          if isCore inst n then
+            if coreSet.contains n then
+              depsRef.modify (·.push n)
+            else if n.getString! == "members" && coreSet.contains n.getPrefix then
+              depsRef.modify (·.push n.getPrefix)
+    for d in ← depsRef.get do
+      visit d
+    out.modify (·.push c)
+  for c in cores do
+    visit c
+  out.get
+
 /-- Declare `Leap.Host.<inst>.Reads.<c>.sites` and `Leap.Host.<inst>.Reads.<c>` for every core declared in `mod`. -/
 elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
   let env ← getEnv
@@ -458,10 +498,12 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
   let mut keyOf : Std.HashMap Name Expr := {}
   for ((i, key), n) in cores.toList do
     if i == instName then keyOf := keyOf.insert n key
+  let rawCores := env.header.moduleData[idx.toNat]!.constNames.filter (keyOf.contains ·)
+  let modCores ← topoSortCores instName keyOf rawCores
   let mut done : Nat := 0
   let mut failed : Nat := 0
   let mut failedBlocks : Std.HashSet Name := {}
-  for c in env.header.moduleData[idx.toNat]!.constNames do
+  for c in modCores do
     let some key := keyOf[c]? | continue
     let sig ← forallTelescope (← inferType (mkConst c)) fun _ ret => do
       let ret ← whnfR ret

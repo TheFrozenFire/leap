@@ -61,6 +61,15 @@ theorem AllP.of_forall {α : Type} {P : α → Prop} {l : List α} (h : ∀ x �
 theorem AllP.to_forall {α : Type} {P : α → Prop} {l : List α} (h : AllP P l) : ∀ x ∈ l, P x :=
   AllP.iff.mp h
 
+theorem AllP.nil {α : Type} {P : α → Prop} : AllP P [] := trivial
+
+theorem AllP.cons {α : Type} {P : α → Prop} {a : α} {l : List α} (ha : P a) (hl : AllP P l) :
+    AllP P (a :: l) := ⟨ha, hl⟩
+
+theorem AllP.head {α : Type} {P : α → Prop} {a : α} {l : List α} (h : AllP P (a :: l)) : P a := h.1
+
+theorem AllP.tail {α : Type} {P : α → Prop} {a : α} {l : List α} (h : AllP P (a :: l)) : AllP P l := h.2
+
 /-! ### Bridges to prefixes and evaluations -/
 
 private theorem BodyPrefix.reaches_and_within {α : Type} {P : Generated.Site → Prop}
