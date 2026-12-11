@@ -5,6 +5,7 @@ import Layered.Stateful.Marks
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
 import LeapRefinement.Host.EntryReadsWithin
+import LeapRefinement.Host.Accessors
 import LeapRefinement.Host.Transfer.Initialization
 
 /-!
@@ -2570,6 +2571,842 @@ theorem flush_with_order_simP
 
 /-! ### Checkpoint and rollback -/
 
+section CheckpointReplay
+
+local notation "hintFreezeLoop" =>
+  Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Twin.Bodies.L002_6
+
+local notation "hintFreezeLoopSource" =>
+  verified_interner.Interner.freeze_loop U32.Insts.CoreHashHash core.cmp.EqU32
+    U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
+    PairU32U32.Insts.Leap_kernelStoragePageRecord
+
+private abbrev HintFreezeArgs :=
+    std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+    Bool × Usize × storage.Map U32 U32 × Usize × std.collections.hash.map.Iter U32 U32
+
+private theorem hint_freeze_loop_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {args : HintFreezeArgs} {out : storage.Map U32 U32}
+    (flat : args.2.2.2.1.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := hintFreezeLoop args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2
+      b.eval b.entry q = .ok (out, rest)) :
+    hintFreezeLoopSource args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (args : HintFreezeArgs) qc result _ =>
+      args.2.2.2.1.flat = none →
+      AllReplies (LegalReply pureSessionProgram.closures o) qc →
+      hintFreezeLoopSource args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok result)
+    _ ?_ () _ q out rest run flat legal
+  intro _ args calls ih start result tail run hf legal
+  obtain ⟨hm, privateMap, leases, base, remaining, iter⟩ := args
+  dsimp only at run ⊢ hf
+  rw [verified_interner.Interner.freeze_loop]
+  dsimp only
+  obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
+  by_cases positive : remaining > 0#usize
+  · replace stepRun := (evalWith_dite_pos positive).symm.trans stepRun
+    obtain ⟨⟨entry, iter'⟩, popRun, stepRun⟩ := bind_lift_ok stepRun
+    simp only [positive, ↓reduceIte, popRun, bind_ok]
+    cases entry with
+    | none =>
+      obtain ⟨eq, eqMid⟩ := MBody.evalWith_lift_ok stepRun
+      cases Result.ok_injective eq
+      simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
+      exact (MBody.evalWith_lift_ok tailRun).1
+    | some candidate =>
+      rcases candidate with ⟨key, value⟩
+      obtain ⟨copy, cloneRun, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨base', nextCursor, insert, stepRun⟩ := bind_body_ok stepRun
+      have insertSource := Leap.Host.Accessors.mapInsert_U32_EqU32_CloneU32_PairU32U32
+        (m := base) (key := key) (value := copy) (by intro fm hfm; rw [hf] at hfm; cases hfm) legal insert
+      have hflat : base'.flat = none := (Leap.Image.map_insert_flat insertSource).trans hf
+      obtain ⟨front, eq⟩ := body_prefix _ _ insert
+      have afterInsert : AllReplies (LegalReply pureSessionProgram.closures o) nextCursor := by
+        rw [eq] at legal
+        exact allReplies_suffix legal
+      obtain ⟨stepValue, midEq⟩ := MBody.evalWith_lift_ok stepRun
+      obtain ⟨after, arithmetic, stepEq⟩ := bind_eq_ok stepValue
+      cases Result.ok_injective stepEq
+      subst mid
+      have sameCopy : copy = value := (Result.ok_injective cloneRun).symm
+      subst copy
+      simp only [Aeneas.Std.uncurry_apply_pair, insertSource, arithmetic, bind_ok]
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok tailRun) hflat afterInsert
+  · replace stepRun := (evalWith_dite_neg positive).symm.trans stepRun
+    obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok stepRun
+    cases Result.ok_injective eq
+    simpa only [positive, ↓reduceIte, bind_ok] using (MBody.evalWith_lift_ok tailRun).1
+
+local notation "levelFreezeLoop" =>
+  Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3739530747.LeapRefinement.Host.Twin.Bodies.L000_11
+
+local notation "levelFreezeLoopSource" =>
+  verified_interner.Interner.freeze_loop level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
+    level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
+    PairUnivU32.Insts.Leap_kernelStoragePageRecord
+
+private abbrev LevelFreezeArgs :=
+    std.collections.hash.map.HashMap level_ast.Univ U32 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+    Bool × Usize × storage.Map level_ast.Univ U32 × Usize × std.collections.hash.map.Iter level_ast.Univ U32
+
+private theorem level_freeze_loop_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {args : LevelFreezeArgs} {out : storage.Map level_ast.Univ U32}
+    (flat : args.2.2.2.1.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := levelFreezeLoop args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2
+      b.eval b.entry q = .ok (out, rest)) :
+    levelFreezeLoopSource args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.verified_interner.Interner.freeze_loop.i3739530747.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (args : LevelFreezeArgs) qc result _ =>
+      args.2.2.2.1.flat = none →
+      AllReplies (LegalReply pureSessionProgram.closures o) qc →
+      levelFreezeLoopSource args.1 args.2.1 args.2.2.1 args.2.2.2.1 args.2.2.2.2.1 args.2.2.2.2.2 = .ok result)
+    _ ?_ () _ q out rest run flat legal
+  intro _ args calls ih start result tail run hf legal
+  obtain ⟨hm, privateMap, leases, base, remaining, iter⟩ := args
+  dsimp only at run ⊢ hf
+  rw [verified_interner.Interner.freeze_loop]
+  dsimp only
+  obtain ⟨step, mid, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
+  by_cases positive : remaining > 0#usize
+  · replace stepRun := (evalWith_dite_pos positive).symm.trans stepRun
+    obtain ⟨⟨entry, iter'⟩, popRun, stepRun⟩ := bind_lift_ok stepRun
+    simp only [positive, ↓reduceIte, popRun, bind_ok]
+    cases entry with
+    | none =>
+      obtain ⟨eq, eqMid⟩ := MBody.evalWith_lift_ok stepRun
+      cases Result.ok_injective eq
+      simp only [Aeneas.Std.uncurry_apply_pair, bind_ok]
+      exact (MBody.evalWith_lift_ok tailRun).1
+    | some candidate =>
+      rcases candidate with ⟨key, value⟩
+      obtain ⟨copy, cloneRun, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨base', nextCursor, insert, stepRun⟩ := bind_body_ok stepRun
+      have insertSource := Leap.Host.Accessors.mapInsert_Univ_U32_PairUnivU32
+        (m := base) (key := key) (value := copy) (by intro fm hfm; rw [hf] at hfm; cases hfm) legal insert
+      have hflat : base'.flat = none := (Leap.Image.map_insert_flat insertSource).trans hf
+      obtain ⟨front, eq⟩ := body_prefix _ _ insert
+      have afterInsert : AllReplies (LegalReply pureSessionProgram.closures o) nextCursor := by
+        rw [eq] at legal
+        exact allReplies_suffix legal
+      obtain ⟨stepValue, midEq⟩ := MBody.evalWith_lift_ok stepRun
+      obtain ⟨after, arithmetic, stepEq⟩ := bind_eq_ok stepValue
+      cases Result.ok_injective stepEq
+      subst mid
+      have sameCopy : copy = value := (Result.ok_injective cloneRun).symm
+      subst copy
+      simp only [Aeneas.Std.uncurry_apply_pair, insertSource, arithmetic, bind_ok]
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok tailRun) hflat afterInsert
+  · replace stepRun := (evalWith_dite_neg positive).symm.trans stepRun
+    obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok stepRun
+    cases Result.ok_injective eq
+    simpa only [positive, ↓reduceIte, bind_ok] using (MBody.evalWith_lift_ok tailRun).1
+
+private theorem exclusive_source {α : Type} (a : alloc.sync.Arc α) :
+    verified_exclusive.arc_exclusive_mut a = .ok (a, id) := by
+  unfold verified_exclusive.arc_exclusive_mut
+  rw [alloc.sync.Arc.get_mut.eq_source]
+  simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0, bind_ok]
+  rfl
+
+private theorem cursor_after {o : Option InputId} {α : Type} {q rest : Cursor pureSignature}
+    {b : Body pureSignature α} {out : α}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : b.eval b.entry q = .ok (out, rest)) :
+    AllReplies (LegalReply pureSessionProgram.closures o) rest := by
+  obtain ⟨_, rfl⟩ := body_prefix _ _ run
+  exact allReplies_suffix legal
+
+
+private theorem hint_freeze_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {s : verified_interner.Interner U32 U32} {out : Bool × verified_interner.Interner U32 U32}
+    (flat : s.base.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Twin.Bodies.L002_6 s
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_interner.Interner.freeze U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.marker.CopyU32 core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord s = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body] at run
+  obtain ⟨empty, hEmpty, run⟩ := body_bind_lift_ok run
+  unfold verified_interner.Interner.freeze
+  rw [hEmpty, bind_ok]
+  by_cases h : empty = true
+  · rw [ite_eq_left h]
+    exact (body_lift_ok ((body_dite_pos h).symm.trans run)).1
+  · rw [ite_eq_right h]
+    replace run := (body_dite_neg h).symm.trans run
+    by_cases privateBase : s.private = true
+    · rw [ite_eq_left privateBase]
+      exact (body_lift_ok ((body_dite_pos privateBase).symm.trans run)).1
+    · rw [ite_eq_right privateBase]
+      replace run := (body_dite_neg privateBase).symm.trans run
+      by_cases leased : s.leases > 0#usize
+      · rw [ite_eq_left leased]
+        exact (body_lift_ok ((body_dite_pos leased).symm.trans run)).1
+      · rw [ite_eq_right leased]
+        replace run := (body_dite_neg leased).symm.trans run
+        obtain ⟨view, _, borrow, run⟩ := body_bind_ok run
+        rw [Leap.Host.Accessors.arc_exclusive_mut_transfer .hintMap legal borrow, bind_ok]
+        have borrowed := Leap.Host.Accessors.arc_exclusive_mut_transfer .hintMap legal borrow
+        have hview := Result.ok_injective (borrowed.symm.trans (exclusive_source _))
+        have legal := cursor_after legal borrow
+        subst view
+        obtain ⟨len, hlen, run⟩ := body_bind_lift_ok run
+        obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
+        obtain ⟨updated, _, recurse, run⟩ := body_bind_ok run
+        have eq := hint_freeze_loop_src (args := (s.tail, s.private, s.leases, s.base, len, iter))
+          flat legal recurse
+        simp only [Aeneas.Std.uncurry_apply_pair, hlen, hiter, bind_ok]
+        rw [eq, bind_ok]
+        exact (body_lift_ok run).1
+
+
+private theorem level_freeze_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {s : verified_interner.Interner level_ast.Univ U32} {out : Bool × verified_interner.Interner level_ast.Univ U32}
+    (flat : s.base.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_interner.Interner.freeze.i1455831908.LeapRefinement.Host.Twin.Bodies.L000_11 s
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_interner.Interner.freeze level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
+      PairUnivU32.Insts.Leap_kernelStoragePageRecord s = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.verified_interner.Interner.freeze.i1455831908.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at run
+  obtain ⟨empty, hEmpty, run⟩ := body_bind_lift_ok run
+  unfold verified_interner.Interner.freeze
+  rw [hEmpty, bind_ok]
+  by_cases h : empty = true
+  · rw [ite_eq_left h]
+    exact (body_lift_ok ((body_dite_pos h).symm.trans run)).1
+  · rw [ite_eq_right h]
+    replace run := (body_dite_neg h).symm.trans run
+    by_cases privateBase : s.private = true
+    · rw [ite_eq_left privateBase]
+      exact (body_lift_ok ((body_dite_pos privateBase).symm.trans run)).1
+    · rw [ite_eq_right privateBase]
+      replace run := (body_dite_neg privateBase).symm.trans run
+      by_cases leased : s.leases > 0#usize
+      · rw [ite_eq_left leased]
+        exact (body_lift_ok ((body_dite_pos leased).symm.trans run)).1
+      · rw [ite_eq_right leased]
+        replace run := (body_dite_neg leased).symm.trans run
+        obtain ⟨view, _, borrow, run⟩ := body_bind_ok run
+        rw [Leap.Host.Accessors.arc_exclusive_mut_transfer .levelInterner legal borrow, bind_ok]
+        have borrowed := Leap.Host.Accessors.arc_exclusive_mut_transfer .levelInterner legal borrow
+        have hview := Result.ok_injective (borrowed.symm.trans (exclusive_source _))
+        have legal := cursor_after legal borrow
+        subst view
+        obtain ⟨len, hlen, run⟩ := body_bind_lift_ok run
+        obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
+        obtain ⟨updated, _, recurse, run⟩ := body_bind_ok run
+        have eq := level_freeze_loop_src (args := (s.tail, s.private, s.leases, s.base, len, iter))
+          flat legal recurse
+        simp only [Aeneas.Std.uncurry_apply_pair, hlen, hiter, bind_ok]
+        rw [eq, bind_ok]
+        exact (body_lift_ok run).1
+
+private theorem append_to_empty {A : Type} {α : Type} {dst tail : alloc.vec.Vec α}
+    (empty : dst.val = []) : alloc.vec.Vec.append A dst tail = .ok (tail, dst) := by
+  unfold alloc.vec.Vec.append
+  have fits : dst.val.length + tail.val.length ≤ Usize.max := by simp [empty]
+  rw [dite_eq_left fits]
+  congr 1
+  apply Prod.ext
+  · apply alloc.vec.Vec.ext
+    simp only [alloc.vec.Vec.from_val, empty, List.nil_append]
+  · apply alloc.vec.Vec.ext
+    simpa [alloc.vec.Vec.new] using empty.symm
+
+private def appendUnpackedValues {α : Type} (values tail : alloc.vec.Vec α) (len : Usize) :
+    Result (storage.Base α × alloc.vec.Vec α) :=
+  Std.bind (alloc.vec.Vec.append alloc.alloc.Global values tail) fun result =>
+    Result.ok (⟨result.1, len, none⟩, result.2)
+
+private noncomputable def appendUnpackedBody (k : PureVecKind) (values tail : alloc.vec.Vec k.Elem)
+    (len : Usize) : Body pureSignature (storage.Base k.Elem × alloc.vec.Vec k.Elem) :=
+  if _ : values.val.isEmpty = true then
+    (Body.read (σ := pureSignature) (PureSite.vecCapacity k) tail).bind fun tailCap =>
+      (Body.read (σ := pureSignature) (PureSite.vecCapacity k) values).bind fun valuesCap =>
+        Body.lift (if (show Usize from tailCap) ≥ (show Usize from valuesCap) then Result.ok (⟨tail, len, none⟩, values)
+          else appendUnpackedValues values tail len)
+  else
+    Body.lift (appendUnpackedValues values tail len)
+
+private theorem appendUnpackedBody_result {k : PureVecKind} {values tail : alloc.vec.Vec k.Elem}
+    {len : Usize} {q rest : Cursor pureSignature} {out : storage.Base k.Elem × alloc.vec.Vec k.Elem}
+    (run : (appendUnpackedBody k values tail len).eval (appendUnpackedBody k values tail len).entry q =
+      .ok (out, rest)) :
+    appendUnpackedValues values tail len = .ok out := by
+  unfold appendUnpackedBody at run
+  by_cases empty : values.val.isEmpty = true
+  · replace run := (body_dite_pos empty).symm.trans run
+    obtain ⟨_, _, _, run⟩ := body_bind_ok run
+    obtain ⟨_, _, _, run⟩ := body_bind_ok run
+    obtain ⟨eq, _⟩ := body_lift_ok run
+    have vals : values.val = [] := List.isEmpty_iff.mp empty
+    have append : appendUnpackedValues values tail len = .ok (⟨tail, len, none⟩, values) := by
+      unfold appendUnpackedValues
+      rw [append_to_empty vals, bind_ok]
+    simpa only [append, ite_self] using eq
+  · exact (body_lift_ok ((body_dite_neg empty).symm.trans run)).1
+
+
+set_option hygiene false in
+local macro "replay_base_append" kind:term " using " equation:ident : tactic => `(tactic| (
+  dsimp only at run
+  rw [$equation:ident] at run
+  obtain ⟨len, hlen, run⟩ := body_bind_lift_ok run
+  have hlen : base.len.wrapping_add tail.len = len := Result.ok_injective hlen
+  subst len
+  obtain ⟨dst, hdst, run⟩ := body_bind_lift_ok run
+  rw [flat] at hdst
+  cases Result.ok_injective hdst
+  obtain ⟨empty, hempty, run⟩ := body_bind_lift_ok run
+  have he : base.values.val.isEmpty = empty := Result.ok_injective hempty
+  subst empty
+  rw [base_append_unpacked_normal flat]
+  exact appendUnpackedBody_result (k := $kind) (q := q) run))
+
+set_option hygiene false in
+local macro "replay_arena_freeze" kind:term " with " appendSource:ident " using " equation:ident : tactic =>
+  `(tactic| (
+    dsimp only at run
+    rw [$equation:ident] at run
+    obtain ⟨empty, hEmpty, run⟩ := body_bind_lift_ok run
+    unfold verified_arena.Arena.freeze
+    rw [hEmpty, bind_ok]
+    by_cases h : empty = true
+    · rw [ite_eq_left h]
+      exact (body_lift_ok ((body_dite_pos h).symm.trans run)).1
+    rw [ite_eq_right h]
+    replace run := (body_dite_neg h).symm.trans run
+    by_cases privateBase : a.private = true
+    · rw [ite_eq_left privateBase]
+      exact (body_lift_ok ((body_dite_pos privateBase).symm.trans run)).1
+    rw [ite_eq_right privateBase]
+    replace run := (body_dite_neg privateBase).symm.trans run
+    by_cases leased : a.leases > 0#usize
+    · rw [ite_eq_left leased]
+      exact (body_lift_ok ((body_dite_pos leased).symm.trans run)).1
+    rw [ite_eq_right leased]
+    replace run := (body_dite_neg leased).symm.trans run
+    obtain ⟨view, _, borrow, run⟩ := body_bind_ok run
+    have borrowed := Leap.Host.Accessors.arc_exclusive_mut_transfer $kind legal borrow
+    have hview := Result.ok_injective (borrowed.symm.trans (exclusive_source a.base))
+    subst view
+    obtain ⟨append, _, happend, run⟩ := body_bind_ok run
+    have eq := $appendSource:ident flat happend
+    rw [exclusive_source a.base, bind_ok]
+    change ((storage.Base.append (alloc.sync.Arc.deref a.base) a.tail) >>= _) = .ok out
+    rw [eq, bind_tc_ok]
+    exact (body_lift_ok run).1))
+
+private theorem base_append_unpacked_normal {α : Type} {base : storage.Base α}
+    {tail : alloc.vec.Vec α} (flat : base.flat = none) :
+    storage.Base.append base tail =
+      appendUnpackedValues base.values tail (base.len.wrapping_add tail.len) := by
+  unfold storage.Base.append
+  simp only [flat, bind_ok, lift, alloc.vec.Vec.is_empty, Aeneas.Std.uncurry_apply_pair]
+  by_cases empty : base.values.val.isEmpty = true
+  · rw [ite_eq_left empty]
+    have vals : base.values.val = [] := List.isEmpty_iff.mp empty
+    rw [appendUnpackedValues, append_to_empty vals, bind_ok]
+    rw [alloc.vec.Vec.capacity.eq_source]
+    simp [alloc.vec.Vec.capacity.source, core.mem.swap, bind_ok]
+  · rw [ite_eq_right empty]
+    rfl
+
+private theorem base_append_level_src {base : storage.Base (level_ast.Univ)}
+    {tail : alloc.vec.Vec (level_ast.Univ)} {q rest : Cursor pureSignature}
+    {out : storage.Base (level_ast.Univ) × alloc.vec.Vec (level_ast.Univ)}
+    (flat : base.flat = none)
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i2962644282.LeapRefinement.Host.Twin.Bodies.L000_11 base tail
+      b.eval b.entry q = .ok (out, rest)) :
+    storage.Base.append base tail = .ok out := by
+  replay_base_append .level using Twin.Body.Kernel.storage.Base.append.i2962644282.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body
+
+private theorem arena_freeze_level_src {o : Option InputId} {a : verified_arena.Arena (level_ast.Univ)}
+    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (level_ast.Univ)}
+    (flat : (alloc.sync.Arc.deref a.base).flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i2547216067.LeapRefinement.Host.Twin.Bodies.L000_11 a
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_arena.Arena.freeze a = .ok out := by
+  replay_arena_freeze .levelBase with base_append_level_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i2547216067.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body
+
+private theorem free_tail_loop_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {s out : scope_backend.Storage} {start stop i : Usize}
+    (flat : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed.base)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.scope_backend.Storage.flush_free_tail_loop s start stop i
+      b.eval b.entry q = .ok (out, rest)) :
+    scope_backend.Storage.flush_free_tail_loop s start stop i = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.scope_backend.Storage.flush_free_tail_loop.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (args : scope_backend.Storage × Usize × Usize × Usize) qc result _ =>
+      FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord args.1.packed.base →
+      AllReplies (LegalReply pureSessionProgram.closures o) qc →
+      scope_backend.Storage.flush_free_tail_loop args.1 args.2.1 args.2.2.1 args.2.2.2 = .ok result)
+    _ ?_ () (s, start, stop, i) q out rest run flat legal
+  intro _ args calls ih startCursor result tail run hf legal
+  obtain ⟨inp, lower, upper, index⟩ := args
+  dsimp only at run ⊢
+  rw [scope_backend.Storage.flush_free_tail_loop]
+  by_cases inside : index < upper
+  · replace run := (evalWith_dite_pos inside).symm.trans run
+    obtain ⟨node, mid, read, run⟩ := bind_body_ok run
+    have readSource : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord inp.packed index = .ok node :=
+      Leap.Host.Accessors.arena_index_transfer .PackedNode (a := inp.packed) (i := index) hf legal read
+    obtain ⟨front, eq⟩ := body_prefix _ _ read
+    have afterRead : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
+      rw [eq] at legal
+      exact allReplies_suffix legal
+    obtain ⟨bound, free, run⟩ := bind_lift_ok run
+    obtain ⟨arena, arenaCall, run⟩ := bind_lift_ok run
+    obtain ⟨next, nextCall, run⟩ := bind_lift_ok run
+    have recursive := ih () _ _ _ _ (MBody.evalWith_call_ok run) hf afterRead
+    rw [ite_eq_left inside, readSource, bind_ok, free, bind_ok]
+    change (do
+      let storage ← _
+      let next ← lift (index.wrapping_add 1#usize)
+      scope_backend.Storage.flush_free_tail_loop { inp with free_bounds := storage } lower upper next) =
+        .ok result
+    simp only [arenaCall, nextCall, bind_tc_ok]
+    exact recursive
+  · replace run := (evalWith_dite_neg inside).symm.trans run
+    exact (by simpa only [inside, ↓reduceIte] using (MBody.evalWith_lift_ok run).1)
+
+
+private theorem free_tail_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {s out : scope_backend.Storage}
+    (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed.base)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.scope_backend.Storage.flush_free_tail s
+      b.eval b.entry q = .ok (out, rest)) :
+    scope_backend.Storage.flush_free_tail s = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.scope_backend.Storage.flush_free_tail.eq_body] at run
+  obtain ⟨empty, hEmpty, run⟩ := body_bind_lift_ok run
+  unfold scope_backend.Storage.flush_free_tail
+  rw [hEmpty, bind_ok]
+  by_cases h : empty = true
+  · rw [ite_eq_left h]
+    exact (body_lift_ok ((body_dite_pos h).symm.trans run)).1
+  · rw [ite_eq_right h]
+    replace run := (body_dite_neg h).symm.trans run
+    obtain ⟨_, len, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, bound, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, minRun, run⟩ := body_bind_lift_ok run
+    obtain ⟨flushed, _, hflush, run⟩ := body_bind_ok run
+    have same := free_tail_loop_src packed legal hflush
+    simp only [len, bound, minRun, bind_ok]
+    rw [same, bind_ok]
+    exact (body_lift_ok run).1
+
+private theorem universes_freeze_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {u out : term.Universes}
+    (levels : u.levels.base.flat = none) (map : u.map.base.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.term.Universes.freeze u
+      b.eval b.entry q = .ok (out, rest)) :
+    term.Universes.freeze u = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.term.Universes.freeze.eq_body] at run
+  unfold term.Universes.freeze
+  obtain ⟨frozen, _, arena, run⟩ := body_bind_ok run
+  rw [arena_freeze_level_src levels legal arena, bind_ok]
+  have legal := cursor_after legal arena
+  rcases frozen with ⟨ready, levelsOut⟩
+  obtain ⟨_, readyRun, run⟩ := body_bind_lift_ok run
+  change (massert (ready = true) >>= _) = .ok out
+  rw [readyRun, bind_tc_ok]
+  obtain ⟨mapOut, _, interner, run⟩ := body_bind_ok run
+  rw [level_freeze_src map legal interner, bind_ok]
+  exact (body_lift_ok run).1
+
+private theorem base_append_packed_src {base : storage.Base (scope_backend.PackedNode)}
+    {tail : alloc.vec.Vec (scope_backend.PackedNode)} {q rest : Cursor pureSignature}
+    {out : storage.Base (scope_backend.PackedNode) × alloc.vec.Vec (scope_backend.PackedNode)}
+    (flat : base.flat = none)
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i2092928578.LeapRefinement.Host.Twin.Bodies.L002_6 base tail
+      b.eval b.entry q = .ok (out, rest)) :
+    storage.Base.append base tail = .ok out := by
+  replay_base_append .packed using Twin.Body.Kernel.storage.Base.append.i2092928578.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
+
+private theorem arena_freeze_packed_src {o : Option InputId} {a : verified_arena.Arena (scope_backend.PackedNode)}
+    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (scope_backend.PackedNode)}
+    (flat : (alloc.sync.Arc.deref a.base).flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i3142323339.LeapRefinement.Host.Twin.Bodies.L002_6 a
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_arena.Arena.freeze a = .ok out := by
+  replay_arena_freeze .packedBase with base_append_packed_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i3142323339.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
+
+private theorem base_append_pair_src {base : storage.Base (Array U32 2#usize)}
+    {tail : alloc.vec.Vec (Array U32 2#usize)} {q rest : Cursor pureSignature}
+    {out : storage.Base (Array U32 2#usize) × alloc.vec.Vec (Array U32 2#usize)}
+    (flat : base.flat = none)
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i4136462744.LeapRefinement.Host.Twin.Bodies.L000_8 base tail
+      b.eval b.entry q = .ok (out, rest)) :
+    storage.Base.append base tail = .ok out := by
+  replay_base_append .pair using Twin.Body.Kernel.storage.Base.append.i4136462744.LeapRefinement.Host.Twin.Bodies.L000_8.eq_body
+
+private theorem arena_freeze_pair_src {o : Option InputId} {a : verified_arena.Arena (Array U32 2#usize)}
+    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (Array U32 2#usize)}
+    (flat : (alloc.sync.Arc.deref a.base).flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i1212831201.LeapRefinement.Host.Twin.Bodies.L000_8 a
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_arena.Arena.freeze a = .ok out := by
+  replay_arena_freeze .pairBase with base_append_pair_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i1212831201.LeapRefinement.Host.Twin.Bodies.L000_8.eq_body
+
+private theorem base_append_level_args_src {base : storage.Base (U32)}
+    {tail : alloc.vec.Vec (U32)} {q rest : Cursor pureSignature}
+    {out : storage.Base (U32) × alloc.vec.Vec (U32)}
+    (flat : base.flat = none)
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i1315402836.LeapRefinement.Host.Twin.Bodies.L002_6 base tail
+      b.eval b.entry q = .ok (out, rest)) :
+    storage.Base.append base tail = .ok out := by
+  replay_base_append .levelArgs using Twin.Body.Kernel.storage.Base.append.i1315402836.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
+
+private theorem arena_freeze_level_args_src {o : Option InputId} {a : verified_arena.Arena (U32)}
+    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (U32)}
+    (flat : (alloc.sync.Arc.deref a.base).flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i82244405.LeapRefinement.Host.Twin.Bodies.L002_6 a
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_arena.Arena.freeze a = .ok out := by
+  replay_arena_freeze .levelArgsBase with base_append_level_args_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i82244405.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
+
+private theorem base_append_wide_masks_src {base : storage.Base (U64)}
+    {tail : alloc.vec.Vec (U64)} {q rest : Cursor pureSignature}
+    {out : storage.Base (U64) × alloc.vec.Vec (U64)}
+    (flat : base.flat = none)
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i590386116.LeapRefinement.Host.Twin.Bodies.L002_6 base tail
+      b.eval b.entry q = .ok (out, rest)) :
+    storage.Base.append base tail = .ok out := by
+  replay_base_append .wideMasks using Twin.Body.Kernel.storage.Base.append.i590386116.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
+
+private theorem arena_freeze_wide_masks_src {o : Option InputId} {a : verified_arena.Arena (U64)}
+    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (U64)}
+    (flat : (alloc.sync.Arc.deref a.base).flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i3878722405.LeapRefinement.Host.Twin.Bodies.L002_6 a
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_arena.Arena.freeze a = .ok out := by
+  replay_arena_freeze .wideMasksBase with base_append_wide_masks_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i3878722405.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
+
+private theorem base_append_nats_src {base : storage.Base (alloc.sync.Arc num_bigint.biguint.BigUint)}
+    {tail : alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint)} {q rest : Cursor pureSignature}
+    {out : storage.Base (alloc.sync.Arc num_bigint.biguint.BigUint) × alloc.vec.Vec (alloc.sync.Arc num_bigint.biguint.BigUint)}
+    (flat : base.flat = none)
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i3149401678.LeapRefinement.Host.Twin.Bodies.L002_6 base tail
+      b.eval b.entry q = .ok (out, rest)) :
+    storage.Base.append base tail = .ok out := by
+  replay_base_append .nats using Twin.Body.Kernel.storage.Base.append.i3149401678.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
+
+private theorem arena_freeze_nats_src {o : Option InputId} {a : verified_arena.Arena (alloc.sync.Arc num_bigint.biguint.BigUint)}
+    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (alloc.sync.Arc num_bigint.biguint.BigUint)}
+    (flat : (alloc.sync.Arc.deref a.base).flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i3901739823.LeapRefinement.Host.Twin.Bodies.L002_6 a
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_arena.Arena.freeze a = .ok out := by
+  replay_arena_freeze .natsBase with base_append_nats_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i3901739823.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
+
+private theorem base_append_strs_src {base : storage.Base (alloc.sync.Arc String)}
+    {tail : alloc.vec.Vec (alloc.sync.Arc String)} {q rest : Cursor pureSignature}
+    {out : storage.Base (alloc.sync.Arc String) × alloc.vec.Vec (alloc.sync.Arc String)}
+    (flat : base.flat = none)
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i3031011712.LeapRefinement.Host.Twin.Bodies.L002_6 base tail
+      b.eval b.entry q = .ok (out, rest)) :
+    storage.Base.append base tail = .ok out := by
+  replay_base_append .strs using Twin.Body.Kernel.storage.Base.append.i3031011712.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
+
+private theorem arena_freeze_strs_src {o : Option InputId} {a : verified_arena.Arena (alloc.sync.Arc String)}
+    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (alloc.sync.Arc String)}
+    (flat : (alloc.sync.Arc.deref a.base).flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i303975177.LeapRefinement.Host.Twin.Bodies.L002_6 a
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_arena.Arena.freeze a = .ok out := by
+  replay_arena_freeze .strsBase with base_append_strs_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i303975177.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
+
+private noncomputable abbrev scopeFreezeTail (s : scope_backend.Storage) (packedReady : Bool) :
+    Result (verified_arena.Arena (Array U32 2#usize) × verified_arena.Arena U32 ×
+      verified_arena.Arena U64 × verified_arena.Arena (alloc.sync.Arc num_bigint.biguint.BigUint) ×
+      verified_arena.Arena (alloc.sync.Arc String) × verified_arena.Arena (Array U32 2#usize) ×
+      scope_backend.TermHints × Bool) :=
+  if packedReady
+  then
+    do
+    let (b4, a7) ← verified_arena.Arena.freeze s.extra
+    if b4
+    then
+      let (b5, a8) ← verified_arena.Arena.freeze s.level_args
+      if b5
+      then
+        let (b6, a9) ← verified_arena.Arena.freeze s.wide_masks
+        if b6
+        then
+          let (b7, a10) ← verified_arena.Arena.freeze s.nats
+          if b7
+          then
+            let (b8, a11) ← verified_arena.Arena.freeze s.strs
+            if b8
+            then
+              let (b9, a12) ←
+                verified_arena.Arena.freeze s.free_bounds
+              if b9
+              then
+                let (b10, i) ←
+                  verified_interner.Interner.freeze
+                    U32.Insts.CoreHashHash core.cmp.EqU32
+                    U32.Insts.Leap_kernelStorageStableHash
+                    core.marker.CopyU32 core.clone.CloneU32
+                    PairU32U32.Insts.Leap_kernelStoragePageRecord
+                    s.hints.heads
+                if b10
+                then
+                  let (ok2, i1) ←
+                    verified_interner.Interner.freeze
+                      U32.Insts.CoreHashHash core.cmp.EqU32
+                      U32.Insts.Leap_kernelStorageStableHash
+                      core.marker.CopyU32 core.clone.CloneU32
+                      PairU32U32.Insts.Leap_kernelStoragePageRecord
+                      s.hints.previous
+                  Result.ok (a7, a8, a9, a10, a11, a12,
+                    { s.hints with heads := i, previous := i1 },
+                    ok2)
+                else
+                  Result.ok (a7, a8, a9, a10, a11, a12,
+                    { s.hints with heads := i }, false)
+              else Result.ok (a7, a8, a9, a10, a11, a12, s.hints, false)
+            else
+              Result.ok (a7, a8, a9, a10, a11, s.free_bounds, s.hints,
+                false)
+          else
+            Result.ok (a7, a8, a9, a10, s.strs, s.free_bounds,
+              s.hints, false)
+        else
+          Result.ok (a7, a8, a9, s.nats, s.strs, s.free_bounds,
+            s.hints, false)
+      else
+        Result.ok (a7, a8, s.wide_masks, s.nats, s.strs,
+          s.free_bounds, s.hints, false)
+    else
+      Result.ok (a7, s.level_args, s.wide_masks, s.nats,
+        s.strs, s.free_bounds, s.hints, false)
+  else
+    Result.ok (s.extra, s.level_args, s.wide_masks, s.nats,
+      s.strs, s.free_bounds, s.hints, false)
+
+
+set_option hygiene false in
+local macro "replay_leased" : tactic => `(tactic| (
+  obtain ⟨leased, hleased, run⟩ := body_bind_lift_ok run
+  rw [hleased, bind_ok]
+  by_cases held : leased = true
+  · rw [ite_eq_left held]
+    exact (body_lift_ok ((body_dite_pos held).symm.trans run)).1
+  rw [ite_eq_right held]
+  replace run := (body_dite_neg held).symm.trans run))
+
+set_option hygiene false in
+local macro "replay_scope_freeze" transfer:term " with " backing:term : tactic => `(tactic| (
+  obtain ⟨frozen, _, freeze, run⟩ := body_bind_ok run
+  have same := $transfer $backing legal freeze
+  have legal := cursor_after legal freeze
+  obtain ⟨flag, arena⟩ := frozen
+  simp only [same, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  by_cases ready : flag = true
+  case neg =>
+    rw [ite_eq_right ready]
+    exact (body_lift_ok ((body_dite_neg ready).symm.trans run)).1
+  rw [ite_eq_left ready]
+  replace run := (body_dite_pos ready).symm.trans run))
+
+private theorem scope_freeze_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {s : scope_backend.Storage} {out : Bool × scope_backend.Storage}
+    (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed.base)
+    (flat : s.packed.base.flat = none ∧ s.extra.base.flat = none ∧ s.level_args.base.flat = none ∧
+      s.wide_masks.base.flat = none ∧ s.nats.base.flat = none ∧ s.strs.base.flat = none ∧
+      s.free_bounds.base.flat = none)
+    (hints : s.hints.heads.base.flat = none ∧ s.hints.previous.base.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.scope_backend.Storage.freeze s
+      b.eval b.entry q = .ok (out, rest)) :
+    scope_backend.Storage.freeze s = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.scope_backend.Storage.freeze.eq_body] at run
+  unfold scope_backend.Storage.freeze
+  replay_leased
+  replay_leased
+  replay_leased
+  obtain ⟨s', _, flush, run⟩ := body_bind_ok run
+  have flushed := free_tail_src packed legal flush
+  rw [flushed, bind_ok]
+  have legal := cursor_after legal flush
+  obtain ⟨_, freeBase, _, _, _, shape⟩ := Layered.Stateful.flush_free_tail_backing flushed
+  obtain ⟨packedFlat, extra, levelArgs, wide, nats, strs, freeBounds⟩ := flat
+  obtain ⟨heads, prev⟩ := hints
+  have scopedFlat : s'.packed.base.flat = none := by rw [shape]; exact packedFlat
+  have extraFlat : s'.extra.base.flat = none := by rw [shape]; exact extra
+  have levelArgsFlat : s'.level_args.base.flat = none := by rw [shape]; exact levelArgs
+  have wideFlat : s'.wide_masks.base.flat = none := by rw [shape]; exact wide
+  have natsFlat : s'.nats.base.flat = none := by rw [shape]; exact nats
+  have strsFlat : s'.strs.base.flat = none := by rw [shape]; exact strs
+  have freeBoundsFlat : s'.free_bounds.base.flat = none := by rw [freeBase]; exact freeBounds
+  have headsFlat : s'.hints.heads.base.flat = none := by rw [shape]; exact heads
+  have prevFlat : s'.hints.previous.base.flat = none := by rw [shape]; exact prev
+  obtain ⟨packedOut, _, packedFreeze, run⟩ := body_bind_ok run
+  rw [arena_freeze_packed_src scopedFlat legal packedFreeze, bind_ok]
+  have legal := cursor_after legal packedFreeze
+  obtain ⟨ready, arena⟩ := packedOut
+  obtain ⟨tailOut, _, run, ret⟩ := body_bind_ok run
+  have tail : scopeFreezeTail s' ready = .ok tailOut := by
+    unfold scopeFreezeTail
+    by_cases hasPacked : ready = true
+    · rw [ite_eq_left hasPacked]
+      replace run := (body_dite_pos hasPacked).symm.trans run
+      replay_scope_freeze arena_freeze_pair_src with extraFlat
+      replay_scope_freeze arena_freeze_level_args_src with levelArgsFlat
+      replay_scope_freeze arena_freeze_wide_masks_src with wideFlat
+      replay_scope_freeze arena_freeze_nats_src with natsFlat
+      replay_scope_freeze arena_freeze_strs_src with strsFlat
+      replay_scope_freeze arena_freeze_pair_src with freeBoundsFlat
+      replay_scope_freeze hint_freeze_src with headsFlat
+      obtain ⟨last, _, hz, run⟩ := body_bind_ok run
+      rw [hint_freeze_src prevFlat legal hz, bind_ok]
+      exact (body_lift_ok run).1
+    · rw [ite_eq_right hasPacked]
+      exact (body_lift_ok ((body_dite_neg hasPacked).symm.trans run)).1
+  change (scopeFreezeTail s' ready >>= _) = .ok out
+  rw [tail, bind_tc_ok]
+  exact (body_lift_ok ret).1
+
+
+private theorem terms_freeze_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {s : parse.Input} {out : term.Terms}
+    (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.t.scope.packed.base)
+    (flat : Layered.Check.InputUnpacked s)
+    (hints : HintBasesUnpacked s.t.scope.hints)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.term.Terms.freeze s.t
+      b.eval b.entry q = .ok (out, rest)) :
+    term.Terms.freeze s.t = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.term.Terms.freeze.eq_body] at run
+  unfold term.Terms.freeze
+  obtain ⟨frozen, _, froz, run⟩ := body_bind_ok run
+  obtain ⟨fp, fe, fla, fw, fn, fs, fb, levels, levelMap, _⟩ := flat
+  rw [scope_freeze_src packed ⟨fp, fe, fla, fw, fn, fs, fb⟩ hints legal froz, bind_ok]
+  have legal := cursor_after legal froz
+  rcases frozen with ⟨ready, scope⟩
+  obtain ⟨_, readyRun, run⟩ := body_bind_lift_ok run
+  change (massert (ready = true) >>= _) = .ok out
+  rw [readyRun, bind_tc_ok]
+  obtain ⟨universes, _, h, run⟩ := body_bind_ok run
+  rw [universes_freeze_src levels levelMap legal h, bind_ok]
+  exact (body_lift_ok run).1
+
+private theorem base_append_name_src {base : storage.Base (alloc.sync.Arc Str)}
+    {tail : alloc.vec.Vec (alloc.sync.Arc Str)} {q rest : Cursor pureSignature}
+    {out : storage.Base (alloc.sync.Arc Str) × alloc.vec.Vec (alloc.sync.Arc Str)}
+    (flat : base.flat = none)
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i1241205410.LeapRefinement.Host.Twin.Bodies.L000_0 base tail
+      b.eval b.entry q = .ok (out, rest)) :
+    storage.Base.append base tail = .ok out := by
+  replay_base_append .name using Twin.Body.Kernel.storage.Base.append.i1241205410.LeapRefinement.Host.Twin.Bodies.L000_0.eq_body
+
+private theorem arena_freeze_name_src {o : Option InputId} {a : verified_arena.Arena (alloc.sync.Arc Str)}
+    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (alloc.sync.Arc Str)}
+    (flat : (alloc.sync.Arc.deref a.base).flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i2003829803.LeapRefinement.Host.Twin.Bodies.L000_0 a
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_arena.Arena.freeze a = .ok out := by
+  replay_arena_freeze .nameBase with base_append_name_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i2003829803.LeapRefinement.Host.Twin.Bodies.L000_0.eq_body
+
+private theorem base_append_name_key_src {base : storage.Base (env.NameKey)}
+    {tail : alloc.vec.Vec (env.NameKey)} {q rest : Cursor pureSignature}
+    {out : storage.Base (env.NameKey) × alloc.vec.Vec (env.NameKey)}
+    (flat : base.flat = none)
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i1654680587.LeapRefinement.Host.Twin.Bodies.L000_0 base tail
+      b.eval b.entry q = .ok (out, rest)) :
+    storage.Base.append base tail = .ok out := by
+  replay_base_append .nameKey using Twin.Body.Kernel.storage.Base.append.i1654680587.LeapRefinement.Host.Twin.Bodies.L000_0.eq_body
+
+private theorem arena_freeze_name_key_src {o : Option InputId} {a : verified_arena.Arena (env.NameKey)}
+    {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (env.NameKey)}
+    (flat : (alloc.sync.Arc.deref a.base).flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i1578364354.LeapRefinement.Host.Twin.Bodies.L000_0 a
+      b.eval b.entry q = .ok (out, rest)) :
+    verified_arena.Arena.freeze a = .ok out := by
+  replay_arena_freeze .nameKeyBase with base_append_name_key_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i1578364354.LeapRefinement.Host.Twin.Bodies.L000_0.eq_body
+
+private theorem environment_begin_src {o : Option InputId} {ev : env.Environment}
+    {q rest : Cursor pureSignature}
+    {out : core.result.Result Usize (error_ast.Error error.Diagnostic) × env.Environment}
+    (flatNames : ev.names.base.flat = none) (flatKeys : ev.name_keys.base.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.env.Environment.begin_transaction ev
+      b.eval b.entry q = .ok (out, rest)) :
+    env.Environment.begin_transaction ev = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.env.Environment.begin_transaction.eq_body] at run
+  obtain ⟨_, noCompact, run⟩ := body_bind_lift_ok run
+  obtain ⟨held, hheld, run⟩ := body_bind_lift_ok run
+  unfold env.Environment.begin_transaction
+  simp only [noCompact, bind_ok, hheld]
+  by_cases declsHeld : held = true
+  · rw [ite_eq_left declsHeld]
+    exact (body_lift_ok ((body_dite_pos declsHeld).symm.trans run)).1
+  · rw [ite_eq_right declsHeld]
+    replace run := (body_dite_neg declsHeld).symm.trans run
+    obtain ⟨namesHeld, hn, run⟩ := body_bind_lift_ok run
+    rw [hn, bind_ok]
+    by_cases names : namesHeld = true
+    · rw [ite_eq_left names]
+      exact (body_lift_ok ((body_dite_pos names).symm.trans run)).1
+    · rw [ite_eq_right names]
+      replace run := (body_dite_neg names).symm.trans run
+      obtain ⟨frozenNames, _, freezeNames, run⟩ := body_bind_ok run
+      rw [arena_freeze_name_src flatNames legal freezeNames, bind_ok]
+      have legal := cursor_after legal freezeNames
+      rcases frozenNames with ⟨namesReady, namesArena⟩
+      obtain ⟨_, namesOK, run⟩ := body_bind_lift_ok run
+      change (massert (namesReady = true) >>= _) = .ok out
+      rw [namesOK, bind_tc_ok]
+      obtain ⟨frozenKeys, _, freezeKeys, run⟩ := body_bind_ok run
+      rw [arena_freeze_name_key_src flatKeys legal freezeKeys, bind_ok]
+      have legal := cursor_after legal freezeKeys
+      rcases frozenKeys with ⟨keysReady, keysArena⟩
+      obtain ⟨_, keysOK, run⟩ := body_bind_lift_ok run
+      change (massert (keysReady = true) >>= _) = .ok out
+      rw [keysOK, bind_tc_ok]
+      obtain ⟨decls, _, borrowDecls, run⟩ := body_bind_ok run
+      rw [Leap.Host.Accessors.arc_exclusive_mut_transfer .declMap legal borrowDecls, bind_ok]
+      have legal := cursor_after legal borrowDecls
+      rcases decls with ⟨declTable, declWrite⟩
+      obtain ⟨journal, journalRun, run⟩ := body_bind_lift_ok run
+      change (storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash declTable >>= _) = .ok out
+      rw [journalRun, bind_tc_ok]
+      obtain ⟨nameMap, _, borrowNameMap, run⟩ := body_bind_ok run
+      rw [Leap.Host.Accessors.arc_exclusive_mut_transfer .nameMap legal borrowNameMap, bind_ok]
+      exact (body_lift_ok run).1
+
 /-- rep §2, plan §4 row 5: `rep_checkpoint_ok` for the body run of `checkpoint_after_flush` on a legal cursor (it reaches capacity sites, so it has no source equation). -/
 theorem rep_checkpoint_okP
     {o : Option InputId} {q : Cursor pureSignature}
@@ -2590,7 +3427,38 @@ theorem rep_checkpoint_okP
       let k' : Model.K := { k with marks := k.entries.length :: k.marks }
       let g' : RepGhost := { g with marks := m :: g.marks }
       owner = some cp.owner ∧ Rep s' k' g' cp.owner.val ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
-  sorry
+  obtain ⟨rest, run⟩ := of_bodyAt hrun
+  rw [Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush.eq_body] at run
+  obtain ⟨request, requestRun, run⟩ := body_bind_lift_ok run
+  cases request with
+  | Err err =>
+    obtain ⟨out, _⟩ := body_lift_ok run
+    obtain ⟨_, _, out⟩ := bind_eq_ok out
+    cases (Prod.mk.inj (Result.ok_injective out)).1
+  | Ok id =>
+    obtain ⟨t, afterFreeze, freezeRun, run⟩ := body_bind_ok run
+    obtain ⟨out, _, beginRun, run⟩ := body_bind_ok run
+    obtain ⟨ret, _⟩ := body_lift_ok run
+    obtain ⟨front, eq⟩ := body_prefix _ _ freezeRun
+    have beginLegal : AllReplies (LegalReply pureSessionProgram.closures o) afterFreeze := by
+      rw [eq] at hq
+      exact allReplies_suffix hq
+    have source : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s') := by
+      unfold parse.transaction.Input.checkpoint_after_flush
+      have hp := hrep.2.2.1.core
+      have frozen := terms_freeze_src hp.terms.store.terms.store.packed.base hp.unpacked
+        hp.hintBasesUnpacked hq freezeRun
+      have beginning := environment_begin_src hp.unpacked.2.2.2.2.2.2.2.2.2.1
+        hp.unpacked.2.2.2.2.2.2.2.2.2.2.1 beginLegal beginRun
+      simp only [requestRun, frozen, beginning, bind_ok]
+      exact ret
+    obtain ⟨e0, rep, forward, backward⟩ := rep_checkpoint_ok (tid := tid) hrep hquiesc hown source
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, ownerEq, _, _, _, _, _, _, _, _, _, cpEq⟩ :=
+      checkpoint_after_flush_steps source
+    refine ⟨e0, ?_, rep, forward, backward⟩
+    rw [ownerEq, cpEq]
+
+end CheckpointReplay
 
 private theorem checkpoint_held_of_empty {ledger : env.MapLedger} (empty : ledger.holders.val = []) :
     env.MapLedger.held ledger = .ok false := by
