@@ -5066,6 +5066,80 @@ theorem without_rules_spec {recs : Slice env.Decl} {out : alloc.vec.Vec env.Decl
 
 end
 
+private theorem whnfFieldsLoopStep (rows : U32 → Option env.Decl) :
+    ∀ (ck : check.Checker) (ty : U32) (fields : alloc.vec.Vec U32) ev ctx out,
+      inductive.whnf_fields_loop ck ty fields ev ctx = .ok out →
+      EnginePhysOK rows ck.en → ty.val < termLen ck.en.t.scope →
+      CkStep rows ck out.2 ∧ ∀ fs rest, out.1 = .Ok (fs, rest) → rest.val < termLen out.2.en.t.scope := by
+  partial_induct inductive.whnf_fields_loop
+  intro loop ih ck ty fields ev ctx out call hp hty
+  obtain ⟨⟨r, mid⟩, telescope, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  unfold check.Checker.telescope at telescope
+  obtain ⟨step, restIn⟩ := checker_telescope_loop_frame
+    inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+    (fun _ _ => True) (by
+      intro cap curr i dom binder out _ call phys domIn _
+      obtain ⟨⟨answer, finish, cap'⟩, callback, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      cases Result.ok_injective call
+      unfold inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at callback
+      reduce_lets callback
+      obtain ⟨⟨a, middle⟩, strip, callback⟩ := Leap.Refinement.Fixpoint.bind_eq_ok callback
+      obtain ⟨stripPhys, stripPre, stripEnv, aIn⟩ := unannotated_phys_frame phys domIn strip
+      have stripStep : CkStep rows curr middle := ⟨stripPhys, stripPre, stripEnv⟩
+      obtain ⟨⟨x, last⟩, localCall, callback⟩ := Leap.Refinement.Fixpoint.bind_eq_ok callback
+      obtain ⟨step, bound⟩ := checker_local_step stripPhys aIn (fun _ no => by cases no) localCall
+      cases Result.ok_injective callback
+      exact ⟨stripStep.trans step, (fun _ eq => by cases eq; exact bound), trivial⟩)
+    (fun _ _ _ _ _ _ => trivial) ck () _ ty (r, mid) telescope hp hty (by simp [alloc.vec.Vec.new]) trivial
+  obtain ⟨choice, selected, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  have branch : match choice with
+      | .inl out => CkStep rows ck out.2 ∧ ∀ fs rest, out.1 = .Ok (fs, rest) → rest.val < termLen out.2.en.t.scope
+      | .inr out => CkStep rows ck out.1 ∧ out.2.1.val < termLen out.1.en.t.scope := by
+    cases r with
+    | Err error => cases Result.ok_injective selected; exact ⟨step, fun _ _ no => by cases no⟩
+    | Ok value =>
+      obtain ⟨fs, rest⟩ := value
+      reduce_lets selected
+      obtain ⟨_, _, selected⟩ := Leap.Refinement.Fixpoint.bind_eq_ok selected
+      obtain ⟨⟨rr, ck1⟩, whnf, selected⟩ := Leap.Refinement.Fixpoint.bind_eq_ok selected
+      obtain ⟨whnfStep, valIn⟩ := checker_whnf_step step.1 (restIn fs rest rfl).2 whnf
+      have all := step.trans whnfStep
+      obtain ⟨b, dispatch, selected⟩ := Leap.Refinement.Fixpoint.bind_eq_ok selected
+      have dispatched : match b with
+          | .inl out => CkStep rows ck out.2 ∧ ∀ fs ret, out.1 = .Ok (fs, ret) → ret.val < termLen out.2.en.t.scope
+          | .inr out => CkStep rows ck out.1 ∧ out.2.1.val < termLen out.1.en.t.scope := by
+        cases rr with
+        | Err error => cases Result.ok_injective dispatch; exact ⟨all, fun _ _ no => by cases no⟩
+        | Ok val =>
+          iterate 3 obtain ⟨_, _, dispatch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok dispatch
+          split at dispatch
+          · cases Result.ok_injective dispatch
+            exact ⟨all, valIn val rfl⟩
+          · cases Result.ok_injective dispatch
+            exact ⟨all, fun _ _ eq => by cases eq; exact valIn val rfl⟩
+      cases b <;> cases Result.ok_injective selected <;> exact dispatched
+  cases choice with
+  | inl pair => cases Result.ok_injective call; exact branch
+  | inr tuple =>
+    obtain ⟨ck1, ty1, fs, ev1, ctx1⟩ := tuple
+    obtain ⟨step, bound⟩ := branch
+    obtain ⟨tail, result⟩ := ih ck1 ty1 fs ev1 ctx1 out call step.1 bound
+    exact ⟨step.trans tail, result⟩
+
+private theorem recursorParamSliceIn {ps short : Slice U32} {stop : Usize}
+    (cut : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeToUsizeSlice U32)
+      ps { «end» := stop } = .ok short) :
+    ∀ x ∈ short.val, x ∈ ps.val := by
+  unfold core.slice.index.Slice.index core.slice.index.SliceIndexRangeToUsizeSlice at cut
+  dsimp only at cut
+  unfold core.slice.index.SliceIndexRangeToUsizeSlice.index at cut
+  split at cut
+  · cases Result.ok_injective cut
+    intro x mem
+    rw [Slice.from_val] at mem
+    exact List.mem_of_mem_take mem
+  · exact (fail_not_ok cut).elim
+
 /-- S6.8a `RecursorApp.check_rule`: verifies one computation rule's RHS type preservation in `ck`,
 requiring `RecursorAppWF` and in-range `rule.rhs` (`inductive.rs:2078, 2090-2096`), preserving
 `EnginePhysOK` and `TermsPrefix`. -/
@@ -5077,7 +5151,184 @@ theorem recursor_app_check_rule_phys_frame {rows : U32 → Option env.Decl}
     (hrhs : rule.rhs.val < termLen ck.en.t.scope ∧ rule.ctor.val < arenaLen ck.en.env.names)
     (hcall : inductive.RecursorApp.check_rule app ck rule = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
-  sorry
+  unfold inductive.RecursorApp.check_rule at hcall
+  obtain ⟨ctor, read, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have same : CkStep rows ck ck := ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+  cases ctor with
+  | Err error => cases Result.ok_injective hcall; exact same
+  | Ok d =>
+    have found := (env_get_rows hp.names.envRows rule.ctor d).mp read
+    have dIn := hh rule.ctor d found
+    have dName := (hp.names.envNames rule.ctor d found).1
+    reduce_lets hcall
+    split at hcall
+    · rename_i parent np idx kind
+      split at hcall
+      · obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        cases Result.ok_injective hcall
+        exact same
+      · reduce_lets hcall
+        split at hcall
+        · obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          cases Result.ok_injective hcall
+          exact same
+        · obtain ⟨⟨ty, t⟩, instantiate, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨ht, htNames, hpre, hty⟩ := terms_instantiate_levels_phys_frame hp.terms.terms hp.names.tNames
+            dIn.1 happ.inductLevels instantiate
+          have step := ckStep_withTerms hp ht htNames hpre
+          obtain ⟨⟨rr, ck1⟩, telescope, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          unfold check.Checker.telescope at telescope
+          obtain ⟨tel, telIn⟩ := checker_telescope_loop_frame
+            inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+            (fun (cap : inductive.RecursorApp.check_rule.closure) ck =>
+              ∀ x ∈ cap.1.val, x.val < termLen ck.en.t.scope) (by
+                intro cap curr i dom binder out capIn call phys _ _
+                obtain ⟨⟨res, cap', ck'⟩, cb, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+                cases Result.ok_injective call
+                unfold inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at cb
+                obtain ⟨ps, limit⟩ := cap
+                reduce_lets cb
+                obtain ⟨short, cut, cb⟩ := Leap.Refinement.Fixpoint.bind_eq_ok cb
+                obtain ⟨o, oRead, cb⟩ := Leap.Refinement.Fixpoint.bind_eq_ok cb
+                obtain ⟨o', copied, cb⟩ := Leap.Refinement.Fixpoint.bind_eq_ok cb
+                have eq : o' = o := by
+                  cases o <;> (simp only [core.option.OptionShared0T.copied] at copied; exact (Result.ok_injective copied).symm)
+                have atSlice := Layered.Check.core_slice_get_eq oRead
+                cases Result.ok_injective cb
+                refine ⟨⟨phys, Layered.Check.TermsPrefix.refl _, rfl⟩, fun x hx => ?_, capIn⟩
+                cases hx
+                rw [atSlice] at eq
+                exact capIn x (recursorParamSliceIn cut x (List.mem_of_getElem? eq.symm)))
+            (fun _ _ _ bound phys step _ mem => (bound _ mem).trans_le (step.termLen_le phys))
+            _ (app.induct_args, np) _ ty (rr, ck1) telescope step.1 hty
+            (by simp [alloc.vec.Vec.new]) (fun a mem => (happ.inductArgs a mem).trans_le (step.termLen_le hp))
+          have opened := step.trans tel
+          cases rr with
+          | Err error => cases Result.ok_injective hcall; exact opened
+          | Ok pair =>
+            obtain ⟨ps, ty1⟩ := pair
+            reduce_lets hcall
+            split at hcall
+            · obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+              cases Result.ok_injective hcall
+              exact opened
+            · obtain ⟨⟨rr, ck2⟩, whnf, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+              obtain ⟨whnfStep, whnfIn⟩ := whnfFieldsLoopStep rows ck1 ty1 _ _ _ (rr, ck2) whnf
+                opened.1 (telIn ps ty1 rfl).2
+              have start := opened.trans whnfStep
+              cases rr with
+              | Err error => cases Result.ok_injective hcall; exact start
+              | Ok pair =>
+                obtain ⟨fields, rest⟩ := pair
+                reduce_lets hcall
+                iterate 2 obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                split at hcall
+                · obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  cases Result.ok_injective hcall
+                  exact start
+                · obtain ⟨⟨cf, t1⟩, const, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  obtain ⟨p1, n1, g1, cfIn⟩ := terms_constant_phys_frame start.1.terms.terms
+                    start.1.names.tNames (start.2.2.symm ▸ dName) const
+                  obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  obtain ⟨⟨cv, t2⟩, app1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  obtain ⟨p2, n2, g2, cvIn⟩ := terms_apps_phys_frame p1 n1 app1
+                  obtain ⟨⟨cv1, t3⟩, app2, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  obtain ⟨p3, n3, g3, _⟩ := terms_apps_phys_frame p2 n2 app2
+                  obtain ⟨⟨rf, t4⟩, constR, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  obtain ⟨p4, n4, g4, rfIn⟩ := terms_constant_phys_frame p3 n3
+                    (start.2.2.symm ▸ happ.name) constR
+                  obtain ⟨⟨lhs, t5⟩, app3, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  obtain ⟨p5, n5, g5, lhsIn⟩ := terms_apps_phys_frame p4 n4 app3
+                  iterate 2 obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  obtain ⟨⟨lhs1, t6⟩, app4, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  obtain ⟨p6, n6, g6, _⟩ := terms_apps_phys_frame p5 n5 app4
+                  obtain ⟨⟨lhs2, t7⟩, app5, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  obtain ⟨p7, n7, g7, lhsIn⟩ := terms_app_phys_frame p6 n6 app5
+                  have buildLhs := ckStep_withTerms start.1 p7 n7 (g1.trans (g2.trans (g3.trans
+                    (g4.trans (g5.trans (g6.trans g7))))))
+                  obtain ⟨⟨lhsType, ck3⟩, lhsInfer, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                  obtain ⟨inferLhs, lhsTypeIn⟩ := checker_infer_step buildLhs.1 lhsIn lhsInfer
+                  have left := (start.trans buildLhs).trans inferLhs
+                  cases lhsType with
+                  | Err error => cases Result.ok_injective hcall; exact left
+                  | Ok lhsTy =>
+                    obtain ⟨⟨rhs, t8⟩, rhsApply, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                    obtain ⟨p8, n8, g8, rhsIn⟩ := terms_apps_phys_frame left.1.terms.terms left.1.names.tNames rhsApply
+                    obtain ⟨⟨rhs1, t9⟩, rhsApply1, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                    obtain ⟨p9, n9, g9, rhsIn1⟩ := terms_apps_phys_frame p8 n8 rhsApply1
+                    have buildRhs := ckStep_withTerms left.1 p9 n9 (g8.trans g9)
+                    obtain ⟨⟨rhsType, ck4⟩, rhsInfer, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                    obtain ⟨inferRhs, rhsTypeIn⟩ := checker_infer_step buildRhs.1
+                      (rhsIn1 (rhsIn (hrhs.1.trans_le (left.termLen_le hp)))) rhsInfer
+                    have rhsStep := buildRhs.trans inferRhs
+                    have right := left.trans rhsStep
+                    cases rhsType with
+                    | Err error => cases Result.ok_injective hcall; exact right
+                    | Ok rhsTy =>
+                      obtain ⟨⟨equal, ck5⟩, compare, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                      have done := right.trans (checker_defeq_step right.1 (rhsTypeIn rhsTy rfl)
+                        ((lhsTypeIn lhsTy rfl).trans_le (rhsStep.termLen_le left.1)) compare)
+                      cases equal with
+                      | Err error => cases Result.ok_injective hcall; exact done
+                      | Ok b =>
+                        reduce_lets hcall
+                        split at hcall
+                        · cases Result.ok_injective hcall
+                          exact done
+                        · simp only [lift, bind_ok] at hcall
+                          iterate 7 obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+                          cases Result.ok_injective hcall
+                          exact done
+    · obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases Result.ok_injective hcall
+      exact same
+
+private theorem recursorAppWF_mono {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
+    {app : inductive.RecursorApp} (hp : EnginePhysOK rows ck.en) (step : CkStep rows ck ck')
+    (wf : RecursorAppWF ck.en.t (arenaLen ck.en.env.names) app) :
+    RecursorAppWF ck'.en.t (arenaLen ck'.en.env.names) app := by
+  obtain ⟨terms, levels⟩ := terms_prefix_lens hp.terms.terms step.1.terms.terms step.2.1
+  rw [step.2.2]
+  exact ⟨wf.name, wf.induct, fun _ mem => (wf.levels _ mem).trans_le levels,
+    fun _ mem => (wf.inductLevels _ mem).trans_le levels, fun _ mem => (wf.pref _ mem).trans_le terms,
+    fun _ mem => (wf.inductArgs _ mem).trans_le terms⟩
+
+private theorem recursorRulesLoopPhys (rows : U32 → Option env.Decl) (app : inductive.RecursorApp) :
+    ∀ (it : core.slice.iter.Iter env.Rule) (ck : check.Checker) out,
+      inductive.recursor_rules_preserve_types_loop it ck app = .ok out →
+      EnginePhysOK rows ck.en → EnvHandlesIn ck.en.t rows →
+      RecursorAppWF ck.en.t (arenaLen ck.en.env.names) app →
+      (∀ rule ∈ sliceRest it, rule.rhs.val < termLen ck.en.t.scope ∧
+        rule.ctor.val < arenaLen ck.en.env.names) →
+      match out with
+      | .inl done => CkStep rows ck done
+      | .inr (_, done) => CkStep rows ck done := by
+  partial_induct inductive.recursor_rules_preserve_types_loop
+  intro loop ih it ck out call hp hh wf rules
+  obtain ⟨⟨item, it'⟩, iter, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨head, tail⟩ := slice_next_rest iter
+  cases item with
+  | none =>
+    cases Result.ok_injective call
+    exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+  | some rule =>
+    have mem : rule ∈ sliceRest it := List.mem_of_mem_head? head.symm
+    obtain ⟨⟨r, mid⟩, checked, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    have step : CkStep rows ck mid := recursor_app_check_rule_phys_frame hp hh wf (rules rule mem) checked
+    cases r with
+    | Err error => cases Result.ok_injective call; exact step
+    | Ok value =>
+      have handles := envHandlesIn_mono_terms hp.terms.terms.store.terms.store
+        step.1.terms.terms.store.terms.store hp.terms.terms.levels.mem step.1.terms.terms.levels.mem hh step.2.1
+      have tailRules : ∀ rule ∈ sliceRest it', rule.rhs.val < termLen mid.en.t.scope ∧
+          rule.ctor.val < arenaLen mid.en.env.names := by
+        intro rule mem
+        obtain ⟨hrhs, hctor⟩ := rules rule (sliceRest_tail_mem tail mem)
+        exact ⟨hrhs.trans_le (step.termLen_le hp), step.2.2.symm ▸ hctor⟩
+      have done := ih it' mid out call step.1 handles (recursorAppWF_mono hp step wf) tailRules
+      cases out with
+      | inl finish => exact step.trans done
+      | inr finish => exact step.trans done
 
 /-- S6.8b `recursor_rules_preserve_types`: opens the recursor's parameters/motives/minors and
 checks every rule via `recursor_app_check_rule_phys_frame`, requiring both `DeclHandlesIn` and
@@ -5089,7 +5340,218 @@ theorem recursor_rules_preserve_types_phys_frame {rows : U32 → Option env.Decl
     (hd : DeclHandlesIn ck.en.t d ∧ DeclNamesIn (arenaLen ck.en.env.names) d)
     (hcall : inductive.recursor_rules_preserve_types ck d = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
-  sorry
+  unfold inductive.recursor_rules_preserve_types at hcall
+  split at hcall
+  · rename_i np ni nm nn rules k parent kind
+    obtain ⟨⟨us, t⟩, levels, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    have paramNames (p : U32) (mem : p ∈ (alloc.vec.Vec.deref d.params).val) :
+        p.val < arenaLen ck.en.env.names := hd.2.2.1 p (by simpa [alloc.vec.Vec.deref] using mem)
+    obtain ⟨termPhys, termNames, pre, levelsIn⟩ := terms_param_levels_frame
+      hp.terms.terms hp.names.tNames paramNames levels
+    have step := ckStep_withTerms hp termPhys termNames pre
+    obtain ⟨⟨sort, ck1⟩, infer, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨inferStep, _⟩ := checker_infer_sort_step step.1
+      (hd.1.1.trans_le (step.termLen_le hp)) infer
+    have total := step.trans inferStep
+    cases sort with
+    | Err error => cases Result.ok_injective hcall; exact total
+    | Ok level =>
+      iterate 3 obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨⟨opened, ck2⟩, telescope, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      unfold check.Checker.telescope at telescope
+      obtain ⟨telStep, openedIn⟩ := checker_telescope_loop_frame
+        inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+        (fun _ _ => True) (by
+          intro cap mid i dom binder out _ call phys domIn _
+          obtain ⟨⟨res, finish, cap'⟩, callback, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+          cases Result.ok_injective call
+          unfold inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at callback
+          reduce_lets callback
+          split at callback
+          · obtain ⟨⟨v, next⟩, localCall, callback⟩ := Leap.Refinement.Fixpoint.bind_eq_ok callback
+            cases Result.ok_injective callback
+            obtain ⟨step, hv⟩ := checker_local_step phys domIn (fun _ impossible => by cases impossible) localCall
+            exact ⟨step, (fun _ got => by cases got; exact hv), trivial⟩
+          · cases Result.ok_injective callback
+            exact ⟨⟨phys, Layered.Check.TermsPrefix.refl _, rfl⟩, (fun _ bad => by cases bad), trivial⟩)
+        (fun _ _ _ _ _ _ => trivial) ck1 _ _ d.ty (opened, ck2)
+        telescope total.1 (hd.1.1.trans_le (total.termLen_le hp))
+        (by simp [alloc.vec.Vec.new]) trivial
+      have ready := total.trans telStep
+      cases opened with
+      | Err error => cases Result.ok_injective hcall; exact ready
+      | Ok pair =>
+        obtain ⟨pref, rest⟩ := pair
+        obtain ⟨prefixIn, restIn⟩ := openedIn pref rest rfl
+        reduce_lets hcall
+        split at hcall
+        · obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          cases Result.ok_injective hcall
+          exact ready
+        · iterate 2 obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨trimmed, trim, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨⟨major, ck3⟩, piCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨piStep, majorIn⟩ := checker_pi_step ready.1 restIn piCall
+          have all := ready.trans piStep
+          cases major with
+          | Err error => cases Result.ok_injective hcall; exact all
+          | Ok triple =>
+            obtain ⟨binder, majorTy, body⟩ := triple
+            reduce_lets hcall
+            obtain ⟨⟨head, args⟩, spine, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+            have phys := all.1.terms.terms
+            obtain ⟨raw, atTy⟩ := phys.store.terms.decodes majorTy (majorIn binder majorTy body rfl).2.1
+            obtain ⟨argsOK, headRead, argsRead⟩ := terms_spine_spec atTy spine
+            obtain ⟨sc, deref, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+            unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at deref
+            cases Result.ok_injective deref
+            obtain ⟨view, read, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+            have cell := Layered.Terms.rawTermDenotes_cell headRead
+            obtain ⟨node, atHead⟩ := cell
+            have nodeView := view_node_cell read atHead
+            cases view
+            case Const majorName empty =>
+              obtain ⟨packed, ls, levels, packedAt, readLevels, someLevels, rfl, isEmpty⟩ := nodeView
+              obtain ⟨cls, readArgs, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+              have argsEq : cls.data.val = ls := by
+                by_cases noLevels : empty = true
+                · simp only [noLevels] at readArgs
+                  rw [isEmpty noLevels]
+                  unfold smallvec.SmallVec.new at readArgs
+                  cases Result.ok_injective readArgs
+                  rfl
+                · simp only [noLevels, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at readArgs
+                  unfold scope_backend.Storage.const_universe_args at readArgs
+                  simp only [lift, bind_ok] at readArgs
+                  obtain ⟨packed', load, readArgs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok readArgs
+                  have atHead := arenaCell_of_index (α := scope_backend.PackedNode) load
+                  rw [cast_usize_val, packedAt] at atHead
+                  cases atHead
+                  exact const_universe_args_spec phys.store.terms.store.level_args
+                    phys.store.terms.store.levelArgsBound readLevels readArgs
+              obtain ⟨clsSlice, clsDeref, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+              obtain ⟨argSlice, argDeref, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+              obtain ⟨it, iterCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+              have clsEq : clsSlice.val = UniverseArgs.toList levels := by
+                unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at clsDeref
+                cases Result.ok_injective clsDeref
+                exact argsEq.trans (universeArgsOfList_toList someLevels).symm
+              have argEq := args_deref argsOK argDeref
+              have envEq := all.2.2
+              have nameIn := all.1.names.tNames.nodes _ _ atHead
+              have len := terms_prefix_lens hp.terms.terms phys all.2.1
+              have levelLen := (terms_prefix_lens termPhys phys (inferStep.trans (telStep.trans piStep)).2.1).2
+              have trimSubset : ∀ x ∈ trimmed.val, x ∈ pref.val := by
+                unfold alloc.vec.Vec.truncate at trim
+                cases Result.ok_injective trim
+                intro x mem
+                rw [alloc.vec.Vec.from_val] at mem
+                exact List.mem_of_mem_take mem
+              have appIn : RecursorAppWF ck3.en.t (arenaLen ck3.en.env.names)
+                  ⟨d.name, alloc.vec.Vec.deref us, alloc.vec.Vec.deref trimmed, majorName, clsSlice, argSlice⟩ := by
+                refine ⟨envEq.symm ▸ hd.2.1, nameIn, fun l mem => (levelsIn l (by simpa [alloc.vec.Vec.deref] using mem)).trans_le levelLen,
+                  ?_, ?_, ?_⟩
+                · intro l mem
+                  exact phys.store.terms.levelsIn _ _ atHead l (by rwa [← clsEq])
+                · intro x mem
+                  have hit : x ∈ trimmed.val := by simpa [alloc.vec.Vec.deref] using mem
+                  exact (prefixIn x (trimSubset x hit)).trans_le (piStep.termLen_le ready.1)
+                · intro x mem
+                  rw [argEq] at mem
+                  obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left argsRead mem
+                  exact rawTermDenotes_lt phys.store.terms.store den
+              unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+                core.slice.Slice.iter at iterCall
+              cases Result.ok_injective iterCall
+              obtain ⟨out, run, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+              have tail := recursorRulesLoopPhys rows _ _ ck3 out run all.1
+                (envHandlesIn_mono_terms hp.terms.terms.store.terms.store phys.store.terms.store
+                  hp.terms.terms.levels.mem phys.levels.mem hh all.2.1) appIn
+                (by
+                  intro rule mem
+                  have hit : rule ∈ rules.val := by simpa [sliceRest, alloc.vec.Vec.deref, alloc.vec.Vec.val] using mem
+                  have handles := hd.1.2
+                  have names := hd.2.2.2
+                  rw [kind] at handles names
+                  exact ⟨(handles rule hit).trans_le len.1, envEq.symm ▸ names.2 rule hit⟩)
+              cases out with
+              | inl finish => cases Result.ok_injective hcall; exact all.trans tail
+              | inr finish => cases Result.ok_injective hcall; exact all.trans tail
+            all_goals
+              obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+              cases Result.ok_injective hcall
+              exact all
+  · exact (fail_not_ok hcall).elim
+
+private theorem generation_engine_new_verdicts {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
+    {unsafe_ : Bool} {en : nbe.Engine} (base : nbe.Known × NativeVerdicts)
+    (h : nbe.Engine.new t none ev ctx store params unsafe_ false = .ok en) :
+    VerdictsFrom en.s store base := by
+  obtain ⟨_, _, _, _, _, _, _, _, key, retain, empty, _⟩ := engine_new_fields h
+  by_cases eq : store.verdict_known = en.known
+  · exact VerdictsFrom.of_eq _ (retain eq) (key.trans eq.symm)
+  · intro n hit
+    rw [empty eq] at hit
+    cases hit
+
+private theorem generation_checker_with_safety_verdicts {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
+    {unsafe_ : Bool} {ck : check.Checker} (base : nbe.Known × NativeVerdicts)
+    (h : check.Checker.with_safety t ev ctx store params unsafe_ = .ok ck) :
+    VerdictsFrom ck.en.s store base := by
+  unfold check.Checker.with_safety at h
+  obtain ⟨selected, select, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨engine, create, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  have source := generation_engine_new_verdicts base create
+  have kept : VerdictsFrom selected store base := by
+    unfold nbe.Store.new_local_context at select
+    simp only [lift, bind_ok] at select
+    iterate 2 obtain ⟨_, _, select⟩ := Leap.Refinement.Fixpoint.bind_eq_ok select
+    cases Result.ok_injective select
+    exact VerdictsFrom.of_eq _ rfl rfl
+  exact source.trans kept
+
+private theorem rule_checker_verdicts_from {inp out : parse.Input}
+    {checks checks' : nbe.Store} {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (run : inductive.check_recursor_rules inp checks d = .ok (r, out, checks')) :
+    VerdictsFrom checks' checks inp.base_verdicts := by
+  unfold inductive.check_recursor_rules at run
+  obtain ⟨_, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  obtain ⟨_, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  obtain ⟨⟨store, _⟩, select, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  iterate 3 obtain ⟨_, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  obtain ⟨ck, openChecker, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  obtain ⟨⟨_, endChecker⟩, checkedBody, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  obtain ⟨⟨_, _⟩, parts, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  cases Result.ok_injective run
+  unfold check.Checker.into_parts nbe.Engine.into_parts at parts
+  cases Result.ok_injective parts
+  have selected := generation_checker_with_safety_verdicts inp.base_verdicts openChecker
+  obtain ⟨verdicts, key⟩ := recursor_rules_preserve_types_verdict_fields checkedBody
+  exact (VerdictsFrom.of_eq _ verdicts key).trans (selected.trans (stage_store_from select).2)
+
+private theorem recursorCheckerPhys {rows : U32 → Option env.Decl} {s : parse.Input}
+    {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    (phys : RepPhysFailed s rows) (ctx : ContextNamesIn s.context s.env.names)
+    (store : StorePhysOK st s.t.scope s.env.names)
+    (paramsIn : ∀ p ∈ params.val, p.val < arenaLen s.env.names)
+    (call : check.Checker.with_safety s.t s.env (alloc.sync.Arc.deref s.context) st params unsafe_ = .ok ck) :
+    EnginePhysOK rows ck.en := by
+  unfold check.Checker.with_safety at call
+  obtain ⟨selected, localContext, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨en, opened, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  cases Result.ok_injective call
+  have store' : StorePhysOK selected s.t.scope s.env.names := by
+    unfold nbe.Store.new_local_context at localContext
+    obtain ⟨_, _, localContext⟩ := Leap.Refinement.Fixpoint.bind_eq_ok localContext
+    obtain ⟨_, _, localContext⟩ := Leap.Refinement.Fixpoint.bind_eq_ok localContext
+    obtain ⟨_, _, localContext⟩ := Leap.Refinement.Fixpoint.bind_eq_ok localContext
+    cases Result.ok_injective localContext
+    exact ⟨⟨store.termsIn.1, store.termsIn.2⟩, ⟨store.names.lvlNames, store.names.valNames⟩⟩
+  exact engine_new_phys_ok phys.terms phys.termNames phys.envRows phys.envNames phys.keys
+    ctx store' paramsIn (fun _ impossible => by cases impossible) opened
 
 /-- S6.8c `check_recursor_rules`: stages `checks` via `stage_store` (`inductive.rs:1986`) and
 runs `recursor_rules_preserve_types_phys_frame` on one recursor, preserving `RepPhysFailed`,
@@ -5098,7 +5560,7 @@ runs `recursor_rules_preserve_types_phys_frame` on one recursor, preserving `Rep
 theorem check_recursor_rules_phys_frame {s s' : parse.Input} {checks checks' : nbe.Store}
     {rows : U32 → Option env.Decl}
     {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows)
+    (hp : RepPhysFailed s rows) (hctx : ContextNamesIn s.context s.env.names)
     (hd : DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.check_recursor_rules s checks d = .ok (r, s', checks')) :
@@ -5107,14 +5569,111 @@ theorem check_recursor_rules_phys_frame {s s' : parse.Input} {checks checks' : n
     (HolderOK s.t s.env checks.verdict_known checks.native →
       HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
       HolderOK s'.t s'.env checks'.verdict_known checks'.native) := by
-  sorry
+  have provenance := rule_checker_verdicts_from hcall
+  unfold inductive.check_recursor_rules at hcall
+  obtain ⟨_, capture, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases Result.ok_injective capture
+  simp only [lift, bind_ok] at hcall
+  obtain ⟨⟨store, discarded⟩, select, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨t, cleared⟩, take, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases Layered.Session.mem_take_terms take
+  obtain ⟨params, clone, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  rw [vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl)] at clone
+  cases Result.ok_injective clone
+  obtain ⟨ck, openChecker, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨answer, finish⟩, checked, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨terms, finalStore⟩, parts, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold check.Checker.into_parts nbe.Engine.into_parts at parts
+  cases Result.ok_injective parts
+  cases Result.ok_injective hcall
+  obtain ⟨selected, _, pick, storeShape⟩ := stage_store_fields select
+  have selectedPhys := storePhysOK_for_context hstore pick
+  have storePhys : StorePhysOK store s.t.scope s.env.names := by
+    rw [storeShape]
+    exact ⟨⟨selectedPhys.termsIn.1, selectedPhys.termsIn.2⟩, ⟨selectedPhys.names.lvlNames, selectedPhys.names.valNames⟩⟩
+  have checkerPhys := recursorCheckerPhys hp hctx storePhys hd.2.2.1 openChecker
+  obtain ⟨sameTerms, sameEnv, -⟩ := checker_with_safety_fields openChecker
+  have envHandles : EnvHandlesIn ck.en.t rows := sameTerms.symm ▸ hp.envHandles
+  have codeIn : DeclHandlesIn ck.en.t d ∧ DeclNamesIn (arenaLen ck.en.env.names) d := by
+    simpa only [sameTerms, sameEnv] using hd
+  obtain ⟨finalPhys, extended, envEq⟩ := recursor_rules_preserve_types_phys_frame checkerPhys envHandles codeIn checked
+  have finalEnv := envEq.trans sameEnv
+  have pre : TermsPrefix s.t finish.en.t := sameTerms ▸ extended
+  have backing : TermsBackingKept s.t finish.en.t := sameTerms ▸ recursorRulesPreserveTypesBacking checked
+  let out : parse.Input := { s with t := finish.en.t }
+  have envBacking : EnvBackingKept s.env out.env :=
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have fresh : out.t.scope.hints.packed = none ∧ out.t.scope.base_len = 0#usize := by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, packed, base, _, _, _, _⟩ := backing
+    exact ⟨packed.trans hp.freshBase.1, base.trans hp.freshBase.2⟩
+  have hphys : RepPhysFailed out rows := by
+    refine ⟨hp.envRows, hp.keys, finalPhys.terms.terms, finalEnv ▸ finalPhys.names.tNames,
+      hp.envNames, ?_, hp.quotValid, InputUnpacked.of_backing hp.unpacked envBacking backing, fresh,
+      hp.compactNone, Unleased.of_backing hp.unleased envBacking backing, hp.depsTail, backing.hintBasesUnpacked hp.hintBasesUnpacked⟩
+    exact envHandlesIn_mono_terms hp.terms.store.terms.store finalPhys.terms.terms.store.terms.store
+      hp.terms.levels.mem finalPhys.terms.terms.levels.mem hp.envHandles pre
+  have grow := arenasExtend_of_prefix_wf hp hphys pre
+    (show NamesPrefix s.env out.env from NamesPrefix.refl _)
+  have st : StorePhysOK finish.en.s out.t.scope out.env.names :=
+    ⟨finalPhys.terms.storeTerms, finalEnv ▸ finalPhys.names.storeNames⟩
+  refine ⟨grow, rfl, hphys, st, ?_⟩
+  intro hold base
+  exact HolderOK.of_provenance hold base provenance grow.2.2.1 grow.2.2.2.1
+    (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
+
+private theorem computationRulesLoopPhys (rows : U32 → Option env.Decl) :
+    ∀ (it : core.slice.iter.Iter env.Decl) (s : parse.Input) (checks : nbe.Store) out,
+      inductive.check_computation_rules_loop it s checks = .ok out →
+      RepPhysFailed s rows → ContextNamesIn s.context s.env.names →
+      (∀ d ∈ sliceRest it, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d) →
+      StorePhysOK checks s.t.scope s.env.names →
+      ArenasExtend s out.2.1 ∧ out.2.1.env = s.env ∧ RepPhysFailed out.2.1 rows ∧
+        StorePhysOK out.2.2 out.2.1.t.scope out.2.1.env.names ∧
+        (HolderOK s.t s.env checks.verdict_known checks.native →
+          HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
+          HolderOK out.2.1.t out.2.1.env out.2.2.verdict_known out.2.2.native) := by
+  partial_induct inductive.check_computation_rules_loop
+  intro loop ih it s checks out call phys ctx decls store
+  obtain ⟨⟨item, it'⟩, iter, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨head, tail⟩ := slice_next_rest iter
+  cases item with
+  | none =>
+    cases Result.ok_injective call
+    exact ⟨ArenasExtend.refl _, rfl, phys, store, fun hold _ => hold⟩
+  | some d =>
+    have mem : d ∈ sliceRest it := List.mem_of_mem_head? head.symm
+    obtain ⟨⟨answer, mid, middleStore⟩, checked, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨grow, sameEnv, midPhys, midStore, midHolder⟩ :=
+      check_recursor_rules_phys_frame phys ctx (decls d mem) store checked
+    cases answer with
+    | Err err =>
+      cases Result.ok_injective call
+      exact ⟨grow, sameEnv, midPhys, midStore, midHolder⟩
+    | Ok value =>
+      have tailDecls : ∀ d ∈ sliceRest it',
+          DeclHandlesIn mid.t d ∧ DeclNamesIn (arenaLen mid.env.names) d := by
+        intro d member
+        obtain ⟨handles, names⟩ := decls d (sliceRest_tail_mem tail member)
+        exact ⟨declHandlesIn_of_prefix handles phys.terms midPhys.terms grow.1, sameEnv.symm ▸ names⟩
+      have ctxMid : ContextNamesIn mid.context mid.env.names := by
+        rw [check_recursor_rules_frame checked]
+        exact ctx
+      obtain ⟨finalGrow, finalEnv, finalPhys, finalStore, finalHolder⟩ :=
+        ih it' mid middleStore out call midPhys ctxMid tailDecls midStore
+      have baseEq : mid.base_verdicts = s.base_verdicts := by rw [check_recursor_rules_frame checked]
+      refine ⟨Layered.Sim.ArenasExtend.trans grow finalGrow, finalEnv.trans sameEnv, finalPhys, finalStore, ?_⟩
+      intro hold base
+      apply finalHolder (midHolder hold base)
+      rw [sameEnv, baseEq]
+      exact HolderOK.grow base grow.2.2.1 grow.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
+        (rowsKept_refl _)
 
 /-- S6.8 `check_computation_rules`: iterates `check_recursor_rules_phys_frame` across every
 recursor in `recs`, preserving `RepPhysFailed`, `ArenasExtend`, `StorePhysOK`, and `HolderOK`. -/
 theorem check_computation_rules_phys_frame {s s' : parse.Input} {checks checks' : nbe.Store}
     {rows : U32 → Option env.Decl}
     {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows)
+    (hp : RepPhysFailed s rows) (hctx : ContextNamesIn s.context s.env.names)
     (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.check_computation_rules s checks recs = .ok (r, s', checks')) :
@@ -5124,7 +5683,12 @@ theorem check_computation_rules_phys_frame {s s' : parse.Input} {checks checks' 
     (HolderOK s.t s.env checks.verdict_known checks.native →
       HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
       HolderOK s'.t s'.env checks'.verdict_known checks'.native) := by
-  sorry
+  unfold inductive.check_computation_rules at hcall
+  obtain ⟨it, start, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at start
+  cases Result.ok_injective start
+  exact computationRulesLoopPhys rows _ s checks (r, s', checks') hcall hp hctx
+    (by simpa [sliceRest] using hrecs) hstore
 
 section
 
@@ -8106,36 +8670,6 @@ private theorem restore_recursors_names {s s' : parse.Input} {nst : inductive.Ne
   unfold alloc.vec.IntoIteratorVec.into_iter at hiter
   cases Result.ok_injective hiter
   exact work _ _ _ _ hcall names (by simp [alloc.vec.Vec.new]) _ rfl
-private theorem generation_engine_new_verdicts {t : term.Terms} {ev : env.Environment}
-    {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
-    {unsafe_ : Bool} {en : nbe.Engine} (base : nbe.Known × NativeVerdicts)
-    (h : nbe.Engine.new t none ev ctx store params unsafe_ false = .ok en) :
-    VerdictsFrom en.s store base := by
-  obtain ⟨_, _, _, _, _, _, _, _, key, retain, empty, _⟩ := engine_new_fields h
-  by_cases eq : store.verdict_known = en.known
-  · exact VerdictsFrom.of_eq _ (retain eq) (key.trans eq.symm)
-  · intro n hit
-    rw [empty eq] at hit
-    cases hit
-
-private theorem generation_checker_with_safety_verdicts {t : term.Terms} {ev : env.Environment}
-    {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
-    {unsafe_ : Bool} {ck : check.Checker} (base : nbe.Known × NativeVerdicts)
-    (h : check.Checker.with_safety t ev ctx store params unsafe_ = .ok ck) :
-    VerdictsFrom ck.en.s store base := by
-  unfold check.Checker.with_safety at h
-  obtain ⟨selected, select, h⟩ := bind_eq_ok h
-  obtain ⟨engine, create, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  have source := generation_engine_new_verdicts base create
-  have kept : VerdictsFrom selected store base := by
-    unfold nbe.Store.new_local_context at select
-    simp only [lift, bind_ok] at select
-    iterate 2 obtain ⟨_, _, select⟩ := bind_eq_ok select
-    cases Result.ok_injective select
-    exact VerdictsFrom.of_eq _ rfl rfl
-  exact source.trans kept
-
 private theorem generation_checker_continuing_verdicts {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool}
     {locals : alloc.vec.Vec (U32 × Option U32)} {binders : alloc.vec.Vec (U32 × U32)}
@@ -8372,25 +8906,6 @@ private theorem generate_inner_context {inp out : parse.Input} {checks checks' :
   exact ((((afterCtors.trans beforeRows).trans (declare_rows_context placedRows)).trans
     (check_rules_context checkedRows)).trans (install_rules_context installed))
 
-
-private theorem rule_checker_verdicts_from {inp out : parse.Input}
-    {checks checks' : nbe.Store} {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (run : inductive.check_recursor_rules inp checks d = .ok (r, out, checks')) :
-    VerdictsFrom checks' checks inp.base_verdicts := by
-  unfold inductive.check_recursor_rules at run
-  obtain ⟨_, _, run⟩ := bind_eq_ok run
-  obtain ⟨_, _, run⟩ := bind_eq_ok run
-  obtain ⟨⟨store, _⟩, select, run⟩ := bind_eq_ok run
-  iterate 3 obtain ⟨_, _, run⟩ := bind_eq_ok run
-  obtain ⟨ck, openChecker, run⟩ := bind_eq_ok run
-  obtain ⟨⟨_, endChecker⟩, checkedBody, run⟩ := bind_eq_ok run
-  obtain ⟨⟨_, _⟩, parts, run⟩ := bind_eq_ok run
-  cases Result.ok_injective run
-  unfold check.Checker.into_parts nbe.Engine.into_parts at parts
-  cases Result.ok_injective parts
-  have selected := generation_checker_with_safety_verdicts inp.base_verdicts openChecker
-  obtain ⟨verdicts, key⟩ := recursor_rules_preserve_types_verdict_fields checkedBody
-  exact (VerdictsFrom.of_eq _ verdicts key).trans (selected.trans (stage_store_from select).2)
 
 private theorem computation_rules_verdicts_from {inp out : parse.Input}
     {checks checks' : nbe.Store} {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -9641,8 +10156,23 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                                 cases Result.ok_injective map
                                 have grow411 := grow410.trans grow11
                                 obtain ⟨⟨rulesChecked, input12, store12⟩, checkRules, hcall⟩ := bind_eq_ok hcall
+                                have track5 : CacheTracked input5 := by
+                                  let route := SpellingRouteTotal.idle stage5.marks.views.current stage5.marks.views.localMap.1
+                                  let total := NameMapTotal.of_unpacked stage5.phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
+                                  exact ⟨input5, CacheTrack.start stage5.context route total stage5.phys.envRows stage5.phys.keys.tables⟩
+                                have track6 := (declareInductivesFrame declareFormers track5).1
+                                have shape7 := check_original_ctors_terms_only originalCtors
+                                have shape8 := check_occurrences_terms_only occurrences
+                                have track8 : CacheTracked input8 := track6.congr
+                                  (by rw [shape8, shape7]) (by rw [shape8, shape7])
+                                  (by rw [shape8, shape7]) (by rw [shape8, shape7])
+                                have track9 := declare_constructors_trackP cacheTracked_trackPred declareCtors track8
+                                have track10 := declare_trackP cacheTracked_trackPred declareRecs track9
+                                have track11 : CacheTracked input11 := track10.congr env11
+                                  (by rw [shape11]) (by rw [shape11]) (by rw [shape11])
+                                have ctx11 := cached_context_names_in track11.cached phys11.envRows phys11.keys.tables track11.total track11.route
                                 obtain ⟨grow12, env12, phys12, store12OK, _⟩ :=
-                                  check_computation_rules_phys_frame phys11
+                                  check_computation_rules_phys_frame phys11 ctx11
                                     (fun d hd => ⟨(bounds input11 phys11 grow411 d hd).2.1,
                                       (bounds input11 phys11 grow411 d hd).1⟩) store11OK checkRules
                                 have shape12 := check_computation_rules_frame checkRules
