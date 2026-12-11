@@ -277,6 +277,43 @@ theorem env.Environment.recursor_family_src {self : env.Environment} {n : U32} {
               dsimp only at h ⊢
               exact (body_lift_ok h).1
 
+/-- A returning pure run of `Environment::taken` on a cursor of legal replies gives the source equation: the decls
+map through `Map::contains_key`, then `recursor_family` on the `false` arm. -/
+theorem env.Environment.taken_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hw : ArenaWF self.name_keys)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.taken self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.taken self n).entry q = ok (r, rest)) :
+    env.Environment.taken self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.taken.eq_body] at h
+  unfold env.Environment.taken
+  obtain ⟨m, c0, h⟩ := body_bind_lift_ok h
+  rw [c0, bind_ok]
+  cases Result.ok_injective c0
+  obtain ⟨b, mid, hck, h⟩ := body_bind_ok h
+  have hck' : storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket Std.U32)
+      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref self.decls) n = ok b :=
+    Leap.Host.Accessors.mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl hfm hq hck
+  obtain ⟨u0, hu0⟩ := body_prefix _ _ hck
+  have hq0 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu0 ▸ hq)
+  rw [hck', bind_ok]
+  by_cases hb : b = true
+  · replace h := (body_dite_pos hb).symm.trans h
+    simp only [hb, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hb).symm.trans h
+    simp only [hb, ↓reduceIte]
+    obtain ⟨o, mid2, hrf, h⟩ := body_bind_ok h
+    have hrf' : env.Environment.recursor_family self n = ok o :=
+      env.Environment.recursor_family_src hw hfm hq0 hrf
+    rw [hrf', bind_ok]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
