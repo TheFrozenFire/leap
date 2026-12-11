@@ -266,8 +266,8 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
   | ⟨.bufIntoInner, arg, reply, _⟩ =>
       ∃ files', FileRow .bufIntoInner arg reply s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
 
-/-- Replay the named heap, thread-start, `OnceLock`, `Mutex` and file cells. Every observation
-and every `Generated.Site` return has an explicit clause; `draws` and call stacks are checked
+/-- Replay the named heap, thread-start, `OnceLock`, `Mutex` and file cells, the last also under another program's file
+events. Every observation and every `Generated.Site` return has an explicit clause; `draws` and call stacks are checked
 by `DrawAt` and `ActivationStep`. -/
 def CellEffect {A p} (s : CellState p) (l : Label A p) (pos : Nat)
     (t : CellState p) (preds : List Nat) : Prop :=
@@ -324,6 +324,8 @@ def CellEffect {A p} (s : CellState p) (l : Label A p) (pos : Nat)
             draws := t.draws
             stdMutexes := s.stdMutexes.set m cellId (some cell') } ∧
           preds = []
+    | .envFile e =>
+        ∃ files', FileEnvRow e s.files files' ∧ t = { s with draws := t.draws, files := files' } ∧ preds = []
 
 structure CellStep {A p} (atom : AtomicExecution p) (pos : Nat)
     (s : CellState p) (l : Label A p) (t : CellState p) : Prop where

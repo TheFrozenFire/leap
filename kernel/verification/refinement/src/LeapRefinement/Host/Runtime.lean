@@ -82,7 +82,7 @@ def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
   | .leaveThread start => some (.leaveThread start)
   | .onceLockInit t k lv cell val => some (.onceLockInit t k lv cell val)
   | .worker .. | .pushScope .. | .popScope .. | .flagWrite .. | .poll ..
-  | .unwindMutex .. => none
+  | .unwindMutex .. | .envFile _ => none
 
 /-- The typed input consumed by the draw leaf at its atomic operation. These are the
 body interpreter's read and resume for one physical label. -/
