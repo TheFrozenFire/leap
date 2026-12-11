@@ -1445,15 +1445,13 @@ theorem scope_backend.Storage.matches_hint_src {s : scope_backend.Storage}
       (allReplies_suffix (before ▸ legal)) compare, bind_ok]
     exact (body_lift_ok run).1
 
-private abbrev HintCandidates :=
-  core.iter.adapters.map.Map
-    (core.iter.adapters.take_while.TakeWhile (core.slice.iter.ChunksExact U32)
-      hint_index.HintIndex.candidates.closure_3)
-    hint_index.HintIndex.candidates.closure_4
-
 /-- Replay the candidate scan over the packed hint index, using the same fingerprint and payload reads. -/
 theorem scope_backend.Storage.find_hinted_loop0_loop0_src
-    {iter : HintCandidates} {s : scope_backend.Storage} {hash : U64} {node : expr_ast.Node}
+    {iter : core.iter.adapters.map.Map
+      (core.iter.adapters.take_while.TakeWhile (core.slice.iter.ChunksExact U32)
+        hint_index.HintIndex.candidates.closure_3)
+      hint_index.HintIndex.candidates.closure_4}
+    {s : scope_backend.Storage} {hash : U64} {node : expr_ast.Node}
     {leaf : Bool} {own : Option InputId} {q rest : Cursor pureSignature} {out : Unit ⊕ U32}
     (hpacked : ArenaWF s.packed) (hextra : ArenaWF s.extra) (hlevels : ArenaWF s.level_args)
     (hnats : ArenaWF s.nats) (hstrs : ArenaWF s.strs)
@@ -1463,7 +1461,7 @@ theorem scope_backend.Storage.find_hinted_loop0_loop0_src
         ok (out, rest)) :
     scope_backend.Storage.find_hinted_loop0_loop0 iter s hash node leaf = ok out := by
   rw [Twin.Body.Kernel.scope_backend.Storage.find_hinted_loop0_loop0.eq_body] at run
-  let spec (_ : Unit) (p : HintCandidates × scope_backend.Storage × U64 × expr_ast.Node × Bool)
+  let spec (_ : Unit) (p : _ × scope_backend.Storage × U64 × expr_ast.Node × Bool)
       (cursor : Cursor pureSignature) (result : Unit ⊕ U32) (_ : Cursor pureSignature) :=
     p.2.1 = s →
     AllReplies (LegalReply pureClosures own) cursor →
