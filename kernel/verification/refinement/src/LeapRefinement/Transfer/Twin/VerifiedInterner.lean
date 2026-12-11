@@ -232,4 +232,45 @@ theorem verified_level_store.intern_src
     obtain ⟨hv, -⟩ := body_lift_ok h
     exact hv
 
+/-- A returning pure run of `verified_level_store::make_max` on a cursor of legal replies gives the source
+equation. The three zero/equal cases lift; the general case interns the `Max` node. -/
+theorem verified_level_store.make_max_src
+    {source : verified_arena.Arena level_ast.Univ}
+    {hints : verified_interner.Interner level_ast.Univ U32} {a b : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : Option U32 × verified_arena.Arena level_ast.Univ ×
+      verified_interner.Interner level_ast.Univ U32}
+    (hw : ArenaWF source)
+    (hfm : ∀ fm, (alloc.sync.Arc.deref hints.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.verified_level_store.make_max source hints a b).eval
+      (Leap.Host.Twin.Body.Kernel.verified_level_store.make_max source hints a b).entry q =
+        ok (r, rest)) :
+    verified_level_store.make_max source hints a b = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.verified_level_store.make_max.eq_body] at h
+  unfold verified_level_store.make_max
+  by_cases h1 : a = 0#u32
+  · replace h := (body_dite_pos h1).symm.trans h
+    simp only [h1, ↓reduceIte]
+    obtain ⟨hv, -⟩ := body_lift_ok h
+    exact hv
+  · replace h := (body_dite_neg h1).symm.trans h
+    simp only [h1, ↓reduceIte]
+    by_cases h2 : a = b
+    · replace h := (body_dite_pos h2).symm.trans h
+      simp only [h2, ↓reduceIte]
+      obtain ⟨hv, -⟩ := body_lift_ok h
+      exact hv
+    · replace h := (body_dite_neg h2).symm.trans h
+      simp only [h2, ↓reduceIte]
+      by_cases h3 : b = 0#u32
+      · replace h := (body_dite_pos h3).symm.trans h
+        simp only [h3, ↓reduceIte]
+        obtain ⟨hv, -⟩ := body_lift_ok h
+        exact hv
+      · replace h := (body_dite_neg h3).symm.trans h
+        simp only [h3, ↓reduceIte]
+        exact verified_level_store.intern_src hw hfm hq h
+
 end Leap.Host.Transfer
