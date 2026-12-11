@@ -48,6 +48,452 @@ open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 noncomputable section
 
+namespace Leap.Refinement.Terms
+
+theorem List.mem_flatMap_getElem {α β : Type} {l : List α} {f : α → List β} {a : β}
+    {i : Nat} (h : i < l.length) (ha : a ∈ f (l[i]'h)) : a ∈ l.flatMap f :=
+  List.mem_flatMap.mpr ⟨l[i]'h, List.getElem_mem _, ha⟩
+
+/-- Constant-name and projection-owner handles occurring in a raw term. -/
+def RawTerm.nameHandles : RawTerm → List U32
+  | .bound _ | .free _ | .sort _ | .natLit _ | .strLit _ => []
+  | .const n _ => [n]
+  | .proj n _ s => n :: s.nameHandles
+  | .app f a => f.nameHandles ++ a.nameHandles
+  | .lam d b | .pi d b => d.nameHandles ++ b.nameHandles
+  | .letE t v b => t.nameHandles ++ v.nameHandles ++ b.nameHandles
+
+theorem RawTerm.shift_nameHandles (t : RawTerm) (cutoff amount : Nat) :
+    (t.shift cutoff amount).nameHandles = t.nameHandles := by
+  induction t generalizing cutoff with
+  | bound i => simp [RawTerm.shift, RawTerm.nameHandles]
+  | free _ | sort _ | const _ _ | natLit _ | strLit _ => rfl
+  | app _ _ ihf iha => simp [RawTerm.shift, RawTerm.nameHandles, ihf, iha]
+  | lam _ _ iht ihb | pi _ _ iht ihb => simp [RawTerm.shift, RawTerm.nameHandles, iht, ihb]
+  | letE _ _ _ iht ihv ihb => simp [RawTerm.shift, RawTerm.nameHandles, iht, ihv, ihb]
+  | proj _ _ _ ihs => simp [RawTerm.shift, RawTerm.nameHandles, ihs]
+
+theorem RawTerm.substBlock_nameHandles :
+    ∀ (t : RawTerm) (args : List RawTerm) (d : Nat),
+      ∀ a ∈ (t.substBlock args d).nameHandles,
+        a ∈ t.nameHandles ∨ a ∈ args.flatMap RawTerm.nameHandles := by
+  intro t
+  induction t with
+  | bound i =>
+    intro args d a ha
+    simp only [RawTerm.substBlock] at ha
+    split_ifs at ha with h1 h2
+    · simp [RawTerm.nameHandles] at ha
+    · right
+      rw [RawTerm.shift_nameHandles] at ha
+      exact List.mem_flatMap_getElem (f := RawTerm.nameHandles) (by omega) ha
+    · simp [RawTerm.nameHandles] at ha
+  | free _ | sort _ | const _ _ | natLit _ | strLit _ => intro args d a ha; exact Or.inl ha
+  | app f a ihf iha =>
+    intro args d x hx
+    simp only [RawTerm.substBlock, RawTerm.nameHandles, List.mem_append] at hx ⊢
+    rcases hx with hx | hx
+    · rcases ihf args d x hx with h | h
+      · exact Or.inl (Or.inl h)
+      · exact Or.inr h
+    · rcases iha args d x hx with h | h
+      · exact Or.inl (Or.inr h)
+      · exact Or.inr h
+  | lam t b iht ihb =>
+    intro args d x hx
+    simp only [RawTerm.substBlock, RawTerm.nameHandles, List.mem_append] at hx ⊢
+    rcases hx with hx | hx
+    · rcases iht args d x hx with h | h
+      · exact Or.inl (Or.inl h)
+      · exact Or.inr h
+    · rcases ihb args (d + 1) x hx with h | h
+      · exact Or.inl (Or.inr h)
+      · exact Or.inr h
+  | pi t b iht ihb =>
+    intro args d x hx
+    simp only [RawTerm.substBlock, RawTerm.nameHandles, List.mem_append] at hx ⊢
+    rcases hx with hx | hx
+    · rcases iht args d x hx with h | h
+      · exact Or.inl (Or.inl h)
+      · exact Or.inr h
+    · rcases ihb args (d + 1) x hx with h | h
+      · exact Or.inl (Or.inr h)
+      · exact Or.inr h
+  | letE t v b iht ihv ihb =>
+    intro args d x hx
+    simp only [RawTerm.substBlock, RawTerm.nameHandles, List.mem_append] at hx ⊢
+    rcases hx with (hx | hx) | hx
+    · rcases iht args d x hx with h | h
+      · exact Or.inl (Or.inl (Or.inl h))
+      · exact Or.inr h
+    · rcases ihv args d x hx with h | h
+      · exact Or.inl (Or.inl (Or.inr h))
+      · exact Or.inr h
+    · rcases ihb args (d + 1) x hx with h | h
+      · exact Or.inl (Or.inr h)
+      · exact Or.inr h
+  | proj n i s ihs =>
+    intro args d x hx
+    simp only [RawTerm.substBlock, RawTerm.nameHandles, List.mem_cons, List.mem_append] at hx ⊢
+    rcases hx with rfl | hx
+    · exact Or.inl (Or.inl rfl)
+    · rcases ihs args d x hx with h | h
+      · exact Or.inl (Or.inr h)
+      · exact Or.inr h
+
+/-- `substOne` introduces no name handle outside `t` and `val`. -/
+theorem RawTerm.substOne_nameHandles {t val : RawTerm} :
+    ∀ a ∈ (t.substOne val 0).nameHandles, a ∈ t.nameHandles ∨ a ∈ val.nameHandles := by
+  intro a ha
+  have h := RawTerm.substBlock_nameHandles t ([val] : List RawTerm) 0 a
+  simp only [RawTerm.substOne, List.flatMap_cons, List.flatMap_nil, List.append_nil] at h
+  exact h ha
+
+theorem RawTerm.close_nameHandles (v : U32) :
+    ∀ (t : RawTerm) (d : Nat), (t.close v d).nameHandles = t.nameHandles := by
+  intro t
+  induction t with
+  | free w =>
+    intro d
+    by_cases h : w = v <;> simp [RawTerm.close, RawTerm.nameHandles, h]
+  | app f a ihf iha => intro d; simp [RawTerm.close, RawTerm.nameHandles, ihf d, iha d]
+  | lam t b iht ihb => intro d; simp [RawTerm.close, RawTerm.nameHandles, iht d, ihb (d + 1)]
+  | pi t b iht ihb => intro d; simp [RawTerm.close, RawTerm.nameHandles, iht d, ihb (d + 1)]
+  | letE t x b iht ihx ihb =>
+    intro d; simp [RawTerm.close, RawTerm.nameHandles, iht d, ihx d, ihb (d + 1)]
+  | proj n i s ihs => intro d; simp [RawTerm.close, RawTerm.nameHandles, ihs d]
+  | _ => intro d; rfl
+
+theorem RawTerm.absRange_nameHandles (lo hi : Nat) :
+    ∀ (t : RawTerm) (d : Nat),
+      ∀ a ∈ (t.absRange lo hi d).nameHandles, a ∈ t.nameHandles := by
+  intro t
+  induction t with
+  | bound _ | natLit _ | strLit _ | sort _ | const _ _ => intro d a ha; exact ha
+  | free w =>
+    intro d a ha
+    by_cases h : lo ≤ w.val ∧ w.val < hi <;> simp [RawTerm.absRange, RawTerm.nameHandles, h] at ha
+  | app f a ihf iha =>
+    intro d x hx
+    simp only [RawTerm.absRange, RawTerm.nameHandles, List.mem_append] at hx ⊢
+    rcases hx with h | h
+    · exact Or.inl (ihf d x h)
+    · exact Or.inr (iha d x h)
+  | lam t b iht ihb =>
+    intro d x hx
+    simp only [RawTerm.absRange, RawTerm.nameHandles, List.mem_append] at hx ⊢
+    rcases hx with h | h
+    · exact Or.inl (iht d x h)
+    · exact Or.inr (ihb (d + 1) x h)
+  | pi t b iht ihb =>
+    intro d x hx
+    simp only [RawTerm.absRange, RawTerm.nameHandles, List.mem_append] at hx ⊢
+    rcases hx with h | h
+    · exact Or.inl (iht d x h)
+    · exact Or.inr (ihb (d + 1) x h)
+  | letE t v b iht ihv ihb =>
+    intro d x hx
+    simp only [RawTerm.absRange, RawTerm.nameHandles, List.mem_append] at hx ⊢
+    rcases hx with (h | h) | h
+    · exact Or.inl (Or.inl (iht d x h))
+    · exact Or.inl (Or.inr (ihv d x h))
+    · exact Or.inr (ihb (d + 1) x h)
+  | proj n i s ihs =>
+    intro d x hx
+    simp only [RawTerm.absRange, RawTerm.nameHandles, List.mem_cons] at hx ⊢
+    rcases hx with rfl | hx
+    · exact Or.inl rfl
+    · exact Or.inr (ihs d x hx)
+
+end Leap.Refinement.Terms
+
+namespace Layered.Check
+
+theorem RawLvlMap.nameHandles {R : U32 → U32 → Prop} {raw raw' : RawTerm}
+    (h : RawLvlMap R raw raw') : raw'.nameHandles = raw.nameHandles := by
+  induction h with
+  | bound => rfl
+  | free => rfl
+  | sort _ => rfl
+  | const _ => rfl
+  | app _ _ ihf iha => simp [RawTerm.nameHandles, ihf, iha]
+  | lam _ _ iht ihb => simp [RawTerm.nameHandles, iht, ihb]
+  | pi _ _ iht ihb => simp [RawTerm.nameHandles, iht, ihb]
+  | letE _ _ _ iht ihv ihb => simp [RawTerm.nameHandles, iht, ihv, ihb]
+  | proj _ ih => simp [RawTerm.nameHandles, ih]
+  | natLit => rfl
+  | strLit => rfl
+
+theorem Unannotates.nameHandles {unary binary : List (Option U32)} {raw raw' : RawTerm}
+    (h : Unannotates unary binary raw raw') :
+    ∀ a ∈ raw'.nameHandles, a ∈ raw.nameHandles := by
+  induction h with
+  | refl => intro a ha; exact ha
+  | unary _ _ ih => intro a ha; exact List.mem_append.mpr (Or.inr (ih a ha))
+  | binary _ _ ih =>
+    intro a ha
+    exact List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inr (ih a ha))))
+
+end Layered.Check
+
+namespace Leap.Refinement.Terms
+
+/-- Each constant name or projection owner of a denoting model term is denoted by one of the
+name handles of a raw term that denotes the same handle. -/
+theorem RawTermDenotes.mentions_subset {s : parse.Input} :
+    ∀ {e : U32} {raw : RawTerm} {tm : Model.Term},
+      RawTermDenotes (termCell s.t.scope) e raw → DenotesTerm s e tm →
+      ∀ n ∈ tm.mentions, ∃ h ∈ raw.nameHandles, DenotesName s h n := by
+  intro e raw tm hr hd
+  induction hr generalizing tm with
+  | bound hc =>
+    cases hd with
+    | bound _ => simp [Model.Term.mentions]
+    | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | free hc =>
+    cases hd with
+    | free _ => simp [Model.Term.mentions]
+    | bound h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | sort hc =>
+    cases hd with
+    | sort _ _ => simp [Model.Term.mentions]
+    | bound h | free h | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | natLit hc =>
+    cases hd with
+    | natLit _ => simp [Model.Term.mentions]
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | strLit h =>
+      rw [hc] at h; cases h
+  | strLit hc =>
+    cases hd with
+    | strLit _ => simp [Model.Term.mentions]
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h =>
+      rw [hc] at h; cases h
+  | const hc =>
+    cases hd with
+    | const h hn _ =>
+      rw [hc] at h; cases h
+      intro n hn'
+      simp only [Model.Term.mentions, List.mem_singleton] at hn'
+      subst hn'
+      exact ⟨_, by simp [RawTerm.nameHandles], hn⟩
+    | bound h | free h | sort h _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | app hc hrf hra ihf iha =>
+    cases hd with
+    | app h hf ha =>
+      rw [hc] at h; cases h
+      intro n hn
+      simp only [Model.Term.mentions, List.mem_append] at hn
+      rcases hn with hn | hn
+      · obtain ⟨x, hx, hxn⟩ := ihf hf n hn
+        exact ⟨x, List.mem_append.mpr (Or.inl hx), hxn⟩
+      · obtain ⟨x, hx, hxn⟩ := iha ha n hn
+        exact ⟨x, List.mem_append.mpr (Or.inr hx), hxn⟩
+    | bound h | free h | sort h _ | const h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | lam hc hrt hrb iht ihb =>
+    cases hd with
+    | lam h ht hb =>
+      rw [hc] at h; cases h
+      intro n hn
+      simp only [Model.Term.mentions, List.mem_append] at hn
+      rcases hn with hn | hn
+      · obtain ⟨x, hx, hxn⟩ := iht ht n hn
+        exact ⟨x, List.mem_append.mpr (Or.inl hx), hxn⟩
+      · obtain ⟨x, hx, hxn⟩ := ihb hb n hn
+        exact ⟨x, List.mem_append.mpr (Or.inr hx), hxn⟩
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | pi hc hrt hrb iht ihb =>
+    cases hd with
+    | pi h ht hb =>
+      rw [hc] at h; cases h
+      intro n hn
+      simp only [Model.Term.mentions, List.mem_append] at hn
+      rcases hn with hn | hn
+      · obtain ⟨x, hx, hxn⟩ := iht ht n hn
+        exact ⟨x, List.mem_append.mpr (Or.inl hx), hxn⟩
+      · obtain ⟨x, hx, hxn⟩ := ihb hb n hn
+        exact ⟨x, List.mem_append.mpr (Or.inr hx), hxn⟩
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | letE hc hrt hrv hrb iht ihv ihb =>
+    cases hd with
+    | letE h ht hv hb =>
+      rw [hc] at h; cases h
+      intro n hn
+      simp only [Model.Term.mentions, List.mem_append] at hn
+      rcases hn with (hn | hn) | hn
+      · obtain ⟨x, hx, hxn⟩ := iht ht n hn
+        exact ⟨x, List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inl hx))), hxn⟩
+      · obtain ⟨x, hx, hxn⟩ := ihv hv n hn
+        exact ⟨x, List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inr hx))), hxn⟩
+      · obtain ⟨x, hx, hxn⟩ := ihb hb n hn
+        exact ⟨x, List.mem_append.mpr (Or.inr hx), hxn⟩
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | proj hc hrs ih =>
+    cases hd with
+    | proj h hn ha =>
+      rw [hc] at h; cases h
+      intro n hmem
+      simp only [Model.Term.mentions, List.mem_cons] at hmem
+      rcases hmem with rfl | hmem
+      · exact ⟨_, List.mem_cons_self, hn⟩
+      · obtain ⟨x, hx, hxn⟩ := ih ha n hmem
+        exact ⟨x, List.mem_cons_of_mem _ hx, hxn⟩
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+
+
+/-- Each name handle of a raw term denotes a constant name or projection owner mentioned by any
+model term denoting the same handle. -/
+theorem RawTermDenotes.nameHandles_mem {s : parse.Input} :
+    ∀ {e : U32} {raw : RawTerm} {tm : Model.Term},
+      RawTermDenotes (termCell s.t.scope) e raw → DenotesTerm s e tm →
+      ∀ h ∈ raw.nameHandles, ∃ n ∈ tm.mentions, DenotesName s h n := by
+  intro e raw tm hr hd
+  induction hr generalizing tm with
+  | bound hc =>
+    cases hd with
+    | bound _ => simp [RawTerm.nameHandles]
+    | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | free hc =>
+    cases hd with
+    | free _ => simp [RawTerm.nameHandles]
+    | bound h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | sort hc =>
+    cases hd with
+    | sort _ _ => simp [RawTerm.nameHandles]
+    | bound h | free h | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | natLit hc =>
+    cases hd with
+    | natLit _ => simp [RawTerm.nameHandles]
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | strLit h =>
+      rw [hc] at h; cases h
+  | strLit hc =>
+    cases hd with
+    | strLit _ => simp [RawTerm.nameHandles]
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h =>
+      rw [hc] at h; cases h
+  | const hc =>
+    cases hd with
+    | const h hn _ =>
+      rw [hc] at h; cases h
+      intro x hx
+      simp only [RawTerm.nameHandles, List.mem_singleton] at hx
+      subst hx
+      exact ⟨_, by simp [Model.Term.mentions], hn⟩
+    | bound h | free h | sort h _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | app hc hrf hra ihf iha =>
+    cases hd with
+    | app h hf ha =>
+      rw [hc] at h; cases h
+      intro x hx
+      simp only [RawTerm.nameHandles, List.mem_append] at hx
+      rcases hx with hx | hx
+      · obtain ⟨n, hn, hdn⟩ := ihf hf x hx
+        exact ⟨n, List.mem_append.mpr (Or.inl hn), hdn⟩
+      · obtain ⟨n, hn, hdn⟩ := iha ha x hx
+        exact ⟨n, List.mem_append.mpr (Or.inr hn), hdn⟩
+    | bound h | free h | sort h _ | const h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | lam hc hrt hrb iht ihb =>
+    cases hd with
+    | lam h ht hb =>
+      rw [hc] at h; cases h
+      intro x hx
+      simp only [RawTerm.nameHandles, List.mem_append] at hx
+      rcases hx with hx | hx
+      · obtain ⟨n, hn, hdn⟩ := iht ht x hx
+        exact ⟨n, List.mem_append.mpr (Or.inl hn), hdn⟩
+      · obtain ⟨n, hn, hdn⟩ := ihb hb x hx
+        exact ⟨n, List.mem_append.mpr (Or.inr hn), hdn⟩
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | pi h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | pi hc hrt hrb iht ihb =>
+    cases hd with
+    | pi h ht hb =>
+      rw [hc] at h; cases h
+      intro x hx
+      simp only [RawTerm.nameHandles, List.mem_append] at hx
+      rcases hx with hx | hx
+      · obtain ⟨n, hn, hdn⟩ := iht ht x hx
+        exact ⟨n, List.mem_append.mpr (Or.inl hn), hdn⟩
+      · obtain ⟨n, hn, hdn⟩ := ihb hb x hx
+        exact ⟨n, List.mem_append.mpr (Or.inr hn), hdn⟩
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | letE h _ _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | letE hc hrt hrv hrb iht ihv ihb =>
+    cases hd with
+    | letE h ht hv hb =>
+      rw [hc] at h; cases h
+      intro x hx
+      simp only [RawTerm.nameHandles, List.mem_append] at hx
+      rcases hx with (hx | hx) | hx
+      · obtain ⟨n, hn, hdn⟩ := iht ht x hx
+        exact ⟨n, List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inl hn))), hdn⟩
+      · obtain ⟨n, hn, hdn⟩ := ihv hv x hx
+        exact ⟨n, List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inr hn))), hdn⟩
+      · obtain ⟨n, hn, hdn⟩ := ihb hb x hx
+        exact ⟨n, List.mem_append.mpr (Or.inr hn), hdn⟩
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | proj h _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+  | proj hc hrs ih =>
+    cases hd with
+    | proj h hn ha =>
+      rw [hc] at h; cases h
+      intro x hx
+      simp only [RawTerm.nameHandles, List.mem_cons] at hx
+      rcases hx with rfl | hx
+      · exact ⟨_, by simp [Model.Term.mentions], hn⟩
+      · obtain ⟨n, hn', hdn⟩ := ih ha x hx
+        exact ⟨n, by simp only [Model.Term.mentions, List.mem_cons]; exact Or.inr hn', hdn⟩
+    | bound h | free h | sort h _ | const h _ _ | app h _ _ | lam h _ _ | pi h _ _ | letE h _ _ _ | natLit h | strLit h =>
+      rw [hc] at h; cases h
+
+/-- Every `DenotesTerm` handle decodes to a raw term. -/
+theorem DenotesTerm.exists_raw {s : parse.Input} :
+    ∀ {e : U32} {tm : Model.Term}, DenotesTerm s e tm →
+      ∃ raw, RawTermDenotes (termCell s.t.scope) e raw := by
+  intro e tm hd
+  induction hd with
+  | bound h => exact ⟨_, .bound h⟩
+  | free h => exact ⟨_, .free h⟩
+  | sort h _ => exact ⟨_, .sort h⟩
+  | const h _ _ => exact ⟨_, .const h⟩
+  | app h _ _ ihf iha =>
+    obtain ⟨rf, hrf⟩ := ihf
+    obtain ⟨ra, hra⟩ := iha
+    exact ⟨_, .app h hrf hra⟩
+  | lam h _ _ iht ihb =>
+    obtain ⟨rt, hrt⟩ := iht
+    obtain ⟨rb, hrb⟩ := ihb
+    exact ⟨_, .lam h hrt hrb⟩
+  | pi h _ _ iht ihb =>
+    obtain ⟨rt, hrt⟩ := iht
+    obtain ⟨rb, hrb⟩ := ihb
+    exact ⟨_, .pi h hrt hrb⟩
+  | letE h _ _ _ iht ihv ihb =>
+    obtain ⟨rt, hrt⟩ := iht
+    obtain ⟨rv, hrv⟩ := ihv
+    obtain ⟨rb, hrb⟩ := ihb
+    exact ⟨_, .letE h hrt hrv hrb⟩
+  | proj h _ _ ih =>
+    obtain ⟨rs, hrs⟩ := ih
+    exact ⟨_, .proj h hrs⟩
+  | natLit h => exact ⟨_, .natLit h⟩
+  | strLit h => exact ⟨_, .strLit h⟩
+
+end Leap.Refinement.Terms
+
 namespace Layered.Stateful
 
 /-! ### Shared input/freshness well-formedness helpers -/
@@ -953,6 +1399,23 @@ theorem declare_checked_inductives_frame {s s' : parse.Input} {rows : U32 → Op
       (∀ n d, rows n = some d → n ∉ inds.val.map (·.d.«name») → rows' n = some d) := by
   sorry
 
+
+/-- `TermStoreWF` out of the physical engine invariant. -/
+theorem phys_termStoreWF {rows : U32 → Option env.Decl} {en : nbe.Engine}
+    (hp : EnginePhysOK rows en) : TermStoreWF en.t.scope :=
+  hp.terms.terms.store.terms.store
+
+/-- Decoding out of the physical engine invariant. -/
+theorem phys_decodes {rows : U32 → Option env.Decl} {en : nbe.Engine}
+    (hp : EnginePhysOK rows en) :
+    ∀ e : U32, e.val < termLen en.t.scope → ∃ raw, RawTermDenotes (termCell en.t.scope) e raw :=
+  hp.terms.terms.store.terms.decodes
+
+/-- A raw denotation puts its handle in the node table. -/
+theorem rawDenotesCell {nodes : Nat → Option expr_ast.Node} {e : U32} {r : RawTerm}
+    (h : RawTermDenotes nodes e r) : ∃ n, nodes e.val = some n := by
+  cases h <;> first | exact ⟨_, by assumption⟩
+
 /-- S4 gadget stripping (`inductive.unannotated`): strips unary/binary gadgets only on application
 nodes (leaving `.pi`/`.sort`/`.free`/`.bound` terms unchanged, §2.7), preserving `EnginePhysOK`. -/
 theorem unannotated_phys_frame {ck ck' : check.Checker} {ty ty' : U32}
@@ -961,7 +1424,15 @@ theorem unannotated_phys_frame {ck ck' : check.Checker} {ty ty' : U32}
     (hcall : inductive.unannotated ck ty = .ok (ty', ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ty'.val < termLen ck'.en.t.scope := by
-  sorry
+  have hw := phys_termStoreWF hp
+  obtain ⟨g, hck, -, -, hloop⟩ := Layered.Check.unannotated_ok hw hcall
+  subst hck
+  refine ⟨hp, Layered.Check.TermsPrefix.refl _, rfl, ?_⟩
+  obtain ⟨raw, hraw⟩ := phys_decodes hp ty hty
+  obtain ⟨raw', hraw', -⟩ := hloop raw hraw
+  obtain ⟨n, hn⟩ := rawDenotesCell hraw'
+  exact termCell_some_lt hw.packed hn
+
 
 /-- S4 source-level head exposure (`inductive.expose_head`): β/ζ/δ source steps only (refusing
 unsafe/partial definitions and level-count mismatches, `ExposeStepT`), preserving `EnginePhysOK`. -/
@@ -6160,7 +6631,18 @@ theorem unannotated_footprint {s : parse.Input} {rows : U32 → Option env.Decl}
     (hcall : inductive.unannotated ck ty = .ok (e', ck'))
     (hden' : DenotesTerm { s with t := ck'.en.t } e' t') :
     ∀ n ∈ t'.mentions, n ∈ t.mentions := by
-  sorry
+  intro n hn
+  obtain ⟨raw, hraw⟩ := DenotesTerm.exists_raw hden
+  obtain ⟨g, hck, -, -, hloop⟩ := Layered.Check.unannotated_ok (phys_termStoreWF hp) hcall
+  subst hck
+  obtain ⟨raw', hraw', hun⟩ := hloop raw hraw
+  obtain ⟨h, hh, hhn⟩ :=
+    RawTermDenotes.mentions_subset (s := { s with t := ck.en.t }) hraw' hden' n hn
+  obtain ⟨m, hm, hmn⟩ := RawTermDenotes.nameHandles_mem hraw hden h
+    (Layered.Check.Unannotates.nameHandles hun h hh)
+  rw [DenotesName.functional hmn hhn] at hm
+  exact hm
+
 
 /-- §2.9 item 3c (`term.Terms.subst` kernel footprint): substituting `val` for bound 0 mentions
 only constants already in `e` or `val`. -/
@@ -6171,7 +6653,22 @@ theorem subst_footprint {s : parse.Input} {t' : term.Terms} {e val out : U32}
     (hcall : term.Terms.subst s.t e val = .ok (out, t'))
     (hout : DenotesTerm { s with t := t' } out outTm) :
     ∀ n ∈ outTm.mentions, n ∈ tm.mentions ∨ n ∈ valTm.mentions := by
-  sorry
+  intro n hn
+  obtain ⟨raw, hraw⟩ := DenotesTerm.exists_raw he
+  obtain ⟨rawv, hrawv⟩ := DenotesTerm.exists_raw hv
+  obtain ⟨-, -, -, hres⟩ := Layered.Terms.terms_subst_ok ht.store hraw hrawv hcall
+  obtain ⟨h, hh, hhn⟩ :=
+    RawTermDenotes.mentions_subset (s := { s with t := t' }) hres hout n hn
+  rcases RawTerm.substOne_nameHandles h hh with hh | hh
+  · left
+    obtain ⟨m, hm, hmn⟩ := RawTermDenotes.nameHandles_mem hraw he h hh
+    rw [DenotesName.functional hmn hhn] at hm
+    exact hm
+  · right
+    obtain ⟨m, hm, hmn⟩ := RawTermDenotes.nameHandles_mem hrawv hv h hh
+    rw [DenotesName.functional hmn hhn] at hm
+    exact hm
+
 
 /-- §2.9 item 3d (`term.Terms.instantiate_levels` kernel footprint): universe-level instantiation
 does not alter constant names. -/
@@ -6193,7 +6690,16 @@ theorem abstract_free_footprint {s : parse.Input} {t' : term.Terms}
     (hcall : term.Terms.abstract_free s.t e var depth = .ok (out, t'))
     (hout : DenotesTerm { s with t := t' } out outTm) :
     ∀ n ∈ outTm.mentions, n ∈ tm.mentions := by
-  sorry
+  intro n hn
+  obtain ⟨raw, hraw⟩ := DenotesTerm.exists_raw he
+  obtain ⟨-, -, -, hres⟩ := Layered.Terms.abstract_free_ok ht.store hcall
+  obtain ⟨h, hh, hhn⟩ :=
+    RawTermDenotes.mentions_subset (s := { s with t := t' }) (hres raw hraw) hout n hn
+  rw [RawTerm.close_nameHandles var] at hh
+  obtain ⟨m, hm, hmn⟩ := RawTermDenotes.nameHandles_mem hraw he h hh
+  rw [DenotesName.functional hmn hhn] at hm
+  exact hm
+
 
 /-- §2.9 item 3f (`term.Terms.abstract_range` kernel footprint): abstracting a free-variable range
 does not introduce any constant name. -/
@@ -6204,7 +6710,16 @@ theorem abstract_range_footprint {s : parse.Input} {t' : term.Terms}
     (hcall : term.Terms.abstract_range s.t e lo hi = .ok (out, t'))
     (hout : DenotesTerm { s with t := t' } out outTm) :
     ∀ n ∈ outTm.mentions, n ∈ tm.mentions := by
-  sorry
+  intro n hn
+  obtain ⟨raw, hraw⟩ := DenotesTerm.exists_raw he
+  obtain ⟨-, -, -, -, hres⟩ := Layered.Terms.abstract_range_ok ht.store hcall
+  obtain ⟨h, hh, hhn⟩ :=
+    RawTermDenotes.mentions_subset (s := { s with t := t' }) (hres raw hraw) hout n hn
+  obtain ⟨m, hm, hmn⟩ := RawTermDenotes.nameHandles_mem hraw he h
+    (RawTerm.absRange_nameHandles lo.val (hi.val + 1) raw 0 h hh)
+  rw [DenotesName.functional hmn hhn] at hm
+  exact hm
+
 
 /-- §2.9 item 5a (`inductive.generate_inner` kernel footprint, works both on the flat path and
 inside `with_saved_decls` without `Unleased`): recursors generated for a block mention only names
