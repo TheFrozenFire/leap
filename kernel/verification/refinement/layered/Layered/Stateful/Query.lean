@@ -3339,7 +3339,7 @@ private theorem instantiate_go_backing' {t : term.Terms} {e : U32} {ps us : Slic
     (call : term.Terms.instantiate_levels.go t e ps us cache = Result.ok out) : TermsBackingKept t out.2.1 :=
   instantiate_go_backing ps us t e cache out call
 
-private theorem terms_instantiate_levels_backing {a b : term.Terms} {e i : U32} {ps us : Slice U32}
+theorem terms_instantiate_levels_backing {a b : term.Terms} {e i : U32} {ps us : Slice U32}
     (call : term.Terms.instantiate_levels a e ps us = Result.ok (i, b)) :
     TermsBackingKept a b := by
   unfold term.Terms.instantiate_levels at call
@@ -3423,7 +3423,7 @@ private theorem bind_loop1_backing {self : check.Checker} {e : env.Environment}
       exact (terms_abstract_free_backing opened).trans ((terms_node_backing built).2.trans (ih h))
     | _ => simp at h
 
-private theorem checker_bind_backing {ck ck' : check.Checker}
+theorem checker_bind_backing {ck ck' : check.Checker}
     {vars : Slice U32} {body res : U32} {lam : Bool}
     (h : check.Checker.bind ck vars body lam = .ok (res, ck')) : TermsBackingKept ck.en.t ck'.en.t := by
   unfold check.Checker.bind at h
@@ -3434,7 +3434,7 @@ private theorem checker_bind_backing {ck ck' : check.Checker}
   all_goals steps_with (fun h => terms_abstract_range_backing h)
   all_goals term_backing_return h
 
-private theorem queryExportLevelBacking :
+theorem queryExportLevelBacking :
     ∀ (e : nbe.Engine) (l : U32) (out : U32 × nbe.Engine),
       nbe.Engine.export_level e l = .ok out → TermsBackingKept e.t out.2.t := by
   partial_induct nbe.Engine.export_level
@@ -3748,7 +3748,7 @@ private theorem queryPushLocalTerms {en en' : nbe.Engine} {ty i : U32} {value : 
   cases Result.ok_injective call
   rfl
 
-private theorem queryCheckerLocalBacking {ck ck' : check.Checker} {ty e : U32} {value binder : Option U32}
+theorem queryCheckerLocalBacking {ck ck' : check.Checker} {ty e : U32} {value binder : Option U32}
     (run : check.Checker.local ck ty value binder = .ok (e, ck')) : TermsBackingKept ck.en.t ck'.en.t := by
   unfold check.Checker.local at run
   peel run as ⟨step, pushed⟩
@@ -4173,7 +4173,7 @@ private theorem queryTakeFailureBacking {en : nbe.Engine} {out : nbe.Failure × 
     (h : nbe.Engine.take_failure en = .ok out) : TermsBackingKept en.t out.2.t :=
   queryBackingOfEqual (queryTakeFailureTerms (f := out.1) h)
 
-private theorem queryVerdictBacking {T : Type} {en : nbe.Engine} {r : core.result.Result T nbe.Fail}
+theorem queryVerdictBacking {T : Type} {en : nbe.Engine} {r : core.result.Result T nbe.Fail}
     {out : core.result.Result T (error_ast.Error error.Diagnostic) × nbe.Engine}
     (h : nbe.diagnostic.verdict en r = .ok out) : TermsBackingKept en.t out.2.t := by
   unfold nbe.diagnostic.verdict at h
@@ -4207,7 +4207,7 @@ private theorem queryEvalTermBacking {en : nbe.Engine} {e : U32}
   obtain ⟨step, call, h⟩ := bind_eq_ok h
   exact (queryEvalTermsBacking call).trans (queryVerdictBacking h)
 
-private theorem queryInferTermBacking {en : nbe.Engine} {e : U32} {checked : Bool}
+theorem queryInferTermBacking {en : nbe.Engine} {e : U32} {checked : Bool}
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
     (h : nbe.Engine.infer_term en checked e = .ok out) : TermsBackingKept en.t out.2.t := by
   unfold nbe.Engine.infer_term at h

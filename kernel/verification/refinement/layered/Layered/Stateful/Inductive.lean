@@ -3153,7 +3153,21 @@ theorem safe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {syn : Model.
         Nonempty (Model.BlockEv P (b.rename ν)
           ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν)))) :
     Model.RowsOf k.entries (.inductive b.params b.types) rs ∧ Model.Checks sp k.entries (.inductive b.params b.types) rs := by
-  sorry
+  have hnotUnsafe : b.isUnsafe = false :=
+    List.any_eq_false.mpr fun t ht hunsafe => by
+      have h := List.all_eq_true.mp hsafe t ht
+      simp [hunsafe] at h
+  constructor
+  · change Model.BlockRows (Model.logical k.entries) (Model.flaggedNames k.entries) b rs
+    exact ⟨hfresh, hres, by
+      rw [hnotUnsafe]
+      exact ⟨syn, hpos⟩⟩
+  · intro hclosed P ν hhost hstable
+    change Nonempty (Model.BlockCheckEv P (b.rename ν) (rs.map (·.rename ν)))
+    refine ⟨fun _ hnames => ?_⟩
+    let ev := Classical.choice (hev hclosed P ν hhost hstable
+      (fun r hr => hnames _ (List.mem_map_of_mem hr)))
+    exact ⟨_, ⟨Model.blockLayoutPos_hosts (sp := sp) hpos P ν hhost hstable⟩, ev⟩
 
 /-- m3-inductive §2.6: an accepted `check_block` on a safe block (every former and constructor safe) runs the
 stages S0–S7 (flat route) or S0, S1, N1–N6, S7 (nested route) of §2.2 under the intra-call invariant of §2.4, and
@@ -3842,7 +3856,61 @@ theorem declare_quotient_arm_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  unfold declareInnerReply at hcall
+  simp only [hid, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨encoded, hencoded, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨tag, htag, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨signature, hsignature, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases signature with
+  | Err err =>
+    obtain ⟨rfl, rfl⟩ := Result.ok_injective hcall
+    exact ⟨ArenasExtend.refl _, (fun h => by cases h), fun _ _ => IndFailCore.of_rep hrep⟩
+  | Ok rawRow =>
+    let kind := quotKindOfRaw qk
+    let text : String := match kind with
+      | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"
+    have hencodedText : encoded = toStr text := by
+      cases qk <;> exact (Result.ok_injective hencoded).symm
+    have hfits : text.toByteArray.size ≤ U32.max := by
+      apply lit_fits
+      cases qk <;> dsimp [text, kind, quotKindOfRaw] <;> decide +kernel
+    have htagText : tag = text := stringOfStr_toStr hfits (by
+      change StdModel.stringOfStr encoded = .ok tag at htag
+      rwa [hencodedText] at htag)
+    have hascii : ∀ c ∈ text.toList, c.toNat < 128 := by
+      have all : (text.toList.all fun c => decide (c.toNat < 128)) = true := by
+        cases qk <;> dsimp [text, kind, quotKindOfRaw] <;> decide +kernel
+      simpa only [List.all_eq_true, decide_eq_true_eq] using all
+    have htext : strToUTF8? encoded = some text := by
+      rw [hencodedText]
+      apply strToUTF8_of_bytes
+      unfold bv
+      rw [toStr_ascii hfits hascii, sbv_ascii hascii]
+    obtain ⟨modelSig, hden, hsig, hn, hkind, hu, hp, hidentity⟩ :=
+      into_decl_denotes hrep.2.2.1.core hsignature
+    obtain ⟨⟨res, mid⟩, hquot, hfin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨hext, hok, herr⟩ :=
+      quotient_declare_sim hrep hinv hstdQuot hsig hn (hkind.trans (congrArg env.Kind.Quot htagText))
+        ⟨hu, hp⟩ (by cases qk <;> exact htext) hidentity hquot
+    cases res with
+    | Ok u =>
+      cases u
+      change parse.Input.finish_package mid (.Ok ()) = Result.ok (result, s₁) at hfin
+      obtain ⟨hname, sp, rs, g', hsp, hrows, hchecks, hrep'⟩ := hok rfl
+      obtain ⟨rfl, hcount, -, -, -, -, -, -, hRep⟩ :=
+        finish_package_frame (s₀ := s)
+          (k := { k with entries := k.entries ++ [⟨.quotient modelSig kind, rs, true, sp⟩] })
+          (g := g') (ctr := ctr) hfin
+      refine ⟨by rw [hcount rfl]; exact hext, fun _ => ?_, fun _ h => by cases h⟩
+      exact ⟨.quotient modelSig kind, _, g', ⟨hden, rfl⟩,
+        (fun _ _ h => by cases h; exact hname),
+        .declareNow hrep.2.1 trivial hsp hrows hchecks (fun _ _ h => by cases h), hRep hrep'⟩
+    | Err err =>
+      change parse.Input.finish_package mid (.Err err) = Result.ok (result, s₁) at hfin
+      obtain ⟨rfl, -, -, -, -, -, -, hIF, -⟩ :=
+        finish_package_frame (s₀ := s) (k := k) (g := g) (ctr := ctr) hfin
+      have fail := hIF (herr err rfl)
+      exact ⟨fail.2.1, (fun h => by cases h), fun _ _ => fail⟩
 
 /-- m1a §6.3, m3-inductive §1.2 step 7: a mutual definition block is installed by `mutual_definition_block` (`mutual_definition_block_sim`). -/
 theorem declare_mutual_arm_sim {reply : env.Environment → DeclMapReply}
@@ -3858,7 +3926,14 @@ theorem declare_mutual_arm_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  unfold declareInnerReply at hcall
+  simp only [hid, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨hext, hok, herr⟩ := mutual_definition_block_sim hrep hinv rfl hcall
+  refine ⟨hext, fun hr => ?_, herr⟩
+  obtain ⟨members, sp, rs, g', hden, hsp, hrows, hchecks, hrep'⟩ := hok hr
+  exact ⟨.mutualDefs members (safetyOfRaw sf), _, g', ⟨hden, rfl⟩,
+    (fun sig qk h => by cases h),
+    .declareNow hrep.2.1 trivial hsp hrows hchecks (fun np ts h => by cases h), hrep'⟩
 
 /-- m3-inductive §1.1–1.2 step 7: an inductive block is checked and installed by `add_typed` (the §1 ↔ §2
 contract `inductive_add_typed_body_ok` / `inductive_add_typed_body_err`) and closed by `finish_package`

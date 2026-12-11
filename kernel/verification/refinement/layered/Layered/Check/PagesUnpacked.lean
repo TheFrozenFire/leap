@@ -105,6 +105,101 @@ theorem trim_decoded_pages_unpacked (hArc : ArcGetMutLaw)
     {inp inp' : parse.Input} (hu : InputUnpacked inp)
     (h : parse.pages.trim_decoded_pages inp = Result.ok inp') :
     inp' = inp := by
-  sorry
+  have hVisit : ∀ {b b' : parse.pages.Budget} {i i' : parse.Input}, InputUnpacked i →
+      parse.pages.Budget.visit_input b i = Result.ok (b', i') → i' = i := by
+    intro b b' i i' hu0 hv
+    have hNoneVisit : ∀ {C R : Type} (inst : storage.PageCache C R) {bb bb' : parse.pages.Budget}
+        {x x' : C}, (∀ o pb, inst.pages_mut x = Result.ok (o, pb) → o = none ∧ pb none = x) →
+        parse.pages.Budget.visit inst bb x = Result.ok (bb', x') → x' = x := by
+      intro C R inst bb bb' x x' hN hv0
+      exact visit_of_pages_mut_agree (Rel := fun a b => b = a) inst (fun _ => rfl)
+        (fun o pb hpm => ⟨fun _ => (hN o pb hpm).2, fun _ hp => by rw [(hN o pb hpm).1] at hp; cases hp⟩) hv0
+    have hArcNone : ∀ {C R : Type} (inst : storage.PageCache C R) {x : alloc.sync.Arc C}
+        (hpm0 : inst.pages_mut x = Result.ok (none, fun _ => x)) o pb,
+        alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut inst x = Result.ok (o, pb) →
+        o = none ∧ pb none = x := fun {C R} inst {x} hpm0 o pb hpm => by
+      rcases arc_pages_mut_agree inst hArc hpm with ⟨rfl, hb⟩ | ⟨b1, hpm1, hb⟩
+      · exact ⟨rfl, hb⟩
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hpm0.symm.trans hpm1))
+        exact ⟨rfl, hb none⟩
+    have hBaseN : ∀ {T : Type} {x : storage.Base T}, x.flat = none →
+        storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut x = Result.ok (none, fun _ => x) :=
+      fun {T} {x} hf => by unfold storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut; rw [hf]
+    have hMapN : ∀ {K V : Type} {x : storage.Map K V}, x.flat = none →
+        storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut x = Result.ok (none, fun _ => x) :=
+      fun {K V} {x} hf => by unfold storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut; rw [hf]
+    have hAr : ∀ {T : Type} {bb bb' : parse.pages.Budget} {x x' : verified_arena.Arena T},
+        x.base.flat = none →
+        parse.pages.Budget.visit (verified_arena.Arena.Insts.Leap_kernelStoragePageCache T) bb x = Result.ok (bb', x') →
+        x' = x := fun hf h0 => hNoneVisit _ (fun o pb hpm => by
+          unfold verified_arena.Arena.Insts.Leap_kernelStoragePageCache at hpm; dsimp only at hpm
+          unfold verified_arena.Arena.Insts.Leap_kernelStoragePageCache.pages_mut at hpm
+          obtain ⟨⟨o0, pb0⟩, hpm0, hpm⟩ := bind_eq_ok hpm
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpm)
+          obtain ⟨rfl, hb⟩ := hArcNone _ (hBaseN hf) o0 pb0 hpm0
+          exact ⟨rfl, by simp [hb]⟩) h0
+    obtain ⟨p1, p2, p3, p4, p5, p6, p7, h1, h4, h5, h6, h7, h8, h9⟩ := hu0
+    unfold parse.pages.Budget.visit_input at hv
+    obtain ⟨⟨s, b1⟩, hs, hv⟩ := bind_eq_ok hv
+    obtain ⟨⟨b2, a⟩, ha, hv⟩ := bind_eq_ok hv
+    obtain ⟨⟨b3, it⟩, hit, hv⟩ := bind_eq_ok hv
+    obtain ⟨⟨e, b4⟩, he, hv⟩ := bind_eq_ok hv
+    have es : s = i.t.scope := by
+      unfold scope_backend.Storage.trim_pass at hs
+      obtain ⟨⟨_, x1⟩, hx1, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, x2⟩, hx2, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, x3⟩, hx3, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, x4⟩, hx4, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, x5⟩, hx5, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, x6⟩, hx6, hs⟩ := bind_eq_ok hs
+      obtain ⟨⟨_, x7⟩, hx7, hs⟩ := bind_eq_ok hs
+      have ex1 := hAr p1 hx1
+      have ex2 := hAr p2 hx2
+      have ex3 := hAr p3 hx3
+      have ex4 := hAr p4 hx4
+      have ex5 := hAr p5 hx5
+      have ex6 := hAr p6 hx6
+      have ex7 := hAr p7 hx7
+      cases (Prod.mk.inj (Result.ok_injective hs)).1
+      subst ex1 ex2 ex3 ex4 ex5 ex6 ex7; rfl
+    have ea := hAr h1 ha
+    have eit : it = i.t.u.map := hNoneVisit _ (fun o pb hpm => by
+      unfold verified_interner.Interner.Insts.Leap_kernelStoragePageCachePair at hpm; dsimp only at hpm
+      unfold verified_interner.Interner.Insts.Leap_kernelStoragePageCachePair.pages_mut at hpm
+      obtain ⟨⟨o0, pb0⟩, hpm0, hpm⟩ := bind_eq_ok hpm
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpm)
+      obtain ⟨rfl, hb⟩ := hArcNone _ (hMapN h4) o0 pb0 hpm0
+      exact ⟨rfl, by simp [hb]⟩) hit
+    have ee : e = i.env := by
+      unfold env.Environment.trim_pass at he
+      obtain ⟨⟨_, x1⟩, hx1, he⟩ := bind_eq_ok he
+      obtain ⟨⟨_, x2⟩, hx2, he⟩ := bind_eq_ok he
+      obtain ⟨⟨_, x3⟩, hx3, he⟩ := bind_eq_ok he
+      obtain ⟨⟨_, x4⟩, hx4, he⟩ := bind_eq_ok he
+      obtain ⟨⟨_, x5⟩, hx5, he⟩ := bind_eq_ok he
+      have ex1 := hAr h5 hx1
+      have ex2 := hAr h6 hx2
+      have ex3 : x3 = i.env.name_map := hNoneVisit _ (fun o pb hpm => hArcNone _ (hMapN h7) o pb hpm) hx3
+      have ex4 : x4 = i.env.name_intern := hNoneVisit _ (fun o pb hpm => by
+        unfold storage.Map.Insts.Leap_kernelStoragePageCachePair at hpm; dsimp only at hpm
+        rw [hMapN h8] at hpm; obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpm); exact ⟨rfl, rfl⟩) hx4
+      have ex5 : x5 = i.env.decls := hNoneVisit _ (fun o pb hpm => hArcNone _ (hMapN h9) o pb hpm) hx5
+      cases (Prod.mk.inj (Result.ok_injective he)).1
+      subst ex1 ex2 ex3 ex4 ex5; rfl
+    cases (Prod.mk.inj (Result.ok_injective hv)).2
+    subst es ea eit ee; rfl
+  unfold parse.pages.trim_decoded_pages at h
+  obtain ⟨lim, _, h1⟩ := bind_eq_ok h
+  unfold parse.pages.trim at h1
+  obtain ⟨b0, _, h2⟩ := bind_eq_ok h1
+  obtain ⟨⟨b1, i1⟩, hv1, h3⟩ := bind_eq_ok h2
+  have hi1 := hVisit hu hv1
+  subst hi1
+  simp only [Aeneas.Std.uncurry_apply_pair, lift, bind_ok] at h3
+  split at h3
+  · obtain ⟨⟨_, i2⟩, hv2, h4⟩ := bind_eq_ok h3
+    cases Result.ok_injective h4
+    exact hVisit hu hv2
+  · exact (Result.ok_injective h3).symm
 
 end Layered.Check
