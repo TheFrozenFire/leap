@@ -85,7 +85,7 @@ theorem dep_mono_marks {self self' : parse.Input} {root : U32}
 
 /-- The plain walk (`parse.rs:1529-1545`, loop `:1577-1621`) keeps every mark and marks its root. -/
 theorem plain_dep_marks {a b : parse.Input} {root : U32} (plain : a.recording_deps = false)
-    (wf : TermStoreWF a.t.scope)
+    (wf : TermStoreWF a.t.scope) (cells : TermCellsDecode a.t.scope)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
     (∀ u, MarkedB a.dependencies u → MarkedB b.dependencies u) ∧ MarkedB b.dependencies root := by
   unfold parse.Input.check_dependencies at call
@@ -112,17 +112,18 @@ theorem plain_dep_marks {a b : parse.Input} {root : U32} (plain : a.recording_de
     have mono := depB_loop_induct (out := (.Ok (), visited, rest))
       (fun inp _ => ∀ u, MarkedB inp.dependencies u → MarkedB visited.dependencies u)
       (fun _ eq u hu => by subst eq; exact hu)
-      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ marks _ _ _ ih u hu => ih u (marks.1 u hu)) todo _ walk rfl (ht ▸ wf)
+      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ marks _ _ _ ih u hu => ih u (marks.1 u hu)) todo _ walk rfl (ht ▸ wf) (ht ▸ cells)
     exact ⟨fun u hu => mono u (keep u hu), mono root atRoot⟩
 
 /-- `check_dependencies` in either mode keeps every mark and leaves its root marked or a quiet leaf. -/
-theorem dep_marks {a b : parse.Input} {root : U32} (wf : TermStoreWF a.t.scope) (hdc : DepClosed a)
+theorem dep_marks {a b : parse.Input} {root : U32} (wf : TermStoreWF a.t.scope) (cells : TermCellsDecode a.t.scope)
+    (hdc : DepClosed a)
     (call : parse.Input.check_dependencies a root = Result.ok (.Ok (), b)) :
     (∀ u, DepMarked a u → DepMarked b u) ∧ RootMarked b root := by
-  obtain ⟨-, -, -, hr, -, -, -⟩ := dep_ok wf hdc call
+  obtain ⟨-, -, -, hr, -, -, -⟩ := dep_ok wf cells hdc call
   cases hra : a.recording_deps with
   | false =>
-    obtain ⟨mono, atRoot⟩ := plain_dep_marks hra wf call
+    obtain ⟨mono, atRoot⟩ := plain_dep_marks hra wf cells call
     have hrb : b.recording_deps = false := hr.trans hra
     refine ⟨fun u hu => ?_, .inl ?_⟩
     · simp only [DepMarked, hra, hrb, Bool.false_eq_true, ↓reduceIte] at hu ⊢
@@ -160,11 +161,12 @@ theorem validate_rules_marks {n0 : U32} {iter1 : std.collections.hash.set.IntoIt
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
-        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → DepClosed input →
+        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → TermCellsDecode input.t.scope →
+        DepClosed input →
         DepClosed inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧ inp'.views = input.views ∧
         (∀ u, DepMarked input u → DepMarked inp' u) ∧ ∀ r ∈ sliceRest iter, RootMarked inp' r.rhs := by
   partial_induct inductive.validate_all_loop0_loop0
-  intro loop ih iter input res h inp' hres hwf hdc
+  intro loop ih iter input res h inp' hres hwf hcells hdc
   obtain ⟨⟨o1, iter2⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hnext
   try simp only [Aeneas.Std.uncurry_apply_pair] at h1
@@ -186,9 +188,9 @@ theorem validate_rules_marks {n0 : U32} {iter1 : std.collections.hash.set.IntoIt
       cases hres
     | Ok u =>
       cases u
-      obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hwf hdc hcd
-      obtain ⟨mono1, root1⟩ := dep_marks hwf hdc hcd
-      obtain ⟨hdc', ht', he', hv', mono', hall⟩ := ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) hdc1
+      obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hwf hcells hdc hcd
+      obtain ⟨mono1, root1⟩ := dep_marks hwf hcells hdc hcd
+      obtain ⟨hdc', ht', he', hv', mono', hall⟩ := ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) (by rw [h1t]; exact hcells) hdc1
       refine ⟨hdc', ht'.trans h1t, he'.trans h1e, hv'.trans h1v, fun u hu => mono' u (mono1 u hu),
         fun r hr => ?_⟩
       rw [hcons] at hr
@@ -237,8 +239,8 @@ theorem validate_all_loop_marks (hbv : BuiltinsValidateFrame) {rows : U32 → Op
   | Err e => cases Result.ok_injective h; cases hok
   | Ok u =>
   cases u
-  obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hsok.terms.store hdc hdep
-  obtain ⟨mono1, root1⟩ := dep_marks hsok.terms.store hdc hdep
+  obtain ⟨h1t, h1e, h1v, -, hdc1, -, -⟩ := dep_ok hsok.terms.store hsok.cellsDecode hdc hdep
+  obtain ⟨mono1, root1⟩ := dep_marks hsok.terms.store hsok.cellsDecode hdc hdep
   try dsimp only at h
   obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
   have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
@@ -268,7 +270,8 @@ theorem validate_all_loop_marks (hbv : BuiltinsValidateFrame) {rows : U32 → Op
           at hit2
         cases Result.ok_injective hit2
         obtain ⟨hdc2, ht2, he2, hv2, mono2, hall⟩ :=
-          validate_rules_marks _ _ _ hs1 _ rfl (by rw [h1t]; exact hsok.terms.store) hdc1
+          validate_rules_marks _ _ _ hs1 _ rfl (by rw [h1t]; exact hsok.terms.store)
+            (by rw [h1t]; exact hsok.cellsDecode) hdc1
         refine ⟨hdc2, ht2.trans h1t, he2.trans h1e, hv2.trans h1v, rfl, mono2,
           fun np ni nm nmin rules' k ind hk' r hr => ?_⟩
         rw [hk] at hk'
