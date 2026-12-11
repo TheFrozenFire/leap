@@ -2852,7 +2852,8 @@ private theorem renewBaseUncached {T : Type} (R : storage.PageRecord T)
       cases o with
       | some val => exact hget
       | none =>
-        simp only [hflat, core.option.Option.as_ref, core.option.Option.expect, bind_ok] at hget ⊢
+        simp only [hflat, core.option.Option.as_ref, core.option.Option.expect, Result.ofOption,
+          bind_ok] at hget ⊢
         split at hget
         · rename_i hge
           simp only [hge, ↓reduceIte]
@@ -2868,7 +2869,8 @@ private theorem renewBaseUncached {T : Type} (R : storage.PageRecord T)
           exact hget
         · rename_i hlt
           simp only [hlt, ↓reduceIte, hp, core.option.Option.as_ref,
-            core.option.Option.expect, bind_ok, storage.page_cache.Pages.decode_uncached,
+            core.option.Option.expect, Result.ofOption, bind_ok,
+            storage.page_cache.Pages.decode_uncached,
             storage.page_cache.Cache.decode_uncached, lift, alloc.sync.Arc.deref] at hget ⊢
           rwa [image]
 
