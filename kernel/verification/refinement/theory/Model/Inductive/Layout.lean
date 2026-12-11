@@ -561,32 +561,35 @@ binders, outermost first. -/
 def outerVars (lift total m : Nat) : List Term :=
   (List.range m).map fun i => Term.bound (total - 1 - i + lift)
 
-/-- An induction hypothesis (`inductive.rs:1934-1942`): binders `xs` around a block recursor applied
-to the rule's own parameters, motives and minors, to indices, and to a field applied to `xs`.
-Direct recursion has no binder. Binder domains and indices are unconstrained. -/
-def IHShaped (recs : List Name) (np nm nmin nfields : Nat) (t : Term) : Prop :=
-  ∃ (xdoms : List Term) (n : Name) (us : List ULevel) (indices : List Term) (field : Nat),
-    n ∈ recs ∧ field < nfields ∧
-    t = Term.lams xdoms ((Term.const n us).apps
+/-- An induction hypothesis (`inductive.rs:1934-1942`): binders `xs` around a recursor row of the block
+applied to the rule's own parameters, motives and minors, to that recursor's indices, and to a field
+applied to `xs`. The target recursor shares the parameter, motive and minor counts, and its index count
+is the number of index arguments, so the field application is at its major slot. Direct recursion has
+no binder. Binder domains and index expressions are unconstrained. -/
+def IHShaped (rs : List Row) (np nm nmin nfields : Nat) (t : Term) : Prop :=
+  ∃ (xdoms : List Term) (target : Row) (us : List ULevel) (indices : List Term) (field : Nat),
+    target ∈ rs ∧
+    (∃ rules k ind, target.kind = .recursor np indices.length nm nmin rules k ind) ∧
+    field < nfields ∧
+    t = Term.lams xdoms ((Term.const target.name us).apps
       (outerVars xdoms.length (np + nm + nmin + nfields) (np + nm + nmin) ++ indices ++
         [(Term.bound (field + xdoms.length)).apps ((List.range xdoms.length).reverse.map Term.bound)]))
 
 /-- A generated or restored rule (`inductive.rs:1926-1955`, restored by `restore_binders`): under
 binders for the parameters, motives, minors and fields (innermost last), one minor applied to field
 variables and to induction hypotheses. The binder domains are unconstrained. -/
-def RuleShaped (recs : List Name) (np nm nmin : Nat) (ru : Rule) : Prop :=
+def RuleShaped (rs : List Row) (np nm nmin : Nat) (ru : Rule) : Prop :=
   ∃ doms body, doms.length = np + nm + nmin + ru.nfields ∧ ru.rhs = Term.lams doms body ∧
     ∃ (minor : Nat) (fields : List Nat) (ihs : List Term),
       ru.nfields ≤ minor ∧ minor < ru.nfields + nmin ∧ (∀ i ∈ fields, i < ru.nfields) ∧
       body = (Term.bound minor).apps ((fields.map Term.bound) ++ ihs) ∧
-      ∀ ih ∈ ihs, IHShaped recs np nm nmin ru.nfields ih
+      ∀ ih ∈ ihs, IHShaped rs np nm nmin ru.nfields ih
 
-/-- The rules of every recursor of an unsafe block have the generated shape, with heads among the
-block's recursors. -/
+/-- The rules of every recursor of an unsafe block have the generated shape; each induction
+hypothesis targets a recursor row of the same block with the same parameter, motive and minor counts. -/
 def UnsafeRulesShaped (rs : List Row) : Prop :=
   ∀ r ∈ rs, ∀ np ni nm nmin rules k ind, r.kind = .recursor np ni nm nmin rules k ind →
-    ∀ ru ∈ rules, RuleShaped ((rs.filter fun r' => match r'.kind with | .recursor .. => true | _ => false).map (·.name))
-      np nm nmin ru
+    ∀ ru ∈ rules, RuleShaped rs np nm nmin ru
 
 /-- Unsafe block layout (zero lookups into `rows₀`). -/
 def BlockUnsafeLayout (b : BlockDecl) (rs : List Row) : Prop :=
