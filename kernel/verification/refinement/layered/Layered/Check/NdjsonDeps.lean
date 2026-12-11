@@ -212,7 +212,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       (∀ n ∈ nodeConsts nd, Declared a n) → (∀ c ∈ nodeChildren nd, MarkedB b.dependencies c) →
       P b next → P a (tail ++ [e])) :
     ∀ todo self, parse.Input.check_dependencies_loop_loop todo self = Result.ok out → out.1 = .Ok () →
-      TermStoreWF self.t.scope → P self todo.val := by
+      TermStoreWF self.t.scope → TermCellsDecode self.t.scope → P self todo.val := by
   sorry
 
 /-- `check_dependencies`' worklist loop (`parse.rs:2430-2476`): when it succeeds, every reached node
@@ -220,21 +220,21 @@ names only declared constants at and below it, and the nodes reached before stay
 theorem depB_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_loop_loop todo self = Result.ok out → out.1 = .Ok () →
-      TermStoreWF self.t.scope →
+      TermStoreWF self.t.scope → TermCellsDecode self.t.scope →
       ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo.val →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
         out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies ([] : List _) ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
         MarksBound (termCell self.t.scope) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo.val := by
-  intro todo self out run accepted wf
+  intro todo self out run accepted wf hcells
   let P := fun (self : parse.Input) (todo : List U32) => ∀ G : List U32, ClosedB (Declared self) (termCell self.t.scope) self.dependencies todo →
       (∀ g ∈ G, MarkedB self.dependencies g) →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
         out.2.1.recording_deps = self.recording_deps ∧ ClosedB (Declared out.2.1) (termCell self.t.scope) out.2.1.dependencies ([] : List _) ∧
         (∀ g ∈ G, MarkedB out.2.1.dependencies g) ∧
         MarksBound (termCell self.t.scope) (MarkedB self.dependencies) (MarkedB out.2.1.dependencies) todo
-  apply depB_loop_induct (out := out) P _ _ todo self run accepted wf
+  apply depB_loop_induct (out := out) P _ _ todo self run accepted wf hcells
   · intro a eq G hcb hG
     rw [eq]
     exact ⟨rfl, rfl, rfl, rfl, hcb, hG, fun _ _ _ _ hu => .inl hu⟩
@@ -379,7 +379,7 @@ def DepMarked (inp : parse.Input) (u : U32) : Prop :=
 `root` is declared, the dependency table stays closed, and every node it newly marks lies in every
 child-closed set containing `root`. -/
 theorem dep_ok {self self' : parse.Input} {root : U32} (hwf : TermStoreWF self.t.scope)
-    (hdc : DepClosed self) (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
+    (hcells : TermCellsDecode self.t.scope) (hdc : DepClosed self) (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
     self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
       self'.recording_deps = self.recording_deps ∧ DepClosed self' ∧
       (∀ n, ConstReach (termCell self.t.scope) root n → Declared self n) ∧
