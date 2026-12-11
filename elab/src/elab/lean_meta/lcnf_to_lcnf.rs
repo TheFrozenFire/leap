@@ -1523,7 +1523,7 @@ impl<'a> ToLcnfRunner<'a> {
 
     fn eta_reduce_implicit<C: Core>(rt: &mut Rt<MetaHost<C>>, e: Expr) -> Expr {
         if let E::Lam(bn, bi, d, b) = rt.elab().m.st_ref().get(e)
-            && matches!(bi, BI::Implicit | BI::StrictImplicit | BI::Inst)
+            && bi == BI::Implicit
         {
             let b2 = Self::eta_reduce_implicit(rt, b);
             if let E::App(f, a) = rt.elab().m.st_ref().get(b2)
@@ -2599,9 +2599,8 @@ lean_rt::prim! {
         let names = LcnfTypeNames::new(&mut rt.elab().m);
         let special = SpecialNames::new(&mut rt.elab().m);
         let old_lctx = rt.elab().m.lctx();
-        let old_exp = rt.elab().m.exporting();
         rt.elab().m.set_lctx(Ctx(0));
-        rt.elab().m.set_exporting(exporting);
+        let saved_view = rt.elab().m.enter_view(exporting);
 
         let mut runner = ToLcnfRunner {
             c_ctx,
@@ -2640,7 +2639,7 @@ lean_rt::prim! {
         })();
 
         rt.elab().m.set_lctx(old_lctx);
-        rt.elab().m.set_exporting(old_exp);
+        rt.elab().m.leave_view(saved_view);
 
         match res {
             Ok(code) => {
@@ -2746,8 +2745,7 @@ lean_rt::prim! {
 
         let unsafe_rec_name = rt.elab().m.st().names.str(native_decl_name, "_unsafe_rec");
         let (info_type, info_value, lparams, safe) = {
-            let old_exp = rt.elab().m.exporting();
-            rt.elab().m.set_exporting(exporting);
+            let saved_view = rt.elab().m.enter_view(exporting);
             let out = (|| {
                 let m = &rt.elab().m;
                 let info = m.find(unsafe_rec_name).or_else(|| m.find(native_decl_name))?;
@@ -2770,7 +2768,7 @@ lean_rt::prim! {
                 };
                 Some((ty, val, lps, safe))
             })();
-            rt.elab().m.set_exporting(old_exp);
+            rt.elab().m.leave_view(saved_view);
             match out {
                 Some(x) => x,
                 None => return rt.fallback_fn((decl_name_arg, c_ctx, c_st, core_ctx, core_st, w)),
@@ -2794,9 +2792,8 @@ lean_rt::prim! {
         let names = LcnfTypeNames::new(&mut rt.elab().m);
         let special = SpecialNames::new(&mut rt.elab().m);
         let old_lctx = rt.elab().m.lctx();
-        let old_exp = rt.elab().m.exporting();
         rt.elab().m.set_lctx(Ctx(0));
-        rt.elab().m.set_exporting(exporting);
+        let saved_view = rt.elab().m.enter_view(exporting);
 
         let mut fresh = 0;
         let prep: ToR<(Expr, Expr)> = (|| {
@@ -2811,12 +2808,12 @@ lean_rt::prim! {
             Ok(x) => x,
             Err(ToLcnfErr::Trap(t)) => {
                 rt.elab().m.set_lctx(old_lctx);
-                rt.elab().m.set_exporting(old_exp);
+                rt.elab().m.leave_view(saved_view);
                 return Err(t);
             }
             Err(_) => {
                 rt.elab().m.set_lctx(old_lctx);
-                rt.elab().m.set_exporting(old_exp);
+                rt.elab().m.leave_view(saved_view);
                 return rt.fallback_fn((decl_name_arg, c_ctx, c_st, core_ctx, core_st, w));
             }
         };
@@ -2860,7 +2857,7 @@ lean_rt::prim! {
         })();
 
         rt.elab().m.set_lctx(old_lctx);
-        rt.elab().m.set_exporting(old_exp);
+        rt.elab().m.leave_view(saved_view);
 
         match res {
             Ok(code) => {

@@ -2864,6 +2864,8 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
                     outer_namespaces.append(&mut el.new_namespaces);
                     el.new_namespaces = outer_namespaces;
                     el.command_exporting = outer;
+                    // The elaborator's own flag before the forwarded command (in a public scope its view comes back
+                    // with it), not a mirror of a Lean environment's.
                     el.set_exporting(exporting);
                     if let Err(ex) = r? {
                         if ex.is_error() && let Some(report) = el.m.take_kernel_report() {
@@ -3464,6 +3466,8 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
     let (r, before) = entered_try!(rt, old, for_core_state(rt, m.csref, |rt| {
         let e = rt.elab();
         let before = e.aux_decls.len();
+        // The caller's flag, which `mkAuxLemma` reads (`isExporting`) for its cache key and the lemma's visibility; its
+        // one constant lookup, `hasUnsafe`, runs with exporting off (`mk_aux_lemma_kind`).
         let exporting = e.replace_exporting(exporting);
         let base = e.aux_name_base;
         let r = e.mk_aux_theorem_kind(ty, value, zeta, &kind, base, cache);
