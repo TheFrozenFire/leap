@@ -1,10 +1,12 @@
+import LeapRefinement.Transfer.Twin.NbeStore
+import Layered.Stateful.DeclareExpectedP
 import Layered.Check.Unwind
 import LeapRefinement.Transfer.Twin.Synthetic
 import LeapRefinement.Transfer.Twin.Env
 import LeapRefinement.Transfer.Twin.ScopeBackend
 import LeapRefinement.Terms.Store
 
-/-! Source replay for the syntactic comparisons used to validate reserved declarations. -/
+/-! Source replay for reserved declarations’ signatures and syntactic comparisons. -/
 
 namespace Leap.Host.Transfer
 
@@ -33,8 +35,8 @@ theorem scope_backend.Storage.nodes_equal_src {s : scope_backend.Storage} {a b :
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
     (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.nodes_equal s a b).eval
-      (Twin.Body.Kernel.scope_backend.Storage.nodes_equal s a b).entry q = ok (out, rest)) :
-    s.nodes_equal a b = ok out := by
+      (Twin.Body.Kernel.scope_backend.Storage.nodes_equal s a b).entry q = Result.ok (out, rest)) :
+    s.nodes_equal a b = Result.ok out := by
   rw [Twin.Body.Kernel.scope_backend.Storage.nodes_equal.eq_body] at run
   rw [scope_backend.Storage.nodes_equal.eq_def]
   by_cases same : a = b
@@ -115,14 +117,14 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
     (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.verified_structural.same s a b).eval
-      (Twin.Body.Kernel.verified_structural.same s a b).entry q = ok (out, rest)) :
-    verified_structural.same s a b = ok out := by
+      (Twin.Body.Kernel.verified_structural.same s a b).entry q = Result.ok (out, rest)) :
+    verified_structural.same s a b = Result.ok out := by
   rw [Twin.Body.Kernel.verified_structural.same.eq_body] at run
   let spec (_ : Unit) (p : scope_backend.Storage × U32 × U32)
       (cursor : Cursor pureSignature) (out : Bool) (tail : Cursor pureSignature) :=
     (∃ pre, cursor = pre ++ tail) ∧
       (TermStoreWF p.1 → AllReplies (LegalReply pureSessionProgram.closures o) cursor →
-        verified_structural.same p.1 p.2.1 p.2.2 = ok out)
+        verified_structural.same p.1 p.2.1 p.2.2 = Result.ok out)
   refine (Body.mutual_spec (spec := spec) _ ?_ () (s, a, b) q out rest run).2 wf legal
   intro _ ⟨s, a, b⟩ cc ih cursor out tail run
   refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
@@ -134,12 +136,12 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
   rw [ite_eq_right same]
   replace run := (evalWith_dite_neg same).symm.trans run
   obtain ⟨lhs, midL, viewL, run⟩ := bind_body_ok run
-  have left : s.view_node a = ok lhs := scope_backend.Storage.view_node_src wf.packed wf.extra legal viewL
+  have left : s.view_node a = Result.ok lhs := scope_backend.Storage.view_node_src wf.packed wf.extra legal viewL
   rw [left, bind_ok]
   obtain ⟨_, preL⟩ := body_prefix _ _ viewL
   have legalL := allReplies_suffix (preL ▸ legal)
   obtain ⟨rhs, midR, viewR, run⟩ := bind_body_ok run
-  have right : s.view_node b = ok rhs := scope_backend.Storage.view_node_src wf.packed wf.extra legalL viewR
+  have right : s.view_node b = Result.ok rhs := scope_backend.Storage.view_node_src wf.packed wf.extra legalL viewR
   rw [right, bind_ok]
   obtain ⟨_, preR⟩ := body_prefix _ _ viewR
   have legalR := allReplies_suffix (preR ▸ legalL)
@@ -223,8 +225,8 @@ theorem term.Terms.same_structure_src {t : term.Terms} {a b : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
     (wf : TermStoreWF t.scope) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.same_structure t a b).eval
-      (Twin.Body.Kernel.term.Terms.same_structure t a b).entry q = ok (out, rest)) :
-    t.same_structure a b = ok out := by
+      (Twin.Body.Kernel.term.Terms.same_structure t a b).entry q = Result.ok (out, rest)) :
+    t.same_structure a b = Result.ok out := by
   rw [Twin.Body.Kernel.term.Terms.same_structure.eq_body] at run
   rw [term.Terms.same_structure.eq_def]
   exact verified_structural.same_src wf legal run
@@ -234,14 +236,14 @@ private theorem builtins.ctors_match_loop_src {ev : env.Environment} {ctors : Sl
     {q rest : Cursor pureSignature} {out : Sum Unit Unit}
     (names : ArenaWF ev.names) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.builtins.ctors_match_loop ctors ev expected i).eval
-      (Twin.Body.Kernel.builtins.ctors_match_loop ctors ev expected i).entry q = ok (out, rest)) :
-    builtins.ctors_match_loop ctors ev expected i = ok out := by
+      (Twin.Body.Kernel.builtins.ctors_match_loop ctors ev expected i).entry q = Result.ok (out, rest)) :
+    builtins.ctors_match_loop ctors ev expected i = Result.ok out := by
   rw [Twin.Body.Kernel.builtins.ctors_match_loop.eq_body] at run
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : Slice U32 × env.Environment × builtins.Ctors × Usize)
       q (out : Sum Unit Unit) (_ : Cursor pureSignature) =>
       ArenaWF p.2.1.names → AllReplies (LegalReply pureSessionProgram.closures o) q →
-        builtins.ctors_match_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = ok out)
+        builtins.ctors_match_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = Result.ok out)
     _ ?_ () (ctors, ev, expected, i) q out rest run names legal
   intro _ ⟨ctors, ev, expected, i⟩ cc ih cursor out tail run names legal
   rw [builtins.ctors_match_loop.eq_def]
@@ -258,7 +260,7 @@ private theorem builtins.ctors_match_loop_src {ev : env.Environment} {ctors : Sl
       rw [pureRun, bind_ok]
     obtain ⟨nm, mid, read, run⟩ := bind_body_ok run
     have sourceRead : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names _ = ok nm :=
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names _ = Result.ok nm :=
       arena_index_transfer .ArcStr names.base legal read
     rw [sourceRead, bind_ok]
     iterate 2
@@ -287,8 +289,8 @@ theorem builtins.ctors_match_src {ev : env.Environment} {ctors : Slice U32}
     {q rest : Cursor pureSignature} {out : Bool}
     (names : ArenaWF ev.names) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.builtins.ctors_match ev ctors expected).eval
-      (Twin.Body.Kernel.builtins.ctors_match ev ctors expected).entry q = ok (out, rest)) :
-    builtins.ctors_match ev ctors expected = ok out := by
+      (Twin.Body.Kernel.builtins.ctors_match ev ctors expected).entry q = Result.ok (out, rest)) :
+    builtins.ctors_match ev ctors expected = Result.ok out := by
   rw [Twin.Body.Kernel.builtins.ctors_match.eq_body] at run
   rw [builtins.ctors_match.eq_def]
   obtain ⟨n, lengthRun, run⟩ := body_bind_lift_ok run
@@ -312,12 +314,12 @@ theorem check_signature_from_expected_src {ck : check.Checker} {nm : Str} {u ty 
         (error_ast.Error error.Diagnostic)} {next : check.Checker},
       AllReplies (LegalReply pureSessionProgram.closures o) q →
       (Twin.Body.Kernel.builtins.expected_type ck nm u).eval
-        (Twin.Body.Kernel.builtins.expected_type ck nm u).entry q = ok ((r, next), rest) →
-      builtins.expected_type ck nm u = ok (r, next) ∧ (∀ e, r = .Ok e → TermStoreWF next.en.t.scope))
+        (Twin.Body.Kernel.builtins.expected_type ck nm u).entry q = Result.ok ((r, next), rest) →
+      builtins.expected_type ck nm u = Result.ok (r, next) ∧ (∀ e, r = .Ok e → TermStoreWF next.en.t.scope))
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.builtins.check_signature ck nm u ty).eval
-      (Twin.Body.Kernel.builtins.check_signature ck nm u ty).entry q = ok (out, rest)) :
-    builtins.check_signature ck nm u ty = ok out := by
+      (Twin.Body.Kernel.builtins.check_signature ck nm u ty).entry q = Result.ok (out, rest)) :
+    builtins.check_signature ck nm u ty = Result.ok out := by
   rw [Twin.Body.Kernel.builtins.check_signature.eq_body] at run
   rw [builtins.check_signature.eq_def]
   obtain ⟨⟨expected, next⟩, mid, expectedRun, run⟩ := body_bind_ok run
@@ -329,7 +331,7 @@ theorem check_signature_from_expected_src {ck : check.Checker} {nm : Str} {u ty 
     dsimp only at run ⊢
     obtain ⟨_, pre⟩ := body_prefix _ _ expectedRun
     obtain ⟨same, _, equality, run⟩ := body_bind_ok run
-    change (Aeneas.Std.bind (next.en.t.same_structure ty e) _) = ok out
+    change (Aeneas.Std.bind (next.en.t.same_structure ty e) _) = Result.ok out
     rw [term.Terms.same_structure_src (store e rfl) (allReplies_suffix (pre ▸ legal)) equality, bind_ok]
     exact (body_lift_ok run).1
 
@@ -520,13 +522,13 @@ theorem check_signature_for_budget_of_expected_src {ck : check.Checker} {nm : St
         (error_ast.Error error.Diagnostic)} {next : check.Checker},
       AllReplies (LegalReply pureSessionProgram.closures o) q →
       (Twin.Body.Kernel.builtins.expected_type ck nm u).eval
-        (Twin.Body.Kernel.builtins.expected_type ck nm u).entry q = ok ((r, next), rest) →
-      builtins.expected_type (withBudget ck budget) nm u = ok (r, withBudget next budget) ∧
+        (Twin.Body.Kernel.builtins.expected_type ck nm u).entry q = Result.ok ((r, next), rest) →
+      builtins.expected_type (withBudget ck budget) nm u = Result.ok (r, withBudget next budget) ∧
         (∀ e, r = .Ok e → TermStoreWF next.en.t.scope))
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.builtins.check_signature ck nm u ty).eval
-      (Twin.Body.Kernel.builtins.check_signature ck nm u ty).entry q = ok (out, rest)) :
-    builtins.check_signature (withBudget ck budget) nm u ty = ok (out.1, withBudget out.2 budget) := by
+      (Twin.Body.Kernel.builtins.check_signature ck nm u ty).entry q = Result.ok (out, rest)) :
+    builtins.check_signature (withBudget ck budget) nm u ty = Result.ok (out.1, withBudget out.2 budget) := by
   rw [Twin.Body.Kernel.builtins.check_signature.eq_body] at run
   rw [builtins.check_signature.eq_def]
   obtain ⟨⟨expected, next⟩, _, expectedRun, run⟩ := body_bind_ok run
@@ -547,5 +549,175 @@ theorem check_signature_for_budget_of_expected_src {ck : check.Checker} {nm : St
     by_cases identical : same = true
     · simpa only [ite_eq_left identical, bind_ok] using applied
     · simpa only [ite_eq_right identical, Aeneas.Std.bind_assoc, bind_ok] using applied
+
+theorem term.Terms.Insts.CoreDefaultDefault.default_src {o : Option InputId}
+    {out : term.Terms} {q rest : Cursor pureSignature}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default).eval
+      (Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default).entry q = Result.ok (out, rest)) :
+    term.Terms.Insts.CoreDefaultDefault.default = Result.ok out := by
+  rw [Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.eq_body] at run
+  rw [term.Terms.Insts.CoreDefaultDefault.default.eq_def]
+  obtain ⟨_, storage, run⟩ := body_bind_lift_ok run
+  rw [storage, bind_ok]
+  obtain ⟨_, _, levelStore, run⟩ := body_bind_ok run
+  rw [term.Universes.Insts.CoreDefaultDefault.default_src legal levelStore, bind_ok]
+  exact (body_lift_ok run).1
+
+private theorem fresh_default_store {st : nbe.Store}
+    (source : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok st) :
+    st.last_scope.2.2.2 = 0#u32 := by
+  rw [nbe.Store.Insts.CoreDefaultDefault.default.eq_def] at source
+  unwind source
+  unfold nbe.Store.init at source
+  unwind source
+  cases Result.ok_injective source
+  rfl
+
+private abbrev ReservedVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
+
+set_option maxHeartbeats 4500000 in
+/-- Replay validation of an axiom once the canonical signature builder is available. -/
+theorem builtins.validate_axiom_of_signature_src {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {row : env.Decl} {out : ReservedVerdict × term.Terms}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (isAxiom : row.kind = .Axiom) (names : ArenaWF ev.names) (unpacked : ev.name_map.flat = none)
+    (wf : TermReplayOK t)
+    (signatureSrc : ∀ {ck : check.Checker} {nm : Str} {u : U32}
+        {out : ReservedVerdict × check.Checker} {q rest : Cursor pureSignature},
+      (∃ arity, builtins.reserved_shape nm = Result.ok (some (arity, .Axiom))) →
+      TermReplayOK ck.en.t → ck.en.env = ev →
+      AllReplies (LegalReply pureSessionProgram.closures o) q →
+      (Twin.Body.Kernel.builtins.check_signature ck nm u row.ty).eval
+        (Twin.Body.Kernel.builtins.check_signature ck nm u row.ty).entry q = Result.ok (out, rest) →
+      builtins.check_signature (withBudget ck sourceBudget) nm u row.ty =
+        Result.ok (out.1, withBudget out.2 sourceBudget))
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.builtins.validate t ev ctx row).eval
+      (Twin.Body.Kernel.builtins.validate t ev ctx row).entry q = Result.ok (out, rest)) :
+    builtins.validate t ev ctx row = Result.ok out := by
+  rw [Twin.Body.Kernel.builtins.validate.eq_body] at run
+  rw [builtins.validate.eq_def]
+  obtain ⟨pool, getNames, run⟩ := body_bind_lift_ok run
+  have nameEq : ev.names = pool := Result.ok_injective getNames
+  subst pool
+  rw [getNames, bind_ok]
+  obtain ⟨_, castName, run⟩ := body_bind_lift_ok run
+  rw [castName, bind_ok]
+  obtain ⟨_, _, inspect, run⟩ := body_bind_ok run
+  erw [arena_index_transfer .ArcStr names.base legal inspect, bind_ok]
+  obtain ⟨_, pre⟩ := body_prefix _ _ inspect
+  replace legal := allReplies_suffix (pre ▸ legal)
+  obtain ⟨nm, nameRef, run⟩ := body_bind_lift_ok run
+  rw [nameRef, bind_ok]
+  obtain ⟨_, quotRun, run⟩ := body_bind_lift_ok run
+  rw [quotRun, bind_ok]
+  obtain ⟨shapeFound, shapeRun, run⟩ := body_bind_lift_ok run
+  rw [shapeRun, bind_ok]
+  obtain ⟨route, fromShape, run⟩ := body_bind_lift_ok run
+  rw [fromShape, bind_ok]
+  cases route with
+  | inr _ => exact (body_lift_ok run).1
+  | inl shape =>
+    dsimp only at run ⊢
+    by_cases unsafeFlag : row.unsafe_ = true
+    · rw [ite_eq_left unsafeFlag]
+      exact (body_lift_ok ((body_dite_pos unsafeFlag).symm.trans run)).1
+    rw [ite_eq_right unsafeFlag]
+    replace run := (body_dite_neg unsafeFlag).symm.trans run
+    by_cases partialFlag : row.partial = true
+    · rw [ite_eq_left partialFlag]
+      exact (body_lift_ok ((body_dite_pos partialFlag).symm.trans run)).1
+    rw [ite_eq_right partialFlag]
+    replace run := (body_dite_neg partialFlag).symm.trans run
+    cases shape with
+    | none => exact (body_lift_ok run).1
+    | some shape =>
+      obtain ⟨arity, kind⟩ := shape
+      simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢
+      by_cases arityMismatch : (row.params.len != arity) = true
+      · erw [ite_eq_left arityMismatch]
+        exact (body_lift_ok ((body_dite_pos arityMismatch).symm.trans run)).1
+      erw [ite_eq_right arityMismatch]
+      replace run := (body_dite_neg arityMismatch).symm.trans run
+      obtain ⟨step, mid, shapeMatch, run⟩ := body_bind_ok run
+      rw [isAxiom] at shapeMatch ⊢
+      cases kind <;> dsimp only at shapeMatch ⊢
+      all_goals
+        obtain ⟨checkedShape, rfl⟩ := body_lift_ok shapeMatch
+        erw [checkedShape, bind_ok]
+        cases step
+      all_goals try exact (body_lift_ok run).1
+      all_goals try (
+        have impossible := checkedShape
+        unwind impossible
+        all_goals cases Result.ok_injective impossible)
+      have shapeMain : builtins.reserved_shape nm = Result.ok (some (arity, .Axiom)) := by
+        have eq : shapeFound = some (arity, .Axiom) := by
+          unwind fromShape
+          all_goals cases Result.ok_injective fromShape <;> rfl
+        exact shapeRun.trans (congrArg Result.ok eq)
+      obtain ⟨⟨t', u⟩, _, build, run⟩ := body_bind_ok run
+      have ⟨universeSource, levelWF⟩ :
+          (if arity = 1#usize then do
+            let i ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) row.params 0#usize
+            let (u, t) ← t.level (.Param i)
+            Result.ok (t, u)
+          else Result.ok (t, 0#u32)) = Result.ok (t', u) ∧ TermReplayOK t' := by
+        by_cases one : arity = 1#usize
+        · rw [ite_eq_left one]
+          have build := (body_dite_pos one).symm.trans build
+          obtain ⟨_, read, run⟩ := body_bind_lift_ok build
+          erw [read, bind_ok]
+          obtain ⟨⟨_, _⟩, _, level, run⟩ := body_bind_ok run
+          have ⟨source, post⟩ := TermReplayOK.level_src wf legal level
+          rw [source, bind_ok]
+          have eq := (body_lift_ok run).1
+          refine ⟨eq, ?_⟩
+          cases Result.ok_injective eq
+          exact post
+        · rw [ite_eq_right one]
+          have eq := (body_lift_ok ((body_dite_neg one).symm.trans build)).1
+          refine ⟨eq, ?_⟩
+          cases Result.ok_injective eq
+          exact wf
+      erw [universeSource, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ build
+      replace legal := allReplies_suffix (pre ▸ legal)
+      obtain ⟨⟨base, spare⟩, _, taken, run⟩ := body_bind_ok run
+      obtain ⟨_, _, reset, takeDone⟩ := body_bind_ok taken
+      have times := (body_lift_ok takeDone).1
+      have takeSource : core.mem.take term.Terms.Insts.CoreDefaultDefault t' =
+          Result.ok (base, spare) := by
+        unfold core.mem.take
+        exact (bind_ok_of (term.Terms.Insts.CoreDefaultDefault.default_src legal reset)).trans times
+      refine (bind_ok_of takeSource).trans ?_
+      have baseEq : base = t' := (Prod.mk.inj (Result.ok_injective times)).1.symm
+      subst base
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      obtain ⟨_, pre⟩ := body_prefix _ _ taken
+      replace legal := allReplies_suffix (pre ▸ legal)
+      obtain ⟨st, _, create, run⟩ := body_bind_ok run
+      have store := nbe.Store.Insts.CoreDefaultDefault.default_src legal create
+      rw [store, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ create
+      replace legal := allReplies_suffix (pre ▸ legal)
+      obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
+      rw [copied, bind_ok]
+      obtain ⟨ck, _, mk, run⟩ := body_bind_ok run
+      obtain ⟨source, terms, environment⟩ :=
+        check.Checker.new_fresh_normalize_budget_src (fresh_default_store store) unpacked legal mk
+      change check.Checker.new t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
+      rw [source, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ mk
+      replace legal := allReplies_suffix (pre ▸ legal)
+      obtain ⟨⟨verdict, checked⟩, _, signatureRun, run⟩ := body_bind_ok run
+      have answer := signatureSrc ⟨arity, shapeMain⟩ (terms.symm ▸ levelWF) environment legal signatureRun
+      rw [answer, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair, check.Checker.into_parts.eq_def, nbe.Engine.into_parts.eq_def, bind_ok]
+      have returned := (body_lift_ok run).1
+      change Aeneas.Std.bind (checked.into_parts) (fun p => Result.ok (verdict, p.1)) = _ at returned
+      rw [check.Checker.into_parts.eq_def, nbe.Engine.into_parts.eq_def, bind_ok] at returned
+      exact returned
 
 end Leap.Host.Transfer
