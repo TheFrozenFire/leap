@@ -1,3 +1,6 @@
+import LeapRefinement.Transfer.Twin.EnvInstallM4
+import LeapRefinement.Transfer.Twin.ParseInstallM4
+import Layered.Check.ModuleDeclareFacts
 import Layered.Nbe.AllocationBE
 import Layered.Stateful.DeclareP
 import Layered.Stateful.IdenticalP
@@ -177,3 +180,55 @@ theorem deferred_install_queueP {after s' : parse.Input}
   exact ⟨rfl, limits, Layered.Nbe.vec_push_eq append, rfl⟩
 
 end Layered.Stateful
+
+namespace Leap.Host.Transfer
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
+open Leap.Refinement.Terms Leap.Host.Accessors Layered.Check
+
+private abbrev Verdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
+
+set_option maxHeartbeats 1500000 in
+/-- Replay declaration insertion and its spelling-triggered context refresh in an idle view. -/
+theorem parse.Input.insert_decl_arc_idle_of_frame_src
+    {s out : parse.Input} {row : alloc.sync.Arc env.Decl} {result : Verdict}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (names : ArenaWF s.env.names) (unpackedNames : s.env.name_map.flat = none)
+    (unpackedDecls : s.env.decls.flat = none) (idle : s.views.current = none)
+    (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = Result.ok 0#usize)
+    (keepDecls : ∀ ev, s.env.insert_arc row = Result.ok (.Ok (), ev) → ev.decls.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.insert_decl_arc s row).eval
+      (Twin.Body.Kernel.parse.Input.insert_decl_arc s row).entry q = Result.ok ((result, out), rest)) :
+    s.insert_decl_arc row = Result.ok (result, out) := by
+  rw [Twin.Body.Kernel.parse.Input.insert_decl_arc.eq_body] at run
+  rw [parse.Input.insert_decl_arc.eq_def]
+  obtain ⟨_, getRow, run⟩ := body_bind_lift_ok run
+  rw [getRow, bind_ok]
+  obtain ⟨⟨verdict, ev⟩, _, insert, run⟩ := body_bind_ok run
+  have source := env.Environment.insert_arc_unpacked_src unpackedDecls names legal insert
+  simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  cases verdict with
+  | Err err => exact (body_lift_ok run).1
+  | Ok u =>
+    cases u
+    dsimp only at run ⊢
+    obtain ⟨_, pre⟩ := body_prefix _ _ insert
+    replace legal := allReplies_suffix (pre ▸ legal)
+    have ⟨namesEq, mapEq, _, _⟩ := env_insert_arc_name_tables source
+    obtain ⟨flag, _, spelling, run⟩ := body_bind_ok run
+    rw [synthetic.is_spelling_src (namesEq.symm ▸ names) legal spelling, bind_ok]
+    by_cases refreshed : flag = true
+    · rw [ite_eq_left refreshed]
+      replace run := (body_dite_pos refreshed).symm.trans run
+      obtain ⟨_, pre⟩ := body_prefix _ _ spelling
+      obtain ⟨_, _, refresh, run⟩ := body_bind_ok run
+      rw [parse.views.Input.refresh_context_idle_src (s := { s with env := ev }) idle empty (mapEq.symm ▸ unpackedNames)
+        (keepDecls ev source) (allReplies_suffix (pre ▸ legal)) refresh, bind_ok]
+      exact (body_lift_ok run).1
+    · rw [ite_eq_right refreshed]
+      exact (body_lift_ok ((body_dite_neg refreshed).symm.trans run)).1
+
+end Leap.Host.Transfer
