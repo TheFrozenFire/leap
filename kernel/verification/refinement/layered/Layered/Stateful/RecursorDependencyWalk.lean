@@ -456,6 +456,174 @@ private theorem append_known_names_spec {slots : Slice (Option U32)} :
     have := (List.getElem?_eq_none_iff.mpr (by omega : slots.val.length ≤ j))
     rw [this] at hs; cases hs
 
+private theorem ownName_cell {t : term.Terms} {SN CN : List (Option U32)} {e n : U32} {x : expr_ast.Node}
+    (hx : termCell t.scope e.val = some x) (h : OwnName t SN CN e n) :
+    n ∈ nodeConsts x ∨ ∃ lit, x = .Str lit ∧ (some n ∈ SN ∨ (some n ∈ CN ∧ ∃ text,
+      scope_backend.Storage.str_literal t.scope e = .ok text ∧ core.str.Str.is_empty text = .ok false)) := by
+  rcases h with ⟨y, hy, hn⟩ | ⟨lit, hy, hs⟩
+  · rw [hx] at hy; cases hy; exact .inl hn
+  · rw [hx] at hy; cases hy; exact .inr ⟨lit, rfl, hs⟩
+
+/-- The first walk (`dependencies.rs:82-112`) keeps `ExprInv` and ends with nothing pending. -/
+private theorem expressions_spec (t : term.Terms) (SN : Array (Option U32) 3#usize)
+    (CN : Array (Option U32) 2#usize) (R : List U32) (wf : TermStoreWF t.scope)
+    (cells : TermCellsDecode t.scope) :
+    ∀ dw out, inductive.dependencies.DependencyWalk.expressions_loop dw = Result.ok out →
+      dw.terms = t → dw.string_names = SN → dw.character_names = CN →
+      ExprInv t SN.val CN.val R dw.seen dw.terms_todo.val dw.names.val →
+      out.terms = t ∧ ExprInv t SN.val CN.val R out.seen ([] : List U32) out.names.val := by
+  partial_induct inductive.dependencies.DependencyWalk.expressions_loop
+  intro loop ih dw out h hterms hSN hCN hinv
+  obtain ⟨⟨o, v⟩, hpop, h⟩ := bind_eq_ok h
+  rcases vec_pop_spec hpop with ⟨rfl, hnil⟩ | ⟨e, rfl, htodo⟩
+  · cases Result.ok_injective h
+    rw [hnil] at hinv
+    exact ⟨hterms, hinv⟩
+  rw [htodo] at hinv
+  obtain ⟨⟨b, hs⟩, hins, h⟩ := bind_eq_ok h
+  obtain ⟨hb, hmem, -⟩ := ins_spec hins
+  cases b with
+  | false =>
+    have he : setMem dw.seen e = true := by
+      cases hse : setMem dw.seen e
+      · rw [hse] at hb; cases hb
+      · rfl
+    exact ih _ _ h hterms hSN hCN (ExprInv.skip hinv he hmem)
+  | true =>
+    simp only [↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
+    obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
+    have hlt : e.val < termLen dw.terms.scope := by
+      have hnv' := hnv
+      unfold scope_backend.Storage.view_node at hnv'
+      simp only [lift, bind_ok] at hnv'
+      obtain ⟨p, hp, -⟩ := bind_eq_ok hnv'
+      have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+      rw [cast_usize_val] at hc'
+      rw [hterms] at hc' ⊢
+      exact wf.packed.some_lt hc'
+    rw [hterms] at hlt hnv
+    obtain ⟨x, hx⟩ := cells e.val hlt
+    have hv := view_node_cell hnv hx
+    obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+    obtain ⟨⟨hsA, vA, nA⟩, hs2, h⟩ := bind_eq_ok h
+    have hrec := ih _ _ h hterms hSN hCN
+    cases nv with
+    | Const n emp =>
+      obtain ⟨_, _, us, -, -, -, rfl, -⟩ := hv
+      obtain ⟨v1, hv1, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1
+      cases Result.ok_injective hs2
+      refine hrec (ExprInv.step hinv hmem hx (fun y hy => hy) (by simp [nodeChildren])
+        (fun y hy => by rw [vpush_val hv1]; exact List.mem_append_left _ hy) (fun m hm => ?_))
+      rcases ownName_cell hx hm with hm | ⟨lit, hl, -⟩
+      · simp only [nodeConsts, List.mem_singleton] at hm; subst hm; rw [vpush_val hv1]; simp
+      · cases hl
+    | App a c | Lam a c | Pi a c =>
+      subst hv
+      cases Result.ok_injective hs1
+      obtain ⟨v4, hv4, hs2⟩ := bind_eq_ok hs2
+      obtain ⟨v5, hv5, hs2⟩ := bind_eq_ok hs2
+      cases Result.ok_injective hs2
+      refine hrec (ExprInv.step hinv hmem hx
+        (fun y hy => by rw [vpush_val hv5, vpush_val hv4]; simp [hy])
+        (fun y hy => by
+          simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hy
+          rw [vpush_val hv5, vpush_val hv4]; rcases hy with rfl | rfl <;> simp)
+        (fun y hy => hy) (fun m hm => ?_))
+      rcases ownName_cell hx hm with hm | ⟨lit, hl, -⟩
+      · simp [nodeConsts] at hm
+      · cases hl
+    | Let a c d =>
+      subst hv
+      obtain ⟨v1, hv1, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨v2, hv2, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨v3, hv3, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1
+      cases Result.ok_injective hs2
+      refine hrec (ExprInv.step hinv hmem hx
+        (fun y hy => by rw [vpush_val hv3, vpush_val hv2, vpush_val hv1]; simp [hy])
+        (fun y hy => by
+          simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at hy
+          rw [vpush_val hv3, vpush_val hv2, vpush_val hv1]; rcases hy with rfl | rfl | rfl <;> simp)
+        (fun y hy => hy) (fun m hm => ?_))
+      rcases ownName_cell hx hm with hm | ⟨lit, hl, -⟩
+      · simp [nodeConsts] at hm
+      · cases hl
+    | Proj n k a =>
+      subst hv
+      obtain ⟨v1, hv1, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨v2, hv2, hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs1
+      cases Result.ok_injective hs2
+      refine hrec (ExprInv.step hinv hmem hx
+        (fun y hy => by rw [vpush_val hv2]; exact List.mem_append_left _ hy)
+        (fun y hy => by
+          simp only [nodeChildren, List.mem_singleton] at hy
+          subst hy; rw [vpush_val hv2]; simp)
+        (fun y hy => by rw [vpush_val hv1]; exact List.mem_append_left _ hy) (fun m hm => ?_))
+      rcases ownName_cell hx hm with hm | ⟨lit, hl, -⟩
+      · simp only [nodeConsts, List.mem_singleton] at hm; subst hm; rw [vpush_val hv1]; simp
+      · cases hl
+    | Str =>
+      obtain ⟨lit, rfl⟩ := hv
+      obtain ⟨sl, hsl, hs1⟩ := bind_eq_ok hs1
+      simp only [lift] at hsl
+      cases Result.ok_injective hsl
+      obtain ⟨v1, hv1, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨s4, hs4, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨b1, hb1, hs1⟩ := bind_eq_ok hs1
+      obtain ⟨keep1, slots1⟩ := append_known_names_spec _ _ _ hv1
+      have inSN : ∀ m, some m ∈ SN.val → m ∈ v1.val := by
+        intro m hm
+        obtain ⟨j, hj, hjm⟩ := List.getElem_of_mem hm
+        refine slots1 j m (Nat.zero_le _) ?_
+        rw [hSN]
+        simp only [Array.to_slice, Slice.from_val]
+        rw [List.getElem?_eq_getElem hj, hjm]
+      rw [hterms] at hs4
+      cases b1 with
+      | true =>
+        simp only [↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        cases Result.ok_injective hs2
+        refine hrec (ExprInv.step hinv hmem hx (fun y hy => hy) (by simp [nodeChildren]) keep1 (fun m hm => ?_))
+        rcases ownName_cell hx hm with hm | ⟨lit', hl, hs⟩
+        · simp [nodeConsts] at hm
+        · rcases hs with hs | ⟨-, text, ht, he⟩
+          · exact inSN m hs
+          · rw [hs4] at ht; cases Result.ok_injective ht; rw [hb1] at he; cases Result.ok_injective he
+      | false =>
+        obtain ⟨sl2, hsl2, hs1⟩ := bind_eq_ok hs1
+        simp only [lift] at hsl2
+        cases Result.ok_injective hsl2
+        obtain ⟨v2, hv2, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        cases Result.ok_injective hs2
+        obtain ⟨keep2, slots2⟩ := append_known_names_spec _ _ _ hv2
+        refine hrec (ExprInv.step hinv hmem hx (fun y hy => hy) (by simp [nodeChildren])
+          (fun y hy => keep2 y (keep1 y hy)) (fun m hm => ?_))
+        rcases ownName_cell hx hm with hm | ⟨lit', hl, hs⟩
+        · simp [nodeConsts] at hm
+        · rcases hs with hs | ⟨hs, -⟩
+          · exact keep2 m (inSN m hs)
+          · obtain ⟨j, hj, hjm⟩ := List.getElem_of_mem hs
+            refine slots2 j m (Nat.zero_le _) ?_
+            rw [hCN]
+            simp only [Array.to_slice, Slice.from_val]
+            rw [List.getElem?_eq_getElem hj, hjm]
+    | Nat | Bound j | Free j | «Sort» j =>
+      all_goals first
+        | (obtain ⟨kk, rfl⟩ := hv)
+        | subst hv
+      all_goals
+        cases Result.ok_injective hs1
+        cases Result.ok_injective hs2
+        refine hrec (ExprInv.step hinv hmem hx (fun y hy => hy) (by simp [nodeChildren]) (fun y hy => hy)
+          (fun m hm => ?_))
+        rcases ownName_cell hx hm with hm | ⟨lit, hl, -⟩
+        · simp [nodeConsts] at hm
+        · cases hl
+
 theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
   sorry
 
