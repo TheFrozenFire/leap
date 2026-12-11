@@ -22,6 +22,21 @@ suffix of a legal cursor is legal. -/
 def LegalReply (c : PureClosures) (owner : Option InputId) (r : ReplyAt pureSignature) : Prop :=
   ∃ σ σ', ReplyOK c owner σ r σ'
 
+/-- A cursor obeying the simple host's rules from some reply state is legal reply by reply. This discharges the
+whole-cursor legality premise at each entry of a pure body: a public step's cursor, a worker's run (`waitOk`) and a
+caught closure's run (`catchOk`) each come with `SimpleReplies` of their whole cursor. -/
+theorem SimpleReplies.allLegal {c : PureClosures} {owner : Option InputId} {σ σ' : ReplyState}
+    {q : Cursor pureSignature} (h : SimpleReplies c owner σ q σ') : AllReplies (LegalReply c owner) q := by
+  induction q generalizing σ with
+  | nil => intro r hr; cases hr
+  | cons r q ih =>
+    cases h with
+    | cons hr hq =>
+      intro r' hr'
+      rcases List.mem_cons.mp hr' with rfl | hr'
+      · exact ⟨_, _, hr⟩
+      · exact ih hq r' hr'
+
 /-- A core's result at a fixed cursor. -/
 noncomputable def atCursor {A B : Type} (fn : A → Core pureSignature B) (q : Cursor pureSignature) (a : A) :
     Result B :=
