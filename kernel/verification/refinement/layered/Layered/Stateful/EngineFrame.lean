@@ -459,6 +459,14 @@ theorem engine_instantiate_names_frame {rows : U32 → Option env.Decl} {en en' 
     (h : nbe.Engine.instantiate en f x = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
   sorry
 
+/-- The name frame of `Engine.sort_level`. -/
+theorem engine_sort_level_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
+    (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
+    (hn : EngineNamesCore (NamesKey.of en) en)
+    (h : nbe.Engine.sort_level en v = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
+  sorry
+
 /-! ### Replacing the engine's terms by a prefix extension -/
 
 section TermsUpdate
@@ -3252,6 +3260,28 @@ theorem inferTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine
   unfold nbe.Engine.infer_term at h
   obtain ⟨⟨_, en1⟩, infer, h⟩ := bind_eq_ok h
   obtain ⟨hp1, terms⟩ := engine_infer_phys_frame hp he infer
+  obtain ⟨hp', pre, err⟩ := diagnostic_verdict_phys_frame hp1 h
+  exact ⟨hp', terms ▸ pre, err⟩
+
+/-- `Engine.sort_level` keeps the full engine invariant and the terms. Route: the terms frame of the
+evaluator block and `engine_sort_level_names_frame`. -/
+theorem engine_sort_level_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result U32 nbe.Fail}
+    (hp : EnginePhysOK rows en) (h : nbe.Engine.sort_level en v = .ok (r, en')) :
+    EnginePhysOK rows en' ∧ en'.t = en.t := by
+  have hk := nbe.Engine.sort_level.phys_kept en.t en v (r, en') h hp.terms.terms hp.terms.keeps
+  obtain ⟨-, hkeeps⟩ := hk
+  exact hp.ofFixedTerms ⟨EngineTermsPhysOK.of_keeps hp.terms.terms hkeeps, hkeeps.1⟩
+    (fun hk hn => engine_sort_level_names_frame hp.terms hk hn h)
+
+/-- `Engine.level_of_sort` keeps the full engine invariant and bounds its diagnostic. -/
+theorem engine_level_of_sort_phys_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows en) (h : nbe.Engine.level_of_sort en v = .ok (r, en')) :
+    EnginePhysOK rows en' ∧ TermsPrefix en.t en'.t ∧ (∀ err, r = .Err err → ErrorPhysOK err en'.env.names) := by
+  unfold nbe.Engine.level_of_sort at h
+  obtain ⟨⟨_, en1⟩, hsl, h⟩ := bind_eq_ok h
+  obtain ⟨hp1, terms⟩ := engine_sort_level_phys_frame hp hsl
   obtain ⟨hp', pre, err⟩ := diagnostic_verdict_phys_frame hp1 h
   exact ⟨hp', terms ▸ pre, err⟩
 

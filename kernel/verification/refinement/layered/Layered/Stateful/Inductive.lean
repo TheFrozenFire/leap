@@ -6,6 +6,7 @@ import Layered.Check.CheckBlockNested
 import Layered.Check.NestedSetSupported
 import Layered.Check.InputShape
 import Layered.Check.GenerationVerdicts
+import Layered.Stateful.CheckerFrames
 
 /-!
 # Milestone 3 inductive block decomposition (`inductive.rs`, `stateful-layer-m3-inductive.md`)
@@ -1667,6 +1668,221 @@ theorem eliminates_only_into_prop_phys_frame {ck ck' : check.Checker}
 
 /-! ### §2.2 S6: Recursor generation and computation rules -/
 
+section
+
+open Leap.Refinement.Fixpoint
+
+/-- The handle bounds of one recursive-field entry `(f, j, is, xs)` of `Recursors.rule`. -/
+private def RecEntryIn (N : Nat) (entry : U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32) : Prop :=
+  entry.1.val < N ∧ (∀ x ∈ entry.2.2.1.val, x.val < N) ∧ (∀ x ∈ entry.2.2.2.val, x.val < N)
+
+private theorem RecEntryIn.mono {N N' : Nat} {entry : U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32}
+    (h : RecEntryIn N entry) (hle : N ≤ N') : RecEntryIn N' entry :=
+  ⟨by have := h.1; omega, fun x hx => by have := h.2.1 x hx; omega,
+    fun x hx => by have := h.2.2 x hx; omega⟩
+
+/-- The handle bounds of one `ctor_args` entry of `Recursors.rules`. -/
+private def CaIn (N : Nat)
+    (ca : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)) : Prop :=
+  (∀ f ∈ ca.1.val, f.val < N) ∧ ∀ entry ∈ ca.2.val, RecEntryIn N entry
+
+private theorem CaIn.mono {N N' : Nat}
+    {ca : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)}
+    (h : CaIn N ca) (hle : N ≤ N') : CaIn N' ca :=
+  ⟨fun f hf => by have := h.1 f hf; omega, fun e he => (h.2 e he).mono hle⟩
+
+private theorem instantiate_pis_loop_frame {rows : U32 → Option env.Decl} :
+    ∀ (iter : core.slice.iter.Iter U32) (c : check.Checker) (ty : U32)
+      (out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker),
+      inductive.instantiate_pis_loop iter c ty = .ok out →
+      EnginePhysOK rows c.en → ty.val < termLen c.en.t.scope →
+      (∀ p ∈ sliceRest iter, p.val < termLen c.en.t.scope) →
+      CkStep rows c out.2 ∧ ∀ ty', out.1 = .Ok ty' → ty'.val < termLen out.2.en.t.scope := by
+  partial_induct inductive.instantiate_pis_loop
+  intro loop ih iter c ty out h hp hty hps
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, fun _ hr => by cases hr; exact hty⟩
+  | some p =>
+    have hp0 : p.val < termLen c.en.t.scope :=
+      hps p (List.mem_of_mem_head? ho.symm)
+    reduce_lets h
+    obtain ⟨⟨r1, ck1⟩, h1, h⟩ := bind_eq_ok h
+    obtain ⟨hs1, hr1⟩ := checker_pi_step hp hty h1
+    have hle1 := hs1.termLen_le hp
+    cases r1 with
+    | Err _ => cases Result.ok_injective h; exact ⟨hs1, fun _ hr => by cases hr⟩
+    | Ok val =>
+      obtain ⟨v, a, b⟩ := val
+      obtain ⟨-, -, hb⟩ := hr1 _ _ _ rfl
+      reduce_lets h
+      obtain ⟨⟨ty1, t⟩, hsub, h⟩ := bind_eq_ok h
+      obtain ⟨ht2, hn2, hpre2, hty1⟩ := terms_subst_phys_frame hs1.1.terms.terms hs1.1.names.tNames
+        hb (by omega) hsub
+      have hp2 : EnginePhysOK rows { ck1.en with t := t } :=
+        ⟨hs1.1.terms.withTerms ht2 hpre2, hs1.1.names.withTerms hn2⟩
+      have hs2 : CkStep rows ck1 { ck1 with en := { ck1.en with t := t } } := ⟨hp2, hpre2, rfl⟩
+      have hle2 : termLen ck1.en.t.scope ≤ termLen t.scope := hs2.termLen_le hs1.1
+      obtain ⟨hs3, hr3⟩ := ih _ _ _ _ h hp2 hty1 (fun q hq => by
+        have := hps q (by rw [hrest] at hq; exact List.mem_of_mem_tail hq)
+        exact Nat.lt_of_lt_of_le (by omega) hle2)
+      exact ⟨(hs1.trans hs2).trans hs3, hr3⟩
+
+theorem instantiate_pis_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
+    {ty : U32} {values : Slice U32} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows ck.en) (hty : ty.val < termLen ck.en.t.scope)
+    (hvals : ∀ p ∈ values.val, p.val < termLen ck.en.t.scope)
+    (h : inductive.instantiate_pis ck ty values = .ok (r, ck')) :
+    CkStep rows ck ck' ∧ ∀ ty', r = .Ok ty' → ty'.val < termLen ck'.en.t.scope := by
+  unfold inductive.instantiate_pis at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  exact instantiate_pis_loop_frame _ _ _ _ h hp hty (fun p hp' => hvals p (by simpa [sliceRest] using hp'))
+
+private theorem index_locals_loop_frame {rows : U32 → Option env.Decl} :
+    ∀ (c : check.Checker) (ty : U32) (indices : alloc.vec.Vec U32) (e : env.Environment)
+      (c1 : synthetic.Context)
+      (out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker),
+      inductive.index_locals_loop c ty indices e c1 = .ok out →
+      EnginePhysOK rows c.en → ty.val < termLen c.en.t.scope →
+      (∀ x ∈ indices.val, x.val < termLen c.en.t.scope) →
+      CkStep rows c out.2 ∧ ∀ is, out.1 = .Ok is → ∀ x ∈ is.val, x.val < termLen out.2.en.t.scope := by
+  partial_induct inductive.index_locals_loop
+  intro loop ih c ty indices e c1 out h hp hty hxs
+  obtain ⟨⟨r1, ck⟩, h1, h⟩ := bind_eq_ok h
+  obtain ⟨hs1, hr1⟩ := checker_whnf_step hp hty h1
+  have hle1 := hs1.termLen_le hp
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases r1 with
+  | Err _ =>
+    cases Result.ok_injective hs
+    cases Result.ok_injective h
+    exact ⟨hs1, fun _ hr => by cases hr⟩
+  | Ok val =>
+    have hval := hr1 val rfl
+    obtain ⟨s1, hs1d, hs⟩ := bind_eq_ok hs
+    have hss : s1 = ck.en.t.scope := by
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs1d
+      exact (Result.ok_injective hs1d).symm
+    subst hss
+    obtain ⟨nv, hnv, hs⟩ := bind_eq_ok hs
+    have hspec := view_node_spec hnv
+    cases nv with
+    | Pi a b =>
+      obtain ⟨ha, hb⟩ := pi_children_lt hs1.1.terms.terms hval hspec
+      obtain ⟨⟨a1, ck1⟩, h2, hs⟩ := bind_eq_ok hs
+      obtain ⟨hp2, hpre2, henv2, ha1⟩ := unannotated_phys_frame hs1.1 ha h2
+      have hs2 : CkStep rows ck ck1 := ⟨hp2, hpre2, henv2⟩
+      have hle2 := hs2.termLen_le hs1.1
+      obtain ⟨⟨r3, ck2⟩, h3, hs⟩ := bind_eq_ok hs
+      obtain ⟨hs3, hr3⟩ := checker_checked_local_step hp2 ha1 h3
+      have hle3 := hs3.termLen_le hp2
+      have hs13 := (hs1.trans hs2).trans hs3
+      cases r3 with
+      | Err _ =>
+        cases Result.ok_injective hs
+        cases Result.ok_injective h
+        exact ⟨hs13, fun _ hr => by cases hr⟩
+      | Ok val1 =>
+        have hv1 := hr3 val1 rfl
+        obtain ⟨indices1, hpush, hs⟩ := bind_eq_ok hs
+        have hpushv := vec_push_val_phys hpush
+        obtain ⟨⟨ty1, t⟩, hsub, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
+        obtain ⟨ht4, hn4, hpre4, hty1⟩ := terms_subst_phys_frame hs3.1.terms.terms hs3.1.names.tNames
+          (by omega) hv1 hsub
+        have hp4 : EnginePhysOK rows { ck2.en with t := t } :=
+          ⟨hs3.1.terms.withTerms ht4 hpre4, hs3.1.names.withTerms hn4⟩
+        have hs4 : CkStep rows ck2 { ck2 with en := { ck2.en with t := t } } := ⟨hp4, hpre4, rfl⟩
+        have hle4 : termLen ck2.en.t.scope ≤ termLen t.scope := hs4.termLen_le hs3.1
+        reduce_lets h
+        obtain ⟨hs5, hr5⟩ := ih _ _ _ _ _ _ h hp4 hty1 (fun x hx => by
+          rw [hpushv, List.mem_append, List.mem_singleton] at hx
+          rcases hx with hx | hx
+          · have := hxs x hx; exact Nat.lt_of_lt_of_le (by omega) hle4
+          · subst hx; exact Nat.lt_of_lt_of_le hv1 hle4)
+        exact ⟨(hs13.trans hs4).trans hs5, hr5⟩
+    | _ =>
+      cases Result.ok_injective hs
+      cases Result.ok_injective h
+      exact ⟨hs1, fun is hr x hx => by
+        cases hr; have := hxs x hx; change x.val < termLen ck.en.t.scope; omega⟩
+
+theorem index_locals_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {ty : U32}
+    {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows ck.en) (hty : ty.val < termLen ck.en.t.scope)
+    (h : inductive.index_locals ck ty = .ok (r, ck')) :
+    CkStep rows ck ck' ∧ ∀ is, r = .Ok is → ∀ x ∈ is.val, x.val < termLen ck'.en.t.scope := by
+  unfold inductive.index_locals at h
+  exact index_locals_loop_frame _ _ _ _ _ _ h hp hty (fun x hx => by simp [alloc.vec.Vec.new] at hx)
+
+/-- `binder_locals` opens one local per binder, all in range, keeping the checker invariant. -/
+private theorem binder_locals_loop_frame {rows : U32 → Option env.Decl} :
+    ∀ (iter : core.ops.range.Range Usize) (c : check.Checker) (ty : U32) (locals : alloc.vec.Vec U32)
+      (out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker),
+      inductive.binder_locals_loop iter c ty locals = .ok out →
+      EnginePhysOK rows c.en → ty.val < termLen c.en.t.scope →
+      (∀ p ∈ locals.val, p.val < termLen c.en.t.scope) →
+      CkStep rows c out.2 ∧ ∀ ps, out.1 = .Ok ps →
+        ps.val.length = locals.val.length + (iter.«end».val - iter.start.val) ∧
+        ∀ p ∈ ps.val, p.val < termLen out.2.en.t.scope := by
+  partial_induct inductive.binder_locals_loop
+  intro loop ih iter c ty locals out h hp hty hls
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases range_next_cases hnext with ⟨hge, rfl, rfl⟩ | ⟨hlt, rfl, hs1, he1⟩
+  · cases Result.ok_injective h
+    exact ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, fun ps hps => by
+      cases hps; exact ⟨by omega, hls⟩⟩
+  · reduce_lets h
+    obtain ⟨⟨r1, ck1⟩, h1, h⟩ := bind_eq_ok h
+    obtain ⟨hs1', hr1⟩ := checker_pi_step hp hty h1
+    have hle1 := hs1'.termLen_le hp
+    cases r1 with
+    | Err _ => cases Result.ok_injective h; exact ⟨hs1', fun _ hps => by cases hps⟩
+    | Ok val =>
+      obtain ⟨binder, a, b⟩ := val
+      obtain ⟨hbinder, ha, hb⟩ := hr1 _ _ _ rfl
+      reduce_lets h
+      obtain ⟨⟨a1, ck2⟩, h2, h⟩ := bind_eq_ok h
+      obtain ⟨hp2, hpre2, henv2, ha1⟩ := unannotated_phys_frame hs1'.1 ha h2
+      have hs2 : CkStep rows ck1 ck2 := ⟨hp2, hpre2, henv2⟩
+      have hle2 := hs2.termLen_le hs1'.1
+      obtain ⟨⟨r3, ck3⟩, h3, h⟩ := bind_eq_ok h
+      obtain ⟨hs3, hr3⟩ := checker_checked_local_step hp2 ha1 h3
+      have hle3 := hs3.termLen_le hp2
+      have hs13 := (hs1'.trans hs2).trans hs3
+      cases r3 with
+      | Err _ => cases Result.ok_injective h; exact ⟨hs13, fun _ hps => by cases hps⟩
+      | Ok val1 =>
+        have hv1 := hr3 val1 rfl
+        obtain ⟨locals1, hpush, h⟩ := bind_eq_ok h
+        have hpushv := vec_push_val_phys hpush
+        obtain ⟨⟨ty1, t⟩, hsub, h⟩ := bind_eq_ok h
+        obtain ⟨ht4, hn4, hpre4, hty1⟩ := terms_subst_phys_frame hs3.1.terms.terms hs3.1.names.tNames
+          (by omega) hv1 hsub
+        have hp4 : EnginePhysOK rows { ck3.en with t := t } :=
+          ⟨hs3.1.terms.withTerms ht4 hpre4, hs3.1.names.withTerms hn4⟩
+        have hs4 : CkStep rows ck3 { ck3 with en := { ck3.en with t := t } } := ⟨hp4, hpre4, rfl⟩
+        have hle4 : termLen ck3.en.t.scope ≤ termLen t.scope := hs4.termLen_le hs3.1
+        obtain ⟨hs5, hr5⟩ := ih _ _ _ _ _ h hp4 hty1 (fun p hp' => by
+          rw [hpushv, List.mem_append, List.mem_singleton] at hp'
+          rcases hp' with hp' | hp'
+          · have := hls p hp'; exact Nat.lt_of_lt_of_le (by omega) hle4
+          · subst hp'; exact Nat.lt_of_lt_of_le hv1 hle4)
+        refine ⟨(hs13.trans hs4).trans hs5, fun ps hps => ?_⟩
+        obtain ⟨hlen, hin⟩ := hr5 ps hps
+        refine ⟨?_, hin⟩
+        rw [hlen, hpushv, List.length_append, List.length_singleton, hs1, he1]
+        omega
+
+theorem InfoHandlesIn.grow {t t' : term.Terms} {info : inductive.Info} (h : InfoHandlesIn t info)
+    (hle : termLen t.scope ≤ termLen t'.scope) : InfoHandlesIn t' info :=
+  ⟨fun i hi => by have := h.indices i hi; omega, by have := h.major; omega, by have := h.motive; omega⟩
+
 /-- S6.1 `binder_locals`: opens the first former's `n` parameters into the fresh generator local
 context (`genP` in `GenSortOfT`, §2.7), preserving `EnginePhysOK`. -/
 theorem binder_locals_phys_frame {ck ck' : check.Checker} {ty : U32} {n : Usize}
@@ -1676,7 +1892,12 @@ theorem binder_locals_phys_frame {ck ck' : check.Checker} {ty : U32} {n : Usize}
     (hcall : inductive.binder_locals ck ty n = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ ps, r = .Ok ps → ps.val.length = n.val ∧ ∀ p ∈ ps.val, p.val < termLen ck'.en.t.scope := by
-  sorry
+  unfold inductive.binder_locals at hcall
+  obtain ⟨⟨hp', hpre, henv⟩, hr⟩ := binder_locals_loop_frame (rows := rows) _ _ _ _ _ hcall hp hty
+    (fun p hp => by simp [alloc.vec.Vec.new] at hp)
+  exact ⟨hp', hpre, henv, fun ps hps => by
+    obtain ⟨hlen, hin⟩ := hr ps hps
+    exact ⟨by simpa [alloc.vec.Vec.new] using hlen, hin⟩⟩
 
 /-- S6.2a `motive_info`: instantiates one former's parameters and opens its index locals,
 building `constant(ind.d.name, levels)` (`inductive.rs:1742`), preserving `EnginePhysOK` and
@@ -1692,7 +1913,133 @@ theorem motive_info_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.
     (hcall : inductive.motive_info ck ind params levels elim = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ info, r = .Ok info → InfoHandlesIn ck'.en.t info := by
-  sorry
+  suffices CkStep rows ck ck' ∧ ∀ info, r = .Ok info → InfoHandlesIn ck'.en.t info from
+    ⟨this.1.1, this.1.2.1, this.1.2.2, this.2⟩
+  unfold inductive.motive_info at hcall
+  obtain ⟨⟨r1, ck1⟩, h1, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hs1, hr1⟩ := instantiate_pis_frame hp hind.1.1 hps h1
+  cases r1 with
+  | Err _ => cases Result.ok_injective hcall; exact ⟨hs1, fun _ hr => by cases hr⟩
+  | Ok val =>
+    have hval := hr1 val rfl
+    obtain ⟨⟨r2, ck2⟩, h2, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨hs2, hr2⟩ := index_locals_frame hs1.1 hval h2
+    have hs12 := hs1.trans hs2
+    cases r2 with
+    | Err _ => cases Result.ok_injective hcall; exact ⟨hs12, fun _ hr => by cases hr⟩
+    | Ok val1 =>
+      have hv1 := hr2 val1 rfl
+      have hle02 := hs12.termLen_le hp
+      reduce_lets hcall
+      split at hcall
+      · obtain ⟨e, -, hcall⟩ := bind_eq_ok hcall
+        cases Result.ok_injective hcall
+        exact ⟨hs12, fun _ hr => by cases hr⟩
+      · have hp2 := hs12.1
+        have hN : ind.d.«name».val < arenaLen ck2.en.env.names := by rw [hs12.2.2]; exact hind.2
+        obtain ⟨⟨cf, t⟩, hc, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨ht1, hn1, hpre1, hcf⟩ := terms_constant_phys_frame hp2.terms.terms hp2.names.tNames hN hc
+        obtain ⟨⟨it, t1⟩, ha1, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨ht2, hn2, hpre2, hit⟩ := terms_apps_phys_frame ht1 hn1 ha1
+        obtain ⟨⟨it1, t2⟩, ha2, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨ht3, hn3, hpre3, hit1⟩ := terms_apps_phys_frame ht2 hn2 ha2
+        have hit1' : it1.val < termLen t2.scope := hit1 (hit hcf)
+        have hsW := ckStep_withTerms hp2 ht3 hn3 (hpre1.trans (hpre2.trans hpre3))
+        have hleW : termLen ck2.en.t.scope ≤ termLen t2.scope := hsW.termLen_le hp2
+        obtain ⟨⟨r3, ck3⟩, h3, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨hs3, hr3⟩ := checker_checked_local_step hsW.1 hit1' h3
+        have hs03 := (hs12.trans hsW).trans hs3
+        have hle3 : termLen t2.scope ≤ termLen ck3.en.t.scope := hs3.termLen_le hsW.1
+        cases r3 with
+        | Err _ => cases Result.ok_injective hcall; exact ⟨hs03, fun _ hr => by cases hr⟩
+        | Ok val2 =>
+          have hv2 := hr3 val2 rfl
+          have hp3 := hs3.1
+          obtain ⟨⟨sort, t3⟩, hnode, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨ht4, hn4, hpre4, hsort⟩ := terms_node_phys_frame hp3.terms.terms hp3.names.tNames
+            (nd := .Sort elim) trivial hnode
+          have hs4 := ckStep_withTerms hp3 ht4 hn4 hpre4
+          have hle4 : termLen ck3.en.t.scope ≤ termLen t3.scope := hs4.termLen_le hp3
+          obtain ⟨s1, hs1v, hcall⟩ := bind_eq_ok hcall
+          have hs1v' : s1.val = [val2] := by
+            simp only [lift, Array.to_slice] at hs1v
+            cases Result.ok_injective hs1v
+            rfl
+          obtain ⟨⟨mt, ck4⟩, h4, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨hs5, hmt⟩ := checker_bind_step hs4.1
+            (fun v hv => by rw [hs1v', List.mem_singleton] at hv; subst hv; change v.val < termLen t3.scope; omega)
+            hsort h4
+          have hle5 : termLen t3.scope ≤ termLen ck4.en.t.scope := hs5.termLen_le hs4.1
+          obtain ⟨⟨mt1, ck5⟩, h5, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨hs6, hmt1⟩ := checker_bind_step hs5.1
+            (fun v hv => by have := hv1 v (by simpa [alloc.vec.Vec.deref] using hv); omega) hmt h5
+          have hle6 := hs6.termLen_le hs5.1
+          obtain ⟨⟨r7, ck6⟩, h7, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨hs7, hr7⟩ := checker_checked_local_step hs6.1 hmt1 h7
+          have hle7 := hs7.termLen_le hs6.1
+          have hs07 := (((hs03.trans hs4).trans hs5).trans hs6).trans hs7
+          cases r7 with
+          | Err _ => cases Result.ok_injective hcall; exact ⟨hs07, fun _ hr => by cases hr⟩
+          | Ok val3 =>
+            cases Result.ok_injective hcall
+            refine ⟨hs07, fun info hinfo => ?_⟩
+            cases hinfo
+            exact ⟨fun i hi => by have := hv1 i hi; omega, by dsimp only; omega, hr7 val3 rfl⟩
+
+private theorem motive_infos_loop_frame {rows : U32 → Option env.Decl} (params levels : Slice U32)
+    (elim : U32) :
+    ∀ (iter : core.slice.iter.Iter inductive.Ind) (ck : check.Checker) (infos : alloc.vec.Vec inductive.Info)
+      (out : core.result.Result (alloc.vec.Vec inductive.Info) (error_ast.Error error.Diagnostic) ×
+        check.Checker),
+      inductive.motive_infos_loop params levels iter ck elim infos = .ok out →
+      EnginePhysOK rows ck.en →
+      (∀ ind ∈ sliceRest iter, IndHandlesIn ck.en.t ind ∧ ind.d.«name».val < arenaLen ck.en.env.names) →
+      (∀ p ∈ params.val, p.val < termLen ck.en.t.scope) →
+      (∀ l ∈ levels.val, l.val < arenaLen ck.en.t.u.levels) → elim.val < arenaLen ck.en.t.u.levels →
+      (∀ info ∈ infos.val, InfoHandlesIn ck.en.t info) →
+      CkStep rows ck out.2 ∧ ∀ is, out.1 = .Ok is →
+        is.val.length = infos.val.length + (sliceRest iter).length ∧
+        ∀ info ∈ is.val, InfoHandlesIn out.2.en.t info := by
+  partial_induct inductive.motive_infos_loop
+  intro loop ih iter ck infos out h hp hinds hps hls helim hinfos
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hnext
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    have : sliceRest iter = [] := List.head?_eq_none_iff.mp ho.symm
+    exact ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, fun is hr => by
+      cases hr; exact ⟨by rw [this]; rfl, hinfos⟩⟩
+  | some ind =>
+    have hcons : sliceRest iter = ind :: sliceRest iter1 := by
+      rw [hrest]; exact (List.cons_head?_tail ho.symm).symm
+    have hind := hinds ind (by rw [hcons]; exact List.mem_cons_self ..)
+    reduce_lets h
+    obtain ⟨⟨r1, ck1⟩, h1, h⟩ := bind_eq_ok h
+    obtain ⟨hp1, hpre1, henv1, hr1⟩ := motive_info_phys_frame hp hind hps hls helim h1
+    have hs1 : CkStep rows ck ck1 := ⟨hp1, hpre1, henv1⟩
+    have hle1 := hs1.termLen_le hp
+    have hlel := (terms_prefix_lens hp.terms.terms hp1.terms.terms hpre1).2
+    cases r1 with
+    | Err _ => cases Result.ok_injective h; exact ⟨hs1, fun _ hr => by cases hr⟩
+    | Ok info =>
+      obtain ⟨infos1, hpush, h⟩ := bind_eq_ok h
+      have hpushv := vec_push_val_phys hpush
+      obtain ⟨hs2, hr2⟩ := ih _ _ _ _ h hp1
+        (fun i hi => by
+          obtain ⟨h1', h2'⟩ := hinds i (by rw [hcons]; exact List.mem_cons_of_mem _ hi)
+          exact ⟨declHandlesIn_of_prefix h1' hp.terms.terms hp1.terms.terms hpre1, by rw [henv1]; exact h2'⟩)
+        (fun p hp' => by have := hps p hp'; omega) (fun l hl => by have := hls l hl; omega) (by omega)
+        (fun i hi => by
+          rw [hpushv, List.mem_append, List.mem_singleton] at hi
+          rcases hi with hi | rfl
+          · exact (hinfos i hi).grow hle1
+          · exact hr1 _ rfl)
+      refine ⟨hs1.trans hs2, fun is hr => ?_⟩
+      obtain ⟨hlen, hin⟩ := hr2 is hr
+      refine ⟨?_, hin⟩
+      rw [hlen, hpushv, hcons, List.length_append, List.length_singleton, List.length_cons]
+      omega
 
 /-- S6.2 `motive_infos`: iterates `motive_info_phys_frame` across every former in `inds`. -/
 theorem motive_infos_phys_frame {ck ck' : check.Checker}
@@ -1708,7 +2055,16 @@ theorem motive_infos_phys_frame {ck ck' : check.Checker}
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ infos, r = .Ok infos →
       infos.val.length = inds.val.length ∧ ∀ info ∈ infos.val, InfoHandlesIn ck'.en.t info := by
-  sorry
+  unfold inductive.motive_infos at hcall
+  obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨⟨hp', hpre, henv⟩, hr⟩ := motive_infos_loop_frame (rows := rows) params levels elim _ _ _ _ hcall hp
+    (fun i hi => hinds i (by simpa [sliceRest] using hi)) hps hls helim
+    (fun i hi => by simp [alloc.vec.Vec.new] at hi)
+  exact ⟨hp', hpre, henv, fun is h => by
+    obtain ⟨hlen, hin⟩ := hr is h
+    exact ⟨by simpa [alloc.vec.Vec.new, sliceRest] using hlen, hin⟩⟩
 
 /-- S6.3a `ctor_fields`: opens one constructor's non-parameter field telescope in `ck`,
 preserving `EnginePhysOK` and `TermsPrefix`. -/
@@ -1721,7 +2077,333 @@ theorem ctor_fields_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ fs ret, r = .Ok (fs, ret) →
       (∀ f ∈ fs.val, f.val < termLen ck'.en.t.scope) ∧ ret.val < termLen ck'.en.t.scope := by
-  sorry
+  suffices CkStep rows ck ck' ∧ ∀ fs ret, r = .Ok (fs, ret) →
+      (∀ f ∈ fs.val, f.val < termLen ck'.en.t.scope) ∧ ret.val < termLen ck'.en.t.scope from
+    ⟨this.1.1, this.1.2.1, this.1.2.2, this.2⟩
+  unfold inductive.ctor_fields at hcall
+  obtain ⟨⟨r1, ck1⟩, h1, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hs1, hr1⟩ := checker_telescope_loop_frame (rows := rows) _
+    (fun (next : Slice U32) (ck : check.Checker) => ∀ p ∈ next.val, p.val < termLen ck.en.t.scope)
+    (by
+      intro next ck i dom body out hP hcl hp' hdom hbody
+      simp only [inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic] at hcl
+      obtain ⟨⟨r, ck1, c⟩, h1, hcl⟩ := bind_eq_ok hcl
+      cases Result.ok_injective hcl
+      dsimp only
+      unfold inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at h1
+      reduce_lets h1
+      obtain ⟨o, ho, h1⟩ := bind_eq_ok h1
+      obtain ⟨o1, ho1, h1⟩ := bind_eq_ok h1
+      have hcp : o1 = o := by
+        cases o <;> (simp only [core.option.OptionShared0T.copied] at ho1; exact (Result.ok_injective ho1).symm)
+      have hgo := Layered.Check.core_slice_get_eq ho
+      cases Result.ok_injective h1
+      refine ⟨⟨hp', Layered.Check.TermsPrefix.refl _, rfl⟩, fun v hv => ?_, hP⟩
+      cases hv
+      rw [hgo] at hcp
+      exact hP v (List.mem_of_getElem? hcp.symm))
+    (fun next ck ck' hP hp' hs p hp'' => by have := hP p hp''; have := hs.termLen_le hp'; omega)
+    _ _ _ _ _ h1 hp hc.1 (fun v hv => by simp [alloc.vec.Vec.new] at hv) hps
+  have hle1 := hs1.termLen_le hp
+  cases r1 with
+  | Err _ => cases Result.ok_injective hcall; exact ⟨hs1, fun _ _ hr => by cases hr⟩
+  | Ok val =>
+    obtain ⟨ps, ty⟩ := val
+    obtain ⟨-, hty⟩ := hr1 ps ty rfl
+    reduce_lets hcall
+    split at hcall
+    · obtain ⟨e, -, hcall⟩ := bind_eq_ok hcall
+      cases Result.ok_injective hcall
+      exact ⟨hs1, fun _ _ hr => by cases hr⟩
+    · obtain ⟨hs2, hr2⟩ := checker_telescope_loop_frame (rows := rows) _ (fun _ _ => True)
+        (by
+          intro next ck i dom body out _ hcl hp' hdom hbody
+          simp only [inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic] at hcl
+          obtain ⟨⟨r0, ckr, c0⟩, h0, hcl⟩ := bind_eq_ok hcl
+          cases Result.ok_injective hcl
+          dsimp only
+          unfold inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at h0
+          reduce_lets h0
+          have hcl := h0
+          obtain ⟨⟨a1, ck1⟩, h1, hcl⟩ := bind_eq_ok hcl
+          obtain ⟨hp1, hpre1, henv1, ha1⟩ := unannotated_phys_frame hp' hdom h1
+          have hs1 : CkStep rows ck ck1 := ⟨hp1, hpre1, henv1⟩
+          obtain ⟨⟨r2, ck2⟩, h2, hcl⟩ := bind_eq_ok hcl
+          obtain ⟨hs2, hr2⟩ := checker_checked_local_step hp1 ha1 h2
+          reduce_lets hcl
+          cases r2 with
+          | Err _ => cases Result.ok_injective hcl; exact ⟨hs1.trans hs2, fun _ hv => (by cases hv), trivial⟩
+          | Ok v =>
+            cases Result.ok_injective hcl
+            exact ⟨hs1.trans hs2, fun v' hv => by cases hv; exact hr2 v rfl, trivial⟩)
+        (fun _ _ _ _ _ _ => trivial) _ _ _ _ _ hcall hs1.1 hty
+        (fun v hv => by simp [alloc.vec.Vec.new] at hv) trivial
+      exact ⟨hs1.trans hs2, hr2⟩
+
+/-- The callback of `minor_premise`'s recursive-field telescope reads the opened locals or opens a new one. -/
+private theorem minor_premise_closure_frame {rows : U32 → Option env.Decl}
+    (next : alloc.vec.Vec U32) (ck : check.Checker) (i : Usize) (dom body : U32)
+    (out : (core.result.Result (Option U32) (error_ast.Error error.Diagnostic) × check.Checker) ×
+      alloc.vec.Vec U32)
+    (hP : ∀ p ∈ next.val, p.val < termLen ck.en.t.scope)
+    (hcl : inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
+      next (ck, i, dom, body) >>= (fun (x0, x1, x2) => Result.ok ((x0, x1), x2)) = .ok out)
+    (hp : EnginePhysOK rows ck.en) (hdom : dom.val < termLen ck.en.t.scope) :
+    CkStep rows ck out.1.2 ∧ (∀ v, out.1.1 = .Ok (some v) → v.val < termLen out.1.2.en.t.scope) ∧
+      ∀ p ∈ out.2.val, p.val < termLen out.1.2.en.t.scope := by
+  obtain ⟨⟨r, ck1, c⟩, h1, hcl⟩ := bind_eq_ok hcl
+  cases Result.ok_injective hcl
+  dsimp only
+  unfold inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at h1
+  reduce_lets h1
+  split at h1
+  · obtain ⟨val, hval, h1⟩ := bind_eq_ok h1
+    cases Result.ok_injective h1
+    refine ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, fun v hv => ?_, hP⟩
+    cases hv
+    exact hP _ (List.mem_of_getElem? (Layered.Nbe.vec_index hval))
+  · obtain ⟨⟨a1, ck2⟩, h2, h1⟩ := bind_eq_ok h1
+    obtain ⟨hp2, hpre2, henv2, ha1⟩ := unannotated_phys_frame hp hdom h2
+    have hs2 : CkStep rows ck ck2 := ⟨hp2, hpre2, henv2⟩
+    obtain ⟨⟨r3, ck3⟩, h3, h1⟩ := bind_eq_ok h1
+    obtain ⟨hs3, hr3⟩ := checker_checked_local_step hp2 ha1 h3
+    have hle := (hs2.trans hs3).termLen_le hp
+    cases r3 with
+    | Err _ =>
+      cases Result.ok_injective h1
+      exact ⟨hs2.trans hs3, fun _ hv => (by cases hv), fun p hp' => by have := hP p hp'; omega⟩
+    | Ok v =>
+      cases Result.ok_injective h1
+      exact ⟨hs2.trans hs3, fun v' hv => by cases hv; exact hr3 v rfl,
+        fun p hp' => by have := hP p hp'; omega⟩
+
+/-- What `minor_premise_loop` returns: a refusal, or the minor premise with the recursive fields. -/
+private def MinorLoopPost (rows : U32 → Option env.Decl) (c : check.Checker) :
+    _root_.Sum ((core.result.Result (U32 × alloc.vec.Vec U32 ×
+      alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic)) ×
+      check.Checker) (U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32) × check.Checker) →
+    Prop
+  | .inl (r, ck') => CkStep rows c ck' ∧ ∀ x, r ≠ .Ok x
+  | .inr (v, rec, ck') => CkStep rows c ck' ∧ v.val < termLen ck'.en.t.scope ∧
+      ∀ en ∈ rec.val, RecEntryIn (termLen ck'.en.t.scope) en
+
+set_option maxHeartbeats 1000000 in
+private theorem minor_premise_loop_frame {rows : U32 → Option env.Decl}
+    (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
+    ∀ (c : check.Checker) (c1 : inductive.Ctor) (fields : alloc.vec.Vec U32) (ret : U32) (idx : Usize)
+      (is : alloc.vec.Vec U32) (cf cv cv1 mt mt1 : U32) (ihs : alloc.vec.Vec U32)
+      (recursive : alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))
+      (opened : alloc.vec.Vec U32) (s : Slice U32)
+      (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter U32) (core.slice.iter.Iter (Option (U32 × Usize))))
+      (i : U32) (s1 : Str) (s2 : Slice scope_backend.PackedNode) (s3 : Slice (Std.Array U32 2#usize))
+      (s4 : Slice env.DeclMeta) (e : env.Environment) (c2 : synthetic.Context)
+      (s5 : Slice scope_backend.PackedNode) (s6 : Slice (Std.Array U32 2#usize)) (s7 : Slice env.DeclMeta)
+      (e1 : env.Environment) (c3 : synthetic.Context) out,
+      inductive.minor_premise_loop inds params levels motives c c1 fields ret idx is cf cv cv1 mt mt1 ihs
+        recursive opened s iter i s1 s2 s3 s4 e c2 s5 s6 s7 e1 c3 = .ok out →
+      EnginePhysOK rows c.en →
+      (∀ m ∈ motives.val, m.val < termLen c.en.t.scope) → mt1.val < termLen c.en.t.scope →
+      (∀ x ∈ ihs.val, x.val < termLen c.en.t.scope) → (∀ x ∈ fields.val, x.val < termLen c.en.t.scope) →
+      (∀ x ∈ opened.val, x.val < termLen c.en.t.scope) →
+      (∀ en ∈ recursive.val, RecEntryIn (termLen c.en.t.scope) en) →
+      (∀ f ∈ sliceRest iter.fst, f.val < termLen c.en.t.scope) →
+      (∀ o ∈ sliceRest iter.snd, ∀ x n, o = some (x, n) → x.val < termLen c.en.t.scope) →
+      MinorLoopPost rows c out := by
+  partial_induct inductive.minor_premise_loop
+  intro loop ih c c1 fields ret idx is cf cv cv1 mt mt1 ihs recursive opened s iter i s1 s2 s3 s4 e c2 s5 s6
+    s7 e1 c3 out h hp hmot hmt1 hihs hfields hopened hrec hfst hsnd
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  obtain ⟨s8, hs8, h⟩ := bind_eq_ok h
+  rcases zip_slice_next hnext with ⟨rfl, -⟩ | ⟨f, shape, rfl, hfst1, hsnd1⟩
+  · -- the fields are exhausted: bind the hypotheses and the fields, open the minor premise
+    obtain ⟨⟨mt2, ck⟩, hb1, hs8⟩ := bind_eq_ok hs8
+    obtain ⟨hsb1, hmt2⟩ := checker_bind_step hp (fun v hv => hihs v (by simpa [alloc.vec.Vec.deref] using hv)) hmt1 hb1
+    have hle1 := hsb1.termLen_le hp
+    obtain ⟨⟨mt3, ck1⟩, hb2, hs8⟩ := bind_eq_ok hs8
+    obtain ⟨hsb2, hmt3⟩ := checker_bind_step hsb1.1
+      (fun v hv => by have := hfields v (by simpa [alloc.vec.Vec.deref] using hv); omega) hmt2 hb2
+    have hle2 := hsb2.termLen_le hsb1.1
+    obtain ⟨⟨r, ck2⟩, hcl, hs8⟩ := bind_eq_ok hs8
+    obtain ⟨hs3, hr3⟩ := checker_checked_local_step hsb2.1 hmt3 hcl
+    have hle3 := hs3.termLen_le hsb2.1
+    have hs13 := (hsb1.trans hsb2).trans hs3
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hs8
+      cases Result.ok_injective h
+      exact ⟨hs13, fun _ hr => by cases hr⟩
+    | Ok val =>
+      cases Result.ok_injective hs8
+      cases Result.ok_injective h
+      exact ⟨hs13, hr3 val rfl, fun en hen => (hrec en hen).mono (by omega)⟩
+  · have hf : f.val < termLen c.en.t.scope := hfst f (by rw [hfst1]; exact List.mem_cons_self ..)
+    have hfst' : ∀ f' ∈ sliceRest iter1.fst, f'.val < termLen c.en.t.scope :=
+      fun f' hf' => hfst f' (by rw [hfst1]; exact List.mem_cons_of_mem _ hf')
+    have hshape : ∀ x n, shape = some (x, n) → x.val < termLen c.en.t.scope :=
+      hsnd shape (by rw [hsnd1]; exact List.mem_cons_self ..)
+    have hsnd' : ∀ o ∈ sliceRest iter1.snd, ∀ x n, o = some (x, n) → x.val < termLen c.en.t.scope :=
+      fun o ho => hsnd o (by rw [hsnd1]; exact List.mem_cons_of_mem _ ho)
+    reduce_lets hs8
+    obtain ⟨s9, hs9, hs8'⟩ := bind_eq_ok hs8
+    -- the step: `inl` continues the walk at a checker step with the invariant, `inr` refuses
+    have step : match s9 with
+        | .inl (ck', ihs', rec', iter', f') => CkStep rows c ck' ∧ iter' = iter1 ∧ f' = f ∧
+            (∀ x ∈ ihs'.val, x.val < termLen ck'.en.t.scope) ∧
+            (∀ en ∈ rec'.val, RecEntryIn (termLen ck'.en.t.scope) en)
+        | .inr (r, ck') => CkStep rows c ck' ∧ ∀ x, r ≠ .Ok x := by
+      cases shape with
+      | none =>
+        cases Result.ok_injective hs9
+        exact ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, rfl, rfl, hihs, hrec⟩
+      | some p1 =>
+        obtain ⟨shape1, nargs⟩ := p1
+        have hsh1 := hshape shape1 nargs rfl
+        reduce_lets hs9
+        obtain ⟨⟨r, ck⟩, htel, hs9⟩ := bind_eq_ok hs9
+        obtain ⟨hst, hrt⟩ := checker_telescope_loop_frame (rows := rows) _
+          (fun (next : alloc.vec.Vec U32) (ck : check.Checker) => ∀ p ∈ next.val, p.val < termLen ck.en.t.scope)
+          (fun next ck i dom body out hP hcl hp' hdom _ => minor_premise_closure_frame next ck i dom body out hP
+            hcl hp' hdom)
+          (fun next ck ck' hP hp' hs p hp'' => by have := hP p hp''; have := hs.termLen_le hp'; omega)
+          _ _ _ _ _ htel hp hsh1 (fun v hv => by simp [alloc.vec.Vec.new] at hv) hopened
+        dsimp only at hst hrt
+        have hlet := hst.termLen_le hp
+        obtain ⟨s10, hs10, hs9⟩ := bind_eq_ok hs9
+        have step10 : match s10 with
+            | .inl (r, ck') => CkStep rows c ck' ∧ ∀ x, r ≠ .Ok x
+            | .inr (ck', ihs', rec', iter', f') => CkStep rows c ck' ∧ iter' = iter1 ∧ f' = f ∧
+                (∀ x ∈ ihs'.val, x.val < termLen ck'.en.t.scope) ∧
+                (∀ en ∈ rec'.val, RecEntryIn (termLen ck'.en.t.scope) en) := by
+          cases r with
+          | Err _ => cases Result.ok_injective hs10; exact ⟨hst, fun _ hr => by cases hr⟩
+          | Ok val =>
+            obtain ⟨values, family⟩ := val
+            obtain ⟨hvals, hfam⟩ := hrt values family rfl
+            reduce_lets hs10
+            obtain ⟨i3, -, hs10⟩ := bind_eq_ok hs10
+            obtain ⟨s11, hs11, hs10⟩ := bind_eq_ok hs10
+            have step11 : match s11 with
+                | .inl (r, ck') => CkStep rows c ck' ∧ ∀ x, r ≠ .Ok x
+                | .inr (ck', ihs', rec', iter', f') => CkStep rows c ck' ∧ iter' = iter1 ∧ f' = f ∧
+                    (∀ x ∈ ihs'.val, x.val < termLen ck'.en.t.scope) ∧
+                    (∀ en ∈ rec'.val, RecEntryIn (termLen ck'.en.t.scope) en) := by
+              reduce_lets hs11
+              split at hs11
+              · obtain ⟨e2, -, hs11⟩ := bind_eq_ok hs11
+                cases Result.ok_injective hs11
+                exact ⟨hst, fun _ hr => by cases hr⟩
+              · obtain ⟨s12, hs12, hs11⟩ := bind_eq_ok hs11
+                have hs12v := Layered.Check.vec_index_from hs12
+                obtain ⟨xs, hxs, hs11⟩ := bind_eq_ok hs11
+                have hxsv : xs.val = s12.val := by
+                  have hsp := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 s12 (fun _ _ => rfl)
+                  rw [hxs, WP.spec_ok] at hsp
+                  exact (congrArg Slice.val hsp).symm
+                have hxsb : ∀ x ∈ xs.val, x.val < termLen ck.en.t.scope := fun x hx => by
+                  rw [hxsv, hs12v.1] at hx; exact hvals x (List.mem_of_mem_drop hx)
+                obtain ⟨⟨o1, ck1⟩, hia, hs11⟩ := bind_eq_ok hs11
+                obtain ⟨hck1, hidx⟩ := ind_app_frame hst.1 hfam hia
+                subst ck1
+                obtain ⟨r1, hr1, hs11⟩ := bind_eq_ok hs11
+                obtain ⟨s13, hs13, hs11⟩ := bind_eq_ok hs11
+                have step13 : match s13 with
+                    | .inl (r, ck') => CkStep rows c ck' ∧ ∀ x, r ≠ .Ok x
+                    | .inr (ck', ihs', rec', iter', f') => CkStep rows c ck' ∧ iter' = iter1 ∧ f' = f ∧
+                        (∀ x ∈ ihs'.val, x.val < termLen ck'.en.t.scope) ∧
+                        (∀ en ∈ rec'.val, RecEntryIn (termLen ck'.en.t.scope) en) := by
+                  cases o1 with
+                  | none =>
+                    simp only [core.option.Option.ok_or] at hr1
+                    cases Result.ok_injective hr1
+                    obtain ⟨e3, -, hs13⟩ := bind_eq_ok hs13
+                    cases Result.ok_injective hs13
+                    exact ⟨hst, fun _ hr => by cases hr⟩
+                  | some val1 =>
+                    simp only [core.option.Option.ok_or] at hr1
+                    cases Result.ok_injective hr1
+                    obtain ⟨idx1, is1⟩ := val1
+                    have his1 := hidx idx1 is1 rfl
+                    reduce_lets hs13
+                    obtain ⟨i5, hi5, hs13⟩ := bind_eq_ok hs13
+                    have hi5b : i5.val < termLen ck.en.t.scope := by
+                      have := hmot i5 (slice_index_mem_fact c.en.t hi5); omega
+                    have ht := hst.1.terms.terms
+                    have hn := hst.1.names.tNames
+                    obtain ⟨⟨m, t⟩, ha1, hs13⟩ := bind_eq_ok hs13
+                    obtain ⟨ht1, hn1, hpre1, hm⟩ := terms_apps_phys_frame ht hn ha1
+                    obtain ⟨⟨fx, t1⟩, ha2, hs13⟩ := bind_eq_ok hs13
+                    obtain ⟨ht2, hn2, hpre2, -⟩ := terms_apps_phys_frame ht1 hn1 ha2
+                    obtain ⟨⟨it, t2⟩, ha3, hs13⟩ := bind_eq_ok hs13
+                    obtain ⟨ht3, hn3, hpre3, hit⟩ := terms_app_phys_frame ht2 hn2 ha3
+                    have hsW := ckStep_withTerms hst.1 ht3 hn3 (hpre1.trans (hpre2.trans hpre3))
+                    have hleW : termLen ck.en.t.scope ≤ termLen t2.scope := hsW.termLen_le hst.1
+                    obtain ⟨⟨it1, ck2⟩, hb, hs13⟩ := bind_eq_ok hs13
+                    obtain ⟨hsb, hit1⟩ := checker_bind_step hsW.1
+                      (fun v hv => by
+                        have := hxsb v (by simpa [alloc.vec.Vec.deref] using hv)
+                        change v.val < termLen t2.scope; omega) hit hb
+                    have hleb : termLen t2.scope ≤ termLen ck2.en.t.scope := hsb.termLen_le hsW.1
+                    obtain ⟨⟨r2, ck3⟩, hcl, hs13⟩ := bind_eq_ok hs13
+                    obtain ⟨hs3, hr3⟩ := checker_checked_local_step hsb.1 hit1 hcl
+                    have hle3 := hs3.termLen_le hsb.1
+                    have hsall := ((hst.trans hsW).trans hsb).trans hs3
+                    cases r2 with
+                    | Err _ => cases Result.ok_injective hs13; exact ⟨hsall, fun _ hr => by cases hr⟩
+                    | Ok val2 =>
+                      obtain ⟨ihs1, hpush1, hs13⟩ := bind_eq_ok hs13
+                      obtain ⟨rec1, hpush2, hs13⟩ := bind_eq_ok hs13
+                      cases Result.ok_injective hs13
+                      have hp1v := vec_push_val_phys hpush1
+                      have hp2v := vec_push_val_phys hpush2
+                      refine ⟨hsall, rfl, rfl, fun x hx => ?_, fun en hen => ?_⟩
+                      · rw [hp1v, List.mem_append, List.mem_singleton] at hx
+                        rcases hx with hx | hx
+                        · have := hihs x hx; omega
+                        · subst hx; exact hr3 _ rfl
+                      · rw [hp2v, List.mem_append, List.mem_singleton] at hen
+                        rcases hen with hen | hen
+                        · exact (hrec en hen).mono (by omega)
+                        · subst hen
+                          exact ⟨by change f.val < _; omega, fun x hx => by have := his1 x hx; omega,
+                            fun x hx => by have := hxsb x hx; omega⟩
+                cases s13 with
+                | inl p => cases Result.ok_injective hs11; exact step13
+                | inr p => cases Result.ok_injective hs11; exact step13
+            cases s11 with
+            | inl p => cases Result.ok_injective hs10; exact step11
+            | inr p => cases Result.ok_injective hs10; exact step11
+        cases s10 with
+        | inl p => cases Result.ok_injective hs9; exact step10
+        | inr p => cases Result.ok_injective hs9; exact step10
+    cases s9 with
+    | inr p1 =>
+      reduce_lets hs8'
+      cases Result.ok_injective hs8'
+      reduce_lets h
+      cases Result.ok_injective h
+      obtain ⟨r, ck'⟩ := p1
+      exact step
+    | inl t =>
+      obtain ⟨ck', ihs', rec', iter', f'⟩ := t
+      obtain ⟨hs', rfl, rfl, hihs', hrec'⟩ := step
+      reduce_lets hs8'
+      obtain ⟨opened1, hpush, hs8'⟩ := bind_eq_ok hs8'
+      cases Result.ok_injective hs8'
+      have hpv := vec_push_val_phys hpush
+      have hle' := hs'.termLen_le hp
+      reduce_lets h
+      have hpost := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hs'.1
+        (fun m hm => by have := hmot m hm; omega) (by omega) hihs'
+        (fun x hx => by have := hfields x hx; omega)
+        (fun x hx => by
+          rw [hpv, List.mem_append, List.mem_singleton] at hx
+          rcases hx with hx | rfl
+          · have := hopened x hx; omega
+          · omega) hrec' (fun f' hf' => by have := hfst' f' hf'; omega)
+        (fun o ho x n hxn => by have := hsnd' o ho x n hxn; omega)
+      cases out with
+      | inl p => obtain ⟨r, ck''⟩ := p; exact ⟨hs'.trans hpost.1, hpost.2⟩
+      | inr p => obtain ⟨v, rec'', ck''⟩ := p; exact ⟨hs'.trans hpost.1, hpost.2⟩
 
 /-- S6.3b `minor_premise`: chains `ctor_fields_phys_frame`, `constant(c.d.name, levels)`
 (`inductive.rs:1789`), and `ck.telescope(shape, ...)` (`:1801`) for one constructor, preserving
@@ -1747,9 +2429,183 @@ theorem minor_premise_phys_frame {rows : U32 → Option env.Decl} {ck ck' : chec
       ∀ entry ∈ recArgs.val, entry.1.val < termLen ck'.en.t.scope ∧
         (∀ x ∈ entry.2.2.1.val, x.val < termLen ck'.en.t.scope) ∧
         (∀ x ∈ entry.2.2.2.val, x.val < termLen ck'.en.t.scope) := by
-  sorry
+  suffices CkStep rows ck ck' ∧ ∀ m fs recArgs, r = .Ok (m, fs, recArgs) →
+      m.val < termLen ck'.en.t.scope ∧ (∀ f ∈ fs.val, f.val < termLen ck'.en.t.scope) ∧
+      ∀ entry ∈ recArgs.val, RecEntryIn (termLen ck'.en.t.scope) entry from
+    ⟨this.1.1, this.1.2.1, this.1.2.2, fun m fs ra h => let ⟨a, b, c⟩ := this.2 m fs ra h; ⟨a, b, c⟩⟩
+  unfold inductive.minor_premise at hcall
+  obtain ⟨⟨r1, ck1⟩, h1, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hp1, hpre1, henv1, hr1⟩ := ctor_fields_phys_frame hp hc.1 hps h1
+  have hs1 : CkStep rows ck ck1 := ⟨hp1, hpre1, henv1⟩
+  have hle1 := hs1.termLen_le hp
+  have hlel1 := (terms_prefix_lens hp.terms.terms hp1.terms.terms hpre1).2
+  cases r1 with
+  | Err _ => cases Result.ok_injective hcall; exact ⟨hs1, fun _ _ _ hr => by cases hr⟩
+  | Ok val =>
+    obtain ⟨fields, ret⟩ := val
+    obtain ⟨hfs, hret⟩ := hr1 fields ret rfl
+    reduce_lets hcall
+    split at hcall
+    · obtain ⟨e, -, hcall⟩ := bind_eq_ok hcall
+      cases Result.ok_injective hcall
+      exact ⟨hs1, fun _ _ _ hr => by cases hr⟩
+    · obtain ⟨⟨o, ck2⟩, hia, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨hck2, hidx⟩ := ind_app_frame hp1 hret hia
+      subst ck2
+      obtain ⟨r2, hr2, hcall⟩ := bind_eq_ok hcall
+      cases o with
+      | none =>
+        simp only [core.option.Option.ok_or] at hr2
+        cases Result.ok_injective hr2
+        obtain ⟨e1, -, hcall⟩ := bind_eq_ok hcall
+        cases Result.ok_injective hcall
+        exact ⟨hs1, fun _ _ _ hr => by cases hr⟩
+      | some val1 =>
+        simp only [core.option.Option.ok_or] at hr2
+        cases Result.ok_injective hr2
+        obtain ⟨idx, is⟩ := val1
+        have his := hidx idx is rfl
+        reduce_lets hcall
+        have ht := hp1.terms.terms
+        have hn := hp1.names.tNames
+        have hN : c.d.«name».val < arenaLen ck1.en.env.names := by rw [henv1]; exact hc.2
+        obtain ⟨⟨cf, t⟩, hcst, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨ht1, hn1, hpre1', hcf⟩ := terms_constant_phys_frame ht hn hN hcst
+        obtain ⟨⟨cv, t1⟩, ha1, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨ht2, hn2, hpre2, hcv⟩ := terms_apps_phys_frame ht1 hn1 ha1
+        obtain ⟨⟨cv1, t2⟩, ha2, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨ht3, hn3, hpre3, hcv1⟩ := terms_apps_phys_frame ht2 hn2 ha2
+        obtain ⟨i2, hi2, hcall⟩ := bind_eq_ok hcall
+        have hi2b : i2.val < termLen ck.en.t.scope := hmot i2 (slice_index_mem_fact ck.en.t hi2)
+        obtain ⟨⟨mt, t3⟩, ha3, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨ht4, hn4, hpre4, hmt⟩ := terms_apps_phys_frame ht3 hn3 ha3
+        obtain ⟨⟨mt1, t4⟩, ha4, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨ht5, hn5, hpre5, hmt1⟩ := terms_app_phys_frame ht4 hn4 ha4
+        have hpre15 : TermsPrefix ck1.en.t t4 := hpre1'.trans (hpre2.trans (hpre3.trans (hpre4.trans hpre5)))
+        have hsW := ckStep_withTerms hp1 ht5 hn5 hpre15
+        have hleW : termLen ck1.en.t.scope ≤ termLen t4.scope := hsW.termLen_le hp1
+        obtain ⟨opened, hop, hcall⟩ := bind_eq_ok hcall
+        have hopv : opened.val = params.val := by
+          have hsp := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 params (fun _ _ => rfl)
+          rw [hop, WP.spec_ok] at hsp
+          exact (congrArg Slice.val hsp).symm
+        obtain ⟨i3, hi3, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
+        unfold core.slice.Slice.iter at hi3
+        cases Result.ok_injective hi3
+        simp only [core.iter.traits.iterator.Iterator.zip.trait_default,
+          core.iter.traits.iterator.Iterator.zip.default,
+          SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
+        cases Result.ok_injective hiter
+        obtain ⟨s3, hloop, hcall⟩ := bind_eq_ok hcall
+        have hpost := minor_premise_loop_frame (rows := rows) inds params levels motives _ _ _ _ _ _ _ _ _ _ _ _ _
+          _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hloop hsW.1
+          (fun m hm => by have := hmot m hm; change m.val < termLen t4.scope; omega)
+          (by change mt1.val < termLen t4.scope; exact hmt1)
+          (fun x hx => by simp [alloc.vec.Vec.new] at hx)
+          (fun x hx => by have := hfs x hx; change x.val < termLen t4.scope; omega)
+          (fun x hx => by rw [hopv] at hx; have := hps x hx; change x.val < termLen t4.scope; omega)
+          (fun en hen => by simp [alloc.vec.Vec.new] at hen)
+          (fun f hf => by have := hfs f (by simpa [sliceRest, alloc.vec.Vec.deref] using hf)
+                          change f.val < termLen t4.scope; omega)
+          (fun o ho x n hxn => by
+            have := hsh o (by simpa [sliceRest] using ho) x n hxn
+            change x.val < termLen t4.scope; omega)
+        cases s3 with
+        | inl p =>
+          obtain ⟨r', ck''⟩ := p
+          reduce_lets hcall
+          cases Result.ok_injective hcall
+          exact ⟨(hs1.trans hsW).trans hpost.1, fun _ _ _ hr => absurd hr (hpost.2 _)⟩
+        | inr t5 =>
+          obtain ⟨i4, v, ck3⟩ := t5
+          reduce_lets hcall
+          cases Result.ok_injective hcall
+          obtain ⟨hs3, hi4, hv⟩ := hpost
+          have hle3 : termLen t4.scope ≤ _ := hs3.termLen_le hsW.1
+          exact ⟨(hs1.trans hsW).trans hs3, fun m fs ra hr => by
+            cases hr
+            exact ⟨hi4, fun f hf => by have := hfs f hf; omega, hv⟩⟩
 
-/-- S6.3 `minor_premises`: iterates `minor_premise_phys_frame` across every constructor. -/
+private theorem minor_premises_loop_frame {rows : U32 → Option env.Decl}
+    (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
+    ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ctor)
+        (core.slice.iter.Iter (alloc.vec.Vec (Option (U32 × Usize)))))
+      (ck : check.Checker) (minors : alloc.vec.Vec U32)
+      (cargs : alloc.vec.Vec (alloc.vec.Vec U32 ×
+        alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))) out,
+      inductive.minor_premises_loop inds params levels motives iter ck minors cargs = .ok out →
+      EnginePhysOK rows ck.en →
+      (∀ c ∈ sliceRest iter.fst, CtorHandlesIn ck.en.t c ∧ c.d.«name».val < arenaLen ck.en.env.names) →
+      (∀ sh ∈ sliceRest iter.snd, ∀ o ∈ sh.val, ∀ e n, o = some (e, n) → e.val < termLen ck.en.t.scope) →
+      (∀ ind ∈ inds.val, IndHandlesIn ck.en.t ind) →
+      (∀ p ∈ params.val, p.val < termLen ck.en.t.scope) →
+      (∀ l ∈ levels.val, l.val < arenaLen ck.en.t.u.levels) →
+      (∀ m ∈ motives.val, m.val < termLen ck.en.t.scope) →
+      (∀ m ∈ minors.val, m.val < termLen ck.en.t.scope) →
+      (∀ ca ∈ cargs.val, CaIn (termLen ck.en.t.scope) ca) →
+      minors.val.length = cargs.val.length →
+      CkStep rows ck out.2 ∧ ∀ ms cas, out.1 = .Ok (ms, cas) →
+        ms.val.length = minors.val.length + ((sliceRest iter.fst).zip (sliceRest iter.snd)).length ∧
+        cas.val.length = ms.val.length ∧
+        (∀ m ∈ ms.val, m.val < termLen out.2.en.t.scope) ∧
+        ∀ ca ∈ cas.val, CaIn (termLen out.2.en.t.scope) ca := by
+  partial_induct inductive.minor_premises_loop
+  intro loop ih iter ck minors cargs out h hp hcs hshs hinds hps hls hmot hms hcas hlen
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases zip_slice_next hnext with ⟨rfl, hnil⟩ | ⟨c, sh, rfl, hfst, hsnd⟩
+  · cases Result.ok_injective h
+    refine ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, fun ms cas hr => ?_⟩
+    cases hr
+    refine ⟨?_, hlen.symm, hms, hcas⟩
+    rcases hnil with h0 | h0 <;> simp [h0]
+  · have hc := hcs c (by rw [hfst]; exact List.mem_cons_self ..)
+    have hsh := hshs sh (by rw [hsnd]; exact List.mem_cons_self ..)
+    reduce_lets h
+    obtain ⟨⟨r1, ck1⟩, h1, h⟩ := bind_eq_ok h
+    obtain ⟨hp1, hpre1, henv1, hr1⟩ := minor_premise_phys_frame hp hc
+      (fun o ho => hsh o (by simpa [alloc.vec.Vec.deref] using ho)) hinds hps hls hmot h1
+    have hs1 : CkStep rows ck ck1 := ⟨hp1, hpre1, henv1⟩
+    have hle1 := hs1.termLen_le hp
+    have hlel1 := (terms_prefix_lens hp.terms.terms hp1.terms.terms hpre1).2
+    cases r1 with
+    | Err _ => cases Result.ok_injective h; exact ⟨hs1, fun _ _ hr => by cases hr⟩
+    | Ok val =>
+      obtain ⟨minor, fields, recursive⟩ := val
+      obtain ⟨hmin, hfsb, hrecb⟩ := hr1 _ _ _ rfl
+      reduce_lets h
+      obtain ⟨minors1, hpm, h⟩ := bind_eq_ok h
+      obtain ⟨cargs1, hpc, h⟩ := bind_eq_ok h
+      have hpmv := vec_push_val_phys hpm
+      have hpcv := vec_push_val_phys hpc
+      obtain ⟨hs2, hr2⟩ := ih _ _ _ _ _ h hp1
+        (fun c' hc' => by
+          obtain ⟨h1', h2'⟩ := hcs c' (by rw [hfst]; exact List.mem_cons_of_mem _ hc')
+          exact ⟨declHandlesIn_of_prefix h1' hp.terms.terms hp1.terms.terms hpre1, by rw [henv1]; exact h2'⟩)
+        (fun sh' hsh' o ho e n hon => by
+          have := hshs sh' (by rw [hsnd]; exact List.mem_cons_of_mem _ hsh') o ho e n hon; omega)
+        (fun ind hind => declHandlesIn_of_prefix (hinds ind hind) hp.terms.terms hp1.terms.terms hpre1)
+        (fun p hp' => by have := hps p hp'; omega) (fun l hl => by have := hls l hl; omega)
+        (fun m hm => by have := hmot m hm; omega)
+        (fun m hm => by
+          rw [hpmv, List.mem_append, List.mem_singleton] at hm
+          rcases hm with hm | rfl
+          · have := hms m hm; omega
+          · exact hmin)
+        (fun ca hca => by
+          rw [hpcv, List.mem_append, List.mem_singleton] at hca
+          rcases hca with hca | rfl
+          · exact (hcas ca hca).mono hle1
+          · exact ⟨hfsb, hrecb⟩)
+        (by simp [hpmv, hpcv, hlen])
+      refine ⟨hs1.trans hs2, fun ms cas hr => ?_⟩
+      obtain ⟨hl1, hl2, hl3, hl4⟩ := hr2 ms cas hr
+      refine ⟨?_, hl2, hl3, hl4⟩
+      rw [hl1, hpmv, hfst, hsnd, List.length_append, List.length_singleton, List.zip_cons_cons,
+        List.length_cons]
+      omega
+
+/-- S6.3 `minor_premises`: iterates `minor_premise_phys_frame` over each constructor–shape pair. -/
 theorem minor_premises_phys_frame {ck ck' : check.Checker}
     {ctors : Slice inductive.Ctor}
     {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
@@ -1769,73 +2625,37 @@ theorem minor_premises_phys_frame {ck ck' : check.Checker}
     (hcall : inductive.minor_premises ck ctors shapes inds params levels motives = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ ms cargs, r = .Ok (ms, cargs) →
-      ms.val.length = ctors.val.length ∧ cargs.val.length = ctors.val.length ∧
+      ms.val.length = (ctors.val.zip shapes.val).length ∧ cargs.val.length = ms.val.length ∧
       (∀ m ∈ ms.val, m.val < termLen ck'.en.t.scope) ∧
       ∀ ca ∈ cargs.val,
         (∀ f ∈ ca.1.val, f.val < termLen ck'.en.t.scope) ∧
         ∀ entry ∈ ca.2.val, entry.1.val < termLen ck'.en.t.scope ∧
           (∀ x ∈ entry.2.2.1.val, x.val < termLen ck'.en.t.scope) ∧
           (∀ x ∈ entry.2.2.2.val, x.val < termLen ck'.en.t.scope) := by
-  sorry
-
-section
-
-open Leap.Refinement.Fixpoint
-
-private theorem terms_apps_loop_phys_frame
-    (names : verified_arena.Arena (alloc.sync.Arc Str)) :
-    ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (f : U32) (out : U32 × term.Terms),
-      term.Terms.apps_loop iter t f = .ok out → TermsPhysOK t → TermNamesIn t names →
-      TermsPhysOK out.2 ∧ TermNamesIn out.2 names ∧ TermsPrefix t out.2 ∧
-      (f.val < termLen t.scope → out.1.val < termLen out.2.scope) := by
-  partial_induct term.Terms.apps_loop
-  intro loop ih iter t f out h ht hn
-  obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
-  cases o with
-  | none =>
-    cases Result.ok_injective h
-    exact ⟨ht, hn, Layered.Check.TermsPrefix.refl _, id⟩
-  | some a =>
-    obtain ⟨⟨f1, t1⟩, happ, h⟩ := bind_eq_ok h
-    obtain ⟨ht1, hn1, hpre1, hf1⟩ := terms_app_phys_frame ht hn happ
-    obtain ⟨ht2, hn2, hpre2, hf2⟩ := ih _ _ _ _ h ht1 hn1
-    exact ⟨ht2, hn2, hpre1.trans hpre2, fun _ => hf2 hf1⟩
-
-/-- `Terms.apps` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix`; its result is in range
-when its head is. -/
-theorem terms_apps_phys_frame {t t' : term.Terms}
-    {names : verified_arena.Arena (alloc.sync.Arc Str)} {f e : U32} {args : Slice U32}
-    (ht : TermsPhysOK t) (hn : TermNamesIn t names)
-    (hcall : term.Terms.apps t f args = .ok (e, t')) :
-    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧
-      (f.val < termLen t.scope → e.val < termLen t'.scope) := by
-  unfold term.Terms.apps at hcall
-  obtain ⟨iter, _, hcall⟩ := bind_eq_ok hcall
-  exact terms_apps_loop_phys_frame names _ _ _ _ hcall ht hn
-
-private theorem prefix_lens {t t' : term.Terms} (ht : TermsPhysOK t) (ht' : TermsPhysOK t')
-    (hpre : TermsPrefix t t') :
-    termLen t.scope ≤ termLen t'.scope ∧ arenaLen t.u.levels ≤ arenaLen t'.u.levels := by
-  refine ⟨termLen_le_of_prefix ht.store.terms.store ht'.store.terms.store hpre, ?_⟩
-  have := hpre.levels.length_le
-  rwa [arenaVals_length ht.levels.mem, arenaVals_length ht'.levels.mem] at this
+  unfold inductive.minor_premises at hcall
+  obtain ⟨i, hi, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
+  unfold core.slice.Slice.iter at hi
+  cases Result.ok_injective hi
+  simp only [core.iter.traits.iterator.Iterator.zip.trait_default,
+    core.iter.traits.iterator.Iterator.zip.default,
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
+  cases Result.ok_injective hiter
+  obtain ⟨⟨hp', hpre, henv⟩, hr⟩ := minor_premises_loop_frame (rows := rows) inds params levels motives
+    _ _ _ _ _ hcall hp (fun c hc => hctors c (by simpa [sliceRest] using hc))
+    (fun sh hsh' => hsh sh (by simpa [sliceRest] using hsh')) hinds hps hls hmot
+    (fun m hm => by simp [alloc.vec.Vec.new] at hm) (fun ca hca => by simp [alloc.vec.Vec.new] at hca) rfl
+  refine ⟨hp', hpre, henv, fun ms cas h => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := hr ms cas h
+  exact ⟨by simpa [alloc.vec.Vec.new, sliceRest] using h1, h2, h3, fun ca hca => h4 ca hca⟩
 
 private theorem RecursorsWF.grow {t t' : term.Terms} {N : Nat} {recs : inductive.Recursors}
     (h : RecursorsWF t N recs) (ht : TermsPhysOK t) (ht' : TermsPhysOK t') (hpre : TermsPrefix t t') :
     RecursorsWF t' N recs := by
-  obtain ⟨hl, hu⟩ := prefix_lens ht ht' hpre
+  obtain ⟨hl, hu⟩ := terms_prefix_lens ht ht' hpre
   exact ⟨h.names, h.universes, fun l hl' => by have := h.levels l hl'; omega,
     fun p hp => by have := h.params p hp; omega, fun m hm => by have := h.motives m hm; omega,
     fun m hm => by have := h.minors m hm; omega⟩
-
-/-- The handle bounds of one recursive-field entry `(f, j, is, xs)` of `Recursors.rule`. -/
-private def RecEntryIn (N : Nat) (entry : U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32) : Prop :=
-  entry.1.val < N ∧ (∀ x ∈ entry.2.2.1.val, x.val < N) ∧ (∀ x ∈ entry.2.2.2.val, x.val < N)
-
-private theorem RecEntryIn.mono {N N' : Nat} {entry : U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32}
-    (h : RecEntryIn N entry) (hle : N ≤ N') : RecEntryIn N' entry :=
-  ⟨by have := h.1; omega, fun x hx => by have := h.2.1 x hx; omega,
-    fun x hx => by have := h.2.2 x hx; omega⟩
 
 /-- A checker whose engine terms are replaced by a sound, name-bounded prefix extension keeps
 `EnginePhysOK`. -/
@@ -1898,8 +2718,8 @@ private theorem rule_loop_frame {rows : U32 → Option env.Decl} (self : inducti
     obtain ⟨ht7, hn7, hpre7, hr5⟩ := terms_app_phys_frame ht6 hn6 ha6
     have hpre07 : TermsPrefix ck.en.t t7 :=
       hpre1.trans (hpre2.trans (hpre3.trans (hpre4.trans (hpre5.trans (hpre6.trans hpre7)))))
-    have hle07 := (prefix_lens ht ht7 hpre07).1
-    have hle05 := (prefix_lens ht ht5 (hpre1.trans (hpre2.trans (hpre3.trans (hpre4.trans hpre5))))).1
+    have hle07 := (terms_prefix_lens ht ht7 hpre07).1
+    have hle05 := (terms_prefix_lens ht ht5 (hpre1.trans (hpre2.trans (hpre3.trans (hpre4.trans hpre5))))).1
     obtain ⟨⟨i1, ck1⟩, hb, h⟩ := bind_eq_ok h
     have hpw : EnginePhysOK rows { ck.en with t := t7 } := enginePhysOK_withTerms hp ht7 hn7 hpre07
     obtain ⟨post, hpreb, kept, hi1, keepsNames⟩ := checker_bind_frame (ck := { ck with en := { ck.en with t := t7 } })
@@ -1912,8 +2732,8 @@ private theorem rule_loop_frame {rows : U32 → Option env.Decl} (self : inducti
     obtain ⟨ihs1, hpush, h⟩ := bind_eq_ok h
     have hpushv := vec_push_val_phys hpush
     have hpre01 : TermsPrefix ck.en.t ck1.en.t := hpre07.trans hpreb
-    have hle01 := (prefix_lens ht hp1.terms.terms hpre01).1
-    have hle71 := (prefix_lens ht7 hp1.terms.terms hpreb).1
+    have hle01 := (terms_prefix_lens ht hp1.terms.terms hpre01).1
+    have hle71 := (terms_prefix_lens ht7 hp1.terms.terms hpreb).1
     obtain ⟨hpo, hpreo, henvo, hxo⟩ := ih _ _ _ _ h hp1
       (by rw [henv1]; exact hrecs.grow ht hp1.terms.terms hpre01)
       (fun e he => (hrest e he).mono hle01)
@@ -1971,14 +2791,14 @@ theorem recursors_rule_spec {recs : inductive.Recursors} {ck ck' : check.Checker
   obtain ⟨hpc, hprec, henvc, hihs⟩ := rule_loop_frame (rows := rows) recs _ _ _ _ hloop hp hrecs
     (fun e he => hrec e (by simpa using he)) (fun x hx => by simp [alloc.vec.Vec.new] at hx)
   have htc := hpc.terms.terms
-  have hlec := (prefix_lens ht htc hprec).1
+  have hlec := (terms_prefix_lens ht htc hprec).1
   obtain ⟨⟨rhs, t⟩, ha1, hcall⟩ := bind_eq_ok hcall
   obtain ⟨ht1, hn1, hpre1, hrhs⟩ := terms_apps_phys_frame htc hpc.names.tNames ha1
   obtain ⟨⟨rhs1, t1⟩, ha2, hcall⟩ := bind_eq_ok hcall
   obtain ⟨ht2, hn2, hpre2, hrhs1⟩ := terms_apps_phys_frame ht1 hn1 ha2
   have hpre02 : TermsPrefix c.en.t t1 := hpre1.trans hpre2
-  have hlec2 := (prefix_lens htc ht2 hpre02).1
-  have hle12 := (prefix_lens ht1 ht2 hpre2).1
+  have hlec2 := (terms_prefix_lens htc ht2 hpre02).1
+  have hle12 := (terms_prefix_lens ht1 ht2 hpre2).1
   have hpw : EnginePhysOK rows { c.en with t := t1 } := enginePhysOK_withTerms hpc ht2 hn2 hpre02
   have hrhs1' : rhs1.val < termLen t1.scope := hrhs1 (hrhs (by omega))
   obtain ⟨⟨rhs2, ck1⟩, hb1, hcall⟩ := bind_eq_ok hcall
@@ -1997,16 +2817,6 @@ theorem recursors_rule_spec {recs : inductive.Recursors} {ck ck' : check.Checker
   cases Result.ok_injective hcall
   refine ⟨hp4, hprec.trans (hpre02.trans (hpreb1.trans (hpreb2.trans (hpreb3.trans hpreb4)))),
     by rw [henv4, henv3, henv2, henv1]; exact henvc, rfl, by simp, hr5⟩
-
-/-- The handle bounds of one `ctor_args` entry of `Recursors.rules`. -/
-private def CaIn (N : Nat)
-    (ca : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)) : Prop :=
-  (∀ f ∈ ca.1.val, f.val < N) ∧ ∀ entry ∈ ca.2.val, RecEntryIn N entry
-
-private theorem CaIn.mono {N N' : Nat}
-    {ca : alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32)}
-    (h : CaIn N ca) (hle : N ≤ N') : CaIn N' ca :=
-  ⟨fun f hf => by have := h.1 f hf; omega, fun e he => (h.2 e he).mono hle⟩
 
 private theorem rules_loop_frame {rows : U32 → Option env.Decl} (self : inductive.Recursors)
     (cs : List inductive.Ctor) (b : Bool) (induct : U32) (first : Usize) :
@@ -2050,7 +2860,7 @@ private theorem rules_loop_frame {rows : U32 → Option env.Decl} (self : induct
         (fun e he => hca.2 e (by simpa [alloc.vec.Vec.deref] using he)) hrule
       obtain ⟨rules1, hpush, h⟩ := bind_eq_ok h
       have hpushv := vec_push_val_phys hpush
-      have hle := (prefix_lens hp.terms.terms hp1.terms.terms hpre1).1
+      have hle := (terms_prefix_lens hp.terms.terms hp1.terms.terms hpre1).1
       obtain ⟨hpo, hpreo, henvo, hro⟩ := ih _ _ _ _ h hp1
         (by rw [henv1]; exact hrecs.grow hp.terms.terms hp1.terms.terms hpre1) hcs1
         (fun ca' hca' => (hcas1 ca' hca').mono hle)
@@ -2108,11 +2918,6 @@ theorem recursors_rules_spec {rows : U32 → Option env.Decl} {recs : inductive.
   obtain ⟨hp', hpre, henv, hrl⟩ := rules_specW hp hrecs hargs hcall
   exact ⟨hp', hpre, henv, fun rl h => (hrl rl h).1⟩
 
-private theorem declHandlesIn_grow {t t' : term.Terms} {d : env.Decl} (h : DeclHandlesIn t d)
-    (ht : TermsPhysOK t) (ht' : TermsPhysOK t') (hpre : TermsPrefix t t') : DeclHandlesIn t' d :=
-  envHandlesIn_mono_terms (rows := fun _ => some d) ht.store.terms.store ht'.store.terms.store
-    ht.levels.mem ht'.levels.mem (fun _ _ hd => by cases hd; exact h) hpre 0#u32 d rfl
-
 private theorem declarations_loop_frame {rows : U32 → Option env.Decl} (self : inductive.Recursors)
     (inds : Slice inductive.Ind) (infos : Slice inductive.Info) (ctors : Slice inductive.Ctor)
     (ctorArgs : Slice (alloc.vec.Vec U32 ×
@@ -2154,7 +2959,7 @@ private theorem declarations_loop_frame {rows : U32 → Option env.Decl} (self :
     obtain ⟨⟨ret1, t1⟩, ha2, h⟩ := bind_eq_ok h
     obtain ⟨ht2, hn2, hpre2, hret1⟩ := terms_app_phys_frame ht1 hn1 ha2
     have hpre02 : TermsPrefix ck.en.t t1 := hpre1.trans hpre2
-    have hle02 := (prefix_lens ht ht2 hpre02).1
+    have hle02 := (terms_prefix_lens ht ht2 hpre02).1
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
     have hs1v : s1.val = [info.major] := by
       simp only [lift, Array.to_slice, bind_ok] at hs1
@@ -2167,7 +2972,7 @@ private theorem declarations_loop_frame {rows : U32 → Option env.Decl} (self :
         change v.val < termLen t1.scope
         rw [hs1v, List.mem_singleton] at hv; subst hv; have := hI.major; omega) hret1 hb1
     have hpre01 : TermsPrefix ck.en.t ck1.en.t := hpre02.trans hpreb1
-    have hle01 := (prefix_lens ht hp1.terms.terms hpre01).1
+    have hle01 := (terms_prefix_lens ht hp1.terms.terms hpre01).1
     obtain ⟨⟨ty1, ck2⟩, hb2, h⟩ := bind_eq_ok h
     obtain ⟨hp2, hpreb2, henv2, hty1⟩ := bind_step hp1
       (fun v hv => by have := hI.indices v (by simpa [alloc.vec.Vec.deref] using hv); omega) hty hb2
@@ -2184,13 +2989,13 @@ private theorem declarations_loop_frame {rows : U32 → Option env.Decl} (self :
     have henv05 : ck5.en.env = ck.en.env := by rw [henv5, henv4, henv3, henv2, henv1]
     have hpre05 : TermsPrefix ck.en.t ck5.en.t :=
       hpre01.trans (hpreb2.trans (hpreb3.trans (hpreb4.trans hpreb5)))
-    have hle05 := (prefix_lens ht hp5.terms.terms hpre05).1
+    have hle05 := (terms_prefix_lens ht hp5.terms.terms hpre05).1
     obtain ⟨⟨rules, ck6⟩, hrules, h⟩ := bind_eq_ok h
     obtain ⟨hp6, hpre6, henv6, hrl⟩ := rules_specW (recs := { self with k := b }) hp5
       (by rw [henv05, hN]; exact ⟨hrecs5.names, hrecs5.universes, hrecs5.levels, hrecs5.params,
         hrecs5.motives, hrecs5.minors⟩)
       (fun ca hca => (hcas ca hca).mono hle05) hrules
-    have hle56 := (prefix_lens hp5.terms.terms hp6.terms.terms hpre6).1
+    have hle56 := (terms_prefix_lens hp5.terms.terms hp6.terms.terms hpre6).1
     obtain ⟨mi1, -, h⟩ := bind_eq_ok h
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
     have hi2N : i2.val < N := hrecs.names i2 (slice_index_mem_fact ck.en.t hi2)
@@ -2203,7 +3008,7 @@ private theorem declarations_loop_frame {rows : U32 → Option env.Decl} (self :
     obtain ⟨gen1, hg1, h⟩ := bind_eq_ok h
     have hg1v := vec_push_val_phys hg1
     have hpre06 : TermsPrefix ck.en.t ck6.en.t := hpre05.trans hpre6
-    have hle06 := (prefix_lens ht hp6.terms.terms hpre06).1
+    have hle06 := (terms_prefix_lens ht hp6.terms.terms hpre06).1
     have henv06 : ck6.en.env = ck.en.env := henv6.trans henv05
     obtain ⟨hpo, hpreo, henvo, hleno, hdo⟩ := ih _ _ _ _ _ h hp6
       (hrecs.grow ht hp6.terms.terms hpre06) (by rw [henv06, hN]) (by rw [hsl1, hsl])
@@ -2218,7 +3023,7 @@ private theorem declarations_loop_frame {rows : U32 → Option env.Decl} (self :
         rw [hg1v, List.mem_append, List.mem_singleton] at hd
         rcases hd with hd | rfl
         · obtain ⟨h1, h2⟩ := hgen d hd
-          exact ⟨declHandlesIn_grow h1 ht hp6.terms.terms hpre06, h2⟩
+          exact ⟨declHandlesIn_of_prefix h1 ht hp6.terms.terms hpre06, h2⟩
         · refine ⟨⟨by simp only; omega, fun r hr => (hrl r hr).1⟩, hi2N, ?_, ?_⟩
           · intro p hp'
             simp only at hp'
@@ -2287,7 +3092,100 @@ theorem recursor_declarations_sim {ck ck' : check.Checker}
     ∀ decls, r = .Ok decls →
       decls.val.length = inds.val.length ∧
       ∀ d ∈ decls.val, DeclHandlesIn ck'.en.t d ∧ DeclNamesIn (arenaLen ck'.en.env.names) d := by
-  sorry
+  suffices CkStep rows ck ck' ∧ ∀ decls, r = .Ok decls →
+      decls.val.length = inds.val.length ∧
+      ∀ d ∈ decls.val, DeclHandlesIn ck'.en.t d ∧ DeclNamesIn (arenaLen ck'.en.env.names) d from
+    ⟨this.1.1, this.1.2.1, this.1.2.2, this.2⟩
+  unfold inductive.recursor_declarations at hcall
+  obtain ⟨⟨reclevels, t⟩, hpl, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨ht0, hn0, hpre0, hrl⟩ := terms_param_levels_frame hp.terms.terms hp.names.tNames hrecp hpl
+  have hs0 := ckStep_withTerms hp ht0 hn0 hpre0
+  have hle0 : termLen ck.en.t.scope ≤ termLen t.scope := hs0.termLen_le hp
+  have hlel0 := (terms_prefix_lens hp.terms.terms ht0 hpre0).2
+  obtain ⟨i, hi, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
+  have hmi := slice_index_mem_fact ck.en.t hi
+  obtain ⟨⟨r1, ck1⟩, h1, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨hp1, hpre1, henv1, hr1⟩ := binder_locals_phys_frame hs0.1
+    (by have := (hinds i hmi).1.1; change i.d.ty.val < termLen t.scope; omega) h1
+  have hs1 : CkStep rows _ ck1 := ⟨hp1, hpre1, henv1⟩
+  have hs01 := hs0.trans hs1
+  have hle1 := hs01.termLen_le hp
+  have hlel1 := (terms_prefix_lens hp.terms.terms hp1.terms.terms hs01.2.1).2
+  cases r1 with
+  | Err _ => cases Result.ok_injective hcall; exact ⟨hs01, fun _ hr => by cases hr⟩
+  | Ok val =>
+    obtain ⟨-, hval⟩ := hr1 val rfl
+    reduce_lets hcall
+    obtain ⟨⟨r2, ck2⟩, h2, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨hp2, hpre2, henv2, hr2⟩ := motive_infos_phys_frame hp1
+      (fun ind hind => ⟨declHandlesIn_of_prefix (hinds ind hind).1 hp.terms.terms hp1.terms.terms hs01.2.1,
+        by rw [hs01.2.2]; exact (hinds ind hind).2.1.1⟩)
+      (fun p hp' => hval p (by simpa [alloc.vec.Vec.deref] using hp'))
+      (fun l hl => by have := hls l hl; omega) (by omega) h2
+    have hs2 : CkStep rows ck1 ck2 := ⟨hp2, hpre2, henv2⟩
+    have hs02 := hs01.trans hs2
+    have hle2 := hs02.termLen_le hp
+    have hle12 := hs2.termLen_le hp1
+    have hlel2 := (terms_prefix_lens hp.terms.terms hp2.terms.terms hs02.2.1).2
+    cases r2 with
+    | Err _ => cases Result.ok_injective hcall; exact ⟨hs02, fun _ hr => by cases hr⟩
+    | Ok val1 =>
+      obtain ⟨-, hval1⟩ := hr2 val1 rfl
+      reduce_lets hcall
+      obtain ⟨i2, hi2, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨m, hm, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨motives, hmot, hcall⟩ := bind_eq_ok hcall
+      have hmotv : motives.val = (sliceRest i2).map (·.motive) := by
+        simp only [core.iter.traits.iterator.Iterator.map.default] at hm
+        cases Result.ok_injective hm
+        exact Layered.Check.collect_map_slice (g := fun info : inductive.Info => info.motive)
+          (fun c x => ⟨c, rfl⟩) hmot
+      have hi2r : sliceRest i2 = val1.val := by
+        unfold core.slice.Slice.iter at hi2
+        cases Result.ok_injective hi2
+        simp [sliceRest, alloc.vec.Vec.deref]
+      have hmotb : ∀ x ∈ motives.val, x.val < termLen ck2.en.t.scope := by
+        intro x hx
+        rw [hmotv, hi2r, List.mem_map] at hx
+        obtain ⟨info, hinfo, rfl⟩ := hx
+        exact (hval1 info hinfo).motive
+      obtain ⟨⟨r3, ck3⟩, h3, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨hp3, hpre3, henv3, hr3⟩ := minor_premises_phys_frame hp2
+        (fun c hc => ⟨declHandlesIn_of_prefix (hctors c hc).1 hp.terms.terms hp2.terms.terms hs02.2.1,
+          by rw [hs02.2.2]; exact (hctors c hc).2.1.1⟩)
+        (fun sh hsh' o ho e n hon => by have := hsh sh hsh' o ho e n hon; omega)
+        (fun ind hind => declHandlesIn_of_prefix (hinds ind hind).1 hp.terms.terms hp2.terms.terms hs02.2.1)
+        (fun p hp' => by have := hval p (by simpa [alloc.vec.Vec.deref] using hp'); omega)
+        (fun l hl => by have := hls l hl; omega)
+        (fun x hx => hmotb x (by simpa [alloc.vec.Vec.deref] using hx)) h3
+      have hs3 : CkStep rows ck2 ck3 := ⟨hp3, hpre3, henv3⟩
+      have hs03 := hs02.trans hs3
+      have hle23 := hs3.termLen_le hp2
+      have hle3 := hs03.termLen_le hp
+      cases r3 with
+      | Err _ => cases Result.ok_injective hcall; exact ⟨hs03, fun _ hr => by cases hr⟩
+      | Ok val2 =>
+        obtain ⟨minors, cargs⟩ := val2
+        obtain ⟨-, -, hminb, hcab⟩ := hr3 minors cargs rfl
+        reduce_lets hcall
+        obtain ⟨⟨v, ck4⟩, h4, hcall⟩ := bind_eq_ok hcall
+        cases Result.ok_injective hcall
+        have hN3 : arenaLen ck3.en.env.names = arenaLen ck.en.env.names := by rw [hs03.2.2]
+        have hlelt3 := (terms_prefix_lens ht0 hp3.terms.terms ((hs1.trans hs2).trans hs3).2.1).2
+        obtain ⟨hp4, hpre4, henv4, hlen4, hd4⟩ := recursors_declarations_spec (rows := rows) hp3
+          ⟨fun n hn => by rw [hN3]; exact hrecn n hn,
+           fun u hu => by rw [hN3]; exact hrecp u hu,
+           fun l hl => by have := hrl l (by simpa [alloc.vec.Vec.deref] using hl); omega,
+           fun p hp' => by have := hval p (by simpa [alloc.vec.Vec.deref] using hp'); omega,
+           fun m hm' => by have := hmotb m (by simpa [alloc.vec.Vec.deref] using hm'); omega,
+           fun m hm' => hminb m (by simpa [alloc.vec.Vec.deref] using hm')⟩
+          (fun ind hind => ⟨declHandlesIn_of_prefix (hinds ind hind).1 hp.terms.terms hp3.terms.terms hs03.2.1,
+            by rw [hN3]; exact (hinds ind hind).2⟩)
+          (fun info hinfo => (hval1 info (by simpa [alloc.vec.Vec.deref] using hinfo)).grow hle23)
+          (fun c hc => by rw [hN3]; exact (hctors c hc).2)
+          (fun ca hca => hcab ca (by simpa [alloc.vec.Vec.deref] using hca)) h4
+        exact ⟨hs03.trans ⟨hp4, hpre4, henv4⟩, fun decls hd => by cases hd; exact ⟨hlen4, hd4⟩⟩
 
 /-- S6.7 `without_rules`: strips `rules` from each recursor declaration without altering `name`,
 `params`, `ty`, `unsafe_`, or `partial`. -/
