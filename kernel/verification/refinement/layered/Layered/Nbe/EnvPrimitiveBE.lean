@@ -1986,6 +1986,40 @@ theorem charge_probe_spec {e e' : nbe.Engine} {r : core.result.Result Unit nbe.F
         obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         rw [he1]
 
+/-- `charge_probe_spec` over the twin's pure core: its heartbeat (a poll site) enters through
+`heartbeat_specP`, and the engine moves only in budget, probe, aborted and failure. -/
+theorem charge_probe_specP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+    {e e' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
+    (hq : AllReplies (LegalReply c o) q)
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe e) q = ok (r, e')) :
+    e' = { e with budget := e'.budget, probe := e'.probe, aborted := e'.aborted, failure := e'.failure } := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
+  obtain ⟨⟨r1, e1⟩, q1, hhbT, h⟩ := body_bind_ok h
+  have he1 := (heartbeat_specP hq (bodyAt_of hhbT)).1
+  obtain ⟨h, -⟩ := body_lift_ok h
+  cases r1 with
+  | Err _ =>
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    rw [he1]
+  | Ok _ =>
+    cases hp : e1.probe with
+    | none =>
+      simp [hp] at h
+      obtain ⟨_, rfl⟩ := h
+      rw [he1]
+    | some left =>
+      simp [hp] at h
+      split at h
+      · obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, e2⟩, hfail, h⟩ := bind_eq_ok h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        have hf := engine_fail_spec _ hfail
+        rw [hf, he1]
+      · simp only [lift, bind_ok] at h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        rw [he1]
+
 theorem guarded_spec {T T2 : Type}
     (inst : core.ops.function.FnOnce T2 nbe.Engine ((core.result.Result T nbe.Fail) × nbe.Engine))
     {e e' : nbe.Engine} {f : T2} {r : core.result.Result T nbe.Fail}
