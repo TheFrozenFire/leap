@@ -336,10 +336,11 @@ pub(super) fn to_lcnf_type_full<C: Core>(m: &mut C, ty: Expr, is_module: bool, f
     let names = LcnfTypeNames::new(m);
     let res = to_lcnf_type_go(m, &names, ty, fresh)?;
     if is_module {
-        let old_exp = m.exporting();
-        m.set_exporting(true);
+        // Lean's `withExporting`: the module's exported view, where a definition whose body is not exposed does not
+        // unfold (the exporting flag alone changes the view only in a public scope).
+        let saved = m.enter_view(true);
         let res_exp = to_lcnf_type_go(m, &names, ty, fresh);
-        m.set_exporting(old_exp);
+        m.leave_view(saved);
         if let Some(r2) = res_exp
             && r2 != res
         {
