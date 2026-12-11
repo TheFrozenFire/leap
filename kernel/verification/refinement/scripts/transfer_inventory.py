@@ -5,7 +5,8 @@ The TSV lists body instantiations and source names. BODY levels are the longest
 call paths above Accessors, counting a recursive component once. A SOURCE
 level is the maximum across its instantiations. OTHER lists each reached site
 outside the row-T boundary separately. A conditional equation adds premises
-beyond cursor legality and the flat-base or arena invariants.
+beyond cursor legality and the flat-base or arena invariants. AUXILIARY rows
+are local mutual members and dispatchers, which contribute edges and sites.
 """
 
 import argparse
@@ -31,6 +32,7 @@ class Body:
     calls: set[str] = field(default_factory=set)
     sites: set[str] = field(default_factory=set)
     recursive: bool = False
+    auxiliary: bool = False
 
 
 @dataclass(frozen=True)
@@ -52,11 +54,12 @@ def read_inventory(output: str):
         if tag == "ROOT":
             roots.add(columns[0])
         elif tag == "BODY":
-            name, recursive, sites, calls = columns
+            name, recursive, auxiliary, sites, calls = columns
             raw_bodies[name] = Body(
                 set(calls.split()),
                 {site.removeprefix(SITE_PREFIX) for site in sites.split()},
                 recursive == "true",
+                auxiliary == "true",
             )
         elif tag == "ALIAS":
             alias, target = columns
@@ -88,6 +91,7 @@ def identify_instances(roots, raw_bodies, aliases):
         entry.calls.update(instance(callee) for callee in body.calls if instance(callee) != key)
         entry.sites.update(body.sites)
         entry.recursive |= body.recursive
+        entry.auxiliary |= body.auxiliary
 
     # A forwarding alias is only the name of its target. All callable nodes have a definition.
     for body in bodies.values():
@@ -181,7 +185,8 @@ def write_report(roots, bodies, indexed, unmatched):
         if any(e.kind == "accessor" and e.status == "clean" for e in indexed[name])
     }
     levels = call_levels({name: bodies[name].calls & scoped for name in scoped}, accessors)
-    transfers = scoped - accessors
+    auxiliaries = {name for name in scoped if bodies[name].auxiliary}
+    transfers = scoped - accessors - auxiliaries
     proved = {
         name for name in transfers
         if any(e.kind == "transfer" and e.status == "clean" for e in indexed[name])
@@ -190,6 +195,8 @@ def write_report(roots, bodies, indexed, unmatched):
     for name in transfers:
         sources[source_name(name)].add(name)
 
+    for name in sorted(auxiliaries):
+        print("AUXILIARY", levels[name], name, sep="\t")
     for name in sorted(accessors):
         lemmas = sorted(e.name for e in indexed[name] if e.kind == "accessor" and e.status == "clean")
         print("ACCESSOR", source_name(name), name, *lemmas, sep="\t")
@@ -224,6 +231,7 @@ def write_report(roots, bodies, indexed, unmatched):
     print("SUMMARY", "program_roots", len(roots), sep="\t")
     print("SUMMARY", "reached_instantiations", len(bodies), sep="\t")
     print("SUMMARY", "accessor_instantiations", len(accessors), sep="\t")
+    print("SUMMARY", "transfer_auxiliaries", len(auxiliaries), sep="\t")
     print("SUMMARY", "other_site_instantiations", sum(bool(effects - TRANSFER_SITES) for effects in sites.values()), sep="\t")
     print("SUMMARY", "transfer_instantiations", len(proved), len(transfers), sep="\t")
     print("SUMMARY", "transfer_sources", sources_proved, len(sources), sep="\t")
