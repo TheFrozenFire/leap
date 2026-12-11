@@ -3041,7 +3041,7 @@ carry names counted down from `u32::MAX`, so only the name-blind half holds: the
 prefix and are physically well formed, the scratch store reads only those terms, and nothing but the term store
 changed. -/
 structure BlockTemplateWindow (cur₀ cur : parse.Input) (scratch : nbe.Store) : Prop where
-  prefix : TermsPrefix cur₀.t cur.t
+  termsPrefix : TermsPrefix cur₀.t cur.t
   terms : TermsPhysOK cur.t
   storeTerms : StoreTermsIn scratch cur.t.scope
   rest : cur = { cur₀ with t := cur.t }
