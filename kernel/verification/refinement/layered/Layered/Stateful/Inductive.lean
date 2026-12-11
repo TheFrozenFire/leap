@@ -11682,6 +11682,7 @@ private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input
     (hrun : inductive.check_formers_and_domains ck inds ctors first.params (alloc.vec.Vec.new U32) =
       .ok (.Ok (res, idx), ck', params)) :
     BlockStageAt mode s k g ctr List.nil { cur with t := ck'.en.t } ck'.en.s ∧
+    LocalsIn ck'.en.locals ck'.en.t.scope ∧
     ck'.en.env = cur.env ∧ ck'.en.context = cur.context ∧
     ck'.en.s.generation = some cur.context.generation ∧
     BlockStageLevels { cur with t := ck'.en.t } paramLevels ps ∧
@@ -11779,6 +11780,7 @@ private theorem block_stage_ctors {mode : BlockStageMode}
     (hflat : reg = List.nil →
       ∀ j c, ((b.types[j.val]?).bind (·.ctors[c.val]?)).map (·.sig.type.toOpen) = some (roots.root j c))
     (hparams : BlockStageParams cur priv params prev.en.locals P)
+    (hlocals : LocalsIn prev.en.locals cur.t.scope)
     (hparamDims : P.length = b.params ∧ (P.map Prod.fst).Nodup)
     (hparamCount : first.params.val = b.params)
     (hunivs : List.Forall₂ (DenotesName cur) first.d.params.val ps)
@@ -11798,6 +11800,7 @@ private theorem block_stage_ctors {mode : BlockStageMode}
     ContextProgress cur' cur ∧
     BlockStageLevels cur' levels ps ∧ BlockStageGadgets cur' unary binary ∧
     BlockStageParams cur' priv params ck'.en.locals P ∧
+    LocalsIn ck'.en.locals cur'.t.scope ∧
     (reg = List.nil → ∀ seeds, BlockSeeds b seeds → BlockSeedRefs (logical k.entries) b seeds) ∧
     ∃ trees : BlockOpenedCtors roots,
       BlockOpenedCtorsLayout (logical k.entries) ps unary binary P trees ∧
@@ -11863,6 +11866,7 @@ private theorem block_stage_elimination {mode : BlockStageMode} {s cur : parse.I
     (htrees : BlockOpenedCtorsLayout (logical k.entries) ps unary binary P trees)
     (hcounts : BlockCtorFieldCounts trees inds ctors)
     (hparams : BlockStageParams cur priv params prev.en.locals P)
+    (hlocals : LocalsIn prev.en.locals cur.t.scope)
     (hretained : BlockRetainedChecker prev G cur)
     (hlevels : BlockStageLevels cur levels ps) (hgadgets : BlockStageGadgets cur unary binary)
     (hunivs : List.Forall₂ (DenotesName cur) first.d.params.val ps) (hps : ps.Nodup)
@@ -12972,6 +12976,19 @@ private theorem block_flat_front_gadgets {s₁ cur : parse.Input} {k : Model.K}
     ∃ unary binary, BlockStageGadgets cur unary binary ∧ GadgetsOK (logical k.entries) unary binary := by
   sorry
 
+private theorem block_param_bounds {s : parse.Input} {params : alloc.vec.Vec U32}
+    {locals : alloc.vec.Vec (U32 × Option U32)} {P : List OpenBinderT} {priv : Nat → Model.Name}
+    (hw : TermStoreWF s.t.scope) (h : BlockStageParams s priv params locals P) :
+    ∀ p ∈ params.val, p.val < termLen s.t.scope := by
+  intro p hp
+  obtain ⟨_, den, _⟩ := Layered.Check.forall₂_mem_left h hp
+  obtain ⟨_, raw⟩ := DenotesTerm.exists_raw den
+  exact rawTermDenotes_lt hw raw
+
+private theorem block_level_bound {s : parse.Input} {l : U32} {u : ULevel}
+    (hw : ArenaWF s.t.u.levels) (h : DenotesLevel s l u) : l.val < arenaLen s.t.u.levels := by
+  cases h <;> exact hw.some_lt ‹_›
+
 /-- S2 allocates the parameter universes and checks the formers. Its caller transports the
 submitted roots and the front's closedness over these local arena extensions. -/
 private theorem block_flat_formers_arenas {s₁ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -12996,6 +13013,10 @@ private theorem block_flat_ctors_arenas {s₁ cur out : parse.Input} {k : Model.
     {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
     (hstage : BlockStageInv s₁ k g ctr ds cur prev.en.s)
     (hinputs : BlockStageSafeInputs cur inds ctors first)
+    (hlocals : LocalsIn prev.en.locals cur.t.scope)
+    (hparamBounds : ∀ p ∈ params.val, p.val < termLen cur.t.scope)
+    (hlevelBounds : ∀ l ∈ levels.val, l.val < arenaLen cur.t.u.levels)
+    (hresultBounds : res.val < arenaLen cur.t.u.levels)
     (hstore : parse.Input.stage_store cur prev.en.s cur.context = .ok (store, rest))
     (hstart : check.Checker.continuing cur.t cur.env cur.context store first.d.params false
       prev.en.locals prev.en.local_binders = .ok ck)
@@ -13014,6 +13035,9 @@ private theorem block_flat_elim_arenas {s₁ cur : parse.Input} {k : Model.K} {g
     {onlyProp : Bool}
     (hstage : BlockStageInv s₁ k g ctr ds cur prev.en.s)
     (hinputs : BlockStageSafeInputs cur inds ctors first)
+    (hlocals : LocalsIn prev.en.locals cur.t.scope)
+    (hparamBounds : ∀ p ∈ params.val, p.val < termLen cur.t.scope)
+    (hresultBounds : res.val < arenaLen cur.t.u.levels)
     (hstore : parse.Input.stage_store cur prev.en.s cur.context = .ok (store, rest))
     (hstart : check.Checker.continuing cur.t cur.env cur.context store first.d.params false
       prev.en.locals prev.en.local_binders = .ok ck)
@@ -13757,7 +13781,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
   obtain ⟨unary, binary, hGadgets, hGadgetsOK⟩ := block_flat_front_gadgets hrep hfront.stage
   let raw := blockFlatFinalRaw first inds ctors generated recursive reflexive result idx
   let rs := blockFlatRows out raw
-  obtain ⟨hS2, hEnv2, hCtx2, hTag2, hLv2, hGad2, hResBound, hIdxBound, ⟨G1, Δ1, hInv1⟩,
+  obtain ⟨hS2, hLocals2, hEnv2, hCtx2, hTag2, hLv2, hGad2, hResBound, hIdxBound, ⟨G1, Δ1, hInv1⟩,
     res, indices, P, binders, hRes, hIndices, hIndicesLen, hIdxLen, hRootsFields, hPCount, hPNodup,
     hParams2, hFormersOpen, hReads2⟩ :=
     block_stage_formers (mode := .outer) (rs := rs) hsp hfront.stage hinv hfront.inputs hfront.primary
@@ -13777,24 +13801,41 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
   have hRoots3 := block_flat_roots_mono hExt23 hRoots
   have hFlat3 := block_flat_ctor_inputs_mono hExt23 hFlatInputs
   have hTag1 : end1.en.s.generation = some end1.en.context.generation := by rw [hCtx2]; exact hTag2
+  have termLe3 : termLen end1.en.t.scope ≤ termLen before2.t.scope :=
+    (terms_prefix_lens hS2.phys.terms hS3.phys.terms hExt3.1).1
+  have hLocals3 : LocalsIn end1.en.locals before2.t.scope := by
+    intro p hp
+    obtain ⟨hty, hval⟩ := hLocals2 p hp
+    exact ⟨hty.trans_le termLe3, fun v hv => (hval v hv).trans_le termLe3⟩
+  have hParams3 := block_flat_params_mono hExt3 hParams2
+  have hRes3 := hRes.mono hExt3
+  have hLevels3 : ∀ l ∈ levels.val, l.val < arenaLen before2.t.u.levels := by
+    intro l mem
+    obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left hLv3 mem
+    exact block_level_bound hS3.phys.terms.levels.mem den
   obtain ⟨hS4, hEnv4, hCtx4, hTag4, ⟨G2, Δ2, hInv2, hRetained2⟩, hProgress4, hLv4, hGad4,
-    hParams4, hRefs4, trees, hTrees, hOrdinary, hShapes, hCounts, hReads4, hPublic4⟩ :=
+    hParams4, hLocals4, hRefs4, trees, hTrees, hOrdinary, hShapes, hCounts, hReads4, hPublic4⟩ :=
     block_stage_ctors (mode := .outer) (rs := rs) hsp hS3 hTag1 hInv1 hinv hInputs3 hRoots3 hDistinct
       hRetained1 hLv3 hGad3 hRecursive hDeclare2 (by simpa only [vec_deref_val] using hNames') (fun _ => hFlat3) (fun _ => hFlat)
-      (block_flat_params_mono hExt3 hParams2) ⟨hPCount, hPNodup⟩ hfront.params.1
-      (hfront.params.2.imp fun _ _ h => h.mono hExt23) (hRes.mono hExt3) hfront.universes
+      hParams3 hLocals3 ⟨hPCount, hPNodup⟩ hfront.params.1
+      (hfront.params.2.imp fun _ _ h => h.mono hExt23) hRes3 hfront.universes
       hSel2 hStart2 hRun2 hDeclare3
-  have hExt4 := block_flat_ctors_arenas hS3 hInputs3 hSel2 hStart2 hRun2 hDeclare3
+  have hExt4 := block_flat_ctors_arenas hS3 hInputs3 hLocals3
+    (block_param_bounds hS3.phys.terms.store.terms.store hParams3) hLevels3
+    (block_level_bound hS3.phys.terms.levels.mem hRes3) hSel2 hStart2 hRun2 hDeclare3
   have hExt234 := hExt23.trans hExt4
   have hInputs4 := block_flat_inputs_mono hfront.stage.phys hS4.phys hExt234 hfront.inputs
   have hRoots4 := block_flat_roots_mono hExt234 hRoots
   have hTag2' : end2.en.s.generation = some end2.en.context.generation := by rw [hCtx4]; exact hTag4
+  have hRes4 := hRes3.mono hExt4
   obtain ⟨hS5, hTag5, hLv5, hGad5, hKFlag, ⟨recUniverses, elimLevel, hRecPs, hElim, hRecUnivs⟩,
     hReads5⟩ :=
     block_stage_elimination (mode := .outer) (rs := rs) hsp hS4 hinv hTag2' hInv2 hInputs4 hRoots4 hTrees
-      hCounts hParams4 hRetained2 hLv4 hGad4 (hfront.params.2.imp fun _ _ h => h.mono hExt234)
-      hfront.universes (hRes.mono (hExt3.trans hExt4)) hSel3 hStart3 hRun3 hk hUniv
-  have hExt5 := block_flat_elim_arenas hS4 hInputs4 hSel3 hStart3 hRun3 hUniv
+      hCounts hParams4 hLocals4 hRetained2 hLv4 hGad4 (hfront.params.2.imp fun _ _ h => h.mono hExt234)
+      hfront.universes hRes4 hSel3 hStart3 hRun3 hk hUniv
+  have hExt5 := block_flat_elim_arenas hS4 hInputs4 hLocals4
+    (block_param_bounds hS4.phys.terms.store.terms.store hParams4)
+    (block_level_bound hS4.phys.terms.levels.mem hRes4) hSel3 hStart3 hRun3 hUniv
   have hExt2345 := hExt234.trans hExt5
   have hInputs5 := block_flat_inputs_mono hfront.stage.phys hS5.phys hExt2345 hfront.inputs
   have hRoots5 := block_flat_roots_mono hExt2345 hRoots
