@@ -5905,21 +5905,6 @@ theorem nested_check_container_levels_sim {nst : inductive.Nested} {s s' : parse
     s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' := by
   sorry
 
-/-- N3.2a `Nested.restore_all`: maps `nested_restore_term_sim` across a slice of expressions,
-leaving all non-`t` fields unchanged and preserving `ArenasExtend` and `TermsOnlyPhys` (usable
-both inside and outside `with_saved_decls`). -/
-theorem nested_restore_all_sim {nst : inductive.Nested} {s s' : parse.Input}
-    {es : Slice U32} {recmap : Slice (U32 × U32)}
-    {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
-    (ht : TermsOnlyPhys s) (hnst : NestedWF nst s)
-    (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
-    (hes : ∀ e ∈ es.val, e.val < termLen s.t.scope)
-    (hcall : inductive.Nested.restore_all nst s es recmap = .ok (r, s')) :
-    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' ∧
-    ∀ out, r = .Ok out → out.val.length = es.val.length ∧
-      ∀ e ∈ out.val, e.val < termLen s'.t.scope := by
-  sorry
-
 /-- N3.2 `Nested.restore`: replaces auxiliary type, constructor, and recursor heads by their
 nested occurrences via `Nested.bind` + `Terms::subst`, leaving all non-`t` fields unchanged and
 preserving `TermsOnlyPhys` and `ArenasExtend` (usable both inside and outside `with_saved_decls`). -/
@@ -5933,6 +5918,152 @@ theorem nested_restore_term_sim {nst : inductive.Nested} {s s' : parse.Input}
     s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' ∧
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   sorry
+
+private theorem DeclHandlesIn.grow_bounds {s t : term.Terms} {d : env.Decl}
+    (terms : termLen s.scope ≤ termLen t.scope) (levels : arenaLen s.u.levels ≤ arenaLen t.u.levels)
+    (h : DeclHandlesIn s d) : DeclHandlesIn t d := by
+  refine ⟨h.1.trans_le terms, ?_⟩
+  have rest := h.2
+  cases kind : d.kind <;> simp only [kind] at rest ⊢
+  all_goals first
+    | exact rest.trans_le terms
+    | exact ⟨rest.1.trans_le levels, rest.2.trans_le levels⟩
+    | exact fun r hr => (rest r hr).trans_le terms
+
+private theorem DeclNamesIn.grow_bound {a b : Nat} {d : env.Decl}
+    (len : a ≤ b) (h : DeclNamesIn a d) : DeclNamesIn b d := by
+  refine ⟨h.1.trans_le len, fun p hp => (h.2.1 p hp).trans_le len, ?_⟩
+  have rest := h.2.2
+  cases kind : d.kind <;> simp only [kind] at rest ⊢
+  all_goals first
+    | exact rest.trans_le len
+    | exact ⟨fun n hn => (rest.1 n hn).trans_le len, fun n hn => (rest.2 n hn).trans_le len⟩
+    | exact ⟨rest.1.trans_le len, fun r hr => (rest.2 r hr).trans_le len⟩
+
+private theorem NestedWF.grow_bounds {a b : parse.Input} {nst : inductive.Nested}
+    (h : NestedWF nst a) (terms : termLen a.t.scope ≤ termLen b.t.scope)
+    (levels : arenaLen a.t.u.levels ≤ arenaLen b.t.u.levels)
+    (names : arenaLen a.env.names ≤ arenaLen b.env.names) : NestedWF nst b := by
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, h.terms.groups, ?_⟩, h.noLocalNames, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro l hl
+    obtain ⟨ty, val⟩ := h.terms.locals l hl
+    exact ⟨ty.trans_le terms, fun v hv => (val v hv).trans_le terms⟩
+  · exact fun p hp => (h.terms.params p hp).trans_le terms
+  · exact fun l hl => (h.terms.levels l hl).trans_le levels
+  · exact fun i hi => DeclHandlesIn.grow_bounds terms levels (h.terms.inds i hi)
+  · exact fun c hc => DeclHandlesIn.grow_bounds terms levels (h.terms.ctors c hc)
+  · exact fun p hp => (h.terms.mapping p hp).trans_le terms
+  · intro p hp
+    obtain ⟨first, second⟩ := h.terms.replaced p hp
+    exact ⟨first.trans_le terms, second.trans_le terms⟩
+  · exact fun p hp => (h.ps p hp).trans_le names
+  · intro i hi
+    obtain ⟨base, ctorNames, allNames⟩ := h.inds i hi
+    exact ⟨DeclNamesIn.grow_bound names base, fun c hc => (ctorNames c hc).trans_le names,
+      fun n hn => (allNames n hn).trans_le names⟩
+  · exact fun n hn => (h.indNames n hn).trans_le names
+  · intro c hc
+    obtain ⟨row, parent⟩ := h.ctors c hc
+    exact ⟨DeclNamesIn.grow_bound names row, parent.trans_le names⟩
+  · exact fun p hp => (h.mappingNames p hp).trans_le names
+  · intro p hp
+    obtain ⟨x, y, z⟩ := h.ctorMapping p hp
+    exact ⟨x.trans_le names, y.trans_le names, z.trans_le names⟩
+  · exact fun n hn => (h.skipNames n hn).trans_le names
+
+private theorem nestedRestoreAllLoopFrame (recmap : Slice (U32 × U32)) (nst : inductive.Nested) :
+    ∀ (it : core.slice.iter.Iter U32) (s : parse.Input) (acc : alloc.vec.Vec U32) out,
+      inductive.Nested.restore_all_loop recmap it nst s acc = .ok out →
+      TermsOnlyPhys s → NestedWF nst s →
+      (∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names) →
+      (∀ e ∈ sliceRest it, e.val < termLen s.t.scope) →
+      (∀ e ∈ acc.val, e.val < termLen s.t.scope) →
+      out.2 = { s with t := out.2.t } ∧ ArenasExtend s out.2 ∧ TermsOnlyPhys out.2 ∧
+        ∀ out' : alloc.vec.Vec U32, out.1 = .Ok out' →
+          out'.val.length = acc.val.length + (sliceRest it).length ∧
+          ∀ e ∈ out'.val, e.val < termLen out.2.t.scope := by
+  intro it s acc out
+  generalize measure : (sliceRest it).length = n
+  induction n using Nat.strong_induction_on generalizing it s acc out
+  rename_i n ih
+  intro call ht hw hm hes hacc
+  rw [inductive.Nested.restore_all_loop.eq_def] at call
+  obtain ⟨⟨next, it'⟩, iter, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨head, tail⟩ := slice_next_rest iter
+  cases next with
+  | none =>
+    have empty : sliceRest it = [] := by
+      cases h : sliceRest it with
+      | nil => rfl
+      | cons x xs => rw [h] at head; cases head
+    cases Result.ok_injective call
+    refine ⟨rfl, ArenasExtend.refl _, ht, fun _ accepted => ?_⟩
+    cases accepted
+    rw [empty, List.length_nil] at measure
+    simpa [← measure] using hacc
+  | some e =>
+    obtain ⟨⟨r, mid⟩, restore, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    have mem : e ∈ sliceRest it := List.mem_of_mem_head? head.symm
+    obtain ⟨same, grown, hmid, bounded⟩ := nested_restore_term_sim ht hw hm (hes e mem) restore
+    have envEq := congrArg parse.Input.env same
+    have lens := terms_prefix_lens ht.terms hmid.terms grown.1
+    cases r with
+    | Err error =>
+      cases Result.ok_injective call
+      exact ⟨same, grown, hmid, fun _ impossible => by cases impossible⟩
+    | Ok value =>
+      obtain ⟨acc', push, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      have accBound : ∀ x ∈ acc'.val, x.val < termLen mid.t.scope := by
+        intro x mem
+        rw [Layered.Check.vec_push_val push, List.mem_append, List.mem_singleton] at mem
+        rcases mem with prev | rfl
+        · exact Nat.lt_of_lt_of_le (hacc x prev) lens.1
+        · exact bounded x rfl
+      have order : sliceRest it = e :: sliceRest it' := by
+        cases h : sliceRest it with
+        | nil => rw [h] at head; cases head
+        | cons e' es =>
+          rw [h] at head tail
+          cases head
+          rw [tail]
+          rfl
+      have less : (sliceRest it').length < n := by
+        rw [← measure, order, List.length_cons]
+        omega
+      obtain ⟨same', grown', final, shape⟩ := ih _ less it' mid acc' out rfl call hmid
+        (hw.grow_bounds lens.1 lens.2 (by rw [envEq]))
+        (by rwa [envEq])
+        (fun x mem => Nat.lt_of_lt_of_le (hes x (sliceRest_tail_mem tail mem)) lens.1) accBound
+      refine ⟨same'.trans (congrArg (fun s : parse.Input => {s with t := out.2.t}) same),
+        Layered.Sim.ArenasExtend.trans grown grown', final, ?_⟩
+      intro out' accepted
+      obtain ⟨len, outBound⟩ := shape out' accepted
+      rw [Layered.Check.vec_push_val push, List.length_append, List.length_singleton] at len
+      rw [← measure, order, List.length_cons]
+      exact ⟨by omega, outBound⟩
+
+/-- N3.2a `Nested.restore_all`: maps `nested_restore_term_sim` across a slice of expressions,
+leaving all non-`t` fields unchanged and preserving `ArenasExtend` and `TermsOnlyPhys` (usable
+both inside and outside `with_saved_decls`). -/
+theorem nested_restore_all_sim {nst : inductive.Nested} {s s' : parse.Input}
+    {es : Slice U32} {recmap : Slice (U32 × U32)}
+    {r : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic)}
+    (ht : TermsOnlyPhys s) (hnst : NestedWF nst s)
+    (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
+    (hes : ∀ e ∈ es.val, e.val < termLen s.t.scope)
+    (hcall : inductive.Nested.restore_all nst s es recmap = .ok (r, s')) :
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ TermsOnlyPhys s' ∧
+    ∀ out, r = .Ok out → out.val.length = es.val.length ∧
+      ∀ e ∈ out.val, e.val < termLen s'.t.scope := by
+  unfold inductive.Nested.restore_all at hcall
+  obtain ⟨it, start, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at start
+  cases Result.ok_injective start
+  obtain ⟨same, grow, phys, exit⟩ := nestedRestoreAllLoopFrame recmap nst _ s _ (r, s') hcall ht hnst hrm
+    (by simpa [sliceRest] using hes) (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
+  refine ⟨same, grow, phys, ?_⟩
+  intro out accepted
+  simpa [sliceRest, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.from_val] using exit out accepted
 
 /-- N3.3 `Nested.restore_binders`: restores binder domains and body of a recursor type or rule RHS,
 leaving all non-`t` fields unchanged and preserving `TermsOnlyPhys` and `ArenasExtend`. -/
@@ -7453,58 +7584,6 @@ private theorem generate_inner_existing_lookup {inp out : parse.Input} {checks c
                     obtain ⟨⟨_, _⟩, installed, h⟩ := bind_eq_ok h
                     cases Result.ok_injective h
                     exact install_rules_lookup table4 same3 outside installed
-
-private theorem DeclHandlesIn.grow_bounds {s t : term.Terms} {d : env.Decl}
-    (terms : termLen s.scope ≤ termLen t.scope) (levels : arenaLen s.u.levels ≤ arenaLen t.u.levels)
-    (h : DeclHandlesIn s d) : DeclHandlesIn t d := by
-  refine ⟨h.1.trans_le terms, ?_⟩
-  have rest := h.2
-  cases kind : d.kind <;> simp only [kind] at rest ⊢
-  all_goals first
-    | exact rest.trans_le terms
-    | exact ⟨rest.1.trans_le levels, rest.2.trans_le levels⟩
-    | exact fun r hr => (rest r hr).trans_le terms
-
-private theorem DeclNamesIn.grow_bound {a b : Nat} {d : env.Decl}
-    (len : a ≤ b) (h : DeclNamesIn a d) : DeclNamesIn b d := by
-  refine ⟨h.1.trans_le len, fun p hp => (h.2.1 p hp).trans_le len, ?_⟩
-  have rest := h.2.2
-  cases kind : d.kind <;> simp only [kind] at rest ⊢
-  all_goals first
-    | exact rest.trans_le len
-    | exact ⟨fun n hn => (rest.1 n hn).trans_le len, fun n hn => (rest.2 n hn).trans_le len⟩
-    | exact ⟨rest.1.trans_le len, fun r hr => (rest.2 r hr).trans_le len⟩
-
-private theorem NestedWF.grow_bounds {a b : parse.Input} {nst : inductive.Nested}
-    (h : NestedWF nst a) (terms : termLen a.t.scope ≤ termLen b.t.scope)
-    (levels : arenaLen a.t.u.levels ≤ arenaLen b.t.u.levels)
-    (names : arenaLen a.env.names ≤ arenaLen b.env.names) : NestedWF nst b := by
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, h.terms.groups, ?_⟩, h.noLocalNames, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro l hl
-    obtain ⟨ty, val⟩ := h.terms.locals l hl
-    exact ⟨ty.trans_le terms, fun v hv => (val v hv).trans_le terms⟩
-  · exact fun p hp => (h.terms.params p hp).trans_le terms
-  · exact fun l hl => (h.terms.levels l hl).trans_le levels
-  · exact fun i hi => DeclHandlesIn.grow_bounds terms levels (h.terms.inds i hi)
-  · exact fun c hc => DeclHandlesIn.grow_bounds terms levels (h.terms.ctors c hc)
-  · exact fun p hp => (h.terms.mapping p hp).trans_le terms
-  · intro p hp
-    obtain ⟨first, second⟩ := h.terms.replaced p hp
-    exact ⟨first.trans_le terms, second.trans_le terms⟩
-  · exact fun p hp => (h.ps p hp).trans_le names
-  · intro i hi
-    obtain ⟨base, ctorNames, allNames⟩ := h.inds i hi
-    exact ⟨DeclNamesIn.grow_bound names base, fun c hc => (ctorNames c hc).trans_le names,
-      fun n hn => (allNames n hn).trans_le names⟩
-  · exact fun n hn => (h.indNames n hn).trans_le names
-  · intro c hc
-    obtain ⟨row, parent⟩ := h.ctors c hc
-    exact ⟨DeclNamesIn.grow_bound names row, parent.trans_le names⟩
-  · exact fun p hp => (h.mappingNames p hp).trans_le names
-  · intro p hp
-    obtain ⟨x, y, z⟩ := h.ctorMapping p hp
-    exact ⟨x.trans_le names, y.trans_le names, z.trans_le names⟩
-  · exact fun n hn => (h.skipNames n hn).trans_le names
 
 /-- m3-inductive §2.2 N2: the count update and recursor-name allocation preserve the physical
 stage. A successful allocation yields the name bounds and freshness of the public restoration names. -/
