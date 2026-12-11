@@ -7,6 +7,8 @@ level is the maximum across its instantiations. OTHER lists each reached site
 outside the row-T boundary separately. A conditional equation adds premises
 beyond cursor legality and the flat-base or arena invariants. AUXILIARY rows
 are local mutual members and dispatchers, which contribute edges and sites.
+UNREACHED_SPECIALIZATION lists extra instances of a reached equation.
+UNREACHED_PROOF lists equations whose instances are all outside the walk.
 """
 
 import argparse
@@ -218,10 +220,17 @@ def write_report(roots, bodies, indexed, unmatched):
     for site, instances in sorted(other_by_site.items()):
         for name in instances:
             print("OTHER", site, source_name(name), name, sep="\t")
+    reached_equations = {equation.name for name in bodies for equation in indexed.get(name, ())}
+    unreached_proofs = set()
     for name in sorted(indexed.keys() - bodies.keys()):
         for equation in sorted(indexed[name], key=lambda e: e.name):
-            if equation.kind == "transfer":
+            if equation.kind != "transfer":
+                continue
+            if equation.name in reached_equations:
+                print("UNREACHED_SPECIALIZATION", name, equation.name, equation.status, sep="\t")
+            else:
                 print("UNREACHED_PROOF", name, equation.name, equation.status, sep="\t")
+                unreached_proofs.add(equation.name)
     for name in sorted(unmatched):
         print("UNMATCHED_PROOF", name, sep="\t")
 
@@ -245,12 +254,12 @@ def write_report(roots, bodies, indexed, unmatched):
     print("SUMMARY", "missing_mixed_sources", sum(len(v) == 2 for v in missing_source_shapes.values()), sep="\t")
     for site, instances in sorted(other_by_site.items()):
         print("SUMMARY", f"other_site.{site}", len(instances), sep="\t")
-    return missing
+    return missing, unreached_proofs
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="fail if any transfer equation is missing")
+    parser.add_argument("--check", action="store_true", help="fail on missing transfers or wholly unreached proofs")
     args = parser.parse_args()
     build = subprocess.run(
         ["lake", "env", "lean", str(HERE / "TransferInventory.lean")],
@@ -262,8 +271,8 @@ def main():
     roots, raw_bodies, aliases, equations = read_inventory(build.stdout)
     roots, bodies, instance = identify_instances(roots, raw_bodies, aliases)
     indexed, unmatched = equation_index(equations, instance)
-    missing = write_report(roots, bodies, indexed, unmatched)
-    return int(args.check and bool(missing))
+    missing, unreached_proofs = write_report(roots, bodies, indexed, unmatched)
+    return int(args.check and bool(missing or unreached_proofs))
 
 
 if __name__ == "__main__":

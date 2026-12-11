@@ -91,27 +91,6 @@ theorem
   rw [hidx', bind_ok]
   exact (body_lift_ok h).1
 
-/-- The `FnOnce` entry of the same closure is `call_mut` followed by the projection of the returned
-pair, so it is the `call_mut` transfer on the same cursor. -/
-theorem
-    parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once_src
-    {c : parse.ns_lex_order.closure} {args : Usize × parse.Job} {own : Option InputId}
-    {q rest : Cursor pureSignature} {r : U64 × Str × Usize}
-    (hw : ArenaWF c)
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once c args).eval
-      (Leap.Host.Twin.Body.Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once c args).entry q =
-      ok (r, rest)) :
-    parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once c args = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once.eq_body] at h
-  unfold parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once
-  obtain ⟨a, mid, hcall, h⟩ := body_bind_ok h
-  have hcall' :
-      parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut c args = ok a :=
-    parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut_src hw hq hcall
-  rw [hcall', bind_ok]
-  exact (body_lift_ok h).1
-
 /-- The `ns_lex_order` iterator: jobs enumerated, each mapped by the sort-key closure. -/
 abbrev NsLexIter :=
   core.iter.adapters.map.Map (core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter parse.Job))
