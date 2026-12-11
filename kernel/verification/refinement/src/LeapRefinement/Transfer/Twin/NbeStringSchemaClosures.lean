@@ -246,4 +246,103 @@ theorem nbe.string_schema.Syntax.sort.matches_schema_closure_5_closure_src
   | Nat => exact (body_lift_ok h).1
   | Str => exact (body_lift_ok h).1
 
+
+/-- Pure delegation: `closure_2.closure` is defeq to `Syntax` and its body is `Syntax.succ` at the
+`closure_2.closure.closure` instance, so this is that instance's transfer applied to the run. -/
+theorem nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {c : nbe.string_schema.matches_schema.closure_2.closure} {tupled_args : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hw : ArenaWF c.u.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once c tupled_args).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once c tupled_args).entry q = ok (r, rest)) :
+    nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once c tupled_args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at h
+  exact nbe.string_schema.Syntax.succ.matches_schema_closure_2_closure_closure_src hw hw hq h
+
+/-- Pure delegation: `closure_5.closure` is defeq to `Syntax × Syntax × U32` and its body is
+`Syntax.succ` at the `closure_5.closure.closure` instance, on the second and third components. -/
+theorem nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {c : nbe.string_schema.matches_schema.closure_5.closure} {tupled_args : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hw : ArenaWF c.1.u.levels) (hf : ArenaWF c.2.1.u.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once c tupled_args).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once c tupled_args).entry q = ok (r, rest)) :
+    nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once c tupled_args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at h
+  exact nbe.string_schema.Syntax.succ.matches_schema_closure_5_closure_closure_src hw hf hq h
+
+/-- A returning pure run of `matches_schema::closure_3::closure::closure` on a cursor of legal replies
+gives the source equation: the slice length test, the element read, the cast, one `Arena::index` of the
+level arena, and the `Univ` match. -/
+theorem nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once_src
+    {c : nbe.string_schema.matches_schema.closure_3.closure.closure} {tupled_args : Slice U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hw : ArenaWF c.1.u.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c tupled_args).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c tupled_args).entry q = ok (r, rest)) :
+    nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c tupled_args = ok r := by
+  unfold Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once at h
+  unfold nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
+  show (if tupled_args.len = 1#usize then
+      (do
+       let i2 ← tupled_args.index_usize 0#usize
+       let i3 ← lift (UScalar.cast UScalarTy.Usize i2)
+       let u ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+         level_ast.Univ.Insts.Leap_kernelStoragePageRecord c.1.u.levels i3
+       match u with
+       | level_ast.Univ.Param p => if p = c.2 then Result.ok true else Result.ok false
+       | x => Result.ok false)
+    else Result.ok false) = Result.ok r
+  by_cases h1 : tupled_args.len = 1#usize
+  · replace h := (body_dite_pos h1).symm.trans h
+    simp only [h1, ↓reduceIte]
+    obtain ⟨i2, hi2, h⟩ := body_bind_lift_ok h
+    rw [hi2, bind_ok]
+    obtain ⟨i3, hi3, h⟩ := body_bind_lift_ok h
+    rw [hi3, bind_ok]
+    obtain ⟨u, mid, hidx, h⟩ := body_bind_ok h
+    have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        level_ast.Univ.Insts.Leap_kernelStoragePageRecord c.1.u.levels i3 = ok u :=
+      arena_index_transfer .Univ hw.base hq hidx
+    rw [hidx', bind_ok]
+    cases u with
+    | Zero => exact (body_lift_ok h).1
+    | Param _ => exact (body_lift_ok h).1
+    | Succ _ => exact (body_lift_ok h).1
+    | Max _ _ => exact (body_lift_ok h).1
+    | IMax _ _ => exact (body_lift_ok h).1
+  · replace h := (body_dite_neg h1).symm.trans h
+    simp only [h1, ↓reduceIte]
+    exact (body_lift_ok h).1
+
+/-- A returning pure run of `matches_schema::closure_6::closure::closure` on a cursor of legal replies
+gives the source equation: the slice length test, the element read, then `Syntax::zero`. -/
+theorem nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once_src
+    {c : nbe.string_schema.matches_schema.closure_6.closure.closure} {tupled_args : Slice U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hw : ArenaWF c.u.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c tupled_args).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c tupled_args).entry q = ok (r, rest)) :
+    nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c tupled_args = ok r := by
+  unfold Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once at h
+  unfold nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
+  show (if tupled_args.len = 1#usize then
+      (do
+       let i2 ← tupled_args.index_usize 0#usize
+       nbe.string_schema.Syntax.zero c i2)
+    else Result.ok false) = Result.ok r
+  by_cases h1 : tupled_args.len = 1#usize
+  · replace h := (body_dite_pos h1).symm.trans h
+    simp only [h1, ↓reduceIte]
+    obtain ⟨a, hi, h⟩ := body_bind_lift_ok h
+    rw [hi, bind_ok]
+    exact nbe.string_schema.Syntax.zero_src hw hq h
+  · replace h := (body_dite_neg h1).symm.trans h
+    simp only [h1, ↓reduceIte]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
