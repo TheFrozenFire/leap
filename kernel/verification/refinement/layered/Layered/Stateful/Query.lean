@@ -5480,6 +5480,28 @@ private theorem queryAuthorizedBacking (ev : env.Environment) (ctx : synthetic.C
         rw [native.verify_loop.eq_def]
         simpa only [inRange, ↓reduceIte] using h
 
+/-- Recording native verdicts keeps the term arenas' leases and backing, including packed hints. -/
+theorem native_record_backing {ev : env.Environment} {ctx : synthetic.Context}
+    {t out : term.Terms} {vs after : NativeVerdicts} {ops : Slice U32}
+    (hints : t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize)
+    (call : native.record t ev ctx vs ops = .ok (out, after)) :
+    TermsBackingKept t out := by
+  suffices loop : ∀ t vs i t' vs', native.record_loop ops t ev ctx vs i = .ok (t', vs') →
+      (t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize) →
+      TermsBackingKept t t' from loop _ _ _ _ _ call hints
+  clear call hints t out vs after
+  partial_induct native.record_loop
+  intro next ih t vs i t' vs' call hints
+  dsimp only at call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨_, _, _⟩, step, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, finish⟩ := bind_eq_ok call
+    have keep := queryAuthorizedBacking ev ctx _ _ _ _ step hints
+    exact keep.trans (ih _ _ _ _ _ finish (queryHintLeases keep hints))
+  · cases Result.ok_injective call
+    exact queryBackingRefl _
+
 private theorem queryLiveContextNames (a : verified_arena.Arena (alloc.sync.Arc Str)) :
     ContextNamesIn synthetic.Context.LIVE a := by
   simp [ContextNamesIn, synthetic.Context.LIVE, KnownNamesIn, nbe.Known.NONE, Array.repeat]

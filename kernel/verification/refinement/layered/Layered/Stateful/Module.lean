@@ -1,3 +1,4 @@
+import Layered.Check.BaseTransport
 import Layered.Stateful.Inductive
 import LeapRefinement.Terms.ArenaWF
 import Layered.Stateful.Flush
@@ -9268,6 +9269,264 @@ private theorem baseShareFlat {T : Type} {b shared : storage.Base T} {flat : sto
   simp only at values tail ⊢
   rw [values, tail]
 
+section
+
+open Result Leap.Refinement.Terms Leap.Refinement.Models Leap.Host.Transfer
+
+private theorem arenaFreezeFalse {T : Type} {a out : verified_arena.Arena T}
+    (call : verified_arena.Arena.freeze a = .ok (false, out)) : out = a := by
+  unfold verified_arena.Arena.freeze at call
+  obtain ⟨flag, _, call⟩ := bind_eq_ok call
+  cases flag
+  swap
+  · cases (Prod.mk.inj (Result.ok_injective call)).1
+  by_cases priv : a.private = true
+  · simp only [priv, ↓reduceIte] at call
+    exact (Prod.mk.inj (Result.ok_injective call)).2.symm
+  simp only [priv, ↓reduceIte] at call
+  by_cases leased : a.leases > 0#usize
+  · simp only [leased, ↓reduceIte] at call
+    exact (Prod.mk.inj (Result.ok_injective call)).2.symm
+  simp only [leased, ↓reduceIte] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases (Prod.mk.inj (Result.ok_injective call)).1
+
+private theorem sealArenaParts {T : Type} {a out : verified_arena.Arena T}
+    {o : Option (storage.Base T)}
+    (call : verified_arena.Arena.seal_shared a = .ok (o, out)) :
+    (o = none ∧ out = a) ∨ ∃ (mid : verified_arena.Arena T) (base shared : storage.Base T),
+      verified_arena.Arena.freeze a = .ok (true, mid) ∧
+      storage.Base.seal mid.base = .ok base ∧ storage.Base.share base = .ok shared ∧
+      o = some shared ∧ out = {mid with base := base} ∧ a.leases = 0#usize ∧ a.private = false := by
+  unfold verified_arena.Arena.seal_shared at call
+  by_cases priv : a.private = true
+  · simp only [priv, ↓reduceIte] at call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact .inl ⟨rfl, rfl⟩
+  simp only [priv, ↓reduceIte] at call
+  by_cases leased : a.leases > 0#usize
+  · simp only [leased, ↓reduceIte] at call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact .inl ⟨rfl, rfl⟩
+  simp only [leased, ↓reduceIte] at call
+  obtain ⟨⟨flag, mid⟩, hf, call⟩ := bind_eq_ok call
+  cases flag with
+  | false =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact .inl ⟨rfl, arenaFreezeFalse hf⟩
+  | true =>
+    obtain ⟨⟨b, back⟩, mutableBase, call⟩ := bind_eq_ok call
+    obtain ⟨rfl, backEq⟩ := arc_exclusive_mut_eq mutableBase
+    obtain ⟨base, sealed, call⟩ := bind_eq_ok call
+    obtain ⟨shared, spread, call⟩ := bind_eq_ok call
+    simp only [backEq] at call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    have hLease : a.leases = 0#usize := by
+      apply UScalar.eq_of_val_eq
+      have : ¬ 0 < a.leases.val := leased
+      change a.leases.val = 0
+      omega
+    exact .inr ⟨mid, base, shared, hf, sealed, spread, rfl, rfl, hLease, Bool.eq_false_iff.mpr priv⟩
+
+private theorem baseGetEmptyTail {T : Type} (inst : storage.PageRecord T)
+    (b : storage.Base T) (i : Usize) {s : Slice T} (empty : s.val = []) :
+    storage.Base.get_with_tail inst b i s = storage.Base.get inst b i := by
+  unfold storage.Base.get_with_tail storage.Base.get
+  simp only [vec_slice_get, bind_ok]
+  cases b.values.val[i.val]? with
+  | some _ => rfl
+  | none =>
+    simp only [lift, bind_ok, core.slice.Slice.get, core.slice.index.Usize.get,
+      Slice.getElem?_Usize_eq, empty, List.getElem?_nil]
+    cases hf : b.flat with
+    | none => simp [storage.Base.get_packed, hf, core.option.Option.is_none, core.option.Option.as_ref]
+    | some _ => simp [core.option.Option.is_none]
+
+private theorem freezeBaseLayout {T : Type} {inst : storage.PageRecord T} {b : storage.Base T}
+    (wf : FlatBaseOK inst b) : BaseLayout b := by
+  constructor
+  · unfold BaseLenWF
+    cases hf : b.flat with
+    | none => exact (wf.memLen hf).symm
+    | some f =>
+      obtain ⟨_, _, llen, vals, _⟩ := wf.flatOK f hf
+      exact ⟨vals, llen.symm⟩
+  · intro f hf
+    obtain ⟨le, _, _, _, _, _, tile⟩ := wf.flatOK f hf
+    exact ⟨le, tile⟩
+
+private theorem sealBaseFrame {T : Type} {inst : storage.PageRecord T} {b b' : storage.Base T}
+    (wf : FlatBaseOK inst b) (call : storage.Base.seal b = .ok b') :
+    FlatBaseOK inst b' ∧ b'.len = b.len ∧
+    b'.flat.bind (·.pages) = b.flat.bind (·.pages) ∧
+    ∀ i, storage.Base.get inst b' i = storage.Base.get inst b i := by
+  obtain ⟨layout, noValues, len, ⟨f, flat, _, pages, hPrefix⟩, reads⟩ :=
+    seal_get_with_prefix inst (freezeBaseLayout wf) call
+  have length := layout.len
+  simp only [BaseLenWF, flat] at length
+  refine ⟨⟨by simp [noValues], ?_, ?_⟩, len, ?_, reads⟩
+  · rw [flat]
+    intro impossible
+    cases impossible
+  · intro fl backed
+    cases Option.some.inj (flat.symm.trans backed)
+    refine ⟨(layout.tiles f flat).1, by omega, length.2.symm, noValues, ?_, ?_,
+      (layout.tiles f flat).2⟩
+    · intro nonempty
+      cases hb : b.flat with
+      | none =>
+        simp [hb] at hPrefix
+        simp [hPrefix] at nonempty
+      | some old =>
+        have nonemptyOld : 0 < old.prefix_len.val := by simpa [hPrefix, hb] using nonempty
+        simpa [pages, hb] using (wf.flatOK old hb).2.2.2.2.1 nonemptyOld
+    · intro pg page
+      cases hb : b.flat with
+      | none =>
+        simp [pages, hb] at page
+      | some old =>
+        have oldPage : old.pages = some pg := by simpa [pages, hb] using page
+        simpa [hPrefix, hb] using (wf.flatOK old hb).2.2.2.2.2.1 pg oldPage
+  · simpa [flat] using pages
+
+private theorem arenaFreezeBase {T : Type} [ArenaRecord T] {a mid : verified_arena.Arena T}
+    (wf : ArenaWF a) (call : verified_arena.Arena.freeze a = .ok (true, mid)) :
+    mid.tail.val = [] ∧ mid.leases = a.leases ∧
+    mid.base.flat.bind (·.pages) = a.base.flat.bind (·.pages) := by
+  unfold verified_arena.Arena.freeze at call
+  simp only [alloc.vec.Vec.is_empty, bind_ok] at call
+  by_cases empty : a.tail.val.isEmpty = true
+  · simp only [empty, ↓reduceIte] at call
+    cases (Prod.mk.inj (Result.ok_injective call)).2
+    exact ⟨List.isEmpty_iff.mp empty, rfl, rfl⟩
+  have notEmpty := Bool.eq_false_iff.mpr empty
+  simp only [notEmpty, Bool.false_eq_true, ↓reduceIte] at call
+  split at call
+  · cases (Prod.mk.inj (Result.ok_injective call)).1
+  split at call
+  · cases (Prod.mk.inj (Result.ok_injective call)).1
+  obtain ⟨⟨b, back⟩, mutableBase, call⟩ := bind_eq_ok call
+  obtain ⟨rfl, backEq⟩ := arc_exclusive_mut_eq mutableBase
+  obtain ⟨⟨b', rest⟩, appended, call⟩ := bind_eq_ok call
+  simp only [backEq] at call
+  obtain rfl := (Prod.mk.inj (Result.ok_injective call)).2
+  obtain ⟨_, emptyTail, shape⟩ := base_append wf.bounded appended
+  refine ⟨emptyTail, rfl, ?_⟩
+  cases hf : a.base.flat with
+  | none => simp [(hf ▸ shape).1]
+  | some old =>
+    obtain ⟨_, tail, flat, _⟩ := hf ▸ shape
+    simp [flat]
+
+private theorem sealArenaFrame {T : Type} [ArenaRecord T] {a out : verified_arena.Arena T}
+    {b : storage.Base T} (wf : ArenaWF a)
+    (call : verified_arena.Arena.seal_shared a = .ok (some b, out)) :
+    BaseMatchesArena ArenaRecord.record b a ∧ ArenaReads a out ∧
+    out.base = b ∧ out.tail.val = [] ∧ out.leases = a.leases ∧
+    b.flat.bind (·.pages) = a.base.flat.bind (·.pages) := by
+  rcases sealArenaParts call with ⟨impossible, _⟩ | ⟨mid, sealed, shared, froze, sealedCall, share, got, rfl, _⟩
+  · cases impossible
+  cases Option.some.inj got
+  obtain ⟨midWF, len, cells⟩ := arena_freeze_wf arcGetMutLaw wf froze
+  obtain ⟨emptyMid, lease, midPages⟩ := arenaFreezeBase wf froze
+  obtain ⟨_, _, _, ⟨f, flat, _, _, _⟩, _⟩ :=
+    seal_get_with_prefix ArenaRecord.record (freezeBaseLayout midWF.base) sealedCall
+  have same := baseShareFlat flat share
+  subst b
+  obtain ⟨sealedWF, sealedLen, sealedPages, baseRead⟩ := sealBaseFrame midWF.base sealedCall
+  have size : sealed.len.val = arenaLen a := by
+    rw [sealedLen, ← len]
+    simp [arenaLen, emptyMid]
+  have noTail : (alloc.vec.Vec.deref mid.tail).val = [] := by
+    simpa only [alloc.vec.Vec.deref, Slice.from_val] using emptyMid
+  let out : verified_arena.Arena T := { mid with base := sealed }
+  have outLen : arenaLen out = arenaLen a := by simp [out, arenaLen, emptyMid, size]
+  have readEq (i : Usize) :
+      verified_arena.Arena.try_get ArenaRecord.record out i =
+      verified_arena.Arena.try_get ArenaRecord.record mid i := by
+    simp only [out, verified_arena.Arena.try_get, lift, alloc.sync.Arc.deref, bind_ok,
+      baseGetEmptyTail _ _ _ noTail, baseRead i]
+  have outCell : arenaCell out = arenaCell a := by
+    funext j
+    exact (arenaCell_congr fun i _ => readEq i).trans (congrFun cells j)
+  have outWF : ArenaWF out :=
+    ⟨fun j hj => by rw [outCell]; exact wf.cells j (by rwa [← outLen]),
+      fun j hj => by rw [outCell]; exact wf.past j (by rwa [← outLen]),
+      sealedWF, by rw [outLen]; exact wf.bounded⟩
+  refine ⟨⟨sealedWF, size, ?_⟩, ⟨fun _ => outWF, outCell, outLen⟩, rfl, emptyMid, lease,
+    sealedPages.trans midPages⟩
+  intro i hi
+  obtain ⟨v, atMid⟩ := midWF.cells i.val (by omega)
+  have atBase := Layered.Terms.tryGet_of_arenaCell midWF atMid
+  simp only [verified_arena.Arena.try_get, lift, alloc.sync.Arc.deref, bind_ok,
+    baseGetEmptyTail _ _ _ noTail] at atBase
+  exact ⟨v, (baseRead i).trans atBase, cells ▸ atMid⟩
+
+private theorem sealArenaReads {T : Type} [ArenaRecord T] {a out : verified_arena.Arena T}
+    {b : Option (storage.Base T)} (wf : ArenaWF a)
+    (call : verified_arena.Arena.seal_shared a = .ok (b, out)) :
+    ArenaReads a out ∧ out.leases = a.leases ∧
+      out.base.flat.bind (·.pages) = a.base.flat.bind (·.pages) := by
+  cases b with
+  | none =>
+    rcases sealArenaParts call with ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, impossible, _⟩
+    · exact ⟨⟨id, rfl, rfl⟩, rfl, rfl⟩
+    · cases impossible
+  | some base =>
+    obtain ⟨_, reads, backed, _, lease, pages⟩ := sealArenaFrame wf call
+    exact ⟨reads, lease, backed ▸ pages⟩
+
+private theorem sealBaseLenWF {T : Type} {b b' : storage.Base T}
+    (wf : BaseLenWF b) (call : storage.Base.seal b = .ok b') :
+    BaseLenWF b' ∧ b'.len = b.len ∧ ∃ f, b'.flat = some f := by
+  have empty {U : Type} : (alloc.vec.Vec.new U).val = [] := rfl
+  unfold BaseLenWF at wf ⊢
+  unfold storage.Base.seal at call
+  cases hflat : b.flat with
+  | none =>
+    simp only [hflat] at wf
+    simp only [hflat, core.option.Option.get_or_insert_with, core.option.Option.unwrap_or_else,
+      storage.Base.seal.closure.Insts.CoreOpsFunctionFnOnceTupleFlat.call_once, bind_ok,
+      alloc.vec.Vec.is_empty, core.mem.take, alloc.vec.Vec.Insts.CoreDefaultDefault.default,
+      lift, alloc.sync.Arc.new, uncurry_apply_pair] at call
+    by_cases hValues : b.values.val = []
+    · simp only [hValues, List.isEmpty_nil, ↓reduceIte, bind_ok] at call
+      cases Result.ok_injective call
+      exact ⟨⟨hValues, by simp [wf, hValues, empty]⟩, rfl, _, rfl⟩
+    · have hNonempty : b.values.val.isEmpty = false := by simpa using hValues
+      simp only [hNonempty, Bool.false_eq_true, ↓reduceIte] at call
+      obtain ⟨packed, build, call⟩ := bind_eq_ok call
+      try simp only at build
+      obtain ⟨chunks, _, build⟩ := bind_eq_ok build
+      cases Result.ok_injective build
+      simp only [uncurry_apply_pair, empty, List.isEmpty_nil, ↓reduceIte, bind_ok] at call
+      cases Result.ok_injective call
+      refine ⟨⟨empty, ?_⟩, rfl, _, rfl⟩
+      simp only [empty, List.length_nil, Nat.add_zero]
+      rw [usize_wrapping_add_val _ _ (by scalar_tac)]
+      simpa [alloc.vec.Vec.len] using wf
+  | some f =>
+    simp only [hflat] at wf
+    simp only [hflat, core.option.Option.get_or_insert_with, core.option.Option.unwrap_or_else, bind_ok,
+      alloc.vec.Vec.is_empty, core.mem.take, alloc.vec.Vec.Insts.CoreDefaultDefault.default,
+      lift, alloc.sync.Arc.new, uncurry_apply_pair, wf.1, List.isEmpty_nil, ↓reduceIte] at call
+    by_cases hTail : f.tail.val = []
+    · simp only [hTail, List.isEmpty_nil, ↓reduceIte] at call
+      cases Result.ok_injective call
+      exact ⟨wf, rfl, _, rfl⟩
+    · have hNonempty : f.tail.val.isEmpty = false := by simpa using hTail
+      simp only [hNonempty, Bool.false_eq_true, ↓reduceIte] at call
+      obtain ⟨chunks, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      refine ⟨⟨wf.1, ?_⟩, rfl, _, rfl⟩
+      have tailLen : f.tail.len.val = f.tail.val.length := by simp [alloc.vec.Vec.len]
+      have bounded : f.sealed_len.val + f.tail.len.val ≤ Usize.max := by rw [tailLen, ← wf.2]; scalar_tac
+      simp only [empty, List.length_nil, Nat.add_zero, usize_wrapping_add_val _ _ bounded, tailLen]
+      exact wf.2
+
+end
+
 private theorem getBaseLoopEq {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq Q)
     (B : core.borrow.Borrow K Q) (P : storage.PageRecord (K × V)) (key : Q)
     (flat flat' : storage.FlatMap K V)
@@ -9739,37 +9998,1623 @@ theorem env_from_loaded_ok {names : verified_arena.Arena (alloc.sync.Arc Str)}
     rw [noCache] at found
     cases found
 
-/-- Freeze helper F1 (`snapshot.thaw.freeze_within`): checks `ensure_quiescent`, `in_module`,
-and lease absence before sealing; records visible native verdicts via `native_record_phys_frame`;
-seals storage/tables/views and optionally calls `frozen_renew_pages_eq`. Accepts either `RepM`
-or `RepMFailed` (a poisoned input is refused by `ensure_quiescent`, returning `s` unchanged). -/
-theorem freeze_within_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {budget : Usize}
-    {r : core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
-      (core.io.error.Error × parse.Input)}
-    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
-    (hinv : Model.KM.Inv k)
-    (hcall : snapshot.thaw.freeze_within s budget = .ok r) :
-    (∀ fr, r = .Ok fr → k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s) ∧
-    (∀ err s', r = .Err (err, s') →
-      (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
-      ArenasExtend s s' ∧ ArenasExtend s' s) := by
-  sorry
+section
 
-/-- `snapshot.thaw.freeze`: delegates to `freeze_within` (`pages::LIMIT`). Accepts either `RepM`
-or `RepMFailed`: on `.Ok fr`, guarantees `k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s`;
-on `.Err (_, s')`, returns the input with `RepM`/`RepMFailed` and exact arenas intact. -/
-theorem freeze_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {r : core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
-      (core.io.error.Error × parse.Input)}
-    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
-    (hinv : Model.KM.Inv k)
-    (hcall : snapshot.thaw.freeze s = .ok r) :
-    (∀ fr, r = .Ok fr → k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s) ∧
-    (∀ err s', r = .Err (err, s') →
-      (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
-      ArenasExtend s s' ∧ ArenasExtend s' s) := by
-  sorry
+open Result Leap.Refinement.Fixpoint Leap.Refinement.Terms
+
+private theorem freezeReservedSpelling {text : Str} (member : text ∈ reservedTexts) : SpellingText text := by
+  simp only [reservedTexts, List.mem_cons, List.not_mem_nil, or_false] at member
+  rcases member with rfl | rfl | rfl | rfl | rfl
+  · refine ⟨11, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
+  · refine ⟨13, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
+  · refine ⟨12, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
+  · refine ⟨3, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
+  · refine ⟨2, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
+
+private theorem freezeCapturedEnv {s : parse.Input} {rows : U32 → Option env.Decl}
+    (live : EnvOK s.t s.env synthetic.Context.LIVE rows) (cached : CachedContextOK s)
+    (names : NameMapTotal s.env) (route : SpellingRouteTotal s) : EnvOK s.t s.env s.context rows := by
+  refine { live with reservedNamed := ?_ }
+  intro text n member resolves
+  have fixed := freezeReservedSpelling member
+  obtain ⟨o, spelled⟩ := spelling_returns live.table names route fixed
+  have out := Result.ok_injective ((cached.2.2.2 text fixed o spelled).symm.trans resolves)
+  have read := (spelling_positive live.table (out ▸ spelled)).1
+  apply live.reservedNamed text n member
+  rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), read, Std.bind_ok]
+
+private theorem freezeRouteTotal {s : parse.Input} {k : Model.KM}
+    {rows : U32 → Option env.Decl} (views : RepViews s k rows)
+    (inactive : s.views.current = none) : SpellingRouteTotal s := by
+  intro _ _ n _
+  obtain ⟨routed, read⟩ := visible_constant_total views.localFlatNone n
+  exact ⟨routed, read, fun _ => ⟨true, by simp [parse.views.ModuleViews.visible, inactive]⟩⟩
+
+private structure FreezeRecordFrame (s : parse.Input) (t : term.Terms) (known : nbe.Known)
+    (verdicts : NativeVerdicts) : Prop where
+  phys : TermsPhysOK t
+  names : TermNamesIn t s.env.names
+  cells : TermsCellsEq t s.t
+  arenas : TermArenasEq t.scope s.t.scope
+  packing : PackingKeep s.t t
+  backing : TermsBackingKept s.t t
+  bounds : t.scope.free_bounds = s.t.scope.free_bounds
+  holder : HolderOK s.t s.env known verdicts
+
+private theorem freezeRecordReady {s : parse.Input} {t : term.Terms} {k : Model.KM}
+    {g : RepGhost} {ctr : Nat} {ctx : synthetic.Context} {known : nbe.Known}
+    {before after : NativeVerdicts} {ops : Slice U32}
+    (rep : RepM s k g ctr) (inactive : s.views.current = none)
+    (capture : parse.views.Input.context s = .ok ctx) (key : synthetic.Context.impl.known ctx = .ok known)
+    (pool : parse.Input.pooled_verdicts s known = .ok before)
+    (record : native.record s.t s.env ctx before ops = .ok (t, after)) :
+    FreezeRecordFrame s t known after := by
+  have ctxEq := input_context_eq capture
+  subst ctx
+  have keyEq : known = s.context.known := by
+    unfold synthetic.Context.impl.known at key
+    obtain ⟨_, _, key⟩ := bind_eq_ok key
+    exact (Result.ok_injective key).symm
+  subst known
+  have nameTotal : NameMapTotal s.env := fun text => rep.packed.nameMapFlat.total text trivial
+  have checkedEnv := freezeCapturedEnv rep.live rep.caches.cached nameTotal (freezeRouteTotal rep.views inactive)
+  have res := rep.caches.cached.1
+  have hkey : nbe.Known.new s.env s.context = .ok s.context.known := known_new_nonlive rep.caches.cached.2.1
+  have hvs := pooled_verdicts_ok res.headsAt rep.caches.baseHolder
+    (fun st mem => (rep.caches.pool st mem).holder) pool
+  let old := rep.packed.terms.phys
+  obtain ⟨phys, names, cells, holder, arenas, packing, bounds⟩ :=
+    native_record_phys_frame old rep.packed.termNames checkedEnv hkey res rep.caches.declsClosed (hvs.holder res) record
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, heads, previous, -, -, -⟩ := rep.packed.unleased
+  have backing := native_record_backing ⟨heads, previous⟩ record
+  have levelCells : ∀ i, arenaCell t.u.levels i = arenaCell s.t.u.levels i := fun i => by
+    rw [arenaCell_eq_vals phys.levels.mem, arenaCell_eq_vals old.levels.mem, cells.2.2.2]
+  exact ⟨phys, names, cells, arenas, packing, backing, bounds,
+    holder.grow (arenas.extends phys.store.terms.store old.store.terms.store)
+      (fun i u read => levelCells i ▸ read) (IndexExtends.refl _) (IndexExtends.refl _)
+      (fun n d read => ⟨d, read, RowKept.refl d⟩)⟩
+
+end
+
+section
+
+open Result Leap.Refinement.Fixpoint Leap.Refinement.Terms
+open Leap.Host.Transfer
+
+private theorem sealBaseShape {T : Type} {b b' : storage.Base T}
+    (call : storage.Base.seal b = .ok b') :
+    b'.len = b.len ∧ ∃ f, b'.flat = some f := by
+  unfold storage.Base.seal at call
+  cases hflat : b.flat <;>
+    simp only [hflat, core.option.Option.get_or_insert_with, core.option.Option.unwrap_or_else,
+      storage.Base.seal.closure.Insts.CoreOpsFunctionFnOnceTupleFlat.call_once, bind_ok] at call <;>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call <;>
+    obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call <;>
+    simp only [uncurry_apply_pair] at call <;>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call <;>
+    split at call
+  all_goals
+    first
+    | (cases Result.ok_injective call; exact ⟨rfl, _, rfl⟩)
+    | (simp only [core.mem.take, alloc.vec.Vec.Insts.CoreDefaultDefault.default, lift,
+         alloc.sync.Arc.new, bind_ok] at call
+       obtain ⟨_, _, call⟩ := bind_eq_ok call
+       cases Result.ok_injective call
+       exact ⟨rfl, _, rfl⟩)
+
+private theorem shareOwnerEq (owner : storage.packed.OwnerMap) :
+    storage.packed.OwnerMap.Insts.CoreCloneClone.clone owner = .ok owner := by
+  unfold storage.packed.OwnerMap.Insts.CoreCloneClone.clone
+  have base : core.option.Option.Insts.CoreCloneClone.clone
+      (core.clone.CloneArc storage.packed.MappedOwnerBase) owner.base = .ok owner.base := by
+    cases owner.base <;> simp [core.option.Option.Insts.CoreCloneClone.clone, alloc.sync.Arc.clone]
+  have undo : core.option.Option.Insts.CoreCloneClone.clone
+      storage.packed.OwnerUndo.Insts.CoreCloneClone owner.undo = .ok owner.undo := by
+    cases owner.undo <;> simp [core.option.Option.Insts.CoreCloneClone.clone,
+      storage.packed.OwnerUndo.Insts.CoreCloneClone.clone, vec_clone_builtin]
+  rw [base, bind_ok, hashMap_clone_eq _ _ _ _ (fun _ => rfl) (fun _ => rfl), bind_ok,
+    undo]
+  simp only [core.clone.impls.CloneUsize.clone, lift, bind_ok]
+
+private theorem sealViewParts {v w : parse.views.ModuleViews}
+    (call : parse.views.ModuleViews.seal v = .ok w) :
+    storage.Base.seal v.names = .ok w.names ∧
+    storage.Base.seal v.parents = .ok w.parents ∧
+    storage.Base.seal v.closures = .ok w.closures ∧
+    storage.Base.seal v.identities = .ok w.identities ∧
+    storage.Base.seal v.repeated = .ok w.repeated ∧
+    w = { v with
+      names := w.names
+      parents := w.parents
+      closures := w.closures
+      identities := w.identities
+      repeated := w.repeated } := by
+  unfold parse.views.ModuleViews.seal at call
+  obtain ⟨nm, names, call⟩ := bind_eq_ok call
+  obtain ⟨pa, parents, call⟩ := bind_eq_ok call
+  obtain ⟨cl, closures, call⟩ := bind_eq_ok call
+  obtain ⟨id, ids, call⟩ := bind_eq_ok call
+  obtain ⟨re, repeated, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact ⟨names, parents, closures, ids, repeated, rfl⟩
+
+private structure ViewBases (v : parse.views.ModuleViews) : Prop where
+  names : ∃ f, v.names.flat = some f
+  parents : ∃ f, v.parents.flat = some f
+  closures : ∃ f, v.closures.flat = some f
+  identities : ∃ f, v.identities.flat = some f
+  repeated : ∃ f, v.repeated.flat = some f
+
+private theorem defaultViewCurrent {v : parse.views.ModuleViews}
+    (call : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok v) : v.current = none := by
+  unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at call
+  iterate 15 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  simp only [core.option.Option.Insts.CoreDefaultDefault.default, bind_ok] at call
+  iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  rfl
+
+private theorem shareViewsParts {v w : parse.views.ModuleViews} (bases : ViewBases v)
+    (call : parse.views.ModuleViews.share v = .ok w) :
+    ∃ d, parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok d ∧
+      w = { d with
+        modules := v.modules
+        ordinals_by_name := v.ordinals_by_name
+        names := v.names
+        parents := v.parents
+        closures := v.closures
+        base := v.base
+        owners := v.owners
+        native_modules := v.native_modules
+        native_indices := v.native_indices
+        artifacts := v.artifacts
+        identities := v.identities
+        copies := v.copies
+        copy_of := v.copy_of
+        repeated := v.repeated } ∧
+      parse.views.ModuleViews.share w = .ok w := by
+  unfold parse.views.ModuleViews.share at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  simp only [map_clone_eq core.clone.CloneU32 core.clone.CloneU32 (fun _ => rfl) (fun _ => rfl),
+    map_clone_eq (core.clone.CloneArc Str) core.clone.CloneU32 (fun _ => rfl) (fun _ => rfl),
+    map_clone_eq core.clone.CloneU32 (core.clone.CloneArc Str) (fun _ => rfl) (fun _ => rfl),
+    map_clone_eq core.clone.CloneU32 (core.clone.CloneArc parse.artifact.Installed) (fun _ => rfl) (fun _ => rfl),
+    map_clone_eq core.clone.CloneU32 (core.clone.CloneallocvecVec core.clone.CloneU32) (fun _ => rfl)
+      (fun x => vec_clone_builtin x), shareOwnerEq, bind_ok] at call
+  obtain ⟨nm, hn, call⟩ := bind_eq_ok call
+  obtain ⟨pa, hp, call⟩ := bind_eq_ok call
+  obtain ⟨cl, hc, call⟩ := bind_eq_ok call
+  obtain ⟨ids, hi, call⟩ := bind_eq_ok call
+  obtain ⟨r, hr, call⟩ := bind_eq_ok call
+  obtain ⟨d, hd, call⟩ := bind_eq_ok call
+  obtain rfl := baseShareFlat bases.names.choose_spec hn
+  obtain rfl := baseShareFlat bases.parents.choose_spec hp
+  obtain rfl := baseShareFlat bases.closures.choose_spec hc
+  obtain rfl := baseShareFlat bases.identities.choose_spec hi
+  obtain rfl := baseShareFlat bases.repeated.choose_spec hr
+  have equal := (Result.ok_injective call).symm
+  refine ⟨d, hd, equal, ?_⟩
+  rw [equal]
+  unfold parse.views.ModuleViews.share
+  simp only [defaultViewCurrent hd, core.option.Option.is_none, massert,
+    Option.isNone, ↓reduceIte, bind_ok]
+  simp only [map_clone_eq core.clone.CloneU32 core.clone.CloneU32 (fun _ => rfl) (fun _ => rfl),
+    map_clone_eq (core.clone.CloneArc Str) core.clone.CloneU32 (fun _ => rfl) (fun _ => rfl),
+    map_clone_eq core.clone.CloneU32 (core.clone.CloneArc Str) (fun _ => rfl) (fun _ => rfl),
+    map_clone_eq core.clone.CloneU32 (core.clone.CloneArc parse.artifact.Installed) (fun _ => rfl) (fun _ => rfl),
+    map_clone_eq core.clone.CloneU32 (core.clone.CloneallocvecVec core.clone.CloneU32) (fun _ => rfl)
+      (fun x => vec_clone_builtin x), shareOwnerEq, bind_ok]
+  rw [hn, bind_ok, hp, bind_ok, hc, bind_ok, hi, bind_ok, hr, bind_ok, hd, bind_ok, defaultViewCurrent hd]
+
+private theorem freezeViewsReadFrame {s out : parse.Input} {v : parse.FrozenViews}
+    (names : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.views.names)
+    (closures : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures)
+    (call : parse.Input.freeze_views s = .ok (v, out)) :
+    parse.views.ModuleViews.share v = .ok v ∧
+    v.names.len = s.views.names.len ∧ v.parents.len = s.views.parents.len ∧
+    v.closures.len = s.views.closures.len ∧ v.identities.len = s.views.identities.len ∧
+    (∀ i, storage.Base.get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord v.names i =
+      storage.Base.get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.views.names i) ∧
+    (∀ cur owner, parse.views.ModuleViews.includes v cur owner =
+      parse.views.ModuleViews.includes s.views cur owner) := by
+  unfold parse.Input.freeze_views at call
+  obtain ⟨mid, hs, call⟩ := bind_eq_ok call
+  obtain ⟨shared, hsh, call⟩ := bind_eq_ok call
+  obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨sealNames, sealParents, sealClosures, sealIds, sealRepeated, _⟩ := sealViewParts hs
+  obtain ⟨_, _, eq, shared⟩ := shareViewsParts
+    ⟨(sealBaseShape sealNames).2, (sealBaseShape sealParents).2, (sealBaseShape sealClosures).2,
+      (sealBaseShape sealIds).2, (sealBaseShape sealRepeated).2⟩ hsh
+  have nameGet := (sealBaseFrame names sealNames).2.2.2
+  have closGet := (sealBaseFrame closures sealClosures).2.2.2
+  refine ⟨shared, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [eq]; exact (sealBaseShape sealNames).1
+  · rw [eq]; exact (sealBaseShape sealParents).1
+  · rw [eq]; exact (sealBaseShape sealClosures).1
+  · rw [eq]; exact (sealBaseShape sealIds).1
+  · rw [eq]; exact nameGet
+  · intro cur owner
+    unfold parse.views.ModuleViews.includes storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+    simp only [eq, lift, bind_ok, closGet]
+
+
+private theorem defaultViewIdle {v : parse.views.ModuleViews}
+    (call : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok v) :
+    v.current = none ∧ v.direct_imports.val = [] ∧ v.installed_blocks.val = [] ∧
+      v.partial_definitions.val = [] ∧ MapEmpty v.local ∧ MapEmpty v.minted := by
+  unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at call
+  iterate 10 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at call
+  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  simp only [core.option.Option.Insts.CoreDefaultDefault.default, bind_ok] at call
+  obtain ⟨_, localMap, call⟩ := bind_eq_ok call
+  obtain ⟨_, mintedMap, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact ⟨rfl, rfl, rfl, rfl, (mapEmpty_default localMap).1, (mapEmpty_default mintedMap).1⟩
+
+private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
+    {k : Model.KM} {rows : U32 → Option env.Decl} (rep : RepViews s k rows)
+    (inv : Model.KM.Inv k) (inactive : k.view = none)
+    (priorRepeated : BaseLenWF s.views.repeated)
+    (call : parse.Input.freeze_views s = .ok (v, out)) :
+    RepViews {s with views := v} k rows ∧ BaseLenWF v.repeated ∧
+    parse.views.ModuleViews.share v = .ok v ∧ v.owners = s.views.owners ∧
+    v.modules = s.views.modules ∧ v.ordinals_by_name = s.views.ordinals_by_name ∧
+    v.artifacts = s.views.artifacts ∧ v.copies = s.views.copies ∧ v.copy_of = s.views.copy_of := by
+  have ⟨sharedAgain, namesLen, parentsLen, closuresLen, idsLen, namesRead, includes⟩ :=
+    freezeViewsReadFrame rep.viewsBases.1 rep.viewsBases.2 call
+  unfold parse.Input.freeze_views at call
+  obtain ⟨mid, hs, call⟩ := bind_eq_ok call
+  obtain ⟨shared, hsh, call⟩ := bind_eq_ok call
+  obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective call)
+  obtain ⟨sealNames, sealParents, sealClosures, sealIds, sealRepeated, midEq⟩ := sealViewParts hs
+  obtain ⟨d, defined, sharedEq, _⟩ := shareViewsParts
+    ⟨(sealBaseShape sealNames).2, (sealBaseShape sealParents).2, (sealBaseShape sealClosures).2,
+      (sealBaseShape sealIds).2, (sealBaseShape sealRepeated).2⟩ hsh
+  obtain ⟨noView, noImports, noBlocks, noPartials, localEmpty, mintedEmpty⟩ := defaultViewIdle defined
+  have hcur : s.views.current = none := rep.viewMatch.1.mpr inactive
+  have masked : k.masked = [] := by simpa [Model.ViewOK, inactive] using inv.viewOK
+  have keepForward : Layered.Sim.ArenasExtend s {s with views := shared} := Layered.Sim.ArenasExtend.refl s
+  have keepBack : Layered.Sim.ArenasExtend {s with views := shared} s := Layered.Sim.ArenasExtend.refl s
+  have nameEq : ∀ h nm, Layered.Sim.DenotesName {s with views := shared} h nm ↔
+      Layered.Sim.DenotesName s h nm :=
+    fun _ _ => ⟨Layered.Sim.DenotesName.mono keepBack, Layered.Sim.DenotesName.mono keepForward⟩
+  have rowEq : ∀ raw r, Layered.Sim.DenotesRow {s with views := shared} raw r ↔
+      Layered.Sim.DenotesRow s raw r :=
+    fun _ _ => ⟨Layered.Sim.DenotesRow.mono keepBack, Layered.Sim.DenotesRow.mono keepForward⟩
+  have modulesEq : shared.modules = s.views.modules := by
+    rw [sharedEq]
+    have keeps := congrArg parse.views.ModuleViews.modules midEq
+    exact keeps
+  have ordEq : shared.ordinals_by_name = s.views.ordinals_by_name := by
+    rw [sharedEq]
+    have keeps := congrArg parse.views.ModuleViews.ordinals_by_name midEq
+    exact keeps
+  have nativeEq : shared.native_modules = s.views.native_modules := by
+    rw [sharedEq]
+    have keeps := congrArg parse.views.ModuleViews.native_modules midEq
+    exact keeps
+  have nativeIdxEq : shared.native_indices = s.views.native_indices := by
+    rw [sharedEq]
+    have keeps := congrArg parse.views.ModuleViews.native_indices midEq
+    exact keeps
+  have artifactEq : shared.artifacts = s.views.artifacts := by
+    rw [sharedEq]
+    have keeps := congrArg parse.views.ModuleViews.artifacts midEq
+    exact keeps
+  have ownerEq : shared.owners = s.views.owners := by
+    rw [sharedEq]
+    have keeps := congrArg parse.views.ModuleViews.owners midEq
+    exact keeps
+  have copiesEq : shared.copies = s.views.copies := by
+    rw [sharedEq]
+    have keeps := congrArg parse.views.ModuleViews.copies midEq
+    exact keeps
+  have copyOfEq : shared.copy_of = s.views.copy_of := by
+    rw [sharedEq]
+    have keeps := congrArg parse.views.ModuleViews.copy_of midEq
+    exact keeps
+  have namesWF := (sealBaseFrame rep.viewsBases.1 sealNames).1
+  have closuresWF := (sealBaseFrame rep.viewsBases.2 sealClosures).1
+  have repeatedWF := (sealBaseLenWF priorRepeated sealRepeated).1
+  refine ⟨?_, by rw [sharedEq]; exact repeatedWF, sharedAgain, ownerEq, modulesEq, ordEq,
+    artifactEq, copiesEq, copyOfEq⟩
+  refine
+    { rootEq := rep.rootEq
+      nativesByIdx := ?_
+      nativesByName := ?_
+      artifactsMatch := ?_
+      registryMatch := ?_
+      ownersMatch := ?_
+      viewMatch := ?_
+      displayRouting := ?_
+      quotientDisplay := ?_
+      effectiveForward := ?_
+      effectiveBackward := ?_
+      maskedExact := ?_
+      maskOwners := ?_
+      fixedUnrelocated := rep.fixedUnrelocated
+      writerDisplay := ?_
+      viewsBases := ⟨by rw [sharedEq]; exact namesWF, by rw [sharedEq]; exact closuresWF⟩
+      localFlatNone := by rw [sharedEq]; exact localEmpty.1
+      copyMapsUnpacked := ⟨by rw [sharedEq]; exact mintedEmpty.1, by rw [copyOfEq]; exact rep.copyMapsUnpacked.2⟩ }
+  · simpa only [parse.views.Input.native_module_name, nativeEq] using rep.nativesByIdx
+  · simpa only [parse.views.Input.native_module_index, nativeIdxEq] using rep.nativesByName
+  · simpa only [InstalledArtifactMatches, artifactEq, copyOfEq, nameEq] using rep.artifactsMatch
+  · simpa only [namesLen, parentsLen, closuresLen, idsLen, namesRead, includes, modulesEq, ordEq, artifactEq]
+      using rep.registryMatch
+  · simpa only [parse.views.Input.has_unowned_declarations, ownerEq, modulesEq, rowEq] using rep.ownersMatch
+  · refine ⟨?_, ?_, ?_, ?_⟩
+    · simp [sharedEq, noView, inactive]
+    · intro _
+      exact ⟨by simpa only [sharedEq] using noImports, by simpa only [sharedEq] using noBlocks⟩
+    · intro active impossible
+      rw [inactive] at impossible
+      cases impossible
+    · have hnow : shared.current = none := by rw [sharedEq]; exact noView
+      simpa only [parse.views.ModuleViews.visible, hnow, hcur, nameEq] using rep.viewMatch.2.2.2
+  · refine ⟨?_, ?_, ?_, ?_⟩
+    · simpa only [copyOfEq, nameEq] using rep.displayRouting.1
+    · intro display actual present
+      simp only [sharedEq] at present
+      change lookupU32Key d.local display = .ok (some actual) at present
+      rw [localEmpty.get] at present
+      cases Result.ok_injective present
+    · intro c disp present
+      simp only [sharedEq] at present
+      change lookupU32Key d.minted c = .ok (some disp) at present
+      rw [mintedEmpty.get] at present
+      cases Result.ok_injective present
+    · simpa only [copiesEq, copyOfEq] using rep.displayRouting.2.2.2
+  · simpa only [copiesEq, rowEq, nameEq] using rep.quotientDisplay
+  · simpa only [rowEq] using rep.effectiveForward
+  · simpa only [rowEq] using rep.effectiveBackward
+  · simp only [sharedEq, noPartials, masked]
+    exact .nil
+  · intro active impossible
+    rw [inactive] at impossible
+    cases impossible
+  · intro active impossible
+    rw [inactive] at impossible
+    cases impossible
+
+private theorem ensurePublishesRoot {s : parse.Input}
+    (call : parse.Input.ensure_publishes s = .ok (.Ok ())) : s.root = false := by
+  unfold parse.Input.ensure_publishes at call
+  cases h : s.root <;> simp only [h, Bool.false_eq_true, ↓reduceIte] at call
+  · rfl
+  · obtain ⟨_, _, fail⟩ := bind_eq_ok call
+    cases Result.ok_injective fail
+
+private theorem ensureQuiescentFields {s : parse.Input}
+    (call : parse.Input.ensure_quiescent s = .ok (.Ok ())) :
+    s.root = false ∧ s.jobs.val = [] ∧ s.transaction = none ∧
+      s.clique = none ∧ s.transaction_failed = false := by
+  unfold parse.Input.ensure_quiescent at call
+  obtain ⟨r, publishing, call⟩ := bind_eq_ok call
+  cases r with
+  | Err err =>
+    unwind call
+    cases Result.ok_injective call
+  | Ok _ =>
+    have root := ensurePublishesRoot publishing
+    obtain ⟨empty, hEmpty, call⟩ := bind_eq_ok call
+    cases empty with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+    | true =>
+      simp only [↓reduceIte] at call
+      have emptyQueue : s.jobs.val = [] := by
+        simpa [alloc.vec.Vec.is_empty, alloc.vec.Vec.len] using hEmpty
+      cases ht : s.transaction <;> cases hc : s.clique <;> cases hf : s.transaction_failed <;>
+        simp only [ht, hc, hf, core.option.Option.is_none, Bool.false_eq_true, ↓reduceIte] at call
+      all_goals first
+        | exact ⟨root, emptyQueue, rfl, rfl, rfl⟩
+        | (obtain ⟨_, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call)
+
+private theorem freezeSuccessQuiescent {s : parse.Input} {budget : Usize} {fr : snapshot.thaw.Frozen}
+    (call : snapshot.thaw.freeze_within s budget = .ok (.Ok fr)) :
+    s.root = false ∧ s.jobs.val = [] ∧ s.transaction = none ∧
+      s.clique = none ∧ s.transaction_failed = false ∧ s.views.current = none := by
+  unfold snapshot.thaw.freeze_within at call
+  obtain ⟨quiet, checked, call⟩ := bind_eq_ok call
+  cases quiet with
+  | Err err => cases Result.ok_injective call
+  | Ok _ =>
+    obtain ⟨inModule, moduleRead, call⟩ := bind_eq_ok call
+    have hc : s.views.current = none := by
+      cases active : s.views.current with
+      | none => rfl
+      | some o =>
+        unfold parse.views.Input.in_module at moduleRead
+        simp only [active, core.option.Option.is_some, Result.ok.injEq] at moduleRead
+        cases moduleRead
+        simp only [↓reduceIte] at call
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+    obtain ⟨root, jobs, tx, clique, clear⟩ := ensureQuiescentFields checked
+    exact ⟨root, jobs, tx, clique, clear, hc⟩
+
+private theorem noUncheckedWhenJobsEmpty {s : parse.Input} {k : Model.K}
+    {g : RepGhost} (rep : RepJobsModel s k g) (jobs : s.jobs.val = []) :
+    ∀ e ∈ k.entries, e.checked = true := by
+  have empty : Layered.Sim.deferredIndices k.entries = [] := by
+    apply List.eq_nil_of_length_eq_zero
+    rw [← rep.lenEq, jobs]
+    rfl
+  intro e stored
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem stored
+  cases checked : (k.entries[i]'hi).checked with
+  | true => rfl
+  | false =>
+    have mis : i ∈ Layered.Sim.deferredIndices k.entries := by
+      unfold Layered.Sim.deferredIndices
+      apply List.mem_filterMap.mpr
+      refine ⟨⟨i, hi⟩, by simp, ?_⟩
+      change (if (k.entries[i]'hi).checked = true then none else some i) = some i
+      simp only [checked, Bool.false_eq_true, ↓reduceIte]
+    rw [empty] at mis
+    cases mis
+
+private theorem freezeModelQuiescent {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (rep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (root : s.root = false) (jobs : s.jobs.val = []) (tx : s.transaction = none)
+    (clear : s.transaction_failed = false) (current : s.views.current = none) :
+    k.Quiescent ∧ RepM s k g ctr ∧ g.marks = [] := by
+  cases failed : k.failed with
+  | true =>
+    have poisoned : RepMFailed s k g ctr := by simpa only [failed, ↓reduceIte] using rep
+    rw [poisoned.failed.1] at clear
+    cases clear
+  | false =>
+    have live : RepM s k g ctr := by simpa only [failed, Bool.false_eq_true, ↓reduceIte] using rep
+    have marks : g.marks = [] := by
+      have transaction := live.marks.transaction
+      rw [tx] at transaction
+      cases hs : g.marks with
+      | nil => rfl
+      | cons head tail => simp [hs] at transaction
+    have modelMarks : k.marks = [] := by
+      apply List.eq_nil_of_length_eq_zero
+      simpa only [Model.KM.toK_marks, List.length_map, marks, List.length_nil] using live.marks.model.lenEq.symm
+    have checked : Model.AllChecked k := by
+      intro e mem
+      exact noUncheckedWhenJobsEmpty live.jobs.model jobs _ (List.mem_map.mpr ⟨e, mem, rfl⟩)
+    exact ⟨⟨failed, live.views.rootEq ▸ root, modelMarks, live.views.viewMatch.1.mp current, checked⟩, live, marks⟩
+
+private theorem freezeViewsCount {input output : parse.Input} {views : parse.FrozenViews}
+    (call : parse.Input.freeze_views input = .ok (views, output)) :
+    output.count = input.count := by
+  unfold parse.Input.freeze_views at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  have keep := congrArg parse.Input.count (Prod.mk.inj (Result.ok_injective call)).2.symm
+  exact keep
+
+local macro "close_freeze_refusal" h:ident : tactic =>
+  `(tactic| first
+    | (simp at $h:ident; done)
+    | (obtain ⟨_, -, hh⟩ := Leap.Refinement.Fixpoint.bind_eq_ok $h; simp at hh))
+
+private theorem freezeProduct {input : parse.Input} {budget : Usize} {fr : snapshot.thaw.Frozen}
+    (h : snapshot.thaw.freeze_within input budget = .ok (.Ok fr)) :
+    ∃ (ctx : synthetic.Context) (known : nbe.Known) (verdicts : NativeVerdicts)
+      (ops : Slice U32) (t : term.Terms) (recorded : NativeVerdicts) (raw : snapshot.thaw.Frozen),
+      (fr = raw ∨ snapshot.thaw.Frozen.renew_pages raw = .ok fr) ∧
+      parse.views.Input.context input = .ok ctx ∧ synthetic.Context.impl.known ctx = .ok known ∧
+      parse.Input.pooled_verdicts input known = .ok verdicts ∧
+      native.record input.t input.env ctx verdicts ops = .ok (t, recorded) ∧
+      ∃ (scope : scope_backend.Storage),
+      scope_backend.Storage.seal_shared t.scope = .ok (some raw.storage, scope) ∧
+      ∃ (levels : verified_arena.Arena level_ast.Univ),
+      verified_arena.Arena.seal_shared t.u.levels = .ok (some raw.levels, levels) ∧
+      ∃ (map : verified_interner.Interner level_ast.Univ U32),
+      verified_interner.Interner.frozen_map level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
+        level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
+        PairUnivU32.Insts.Leap_kernelStoragePageRecord t.u.map = .ok (some raw.level_map, map) ∧
+      ∃ (sealedEnv : env.Environment), env.Environment.freeze_tables input.env =
+        .ok (some (raw.names, raw.name_keys, raw.name_map, raw.name_intern, raw.decls), sealedEnv) ∧
+      (∃ extra, parse.Input.freeze_views { input with
+          t := { t with scope := scope, u := { levels, map } }
+          env := sealedEnv } = .ok (raw.views, extra)) ∧
+      raw.count = input.count ∧ raw.verdicts = (known, recorded) := by
+  unfold snapshot.thaw.freeze_within at h
+  obtain ⟨r, -, h0⟩ := bind_eq_ok h
+  split at h0
+  swap
+  · simp at h0
+  obtain ⟨_, -, h1⟩ := bind_eq_ok h0
+  split at h1
+  · close_freeze_refusal h1
+  obtain ⟨_, -, h2⟩ := bind_eq_ok h1
+  split at h2
+  · close_freeze_refusal h2
+  obtain ⟨_, -, h3⟩ := bind_eq_ok h2
+  split at h3
+  · close_freeze_refusal h3
+  obtain ⟨_, -, h4⟩ := bind_eq_ok h3
+  split at h4
+  · close_freeze_refusal h4
+  obtain ⟨_, -, h5⟩ := bind_eq_ok h4
+  split at h5
+  · close_freeze_refusal h5
+  obtain ⟨context, hctx, h7⟩ := bind_eq_ok h5
+  obtain ⟨c0, hc0, h8⟩ := bind_eq_ok h7
+  simp only [lift, alloc.sync.Arc.deref] at hc0
+  cases Result.ok_injective hc0
+  obtain ⟨known, hknown, h9⟩ := bind_eq_ok h8
+  obtain ⟨verdicts, hpool, h10⟩ := bind_eq_ok h9
+  obtain ⟨operations, -, h11⟩ := bind_eq_ok h10
+  obtain ⟨c1, hc1, h12⟩ := bind_eq_ok h11
+  simp only [lift, alloc.sync.Arc.deref] at hc1
+  cases Result.ok_injective hc1
+  try dsimp only at h12
+  obtain ⟨⟨t, verdicts1⟩, hrec, h13⟩ := bind_eq_ok h12
+  try simp only [uncurry_apply_pair] at h13
+  obtain ⟨⟨o, s1⟩, hno, h14⟩ := bind_eq_ok h13
+  try simp only [uncurry_apply_pair] at h14
+  split at h14
+  · close_freeze_refusal h14
+  obtain ⟨⟨o1, a⟩, hlv, h15⟩ := bind_eq_ok h14
+  try simp only [uncurry_apply_pair] at h15
+  split at h15
+  · close_freeze_refusal h15
+  obtain ⟨⟨o2, i⟩, hlm, h16⟩ := bind_eq_ok h15
+  try simp only [uncurry_apply_pair] at h16
+  split at h16
+  · close_freeze_refusal h16
+  obtain ⟨⟨o3, e⟩, hft, h17⟩ := bind_eq_ok h16
+  try simp only [uncurry_apply_pair] at h17
+  split at h17
+  · close_freeze_refusal h17
+  rename_i t1
+  obtain ⟨names, keys, nm, ni, decls⟩ := t1
+  try simp only [uncurry_apply_pair] at h17
+  obtain ⟨⟨views, input2⟩, hv, h18⟩ := bind_eq_ok h17
+  have count := freezeViewsCount hv
+  try simp only [uncurry_apply_pair] at h18
+  obtain ⟨_, -, h19⟩ := bind_eq_ok h18
+  obtain ⟨_, -, h20⟩ := bind_eq_ok h19
+  split at h20
+  · obtain ⟨frozen, hren, h21⟩ := bind_eq_ok h20
+    obtain ⟨a3, ha3, h22⟩ := bind_eq_ok h21
+    have h23 := Result.ok_injective h22
+    simp only [core.result.Result.Ok.injEq] at h23
+    subst h23
+    cases Result.ok_injective ha3
+    exact ⟨context, known, verdicts, _, t, verdicts1, _, .inr hren, hctx, hknown, hpool, hrec,
+      s1, hno, a, hlv, i, hlm, e, hft, ⟨input2, hv⟩, count, rfl⟩
+  · obtain ⟨a3, ha3, h21⟩ := bind_eq_ok h20
+    have h22 := Result.ok_injective h21
+    simp only [core.result.Result.Ok.injEq] at h22
+    subst h22
+    cases Result.ok_injective ha3
+    exact ⟨context, known, verdicts, _, t, verdicts1, _, .inl rfl, hctx, hknown, hpool, hrec,
+      s1, hno, a, hlv, i, hlm, e, hft, ⟨input2, hv⟩, count, rfl⟩
+
+private abbrev FrozenLevelMap := storage.Map level_ast.Univ U32
+
+private noncomputable def freezeLevelMap :=
+  verified_interner.Interner.frozen_map level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
+    level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
+    PairUnivU32.Insts.Leap_kernelStoragePageRecord
+
+private inductive FreezeSealRefusal (input : parse.Input) (t : term.Terms) : parse.Input → Prop
+  | scope {s : scope_backend.Storage} (call : scope_backend.Storage.seal_shared t.scope = .ok (none, s)) :
+      FreezeSealRefusal input t { input with t := { t with scope := s } }
+  | levels {s : scope_backend.Storage} {a : verified_arena.Arena level_ast.Univ}
+      {sealed : scope_backend.FrozenStorage}
+      (scopeCall : scope_backend.Storage.seal_shared t.scope = .ok (some sealed, s))
+      (call : verified_arena.Arena.seal_shared t.u.levels = .ok (none, a)) :
+      FreezeSealRefusal input t { input with t := { t with scope := s, u := { t.u with levels := a } } }
+  | levelMap {s : scope_backend.Storage} {a : verified_arena.Arena level_ast.Univ}
+      {m : verified_interner.Interner level_ast.Univ U32}
+      {sealed : scope_backend.FrozenStorage} {b : storage.Base level_ast.Univ}
+      (scopeCall : scope_backend.Storage.seal_shared t.scope = .ok (some sealed, s))
+      (levelCall : verified_arena.Arena.seal_shared t.u.levels = .ok (some b, a))
+      (call : freezeLevelMap t.u.map = .ok (none, m)) :
+      FreezeSealRefusal input t { input with t := { t with scope := s, u := { levels := a, map := m } } }
+  | env {s : scope_backend.Storage} {a : verified_arena.Arena level_ast.Univ}
+      {m : verified_interner.Interner level_ast.Univ U32} {ev : env.Environment}
+      {sealed : scope_backend.FrozenStorage} {b : storage.Base level_ast.Univ} {bm : FrozenLevelMap}
+      (scopeCall : scope_backend.Storage.seal_shared t.scope = .ok (some sealed, s))
+      (levelCall : verified_arena.Arena.seal_shared t.u.levels = .ok (some b, a))
+      (mapCall : freezeLevelMap t.u.map = .ok (some bm, m))
+      (call : env.Environment.freeze_tables input.env = .ok (none, ev)) :
+      FreezeSealRefusal input t { input with
+        t := { t with scope := s, u := { levels := a, map := m } }
+        env := ev }
+
+local macro "freeze_refused_unchanged" h:ident : tactic =>
+  `(tactic| (obtain ⟨_, _, he⟩ := bind_eq_ok $h:ident; cases Result.ok_injective he; exact .inl rfl))
+
+private theorem freezeRefusalTrace {input out : parse.Input} {budget : Usize} {err : core.io.error.Error}
+    (h : snapshot.thaw.freeze_within input budget = .ok (.Err (err, out))) :
+    out = input ∨
+      parse.Input.ensure_quiescent input = .ok (.Ok ()) ∧ parse.views.Input.in_module input = .ok false ∧
+      ∃ (ctx : synthetic.Context) (known : nbe.Known) (before after : NativeVerdicts)
+        (ops : Slice U32) (t : term.Terms),
+        parse.views.Input.context input = .ok ctx ∧ synthetic.Context.impl.known ctx = .ok known ∧
+        parse.Input.pooled_verdicts input known = .ok before ∧
+        native.record input.t input.env ctx before ops = .ok (t, after) ∧ FreezeSealRefusal input t out := by
+  unfold snapshot.thaw.freeze_within at h
+  obtain ⟨r, checked, h⟩ := bind_eq_ok h
+  cases r with
+  | Err e =>
+    cases Result.ok_injective h
+    exact .inl rfl
+  | Ok _ =>
+    obtain ⟨b, moduleCheck, h⟩ := bind_eq_ok h
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at h
+      freeze_refused_unchanged h
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      iterate 4
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        split at h
+        · freeze_refused_unchanged h
+      simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at h
+      obtain ⟨ctx, context, h⟩ := bind_eq_ok h
+      obtain ⟨known, key, h⟩ := bind_eq_ok h
+      obtain ⟨before, pool, h⟩ := bind_eq_ok h
+      obtain ⟨operations, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨t, after⟩, record, h⟩ := bind_eq_ok h
+      obtain ⟨⟨scopeResult, s⟩, scope, h⟩ := bind_eq_ok h
+      cases scopeResult with
+      | none =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact .inr ⟨checked, moduleCheck, ctx, known, before, after, _, _, context, key, pool, record, .scope scope⟩
+      | some sealed =>
+        obtain ⟨⟨levelResult, a⟩, levels, h⟩ := bind_eq_ok h
+        cases levelResult with
+        | none =>
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact .inr ⟨checked, moduleCheck, ctx, known, before, after, _, _, context, key, pool,
+            record, .levels scope levels⟩
+        | some levelBase =>
+          obtain ⟨⟨mapResult, m⟩, levelMap, h⟩ := bind_eq_ok h
+          cases mapResult with
+          | none =>
+            obtain ⟨_, _, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            exact .inr ⟨checked, moduleCheck, ctx, known, before, after, _, _, context, key, pool,
+              record, .levelMap scope levels levelMap⟩
+          | some mapBase =>
+            obtain ⟨⟨envResult, e⟩, frozenEnv, h⟩ := bind_eq_ok h
+            cases envResult with
+            | none =>
+              obtain ⟨_, _, h⟩ := bind_eq_ok h
+              cases Result.ok_injective h
+              exact .inr ⟨checked, moduleCheck, ctx, known, before, after, _, _, context, key, pool,
+                record, .env scope levels levelMap frozenEnv⟩
+            | some tables =>
+              obtain ⟨_, _, _, _, _⟩ := tables
+              unwind h
+              all_goals cases Result.ok_injective h
+
+private theorem freezeStorageParts {s s' : scope_backend.Storage} {f : scope_backend.FrozenStorage}
+    (call : scope_backend.Storage.seal_shared s = .ok (some f, s')) :
+    ∃ flushed,
+      scope_backend.Storage.flush_free_tail s = .ok flushed ∧
+      (∃ a, verified_arena.Arena.seal_shared flushed.packed = .ok (some f.packed, a)) ∧
+      (∃ a, verified_arena.Arena.seal_shared flushed.extra = .ok (some f.extra, a)) ∧
+      (∃ a, verified_arena.Arena.seal_shared flushed.level_args = .ok (some f.level_args, a)) ∧
+      (∃ a, verified_arena.Arena.seal_shared flushed.wide_masks = .ok (some f.wide_masks, a)) ∧
+      (∃ a, verified_arena.Arena.seal_shared flushed.nats = .ok (some f.nats, a)) ∧
+      (∃ a, verified_arena.Arena.seal_shared flushed.strs = .ok (some f.strs, a)) ∧
+      (∃ a, verified_arena.Arena.seal_shared flushed.free_bounds = .ok (some f.free_bounds, a)) ∧
+      f.hints = flushed.hints.packed ∧ verified_cache.Cache.fork flushed.free_names = .ok f.free_names := by
+  unfold scope_backend.Storage.seal_shared at call
+  obtain ⟨leased, _, call⟩ := bind_eq_ok call
+  cases leased
+  swap
+  · cases Result.ok_injective call
+  obtain ⟨flushed, flush, call⟩ := bind_eq_ok call
+  obtain ⟨⟨op, ap⟩, packed, call⟩ := bind_eq_ok call
+  cases op with
+  | none => cases Result.ok_injective call
+  | some p =>
+    obtain ⟨⟨oe, ae⟩, extra, call⟩ := bind_eq_ok call
+    cases oe with
+    | none => cases Result.ok_injective call
+    | some e =>
+      obtain ⟨⟨ol, al⟩, levels, call⟩ := bind_eq_ok call
+      cases ol with
+      | none => cases Result.ok_injective call
+      | some l =>
+        obtain ⟨⟨ow, aw⟩, masks, call⟩ := bind_eq_ok call
+        cases ow with
+        | none => cases Result.ok_injective call
+        | some w =>
+          obtain ⟨⟨on, an⟩, nats, call⟩ := bind_eq_ok call
+          cases on with
+          | none => cases Result.ok_injective call
+          | some n =>
+            obtain ⟨⟨os, ar⟩, strs, call⟩ := bind_eq_ok call
+            cases os with
+            | none => cases Result.ok_injective call
+            | some r =>
+              obtain ⟨⟨ob, ab⟩, bounds, call⟩ := bind_eq_ok call
+              cases ob with
+              | none => cases Result.ok_injective call
+              | some b =>
+                have cloned : core.option.Option.Insts.CoreCloneClone.clone
+                    (core.clone.CloneArc hint_index.HintIndex) flushed.hints.packed =
+                    .ok flushed.hints.packed := by
+                  cases flushed.hints.packed <;>
+                    simp [core.option.Option.Insts.CoreCloneClone.clone, core.clone.CloneArc, alloc.sync.Arc.clone,
+                      lift, bind_ok]
+                simp only [uncurry_apply_pair, cloned, bind_ok] at call
+                obtain ⟨cache, hcache, call⟩ := bind_eq_ok call
+                have fields := Option.some.inj (Prod.mk.inj (Result.ok_injective call)).1
+                subst f
+                exact ⟨flushed, flush, ⟨ap, packed⟩, ⟨ae, extra⟩, ⟨al, levels⟩,
+                  ⟨aw, masks⟩, ⟨an, nats⟩, ⟨ar, strs⟩, ⟨ab, bounds⟩, rfl, hcache⟩
+
+private inductive ArenaSealStep {T : Type} (src : verified_arena.Arena T) :
+    verified_arena.Arena T → Prop
+  | unchanged : ArenaSealStep src src
+  | sealed {result : Option (storage.Base T)} {out : verified_arena.Arena T} :
+      verified_arena.Arena.seal_shared src = .ok (result, out) → ArenaSealStep src out
+
+private theorem ArenaSealStep.reads {T : Type} [ArenaRecord T] {src out : verified_arena.Arena T}
+    (wf : ArenaWF src) (step : ArenaSealStep src out) :
+    ArenaReads src out ∧ out.leases = src.leases ∧
+      out.base.flat.bind (·.pages) = src.base.flat.bind (·.pages) := by
+  cases step with
+  | unchanged => exact ⟨⟨id, rfl, rfl⟩, rfl, rfl⟩
+  | sealed call => exact sealArenaReads wf call
+
+private structure ScopeSealStep (src out : scope_backend.Storage) : Prop where
+  shape : out = { src with
+    packed := out.packed
+    extra := out.extra
+    level_args := out.level_args
+    wide_masks := out.wide_masks
+    nats := out.nats
+    strs := out.strs
+    free_bounds := out.free_bounds }
+  packed : ArenaSealStep src.packed out.packed
+  extra : ArenaSealStep src.extra out.extra
+  args : ArenaSealStep src.level_args out.level_args
+  masks : ArenaSealStep src.wide_masks out.wide_masks
+  nats : ArenaSealStep src.nats out.nats
+  strs : ArenaSealStep src.strs out.strs
+  bounds : ArenaSealStep src.free_bounds out.free_bounds
+
+local macro "seal_scope_return" h:ident : tactic =>
+  `(tactic| (
+    cases Result.ok_injective $h:ident
+    refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+      first | exact .unchanged | exact .sealed (by assumption)))
+
+private theorem freezeStorageTrace {s out : scope_backend.Storage}
+    {f : Option scope_backend.FrozenStorage}
+    (call : scope_backend.Storage.seal_shared s = .ok (f, out)) :
+    ∃ src, (src = s ∨ scope_backend.Storage.flush_free_tail s = .ok src) ∧ ScopeSealStep src out := by
+  unfold scope_backend.Storage.seal_shared at call
+  obtain ⟨leased, _, call⟩ := bind_eq_ok call
+  cases leased
+  swap
+  · have eq := (Prod.mk.inj (Result.ok_injective call)).2
+    subst out
+    exact ⟨s, .inl rfl, rfl, .unchanged, .unchanged, .unchanged, .unchanged, .unchanged, .unchanged, .unchanged⟩
+  obtain ⟨src, flush, call⟩ := bind_eq_ok call
+  refine ⟨src, .inr flush, ?_⟩
+  iterate 7
+    obtain ⟨⟨o, named⟩, step, call⟩ := bind_eq_ok call
+    cases o
+    · seal_scope_return call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  seal_scope_return call
+
+private theorem freezeEnvTrace {ev out : env.Environment}
+    (call : env.Environment.freeze_tables ev = .ok (none, out)) :
+    out = { ev with names := out.names, name_keys := out.name_keys } ∧
+    ArenaSealStep ev.names out.names ∧ ArenaSealStep ev.name_keys out.name_keys := by
+  unfold env.Environment.freeze_tables at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call
+    exact ⟨rfl, .unchanged, .unchanged⟩
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call
+    exact ⟨rfl, .unchanged, .unchanged⟩
+  obtain ⟨⟨o, n⟩, names, call⟩ := bind_eq_ok call
+  cases o with
+  | none =>
+    cases Result.ok_injective call
+    exact ⟨rfl, .sealed names, .unchanged⟩
+  | some _ =>
+    obtain ⟨⟨o, k⟩, keys, call⟩ := bind_eq_ok call
+    cases o with
+    | none =>
+      cases Result.ok_injective call
+      exact ⟨rfl, .sealed names, .sealed keys⟩
+    | some _ =>
+      iterate 5 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases (Prod.mk.inj (Result.ok_injective call)).1
+
+private theorem freezeStorageCaches {t : term.Terms} {s' : scope_backend.Storage}
+    {f : scope_backend.FrozenStorage} (store : Layered.Terms.StoreOK t.u.levels t.scope)
+    (call : scope_backend.Storage.seal_shared t.scope = .ok (some f, s')) :
+    f.hints = t.scope.hints.packed ∧
+    ∀ v idx, Layered.Terms.CacheHas f.free_names v 0#u32 0#u32 idx ↔
+      termCell t.scope idx.val = some (.Free v) := by
+  obtain ⟨mid, flushed, _, _, _, _, _, _, _, hints, fork⟩ := freezeStorageParts call
+  obtain ⟨⟨_, _, _, shape⟩, _, _⟩ := Layered.Terms.flush_free_tail_spec store.terms flushed
+  have freeCache : f.free_names = t.scope.free_names := by
+    rw [shape] at fork
+    unfold verified_cache.Cache.fork at fork
+    rw [Leap.Host.Transfer.hashMap_clone_eq core.clone.CloneU128 core.clone.CloneU32 _ _
+      (fun _ => rfl) (fun _ => rfl), bind_ok] at fork
+    exact (Result.ok_injective fork).symm
+  have kept : f.hints = t.scope.hints.packed := by rw [shape] at hints; exact hints
+  refine ⟨kept, fun v idx => ?_⟩
+  rw [freeCache]
+  exact ⟨store.freeNames.sound v idx, store.freeNames.complete idx v⟩
+
+private theorem freezeEnvTables {ev ev' : env.Environment}
+    {names : storage.Base (alloc.sync.Arc Str)} {keys : storage.Base env.NameKey}
+    {displays : storage.Map (alloc.sync.Arc Str) U32} {intern : storage.Map env.NameKey U32}
+    {decls : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    (call : env.Environment.freeze_tables ev = .ok (some (names, keys, displays, intern, decls), ev')) :
+    ∃ (names' : verified_arena.Arena (alloc.sync.Arc Str)) (keys' : verified_arena.Arena env.NameKey),
+      verified_arena.Arena.seal_shared ev.names = .ok (some names, names') ∧
+      verified_arena.Arena.seal_shared ev.name_keys = .ok (some keys, keys') ∧
+      ev' = { ev with names := names', name_keys := keys' } ∧
+      displays = ev.name_map ∧ intern = ev.name_intern ∧ decls = ev.decls := by
+  unfold env.Environment.freeze_tables at call
+  simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call
+  obtain ⟨⟨o, names'⟩, nameSeal, call⟩ := bind_eq_ok call
+  cases o with
+  | none => cases Result.ok_injective call
+  | some nameBase =>
+    obtain ⟨⟨o, keys'⟩, keySeal, call⟩ := bind_eq_ok call
+    cases o with
+    | none => cases Result.ok_injective call
+    | some keyBase =>
+      simp only [uncurry_apply_pair, name_map_clone_eq_self, map_clone_eq env.NameKey.Insts.CoreCloneClone core.clone.CloneU32
+          nameKey_clone (fun _ => rfl),
+        decl_map_clone_eq_self, Std.bind_ok] at call
+      obtain ⟨values, shape⟩ := Prod.mk.inj (Result.ok_injective call)
+      obtain ⟨hn, right⟩ := Prod.mk.inj (Option.some.inj values)
+      obtain ⟨hk, right⟩ := Prod.mk.inj right
+      obtain ⟨hd, right⟩ := Prod.mk.inj right
+      obtain ⟨hi, hdecl⟩ := Prod.mk.inj right
+      exact ⟨names', keys', hn.symm ▸ nameSeal, hk.symm ▸ keySeal, shape.symm, hd.symm, hi.symm, hdecl.symm⟩
+
+private theorem undoNoneOfNoFrames {K V : Type} [DecidableEq K] {m : storage.Map K V}
+    (journal : Journaled m (List.nil)) : m.undo = none := by
+  cases hu : m.undo with
+  | none => rfl
+  | some undo =>
+    have states := ((journaled_some hu).mp journal).2
+    unfold Layered.Check.levels at states
+    cases states
+
+private theorem quiescentUndoClear {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (marks : RepMarksM s k g ctr) (nil : g.marks = []) :
+    s.env.name_map.undo = none ∧ s.env.name_intern.undo = none ∧ s.env.decls.undo = none ∧
+    s.views.modules.undo = none ∧ s.views.ordinals_by_name.undo = none ∧
+    s.views.artifacts.undo = none ∧ s.views.copies.undo = none ∧
+    s.views.copy_of.undo = none ∧ s.views.owners.undo = none := by
+  have journals := marks.journaled
+  simp only [nil, List.reverse_nil, List.map_nil] at journals
+  obtain ⟨decls, _, names, _, intern, _⟩ := journals
+  have viewUndo {K V : Type} [DecidableEq K] {field : parse.views.ModuleViews → storage.Map K V}
+      (journal : ViewMapJournaled field s.views g.marks) : (field s.views).undo = none := by
+    apply undoNoneOfNoFrames
+    simpa only [nil, List.reverse_nil, List.map_nil] using journal.1
+  refine ⟨undoNoneOfNoFrames names, undoNoneOfNoFrames intern, undoNoneOfNoFrames decls,
+    viewUndo marks.modules, viewUndo marks.ordinals, viewUndo marks.artifacts, viewUndo marks.copies,
+    viewUndo marks.copyOf, ?_⟩
+  exact marks.ownerUndo.2.2 nil
+
+end
+
+section
+
+open Result KernelModel Leap.Refinement.Fixpoint Leap.Host.Transfer
+
+private theorem lawfulEqLevel [DecidableEq level_ast.Univ] :
+    LawfulEq level_ast.Univ.Insts.CoreCmpEq := by
+  intro a b
+  cases a <;> cases b <;>
+    simp [level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq, lift, core.cmp.impls.PartialEqU32.eq, bind_ok,
+      level_ast.Univ.read_discriminant]
+  all_goals split <;> simp_all
+
+private def LevelFlatOK (m : FrozenLevelMap) : Prop :=
+  FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m false (fun _ => True)
+
+private theorem levelMapInsertPreserves {m m' : FrozenLevelMap} {u : level_ast.Univ} {i : U32}
+    (prior : LevelFlatOK m) (call : storage.Map.insert
+      level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
+      level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
+      PairUnivU32.Insts.Leap_kernelStoragePageRecord m u i = .ok m') :
+    LevelFlatOK m' := by
+  classical
+  have flat := map_insert_flat call
+  have observed : ∀ q, lookupLevelMap m' q =
+      if q = u then .ok (some i) else lookupLevelMap m q := by
+    intro q
+    unfold lookupLevelMap
+    exact map_get_insert _ _ _ _ _ _ _ level_ast.Univ.Insts.CoreCloneClone lawfulEqLevel
+      (f := id) (fun _ => rfl) lawfulEqLevel call q
+  refine prior.of_flat_eq flat ?_
+  intro key good
+  rw [observed]
+  split
+  · exact ⟨_, rfl⟩
+  · exact prior.total key good
+
+/-- A level-map overlay can change without altering the map's backing contract. -/
+private theorem levelMapOfSameFlat {m m' : storage.Map level_ast.Univ U32}
+    (prior : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m false (fun _ => True))
+    (flat : m'.flat = m.flat) :
+    FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m' false (fun _ => True) := by
+  classical
+  refine prior.of_flat_eq flat ?_
+  intro key _
+  unfold lookupLevelMap
+  rw [map_get_overlay _ _ _ lawfulEqLevel]
+  cases localHit : fmLook m'.«local».contents key with
+  | some value => exact ⟨some value, rfl⟩
+  | none =>
+    cases backed : m.flat with
+    | none => exact ⟨none, by simp only [flat, backed, Option.isNone_none, ↓reduceIte]⟩
+    | some fa =>
+      cases removed : setMem m'.removed key with
+      | true => exact ⟨none, by simp only [flat, backed, Option.isNone_some, removed, Bool.false_eq_true, ↓reduceIte]⟩
+      | false =>
+        simp only [flat, backed, Option.isNone_some, removed, Bool.false_eq_true, ↓reduceIte]
+        obtain ⟨_, entries, _, _, _, hit, absent⟩ := prior.flatOK fa backed
+        have read :
+            ∃ o, lookupLevelMap (flatOnlyMap fa) key = .ok o := by
+          cases find : entries.toArray.findIdx? (fun p => decide (p.1 = key)) with
+          | none =>
+            refine ⟨none, absent key trivial ?_⟩
+            intro value mem
+            have miss := _root_.Array.findIdx?_eq_none_iff.mp find (key, value) (by simpa using mem)
+            have : (decide (key = key)) = false := miss
+            simp at this
+          | some idx =>
+            obtain ⟨bounded, found, first⟩ := _root_.Array.findIdx?_eq_some_iff_getElem.mp find
+            have hi : idx < entries.length := by simpa using bounded
+            have keyEq : (entries[idx]'hi).1 = key := of_decide_eq_true (by simpa using found)
+            have earliest (j : Nat) (hj : j < idx) : (entries[j]'(by omega)).1 ≠ (entries[idx]'hi).1 := by
+              rw [keyEq]
+              intro same
+              have miss := first j hj
+              simpa [same] using miss
+            exact ⟨some (entries[idx]'hi).2, by rw [← keyEq]; exact hit idx hi earliest⟩
+        obtain ⟨o, call⟩ := read
+        unfold lookupLevelMap at call
+        rw [map_get_overlay _ _ _ lawfulEqLevel] at call
+        simp only [flatOnlyMap, fmLook, KernelModel.FiniteMap.empty, List.find?_nil, Option.map_none,
+          Option.isNone_some, setMem, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at call
+        exact ⟨o, (get_base_flat _ _ _ _ _ _ _ _ (flat.trans backed) key).trans call⟩
+
+
+private theorem freezeLevelMapLoop :
+    ∀ (hm : std.collections.hash.map.HashMap level_ast.Univ U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (b : Bool) (i : Usize) (base : FrozenLevelMap) (remaining : Usize)
+      (entries : std.collections.hash.map.Iter level_ast.Univ U32) (out : FrozenLevelMap),
+      verified_interner.Interner.freeze_loop
+        level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
+        level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
+        PairUnivU32.Insts.Leap_kernelStoragePageRecord hm b i base remaining entries = .ok out →
+        LevelFlatOK base → LevelFlatOK out := by
+  partial_induct verified_interner.Interner.freeze_loop
+  intro next ih hm b i base remaining entries out call prior
+  dsimp only at call
+  obtain ⟨s, hs, call⟩ := bind_eq_ok call
+  split at hs
+  · obtain ⟨⟨o, nextEntries⟩, _, hs⟩ := bind_eq_ok hs
+    cases o with
+    | none =>
+      cases Result.ok_injective hs
+      cases Result.ok_injective call
+      exact prior
+    | some p =>
+      obtain ⟨key, value⟩ := p
+      obtain ⟨t, _, hs⟩ := bind_eq_ok hs
+      obtain ⟨base1, put, hs⟩ := bind_eq_ok hs
+      obtain ⟨r1, _, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      exact ih _ _ _ _ _ _ _ call (levelMapInsertPreserves prior put)
+  · cases Result.ok_injective hs
+    cases Result.ok_injective call
+    exact prior
+
+private theorem freezeLevelInterner {m m' : verified_interner.Interner level_ast.Univ U32}
+    {flag : Bool} (prior : LevelFlatOK m.base)
+    (call : verified_interner.Interner.freeze
+      level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
+      level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
+      PairUnivU32.Insts.Leap_kernelStoragePageRecord m = .ok (flag, m')) : LevelFlatOK m'.base := by
+  unfold verified_interner.Interner.freeze at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases (Prod.mk.inj (Result.ok_injective call)).2; exact prior
+  split at call
+  · cases (Prod.mk.inj (Result.ok_injective call)).2; exact prior
+  split at call
+  · cases (Prod.mk.inj (Result.ok_injective call)).2; exact prior
+  obtain ⟨⟨base, back⟩, mutableBase, call⟩ := bind_eq_ok call
+  obtain ⟨rfl, backEq⟩ := arc_exclusive_mut_eq mutableBase
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨_, freezeLoop, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  simp only [backEq]
+  exact freezeLevelMapLoop _ _ _ _ _ _ _ freezeLoop prior
+
+private theorem frozenLevelMapOK {m m' : verified_interner.Interner level_ast.Univ U32}
+    {f : FrozenLevelMap} (prior : LevelFlatOK m.base)
+    (call : verified_interner.Interner.frozen_map
+      level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
+      level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
+      PairUnivU32.Insts.Leap_kernelStoragePageRecord m = .ok (some f, m')) :
+    LevelFlatOK f ∧ f.flat = m.base.flat ∧ m'.base = f ∧ m'.leases = m.leases := by
+  unfold verified_interner.Interner.frozen_map at call
+  split at call
+  · cases (Prod.mk.inj (Result.ok_injective call)).1
+  split at call
+  · cases (Prod.mk.inj (Result.ok_injective call)).1
+  obtain ⟨⟨flag, mid⟩, freeze, call⟩ := bind_eq_ok call
+  cases flag with
+  | false => cases (Prod.mk.inj (Result.ok_injective call)).1
+  | true =>
+    simp only [uncurry_apply_pair, lift, alloc.sync.Arc.deref, bind_ok,
+      Leap.Host.Transfer.map_clone_eq level_ast.Univ.Insts.CoreCloneClone core.clone.CloneU32
+        (by intro u; cases u <;> rfl) (fun _ => rfl)] at call
+    obtain ⟨shape, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    have eq := Option.some.inj shape
+    subst f
+    exact ⟨freezeLevelInterner prior freeze, interner_freeze_flat arcGetMutLaw freeze, rfl, interner_freeze_leases freeze⟩
+
+private theorem freezeLevelMapRefused {m m' : verified_interner.Interner level_ast.Univ U32}
+    (call : verified_interner.Interner.frozen_map
+      level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
+      level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
+      PairUnivU32.Insts.Leap_kernelStoragePageRecord m = .ok (none, m')) :
+    m' = m := by
+  unfold verified_interner.Interner.frozen_map at call
+  split at call
+  · exact (Prod.mk.inj (Result.ok_injective call)).2.symm
+  split at call
+  · exact (Prod.mk.inj (Result.ok_injective call)).2.symm
+  obtain ⟨⟨flag, mid⟩, freeze, call⟩ := bind_eq_ok call
+  cases flag with
+  | false =>
+    have merged := (Prod.mk.inj (Result.ok_injective call)).2
+    subst m'
+    unfold verified_interner.Interner.freeze at freeze
+    obtain ⟨_, _, freeze⟩ := bind_eq_ok freeze
+    split at freeze
+    · cases (Prod.mk.inj (Result.ok_injective freeze)).1
+    obtain ⟨_, _, freeze⟩ := bind_eq_ok freeze
+    obtain ⟨_, _, freeze⟩ := bind_eq_ok freeze
+    obtain ⟨_, _, freeze⟩ := bind_eq_ok freeze
+    obtain ⟨_, _, freeze⟩ := bind_eq_ok freeze
+    obtain ⟨_, _, freeze⟩ := bind_eq_ok freeze
+    cases (Prod.mk.inj (Result.ok_injective freeze)).1
+  | true =>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases (Prod.mk.inj (Result.ok_injective call)).1
+
+private theorem flushLoopBoundsBacking (start stop : Usize) :
+    ∀ (s : scope_backend.Storage) (i : Usize) (out : scope_backend.Storage),
+      scope_backend.Storage.flush_free_tail_loop s start stop i = .ok out →
+      out.free_bounds.base = s.free_bounds.base ∧ out.free_bounds.leases = s.free_bounds.leases := by
+  partial_induct scope_backend.Storage.flush_free_tail_loop
+  intro next ih s i out hcall
+  dsimp only at hcall
+  split at hcall
+  · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨bounds, updated, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+    have same : bounds.base = s.free_bounds.base ∧ bounds.leases = s.free_bounds.leases := by
+      split at updated
+      · obtain ⟨_, _, updated⟩ := bind_eq_ok updated
+        obtain ⟨_, _, updated⟩ := bind_eq_ok updated
+        simp only [lift, bind_ok] at updated
+        unfold verified_arena.Arena.push at updated
+        obtain ⟨_, _, updated⟩ := bind_eq_ok updated
+        cases Result.ok_injective updated
+        exact ⟨rfl, rfl⟩
+      · cases Result.ok_injective updated
+        exact ⟨rfl, rfl⟩
+    obtain ⟨base, lease⟩ := ih _ _ _ hcall
+    exact ⟨base.trans same.1, lease.trans same.2⟩
+  · cases Result.ok_injective hcall
+    exact ⟨rfl, rfl⟩
+
+private theorem flushFreeBoundsBacking {s out : scope_backend.Storage}
+    (call : scope_backend.Storage.flush_free_tail s = .ok out) :
+    out.free_bounds.base = s.free_bounds.base ∧ out.free_bounds.leases = s.free_bounds.leases := by
+  unfold scope_backend.Storage.flush_free_tail at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call
+    exact ⟨rfl, rfl⟩
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    simp only [lift, bind_ok] at call
+    obtain ⟨mid, ran, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact flushLoopBoundsBacking _ _ _ _ mid ran
+
+end
+
+section
+
+open Result Leap.Refinement.Fixpoint Leap.Refinement.Terms
+
+private theorem matchArenaOfValues {T : Type} [ArenaRecord T] {inst : storage.PageRecord T}
+    {old current : verified_arena.Arena T} {b : storage.Base T}
+    (oldWF : ArenaWF old) (currentWF : ArenaWF current)
+    (values : arenaVals current = arenaVals old) (matched : BaseMatchesArena inst b current) :
+    BaseMatchesArena inst b old := by
+  have length := congrArg List.length values
+  rw [arenaVals_length currentWF, arenaVals_length oldWF] at length
+  refine ⟨matched.1, matched.2.1.trans length, ?_⟩
+  intro i hi
+  obtain ⟨x, read, cell⟩ := matched.2.2 i hi
+  refine ⟨x, read, ?_⟩
+  rw [arenaCell_eq_vals oldWF, ← values, ← arenaCell_eq_vals currentWF]
+  exact cell
+
+private structure FreezeStorageColumns (src : scope_backend.Storage) (f : scope_backend.FrozenStorage) : Prop where
+  packed : BaseMatchesArena scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord f.packed src.packed
+  extra : BaseMatchesArena ArrayU322.Insts.Leap_kernelStoragePageRecord f.extra src.extra
+  levelArgs : BaseMatchesArena U32.Insts.Leap_kernelStoragePageRecord f.level_args src.level_args
+  wideMasks : BaseMatchesArena U64.Insts.Leap_kernelStoragePageRecord f.wide_masks src.wide_masks
+  nats : BaseMatchesArena alloc.sync.ArcBigUint.Insts.Leap_kernelStoragePageRecord f.nats src.nats
+  strs : BaseMatchesArena alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord f.strs src.strs
+  freeBounds : ∃ flushed, scope_backend.Storage.flush_free_tail src = .ok flushed ∧
+    BaseMatchesArena ArrayU322.Insts.Leap_kernelStoragePageRecord f.free_bounds flushed.free_bounds
+  hints : f.hints = src.hints.packed
+  packedPages : f.packed.flat.bind (·.pages) = src.packed.base.flat.bind (·.pages)
+  extraPages : f.extra.flat.bind (·.pages) = src.extra.base.flat.bind (·.pages)
+  levelArgPages : f.level_args.flat.bind (·.pages) = src.level_args.base.flat.bind (·.pages)
+  wideMaskPages : f.wide_masks.flat.bind (·.pages) = src.wide_masks.base.flat.bind (·.pages)
+  natPages : f.nats.flat.bind (·.pages) = src.nats.base.flat.bind (·.pages)
+  strPages : f.strs.flat.bind (·.pages) = src.strs.base.flat.bind (·.pages)
+  freeBoundPages : f.free_bounds.flat.bind (·.pages) = src.free_bounds.base.flat.bind (·.pages)
+
+private theorem freezeStorageColumns {t : term.Terms} {out : scope_backend.Storage}
+    {f : scope_backend.FrozenStorage} (phys : TermsPhysOK t)
+    (call : scope_backend.Storage.seal_shared t.scope = .ok (some f, out)) :
+    FreezeStorageColumns t.scope f := by
+  obtain ⟨mid, flushed, ⟨_, pack⟩, ⟨_, extra⟩, ⟨_, args⟩,
+    ⟨_, masks⟩, ⟨_, nats⟩, ⟨_, strs⟩, ⟨_, bounds⟩, hints, _⟩ := freezeStorageParts call
+  obtain ⟨⟨_, _, _, shape⟩, _, midStore⟩ :=
+    Layered.Terms.flush_free_tail_spec phys.store.terms flushed
+  have hPacked := sealArenaFrame midStore.store.packed pack
+  have hExtra := sealArenaFrame midStore.store.extra extra
+  have hArgs := sealArenaFrame midStore.store.level_args args
+  have hMasks := sealArenaFrame midStore.store.wide_masks masks
+  have hNats := sealArenaFrame midStore.store.nats nats
+  have hStrs := sealArenaFrame midStore.store.strs strs
+  have hBounds := sealArenaFrame midStore.store.free_bounds bounds
+  have boundsBase := (flushFreeBoundsBacking flushed).1
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ⟨mid, flushed, hBounds.1⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · have held := hPacked.1
+    rw [shape] at held
+    exact held
+  · have held := hExtra.1
+    rw [shape] at held
+    exact held
+  · have held := hArgs.1
+    rw [shape] at held
+    exact held
+  · have held := hMasks.1
+    rw [shape] at held
+    exact held
+  · have held := hNats.1
+    rw [shape] at held
+    exact held
+  · have held := hStrs.1
+    rw [shape] at held
+    exact held
+  · simpa only [shape] using hints
+  · simpa only [shape] using hPacked.2.2.2.2.2
+  · simpa only [shape] using hExtra.2.2.2.2.2
+  · simpa only [shape] using hArgs.2.2.2.2.2
+  · simpa only [shape] using hMasks.2.2.2.2.2
+  · simpa only [shape] using hNats.2.2.2.2.2
+  · simpa only [shape] using hStrs.2.2.2.2.2
+  · simpa only [boundsBase] using hBounds.2.2.2.2.2
+
+private structure SealedArenaFrame {T : Type} [ArenaRecord T]
+    (src out : verified_arena.Arena T) : Prop where
+  reads : ArenaReads src out
+  lease : out.leases = src.leases
+  pages : out.base.flat.bind (·.pages) = src.base.flat.bind (·.pages)
+
+private theorem ArenaSealStep.frame {T : Type} [ArenaRecord T] {a b : verified_arena.Arena T}
+    (wf : ArenaWF a) (step : ArenaSealStep a b) : SealedArenaFrame a b := by
+  obtain ⟨reads, lease, pages⟩ := step.reads wf
+  exact ⟨reads, lease, pages⟩
+
+private structure FreezeScopeFrame (t : term.Terms) (out : scope_backend.Storage) : Prop where
+  store : Layered.Terms.StoreOK t.u.levels out
+  packed : SealedArenaFrame t.scope.packed out.packed
+  extra : SealedArenaFrame t.scope.extra out.extra
+  args : SealedArenaFrame t.scope.level_args out.level_args
+  masks : SealedArenaFrame t.scope.wide_masks out.wide_masks
+  nats : SealedArenaFrame t.scope.nats out.nats
+  strs : SealedArenaFrame t.scope.strs out.strs
+  boundLease : out.free_bounds.leases = t.scope.free_bounds.leases
+  boundPages : out.free_bounds.base.flat.bind (·.pages) = t.scope.free_bounds.base.flat.bind (·.pages)
+  hints : out.hints = t.scope.hints
+
+private theorem freezeScopeFrame {t : term.Terms} {out : scope_backend.Storage}
+    {f : Option scope_backend.FrozenStorage} (store : Layered.Terms.StoreOK t.u.levels t.scope)
+    (call : scope_backend.Storage.seal_shared t.scope = .ok (f, out)) : FreezeScopeFrame t out := by
+  obtain ⟨src, flush, trace⟩ := freezeStorageTrace call
+  obtain ⟨wf, shape, bounds, leases⟩ :
+      Layered.Terms.TermStoreOK t.u.levels src ∧
+      src = { t.scope with
+        free_bounds := src.free_bounds
+        free_tail := src.free_tail
+        free_tail_base := src.free_tail_base } ∧
+      src.free_bounds.base = t.scope.free_bounds.base ∧ src.free_bounds.leases = t.scope.free_bounds.leases := by
+    rcases flush with rfl | flushed
+    · exact ⟨store.terms, rfl, rfl, rfl⟩
+    · obtain ⟨⟨_, _, _, shape⟩, _, wf⟩ := Layered.Terms.flush_free_tail_spec store.terms flushed
+      refine ⟨wf, ?_, flushFreeBoundsBacking flushed⟩
+      subst src
+      rfl
+  have packed := trace.packed.frame wf.store.packed
+  have extra := trace.extra.frame wf.store.extra
+  have args := trace.args.frame wf.store.level_args
+  have masks := trace.masks.frame wf.store.wide_masks
+  have nats := trace.nats.frame wf.store.nats
+  have strs := trace.strs.frame wf.store.strs
+  have fb := trace.bounds.frame wf.store.free_bounds
+  have outTail : out.free_tail = src.free_tail := by rw [trace.shape]
+  have outTailBase : out.free_tail_base = src.free_tail_base := by rw [trace.shape]
+  have outBaseLen : out.base_len = src.base_len := by rw [trace.shape]
+  have outHints : out.hints = src.hints := by rw [trace.shape]
+  have srcHintsEq : src.hints = t.scope.hints := by rw [shape]
+  have srcBaseLen : src.base_len = t.scope.base_len := by rw [shape]
+  have same : TermStoreSame src out := by
+    refine ⟨packed.reads, extra.reads, args.reads, masks.reads, nats.reads, strs.reads, fb.reads,
+      outTail, fun _ => outTailBase, ?_, ?_⟩
+    · have h := wf.freeBounds.baseLen
+      rw [outBaseLen]
+      change src.base_len.val ≤ arenaLen out.packed
+      rw [packed.reads.len]
+      exact h
+    · intro present
+      rw [outBaseLen, outTailBase]
+      exact wf.freeBounds.baseBelowTail (outTail ▸ present)
+  have srcExtends : TermArenasExtend t.scope src := by
+    rw [shape]
+    exact ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
+  have srcHints := store.hints.of_arenas_extend wf.store srcExtends
+    (by rw [shape]; exact le_rfl) srcHintsEq srcBaseLen
+  have flushedStore : Layered.Terms.StoreOK t.u.levels src := by
+    refine ⟨wf, ?_, ?_, ?_, ?_, ?_, srcHints⟩
+    · rw [shape]
+      exact ⟨store.freeNames.sound, store.freeNames.complete⟩
+    · rw [shape]; exact store.abstracts
+    · rw [shape]; exact store.substs
+    · rw [shape]; exact store.blocks
+    · rw [shape]; exact store.values
+  have grow : TermArenasExtend src out := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intro i x read
+    · rwa [packed.reads.cell]
+    · rwa [extra.reads.cell]
+    · rwa [args.reads.cell]
+    · rwa [masks.reads.cell]
+    · rwa [nats.reads.cell]
+    · rwa [strs.reads.cell]
+  have hints := srcHints.of_arenas_extend (same.wf wf.store) grow
+    (ge_of_eq same.termLen) outHints outBaseLen
+  have carried := flushedStore.of_same ⟨id, rfl, rfl⟩
+    ⟨same, by rw [trace.shape], by rw [trace.shape], by rw [trace.shape],
+      by rw [trace.shape], by rw [trace.shape], hints⟩
+  refine ⟨carried, ?_, ?_, ?_, ?_, ?_, ?_, fb.lease.trans leases, fb.pages.trans ?_, ?_⟩
+  · rw [shape] at packed
+    exact packed
+  · rw [shape] at extra
+    exact extra
+  · rw [shape] at args
+    exact args
+  · rw [shape] at masks
+    exact masks
+  · rw [shape] at nats
+    exact nats
+  · rw [shape] at strs
+    exact strs
+  · rw [bounds]
+  · exact outHints.trans srcHintsEq
+
+private inductive LevelMapSealStep (m : verified_interner.Interner level_ast.Univ U32) :
+    verified_interner.Interner level_ast.Univ U32 → Prop
+  | unchanged : LevelMapSealStep m m
+  | sealed {f : Option FrozenLevelMap} {out : verified_interner.Interner level_ast.Univ U32} :
+      freezeLevelMap m = .ok (f, out) → LevelMapSealStep m out
+
+private theorem LevelMapSealStep.frame {m out : verified_interner.Interner level_ast.Univ U32}
+    (prior : LevelFlatOK m.base) (step : LevelMapSealStep m out) :
+    LevelFlatOK out.base ∧ out.base.flat = m.base.flat ∧ out.leases = m.leases := by
+  cases step with
+  | unchanged => exact ⟨prior, rfl, rfl⟩
+  | @sealed f out call =>
+    cases f with
+    | none =>
+      cases freezeLevelMapRefused call
+      exact ⟨prior, rfl, rfl⟩
+    | some flat =>
+      obtain ⟨valid, base, shape, lease⟩ := frozenLevelMapOK prior call
+      exact ⟨shape.symm ▸ valid, shape.symm ▸ base, lease⟩
+
+private structure FreezeRefusedParts (s : parse.Input) (t : term.Terms) (out : parse.Input) : Prop where
+  shape : out = { s with t := out.t, env := out.env }
+  terms : out.t = { t with scope := out.t.scope, u := out.t.u }
+  environment : out.env = { s.env with names := out.env.names, name_keys := out.env.name_keys }
+  scope : ∃ product, scope_backend.Storage.seal_shared t.scope = .ok (product, out.t.scope)
+  levels : ArenaSealStep t.u.levels out.t.u.levels
+  levelMap : LevelMapSealStep t.u.map out.t.u.map
+  names : ArenaSealStep s.env.names out.env.names
+  keys : ArenaSealStep s.env.name_keys out.env.name_keys
+
+private theorem FreezeSealRefusal.parts {s out : parse.Input} {t : term.Terms}
+    (step : FreezeSealRefusal s t out) : FreezeRefusedParts s t out := by
+  cases step with
+  | scope run =>
+    exact ⟨rfl, rfl, rfl, ⟨none, run⟩, .unchanged, .unchanged, .unchanged, .unchanged⟩
+  | levels scope run =>
+    exact ⟨rfl, rfl, rfl, ⟨_, scope⟩, .sealed run, .unchanged, .unchanged, .unchanged⟩
+  | levelMap scope levels run =>
+    exact ⟨rfl, rfl, rfl, ⟨_, scope⟩, .sealed levels, .sealed run, .unchanged, .unchanged⟩
+  | env scope levels map run =>
+    obtain ⟨shape, names, keys⟩ := freezeEnvTrace run
+    exact ⟨rfl, rfl, shape, ⟨_, scope⟩, .sealed levels, .sealed map, names, keys⟩
+
+private theorem arenaReadsOfValues {T : Type} [ArenaRecord T] {a b : verified_arena.Arena T}
+    (wa : ArenaWF a) (wb : ArenaWF b) (h : arenaVals b = arenaVals a) : ArenaReads a b := by
+  have len := congrArg List.length h
+  rw [arenaVals_length wb, arenaVals_length wa] at len
+  exact ⟨fun _ => wb, funext fun i => by rw [arenaCell_eq_vals wb, arenaCell_eq_vals wa, h], len⟩
+
+private theorem SealedArenaFrame.of_record {T : Type} [ArenaRecord T]
+    {origin before after : verified_arena.Arena T} (frame : SealedArenaFrame before after)
+    (wo : ArenaWF origin) (wb : ArenaWF before) (values : arenaVals before = arenaVals origin)
+    (lease : before.leases = origin.leases) (flat : before.base.flat = origin.base.flat) :
+    SealedArenaFrame origin after := by
+  refine ⟨arenaReadsOfValues wo (frame.reads.wf wb) ((frame.reads.vals wb).trans values),
+    frame.lease.trans lease, frame.pages.trans ?_⟩
+  rw [flat]
+
+private structure RefusedFreezeFrame (s out : parse.Input) : Prop where
+  shape : out = { s with t := out.t, env := out.env }
+  environment : out.env = { s.env with names := out.env.names, name_keys := out.env.name_keys }
+  phys : TermsPhysOK out.t
+  leases : Unleased out
+  packed : SealedArenaFrame s.t.scope.packed out.t.scope.packed
+  extra : SealedArenaFrame s.t.scope.extra out.t.scope.extra
+  args : SealedArenaFrame s.t.scope.level_args out.t.scope.level_args
+  masks : SealedArenaFrame s.t.scope.wide_masks out.t.scope.wide_masks
+  nats : SealedArenaFrame s.t.scope.nats out.t.scope.nats
+  strs : SealedArenaFrame s.t.scope.strs out.t.scope.strs
+  levels : SealedArenaFrame s.t.u.levels out.t.u.levels
+  names : SealedArenaFrame s.env.names out.env.names
+  keys : SealedArenaFrame s.env.name_keys out.env.name_keys
+  boundPages : out.t.scope.free_bounds.base.flat.bind (·.pages) = s.t.scope.free_bounds.base.flat.bind (·.pages)
+  levelMap : LevelFlatOK out.t.u.map.base
+  levelMapFlat : out.t.u.map.base.flat = s.t.u.map.base.flat
+  hintsPacked : out.t.scope.hints.packed = s.t.scope.hints.packed
+  hintBases : HintBasesUnpacked out.t.scope.hints
+
+private theorem freezeRefusalFrame {s out : parse.Input} {t : term.Terms} {known : nbe.Known}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {verdicts : NativeVerdicts}
+    (rep : RepM s k g ctr) (record : FreezeRecordFrame s t known verdicts)
+    (trace : FreezeSealRefusal s t out) : RefusedFreezeFrame s out := by
+  have parts := trace.parts
+  obtain ⟨_, scopeRun⟩ := parts.scope
+  have scope := freezeScopeFrame record.phys.store scopeRun
+  have levels := parts.levels.frame record.phys.levels.mem
+  have w := rep.packed.terms.phys
+  have names := parts.names.frame rep.packed.keys.keys.tables.1
+  have keys := parts.keys.frame rep.packed.keys.keys.tables.2.1
+  have levelMap := parts.levelMap.frame
+    (levelMapOfSameFlat rep.packed.levelMapFlat (record.packing.map arcGetMutLaw))
+  have store := scope.store.mono_levels (fun j u h => by rwa [levels.reads.cell])
+    (levels.reads.wf record.phys.levels.mem)
+  have finalLevels := record.phys.levels.of_same levels.reads
+  have termCells : termCell out.t.scope = termCell t.scope := by
+    funext j
+    simp only [Leap.EndStatement.termCell, Leap.EndStatement.constLevels,
+      scope.packed.reads.cell, scope.extra.reads.cell, scope.args.reads.cell, scope.nats.reads.cell, scope.strs.reads.cell]
+  have inst : InstOK out.t := by
+    obtain ⟨vals, ordered, cached⟩ := record.phys.inst
+    have memo := congrArg term.Terms.instantiated parts.terms
+    have params := congrArg term.Terms.instance_params parts.terms
+    have levelsEq := congrArg term.Terms.instance_levels parts.terms
+    refine ⟨vals, by rw [levelsEq, levels.reads.cell]; exact ordered, fun e dest call => ?_⟩
+    rw [memo] at call
+    obtain ⟨x, y, hx, hy, rule⟩ := cached e dest call
+    exact ⟨x, y, termCells.symm ▸ hx, termCells.symm ▸ hy, by rw [params, levelsEq, levels.reads.cell]; exact rule⟩
+  obtain ⟨pd, pn, nk, pk, pm, nt, st, _, _, _, _, _, _, _, hd, pv, hp, _, ll, _, ml, _, hintBases⟩ :=
+    record.backing
+  have unleased : Unleased out := by
+    obtain ⟨de, nm, an, ak, ap, ae, aa, aw, anats, astrs, ab, head, prev, lv, mp, undo⟩ := rep.packed.unleased
+    exact ⟨by rw [parts.environment]; exact de, by rw [parts.environment]; exact nm,
+      names.lease.trans an, keys.lease.trans ak, scope.packed.lease.trans (pd.trans ap),
+      scope.extra.lease.trans (pn.trans ae), scope.args.lease.trans (nk.trans aa),
+      scope.masks.lease.trans (pk.trans aw), scope.nats.lease.trans (pm.trans anats),
+      scope.strs.lease.trans (nt.trans astrs), scope.boundLease.trans (st.trans ab),
+      by rw [scope.hints]; exact hd.trans head, by rw [scope.hints]; exact pv.trans prev,
+      levels.lease.trans (ll.trans lv), levelMap.2.2.trans (ml.trans mp), by rw [parts.environment]; exact undo⟩
+  have old := w.store.terms.store
+  have fresh := record.phys.store.terms.store
+  refine ⟨parts.shape, parts.environment, ⟨store, finalLevels, inst⟩, unleased,
+    scope.packed.of_record old.packed fresh.packed record.arenas.packed pd record.packing.packed,
+    scope.extra.of_record old.extra fresh.extra record.arenas.extra pn record.packing.extra,
+    scope.args.of_record old.level_args fresh.level_args record.arenas.level_args nk record.packing.level_args,
+    scope.masks.of_record old.wide_masks fresh.wide_masks record.arenas.wide_masks pk record.packing.wide_masks,
+    scope.nats.of_record old.nats fresh.nats record.arenas.nats pm record.packing.nats,
+    scope.strs.of_record old.strs fresh.strs record.arenas.strs nt record.packing.strs,
+    levels.of_record w.levels.mem record.phys.levels.mem record.cells.2.2.2 ll record.packing.levels,
+    names, keys, scope.boundPages.trans ?_, levelMap.1, levelMap.2.1.trans (record.packing.map arcGetMutLaw),
+    by rw [scope.hints]; exact hp, by rw [scope.hints]; exact hintBases rep.packed.hintBasesUnpacked⟩
+  rw [record.packing.free_bounds]
+
+private theorem FreezeRecordFrame.normalizes {s : parse.Input} {t : term.Terms}
+    {known : nbe.Known} {recorded : NativeVerdicts} {mid : scope_backend.Storage}
+    (record : FreezeRecordFrame s t known recorded) (prior : TermsPhysOK s.t)
+    (flushed : scope_backend.Storage.flush_free_tail t.scope = .ok mid) :
+    ∃ source, scope_backend.Storage.flush_free_tail s.t.scope = .ok source ∧
+      arenaVals mid.free_bounds = arenaVals source.free_bounds := by
+  have old := prior.store.terms
+  have fresh := record.phys.store.terms
+  obtain ⟨source, sourceFlush⟩ := Layered.Terms.flush_free_tail_returns old
+  have packed i : arenaCell t.scope.packed i = arenaCell s.t.scope.packed i := by
+    rw [arenaCell_eq_vals fresh.store.packed, arenaCell_eq_vals old.store.packed, record.arenas.packed]
+  have cells := record.arenas.cells_eq fresh.store old.store
+  exact ⟨source, sourceFlush,
+    Layered.Terms.flush_free_tail_values_eq old fresh packed cells record.bounds sourceFlush flushed⟩
+
+private theorem preserveBaseImage {image : Option (alloc.sync.Arc flat.Image)} {T : Type} {x y : storage.Base T}
+    (pages : y.flat.bind (·.pages) = x.flat.bind (·.pages))
+    (old : ∀ f, x.flat = some f → ∀ pg, f.pages = some pg → image = some pg.cache.image) :
+    ∀ f, y.flat = some f → ∀ pg, f.pages = some pg → image = some pg.cache.image := by
+  intro f hf pg hpg
+  rw [hf, Option.bind_some, hpg] at pages
+  cases hx : x.flat with
+  | none => simp [hx] at pages
+  | some flat => exact old flat hx pg (by simpa only [hx, Option.bind_some] using pages.symm)
+
+private theorem freezeRawRep {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {t : term.Terms} {scope : scope_backend.Storage} {levels : verified_arena.Arena level_ast.Univ}
+    {levelMap : verified_interner.Interner level_ast.Univ U32} {sealedEnv : env.Environment} {out : parse.Input}
+    {fr : snapshot.thaw.Frozen} {known : nbe.Known} {recorded : NativeVerdicts}
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quiet : k.Quiescent) (nil : g.marks = [])
+    (record : FreezeRecordFrame s t known recorded)
+    (normalized : ∀ mid, scope_backend.Storage.flush_free_tail t.scope = .ok mid →
+      ∃ source, scope_backend.Storage.flush_free_tail s.t.scope = .ok source ∧
+        arenaVals mid.free_bounds = arenaVals source.free_bounds)
+    (sealScope : scope_backend.Storage.seal_shared t.scope = .ok (some fr.storage, scope))
+    (sealLevel : verified_arena.Arena.seal_shared t.u.levels = .ok (some fr.levels, levels))
+    (sealLevelMap : freezeLevelMap t.u.map = .ok (some fr.level_map, levelMap))
+    (sealEnv : env.Environment.freeze_tables s.env =
+      .ok (some (fr.names, fr.name_keys, fr.name_map, fr.name_intern, fr.decls), sealedEnv))
+    (sealViews : parse.Input.freeze_views { s with
+      t := { t with scope := scope, u := { levels, map := levelMap } }
+      env := sealedEnv } = .ok (fr.views, out))
+    (count : fr.count = s.count) (verdicts : fr.verdicts = (known, recorded)) :
+    RepFrozen fr k s := by
+  have columns := freezeStorageColumns record.phys sealScope
+  have ⟨_, freeNames⟩ := freezeStorageCaches record.phys.store sealScope
+  have prior := rep.packed.terms.phys
+  have oldStore := prior.store.terms.store
+  have newStore := record.phys.store.terms.store
+  obtain ⟨names, keys, hnames, hkeys, _, display, intern, decls⟩ := freezeEnvTables sealEnv
+  have nameSeal := sealArenaFrame rep.packed.keys.keys.tables.1 hnames
+  have keySeal := sealArenaFrame rep.packed.keys.keys.tables.2.1 hkeys
+  have levelSeal := sealArenaFrame record.phys.levels.mem sealLevel
+  have keepMap := record.packing.map arcGetMutLaw
+  obtain ⟨mapOK, levelFlat, _, _⟩ :=
+    frozenLevelMapOK (levelMapOfSameFlat rep.packed.levelMapFlat keepMap) sealLevelMap
+  have current : k.view = none := quiet.2.2.2.1
+  have viewsCall : ∃ after, parse.Input.freeze_views s = .ok (fr.views, after) := by
+    unfold parse.Input.freeze_views at *
+    obtain ⟨v, sealedViews, sealViews⟩ := bind_eq_ok sealViews
+    change parse.views.ModuleViews.seal s.views = .ok v at sealedViews
+    obtain ⟨w, share, sealViews⟩ := bind_eq_ok sealViews
+    have eq := (Prod.mk.inj (Result.ok_injective sealViews)).1
+    rw [sealedViews, bind_ok, share, bind_ok, eq]
+    exact ⟨_, rfl⟩
+  obtain ⟨_, viewsCall⟩ := viewsCall
+  obtain ⟨views, repeated, shared, owners, modules, ordinals, artifacts, copies, copyOf⟩ :=
+    freezeViewsRep rep.views inv current rep.marks.repeatedWF viewsCall
+  obtain ⟨noDisplay, noIntern, noDecls, noModules, noOrdinals, noArtifacts, noCopies, noCopyOf, noOwners⟩ :=
+    quiescentUndoClear rep.marks nil
+  obtain ⟨mid, flushed, boundBase⟩ := columns.freeBounds
+  obtain ⟨source, sourceFlush, boundValues⟩ := normalized mid flushed
+  have midWF := (Layered.Terms.flush_free_tail_spec record.phys.store.terms flushed).2.2.store.free_bounds
+  have sourceWF := (Layered.Terms.flush_free_tail_spec prior.store.terms sourceFlush).2.2.store.free_bounds
+  have nodeCells := record.arenas.cells_eq newStore oldStore
+  have hints : fr.storage.hints = s.t.scope.hints.packed := by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hints, _, _, _, _, _⟩ := record.backing
+    exact columns.hints.trans hints
+  refine {
+    quiescent := quiet
+    inv
+    producerRep := ⟨g, ctr, rep⟩
+    countEq := count
+    packedNodes := matchArenaOfValues oldStore.packed newStore.packed record.arenas.packed columns.packed
+    extra := matchArenaOfValues oldStore.extra newStore.extra record.arenas.extra columns.extra
+    levelArgs := matchArenaOfValues oldStore.level_args newStore.level_args record.arenas.level_args columns.levelArgs
+    wideMasks := matchArenaOfValues oldStore.wide_masks newStore.wide_masks record.arenas.wide_masks columns.wideMasks
+    nats := matchArenaOfValues oldStore.nats newStore.nats record.arenas.nats columns.nats
+    strs := matchArenaOfValues oldStore.strs newStore.strs record.arenas.strs columns.strs
+    freeBounds := ⟨source, sourceFlush, matchArenaOfValues sourceWF midWF boundValues boundBase⟩
+    hintsMatch := ⟨hints, rep.packed.hintsOK⟩
+    levels := matchArenaOfValues prior.levels.mem record.phys.levels.mem record.cells.2.2.2 levelSeal.1
+    names := nameSeal.1
+    nameKeys := keySeal.1
+    levelMap := mapOK
+    nameMap := display.symm ▸ ⟨rep.packed.nameMapFlat, fun _ => rfl⟩
+    nameIntern := intern.symm ▸ ⟨rep.packed.nameInternFlat, fun _ => rfl⟩
+    declsMatch := ⟨g.rows, decls.symm ▸ rep.packed.declsFlat, fun n => (congrArg (fun m => lookupDeclInMap m n) decls).trans
+      (rep.packed.envRows.map n), fun n => congrArg (fun m => lookupDeclInMap m n) decls,
+      congrArg Layered.Session.mapLen decls, rep.packed.envRows.names, rep.packed.quotValid,
+      rep.views.effectiveForward, rep.views.effectiveBackward, views, owners.symm ▸ rep.packed.ownerMapOK⟩
+    viewsShared := shared
+    repeatedWF := repeated
+    undoClear := ⟨display.symm ▸ noDisplay, intern.symm ▸ noIntern, decls.symm ▸ noDecls,
+      modules.symm ▸ noModules, ordinals.symm ▸ noOrdinals, artifacts.symm ▸ noArtifacts,
+      copies.symm ▸ noCopies, copyOf.symm ▸ noCopyOf, owners.symm ▸ noOwners⟩
+    freeNames := fun v idx => nodeCells ▸ freeNames v idx
+    baseCoherence := ?_
+    verdictsHolder := verdicts.symm ▸ record.holder
+  }
+  obtain ⟨image, coherence, extending⟩ := rep.packed.baseCoherence
+  obtain ⟨p, e, a, w, n, str, b, l, nm, nk, lm, nd, ni, d, hi⟩ := coherence
+  refine ⟨image, ⟨preserveBaseImage (columns.packedPages.trans (congrArg (·.bind (·.pages)) record.packing.packed)) p,
+    preserveBaseImage (columns.extraPages.trans (congrArg (·.bind (·.pages)) record.packing.extra)) e,
+    preserveBaseImage (columns.levelArgPages.trans (congrArg (·.bind (·.pages)) record.packing.level_args)) a,
+    preserveBaseImage (columns.wideMaskPages.trans (congrArg (·.bind (·.pages)) record.packing.wide_masks)) w,
+    preserveBaseImage (columns.natPages.trans (congrArg (·.bind (·.pages)) record.packing.nats)) n,
+    preserveBaseImage (columns.strPages.trans (congrArg (·.bind (·.pages)) record.packing.strs)) str,
+    preserveBaseImage (columns.freeBoundPages.trans (congrArg (·.bind (·.pages)) record.packing.free_bounds)) b,
+    preserveBaseImage (levelSeal.2.2.2.2.2.trans (congrArg (·.bind (·.pages)) record.packing.levels)) l,
+    preserveBaseImage nameSeal.2.2.2.2.2 nm, preserveBaseImage keySeal.2.2.2.2.2 nk,
+    fun fa flat => lm fa ((levelFlat.trans keepMap).symm.trans flat),
+    display.symm ▸ nd, intern.symm ▸ ni, decls.symm ▸ d, fun hint read => hi hint (hints.symm.trans read)⟩, ?_⟩
+  intro img eq
+  obtain ⟨witness⟩ := extending img eq
+  exact ⟨witness, decls.symm ▸ witness.declsFlat⟩
+
+end
+
 
 section
 
@@ -10421,6 +12266,315 @@ private theorem extendingBaseOfThaw {s s' : parse.Input} {img : flat.Image}
     prefixStrs := by simp only [strs.cell]; exact w.prefixStrs
     declsFlat := decls
   }⟩
+
+private theorem freezeRefusedDeclared {inp : parse.Input}
+    (inactive : inp.views.current = none) (n : U32) :
+    Declared inp n ↔ ∃ d, env.Environment.get inp.env n = .ok (.Ok d) := by
+  unfold Declared parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility
+    parse.views.ModuleViews.visible
+  simp only [inactive, bind_ok, ↓reduceIte]
+
+private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (frame : RefusedFreezeFrame s out) (rep : RepM s k g ctr) (quiet : k.Quiescent)
+    (marks : g.marks = []) (jobs : s.jobs.val = []) :
+    RepM out k g ctr ∧ ArenasExtend s out ∧ ArenasExtend out s := by
+  have viewsEq : out.views = s.views := by rw [frame.shape]
+  have envEq := frame.environment
+  have decls : out.env.decls = s.env.decls := by rw [envEq]
+  have display : out.env.name_map = s.env.name_map := by rw [envEq]
+  have intern : out.env.name_intern = s.env.name_intern := by rw [envEq]
+  have cache : out.env.checking_cache = s.env.checking_cache := by rw [envEq]
+  have packed := rep.packed
+  have old := packed.terms.phys
+  have oldStore := old.store.terms.store
+  have oldNames := packed.keys.keys.tables.1
+  have oldKeys := packed.keys.keys.tables.2.1
+  have oldLevels := old.levels.mem
+  have newStore := frame.phys.store.terms.store
+  have newLevels := frame.phys.levels.mem
+  have newNames := frame.names.reads.wf oldNames
+  have newKeys := frame.keys.reads.wf oldKeys
+  obtain ⟨grow, back⟩ := arenasExtendFromReads frame.packed.reads frame.extra.reads frame.args.reads frame.masks.reads
+    frame.nats.reads frame.strs.reads frame.levels.reads frame.names.reads frame.keys.reads oldStore oldLevels oldNames oldKeys
+  have exactTerms : TermArenasEq out.t.scope s.t.scope :=
+    ⟨frame.packed.reads.vals oldStore.packed, frame.extra.reads.vals oldStore.extra,
+      frame.args.reads.vals oldStore.level_args, frame.masks.reads.vals oldStore.wide_masks,
+      frame.nats.reads.vals oldStore.nats, frame.strs.reads.vals oldStore.strs⟩
+  have cells := exactTerms.cells_eq newStore oldStore
+  have agree : EnvAgrees out.env s.env :=
+    ⟨congrArg mapSnap decls, congrArg storage.Map.flat decls, congrArg mapSnap display, congrArg storage.Map.flat display,
+      congrArg mapSnap intern, congrArg storage.Map.flat intern, frame.names.reads.vals oldNames, frame.keys.reads.vals oldKeys⟩
+  have table := packed.envRows.agree agree (.inr cache)
+  have shape : PartialShape out.env := by simpa only [PartialShape, decls] using rep.partialShape
+  have envOK (ctx rows) (before : EnvOK s.t s.env ctx rows) : EnvOK out.t out.env ctx rows :=
+    before.agree cells frame.levels.reads.len agree (.inr cache) newNames
+  have hPacked : RepPacked out g.rows := by
+    refine {
+      envRows := table
+      keys := thawedNameKeys packed.keys frame.names.reads frame.keys.reads
+        (nameGet_agree agree) (internGet_agree agree)
+      bounded := ⟨newStore.packed.bounded, newStore.extra.bounded, newStore.level_args.bounded,
+        newStore.wide_masks.bounded, newStore.nats.bounded, newStore.strs.bounded, newStore.free_bounds.bounded,
+        newLevels.bounded, newNames.bounded, newKeys.bounded⟩
+      terms := ⟨frame.phys, fun i str atStr => packed.terms.strsUtf8 i str (frame.strs.reads.cell ▸ atStr)⟩
+      termNames := ?_
+      envNames := frame.names.reads.len.symm ▸ packed.envNames
+      envHandles := ?_
+      quotValid := packed.quotValid
+      unleased := frame.leases
+      compactNone := by rw [envEq]; exact packed.compactNone
+      packedNodesBase := newStore.packed.base
+      extraBase := newStore.extra.base
+      levelArgsBase := newStore.level_args.base
+      wideMasksBase := newStore.wide_masks.base
+      natsBase := newStore.nats.base
+      strsBase := newStore.strs.base
+      freeBoundsBase := newStore.free_bounds.base
+      levelsBase := newLevels.base
+      namesBase := newNames.base
+      nameKeysBase := newKeys.base
+      levelMapFlat := frame.levelMap
+      nameMapFlat := display.symm ▸ packed.nameMapFlat
+      nameInternFlat := intern.symm ▸ packed.nameInternFlat
+      declsFlat := decls.symm ▸ packed.declsFlat
+      baseCoherence := ?_
+      ownerMapOK := viewsEq.symm ▸ packed.ownerMapOK
+      hintsOK := by simpa only [HintIndexOK, termLen, frame.hintsPacked, frame.packed.reads.len, frame.names.reads.len] using packed.hintsOK
+      hintChains := ?_
+      hintBasesUnpacked := frame.hintBases
+    }
+    · constructor
+      · intro i u read
+        rw [frame.names.reads.len]
+        exact packed.termNames.levels i u (by rwa [frame.levels.reads.cell] at read)
+      · intro i node read
+        rw [frame.names.reads.len]
+        exact packed.termNames.nodes i node (by rwa [cells] at read)
+    · simpa only [EnvHandlesIn, DeclHandlesIn, termLen, frame.packed.reads.len, frame.levels.reads.len] using packed.envHandles
+    · obtain ⟨image, coherence, extending⟩ := packed.baseCoherence
+      obtain ⟨p, e, a, w, nat, str, bound, l, nm, nk, lm, nd, ni, d, hi⟩ := coherence
+      refine ⟨image, ⟨preserveBaseImage frame.packed.pages p, preserveBaseImage frame.extra.pages e, preserveBaseImage frame.args.pages a,
+        preserveBaseImage frame.masks.pages w, preserveBaseImage frame.nats.pages nat, preserveBaseImage frame.strs.pages str,
+        preserveBaseImage frame.boundPages bound, preserveBaseImage frame.levels.pages l, preserveBaseImage frame.names.pages nm, preserveBaseImage frame.keys.pages nk,
+        fun fa h => lm fa (frame.levelMapFlat.symm.trans h), display.symm ▸ nd, intern.symm ▸ ni, decls.symm ▸ d,
+        fun hint h => hi hint (frame.hintsPacked.symm.trans h)⟩, ?_⟩
+      intro img eq
+      obtain ⟨witness⟩ := extending img eq
+      exact extendingBaseOfThaw witness frame.packed.reads frame.extra.reads frame.args.reads frame.masks.reads
+        frame.nats.reads frame.strs.reads frame.levels.reads frame.names.reads frame.keys.reads cells
+        (decls.symm ▸ witness.declsFlat)
+    · have h := frame.phys.store.hints
+      exact ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj, h.headsListed⟩
+  have hViews := thawedViewsOfReads rep.views quiet viewsEq
+    (by rw [frame.shape])
+    (by unfold parse.views.Input.has_unowned_declarations env.Environment.impl.decls; rw [viewsEq, decls])
+    frame.names.reads.len frame.levels.reads.len grow back
+  have inactive : s.views.current = none := rep.views.viewMatch.1.mpr quiet.2.2.2.1
+  have outInactive : out.views.current = none := by rwa [viewsEq]
+  have outJobs : out.jobs.val = [] := by rw [frame.shape]; exact jobs
+  have hmarks : RepMarksM out k g ctr := by
+    refine { rep.marks with
+      mark := ?_
+      journaled := by simpa [EnvJournaled, decls, display, intern, marks] using rep.marks.journaled
+      modules := viewsEq.symm ▸ rep.marks.modules
+      ordinals := viewsEq.symm ▸ rep.marks.ordinals
+      artifacts := viewsEq.symm ▸ rep.marks.artifacts
+      copies := viewsEq.symm ▸ rep.marks.copies
+      copyOf := viewsEq.symm ▸ rep.marks.copyOf
+      ownerUndo := viewsEq.symm ▸ rep.marks.ownerUndo
+      repeatedWF := viewsEq.symm ▸ rep.marks.repeatedWF
+      viewChain := viewsEq.symm ▸ rep.marks.viewChain
+      chain := by simp [marks]
+      nameChain := by simp [marks]
+      depUndo := by simp [marks]
+      markViews := ?_
+      readers := by rw [frame.shape]; exact rep.marks.readers
+      transaction := by rw [frame.shape]; exact rep.marks.transaction
+      outermost := by rw [frame.shape]; exact rep.marks.outermost
+      constant := by simp [marks] }
+    · simp [marks]
+    · simp [marks]
+  have hspelled : ∀ nm, Spelled s.env nm → Spelled out.env nm := by
+    rintro nm ⟨i, d, ni, ki, di⟩
+    exact ⟨i, d, (nameGet_agree agree _).trans ni, frame.keys.reads.cell.symm ▸ ki,
+      (lookupDeclInMap_agree agree _).trans di⟩
+  have holder {key vs} (h : HolderOK s.t s.env key vs) : HolderOK out.t out.env key vs :=
+    Layered.Session.HolderOK.agree h grow.2.2.1 grow.2.2.2.1 agree oldNames newNames oldKeys newKeys
+  have preserved : ∀ n, Declared s n → Declared out n := by
+    intro n decl
+    obtain ⟨d, read⟩ := (freezeRefusedDeclared inactive n).mp decl
+    exact (freezeRefusedDeclared outInactive n).mpr ⟨d,
+      (env_get_rows table n d).mpr ((env_get_rows packed.envRows n d).mp read)⟩
+  have stores : out.stores = s.stores := by rw [frame.shape]
+  have stringPackage : out.string_package = s.string_package := by rw [frame.shape]
+  have hCaches : RepCaches out g := by
+    have readNames : ∀ text, parse.views.Input.spelling out text = parse.views.Input.spelling s text := by
+      intro text
+      unfold parse.views.Input.spelling parse.views.Input.visible_constant env.Environment.impl.name_map
+        env.Environment.impl.decls
+      rw [display, viewsEq, decls]
+    obtain ⟨known, dead, gen, spelling⟩ := rep.caches.cached
+    have ctx : out.context = s.context := by rw [frame.shape]
+    have genEq : out.generations = s.generations := by rw [frame.shape]
+    refine {
+      cached := ⟨?_, by rw [ctx]; exact dead, by rw [ctx, genEq]; exact gen, ?_⟩
+      packageHolder := by
+        rw [show out.package_verdicts = s.package_verdicts from by rw [frame.shape]]
+        exact holder rep.caches.packageHolder
+      baseHolder := by
+        rw [show out.base_verdicts = s.base_verdicts from by rw [frame.shape]]
+        exact holder rep.caches.baseHolder
+      pool := ?_
+      poolPhys := ?_
+      entry := ?_
+      literals := ⟨fun flag nm mem => hspelled nm (rep.caches.literals.cached
+        (stringPackage ▸ flag) nm mem), ?_⟩
+      declsClosed := declsClosed_of_agree rep.caches.declsClosed cells (lookupDeclInMap_agree agree) hspelled shape
+      fingerprints := ?_
+      constant := ⟨by rw [frame.shape]; exact rep.caches.constant.1, by rw [envEq]; exact rep.caches.constant.2⟩
+    }
+    · rw [ctx]
+      intro i text o slot val
+      rw [resolve_agree agree]
+      exact known i text o slot val
+    · rw [ctx]
+      intro text fixed o read
+      rw [readNames] at read
+      rw [resolve_agree agree]
+      exact spelling text fixed o read
+    · intro st mem
+      have prior : st ∈ s.stores.val := stores ▸ mem
+      rcases rep.caches.pool st prior with ⟨gen, receipt, all⟩ | ⟨tag, tagEq, dead, stamp, receipt, handles, readers⟩
+      · exact .inl ⟨gen, holder receipt, all⟩
+      · refine .inr ⟨tag, tagEq, dead, by rw [genEq]; exact stamp, holder receipt,
+          fun n member => by rw [frame.names.reads.len]; exact handles n member, ?_⟩
+        intro reader context eligible generation
+        cases eligible with
+        | queued member => simp [outJobs] at member
+        | captured =>
+          obtain ⟨tagCtx, rows, ghost, rowsEq, hknown, env, inv, locals⟩ :=
+            readers s.env s.context .captured (ctx ▸ generation)
+          obtain rfl := rowsEq rfl
+          refine ⟨tagCtx.trans ctx.symm, g.rows, ghost, fun _ => rfl, ?_, ?_, ?_, ?_⟩
+          · rw [ctx]
+            intro i text mem
+            rw [resolve_agree agree]
+            exact hknown i text mem
+          · rw [ctx]
+            exact envOK _ _ env
+          · rw [ctx]
+            exact storeInv_staticWorld_agree old.store frame.phys.store old.levels frame.phys.levels exactTerms
+              frame.levels.reads.cell agree (.inr cache) packed.envRows oldNames newNames oldKeys newKeys inv
+          · exact locals
+    · intro st mem
+      have prior : st ∈ s.stores.val := stores ▸ mem
+      have physical := rep.caches.poolPhys st prior
+      refine ⟨physical.termsIn.mono frame.packed.reads.len.ge, ⟨?_, ?_⟩⟩
+      · intro i u read
+        rw [frame.names.reads.len]
+        exact physical.names.lvlNames i u read
+      · intro i slot read
+        simpa only [frame.names.reads.len] using physical.names.valNames i slot read
+    · have entry := rep.caches.entry
+      have hN := grow.2.2.1
+      have hL := grow.2.2.2.1
+      have hK := grow.2.2.2.2.2
+      refine ⟨⟨⟨?_, ?_, ?_⟩, by rw [frame.shape]; exact entry.1.2.1, ?_⟩,
+        by rw [frame.shape]; exact entry.2⟩
+      · rw [show out.names = s.names from by rw [frame.shape]]
+        exact entry.1.1.1.mono fun _ h => NameOK.mono hK h
+      · rw [show out.levels = s.levels from by rw [frame.shape]]
+        exact entry.1.1.2.1.mono fun _ ⟨u, h⟩ => ⟨u, hL _ _ h⟩
+      · rw [show out.exprs = s.exprs from by rw [frame.shape]]
+        exact entry.1.1.2.2.mono fun _ ⟨x, h, bound⟩ => ⟨x, h.mono hN.cells, bound⟩
+      · exact DepClosed.grow entry.1.2.2 old.store hN preserved
+          (by rw [frame.shape]) (by rw [frame.shape]) (by rw [frame.shape])
+    · intro rootNode nm marked literalRead
+      have same : DepMarked out rootNode ↔ DepMarked s rootNode := by
+        unfold DepMarked
+        rw [frame.shape]
+      exact hspelled nm (rep.caches.literals.memo rootNode nm (same.mp marked) (cells ▸ literalRead))
+    · rw [show out.fingerprints = s.fingerprints from by rw [frame.shape]]
+      apply rep.caches.fingerprints.mono
+      refine FingerprintsAgree.of_arenaExtends grow.2.2.1 grow.2.2.2.1 grow.2.2.2.2.2
+        oldStore newStore oldLevels newLevels oldKeys newKeys ?_
+      intro n identity read
+      have eq : parse.views.Input.declaration_identity out n = parse.views.Input.declaration_identity s n := by
+        unfold parse.views.Input.declaration_identity env.Environment.impl.decls
+        rw [viewsEq, decls]
+      exact eq.trans read
+  have hJobs : RepJobs out k.toK g := by
+    apply RepJobs.of_empty outJobs
+    apply RepJobsModel.of_all_checked outJobs
+    intro e mem
+    rw [Model.KM.toK] at mem
+    obtain ⟨m, hm, rfl⟩ := List.mem_map.mp mem
+    exact quiet.2.2.2.2 m hm
+  exact ⟨⟨⟨by rw [frame.shape]; exact rep.notFailed.1, quiet.1⟩, hPacked, shape,
+    envOK _ _ rep.live, hViews, hmarks, hCaches, hJobs⟩, grow, back⟩
+
+/-- Freeze helper F1 (`snapshot.thaw.freeze_within`): checks `ensure_quiescent`, `in_module`,
+and lease absence before sealing; records visible native verdicts via `native_record_phys_frame`;
+seals storage/tables/views and optionally calls `frozen_renew_pages_eq`. Accepts either `RepM`
+or `RepMFailed` (a poisoned input is refused by `ensure_quiescent`, returning `s` unchanged). -/
+theorem freeze_within_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {budget : Usize}
+    {r : core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
+      (core.io.error.Error × parse.Input)}
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (hinv : Model.KM.Inv k)
+    (hcall : snapshot.thaw.freeze_within s budget = .ok r) :
+    (∀ fr, r = .Ok fr → k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s) ∧
+    (∀ err s', r = .Err (err, s') →
+      (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
+      ArenasExtend s s' ∧ ArenasExtend s' s) := by
+  constructor
+  · intro fr success
+    have run := success ▸ hcall
+    obtain ⟨root, jobs, tx, _, clear, current⟩ := freezeSuccessQuiescent run
+    obtain ⟨quiet, rep, nil⟩ := freezeModelQuiescent hrep root jobs tx clear current
+    obtain ⟨ctx, known, before, ops, t, recorded, raw, renew, capture, key, pool, recordCall,
+      scope, scopeSeal, levels, levelSeal, map, mapSeal, env, envSeal, ⟨out, viewsSeal⟩, count, verdicts⟩ :=
+      freezeProduct run
+    have record := freezeRecordReady rep current capture key pool recordCall
+    have frozen := freezeRawRep rep hinv quiet nil record
+      (fun _ flushed => record.normalizes rep.packed.terms.phys flushed)
+      scopeSeal levelSeal mapSeal envSeal viewsSeal count verdicts
+    refine ⟨quiet.1, quiet, ?_⟩
+    rcases renew with rfl | renew
+    · exact frozen
+    · exact frozen_renew_pages_eq frozen renew
+  · intro err s' failed
+    rcases freezeRefusalTrace (failed ▸ hcall) with rfl | ⟨quiet, moduleCheck, ctx, known, before, after,
+      ops, t, capture, key, pool, recordCall, trace⟩
+    · exact ⟨hrep, ArenasExtend.refl _, ArenasExtend.refl _⟩
+    · obtain ⟨root, jobs, tx, _, clear⟩ := ensureQuiescentFields quiet
+      have inactive : s.views.current = none := by
+        unfold parse.views.Input.in_module at moduleCheck
+        cases cur : s.views.current
+        · rfl
+        · simp [cur, core.option.Option.is_some] at moduleCheck
+      obtain ⟨modelQuiet, rep, marks⟩ := freezeModelQuiescent hrep root jobs tx clear inactive
+      have record := freezeRecordReady rep inactive capture key pool recordCall
+      obtain ⟨refused, grow, back⟩ := (freezeRefusalFrame rep record trace).toRep rep modelQuiet marks jobs
+      exact ⟨by simpa only [modelQuiet.1, Bool.false_eq_true, ↓reduceIte] using refused, grow, back⟩
+
+/-- `snapshot.thaw.freeze`: delegates to `freeze_within` (`pages::LIMIT`). Accepts either `RepM`
+or `RepMFailed`: on `.Ok fr`, guarantees `k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s`;
+on `.Err (_, s')`, preserves `RepM`/`RepMFailed` and the arena reads in both directions. -/
+theorem freeze_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {r : core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
+      (core.io.error.Error × parse.Input)}
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (hinv : Model.KM.Inv k)
+    (hcall : snapshot.thaw.freeze s = .ok r) :
+    (∀ fr, r = .Ok fr → k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s) ∧
+    (∀ err s', r = .Err (err, s') →
+      (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
+      ArenasExtend s s' ∧ ArenasExtend s' s) := by
+  unfold snapshot.thaw.freeze at hcall
+  obtain ⟨_, _, freeze⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  exact freeze_within_sim hrep hinv freeze
 
 private theorem thawedLevelWF {lv lv' : verified_arena.Arena level_ast.Univ}
     (old : LevelArenaWF lv) (reads : ArenaReads lv lv') : LevelArenaWF lv' := by
