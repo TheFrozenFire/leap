@@ -12,7 +12,7 @@ namespace Leap.Host.Occurrence
 /-- The child starts waiting for its own counter observation. Its result has the
 generated option type and the pack preserves both success and exhaustion. -/
 def drawEntryCode {A : ABI} (arg : Generated.Arg DrawSite) : EntryCode (Entry.site (A := A) DrawSite arg) :=
-  ⟨_, Body.read DrawSite arg, id⟩
+  ⟨_, Body.read (σ := Generated.signature) DrawSite arg, id⟩
 
 theorem drawEntry_consumes {A p} (arg : Generated.Arg DrawSite) (ticket : ResourceId p .invocation)
     (answer : Option UInt64) :

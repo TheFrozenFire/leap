@@ -13,7 +13,7 @@ abbrev DeclaringSite := Generated.Site.declaring_parse_Input_install
 
 def declaringEntryCode {A : ABI} (arg : Generated.Arg DeclaringSite) :
     EntryCode (Entry.site (A := A) DeclaringSite arg) :=
-  ⟨_, Body.read DeclaringSite arg, id⟩
+  ⟨_, Body.read (σ := Generated.signature) DeclaringSite arg, id⟩
 
 theorem declaringEntry_returns {A : ABI} (ticket : Nat) (v : Generated.Reply DeclaringSite) :
     FinishedFrom (declaringEntryCode (A := A) ()).body (.running none)

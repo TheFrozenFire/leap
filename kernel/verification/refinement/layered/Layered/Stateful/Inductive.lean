@@ -3285,7 +3285,7 @@ Single body-level formulation of the entire `save_decls` chain (`host-interface.
 Every definition is a verbatim transcription of `Kernel/Funs.lean` with only the single chain
 callee replaced, so every `*_eq_deviceReply` extraction pin holds unconditionally by unfolding.
 This is the single body-level chain for M3/M5: W3's `Host/Transfer/Chains.lean` bridges
-`BodyImplementation (declaration.Input.declare inp decl)` under `CursorContractsOK q` directly to
+`BodyImplementation Generated.sourceCall (declaration.Input.declare inp decl)` under `CursorContractsOK q` directly to
 `declareReply reply inp decl` for an `ArcReplyOK` oracle `reply`, rather than maintaining a parallel
 `InputLogicalEq` chain.
 -/

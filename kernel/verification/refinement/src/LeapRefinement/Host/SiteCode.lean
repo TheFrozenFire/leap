@@ -24,7 +24,7 @@ namespace Leap.Host.Occurrence
 open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated
 
 /-- The core of a page cache's initializer closure at each kind and level. -/
-def onceLockInitCode : (k : PageRecordKind) → (l : OnceLockLevel) → l.Closure k → Body (l.Value k)
+def onceLockInitCode : (k : PageRecordKind) → (l : OnceLockLevel) → l.Closure k → Body Generated.signature (l.Value k)
   | .ArrayU322, .super, f => Leap.Host.Generated.Body.SiteSource.onceLockInit_ArrayU322_super f
   | .ArrayU322, .page, f => Leap.Host.Generated.Body.SiteSource.onceLockInit_ArrayU322_page f
   | .PairArcStrU32, .super, f => Leap.Host.Generated.Body.SiteSource.onceLockInit_PairArcStrU32_super f

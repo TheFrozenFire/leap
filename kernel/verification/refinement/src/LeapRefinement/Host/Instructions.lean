@@ -167,7 +167,7 @@ def Reply : Site → Type
 
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
 
-def sourceCall : (k : Site) → Arg k → Result (Reply k)
+def sourceCall : (k : signature.Site) → signature.Arg k → Result (signature.Reply k)
   | .declaring_parse_Input_install, () => limits.Limits.declaring
   | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range, (a0, a1) => parse.claim_range a0 a1
   | .catchWorker_parse_worker_entry_0, (s, o, f) => parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f

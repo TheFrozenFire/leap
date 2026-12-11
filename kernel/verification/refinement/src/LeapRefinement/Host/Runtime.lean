@@ -9,7 +9,7 @@ public import LeapRefinement.Host.ResourceReplay
 namespace Leap.Host.Occurrence
 
 /-- Transform the final result of a generated `Body`, keeping every bind step identical. -/
-def Body.map {α β : Type} (f : α → β) (b : Body α) : Body β where
+def Body.map {α β : Type} (f : α → β) (b : Body Generated.signature α) : Body Generated.signature β where
   Frame := b.Frame
   entry := b.entry
   next fr := match b.next fr with
@@ -37,7 +37,7 @@ def Entry.Return {A} : Entry A → Type
 observed ABI return is packed with its writeback into the generated result. -/
 structure EntryCode {A : ABI} (e : Entry A) where
   Output : Type
-  body : Body Output
+  body : Body Generated.signature Output
   pack : e.Return → Output
 
 abbrev CodeTable (A : ABI) := (e : Entry A) → EntryCode e
