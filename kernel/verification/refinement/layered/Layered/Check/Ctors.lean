@@ -388,7 +388,7 @@ theorem ctor_step_ok
                 RawTermDenotes (termCell ck'.en.t.scope) fam rfam ∧
                 RawTermDenotes (termCell ck'.en.t.scope) i3 (bindRaw false (qs ++ pps) rfam)))) ∧
         StepBacks np ps ctor opened rl f inds lvls rf names refl shapes k0 k1 k2 k3 := by
-  unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at h
+  erw [inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut.eq_def] at h
   change (if count < np then _ else _) = _ at h
   split at h
   · -- a parameter
@@ -1226,7 +1226,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok val =>
       obtain ⟨vs, rest⟩ := val
-      unfold check.Checker.telescope01check_ctorclosure at htel
+      erw [check.Checker.telescope01check_ctorclosure.eq_def] at htel
       try simp only [Aeneas.Std.uncurry_apply_pair] at htel
       obtain ⟨⟨r2, ckT, nT, k0, k1, k2, k3⟩, hloop, htel⟩ := bind_eq_ok htel
       try simp only [Aeneas.Std.uncurry_apply_pair] at htel
