@@ -106,11 +106,13 @@ def declarations():
         if found:
             result[found[1]] = block[found.start():].strip()
     # An external model defined over a refused std operation (`CancelToken::poll` over `AtomicBool::load`) reaches a
-    # site as the kernel's own code does.
+    # site as the kernel's own code does. A boundary (`catch_worker` over `catch_unwind`) is a site itself.
     token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
     for block in re.split(r"^/-- ", (GEN / "FunsExternal.lean").read_text(), flags=re.M)[1:]:
         found = re.search(r"^(?:noncomputable\s+)?def\s+([^\s:(]+)", block, re.M)
-        if found and set(token.findall(block[found.start():].partition(":=")[2])) & REFUSED:
+        if not found or found[1] in BOUNDARIES:
+            continue
+        if set(token.findall(block[found.start():].partition(":=")[2])) & REFUSED:
             result[found[1]] = block[found.start():].strip()
     return result
 
