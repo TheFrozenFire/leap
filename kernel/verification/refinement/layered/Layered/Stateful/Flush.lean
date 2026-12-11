@@ -14,6 +14,7 @@ the pure-session flush with checkpoint, commit, and query bodies.
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
+open Leap.Refinement.Fixpoint
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Check Layered.Session Layered.Sim Layered.Nbe Layered.Nbe.Physical
 
@@ -217,6 +218,149 @@ structure FlushWorkerContracts (s₀ : parse.Input) (k : Model.K) (g : RepGhost)
         state prog () = .ok (.Ok (found, st), prog') →
       parse.recheck_run state prog = .ok ((found, st), prog')
 
+private def CoverageFlags (allowed : Nat → Prop) (n : Nat) (flags : Slice Bool) : Prop :=
+  flags.val.length = n ∧ ∀ idx, flags.val[idx]? = some true → allowed idx
+
+private theorem coverage_set_opt {α : Type} (xs : List α) (i : Nat) (v : Option α) :
+    xs.set_opt i v = v.elim xs (xs.set i) := by
+  induction xs generalizing i with
+  | nil => cases v <;> rfl
+  | cons x xs ih =>
+    cases i <;> cases v <;> simp [List.set_opt, ih]
+
+private theorem coverageFlags_mark {allowed : Nat → Prop} {n : Nat} {flags : Slice Bool}
+    {u : Usize} (h : CoverageFlags allowed n flags) (hu : allowed u.val) :
+    CoverageFlags allowed n (flags.set_opt u (some true)) := by
+  refine ⟨by simpa [Slice.set_opt, coverage_set_opt, Option.elim] using h.1, ?_⟩
+  intro idx hidx
+  by_cases same : u.val = idx
+  · exact same ▸ hu
+  · apply h.2 idx
+    simpa [Slice.set_opt, coverage_set_opt, Option.elim, List.getElem?_set_ne same] using hidx
+
+private theorem covered_indices_segment (allowed : Nat → Prop) (n : Nat)
+    (start stop : Usize) (outer : core.slice.iter.Iter (Usize × Usize))
+    (start' stop' : Usize) (s : Slice Usize) :
+    ∀ (iter : core.slice.iter.Iter Usize) (flags : Slice Bool) (count : Usize)
+      (out : Sum (Slice Bool × Usize) (Slice Bool)),
+      (∀ u ∈ iter.slice.val, allowed u.val) → CoverageFlags allowed n flags →
+      parse.covered_indices_loop0_loop0 iter flags count start stop outer start' stop' s = .ok out →
+      CoverageFlags allowed n (out.elim Prod.fst id) := by
+  partial_induct parse.covered_indices_loop0_loop0
+  intro recur ih iter flags count out hall hflags hrun
+  dsimp only at hrun
+  unfold core.slice.iter.IteratorSliceIter.next at hrun
+  split at hrun
+  next hin =>
+    simp only [bind_ok] at hrun
+    let u := iter.slice[iter.i]
+    have hm : u ∈ iter.slice.val := by
+      exact List.getElem_mem (l := iter.slice.val) (n := iter.i) (by exact hin)
+    have hu : allowed u.val := hall u hm
+    have getMut : core.slice.Slice.get_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+        flags u = .ok (flags[u]?, flags.set_opt u) := rfl
+    change Std.bind (core.slice.Slice.get_mut
+      (core.slice.index.SliceIndexUsizeSlice Bool) flags u) _ = _ at hrun
+    rw [getMut, bind_ok] at hrun
+    change Std.bind (match flags[u]? with
+      | none => Result.ok (Sum.inl (flags.set_opt u none))
+      | some b => if b then Result.ok (Sum.inl (flags.set_opt u (some true)))
+        else Std.bind (lift (Usize.wrapping_add count 1#usize)) (fun next =>
+          Result.ok (Sum.inr (flags.set_opt u (some true), next, start, stop, outer, start', stop', s,
+            { iter with i := iter.i + 1 })))) _ = _ at hrun
+    cases hs : flags[u]? with
+    | none =>
+      rw [hs] at hrun
+      change Std.bind (Result.ok (Sum.inl (flags.set_opt u none))) _ = _ at hrun
+      rw [bind_ok] at hrun
+      change Result.ok (Sum.inr (flags.set_opt u none)) = _ at hrun
+      cases Result.ok_injective hrun
+      simpa [Slice.set_opt, coverage_set_opt, Option.elim] using hflags
+    | some b =>
+      rw [hs] at hrun
+      cases b
+      · change Std.bind (Std.bind (lift (Usize.wrapping_add count 1#usize)) _) _ = _ at hrun
+        obtain ⟨mid, hmid, hrun⟩ := bind_eq_ok hrun
+        obtain ⟨next, _, hmid⟩ := bind_eq_ok hmid
+        cases Result.ok_injective hmid
+        exact ih { iter with i := iter.i + 1 } (flags.set_opt u (some true)) next
+          out hall (coverageFlags_mark hflags hu) hrun
+      · change Std.bind (Result.ok (Sum.inl (flags.set_opt u (some true)))) _ = _ at hrun
+        rw [bind_ok] at hrun
+        change Result.ok (Sum.inr (flags.set_opt u (some true))) = _ at hrun
+        cases Result.ok_injective hrun
+        exact coverageFlags_mark hflags hu
+  next =>
+    simp only [bind_ok] at hrun
+    cases Result.ok_injective hrun
+    exact hflags
+
+private theorem covered_indices_segments (order : Slice Usize) (allowed : Nat → Prop) (n : Nat) :
+    ∀ (iter : core.slice.iter.Iter (Usize × Usize)) (flags : Slice Bool) (count : Usize)
+      (out : Option Usize × Slice Bool),
+      (∀ seg ∈ iter.slice.val, ∀ pos u, seg.1.val ≤ pos → pos < seg.2.val →
+        order.val[pos]? = some u → allowed u.val) →
+      CoverageFlags allowed n flags →
+      parse.covered_indices_loop0 order iter flags count = .ok out →
+      CoverageFlags allowed n out.2 := by
+  partial_induct parse.covered_indices_loop0
+  intro recur ih iter flags count out hall hflags hrun
+  dsimp only at hrun
+  unfold core.slice.iter.IteratorSliceIter.next at hrun
+  split at hrun
+  next hin =>
+    simp only [bind_ok] at hrun
+    generalize hseg : iter.slice[iter.i] = seg at hrun
+    have hmem : iter.slice[iter.i] ∈ iter.slice.val := by
+      exact List.getElem_mem (l := iter.slice.val) (n := iter.i) (by exact hin)
+    have mem : seg ∈ iter.slice.val := hseg ▸ hmem
+    rcases seg with ⟨start, stop⟩
+    change (if start > stop then Result.ok (none, flags)
+      else if stop > order.len then Result.ok (none, flags) else _) = _ at hrun
+    split at hrun
+    · cases Result.ok_injective hrun
+      exact hflags
+    next hstart =>
+      split at hrun
+      · cases Result.ok_injective hrun
+        exact hflags
+      next hstop =>
+        obtain ⟨segment, hsegment, hrun⟩ := bind_eq_ok hrun
+        have hle : start.val ≤ stop.val := Nat.le_of_not_gt hstart
+        have hbound : stop.val ≤ order.val.length := Nat.le_of_not_gt hstop
+        have hslice : segment.val = order.val.slice start.val stop.val := by
+          simp only [Slice.index_SliceIndexRangeUsizeSliceInst,
+            core.slice.index.SliceIndexRangeUsizeSlice.index] at hsegment
+          have hvalid : start ≤ stop ∧ stop.val ≤ order.length := ⟨hle, hbound⟩
+          rw [ite_eq_left hvalid] at hsegment
+          cases Result.ok_injective hsegment
+          exact Slice.from_val _ _
+        have hallowed : ∀ u ∈ segment.val, allowed u.val := by
+          intro u hu
+          obtain ⟨i, hi⟩ := List.getElem?_of_mem hu
+          have hinSegment := List.getElem?_eq_some_iff.mp hi |>.1
+          rw [hslice, List.slice_length] at hinSegment
+          have hadd : start.val + i < stop.val := by omega
+          rw [hslice, List.getElem?_slice _ _ _ _ ⟨hbound, hadd⟩] at hi
+          exact hall (start, stop) mem (start.val + i) u (Nat.le_add_right _ _) hadd hi
+        obtain ⟨inner, hinner, hrun⟩ := bind_eq_ok hrun
+        have hinnerEq : inner = ⟨segment, 0⟩ := Result.ok_injective hinner |>.symm
+        subst inner
+        obtain ⟨mid, hmid, hrun⟩ := bind_eq_ok hrun
+        have hmidFlags := covered_indices_segment allowed n _ _ _ _ _ _ _ _ _ _
+          hallowed hflags hmid
+        cases mid with
+        | inl pair =>
+          rcases pair with ⟨nextFlags, nextCount⟩
+          exact ih { iter with i := iter.i + 1 } nextFlags nextCount out hall hmidFlags hrun
+        | inr nextFlags =>
+          cases Result.ok_injective hrun
+          exact hmidFlags
+  next =>
+    simp only [bind_ok] at hrun
+    cases Result.ok_injective hrun
+    exact hflags
+
 /-- `parse.covered_indices`: sound accounting of verified original job indices for both `some _`
 and `none` returns (since `settle_batch_loop` retains the mutated `seen'` even when
 `covered_indices` returns `none`). Every index marked `true` in `seen'` was either already `true`
@@ -229,7 +373,13 @@ theorem covered_indices_sound {order : Slice Usize}
       seen.val[idx]? = some true ∨
       ∃ seg ∈ covered.val, ∃ (pos : Nat) (u : Usize),
         seg.1.val ≤ pos ∧ pos < seg.2.val ∧ order.val[pos]? = some u ∧ u.val = idx := by
-  sorry
+  unfold parse.covered_indices at hcall
+  obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
+  have hiterEq : iter = ⟨covered, 0⟩ := Result.ok_injective hiter |>.symm
+  subst iter
+  exact covered_indices_segments order _ seen.val.length _ seen _ (o, seen')
+    (fun seg hseg pos u hlo hhi hpos => .inr ⟨seg, hseg, pos, u, hlo, hhi, hpos, rfl⟩)
+    ⟨rfl, fun _ h => .inl h⟩ hcall
 
 /-- `parse.settle_worker_outcome`: preserves `StorePhysOK`, `StorePoolEntryOK`,
 `CoveredJobsChecked`, and `ErrorPhysOK` across both normal worker outcomes (`some _`) and
@@ -249,7 +399,35 @@ theorem settle_worker_outcome_sound {s₀ : parse.Input} {rows : U32 → Option 
       StorePoolEntryOK s₀ rows st) ∧
     CoveredJobsChecked s₀ rows batch.env batch.jobs.val batch.order.val covered.val ∧
     (∀ idx err, failure = some (idx, err) → ErrorPhysOK err batch.env.names) := by
-  sorry
+  unfold parse.settle_worker_outcome at hcall
+  cases received with
+  | none =>
+    obtain ⟨err, herr, hcall⟩ := bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    refine ⟨by simp, by simp [CoveredJobsChecked, alloc.vec.Vec.new], ?_⟩
+    intro idx e hf
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hf)
+    have hnone : errorStorage err = none := error_str_fact s₀.t herr
+    simp [ErrorPhysOK, hnone]
+  | some outcome =>
+    have hok := hrec outcome rfl
+    rcases outcome with ⟨r, st, large, panicked, cov⟩
+    rcases hok with ⟨hphys, hpool, hcov, herr⟩
+    cases r with
+    | Ok value =>
+      change Std.bind (Result.ok (none : Option (Usize × error_ast.Error error.Diagnostic)))
+        (fun o => Result.ok (o, some st, large, panicked, cov)) = _ at hcall
+      simp only [bind_ok] at hcall
+      cases Result.ok_injective hcall
+      exact ⟨fun _ h => Option.some.inj h ▸ ⟨hphys, hpool⟩, hcov, by simp⟩
+    | Err failure =>
+      change Std.bind (Result.ok (some failure))
+        (fun o => Result.ok (o, some st, large, panicked, cov)) = _ at hcall
+      simp only [bind_ok] at hcall
+      cases Result.ok_injective hcall
+      refine ⟨fun _ h => Option.some.inj h ▸ ⟨hphys, hpool⟩, hcov, ?_⟩
+      intro idx err hf
+      exact herr idx err (congrArg core.result.Result.Err (Option.some.inj hf))
 
 /-- `parse.Input.pooled_store` (`parse.rs:2641-2646`, works under both `Rep` and `BatchActive`):
 pops a pooled store or constructs `Store::with_verdicts` from `base_verdicts`, producing
@@ -266,7 +444,27 @@ theorem pooled_store_ok {s₀ s s' : parse.Input} {rows : U32 → Option env.Dec
       ∀ st0 ∈ stores'.val,
         StorePoolEntryOK s₀ rows st0 ∧ StorePhysOK st0 s₀.t.scope s₀.env.names) ∧
     StorePhysOK st s₀.t.scope s₀.env.names ∧ StorePoolEntryOK s₀ rows st := by
-  sorry
+  obtain ⟨hrest, hstores, hseed⟩ := pooled_store_frame hcall
+  refine ⟨⟨s'.stores, hrest, fun st₀ hmem => hpool st₀ (List.dropLast_subset _ (hstores ▸ hmem))⟩, ?_⟩
+  rcases hseed with hmem | ⟨copy, hclone, hwith⟩
+  · exact (hpool st hmem).symm
+  · exact ⟨storePhysOK_with_verdicts hwith,
+      .inl (seed_pool_with_holder hbase hclone hwith)⟩
+
+private theorem arena_retire_last {α : Type} {a a' : verified_arena.Arena α}
+    {lease : verified_arena.ArenaLease} (hlease : a.leases = 1#usize)
+    (hrun : verified_arena.Arena.retire a lease = .ok a') :
+    a' = { a with leases := 0#usize } := by
+  unfold verified_arena.Arena.retire at hrun
+  obtain ⟨_, _, hrun⟩ := bind_eq_ok hrun
+  obtain ⟨leases, hsub, hrun⟩ := bind_eq_ok hrun
+  have zero : Usize.wrapping_sub 1#usize 1#usize = 0#usize := by
+    apply UScalar.eq_of_val_eq
+    exact Leap.Refinement.Models.uscalar_wrapping_sub_val (1#usize) (1#usize) (Nat.le_refl _)
+  change Result.ok (Usize.wrapping_sub a.leases 1#usize) = .ok leases at hsub
+  rw [hlease, zero] at hsub
+  cases Result.ok_injective hsub
+  exact (Result.ok_injective hrun).symm
 
 /-- `parse.Input.release_batch` (`parse.rs:2853-2857`): drops `batch.env` and calls
 `env.retire_snapshot`, retiring `batch.snapshot`'s leases (`Unleased` restored when term leases are
@@ -306,7 +504,59 @@ theorem release_batch_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhos
     s'.package_verdicts = s.package_verdicts ∧ s'.base_verdicts = s.base_verdicts ∧
     s'.clique = s.clique ∧ s'.root = s.root ∧ s'.root_view = s.root_view ∧
     s'.threads = s.threads ∧ s'.recording_deps = s.recording_deps := by
-  sorry
+  unfold parse.Input.release_batch at hcall
+  obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨ev, hev, hcall⟩ := bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  unfold env.Environment.retire_snapshot at hev
+  obtain ⟨names, hnames, hev⟩ := bind_eq_ok hev
+  obtain ⟨keys, hkeys, hev⟩ := bind_eq_ok hev
+  obtain ⟨declsLedger, hdecls, hev⟩ := bind_eq_ok hev
+  obtain ⟨namesLedger, hnamesMap, hev⟩ := bind_eq_ok hev
+  cases Result.ok_injective hev
+  obtain ⟨hn, hk, hdl, hnl, hundo⟩ := hact.envLeased
+  have hdl' := mapLedger_release_singleton hdl hdecls
+  have hnl' := mapLedger_release_singleton hnl hnamesMap
+  have hn' := arena_retire_last hn hnames
+  have hk' := arena_retire_last hk hkeys
+  subst names
+  subst keys
+  let ev' : env.Environment := { s.env with
+    names := { s.env.names with leases := 0#usize }
+    name_keys := { s.env.name_keys with leases := 0#usize }
+    decls_ledger := declsLedger
+    names_ledger := namesLedger }
+  have hrows : EnvRows ev' g.rows := by
+    cases hact.envRows
+    constructor <;> assumption
+  have hwf {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+      (h : ArenaWF a) : ArenaWF { a with leases := 0#usize } :=
+    ⟨h.cells, h.past, h.base, h.bounded⟩
+  have ht : NameTablesOK ev' := by
+    obtain ⟨hnamesWF, hkeysWF, hlen, hroot, hempty, hname, hintern, hkey, hdisplay⟩ :=
+      hact.keys.tables
+    exact ⟨hwf hnamesWF, hwf hkeysWF, hlen, hroot, hempty, hname, hintern, hkey, hdisplay⟩
+  have hkeys' : NameKeysOK ev' :=
+    ⟨ht, hact.keys.strParent, hact.keys.numParent, hact.keys.utf8, hact.keys.spelling⟩
+  have hjour : EnvJournaled ev' (g.marks.reverse.map (·.e0)) := by
+    obtain ⟨hd₁, hd₂, hm₁, hm₂, hi₁, hi₂, hp⟩ := hact.journaled
+    exact ⟨hd₁, hd₂, hm₁, hm₂, hi₁, hi₂, pairwise_snoc_replace hp rfl rfl⟩
+  have hunleased : Unleased { s with env := ev' } := by
+    obtain ⟨p, x, a, w, n, str, f, h, prev, lv, m⟩ := hact.termLeases
+    exact ⟨hdl', hnl', rfl, rfl,
+      UScalar.eq_of_val_eq p, UScalar.eq_of_val_eq x, UScalar.eq_of_val_eq a,
+      UScalar.eq_of_val_eq w, UScalar.eq_of_val_eq n, UScalar.eq_of_val_eq str,
+      UScalar.eq_of_val_eq f, UScalar.eq_of_val_eq h, UScalar.eq_of_val_eq prev,
+      UScalar.eq_of_val_eq lv, UScalar.eq_of_val_eq m, hundo⟩
+  have hcompact : s.env.compact_name_intern = none := by
+    rcases hact.untouched with
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩
+    exact h
+  refine ⟨rfl, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+    hrows, hkeys', hjour, hact.unpacked, hunleased, hdl', hnl', hundo, rfl, rfl,
+    rfl, hcompact,
+    hact.freshBase.1, hact.freshBase.2, ?_⟩
+  repeat' first | exact rfl | apply And.intro
 
 /-- Assembling `Model.K.FlushOK` from per-deferred-entry `Model.Checks`: if every unchecked entry
 indexed by `deferredIndices k.entries` satisfies `Model.Checks`, then `k.FlushOK` holds. -/
