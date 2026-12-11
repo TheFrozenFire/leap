@@ -145,6 +145,11 @@ partial def proveBody (g : MVarId) : MetaM Unit := g.withContext do
   else if c == ``dite then
     for sub in ← applyConst g ``Body.Same.dite do prove sub
   else if c == ``Body.mutual then
+    if let some m := (T.getArg! 4).constName? then
+      if isTwinCore m && (← getEnv).contains (sameName m) then
+        let gs ← g.apply (← mkAppM ``Body.Same.block #[mkConst (sameName m)])
+        unless gs.isEmpty do throwError "block {sameName m} against {G}"
+        return
     for sub in ← applyConst g ``Body.Same.block do proveMembers sub
   else if let some d ← casesMajor? T then
     proveCases g d
@@ -237,6 +242,61 @@ elab "same_histories" : tactic => Tactic.liftMetaTactic fun g => do
   withCurrHeartbeats (prove g)
   return []
 
+/-- Prove and declare each member's local comparison `Leap.Host.Same.<f>.member` and the block's combined
+`Leap.Host.Same.<f₀>.members` once per mutual block, so each function in the block reuses them in one step. -/
+def deriveMutualMembers (fs : Array Name) : MetaM Bool := do
+  let n := fs.size
+  let baseT := `Leap.Host.Twin.Body ++ fs[0]!
+  let baseG := `Leap.Host.Generated.Body ++ fs[0]!
+  let baseS := sameName baseT
+  let env ← getEnv
+  if env.contains (baseS ++ `members) then return true
+  unless env.contains (baseT ++ `members) && env.contains (baseG ++ `members) do return true
+  let op := mkConst ``Leap.Host.Twin.fineOp
+  let mut allOk := true
+  for f in fs do
+    let tMem := `Leap.Host.Twin.Body ++ f ++ `member
+    let gMem := `Leap.Host.Generated.Body ++ f ++ `member
+    let sMem := sameName (`Leap.Host.Twin.Body ++ f) ++ `member
+    if (← getEnv).contains sMem then continue
+    let ok ← tryCatchRuntimeEx
+      (withCurrHeartbeats do
+        let stmt ← forallTelescope (← inferType (mkConst tMem)) fun xs _ => do
+          let expanded ← mkAppM ``MBody.expand #[mkAppN (mkConst tMem) xs, op]
+          let fine := mkAppN (mkConst gMem) xs
+          mkForallFVars xs (← mkAppM ``MBody.Equiv #[fine, expanded])
+        let mvar ← mkFreshExprMVar stmt
+        prove mvar.mvarId!
+        let value ← instantiateMVars mvar
+        if value.hasMVar then throwError "the member comparison has metavariables"
+        addDecl (.thmDecl (TheoremVal.mk ⟨sMem, [], stmt⟩ value [sMem]))
+        pure true)
+      fun e => do
+        logError m!"{tMem}: {e.toMessageData}"
+        pure false
+    unless ok do allOk := false
+  unless allOk do return false
+  tryCatchRuntimeEx
+    (withCurrHeartbeats do
+      let I := mkApp (mkConst ``Fin) (mkNatLit n)
+      let gIn := mkConst (baseG ++ `In)
+      let gMembers := mkConst (baseG ++ `members)
+      let tMembers := mkConst (baseT ++ `members)
+      let motive ← withLocalDeclD `i I fun i => do
+        mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp gIn i) fun x => do
+          let expanded ← mkAppM ``MBody.expand #[mkApp (mkApp tMembers i) x, op]
+          let fine := mkApp (mkApp gMembers i) x
+          mkForallFVars #[x] (← mkAppM ``MBody.Equiv #[fine, expanded]))
+      let stmt ← withLocalDeclD `i I fun i => do mkForallFVars #[i] (mkApp motive i).headBeta
+      let value ← instantiateMVars (← DeriveBodies.finFamily n motive
+        (fs.map fun f => mkConst (sameName (`Leap.Host.Twin.Body ++ f) ++ `member)))
+      if value.hasMVar then throwError "the block comparison has metavariables"
+      addDecl (.thmDecl (TheoremVal.mk ⟨baseS ++ `members, [], stmt⟩ value [baseS ++ `members]))
+      pure true)
+    fun e => do
+      logError m!"{baseT ++ `members}: {e.toMessageData}"
+      pure false
+
 /-- The comparisons of the twin cores `mod` declares, in declaration order. -/
 elab "derive_same_histories " mod:ident : command => liftTermElabM do
   let env ← getEnv
@@ -247,8 +307,24 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
     if inst == `Twin then keyOf := keyOf.insert n key
   let mut done : Nat := 0
   let mut failed : Nat := 0
+  let mut failedBlocks : Std.HashSet Name := {}
   for c in env.header.moduleData[idx.toNat]!.constNames do
     let some key := keyOf[c]? | continue
+    -- For a mutual block with cores on both sides, prove its members once and share the block theorem.
+    let mut skipBlock := false
+    if cores[(`Generated, key)]?.isSome then
+      if let some fn := key.getAppFn.constName? then
+        let info ← getConstInfo fn
+        if info.all.length > 1 then
+          let base := info.all.head!
+          if failedBlocks.contains base then
+            skipBlock := true
+          else if !(← deriveMutualMembers info.all.toArray) then
+            failedBlocks := failedBlocks.insert base
+            skipBlock := true
+    if skipBlock then
+      failed := failed + 1
+      continue
     -- A comparison that fails, runs out of heartbeats or recursion, is reported for its core alone.
     let proved ← tryCatchRuntimeEx
       (withCurrHeartbeats do
