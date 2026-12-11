@@ -12,6 +12,7 @@ import Layered.Session.Rollback
 import Layered.Session.BlockDeps
 import Layered.Session.ReadyRows
 import Layered.Check.ValidateAllDeps
+import Layered.Check.QueryRetry
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -516,7 +517,8 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
       | (constructor <;> simp [Model.K.init])
   have caches : RepCaches s ⟨fun _ => none, []⟩ := by
     have dc : DeclsClosed s.t s.env := by
-      refine ⟨shape, ?_, ?_, ?_, ?_⟩ <;> intro m d hd <;> rw [decls] at hd <;> cases hd
+      refine ⟨shape, ?_, ?_, ?_, ?_⟩ <;> intro m d hd <;>
+        exact absurd (Result.ok_injective ((decls m).symm.trans hd)) (by simp)
     refine ⟨cached, packageHolder, baseHolder, ?_, ?_, input_new_entryPhys hcall, literals, dc, fingerprints,
       ⟨notRecording, notWriting⟩⟩
     all_goals simp [noStores]
@@ -739,10 +741,10 @@ theorem rep_caches_clear_checking_stores {s s' : parse.Input} {g : RepGhost}
   unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
   obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
   cases Result.ok_injective hhm
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hc
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, hdc, h8, h9⟩ := hc
   refine ⟨⟨h1, fun _ _ m hmem => by simp [KernelModel.FiniteMap.empty] at hmem, h3,
     fun st hst => by simp [alloc.vec.Vec.new] at hst, fun st hst => by simp [alloc.vec.Vec.new] at hst, h6,
-    ⟨h7.cached, h7.memo⟩, h8.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, h9⟩,
+    ⟨h7.cached, h7.memo⟩, hdc, h8.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, h9⟩,
     rfl, rfl, rfl⟩
 
 /-- `release_checking_memory` preserves `RepPhys`, `RepCaches`, and leaves `t`/`env` unchanged
@@ -1717,7 +1719,7 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
       ⟨hr'.envRows, hr'.complete, hr'.sound, hr'.identityOK, hr'.safeBlockRefs⟩,
       repMarks_checkpoint ⟨htf, hkf, hp, hr, hm, hc, hj⟩ hquiesc hown hcall,
       ⟨hc'.cached, hc'.packageHolder, hc'.baseHolder, hc'.pool, hc'.poolPhys, hc'.entry,
-        hc'.literals, hc'.fingerprints, hc'.constant⟩,
+        hc'.literals, hc'.declsClosed, hc'.fingerprints, hc'.constant⟩,
       RepJobs.of_empty hjobs' (RepJobsModel.of_all_checked hjobs' hchk)⟩,
     hext, hext'⟩
 

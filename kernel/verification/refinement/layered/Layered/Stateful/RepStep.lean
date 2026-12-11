@@ -1151,26 +1151,8 @@ theorem rep_after_name_builder {s s' : parse.Input} {k : Model.K} {g : RepGhost}
        fun root nm hdm hlat => hspelled nm (hc.literals.memo root nm
          (by unfold DepMarked at hdm ⊢; rw [hrecEq, hdepsEq, show s'.stream_memo = s.stream_memo by rw [hshape]] at hdm; exact hdm)
          (by rw [htEq] at hlat; exact hlat))⟩
-    have hdeclsClosed' : DeclsClosed s'.t s'.env := by
-      have hdeclsEq : ∀ n, lookupDeclInMap s'.env.decls n = lookupDeclInMap s.env.decls n := fun n => by
-        rw [show s'.env.decls = s.env.decls by rw [hshape]]
-      exact {
-        partialShape := by
-          obtain ⟨h1, h2⟩ := hc.declsClosed.partialShape
-          exact ⟨fun n d hd => h1 n d ((hdeclsEq n).symm.trans hd), h2⟩
-        consts := fun m d hd root hr n hc' => by
-          obtain ⟨d', hd'⟩ := hc.declsClosed.consts m d ((hdeclsEq m).symm.trans hd) root hr n (by rwa [htEq] at hc')
-          exact ⟨d', (hdeclsEq n).trans hd'⟩
-        blockMeta := fun m d hd n hn => by
-          obtain ⟨d', hd'⟩ := hc.declsClosed.blockMeta m d ((hdeclsEq m).symm.trans hd) n hn
-          exact ⟨d', (hdeclsEq n).trans hd'⟩
-        nat := fun m d hd root hr e k hb hc' nm hnm =>
-          hspelled nm (hc.declsClosed.nat m d ((hdeclsEq m).symm.trans hd) root hr e k
-            (by rwa [htEq] at hb) (by rwa [htEq] at hc') nm hnm)
-        str := fun m d hd root hr e x hb hc' nm hnm =>
-          hspelled nm (hc.declsClosed.str m d ((hdeclsEq m).symm.trans hd) root hr e x
-            (by rwa [htEq] at hb) (by rwa [htEq] at hc') nm hnm)
-      }
+    have hdeclsClosed' : DeclsClosed s'.t s'.env :=
+      declsClosed_of_agree hc.declsClosed (by rw [htEq]) (fun n => by rw [hdecls]) hspelled hp'.partialShape
     have hc' : RepCaches s' g :=
       ⟨hcached', by rw [show s'.package_verdicts = s.package_verdicts by rw [hshape]]; exact hholder hc.packageHolder,
        by rw [show s'.base_verdicts = s.base_verdicts by rw [hshape]]; exact hholder hc.baseHolder,

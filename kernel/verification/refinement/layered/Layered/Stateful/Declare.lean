@@ -1091,13 +1091,19 @@ private theorem rootOK_mono_terms {a b : parse.Input} {self root : U32}
     nodeBelow_back hx hraw hb
   have hreach {n : U32} (hr : ConstReach (termCell b.t.scope) root n) :
       ConstReach (termCell a.t.scope) root n := by
+    have nbTrans : ∀ {u v w : U32}, NodeBelow (termCell b.t.scope) u v →
+        NodeBelow (termCell b.t.scope) v w → NodeBelow (termCell b.t.scope) u w := by
+      intro u v w huv hvw
+      induction hvw with
+      | root => exact huv
+      | child _ h1 h2 ih => exact .child ih h1 h2
     have path : ∃ e x, NodeBelow (termCell b.t.scope) root e ∧ termCell b.t.scope e.val = some x ∧ n ∈ nodeConsts x := by
-      clear hraw hbelow
+      clear hraw hbelow hlt h
       induction hr with
       | here hcell hmem => exact ⟨_, _, .root, hcell, hmem⟩
       | child hcell hch _ ih =>
         obtain ⟨e, x, hb, hx', hm⟩ := ih
-        exact ⟨e, x, .trans (.child .root hcell hch) hb, hx', hm⟩
+        exact ⟨e, x, nbTrans (.child .root hcell hch) hb, hx', hm⟩
     obtain ⟨e, x, hb, hcell, hmem⟩ := path
     obtain ⟨hb', x', hx'⟩ := hbelow hb
     have eq := Option.some.inj ((hx.cells _ _ hx').symm.trans hcell)
@@ -1161,7 +1167,7 @@ private def RepCachesOpen.toRepCaches {s : parse.Input} {g : RepGhost} (h : RepC
 
 private def RepOpen (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop :=
   s.transaction_failed = false ∧
-  s.root = false ∧
+  k.failed = false ∧
   RepPhys s g.rows ∧
   RepRows s k g ∧
   RepMarks s k g ctr ∧
@@ -1648,9 +1654,9 @@ private theorem install_immediate_pass {s s' : parse.Input} {k : Model.K} {g : R
     case Err =>
       simp only [bind_ok] at call
       cases (Prod.mk.inj (Result.ok_injective call)).1
-    have tyOk : tyVerdict = .Ok () := map_err_accepts _mappedRun rfl
+    have tyOk : tyVerdict = .Ok () := map_err_ok_inv _mappedRun
     have tyRoot : RootOK s d.name d.ty :=
-      uninterpRoot here (by simp) (tyOk ▸ tyRun)
+      uninterpRoot here (by intro p hp; simp [Std.Array.to_slice, Std.Array.empty] at hp) (tyOk ▸ tyRun)
     cases kd : d.kind <;> simp only [kd, plainKind] at ordinary
     all_goals try exact ordinary.elim
   all_goals
@@ -1680,9 +1686,9 @@ private theorem install_immediate_pass {s s' : parse.Input} {k : Model.K} {g : R
       case Err =>
         simp only [bind_ok] at call
         cases (Prod.mk.inj (Result.ok_injective call)).1
-      have bodyOk : bodyVerdict = .Ok () := map_err_accepts _mappedBodyRun rfl
+      have bodyOk : bodyVerdict = .Ok () := map_err_ok_inv _mappedBodyRun
       have bodyRoot : RootOK s d.name v :=
-        uninterpRoot goodTy (by intro p hp; simp at hp; rcases hp with rfl | ⟨⟩; rfl) (bodyOk ▸ bodyRun)
+        uninterpRoot goodTy (by intro p hp; simp [Std.Array.to_slice, Std.Array.empty] at hp; try rw [hp]) (bodyOk ▸ bodyRun)
   all_goals
     repeat' first
     | dsimp only at call
@@ -4017,29 +4023,37 @@ theorem install_deferred_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
         · refine ⟨2, ?_⟩; rw [synthetic.SPELLINGS, Array.make_val]; rfl
       exact ((spec text fixed n).mp resolved).choose_spec.2.1
     have hdcOut : DeclsClosed out.t out.env := by
+      have hord : plainKind rowRaw.kind := ordinary
       have hroots : ∀ root ∈ declRoots rowRaw, RootOK prepared rowRaw.name root := by
         intro root mem
         have hokS := hrep.2.2.1.core.terms.store
         have hgrow : TermArenasExtend s.t.scope prepared.t.scope := growPrep.2.2.1
         have hltTy : rowRaw.ty.val < termLen s.t.scope :=
           (check_closed_ok hokS typeCall).lt (TermArenasExtend.refl _) hokS.terms.store
-        cases kd : rowRaw.kind <;> simp only [kd, declRoots, List.mem_cons, List.not_mem_nil, or_false] at mem
-        · subst mem
+        cases kd : rowRaw.kind with
+        | Axiom =>
+          simp only [kd, declRoots, List.mem_cons, List.not_mem_nil, or_false] at mem
+          rw [mem]
           exact rootOK_mono_terms hokS hgrow hltTy aE aV tyRoot
-        · rcases mem with rfl | rfl
-          · exact rootOK_mono_terms hokS hgrow hltTy aE aV tyRoot
-          · rename_i v hints
+        | Definition v hints =>
+          simp only [kd, declRoots, List.mem_cons, List.not_mem_nil, or_false] at mem
+          rcases mem with h1 | h2
+          · rw [h1]; exact rootOK_mono_terms hokS hgrow hltTy aE aV tyRoot
+          · rw [h2]
             have hv := defValue v hints kd
             have hltV : v.val < termLen s.t.scope :=
               (check_closed_ok hokS (valueCall v hv)).lt (TermArenasExtend.refl _) hokS.terms.store
             exact rootOK_mono_terms hokS hgrow hltV aE aV (valRoot v hv)
-        · subst mem
+        | Opaque =>
+          simp only [kd, declRoots, List.mem_cons, List.not_mem_nil, or_false] at mem
+          rw [mem]
           exact rootOK_mono_terms hokS hgrow hltTy aE aV tyRoot
-        all_goals simp only [kd, plainKind] at ordinary; exact ordinary.elim
+        | _ => simp only [kd, plainKind] at hord
       have hmeta : declMeta rowRaw = [] := by
-        cases kd : rowRaw.kind <;> simp only [kd, plainKind, declMeta] at ordinary ⊢
-        all_goals exact ordinary.elim
-      exact declsClosed_insert_rootOK caches.declsClosed phys.envRows ins (fun _ => ordinary) hmeta hroots
+        cases kd : rowRaw.kind with
+        | Axiom | Definition _ _ | Opaque => simp only [kd, declMeta]
+        | _ => simp only [kd, plainKind] at hord
+      exact declsClosed_insert_rootOK caches.declsClosed phys.envRows ins (fun _ => hord) hmeta hroots
     let entry : Model.Entry := ⟨d, [row], false, sp⟩
     obtain ⟨growOut, repOut⟩ := install_deferred_single (entry := entry) (job := job)
         repT ins names handles ordinary admitted denPrep rfl rfl ((identityOK o id k.entries sp).of_arenasExtend growPrep)
@@ -4110,29 +4124,37 @@ theorem install_immediate_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} 
     have reserved := flagged_model_reserved (before := Model.allRows k.entries)
       repA.2.2.1.core.keys.tables denA.name flag validated
     have hdcOut : DeclsClosed out.t out.env := by
+      have hord : plainKind rowRaw.kind := ordinary
       have hroots : ∀ root ∈ declRoots rowRaw, RootOK prepared rowRaw.name root := by
         intro root mem
         have hokS := hrep.2.2.1.core.terms.store
         have hgrow : TermArenasExtend s.t.scope prepared.t.scope := growPrep.2.2.1
         have hltTy : rowRaw.ty.val < termLen s.t.scope :=
           (check_closed_ok hokS typeCall).lt (TermArenasExtend.refl _) hokS.terms.store
-        cases kd : rowRaw.kind <;> simp only [kd, declRoots, List.mem_cons, List.not_mem_nil, or_false] at mem
-        · subst mem
+        cases kd : rowRaw.kind with
+        | Axiom =>
+          simp only [kd, declRoots, List.mem_cons, List.not_mem_nil, or_false] at mem
+          rw [mem]
           exact rootOK_mono_terms hokS hgrow hltTy aE aV tyRoot
-        · rcases mem with rfl | rfl
-          · exact rootOK_mono_terms hokS hgrow hltTy aE aV tyRoot
-          · rename_i v hints
+        | Definition v hints =>
+          simp only [kd, declRoots, List.mem_cons, List.not_mem_nil, or_false] at mem
+          rcases mem with h1 | h2
+          · rw [h1]; exact rootOK_mono_terms hokS hgrow hltTy aE aV tyRoot
+          · rw [h2]
             have hv := defValue v hints kd
             have hltV : v.val < termLen s.t.scope :=
               (check_closed_ok hokS (valueCall v hv)).lt (TermArenasExtend.refl _) hokS.terms.store
             exact rootOK_mono_terms hokS hgrow hltV aE aV (valRoot v hv)
-        · subst mem
+        | Opaque =>
+          simp only [kd, declRoots, List.mem_cons, List.not_mem_nil, or_false] at mem
+          rw [mem]
           exact rootOK_mono_terms hokS hgrow hltTy aE aV tyRoot
-        all_goals simp only [kd, plainKind] at ordinary; exact ordinary.elim
+        | _ => simp only [kd, plainKind] at hord
       have hmeta : declMeta rowRaw = [] := by
-        cases kd : rowRaw.kind <;> simp only [kd, plainKind, declMeta] at ordinary ⊢
-        all_goals exact ordinary.elim
-      exact declsClosed_insert_rootOK repT.2.2.2.2.2.1.declsClosed phys.envRows ins (fun _ => ordinary) hmeta hroots
+        cases kd : rowRaw.kind with
+        | Axiom | Definition _ _ | Opaque => simp only [kd, declMeta]
+        | _ => simp only [kd, plainKind] at hord
+      exact declsClosed_insert_rootOK repT.2.2.2.2.2.1.declsClosed phys.envRows ins (fun _ => hord) hmeta hroots
     let entry : Model.Entry := ⟨d, [row], true, []⟩
     obtain ⟨growOut, repOut⟩ :=
       install_checked_single (entry := entry) repT ins names handles ordinary admitted denPrep rfl rfl
@@ -4522,13 +4544,15 @@ private theorem install_checked_single_open {s s' : parse.Input} {k : Model.K} {
 private theorem RepOpen.of_count {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {n : Usize} (h : RepOpen s k g ctr) : RepOpen { s with count := n } k g ctr := by
   obtain ⟨failed, ready, phys, rows, marks, caches, jobs⟩ := h
+  have ext : ArenasExtend s { s with count := n } := ArenasExtend.of_repFields (RepStep.of_count n).fields
   refine ⟨failed, ready, ⟨{ phys.core with }, phys.partialShape, phys.live⟩,
-    rows.of_arenasExtend (ArenasExtend.refl s) rows.envRows,
+    rows.of_arenasExtend ext rows.envRows,
     ⟨marks.mark, marks.views.congr rfl rfl, marks.readers, marks.transaction, marks.parents,
       marks.owners, marks.journaled, marks.chain, marks.nameChain, marks.depUndo, marks.outermost,
       marks.depUndoDesc, marks.outermostUndo, marks.constant, marks.model⟩,
     ⟨caches.cached, caches.packageHolder, caches.baseHolder, ?_, caches.poolPhys,
-      caches.entry, ⟨caches.literals.cached, caches.literals.memo⟩, caches.fingerprints, caches.constant⟩,
+      caches.entry, ⟨caches.literals.cached, caches.literals.memo⟩,
+      caches.fingerprints.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, caches.constant⟩,
     ⟨fun job mem => ?_, jobs.gens, jobs.gensCached, jobs.model.lenEq, fun i bounded => ?_⟩⟩
   · intro store mem
     rcases caches.pool store mem with fresh | ⟨tag, gen, hlive, bounded, hold, names, atReader⟩
@@ -4541,12 +4565,12 @@ private theorem RepOpen.of_count {s : parse.Input} {k : Model.K} {g : RepGhost} 
     exact ⟨hj.row, hj.safe, hj.params, hj.dead, hj.known, hj.env, hj.closed⟩
   · obtain ⟨entry, index, checked, ⟨row, one, hit, read⟩, body, mentions, spec, spelled⟩ :=
       jobs.model.entries i bounded
-    refine ⟨entry, index, checked, ⟨row, one, hit, read.mono (ArenasExtend.refl s)⟩, ?_, mentions, spec, spelled⟩
+    refine ⟨entry, index, checked, ⟨row, one, hit, read.mono ext⟩, ?_, mentions, spec, spelled⟩
     cases decl : entry.decl <;> rw [decl] at body
     case' «axiom» _ flag => cases flag
     case' definition _ _ _ sf => cases sf
     case' «opaque» _ _ flag => cases flag
-    all_goals first | exact body | obtain ⟨e, he, hd, hf⟩ := body; exact ⟨e, he, hd.mono (ArenasExtend.refl s), hf⟩
+    all_goals first | exact body | obtain ⟨e, he, hd, hf⟩ := body; exact ⟨e, he, hd.mono ext, hf⟩
 
 private theorem regroup_rep {base s : parse.Input} {k : Model.K} {g g' : RepGhost} {ctr : Nat}
     {extra : List Model.Entry} {entry : Model.Entry} (defs : SingletonDefs extra)
@@ -6761,6 +6785,14 @@ set_option maxHeartbeats 6500000 in
 `check_quotient_member`, `builtins::validate`, and `insert_decl` to establish `Model.RowsOf` and
 `Model.Checks` (`Model.Step.declareNow`) on `Ok`, and `IndFailCore` on `Err`. The checked primitive supplies the canonical signature and
 its prerequisite rows. The quotient typing rules establish `Model.Checks` in each host. -/
+private def quotTermNoLit : Model.Term → Prop
+  | .natLit _ | .strLit _ => False
+  | .app f a | .lam f a | .pi f a => quotTermNoLit f ∧ quotTermNoLit a
+  | .letE t v b => quotTermNoLit t ∧ quotTermNoLit v ∧ quotTermNoLit b
+  | .proj _ _ a => quotTermNoLit a
+  | _ => True
+
+set_option maxHeartbeats 800000 in
 theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rawRow : env.Decl} {kindStr : Str} {sig : Model.Signature} {qk : Model.QuotKind}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -7067,24 +7099,11 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
         (fun h => by obtain ⟨prior, member, named, _⟩ := ctor h; exact ⟨prior, member, named⟩)
         (fun _ => by obtain ⟨prior, _, member, _, named, _⟩ := canonicalEq; exact ⟨prior, member, named⟩)
     have hdcOut : DeclsClosed s'.t s'.env := by
-      have htermNoLit : ∀ (tm : Model.Term),
-          let rec noLit : Model.Term → Prop
-            | .natLit _ | .strLit _ => False
-            | .app f a | .lam f a | .pi f a => noLit f ∧ noLit a
-            | .letE t v b => noLit t ∧ noLit v ∧ noLit b
-            | .proj _ _ a => noLit a
-            | _ => True
-          ∀ {u e : U32}, DenotesTerm checked u tm → NodeBelow (termCell checked.t.scope) u e →
-            ∃ sub, DenotesTerm checked e sub ∧
-              (∀ nm ∈ sub.mentions, nm ∈ tm.mentions) ∧ (noLit tm → noLit sub) := by
-        intro tm
-        let rec noLit : Model.Term → Prop
-          | .natLit _ | .strLit _ => False
-          | .app f a | .lam f a | .pi f a => noLit f ∧ noLit a
-          | .letE t v b => noLit t ∧ noLit v ∧ noLit b
-          | .proj _ _ a => noLit a
-          | _ => True
-        intro u e hden hb
+      have htermNoLit : ∀ (tm : Model.Term) {u e : U32}, DenotesTerm checked u tm →
+          NodeBelow (termCell checked.t.scope) u e →
+          ∃ sub, DenotesTerm checked e sub ∧
+            (∀ nm ∈ sub.mentions, nm ∈ tm.mentions) ∧ (quotTermNoLit tm → quotTermNoLit sub) := by
+        intro tm u e hden hb
         induction hb with
         | root => exact ⟨tm, hden, fun _ h => h, id⟩
         | child _ hcell hch ih =>
@@ -7124,14 +7143,23 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
             exact ⟨_, ha, fun n hn => hm n (by simp [Model.Term.mentions, hn]), fun h => hnl h⟩
       have htyConst : ∀ n, ConstReach (termCell checked.t.scope) rawRow.ty n → ∃ x, g.rows n = some x := by
         intro n hr
-        have path : ∃ e x, NodeBelow (termCell checked.t.scope) rawRow.ty e ∧
-            termCell checked.t.scope e.val = some x ∧ n ∈ nodeConsts x := by
-          induction hr with
+        have nbTrans : ∀ {a b c : U32}, NodeBelow (termCell checked.t.scope) a b →
+            NodeBelow (termCell checked.t.scope) b c → NodeBelow (termCell checked.t.scope) a c := by
+          intro a b c hab hbc
+          induction hbc with
+          | root => exact hab
+          | child _ h1 h2 ih => exact .child ih h1 h2
+        have path : ∀ {u : U32}, ConstReach (termCell checked.t.scope) u n →
+            ∃ e x, NodeBelow (termCell checked.t.scope) u e ∧
+              termCell checked.t.scope e.val = some x ∧ n ∈ nodeConsts x := by
+          intro u hru
+          clear hr
+          induction hru with
           | here hc hm => exact ⟨_, _, .root, hc, hm⟩
           | child hc hch _ ih =>
             obtain ⟨e, x, hb, hx, hm⟩ := ih
-            exact ⟨e, x, .trans (.child .root hc hch) hb, hx, hm⟩
-        obtain ⟨e, x, hb, hx, hmem⟩ := path
+            exact ⟨e, x, nbTrans (.child .root hc hch) hb, hx, hm⟩
+        obtain ⟨e, x, hb, hx, hmem⟩ := path hr
         obtain ⟨sub, hsub, hmentions, _⟩ := htermNoLit sig.type denSigChecked.2.2 hb
         have ⟨nm, hdn, hnm⟩ : ∃ nm, DenotesName checked n nm ∧ nm ∈ sig.type.mentions := by
           cases hsub with
@@ -7175,10 +7203,12 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
                 cases tl2 with
                 | nil =>
                   simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-                  rcases hnm with rfl | rfl
-                  · obtain ⟨r0, _, hr0, _, hr0n, _⟩ := canonicalEq
+                  rcases hnm with hEq | hEq
+                  · rw [hEq]
+                    obtain ⟨r0, _, hr0, _, hr0n, _⟩ := canonicalEq
                     exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
-                  · obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
+                  · rw [hEq]
+                    obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
                     exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
                 | cons _ _ => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
           | ind =>
@@ -7188,44 +7218,49 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
               cases tl with
               | nil =>
                 simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
-                rcases hnm with rfl | rfl
-                · obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
+                rcases hnm with hEq | hEq | hEq
+                · rw [hEq]
+                  obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
                   exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
-                · obtain ⟨r0, hr0, hr0n, _⟩ := ctor rfl
+                · rw [hEq]
+                  obtain ⟨r0, hr0, hr0n, _⟩ := ctor rfl
+                  exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
+                · rw [hEq]
+                  obtain ⟨r0, hr0, hr0n, _⟩ := family (by decide)
                   exact ⟨r0, (List.mem_filter.mp hr0).1, hr0n⟩
               | cons _ _ => simp [ps, Model.canonicalQuotTypeAt, Model.Term.mentions] at hnm
         obtain ⟨n0, raw0, hrow0, hden0⟩ := checkedRep.2.2.2.1.complete r0 hr0In
-        have heqN : n = n0 := DenotesName.inj checkedPhys.keys hdn (hr0Nm.symm ▸ hden0.name)
+        have heqN : n = n0 := DenotesName.inj checkedPhys.keys hdn
+          (hr0Nm.symm ▸ (checkedPhys.envRows.names n0 raw0 hrow0 ▸ hden0.name))
         exact ⟨raw0, heqN ▸ hrow0⟩
       have htyNoLit : ∀ nm, LiteralAt (termCell checked.t.scope) rawRow.ty nm → False := by
         rintro nm ⟨e, hb, needs⟩
         obtain ⟨sub, hsub, _, hnl⟩ := htermNoLit sig.type denSigChecked.2.2 hb
-        have hno : (by
-            let rec noLit : Model.Term → Prop
-              | .natLit _ | .strLit _ => False
-              | .app f a | .lam f a | .pi f a => noLit f ∧ noLit a
-              | .letE t v b => noLit t ∧ noLit v ∧ noLit b
-              | .proj _ _ a => noLit a
-              | _ => True
-            exact noLit sig.type) := by
+        have hno : quotTermNoLit sig.type := by
           rw [schema]
           cases qk <;> cases ps : sig.params with
-          | nil => simp [Model.canonicalQuotTypeAt]
+          | nil => simp [quotTermNoLit, Model.canonicalQuotTypeAt]
           | cons u tl =>
             cases tl with
-            | nil => simp [Model.canonicalQuotTypeAt]
-            | cons v tl2 => cases tl2 <;> simp [Model.canonicalQuotTypeAt]
+            | nil => simp [quotTermNoLit, Model.canonicalQuotTypeAt]
+            | cons v tl2 => cases tl2 <;> simp [quotTermNoLit, Model.canonicalQuotTypeAt]
         have hsubNL := hnl hno
         rcases needs with ⟨⟨k0, hk0⟩, _⟩ | ⟨⟨s0, hs0⟩, _⟩
-        · cases hsub <;> (rw [hk0] at *; try contradiction); exact hsubNL
-        · cases hsub <;> (rw [hs0] at *; try contradiction); exact hsubNL
+        · cases hsub with
+          | natLit _ => exact hsubNL
+          | bound hc | free hc | sort hc _ | const hc _ _ | app hc _ _ | lam hc _ _ | pi hc _ _
+            | letE hc _ _ _ | proj hc _ _ | strLit hc => rw [hk0] at hc; cases hc
+        · cases hsub with
+          | strLit _ => exact hsubNL
+          | bound hc | free hc | sort hc _ | const hc _ _ | app hc _ _ | lam hc _ _ | pi hc _ _
+            | letE hc _ _ _ | proj hc _ _ | natLit hc => rw [hs0] at hc; cases hc
       have ins := insert_decl_env hcall
       obtain ⟨record, _⟩ := insert_decl_frame hcall
       obtain ⟨fresh0, outRows, _, nameMap, keys, _⟩ := env_insert_rows checkedPhys.envRows ins
       have ht : s'.t = checked.t := by rw [record]
       rw [ht]
       refine DeclsClosed.insert_row checkedRep.2.2.2.2.2.1.declsClosed checkedPhys.envRows outRows
-        fresh0 nameMap keys (fun imp => by rw [hrowSafe.2] at imp; cases imp) (by rw [hrowKind]; rfl)
+        fresh0 nameMap keys (fun imp => by rw [hrowSafe.2] at imp; cases imp) (by simp only [declMeta, hrowKind])
         (fun root mem n hr => by
           simp only [declRoots, hrowKind, List.mem_cons, List.not_mem_nil, or_false] at mem
           subst mem
