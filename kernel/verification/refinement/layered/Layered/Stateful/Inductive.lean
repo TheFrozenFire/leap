@@ -4406,7 +4406,10 @@ structure BlockFrontOut (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (ctr :
     (cur : parse.Input) (checks : nbe.Store) : Prop where
   /-- §2.4 at the empty stage, anchored at the represented input. -/
   stage : BlockStageInv s₁ k g ctr List.nil cur checks
-  /-- The taken store is selected at the context's generation (`take_package_store` runs `stage_store`). -/
+  /-- The taken store is selected at the context's generation (`take_package_store` runs `stage_store`), and the
+  front calls after the take keep the context: `check_block_literals` changes only the string-package flag
+  (`check_block_literals_spk`) and `reserved_recursor_names` interns names without inserting a row, so no spelling
+  insertion refreshes it. -/
   tag : checks.generation = some cur.context.generation
   inputs : BlockStageSafeInputs cur (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) first
   denotes : DenotesBlockInputs cur inds.val ctors.val header b
@@ -4523,6 +4526,30 @@ private theorem block_stage_route_flat {cur : parse.Input} {inds : Slice inducti
           | .priv _ => none)
         ((b.types.map (·.sig.name)).map SessionHead.name) SessionHead.priv sessionLitSupport
         b.params (ps.map RawUniv.param) List.nil seeds seeds List.nil := by
+  sorry
+
+/-- m3-inductive §2.1: the types of the safe formers and constructors of `rows` mention only safe rows of `rows`, the
+model form of `SafeBlockRefs`. -/
+def SafeRowRefs (rows : List Row) : Prop :=
+  ∀ r ∈ rows, r.unsafeFlag = false → (r.kind.isFormer = true ∨ ∃ ind np nf, r.kind = .ctor ind np nf) →
+    ∀ e, OpenTerm.toClosedDExpr r.type.toOpen = some e → ∀ n ∈ Model.DExpr.constNames e,
+      ∃ r' ∈ rows, r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false
+
+/-- m3-inductive §2.1: `RepRows`' `SafeBlockRefs` read through the row denotation. -/
+theorem rep_safe_row_refs {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hrep : Rep s k g ctr) : SafeRowRefs (logical k.entries) := by
+  sorry
+
+/-- m3-inductive §2.1, the catalogue on either route: when every name the seeds mention is a block former or a safe
+row of `logical k.entries` (the acceptance of the stage that checks the submitted constructors: S4 on the flat
+route), the safe formers reachable from the seeds through `DExpr.constNames` and the constructors of rows already
+taken, each with its siblings and constructor trees (`Model.Inv`'s rows), form a `ContainerCatalogueT`. -/
+private theorem block_catalogue {k : Model.K} {b : BlockDecl} {seeds : List (List (DExpr SessionHead))}
+    (hinv : Model.Inv k) (hrefs : SafeRowRefs (logical k.entries))
+    (hfresh : ∀ n ∈ b.types.map (·.sig.name), n ∉ (logical k.entries).map (·.name))
+    (hresolved : ∀ n ∈ seeds.flatten.flatMap Model.DExpr.constNames, n ∉ b.types.map (·.sig.name) →
+      ∃ r ∈ logical k.entries, r.name = n ∧ r.unsafeFlag = false ∧ r.partialFlag = false) :
+    ∃ containers, ContainerCatalogueT (logical k.entries) (b.types.map (·.sig.name)) containers seeds := by
   sorry
 
 /-- What a route (flat: S1, S2–S6; nested: S1, N1–N6) hands to S7 for an accepted `generate_nested` returning
