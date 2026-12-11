@@ -243,6 +243,82 @@ theorem check_declaration_soundP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.check.check_declaration t ev job.context st job.decl job.value job.theorem job.limits) q = .ok (t', st', .Ok ())) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   sorry
+private theorem store_default_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {st : nbe.Store}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default
+      b.eval b.entry q = .ok (st, rest)) :
+    nbe.Store.Insts.CoreDefaultDefault.default = .ok st := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.eq_body] at run
+  obtain ⟨_, _, universeRun, tailRun⟩ := body_bind_ok run
+  have source := Leap.Host.Transfer.universes_default_src legal universeRun
+  obtain ⟨tail, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
+  unfold nbe.Store.Insts.CoreDefaultDefault.default
+  rw [source, bind_ok]
+  exact tail
+
+private theorem store_for_context_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {st selected : nbe.Store} {ctx : synthetic.Context}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.nbe.Store.for_context st ctx
+      b.eval b.entry q = .ok (selected, rest)) :
+    nbe.Store.for_context st ctx = .ok selected := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.nbe.Store.for_context.eq_body] at run
+  obtain ⟨reset, check, run⟩ := body_bind_lift_ok run
+  unfold nbe.Store.for_context
+  rw [check, bind_ok]
+  cases reset with
+  | false =>
+    replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
+    exact (Leap.Host.PureRun.body_lift_ok run).1
+  | true =>
+    replace run := (body_dite_pos rfl).symm.trans run
+    obtain ⟨⟨native, _⟩, take, run⟩ := body_bind_lift_ok run
+    obtain ⟨fresh, _, defaultRun, tailRun⟩ := body_bind_ok run
+    have defaultSrc := store_default_src legal defaultRun
+    obtain ⟨tail, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
+    simp only [↓reduceIte, take, defaultSrc, bind_ok]
+    exact tail
+
+private theorem pool_for_job {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {job : parse.Job} {st selected : nbe.Store}
+    (jobs : RepJobs s k g) (mem : job ∈ s.jobs.val)
+    (old : StorePoolEntryOK s g.rows st)
+    (select : nbe.Store.for_context st job.context = .ok selected) :
+    StorePoolEntryOK s g.rows selected ∧ selected.generation = some job.context.generation := by
+  have valid := jobs.jobs job mem
+  have holder := old.holder
+  obtain ⟨_, _, selectedHolder⟩ := for_context_verdicts valid.known holder select
+  have selectedGen : selected.generation = some job.context.generation := by
+    obtain ⟨_, _, _, _, _, _, _, _, fields⟩ := store_for_context_spec select
+    rw [fields]
+  have selectedInv : ∃ G, StoreInv (staticWorld s.t s.env job.context job.context.known) G selected s.env ∧
+      ∀ lid, G.locals selected.context.val lid = none := by
+    rcases old with ⟨_, _, values⟩ | ⟨tag, gen, _, _, _, _, values⟩
+    · exact select_in_reader (G := Ghost.init) valid.known holder (fun _ => values _ _) (fun _ _ => rfl) select
+    · by_cases same : tag.generation = job.context.generation
+      · obtain ⟨_, _, G, _, _, _, inv, locals⟩ := values s.env job.context (.queued mem) same
+        exact select_in_reader valid.known holder (fun _ => ⟨_, inv⟩) (fun _ => locals) select
+      · have different : ¬ (st.generation = none ∨ st.generation = some job.context.generation) := by
+          rw [gen]
+          simp [same]
+        exact select_in_reader (G := Ghost.init) valid.known holder
+          (fun h => (different h).elim) (fun _ _ => rfl) select
+  refine ⟨.inr ⟨job.context, selectedGen, valid.dead.1, valid.dead.2, selectedHolder, ?_, ?_⟩, selectedGen⟩
+  · intro n hit
+    obtain ⟨d, declared⟩ := selectedHolder.has_decl hit
+    exact valid.env.rowsNamed n d (Result.ok_injective ((valid.env.table.map n).symm.trans declared))
+  · intro reader ctx reads generation
+    have compatible : reader = s.env ∧ ctx = job.context := by
+      cases reads with
+      | captured => exact ⟨rfl, (jobs.gensCached job mem generation).symm⟩
+      | queued other => exact ⟨rfl, (jobs.gens job mem _ other generation).symm⟩
+    obtain ⟨rfl, rfl⟩ := compatible
+    obtain ⟨G, inv, locals⟩ := selectedInv
+    exact ⟨rfl, g.rows, G, fun _ => rfl, valid.known.knownOK, valid.env, inv, locals⟩
+
 /-- rep §4, plan §4 row 5: A legal run of a queued check job establishes its model checks. -/
 theorem check_job_soundP
     {o : Option InputId} {q : Cursor pureSignature}
@@ -267,7 +343,24 @@ theorem check_job_soundP
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.check_job t ev st job) q = .ok (t', st', .Ok ())) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
-  sorry
+  obtain ⟨rest, run⟩ := of_bodyAt hrun
+  rw [Twin.Body.Kernel.parse.check_job.eq_body] at run
+  obtain ⟨ctx, hctx, run⟩ := body_bind_lift_ok run
+  have actualCtx : job.context = ctx := Result.ok_injective hctx
+  subst ctx
+  obtain ⟨selected, after, select, run⟩ := body_bind_ok run
+  have selectedSrc := store_for_context_src hq select
+  obtain ⟨_, cut⟩ := body_prefix _ _ select
+  have legal : AllReplies (LegalReply pureSessionProgram.closures o) after := allReplies_suffix (cut ▸ hq)
+  obtain ⟨ctx, hctx, run⟩ := body_bind_lift_ok run
+  obtain ⟨decl, hdecl, run⟩ := body_bind_lift_ok run
+  have actualCtx : job.context = ctx := Result.ok_injective hctx
+  have actualDecl : job.decl = decl := Result.ok_injective hdecl
+  subst ctx decl
+  obtain ⟨pool, gen⟩ := pool_for_job hrep.2.2.2.2.2.2 (List.mem_of_getElem? hj) hst.1 selectedSrc
+  exact check_declaration_soundP hrep hinv hj hidx he hsnapT hsnapE
+    ⟨pool, storePhysOK_for_context hst.2 selectedSrc⟩ (.inr gen) legal (bodyAt_of run)
+
 /-- frame §4, plan §4 row 5: Physical and store invariants for the job check on a legal cursor. -/
 theorem check_job_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
@@ -759,21 +852,6 @@ theorem worker_catch_shared_soundP
     (next := (fun rs => MBody.ofBody (Leap.Host.Twin.Body.Kernel.parse.Shared.Insts.Leap_kernelParseRanges.next_range rs))) (hrun := hloop)
   intro calls rs start out tail hnext
   exact body_prefix _ _ (MBody.evalWith_ofBody_ok hnext)
-
-private theorem store_default_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {st : nbe.Store}
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default
-      b.eval b.entry q = .ok (st, rest)) :
-    nbe.Store.Insts.CoreDefaultDefault.default = .ok st := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.eq_body] at run
-  obtain ⟨_, _, universeRun, tailRun⟩ := body_bind_ok run
-  have source := Leap.Host.Transfer.universes_default_src legal universeRun
-  obtain ⟨tail, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
-  unfold nbe.Store.Insts.CoreDefaultDefault.default
-  rw [source, bind_ok]
-  exact tail
 
 private theorem worker_panic_outcome {o : Option InputId} {s₀ : parse.Input}
     {rows : U32 → Option env.Decl} {batch : parse.Batch}
