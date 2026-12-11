@@ -1152,6 +1152,25 @@ theorem scope_backend.StorageView.decode_view_src {own : Option InputId} {self :
   · exact (body_lift_ok h).1
   · exact (body_lift_ok h).1
 
+/-- A returning twin run of `StorageView::view_node` is the source's view of the node: the view's own packed read,
+decoded against the same store. -/
+theorem scope_backend.StorageView.view_node_src {own : Option InputId} {self : scope_backend.StorageView}
+    {e : U32} {q rest : Cursor pureSignature} {r : scope_backend.NodeView}
+    (hw : ArenaWF self.storage.packed) (hwe : ArenaWF self.storage.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.view_node self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.view_node self e).entry q = ok (r, rest)) :
+    scope_backend.StorageView.view_node self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.view_node.eq_body] at h
+  unfold scope_backend.StorageView.view_node
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : scope_backend.StorageView.packed_ref self e = ok pn :=
+    scope_backend.StorageView.packed_ref_src hw hq hp
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
+  rw [hp', bind_ok]
+  exact scope_backend.StorageView.decode_view_src hwe hq1 h
+
 /-- A returning twin run of `TermHints::insert` is the source's insert: a fresh tag is recorded in the heads interner
 and chained from the previous one, and an existing tag is remapped. -/
 theorem scope_backend.TermHints.insert_src {self : scope_backend.TermHints} {tag id : U32}
