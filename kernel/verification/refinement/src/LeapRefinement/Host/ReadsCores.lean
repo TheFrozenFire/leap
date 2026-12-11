@@ -364,7 +364,7 @@ def declareSites (nm : Name) (siteTy : Expr) (sites : Array Expr) : MetaM Unit :
 
 /-- Prove and declare a mutual block's member bounds and combined `members` theorem once over the union of all
 members' sites. -/
-def deriveMutualMembers (inst : Name) (siteTy : Expr) (fs : Array Name) : MetaM Bool := do
+def deriveMutualMembers (inst : Name) (sig : Expr) (siteTy : Expr) (fs : Array Name) : MetaM Bool := do
   let n := fs.size
   let baseB := bodyNs inst ++ fs[0]!
   let membersB := baseB ++ `members
@@ -399,7 +399,7 @@ def deriveMutualMembers (inst : Name) (siteTy : Expr) (fs : Array Name) : MetaM 
           let allPTy := mkAppN (mkConst ``AllP [Level.zero]) #[siteTy, P, sitesConst]
           withLocalDeclD `h allPTy fun h => do
             forallTelescope (← inferType (mkConst memB)) fun xs _ => do
-              let goalTy ← mkAppM ``MBody.ReadsWithin #[P, mkAppN (mkConst memB) xs]
+              let goalTy ← mkAppOptM ``MBody.ReadsWithin #[some sig, none, none, none, none, some P, some (mkAppN (mkConst memB) xs)]
               let stmt ← mkForallFVars (#[P, h] ++ xs) goalTy
               let bodyProof ← withUnpackedAllP P h siteTy sites fun siteMap => do
                 let mvar ← mkFreshExprMVar goalTy
@@ -425,7 +425,7 @@ def deriveMutualMembers (inst : Name) (siteTy : Expr) (fs : Array Name) : MetaM 
         withLocalDeclD `h allPTy fun h => do
           let motive ← withLocalDeclD `i I fun i => do
             mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp bIn i) fun x => do
-              mkForallFVars #[x] (← mkAppM ``MBody.ReadsWithin #[P, mkApp (mkApp bMembers i) x]))
+              mkForallFVars #[x] (← mkAppOptM ``MBody.ReadsWithin #[some sig, none, none, none, none, some P, some (mkApp (mkApp bMembers i) x)]))
           let famStmt ← withLocalDeclD `i I fun i => do mkForallFVars #[i] (mkApp motive i).headBeta
           let memberProofs := fs.map fun f =>
             mkApp2 (mkConst (readsName inst (bodyNs inst ++ f ++ `member))) P h
@@ -477,7 +477,7 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
         let base := info.all.head!
         if failedBlocks.contains base then
           skipBlock := true
-        else if !(← deriveMutualMembers instName siteTy info.all.toArray) then
+        else if !(← deriveMutualMembers instName sig siteTy info.all.toArray) then
           failedBlocks := failedBlocks.insert base
           skipBlock := true
     if skipBlock then
@@ -494,7 +494,7 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
           let allPTy := mkAppN (mkConst ``AllP [Level.zero]) #[siteTy, P, sitesConst]
           withLocalDeclD `h allPTy fun h => do
             forallTelescope (← inferType (mkConst c)) fun xs _ => do
-              let goalTy ← mkAppM ``Body.ReadsWithin #[P, mkAppN (mkConst c) xs]
+              let goalTy ← mkAppOptM ``Body.ReadsWithin #[some sig, none, some P, some (mkAppN (mkConst c) xs)]
               let stmt ← mkForallFVars (#[P, h] ++ xs) goalTy
               let bodyProof ← withUnpackedAllP P h siteTy sites fun siteMap => do
                 let mvar ← mkFreshExprMVar goalTy
