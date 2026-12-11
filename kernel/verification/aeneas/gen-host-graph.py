@@ -105,8 +105,14 @@ def declarations():
         found = re.search(r"^def\s+([^\s:(]+)", block, re.M)
         if found:
             result[found[1]] = block[found.start():].strip()
-    # An external model defined over a refused std operation (`CancelToken::poll` over `AtomicBool::load`) reaches a
-    # site as the kernel's own code does. A boundary (`catch_worker` over `catch_unwind`) is a site itself.
+    return result | external_models()
+
+
+def external_models():
+    """The external models defined over a refused std operation (`CancelToken::poll` over `AtomicBool::load`): they
+    reach a site as the kernel's own code does, and a derivation unfolds them in place, as library functions, rather
+    than deriving cores of their own. A boundary (`catch_worker` over `catch_unwind`) is a site itself."""
+    result = {}
     token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
     for block in re.split(r"^/-- ", (GEN / "FunsExternal.lean").read_text(), flags=re.M)[1:]:
         found = re.search(r"^(?:noncomputable\s+)?def\s+([^\s:(]+)", block, re.M)
@@ -741,10 +747,11 @@ LIBRARY_FIXPOINTS = "import all Aeneas.Std.Alloc.Vec.IntoIter"
 
 
 def plan_modules(bodies, reaching, graph):
-    """The monomorphic computing functions of `reaching`, their strongly connected groups, and the core modules of
-    those groups: chunks of a topological layer, each importing the modules of the groups its functions reach through
-    generic ones."""
-    mono = {n for n in reaching if not generic(bodies[n]) and computes(bodies[n])}
+    """The monomorphic computing functions of `reaching` other than the external models, their strongly connected
+    groups, and the core modules of those groups: chunks of a topological layer, each importing the modules of the
+    groups its functions reach through generic ones and external models."""
+    external = external_models()
+    mono = {n for n in reaching if n not in external and not generic(bodies[n]) and computes(bodies[n])}
     deps = {}
     def mono_deps(n):
         found, stack, seen = set(), list(graph[n]), set()
