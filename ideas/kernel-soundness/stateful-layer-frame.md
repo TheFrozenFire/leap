@@ -538,7 +538,7 @@ In Steps 1–5 below, every lemma factors cleanly into its name-blind half (pres
       (h : native.authorized t ev ctx vs n = ok (answer, t', vs')) :
       TermsFrame t t' ∧ TermNamesIn t' ev.names
   ```
-  where `TermsFrame t t'` (`Check/VerifierFrameTheorem.lean:25-30`) gives `TermsPhysOK t'`, **exact arena equality** (`arenaVals` on all seven `scope` arenas and `u.levels`, hence `storageUnpack t'.scope = storageUnpack t.scope` — stronger than `TermsPrefix`!), `SameFork`, and `PackingKeep`.
+  where `TermsFrame t t'` (`Check/VerifierFrameTheorem.lean:25-30`) gives `TermsPhysOK t'`, **exact arena equality** (`arenaVals` equality on the six node arenas and `u.levels`, hence `storageUnpack t'.scope = storageUnpack t.scope` — stronger than `TermsPrefix`!), the free-bound arena unchanged (`t'.scope.free_bounds = t.scope.free_bounds`), `SameFork` on the others, and `PackingKeep`.
   - **What carries over from trunk `Check/VerifierFrameTheorem.lean` (`4a07cef17c`):** `TermsFrame` (`:25-30`), `SameFork`/`PackingKeep`, the mutual induction skeleton over `{authorized, verify, verify_loop}` (`:151-170`), `verify_loop_op_calls` (`VerifierCalls.lean`), and `verifier_rewind_frame` (`VerifierRewind.lean:122`) / `terms_rewind_restores` (`Check/Transaction.lean:190-201`), with `ArcBaseGetMutLaw` discharged directly as a theorem about `FunsExternal.lean`'s proof-device `Arc.get_mut` (reaching returning runs via §3's transfer condition).
   - **What drops:** `FrameIn.envOK` (`:38`), `HoldsRefusalFrame rows` (`:60`), and `KnownResolutions` (`:62`). Inside `verify` (`native.rs:165-207`):
     1. Recursive dependency calls (`:182-193`) chain by IH (`TermsFrame.trans`).
