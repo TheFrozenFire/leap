@@ -96,11 +96,13 @@ theorem cellMeta_of_encoding {L : verified_arena.Arena level_ast.Univ} {s' : sco
       ((mask = scope_backend.ALL_VARIABLES ∧ u = scope_backend.U_ALL) ∨
         (mask.val < 2 ^ 31 ∧ u = UScalar.cast .U32 mask) ∨
         (∃ v1 : U32, v1.val < 2 ^ 31 - 1 ∧ u = 2147483648#u32 ||| v1 ∧
-          arenaCell s'.wide_masks v1.val = some mask ∧ mask ≠ scope_backend.ALL_VARIABLES))) :
+          arenaCell s'.wide_masks v1.val = some mask ∧ 2 ^ 31 ≤ mask.val ∧
+          mask ≠ scope_backend.ALL_VARIABLES)))
+    (hunary : (kind = .Bound ∨ kind = .Free ∨ kind = .Sort ∨ kind = .Nat ∨ kind = .Str) → b = 0#u32) :
     CellMetaOK L s' i ⟨a, b, u, kind, flags, mt.short_bound⟩ raw := by
   obtain ⟨fin, fsat, fpoly⟩ := pack_flags_spec hfl
   refine ⟨fun hlt => ?_, fun hns => ?_, fun hne => hmt.sbound hne, fun hm => ?_, fun hne => ?_,
-    fun hz => hpoly (fpoly.mp hz)⟩
+    fun hz => hpoly (fpoly.mp hz), hunary⟩
   · by_cases hf : mt.free.val < 127
     · exact (fin hf).2.trans hmt.free
     · exact absurd hlt (fsat (by omega))
@@ -110,15 +112,16 @@ theorem cellMeta_of_encoding {L : verified_arena.Arena level_ast.Univ} {s' : sco
     exact ⟨mt.free, free_slow_of_tail (hsat hf), hmt.free, hf⟩
   · obtain ⟨v1, hv1, rfl, lo, hlo, hcell⟩ := hwide hm
     obtain ⟨hw, hl, -⟩ := wide_ref_spec hv1
-    exact ⟨hw, lo, by rw [hl]; exact hcell, hmt.loose_ok hlo⟩
+    have hloEq := hmt.loose_ok hlo
+    exact ⟨hw, lo, by rw [hl]; exact hcell, hloEq, hloEq ▸ hmt.lboundGe hm⟩
   · obtain ⟨mask, hmk, hcase⟩ := hmask hne
     have hmp := hmt.mask_ok hmk
-    rcases hcase with ⟨-, rfl⟩ | ⟨hlt, rfl⟩ | ⟨v1, hv1, rfl, hcell, hna'⟩
+    rcases hcase with ⟨-, rfl⟩ | ⟨hlt, rfl⟩ | ⟨v1, hv1, rfl, hcell, hge31, hna'⟩
     · exact .inl rfl
     · obtain ⟨hround, hz⟩ := mask_inline hlt
       exact .inr (.inl ⟨hz, by rw [hround]; exact hmp⟩)
     · obtain ⟨hw, hl, hna⟩ := wide_ref_spec hv1
-      exact .inr (.inr ⟨hw, hna, mask, by rw [hl]; exact hcell, hna', hmp⟩)
+      exact .inr (.inr ⟨hw, hna, mask, by rw [hl]; exact hcell, hge31, hna', hmp⟩)
 
 set_option maxHeartbeats 4000000 in
 -- one bind per side table of the write, and every refused branch closed by unwinding
@@ -150,6 +153,11 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
     cases hp
   | inl t =>
   obtain ⟨index, kind, a, b, pe, pl, pn, ps⟩ := t
+  have hunary : (kind = .Bound ∨ kind = .Free ∨ kind = .Sort ∨ kind = .Nat ∨ kind = .Str) → b = 0#u32 := by
+    cases node <;> simp only [lift, bind_ok] at hst <;> unwind hst <;>
+      first
+      | (cases Result.ok_injective hst; done)
+      | (cases Result.ok_injective hst; intro hk; rcases hk with hk | hk | hk | hk | hk <;> first | rfl | cases hk)
   simp only at h
   obtain ⟨rngv, hrng, h⟩ := bind_eq_ok h
   have hrngv : rngv = mt.short_bound := (Result.ok_injective hrng).symm
@@ -175,7 +183,8 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
         ((mask = scope_backend.ALL_VARIABLES ∧ u = scope_backend.U_ALL ∧ pw = none) ∨
           (mask.val < 2 ^ 31 ∧ u = UScalar.cast .U32 mask ∧ pw = none) ∨
           (∃ v1 : U32, v1.val = arenaLen s.wide_masks ∧ v1.val < 2 ^ 31 - 1 ∧
-            u = 2147483648#u32 ||| v1 ∧ pw = some mask ∧ mask ≠ scope_backend.ALL_VARIABLES))) := by
+            u = 2147483648#u32 ||| v1 ∧ pw = some mask ∧ 2 ^ 31 ≤ mask.val ∧
+            mask ≠ scope_backend.ALL_VARIABLES))) := by
     split at hs1
     · rename_i hm
       refine ⟨fun _ => ?_, fun hne => absurd hm hne⟩
@@ -226,7 +235,13 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
               rw [core.convert.num.FromU64U32.from_val_eq] at this
               simpa using this
             exact .inr (.inl ⟨hmv, rfl, rfl⟩)
-          · obtain ⟨n, hn, hs2⟩ := bind_eq_ok hs2
+          · rename_i hge31
+            have hge31' : 2 ^ 31 ≤ mask.val := by
+              have hnl : ¬ mask.val < (core.convert.num.FromU64U32.from 2147483648#u32).val := hge31
+              rw [core.convert.num.FromU64U32.from_val_eq] at hnl
+              have hv : (2147483648#u32 : U32).val = 2 ^ 31 := by decide
+              omega
+            obtain ⟨n, hn, hs2⟩ := bind_eq_ok hs2
             have hnv := arena_len_of_bounded hwf.wide_masks.bounded hn
             obtain ⟨r, hr, hs2⟩ := bind_eq_ok hs2
             obtain ⟨o2, ho2, hs2⟩ := bind_eq_ok hs2
@@ -246,7 +261,7 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
                 have hlt' : ¬ (U32.wrapping_sub 2147483648#u32 1#u32).val ≤ v1.val := hlt
                 rw [wide_sub_one_val] at hlt'
                 cases Result.ok_injective hs2
-                exact .inr (.inr ⟨v1, by rw [hv1, hnv], by omega, rfl, rfl, hnall⟩)
+                exact .inr (.inr ⟨v1, by rw [hv1, hnv], by omega, rfl, rfl, hge31', hnall⟩)
   try dsimp only at h
   obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
   obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
@@ -303,15 +318,15 @@ theorem pack_and_push_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
   refine ⟨hkept, fun p hp => ?_⟩
   rw [hp6, hi, show termLen s = arenaLen s.packed from rfl, hcell6] at hp
   cases hp
-  refine cellMeta_of_encoding hmt hpoly hfl hsat (fun hm => ?_) (fun hne => ?_)
+  refine cellMeta_of_encoding hmt hpoly hfl hsat (fun hm => ?_) (fun hne => ?_) hunary
   · obtain ⟨v1, hv1, hlt, hu1, lo, hlo, hpw⟩ := enc.1 hm
     exact ⟨v1, hlt, hu1, lo, hlo, by rw [hw5, hv1]; exact hwide5.2 _ hpw⟩
   · obtain ⟨mask, hmk, hcase⟩ := enc.2 hne
     refine ⟨mask, hmk, ?_⟩
-    rcases hcase with ⟨h1, h2, -⟩ | ⟨h1, h2, -⟩ | ⟨v1, hv1, hlt, hu1, hpw, hna⟩
+    rcases hcase with ⟨h1, h2, -⟩ | ⟨h1, h2, -⟩ | ⟨v1, hv1, hlt, hu1, hpw, hge31, hna⟩
     · exact .inl ⟨h1, h2⟩
     · exact .inr (.inl ⟨h1, h2⟩)
-    · exact .inr (.inr ⟨v1, hlt, hu1, by rw [hw5, hv1]; exact hwide5.2 _ hpw, hna⟩)
+    · exact .inr (.inr ⟨v1, hlt, hu1, by rw [hw5, hv1]; exact hwide5.2 _ hpw, hge31, hna⟩)
 
 /-- A cell with an empty mask (`u = 0`) and zero loose bound encodes exact metadata for a closed
 term without loose indices. -/
@@ -322,13 +337,14 @@ theorem cellMeta_closed {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
       (inlineFree ⟨a, b, 0#u32, kind, flags, 0#u16⟩).val = raw.freeBound)
     (hsat : ¬ inlineFree ⟨a, b, 0#u32, kind, flags, 0#u16⟩ < scope_backend.FREE_SAT →
       ∃ f : U32, scope_backend.Storage.free_slow s e = ok f ∧ f.val = raw.freeBound ∧ 127 ≤ f.val)
-    (hpoly : (flags &&& 1#u8) = 0#u8 → raw.LevelsOK (LevelClosedA (arenaCell L))) :
+    (hpoly : (flags &&& 1#u8) = 0#u8 → raw.LevelsOK (LevelClosedA (arenaCell L)))
+    (hunary : (kind = .Bound ∨ kind = .Free ∨ kind = .Sort ∨ kind = .Nat ∨ kind = .Str) → b = 0#u32) :
     CellMetaOK L s e ⟨a, b, 0#u32, kind, flags, 0#u16⟩ raw := by
   have hz : (0#u16 : U16) ≠ core.num.U16.MAX := fun he => by
     have := congrArg UScalar.val he
     rw [u16max_val] at this
     cases this
-  refine ⟨hfree, hsat, fun _ => by rw [hl]; rfl, fun hm => absurd hm hz, fun _ => ?_, hpoly⟩
+  refine ⟨hfree, hsat, fun _ => by rw [hl]; rfl, fun hm => absurd hm hz, fun _ => ?_, hpoly, hunary⟩
   refine .inr (.inl ⟨and_wide_zero (by simp), fun _ i => ?_⟩)
   have h0 : (core.convert.num.FromU64U32.from (0#u32 : U32)).val = 0 := by
     rw [core.convert.num.FromU64U32.from_val_eq]; rfl
@@ -385,7 +401,7 @@ theorem free_variable_meta {L : verified_arena.Arena level_ast.Univ} {s s' : sco
         subst hii
         rw [hS, hval1, show arenaLen s.packed = arenaLen s.packed from rfl, hca] at hp
         cases hp
-        refine cellMeta_closed rfl (fun _ h => h) (fun hlt => ?_) (fun hns => ?_) (fun _ => trivial)
+        refine cellMeta_closed rfl (fun _ h => h) (fun hlt => ?_) (fun hns => ?_) (fun _ => trivial) (fun _ => rfl)
         · by_cases hf : val.val < 127
           · exact (fin hf).2.trans hraw.symm
           · exact absurd hlt (fsat (by omega))

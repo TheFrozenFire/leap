@@ -124,7 +124,7 @@ theorem store_bound {s : scope_backend.Storage} {e : U32} {t : RawTerm} {b : U64
   · rename_i hmax
     cases Result.ok_injective hmt
     simp only at h
-    obtain ⟨-, w0, hw0, hwv⟩ := hm.wideBound hmax
+    obtain ⟨-, w0, hw0, hwv, -⟩ := hm.wideBound hmax
     have hcw := arenaCell_of_index (a := s.wide_masks) h
     rw [cast_usize_val, hw0] at hcw
     cases hcw
