@@ -1,8 +1,8 @@
 module
 
 public import LeapRefinement.Host.Generated.Rules
-public meta import LeapRefinement.Host.ReadCheck
-public meta import LeapRefinement.Host.Refused
+meta import LeapRefinement.Host.ReadCheck
+meta import LeapRefinement.Host.Refused
 
 /-!
 # Controls of the one-read-per-site checks
