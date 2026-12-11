@@ -944,4 +944,35 @@ theorem scope_backend.Storage.meta_slow_src {own : Option InputId} {self : scope
       rw [hv', bind_ok]
       exact (body_lift_ok h).1
 
+/-- A returning twin run of `Storage::meta_from_packed` is the source's metadata: an inline mask tag builds the
+`Meta` directly, otherwise `meta_slow` decides. -/
+theorem scope_backend.Storage.meta_from_packed_src {own : Option InputId} {self : scope_backend.Storage}
+    {e : U32} {p : scope_backend.PackedNode} {q rest : Cursor pureSignature} {r : scope_backend.Meta}
+    (hwp : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_from_packed self e p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_from_packed self e p).entry q = ok (r, rest)) :
+    scope_backend.Storage.meta_from_packed self e p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_from_packed.eq_body] at h
+  unfold scope_backend.Storage.meta_from_packed
+  obtain ⟨fi, hfi, h⟩ := body_bind_lift_ok h
+  rw [hfi, bind_ok]
+  obtain ⟨wb, hwb, h⟩ := body_bind_lift_ok h
+  rw [hwb, bind_ok]
+  obtain ⟨an, han, h⟩ := body_bind_lift_ok h
+  rw [han, bind_ok]
+  by_cases hz : an = 0#u32
+  · rw [dif_pos hz] at h
+    simp only [hz, ↓reduceIte]
+    by_cases hsat : fi < scope_backend.FREE_SAT
+    · rw [dif_pos hsat] at h
+      simp only [hsat, ↓reduceIte]
+      exact (body_lift_ok h).1
+    · rw [dif_neg hsat] at h
+      simp only [hsat, ↓reduceIte]
+      exact scope_backend.Storage.meta_slow_src hwp hwfb hwm hq h
+  · rw [dif_neg hz] at h
+    simp only [hz, ↓reduceIte]
+    exact scope_backend.Storage.meta_slow_src hwp hwfb hwm hq h
+
 end Leap.Host.Transfer
