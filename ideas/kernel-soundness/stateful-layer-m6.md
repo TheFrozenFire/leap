@@ -1286,9 +1286,9 @@ For local wire and placement facts, use the hypotheses supplied by the actual wr
 
 | Property | How it holds |
 |---|---|
-| Imported name, level and term references cannot be swapped. | A writer's tables refer to its own section only: `Encoder::{name, level, term}` (`arena.rs:136-259`) emit `SELF_SLOT` and nothing else (`writer_tables_self_only`), and the receiver's theorem R is stated for sections a writer produced. |
-| Every dependency carries its full invariant. | The multi-process induction takes each dependency from an earlier run, where `KM.Inv` holds at every prefix. No premise about an imported prefix is listed by hand. |
-| Distinct wire addresses name distinct rows. | `Encodes`, the one-to-one correspondence of owners and rows, and the reader's duplicate check (`decls.rs:350`): local tables decode directly to trees, and Lemma D builds one injective `φ : Renaming` from the writer's and the receiver's row namings. |
+| References to the name, level and term tables resolve within the writer’s section. | The writer returns a `SELF_SLOT` row for each of those tables. Use `encoder_tables_self_only` and `encoder_terms_self_only` for their byte encodings. A declaration reference inside a term may point to a dependency. The writer and receiver interpret it through the section’s declaration and import tables (§5.2). |
+| An import or snapshot load can use the producer’s invariant. | `DagWiring.importMatch` and `snapshotMatch` identify the successful producer event, and `DagWiring.acyclic` gives it strictly smaller rank. The induction hypothesis supplies its certificate, including `KM.Inv`, even when the producer belongs to the same run (§4.2). |
+| Replayed declaration rows receive fresh, distinct names. | The reader rejects names already installed or repeated in the directory. `Realized` gives freshness and injectivity on the section’s row indices. With the writer’s `SectionOf` and both states’ certified artifacts, `deps_correspond` gives a partial bijection between row names. `import_renaming_exists` extends the correspondence to a single injective renaming (§4.2). |
 
 ---
 
@@ -1307,9 +1307,9 @@ Paths are under `kernel/verification/refinement/`.
 | Simulation of views, module calls, snapshots, `freeze` and `thaw` | `layered/Layered/Stateful/{Module, ModuleImport}.lean` | 5 |
 | The multi-process theorem | `layered/Layered/Stateful/{DagTypes, DagSim, DagHost}.lean`, `layered/Layered/Host/PureM6.lean` | 4 |
 
-The page cache is not extracted code on this route: it is a family of sites of the simple host, with one reply rule each (`pagesNew`, `pagesGet`, `pagesBytes`, `pagesTrim`, `pagesShare`, `pagesRenewed`, `pagesIsShared` in `ReplyOK`, `src/LeapRefinement/Statement/PureHost.lean`).
+The fine-grained extraction contains the page-cache bodies. The simple host represents calls to seven of them as reply sites in `src/LeapRefinement/Statement/PureHost.lean`. `pagesNew` fixes the image and length. `pagesGet` requires the extracted `decode_uncached` core to return the same element on a legal reply cursor and consume that cursor. `pagesTrim`, `pagesShare` and `pagesRenewed` preserve the image and length. `pagesBytes` and `pagesIsShared` permit any result of their respective types.
 
-`theory/ModuleTheory/` and `theory/ImageTheory/` are not on this route. The end theorems' files import one module of the first (`ModuleTheory.HeadTransport`, through `layered/Layered/Check/SigsEmbSyntax.lean`) and none of the second.
+The module model for this route is in `theory/Model/Module/`. Its end-theorem files also reach `ModuleTheory.HeadTransport` through `layered/Layered/Check/SigsEmbSyntax.lean`. This is their only import from `theory/ModuleTheory/` in the transitive closure. The closure contains no module from `theory/ImageTheory/`.
 
 ---
 
@@ -1320,6 +1320,8 @@ The page cache is not extracted code on this route: it is a family of sites of t
 | **M6a. The model and the tree-level theory** | `KM`, `MaskedDef`, the steps, `KM.Inv`, `effectiveRows_safe_eq`, M1 (`cone_in_closure`), M2 (`checks_rename`), M3 (`rowsOf_rename`, per declaration kind, `BlockLayout` included), `ASection`, `Encodes`, `SectionOf`, `Realized`, Lemma D (`deps_correspond`). |
 | **M6b. Artifact and snapshot codecs** | The artifact writer W and reader R. The flat image: its sections and record decoders, the fresh branch and the branch that extends a shared base image, the bootstrap registry, the packed storage (`OwnerMap`, the mapped artifact rows, the dense index and hash slots), and the staged file. |
 | **M6c. Simulation of views, module calls and snapshots** | `RepViews`, `RepPacked`, `RepFrozen`; the calls of milestones 3 and 4 with an active view and a packed store; the naming and root calls; the artifact calls; the snapshot calls, `freeze` and `thaw`. |
-| **M6d. The multi-process assembly** | `Site`, `DagWiring`, `HasBlake3Collision`, `ReadableDag`, `acceptedDag`, `DepClosedM6`, `InventoryModeledM6`, `CertReg`, the readability of the family's handles, `dag_trace_sim`, `kernel_sound_dag`. |
+| **M6d. The multi-process assembly** | `Model.DagSite`, `DagWiring`, `HasBlake3CollisionM6`, `ReadableDag`, `acceptedDag`, `DepClosedM6`, `InventoryModeledM6`, `CertReg`, the readability of the family's handles, `dag_trace_sim`, `kernel_sound_dag`. |
 
-M6a rests on milestones 1a to 1c only. M6b to M6d rest on the pinned extraction and on milestones 2 to 5. The state of each step is in [stateful-layer-plan.md](stateful-layer-plan.md) §4, row 6.
+For M6d, layer (A) carries the §4.2 induction over the per-process simple runs in `SimpleSystem.RunsOf`. Layer (B) must supply those runs from the concurrent executions, including the publication facts for the snapshot writes on which a load relies. The end statement follows by composition.
+
+M6a uses the model from milestones 1a to 1c and the wire decoder named in §7. M6b to M6d rest on the pinned extraction and on milestones 2 to 5. The state of each step is in [stateful-layer-plan.md](stateful-layer-plan.md) §4, row 6.
