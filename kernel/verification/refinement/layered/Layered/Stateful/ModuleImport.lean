@@ -881,8 +881,8 @@ private theorem artifactMatches_grow {s s' : parse.Input} {raw : parse.artifact.
     obtain ⟨nm, row, dn, inside⟩ := backward j h atRow
     exact ⟨nm, row, dn.mono grow, inside.trans_le names⟩
   · intro i h p get
-    obtain ⟨within, closed⟩ := leveled i h p get
-    exact ⟨within.trans_le levels, fun flag => (closed flag).mono grow.2.2.2.1⟩
+    obtain ⟨inBounds, closed⟩ := leveled i h p get
+    exact ⟨inBounds.trans_le levels, fun flag => (closed flag).mono grow.2.2.2.1⟩
   · rw [views]; exact rowAt
   · intro e mem zero
     obtain ⟨l, hl, hclosed⟩ := closed e mem zero
@@ -5044,9 +5044,9 @@ private theorem blockTermIn {br : parse.artifact.decls.BlockReader} {s : parse.I
   simp only [lift, bind_ok] at metaAt
   obtain ⟨packed, indexed, _⟩ := bind_eq_ok metaAt
   have cell := Layered.Check.index_cell_iff.mp indexed
-  have within := phys.store.terms.store.packed.some_lt cell
+  have inBounds := phys.store.terms.store.packed.some_lt cell
   have cast : (UScalar.cast .Usize key).val = key.val := by scalar_tac
-  rwa [cast] at within
+  rwa [cast] at inBounds
 
 private theorem resolvedColumnBound {arows : parse.artifact.arena.Rows}
     {imports : Slice parse.artifact.InstalledRows} {table : parse.artifact.arena.Table}
@@ -5205,7 +5205,7 @@ private theorem declarationReadKeys {block input group start reader decoded tail
     (read : DeclarationReads block input group start 0#usize reader decoded tail) :
     ∀ j d, decoded[j]? = some d → block.rows.declarations.val[start.val + j]? = some d.name := by
   intro j d atRow
-  have within := (List.getElem?_eq_some_iff.mp atRow).1
+  have inBounds := (List.getElem?_eq_some_iff.mp atRow).1
   have fits := declarationReadOffsetFits read (by simp only [show (0#usize : Usize).val = 0 from rfl, Nat.add_zero]; scalar_tac)
   have key := read.key_at atRow (by omega)
   simpa only [show (0#usize : Usize).val = 0 from rfl, Nat.add_zero] using key
@@ -5593,7 +5593,7 @@ private theorem splitBlockDecoding {br : parse.artifact.decls.BlockReader} {s s'
         DeclarationReads br s grp start index reader decoded after ∧
         complete.val = declarations.val ++ decoded ∧
         br.read_block_loop0 br.block s after grp size start complete size = .ok (res, s', rd') := by
-  intro index reader declarations within
+  intro index reader declarations inBounds
   generalize measured : size.val - index.val = remaining
   induction remaining using Nat.strong_induction_on generalizing index reader declarations with
   | h remaining ih =>
@@ -5879,7 +5879,7 @@ private theorem blockReadPayloadFacts {br : parse.artifact.decls.BlockReader}
   refine ⟨records.map Prod.fst, ?_, ?_, ?_⟩
   · rw [← length]
     exact consumed
-  · intro j within
+  · intro j inBounds
     have inside : j < decoded.length := by rwa [length]
     let d := decoded[j]
     have atRow : decoded[j]? = some d := List.getElem?_eq_some_iff.mpr ⟨inside, rfl⟩
@@ -5980,8 +5980,8 @@ private theorem readBlockPackedFromFrames {br : parse.artifact.decls.BlockReader
       obtain ⟨payloads, bytes, present, semantics⟩ :=
         blockReadPayloadFacts trace count frame (completeRows rfl)
       refine ⟨payloads, bytes, present, ?_⟩
-      intro names levels terms ν deps nms lvs tms decls imports j dm pl sr within payload decoded
-      exact semantics _ _ _ _ _ ⟨nms, lvs, tms, decls, imports⟩ j dm pl sr within payload decoded
+      intro names levels terms ν deps nms lvs tms decls imports j dm pl sr inBounds payload decoded
+      exact semantics _ _ _ _ _ ⟨nms, lvs, tms, decls, imports⟩ j dm pl sr inBounds payload decoded
 
 private def HintEdit (s : scope_backend.Storage) (out : Option U32 × scope_backend.Storage) : Prop :=
   out.2.hints = s.hints ∨ ∃ id tag, out.1 = some id ∧ id.val = termLen s ∧
@@ -8050,7 +8050,7 @@ private theorem readBlocksPacked {arows : parse.artifact.arena.Rows}
           obtain ⟨tail, tailRead, containsTail, tailDenotes⟩ := tailSound accepted
           have headLength := readMany_length headRead
           refine ⟨head ++ tail, readMany_append_of_reads headRead tailRead, ?_, ?_⟩
-          · intro j within
+          · intro j inBounds
             by_cases inHead : j < size.val
             · obtain ⟨key, d, named, installed⟩ := containsHead j inHead
               exact ⟨key, d, named, keepsTail key d installed⟩
@@ -8058,7 +8058,7 @@ private theorem readBlocksPacked {arows : parse.artifact.arena.Rows}
               have same : index.val + size.val + (j - size.val) = index.val + j := by omega
               rw [same] at named
               exact ⟨key, d, named, installed⟩
-          · intro names levels terms ν deps tables j dm pl sr within payload decoded
+          · intro names levels terms ν deps tables j dm pl sr inBounds payload decoded
             by_cases inHead : j < size.val
             · rw [List.getElem?_append_left (by omega)] at payload
               obtain ⟨key, d, named, installed, denotes⟩ :=
@@ -8149,12 +8149,12 @@ private theorem readBlocksPackedAtStart {s s' : parse.Input} {rows : U32 → Opt
     obtain ⟨payloads, bytes, present, semantics⟩ := complete accepted
     refine ⟨payloads, bytes, ?_, ?_⟩
     · intro key mem
-      obtain ⟨i, within, found⟩ := List.getElem_of_mem mem
+      obtain ⟨i, inBounds, found⟩ := List.getElem_of_mem mem
       obtain ⟨other, d, named, read⟩ := present i (by rwa [hdirLen.2])
-      have atKey : arows.declarations.val[i]? = some key := List.getElem?_eq_some_iff.mpr ⟨within, found⟩
+      have atKey : arows.declarations.val[i]? = some key := List.getElem?_eq_some_iff.mpr ⟨inBounds, found⟩
       cases Option.some.inj (atKey.symm.trans named)
       exact Option.isSome_iff_exists.mpr ⟨d, read⟩
-    · intro names levels terms ν deps nms lvs tms decls imports i dm pl sr within payload decoded
+    · intro names levels terms ν deps nms lvs tms decls imports i dm pl sr inBounds payload decoded
       exact semantics _ _ _ _ _ ⟨nms, lvs, tms, decls, imports⟩ i dm pl sr
         (by rwa [hdirLen.2]) payload decoded
 
@@ -8747,8 +8747,8 @@ private theorem replayPayloadFields {imports : Slice parse.artifact.InstalledRow
   | @cons index block input reader group size ordinal decoded after complete next middle rest out tail
       _ sizeAt _ count read _ publication _ _ ih =>
     have hit := vector_index_at sizeAt
-    obtain ⟨within, entry⟩ := List.getElem?_eq_some_iff.mp hit
-    have advance := Leap.Refinement.Models.usize_wrapping_succ_val block within directory.sizes.slice.property
+    obtain ⟨inBounds, entry⟩ := List.getElem?_eq_some_iff.mp hit
+    have advance := Leap.Refinement.Models.usize_wrapping_succ_val block inBounds directory.sizes.slice.property
     have restLen : rest.length = directory.groups.val.length - (block.wrapping_add 1#usize).val := by
       simp only [List.length_cons] at len
       omega
@@ -8757,7 +8757,7 @@ private theorem replayPayloadFields {imports : Slice parse.artifact.InstalledRow
     obtain ⟨atCursor, _⟩ := block_publication_calls publication
     rw [atCursor, advance] at tailRead
     rw [count] at headRead
-    rw [List.drop_eq_getElem_cons within, entry, List.map_cons, List.sum_cons]
+    rw [List.drop_eq_getElem_cons inBounds, entry, List.map_cons, List.sum_cons]
     exact ⟨records.map Prod.fst ++ tailRecs, readMany_append_of_reads headRead tailRead,
       Layered.Check.forall₂_append' headFields tailFields⟩
 
@@ -9261,12 +9261,12 @@ private theorem auditReplayQuotients {arows : parse.artifact.arena.Rows}
         ∃ j, j < size.val ∧ arows.declarations.val[index.val + j]? = some raw.name := by
       obtain ⟨j, atRow⟩ := List.mem_iff_getElem?.mp present
       have jLt := (List.getElem?_eq_some_iff.mp atRow).1
-      have within : index.val + (0#usize).val + j < Usize.max := by
+      have inBounds : index.val + (0#usize).val + j < Usize.max := by
         have capacity : arows.declarations.val.length ≤ Usize.max := arows.declarations.property
         simp only [count] at jLt
         have zero : (0#usize).val = 0 := rfl
         omega
-      have located := DeclarationReads.key_at read atRow within
+      have located := DeclarationReads.key_at read atRow inBounds
       refine ⟨j, count ▸ jLt, ?_⟩
       simpa only [show (0#usize).val = 0 from rfl, Nat.add_zero] using located
     obtain ⟨headRows, firstGrow, firstRep, keepsHead, fromHead, installed⟩ :=
@@ -9668,12 +9668,12 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
     obtain ⟨wireBlock, found, _⟩ := replayPairedBlock paired atBlock
     obtain ⟨dm, pl, _, plAt, decode⟩ := decodedAt b wireBlock rows found atBlock j row readRow
     let index := ((records.directory.take b).map (·.members.length)).sum + j
-    have ⟨within, eq⟩ : ∃ within : index < records.payload.length, records.payload[index]'within = pl :=
+    have ⟨inBounds, eq⟩ : ∃ inBounds : index < records.payload.length, records.payload[index]'inBounds = pl :=
       List.getElem?_eq_some_iff.mp plAt
-    have rawInside : index < rawBlocks.flatten.length := payloadFields.length_eq ▸ within
-    have read := (List.forall₂_iff_get.mp payloadFields).2 index within rawInside
+    have rawInside : index < rawBlocks.flatten.length := payloadFields.length_eq ▸ inBounds
+    have read := (List.forall₂_iff_get.mp payloadFields).2 index inBounds rawInside
     change PayloadFieldsRead arows call.imported.deref
-      (records.payload[index]'within) (rawBlocks.flatten[index]'rawInside) at read
+      (records.payload[index]'inBounds) (rawBlocks.flatten[index]'rawInside) at read
     rw [eq] at read
     exact payloadRowRefsBound (handlesRef arows rfl) termRef read decode
   have refBounds : Model.RefsInBounds k σ := by
@@ -10185,10 +10185,10 @@ private theorem replayDirectorySuccessFacts {input output : parse.Input}
   have alignedStart : emptyDirectory.display.val.length = arows.declarations.val.length := by
     rw [empty]
     rfl
-  have within : (arows.declarations.val ++ declarationKeys blocks).length ≤ Usize.max := by
+  have inBounds : (arows.declarations.val ++ declarationKeys blocks).length ≤ Usize.max := by
     rw [empty, List.nil_append, ← decls']
     exact result.declarations.property
-  obtain ⟨_, physical, _, _, placed⟩ := DirectoryBlockSteps.sound trace packed localRoute mintedRoute alignedStart within
+  obtain ⟨_, physical, _, _, placed⟩ := DirectoryBlockSteps.sound trace packed localRoute mintedRoute alignedStart inBounds
   refine ⟨frame.2.2.2.2.1, frame.2.2.1, frame.2.2.2.1, frame.2.2.2.2.2, ?_, ?_, ?_⟩
   · intro key member
     rw [decls', declarationKeys] at member
@@ -10304,8 +10304,8 @@ private theorem replayRegistration_marks {s s' : parse.Input} {k : Model.KM} {g 
   have savedPrefix (saved : parse.views.ModuleViews) (old : ViewPrefixes saved s.views) :
       ViewPrefixes saved views := by
     have read : ViewArrayPrefix U32.Insts.Leap_kernelStoragePageRecord saved.repeated views.repeated :=
-      ⟨old.repeated.1.trans repeated.2.2.1, fun _ within =>
-        (repeated.get_prefix (within.trans_le old.repeated.1)).trans (old.repeated.2 _ within)⟩
+      ⟨old.repeated.1.trans repeated.2.2.1, fun _ inBounds =>
+        (repeated.get_prefix (inBounds.trans_le old.repeated.1)).trans (old.repeated.2 _ inBounds)⟩
     rw [viewShape] at read ⊢
     exact ⟨old.lengths, old.closures, old.names, old.parents, old.identities,
       read, old.blocks, old.active⟩

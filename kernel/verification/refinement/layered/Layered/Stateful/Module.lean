@@ -1337,7 +1337,7 @@ theorem termsNewFresh {t : term.Terms} (ht : term.Terms.new = .ok t) :
     (alloc.sync.Arc.deref t.scope.hints.heads.base).flat = none ∧
     (alloc.sync.Arc.deref t.scope.hints.previous.base).flat = none ∧
     Layered.Check.HintChainsOK t.scope := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpacked, hbase⟩ :=
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpacked, hbase, -⟩ :=
     terms_new_rep ht
   obtain ⟨-, -, hth⟩ := termsNewStorage ht
   have hupd : { t.scope.hints with packed := none } = t.scope.hints := by
@@ -2990,8 +2990,8 @@ theorem slice_drop_head {α : Type} {xs : Slice α} {i : Usize} {item : α}
   | some selected =>
     simp only [occurrence] at read
     cases Result.ok_injective read
-    obtain ⟨within, found⟩ := List.getElem?_eq_some_iff.mp occurrence
-    rw [List.drop_eq_getElem_cons within, found]
+    obtain ⟨inBounds, found⟩ := List.getElem?_eq_some_iff.mp occurrence
+    rw [List.drop_eq_getElem_cons inBounds, found]
 
 theorem replace_view_declaration_rows (arc : ArcGetMutLaw)
     {before after : env.Environment} {rows : U32 → Option env.Decl} {row : env.Decl}
@@ -5295,7 +5295,7 @@ section EncoderDeclarationExactProof
 set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 4000000
 namespace EncoderDeclarationExactProof
-open Layered.Check.ModuleCodec
+open Layered.Check.ModuleCodec Leap.Refinement.Fixpoint
 
 theorem prefixGetElem?_some {α : Type} {l₁ l₂ : List α} (h : l₁ <+: l₂) {i : Nat} {a : α}
     (hi : l₁[i]? = some a) : l₂[i]? = some a := by
@@ -5632,7 +5632,7 @@ theorem encoder_declaration_exact_aux {enc enc' : parse.artifact.arena.Encoder}
                     simp only [lift, alloc.sync.Arc.clone] at haNew
                     exact (Result.ok_injective haNew).symm
                   have hpush : v.val = enc.imported.val ++ [inst0] := by
-                    have := vec_push_val hv
+                    have := Layered.Session.vec_push_val hv
                     rw [haEq] at this
                     exact this
                   have hpre : enc.imported.val <+: v.val := ⟨[inst0], by rw [hpush]⟩
@@ -5888,7 +5888,7 @@ set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 4000000
 namespace EncoderNameLevelProof
 open Leap.EndStatement.ModuleWire
-open Layered.Check.ModuleCodec
+open Layered.Check.ModuleCodec Leap.Refinement.Fixpoint
 
 abbrev WField : Type → Type := Leap.EndStatement.ModuleWire.Field
 
@@ -7638,7 +7638,7 @@ theorem encoder_term_self_only {enc enc' : parse.artifact.arena.Encoder}
   sorry
 
 namespace EncoderTablesTermsProof
-open Leap.EndStatement.ModuleWire Layered.Check.ModuleCodec Layered.Sim
+open Leap.EndStatement.ModuleWire Layered.Check.ModuleCodec Layered.Sim Leap.Refinement.Fixpoint
 
 abbrev WField : Type → Type := Leap.EndStatement.ModuleWire.Field
 
@@ -10277,8 +10277,8 @@ private theorem artifactMatchesOfReads {s s' : parse.Input} {raw : parse.artifac
     rw [names]
     exact named i h get
   · intro i h p get
-    obtain ⟨within, closed⟩ := leveled i h p get
-    exact ⟨levels.symm ▸ within, fun flag => (closed flag).mono grow.2.2.2.1⟩
+    obtain ⟨inBounds, closed⟩ := leveled i h p get
+    exact ⟨levels.symm ▸ inBounds, fun flag => (closed flag).mono grow.2.2.2.1⟩
   · rwa [names]
   · rw [views]; exact rowAt
   · intro e mem zero
@@ -18865,10 +18865,10 @@ private theorem bootstrapTableLevel {image : flat.Image} {nameBound : Nat} {tabl
       obtain ⟨word, last⟩ := readBootstrapLevel_fields modelRead
       obtain ⟨id, idRead, idVal⟩ := bootstrapArtifactId (show 4 ≤ slice.val.length by omega)
       have flagAt : Slice.index_usize slice 4#usize = .ok (slice.val[4]'(by omega)) := by
-        have within : (4#usize).val < slice.val.length := by
+        have inBounds : (4#usize).val < slice.val.length := by
           change 4 < slice.val.length
           omega
-        simp only [Slice.index_usize, Slice.getElem?_Usize_eq, List.getElem?_eq_getElem within]
+        simp only [Slice.index_usize, Slice.getElem?_Usize_eq, List.getElem?_eq_getElem inBounds]
         rfl
       have wordEq : observed = id.val := by
         rw [word, idVal, same, List.take_take]
