@@ -115,4 +115,70 @@ theorem nbe.string_schema.of_list_shape_loop_src {t : term.Terms} {head : U32}
     | Str => exact (MBody.evalWith_lift_ok hrun).1
   exact key.2 hw hwe hq
 
+/-- Replay the level arena reads of `string_schema::closed_level` on a legal cursor. -/
+theorem nbe.string_schema.closed_level_src {t : term.Terms} {l budget : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool × U32}
+    (hw : ArenaWF t.u.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.closed_level t l budget).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.closed_level t l budget).entry q = ok (r, rest)) :
+    nbe.string_schema.closed_level t l budget = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.closed_level.eq_body] at h
+  have replay : (∃ used, q = used ++ rest) ∧
+      (ArenaWF t.u.levels → AllReplies (LegalReply pureClosures own) q →
+        nbe.string_schema.closed_level t l budget = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit) (p : term.Terms × U32 × U32) (q : Cursor pureSignature)
+        (out : Bool × U32) (mid : Cursor pureSignature) =>
+        (∃ used, q = used ++ mid) ∧
+          (ArenaWF p.1.u.levels → AllReplies (LegalReply pureClosures own) q →
+            nbe.string_schema.closed_level p.1 p.2.1 p.2.2 = ok out))
+      _ ?_ () (t, l, budget) q r rest h
+    intro _ ⟨src, level, fuel⟩ callCore ih q' out end' run
+    have consumedPrefix := member_prefix
+      (fun j args start value finish call => (ih j args start value finish call).1) _ _ run
+    refine ⟨consumedPrefix, ?_⟩
+    intro wf legal
+    rw [Kernel.nbe.string_schema.closed_level.eq_def]
+    dsimp only at wf run ⊢
+    by_cases empty : fuel = 0#u32
+    · rw [dite_eq_left empty] at run
+      rw [ite_eq_left empty]
+      exact (MBody.evalWith_lift_ok run).1
+    · rw [dite_eq_right empty] at run
+      rw [ite_eq_right empty]
+      obtain ⟨fuel', fuelEq, run⟩ := bind_lift_ok run
+      obtain ⟨i, indexEq, run⟩ := bind_lift_ok run
+      obtain ⟨u, mid, read, run⟩ := bind_body_ok run
+      have readEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          level_ast.Univ.Insts.Leap_kernelStoragePageRecord src.u.levels i = ok u :=
+        arena_index_transfer .Univ wf.base legal read
+      obtain ⟨used, consumed⟩ := body_prefix _ _ read
+      have legalMid := allReplies_suffix (consumed ▸ legal)
+      simp only [fuelEq, indexEq, readEq, bind_ok]
+      cases u with
+      | Zero => exact (MBody.evalWith_lift_ok run).1
+      | Param _ => exact (MBody.evalWith_lift_ok run).1
+      | Succ child =>
+        dsimp only at run
+        exact (ih () (src, child, fuel') mid out end' (MBody.evalWith_call_ok run)).2 wf legalMid
+      | Max a b | IMax a b =>
+        dsimp only at run
+        obtain ⟨⟨closed, fuelLeft⟩, mid', firstRun, run⟩ := bind_call_ok run
+        obtain ⟨⟨used', consumed'⟩, firstEq⟩ := ih () (src, a, fuel') mid _ mid' firstRun
+        have legalMid' := allReplies_suffix (consumed' ▸ legalMid)
+        have leftEq := firstEq wf legalMid
+        change Std.bind (Kernel.nbe.string_schema.closed_level src a fuel') _ = Result.ok out
+        rw [leftEq, bind_ok]
+        change (if closed = true then Kernel.nbe.string_schema.closed_level src b fuelLeft
+          else Result.ok (false, fuelLeft)) = Result.ok out
+        by_cases yes : closed = true
+        · rw [dite_eq_left yes] at run
+          rw [ite_eq_left yes]
+          exact (ih () (src, b, fuelLeft) mid' out end' (MBody.evalWith_call_ok run)).2 wf legalMid'
+        · rw [dite_eq_right yes] at run
+          rw [ite_eq_right yes]
+          exact (MBody.evalWith_lift_ok run).1
+  exact replay.2 hw hq
+
 end Leap.Host.Transfer
