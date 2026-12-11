@@ -5,7 +5,7 @@
 # leap slice, as bench/pgo.sh trains) under perf's cycle sampling (no branch stacks: Boat's VMs expose no LBR), the
 # samples of every process of the build (perf follows the forked workers) converted for BOLT (perf2bolt -nl) into
 # OUT/leap-VARIANT.fdata (perf2bolt by that name: it aggregates only when called so). Then BOLT applied to that binary with it, as a candidate's build would (OUT/bolt.log: its
-# dyno statistics), and the result run once (leap-elab --version) as a check. Publish OUT/leap-VARIANT.fdata as the
+# dyno statistics), and the result run once (as `lean --version`) as a check. Publish OUT/leap-VARIANT.fdata as the
 # shared data's pgo/leap-VARIANT.fdata (shared-write) for a build to use. LLVM's BOLT comes from Ubuntu's bolt-18.
 set -euo pipefail
 repo=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -28,5 +28,6 @@ bin=$repo/elab/target/measure/leap-elab
 rm -f "$out/perf.data"
 /usr/lib/llvm-18/bin/llvm-bolt "$bin" -o "$out/leap-elab.bolt" -data="$out/leap-$variant.fdata" -reorder-blocks=ext-tsp -reorder-functions=hfsort+ \
   -split-functions -split-all-cold -split-eh -dyno-stats > "$out/bolt.log" 2>&1
-"$out/leap-elab.bolt" --version > "$out/check.log" 2>&1
-rm -f "$out/leap-elab.bolt"
+ln -sfn leap-elab.bolt "$out/lean"
+"$out/lean" --version > "$out/check.log" 2>&1
+rm -f "$out/leap-elab.bolt" "$out/lean"
