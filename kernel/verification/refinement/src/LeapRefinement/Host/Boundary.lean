@@ -3,7 +3,7 @@ module
 
 public import LeapRefinement.EndStatement.Calls
 public import LeapRefinement.Host.Generated.Recovers
-public meta import LeapRefinement.Host.Refused
+meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section
