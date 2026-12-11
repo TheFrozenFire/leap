@@ -16,9 +16,9 @@ def DeclareInnerPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
     (s₁ : parse.Input) : Prop :=
   ArenasExtend s s₁ ∧
   (result = .Ok () →
-    ∃ d k' g', g'.marks = g.marks ∧ DenotesDeclaration s raw d ∧
+    ∃ d k' g', DenotesDeclaration s raw d ∧
       (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
-      Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
+      Model.Step k (.declare d) .ok k' ∧ g'.marks = g.marks ∧ Rep s₁ k' g' ctr) ∧
   (∀ err, result = .Err err → IndFailCore s k g ctr s₁)
 
 /-- Forget the marks equality to obtain the conclusion of the source inner declaration proof. -/
@@ -34,8 +34,8 @@ theorem DeclareInnerPost.source {s s₁ : parse.Input} {k : Model.K} {g : RepGho
   obtain ⟨extend, success, refused⟩ := h
   refine ⟨extend, ?_, refused⟩
   intro accepted
-  obtain ⟨d, k', g', _, rest⟩ := success accepted
-  exact ⟨d, k', g', rest⟩
+  obtain ⟨d, k', g', denotes, quotient, step, _, rep⟩ := success accepted
+  exact ⟨d, k', g', denotes, quotient, step, rep⟩
 
 section
 
