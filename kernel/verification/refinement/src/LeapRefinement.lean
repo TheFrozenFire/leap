@@ -22,6 +22,7 @@ public import LeapRefinement.Host.Checkpoint
 public import LeapRefinement.Host.AtomicReplay
 public import LeapRefinement.Host.DrawHistory
 public import LeapRefinement.Host.BodyExpand
+public import LeapRefinement.Host.PureRun
 public import LeapRefinement.Host.SessionABI
 public import LeapRefinement.Host.SessionProgram
 public import LeapRefinement.Host.ThreadEvents

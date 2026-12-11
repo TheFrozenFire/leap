@@ -1413,6 +1413,40 @@ theorem MBodySpec.read_bind {β : Type} {S : Cursor σ → β → Cursor σ → 
   · rintro q y rest ⟨v, mid, ⟨t, rfl⟩, s⟩
     exact s t
 
+/-! #### Forward reasoning on one returning run against a fixed oracle -/
+
+/-- A returning run of a sequence runs its first part, then the continuation at the value it returned. -/
+theorem MBody.evalWith_bind_ok {α β : Type} {callCore : ∀ i, In i → Core σ (Out i)}
+    {b : MBody σ I In Out α} {g : α → MBody σ I In Out β} {q rest : Cursor σ} {y : β}
+    (h : (b.bind g).evalWith callCore (b.bind g).entry q = ok (y, rest)) :
+    ∃ a mid, b.evalWith callCore b.entry q = ok (a, mid) ∧ (g a).evalWith callCore (g a).entry mid = ok (y, rest) := by
+  obtain ⟨n, steps⟩ := runsN_of_repeat _ _ _ _ _ h
+  exact steps.split_mbind
+
+/-- A returning lifted source step returns its value and consumes nothing. -/
+theorem MBody.evalWith_lift_ok {α : Type} {callCore : ∀ i, In i → Core σ (Out i)} {v : Result α}
+    {q rest : Cursor σ} {a : α}
+    (h : (MBody.lift (I := I) (In := In) (Out := Out) v).evalWith callCore
+      (MBody.lift (I := I) (In := In) (Out := Out) v).entry q = ok (a, rest)) : v = ok a ∧ rest = q :=
+  MBodySpec.lift (spec := fun _ _ _ _ _ => True) v callCore (fun _ _ _ _ _ _ => trivial) q a rest h
+
+/-- A returning group-internal call is the oracle's run. -/
+theorem MBody.evalWith_call_ok {callCore : ∀ i, In i → Core σ (Out i)} {j : I} {x : In j}
+    {q rest : Cursor σ} {a : Out j}
+    (h : (MBody.call j x).evalWith callCore (MBody.call (σ := σ) (Out := Out) j x).entry q = ok (a, rest)) :
+    callCore j x q = ok (a, rest) :=
+  MBodySpec.call (spec := fun i x q w mid => callCore i x q = ok (w, mid)) j x callCore
+    (fun _ _ _ _ _ h => h) q a rest h
+
+/-- A returning embedded body is that body's own run. -/
+theorem MBody.evalWith_ofBody_ok {α : Type} {callCore : ∀ i, In i → Core σ (Out i)} {b : Body σ α}
+    {q rest : Cursor σ} {a : α}
+    (h : (MBody.ofBody (I := I) (In := In) (Out := Out) b).evalWith callCore
+      (MBody.ofBody (I := I) (In := In) (Out := Out) b).entry q = ok (a, rest)) :
+    b.eval b.entry q = ok (a, rest) :=
+  MBodySpec.ofBody (spec := fun _ _ _ _ _ => True) (S := fun q a rest => b.eval b.entry q = ok (a, rest))
+    (fun _ _ _ h => h) callCore (fun _ _ _ _ _ _ => trivial) q a rest h
+
 end Combinators
 
 end Leap.Host.Occurrence
