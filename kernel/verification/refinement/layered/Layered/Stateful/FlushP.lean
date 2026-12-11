@@ -1,3 +1,5 @@
+import LeapRefinement.Transfer.Twin.ParseInstallM4
+import Layered.Stateful.DeclareRewindP
 import Layered.Check.SavedBatch
 import Layered.Stateful.Flush
 import Layered.Stateful.Query
@@ -3533,6 +3535,127 @@ theorem rep_checkpoint_after_flush_errP
       iterate 7 obtain ⟨_, _, output⟩ := bind_eq_ok output
       cases (Prod.mk.inj (Result.ok_injective output)).1
 
+set_option hygiene false in
+local macro "replay_arena_truncate" kind:term " using " equation:ident : tactic => `(tactic| (
+  dsimp only at run
+  rw [$equation:ident] at run
+  rw [verified_arena.Arena.truncate.eq_def]
+  obtain ⟨_, base, run⟩ := body_bind_lift_ok run
+  rw [base, bind_ok]
+  obtain ⟨length, len, run⟩ := body_bind_lift_ok run
+  rw [len, bind_ok]
+  by_cases tailOnly : n ≥ length
+  · rw [ite_eq_left tailOnly]
+    simpa only [base, len, bind_ok] using (body_lift_ok ((body_dite_pos tailOnly).symm.trans run)).1
+  rw [ite_eq_right tailOnly]
+  replace run := (body_dite_neg tailOnly).symm.trans run
+  by_cases isPrivate : s.private = true
+  · rw [ite_eq_left isPrivate]
+    exact (body_lift_ok ((body_dite_pos isPrivate).symm.trans run)).1
+  rw [ite_eq_right isPrivate]
+  replace run := (body_dite_neg isPrivate).symm.trans run
+  obtain ⟨empty, test, run⟩ := body_bind_lift_ok run
+  rw [test, bind_ok]
+  by_cases isEmpty : empty = true
+  · rw [ite_eq_left isEmpty]
+    replace run := (body_dite_pos isEmpty).symm.trans run
+    by_cases leased : s.leases > 0#usize
+    · rw [ite_eq_left leased]
+      exact (body_lift_ok ((body_dite_pos leased).symm.trans run)).1
+    rw [ite_eq_right leased]
+    replace run := (body_dite_neg leased).symm.trans run
+    obtain ⟨_, _, borrow, run⟩ := body_bind_ok run
+    rw [Leap.Host.Accessors.arc_exclusive_mut_transfer $kind legal borrow, bind_ok]
+    exact (body_lift_ok run).1
+  · rw [ite_eq_right isEmpty]
+    exact (body_lift_ok ((body_dite_neg isEmpty).symm.trans run)).1))
+
+private theorem truncate_rollback_names_src {s : verified_arena.Arena (alloc.sync.Arc Str)}
+    {out : Bool × verified_arena.Arena (alloc.sync.Arc Str)} {n : Usize} {o : Option InputId}
+    {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.truncate.i3862369679.LeapRefinement.Host.Twin.Bodies.L000_1 s n
+      b.eval b.entry q = .ok (out, rest)) :
+    s.truncate n = .ok out := by
+  replay_arena_truncate .nameBase using Twin.Body.Kernel.verified_arena.Arena.truncate.i3862369679.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body
+
+private theorem truncate_rollback_keys_src {s : verified_arena.Arena env.NameKey}
+    {out : Bool × verified_arena.Arena env.NameKey} {n : Usize} {o : Option InputId}
+    {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.truncate.i433173454.LeapRefinement.Host.Twin.Bodies.L000_1 s n
+      b.eval b.entry q = .ok (out, rest)) :
+    s.truncate n = .ok out := by
+  replay_arena_truncate .nameKeyBase using Twin.Body.Kernel.verified_arena.Arena.truncate.i433173454.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body
+
+private theorem environment_rollback_src {o : Option InputId} {ev out : env.Environment}
+    {q rest : Cursor pureSignature} {n : Usize}
+    (flatNames : ev.names.base.flat = none) (flatKeys : ev.name_keys.base.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.env.Environment.rollback_transaction ev n
+      b.eval b.entry q = .ok (out, rest)) :
+    env.Environment.rollback_transaction ev n = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.env.Environment.rollback_transaction.eq_body] at run
+  obtain ⟨_, held, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, exclusiveDecls, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨label, seed⟩, newDeclLabel, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨declTable, putDecls⟩, _, declBorrow, run⟩ := body_bind_ok run
+  have declsBorrowed := Leap.Host.Accessors.arc_exclusive_mut_transfer .declMap legal declBorrow
+  have legal := cursor_after legal declBorrow
+  obtain ⟨_, declsRolled, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, namesHeld, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, exclusiveNames, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨nameLabel, nextSeed⟩, newNameLabel, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨nameTable, putNames⟩, _, namesBorrow, run⟩ := body_bind_ok run
+  have namesBorrowed := Leap.Host.Accessors.arc_exclusive_mut_transfer .nameMap legal namesBorrow
+  have legal := cursor_after legal namesBorrow
+  obtain ⟨_, namesRolled, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, internRolled, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨namesReady, namesFrozen⟩, _, freezeNames, run⟩ := body_bind_ok run
+  have namesFroze := arena_freeze_name_src flatNames legal freezeNames
+  have legal := cursor_after legal freezeNames
+  obtain ⟨_, namesFrozenOK, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨keysReady, keysFrozen⟩, _, freezeKeys, run⟩ := body_bind_ok run
+  have keysFroze := arena_freeze_name_key_src flatKeys legal freezeKeys
+  have legal := cursor_after legal freezeKeys
+  obtain ⟨_, keysFrozenOK, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨canCut, cutNames⟩, _, namesCut, run⟩ := body_bind_ok run
+  have namesCutSource := truncate_rollback_names_src legal namesCut
+  have legal := cursor_after legal namesCut
+  obtain ⟨_, namesCutOK, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨keysCut, cutKeys⟩, _, keysCutRun, run⟩ := body_bind_ok run
+  have keysCutSource := truncate_rollback_keys_src legal keysCutRun
+  unfold env.Environment.rollback_transaction
+  simp only [Aeneas.Std.uncurry_apply_pair, held, exclusiveDecls, newDeclLabel, declsBorrowed,
+    declsRolled, namesHeld, exclusiveNames, newNameLabel, namesBorrowed, namesRolled, internRolled,
+    namesFroze, namesFrozenOK, keysFroze, keysFrozenOK, namesCutSource, namesCutOK, keysCutSource, bind_ok]
+  exact (body_lift_ok run).1
+
+
+private theorem rollback_idle_views_src {q rest : Cursor pureSignature}
+    {views out : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
+    {mark : parse.views.ViewsMark} (idle : mark.current = none)
+    (run : let b := Twin.Body.Kernel.parse.views.ModuleViews.rollback views t ev mark
+      b.eval b.entry q = .ok (out, rest)) :
+    parse.views.ModuleViews.rollback views t ev mark = .ok out := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.parse.views.ModuleViews.rollback.eq_body] at run
+  unfold parse.views.ModuleViews.rollback
+  iterate 12
+    obtain ⟨_, ran, run⟩ := body_bind_lift_ok run
+    rw [ran, bind_ok]
+  obtain ⟨⟨imports, partials⟩, lists, run⟩ := body_bind_lift_ok run
+  simp only [lists, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨cleared, clear, run⟩ := body_bind_lift_ok run
+  have current : cleared.current = none := by
+    unfold parse.views.ModuleViews.clear_view at clear
+    unwind clear
+    all_goals cases Result.ok_injective clear; exact idle
+  rw [clear, bind_ok]
+  have noView : ¬ core.option.Option.is_some cleared.current = true := by
+    simp [current, core.option.Option.is_some]
+  rw [ite_eq_right noView]
+  exact (body_lift_ok ((body_dite_neg noView).symm.trans run)).1
+
 /-- rep §2, plan §4 row 5: `rep_rollback_owned` for the rollback body run on a legal cursor (it reaches capacity sites). -/
 theorem rep_rollback_ownedP
     {o : Option InputId} {q : Cursor pureSignature}
@@ -3551,7 +3674,112 @@ theorem rep_rollback_ownedP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback s m.cp) q = .ok (.Ok (), s')) :
     Rep s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr ∧
     ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
-  sorry
+  obtain ⟨restCursor, run⟩ := of_bodyAt hrun
+  rw [Twin.Body.Kernel.parse.transaction.Input.rollback.eq_body] at run
+  obtain ⟨r, owns, run⟩ := body_bind_lift_ok run
+  cases r with
+  | Err err =>
+    obtain ⟨out, _⟩ := body_lift_ok run
+    cases (Prod.mk.inj (Result.ok_injective out)).1
+  | Ok u =>
+    obtain ⟨jobs, jobsClear, run⟩ := body_bind_lift_ok run
+    obtain ⟨cleared, cachesClear, run⟩ := body_bind_lift_ok run
+    have clearedShape : cleared = { s with
+        jobs := jobs
+        stores := cleared.stores
+        package_verdicts := cleared.package_verdicts } := by
+      unfold parse.transaction.Input.clear_checking_stores at cachesClear
+      obtain ⟨_, _, out⟩ := bind_eq_ok cachesClear
+      obtain ⟨_, _, out⟩ := bind_eq_ok out
+      cases Result.ok_injective out
+      rfl
+    obtain ⟨frozen, _, freeze, run⟩ := body_bind_ok run
+    have termsEq := congrArg parse.Input.t clearedShape
+    change cleared.t = s.t at termsEq
+    have frozenRun := freeze
+    rw [termsEq] at frozenRun
+    have frozenSource : term.Terms.freeze s.t = .ok frozen :=
+      terms_freeze_src (s := s) hp.terms.store.terms.store.packed.base hp.unpacked
+        hp.hintBasesUnpacked hq frozenRun
+    have frozenPhysical := (terms_freeze_phys_frame hp.terms hp.termNames frozenSource).1
+    have frozenBacking := terms_freeze_backing frozenSource
+    have frozenUnpacked : InputUnpacked { s with t := frozen } :=
+      InputUnpacked.of_backing hp.unpacked (by simp [EnvBackingKept]) frozenBacking
+    have ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, baseLen, _, _, _, _, _⟩ :=
+      frozenBacking
+    have legal := cursor_after hq freeze
+    obtain ⟨rewound, _, rewind, run⟩ := body_bind_ok run
+    have rewindSource := Leap.Host.Transfer.term.Terms.rewind_unpacked_src
+      frozenPhysical.store.terms.store (baseLen.trans hp.freshBase.2)
+      frozenPhysical.store.hints.hintBasesUnpacked
+      frozenUnpacked.2.2.2.2.2.2.2.2.1 legal rewind
+    have legal := cursor_after legal rewind
+    obtain ⟨scratch, forgotten, run⟩ := body_bind_lift_ok run
+    have scratchShape :
+        scratch = { cleared with t := rewound, fingerprints := scratch.fingerprints } := by
+      unfold declaration.identical.Input.forget_fingerprints at forgotten
+      obtain ⟨_, _, out⟩ := bind_eq_ok forgotten
+      cases Result.ok_injective out
+      rfl
+    obtain ⟨ev, _, rollEnv, run⟩ := body_bind_ok run
+    have scratchEnv := congrArg parse.Input.env scratchShape
+    change scratch.env = cleared.env at scratchEnv
+    have clearedEnv := congrArg parse.Input.env clearedShape
+    change cleared.env = s.env at clearedEnv
+    have rollEnvSource := environment_rollback_src (ev := { s.env with checking_cache := none })
+      hp.unpacked.2.2.2.2.2.2.2.2.2.1 hp.unpacked.2.2.2.2.2.2.2.2.2.2.1
+      legal (by rwa [scratchEnv, clearedEnv] at rollEnv)
+    have legal := cursor_after legal rollEnv
+    obtain ⟨names, nameIndex, run⟩ := body_bind_lift_ok run
+    obtain ⟨levels, levelIndex, run⟩ := body_bind_lift_ok run
+    obtain ⟨exprs, nodeIndex, run⟩ := body_bind_lift_ok run
+    obtain ⟨⟨undo, undoTail⟩, undoRun, run⟩ := body_bind_lift_ok run
+    obtain ⟨depStack, rollDeps, run⟩ := body_bind_lift_ok run
+    obtain ⟨deps, trimDeps, run⟩ := body_bind_lift_ok run
+    obtain ⟨paramsOk, exprParams, run⟩ := body_bind_lift_ok run
+    obtain ⟨streamParamsOk, streamParams, run⟩ := body_bind_lift_ok run
+    obtain ⟨streamDepsOk, streamDeps, run⟩ := body_bind_lift_ok run
+    obtain ⟨masks, levelMasks, run⟩ := body_bind_lift_ok run
+    obtain ⟨views, _, rollViews, run⟩ := body_bind_ok run
+    have markIdle : m.cp.views.current = none := hm.savedIdle m (List.mem_cons_self ..)
+    have viewsSource := rollback_idle_views_src markIdle rollViews
+    have legal := cursor_after legal rollViews
+    have viewsIdle : ViewsIdle { scratch with views := views } rest.length :=
+      rollback_views_idle (m := m) (hm.views.congr (by rw [scratchShape, clearedShape])
+        (by rw [scratchShape, clearedShape])) markIdle viewsSource
+    have kept := env_rollback_backing rollEnvSource
+    have nameFlat : ev.name_map.flat = none := by
+      have packed := kept.2.2.2.2.2.2.1
+      rw [hp.unpacked.2.2.2.2.2.2.2.2.2.2.2.1] at packed
+      exact Option.isNone_iff_eq_none.mp packed
+    have declFlat : ev.decls.flat = none := by
+      have packed := kept.2.2.2.2.2.2.2.2.1
+      rw [hp.unpacked.2.2.2.2.2.2.2.2.2.2.2.2.2] at packed
+      exact Option.isNone_iff_eq_none.mp packed
+    obtain ⟨refreshed, _, refresh, run⟩ := body_bind_ok run
+    let beforeRefresh : parse.Input := { scratch with
+      env := ev, names := names, levels := levels, exprs := exprs, count := m.cp.count, recording_deps := false,
+      stream_memo := { param_ok := streamParamsOk, deps_ok := streamDepsOk },
+      dependencies := deps, level_masks := masks, expr_param_ok := paramsOk,
+      dependency_undo := undoTail, string_package := m.cp.string_package, views := views }
+    have idle : ViewsIdle beforeRefresh rest.length := viewsIdle.congr rfl rfl
+    have refreshedSource := Leap.Host.Transfer.parse.views.Input.refresh_context_idle_src
+      (s := beforeRefresh) (force := true) idle.current idle.localMap.1 nameFlat declFlat legal refresh
+    have done := (body_lift_ok run).1
+    have source : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), s') := by
+      unfold parse.transaction.Input.rollback
+      have freezeCleared : term.Terms.freeze cleared.t = .ok frozen := by
+        rw [termsEq]
+        exact frozenSource
+      have envScratch : env.Environment.rollback_transaction scratch.env m.cp.names = .ok ev := by
+        rw [scratchEnv, clearedEnv]
+        simpa only [env.Environment.rollback_transaction] using rollEnvSource
+      dsimp only [beforeRefresh] at refreshedSource
+      simp only [Aeneas.Std.uncurry_apply_pair, owns, jobsClear, cachesClear, freezeCleared,
+        rewindSource, forgotten, envScratch, nameIndex, levelIndex, nodeIndex, undoRun, rollDeps,
+        trimDeps, exprParams, streamParams, streamDeps, levelMasks, viewsSource, refreshedSource, bind_ok]
+      exact done
+    exact rep_rollback_owned hp hm hc source
 
 /-- rep §2, plan §4 row 5: `rep_rollback_wrong_owner` for the rollback body run on a legal cursor. -/
 theorem rep_rollback_wrong_ownerP
