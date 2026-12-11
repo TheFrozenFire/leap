@@ -344,7 +344,10 @@ theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s 
       obtain ⟨_, _, hth⟩ := bind_eq_ok hth
       cases Result.ok_injective hth
       rfl
-    simpa [hpk] using hth
+    cases th
+    simp only at hpk
+    subst hpk
+    exact hth
 
 /-- Fresh terms instantiate nothing. Route: unfold `term.Terms.new` at `ht` and take it apart with `peel` (from
 `Layered.Check.Unwind`) before any `cases Result.ok_injective ht`, which would leave the components opaque. The hash map
