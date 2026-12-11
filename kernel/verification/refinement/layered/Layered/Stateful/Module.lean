@@ -5005,9 +5005,7 @@ private theorem hintBasesUnpackedOfDefault {s : scope_backend.Storage}
     (alloc.sync.Arc.deref s.hints.heads.base).flat = none ∧
     (alloc.sync.Arc.deref s.hints.previous.base).flat = none := by
   have flatNone {m : verified_interner.Interner U32 U32}
-      (h : verified_interner.Interner.Insts.CoreDefaultDefault.default
-        U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-        PairU32U32.Insts.Leap_kernelStoragePageRecord = .ok m) :
+      (h : verified_interner.Interner.Insts.CoreDefaultDefault.default U32 U32 = .ok m) :
       (alloc.sync.Arc.deref m.base).flat = none := by
     unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
     obtain ⟨base, hb, h⟩ := bind_eq_ok h
