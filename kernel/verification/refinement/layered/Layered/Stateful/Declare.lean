@@ -5064,9 +5064,9 @@ private theorem mutual_aligned_flags {base : parse.Input} {u p : Bool} (flag : u
 /-- `declaration.Input.mutual_definition_block`: validates every member via `valid_expr` and
 `into_decl` and installs a non-empty unsafe/partial mutual definition block with `checked = true`
 (`Model.Step.declareNow` on `.mutualDefs`), preserving `ArenasExtend`, producing the denoted
-`defs` and `Rep` on `Ok`, and preserving `IndFailCore` on `Err` (including when a handle is
+`defs` and `Rep` on `Ok` with the original mark stack, and preserving `IndFailCore` on `Err` (including when a handle is
 unknown). -/
-theorem mutual_definition_block_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem mutual_definition_block_sim_marks {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {rawDefs : alloc.vec.Vec declaration.MutualDefinition} {rawSf : declaration.Safety}
     {sf : Model.Safety}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -5080,6 +5080,7 @@ theorem mutual_definition_block_sim {s s' : parse.Input} {k : Model.K} {g : RepG
         sp ⊆ Model.spelledNames ∧
         Model.RowsOf k.entries (.mutualDefs defs sf) rs ∧
         Model.Checks sp k.entries (.mutualDefs defs sf) rs ∧
+        g'.marks = g.marks ∧
         Rep s' { k with entries := k.entries ++ [⟨.mutualDefs defs sf, rs, true, sp⟩] } g' ctr) ∧
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
   have phys := hrep.2.2.1.core
@@ -5151,7 +5152,30 @@ theorem mutual_definition_block_sim {s s' : parse.Input} {k : Model.K} {g : RepG
           hrep.2.2.2.2.2.1.declsClosed hrep.2.2.2.2.2.1.literals hcall).1
       exact openGrouped.toRep hdcOut
     exact ⟨grew, fun _ => ⟨vals, [], rows, final, aligned, List.nil_subset _, model,
-      (fun _ _ _ _ _ => ⟨⟨⟩⟩), grouped⟩, fun _ eq => by cases eq⟩
+      (fun _ _ _ _ _ => ⟨⟨⟩⟩), marks, grouped⟩, fun _ eq => by cases eq⟩
+
+/-- Simulate the source mutual declaration through its declaration result. -/
+theorem mutual_definition_block_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {rawDefs : alloc.vec.Vec declaration.MutualDefinition} {rawSf : declaration.Safety}
+    {sf : Model.Safety}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hsf : safetyOfRaw rawSf = sf)
+    (hcall : declaration.Input.mutual_definition_block s rawDefs rawSf = .ok (r, s')) :
+    ArenasExtend s s' ∧
+    (r = .Ok () →
+      ∃ defs sp rs g',
+        List.Forall₂ (DenotesMutualDef s) rawDefs.val defs ∧
+        sp ⊆ Model.spelledNames ∧
+        Model.RowsOf k.entries (.mutualDefs defs sf) rs ∧
+        Model.Checks sp k.entries (.mutualDefs defs sf) rs ∧
+        Rep s' { k with entries := k.entries ++ [⟨.mutualDefs defs sf, rs, true, sp⟩] } g' ctr) ∧
+    (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
+  obtain ⟨growth, accepted, refused⟩ := mutual_definition_block_sim_marks hrep hinv hsf hcall
+  refine ⟨growth, ?_, refused⟩
+  intro success
+  obtain ⟨defs, sp, rows, g', den, spellings, rowFacts, checks, _, rep⟩ := accepted success
+  exact ⟨defs, sp, rows, g', den, spellings, rowFacts, checks, rep⟩
 
 end
 
