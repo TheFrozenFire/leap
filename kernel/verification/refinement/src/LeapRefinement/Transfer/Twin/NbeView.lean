@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.Accessors
+public import LeapRefinement.Transfer.Twin.Env
 
 /-! Transfer lemmas for the `nbe.View` sources: a twin run on a cursor of legal replies is the source equation. -/
 
@@ -103,5 +104,19 @@ theorem nbe.View.identity_levels_src {vw : nbe.View} (hw : ArenaWF vw.s.u.levels
     have hl' := nbe.View.identity_levels_loop_src hw hq hl
     simp only [hi2, hit, hl', bind_ok]
     cases r <;> exact (body_lift_ok h).1
+
+/-- A returning pure run of `View::decl` gives the source equation: the twin body is the
+`Environment::get_opt` call itself. -/
+theorem nbe.View.decl_src {self : nbe.View} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Option env.Decl}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.decl self n).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.decl self n).entry q = ok (r, rest)) :
+    nbe.View.decl self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.decl.eq_body] at h
+  unfold nbe.View.decl
+  exact Leap.Host.Transfer.env.Environment.get_opt_src hfm hq h
 
 end Leap.Host.Transfer
