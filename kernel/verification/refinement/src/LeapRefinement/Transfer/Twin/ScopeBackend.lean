@@ -975,4 +975,34 @@ theorem scope_backend.Storage.meta_from_packed_src {own : Option InputId} {self 
     simp only [hz, ↓reduceIte]
     exact scope_backend.Storage.meta_slow_src hwp hwfb hwm hq h
 
+/-- The `try_view_node` closure's `call_once` is `view_packed`. -/
+theorem scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once_src
+    {own : Option InputId} {c : scope_backend.Storage.try_view_node.closure} {p : scope_backend.PackedNode}
+    {q rest : Cursor pureSignature} {r : scope_backend.NodeView}
+    (hw : ArenaWF c.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
+        c p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
+        c p).entry q = ok (r, rest)) :
+    scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once c p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once.eq_body]
+    at h
+  exact scope_backend.Storage.view_packed_src hw hq h
+
+/-- The `try_meta_at` closure's `call_once` is `meta_from_packed` at the closure's own store and handle. -/
+theorem scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once_src
+    {own : Option InputId} {c : scope_backend.Storage.try_meta_at.closure} {p : scope_backend.PackedNode}
+    {q rest : Cursor pureSignature} {r : scope_backend.Meta}
+    (hwp : ArenaWF c.1.packed) (hwfb : ArenaWF c.1.free_bounds) (hwm : ArenaWF c.1.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once
+        c p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once
+        c p).entry q = ok (r, rest)) :
+    scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once c p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once.eq_body]
+    at h
+  exact scope_backend.Storage.meta_from_packed_src hwp hwfb hwm hq h
+
 end Leap.Host.Transfer
