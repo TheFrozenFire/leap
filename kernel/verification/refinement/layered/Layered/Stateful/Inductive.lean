@@ -5301,6 +5301,9 @@ structure BlockFrontOut (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (ctr :
   universes : ps.Nodup
   /-- `check_ind_metadata`: every former carries the block's parameter count, names and universe parameters. -/
   metadata : ∀ i ∈ inds.val, i.params = first.params ∧ i.all = header.names ∧ i.d.params = first.d.params
+  /-- `check_ctor_params` (`inductive.rs:986-988`): every constructor carries the block's universe parameters and
+  parameter count. -/
+  ctorMetadata : ∀ c ∈ ctors.val, c.d.params = first.d.params ∧ c.params = first.params
   /-- `reserve_names` and `check_recursor_names`, in the ghost rows. -/
   fresh : BlockStageFresh g (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) recnames.val
   /-- The same, in the model, up to anonymity, which only the successful insertion shows (`insert_arc` refuses handle
