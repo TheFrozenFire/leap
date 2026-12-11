@@ -211,18 +211,45 @@ private theorem sameInstallArenas {s s' : parse.Input}
   rw [terms, environment]
   exact ArenasExtend.refl s
 
+private structure InstallPrefix (s a : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop where
+  rep : Rep a k g ctr
+  terms : a.t = s.t
+  environment : a.env = s.env
+  views : a.views = s.views
+
+private theorem InstallPrefix.extend {s a b : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : InstallPrefix s a k g ctr) (step : InstallPrefix a b k g ctr) :
+    InstallPrefix s b k g ctr :=
+  ⟨step.rep, step.terms.trans h.terms, step.environment.trans h.environment, step.views.trans h.views⟩
+
+private theorem InstallPrefix.of_repStep {s a b : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : InstallPrefix s a k g ctr) (step : RepStep a b) :
+    InstallPrefix s b k g ctr :=
+  h.extend ⟨h.rep.of_repStep step, step.fields.t, step.fields.env, step.fields.views⟩
+
+private theorem InstallPrefix.growth {s a : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : InstallPrefix s a k g ctr) : ArenasExtend s a :=
+  sameInstallArenas h.terms h.environment
+
+private theorem InstallPrefix.root {s a : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {self root : U32} (h : InstallPrefix s a k g ctr) (rootValid : RootOK a self root) : RootOK s self root := by
+  refine ⟨fun n reach => ?_, fun nm literal => h.environment ▸ rootValid.2 nm (h.terms.symm ▸ literal)⟩
+  rcases rootValid.1 n (h.terms.symm ▸ reach) with declared | selfName
+  · exact .inl ((declared_congr (inp := s) (inp' := a) h.views h.environment).mp declared)
+  · exact .inr selfName
+
 private def MentionsInstalled (s : parse.Input) (e : U32) (k : Model.K) : Prop :=
   ∀ tm, DenotesTerm s e tm → ∀ nm ∈ tm.mentions,
     ∃ row ∈ Model.allRows k.entries, row.name = nm
 
 private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : RepGhost}
-    {ctr : Nat} {e : U32} {r : Verdict} {o : Option InputId} {q rest : Cursor pureSignature}
+    {ctr : Nat} {e self : U32} {r : Verdict} {o : Option InputId} {q rest : Cursor pureSignature}
     (hrep : Rep s k g ctr) (hden : ∃ tm, DenotesTerm s e tm)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.parse.Input.check_dependencies s e).eval
       (Twin.Body.Kernel.parse.Input.check_dependencies s e).entry q = Result.ok ((r, s'), rest)) :
     ArenasExtend s s' ∧
-    (r = .Ok () → MentionsInstalled s e k ∧ Rep s' k g ctr) ∧
+    (r = .Ok () → MentionsInstalled s e k ∧ RootOK s self e ∧ InstallPrefix s s' k g ctr) ∧
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
   have phys := hrep.2.2.1.core
   have views := hrep.2.2.2.2.1.views
@@ -232,9 +259,17 @@ private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : Re
     views.current views.localMap.1 names decls legal run
   obtain ⟨tm, den⟩ := hden
   obtain ⟨terms, environment, good, refused⟩ := check_dependencies_rep_frame hrep den call
-  refine ⟨sameInstallArenas terms environment, fun accepted => ⟨?_, (good accepted).2⟩, refused⟩
-  intro tm den
-  exact ((check_dependencies_rep_frame hrep den call).2.2.1 accepted).1
+  refine ⟨sameInstallArenas terms environment, ?_, refused⟩
+  intro accepted
+  have success := accepted ▸ call
+  have caches := hrep.2.2.2.2.2.1
+  have dep := dep_ok phys.terms.store.terms.store caches.entry.1.2.2 success
+  have literals := (plain_dependencies_literals caches.constant.1 phys.keys.tables
+    phys.terms.store.terms.store caches.entry.1.2.2 caches.literals success).2.2
+  refine ⟨?_, ⟨fun n reach => .inl (dep.2.2.2.2.2.1 n reach), literals⟩,
+    ⟨(good accepted).2, terms, environment, dep.2.2.1⟩⟩
+  intro other otherDen nm mem
+  exact (good accepted).1 nm ((DenotesTerm.functional den otherDen).symm ▸ mem)
 
 private theorem install_uninterpretedP {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects : Bool}
@@ -243,14 +278,22 @@ private theorem install_uninterpretedP {s s' : parse.Input} {k : Model.K} {g : R
     (run : (Twin.Body.Kernel.parse.Input.check_uninterpreted_expr s e params scope rejects).eval
       (Twin.Body.Kernel.parse.Input.check_uninterpreted_expr s e params scope rejects).entry q =
         Result.ok ((r, s'), rest)) :
-    ArenasExtend s s' ∧ Rep s' k g ctr := by
+    InstallPrefix s s' k g ctr ∧
+      (r = .Ok () → ∀ self, (∀ p ∈ scope.val, p.1 = self) → RootOK s self e) := by
   have phys := hrep.2.2.1.core
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
   have call := parse.Input.check_uninterpreted_expr_idle_src phys.terms.store.terms.store
     phys.terms.levels.mem phys.keys.tables.1 views.current views.localMap.1 names decls legal run
   have step := check_uninterpreted_expr_repStep phys.keys.tables call
-  exact ⟨ArenasExtend.of_repFields step.fields, hrep.of_repStep step⟩
+  refine ⟨⟨hrep.of_repStep step, step.fields.t, step.fields.env, step.fields.views⟩, ?_⟩
+  intro accepted self onlySelf
+  obtain ⟨_, _, constants, literals⟩ := uninterp_ok phys.keys.tables phys.terms.store.terms.store
+    hrep.2.2.2.2.2.1.literals.cached (accepted ▸ call)
+  refine ⟨fun n reach => ?_, literals⟩
+  rcases constants n reach with declared | ⟨p, mem, named⟩
+  · exact .inl declared
+  · exact .inr (named.symm.trans (onlySelf p mem))
 
 private abbrev UniverseScopeReplay (o : Option InputId) :=
   ∀ {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -423,14 +466,15 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
           cases actual <;> cases Result.ok_injective classified <;> rfl
         have beforeSuffix :
             (∃ err a, phase = .inr (.Err err, a) ∧ IndFailCore s k g ctr a) ∨
-            ∃ a, phase = .inl (a, row.kind, value) ∧ ArenasExtend s a ∧ Rep a k g ctr ∧
+            ∃ a, phase = .inl (a, row.kind, value) ∧ InstallPrefix s a k g ctr ∧
+              RootOK s row.name row.ty ∧ (∀ v, value = some v → RootOK s row.name v) ∧
               (flagged = false → MentionsInstalled s row.ty k ∧
                 ∀ v, value = some v → MentionsInstalled s v k) := by
           by_cases immediate : flagged = true
           · replace checked := (body_dite_pos immediate).symm.trans checked
-            obtain ⟨_, _, checked⟩ := body_bind_lift_ok checked
+            obtain ⟨_, emptyTypeScope, checked⟩ := body_bind_lift_ok checked
             obtain ⟨⟨tyVerdict, afterType⟩, _, checkType, checked⟩ := body_bind_ok checked
-            obtain ⟨growType, repType⟩ := install_uninterpretedP hrep hq checkType
+            obtain ⟨afterTy, checkedTyRoot⟩ := install_uninterpretedP hrep hq checkType
             obtain ⟨_, preType⟩ := body_prefix _ _ checkType
             replace hq := allReplies_suffix (preType ▸ hq)
             cases tyVerdict with
@@ -440,22 +484,26 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
               obtain ⟨err, _, _, mapping⟩ := body_bind_ok mapping
               obtain rfl := Result.ok_injective (body_lift_ok mapping).1
               exact .inl ⟨err, afterType, (Result.ok_injective (body_lift_ok checked).1).symm,
-                IndFailCore.of_rep_extend growType repType⟩
+                IndFailCore.of_rep_extend afterTy.growth afterTy.rep⟩
             | Ok accepted =>
               cases accepted
+              have tyRoot := checkedTyRoot rfl row.name (by
+                intro p hp
+                rw [← Result.ok_injective emptyTypeScope] at hp
+                simp [Std.Array.to_slice, Std.Array.empty] at hp)
               dsimp only at checked
               obtain ⟨_, first, checked⟩ := body_bind_lift_ok checked
               cases Result.ok_injective first
               cases value with
               | none =>
                 exact .inr ⟨afterType, (Result.ok_injective (body_lift_ok checked).1).symm,
-                  growType, repType, fun falseFlag => by simp [immediate] at falseFlag⟩
+                  afterTy, tyRoot, (fun _ bad => nomatch bad), fun falseFlag => by simp [immediate] at falseFlag⟩
               | some v =>
                 obtain ⟨kind, classified, checked⟩ := body_bind_lift_ok checked
-                obtain ⟨_, _, checked⟩ := body_bind_lift_ok checked
+                obtain ⟨scope, scopeRun, checked⟩ := body_bind_lift_ok checked
                 obtain ⟨⟨verdict, afterValue⟩, _, checkValue, checked⟩ := body_bind_ok checked
-                obtain ⟨grows, represented⟩ := install_uninterpretedP repType hq checkValue
-                have growth := growType.trans grows
+                obtain ⟨afterVal, checkedValRoot⟩ := install_uninterpretedP afterTy.rep hq checkValue
+                have ready := afterTy.extend afterVal
                 obtain ⟨_, preValue⟩ := body_prefix _ _ checkValue
                 replace hq := allReplies_suffix (preValue ▸ hq)
                 cases verdict with
@@ -465,36 +513,46 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                   obtain ⟨err, _, _, mapping⟩ := body_bind_ok mapping
                   obtain rfl := Result.ok_injective (body_lift_ok mapping).1
                   exact .inl ⟨err, afterValue, (Result.ok_injective (body_lift_ok checked).1).symm,
-                    IndFailCore.of_rep_extend growth represented⟩
+                    IndFailCore.of_rep_extend ready.growth ready.rep⟩
                 | Ok accepted =>
                   cases accepted
                   dsimp only at checked
                   obtain ⟨_, mapped, checked⟩ := body_bind_lift_ok checked
                   cases Result.ok_injective mapped
-                  refine .inr ⟨afterValue, ?_, growth, represented,
+                  have onlySelf : ∀ p ∈ scope.val, p.1 = row.name := by
+                    intro p mem
+                    split at scopeRun
+                    · rw [← Result.ok_injective scopeRun] at mem
+                      simp [Std.Array.to_slice] at mem
+                      rw [mem]
+                    · rw [← Result.ok_injective scopeRun] at mem
+                      simp [Std.Array.to_slice, Std.Array.empty] at mem
+                  have valueRoot := checkedValRoot rfl row.name onlySelf
+                  refine .inr ⟨afterValue, ?_, ready, tyRoot,
+                    (fun w h => Option.some.inj h ▸ afterTy.root valueRoot),
                     fun falseFlag => by simp [immediate] at falseFlag⟩
                   simpa only [groupKind kind classified] using
                     (Result.ok_injective (body_lift_ok checked).1).symm
           · replace checked := (body_dite_neg immediate).symm.trans checked
             obtain ⟨⟨tyVerdict, afterDeps⟩, _, typeDeps, checked⟩ := body_bind_ok checked
-            obtain ⟨growDeps, goodDeps, badDeps⟩ := install_dependenciesP hrep typeDen hq typeDeps
+            obtain ⟨_, goodDeps, badDeps⟩ := install_dependenciesP (self := row.name) hrep typeDen hq typeDeps
             cases tyVerdict with
             | Err refused =>
               exact .inl ⟨refused, afterDeps, (Result.ok_injective (body_lift_ok checked).1).symm,
                 badDeps refused rfl⟩
             | Ok accepted =>
               cases accepted
-              obtain ⟨deps, represented⟩ := goodDeps rfl
+              obtain ⟨deps, tyRoot, afterTy⟩ := goodDeps rfl
               obtain ⟨_, front⟩ := body_prefix _ _ typeDeps
               replace hq := allReplies_suffix (front ▸ hq)
               obtain ⟨⟨scopeVerdict, afterScope⟩, _, typeScope, checked⟩ := body_bind_ok checked
-              have source := scopeReplay represented hq typeScope
-              obtain ⟨sameTerms, sameEnv, repScope⟩ := check_universe_scope_rep_frame represented source
-              have growScope := growDeps.trans (sameInstallArenas sameTerms sameEnv)
+              have source := scopeReplay afterTy.rep hq typeScope
+              have afterTyScope := afterTy.of_repStep
+                (check_universe_scope_repStep afterTy.rep.2.2.1.core.keys.tables source)
               cases scopeVerdict with
               | Err refused =>
                 exact .inl ⟨refused, afterScope, (Result.ok_injective (body_lift_ok checked).1).symm,
-                  IndFailCore.of_rep_extend growScope repScope⟩
+                  IndFailCore.of_rep_extend afterTyScope.growth afterTyScope.rep⟩
               | Ok accepted =>
                 cases accepted
                 obtain ⟨_, preScope⟩ := body_prefix _ _ typeScope
@@ -503,51 +561,55 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                 cases value with
                 | none =>
                   exact .inr ⟨afterScope, (Result.ok_injective (body_lift_ok checked).1).symm,
-                    growScope, repScope, fun _ => ⟨deps, fun _ impossible => by cases impossible⟩⟩
+                    afterTyScope, tyRoot, (fun _ bad => nomatch bad),
+                    fun _ => ⟨deps, fun _ impossible => by cases impossible⟩⟩
                 | some v =>
                   obtain ⟨vTerm, vDen⟩ := valueDen v rfl
                   obtain ⟨⟨verdict, afterValue⟩, _, checkValue, checked⟩ := body_bind_ok checked
-                  have ⟨growValue, goodValue, badValue⟩ :=
-                    install_dependenciesP repScope ⟨vTerm, vDen.mono growScope⟩ hq checkValue
-                  have growth := growScope.trans growValue
+                  have ⟨_, goodValue, badValue⟩ :=
+                    install_dependenciesP (self := row.name) afterTyScope.rep
+                      ⟨vTerm, vDen.mono afterTyScope.growth⟩ hq checkValue
                   cases verdict with
                   | Err refused =>
                     obtain ⟨unfailed, grows, fields⟩ := badValue refused rfl
                     exact .inl ⟨refused, afterValue,
                       (Result.ok_injective (body_lift_ok checked).1).symm,
-                      ⟨unfailed, growScope.trans grows, fields⟩⟩
+                      ⟨unfailed, afterTyScope.growth.trans grows, fields⟩⟩
                   | Ok accepted =>
                     cases accepted
-                    obtain ⟨vDeps, repValue⟩ := goodValue rfl
+                    obtain ⟨vDeps, vRoot, afterVal⟩ := goodValue rfl
+                    have valueRoot (i : U32) (same : some v = some i) : RootOK s row.name i :=
+                      Option.some.inj same ▸ afterTyScope.root vRoot
+                    have ready := afterTyScope.extend afterVal
                     have dependencies : MentionsInstalled s row.ty k ∧
                         ∀ i, some v = some i → MentionsInstalled s i k := by
                       refine ⟨deps, ?_⟩
                       intro i same tm den
                       cases Option.some.inj same
-                      exact vDeps tm (den.mono growScope)
+                      exact vDeps tm (den.mono afterTyScope.growth)
                     obtain ⟨_, preValue⟩ := body_prefix _ _ checkValue
                     replace hq := allReplies_suffix (preValue ▸ hq)
                     obtain ⟨kind, classified, checked⟩ := body_bind_lift_ok checked
                     by_cases definitionScope : kind.2 = true
                     · replace checked := (body_dite_pos definitionScope).symm.trans checked
                       obtain ⟨⟨verdict, afterValueScope⟩, _, valueScope, checked⟩ := body_bind_ok checked
-                      have source := scopeReplay repValue hq valueScope
-                      obtain ⟨keepT, keepE, repValueScope⟩ := check_universe_scope_rep_frame repValue source
-                      have extended := growth.trans (sameInstallArenas keepT keepE)
+                      have source := scopeReplay afterVal.rep hq valueScope
+                      have afterValScope := ready.of_repStep
+                        (check_universe_scope_repStep afterVal.rep.2.2.1.core.keys.tables source)
                       cases verdict with
                       | Err refused =>
                         exact .inl ⟨refused, afterValueScope, (Result.ok_injective (body_lift_ok checked).1).symm,
-                          IndFailCore.of_rep_extend extended repValueScope⟩
+                          IndFailCore.of_rep_extend afterValScope.growth afterValScope.rep⟩
                       | Ok accepted =>
                         cases accepted
-                        refine .inr ⟨afterValueScope, ?_, extended, repValueScope, fun _ => dependencies⟩
+                        refine .inr ⟨afterValueScope, ?_, afterValScope, tyRoot, valueRoot, fun _ => dependencies⟩
                         simpa only [groupKind kind classified] using
                           (Result.ok_injective (body_lift_ok checked).1).symm
                     · replace checked := (body_dite_neg definitionScope).symm.trans checked
-                      refine .inr ⟨afterValue, ?_, growth, repValue, fun _ => dependencies⟩
+                      refine .inr ⟨afterValue, ?_, ready, tyRoot, valueRoot, fun _ => dependencies⟩
                       simpa only [groupKind kind classified] using
                         (Result.ok_injective (body_lift_ok checked).1).symm
-        rcases beforeSuffix with ⟨err, a, stop, core⟩ | ⟨a, ready, growth, represented, deps⟩
+        rcases beforeSuffix with ⟨err, a, stop, core⟩ | ⟨a, ready, preChecks, tyRoot, valueRoot, deps⟩
         · rw [stop] at afterChecks
           obtain ⟨returned, _⟩ := body_lift_ok afterChecks
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
@@ -567,7 +629,7 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
           obtain ⟨phase, _, buildIdentity, afterIdentity⟩ := body_bind_ok afterChecks
           have identityPrepared :
               (∃ err a, phase = .inr (.Err err, a) ∧ IndFailCore s k g ctr a) ∨
-              ∃ b id, phase = .inl (b, id) ∧ ArenasExtend s b ∧ Rep b k g ctr ∧
+              ∃ b id, phase = .inl (b, id) ∧ InstallPrefix s b k g ctr ∧
                 InstallIdentity row value isThm fp id := by
             by_cases opaqueRow : opaqueFlag = true
             · replace buildIdentity := (body_dite_pos opaqueRow).symm.trans buildIdentity
@@ -585,23 +647,22 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
               by_cases fingerprinted : fp = true
               · replace build := (body_dite_pos fingerprinted).symm.trans build
                 obtain ⟨⟨digest, b⟩, _, computed, build⟩ := body_bind_ok build
-                have call := fingerprintReplay represented hq computed
+                have call := fingerprintReplay preChecks.rep hq computed
                 have fields := (Layered.Check.fingerprint_of_valid call).1
-                have grew : ArenasExtend a b := by rw [fields]; exact ArenasExtend.refl a
-                have growth := growth.trans grew
-                have repB := keepFingerprint call represented
+                have ready := preChecks.extend (b := b) ⟨keepFingerprint call preChecks.rep,
+                  by rw [fields], by rw [fields], by rw [fields]⟩
                 cases digest with
                 | Err err =>
                   cases Result.ok_injective (body_lift_ok build).1
                   exact .inl ⟨err, b, (Result.ok_injective (body_lift_ok finish).1).symm,
-                    IndFailCore.of_rep_extend growth repB⟩
+                    IndFailCore.of_rep_extend ready.growth ready.rep⟩
                 | Ok fpv =>
                   cases Result.ok_injective (body_lift_ok build).1
                   have committed := (body_lift_ok finish).1
                   dsimp only [lift, Aeneas.Std.uncurry, Function.uncurry] at committed
                   simp only [bind_ok] at committed
                   refine .inr ⟨b, some (alloc.sync.Arc.new (.Theorem fpv)),
-                    (Result.ok_injective committed).symm, growth, repB, ?_⟩
+                    (Result.ok_injective committed).symm, ready, ?_⟩
                   simp only [InstallIdentity, isOpaque, atValue, fingerprinted, ↓reduceIte]
                   exact ⟨fpv, rfl⟩
               · replace build := (body_dite_neg fingerprinted).symm.trans build
@@ -610,7 +671,7 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                 dsimp only [lift, Aeneas.Std.uncurry, Function.uncurry] at committed
                 simp only [bind_ok] at committed
                 exact .inr ⟨a, some (alloc.sync.Arc.new (.Body v isThm)),
-                  (Result.ok_injective committed).symm, growth, represented,
+                  (Result.ok_injective committed).symm, preChecks,
                   by simp [InstallIdentity, isOpaque, atValue, fingerprinted]⟩
             · replace buildIdentity := (body_dite_neg opaqueRow).symm.trans buildIdentity
               have props : InstallIdentity row value isThm fp none := by
@@ -620,8 +681,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                 cases kind <;> simp_all
               exact .inr ⟨a, none, by
                 have eq := (Result.ok_injective (body_lift_ok buildIdentity).1).symm
-                simpa only [identity] using eq, growth, represented, props⟩
-          rcases identityPrepared with ⟨err, b, stop, core⟩ | ⟨b, id, ready, growth, repB, idOK⟩
+                simpa only [identity] using eq, preChecks, props⟩
+          rcases identityPrepared with ⟨err, b, stop, core⟩ | ⟨b, id, ready, preValidation, idOK⟩
           · rw [stop] at afterIdentity
             obtain ⟨returned, _⟩ := body_lift_ok afterIdentity
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
@@ -639,9 +700,9 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
             have exactContext : ctx = b.context := (Result.ok_injective ctxRead).symm
             subst ctx
             obtain ⟨⟨verdict, checkedT⟩, _, validation, finish⟩ := body_bind_ok afterIdentity
-            have source := signatureReplay repB (row := { row with identity := id }) kind hq validation
-            obtain ⟨grows, _, represented, _⟩ := validate_signature_rep_frame repB source
-            have grown := growth.trans grows
+            have source := signatureReplay preValidation.rep (row := { row with identity := id }) kind hq validation
+            obtain ⟨grows, _, represented, _⟩ := validate_signature_rep_frame preValidation.rep source
+            have grown := preValidation.growth.trans grows
             cases verdict with
             | Err err =>
               obtain ⟨returned, _⟩ := body_lift_ok finish
@@ -678,8 +739,9 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                   rw [expectedId] at source inserted
                   refine ⟨(fun _ bad => nomatch bad), fun _ => ⟨?_, ?_⟩⟩
                   · intro _
-                    refine ⟨typeSource, valueSource, b, b.context, checkedT, after,
-                        growth, repB, source, ?_, rfl⟩
+                    refine ⟨typeSource, valueSource, tyRoot, valueRoot, b, b.context, checkedT, after,
+                        preValidation.growth, preValidation.rep, preValidation.terms, preValidation.environment,
+                        preValidation.views, source, ?_, rfl⟩
                     change prepared.insert_decl
                       { row with identity := immediateIdentity row.kind value isThm row.identity } =
                         Result.ok (.Ok (), after)
@@ -719,8 +781,9 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                     have disj : (row.unsafe_ || row.partial) = true := by simpa using existsFlag
                     exact (immediate (isFlagged.trans disj)).elim
                   · intro _
-                    exact ⟨typeSource, valueSource, typeDeps, valueDeps, b, checkedT, after,
-                      limits, id, growth, repB, source, inserted, idOK, Layered.Nbe.vec_push_eq appended, rfl⟩
+                    exact ⟨typeSource, valueSource, typeDeps, valueDeps, tyRoot, valueRoot, b, checkedT, after,
+                      limits, id, preValidation.growth, preValidation.rep, preValidation.terms, preValidation.environment,
+                      preValidation.views, source, inserted, idOK, Layered.Nbe.vec_push_eq appended, rfl⟩
 
 private theorem install_scope_src {o : Option InputId} : UniverseScopeReplay o := by
   intro s s' k g ctr root nm params result q rest hrep legal run

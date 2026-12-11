@@ -574,13 +574,6 @@ axiom alloc.string.ToString.Blanket.to_string
 axiom std.sync.mpsc.Sender.Insts.CoreCloneClone.clone
   {T : Type _} : std.sync.mpsc.Sender T → Result (std.sync.mpsc.Sender T)
 
-/-- [leap_kernel::parse::claim_range]:
-    Source: 'src/parse.rs', lines 2449:0-2488:1 -/
-axiom parse.claim_range
-  :
-  Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) → Std.Usize →
-    Result (Option (Std.Usize × Std.Usize))
-
 /-- `LocalKey<Cell<T>>::get` (`T: Copy`): the calling thread's cell of the key. -/
 axiom std.thread.local.LocalKeyCell.get {T : Type} (CopyInst : core.marker.Copy T) :
   std.thread.local.LocalKey (core.cell.Cell T) → Result T
@@ -887,7 +880,7 @@ axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x70dad0db671ac2e2#u64
+def flat.fingerprint : Result Std.U64 := ok 0xf3626995fb4a1f65#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 

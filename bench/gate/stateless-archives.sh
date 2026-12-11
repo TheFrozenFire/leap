@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bench/gate/stateless-archives.sh SHA GEN: pre-pack zstd tar archives of each CI shard's minimal data slice from
 # generation GEN of the shared-data series revision SHA reads (lib.sh's shared_series), with SHA's artifact toolchain
-# set, under the series' state directory, $SR/stateless/gen-GEN/{core-tests,projects}.tar.zst.
+# set, under the series' state directory, $SR/stateless/gen-GEN-KEY/{core-tests,projects}.tar.zst (KEY: the inputs manifest's, inputs.sh --key).
 {
 set -euo pipefail
 
@@ -17,8 +17,11 @@ mkdir -p "$STATE"
 [ -d "$GENERATIONS/$gen" ] || { echo "stateless-archives: generation $gen not found in $GENERATIONS" >&2; exit 1; }
 
 
-dir=$STATE/gen-$gen
-exec {gfd}>> "$STATE/gen-$gen.lock"
+# The archives are of the generation and of the inputs manifest that lists what they hold (inputs.sh --key): a
+# checkout whose manifest lists other paths packs its own.
+name=gen-$gen-$("$HERE/inputs.sh" --key)
+dir=$STATE/$name
+exec {gfd}>> "$STATE/$name.lock"
 flock "$gfd"
 
 if [ -f "$dir/.ready" ]; then
@@ -35,8 +38,8 @@ fi
 [ -n "$lmkey" ] && [ -d "$src/deps/leap/$lmkey" ] || { echo "stateless-archives: no deps/leap set in generation $gen" >&2; exit 1; }
 
 # A temporary directory found while holding the generation's lock is a killed packer's.
-rm -rf "$STATE"/gen-"$gen".tmp.*
-tmp=$STATE/gen-$gen.tmp.$$
+rm -rf "$STATE/$name".tmp.*
+tmp=$STATE/$name.tmp.$$
 mkdir -p "$tmp"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -56,16 +59,16 @@ touch "$tmp/.ready"
 rm -rf "$dir"
 mv "$tmp" "$dir"
 trap - EXIT
-echo "stateless-archives: gen-$gen ready in $((SECONDS - t0))s (core-tests=$(ls -lh "$dir/core-tests.tar.zst" | awk '{print $5}'), projects=$(ls -lh "$dir/projects.tar.zst" | awk '{print $5}'))" >&2
+echo "stateless-archives: $name ready in $((SECONDS - t0))s (core-tests=$(ls -lh "$dir/core-tests.tar.zst" | awk '{print $5}'), projects=$(ls -lh "$dir/projects.tar.zst" | awk '{print $5}'))" >&2
 
 # Prune archive directories older than gen - 1, and killed packers' temporary ones of those (keep at most 2
 # generations on host disk).
 for old in "$STATE"/gen-[0-9]*; do
   [ -d "$old" ] || continue
   n=${old##*gen-}
-  n=${n%%.tmp.*}
+  n=${n%%[-.]*}
   [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt $((gen - 1)) ] || continue
-  rm -rf "$old" "$STATE/gen-$n.lock"
+  rm -rf "$old" "${old%%.tmp.*}.lock"
 done
 
 exec {gfd}>&-

@@ -301,23 +301,13 @@ theorem arena_freeze_wf {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : A
         have := hwf.base.memLen hf
         omega
     · obtain ⟨hps, hsl, hst, hv0, hpg, hpages, hchunks⟩ := hwf.base.flatOK fl hf
-      have hget : ∀ i : Usize, i.val < fl.sealed_len.val →
-          storage.Base.get ArenaRecord.record b1 i = storage.Base.get ArenaRecord.record a.base i := by
-        intro i hi
-        unfold storage.Base.get
-        simp only [hvals, alloc.vec.Vec.deref, Slice.from_val, Leap.Refinement.Models.slice_get_usize_spec,
-          bind_ok, hf, hf1, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte]
-        rw [get_packed_lt_sealed _ hf hf1 hi]
       refine ⟨show b1.values.val.length ≤ b1.len.val by
         rw [hvals, hl1]; have := hwf.base.valuesLe; omega, fun h => (by rw [hf1] at h; cases h), fun fl' hfl' => ?_⟩
       rw [hf1] at hfl'
       cases hfl'
-      refine ⟨hps, show fl.sealed_len.val ≤ b1.len.val by rw [hl1]; omega,
+      exact ⟨hps, show fl.sealed_len.val ≤ b1.len.val by rw [hl1]; omega,
         show fl.sealed_len.val + t'.val.length = b1.len.val by rw [hl1, ht', List.length_append]; omega,
-        by rw [hvals]; exact hv0, hpg, fun pg hpg' => ?_, fun i hi1 hi2 => ?_⟩
-      · exact hpages pg hpg'
-      · obtain ⟨v, hg⟩ := hchunks i hi1 hi2
-        exact ⟨v, by rw [hget i hi2]; exact hg⟩
+        by rw [hvals]; exact hv0, hpg, hpages, hchunks⟩
 
 theorem arena_freeze_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcGetMutLaw) {a a' : verified_arena.Arena α}
     (hwf : ArenaWF a) (h : verified_arena.Arena.freeze a = Result.ok (true, a')) :
@@ -435,24 +425,13 @@ theorem arena_base_cut_cells {α : Type} [Leap.EndStatement.ArenaRecord α] {a a
     | some x => rfl
     | none => simp only [List.getElem?_nil, get_packed_none _ hf, get_packed_none _ hf1]
   · obtain ⟨hps, hsl, hst, hv0, hpg, hpages, hchunks⟩ := hwf.base.flatOK fl hf
-    have hget : ∀ i : Usize, i.val < fl.sealed_len.val →
-        storage.Base.get Leap.EndStatement.ArenaRecord.record a'.base i =
-          storage.Base.get Leap.EndStatement.ArenaRecord.record a.base i := by
-      intro i hi
-      unfold storage.Base.get
-      simp only [hvals, alloc.vec.Vec.deref, Slice.from_val, Leap.Refinement.Models.slice_get_usize_spec,
-        bind_ok, hf, hf1, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte]
-      rw [get_packed_lt_sealed _ hf hf1 hi]
     refine ⟨⟨by rw [hvals, hv0]; simp, fun h => (by rw [hf1] at h; cases h), fun fl' hfl' => ?_⟩,
       fun i hi => ?_⟩
     · rw [hf1] at hfl'
       cases hfl'
-      refine ⟨hps, by rw [hl']; exact hsn,
+      exact ⟨hps, by rw [hl']; exact hsn,
         show fl.sealed_len.val + t'.val.length = a'.base.len.val by rw [hl', htv, List.length_take]; omega,
-        by rw [hvals]; exact hv0, hpg, fun pg hpg' => ?_, fun i hi1 hi2 => ?_⟩
-      · exact hpages pg hpg'
-      · obtain ⟨v, hg⟩ := hchunks i hi1 hi2
-        exact ⟨v, by rw [hget i hi2]; exact hg⟩
+        by rw [hvals]; exact hv0, hpg, hpages, hchunks⟩
     · refine Leap.Refinement.Terms.arenaCell_congr fun idx hidx => ?_
       rw [try_get_eq, try_get_eq, hvals, ht, ht']
       cases a.base.values.val[idx.val]? with

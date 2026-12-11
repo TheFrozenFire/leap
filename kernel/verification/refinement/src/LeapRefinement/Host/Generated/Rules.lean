@@ -9,9 +9,6 @@ noncomputable section
 open Aeneas Aeneas.Std Result Kernel Leap.Host.Generated Leap.Host.Occurrence
 namespace Leap.Host.Generated.Rule
 
-def claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range  : ∀ a0 a1, BodyImplementation Leap.Host.Generated.sourceCall (parse.claim_range a0 a1) :=
-  fun a0 a1 => BodyImplementation.read (source := Leap.Host.Generated.sourceCall) Site.claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range (a0, a1)
-
 def catchWorker_parse_worker_entry_0  : ∀ s o f, BodyImplementation Leap.Host.Generated.sourceCall (parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f) :=
   fun s o f => BodyImplementation.read (source := Leap.Host.Generated.sourceCall) Site.catchWorker_parse_worker_entry_0 (s, o, f)
 

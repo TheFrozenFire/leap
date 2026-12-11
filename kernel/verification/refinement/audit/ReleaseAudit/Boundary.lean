@@ -68,7 +68,6 @@ def libraryAxioms : Array Name := #[
   `num_bigint.biguint.BigUint.Insts.CoreHashHash.hash,
   `parse.Input.fast_lines_block,
   `parse.artifact.io.blake3Digest,
-  `parse.claim_range,
   `propext,
   `snapshot.thaw.otherError,
   `std.fs.File.Insts.CoreIoSeekSeek.seek,
