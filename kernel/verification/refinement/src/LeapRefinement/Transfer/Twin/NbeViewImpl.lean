@@ -238,6 +238,61 @@ theorem nbe.Engine.pi_uses_binder_src {self : nbe.Engine} {pi : nbe.Pi} {own : O
     rw [hb', bind_ok]
     exact (body_lift_ok h).1
 
+/-- A returning pure run of `Engine::constant` on a cursor of legal replies gives the source equation: the table
+lookup on the packed key, and on a miss `Environment::contains_decl` and `View::class` before the site-free push. -/
+theorem nbe.Engine.constant_src {self : nbe.Engine} {n : U32} {levels : nbe.List} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : nbe.V × nbe.Engine}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnames : ArenaWF self.env.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.constant self n levels).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.constant self n levels).entry q = ok (r, rest)) :
+    nbe.Engine.constant self n levels = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.constant.eq_body] at h
+  unfold nbe.Engine.constant
+  obtain ⟨a, h1, h⟩ := body_bind_lift_ok h
+  rw [h1]
+  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  obtain ⟨a1, h2, h⟩ := body_bind_lift_ok h
+  rw [h2]
+  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  cases a1 with
+  | none =>
+    dsimp only at h ⊢
+    obtain ⟨a2, mid2, hcd, h⟩ := body_bind_ok h
+    have hcd' : env.Environment.contains_decl self.env n = ok a2 :=
+      env.Environment.contains_decl_src hfm hq hcd
+    obtain ⟨u0, hu0⟩ := body_prefix _ _ hcd
+    have hqm : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu0 ▸ hq)
+    rw [hcd']
+    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    obtain ⟨a3, h3, h⟩ := body_bind_lift_ok h
+    rw [h3]
+    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    obtain ⟨a4, mid4, hcl, h⟩ := body_bind_ok h
+    have henv : a3.env = self.env := by
+      unfold nbe.Engine.view at h3
+      cases Result.ok_injective h3
+      rfl
+    have hfm' : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+      intro m hm fm hfl
+      unfold env.Environment.impl.decls at hm
+      cases Result.ok_injective hm
+      exact hfm fm hfl
+    have hfm'' : ∀ m, env.Environment.impl.decls a3.env = ok m → ∀ fm, m.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+      rw [henv]
+      exact hfm'
+    have hcl' : nbe.View.class a3 n = ok a4 := nbe.View.class_src hfm'' hqm hcl
+    rw [hcl']
+    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
