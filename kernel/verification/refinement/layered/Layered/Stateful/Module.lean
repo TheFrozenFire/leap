@@ -5632,7 +5632,7 @@ theorem encoder_declaration_exact_aux {enc enc' : parse.artifact.arena.Encoder}
                     simp only [lift, alloc.sync.Arc.clone] at haNew
                     exact (Result.ok_injective haNew).symm
                   have hpush : v.val = enc.imported.val ++ [inst0] := by
-                    have := vec_push_val hv
+                    have := Layered.Session.vec_push_val hv
                     rw [haEq] at this
                     exact this
                   have hpre : enc.imported.val <+: v.val := ⟨[inst0], by rw [hpush]⟩
