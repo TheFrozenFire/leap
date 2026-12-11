@@ -404,6 +404,14 @@ theorem arc_exclusive_mut_transfer (x : ExclKind) {a : alloc.sync.Arc x.arc.Val}
         exact (hback t1).symm
 
 
+/-- `Arena::push` writes the tail only: the base the arena transfers read is the same. -/
+theorem arena_push_base {T : Type} {a a' : verified_arena.Arena T} {x : T}
+    (h : verified_arena.Arena.push a x = ok a') : a'.base = a.base := by
+  unfold verified_arena.Arena.push at h
+  obtain ⟨v, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
 /-! ### `storage.Map` at each instantiation the kernel calls
 
 One lemma per twin alias, stated on the source call exactly as the kernel makes it. A map's reads go through its flat
