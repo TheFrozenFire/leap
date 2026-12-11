@@ -1,5 +1,6 @@
 import Layered.Stateful.Flush
 import Layered.Stateful.Query
+import Layered.Stateful.Marks
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
 
@@ -610,6 +611,66 @@ theorem flush_with_order_simP
       (r = .Ok () → k' = k.flushed ∧ g' = g ∧ ArenasExtend s' s ∧
         s'.jobs.val = [] ∧ Rep s' k' g ctr) ∧
       (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
+  sorry
+
+/-! ### Checkpoint and rollback -/
+
+/-- rep §2, plan §4 row 5: `rep_checkpoint_ok` for the body run of `checkpoint_after_flush` on a legal cursor (it reaches capacity sites, so it has no source equation). -/
+theorem rep_checkpoint_okP
+    {o : Option InputId} {q : Cursor pureSignature}
+    {s s' : parse.Input}
+    {k : Model.K}
+    {g : RepGhost}
+    {ctr : Nat}
+    {owner : Option U64}
+    {cp : parse.transaction.Checkpoint}
+    {tid : TokenId}
+    (hrep : Rep s k g ctr)
+    (hquiesc : s.jobs.val = [])
+    (hown : ctr < cp.owner.val)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s owner) q = .ok (.Ok cp, s')) :
+    ∃ (e0 : env.Environment),
+      let m : SavedMark := ⟨s', cp, tid, e0, g.rows⟩
+      let k' : Model.K := { k with marks := k.entries.length :: k.marks }
+      let g' : RepGhost := { g with marks := m :: g.marks }
+      Rep s' k' g' cp.owner.val ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
+  sorry
+
+/-- rep §2, plan §4 row 5: `rep_rollback_owned` for the rollback body run on a legal cursor (it reaches capacity sites). -/
+theorem rep_rollback_ownedP
+    {o : Option InputId} {q : Cursor pureSignature}
+    {s s' : parse.Input}
+    {k : Model.K}
+    {m : SavedMark}
+    {rest : List SavedMark}
+    {rows : U32 → Option env.Decl}
+    {ctr : Nat}
+    {cut : Nat}
+    {krest : List Nat}
+    (hp : RepPhysFailed s rows)
+    (hm : RepMarks s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
+    (hc : RepCachesFailed s)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback s m.cp) q = .ok (.Ok (), s')) :
+    Rep s' ⟨k.entries.take cut, krest, false⟩ ⟨m.rowsC, rest⟩ ctr ∧
+    ArenasExtend m.inpC s' ∧ ArenasExtend s' m.inpC := by
+  sorry
+
+/-- rep §2, plan §4 row 5: `rep_rollback_wrong_owner` for the rollback body run on a legal cursor. -/
+theorem rep_rollback_wrong_ownerP
+    {o : Option InputId} {q : Cursor pureSignature}
+    {s s' : parse.Input}
+    {k : Model.K}
+    {g : RepGhost}
+    {ctr : Nat}
+    {cp : parse.transaction.Checkpoint}
+    {err : error_ast.Error error.Diagnostic}
+    (hm : RepMarks s k g ctr)
+    (hnot : ∀ m rest, g.marks = m :: rest → m.cp.owner ≠ cp.owner)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback s cp) q = .ok (.Err err, s')) :
+    s' = s := by
   sorry
 
 /-! ### The queries -/
