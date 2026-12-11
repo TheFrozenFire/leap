@@ -1358,6 +1358,151 @@ private theorem loop8_spec {s : parse.Input} {rows : U32 → Option env.Decl} {k
       simp only at h
       cases Result.ok_injective h
 
+/-! ### Assembly -/
+
+private theorem empty_set {s : NameSet}
+    (h : std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default U32
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok s) : ∀ q, setMem s q = false := by
+  unfold std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at h
+  simp only [rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault, rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default,
+    bind_ok] at h
+  cases Result.ok_injective h
+  intro q
+  simp [setMem, fmLook, KernelModel.FiniteMap.empty]
+
+/-- The roots the first walk starts from. -/
+private def recRoots (d : env.Decl) : List U32 :=
+  d.ty :: (match d.kind with
+    | .Recursor _ _ _ _ rules _ _ => rules.val.map (·.rhs)
+    | _ => [])
+
+private theorem recursor_syntax_loop_spec (rules : alloc.vec.Vec env.Rule) :
+    ∀ dw i out, inductive.dependencies.DependencyWalk.recursor_syntax_loop dw rules i = Result.ok out →
+      (∀ y ∈ dw.terms_todo.val, y ∈ out.terms_todo.val) ∧
+      (∀ j r, i.val ≤ j → rules.val[j]? = some r → r.rhs ∈ out.terms_todo.val) ∧
+      out = { dw with terms_todo := out.terms_todo } := by
+  partial_induct inductive.dependencies.DependencyWalk.recursor_syntax_loop
+  intro loop ih dw i out h
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    obtain ⟨r, hr, h⟩ := bind_eq_ok h
+    obtain ⟨v, hv, h⟩ := bind_eq_ok h
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    have hi2v : i2.val = i.val + 1 := by
+      simp only [lift] at hi2
+      cases Result.ok_injective hi2
+      exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+        have : rules.val.length ≤ Usize.max := rules.property
+        have := hlt; simp only [alloc.vec.Vec.len, UScalar.lt_equiv] at this; simp; scalar_tac)
+    obtain ⟨hk, hall, hout⟩ := ih _ _ _ h
+    have hrv : rules.val[i.val]? = some r := by
+      rw [alloc.vec.Vec.index_slice_index] at hr
+      obtain ⟨hi, rfl⟩ := Leap.Refinement.Models.vec_index_val hr
+      exact List.getElem?_eq_getElem hi
+    refine ⟨fun y hy => hk y (by rw [vpush_val hv]; exact List.mem_append_left _ hy), fun j r' hj hr' => ?_, ?_⟩
+    · rcases Nat.lt_or_eq_of_le hj with hj | rfl
+      · exact hall j r' (by omega) hr'
+      · rw [hrv] at hr'; cases hr'
+        exact hk _ (by rw [vpush_val hv]; simp)
+    · rw [hout]
+  · rename_i hge
+    cases Result.ok_injective h
+    refine ⟨fun y hy => hy, fun j r hj hr => ?_, rfl⟩
+    have : rules.val.length ≤ i.val := by
+      have := hge; simp only [alloc.vec.Vec.len, UScalar.lt_equiv] at this; scalar_tac
+    rw [List.getElem?_eq_none_iff.mpr (by omega)] at hr
+    cases hr
+
+private theorem recursor_syntax_spec {dw out : inductive.dependencies.DependencyWalk} {d : env.Decl}
+    (h : inductive.dependencies.DependencyWalk.recursor_syntax dw d = Result.ok out) :
+    (∀ y ∈ dw.terms_todo.val, y ∈ out.terms_todo.val) ∧ (∀ r ∈ recRoots d, r ∈ out.terms_todo.val) ∧
+      out = { dw with terms_todo := out.terms_todo } := by
+  unfold inductive.dependencies.DependencyWalk.recursor_syntax at h
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  cases hk : d.kind with
+  | Recursor a b c e rules f g =>
+    rw [hk] at h
+    obtain ⟨hkeep, hall, hout⟩ := recursor_syntax_loop_spec rules _ _ _ h
+    refine ⟨fun y hy => hkeep y (by rw [vpush_val hv]; exact List.mem_append_left _ hy), fun r hr => ?_, hout⟩
+    simp only [recRoots, hk, List.mem_cons, List.mem_map] at hr
+    rcases hr with rfl | ⟨r', hr', rfl⟩
+    · exact hkeep _ (by rw [vpush_val hv]; simp)
+    · obtain ⟨j, hj, hjr⟩ := List.getElem_of_mem hr'
+      exact hall j r' (Nat.zero_le _) (by rw [List.getElem?_eq_getElem hj, hjr])
+  | _ =>
+    all_goals
+      rw [hk] at h
+      cases Result.ok_injective h
+      refine ⟨fun y hy => by rw [vpush_val hv]; exact List.mem_append_left _ hy, fun r hr => ?_, rfl⟩
+      simp only [recRoots, hk, List.mem_cons, List.not_mem_nil, or_false] at hr
+      subst hr; rw [vpush_val hv]; simp
+
+private theorem loop0_spec (recs : Slice env.Decl) :
+    ∀ dw i out, inductive.dependencies.check_loop0 recs dw i = Result.ok out →
+      (∀ y ∈ dw.terms_todo.val, y ∈ out.terms_todo.val) ∧
+      (∀ j d, i.val ≤ j → recs.val[j]? = some d → ∀ r ∈ recRoots d, r ∈ out.terms_todo.val) ∧
+      out = { dw with terms_todo := out.terms_todo } := by
+  partial_induct inductive.dependencies.check_loop0
+  intro loop ih dw i out h
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    obtain ⟨d, hd, h⟩ := bind_eq_ok h
+    obtain ⟨w, hw, h⟩ := bind_eq_ok h
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    have hi2v : i2.val = i.val + 1 := by
+      simp only [lift] at hi2
+      cases Result.ok_injective hi2
+      exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by
+        have : recs.val.length ≤ Usize.max := recs.property
+        have := hlt; simp only [Slice.len, UScalar.lt_equiv] at this; simp; scalar_tac)
+    obtain ⟨hk1, hroots1, hw'⟩ := recursor_syntax_spec hw
+    obtain ⟨hk, hall, hout⟩ := ih _ _ _ h
+    obtain ⟨hlt', rfl⟩ := Leap.Refinement.Models.slice_index_val hd
+    refine ⟨fun y hy => hk y (hk1 y hy), fun j d' hj hd' r hr => ?_, ?_⟩
+    · rcases Nat.lt_or_eq_of_le hj with hj | rfl
+      · exact hall j d' (by omega) hd' r hr
+      · rw [List.getElem?_eq_getElem hlt'] at hd'; cases hd'
+        exact hk r (hroots1 r hr)
+    · rw [hout, hw']
+  · rename_i hge
+    cases Result.ok_injective h
+    refine ⟨fun y hy => hy, fun j d hj hd => ?_, rfl⟩
+    have : recs.val.length ≤ i.val := by
+      have := hge; simp only [Slice.len, UScalar.lt_equiv] at this; scalar_tac
+    rw [List.getElem?_eq_none_iff.mpr (by omega)] at hd
+    cases hd
+
+/-- The first walk ends with nothing pending. -/
+private theorem expressions_empty :
+    ∀ dw out, inductive.dependencies.DependencyWalk.expressions_loop dw = Result.ok out →
+      out.terms_todo.val = [] := by
+  partial_induct inductive.dependencies.DependencyWalk.expressions_loop
+  intro loop ih dw out h
+  obtain ⟨⟨o, v⟩, hpop, h⟩ := bind_eq_ok h
+  rcases vpop_spec hpop with ⟨rfl, hnil⟩ | ⟨e, rfl, -⟩
+  · cases Result.ok_injective h
+    exact hnil
+  obtain ⟨⟨b, hs⟩, -, h⟩ := bind_eq_ok h
+  cases b with
+  | false => exact ih _ _ h
+  | true =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, _, _⟩, -, h⟩ := bind_eq_ok h
+    exact ih _ _ h
+
+/-- With nothing pending, every node below a root has emitted its names. -/
+private theorem ExprInv.closed {t : term.Terms} {SN CN : List (Option U32)} {R : List U32} {seen : NameSet}
+    {names : List U32} (hinv : ExprInv t SN CN R seen ([] : List U32) names) {r u : U32} (hr : r ∈ R)
+    (hb : NodeBelow (termCell t.scope) r u) : setMem seen u = true := by
+  induction hb with
+  | root => exact (hinv.2 r hr).resolve_right (by simp)
+  | child _ hx hc ih => exact ((hinv.1 _ ih).2 _ _ hx hc).resolve_right (by simp)
+
 theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
   sorry
 
