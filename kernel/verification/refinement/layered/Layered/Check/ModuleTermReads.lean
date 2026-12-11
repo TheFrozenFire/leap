@@ -57,6 +57,27 @@ def TermLeafOperands (rows : parse.artifact.arena.Rows) (imports : Slice parse.a
       term.universe_args levels.deref = Result.ok args ∧ poly = operands.any (·.2.2)
   | _ => True
 
+/-- The parameter flag of a level-bearing node comes from its own wire operands. -/
+def TermLeafOnWire (rows : parse.artifact.arena.Rows) (imports : Slice parse.artifact.InstalledRows)
+    (poly : Bool) : TermRec → expr_ast.Node → Prop
+  | .sort ref, .«Sort» key =>
+    ∃ operand, wireRow operand = ref ∧ LevelRowAt rows imports operand key poly
+  | .const _ refs, .Const _ args =>
+    ∃ (levels : alloc.vec.Vec U32) (operands : List LevelOperand),
+      refs = operands.map (wireRow ∘ Prod.fst) ∧ levels.val = operands.map (·.2.1) ∧
+      (∀ op ∈ operands, LevelRowAt rows imports op.1 op.2.1 op.2.2) ∧
+      term.universe_args levels.deref = Result.ok args ∧ poly = operands.any (·.2.2)
+  | _, node => TermLeafOperands rows imports poly node
+
+private theorem TermLeafOnWire.operands {rows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {poly : Bool} {record : TermRec} {node : expr_ast.Node}
+    (h : TermLeafOnWire rows imports poly record node) : TermLeafOperands rows imports poly node := by
+  cases record <;> cases node <;> try exact h
+  · obtain ⟨ref, _, level⟩ := h
+    exact ⟨ref, level⟩
+  · obtain ⟨levels, ops, _, handles, reads, packed, flag⟩ := h
+    exact ⟨levels, ops, handles, reads, packed, flag⟩
+
 private abbrev Reader := parse.artifact.wire.Reader
 private abbrev Rows := parse.artifact.arena.Rows
 private abbrev Needs := parse.artifact.arena.Needs
@@ -70,8 +91,8 @@ private abbrev TermResult := (TermStatus × parse.Input × Reader × Rows) ⊕
 private def TermFieldResult (input : parse.Input) (reader : Reader) (rows : Rows) (imports : Imports) :
     TermField ⊕ TermStop → Prop
   | .inl (selected, tail, _, _, poly, node) =>
-    selected = input ∧ TermLeafOperands rows imports poly node ∧ ∃ record, reads readTerm (remainingBytes reader) record (remainingBytes tail) ∧
-      TermNodeAt rows imports record node
+    selected = input ∧ ∃ record, TermLeafOnWire rows imports poly record node ∧
+      reads readTerm (remainingBytes reader) record (remainingBytes tail) ∧ TermNodeAt rows imports record node
   | .inr (.Err _, _, _) => True
   | .inr (.Ok _, _, _) => False
 
@@ -88,7 +109,7 @@ inductive TermRowsRead (imports : Imports) :
       scope key termRows nextNeeds rest out endReader outRows outNeeds outLiterals}
       (wire : reads readTerm (remainingBytes reader) record (remainingBytes after))
       (operands : TermNodeAt rows imports record node)
-      (leaf : TermLeafOperands rows imports poly node)
+      (leaf : TermLeafOnWire rows imports poly record node)
       (intern : scope_backend.Storage.construct_artifact input.t.scope node poly = Result.ok (some key, scope))
       (assign : rows.terms.push key = Result.ok termRows)
       (needAt : needs.push need = Result.ok nextNeeds)
@@ -162,7 +183,7 @@ private theorem read_terms_loop_rows (imports : Imports)
             | Err _ => cases Result.ok_injective decoded; trivial
             | Ok word =>
               cases Result.ok_injective decoded
-              refine ⟨rfl, trivial, .bound word.val, ?_, rfl⟩
+              refine ⟨rfl, .bound word.val, trivial, ?_, rfl⟩
               have wordWire := reader_u32_fields wordAt
               simp only [reads] at wordWire
               simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, term_wire_tags, StateT.pure, tagWire, wordWire]
@@ -173,7 +194,7 @@ private theorem read_terms_loop_rows (imports : Imports)
               rcases level with ⟨key, flag⟩
               cases Result.ok_injective decoded
               obtain ⟨ref, fields, lookup⟩ := reader_level_fields levelAt
-              refine ⟨rfl, ⟨ref, lookup⟩, .sort (wireRow ref), ?_, ⟨ref, flag, rfl, lookup⟩⟩
+              refine ⟨rfl, .sort (wireRow ref), ⟨ref, rfl, lookup⟩, ?_, ⟨ref, flag, rfl, lookup⟩⟩
               have levelWire := readRow_of_raw fields
               simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
                 tagWire, levelWire, term_wire_tags]
@@ -223,7 +244,8 @@ private theorem read_terms_loop_rows (imports : Imports)
                     obtain ⟨ops, _, argumentsWire, lookup, handles, parameters⟩ := read_arguments_fields argsAt
                     have refWire := readRow_of_raw (reader_row_fields refAt)
                     simp only [reads] at refWire argumentsWire
-                    refine ⟨rfl, ⟨levels, ops, handles, lookup, packed, parameters⟩, .const (wireRow ref) (ops.map (wireRow ∘ Prod.fst)), ?_,
+                    refine ⟨rfl, .const (wireRow ref) (ops.map (wireRow ∘ Prod.fst)),
+                      ⟨levels, ops, rfl, handles, lookup, packed, parameters⟩, ?_,
                       ⟨⟨ref, rfl, resolveAt⟩, levels, ops, rfl, handles, lookup, packed⟩⟩
                     simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
                       tagWire, refWire, term_wire_tags, argumentsWire]
@@ -249,7 +271,7 @@ private theorem read_terms_loop_rows (imports : Imports)
                   have wire₁ := readRow_of_raw b₁
                   have wire₂ := readRow_of_raw b₂
                   have wire₃ := readRow_of_raw b₃
-                  refine ⟨rfl, trivial, .letE (wireRow r₁) (wireRow r₂) (wireRow r₃), ?_,
+                  refine ⟨rfl, .letE (wireRow r₁) (wireRow r₂) (wireRow r₃), trivial, ?_,
                     ⟨⟨r₁, rfl, k₁⟩, ⟨r₂, rfl, k₂⟩, ⟨r₃, rfl, k₃⟩⟩⟩
                   simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, term_wire_tags, StateT.pure, tagWire, wire₁, wire₂, wire₃]
           · obtain ⟨⟨owner, middle₁⟩, ownerAt, decoded⟩ := bind_eq_ok decoded
@@ -281,14 +303,14 @@ private theorem read_terms_loop_rows (imports : Imports)
                       term_reduce decoded
                       obtain ⟨_, _, decoded⟩ := bind_eq_ok decoded
                       cases Result.ok_injective decoded
-                      refine ⟨rfl, trivial, .proj (wireRow parent) index.val (wireRow r), ?_,
+                      refine ⟨rfl, .proj (wireRow parent) index.val (wireRow r), trivial, ?_,
                         ⟨⟨parent, rfl, resolveAt⟩, rfl, ⟨r, rfl, bound⟩⟩⟩
                       simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
                         tagWire, ownerWire, term_wire_tags, indexWire, childWire]
                     · simp only [isLocal, ↓reduceIte] at decoded
                       term_reduce decoded
                       cases Result.ok_injective decoded
-                      refine ⟨rfl, trivial, .proj (wireRow parent) index.val (wireRow r), ?_,
+                      refine ⟨rfl, .proj (wireRow parent) index.val (wireRow r), trivial, ?_,
                         ⟨⟨parent, rfl, resolveAt⟩, rfl, ⟨r, rfl, bound⟩⟩⟩
                       simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, StateT.pure,
                         tagWire, ownerWire, term_wire_tags, indexWire, childWire]
@@ -300,7 +322,7 @@ private theorem read_terms_loop_rows (imports : Imports)
               cases Result.ok_injective decoded
               obtain ⟨limbs, bytes, built⟩ := reader_nat_fields natAt
               simp only [reads] at bytes
-              refine ⟨rfl, trivial, .natLit (limbs.val.map UScalar.val), ?_, ⟨limbs, rfl, built⟩⟩
+              refine ⟨rfl, .natLit (limbs.val.map UScalar.val), trivial, ?_, ⟨limbs, rfl, built⟩⟩
               simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, term_wire_tags, StateT.pure, tagWire, bytes]
           · obtain ⟨⟨str, after⟩, textAt, decoded⟩ := bind_eq_ok decoded
             cases str with
@@ -311,7 +333,7 @@ private theorem read_terms_loop_rows (imports : Imports)
               cases Result.ok_injective decoded
               obtain ⟨text, utf8, bytes⟩ := reader_text_fields textAt
               simp only [reads] at bytes
-              refine ⟨rfl, trivial, .strLit text, ?_, ⟨val, utf8, ownAt⟩⟩
+              refine ⟨rfl, .strLit text, trivial, ?_, ⟨val, utf8, ownAt⟩⟩
               simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, term_wire_tags, StateT.pure, tagWire, bytes]
           · by_cases low : (3#u8 : U8) ≤ tag
             · by_cases high : tag ≤ 5#u8
@@ -348,21 +370,21 @@ private theorem read_terms_loop_rows (imports : Imports)
                       cases Result.ok_injective routed
                       term_reduce decoded
                       cases Result.ok_injective decoded
-                      refine ⟨rfl, trivial, .app (wireRow a) (wireRow b), ?_, ⟨⟨a, rfl, aKey⟩, ⟨b, rfl, bKey⟩⟩⟩
+                      refine ⟨rfl, .app (wireRow a) (wireRow b), trivial, ?_, ⟨⟨a, rfl, aKey⟩, ⟨b, rfl, bKey⟩⟩⟩
                       simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, term_binary_tags,
                         StateT.pure, tagWire, aWire, bWire]
                     · term_reduce routed
                       cases Result.ok_injective routed
                       term_reduce decoded
                       cases Result.ok_injective decoded
-                      refine ⟨rfl, trivial, .lam (wireRow a) (wireRow b), ?_, ⟨⟨a, rfl, aKey⟩, ⟨b, rfl, bKey⟩⟩⟩
+                      refine ⟨rfl, .lam (wireRow a) (wireRow b), trivial, ?_, ⟨⟨a, rfl, aKey⟩, ⟨b, rfl, bKey⟩⟩⟩
                       simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, term_binary_tags,
                         StateT.pure, tagWire, aWire, bWire]
                     · simp at routed
                       cases routed
                       term_reduce decoded
                       cases Result.ok_injective decoded
-                      refine ⟨rfl, trivial, .pi (wireRow a) (wireRow b), ?_, ⟨⟨a, rfl, aKey⟩, ⟨b, rfl, bKey⟩⟩⟩
+                      refine ⟨rfl, .pi (wireRow a) (wireRow b), trivial, ?_, ⟨⟨a, rfl, aKey⟩, ⟨b, rfl, bKey⟩⟩⟩
                       simp [reads, readTerm, Bind.bind, StateT.bind, Pure.pure, term_binary_tags,
                         StateT.pure, tagWire, aWire, bWire]
               · obtain ⟨route, routed, decoded⟩ := bind_eq_ok decoded
@@ -378,7 +400,7 @@ private theorem read_terms_loop_rows (imports : Imports)
               obtain ⟨_, _, decoded⟩ := bind_eq_ok decoded
               term_rejected decoded
         rcases candidate with ⟨selected, after, literals', need, poly, node⟩ | ⟨reason, stopped, stop⟩
-        · obtain ⟨sameInput, leaf, record, wire, operands⟩ := fields
+        · obtain ⟨sameInput, record, leaf, wire, operands⟩ := fields
           subst selected
           term_reduce call
           obtain ⟨⟨interned, scope⟩, intern, call⟩ := bind_eq_ok call
@@ -582,7 +604,7 @@ theorem TermRowsRead.store_ok {imports input reader rows needs literals records
   | nil => exact ⟨store, inst, rfl, TermArenasExtend.refl _⟩
   | @cons input reader rows needs literals literals' after need poly node record scope key termRows nextNeeds
       rest out endReader outRows outNeeds outLiterals _ _ leaf intern _ _ _ ih =>
-    obtain ⟨live, closed⟩ := leaf.checked columns
+    obtain ⟨live, closed⟩ := leaf.operands.checked columns
     obtain ⟨newStore, grows⟩ := storage_node_store_ok store closed live intern
     obtain ⟨values, valuesAt, cached⟩ := inst
     have newInst : InstOK { input.t with scope } :=
