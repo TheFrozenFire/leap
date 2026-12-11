@@ -3444,7 +3444,14 @@ theorem declare_mutual_arm_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  unfold declareInnerReply at hcall
+  simp only [hid, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨hext, hok, herr⟩ := mutual_definition_block_sim hrep hinv rfl hcall
+  refine ⟨hext, fun hr => ?_, herr⟩
+  obtain ⟨members, sp, rs, g', hden, hsp, hrows, hchecks, hrep'⟩ := hok hr
+  exact ⟨.mutualDefs members (safetyOfRaw sf), _, g', ⟨hden, rfl⟩,
+    (fun sig qk h => by cases h),
+    .declareNow hrep.2.1 trivial hsp hrows hchecks (fun np ts h => by cases h), hrep'⟩
 
 /-- m3-inductive §1.1–1.2 step 7: an inductive block is checked and installed by `add_typed` (the §1 ↔ §2
 contract `inductive_add_typed_body_ok` / `inductive_add_typed_body_err`) and closed by `finish_package`
