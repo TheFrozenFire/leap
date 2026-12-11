@@ -727,16 +727,16 @@ theorem Body.expand_bind (b : Body σ α) (g : α → Body σ β)
   refine Body.SameHistories.of_map (Body.expandBindFrame b g op) rfl ?_
   rintro ((f | ⟨k, a, res, h⟩) | ⟨v, (f | ⟨k, a, res, h⟩)⟩)
   · show ((b.bind g).expand op).next (.caller (Sum.inl f)) = _
-    rw [Body.expand_next_caller, Body.bind_next_inl, Body.bind_next_inl, Body.expand_next_caller]
+    erw [Body.expand_next_caller, Body.bind_next_inl, Body.bind_next_inl, Body.expand_next_caller]
     cases b.next f <;> rfl
   · show ((b.bind g).expand op).next (.inOp k a (fun r => Sum.inl (res r)) h) = _
-    rw [Body.expand_next_inOp, Body.bind_next_inl, Body.expand_next_inOp]
+    erw [Body.expand_next_inOp, Body.bind_next_inl, Body.expand_next_inOp]
     cases (op k a).next h <;> rfl
   · show ((b.bind g).expand op).next (.caller (Sum.inr ⟨v, f⟩)) = _
-    rw [Body.expand_next_caller, Body.bind_next_inr, Body.bind_next_inr, Body.expand_next_caller]
+    erw [Body.expand_next_caller, Body.bind_next_inr, Body.bind_next_inr, Body.expand_next_caller]
     cases (g v).next f <;> rfl
   · show ((b.bind g).expand op).next (.inOp k a (fun r => Sum.inr ⟨v, res r⟩) h) = _
-    rw [Body.expand_next_inOp, Body.bind_next_inr, Body.expand_next_inOp]
+    erw [Body.expand_next_inOp, Body.bind_next_inr, Body.expand_next_inOp]
     cases (op k a).next h <;> rfl
 
 /-- A condition's expansion is the condition of the expansions. -/
