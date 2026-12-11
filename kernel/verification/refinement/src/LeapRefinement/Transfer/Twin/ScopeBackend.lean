@@ -157,4 +157,88 @@ theorem scope_backend.Storage.level_args_at_loop_src {own : Option InputId} {s :
     simp only [hlt, ↓reduceIte]
     exact (MBody.evalWith_lift_ok hrun).1
 
+/-- A returning twin run of `Storage::level_args_at` is the source's pooled level-argument read. -/
+theorem scope_backend.Storage.level_args_at_src {own : Option InputId} {self : scope_backend.Storage}
+    {off : Usize} {q rest : Cursor pureSignature} {r : smallvec.SmallVec (Array U32 4#usize) U32}
+    (hw : ArenaWF self.level_args)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_at self off).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_at self off).entry q = ok (r, rest)) :
+    scope_backend.Storage.level_args_at self off = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_at.eq_body] at h
+  unfold scope_backend.Storage.level_args_at
+  obtain ⟨v, mid, hv, h⟩ := body_bind_ok h
+  have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      U32.Insts.Leap_kernelStoragePageRecord self.level_args off = ok v :=
+    arena_index_transfer .U32 hw.base hq hv
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hv
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
+  rw [hv', bind_ok]
+  obtain ⟨len, hlen, h⟩ := body_bind_lift_ok h
+  rw [hlen, bind_ok]
+  obtain ⟨out, hout, h⟩ := body_bind_lift_ok h
+  rw [hout, bind_ok]
+  exact scope_backend.Storage.level_args_at_loop_src hw hq1 h
+
+/-- A returning twin run of `Storage::mask_at` is the source's mask read for the node. -/
+theorem scope_backend.Storage.mask_at_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
+    {q rest : Cursor pureSignature} {r : U64}
+    (hw : ArenaWF self.packed) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.mask_at self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.mask_at self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.mask_at self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.mask_at.eq_body] at h
+  unfold scope_backend.Storage.mask_at
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
+    arena_index_transfer .PackedNode hw.base hq hp
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
+  rw [hp', bind_ok]
+  exact scope_backend.Storage.mask_from_packed_src hwm hq1 h
+
+/-- A returning twin run of `Storage::const_universe_args_from_packed` is the source's universe-argument read. -/
+theorem scope_backend.Storage.const_universe_args_from_packed_src {own : Option InputId}
+    {self : scope_backend.Storage} {p : scope_backend.PackedNode} {q rest : Cursor pureSignature}
+    {r : smallvec.SmallVec (Array U32 4#usize) U32}
+    (hw : ArenaWF self.level_args)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args_from_packed self p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args_from_packed self p).entry q =
+        ok (r, rest)) :
+    scope_backend.Storage.const_universe_args_from_packed self p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args_from_packed.eq_body] at h
+  unfold scope_backend.Storage.const_universe_args_from_packed
+  obtain ⟨clt, hclt, h⟩ := body_bind_lift_ok h
+  rw [hclt, bind_ok]
+  cases clt <;> dsimp only at h ⊢
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact scope_backend.Storage.level_args_at_src hw hq h
+
+/-- A returning twin run of `Storage::const_universe_args` is the source's universe-argument read at the node. -/
+theorem scope_backend.Storage.const_universe_args_src {own : Option InputId} {self : scope_backend.Storage}
+    {e : U32} {q rest : Cursor pureSignature} {r : smallvec.SmallVec (Array U32 4#usize) U32}
+    (hw : ArenaWF self.packed) (hwl : ArenaWF self.level_args)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.const_universe_args self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.const_universe_args.eq_body] at h
+  unfold scope_backend.Storage.const_universe_args
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
+    arena_index_transfer .PackedNode hw.base hq hp
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
+  rw [hp', bind_ok]
+  exact scope_backend.Storage.const_universe_args_from_packed_src hwl hq1 h
+
 end Leap.Host.Transfer
