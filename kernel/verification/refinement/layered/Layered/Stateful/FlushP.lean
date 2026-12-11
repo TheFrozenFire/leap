@@ -37,6 +37,37 @@ entry `rest = []`; a nested run threads the reply state over `used`. -/
 def BodyRun {α : Type} (b : Body pureSignature α) (used rest : Cursor pureSignature) (a : α) : Prop :=
   b.eval b.entry (used ++ rest) = Result.ok (a, rest)
 
+/-- A reply derivation over a concatenated cursor splits at the boundary. -/
+theorem SimpleReplies.split {c : PureClosures} {o : Option InputId} {σ σ'' : ReplyState}
+    {q₁ q₂ : Cursor pureSignature} (h : SimpleReplies c o σ (q₁ ++ q₂) σ'') :
+    ∃ σ', SimpleReplies c o σ q₁ σ' ∧ SimpleReplies c o σ' q₂ σ'' := by
+  induction q₁ generalizing σ with
+  | nil => exact ⟨σ, .nil, h⟩
+  | cons r q ih =>
+    cases h with
+    | cons hr hrest =>
+      obtain ⟨σ', h1, h2⟩ := ih hrest
+      exact ⟨σ', .cons hr h1, h2⟩
+
+/-- A run of a sequence of bodies splits its consumed replies between the first body and the continuation. -/
+theorem BodyRun.bind {α β : Type} {b : Body pureSignature α} {g : α → Body pureSignature β}
+    {used rest : Cursor pureSignature} {a : β}
+    (h : BodyRun (b.bind g) used rest a) :
+    ∃ x u₁ u₂, used = u₁ ++ u₂ ∧ BodyRun b u₁ (u₂ ++ rest) x ∧ BodyRun (g x) u₂ rest a := by
+  unfold BodyRun at h
+  obtain ⟨x, mid, h1, h2⟩ := body_bind_ok h
+  obtain ⟨u₂, hu₂⟩ := body_prefix _ _ h2
+  obtain ⟨u₁, hu₁⟩ := body_prefix _ _ h1
+  subst hu₂
+  have hused : used = u₁ ++ u₂ := by
+    have := hu₁
+    rw [← List.append_assoc] at this
+    exact List.append_cancel_right this
+  subst hused
+  refine ⟨x, u₁, u₂, rfl, ?_, ?_⟩
+  · unfold BodyRun; rw [List.append_assoc] at h1; exact h1
+  · unfold BodyRun; exact h2
+
 /-- A run of a body followed by a lifted step: the body consumes all the replies, and the lifted step maps its value. -/
 theorem BodyRun.bind_lift {α β : Type} {b : Body pureSignature α} {f : α → Result β}
     {used rest : Cursor pureSignature} {a : β}
