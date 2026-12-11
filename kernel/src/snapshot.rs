@@ -1062,60 +1062,62 @@ mod tests {
     }
 
     /// Deterministic regression for the same-process staging-path aliasing race:
-    /// writer A writes `dest_a` (staging at `dest_a.<pid>.tmp`) while writer B targets
-    /// `dest_b = dest_a.<pid>.tmp`. `STAGING_LOCK` prevents B from publishing onto A's
-    /// staging path before A's rename completes, so each destination receives its own image.
+    /// two concurrent `write_bootstrap` calls in one process where writer B's destination
+    /// `dest_b = dest_a.<pid>.tmp` is writer A's staging path. Writer B waits until A creates
+    /// `dest_b` and then calls `write_bootstrap` while A is encoding a non-trivial input.
+    /// Without `STAGING_LOCK`, B renames its own image onto `dest_b` and A's final rename
+    /// publishes B's bytes at `dest_a`; with `STAGING_LOCK`, B waits until A's rename finishes,
+    /// so each destination receives its own image.
     #[test]
     fn write_bootstrap_serializes_aliased_staging_path() {
         use std::sync::atomic::AtomicBool;
-        use std::sync::mpsc;
 
-        let dir = TempDir::new("alias");
-        let dest_a = dir.0.join("base");
-        let dest_b = dir.0.join(format!("base.{}.tmp", std::process::id()));
+        let mut input_a = Input::new(NonZeroUsize::MIN);
+        input_a.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
+        let input_a = Arc::new(input_a);
         let tc_a: Digest = [0x11; 32];
         let tc_b: Digest = [0x22; 32];
 
-        let input_a = Input::new(NonZeroUsize::MIN);
-        let reg_a = encode_bootstrap_registry(&input_a, &[], tc_a).unwrap();
+        for round in 0..8 {
+            let dir = TempDir::new(&format!("alias-{round}"));
+            let dest_a = dir.0.join("base");
+            let dest_b = dir.0.join(format!("base.{}.tmp", std::process::id()));
 
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let b_finished = Arc::new(AtomicBool::new(false));
-        let b_finished_worker = Arc::clone(&b_finished);
-        let dest_b_worker = dest_b.clone();
+            let a_done = Arc::new(AtomicBool::new(false));
+            let a_done_b = Arc::clone(&a_done);
+            let dest_b_worker = dest_b.clone();
 
-        // Hold STAGING_LOCK to pin writer A in the window between Staged::create and Staged::rename.
-        let guard = STAGING_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        let staged_a = write_staged(&dest_a, &input_a, &reg_a, BOOTSTRAP_SOURCE).unwrap();
-        assert!(dest_b.exists(), "writer A's staging file is at dest_b");
+            let worker_b = std::thread::spawn(move || {
+                let input_b = Input::new(NonZeroUsize::MIN);
+                while !dest_b_worker.exists() && !a_done_b.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                write_bootstrap(&input_b, &dest_b_worker, &[], tc_b).unwrap();
+            });
 
-        let handle = std::thread::spawn(move || {
-            let input_b = Input::new(NonZeroUsize::MIN);
-            entered_tx.send(()).unwrap();
-            write_bootstrap(&input_b, &dest_b_worker, &[], tc_b).unwrap();
-            b_finished_worker.store(true, Ordering::SeqCst);
-        });
+            write_bootstrap(&input_a, &dest_a, &[], tc_a).unwrap();
+            a_done.store(true, Ordering::Release);
+            worker_b.join().unwrap();
 
-        // Wait until B has reached write_bootstrap, then yield to confirm B is blocked on STAGING_LOCK
-        // and cannot replace A's staging file at dest_b before A renames it to dest_a.
-        entered_rx.recv().unwrap();
-        for _ in 0..32 {
-            std::thread::yield_now();
+            let bytes_a = fs::read(&dest_a).unwrap();
+            let bytes_b = fs::read(&dest_b).unwrap();
+            assert!(
+                load_bootstrap_mapped(flat::owned(&bytes_a), &[], tc_a, NonZeroUsize::MIN).is_ok(),
+                "round {round}: dest_a did not receive writer A's image"
+            );
+            assert!(
+                load_bootstrap_mapped(flat::owned(&bytes_a), &[], tc_b, NonZeroUsize::MIN).is_err(),
+                "round {round}: dest_a received writer B's image"
+            );
+            assert!(
+                load_bootstrap_mapped(flat::owned(&bytes_b), &[], tc_b, NonZeroUsize::MIN).is_ok(),
+                "round {round}: dest_b did not receive writer B's image"
+            );
+            assert!(
+                load_bootstrap_mapped(flat::owned(&bytes_b), &[], tc_a, NonZeroUsize::MIN).is_err(),
+                "round {round}: dest_b received writer A's image"
+            );
         }
-        assert!(!b_finished.load(Ordering::SeqCst), "writer B must wait for STAGING_LOCK before publishing onto dest_b");
-
-        staged_a.rename(&dest_a).unwrap();
-        crate::storage::page_cache::unlock(guard);
-        handle.join().unwrap();
-        assert!(b_finished.load(Ordering::SeqCst));
-
-        // Verify each destination holds its own writer's bytes, not the other's.
-        let bytes_a = fs::read(&dest_a).unwrap();
-        let bytes_b = fs::read(&dest_b).unwrap();
-        assert!(load_bootstrap_mapped(flat::owned(&bytes_a), &[], tc_a, NonZeroUsize::MIN).is_ok());
-        assert!(load_bootstrap_mapped(flat::owned(&bytes_a), &[], tc_b, NonZeroUsize::MIN).is_err());
-        assert!(load_bootstrap_mapped(flat::owned(&bytes_b), &[], tc_b, NonZeroUsize::MIN).is_ok());
-        assert!(load_bootstrap_mapped(flat::owned(&bytes_b), &[], tc_a, NonZeroUsize::MIN).is_err());
     }
 
     /// A panic while `STAGING_LOCK` is held poisons the mutex, and a subsequent `write_bootstrap`
