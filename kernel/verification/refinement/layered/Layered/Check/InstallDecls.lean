@@ -504,7 +504,7 @@ theorem IChecked.dep {inp s s' : parse.Input} {root self : U32} (hk : IChecked i
 
 theorem IChecked.dep_mono {inp s s' : parse.Input} {root self : U32} (hk : IChecked inp s)
     (hrec : s.recording_deps = true)
-    (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope)
+    (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope) (hcells : TermCellsDecode inp.t.scope)
     (h : parse.Input.check_dependencies_monotonic s root = Result.ok (.Ok (), s')) :
     IChecked inp s' ∧ RootOK inp self root := by
   sorry

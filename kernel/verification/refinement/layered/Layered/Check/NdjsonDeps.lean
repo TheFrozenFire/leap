@@ -558,7 +558,7 @@ checks only nodes below its worklist. -/
 theorem depS_loop_ok :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) out,
       parse.Input.check_dependencies_monotonic_loop_loop todo self = Result.ok out → out.1 = .Ok () →
-      TermStoreWF self.t.scope →
+      TermStoreWF self.t.scope → TermCellsDecode self.t.scope →
       ClosedS (Declared self) (termCell self.t.scope) self.stream_memo todo.val →
       out.2.1.t = self.t ∧ out.2.1.env = self.env ∧ out.2.1.views = self.views ∧
         out.2.1.recording_deps = self.recording_deps ∧ out.2.1.dependencies = self.dependencies ∧
