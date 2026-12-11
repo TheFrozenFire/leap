@@ -6040,11 +6040,11 @@ set_option maxRecDepth 100000 in
 /-- `infer_compound_loop0_step` over the twin's pure member. -/
 theorem infer_compound_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hMaskSrc : ∀ q vw e, AllReplies (LegalReply cl own) q →
+    (hMaskSrc : ∀ {G Δ en} q vw e, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.View.mask vw e).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.mask vw e).entry q = ok (res, mid) →
         nbe.View.mask vw e = ok res)
-    (hPackedSrc : ∀ q vw e, AllReplies (LegalReply cl own) q →
+    (hPackedSrc : ∀ {G Δ en} q vw e, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed vw e).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed vw e).entry q = ok (res, mid) →
         nbe.View.impl.packed vw e = ok res)
@@ -6195,7 +6195,7 @@ theorem infer_compound_loop0_stepP {W : World} {cl : PureClosures} {own : Option
         obtain ⟨maskBits, qMask, hmaskB, hs1⟩ := bind_body_ok hs1
         have hqMask : AllReplies (LegalReply cl own) qMask := by
           obtain ⟨u, rfl⟩ := body_prefix _ _ hmaskB; exact allReplies_suffix hqEvD
-        have hmask := hMaskSrc qEvD vw1 hp.b hqEvD _ _ hmaskB
+        have hmask := hMaskSrc qEvD vw1 hp.b hp1.inv hvw1 hqEvD _ _ hmaskB
         obtain ⟨i3, hi3, hs1⟩ := bind_lift_ok hs1
         have hi3Eq : i3 = maskBits &&& 1#u64 := (Result.ok_injective hi3).symm
         subst hi3Eq
@@ -6253,11 +6253,15 @@ theorem infer_compound_loop0_stepP {W : World} {cl : PureClosures} {own : Option
             ⟨G2, rErr, self2, rfl, hp2, err, rfl, hf_hp2⟩
         · have hp12 := hp1.trans hp2
           obtain ⟨⟨head_env1, self3⟩, hext, hs1⟩ := bind_lift_ok hs1
+          have hHUs2 : UsableBy (evalOrigin W Δ G.handles env1 e) (G2.handles.env head_env) := by
+            rw [hp12.ghost.envOrigin hrepH]; exact hHUs
+          obtain ⟨G3, hp3, hrepH1, hGH1⟩ := Inv.of_extend hp2.inv (hrepH.mono hp12.ext) havR
+            (hHUs2 Δ hoA) (huAv Δ hoA) hext
           obtain ⟨vwN, hvwN, hs1⟩ := bind_lift_ok hs1
           obtain ⟨hp1N, qPk, hhp1NB, hs1⟩ := bind_body_ok hs1
           have hqPk : AllReplies (LegalReply cl own) qPk := by
             obtain ⟨u, rfl⟩ := body_prefix _ _ hhp1NB; exact allReplies_suffix hqS2
-          have hhp1N := hPackedSrc qS2 vwN hp.b hqS2 _ _ hhp1NB
+          have hhp1N := hPackedSrc qS2 vwN hp.b hp3.inv hvwN hqS2 _ _ hhp1NB
           obtain ⟨hs1', hqS1Eq⟩ := MBody.evalWith_lift_ok hs1
           obtain ⟨args_len1, hsub, hs1'⟩ := bind_eq_ok hs1'
           have hargsLen1Eq : args_len1 = i1 := Result.ok_injective (hsub.symm.trans hi1)
@@ -6266,10 +6270,6 @@ theorem infer_compound_loop0_stepP {W : World} {cl : PureClosures} {own : Option
           obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
           cases Result.ok_injective hs'
           have hqS : AllReplies (LegalReply cl own) qS := hqSEq ▸ hqS1Eq ▸ hqPk
-          have hHUs2 : UsableBy (evalOrigin W Δ G.handles env1 e) (G2.handles.env head_env) := by
-            rw [hp12.ghost.envOrigin hrepH]; exact hHUs
-          obtain ⟨G3, hp3, hrepH1, hGH1⟩ := Inv.of_extend hp2.inv (hrepH.mono hp12.ext) havR
-            (hHUs2 Δ hoA) (huAv Δ hoA) hext
           have hp13 := hp12.trans hp3
           have hH1Us : UsableBy (evalOrigin W Δ G.handles env1 e) (G3.handles.env head_env1) :=
             hGH1.trans (fun Δ' hΔ' => (LocalOrigin.join_allows_refines (hHUs2 Δ' hΔ') (huAv Δ' hΔ')).1)
@@ -6353,9 +6353,9 @@ set_option maxRecDepth 100000 in
 /-- `infer_compound_loop1_step` over the twin's pure member. -/
 theorem infer_compound_loop1_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hLoop1Loop0Src : ∀ {iter self check1 env1 e p first_f first_a head hp args head_env args_len
+    (hLoop1Loop0Src : ∀ {G Δ iter self check1 env1 e p first_f first_a head hp args head_env args_len
         t idx function i e1 c args1 s s1 s2 e2 c1 s3 s4 s5 e3 c2 q res mid},
-      AllReplies (LegalReply cl own) q →
+      Inv W G Δ self → AllReplies (LegalReply cl own) q →
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound_loop1_loop0 iter self check1 env1 e p
         first_f first_a head hp args head_env args_len t idx function i e1 c args1 s s1 s2 e2 c1
         s3 s4 s5 e3 c2).eval
@@ -6364,15 +6364,15 @@ theorem infer_compound_loop1_stepP {W : World} {cl : PureClosures} {own : Option
           s3 s4 s5 e3 c2).entry q = ok (res, mid) →
       nbe.Engine.infer_compound_loop1_loop0 iter self check1 env1 e p first_f first_a head hp args
         head_env args_len t idx function i e1 c args1 s s1 s2 e2 c1 s3 s4 s5 e3 c2 = ok res)
-    (hPackedSrc : ∀ q vw e, AllReplies (LegalReply cl own) q →
+    (hPackedSrc : ∀ {G Δ en} q vw e, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed vw e).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed vw e).entry q = ok (res, mid) →
         nbe.View.impl.packed vw e = ok res)
-    (hMaskSrc : ∀ q vw e, AllReplies (LegalReply cl own) q →
+    (hMaskSrc : ∀ {G Δ en} q vw e, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.View.mask vw e).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.mask vw e).entry q = ok (res, mid) →
         nbe.View.mask vw e = ok res)
-    (hBindsUnusedSrc : ∀ q en v, AllReplies (LegalReply cl own) q →
+    (hBindsUnusedSrc : ∀ {G Δ} q en v, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.binds_unused en v).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.binds_unused en v).entry q = ok (res, mid) →
         nbe.Engine.binds_unused en v = ok res)
@@ -6471,7 +6471,7 @@ theorem infer_compound_loop1_stepP {W : World} {cl : PureClosures} {own : Option
   | none =>
     obtain ⟨i1, -, hs3⟩ := bind_lift_ok hs3
     obtain ⟨⟨e3, fn⟩, qL0, hloop0B, hs3⟩ := bind_body_ok hs3
-    have hloop0 := hLoop1Loop0Src hqTp hloop0B
+    have hloop0 := hLoop1Loop0Src hp1.inv hqTp hloop0B
     have he3 := infer_compound_loop1_loop0_eq hloop0
     have hfn := loop1_walk_node hp1.inv hloop0 heNode
     subst e3
@@ -6606,7 +6606,7 @@ theorem infer_compound_loop1_stepP {W : World} {cl : PureClosures} {own : Option
       obtain ⟨bp, qBp, hbpB, hbody⟩ := bind_body_ok hbody
       have hqBp : AllReplies (LegalReply cl own) qBp := by
         obtain ⟨u, rfl⟩ := body_prefix _ _ hbpB; exact allReplies_suffix hqS5
-      have hbp := hPackedSrc qS5 vw b hqS5 _ _ hbpB
+      have hbp := hPackedSrc qS5 vw b hp2.inv hvw hqS5 _ _ hbpB
       obtain ⟨pm, hpm, hbody⟩ := bind_lift_ok hbody
       obtain ⟨sb, hsb, hbody⟩ := bind_lift_ok hbody
       have hres : ∃ G3, EnginePost W G2 Δ self2 self3 G3 ∧
@@ -6657,7 +6657,7 @@ theorem infer_compound_loop1_stepP {W : World} {cl : PureClosures} {own : Option
           obtain ⟨bits, qM, hmaskB, hbody⟩ := bind_body_ok hbody
           have hqM : AllReplies (LegalReply cl own) qM := by
             obtain ⟨u, rfl⟩ := body_prefix _ _ hmaskB; exact allReplies_suffix hqBp
-          have hmask := hMaskSrc qBp vw1 b hqBp _ _ hmaskB
+          have hmask := hMaskSrc qBp vw1 b hp2.inv hvw1 hqBp _ _ hmaskB
           obtain ⟨i3, hi3, hbody⟩ := bind_lift_ok hbody
           have hi3Eq : i3 = bits &&& 1#u64 := (Result.ok_injective hi3).symm
           subst hi3Eq
@@ -6993,7 +6993,7 @@ theorem infer_compound_loop1_stepP {W : World} {cl : PureClosures} {own : Option
       obtain ⟨bp, qBp, hbpB, hbody⟩ := bind_body_ok hbody
       have hqBp : AllReplies (LegalReply cl own) qBp := by
         obtain ⟨u, rfl⟩ := body_prefix _ _ hbpB; exact allReplies_suffix hqS5
-      have hbp := hPackedSrc qS5 vw b hqS5 _ _ hbpB
+      have hbp := hPackedSrc qS5 vw b hp2.inv hvw hqS5 _ _ hbpB
       obtain ⟨pm, hpm, hbody⟩ := bind_lift_ok hbody
       obtain ⟨sb, hsb, hbody⟩ := bind_lift_ok hbody
       have hres : ∃ G3, EnginePost W G2 Δ self2 self3 G3 ∧
@@ -7044,7 +7044,7 @@ theorem infer_compound_loop1_stepP {W : World} {cl : PureClosures} {own : Option
           obtain ⟨bits, qM, hmaskB, hbody⟩ := bind_body_ok hbody
           have hqM : AllReplies (LegalReply cl own) qM := by
             obtain ⟨u, rfl⟩ := body_prefix _ _ hmaskB; exact allReplies_suffix hqBp
-          have hmask := hMaskSrc qBp vw1 b hqBp _ _ hmaskB
+          have hmask := hMaskSrc qBp vw1 b hp2.inv hvw1 hqBp _ _ hmaskB
           obtain ⟨i3, hi3, hbody⟩ := bind_lift_ok hbody
           have hi3Eq : i3 = bits &&& 1#u64 := (Result.ok_injective hi3).symm
           subst hi3Eq
@@ -7351,7 +7351,7 @@ theorem infer_compound_loop1_stepP {W : World} {cl : PureClosures} {own : Option
     obtain ⟨⟨bu, self3⟩, qBu, hbuB, hs6⟩ := bind_body_ok hs6
     have hqBu : AllReplies (LegalReply cl own) qBu := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hbuB; exact allReplies_suffix hqS5
-    have hbu := hBindsUnusedSrc qS5 self2 p1 hqS5 _ _ hbuB
+    have hbu := hBindsUnusedSrc qS5 self2 p1 hp2.inv hqS5 _ _ hbuB
     obtain ⟨hself3, hbuT⟩ := binds_unused_spec hp2.inv (hpR.mono hp2.ext) hbu
     subst self3
     obtain ⟨s7, qS7, hs7, hs6⟩ := MBody.evalWith_bind_ok hs6
@@ -7547,19 +7547,19 @@ set_option maxRecDepth 100000 in
 /-- `infer_compound_step` over the twin's pure member. -/
 theorem infer_compound_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hPeelSrc : ∀ q vw f n buf extra, AllReplies (LegalReply cl own) q →
+    (hPeelSrc : ∀ {G Δ en} q vw f n buf extra, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from vw f n buf extra).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from vw f n buf extra).entry q = ok (res, mid) →
         nbe.View.peel_apps_from vw f n buf extra = ok res)
-    (hMaskSrc : ∀ q vw e, AllReplies (LegalReply cl own) q →
+    (hMaskSrc : ∀ {G Δ en} q vw e, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.View.mask vw e).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.mask vw e).entry q = ok (res, mid) →
         nbe.View.mask vw e = ok res)
-    (hImaxSrc : ∀ q u a b, AllReplies (LegalReply cl own) q →
-      ∀ res mid, (Leap.Host.Twin.Body.Kernel.term.Universes.imax u a b).eval
-        (Leap.Host.Twin.Body.Kernel.term.Universes.imax u a b).entry q = ok (res, mid) →
-        term.Universes.imax u a b = ok res)
-    (hExtraSrc : ∀ q vw ix, AllReplies (LegalReply cl own) q →
+    (hImaxSrc : ∀ {G Δ} q en a b, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ res mid, (Leap.Host.Twin.Body.Kernel.term.Universes.imax en.s.u a b).eval
+        (Leap.Host.Twin.Body.Kernel.term.Universes.imax en.s.u a b).entry q = ok (res, mid) →
+        term.Universes.imax en.s.u a b = ok res)
+    (hExtraSrc : ∀ {G Δ en} q vw ix, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.View.impl.extra vw ix).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.impl.extra vw ix).entry q = ok (res, mid) →
         nbe.View.impl.extra vw ix = ok res)
@@ -7624,7 +7624,7 @@ theorem infer_compound_stepP {W : World} {cl : PureClosures} {own : Option Input
     obtain ⟨⟨⟨head, hp, args⟩, _⟩, qPeel, hpeelB, hcall⟩ := bind_body_ok hcall
     have hqPeel : AllReplies (LegalReply cl own) qPeel := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hpeelB; exact allReplies_suffix hleg
-    have hpeel := hPeelSrc q vw1 p.a 1#usize buf1 (alloc.vec.Vec.new U32) hleg _ _ hpeelB
+    have hpeel := hPeelSrc q vw1 p.a 1#usize buf1 (alloc.vec.Vec.new U32) hinv hvw1 hleg _ _ hpeelB
     obtain ⟨extra, hargsEq, hchainH, hpkH, -, -⟩ :=
       view_peel_apps_from_appChain hinv hvw1 rfl (by decide) hpeel
     have hbuf1Take : buf1.val.take 1 = [p.b] := array16_update_zero_take hbuf1
@@ -7999,7 +7999,7 @@ theorem infer_compound_stepP {W : World} {cl : PureClosures} {own : Option Input
                             obtain ⟨mb, qMb, hmbB, hs⟩ := bind_body_ok hs
                             have hqMb : AllReplies (LegalReply cl own) qMb := by
                               obtain ⟨u, rfl⟩ := body_prefix _ _ hmbB; exact allReplies_suffix hqS6
-                            have hmb := hMaskSrc qS6 vw7 hp.b hqS6 _ _ hmbB
+                            have hmb := hMaskSrc qS6 vw7 hp.b hp7.inv hvw7 hqS6 _ _ hmbB
                             obtain ⟨i5M, hi5M, hs⟩ := bind_lift_ok hs
                             have hi5MEq : i5M = mb &&& 1#u64 := (Result.ok_injective hi5M).symm
                             subst hi5MEq
@@ -8524,7 +8524,7 @@ theorem infer_compound_stepP {W : World} {cl : PureClosures} {own : Option Input
             have hl2R4 : (EngineRd self4).LvlReads l2 u2 := hRd4.symm ▸ hl2R
             have hl1R4 : (EngineRd self4).LvlReads l1 u1 := (hp3.ext.trans hp34.ext).lvl hl1R
             obtain ⟨⟨l3, u'⟩, _, himaxB, hcall⟩ := bind_body_ok hcall
-            have himax := hImaxSrc qUnd self4.s.u l1 l2 hqUnd _ _ himaxB
+            have himax := hImaxSrc qUnd self4 l1 l2 hp34.inv hqUnd _ _ himaxB
             obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
             obtain ⟨⟨v1, self5⟩, hsort, hcall'⟩ := bind_eq_ok hcall'
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
@@ -8578,7 +8578,7 @@ theorem infer_compound_stepP {W : World} {cl : PureClosures} {own : Option Input
     obtain ⟨arr, qEx, harrB, hcall⟩ := bind_body_ok hcall
     have hqEx : AllReplies (LegalReply cl own) qEx := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ harrB; exact allReplies_suffix hleg
-    have harr := hExtraSrc q vw ix hleg _ _ harrB
+    have harr := hExtraSrc q vw ix hinv hvw hleg _ _ harrB
     obtain ⟨value, hval, hcall⟩ := bind_lift_ok hcall
     obtain ⟨body, hbody, hcall⟩ := bind_lift_ok hcall
     have harr' : nbe.View.impl.extra vw p.b = ok arr := by
@@ -8820,7 +8820,7 @@ theorem infer_compound_stepP {W : World} {cl : PureClosures} {own : Option Input
     obtain ⟨arr, qEx, harrB, hcall⟩ := bind_body_ok hcall
     have hqEx : AllReplies (LegalReply cl own) qEx := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ harrB; exact allReplies_suffix hleg
-    have harr := hExtraSrc q vw ix hleg _ _ harrB
+    have harr := hExtraSrc q vw ix hinv hvw hleg _ _ harrB
     obtain ⟨n1, hn1i, hcall⟩ := bind_lift_ok hcall
     obtain ⟨idx, hidxi, hcall⟩ := bind_lift_ok hcall
     have harr' : nbe.View.impl.extra vw p.b = ok arr := by
@@ -9024,40 +9024,40 @@ theorem infer_stepP {W : World}
     (hInferC2 : ∀ q, AllReplies (LegalReply cl own) q →
       InferCompoundClosureFnSpec W (fun c en =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once.index) q (c, en)))
-    (hPackedSrc : ∀ {v idx q out}, AllReplies (LegalReply cl own) q →
+    (hPackedSrc : ∀ {G Δ en v idx q out}, Inv W G Δ en → en.view = ok v → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed v idx) q = ok out →
       nbe.View.impl.packed v idx = ok out)
-    (hImportLevelSrc : ∀ {en l q out}, AllReplies (LegalReply cl own) q →
+    (hImportLevelSrc : ∀ {G Δ en l q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.import_level en l) q = ok out →
       nbe.Engine.import_level en l = ok out)
-    (hSubstLevelSrc : ∀ {en env1 l q out}, AllReplies (LegalReply cl own) q →
+    (hSubstLevelSrc : ∀ {G Δ en env1 l q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_level en env1 l) q = ok out →
       nbe.Engine.subst_level en env1 l = ok out)
-    (hLevelAllowedSrc : ∀ {u l p q out}, AllReplies (LegalReply cl own) q →
-      bodyAt (Leap.Host.Twin.Body.Kernel.term.Universes.level_allowed u l p) q = ok out →
-      term.Universes.level_allowed u l p = ok out)
-    (hSuccSrc : ∀ {u l q out}, AllReplies (LegalReply cl own) q →
-      bodyAt (Leap.Host.Twin.Body.Kernel.term.Universes.succ u l) q = ok out →
-      term.Universes.succ u l = ok out)
-    (hConstLevelsSrc : ∀ {en e q out}, AllReplies (LegalReply cl own) q →
+    (hLevelAllowedSrc : ∀ {G Δ en l p q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      bodyAt (Leap.Host.Twin.Body.Kernel.term.Universes.level_allowed en.s.u l p) q = ok out →
+      term.Universes.level_allowed en.s.u l p = ok out)
+    (hSuccSrc : ∀ {G Δ en l q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      bodyAt (Leap.Host.Twin.Body.Kernel.term.Universes.succ en.s.u l) q = ok out →
+      term.Universes.succ en.s.u l = ok out)
+    (hConstLevelsSrc : ∀ {G Δ en e q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.const_levels en e) q = ok out →
       nbe.Engine.const_levels en e = ok out)
-    (hSubstListSrc : ∀ {en env1 ls q out}, AllReplies (LegalReply cl own) q →
+    (hSubstListSrc : ∀ {G Δ en env1 ls q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_list en env1 ls) q = ok out →
       nbe.Engine.subst_list en env1 ls = ok out)
-    (hCheckConstSrc : ∀ {en n ls q out}, AllReplies (LegalReply cl own) q →
+    (hCheckConstSrc : ∀ {G Δ en n ls q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_constant en n ls) q = ok out →
       nbe.Engine.check_constant en n ls = ok out)
-    (hKnownSrc : ∀ {en slot s q out}, AllReplies (LegalReply cl own) q →
+    (hKnownSrc : ∀ {G Δ en slot s q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en slot s) q = ok out →
       nbe.Engine.impl.known en slot s = ok out)
-    (hNamedSrc : ∀ {en n ls q out}, AllReplies (LegalReply cl own) q →
+    (hNamedSrc : ∀ {G Δ en n ls q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.named en n ls) q = ok out →
       nbe.Engine.named en n ls = ok out)
     (hStringTypeSrc : ∀ {G Δ en q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.string_type en) q = ok out →
       nbe.Engine.string_type en = ok out)
-    (hFastKeySrc : ∀ {en env1 e m q out}, AllReplies (LegalReply cl own) q →
+    (hFastKeySrc : ∀ {G Δ en env1 e m q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_inline en env1 e m) q = ok out →
       nbe.Engine.fast_key_env_inline en env1 e m = ok out) :
     ∀ q, AllReplies (LegalReply cl own) q →
@@ -9072,7 +9072,7 @@ theorem infer_stepP {W : World}
   obtain ⟨p, qP, hppT, hcall⟩ := bind_body_ok hcall
   have hqP : AllReplies (LegalReply cl own) qP := by
     obtain ⟨u, rfl⟩ := body_prefix _ _ hppT; exact allReplies_suffix hleg
-  have hpp := hPackedSrc hleg (bodyAt_of hppT)
+  have hpp := hPackedSrc hinv hvw hleg (bodyAt_of hppT)
   obtain ⟨nd0, hndW0, hB, hF, hS, hC, hA, hL, hP, hLet, hPr, hN, hStr⟩ :=
     hinv.world.packed vw e p hvw hpp
   obtain ⟨pk, hpkk, hcall⟩ := bind_lift_ok hcall
@@ -9227,13 +9227,13 @@ theorem infer_stepP {W : World}
     obtain ⟨⟨l1, self1⟩, q1, himpT, hcall⟩ := bind_body_ok hcall
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ himpT; exact allReplies_suffix hqP
-    have himp := hImportLevelSrc hqP (bodyAt_of himpT)
+    have himp := hImportLevelSrc hinv hqP (bodyAt_of himpT)
+    obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (hinv.world.levelDefined e l hndW)
+    obtain ⟨hp1, hl1, hsrc1⟩ := hinv.of_import_level_src hu himp
     obtain ⟨⟨l2, self2⟩, q2, hsubLT, hcall⟩ := bind_body_ok hcall
     have hq2 : AllReplies (LegalReply cl own) q2 := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hsubLT; exact allReplies_suffix hq1
-    have hsubL := hSubstLevelSrc hq1 (bodyAt_of hsubLT)
-    obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (hinv.world.levelDefined e l hndW)
-    obtain ⟨hp1, hl1, hsrc1⟩ := hinv.of_import_level_src hu himp
+    have hsubL := hSubstLevelSrc hp1.inv hq1 (bodyAt_of hsubLT)
     obtain ⟨hp2, hl2⟩ := hp1.inv.of_subst_level (hrep.mono hp1.ext) hl1 hsubL
     have hp12 := hp1.trans hp2
     have hsrc2 : σ.noSubst = true → LvlMatchesSrc W self2.s.u.levels l2 l := by
@@ -9245,7 +9245,7 @@ theorem infer_stepP {W : World}
       simp only [Bool.false_eq_true, ↓reduceIte]
       replace hcall := (evalWith_dite_neg (show ¬ (false = true) from Bool.false_ne_true)).symm.trans hcall
       obtain ⟨⟨l3, u'⟩, q3, hsuccT, hcall⟩ := bind_body_ok hcall
-      have hsucc := hSuccSrc hq2 (bodyAt_of hsuccT)
+      have hsucc := hSuccSrc hp2.inv hq2 (bodyAt_of hsuccT)
       obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
       obtain ⟨⟨v1, self3⟩, hsort, hcall'⟩ := bind_eq_ok hcall'
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
@@ -9260,7 +9260,7 @@ theorem infer_stepP {W : World}
       obtain ⟨b, q3, hbT, hcall⟩ := bind_body_ok hcall
       have hq3 : AllReplies (LegalReply cl own) q3 := by
         obtain ⟨u, rfl⟩ := body_prefix _ _ hbT; exact allReplies_suffix hq2
-      have hb := hLevelAllowedSrc hq2 (bodyAt_of hbT)
+      have hb := hLevelAllowedSrc hp2.inv hq2 (bodyAt_of hbT)
       cases b with
       | false =>
         replace hcall := (evalWith_dite_neg (show ¬ (false = true) from Bool.false_ne_true)).symm.trans hcall
@@ -9273,7 +9273,7 @@ theorem infer_stepP {W : World}
         replace hcall := (evalWith_dite_pos (rfl : true = true)).symm.trans hcall
         obtain ⟨hAllowU, hSrcU⟩ := Inv.of_level_allowed hp2.inv hl2 hb
         obtain ⟨⟨l3, u'⟩, q4, hsuccT, hcall⟩ := bind_body_ok hcall
-        have hsucc := hSuccSrc hq3 (bodyAt_of hsuccT)
+        have hsucc := hSuccSrc hp2.inv hq3 (bodyAt_of hsuccT)
         obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
         obtain ⟨⟨v1, self3⟩, hsort, hcall'⟩ := bind_eq_ok hcall'
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
@@ -9353,14 +9353,14 @@ theorem infer_stepP {W : World}
           obtain ⟨⟨levels1, self2⟩, qCl, hclvT, hlvlsStep⟩ := bind_body_ok hlvlsStep
           have hqCl : AllReplies (LegalReply cl own) qCl := by
             obtain ⟨u, rfl⟩ := body_prefix _ _ hclvT; exact allReplies_suffix hqP
-          have hclv := hConstLevelsSrc hqP (bodyAt_of hclvT)
+          have hclv := hConstLevelsSrc hinv hqP (bodyAt_of hclvT)
+          obtain ⟨hp1, hlv1, hsrc1⟩ := hinv.of_const_levels_src hndW hargs hclv
           obtain ⟨⟨levels2, self3⟩, qSl, hslvT, hlvlsStep⟩ := bind_body_ok hlvlsStep
           have hqSl : AllReplies (LegalReply cl own) qSl := by
             obtain ⟨u, rfl⟩ := body_prefix _ _ hslvT; exact allReplies_suffix hqCl
-          have hslv := hSubstListSrc hqCl (bodyAt_of hslvT)
+          have hslv := hSubstListSrc hp1.inv hqCl (bodyAt_of hslvT)
           obtain ⟨hlvlsStep', hqLvEq⟩ := MBody.evalWith_lift_ok hlvlsStep
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hlvlsStep')
-          obtain ⟨hp1, hlv1, hsrc1⟩ := hinv.of_const_levels_src hndW hargs hclv
           obtain ⟨hp2, hlv2⟩ := hp1.inv.of_subst_list (hrep.mono hp1.ext) hlv1 hslv
           refine ⟨hqLvEq ▸ hqSl, hp1.trans hp2, hlv2, fun hsubNone => ?_⟩
           have hns : σ.noSubst = true := (hmonoFalse rfl).2.mpr hsubNone
@@ -9389,7 +9389,7 @@ theorem infer_stepP {W : World}
           obtain ⟨⟨r0, self2⟩, qCk, hchkT, hs2⟩ := bind_body_ok hs2
           have hqCk : AllReplies (LegalReply cl own) qCk := by
             obtain ⟨u, rfl⟩ := body_prefix _ _ hchkT; exact allReplies_suffix hqLv
-          have hchk := hCheckConstSrc hqLv (bodyAt_of hchkT)
+          have hchk := hCheckConstSrc hp1.inv hqLv (bodyAt_of hchkT)
           obtain ⟨hpC, hself2, hchkOk⟩ := Inv.of_check_constant hp1.inv hlvls1 hchk
           cases r0 with
           | Err e1 =>
@@ -9515,7 +9515,7 @@ theorem infer_stepP {W : World}
         by_cases hne : (checked != en.scope) = true
         · replace hcall := (evalWith_dite_pos hne).symm.trans hcall
           obtain ⟨⟨r0, self1⟩, qCk, hchkT, hcall⟩ := bind_body_ok hcall
-          have hchk := hCheckConstSrc hqP (bodyAt_of hchkT)
+          have hchk := hCheckConstSrc hinv hqP (bodyAt_of hchkT)
           obtain ⟨hpC, hself1, hchkOk⟩ := Inv.of_check_constant hinv hlvls0 hchk
           cases r0 with
           | Err e1 =>
@@ -9586,7 +9586,7 @@ theorem infer_stepP {W : World}
     obtain ⟨⟨r0, selfK⟩, qK, hknT, hcall⟩ := bind_body_ok hcall
     have hqK : AllReplies (LegalReply cl own) qK := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hknT; exact allReplies_suffix hqP
-    have hkn := hKnownSrc hqP (bodyAt_of hknT)
+    have hkn := hKnownSrc hinv hqP (bodyAt_of hknT)
     obtain ⟨hpK, hselfK⟩ := Inv.of_known hinv hkn
     cases r0 with
     | Err e0 =>
@@ -9600,7 +9600,7 @@ theorem infer_stepP {W : World}
       have hsArrEq : sArr = Array.to_slice (Std.Array.empty Std.U32) := (Result.ok_injective hsArr).symm
       subst sArr
       obtain ⟨⟨v1, self1⟩, qNam, hnamT, hcall⟩ := bind_body_ok hcall
-      have hnam := hNamedSrc hqK (bodyAt_of hnamT)
+      have hnam := hNamedSrc hinv hqK (bodyAt_of hnamT)
       obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
       have hres : W.ReservedSafe W.known.nat natName :=
@@ -9845,7 +9845,7 @@ theorem infer_stepP {W : World}
           obtain ⟨⟨r1, self2⟩, qFk, hfkT, hcall⟩ := bind_body_ok hcall
           have hqFk : AllReplies (LegalReply cl own) qFk := by
             obtain ⟨u, rfl⟩ := body_prefix _ _ hfkT; exact allReplies_suffix hqS
-          have hfk := hFastKeySrc hqS (bodyAt_of hfkT)
+          have hfk := hFastKeySrc hp1.inv hqS (bodyAt_of hfkT)
           have hnf : ¬ HasFree W e :=
             hinv.world.packedHasFreeFalse vw e p hvw hpp (packed_meta_has_free_iff_inf hm hb)
           obtain ⟨G2, hp2, hfkOut⟩ := fast_key_env_inline_spec hp1.inv (hrep.mono hp1.ext) hallow hpk1 hm hfk
@@ -10030,10 +10030,10 @@ theorem infer_compound_loop1_1_stepP {W : World}
     (hSelf : ∀ q, AllReplies (LegalReply cl own) q →
       InferCompoundLoop1Loop1Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound_loop1_loop1.index) q (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34, a35, a36, a37, a38, a39, a40, a41, a42, a43)))
-    (hPackedSrc : ∀ {v idx q out}, AllReplies (LegalReply cl own) q →
+    (hPackedSrc : ∀ {G Δ en v idx q out}, Inv W G Δ en → en.view = ok v → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed v idx) q = ok out →
       nbe.View.impl.packed v idx = ok out)
-    (hMaskSrc : ∀ {v idx q out}, AllReplies (LegalReply cl own) q →
+    (hMaskSrc : ∀ {G Δ en v idx q out}, Inv W G Δ en → en.view = ok v → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.View.mask v idx) q = ok out →
       nbe.View.mask v idx = ok out) :
     ∀ q, AllReplies (LegalReply cl own) q →
@@ -10354,7 +10354,7 @@ theorem infer_compound_loop1_1_stepP {W : World}
   obtain ⟨bp, qBp, hbpT, hs10⟩ := bind_body_ok hs10
   have hqBp : AllReplies (LegalReply cl own) qBp := by
     obtain ⟨u, rfl⟩ := body_prefix _ _ hbpT; exact allReplies_suffix hq9
-  have hbp := hPackedSrc hq9 (bodyAt_of hbpT)
+  have hbp := hPackedSrc hp2.inv hvw hq9 (bodyAt_of hbpT)
   obtain ⟨pm, hpm, hs10⟩ := bind_lift_ok hs10
   obtain ⟨sb, hsb, hs10⟩ := bind_lift_ok hs10
   obtain ⟨s11, q11', hs11, hs10⟩ := MBody.evalWith_bind_ok hs10
@@ -10398,7 +10398,7 @@ theorem infer_compound_loop1_1_stepP {W : World}
       obtain ⟨bits, qMk, hmaskT, hs11⟩ := bind_body_ok hs11
       have hqMk : AllReplies (LegalReply cl own) qMk := by
         obtain ⟨u, rfl⟩ := body_prefix _ _ hmaskT; exact allReplies_suffix hqBp
-      have hmask := hMaskSrc hqBp (bodyAt_of hmaskT)
+      have hmask := hMaskSrc hp2.inv hvw1 hqBp (bodyAt_of hmaskT)
       obtain ⟨i4, hi4, hs11⟩ := bind_lift_ok hs11
       have hi4Eq : i4 = bits &&& 1#u64 := (Result.ok_injective hi4).symm
       subst hi4Eq
@@ -10699,10 +10699,10 @@ theorem infer_compound_loop1_2_stepP {W : World}
     (hSelf : ∀ q, AllReplies (LegalReply cl own) q →
       InferCompoundLoop1Loop2Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound_loop1_loop2.index) q (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34, a35, a36, a37, a38)))
-    (hPackedSrc : ∀ {v idx q out}, AllReplies (LegalReply cl own) q →
+    (hPackedSrc : ∀ {G Δ en v idx q out}, Inv W G Δ en → en.view = ok v → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed v idx) q = ok out →
       nbe.View.impl.packed v idx = ok out)
-    (hMaskSrc : ∀ {v idx q out}, AllReplies (LegalReply cl own) q →
+    (hMaskSrc : ∀ {G Δ en v idx q out}, Inv W G Δ en → en.view = ok v → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.View.mask v idx) q = ok out →
       nbe.View.mask v idx = ok out) :
     ∀ q, AllReplies (LegalReply cl own) q →
@@ -11060,7 +11060,7 @@ theorem infer_compound_loop1_2_stepP {W : World}
   obtain ⟨bp, qBp, hbpT, hs10⟩ := bind_body_ok hs10
   have hqBp : AllReplies (LegalReply cl own) qBp := by
     obtain ⟨u, rfl⟩ := body_prefix _ _ hbpT; exact allReplies_suffix hq9
-  have hbp := hPackedSrc hq9 (bodyAt_of hbpT)
+  have hbp := hPackedSrc hp2.inv hvw hq9 (bodyAt_of hbpT)
   obtain ⟨pm, hpm, hs10⟩ := bind_lift_ok hs10
   obtain ⟨sb, hsb, hs10⟩ := bind_lift_ok hs10
   obtain ⟨s11, q11', hs11, hs10⟩ := MBody.evalWith_bind_ok hs10
@@ -11104,7 +11104,7 @@ theorem infer_compound_loop1_2_stepP {W : World}
       obtain ⟨bits, qMk, hmaskT, hs11⟩ := bind_body_ok hs11
       have hqMk : AllReplies (LegalReply cl own) qMk := by
         obtain ⟨u, rfl⟩ := body_prefix _ _ hmaskT; exact allReplies_suffix hqBp
-      have hmask := hMaskSrc hqBp (bodyAt_of hmaskT)
+      have hmask := hMaskSrc hp2.inv hvw1 hqBp (bodyAt_of hmaskT)
       obtain ⟨i4, hi4, hs11⟩ := bind_lift_ok hs11
       have hi4Eq : i4 = bits &&& 1#u64 := (Result.ok_injective hi4).symm
       subst hi4Eq

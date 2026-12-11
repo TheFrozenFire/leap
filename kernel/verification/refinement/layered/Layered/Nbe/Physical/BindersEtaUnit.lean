@@ -1991,11 +1991,11 @@ set_option maxRecDepth 100000 in
 /-- `conv_pis_loop_step` over the twin's pure member. -/
 theorem conv_pis_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hSameClosureSrc : ∀ q en a b, AllReplies (LegalReply cl own) q →
+    (hSameClosureSrc : ∀ {G Δ} q en a b, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_closure en a b).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_closure en a b).entry q = ok (v, mid) →
         nbe.Engine.same_closure en a b = ok v)
-    (hBindsUnusedSrc : ∀ q en v, AllReplies (LegalReply cl own) q →
+    (hBindsUnusedSrc : ∀ {G Δ} q en v, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.binds_unused en v).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.binds_unused en v).entry q = ok (res, mid) →
         nbe.Engine.binds_unused en v = ok res)
@@ -2034,7 +2034,7 @@ theorem conv_pis_loop_stepP {W : World} {cl : PureClosures} {own : Option InputI
     obtain ⟨⟨rSc, e1⟩, qSc, hscB, h2⟩ := bind_body_ok h
     have hqSc : AllReplies (LegalReply cl own) qSc := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hscB; exact allReplies_suffix hleg
-    have hsc := hSameClosureSrc q en v v1 hleg _ _ hscB
+    have hsc := hSameClosureSrc q en v v1 hinv hleg _ _ hscB
     obtain ⟨hpSc, hokSc, hfiSc, hscSound⟩ := Inv.of_same_closure hinv hvR hv1R hsc
     cases rSc with
     | Err eSc =>
@@ -2175,7 +2175,7 @@ theorem conv_pis_loop_stepP {W : World} {cl : PureClosures} {own : Option InputI
                 obtain ⟨⟨b2, e5⟩, qBu1, hbu1B, h_after_bu1⟩ := bind_body_ok h_after_s
                 have hqBu1 : AllReplies (LegalReply cl own) qBu1 := by
                   obtain ⟨u, rfl⟩ := body_prefix _ _ hbu1B; exact allReplies_suffix hqS
-                have hbu1 := hBindsUnusedSrc qS e4 v hqS _ _ hbu1B
+                have hbu1 := hBindsUnusedSrc qS e4 v hp14.inv hqS _ _ hbu1B
                 obtain ⟨he5Eq, hbu1Av⟩ := binds_unused_spec hp14.inv hvR4 hbu1
                 subst e5
                 obtain ⟨s1, qS1, hs1, h_after_s1⟩ := MBody.evalWith_bind_ok h_after_bu1
@@ -2193,7 +2193,7 @@ theorem conv_pis_loop_stepP {W : World} {cl : PureClosures} {own : Option InputI
                     obtain ⟨⟨b3, e5'⟩, qBu2, hbu2B, hs1⟩ := bind_body_ok hs1
                     have hqBu2 : AllReplies (LegalReply cl own) qBu2 := by
                       obtain ⟨u, rfl⟩ := body_prefix _ _ hbu2B; exact allReplies_suffix hqBu1
-                    have hbu2 := hBindsUnusedSrc qBu1 e4 v1 hqBu1 _ _ hbu2B
+                    have hbu2 := hBindsUnusedSrc qBu1 e4 v1 hp14.inv hqBu1 _ _ hbu2B
                     obtain ⟨he5'Eq, hbu2Av⟩ := binds_unused_spec hp14.inv hv1R4 hbu2
                     subst e5'
                     cases b3 with
@@ -2533,7 +2533,7 @@ set_option maxRecDepth 100000 in
 /-- `conv_lambdas_loop_step` over the twin's pure member. -/
 theorem conv_lambdas_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hSameClosureSrc : ∀ q en a b, AllReplies (LegalReply cl own) q →
+    (hSameClosureSrc : ∀ {G Δ} q en a b, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_closure en a b).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_closure en a b).entry q = ok (v, mid) →
         nbe.Engine.same_closure en a b = ok v)
@@ -2582,7 +2582,7 @@ theorem conv_lambdas_loop_stepP {W : World} {cl : PureClosures} {own : Option In
     obtain ⟨⟨rSc, e1⟩, qSc, hscB, h2⟩ := bind_body_ok h
     have hqSc : AllReplies (LegalReply cl own) qSc := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hscB; exact allReplies_suffix hleg
-    have hsc := hSameClosureSrc q en v v1 hleg _ _ hscB
+    have hsc := hSameClosureSrc q en v v1 hinv hleg _ _ hscB
     obtain ⟨hpSc, hokSc, hfiSc, hscSound⟩ := Inv.of_same_closure hinv hvR hv1R hsc
     cases rSc with
     | Err eSc =>
@@ -3652,11 +3652,11 @@ set_option maxRecDepth 100000 in
 /-- `conv_structure_eta_step` over the twin's pure member. -/
 theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hDeclSrc : ∀ q en n, AllReplies (LegalReply cl own) q →
+    (hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (v, mid) →
         nbe.Engine.decl en n = ok v)
-    (hNonrecSrc : ∀ q vw ind, AllReplies (LegalReply cl own) q →
+    (hNonrecSrc : ∀ {G Δ en} q vw ind, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.View.nonrec_structure vw ind).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.nonrec_structure vw ind).entry q = ok (v, mid) →
         nbe.View.nonrec_structure vw ind = ok v)
@@ -3701,7 +3701,7 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
           obtain ⟨⟨rDecl, enD⟩, qD, hrDeclB, h⟩ := bind_body_ok h
           have hqD : AllReplies (LegalReply cl own) qD := by
             obtain ⟨u, rfl⟩ := body_prefix _ _ hrDeclB; exact allReplies_suffix hleg
-          have hrDecl := hDeclSrc q en c hleg _ _ hrDeclB
+          have hrDecl := hDeclSrc q en c hinv hleg _ _ hrDeclB
           obtain ⟨hpD, hokD⟩ := hinv.of_decl hrDecl
           cases rDecl with
           | Err _ =>
@@ -3723,7 +3723,7 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
               obtain ⟨bNr, qNr, hbNrB, h⟩ := bind_body_ok h
               have hqNr : AllReplies (LegalReply cl own) qNr := by
                 obtain ⟨u, rfl⟩ := body_prefix _ _ hbNrB; exact allReplies_suffix hqD
-              have hbNr := hNonrecSrc qD vw induct hqD _ _ hbNrB
+              have hbNr := hNonrecSrc qD vw induct hinv hvw hqD _ _ hbNrB
               cases bNr with
               | false =>
                 obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
@@ -3902,11 +3902,11 @@ set_option maxRecDepth 100000 in
 /-- `conv_unit_step` over the twin's pure member. -/
 theorem conv_unit_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hDeclSrc : ∀ q en n, AllReplies (LegalReply cl own) q →
+    (hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (v, mid) →
         nbe.Engine.decl en n = ok v)
-    (hNonrecSrc : ∀ q vw ind, AllReplies (LegalReply cl own) q →
+    (hNonrecSrc : ∀ {G Δ en} q vw ind, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.View.nonrec_structure vw ind).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.nonrec_structure vw ind).entry q = ok (v, mid) →
         nbe.View.nonrec_structure vw ind = ok v)
@@ -3988,7 +3988,7 @@ theorem conv_unit_stepP {W : World} {cl : PureClosures} {own : Option InputId} {
                 obtain ⟨bNr, qNr, hbNrB, h⟩ := bind_body_ok h
                 have hqNr : AllReplies (LegalReply cl own) qNr := by
                   obtain ⟨u, rfl⟩ := body_prefix _ _ hbNrB; exact allReplies_suffix hq2
-                have hbNr := hNonrecSrc q2 vw2 ind hq2 _ _ hbNrB
+                have hbNr := hNonrecSrc q2 vw2 ind hp2.inv hvw2 hq2 _ _ hbNrB
                 cases bNr with
                 | false =>
                   obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
@@ -3999,7 +3999,7 @@ theorem conv_unit_stepP {W : World} {cl : PureClosures} {own : Option InputId} {
                   obtain ⟨⟨rDeclI, enI⟩, qDI, hrDeclIB, h⟩ := bind_body_ok h
                   have hqDI : AllReplies (LegalReply cl own) qDI := by
                     obtain ⟨u, rfl⟩ := body_prefix _ _ hrDeclIB; exact allReplies_suffix hqNr
-                  have hrDeclI := hDeclSrc qNr e2 ind hqNr _ _ hrDeclIB
+                  have hrDeclI := hDeclSrc qNr e2 ind hp2.inv hqNr _ _ hrDeclIB
                   obtain ⟨hpI, hokI⟩ := hp2.inv.of_decl hrDeclI
                   cases rDeclI with
                   | Err _ =>
@@ -4046,7 +4046,7 @@ theorem conv_unit_stepP {W : World} {cl : PureClosures} {own : Option InputId} {
                         obtain ⟨⟨rDeclC, enC⟩, qDC, hrDeclCB, h⟩ := bind_body_ok h
                         have hqDC : AllReplies (LegalReply cl own) qDC := by
                           obtain ⟨u, rfl⟩ := body_prefix _ _ hrDeclCB; exact allReplies_suffix hqDI
-                        have hrDeclC := hDeclSrc qDI e2 ctor hqDI _ _ hrDeclCB
+                        have hrDeclC := hDeclSrc qDI e2 ctor hp2.inv hqDI _ _ hrDeclCB
                         obtain ⟨hpC, hokC⟩ := hp2.inv.of_decl hrDeclC
                         cases rDeclC with
                         | Err _ =>

@@ -170,12 +170,12 @@ theorem const_type_stepP {W : World} {c : PureClosures} {o : Option InputId}
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
           (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (out, q') →
       AllReplies (LegalReply c o) q → nbe.Engine.decl en n = ok out)
-    (hUniv : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {env1 : env.Environment} {n : U32}
+    (hUniv : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : U32}
         {i i' : Usize} {out} {q q' : Cursor pureSignature},
       Inv W G Δ en →
-      (Leap.Host.Twin.Body.Kernel.error.universe_arity env1 n i i').eval
-          (Leap.Host.Twin.Body.Kernel.error.universe_arity env1 n i i').entry q = ok (out, q') →
-      AllReplies (LegalReply c o) q → error.universe_arity env1 n i i' = ok out)
+      (Leap.Host.Twin.Body.Kernel.error.universe_arity en.env n i i').eval
+          (Leap.Host.Twin.Body.Kernel.error.universe_arity en.env n i i').entry q = ok (out, q') →
+      AllReplies (LegalReply c o) q → error.universe_arity en.env n i i' = ok out)
     (hSubst : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : U32} {levels : nbe.List} {out}
         {q q' : Cursor pureSignature},
       Inv W G Δ en →
@@ -873,16 +873,16 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     (hClosure : ∀ q, AllReplies (LegalReply cl own) q →
       ValueTypeClosureSpec W (fun f en =>
         atCursor (cc Twin.Body.Kernel.nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.index) q (f, en)))
-    (hSucc : ∀ {u l q out}, AllReplies (LegalReply cl own) q →
-      bodyAt (Twin.Body.Kernel.term.Universes.succ u l) q = ok out →
-        term.Universes.succ u l = ok out)
-    (hKnown : ∀ {en n text q out}, AllReplies (LegalReply cl own) q →
+    (hSucc : ∀ {G Δ en l q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      bodyAt (Twin.Body.Kernel.term.Universes.succ en.s.u l) q = ok out →
+        term.Universes.succ en.s.u l = ok out)
+    (hKnown : ∀ {G Δ en n text q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Twin.Body.Kernel.nbe.Engine.impl.known en n text) q = ok out →
         nbe.Engine.impl.known en n text = ok out)
-    (hNamed : ∀ {en n slice q out}, AllReplies (LegalReply cl own) q →
+    (hNamed : ∀ {G Δ en n slice q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Twin.Body.Kernel.nbe.Engine.named en n slice) q = ok out →
         nbe.Engine.named en n slice = ok out)
-    (hString : ∀ {en q out}, AllReplies (LegalReply cl own) q →
+    (hString : ∀ {G Δ en q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Twin.Body.Kernel.nbe.Engine.string_type en) q = ok out →
         nbe.Engine.string_type en = ok out) :
     ∀ q, AllReplies (LegalReply cl own) q →
@@ -971,7 +971,7 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     | sort hsv' hl =>
       rw [hsv] at hsv'; cases hsv'
       obtain ⟨⟨l1, u1⟩, _, succRun, h⟩ := bind_body_ok h
-      have hsucc := hSucc hq (bodyAt_of succRun)
+      have hsucc := hSucc hinv hq (bodyAt_of succRun)
       obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
       obtain ⟨⟨v3, self1⟩, hsort, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -986,7 +986,7 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     | nat hsv' _ =>
       rw [hsv] at hsv'; cases hsv'
       obtain ⟨⟨r0, self0⟩, mid, knownRun, h⟩ := bind_body_ok h
-      have hr0 := hKnown hq (bodyAt_of knownRun)
+      have hr0 := hKnown hinv hq (bodyAt_of knownRun)
       have legalMid : AllReplies (LegalReply cl own) mid := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ knownRun
         exact allReplies_suffix hq
@@ -1002,7 +1002,7 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         obtain ⟨slice, hs, h⟩ := bind_lift_ok h
         cases Result.ok_injective hs
         obtain ⟨⟨v3, self1⟩, _, namedRun, h⟩ := bind_body_ok h
-        have hnamed := hNamed legalMid (bodyAt_of namedRun)
+        have hnamed := hNamed hinv legalMid (bodyAt_of namedRun)
         obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         have hres : W.ReservedSafe W.known.nat val := by
@@ -1019,7 +1019,7 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     cases hread with
     | str hsv' =>
       rw [hsv] at hsv'; cases hsv'
-      obtain ⟨G1, hp1, hstrOut⟩ := string_type_step hinv (hString hq (bodyAt_of (MBody.evalWith_ofBody_ok h)))
+      obtain ⟨G1, hp1, hstrOut⟩ := string_type_step hinv (hString hinv hq (bodyAt_of (MBody.evalWith_ofBody_ok h)))
       refine ⟨G1, hp1, ?_⟩
       cases r with
       | Err _ => receipt

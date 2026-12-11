@@ -1171,12 +1171,12 @@ theorem checked_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
     (hCC2 : ∀ q, AllReplies (LegalReply cl own) q →
       CheckedTypeClosure2Spec W (fun c p =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index) q (c, p)))
-    (hLevelAllowedSrc : ∀ {u l p q out}, AllReplies (LegalReply cl own) q →
-      bodyAt (Leap.Host.Twin.Body.Kernel.term.Universes.level_allowed u l p) q = ok out →
-      term.Universes.level_allowed u l p = ok out)
-    (hImaxSrc : ∀ {u l1 l2 q out}, AllReplies (LegalReply cl own) q →
-      bodyAt (Leap.Host.Twin.Body.Kernel.term.Universes.imax u l1 l2) q = ok out →
-      term.Universes.imax u l1 l2 = ok out)
+    (hLevelAllowedSrc : ∀ {G Δ en l p q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      bodyAt (Leap.Host.Twin.Body.Kernel.term.Universes.level_allowed en.s.u l p) q = ok out →
+      term.Universes.level_allowed en.s.u l p = ok out)
+    (hImaxSrc : ∀ {G Δ en l1 l2 q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      bodyAt (Leap.Host.Twin.Body.Kernel.term.Universes.imax en.s.u l1 l2) q = ok out →
+      term.Universes.imax en.s.u l1 l2 = ok out)
     (hStringTypeSrc : ∀ {G Δ en q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.string_type en) q = ok out →
       nbe.Engine.string_type en = ok out) :
@@ -1446,7 +1446,7 @@ theorem checked_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
               subst hr3Spec
               obtain ⟨u2, bt, hl2, hevBt, hwhBt⟩ := hccOut
               obtain ⟨⟨lImax, uImax⟩, q5, himaxT, hcall⟩ := bind_body_ok hcall
-              have himax := hImaxSrc hq4 (bodyAt_of himaxT)
+              have himax := hImaxSrc hpUnd.inv hq4 (bodyAt_of himaxT)
               obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
               obtain ⟨⟨v2, en5⟩, hsort, hcall'⟩ := bind_eq_ok hcall'
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
@@ -1558,7 +1558,7 @@ theorem checked_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
             subst hr2Spec
             obtain ⟨u2, B, bt, hl2, hevInst, hevBt, hwhBt⟩ := hccOut
             obtain ⟨⟨lImax, uImax⟩, q4, himaxT, hcall⟩ := bind_body_ok hcall
-            have himax := hImaxSrc hq3 (bodyAt_of himaxT)
+            have himax := hImaxSrc hpUnd.inv hq3 (bodyAt_of himaxT)
             obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
             obtain ⟨⟨v2, en4⟩, hsort, hcall'⟩ := bind_eq_ok hcall'
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
@@ -1599,7 +1599,7 @@ theorem checked_type_closure_stepP {W : World} {cl : PureClosures} {own : Option
       obtain ⟨b, q1, hbT, hcall⟩ := bind_body_ok hcall
       have hq1 : AllReplies (LegalReply cl own) q1 := by
         obtain ⟨u', rfl⟩ := body_prefix _ _ hbT; exact allReplies_suffix hleg
-      have hb := hLevelAllowedSrc hleg (bodyAt_of hbT)
+      have hb := hLevelAllowedSrc hinv hleg (bodyAt_of hbT)
       cases b with
       | false =>
         dsimp only [Bool.false_eq_true, ↓reduceDIte] at hcall

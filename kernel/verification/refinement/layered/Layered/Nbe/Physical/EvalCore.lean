@@ -360,7 +360,7 @@ theorem eval_compound_stepP {W : World} {c : PureClosures} {own : Option InputId
       ProjectSpec W (fun x1 x2 x3 x4 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.project.index) q (x1, x2, x3, x4)))
     (hExtra : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {vw : nbe.View} {idx : U32} {out}
         {q q' : Cursor pureSignature},
-      Inv W G Δ en →
+      Inv W G Δ en → en.view = ok vw →
       (Leap.Host.Twin.Body.Kernel.nbe.View.impl.extra vw idx).eval
           (Leap.Host.Twin.Body.Kernel.nbe.View.impl.extra vw idx).entry q = ok (out, q') →
       AllReplies (LegalReply c own) q → nbe.View.impl.extra vw idx = ok out) :
@@ -439,7 +439,7 @@ theorem eval_compound_stepP {W : World} {c : PureClosures} {own : Option InputId
       exact (Result.ok_injective haidx).symm
     subst haidxv
     obtain ⟨s1, q2, hextT, h⟩ := bind_body_ok h
-    have hextr : nbe.View.impl.extra vw p.b = ok s1 := hExtra hinv hextT hleg
+    have hextr : nbe.View.impl.extra vw p.b = ok s1 := hExtra hinv hvw hextT hleg
     have hleg2 : AllReplies (LegalReply c own) q2 := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hextT; exact allReplies_suffix hleg
     obtain ⟨value, hv, h⟩ := bind_lift_ok h
@@ -467,7 +467,7 @@ theorem eval_compound_stepP {W : World} {c : PureClosures} {own : Option InputId
       exact (Result.ok_injective haidx).symm
     subst haidxv
     obtain ⟨s1, q2, hextT, h⟩ := bind_body_ok h
-    have hextr : nbe.View.impl.extra vw p.b = ok s1 := hExtra hinv hextT hleg
+    have hextr : nbe.View.impl.extra vw p.b = ok s1 := hExtra hinv hvw hextT hleg
     have hleg2 : AllReplies (LegalReply c own) q2 := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hextT; exact allReplies_suffix hleg
     obtain ⟨n1, hn1, h⟩ := bind_lift_ok h
@@ -647,13 +647,13 @@ theorem eval_let_loop_stepP {W : World} {cl : PureClosures} {own : Option InputI
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_under_args.index) q (x1, x2, x3, x4)))
     (hPacked : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {vw : nbe.View} {e : U32} {out}
         {q q' : Cursor pureSignature},
-      Inv W G Δ en →
+      Inv W G Δ en → en.view = ok vw →
       (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed vw e).eval
           (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed vw e).entry q = ok (out, q') →
       AllReplies (LegalReply cl own) q → nbe.View.impl.packed vw e = ok out)
     (hExtra : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {vw : nbe.View} {idx : U32} {out}
         {q q' : Cursor pureSignature},
-      Inv W G Δ en →
+      Inv W G Δ en → en.view = ok vw →
       (Leap.Host.Twin.Body.Kernel.nbe.View.impl.extra vw idx).eval
           (Leap.Host.Twin.Body.Kernel.nbe.View.impl.extra vw idx).entry q = ok (out, q') →
       AllReplies (LegalReply cl own) q → nbe.View.impl.extra vw idx = ok out) :
@@ -689,7 +689,7 @@ theorem eval_let_loop_stepP {W : World} {cl : PureClosures} {own : Option InputI
     dsimp only at h
     obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
     obtain ⟨pb, q3, hpbT, h⟩ := bind_body_ok h
-    have hpb : nbe.View.impl.packed vw body = ok pb := hPacked hp1.inv hpbT hq2
+    have hpb : nbe.View.impl.packed vw body = ok pb := hPacked hp1.inv hvw hpbT hq2
     have hq3 : AllReplies (LegalReply cl own) q3 := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hpbT; exact allReplies_suffix hq2
     obtain ⟨ndB, hndBW, -, -, -, -, -, -, -, hLetB, -, -, -⟩ := hp1.inv.world.packed vw body pb hvw hpb
@@ -713,7 +713,7 @@ theorem eval_let_loop_stepP {W : World} {cl : PureClosures} {own : Option InputI
         exact (Result.ok_injective hai).symm
       subst haiv
       obtain ⟨aArr, q4, hextT, h⟩ := bind_body_ok h
-      have hextr : nbe.View.impl.extra vw pb.b = ok aArr := hExtra hp1.inv hextT hq3
+      have hextr : nbe.View.impl.extra vw pb.b = ok aArr := hExtra hp1.inv hvw hextT hq3
       have hq4 : AllReplies (LegalReply cl own) q4 := by
         obtain ⟨u, rfl⟩ := body_prefix _ _ hextT; exact allReplies_suffix hq3
       obtain ⟨nv, hnv, h⟩ := bind_lift_ok h

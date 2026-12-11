@@ -533,7 +533,7 @@ theorem string_list_stepP {W : World} {c : PureClosures} {own : Option InputId}
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.string_list_loop.index) q (x1, x2, x3, x4, x5, x6)))
     (hStrLit : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {vw : nbe.View} {e : U32} {out}
         {q q' : Cursor pureSignature},
-      Inv W G Δ en →
+      Inv W G Δ en → en.view = ok vw →
       (Leap.Host.Twin.Body.Kernel.nbe.View.str_literal vw e).eval
           (Leap.Host.Twin.Body.Kernel.nbe.View.str_literal vw e).entry q = ok (out, q') →
       AllReplies (LegalReply c own) q → nbe.View.str_literal vw e = ok out)
@@ -568,7 +568,7 @@ theorem string_list_stepP {W : World} {c : PureClosures} {own : Option InputId}
   rw [hvw] at hvw2
   cases Result.ok_injective hvw2
   obtain ⟨s1, q2, hstrT, h⟩ := bind_body_ok h
-  have hstr : nbe.View.str_literal vw e = ok s1 := hStrLit hinv hstrT hleg
+  have hstr : nbe.View.str_literal vw e = ok s1 := hStrLit hinv hvw hstrT hleg
   have hleg2 : AllReplies (LegalReply c own) q2 := by
     obtain ⟨u, rfl⟩ := body_prefix _ _ hstrT; exact allReplies_suffix hleg
   obtain ⟨chIt, hchIt, h⟩ := bind_lift_ok h

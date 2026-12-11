@@ -2017,19 +2017,19 @@ set_option maxRecDepth 100000 in
 /-- `iota_step` over the twin's pure member. -/
 theorem iota_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hDeclSrc : ∀ q en n, AllReplies (LegalReply cl own) q →
+    (hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (v, mid) →
         nbe.Engine.decl en n = ok v)
-    (hNatCtorSrc : ∀ q en v, AllReplies (LegalReply cl own) q →
+    (hNatCtorSrc : ∀ {G Δ} q en v, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_constructor en v).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_constructor en v).entry q = ok (res, mid) →
         nbe.Engine.nat_constructor en v = ok res)
-    (hPosSrc : ∀ q u l, AllReplies (LegalReply cl own) q →
-      ∀ v mid, (Leap.Host.Twin.Body.Kernel.term.Universes.positive u l).eval
-        (Leap.Host.Twin.Body.Kernel.term.Universes.positive u l).entry q = ok (v, mid) →
-        term.Universes.positive u l = ok v)
-    (hSubstRootSrc : ∀ q en n lvls, AllReplies (LegalReply cl own) q →
+    (hPosSrc : ∀ {G Δ} q en l, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ v mid, (Leap.Host.Twin.Body.Kernel.term.Universes.positive en.s.u l).eval
+        (Leap.Host.Twin.Body.Kernel.term.Universes.positive en.s.u l).entry q = ok (v, mid) →
+        term.Universes.positive en.s.u l = ok v)
+    (hSubstRootSrc : ∀ {G Δ} q en n lvls, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n lvls).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n lvls).entry q = ok (res, mid) →
         nbe.Engine.subst_root en n lvls = ok res)
@@ -2086,7 +2086,7 @@ theorem iota_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
   obtain ⟨⟨rDecl, en1⟩, qD, hrDeclB, h⟩ := bind_body_ok h
   have hqD : AllReplies (LegalReply cl own) qD := by
     obtain ⟨u, rfl⟩ := body_prefix _ _ hrDeclB; exact allReplies_suffix hleg
-  have hrDecl := hDeclSrc q en n hleg _ _ hrDeclB
+  have hrDecl := hDeclSrc q en n hinv hleg _ _ hrDeclB
   obtain ⟨hpD, hokD⟩ := hinv.of_decl hrDecl
   cases rDecl with
   | Err e =>
@@ -2337,7 +2337,7 @@ theorem iota_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
                     obtain ⟨⟨r2, self4⟩, qNc, hncB, hs4⟩ := bind_body_ok hs4
                     have hqNc : AllReplies (LegalReply cl own) qNc := by
                       obtain ⟨u, rfl⟩ := body_prefix _ _ hncB; exact allReplies_suffix hqWh
-                    have hnc := hNatCtorSrc qWh self3 val1 hqWh _ _ hncB
+                    have hnc := hNatCtorSrc qWh self3 val1 hp3.inv hqWh _ _ hncB
                     obtain ⟨G4, hp4, hncPost⟩ := Inv.of_nat_constructor hp3.inv hm3R hnc
                     obtain ⟨hs4', hqS4Eq⟩ := MBody.evalWith_lift_ok hs4
                     cases r2 with
@@ -2468,7 +2468,7 @@ theorem iota_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
                               obtain ⟨⟨rCtor, en6⟩, qCtor, hrCtorB, h⟩ := bind_body_ok h
                               have hqCtor : AllReplies (LegalReply cl own) qCtor := by
                                 obtain ⟨u, rfl⟩ := body_prefix _ _ hrCtorB; exact allReplies_suffix hqS4
-                              have hrCtor := hDeclSrc qS4 self4 c hqS4 _ _ hrCtorB
+                              have hrCtor := hDeclSrc qS4 self4 c hp4.inv hqS4 _ _ hrCtorB
                               obtain ⟨hpC, hokC⟩ := hp4.inv.of_decl hrCtor
                               cases rCtor with
                               | Err e =>
@@ -2641,7 +2641,7 @@ theorem iota_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
                                                   obtain ⟨pos, qPos, hposB, hs7⟩ := bind_body_ok hs7
                                                   have hqPos : AllReplies (LegalReply cl own) qPos := by
                                                     obtain ⟨u, rfl⟩ := body_prefix _ _ hposB; exact allReplies_suffix hqVsl
-                                                  have hpos := hPosSrc qVsl self7.s.u val5 hqVsl _ _ hposB
+                                                  have hpos := hPosSrc qVsl self7 val5 hp7.inv hqVsl _ _ hposB
                                                   obtain ⟨s11, hs11, hs7_after_s11⟩ := bind_lift_ok hs7
                                                   have hs11Post :
                                                       (∀ res1 enX, s11 = .inr (res1, enX) →
@@ -2878,7 +2878,7 @@ theorem iota_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
                                             obtain ⟨⟨rSr, self5⟩, qSr, hsrB, h_after_sr⟩ := bind_body_ok h_after_s7
                                             have hqSr : AllReplies (LegalReply cl own) qSr := by
                                               obtain ⟨u, rfl⟩ := body_prefix _ _ hsrB; exact allReplies_suffix hqS7
-                                            have hsr := hSubstRootSrc qS7 en8 n levels hqS7 _ _ hsrB
+                                            have hsr := hSubstRootSrc qS7 en8 n levels hp48.inv hqS7 _ _ hsrB
                                             obtain ⟨G9, hp9, hsrPost⟩ := Inv.of_subst_root hp48.inv hdi
                                               (lvlsReads_mono_iq hlvls hp08.ext) hlenUs hsr
                                             have hp09 := hp08.trans hp9
@@ -2990,15 +2990,15 @@ set_option maxRecDepth 100000 in
 /-- `quot_step` over the twin's pure member. -/
 theorem quot_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hViewClassSrc : ∀ q vw n, AllReplies (LegalReply cl own) q →
+    (hViewClassSrc : ∀ {G Δ en} q vw n, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.View.class vw n).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.class vw n).entry q = ok (v, mid) →
         nbe.View.class vw n = ok v)
-    (hPosSrc : ∀ q u l, AllReplies (LegalReply cl own) q →
-      ∀ v mid, (Leap.Host.Twin.Body.Kernel.term.Universes.positive u l).eval
-        (Leap.Host.Twin.Body.Kernel.term.Universes.positive u l).entry q = ok (v, mid) →
-        term.Universes.positive u l = ok v)
-    (hLevelEqSrc : ∀ q en a b, AllReplies (LegalReply cl own) q →
+    (hPosSrc : ∀ {G Δ} q en l, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ v mid, (Leap.Host.Twin.Body.Kernel.term.Universes.positive en.s.u l).eval
+        (Leap.Host.Twin.Body.Kernel.term.Universes.positive en.s.u l).entry q = ok (v, mid) →
+        term.Universes.positive en.s.u l = ok v)
+    (hLevelEqSrc : ∀ {G Δ} q en a b, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq en a b).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq en a b).entry q = ok (v, mid) →
         nbe.Engine.level_eq en a b = ok v)
@@ -3038,7 +3038,7 @@ theorem quot_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
   obtain ⟨c0, qCls, hc0B, h⟩ := bind_body_ok h
   have hqCls : AllReplies (LegalReply cl own) qCls := by
     obtain ⟨u, rfl⟩ := body_prefix _ _ hc0B; exact allReplies_suffix hleg
-  have hc0 := hViewClassSrc q vw n hleg _ _ hc0B
+  have hc0 := hViewClassSrc q vw n hinv hvw hleg _ _ hc0B
   have hc0Eq : c0 = c := (hinv.world.cls vw n c0 hvw hc0).trans hcls.1
   subst c0
   obtain ⟨major_index, hmajIdx, h⟩ := bind_lift_ok h
@@ -3174,7 +3174,7 @@ theorem quot_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
                             obtain ⟨bPos, qPos, hbPosB, hs2⟩ := bind_body_ok hs2
                             have hqPos : AllReplies (LegalReply cl own) qPos := by
                               obtain ⟨u, rfl⟩ := body_prefix _ _ hbPosB; exact allReplies_suffix hqWh
-                            have hbPos := hPosSrc qWh self1.s.u level1 hqWh _ _ hbPosB
+                            have hbPos := hPosSrc qWh self1 level1 hp1.inv hqWh _ _ hbPosB
                             cases bPos with
                             | false =>
                               replace hs2 := (evalWith_dite_neg (by decide : ¬ (false = true))).symm.trans hs2
@@ -3280,7 +3280,7 @@ theorem quot_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
                                   obtain ⟨⟨la1, self3⟩, qLeq, hleqB, hlvlAg⟩ := bind_body_ok hlvlAg
                                   have hqLeq : AllReplies (LegalReply cl own) qLeq := by
                                     obtain ⟨u, rfl⟩ := body_prefix _ _ hleqB; exact allReplies_suffix hqSP
-                                  have hleq := hLevelEqSrc qSP self1 uMk level1 hqSP _ _ hleqB
+                                  have hleq := hLevelEqSrc qSP self1 uMk level1 hp1.inv hqSP _ _ hleqB
                                   obtain ⟨hlvlAg', hqLvlEq⟩ := MBody.evalWith_lift_ok hlvlAg
                                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hlvlAg')
                                   obtain ⟨hp2, hsound, _⟩ := Inv.of_level_eq hp1.inv hlmR hl1R hleq

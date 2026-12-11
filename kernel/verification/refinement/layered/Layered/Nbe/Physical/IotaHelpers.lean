@@ -3046,14 +3046,14 @@ theorem structure_eta_stepP {W : World} {cl : PureClosures} {own : Option InputI
     (hApply : ∀ q, AllReplies (LegalReply cl own) q →
       ApplyManySpec W (fun en v args =>
         atCursor (cc Twin.Body.Kernel.nbe.Engine.apply_many.index) q (en, v, args)))
-    (hNonrecSrc : ∀ {vw n q out}, AllReplies (LegalReply cl own) q →
+    (hNonrecSrc : ∀ {G Δ en vw n q out}, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       bodyAt (Twin.Body.Kernel.nbe.View.nonrec_structure vw n) q = ok out →
         nbe.View.nonrec_structure vw n = ok out)
     (hDeclSrc : ∀ {G Δ en n q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Twin.Body.Kernel.nbe.Engine.decl en n) q = ok out → nbe.Engine.decl en n = ok out)
-    (hPositiveSrc : ∀ {t l q out}, AllReplies (LegalReply cl own) q →
-      bodyAt (Twin.Body.Kernel.term.Terms.positive t l) q = ok out → term.Terms.positive t l = ok out)
-    (hPositiveInstSrc : ∀ {en l params ls q out}, AllReplies (LegalReply cl own) q →
+    (hPositiveSrc : ∀ {G Δ en l q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      bodyAt (Twin.Body.Kernel.term.Terms.positive en.t l) q = ok out → term.Terms.positive en.t l = ok out)
+    (hPositiveInstSrc : ∀ {G Δ en l params ls q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Twin.Body.Kernel.nbe.Engine.positive_instance en l params ls) q = ok out →
         nbe.Engine.positive_instance en l params ls = ok out)
     (hConstantSrc : ∀ {G Δ en n ls q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
@@ -3073,7 +3073,7 @@ theorem structure_eta_stepP {W : World} {cl : PureClosures} {own : Option InputI
   | Neutral majorHead majorSp =>
     obtain ⟨vw, hvw, startRun⟩ := bind_lift_ok startRun
     obtain ⟨bNonrec, qN, nonrecRun, h⟩ := bind_body_ok startRun
-    have hbNonrec := hNonrecSrc hq (bodyAt_of nonrecRun)
+    have hbNonrec := hNonrecSrc hinv hvw hq (bodyAt_of nonrecRun)
     have legalN : AllReplies (LegalReply cl own) qN := by
       obtain ⟨front, rfl⟩ := body_prefix _ _ nonrecRun
       exact allReplies_suffix hq
@@ -3303,7 +3303,7 @@ theorem structure_eta_stepP {W : World} {cl : PureClosures} {own : Option InputI
                               | false =>
                                 replace hs2 := (evalWith_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans hs2
                                 obtain ⟨b2, q2, positiveRun, hs2⟩ := bind_body_ok hs2
-                                have hb2 := hPositiveSrc legalS1 (bodyAt_of positiveRun)
+                                have hb2 := hPositiveSrc hp3.inv legalS1 (bodyAt_of positiveRun)
                                 have legal₂ : AllReplies (LegalReply cl own) q2 := by
                                   obtain ⟨front, rfl⟩ := body_prefix _ _ positiveRun
                                   exact allReplies_suffix legalS1
@@ -3324,7 +3324,7 @@ theorem structure_eta_stepP {W : World} {cl : PureClosures} {own : Option InputI
                                 | false =>
                                   replace hs3 := (evalWith_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans hs3
                                   obtain ⟨b3, _, positiveInstRun, hs3⟩ := bind_body_ok hs3
-                                  have hb3 := hPositiveInstSrc legal₂ (bodyAt_of positiveInstRun)
+                                  have hb3 := hPositiveInstSrc hp3.inv legal₂ (bodyAt_of positiveInstRun)
                                   obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok hs3
                                   cases b3 with
                                   | true =>

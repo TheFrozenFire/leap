@@ -1595,7 +1595,7 @@ set_option maxRecDepth 100000 in
 /-- `telescope_signature_step` over the twin's pure member. -/
 theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hLevelEqSrc : ∀ q en a b, AllReplies (LegalReply cl own) q →
+    (hLevelEqSrc : ∀ {G Δ} q en a b, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq en a b).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq en a b).entry q = ok (v, mid) →
         nbe.Engine.level_eq en a b = ok v)
@@ -1645,7 +1645,7 @@ theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option 
       obtain ⟨⟨b0, self2⟩, q2, hleq0T, h⟩ := bind_body_ok h
       have hq2 : AllReplies (LegalReply cl own) q2 := by
         obtain ⟨u, rfl⟩ := body_prefix _ _ hleq0T; exact allReplies_suffix hq1
-      have hleq0 := hLevelEqSrc q1 self1 l0 0#u32 hq1 _ _ hleq0T
+      have hleq0 := hLevelEqSrc q1 self1 l0 0#u32 hp1.inv hq1 _ _ hleq0T
       obtain ⟨hp2, _, _⟩ := Inv.of_level_eq hp1.inv hu0R (LvlEval.zero_of_wf hp1.inv.levels) hleq0
       have hp12 := hp1.trans hp2
       obtain ⟨⟨self3, sig1⟩, qSig1, hsig1, hRest⟩ := MBody.evalWith_bind_ok h
@@ -1738,7 +1738,7 @@ theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option 
               obtain ⟨⟨b2, self7⟩, q6, hleqDT, h⟩ := bind_body_ok h
               have hq6 : AllReplies (LegalReply cl own) q6 := by
                 obtain ⟨u, rfl⟩ := body_prefix _ _ hleqDT; exact allReplies_suffix hq5
-              have hleqD := hLevelEqSrc q5 self6 val3 0#u32 hq5 _ _ hleqDT
+              have hleqD := hLevelEqSrc q5 self6 val3 0#u32 hp6.inv hq5 _ _ hleqDT
               obtain ⟨hp7, hleqTrue, _⟩ := Inv.of_level_eq hp6.inv huDR (LvlEval.zero_of_wf hp6.inv.levels) hleqD
               have hp17 := hp16.trans hp7
               obtain ⟨sig2, hsig2, h⟩ := bind_lift_ok h
@@ -1842,14 +1842,14 @@ set_option maxRecDepth 100000 in
 /-- `declared_signature_step` over the twin's pure member. -/
 theorem declared_signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hDeclSrc : ∀ q en n, AllReplies (LegalReply cl own) q →
+    (hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (v, mid) →
         nbe.Engine.decl en n = ok v)
-    (hParamLevelsSrc : ∀ q u ps, AllReplies (LegalReply cl own) q →
-      ∀ v mid, (Leap.Host.Twin.Body.Kernel.term.Universes.param_levels u ps).eval
-        (Leap.Host.Twin.Body.Kernel.term.Universes.param_levels u ps).entry q = ok (v, mid) →
-        term.Universes.param_levels u ps = ok v)
+    (hParamLevelsSrc : ∀ {G Δ} q en ps, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ v mid, (Leap.Host.Twin.Body.Kernel.term.Universes.param_levels en.s.u ps).eval
+        (Leap.Host.Twin.Body.Kernel.term.Universes.param_levels en.s.u ps).entry q = ok (v, mid) →
+        term.Universes.param_levels en.s.u ps = ok v)
     (hConstType : ∀ q, AllReplies (LegalReply cl own) q →
       ConstTypeSpec W (fun en n lvls =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.const_type.index) q (en, n, lvls)))
@@ -1867,7 +1867,7 @@ theorem declared_signature_stepP {W : World} {cl : PureClosures} {own : Option I
   obtain ⟨⟨rDecl, en1⟩, q1, hrDeclT, h⟩ := bind_body_ok h
   have hq1 : AllReplies (LegalReply cl own) q1 := by
     obtain ⟨u, rfl⟩ := body_prefix _ _ hrDeclT; exact allReplies_suffix hleg
-  have hrDecl := hDeclSrc q en n hleg _ _ hrDeclT
+  have hrDecl := hDeclSrc q en n hinv hleg _ _ hrDeclT
   obtain ⟨hpD, hokD⟩ := hinv.of_decl hrDecl
   cases rDecl with
   | Err e =>
@@ -1885,7 +1885,7 @@ theorem declared_signature_stepP {W : World} {cl : PureClosures} {own : Option I
     obtain ⟨⟨levels, u'⟩, q2, hplT, h⟩ := bind_body_ok h
     have hq2 : AllReplies (LegalReply cl own) q2 := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hplT; exact allReplies_suffix hq1
-    have hpl := hParamLevelsSrc q1 en.s.u (alloc.vec.Vec.deref d.params) hq1 _ _ hplT
+    have hpl := hParamLevelsSrc q1 en (alloc.vec.Vec.deref d.params) hinv hq1 _ _ hplT
     obtain ⟨hp1, hplReads⟩ := Inv.of_param_levels hinv hpl
     obtain ⟨⟨l, self1⟩, hlist, h⟩ := bind_lift_ok h
     have hplReads' : List.Forall₂ (EngineRd { en with s := { en.s with u := u' } }).LvlReads
@@ -1932,7 +1932,7 @@ set_option maxRecDepth 100000 in
 /-- `signature_step` over the twin's pure member. -/
 theorem signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hAbsentSrc : ∀ q en n, AllReplies (LegalReply cl own) q →
+    (hAbsentSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_arguments en n).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_arguments en n).entry q = ok (v, mid) →
         nbe.Engine.absent_arguments en n = ok v)
@@ -1964,7 +1964,7 @@ theorem signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {
     cases r1 with
     | Ok sig =>
       obtain ⟨⟨absMask, self2⟩, q2, habsT, h2⟩ := bind_body_ok h
-      have habs := hAbsentSrc q1 self1 n hq1 _ _ habsT
+      have habs := hAbsentSrc q1 self1 n hp1.inv hq1 _ _ habsT
       obtain ⟨hself2Eq, habsSound⟩ := Inv.of_absent_arguments hp1.inv habs
       rw [hself2Eq] at h2
       obtain ⟨h2', _⟩ := MBody.evalWith_lift_ok h2
@@ -1992,7 +1992,7 @@ theorem signature_stepP {W : World} {cl : PureClosures} {own : Option InputId} {
           have hsig0Arg := sig_default_eq hsig0
           obtain ⟨⟨absMask, self2⟩, q2, habsT, h3⟩ := bind_body_ok h2
           have hpN := EnginePost.of_failure (o := none) hp1.inv
-          have habs := hAbsentSrc q1 { self1 with failure := none } n hq1 _ _ habsT
+          have habs := hAbsentSrc q1 { self1 with failure := none } n hpN.inv hq1 _ _ habsT
           obtain ⟨hself2Eq, habsSound⟩ := Inv.of_absent_arguments hpN.inv habs
           rw [hself2Eq] at h3
           obtain ⟨h3', _⟩ := MBody.evalWith_lift_ok h3

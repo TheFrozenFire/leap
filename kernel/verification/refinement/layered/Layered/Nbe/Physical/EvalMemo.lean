@@ -1148,12 +1148,12 @@ theorem eval_under_args_mut_stepP {W : World} {cl : PureClosures} {own : Option 
     (hKeyed : ∀ q, AllReplies (LegalReply cl own) q →
       ScopedEvalSpec W (fun en env1 body bp =>
         atCursor (cc Twin.Body.Kernel.nbe.Engine.eval_memo_keyed.index) q (en, env1, body, bp)))
-    (hPackedSrc : ∀ {vw body q out}, AllReplies (LegalReply cl own) q →
+    (hPackedSrc : ∀ {G Δ en vw body q out}, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       bodyAt (Twin.Body.Kernel.nbe.View.impl.packed vw body) q = ok out →
         nbe.View.impl.packed vw body = ok out)
-    (hMaskSrc : ∀ {storage bp q out}, AllReplies (LegalReply cl own) q →
-      bodyAt (Twin.Body.Kernel.scope_backend.Storage.mask_from_packed storage bp) q = ok out →
-        scope_backend.Storage.mask_from_packed storage bp = ok out) :
+    (hMaskSrc : ∀ {G Δ en bp q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      bodyAt (Twin.Body.Kernel.scope_backend.Storage.mask_from_packed en.t.scope bp) q = ok out →
+        scope_backend.Storage.mask_from_packed en.t.scope bp = ok out) :
     ∀ q, AllReplies (LegalReply cl own) q →
       EvalUnderArgsMutSpec W (fun en env1 pushed n body =>
         atCursor (fun arg => (evalUnderArgsMutMember arg).evalWith cc (evalUnderArgsMutMember arg).entry)
@@ -1168,7 +1168,7 @@ theorem eval_under_args_mut_stepP {W : World} {cl : PureClosures} {own : Option 
     rw [← hlenEq, List.length_take, Nat.min_eq_left hnLe]
   obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
   obtain ⟨bp, qP, packedRun, h⟩ := bind_body_ok h
-  have hbp := hPackedSrc hq (bodyAt_of packedRun)
+  have hbp := hPackedSrc hinv hvw hq (bodyAt_of packedRun)
   have legalP : AllReplies (LegalReply cl own) qP := by
     obtain ⟨front, rfl⟩ := body_prefix _ _ packedRun
     exact allReplies_suffix hq
@@ -1403,7 +1403,7 @@ theorem eval_under_args_mut_stepP {W : World} {cl : PureClosures} {own : Option 
             | false =>
               replace htm := (evalWith_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans htm
               obtain ⟨m1, _, maskRun, htm⟩ := bind_body_ok htm
-              have hm1 := hMaskSrc legalP (bodyAt_of maskRun)
+              have hm1 := hMaskSrc hinv legalP (bodyAt_of maskRun)
               obtain ⟨htm, _⟩ := MBody.evalWith_lift_ok htm
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htm)
               exact ⟨rfl, fun hne => hinv.world.packedMask vw body bp m1 hvw hbp hm1 hne⟩

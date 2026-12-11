@@ -1096,7 +1096,7 @@ theorem ty_pi_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     (hWhnf : ∀ q, AllReplies (LegalReply cl own) q →
       WhnfSpec W (fun en v =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index) q (en, v)))
-    (hPackedSrc : ∀ {vw e q out}, AllReplies (LegalReply cl own) q →
+    (hPackedSrc : ∀ {G Δ en vw e q out}, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed vw e) q = ok out →
       nbe.View.impl.packed vw e = ok out) :
     ∀ q, AllReplies (LegalReply cl own) q →
@@ -1121,7 +1121,7 @@ theorem ty_pi_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     obtain ⟨p, q1, hpT, hs⟩ := bind_body_ok hs
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hpT; exact allReplies_suffix hleg
-    have hp := hPackedSrc hleg (bodyAt_of hpT)
+    have hp := hPackedSrc hinv hvw hleg (bodyAt_of hpT)
     obtain ⟨hs', hq0Eq⟩ := MBody.evalWith_lift_ok hs
     subst hq0Eq
     obtain ⟨pk, hpk, hs'⟩ := bind_eq_ok hs'
@@ -1239,7 +1239,7 @@ theorem pi_apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     (hInstantiate : ∀ q, AllReplies (LegalReply cl own) q →
       InstantiateSpec W (fun en p a =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate.index) q (en, p, a)))
-    (hPackedSrc : ∀ {vw e q out}, AllReplies (LegalReply cl own) q →
+    (hPackedSrc : ∀ {G Δ en vw e q out}, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       bodyAt (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed vw e) q = ok out →
       nbe.View.impl.packed vw e = ok out) :
     ∀ q, AllReplies (LegalReply cl own) q →
@@ -1323,7 +1323,7 @@ theorem pi_apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     have hoa := LocalOrigin.join_allows_refines hallowO hallowA
     obtain ⟨vw, hvw, h1⟩ := bind_lift_ok h1
     obtain ⟨bp, q1, hbpT, h1⟩ := bind_body_ok h1
-    have hbp := hPackedSrc hleg (bodyAt_of hbpT)
+    have hbp := hPackedSrc hinv hvw hleg (bodyAt_of hbpT)
     obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h1
     obtain ⟨pm, hpm, h'⟩ := bind_eq_ok h'
     obtain ⟨sb, hsb, h'⟩ := bind_eq_ok h'

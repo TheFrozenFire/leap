@@ -1348,8 +1348,8 @@ theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option Inpu
       ConstTypeSpec W (fun en n levels => atCursor (cc Twin.Body.Kernel.nbe.Engine.const_type.index) q (en, n, levels)))
     (hDeclSrc : ∀ {G Δ en n q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       bodyAt (Twin.Body.Kernel.nbe.Engine.decl en n) q = ok out → nbe.Engine.decl en n = ok out)
-    (hLevelEqSrc : ∀ {t a b q out}, AllReplies (LegalReply cl own) q →
-      bodyAt (Twin.Body.Kernel.universe.Terms.level_eq t a b) q = ok out → universe.Terms.level_eq t a b = ok out)
+    (hLevelEqSrc : ∀ {G Δ en a b q out}, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      bodyAt (Twin.Body.Kernel.universe.Terms.level_eq en.t a b) q = ok out → universe.Terms.level_eq en.t a b = ok out)
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
       ProjTypeLoop0Spec W (fun iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1
           i3 v1 result i4 b2 b3 opt params1 indices1 result1 prop ty start
@@ -1540,7 +1540,7 @@ theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option Inpu
                           | true =>
                             replace hs1 := (evalWith_dite_pos (p := ((true : Bool) = true)) rfl).symm.trans hs1
                             obtain ⟨b2, qLvl, lvlRun, hs1⟩ := bind_body_ok hs1
-                            have hb2 := hLevelEqSrc legalGuard (bodyAt_of lvlRun)
+                            have hb2 := hLevelEqSrc hp1.inv legalGuard (bodyAt_of lvlRun)
                             have legalLvl : AllReplies (LegalReply cl own) qLvl := by
                               obtain ⟨front, rfl⟩ := body_prefix _ _ lvlRun
                               exact allReplies_suffix legalGuard

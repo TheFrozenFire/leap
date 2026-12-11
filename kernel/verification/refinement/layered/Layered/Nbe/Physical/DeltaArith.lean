@@ -1656,11 +1656,11 @@ private noncomputable abbrev definitionMember :=
 set_option maxRecDepth 100000 in
 /-- `definition_step` over the twin's pure member. -/
 theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (hDeclSrc : ∀ q en n, AllReplies (LegalReply cl own) q →
+    (hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (v, mid) →
         nbe.Engine.decl en n = ok v)
-    (hSubstRootSrc : ∀ q en n ls, AllReplies (LegalReply cl own) q →
+    (hSubstRootSrc : ∀ {G Δ} q en n ls, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n ls).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root en n ls).entry q = ok (v, mid) →
         nbe.Engine.subst_root en n ls = ok v)
@@ -1690,7 +1690,7 @@ theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
     obtain ⟨⟨rd, en1⟩, q1, hrdT, hcall⟩ := bind_body_ok hcall
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hrdT; exact allReplies_suffix hleg
-    have hrd := hDeclSrc q en n hleg _ _ hrdT
+    have hrd := hDeclSrc q en n hinv hleg _ _ hrdT
     obtain ⟨hpD, hokD⟩ := hinv.of_decl hrd
     cases rd with
     | Err e =>
@@ -1757,7 +1757,7 @@ theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
               obtain ⟨⟨r1, self1⟩, q2, hsrT, hcall⟩ := bind_body_ok hcall
               have hq2 : AllReplies (LegalReply cl own) q2 := by
                 obtain ⟨u, rfl⟩ := body_prefix _ _ hsrT; exact allReplies_suffix hq1
-              have hsr := hSubstRootSrc q1 en n lvls hq1 _ _ hsrT
+              have hsr := hSubstRootSrc q1 en n lvls hinv hq1 _ _ hsrT
               obtain ⟨G1, hp1, hsrOut⟩ := Inv.of_subst_root hinv hdi hlvls hlen hsr
               cases r1 with
               | Err e =>
@@ -2683,11 +2683,11 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
     {n : U32} {us : List Lvl} {a0 a1 : CVal} {v0 v1 : nbe.V}
     {op : native.Op} {x y : Nat} {yes : Bool}
     {r : core.result.Result (Option nbe.V) nbe.Fail} {q rest : Cursor pureSignature}
-    (hKnownSrc : ∀ q en o nm, AllReplies (LegalReply cl own) q →
+    (hKnownSrc : ∀ {G Δ} q en o nm, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en o nm).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en o nm).entry q = ok (v, mid) →
         nbe.Engine.impl.known en o nm = ok v)
-    (hNamedSrc : ∀ q en n ls, AllReplies (LegalReply cl own) q →
+    (hNamedSrc : ∀ {G Δ} q en n ls, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.named en n ls).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.named en n ls).entry q = ok (v, mid) →
         nbe.Engine.named en n ls = ok v)
@@ -2739,7 +2739,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
     obtain ⟨⟨r1, en3⟩, q1, hr1T, hcall⟩ := bind_body_ok hcall
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hr1T; exact allReplies_suffix hq
-    have hr1 := hKnownSrc q en2 en2.known.bool_true (toStr "Bool.true") hq _ _ hr1T
+    have hr1 := hKnownSrc q en2 en2.known.bool_true (toStr "Bool.true") hp02.inv hq _ _ hr1T
     obtain ⟨hp3, hok3⟩ := hp02.inv.of_known hr1
     cases r1 with
     | Err e =>
@@ -2751,7 +2751,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
       subst en3
       obtain ⟨s3, hs3, hcall⟩ := bind_lift_ok hcall
       obtain ⟨⟨v3, self3⟩, q2, hnmT, hcall⟩ := bind_body_ok hcall
-      have hnm := hNamedSrc q1 en2 val1 s3 hq1 _ _ hnmT
+      have hnm := hNamedSrc q1 en2 val1 s3 hp02.inv hq1 _ _ hnmT
       obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
       have hs3Eq : s3 = Array.to_slice (Std.Array.empty Std.U32) := (Result.ok_injective hs3).symm
@@ -2774,7 +2774,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
     obtain ⟨⟨r1, en3⟩, q1, hr1T, hcall⟩ := bind_body_ok hcall
     have hq1 : AllReplies (LegalReply cl own) q1 := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hr1T; exact allReplies_suffix hq
-    have hr1 := hKnownSrc q en2 en2.known.bool_false (toStr "Bool.false") hq _ _ hr1T
+    have hr1 := hKnownSrc q en2 en2.known.bool_false (toStr "Bool.false") hp02.inv hq _ _ hr1T
     obtain ⟨hp3, hok3⟩ := hp02.inv.of_known hr1
     cases r1 with
     | Err e =>
@@ -2786,7 +2786,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
       subst en3
       obtain ⟨s3, hs3, hcall⟩ := bind_lift_ok hcall
       obtain ⟨⟨v3, self3⟩, q2, hnmT, hcall⟩ := bind_body_ok hcall
-      have hnm := hNamedSrc q1 en2 val1 s3 hq1 _ _ hnmT
+      have hnm := hNamedSrc q1 en2 val1 s3 hp02.inv hq1 _ _ hnmT
       obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
       have hs3Eq : s3 = Array.to_slice (Std.Array.empty Std.U32) := (Result.ok_injective hs3).symm
@@ -2812,15 +2812,15 @@ set_option maxRecDepth 100000 in
 /-- `native_arithmetic_step` over the twin's pure member. -/
 theorem native_arithmetic_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hNameSrc : ∀ q vw n, AllReplies (LegalReply cl own) q →
+    (hNameSrc : ∀ {G Δ en} q vw n, Inv W G Δ en → en.view = ok vw → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.View.name vw n).eval
         (Leap.Host.Twin.Body.Kernel.nbe.View.name vw n).entry q = ok (v, mid) →
         nbe.View.name vw n = ok v)
-    (hKnownSrc : ∀ q en o nm, AllReplies (LegalReply cl own) q →
+    (hKnownSrc : ∀ {G Δ} q en o nm, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en o nm).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en o nm).entry q = ok (v, mid) →
         nbe.Engine.impl.known en o nm = ok v)
-    (hNamedSrc : ∀ q en n ls, AllReplies (LegalReply cl own) q →
+    (hNamedSrc : ∀ {G Δ} q en n ls, Inv W G Δ en → AllReplies (LegalReply cl own) q →
       ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.named en n ls).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.named en n ls).entry q = ok (v, mid) →
         nbe.Engine.named en n ls = ok v)
@@ -2866,7 +2866,7 @@ theorem native_arithmetic_stepP {W : World} {cl : PureClosures} {own : Option In
     obtain ⟨sName, qNm, hsNameT, hcall⟩ := bind_body_ok hcall
     have hqNm : AllReplies (LegalReply cl own) qNm := by
       obtain ⟨u, rfl⟩ := body_prefix _ _ hsNameT; exact allReplies_suffix hqOff
-    have hsName := hNameSrc qOff vw n hqOff _ _ hsNameT
+    have hsName := hNameSrc qOff vw n hinv hvw hqOff _ _ hsNameT
     obtain ⟨oOp, hoOp, hcall⟩ := bind_lift_ok hcall
     cases oOp with
     | none =>
