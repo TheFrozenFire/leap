@@ -97,6 +97,36 @@ theorem storage.Map.overlay_entry_src {m : storage.Map env.NameKey U32} {key : e
   | none => dsimp only at h ⊢; exact (body_lift_ok h).1
   | some value => dsimp only at h ⊢; exact (body_lift_ok h).1
 
+/-- A returning pure run of `Map::entry` on a cursor of legal replies gives the source equation. At the kernel's one
+instantiation its reads are `Map::overlay_entry` (the callee in two of the three arms); `local_entry` reaches no site. -/
+theorem storage.Map.entry_src {m : storage.Map env.NameKey U32} {key : env.NameKey}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : storage.Entry env.NameKey U32 × (storage.Entry env.NameKey U32 → storage.Map env.NameKey U32)}
+    (hfm : ∀ fm, m.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.storage.Map.entry.NameKey_U32_CloneU32_PairNameKeyU32 m key).eval
+      (Leap.Host.Twin.Body.Kernel.storage.Map.entry.NameKey_U32_CloneU32_PairNameKeyU32 m key).entry q =
+      ok (r, rest)) :
+    storage.Map.entry env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone core.clone.CloneU32
+      PairNameKeyU32.Insts.Leap_kernelStoragePageRecord m key = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.storage.Map.entry.NameKey_U32_CloneU32_PairNameKeyU32.eq_body] at h
+  unfold storage.Map.entry
+  by_cases hb : (core.option.Option.is_none m.flat) = true
+  · replace h := (body_dite_pos hb).symm.trans h
+    simp only [hb, ↓reduceIte]
+    by_cases hb1 : (core.option.Option.is_none m.undo) = true
+    · replace h := (body_dite_pos hb1).symm.trans h
+      simp only [hb1, ↓reduceIte]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hb1).symm.trans h
+      simp only [hb1]
+      exact storage.Map.overlay_entry_src hfm hq h
+  · replace h := (body_dite_neg hb).symm.trans h
+    simp only [hb]
+    exact storage.Map.overlay_entry_src hfm hq h
+
 end Leap.Host.Transfer
 
 end
