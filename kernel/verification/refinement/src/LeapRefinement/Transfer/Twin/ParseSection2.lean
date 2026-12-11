@@ -52,6 +52,43 @@ theorem parse.Input.clique_complete_src {self : parse.Input} {own : Option Input
     rw [hidx', bind_ok]
     exact (body_lift_ok h).1
 
+/-- A returning pure run of the `ns_lex_order` sort-key closure on a cursor of legal replies gives the source
+equation: three lifts, one `Arena::index` of the names arena (which is the closure's own capture), and a site-free
+tail. -/
+theorem
+    parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut_src
+    {c : parse.ns_lex_order.closure} {args : Usize × parse.Job} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : (U64 × Str × Usize) × parse.ns_lex_order.closure}
+    (hw : ArenaWF c)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut c args).eval
+      (Leap.Host.Twin.Body.Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut c args).entry q =
+      ok (r, rest)) :
+    parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut c args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut.eq_body] at h
+  unfold parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut
+  obtain ⟨i, job⟩ := args
+  show (do let c1 ← lift (alloc.sync.Arc.deref job.context)
+           let d ← lift (alloc.sync.Arc.deref job.decl)
+           let i1 ← lift (UScalar.cast .Usize d.name)
+           let a ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+             alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c i1
+           let s ← lift (alloc.sync.Arc.as_ref a)
+           let s1 ← parse.ns_key s
+           ok ((c1.generation, s1, i), c)) = ok r
+  obtain ⟨a, c1, h⟩ := body_bind_lift_ok h
+  rw [c1, bind_ok]
+  obtain ⟨a1, c2, h⟩ := body_bind_lift_ok h
+  rw [c2, bind_ok]
+  obtain ⟨a2, c3, h⟩ := body_bind_lift_ok h
+  rw [c3, bind_ok]
+  obtain ⟨a3, mid, hidx, h⟩ := body_bind_ok h
+  have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord c a2 = ok a3 :=
+    arena_index_transfer .ArcStr hw.base hq hidx
+  rw [hidx', bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
