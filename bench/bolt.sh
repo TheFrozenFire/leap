@@ -23,7 +23,8 @@ esac
 bin=$repo/elab/target/measure/leap-elab
 # run.sh runs from the checkout's top, as remote-run runs it, and copies the binary it measures from target/measure.
 (cd "$repo" && perf record -q -e cycles:u -F 1999 -o "$out/perf.data" -- bench/memory-milestone/run.sh leap slice "$out/train")
-perf2bolt-18 -nl -p "$out/perf.data" -o "$out/leap-$variant.fdata" "$bin" > "$out/perf2bolt.log" 2>&1
+# run.sh's copy of the binary is gone when perf records its build ids at the end: the samples match by its name.
+perf2bolt-18 -nl -ignore-build-id -p "$out/perf.data" -o "$out/leap-$variant.fdata" "$bin" > "$out/perf2bolt.log" 2>&1
 rm -f "$out/perf.data"
 llvm-bolt-18 "$bin" -o "$out/leap-elab.bolt" -data="$out/leap-$variant.fdata" -reorder-blocks=ext-tsp -reorder-functions=hfsort+ \
   -split-functions -split-all-cold -split-eh -dyno-stats > "$out/bolt.log" 2>&1
