@@ -296,11 +296,11 @@ private theorem Run.nonDraw_step (hH : WellBehavedHost H) (r : Run b H)
     (hcur : cursorFor owner (r.log.take j) = cursorFor owner (r.log.take p_cur) ++ q)
     {hs hs' : List (WorkHandle × parse.Work)}
     (hpool : PoolStep hs ⟨key, arg, val, tk⟩ hs')
-    (hlives : ∀ hw ∈ hs, ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.p_mx < p_cur)
+    (hlives : ∀ hw ∈ hs, ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.mutexPos < p_cur)
     (ownerInput : Option InputId) :
     ∃ p_next, p_cur ≤ p_next ∧ p_next ≤ j ∧
       cursorFor owner (r.log.take j) = cursorFor owner (r.log.take p_next) ++ mid ∧
-      (∀ hw ∈ hs', ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.p_mx < p_next) ∧
+      (∀ hw ∈ hs', ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.mutexPos < p_next) ∧
       (∀ d : Draws, ReplyOK pureSessionProgram.closures ownerInput
         ⟨d, hs, none, none⟩ ⟨key, arg, val, tk⟩ ⟨d, hs', none, none⟩) := by
   have hq_suf : q <:+ cursorFor owner (r.log.take j) := ⟨cursorFor owner (r.log.take p_cur), hcur.symm⟩
@@ -394,7 +394,7 @@ private theorem Run.simpleReplies_of_noTarget (hH : WellBehavedHost H) (r : Run 
       StepsTo ((coarseEntry c0 a0).body.expand Twin.fineOp).step
         (.caller (coarseEntry c0 a0).body.entry) (cursorFor owner (r.log.take p_cur)) (.caller f) [] →
       PoolSteps hs cs [] →
-      (∀ hw ∈ hs, ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.p_mx < p_cur) →
+      (∀ hw ∈ hs, ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.mutexPos < p_cur) →
       SimpleReplies pureSessionProgram.closures none ⟨base, hs, none, none⟩ cs ⟨base, [], none, none⟩ := by
   generalize hrest : ([] : Cursor Generated.signature) = rest at hreal
   induction hreal with
@@ -468,7 +468,7 @@ private theorem Run.simpleReplies_of_draws (hH : WellBehavedHost H) (r : Run b H
       StepsTo ((coarseEntry c0 a0).body.expand Twin.fineOp).step
         (.caller (coarseEntry c0 a0).body.entry) (cursorFor owner (r.log.take p_cur)) (.caller f) [] →
       PoolSteps hs cs [] →
-      (∀ hw ∈ hs, ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.p_mx < p_cur) →
+      (∀ hw ∈ hs, ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.mutexPos < p_cur) →
       SimpleReplies pureSessionProgram.closures (some iid) ⟨base, hs, none, none⟩ cs
         ⟨draws.reverse ++ base, [], none, none⟩ := by
   generalize hrest : ([] : Cursor Generated.signature) = rest at hreal
@@ -513,7 +513,7 @@ private theorem Run.simpleReplies_of_draws (hH : WellBehavedHost H) (r : Run b H
         subst hs₁
         obtain ⟨ans, t', rfl, rfl⟩ := nextCheckpoint_fine run
         obtain ⟨p_next, h1, h2, -, hrem⟩ := cursorFor_advance owner r.log pre_op hpj hj (hq_eq ▸ hcur)
-        have hlives' : ∀ hw ∈ hs, ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.p_mx < p_next := fun hw hhw => by
+        have hlives' : ∀ hw ∈ hs, ∃ lh : LiveHandle r owner c0 a0 hw.1 hw.2, lh.mutexPos < p_next := fun hw hhw => by
           obtain ⟨lh, hlt⟩ := hlives hw hhw; exact ⟨lh, by omega⟩
         cases hans : replyDraw ans with
         | none =>
@@ -586,7 +586,7 @@ theorem Run.simpleStep (hH : WellBehavedHost H) (r : Run b H) (hc : r.WellBehave
     simp only [List.take_zero, cursorFor, List.filterMap_nil]
     exact .refl _ _
   have hlives0 : ∀ hw ∈ ([] : List (WorkHandle × parse.Work)),
-      ∃ lh : LiveHandle r owner c a hw.1 hw.2, lh.p_mx < 0 := fun _ h => by cases h
+      ∃ lh : LiveHandle r owner c a hw.1 hw.2, lh.mutexPos < 0 := fun _ h => by cases h
   refine SimpleStep.intro (SessionArgs.toSimple c a) cs (SessionWriteback.toSimple c a ret out) none hargs hpure ?_ hleave
   change SimpleReplies pureSessionProgram.closures (Call.targetInput c)
     ⟨r.drawsBefore k, [], none, none⟩ cs
