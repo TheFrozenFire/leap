@@ -1131,7 +1131,7 @@ private theorem rep_after_term_builder {s : parse.Input} {t' : term.Terms}
       ⟨hholder hcf.baseHolder, hcf.constant⟩⟩
   · rintro ⟨htf, hkf, hp, hrows, hm, hc, hj⟩
     obtain ⟨hp', hm', hc', hj'⟩ := rep_phys_after_refused_query hp hm hc hj
-      hpf'.terms hpf'.termNames hext.1 hpf'.unpacked hpf'.freshBase hpf'.unleased
+      hpf'.terms hpf'.termNames hext.1 hpf'.unpacked hpf'.freshBase hpf'.unleased hpf'.hintBasesUnpacked
     have hrows' : RepRows s' k g := hrows.of_arenasExtend hext hrows.envRows
     exact ⟨htf, hkf, hp', hrows', hm', hc', hj'⟩
 

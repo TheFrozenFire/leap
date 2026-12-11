@@ -3176,7 +3176,7 @@ private theorem terms_backing_of_universes {t t' : term.Terms}
     (scope : t'.scope = t.scope) : TermsBackingKept t t' := by
   obtain ⟨levelLease, levelBase, mapLease, mapFlat⟩ := keep
   unfold TermsBackingKept
-  simp only [scope, levelLease, levelBase, mapLease, mapFlat, and_self]
+  simp [scope, levelLease, levelBase, mapLease, mapFlat]
 
 private theorem backing_of_store_eq {a b : term.Terms}
     (scope : b.scope = a.scope) (levels : b.u = a.u) : TermsBackingKept a b := by
@@ -4999,10 +4999,11 @@ theorem query_loop_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : 
   have envBacking : EnvBackingKept s.env s.env := by simp [EnvBackingKept]
   have unpacked : InputUnpacked { s with t := ck'.en.t } := InputUnpacked.of_backing phys.core.unpacked envBacking finalBacking
   have unleased : Unleased { s with t := ck'.en.t } := Unleased.of_backing phys.core.unleased envBacking finalBacking
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hint, base, _, _, _, _⟩ := finalBacking
+  have hintBases := finalBacking.hintBasesUnpacked phys.core.hintBasesUnpacked
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hint, base, _⟩ := finalBacking
   obtain ⟨outPhys', marks', caches', jobs'⟩ := rep_phys_after_refused_query phys marks caches jobs outPhys.terms.terms
     (envEq ▸ outPhys.names.tNames) finalPre unpacked
-    ⟨hint.trans phys.core.freshBase.1, base.trans phys.core.freshBase.2⟩ unleased
+    ⟨hint.trans phys.core.freshBase.1, base.trans phys.core.freshBase.2⟩ unleased hintBases
   have extension := arenasExtend_of_prefix_wf phys.core outPhys'.core finalPre ⟨List.prefix_refl _, List.prefix_refl _⟩
   have original : Rep s k g ctr := ⟨notFailed, modelOK, phys, rows, marks, caches, jobs⟩
   have output : Rep { s with t := ck'.en.t } k g ctr :=
