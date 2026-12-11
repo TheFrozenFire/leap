@@ -40,7 +40,7 @@ theorem env.Environment.unknown_constant_src {self : env.Environment} {n : U32} 
 `Arena::index` of the name-key arena, at the end of the run. -/
 theorem env.Environment.name_key_src {self : env.Environment} {n : U32} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : env.NameKey}
-    (hw : ArenaWF self.name_keys)
+    (hw : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.name_keys.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.env.Environment.name_key self n).eval
       (Leap.Host.Twin.Body.Kernel.env.Environment.name_key self n).entry q = ok (r, rest)) :
@@ -49,14 +49,14 @@ theorem env.Environment.name_key_src {self : env.Environment} {n : U32} {own : O
   unfold env.Environment.name_key
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
-  exact arena_index_transfer .NameKey hw.base hq h
+  exact arena_index_transfer .NameKey hw hq h
 
 /-- A returning pure run of `env::format_num_display` on a cursor of legal replies gives the source equation: the
 decimal's name pfx is one `Arena::index`, and both arms' tails are site-free. -/
 theorem env.format_num_display_src {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
     {i : num_bigint.biguint.BigUint} {buf : String} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : alloc.sync.Arc Str × String}
-    (hw : ArenaWF names)
+    (hw : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.env.format_num_display names pre i buf).eval
       (Leap.Host.Twin.Body.Kernel.env.format_num_display names pre i buf).entry q = ok (r, rest)) :
@@ -73,7 +73,7 @@ theorem env.format_num_display_src {names : verified_arena.Arena (alloc.sync.Arc
     obtain ⟨a, mid, hidx, h⟩ := body_bind_ok h
     have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
         alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names i1 = ok a :=
-      arena_index_transfer .ArcStr hw.base hq hidx
+      arena_index_transfer .ArcStr hw hq hidx
     rw [hidx', bind_ok]
     exact (body_lift_ok h).1
   · replace h := (body_dite_neg hp).symm.trans h
@@ -85,7 +85,7 @@ non-zero pfx reads one `Arena::index`, and every other step is site-free. -/
 theorem env.format_str_display_src {names : verified_arena.Arena (alloc.sync.Arc Str)} {pre : U32}
     {part : alloc.sync.Arc Str} {buf : String} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : alloc.sync.Arc Str × String}
-    (hw : ArenaWF names)
+    (hw : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.env.format_str_display names pre part buf).eval
       (Leap.Host.Twin.Body.Kernel.env.format_str_display names pre part buf).entry q = ok (r, rest)) :
@@ -103,7 +103,7 @@ theorem env.format_str_display_src {names : verified_arena.Arena (alloc.sync.Arc
     obtain ⟨pfx, mid, hidx, h⟩ := body_bind_ok h
     have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
         alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names i = ok pfx :=
-      arena_index_transfer .ArcStr hw.base hq hidx
+      arena_index_transfer .ArcStr hw hq hidx
     rw [hidx', bind_ok]
     exact (body_lift_ok h).1
 
@@ -199,7 +199,7 @@ One `Arena::index` of the name-key arena; on the `Str` arm the byte tests are si
 `Kind` match is site-free. -/
 theorem env.Environment.recursor_family_src {self : env.Environment} {n : U32} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : Option U32}
-    (hw : ArenaWF self.name_keys)
+    (hw : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.name_keys.base)
     (hfm : ∀ fm, (alloc.sync.Arc.deref self.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -213,7 +213,7 @@ theorem env.Environment.recursor_family_src {self : env.Environment} {n : U32} {
   obtain ⟨nk, mid0, hidx, h⟩ := body_bind_ok h
   have hidx' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       env.NameKey.Insts.Leap_kernelStoragePageRecord self.name_keys i = ok nk :=
-    arena_index_transfer .NameKey hw.base hq hidx
+    arena_index_transfer .NameKey hw hq hidx
   obtain ⟨u0, hu0⟩ := body_prefix _ _ hidx
   have hq0 : AllReplies (LegalReply pureClosures own) mid0 := allReplies_suffix (hu0 ▸ hq)
   rw [hidx', bind_ok]
@@ -283,7 +283,7 @@ theorem env.Environment.taken_src {self : env.Environment} {n : U32} {own : Opti
     {q rest : Cursor pureSignature} {r : Bool}
     (hfm : ∀ fm, (alloc.sync.Arc.deref self.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
-    (hw : ArenaWF self.name_keys)
+    (hw : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.name_keys.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.env.Environment.taken self n).eval
       (Leap.Host.Twin.Body.Kernel.env.Environment.taken self n).entry q = ok (r, rest)) :

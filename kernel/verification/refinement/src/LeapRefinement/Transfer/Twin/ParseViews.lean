@@ -104,7 +104,7 @@ theorem parse.views.has_copy_component_loop_src {env1 : env.Environment} {n : U3
   obtain ⟨env2, n2⟩ := p
   refine ⟨member_prefix (fun i x q w mid hs => (hcall i x q w mid hs).1) _ _ hrun, fun hw' hq' => ?_⟩
   obtain ⟨nk, mid1, hnk, hrun⟩ := bind_body_ok hrun
-  have hnk' : env.Environment.name_key env2 n2 = ok nk := env.Environment.name_key_src hw' hq' hnk
+  have hnk' : env.Environment.name_key env2 n2 = ok nk := env.Environment.name_key_src hw'.base hq' hnk
   obtain ⟨u, hu⟩ := body_prefix _ _ hnk
   have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu ▸ hq')
   rw [parse.views.has_copy_component_loop]

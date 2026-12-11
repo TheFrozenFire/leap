@@ -622,4 +622,140 @@ theorem parse.views.Input.refresh_context_loop_src
       exact (hcall () _ _ _ _ hcall1).2 hN hL hD hC hqS
   exact key.2 hfmN hfmL hfmD hfmC hq
 
+/-- Replay the parent reads and ready-heap updates in the canonical rank initialization loop. -/
+theorem parse.views.ModuleViews.canonical_ranks_loop0_src
+    {mv : parse.views.ModuleViews} {current : Usize} {closure : alloc.vec.Vec U64}
+    {indegree : alloc.vec.Vec Usize} {dependents : alloc.vec.Vec (alloc.vec.Vec Usize)}
+    {ready : alloc.vec.Vec Usize} {idx : Usize}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : alloc.vec.Vec Usize × alloc.vec.Vec (alloc.vec.Vec Usize) × alloc.vec.Vec Usize}
+    (hp : FlatBaseOK GetKind.VecU32.kind.record mv.parents)
+    (hn : FlatBaseOK GetKind.ArcStr.kind.record mv.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.canonical_ranks_loop0
+        mv current closure indegree dependents ready idx).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.canonical_ranks_loop0
+        mv current closure indegree dependents ready idx).entry q = ok (r, rest)) :
+    parse.views.ModuleViews.canonical_ranks_loop0 mv current closure indegree dependents ready idx = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.canonical_ranks_loop0.eq_body] at h
+  have replay : (∃ used, q = used ++ rest) ∧
+      (FlatBaseOK GetKind.VecU32.kind.record mv.parents →
+        FlatBaseOK GetKind.ArcStr.kind.record mv.names → AllReplies (LegalReply pureClosures own) q →
+        parse.views.ModuleViews.canonical_ranks_loop0 mv current closure indegree dependents ready idx = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit)
+        (p : parse.views.ModuleViews × Usize × alloc.vec.Vec U64 × alloc.vec.Vec Usize ×
+          alloc.vec.Vec (alloc.vec.Vec Usize) × alloc.vec.Vec Usize × Usize)
+        (start : Cursor pureSignature)
+        (out : alloc.vec.Vec Usize × alloc.vec.Vec (alloc.vec.Vec Usize) × alloc.vec.Vec Usize)
+        (finish : Cursor pureSignature) =>
+        (∃ used, start = used ++ finish) ∧
+          (FlatBaseOK GetKind.VecU32.kind.record p.1.parents →
+            FlatBaseOK GetKind.ArcStr.kind.record p.1.names →
+            AllReplies (LegalReply pureClosures own) start →
+            parse.views.ModuleViews.canonical_ranks_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1
+              p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2 = ok out))
+      _ ?_ () (mv, current, closure, indegree, dependents, ready, idx) q r rest h
+    intro _ ⟨views, cur, bits, degrees, deps, heap, index⟩ callCore ih start out finish run
+    have callPrefix := fun j args before value after hc => (ih j args before value after hc).1
+    refine ⟨member_prefix callPrefix _ _ run, ?_⟩
+    intro parentsOK namesOK legal
+    rw [Kernel.parse.views.ModuleViews.canonical_ranks_loop0.eq_def]
+    dsimp only at parentsOK namesOK run ⊢
+    by_cases inRange : index ≤ cur
+    · rw [dite_eq_left inRange] at run
+      rw [ite_eq_left inRange]
+      obtain ⟨wordIndex, wordIndexEq, run⟩ := bind_lift_ok run
+      obtain ⟨word, wordEq, run⟩ := bind_lift_ok run
+      obtain ⟨shift, shiftEq, run⟩ := bind_lift_ok run
+      obtain ⟨bit, bitEq, run⟩ := bind_lift_ok run
+      obtain ⟨masked, maskedEq, run⟩ := bind_lift_ok run
+      rw [wordIndexEq, bind_ok, wordEq, bind_ok, shiftEq, bind_ok, bitEq, bind_ok, maskedEq, bind_ok]
+      obtain ⟨updated, nextCursor, updateRun, run⟩ := MBody.evalWith_bind_ok run
+      obtain ⟨used, consumed⟩ := member_prefix callPrefix _ _ updateRun
+      have legalNext := allReplies_suffix (consumed ▸ legal)
+      let advance (state : alloc.vec.Vec Usize × alloc.vec.Vec (alloc.vec.Vec Usize) × alloc.vec.Vec Usize) :=
+        do
+          let (degrees', deps', heap') := state
+          let next ← lift (index.wrapping_add 1#usize)
+          Kernel.parse.views.ModuleViews.canonical_ranks_loop0 views cur bits degrees' deps' heap' next
+      change Std.bind _ advance = Result.ok out
+      refine Eq.trans (congrArg (fun value => Std.bind value advance) (show _ = ok updated from ?_)) ?_
+      · by_cases present : (masked != 0#u64) = true
+        · rw [dite_eq_left present] at updateRun
+          rw [ite_eq_left present]
+          obtain ⟨parents, afterRead, readRun, updateRun⟩ := bind_body_ok updateRun
+          have parentsEq : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+              alloc.vec.VecU32.Insts.Leap_kernelStoragePageRecord views.parents index = ok parents :=
+            storage.Base.Insts.CoreOpsIndexIndexUsizeT.index_src .VecU32 parentsOK legal readRun
+          obtain ⟨used, consumed⟩ := body_prefix _ _ readRun
+          have legalRead := allReplies_suffix (consumed ▸ legal)
+          obtain ⟨deref, derefEq, updateRun⟩ := bind_lift_ok updateRun
+          obtain ⟨added, addedEq, updateRun⟩ := bind_lift_ok updateRun
+          obtain ⟨degMut, degMutEq, updateRun⟩ := bind_lift_ok updateRun
+          obtain ⟨degree, degreeEq, updateRun⟩ := bind_lift_ok updateRun
+          rw [parentsEq, bind_ok, derefEq, bind_ok]
+          change Std.bind (Kernel.parse.views.add_dependents deref.1 parents.deref index) _ = Result.ok updated
+          rw [addedEq, bind_ok, degMutEq, bind_ok]
+          change Std.bind (alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize)
+            (degMut.2 parents.len) index) _ = Result.ok updated
+          rw [degreeEq, bind_ok]
+          obtain ⟨heapUpdate, afterHeap, heapRun, updateRun⟩ := MBody.evalWith_bind_ok updateRun
+          let pack (state : alloc.vec.Vec (alloc.vec.Vec Usize) × alloc.vec.Vec Usize) :=
+            let (deps', heap') := state
+            Result.ok (degMut.2 parents.len, deps', heap')
+          change Std.bind _ pack = Result.ok updated
+          refine Eq.trans (congrArg (fun value => Std.bind value pack) (show _ = ok heapUpdate from ?_)) ?_
+          · by_cases zero : degree = 0#usize
+            · rw [dite_eq_left zero] at heapRun
+              rw [ite_eq_left zero]
+              obtain ⟨heap', afterPush, pushRun, heapRun⟩ := bind_body_ok heapRun
+              have pushEq := parse.views.ModuleViews.push_ready_src namesOK legalRead pushRun
+              rw [pushEq, bind_ok]
+              exact (MBody.evalWith_lift_ok heapRun).1
+            · rw [dite_eq_right zero] at heapRun
+              rw [ite_eq_right zero]
+              exact (MBody.evalWith_lift_ok heapRun).1
+          · rw [bind_ok]
+            exact (MBody.evalWith_lift_ok updateRun).1
+        · rw [dite_eq_right present] at updateRun
+          rw [ite_eq_right present]
+          exact (MBody.evalWith_lift_ok updateRun).1
+      · rw [bind_ok]
+        obtain ⟨degrees', deps', heap'⟩ := updated
+        obtain ⟨nextIndex, nextIndexEq, run⟩ := bind_lift_ok run
+        change Std.bind (lift (index.wrapping_add 1#usize)) _ = Result.ok out
+        rw [nextIndexEq, bind_ok]
+        exact (ih () (views, cur, bits, degrees', deps', heap', nextIndex) nextCursor out finish
+          (MBody.evalWith_call_ok run)).2 parentsOK namesOK legalNext
+    · rw [dite_eq_right inRange] at run
+      rw [ite_eq_right inRange]
+      exact (MBody.evalWith_lift_ok run).1
+  exact replay.2 hp hn hq
+
+/-- Replay the spelling lookups used to refresh the input's checking context. -/
+theorem parse.views.Input.refresh_context_src {self : parse.Input} {force : Bool}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : parse.Input}
+    (hfmN : ∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hfmL : ∀ fm, self.views.local.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hfmD : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hfmC : FlatBaseOK GetKind.VecU64.kind.record self.views.closures)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context self force).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context self force).entry q = ok (r, rest)) :
+    parse.views.Input.refresh_context self force = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context.eq_body] at h
+  unfold Kernel.parse.views.Input.refresh_context
+  obtain ⟨spellings, spellingsEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨iterator, iteratorEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨enumerated, enumerateEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨names, _, loopRun, h⟩ := body_bind_ok h
+  have loopEq := parse.views.Input.refresh_context_loop_src hfmN hfmL hfmD hfmC hq loopRun
+  change Std.bind (lift synthetic.SPELLINGS.to_slice) _ = Result.ok r
+  rw [spellingsEq, bind_ok, iteratorEq, bind_ok, enumerateEq, bind_ok, loopEq, bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
