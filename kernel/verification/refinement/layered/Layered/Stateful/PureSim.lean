@@ -398,7 +398,14 @@ theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignat
 `checkpoint_simP` proof uses it to carry freshness from the draw site back to the starting draws. -/
 theorem SimpleReplies.draws_sub {c : PureClosures} {o : Option InputId} {σ σ' : ReplyState}
     {q : Cursor pureSignature} (h : SimpleReplies c o σ q σ') : ∀ p ∈ σ.draws, p ∈ σ'.draws := by
-  sorry
+  induction h using SimpleReplies.rec
+    (motive_1 := fun before _ after _ => ∀ p ∈ before.draws, p ∈ after.draws)
+  all_goals try intro p hp
+  all_goals first
+    | assumption
+    | exact List.mem_cons_of_mem _ (by assumption)
+    | rwa [‹FileStep _ _ _ _›.1]
+    | solve_by_elim
 
 /-! ### The per-call steps -/
 
