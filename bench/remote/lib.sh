@@ -212,6 +212,31 @@ vm_up() {
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
 
+# vm_new TYPE NAME TTL: a new VM of TYPE named NAME, forked from the saved snapshot leap-vm-large and living TTL seconds,
+# once it runs with its disk local and its ssh_config written; prints its id. Says why when it does not come up within
+# an hour (and deletes it).
+vm_new() {
+  local r id
+  r=$(timeout 600 boat new --from leap-vm-large --type "$1" --ttl "$3" --name "$2" --json 2>&1 | grep -E '"event":"(created|error)"' | head -1)
+  id=$(jq -r '.id // empty' <<< "$r" 2>/dev/null)
+  [ -n "$id" ] || { say "creating VM $2 failed: $r"; return 1; }
+  vm_wait_disk "$id" || { bo delete "$id" --yes > /dev/null || true; return 1; }
+  echo "$id"
+}
+
+# vm_wait_disk ID: wait, up to an hour, until VM ID answers ssh with its disk local (a new or resumed VM downloads it).
+vm_wait_disk() {
+  local _
+  for _ in $(seq 180); do
+    if vm_ssh_config "$1" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$1" 'stat -f -c %T /home/agent' 2>/dev/null)" = ext2/ext3 ]; then
+      return 0
+    fi
+    sleep 20
+  done
+  say "$1 did not come up with its disk within an hour"
+  return 1
+}
+
 # vm_prune_worktrees ID: remove VM ID's checkouts whose path no longer exists on the host (nothing runs in them again,
 # and their builds take most of a disk): the worktrees of its clone, which remote-run makes at the callers' paths, and
 # the directories under ~/kp-wt. The validation's own checkout on the VM (~/validate/tree) has no host path and stays.
@@ -447,6 +472,14 @@ vm_ssh_for() {
   [ "$status" != 124 ] || say "$id: step timed out after $t s: ${1:0:80}"
   return "$status"
 }
+# vm_ssh_stream ID ARGS...: vm_ssh on a connection of its own, not the shared master: one connection carries about
+# 40 MB/s, so a bulk stream (an archive piped in or out) takes its own.
+vm_ssh_stream() {
+  local id=$1
+  shift
+  ssh -F "$R/ssh/$id" -o ControlMaster=no -o ControlPath=none "$id" "$@"
+}
+
 # vm_rsync ID ARGS...: rsync over the VM's ssh connection; owners and groups are the VM user's.
 vm_rsync() {
   local err status=0
@@ -687,14 +720,15 @@ writer_waiting() {
 }
 
 # stateless_reap: delete each ephemeral VM of the CI and the nightlies (stateless-run.sh's, named leap-ci-…-PID and
-# leap-nightly-…-PID, and stateless-base.sh's leap-ci-base-build-PID) whose creator, process PID on this host running
-# that script, is gone, and tell infra.
+# leap-nightly-…-PID, and stateless-base.sh's leap-ci-base-build-PID) and of the validation's bisections (probe.sh's,
+# leap-probe-…-PID) whose creator, process PID on this host running that script (validate-bisect.py for a probe VM),
+# is gone, and tell infra.
 stateless_reap() {
   local id name pid
-  bo list | jq -r '.sandboxes[] | select(.name | test("^leap-(ci|nightly)-.*-[0-9]+$")) | "\(.id) \(.name)"' |
+  bo list | jq -r '.sandboxes[] | select(.name | test("^leap-(ci|nightly|probe)-.*-[0-9]+$")) | "\(.id) \(.name)"' |
     while read -r id name; do
       pid=${name##*-}
-      grep -qsE 'stateless-(run|base)\.sh' "/proc/$pid/cmdline" && continue
+      grep -qsE 'stateless-(run|base)\.sh|validate-bisect\.py' "/proc/$pid/cmdline" && continue
       bo delete "$id" --yes > /dev/null || continue
       thread_event "$(cat "$R/kernel-audit/infra")" "reaped-$id" "$(jq -nc --arg vm "$id" --arg name "$name" \
         '{event: "reaped an ephemeral VM whose creator is gone", vm: $vm, name: $name}')"

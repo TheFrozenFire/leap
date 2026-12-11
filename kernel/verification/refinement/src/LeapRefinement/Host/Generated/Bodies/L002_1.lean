@@ -7,7 +7,7 @@ public import LeapRefinement.Host.Generated.Bodies.L000_2
 public import LeapRefinement.Host.Generated.Bodies.L001_1
 public import LeapRefinement.Host.Generated.Bodies.L001_2
 public import LeapRefinement.Host.Generated.Bodies.L001_3
-public import LeapRefinement.Host.Generated.Bodies.L001_5
+public import LeapRefinement.Host.Generated.Bodies.L001_6
 public import LeapRefinement.Host.Generated.Bodies.L001_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.DeriveBodies

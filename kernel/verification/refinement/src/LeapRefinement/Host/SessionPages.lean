@@ -1,9 +1,11 @@
 module
 
 public import LeapRefinement.Host.FineReplies
+public import LeapRefinement.Host.RunReadsWithin
 
-/-! (B) at `pagesGet` in a session run: with no super `OnceLock` cell ever allocated, none exists at any state, so
-no fine `Pages::get` returns and no returned call's coarse cursor holds a `pagesGet` reply. -/
+/-! (B) at `pagesGet` in a session run: by `Run.noSuperAlloc` (from `EntryReadsWithin`), no super `OnceLock` cell is
+ever allocated, so none exists at any state, no fine `Pages::get` returns, and no realized cursor on any activation
+prefix holds a `pagesGet` reply. -/
 
 @[expose] public section
 
@@ -125,8 +127,14 @@ def Run.NoSuperAlloc (r : Run b H) : Prop :=
     (a : Generated.Arg (.onceLockNew k .super)) (v : Generated.Reply (.onceLockNew k .super)) (t : Nat),
     r.log[j] ≠ ⟨owner, .returnSite ⟨.onceLockNew k .super, a, v, t⟩⟩
 
-/-- With no super allocation, no super entry exists at any state of the run. -/
-theorem Run.superEntries_none (hH : WellBehavedHost H) (r : Run b H) (hno : r.NoSuperAlloc) :
+/-- Unconditional certificate: no label of a session run returns a super `OnceLock` allocation. -/
+theorem Run.noSuperAlloc (r : Run b H) : r.NoSuperAlloc := by
+  intro j hj owner k a v t hl
+  exact r.returnSite_readsWithin sessionEntry_noSuperAlloc threadEntry_noSuperAlloc
+    siteEntry_noSuperAlloc hj hl k rfl
+
+/-- No super `OnceLock` entry exists at any state of a session run. -/
+theorem Run.superEntries_none (hH : WellBehavedHost H) (r : Run b H) :
     ∀ m, m ≤ r.log.length → ∀ k c, (r.states m).cells.onceLocks.entries k .super c = none := by
   intro m
   induction m with
@@ -139,7 +147,7 @@ theorem Run.superEntries_none (hH : WellBehavedHost H) (r : Run b H) (hno : r.No
     have hml : m < r.log.length := by omega
     refine refStep_superNone (hH.refStep (r.step m hml).cells) ?_ (ih (by omega))
     intro k a v tk heq
-    apply hno m hml r.log[m].activation k a v tk
+    apply r.noSuperAlloc m hml r.log[m].activation k a v tk
     rw [← heq]
 
 /-- A fine `Pages::get` returning on replies none of which is a super `get_or_init` reply of its kind: impossible. Its
@@ -159,8 +167,8 @@ theorem pagesGet_needs_super (k : PageRecordKind) {p : storage.page_cache.Pages 
     obtain ⟨t, rfl⟩ := gread_ok hr
     exact hq _ List.mem_cons_self _ _ _ rfl)
 
-/-- With no super entry at any state, no reply an activation consumed is a super `get_or_init` reply. -/
-theorem Run.cursor_noSuperGet (hH : WellBehavedHost H) (r : Run b H) (hno : r.NoSuperAlloc) {j : Nat}
+/-- No reply an activation consumed in a session run is a super `get_or_init` reply. -/
+theorem Run.cursor_noSuperGet (hH : WellBehavedHost H) (r : Run b H) {j : Nat}
     (hj : j ≤ r.log.length) (owner : Activation r.p) :
     AllReplies (fun x : ReplyAt Generated.signature => ∀ k a w t, x ≠ ⟨.onceLockGetOrInit k .super, a, w, t⟩)
       (cursorFor owner (r.log.take j)) := by
@@ -171,7 +179,7 @@ theorem Run.cursor_noSuperGet (hH : WellBehavedHost H) (r : Run b H) (hno : r.No
   simp only [List.length_take] at hp
   have hpl : p < r.log.length := by omega
   rw [List.getElem_take] at hdr
-  have hnone := r.superEntries_none hH hno p (Nat.le_of_lt hpl)
+  have hnone := r.superEntries_none hH p (Nat.le_of_lt hpl)
   have hcell := hH.refStep (r.step p hpl).cells
   generalize hlp : r.log[p] = l at hcell hdr
   obtain ⟨act, obs⟩ := l
@@ -190,13 +198,12 @@ theorem Run.cursor_noSuperGet (hH : WellBehavedHost H) (r : Run b H) (hno : r.No
     · cases hdr
   all_goals simp [directReply] at hdr
 
-/-- On a run with no super allocation, a coarse cursor realized on any activation's replies holds no `pagesGet` reply.
--/
-theorem Run.realized_noPagesGet (hH : WellBehavedHost H) (r : Run b H) (hno : r.NoSuperAlloc) {j : Nat}
+/-- Unconditional `(B)` at `pagesGet`: no realized cursor on any activation prefix holds a `pagesGet` reply. -/
+theorem Run.realized_noPagesGet (hH : WellBehavedHost H) (r : Run b H) {j : Nat}
     (hj : j ≤ r.log.length) (owner : Activation r.p) {cs : Cursor pureSignature} {rest : Cursor Generated.signature}
     (hreal : RealizedBy Twin.fineOp (cursorFor owner (r.log.take j)) cs rest) :
     AllReplies (fun x : ReplyAt pureSignature => ∀ k, x.site ≠ .pagesGet k) cs := by
-  refine RealizedBy.allReplies (fun key a q v mid run hq t k' hk => ?_) hreal (r.cursor_noSuperGet hH hno hj owner)
+  refine RealizedBy.allReplies (fun key a q v mid run hq t k' hk => ?_) hreal (r.cursor_noSuperGet hH hj owner)
   cases hk
   obtain ⟨p, i⟩ := a
   exact pagesGet_needs_super k' run (fun x hx => hq x hx k')

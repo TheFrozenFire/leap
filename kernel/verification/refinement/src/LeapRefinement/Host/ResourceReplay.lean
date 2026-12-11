@@ -174,8 +174,6 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.decodedBytes _, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
-  | ⟨.claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range, _, _, _⟩ =>
-      t = { s with draws := t.draws } ∧ preds = []
   | ⟨.catchWorker_parse_worker_entry_0, _, _, _⟩ =>
       t = { s with draws := t.draws } ∧ preds = []
   | ⟨.catchWorker_parse_worker_entry_1, _, _, _⟩ =>

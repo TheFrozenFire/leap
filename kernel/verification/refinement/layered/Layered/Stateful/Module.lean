@@ -27,6 +27,7 @@ import Layered.Check.GenerateInner
 import Layered.Check.WriterBootstrap
 import Layered.Check.QuoteInv
 import Layered.Check.QuotientCalls
+import Layered.Check.ModuleOwnerTrace
 
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
@@ -750,6 +751,7 @@ structure MarkOKM (depth : Nat) (m : SavedMark) : Prop where
   packed : RepPacked m.inpC m.rowsC
   idle : m.inpC.jobs.val = [] ∧ m.inpC.transaction_failed = false ∧
     m.inpC.env.checking_cache = none
+  declsClosed : DeclsClosed m.inpC.t m.inpC.env
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   owner : m.inpC.transaction = some m.cp.owner
   terms : term.Terms.checkpoint m.inpC.t = .ok m.cp.terms
@@ -1676,6 +1678,107 @@ theorem register_installed_sim {s s' : parse.Input} {rows : U32 → Option env.D
     ArenasExtend s s' ∧ RepPacked s' rows := by
   sorry
 
+private theorem rad_exists_lookup_entry_of_owner {om : storage.packed.OwnerMap} {n : U32} {o : Option U32}
+    (h : storage.packed.OwnerMap.owner om n = .ok o) :
+    ∃ r, storage.packed.OwnerMap.lookup_entry om n = .ok r := by
+  unfold storage.packed.OwnerMap.owner at h
+  obtain ⟨r, hr, -⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact ⟨r, hr⟩
+
+private theorem rad_owner_ok_of_lookup_entry {om : storage.packed.OwnerMap} {n : U32}
+    {r : Option (U32 × U32)} (h : storage.packed.OwnerMap.lookup_entry om n = .ok r) :
+    ∃ o, storage.packed.OwnerMap.owner om n = .ok o := by
+  unfold storage.packed.OwnerMap.owner
+  rw [h]
+  simp only [bind_ok]
+  cases r with
+  | none => exact ⟨none, by simp [Aeneas.Std.core.option.Option.map, core.option.Option.map]⟩
+  | some p =>
+    obtain ⟨a, b⟩ := p
+    exact ⟨some a, by
+      simp [Aeneas.Std.core.option.Option.map, core.option.Option.map,
+        storage.packed.OwnerMap.owner.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32U32.call_once]⟩
+
+private theorem rad_declaration_row_closure_some (a b : U32) :
+    ∃ o,
+      storage.packed.OwnerMap.declaration_row.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32OptionPairU32U32.call_once
+        () (a, b) = .ok o := by
+  refine ⟨if (b != storage.packed.NO_DECLARATION_ROW) = true then some (a, b) else none, ?_⟩
+  unfold
+    storage.packed.OwnerMap.declaration_row.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32OptionPairU32U32.call_once
+    core.bool.Bool.then_some
+  split <;> simp_all
+
+private theorem rad_declaration_row_ok_of_lookup_entry {om : storage.packed.OwnerMap} {n : U32}
+    {r : Option (U32 × U32)} (h : storage.packed.OwnerMap.lookup_entry om n = .ok r) :
+    ∃ o, storage.packed.OwnerMap.declaration_row om n = .ok o := by
+  unfold storage.packed.OwnerMap.declaration_row
+  rw [h]
+  simp only [bind_ok]
+  cases r with
+  | none => exact ⟨none, by simp [core.option.Option.and_then]⟩
+  | some p =>
+    obtain ⟨a, b⟩ := p
+    obtain ⟨m, hm⟩ := rad_declaration_row_closure_some a b
+    exact ⟨m, by simp [core.option.Option.and_then, hm]⟩
+
+private theorem rad_ownerMapOK_insert {before after : storage.packed.OwnerMap} {key : U32} {value : U32 × U32}
+    (hok : OwnerMapOK before)
+    (h : storage.packed.OwnerMap.insert before key value = .ok after) :
+    OwnerMapOK after := by
+  intro n
+  have hkey := ModuleCodec.owner_entry_insert h n
+  by_cases hn : n = key
+  · rw [if_pos hn] at hkey
+    exact ⟨rad_owner_ok_of_lookup_entry hkey,
+      rad_declaration_row_ok_of_lookup_entry hkey⟩
+  · rw [if_neg hn] at hkey
+    obtain ⟨⟨o, ho⟩, _⟩ := hok n
+    obtain ⟨r, hr⟩ := rad_exists_lookup_entry_of_owner ho
+    rw [hr] at hkey
+    exact ⟨rad_owner_ok_of_lookup_entry hkey, rad_declaration_row_ok_of_lookup_entry hkey⟩
+
+private theorem rad_ownerMapOK_register_views {views mv : parse.views.ModuleViews} {nm disp : U32}
+    {env1 : env.Environment} {flag : Bool}
+    (hok : OwnerMapOK views.owners)
+    (h : parse.views.ModuleViews.register views nm disp env1 = .ok (flag, mv)) :
+    OwnerMapOK mv.owners := by
+  unfold parse.views.ModuleViews.register at h
+  split at h
+  · cases Result.ok_injective h
+    exact hok
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨om, hom, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hok' : OwnerMapOK om := rad_ownerMapOK_insert hok hom
+    split at h
+    · obtain ⟨o1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases o1 with
+      | none => cases Result.ok_injective h; exact hok'
+      | some copies =>
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        split at h
+        · cases Result.ok_injective h; exact hok'
+        · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          cases Result.ok_injective h; exact hok'
+    · obtain ⟨o1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨_, _⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      split at h
+      · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h; exact hok'
+      · cases Result.ok_injective h; exact hok'
+
 /-- View helper V7b (`Input.register_artifact_declaration`): registers one replayed artifact
 declaration `(name, display)` in `views` without mutating `s.t` or `s.env`. -/
 theorem register_artifact_declaration_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -1683,7 +1786,33 @@ theorem register_artifact_declaration_sim {s s' : parse.Input} {rows : U32 → O
     (hp : RepPacked s rows)
     (hcall : parse.views.Input.register_artifact_declaration s nm disp = .ok s') :
     s'.t = s.t ∧ s'.env = s.env ∧ RepPacked s' rows := by
-  sorry
+  have hshape := ModuleCodec.register_artifact_keeps_input hcall
+  unfold parse.views.Input.register_artifact_declaration at hcall
+  obtain ⟨⟨flag, mv⟩, hreg, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have hviews : s'.views = mv := by
+    simp only [uncurry] at hcall
+    split at hcall
+    · rw [(refresh_context_progress hcall).1]
+    · cases Result.ok_injective hcall; rfl
+  have hom : OwnerMapOK s'.views.owners := by
+    rw [hviews]
+    exact rad_ownerMapOK_register_views hp.ownerMapOK hreg
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hshape]
+  · rw [hshape]
+  · rw [hshape]
+    refine { hp with
+      bounded := ⟨hp.bounded.packed, hp.bounded.extra, hp.bounded.levelArgs, hp.bounded.wideMasks,
+        hp.bounded.nats, hp.bounded.strs, hp.bounded.freeBounds, hp.bounded.levels, hp.bounded.names,
+        hp.bounded.nameKeys⟩
+      baseCoherence := by
+        obtain ⟨img, shared, extending⟩ := hp.baseCoherence
+        refine ⟨img, ?_, ?_⟩
+        · exact shared
+        · intro image same
+          obtain ⟨witness⟩ := extending image same
+          exact ⟨{ witness with }⟩
+      ownerMapOK := hom }
 
 /-! ### 3b. Session calls lifted to `RepM` / `RepMFailed` (`stateful-layer-m6.md` §5.2 V) -/
 
@@ -3969,13 +4098,10 @@ private theorem renewBase {T : Type} {R : storage.PageRecord T}
         rw [new] at nextEq
         cases Option.some.inj nextEq
         refine ⟨prefixLe, by rw [new]; exact sealed, by rw [new]; exact tail,
-          by rw [new]; exact values, fun _ => rfl, ?_, ?_⟩
-        · intro pg hpg
-          cases Option.some.inj hpg
-          exact ⟨by rw [len]; exact pLen, pRead'⟩
-        · intro i lo hi
-          rw [read]
-          exact chunks i lo hi
+          by rw [new]; exact values, fun _ => rfl, ?_, chunks⟩
+        intro pg hpg
+        cases Option.some.inj hpg
+        exact ⟨by rw [len]; exact pLen, pRead'⟩
 
 private theorem renewMatches {T : Type} [ArenaRecord T] {R : storage.PageRecord T}
     {b b' : storage.Base T} {a : verified_arena.Arena T} (valid : BaseMatchesArena R b a)
@@ -5320,6 +5446,13 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       rw [show out.recording_deps = false from notRecording]
       exact ⟨fun u _ h _ => (plain u h).elim, fun u h => (plain u h).elim, fun _ _ => by change memoFlag init.dependencies _ = false; simp [memoFlag, noDeps]⟩
   have caches : RepCaches out ⟨rows, []⟩ := by
+    have dc : DeclsClosed out.t out.env := by
+      have hspelled : ∀ nm, Spelled s₀.env nm → Spelled out.env nm := by
+        rintro nm ⟨n, d, hnm, hkey, hrow⟩
+        exact ⟨n, d, (displayLookup _).trans hnm, keyRead.cell.symm ▸ hkey, (declLookup n).trans hrow⟩
+      have hshape : PartialShape out.env := fun n d hd hp =>
+        oldRep.partialShape n d ((declLookup n).symm.trans hd) hp
+      exact declsClosed_of_agree oldRep.caches.declsClosed nodes declLookup hspelled hshape
     refine {
       cached := cached
       packageHolder := ?_
@@ -5328,6 +5461,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       poolPhys := fun st mem => ?_
       entry := entry
       literals := ⟨fun eq => ?_, fun u _ dep _ => ?_⟩
+      declsClosed := dc
       fingerprints := FingerprintsValidFor.empty freshFp
       constant := ⟨notRecording, written⟩
     }
@@ -15745,7 +15879,8 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
     (initial : parse.Input.new threads = .ok init)
     (fresh : FreshLoadedFields init out) (quiet : k.Quiescent)
     (packed : RepPacked out rows) (live : EnvOK out.t out.env synthetic.Context.LIVE rows)
-    (partialShape : PartialShape out.env) (views : RepViews out (k.loadBootstrap root) rows)
+    (partialShape : PartialShape out.env) (declsClosed : DeclsClosed out.t out.env)
+    (views : RepViews out (k.loadBootstrap root) rows)
     (cached : CachedContextOK out) (fp : FingerprintsValidFor out out.fingerprints)
     (journal : EnvJournaled out.env (List.nil : List env.Environment)) (undo : BootstrapViewUndoClear out)
     (written : out.env.written = none) :
@@ -15831,6 +15966,7 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
       poolPhys := fun st mem => by simp [stores] at mem
       entry := entry
       literals := ⟨fun eq => ?_, fun u _ dep _ => ?_⟩
+      declsClosed := declsClosed
       fingerprints := fp
       constant := ⟨notRecordingOut, written⟩
     }
@@ -16377,6 +16513,47 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     rw [termKeep, envKeep]
     exact loaded.live
   have partialShape : PartialShape plain.env := envKeep.symm ▸ loaded.partialShape
+  have declsClosedPlain : DeclsClosed plain.t plain.env := by
+    have hcells : termCell plain.t.scope = termCell s₀.t.scope := by
+      funext i
+      cases h : termCell s₀.t.scope i with
+      | none =>
+        cases h' : termCell plain.t.scope i with
+        | none => rfl
+        | some nd => rw [termsEq.1 i nd h'] at h; cases h
+      | some nd => exact termsEq.2.1 i nd h
+    have hdecls : ∀ n, lookupDeclInMap plain.env.decls n = lookupDeclInMap s₀.env.decls n := fun n =>
+      (packed.envRows.map n).trans (hrep₀.packed.envRows.map n).symm
+    have hkeyCells : arenaCell plain.env.name_keys = arenaCell s₀.env.name_keys := by
+      funext i
+      rw [arenaCell_eq_vals packed.keys.keys.tables.2.1,
+        arenaCell_eq_vals hrep₀.packed.keys.keys.tables.2.1, namesEq.2]
+    have hnameCells : arenaCell plain.env.names = arenaCell s₀.env.names := by
+      funext i
+      rw [arenaCell_eq_vals packed.keys.keys.tables.1,
+        arenaCell_eq_vals hrep₀.packed.keys.keys.tables.1, namesEq.1]
+    have hspellFixed : ∀ nm ∈ fixedSpellings, Spelled s₀.env nm → Spelled plain.env nm := by
+      rintro nm hmem ⟨n, d, hnm, hkey, hrow⟩
+      have hname0 := hrep₀.packed.keys.keys.tables.2.2.2.2.2.1 _ n hnm
+      refine ⟨n, d, packed.keys.keys.spelling nm hmem n _ (hkeyCells.symm ▸ hkey) (hnameCells.symm ▸ hname0),
+        hkeyCells.symm ▸ hkey, (hdecls n).trans hrow⟩
+    exact {
+      partialShape := partialShape
+      consts := fun m d hd root hr n hc' => by
+        obtain ⟨d', hd'⟩ := hrep₀.caches.declsClosed.consts m d ((hdecls m).symm.trans hd) root hr n (by rwa [hcells] at hc')
+        exact ⟨d', (hdecls n).trans hd'⟩
+      blockMeta := fun m d hd n hn => by
+        obtain ⟨d', hd'⟩ := hrep₀.caches.declsClosed.blockMeta m d ((hdecls m).symm.trans hd) n hn
+        exact ⟨d', (hdecls n).trans hd'⟩
+      nat := fun m d hd root hr e₀ k hb hc' nm hnm =>
+        hspellFixed nm (by simp [natLitNames, fixedSpellings] at hnm ⊢; tauto)
+          (hrep₀.caches.declsClosed.nat m d ((hdecls m).symm.trans hd) root hr e₀ k
+            (by rwa [hcells] at hb) (by rwa [hcells] at hc') nm hnm)
+      str := fun m d hd root hr e₀ x hb hc' nm hnm =>
+        hspellFixed nm (by simp [strLitNames, natLitNames, fixedSpellings] at hnm ⊢; tauto)
+          (hrep₀.caches.declsClosed.str m d ((hdecls m).symm.trans hd) root hr e₀ x
+            (by rwa [hcells] at hb) (by rwa [hcells] at hc') nm hnm)
+    }
   have journalPlain : EnvJournaled plain.env (List.nil : List env.Environment) := envKeep.symm ▸ journal
   have writtenPlain : plain.env.written = none := envKeep.symm ▸ written
   refine ⟨rfl, toolchainEq, ⟨g₀.rows, List.nil⟩, ?_, ?_, ?_⟩
@@ -16384,12 +16561,12 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
   · rw [rootShape]; cases isRoot <;> exact namesEq
   · rw [rootShape]
     cases isRoot
-    · exact bootstrapRepAfterViews made fresh hq₀ packed live partialShape views cached (FingerprintsValidFor.empty fps) journalPlain undo writtenPlain
+    · exact bootstrapRepAfterViews made fresh hq₀ packed live partialShape declsClosedPlain views cached (FingerprintsValidFor.empty fps) journalPlain undo writtenPlain
     · have freshRoot : FreshLoadedFields init { plain with root := true } := by
         exact congrArg (fun s : parse.Input => {s with root := true}) fresh
       have rootUndo : BootstrapViewUndoClear {plain with root := true} :=
         ⟨undo.modules, undo.ordinals, undo.artifacts, undo.copies, undo.copyOf, undo.owners⟩
-      exact bootstrapRepAfterViews made freshRoot hq₀ (bootstrapRootPacked packed) live partialShape
+      exact bootstrapRepAfterViews made freshRoot hq₀ (bootstrapRootPacked packed) live partialShape declsClosedPlain
         (bootstrapRootViews views) cached (FingerprintsValidFor.empty fps) journalPlain rootUndo writtenPlain
 
 end

@@ -792,6 +792,29 @@ private theorem construct_key {s s' : scope_backend.Storage} {nd : expr_ast.Node
     exact storage_node_key h
   · cases Result.ok_injective h; rfl
 
+private theorem scopeKey_backing {t : term.Terms} {sc : scope_backend.Storage}
+    (hk : scopeKey sc = scopeKey t.scope) : TermsBackingKept t { t with scope := sc } := by
+  simp only [scopeKey, Prod.mk.injEq] at hk
+  obtain ⟨⟨l0, b0⟩, ⟨l1, b1⟩, ⟨l2, b2⟩, ⟨l3, b3⟩, ⟨l4, b4⟩, ⟨l5, b5⟩, ⟨l6, b6⟩, hh, hp, hpk, hbl⟩ := hk
+  exact ⟨l0, l1, l2, l3, l4, l5, l6, by rw [b0], by rw [b1], by rw [b2], by rw [b3], by rw [b4],
+    by rw [b5], by rw [b6], hh, hp, hpk, hbl, rfl, rfl, rfl, rfl⟩
+
+/-- Artifact node construction preserves the backing arenas and their leases. -/
+theorem construct_artifact_backing {t : term.Terms} {sc : scope_backend.Storage}
+    {nd : expr_ast.Node} {poly : Bool} {o : Option U32}
+    (h : scope_backend.Storage.construct_artifact t.scope nd poly = Result.ok (o, sc)) :
+    TermsBackingKept t { t with scope := sc } ∧
+    sc.packed.base = t.scope.packed.base ∧ sc.extra.base = t.scope.extra.base ∧
+    sc.level_args.base = t.scope.level_args.base ∧ sc.wide_masks.base = t.scope.wide_masks.base ∧
+    sc.nats.base = t.scope.nats.base ∧ sc.strs.base = t.scope.strs.base ∧
+    sc.free_bounds.base = t.scope.free_bounds.base := by
+  have kept := storage_node_key h
+  have frame := scopeKey_backing (t := t) kept
+  simp only [scopeKey, Prod.mk.injEq] at kept
+  obtain ⟨⟨_, packed⟩, ⟨_, extra⟩, ⟨_, levelArgs⟩, ⟨_, wideMasks⟩, ⟨_, nats⟩, ⟨_, strs⟩,
+    ⟨_, freeBounds⟩, _⟩ := kept
+  exact ⟨frame, packed, extra, levelArgs, wideMasks, nats, strs, freeBounds⟩
+
 theorem terms_node_backing {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
     (h : term.Terms.node t nd = Result.ok (e, t')) : t'.u = t.u ∧ TermsBackingKept t t' := by
   unfold term.Terms.node at h
@@ -799,10 +822,8 @@ theorem terms_node_backing {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
   obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   have hk := construct_key hc
-  simp only [scopeKey, Prod.mk.injEq] at hk
-  obtain ⟨⟨l0, b0⟩, ⟨l1, b1⟩, ⟨l2, b2⟩, ⟨l3, b3⟩, ⟨l4, b4⟩, ⟨l5, b5⟩, ⟨l6, b6⟩, hh, hp, hpk, hbl⟩ := hk
-  exact ⟨rfl, l0, l1, l2, l3, l4, l5, l6, by rw [b0], by rw [b1], by rw [b2], by rw [b3], by rw [b4],
-    by rw [b5], by rw [b6], hh, hp, hpk, hbl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, scopeKey_backing hk⟩
+
 
 /-- `Input::node` (`parse.rs:794-799`) changes only the term store's expression storage, keeping
 the representation. -/

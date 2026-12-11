@@ -16,7 +16,6 @@ from check_external_templates import linked_declarations, parse_template_decls, 
 # Monomorphic host operations. The receiver of a wait is selected by the
 # generated Dispatched field, including the complete worker outcome type.
 BOUNDARIES = {
-    "parse.claim_range": "claim",
     "parse.catch_worker": "catchWorker",
 }
 
@@ -822,7 +821,8 @@ def emit_bodies(out):
     reaching, graph = site_reaching(bodies)
     mono, groups, modules, module_of, deps_of, layer = plan_modules(bodies, reaching, graph)
     recovers = out.parent / "Recovers"
-    for d in (out, recovers):
+    reads = out.parent / "Reads"
+    for d in (out, recovers, reads):
         d.mkdir(parents=True, exist_ok=True)
         for old in d.glob("L*.lean"):
             old.unlink()
@@ -850,11 +850,19 @@ def emit_bodies(out):
                            "-- The walk is linear in the module's recoveries, which the nbe block makes large.",
                            "check_host_reads Generated"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
+        rb = header + [f"public import LeapRefinement.Host.Generated.Bodies.{name}",
+                       "public import LeapRefinement.Host.ReadsWithin"]
+        rb += [f"public import LeapRefinement.Host.Generated.Reads.{m}" for m in imports]
+        rb += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
+               "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each core in the module once.",
+               "set_option maxRecDepth 100000 in",
+               f"derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.{name}"]
+        (reads / f"{name}.lean").write_text("\n".join(rb) + "\n")
     (out.parent / "Equations.lean").write_text("\n".join(header + [
         "public import Kernel", LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.DeriveBodies", "",
         "/-! The unfolding equations of the kernel's `partial_fixpoint`s, realized once for every core module. -/", "",
         "realize_unfold_equations"]) + "\n")
-    for d, what in ((out, "Bodies"), (recovers, "Recovers")):
+    for d, what in ((out, "Bodies"), (recovers, "Recovers"), (reads, "Reads")):
         (d.parent / f"{what}.lean").write_text("\n".join(header +
             [f"public import LeapRefinement.Host.Generated.{what}.{name}" for name, _ in modules]) + "\n")
     print(f"{len(mono)} monomorphic site-reaching functions in {len(groups)} groups, {len(modules)} modules, "
@@ -1048,6 +1056,14 @@ def emit_site_code(header, options, refused):
     spec += options + [f"derive_host_recovers Generated {refused}", functions, "", HEARTBEAT_CAP,
                        "-- The walk is linear in the module's recoveries.", "check_host_reads Generated"]
     (out / "Recovers/Sites.lean").write_text("\n".join(spec) + "\n")
+    rb = header + ["public import LeapRefinement.Host.Generated.Bodies.Sites",
+                   "public import LeapRefinement.Host.Generated.Reads",
+                   "public import LeapRefinement.Host.ReadsWithin", LIBRARY_FIXPOINTS,
+                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
+                   "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each site-closure core once.",
+                   "set_option maxRecDepth 100000 in",
+                   "derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.Sites"]
+    (out / "Reads/Sites.lean").write_text("\n".join(rb) + "\n")
     body = "Leap.Host.Generated.Body.SiteSource"
     init = "\n".join(f"  | .{k}, .{l}, f => {body}.onceLockInit_{k}_{l} f" for k in kinds for l in levels)
     catch = "\n".join(f"  | .{site}, (s, o, f) =>\n    ⟨_, Body.bind ({body}.catchWorker{ranges} s o f) "
@@ -1431,7 +1447,9 @@ def emit_pure():
     mono, groups, modules, module_of, deps_of, layer = plan_modules(bodies, reaching, graph)
     out = ROOT / "src/LeapRefinement/Host/Twin/Bodies"
     recovers = out.parent / "Recovers"
-    for d in (out, recovers):
+    same = out.parent / "Same"
+    reads = out.parent / "Reads"
+    for d in (out, recovers, same, reads):
         d.mkdir(parents=True, exist_ok=True)
         for old in d.glob("*.lean"):
             old.unlink()
@@ -1462,6 +1480,24 @@ def emit_pure():
         spec += options + [f"derive_host_recovers Twin {refused}", functions, "", HEARTBEAT_CAP,
                            "-- The walk is linear in the module's recoveries.", "check_host_reads Twin"]
         (recovers / f"{name}.lean").write_text("\n".join(spec) + "\n")
+        # The comparisons of the module's cores with the fine host's (`Host/SameCores.lean`).
+        compare = header + [f"public import LeapRefinement.Host.Twin.Bodies.{name}",
+                            "public import LeapRefinement.Host.Generated.Bodies",
+                            "public import LeapRefinement.Host.SameHistoriesCongr"]
+        compare += [f"public import LeapRefinement.Host.Twin.Same.{m}" for m in imports]
+        compare += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.SameCores", "", "@[expose] public section",
+                    "", HEARTBEAT_CAP, "-- Comparing a module's cores against the fine host's unfolds each core once.",
+                    "set_option maxRecDepth 100000 in",
+                    f"derive_same_histories LeapRefinement.Host.Twin.Bodies.{name}"]
+        (same / f"{name}.lean").write_text("\n".join(compare) + "\n")
+        rb = header + [f"public import LeapRefinement.Host.Twin.Bodies.{name}",
+                       "public import LeapRefinement.Host.ReadsWithin"]
+        rb += [f"public import LeapRefinement.Host.Twin.Reads.{m}" for m in imports]
+        rb += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
+               "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each twin core in the module once.",
+               "set_option maxRecDepth 100000 in",
+               f"derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.{name}"]
+        (reads / f"{name}.lean").write_text("\n".join(rb) + "\n")
     # The closures' monomorphic wrappers: the worker loops' closures at each ranges instance and a page cache's decode
     # at each kind, derived in a module of their own.
     kinds = re.findall(r"^  \| (\w+)$", (ROOT / "src/LeapRefinement/Host/PageRecordKind.lean").read_text()
@@ -1498,7 +1534,15 @@ def emit_pure():
     spec += options + [f"derive_host_recovers Twin {refused}", functions, "", HEARTBEAT_CAP,
                        "-- The walk is linear in the module's recoveries.", "check_host_reads Twin"]
     (recovers / "Sites.lean").write_text("\n".join(spec) + "\n")
-    for d, what in ((out, "Bodies"), (recovers, "Recovers")):
+    rb = header + ["public import LeapRefinement.Host.Twin.Bodies.Sites",
+                   "public import LeapRefinement.Host.Twin.Reads",
+                   "public import LeapRefinement.Host.ReadsWithin", LIBRARY_FIXPOINTS,
+                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
+                   "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each twin site-wrapper core once.",
+                   "set_option maxRecDepth 100000 in",
+                   "derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.Sites"]
+    (reads / "Sites.lean").write_text("\n".join(rb) + "\n")
+    for d, what in ((out, "Bodies"), (recovers, "Recovers"), (same, "Same"), (reads, "Reads")):
         (d.parent / f"{what}.lean").write_text("\n".join(header +
             [f"public import LeapRefinement.Host.Twin.{what}.{name}" for name, _ in modules]) + "\n")
     (ROOT / "src/LeapRefinement/Host/Twin/Aliases.lean").write_text("\n".join(header + [
@@ -1524,6 +1568,7 @@ def emit_pure():
         "@[expose] public section", "noncomputable section", "", "host_recovers_aliases Generated"]) + "\n")
     emit_twin_lowering(binders, arg_types, arms, "[" + ", ".join(sorted(REFUSED)) + "]")
     emit_pure_programs(mono, kinds)
+    emit_coarse_entry()
     print(f"{len(mono)} monomorphic pure-site-reaching functions in {len(groups)} groups, {len(modules)} modules",
           file=sys.stderr)
 
@@ -1611,6 +1656,14 @@ def emit_twin_lowering(binders, arg_types, arms, refused):
                      "meta import LeapRefinement.Host.DeriveBodies", "meta import LeapRefinement.Host.ReadCheck"]
     spec += options + [f"derive_host_recovers Generated {refused}", functions]
     (ROOT / "src/LeapRefinement/Host/Generated/Recovers/TwinLower.lean").write_text("\n".join(spec) + "\n")
+    rb = header + ["public import LeapRefinement.Host.Generated.Bodies.TwinLower",
+                   "public import LeapRefinement.Host.Generated.Reads",
+                   "public import LeapRefinement.Host.ReadsWithin", LIBRARY_FIXPOINTS,
+                   "meta import LeapRefinement.Host.ReadsCores", "", "@[expose] public section",
+                   "", HEARTBEAT_CAP, "-- Deriving read-site bounds walks each cut-key lowering core once.",
+                   "set_option maxRecDepth 100000 in",
+                   "derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.TwinLower"]
+    (ROOT / "src/LeapRefinement/Host/Generated/Reads/TwinLower.lean").write_text("\n".join(rb) + "\n")
     ops = header + ["public import LeapRefinement.Host.Generated.Recovers.TwinLower",
                     "public import LeapRefinement.Host.BodyExpand", "public import LeapRefinement.Host.Recorded",
                     "public import LeapRefinement.Host.Twin.Instructions", "",
@@ -1665,6 +1718,52 @@ def source_arms(text, head):
     for m in re.finditer(r"^  \| (.+?) =>(.*?)(?=^  \| |\Z)", block, re.M | re.S):
         arms.append((m[1], " ".join(m[2].split())))
     return arms
+
+
+def emit_coarse_entry():
+    """`coarseEntry` (`Host/Twin/CoarseEntry.lean`): each session call's coarse entry, read off `sessionEntryCode`.
+    Where the pinned entry runs a kernel function's `Generated` core, the coarse entry runs its twin core; where it
+    runs the function lifted whole, so does the coarse entry. Either way the pure program's entry is the body's run."""
+    text = (ROOT / "src/LeapRefinement/Host/SessionProgram.lean").read_text()
+    code = text[text.index("noncomputable def sessionEntryCode"):text.index("theorem sessionEntry_eval_iff")]
+    lines = code.split("  cases c with\n", 1)[1].split("\n\n", 1)[0].rstrip().split("\n")
+    core = re.compile(r"exact ⟨_, \(BodyImplementation\.mk \(Leap\.Host\.Generated\.Body\.([\w.]+) (.*?)\) "
+                      r"\(Leap\.Host\.Generated\.Body\.\1\.recovers .*?\)\)\.body, fun p => .*⟩$")
+    lifted = re.compile(r"exact ⟨_, (Body\.lift \(.+?\)), fun p => .*⟩$")
+    arms = []
+    for line in lines:
+        if m := core.search(line):
+            line = line[:m.start()] + f"exact ⟨Leap.Host.Twin.Body.{m[1]} {m[2]}, fun _ _ _ h => h⟩"
+        elif m := lifted.search(line):
+            line = line[:m.start()] + (f"exact ⟨{m[1]}, fun _ _ _ h => "
+                                       "(congrFun (Body.lift_eval (σ := pureSignature) _) _).symm.trans h⟩")
+        elif "exact" in line:
+            raise ValueError(f"sessionEntryCode arm neither a core nor a lifted function: {line}")
+        arms.append(line)
+    (ROOT / "src/LeapRefinement/Host/Twin/CoarseEntry.lean").write_text(f"""-- Generated by kernel/verification/aeneas/gen-host-graph.py.
+module
+
+public import LeapRefinement.Host.SimpleBridge
+public import LeapRefinement.Host.Twin.Ops
+
+/-! Each session call's coarse entry: the twin core of the kernel function `sessionEntryCode` runs the call's
+`Generated` core of, or the function lifted whole where `sessionEntryCode` lifts it. Its runs are the pure program's
+entry runs. -/
+
+@[expose] public section
+noncomputable section
+namespace Leap.EndStatement
+
+open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Occurrence Leap.Statement
+
+{HEARTBEAT_CAP}
+-- An arm's pure run is the body's run once the pure program's entry unfolds.
+def coarseEntry (c : Call) (args : SessionArgs c) : CoarseEntry c args := by
+  cases c with
+""" + "\n".join(arms) + """
+
+end Leap.EndStatement
+""")
 
 
 def emit_pure_programs(mono, kinds):

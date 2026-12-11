@@ -65,7 +65,6 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::main
     leap_kernel::ingest::blocks
     leap_kernel::parse::catch_worker
-    leap_kernel::parse::claim_range
     leap_kernel::limits::CancelToken
     leap_kernel::limits::NEVER
     leap_kernel::limits::DECLARING
@@ -149,7 +148,7 @@ if [[ "$mode" == "whole" ]]; then
     --dest-file "$llbc.elaborated"
   python3 "$here/check-guard-drops-identity.py"
   "$here/check-guard-drops-control.sh"
-  python3 "$here/check-guard-drops.py" "$llbc.elaborated" "$llbc"
+  python3 "$here/check-guard-drops.py" "$llbc.elaborated"
   python3 "$here/check-staged-drops-control.py"
   python3 "$here/check-staged-drops.py" "$llbc.elaborated"
   "$here/check-opaque-mapped-control.sh" "$kernel"

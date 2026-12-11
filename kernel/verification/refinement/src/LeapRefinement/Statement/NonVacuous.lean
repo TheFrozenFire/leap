@@ -55,7 +55,6 @@ def QuietCursorOK {p : Nat} (h : WorkerHeap p) (tls : ThreadLocal p)
     | ⟨.cacheCapacity, arg, reply, _⟩ => arg.contents.entries.length ≤ reply.val
     | ⟨.storeSize, _, _, _⟩ => True
     | ⟨.decodedBytes _, _, _, _⟩ => True
-    | ⟨.claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range, _, _, _⟩ => True
     | _ => False
 
 /-- A cursor `q` on a lane with registered `(h, tls)` whose every reply is either an immediate
