@@ -253,6 +253,7 @@ structure RepCachesFailed (s : parse.Input) : Prop where
 | `string_package`, `count`, `clique` | nothing | restored from the token, or cleared |
 | the six universe-scope fields | nothing | two cleared, four kept; no clause in either relation (section 3) |
 | `stream_memo`, `recording_deps` | `recording_deps = false` | memo cleared, recording disabled |
+| `declsClosed` (`DeclsClosed s.t s.env`) | nothing (a refused mutual block can leave an installed member naming an uninstalled one) | restored from the saved mark (`MarkOK.declsClosed`) |
 
 ## 6. Model correspondence
 
