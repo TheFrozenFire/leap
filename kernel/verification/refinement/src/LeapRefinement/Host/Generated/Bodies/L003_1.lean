@@ -8,8 +8,8 @@ public import LeapRefinement.Host.Generated.Bodies.L001_3
 public import LeapRefinement.Host.Generated.Bodies.L002_1
 public import LeapRefinement.Host.Generated.Bodies.L002_6
 import all Aeneas.Std.Alloc.Vec.IntoIter
-public meta import LeapRefinement.Host.DeriveBodies
-public meta import LeapRefinement.Host.Refused
+meta import LeapRefinement.Host.DeriveBodies
+meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section

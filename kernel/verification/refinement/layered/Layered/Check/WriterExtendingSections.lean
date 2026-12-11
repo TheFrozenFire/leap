@@ -3227,7 +3227,7 @@ private theorem base_image_u32s_len {all : Slice U8} {d : Directory} {img : allo
   subst hww
   exact hlen
 
-private theorem decodeProjection_decls {f : ImageFormat} {b : ByteArray} {V : ImageProjection}
+theorem decodeProjection_decls {f : ImageFormat} {b : ByteArray} {V : ImageProjection}
     (h : decodeProjection f b = some V) :
     ∃ d pairs, loadDirectory f b = .ok d ∧
       decodeAll (decodeDecl b d) (d.countOf DECLS) = some pairs ∧
@@ -3283,7 +3283,7 @@ private theorem ite_none_eq {α : Type} {P : Prop} [Decidable P] {f : Unit → O
     (hp : ¬ P) : (if P then (none >>= f) else f ()) = f () :=
   ite_eq_right hp
 
-private theorem decodeDecl_fst_eq_name {b : ByteArray} {d : Directory} {i k : Nat} {row : RowView Nat}
+theorem decodeDecl_fst_eq_name {b : ByteArray} {d : Directory} {i k : Nat} {row : RowView Nat}
     (h : decodeDecl b d i = some (k, row)) : k = row.name := by
   unfold decodeDecl at h
   obtain ⟨r, -, h⟩ := opt_bind_some_iff.mp h

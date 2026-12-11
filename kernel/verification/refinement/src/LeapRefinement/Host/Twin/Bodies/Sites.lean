@@ -4,8 +4,8 @@ module
 public import LeapRefinement.Host.Twin.Bodies
 public import LeapRefinement.Host.PureSources
 import all Aeneas.Std.Alloc.Vec.IntoIter
-public meta import LeapRefinement.Host.DeriveBodies
-public meta import LeapRefinement.Host.Refused
+meta import LeapRefinement.Host.DeriveBodies
+meta import LeapRefinement.Host.Refused
 
 @[expose] public section
 noncomputable section

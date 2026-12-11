@@ -10,8 +10,8 @@ public import LeapRefinement.Host.Generated.Recovers.L014_1
 public import LeapRefinement.Host.Generated.Recovers.L016_0
 public import LeapRefinement.Host.Generated.Recovers.L022_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
-public meta import LeapRefinement.Host.DeriveBodies
-public meta import LeapRefinement.Host.ReadCheck
+meta import LeapRefinement.Host.DeriveBodies
+meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section
