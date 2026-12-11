@@ -1,0 +1,350 @@
+module
+
+public import LeapRefinement.Host.SameHistoriesCongr
+public import LeapRefinement.Host.Twin.Ops
+public meta import Lean
+public meta import LeapRefinement.Host.DeriveBodies
+
+/-!
+# The twin's cores against the fine host's
+
+`derive_same_histories M` declares, for each twin core `Leap.Host.Twin.Body.c` the module `M` declares, the comparison
+`Leap.Host.Same.c : ∀ args, Body.SameHistories (g args) ((Leap.Host.Twin.Body.c args).expand Twin.fineOp)` with `g` the
+`Generated` core of the same source instance. The proof follows the two cores' shared shape: binds, lifts, conditions
+and cases pair up (`Body.Same`, `MBody.Same`); a twin read of a cut key meets the key's `Generated` body, which
+`Twin.fineOp` names; a call meets the callee's comparison, declared before it; a mutual block's members pair up as local
+bodies of their group.
+-/
+
+public meta section
+
+open Lean Meta Elab Command Leap.Host.Occurrence
+
+namespace Leap.Host.SameCores
+
+/-- The comparison of a twin core. -/
+def sameName (core : Name) : Name :=
+  `Leap.Host.Same ++ core.replacePrefix `Leap.Host.Twin.Body .anonymous
+
+def isTwinCore (n : Name) : Bool := (`Leap.Host.Twin.Body).isPrefixOf n
+def isGenCore (n : Name) : Bool := (`Leap.Host.Generated.Body).isPrefixOf n
+
+/-- The combinators the comparison pairs; anything else at the head of a side is unfolded. -/
+def shapes : List Name :=
+  [``Body.bind, ``Body.lift, ``Body.read, ``Body.mutual, ``dite, ``MBody.bind, ``MBody.ofBody, ``MBody.call]
+
+def isShape (e : Expr) : MetaM Bool := do
+  let some c := e.getAppFn.constName? | return true
+  let env ← getEnv
+  return shapes.contains c || isCasesOnRecursor env c || (env.find? c matches some (.recInfo _)) || isTwinCore c ||
+    isGenCore c
+
+/-- A side with its head unfolded to one of the paired shapes; cores stay named. -/
+def norm (e : Expr) : MetaM Expr := do
+  whnfHeadPred (← instantiateMVars e) fun e => return !(← isShape e)
+
+/-- The structures a lifted computation splits into against a body of the same shape. -/
+def liftedShapes : List Name := [``Aeneas.Std.bind, ``Bind.bind, ``dite, ``ite]
+
+/-- A lifted computation unfolded to a bind, a condition or a match. -/
+def normLifted (e : Expr) : MetaM Expr := do
+  whnfHeadPred (← instantiateMVars e) fun e => do
+    let some c := e.getAppFn.constName? | return false
+    let env ← getEnv
+    return !(liftedShapes.contains c || isCasesOnRecursor env c || (env.find? c matches some (.recInfo _)))
+
+/-- One layer of a core's definition, normalized. -/
+def unfoldCore (e : Expr) : MetaM (Option Expr) := do
+  let some e' ← unfoldDefinition? e | return none
+  return some (← norm e')
+
+/-- The goal with its two sides replaced by definitionally equal ones; `pos` is the position of the twin side among
+the expansion's arguments. -/
+def setSides (g : MVarId) (G T : Expr) (pos : Nat) : MetaM MVarId := do
+  let ty ← instantiateMVars (← g.getType)
+  let E := ty.appArg!
+  let E' := mkAppN E.getAppFn (E.getAppArgs.set! pos T)
+  let args := ty.getAppArgs
+  g.replaceTargetDefEq (mkAppN ty.getAppFn ((args.set! (args.size - 2) G).set! (args.size - 1) E'))
+
+def applyConst (g : MVarId) (c : Name) : MetaM (List MVarId) := do
+  g.apply (← mkConstWithFreshMVarLevels c)
+
+/-- The major premise of a `casesOn` or recursor application. -/
+def casesMajor? (e : Expr) : MetaM (Option Expr) := do
+  let some c := e.getAppFn.constName? | return none
+  let env ← getEnv
+  if let some (.recInfo r) := env.find? c then return e.getArg? r.getMajorIdx
+  unless isCasesOnRecursor env c do return none
+  let .inductInfo ind ← getConstInfo c.getPrefix | return none
+  return e.getArg? (ind.numParams + 1 + ind.numIndices)
+
+mutual
+
+/-- A goal of the comparison, after its binders. -/
+partial def prove (g : MVarId) : MetaM Unit := do
+  let (_, g) ← g.intros
+  let ty ← instantiateMVars (← g.getType)
+  if ty.isAppOf ``Body.SameHistories then proveBody g
+  else if ty.isAppOf ``MBody.Equiv then proveMember g
+  else throwError "not a comparison: {ty}"
+
+/-- Split on the discriminant both sides match on. -/
+partial def proveCases (g : MVarId) (d : Expr) : MetaM Unit := do
+  let (fv, g) ← if d.isFVar then pure (d.fvarId!, g) else do
+    let (fvs, g) ← g.generalize #[{ expr := d }]
+    pure (fvs[0]!, g)
+  for sub in ← g.cases fv do prove sub.mvarId
+
+/-- `Body.SameHistories G (T.expand op)`. -/
+partial def proveBody (g : MVarId) : MetaM Unit := g.withContext do
+  let ty ← instantiateMVars (← g.getType)
+  let G ← norm ty.appFn!.appArg!
+  let E ← whnfHeadPred ty.appArg! fun e => return !e.isAppOf ``Body.expand
+  let g ← g.replaceTargetDefEq (mkApp ty.appFn! E)
+  let T ← norm (E.getArg! 3)
+  let op := E.getArg! 4
+  let g ← setSides g G T 3
+  let some c := T.getAppFn.constName? | throwError "no comparison for {T}"
+  if isTwinCore c then
+    if (← getEnv).contains (sameName c) then
+      let applied ← observing? do
+        let gs ← applyConst g (sameName c)
+        unless gs.isEmpty do throwError "{sameName c} leaves goals against {G}"
+      if applied.isSome then return
+    let some T' ← unfoldCore T | throwError "cannot unfold {T}"
+    let G' ← if G.getAppFn.constName?.any isGenCore then pure ((← unfoldCore G).getD G) else pure G
+    return ← proveBody (← setSides g G' T' 3)
+  if G.getAppFn.constName?.any isGenCore then
+    if let some G' ← unfoldCore G then return ← proveBody (← setSides g G' T 3)
+  -- A lifted computation against a body that splits it: the computation's own bind or condition; a match splits
+  -- below on the discriminant both sides share.
+  let (g, G) ← if G.isAppOf ``Body.lift && c != ``Body.lift && c != ``Body.read then do
+      let G' := mkApp G.appFn! (← normLifted G.appArg!)
+      pure (← setSides g G' T 3, G')
+    else pure (g, G)
+  if G.isAppOf ``Body.lift && c != ``Body.lift && c != ``Body.read then
+    let e := G.appArg!
+    if c == ``Body.bind && (e.isAppOf ``Aeneas.Std.bind || e.isAppOf ``Bind.bind) then
+      for sub in ← applyConst g ``Body.Same.lift_bind do prove sub
+      return
+    if c == ``dite && e.isAppOf ``dite then
+      for sub in ← applyConst g ``Body.Same.lift_dite do prove sub
+      return
+    if c == ``dite && e.isAppOf ``ite then
+      for sub in ← applyConst g ``Body.Same.lift_ite do prove sub
+      return
+  if c == ``Body.bind then
+    for sub in ← applyConst g ``Body.Same.bind do prove sub
+  else if c == ``Body.lift then
+    let gs ← applyConst g ``Body.Same.lift
+    unless gs.isEmpty do throwError "lift against {G}"
+  else if c == ``Body.read then
+    let gs ← g.apply (← mkAppOptM ``Body.Same.read #[none, some op, some (T.getArg! 1), some (T.getArg! 2)])
+    unless gs.isEmpty do throwError "read against {G}"
+  else if c == ``dite then
+    for sub in ← applyConst g ``Body.Same.dite do prove sub
+  else if c == ``Body.mutual then
+    if let some m := (T.getArg! 4).constName? then
+      if isTwinCore m && (← getEnv).contains (sameName m) then
+        let gs ← g.apply (← mkAppM ``Body.Same.block #[mkConst (sameName m)])
+        unless gs.isEmpty do throwError "block {sameName m} against {G}"
+        return
+    for sub in ← applyConst g ``Body.Same.block do proveMembers sub
+  else if let some d ← casesMajor? T then
+    proveCases g d
+  else throwError "no comparison for {T} against {G}"
+
+/-- `∀ i x, MBody.Equiv (GM i x) ((TM i x).expand op)`, member by member. -/
+partial def proveMembers (g : MVarId) : MetaM Unit := g.withContext do
+  let ty ← whnfR (← instantiateMVars (← g.getType))
+  let .forallE _ dom _ _ := ty | throwError "not a family of members: {ty}"
+  let dom ← whnf dom
+  if dom.isConstOf ``Unit || dom.isConstOf ``PUnit then
+    let (i, g) ← g.intro1
+    for sub in ← g.cases i do prove sub.mvarId
+  else if dom.isAppOfArity ``Fin 1 then
+    match ← evalNat dom.appArg! with
+    | some 0 =>
+      let gs ← applyConst g ``Body.Same.fin_zero
+      unless gs.isEmpty do throwError "no members expected"
+    | some _ =>
+      let gs ← applyConst g ``Body.Same.fin_succ
+      match gs with
+      | [h0, hs] => prove h0; proveMembers hs
+      | _ => throwError "unexpected member split"
+    | none => throwError "a block over {dom}"
+  else throwError "a block over {dom}"
+
+/-- `MBody.Equiv G (T.expand op)`. -/
+partial def proveMember (g : MVarId) : MetaM Unit := g.withContext do
+  let ty ← instantiateMVars (← g.getType)
+  let G ← norm ty.appFn!.appArg!
+  let E ← whnfHeadPred ty.appArg! fun e => return !e.isAppOf ``MBody.expand
+  let g ← g.replaceTargetDefEq (mkApp ty.appFn! E)
+  let T ← norm (E.getArg! 5)
+  let g ← setSides g G T 5
+  let some c := T.getAppFn.constName? | throwError "no local comparison for {T}"
+  -- A block's member family and its members' local bodies are definitions of the cores' namespaces: unfold them.
+  if isTwinCore c || isGenCore c then
+    let some T' ← unfoldCore T | throwError "cannot unfold {T}"
+    let G' ← if G.getAppFn.constName?.any fun n => isTwinCore n || isGenCore n then pure ((← unfoldCore G).getD G)
+      else pure G
+    return ← proveMember (← setSides g G' T' 5)
+  if G.getAppFn.constName?.any isGenCore then
+    if let some G' ← unfoldCore G then return ← proveMember (← setSides g G' T 5)
+  if c == ``MBody.bind then
+    for sub in ← applyConst g ``MBody.Same.bind do prove sub
+  else if c == ``MBody.ofBody then
+    let B ← norm T.appArg!
+    if G.isAppOf ``MBody.ofBody then
+      for sub in ← applyConst g ``MBody.Same.ofBody do prove sub
+    else if B.isAppOf ``Body.read then
+      for sub in ← applyConst g ``MBody.Same.read_struct do proveOfBody sub
+    else throwError "embedded {B} against {G}"
+  else if c == ``MBody.call then
+    let gs ← applyConst g ``MBody.Same.call
+    unless gs.isEmpty do throwError "call against {G}"
+  else if c == ``dite then
+    for sub in ← applyConst g ``MBody.Same.dite do prove sub
+  else if let some d ← casesMajor? T then
+    proveCases g d
+  else throwError "no local comparison for {T} against {G}"
+
+/-- `MBody.Equiv G (MBody.ofBody B)`: a local body against an embedded body of the same shape. -/
+partial def proveOfBody (g : MVarId) : MetaM Unit := g.withContext do
+  let (_, g) ← g.intros
+  let ty ← instantiateMVars (← g.getType)
+  let G ← norm ty.appFn!.appArg!
+  let B ← norm ty.appArg!.appArg!
+  if (← observing? (applyConst g ``MBody.Equiv.refl)).isSome then return
+  let some c := B.getAppFn.constName? | throwError "no embedded comparison for {B}"
+  let B' ← if c == ``Leap.Host.Twin.fineOp || isGenCore c then
+      match ← unfoldCore B with
+      | some B' => pure B'
+      | none => throwError "cannot unfold {B}"
+    else pure B
+  let g ← g.replaceTargetDefEq (mkApp ty.appFn! (mkApp ty.appArg!.appFn! B'))
+  let some c' := B'.getAppFn.constName? | throwError "no embedded comparison for {B'}"
+  if c' == ``Body.bind then
+    for sub in ← applyConst g ``MBody.Same.ofBody_bind do proveOfBody sub
+  else if c' == ``dite then
+    for sub in ← applyConst g ``MBody.Same.ofBody_dite do proveOfBody sub
+  else if B'.getAppFn.constName? != B.getAppFn.constName? then
+    proveOfBody g
+  else throwError "embedded {B'} against {G}"
+
+end
+
+/-- A comparison `Body.SameHistories G (T.expand op)` or `MBody.Equiv G (T.expand op)`, by the shape the two sides
+share. -/
+elab "same_histories" : tactic => Tactic.liftMetaTactic fun g => do
+  withCurrHeartbeats (prove g)
+  return []
+
+/-- Prove and declare each member's local comparison `Leap.Host.Same.<f>.member` and the block's combined
+`Leap.Host.Same.<f₀>.members` once per mutual block, so each function in the block reuses them in one step. -/
+def deriveMutualMembers (fs : Array Name) : MetaM Bool := do
+  let n := fs.size
+  let baseT := `Leap.Host.Twin.Body ++ fs[0]!
+  let baseG := `Leap.Host.Generated.Body ++ fs[0]!
+  let baseS := sameName baseT
+  let env ← getEnv
+  if env.contains (baseS ++ `members) then return true
+  unless env.contains (baseT ++ `members) && env.contains (baseG ++ `members) do return true
+  let op := mkConst ``Leap.Host.Twin.fineOp
+  let mut allOk := true
+  for f in fs do
+    let tMem := `Leap.Host.Twin.Body ++ f ++ `member
+    let gMem := `Leap.Host.Generated.Body ++ f ++ `member
+    let sMem := sameName (`Leap.Host.Twin.Body ++ f) ++ `member
+    if (← getEnv).contains sMem then continue
+    let ok ← tryCatchRuntimeEx
+      (withCurrHeartbeats do
+        let stmt ← forallTelescope (← inferType (mkConst tMem)) fun xs _ => do
+          let expanded ← mkAppM ``MBody.expand #[mkAppN (mkConst tMem) xs, op]
+          let fine := mkAppN (mkConst gMem) xs
+          mkForallFVars xs (← mkAppM ``MBody.Equiv #[fine, expanded])
+        let mvar ← mkFreshExprMVar stmt
+        prove mvar.mvarId!
+        let value ← instantiateMVars mvar
+        if value.hasMVar then throwError "the member comparison has metavariables"
+        addDecl (.thmDecl (TheoremVal.mk ⟨sMem, [], stmt⟩ value [sMem]))
+        pure true)
+      fun e => do
+        logError m!"{tMem}: {e.toMessageData}"
+        pure false
+    unless ok do allOk := false
+  unless allOk do return false
+  tryCatchRuntimeEx
+    (withCurrHeartbeats do
+      let I := mkApp (mkConst ``Fin) (mkNatLit n)
+      let gIn := mkConst (baseG ++ `In)
+      let gMembers := mkConst (baseG ++ `members)
+      let tMembers := mkConst (baseT ++ `members)
+      let motive ← withLocalDeclD `i I fun i => do
+        mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp gIn i) fun x => do
+          let expanded ← mkAppM ``MBody.expand #[mkApp (mkApp tMembers i) x, op]
+          let fine := mkApp (mkApp gMembers i) x
+          mkForallFVars #[x] (← mkAppM ``MBody.Equiv #[fine, expanded]))
+      let stmt ← withLocalDeclD `i I fun i => do mkForallFVars #[i] (mkApp motive i).headBeta
+      let value ← instantiateMVars (← DeriveBodies.finFamily n motive
+        (fs.map fun f => mkConst (sameName (`Leap.Host.Twin.Body ++ f) ++ `member)))
+      if value.hasMVar then throwError "the block comparison has metavariables"
+      addDecl (.thmDecl (TheoremVal.mk ⟨baseS ++ `members, [], stmt⟩ value [baseS ++ `members]))
+      pure true)
+    fun e => do
+      logError m!"{baseT ++ `members}: {e.toMessageData}"
+      pure false
+
+/-- The comparisons of the twin cores `mod` declares, in declaration order. -/
+elab "derive_same_histories " mod:ident : command => liftTermElabM do
+  let env ← getEnv
+  let some idx := env.getModuleIdx? mod.getId | throwError "{mod.getId} is not imported"
+  let cores := DeriveBodies.coreExt.getState env
+  let mut keyOf : Std.HashMap Name Expr := {}
+  for ((inst, key), n) in cores.toList do
+    if inst == `Twin then keyOf := keyOf.insert n key
+  let mut done : Nat := 0
+  let mut failed : Nat := 0
+  let mut failedBlocks : Std.HashSet Name := {}
+  for c in env.header.moduleData[idx.toNat]!.constNames do
+    let some key := keyOf[c]? | continue
+    -- For a mutual block with cores on both sides, prove its members once and share the block theorem.
+    let mut skipBlock := false
+    if cores[(`Generated, key)]?.isSome then
+      if let some fn := key.getAppFn.constName? then
+        let info ← getConstInfo fn
+        if info.all.length > 1 then
+          let base := info.all.head!
+          if failedBlocks.contains base then
+            skipBlock := true
+          else if !(← deriveMutualMembers info.all.toArray) then
+            failedBlocks := failedBlocks.insert base
+            skipBlock := true
+    if skipBlock then
+      failed := failed + 1
+      continue
+    -- A comparison that fails, runs out of heartbeats or recursion, is reported for its core alone.
+    let proved ← tryCatchRuntimeEx
+      (withCurrHeartbeats do
+        -- A function the fine host lifts whole has no `Generated` core: its comparison is against the lifted call.
+        let stmt ← forallTelescope (← inferType (mkConst c)) fun xs _ => do
+          let expanded ← mkAppM ``Body.expand #[mkAppN (mkConst c) xs, mkConst ``Leap.Host.Twin.fineOp]
+          let fine ← match cores[(`Generated, key)]? with
+            | some gen => pure (mkAppN (mkConst gen) xs)
+            | none => mkAppOptM ``Body.lift #[some (mkConst ``Leap.Host.Generated.signature), none, some (mkAppN key xs)]
+          mkForallFVars xs (← mkAppM ``Body.SameHistories #[fine, expanded])
+        let mvar ← mkFreshExprMVar stmt
+        prove mvar.mvarId!
+        let value ← instantiateMVars mvar
+        if value.hasMVar then throwError "the comparison has metavariables"
+        addDecl (.thmDecl (TheoremVal.mk ⟨sameName c, [], stmt⟩ value [sameName c]))
+        pure true)
+      fun e => do
+        logError m!"{c}: {e.toMessageData}"
+        pure false
+    if proved then done := done + 1 else failed := failed + 1
+  logInfo m!"{done} comparisons, {failed} failed"
+
+end Leap.Host.SameCores
