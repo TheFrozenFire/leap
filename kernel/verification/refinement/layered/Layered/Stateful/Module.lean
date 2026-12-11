@@ -3185,6 +3185,362 @@ theorem import_manifest_read_sim {rd rd' : parse.artifact.wire.Reader}
   · exact hname
   · exact forall₂_translate hdirect
 
+private theorem fixedTest {a b : String}
+    (ha : a.toByteArray.size ≤ U32.max) (hb : b.toByteArray.size ≤ U32.max) :
+    Str.Insts.CoreCmpPartialEqStr.eq (toStr a) (toStr b) = .ok (decide (a = b)) := by
+  simp only [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff ha hb]
+
+private theorem nativePrintedPrefix {suffix : String}
+    (short : suffix.length ≤ 990)
+    (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
+    (toStr ("Nat." ++ suffix)).val =
+      [78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr suffix).val := by
+  have fit : ("Nat." ++ suffix).length ≤ 1000 := by
+    rw [String.length_append]
+    change 4 + suffix.length ≤ 1000
+    omega
+  have asciiTail c (hc : c ∈ suffix.toList) : c.toNat < 128 :=
+    of_decide_eq_true (List.all_eq_true.mp ascii c hc)
+  have asciiFull c (hc : c ∈ ("Nat." ++ suffix).toList) : c.toNat < 128 := by
+    rw [String.toList_append] at hc
+    rcases List.mem_append.mp hc with left | right
+    · exact of_decide_eq_true (List.all_eq_true.mp (by decide : "Nat.".toList.all (fun c => decide (c.toNat < 128)) = true) c left)
+    · exact asciiTail c right
+  apply List.map_injective_iff.mpr (fun (a b : U8) h => UScalar.eq_of_val_eq h)
+  rw [List.map_append, toStr_ascii (lit_fits _ fit) asciiFull,
+    toStr_ascii (lit_fits _ (by omega)) asciiTail, String.toList_append, List.map_append]
+  rfl
+
+private theorem nativePrintedTail {suffix : String}
+    (short : suffix.length ≤ 990)
+    (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
+    Str.Insts.CoreOpsIndexIndex.index core.ops.range.RangeFromUsize.Insts.CoreSliceIndexSliceIndexStrStr
+      (toStr ("Nat." ++ suffix)) { start := 4#usize } = .ok (toStr suffix) := by
+  let full := toStr ("Nat." ++ suffix)
+  have printed : full.val = [78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr suffix).val :=
+    nativePrintedPrefix short ascii
+  change (do
+    let tail ← StdModel.strGet { start := 4#usize, «end» := full.len } full
+    match tail with | none => Result.fail .panic | some value => Result.ok value) = .ok (toStr suffix)
+  have endVal : full.len.val = full.val.length := rfl
+  have startAt : (4#usize : Usize).val = 4 := by decide
+  have charAt : StdModel.charBoundary full 4 = true := by
+    unfold StdModel.charBoundary
+    rw [printed]
+    by_cases empty : (toStr suffix).val = []
+    · simp [empty]
+    · have hlen : 4 ≠ ([78#u8, 97#u8, 116#u8, 46#u8] ++ (toStr suffix).val).length := by simp [empty]
+      rw [ite_eq_right hlen, List.getElem?_append_right (by decide : [78#u8, 97#u8, 116#u8, 46#u8].length ≤ 4)]
+      simp only [List.length_cons, List.length_nil, Nat.reduceAdd, Nat.sub_self]
+      cases atByte : (toStr suffix).val[0]? with
+      | none =>
+        have outside := List.getElem?_eq_none_iff.mp atByte
+        exact (empty (List.length_eq_zero_iff.mp (by omega))).elim
+      | some b =>
+        have mem : b ∈ (toStr suffix).val := List.mem_of_getElem? atByte
+        have natMem : b.val ∈ ((toStr suffix).val.map (·.val)) := List.mem_map_of_mem mem
+        rw [toStr_ascii (lit_fits _ (by omega))
+          (fun c hc => of_decide_eq_true (List.all_eq_true.mp ascii c hc))] at natMem
+        obtain ⟨c, hc, eq⟩ := List.mem_map.mp natMem
+        exact decide_eq_true (Or.inl (eq ▸ of_decide_eq_true (List.all_eq_true.mp ascii c hc)))
+  have after : StdModel.charBoundary full full.val.length = true := by
+    simp [StdModel.charBoundary]
+  have startLe : 4 ≤ full.val.length := by simp [printed]
+  let extracted : Str :=
+    .from ((full.val.take full.len.val).drop (4#usize : Usize).val) (by
+      have bounded := full.property
+      simp only [List.length_drop, List.length_take]
+      omega)
+  have read : StdModel.strGet { start := 4#usize, «end» := full.len } full = .ok (some extracted) := by
+    unfold StdModel.strGet
+    split
+    · rfl
+    · rename_i invalid
+      exact (invalid (by simp [endVal, startAt, startLe, charAt, after])).elim
+  rw [read, bind_tc_ok]
+  apply congrArg Result.ok
+  apply Slice.ext
+  simp [extracted, Slice.from_val, endVal, startAt, printed]
+
+private theorem nativeCallStart {suffix : String} (short : suffix.length ≤ 990)
+    (ascii : suffix.toList.all (fun c => decide (c.toNat < 128)) = true) :
+    core.slice.Slice.starts_with core.cmp.PartialEqU8 (toStr ("Nat." ++ suffix))
+      (Array.to_slice (Array.make 4#usize ([78#u8, 97#u8, 116#u8, 46#u8]))) = .ok true := by
+  simp only [core.slice.Slice.starts_with, to_slice_make_val, nativePrintedPrefix short ascii,
+    List.length_append, Nat.le_add_right, ↓reduceIte]
+  simp [List.zip_cons_cons, List.allM, pure, liftFun2, core.cmp.impls.PartialEqU8.eq]
+
+private theorem nativePrefixLength : core.str.Str.len (toStr "Nat.") = .ok 4#usize := by
+  apply congrArg Result.ok
+  apply UScalar.eq_of_val_eq
+  have bytes := toStr_ascii (s := "Nat.") (lit_fits _ (by decide)) (by simp)
+  simpa [Slice.len] using congrArg List.length bytes
+
+local macro "fixed_host_cases" : tactic => `(tactic|
+  simp (config := { decide := true, maxSteps := 100000 })
+    (discharger := first | apply lit_fits; decide | decide) only
+    [builtins.fixed_artifact_name, builtins.reserved_shape, builtins.quotient_name,
+      term.literal_support_name, nbe.named_reduction, nbe.EAGER_REDUCE_NAME, core.option.Option.is_some,
+      fixedTest, bind_ok, decide_true, decide_false, Bool.false_eq_true, ↓reduceIte])
+
+open Lean.Parser.Tactic in
+local macro "fixed_nat_case " suffix:str op:ident : tactic => `(tactic|
+  (have start := nativeCallStart (suffix := $suffix) (by decide) (by decide)
+   have tail := nativePrintedTail (suffix := $suffix) (by decide) (by decide)
+   fixed_host_cases
+   change (do let o ← native.Op.of (toStr ("Nat." ++ $suffix)); .ok o.isSome) = .ok true
+   have recognized : native.Op.of (toStr ("Nat." ++ $suffix)) = .ok (some $op) := by
+     unfold native.Op.of
+     rw [core.str.Str.as_bytes]
+     erw [bind_ok]
+     simp only [lift, bind_ok, start, nativePrefixLength, tail, ↓reduceIte]
+     simp (config := {decide := true, maxSteps := 100000})
+       (discharger := first | apply lit_fits; decide | decide) only
+       [fixedTest, bind_ok, ↓reduceIte, decide_true, decide_false, Bool.false_eq_true]
+   rw [recognized, bind_tc_ok]
+   rfl))
+
+private theorem sbvOfASCII (s : String) (checked : s.toList.all (fun c => decide (c.toNat < 128)) = true) :
+    sbv s = s.toList.map Char.toNat :=
+  sbv_ascii (fun c hc => of_decide_eq_true (List.all_eq_true.mp checked c hc))
+
+set_option maxHeartbeats 2500000 in
+private theorem fixedKnownDisplay {nm : Model.Name} (member : nm ∈ Model.fixedNames) :
+    PlainName nm ∧ nm ≠ .anonymous ∧ ∃ spelling : String,
+      spelling.toByteArray.size ≤ U32.max ∧ joinBytes nm = sbv spelling ∧
+      spelling.toList.all (fun c => decide (c.toNat < 128)) = true ∧
+      builtins.fixed_artifact_name (toStr spelling) = .ok true := by
+  simp only [Model.fixedNames, List.mem_cons, List.not_mem_nil, or_false] at member
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    | rfl | rfl | rfl | rfl | rfl
+  all_goals refine ⟨(plainName_of (by decide : plainNameB _ = true)).1, by decide, ?_⟩
+  · refine ⟨"False", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"True", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"True.intro", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Eq", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Eq.refl", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Nat", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Nat.zero", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Nat.succ", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Bool", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Bool.false", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Bool.true", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Nonempty", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Nonempty.intro", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Iff", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Iff.intro", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"propext", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Classical.choice", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Quot.sound", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Lean.trustCompiler", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Quot", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Quot.mk", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Quot.lift", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Quot.ind", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"String", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"String.ofList", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Char", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Char.ofNat", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"List", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"List.nil", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"List.cons", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"eagerReduce", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_host_cases
+  · refine ⟨"Nat.add", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "add" native.Op.Add
+
+  · refine ⟨"Nat.sub", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "sub" native.Op.Sub
+
+  · refine ⟨"Nat.mul", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "mul" native.Op.Mul
+
+  · refine ⟨"Nat.pow", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "pow" native.Op.Pow
+
+  · refine ⟨"Nat.div", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "div" native.Op.Div
+
+  · refine ⟨"Nat.mod", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "mod" native.Op.Mod
+
+  · refine ⟨"Nat.gcd", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "gcd" native.Op.Gcd
+
+  · refine ⟨"Nat.beq", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "beq" native.Op.Beq
+
+  · refine ⟨"Nat.ble", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "ble" native.Op.Ble
+
+  · refine ⟨"Nat.land", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "land" native.Op.Land
+
+  · refine ⟨"Nat.lor", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "lor" native.Op.Lor
+
+  · refine ⟨"Nat.xor", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "xor" native.Op.Xor
+
+  · refine ⟨"Nat.shiftLeft", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "shiftLeft" native.Op.ShiftLeft
+
+  · refine ⟨"Nat.shiftRight", lit_fits _ (by decide), ?_, by decide, ?_⟩
+    · rw [sbvOfASCII _ (by decide)]
+      decide
+    · fixed_nat_case "shiftRight" native.Op.ShiftRight
+
+set_option maxHeartbeats 800000 in
+private theorem unrelocatedFixed {s : parse.Input} {display key : U32}
+    {source : Model.Name} (keys : NameKeysOK s.env)
+    (den : DenotesName s display source) (mem : source ∈ Model.fixedNames)
+    (call : parse.artifact.decls.check_relocation s display key = .ok (.Ok ())) :
+    key = display := by
+  by_contra changed
+  obtain ⟨plain, notRoot, spelling, bounded, bytes, ascii, fixed⟩ := fixedKnownDisplay mem
+  obtain ⟨text, atName, textBytes⟩ := denotes_display keys.tables den plain notRoot
+  have asStr : text.deref = toStr spelling := by
+    have ascii' c (hc : c ∈ spelling.toList) : c.toNat < 128 :=
+      of_decide_eq_true (List.all_eq_true.mp ascii c hc)
+    apply strToUTF8_inj (strToUTF8_of_bytes (textBytes.trans bytes))
+    exact strToUTF8_of_bytes (by rw [bv, toStr_ascii bounded ascii', sbv_ascii ascii'])
+  have readCell : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names
+      (UScalar.cast .Usize display) = .ok text := by
+    apply index_cell_iff.mpr
+    rw [Layered.Terms.cast_usize_val]
+    exact atName
+  unfold parse.artifact.decls.check_relocation at call
+  dsimp only at call
+  simp only [bne_iff_ne.mpr changed, ↓reduceIte, lift, bind_ok, env.Environment.impl.names] at call
+  obtain ⟨value, read, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  have displayText : value = toStr spelling :=
+    (Result.ok_injective (read.symm.trans readCell)).trans asStr
+  simp only [bind_ok, alloc.sync.Arc.as_ref, displayText, fixed, ↓reduceIte] at call
+  iterate 5 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  cases Result.ok_injective call
+
 /-- Reader helper R4a (`decls.check_relocation`): read-only check that any relocated declaration
 (`name ≠ display`) is neither a `fixedNames` entry nor a protected spelling (`FixedPreserving`). -/
 theorem import_check_relocation_sim {s : parse.Input} {rows : U32 → Option env.Decl}
@@ -3192,7 +3548,8 @@ theorem import_check_relocation_sim {s : parse.Input} {rows : U32 → Option env
     (hp : RepPacked s rows) (hden : DenotesName s disp dn)
     (hcall : parse.artifact.decls.check_relocation s disp nm = .ok (.Ok ())) :
     dn ∈ Model.fixedNames → nm = disp := by
-  sorry
+  intro fixed
+  exact unrelocatedFixed hp.keys.keys hden fixed hcall
 
 private theorem rows_level_getElem {rows : parse.artifact.arena.Rows} {idx : Usize}
     {key : U32} {flag : Bool}
