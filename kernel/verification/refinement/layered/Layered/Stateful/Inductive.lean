@@ -5,6 +5,7 @@ import Layered.Check.InductiveDeclareEntry
 import Layered.Check.CheckBlockNested
 import Layered.Check.NestedSetSupported
 import Layered.Check.InputShape
+import Layered.Check.GenerationVerdicts
 
 /-!
 # Milestone 3 inductive block decomposition (`inductive.rs`, `stateful-layer-m3-inductive.md`)
@@ -3692,6 +3693,848 @@ private theorem generate_auxiliary_existing_lookup {s₀ s s₁ s₂ : parse.Inp
       obtain ⟨verdict, mapError, run⟩ := bind_eq_ok run
       cases verdict <;> cases Result.ok_injective run <;> simpa only [finalEnv] using kept
 
+/-- Restoring the save changes the declaration map and its bookkeeping. -/
+private theorem restore_decls_environment {ev ev' : env.Environment}
+    {saved : env.SavedDecls} {s : parse.Input}
+    (mode : SavedDeclsMode s saved ev)
+    (h : env.Environment.restore_decls ev saved = .ok ev') :
+    ev' = { ev with
+      decls := ev'.decls
+      checking_cache := none
+      decls_ledger := ev'.decls_ledger
+      saved_decls_undo := ev'.saved_decls_undo } ∧
+    (ev'.decls.flat = ev.decls.flat ∨ ev'.decls = s.env.decls) := by
+  unfold env.Environment.restore_decls at h
+  split at h
+  · simp only [lift, alloc.sync.Arc.make_mut, bind_ok] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨rolled, rollback, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨rfl, .inl (Leap.Image.map_rollback_flat rollback)⟩
+  · rename_i map eq
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have savedMode := mode.2
+    rw [eq] at savedMode
+    exact ⟨rfl, .inr savedMode.2.1⟩
+
+/-- On a successful callback, restoring the declaration snapshot returns the row map of the
+entry stage. The following refresh uses those rows to rebuild the cached context. -/
+private theorem BlockStagePhys.restore_saved {s₀ s entry mid out : parse.Input}
+    {k : Model.K} {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks checks' : nbe.Store}
+    {saved : env.SavedDecls} {restored : env.Environment} {rows : U32 → Option env.Decl}
+    (hstage : BlockStagePhys s₀ k g ctr ds s checks)
+    (hact : SavedDeclsActive s saved entry)
+    (entryShape : entry = { s with env := entry.env, transaction_failed := true })
+    (entryWritten : entry.env.written = s.env.written)
+    (outer : OuterMarksUntouched entry mid) (hphys : RepPhysFailedDuringSave s saved mid rows)
+    (hjournal : EnvJournaledDuringSave s saved g mid.env)
+    (grow : ArenasExtend entry mid)
+    (ctx : ContextWellFormed mid)
+    (store : StorePhysOK checks' mid.t.scope mid.env.names)
+    (hrestore : env.Environment.restore_decls mid.env saved = .ok restored)
+    (hrefresh : parse.views.Input.refresh_context
+      { mid with env := restored, transaction_failed := s.transaction_failed } false = .ok out) :
+    ArenasExtend s out ∧ BlockStagePhys s₀ k g ctr ds out checks' := by
+  obtain ⟨table, journal, noSaves, noHolders, names, keys, written, namesLedger, compact⟩ :=
+    restore_decls_ok (g := { g with rows := rowsAfter g.rows ds }) hstage.phys.unleased.1
+      hstage.phys.envRows hstage.marks.journaled hact hphys hjournal hrestore
+  obtain ⟨envShape, flatOr⟩ := restore_decls_environment hphys.saveMode hrestore
+  have nameMap : restored.name_map = mid.env.name_map := by rw [envShape]
+  have nameIntern : restored.name_intern = mid.env.name_intern := by rw [envShape]
+  have outShape := (refresh_context_progress hrefresh).1
+  have outTerms : out.t = mid.t := by rw [outShape]
+  have outEnv : out.env = restored := by rw [outShape]
+  have extend : ArenasExtend s out := by
+    change ArenasExtend entry mid at grow
+    unfold ArenasExtend NamesPrefix at grow ⊢
+    rw [outTerms, outEnv, names, keys]
+    obtain ⟨_, _, ts, ns, ks, _⟩ := hact
+    simpa only [ts, ns, ks] using grow
+  have namesLe := arenaLen_le_of_extends hstage.phys.keys.tables.1 hphys.keys.tables.1 (by
+    rw [← names, ← outEnv]
+    exact extend.2.2.2.2.1)
+  have outKeys : NameKeysOK out.env := by
+    rw [outEnv]
+    exact Layered.Session.NameKeysOK.congr_names hphys.keys names nameMap keys nameIntern
+  have termsLe := arenaLen_le_of_extends hstage.phys.terms.store.terms.store.packed
+    hphys.terms.store.terms.store.packed (by rw [← outTerms]; exact extend.2.2.1.packed)
+  have levelsLe := arenaLen_le_of_extends hstage.phys.terms.levels.mem hphys.terms.levels.mem
+    (by rw [← outTerms]; exact extend.2.2.2.1)
+  have unpacked : InputUnpacked out := by
+    have restoredFlat : restored.decls.flat = none := by
+      rcases flatOr with eq | eq
+      · rw [eq]
+        exact hphys.unpacked.2.2.2.2.2.2.2.2.2.2.2.2.2
+      · rw [eq]
+        exact hstage.phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.2.2
+    unfold InputUnpacked at *
+    rw [outTerms, outEnv, names, keys, nameMap, nameIntern, restoredFlat]
+    exact ⟨hphys.unpacked.1, hphys.unpacked.2.1, hphys.unpacked.2.2.1, hphys.unpacked.2.2.2.1,
+      hphys.unpacked.2.2.2.2.1, hphys.unpacked.2.2.2.2.2.1, hphys.unpacked.2.2.2.2.2.2.1,
+      hphys.unpacked.2.2.2.2.2.2.2.1, hphys.unpacked.2.2.2.2.2.2.2.2.1,
+      hphys.unpacked.2.2.2.2.2.2.2.2.2.1, hphys.unpacked.2.2.2.2.2.2.2.2.2.2.1,
+      hphys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1, hphys.unpacked.2.2.2.2.2.2.2.2.2.2.2.2.1, rfl⟩
+  have physical : RepPhysFailed out (rowsAfter g.rows ds) := by
+    refine ⟨outEnv.symm ▸ table, outKeys, outTerms.symm ▸ hphys.terms, ?_, ?_, ?_,
+      hstage.phys.quotValid, unpacked, outTerms.symm ▸ hphys.freshBase, ?_, ?_, ?_⟩
+    · rw [outTerms, outEnv, names]
+      exact hphys.termNames
+    · rw [outEnv, names]
+      exact fun n d read => DeclNamesIn.grow_bound namesLe (hstage.phys.envNames n d read)
+    · rw [outTerms]
+      exact fun n d read => DeclHandlesIn.grow_bounds termsLe levelsLe (hstage.phys.envHandles n d read)
+    · rw [outEnv, compact]
+      exact hphys.compactNone
+    · unfold Unleased
+      rw [outTerms, outEnv, names, keys, namesLedger]
+      obtain ⟨packed, extra, args, mask, nats, strs, free, heads, prev, levels, fam⟩ := hphys.termsUnleased
+      exact ⟨noHolders, hphys.namesUnleased.1, hphys.namesUnleased.2.1, hphys.namesUnleased.2.2,
+        packed, extra, args, mask, nats, strs, free, heads, prev, levels, fam,
+        noSaves.trans hstage.phys.unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+    · rw [outShape]
+      exact hphys.depsTail
+  rw [entryShape] at outer
+  obtain ⟨transaction, dependencies, undo, views, nameIndex, levelIndex, exprIndex, base, _,
+    recording, root, threads, midWritten, _, _, _⟩ := outer
+  have outViews : out.views = s.views := by rw [outShape]; exact views
+  have outBase : out.base_verdicts = s.base_verdicts := by rw [outShape]; exact base
+  have outJournal : EnvJournaled out.env (g.marks.reverse.map (·.e0)) := outEnv.symm ▸ journal
+  have nameChain := pairwise_snoc_extend hstage.marks.nameChain extend.2.1
+  have old := hstage.marks.chain
+  rw [List.pairwise_append] at old
+  have chain : (g.marks.reverse.map (·.inpC.t) ++ [out.t]).Pairwise TermsPrefix := by
+    rw [List.pairwise_append]
+    refine ⟨old.1, List.pairwise_singleton _ _, ?_⟩
+    intro x hx y hy
+    rw [List.mem_singleton] at hy
+    subst y
+    exact (old.2.2 x hx s.t (List.mem_singleton_self _)).trans extend.1
+  have marks : RepMarks out k { g with rows := rowsAfter g.rows ds } ctr := by
+    refine ⟨hstage.marks.mark, ?_, ?_, ?_, hstage.marks.parents, hstage.marks.owners, outJournal,
+      chain, nameChain, ?_, ?_, hstage.marks.depUndoDesc, hstage.marks.outermostUndo, ?_, hstage.marks.model⟩
+    · exact hstage.marks.views.congr outViews (by rw [outShape]; exact root)
+    · rw [outShape]
+      exact ⟨nameIndex.symm ▸ hstage.marks.readers.1, levelIndex.symm ▸ hstage.marks.readers.2.1,
+        exprIndex.symm ▸ hstage.marks.readers.2.2⟩
+    · rw [outShape]
+      exact transaction.trans hstage.marks.transaction
+    · intro mark mem
+      have atMark := hstage.marks.depUndo mark mem
+      have depEq : out.dependencies = s.dependencies := by rw [outShape]; exact dependencies
+      have undoEq : out.dependency_undo = s.dependency_undo := by rw [outShape]; exact undo
+      unfold DepUndoAt at *
+      rw [depEq, undoEq]
+      exact atMark
+    · rw [outShape]
+      exact undo.symm ▸ hstage.marks.outermost
+    · intro mark mem
+      obtain ⟨savedBase, savedRoot, savedThreads⟩ := hstage.marks.constant mark mem
+      exact ⟨savedBase.trans outBase.symm, by rw [outShape]; exact savedRoot.trans root.symm,
+        by rw [outShape]; exact savedThreads.trans threads.symm⟩
+  have keepRows : RowsKept s.env out.env := by
+    intro n d hit
+    exact ⟨d, ((physical.envRows.map n).trans (hstage.phys.envRows.map n).symm).trans hit, .refl _⟩
+  have caches : RepCachesFailed out := by
+    refine ⟨?_, ?_, ?_⟩
+    · rw [outBase]
+      exact hstage.caches.baseHolder.grow extend.2.2.1 extend.2.2.2.1
+        (IndexExtends.of_extends extend.2.2.2.2.2) (IndexExtends.of_extends extend.2.2.2.2.1) keepRows
+    · rw [outShape]
+      exact recording.trans hstage.caches.constant.1
+    · rw [outEnv, written]
+      exact midWritten.trans (entryWritten.trans hstage.caches.constant.2)
+  have cache := refresh_context_cached_of_wf
+    (inp := { mid with env := restored, transaction_failed := s.transaction_failed })
+    ctx.1 ctx.2.1 ctx.2.2 hrefresh
+  refine ⟨extend, ⟨by rw [outShape]; exact hstage.unpoisoned, hstage.arenas.trans extend,
+    physical, ?_, marks, caches, cache, ?_⟩⟩
+  · intro row member
+    obtain ⟨n, raw, present, denotes⟩ := hstage.rowsForward row member
+    exact ⟨n, raw, present, denotes.mono extend⟩
+  · rwa [outTerms, outEnv, names]
+
+private theorem FreshOfAccepted.extend {s s' : parse.Input} {k : Model.K} {n : U32}
+    (h : FreshOfAccepted k s n) (keys : NameKeysOK s.env)
+    (bound : n.val < arenaLen s.env.names) (grow : ArenasExtend s s') :
+    FreshOfAccepted k s' n := by
+  intro row member denotes
+  obtain ⟨beforeName, before⟩ := denotesName_total_of_wf keys (by rwa [← keys.tables.2.2.1])
+  have same := DenotesName.functional (before.mono grow) denotes
+  exact h row member (same ▸ before)
+
+private theorem recursor_declarations_names {ck ck' : check.Checker} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
+    {recnames recps levels : Slice U32} {isK : Bool} {elim : U32}
+    {recs : alloc.vec.Vec env.Decl}
+    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels isK elim =
+      .ok (.Ok recs, ck')) :
+    ∀ d ∈ recs.val, d.name ∈ recnames.val := by
+  have work (self : inductive.Recursors) (infos : Slice inductive.Info) (args) (b : Bool) :
+      ∀ it ck generated idx out,
+        inductive.Recursors.declarations_loop self inds infos ctors args it b ck generated idx = .ok out →
+        (∀ d ∈ generated.val, d.name ∈ self.names.val) → ∀ d ∈ out.1.val, d.name ∈ self.names.val := by
+    partial_induct inductive.Recursors.declarations_loop
+    intro loop ih it ck generated idx out run known
+    obtain ⟨⟨entry, it'⟩, _, run⟩ := bind_eq_ok run
+    cases entry with
+    | none =>
+      cases Result.ok_injective run
+      exact known
+    | some entry =>
+      obtain ⟨i, ind⟩ := entry
+      iterate 4 obtain ⟨_, _, run⟩ := bind_eq_ok run
+      iterate 4 obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+      obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+      obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨key, read, run⟩ := bind_eq_ok run
+      iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨next, push, run⟩ := bind_eq_ok run
+      apply ih _ _ _ _ _ run
+      intro d hd
+      rw [vec_push_val_phys push, List.mem_append, List.mem_singleton] at hd
+      rcases hd with hd | rfl
+      · exact known d hd
+      · exact List.mem_of_getElem? (slice_index_usize_val read)
+  unfold inductive.recursor_declarations at h
+  iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨loc, _⟩, _, h⟩ := bind_eq_ok h
+  cases loc with
+  | Err _ => cases Result.ok_injective h
+  | Ok _ =>
+    obtain ⟨⟨motive, _⟩, _, h⟩ := bind_eq_ok h
+    cases motive with
+    | Err _ => cases Result.ok_injective h
+    | Ok _ =>
+      iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨⟨minor, _⟩, _, h⟩ := bind_eq_ok h
+      cases minor with
+      | Err _ => cases Result.ok_injective h
+      | Ok minor =>
+        obtain ⟨_, _⟩ := minor
+        obtain ⟨⟨_, _⟩, declarations, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        unfold inductive.Recursors.declarations at declarations
+        iterate 2 obtain ⟨_, _, declarations⟩ := bind_eq_ok declarations
+        exact work _ _ _ _ _ _ _ _ _ declarations (by simp [alloc.vec.Vec.new])
+
+private theorem restore_map_find_none (keyName : U32) :
+    ∀ (it it' : core.slice.iter.Iter (U32 × U32)),
+      core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
+        inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
+        it keyName = .ok (none, it') →
+      ∀ p ∈ sliceRest it, p.1 ≠ keyName := by
+  intro it it' run
+  unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find at run
+  revert run
+  revert it it'
+  partial_induct StdModel.find
+  intro loop ih it it' run
+  dsimp only at run
+  obtain ⟨⟨next, step⟩, pop, run⟩ := bind_eq_ok run
+  obtain ⟨head, tail⟩ := slice_next_rest pop
+  cases xs : sliceRest it with
+  | nil => simp
+  | cons p rest =>
+    rw [xs] at head tail
+    cases head
+    obtain ⟨⟨check, key⟩, returned, run⟩ := bind_eq_ok run
+    unfold inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut at returned
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
+    by_cases equal : p.1 = keyName
+    · simp [equal] at run
+    · simp [equal] at run
+      intro p' hp
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact equal
+      · exact ih _ _ run _ (tail.symm ▸ hp)
+
+private theorem restore_rule_loop_refused (recmap : Slice (U32 × U32)) (self : inductive.Nested) :
+    ∀ iter inp acc out, inductive.Nested.restore_recursor_loop recmap iter self inp acc = .ok out →
+      ∀ p, out = .inr p → ∃ e, p.1 = .Err e := by
+  partial_induct inductive.Nested.restore_recursor_loop
+  intro loop ih it inp acc out h p refused
+  subst out
+  obtain ⟨⟨entry, it'⟩, _, h⟩ := bind_eq_ok h
+  cases entry with
+  | none => cases Result.ok_injective h
+  | some r =>
+    iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨answer, _⟩, _, h⟩ := bind_eq_ok h
+    cases answer with
+    | Err e => cases Result.ok_injective h; exact ⟨e, rfl⟩
+    | Ok v =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      exact ih _ _ _ _ h _ rfl
+
+private theorem restore_recursor_name {s s' : parse.Input} {nst : inductive.Nested} {d d' : env.Decl}
+    {mapping : Slice (U32 × U32)} {recnames : List U32}
+    (hcall : inductive.Nested.restore_recursor nst s d mapping = .ok (.Ok d', s'))
+    (nameIn : d.name ∈ recnames ++ mapping.val.map Prod.fst) :
+    d'.name ∈ recnames ++ mapping.val.map Prod.snd ∧ ∀ str, d'.kind ≠ .Quot str := by
+  unfold inductive.Nested.restore_recursor at hcall
+  obtain ⟨i, hi, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨o, it⟩, hfind, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨nm, hname, hcall⟩ := bind_eq_ok hcall
+  have outName : nm ∈ recnames ++ mapping.val.map Prod.snd := by
+    cases o with
+    | none =>
+      have hn := restore_map_find_none _ _ _ hfind
+      unfold core.slice.Slice.iter at hi
+      cases Result.ok_injective hi
+      have hd : nm = d.name := (Result.ok_injective hname).symm
+      rw [hd]
+      rcases List.mem_append.mp nameIn with primary | privateName
+      · exact List.mem_append_left _ primary
+      · obtain ⟨p, hp, eq⟩ := List.mem_map.mp privateName
+        exact (hn p (by simpa [sliceRest] using hp) eq).elim
+    | some p =>
+      have hp := slice_find_mem hfind
+      unfold core.slice.Slice.iter at hi
+      cases Result.ok_injective hi
+      obtain ⟨old, new⟩ := p
+      have hn : nm = new := (Result.ok_injective hname).symm
+      rw [hn]
+      exact List.mem_append_right _ (List.mem_map.mpr ⟨(old, new), by simpa [sliceRest] using hp, rfl⟩)
+  obtain ⟨⟨r, _⟩, _, hcall⟩ := bind_eq_ok hcall
+  cases r with
+  | Err e => cases Result.ok_injective hcall
+  | Ok v =>
+    cases hk : d.kind with
+    | Recursor params indices motives minors rules k ind =>
+      rw [hk] at hcall
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨step, loop, hcall⟩ := bind_eq_ok hcall
+      cases step with
+      | inr out =>
+        obtain ⟨r, _⟩ := out
+        obtain ⟨_, refused⟩ := restore_rule_loop_refused _ _ _ _ _ _ loop _ rfl
+        cases Result.ok_injective hcall
+        cases refused
+      | inl out =>
+        obtain ⟨_, _, _⟩ := out
+        iterate 3 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+        cases Result.ok_injective hcall
+        exact ⟨outName, fun _ impossible => by cases impossible⟩
+    | _ => all_goals rw [hk] at hcall; simp at hcall
+
+private theorem restore_recursors_names {s s' : parse.Input} {nst : inductive.Nested}
+    {raw rest : alloc.vec.Vec env.Decl} {mapping : Slice (U32 × U32)} {recnames : List U32}
+    (hcall : inductive.Nested.restore_recursors nst s raw mapping = .ok (.Ok rest, s'))
+    (names : ∀ d ∈ raw.val, d.name ∈ recnames ++ mapping.val.map Prod.fst) :
+    ∀ d ∈ rest.val, d.name ∈ recnames ++ mapping.val.map Prod.snd ∧ ∀ str, d.kind ≠ .Quot str := by
+  have work : ∀ it inp acc out,
+      inductive.Nested.restore_recursors_loop mapping it nst inp acc = .ok out →
+      (∀ d ∈ it.val, d.name ∈ recnames ++ mapping.val.map Prod.fst) →
+      (∀ d ∈ acc.val, d.name ∈ recnames ++ mapping.val.map Prod.snd ∧ ∀ str, d.kind ≠ .Quot str) →
+      ∀ rest, out.1 = .Ok rest →
+        ∀ d ∈ rest.val, d.name ∈ recnames ++ mapping.val.map Prod.snd ∧ ∀ str, d.kind ≠ .Quot str := by
+    partial_induct inductive.Nested.restore_recursors_loop
+    intro loop ih it inp acc out run names filled rest success
+    obtain ⟨⟨item, it'⟩, next, run⟩ := bind_eq_ok run
+    rcases intoIter_next_cases next with ⟨rfl, _⟩ | ⟨d, rfl, listEq⟩
+    · cases Result.ok_injective run
+      cases core.result.Result.Ok.inj success
+      exact filled
+    · obtain ⟨⟨answer, _⟩, restore, run⟩ := bind_eq_ok run
+      cases answer with
+      | Err _ => cases Result.ok_injective run; cases success
+      | Ok row =>
+        have moved := restore_recursor_name restore (names d (by rw [listEq]; exact List.mem_cons_self))
+        obtain ⟨added, push, run⟩ := bind_eq_ok run
+        apply ih _ _ _ _ run _ _ rest success
+        · intro d hd
+          exact names d (by rw [listEq]; exact List.mem_cons_of_mem _ hd)
+        · intro d hd
+          rw [vec_push_val_phys push, List.mem_append, List.mem_singleton] at hd
+          rcases hd with hd | rfl
+          · exact filled d hd
+          · exact moved
+  unfold inductive.Nested.restore_recursors at hcall
+  obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
+  unfold alloc.vec.IntoIteratorVec.into_iter at hiter
+  cases Result.ok_injective hiter
+  exact work _ _ _ _ hcall names (by simp [alloc.vec.Vec.new]) _ rfl
+private theorem generation_engine_new_verdicts {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
+    {unsafe_ : Bool} {en : nbe.Engine} (base : nbe.Known × NativeVerdicts)
+    (h : nbe.Engine.new t none ev ctx store params unsafe_ false = .ok en) :
+    VerdictsFrom en.s store base := by
+  obtain ⟨_, _, _, _, _, _, _, _, key, retain, empty, _⟩ := engine_new_fields h
+  by_cases eq : store.verdict_known = en.known
+  · exact VerdictsFrom.of_eq _ (retain eq) (key.trans eq.symm)
+  · intro n hit
+    rw [empty eq] at hit
+    cases hit
+
+private theorem generation_checker_with_safety_verdicts {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
+    {unsafe_ : Bool} {ck : check.Checker} (base : nbe.Known × NativeVerdicts)
+    (h : check.Checker.with_safety t ev ctx store params unsafe_ = .ok ck) :
+    VerdictsFrom ck.en.s store base := by
+  unfold check.Checker.with_safety at h
+  obtain ⟨selected, select, h⟩ := bind_eq_ok h
+  obtain ⟨engine, create, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have source := generation_engine_new_verdicts base create
+  have kept : VerdictsFrom selected store base := by
+    unfold nbe.Store.new_local_context at select
+    simp only [lift, bind_ok] at select
+    iterate 2 obtain ⟨_, _, select⟩ := bind_eq_ok select
+    cases Result.ok_injective select
+    exact VerdictsFrom.of_eq _ rfl rfl
+  exact source.trans kept
+
+private theorem generation_checker_continuing_verdicts {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool}
+    {locals : alloc.vec.Vec (U32 × Option U32)} {binders : alloc.vec.Vec (U32 × U32)}
+    {ck : check.Checker} (base : nbe.Known × NativeVerdicts)
+    (h : check.Checker.continuing t ev ctx store params unsafe_ locals binders = .ok ck) :
+    VerdictsFrom ck.en.s store base := by
+  unfold check.Checker.continuing at h
+  obtain ⟨engine, create, h⟩ := bind_eq_ok h
+  obtain ⟨next, initLocals, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold nbe.Engine.initialize_locals at initLocals
+  iterate 2 obtain ⟨_, _, initLocals⟩ := bind_eq_ok initLocals
+  cases Result.ok_injective initLocals
+  have frame := generation_engine_new_verdicts base create
+  exact frame
+
+private abbrev StageContextFrame (s out : parse.Input) : Prop :=
+  ContextProgress out s ∧ out.base_verdicts = s.base_verdicts
+
+private theorem StageContextFrame.trans {a b c : parse.Input}
+    (h₁ : StageContextFrame a b) (h₂ : StageContextFrame b c) : StageContextFrame a c :=
+  ⟨h₂.1.trans h₁.1, h₂.2.trans h₁.2⟩
+
+private theorem stage_context_fixed {a b : parse.Input}
+    (hc : b.context = a.context) (hg : b.generations = a.generations)
+    (hb : b.base_verdicts = a.base_verdicts) : StageContextFrame a b :=
+  ⟨ContextProgress.of_eq hc hg, hb⟩
+
+private theorem stage_context_insert {inp out : parse.Input} {d : env.Decl}
+    (h : parse.Input.insert_decl inp d = .ok (.Ok (), out)) : StageContextFrame inp out := by
+  obtain ⟨record, progress⟩ := insert_decl_frame h
+  exact ⟨progress, by rw [record]⟩
+
+private theorem declare_formers_context_loop (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
+    (names : Slice U32) (rec : Bool) (res : U32) :
+    ∀ iter inp out, inductive.declare_checked_inductives_loop inds ctors names iter inp rec res =
+      .ok out →
+    match out with
+    | .inl out => StageContextFrame inp out
+    | .inr out => out.1 ≠ .Ok () := by
+  partial_induct inductive.declare_checked_inductives_loop
+  intro loop ih iter inp out run
+  obtain ⟨⟨o, iter'⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none =>
+    cases Result.ok_injective run
+    exact stage_context_fixed rfl rfl rfl
+  | some member =>
+    obtain ⟨i, index⟩ := member
+    iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨branch, hbranch, run⟩ := bind_eq_ok run
+    split at hbranch
+    · obtain ⟨_, _, hbranch⟩ := bind_eq_ok hbranch
+      cases Result.ok_injective hbranch
+      cases Result.ok_injective run
+      intro impossible
+      cases impossible
+    · iterate 7 obtain ⟨_, _, hbranch⟩ := bind_eq_ok hbranch
+      obtain ⟨⟨verdict, nxt⟩, inserted, hbranch⟩ := bind_eq_ok hbranch
+      cases verdict with
+      | Err e =>
+        cases Result.ok_injective hbranch
+        cases Result.ok_injective run
+        intro impossible
+        cases impossible
+      | Ok u =>
+        cases u
+        cases Result.ok_injective hbranch
+        have rest := ih _ _ _ run
+        cases out with
+        | inl out => exact (stage_context_insert inserted).trans rest
+        | inr out => exact rest
+
+private theorem declare_formers_context {inp out : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {names idx : Slice U32} {rec : Bool} {res : U32}
+    (h : inductive.declare_checked_inductives inp inds ctors names rec res idx = .ok (.Ok (), out)) :
+    StageContextFrame inp out := by
+  unfold inductive.declare_checked_inductives at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨opt, _, h⟩ := bind_eq_ok h
+  cases opt with
+  | none =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+  | some lv =>
+    iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨branch, step, h⟩ := bind_eq_ok h
+    cases branch with
+    | inl out' =>
+      cases Result.ok_injective h
+      exact declare_formers_context_loop _ _ _ _ _ _ _ _ step
+    | inr out' =>
+      have incompatible := declare_formers_context_loop _ _ _ _ _ _ _ _ step
+      exact (incompatible (congrArg Prod.fst (Result.ok_injective h))).elim
+
+private theorem declare_ctors_context_loop (np : Usize) :
+    ∀ iter inp out, inductive.declare_constructors_loop iter inp np = .ok (.Ok (), out) →
+      StageContextFrame inp out := by
+  partial_induct inductive.declare_constructors_loop
+  intro loop ih iter inp out run
+  obtain ⟨⟨o, iter'⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none =>
+    cases Result.ok_injective run
+    exact stage_context_fixed rfl rfl rfl
+  | some c =>
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨⟨verdict, next⟩, inserted, run⟩ := bind_eq_ok run
+    cases verdict with
+    | Err e => cases Result.ok_injective run
+    | Ok u =>
+      cases u
+      exact (stage_context_insert inserted).trans (ih _ _ _ run)
+
+private theorem declare_ctors_context {inp out : parse.Input} {ctors : Slice inductive.Ctor}
+    {np : Usize} (h : inductive.declare_constructors inp ctors np = .ok (.Ok (), out)) :
+    StageContextFrame inp out := by
+  unfold inductive.declare_constructors at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact declare_ctors_context_loop _ _ _ _ h
+
+private theorem declare_rows_context_loop :
+    ∀ iter inp out, inductive.declare_loop iter inp = .ok (.Ok (), out) → StageContextFrame inp out := by
+  partial_induct inductive.declare_loop
+  intro loop ih iter inp out run
+  obtain ⟨⟨o, iter'⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none =>
+    cases Result.ok_injective run
+    exact stage_context_fixed rfl rfl rfl
+  | some d =>
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨⟨verdict, next⟩, inserted, run⟩ := bind_eq_ok run
+    cases verdict with
+    | Err e => cases Result.ok_injective run
+    | Ok u =>
+      cases u
+      exact (stage_context_insert inserted).trans (ih _ _ _ run)
+
+private theorem declare_rows_context {inp out : parse.Input} {rows : Slice env.Decl}
+    (h : inductive.declare inp rows = .ok (.Ok (), out)) : StageContextFrame inp out := by
+  unfold inductive.declare at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact declare_rows_context_loop _ _ _ h
+
+private theorem check_rule_context {inp out : parse.Input} {checks checks' : nbe.Store}
+    {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : inductive.check_recursor_rules inp checks d = .ok (r, out, checks')) :
+    StageContextFrame inp out := by
+  unfold inductive.check_recursor_rules at h
+  iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact stage_context_fixed rfl rfl rfl
+
+private theorem check_rules_context_loop :
+    ∀ iter inp checks out checks', inductive.check_computation_rules_loop iter inp checks =
+      .ok (.Ok (), out, checks') → StageContextFrame inp out := by
+  partial_induct inductive.check_computation_rules_loop
+  intro loop ih iter inp checks out checks' run
+  obtain ⟨⟨o, iter'⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none =>
+    cases Result.ok_injective run
+    exact stage_context_fixed rfl rfl rfl
+  | some d =>
+    obtain ⟨⟨verdict, next, nextChecks⟩, hcheck, run⟩ := bind_eq_ok run
+    cases verdict with
+    | Err e => cases Result.ok_injective run
+    | Ok u =>
+      exact (check_rule_context hcheck).trans (ih _ _ _ _ _ run)
+
+private theorem check_rules_context {inp out : parse.Input} {checks checks' : nbe.Store}
+    {rows : Slice env.Decl}
+    (h : inductive.check_computation_rules inp checks rows = .ok (.Ok (), out, checks')) :
+    StageContextFrame inp out := by
+  unfold inductive.check_computation_rules at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact check_rules_context_loop _ _ _ _ _ h
+
+private theorem replace_row_context {inp out : parse.Input} {row : env.Decl}
+    (h : inductive.replace inp row = .ok out) : StageContextFrame inp out := by
+  unfold inductive.replace at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact stage_context_fixed rfl rfl rfl
+
+private theorem install_rules_context_loop :
+    ∀ iter inp out, inductive.install_rules_loop iter inp = .ok out → StageContextFrame inp out := by
+  partial_induct inductive.install_rules_loop
+  intro loop ih iter inp out run
+  obtain ⟨⟨o, iter'⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none =>
+    cases Result.ok_injective run
+    exact stage_context_fixed rfl rfl rfl
+  | some d =>
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨_, replace, run⟩ := bind_eq_ok run
+    exact (replace_row_context replace).trans (ih _ _ _ run)
+
+private theorem install_rules_context {inp out : parse.Input} {checks checks' : nbe.Store}
+    {rows : Slice env.Decl} (h : inductive.install_rules inp checks rows = .ok (out, checks')) :
+    StageContextFrame inp out := by
+  unfold inductive.install_rules at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, install, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact install_rules_context_loop _ _ _ install
+
+private theorem generate_inner_context {inp out : parse.Input} {checks checks' : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names : Slice U32}
+    {rows : alloc.vec.Vec env.Decl} {rec refl : Bool} {res : U32} {idx : alloc.vec.Vec U32}
+    (h : inductive.generate_inner inp checks inds ctors names =
+      .ok (.Ok (rows, rec, refl, res, idx), out, checks')) :
+    StageContextFrame inp out := by
+  obtain ⟨t, i, ps, levels, formerParams, local1, binders1, local2, binders2, formerNames,
+    shapes, onlyProp, k, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2,
+    ck2, end2, t4, checks2, before3, p3, ck3, end3, t6, checks3, t7, e7, p4,
+    ck4, end4, t9, checks4, depCtx, known, without, declared, checked, ruleChecks,
+    _, _, _, _, _, _, _, _, _, _, _, _, placedFormers, _, _, _, placedCtors, _, _, _,
+    _, _, _, _, _, _, _, _, _, placedRows, checkedRows, installed⟩ := generate_inner_calls h
+  have beforeFormers : StageContextFrame inp { inp with t := t2 } := stage_context_fixed rfl rfl rfl
+  have afterFormers := beforeFormers.trans (declare_formers_context placedFormers)
+  have beforeCtors : StageContextFrame before2 { before2 with t := t4 } := stage_context_fixed rfl rfl rfl
+  have afterCtors := (afterFormers.trans beforeCtors).trans (declare_ctors_context placedCtors)
+  have beforeRows : StageContextFrame before3 { before3 with t := t9, env := e7 } :=
+    stage_context_fixed rfl rfl rfl
+  exact ((((afterCtors.trans beforeRows).trans (declare_rows_context placedRows)).trans
+    (check_rules_context checkedRows)).trans (install_rules_context installed))
+
+
+private theorem rule_checker_verdicts_from {inp out : parse.Input}
+    {checks checks' : nbe.Store} {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (run : inductive.check_recursor_rules inp checks d = .ok (r, out, checks')) :
+    VerdictsFrom checks' checks inp.base_verdicts := by
+  unfold inductive.check_recursor_rules at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨⟨store, _⟩, select, run⟩ := bind_eq_ok run
+  iterate 3 obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨ck, openChecker, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, endChecker⟩, checkedBody, run⟩ := bind_eq_ok run
+  obtain ⟨⟨_, _⟩, parts, run⟩ := bind_eq_ok run
+  cases Result.ok_injective run
+  unfold check.Checker.into_parts nbe.Engine.into_parts at parts
+  cases Result.ok_injective parts
+  have selected := generation_checker_with_safety_verdicts inp.base_verdicts openChecker
+  obtain ⟨verdicts, key⟩ := recursor_rules_preserve_types_verdict_fields checkedBody
+  exact (VerdictsFrom.of_eq _ verdicts key).trans (selected.trans (stage_store_from select).2)
+
+private theorem computation_rules_verdicts_from {inp out : parse.Input}
+    {checks checks' : nbe.Store} {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (run : inductive.check_computation_rules inp checks recs = .ok (r, out, checks')) :
+    VerdictsFrom checks' checks inp.base_verdicts := by
+  have work : ∀ iter inp checks out, inductive.check_computation_rules_loop iter inp checks = .ok out →
+      VerdictsFrom out.2.2 checks inp.base_verdicts := by
+    partial_induct inductive.check_computation_rules_loop
+    intro loop ih iter inp checks out run
+    obtain ⟨⟨o, it'⟩, _, run⟩ := bind_eq_ok run
+    cases o with
+    | none =>
+      cases Result.ok_injective run
+      exact VerdictsFrom.refl _ _
+    | some row =>
+      obtain ⟨⟨r, checkedAt, st⟩, checked, run⟩ := bind_eq_ok run
+      have step := rule_checker_verdicts_from checked
+      have base : checkedAt.base_verdicts = inp.base_verdicts := by rw [check_recursor_rules_frame checked]
+      cases r with
+      | Err e =>
+        cases Result.ok_injective run
+        exact step
+      | Ok _ =>
+        have later := ih _ _ _ _ run
+        rw [base] at later
+        exact later.trans step
+  unfold inductive.check_computation_rules at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  exact work _ _ _ _ run
+
+/-- Positive verdicts returned by a successful block generation come from its entry checker
+store or the base verdicts under the same key. -/
+theorem generate_inner_verdicts_from_phys {inp out : parse.Input} {checks checks' : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
+    {recs : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {res : U32}
+    {idx : alloc.vec.Vec U32}
+    (hcall : inductive.generate_inner inp checks inds ctors recnames =
+      .ok (.Ok (recs, recursive, reflexive, res, idx), out, checks')) :
+    VerdictsFrom checks' checks inp.base_verdicts := by
+  obtain ⟨t, i, ps, levels, formerParams, local1, binders1, local2, binders2, formerNames,
+    shapes, onlyProp, k, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2,
+    ck2, end2, t4, checks2, before3, p3, ck3, end3, t6, checks3, t7, e7, p4,
+    ck4, end4, t9, checks4, depCtx, known, without, declared, checked, ruleChecks,
+    _, _, _, _, _, _, _, _, start1, body1, parts1, _, placeFormers, start2, body2, parts2,
+    placeCtors, start3, body3, _, parts3, _, start4, body4, parts4, _, _, _, _, placeRecs,
+    checkRules, installed⟩ := generate_inner_calls hcall
+  have base2 : before2.base_verdicts = inp.base_verdicts := (declare_formers_context placeFormers).2
+  have base3 : before3.base_verdicts = inp.base_verdicts := (declare_ctors_context placeCtors).2.trans base2
+  have base4 : declared.base_verdicts = inp.base_verdicts := (declare_rows_context placeRecs).2.trans base3
+  have from1 := generation_checker_with_safety_verdicts inp.base_verdicts start1
+  have from2 := generation_checker_continuing_verdicts inp.base_verdicts start2
+  have from3 := generation_checker_continuing_verdicts inp.base_verdicts start3
+  have from4 := generation_checker_with_safety_verdicts inp.base_verdicts start4
+  obtain ⟨native1, key1⟩ := check_formers_and_domains_verdict_fields body1
+  obtain ⟨native2, key2⟩ := check_ctors_verdict_fields body2
+  obtain ⟨native3, key3⟩ := eliminates_only_into_prop_verdict_fields body3
+  obtain ⟨native4, key4⟩ := recursor_declarations_verdict_fields body4
+  have readParts {ck : check.Checker} {t : term.Terms} {s : nbe.Store} :
+      check.Checker.into_parts ck = .ok (t, s) → s = ck.en.s := by
+    intro h
+    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+  have stage1 := stage_store_from p1.selectStore
+  have stage2 := stage_store_from p2.selectStore
+  have stage3 := stage_store_from p3.selectStore
+  have stage4 : VerdictsFrom p4.selected checks3 inp.base_verdicts :=
+    base3 ▸ (stage_store_from p4.selectStore).2
+  change _ ∧ VerdictsFrom _ _ inp.base_verdicts at stage1
+  rw [base2] at stage2
+  rw [base3] at stage3
+  have h1 : VerdictsFrom checks1 checks inp.base_verdicts :=
+    (readParts parts1).symm ▸ (VerdictsFrom.of_eq _ native1 key1).trans (from1.trans stage1.2)
+  have h2 : VerdictsFrom checks2 checks inp.base_verdicts :=
+    (readParts parts2).symm ▸ (VerdictsFrom.of_eq _ native2 key2).trans (from2.trans (stage2.2.trans h1))
+  have h3 : VerdictsFrom checks3 checks inp.base_verdicts :=
+    (readParts parts3).symm ▸ (VerdictsFrom.of_eq _ native3 key3).trans (from3.trans (stage3.2.trans h2))
+  have h4 : VerdictsFrom checks4 checks inp.base_verdicts :=
+    (readParts parts4).symm ▸ (VerdictsFrom.of_eq _ native4 key4).trans (from4.trans (stage4.trans h3))
+  have rule := computation_rules_verdicts_from checkRules
+  rw [base4] at rule
+  unfold inductive.install_rules at installed
+  iterate 2 obtain ⟨_, _, installed⟩ := bind_eq_ok installed
+  obtain ⟨_, reset, installed⟩ := bind_eq_ok installed
+  cases Result.ok_injective installed
+  obtain ⟨⟨_, _, resetFields⟩, _⟩ := reset_keeping_verdicts_spec reset
+  exact (VerdictsFrom.of_eq _
+    (congrArg nbe.Store.native resetFields) (congrArg nbe.Store.verdict_known resetFields)).trans
+      (rule.trans h4)
+
+
+private theorem generate_auxiliary_success_effects {s₀ s entry mid : parse.Input}
+    {saved : env.SavedDecls} {checks checks' : nbe.Store} {g : RepGhost} {ctr : Nat}
+    {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {aux : Slice U32} {recmap : Slice (U32 × U32)} {recnames : List U32}
+    {recursive reflexive : Bool} {res : U32}
+    {idx : alloc.vec.Vec U32} {rest : alloc.vec.Vec env.Decl} {rows : U32 → Option env.Decl}
+    (hact : SavedDeclsActive s saved entry)
+    (hcore : IndFailCoreDuringSave s₀ s saved ⟨[], [], false⟩ g ctr entry entry)
+    (hctx : ContextWellFormed entry) (hstore : StorePhysOK checks entry.t.scope entry.env.names)
+    (phys : RepPhysFailedDuringSave s saved entry rows) (hnst : NestedWF nst entry)
+    (haux : ∀ n ∈ aux.val, n.val < arenaLen entry.env.names)
+    (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen entry.env.names ∧ p.2.val < arenaLen entry.env.names)
+    (hauxNames : aux.val = recnames ++ recmap.val.map Prod.fst)
+    (run : inductive.generate_auxiliary entry checks nst inds ctors aux recmap =
+      .ok (.Ok (recursive, reflexive, res, idx, rest), mid, checks')) :
+    ContextProgress mid entry ∧ VerdictsFrom checks' checks entry.base_verdicts ∧
+    ∀ d ∈ rest.val, d.name ∈ recnames ++ recmap.val.map Prod.snd ∧ ∀ str, d.kind ≠ .Quot str := by
+  unfold inductive.generate_auxiliary at run
+  obtain ⟨⟨generated, beforeLevels, genChecks⟩, hgen, run⟩ := bind_eq_ok run
+  obtain ⟨mapped, hmap, run⟩ := bind_eq_ok run
+  unfold core.result.Result.map_err at hmap
+  cases generated with
+  | Err err =>
+    obtain ⟨_, _, hmap⟩ := bind_eq_ok hmap
+    cases Result.ok_injective hmap
+    cases Result.ok_injective run
+  | Ok val =>
+    cases Result.ok_injective hmap
+    obtain ⟨recs, rec, refl, result, fullIdx⟩ := val
+    have wellformed : BlockInputsWF entry (alloc.vec.Vec.deref nst.inds).val
+        (alloc.vec.Vec.deref nst.ctors).val := by
+      simpa only [vec_deref_val] using
+        (show BlockInputsWF entry nst.inds.val nst.ctors.val from
+          ⟨fun i hi => ⟨hnst.terms.inds i hi, hnst.inds i hi⟩,
+           fun c hc => ⟨hnst.terms.ctors c hc, hnst.ctors c hc⟩⟩)
+    have fresh {nm : U32} : FreshOfAccepted ⟨[], [], false⟩ entry nm := by
+      intro r hr
+      simp [Model.allRows] at hr
+    obtain ⟨levelCore, _, _, success⟩ := inductive_generate_during_save_phys_frame
+      hact hcore hctx hstore wellformed haux ⟨fun _ _ => fresh, fun _ _ => fresh, fun _ _ => fresh⟩ hgen
+    obtain ⟨recsIn, resIn, idxIn⟩ := success _ _ _ _ _ rfl
+    have grow := levelCore.2.1
+    obtain ⟨_, levelPhys, _, _, _⟩ := levelCore.2.2.2
+    have termLe := arenaLen_le_of_extends phys.terms.store.terms.store.packed
+      levelPhys.terms.store.terms.store.packed grow.2.2.1.packed
+    have levelLe := arenaLen_le_of_extends phys.terms.levels.mem levelPhys.terms.levels.mem grow.2.2.2.1
+    have nameLe := arenaLen_le_of_extends phys.keys.tables.1 levelPhys.keys.tables.1 grow.2.2.2.2.1
+    have nestedLevels := hnst.grow_bounds termLe levelLe nameLe
+    obtain ⟨⟨container, checked⟩, hlevels, run⟩ := bind_eq_ok run
+    obtain ⟨shape, hx, checkPhys⟩ := nested_check_container_levels_sim
+      levelPhys.termsOnly levelPhys.envRows levelPhys.envHandles levelPhys.envNames nestedLevels resIn
+      (by simpa only [vec_deref_val] using idxIn) hlevels
+    cases container with
+    | Err e => cases Result.ok_injective run
+    | Ok value =>
+      iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨⟨restored, final⟩, restoration, run⟩ := bind_eq_ok run
+      have termLe' := arenaLen_le_of_extends levelPhys.terms.store.terms.store.packed
+        checkPhys.terms.store.terms.store.packed hx.2.2.1.packed
+      have levelLe' := arenaLen_le_of_extends levelPhys.terms.levels.mem checkPhys.terms.levels.mem hx.2.2.2.1
+      have nameLe' : arenaLen beforeLevels.env.names ≤ arenaLen checked.env.names := by rw [shape]
+      have nestedChecked := nestedLevels.grow_bounds termLe' levelLe' nameLe'
+      have recmapIn : ∀ p ∈ recmap.val,
+          p.1.val < arenaLen checked.env.names ∧ p.2.val < arenaLen checked.env.names :=
+        fun p hp => ⟨(hrm p hp).1.trans_le (nameLe.trans nameLe'), (hrm p hp).2.trans_le (nameLe.trans nameLe')⟩
+      have recsChecked : ∀ row ∈ recs.val,
+          DeclHandlesIn checked.t row ∧ DeclNamesIn (arenaLen checked.env.names) row :=
+        fun row hp => ⟨DeclHandlesIn.grow_bounds termLe' levelLe' (recsIn row hp).2,
+          DeclNamesIn.grow_bound nameLe' (recsIn row hp).1⟩
+      obtain ⟨finalFields, _, _, _⟩ :=
+        nested_restore_recursors_sim checkPhys nestedChecked recmapIn recsChecked restoration
+      obtain ⟨answer, mapped, run⟩ := bind_eq_ok run
+      unfold core.result.Result.map_err at mapped
+      cases restored with
+      | Err e =>
+        obtain ⟨_, _, mapped⟩ := bind_eq_ok mapped
+        cases Result.ok_injective mapped
+        cases Result.ok_injective run
+      | Ok ds =>
+        cases Result.ok_injective mapped
+        cases Result.ok_injective run
+        unfold inductive.generate at hgen
+        obtain ⟨⟨generated, _, _⟩, inner, hgen⟩ := bind_eq_ok hgen
+        obtain ⟨_, mapped, hgen⟩ := bind_eq_ok hgen
+        unfold core.result.Result.map_err at mapped
+        cases generated with
+        | Err e =>
+          obtain ⟨_, _, mapped⟩ := bind_eq_ok mapped
+          cases Result.ok_injective mapped
+          cases Result.ok_injective hgen
+        | Ok val =>
+          cases Result.ok_injective mapped
+          cases Result.ok_injective hgen
+          refine ⟨?_, generate_inner_verdicts_from_phys inner, ?_⟩
+          · have hp := (generate_inner_context inner).1
+            have pass : ContextProgress checked beforeLevels := by rw [shape]; exact ContextProgress.refl _
+            have final : ContextProgress mid checked := by rw [finalFields]; exact ContextProgress.refl _
+            exact final.trans (pass.trans hp)
+          · have calls := generate_inner_calls inner
+            repeat' obtain ⟨_, calls⟩ := calls
+            have names : ∀ row ∈ recs.val, row.name ∈ aux.val :=
+              recursor_declarations_names (by assumption)
+            apply restore_recursors_names restoration
+            simpa only [hauxNames] using names
+
 /-- m3-inductive §1.5 and §2.2 N3: a successful saved callback restores the entry rows,
 advances the cached context, and leaves each positive verdict traceable to an entry verdict. -/
 theorem with_saved_decls_gen_aux_reply_success_frame {s₀ s s' : parse.Input}
@@ -3716,7 +4559,100 @@ theorem with_saved_decls_gen_aux_reply_success_frame {s₀ s s' : parse.Input}
     (∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels) ∧
     ∀ d ∈ rest.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d ∧
       FreshOfAccepted k s' d.name := by
-  sorry
+  unfold withSavedDeclsGenAuxReply at hcall
+  dsimp only at hcall
+  obtain ⟨⟨saved, ev⟩, hsave, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨verdict, mid, middleStore⟩, auxiliary, hcall⟩ := bind_eq_ok hcall
+  cases verdict with
+  | Err err =>
+    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+    cases Result.ok_injective hcall
+  | Ok args =>
+    obtain ⟨restored, hrestore, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨out, hrefresh, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨verdictEq, tailEq⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    have payloadEq := core.result.Result.Ok.inj verdictEq
+    subst args
+    obtain ⟨eqOut, capEq⟩ := Prod.mk.inj tailEq
+    subst out
+    have storeEq := congrArg Prod.fst capEq
+    change middleStore = checks' at storeEq
+    subst middleStore
+    obtain ⟨act, entryPhys, entryJournal, entryCache, entryStore⟩ := hstage.open_save hreply hsave
+    have savedShape := save_decls_reply_environment hreply hsave
+    have names : ev.names = s.env.names := by rw [savedShape]
+    have keys : ev.name_keys = s.env.name_keys := by rw [savedShape]
+    let entry := { s with env := ev, transaction_failed := true }
+    have entryGrow : ArenasExtend s entry := by
+      dsimp only [entry, ArenasExtend, NamesPrefix]
+      rw [names, keys]
+      exact ArenasExtend.refl s
+    have table (n : U32) : lookupDeclInMap ev.decls n = lookupDeclInMap s.env.decls n := by
+      rw [entryPhys.envRows.map, hstage.phys.envRows.map]
+    have kept : RowsKept s.env ev :=
+      fun n d found => ⟨d, (table n).trans found, RowKept.refl d⟩
+    have entryCaches : RepCachesFailed entry :=
+      ⟨hstage.caches.baseHolder.grow entryGrow.2.2.1 entryGrow.2.2.2.1
+        (by rw [keys]; exact .refl _) (by rw [names]; exact .refl _) kept,
+        by dsimp only [entry]; rw [savedShape]; exact hstage.caches.constant⟩
+    have emptyCore : IndFailCoreDuringSave s₀ s saved ⟨[], [], false⟩ g ctr entry entry :=
+      ⟨hstage.arenas.trans entryGrow, ArenasExtend.refl _,
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+        rowsAfter g.rows ds, entryPhys, by intro row member; simp [Model.allRows] at member,
+        entryJournal, entryCaches⟩
+    have hctx := ContextWellFormed.of_cached entryCache
+    have nest : NestedWF nst entry := by
+      exact ⟨hnst.terms, hnst.noLocalNames, by simpa only [entry, names] using hnst.ps,
+        by simpa only [entry, names] using hnst.inds, by simpa only [entry, names] using hnst.indNames,
+        by simpa only [entry, names] using hnst.ctors, by simpa only [entry, names] using hnst.mappingNames,
+        by simpa only [entry, names] using hnst.ctorMapping, by simpa only [entry, names] using hnst.skipNames⟩
+    have inBounds : BlockInputsWF entry inds.val ctors.val :=
+      by simpa only [BlockInputsWF, entry, names] using hwf
+    have auxBounds : ∀ n ∈ (alloc.vec.Vec.deref aux).val, n.val < arenaLen entry.env.names :=
+      by simpa only [entry, vec_deref_val, names] using haux
+    have mapBounds : ∀ p ∈ (alloc.vec.Vec.deref recmap).val,
+        p.1.val < arenaLen entry.env.names ∧ p.2.val < arenaLen entry.env.names :=
+      by simpa only [entry, vec_deref_val, names] using hrm
+    have vacuous {n : U32} : FreshOfAccepted ⟨[], [], false⟩ entry n := by
+      intro row member
+      simp [Model.allRows] at member
+    obtain ⟨midCore, midContext, midStore, bounds⟩ :=
+      generate_auxiliary_sim act emptyCore hctx entryStore nest inBounds auxBounds mapBounds
+        ⟨fun _ _ => vacuous, fun _ _ => vacuous, fun _ _ => vacuous⟩ auxiliary
+    obtain ⟨beforeRefresh, verdicts, rows⟩ :=
+      generate_auxiliary_success_effects act emptyCore hctx entryStore entryPhys nest auxBounds mapBounds
+        (by simpa only [vec_deref_val] using hauxNames) auxiliary
+    obtain ⟨_, midGrow, outer, _, midPhys, _, journal, _⟩ := midCore
+    obtain ⟨grow, back⟩ := hstage.restore_saved act rfl (by dsimp only [entry]; rw [savedShape]) outer midPhys
+      journal midGrow midContext midStore hrestore hrefresh
+    obtain ⟨rRes, rIdx, rRows⟩ := bounds _ _ _ _ _ rfl
+    have fields := (refresh_context_progress hrefresh).1
+    have outTerms : s'.t = mid.t := by rw [fields]
+    have outNames : s'.env.names = mid.env.names := by
+      rw [fields]
+      exact (restore_decls_environment midPhys.saveMode hrestore).1 ▸ rfl
+    have refreshProgress : ContextProgress s' mid := (refresh_context_progress hrefresh).2.2
+    have progress : ContextProgress s' s := refreshProgress.trans beforeRefresh
+    have namesLe := arenaLen_le_of_extends hstage.phys.keys.tables.1 back.phys.keys.tables.1 grow.2.2.2.2.1
+    have termsLe := arenaLen_le_of_extends hstage.phys.terms.store.terms.store.packed
+      back.phys.terms.store.terms.store.packed grow.2.2.1.packed
+    have levelsLe := arenaLen_le_of_extends hstage.phys.terms.levels.mem back.phys.terms.levels.mem grow.2.2.2.1
+    refine ⟨grow, back, hnst.grow_bounds termsLe levelsLe namesLe, progress, verdicts,
+      by rwa [outTerms], by rwa [outTerms], ?_⟩
+    intro d member
+    obtain ⟨termIn, nameIn⟩ := rRows d member
+    have physicalNames : d.name ∈ recnames.val ++ recmap.val.map Prod.snd :=
+      by simpa only [vec_deref_val] using (rows d member).1
+    have oldBound : d.name.val < arenaLen s.env.names := by
+      rcases List.mem_append.mp physicalNames with rec | target
+      · have : d.name ∈ aux.val := by rw [hauxNames]; exact List.mem_append_left _ rec
+        exact haux _ this
+      · obtain ⟨p, hp, eq⟩ := List.mem_map.mp target
+        rw [← eq]
+        exact (hrm p hp).2
+    exact ⟨outNames.symm ▸ nameIn, outTerms.symm ▸ termIn,
+      (hfresh d.name physicalNames).extend hstage.phys.keys oldBound grow⟩
+
 
 /-- m3-inductive §1.5, the refusal frame of the auxiliary callback on the route: an auxiliary refusal commits the inner
 journal and restores the outer failure flag, on both save paths. A duplicate auxiliary former, constructor or private recursor makes
@@ -4090,15 +5026,6 @@ private theorem BlockInputsWF.extend {s s' : parse.Input}
     (arenaLen_le_of_extends pre.terms.levels.mem post.terms.levels.mem grow.2.2.2.1)
     (arenaLen_le_of_extends pre.keys.tables.1 post.keys.tables.1 grow.2.2.2.2.1)
 
-private theorem FreshOfAccepted.extend {s s' : parse.Input} {k : Model.K} {n : U32}
-    (h : FreshOfAccepted k s n) (keys : NameKeysOK s.env)
-    (bound : n.val < arenaLen s.env.names) (grow : ArenasExtend s s') :
-    FreshOfAccepted k s' n := by
-  intro row member denotes
-  obtain ⟨beforeName, before⟩ := denotesName_total_of_wf keys (by rwa [← keys.tables.2.2.1])
-  have same := DenotesName.functional (before.mono grow) denotes
-  exact h row member (same ▸ before)
-
 private theorem with_saved_decls_gen_aux_reply_capture {s s' : parse.Input} {reply : DeclMapReply}
     {cap cap' : inductive.generate_nested.closure_1}
     {r : core.result.Result (Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl)
@@ -4120,143 +5047,6 @@ private theorem with_saved_decls_gen_aux_reply_capture {s s' : parse.Input} {rep
     cases Result.ok_injective hcall
     rfl
 
-private theorem restore_map_find_none (keyName : U32) :
-    ∀ (it it' : core.slice.iter.Iter (U32 × U32)),
-      core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
-        inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
-        it keyName = .ok (none, it') →
-      ∀ p ∈ sliceRest it, p.1 ≠ keyName := by
-  intro it it' run
-  unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find at run
-  revert run
-  revert it it'
-  partial_induct StdModel.find
-  intro loop ih it it' run
-  dsimp only at run
-  obtain ⟨⟨next, step⟩, pop, run⟩ := bind_eq_ok run
-  obtain ⟨head, tail⟩ := slice_next_rest pop
-  cases xs : sliceRest it with
-  | nil => simp
-  | cons p rest =>
-    rw [xs] at head tail
-    cases head
-    obtain ⟨⟨check, key⟩, returned, run⟩ := bind_eq_ok run
-    unfold inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut at returned
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
-    by_cases equal : p.1 = keyName
-    · simp [equal] at run
-    · simp [equal] at run
-      intro p' hp
-      rcases List.mem_cons.mp hp with rfl | hp
-      · exact equal
-      · exact ih _ _ run _ (tail.symm ▸ hp)
-
-private theorem restore_rule_loop_refused (recmap : Slice (U32 × U32)) (self : inductive.Nested) :
-    ∀ iter inp acc out, inductive.Nested.restore_recursor_loop recmap iter self inp acc = .ok out →
-      ∀ p, out = .inr p → ∃ e, p.1 = .Err e := by
-  partial_induct inductive.Nested.restore_recursor_loop
-  intro loop ih it inp acc out h p refused
-  subst out
-  obtain ⟨⟨entry, it'⟩, _, h⟩ := bind_eq_ok h
-  cases entry with
-  | none => cases Result.ok_injective h
-  | some r =>
-    iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨answer, _⟩, _, h⟩ := bind_eq_ok h
-    cases answer with
-    | Err e => cases Result.ok_injective h; exact ⟨e, rfl⟩
-    | Ok v =>
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      exact ih _ _ _ _ h _ rfl
-
-private theorem restore_recursor_name {s s' : parse.Input} {nst : inductive.Nested} {d d' : env.Decl}
-    {mapping : Slice (U32 × U32)} {recnames : List U32}
-    (hcall : inductive.Nested.restore_recursor nst s d mapping = .ok (.Ok d', s'))
-    (nameIn : d.name ∈ recnames ++ mapping.val.map Prod.fst) :
-    d'.name ∈ recnames ++ mapping.val.map Prod.snd ∧ ∀ str, d'.kind ≠ .Quot str := by
-  unfold inductive.Nested.restore_recursor at hcall
-  obtain ⟨i, hi, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨⟨o, it⟩, hfind, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨nm, hname, hcall⟩ := bind_eq_ok hcall
-  have outName : nm ∈ recnames ++ mapping.val.map Prod.snd := by
-    cases o with
-    | none =>
-      have hn := restore_map_find_none _ _ _ hfind
-      unfold core.slice.Slice.iter at hi
-      cases Result.ok_injective hi
-      have hd : nm = d.name := (Result.ok_injective hname).symm
-      rw [hd]
-      rcases List.mem_append.mp nameIn with primary | privateName
-      · exact List.mem_append_left _ primary
-      · obtain ⟨p, hp, eq⟩ := List.mem_map.mp privateName
-        exact (hn p (by simpa [sliceRest] using hp) eq).elim
-    | some p =>
-      have hp := slice_find_mem hfind
-      unfold core.slice.Slice.iter at hi
-      cases Result.ok_injective hi
-      obtain ⟨old, new⟩ := p
-      have hn : nm = new := (Result.ok_injective hname).symm
-      rw [hn]
-      exact List.mem_append_right _ (List.mem_map.mpr ⟨(old, new), by simpa [sliceRest] using hp, rfl⟩)
-  obtain ⟨⟨r, _⟩, _, hcall⟩ := bind_eq_ok hcall
-  cases r with
-  | Err e => cases Result.ok_injective hcall
-  | Ok v =>
-    cases hk : d.kind with
-    | Recursor params indices motives minors rules k ind =>
-      rw [hk] at hcall
-      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨step, loop, hcall⟩ := bind_eq_ok hcall
-      cases step with
-      | inr out =>
-        obtain ⟨r, _⟩ := out
-        obtain ⟨_, refused⟩ := restore_rule_loop_refused _ _ _ _ _ _ loop _ rfl
-        cases Result.ok_injective hcall
-        cases refused
-      | inl out =>
-        obtain ⟨_, _, _⟩ := out
-        iterate 3 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-        cases Result.ok_injective hcall
-        exact ⟨outName, fun _ impossible => by cases impossible⟩
-    | _ => all_goals rw [hk] at hcall; simp at hcall
-
-private theorem restore_recursors_names {s s' : parse.Input} {nst : inductive.Nested}
-    {raw rest : alloc.vec.Vec env.Decl} {mapping : Slice (U32 × U32)} {recnames : List U32}
-    (hcall : inductive.Nested.restore_recursors nst s raw mapping = .ok (.Ok rest, s'))
-    (names : ∀ d ∈ raw.val, d.name ∈ recnames ++ mapping.val.map Prod.fst) :
-    ∀ d ∈ rest.val, d.name ∈ recnames ++ mapping.val.map Prod.snd ∧ ∀ str, d.kind ≠ .Quot str := by
-  have work : ∀ it inp acc out,
-      inductive.Nested.restore_recursors_loop mapping it nst inp acc = .ok out →
-      (∀ d ∈ it.val, d.name ∈ recnames ++ mapping.val.map Prod.fst) →
-      (∀ d ∈ acc.val, d.name ∈ recnames ++ mapping.val.map Prod.snd ∧ ∀ str, d.kind ≠ .Quot str) →
-      ∀ rest, out.1 = .Ok rest →
-        ∀ d ∈ rest.val, d.name ∈ recnames ++ mapping.val.map Prod.snd ∧ ∀ str, d.kind ≠ .Quot str := by
-    partial_induct inductive.Nested.restore_recursors_loop
-    intro loop ih it inp acc out run names filled rest success
-    obtain ⟨⟨item, it'⟩, next, run⟩ := bind_eq_ok run
-    rcases intoIter_next_cases next with ⟨rfl, _⟩ | ⟨d, rfl, listEq⟩
-    · cases Result.ok_injective run
-      cases core.result.Result.Ok.inj success
-      exact filled
-    · obtain ⟨⟨answer, _⟩, restore, run⟩ := bind_eq_ok run
-      cases answer with
-      | Err _ => cases Result.ok_injective run; cases success
-      | Ok row =>
-        have moved := restore_recursor_name restore (names d (by rw [listEq]; exact List.mem_cons_self))
-        obtain ⟨added, push, run⟩ := bind_eq_ok run
-        apply ih _ _ _ _ run _ _ rest success
-        · intro d hd
-          exact names d (by rw [listEq]; exact List.mem_cons_of_mem _ hd)
-        · intro d hd
-          rw [vec_push_val_phys push, List.mem_append, List.mem_singleton] at hd
-          rcases hd with hd | rfl
-          · exact filled d hd
-          · exact moved
-  unfold inductive.Nested.restore_recursors at hcall
-  obtain ⟨iter, hiter, hcall⟩ := bind_eq_ok hcall
-  unfold alloc.vec.IntoIteratorVec.into_iter at hiter
-  cases Result.ok_injective hiter
-  exact work _ _ _ _ hcall names (by simp [alloc.vec.Vec.new]) _ rfl
 private theorem declare_recs_base {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {recs : Slice env.Decl} (table : EnvRows s.env rows) (run : inductive.declare s recs = .ok (.Ok (), s')) :
     s'.base_verdicts = s.base_verdicts := by
