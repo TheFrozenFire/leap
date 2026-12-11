@@ -762,4 +762,51 @@ theorem scope_backend.StorageView.packed_ref_src {own : Option InputId} {self : 
     simp only [hlt, ↓reduceIte]
     exact scope_backend.Storage.packed_ref_slow_src hw hq h
 
+/-- A returning twin run of `Storage::free_slow` is the source's saturated free bound: the tail slot when the
+handle is past the tail base and its entry is non-zero, else the base's search. -/
+theorem scope_backend.Storage.free_slow_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
+    {q rest : Cursor pureSignature} {r : U32}
+    (hw : ArenaWF self.free_bounds)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.free_slow self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow.eq_body] at h
+  unfold scope_backend.Storage.free_slow
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨off1, hoff, h⟩ := body_bind_lift_ok h
+  rw [hoff, bind_ok]
+  cases off1 with
+  | none =>
+    obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+    have hc' : scope_backend.Storage.free_bound_lookup_base self e = ok a :=
+      scope_backend.Storage.free_bound_lookup_base_src hw hq hc
+    rw [hc', bind_ok]
+    exact (body_lift_ok h).1
+  | some off =>
+    dsimp only
+    obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
+    rw [hb, bind_ok]
+    cases b with
+    | none =>
+      obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+      have hc' : scope_backend.Storage.free_bound_lookup_base self e = ok a :=
+        scope_backend.Storage.free_bound_lookup_base_src hw hq hc
+      rw [hc', bind_ok]
+      exact (body_lift_ok h).1
+    | some bound =>
+      dsimp only
+      by_cases hz : (bound != 0#u32) = true
+      · replace h := (body_dite_pos hz).symm.trans h
+        simp only [hz, ↓reduceIte]
+        exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hz).symm.trans h
+        simp only [hz, ↓reduceIte, Bool.false_eq_true]
+        obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+        have hc' : scope_backend.Storage.free_bound_lookup_base self e = ok a :=
+          scope_backend.Storage.free_bound_lookup_base_src hw hq hc
+        rw [hc', bind_ok]
+        exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
