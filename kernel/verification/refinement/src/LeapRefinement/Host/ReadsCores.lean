@@ -486,7 +486,7 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
     let proved ← tryCatchRuntimeEx
       (withCurrHeartbeats do
         let some val := ((← getEnv).find? c).bind (·.value?) | throwError "{c} has no value"
-        let sites ← collectSites instName ({} : Std.HashSet Name |>.insert c) val
+        let sites ← collectSites instName (({} : Std.HashSet Name).insert c) val
         let sitesNm := sitesName instName c
         declareSites sitesNm siteTy sites
         let sitesConst := mkConst sitesNm
