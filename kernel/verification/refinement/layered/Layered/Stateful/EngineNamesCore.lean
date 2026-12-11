@@ -9,6 +9,13 @@ set_option linter.unusedTactic false
 open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
 open Leap.EndStatement Leap.Refinement.Terms Layered.Terms Layered.Check Layered.Stateful
 
+derive_names_frame Kernel.nbe.Engine.binds_unused
+derive_names_frame Kernel.nbe.Engine.absent_arguments
+derive_names_frame Kernel.nbe.Engine.nat_predecessor
+derive_names_frame Kernel.nbe.Engine.pi_uses_binder
+
+instance : KeepsNames nbe.Engine.step.closure := ⟨fun c x => KeepsNames.keeps c x.1⟩
+instance : KeepsNames nbe.Engine.value_type.closure := ⟨fun c x => KeepsNames.keeps c x.1⟩
 instance : KeepsNames nbe.Engine.eval_memo.closure := ⟨fun c x => KeepsNames.keeps c x.2⟩
 instance : KeepsNames nbe.Engine.eval_memo.closure_1 := ⟨fun c x => KeepsNames.keeps c x.2⟩
 instance : KeepsNames nbe.Engine.eval_memo_keyed.closure := ⟨fun c x => KeepsNames.keeps c x.2⟩
@@ -85,6 +92,100 @@ theorem names_bind_inv {α β : Type} [KeepsNames α] [KeepsNames β] {t : Names
 
 open Lean Elab Meta Command Tactic
 
+
+/-- Select the successful slot update whose writeback appears in the goal. -/
+elab "names_slot_write" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  unless tgt.isAppOf ``SlotNamesIn do throwError "expected a slot name invariant"
+  let writeback := tgt.appArg!.getAppFn
+  for ld in ← getLCtx do
+    let some (_, lhs, rhs) := ld.type.eq? | continue
+    unless lhs.isAppOf ``alloc.vec.Vec.index_mut && rhs.isAppOf ``Result.ok do continue
+    let x := rhs.appArg!
+    unless x.isAppOf ``Prod.mk && x.appArg! == writeback do continue
+    let step ← Term.exprToSyntax ld.toExpr
+    evalTactic (← `(tactic| exact SlotNamesIn.update (by assumption) $step (by rfl)))
+    return
+  throwError "no successful slot writeback"
+
+
+theorem decl_params_slice_names {N : Nat} {d : env.Decl} (h : DeclNamesIn N d) :
+    SliceIn N d.params.deref := by
+  intro p hp
+  exact h.2.1 p (by simpa [alloc.vec.Vec.deref, Slice.from_val] using hp)
+
+theorem slice_first_name_mem {s : Slice U32} {n : U32}
+    (h : core.slice.Slice.first s = .ok (some n)) : n ∈ s.val :=
+  List.mem_of_head? (Result.ok_injective h)
+
+
+theorem slice_first_vec_name_mem {v : alloc.vec.Vec U32} {n : U32}
+    (h : core.slice.Slice.first v.deref = .ok (some n)) : n ∈ v.val := by
+  simpa [alloc.vec.Vec.deref, Slice.from_val] using slice_first_name_mem h
+
+def namesCoreAddCallFact (call : Expr) (c : Expr) (h : FVarId) : TacticM Unit := do
+  namesAddCallFact call c h
+  if call.isAppOf ``core.slice.Slice.first then
+    let saved ← saveState
+    try
+      let fact ← withMainContext do
+        try mkAppM ``slice_first_vec_name_mem #[.fvar h]
+        catch _ => mkAppM ``slice_first_name_mem #[.fvar h]
+      namesRecordFact fact fun _ => do
+        evalTactic (← `(tactic| assumption))
+    catch _ => saved.restore
+
+macro "names_closure_rebuild" : tactic =>
+  `(tactic|
+    (intro closure kept
+     rcases closure with ⟨_, _, _, _⟩
+     dsimp only at kept ⊢
+     first | exact kept | (casesm* _ ∧ _; repeat' first | assumption | apply And.intro)
+     done))
+
+
+
+/-- Recover the proposition tested by a successful boolean comparison. -/
+elab "names_decide_true" : tactic => withMainContext do
+  let tgt ← instantiateMVars (← getMainTarget)
+  unless tgt.isAppOf ``Eq do throwError "expected an equality from a boolean test"
+  for ld in ← getLCtx do
+    let some (_, lhs, rhs) := ld.type.eq? | continue
+    unless lhs.isAppOfArity ``decide 2 && rhs.isConstOf ``Bool.true do continue
+    let p := lhs.getArg! 0
+    unless ← isDefEq p tgt do continue
+    closeMainGoal `names_decide_true (mkApp3 (mkConst ``of_decide_eq_true) p lhs.appArg! ld.toExpr)
+    return
+  throwError "no successful boolean test for the equality"
+
+macro "names_core_close" : tactic =>
+  `(tactic| first
+    | exact True.intro | assumption | phys_bool_absurd | with_reducible rfl
+    | exact decl_params_slice_names (by assumption)
+    | names_decide_true
+    | (names_normalize; all_goals first | names_slot_write | names_close_leaf | names_closure_rebuild))
+
+def namesCoreAssertFact (proof : Expr) : TacticM Unit :=
+  namesRecordFact proof fun ob => do
+    let saved ← saveState
+    try evalTactic (← `(tactic| names_core_close))
+    catch _ =>
+      saved.restore
+      let shown ← withMainContext do ppExpr (← instantiateMVars (← ob.getType))
+      let residue ← namesResidue ob
+      let decl ← Term.getDeclName?
+      let details ← ob.withContext do
+        let target ← instantiateMVars (← ob.getType)
+        let xs ← (collectFVars {} target).fvarIds.filterM fun x => do
+          return !(← inferType (.fvar x)).isConstOf ``NamesFrameContext
+        let mut lines : Array MessageData := #[]
+        for ld in ← getLCtx do
+          if ld.type.approxDepth.toNat > 28 then continue
+          if ld.type.find? (fun e => e.isFVar && xs.contains e.fvarId!) |>.isSome then
+            lines := lines.push m!"{ld.userName}: {← ppExpr ld.type}"
+        pure (MessageData.joinSep lines.toList m!"\n")
+      throwError "[{decl}] name obligation not discharged: {shown}{residue}\n{details}"
+
 /-- For a kept function `f` (a closure rebuilder) and a kept `x`, record that `f x` is kept, for each
 application `f x` in the goal. -/
 def namesApplyBackFrames : TacticM Unit := withMainContext do
@@ -102,13 +203,23 @@ def namesApplyBackFrames : TacticM Unit := withMainContext do
     for x in ← found.get do
       let hb ← Term.exprToSyntax ld.toExpr
       let xs ← Term.exprToSyntax x
-      evalTactic (← `(tactic| try have := $hb $xs (by names_close)))
+      evalTactic (← `(tactic| try have := $hb $xs (by names_core_close)))
 
 /-- The frame for a component, instantiated at its getter or at the function in the
 admissibility motive. The getter selects the handle premises in both places. -/
 def coreNamesFrameType (getter : Name) (fn : Expr) : MetaM Expr := do
   let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
-  nameFrameType getter fn (Array.replicate arity false)
+  let frame ← nameFrameType getter fn (Array.replicate arity false)
+  let positions := match getter with
+    | `Proof.Core.eval_app_loop0 => [10]
+    | `Proof.Core.eval_app_loop2 | `Proof.Core.eval_app_loop3 | `Proof.Core.eval_app_loop4 => [3]
+    | `Proof.Core.eval_app_loop5_loop0 => [14]
+    | _ => []
+  if positions.isEmpty then return frame
+  forallTelescope frame fun binders goal => do
+    let len := mkApp (mkConst ``NamesFrameContext.count) binders[0]!
+    let body ← positions.foldrM (fun i acc => do mkArrow (← physHandlePrem binders[i + 1]! len) acc) goal
+    mkForallFVars binders body
 
 elab "core_names_type " n:ident : command => liftTermElabM do
   let getter ← realizeGlobalConstNoOverloadWithInfo n
@@ -140,6 +251,7 @@ def mkNamesAdm (getter : Name) : TermElabM Expr := do
 
 -- one elaboration checks the admissibility of every component of the evaluator block
 set_option maxHeartbeats 6000000 in
+-- Check admissibility for all components of the mutual evaluator.
 run_cmd do
   liftTermElabM do
     let names ← physCoreComponents
@@ -198,10 +310,10 @@ partial def namesCoreFacts (frames : Expr) (callbacks : Bool) (t ht hk : Expr) (
       return
     let frame ← withMainContext do namesCoreFrameOf core frames lhs.getAppFn lhs.getAppArgs t
     if let some (frame, args) := frame then
-      namesAssertFact (mkApp4 (mkAppN frame args) rhs.appArg! (.fvar h) ht hk)
+      namesCoreAssertFact (mkApp4 (mkAppN frame args) rhs.appArg! (.fvar h) ht hk)
     -- a fact lemma adds what the frame does not say: for a call without a frame, or one whose
     -- frame leaves out a handle range it returns
-    namesAddCallFact lhs t h
+    namesCoreAddCallFact lhs t h
   -- a call's frame may need what a call listed after it in the context concludes (a case split
   -- moves the facts it depends on to the end), so the calls are taken in dependency order: after
   -- each call whose returned variables occur in its arguments
@@ -256,7 +368,7 @@ partial def namesCallback (frames : Expr) (under : Bool) (h : FVarId) (_t ht hk 
     let (_, g'') ← g'.intro1P
     return (g'', mvars[0]!.mvarId!, mvars[1]!.mvarId!)
   setGoals [hen]
-  evalTactic (← `(tactic| names_close))
+  evalTactic (← `(tactic| names_core_close))
   setGoals [keep]
   -- the callback's own steps are new; the enclosing body's steps are not its business
   let outer ← keep.withContext do return (← getLCtx).getFVarIds
@@ -296,7 +408,7 @@ partial def finishNamesCore (call : Ident) (frames : Expr) (callbacks : Bool) (s
   evalTactic (← `(tactic| try cases Result.ok_injective $call:ident))
   namesApplyBackFrames
   let saved ← saveState
-  try evalTactic (← `(tactic| names_close))
+  try evalTactic (← `(tactic| names_core_close))
   catch _ =>
     saved.restore
     let residue ← namesResidue (← getMainGoal)
@@ -346,7 +458,10 @@ partial def runCoreNames (call : Ident) (frames : Expr) (fuel : Nat) : TacticM U
     let optionHandle ←
       if value.isAppOfArity ``Option 1 then isDefEq value.appArg! (mkConst ``U32)
       else pure false
-    if !carriesTermSlice.isSome && !optionHandle && !(matcher && value.isConstOf ``Bool) then
+    let projectionContinuation :=
+      (← Term.getDeclName?) == some `Proof.Core.projection_type_loop0_loop0.names_step
+    if !projectionContinuation && !carriesTermSlice.isSome && !optionHandle &&
+        !(matcher && value.isConstOf ``Bool) then
       match ← physJoinInvariant x with
       | some p =>
         let ps ← Term.exprToSyntax p
