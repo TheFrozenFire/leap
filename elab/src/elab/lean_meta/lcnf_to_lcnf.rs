@@ -364,7 +364,7 @@ impl<'a> ToLcnfRunner<'a> {
             Ref<'a, StRef<CoreState>>,
         ) -> ToR<T>,
     ) -> ToR<T> {
-        self.overlay.flush(rt, self.c_st, self.core_st)?;
+        self.overlay.flush_for_lean(rt, self.c_st, self.core_st)?;
         let lctx = rt.elab().m.lctx();
         let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st);
         rt.elab().m.set_lctx(lctx);

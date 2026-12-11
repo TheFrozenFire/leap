@@ -330,7 +330,10 @@ pub(super) type ImpureOverlay = LocalContextOverlay<true>;
 
 /// Pending changes to the three local-declaration maps for one LCNF purity.
 pub(super) struct LocalContextOverlay<const IMPURE: bool> {
-    base_lctx: Obj<LcnfLCtx>,
+    /// The state's local context the pending changes apply to. Released while [`Self::flush`] updates the state's
+    /// own and while Lean code runs ([`Self::flush_for_lean`]), so that they find its maps unshared and change them
+    /// in place.
+    base_lctx: Option<Obj<LcnfLCtx>>,
     ngen_prefix: Obj<Name>,
     ngen_idx: u64,
     ngen_dirty: bool,
@@ -361,7 +364,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             Some((st.ngen().name_prefix().to_owned(), st.ngen().idx().to_machine::<u64>()?))
         })?;
         Some(Self {
-            base_lctx,
+            base_lctx: Some(base_lctx),
             ngen_prefix,
             ngen_idx,
             ngen_dirty: false,
@@ -394,7 +397,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
         if !self.reload_ngen(rt, core_st) {
             return false;
         }
-        self.base_lctx = base_lctx;
+        self.base_lctx = Some(base_lctx);
         self.next_idx = next_idx;
         self.next_idx_dirty = false;
         self.params.clear();
@@ -411,6 +414,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
     ) -> R<()> {
         let lctx_dirty = !self.params.is_empty() || !self.lets.is_empty() || !self.funs.is_empty();
         if lctx_dirty || self.next_idx_dirty {
+            self.base_lctx = None;
             let new_next = self.next_idx;
             let update_next = self.next_idx_dirty;
             let new_lctx = c_st.modify(rt, |st| {
@@ -452,10 +456,23 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
                 let snapshot = out.borrow().lctx().to_owned();
                 (out, snapshot)
             })?;
-            self.base_lctx = new_lctx;
+            self.base_lctx = Some(new_lctx);
             self.next_idx_dirty = false;
         }
         self.flush_ngen(rt, core_st)
+    }
+
+    /// [`Self::flush`] before Lean code that updates the state's local context, which [`Self::reload`] reads back
+    /// after it: the snapshot is released meanwhile, so that the Lean code finds the maps unshared too.
+    pub(super) fn flush_for_lean<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        c_st: Ref<'_, StRef<CompilerMState>>,
+        core_st: Ref<'_, StRef<CoreState>>,
+    ) -> R<()> {
+        self.flush(rt, c_st, core_st)?;
+        self.base_lctx = None;
+        Ok(())
     }
 
     fn flush_ngen<C: Core>(
@@ -564,6 +581,11 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
     }
 
     #[inline]
+    fn base(&self) -> Ref<'_, LcnfLCtx> {
+        self.base_lctx.as_ref().expect("the overlay's local context outside a flush").borrow()
+    }
+
+    #[inline]
     pub(super) fn find_param(&self, fv: Ref<'_, FVarId>) -> Option<Ref<'_, LcnfParam>> {
         if let Some(e) = self.params.get(fv) {
             return match e {
@@ -571,7 +593,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
                 OverlayEntry::Erased => None,
             };
         }
-        let lctx = self.base_lctx.borrow();
+        let lctx = self.base();
         fvar_hashmap_find(if IMPURE { lctx.params_impure() } else { lctx.params_pure() }, fv)
     }
 
@@ -583,7 +605,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
                 OverlayEntry::Erased => None,
             };
         }
-        let lctx = self.base_lctx.borrow();
+        let lctx = self.base();
         fvar_hashmap_find(if IMPURE { lctx.let_decls_impure() } else { lctx.let_decls_pure() }, fv)
     }
 
@@ -595,7 +617,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
                 OverlayEntry::Erased => None,
             };
         }
-        let lctx = self.base_lctx.borrow();
+        let lctx = self.base();
         fvar_hashmap_find(if IMPURE { lctx.fun_decls_impure() } else { lctx.fun_decls_pure() }, fv)
     }
 
@@ -1587,7 +1609,7 @@ impl<'a> SimpRunner<'a> {
             Ref<'a, StRef<CoreState>>,
         ) -> SimpR<T>,
     ) -> SimpR<T> {
-        self.overlay.flush(rt, self.c_st, self.core_st)?;
+        self.overlay.flush_for_lean(rt, self.c_st, self.core_st)?;
         let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st);
         if !self.overlay.reload(rt, self.c_st, self.core_st) {
             return Err(SimpErr::BailToLean);

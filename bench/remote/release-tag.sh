@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# bench/remote/release-tag.sh TAG VM: release TAG of leap: release/build.sh on TAG's commit (a worktree of it, with this
-# checkout's release/ beside its sources as .release/), run on the Boat VM VM (remote-run's REMOTE_VM) over the shared
+# bench/remote/release-tag.sh TAG VM: release TAG of leap: release/build.sh on TAG's commit (a worktree of it, with the
+# release/ of TAG's line beside its sources as .release/), run on the Boat VM VM (remote-run's REMOTE_VM) over the shared
 # data's artifact toolchain set of TAG's LeapMeta, then release/cache.sh (its binary cache) on a pool xlarge, into
 # ~/artifacts/leap-releases/TAG, then release/publish.sh into the release site's web root (~/sites/leap-release/current),
 # then release/footprint.sh on a pool VM (the published release installed and a Mathlib project built from its cache)
@@ -62,8 +62,13 @@ dist=$HOME/artifacts/leap-releases/$tag
 [ ! -e "$dist" ] || { echo "release-tag.sh: $dist exists" >&2; exit 1; }
 git -C "$repo" worktree add -q --detach "$tree" "$revision"
 trap 'git -C "$repo" worktree remove --force "$notes"; git -C "$repo" worktree remove --force "$tree"' EXIT
-# This checkout's release scripts, untracked beside TAG's sources (TAG may have release/ of its own).
-cp -r "$repo/release" "$tree/.release"
+# The release scripts of TAG's line, untracked beside TAG's sources (TAG may have release/ of its own): its build, the
+# workspaces of its binary cache and of its footprint are its Lean version's.
+git -C "$repo" fetch -q origin "$branch"
+mkdir -p "$tree/.release-line"
+git -C "$repo" archive "origin/$branch" release | tar -x -C "$tree/.release-line"
+mv "$tree/.release-line/release" "$tree/.release"
+rmdir "$tree/.release-line"
 (cd "$tree" && REMOTE_VM=$vm "$repo/bench/remote/remote-run" bash .release/build.sh "$tag" . \
   "$HOME/code/leap-scratch/deps/leap/$key" "$tree/dist")
 # The release's binary cache: its workspaces built on a pool xlarge (network, room and cores for Mathlib).
@@ -73,7 +78,7 @@ mkdir -p "$(dirname "$dist")"
 mv "$tree/dist" "$dist"
 site=$HOME/sites/leap-release/current
 bash "$repo/release/publish.sh" "$dist" "$site"
-(cd "$repo" && env -u REMOTE_VM "$repo/bench/remote/remote-run" bash release/footprint.sh https://leap.mitscha-baude.at) \
+(cd "$tree" && env -u REMOTE_VM "$repo/bench/remote/remote-run" bash .release/footprint.sh https://leap.mitscha-baude.at "$tag") \
   > "$dist/footprint.json"
 python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["tag"] == sys.argv[2]' "$dist/footprint.json" "$tag"
 cp "$dist/footprint.json" "$site/footprint.json.tmp" && chmod 644 "$site/footprint.json.tmp" &&
