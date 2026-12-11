@@ -1978,6 +1978,111 @@ theorem simple_newInput_step {draws draws' : Draws} {pre post : SimpleState} {ev
     exact ⟨hpost, obs, k', g', tids', ownerOf', ctr', Option.some.inj leave, simulated, drawNext⟩
   · cases leave
 
+private def OtherTransferArm : Call → Prop
+  | .strName .. | .numName .. | .level .. | .node .. | .viewOp .. => True
+  | .inspect _ .nameCount | .inspect _ .termCounts | .inspect _ .viewGeneration => False
+  | .inspect .. => True
+  | _ => False
+
+private def OtherSourceArm : Call → Prop
+  | .strName .. | .numName .. | .level .. | .node .. | .inspect .. | .viewOp .. | .takeRelease _ => True
+  | _ => False
+
+/-- The nontrivial source equations for the ordinary public entries, on legal replies and represented inputs. -/
+private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : SimpleOutput c}
+    {hst : HostState} {k : InputId → Model.K} {g : InputId → RepGhost} {tids : InputId → List TokenId}
+    {ownerOf : Nat → U64} {ctr : InputId → Nat} {q : Cursor pureSignature}
+    (hcall : OtherTransferArm c) (hresolve : simpleArgsAt hst.toSimple c = some args)
+    (hsim : HostSim hst k g tids ownerOf ctr)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures (Call.targetInput c)) q)
+    (hrun : pureSessionProgram.entry c args q = .ok (out, [])) :
+    sessionSourceCall c args = .ok out := by
+  sorry
+
+private theorem pureLiftSource {α : Type} {source : Result α} {out : α} {q rest : Cursor pureSignature}
+    (h : liftCore (σ := pureSignature) source q = .ok (out, rest)) :
+    source = .ok out := by
+  obtain ⟨res, hr, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have he := (Prod.mk.inj (Result.ok_injective h)).1
+  simpa only [he] using hr
+
+private theorem otherEntrySource {c : Call} {args : SimpleArgs c} {out : SimpleOutput c}
+    {hst : HostState} {k : InputId → Model.K} {g : InputId → RepGhost} {tids : InputId → List TokenId}
+    {ownerOf : Nat → U64} {ctr : InputId → Nat} {q : Cursor pureSignature}
+    (hcall : OtherSourceArm c) (hresolve : simpleArgsAt hst.toSimple c = some args)
+    (hsim : HostSim hst k g tids ownerOf ctr)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures (Call.targetInput c)) q)
+    (hrun : pureSessionProgram.entry c args q = .ok (out, [])) :
+    sessionSourceCall c args = .ok out := by
+  cases c <;> try exact hcall.elim
+  all_goals try exact otherTransferSource trivial hresolve hsim hq hrun
+  case inspect iid op =>
+    cases op <;> try exact otherTransferSource trivial hresolve hsim hq hrun
+    all_goals
+      apply pureLiftSource (q := q) (rest := ([] : Cursor pureSignature))
+      simpa only [pureSessionProgram, pureSessionImpl, Implementation.lift, sessionSourceCall, SimpleOutput] using hrun
+  case takeRelease =>
+    apply pureLiftSource (q := q) (rest := ([] : Cursor pureSignature))
+    simpa only [pureSessionProgram, pureSessionImpl, Implementation.lift, sessionSourceCall, SimpleOutput] using hrun
+
+private theorem graphNoDrops {c : Call} (hst : HostState) :
+    HostFrameBetween (c := c) hst ⟨[], [], hst.limits, [], []⟩ hst := by
+  exact ⟨fun _ => by simp, rfl, fun _ => by simp, rfl, fun _ => by simp, fun _ => by simp, rfl⟩
+
+private theorem graphUpdateInput {hst : HostState} {iid : InputId} {out : parse.Input} :
+    FrameUpdateInput hst (updateHostInput hst iid out) iid out :=
+  ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem otherSourceGraph {c : Call} {ret : CallReturn c} {args : SimpleArgs c}
+    {hst : HostState} {out : SimpleWriteback c args ret} {post : SimpleState}
+    (hcall : OtherSourceArm c) (hresolve : simpleArgsAt hst.toSimple c = some args)
+    (hleave : simpleLeaveState hst.toSimple c args ret out = some post)
+    (hsource : sessionSourceCall c args = .ok (simplePack c args ret out)) :
+    ∃ (hpost : HostState) (obs : HostObs c), hpost.toSimple = post ∧
+      hpost.nextTokenEvent = hst.nextTokenEvent ∧ StepGraph hst ⟨c, hst, ret, hpost, obs⟩ := by
+  cases c <;> try exact hcall.elim
+  case strName iid pfx text =>
+    obtain ⟨inp, hsize⟩ := args
+    have hin : hst.inputs iid = some inp := by
+      change (hst.inputs iid).bind (fun x => if ht : text.toUTF8.size ≤ Usize.max
+        then some (⟨x, ht⟩ : Subtype (fun _ : parse.Input => text.toUTF8.size ≤ Usize.max)) else none) =
+        some ⟨inp, hsize⟩ at hresolve
+      obtain ⟨found, hf, he⟩ := Option.bind_eq_some_iff.mp hresolve
+      simp only [dite_eq_left hsize, Option.some.injEq, Subtype.mk.injEq] at he
+      simpa only [he] using hf
+    exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
+      graphNoDrops hst, inp, out, hsize, hin, hsource, graphUpdateInput⟩
+  case numName iid pfx value =>
+    exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
+      graphNoDrops hst, args, out, hresolve, hsource, graphUpdateInput⟩
+  case level iid u =>
+    exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
+      graphNoDrops hst, args, out, hresolve, hsource, graphUpdateInput⟩
+  case node iid expr =>
+    exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
+      graphNoDrops hst, args, out, hresolve, hsource, graphUpdateInput⟩
+  case inspect iid op =>
+    cases out
+    have hin : hst.inputs iid = some args := hresolve
+    have hf : FrameUpdateInput hst hst iid args := by
+      refine ⟨?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      intro j
+      by_cases hj : j = iid
+      · subst j
+        rw [ite_eq_left rfl]
+        exact hin
+      · simp [hj]
+    have hr : op.run args = .ok ret := by cases op <;> exact hsource
+    exact ⟨hst, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
+      graphNoDrops hst, args, hin, hr, hf⟩
+  case viewOp iid op =>
+    have hr : op.run args = .ok (ret, out) := by cases op <;> exact hsource
+    exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
+      graphNoDrops hst, args, out, hresolve, hr, graphUpdateInput⟩
+  case takeRelease iid =>
+    exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
+      graphNoDrops hst, args, out, hresolve, hsource, graphUpdateInput⟩
+
 /-- end §1.3 (A): a step of one of the other calls (the builders, `inspect`, `viewOp`, `releaseMem`, `takeRelease`)
 of the simple host. -/
 theorem simple_other_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
@@ -1989,7 +2094,50 @@ theorem simple_other_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
       | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ => True
       | _ => False) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
-  sorry
+  obtain ⟨c, ret⟩ := ev
+  obtain ⟨args, q, out, staged, resolved, ran, replies, leave⟩ := hstep
+  intro hst hproj hsim hms hdraw
+  rw [← hproj] at resolved leave
+  have hleg := SimpleReplies.allLegal replies
+  by_cases hsrc : OtherSourceArm c
+  · have source := otherEntrySource hsrc resolved hsim hleg ran
+    obtain ⟨hpost, obs, proj, counter, graph⟩ := otherSourceGraph hsrc resolved leave source
+    obtain ⟨k', g', tids', ownerOf', ctr', simulated⟩ :=
+      stepGraph_sim (ev := ⟨c, hst, ret, hpost, obs⟩) hcall hsim hms graph
+    have ownSame : ∀ oid, oid < hst.nextTokenEvent → ownerOf' oid = ownerOf oid :=
+      simulated.2.2.2.1
+    have ctrSame : ∀ iid, ctr' iid = ctr iid := fun iid =>
+      simulated.2.2.1 iid (fun t h => by
+        have hc : c = .checkpoint iid := (Event.mk.inj h).1
+        rw [hc] at hsrc
+        exact hsrc.elim)
+    refine ⟨hpost, obs, k', g', tids', ownerOf', ctr', proj, simulated, ?_⟩
+    obtain ⟨oldOwner, oldCtr⟩ := drawInv_mono (SimpleReplies.draws_sub replies) hdraw
+    refine ⟨?_, ?_⟩
+    · intro oid hold
+      rw [counter] at hold
+      rw [ownSame oid hold]
+      exact oldOwner oid hold
+    · intro iid
+      rw [ctrSame iid]
+      exact oldCtr iid
+  · cases c
+    case releaseMem iid =>
+      change parse.Input at out
+      have hin : hst.inputs iid = some args := resolved
+      have hleave : some (hst.toSimple.updateInput iid out) = some post := leave
+      have hrun : bodyAt (Twin.Body.Kernel.parse.Input.release_checking_memory args) q = .ok (ret, out) := by
+        apply bodyAt_of (rest := ([] : Cursor pureSignature))
+        simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+          simplePack, SimpleOutput] using ran
+      obtain ⟨repNext, hext, _⟩ := rep_release_checking_memoryP (hsim.liveInv iid args hin) hleg hrun
+      refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+        hin rfl rfl ?_ (hsim.allInv iid) repNext rfl hext ?_ trivial trivial ?_
+      · cases ret <;> trivial
+      · intro i
+        cases ret <;> simp [ModelEventSim, Call.targetInput]
+      · cases ret <;> trivial
+    all_goals first | exact hcall.elim | exact (hsrc (by trivial)).elim
 
 /-- end §1.3 (A): every step of the simple host simulates its model step. -/
 theorem simple_step_sim {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
