@@ -62,50 +62,81 @@ impl<C: Core> Elab<C> {
         } else {
             ty = alt_type;
             let mut subst: Vec<(Expr, Expr)> = Vec::new();
+            let mut batch: Vec<Expr> = Vec::new();
             for _ in 0..num_fields {
-                let t = self.m.whnf_forall(ty)?;
-                let E::Pi(n, _, d, b) = self.m.st_ref().get(t) else { return err("expecting more alternative parameters") };
+                let (n, d, b) = if let E::Pi(n, _, d, b) = self.m.st_ref().get(ty) {
+                    (n, self.m.st().instantiate_rev(d, &batch), b)
+                } else {
+                    if !batch.is_empty() {
+                        ty = self.m.st().instantiate_rev(ty, &batch);
+                        batch.clear();
+                    }
+                    let t = self.m.whnf_forall(ty)?;
+                    let E::Pi(n, _, d, b) = self.m.st_ref().get(t) else { return err("expecting more alternative parameters") };
+                    (n, d, b)
+                };
                 let mut d = self.unfold_named_pattern(d);
                 for &(x, v) in &subst {
                     let i = self.m.fvar_id(x);
                     d = self.replace_fvar(d, i, v);
                 }
                 let y = self.m.push_local(n, d, None, BI::Default, false);
-                let mut ty_new = self.m.st().instantiate1(b, y);
                 // A named pattern's equation `h : x = p` eliminates `x` (`x := p`, `h := rfl`).
                 if let Some((_, lhs, rhs)) = self.match_eq(d)?
                     && matches!(self.m.st_ref().get(lhs), E::FVar(_))
                     && ys.contains(&lhs)
                     && args.contains(&lhs)
-                    && self.is_named_pattern_proof(ty_new, y)
                 {
-                    ys.retain(|&z| z != lhs);
-                    for a in args.iter_mut() {
-                        if *a == lhs {
-                            *a = rhs;
+                    batch.push(y);
+                    let mut ty_new = self.m.st().instantiate_rev(b, &batch);
+                    batch.clear();
+                    if self.is_named_pattern_proof(ty_new, y) {
+                        ys.retain(|&z| z != lhs);
+                        for a in args.iter_mut() {
+                            if *a == lhs {
+                                *a = rhs;
+                            }
                         }
+                        let refl = self.mk_eq_refl(rhs)?;
+                        let li = self.m.fvar_id(lhs);
+                        ty_new = self.replace_fvar(ty_new, li, rhs);
+                        let yi = self.m.fvar_id(y);
+                        ty_new = self.replace_fvar(ty_new, yi, refl);
+                        subst.push((lhs, rhs));
+                        subst.push((y, refl));
+                        args.push(refl);
+                        ty = ty_new;
+                        continue;
                     }
-                    let refl = self.mk_eq_refl(rhs)?;
-                    let li = self.m.fvar_id(lhs);
-                    ty_new = self.replace_fvar(ty_new, li, rhs);
-                    let yi = self.m.fvar_id(y);
-                    ty_new = self.replace_fvar(ty_new, yi, refl);
-                    subst.push((lhs, rhs));
-                    subst.push((y, refl));
-                    args.push(refl);
+                    ys.push(y);
+                    args.push(y);
                     ty = ty_new;
                     continue;
                 }
+                batch.push(y);
                 ys.push(y);
                 args.push(y);
-                ty = ty_new;
+                ty = b;
+            }
+            if !batch.is_empty() {
+                ty = self.m.st().instantiate_rev(ty, &batch);
             }
             ty = self.unfold_named_pattern(ty);
         }
         let mut eqs = Vec::new();
+        let mut eq_start = 0usize;
         for _ in 0..num_discr_eqs {
-            let t = self.m.whnf_forall(ty)?;
-            let E::Pi(n, _, d, b) = self.m.st_ref().get(t) else { return err("expecting discriminant equations") };
+            let (n, d, b) = if let E::Pi(n, _, d, b) = self.m.st_ref().get(ty) {
+                (n, self.m.st().instantiate_rev(d, &eqs[eq_start..]), b)
+            } else {
+                if eq_start < eqs.len() {
+                    ty = self.m.st().instantiate_rev(ty, &eqs[eq_start..]);
+                    eq_start = eqs.len();
+                }
+                let t = self.m.whnf_forall(ty)?;
+                let E::Pi(n, _, d, b) = self.m.st_ref().get(t) else { return err("expecting discriminant equations") };
+                (n, d, b)
+            };
             let arg = if let Some((_, _, rhs)) = self.match_eq(d)? {
                 self.mk_eq_refl(rhs)?
             } else {
@@ -120,9 +151,12 @@ impl<C: Core> Elab<C> {
                 self.m.st().apps(c, &[hargs[2], hargs[3]])
             };
             let eq = self.m.push_local(n, d, None, BI::Default, false);
-            ty = self.m.st().instantiate1(b, eq);
+            ty = b;
             eqs.push(eq);
             args.push(arg);
+        }
+        if eq_start < eqs.len() {
+            ty = self.m.st().instantiate_rev(ty, &eqs[eq_start..]);
         }
         let ty = self.unfold_named_pattern(ty);
         Ok((ys, eqs, args, ty))

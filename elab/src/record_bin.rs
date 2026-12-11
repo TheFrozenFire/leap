@@ -518,13 +518,21 @@ impl<'a> Decoder<'a> {
     }
 }
 
-/// Decode a `Section::Records` payload (either binary `LREC` or legacy UTF-8 JSONL).
-pub(crate) fn decode(names: &mut Names, bytes: &[u8]) -> Result<Vec<Record>, String> {
+/// Stream-decode a `Section::Records` payload (either binary `LREC` or legacy UTF-8 JSONL),
+/// invoking `on_record` for each decoded record without allocating a temporary `Vec<Record>`.
+pub(crate) fn decode_each<C>(
+    ctx: &mut C,
+    mut names_of: impl FnMut(&mut C) -> &mut Names,
+    bytes: &[u8],
+    mut on_record: impl FnMut(&mut C, Record),
+) -> Result<(), String> {
     if !is_binary(bytes) {
         let text = std::str::from_utf8(bytes).map_err(|e| format!("UTF-8 records: {e}"))?;
-        return text.lines().filter(|l| !l.is_empty())
-            .map(|l| Record::from_json(names, &crate::json::J::parse(l)))
-            .collect();
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            let record = Record::from_json(names_of(ctx), &crate::json::J::parse(line))?;
+            on_record(ctx, record);
+        }
+        return Ok(());
     }
     if bytes.len() < 8 { return Err("truncated binary records header".into()); }
     let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
@@ -539,27 +547,37 @@ pub(crate) fn decode(names: &mut Names, bytes: &[u8]) -> Result<Vec<Record>, Str
     }
     let nnames = dec.u32()? as usize;
     dec.names.reserve(nnames);
-    for _ in 0..nnames {
-        let is_num = dec.byte()? != 0;
-        let pre_id = dec.u32()? as usize;
-        let pre = *dec.names.get(pre_id).ok_or_else(|| format!("record name prefix {pre_id}"))?;
-        let val = dec.u64()?;
-        let n = if is_num {
-            names.num(pre, val)
-        } else {
-            let s = *dec.strs.get(val as usize).ok_or_else(|| format!("record name string {val}"))?;
-            names.str(pre, s)
-        };
-        dec.names.push(n);
+    {
+        let names = names_of(ctx);
+        for _ in 0..nnames {
+            let is_num = dec.byte()? != 0;
+            let pre_id = dec.u32()? as usize;
+            let pre = *dec.names.get(pre_id).ok_or_else(|| format!("record name prefix {pre_id}"))?;
+            let val = dec.u64()?;
+            let n = if is_num {
+                names.num(pre, val)
+            } else {
+                let s = *dec.strs.get(val as usize).ok_or_else(|| format!("record name string {val}"))?;
+                names.str(pre, s)
+            };
+            dec.names.push(n);
+        }
     }
     let nrecs = dec.u32()? as usize;
-    let mut out = Vec::with_capacity(nrecs);
     for _ in 0..nrecs {
-        out.push(dec.record()?);
+        let record = dec.record()?;
+        on_record(ctx, record);
     }
     if dec.at != bytes.len() {
         return Err("trailing bytes in binary records section".into());
     }
+    Ok(())
+}
+
+/// Decode a `Section::Records` payload (either binary `LREC` or legacy UTF-8 JSONL).
+pub(crate) fn decode(names: &mut Names, bytes: &[u8]) -> Result<Vec<Record>, String> {
+    let mut out = Vec::new();
+    decode_each(names, |n| n, bytes, |_, r| out.push(r))?;
     Ok(out)
 }
 

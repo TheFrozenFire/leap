@@ -40,6 +40,20 @@ impl Meta {
             if !me.has_dep_let(e) {
                 return Ok((e, None));
             }
+            let can_cache_top = !me.st.ex.has_fvar(e)
+                && !me.st.ex.has_any_mvar(e)
+                && me.zeta_delta_set.is_empty()
+                && me.can_unfold_custom.is_none()
+                && !me.opts.diagnostics
+                && !me.cfg.no_proof_irrel
+                && !me.opts.trace_meta.enabled(Class::LetToHave)
+                && !me.opts.trace_meta.enabled(Class::LetToHaveDebug);
+            if can_cache_top {
+                me.sync_reducibility();
+                if let Some(&cached) = me.closed_let_to_have.get(&e) {
+                    return Ok((cached, Some(0)));
+                }
+            }
             let tracking = me.enter_zeta_tracking();
             let mut st = St { count: 0, results: FxHashMap::default(), let_fvars: Vec::new() };
             let r = me.with_transparency(Transparency::All, |me| me.with_infer_type_config(|me| me.lth_visit(e, &mut st)));
@@ -49,6 +63,10 @@ impl Meta {
                 me.note_zeta(x);
             }
             let r = r?;
+            if can_cache_top {
+                me.closed_let_to_have.insert(e, r.expr);
+                me.closed_let_to_have.insert(r.expr, r.expr);
+            }
             if st.count == 0 {
                 me.trace_leaf(Class::LetToHave, |_| "result: (no change)".into());
             } else {
@@ -123,7 +141,28 @@ impl Meta {
         if let Some(&r) = st.results.get(&e) {
             return Ok(r);
         }
+        let can_global = !st.check()
+            && !self.st.ex.has_fvar(e)
+            && !self.st.ex.has_any_mvar(e)
+            && self.zeta_delta_set.is_empty()
+            && self.can_unfold_custom.is_none()
+            && !self.opts.diagnostics
+            && !self.cfg.no_proof_irrel
+            && !self.opts.trace_meta.enabled(Class::LetToHave)
+            && !self.opts.trace_meta.enabled(Class::LetToHaveDebug);
+        if can_global {
+            self.sync_reducibility();
+            if let Some(&cached) = self.closed_let_to_have.get(&e) {
+                let r = Res { expr: cached, ty: None };
+                st.results.insert(e, r);
+                return Ok(r);
+            }
+        }
         let r = if self.lth_can_skip(e, 2) { Res { expr: e, ty: None } } else { f(self, st)? };
+        if can_global && (self.st.ex.flags(e) & crate::expr::F_LET != 0) {
+            self.closed_let_to_have.insert(e, r.expr);
+            self.closed_let_to_have.insert(r.expr, r.expr);
+        }
         st.results.insert(e, r);
         Ok(r)
     }
@@ -229,13 +268,16 @@ impl Meta {
                 if !st.check() {
                     return Ok(Res { expr: e, ty: None });
                 }
-                let Some(c) = self.find(n) else { return err(format!("unknown constant `{}`", self.st_ref().names.display(n))) };
-                let (ps, ty) = (c.lparams.clone(), c.ty);
-                let us = self.st_ref().lv.list_get(us).to_vec();
-                if ps.len() != us.len() {
-                    return err(format!("incorrect number of universe levels for `{}`", self.st_ref().names.display(n)));
+                match self.instantiate_type(n, us) {
+                    Some(ty) => Ok(Res { expr: e, ty: Some(ty) }),
+                    None => {
+                        if self.find(n).is_none() {
+                            err(format!("unknown constant `{}`", self.st_ref().names.display(n)))
+                        } else {
+                            err(format!("incorrect number of universe levels for `{}`", self.st_ref().names.display(n)))
+                        }
+                    }
                 }
-                Ok(Res { expr: e, ty: Some(self.st().instantiate_lparams(ty, &ps, &us)) })
             }
             E::App(..) => self.lth_cached(e, st, |me, st| me.lth_visit_app_args(e, st)),
             E::Pi(..) => self.lth_cached(e, st, |me, st| me.lth_visit_forall(e, st)),

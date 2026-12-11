@@ -1,8 +1,8 @@
 //! The elaborator's names, levels, terms and constants as leap-kernel's, through its typed interface
 //! (`leap_kernel::declaration`): interned into a kernel `Input` with its own constructors, so that nothing is written
 //! out and read back. Two memos map ours to the kernel's handles: a lasting one for what outlives a declaration
-//! (names, and the levels and terms `is_lasting` holds), and the declaration's own, cleared at [`ToKernel::reset`]
-//! and at each part of a gate block ([`ToKernel::part`]). The kernel's terms leave out binder names and kinds and
+//! (names, and the levels and terms `is_lasting` holds), and the declaration's own, cleared at [`ToKernel::reset`].
+//! The kernel's terms leave out binder names and kinds and
 //! `let`'s non-dependence flag; metadata, free and meta variables never reach it. Lasting entries are logged, so
 //! that a rollback of the kernel's input to a checkpoint drops the ones made after it, whose handles it voids.
 use crate::env::{Const, Hints, Block, Kind, Store};
@@ -24,28 +24,52 @@ enum Logged {
     Expr(Expr),
 }
 
-/// Sparse pages cover the environment and persistent expression segments without allocating their gap.
+/// Sparse pages split between base (`< PERSIST_BASE`) and persisted (`>= PERSIST_BASE`) segments
+/// so persisted IDs never allocate an 8 MiB gap table.
 #[derive(Default)]
 struct ExprMemo {
-    pages: Vec<Option<Box<[Option<kt::Expr>; 1024]>>>,
+    base_pages: Vec<Option<Box<[kt::Expr; 1024]>>>,
+    persist_pages: Vec<Option<Box<[kt::Expr; 1024]>>>,
 }
 
 impl ExprMemo {
-    fn get(&self, e: Expr) -> Option<kt::Expr> {
-        let page = self.pages.get(e.0 as usize / 1024)?.as_ref()?;
-        page[e.0 as usize % 1024]
+    const EMPTY: kt::Expr = u32::MAX;
+
+    #[inline(always)]
+    fn split(e: Expr) -> (bool, usize, usize) {
+        if e.0 >= crate::expr::PERSIST_BASE {
+            let off = (e.0 - crate::expr::PERSIST_BASE) as usize;
+            (true, off >> 10, off & 1023)
+        } else {
+            let off = e.0 as usize;
+            (false, off >> 10, off & 1023)
+        }
     }
 
+    #[inline(always)]
+    fn get(&self, e: Expr) -> Option<kt::Expr> {
+        let (persisted, pi, slot) = Self::split(e);
+        let pages = if persisted { &self.persist_pages } else { &self.base_pages };
+        let page = pages.get(pi)?.as_ref()?;
+        let h = page[slot];
+        (h != Self::EMPTY).then_some(h)
+    }
+
+    #[inline]
     fn insert(&mut self, e: Expr, h: kt::Expr) {
-        let i = e.0 as usize / 1024;
-        if i >= self.pages.len() {
-            self.pages.resize_with(i + 1, || None);
+        debug_assert_ne!(h, Self::EMPTY);
+        let (persisted, pi, slot) = Self::split(e);
+        let pages = if persisted { &mut self.persist_pages } else { &mut self.base_pages };
+        if pi >= pages.len() {
+            pages.resize_with(pi + 1, || None);
         }
-        self.pages[i].get_or_insert_with(|| Box::new([None; 1024]))[e.0 as usize % 1024] = Some(h);
+        pages[pi].get_or_insert_with(|| Box::new([Self::EMPTY; 1024]))[slot] = h;
     }
 
     fn remove(&mut self, e: Expr) {
-        self.pages[e.0 as usize / 1024].as_mut().unwrap()[e.0 as usize % 1024] = None;
+        let (persisted, pi, slot) = Self::split(e);
+        let pages = if persisted { &mut self.persist_pages } else { &mut self.base_pages };
+        pages[pi].as_mut().unwrap()[slot] = Self::EMPTY;
     }
 }
 
@@ -56,6 +80,10 @@ pub struct ToKernel {
     exprs: ExprMemo,
     local_levels: FxHashMap<Level, kt::Level>,
     local_exprs: FxHashMap<Expr, kt::Expr>,
+    /// Generation-stamped dense memo for local declaration terms (`e.0 - local_base < LOCAL_DENSE_LIMIT`).
+    local_dense: Vec<(u32, kt::Expr)>,
+    local_gen: u32,
+    local_base: u32,
     log: Vec<Logged>,
     /// Constants declared under another name; while there are any, every term is the declaration's own (a lasting
     /// term may mention a renamed constant).
@@ -74,8 +102,22 @@ pub struct ToKernel {
 pub struct Checkpoint(usize);
 
 impl ToKernel {
+    const LOCAL_DENSE_LIMIT: usize = 1 << 20;
+
     pub fn new() -> ToKernel {
-        ToKernel::default()
+        ToKernel { local_gen: 1, ..ToKernel::default() }
+    }
+
+    #[inline]
+    fn bump_local_gen(&mut self) {
+        self.local_gen = self.local_gen.wrapping_add(1);
+        if self.local_gen == 0 {
+            self.local_dense.clear();
+            self.local_gen = 1;
+        } else if self.local_dense.len() > 65536 {
+            self.local_dense.truncate(65536);
+            self.local_dense.shrink_to(65536);
+        }
     }
 
     /// Forget the declaration's own terms and levels, and the renames.
@@ -83,18 +125,14 @@ impl ToKernel {
         crate::shared::clear_map(&mut self.local_exprs);
         crate::shared::clear_map(&mut self.local_levels);
         crate::shared::clear_map(&mut self.rename);
-        self.view_terms.clear();
-    }
-    /// Start a part of a gate block: its terms are converted afresh.
-    pub fn part(&mut self) {
-        self.local_exprs.clear();
-        self.local_levels.clear();
+        self.bump_local_gen();
         self.view_terms.clear();
     }
     /// Declare `from` as `to` from now on. Terms converted before keep their handles.
     pub fn rename(&mut self, from: Name, to: Name) {
         self.rename.insert(from, to);
         self.local_exprs.clear();
+        self.bump_local_gen();
         self.view_terms.clear();
     }
 
@@ -155,20 +193,52 @@ impl ToKernel {
         h
     }
 
-    fn get(&self, st: &Store, e: Expr) -> Option<kt::Expr> {
-        if self.rename.is_empty() && st.ex.is_lasting(e) {
-            self.exprs.get(e).or_else(|| self.local_exprs.get(&e).copied())
-        } else {
-            self.local_exprs.get(&e).copied()
-        }
+    #[inline(always)]
+    fn local_dense_idx(st: &Store, e: Expr) -> Option<usize> {
+        let base = st.ex.base_len();
+        let off = e.0.checked_sub(base)? as usize;
+        (off < crate::expr::LOCAL_CAP && off < Self::LOCAL_DENSE_LIMIT).then_some(off)
     }
-    fn put(&mut self, st: &Store, e: Expr, h: kt::Expr) {
-        if self.rename.is_empty() && st.ex.is_lasting(e) && !self.view_terms.contains(&e) {
-            self.exprs.insert(e, h);
-            self.log.push(Logged::Expr(e));
-        } else {
-            self.local_exprs.insert(e, h);
+
+    #[inline]
+    fn get(&self, st: &Store, e: Expr) -> Option<kt::Expr> {
+        if self.rename.is_empty() {
+            if st.ex.is_lasting(e) {
+                return self.exprs.get(e).or_else(|| {
+                    if self.local_exprs.is_empty() { None } else { self.local_exprs.get(&e).copied() }
+                });
+            }
+            if self.local_gen != 0 && self.local_base == st.ex.base_len() && let Some(idx) = Self::local_dense_idx(st, e) {
+                if let Some(&(g, h)) = self.local_dense.get(idx) && g == self.local_gen {
+                    return Some(h);
+                }
+                return None;
+            }
         }
+        if self.local_exprs.is_empty() { None } else { self.local_exprs.get(&e).copied() }
+    }
+    #[inline]
+    fn put(&mut self, st: &Store, e: Expr, h: kt::Expr) {
+        if self.rename.is_empty() {
+            if st.ex.is_lasting(e) && (self.view_terms.is_empty() || !self.view_terms.contains(&e)) {
+                self.exprs.insert(e, h);
+                self.log.push(Logged::Expr(e));
+                return;
+            }
+            if !st.ex.is_lasting(e) && let Some(idx) = Self::local_dense_idx(st, e) {
+                let base = st.ex.base_len();
+                if self.local_gen == 0 || self.local_base != base {
+                    self.bump_local_gen();
+                    self.local_base = base;
+                }
+                if idx >= self.local_dense.len() {
+                    self.local_dense.resize(idx + 1, (0, 0));
+                }
+                self.local_dense[idx] = (self.local_gen, h);
+                return;
+            }
+        }
+        self.local_exprs.insert(e, h);
     }
 
     /// The kernel's constant of our `c` (renamed) in the module's view, and whether the view decides it.
@@ -184,60 +254,212 @@ impl ToKernel {
             self.exprs = ExprMemo::default();
             self.log.retain(|l| !matches!(l, Logged::Expr(_)));
             self.local_exprs.clear();
+            self.bump_local_gen();
             self.view_terms.clear();
         }
         if let Some(h) = self.get(st, e) {
             return h;
         }
+        self.expr_rec(st, k, e, 0).0
+    }
+
+    fn expr_rec(&mut self, st: &Store, k: &mut Input, e: Expr, depth: u32) -> (kt::Expr, bool) {
+        if let Some(h) = self.get(st, e) {
+            let v = !self.view_terms.is_empty() && self.view_terms.contains(&e);
+            return (h, v);
+        }
+        if depth >= 256 {
+            let h = self.expr_iter(st, k, e);
+            let v = !self.view_terms.is_empty() && self.view_terms.contains(&e);
+            return (h, v);
+        }
+        let mut view = false;
+        let n = match st.get(e) {
+            E::App(f, a) => {
+                let (hf, vf) = self.expr_rec(st, k, f, depth + 1);
+                let (ha, va) = self.expr_rec(st, k, a, depth + 1);
+                view = vf | va;
+                Node::App(hf, ha)
+            }
+            E::Lam(_, _, t, b) => {
+                let (ht, vt) = self.expr_rec(st, k, t, depth + 1);
+                let (hb, vb) = self.expr_rec(st, k, b, depth + 1);
+                view = vt | vb;
+                Node::Lam(ht, hb)
+            }
+            E::Pi(_, _, t, b) => {
+                let (ht, vt) = self.expr_rec(st, k, t, depth + 1);
+                let (hb, vb) = self.expr_rec(st, k, b, depth + 1);
+                view = vt | vb;
+                Node::Pi(ht, hb)
+            }
+            E::Let(_, t, v, b, _) => {
+                let (ht, vt) = self.expr_rec(st, k, t, depth + 1);
+                let (hv, vv) = self.expr_rec(st, k, v, depth + 1);
+                let (hb, vb) = self.expr_rec(st, k, b, depth + 1);
+                view = vt | vv | vb;
+                Node::Let(ht, hv, hb)
+            }
+            E::MData(_, y) => {
+                let (hy, vy) = self.expr_rec(st, k, y, depth + 1);
+                if vy { self.view_terms.insert(e); }
+                self.put(st, e, hy);
+                return (hy, vy);
+            }
+            E::Proj(s, i, y) => {
+                let (hy, vy) = self.expr_rec(st, k, y, depth + 1);
+                let (s, repeated) = self.constant(st, k, s);
+                view = vy | repeated;
+                Node::Proj(s, i.small().expect("kernel input has in-range projection indices"), hy)
+            }
+            E::BVar(i) => Node::Bound(i),
+            E::Sort(l) => Node::Sort(self.level(st, k, l)),
+            E::Const(c, us) => {
+                let (c, repeated) = self.constant(st, k, c);
+                view = repeated;
+                let lvls = st.lv.list_get(us);
+                if lvls.is_empty() {
+                    Node::Const(c, kt::universe_args(&[]))
+                } else if lvls.len() == 1 {
+                    let l0 = self.level(st, k, lvls[0]);
+                    Node::Const(c, kt::universe_args(&[l0]))
+                } else {
+                    let mut k_us: smallvec::SmallVec<[kt::Level; 8]> = smallvec::SmallVec::with_capacity(lvls.len());
+                    for &l in lvls {
+                        k_us.push(self.level(st, k, l));
+                    }
+                    Node::Const(c, kt::universe_args(&k_us))
+                }
+            }
+            E::Nat(n) => Node::Nat(std::sync::Arc::new(n.into())),
+            E::BigNat(i) => Node::Nat(std::sync::Arc::new(st.ex.bignats[i as usize].clone())),
+            E::Str(i) => Node::Str(std::sync::Arc::new(st.ex.strs[i as usize].to_string())),
+            E::FVar(_) | E::MVar(_) => panic!("free or meta variable in a term for the kernel"),
+        };
+        let h = k.node(n);
+        if view {
+            self.view_terms.insert(e);
+        }
+        self.put(st, e, h);
+        (h, view)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn expr_iter(&mut self, st: &Store, k: &mut Input, e: Expr) -> kt::Expr {
         // Children first, iteratively, to bound the native stack.
-        let mut stack = vec![(e, false)];
+        let mut stack: smallvec::SmallVec<[(Expr, bool); 64]> = smallvec::smallvec![(e, false)];
         while let Some((x, done)) = stack.pop() {
-            if self.get(st, x).is_some() {
+            if !done && self.get(st, x).is_some() {
                 continue;
             }
-            let kids: [Option<Expr>; 3] = match st.get(x) {
-                E::App(f, a) => [Some(f), Some(a), None],
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => [Some(t), Some(b), None],
-                E::Let(_, t, v, b, _) => [Some(t), Some(v), Some(b)],
-                E::Proj(_, _, y) | E::MData(_, y) => [Some(y), None, None],
-                _ => [None; 3],
-            };
-            if !done && kids.iter().flatten().any(|&c| self.get(st, c).is_none()) {
-                stack.push((x, true));
-                stack.extend(kids.iter().flatten().filter(|&&c| self.get(st, c).is_none()).map(|&c| (c, false)));
-                continue;
-            }
-            let at = |me: &Self, c: Expr| me.get(st, c).expect("child converted first");
-            // The kernel sees through metadata (the borrowed annotations): the annotated term.
-            if let E::MData(_, y) = st.get(x) {
-                let h = at(self, y);
-                self.put(st, x, h);
-                continue;
-            }
-            let mut view = kids.iter().flatten().any(|c| self.view_terms.contains(c));
-            let n = match st.get(x) {
+            let node = st.get(x);
+            let mut view = false;
+            let n = match node {
+                E::App(f, a) => {
+                    match (self.get(st, f), self.get(st, a)) {
+                        (Some(hf), Some(ha)) => {
+                            if !self.view_terms.is_empty() {
+                                view = self.view_terms.contains(&f) || self.view_terms.contains(&a);
+                            }
+                            Node::App(hf, ha)
+                        }
+                        (hf, ha) => {
+                            stack.push((x, true));
+                            if hf.is_none() { stack.push((f, false)); }
+                            if ha.is_none() { stack.push((a, false)); }
+                            continue;
+                        }
+                    }
+                }
+                E::Lam(_, _, t, b) => {
+                    match (self.get(st, t), self.get(st, b)) {
+                        (Some(ht), Some(hb)) => {
+                            if !self.view_terms.is_empty() {
+                                view = self.view_terms.contains(&t) || self.view_terms.contains(&b);
+                            }
+                            Node::Lam(ht, hb)
+                        }
+                        (ht, hb) => {
+                            stack.push((x, true));
+                            if ht.is_none() { stack.push((t, false)); }
+                            if hb.is_none() { stack.push((b, false)); }
+                            continue;
+                        }
+                    }
+                }
+                E::Pi(_, _, t, b) => {
+                    match (self.get(st, t), self.get(st, b)) {
+                        (Some(ht), Some(hb)) => {
+                            if !self.view_terms.is_empty() {
+                                view = self.view_terms.contains(&t) || self.view_terms.contains(&b);
+                            }
+                            Node::Pi(ht, hb)
+                        }
+                        (ht, hb) => {
+                            stack.push((x, true));
+                            if ht.is_none() { stack.push((t, false)); }
+                            if hb.is_none() { stack.push((b, false)); }
+                            continue;
+                        }
+                    }
+                }
+                E::Let(_, t, v, b, _) => {
+                    match (self.get(st, t), self.get(st, v), self.get(st, b)) {
+                        (Some(ht), Some(hv), Some(hb)) => {
+                            if !self.view_terms.is_empty() {
+                                view = self.view_terms.contains(&t) || self.view_terms.contains(&v) || self.view_terms.contains(&b);
+                            }
+                            Node::Let(ht, hv, hb)
+                        }
+                        (ht, hv, hb) => {
+                            stack.push((x, true));
+                            if ht.is_none() { stack.push((t, false)); }
+                            if hv.is_none() { stack.push((v, false)); }
+                            if hb.is_none() { stack.push((b, false)); }
+                            continue;
+                        }
+                    }
+                }
+                E::MData(_, y) => {
+                    if let Some(hy) = self.get(st, y) {
+                        self.put(st, x, hy);
+                        continue;
+                    }
+                    stack.push((x, true));
+                    stack.push((y, false));
+                    continue;
+                }
+                E::Proj(s, i, y) => {
+                    if let Some(hy) = self.get(st, y) {
+                        if !self.view_terms.is_empty() {
+                            view = self.view_terms.contains(&y);
+                        }
+                        let (s, repeated) = self.constant(st, k, s);
+                        view |= repeated;
+                        Node::Proj(s, i.small().expect("kernel input has in-range projection indices"), hy)
+                    } else {
+                        stack.push((x, true));
+                        stack.push((y, false));
+                        continue;
+                    }
+                }
                 E::BVar(i) => Node::Bound(i),
                 E::Sort(l) => Node::Sort(self.level(st, k, l)),
                 E::Const(c, us) => {
                     let (c, repeated) = self.constant(st, k, c);
                     view |= repeated;
-                    let us: Vec<kt::Level> = st.lv.list_get(us).to_vec().into_iter().map(|l| self.level(st, k, l)).collect();
-                    Node::Const(c, kt::universe_args(&us))
-                }
-                E::App(f, a) => Node::App(at(self, f), at(self, a)),
-                E::Lam(_, _, t, b) => Node::Lam(at(self, t), at(self, b)),
-                E::Pi(_, _, t, b) => Node::Pi(at(self, t), at(self, b)),
-                E::Let(_, t, v, b, _) => Node::Let(at(self, t), at(self, v), at(self, b)),
-                E::Proj(s, i, y) => {
-                    let (s, repeated) = self.constant(st, k, s);
-                    view |= repeated;
-                    Node::Proj(s, i.small().expect("kernel input has in-range projection indices"), at(self, y))
+                    let lvls = st.lv.list_get(us);
+                    let mut k_us: smallvec::SmallVec<[kt::Level; 8]> = smallvec::SmallVec::with_capacity(lvls.len());
+                    for &l in lvls {
+                        k_us.push(self.level(st, k, l));
+                    }
+                    Node::Const(c, kt::universe_args(&k_us))
                 }
                 E::Nat(n) => Node::Nat(std::sync::Arc::new(n.into())),
                 E::BigNat(i) => Node::Nat(std::sync::Arc::new(st.ex.bignats[i as usize].clone())),
                 E::Str(i) => Node::Str(std::sync::Arc::new(st.ex.strs[i as usize].to_string())),
                 E::FVar(_) | E::MVar(_) => panic!("free or meta variable in a term for the kernel"),
-                E::MData(..) => unreachable!("metadata seen through"),
             };
             let h = k.node(n);
             if view {
@@ -391,10 +613,19 @@ impl ToKernel {
         for (&x, &h) in &self.local_exprs {
             ours.entry(h).or_insert(x);
         }
-        for (i, page) in self.exprs.pages.iter().enumerate() {
-            for (j, h) in page.iter().flat_map(|p| p.iter().enumerate()) {
-                if let Some(h) = h {
-                    ours.entry(*h).or_insert(Expr((i * 1024 + j) as u32));
+        if self.local_gen != 0 {
+            for (idx, &(g, h)) in self.local_dense.iter().enumerate() {
+                if g == self.local_gen {
+                    ours.entry(h).or_insert(Expr(self.local_base + idx as u32));
+                }
+            }
+        }
+        for (base, pages) in [(0u32, &self.exprs.base_pages), (crate::expr::PERSIST_BASE, &self.exprs.persist_pages)] {
+            for (i, page) in pages.iter().enumerate() {
+                for (j, &h) in page.iter().flat_map(|p| p.iter().enumerate()) {
+                    if h != ExprMemo::EMPTY {
+                        ours.entry(h).or_insert(Expr(base + (i * 1024 + j) as u32));
+                    }
                 }
             }
         }
@@ -569,7 +800,7 @@ impl FromKernel {
             if self.exprs.contains_key(&x) {
                 continue;
             }
-            let node = k.get_node(x).clone();
+            let node = k.get_node(x);
             let kids: Vec<kt::Expr> = match &node {
                 Node::App(f, a) | Node::Lam(f, a) | Node::Pi(f, a) => vec![*f, *a],
                 Node::Let(t, v, b) => vec![*t, *v, *b],
@@ -877,8 +1108,7 @@ impl Minor {
     }
 }
 
-/// The leap-kernel input a run checks against: the dependencies' trusted base and every declaration it accepted since,
-/// with the conversions between its handles and ours.
+/// A leap-kernel input and every declaration it accepted, with the conversions between its handles and ours.
 pub struct Kernel {
     input: Input,
     to: ToKernel,
@@ -889,36 +1119,6 @@ impl Kernel {
     pub fn empty(threads: std::num::NonZeroUsize) -> Kernel {
         Kernel { input: Input::new(threads), to: ToKernel::new() }
     }
-    /// The kernel's snapshot of the export `path` (its trusted base), made when there is none for this kernel.
-    pub fn load(path: &std::path::Path, threads: std::num::NonZeroUsize) -> Result<Kernel, String> {
-        if std::fs::metadata(path).is_ok_and(|m| m.len() == 0) {
-            return Ok(Kernel { input: Input::new(threads), to: ToKernel::new() });
-        }
-        let load = || {
-            let file = std::fs::File::open(leap_kernel::snapshot::path(path))?;
-            // Snapshot writers replace the file by rename, keeping this mapping's inode immutable.
-            let map = unsafe { memmap2::Mmap::map(&file)? };
-            map.advise(memmap2::Advice::Random)?;
-            leap_kernel::snapshot::load_mapped(path, std::sync::Arc::new(map), threads)
-        };
-        // Builds that start together (lanes, parallel tests) make a missing base once: the first under the lock, the
-        // others load what it made.
-        let input = load()
-            .or_else(|_| {
-                let lock = std::fs::File::create(format!("{}.lock", leap_kernel::snapshot::path(path).display()))?;
-                if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) } != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                load().or_else(|e| {
-                    eprintln!("kernel base of {}: {e}; making it", path.display());
-                    leap_kernel::snapshot::create(path)?;
-                    load()
-                })
-            })
-            .map_err(|e| format!("the trusted base of {}: {e}", path.display()))?;
-        Ok(Kernel { input, to: ToKernel::new() })
-    }
-
     /// Declare the constants `cs` and check them, as one transaction (see [`ToKernel::constants`]).
     pub fn check(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
         let r = self.to.constants(st, &mut self.input, cs, None);
@@ -996,43 +1196,10 @@ impl Kernel {
         back.and(result)
     }
 
-    /// A gate block (`crate::gate`) as one transaction of the kernel's input: `f`'s declarations are kept when it
-    /// returns `Ok` and every check they queued passes, and otherwise the input and the memos are back where they
-    /// were. A failure of the transaction itself (to begin, or a queued check at the commit) is `commit_error`'s.
-    pub fn block<T>(&mut self, f: impl FnOnce(&mut Kernel) -> Result<(), T>, commit_error: impl Fn(String) -> T) -> Result<(), T> {
-        let cp = self.input.checkpoint().map_err(|e| commit_error(e.to_string()))?;
-        let memo = self.to.checkpoint();
-        let r = f(self).and_then(|()| self.input.commit_checkpoint(&cp).map_err(|e| commit_error(e.to_string())));
-        let r = match r {
-            Err(x) => {
-                let back = self.input.rollback(cp);
-                self.to.rollback(memo);
-                back.map_err(|e| commit_error(e.to_string())).and(Err(x))
-            }
-            ok => ok,
-        };
-        self.to.reset();
-        r
-    }
-    /// Declare `c`, a gate block's part, its terms converted afresh; its checks are queued.
-    pub fn part(&mut self, st: &Store, c: &Const) -> Result<(), String> {
-        self.to.part();
-        self.to.declare(st, &mut self.input, &[c])
-    }
-    /// Declare the constant `from` as `to` in the block's later parts.
-    pub fn rename(&mut self, from: Name, to: Name) {
-        self.to.rename(from, to);
-    }
     /// Whether the kernel's environment has a constant named `n`.
     pub fn declared(&mut self, st: &Store, n: Name) -> bool {
         let h = self.to.name(st, &mut self.input, n);
         self.input.declared(h)
-    }
-    /// The universe parameters of the environment's constant `n`, `None` when it has none of that name.
-    pub fn params(&mut self, st: &Store, n: Name) -> Option<Vec<String>> {
-        let h = self.to.name(st, &mut self.input, n);
-        let c = self.input.get_decl(self.input.visible_constant(h)).ok()?.clone();
-        Some(c.params.iter().map(|p| self.input.name_text(*p).to_owned()).collect())
     }
 
     /// Declare the original inductive block and read its generated constants through the typed kernel API.
@@ -1592,7 +1759,7 @@ impl crate::meta::Meta {
             if !pending.is_empty() || kernel.has_parked() {
                 kernel.check_tentative(&self.st, &self.env, &pending, &[], false, &crate::kernel::worker::Limits::NONE).map_err(Ex::error)?;
             }
-            kernel.query(&mut self.st, &params, &aux, &closed, xs.len(), op).map_err(Ex::error)
+            kernel.query(&mut self.st, &self.env, &params, &aux, &closed, xs.len(), op).map_err(Ex::error)
         })();
         self.kernel = Some(kernel);
         match result? {
@@ -1861,7 +2028,7 @@ mod kernel_query_tests {
         assert_eq!(to.get(&st, term), None);
         let fresh = to.expr(&st, &mut k, term);
         let name = to.name(&st, &mut k, c);
-        assert_eq!(*k.get_node(fresh), Node::Const(name, kt::universe_args(&[])));
+        assert_eq!(k.get_node(fresh), Node::Const(name, kt::universe_args(&[])));
     }
 
     #[test]

@@ -21,13 +21,10 @@ pub fn int_big(o: Ref<'_>) -> BigInt {
     if o.is_scalar() { BigInt::from(o.unbox() as u32 as i32) } else { o.big_number().expect("an Int") }
 }
 pub fn mk_nat(v: BigInt) -> O {
-    match v.to_u64() {
-        Some(x) if x <= MAX_SMALL_NAT => bx(x as usize),
-        _ => alloc_mpz(v),
-    }
+    Obj::<Nat>::of_big(v).into_raw()
 }
 pub fn mk_nat_u64(x: u64) -> O {
-    if x <= MAX_SMALL_NAT { bx(x as usize) } else { alloc_mpz(BigInt::from(x)) }
+    Obj::<Nat>::of_u64(x).into_raw()
 }
 pub fn mk_int(v: BigInt) -> O {
     Obj::<Int>::of_int(v).into_raw()
@@ -622,6 +619,47 @@ fn canonical_bits32(x: u32) -> u32 {
 }
 crate::prim! { pub(crate) fn f32_to_bits(rt, x: f32) -> u32 { Ok(canonical_bits32(x.to_bits())) } }
 crate::prim! { pub(crate) fn f32_of_bits(rt, x: u32) -> f32 { Ok(f32::from_bits(canonical_bits32(x))) } }
+
+crate::prim! {
+    pub(crate) fn f_minimum(rt, a: f64, b: f64) -> f64 {
+        Ok(if a.is_nan() || b.is_nan() { a + b } else if a == b { if a.is_sign_negative() { a } else { b } } else if a < b { a } else { b })
+    }
+}
+crate::prim! {
+    pub(crate) fn f_minimum_number(rt, a: f64, b: f64) -> f64 {
+        Ok(if a.is_nan() && b.is_nan() { a + b } else if a.is_nan() { b } else if b.is_nan() { a } else if a == b { if a.is_sign_negative() { a } else { b } } else if a < b { a } else { b })
+    }
+}
+crate::prim! {
+    pub(crate) fn f_maximum(rt, a: f64, b: f64) -> f64 {
+        Ok(if a.is_nan() || b.is_nan() { a + b } else if a == b { if a.is_sign_negative() { b } else { a } } else if a > b { a } else { b })
+    }
+}
+crate::prim! {
+    pub(crate) fn f_maximum_number(rt, a: f64, b: f64) -> f64 {
+        Ok(if a.is_nan() && b.is_nan() { a + b } else if a.is_nan() { b } else if b.is_nan() { a } else if a == b { if a.is_sign_negative() { b } else { a } } else if a > b { a } else { b })
+    }
+}
+crate::prim! {
+    pub(crate) fn f32_minimum(rt, a: f32, b: f32) -> f32 {
+        Ok(if a.is_nan() || b.is_nan() { a + b } else if a == b { if a.is_sign_negative() { a } else { b } } else if a < b { a } else { b })
+    }
+}
+crate::prim! {
+    pub(crate) fn f32_minimum_number(rt, a: f32, b: f32) -> f32 {
+        Ok(if a.is_nan() && b.is_nan() { a + b } else if a.is_nan() { b } else if b.is_nan() { a } else if a == b { if a.is_sign_negative() { a } else { b } } else if a < b { a } else { b })
+    }
+}
+crate::prim! {
+    pub(crate) fn f32_maximum(rt, a: f32, b: f32) -> f32 {
+        Ok(if a.is_nan() || b.is_nan() { a + b } else if a == b { if a.is_sign_negative() { b } else { a } } else if a > b { a } else { b })
+    }
+}
+crate::prim! {
+    pub(crate) fn f32_maximum_number(rt, a: f32, b: f32) -> f32 {
+        Ok(if a.is_nan() && b.is_nan() { a + b } else if a.is_nan() { b } else if b.is_nan() { a } else if a == b { if a.is_sign_negative() { b } else { a } } else if a > b { a } else { b })
+    }
+}
 crate::prim! {
     pub(crate) fn f32_to_string(rt, x: f32) -> Obj<Str> {
         // `std::to_string` of the value as a double.

@@ -1,6 +1,7 @@
 //! Hash-consed expressions in one store: an immutable base holding the
 //! environment's terms (mapped from a snapshot) and a growable local part for
 //! the terms made while elaborating, discarded after each declaration.
+#![forbid(unsafe_code)]
 pub(crate) mod syntax_value;
 use crate::level::{self, Level, LevelStore, Levels};
 use crate::name::Name;
@@ -115,8 +116,8 @@ impl PartialEq for Node {
 pub(crate) const T_BVAR: u32 = 0;
 pub(crate) const T_FVAR: u32 = 1;
 const T_MVAR: u32 = 2;
-const T_SORT: u32 = 3;
-const T_CONST: u32 = 4;
+pub(crate) const T_SORT: u32 = 3;
+pub(crate) const T_CONST: u32 = 4;
 pub(crate) const T_APP: u32 = 5;
 pub(crate) const T_LAM: u32 = 6;
 pub(crate) const T_PI: u32 = 7;
@@ -134,6 +135,7 @@ impl Node {
         self
     }
 
+    #[inline(always)]
     pub fn of(e: E) -> Node {
         let n = |tag, a, b, c, d| Node { tag, a, b, c, d };
         match e {
@@ -155,6 +157,7 @@ impl Node {
         }
     }
     #[inline]
+    #[inline(always)]
     pub fn view(&self) -> E { NodeFields::view(self) }
 }
 
@@ -168,10 +171,22 @@ trait NodeFields {
 
     #[inline]
     fn same_term(&self, n: &Node) -> bool {
-        let prefix = u64::from(self.tag()) | (u64::from(self.a()) << 32);
-        let expected = u64::from(n.tag) | (u64::from(n.a) << 32);
-        prefix == expected && self.b() == n.b
+        self.tag() == n.tag && self.a() == n.a && self.b() == n.b
             && (n.tag == T_APP || (self.c() == n.c && self.d() == n.d))
+    }
+
+    #[inline(always)]
+    fn same_app(&self, f: u32, a: u32) -> bool {
+        self.tag() == T_APP && self.a() == f && self.b() == a
+    }
+
+    #[inline(always)]
+    fn same_packed(&self, tag_a: u64, b_c: u64, d: u32) -> bool {
+        let tag = tag_a as u32;
+        self.tag() == tag
+            && self.a() == (tag_a >> 32) as u32
+            && self.b() == b_c as u32
+            && (tag == T_APP || (self.c() == (b_c >> 32) as u32 && self.d() == d))
     }
 
     #[inline]
@@ -180,6 +195,7 @@ trait NodeFields {
     }
 
     #[inline]
+    #[inline(always)]
     fn view(&self) -> E {
         let bi = || BI::of_code((self.tag() >> 8) as u8);
         match self.tag() & 0xff {
@@ -272,7 +288,7 @@ pub struct Info {
 }
 
 /// Flags and loose bound variable range used by expression traversals.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Properties(u32);
 
 impl Properties {
@@ -284,16 +300,25 @@ impl Properties {
     }
 }
 
-pub fn hash_node(n: &Node) -> u32 {
-    let mut h: u64 = (n.tag as u64) ^ ((n.a as u64) << 32);
-    h = h.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    h ^= (n.b as u64) | ((n.c as u64) << 32);
+#[inline(always)]
+fn hash_packed(tag_a: u64, b_c: u64, d: u32) -> u32 {
+    let mut h: u64 = tag_a.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h ^= b_c;
     h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
     h ^= h >> 31;
-    h ^= n.d as u64;
+    h ^= d as u64;
     h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
     h ^= h >> 29;
     (h >> 32) as u32
+}
+
+#[inline(always)]
+fn hash_app(f: u32, a: u32) -> u32 {
+    hash_packed(u64::from(T_APP) | (u64::from(f) << 32), u64::from(a), 0)
+}
+
+pub fn hash_node(n: &Node) -> u32 {
+    hash_packed((n.tag as u64) | ((n.a as u64) << 32), (n.b as u64) | ((n.c as u64) << 32), n.d)
 }
 
 /// Linear probing over local node indices and hash fingerprints. Empty slots are zero; occupied slots hold
@@ -318,12 +343,33 @@ impl LocalTable {
     /// The slot where the probe for hash `h` starts.
     #[inline(always)]
     fn home(&self, h: u32) -> usize {
-        ((u64::from(h & self.mask) * self.slots.len() as u64) >> self.bits) as usize
+        let len = self.slots.len();
+        if len == (self.mask as usize) + 1 {
+            (h & self.mask) as usize
+        } else {
+            ((u64::from(h & self.mask) * len as u64) >> self.bits) as usize
+        }
     }
     /// The local index of a node equal to `n`, or the slot where it would go.
     #[inline(always)]
     fn find(&self, h: u32, n: &Node, nodes: &[StoredNode]) -> Result<u32, usize> {
         let fingerprint = h & !self.mask;
+        let len = self.slots.len();
+        let mask = self.mask as usize;
+        if len == mask + 1 {
+            let mut i = (h & self.mask) as usize;
+            loop {
+                let s = self.slots[i];
+                if s == 0 {
+                    return Err(i);
+                }
+                let id = (s ^ fingerprint).wrapping_sub(1) as usize;
+                if id < nodes.len() && nodes[id].same_term(n) {
+                    return Ok(id as u32);
+                }
+                i = (i + 1) & mask;
+            }
+        }
         let mut i = self.home(h);
         loop {
             let s = self.slots[i];
@@ -335,12 +381,54 @@ impl LocalTable {
                 return Ok(id as u32);
             }
             i += 1;
-            if i == self.slots.len() { i = 0; }
+            if i == len { i = 0; }
+        }
+    }
+    #[inline(always)]
+    fn find_app(&self, h: u32, f: u32, a: u32, nodes: &[StoredNode]) -> Result<u32, usize> {
+        let fingerprint = h & !self.mask;
+        let len = self.slots.len();
+        let mask = self.mask as usize;
+        if len == mask + 1 {
+            let mut i = (h & self.mask) as usize;
+            loop {
+                let s = self.slots[i];
+                if s == 0 {
+                    return Err(i);
+                }
+                let id = (s ^ fingerprint).wrapping_sub(1) as usize;
+                if id < nodes.len() && nodes[id].same_app(f, a) {
+                    return Ok(id as u32);
+                }
+                i = (i + 1) & mask;
+            }
+        }
+        let mut i = self.home(h);
+        loop {
+            let s = self.slots[i];
+            if s == 0 {
+                return Err(i);
+            }
+            let id = (s ^ fingerprint).wrapping_sub(1) as usize;
+            if id < nodes.len() && nodes[id].same_app(f, a) {
+                return Ok(id as u32);
+            }
+            i += 1;
+            if i == len { i = 0; }
         }
     }
     /// Record local index `idx` with hash `h` at the empty `slot` returned by `find`.
     #[inline]
-    fn insert(&mut self, slot: usize, h: u32, idx: u32, hashes: impl Iterator<Item = u32>) {
+    fn insert(&mut self, slot: usize, h: u32, idx: u32, entries: impl Iterator<Item = (u32, u32)>) {
+        // Every slot packs `(idx + 1)` into the low bits covered by `self.mask` and the hash fingerprint above it.
+        // When `App` nodes bypass `LocalTable`, `idx` can outgrow `self.mask` before `self.len * 2 > cap`; grow first
+        // so `idx + 1` never spills into the fingerprint bits.
+        if idx >= self.mask {
+            let cap = ((idx as usize) + 2).next_power_of_two().max(self.slots.len() * 2);
+            self.rebuild(cap, entries);
+            return;
+        }
+        debug_assert!(idx < self.mask);
         self.slots[slot] = (idx + 1) | (h & !self.mask);
         self.len += 1;
         // Large declarations keep the index at most 75% full, and grow it in steps of half its size or a third, so
@@ -348,28 +436,46 @@ impl LocalTable {
         // tables double and retain spare buckets for their frequent unsuccessful probes.
         let cap = self.slots.len();
         if cap < 1 << 25 {
-            if self.len * 2 > cap { self.rebuild(if cap < 1 << 24 { cap * 2 } else { Self::step(cap) }, hashes); }
+            if self.len * 2 > cap { self.rebuild(if cap < 1 << 24 { cap * 2 } else { Self::step(cap) }, entries); }
         } else if self.len * 4 > cap * 3 {
-            self.rebuild(Self::step(cap), hashes);
+            self.rebuild(Self::step(cap), entries);
         }
     }
     /// The capacity after `cap` past the doubling sizes: alternately half again a power of two and the next power.
     fn step(cap: usize) -> usize {
         if cap.is_power_of_two() { cap / 2 * 3 } else { cap / 3 * 4 }
     }
-    /// Re-insert the nodes in ID order into a table of `cap` slots.
-    fn rebuild(&mut self, cap: usize, hashes: impl Iterator<Item = u32>) {
-        // Release the old index before allocating its replacement.
-        drop(std::mem::take(&mut self.slots));
-        *self = LocalTable::with_capacity(cap);
-        for (idx, hash) in hashes.enumerate() {
-            let mut i = self.home(hash);
-            while self.slots[i] != 0 {
-                i += 1;
-                if i == cap { i = 0; }
+    /// Re-insert `(idx, hash)` entries into a table of `cap` slots.
+    fn rebuild(&mut self, cap: usize, entries: impl Iterator<Item = (u32, u32)>) {
+        if cap == self.slots.len() {
+            self.slots.fill(0);
+            self.len = 0;
+        } else {
+            // Release the old index before allocating its replacement.
+            drop(std::mem::take(&mut self.slots));
+            *self = LocalTable::with_capacity(cap);
+        }
+        let mask = self.mask as usize;
+        if cap == mask + 1 {
+            for (idx, hash) in entries {
+                debug_assert!(idx < self.mask);
+                let mut i = (hash & self.mask) as usize;
+                while self.slots[i] != 0 {
+                    i = (i + 1) & mask;
+                }
+                self.slots[i] = (idx + 1) | (hash & !self.mask);
+                self.len += 1;
             }
-            self.slots[i] = (idx as u32 + 1) | (hash & !self.mask);
-            self.len += 1;
+        } else {
+            for (idx, hash) in entries {
+                let mut i = self.home(hash);
+                while self.slots[i] != 0 {
+                    i += 1;
+                    if i == cap { i = 0; }
+                }
+                self.slots[i] = (idx + 1) | (hash & !self.mask);
+                self.len += 1;
+            }
         }
     }
 }
@@ -377,31 +483,25 @@ impl LocalTable {
 /// Immutable dependency nodes. All node reads borrow this owner, so releasing the
 /// mapping between modules cannot overlap a borrow of its contents.
 pub struct BaseNodes {
-    nodes: std::ptr::NonNull<[Node]>,
-    image: Option<memmap2::Mmap>,
+    nodes: crate::name::MapPrefix<Node>,
 }
 
-// SAFETY: a base contains immutable nodes, backed by its owned mapping or by a static slice.
-unsafe impl Send for BaseNodes {}
-unsafe impl Sync for BaseNodes {}
+pub(crate) use crate::name::release_mmap_pages;
 
 impl BaseNodes {
     pub fn from_static(nodes: &'static [Node]) -> Self {
-        Self { nodes: std::ptr::NonNull::from(nodes), image: None }
+        Self { nodes: crate::name::MapPrefix::from_static(nodes) }
     }
 
     pub(crate) fn from_snapshot(image: Option<memmap2::Mmap>, prefix: Option<usize>) -> Self {
-        let nodes: &[Node] = image.as_ref().map_or(&[], |map| bytemuck::cast_slice(&map[..]));
-        let nodes = std::ptr::NonNull::from(&nodes[..prefix.unwrap_or(nodes.len())]);
-        Self { nodes, image }
+        match image {
+            None => Self::from_static(&[]),
+            Some(image) => Self { nodes: crate::name::MapPrefix::from_mmap(image, prefix) },
+        }
     }
 
     pub(crate) fn release_pages(&mut self) {
-        if let Some(image) = &mut self.image {
-            // SAFETY: this owner exclusively borrows the mapped range. Snapshot writers
-            // replace the file by rename, so subsequent faults restore the same nodes.
-            unsafe { image.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) }.expect("release dependency node pages");
-        }
+        self.nodes.release_file_pages().expect("release dependency node pages");
     }
 }
 
@@ -412,10 +512,9 @@ impl Default for BaseNodes {
 impl std::ops::Deref for BaseNodes {
     type Target = [Node];
 
-    #[inline]
+    #[inline(always)]
     fn deref(&self) -> &[Node] {
-        // SAFETY: the node slice is static or comes from the immutable mapping owned by self.
-        unsafe { self.nodes.as_ref() }
+        self.nodes.as_slice()
     }
 }
 
@@ -436,195 +535,58 @@ pub const PERSIST_BASE: u32 = 1 << 30;
 /// The index range reserved for terms local to a declaration or the ingest of an environment.
 pub const LOCAL_CAP: usize = 1 << 28;
 
-/// The terms (or their data) made after the environment: a declaration's from index 0, the persisted ones from
-/// `LOCAL_CAP`, in one mapping whose pages are committed when written, so one subtraction finds either.
-struct Slab<T: Copy> {
-    mapping: std::sync::Arc<SlabMapping<T>>,
-    ptr: *mut T,
-    len: usize,
-    plen: std::cell::Cell<usize>,
-    persistent_capacity: usize,
-    /// Largest local prefix truncated since unused pages were returned to the OS.
-    truncated: usize,
-}
+type Slab<T> = crate::name::Slab<T, LOCAL_CAP>;
+type PersistedSlab<T> = crate::name::PersistedSlab<T, LOCAL_CAP>;
 
-/// The owner of a slab reservation. A persisted prefix keeps it mapped after the writer leaves.
-struct SlabMapping<T> {
-    ptr: *mut T,
-    bytes: usize,
-}
-
-// SAFETY: the mapping owner provides no data access. Slab has exclusive access to its local segment
-// and appends its persisted entries. Readers can only borrow initialized persisted entries.
-unsafe impl<T: Send> Send for SlabMapping<T> {}
-unsafe impl<T: Sync> Sync for SlabMapping<T> {}
-
-impl<T> Drop for SlabMapping<T> {
-    fn drop(&mut self) {
-        // SAFETY: the reservation is unmapped by its last owner.
-        unsafe { libc::munmap(self.ptr.cast(), self.bytes); }
-    }
-}
-
-/// A read-only prefix of the terms persisted at the time it was taken.
-struct PersistedSlab<T> {
-    mapping: std::sync::Arc<SlabMapping<T>>,
-    len: usize,
-}
-
-impl<T> PersistedSlab<T> {
-    fn as_slice(&self) -> &[T] {
-        // SAFETY: the writer initialized the prefix before it was shared and never overwrites it.
-        unsafe { std::slice::from_raw_parts(self.mapping.ptr.add(LOCAL_CAP), self.len) }
-    }
-}
-
-impl<T: Copy> Slab<T> {
-    fn new(persistent_capacity: usize) -> Slab<T> {
-        let bytes = (LOCAL_CAP + persistent_capacity) * std::mem::size_of::<T>();
-        // SAFETY: an anonymous private mapping, owned by the slab and unmapped when it is dropped.
-        let p = unsafe {
-            libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
-        };
-        assert!(p != libc::MAP_FAILED, "mapping the term store");
-        let ptr = p.cast::<T>();
-        Slab { mapping: std::sync::Arc::new(SlabMapping { ptr, bytes }), ptr, len: 0, plen: std::cell::Cell::new(0), persistent_capacity, truncated: 0 }
-    }
-    #[inline(always)]
-    fn at(&self, i: usize) -> &T {
-        debug_assert!(i < self.len || (i >= LOCAL_CAP && i < LOCAL_CAP + self.plen.get()));
-        // SAFETY: `i` is below `len` or in the persisted part, both written and inside the mapping.
-        unsafe { &*self.ptr.add(i) }
-    }
-    fn len(&self) -> usize {
-        self.len
-    }
-    fn push(&mut self, x: T) {
-        assert!(self.len < LOCAL_CAP, "a declaration made more than {LOCAL_CAP} terms");
-        // SAFETY: inside the mapping's local part.
-        unsafe { self.ptr.add(self.len).write(x) };
-        self.len += 1;
-    }
-    fn truncate(&mut self, n: usize) {
-        self.truncated = self.truncated.max(self.len);
-        self.len = self.len.min(n);
-    }
-    fn release_unused(&mut self) {
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        assert!(page > 0, "the OS page size");
-        let page = page as usize;
-        let size = std::mem::size_of::<T>();
-        // Keep a small reusable prefix; persistent entries live beyond the local address range.
-        let begin = (self.len * size).max(1 << 20).div_ceil(page) * page;
-        let end = (self.truncated * size).div_ceil(page) * page;
-        if begin < end {
-            // SAFETY: whole pages of this slab's private mapping, beyond its live local prefix and
-            // before the persistent segment. Slab elements are Copy and require no destruction.
-            let result = unsafe { libc::madvise((self.ptr as *mut u8).add(begin).cast(), end - begin, libc::MADV_DONTNEED) };
-            assert_eq!(result, 0, "release unused term pages: {}", std::io::Error::last_os_error());
-        }
-        self.truncated = self.len;
-    }
-    fn local(&self) -> &[T] {
-        // SAFETY: the first `len` entries are written.
-        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
-    }
-    fn persisted(&self) -> &[T] {
-        // SAFETY: the `plen` entries from `LOCAL_CAP` are written.
-        unsafe { std::slice::from_raw_parts(self.ptr.add(LOCAL_CAP), self.plen.get()) }
-    }
-    fn persisted_prefix(&self) -> PersistedSlab<T> {
-        PersistedSlab { mapping: self.mapping.clone(), len: self.plen.get() }
-    }
-
-    fn persist(&mut self, x: T) {
-        self.persist_shared(x);
-    }
-    /// Append `x` to the persistent segment through `&self`. Sound because the slab is a fixed
-    /// mmap reservation and writes occur strictly past `LOCAL_CAP + plen`.
-    fn persist_shared(&self, x: T) {
-        let plen = self.plen.get();
-        debug_assert!(plen < self.persistent_capacity);
-        // SAFETY: the caller reserves this index in the mapping's persistent part.
-        unsafe { self.ptr.add(LOCAL_CAP + plen).write(x) };
-        self.plen.set(plen + 1);
-    }
-}
-
-const CHUNK_BASE: usize = 64;
 const CHUNK_SLOTS: usize = 26;
 
-/// Append-only fixed-address arena for persisted pool values, allowing `&self` appends without
-/// invalidating `&T` references to earlier elements.
-struct ChunkedArena<T> {
-    chunks: [std::cell::Cell<*mut std::mem::MaybeUninit<T>>; CHUNK_SLOTS],
+/// Append-only fixed-address arena allowing `&self` appends without invalidating `&T` references to earlier elements.
+pub(crate) struct ChunkedArena<T, const BASE: usize = 64> {
+    chunks: [std::cell::OnceCell<Box<[std::cell::OnceCell<T>]>>; CHUNK_SLOTS],
     len: std::cell::Cell<usize>,
 }
 
-impl<T> ChunkedArena<T> {
-    fn new() -> Self {
+impl<T, const BASE: usize> Default for ChunkedArena<T, BASE> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T, const BASE: usize> ChunkedArena<T, BASE> {
+    pub(crate) fn new() -> Self {
+        const { assert!(BASE.is_power_of_two()) };
         Self {
-            chunks: [const { std::cell::Cell::new(std::ptr::null_mut()) }; CHUNK_SLOTS],
+            chunks: [const { std::cell::OnceCell::new() }; CHUNK_SLOTS],
             len: std::cell::Cell::new(0),
         }
     }
     #[inline]
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.len.get()
     }
     #[inline]
     fn chunk_pos(idx: usize) -> (usize, usize) {
-        let shifted = idx + CHUNK_BASE;
-        let c = (usize::BITS - 1 - shifted.leading_zeros()) as usize - 6;
-        let off = shifted - (CHUNK_BASE << c);
+        let shifted = idx + BASE;
+        let c = (usize::BITS - 1 - shifted.leading_zeros()) as usize - BASE.trailing_zeros() as usize;
+        let off = shifted - (BASE << c);
         (c, off)
     }
-    fn push_shared(&self, val: T) -> usize {
+    pub(crate) fn push_shared(&self, val: T) -> usize {
         let idx = self.len.get();
         let (c, off) = Self::chunk_pos(idx);
-        let mut ptr = self.chunks[c].get();
-        if ptr.is_null() {
-            let cap = CHUNK_BASE << c;
-            ptr = if std::mem::size_of::<T>() == 0 {
-                std::ptr::NonNull::dangling().as_ptr()
-            } else {
-                let layout = std::alloc::Layout::array::<std::mem::MaybeUninit<T>>(cap).expect("arena layout");
-                let raw = unsafe { std::alloc::alloc(layout).cast::<std::mem::MaybeUninit<T>>() };
-                if raw.is_null() { std::alloc::handle_alloc_error(layout); }
-                raw
-            };
-            self.chunks[c].set(ptr);
-        }
-        // SAFETY: `off < (CHUNK_BASE << c)` and `idx == self.len`, so this slot is uninitialized and unaliased.
-        unsafe { (*ptr.add(off)).write(val); }
+        let chunk = self.chunks[c].get_or_init(|| {
+            let cap = BASE << c;
+            (0..cap).map(|_| std::cell::OnceCell::new()).collect()
+        });
+        assert!(chunk[off].set(val).is_ok(), "arena slot already initialized");
         self.len.set(idx + 1);
         idx
     }
     #[inline]
-    fn get(&self, idx: usize) -> &T {
+    pub(crate) fn get(&self, idx: usize) -> &T {
         assert!(idx < self.len.get(), "persisted pool index out of bounds");
         let (c, off) = Self::chunk_pos(idx);
-        // SAFETY: `idx < self.len`, so the slot was initialized and is never moved or mutated.
-        unsafe { (*self.chunks[c].get().add(off)).assume_init_ref() }
-    }
-}
-
-impl<T> Drop for ChunkedArena<T> {
-    fn drop(&mut self) {
-        let len = self.len.get();
-        for idx in 0..len {
-            let (c, off) = Self::chunk_pos(idx);
-            unsafe { (*self.chunks[c].get().add(off)).assume_init_drop(); }
-        }
-        if std::mem::size_of::<T>() != 0 {
-            for (c, cell) in self.chunks.iter().enumerate() {
-                let ptr = cell.get();
-                if !ptr.is_null() {
-                    let layout = std::alloc::Layout::array::<std::mem::MaybeUninit<T>>(CHUNK_BASE << c).expect("arena layout");
-                    unsafe { std::alloc::dealloc(ptr.cast(), layout); }
-                }
-            }
-        }
+        self.chunks[c].get().expect("arena chunk")[off].get().expect("arena slot")
     }
 }
 
@@ -772,6 +734,24 @@ impl PublishedExpressions {
     }
 }
 
+/// 32-byte inline-key entry for non-`App` interning front cache.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FrontEntry {
+    tag_a: u64,
+    b_c: u64,
+    d: u32,
+    res: u32,
+    epoch: u32,
+    _pad: u32,
+}
+
+const FRONT_MIN_BITS: u32 = 10;
+const APP_TABLE_MIN_BITS: u32 = 11;
+const APP_TABLE_KEEP_BITS: u32 = 14;
+const APP_TABLE_DIRECT_BITS: u32 = 14;
+const APP_TABLE_MAX_BITS: u32 = 16;
+
 pub struct Exprs {
     base_nodes: std::sync::Arc<BaseNodes>,
     base_info: &'static [Info],
@@ -781,19 +761,30 @@ pub struct Exprs {
     nodes: Slab<StoredNode>,
     properties: Slab<u32>,
     local: LocalTable,
+    local_hashes: Vec<u32>,
+    /// Generation-tagged open-addressed table for `App(f, a)` interning: `[f, a, result, gen]` (16 bytes/slot).
+    /// While `app_table_exact` is true (`checkpoint.0 == 0` and at most `1 << 17` apps), this table is the sole
+    /// authoritative index for local `App` nodes (avoiding `LocalTable` probes and `StoredNode` reads) and also
+    /// caches closed `base`/`persisted` `App` hits. Past `1 << 17` apps it spills once into `self.local` and falls
+    /// back to a bounded 256 KiB direct-mapped cache.
+    app_table: Box<[[u32; 4]]>,
+    app_table_shift: u32,
+    app_table_len: usize,
+    app_table_gen: u32,
+    app_table_exact: bool,
     /// The index of the persisted terms: all of them, or in a lane those it persisted itself (`zygote_index`).
     pindex: std::cell::RefCell<PersistedIndex>,
     /// In a lane, the index of the terms the zygote had persisted when it forked the lane: read, never written, so
     /// the lane does not copy its pages ([`Exprs::layer_for_lane`]).
     zygote_index: Option<PersistedIndex>,
-    /// Direct-mapped cache in front of both tables: the last node interned per hash slot, as its id plus one (0 for
-    /// none). It starts at `1 << CACHE_MIN_BITS` slots and grows fourfold, emptied, each time interning missed it more
-    /// often than it has slots, up to `1 << FRONT_BITS`: a short-lived store (a realization's, a kernel request's)
-    /// zeroes a few pages, not a table sized for a module's terms.
-    front: Box<[std::cell::Cell<u32>]>,
+    /// Direct-mapped inline-key cache in front of both tables for non-`App` nodes: zero `StoredNode`/`BaseNodes`
+    /// reads on hit. Starts at `1 << FRONT_MIN_BITS` entries (8 KiB) and grows fourfold up to `1 << FRONT_BITS` (256 KiB).
+    bvar_cache: [u32; 64],
+    front: Box<[FrontEntry]>,
     /// The shift of a hash that leaves its front slot: 32 minus the front's bits.
     front_shift: u32,
     front_misses: usize,
+    front_gen: u32,
     /// Results of instantiating one bound variable, by body and value (see [`Exprs::inst1_get`]): grown fourfold
     /// whenever it is half full.
     inst1: Box<[[u32; 4]]>,
@@ -817,13 +808,11 @@ pub struct Exprs {
     owned: Vec<u64>,
     /// The words of `owned` with a bit set, to clear.
     owned_words: Vec<u32>,
-    /// The current declaration's first uses of persisted terms it did not make.
-    first_uses: usize,
     /// Whether a closed node (no free variable or metavariable, all its parts lasting) is made in the persistent
     /// segment ([`Exprs::persist_closed`]).
     closed_persisted: bool,
-    /// The closed nodes made in the persistent segment since the checkpoint ([`Exprs::made_len`]).
-    closed_made: usize,
+    /// Whether `local` may contain a closed term (made before `persist_closed` or before the checkpoint).
+    local_has_closed: bool,
 }
 
 impl Exprs {
@@ -847,11 +836,19 @@ impl Exprs {
             nodes: Slab::new(persistent_capacity),
             properties: Slab::new(persistent_capacity),
             local: LocalTable::new(),
+            local_hashes: Vec::new(),
+            app_table: vec![[0; 4]; 1 << APP_TABLE_MIN_BITS].into_boxed_slice(),
+            app_table_shift: 32 - APP_TABLE_MIN_BITS,
+            app_table_len: 0,
+            app_table_gen: 1,
+            app_table_exact: true,
             pindex: std::cell::RefCell::new(PersistedIndex::new(0)),
             zygote_index: None,
-            front: (0..(1 << CACHE_MIN_BITS)).map(|_| std::cell::Cell::new(0)).collect(),
-            front_shift: 32 - CACHE_MIN_BITS,
+            bvar_cache: [u32::MAX; 64],
+            front: vec![FrontEntry::default(); 1 << FRONT_MIN_BITS].into_boxed_slice(),
+            front_shift: 32 - FRONT_MIN_BITS,
             front_misses: 0,
+            front_gen: 1,
             inst1: vec![[0; 4]; 1 << CACHE_MIN_BITS].into_boxed_slice(),
             inst1_shift: 64 - CACHE_MIN_BITS,
             inst1_puts: 0,
@@ -864,57 +861,41 @@ impl Exprs {
             checkpoint: (0, 0, 0, 0),
             owned: Vec::new(),
             owned_words: Vec::new(),
-            first_uses: 0,
             closed_persisted: false,
-            closed_made: 0,
+            local_has_closed: false,
         };
         e.checkpoint = (0, e.bignats.len(), e.strs.len(), e.kvs.len());
         e
     }
     #[inline(always)]
     pub fn node(&self, e: Expr) -> Node {
-        if e.0 < self.base_len {
-            // SAFETY: `base_len` is the length of `base_nodes`.
-            unsafe { *self.base_nodes.get_unchecked(e.0 as usize) }
+        if let Some(&n) = self.base_nodes.get(e.0 as usize) {
+            n
         } else {
             self.nodes.at((e.0 - self.base_len) as usize).unpack()
         }
     }
     #[inline(always)]
     pub fn get(&self, e: Expr) -> E {
-        if e.0 < self.base_len {
-            // SAFETY: `base_len` is the length of `base_nodes`.
-            unsafe { self.base_nodes.get_unchecked(e.0 as usize).view() }
+        if let Some(n) = self.base_nodes.get(e.0 as usize) {
+            n.view()
         } else {
             self.nodes.at((e.0 - self.base_len) as usize).view()
         }
     }
     #[inline]
     pub(crate) fn app_children(&self, e: Expr) -> Option<(Expr, Expr)> {
-        if e.0 < self.base_len {
-            // SAFETY: `base_len` is the length of `base_nodes`.
-            unsafe { self.base_nodes.get_unchecked(e.0 as usize).application() }
+        if let Some(n) = self.base_nodes.get(e.0 as usize) {
+            n.application()
         } else {
             self.nodes.at((e.0 - self.base_len) as usize).application()
         }
     }
-    #[inline]
-    fn same_term(&self, e: Expr, n: &Node) -> bool {
-        if e.0 < self.base_len {
-            // SAFETY: `base_len` is the length of `base_nodes`.
-            unsafe { self.base_nodes.get_unchecked(e.0 as usize).same_term(n) }
-        } else {
-            self.nodes.at((e.0 - self.base_len) as usize).same_term(n)
-        }
-    }
     #[inline(always)]
     pub fn properties(&self, e: Expr) -> Properties {
-        if e.0 < self.base_len {
-            let id = e.0 as usize;
-            // SAFETY: both slices have one entry per base node.
-            let short = unsafe { *self.base_properties.get_unchecked(id) };
+        if let Some(&short) = self.base_properties.get(e.0 as usize) {
             if short == u16::MAX {
-                return Properties(unsafe { self.base_info.get_unchecked(id).data });
+                return Properties(self.base_info[e.0 as usize].data);
             }
             Properties(u32::from(short))
         } else {
@@ -1015,7 +996,7 @@ impl Exprs {
 
     /// The number of terms in the persistent segment.
     pub fn persisted_len(&self) -> usize {
-        self.nodes.plen.get()
+        self.nodes.plen()
     }
     /// Whether `e` outlives the declaration: it is in the environment, made before the checkpoint, or persisted.
     pub fn is_lasting(&self, e: Expr) -> bool {
@@ -1064,11 +1045,6 @@ impl Exprs {
     }
     pub fn local_len(&self) -> usize {
         self.nodes.len()
-    }
-    /// The nodes made since the store began that `rewind` has not forgotten: the local ones and the closed ones made in
-    /// the persistent segment since the checkpoint. The engine's heartbeats count them.
-    pub fn made_len(&self) -> usize {
-        self.nodes.len() + self.closed_made
     }
     pub fn is_base(&self, e: Expr) -> bool {
         e.0 < self.base_len
@@ -1165,6 +1141,27 @@ impl Exprs {
         }
     }
 
+    fn base_find_app(&self, f: u32, a: u32, h: u32) -> Option<Expr> {
+        let t = self.base_table;
+        if t.is_empty() {
+            return None;
+        }
+        let mask = t.len() - 1;
+        let fingerprint = h & !self.base_id_mask;
+        let mut i = h as usize & mask;
+        loop {
+            let s = t[i];
+            if s == 0 {
+                return None;
+            }
+            let id = (s ^ fingerprint).wrapping_sub(1) as usize;
+            if id < self.base_nodes.len() && self.base_nodes[id].same_app(f, a) {
+                return Some(Expr(id as u32));
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
     /// Whether `n` can be a node of the base (all its parts are).
     #[inline]
     fn may_be_base(&self, n: &Node) -> bool {
@@ -1186,23 +1183,220 @@ impl Exprs {
         }
     }
 
+    /// Look up a free variable node without interning it (free variables are always local).
     #[inline]
+    pub fn find_fvar(&self, id: u32) -> Option<Expr> {
+        let n = Node::of(E::FVar(id));
+        let (tag_a, b_c) = (u64::from(n.tag) | (u64::from(n.a) << 32), u64::from(n.b) | (u64::from(n.c) << 32));
+        let h = hash_packed(tag_a, b_c, n.d);
+        let entry = self.front[(h >> self.front_shift) as usize];
+        if entry.epoch == self.front_gen && entry.tag_a == tag_a && entry.b_c == b_c && entry.d == n.d {
+            return Some(Expr(entry.res));
+        }
+        self.local.find(h, &n, self.nodes.local()).ok().map(|idx| Expr(self.base_len + idx))
+    }
+
+    /// The id the next local node would receive.
+    #[inline]
+    pub fn next_local_id(&self) -> u32 {
+        self.base_len + self.nodes.len() as u32
+    }
+
+    #[inline(always)]
+    fn clear_app_table(&mut self) {
+        self.app_table_len = 0;
+        self.app_table_exact = self.checkpoint.0 == 0;
+        if self.app_table.len() > (1 << APP_TABLE_KEEP_BITS) {
+            self.app_table = vec![[0; 4]; 1 << APP_TABLE_MIN_BITS].into_boxed_slice();
+            self.app_table_shift = 32 - APP_TABLE_MIN_BITS;
+            self.app_table_gen = 1;
+            return;
+        }
+        self.app_table_gen = self.app_table_gen.wrapping_add(1);
+        if self.app_table_gen == 0 {
+            self.app_table.fill([0; 4]);
+            self.app_table_gen = 1;
+        }
+    }
+
+    #[inline(never)]
+    fn spill_app_table(&mut self) {
+        if !self.app_table_exact {
+            return;
+        }
+        self.app_table_exact = false;
+        let count = self.nodes.len();
+        if count > 0 {
+            let cap = (count * 2).next_power_of_two().max(self.local.slots.len()).max(1 << 12);
+            self.local.rebuild(cap, self.local_hashes.iter().enumerate().map(|(i, &h)| (i as u32, h)));
+        }
+        if self.app_table.len() != (1 << APP_TABLE_DIRECT_BITS) {
+            self.app_table = vec![[0; 4]; 1 << APP_TABLE_DIRECT_BITS].into_boxed_slice();
+            self.app_table_shift = 32 - APP_TABLE_DIRECT_BITS;
+            self.app_table_gen = 1;
+        } else {
+            self.app_table_gen = self.app_table_gen.wrapping_add(1);
+            if self.app_table_gen == 0 {
+                self.app_table.fill([0; 4]);
+                self.app_table_gen = 1;
+            }
+        }
+        self.app_table_len = 0;
+    }
+
+    #[inline(never)]
+    fn grow_or_spill_app_table(&mut self) {
+        let cur_bits = 32 - self.app_table_shift;
+        if cur_bits >= APP_TABLE_MAX_BITS {
+            self.spill_app_table();
+            return;
+        }
+        let next_bits = (cur_bits + 2).min(APP_TABLE_MAX_BITS);
+        let next_shift = 32 - next_bits;
+        let mask = (1usize << next_bits) - 1;
+        let mut next = vec![[0u32; 4]; 1 << next_bits].into_boxed_slice();
+        let old_gen = self.app_table_gen;
+        for entry in self.app_table.iter().copied() {
+            if entry[3] == old_gen {
+                let h = hash_app(entry[0], entry[1]);
+                let mut i = (h >> next_shift) as usize;
+                while next[i][3] == 1 {
+                    i = (i + 1) & mask;
+                }
+                next[i] = [entry[0], entry[1], entry[2], 1];
+            }
+        }
+        self.app_table = next;
+        self.app_table_shift = next_shift;
+        self.app_table_gen = 1;
+    }
+
+    /// Fast path for `E::App(f, a)` interning: probes an inline `[f, a, result, gen]` open-addressed table with
+    /// zero `StoredNode` slab reads on hit.
+    #[inline]
+    fn intern_app_fast(&mut self, lv: &LevelStore, f: Expr, a: Expr) -> Expr {
+        let h = hash_app(f.0, a.0);
+        let slot = self.app_table[(h >> self.app_table_shift) as usize];
+        if slot[3] == self.app_table_gen && slot[0] == f.0 && slot[1] == a.0 {
+            return Expr(slot[2]);
+        }
+        self.intern_app_miss(lv, f, a, h)
+    }
+
+    #[inline(never)]
+    fn intern_app_miss(&mut self, lv: &LevelStore, f: Expr, a: Expr, h: u32) -> Expr {
+        let g = self.app_table_gen;
+        let mut i = (h >> self.app_table_shift) as usize;
+        if self.app_table_exact {
+            let mask = self.app_table.len() - 1;
+            if self.app_table[i][3] == g {
+                loop {
+                    i = (i + 1) & mask;
+                    let s = self.app_table[i];
+                    if s[3] != g {
+                        break;
+                    }
+                    if s[0] == f.0 && s[1] == a.0 {
+                        return Expr(s[2]);
+                    }
+                }
+            }
+            let e = self.intern_slow(lv, Node { tag: T_APP, a: f.0, b: a.0, c: 0, d: 0 }, h);
+            self.app_table[i] = [f.0, a.0, e.0, g];
+            self.app_table_len += 1;
+            if 2 * self.app_table_len > self.app_table.len() {
+                self.grow_or_spill_app_table();
+            }
+            return e;
+        }
+        // Spilled mode: 2-way set-associative cache sharing `app_table` pairs `[base, base | 1]`.
+        let base = i & !1;
+        let alt = base | 1;
+        let other = if i == base { alt } else { base };
+        let s = self.app_table[other];
+        if s[3] == g && s[0] == f.0 && s[1] == a.0 {
+            return Expr(s[2]);
+        }
+        let e = self.intern_slow(lv, Node { tag: T_APP, a: f.0, b: a.0, c: 0, d: 0 }, h);
+        let g2 = self.app_table_gen;
+        let prev = self.app_table[base];
+        self.app_table[alt] = prev;
+        self.app_table[base] = [f.0, a.0, e.0, g2];
+        e
+    }
+
+    fn intern_persisted_app(&mut self, f: Expr, a: Expr, h: u32) -> Option<Expr> {
+        let n = Node { tag: T_APP, a: f.0, b: a.0, c: 0, d: 0 };
+        if f.0 < self.base_len && a.0 < self.base_len
+            && let Some(e) = self.base_find_app(f.0, a.0, h)
+        {
+            return Some(e);
+        }
+        if let Some(e) = self.lasting_local(&n, h) {
+            return Some(e);
+        }
+        if let Some(z) = &self.zygote_index
+            && let Some(idx) = z.find_app(h, f.0, a.0, self.nodes.persisted())
+        {
+            return Some(Expr(self.persist_start() + idx));
+        }
+        let slot = match self.pindex.get_mut().find_or_slot(h, &n, self.nodes.persisted()) {
+            Ok(idx) => return Some(Expr(self.persist_start() + idx)),
+            Err(slot) => slot,
+        };
+        let plen = self.nodes.plen();
+        if plen == self.nodes.persistent_capacity() {
+            return None;
+        }
+        let (x, y) = (self.properties(f), self.properties(a));
+        let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
+        let (head, k) = self.app_head(f);
+        let idx = plen as u32;
+        self.nodes.persist(StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 });
+        self.properties.persist(properties);
+        self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
+        Some(Expr(self.persist_start() + idx))
+    }
+
+    #[inline(always)]
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
         crate::units::unit(crate::units::Path::Store);
-        let h = hash_node(&n);
-        let f = self.front[(h >> self.front_shift) as usize].get();
+        if n.tag == T_APP {
+            return self.intern_app_fast(lv, Expr(n.a), Expr(n.b));
+        }
+        self.intern_regs(lv, u64::from(n.tag) | (u64::from(n.a) << 32), u64::from(n.b) | (u64::from(n.c) << 32), n.d)
+    }
+
+    #[inline]
+    fn intern_regs(&mut self, lv: &LevelStore, tag_a: u64, b_c: u64, d: u32) -> Expr {
+        if tag_a as u32 == T_BVAR {
+            let idx = (tag_a >> 32) as usize;
+            if idx < 64 {
+                let cached = self.bvar_cache[idx];
+                if cached != u32::MAX {
+                    return Expr(cached);
+                }
+                let h = hash_packed(tag_a, b_c, d);
+                let e = self.intern_slow(lv, Node { tag: T_BVAR, a: idx as u32, b: 0, c: 0, d: 0 }, h);
+                self.bvar_cache[idx] = e.0;
+                return e;
+            }
+        }
+        let h = hash_packed(tag_a, b_c, d);
+        let entry = self.front[(h >> self.front_shift) as usize];
         // The front holds only the terms the declaration interned or made (it is emptied at each checkpoint and rewind,
         // and decoding an imported constant does not fill it), so a persisted term found there is the declaration's
         // already (`note_persisted_use`).
-        if f != 0 && self.same_term(Expr(f - 1), &n) {
-            return Expr(f - 1);
+        if entry.epoch == self.front_gen && entry.tag_a == tag_a && entry.b_c == b_c && entry.d == d {
+            return Expr(entry.res);
         }
+        let n = Node { tag: tag_a as u32, a: (tag_a >> 32) as u32, b: b_c as u32, c: (b_c >> 32) as u32, d };
         let e = self.intern_slow(lv, n, h);
         self.front_misses += 1;
         if self.front_misses > self.front.len() && self.front.len() < FRONT_SIZE {
             self.grow_front();
         }
-        self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
+        self.front[(h >> self.front_shift) as usize] = FrontEntry { tag_a, b_c, d, res: e.0, epoch: self.front_gen, _pad: 0 };
         e
     }
 
@@ -1226,7 +1420,6 @@ impl Exprs {
     #[inline(always)]
     fn note_persisted_use(&mut self, idx: usize) {
         if !self.own(idx) {
-            self.first_uses += 1;
             crate::units::unit(crate::units::Path::Store);
         }
     }
@@ -1239,52 +1432,229 @@ impl Exprs {
         }
     }
 
-    /// The nodes the current declaration made, for the count: its new nodes and its first uses of persisted ones it did
-    /// not make.
-    pub fn made_nodes(&self) -> usize {
-        self.made_len() + self.first_uses
+    #[inline(always)]
+    fn clear_front(&mut self) {
+        self.bvar_cache.fill(u32::MAX);
+        self.front_misses = 0;
+        self.front_gen = self.front_gen.wrapping_add(1);
+        if self.front_gen == 0 {
+            self.front.fill(FrontEntry::default());
+            self.front_gen = 1;
+        }
     }
 
     #[inline(never)]
     fn grow_front(&mut self) {
         let bits = (32 - self.front_shift + 2).min(FRONT_BITS);
-        self.front = (0..(1 << bits)).map(|_| std::cell::Cell::new(0)).collect();
+        self.front = vec![FrontEntry::default(); 1 << bits].into_boxed_slice();
         self.front_shift = 32 - bits;
         self.front_misses = 0;
+        self.front_gen = 1;
     }
 
     #[inline(never)]
     fn intern_slow(&mut self, lv: &LevelStore, n: Node, h: u32) -> Expr {
-        if self.may_be_base(&n)
-            && let Some(e) = self.base_find(&n, h)
-        {
-            return e;
+        enum Insert {
+            LocalApp(usize),
+            LocalAppExact,
+            PersistedApp(usize),
+            Local(usize),
+            Persisted(usize),
         }
-        if self.nodes.plen.get() > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find_mut(h, &n) {
-            self.note_persisted_use(idx as usize);
-            return Expr(self.persist_start() + idx);
-        }
-        let slot = match self.local.find(h, &n, self.nodes.local()) {
-            Ok(idx) => return Expr(self.base_len + idx),
-            Err(slot) => slot,
+        let persist_start = self.persist_start();
+        let insert = if n.tag == T_APP {
+            let (f, a) = (Expr(n.a), Expr(n.b));
+            let ck = self.base_len + self.checkpoint.0 as u32;
+            let closed = (f.0 < ck || f.0 >= persist_start) && (a.0 < ck || a.0 >= persist_start);
+            if !closed {
+                if self.app_table_exact {
+                    Insert::LocalAppExact
+                } else {
+                    match self.local.find_app(h, f.0, a.0, self.nodes.local()) {
+                        Ok(idx) => return Expr(self.base_len + idx),
+                        Err(slot) => Insert::LocalApp(slot),
+                    }
+                }
+            } else {
+                if f.0 < self.base_len && a.0 < self.base_len
+                    && let Some(e) = self.base_find_app(f.0, a.0, h)
+                {
+                    return e;
+                }
+                if self.closed_persisted {
+                    let pslot = if self.nodes.plen() > 0 {
+                        let persisted = self.nodes.persisted();
+                        if let Some(idx) = self.zygote_index.as_ref().and_then(|z| z.find_app(h, f.0, a.0, persisted)) {
+                            self.note_persisted_use(idx as usize);
+                            return Expr(persist_start + idx);
+                        }
+                        match self.pindex.get_mut().find_or_slot_app(h, f.0, a.0, persisted) {
+                            Ok(idx) => {
+                                self.note_persisted_use(idx as usize);
+                                return Expr(persist_start + idx);
+                            }
+                            Err(slot) => slot,
+                        }
+                    } else {
+                        self.pindex.get_mut().open.table.home(h)
+                    };
+                    if !self.app_table_exact && self.local_has_closed
+                        && let Ok(idx) = self.local.find_app(h, f.0, a.0, self.nodes.local())
+                    {
+                        return Expr(self.base_len + idx);
+                    }
+                    Insert::PersistedApp(pslot)
+                } else {
+                    if self.nodes.plen() > 0 && let Some(idx) = self.persisted_find_app_mut(h, f.0, a.0) {
+                        self.note_persisted_use(idx as usize);
+                        return Expr(persist_start + idx);
+                    }
+                    if self.app_table_exact {
+                        Insert::LocalAppExact
+                    } else {
+                        match self.local.find_app(h, f.0, a.0, self.nodes.local()) {
+                            Ok(idx) => return Expr(self.base_len + idx),
+                            Err(slot) => Insert::LocalApp(slot),
+                        }
+                    }
+                }
+            }
+        } else {
+            let closed = self.is_closed(lv, &n);
+            if !closed {
+                match self.local.find(h, &n, self.nodes.local()) {
+                    Ok(idx) => return Expr(self.base_len + idx),
+                    Err(slot) => Insert::Local(slot),
+                }
+            } else {
+                if self.may_be_base(&n)
+                    && let Some(e) = self.base_find(&n, h)
+                {
+                    return e;
+                }
+                if self.closed_persisted {
+                    let pslot = if self.nodes.plen() > 0 {
+                        let persisted = self.nodes.persisted();
+                        if let Some(idx) = self.zygote_index.as_ref().and_then(|z| z.find(h, &n, persisted)) {
+                            self.note_persisted_use(idx as usize);
+                            return Expr(persist_start + idx);
+                        }
+                        match self.pindex.get_mut().find_or_slot(h, &n, persisted) {
+                            Ok(idx) => {
+                                self.note_persisted_use(idx as usize);
+                                return Expr(persist_start + idx);
+                            }
+                            Err(slot) => slot,
+                        }
+                    } else {
+                        self.pindex.get_mut().open.table.home(h)
+                    };
+                    if self.local_has_closed
+                        && let Ok(idx) = self.local.find(h, &n, self.nodes.local())
+                    {
+                        return Expr(self.base_len + idx);
+                    }
+                    Insert::Persisted(pslot)
+                } else {
+                    if self.nodes.plen() > 0 && let Some(idx) = self.persisted_find_mut(h, &n) {
+                        self.note_persisted_use(idx as usize);
+                        return Expr(persist_start + idx);
+                    }
+                    match self.local.find(h, &n, self.nodes.local()) {
+                        Ok(idx) => return Expr(self.base_len + idx),
+                        Err(slot) => Insert::Local(slot),
+                    }
+                }
+            }
         };
         crate::units::unit(crate::units::Path::Store);
-        if self.closed_persisted && self.is_closed(lv, &n) {
-            self.closed_made += 1;
-            let e = self.intern_persisted(lv, n).expect("persistent expr segment full");
-            // Made and counted by the declaration: its later uses of it are not first uses.
-            self.note_persisted_by_declaration(e);
-            return e;
+        match insert {
+            Insert::LocalAppExact => {
+                if !self.closed_persisted {
+                    self.local_has_closed = true;
+                }
+                let (f, a) = (Expr(n.a), Expr(n.b));
+                let (x, y) = (self.properties(f), self.properties(a));
+                let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
+                let (head, k) = self.app_head(f);
+                let packed = StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 };
+                let idx = self.nodes.len() as u32;
+                self.nodes.push(packed);
+                self.properties.push(properties);
+                self.local_hashes.push(h);
+                debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
+                Expr(self.base_len + idx)
+            }
+            Insert::LocalApp(slot) => {
+                if !self.closed_persisted {
+                    self.local_has_closed = true;
+                }
+                let (f, a) = (Expr(n.a), Expr(n.b));
+                let (x, y) = (self.properties(f), self.properties(a));
+                let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
+                let (head, k) = self.app_head(f);
+                let packed = StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 };
+                let idx = self.nodes.len() as u32;
+                self.nodes.push(packed);
+                self.properties.push(properties);
+                self.local_hashes.push(h);
+                debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
+                self.local.insert(slot, h, idx, self.local_hashes.iter().enumerate().map(|(i, &hh)| (i as u32, hh)));
+                Expr(self.base_len + idx)
+            }
+            Insert::PersistedApp(slot) => {
+                let plen = self.nodes.plen();
+                assert!(plen < self.nodes.persistent_capacity(), "persistent expr segment full");
+                let (f, a) = (Expr(n.a), Expr(n.b));
+                let (x, y) = (self.properties(f), self.properties(a));
+                let properties = (x.lbr().max(y.lbr()).min(0xff_ffff) << 8) | (x.flags() | y.flags());
+                let (head, k) = self.app_head(f);
+                let idx = plen as u32;
+                self.nodes.persist(StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 });
+                self.properties.persist(properties);
+                self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
+                let e = Expr(persist_start + idx);
+                self.note_persisted_by_declaration(e);
+                e
+            }
+            Insert::Local(slot) => {
+                if !self.closed_persisted {
+                    self.local_has_closed = true;
+                }
+                let properties = self.compute_properties(lv, &n);
+                let idx = self.nodes.len() as u32;
+                self.nodes.push(StoredNode::pack(self.cache_spine(n)));
+                self.properties.push(properties);
+                self.local_hashes.push(h);
+                debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
+                let exact = self.app_table_exact;
+                let local_nodes = self.nodes.local();
+                self.local.insert(
+                    slot,
+                    h,
+                    idx,
+                    self.local_hashes
+                        .iter()
+                        .enumerate()
+                        .filter(|&(i, _)| !exact || local_nodes[i].tag != T_APP as u16)
+                        .map(|(i, &hh)| (i as u32, hh)),
+                );
+                Expr(self.base_len + idx)
+            }
+            Insert::Persisted(slot) => {
+                let plen = self.nodes.plen();
+                assert!(plen < self.nodes.persistent_capacity(), "persistent expr segment full");
+                let properties = self.compute_properties(lv, &n);
+                let idx = plen as u32;
+                self.nodes.persist(StoredNode::pack(self.cache_spine(n)));
+                self.properties.persist(properties);
+                self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
+                let e = Expr(persist_start + idx);
+                self.note_persisted_by_declaration(e);
+                e
+            }
         }
-        let properties = self.compute_properties(lv, &n);
-        let idx = self.nodes.len() as u32;
-        self.nodes.push(StoredNode::pack(self.cache_spine(n)));
-        self.properties.push(properties);
-        debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
-        self.local.insert(slot, h, idx, self.nodes.local().iter().map(StoredNode::hash));
-        Expr(self.base_len + idx)
     }
-
     /// Whether a child of `n` is a term of the current declaration (so `n` is not persisted).
     #[inline]
     fn has_local_child(&self, n: &Node) -> bool {
@@ -1323,6 +1693,16 @@ impl Exprs {
     /// (`Env::at`) or persisting an auxiliary declaration's terms (`Store::persist`) finds the declaration's node, and
     /// equal terms keep one id.
     pub fn persist_closed(&mut self) {
+        if self.nodes.len() > 0 && self.app_table_exact {
+            self.spill_app_table();
+        }
+        if self.nodes.len() > self.checkpoint.0
+            || self.bignats.len() > self.checkpoint.1
+            || self.strs.len() > self.checkpoint.2
+            || self.kvs.len() > self.checkpoint.3
+        {
+            self.local_has_closed = true;
+        }
         self.closed_persisted = true;
         self.bignats.persists_new = true;
         self.strs.persists_new = true;
@@ -1350,8 +1730,8 @@ impl Exprs {
             Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
-        let plen = self.nodes.plen.get();
-        if plen == self.nodes.persistent_capacity {
+        let plen = self.nodes.plen();
+        if plen == self.nodes.persistent_capacity() {
             return None;
         }
         let properties = self.compute_properties(lv, &n);
@@ -1361,12 +1741,47 @@ impl Exprs {
         self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
         let e = Expr(self.persist_start() + idx);
         // A local copy may sit in the front cache: from now on interning finds the persisted one.
-        self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
+        if n.tag == T_APP {
+            let g = self.app_table_gen;
+            if self.app_table_exact {
+                let mask = self.app_table.len() - 1;
+                let mut i = (h >> self.app_table_shift) as usize;
+                loop {
+                    let s = &mut self.app_table[i];
+                    if s[3] != g {
+                        break;
+                    }
+                    if s[0] == n.a && s[1] == n.b {
+                        s[2] = e.0;
+                        break;
+                    }
+                    i = (i + 1) & mask;
+                }
+            } else {
+                let base = ((h >> self.app_table_shift) as usize) & !1;
+                for idx in [base, base | 1] {
+                    let s = &mut self.app_table[idx];
+                    if s[3] == g && s[0] == n.a && s[1] == n.b {
+                        s[3] = 0;
+                    }
+                }
+            }
+        } else {
+            if n.tag == T_BVAR && (n.a as usize) < 64 {
+                self.bvar_cache[n.a as usize] = e.0;
+            }
+            let tag_a = u64::from(n.tag) | (u64::from(n.a) << 32);
+            let b_c = u64::from(n.b) | (u64::from(n.c) << 32);
+            self.front[(h >> self.front_shift) as usize] = FrontEntry { tag_a, b_c, d: n.d, res: e.0, epoch: self.front_gen, _pad: 0 };
+        }
         Some(e)
     }
     /// The local node equal to `n` (hash `h`) made before the checkpoint, which outlives the declarations. With closed
     /// nodes persisted, no node made since is equal to a node being persisted.
     fn lasting_local(&self, n: &Node, h: u32) -> Option<Expr> {
+        if self.checkpoint.0 == 0 {
+            return None;
+        }
         let idx = self.local.find(h, n, self.nodes.local()).ok()?;
         debug_assert!(!self.closed_persisted || (idx as usize) < self.checkpoint.0, "a persisted node equal to a node of the declaration");
         ((idx as usize) < self.checkpoint.0).then_some(Expr(self.base_len + idx))
@@ -1392,8 +1807,8 @@ impl Exprs {
             Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
-        let plen = self.nodes.plen.get();
-        if plen == self.nodes.persistent_capacity {
+        let plen = self.nodes.plen();
+        if plen == self.nodes.persistent_capacity() {
             return None;
         }
         let properties = self.compute_properties(lv, &n);
@@ -1410,16 +1825,23 @@ impl Exprs {
         let persisted = self.nodes.persisted();
         self.zygote_index.as_ref().and_then(|z| z.find(h, n, persisted)).or_else(|| self.pindex.get_mut().find(h, n, persisted))
     }
+    #[inline]
+    fn persisted_find_app_mut(&mut self, h: u32, f: u32, a: u32) -> Option<u32> {
+        let persisted = self.nodes.persisted();
+        self.zygote_index.as_ref().and_then(|z| z.find_app(h, f, a, persisted)).or_else(|| self.pindex.get_mut().find_app(h, f, a, persisted))
+    }
     /// In a lane just forked from the zygote: the persisted index becomes a read-only layer under a fresh one for the
     /// terms the lane persists, so that the lane's interning writes no page of the zygote's index.
     pub(crate) fn layer_for_lane(&mut self) {
         assert!(self.zygote_index.is_none(), "a lane forked from a lane");
-        let own = PersistedIndex::new(self.nodes.plen.get());
-        self.zygote_index = Some(std::mem::replace(self.pindex.get_mut(), own));
+        let own = PersistedIndex::new(self.nodes.plen());
+        let mut zygote = std::mem::replace(self.pindex.get_mut(), own);
+        zygote.open_hashes = Vec::new();
+        self.zygote_index = Some(zygote);
     }
     /// The id of the first persisted term.
     #[inline]
-    fn persist_start(&self) -> u32 {
+    pub(crate) fn persist_start(&self) -> u32 {
         self.base_len + LOCAL_CAP as u32
     }
     /// Intern the exact index. Wide indices share the natural literal pool.
@@ -1491,29 +1913,39 @@ impl Exprs {
     }
 
     /// The first term id made after the checkpoint, and the numbers of big numbers and strings at it.
+    #[inline(always)]
+    pub fn base_len(&self) -> u32 { self.base_len }
     pub fn checkpoint_lens(&self) -> (u32, u32, u32) {
         (self.base_len + self.checkpoint.0 as u32, self.checkpoint.1 as u32, self.checkpoint.2 as u32)
     }
     pub fn set_checkpoint(&mut self) {
-        for c in &mut *self.front { *c.get_mut() = 0; }
-        self.closed_made = 0;
+        if self.nodes.len() > 0 && self.app_table_exact {
+            self.spill_app_table();
+        }
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
+        self.local_has_closed = self.checkpoint.0 > 0;
+        self.clear_front();
+        self.clear_app_table();
     }
     /// Forget the terms made since the checkpoint, and the first uses of persisted ones.
     pub fn rewind(&mut self) {
         for w in self.owned_words.drain(..) {
             self.owned[w as usize] = 0;
         }
-        self.first_uses = 0;
-        self.closed_made = 0;
         let (n, b, s, k) = self.checkpoint;
+        self.local_has_closed = n > 0;
         self.nodes.truncate(n);
         self.properties.truncate(n);
+        self.local_hashes.truncate(n);
         // Keep the table's size unless it is far larger than what remains needs.
-        let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
+        let min_cap = if n == 0 { 1 << 12 } else { 1 << 14 };
+        let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(min_cap);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
-        self.local.rebuild(cap, self.nodes.local().iter().map(StoredNode::hash));
-        for c in &mut *self.front { *c.get_mut() = 0; }
+        if self.local.len != 0 || cap != self.local.slots.len() {
+            self.local.rebuild(cap, self.local_hashes.iter().enumerate().map(|(i, &hh)| (i as u32, hh)));
+        }
+        self.clear_front();
+        self.clear_app_table();
         // It grows when one declaration's instantiations outnumber its slots.
         self.inst1_puts = 0;
         self.inst1_gen = self.inst1_gen.wrapping_add(1);
@@ -1536,6 +1968,12 @@ impl Exprs {
     pub fn release_unused_pages(&mut self) {
         self.nodes.release_unused();
         self.properties.release_unused();
+        if self.local_hashes.capacity() > (self.local_hashes.len() * 4).max(1 << 18) {
+            self.local_hashes.shrink_to_fit();
+        }
+        if self.owned.capacity() > 1 << 14 && self.owned_words.is_empty() {
+            self.owned = Vec::new();
+        }
     }
 }
 
@@ -1550,7 +1988,7 @@ pub(crate) fn encode_index(raw: &[u32], info: &[Info]) -> Vec<u32> {
     }).collect()
 }
 
-const FRONT_BITS: u32 = 18;
+const FRONT_BITS: u32 = 13;
 /// The bits of a new store's front and `inst1` caches.
 const CACHE_MIN_BITS: u32 = 10;
 /// The terms an open run of a [`PersistedIndex`] takes before it closes, and its filter, in bits of the hash.
@@ -1572,11 +2010,12 @@ struct PersistedIndex {
     bits: Box<[u64]>,
     closed: Vec<Run>,
     open: Run,
+    open_hashes: Vec<u32>,
 }
 
 impl PersistedIndex {
     fn new(from: usize) -> PersistedIndex {
-        PersistedIndex { bits: Box::default(), closed: Vec::new(), open: Run::new(from, OPEN_MIN_BITS) }
+        PersistedIndex { bits: Box::default(), closed: Vec::new(), open: Run::new(from, OPEN_MIN_BITS), open_hashes: Vec::new() }
     }
     /// The position in the persistent segment of a term of this index equal to `n` (hash `h`).
     #[inline]
@@ -1587,6 +2026,15 @@ impl PersistedIndex {
             return Some(i);
         }
         self.open.find(h, n, persisted)
+    }
+    #[inline]
+    fn find_app(&self, h: u32, f: u32, a: u32, persisted: &[StoredNode]) -> Option<u32> {
+        if !self.closed.is_empty() && self.may_hold(h)
+            && let Some(i) = self.closed.iter().find_map(|run| run.find_app(h, f, a, persisted))
+        {
+            return Some(i);
+        }
+        self.open.find_app(h, f, a, persisted)
     }
     #[inline]
     fn may_hold(&self, h: u32) -> bool {
@@ -1605,25 +2053,37 @@ impl PersistedIndex {
         let from = self.open.from;
         self.open.table.find(h, n, &persisted[from..]).map(|i| i + from as u32)
     }
+    #[inline]
+    fn find_or_slot_app(&self, h: u32, f: u32, a: u32, persisted: &[StoredNode]) -> Result<u32, usize> {
+        if !self.closed.is_empty() && self.may_hold(h)
+            && let Some(i) = self.closed.iter().find_map(|run| run.find_app(h, f, a, persisted))
+        {
+            return Ok(i);
+        }
+        let from = self.open.from;
+        self.open.table.find_app(h, f, a, &persisted[from..]).map(|i| i + from as u32)
+    }
     /// Take the term just persisted at `idx` (hash `h`) into the open run at `slot`, closing the run once it is full.
     fn insert(&mut self, slot: usize, h: u32, idx: u32, persisted: &[StoredNode]) {
         let from = self.open.from;
-        let hashes = persisted[from..].iter().map(|node| hash_node(&node.unpack().canonical()));
-        self.open.table.insert(slot, h, idx - from as u32, hashes);
+        debug_assert_eq!(self.open_hashes.len(), (idx as usize) - from);
+        self.open_hashes.push(h);
+        self.open.table.insert(slot, h, idx - from as u32, self.open_hashes.iter().enumerate().map(|(i, &hh)| (i as u32, hh)));
         self.open.note(h);
         let filter_bits = 32 - self.open.shift;
         if self.open.table.len * 16 > 1 << filter_bits && filter_bits < OPEN_BITS {
             let mut grown = Run::new(from, (filter_bits + 2).min(OPEN_BITS));
-            for node in &persisted[from..] { grown.note(hash_node(&node.unpack().canonical())); }
+            for &hh in &self.open_hashes { grown.note(hh); }
             self.open.bits = grown.bits;
             self.open.shift = grown.shift;
         }
         if self.open.table.len < OPEN_RUN { return; }
         if self.bits.is_empty() { self.bits = vec![0; (1 << INDEX_BITS) / 64].into_boxed_slice(); }
-        for node in &persisted[from..] {
-            let b = (hash_node(&node.unpack().canonical()) >> (32 - INDEX_BITS)) as usize;
+        for &hh in &self.open_hashes {
+            let b = (hh >> (32 - INDEX_BITS)) as usize;
             self.bits[b >> 6] |= 1 << (b & 63);
         }
+        self.open_hashes.clear();
         let next = Run::new(persisted.len(), OPEN_MIN_BITS);
         self.closed.push(std::mem::replace(&mut self.open, next));
         // As a binary counter: two runs of one size become one of twice it, so a run holds a power of two of
@@ -1657,7 +2117,7 @@ impl Run {
         let bits = (n * 8).next_power_of_two().trailing_zeros().clamp(12, 30);
         let mut run = Run::new(from, bits);
         let hashes: Vec<u32> = persisted[from..to].iter().map(|node| hash_node(&node.unpack().canonical())).collect();
-        run.table.rebuild((n + n / 2).max(1 << 12), hashes.iter().copied());
+        run.table.rebuild((n + n / 2).max(1 << 12), hashes.iter().enumerate().map(|(i, &h)| (i as u32, h)));
         for &h in &hashes { run.note(h); }
         run
     }
@@ -1676,6 +2136,11 @@ impl Run {
     fn find(&self, h: u32, n: &Node, persisted: &[StoredNode]) -> Option<u32> {
         if !self.may_hold(h) { return None; }
         self.table.find(h, n, &persisted[self.from..]).ok().map(|i| i + self.from as u32)
+    }
+    #[inline]
+    fn find_app(&self, h: u32, f: u32, a: u32, persisted: &[StoredNode]) -> Option<u32> {
+        if !self.may_hold(h) { return None; }
+        self.table.find_app(h, f, a, &persisted[self.from..]).ok().map(|i| i + self.from as u32)
     }
 }
 const FRONT_SIZE: usize = 1 << FRONT_BITS;
@@ -1852,7 +2317,7 @@ mod tests {
         for (i, &e) in first.iter().chain(&own).enumerate() {
             assert_eq!(st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i as u32))), Some(e));
         }
-        assert_eq!(st.ex.nodes.plen.get(), (n + 2 * OPEN_RUN as u32) as usize);
+        assert_eq!(st.ex.nodes.plen(), (n + 2 * OPEN_RUN as u32) as usize);
     }
 
     #[test]
@@ -1896,7 +2361,7 @@ mod tests {
             let slot = table.find(h, &n, &nodes).unwrap_err();
             nodes.push(StoredNode::pack(n));
             infos.push(Info { hash: h, data: 0 });
-            table.insert(slot, h, i as u32, infos.iter().map(|info| info.hash));
+            table.insert(slot, h, i as u32, infos.iter().enumerate().map(|(j, info)| (j as u32, info.hash)));
         }
         for _ in 0..2 {
             for (i, (n, info)) in nodes.iter().zip(&infos).enumerate() {
@@ -1904,7 +2369,7 @@ mod tests {
             }
             assert!(table.find(0, &Node::of(E::Nat(u64::MAX)), &nodes).is_err());
             // Through half again a power of two and back.
-            table.rebuild(LocalTable::step(table.slots.len()), infos.iter().map(|info| info.hash));
+            table.rebuild(LocalTable::step(table.slots.len()), infos.iter().enumerate().map(|(j, info)| (j as u32, info.hash)));
         }
     }
 
@@ -1950,45 +2415,18 @@ mod tests {
     }
 
     #[test]
-    fn persisted_slab_prefix_is_stable_across_append_and_release() {
-        let mut slab = Slab::<u64>::new(2);
-        slab.persist(17);
-        let prefix = slab.persisted_prefix();
-        let ready = std::sync::Barrier::new(2);
-        std::thread::scope(|scope| {
-            let ready_ref = &ready;
-            let read = scope.spawn(move || {
-                ready_ref.wait();
-                assert_eq!(prefix.as_slice(), &[17]);
-            });
-            slab.persist(29);
-            assert_eq!(slab.persisted(), &[17, 29]);
-            drop(slab);
-            ready.wait();
-            read.join().unwrap();
-        });
-    }
-
-    #[test]
-    fn slab_reclamation_preserves_live_partial_pages_and_persisted_terms() {
-        let mut slab = Slab::<u64>::new(1);
-        let count = (4 << 20) / 8;
-        let kept = (2 << 20) / 8 + 3;
-        for i in 0..count { slab.push(i as u64 + 1); }
-        slab.persist(0x123456789);
-        slab.truncate(kept);
-        slab.release_unused();
-        for i in 0..kept { assert_eq!(*slab.at(i), i as u64 + 1); }
-        assert_eq!(*slab.at(LOCAL_CAP), 0x123456789);
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
-        let discarded = (kept * 8).div_ceil(page) * page / 8;
-        // The discarded page remains mapped and is demand-zero memory.
-        assert_eq!(unsafe { *slab.ptr.add(discarded) }, 0);
-        for i in kept..count { slab.push(i as u64 + 2); }
-        slab.release_unused();
-        for i in kept..count { assert_eq!(*slab.at(i), i as u64 + 2); }
-        slab.truncate(0);
-        slab.release_unused();
-        assert_eq!(*slab.at(LOCAL_CAP), 0x123456789);
+    fn exact_app_table_grows_local_table_before_non_app_index_overflows_mask() {
+        let mut st = crate::env::Store::empty();
+        let f = st.mk(E::FVar(1));
+        let mut cur = f;
+        for _ in 0..5000 {
+            cur = st.app(cur, f);
+        }
+        let late_fvar = st.mk(E::FVar(694));
+        assert_eq!(st.mk(E::FVar(694)), late_fvar);
+        assert_eq!(st.ex.find_fvar(694), Some(late_fvar));
+        let late_lam = st.mk(E::Lam(Name(1), BI::Default, f, late_fvar));
+        assert_eq!(st.mk(E::Lam(Name(1), BI::Default, f, late_fvar)), late_lam);
+        assert_eq!(st.app(cur, late_fvar), st.app(cur, late_fvar));
     }
 }

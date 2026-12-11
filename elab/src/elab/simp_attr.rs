@@ -64,6 +64,7 @@ impl<C: Core> Elab<C> {
                 lhs,
                 between: "\nis not definitionally equal to the right-hand side",
                 rhs,
+                disable_smart_unfolding: true,
             };
             let msg = if private {
                 crate::md![diff, MsgData::note("This theorem is exported from the current module. \
@@ -127,11 +128,13 @@ impl<C: Core> Elab<C> {
     /// `withEqLhsRhs`: `k` on the sides of `ty`'s conclusion, an equation after its binders at all transparency.
     fn with_eq_sides<T>(&mut self, ty: Expr, k: impl FnOnce(&mut Self, Expr, Expr) -> R<T>) -> R<T> {
         let lctx = self.m.lctx();
+        let saved_t = self.m.transparency();
+        self.m.set_transparency(Transparency::All);
         let r = (|| {
-            let expose = |m: &mut C| m.with_transparency(Transparency::All, |m| {
+            let expose = |m: &mut C| {
                 let (_, body) = m.forall_telescope_reducing(ty)?;
                 m.whnf(body)
-            });
+            };
             let body = if self.exporting() { self.m.with_exported_lookup(expose) } else { expose(&mut self.m) }?;
             let eq = self.m.k().eq;
             let (f, args) = self.m.st_ref().app_args(body);
@@ -143,6 +146,7 @@ impl<C: Core> Elab<C> {
             }
             k(self, args[1], args[2])
         })();
+        self.m.set_transparency(saved_t);
         self.m.set_lctx(lctx);
         r
     }
@@ -380,13 +384,17 @@ impl<C: Core> Elab<C> {
     /// proof (`defeq` and `backward_defeq` theorems count), the tag `backward_defeq`, and `defeq` too when the
     /// equation is definitionally true at implicit transparency.
     pub(in crate::elab) fn infer_defeq_attr(&mut self, decl: Name, ty: Expr, value: Expr) -> R<()> {
+        self.infer_defeq_attr_ext(decl, ty, value, false)
+    }
+
+    pub(in crate::elab) fn infer_defeq_attr_ext(&mut self, decl: Name, ty: Expr, value: Expr, validated_rfl: bool) -> R<()> {
         if !self.is_rfl_proof(ty, value, true) {
             return Ok(());
         }
         let strict = self.with_exporting(false, |me| me.strict_defeq(ty))?;
         if strict {
             self.tag_defeq(decl);
-        } else {
+        } else if !validated_rfl {
             let public = !self.m.st_ref().names.is_private(decl);
             if let Err(ex) = self.with_exporting(public, |me| me.validate_defeq_attr(decl)) {
                 let message = ex.into_error()?;

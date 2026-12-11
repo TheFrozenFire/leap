@@ -4,23 +4,20 @@ use crate::branch_terms::{BranchTerms, TermRoots};
 use crate::core::Core;
 use crate::expr::Expr;
 use crate::level::Level;
+use lean_rt::containers::SendObjs;
 use lean_rt::interp::Rt;
 use lean_rt::obj::{Obj, ObjKind, Ref};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A source graph held alive while its native term handles are remapped into a worker store.
 pub(super) struct BranchLeanGraph {
-    roots: Vec<Obj>,
+    roots: SendObjs,
     image_roots: FxHashSet<usize>,
     shared_roots: FxHashSet<usize>,
     handles: Vec<(usize, bool)>,
     terms: BranchTerms,
     imported_functions: usize,
 }
-
-// SAFETY: capture marks every reachable object for shared counting. The graph scan refuses mutable cells,
-// tasks and host externals other than term handles. Replay replaces those handles before exposing any root.
-unsafe impl Send for BranchLeanGraph {}
 
 impl BranchLeanGraph {
     #[cfg(test)]
@@ -51,7 +48,7 @@ impl BranchLeanGraph {
                 if o.children().any(|child| impure.contains(&child.addr())) {
                     impure.insert(o.addr());
                 } else {
-                    objects.handoff_remember_pure(o.raw());
+                    objects.handoff_remember_pure(o);
                 }
                 continue;
             }
@@ -64,7 +61,7 @@ impl BranchLeanGraph {
                 image_roots.insert(o.addr());
                 continue;
             }
-            if objects.handoff_is_pure(o.raw()) {
+            if objects.handoff_is_pure(o) {
                 shared_roots.insert(o.addr());
                 continue;
             }
@@ -107,11 +104,8 @@ impl BranchLeanGraph {
             return Err(reasons.join(", "));
         }
         let terms = BranchTerms::capture(rt.elab().m.st_ref(), &terms);
-        let roots = roots.iter().map(|&o| {
-            let o = o.to_owned();
-            o.mark_mt();
-            o
-        }).collect();
+        let owned: Vec<Obj> = roots.iter().map(|&o| o.to_owned()).collect();
+        let roots = SendObjs::try_new(owned, &rt.host.im).map_err(str::to_string)?;
         Ok(Self { roots, image_roots, shared_roots, handles, terms, imported_functions: rt.imported_function_count() })
     }
 
@@ -132,7 +126,7 @@ impl BranchLeanGraph {
         }
         assert!(exprs.next().is_none() && levels.next().is_none());
         let mut memo = FxHashMap::default();
-        self.roots.iter().map(|root| remap(root.borrow(), &self.image_roots, &self.shared_roots, &replacements,
+        self.roots.as_slice().iter().map(|root| remap(root.borrow(), &self.image_roots, &self.shared_roots, &replacements,
             function_ids, self.imported_functions, &mut memo)).collect()
     }
 }

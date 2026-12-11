@@ -5,10 +5,13 @@
 //!   per-file `leap-elab lsp-worker` process supervision, request routing, and clean shutdown.
 //! - Worker (`worker.rs`): per-file process owning a `FileMap`, incremental elaboration session
 //!   (`build::lsp_env::LspSession`), per-command snapshots, diagnostics, and `$/lean/fileProgress`.
+//! - Template (`template.rs`): per-dependency-set process that loads the set once and forks each file's worker.
+#![forbid(unsafe_code)]
 pub mod file_map;
 pub mod jsonrpc;
 pub mod protocol;
 pub mod refs;
+pub mod template;
 pub mod watchdog;
 pub mod worker;
 
@@ -33,17 +36,10 @@ pub(crate) fn is_cancelled() -> bool {
 /// setting `FD_CLOEXEC` on the protocol handle so neither stray stdout writes nor child processes
 /// can corrupt or hold open the LSP wire stream.
 pub(crate) fn take_protocol_stdout() -> io::Result<BufWriter<File>> {
-    use std::os::unix::io::FromRawFd;
-    let dup_fd = unsafe { libc::dup(1) };
-    if dup_fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    unsafe {
-        libc::fcntl(dup_fd, libc::F_SETFD, libc::FD_CLOEXEC);
-        libc::dup2(2, 1);
-    }
-    let file = unsafe { File::from_raw_fd(dup_fd) };
-    Ok(BufWriter::new(file))
+    use std::os::fd::AsFd;
+    let dup = std::io::stdout().as_fd().try_clone_to_owned()?;
+    let _ = leap_sys::process::dup2(2, 1);
+    Ok(BufWriter::new(File::from(dup)))
 }
 
 /// Entry point for `lean --server`, `lake serve`, and `leap serve`.

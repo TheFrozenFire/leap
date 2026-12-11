@@ -332,14 +332,20 @@ impl<C: Core> Elab<C> {
                 ])?;
             }
         }
+        if self.m.st_ref().find_const(e, &mut |c| c == matcher).is_none() {
+            return Ok(e);
+        }
         Ok(match self.m.st_ref().get(e) {
             E::App(..) => {
                 let f2 = self.split_new_target(f, matcher, arity, discrs, vars, eqs, info, num_discr_eqs, found)?;
                 let mut a2 = Vec::with_capacity(args.len());
+                let mut changed = f2 != f;
                 for a in args {
-                    a2.push(self.split_new_target(a, matcher, arity, discrs, vars, eqs, info, num_discr_eqs, found)?);
+                    let v = self.split_new_target(a, matcher, arity, discrs, vars, eqs, info, num_discr_eqs, found)?;
+                    changed |= v != a;
+                    a2.push(v);
                 }
-                self.m.st().apps(f2, &a2)
+                if !changed { e } else { self.m.st().apps(f2, &a2) }
             }
             E::Lam(..) | E::Pi(..) | E::Let(..) => {
                 let saved = self.m.lctx();
@@ -370,12 +376,12 @@ impl<C: Core> Elab<C> {
                 r?
             }
             E::MData(kv, x) => {
-                let x = self.split_new_target(x, matcher, arity, discrs, vars, eqs, info, num_discr_eqs, found)?;
-                self.m.st().mdata(kv, x)
+                let x2 = self.split_new_target(x, matcher, arity, discrs, vars, eqs, info, num_discr_eqs, found)?;
+                if x2 == x { e } else { self.m.st().mdata(kv, x2) }
             }
             E::Proj(n, i, x) => {
-                let x = self.split_new_target(x, matcher, arity, discrs, vars, eqs, info, num_discr_eqs, found)?;
-                self.m.st().mk(E::Proj(n, i, x))
+                let x2 = self.split_new_target(x, matcher, arity, discrs, vars, eqs, info, num_discr_eqs, found)?;
+                if x2 == x { e } else { self.m.st().mk(E::Proj(n, i, x2)) }
             }
             _ => e,
         })
@@ -432,10 +438,8 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         ctx.split_disch = Some((self.m.ctx_fvars(lctx), false));
         let t = self.m.instantiate_mvars(t);
-        // `simpMatchCore` is a simp pass: the congruence theorems its visit realizes.
-        let stop = match pre { UnfoldPre::Match { matcher, .. } => super::congr_simp::MatcherStop::Only(matcher), _ => super::congr_simp::MatcherStop::Reducing };
         let eta = self.m.enter_eta_struct(false);
-        let result = self.realize_simp_congrs(t, stop).and_then(|()| self.simp_main(&mut ctx, t));
+        let result = self.simp_main(&mut ctx, t);
         self.m.exit_eta_struct(eta);
         let r = result?;
         if r.expr == t && r.proof.is_none() {

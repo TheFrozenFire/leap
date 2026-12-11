@@ -1,15 +1,10 @@
 //! `Array`: `lean.h`'s array functions, over the typed array container (`containers.rs`). Updates are in place when
 //! the array is unshared.
+#![forbid(unsafe_code)]
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::typed::{Erased, Lent};
 use crate::view::{Array, List};
-
-/// An array of the raw objects `v`, whose references it takes over.
-pub fn mk_array(v: &[O]) -> O {
-    // SAFETY: the caller hands over one reference to each object of `v`.
-    Obj::<Array<Any>>::array_of(v.iter().map(|&o| unsafe { Obj::from_raw(o) })).into_raw()
-}
 
 crate::prim! {
     /// `Array.mkEmpty`/`Array.emptyWithCapacity {α} (c : @& Nat)`.
@@ -121,8 +116,34 @@ crate::prim! {
 crate::prim! {
     /// `Array.mk` consumes the list.
     pub(crate) fn a_mk(rt) for crate::overrides::ArrayMk => (_t, l) -> Obj<Array<Any>> {
-        let v: Vec<Obj> = l.borrow().iter().map(Ref::to_owned).collect();
-        Ok(Obj::array_of(v.into_iter()))
+        struct ExactListIter<'a> {
+            rem: usize,
+            cur: Ref<'a, List<Any>>,
+        }
+        impl Iterator for ExactListIter<'_> {
+            type Item = Obj;
+            #[inline(always)]
+            fn next(&mut self) -> Option<Obj> {
+                if self.rem == 0 { return None; }
+                self.rem -= 1;
+                let (h, t) = self.cur.uncons().expect("list length");
+                self.cur = t;
+                Some(h.to_owned())
+            }
+            #[inline(always)]
+            fn size_hint(&self) -> (usize, Option<usize>) { (self.rem, Some(self.rem)) }
+        }
+        impl ExactSizeIterator for ExactListIter<'_> {
+            #[inline(always)]
+            fn len(&self) -> usize { self.rem }
+        }
+        let mut len = 0usize;
+        let mut c = l.borrow();
+        while let Some((_, t)) = c.uncons() {
+            len += 1;
+            c = t;
+        }
+        Ok(Obj::array_of(ExactListIter { rem: len, cur: l.borrow() }))
     }
 }
 crate::prim! {

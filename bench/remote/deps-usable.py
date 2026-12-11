@@ -6,17 +6,25 @@ import closure), and is checked when OUT has PART complete (OUT/PART.done, its s
 modules its export lists (DependencySet::within) from their artifacts only when the stack built them (an artifact
 header's origin Built; a stand-in's stock declarations are left out), unless the complete artifact toolchain set the
 set names (its `toolchain` file) has them, all built. A module the export lists that neither set has is missing unless
-it is the project's own (its source in the project's checkout, as bench/validate-part.sh's file builds read it)."""
-import sys
+it is the project's own (its source in the project's checkout, or under a library's srcDir of its lakefile.toml)."""
+import os, sys, tomllib
 from pathlib import Path
 
-SCRATCH = Path.home() / 'code/leap-scratch'
+SCRATCH = Path(os.environ.get('SHARED', Path.home() / 'code/leap-scratch'))
+VM_SCRATCH = '/home/agent/code/leap-scratch/'
 MAGIC = b'leapmod\0'
 # The origin byte follows the magic, the format version and header length (u32 each) and the Lean version (8 bytes).
 ORIGIN_AT = 24
 ORIGINS = {0: 'built', 1: 'stand-in', 2: 'bootstrap'}
 CHECKOUTS = {'comppoly': SCRATCH / 'projects/CompPoly', 'compstark': SCRATCH / 'projects/CompStark',
-             'aeneas': SCRATCH / 'aeneas-lib/backends/lean'}
+             'aeneas': SCRATCH / 'aeneas-lib/backends/lean', 'strata': SCRATCH / 'projects/Strata', 'veil': SCRATCH / 'projects/veil'}
+
+
+def source_dirs(checkout):
+    """The directories the project's own modules' sources are under: the checkout, and its lakefile.toml's srcDirs."""
+    toml = checkout / 'lakefile.toml'
+    libs = tomllib.loads(toml.read_text()).get('lean_lib', []) if toml.is_file() else []
+    return [checkout] + [checkout / lib['srcDir'] for lib in libs if 'srcDir' in lib]
 
 
 def names(set_dir):
@@ -34,10 +42,16 @@ def main():
         set_dir = out / part / 'set'
         listed = set(export.read_text().split())
         toolchain_file = set_dir / 'toolchain'
-        toolchain = set(names(Path(toolchain_file.read_text().strip()))) if toolchain_file.exists() else set()
+        if toolchain_file.exists():
+            tc_raw = toolchain_file.read_text().strip()
+            tc_path = SCRATCH / tc_raw[len(VM_SCRATCH):] if tc_raw.startswith(VM_SCRATCH) else Path(tc_raw)
+            toolchain = set(names(tc_path))
+        else:
+            toolchain = set()
         in_set = set(names(set_dir))
+        dirs = source_dirs(CHECKOUTS[project])
         for module in sorted(listed - in_set - toolchain):
-            if not (CHECKOUTS[project] / (module.replace('.', '/') + '.lean')).is_file():
+            if not any((d / (module.replace('.', '/') + '.lean')).is_file() for d in dirs):
                 unusable.append(f'{project} {module} missing')
         for entry in (set_dir / 'modules.txt').read_text().splitlines():
             module, hash_ = entry.split(' ')

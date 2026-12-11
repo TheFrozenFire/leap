@@ -36,7 +36,7 @@ def rustKeywords : List String :=
 def handleMethods : List String :=
   ["raw", "to_owned", "erase", "cast", "same", "is_scalar", "unbox", "index", "tag", "obj_tag", "is_external",
    "is_shared", "addr", "obj_field", "usize_field", "scalar_at", "hosted_tag", "hosted_field", "hosted_scalar", "view",
-   "this", "clone", "new"]
+   "this", "clone", "new", "id"]
 
 /-- Builders of untyped `Obj` and of the containers that a generated builder must not shadow. -/
 def objConstructors : List String :=
@@ -185,6 +185,7 @@ def ctorOf (known : Known) (tps : Array Nat) (ctor : Name) : MetaM VCtor := do
       | .usize i => fields := fields.push (.usize name lean i)
       | .scalar sz off _ => fields := fields.push (.scalar name lean (scalarType sz decl.type) off)
       | .erased | .void => pure ()
+      | .spilled _ _ _ => throwError "spilled field {name} in {ctor} is not supported by leap-views"
     let variant := match ctor with
       | .str _ s => camel (snake s)
       | _ => "Ctor"
@@ -207,11 +208,11 @@ def accessors (c : VCtor) (hosted : Bool) (this : String) : String := Id.run do
       | .obj name _ m i, true =>
         s!"    pub fn {name}<H: Host>(self, rt: &mut Rt<H>) -> R<Ref<'a, {m}>> \{ unsafe \{ {this}.hosted_field(rt, {cidx}, {size}, {i}) } }\n"
       | .usize name _ i, _ =>
-        s!"    pub fn {name}(self) -> usize \{ unsafe \{ {this}.usize_field({cidx}, {size}, {i}) } }\n"
+        s!"    pub fn {name}(self) -> usize \{ {this}.usize_field({cidx}, {size}, {i}) }\n"
       | .scalar name _ t off, false =>
-        s!"    pub fn {name}(self) -> {t} \{ unsafe \{ {this}.scalar_at({cidx}, {size}, {n}, {off}) } }\n"
+        s!"    pub fn {name}(self) -> {t} \{ {this}.scalar_at({cidx}, {size}, {n}, {off}) }\n"
       | .scalar name _ t off, true =>
-        s!"    pub fn {name}<H: Host>(self, rt: &mut Rt<H>) -> R<{t}> \{ unsafe \{ {this}.hosted_scalar(rt, {cidx}, {size}, {n}, {off}) } }\n"
+        s!"    pub fn {name}<H: Host>(self, rt: &mut Rt<H>) -> R<{t}> \{ {this}.hosted_scalar(rt, {cidx}, {size}, {n}, {off}) }\n"
   return out
 
 /-- A builder of `c`'s values from their relevant fields, named `fnName`. -/
@@ -259,11 +260,11 @@ def mutator (c : VCtor) (ty : String) (mt : String) (tps : String) : String := I
         s!"    /// `{name} : {l}`, replaced by `v`: the old value.\n    #[inline(always)]\n    pub fn replace_{unescape name}(&mut self, v: Obj<{m}>) -> Obj<{m}> \{ unsafe \{ self.0.replace_field({i}, v.erase()).cast() } }\n" ++
         s!"    /// `{name} : {l}`, given to `f`, which gives the new value.\n    #[inline(always)]\n    pub fn update_{unescape name}(&mut self, f: impl FnOnce(Obj<{m}>) -> Obj<{m}>) \{ unsafe \{ self.0.update_field({i}, |old| f(old.cast()).erase()) } }\n" ++
         s!"    /// `{name} : {l}`, given to `f`, which gives the new value or an error, which drops the whole value.\n    #[inline(always)]\n    pub fn try_update_{unescape name}<E>(mut self, f: impl FnOnce(Obj<{m}>) -> Result<Obj<{m}>, E>) -> Result<Self, E> \{ unsafe \{ self.0.try_update_field({i}, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }\n" ++
-        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: Obj<{m}>) \{ unsafe \{ self.0.set_field({i}, v.erase()) } }\n"
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: Obj<{m}>) \{ self.0.set_field({i}, v.erase()) }\n"
       | .usize name _ i =>
-        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: usize) \{ unsafe \{ self.0.set_usize_at({i}, v) } }\n"
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: usize) \{ self.0.set_usize_at({i}, v) }\n"
       | .scalar name _ t off =>
-        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: {t}) \{ unsafe \{ self.0.set_scalar_at({n}, {off}, v) } }\n"
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: {t}) \{ self.0.set_scalar_at({n}, {off}, v) }\n"
   return out ++ "}\n\n"
 
 /-- `Clone` and `Copy` for a view type that holds a `Ref` (deriving them would require them of the parameters). -/
@@ -287,7 +288,8 @@ def shapeImpl (name : Name) (mt : String) (ts : List String) (ctors : Array VCto
       arms := arms ++ s!"            Ctor::Heap \{ tag: {i.cidx}, objs: {i.size}, size } if size >= {8 + 8 * (i.size + i.usize) + i.ssize} => \{{pushes} Ok(()) }\n"
   if hosted then
     arms := arms ++ "            Ctor::Other(crate::obj::EXTERNAL) => Ok(()),\n"
-  return s!"impl{generics} Shape for {mt} \{\n    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> \{\n        match Ctor::of(o) \{\n{arms}            c => Err(format!(\"a {name}: \{c}\")),\n        }\n    }\n}\n\n"
+  let todoParam := if ctors.any (·.fields.any fun | .obj .. => true | _ => false) then "todo" else "_todo"
+  return s!"impl{generics} Shape for {mt} \{\n    #[inline]\n    fn shape<'a>(o: Ref<'a>, {todoParam}: &mut Shapes<'a>) -> Result<(), String> \{\n        match Ctor::of(o) \{\n{arms}            c => Err(crate::verified::bad_shape(\"a {name}\", c)),\n        }\n    }\n}\n\n"
 
 def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
   let m := e.marker
@@ -313,7 +315,8 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     out := out ++ s!"impl<'a{tps}> Ref<'a, {mt}> \{\n{accessors c e.hosted "self"}}\n\n"
     out := out ++ s!"impl{tparams} Obj<{mt}> \{\n{builder c (builderName c "new")}}\n\n"
     -- A constructor with computed fields keeps them only as its builder computes them: no field changes in place.
-    unless e.hosted || c.fields.isEmpty || c.runtime != c.name do
+    -- Single-constructor hosted types keep `into_mut` because `unshared_obj` checks `is_ctor` before mutating.
+    unless c.fields.isEmpty || c.runtime != c.name do
       let ty := s!"{m}Mut{tparams}"
       out := out ++ mutator c ty mt (String.intercalate ", " ts)
       out := out ++ s!"impl{tparams} Obj<{mt}> \{\n    /// The value, exclusive: itself when it is, else a copy sharing its fields.\n    pub fn into_mut(self) -> {ty} \{ {m}Mut(self.unshared_obj()) }\n}\n\n"
@@ -351,7 +354,8 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     let n := match c.name with | .str _ s => fieldName (.str .anonymous s) 0 | _ => "ctor"
     out := out ++ builder c (builderName c n)
   out := out ++ "}\n\n"
-  unless e.hosted || enumeration || ctors.any (fun c => c.runtime != c.name) do
+  -- Multi-constructor hosted types keep `into_mut` because `obj_tag` rejects externals and `unshared_obj` checks `is_ctor`.
+  unless enumeration || ctors.any (fun c => c.runtime != c.name) do
     let tl := String.intercalate ", " ts
     out := out ++ s!"/// A `{e.name}`, owned and exclusive, by its constructor.\npub enum {m}Mut{tparams} \{\n"
     for c in ctors do

@@ -24,10 +24,6 @@ pub struct RootKernels {
     roots: rustc_hash::FxHashMap<u32, Root>,
     /// The kernels not in use, by root (none for the module's own).
     waiting: rustc_hash::FxHashMap<Option<u32>, crate::kernel::worker::BuildKernel>,
-    /// Module-lifetime spawner thread so root workers stay alive even if the task thread that
-    /// triggered their first realization exits. Declared after `waiting` so root workers shut down
-    /// before the spawner thread exits.
-    spawner: Option<crate::kernel::worker::WorkerSpawner>,
 }
 
 /// What an import root's kernel is opened with.
@@ -59,13 +55,13 @@ impl RootKernels {
             return kernel;
         }
         let root = key.expect("the module's kernel waits while a root's runs");
+        let parent_pid = self.waiting.get(&None).and_then(|k| k.worker_pid());
         let Root { name, imports, partial_axioms, sections, own_from } = &self.roots[&root];
-        let spawner = self.spawner.get_or_insert_with(|| {
-            crate::kernel::worker::WorkerSpawner::new()
-                .unwrap_or_else(|e| panic!("the kernel spawner of import root {name}: {e}"))
-        });
         crate::kernel::worker::BuildKernel::open_root_with(
-            || spawner.start(),
+            || match parent_pid {
+                Some(pid) => crate::kernel::worker::BuildKernel::open_session_on(pid),
+                None => crate::kernel::worker::BuildKernel::start(),
+            },
             &self.sources,
             sections,
             root,
@@ -76,11 +72,10 @@ impl RootKernels {
         )
         .unwrap_or_else(|e| panic!("the kernel of import root {name}: {e}"))
     }
-    /// Close open root kernel workers and join the spawner thread (e.g. before `fork()`), keeping
-    /// root descriptors so a later realization can reopen them.
+    /// Close open root kernel sessions (e.g. before `fork()`), keeping root descriptors so a later realization can
+    /// reopen them.
     pub fn close_workers(&mut self) {
         self.waiting.retain(|key, _| key.is_none());
-        self.spawner = None;
     }
     /// Close the roots' kernels: the module they belong to ended.
     pub fn close(&mut self) {
@@ -123,6 +118,7 @@ pub struct Checkpoint {
     exporting: bool,
     revision: usize,
     generation: u64,
+    entries_version: u64,
     tables: std::rc::Rc<Tables>,
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
@@ -162,16 +158,19 @@ pub(super) struct Tables {
 pub(super) type TablesKey = (usize, u64, bool, u64, usize);
 
 impl Meta {
+    fn kernel_imported_sections(&self) -> Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)> {
+        let modules = self.modules.as_ref().expect("the build's modules");
+        let sources = &self.root_kernels.sources;
+        sources.imported.iter().map(|(module, at)| {
+            let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
+            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone())
+        }).collect()
+    }
+
     /// A kernel process of its own holding what the build's kernel holds: the dependencies' image and every section
     /// installed since, with their partial axioms ([`crate::kernel::worker::BuildKernel::from_sources`]).
     pub(crate) fn kernel_from_sources(&self) -> Result<crate::kernel::worker::BuildKernel, String> {
-        let modules = self.modules.as_ref().expect("the build's modules");
-        let sources = &self.root_kernels.sources;
-        let imported = sources.imported.iter().map(|(module, at)| {
-            let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
-            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone())
-        }).collect();
-        crate::kernel::worker::BuildKernel::from_sources(sources, imported)
+        crate::kernel::worker::BuildKernel::from_sources(&self.root_kernels.sources, self.kernel_imported_sections())
     }
 
     /// `f` on the build's kernel (none without one). A kernel process that ended, found before `f` or by it
@@ -194,8 +193,11 @@ impl Meta {
 
     fn revive_kernel(&mut self, why: &str) {
         eprintln!("kernel process {why}: starting one from its sources");
-        let new = self.kernel_from_sources().unwrap_or_else(|e| panic!("restarting the build's kernel: {e}"));
+        let imported = self.kernel_imported_sections();
+        let new = crate::kernel::worker::BuildKernel::from_sources(&self.root_kernels.sources, imported.clone())
+            .unwrap_or_else(|e| panic!("restarting the build's kernel: {e}"));
         self.kernel.as_mut().expect("the build's kernel").replace_lost(new);
+        self.kernel_replayed = imported.into_iter().map(|(m, at)| (m, at, false)).collect();
     }
 
     pub fn environment_checkpoint(&self) -> Checkpoint {
@@ -214,7 +216,8 @@ impl Meta {
             }
         };
         Checkpoint {
-            exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation, tables,
+            exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation,
+            entries_version: self.entries_version, tables,
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             unification_hint_scope: self.unification_hint_scope.clone(),
             hint_overlay: self.hint_overlay.clone(),
@@ -268,9 +271,18 @@ impl Meta {
         if !crate::shared::Shared::ptr_eq(&self.entry_journals, &saved.journals) {
             self.entry_journals = saved.journals.clone();
         }
-        if self.env.revision() == saved.revision && self.environment_generation == saved.generation && self.exporting == saved.exporting {
+        if self.env.revision() == saved.revision && self.environment_generation == saved.generation
+            && self.entries_version == saved.entries_version && self.exporting == saved.exporting
+        {
             return false;
         }
+        let keep_xcache = self.info.instances.len() == saved.tables.info.instances.len()
+            && self.info.default_instance_record_count() == saved.tables.info.default_instance_record_count()
+            && self.info.classes.len() == saved.tables.info.classes.len()
+            && self.info.red.version() == saved.tables.info.red.version()
+            && self.info.unification_hints.version() == saved.tables.info.unification_hints.version()
+            && self.unification_hint_scope == saved.unification_hint_scope
+            && self.hint_overlay.as_ref().map(std::rc::Rc::as_ptr) == saved.hint_overlay.as_ref().map(std::rc::Rc::as_ptr);
         self.env.select(saved.revision);
         self.exporting = saved.exporting;
         self.env.wf = saved.tables.wf.clone();
@@ -280,7 +292,13 @@ impl Meta {
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
         self.inst_trie = saved.tables.trie.clone();
         self.local = saved.tables.local.environment();
-        self.xcache = saved.tables.xcache.environment();
+        if keep_xcache {
+            self.xcache.keep_older_than(self.env.len());
+            self.xcache.keep_stored_by(saved.tables.xcache.stored);
+        } else {
+            self.xcache = saved.tables.xcache.environment();
+        }
+        self.xcache.red_version = self.info.red.version();
         self.xcands = saved.tables.xcands.environment(self.info.instances.len());
         self.active_ns = saved.active.clone();
         self.unification_hint_scope.clone_from(&saved.unification_hint_scope);
@@ -289,9 +307,12 @@ impl Meta {
         self.erased_insts = saved.erased.clone();
         self.environment_limit = saved.limit;
         self.caches.clear();
+        self.syntactic.clear();
+        self.closed_let_to_have.clear();
+        self.clear_config_stash();
         self.dq.transient.clear();
         self.dq.fun_info.clear();
-        self.synth.cache.clear();
+        self.synth.clear_answers();
         self.synth.clear_scope_caches();
         self.environment_generation += 1;
         true
@@ -387,13 +408,16 @@ impl Meta {
     }
 
     /// An engine of this one's known constants that holds nothing else ([`crate::core::Core::vacant`]).
+    /// Swap-only placeholder shell: skips allocating the 1.15 MiB reduction memo tables.
     pub fn vacant(&self) -> Meta {
-        Meta::with_known(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone())
+        Meta::with_known_memos(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone(), None, true)
     }
 
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
-        let mut inner = Meta::with_known(empty, Env::new(Vec::new()), env.info.clone(), self.k.clone());
+        let empty_env = self.realization_envs.pop().unwrap_or_else(|| Env::new(Vec::new()));
+        let memos = self.realization_memos.pop();
+        let mut inner = Meta::with_known_memos(empty, empty_env, env.info.clone(), self.k.clone(), memos, false);
         Self::swap_realization_data(self, &mut inner);
         // An import root's environment checks with the root's kernel, the others with the module's.
         let (from, to) = (inner.root_kernels.key(self.modules.as_ref()), inner.root_kernels.key(env.modules.as_ref()));
@@ -405,6 +429,8 @@ impl Meta {
         });
         // The fork shares the parent's variables, so their aliases too.
         inner.st.fvar_alias.clone_from(&self.st.fvar_alias);
+        inner.st.aliased_roots.clone_from(&self.st.aliased_roots);
+        inner.st.fvar_alias_ver = self.st.fvar_alias_ver;
         // A cleared table of an earlier realization, if any.
         if let Some(m) = inner.membership_pool.pop() {
             inner.ctx_membership = m;
@@ -433,7 +459,8 @@ impl Meta {
         let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
         inner.realization_parent = Some(Parent { kernels, walk, wf, structural });
-        inner.hb.counted = inner.st.ex.made_nodes();
+        inner.hb.units = self.hb.units;
+        inner.hb.remainder = self.hb.remainder;
         inner.hb.core_init = lean_rt::obj::heartbeats();
         inner.environment_limit = env.constants;
         inner.xcache = env.xcache.environment();
@@ -459,18 +486,31 @@ impl Meta {
         inner.membership_pool.push(membership);
         Self::swap_realization_data(self, &mut inner);
         // The fork's aliases go with it: a later fork reuses the store, and variable IDs are reused.
-        crate::shared::clear_map(&mut inner.st.fvar_alias);
+        inner.st.clear_fvar_aliases();
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
-        self.hb.counted = self.st.ex.made_nodes();
+        self.hb.units = inner.hb.units;
+        self.hb.remainder = inner.hb.remainder;
         self.realization_stores.push(inner.st);
+        self.realization_envs.push(inner.env);
+        if self.realization_memos.len() < 2 {
+            self.realization_memos.push(super::RealizationMemos {
+                imv_memo: inner.imv_memo,
+                assign_epoch: inner.assign_epoch,
+                undo_epoch: inner.undo_epoch,
+                whnf_memo: inner.whnf_memo,
+                infer_memo: inner.infer_memo,
+            });
+        }
     }
 
     fn swap_realization_data(a: &mut Meta, b: &mut Meta) {
         macro_rules! shared { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
         // Native variable IDs are unique within the shared term store. Each fresh context allocates after
         // the existing IDs, while the Lean name maps determine which of them its context can reach.
-        shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, membership_pool);
+        shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, realization_envs, realization_memos, membership_pool);
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
+        std::mem::swap(&mut a.st.aliased_roots, &mut b.st.aliased_roots);
+        std::mem::swap(&mut a.st.fvar_alias_ver, &mut b.st.fvar_alias_ver);
     }
 }
 
@@ -682,5 +722,34 @@ mod tests {
         let inner = m.fork_realization(&saved);
         assert!(inner.st.fvar_alias.is_empty());
         m.restore_realization(inner);
+    }
+
+    #[test]
+    fn fork_realization_recycles_memos_without_stale_entries() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let prop = m.st.prop();
+        let mv = m.new_mvar(prop, super::super::MKind::Natural);
+        let crate::expr::E::MVar(mv_id) = m.st.get(mv) else { panic!("expected mvar") };
+        let env = m.realization_environment(false);
+        let mut inner = m.fork_realization(&env);
+        // Populate memos in first realization so their lazily allocated buffers exist before recycling.
+        let r1 = inner.instantiate_mvars(mv);
+        assert_eq!(r1, mv);
+        inner.whnf_memo.put(0, (0, 0));
+        inner.infer_memo.put(0, (0, 0));
+        let imv_ptr = inner.imv_memo.slots_ptr();
+        let whnf_ptr = inner.whnf_memo.slots_ptr();
+        let infer_ptr = inner.infer_memo.slots_ptr();
+        m.restore_realization(inner);
+        assert_eq!(m.realization_memos.len(), 1);
+        // Assign mv before second realization; recycled imv_memo must not return stale uninstantiated mv.
+        m.assign(mv_id, prop);
+        let env2 = m.realization_environment(false);
+        let mut inner2 = m.fork_realization(&env2);
+        assert_eq!(inner2.imv_memo.slots_ptr(), imv_ptr);
+        assert_eq!(inner2.whnf_memo.slots_ptr(), whnf_ptr);
+        assert_eq!(inner2.infer_memo.slots_ptr(), infer_ptr);
+        assert_eq!(inner2.instantiate_mvars(mv), prop);
+        m.restore_realization(inner2);
     }
 }

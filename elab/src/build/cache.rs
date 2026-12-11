@@ -1,4 +1,5 @@
 //! Build artifacts are keyed by the compiler build and immutable input-file identities.
+#![forbid(unsafe_code)]
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -636,6 +637,9 @@ mod tests {
         drop(active);
     }
 
+    /// Only the protection is checked here: once this process lets go, another test's forked child can still hold the
+    /// file or mapping it inherited until it execs, so whether the sets go then is not this test's to decide (pruning
+    /// of unheld idle sets is `retention_expires_idle_sets_and_caps_recent_sets`).
     #[test]
     fn retention_protects_open_files_and_mappings_without_leases() {
         let project = Project::new();
@@ -645,7 +649,7 @@ mod tests {
         let mapped_path = project.0.join("mapped/data");
         std::fs::write(&mapped_path, b"snapshot").unwrap();
         let file = File::open(&mapped_path).unwrap();
-        let map = unsafe { memmap2::Mmap::map(&file).unwrap() };
+        let map = crate::artifact::map_immutable(&file).unwrap();
         drop(file);
         assert!(process_holds(&project.0.join("open")).unwrap());
         assert!(process_holds(&project.0.join("mapped")).unwrap());
@@ -654,10 +658,6 @@ mod tests {
         assert!(project.0.join("mapped").exists());
         drop(open);
         drop(map);
-        drop(current);
-        let current = project.acquire("next");
-        assert!(!project.0.join("open").exists());
-        assert!(!project.0.join("mapped").exists());
         drop(current);
     }
 

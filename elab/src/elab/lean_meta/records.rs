@@ -2,6 +2,7 @@
 //! typed constructors from the records' fields, for the meta layer's states of the extensions whose module states take
 //! the current module's records (`env::catch_up`) and for what the module exports. Lean code's records come with their
 //! entries (`newRecords`).
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 use crate::core::Core;
@@ -152,6 +153,131 @@ const TAGS: [Tag; 15] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::C
     Tag::Protected, Tag::Namespace, Tag::ElabAsElim, Tag::MatchPattern, Tag::ElabWithoutExpectedType, Tag::Recursive, Tag::CoeDecl,
     Tag::CompletionBlackList];
 
+
+/// Fixed non-simp, non-grind decoded extensions (after stripping any `_private.<mod>.0.` prefix)
+/// whose entries come exclusively from one known `Record` variant.
+const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
+    "Lean.declRangeExt",
+    "Lean.Meta.instanceExtension",
+    "reducibilityCore",
+    "reducibilityExtra",
+    "Lean.Meta.Ext.extExtension",
+    "Lean.Meta.coeExt",
+    "Lean.Meta.Grind.symbolPrioExt",
+    "eqnsAttribute",
+    "Lean.Meta.Rfl.reflExt",
+    "Lean.Meta.Monotonicity.monotoneExt",
+    "Lean.Meta.congrExtension",
+    "Lean.Meta.defaultInstanceExtension",
+    "Lean.aliasExtension",
+    "Lean.extraModUses",
+    "Lean.indirectModUseExt",
+    "Lean.Elab.Structural.eqnInfoExt",
+    "Lean.Elab.WF.eqnInfoExt",
+    "Lean.Elab.PartialFixpoint.eqnInfoExt",
+    "Lean.Meta.customEliminatorExt",
+    "Lean.Meta.unificationHintExtension",
+    "Lean.noConfusionExt",
+    "Lean.sparseCasesOnExt",
+    "Lean.Meta.sparseCasesOnInfoExt",
+    "Lean.Meta.congrKindsExt",
+    "Lean.Meta.funIndInfoExt",
+    "Lean.structureExt",
+    "Lean.Meta.Match.Extension.extension",
+    "Lean.classExtension",
+    "Lean.auxParentProjInfoExt",
+    "Lean.projectionFnInfoExt",
+    "Lean.metaExt",
+    "Lean.noncomputableExt",
+    "Lean.auxRecExt",
+    "Lean.Meta.matcherLikeExt",
+    "Lean.defeqAttr",
+    "Lean.backwardDefeqAttr",
+    "Lean.protectedExt",
+    "Lean.namespacesExt",
+    "Lean.Elab.Term.elabAsElim",
+    "Lean.matchPatternAttr",
+    "Lean.Elab.Term.elabWithoutExpectedTypeAttr",
+    "recExt",
+    "Lean.Meta.coeDeclAttr",
+    "Lean.Meta.completionBlackListExt",
+];
+
+/// Number of record target buckets: one per `FIXED_NON_DYNAMIC_EXTS` entry plus one dynamic simp/grind bucket.
+pub(super) const RECORD_BUCKET_COUNT: usize = 45;
+const DYNAMIC_RECORD_BUCKET: u8 = 44;
+
+/// Map a persistent extension name to its record target bucket (`0..44` for fixed extensions, `44` for dynamic simp/grind).
+pub(super) fn ext_record_bucket(ext: &str) -> u8 {
+    let ext = ext.rsplit_once(".0.").map_or(ext, |(_, tail)| tail);
+    match FIXED_NON_DYNAMIC_EXTS.iter().position(|&e| e == ext) {
+        Some(idx) => idx as u8,
+        None => DYNAMIC_RECORD_BUCKET,
+    }
+}
+
+/// Bitmask of record target buckets that `native(rt, env, r)` can produce entries for.
+pub(super) fn record_bucket_mask(r: &Record) -> u64 {
+    match r {
+        Record::DeclRanges { .. } => 1u64 << 0,
+        Record::Instance { .. } => 1u64 << 1,
+        Record::Reducibility { .. } => (1u64 << 2) | (1u64 << 3),
+        Record::Ext { .. } => 1u64 << 4,
+        Record::Coe { .. } => 1u64 << 5,
+        Record::GrindSymbolPrio { .. } => 1u64 << 6,
+        Record::Eqns { .. } => 1u64 << 7,
+        Record::Refl { .. } => 1u64 << 8,
+        Record::PartialFixpointMonotone { .. } => 1u64 << 9,
+        Record::Congr { .. } => 1u64 << 10,
+        Record::DefaultInstance { .. } => 1u64 << 11,
+        Record::Alias { .. } => 1u64 << 12,
+        Record::ExtraModUse { .. } => 1u64 << 13,
+        Record::IndirectModUse { .. } => 1u64 << 14,
+        Record::StructuralRec { .. } => 1u64 << 15,
+        Record::CustomEliminator { .. } => 1u64 << 18,
+        Record::UnificationHint { .. } => 1u64 << 19,
+        Record::NoConfusion { .. } => 1u64 << 20,
+        Record::SparseCasesOn { .. } => (1u64 << 21) | (1u64 << 22),
+        Record::CongrKinds { .. } => 1u64 << 23,
+        Record::FunIndInfo { .. } => 1u64 << 24,
+        Record::Structure { .. } => 1u64 << 25,
+        Record::Matcher { .. } => 1u64 << 26,
+        Record::Class { .. } => 1u64 << 27,
+        Record::AuxParentProjection { .. } => 1u64 << 28,
+        Record::Projection { .. } => 1u64 << 29,
+        Record::Tag(tag, _) => match tag {
+            Tag::Meta => 1u64 << 30,
+            Tag::Noncomputable => 1u64 << 31,
+            Tag::AuxRecursor => 1u64 << 32,
+            Tag::CtorElim => 1u64 << 21,
+            Tag::MatcherLike => 1u64 << 33,
+            Tag::Defeq => 1u64 << 34,
+            Tag::BackwardDefeq => 1u64 << 35,
+            Tag::Protected => 1u64 << 36,
+            Tag::Namespace => 1u64 << 37,
+            Tag::ElabAsElim => 1u64 << 38,
+            Tag::MatchPattern => 1u64 << 39,
+            Tag::ElabWithoutExpectedType => 1u64 << 40,
+            Tag::Recursive => 1u64 << 41,
+            Tag::CoeDecl => 1u64 << 42,
+            Tag::CompletionBlackList => 1u64 << 43,
+            Tag::WfRec => 1u64 << 16,
+            Tag::PartialFixpoint => 1u64 << 17,
+            _ => 0,
+        },
+        Record::NoIndex { .. } | Record::Macro { .. } | Record::TermElab { .. } | Record::DeprecatedArg { .. } => 0,
+        Record::SimpThm { .. } | Record::SimpUnfold { .. } | Record::SimpUnfoldThms { .. } | Record::Simproc { .. }
+        | Record::GrindCases { .. } | Record::GrindExt { .. } | Record::GrindFunCC { .. } | Record::GrindInj { .. }
+        | Record::GrindEmatch { .. } => 1u64 << DYNAMIC_RECORD_BUCKET,
+    }
+}
+
+/// Conservative filter: whether `native(rt, env, r)` can produce any `RecordEntry` targeting extension `ext`.
+/// Used by `env::catch_up`, `env::retired_view`, and `env::sync_version` to skip decoding unrelated native records.
+pub(super) fn record_could_target(r: &Record, ext: &str) -> bool {
+    (record_bucket_mask(r) & (1u64 << ext_record_bucket(ext))) != 0
+}
+
 /// The `RecordEntry`s of native record `r`, made in `env`, and whether they are final: those of a declaration `env`
 /// does not have yet are made again once it does. A build module's entries reach Lean's extension states and its
 /// export only this way: a record kind without a `Leap.*Entries` producer here, or an extension missing from
@@ -222,7 +348,8 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
             let rev_deps = Obj::array_of(info.perms.rev_deps.iter().map(|ds| Obj::array_of(ds.iter().map(|d| nats(d.iter().map(|&k| k as u32))))));
             let (n, lparams, ty, value) = (nm(rt, *name), names(rt, &info.lparams), expr(rt, info.fun_types[i]), expr(rt, info.values[i]));
             let (decl_names, non_rec) = (names(rt, &info.decl_names), nm(rt, info.non_rec));
-            let out = calls::partial_fixpoint_entries(rt, n, lparams, ty, value, decl_names, non_rec, kinds, nat(info.perms.num_fixed as u32), perms, rev_deps, Erased);
+            let fix_eq = match info.fix_eq { Some(f) => Obj::some(nm(rt, f)), None => Obj::none() };
+            let out = calls::partial_fixpoint_entries(rt, n, lparams, ty, value, decl_names, non_rec, kinds, nat(info.perms.num_fixed as u32), perms, rev_deps, fix_eq, Erased);
             entries(rt, out, "Leap.partialFixpointEntries")?
         }
         Record::Tag(Tag::WfRec, name) => {
@@ -403,7 +530,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
 fn carry_local<C: Core>(rt: &mut Rt<H<C>>, out: Obj<lean_rt::view::Prod<Any, Nat>>) -> R<()> {
     let out = out.borrow();
     let index = out.snd().small().ok_or_else(|| Trap("a local entry's extension index".into()))?;
-    super::env::carry(rt, out.fst().raw(), &[index])
+    super::env::carry(rt, super::env::Env::of(out.fst())?, &[index])
 }
 
 /// Apply a native simp entry to Lean's local extension state without appending a module record.
@@ -479,67 +606,67 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
-            let env = env_root.ref_handle();
-            let private = json!(["_private", "RecordTest", 0, "f"]);
-            let cases = [
-                (json!({"simp": ["simp"], "unfold": ["Nat", "add"], "scope": null}), 1),
-                (json!({"simp": ["simp"], "unfoldThms": private, "thms": [["Nat", "add_comm"]], "scope": ["RecordTest"]}), 1),
-                (json!({"grind": ["grind"], "ext": private, "scope": null}), 1),
-                (json!({"grind": ["grind"], "cases": ["Nat"], "eager": false, "scope": null}), 1),
-                (json!({"ext": ["Nat", "add_comm"], "priority": 1000, "keys": ["const:Eq:3"], "scope": null}), 1),
-                (json!({"grindSymbolPrio": ["Nat", "add"], "prio": 100, "scope": null}), 1),
-                (json!({"meta": private}), 1),
-                (json!({"auxRecursor": ["RecordTest", "T", "casesOn"]}), 1),
-                (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 1, "fields": 2}), 1),
-                (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 4, "lhs": 1, "rhs": 2}), 1),
-                (json!({"sparseCasesOn": private, "indName": ["Nat"], "majorPos": 1, "arity": 3, "ctors": [["Nat", "zero"]]}), 2),
-                (json!({"structure": ["RecordTest", "S"], "fieldNames": [["x"]], "fields": [{"autoParam": null, "binderInfo": "default", "default": null,
-                    "name": ["x"], "projFn": ["RecordTest", "S", "x"], "subobject": null}], "parents": [{"structName": ["RecordTest", "P"], "subobject": true,
-                    "projFn": ["RecordTest", "S", "toP"]}], "resolutionOrder": []}), 1),
-                (json!({"matcher": ["RecordTest", "match_1"], "numParams": 1, "numDiscrs": 1, "altNumParams": [0, 1],
-                    "altInfos": [{"numFields": 0, "numOverlaps": 0, "hasUnitThunk": true}, {"numFields": 1, "numOverlaps": 1, "hasUnitThunk": false}],
-                    "uElimPos": 0, "discrInfos": [{"hName": null}], "overlaps": [[1, [0]]]}), 1),
-                (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1),
-                (json!({"auxParentProjection": ["RecordTest", "S", "toParent"], "nparams": 0, "fromClass": true}), 1),
-                (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1),
-                (json!({"refl": ["RecordTest", "r"], "keys": ["const:Eq:3", "*", "*", "*"], "scope": null}), 1),
-                (json!({"partialFixpointMonotone": ["RecordTest", "m"], "keys": ["*"], "scope": ["RecordTest"]}), 1),
-                (json!({"congr": ["RecordTest", "c"], "fun": ["Nat", "add"], "hyps": [2], "priority": 1000, "scope": null}), 1),
-                (json!({"defaultInstance": ["RecordTest", "i"], "class": ["RecordTest", "C"], "priority": 100}), 1),
-                (json!({"alias": ["RecordTest", "a"], "target": ["Nat", "add"]}), 1),
-                // A reducibility status is made before its declaration exists: an instance's applies from its header on.
-                (json!({"reducibility": ["Nat", "add"], "status": "reducible", "scope": ["RecordTest"]}), 1),
-            ];
-            let record = |rt: &mut Rt<H<Native>>, v: &Value| Record::from_json(&mut rt.elab().m.st().names, &crate::json::J::parse(&v.to_string())).unwrap();
-            for (v, count) in cases {
-                let r = record(rt, &v);
-                let (es, made) = native(rt, env, &r).unwrap();
-                assert!(made, "{v}");
-                assert_eq!(es.borrow().len(), count, "{v}");
-                for e in es.borrow().iter() {
-                    let ext = e.field(0).downcast::<LName>().expect("an extension's name").to_string();
-                    assert!(super::super::env::decoded(rt, &ext).unwrap(), "{ext} of {v}");
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
+                let env = env_root.ref_handle();
+                let private = json!(["_private", "RecordTest", 0, "f"]);
+                let cases = [
+                    (json!({"simp": ["simp"], "unfold": ["Nat", "add"], "scope": null}), 1),
+                    (json!({"simp": ["simp"], "unfoldThms": private, "thms": [["Nat", "add_comm"]], "scope": ["RecordTest"]}), 1),
+                    (json!({"grind": ["grind"], "ext": private, "scope": null}), 1),
+                    (json!({"grind": ["grind"], "cases": ["Nat"], "eager": false, "scope": null}), 1),
+                    (json!({"ext": ["Nat", "add_comm"], "priority": 1000, "keys": ["const:Eq:3"], "scope": null}), 1),
+                    (json!({"grindSymbolPrio": ["Nat", "add"], "prio": 100, "scope": null}), 1),
+                    (json!({"meta": private}), 1),
+                    (json!({"auxRecursor": ["RecordTest", "T", "casesOn"]}), 1),
+                    (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 1, "fields": 2}), 1),
+                    (json!({"noConfusion": ["RecordTest", "T", "noConfusion"], "arity": 4, "lhs": 1, "rhs": 2}), 1),
+                    (json!({"sparseCasesOn": private, "indName": ["Nat"], "majorPos": 1, "arity": 3, "ctors": [["Nat", "zero"]]}), 2),
+                    (json!({"structure": ["RecordTest", "S"], "fieldNames": [["x"]], "fields": [{"autoParam": null, "binderInfo": "default", "default": null,
+                        "name": ["x"], "projFn": ["RecordTest", "S", "x"], "subobject": null}], "parents": [{"structName": ["RecordTest", "P"], "subobject": true,
+                        "projFn": ["RecordTest", "S", "toP"]}], "resolutionOrder": []}), 1),
+                    (json!({"matcher": ["RecordTest", "match_1"], "numParams": 1, "numDiscrs": 1, "altNumParams": [0, 1],
+                        "altInfos": [{"numFields": 0, "numOverlaps": 0, "hasUnitThunk": true}, {"numFields": 1, "numOverlaps": 1, "hasUnitThunk": false}],
+                        "uElimPos": 0, "discrInfos": [{"hName": null}], "overlaps": [[1, [0]]]}), 1),
+                    (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1),
+                    (json!({"auxParentProjection": ["RecordTest", "S", "toParent"], "nparams": 0, "fromClass": true}), 1),
+                    (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1),
+                    (json!({"refl": ["RecordTest", "r"], "keys": ["const:Eq:3", "*", "*", "*"], "scope": null}), 1),
+                    (json!({"partialFixpointMonotone": ["RecordTest", "m"], "keys": ["*"], "scope": ["RecordTest"]}), 1),
+                    (json!({"congr": ["RecordTest", "c"], "fun": ["Nat", "add"], "hyps": [2], "priority": 1000, "scope": null}), 1),
+                    (json!({"defaultInstance": ["RecordTest", "i"], "class": ["RecordTest", "C"], "priority": 100}), 1),
+                    (json!({"alias": ["RecordTest", "a"], "target": ["Nat", "add"]}), 1),
+                    // A reducibility status is made before its declaration exists: an instance's applies from its header on.
+                    (json!({"reducibility": ["Nat", "add"], "status": "reducible", "scope": ["RecordTest"]}), 1),
+                ];
+                let record = |rt: &mut Rt<H<Native>>, v: &Value| Record::from_json(&mut rt.elab().m.st().names, &crate::json::J::parse(&v.to_string())).unwrap();
+                for (v, count) in cases {
+                    let r = record(rt, &v);
+                    let (es, made) = native(rt, env, &r).unwrap();
+                    assert!(made, "{v}");
+                    assert_eq!(es.borrow().len(), count, "{v}");
+                    for e in es.borrow().iter() {
+                        let ext = e.field(0).downcast::<LName>().expect("an extension's name").to_string();
+                        assert!(super::super::env::decoded(rt, &ext).unwrap(), "{ext} of {v}");
+                        assert!(record_could_target(&r, &ext), "record_could_target missed {ext} of {v}");
+                    }
                 }
-            }
-            // Records of a declaration the environment lacks (the test's has no constants): made again once it has it.
-            for v in [json!({"congrKinds": ["Nat", "add"], "kinds": ["fixed", "eq"]}),
-                json!({"funIndInfo": ["Nat", "add"], "funName": ["Nat", "add"], "levelMask": [], "params": ["param", "target"]}),
-                json!({"instance": ["RecordTest", "inst"], "class": ["RecordTest", "C"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:RecordTest.C:0"]})] {
-                let r = record(rt, &v);
-                let (es, made) = native(rt, env, &r).unwrap();
-                assert!(!made && es.borrow().is_empty(), "{v}");
-            }
-            for k in ["const:Nat.add:2", "const:«a.b».c:0", "const:_private.A.0.f:1", "proj:Prod:0:3", "*", "other", "arrow", "lit:7",
-                "lit:18446744073709551616", r#"lit:"""#, r#"lit:"42""#, r#"lit:"rawStx""#,
-                r#"lit:"λ.\\\"\n\t\x0d\x7f""#] {
-                let key = key(rt, k).unwrap();
-                let s = calls::key_to_string(rt, key).unwrap();
-                assert_eq!(s.borrow().as_str(), k);
-            }
-            rt.host.set_test_elab(std::ptr::null_mut());
+                // Records of a declaration the environment lacks (the test's has no constants): made again once it has it.
+                for v in [json!({"congrKinds": ["Nat", "add"], "kinds": ["fixed", "eq"]}),
+                    json!({"funIndInfo": ["Nat", "add"], "funName": ["Nat", "add"], "levelMask": [], "params": ["param", "target"]}),
+                    json!({"instance": ["RecordTest", "inst"], "class": ["RecordTest", "C"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:RecordTest.C:0"]})] {
+                    let r = record(rt, &v);
+                    let (es, made) = native(rt, env, &r).unwrap();
+                    assert!(!made && es.borrow().is_empty(), "{v}");
+                }
+                for k in ["const:Nat.add:2", "const:«a.b».c:0", "const:_private.A.0.f:1", "proj:Prod:0:3", "*", "other", "arrow", "lit:7",
+                    "lit:18446744073709551616", r#"lit:"""#, r#"lit:"42""#, r#"lit:"rawStx""#,
+                    r#"lit:"λ.\\\"\n\t\x0d\x7f""#] {
+                    let key = key(rt, k).unwrap();
+                    let s = calls::key_to_string(rt, key).unwrap();
+                    assert_eq!(s.borrow().as_str(), k);
+                }
+            });
         }).unwrap().join().unwrap();
     }
 }

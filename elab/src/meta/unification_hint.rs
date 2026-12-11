@@ -133,10 +133,10 @@ impl Meta {
         self.caches.clear_defeq_per_call();
         self.caches.binding.clear();
         self.whnf_memo.clear();
-        self.zeta_stash = [None, None];
+        self.config_stash = [const { None }; 8];
         self.dq.transient.clear();
         self.xcache.clear_answers();
-        self.synth.cache.clear();
+        self.synth.clear_answers();
     }
 
     pub(super) fn try_unification_hints(&mut self, t: Expr, s: Expr) -> R<bool> {

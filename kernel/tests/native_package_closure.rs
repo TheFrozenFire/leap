@@ -32,10 +32,10 @@ fn zero_field_pprod_rejects_native_packages() {
         let family = input.env.name_map()["PProd"];
         let constructor = input.env.name_map()["PProd.mk"];
         let mut declaration = (*input.env.decls()[&constructor]).clone();
-        let Node::Pi(alpha, tail) = input.t.nodes[declaration.ty as usize] else {
+        let Node::Pi(alpha, tail) = input.t.unpack(declaration.ty) else {
             panic!("PProd.mk lacks its first parameter");
         };
-        let Node::Pi(beta, _) = input.t.nodes[tail as usize] else {
+        let Node::Pi(beta, _) = input.t.unpack(tail) else {
             panic!("PProd.mk lacks its second parameter");
         };
         let levels = input.t.param_levels(&declaration.params);

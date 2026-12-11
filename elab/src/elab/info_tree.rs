@@ -11,7 +11,6 @@ use crate::expr::{E, Expr};
 use crate::meta::{Ctx, Ex};
 use crate::name::Name;
 use crate::syntax::Syntax;
-use lean_rt::obj::{O, dec};
 
 /// The elaborator an `ElabInfo` names: Lean's elaborator declaration for a syntax kind the native elaborator ran,
 /// read from Lean's elaborator tables when the tree reaches Lean code.
@@ -68,6 +67,10 @@ pub enum Info {
     UnusedSimpArgs { stx: Syntax, mask: Vec<bool> },
     /// `Term.CoeExpansionTrace`: the instances unfolded when elaborating a coercion.
     CoeExpansion { stx: Syntax, declarations: Vec<Name> },
+    /// `ChoiceInfo`: overloaded/ambiguous candidates when no single alternative was committed.
+    Choice { elaborator: Elaborator, stx: Syntax },
+    /// `ChoiceResolutionInfo`: which alternative of a `choice` syntax node was chosen.
+    ChoiceResolution { stx: Syntax, chosen_alt_idx: usize },
 }
 
 #[derive(Clone, Debug)]

@@ -79,6 +79,7 @@ pub(crate) struct BranchContext {
     lmvars: Vec<(u32, u32, u32)>,
     lassign: Vec<Option<u32>>,
     fvar_alias: FxHashMap<u32, u32>,
+    aliased_roots: FxHashMap<u32, u32>,
 }
 
 impl BranchContext {
@@ -90,6 +91,7 @@ impl BranchContext {
         let fvars = m
             .fvars
             .iter()
+            .skip(1)
             .map(|d| FreeVar {
                 name: roots.name(d.name),
                 ty: roots.expr(d.ty),
@@ -188,6 +190,7 @@ impl BranchContext {
             lmvars,
             lassign,
             fvar_alias: m.st.fvar_alias.clone(),
+            aliased_roots: m.st.aliased_roots.clone(),
         }
     }
 
@@ -203,26 +206,27 @@ impl BranchContext {
         let names = &roots.names;
         let exprs = &roots.exprs;
         let levels = &roots.levels;
-        m.fvars = self
-            .fvars
-            .into_iter()
-            .map(|d| FVarDecl {
-                name: names[d.name as usize],
-                ty: exprs[d.ty as usize],
-                val: d.val.map(|i| exprs[i as usize]),
-                bi: d.bi,
-                nondep: d.nondep,
-                home: d.home,
-                inst: d.inst,
-                kind: match d.kind {
-                    FreeVarKind::Default => LocalKind::Default,
-                    FreeVarKind::ImplDetail => LocalKind::ImplDetail,
-                    FreeVarKind::AuxDecl(name) => {
-                        LocalKind::AuxDecl(name.map(|i| names[i as usize]))
-                    }
-                },
-            })
-            .collect();
+        m.fvars.truncate(1);
+        m.fvars.extend(
+            self.fvars
+                .into_iter()
+                .map(|d| FVarDecl {
+                    name: names[d.name as usize],
+                    ty: exprs[d.ty as usize],
+                    val: d.val.map(|i| exprs[i as usize]),
+                    bi: d.bi,
+                    nondep: d.nondep,
+                    home: d.home,
+                    inst: d.inst,
+                    kind: match d.kind {
+                        FreeVarKind::Default => LocalKind::Default,
+                        FreeVarKind::ImplDetail => LocalKind::ImplDetail,
+                        FreeVarKind::AuxDecl(name) => {
+                            LocalKind::AuxDecl(name.map(|i| names[i as usize]))
+                        }
+                    },
+                }),
+        );
         m.ctx_nodes = self
             .ctx_nodes
             .into_iter()
@@ -291,7 +295,14 @@ impl BranchContext {
             .into_iter()
             .map(|l| l.map(|i| levels[i as usize]))
             .collect();
+        m.assign_epoch += 1;
+        m.last_lassign_change = m.assign_epoch;
+        if m.st.fvar_alias != self.fvar_alias {
+            m.st.fvar_alias_ver = m.st.fvar_alias_ver.wrapping_add(1);
+        }
         m.st.fvar_alias = self.fvar_alias;
+        m.st.aliased_roots = self.aliased_roots;
+        m.clear_ctx_membership();
         TermRoots {
             names: roots.names.into_iter().take(self.body_names).collect(),
             levels: roots.levels.into_iter().take(self.body_levels).collect(),

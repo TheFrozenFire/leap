@@ -1,4 +1,5 @@
 //! The lexical part of a term reader across postponement and native/interpreted calls.
+#![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, frame, options, syntax};
 use crate::core::Core;
@@ -47,7 +48,7 @@ fn open_decls<C: Core>(host: &mut MetaHost<C>, list: Ref<'_, List<lean::OpenDecl
             simple.except().iter().map(|n| syntax::native_name_ref(host, n)).collect(),
         ),
         lean::OpenDeclView::Explicit(explicit) => OpenDecl::Explicit(
-            syntax::native_name_ref(host, explicit.id()),
+            syntax::native_name_ref(host, explicit.id_()),
             syntax::native_name_ref(host, explicit.decl_name()),
         ),
     }).collect::<Vec<_>>();
@@ -75,7 +76,8 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: Ref<'_, le
     let name = decl_name(&mut rt.host, fields.borrow().fst());
     let opens = open_decls(&mut rt.host, pair.fst());
     let reader = TermReader::from_lean(rest.fst(), fixed_and_flags.fst());
-    let flags = super::nat::<u8>(fixed_and_flags.snd().raw(), "term reader flags out of range")?;
+    let flags = fixed_and_flags.snd().downcast::<lean_rt::view::Nat>().map_err(lean_rt::interp::Trap)?.to_machine::<u8>()
+        .ok_or_else(|| lean_rt::interp::Trap("term reader flags out of range".into()))?;
     let check = lean_rt::calls::term_checks_deprecation(rt, term)?;
     // `Core.Context.currNamespace`: the caller's names resolve in its namespace, as its `openDecls` do.
     let ns = lean_rt::calls::core_namespace(rt, core)?;
@@ -190,25 +192,24 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.set_test_elab(&mut elab);
-            let rt = &mut layer.rt;
-            let (a, b, c) = (Syntax::atom("a"), Syntax::atom("b"), Syntax::atom("c"));
-            rt.elab().term_reader.expansions.push_back((a.clone(), b.clone()));
-            let one = macro_stack(rt);
-            let again = macro_stack(rt);
-            assert!(one.borrow().same(again.borrow()));
-            rt.elab().term_reader.expansions.push_back((b.clone(), c.clone()));
-            let two = macro_stack(rt);
-            assert!(two.borrow().uncons().expect("a macro stack entry").1.same(one.borrow()));
-            // Equal syntax that is another object converts again.
-            rt.elab().term_reader.expansions.pop_back();
-            rt.elab().term_reader.expansions.pop_back();
-            rt.elab().term_reader.expansions.push_back((Syntax::atom("a"), b));
-            let other = macro_stack(rt);
-            assert!(!other.borrow().same(one.borrow()));
-            assert_eq!(rt.host.macro_stacks.nodes.len(), 1);
-            rt.host.macro_stacks.clear();
-            rt.host.set_test_elab(std::ptr::null_mut());
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let (a, b, c) = (Syntax::atom("a"), Syntax::atom("b"), Syntax::atom("c"));
+                rt.elab().term_reader.expansions.push_back((a.clone(), b.clone()));
+                let one = macro_stack(rt);
+                let again = macro_stack(rt);
+                assert!(one.borrow().same(again.borrow()));
+                rt.elab().term_reader.expansions.push_back((b.clone(), c.clone()));
+                let two = macro_stack(rt);
+                assert!(two.borrow().uncons().expect("a macro stack entry").1.same(one.borrow()));
+                // Equal syntax that is another object converts again.
+                rt.elab().term_reader.expansions.pop_back();
+                rt.elab().term_reader.expansions.pop_back();
+                rt.elab().term_reader.expansions.push_back((Syntax::atom("a"), b));
+                let other = macro_stack(rt);
+                assert!(!other.borrow().same(one.borrow()));
+                assert_eq!(rt.host.macro_stacks.nodes.len(), 1);
+                rt.host.macro_stacks.clear();
+            });
         }).unwrap().join().unwrap();
     }
 }

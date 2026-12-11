@@ -185,34 +185,74 @@ impl Info {
     /// The simp sets an earlier entry of Lean code's environment made by applying the simp set records `records`
     /// (theorems, declarations to unfold, their equation lemmas) to the module's current ones, taken as the module's:
     /// what applying them makes ([`Info::simp_entries`]). An entry is kept only where no local simp scope is open.
-    pub(crate) fn entered_simp(&mut self, records: &[Record]) -> bool {
+    pub(crate) fn entered_simp(&mut self, records: &std::rc::Rc<[Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>) -> bool {
         if !self.saved_simp.is_empty() {
             return false;
         }
         let made = self.simp_entries.borrow().kept.iter()
             .find(|e| e.from.0.is(&self.simp_data) && e.from.1.is(&self.big_lits) && e.from.2.is(&self.simp_sets)
-                && e.records == records)
+                && self.defeq.same_identity(&e.from.3) && self.backward_defeq.same_identity(&e.from.4)
+                && (std::rc::Rc::ptr_eq(&e.records, records) || e.records.as_ref() == records.as_ref())
+                && (std::rc::Rc::ptr_eq(&e.defeq_tags, defeq_tags) || e.defeq_tags.as_ref() == defeq_tags.as_ref()))
             .map(|e| e.to.clone());
-        let Some((sets, big_lits)) = made else { return false };
+        let Some((sets, big_lits, defeq, backward_defeq)) = made else { return false };
         self.simp_data = sets;
         self.big_lits = big_lits;
+        self.defeq = defeq;
+        self.backward_defeq = backward_defeq;
         true
     }
 
-    /// The identity of the module's simp sets, for [`Info::keep_entered_simp`].
+    /// The identity of the module's simp sets and defeq tag sets, for [`Info::keep_entered_simp`].
     pub(crate) fn simp_identity(&self) -> SimpIdentity {
         use crate::shared::Shared;
-        SimpIdentity((Shared::identity(&self.simp_data), Shared::identity(&self.big_lits), Shared::identity(&self.simp_sets)))
+        SimpIdentity((
+            Shared::identity(&self.simp_data), Shared::identity(&self.big_lits), Shared::identity(&self.simp_sets),
+            self.defeq.identity(), self.backward_defeq.identity(),
+        ))
     }
 
-    /// The module's simp sets are what an entry applying the simp set records `records` made of the sets `from`.
-    pub(crate) fn keep_entered_simp(&self, from: SimpIdentity, records: Vec<Record>) {
+    /// The module's simp and defeq sets are what an entry applying `records` and `defeq_tags` made of `from`.
+    pub(crate) fn keep_entered_simp(&self, from: SimpIdentity, records: std::rc::Rc<[Record]>, defeq_tags: std::rc::Rc<[(bool, Name)]>) {
         if !self.saved_simp.is_empty() {
             return;
         }
         let kept = &mut self.simp_entries.borrow_mut().kept;
         if kept.len() == SIMP_ENTRIES { kept.remove(0); }
-        kept.push(SimpEntry { from: from.0, records, to: (self.simp_data.clone(), self.big_lits.clone()) });
+        kept.push(SimpEntry {
+            from: from.0, records, defeq_tags,
+            to: (self.simp_data.clone(), self.big_lits.clone(), self.defeq.clone(), self.backward_defeq.clone()),
+        });
+    }
+
+    pub(crate) fn save_simp_state(&self) -> SimpSaved {
+        SimpSaved {
+            simp_data: self.simp_data.clone(),
+            big_lits: self.big_lits.clone(),
+            saved_simp: self.saved_simp.clone(),
+            defeq: self.defeq.clone(),
+            backward_defeq: self.backward_defeq.clone(),
+        }
+    }
+
+    pub(crate) fn restore_simp_state(&mut self, saved: SimpSaved) {
+        self.simp_data = saved.simp_data;
+        self.big_lits = saved.big_lits;
+        self.saved_simp = saved.saved_simp;
+        self.defeq = saved.defeq;
+        self.backward_defeq = saved.backward_defeq;
+    }
+
+    pub(crate) fn swap_simp_state(&mut self, saved: &mut SimpSaved) {
+        std::mem::swap(&mut self.simp_data, &mut saved.simp_data);
+        std::mem::swap(&mut self.big_lits, &mut saved.big_lits);
+        std::mem::swap(&mut self.saved_simp, &mut saved.saved_simp);
+        std::mem::swap(&mut self.defeq, &mut saved.defeq);
+        std::mem::swap(&mut self.backward_defeq, &mut saved.backward_defeq);
+    }
+
+    pub(crate) fn added_len(&self) -> usize {
+        self.added.len()
     }
 
     /// While `entering`, the simp set changes are an entry's ([`Info::simp_entries`]).
@@ -247,6 +287,9 @@ impl Info {
     }
     pub(crate) fn instance_record_count(&self) -> usize {
         self.instance_records
+    }
+    pub(crate) fn default_instance_record_count(&self) -> usize {
+        self.default_instance_records
     }
 
     /// The discrimination tree keys of the `i`-th instance (stored for scoped and live-module registrations).
@@ -307,6 +350,9 @@ impl Info {
                     origin, inv: *inv, proof, prio: *priority, post: *post, perm: *perm, rfl: *rfl, scope: *scope,
                     keys: keys(names, &mut self.big_lits, ks), module,
                 };
+                if local_depth.is_none() && let Some(delta) = &mut self.simp_restage_delta {
+                    delta.push(SimpDelta::Thm(*set, thm.clone()));
+                }
                 let simp_sets = self.simp_sets.clone();
                 let flat = simp_sets.get(set);
                 self.update_simp_set(*set, local_depth, thm, |s, thm| s.add_thm(flat, thm));
@@ -314,10 +360,16 @@ impl Info {
             Record::SimpUnfold { set, unfold, scope } => {
                 // Lean's `addDeclToUnfoldCore`, resolved by `SimpSetView::unfold`.
                 let entry = UnfoldEntry { name: *unfold, scope: *scope, module, erase: false };
+                if local_depth.is_none() && let Some(delta) = &mut self.simp_restage_delta {
+                    delta.push(SimpDelta::Unfold(*set, entry.clone()));
+                }
                 self.update_simp_set(*set, local_depth, entry, |s, u| s.unfold.push_back(u));
             }
             Record::SimpUnfoldThms { set, unfold, thms, .. } => {
                 // Lean's `registerDeclToUnfoldThms`, resolved by `SimpSetView::unfold_thms`.
+                if local_depth.is_none() && let Some(delta) = &mut self.simp_restage_delta {
+                    delta.push(SimpDelta::UnfoldThms(*set, *unfold, thms.clone(), module));
+                }
                 self.update_simp_set(*set, local_depth, (thms.clone(), module), |s, entry| {
                     s.unfold_thms.entry(*unfold).or_default().push(entry);
                 });
@@ -334,7 +386,12 @@ impl Info {
                 let idx = self.instances.len() as u32;
                 let keys = keys(names, &mut self.big_lits, ks);
                 let store_keys = e.scope.is_some() || store_unscoped_keys;
-                if e.scope.is_none() { self.inst_trie.insert(&keys, idx); }
+                if e.scope.is_none() {
+                    self.inst_trie.insert(&keys, idx);
+                    if let Some(delta) = &mut self.inst_restage_delta {
+                        delta.push((keys.clone().into_boxed_slice(), idx));
+                    }
+                }
                 self.instances.push(e);
                 self.instance_records += 1;
                 if store_keys {
@@ -342,6 +399,7 @@ impl Info {
                 }
             }
             Record::DefaultInstance { name, class, priority } => {
+                self.default_instance_records += 1;
                 self.added.push((module, Added::DefaultInstance { class: *class, inst: *name, prio: *priority }));
             }
             Record::Class { name, out_params, out_level_params } => {
@@ -465,7 +523,7 @@ impl Info {
 impl SimpSet {
     /// The record with the same proof at the same keys in the same tree as `thm`, an added one's or else a mapped one
     /// of `flat`, by view index.
-    fn find_equal(&self, flat: Option<&FlatSet<'_>>, thm: &SimpThm) -> Option<u32> {
+    fn find_equal(&self, flat: Option<FlatSet<'_>>, thm: &SimpThm) -> Option<u32> {
         let n = flat.map_or(0, |f| f.len());
         let trie = if thm.post { &self.post } else { &self.pre };
         let added = trie_leaf(trie, &thm.keys).and_then(|leaf| trie.vals(leaf).iter().copied().find(|&j| self.thms[j as usize].thm.proof == thm.proof));
@@ -474,7 +532,7 @@ impl SimpSet {
     /// Lean's `addSimpTheorem`, recorded: `thm` gets a record of its own in its tree, joined to the chain of the
     /// records with its proof at its keys (`insertVal`), and to the add events of its declaration when it has some or
     /// now has records in both directions (`eraseFwdIfBwd`).
-    fn add_thm(&mut self, flat: Option<&FlatSet<'_>>, thm: SimpThm) {
+    pub(crate) fn add_thm(&mut self, flat: Option<FlatSet<'_>>, thm: SimpThm) {
         let n = flat.map_or(0, |f| f.len());
         let j = self.thms.len() as u32;
         let chain = match self.find_equal(flat, &thm) {
@@ -521,7 +579,7 @@ impl SimpSet {
         self.thms.push_back(SetSlot { thm, chain, prev });
     }
     /// The events of declaration `origin`, made from its records so far when it has none yet.
-    fn events_mut(&mut self, flat: Option<&FlatSet<'_>>, origin: Name) -> &mut Vec<DirEvent> {
+    fn events_mut(&mut self, flat: Option<FlatSet<'_>>, origin: Name) -> &mut Vec<DirEvent> {
         if !self.events.contains_key(&origin) {
             let mut events = match flat.and_then(|f| f.events_of(origin)) {
                 Some(ev) => ev.to_vec(),
@@ -543,7 +601,7 @@ impl SimpSet {
         self.events.get_mut(&origin).expect("the events just made")
     }
     /// Lean's `eraseCore` of declaration `o.0` in direction `o.1` by module `module`: erased, and no longer unfolded.
-    fn erase(&mut self, flat: Option<&FlatSet<'_>>, o: (Name, bool), module: u32) {
+    fn erase(&mut self, flat: Option<FlatSet<'_>>, o: (Name, bool), module: u32) {
         self.events_mut(flat, o.0).push(DirEvent { module, flags: ERASE | o.1 as u32 * INV });
         self.erase_events += 1;
         self.unfold.push_back(UnfoldEntry { name: o.0, scope: None, module, erase: true });
@@ -780,7 +838,7 @@ mod tests {
         let keys = vec![Key::Star];
         let add = |s: &mut SimpSet, t| s.add_thm(None, t);
         info.update_simp_set(set, None, thm(keys.clone(), true, 10), add);
-        let records = vec![Record::SimpUnfold { set, unfold: Name(8), scope: None }];
+        let records: std::rc::Rc<[Record]> = std::rc::Rc::from([Record::SimpUnfold { set, unfold: Name(8), scope: None }]);
         let saved = info.clone();
         let from = info.simp_identity();
         info.enter_simp(true);
@@ -789,21 +847,22 @@ mod tests {
         let mut fresh = saved.clone();
         fresh.update_simp_set(set, None, second.clone(), add);
         info.update_simp_set(set, None, second, add);
-        info.keep_entered_simp(from, records.clone());
+        let no_defeq: std::rc::Rc<[(bool, Name)]> = std::rc::Rc::from([]);
+        info.keep_entered_simp(from, records.clone(), no_defeq.clone());
         info.enter_simp(false);
         let made = info.simp_data.clone();
         info.restore(saved.clone());
-        assert!(info.entered_simp(&records));
+        assert!(info.entered_simp(&records, &no_defeq));
         assert!(crate::shared::Shared::ptr_eq(&info.simp_data, &made));
         assert_eq!(leaf(&info, set, &keys, &Sees(vec![0])), leaf(&fresh, set, &keys, &Sees(vec![0])));
         drop(fresh);
         // Other records, or sets the module changed since, are entered anew.
         info.restore(saved.clone());
-        assert!(!info.entered_simp(&[Record::SimpUnfold { set, unfold: Name(9), scope: None }]));
+        assert!(!info.entered_simp(&std::rc::Rc::from([Record::SimpUnfold { set, unfold: Name(9), scope: None }]), &no_defeq));
         drop(saved);
         info.update_simp_set(set, None, thm(keys.clone(), true, 30), add);
         assert!(info.simp_entries.borrow().kept.is_empty(), "the module's own addition drops the kept entries");
-        assert!(!info.entered_simp(&records));
+        assert!(!info.entered_simp(&records, &no_defeq));
     }
 
     #[test]
@@ -1108,10 +1167,13 @@ impl Clone for Info {
             simp_data: self.simp_data.clone(),
             saved_simp: self.saved_simp.clone(),
             simp_entries: self.simp_entries.clone(),
+            simp_restage_delta: None,
+            inst_restage_delta: None,
             simprocs: self.simprocs.clone(),
             red: self.red.clone(),
             instances: self.instances.clone(),
             instance_records: self.instance_records,
+            default_instance_records: self.default_instance_records,
             inst_keys: self.inst_keys.clone(),
             added: self.added.clone(),
             namespace_heads: self.namespace_heads.clone(),

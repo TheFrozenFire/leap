@@ -26,6 +26,7 @@ impl Lasting {
     /// A module begins: what earlier modules of the process instantiated is not read (ideas/heartbeats.md, rule 6).
     pub(crate) fn begin_module(&mut self) {
         crate::shared::clear_map(&mut self.map);
+        self.pending.clear();
     }
 }
 

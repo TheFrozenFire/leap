@@ -8,17 +8,13 @@
 use crate::obj::*;
 use crate::view::{Array, Str};
 use std::marker::PhantomData;
-use std::ptr;
 
-/// Under `rc-check`, that `o` is a heap object of runtime kind `kind`, which a typed handle claims.
+/// Under `rc-check`, that `r` is a heap object of runtime kind `kind`, which a typed handle claims.
 #[inline(always)]
-fn checked(o: O, kind: u8) {
+fn checked(r: Ref<'_>, kind: u8) {
     #[cfg(feature = "rc-check")]
-    {
-        check_live(o, "container");
-        assert!(!is_scalar(o) && unsafe { tag(o) } == kind, "a container view of another value");
-    }
-    let _ = (o, kind);
+    assert!(!r.is_scalar() && r.tag() == kind, "a container view of another value");
+    let _ = (r, kind);
 }
 
 // Linearity marks.
@@ -35,18 +31,16 @@ impl<'a, C: Container> Ref<'a, C> {
     /// Whether `markLinear` marked the value (or the value it was copied from).
     #[inline(always)]
     pub fn is_marked_linear(self) -> bool {
-        checked(self.raw(), C::KIND);
-        // SAFETY: the value is a heap object of `C`'s kind, whose `other` header byte holds the mark.
-        unsafe { is_marked_linear(self.raw()) }
+        checked(self.erase(), C::KIND);
+        self.erase().linear_mark_set()
     }
 }
 
 impl<C: Container> Obj<C> {
     /// `markLinear`: the value, exclusive, marked linear.
     pub fn mark_linear(self) -> Self {
-        let r = C::unshared(self);
-        // SAFETY: `r` is exclusive and of `C`'s kind, whose `other` header byte holds the mark.
-        unsafe { set_linear_mark(r.borrow().raw()) };
+        let mut r = C::unshared(self);
+        r.set_linear_mark_exclusive();
         r
     }
     /// `propagateMark`: the value, marked linear when `src` is.
@@ -64,175 +58,84 @@ impl<T> Container for Array<T> {
     }
 }
 
-/// `a` (consumed) exclusive with room for `extra` more elements. A shared `a` is copied, which `markLinear`'s
-/// check reports.
-///
-/// # Safety
-/// `a` is an array the caller owns one reference to.
-pub unsafe fn exclusive_array(a: O, extra: usize) -> O {
-    checked(a, ARRAY);
-    // SAFETY: `a` is an owned array. An exclusive one is moved into a larger cell (its elements' references move with
-    // them, and the old cell is freed with no elements); a shared one is copied, taking a reference to each element,
-    // and the caller's reference released.
-    unsafe {
-        let n = array_size(a);
-        if is_exclusive(a) {
-            if array_cap(a) >= n + extra {
-                return a;
-            }
-            let r = alloc_array(n, (n + extra).max(2 * n + 1));
-            carry_linear_mark(a, r);
-            ptr::copy_nonoverlapping(array_data(a), array_data(r), n);
-            set_array_size(a, 0);
-            free_cell(a);
-            return r;
-        }
-        check_linear(a, "array marked by `Array.markLinear`");
-        let r = copy_array(a, if extra == 0 { n } else { (n + extra).max(2 * n + 1) });
-        dec(a);
-        r
-    }
-}
-
-/// The interpreter's `Array.swap` on raw words: `arr` (owned) with elements `i` and `j` exchanged, or as it is when it
-/// lacks either.
-pub(crate) fn swap_core(arr: O, i: usize, j: usize) -> O {
-    // SAFETY: the interpreter passes an owned array.
-    unsafe { Obj::from_raw(arr).cast::<Array<Any>>() }.swap(i, j).into_raw()
-}
-
 impl<T> Obj<Array<T>> {
-    /// The array, exclusive, with room for `extra` more elements.
+    /// The array, exclusive, with room for `extra` more elements. A shared array is copied, which `markLinear`'s
+    /// check reports.
     #[inline]
     pub fn reserve(self, extra: usize) -> Self {
-        // SAFETY: an owned array; `exclusive_array` gives one owned array back, with the same elements.
-        unsafe { Obj::from_raw(exclusive_array(self.into_raw(), extra)).cast() }
+        checked(self.borrow().erase(), ARRAY);
+        self.array_reserve(extra)
+    }
+    /// The elements of the array, made exclusive, to update in place.
+    #[inline]
+    pub fn make_mut(&mut self) -> &mut [Obj<T>] {
+        self.array_slice_mut()
     }
     /// `Array.push`: `v` appended, in place when exclusive.
     pub fn push(self, v: Obj<T>) -> Self {
-        let r = self.reserve(1).into_raw();
-        // SAFETY: `r` is exclusive with room for one more element, which takes over `v`'s reference.
-        unsafe {
-            let n = array_size(r);
-            *array_data(r).add(n) = v.into_raw();
-            set_array_size(r, n + 1);
-            Obj::from_raw(r).cast()
-        }
+        self.array_push(v)
     }
     /// `Array.insertIdx`: `v` inserted at `i`, moving the suffix right.
     pub fn insert(self, i: usize, v: Obj<T>) -> Self {
-        assert!(i <= self.borrow().len(), "an insertion index of the array");
-        let r = self.reserve(1).into_raw();
-        // SAFETY: `r` is exclusive with room for one more element; the elements from `i` move up one slot and `v`'s
-        // reference fills slot `i`.
-        unsafe {
-            let n = array_size(r);
-            let data = array_data(r);
-            if i < n { ptr::copy(data.add(i), data.add(i + 1), n - i); }
-            *data.add(i) = v.into_raw();
-            set_array_size(r, n + 1);
-            Obj::from_raw(r).cast()
+        let n = self.borrow().len();
+        assert!(i <= n, "an insertion index of the array");
+        let mut a = self.push(v);
+        a.make_mut()[i..=n].rotate_right(1);
+        a
+    }
+    /// Rotate element `j` down into position `i` (`i < j < len`), in place when exclusive.
+    pub fn rotate_insert(mut self, i: usize, j: usize) -> Self {
+        if i < j {
+            self.make_mut()[i..=j].rotate_right(1);
         }
+        self
+    }
+    /// `Array.pop`: remove and return the last element, if any.
+    pub fn pop_value(self) -> (Self, Option<Obj<T>>) {
+        self.array_pop_value()
     }
     /// `Array.eraseIdx`: element `i` removed, moving the suffix left, and given back.
-    pub fn remove(self, i: usize) -> (Self, Obj<T>) {
-        assert!(i < self.borrow().len(), "an element of the array");
-        let r = self.reserve(0).into_raw();
-        // SAFETY: `r` is exclusive and has element `i`, whose reference the caller takes over; the elements after it
-        // move down one slot, and the last slot, now outside the size, holds no reference.
-        unsafe {
-            let n = array_size(r);
-            let data = array_data(r);
-            let value = *data.add(i);
-            if i + 1 < n { ptr::copy(data.add(i + 1), data.add(i), n - i - 1); }
-            *data.add(n - 1) = bx(0);
-            set_array_size(r, n - 1);
-            (Obj::from_raw(r).cast(), Obj::from_raw(value).cast())
-        }
+    pub fn remove(mut self, i: usize) -> (Self, Obj<T>) {
+        let n = self.borrow().len();
+        assert!(i < n, "an element of the array");
+        self.make_mut()[i..n].rotate_left(1);
+        let (a, v) = self.pop_value();
+        (a, v.expect("non-empty array"))
     }
     /// `Array.set!` without its panic: element `i` replaced by `v` when the array has one, else the array as it is.
-    pub fn set(self, i: usize, v: Obj<T>) -> Self {
-        if i >= self.borrow().len() {
-            return self;
+    pub fn set(mut self, i: usize, v: Obj<T>) -> Self {
+        if i < self.borrow().len() {
+            self.make_mut()[i] = v;
         }
-        let r = self.reserve(0).into_raw();
-        // SAFETY: `r` is exclusive and has element `i`, whose reference is released and replaced by `v`'s.
-        unsafe {
-            let p = array_data(r).add(i);
-            dec(*p);
-            *p = v.into_raw();
-            Obj::from_raw(r).cast()
-        }
+        self
     }
     /// `Array.pop`: the last element removed, or the empty array as it is.
     pub fn pop(self) -> Self {
-        if self.borrow().is_empty() {
-            return self;
-        }
-        let r = self.reserve(0).into_raw();
-        // SAFETY: `r` is exclusive and not empty; its last element's reference is released as the size drops past it.
-        unsafe {
-            let n = array_size(r) - 1;
-            dec(array_get(r, n));
-            set_array_size(r, n);
-            Obj::from_raw(r).cast()
-        }
+        self.pop_value().0
     }
     /// `Array.swap`: elements `i` and `j` exchanged, or the array as it is when it lacks either.
-    pub fn swap(self, i: usize, j: usize) -> Self {
+    pub fn swap(mut self, i: usize, j: usize) -> Self {
         let n = self.borrow().len();
-        if i >= n || j >= n {
-            return self;
+        if i < n && j < n {
+            self.make_mut().swap(i, j);
         }
-        let r = self.reserve(0).into_raw();
-        // SAFETY: `r` is exclusive and has elements `i` and `j`.
-        unsafe {
-            ptr::swap(array_data(r).add(i), array_data(r).add(j));
-            Obj::from_raw(r).cast()
-        }
+        self
     }
     /// An empty array with room for `capacity` elements.
     pub fn empty_with_capacity(capacity: usize) -> Self {
-        // SAFETY: a fresh array of no elements is an `Array T`.
-        unsafe { Obj::from_raw(alloc_array(0, capacity)).cast() }
+        Self::array_with_capacity(capacity)
     }
     /// `Array.replicate n v`.
     pub fn replicate(n: usize, v: Obj<T>) -> Self {
-        // SAFETY: each of the `n` slots of the fresh array takes a reference to `v`.
-        unsafe {
-            let r = alloc_array(n, n);
-            for i in 0..n {
-                *array_data(r).add(i) = v.clone().into_raw();
-            }
-            Obj::from_raw(r).cast()
-        }
+        Self::array_replicate(n, v)
     }
     /// The elements of `values` appended, reserving room for all of them first.
     pub fn extend_from(self, values: Ref<'_, Array<T>>) -> Self {
-        let n = values.len();
-        if n == 0 {
-            return self;
-        }
-        let source = values.as_slice().as_ptr();
-        let r = self.reserve(n).into_raw();
-        // SAFETY: `r` is exclusive with room for `n` more elements, each taking a reference to its element of
-        // `values` (which the caller lends, so it is not `r`: an owned argument lent too has a second reference).
-        unsafe {
-            let offset = array_size(r);
-            let target = array_data(r).add(offset);
-            for i in 0..n {
-                let value = (*source.add(i)).raw();
-                inc(value);
-                *target.add(i) = value;
-            }
-            set_array_size(r, offset + n);
-            Obj::from_raw(r).cast()
-        }
+        self.array_extend_from(values)
     }
     /// An array of `items`, which it takes over.
     pub fn array_of(items: impl ExactSizeIterator<Item = Obj<T>>) -> Self {
-        // SAFETY: an array of `T`s.
-        unsafe { Obj::array(items.map(Obj::erase)).cast() }
+        Obj::array_typed(items)
     }
 }
 
@@ -241,59 +144,7 @@ impl<T> Obj<Array<T>> {
 impl Container for Str {
     const KIND: u8 = STRING;
     fn unshared(s: Obj<Self>) -> Obj<Self> {
-        if s.is_exclusive() {
-            return s;
-        }
-        let s = s.into_raw();
-        // SAFETY: `s` is an owned shared string, copied at its capacity; the copy takes over.
-        unsafe {
-            check_linear(s, "string marked by `String.markLinear`");
-            Obj::from_raw(copy_string(s, str_cap(s))).cast()
-        }
-    }
-}
-
-/// A copy of the string `s` (consumed) with capacity `capacity`, carrying its linearity mark.
-///
-/// # Safety
-/// `s` is a string the caller owns one reference to, and `capacity` exceeds its byte size.
-unsafe fn copy_string(s: O, capacity: usize) -> O {
-    // SAFETY: the caller's string is read whole and its reference released after the copy is made.
-    unsafe {
-        let r = alloc_string_cap(str_bytes(s), capacity, str_len(s));
-        carry_linear_mark(s, r);
-        dec(s);
-        r
-    }
-}
-
-/// `t`'s bytes, `n` characters of valid UTF-8, appended to the string `s` (consumed), with room for at least `reserve`
-/// more bytes.
-///
-/// # Safety
-/// `s` is a string the caller owns one reference to; `t` lies outside `s`, holds valid UTF-8 and `n` characters, and
-/// `reserve` is at least its length.
-pub unsafe fn append_bytes(s: O, t: &[u8], n: usize, reserve: usize) -> O {
-    checked(s, STRING);
-    // SAFETY: `r` is exclusive with room for `reserve` more bytes after its contents: `t` overwrites the terminator,
-    // a new one follows, and the size and character count grow by `t`'s.
-    unsafe {
-        let required = str_size(s) + reserve;
-        let r = if is_exclusive(s) {
-            let capacity = str_cap(s);
-            if capacity >= required { s } else { copy_string(s, capacity + required) }
-        } else {
-            // A copy of a shared string sizes its storage from its contents.
-            check_linear(s, "string marked by `String.markLinear`");
-            copy_string(s, 2 * required)
-        };
-        let p = r as *mut u8;
-        let size = str_size(r);
-        ptr::copy_nonoverlapping(t.as_ptr(), p.add(32 + size - 1), t.len());
-        *p.add(32 + size - 1 + t.len()) = 0;
-        *(p.add(8) as *mut usize) = size + t.len();
-        *(p.add(24) as *mut usize) = str_len(r) + n;
-        r
+        s.string_unshared()
     }
 }
 
@@ -301,18 +152,15 @@ impl<'a> Ref<'a, Str> {
     /// The number of characters (`String.length`), which the string records.
     #[inline(always)]
     pub fn char_count(self) -> usize {
-        checked(self.raw(), STRING);
-        // SAFETY: a string records its character count in its header.
-        unsafe { str_len(self.raw()) }
+        checked(self.erase(), STRING);
+        self.erase().str_char_count()
     }
 }
 
 impl Obj<Str> {
     /// `t` (`n` characters) appended with room for `reserve` more bytes, in place when exclusive.
     fn append(self, t: &str, n: usize, reserve: usize) -> Self {
-        // SAFETY: an owned string, and `t` is valid UTF-8 of `n` characters that the caller's borrow keeps outside the
-        // owned string (a borrowed argument the IR also passes owned has a second reference, so it is copied first).
-        unsafe { Obj::from_raw(append_bytes(self.into_raw(), t.as_bytes(), n, reserve)).cast() }
+        self.string_append(t, n, reserve)
     }
     /// `String.append`: `t` appended.
     pub fn push_str(self, t: Ref<'_, Str>) -> Self {
@@ -335,17 +183,13 @@ impl Obj<Str> {
     /// The string (consumed) with contents `t`: a fresh string carrying its linearity mark. A shared marked string is
     /// reported, as a copy of it is.
     pub fn rebuilt(self, t: &str) -> Self {
-        let r = Obj::<Str>::string_of(t);
-        let s = self.into_raw();
-        // SAFETY: `s` is an owned string; `r` is fresh, and takes its mark before the caller's reference is released.
-        unsafe {
-            if !is_exclusive(s) {
-                check_linear(s, "string marked by `String.markLinear`");
-            }
-            carry_linear_mark(s, r.borrow().raw());
-            dec(s);
+        let marked = self.borrow().is_marked_linear();
+        if marked && !self.is_exclusive() {
+            report_nonlinear("string marked by `String.markLinear`");
         }
-        r
+        let r = Obj::<Str>::string_of(t);
+        drop(self);
+        if marked { r.mark_linear() } else { r }
     }
 }
 
@@ -374,38 +218,17 @@ impl<E: Elem> Container for ScalarArray<E> {
     }
 }
 
-/// Under `rc-check`, that `o` is a scalar array of `E`s.
+/// Under `rc-check`, that `r` is a scalar array of `E`s.
 #[inline(always)]
-fn checked_elems<E>(o: O) {
-    checked(o, SCALAR_ARRAY);
-    // SAFETY: under `rc-check`, `o` is a scalar array (checked above), whose header records its element size.
+fn checked_elems<E>(r: Ref<'_>) {
     #[cfg(feature = "rc-check")]
-    assert_eq!(unsafe { sarray_elem(o) }, size_of::<E>(), "a scalar array of another element size");
-}
-
-/// A copy of the scalar array `o` (consumed) with capacity `cap`, carrying its linearity mark.
-///
-/// # Safety
-/// `o` is a scalar array the caller owns one reference to.
-unsafe fn sarray_copy(o: O, cap: usize) -> O {
-    // SAFETY: the caller's array is read whole into a fresh one of the same element size, and its reference released.
-    unsafe {
-        if !is_exclusive(o) {
-            check_linear(o, "scalar array marked by `markLinear`");
-        }
-        let (n, elem) = (array_size(o), sarray_elem(o));
-        let r = alloc_sarray(elem, n, cap.max(n));
-        carry_linear_mark(o, r);
-        ptr::copy_nonoverlapping(sarray_data(o), sarray_data(r), elem * n);
-        dec(o);
-        r
-    }
+    assert!(r.is_scalar_array_of(size_of::<E>()), "a scalar array of another element size");
+    let _ = r;
 }
 
 impl<E: Elem> crate::verified::Shape for ScalarArray<E> {
-    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
-        // SAFETY: a heap object's header gives its kind, and a scalar array's its element size.
-        if !is_scalar(o) && unsafe { tag(o) == SCALAR_ARRAY && sarray_elem(o) == size_of::<E>() } {
+    fn shape<'a>(o: Ref<'a>, _: &mut crate::verified::Shapes<'a>) -> Result<(), String> {
+        if o.is_scalar_array_of(size_of::<E>()) {
             Ok(())
         } else {
             Err(format!("a scalar array of {}-byte elements", size_of::<E>()))
@@ -417,11 +240,8 @@ impl<'a, E: Elem> Ref<'a, ScalarArray<E>> {
     /// The elements, borrowed as long as the array is.
     #[inline(always)]
     pub fn as_slice(self) -> &'a [E] {
-        let o = self.raw();
-        checked_elems::<E>(o);
-        // SAFETY: a scalar array of `E`s holds its size in `E`s at its 8-aligned data, which lives while it is
-        // borrowed and changes only through an exclusive owner.
-        unsafe { std::slice::from_raw_parts(sarray_data(o) as *const E, array_size(o)) }
+        checked_elems::<E>(self.erase());
+        self.sarray_slice()
     }
     #[inline(always)]
     pub fn len(self) -> usize {
@@ -436,50 +256,24 @@ impl<'a, E: Elem> Ref<'a, ScalarArray<E>> {
 impl<E: Elem> Obj<ScalarArray<E>> {
     /// An empty array with room for `capacity` elements.
     pub fn empty_with_capacity(capacity: usize) -> Self {
-        // SAFETY: a fresh scalar array of `E`s with no elements.
-        unsafe { Obj::from_raw(alloc_sarray(size_of::<E>(), 0, capacity)).cast() }
+        Self::sarray_with_capacity(capacity)
     }
     /// An array of `values`.
     pub fn of_slice(values: &[E]) -> Self {
-        // SAFETY: a fresh scalar array of `E`s with room for `values`, which are copied in.
-        unsafe {
-            let r = alloc_sarray(size_of::<E>(), values.len(), values.len());
-            ptr::copy_nonoverlapping(values.as_ptr(), sarray_data(r) as *mut E, values.len());
-            Obj::from_raw(r).cast()
-        }
+        Self::sarray_of_slice(values)
     }
     /// The array, exclusive, with room for `extra` more elements: a copy grows to at least twice the capacity.
     pub fn reserve(self, extra: usize) -> Self {
-        let o = self.into_raw();
-        checked_elems::<E>(o);
-        // SAFETY: an owned scalar array, kept when exclusive with room, else copied (releasing the caller's reference).
-        unsafe {
-            let (n, cap) = (array_size(o), array_cap(o));
-            if is_exclusive(o) && cap >= n + extra {
-                return Obj::from_raw(o).cast();
-            }
-            Obj::from_raw(sarray_copy(o, if cap >= n + extra { cap } else { (n + extra).max(2 * cap).max(8) })).cast()
-        }
+        checked_elems::<E>(self.borrow().erase());
+        self.sarray_reserve(extra)
     }
     /// The elements of the array, made exclusive, to update in place.
     pub fn make_mut(&mut self) -> &mut [E] {
-        // SAFETY: the boxed zero holds the place, unread, while the array is made exclusive (which cannot unwind).
-        let a = std::mem::replace(self, unsafe { Obj::scalar(0).cast() }).reserve(0);
-        *self = a;
-        let o = self.borrow().raw();
-        // SAFETY: the array is exclusive and owned by `self`, which the slice borrows mutably.
-        unsafe { std::slice::from_raw_parts_mut(sarray_data(o) as *mut E, array_size(o)) }
+        self.sarray_slice_mut()
     }
     /// `push`: `v` appended, in place when exclusive.
     pub fn push(self, v: E) -> Self {
-        let r = self.reserve(1).into_raw();
-        // SAFETY: `r` is exclusive with room for one more element.
-        unsafe {
-            let n = array_size(r);
-            *(sarray_data(r) as *mut E).add(n) = v;
-            set_array_size(r, n + 1);
-            Obj::from_raw(r).cast()
-        }
+        self.sarray_push(v)
     }
     /// `set!` without its panic: element `i` replaced by `v` when the array has one, else the array as it is.
     pub fn set(mut self, i: usize, v: E) -> Self {
@@ -491,23 +285,7 @@ impl<E: Elem> Obj<ScalarArray<E>> {
     /// `copySlice`: the array with `len` elements of `src` from `src_off` on written at `dest_off`, both clamped to
     /// the arrays, growing it as needed; `exact` asks for no spare capacity when it grows.
     pub fn copy_slice(self, src: Ref<'_, ScalarArray<E>>, src_off: usize, dest_off: usize, len: usize, exact: bool) -> Self {
-        let ssz = src.len();
-        if src_off > ssz {
-            return self;
-        }
-        let len = len.min(ssz - src_off);
-        let dsz = self.borrow().len();
-        let doff = dest_off.min(dsz);
-        let n = dsz.max(doff + len);
-        let d = self.into_raw();
-        // SAFETY: `r` is exclusive with room for `n` elements; `src`'s elements are moved with `memmove`, as `src`
-        // may be the destination itself, and the size grows to `n`.
-        unsafe {
-            let r = if array_cap(d) < n { sarray_copy(d, if exact { n } else { 2 * n }) } else { Obj::from_raw(d).cast::<ScalarArray<E>>().reserve(0).into_raw() };
-            ptr::copy((sarray_data(src.raw()) as *const E).add(src_off), (sarray_data(r) as *mut E).add(doff), len);
-            set_array_size(r, n);
-            Obj::from_raw(r).cast()
-        }
+        self.sarray_copy_slice(src, src_off, dest_off, len, exact)
     }
 }
 
@@ -531,8 +309,7 @@ impl<'a> Ref<'a, Int> {
 impl Obj<Int> {
     pub fn of_i64(x: i64) -> Self {
         match i32::try_from(x) {
-            // SAFETY: a small `Int` is its `i32` value boxed.
-            Ok(x) => unsafe { Obj::scalar(x as u32 as usize).cast() },
+            Ok(x) => Obj::scalar(x as u32 as usize).downcast().expect("a small Int"),
             Err(_) => Self::of_int(num_bigint::BigInt::from(x)),
         }
     }
@@ -540,8 +317,7 @@ impl Obj<Int> {
         use num_traits::ToPrimitive;
         match v.to_i32() {
             Some(x) => Self::of_i64(x as i64),
-            // SAFETY: a big `Int` is a big-number object of its value.
-            None => unsafe { Obj::from_raw(alloc_mpz(v)).cast() },
+            None => Obj::big_int(v).downcast().expect("a big Int"),
         }
     }
 }
@@ -561,7 +337,7 @@ fn checked_boxed(r: Ref<'_>, n: usize) {
 }
 
 impl crate::verified::Shape for Int {
-    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, _: &mut crate::verified::Shapes<'a>) -> Result<(), String> {
         match crate::verified::Ctor::of(o) {
             crate::verified::Ctor::Scalar(_) | crate::verified::Ctor::Other(MPZ) => Ok(()),
             c => Err(format!("an Int: {c}")),
@@ -570,10 +346,19 @@ impl crate::verified::Shape for Int {
 }
 
 impl crate::verified::Shape for Float {
-    fn shape(o: O, _: &mut crate::verified::Shapes) -> Result<(), String> {
+    fn shape<'a>(o: Ref<'a>, _: &mut crate::verified::Shapes<'a>) -> Result<(), String> {
         match crate::verified::Ctor::of(o) {
             crate::verified::Ctor::Heap { tag: 0, objs: 0, size } if size >= 16 => Ok(()),
             c => Err(format!("a boxed Float: {c}")),
+        }
+    }
+}
+
+impl crate::verified::Shape for Float32 {
+    fn shape<'a>(o: Ref<'a>, _: &mut crate::verified::Shapes<'a>) -> Result<(), String> {
+        match crate::verified::Ctor::of(o) {
+            crate::verified::Ctor::Heap { tag: 0, objs: 0, size } if size >= 12 => Ok(()),
+            c => Err(format!("a boxed Float32: {c}")),
         }
     }
 }
@@ -582,8 +367,7 @@ impl<'a> Ref<'a, Float> {
     #[inline(always)]
     pub fn value(self) -> f64 {
         checked_boxed(self.erase(), 8);
-        // SAFETY: a boxed float holds its value in its first 8 scalar bytes.
-        unsafe { *(ctor_scalar(self.raw(), 0, 0) as *const f64) }
+        self.erase().scalar_field::<f64>(0, 0)
     }
 }
 
@@ -591,8 +375,7 @@ impl Obj<Float> {
     pub fn boxed(x: f64) -> Self {
         let mut o = Obj::ctor::<0>(0, [], 8);
         o.set_scalar_field(0, 0, x);
-        // SAFETY: a constructor of no object fields holding `x` in its 8 scalar bytes is a boxed float.
-        unsafe { o.cast() }
+        o.downcast().expect("a boxed Float")
     }
 }
 
@@ -600,8 +383,7 @@ impl Obj<Float32> {
     pub fn boxed(x: f32) -> Self {
         let mut o = Obj::ctor::<0>(0, [], 4);
         o.set_scalar_field(0, 0, x);
-        // SAFETY: a constructor of no object fields holding `x` in its 4 scalar bytes is a boxed `Float32`.
-        unsafe { o.cast() }
+        o.downcast().expect("a boxed Float32")
     }
 }
 
@@ -618,25 +400,19 @@ pub struct External<T>(PhantomData<T>);
 impl<T: ExternalKind> Obj<External<T>> {
     /// A new object owning `value`.
     pub fn new(value: T) -> Self {
-        unsafe fn finalize<T>(data: usize) {
-            // SAFETY: the boxed `T` that `new` gave the object, released once.
-            drop(unsafe { Box::from_raw(data as *mut T) });
-        }
-        // SAFETY: an external object of `T`'s kind owning the boxed value, which `finalize` drops.
-        unsafe { Obj::from_raw(alloc_external_owned(T::KIND, Box::into_raw(Box::new(value)) as usize, finalize::<T>)).cast() }
+        // SAFETY: an external object of `T`'s kind owning `value`, which `Obj::external_owned` drops on finalization.
+        unsafe { Obj::external_owned(T::KIND, value).cast() }
     }
 }
 
 impl<'a, T: ExternalKind> Ref<'a, External<T>> {
     /// The value the object owns.
+    #[inline(always)]
     pub fn get(self) -> &'a T {
-        assert!(self.is_external(), "an external object");
-        let o = self.raw();
+        let (kind, data) = self.erase().external_word().expect("an external object");
+        assert_eq!(kind, T::KIND, "an external object of another kind");
         // SAFETY: an external object whose kind says it owns a `T`, alive while the object is.
-        unsafe {
-            assert_eq!(external_kind(o), T::KIND, "an external object of another kind");
-            &*(external_data(o) as *const T)
-        }
+        unsafe { &*(data as *const T) }
     }
 }
 
@@ -653,8 +429,11 @@ impl<T> Obj<T> {
 impl<'a, T> Ref<'a, T> {
     /// The object made persistent, with everything it reaches (a multi-threaded one keeps a reference for good): never
     /// freed, so borrowed for as long as anything.
+    #[inline(always)]
     pub fn lasting(self) -> Ref<'static, T> {
-        mark_persistent(self.raw());
+        if !self.is_persistent() {
+            self.mark_persistent();
+        }
         // SAFETY: a persistent object is never freed.
         unsafe { std::mem::transmute::<Ref<'a, T>, Ref<'static, T>>(self) }
     }
@@ -667,15 +446,21 @@ impl<T: ExternalKind> Obj<External<T>> {
     }
 }
 
+impl<T: ExternalKind + Send + Sync> Obj<External<T>> {
+    /// A new persistent object owning a `Send + Sync` `value`, marked safe to share across threads.
+    pub fn new_persistent_sync(value: T) -> Ref<'static, External<T>> {
+        // SAFETY: an external object of `T`'s kind owning `value`, marked `EXTERNAL_SYNC`.
+        unsafe { Obj::external_owned_sync(T::KIND, value).cast::<External<T>>() }.persist()
+    }
+}
+
 impl<'a, U> Ref<'a, U> {
     /// The value as an external object of `T`'s kind, if it is one.
+    #[inline(always)]
     pub fn external<T: ExternalKind>(self) -> Option<Ref<'a, External<T>>> {
-        if !self.is_external() {
-            return None;
-        }
-        let o = self.raw();
-        // SAFETY: an external object, whose kind word says what it owns.
-        unsafe { (external_kind(o) == T::KIND).then(|| Ref::from_raw(o).cast()) }
+        let (kind, _) = self.erase().external_word()?;
+        // SAFETY: an external object whose kind word matches `T::KIND`.
+        (kind == T::KIND).then(|| unsafe { self.cast() })
     }
 }
 
@@ -703,20 +488,31 @@ plain_container! {
     [] crate::view::Opt<Any>, "an option", |o| if o.is_scalar() { o.unbox() == 0 } else { o.tag() == 1 && o.num_objs() == 1 };
 }
 
+mod hosted_sealed {
+    pub trait Sealed {}
+    impl Sealed for crate::views::Level {}
+    impl Sealed for crate::views::Expr {}
+    impl<T> Sealed for crate::views::DiscrTrie<T> {}
+}
+
+/// A generated view type whose accessors check [`Ref::is_external`] and dispatch through `Host::ext_*` (and whose
+/// mutators check `is_ctor`), so a persistent external object may safely stand in for it.
+pub trait Hosted: hosted_sealed::Sealed {}
+impl Hosted for crate::views::Level {}
+impl Hosted for crate::views::Expr {}
+impl<T> Hosted for crate::views::DiscrTrie<T> {}
+
 /// An external object that Lean code sees as a value of `For`: it reads its constructor and fields through the host's
 /// projection protocol (`Host::ext_tag`, `Host::ext_proj`).
 pub trait StandIn: ExternalKind {
-    type For;
+    type For: Hosted;
 }
 
 impl<T: StandIn> Ref<'static, External<T>> {
-    /// The object as the `T::For` it stands in for.
-    ///
-    /// # Safety
-    /// What reads a `T::For` that may be this object checks it with [`Ref::external`] first: the generated views read a
-    /// constructor's layout, which an external object does not have.
-    pub unsafe fn stand_in(self) -> Ref<'static, T::For> {
-        // SAFETY: the caller's.
+    /// The object as the hosted `T::For` it stands in for.
+    pub fn stand_in(self) -> Ref<'static, T::For> {
+        // SAFETY: `T::For: Hosted` guarantees every view accessor checks `is_external()` and dispatches through
+        // `Host::ext_tag`/`ext_proj`/`ext_sproj`, and `into_mut` checks `is_ctor()`.
         unsafe { self.cast() }
     }
 }
@@ -727,6 +523,99 @@ impl<'a, T> Ref<'a, crate::views::DiscrTrie<T>> {
         // SAFETY: `DiscrTrie`'s values are boxed objects for every value type, so reading them as `Any` reads what
         // they are.
         unsafe { self.cast() }
+    }
+
+    /// The concrete constructor and fields of a non-external `DiscrTrie`, or `None` if `self` is an unresolved
+    /// stand-in external object.
+    #[inline(always)]
+    pub fn try_concrete(self) -> Option<ConcreteDiscrTrie<'a, T>> {
+        if self.is_external() {
+            return None;
+        }
+        // SAFETY: `self` is a non-external `DiscrTrie` (`chain` = tag 0, `node` = tag 1, both with 2 object fields).
+        unsafe {
+            match self.obj_tag() {
+                0 => Some(ConcreteDiscrTrie::Chain {
+                    key: self.obj_field(0, 2, 0),
+                    child: self.obj_field(0, 2, 1),
+                }),
+                1 => Some(ConcreteDiscrTrie::Node {
+                    vs: self.obj_field(1, 2, 0),
+                    children: self.obj_field(1, 2, 1),
+                }),
+                t => unreachable!("a Lean.Meta.DiscrTree.Trie of constructor index {t}"),
+            }
+        }
+    }
+}
+
+/// A concrete (non-external) `Lean.Meta.DiscrTree.Trie` node, inspected without a runtime.
+pub enum ConcreteDiscrTrie<'a, T> {
+    Chain {
+        key: Ref<'a, crate::views::DiscrKey>,
+        child: Ref<'a, crate::views::DiscrTrie<T>>,
+    },
+    Node {
+        vs: Ref<'a, Array<T>>,
+        children: Ref<'a, Array<crate::view::Prod<crate::views::DiscrKey, crate::views::DiscrTrie<T>>>>,
+    },
+}
+
+/// Owned Lean object roots verified free of mutable cells, tasks, and non-`Send` externals, with atomic refcounts.
+pub struct SendObjs(Vec<Obj>);
+
+// SAFETY: `SendObjs::try_new` verifies every reachable object outside immutable mapped images is either a scalar,
+// an immutable value (`Ctor`/`Array`/`Closure`/`String`/`ScalarArray`/`StructArray`/`BigNum`), or a sendable external
+// (`Ref::is_sendable_external`), refusing `Ref`/`Thunk`/`Task`/`Promise` and non-sync externals, and marks every root
+// multi-threaded (`mark_mt`) so shared reference counts are atomic.
+unsafe impl Send for SendObjs {}
+
+impl SendObjs {
+    /// Verify `roots` are safe to move to another thread, mark every reachable object multi-threaded, and wrap them.
+    pub fn try_new(roots: Vec<Obj>, images: &crate::images::Images) -> Result<Self, &'static str> {
+        let mut ranges = Vec::new();
+        images.mapped_ranges(&mut ranges);
+        ranges.sort_unstable();
+        let in_image = |addr: usize| {
+            let i = ranges.partition_point(|r| r.0 <= addr);
+            i > 0 && addr < ranges[i - 1].1
+        };
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut pending: Vec<Ref<'_>> = roots.iter().map(Obj::borrow).collect();
+        while let Some(o) = pending.pop() {
+            if o.is_scalar() {
+                continue;
+            }
+            let addr = o.addr();
+            if o.is_persistent() && in_image(addr) {
+                continue;
+            }
+            if !seen.insert(addr) {
+                continue;
+            }
+            match o.object_kind() {
+                ObjKind::Ctor(_) | ObjKind::Array | ObjKind::Closure => {
+                    pending.extend(o.children());
+                }
+                ObjKind::External => {
+                    if !o.is_sendable_external() {
+                        return Err("non-Send external object");
+                    }
+                }
+                ObjKind::Ref | ObjKind::Thunk | ObjKind::Task | ObjKind::Promise => {
+                    return Err("mutable cell or task");
+                }
+                _ => {}
+            }
+        }
+        for root in &roots {
+            root.mark_mt();
+        }
+        Ok(Self(roots))
+    }
+
+    pub fn as_slice(&self) -> &[Obj] {
+        &self.0
     }
 }
 
@@ -745,14 +634,14 @@ mod tests {
         assert_eq!(array.borrow().len(), 3);
         assert!(array.borrow().get(1).unwrap().same(first.borrow()));
         assert!(array.borrow().get(2).unwrap().same(last.borrow()));
-        assert_eq!(unsafe { ref_count(first.borrow().raw()) }, 4);
+        assert_eq!(first.borrow().ref_count(), 4);
         let (array, removed) = array.remove(1);
         assert!(removed.borrow().same(first.borrow()));
         assert_eq!(array.borrow().len(), 2);
         assert!(array.borrow().get(1).unwrap().same(last.borrow()));
         drop((array, removed, shared));
-        assert_eq!(unsafe { ref_count(first.borrow().raw()) }, 1);
-        assert_eq!(unsafe { ref_count(last.borrow().raw()) }, 1);
+        assert_eq!(first.borrow().ref_count(), 1);
+        assert_eq!(last.borrow().ref_count(), 1);
     }
 
     #[test]
@@ -780,7 +669,7 @@ mod tests {
         const KIND: usize = 250;
     }
     impl StandIn for Pending {
-        type For = crate::view::Array<Any>;
+        type For = crate::views::DiscrTrie<Any>;
     }
 
     #[test]
@@ -788,8 +677,12 @@ mod tests {
         let r = Obj::<External<Pending>>::new_persistent(Pending(std::cell::RefCell::new(vec![1])));
         assert!(r.is_persistent());
         r.get().0.borrow_mut().push(2);
-        // SAFETY: nothing reads the stand-in as an array.
-        let seen = unsafe { r.stand_in() };
+        let seen = r.stand_in();
+        assert!(seen.try_concrete().is_none());
+        let leaf = Obj::<crate::views::DiscrTrie<Any>>::node(Obj::empty(), Obj::empty());
+        assert!(matches!(leaf.borrow().try_concrete(), Some(ConcreteDiscrTrie::Node { .. })));
+        let chain = Obj::<crate::views::DiscrTrie<Any>>::chain(Obj::<crate::views::DiscrKey>::star(), leaf);
+        assert!(matches!(chain.borrow().try_concrete(), Some(ConcreteDiscrTrie::Chain { .. })));
         let back = seen.external::<Pending>().expect("an external of the kind");
         assert_eq!(*back.get().0.borrow(), vec![1, 2]);
         assert!(back.same(r));

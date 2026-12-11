@@ -10,7 +10,7 @@ use std::rc::Rc;
 /// A parser-extension entry (Lean's `ParserExtension.OLeanEntry`): the parser of a
 /// `Parser`, `TrailingParser`, `ParserDescr` or `TrailingParserDescr` declaration is read from the
 /// environment.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Entry {
     Token(crate::parse::tokens::TokenStr),
     /// A syntax node kind (`isValidSyntaxNodeKind`).
@@ -172,6 +172,15 @@ impl Export {
             }
         }
     }
+    /// Mark a finished build module with no parser entries so `parser_sources` omits it just like empty dependencies.
+    pub fn mark_empty_built(&mut self, name: &str) {
+        if self.modules.get(name).is_some_and(|m| m.entries.is_empty())
+            && let Some(&idx) = self.graph.index.get(name)
+        {
+            self.graph.nodes[idx].empty_dependency = true;
+        }
+    }
+
     /// The modules every importer of module `m` sees before it: those `m` imports publicly, and theirs, transitively.
     pub fn public_closure(&self, m: &str) -> Vec<&str> {
         let graph = &self.graph;

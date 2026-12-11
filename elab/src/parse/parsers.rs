@@ -636,7 +636,7 @@ impl Parsers {
 
     /// Import the metadata used by syntax declarations that apply the runtime's aliases.
     pub fn import_aliases(&mut self, aliases: Vec<(Name, AliasInfo)>) {
-        if !aliases.is_empty() {
+        if aliases.iter().any(|(name, _)| !self.alias_info.contains_key(name)) {
             let infos = Rc::make_mut(&mut self.alias_info);
             for (name, info) in aliases {
                 infos.entry(name).or_insert(info);

@@ -162,7 +162,7 @@ fn compiled_code_is_independent_of_earlier_runs() {
     let (header, rest) = source.split_once('\n').unwrap();
     let ir = |runs: usize| {
         let project = check_project(&[("AeneasMeta", &format!("{header}\n{}{rest}", "run_cmd pure ()\n".repeat(runs)))]);
-        ir_decls(&project, "AeneasMeta", |d| (lean_rt::name::name_string(unsafe { lean_rt::obj::ctor_get(d, 0) }), object_text(d)))
+        ir_decls(&project, "AeneasMeta", |d| (d.field(0).downcast::<lean_rt::views::Name>().unwrap().to_string(), object_text(d)))
     };
     let plain = ir(0);
     assert!(plain.iter().any(|(n, _)| n == "postDefaultCopy"), "{plain:?}");
@@ -186,7 +186,7 @@ fn zygote_leaves_constants_no_process_computed() {
     let project = fixture(&[
         ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/uncomputed_constant_a.lean")),
         ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/uncomputed_constant_b.lean")),
-        ("CompPoly.Multilinear.TransformEquiv", include_str!("../fixtures/uncomputed_constant_c.lean")),
+        ("CompPoly.Multilinear.Unique", include_str!("../fixtures/uncomputed_constant_c.lean")),
         ("CompPoly", include_str!("../fixtures/uncomputed_constant_root.lean")),
     ]);
     let out = project.0.join("out");
@@ -298,7 +298,7 @@ fn a_lane_build_s_prepared_code_reaches_the_store() {
     let project = fixture(&[
         ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/uncomputed_constant_a.lean")),
         ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/uncomputed_constant_b.lean")),
-        ("CompPoly.Multilinear.TransformEquiv", include_str!("../fixtures/uncomputed_constant_c.lean")),
+        ("CompPoly.Multilinear.Unique", include_str!("../fixtures/uncomputed_constant_c.lean")),
         ("CompPoly", include_str!("../fixtures/uncomputed_constant_root.lean")),
     ]);
     let (out, home) = (project.0.join("out"), project.0.join("home"));
@@ -325,13 +325,19 @@ fn lazy_value_roots_preserve_identity_across_app_spine_and_grind() {
 /// depth reached.
 #[test]
 fn a_typeclass_loop_stops_at_its_budget_in_bounded_memory() {
-    let project = fixture(&[("CompPoly", include_str!("../fixtures/typeclass_loop_stops_at_its_budget.lean"))]);
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, include_str!("../fixtures/typeclass_loop_stops_at_its_budget.lean"))], &[module]);
     let out = project.0.join("out");
-    let stderr = run_build(&project, &out, "CompPoly", &[]);
-    let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap_or_default();
+    let stderr = run_build(&project, &out, module, &[]);
+    let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
     assert!(messages.contains("(deterministic) timeout at `typeclass`, maximum number of heartbeats (20000) has been reached"),
         "{messages}\n{stderr}");
-    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("no status row\n{stderr}"));
+    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("no status row\n{stderr}"));
     let peak = row["memory"]["peakPrivate"].as_u64().unwrap_or_else(|| panic!("no peak memory: {row}"));
-    assert!(peak < 2 << 30, "peak private memory {peak} bytes\n{row}");
+    assert!(peak < 1 << 30, "peak private memory {peak} bytes\n{row}");
+}
+
+#[test]
+fn compiler_types_follow_the_saved_environment() {
+    check_project(&[("CompPoly", include_str!("../fixtures/compiler_base_type_restore.lean"))]);
 }

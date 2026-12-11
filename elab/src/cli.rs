@@ -55,7 +55,8 @@ Commands:
   lint [-- ARG...]              Run the root package's lint driver
   check-test, check-lint        Exit 0 when a test or lint driver is configured, 1 otherwise
   lean [OPTIONS] FILE           Build a workspace or standalone Lean file
-  update [OPTIONS] [TAG]        Update leap to the latest release (alias: self-update)
+  update [OPTIONS] [TAG]        Update leap to the newest releases (alias: self-update)
+  toolchain <subcommand>        Manage leap's toolchains, one per Lean version
   cache <get|status|clean>      Manage leap's dependency and build caches
   serve [-- ARGS...]            Run the Lean language server
   clean                         Remove .lake/leap and .lake/build
@@ -97,13 +98,14 @@ fn print_update_help() {
 Usage: leap update [OPTIONS] [TAG]
        leap self-update [OPTIONS] [TAG]
 
-Update leap to the latest published release (or a specific TAG like v0.1.1),
-keeping the elan `leap` toolchain link and editor setup up to date.
+Install the newest release for each Lean version leap has installed and for the
+latest release's Lean version (or the release TAG, like 4.35-0.6), keeping the elan
+`leap` toolchain link and editor setup up to date.
 
 Options:
-  --check             Check for a newer release without installing
-  --force             Reinstall even if already on the target version
-  --prune             Remove the installed releases other than the active one
+  --check             Check for newer releases without installing
+  --force             Reinstall even the releases already installed
+  --prune             Remove the installed releases older than their Lean version's newest
   -h, --help          Print this help message"
     );
 }
@@ -855,6 +857,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 Some(kind @ ("test" | "lint")) => print_driver_help(kind),
                 Some("lean") => print_lean_help(),
                 Some("update" | "self-update") => print_update_help(),
+                Some("toolchain") => print_toolchain_help(),
                 Some("cache") => print_cache_help(),
                 Some("serve") => print_serve_help(),
                 Some("clean") => print_clean_help(),
@@ -907,6 +910,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             0
         }
         "update" | "self-update" => run_self_update(&args[i..], &opts),
+        "toolchain" => run_toolchain(&args[i..], &opts),
         "exe" | "exec" => {
             if let Err(e) = opts.parse_leading(args, &mut i) {
                 fail_usage(&e);
@@ -1046,8 +1050,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
             validate_workspace_dir(&workspace);
             if opts.verbosity == Verbosity::Verbose {
-                // SAFETY: `serve` has not spawned any threads yet.
-                unsafe { std::env::set_var("LEAP_VERBOSE", "1"); }
+                VERBOSE.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             let _ = std::env::set_current_dir(&workspace);
             crate::lsp::serve(&after_dd, true)
@@ -1074,6 +1077,14 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                         "--version" | "-v" | "--help" | "-h" | "--print-prefix" | "--print-libdir" | "--server" | "--worker" | "--run"
                     )
                 });
+                if let [run, file, rest @ ..] = prog_args
+                    && run == "--run"
+                {
+                    let ws_set = workspace.join(".lake/leap/set");
+                    let ws_ok = std::fs::read_to_string(ws_set.join("format"))
+                        .is_ok_and(|f| f.trim() == crate::artifact::hex(&crate::artifact::toolchain()));
+                    return run_lean_script(ws_ok.then_some(ws_set.as_path()), file, rest);
+                }
                 if is_shim_flag || prog_args.is_empty() {
                     return lean_main(prog_args);
                 }
@@ -1130,6 +1141,13 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
     }
 }
 
+/// Process-wide verbose flag set by `leap serve -v` without mutating process environment variables.
+static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn is_verbose() -> bool {
+    VERBOSE.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os("LEAP_VERBOSE").is_some()
+}
+
 /// The installation of [`TOOLCHAIN`] in elan's directory (`ELAN_HOME`, `~/.elan`), or the release's bundled
 /// `elan/toolchains/<name>` directory beside the binary: the toolchain prefix Lake is given, of which leap runs and
 /// reads nothing.
@@ -1153,11 +1171,8 @@ pub(crate) fn toolchain_set() -> PathBuf {
 /// Make the toolchain set `set` the one every build and program this process starts runs on (`LEAP_TOOLCHAIN`): its
 /// Lean core's and LeapMeta's images and code from its artifacts, and no stock file (`LEAP_LEAN_PATH`).
 pub(crate) fn use_toolchain(set: &Path) {
-    // SAFETY: the command line's process has one thread; what it starts inherits the environment.
-    unsafe {
-        std::env::set_var("LEAP_TOOLCHAIN", set);
-        std::env::remove_var("LEAP_LEAN_PATH");
-    }
+    leap_sys::process::set_env_var("LEAP_TOOLCHAIN", set);
+    leap_sys::process::remove_env_var("LEAP_LEAN_PATH");
 }
 
 /// The packages of the dependency modules `modules`, each with its number of them, the most first.
@@ -1202,35 +1217,49 @@ fn release_url() -> String {
     }
 }
 
-fn is_valid_release_tag(tag: &str) -> bool {
-    let mut chars = tag.chars();
-    matches!(chars.next(), Some('v'))
-        && chars.next().is_some_and(|c| c.is_ascii_digit())
-        && tag
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-}
-
-/// Parse a release tag like `v0.1.1` or `v0.2.0-rc1` for ordering.
-/// Stable releases sort after prereleases of the same `(major, minor, patch)`.
-fn parse_semver(tag: &str) -> Option<(u64, u64, u64, bool, String)> {
-    let rest = tag.strip_prefix('v')?;
-    let (core, pre) = match rest.split_once('-') {
-        Some((c, p)) => (c, p.to_owned()),
+/// Parse a release tag for ordering: either legacy `v<major>.<minor>.<patch>[-<pre>]` (epoch 0) or
+/// `<lean>-<leap>[-<pre>]` such as `4.35-0.6`, `4.36-0.6` or `4.36-0.7-rc1` (epoch 1).
+/// Stable releases sort after prereleases of the same version.
+fn parse_release_tag(tag: &str) -> Option<(u8, Vec<u64>, Vec<u64>, bool, String)> {
+    let valid_pre = |p: &str| {
+        !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    };
+    let parse_nums = |s: &str, min_parts: usize| -> Option<Vec<u64>> {
+        let parts: Vec<u64> = s
+            .split('.')
+            .map(|p| (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())).then(|| p.parse().ok()).flatten())
+            .collect::<Option<Vec<_>>>()?;
+        (parts.len() >= min_parts).then_some(parts)
+    };
+    if let Some(rest) = tag.strip_prefix('v') {
+        let (core, pre) = match rest.split_once('-') {
+            Some((c, p)) if valid_pre(p) => (c, p.to_owned()),
+            Some(_) => return None,
+            None => (rest, String::new()),
+        };
+        let nums = parse_nums(core, 3)?;
+        if nums.len() != 3 {
+            return None;
+        }
+        return Some((0, Vec::new(), nums, pre.is_empty(), pre));
+    }
+    let (lean, rest) = tag.split_once('-')?;
+    let lean_nums = parse_nums(lean, 2)?;
+    let (leap, pre) = match rest.split_once('-') {
+        Some((c, p)) if valid_pre(p) => (c, p.to_owned()),
+        Some(_) => return None,
         None => (rest, String::new()),
     };
-    let mut parts = core.split('.');
-    let major: u64 = parts.next()?.parse().ok()?;
-    let minor: u64 = parts.next()?.parse().ok()?;
-    let patch: u64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((major, minor, patch, pre.is_empty(), pre))
+    let leap_nums = parse_nums(leap, 2)?;
+    Some((1, lean_nums, leap_nums, pre.is_empty(), pre))
+}
+
+fn is_valid_release_tag(tag: &str) -> bool {
+    parse_release_tag(tag).is_some()
 }
 
 fn is_newer_release(candidate: &str, current: &str) -> bool {
-    match (parse_semver(candidate), parse_semver(current)) {
+    match (parse_release_tag(candidate), parse_release_tag(current)) {
         (Some(c), Some(cur)) => c > cur,
         _ => false,
     }
@@ -1284,7 +1313,7 @@ fn parse_update_args(args: &[String]) -> Result<UpdateArgs, String> {
                     return Err("expected at most one release TAG for `leap update`".to_owned());
                 }
                 if !is_valid_release_tag(tag) {
-                    return Err(format!("invalid release tag `{tag}` (expected e.g. `v0.1.1`)"));
+                    return Err(format!("invalid release tag `{tag}` (expected e.g. `4.35-0.6`)"));
                 }
                 out.tag = Some(tag.to_owned());
             }
@@ -1316,39 +1345,158 @@ fn write_latest_check(latest: &str) {
     }
 }
 
-fn fetch_latest_tag(url: &str) -> Result<String, String> {
-    let latest_url = format!("{url}/latest");
+/// A Lean version's ordering key: its numeric components, then a release after its prereleases (`4.36.0-rc1`).
+fn lean_version_key(version: &str) -> (Vec<u64>, bool, String) {
+    let (core, pre) = version.split_once('-').unwrap_or((version, ""));
+    (core.split('.').map(|p| p.parse().unwrap_or(0)).collect(), pre.is_empty(), pre.to_owned())
+}
+
+/// A Lean version as `leap toolchain` takes it, `4.35.0`, `v4.35.0` or `leanprover/lean4:v4.35.0`, as the release
+/// site and `$LEAP_HOME/toolchains` name it: `4.35.0`.
+fn parse_lean_version(arg: &str) -> Result<String, String> {
+    let version = arg.rsplit(':').next().unwrap_or(arg);
+    let version = version.strip_prefix('v').unwrap_or(version);
+    let core = version.split_once('-').map_or(version, |(core, _)| core);
+    let numeric = core.split('.').count() == 3 && core.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    if numeric && version.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')) {
+        Ok(version.to_owned())
+    } else {
+        Err(format!("not a Lean version: `{arg}` (expected e.g. `4.35.0`)"))
+    }
+}
+
+/// A line of the release site's `versions.txt`: a Lean version leap has releases for, its newest release, and its
+/// status (`active` for the latest release's Lean version, `maintenance` for the others).
+#[derive(Debug, PartialEq, Eq)]
+struct SiteLine {
+    lean: String,
+    tag: String,
+    status: String,
+}
+
+fn parse_versions(text: &str) -> Result<Vec<SiteLine>, String> {
+    let mut out = Vec::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        match line.split_whitespace().collect::<Vec<_>>()[..] {
+            [lean, tag, status] if parse_lean_version(lean).as_deref() == Ok(lean) && is_valid_release_tag(tag) => {
+                out.push(SiteLine { lean: lean.to_owned(), tag: tag.to_owned(), status: status.to_owned() });
+            }
+            _ => return Err(format!("unexpected line in the release site's versions.txt: `{line}`")),
+        }
+    }
+    Ok(out)
+}
+
+/// The release site's file `name`.
+fn fetch_site_file(url: &str, name: &str) -> Result<String, String> {
+    let file_url = format!("{url}/{name}");
     let out = Command::new("curl")
-        .args(["-fsSL", "--max-time", "15", &latest_url])
+        .args(["-fsSL", "--max-time", "15", &file_url])
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("failed to run `curl`: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if err.is_empty() {
-            format!("failed to fetch {latest_url} ({})", out.status)
+            format!("failed to fetch {file_url} ({})", out.status)
         } else {
-            format!("failed to fetch {latest_url}: {err}")
+            format!("failed to fetch {file_url}: {err}")
         });
     }
-    let tag = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if !is_valid_release_tag(&tag) {
-        return Err(format!("unexpected release tag `{tag}` from {latest_url}"));
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The Lean versions leap has releases for, from the release site; the active one's tag is the latest release.
+fn fetch_versions(url: &str) -> Result<Vec<SiteLine>, String> {
+    let lines = parse_versions(&fetch_site_file(url, "versions.txt")?)?;
+    if let Some(active) = lines.iter().find(|l| l.status == "active") {
+        write_latest_check(&active.tag);
     }
-    write_latest_check(&tag);
-    Ok(tag)
+    Ok(lines)
 }
 
-/// Remove the installed releases other than the active one: each `$LEAP_HOME/toolchains/LEAN/TAG` (and each
-/// `$LEAP_HOME/releases/TAG` of the layout before the Lean version was in it) but the release `current` points to,
-/// or, when `current` resolves to none of them, but `keep_tag`. A Lean version left without releases goes with its
-/// last one, and so do the toolchain links in `~/.cache/leap/toolchains` that pointed into what was removed.
+/// The installed releases, each `$LEAP_HOME/toolchains/LEAN/TAG` holding `bin/leap`: per Lean version, oldest first,
+/// its tags, oldest first.
+fn installed_toolchains(home: &Path) -> Vec<(String, Vec<String>)> {
+    let names = |dir: &Path| -> Vec<String> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect()
+    };
+    let root = home.join("toolchains");
+    let mut out: Vec<(String, Vec<String>)> = names(&root)
+        .into_iter()
+        .filter(|lean| parse_lean_version(lean).as_deref() == Ok(lean.as_str()))
+        .filter_map(|lean| {
+            let dir = root.join(&lean);
+            let mut tags: Vec<String> = names(&dir)
+                .into_iter()
+                .filter(|t| parse_release_tag(t).is_some() && dir.join(t).join("bin/leap").is_file())
+                .collect();
+            tags.sort_by_key(|t| parse_release_tag(t));
+            (!tags.is_empty()).then_some((lean, tags))
+        })
+        .collect();
+    out.sort_by_key(|(lean, _)| lean_version_key(lean));
+    out
+}
+
+/// Install the release `tag` with the release site's `install.sh`, which keeps download, SHA256 check, layout,
+/// `current`, the toolchain link, the front and the elan link in one place.
+fn run_installer(url: &str, home: &Path, tag: &str) -> Result<(), String> {
+    let tmp = TempDir::new("leap-update");
+    let script = tmp.path().join("install.sh");
+    let install_url = format!("{url}/install.sh");
+    let dl = Command::new("curl")
+        .args(["-fsSL", "--max-time", "30", "-o"])
+        .arg(&script)
+        .arg(&install_url)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("failed to run `curl`: {e}"))?;
+    if !dl.success() {
+        return Err(format!("failed to download {install_url} ({dl})"));
+    }
+    let status = Command::new("sh")
+        .arg(&script)
+        .arg(tag)
+        .env("LEAP_HOME", home)
+        .env("LEAP_RELEASE_URL", url)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("failed to run installer: {e}"))?;
+    if !status.success() {
+        return Err(format!("installing leap {tag} failed ({status})"));
+    }
+    Ok(())
+}
+
+/// Remove the links in `toolchain_links` that point into one of `removed` and dangle now.
+fn remove_links_into(toolchain_links: &Path, removed: &[PathBuf]) -> Result<(), String> {
+    for entry in std::fs::read_dir(toolchain_links).into_iter().flatten().flatten() {
+        let link = entry.path();
+        if let Ok(target) = std::fs::read_link(&link) {
+            let target = if target.is_absolute() { target } else { toolchain_links.join(target) };
+            if removed.iter().any(|d| target.starts_with(d)) && !link.exists() {
+                std::fs::remove_file(&link).map_err(|e| format!("{}: {e}", link.display()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Remove the installed releases that are neither the newest of their Lean version nor the one `current` points to:
+/// each other `$LEAP_HOME/toolchains/LEAN/TAG`, and each `$LEAP_HOME/releases/TAG` of the layout before the Lean
+/// version was in it but current's, with the toolchain links in `~/.cache/leap/toolchains` that pointed into them.
 /// Returns `(count_removed, bytes_freed)`.
-fn prune_old_releases(home: &Path, keep_tag: &str) -> Result<(usize, u64), String> {
-    prune_old_releases_in(home, keep_tag, &crate::elab::lean_meta::cache_dir().join("toolchains"))
+fn prune_old_releases(home: &Path) -> Result<(usize, u64), String> {
+    prune_old_releases_in(home, &crate::elab::lean_meta::cache_dir().join("toolchains"))
 }
 
-fn prune_old_releases_in(home: &Path, keep_tag: &str, toolchain_links: &Path) -> Result<(usize, u64), String> {
+fn prune_old_releases_in(home: &Path, toolchain_links: &Path) -> Result<(usize, u64), String> {
     let current = std::fs::canonicalize(home.join("current")).ok();
     let read = |dir: &Path| -> Result<Vec<PathBuf>, String> {
         if !dir.is_dir() {
@@ -1361,48 +1509,141 @@ fn prune_old_releases_in(home: &Path, keep_tag: &str, toolchain_links: &Path) ->
         out.sort();
         Ok(out)
     };
-    // The release directories: `toolchains/LEAN/TAG`, then the old layout's `releases/TAG`.
-    let mut releases = Vec::new();
-    let mut versions = Vec::new();
+    let tag_of = |path: &Path| path.file_name().and_then(|n| n.to_str()).and_then(parse_release_tag);
+    let is_release = |path: &Path| path.is_dir() && !path.is_symlink() && tag_of(path).is_some();
+    let is_current = |path: &Path| current.is_some() && std::fs::canonicalize(path).ok() == current;
+    let mut doomed = Vec::new();
     for version in read(&home.join("toolchains"))? {
-        if version.is_dir() && !version.is_symlink() {
-            releases.extend(read(&version)?);
-            versions.push(version);
+        if !version.is_dir() || version.is_symlink() {
+            continue;
         }
+        let releases: Vec<PathBuf> = read(&version)?.into_iter().filter(|r| is_release(r)).collect();
+        let newest = releases.iter().max_by_key(|r| tag_of(r)).cloned();
+        doomed.extend(releases.into_iter().filter(|r| Some(r) != newest.as_ref() && !is_current(r)));
     }
-    releases.extend(read(&home.join("releases"))?);
-    let is_release = |path: &Path| {
-        path.is_dir() && !path.is_symlink() && path.file_name().and_then(|n| n.to_str()).is_some_and(is_valid_release_tag)
-    };
-    let active = |path: &Path| match &current {
-        Some(current) if releases.iter().any(|r| std::fs::canonicalize(r).ok().as_ref() == Some(current)) => {
-            std::fs::canonicalize(path).ok().as_ref() == Some(current)
-        }
-        _ => path.file_name().and_then(|n| n.to_str()) == Some(keep_tag),
-    };
-    let doomed: Vec<PathBuf> = releases.iter().filter(|r| is_release(r) && !active(r)).cloned().collect();
-    let mut removed = 0usize;
+    doomed.extend(read(&home.join("releases"))?.into_iter().filter(|r| is_release(r) && !is_current(r)));
     let mut freed = 0u64;
     for path in &doomed {
         freed = freed.saturating_add(freed_by(std::slice::from_ref(path)));
         std::fs::remove_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        removed += 1;
     }
-    for dir in versions.iter().chain(std::iter::once(&home.join("releases"))) {
-        if dir.is_dir() && read(dir)?.is_empty() {
-            std::fs::remove_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
+    let releases_dir = home.join("releases");
+    if releases_dir.is_dir() && read(&releases_dir)?.is_empty() {
+        std::fs::remove_dir(&releases_dir).map_err(|e| format!("{}: {e}", releases_dir.display()))?;
     }
-    // Toolchain links into a removed release dangle now: they go too.
-    for link in read(toolchain_links)? {
-        if let Ok(target) = std::fs::read_link(&link) {
-            let target = if target.is_absolute() { target } else { toolchain_links.join(target) };
-            if doomed.iter().any(|d| target.starts_with(d)) && !link.exists() {
-                std::fs::remove_file(&link).map_err(|e| format!("{}: {e}", link.display()))?;
+    remove_links_into(toolchain_links, &doomed)?;
+    Ok((doomed.len(), freed))
+}
+
+/// Remove the leap toolchain of Lean version `lean`, all its releases, with the toolchain links that pointed into it.
+/// When `current` is one of them, it moves to the newest release of the newest Lean version left; the only Lean
+/// version installed is not removed. Returns the bytes freed.
+fn remove_toolchain_in(home: &Path, lean: &str, toolchain_links: &Path) -> Result<u64, String> {
+    let dir = home.join("toolchains").join(lean);
+    if !dir.is_dir() {
+        return Err(format!("no leap toolchain for Lean {lean} is installed in {}", home.display()));
+    }
+    let canonical = std::fs::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if std::fs::canonicalize(home.join("current")).is_ok_and(|c| c.starts_with(&canonical)) {
+        let Some((other, tags)) = installed_toolchains(home).into_iter().filter(|(l, _)| l != lean).next_back() else {
+            return Err(format!(
+                "Lean {lean} is the only Lean version leap has installed: to uninstall leap, delete {}",
+                home.display()
+            ));
+        };
+        let newest = tags.last().expect("installed_toolchains lists Lean versions with releases");
+        let tmp = home.join("current.tmp");
+        let _ = std::fs::remove_file(&tmp);
+        std::os::unix::fs::symlink(format!("toolchains/{other}/{newest}"), &tmp)
+            .and_then(|()| std::fs::rename(&tmp, home.join("current")))
+            .map_err(|e| format!("{}: {e}", home.join("current").display()))?;
+    }
+    let freed = freed_by(std::slice::from_ref(&dir));
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    remove_links_into(toolchain_links, &[dir])?;
+    Ok(freed)
+}
+
+fn print_toolchain_help() {
+    println!(
+        "\
+Usage: leap toolchain <subcommand>
+
+leap has a toolchain per Lean version, in ~/.leap/toolchains/VERSION; `leap` runs the one of the project's
+`lean-toolchain`, installing it first when it is missing.
+
+Subcommands:
+  list                List the installed toolchains and the Lean versions leap has releases for
+  install VERSION     Install the newest release for Lean VERSION (e.g. 4.35.0)
+  remove VERSION      Remove the toolchain for Lean VERSION, all its releases"
+    );
+}
+
+fn run_toolchain(args: &[String], leading: &CliOptions) -> i32 {
+    if leading.wants_help || args.iter().any(|a| a == "-h" || a == "--help") {
+        print_toolchain_help();
+        return 0;
+    }
+    let url = release_url();
+    let home = leap_home();
+    let version = |arg: &String| parse_lean_version(arg).unwrap_or_else(|e| fail_usage(&e));
+    match args {
+        [sub] if sub == "list" => {
+            let installed = installed_toolchains(&home);
+            let current = std::fs::canonicalize(home.join("current")).ok();
+            if installed.is_empty() {
+                println!("No leap toolchain is installed in {}.", home.display());
+            } else {
+                println!("Installed in {}:", home.join("toolchains").display());
+                for (lean, tags) in &installed {
+                    let tags: Vec<String> = tags
+                        .iter()
+                        .map(|t| {
+                            let path = std::fs::canonicalize(home.join("toolchains").join(lean).join(t)).ok();
+                            if path.is_some() && path == current { format!("{t} (current)") } else { t.clone() }
+                        })
+                        .collect();
+                    println!("  Lean {lean}: {}", tags.join(", "));
+                }
+            }
+            match fetch_versions(&url) {
+                Ok(site) => {
+                    println!("Released at {url}:");
+                    for line in &site {
+                        println!("  Lean {}: {} ({})", line.lean, line.tag, line.status);
+                    }
+                    0
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    1
+                }
             }
         }
+        [sub, arg] if sub == "install" => {
+            let lean = version(arg);
+            let site = fetch_versions(&url).unwrap_or_else(|e| fail(&e));
+            let Some(line) = site.iter().find(|l| l.lean == lean) else {
+                let supported: Vec<&str> = site.iter().map(|l| l.lean.as_str()).collect();
+                fail(&format!("leap has no release for Lean {lean}: it supports Lean {}", supported.join(", ")));
+            };
+            let installed = installed_toolchains(&home);
+            if installed.iter().any(|(l, tags)| *l == lean && tags.last() == Some(&line.tag)) {
+                println!("leap {} for Lean {lean} is installed.", line.tag);
+                return 0;
+            }
+            run_installer(&url, &home, &line.tag).unwrap_or_else(|e| fail(&e));
+            0
+        }
+        [sub, arg] if sub == "remove" => {
+            let lean = version(arg);
+            let links = crate::elab::lean_meta::cache_dir().join("toolchains");
+            let freed = remove_toolchain_in(&home, &lean, &links).unwrap_or_else(|e| fail(&e));
+            println!("Removed the leap toolchain for Lean {lean} ({}).", format_bytes(freed));
+            0
+        }
+        _ => fail_usage("expected `leap toolchain list`, `leap toolchain install VERSION` or `leap toolchain remove VERSION`"),
     }
-    Ok((removed, freed))
 }
 
 fn elan_leap_linked() -> bool {
@@ -1411,8 +1652,20 @@ fn elan_leap_linked() -> bool {
     elan.join("toolchains/leap").exists()
 }
 
+fn print_pruned(result: Result<(usize, u64), String>) {
+    match result {
+        Ok((0, _)) => {}
+        Ok((n, bytes)) => {
+            let noun = if n == 1 { "release" } else { "releases" };
+            println!("Pruned {n} older {noun} ({}).", format_bytes(bytes));
+        }
+        Err(e) => eprintln!("warning: could not prune older releases: {e}"),
+    }
+}
+
+/// `leap update`: the newest release of each installed Lean version and of the latest release's, or the release TAG.
 fn run_self_update(args: &[String], leading: &CliOptions) -> i32 {
-    let mut parsed = match parse_update_args(args) {
+    let parsed = match parse_update_args(args) {
         Ok(p) => p,
         Err(e) => fail_usage(&e),
     };
@@ -1422,92 +1675,77 @@ fn run_self_update(args: &[String], leading: &CliOptions) -> i32 {
     }
     let url = release_url();
     let home = leap_home();
-    let current = installed_release_tag(&home);
-    let target = match parsed.tag.take() {
-        Some(tag) => tag,
-        None => match fetch_latest_tag(&url) {
-            Ok(tag) => tag,
-            Err(e) => fail(&e),
-        },
-    };
+    let installed = installed_toolchains(&home);
+    let newest_installed = |lean: &str| installed.iter().find(|(l, _)| l == lean).and_then(|(_, tags)| tags.last());
 
-    if parsed.check {
-        match current.as_deref() {
-            Some(cur) if cur == target => println!("leap is up to date ({cur})."),
-            Some(cur) if is_newer_release(&target, cur) => {
-                println!("leap {target} is available (currently {cur}). Run `leap update` to upgrade.");
+    if let Some(tag) = &parsed.tag {
+        let have = installed.iter().any(|(_, tags)| tags.contains(tag));
+        if parsed.check {
+            if have {
+                println!("leap {tag} is installed.");
+            } else {
+                println!("leap {tag} is not installed: `leap update {tag}` installs it.");
             }
-            Some(cur) => println!("Installed leap {cur} (target release: {target})."),
-            None => println!("Latest leap release is {target}. Run `leap update` to install."),
+            return 0;
         }
-        return 0;
-    }
-
-    if !parsed.force && current.as_deref() == Some(target.as_str()) {
-        println!("leap is already up to date ({target}).");
+        if have && !parsed.force {
+            println!("leap {tag} is already installed.");
+        } else {
+            run_installer(&url, &home, tag).unwrap_or_else(|e| fail(&e));
+            println!("Installed leap {tag}.");
+        }
         if parsed.prune {
-            match prune_old_releases(&home, &target) {
-                Ok((0, _)) => println!("No older releases to remove in {}.", home.join("toolchains").display()),
-                Ok((n, bytes)) => {
-                    let noun = if n == 1 { "release" } else { "releases" };
-                    println!("Pruned {n} older {noun} ({}).", format_bytes(bytes));
-                }
-                Err(e) => fail(&e),
-            }
+            print_pruned(prune_old_releases(&home));
         }
         return 0;
     }
 
-    // Delegate the install step to the site's idempotent `install.sh` so download, SHA256 verification,
-    // layout, toolchain symlink, and `elan toolchain link leap` stay in one place.
-    let tmp = TempDir::new("leap-update");
-    let script = tmp.path().join("install.sh");
-    let install_url = format!("{url}/install.sh");
-    let dl = Command::new("curl")
-        .args(["-fsSL", "--max-time", "30", "-o"])
-        .arg(&script)
-        .arg(&install_url)
-        .stdin(Stdio::null())
-        .status()
-        .unwrap_or_else(|e| fail(&format!("failed to run `curl`: {e}")));
-    if !dl.success() {
-        fail(&format!("failed to download {install_url} ({dl})"));
-    }
-
-    let status = Command::new("sh")
-        .arg(&script)
-        .arg(&target)
-        .env("LEAP_HOME", &home)
-        .env("LEAP_RELEASE_URL", &url)
-        .stdin(Stdio::null())
-        .status()
-        .unwrap_or_else(|e| fail(&format!("failed to run installer: {e}")));
-    if !status.success() {
-        fail(&format!("update to {target} failed ({status})"));
-    }
-
-    match current.as_deref() {
-        Some(old) if old == target => println!("Reinstalled leap {target}."),
-        Some(old) if is_newer_release(&target, old) => println!("Updated leap from {old} to {target}."),
-        Some(old) => println!("Switched leap from {old} to {target}."),
-        None => println!("Installed leap {target}."),
-    }
-
-    if parsed.prune {
-        match prune_old_releases(&home, &target) {
-            Ok((0, _)) => {}
-            Ok((n, bytes)) => {
-                let noun = if n == 1 { "release" } else { "releases" };
-                println!("Pruned {n} older {noun} ({}).", format_bytes(bytes));
-            }
-            Err(e) => eprintln!("warning: could not prune older releases: {e}"),
+    let site = fetch_versions(&url).unwrap_or_else(|e| fail(&e));
+    for (lean, tags) in &installed {
+        if !site.iter().any(|l| l.lean == *lean) {
+            let tag = tags.last().expect("installed_toolchains lists Lean versions with releases");
+            println!("Lean {lean}: leap {tag} (the release site has no releases for Lean {lean}).");
         }
     }
-
-    if elan_leap_linked() {
-        println!("If VS Code is open, run \"Lean 4: Restart Server\" to pick up {target}.");
+    let targets = site.iter().filter(|l| l.status == "active" || newest_installed(&l.lean).is_some());
+    let mut changed = false;
+    let mut failed = false;
+    for SiteLine { lean, tag, .. } in targets {
+        let have = newest_installed(lean);
+        if parsed.check {
+            match have {
+                Some(h) if h == tag => println!("Lean {lean}: leap is up to date ({tag})."),
+                Some(h) => println!("Lean {lean}: leap {tag} is available (installed: {h}). Run `leap update` to upgrade."),
+                None => println!("Lean {lean}: leap {tag} is available. Run `leap update` to install it."),
+            }
+            continue;
+        }
+        if have == Some(tag) && !parsed.force {
+            println!("Lean {lean}: leap is up to date ({tag}).");
+            continue;
+        }
+        if let Err(e) = run_installer(&url, &home, tag) {
+            eprintln!("error: Lean {lean}: {e}");
+            failed = true;
+            continue;
+        }
+        changed = true;
+        match have {
+            Some(h) if h == tag => println!("Lean {lean}: reinstalled leap {tag}."),
+            Some(h) => println!("Lean {lean}: updated leap from {h} to {tag}."),
+            None => println!("Lean {lean}: installed leap {tag}."),
+        }
     }
-    0
+    if parsed.check {
+        return 0;
+    }
+    if parsed.prune {
+        print_pruned(prune_old_releases(&home));
+    }
+    if changed && elan_leap_linked() {
+        println!("If VS Code is open, run \"Lean 4: Restart Server\" to pick up the update.");
+    }
+    i32::from(failed)
 }
 
 /// Non-intrusive, zero-latency check for a newer release: reads `~/.cache/leap/latest-check.json` and prints
@@ -1551,7 +1789,7 @@ fn maybe_hint_update(as_lake: bool, quiet: bool, offline: bool) {
         let _ = Command::new("sh")
             .args([
                 "-c",
-                "tag=$(curl -fsSL --max-time 3 \"$1\" 2>/dev/null | tr -d '\\r\\n') && case \"$tag\" in v[0-9]*) printf '{\"checked_at\":%s,\"latest\":\"%s\"}\\n' \"$(date +%s)\" \"$tag\" > \"$2\" && mv -f \"$2\" \"$3\" ;; esac",
+                "tag=$(curl -fsSL --max-time 3 \"$1\" 2>/dev/null | tr -d '\\r\\n') && case \"$tag\" in v[0-9]*|[0-9]*.*-[0-9]*.*) printf '{\"checked_at\":%s,\"latest\":\"%s\"}\\n' \"$(date +%s)\" \"$tag\" > \"$2\" && mv -f \"$2\" \"$3\" ;; esac",
                 "sh",
             ])
             .arg(&url)
@@ -1749,16 +1987,7 @@ fn run_exe(ws: &Workspace, name: &str, rest: &[String], cfg: BuildCfg) -> i32 {
     if ws.build(&plan, std::slice::from_ref(&exe.root), cfg, true) { return 1; }
     ws.launcher(&exe);
     // As `lake exe` runs it: in the workspace's augmented environment.
-    for (name, value) in &plan.env {
-        // SAFETY: the command line's process has one thread; what it starts inherits the environment.
-        unsafe {
-            match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
-            }
-        }
-    }
-    crate::launch::run_program(&ws.exe_path(&exe), rest)
+    crate::launch::run_program_with_env(&ws.exe_path(&exe), rest, &plan.env)
 }
 
 fn fail(message: &str) -> ! {
@@ -2089,6 +2318,29 @@ struct Workspace {
     cached_plan: std::cell::Cell<bool>,
     /// The plan cache's entry of the last plan, when it has one.
     plan_entry: std::cell::RefCell<Option<PathBuf>>,
+    /// Whether the last plan's resolver run already built native inputs inline into `.lake/leap/natives-built.json`.
+    inline_natives_done: std::cell::Cell<bool>,
+    /// In-flight background `plan_cache::store_bytes` thread, joined before refreshing the entry or exiting.
+    plan_store: std::cell::RefCell<JoinOnDrop>,
+    /// In-flight background region-pack prewarm started alongside the resolver, joined before spawning the build.
+    pack_prewarm: std::cell::RefCell<JoinOnDrop>,
+}
+
+#[derive(Default)]
+struct JoinOnDrop(Option<std::thread::JoinHandle<()>>);
+
+impl JoinOnDrop {
+    fn join(&mut self) {
+        if let Some(h) = self.0.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for JoinOnDrop {
+    fn drop(&mut self) {
+        self.join();
+    }
 }
 
 impl Workspace {
@@ -2098,7 +2350,44 @@ impl Workspace {
         use_toolchain(&base);
         let state = dir.join(".lake/leap");
         std::fs::create_dir_all(&state).unwrap_or_else(|e| fail(&format!("{}: {e}", state.display())));
-        Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default() }
+        Workspace {
+            dir,
+            prefix,
+            base,
+            state,
+            cached_plan: std::cell::Cell::new(false),
+            plan_entry: Default::default(),
+            inline_natives_done: std::cell::Cell::new(false),
+            plan_store: Default::default(),
+            pack_prewarm: Default::default(),
+        }
+    }
+
+    fn flush_plan_store(&self) {
+        self.plan_store.borrow_mut().join();
+    }
+
+    fn join_pack_prewarm(&self) {
+        self.pack_prewarm.borrow_mut().join();
+    }
+
+    fn start_pack_prewarm(&self) {
+        if self.pack_prewarm.borrow().0.is_some() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() {
+            return;
+        }
+        // Only prewarm the 1.4 GiB toolchain region pack on cold runs for multi-package workspaces.
+        let has_deps = std::fs::read_to_string(self.dir.join("lake-manifest.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .is_some_and(|m| m["packages"].as_array().is_some_and(|ps| !ps.is_empty()));
+        if !has_deps {
+            return;
+        }
+        let base_dir = self.base.clone();
+        self.pack_prewarm.borrow_mut().0 = Some(std::thread::spawn(move || {
+            let set = crate::build::deps::DependencySet::load(&base_dir);
+            crate::elab::lean_meta::prewarm_startup_pack_from_set(&set);
+        }));
     }
 
     /// Look up an already-cached plan for `targets` without invoking the resolver or logging progress.
@@ -2109,11 +2398,10 @@ impl Workspace {
         let path = self.state.join("plan.json");
         let leap = std::env::current_exe().expect("this executable");
         let resolver = resolver(&self.base, &[]);
-        // SAFETY: the command line's process has one thread; what it starts inherits the environment.
-        unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
         let cached = plan_cache::lookup(&entry, &path, &resolver_given(&resolver));
         self.cached_plan.set(cached.is_some());
+        self.inline_natives_done.set(false);
         cached
     }
 
@@ -2125,12 +2413,11 @@ impl Workspace {
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
         let resolver = self.prepared_resolver(cfg);
-        // The resolver's githash ([`resolver_githash`]) is this process's: the plan cache observes it as the run does.
-        // SAFETY: the command line's process has one thread; what it starts inherits the environment.
-        unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
+        let given = resolver_given(&resolver);
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
-        let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path, &resolver_given(&resolver)) };
+        let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path, &given) };
         self.cached_plan.set(cached.is_some());
+        self.inline_natives_done.set(false);
         *self.plan_entry.borrow_mut() = cached.is_some().then(|| entry.clone());
         if let Some(plan) = cached {
             if !*announced_resolving {
@@ -2142,15 +2429,77 @@ impl Workspace {
             log_progress(cfg, "Resolving workspace...");
             *announced_resolving = true;
         }
-        let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string(),
-            self.kept().display().to_string()];
+        let (natives_sysroot, _) = self.prepare_lake_sysroot(&leap);
+        let natives_out = self.state.join("natives-built.json");
+        let meta_out = self.state.join(format!("meta-{}.json", std::process::id()));
+        let mut args = vec![
+            String::from("meta"),
+            meta_out.display().to_string(),
+            self.prefix.display().to_string(),
+            self.kept().display().to_string(),
+            natives_sysroot.display().to_string(),
+            natives_out.display().to_string(),
+        ];
         args.extend(targets.iter().cloned());
         // A run that changed the workspace (Lake cloned or updated a dependency) is not cached: the run after it, which
         // finds the workspace as it left it, is, so that the next build takes the plan from the cache.
         let githash = resolver_githash(&resolver);
         self.seed_lake_configs(&githash);
+        self.start_pack_prewarm();
         for again in [false, true] {
-            let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
+            let _ = std::fs::remove_file(&meta_out);
+            let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
+            let _ = std::fs::remove_file(&natives_out);
+            let mut meta_handled = false;
+            let mut resolved: Option<Result<(Plan, Vec<PathBuf>), String>> = None;
+            let mut inline_natives_sent = false;
+            let (code, mut observed, output) = run_program_interactive(
+                &resolver,
+                "LakeOptions",
+                &args,
+                &leap,
+                &self.dir,
+                &given,
+                |stdin| {
+                    if meta_handled || !meta_out.is_file() {
+                        return;
+                    }
+                    meta_handled = true;
+                    let res = std::fs::read(&meta_out)
+                        .map_err(|e| format!("{}: {e}", meta_out.display()))
+                        .and_then(|bytes| {
+                            serde_json::from_slice::<crate::build::plan::WorkspaceMeta>(&bytes)
+                                .map_err(|e| format!("{}: {e}", meta_out.display()))
+                        })
+                        .and_then(|meta| crate::build::plan::resolve_from_meta(meta, &self.kept(), &self.dir));
+                    let _ = std::fs::remove_file(&meta_out);
+                    if let Ok((ref plan, _)) = res {
+                        let json = serde_json::to_vec(plan).expect("serialize build plan");
+                        let tmp = path.with_extension(format!("json.tmp{}", std::process::id()));
+                        std::fs::write(&tmp, &json).unwrap_or_else(|e| fail(&format!("{}: {e}", tmp.display())));
+                        std::fs::rename(&tmp, &path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+                        if let Some(mut pipe) = stdin.take() {
+                            if !plan.natives.is_empty() {
+                                if !again {
+                                    log_progress(cfg, "Building native libraries...");
+                                }
+                                let lines: String = plan.natives.iter()
+                                    .map(|n| format!("{} {}
+", n.package, n.library))
+                                    .collect();
+                                let _ = std::io::Write::write_all(&mut pipe, lines.as_bytes());
+                                let _ = std::io::Write::flush(&mut pipe);
+                                inline_natives_sent = true;
+                            }
+                            drop(pipe);
+                        }
+                    } else {
+                        let _ = stdin.take();
+                    }
+                    resolved = Some(res);
+                },
+            );
+            let _ = std::fs::remove_file(&meta_out);
             if code == 0 { self.store_lake_configs(&githash); }
             if code != 0 {
                 let text = String::from_utf8_lossy(&output);
@@ -2166,14 +2515,37 @@ impl Workspace {
                     LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
                 }
             }
-            let plan = Plan::load(&path);
-            let Some(observed) = observed else { return Ok(plan) };
+            let (plan, scanned_files) = match resolved {
+                Some(Ok(r)) => r,
+                Some(Err(msg)) => return Err(PlanError::Failed(format!("{msg}\n").into_bytes())),
+                None => return Err(PlanError::Failed(b"resolver produced no workspace metadata\n".to_vec())),
+            };
+            if inline_natives_sent && natives_out.is_file() {
+                self.inline_natives_done.set(true);
+            }
+            let Some(mut observed) = observed else { return Ok(plan) };
+            for file in scanned_files {
+                observed.read.insert(file.clone());
+                observed.real.insert(file);
+            }
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
-            if plan_cache::store(&entry, &path, &plan, &observed, &resolver_given(&resolver)) {
+            if plan_cache::can_cache(&observed) {
+                let plan_bytes = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+                self.flush_plan_store();
+                let entry_bg = entry.clone();
+                let sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
+                let given_bg: Vec<(String, String)> = resolver_given(&resolver)
+                    .into_iter()
+                    .map(|(k, v)| (k.to_owned(), v))
+                    .collect();
+                self.plan_store.borrow_mut().0 = Some(std::thread::spawn(move || {
+                    let given_ref: Vec<(&str, String)> = given_bg.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+                    let _ = plan_cache::store_bytes(&entry_bg, &plan_bytes, &sources, &observed, &given_ref);
+                }));
                 *self.plan_entry.borrow_mut() = Some(entry);
                 return Ok(plan);
             }
-            if again { return Ok(plan); }
+            if again || inline_natives_sent { return Ok(plan); }
         }
         unreachable!("the second run returns")
     }
@@ -2237,7 +2609,17 @@ impl Workspace {
                 }
             }
         }
+        let out = self.state.join("build");
+        let all_wanted: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
         if base.is_none() && !dependencies.is_empty() {
+            // Cold build: build dependencies and workspace targets together in one process over `self.base`
+            // so the workspace modules reuse the hot zygote instead of rebuilding a cold dependency snapshot
+            // and kernel image (~61s serial) in a second process. The dependency set is still packed from
+            // UserCache afterwards for subsequent incremental builds and LSP sessions.
+            if first.exists() {
+                std::fs::remove_dir_all(&first).expect("remove the earlier build");
+            }
+            let _ = std::fs::remove_file(first.with_extension("log"));
             let pkgs = format_dep_packages(&dependencies);
             let n = dependencies.len();
             let noun = if n == 1 { "module" } else { "modules" };
@@ -2245,10 +2627,16 @@ impl Workspace {
                 cfg,
                 &format!("Building dependency set ({n} {noun}{pkgs}; one-time build, cached across projects)..."),
             );
-            let names: Vec<String> = dependencies.iter().map(|m| m.name.clone()).collect();
-            let dep_failed = self.run(plan, &self.base, &first, &names, &dependencies, cfg, true);
-            failed.extend(dep_failed);
+            let mut all_targets: Vec<String> = dependencies.iter().map(|m| m.name.clone()).collect();
+            let dep_names: rustc_hash::FxHashSet<&str> = dependencies.iter().map(|m| m.name.as_str()).collect();
+            for m in modules {
+                if !dep_names.contains(m.as_str()) {
+                    all_targets.push(m.clone());
+                }
+            }
+            failed = self.run(plan, &self.base, &out, &all_targets, &all_wanted, cfg, true);
             base = self.dependency_set(plan, cfg.no_olean);
+            if base.is_some() { self.keep(&dependencies); }
         } else {
             if !dependencies.is_empty() {
                 let n = dependencies.len();
@@ -2259,20 +2647,21 @@ impl Workspace {
                 std::fs::remove_dir_all(&first).expect("remove the earlier build");
             }
             let _ = std::fs::remove_file(first.with_extension("log"));
-        }
-        if base.is_some() || dependencies.is_empty() { self.keep(&dependencies); }
-        let base = base.unwrap_or_else(|| self.base.clone());
-        let out = self.state.join("build");
-        let all_wanted: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
-        let own_failed = self.run(plan, &base, &out, modules, &all_wanted, cfg, false);
-        for m in own_failed {
-            if !failed.contains(&m) {
-                failed.push(m);
+            if base.is_some() || dependencies.is_empty() { self.keep(&dependencies); }
+            let base_dir = base.as_deref().unwrap_or(self.base.as_path());
+            let own_failed = self.run(plan, base_dir, &out, modules, &all_wanted, cfg, false);
+            for m in own_failed {
+                if !failed.contains(&m) {
+                    failed.push(m);
+                }
             }
         }
+        let base = base.unwrap_or_else(|| self.base.clone());
         if update_set {
             let base_set = load_set(&base);
-            let made = self.with_earlier(&base_set, &out, built_modules(&out));
+            let in_base: rustc_hash::FxHashSet<&str> = base_set.names().collect();
+            let built: Vec<_> = built_modules(&out).into_iter().filter(|(m, _)| !in_base.contains(m.as_str())).collect();
+            let made = self.with_earlier(&base_set, &out, built);
             crate::build::deps::DependencySet::update(&self.set(), &base_set, &out.join("artifacts"), &made, &base.join("head.jsonl"));
         }
         // The modules converted from stock's `.olean` files, in this build's parts.
@@ -2384,6 +2773,7 @@ impl Workspace {
             drop(cache);
             release_loaded_sets();
             crate::elab::return_freed_memory();
+            self.join_pack_prewarm();
             let failed = run_build_streaming(
                 build.current_dir(&self.dir).stdin(Stdio::null()),
                 out,
@@ -2490,14 +2880,15 @@ impl Workspace {
         let list = self.state.join("natives.txt");
         let lines: String = plan.natives.iter().map(|n| format!("{} {}\n", n.package, n.library)).collect();
         let built = self.state.join("natives-built.json");
-        let unchanged = !cfg.reconfigure
+        let inline_done = self.inline_natives_done.replace(false) && built.is_file();
+        let unchanged = inline_done || (!cfg.reconfigure
             && self.cached_plan.get()
             && plan.natives.iter().all(|n| plan.root.as_deref() != Some(n.package.as_str()))
             && std::fs::read_to_string(&list).is_ok_and(|last| last == lines)
             && std::fs::read_to_string(&built).ok().and_then(|text| serde_json::from_str::<Vec<serde_json::Value>>(&text).ok())
                 .is_some_and(|rows| rows.iter().all(|row| ["objects", "libraries"].iter().all(|field| {
                     row[field].as_array().is_some_and(|files| files.iter().all(|f| f.as_str().is_some_and(|f| self.dir.join(f).exists())))
-                })));
+                }))));
         std::fs::write(&list, &lines).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
         if !unchanged {
             log_progress(cfg, "Building native libraries...");
@@ -2581,9 +2972,13 @@ impl Workspace {
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         // A run that fails leaves no record of what an earlier one built.
         let _ = std::fs::remove_file(built);
+        let res = resolver(&self.base, &[]);
+        let githash = resolver_githash(&res);
+        self.seed_lake_configs(&githash);
         let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), sysroot.display().to_string()];
-        let (code, _, output) = run_main(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search)]);
+        let (code, _, output) = run_main(&res, "LakeOptions", &args, &leap, &self.dir,
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash.clone())]);
+        if code == 0 { self.store_lake_configs(&githash); }
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
             let formatted = format_resolver_output(&output);
             match cfg.stream {
@@ -2617,8 +3012,7 @@ impl Workspace {
     {
         let set = self.set();
         // A set a leap of another artifact format wrote has nothing this one imports.
-        let format = std::fs::read_to_string(set.join("format")).unwrap_or_default();
-        if !set.join("modules.txt").is_file() || format.trim() != crate::artifact::hex(&crate::artifact::toolchain()) { return built; }
+        if !crate::build::deps::DependencySet::is_complete(&set) { return built; }
         let earlier = crate::build::deps::DependencySet::load(&set);
         let n = base.modules.len();
         if earlier.modules.len() < n || earlier.modules[..n].iter().zip(&base.modules).any(|(a, b)| a.hash != b.hash) {
@@ -2664,6 +3058,7 @@ impl Workspace {
         if write_kept_dependencies(&self.kept(), dependencies) {
             // The plan's resolver run read the list before it: the plan of the new list is the same plan, whose
             // dependency modules the list now names.
+            self.flush_plan_store();
             if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry, &resolver_given(&resolver(&self.base, &[]))); }
         }
     }
@@ -2694,7 +3089,7 @@ impl Workspace {
         #[derive(serde::Serialize, serde::Deserialize)]
         struct Memo { inputs: String, set: PathBuf, taken: i64, files: Vec<(PathBuf, crate::build::plan_cache::Stamp)> }
         let remembered = std::fs::read(&memo).ok().and_then(|bytes| serde_json::from_slice::<Memo>(&bytes).ok())
-            .filter(|m| m.inputs == inputs && m.set.join("modules.txt").is_file())
+            .filter(|m| m.inputs == inputs && crate::build::deps::DependencySet::is_complete(&m.set))
             .filter(|m| crate::build::par::map(&m.files.iter().collect::<Vec<_>>(), |(file, s)| {
                 s.settled(m.taken) && crate::build::plan_cache::stamp(file) == Some(*s)
             }).into_iter().all(|held| held));
@@ -2718,7 +3113,7 @@ impl Workspace {
         for hash in base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h)) { key.update(hash); }
         key.update(crate::build::deps::Layers::over(&base).text().as_bytes());
         let dir = crate::elab::lean_meta::cache_dir().join("sets").join(key.finalize().to_hex().as_str());
-        if !dir.join("modules.txt").is_file() {
+        if !crate::build::deps::DependencySet::is_complete(&dir) {
             std::fs::create_dir_all(dir.parent().expect("the sets' directory")).expect("create the sets' directory");
             crate::build::deps::DependencySet::write(&dir, &base, cache.store(), &modules, &self.base.join("head.jsonl"),
                 Some(crate::build::deps::Layers::over(&base)));
@@ -2794,11 +3189,14 @@ impl Workspace {
         configs
     }
 
-    /// Where the user cache keeps leap's elaborated configuration of the package `name` whose `lakefile.lean` is `file`
-    /// ([`Workspace::store_lake_configs`]), by the two.
-    fn lake_config_entry(name: &str, file: &Path) -> Option<PathBuf> {
+    /// Where the user cache keeps leap's elaborated configurations of package `name` whose `lakefile.lean` is `file`
+    /// under resolver githash `githash` ([`Workspace::store_lake_configs`]), with one subdirectory per package index.
+    fn lake_config_entry(githash: &str, name: &str, file: &Path) -> Option<PathBuf> {
         let bytes = std::fs::read(file).ok()?;
-        let key = blake3::Hasher::new().update(name.as_bytes()).update(&[0]).update(&bytes).finalize();
+        let key = blake3::Hasher::new()
+            .update(githash.as_bytes()).update(&[0])
+            .update(name.as_bytes()).update(&[0])
+            .update(&bytes).finalize();
         Some(crate::elab::lean_meta::cache_dir().join("lake-config").join(&key.to_hex()[..32]))
     }
 
@@ -2809,16 +3207,18 @@ impl Workspace {
     }
 
     /// Leap's elaborations of the workspace's `lakefile.lean`s, made by the resolver (`.lake/config/IDX`, their traces'
-    /// githash `githash`), kept in the user cache for any workspace with the same package and file
-    /// ([`Workspace::seed_lake_configs`]). Elaborating one takes the resolver seconds.
+    /// githash `githash`), kept in the user cache for any workspace with the same resolver, package, index and file
+    /// ([`Workspace::seed_lake_configs`]).
     fn store_lake_configs(&self, githash: &str) {
         let configs = self.lean_configs();
         let Ok(dirs) = std::fs::read_dir(self.dir.join(".lake/config")) else { return };
         for dir in dirs.flatten().map(|d| d.path()) {
             let (olean, trace) = (dir.join("lakefile.olean"), dir.join("lakefile.olean.trace"));
-            let Some((_, name, hash)) = Self::lake_config_trace(&trace) else { continue };
+            let Some((idx, name, hash)) = Self::lake_config_trace(&trace) else { continue };
             if hash != githash || !olean.is_file() { continue; }
-            let Some(entry) = configs.iter().find(|(n, _)| *n == name).and_then(|(n, file)| Self::lake_config_entry(n, file)) else { continue };
+            let Some(entry) = configs.iter().find(|(n, _)| *n == name)
+                .and_then(|(n, file)| Self::lake_config_entry(githash, n, file))
+                .map(|base| base.join(idx.to_string())) else { continue };
             if std::fs::read(entry.join("lakefile.olean.trace")).ok() == std::fs::read(&trace).ok() { continue; }
             // Written beside its place and renamed into it, so that an entry exists only whole.
             let staging = entry.with_extension(format!("tmp{}", std::process::id()));
@@ -2831,22 +3231,28 @@ impl Workspace {
     }
 
     /// The user cache's elaborations of the workspace's `lakefile.lean`s ([`Workspace::store_lake_configs`]) put where
-    /// Lake looks for them (`.lake/config/IDX`, IDX the package index of the entry's trace), unless that place has one
-    /// of leap's already (its trace's githash `githash`). Lake takes one only when its trace is the one Lake expects of
-    /// the package (index, name, Lean githash, file hash, options) and elaborates the file otherwise, as it does
-    /// without one. Copies, not links: Lake rewrites a trace in place.
+    /// Lake looks for them (`.lake/config/IDX`), unless that place has one of leap's already (its trace's githash
+    /// `githash`). Lake takes one only when its trace is the one Lake expects of the package (index, name, Lean
+    /// githash, file hash, options) and elaborates the file otherwise, as it does without one. Copies, not links:
+    /// Lake rewrites a trace in place.
     fn seed_lake_configs(&self, githash: &str) {
+        let mut seeded = rustc_hash::FxHashSet::default();
         for (name, file) in self.lean_configs() {
-            let Some(entry) = Self::lake_config_entry(&name, &file) else { continue };
-            let Some((idx, _, _)) = Self::lake_config_trace(&entry.join("lakefile.olean.trace")) else { continue };
-            let dir = self.dir.join(".lake/config").join(idx.to_string());
-            if Self::lake_config_trace(&dir.join("lakefile.olean.trace")).is_some_and(|(_, _, hash)| hash == githash) { continue; }
-            if std::fs::create_dir_all(&dir).is_err() { continue; }
-            for f in ["lakefile.olean", "lakefile.olean.trace"] {
-                let staging = dir.join(format!("{f}.tmp{}", std::process::id()));
-                if !copy_writable(&entry.join(f), &staging) || std::fs::rename(&staging, dir.join(f)).is_err() {
-                    let _ = std::fs::remove_file(&staging);
-                    break;
+            let Some(base) = Self::lake_config_entry(githash, &name, &file) else { continue };
+            let Ok(entries) = std::fs::read_dir(&base) else { continue };
+            let is_root = name == "[anonymous]";
+            for entry in entries.flatten().map(|e| e.path()) {
+                let Some((idx, cached_name, cached_hash)) = Self::lake_config_trace(&entry.join("lakefile.olean.trace")) else { continue };
+                if cached_hash != githash || cached_name != name || (idx == 0) != is_root || !seeded.insert(idx) { continue; }
+                let dir = self.dir.join(".lake/config").join(idx.to_string());
+                if Self::lake_config_trace(&dir.join("lakefile.olean.trace")).is_some_and(|(_, _, hash)| hash == githash) { continue; }
+                if std::fs::create_dir_all(&dir).is_err() { continue; }
+                for f in ["lakefile.olean", "lakefile.olean.trace"] {
+                    let staging = dir.join(format!("{f}.tmp{}", std::process::id()));
+                    if !copy_writable(&entry.join(f), &staging) || std::fs::rename(&staging, dir.join(f)).is_err() {
+                        let _ = std::fs::remove_file(&staging);
+                        break;
+                    }
                 }
             }
         }
@@ -3048,71 +3454,17 @@ fn log_warn(cfg: BuildCfg, line: &str) {
     }
 }
 
-/// Process group of the currently running managed child (`build --plan` / `run_main`), so `SIGINT` and `SIGTERM`
-/// terminate the entire child process tree (supervisor, lanes, kernel workers) immediately.
-static ACTIVE_CHILD_PGID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-static RECEIVED_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-static SIGNALS_INSTALLED: std::sync::Once = std::sync::Once::new();
-
-#[cfg(unix)]
-extern "C" fn handle_termination_signal(sig: libc::c_int) {
-    let prev = RECEIVED_SIGNAL.swap(sig, std::sync::atomic::Ordering::AcqRel);
-    let pgid = ACTIVE_CHILD_PGID.load(std::sync::atomic::Ordering::Acquire);
-    if pgid > 0 {
-        // SAFETY: `kill` is async-signal-safe; `-pgid` signals the entire child process group.
-        unsafe { libc::kill(-pgid, libc::SIGKILL); }
-    }
-    // On a second signal, or when no managed child wait loop is active to run cleanups, exit immediately.
-    if prev != 0 || pgid <= 0 {
-        // SAFETY: `_exit` is async-signal-safe; standard 128+sig exit status.
-        unsafe { libc::_exit(128 + sig); }
-    }
-}
-
 fn check_received_signal() {
-    let sig = RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire);
+    let sig = leap_sys::process::received_signal();
     if sig != 0 {
         exit_clean(128 + sig);
     }
 }
 
-fn install_child_signal_handlers() {
-    #[cfg(unix)]
-    SIGNALS_INSTALLED.call_once(|| unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = handle_termination_signal as *const () as usize;
-        libc::sigemptyset(&mut sa.sa_mask);
-        sa.sa_flags = 0;
-        libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
-        libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
-    });
-}
-
 /// Configure `cmd` to run in its own process group and die immediately (`SIGKILL`) if `leap` dies (even on `SIGKILL`).
 fn prepare_managed_child(cmd: &mut Command) {
-    install_child_signal_handlers();
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let parent = unsafe { libc::getpid() };
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::setpgid(0, 0) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                #[cfg(target_os = "linux")]
-                {
-                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    if libc::getppid() != parent {
-                        libc::_exit(1);
-                    }
-                }
-                Ok(())
-            });
-        }
-    }
+    leap_sys::process::install_managed_child_signals();
+    leap_sys::process::managed_child_cmd(cmd);
 }
 
 struct ActiveChildGuard {
@@ -3123,14 +3475,12 @@ struct ActiveChildGuard {
 impl ActiveChildGuard {
     fn arm(child_pid: u32) -> Self {
         let pgid = child_pid as i32;
-        ACTIVE_CHILD_PGID.store(pgid, std::sync::atomic::Ordering::Release);
-        let sig = RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire);
+        leap_sys::process::set_active_child_pgid(pgid);
+        let sig = leap_sys::process::received_signal();
         if sig != 0 {
             #[cfg(unix)]
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
-            }
-            ACTIVE_CHILD_PGID.store(0, std::sync::atomic::Ordering::Release);
+            let _ = leap_sys::process::kill(pgid, true);
+            leap_sys::process::set_active_child_pgid(0);
             exit_clean(128 + sig);
         }
         Self { pgid, disarmed: false }
@@ -3138,17 +3488,17 @@ impl ActiveChildGuard {
 
     fn disarm(&mut self) {
         self.disarmed = true;
-        ACTIVE_CHILD_PGID.store(0, std::sync::atomic::Ordering::Release);
+        leap_sys::process::set_active_child_pgid(0);
     }
 }
 
 impl Drop for ActiveChildGuard {
     fn drop(&mut self) {
         if !self.disarmed {
-            ACTIVE_CHILD_PGID.store(0, std::sync::atomic::Ordering::Release);
+            leap_sys::process::set_active_child_pgid(0);
             #[cfg(unix)]
             if self.pgid > 0 {
-                unsafe { libc::kill(-self.pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(self.pgid, true);
             }
         }
     }
@@ -3378,10 +3728,10 @@ fn run_build_streaming(
         } else {
             drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
         }
-        if RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire) != 0 {
+        if leap_sys::process::received_signal() != 0 {
             #[cfg(unix)]
             if guard.pgid > 0 {
-                unsafe { libc::kill(-guard.pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(guard.pgid, true);
             }
             let _ = child.wait();
             guard.disarm();
@@ -3529,7 +3879,8 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     for m in modules {
         let Some(imports) = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<Vec<_>>>() else { continue };
         let Ok(source) = std::fs::read(&m.file) else { continue };
-        let module_key = crate::build::user_cache::UserCache::key(&key, &m.name, &source, settings[&m.name].get(), &imports);
+        let module_key = crate::build::user_cache::UserCache::key(
+            &crate::build::user_cache::UserCache::module_key(&key, &m.name, &source, settings[&m.name].get()), &imports);
         let Some(entry) = cache.lookup(&module_key, &m.file) else { continue };
         if leap_only && !crate::build::user_cache::leap_built(cache, &entry) { continue; }
         hashes.insert(&m.name, entry.artifact);
@@ -3591,7 +3942,7 @@ pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode
     let Ok(prefix) = try_toolchain_prefix() else { return Vec::new() };
     let state = dir.join(".lake/leap");
     let path = state.join("plan-workspace.json");
-    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default() };
+    let ws = Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives_done: std::cell::Cell::new(false), plan_store: Default::default(), pack_prewarm: Default::default() };
     try_workspace_plan_with_progress(&ws, &[], &path, &mut |_| {}).map_or_else(|_| Vec::new(), |plan| workspace_module_infos(&plan))
 }
 
@@ -3748,12 +4099,57 @@ const TERM_ELAB: &str = include_str!("../../bench/term-elab/TermElab.lean");
 /// dependency set SET, from its artifacts: the elaboration data of the MODULEs' import closure (of the modules after
 /// `--` if given) as Lean's `importModules` reads it from the modules SET has, in stock's metadata format. The
 /// program's exit status.
+fn meta_export_program(set: &Path) -> PathBuf {
+    let toolchain = toolchain_set();
+    use_toolchain(&toolchain);
+    let (base_set, dir) = program_set_dir(set, "term-elab", TERM_ELAB);
+    if crate::build::deps::DependencySet::is_complete(&dir.join("set")) {
+        return dir.join("set");
+    }
+    let tc_canon = std::fs::canonicalize(&toolchain).unwrap_or_else(|_| toolchain.clone());
+    if set != tc_canon {
+        let tc_set = load_set(&tc_canon);
+        if base_set.toolchain_key() == tc_set.key() {
+            let tc_program = program_set(&tc_canon, "term-elab", "Leap.TermElab", TERM_ELAB, &[]);
+            let tc_prog_set = load_set(&tc_program);
+            let built: Vec<(String, crate::artifact::Hash)> = tc_prog_set.modules[tc_set.modules.len()..]
+                .iter()
+                .map(|m| (m.header.module.clone(), m.hash))
+                .collect();
+            if !built.is_empty() {
+                let work = crate::build::deps::sibling_temp(&dir, "tmp");
+                std::fs::create_dir_all(&work).unwrap_or_else(|e| fail(&format!("{}: {e}", work.display())));
+                crate::build::deps::DependencySet::write(
+                    &work.join("set"),
+                    &base_set,
+                    &tc_program.join("artifacts"),
+                    &built,
+                    &set.join("head.jsonl"),
+                    Some(crate::build::deps::Layers::over(&base_set)),
+                );
+                if publish_program_dir(&work, &dir) {
+                    return dir.join("set");
+                }
+            }
+        }
+    }
+    program_set(set, "term-elab", "Leap.TermElab", TERM_ELAB, &[])
+}
+
 pub fn meta_export(args: &[String]) -> i32 {
+    if let [flag, set] = args && flag == "--prepare" {
+        let set = std::fs::canonicalize(set).unwrap_or_else(|e| fail(&format!("{set}: {e}")));
+        let program = meta_export_program(&set);
+        let prog_set = load_set(&program);
+        let temp = TempDir::new("leap-meta-snap");
+        let cache = crate::elab::lean_meta::cache_dir();
+        let _lease = crate::build::driver::deps_snapshot(&prog_set, &temp.path().join("snap"), &cache);
+        return 0;
+    }
     let [set, out, rest @ ..] = args else { fail("expected `meta-export SET OUT MODULE... [-- MODULE...]`") };
     let set = std::fs::canonicalize(set).unwrap_or_else(|e| fail(&format!("{set}: {e}")));
     let out = std::path::absolute(out).expect("the export's directory");
-    use_toolchain(&toolchain_set());
-    let program = program_set(&set, "term-elab", "Leap.TermElab", TERM_ELAB, &[]);
+    let program = meta_export_program(&set);
     let mut run = vec![String::from("meta"), out.display().to_string()];
     run.extend(rest.iter().cloned());
     let leap = std::env::current_exe().expect("this executable");
@@ -3810,8 +4206,7 @@ fn materialize_bundled_program(
     let Some(built) = bundled_program_built(bundled) else {
         return false;
     };
-    let work = dir.with_extension(format!("{}.tmp", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
+    let work = crate::build::deps::sibling_temp(dir, "tmp");
     if std::fs::create_dir_all(&work).is_err() {
         return false;
     }
@@ -3823,18 +4218,19 @@ fn materialize_bundled_program(
         &base.join("head.jsonl"),
         Some(crate::build::deps::Layers::over(base_set)),
     );
-    if let Some(parent) = dir.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if std::fs::rename(&work, dir).is_err() {
-        let _ = std::fs::remove_dir_all(&work);
-    }
-    dir.join("set/modules.txt").is_file()
+    publish_program_dir(&work, dir)
+}
+
+/// Atomically publish a staged program cache directory `work` (holding a complete `set/`) at `dir`, retiring any
+/// incomplete leftover at `dir` first.
+fn publish_program_dir(work: &Path, dir: &Path) -> bool {
+    crate::build::deps::publish_complete_dir(work, dir, |d| crate::build::deps::DependencySet::is_complete(&d.join("set"))).is_ok()
+        && crate::build::deps::DependencySet::is_complete(&dir.join("set"))
 }
 
 fn program_set_cached(base: &Path, kind: &str, source: &str) -> bool {
     let (base_set, dir) = program_set_dir(base, kind, source);
-    if dir.join("set/modules.txt").is_file() {
+    if crate::build::deps::DependencySet::is_complete(&dir.join("set")) {
         return true;
     }
     let key = program_set_key(&base_set, source);
@@ -3849,7 +4245,7 @@ fn program_set_cached(base: &Path, kind: &str, source: &str) -> bool {
 /// materializes the set directly without elaborating from source.
 fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str, String)]) -> PathBuf {
     let (base_set, dir) = program_set_dir(base, kind, source);
-    if dir.join("set/modules.txt").is_file() { return dir.join("set"); }
+    if crate::build::deps::DependencySet::is_complete(&dir.join("set")) { return dir.join("set"); }
     let key = program_set_key(&base_set, source);
     if let Some(root) = exe_root() {
         let bundled = root.join("programs").join(kind).join(key);
@@ -3857,9 +4253,8 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
             return dir.join("set");
         }
     }
-    // Built beside its place and renamed into it, so that a program's set exists only complete.
-    let work = dir.with_extension(format!("{}.tmp", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
+    // Built in a unique staging directory beside its place and published atomically so a program's set exists only complete.
+    let work = crate::build::deps::sibling_temp(&dir, "tmp");
     std::fs::create_dir_all(&work).unwrap_or_else(|e| fail(&format!("{}: {e}", work.display())));
     let file = work.join(format!("{module}.lean"));
     std::fs::write(&file, source).expect("write the program's source");
@@ -3885,9 +4280,9 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
     }
     crate::build::deps::DependencySet::write(&work.join("set"), &base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"),
         Some(crate::build::deps::Layers::over(&base_set)));
-    std::fs::create_dir_all(dir.parent().expect("the programs' directory")).expect("create the programs' directory");
-    // A concurrent `leap` that made it first leaves its own.
-    if std::fs::rename(&work, &dir).is_err() { let _ = std::fs::remove_dir_all(&work); }
+    if !publish_program_dir(&work, &dir) {
+        fail(&format!("failed to publish {module} cache entry at {}", dir.display()));
+    }
     dir.join("set")
 }
 
@@ -3914,7 +4309,17 @@ impl Follow {
     }
 }
 
-fn quiet_build(build: &mut Command, out: &Path, log: &Path, mut follow: Option<Follow>) {
+fn quiet_build(build: &mut Command, out: &Path, log: &Path, follow: Option<Follow>) {
+    quiet_build_with_poll(build, out, log, follow, |_| {});
+}
+
+fn quiet_build_with_poll(
+    build: &mut Command,
+    out: &Path,
+    log: &Path,
+    mut follow: Option<Follow>,
+    mut on_poll: impl FnMut(&mut Option<std::process::ChildStdin>),
+) {
     check_received_signal();
     prepare_managed_child(build);
     // An internal helper build (`program_set`, `run_main`) can be invoked from inside an outer build
@@ -3928,23 +4333,29 @@ fn quiet_build(build: &mut Command, out: &Path, log: &Path, mut follow: Option<F
         .stderr(log_file)
         .spawn()
         .expect("run the build");
+    let mut stdin = child.stdin.take();
     let mut guard = ActiveChildGuard::arm(child.id());
     let status = loop {
-        if RECEIVED_SIGNAL.load(std::sync::atomic::Ordering::Acquire) != 0 {
+        if leap_sys::process::received_signal() != 0 {
             #[cfg(unix)]
             if guard.pgid > 0 {
-                unsafe { libc::kill(-guard.pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(guard.pgid, true);
             }
             let _ = child.wait();
             guard.disarm();
             check_received_signal();
         }
+        on_poll(&mut stdin);
         if let Some(f) = follow.as_mut() { f.pump(); }
         match child.try_wait().expect("wait for the build") {
             Some(status) => break status,
-            None => std::thread::sleep(std::time::Duration::from_millis(25)),
+            None => {
+                let delay = if stdin.is_some() { 5 } else { 25 };
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
         }
     };
+    on_poll(&mut stdin);
     if let Some(f) = follow.as_mut() { f.pump(); }
     guard.disarm();
     check_received_signal();
@@ -3978,19 +4389,58 @@ fn own_build(cmd: &mut Command) {
 pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)])
     -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
 {
+    let env: Vec<(String, Option<String>)> = env.iter().map(|(k, v)| ((*k).to_owned(), Some(v.clone()))).collect();
+    run_program(set, module, args, app, cwd, &env, false)
+}
+
+/// [`run_main`] with optional environment removals (`None` removes the variable).
+pub fn run_main_with_env(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(String, Option<String>)])
+    -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
+{
     run_program(set, module, args, app, cwd, env, false)
 }
 
 /// [`run_main`] of a program the user runs (`lake update`, a script driver, `lean --run`): its output, standard
 /// output and error both, printed to standard output as it writes it. Its exit status.
 pub fn run_main_live(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)]) -> i32 {
-    run_program(set, module, args, app, cwd, env, true).0
+    let env: Vec<(String, Option<String>)> = env.iter().map(|(k, v)| ((*k).to_owned(), Some(v.clone()))).collect();
+    run_program(set, module, args, app, cwd, &env, true).0
+}
+
+/// [`run_main`] with piped stdin and a poll callback so the parent can exchange data with the running program
+/// (`LakeOptions meta` writing metadata and then reading reached native libraries from stdin).
+fn run_program_interactive(
+    set: &Path,
+    module: &str,
+    args: &[String],
+    app: &Path,
+    cwd: &Path,
+    env: &[(&str, String)],
+    on_poll: impl FnMut(&mut Option<std::process::ChildStdin>),
+) -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>) {
+    let env: Vec<(String, Option<String>)> = env.iter().map(|(k, v)| ((*k).to_owned(), Some(v.clone()))).collect();
+    run_program_core(set, module, args, app, cwd, &env, false, true, on_poll)
 }
 
 /// [`run_main`]'s run, its output followed live when `live` ([`run_main_live`]).
-fn run_program(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)], live: bool)
+fn run_program(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(String, Option<String>)], live: bool)
     -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
 {
+    run_program_core(set, module, args, app, cwd, env, live, false, |_| {})
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_program_core(
+    set: &Path,
+    module: &str,
+    args: &[String],
+    app: &Path,
+    cwd: &Path,
+    env: &[(String, Option<String>)],
+    live: bool,
+    pipe_stdin: bool,
+    on_poll: impl FnMut(&mut Option<std::process::ChildStdin>),
+) -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>) {
     let temp = TempDir::new("leap-run");
     let dir = temp.path();
     // The program's module, named apart from every workspace's (`Leap` names leap's own).
@@ -4005,9 +4455,16 @@ fn run_program(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
     own_build(&mut build);
     build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--app-path").arg(app)
-        .arg("--run-main").args(args).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
+        .arg("--run-main").args(args).env_remove("LEAP_LEAN_PATH");
+    for (k, v) in env {
+        match v {
+            Some(v) => { build.env(k, v); }
+            None => { build.env_remove(k); }
+        }
+    }
     let follow = live.then(|| Follow { path: out.join("Leap.RunMain.run"), offset: 0 });
-    quiet_build(build.current_dir(cwd).stdin(Stdio::inherit()), &out, &dir.join("build.log"), follow);
+    let stdin = if pipe_stdin { Stdio::piped() } else { Stdio::inherit() };
+    quiet_build_with_poll(build.current_dir(cwd).stdin(stdin), &out, &dir.join("build.log"), follow, on_poll);
     let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(out.join("status.jsonl")).expect("the run's status").trim())
         .expect("the run's status row");
     if row["status"] != "built" {
@@ -4082,6 +4539,17 @@ fn cxx_runtime(objects: &[PathBuf]) -> Vec<&'static str> {
 /// - `lean --worker [ARGS...]`: LSP file worker
 /// - `lean --run FILE [ARG…]`: builds and runs FILE over the base set (for Lake target helpers)
 /// - `lean FILE`: elaborates FILE via leap
+fn run_lean_script(workspace_set: Option<&Path>, file: &str, rest: &[String]) -> i32 {
+    let source = std::fs::read_to_string(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+    let module = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_else(|| fail(&format!("{file}: not a Lean file"))).to_string();
+    let toolchain = toolchain_set();
+    use_toolchain(&toolchain);
+    let base = workspace_set.unwrap_or(&toolchain);
+    let set = program_set(base, "lean-run", &module, &source, &[]);
+    let leap = std::env::current_exe().expect("this executable");
+    run_main_live(&set, &module, rest, &leap, &std::env::current_dir().expect("the current directory"), &[])
+}
+
 pub fn lean_main(args: &[String]) -> i32 {
     if let Some(pos) = args.iter().position(|a| a == "--server") {
         let mut rest = Vec::with_capacity(args.len() - 1);
@@ -4098,13 +4566,7 @@ pub fn lean_main(args: &[String]) -> i32 {
     if let [run, file, rest @ ..] = args
         && run == "--run"
     {
-        let source = std::fs::read_to_string(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-        let module = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_else(|| fail(&format!("{file}: not a Lean file"))).to_string();
-        let base = toolchain_set();
-        use_toolchain(&base);
-        let set = program_set(&base, "lean-run", &module, &source, &[]);
-        let leap = std::env::current_exe().expect("this executable");
-        return run_main_live(&set, &module, rest, &leap, &std::env::current_dir().expect("the current directory"), &[]);
+        return run_lean_script(None, file, rest);
     }
     if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
         print_lean_shim_help();
@@ -4233,6 +4695,9 @@ fn plan_src_search_path(plan: Option<&Plan>) -> String {
                 }
             }
         }
+        // By path, whatever the order of the plan's modules: every file over the same packages has the same path (its
+        // language server's template is keyed by it), and a module's source is under one of them only.
+        dirs.sort();
     }
     for d in default_lean_src_dirs() {
         if seen.insert(d.clone()) {
@@ -4349,14 +4814,19 @@ fn try_workspace_plan_with_progress(
     }
     crate::build::lsp_env::lsp_phase("plan: cache miss");
     on_progress("Resolving workspace...");
+    let meta_out = ws.state.join(format!("meta-lsp-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&meta_out);
+    let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
     let mut args = vec![
-        String::from("plan"),
-        path.display().to_string(),
+        String::from("meta"),
+        meta_out.display().to_string(),
         ws.prefix.display().to_string(),
         ws.kept().display().to_string(),
+        String::new(),
+        String::new(),
     ];
     args.extend(targets.iter().cloned());
-    let (code, observed, output) = run_main(
+    let (code, mut observed, output) = run_main(
         &resolver,
         "LakeOptions",
         &args,
@@ -4364,20 +4834,33 @@ fn try_workspace_plan_with_progress(
         &ws.dir,
         &[on, ("LEAN_GITHASH", githash)],
     );
-    if !output.is_empty() && std::env::var_os("LEAP_VERBOSE").is_some() {
+    if !output.is_empty() && is_verbose() {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), &output);
     }
     if code != 0 {
+        let _ = std::fs::remove_file(&meta_out);
         return Err(format!(
             "Lake workspace resolution failed in {}: {}",
             ws.dir.display(),
             format_resolver_output(&output).trim()
         ));
     }
-    let plan = Plan::load(&path);
-    if let Some(observed) = observed {
+    let meta_bytes = std::fs::read(&meta_out).map_err(|e| format!("{}: {e}", meta_out.display()))?;
+    let _ = std::fs::remove_file(&meta_out);
+    let meta: crate::build::plan::WorkspaceMeta = serde_json::from_slice(&meta_bytes)
+        .map_err(|e| format!("{}: {e}", meta_out.display()))?;
+    let (plan, scanned_files) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
+    let json = serde_json::to_vec(&plan).expect("serialize build plan");
+    let tmp = path.with_extension(format!("json.tmp{}", std::process::id()));
+    std::fs::write(&tmp, &json).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(ref mut obs) = observed {
+        for file in scanned_files {
+            obs.read.insert(file.clone());
+            obs.real.insert(file);
+        }
         let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
-        plan_cache::store(&entry, path, &plan, &observed, &resolver_given(&resolver));
+        plan_cache::store(&entry, path, &plan, obs, &resolver_given(&resolver));
     }
     Ok(plan)
 }
@@ -4425,7 +4908,7 @@ fn run_lsp_dep_build(
             cancelled = true;
             #[cfg(unix)]
             if pgid > 0 {
-                unsafe { libc::kill(-pgid, libc::SIGKILL); }
+                let _ = leap_sys::process::kill(pgid, true);
             }
             let _ = child.kill();
             break;
@@ -4453,7 +4936,7 @@ fn run_lsp_dep_build(
         return Ok(());
     }
     if !status.success() {
-        if std::env::var_os("LEAP_VERBOSE").is_some() {
+        if is_verbose() {
             let _ = std::io::Write::write_all(&mut std::io::stderr(), out_buf.as_bytes());
             let _ = std::io::Write::write_all(&mut std::io::stderr(), err_buf.as_bytes());
         }
@@ -4561,7 +5044,8 @@ fn has_any_cached_artifact(
         let Some(imports) = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<Vec<_>>>() else {
             continue;
         };
-        let module_key = crate::build::user_cache::UserCache::key(&key, &m.name, &source, settings[&m.name].get(), &imports);
+        let module_key = crate::build::user_cache::UserCache::key(
+            &crate::build::user_cache::UserCache::module_key(&key, &m.name, &source, settings[&m.name].get()), &imports);
         if let Some(entry) = cache.lookup(&module_key, &m.file) {
             hashes.insert(&m.name, entry.artifact);
             return true;
@@ -4686,7 +5170,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         };
     }
     let ws = Workspace {
-        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(),
+        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(), inline_natives_done: std::cell::Cell::new(false), plan_store: Default::default(), pack_prewarm: Default::default(),
     };
 
     let rel_mod = file_path
@@ -5106,21 +5590,34 @@ mod tests {
     fn self_update_version_helpers_and_prune() {
         assert!(super::is_valid_release_tag("v0.1.0"));
         assert!(super::is_valid_release_tag("v0.1.1-rc1"));
+        assert!(super::is_valid_release_tag("4.35-0.6"));
+        assert!(super::is_valid_release_tag("4.36-0.6"));
+        assert!(super::is_valid_release_tag("4.36-0.10"));
+        assert!(super::is_valid_release_tag("4.36-0.7-rc1"));
         assert!(!super::is_valid_release_tag("0.1.0"));
+        assert!(!super::is_valid_release_tag("4.35-6"));
+        assert!(!super::is_valid_release_tag("4-0.6"));
         assert!(!super::is_valid_release_tag("dev"));
         assert!(!super::is_valid_release_tag("v0.1.0;rm -rf /"));
+        assert!(!super::is_valid_release_tag("4.35-0.6;rm -rf /"));
 
         assert!(super::is_newer_release("v0.1.1", "v0.1.0"));
         assert!(super::is_newer_release("v0.2.0", "v0.1.9"));
         assert!(super::is_newer_release("v0.1.1", "v0.1.1-rc1"));
-        assert!(!super::is_newer_release("v0.1.0", "v0.1.0"));
-        assert!(!super::is_newer_release("v0.1.0", "v0.1.1"));
+        assert!(super::is_newer_release("4.35-0.6", "v0.1.5"));
+        assert!(super::is_newer_release("4.35-0.7", "4.35-0.6"));
+        assert!(super::is_newer_release("4.35-0.10", "4.35-0.7"));
+        assert!(super::is_newer_release("4.36-0.6", "4.35-0.10"));
+        assert!(super::is_newer_release("4.36-0.7", "4.36-0.7-rc1"));
+        assert!(!super::is_newer_release("v0.1.5", "4.35-0.6"));
+        assert!(!super::is_newer_release("4.35-0.6", "4.35-0.6"));
+        assert!(!super::is_newer_release("4.35-0.6", "4.36-0.6"));
 
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
-        let parsed = super::parse_update_args(&s(&["--check", "--prune", "v0.1.2"])).unwrap();
+        let parsed = super::parse_update_args(&s(&["--check", "--prune", "4.36-0.6"])).unwrap();
         assert_eq!(
             parsed,
-            super::UpdateArgs { help: false, check: true, force: false, prune: true, tag: Some("v0.1.2".into()) }
+            super::UpdateArgs { help: false, check: true, force: false, prune: true, tag: Some("4.36-0.6".into()) }
         );
         assert!(super::parse_update_args(&s(&["--bogus"])).is_err());
         assert!(super::parse_update_args(&s(&["not-a-tag"])).is_err());
@@ -5141,50 +5638,102 @@ mod tests {
         let on_disk = { use std::os::unix::fs::MetadataExt; std::fs::metadata(r0.join("bin")).unwrap().blocks() * 512 };
         let links = tmp.path().join("cache-toolchains");
         std::fs::create_dir_all(&links).unwrap();
-        let (removed, freed) = super::prune_old_releases_in(tmp.path(), "v0.1.1", &links).unwrap();
+        let (removed, freed) = super::prune_old_releases_in(tmp.path(), &links).unwrap();
         assert_eq!(removed, 1);
         assert_eq!(freed, on_disk);
         assert!(!r0.exists());
         assert!(r1.exists());
     }
 
-    /// `--prune` in the layout with the Lean version in it keeps the release `current` points to, whatever the tag
-    /// the update targeted, removes the others across Lean versions (and the old layout's `releases/`), a Lean version
-    /// left empty, and the cache's toolchain links that pointed into a removed release.
+    /// `--prune` keeps the newest release of each Lean version and the release `current` points to, and removes the
+    /// others (and the old layout's `releases/`, but for current's), with the cache's toolchain links that pointed into
+    /// a removed release.
     #[cfg(unix)]
     #[test]
-    fn prune_keeps_the_release_current_points_to() {
+    fn prune_keeps_each_lean_versions_newest_and_current() {
         let tmp = super::TempDir::new("leap-prune-versions");
         let home = tmp.path();
         let release = |rel: &str| {
             let dir = home.join(rel);
             std::fs::create_dir_all(dir.join("toolchain")).unwrap();
-            std::fs::write(dir.join("metadata.json"), "{}").unwrap();
+            std::fs::create_dir_all(dir.join("bin")).unwrap();
+            std::fs::write(dir.join("bin/leap"), "").unwrap();
             dir
         };
-        let old = release("toolchains/4.35.0/v0.1.3");
-        let active = release("toolchains/4.35.0/v0.1.4");
-        let other_line = release("toolchains/4.37.0/v0.2.0");
+        let old = release("toolchains/4.35.0/v0.1.5");
+        let pinned = release("toolchains/4.35.0/4.35-0.6");
+        let newest = release("toolchains/4.35.0/4.35-0.10");
+        let other_old = release("toolchains/4.37.0/4.37-0.7-rc1");
+        let other_newest = release("toolchains/4.37.0/4.37-0.7");
         let legacy = release("releases/v0.1.2");
-        std::os::unix::fs::symlink("toolchains/4.35.0/v0.1.4", home.join("current")).unwrap();
+        std::os::unix::fs::symlink("toolchains/4.35.0/4.35-0.6", home.join("current")).unwrap();
         let links = home.join("cache-toolchains");
         std::fs::create_dir_all(&links).unwrap();
-        std::os::unix::fs::symlink(active.join("toolchain"), links.join("leanprover--lean4---v4.35.0")).unwrap();
-        std::os::unix::fs::symlink(other_line.join("toolchain"), links.join("leanprover--lean4---v4.37.0")).unwrap();
+        std::os::unix::fs::symlink(old.join("toolchain"), links.join("leanprover--lean4---v4.35.0")).unwrap();
+        std::os::unix::fs::symlink(other_newest.join("toolchain"), links.join("leanprover--lean4---v4.37.0")).unwrap();
         std::os::unix::fs::symlink(home.join("elsewhere"), links.join("leanprover--lean4---v4.34.0")).unwrap();
 
-        assert_eq!(super::installed_release_tag(home), Some("v0.1.4".into()));
-        // The update's target tag does not decide what stays: `current` does.
-        let (removed, _) = super::prune_old_releases_in(home, "v9.9.9", &links).unwrap();
+        assert_eq!(super::installed_toolchains(home), [
+            ("4.35.0".to_owned(), vec!["v0.1.5".to_owned(), "4.35-0.6".to_owned(), "4.35-0.10".to_owned()]),
+            ("4.37.0".to_owned(), vec!["4.37-0.7-rc1".to_owned(), "4.37-0.7".to_owned()]),
+        ]);
+        let (removed, _) = super::prune_old_releases_in(home, &links).unwrap();
         assert_eq!(removed, 3);
-        assert!(active.exists());
-        assert!(!old.exists() && !other_line.exists() && !legacy.exists());
-        assert!(!home.join("toolchains/4.37.0").exists() && !home.join("releases").exists());
-        assert!(links.join("leanprover--lean4---v4.35.0").exists());
-        assert!(std::fs::symlink_metadata(links.join("leanprover--lean4---v4.37.0")).is_err());
+        assert!(pinned.exists() && newest.exists() && other_newest.exists());
+        assert!(!old.exists() && !other_old.exists() && !legacy.exists() && !home.join("releases").exists());
+        assert!(std::fs::symlink_metadata(links.join("leanprover--lean4---v4.35.0")).is_err());
+        assert!(links.join("leanprover--lean4---v4.37.0").exists());
         // A link that pointed elsewhere is not the pruning's.
         assert!(std::fs::symlink_metadata(links.join("leanprover--lean4---v4.34.0")).is_ok());
-        assert_eq!(super::prune_old_releases_in(home, "v0.1.4", &links).unwrap().0, 0);
+        assert_eq!(super::prune_old_releases_in(home, &links).unwrap().0, 0);
+    }
+
+    /// `leap toolchain remove` takes a Lean version's releases and toolchain link; `current` moves to the newest
+    /// release of the newest Lean version left, and the only Lean version installed stays.
+    #[cfg(unix)]
+    #[test]
+    fn toolchain_remove_moves_current() {
+        let tmp = super::TempDir::new("leap-toolchain-remove");
+        let home = tmp.path();
+        for rel in ["toolchains/4.35.0/4.35-0.6", "toolchains/4.36.0/4.36-0.6", "toolchains/4.36.0/4.36-0.7", "toolchains/4.37.0/4.37-0.7"] {
+            std::fs::create_dir_all(home.join(rel).join("bin")).unwrap();
+            std::fs::create_dir_all(home.join(rel).join("toolchain")).unwrap();
+            std::fs::write(home.join(rel).join("bin/leap"), "").unwrap();
+        }
+        std::os::unix::fs::symlink("toolchains/4.37.0/4.37-0.7", home.join("current")).unwrap();
+        let links = home.join("cache-toolchains");
+        std::fs::create_dir_all(&links).unwrap();
+        std::os::unix::fs::symlink(home.join("toolchains/4.37.0/4.37-0.7/toolchain"), links.join("leanprover--lean4---v4.37.0")).unwrap();
+
+        super::remove_toolchain_in(home, "4.37.0", &links).unwrap();
+        assert!(!home.join("toolchains/4.37.0").exists());
+        assert_eq!(std::fs::read_link(home.join("current")).unwrap(), std::path::Path::new("toolchains/4.36.0/4.36-0.7"));
+        assert!(std::fs::symlink_metadata(links.join("leanprover--lean4---v4.37.0")).is_err());
+        // Another Lean version than current's goes without moving it.
+        super::remove_toolchain_in(home, "4.35.0", &links).unwrap();
+        assert_eq!(std::fs::read_link(home.join("current")).unwrap(), std::path::Path::new("toolchains/4.36.0/4.36-0.7"));
+        assert!(super::remove_toolchain_in(home, "4.36.0", &links).is_err());
+        assert!(home.join("toolchains/4.36.0/4.36-0.7").exists());
+        assert!(super::remove_toolchain_in(home, "4.35.0", &links).is_err());
+    }
+
+    #[test]
+    fn lean_versions_and_the_site_index() {
+        assert_eq!(super::parse_lean_version("4.35.0").as_deref(), Ok("4.35.0"));
+        assert_eq!(super::parse_lean_version("v4.36.0-rc1").as_deref(), Ok("4.36.0-rc1"));
+        assert_eq!(super::parse_lean_version("leanprover/lean4:v4.35.0").as_deref(), Ok("4.35.0"));
+        assert!(super::parse_lean_version("4.35").is_err());
+        assert!(super::parse_lean_version("../4.35.0").is_err());
+        assert!(super::parse_lean_version("nightly-2026-11-01").is_err());
+        assert!(super::lean_version_key("4.36.0-rc1") < super::lean_version_key("4.36.0"));
+        assert!(super::lean_version_key("4.9.0") < super::lean_version_key("4.10.0"));
+
+        let site = super::parse_versions("4.35.0 4.35-0.6 maintenance\n4.36.0 4.36-0.6 active\n").unwrap();
+        assert_eq!(site[0], super::SiteLine { lean: "4.35.0".into(), tag: "4.35-0.6".into(), status: "maintenance".into() });
+        assert_eq!(site[1], super::SiteLine { lean: "4.36.0".into(), tag: "4.36-0.6".into(), status: "active".into() });
+        assert!(super::parse_versions("4.35.0 v0.1.5 active\n").is_ok());
+        assert!(super::parse_versions("4.35.0 4.35-0.6\n").is_err());
+        assert!(super::parse_versions("v4.35.0 4.35-0.6 active\n").is_err());
     }
 
     #[test]
@@ -5371,5 +5920,34 @@ mod tests {
         assert_eq!(i, 1);
         assert!(opts.olean_only);
         assert!(!opts.no_olean);
+    }
+
+    #[test]
+    fn publish_program_dir_replaces_incomplete_resolver_entry() {
+        let root = std::env::temp_dir().join(format!("leap-resolver-publish-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let head = root.join("head.jsonl");
+        let parse = root.join("parse.jsonl");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+
+        // Simulate an incomplete cached resolver entry left behind without `set/format`.
+        let dir = root.join("resolver/abc123");
+        std::fs::create_dir_all(dir.join("set/artifacts")).unwrap();
+        std::fs::write(dir.join("set/modules.txt"), "").unwrap();
+        assert!(!crate::build::deps::DependencySet::is_complete(&dir.join("set")));
+
+        // Stage a complete program set and publish over the broken cache entry.
+        let work = crate::build::deps::sibling_temp(&dir, "tmp");
+        std::fs::create_dir_all(&work).unwrap();
+        crate::build::deps::empty(&head, &parse, &work.join("set"));
+        assert!(super::publish_program_dir(&work, &dir));
+        assert!(!work.exists());
+        assert!(crate::build::deps::DependencySet::is_complete(&dir.join("set")));
+        let loaded = crate::build::deps::DependencySet::load(&dir.join("set"));
+        assert!(loaded.modules.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

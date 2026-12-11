@@ -302,7 +302,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
             if m == b {
                 return true;
             }
-            if scope_key(names, m) != scope_key(names, b) {
+            if scope_key(names, m) != scope_key(names, b) && !same_hyg_base_different_ctx(names, m, b) {
                 return false;
             }
             return match self.binders_inv.get(&b) {
@@ -314,7 +314,15 @@ impl<'a, 'p> Renaming<'a, 'p> {
                 }
             };
         }
-        if self.binders_inv.contains_key(&b) {
+        if let Some(&x) = self.binders_inv.get(&b) {
+            // Stock's persistent instance cache can reuse an instance carrying an earlier declaration's quotation
+            // context hash while ours carries the current declaration's: two hygienic binders of stock's with the same
+            // base name and different quotation-context hashes may pair with one of ours.
+            if same_hyg_base_different_ctx(names, x, a) {
+                self.binders.insert(a, b);
+                self.trail.push(Undo::BinderMap(a));
+                return true;
+            }
             return false;
         }
         self.binders.insert(a, b);
@@ -356,8 +364,8 @@ impl<'a, 'p> Renaming<'a, 'p> {
     fn terms_in(&mut self, a: Expr, b: Expr, root: Option<(Name, Root)>) -> bool {
         let body = root.filter(|_| self.env.is_some());
         let mut visits: Vec<Visit> = Vec::new();
-        let mut todo = vec![(a, b, usize::MAX, None)];
-        while let Some((a, b, parent, step)) = todo.pop() {
+        let mut todo = vec![(a, b, usize::MAX, None, false)];
+        while let Some((a, b, parent, step, in_arg)) = todo.pop() {
             if !self.seen.insert((a, b)) {
                 continue;
             }
@@ -376,32 +384,33 @@ impl<'a, 'p> Renaming<'a, 'p> {
                 (E::Sort(u), E::Sort(v)) => self.level(u, v),
                 (E::Const(n, us), E::Const(m, vs)) => self.name(n, m) && self.levels(us, vs),
                 (E::App(f, x), E::App(g, y)) => {
-                    todo.extend([(f, g, at, Some(Step::Function)), (x, y, at, Some(Step::Argument))]);
+                    todo.extend([(f, g, at, Some(Step::Function), in_arg), (x, y, at, Some(Step::Argument), true)]);
                     true
                 }
                 (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) | (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) => {
-                    todo.extend([(t, s, at, Some(Step::Domain)), (e, f, at, Some(Step::Body))]);
-                    i == j && self.binder(n, m)
+                    todo.extend([(t, s, at, Some(Step::Domain), in_arg), (e, f, at, Some(Step::Body), in_arg)]);
+                    let const_in_arg = in_arg && !has_loose_bvar(ex, e, 0) && !has_loose_bvar(ex, f, 0);
+                    i == j && (const_in_arg || self.binder(n, m))
                 }
                 // Stock's exports write every `let` as dependent (`have`s included): the flag is not compared.
                 (E::Let(n, t, v, e, _), E::Let(m, s, w, f, _)) => {
-                    todo.extend([(t, s, at, Some(Step::LetType)), (v, w, at, Some(Step::LetValue)), (e, f, at, Some(Step::LetBody))]);
+                    todo.extend([(t, s, at, Some(Step::LetType), in_arg), (v, w, at, Some(Step::LetValue), in_arg), (e, f, at, Some(Step::LetBody), in_arg)]);
                     self.binder(n, m)
                 }
                 (E::Nat(x), E::Nat(y)) => x == y,
                 (E::BigNat(i), E::BigNat(j)) => ex.bignats[i as usize] == ex.bignats[j as usize],
                 (E::Str(i), E::Str(j)) => ex.strs[i as usize] == ex.strs[j as usize],
                 (E::Proj(n, i, e), E::Proj(m, j, f)) => {
-                    todo.push((e, f, at, Some(Step::Projected)));
+                    todo.push((e, f, at, Some(Step::Projected), in_arg));
                     ex.proj_index_eq(i, j) && self.name(n, m)
                 }
                 // Up to metadata, as the kernel compares (stock's exports keep only `@&` annotations).
                 (E::MData(_, e), _) => {
-                    todo.push((e, b, at, None));
+                    todo.push((e, b, at, None, in_arg));
                     true
                 }
                 (_, E::MData(_, f)) => {
-                    todo.push((a, f, at, Some(Step::Annotated)));
+                    todo.push((a, f, at, Some(Step::Annotated), in_arg));
                     true
                 }
                 _ => false,
@@ -923,8 +932,8 @@ pub(crate) struct RecordRenaming {
 impl RecordRenaming {
     pub(crate) fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
         let arrays = pairs.iter().map(|&(a, b)| {
-            let serde_json::Value::Array(key) = crate::run::name_json(names, a) else { unreachable!("a name array"); };
-            (key, crate::run::name_json(names, b))
+            let serde_json::Value::Array(key) = crate::name::name_json(names, a) else { unreachable!("a name array"); };
+            (key, crate::name::name_json(names, b))
         }).collect();
         let spelling = |n| crate::pretty::names::to_string_escaped(names, n);
         let heads = pairs.iter().map(|&(a, b)| (spelling(a), spelling(b))).collect();
@@ -990,7 +999,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
     let to = RecordRenaming::new(names, &r.renamed);
     let kinds = std::cell::RefCell::new(std::mem::take(&mut r.record_kinds));
     let set = |s: &str, side: usize| -> FxHashMap<String, usize> {
-        let json = |ns: &[Name]| -> FxHashSet<String> { ns.iter().map(|&n| canonical(&crate::run::name_json(names, n))).collect() };
+        let json = |ns: &[Name]| -> FxHashSet<String> { ns.iter().map(|&n| canonical(&crate::name::name_json(names, n))).collect() };
         let one_sided = json(&r.one_sided[side]);
         let namespaces: FxHashSet<&String> = r.aux_namespaces[side].iter().collect();
         let mut m = FxHashMap::default();
@@ -1074,7 +1083,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
 /// The namespaces `addDecl` registers for a declaration `n` (canonical name arrays): the proper prefixes of its user
 /// name (`privateToUserName`).
 fn namespaces_of(names: &crate::name::Names, n: Name) -> Vec<String> {
-    let serde_json::Value::Array(parts) = crate::run::name_json(names, n) else { unreachable!("a name array") };
+    let serde_json::Value::Array(parts) = crate::name::name_json(names, n) else { unreachable!("a name array") };
     let user = if parts.first().and_then(|p| p.as_str()) == Some("_private") {
         parts.iter().position(|p| p.is_u64()).map_or(&parts[..], |i| &parts[i + 1..])
     } else {
@@ -1092,6 +1101,41 @@ fn scope_key(names: &crate::name::Names, n: Name) -> Option<String> {
     let s = names.display(n).to_string();
     let i = s.rfind("._hyg.")?;
     Some(s[..i + 5].to_string())
+}
+
+/// Whether `e` mentions loose bound variable `idx`.
+fn has_loose_bvar(ex: &crate::expr::Exprs, e: Expr, idx: u32) -> bool {
+    let mut stack = vec![(e, idx)];
+    let mut seen = FxHashSet::default();
+    while let Some((x, k)) = stack.pop() {
+        if !seen.insert((x, k)) {
+            continue;
+        }
+        match ex.get(x) {
+            E::BVar(i) => if i == k { return true; }
+            E::App(f, a) => { stack.push((f, k)); stack.push((a, k)); }
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => { stack.push((t, k)); stack.push((b, k + 1)); }
+            E::Let(_, t, v, b, _) => { stack.push((t, k)); stack.push((v, k)); stack.push((b, k + 1)); }
+            E::MData(_, b) | E::Proj(_, _, b) => stack.push((b, k)),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether two macro-scoped names share their user-visible base name but come from different quotation contexts
+/// (`base._@.<mod>.<hash>._hygCtx.…` with different `<mod>.<hash>`).
+fn same_hyg_base_different_ctx(names: &crate::name::Names, a: Name, b: Name) -> bool {
+    let split = |n: Name| -> Option<(String, String)> {
+        let s = names.display(n).to_string();
+        let (base, rest) = s.split_once("._@.")?;
+        let (ctx, _) = rest.split_once("._hygCtx.")?;
+        Some((base.to_string(), ctx.to_string()))
+    };
+    match (split(a), split(b)) {
+        (Some((b1, c1)), Some((b2, c2))) => b1 == b2 && c1 != c2,
+        _ => false,
+    }
 }
 
 /// Whether record `v` mentions a name of `names` (as canonical name arrays).
@@ -1137,7 +1181,7 @@ pub fn visibility(m: &crate::meta::Meta, consts: &[&Const]) -> serde_json::Value
     let (mut absent, mut axioms, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
     for c in consts {
         let form = m.env.index_of(c.name).and_then(|i| modules.exported_form(current, i));
-        let n = crate::run::name_json(&m.st.names, c.name);
+        let n = crate::name::name_json(&m.st.names, c.name);
         match form {
             Some(Exported::Absent) => absent.push(n),
             Some(Exported::Axiom) => axioms.push(n),
@@ -1152,7 +1196,7 @@ pub fn visibility(m: &crate::meta::Meta, consts: &[&Const]) -> serde_json::Value
 pub fn parser_entries(names: &crate::name::Names, module: &crate::parse::state::Module) -> serde_json::Value {
     use crate::parse::{engine::Behavior, state::Entry};
     use serde_json::json;
-    let n = |n| crate::run::name_json(names, n);
+    let n = |n| crate::name::name_json(names, n);
     let entry = |(scope, e): &(Option<Name>, Entry)| {
         let mut v = match e {
             Entry::Token(t) => json!({"token": t.as_str()}),
@@ -1183,7 +1227,7 @@ pub fn incompatibility(st: &Store, stock: &[Const], ours: &[Const], r: &Report, 
         let module = v["module"].as_bool().expect("a visibility record");
         let mut out = Vec::new();
         for c in cs {
-            let n = canonical(&crate::run::name_json(&st.names, c.name));
+            let n = canonical(&crate::name::name_json(&st.names, c.name));
             let form = match () {
                 _ if unknown.contains(&n) => return None,
                 _ if !module => Exported::AsIs,
@@ -1264,119 +1308,88 @@ fn first_difference(st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
     first_difference_go(st, a, b, &mut FxHashMap::default(), &mut FxHashMap::default())
 }
 
-/// A structural diagnostic under the module contract, or the corpus's binder-insensitive contract.
-/// Paths address expression constructors; metadata wrappers do not change the path.
-pub fn term_difference(stock: &[u8], ours: &[u8], selector: &str, corpus: Option<&std::path::Path>) -> serde_json::Value {
-    let (st, env)=match corpus {
-        Some(path)=> {let (st,env,_)=crate::env::load(path);(st,env)},
-        None=>(Store::empty(),crate::env::Env::new(vec![])),
-    };
-    term_difference_in(st,&env,stock,ours,selector,corpus.is_some())
-}
-
-fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours: &[u8], selector: &str, corpus: bool) -> serde_json::Value {
+/// A structural diagnostic under the module contract. Paths address expression constructors; metadata wrappers do not
+/// change the path.
+pub fn term_difference(stock: &[u8], ours: &[u8], selector: &str) -> serde_json::Value {
     use serde_json::json;
-    let (st, s) = crate::ingest::read_module(st, stock);
+    let (st, s) = crate::ingest::read_module(Store::empty(), stock);
     let (mut st, o) = crate::ingest::read_module(st, ours);
     let (sn, on) = selector.split_once('=').unwrap_or((selector, selector));
     let parse = |st: &mut Store, s: &str| s.split('.').fold(Name::ANON, |n, p| match p.parse::<u64>() {
         Ok(k) => st.names.num(n, k), Err(_) => st.names.str(n, p),
     });
     let (sn, on) = (parse(&mut st, sn), parse(&mut st, on));
-    let stock_by_name:FxHashMap<Name,&Const>=reference.since(&st, 0).chain(s.iter()).map(|c|(c.name,c)).collect();
+    let stock_by_name:FxHashMap<Name,&Const>=s.iter().map(|c|(c.name,c)).collect();
     let ours_by_name:FxHashMap<Name,&Const>=o.iter().map(|c|(c.name,c)).collect();
     if !stock_by_name.contains_key(&sn) || !ours_by_name.contains_key(&on) {
         return json!({"error":"declaration is not in both diagnostic modules", "selector":selector});
     }
-    let free=if corpus {Default::default()} else {[free_proofs(&st,&s),free_proofs(&st,&o)]};
+    let free=[free_proofs(&st,&s),free_proofs(&st,&o)];
     let consts=Default::default();
     let mut rn=Renaming::new(&st,&stock_by_name,&consts,&free,None);
-    if !corpus {
-        for (x,y) in declarations(&st,&s,&o,&[],None).renamed {rn.name(x,y);}
-    }
+    for (x,y) in declarations(&st,&s,&o,&[],None).renamed {rn.name(x,y);}
     rn.map.insert(sn,on);
     rn.inv.insert(on,sn);
-    let local:FxHashSet<Name>=ours_by_name.keys().copied().collect();
-    let mut pending=vec![(sn,on)];
-    let mut queued:FxHashSet<(Name,Name)>=pending.iter().copied().collect();
-    let mut next=0;
-    while next<pending.len() {
-        let (a,b)=(stock_by_name[&pending[next].0],ours_by_name[&pending[next].1]);
-        next+=1;
-        if a.lparams!=b.lparams {
-            let names=|ps:&[Name]| ps.iter().map(|&n|st.names.display(n)).collect::<Vec<_>>().join(", ");
-            return json!({"field":"universe parameters","path":["universeParameters"],"reason":"universe parameter list",
-                "stockDeclaration":st.names.display(a.name),"nativeDeclaration":st.names.display(b.name),
-                "stock":names(&a.lparams),"native":names(&b.lparams),"stockShape":"","nativeShape":""});
+    let (a,b)=(stock_by_name[&sn],ours_by_name[&on]);
+    if a.lparams!=b.lparams {
+        let names=|ps:&[Name]| ps.iter().map(|&n|st.names.display(n)).collect::<Vec<_>>().join(", ");
+        return json!({"field":"universe parameters","path":["universeParameters"],"reason":"universe parameter list",
+            "stockDeclaration":st.names.display(a.name),"nativeDeclaration":st.names.display(b.name),
+            "stock":names(&a.lparams),"native":names(&b.lparams),"stockShape":"","nativeShape":""});
+    }
+    rn.seen.clear();rn.binders.clear();rn.binders_inv.clear();
+    let mut path=vec!["type".to_string()];
+    let found=locate_term(&mut rn,a.ty,b.ty,&mut path).or_else(|| {
+        match (&a.kind,&b.kind) {
+            (Kind::Def {value:x,..},Kind::Def {value:y,..}) | (Kind::Opaque {value:x,..},Kind::Opaque {value:y,..})=> {
+                path[0]="value".into();
+                rn.in_value=true;
+                let found=locate_term(&mut rn,*x,*y,&mut path);
+                rn.in_value=false;
+                found
+            },
+            _=>None,
         }
-        rn.seen.clear();rn.binders.clear();rn.binders_inv.clear();
-        let mut path=vec!["type".to_string()];
-        let found=locate_term(&mut rn,a.ty,b.ty,corpus,&local,&mut path).or_else(|| {
-            match (&a.kind,&b.kind) {
-                (Kind::Def {value:x,..},Kind::Def {value:y,..}) | (Kind::Opaque {value:x,..},Kind::Opaque {value:y,..})=> {
-                    path[0]="value".into();
-                    rn.in_value=true;
-                    let found=locate_term(&mut rn,*x,*y,corpus,&local,&mut path);
-                    rn.in_value=false;
-                    found
-                },
-                _=>None,
-            }
-        });
-        if let Some((x,y,reason))=found {
-            return json!({"field":path[0],"path":path,"reason":reason,
-                "stockDeclaration":st.names.display(a.name),"nativeDeclaration":st.names.display(b.name),
-                "stock":show_expr(&st,x,24),"native":show_expr(&st,y,24),
-                "stockShape":term_shape(&st,x,12,&|_|None),"nativeShape":term_shape(&st,y,12,&|_|None)});
-        }
-        if corpus {
-            let mut pairs:Vec<_>=rn.map.iter().filter_map(|(&x,&y)| (stock_by_name.contains_key(&x) && local.contains(&y)).then_some((x,y))).collect();
-            pairs.extend(o.iter().filter(|c|!auxiliary(&st.names,c.name) && !rn.inv.contains_key(&c.name) && stock_by_name.contains_key(&c.name)).map(|c|(c.name,c.name)));
-            pairs.sort_by_key(|&(x,_)|st.names.display(x));
-            for pair in pairs {if queued.insert(pair) {pending.push(pair);}}
-        }
+    });
+    if let Some((x,y,reason))=found {
+        return json!({"field":path[0],"path":path,"reason":reason,
+            "stockDeclaration":st.names.display(a.name),"nativeDeclaration":st.names.display(b.name),
+            "stock":show_expr(&st,x,24),"native":show_expr(&st,y,24),
+            "stockShape":term_shape(&st,x,12,&|_|None),"nativeShape":term_shape(&st,y,12,&|_|None)});
     }
     serde_json::Value::Null
 }
 
-fn diagnostic_name(r:&mut Renaming<'_, '_>, a:Name, b:Name, corpus:bool, local:&FxHashSet<Name>)->bool {
-    if !corpus {return r.name(a,b)}
-    if let Some(&mapped)=r.map.get(&a) {return mapped==b}
-    if a!=b && !(local.contains(&b) && auxiliary(&r.st.names,a) && auxiliary(&r.st.names,b)) {return false}
-    if r.inv.get(&b).is_some_and(|&other|other!=a) {return false}
-    r.map.insert(a,b);r.inv.insert(b,a);true
-}
-
-fn locate_term(r: &mut Renaming<'_, '_>, a: Expr, b: Expr, corpus: bool, local: &FxHashSet<Name>, path: &mut Vec<String>) -> Option<(Expr, Expr, &'static str)> {
+fn locate_term(r: &mut Renaming<'_, '_>, a: Expr, b: Expr, path: &mut Vec<String>) -> Option<(Expr, Expr, &'static str)> {
     if !r.seen.insert((a,b)) { return None }
     if r.aux_proof(a,0).is_some() && r.aux_proof(b,1).is_some() { return None }
     let mut children = Vec::new();
     let reason = match (r.st.get(a),r.st.get(b)) {
-        (E::MData(_,x),_) => return locate_term(r,x,b,corpus,local,path),
-        (_,E::MData(_,y)) => return locate_term(r,a,y,corpus,local,path),
+        (E::MData(_,x),_) => return locate_term(r,x,b,path),
+        (_,E::MData(_,y)) => return locate_term(r,a,y,path),
         (E::BVar(i),E::BVar(j)) | (E::FVar(i),E::FVar(j)) | (E::MVar(i),E::MVar(j)) => (i!=j).then_some("variable"),
-        (E::Sort(x),E::Sort(y)) => (if corpus {x!=y} else {!r.level(x,y)}).then_some("universe level"),
-        (E::Const(n,x),E::Const(m,y)) => if !diagnostic_name(r,n,m,corpus,local) { Some("constant name or sharing") } else { (if corpus {r.st.lv.list_get(x)!=r.st.lv.list_get(y)} else {!r.levels(x,y)}).then_some("universe arguments") },
+        (E::Sort(x),E::Sort(y)) => (!r.level(x,y)).then_some("universe level"),
+        (E::Const(n,x),E::Const(m,y)) => if !r.name(n,m) { Some("constant name or sharing") } else { (!r.levels(x,y)).then_some("universe arguments") },
         (E::App(f,x),E::App(g,y)) => { children.extend([("function",f,g),("argument",x,y)]); None },
         (E::Lam(n,i,t,x),E::Lam(m,j,s,y)) | (E::Pi(n,i,t,x),E::Pi(m,j,s,y)) => {
-            if !corpus && i!=j { Some("binder info") }
-            else if !corpus && !r.binder(n,m) { Some("binder name or sharing") }
+            if i!=j { Some("binder info") }
+            else if !r.binder(n,m) { Some("binder name or sharing") }
             else { children.extend([("binderType",t,s),("body",x,y)]); None }
         },
         (E::Let(n,t,v,x,_),E::Let(m,s,w,y,_)) => {
-            if !corpus && !r.binder(n,m) { Some("binder name or sharing") }
+            if !r.binder(n,m) { Some("binder name or sharing") }
             else { children.extend([("binderType",t,s),("boundValue",v,w),("body",x,y)]); None }
         },
         (E::Nat(x),E::Nat(y)) => (x!=y).then_some("literal"),
         (E::BigNat(x),E::BigNat(y)) => (r.st.ex.bignats[x as usize]!=r.st.ex.bignats[y as usize]).then_some("literal"),
         (E::Str(x),E::Str(y)) => (r.st.ex.strs[x as usize]!=r.st.ex.strs[y as usize]).then_some("literal"),
-        (E::Proj(n,i,x),E::Proj(m,j,y)) => if !r.st.ex.proj_index_eq(i, j) || (if corpus {n!=m} else {!r.name(n,m)}) { Some("projection") } else { children.push(("structure",x,y)); None },
+        (E::Proj(n,i,x),E::Proj(m,j,y)) => if !r.st.ex.proj_index_eq(i, j) || !r.name(n,m) { Some("projection") } else { children.push(("structure",x,y)); None },
         _ => Some("expression constructor"),
     };
     if let Some(reason)=reason { return Some((a,b,reason)) }
     for (label,x,y) in children {
         path.push(label.into());
-        if let Some(found)=locate_term(r,x,y,corpus,local,path) { return Some(found) }
+        if let Some(found)=locate_term(r,x,y,path) { return Some(found) }
         path.pop();
     }
     None
@@ -1765,46 +1778,10 @@ mod diagnostic_tests {
         let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&constant(x)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&constant(y)],&FxHashMap::default());
-        let d=term_difference(&stock,&ours,"definition",None);
+        let d=term_difference(&stock,&ours,"definition");
         assert_eq!(d["path"],serde_json::json!(["value","body","argument"]));
         assert_eq!(d["stock"],"1");
         assert_eq!(d["native"],"2");
-    }
-
-    #[test]
-    fn corpus_term_diagnostic_uses_the_corpus_binder_contract() {
-        let mut st=Store::empty();
-        let n=st.names.of("definition");
-        let prop=st.prop();
-        let body=st.bvar(0);
-        let a=st.names.of("x");
-        let b=st.names.of("y");
-        let x=st.lam(a,crate::expr::BI::Default,prop,body);
-        let y=st.lam(b,crate::expr::BI::Implicit,prop,body);
-        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },unsafe_:false};
-        let stock=crate::build::write::Writer::module(&st,&[&constant(x)],&FxHashMap::default());
-        let ours=crate::build::write::Writer::module(&st,&[&constant(y)],&FxHashMap::default());
-        assert_eq!(term_difference(&stock,&ours,"definition",None)["path"],serde_json::json!(["value"]));
-        assert!(term_difference_in(Store::empty(),&crate::env::Env::new(vec![]),&stock,&ours,"definition",true).is_null());
-    }
-
-    #[test]
-    fn corpus_term_diagnostic_checks_referenced_auxiliary_statements() {
-        let mut st=Store::empty();
-        let n=st.names.of("definition");
-        let proof=st.names.str(n,"_proof_1");
-        let prop=st.prop();
-        let one=st.lv.of_nat(1);
-        let sort=st.sort(one);
-        let value=st.cnst(proof,&[]);
-        let root=Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },unsafe_:false};
-        let theorem=|ty| Const {name:proof,lparams:vec![],ty,kind:Kind::Thm { value:prop.into(), all: crate::env::Block::Alone },unsafe_:false};
-        let stock=crate::build::write::Writer::module(&st,&[&root,&theorem(prop)],&FxHashMap::default());
-        let ours=crate::build::write::Writer::module(&st,&[&root,&theorem(sort)],&FxHashMap::default());
-        let d=term_difference_in(Store::empty(),&crate::env::Env::new(vec![]),&stock,&ours,"definition",true);
-        assert_eq!(d["nativeDeclaration"],"definition._proof_1");
-        assert_eq!(d["path"],serde_json::json!(["type"]));
-        assert!(term_difference(&stock,&ours,"definition",None).is_null());
     }
 
     #[test]
@@ -1834,6 +1811,11 @@ mod diagnostic_tests {
         let [p, s, q, r, other] = [p, s, q, r, other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
         let [shared, distinct, split, collapsed, foreign] = [(p, p), (p, s), (q, r), (q, q), (q, other)].map(|(f, a)| st.app(f, a));
         let t = st.names.of("t");
+        let c1 = st.names.of("x._@.Mod.111._hygCtx._hyg.19");
+        let c2 = st.names.of("x._@.Mod.222._hygCtx._hyg.19");
+        let c1_other = st.names.of("x._@.Mod.111._hygCtx._hyg.20");
+        let [l1, l2, l1_other] = [c1, c2, c1_other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
+        let [ctx_same, ctx_diff, ctx_one] = [(l1, l2), (l1, l1_other), (l1, l1)].map(|(f, a)| st.app(f, a));
         let axiom = |ty| Const { name: t, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
         let differs = |stock, ours| declarations(&st, &[axiom(stock)], &[axiom(ours)], &[], None).first_difference(&st.names);
         // One of stock's, ours split by their last macro scope: the same.
@@ -1841,6 +1823,10 @@ mod diagnostic_tests {
         // Two of stock's as one of ours, or ours of another name: different.
         assert!(differs(distinct, collapsed).is_some());
         assert!(differs(shared, foreign).is_some());
+        // Two of stock's from different quotation contexts (e.g., persistent instance cache reuse across
+        // declarations) with the same base name may pair with one of ours.
+        assert_eq!(differs(ctx_same, ctx_one), None);
+        assert!(differs(ctx_diff, ctx_one).is_some());
     }
 
     /// An environment in which the argument of a value's root application is a proof, with the heights of the

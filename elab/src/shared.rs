@@ -52,11 +52,19 @@ impl<T, A> FromIterator<A> for Shared<T> where T: FromIterator<A> {
     fn from_iter<I: IntoIterator<Item = A>>(iter: I) -> Self { T::from_iter(iter).into() }
 }
 
-/// A flat immutable prefix and a persistent append tail for declaration-time environment snapshots.
+const APPEND_CHUNK_SHIFT: usize = 10;
+const APPEND_CHUNK_LEN: usize = 1 << APPEND_CHUNK_SHIFT;
+const APPEND_CHUNK_MASK: usize = APPEND_CHUNK_LEN - 1;
+
+/// A flat immutable prefix plus fixed-size 1024-element copy-on-write chunks and an open tail for O(1) indexing and
+/// O(1) declaration-time environment snapshots without RRB tree traversal.
 #[derive(Clone)]
 pub struct AppendVec<T: Clone> {
     base: Shared<Vec<T>>,
-    tail: im::Vector<T>,
+    /// Frozen full chunks of exactly `APPEND_CHUNK_LEN` elements each.
+    chunks: Shared<Vec<Shared<Vec<T>>>>,
+    /// Open tail with `tail.len() < APPEND_CHUNK_LEN`.
+    tail: Shared<Vec<T>>,
 }
 
 impl<T: Clone> Default for AppendVec<T> {
@@ -64,42 +72,120 @@ impl<T: Clone> Default for AppendVec<T> {
 }
 
 impl<T: Clone> From<Vec<T>> for AppendVec<T> {
-    fn from(base: Vec<T>) -> Self { Self { base: base.into(), tail: im::Vector::new() } }
+    fn from(base: Vec<T>) -> Self {
+        Self { base: base.into(), chunks: Vec::new().into(), tail: Vec::new().into() }
+    }
 }
 impl<T: Clone> AppendVec<T> {
-    pub fn len(&self) -> usize { self.base.len() + self.tail.len() }
-    pub fn is_empty(&self) -> bool { self.base.is_empty() && self.tail.is_empty() }
-    pub fn get(&self, i: usize) -> Option<&T> {
-        if i < self.base.len() { self.base.get(i) } else { self.tail.get(i - self.base.len()) }
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.base.len() + (self.chunks.len() << APPEND_CHUNK_SHIFT) + self.tail.len()
     }
-    pub fn push(&mut self, value: T) { self.tail.push_back(value); }
-    pub fn iter(&self) -> impl Iterator<Item = &T> { self.base.iter().chain(self.tail.iter()) }
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> { self.base.iter_mut().chain(self.tail.iter_mut()) }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.base.is_empty() && self.chunks.is_empty() && self.tail.is_empty()
+    }
+    #[inline]
+    pub fn get(&self, i: usize) -> Option<&T> {
+        let b = self.base.len();
+        if i < b {
+            return self.base.get(i);
+        }
+        let j = i - b;
+        let c = j >> APPEND_CHUNK_SHIFT;
+        let n = self.chunks.len();
+        if c < n {
+            self.chunks[c].get(j & APPEND_CHUNK_MASK)
+        } else if c == n {
+            self.tail.get(j & APPEND_CHUNK_MASK)
+        } else {
+            None
+        }
+    }
+    #[inline]
+    pub fn push(&mut self, value: T) {
+        self.tail.push(value);
+        if self.tail.len() == APPEND_CHUNK_LEN {
+            let full = std::mem::take(&mut self.tail);
+            self.chunks.push(full);
+        }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        self.base.iter().chain(self.chunks.iter().flat_map(|c| c.iter())).chain(self.tail.iter())
+    }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.base.iter_mut().chain(self.chunks.iter_mut().flat_map(|c| c.iter_mut())).chain(self.tail.iter_mut())
+    }
     pub fn pop(&mut self) -> Option<T> {
-        if self.tail.is_empty() { self.base.pop() } else { self.tail.pop_back() }
+        if let Some(v) = self.tail.pop() {
+            return Some(v);
+        }
+        if let Some(mut last) = self.chunks.pop() {
+            let v = last.pop();
+            self.tail = last;
+            return v;
+        }
+        self.base.pop()
     }
     pub fn truncate(&mut self, len: usize) {
         if len >= self.len() { return; }
-        if len < self.base.len() {
+        let b = self.base.len();
+        if len < b {
             self.base.truncate(len);
+            self.chunks.clear();
+            self.tail.clear();
+        } else if len == b {
+            self.chunks.clear();
             self.tail.clear();
         } else {
-            self.tail.truncate(len - self.base.len());
+            let rem = len - b;
+            let full = rem >> APPEND_CHUNK_SHIFT;
+            let tail_len = rem & APPEND_CHUNK_MASK;
+            if full < self.chunks.len() {
+                if tail_len == 0 {
+                    self.chunks.truncate(full);
+                    self.tail.clear();
+                } else {
+                    let mut new_tail = self.chunks[full].clone();
+                    new_tail.truncate(tail_len);
+                    self.chunks.truncate(full);
+                    self.tail = new_tail;
+                }
+            } else {
+                self.tail.truncate(tail_len);
+            }
         }
     }
 }
 impl<T: Clone> std::ops::Index<usize> for AppendVec<T> {
     type Output = T;
+    #[inline]
     fn index(&self, i: usize) -> &T { self.get(i).expect("environment vector index") }
 }
 impl<T: Clone> std::ops::IndexMut<usize> for AppendVec<T> {
+    #[inline]
     fn index_mut(&mut self, i: usize) -> &mut T {
-        if i < self.base.len() { &mut self.base[i] } else { &mut self.tail[i - self.base.len()] }
+        let b = self.base.len();
+        if i < b {
+            return &mut self.base[i];
+        }
+        let j = i - b;
+        let c = j >> APPEND_CHUNK_SHIFT;
+        if c < self.chunks.len() {
+            &mut self.chunks[c][j & APPEND_CHUNK_MASK]
+        } else {
+            &mut self.tail[j & APPEND_CHUNK_MASK]
+        }
     }
 }
 impl<T: Clone + serde::Serialize> serde::Serialize for AppendVec<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.base.iter().chain(self.tail.iter()))
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.len()))?;
+        for item in self.iter() {
+            seq.serialize_element(item)?;
+        }
+        seq.end()
     }
 }
 impl<'de, T: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for AppendVec<T> {
@@ -268,6 +354,12 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
 #[derive(Clone)]
 pub struct LayeredSet<K>(LayeredMap<K, ()>);
 
+pub struct LayeredSetIdentity<K: Clone + Eq + std::hash::Hash> {
+    base: std::rc::Weak<rustc_hash::FxHashMap<K, ()>>,
+    changes: im::HashMap<K, Option<Rc<()>>, rustc_hash::FxBuildHasher>,
+    len: usize,
+}
+
 impl<K: Clone + Eq + std::hash::Hash> Default for LayeredSet<K> {
     fn default() -> Self { Self(LayeredMap::default()) }
 }
@@ -279,6 +371,17 @@ impl<K: Clone + Eq + std::hash::Hash> From<rustc_hash::FxHashSet<K>> for Layered
 impl<K: Clone + Eq + std::hash::Hash> LayeredSet<K> {
     /// Freeze the zygote's entries for a forked lane: inserts go into the lane's own layer.
     pub fn freeze_for_lane(&mut self) { self.0.freeze_for_lane(); }
+    /// Identity of this set's current state (pointer-stable without ABA while the underlying tables live).
+    pub fn identity(&self) -> LayeredSetIdentity<K> {
+        LayeredSetIdentity {
+            base: Rc::downgrade(&self.0.base),
+            changes: self.0.changes.clone(),
+            len: self.0.len,
+        }
+    }
+    pub fn same_identity(&self, id: &LayeredSetIdentity<K>) -> bool {
+        self.0.len == id.len && id.base.ptr_eq(&Rc::downgrade(&self.0.base)) && self.0.changes.ptr_eq(&id.changes)
+    }
     /// Leave spare buckets for failed lookups before sharing imported metadata.
     pub fn reserve_imported(&mut self) { self.0.reserve_imported(); }
     /// Whether `key` was not in the set.
@@ -336,6 +439,170 @@ impl<K: Clone + Eq + std::hash::Hash + serde::Serialize, V: Clone + serde::Seria
 impl<'de, K: Clone + Eq + std::hash::Hash + serde::Deserialize<'de>, V: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for LayeredMap<K, V> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         rustc_hash::FxHashMap::<K, V>::deserialize(deserializer).map(Self::from)
+    }
+}
+
+#[inline(always)]
+fn name_bit_has(bits: &[u64], n: crate::name::Name) -> bool {
+    let idx = n.0 as usize;
+    let w = idx >> 6;
+    w < bits.len() && (bits[w] & (1u64 << (idx & 63))) != 0
+}
+
+#[inline]
+fn name_bit_set(bits: &mut Rc<Vec<u64>>, n: crate::name::Name) {
+    let idx = n.0 as usize;
+    let w = idx >> 6;
+    let bit = 1u64 << (idx & 63);
+    if w < bits.len() && (bits[w] & bit) != 0 {
+        return;
+    }
+    let v = Rc::make_mut(bits);
+    if w >= v.len() {
+        v.resize(w + 1, 0);
+    }
+    v[w] |= bit;
+}
+
+fn name_bits_from(keys: impl Iterator<Item = crate::name::Name>) -> Rc<Vec<u64>> {
+    let mut v: Vec<u64> = Vec::new();
+    for n in keys {
+        let idx = n.0 as usize;
+        let w = idx >> 6;
+        if w >= v.len() {
+            v.resize(w + 1, 0);
+        }
+        v[w] |= 1u64 << (idx & 63);
+    }
+    Rc::new(v)
+}
+
+/// A [`LayeredMap`] keyed by [`Name`] with a conservative dense bitset pre-filter (~75 KiB for 600K names),
+/// rejecting the common ~98% miss probes in one bit test without hashing or probing the underlying `FxHashMap`.
+#[derive(Clone)]
+pub struct NameBitMap<V> {
+    map: LayeredMap<crate::name::Name, V>,
+    bits: Rc<Vec<u64>>,
+}
+
+impl<V: Clone> Default for NameBitMap<V> {
+    fn default() -> Self {
+        Self { map: LayeredMap::default(), bits: Rc::new(Vec::new()) }
+    }
+}
+
+impl<V: Clone> From<rustc_hash::FxHashMap<crate::name::Name, V>> for NameBitMap<V> {
+    fn from(base: rustc_hash::FxHashMap<crate::name::Name, V>) -> Self {
+        let bits = name_bits_from(base.keys().copied());
+        Self { map: LayeredMap::from(base), bits }
+    }
+}
+
+impl<V: Clone> NameBitMap<V> {
+    pub fn census_layers(&self) -> ([usize; 2], [usize; 2]) { self.map.census_layers() }
+    pub fn reserve_imported(&mut self) { self.map.reserve_imported(); }
+    pub fn freeze_for_lane(&mut self) { self.map.freeze_for_lane(); }
+    #[inline(always)]
+    pub fn get(&self, key: &crate::name::Name) -> Option<&V> {
+        if !name_bit_has(&self.bits, *key) {
+            return None;
+        }
+        self.map.get(key)
+    }
+    #[inline(always)]
+    pub fn contains_key(&self, key: &crate::name::Name) -> bool {
+        name_bit_has(&self.bits, *key) && self.map.contains_key(key)
+    }
+    pub fn insert(&mut self, key: crate::name::Name, value: V) -> Option<V> {
+        name_bit_set(&mut self.bits, key);
+        self.map.insert(key, value)
+    }
+    pub fn remove(&mut self, key: &crate::name::Name) -> Option<V> {
+        if !name_bit_has(&self.bits, *key) {
+            return None;
+        }
+        self.map.remove(key)
+    }
+    pub fn keys(&self) -> impl Iterator<Item = &crate::name::Name> { self.map.keys() }
+    pub fn len(&self) -> usize { self.map.len() }
+}
+
+impl<V: Clone> std::ops::Index<&crate::name::Name> for NameBitMap<V> {
+    type Output = V;
+    fn index(&self, key: &crate::name::Name) -> &V { self.get(key).expect("environment metadata key") }
+}
+
+impl<V: Clone + serde::Serialize> serde::Serialize for NameBitMap<V> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.map.serialize(serializer)
+    }
+}
+
+impl<'de, V: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for NameBitMap<V> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        rustc_hash::FxHashMap::<crate::name::Name, V>::deserialize(deserializer).map(Self::from)
+    }
+}
+
+/// A [`LayeredSet`] of [`Name`]s with a conservative dense bitset pre-filter.
+#[derive(Clone, Default)]
+pub struct NameBitSet {
+    set: LayeredSet<crate::name::Name>,
+    bits: Rc<Vec<u64>>,
+}
+
+impl From<rustc_hash::FxHashSet<crate::name::Name>> for NameBitSet {
+    fn from(s: rustc_hash::FxHashSet<crate::name::Name>) -> Self {
+        let bits = name_bits_from(s.iter().copied());
+        Self { set: LayeredSet::from(s), bits }
+    }
+}
+
+impl NameBitSet {
+    pub fn freeze_for_lane(&mut self) { self.set.freeze_for_lane(); }
+    pub fn identity(&self) -> LayeredSetIdentity<crate::name::Name> { self.set.identity() }
+    pub fn same_identity(&self, id: &LayeredSetIdentity<crate::name::Name>) -> bool { self.set.same_identity(id) }
+    pub fn reserve_imported(&mut self) { self.set.reserve_imported(); }
+    pub fn insert(&mut self, key: crate::name::Name) -> bool {
+        name_bit_set(&mut self.bits, key);
+        self.set.insert(key)
+    }
+    pub fn remove(&mut self, key: &crate::name::Name) -> bool {
+        if !name_bit_has(&self.bits, *key) {
+            return false;
+        }
+        self.set.remove(key)
+    }
+    #[inline(always)]
+    pub fn contains(&self, key: &crate::name::Name) -> bool {
+        name_bit_has(&self.bits, *key) && self.set.contains(key)
+    }
+    pub fn len(&self) -> usize { self.set.len() }
+    pub fn is_empty(&self) -> bool { self.set.is_empty() }
+    pub fn iter(&self) -> impl Iterator<Item = &crate::name::Name> { self.set.iter() }
+}
+
+impl<'a> IntoIterator for &'a NameBitSet {
+    type Item = &'a crate::name::Name;
+    type IntoIter = Box<dyn Iterator<Item = &'a crate::name::Name> + 'a>;
+    fn into_iter(self) -> Self::IntoIter { Box::new(self.iter()) }
+}
+
+impl std::iter::Extend<crate::name::Name> for NameBitSet {
+    fn extend<I: IntoIterator<Item = crate::name::Name>>(&mut self, keys: I) {
+        for key in keys { self.insert(key); }
+    }
+}
+
+impl serde::Serialize for NameBitSet {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.set.serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for NameBitSet {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        rustc_hash::FxHashSet::<crate::name::Name>::deserialize(deserializer).map(Self::from)
     }
 }
 
@@ -451,11 +718,45 @@ mod tests {
         assert_eq!(map.get(&2), Some(&"z2"));
         assert_eq!(map.get(&3), Some(&"lane3"));
     }
+
+    #[test]
+    fn append_vec_chunk_boundaries_preserve_snapshots() {
+        let mut v = AppendVec::from(vec![0u32, 1, 2]);
+        for x in 3..2500u32 {
+            v.push(x);
+        }
+        let snap = v.clone();
+        assert_eq!(v.len(), 2500);
+        assert_eq!(v.get(2500), None);
+        assert_eq!(v.get(3500), None);
+        for i in 0..2500usize {
+            assert_eq!(v[i], i as u32);
+        }
+        v[1027] = 9999;
+        assert_eq!(v[1027], 9999);
+        assert_eq!(snap[1027], 1027);
+        v.truncate(1027);
+        assert_eq!(v.len(), 1027);
+        assert_eq!(v.pop(), Some(1026));
+        assert_eq!(v.len(), 1026);
+        v.truncate(3);
+        assert!(Rc::ptr_eq(&v.base.0, &snap.base.0));
+        assert_eq!(snap.len(), 2500);
+        assert_eq!(snap.iter().copied().collect::<Vec<_>>(), (0..2500u32).collect::<Vec<_>>());
+        let encoded = bincode::serialize(&snap).expect("bincode serialize AppendVec");
+        let decoded: AppendVec<u32> = bincode::deserialize(&encoded).expect("bincode deserialize AppendVec");
+        assert_eq!(decoded.iter().copied().collect::<Vec<_>>(), (0..2500u32).collect::<Vec<_>>());
+    }
 }
 
 /// Scratch tables retain ordinary declaration-sized storage; unusually large declarations release theirs
 /// when their entries are discarded. This bounds retained capacity without limiting a live computation.
 pub(crate) fn clear_map<K, V>(map: &mut rustc_hash::FxHashMap<K, V>) {
+    if map.capacity() > 1 << 16 { *map = Default::default(); }
+    else { map.clear(); }
+}
+
+pub(crate) fn clear_name_map<V>(map: &mut lean_rt::name::NameMap<V>) {
     if map.capacity() > 1 << 16 { *map = Default::default(); }
     else { map.clear(); }
 }

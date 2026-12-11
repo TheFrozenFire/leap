@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
-# validate-board.sh OUT: the boards of validate.sh's parts in OUT (term-board.txt, verif-board.txt, file-board.md,
-# standin-causes.txt), and passes.txt (passes.py): the passing term and verification lines and the modules built on
-# own imports and compatible with stock; each part's numbers are against stock's baseline for the processor it ran on
-# (cpus.txt). Compares passes.txt with the previous run's (beside OUT, at the closest ancestor of OUT's revision, named
+# validate-board.sh OUT: the boards of validate.sh's parts in OUT (file-board.md, standin-causes.txt), and passes.txt
+# (passes.py): the modules built on own imports and compatible with stock and the other parts' passing items; the file
+# builds' numbers are against stock's baseline for the processor each ran on (cpus.txt). Compares passes.txt with the previous run's (beside OUT, at the closest ancestor of OUT's revision, named
 # in OUT/previous), writes the items it lost to OUT/newly-failing.txt (an rc-check, interp or fixture item followed by
 # its report, indented; an rc-check, rc-check-interp or heap-check report is new unless the previous run reported on that
 # project too, a fixture test that fails is new when the previous run did not run it, and one this revision no longer has
 # is gone, not lost; a test bench/fixtures-known.txt records as a known failure is named, not counted) and, when the previous run read another generation of the shared data, OUT/generation-changed.txt, and
-# prints the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
-# gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions), each verification part's corpus.jsonl
-# (the lines the gate's indices name, which passes.py reads again later) and each project's file-build
-# status.jsonl, memory.json, per-process memory-samples.jsonl and trace.jsonl stay.
+# prints the changes and the headline numbers. Removes the bulky outputs; each project's file-build status.jsonl,
+# memory.json, per-process memory-samples.jsonl and trace.jsonl stay.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$(cd "$1" && pwd)
@@ -22,29 +19,17 @@ if [ -e "$out/parts.txt" ]; then
 fi
 header() { [ -z "$missing" ] || echo "INCOMPLETE: parts $missing did not complete; their numbers are left out"; }
 # Stock's baselines for each part's processor (cpus.txt: a part on the host, or on a Boat VM): the Boat ones in their
-# usual places, the host's (Zen 2) beside them as *.zen2.old. OUT/.baselines holds the views the boards read.
-# A run without cpus.txt (bench/validate.sh) ran its parts where its board runs: on the host if this is the host.
+# usual places, the host's (Zen 2) in out.zen2. OUT/.baselines holds the views the boards read. A run without cpus.txt
+# ran its parts where its board runs: on the host if this is the host.
 on_host() {
   if [ -e "$out/cpus.txt" ]; then grep -q "^$1 .*, host$" "$out/cpus.txt"; else [ "$(id -un)" = agent ]; fi
 }
 b=$out/.baselines
 rm -rf "$b"
-mkdir -p "$b/term" "$b/files"
-ln -s "$s/term-elab/run2/corpus.jsonl" "$b/term/corpus.jsonl"
-if on_host term; then ln -s "$s/term-elab/run2/baseline.jsonl.zen2.old" "$b/term/baseline.jsonl"; else ln -s "$s/term-elab/run2/baseline.jsonl" "$b/term/baseline.jsonl"; fi
-python3 - "$s/verif-elab/corpus.jsonl" "$s/verif-elab/baseline.jsonl" "$s/verif-elab/baseline.jsonl.zen2.old" \
-  "$(for p in comppoly compstark aeneas; do on_host "verification-$p" && echo -n "$p "; done)" > "$b/verif.jsonl" <<'PY'
-import json, sys
-corpus, boat, zen2, hosted = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split()
-for c, x, y in zip(open(corpus), open(boat), open(zen2)):
-    sys.stdout.write(y if json.loads(c)['project'] in hosted else x)
-PY
-for p in comppoly compstark aeneas; do
+mkdir -p "$b/files"
+for p in comppoly compstark aeneas strata veil; do
   if on_host "files-$p"; then ln -s "$s/baseline-run/out.zen2/$p" "$b/files/$p"; else ln -s "$s/baseline-run/out/$p" "$b/files/$p"; fi
 done
-{ header; python3 "$repo/elab/score.py" "$out/term" "$b/term/corpus.jsonl"; } > "$out/term-board.txt" 2>&1 || true
-{ header; cat "$out"/verification-*.log | grep -E '^(term|tac) [a-z]+: ' || true
-  python3 "$repo/elab/verif.py" "$out/verification" "$b/verif.jsonl"; } > "$out/verif-board.txt" 2>&1 || true
 { header; python3 "$repo/bench/file-build/board.py" "$out/files" "$b/files"; } > "$out/file-board.md" 2>&1 || true
 python3 "$repo/bench/file-build/standin_causes.py" "$out/files" > "$out/standin-causes.txt" 2>&1 || true
 
@@ -56,8 +41,7 @@ out, repo, missing = Path(sys.argv[1]), sys.argv[2], sys.argv[3].split()
 def of_missing(item):
     kind, rest = item.split(' ', 1)
     project = rest.split(' ', 1)[0]
-    return (kind == 'term' and 'term' in missing) or (kind == 'verification' and f'verification-{project}' in missing) or \
-        (kind in ('built', 'compatible') and f'files-{project}' in missing) or \
+    return (kind in ('built', 'compatible') and f'files-{project}' in missing) or \
         (kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp', 'leap-build') and kind in missing) or \
         (kind == 'fixture' and 'fixtures' in missing) or (kind == 'selfhost' and 'selfhost' in missing)
 sys.dont_write_bytecode = True
@@ -65,7 +49,7 @@ sys.path.insert(0, f'{repo}/bench')
 from passes import check_builds, passes
 from dataclasses import replace
 from performance import (MEMORY_HISTORY, PROJECT_MEMORY, comparable_projects, cpu_settings, full_changes, full_projects,
-                         memory_baseline, project_changes, regression, stock_costs)
+                         memory_baseline, project_changes, regression)
 items, heads = passes(out)
 (out / 'passes.txt.tmp').write_text(''.join(f'{p}\n' for p in sorted(items)))
 # The previous run: of the other runs beside OUT, the one at the closest ancestor of OUT's revision (validations can
@@ -100,13 +84,11 @@ if runs:
         if listed.exists() and listed.stat().st_size:
             have = set(listed.read_text().split())
             before = {x for x in before if not x.startswith('fixture ') or x[len('fixture '):] in have}
-            # A listed test without a result did not run (its binary did not start, the part ran out of time): it is
-            # not run, not lost.
-            ran_here = {r['test'] for r in tests(out)}
-            not_run = have - ran_here
-            before = {x for x in before if not x.startswith('fixture ') or x[len('fixture '):] not in not_run}
+            # A listed test without a result in a part that completed is lost: its test binary died before reaching it
+            # (a test that exits the process, a crash), or did not start.
+            not_run = have - {r['test'] for r in tests(out)}
             if not_run:
-                print(f'fixtures: {len(not_run)} listed tests did not run (not counted as failing)')
+                print(f'fixtures: {len(not_run)} listed tests have no result: their test binary did not finish (fixtures.log)')
     # The selfhost part's Lean-test sample follows the latest daily Lean-test run, and its core modules the guard set: a
     # sample test or core module this run did not run is not lost (when the toolchain did not build, none ran, and all
     # are).
@@ -120,18 +102,19 @@ if runs:
         kind, rest = item.split(' ', 1)
         if kind == 'fixture':
             r = next((r for r in (out / 'fixtures' / f'{rest}.report', out / 'fixtures' / 'build.report') if r.exists()), None)
-            return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if r else ''
+            if r:
+                return ''.join(f'    {l}\n' for l in r.read_text().splitlines())
+            return '    no result: its test binary did not finish (fixtures.log: "process didn\'t exit successfully")\n'
         r = out / kind / f'{rest}.report'
         return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp', 'leap-build') and r.exists() else ''
     if missing:
         print(f'INCOMPLETE: parts {" ".join(missing)} did not complete; the comparison leaves their items out')
     (out / 'previous').write_text(f'{prev.name}\n')
     projects = {p for p in comparable_projects(prev, out) if f'perf-{p}' not in missing}
-    costs = stock_costs(repo, (prev / 'revision').read_text().strip(), rev)
-    performance = {c.item: c.report() for c in project_changes(prev / 'performance', out / 'performance', projects, costs)
+    performance = {c.item: c.report() for c in project_changes(prev / 'performance', out / 'performance', projects)
                    if regression(c)}
     full = full_projects(prev, out)
-    for change in full_changes(prev, out, full.keys(), costs):
+    for change in full_changes(prev, out, full.keys()):
         note = '' if full[change.project] else ' (different CPU or VM size; requires paired confirmation)'
         # A full project's peak memory goes against the median of its last runs (performance.memory_baseline): a
         # single run's peak varies with which modules overlap at it.
@@ -191,11 +174,9 @@ if runs:
 for h in heads:
     print(h)
 EOF
-find "$out/term" "$out/verification" -type f ! -name gate.jsonl ! -name elab.jsonl ! -name corpus.jsonl -delete 2>/dev/null || true
-find "$out/term" "$out/verification" -depth -type d -empty -delete 2>/dev/null || true
 [ ! -d "$out/files" ] || find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl ! -name trace.jsonl ! -name wall.json -exec rm -rf {} +
 find "$out/rc-check" "$out/rc-check-interp" "$out/heap-check" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl -exec rm -rf {} + 2>/dev/null || true
-rm -rf "$out"/interp/*/verification "$out"/interp/*/files
+rm -rf "$out"/interp/*/files
 rm -rf "$b"
 # passes.txt last: it marks the run as having its board (the watcher's and the next runs' previous), so only once the
 # regression files and the cleanup are done.

@@ -25,10 +25,14 @@ pub enum Path {
     Discr,
     /// A step of a term order comparison (`acLt`).
     Order,
+    /// An assignment of the metavariable state undone or replayed, returning to a saved state.
+    State,
+    /// A pair of nodes a structural comparison (Lean's `Expr.eqv`) visits.
+    Eqv,
 }
 
-pub const PATHS: [Path; 8] =
-    [Path::Store, Path::Traverse, Path::Whnf, Path::Defeq, Path::Infer, Path::Synth, Path::Discr, Path::Order];
+pub const PATHS: [Path; 10] =
+    [Path::Store, Path::Traverse, Path::Whnf, Path::Defeq, Path::Infer, Path::Synth, Path::Discr, Path::Order, Path::State, Path::Eqv];
 
 impl Path {
     pub fn name(self) -> &'static str {
@@ -41,12 +45,26 @@ impl Path {
             Path::Synth => "synth",
             Path::Discr => "discr",
             Path::Order => "order",
+            Path::State => "state",
+            Path::Eqv => "eqv",
         }
     }
 }
 
 thread_local! {
     static UNITS: [Cell<u64>; PATHS.len()] = const { [const { Cell::new(0) }; PATHS.len()] };
+}
+
+/// What a unit of each path costs, in thousandths of a counted Lean allocation, in [`PATHS`] order: each path's
+/// instructions per unit, measured in isolation by R1 (`r1_instructions_per_unit_by_path`), over the 532 instructions
+/// lean-rt spends per counted allocation running Lean code, both on bx_zaughzk4 with the release build
+/// (ideas/heartbeats.md, "The cost of a unit"). Measured, never tuned: a command over stock under these costs is work to
+/// cut in leap.
+pub const PATH_COST: [u64; PATHS.len()] = [432, 770, 1475, 7581, 2119, 23942, 10294, 2614, 67, 446];
+
+/// This thread's units so far, each at its path's cost, in thousandths of a counted Lean allocation.
+pub fn cost() -> u64 {
+    by_path().iter().zip(PATH_COST).map(|(&n, c)| n * c).sum()
 }
 
 /// One work item consumed on `path`.

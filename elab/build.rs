@@ -67,10 +67,9 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic-symbol=lean_*");
     println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic-symbol=mi_*");
     println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic-symbol=leap_call_export");
-    let mimalloc = std::env::var_os("DEP_MIMALLOC_INCLUDE_DIR").expect("mimalloc headers");
-    cc::Build::new().include(mimalloc).file("src/build/allocator.c").compile("leap_build_allocator");
     let mut hash = blake3::Hasher::new();
     for path in ["build.rs", "Cargo.toml", "Cargo.lock", "src",
+        "leap-sys/build.rs", "leap-sys/Cargo.toml", "leap-sys/src",
         "lean-rt/build.rs", "lean-rt/Cargo.toml", "lean-rt/Cargo.lock", "lean-rt/src",
         "../kernel/build.rs", "../kernel/Cargo.toml", "../kernel/Cargo.lock", "../kernel/src"]
     {
