@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Transfer.Twin.ScopeBackend
+public import LeapRefinement.Transfer.Twin.NbeEngine
 
 /-! Transfers for `nbe.View.impl.*`: each looks the handle up in the view's own slice and falls back to a
 `scope_backend::Storage` read of the scopes arena when the handle is past it. -/
@@ -108,6 +109,41 @@ theorem nbe.View.str_literal_src {self : nbe.View} {e : U32} {own : Option Input
   obtain ⟨a2, h2, h⟩ := body_bind_lift_ok h
   rw [h2, bind_ok]
   exact scope_backend.Storage.str_literal_at_src (hs a h1) hqm h
+
+/-- A returning pure run of `View::mask` on a cursor of legal replies gives the source equation: the packed node's
+inline mask when it has one, otherwise the all-short test and `nbe::mask_slow` on the terms storage. -/
+theorem nbe.View.mask_src {self : nbe.View} {e : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : U64}
+    (hp : ArenaWF self.t.scope.packed)
+    (hwm : ArenaWF self.t.scope.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.mask self e).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.mask self e).entry q = ok (r, rest)) :
+    nbe.View.mask self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.mask.eq_body] at h
+  unfold nbe.View.mask
+  obtain ⟨a, mid1, hik, h⟩ := body_bind_ok h
+  have hik' : nbe.View.impl.packed self e = ok a := nbe.View.impl.packed_src hp hq hik
+  obtain ⟨u0, hu0⟩ := body_prefix _ _ hik
+  have hqm : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu0 ▸ hq)
+  rw [hik', bind_ok]
+  obtain ⟨a1, h1, h⟩ := body_bind_lift_ok h
+  rw [h1, bind_ok]
+  cases a1 with
+  | none =>
+    dsimp only at h ⊢
+    obtain ⟨a2, h2, h⟩ := body_bind_lift_ok h
+    rw [h2, bind_ok]
+    by_cases hb : a2 = true
+    · replace h := (body_dite_pos hb).symm.trans h
+      simp only [hb, ↓reduceIte]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hb).symm.trans h
+      simp only [hb, Bool.false_eq_true, ↓reduceIte]
+      exact nbe.mask_slow_src hp hwm hqm h
+  | some val =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
 
