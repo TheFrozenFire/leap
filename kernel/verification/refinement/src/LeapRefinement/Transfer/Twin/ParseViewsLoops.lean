@@ -188,4 +188,17 @@ theorem parse.views.ModuleViews.release_dependents_loop_src
       exact (MBody.evalWith_lift_ok hrun).1
   exact key.2 hb hq
 
+/-- `parse.views.ModuleViews.release_dependents` walks the dependent list from zero. -/
+theorem parse.views.ModuleViews.release_dependents_src
+    {self : parse.views.ModuleViews} {dependents indegree : Slice Usize} {ready : alloc.vec.Vec Usize}
+    (hb : FlatBaseOK GetKind.ArcStr.kind.record self.names)
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Slice Usize × alloc.vec.Vec Usize}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.release_dependents self dependents indegree ready).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.release_dependents self dependents indegree ready).entry q =
+        ok (r, rest)) :
+    parse.views.ModuleViews.release_dependents self dependents indegree ready = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.release_dependents.eq_body] at h
+  exact parse.views.ModuleViews.release_dependents_loop_src hb hq h
+
 end Leap.Host.Transfer
