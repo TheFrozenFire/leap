@@ -19,6 +19,7 @@
 + /term-elab/meta/***
 + /pgo/
 + /pgo/mathlib-lean-path.txt
++ /pgo/leap.profdata
 + /verif-elab/
 + /verif-elab/comppoly/
 + /verif-elab/compstark/

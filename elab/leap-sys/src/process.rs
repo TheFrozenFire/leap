@@ -248,6 +248,7 @@ pub fn isatty(fd: i32) -> bool {
 
 /// End the process at once with exit code `code`, running no exit handlers.
 pub fn exit_now(code: i32) -> ! {
+    crate::allocator::profile_flush();
     // SAFETY: `_exit` takes no memory and does not return.
     unsafe { libc::_exit(code) }
 }
@@ -297,7 +298,10 @@ pub fn fork_process() -> io::Result<Option<libc::pid_t>> {
     // SAFETY: callers close worker pools / verify single-threaded state before calling `fork_process`.
     match unsafe { libc::fork() } {
         -1 => Err(io::Error::last_os_error()),
-        0 => Ok(None),
+        0 => {
+            crate::allocator::profile_after_fork();
+            Ok(None)
+        }
         pid => Ok(Some(pid)),
     }
 }

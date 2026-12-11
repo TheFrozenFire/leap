@@ -117,14 +117,14 @@ lane() {
   if [ "$i" = 0 ]; then
     touch "$products/building"
     # The build's target shapes the binary's instructions; its processor does not.
-    echo "target $(grep -o 'target-cpu=[a-z0-9-]*' "$repo/bench/remote/validate-build.sh" | head -1)" >> "$out/cpus.txt"
+    echo "target $(grep -o 'target-cpu=[a-z0-9-]*' "$repo/bench/measure-build.sh" | head -1)" >> "$out/cpus.txt"
     # Lean code runs from native code (leap-elab's default), which shapes the instructions too.
     echo "native on" >> "$out/cpus.txt"
     echo "performance-suite $perf_suite" >> "$out/cpus.txt"
     # One build, the measured one (the measure profile, without profile-guided passes), for every part: the binary the
     # performance parts measure is the one the others run.
     status=0
-    vm_ssh_for 2400 "$id" "bash -s -- $tree" < "$repo/bench/remote/validate-build.sh" > "$out/build.log" 2>&1 || status=$?
+    vm_ssh_for 2400 "$id" "bash -s -- $tree $tree/elab/target/performance" < "$repo/bench/measure-build.sh" > "$out/build.log" 2>&1 || status=$?
     # The build's own end, which its steps' lines do not show when the connection or the time limit ended it.
     case $status in 124) why=" (timed out)" ;; 255) why=" (the connection to $id was lost)" ;; *) why= ;; esac
     echo "build: exit $status$why" >> "$out/build.log"
