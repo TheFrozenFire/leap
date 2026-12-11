@@ -2982,6 +2982,54 @@ theorem inductive_add_typed_eq_deviceReply
     addTypedReply deviceReply input block = inductive.add_typed input block := by
   sorry
 
+/-! ### `add_typed`, top down (`stateful-layer-m3-inductive.md` §1.1, §1.6, §2, paper-repin) -/
+
+/-- m3-inductive §1.1 and §2.2 S0 input lowering: `add_typed`'s loop validates every former and constructor
+signature by `into_decl`, `block_header` allocates the shared universe parameters, and `ordered_ctors` orders the
+constructors. Either the call is refused with the failed core, or it reaches `check_block` on lowered inputs that
+are well formed and denote the submitted block, with `Rep` kept across the level allocation. -/
+theorem add_typed_reply_lower {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {block : declaration.InductiveBlock} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hcall : addTypedReply reply s block = .ok (r, s')) :
+    (∃ err, r = .Err err ∧ IndFailCore s k g ctr s') ∨
+    ∃ (s₁ : parse.Input) (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
+      (header : inductive.BlockHeader) (b : Model.BlockDecl),
+      ArenasExtend s s₁ ∧ Rep s₁ k g ctr ∧
+      BlockInputsWF s₁ inds.val ctors.val ∧ BlockHeaderWF s₁ header ∧
+      DenotesInductiveBlock s block b ∧ DenotesBlockInputs s₁ inds.val ctors.val header b ∧
+      checkBlockReply reply s₁ inds ctors header .Generated = .ok (r, s') := by
+  sorry
+
+/-- m3-inductive §1.6: a represented input reached by arena growth from `s₀` satisfies the failed core relative
+to `s₀`. -/
+theorem IndFailCore.of_rep_extend {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hext : ArenasExtend s₀ s) (hrep : Rep s k g ctr) : IndFailCore s₀ k g ctr s := by
+  sorry
+
+/-- m3-inductive §2.6: an accepted `check_block` on a safe block (every former and constructor safe) runs the
+stages S0–S7 (flat route) or S0, S1, N1–N6, S7 (nested route) of §2.2 under the intra-call invariant of §2.4, and
+the witness of §2.1 gives `BlockRows` and `BlockCheckEv`: the installed rows `rs` satisfy `RowsOf`, `Checks` at a
+spelled list, and `RefsInCone` (§2.9), and `Rep` holds of the extended model state. -/
+theorem check_block_reply_safe_ok {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {b : Model.BlockDecl}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
+    (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
+    (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
+    ∃ rs sp g',
+      sp ⊆ Model.spelledNames ∧
+      Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
+      Model.Checks sp k.entries (.inductive b.params b.types) rs ∧
+      Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
+      ArenasExtend s s' ∧
+      Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
+  sorry
+
 /-- Body-level §1 ↔ §2 contract on acceptance (both `Arc::get_mut` branches of `save_decls`):
 `addTypedReply` validates all type and constructor handles via `into_decl`, installs `rs`,
 establishes `DenotesInductiveBlock`, `RowsOf`, `Checks` at `sp ⊆ spelledNames`, and `RefsInCone` on
@@ -3004,7 +3052,16 @@ theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
         Model.RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
-  sorry
+  rcases add_typed_reply_lower hrep hrun with ⟨err, h, -⟩ | ⟨s₁, inds, ctors, header, b, hext, hrep₁, hwf, hhdr,
+      hdenB, hden, hcb⟩
+  · cases h
+  · cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
+    · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hext', hrep'⟩ :=
+        inductive_unsafe_block_body_sim hrep₁ hinv hwf hhdr hden hsafe hreply hcb
+      exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, fun h => by cases h, hext.trans hext', hrep'⟩
+    · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hcone, hext', hrep'⟩ :=
+        check_block_reply_safe_ok hrep₁ hinv hwf hhdr hden hsafe hreply hcb
+      exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, fun _ => hcone, hext.trans hext', hrep'⟩
 
 /-- Body-level §1 ↔ §2 contract on refusal (both `Arc::get_mut` branches of `save_decls`): every
 error exit from `addTypedReply` (including unknown handles refused inside `into_decl`) preserves
@@ -3017,7 +3074,10 @@ theorem inductive_add_typed_body_err {reply : env.Environment → DeclMapReply}
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : addTypedReply reply s block = .ok (.Err err, s')) :
     IndFailCore s k g ctr s' := by
-  sorry
+  rcases add_typed_reply_lower hrep hrun with ⟨err', -, hcore⟩ | ⟨s₁, inds, ctors, header, b, hext, hrep₁, hwf, hhdr,
+      -, -, hcb⟩
+  · exact hcore
+  · exact (inductive_check_block_body_frame (IndFailCore.of_rep_extend hext hrep₁) hwf hhdr hreply hcb).2
 
 /-- Source-level corollary of `inductive_add_typed_body_ok` at `deviceReply`. -/
 theorem inductive_add_typed_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -3319,6 +3379,11 @@ the failed core into `RepFailed` of the poisoned model state. -/
 theorem repFailed_of_indFailCore {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (h : IndFailCore s₀ k g ctr s) :
     ∃ g', RepFailed { s with transaction_failed := true } { k with failed := true } g' ctr := by
+  sorry
+
+/-- `ArenasExtend` is transitive: each of its prefix and cell-extension clauses is. -/
+theorem ArenasExtend.trans {s₀ s₁ s₂ : parse.Input} (h₁ : ArenasExtend s₀ s₁) (h₂ : ArenasExtend s₁ s₂) :
+    ArenasExtend s₀ s₂ := by
   sorry
 
 /-- `ArenasExtend` reads only the arenas, which setting `transaction_failed` leaves alone. -/
