@@ -555,7 +555,7 @@ theorem Body.SameHistories.bind (h : Body.SameHistories b b') (hg : ∀ v, Body.
   Body.SameHistories.of_simulation
     (Body.Simulation.bind Body.FrameSame.simulation (fun _ => Body.FrameSame.simulation) hg)
     ((Body.Simulation.bind Body.FrameSame.simulation_symm (fun _ => Body.FrameSame.simulation_symm)
-      (fun v => hg v)).of_iff fun x' x => Body.BindRel.flip_iff x x')
+      (fun v => hg v)).of_iff fun _ _ => (Body.BindRel.flip_iff _ _).symm)
     (.inl ⟨_, _, rfl, rfl, h⟩)
 
 end Bind
