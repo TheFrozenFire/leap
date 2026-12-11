@@ -1802,4 +1802,135 @@ theorem ofBody_dite {c : Prop} [Decidable c] {Gt : c → MBody Generated.signatu
 
 end MBody.Same
 
+
+/-! ### Lifted computations against bodies of their shape -/
+
+section Lifted
+
+open Aeneas.Std
+
+theorem Body.lift_next_cases {σ : Signature} (r : Result α) :
+    (∃ v, (Body.lift (σ := σ) r).next () = .done v) ∨ (∃ e, (Body.lift (σ := σ) r).next () = .fail e) ∨
+      (Body.lift (σ := σ) r).next () = .diverge := by
+  cases r using Result.cases with
+  | ret v => exact .inl ⟨v, by simp [Body.lift, Result.match.ok]⟩
+  | vis i k =>
+    cases i with
+    | fail e => exact .inr (.inl ⟨e, by simp [Body.lift, Result.match.vis]⟩)
+  | div => exact .inr (.inr (by simp [Body.lift, Result.match.div]))
+
+theorem Body.lift_next_ne_reduce {σ : Signature} (r : Result α) (f : Unit) :
+    (Body.lift (σ := σ) r).next () ≠ .reduce f := by
+  rcases Body.lift_next_cases (σ := σ) r with ⟨v, h⟩ | ⟨e, h⟩ | h <;> rw [h] <;> intro h' <;> cases h'
+
+theorem Body.lift_next_ne_read {σ : Signature} (r : Result α) (k : σ.Site) (a : σ.Arg k) (res : σ.Reply k → Unit) :
+    (Body.lift (σ := σ) r).next () ≠ .read k a res := by
+  rcases Body.lift_next_cases (σ := σ) r with ⟨v, h⟩ | ⟨e, h⟩ | h <;> rw [h] <;> intro h' <;> cases h'
+
+theorem Body.lift_shown_ne_none (r : Result α) : ((Body.lift (σ := Generated.signature) r).next ()).shown ≠ none := by
+  rcases Body.lift_next_cases (σ := Generated.signature) r with ⟨v, h⟩ | ⟨e, h⟩ | h <;> rw [h] <;> simp [Next.shown]
+
+/-- A lifted bind is the bind of the lifted parts. -/
+theorem Body.SameHistories.lift_bind (e : Result α) (f : α → Result β) :
+    Body.SameHistories (Body.lift (bind e f)) ((Body.lift e).bind fun x => Body.lift (f x)) := by
+  cases e using Result.cases with
+  | ret v =>
+    rw [bind_ok]
+    have hl : (Body.lift (σ := Generated.signature) (Result.ok v)).next () = .done v := by
+      simp [Body.lift, Result.match.ok]
+    have step : ((Body.lift (σ := Generated.signature) (Result.ok v)).bind fun x => Body.lift (f x)).next (Sum.inl ()) =
+        .reduce (Sum.inr ⟨v, ()⟩) := by
+      rw [Body.bind_next_inl, hl]; rfl
+    refine Body.SameHistories.of_simulation
+      (R := fun _ y => y = Sum.inl () ∨ y = Sum.inr ⟨v, ()⟩) ⟨?_, ?_⟩ ⟨?_, ?_⟩ (.inl rfl)
+    · intro _ _ _ _ hx
+      exact absurd hx (Body.lift_next_ne_reduce _ _)
+    · rintro ⟨⟩ y hR -
+      have hshown : (((Body.lift (Result.ok v)).bind fun x => Body.lift (f x)).next (Sum.inr ⟨v, ()⟩)).shown =
+          ((Body.lift (σ := Generated.signature) (f v)).next ()).shown := Body.bind_shown_inr _ _ v ()
+      have hread : ∀ k a res res', (Body.lift (σ := Generated.signature) (f v)).next () = .read k a res →
+          ∀ (_ : (((Body.lift (Result.ok v)).bind fun x => Body.lift (f x)).next (Sum.inr ⟨v, ()⟩)) =
+            .read k a res') (w : Generated.signature.Reply k), (fun (_ : Unit) y => y = Sum.inl () ∨
+              y = Sum.inr ⟨v, ()⟩) (res w) (res' w) :=
+        fun k a res _ h1 => absurd h1 (Body.lift_next_ne_read _ k a res)
+      rcases hR with rfl | rfl
+      · exact ⟨1, _, .step step (.refl _), hshown, hread⟩
+      · exact ⟨0, _, .refl _, hshown, hread⟩
+    · rintro y ⟨⟩ y₁ hR hy
+      rcases hR with rfl | rfl
+      · rw [step] at hy
+        cases hy
+        exact ⟨0, (), .refl _, .inr rfl⟩
+      · rw [Body.bind_next_inr] at hy
+        obtain ⟨h₁, hh, -⟩ := Next.translate_eq_reduce hy
+        exact absurd hh (Body.lift_next_ne_reduce _ _)
+    · rintro y ⟨⟩ hR hs
+      rcases hR with rfl | rfl
+      · rw [step] at hs
+        simp [Next.shown] at hs
+      · refine ⟨0, (), .refl _, (Body.bind_shown_inr _ _ v ()).symm, ?_⟩
+        intro k a res res' h1
+        rw [Body.bind_next_inr] at h1
+        obtain ⟨r, hr, -⟩ := Next.translate_eq_read h1
+        exact absurd hr (Body.lift_next_ne_read _ k a r)
+  | vis i k =>
+    cases i with
+    | fail err =>
+      have hk : k = PEmpty.elim := funext fun bad => nomatch bad
+      subst hk
+      rw [← Result.fail_eq_vis, bind_fail]
+      have hl : (Body.lift (σ := Generated.signature) (Result.fail err : Result α)).next () = .fail err := by
+        simp [Body.lift, Result.match.fail]
+      refine Body.SameHistories.of_lockstep (fun _ y => y = Sum.inl ()) ?_ rfl
+      rintro ⟨⟩ y rfl
+      refine .inr ⟨?_, ?_, ?_⟩
+      · simp [Body.lift, Result.match.fail, Next.shown]
+      · rw [Body.bind_next_inl, hl]
+        simp [Body.lift, Result.match.fail, Next.shown, Next.translate]
+      · intro _ _ _ _ h1
+        exact absurd h1 (Body.lift_next_ne_read _ _ _ _)
+  | div =>
+    rw [bind_div]
+    have hl : (Body.lift (σ := Generated.signature) (Result.div : Result α)).next () = .diverge := by
+      simp [Body.lift, Result.match.div]
+    refine Body.SameHistories.of_lockstep (fun _ y => y = Sum.inl ()) ?_ rfl
+    rintro ⟨⟩ y rfl
+    refine .inr ⟨?_, ?_, ?_⟩
+    · simp [Body.lift, Result.match.div, Next.shown]
+    · rw [Body.bind_next_inl, hl]
+      simp [Body.lift, Result.match.div, Next.shown, Next.translate]
+    · intro _ _ _ _ h1
+      exact absurd h1 (Body.lift_next_ne_read _ _ _ _)
+
+theorem Body.lift_dite {σ : Signature} {c : Prop} [Decidable c] (a : c → Result α) (b : ¬c → Result α) :
+    Body.lift (σ := σ) (dite c a b) = dite c (fun h => Body.lift (a h)) (fun h => Body.lift (b h)) := by
+  by_cases h : c <;> simp only [h, ↓reduceDIte]
+
+theorem Body.lift_ite {σ : Signature} {c : Prop} [Decidable c] (a b : Result α) :
+    Body.lift (σ := σ) (ite c a b) = dite c (fun _ => Body.lift a) (fun _ => Body.lift b) := by
+  by_cases h : c <;> simp only [h, ↓reduceIte, ↓reduceDIte]
+
+namespace Body.Same
+
+variable {σ : Signature} {op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)}
+
+theorem lift_bind {e : Result α} {f : α → Result β} {T : Body σ β}
+    (h : Body.SameHistories ((Body.lift e).bind fun x => Body.lift (f x)) (T.expand op)) :
+    Body.SameHistories (Body.lift (bind e f)) (T.expand op) :=
+  (Body.SameHistories.lift_bind e f).trans h
+
+theorem lift_dite {c : Prop} [Decidable c] {a : c → Result α} {b : ¬c → Result α} {T : Body σ α}
+    (h : Body.SameHistories (dite c (fun h => Body.lift (a h)) (fun h => Body.lift (b h))) (T.expand op)) :
+    Body.SameHistories (Body.lift (dite c a b)) (T.expand op) := by
+  rw [Body.lift_dite]; exact h
+
+theorem lift_ite {c : Prop} [Decidable c] {a b : Result α} {T : Body σ α}
+    (h : Body.SameHistories (dite c (fun _ => Body.lift a) (fun _ => Body.lift b)) (T.expand op)) :
+    Body.SameHistories (Body.lift (ite c a b)) (T.expand op) := by
+  rw [Body.lift_ite]; exact h
+
+end Body.Same
+
+end Lifted
+
 end Leap.Host.Occurrence
