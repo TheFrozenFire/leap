@@ -415,6 +415,87 @@ theorem nbe.View.peel_apps_from_src {self : nbe.View} {e : U32}
   rw [loopEq, bind_ok]
   exact (body_lift_ok tailRun).1
 
+private abbrev AbsentArgumentsLoopState :=
+  nbe.Engine × term.Terms × env.Environment × synthetic.Context × nbe.Store × alloc.vec.Vec U32 ×
+  alloc.vec.Vec (U32 × Option U32) × alloc.vec.Vec (U32 × U32) × table.Table nbe.V × table.Table nbe.V ×
+  alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known × Option Bool × Bool × nbe.Native × Option U32 ×
+  U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
+  alloc.vec.Vec nbe.reduction.Evaluation × Option U32 × Bool × Option nbe.Failure × U32 × I32
+
+private noncomputable def absentArgumentsLoop : AbsentArgumentsLoopState → Result (U32 × I32)
+  | (self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, o2,
+      b4, o3, body, arity) =>
+    nbe.Engine.absent_arguments_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4
+      o2 b4 o3 body arity
+
+
+/-- A returning pure run of `Engine::absent_arguments`'s first loop on a cursor of legal replies gives the source
+equation: it walks the packed-node spine from `body` while each node is an application, one `impl::packed` read per
+step, and returns the last head with its arity. -/
+theorem nbe.Engine.absent_arguments_loop0_src {self : nbe.Engine} {t : term.Terms} {e : env.Environment}
+    {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec (U32 × Option U32)}
+    {v2 : alloc.vec.Vec (U32 × U32)} {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)}
+    {i : U32} {b : Bool} {k : nbe.Known} {o : Option Bool} {b1 : Bool} {n : nbe.Native}
+    {o1 : Option U32} {i1 i2 i3 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool}
+    {i4 : U32} {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o2 : Option U32} {b4 : Bool}
+    {o3 : Option nbe.Failure} {body : U32} {arity : I32}
+    (wf : ArenaWF t.scope.packed)
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × I32}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_arguments_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1
+        n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 body arity).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_arguments_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1
+        n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 body arity).entry q = ok (r, rest)) :
+    nbe.Engine.absent_arguments_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4 v4
+      o2 b4 o3 body arity = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_arguments_loop0.eq_body] at h
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : AbsentArgumentsLoopState) (start : Cursor pureSignature) (out : U32 × I32)
+        (_ : Cursor pureSignature) =>
+      ArenaWF p.2.1.scope.packed → AllReplies (LegalReply pureClosures own) start →
+        absentArgumentsLoop p = ok out)
+    _ ?_ () (self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4,
+      o2, b4, o3, body, arity) q r rest h wf hq
+  intro _ ⟨self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, o2,
+    b4, o3, body, arity⟩ callCore ih start out finish run wf legal
+  dsimp only at run wf ⊢
+  rw [absentArgumentsLoop]
+  rw [Kernel.nbe.Engine.absent_arguments_loop0.eq_def]
+  by_cases small : arity < 64#i32
+  · simp only [small, ↓reduceIte]
+    replace run := (evalWith_dite_pos small).symm.trans run
+    obtain ⟨view, hview, run⟩ := bind_lift_ok run
+    have viewTerms : view.t = t := by
+      have ht := hview
+      unfold nbe.Engine.view at ht
+      cases Result.ok_injective ht
+      rfl
+    rw [hview, bind_ok]
+    obtain ⟨node, afterRead, readRun, run⟩ := bind_body_ok run
+    have nodeEq : nbe.View.impl.packed view body = ok node :=
+      nbe.View.impl.packed_src (viewTerms ▸ wf) legal readRun
+    obtain ⟨kind, hkind, run⟩ := bind_lift_ok run
+    obtain ⟨ne, hne, run⟩ := bind_lift_ok run
+    rw [nodeEq, bind_ok, hkind, bind_ok, hne, bind_ok]
+    by_cases notLam : ne = true
+    · rw [ite_eq_left notLam]
+      exact (MBody.evalWith_lift_ok ((evalWith_dite_pos notLam).symm.trans run)).1
+    · rw [ite_eq_right notLam]
+      replace run := (evalWith_dite_neg notLam).symm.trans run
+      obtain ⟨⟨_, body1⟩, hbinary, run⟩ := bind_lift_ok run
+      obtain ⟨arity1, harity, run⟩ := bind_lift_ok run
+      rw [hbinary, bind_ok, harity]
+      show Std.bind (Result.ok arity1) (fun i5 =>
+          nbe.Engine.absent_arguments_loop0 self t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i1 i2 i3 b2 a b3 i4
+            v4 o2 b4 o3 body1 i5) = Result.ok out
+      rw [bind_ok]
+      obtain ⟨_, readPrefix⟩ := body_prefix _ _ readRun
+      exact ih () (self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4,
+        v4, o2, b4, o3, body1, arity1) afterRead out finish (MBody.evalWith_call_ok run) wf
+        (allReplies_suffix (readPrefix ▸ legal))
+  · simp only [small, ↓reduceIte]
+    exact (MBody.evalWith_lift_ok ((evalWith_dite_neg small).symm.trans run)).1
+
 end Leap.Host.Transfer
 
 end
