@@ -509,4 +509,43 @@ theorem check.Checker.new_fresh_normalize_budget_src {t : term.Terms} {ev : env.
   cases Result.ok_injective (body_lift_ok run).1
   exact ⟨rfl, terms, environment⟩
 
+private def withBudget (ck : check.Checker) (budget : limits.Budget) : check.Checker :=
+  { ck with en := { ck.en with budget } }
+
+/-- Replay signature comparison under the budget used by the source checker. -/
+theorem check_signature_for_budget_of_expected_src {ck : check.Checker} {nm : Str} {u ty : U32}
+    {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
+    {o : Option InputId} {q rest : Cursor pureSignature} {budget : limits.Budget}
+    (expectedSrc : ∀ {q rest : Cursor pureSignature} {r : core.result.Result U32
+        (error_ast.Error error.Diagnostic)} {next : check.Checker},
+      AllReplies (LegalReply pureSessionProgram.closures o) q →
+      (Twin.Body.Kernel.builtins.expected_type ck nm u).eval
+        (Twin.Body.Kernel.builtins.expected_type ck nm u).entry q = ok ((r, next), rest) →
+      builtins.expected_type (withBudget ck budget) nm u = ok (r, withBudget next budget) ∧
+        (∀ e, r = .Ok e → TermStoreWF next.en.t.scope))
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.builtins.check_signature ck nm u ty).eval
+      (Twin.Body.Kernel.builtins.check_signature ck nm u ty).entry q = ok (out, rest)) :
+    builtins.check_signature (withBudget ck budget) nm u ty = ok (out.1, withBudget out.2 budget) := by
+  rw [Twin.Body.Kernel.builtins.check_signature.eq_body] at run
+  rw [builtins.check_signature.eq_def]
+  obtain ⟨⟨expected, next⟩, _, expectedRun, run⟩ := body_bind_ok run
+  obtain ⟨expectedEq, wf⟩ := expectedSrc legal expectedRun
+  rw [expectedEq, bind_ok]
+  cases expected with
+  | Err err =>
+    cases Result.ok_injective (body_lift_ok run).1
+    rfl
+  | Ok e =>
+    obtain ⟨_, pre⟩ := body_prefix _ _ expectedRun
+    dsimp only at run ⊢
+    obtain ⟨same, _, comparison, run⟩ := body_bind_ok run
+    change (Aeneas.Std.bind (next.en.t.same_structure ty e) _) = _
+    rw [term.Terms.same_structure_src (wf e rfl) (allReplies_suffix (pre ▸ legal)) comparison, bind_ok]
+    have applied := congrArg (fun x : Result _ =>
+      Aeneas.Std.bind x (fun p => Result.ok (p.1, withBudget p.2 budget))) (body_lift_ok run).1
+    by_cases identical : same = true
+    · simpa only [ite_eq_left identical, bind_ok] using applied
+    · simpa only [ite_eq_right identical, Aeneas.Std.bind_assoc, bind_ok] using applied
+
 end Leap.Host.Transfer
