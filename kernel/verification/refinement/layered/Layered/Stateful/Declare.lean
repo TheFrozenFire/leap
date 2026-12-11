@@ -11,6 +11,7 @@ import Layered.Check.Unwind
 import Layered.Check.ValidateAll
 import Layered.Check.ValidateShape
 import Layered.Check.QuotientSteps
+import Layered.Check.CheckEq
 import Layered.Check.BuiltinsValidateFrame
 import Layered.Session.Spelling
 import Layered.Stateful.Rep
@@ -4637,6 +4638,522 @@ theorem finish_package_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGho
 
 /-! ### Quotient declarations (`quotient.rs`) -/
 
+private theorem quotientLocalFrame {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {ty res : U32}
+    (pre : EnginePhysOK rows ck.en) (bound : ty.val < termLen ck.en.t.scope)
+    (run : check.Checker.local ck ty none none = .ok (res, ck')) :
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+      res.val < termLen ck'.en.t.scope := by
+  obtain ⟨terms, pref, env, resBound⟩ := checker_local_terms_phys_frame pre.terms bound (by simp) run
+  unfold check.Checker.local at run
+  obtain ⟨⟨ind, mid⟩, pushed, run⟩ := bind_eq_ok run
+  obtain ⟨_, locals, _, rfl⟩ := push_local_spec pushed
+  obtain ⟨⟨out, t⟩, made, run⟩ := bind_eq_ok run
+  cases Result.ok_injective run
+  have names := (terms_node_phys_frame pre.terms.terms pre.names.tNames (nd := .Free ind) trivial made).2.1
+  exact ⟨⟨terms, { pre.names with tNames := names }⟩, pref, env, resBound⟩
+
+private theorem quotientAppsFrame {t t' : term.Terms} {f out : U32} {args : Slice U32}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)} (pre : TermsPhysOK t) (named : TermNamesIn t names)
+    (bound : f.val < termLen t.scope) (run : term.Terms.apps t f args = .ok (out,t')) :
+    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ out.val < termLen t'.scope ∧
+      TermsBackingKept t t' := by
+  have loopFrame : ∀ it src f out, term.Terms.apps_loop it src f = .ok out →
+      TermsPhysOK src → TermNamesIn src names → f.val < termLen src.scope →
+      TermsPhysOK out.2 ∧ TermNamesIn out.2 names ∧ TermsPrefix src out.2 ∧ out.1.val < termLen out.2.scope ∧
+        TermsBackingKept src out.2 := by
+    partial_induct term.Terms.apps_loop
+    intro loop ih it src f out run phys names bound
+    obtain ⟨⟨arg, it'⟩, _, run⟩ := bind_eq_ok run
+    cases arg with
+    | none =>
+      cases Result.ok_injective run
+      exact ⟨phys, names, Layered.Check.TermsPrefix.refl _, bound, by simp [TermsBackingKept]⟩
+    | some a =>
+      obtain ⟨⟨head, terms⟩, app, run⟩ := bind_eq_ok run
+      obtain ⟨p, n, pref, bound⟩ := terms_app_phys_frame phys names app
+      obtain ⟨phys, names, further, out, kept⟩ := ih _ _ _ _ run p n bound
+      have backing := (terms_node_backing (nd := .App f a) app).2
+      exact ⟨phys, names, pref.trans further, out, backing.trans kept⟩
+  unfold term.Terms.apps at run
+  obtain ⟨it, _, run⟩ := bind_eq_ok run
+  exact loopFrame it t f (out, t') run pre named bound
+
+private theorem quotientFailStrFrame {rows : U32 → Option env.Decl} {en out : nbe.Engine}
+    {msg : Str} {f : nbe.Fail} (pre : EnginePhysOK rows en)
+    (run : nbe.Engine.fail_str en msg = .ok (f, out)) : EnginePhysOK rows out := by
+  unfold nbe.Engine.fail_str at run
+  obtain ⟨pending, hpending, run⟩ := bind_eq_ok run
+  have termOk := failure_str_fact en.t hpending
+  cases Result.ok_injective run
+  change nbe.Failure.Insts.CoreConvertFromShared0Str.from msg = .ok pending at hpending
+  unfold nbe.Failure.Insts.CoreConvertFromShared0Str.from at hpending
+  obtain ⟨_, -, hpending⟩ := bind_eq_ok hpending
+  cases Result.ok_injective hpending
+  exact ⟨{ pre.terms with failureExpr := fun _ h => by cases Option.some.inj h; exact termOk },
+    { pre.names with failureNames := fun _ h => by cases Option.some.inj h; trivial }⟩
+
+private theorem quotientSortFrame {rows : U32 → Option env.Decl} {en out : nbe.Engine}
+    {v : nbe.V} {r : core.result.Result U32 nbe.Fail} (pre : EnginePhysOK rows en)
+    (run : nbe.Engine.sort_level en v = .ok (r, out)) : EnginePhysOK rows out := by
+  rw [nbe.Engine.sort_level.eq_def] at run
+  peel run as ⟨step, call⟩
+  obtain ⟨val, next⟩ := step
+  have h := (engine_whnf_phys_frame pre call).1
+  cases val with
+  | Err err =>
+    cases Result.ok_injective run
+    exact h
+  | Ok val =>
+    peel run as ⟨view, _readView⟩
+    peel run as ⟨cell, _readCell⟩
+    cases cell
+    all_goals first
+      | (cases Result.ok_injective run; exact h)
+      | (peel run as ⟨fail, pending⟩; obtain ⟨_, after⟩ := fail
+         cases Result.ok_injective run
+         exact quotientFailStrFrame h pending)
+
+private theorem quotientInferTermFrame {rows : U32 → Option env.Decl} {en out : nbe.Engine}
+    {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)} {e : U32} {check1 : Bool}
+    (pre : EnginePhysOK rows en) (bound : e.val < termLen en.t.scope)
+    (run : nbe.Engine.infer_term en check1 e = .ok (r,out)) :
+    EnginePhysOK rows out ∧ TermsPrefix en.t out.t := by
+  unfold nbe.Engine.infer_term at run
+  obtain ⟨⟨_, _⟩, infer, run⟩ := bind_eq_ok run
+  obtain ⟨post, same⟩ := engine_infer_phys_frame pre bound infer
+  obtain ⟨final, pref, _⟩ := diagnostic_verdict_phys_frame post run
+  exact ⟨final, same ▸ pref⟩
+
+private theorem quotientInferSortFrame {rows : U32 → Option env.Decl} {ck post : check.Checker}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {e : U32}
+    (pre : EnginePhysOK rows ck.en) (bound : e.val < termLen ck.en.t.scope)
+    (run : check.Checker.infer_sort ck e true = .ok (r,post)) :
+    EnginePhysOK rows post.en ∧ TermsPrefix ck.en.t post.en.t ∧ post.en.env = ck.en.env ∧
+      TermsBackingKept ck.en.t post.en.t := by
+  unfold check.Checker.infer_sort at run
+  peel run as ⟨step, infer⟩
+  obtain ⟨verdict, en⟩ := step
+  obtain ⟨p1, pref1⟩ := quotientInferTermFrame pre bound infer
+  have backing1 : TermsBackingKept ck.en.t en.t := queryInferTermBacking infer
+  have ev1 := congrArg NamesKey.env (engine_infer_term_keeps_key infer)
+  cases verdict with
+  | Err err =>
+    cases Result.ok_injective run
+    exact ⟨p1, pref1, ev1, backing1⟩
+  | Ok v =>
+    peel run as ⟨step, found⟩
+    obtain ⟨result, en'⟩ := step
+    have ev2 := congrArg NamesKey.env (engine_level_of_sort_keeps_key found)
+    obtain ⟨_, pref2⟩ := engine_level_of_sort_terms_phys_frame p1.terms found
+    have ⟨p2, backing2⟩ : EnginePhysOK rows en' ∧ TermsBackingKept en.t en'.t := by
+      unfold nbe.Engine.level_of_sort at found
+      obtain ⟨⟨_, _⟩, sort, found⟩ := bind_eq_ok found
+      exact ⟨(diagnostic_verdict_phys_frame (quotientSortFrame p1 sort) found).1,
+        engine_sort_level_terms_frame sort ▸ queryVerdictBacking found⟩
+    peel run as ⟨answer, mapped⟩
+    cases answer with
+    | Err err =>
+      cases Result.ok_injective run
+      exact ⟨p2, pref1.trans pref2, ev2.trans ev1, backing1.trans backing2⟩
+    | Ok lv =>
+      peel run as ⟨step, exported⟩
+      obtain ⟨ret, en''⟩ := step
+      cases Result.ok_injective run
+      obtain ⟨p3,pref3,_⟩ := export_level_phys_frame p2 exported
+      have ev3 := congrArg NamesKey.env (engine_export_level_keeps_key exported)
+      exact ⟨p3, (pref1.trans pref2).trans pref3, ev3.trans (ev2.trans ev1),
+        (backing1.trans backing2).trans (queryExportLevelBacking en' lv (ret, en'') exported)⟩
+
+private structure QuotBuild (rows : U32 → Option env.Decl) (start ck : check.Checker) (roots : List U32) : Prop where
+  phys : EnginePhysOK rows ck.en
+  pref : TermsPrefix start.en.t ck.en.t
+  env : ck.en.env = start.en.env
+  backing : TermsBackingKept start.en.t ck.en.t
+  inRange : ∀ root ∈ roots, root.val < termLen ck.en.t.scope
+
+private theorem QuotBuild.add {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
+    {root : U32} (pre : QuotBuild rows start ck roots) (phys : EnginePhysOK rows next.en)
+    (pref : TermsPrefix ck.en.t next.en.t) (env : next.en.env = ck.en.env)
+    (keep : TermsBackingKept ck.en.t next.en.t) (bound : root.val < termLen next.en.t.scope) : QuotBuild rows start next (root :: roots) := by
+  refine ⟨phys, pre.pref.trans pref, env.trans pre.env, pre.backing.trans keep, ?_⟩
+  intro x mem
+  rcases List.mem_cons.mp mem with rfl | prior
+  · exact bound
+  · exact (pre.inRange x prior).trans_le (termLen_le_of_prefix pre.phys.terms.terms.store.terms.store
+        phys.terms.terms.store.terms.store pref)
+
+private theorem QuotBuild.write {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+    {t : term.Terms} {root : U32} (pre : QuotBuild rows start ck roots)
+    (phys : TermsPhysOK t ∧ TermNamesIn t ck.en.env.names ∧ TermsPrefix ck.en.t t ∧ root.val < termLen t.scope)
+    (backing : TermsBackingKept ck.en.t t) :
+    QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) :=
+  pre.add ⟨pre.phys.terms.withTerms phys.1 phys.2.2.1, pre.phys.names.withTerms phys.2.1⟩
+    phys.2.2.1 rfl backing phys.2.2.2
+
+private theorem QuotBuild.sort {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+    {t : term.Terms} {u root : U32} (pre : QuotBuild rows start ck roots)
+    (run : term.Terms.node ck.en.t (.Sort u) = .ok (root,t)) :
+    QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) :=
+  pre.write (terms_node_phys_frame pre.phys.terms.terms pre.phys.names.tNames (nd := .Sort u) trivial run) (terms_node_backing run).2
+
+private theorem QuotBuild.constant {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+    {t : term.Terms} {n root : U32} {levels : Slice U32} (pre : QuotBuild rows start ck roots)
+    (bound : n.val < arenaLen start.en.env.names) (run : term.Terms.constant ck.en.t n levels = .ok (root,t)) :
+    QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) := by
+  have keep : TermsBackingKept ck.en.t t := by
+    unfold term.Terms.constant at run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    exact (terms_node_backing run).2
+  exact pre.write (terms_constant_phys_frame pre.phys.terms.terms pre.phys.names.tNames (pre.env.symm ▸ bound) run) keep
+
+private theorem QuotBuild.app {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+    {t : term.Terms} {fn arg root : U32} (pre : QuotBuild rows start ck roots)
+    (run : term.Terms.app ck.en.t fn arg = .ok (root,t)) :
+    QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) :=
+  pre.write (terms_app_phys_frame pre.phys.terms.terms pre.phys.names.tNames run) (terms_node_backing (nd := .App fn arg) run).2
+
+private theorem QuotBuild.apps {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+    {t : term.Terms} {fn root : U32} {args : Slice U32} (pre : QuotBuild rows start ck roots)
+    (found : fn ∈ roots) (run : term.Terms.apps ck.en.t fn args = .ok (root,t)) :
+    QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) := by
+  obtain ⟨phys, names, pref, bound, keep⟩ :=
+    quotientAppsFrame pre.phys.terms.terms pre.phys.names.tNames (pre.inRange fn found) run
+  exact pre.write ⟨phys, names, pref, bound⟩ keep
+
+private theorem QuotBuild.local_ {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
+    {ty out : U32} (pre : QuotBuild rows start ck roots) (found : ty ∈ roots)
+    (run : check.Checker.local ck ty none none = .ok (out,next)) : QuotBuild rows start next (out :: roots) := by
+  obtain ⟨phys, pref, env, bound⟩ := quotientLocalFrame pre.phys (pre.inRange ty found) run
+  exact pre.add phys pref env (queryCheckerLocalBacking run) bound
+
+private theorem QuotBuild.bind {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
+    {vars : Slice U32} {body out : U32} (pre : QuotBuild rows start ck roots) (found : body ∈ roots)
+    (members : ∀ v ∈ vars.val, v ∈ roots) (run : check.Checker.bind ck vars body false = .ok (out,next)) :
+    QuotBuild rows start next (out :: roots) := by
+  obtain ⟨phys, pref, bound⟩ := checker_bind_phys_frame pre.phys (fun v mem => pre.inRange v (members v mem))
+    (pre.inRange body found) run
+  have env := (checker_bind_terms_phys_frame pre.phys.terms (fun v mem => pre.inRange v (members v mem))
+    (pre.inRange body found) run).2.2.1
+  exact pre.add phys pref env (checker_bind_backing run) bound
+
+local macro "quot_vars" : tactic => `(tactic|
+  (intro root mem
+   simp only [to_slice_make_val, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at mem ⊢
+   tauto))
+
+set_option maxHeartbeats 1500000 in
+-- The quotient signatures share a prefix and then build distinct binders for their four sorts.
+private theorem quotientTypePhysical {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {d : env.Decl}
+    {kind : Str} {quot mk eq u v : U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (pre : EnginePhysOK rows ck.en) (ty : d.ty.val < termLen ck.en.t.scope)
+    (quotBound : quot.val < arenaLen ck.en.env.names) (mkBound : mk.val < arenaLen ck.en.env.names)
+    (eqBound : kind = toStr "lift" → eq.val < arenaLen ck.en.env.names)
+    (run : quotient.check_quotient_type ck d kind quot mk eq u v = .ok (r,ck')) :
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+      TermsBackingKept ck.en.t ck'.en.t := by
+  have start : QuotBuild rows ck ck ([d.ty]) := ⟨pre, Layered.Check.TermsPrefix.refl _, rfl, by simp [TermsBackingKept], by simpa⟩
+  unfold quotient.check_quotient_type at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨⟨su,t⟩, hsu, run⟩ := bind_eq_ok run
+  have bSort := start.sort hsu
+  obtain ⟨⟨prop,t1⟩, hProp, run⟩ := bind_eq_ok run
+  have bProp := bSort.sort hProp
+  obtain ⟨⟨alpha,ck1⟩, hAlpha, run⟩ := bind_eq_ok run
+  have bAlpha := bProp.local_ (by qmem) hAlpha
+  obtain ⟨⟨a,ck2⟩, ha, run⟩ := bind_eq_ok run
+  have ba := bAlpha.local_ (by qmem) ha
+  obtain ⟨⟨b,ck3⟩, hb, run⟩ := bind_eq_ok run
+  have bb := ba.local_ (by qmem) hb
+  obtain ⟨⟨rt,ck4⟩, hrt, run⟩ := bind_eq_ok run
+  have bRt := bb.bind (by qmem) (by quot_vars) hrt
+  obtain ⟨⟨rel,ck5⟩, hRel, run⟩ := bind_eq_ok run
+  have bRel := bRt.local_ (by qmem) hRel
+  obtain ⟨⟨q,t2⟩, hq, run⟩ := bind_eq_ok run
+  have bq := bRel.constant quotBound hq
+  obtain ⟨⟨q1,t3⟩, hq1, run⟩ := bind_eq_ok run
+  have bq1 := bq.apps (by qmem) hq1
+  obtain ⟨isType, hType, run⟩ := bind_eq_ok run
+  obtain ⟨⟨ck6, expected⟩, build, run⟩ := bind_eq_ok run
+  have ready : ∃ roots, QuotBuild rows ck ck6 roots ∧ d.ty ∈ roots := by
+    by_cases atType : isType = true
+    · simp only [atType, ↓reduceIte] at build
+      obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
+      cases Result.ok_injective build
+      exact ⟨_, bq1.bind (by qmem) (by quot_vars) h, by qmem⟩
+    · simp only [atType, ↓reduceIte] at build
+      obtain ⟨isCtor, hCtor, build⟩ := bind_eq_ok build
+      by_cases atCtor : isCtor = true
+      · simp only [atCtor, ↓reduceIte] at build
+        obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
+        cases Result.ok_injective build
+        exact ⟨_, bq1.bind (by qmem) (by quot_vars) h, by qmem⟩
+      · simp only [atCtor, ↓reduceIte] at build
+        obtain ⟨isLift, hLift, build⟩ := bind_eq_ok build
+        by_cases atLift : isLift = true
+        · have kindLift : kind = toStr "lift" := by simpa only [atLift, decide_eq_true_eq] using (str_eq_ok hLift).symm
+          simp only [atLift, ↓reduceIte] at build
+          obtain ⟨⟨sv,t4⟩, hSv, build⟩ := bind_eq_ok build
+          have bSv := bq1.sort hSv
+          obtain ⟨⟨beta,ck7⟩, hBeta, build⟩ := bind_eq_ok build
+          have bBeta := bSv.local_ (by qmem) hBeta
+          obtain ⟨⟨ft,ck8⟩, hFt, build⟩ := bind_eq_ok build
+          have bFt := bBeta.bind (by qmem) (by quot_vars) hFt
+          obtain ⟨⟨f,ck9⟩, hf, build⟩ := bind_eq_ok build
+          have bf := bFt.local_ (by qmem) hf
+          obtain ⟨⟨rab,t5⟩, hRab, build⟩ := bind_eq_ok build
+          have bRab := bf.apps (by qmem) hRab
+          obtain ⟨⟨h,ck10⟩, hh, build⟩ := bind_eq_ok build
+          have bh := bRab.local_ (by qmem) hh
+          obtain ⟨⟨fa,t6⟩, hFa, build⟩ := bind_eq_ok build
+          have bFa := bh.app hFa
+          obtain ⟨⟨fb,t7⟩, hFb, build⟩ := bind_eq_ok build
+          have bFb := bFa.app hFb
+          obtain ⟨⟨eq1,t8⟩, hEq1, build⟩ := bind_eq_ok build
+          have bEq1 := bFb.constant (eqBound kindLift) hEq1
+          obtain ⟨⟨eq2,t9⟩, hEq2, build⟩ := bind_eq_ok build
+          have bEq2 := bEq1.apps (by qmem) hEq2
+          obtain ⟨⟨ht,ck11⟩, hHt, build⟩ := bind_eq_ok build
+          have bHt := bEq2.bind (by qmem) (by quot_vars) hHt
+          obtain ⟨⟨h1,ck12⟩, hH1, build⟩ := bind_eq_ok build
+          have bH1 := bHt.local_ (by qmem) hH1
+          obtain ⟨⟨x,ck13⟩, hx, build⟩ := bind_eq_ok build
+          have bx := bH1.local_ (by qmem) hx
+          obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
+          cases Result.ok_injective build
+          exact ⟨_, bx.bind (by qmem) (by quot_vars) h, by qmem⟩
+        · simp only [atLift, ↓reduceIte] at build
+          obtain ⟨isInd, _, build⟩ := bind_eq_ok build
+          obtain ⟨_, _, build⟩ := bind_eq_ok build
+          obtain ⟨⟨x,ck7⟩, hx, build⟩ := bind_eq_ok build
+          have bx := bq1.local_ (by qmem) hx
+          obtain ⟨⟨bt,ck8⟩, hBt, build⟩ := bind_eq_ok build
+          have bBt := bx.bind (by qmem) (by quot_vars) hBt
+          obtain ⟨⟨beta,ck9⟩, hBeta, build⟩ := bind_eq_ok build
+          have bBeta := bBt.local_ (by qmem) hBeta
+          obtain ⟨⟨ctor,t4⟩, hCtor, build⟩ := bind_eq_ok build
+          have bCtor := bBeta.constant mkBound hCtor
+          obtain ⟨⟨ctor1,t5⟩, hCtor1, build⟩ := bind_eq_ok build
+          have bCtor1 := bCtor.apps (by qmem) hCtor1
+          obtain ⟨⟨ba,t6⟩, hBa, build⟩ := bind_eq_ok build
+          have bBa := bCtor1.app hBa
+          obtain ⟨⟨ht,ck10⟩, hHt, build⟩ := bind_eq_ok build
+          have bHt := bBa.bind (by qmem) (by quot_vars) hHt
+          obtain ⟨⟨h,ck11⟩, hh, build⟩ := bind_eq_ok build
+          have bh := bHt.local_ (by qmem) hh
+          obtain ⟨⟨x1,ck12⟩, hX1, build⟩ := bind_eq_ok build
+          have bX1 := bh.local_ (by qmem) hX1
+          obtain ⟨⟨bx,t7⟩, hBx, build⟩ := bind_eq_ok build
+          have bBx := bX1.app hBx
+          obtain ⟨⟨_,_⟩, h, build⟩ := bind_eq_ok build
+          cases Result.ok_injective build
+          exact ⟨_, bBx.bind (by qmem) (by quot_vars) h, by qmem⟩
+  obtain ⟨roots, ready, hTy⟩ := ready
+  obtain ⟨sameShape, _, run⟩ := bind_eq_ok run
+  cases sameShape with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    exact ⟨ready.phys, ready.pref, ready.env, ready.backing⟩
+  | true =>
+    simp only [↓reduceIte] at run
+    obtain ⟨⟨res, ck7⟩, infer, run⟩ := bind_eq_ok run
+    have ⟨out, pref, env, backing⟩ := quotientInferSortFrame ready.phys (ready.inRange _ hTy) infer
+    cases res <;> cases Result.ok_injective run <;> exact ⟨out, ready.pref.trans pref, env.trans ready.env, ready.backing.trans backing⟩
+
+private theorem quotientWireString {s : String} (short : s.length ≤ 1000)
+    (ascii : (s.toList.all fun c => decide (c.toNat < 128)) = true) : strToUTF8? (toStr s) = some s := by
+  have bytes : ∀ c ∈ s.toList, c.toNat < 128 := by
+    simpa only [List.all_eq_true, decide_eq_true_eq] using ascii
+  apply strToUTF8_of_bytes
+  rw [bv, toStr_ascii (lit_fits _ short) bytes, sbv_ascii bytes]
+
+private theorem quotientWireStrings :
+    strToUTF8? (toStr "type") = some "type" ∧ strToUTF8? (toStr "ctor") = some "ctor" ∧
+      strToUTF8? (toStr "lift") = some "lift" ∧ strToUTF8? (toStr "ind") = some "ind" := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> exact quotientWireString (by decide) (by decide)
+
+private theorem quotient_schema_reads {s : parse.Input} {quot mk eq u v : U32}
+    {quotNm mkNm eqNm uNm vNm : Model.Name} {qk : Model.QuotKind}
+    (qKey : DenotesName s quot quotNm) (mkKey : DenotesName s mk mkNm)
+    (eqKey : qk = .lift → DenotesName s eq eqNm)
+    (du : DenotesLevel s u (.param uNm)) (dv : qk = .lift → DenotesLevel s v (.param vNm))
+    (zero : DenotesLevel s 0#u32 .zero) :
+    ReservedReads s
+      (quotSigRaw (toStr (match qk with | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
+        quot mk eq u v)
+      (Model.canonicalQuotTypeAt qk quotNm mkNm eqNm (if qk = .lift then [uNm, vNm] else [uNm])) := by
+  cases qk
+  all_goals
+    simp (disch := (rw [U32.max_eq]; decide)) only [quotSigRaw, quotTypeRaw, quotCtorRaw, quotLiftRaw, quotIndRaw,
+      quotRelRaw, Model.canonicalQuotTypeAt, toStr_eq_iff, String.reduceEq, reduceCtorEq, ↓reduceIte]
+    repeat first
+      | exact reserved_bound
+      | exact reserved_sort zero
+      | exact reserved_sort du
+      | exact reserved_sort (dv rfl)
+      | exact reserved_const qKey (.cons du .nil)
+      | exact reserved_const mkKey (.cons du .nil)
+      | exact reserved_const (eqKey rfl) (.cons (dv rfl) .nil)
+      | apply reserved_pi
+      | apply reserved_app
+
+private theorem quotient_type_meaning {s : parse.Input} {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
+    {quot mk eq u v : U32} {qk : Model.QuotKind} {quotNm mkNm eqNm uNm vNm : Model.Name} {dTy : Model.Term}
+    (store : StoreOK ck.en.t.u.levels ck.en.t.scope) (bound : d.ty.val < termLen ck.en.t.scope)
+    (hdTy : DenotesTerm { s with t := ck.en.t } d.ty dTy)
+    (hquot : DenotesName s quot quotNm) (hmk : DenotesName s mk mkNm)
+    (heq : qk = .lift → DenotesName s eq eqNm)
+    (hu : DenotesLevel { s with t := ck.en.t } u (.param uNm))
+    (hv : qk = .lift → DenotesLevel { s with t := ck.en.t } v (.param vNm))
+    (zero : arenaCell ck.en.t.u.levels 0 = some .Zero)
+    (hkind : strToUTF8? kind = some (match qk with
+      | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
+    (run : quotient.check_quotient_type ck d kind quot mk eq u v = .ok (.Ok (), ck')) :
+    dTy = Model.canonicalQuotTypeAt qk quotNm mkNm eqNm (if qk = .lift then [uNm, vNm] else [uNm]) := by
+  obtain ⟨raw, read⟩ := store.terms.decodes d.ty bound
+  have same := (check_quotient_type_sig store read run).1
+  have decode := quotient_schema_reads (s := { s with t := ck.en.t }) (qk := qk)
+    hquot hmk heq hu hv (.zero zero)
+  obtain ⟨ty, ct, lf, ind⟩ := quotientWireStrings
+  cases qk
+  case' type => have which := strToUTF8?_inj hkind ty
+  case' ctor => have which := strToUTF8?_inj hkind ct
+  case' lift => have which := strToUTF8?_inj hkind lf
+  case' ind => have which := strToUTF8?_inj hkind ind
+  all_goals
+    rw [which] at same
+    rw [same] at read
+    exact DenotesTerm.functional hdTy (decode _ read)
+
+private theorem quotientNameBound {s : parse.Input} {n : U32} {nm : Model.Name}
+    (keys : NameKeysOK s.env) (den : DenotesName s n nm) : n.val < arenaLen s.env.names := by
+  rw [keys.tables.2.2.1]
+  cases den <;> exact keys.tables.2.1.some_lt ‹_›
+
+private theorem quotientEqTypeRead {s : parse.Input} {eu : U32} {uNm eqNm : Model.Name}
+    (hu : DenotesLevel s eu (.param uNm)) (zero : DenotesLevel s 0#u32 .zero) :
+    ReservedReads s (eqTypeRaw eu) (Model.expectedEqType eqNm ([uNm])) :=
+  reserved_pi (reserved_sort hu) (reserved_pi reserved_bound (reserved_pi reserved_bound (reserved_sort zero)))
+
+private theorem quotientEqReflRead {s : parse.Input} {eu eq : U32} {uNm eqNm : Model.Name}
+    (hu : DenotesLevel s eu (.param uNm)) (heq : DenotesName s eq eqNm) :
+    ReservedReads s (eqReflRaw eq eu) (Model.expectedEqReflType eqNm ([uNm])) :=
+  reserved_pi (reserved_sort hu) (reserved_pi reserved_bound
+    (reserved_app (reserved_app (reserved_app (reserved_const heq (.cons hu .nil)) reserved_bound)
+      reserved_bound) reserved_bound))
+
+set_option maxHeartbeats 1500000 in
+-- The two signature comparisons follow construction of the former and constructor schemas.
+private theorem quotientEqPhysical {rows : U32 → Option env.Decl}
+    {ck ck' : check.Checker} {eq eu : U32} {eqInfo eqCtor : env.Decl} {rawInfo rawCtor : RawTerm}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (pre : EnginePhysOK rows ck.en)
+    (eqName : eq.val < arenaLen ck.en.env.names)
+    (bound : eqCtor.ty.val < termLen ck.en.t.scope)
+    (levelBound : eu.val < arenaLen ck.en.t.u.levels)
+    (infoRead : RawTermDenotes (termCell ck.en.t.scope) eqInfo.ty rawInfo)
+    (ctorRead : RawTermDenotes (termCell ck.en.t.scope) eqCtor.ty rawCtor)
+    (run : quotient.check_eq ck eq eu eqInfo eqCtor = .ok (r, ck')) :
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+      TermsBackingKept ck.en.t ck'.en.t ∧
+      (r = .Ok () → rawInfo = eqTypeRaw eu ∧
+        ∀ p, eqCtor.params.val = [p] → arenaCell ck.en.t.u.levels eu.val = some (.Param p) →
+        rawCtor = eqReflRaw eq eu) := by
+  have start : QuotBuild rows ck ck ([eqCtor.ty]) :=
+    ⟨pre, Layered.Check.TermsPrefix.refl _, rfl, by simp [TermsBackingKept], by simpa⟩
+  have qStart : QS ck.en.t ck.en.t ck.en.locals ([(eqInfo.ty, rawInfo), (eqCtor.ty, rawCtor)]) ([]) := by
+    refine ⟨pre.terms.terms.store, ?_, ?_, TermArenasExtend.refl _, ScopeOnly.refl _⟩
+    · intro p present
+      rcases List.mem_cons.mp present with rfl | ctor
+      · exact infoRead
+      · rw [List.mem_singleton] at ctor
+        cases ctor
+        exact ctorRead
+    · simp
+  unfold quotient.check_eq at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨⟨sort, t⟩, hSort, run⟩ := bind_eq_ok run
+  have bSort := start.sort hSort
+  have qSort := qs_node (n := .Sort eu) (r := .sort eu) qStart rfl hSort
+  obtain ⟨⟨prop, t1⟩, hProp, run⟩ := bind_eq_ok run
+  have bProp := bSort.sort hProp
+  have qProp := qs_node (n := .Sort 0#u32) (r := .sort 0#u32) qSort rfl hProp
+  obtain ⟨⟨a, ck1⟩, ha, run⟩ := bind_eq_ok run
+  have ba := bProp.local_ (by qmem) ha
+  obtain ⟨ia, iA, lenA, qa, _, _⟩ := qs_local (ck := { ck with en := { ck.en with t := t1 } }) qProp (by qmem) ha
+  obtain ⟨⟨x, ck2⟩, hx, run⟩ := bind_eq_ok run
+  have bx := ba.local_ (by qmem) hx
+  obtain ⟨ix, iX, lenX, qx, _, _⟩ := qs_local (ck := ck1) qa (by qmem) hx
+  obtain ⟨⟨y, ck3⟩, hy, run⟩ := bind_eq_ok run
+  have by' := bx.local_ (by qmem) hy
+  obtain ⟨iy, iY, lenY, qy, _, _⟩ := qs_local (ck := ck2) qx (by qmem) hy
+  obtain ⟨⟨expected, ck4⟩, hExpected, run⟩ := bind_eq_ok run
+  have bExpected := by'.bind (by qmem) (by quot_vars) hExpected
+  obtain ⟨sameLocals, qExpected, _, _⟩ := qs_bind (ck := ck3)
+    (xs := [(ia, .sort eu), (ix, .free ia), (iy, .free ia)]) qy
+    (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil)))
+    (by simp) (by qmem) hExpected
+  obtain ⟨compared, comparedRun, run⟩ := bind_eq_ok run
+  cases compared with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    exact ⟨bExpected.phys, bExpected.pref, bExpected.env, bExpected.backing, fun h => by cases h⟩
+  | true =>
+    simp only [↓reduceIte] at run
+    unfold term.Terms.same_structure at comparedRun
+    have sameInfo := same_true _ qExpected.ok.terms.store _ _ _ comparedRun rfl _ _
+      (qExpected.raws _ (List.Mem.head _)) (qExpected.raws (eqInfo.ty, rawInfo) (by qmem))
+    obtain ⟨⟨eqTerm, t2⟩, hEqTerm, run⟩ := bind_eq_ok run
+    have bEqTerm := bExpected.constant eqName hEqTerm
+    have qEqTerm := qs_constant qExpected hEqTerm
+    obtain ⟨⟨app, t3⟩, hApp, run⟩ := bind_eq_ok run
+    have bApp := bEqTerm.apps (by qmem) hApp
+    have qApp := qs_apps qEqTerm (by qmem)
+      (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) hApp
+    obtain ⟨⟨expectedCtor, ck5⟩, hExpectedCtor, run⟩ := bind_eq_ok run
+    have bCtor := bApp.bind (by qmem) (by quot_vars) hExpectedCtor
+    obtain ⟨_, qCtor, _, _⟩ := qs_bind (ck := { ck4 with en := { ck4.en with t := t3 } })
+      (xs := [(ia, .sort eu), (ix, .free ia)]) qApp
+      (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil))
+      (by simp) (by qmem) hExpectedCtor
+    obtain ⟨⟨actual, t4⟩, inst, run⟩ := bind_eq_ok run
+    have levelsEq : ck5.en.t.u = ck.en.t.u := qCtor.scope.u
+    have bInst := bCtor.write (terms_instantiate_levels_phys_frame bCtor.phys.terms.terms bCtor.phys.names.tNames
+      (bCtor.inRange _ (by qmem)) (by simpa only [to_slice_make_val, List.mem_singleton, forall_eq, levelsEq] using levelBound) inst)
+      (terms_instantiate_levels_backing inst)
+    obtain ⟨matched, comparedCtor, run⟩ := bind_eq_ok run
+    cases matched with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      cases Result.ok_injective run
+      exact ⟨bInst.phys, bInst.pref, bInst.env, bInst.backing, fun h => by cases h⟩
+    | true =>
+      simp only [↓reduceIte] at run
+      cases Result.ok_injective run
+      refine ⟨bInst.phys, bInst.pref, bInst.env, bInst.backing, fun _ => ⟨?_, ?_⟩⟩
+      · change _ = rawInfo at sameInfo
+        rw [← sameInfo]
+        unfold eqTypeRaw
+        qclose
+      · intro p params paramCell
+        have aligned : List.Forall₂ (fun l n : U32 => arenaCell ck5.en.t.u.levels l.val = some (.Param n))
+            (eu :: List.nil) eqCtor.params.val := by
+          rw [params]
+          exact .cons (levelsEq.symm ▸ paramCell) .nil
+        have identity := instantiate_levels_identity bCtor.phys.terms.terms.levels
+          (by simpa only [to_slice_make_val, vec_deref_val] using aligned) inst
+        obtain ⟨rfl, rfl⟩ := identity
+        have same := same_true _ qCtor.ok.terms.store _ _ _ comparedCtor rfl _ _
+          (qCtor.raws _ (List.Mem.head _)) (qCtor.raws (eqCtor.ty, rawCtor) (by qmem))
+        change _ = rawCtor at same
+        rw [← same]
+        unfold eqReflRaw
+        qclose
+
 /-- Quotient helper 1 (`quotient.check_eq`, `quotient.rs:255-282`; `stateful-layer-m1a.md` §6.4):
 verifies by structural α-equality (`Terms::same_structure`) that `eqInfo` and `eqCtor` match the
 canonical `Eq` schema at universe `eu`, preserving `EnginePhysOK` and `TermsPrefix`. When
@@ -4663,7 +5180,23 @@ theorem quotient_check_eq_sim {s : parse.Input} {rows : U32 → Option env.Decl}
       ∀ p, eqCtor.params.val = [p] →
         arenaCell ck.en.t.u.levels eu.val = some (.Param p) →
         eqCtorTy = Model.expectedEqReflType eqNm ([uNm])) := by
-  sorry
+  let here := { s with t := ck.en.t }
+  have keys : NameKeysOK s.env := henv ▸ hp.names.keys
+  have eqBound : eq.val < arenaLen ck.en.env.names := by rw [henv]; exact quotientNameBound keys heq
+  have lv := hp.terms.terms.levels
+  have euBound : eu.val < arenaLen ck.en.t.u.levels := by
+    cases heu with | param cell _ => exact lv.mem.some_lt cell
+  have zero : DenotesLevel here 0#u32 .zero := .zero lv.zeroAt0
+  obtain ⟨rawInfo, infoRead⟩ := hp.terms.terms.store.terms.decodes eqInfo.ty hinfoH.1.1
+  obtain ⟨rawCtor, ctorRead⟩ := hp.terms.terms.store.terms.decodes eqCtor.ty hctorH.1.1
+  obtain ⟨post, pref, env, _, sem⟩ := quotientEqPhysical hp eqBound hctorH.1.1 euBound infoRead ctorRead hcall
+  refine ⟨post, pref, env, fun success => ?_⟩
+  obtain ⟨sameInfo, sameCtor⟩ := sem success
+  refine ⟨DenotesTerm.functional hinfoTy (quotientEqTypeRead heu zero _ (sameInfo ▸ infoRead)), ?_⟩
+  intro p params levelCell
+  have h := sameCtor p params levelCell
+  exact DenotesTerm.functional hctorTy (quotientEqReflRead heu (show DenotesName here eq eqNm from heq) _
+    (h ▸ ctorRead))
 
 /-- Quotient helper 2 (`quotient.check_quotient_type`, `quotient.rs:287-340`): builds the canonical
 schema type for `kind ∈ {"type", "ctor", "lift", "ind"}` over `(quot, mk, eq, u, v)` and checks
@@ -4688,7 +5221,20 @@ theorem quotient_check_quotient_type_sim {s : parse.Input} {rows : U32 → Optio
     (r = .Ok () →
       dTy = Model.canonicalQuotTypeAt qk quotNm mkNm eqNm
         (if qk = .lift then [uNm, vNm] else [uNm])) := by
-  sorry
+  have keys : NameKeysOK s.env := henv ▸ hp.names.keys
+  have bound {n : U32} {nm : Model.Name} (den : DenotesName s n nm) : n.val < arenaLen ck.en.env.names := by
+    rw [henv]
+    exact quotientNameBound keys den
+  have eqBound (text : kind = toStr "lift") : eq.val < arenaLen ck.en.env.names := by
+    have read := hkind
+    rw [text, quotientWireStrings.2.2.1] at read
+    apply bound (heq ?_)
+    cases qk <;> first | rfl | (simp at read)
+  obtain ⟨post, pref, env, _⟩ := quotientTypePhysical hp hdH.1.1 (bound hquot) (bound hmk) eqBound hcall
+  refine ⟨post, pref, env, fun accepted => ?_⟩
+  subst r
+  exact quotient_type_meaning hp.terms.terms.store hdH.1.1 hdTy hquot hmk heq hu hv
+    hp.terms.terms.levels.zeroAt0 hkind hcall
 
 /-- Quotient helper 3 (`quotient.check_primitive`, `quotient.rs:163-244`;
 `stateful-layer-m1a.md` §6.4, `stateful-layer-m6.md` §2.3): verifies universe arity, prerequisite
