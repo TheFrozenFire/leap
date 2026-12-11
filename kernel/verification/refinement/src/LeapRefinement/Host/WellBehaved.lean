@@ -165,9 +165,9 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
     {preds : List Nat} (hdraw : DrawAt s.draws l t.draws) (hg : l.group = .limits)
     (heff : CellEffect s l pos t preds) : LimitsFrame s l t preds := by
   obtain ⟨act, obs⟩ := l
-  obtain ⟨tls, -, heff⟩ := heff
   cases obs with
   | pushScope heart depth flag guardId =>
+    obtain ⟨tls, -, heff⟩ := heff
     obtain ⟨id, updated, hpush, rfl, ht, rfl⟩ := heff
     have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
     have hh : t.heap = updated := congrArg CellState.heap ht
@@ -188,6 +188,7 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
       · rw [hh, hu]; simp [Heap.setEntry]
       · intro k hk; rw [hh, hu]; simp [Heap.setEntry, hk]
   | popScope guardId =>
+    obtain ⟨tls, -, heff⟩ := heff
     obtain ⟨updated, hpop, ht, rfl⟩ := heff
     have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
     have hh : t.heap = updated := congrArg CellState.heap ht
@@ -211,6 +212,7 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
         exact Heap.replace_fresh (Heap.remove_fresh fresh hrem) hpop
       · intro k; rw [hh, hu, hr]; rfl
   | flagWrite id bit =>
+    obtain ⟨tls, -, heff⟩ := heff
     obtain ⟨updated, hrep, ht, rfl⟩ := heff
     have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
     have hh : t.heap = updated := congrArg CellState.heap ht
@@ -224,6 +226,7 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
       exact Heap.replace_fresh fresh hrep
     · intro k; rw [hh, hu]; rfl
   | poll flag src bit =>
+    obtain ⟨tls, -, heff⟩ := heff
     have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
     have key : t = { s with draws := t.draws } ∧ preds = [] := by
       cases flag with
@@ -234,6 +237,7 @@ theorem limitsFrame_of_cellEffect {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
     subst hts
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ _ => rfl, id, fun _ => rfl⟩
   | returnSite r =>
+    obtain ⟨tls, -, heff⟩ := heff
     obtain ⟨site, arg, val, ticket⟩ := r
     cases site <;> simp only [Label.group, Site.group, reduceCtorEq] at hg <;>
     · have hd : t.draws = s.draws := by simpa [DrawAt, Label.drawEvent] using hdraw
