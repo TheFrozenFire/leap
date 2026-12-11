@@ -1,3 +1,13 @@
+import Layered.Check.ModuleBinds
+import Layered.Check.ModuleReader
+import Layered.Check.ModuleTermReads
+import Layered.Check.ModuleOwnerTrace
+import Layered.Stateful.EngineFrame
+import Layered.Check.QuotientPrimitiveFrame
+import Layered.Check.QuotientDeclareSound
+import Layered.Check.ModuleQuotients
+import Model.Module.Corresp
+import Model.Restrict
 import Layered.Stateful.Module
 import Layered.Check.ModuleTableDecode
 import Layered.Check.ModuleDirectory
@@ -2030,6 +2040,7 @@ private def DirectoryNamePlacement (s : parse.Input) (displays keys : List U32)
   ∃ d a, DenotesName s member.display d ∧ DenotesName s member.key a ∧ ViewNamePlacement d a ∧
     (∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn a) ∧
     ((d ∈ Model.fixedNames → a = d) ∧ (d ∉ Model.fixedNames → a ∉ Model.fixedNames)) ∧
+    a ≠ .anonymous ∧
     ∀ p, member.wire.parent = some p → p < pos ∧
       ∃ dh ah pd pa suffix, displays[off + p]? = some dh ∧ keys[off + p]? = some ah ∧
         DenotesName s dh pd ∧ DenotesName s ah pa ∧ d = .str pd suffix ∧ a = .str pa suffix
@@ -2038,8 +2049,8 @@ private theorem DirectoryNamePlacement.extend {s s' : parse.Input} {displays key
     {off pos : Nat} {member : DirectoryMemberRead} (p : DirectoryNamePlacement s displays keys off pos member)
     (grow : ArenasExtend s s') :
     DirectoryNamePlacement s' (displays ++ ds) (keys ++ ks) off pos member := by
-  obtain ⟨d, a, dd, da, place, noCopy, fixed, parents⟩ := p
-  refine ⟨d, a, dd.mono grow, da.mono grow, place, noCopy, fixed, fun i h => ?_⟩
+  obtain ⟨d, a, dd, da, place, noCopy, fixed, nonanon, parents⟩ := p
+  refine ⟨d, a, dd.mono grow, da.mono grow, place, noCopy, fixed, nonanon, fun i h => ?_⟩
   obtain ⟨earlier, dh, ah, pd, pa, suffix, dAt, aAt, pdDen, paDen, dEq, aEq⟩ := parents i h
   exact ⟨earlier, dh, ah, pd, pa, suffix, keepGetAfterAppend dAt, keepGetAfterAppend aAt,
     pdDen.mono grow, paDen.mono grow, dEq, aEq⟩
@@ -2059,6 +2070,7 @@ private theorem directoryPlacementNext {s s' : parse.Input} {rows : U32 → Opti
     {displays keys : List U32} {start : Usize} {pos : Nat} {member : DirectoryMemberRead}
     (nameAt : DirectoryNameRead s displays keys start pos member.display member.key member.wire.parent s')
     (relocated : parse.artifact.decls.check_relocation s' member.display member.key = .ok (.Ok ()))
+    (nonzero : member.display ≠ 0#u32)
     (checked : parse.views.Input.artifact_has_copy_component s member.display = .ok false)
     (hp : RepPacked s rows) (localRoute : LocalNameRoute s) (mintedRoute : MintedNameRoute s)
     (prior : EarlierNamePlacement s displays keys start.val pos)
@@ -2110,7 +2122,17 @@ private theorem directoryPlacementNext {s s' : parse.Input} {rows : U32 → Opti
   have fixedBack : d ∉ Model.fixedNames → a ∉ Model.fixedNames := by
     intro nonfixed mem
     exact nonfixed ((placed.eq_of_noCopy (fixedNames_noCopy _ mem)).symm ▸ mem)
-  exact ⟨grow, phys, local', minted', d, a, denD', denA, placed, noFixedCopy, ⟨fix, fixedBack⟩, parents⟩
+  have denDNonanon : d ≠ .anonymous := by
+    intro eq
+    subst d
+    exact nonzero (UScalar.eq_of_val_eq (Layered.Session.denotes_anonymous hp.keys.keys.tables denD))
+  have nonanon : a ≠ .anonymous := by
+    intro eq
+    subst a
+    cases placed
+    exact denDNonanon rfl
+  exact ⟨grow, phys, local', minted', d, a, denD', denA, placed, noFixedCopy, ⟨fix, fixedBack⟩,
+    nonanon, parents⟩
 
 private theorem directoryPlacementStepsSound {start : Usize} {s s' : parse.Input}
     {displays keys : List U32} {pos : Nat} {placed : List DirectoryMemberRead}
@@ -2127,9 +2149,9 @@ private theorem directoryPlacementStepsSound {start : Usize} {s s' : parse.Input
   induction run with
   | nil =>
     exact ⟨.refl _, hp, localRoute, mintedRoute, fun j m hit => by simp at hit⟩
-  | @cons s out final displays keys pos member tail checked nameAt relocated rest ih =>
+  | @cons s out final displays keys pos member tail nonzero checked nameAt relocated rest ih =>
     obtain ⟨grow, hPhys, hLoc, hMint, head⟩ :=
-      directoryPlacementNext nameAt relocated checked hp localRoute mintedRoute prior (by omega)
+      directoryPlacementNext nameAt relocated nonzero checked hp localRoute mintedRoute prior (by omega)
     have headAt := head
     obtain ⟨d, a, denD, denA, placed, _⟩ := headAt
     have next := prior.push lenD lenK grow denD denA placed
@@ -2362,7 +2384,7 @@ theorem import_directory_read_block_sim {dir dir' : parse.artifact.decls.Directo
       obtain ⟨_, _, ref, wireRef, resolve⟩ := fields item mem
       rw [wireRef] at get
       exact localNameDenotes denNames' resolve get
-    obtain ⟨d, a, dd, da, placement, noCopy, fixed, parents⟩ := placed j item hit
+    obtain ⟨d, a, dd, da, placement, noCopy, fixed, _, parents⟩ := placed j item hit
     have dEq := DenotesName.functional dd (denFor (List.mem_of_getElem? hit) hDisp)
     subst d
     refine ⟨item.key, a, atDeclaration hit, da, placement, noCopy, fixed, ?_⟩
@@ -2474,13 +2496,7 @@ private theorem DirectoryMembersAligned.offset_record {blocks : List DirectoryBl
     congrArg List.length (aligned b (List.mem_of_mem_take mem)).2.2.2
 
 set_option maxHeartbeats 1500000 in
-/-- Reader helper R4 (`directory_read`, `decls.read_directory`, `artifact/decls.rs:265-296`):
-on empty `arows.declarations`, consumes `ModuleWire.readVec 37 (ModuleWire.readDirBlock tag)` from
-`rd`, populating `dir` (`groups`/`sizes`/`addresses` matching `dirBlocks`) and allocating fresh,
-duplicate-free, in-bounds declaration handles in `arows'.declarations` whose denoted names `ν`
-satisfy `FixedPreserving`, `RecSuffixPreserving`, and non-copy of `fixedNames` whenever all
-directory display references resolve in `decNames` (`SELF_SLOT`). -/
-theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
+private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {k₀ k : Model.KM} {M : Model.ModuleArg}
     {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
     {arows arows' : parse.artifact.arena.Rows} {prov : parse.artifact.manifest.Provenance}
@@ -2517,6 +2533,7 @@ theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option en
           ν i = ν j → i = j) ∧
         (∀ i, i < arows'.declarations.val.length →
           ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn (ν i)) ∧
+        (∀ i, i < arows'.declarations.val.length → ν i ≠ .anonymous) ∧
         ((∀ blk ∈ dirBlocks, ∀ dm ∈ blk.members, (Model.lookupSelf decNames dm.display).isSome) →
           ∀ (bIdx : Nat) (blk : ModuleWire.DirBlock), dirBlocks[bIdx]? = some blk →
             let off := ((dirBlocks.take bIdx).map (·.members.length)).sum
@@ -2619,18 +2636,18 @@ theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option en
     obtain ⟨j, jAt⟩ := List.mem_iff_getElem?.mp inBlock
     exact ⟨b, j, blk, item, bAt, jAt, eq⟩
   have getNames (i : Nat) : ∃ n, ∀ h, arows'.declarations.val[i]? = some h →
-      DenotesName s' h n ∧ ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn n := by
+      DenotesName s' h n ∧ (∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn n) ∧ n ≠ .anonymous := by
     cases hit : arows'.declarations.val[i]? with
     | none => exact ⟨.anonymous, fun _ invalid => by cases invalid⟩
     | some key =>
       obtain ⟨b, j, blk, item, bAt, mAt, rfl⟩ := eachKey (List.mem_of_getElem? hit)
-      obtain ⟨d, a, dd, da, placed, noCopy, fixed, parents⟩ := place b blk j item bAt mAt
-      exact ⟨a, fun _ atKey => by cases Option.some.inj atKey; exact ⟨da, noCopy⟩⟩
+      obtain ⟨d, a, dd, da, placed, noCopy, fixed, nonanon, parents⟩ := place b blk j item bAt mAt
+      exact ⟨a, fun _ atKey => by cases Option.some.inj atKey; exact ⟨da, noCopy, nonanon⟩⟩
   choose ν νAt using getNames
   have unique : arows'.declarations.val.Nodup := by rw [decls']; exact nodup
   have offset (j : Nat) := DirectoryMembersAligned.offset_record aligned j
   refine ⟨grow, phys, frame.2.2.2.2.1, frame.2.2.1, frame.2.2.2.1, frame.2.2.2.2.2,
-    records, read, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, unique, ?_, ν, ?_, ?_, ?_, ?_⟩
+    records, read, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, unique, ?_, ν, ?_, ?_, ?_, ?_, ?_⟩
   · intro b bl lookup
     obtain ⟨blk, bAt, rfl⟩ := blockAt lookup
     have inBlocks := List.mem_of_getElem? bAt
@@ -2719,7 +2736,10 @@ theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option en
     exact List.nodup_iff_eq_of_getElem_eq.mp unique _ _ ib jb keyEq
   · intro i ib
     have hI : arows'.declarations.val[i]? = some arows'.declarations.val[i] := List.getElem?_eq_some_iff.mpr ⟨ib, rfl⟩
-    exact (νAt i _ hI).2
+    exact (νAt i _ hI).2.1
+  · intro i ib
+    have hI : arows'.declarations.val[i]? = some arows'.declarations.val[i] := List.getElem?_eq_some_iff.mpr ⟨ib, rfl⟩
+    exact (νAt i _ hI).2.2
   · intro allSelf b bl lookup
     dsimp only
     intro j dm d jAt named
@@ -2727,7 +2747,7 @@ theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option en
     have inBlocks := List.mem_of_getElem? bAt
     obtain ⟨item, mAt, rfl⟩ := memberAt inBlocks jAt
     rw [← offset]
-    obtain ⟨rawName, actual, rawDen, actDen, placed, _, fixed, parents⟩ := place b blk j item bAt mAt
+    obtain ⟨rawName, actual, rawDen, actDen, placed, _, fixed, _, parents⟩ := place b blk j item bAt mAt
     have dEq := DenotesName.functional rawDen (denFor inBlocks (List.mem_of_getElem? mAt) named)
     have aEq := DenotesName.functional actDen (νAt _ _ (keyAt bAt mAt)).1
     subst rawName
@@ -2750,6 +2770,70 @@ theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option en
     have pEq := DenotesName.functional pdd (denFor inBlocks (List.mem_of_getElem? pmAt) decoded)
     have paEq := DenotesName.functional pda (νAt _ _ (keyAt bAt pmAt)).1
     exact ⟨earlier, pm.wire, disp, suffix, pmWire, decoded, pEq ▸ dShape, paEq ▸ aShape⟩
+
+/-- Reader helper R4 (`directory_read`, `decls.read_directory`, `artifact/decls.rs:265-296`):
+on empty `arows.declarations`, consumes `ModuleWire.readVec 37 (ModuleWire.readDirBlock tag)` from
+`rd`, populating `dir` (`groups`/`sizes`/`addresses` matching `dirBlocks`) and allocating fresh,
+duplicate-free, in-bounds declaration handles in `arows'.declarations` whose denoted names `ν`
+satisfy `FixedPreserving`, `RecSuffixPreserving`, and non-copy of `fixedNames` whenever all
+directory display references resolve in `decNames` (`SELF_SLOT`). -/
+theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {k₀ k : Model.KM} {M : Model.ModuleArg}
+    {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
+    {arows arows' : parse.artifact.arena.Rows} {prov : parse.artifact.manifest.Provenance}
+    {dir : parse.artifact.decls.Directory} {decNames : Array Model.Name}
+    (hp : RepPacked s rows) (hviews : RepViews s k rows) (hinv : OpenImportInv k₀ k M)
+    (hempty : arows.declarations.val = [])
+    (hnames : List.Forall₂ (DenotesName s) arows.names.val decNames.toList)
+    (hcall : parse.artifact.decls.read_directory s rd imported arows prov =
+      .ok (.Ok dir, s', rd', arows')) :
+    ArenasExtend s s' ∧ RepPacked s' rows ∧
+    arows'.names = arows.names ∧ arows'.levels = arows.levels ∧
+    arows'.level_parameters = arows.level_parameters ∧ arows'.terms = arows.terms ∧
+    ∃ dirBlocks : List ModuleWire.DirBlock,
+      ModuleWire.readVec 37 (ModuleWire.readDirBlock (wireProvenanceOfRaw prov))
+        (bytesOfU8List rd.remaining.val) =
+        some (dirBlocks, bytesOfU8List rd'.remaining.val) ∧
+      (∀ b blk, dirBlocks[b]? = some blk →
+        DirectoryBlockAt dir b ((dirBlocks.take b).map (·.members.length)).sum (b + 1)
+          arows imported blk) ∧
+      dir.display.val.length = arows'.declarations.val.length ∧
+      dir.generated.val.length = arows'.declarations.val.length ∧
+      dir.blocks.val.length = arows'.declarations.val.length ∧
+      dir.arities.val.length = arows'.declarations.val.length ∧
+      dir.groups.val.length = dirBlocks.length ∧
+      dir.sizes.val.length = dirBlocks.length ∧
+      List.Forall₂ (fun sz blk => sz.val = blk.members.length) dir.sizes.val dirBlocks ∧
+      dir.addresses.val.length = arows'.declarations.val.length ∧
+      arows'.declarations.val.length = (dirBlocks.map (·.members.length)).sum ∧
+      arows'.declarations.val.Nodup ∧
+      (∀ h ∈ arows'.declarations.val, h.val < arenaLen s'.env.names ∧ rows h = none) ∧
+      ∃ ν : Nat → Model.Name,
+        (∀ i h, arows'.declarations.val[i]? = some h → DenotesName s' h (ν i)) ∧
+        (∀ i j, i < arows'.declarations.val.length → j < arows'.declarations.val.length →
+          ν i = ν j → i = j) ∧
+        (∀ i, i < arows'.declarations.val.length →
+          ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn (ν i)) ∧
+        ((∀ blk ∈ dirBlocks, ∀ dm ∈ blk.members, (Model.lookupSelf decNames dm.display).isSome) →
+          ∀ (bIdx : Nat) (blk : ModuleWire.DirBlock), dirBlocks[bIdx]? = some blk →
+            let off := ((dirBlocks.take bIdx).map (·.members.length)).sum
+            ∀ (j : Nat) (dm : ModuleWire.DirMember) (disp : Model.Name),
+              blk.members[j]? = some dm →
+              Model.lookupSelf decNames dm.display = some disp →
+              ((disp ∈ Model.fixedNames → ν (off + j) = disp) ∧
+               (disp ∉ Model.fixedNames → ν (off + j) ∉ Model.fixedNames)) ∧
+              ∀ p, dm.parent = some p →
+                p < j ∧
+                ∃ (pm : ModuleWire.DirMember) (pdisp : Model.Name) (suffix : String),
+                  blk.members[p]? = some pm ∧
+                  Model.lookupSelf decNames pm.display = some pdisp ∧
+                  disp = .str pdisp suffix ∧
+                  ν (off + j) = .str (ν (off + p)) suffix) := by
+  obtain ⟨grow, phys, names, levels, flags, terms, blocks, wire, addr, display, gen, ord, arity,
+    groups, sizes, sizesMatch, addrLen, declsLen, nodup, fresh, ν, den, inj, copy, _, relocate⟩ :=
+    readDirectoryWithNames hp hviews hinv hempty hnames hcall
+  exact ⟨grow, phys, names, levels, flags, terms, blocks, wire, addr, display, gen, ord, arity,
+    groups, sizes, sizesMatch, addrLen, declsLen, nodup, fresh, ν, den, inj, copy, relocate⟩
 
 end
 
@@ -7716,6 +7800,1233 @@ end
 
 /-! ### Top-level artifact import chain (R9, R9a, R9b, R, full `import_module_artifact_sim`) -/
 
+section
+open Classical KernelModel
+open Leap.Refinement.Levels Leap.Refinement.Fixpoint
+open Layered.Terms Layered.Check.ModuleCodec
+
+private theorem replayWireSections {prefixBytes bytes : List UInt8}
+    {hd : ModuleWire.Manifest} {recs : ModuleWire.SectionRecords}
+    (manifest : ModuleWire.readManifestPrefix (prefixBytes ++ bytes) = some (hd, bytes))
+    (decoded : ModuleWire.decodeSection (prefixBytes ++ bytes) = some recs) :
+    ∃ rRefs rNames rLevels rDirectory rTerms rPayload,
+      recs.manifest = { hd with sparse := recs.manifest.sparse } ∧
+      ModuleWire.readVec 36 ModuleWire.readDependency bytes = some (recs.manifest.sparse, rRefs) ∧
+      ModuleWire.readVec 1 ModuleWire.readName rRefs = some (recs.names, rNames) ∧
+      ModuleWire.readVec 1 ModuleWire.readLevel rNames = some (recs.levels, rLevels) ∧
+      ModuleWire.readVec 37 (ModuleWire.readDirBlock hd.tag) rLevels = some (recs.directory, rDirectory) ∧
+      ModuleWire.readVec 1 ModuleWire.readTerm rDirectory = some (recs.terms, rTerms) ∧
+      ModuleWire.readMany ((recs.directory.map (·.members.length)).sum) ModuleWire.readPayload rTerms =
+        some (recs.payload, rPayload) ∧ rPayload = [] := by
+  unfold ModuleWire.decodeSection at decoded
+  simp only [Bind.bind, manifest, Option.bind_some] at decoded
+  obtain ⟨⟨sparse, rRefs⟩, refs, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  obtain ⟨⟨names, rNames⟩, pn, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  obtain ⟨⟨levels, rLevels⟩, pl, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  obtain ⟨⟨directory, rDirectory⟩, pd, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  obtain ⟨⟨terms, rTerms⟩, pt, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  obtain ⟨⟨payload, rPayload⟩, pp, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  cases rPayload with
+  | nil =>
+    have same := Option.some.inj decoded
+    subst recs
+    exact ⟨rRefs, rNames, rLevels, rDirectory, rTerms, [], rfl, refs, pn, pl, pd, pt, pp, rfl⟩
+  | cons _ _ => cases decoded
+
+private theorem replayModelSections {recs : ModuleWire.SectionRecords} {σ : Model.ASection}
+    (decoded : Model.decodeASection recs = some σ) :
+    ∃ decNames decLevels decTerms,
+      Model.decodeNameTable recs.names = some decNames ∧
+      Model.decodeLevelTable decNames recs.levels = some decLevels ∧
+      Model.decodeTermTable decLevels recs.terms = some decTerms ∧
+      Model.decodeBlocks decNames decLevels decTerms recs.directory recs.payload = some σ.blocks ∧
+      σ.name = recs.manifest.name ∧ σ.provenance = Model.decodeProvenance recs.manifest.tag ∧
+      σ.direct = recs.manifest.direct ∧ σ.referenced = recs.manifest.sparse := by
+  unfold Model.decodeASection at decoded
+  obtain ⟨names, hn, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  obtain ⟨levels, hl, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  obtain ⟨terms, ht, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  obtain ⟨blocks, hb, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  cases Option.some.inj decoded
+  exact ⟨names, levels, terms, hn, hl, ht, hb, rfl, rfl, rfl, rfl⟩
+
+private theorem replayDecodedBlockRows {names : Array Model.Name} {levels : Array Model.ULevel}
+    {terms : Array Model.STerm} :
+    ∀ {dir payload blocks}, Model.decodeBlocks names levels terms dir payload = some blocks →
+      List.Forall₂ (fun rows (blk : ModuleWire.DirBlock) => rows.length = blk.members.length) blocks dir ∧
+      payload.length = (dir.map (·.members.length)).sum ∧
+      ∀ b blk rows, dir[b]? = some blk → blocks[b]? = some rows →
+        ∀ j row, rows[j]? = some row →
+          ∃ dm pl, blk.members[j]? = some dm ∧
+            payload[((dir.take b).map (·.members.length)).sum + j]? = some pl ∧
+            Model.decodeRow names levels terms dm pl = some row := by
+  intro dir
+  induction dir with
+  | nil =>
+    intro payload blocks call
+    cases payload with
+    | nil =>
+      cases Option.some.inj call
+      exact ⟨.nil, rfl, by simp⟩
+    | cons _ _ => cases call
+  | cons blk rest ih =>
+    intro payload blocks call
+    simp only [Model.decodeBlocks] at call
+    split at call
+    next => contradiction
+    next enoughPayload =>
+      obtain ⟨here, callHere, call⟩ := Option.bind_eq_some_iff.mp call
+      obtain ⟨there, callThere, call⟩ := Option.bind_eq_some_iff.mp call
+      cases Option.some.inj call
+      have hlen : blk.members.length ≤ payload.length := by omega
+      have reads := List.mapM_eq_some_iff_forall₂.mp callHere
+      have zipLen : (blk.members.zip (payload.take blk.members.length)).length = blk.members.length := by
+        simp [List.length_take, Nat.min_eq_left hlen]
+      have hereLen := reads.length_eq.symm.trans zipLen
+      obtain ⟨lengths, payloadLen, namesAt⟩ := ih callThere
+      refine ⟨.cons hereLen lengths, ?_, ?_⟩
+      · simp only [List.length_drop] at payloadLen
+        simp only [List.map_cons, List.sum_cons]
+        omega
+      · intro b blk' rows hb hr j row hj
+        cases b with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hb hr
+          subst blk' rows
+          have jlt := (List.getElem?_eq_some_iff.mp hj).1
+          have jMember : j < blk.members.length := hereLen ▸ jlt
+          have jPayload : j < payload.length := jMember.trans_le hlen
+          let dm := blk.members[j]'jMember
+          let pl := payload[j]'jPayload
+          have atPayload := List.getElem?_eq_getElem jPayload
+          have atDm := List.getElem?_eq_getElem jMember
+          have atTake : (payload.take blk.members.length)[j]? = some pl := by
+            rwa [List.getElem?_take_of_lt jMember]
+          have atZip : (blk.members.zip (payload.take blk.members.length))[j]? = some (dm, pl) :=
+            List.getElem?_zip_eq_some.mpr ⟨atDm, atTake⟩
+          obtain ⟨_, jZip⟩ := List.getElem?_eq_some_iff.mp atZip
+          obtain ⟨_, equals⟩ := List.getElem?_eq_some_iff.mp hj
+          have decoded := (Model.list_mapM_getElem callHere).2 j (zipLen.symm ▸ jMember) jlt
+          rw [jZip, equals] at decoded
+          exact ⟨dm, pl, atDm, by simpa only [List.take_zero, List.map_nil, List.sum_nil, Nat.zero_add] using atPayload, decoded⟩
+        | succ b =>
+          obtain ⟨dm, pl, atDm, atPl, decode⟩ := namesAt b blk' rows hb hr j row hj
+          refine ⟨dm, pl, atDm, ?_, decode⟩
+          rw [List.getElem?_drop] at atPl
+          simpa only [List.take_succ_cons, List.map_cons, List.sum_cons, Nat.add_assoc] using atPl
+
+
+private theorem replayImportsAt {opened replayed : parse.Input}
+    {rd : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance}
+    {out : parse.artifact.arena.Rows} {addr : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
+    {rows : U32 → Option env.Decl} {k k₀ : Model.KM} {M : Model.ModuleArg}
+    {σ : Model.ASection}
+    (call : ReplayBinds opened replayed rd arg tag out addr) (views : RepViews opened k rows)
+    (openInv : OpenImportInv k₀ k M)
+    (matched : List.Forall₂
+      (fun raw wire => ∃ (i : U32) (id : Model.ModIdx) (art : Model.Installed),
+        UInt32.ofNat i.val = id ∧ lookupArtifactMap opened.views.artifacts i = .ok (some raw) ∧
+        id ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧ k.artifactOf id = some art ∧
+        strToUTF8? raw.«name» = some wire.1 ∧ digestOfArray raw.hash = wire.2 ∧
+        art.name = wire.1 ∧ art.hash = wire.2 ∧ art.toolchain = M.toolchain)
+      call.refs.val σ.referenced) :
+    ∀ (slot : Nat) ir, call.imported.val[slot]? = some ir →
+      ∃ (pair : String × Model.Digest) (idx : Model.ModIdx) (art : Model.Installed)
+        (raw : alloc.sync.Arc parse.artifact.Installed),
+        σ.referenced[slot]? = some pair ∧ k.artifactByName pair.1 = some (idx, art) ∧
+        art.hash = pair.2 ∧ idx ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧
+        k.artifactOf idx = some art ∧ (alloc.sync.Arc.deref raw).rows = ir ∧
+        InstalledArtifactMatches opened (alloc.sync.Arc.deref raw) art := by
+  intro slot ir found
+  rw [call.importedRows, List.getElem?_map] at found
+  cases href : call.refs.val[slot]? with
+  | none => simp [href] at found
+  | some raw =>
+    have rir : (alloc.sync.Arc.deref raw).rows = ir := Option.some.inj (by simpa only [href, Option.map_some] using found)
+    have inside := (List.getElem?_eq_some_iff.mp href).1
+    have length := matched.length_eq
+    have there : slot < σ.referenced.length := by omega
+    let pair := σ.referenced[slot]'there
+    have wire : σ.referenced[slot]? = some pair := List.getElem?_eq_getElem there
+    obtain ⟨index, idx, art, id, actual, closure, declared, _, _, nameEq, hash, _⟩ :=
+      (List.forall₂_iff_get.mp matched).2 slot inside there
+    have rawEq := Option.some.inj ((List.getElem?_eq_getElem inside).symm.trans href)
+    change lookupArtifactMap opened.views.artifacts index =
+      .ok (some (call.refs.val[slot]'inside)) at actual
+    rw [rawEq] at actual
+    obtain ⟨rawOpt, lookup, _, agrees⟩ := views.artifactsMatch index
+    have coupling := agrees raw art (Result.ok_injective (lookup.symm.trans actual)) (id.symm ▸ declared)
+    have artNodup : (k.artifacts.map fun p => p.2.2.name).Nodup := by
+      simpa only [openInv.2.2.2.2.2.2.2, Model.KM.flushed] using openInv.1.artifactsNodup.2.1
+    obtain ⟨stamp, entry⟩ := Model.KM.artifactOf_some declared
+    exact ⟨pair, idx, art, raw, wire, nameEq ▸ Model.KM.artifactByName_of_mem artNodup entry,
+      hash, closure, declared, rir, coupling⟩
+
+
+private theorem replayNameFresh {s t : parse.Input} {k : Model.KM} {rows after : U32 → Option env.Decl}
+    {h : U32} {n : Model.Name} (prior : RepPacked s rows) (views : RepViews s k rows)
+    (phys : RepPacked t after) (grow : ArenasExtend s t) (vacant : rows h = none)
+    {k₀ : Model.KM} {M : Model.ModuleArg} (openInv : OpenImportInv k₀ k M)
+    (named : DenotesName t h n) (nonanon : n ≠ .anonymous) : Model.FreshName k.toK.entries n := by
+  have absent : n ∉ (Model.allRows k.toK.entries).map (·.name) := by
+    intro already
+    obtain ⟨r, mem, nr⟩ := List.mem_map.mp already
+    have observed : Model.maskRow k.masked r ∈ k.effectiveRows :=
+      List.mem_map_of_mem mem
+    have sameName : (Model.maskRow k.masked r).name = n := by
+      unfold Model.maskRow
+      split <;> exact nr
+    obtain ⟨key, old, found, denotes⟩ := views.effectiveForward _ observed
+    have oldName : DenotesName s key n := sameName ▸ (prior.envRows.names key old found ▸ denotes.name)
+    have same := DenotesName.inj phys.keys.keys (oldName.mono grow) named
+    rw [same, vacant] at found
+    cases found
+  refine ⟨nonanon, absent, ?_⟩
+  rintro ⟨former, member, np, ni, ctors, rec, refl, nst, all, res, idx, kind, generated⟩
+  have entries : k.toK.entries = k₀.flushed.toK.entries := by
+    simp only [openInv.2.2.2.2.2.2.2, Model.KM.toK]
+  rw [entries] at member absent
+  obtain ⟨entry, present, among⟩ := List.mem_flatMap.mp member
+  obtain ⟨i, index⟩ := List.mem_iff_getElem?.mp present
+  have inv := Model.KM.inv_flushed openInv.1 openInv.2.2.2.2.2.2.1
+  obtain ⟨row, rowAt, eq⟩ := Model.rowsOf_former_recRows (inv.base.rows i entry index) among kind generated
+  exact absent (List.mem_map.mpr ⟨row, List.mem_flatMap.mpr ⟨entry, present, rowAt⟩, eq⟩)
+
+/-- The concrete sparse slot inherits its artifact and reader-facing table guarantees from the
+registry entry matched by the reference reader. -/
+private theorem replayDependencyTables {s s' : parse.Input}
+    {rd : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance} {out : parse.artifact.arena.Rows}
+    {addr : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
+    {rows : U32 → Option env.Decl} {k k₀ : Model.KM} {M : Model.ModuleArg}
+    {σ : Model.ASection}
+    (call : ReplayBinds s s' rd arg tag out addr) (views : RepViews s k rows)
+    (openInv : OpenImportInv k₀ k M)
+    (matched : List.Forall₂
+      (fun raw wire => ∃ (i : U32) (id : Model.ModIdx) (art : Model.Installed),
+        UInt32.ofNat i.val = id ∧ lookupArtifactMap s.views.artifacts i = .ok (some raw) ∧
+        id ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧ k.artifactOf id = some art ∧
+        strToUTF8? raw.«name» = some wire.1 ∧ digestOfArray raw.hash = wire.2 ∧
+        art.name = wire.1 ∧ art.hash = wire.2 ∧ art.toolchain = M.toolchain)
+      call.refs.val σ.referenced) :
+    (∀ (slot : Nat) ir i h, call.imported.val[slot]? = some ir →
+      storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) →
+        DenotesName s h (Model.depRowOf k σ slot i.val) ∧ h.val < arenaLen s.env.names) ∧
+    (∀ (slot : Nat) ir i h, call.imported.val[slot]? = some ir →
+      storage.packed.MappedArtifactRows.name ir i = .ok (some h) → h.val < arenaLen s.env.names) ∧
+    (∀ (slot : Nat) ir i h poly, call.imported.val[slot]? = some ir →
+      storage.packed.MappedArtifactRows.level ir i = .ok (some (h, poly)) →
+        h.val < arenaLen s.t.u.levels) := by
+  have atSlot := replayImportsAt call views openInv matched
+  refine ⟨?_, ?_, ?_⟩
+  · intro slot ir i h selected read
+    obtain ⟨pair, idx, art, raw, ref, byName, _, _, _, same, tables⟩ := atSlot slot ir selected
+    rw [← same] at read
+    obtain ⟨_, _, _, _, _, ⟨_, _, _, _, backward, _, _⟩, _⟩ := tables
+    obtain ⟨nm, named, denotes, inside⟩ := backward i h read
+    refine ⟨?_, inside⟩
+    simpa only [Model.depRowOf, ref, byName, named, Option.getD_some] using denotes
+  · intro slot ir i h selected read
+    obtain ⟨_, _, _, _, _, _, _, _, _, same, tables⟩ := atSlot slot ir selected
+    rw [← same] at read
+    obtain ⟨_, _, _, _, _, ⟨_, _, _, _, _, bounded, _⟩, _⟩ := tables
+    exact bounded i h read
+  · intro slot ir i h poly selected read
+    obtain ⟨_, _, _, _, _, _, _, _, _, same, tables⟩ := atSlot slot ir selected
+    rw [← same] at read
+    obtain ⟨_, _, _, _, _, ⟨_, _, _, _, _, _, bounded⟩, _⟩ := tables
+    exact bounded i h poly read
+
+private theorem replayDefaultRows {rows : parse.artifact.arena.Rows}
+    (h : parse.artifact.arena.Rows.Insts.CoreDefaultDefault.default = .ok rows) :
+    rows.names.val = [] ∧ rows.levels.val = [] ∧ rows.level_parameters.val = [] ∧
+      rows.terms.val = [] ∧ rows.declarations.val = [] := by
+  unfold parse.artifact.arena.Rows.Insts.CoreDefaultDefault.default at h
+  simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at h
+  cases Result.ok_injective h
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem replayReadCountSum {sizes : List Usize} {blks : List ModuleWire.DirBlock}
+    (h : List.Forall₂ (fun sz blk => sz.val = blk.members.length) sizes blks) :
+    (sizes.map (·.val)).sum = (blks.map (·.members.length)).sum := by
+  induction h with
+  | nil => rfl
+  | cons h _ ih => simp only [List.map_cons, List.sum_cons, h, ih]
+
+private def ReplayRefBound (k : Model.KM) (σ : Model.ASection) : Model.DRef → Prop
+  | .self i => i < σ.rowCount
+  | .dep slot i => ∃ refName refHash idx art,
+      σ.referenced[slot]? = some (refName, refHash) ∧
+      k.artifactByName refName = some (idx, art) ∧ i < art.rows.length
+
+private theorem replayDeclRefBounds {s s' : parse.Input}
+    {rd : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {tag : parse.artifact.manifest.Provenance} {out rows : parse.artifact.arena.Rows}
+    {addr : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
+    {rowTable : U32 → Option env.Decl} {k k₀ : Model.KM} {M : Model.ModuleArg}
+    {σ : Model.ASection}
+    (call : ReplayBinds s s' rd arg tag out addr) (views : RepViews s k rowTable)
+    (openInv : OpenImportInv k₀ k M)
+    (matched : List.Forall₂
+      (fun raw wire => ∃ (i : U32) (id : Model.ModIdx) (art : Model.Installed),
+        UInt32.ofNat i.val = id ∧ lookupArtifactMap s.views.artifacts i = .ok (some raw) ∧
+        id ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧ k.artifactOf id = some art ∧
+        strToUTF8? raw.«name» = some wire.1 ∧ digestOfArray raw.hash = wire.2 ∧
+        art.name = wire.1 ∧ art.hash = wire.2 ∧ art.toolchain = M.toolchain)
+      call.refs.val σ.referenced)
+    (len : rows.declarations.val.length = σ.rowCount)
+    {wire : ModuleWire.WireRow} {key : U32}
+    (read : WireRefResolves rows call.imported.deref .Declarations wire key) :
+    ReplayRefBound k σ (Model.decodeDRef wire) := by
+  obtain ⟨ref, rfl, read⟩ := read
+  have wireSlot : (wireRow ref).slot.toNat = ref.slot.val := by
+    change (UInt32.ofNat ref.slot.val).toNat = ref.slot.val
+    rw [UInt32.toNat_ofNat']
+    exact Nat.mod_eq_of_lt (by scalar_tac)
+  have wireIndex : (wireRow ref).index.toNat = ref.index.val := by
+    change (UInt32.ofNat ref.index.val).toNat = ref.index.val
+    rw [UInt32.toNat_ofNat']
+    exact Nat.mod_eq_of_lt (by scalar_tac)
+  have sentinel : parse.artifact.wire.SELF_SLOT.val = Model.selfSlot.toNat := by
+    simp [parse.artifact.wire.SELF_SLOT, core.num.U32.MAX, U32.rMax, Model.selfSlot]
+  rcases resolve_fields read with ⟨self, column, selected, h⟩ | ⟨dep, ir, selected, h⟩
+  · have check : (wireRow ref).slot = Model.selfSlot := by
+      apply UInt32.toNat_inj.mp
+      rw [wireSlot, self, sentinel]
+    simp only [Model.decodeDRef, check, beq_self_eq_true, ↓reduceIte, ReplayRefBound, wireIndex]
+    cases Result.ok_injective selected
+    have bound := (List.getElem?_eq_some_iff.mp h).1
+    rwa [vec_deref_val, len] at bound
+  · have check : (wireRow ref).slot ≠ Model.selfSlot := by
+      intro eq
+      apply dep
+      apply UScalar.eq_of_val_eq
+      rw [← wireSlot, eq, sentinel]
+    simp only [Model.decodeDRef, beq_eq_false_iff_ne.mpr check, Bool.false_eq_true, ↓reduceIte,
+      ReplayRefBound, wireSlot, wireIndex]
+    have atSlot := replayImportsAt call views openInv matched ref.slot.val ir
+      (by simpa only [vec_deref_val] using selected)
+    obtain ⟨pair, idx, art, raw, found, byName, _, _, _, same, ties⟩ := atSlot
+    obtain ⟨_, _, _, _, _, ⟨_, _, _, _, backward, _, _⟩, _⟩ := ties
+    rw [← same] at h
+    have lookup : storage.packed.MappedArtifactRows.declaration (alloc.sync.Arc.deref raw).rows
+        (UScalar.cast .Usize ref.index) = .ok (some key) := h
+    obtain ⟨nm, named, _, _⟩ := backward _ _ lookup
+    have atIndex : (UScalar.cast .Usize ref.index).val = ref.index.val := by scalar_tac
+    have inside := (List.getElem?_eq_some_iff.mp named).1
+    rw [atIndex] at inside
+    exact ⟨pair.1, pair.2, idx, art, found, byName, inside⟩
+
+private def WireTermRefs (P : Model.DRef → Prop) : ModuleWire.TermRec → Prop
+  | .const n _ | .proj n _ _ => P (Model.decodeDRef n)
+  | _ => True
+
+private theorem wireTermRefs_of_node {rows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {record : ModuleWire.TermRec} {node : expr_ast.Node}
+    {P : Model.DRef → Prop}
+    (accept : ∀ w key, WireRefResolves rows imports .Declarations w key → P (Model.decodeDRef w))
+    (trace : TermNodeAt rows imports record node) : WireTermRefs P record := by
+  cases record <;> try exact True.intro
+  all_goals
+    cases node <;> try exact trace.elim
+    obtain ⟨⟨ref, eq, resolved⟩, _⟩ := trace
+    exact accept _ _ ⟨ref, eq.symm, resolved⟩
+
+private theorem termRowsAdmittedRefs {imports : Slice parse.artifact.InstalledRows}
+    {s rd rows needs literals records s' rd' rows' needs' literals'} {P : Model.DRef → Prop}
+    (trace : TermRowsRead imports s rd rows needs literals records s' rd' rows' needs' literals')
+    (accept : ∀ rows₀, rows₀.declarations = rows.declarations → ∀ w key,
+      WireRefResolves rows₀ imports .Declarations w key → P (Model.decodeDRef w)) :
+    ∀ record ∈ records.map Prod.fst, WireTermRefs P record := by
+  induction trace with
+  | nil => simp
+  | cons _ ops _ _ _ _ _ ih =>
+    intro record member
+    rw [List.map_cons, List.mem_cons] at member
+    rcases member with rfl | other
+    · exact wireTermRefs_of_node (accept _ rfl) ops
+    · exact ih (fun r keep => accept r keep) record other
+
+private theorem lookupSelf_mem {α : Type} {a : _root_.Array α} {w : ModuleWire.WireRow} {v : α}
+    (h : Model.lookupSelf a w = some v) : v ∈ a.toList := by
+  unfold Model.lookupSelf at h
+  split at h
+  · exact List.mem_of_getElem? (by simpa only [Array.getElem?_toList] using h)
+  · cases h
+
+private theorem decodeTermRecord_refs {P : Model.DRef → Prop} {levels : _root_.Array Model.ULevel}
+    {terms : _root_.Array Model.STerm} {rec : ModuleWire.TermRec} {term : Model.STerm}
+    (all : ∀ t ∈ terms.toList, ∀ r ∈ t.refs, P r) (first : WireTermRefs P rec)
+    (decoded : decodeTermRecord levels terms rec = some term) : ∀ r ∈ term.refs, P r := by
+  have child {w : ModuleWire.WireRow} {t : Model.STerm} (atChild : Model.lookupSelf terms w = some t) :
+      ∀ ref ∈ t.refs, P ref := all _ (lookupSelf_mem atChild)
+  cases rec with
+  | bound | natLit | strLit =>
+    cases Option.some.inj decoded
+    simp [Model.STerm.refs]
+  | sort =>
+    obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp decoded
+    cases Option.some.inj eq
+    simp [Model.STerm.refs]
+  | const =>
+    obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp decoded
+    cases Option.some.inj eq
+    intro r present
+    have same := List.mem_singleton.mp present
+    exact same.symm ▸ first
+  | app | lam | pi =>
+    obtain ⟨_, left, after⟩ := Option.bind_eq_some_iff.mp decoded
+    obtain ⟨_, right, eq⟩ := Option.bind_eq_some_iff.mp after
+    cases Option.some.inj eq
+    intro r present
+    rcases List.mem_append.mp present with sl | sr
+    · exact child left r sl
+    · exact child right r sr
+  | letE =>
+    obtain ⟨_, ty, after⟩ := Option.bind_eq_some_iff.mp decoded
+    obtain ⟨_, val, after⟩ := Option.bind_eq_some_iff.mp after
+    obtain ⟨_, body, eq⟩ := Option.bind_eq_some_iff.mp after
+    cases Option.some.inj eq
+    intro r present
+    rcases List.mem_append.mp present with earlier | fromBody
+    · rcases List.mem_append.mp earlier with fromTy | fromVal
+      · exact child ty r fromTy
+      · exact child val r fromVal
+    · exact child body r fromBody
+  | proj =>
+    obtain ⟨_, subject, eq⟩ := Option.bind_eq_some_iff.mp decoded
+    cases Option.some.inj eq
+    intro r present
+    rcases List.mem_cons.mp present with rfl | below
+    · exact first
+    · exact child subject r below
+
+private theorem decodeTermsFrom_refs {P : Model.DRef → Prop} {levels : _root_.Array Model.ULevel}
+    {recs : List ModuleWire.TermRec} {start done : _root_.Array Model.STerm}
+    (prior : ∀ t ∈ start.toList, ∀ r ∈ t.refs, P r)
+    (reads : ∀ rec ∈ recs, WireTermRefs P rec)
+    (h : decodeTermsFrom levels start recs = some done) :
+    ∀ t ∈ done.toList, ∀ r ∈ t.refs, P r := by
+  induction recs generalizing start with
+  | nil => cases Option.some.inj h; exact prior
+  | cons rec tail ih =>
+    simp only [decodeTermsFrom, List.foldlM_cons, Bind.bind, Option.bind_assoc] at h
+    obtain ⟨new, read, h⟩ := Option.bind_eq_some_iff.mp h
+    refine ih ?_ (fun node mem => reads node (List.mem_cons_of_mem _ mem)) h
+    intro t mem r used
+    rw [Array.toList_push, List.mem_append] at mem
+    rcases mem with old | added
+    · exact prior t old r used
+    · cases List.mem_singleton.mp added
+      exact decodeTermRecord_refs prior (reads _ (List.mem_cons_self ..)) read r used
+
+private theorem payloadKindRefsBound {rows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {levels : _root_.Array Model.ULevel}
+    {terms : _root_.Array Model.STerm} {wire : ModuleWire.KindRec} {raw : env.Kind}
+    {kind : Model.SKind} {P : Model.DRef → Prop}
+    (declRef : ∀ wire key, WireRefResolves rows imports .Declarations wire key → P (Model.decodeDRef wire))
+    (termsRefs : ∀ t ∈ terms.toList, ∀ r ∈ t.refs, P r)
+    (read : PayloadKindRead rows imports wire raw)
+    (decode : Model.decodeKind levels terms wire = some kind) :
+    ∀ r ∈ kind.refs, P r := by
+  have termRef {w : ModuleWire.WireRow} {t : Model.STerm} (atTerm : Model.lookupSelf terms w = some t) :
+      ∀ ref ∈ t.refs, P ref := termsRefs _ (lookupSelf_mem atTerm)
+  have refs {w : List ModuleWire.WireRow} {keys : List U32}
+      (direct : List.Forall₂ (WireRefResolves rows imports .Declarations) w keys) :
+      ∀ r ∈ w.map Model.decodeDRef, P r := by
+    induction direct with
+    | nil => simp
+    | cons h _ ih =>
+      intro r mem
+      simp only [List.map_cons, List.mem_cons] at mem
+      rcases mem with rfl | earlier
+      · exact declRef _ _ h
+      · exact ih r earlier
+  cases wire <;> cases raw <;> try contradiction
+  case axiom.Axiom | opaque.Opaque | quotient.Quot =>
+    cases Option.some.inj decode
+    simp [Model.SKind.refs]
+  case definition.Definition =>
+    obtain ⟨_, value, eq⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj eq
+    exact termRef value
+  case inductive.Inductive =>
+    obtain ⟨_, _, after⟩ := Option.bind_eq_some_iff.mp decode
+    obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp after
+    cases Option.some.inj eq
+    obtain ⟨_, _, _, _, _, ctors, all, _, _⟩ := read
+    intro r mem
+    rcases List.mem_append.mp mem with left | right
+    · exact refs ctors r left
+    · exact refs all r right
+  case ctor.Constructor =>
+    cases Option.some.inj decode
+    intro r mem
+    have same := List.mem_singleton.mp mem
+    exact same.symm ▸ declRef _ _ read.1
+  case recursor.Recursor =>
+    obtain ⟨rules, decoded, eq⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj eq
+    obtain ⟨_, _, _, _, _, owner, parsed⟩ := read
+    intro r mem
+    rcases List.mem_cons.mp mem with rfl | inRule
+    · exact declRef _ _ owner
+    · obtain ⟨rule, present, found⟩ := List.mem_flatMap.mp inRule
+      obtain ⟨i, idx⟩ := List.mem_iff_getElem?.mp present
+      obtain ⟨ruleLt, ruleEq⟩ := List.getElem?_eq_some_iff.mp idx
+      have candidates := List.mapM_eq_some_iff_forall₂.mp decoded
+      have wireLt := candidates.length_eq.symm ▸ ruleLt
+      have rawLt := parsed.length_eq ▸ wireLt
+      have field := (List.forall₂_iff_get.mp parsed).2 i wireLt rawLt
+      have model := (List.forall₂_iff_get.mp candidates).2 i wireLt ruleLt
+      change _ = some (rules[i]'ruleLt) at model
+      rw [ruleEq] at model
+      obtain ⟨rhs, rhsAt, same⟩ := Option.bind_eq_some_iff.mp model
+      cases Option.some.inj same
+      rcases List.mem_cons.mp found with rfl | below
+      · exact declRef _ _ field.1
+      · exact termRef rhsAt r below
+
+private theorem payloadRowRefsBound {rows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {names : _root_.Array Model.Name}
+    {levels : _root_.Array Model.ULevel} {terms : _root_.Array Model.STerm}
+    {dm : ModuleWire.DirMember} {pl : ModuleWire.PayloadRec} {raw : env.Decl}
+    {row : Model.SRow} {P : Model.DRef → Prop}
+    (declRef : ∀ wire key, WireRefResolves rows imports .Declarations wire key → P (Model.decodeDRef wire))
+    (termsRefs : ∀ t ∈ terms.toList, ∀ r ∈ t.refs, P r)
+    (read : PayloadFieldsRead rows imports pl raw)
+    (decode : Model.decodeRow names levels terms dm pl = some row) :
+    ∀ r ∈ row.refs, P r := by
+  obtain ⟨_, _, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, _, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, type, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, kind, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, _, done⟩ := Option.bind_eq_some_iff.mp decode
+  cases Option.some.inj done
+  intro r mem
+  rcases List.mem_append.mp mem with typeRefs | kindRefs
+  · exact termsRefs _ (lookupSelf_mem type) _ typeRefs
+  · exact payloadKindRefsBound declRef termsRefs read.2.2.2.2.1 kind _ kindRefs
+
+private theorem replayPayloadFields {imports : Slice parse.artifact.InstalledRows}
+    {needs : Slice parse.artifact.arena.Needs} {rows : parse.artifact.arena.Rows}
+    {directory : parse.artifact.decls.Directory} {index block input reader decoded output tail}
+    (trace : PayloadBlocksRead imports needs rows directory index block input reader decoded output tail)
+    (sizeCount : directory.sizes.val.length = directory.groups.val.length)
+    (len : decoded.length = directory.groups.val.length - block.val) :
+    ∃ payload,
+      ModuleWire.readMany ((directory.sizes.val.drop block.val).map (·.val)).sum ModuleWire.readPayload
+        (bytesOfU8List reader.remaining.val) = some (payload, bytesOfU8List tail.remaining.val) ∧
+      List.Forall₂ (PayloadFieldsRead rows imports) payload decoded.flatten := by
+  induction trace with
+  | @nil index block input reader =>
+    have past : directory.sizes.val.length ≤ block.val := by simp only [List.length_nil] at len; omega
+    rw [List.drop_eq_nil_of_le past]
+    exact ⟨[], rfl, .nil⟩
+  | @cons index block input reader group size ordinal decoded after complete next middle rest out tail
+      _ sizeAt _ count read _ publication _ _ ih =>
+    have hit := vector_index_at sizeAt
+    obtain ⟨within, entry⟩ := List.getElem?_eq_some_iff.mp hit
+    have advance := Leap.Refinement.Models.usize_wrapping_succ_val block within directory.sizes.slice.property
+    have restLen : rest.length = directory.groups.val.length - (block.wrapping_add 1#usize).val := by
+      simp only [List.length_cons] at len
+      omega
+    obtain ⟨tailRecs, tailRead, tailFields⟩ := ih restLen
+    obtain ⟨records, _, headRead, headFields⟩ := read.decoded
+    obtain ⟨atCursor, _⟩ := block_publication_calls publication
+    rw [atCursor, advance] at tailRead
+    rw [count] at headRead
+    rw [List.drop_eq_getElem_cons within, entry, List.map_cons, List.sum_cons]
+    exact ⟨records.map Prod.fst ++ tailRecs, readMany_append_of_reads headRead tailRead,
+      Layered.Check.forall₂_append' headFields tailFields⟩
+
+private theorem replayDecodeRowDirectory {names : _root_.Array Model.Name}
+    {levels : _root_.Array Model.ULevel} {terms : _root_.Array Model.STerm}
+    {dm : ModuleWire.DirMember} {pl : ModuleWire.PayloadRec} {row : Model.SRow}
+    (decoded : Model.decodeRow names levels terms dm pl = some row) :
+    Model.lookupSelf names dm.display = some row.display ∧ dm.parent = row.parent := by
+  obtain ⟨nm, named, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  iterate 4 obtain ⟨_, _, decoded⟩ := Option.bind_eq_some_iff.mp decoded
+  cases Option.some.inj decoded
+  exact ⟨named, rfl⟩
+
+private theorem replayPairedBlock {dir : List ModuleWire.DirBlock}
+    {blocks : List (List Model.SRow)}
+    (pairs : List.Forall₂ (fun rs (blk : ModuleWire.DirBlock) => rs.length = blk.members.length) blocks dir)
+    {b : Nat} {rs : List Model.SRow} (found : blocks[b]? = some rs) :
+    ∃ blk, dir[b]? = some blk ∧ rs.length = blk.members.length := by
+  obtain ⟨bound, read⟩ := List.getElem?_eq_some_iff.mp found
+  have inside : b < dir.length := pairs.length_eq ▸ bound
+  have pair := (List.forall₂_iff_get.mp pairs).2 b bound inside
+  change (blocks[b]'bound).length = (dir[b]'inside).members.length at pair
+  rw [read] at pair
+  exact ⟨dir[b], List.getElem?_eq_getElem inside, pair⟩
+
+private theorem replayPairedRows {dir : List ModuleWire.DirBlock}
+    {blocks : List (List Model.SRow)}
+    (pairs : List.Forall₂ (fun rs (blk : ModuleWire.DirBlock) => rs.length = blk.members.length) blocks dir) :
+    ∀ b, ((blocks.take b).map List.length).sum = ((dir.take b).map (·.members.length)).sum := by
+  induction pairs with
+  | nil => simp
+  | cons al _ ih =>
+    intro b
+    cases b with
+    | zero => rfl
+    | succ b => simp only [List.take_succ_cons, List.map_cons, List.sum_cons, al, ih b]
+
+private theorem replayAllDisplays {names : _root_.Array Model.Name} {levels : _root_.Array Model.ULevel}
+    {terms : _root_.Array Model.STerm} {dir : List ModuleWire.DirBlock}
+    {payload : List ModuleWire.PayloadRec} {blocks : List (List Model.SRow)}
+    (decoded : Model.decodeBlocks names levels terms dir payload = some blocks) :
+    ∀ blk ∈ dir, ∀ dm ∈ blk.members, (Model.lookupSelf names dm.display).isSome := by
+  obtain ⟨pairs, _, read⟩ := replayDecodedBlockRows decoded
+  intro blk present dm member
+  obtain ⟨b, found⟩ := List.mem_iff_getElem?.mp present
+  obtain ⟨j, atDm⟩ := List.mem_iff_getElem?.mp member
+  obtain ⟨bLt, bEq⟩ := List.getElem?_eq_some_iff.mp found
+  have inside : b < blocks.length := pairs.length_eq.symm ▸ bLt
+  have len := (List.forall₂_iff_get.mp pairs).2 b inside bLt
+  change (blocks[b]'inside).length = (dir[b]'bLt).members.length at len
+  rw [bEq] at len
+  have jLt : j < (blocks[b]'inside).length := len.symm ▸ (List.getElem?_eq_some_iff.mp atDm).1
+  obtain ⟨dm', pl, named, _, decode⟩ := read b blk (blocks[b]'inside) found
+    (List.getElem?_eq_getElem inside) j ((blocks[b]'inside)[j]'jLt) (List.getElem?_eq_getElem jLt)
+  cases Option.some.inj (atDm.symm.trans named)
+  rw [(replayDecodeRowDirectory decode).1]
+  rfl
+
+private theorem replayKernelRelocation {names : _root_.Array Model.Name} {levels : _root_.Array Model.ULevel}
+    {terms : _root_.Array Model.STerm} {dir : List ModuleWire.DirBlock}
+    {payload : List ModuleWire.PayloadRec} {σ : Model.ASection} {ν : Nat → Model.Name}
+    (decoded : Model.decodeBlocks names levels terms dir payload = some σ.blocks)
+    (relocated : ∀ (b : Nat) (blk : ModuleWire.DirBlock), dir[b]? = some blk →
+        let off := ((dir.take b).map (·.members.length)).sum
+        ∀ (j : Nat) (dm : ModuleWire.DirMember) (disp : Model.Name),
+          blk.members[j]? = some dm → Model.lookupSelf names dm.display = some disp →
+          ((disp ∈ Model.fixedNames → ν (off + j) = disp) ∧
+            (disp ∉ Model.fixedNames → ν (off + j) ∉ Model.fixedNames)) ∧
+          ∀ p, dm.parent = some p → p < j ∧
+            ∃ (pm : ModuleWire.DirMember) (pdisp : Model.Name) (suffix : String),
+              blk.members[p]? = some pm ∧ Model.lookupSelf names pm.display = some pdisp ∧
+              disp = .str pdisp suffix ∧ ν (off + j) = .str (ν (off + p)) suffix) :
+    Model.FixedPreserving σ ν ∧ Model.RecSuffixPreserving σ ν := by
+  obtain ⟨pairs, _, read⟩ := replayDecodedBlockRows decoded
+  have offset : ∀ b, σ.blockOffset b = ((dir.take b).map (·.members.length)).sum :=
+    replayPairedRows pairs
+  constructor
+  · intro i inside
+    obtain ⟨b, block, j, atBlock, atRow, split⟩ := Model.flatten_getElem_split σ.blocks i inside
+    obtain ⟨wireBlock, atWire, _⟩ := replayPairedBlock pairs atBlock
+    obtain ⟨dm, pl, atDm, _, hRow⟩ := read b wireBlock block atWire atBlock j _ atRow
+    have fixed := (relocated b wireBlock atWire j dm _ atDm (replayDecodeRowDirectory hRow).1).1
+    have atOffset : ((dir.take b).map (·.members.length)).sum + j = i := by
+      rw [← offset]
+      exact split
+    rw [atOffset] at fixed
+    exact fixed
+  · intro b block atBlock off j r atRow p parent
+    obtain ⟨wireBlock, atWire, _⟩ := replayPairedBlock pairs atBlock
+    obtain ⟨dm, pl, atDm, _, hRow⟩ := read b wireBlock block atWire atBlock j r atRow
+    obtain ⟨nameAt, parentAt⟩ := replayDecodeRowDirectory hRow
+    obtain ⟨earlier, pm, pd, suffix, atParent, pdAt, chain, nameEq⟩ :=
+      (relocated b wireBlock atWire j dm r.display atDm nameAt).2 p (parentAt.trans parent)
+    have pLt : p < block.length := earlier.trans (List.getElem?_eq_some_iff.mp atRow).1
+    let pr := block[p]'pLt
+    have prAt : block[p]? = some pr := List.getElem?_eq_getElem pLt
+    obtain ⟨pm', pl', atParent', _, hParent⟩ := read b wireBlock block atWire atBlock p pr prAt
+    cases Option.some.inj (atParent.symm.trans atParent')
+    have displayEq := Option.some.inj (pdAt.symm.trans (replayDecodeRowDirectory hParent).1)
+    exact ⟨earlier, pr, suffix, prAt, by simpa only [displayEq] using chain,
+      by simpa only [← offset, off] using nameEq⟩
+/-- Instantiate the wire groups in row-offset order. -/
+private def replayRowGroups (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name) :
+    List (List Model.SRow) → Nat → List (List Model.Row)
+  | [], _ => []
+  | first :: rest, off =>
+    ((first.zipIdx off).map fun (r, i) => r.inst ν deps i) ::
+      replayRowGroups ν deps rest (off + first.length)
+
+private theorem replayRowGroups_flatten (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name) :
+    ∀ blocks off, (replayRowGroups ν deps blocks off).flatten =
+      (blocks.flatten.zipIdx off).map fun (r, i) => r.inst ν deps i := by
+  intro blocks
+  induction blocks with
+  | nil => intro off; rfl
+  | cons first rest ih =>
+    intro off
+    simp only [replayRowGroups, List.flatten_cons, ih, List.zipIdx_append, List.map_append]
+
+private theorem replayRowGroups_lengths (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name) :
+    ∀ blocks off, (replayRowGroups ν deps blocks off).map List.length = blocks.map List.length := by
+  intro blocks
+  induction blocks with
+  | nil => intro off; rfl
+  | cons first rest ih =>
+    intro off
+    simp only [replayRowGroups, List.map_cons, List.length_map, List.length_zipIdx, ih]
+
+private theorem replayRowGroups_inst (σ : Model.ASection) (ν : Nat → Model.Name)
+    (deps : Nat → Nat → Model.Name) :
+    (replayRowGroups ν deps σ.blocks 0).flatten = σ.inst ν deps := by
+  rw [replayRowGroups_flatten]
+  unfold Model.ASection.inst Model.ASection.rowCount Model.ASection.flatRows
+  apply List.ext_getElem
+  · simp
+  · intro i lhs rhs
+    simp
+
+private theorem declarationReadQuotientGroup {block input group start index reader declarations tail}
+    (trace : DeclarationReads block input group start index reader declarations tail)
+    {row : env.Decl} (member : row ∈ declarations) {tag : String} (kind : row.kind = .Quot tag) :
+    group = .Single := by
+  induction trace with
+  | nil => simp at member
+  | cons read _ ih =>
+    rcases List.mem_cons.mp member with rfl | earlier
+    · exact (replayed_quotient_row_shape read kind).1
+    · exact ih earlier
+
+private theorem replaySingletonQuotient {imports : Slice parse.artifact.InstalledRows} {needs : Slice parse.artifact.arena.Needs}
+    {arows : parse.artifact.arena.Rows} {directory : parse.artifact.decls.Directory}
+    {ordinal : U32} {index size : Usize} {input endInput : parse.Input}
+    {reader after endReader : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group}
+    {decoded : List env.Decl}
+    (groups : ∀ (b : Usize) (sz : Usize), directory.groups.val[b.val]? = some .Single →
+      directory.sizes.val[b.val]? = some sz → sz.val = 1)
+    {b : Usize}
+    (groupAt : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice parse.artifact.decls.Group)
+      directory.groups b = .ok group)
+    (sizeAt : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize)
+      directory.sizes b = .ok size)
+    (count : decoded.length = size.val)
+    (read : DeclarationReads ⟨imports, arows, needs, directory, ordinal⟩
+      input group index 0#usize reader decoded after)
+    (call : parse.artifact.decls.BlockReader.read_block ⟨imports, arows, needs, directory, ordinal⟩
+      input reader group size index = .ok (.Ok (), endInput, endReader))
+    {row : env.Decl} {tag : String} (member : row ∈ decoded) (kind : row.kind = .Quot tag) :
+    ∃ display checked,
+      decoded = [row] ∧ directory.display.val[index.val]? = some display ∧
+      quotient.check_replayed input row display = .ok (.Ok (), checked) := by
+  have singleGroup := declarationReadQuotientGroup read member kind
+  subst group
+  have singleSize : size = 1#usize := UScalar.eq_of_val_eq
+    (groups b size (vector_index_at groupAt) (vector_index_at sizeAt))
+  subst size
+  obtain ⟨sole, singleton⟩ := List.length_eq_one_iff.mp count
+  have found : row = sole := by simpa only [singleton, List.mem_singleton] using member
+  rw [← found] at singleton
+  rw [singleton] at read
+  obtain ⟨actual, checked, _, _, display, actualRead, displayAt, checkedAt, _, _⟩ := single_block_calls call
+  cases read with
+  | cons read rest =>
+    rw [usize_wrapping_add_zero] at read
+    have same := congrArg Prod.fst (Result.ok_injective (actualRead.symm.trans read))
+    have named := core.result.Result.Ok.inj same
+    subst actual
+    exact ⟨display, checked, singleton, vector_index_at displayAt, (checkedAt tag kind).2.2.2⟩
+
+private theorem replayNoOldOwner {k₀ k : Model.KM} {M : Model.ModuleArg}
+    (inv : OpenImportInv k₀ k M) (n : Model.Name) : k.ownerOf n ≠ some M.index := by
+  obtain ⟨prior, _, view, _, _, notInstalled, _, rfl⟩ := inv
+  unfold Model.KM.ownerOf
+  intro found
+  obtain ⟨e, read, owner⟩ := Option.bind_eq_some_iff.mp found
+  have present := List.mem_of_find?_eq_some read
+  obtain ⟨before, mem, rfl⟩ := List.mem_map.mp present
+  change before.owner = some M.index at owner
+  rcases prior.ownersClosed before mem M.index owner with artifact | active
+  · rw [notInstalled] at artifact
+    cases artifact
+  · rw [view] at active
+    cases active
+
+/-- The selected module's ordinal cannot already own an installed row at replay entry. -/
+private theorem replayOldOwnerDifferent {s : parse.Input} {k₀ k : Model.KM} {M : Model.ModuleArg}
+    {rows : U32 → Option env.Decl} {key : U32} {d : env.Decl}
+    (inv : OpenImportInv k₀ k M) (views : RepViews s k rows) (old : rows key = some d) :
+    storage.packed.OwnerMap.owner s.views.owners key ≠ .ok s.views.current := by
+  intro eq
+  obtain ⟨r, _, denoted⟩ := views.effectiveBackward key d old
+  obtain ⟨owner, read, _, model⟩ := views.ownersMatch.2 key d r old denoted
+  have view : k.view = some ⟨M.index, Model.closureOf k₀ M, false⟩ := by
+    rw [inv.2.2.2.2.2.2.2]
+  obtain ⟨ordinal, idx, active, sameId, indexAt, _⟩ := views.viewMatch.2.2.1 _ view
+  have ownerEq := Result.ok_injective (read.symm.trans (eq.trans (congrArg Result.ok active)))
+  obtain ⟨oldIdx, oldAt, modelOwner⟩ := model ordinal ownerEq
+  have idxEq := ((views.registryMatch.2.2.2.2.2.2.1 oldIdx idx ordinal ordinal oldAt indexAt).1.mp rfl)
+  exact replayNoOldOwner inv r.name (by simpa only [idxEq, sameId] using modelOwner)
+
+private theorem registerOldOwnerFrame {views next : parse.views.ModuleViews}
+    {key display n : U32} {ev : env.Environment} {flag : Bool}
+    (other : key ≠ n) (run : views.register n display ev = .ok (flag, next)) :
+    storage.packed.OwnerMap.owner next.owners key = storage.packed.OwnerMap.owner views.owners key := by
+  unfold parse.views.ModuleViews.register at run
+  cases current : views.current with
+  | none =>
+    simp only [current] at run
+    cases Result.ok_injective run
+    rfl
+  | some _ =>
+    simp only [current, lift, bind_ok] at run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+    obtain ⟨owners, inserted, run⟩ := bind_eq_ok run
+    have read := owner_entry_insert inserted key
+    rw [if_neg other] at read
+    unfold storage.packed.OwnerMap.owner
+    unwind run
+    all_goals
+      cases Result.ok_injective run
+      rw [read]
+
+private theorem replayOwnerUnchanged {before after : parse.views.ModuleViews} {keys : List U32}
+    (register : OwnerRegistrations keys before after) {key : U32} (old : key ∉ keys) :
+    storage.packed.OwnerMap.owner after.owners key = storage.packed.OwnerMap.owner before.owners key := by
+  induction register with
+  | nil => rfl
+  | cons added _ ih =>
+    simp only [List.mem_cons, not_or] at old
+    exact (ih old.2).trans (registerOldOwnerFrame old.1 added)
+
+private def replayExportQuotKind : Model.QuotKind → Metalean.Export.QuotKind
+  | .type => .type
+  | .ctor => .ctor
+  | .lift => .lift
+  | .ind => .ind
+
+private theorem checkedReplayQuotientTag {tag : String} {kind spelling : Str} {q : Model.QuotKind}
+    (encoded : StdModel.strOfString tag = .ok kind) (parsed : quotKindOfStr? tag = some q)
+    (accepted : quotient.primitive_name kind = .ok (.Ok spelling)) :
+    spelling = toStr (quotientDisplayText (replayExportQuotKind q)) ∧ (q ≠ .type → kind ≠ toStr "type") := by
+  have tagOf : ∀ {txt : String}, txt.length ≤ 1000 → kind = toStr txt → tag = txt := by
+    intro txt short textEq
+    exact strOfString_inj (lit_fits txt short) (textEq ▸ encoded) (strOfString_toStr (lit_fits txt short))
+  rcases primitive_name_text accepted with ⟨onType, display⟩ | ⟨onCtor, display⟩ |
+      ⟨onLift, display⟩ | ⟨onInd, display⟩
+  · have parsed' : some .type = some q := by
+      rw [tagOf (by decide) onType] at parsed
+      exact parsed
+    have same := (Option.some.inj parsed').symm
+    subst q
+    exact ⟨display, fun falseTag => (falseTag rfl).elim⟩
+  · have parsed' : some .ctor = some q := by
+      rw [tagOf (by decide) onCtor] at parsed
+      exact parsed
+    have same := (Option.some.inj parsed').symm
+    subst q
+    refine ⟨display, fun _ same => ?_⟩
+    have bad := congrArg strToUTF8? (onCtor.symm.trans same)
+    rw [quotient_wire_strings.1, quotient_wire_strings.2.1] at bad
+    exact (show ("type" : String) ≠ "ctor" by decide) (Option.some.inj bad.symm)
+  · have parsed' : some .lift = some q := by
+      rw [tagOf (by decide) onLift] at parsed
+      exact parsed
+    have same := (Option.some.inj parsed').symm
+    subst q
+    refine ⟨display, fun _ same => ?_⟩
+    have bad := congrArg strToUTF8? (onLift.symm.trans same)
+    rw [quotient_wire_strings.1, quotient_wire_strings.2.2.1] at bad
+    exact (show ("type" : String) ≠ "lift" by decide) (Option.some.inj bad.symm)
+  · have parsed' : some .ind = some q := by
+      rw [tagOf (by decide) onInd] at parsed
+      exact parsed
+    have same := (Option.some.inj parsed').symm
+    subst q
+    refine ⟨display, fun _ same => ?_⟩
+    have bad := congrArg strToUTF8? (onInd.symm.trans same)
+    rw [quotient_wire_strings.1, quotient_wire_strings.2.2.2] at bad
+    exact (show ("type" : String) ≠ "ind" by decide) (Option.some.inj bad.symm)
+
+private theorem checkedReplayQuotient {s checked : parse.Input} {rows : U32 → Option env.Decl}
+    {d : env.Decl} {display : U32} {tag : String} {q : Model.QuotKind}
+    (hp : RepPacked s rows) (rawKind : d.kind = .Quot tag) (code : quotKindOfStr? tag = some q)
+    (addName : ∀ ev key, s.env.name (toStr "Quot.mk") = .ok (key, ev) → EnvRows ev rows)
+    (call : quotient.check_replayed s d display = .ok (.Ok (), checked)) :
+    DenotesName s display (Model.quotName q) ∧
+    (q ≠ .type → ∃ key row, rows key = some row ∧ row.kind = .Quot "type" ∧
+      storage.packed.OwnerMap.owner s.views.owners key = .ok s.views.current) := by
+  obtain ⟨actual, kind, spelling, quot, ev, mk, eq, tagEq, encoded, accepted, read,
+    _, atMk, _, primitive, member⟩ := quotient_replayed_calls call
+  have actualTag := env.Kind.Quot.inj (tagEq.symm.trans rawKind)
+  subst actual
+  obtain ⟨spelled, notType⟩ := checkedReplayQuotientTag encoded code accepted
+  have dispCell := arenaCell_of_index read
+  have idx : (UScalar.cast .Usize display).val = display.val := by scalar_tac
+  rw [idx, spelled] at dispCell
+  have named := quotient_display_denotes hp.keys.keys.tables (replayExportQuotKind q) dispCell
+  refine ⟨?_, ?_⟩
+  · cases q <;> exact named
+  · intro memberKind
+    have table : EnvRows ev rows := by
+      rcases atMk with ⟨_, pre, named, _⟩ | ⟨_, _, rfl, _⟩
+      · exact addName ev pre named
+      · exact hp.envRows
+    obtain ⟨raw, atRow, qtype, _, _⟩ := (quotient_primitive_prerequisites table primitive).1 (notType memberKind)
+    have keep : checked.views = s.views := congrArg (·.views) (quotient_primitive_frame primitive)
+    have own := (check_quotient_member_ok (member (notType memberKind))).1
+    rw [keep] at own
+    exact ⟨quot, raw, atRow, qtype, own⟩
+
+private theorem recheckedInsertViews {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
+    ∀ iter input result, parse.Input.mutual_definitions_loop0_loop0 iter input names scope = .ok result →
+      match result with
+      | .inl out => out.views = input.views
+      | .inr (_, out) => out.views = input.views := by
+  partial_induct parse.Input.mutual_definitions_loop0_loop0
+  intro loop ih iter input result call
+  obtain ⟨⟨item, rest⟩, _, call⟩ := bind_eq_ok call
+  cases item with
+  | none => cases Result.ok_injective call; rfl
+  | some member =>
+    obtain ⟨⟨status, next⟩, inserted, call⟩ := bind_eq_ok call
+    have keeps : next.views = input.views := congrArg (·.views) (insert_decl_frame inserted).1
+    cases status with
+    | Err _ => cases Result.ok_injective call; exact keeps
+    | Ok done =>
+      cases done
+      simp only [lift, bind_ok] at call
+      have tail := ih _ _ _ call
+      cases result <;> exact tail.trans keeps
+
+private theorem recheckValidationViews {defs : alloc.vec.Vec (env.Decl × U32)} {names : alloc.vec.Vec U32}
+    {scope : alloc.vec.Vec (U32 × Usize)} :
+    ∀ input iter result, parse.Input.mutual_definitions_loop0 input defs names scope iter = .ok result →
+      match result with
+      | .inr out => out.views = input.views
+      | .inl (status, out) => status = .Ok () → out.views = input.views := by
+  partial_induct parse.Input.mutual_definitions_loop0
+  intro loop ih input iter result call
+  obtain ⟨⟨item, rest⟩, _, call⟩ := bind_eq_ok call
+  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨step, checked, call⟩ := bind_eq_ok call
+  cases item with
+  | none =>
+    obtain ⟨iter, _, checked⟩ := bind_eq_ok checked
+    obtain ⟨inserted, write, checked⟩ := bind_eq_ok checked
+    have view := recheckedInsertViews iter input inserted write
+    cases inserted with
+    | inr stopped =>
+      obtain ⟨_, _⟩ := stopped
+      cases Result.ok_injective checked
+      cases Result.ok_injective call
+      exact fun _ => view
+    | inl out =>
+      cases Result.ok_injective checked
+      cases Result.ok_injective call
+      exact view
+  | some member =>
+    rcases member with ⟨row, term⟩
+    cases step with
+    | inl rejected =>
+      obtain ⟨status, out⟩ := rejected
+      simp only at call
+      cases Result.ok_injective call
+      intro success
+      rw [success] at checked
+      unwind checked using [check_uninterpreted_expr_install_core]
+      all_goals cases Result.ok_injective checked
+    | inr selected =>
+      cases selected with
+      | inr _ =>
+        unwind checked
+        all_goals cases Result.ok_injective checked
+      | inl next =>
+        obtain ⟨state, ds, ns, sc, it⟩ := next
+        have same : state.views = input.views ∧ ds = defs ∧ ns = names ∧ sc = scope ∧ it = rest := by
+          unwind checked using [check_uninterpreted_expr_install_core]
+          all_goals try (cases Result.ok_injective checked)
+          have frame : InputInstallCoreEq _ input := InputInstallCoreEq.trans ‹_› ‹_›
+          exact ⟨frame.2.2.2.2.2.2.2.1, rfl, rfl, rfl, rfl⟩
+        obtain ⟨view, defsEq, namesEq, scopeEq, iterEq⟩ := same
+        simp only [defsEq, namesEq, scopeEq, iterEq] at call
+        have after := ih state rest result call
+        cases result with
+        | inl pair => exact fun valid => (after valid).trans view
+        | inr _ => exact after.trans view
+
+private theorem recheckViews {s s' : parse.Input} {defs : alloc.vec.Vec (env.Decl × U32)}
+    (call : s.mutual_definitions defs = .ok (.Ok (), s')) : s'.views = s.views := by
+  unfold parse.Input.mutual_definitions at call
+  iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+  · iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨it, _, call⟩ := bind_eq_ok call
+    obtain ⟨returned, validated, call⟩ := bind_eq_ok call
+    have view := recheckValidationViews s it returned validated
+    cases returned with
+    | inr out => cases Result.ok_injective call; exact view
+    | inl stopped => rcases stopped with ⟨_, _⟩; cases Result.ok_injective call; exact view rfl
+
+private theorem replayPublicationOwners {s s' : parse.Input} {group : parse.artifact.decls.Group}
+    {raw : alloc.vec.Vec env.Decl} {rd rd' : parse.artifact.wire.Reader} {start : Usize}
+    (trace : BlockPublication s s' group raw rd rd' start) :
+    OwnerRegistrations (raw.val.map env.Decl.name) s.views s'.views := by
+  cases trace with
+  | rechecked _ _ _ check _ _ regs _ _ =>
+    rw [recheckViews check] at regs
+    exact regs
+  | inserted _ _ kept _ _ _ regs _ =>
+    rw [kept] at regs
+    exact regs
+private def ReplayQuotientEvidence (s : parse.Input) (rows : U32 → Option env.Decl)
+    (arows : parse.artifact.arena.Rows) (dir : parse.artifact.decls.Directory) (raw : env.Decl) : Prop :=
+  ∀ tag q, raw.kind = .Quot tag → quotKindOfStr? tag = some q →
+    ∃ (i : Nat) (display : U32),
+      arows.declarations.val[i]? = some raw.name ∧ dir.display.val[i]? = some display ∧
+      DenotesName s display (Model.quotName q) ∧
+      (q ≠ .type → ∃ key former, key ∈ arows.declarations.val ∧ rows key = some former ∧
+        former.kind = .Quot "type")
+
+private theorem replayBlockPublicationPacked {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {arows : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
+    {needs : Slice parse.artifact.arena.Needs} {dir : parse.artifact.decls.Directory}
+    (hp : RepPacked s rows) (bounds : BlockHandleBounds s arows imports)
+    {reader after tail : parse.artifact.wire.Reader} {ord : U32} {size index : Usize}
+    {group : parse.artifact.decls.Group} {raw : List env.Decl} {complete : alloc.vec.Vec env.Decl}
+    (trace : DeclarationReads ⟨imports, arows, needs, dir, ord⟩ s group index 0#usize reader raw after)
+    (members : complete.val = raw)
+    (call : parse.artifact.decls.BlockReader.read_block_loop0 ⟨imports, arows, needs, dir, ord⟩ ord
+        s after group size index complete size = .ok (.Ok (), s', tail)) :
+    BlockFinishFrame s rows raw (.Ok ()) s' := by
+  have wellFormed := packedDecodedBlock hp.terms.phys bounds trace
+  have ready : ∀ d ∈ complete.val, PackedDeclOK s d := by rwa [members]
+  have frame := finishBlockPacked hp ready
+    (fun row _ _ _ mem checked => by
+      obtain ⟨grow, phys⟩ := replayQuotientPacked hp (ready row mem) replayQuotientPrimitivePacked checked
+      exact ⟨grow, phys, fun d mem => (ready d mem).mono hp phys grow⟩) call
+  rwa [members] at frame
+
+private theorem auditReplayQuotients {arows : parse.artifact.arena.Rows}
+    {dir : parse.artifact.decls.Directory} {imports : Slice parse.artifact.InstalledRows}
+    {needs : Slice parse.artifact.arena.Needs} {original : U32 → Option env.Decl}
+    (groups : ∀ (b sz : Usize), dir.groups.val[b.val]? = some .Single →
+      dir.sizes.val[b.val]? = some sz → sz.val = 1)
+    (vacant : ∀ key ∈ arows.declarations.val, original key = none) :
+    ∀ {index block input reader decoded output tail},
+      PayloadBlocksRead imports needs arows dir index block input reader decoded output tail →
+      index.val + ((dir.sizes.val.drop block.val).map (·.val)).sum ≤ arows.declarations.val.length →
+      ∀ {rows : U32 → Option env.Decl}, RepPacked input rows → BlockHandleBounds input arows imports →
+      (∀ key raw, rows key = some raw → original key = some raw ∨ key ∈ arows.declarations.val) →
+      (∀ key raw, original key = some raw →
+        storage.packed.OwnerMap.owner input.views.owners key ≠ .ok input.views.current) →
+      ∃ post, ArenasExtend input output ∧ RepPacked output post ∧
+        (∀ key raw, rows key = some raw → post key = some raw) ∧
+        (∀ raw ∈ decoded.flatten, post raw.name = some raw) ∧
+        (∀ raw ∈ decoded.flatten, ReplayQuotientEvidence output post arows dir raw) := by
+  intro index block input reader decoded output tail trace
+  induction trace with
+  | nil =>
+    intro _ rows hp _ _ _
+    exact ⟨rows, ArenasExtend.refl _, hp, fun _ _ h => h, by simp, by simp⟩
+  | @cons index block input reader group size ordinal decoded after complete next middle rest out tail
+      groupAt sizeAt _ count read completeAt publication call following ih =>
+    intro fits rows hp bounds origins oldOwners
+    have selected := vector_index_at sizeAt
+    obtain ⟨inside, hit⟩ := List.getElem?_eq_some_iff.mp selected
+    have stepIndex : (index.wrapping_add size).val = index.val + size.val := by
+      apply Leap.Refinement.Models.usize_wrapping_add_val
+      rw [List.drop_eq_getElem_cons inside, hit, List.map_cons, List.sum_cons] at fits
+      have capacity : arows.declarations.val.length ≤ Usize.max := arows.declarations.property
+      omega
+    have stepBlock := Leap.Refinement.Models.usize_wrapping_succ_val block inside dir.sizes.slice.property
+    rw [List.drop_eq_getElem_cons inside, hit, List.map_cons, List.sum_cons] at fits
+    have fitsTail : (index.wrapping_add size).val +
+        ((dir.sizes.val.drop (block.wrapping_add 1#usize).val).map (·.val)).sum ≤ arows.declarations.val.length := by
+      rw [stepIndex, stepBlock]; omega
+    have named {raw : env.Decl} (present : raw ∈ decoded) :
+        ∃ j, j < size.val ∧ arows.declarations.val[index.val + j]? = some raw.name := by
+      obtain ⟨j, atRow⟩ := List.mem_iff_getElem?.mp present
+      have jLt := (List.getElem?_eq_some_iff.mp atRow).1
+      have within : index.val + (0#usize).val + j < Usize.max := by
+        have capacity : arows.declarations.val.length ≤ Usize.max := arows.declarations.property
+        simp only [count] at jLt
+        have zero : (0#usize).val = 0 := rfl
+        omega
+      have located := DeclarationReads.key_at read atRow within
+      refine ⟨j, count ▸ jLt, ?_⟩
+      simpa only [show (0#usize).val = 0 from rfl, Nat.add_zero] using located
+    obtain ⟨headRows, firstGrow, firstRep, keepsHead, fromHead, installed⟩ :=
+      (replayBlockPublicationPacked hp bounds read completeAt publication).rows
+    have newOrigins : ∀ key raw, headRows key = some raw → original key = some raw ∨ key ∈ arows.declarations.val := by
+      intro key raw h
+      rcases fromHead key raw h with old | ⟨mem, rfl⟩
+      · exact origins key raw old
+      · obtain ⟨_, _, atKey⟩ := named mem
+        exact .inr (List.mem_of_getElem? atKey)
+    obtain ⟨_, published⟩ := block_publication_calls publication
+    have registration := replayPublicationOwners published
+    rw [completeAt] at registration
+    have current : next.views.current = input.views.current :=
+      congrArg (fun p => p.2.1) registration.viewFields.1
+    have keptOwners : ∀ key raw, original key = some raw →
+        storage.packed.OwnerMap.owner next.views.owners key ≠ .ok next.views.current := by
+      intro key raw old
+      have different : key ∉ decoded.map env.Decl.name := by
+        intro mem
+        obtain ⟨d, row, rfl⟩ := List.mem_map.mp mem
+        obtain ⟨_, _, atKey⟩ := named row
+        have absent := vacant _ (List.mem_of_getElem? atKey)
+        rw [old] at absent
+        cases absent
+      rw [replayOwnerUnchanged registration different, current]
+      exact oldOwners key raw old
+    obtain ⟨post, tailGrow, tailRep, keepsTail, installedTail, auditsTail⟩ :=
+      ih fitsTail firstRep (bounds.mono hp firstRep firstGrow) newOrigins keptOwners
+    refine ⟨post, firstGrow.trans tailGrow, tailRep,
+      fun key d found => keepsTail key d (keepsHead key d found), ?_, ?_⟩
+    · intro raw mem
+      rcases List.mem_append.mp mem with head | later
+      · exact keepsTail _ raw (installed rfl raw head)
+      · exact installedTail raw later
+    · intro raw mem
+      rcases List.mem_append.mp mem with head | later
+      · intro tag q kind code
+        obtain ⟨display, checked, solo, shown, checkedCall⟩ :=
+          replaySingletonQuotient groups groupAt sizeAt count read call head kind
+        obtain ⟨j, jLt, found⟩ := named head
+        have j0 : j = 0 := by rw [← count, solo, List.length_singleton] at jLt; omega
+        subst j
+        have ⟨den, family⟩ := checkedReplayQuotient hp kind code (fun ev key h => (replayQuotMkNamePacked hp h).2.envRows) checkedCall
+        refine ⟨index.val, display, by simpa only [Nat.add_zero] using found,
+          shown, den.mono (firstGrow.trans tailGrow), ?_⟩
+        intro member
+        obtain ⟨key, former, actual, label, owner⟩ := family member
+        rcases origins key former actual with old | added
+        · exact (oldOwners key former old owner).elim
+        · exact ⟨key, former, added, keepsTail key former (keepsHead key former actual), label⟩
+      · exact auditsTail raw later
+
+
+/-- The reader witness retains each block's wire rows in order. Writer certification supplies
+its source declaration when transferring `Realized` to the installed entries. -/
+private def replayWireEntries (owner : Model.ModIdx) (groups : List (List Model.Row)) : List Model.MEntry :=
+  groups.map fun rows => ⟨⟨.mutualDefs [] .safe, rows, true, []⟩, some owner, true⟩
+
+private theorem replayWireEntries_groups (owner : Model.ModIdx) (groups : List (List Model.Row)) :
+    (replayWireEntries owner groups).map (·.wireRows) = groups := by
+  induction groups with
+  | nil => rfl
+  | cons _ _ ih =>
+    simp only [replayWireEntries, List.map_cons, Model.MEntry.wireRows, Model.wireRows, List.cons.injEq, true_and] at *
+    exact ih
+
+private theorem replayWireEntries_flags {owner : Model.ModIdx} {groups : List (List Model.Row)}
+    {entry : Model.MEntry} (found : entry ∈ replayWireEntries owner groups) :
+    entry.checked = true ∧ entry.owner = some owner ∧ entry.imported = true := by
+  obtain ⟨_, _, rfl⟩ := List.mem_map.mp found
+  exact ⟨rfl, rfl, rfl⟩
+
+private theorem replayInstRow {σ : Model.ASection} {ν : Nat → Model.Name}
+    {deps : Nat → Nat → Model.Name} {row : Model.Row} (mem : row ∈ σ.inst ν deps) :
+    ∃ (i : Nat) (inside : i < σ.rowCount), row = (σ.flatRows[i]'inside).inst ν deps i := by
+  obtain ⟨i, _, rfl⟩ := List.mem_map.mp mem
+  exact ⟨i.val, i.isLt, rfl⟩
+
+private theorem replayInstName {σ : Model.ASection} {ν : Nat → Model.Name}
+    {deps : Nat → Nat → Model.Name} {row : Model.Row} (mem : row ∈ σ.inst ν deps)
+    (valid : ∀ i, i < σ.rowCount → ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn (ν i)) :
+    ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn row.name := by
+  obtain ⟨i, inside, rfl⟩ := replayInstRow mem
+  exact valid _ inside
+private theorem replayInstNamesNodup {σ : Model.ASection} {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    (inj : ∀ i j, i < σ.rowCount → j < σ.rowCount → ν i = ν j → i = j) :
+    ((σ.inst ν deps).map (·.name)).Nodup := by
+  have function : Function.Injective (fun i : Fin σ.rowCount => ν i.val) :=
+    fun i j same => Fin.ext (inj i.val j.val i.isLt j.isLt same)
+  simpa only [Model.ASection.inst, List.map_map, Function.comp_def, Model.SRow.inst] using
+    (List.nodup_finRange σ.rowCount).map function
+
+private theorem replayQuotientsUnique {k₀ k : Model.KM} {M : Model.ModuleArg}
+    {σ : Model.ASection} {ν : Nat → Model.Name} {new : List Model.MEntry}
+    (inv : OpenImportInv k₀ k M)
+    (layout : new.flatMap (·.wireRows) = σ.inst ν (Model.depRowOf k σ))
+    (layoutRows : new.map (·.rows) = new.map (·.wireRows))
+    (names : ((σ.inst ν (Model.depRowOf k σ)).map (·.name)).Nodup)
+    (fresh : ∀ i, i < σ.rowCount → Model.FreshName k.toK.entries (ν i))
+    (canonical : ∀ r ∈ σ.inst ν (Model.depRowOf k σ), ∀ qk fam eqName,
+      r.kind = .quotient qk fam eqName → r.name = Model.quotName qk ∧ fam = `Quot)
+    (family : ∀ r ∈ σ.inst ν (Model.depRowOf k σ), ∀ qk fam eqName,
+      r.kind = .quotient qk fam eqName → qk ≠ .type → ∃ j < σ.rowCount, ν j = `Quot) :
+    ∀ i e, new[i]? = some e → ∀ r ∈ e.rows, ∀ qk fam eqName,
+      r.kind = .quotient qk fam eqName → qk ≠ .type →
+        ¬ ∃ old ∈ Model.logical (k.toK.entries ++ (new.take i).map (·.toEntry)),
+          ∃ eq', old.kind = .quotient qk fam eq' := by
+  have rows : new.flatMap (·.rows) = σ.inst ν (Model.depRowOf k σ) := by
+    rw [List.flatMap_def, layoutRows, ← List.flatMap_def, layout]
+  have allNames : ((new.flatMap (·.rows)).map (·.name)).Nodup := by rw [rows]; exact names
+  intro i e found r member qk fam eqName kind memberKind
+  have inWire : r ∈ σ.inst ν (Model.depRowOf k σ) := by
+    rw [← rows]
+    exact List.mem_flatMap.mpr ⟨e, List.mem_of_getElem? found, member⟩
+  obtain ⟨named, rfl⟩ := canonical r inWire qk fam eqName kind
+  rintro ⟨old, earlier, anotherEq, oldKind⟩
+  rw [Model.logical_append, List.mem_append] at earlier
+  rcases earlier with previous | sameSection
+  · obtain ⟨j, inRange, root⟩ := family r inWire qk `Quot eqName kind memberKind
+    have known : k.toK.entries = k₀.flushed.toK.entries := by
+      simp only [inv.2.2.2.2.2.2.2, Model.KM.toK]
+    have used := (List.mem_filter.mp previous).1
+    change old ∈ Model.allRows k.toK.entries at used
+    rw [known, Model.allRows_toK] at used
+    obtain ⟨before, mem, row⟩ := List.mem_flatMap.mp used
+    obtain ⟨j₀, atOld⟩ := List.mem_iff_getElem?.mp mem
+    have invariant := Model.KM.inv_flushed inv.1 inv.2.2.2.2.2.2.1
+    obtain ⟨⟨owner, ownerAt, raw, rawAt, rawName, _, _⟩, _⟩ :=
+      invariant.quotUnique j₀ before atOld old row qk `Quot anotherEq oldKind memberKind
+    have incl : raw ∈ Model.allRows k.toK.entries := by
+      rw [known, Model.allRows_toK]
+      exact List.mem_flatMap.mpr ⟨owner, ownerAt, rawAt⟩
+    exact (fresh j inRange).2.1 (List.mem_map.mpr ⟨raw, incl, rawName.trans root.symm⟩)
+  · have used := (List.mem_filter.mp sameSection).1
+    obtain ⟨entry, present, key⟩ := List.mem_flatMap.mp used
+    obtain ⟨pre, before, rfl⟩ := List.mem_map.mp present
+    have oldWire : old ∈ σ.inst ν (Model.depRowOf k σ) := by
+      rw [← rows]
+      exact List.mem_flatMap.mpr ⟨pre, (List.take_prefix i new).sublist.subset before, key⟩
+    have oldName := (canonical old oldWire qk `Quot anotherEq oldKind).1
+    have earlierRows := (List.take_prefix (i + 1) new).sublist
+    have specific := allNames.sublist (earlierRows.flatMap (·.rows) |>.map (·.name))
+    rw [List.take_add_one, found, Option.toList_some, List.flatMap_append, List.flatMap_cons,
+      List.flatMap_nil, List.append_nil, List.map_append] at specific
+    exact (List.nodup_append.mp specific).2.2 old.name
+      (List.mem_map.mpr ⟨old, List.mem_flatMap.mpr ⟨pre, before, key⟩, rfl⟩) r.name
+      (List.mem_map.mpr ⟨r, member, rfl⟩) (oldName.trans named.symm)
+
+
+private theorem replayInstQuotKind {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    {i : Nat} {row : Model.SRow} {q : Model.QuotKind} {fam eqName : Model.Name}
+    (h : (row.inst ν deps i).kind = .quotient q fam eqName) :
+    row.kind = .quotient q ∧ fam = `Quot ∧ eqName = `Eq := by
+  cases kind : row.kind <;> simp [Model.SRow.inst, Model.SKind.inst, kind] at h
+  obtain ⟨rfl, rfl, rfl⟩ := h
+  exact ⟨rfl, rfl, rfl⟩
+
+private theorem denotedReplayQuotKind {s : parse.Input} {raw : env.Decl} {row : Model.Row}
+    {q : Model.QuotKind} {fam eqName : Model.Name}
+    (denoted : DenotesRow s raw row) (h : row.kind = .quotient q fam eqName) :
+    ∃ tag, raw.kind = .Quot tag ∧ quotKindOfStr? tag = some q := by
+  have kind := denoted.kind
+  rw [h] at kind
+  cases rawKind : raw.kind <;> simp [DenotesKind, rawKind] at kind
+  exact ⟨_, rfl, kind⟩
+
+private theorem replayDenotedQuotType {s : parse.Input} {raw : env.Decl} {row : Model.SRow}
+    {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name} {i : Nat}
+    (denoted : DenotesRow s raw (row.inst ν deps i)) (h : raw.kind = .Quot "type") :
+    row.kind = .quotient .type := by
+  have kind := denoted.kind
+  rw [h] at kind
+  cases rowKind : row.kind <;> simp [Model.SRow.inst, Model.SKind.inst, rowKind, DenotesKind, quotKindOfStr?] at kind
+  simp only [kind]
+
+private theorem replayQuotNameFixed (q : Model.QuotKind) : Model.quotName q ∈ Model.fixedNames := by
+  cases q <;> decide
+
+set_option maxHeartbeats 3200000 in
 /-- Reader helper R9 (`parse.artifact.replay`, `artifact/mod.rs:503-537`): semantic decoder on `.Ok`
 for the post-manifest wire suffix of a writer-shaped section `σ` inside an open module view for `M`
 (taking `OpenImportInv k₀ k M` established by `import_open_module_artifact_sim`, valid on both
@@ -7761,7 +9072,367 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
       addrs.val.length = arows.declarations.val.length ∧
       (∀ i h, arows.declarations.val[i]? = some h →
         DenotesName s' h (ν i) ∧ (rows' h).isSome) := by
-  sorry
+  obtain ⟨call⟩ := replay_binds hcall
+  obtain ⟨manifest, parsedManifest, sameName, _, direct⟩ := hpre
+  obtain ⟨records, decodedRecords, decodedSection⟩ := Option.bind_eq_some_iff.mp henc
+  obtain ⟨nms, lvs, tms, decodedNames, decodedLevels, decodedTerms, decodedBlocks,
+    readName, readTag, readDirect, readSparse⟩ := replayModelSections decodedSection
+  obtain ⟨refsBytes, namesBytes, levelsBytes, dirBytes, termsBytes, endBytes,
+    manifestFields, wireRefs, wireNames, wireLevels, wireDirectory, wireTerms, wirePayload,
+    finalEmpty⟩ := replayWireSections parsedManifest decodedRecords
+  obtain ⟨sparse, refsRead, sparseNodup, matched⟩ :=
+    import_manifest_references_sim hrep hinv hidx hname htool call.readRefs
+  obtain ⟨rfl, refsSuffix⟩ := Prod.mk.inj (Option.some.inj (refsRead.symm.trans wireRefs))
+  rw [← readSparse] at matched sparseNodup
+  have ⟨deps, importedNames, importedLevels⟩ := replayDependencyTables call hrep.views hinv matched
+  have installed : Model.RefsInstalled k M σ := by
+    have native : k.nativeNameOf M.index = some M.name := by
+      rw [hinv.2.2.2.2.2.2.2]
+      exact hinv.2.2.2.2.1
+    have absent : k.artifactOf M.index = none := by
+      rw [hinv.2.2.2.2.2.2.2]
+      exact hinv.2.2.2.2.2.1
+    refine ⟨by rw [readName, manifestFields]; exact sameName, native, absent, ?_, sparseNodup, ?_⟩
+    · rw [readDirect, manifestFields]
+      exact direct.imp (fun _ _ ⟨art, found, nm, hash, digest, tool⟩ =>
+        ⟨art, found, nm, digest, digest.symm.trans hash, tool⟩)
+    · intro pair mem
+      obtain ⟨i, atPair⟩ := List.mem_iff_getElem?.mp mem
+      have ⟨there, same⟩ := List.getElem?_eq_some_iff.mp atPair
+      have inside : i < call.refs.val.length := by rw [matched.length_eq]; exact there
+      obtain ⟨_, idx, art, _, _, closure, found, _, _, nm, hash, tool⟩ :=
+        (List.forall₂_iff_get.mp matched).2 i inside there
+      have sameGet : σ.referenced.get ⟨i, there⟩ = pair := same
+      rw [sameGet] at nm hash
+      exact ⟨idx, art, closure, found, nm, hash, tool⟩
+  have tag : wireProvenanceOfRaw prov = manifest.tag := by
+    have injective : Function.Injective Model.decodeProvenance := by
+      intro a b eq
+      cases a <;> cases b <;> simp [Model.decodeProvenance] at eq ⊢
+    apply injective
+    have physicalTag : Model.decodeProvenance (wireProvenanceOfRaw prov) = provenanceOfRaw prov := by
+      cases prov <;> rfl
+    rw [physicalTag, hprov, readTag, manifestFields]
+  have ⟨emptyNames, emptyLevels, emptyParams, emptyTerms, emptyDecls⟩ := replayDefaultRows call.init
+  have tablesWire : (do
+      let (ns, rest₁) ← ModuleWire.readVec 1 ModuleWire.readName (bytesOfU8List call.refsTail.remaining.val)
+      let (ls, rest₂) ← ModuleWire.readVec 1 ModuleWire.readLevel rest₁
+      pure ((ns, ls), rest₂)) = some ((records.names, records.levels), levelsBytes) := by
+    rw [refsSuffix]
+    simp [wireNames, wireLevels]
+  obtain ⟨growTables, hpTables, keepViews, viewsKept, declsKept, termsKept, tableTail, denNames, denLevels,
+    nameBounds, levelBounds, localU⟩ :=
+    import_read_tables_sim hrep.packed ⟨emptyNames, emptyLevels, emptyParams⟩ tablesWire
+      decodedNames decodedLevels call.readTables
+  obtain ⟨directoryBlocks, _, _, _, columns, _, _, directoryFrame⟩ := directory_placement call.readDirectory
+  obtain ⟨growDir, hpDir, namesDir, levelsDir, flagsDir, termsDir, dirBlocks, dirWire,
+    addrLayout, displaysLen, generatedLen, blocksLen, aritiesLen, groupsLen, sizesLen, sizes,
+    addrLen, declsLen, declsNodup, declBounds, ν, denDecls, injective, noCopy, nonanon, relocate⟩ :=
+      readDirectoryWithNames hpTables (keepViews k hrep.views) hinv
+        (by rwa [declsKept]) denNames call.readDirectory
+  rw [tag, tableTail] at dirWire
+  obtain ⟨rfl, dirTail⟩ := Prod.mk.inj (Option.some.inj (dirWire.symm.trans wireDirectory))
+  have denDirNames : List.Forall₂ (DenotesName call.afterDir) call.dirRows.names.val nms.toList := by
+    rw [namesDir]
+    exact denNames.imp (fun _ _ h => h.mono growDir)
+  have denDirLevels : List.Forall₂ (DenotesLevel call.afterDir) call.dirRows.levels.val lvs.toList := by
+    rw [levelsDir]
+    exact denLevels.imp (fun _ _ h => h.mono growDir)
+  have localDirU : LocalUniversesOK call.afterDir.t.u.levels call.dirRows := by
+    rcases localU with ⟨len, rows⟩
+    refine ⟨by rw [levelsDir, flagsDir]; exact len, ?_⟩
+    intro i key flag found flagged
+    rw [levelsDir] at found
+    rw [flagsDir] at flagged
+    exact (rows i key flag found flagged).mono growDir.2.2.2.1
+      hpTables.terms.phys.levels hpDir.terms.phys.levels
+  have priorGrowth := growTables.trans growDir
+  have depNames : ∀ slot ir i h, call.imported.deref.val[slot]? = some ir →
+      storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) →
+      DenotesName call.afterDir h (Model.depRowOf k σ slot i.val) :=
+    fun slot ir i h found read => (deps slot ir i h
+      (by simpa only [vec_deref_val] using found) read).1.mono priorGrowth
+  have termWire : ModuleWire.readVec 1 ModuleWire.readTerm
+      (bytesOfU8List call.dirTail.remaining.val) = some (records.terms, termsBytes) := by
+    rwa [dirTail]
+  have noTerms : call.dirRows.terms.val = [] := by rwa [termsDir, termsKept]
+  obtain ⟨growTerms, hpTerms, namesTerms, levelsTerms, flagsTerms, declsTerms, termTail,
+    denTerms, termBounds⟩ := import_read_terms_sim (imported := call.imported.deref) (declBlocks := call.directory.blocks.deref)
+      (declArities := call.directory.arities.deref) (s' := call.afterTerms) (arows' := arows)
+      hpDir noTerms denDirLevels localDirU denDecls depNames termWire decodedTerms call.readTerms
+  have growToTerms := priorGrowth.trans growTerms
+  have growFromTables := growDir.trans growTerms
+  have namesFromStart := arenaLen_le_of_extends hrep.packed.keys.keys.tables.1 hpTerms.keys.keys.tables.1
+    growToTerms.2.2.2.2.1
+  have namesFromTables := arenaLen_le_of_extends hpTables.keys.keys.tables.1 hpTerms.keys.keys.tables.1
+    growFromTables.2.2.2.2.1
+  have namesFromDir := arenaLen_le_of_extends hpDir.keys.keys.tables.1 hpTerms.keys.keys.tables.1
+    growTerms.2.2.2.2.1
+  have levelsFromStart := arenaLen_le_of_extends hrep.packed.terms.phys.levels.mem hpTerms.terms.phys.levels.mem
+    growToTerms.2.2.2.1
+  have levelsFromTables := arenaLen_le_of_extends hpTables.terms.phys.levels.mem hpTerms.terms.phys.levels.mem
+    growFromTables.2.2.2.1
+  have nameHandles : ∀ h ∈ arows.names.val, h.val < arenaLen call.afterTerms.env.names := by
+    rw [namesTerms, namesDir]
+    exact fun h mem => (nameBounds h mem).trans_le namesFromTables
+  have declHandles : ∀ h ∈ arows.declarations.val, h.val < arenaLen call.afterTerms.env.names := by
+    rw [declsTerms]
+    exact fun h mem => (declBounds h mem).1.trans_le namesFromDir
+  have levelHandles : ∀ h ∈ arows.levels.val, h.val < arenaLen call.afterTerms.t.u.levels := by
+    rw [levelsTerms, levelsDir]
+    exact fun h mem => (levelBounds h mem).trans_le levelsFromTables
+  have hdirLen : call.directory.groups.val.length = call.directory.sizes.val.length ∧
+      (call.directory.sizes.val.map (·.val)).sum = arows.declarations.val.length := by
+    exact ⟨groupsLen.trans sizesLen.symm, by rw [replayReadCountSum sizes, declsTerms, declsLen]⟩
+  have blockBounds : BlockHandleBounds call.afterTerms arows call.imported.deref :=
+    ⟨nameHandles, declHandles, levelHandles, termBounds,
+      fun slot ir i h hit read =>
+        (deps slot ir i h (by simpa only [vec_deref_val] using hit) read).2.trans_le namesFromStart,
+      fun slot ir i h hit read =>
+        (importedNames slot ir i h (by simpa only [vec_deref_val] using hit) read).trans_le namesFromStart,
+      fun slot ir i h poly hit read =>
+        (importedLevels slot ir i h poly (by simpa only [vec_deref_val] using hit) read).trans_le levelsFromStart⟩
+  obtain ⟨post, finishGrow, hpFinish, oldRows, freshRows, finished⟩ :=
+    import_read_blocks_sim hpTerms blockBounds hdirLen call.readBlocks
+  obtain ⟨payload, payloadWire, keysInstalled, rowsDenote⟩ := finished rfl
+  have decodedPayload := wirePayload
+  rw [← replayReadCountSum sizes, ← termTail] at decodedPayload
+  obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj (payloadWire.symm.trans decodedPayload))
+  have namesDenote : List.Forall₂ (DenotesName call.afterTerms) arows.names.val nms.toList := by
+    rw [namesTerms]
+    exact denDirNames.imp (fun _ _ h => h.mono growTerms)
+  have levelsDenote : List.Forall₂ (DenotesLevel call.afterTerms) arows.levels.val lvs.toList := by
+    rw [levelsTerms]
+    exact denDirLevels.imp (fun _ _ h => h.mono growTerms)
+  have declsDenote : ∀ i h, arows.declarations.val[i]? = some h → DenotesName call.afterTerms h (ν i) := by
+    rw [declsTerms]
+    exact fun i h found => (denDecls i h found).mono growTerms
+  have denotes := rowsDenote nms lvs tms ν (Model.depRowOf k σ) namesDenote levelsDenote denTerms
+    declsDenote (fun slot ir i h found read => (depNames slot ir i h found read).mono growTerms)
+  obtain ⟨paired, _, decodedAt⟩ := replayDecodedBlockRows decodedBlocks
+  have offset (b : Nat) := replayPairedRows paired b
+  have flatLength : (records.directory.map (·.members.length)).sum = σ.rowCount := by
+    have bound := offset records.directory.length
+    rw [← paired.length_eq, List.take_length] at bound
+    rw [paired.length_eq, List.take_length] at bound
+    simpa only [Model.ASection.rowCount, Model.ASection.flatRows, List.length_flatten] using bound.symm
+  have rowsLength : arows.declarations.val.length = σ.rowCount := by
+    rw [declsTerms, declsLen, flatLength]
+  have handlesRef : ∀ a : parse.artifact.arena.Rows, a.declarations = arows.declarations → ∀ w key,
+      WireRefResolves a call.imported.deref .Declarations w key → ReplayRefBound k σ (Model.decodeDRef w) := by
+    intro a same wire key h
+    exact replayDeclRefBounds call hrep.views hinv matched (by rw [same, rowsLength]) h
+  obtain ⟨termRecords, _, _, readTerms, _, termTrace⟩ := read_terms_decoded call.readTerms
+  change ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List call.dirTail.remaining.val) =
+    some (termRecords.map Prod.fst, bytesOfU8List call.termsTail.remaining.val) at readTerms
+  have recEq := (Prod.mk.inj (Option.some.inj (readTerms.symm.trans termWire))).1
+  have termDecode : decodeTermsFrom lvs #[] (termRecords.map Prod.fst) = some tms := by
+    rwa [decodeTermsFrom_empty, recEq]
+  have termRef : ∀ tm ∈ tms.toList, ∀ r ∈ tm.refs, ReplayRefBound k σ r := by
+    refine decodeTermsFrom_refs (P := ReplayRefBound k σ) (start := #[])
+      (levels := lvs) (recs := termRecords.map Prod.fst) ?_ ?_ termDecode
+    · simp
+    · exact termRowsAdmittedRefs termTrace (fun a same wire key h => handlesRef a (same.trans declsTerms.symm) wire key h)
+  obtain ⟨rawBlocks, rawBlockCount, payloadTrace⟩ := read_blocks_payloads call.readBlocks
+  obtain ⟨rawPayloads, foundPayloads, payloadFields⟩ := replayPayloadFields payloadTrace hdirLen.1.symm
+    (by simpa only [show (0#usize : Usize).val = 0 from rfl, Nat.sub_zero] using rawBlockCount)
+  simp only [show (0#usize : Usize).val = 0 from rfl, List.drop_zero] at foundPayloads
+  obtain ⟨rawPayloadEq, _⟩ := Prod.mk.inj (Option.some.inj (foundPayloads.symm.trans decodedPayload))
+  rw [rawPayloadEq] at payloadFields
+  have rowBound : ∀ row ∈ σ.flatRows, ∀ r ∈ row.refs, ReplayRefBound k σ r := by
+    intro row mem
+    change row ∈ σ.blocks.flatten at mem
+    obtain ⟨i, inside, atRow⟩ := List.mem_iff_getElem.mp mem
+    obtain ⟨b, rows, j, atBlock, readRow, _⟩ := Model.flatten_getElem_split σ.blocks i inside
+    rw [atRow] at readRow
+    obtain ⟨wireBlock, found, _⟩ := replayPairedBlock paired atBlock
+    obtain ⟨dm, pl, _, plAt, decode⟩ := decodedAt b wireBlock rows found atBlock j row readRow
+    let index := ((records.directory.take b).map (·.members.length)).sum + j
+    have ⟨within, eq⟩ : ∃ within : index < records.payload.length, records.payload[index]'within = pl :=
+      List.getElem?_eq_some_iff.mp plAt
+    have rawInside : index < rawBlocks.flatten.length := payloadFields.length_eq ▸ within
+    have read := (List.forall₂_iff_get.mp payloadFields).2 index within rawInside
+    change PayloadFieldsRead arows call.imported.deref
+      (records.payload[index]'within) (rawBlocks.flatten[index]'rawInside) at read
+    rw [eq] at read
+    exact payloadRowRefsBound (handlesRef arows rfl) termRef read decode
+  have refBounds : Model.RefsInBounds k σ := by
+    constructor <;> intro i
+    · intro present
+      obtain ⟨row, mem, used⟩ := List.mem_flatMap.mp present
+      exact rowBound row mem _ used
+    · intro j present
+      obtain ⟨row, mem, used⟩ := List.mem_flatMap.mp present
+      exact rowBound row mem _ used
+  obtain ⟨fixed, suffix⟩ := replayKernelRelocation decodedBlocks
+    (relocate (replayAllDisplays decodedBlocks))
+  have exactRows : arows.declarations.val.Nodup := by rw [declsTerms]; exact declsNodup
+  have atSlot {i j : Nat} {h : U32}
+      (a : arows.declarations.val[i]? = some h) (b : arows.declarations.val[j]? = some h) : i = j := by
+    obtain ⟨il, eqi⟩ := List.getElem?_eq_some_iff.mp a
+    obtain ⟨jl, eqj⟩ := List.getElem?_eq_some_iff.mp b
+    exact List.nodup_iff_eq_of_getElem_eq.mp exactRows i j il jl (eqi.trans eqj.symm)
+  have fresh : ∀ i, i < σ.rowCount → Model.FreshName k.toK.entries (ν i) := by
+    intro i inside
+    have bound : i < call.dirRows.declarations.val.length := by rwa [← declsTerms, rowsLength]
+    let h := call.dirRows.declarations.val[i]'bound
+    have read : call.dirRows.declarations.val[i]? = some h := List.getElem?_eq_getElem bound
+    have absent := (declBounds h (List.mem_of_getElem? read)).2
+    exact replayNameFresh hrep.packed hrep.views hpDir priorGrowth absent hinv (denDecls i h read)
+      (nonanon i bound)
+  have decodeAtIndex : ∀ i (inside : i < σ.rowCount),
+      ∃ (b j : Nat) (blk : ModuleWire.DirBlock) (dm : ModuleWire.DirMember) (pl : ModuleWire.PayloadRec),
+        records.directory[b]? = some blk ∧ blk.members[j]? = some dm ∧
+        ((records.directory.take b).map (·.members.length)).sum + j = i ∧ records.payload[i]? = some pl ∧
+        Model.decodeRow nms lvs tms dm pl = some (σ.flatRows[i]'inside) := by
+    intro i inside
+    obtain ⟨b, rows, j, atBlock, readRow, index⟩ := Model.flatten_getElem_split σ.blocks i inside
+    obtain ⟨wireBlock, found, _⟩ := replayPairedBlock paired atBlock
+    obtain ⟨dm, pl, dmAt, plAt, decode⟩ := decodedAt b wireBlock rows found atBlock j _ readRow
+    rw [offset b] at index
+    exact ⟨b, j, wireBlock, dm, pl, found, dmAt, index, by rwa [index] at plAt, decode⟩
+  have rowAtIndex : ∀ i (inside : i < σ.rowCount),
+      ∃ h d, arows.declarations.val[i]? = some h ∧ post h = some d ∧
+        DenotesRow s' d ((σ.flatRows[i]'inside).inst ν (Model.depRowOf k σ) i) := by
+    intro i inside
+    obtain ⟨_, _, _, dm, pl, _, _, _, plAt, read⟩ := decodeAtIndex i inside
+    exact denotes i dm pl _ (by rwa [rowsLength]) plAt read
+  have singleSizes : ∀ (b sz : Usize), call.directory.groups.val[b.val]? = some .Single →
+      call.directory.sizes.val[b.val]? = some sz → sz.val = 1 := by
+    intro b sz groupAt sizeAt
+    have groupColumn : call.directory.groups.val = directoryBlocks.map (·.group) := columns.1
+    have sizeColumn : call.directory.sizes.val = directoryBlocks.map (·.size) := columns.2.1
+    rw [sizeColumn, List.getElem?_map] at sizeAt
+    obtain ⟨block, found, rfl⟩ := Option.map_eq_some_iff.mp sizeAt
+    rw [groupColumn, List.getElem?_map, found] at groupAt
+    exact block.single (Option.some.inj groupAt)
+  have inputFrame := directoryFrame.1.1.trans termTrace.decl_frame.1
+  have ownersOld : call.afterTerms.views.owners = call.afterTables.views.owners :=
+    congrArg (fun fields => fields.2.2.1) inputFrame.owners
+  have currentOld : call.afterTerms.views.current = call.afterTables.views.current :=
+    congrArg (fun fields => fields.2.1) inputFrame.views
+  have vacant : ∀ key ∈ arows.declarations.val, g.rows key = none := by
+    rw [declsTerms]
+    exact fun key member => (declBounds key member).2
+  obtain ⟨audited, _, hpAudit, _, keptPayload, quotients⟩ :=
+    auditReplayQuotients singleSizes vacant
+      payloadTrace (by simpa only [show (0#usize).val = 0 from rfl, List.drop_zero, Nat.zero_add] using hdirLen.2.le)
+      hpTerms blockBounds (fun _ _ read => .inl read)
+      (fun key raw old => by rw [ownersOld, currentOld, viewsKept]; exact replayOldOwnerDifferent hinv hrep.views old)
+  have auditEq : audited = post := by
+    funext key
+    exact Result.ok_injective ((hpAudit.envRows.map key).symm.trans (hpFinish.envRows.map key))
+  subst audited
+  have quad : ∀ (i : Nat) (inside : i < σ.rowCount) (q : Model.QuotKind),
+      (σ.flatRows[i]'inside).kind = .quotient q → ν i = Model.quotName q ∧
+      (q ≠ .type → ∃ (j : Nat) (bound : j < σ.rowCount), (σ.flatRows[j]'bound).kind = .quotient .type) := by
+    intro i inside q quotientKind
+    obtain ⟨h, d, named, read, denoted⟩ := rowAtIndex i inside
+    have hphys : i < arows.declarations.val.length := by rwa [rowsLength]
+    have rawInside : i < rawBlocks.flatten.length := by
+      have length := payloadFields.length_eq
+      rw [readMany_length decodedPayload, replayReadCountSum sizes, flatLength] at length
+      rwa [← length]
+    let raw := rawBlocks.flatten[i]'rawInside
+    have rawAt : rawBlocks.flatten[i]? = some raw := List.getElem?_eq_getElem rawInside
+    have rawName := payloadTrace.key_at rawAt (by
+      have limit : arows.declarations.val.length ≤ Usize.max := arows.declarations.property
+      simp only [show (0#usize).val = 0 from rfl, Nat.zero_add]
+      omega)
+    simp only [show (0#usize).val = 0 from rfl, Nat.zero_add] at rawName
+    have sameKey := Option.some.inj (named.symm.trans rawName)
+    have rawInstalled := keptPayload raw (List.mem_of_getElem? rawAt)
+    rw [← sameKey] at rawInstalled
+    have rawEq := Option.some.inj (read.symm.trans rawInstalled)
+    subst d
+    obtain ⟨tag, tagEq, qcode⟩ := denotedReplayQuotKind denoted (show ((σ.flatRows[i]'inside).inst ν (Model.depRowOf k σ) i).kind =
+        .quotient q `Quot `Eq by simp [Model.SRow.inst, quotientKind, Model.SKind.inst])
+    obtain ⟨slot, shown, slotAt, displayAt, displayName, owns⟩ :=
+      quotients raw (List.mem_of_getElem? rawAt) tag q tagEq qcode
+    have actualIndex : slot = i := atSlot (sameKey ▸ slotAt) named
+    subst slot
+    obtain ⟨b, j, blk, dm, pl, blkAt, dmAt, off, _, decode⟩ := decodeAtIndex i inside
+    obtain ⟨w, key, bb, arity, slotEq, indexEq, resolved, placed, _, _, _⟩ :=
+      (addrLayout b blk blkAt).2.2 j dm dmAt
+    rw [off] at placed
+    have sameDisplay := Option.some.inj (placed.symm.trans displayAt)
+    have denNamesFinish := denNames.imp (fun _ _ h => h.mono (growFromTables.trans finishGrow))
+    have refEq : wireRow w = dm.display := by
+      have ⟨left, right⟩ := wireRow_slots w
+      have slot := UInt32.toNat_inj.mp (left.trans slotEq)
+      have index := UInt32.toNat_inj.mp (right.trans indexEq)
+      cases w
+      rcases dm with ⟨⟨_, _⟩, _, _⟩
+      simp only [wireRow, ModuleWire.WireRow.mk.injEq]
+      exact ⟨slot, index⟩
+    have fixedDisplay := (replayDecodeRowDirectory decode).1
+    rw [← refEq] at fixedDisplay
+    have nameAt : DenotesName s' key (σ.flatRows[i]'inside).display :=
+      localNameDenotes denNamesFinish resolved fixedDisplay
+    have canonical := DenotesName.functional nameAt (sameDisplay.symm ▸ displayName)
+    have fixed' := (fixed i inside).1 (canonical.symm ▸ replayQuotNameFixed q)
+    refine ⟨fixed'.trans canonical, ?_⟩
+    intro member
+    obtain ⟨key, former, present, formerAt, familyKind⟩ := owns member
+    obtain ⟨j, found⟩ := List.mem_iff_getElem?.mp present
+    have jLt : j < σ.rowCount := rowsLength ▸ (List.getElem?_eq_some_iff.mp found).1
+    obtain ⟨key', d', located, actual, denoted⟩ := rowAtIndex j jLt
+    cases Option.some.inj (found.symm.trans located)
+    cases Option.some.inj (formerAt.symm.trans actual)
+    exact ⟨j, jLt, replayDenotedQuotType denoted familyKind⟩
+  let groups := replayRowGroups ν (Model.depRowOf k σ) σ.blocks 0
+  let new := replayWireEntries M.index groups
+  have groupLayout := replayWireEntries_groups M.index groups
+  have layout : new.flatMap (·.wireRows) = σ.inst ν (Model.depRowOf k σ) := by
+    rw [List.flatMap_def, groupLayout, replayRowGroups_inst]
+  have layoutRows : new.map (·.rows) = new.map (·.wireRows) := by
+    simp [new, replayWireEntries, Model.MEntry.wireRows, Model.wireRows, List.map_map, Function.comp_def]
+  have uniqueNames := replayInstNamesNodup (σ := σ) (ν := ν) (deps := Model.depRowOf k σ)
+    (fun i j a b same => injective i j (by rwa [← rowsLength, declsTerms] at a) (by rwa [← rowsLength, declsTerms] at b) same)
+  have canonical : ∀ r ∈ σ.inst ν (Model.depRowOf k σ), ∀ qk fam eqName,
+      r.kind = .quotient qk fam eqName → r.name = Model.quotName qk ∧ fam = `Quot := by
+    intro r mem qk fam eqName kind
+    obtain ⟨i, inside, rfl⟩ := replayInstRow mem
+    obtain ⟨modelKind, rfl, _⟩ := replayInstQuotKind kind
+    exact ⟨(quad i inside qk modelKind).1, rfl⟩
+  have owned : ∀ r ∈ σ.inst ν (Model.depRowOf k σ), ∀ qk fam eqName,
+      r.kind = .quotient qk fam eqName → qk ≠ .type → ∃ j < σ.rowCount, ν j = `Quot := by
+    intro r mem qk fam eqName kind nonType
+    obtain ⟨i, inside, rfl⟩ := replayInstRow mem
+    obtain ⟨modelKind, _, _⟩ := replayInstQuotKind kind
+    obtain ⟨j, bound, isType⟩ := (quad i inside qk modelKind).2 nonType
+    exact ⟨j, bound, (quad j bound .type isType).1⟩
+  refine ⟨growToTerms.trans finishGrow, ν, new, post, hpFinish, oldRows, freshRows, installed,
+    ⟨refBounds, ?_, fresh, fixed, suffix, layout, ?_, fun _ h => replayWireEntries_flags h,
+      replayQuotientsUnique hinv layout layoutRows uniqueNames fresh canonical owned⟩,
+    ?_, ?_, by rw [layout, rowsLength]; simp [Model.ASection.inst], ?_, ?_, ?_⟩
+  · intro i j ib jb same
+    exact injective i j (by rwa [← rowsLength, declsTerms] at ib) (by rwa [← rowsLength, declsTerms] at jb) same
+  · have eq := congrArg (List.map List.length) groupLayout
+    simpa only [List.map_map, Function.comp_def, Model.MEntry.wireRows_length,
+      groups, replayRowGroups_lengths] using eq.symm
+  · intro e he r hr
+    have mem : r ∈ σ.inst ν (Model.depRowOf k σ) := by
+      rw [← layout]
+      exact List.mem_flatMap.mpr ⟨e, he, (e.wireRows_mem_iff r).mpr hr⟩
+    exact replayInstName mem (fun i inside => noCopy i (by rwa [← rowsLength, declsTerms] at inside))
+  · intro e he r hr
+    have mem : r ∈ σ.inst ν (Model.depRowOf k σ) := by
+      rw [← layout]
+      exact List.mem_flatMap.mpr ⟨e, he, (e.wireRows_mem_iff r).mpr hr⟩
+    obtain ⟨i, inside, rfl⟩ := replayInstRow mem
+    obtain ⟨h, d, found, actual, den⟩ := rowAtIndex i inside
+    exact ⟨h, d, (declsDenote i h found).mono finishGrow, actual, den⟩
+  · refine ⟨records, decodedRecords, ?_⟩
+    intro b blk found
+    rw [call.memberAddresses]
+    exact (addrLayout b blk found).2.1
+  · rwa [call.memberAddresses, declsTerms]
+  · intro i h key
+    exact ⟨(declsDenote i h key).mono finishGrow, keysInstalled h (List.mem_of_getElem? key)⟩
+
+end
+
 
 /-- Wire-independent failure frame for `parse.artifact.replay` (arbitrary bytes, no `Encodes`
 premise): on `.Err`, preserves `ArenasExtend`, the open checkpoint transaction, the untouched

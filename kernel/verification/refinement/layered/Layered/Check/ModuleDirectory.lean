@@ -441,6 +441,7 @@ inductive DirectoryPlacementSteps (start : Usize) :
     parse.Input → List U32 → List U32 → Nat → List DirectoryMemberRead → parse.Input → Prop
   | nil {s displays keys position} : DirectoryPlacementSteps start s displays keys position ([] : List DirectoryMemberRead) s
   | cons {s out final displays keys position member tail}
+      (nonzero : member.display ≠ 0#u32)
       (noCopy : parse.views.Input.artifact_has_copy_component s member.display = .ok false)
       (nameAt : DirectoryNameRead s displays keys start position member.display member.key member.wire.parent out)
       (relocated : parse.artifact.decls.check_relocation out member.display member.key = .ok (.Ok ()))
@@ -665,9 +666,10 @@ private theorem directory_members_read (imported : Slice parse.artifact.Installe
             | obtain ⟨named, terms⟩ := view_declaration_name_frame replayNameAt
               refine ⟨⟨named, ?_⟩, terms, rfl, rfl, rfl, rfl⟩
               simpa only [List.mem_singleton, forall_eq, head, pushedValue, named.1.1] using vacant
-          · refine .cons (out := named) ?_ callName checkedPlacement nextSteps
-            have rejected : hasCopy = false := Bool.eq_false_of_not_eq_true (by assumption)
-            exact rejected ▸ copyChecked
+          · refine .cons (out := named) ?_ ?_ callName checkedPlacement nextSteps
+            · exact (by assumption : pushedValue pushDisplay ≠ 0#u32)
+            · have rejected : hasCopy = false := Bool.eq_false_of_not_eq_true (by assumption)
+              exact rejected ▸ copyChecked
     · rename_i done
       cases Result.ok_injective call
       have count : remaining = 0 := by
