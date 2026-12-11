@@ -75,8 +75,26 @@ theorem body_lift_ok' {α : Type} {v : Result α} {q rest : Cursor pureSignature
 
 /-- A body run that leaves `rest` unread runs the same on the consumed replies alone. -/
 theorem BodyRun.bodyAt {α : Type} {b : Body pureSignature α} {used rest : Cursor pureSignature} {a : α}
-    (h : BodyRun b used rest a) : bodyAt b used = Result.ok a := by
-  sorry
+    (h : BodyRun b used rest a) : bodyAt b used = Result.ok a :=
+  Leap.Host.PureRun.bodyAt_truncate h
+
+/-- A run of a lifted step followed by a body: the lifted value feeds the body, which consumes all the replies. -/
+theorem BodyRun.lift_bind {α β : Type} {v : Result α} {g : α → Body pureSignature β}
+    {used rest : Cursor pureSignature} {a : β}
+    (h : BodyRun ((Body.lift v).bind g) used rest a) :
+    ∃ x, v = Result.ok x ∧ BodyRun (g x) used rest a :=
+  Leap.Host.PureRun.body_bind_lift_ok h
+
+/-- A run of a lifted step consumes no replies. -/
+theorem BodyRun.lift {α : Type} {v : Result α} {used rest : Cursor pureSignature} {a : α}
+    (h : BodyRun (Body.lift v) used rest a) : v = Result.ok a ∧ used = [] := by
+  obtain ⟨hv, hr⟩ := Leap.Host.PureRun.body_lift_ok h
+  exact ⟨hv, by simpa using hr⟩
+
+/-- A body run that leaves `rest` unread runs on the consumed replies alone and leaves none. -/
+theorem BodyRun.truncate {α : Type} {b : Body pureSignature α} {used rest : Cursor pureSignature} {a : α}
+    (h : BodyRun b used rest a) : b.eval b.entry used = Result.ok (a, []) :=
+  Leap.Host.PureRun.body_truncate b h
 
 /-- A run of a body followed by a lifted step: the body consumes all the replies, and the lifted step maps its value. -/
 theorem BodyRun.bind_lift {α β : Type} {b : Body pureSignature α} {f : α → Result β}

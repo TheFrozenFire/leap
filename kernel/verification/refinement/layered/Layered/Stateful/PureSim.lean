@@ -5,6 +5,7 @@ import Layered.Stateful.FlushP
 import LeapRefinement.EndStatement.ToSimple
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
+import LeapRefinement.Host.Accessors
 import LeapRefinement.Host.Transfer.Initialization
 import LeapRefinement.Statement.AnswerSim
 
@@ -367,6 +368,52 @@ theorem checkpoint_simP {iid : InputId} {used rest : Cursor pureSignature} {σ �
           cases h
           exact ⟨hfresh₀, hsub₃ _ (List.mem_cons_self ..)⟩
 
+/-- `flush` on a live, quiescent input outside a clique returns `.Ok ()` and leaves the input unchanged (the budget
+constants `STORE_BASE_BYTES` and `STORE_BYTES` evaluate). -/
+private theorem flush_quiescent_selfP {s : parse.Input} {i i1 : Usize}
+    (htf : s.transaction_failed = false) (hjobs : s.jobs.val = []) (hcl : s.clique = none)
+    (hbase : parse.STORE_BASE_BYTES = .ok i) (hmax : parse.STORE_BYTES = .ok i1) :
+    parse.Input.flush s = .ok (.Ok (), s) := by
+  unfold parse.Input.flush parse.Input.flush_with_order
+  simp only [parse.transaction.Input.transaction_ready, htf, Bool.false_eq_true, ↓reduceIte,
+    bind_ok, hbase, hmax]
+  simp only [parse.Input.check_queued_with_order, alloc.vec.Vec.is_empty, hjobs,
+    List.isEmpty_nil, ↓reduceIte, bind_ok]
+  simp [core.result.Result.and_then,
+    parse.Input.flush_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once,
+    parse.Input.clique_complete, hcl,
+    parse.transaction.Input.transaction_result, core.result.Result.is_err]
+
+/-- The twin `commit_transaction` on legal replies returns what the source returns: its two exclusive borrows hand out
+the payloads with the identity write-back. -/
+theorem commit_transaction_twin_src {e e' : env.Environment} {own : Option InputId} {q rest : Cursor pureSignature}
+    (hq : AllReplies (LegalReply pureSessionProgram.closures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.commit_transaction e).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.commit_transaction e).entry q = Result.ok (e', rest)) :
+    env.Environment.commit_transaction e = Result.ok e' := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.commit_transaction.eq_body] at h
+  obtain ⟨b, hb, h⟩ := Leap.Host.PureRun.body_bind_lift_ok h
+  obtain ⟨u, hu, h⟩ := Leap.Host.PureRun.body_bind_lift_ok h
+  obtain ⟨⟨m, back⟩, mid1, hx1, h⟩ := Leap.Host.PureRun.body_bind_ok h
+  have hs1 := Leap.Host.Accessors.arc_exclusive_mut_transfer .declMap hq (by exact hx1)
+  obtain ⟨w, hw⟩ := Leap.Host.PureRun.body_prefix _ _ hx1
+  have hq1 : AllReplies (LegalReply pureSessionProgram.closures own) mid1 := by
+    rw [hw] at hq; exact Leap.Host.PureRun.allReplies_suffix hq
+  obtain ⟨m1, hm1, h⟩ := Leap.Host.PureRun.body_bind_lift_ok h
+  obtain ⟨b1, hb1, h⟩ := Leap.Host.PureRun.body_bind_lift_ok h
+  obtain ⟨u1, hu1, h⟩ := Leap.Host.PureRun.body_bind_lift_ok h
+  obtain ⟨⟨m2, back1⟩, mid2, hx2, h⟩ := Leap.Host.PureRun.body_bind_ok h
+  have hs2 := Leap.Host.Accessors.arc_exclusive_mut_transfer .nameMap hq1 (by exact hx2)
+  obtain ⟨hv, -⟩ := Leap.Host.PureRun.body_lift_ok h
+  unfold env.Environment.commit_transaction
+  simp only [hb, hu, hs1, bind_ok]
+  show Std.bind (storage.Map.commit U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m) _ =
+    Result.ok e'
+  rw [hm1]
+  first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+  simp only [hb1, hu1, hs2, bind_ok]
+  exact hv
+
 /-- rep §2, end §1.3 (A): `commit_checkpoint_owned_sim` for the commit body's run on replies that obey the simple
 host's rules from a state without outstanding handles. -/
 theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
@@ -380,7 +427,110 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s m.cp) used rest
       (r, s')) :
     CommitSimPost s k m rest' rows ctr cut krest r s' := by
-  sorry
+  have hm := hrep.2.2.2.2.1
+  have hcur : s.views.current = none := hm.views.current
+  rw [Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.eq_body] at hrun
+  obtain ⟨rOwn, hOwn, hrun⟩ := BodyRun.lift_bind hrun
+  obtain ⟨hiff, -⟩ := owns_checkpoint_iff hm hOwn
+  have hrOwn : rOwn = .Ok () := hiff.mpr ⟨m, rest', rfl, rfl⟩
+  subst hrOwn
+  have hclMod : (if core.option.Option.is_none m.cp.views.current = true then parse.views.Input.in_module s
+      else Result.ok false) = Result.ok false := by
+    split
+    · simp [parse.views.Input.in_module, hcur]
+    · rfl
+  obtain ⟨cm, hcm, hrun⟩ := BodyRun.lift_bind hrun
+  rw [hclMod] at hcm
+  cases Result.ok_injective hcm
+  simp only [Bool.false_eq_true, ↓reduceDIte] at hrun
+  obtain ⟨x, hx, hrun⟩ := BodyRun.lift_bind hrun
+  cases Result.ok_injective hx
+  obtain ⟨⟨r1, s1⟩, u₁, u₂, rfl, hfl, hcont⟩ := BodyRun.bind hrun
+  obtain ⟨σ₁, hq₁, hq₂⟩ := SimpleReplies.split hq
+  obtain ⟨kFl, gFl, hstepFl, hExt1, hFlOk, hFlErr⟩ := flush_simP hrep hinv hσ hq₁ hfl
+  cases r1 with
+  | Err err =>
+    obtain ⟨hv, -⟩ := BodyRun.lift hcont
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hv).symm
+    obtain ⟨hkFl, hmarks, hrf⟩ := hFlErr err rfl
+    refine ⟨kFl, gFl, hExt1, ?_, ?_⟩
+    · intro h; simp at h
+    · intro _ _
+      refine ⟨?_, ?_, hmarks, hrf⟩
+      · rw [hkFl]; exact .refusedInFlush .commit (Or.inr (Or.inr rfl))
+      · rw [hkFl]
+  | Ok u =>
+    cases u
+    obtain ⟨hkFl, hgFl, hExt1', hjobs1, hrep1⟩ := hFlOk rfl
+    have hFlOK : ({ k with marks := cut :: krest } : Model.K).FlushOK := by cases hstepFl; assumption
+    simp only [Bool.false_eq_true, ↓reduceDIte] at hcont
+    obtain ⟨s2, hs2, hcont⟩ := BodyRun.lift_bind hcont
+    cases Result.ok_injective hs2
+    obtain ⟨e5, w₁, w₂, rfl, hct, hcont⟩ := BodyRun.bind hcont
+    have hlegal := SimpleReplies.allLegal hq₂
+    have hlw : AllReplies (LegalReply pureSessionProgram.closures o) w₁ :=
+      fun r hr => hlegal r (List.mem_append_left _ hr)
+    have hct' := commit_transaction_twin_src hlw (BodyRun.truncate hct)
+    -- the budget constants, read off the twin flush run
+    have hfl0 : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.flush_with_order s false) _ _
+        (core.result.Result.Ok (), s1) := hfl
+    rw [Leap.Host.Twin.Body.Kernel.parse.Input.flush_with_order.eq_body] at hfl0
+    obtain ⟨rTr, hTr, hfl0⟩ := BodyRun.lift_bind hfl0
+    have hrTr : rTr = .Ok () := by
+      simp only [parse.transaction.Input.transaction_ready, hrep.1, Bool.false_eq_true, ↓reduceIte] at hTr
+      exact (Result.ok_injective hTr).symm
+    subst hrTr
+    obtain ⟨iBase, hBase, hfl0⟩ := BodyRun.lift_bind hfl0
+    obtain ⟨iMax, hMax, -⟩ := BodyRun.lift_bind hfl0
+    have hfl1 : parse.Input.flush s1 = .ok (.Ok (), s1) :=
+      flush_quiescent_selfP hrep1.1 hjobs1 hrep1.2.2.2.2.2.1.entry.2 hBase hMax
+    have hown1 : parse.transaction.Input.owns_checkpoint s1 m.cp = .ok (.Ok ()) := by
+      have hm1 := hrep1.2.2.2.2.1
+      unfold parse.transaction.Input.owns_checkpoint at hOwn ⊢
+      rw [hm1.transaction, ← hm.transaction]
+      exact hOwn
+    have hcur1 : s1.views.current = none := hrep1.2.2.2.2.1.views.current
+    have hclMod1 : (if core.option.Option.is_none m.cp.views.current = true then parse.views.Input.in_module s1
+        else Result.ok false) = Result.ok false := by
+      split
+      · simp [parse.views.Input.in_module, hcur1]
+      · rfl
+    -- the site-free tail
+    obtain ⟨n1, hn1, hcont⟩ := BodyRun.lift_bind hcont
+    obtain ⟨l1, hl1, hcont⟩ := BodyRun.lift_bind hcont
+    obtain ⟨x1, hx1, hcont⟩ := BodyRun.lift_bind hcont
+    obtain ⟨v1, hv1, hcont⟩ := BodyRun.lift_bind hcont
+    obtain ⟨st, hst, hcont⟩ := BodyRun.lift_bind hcont
+    cases Result.ok_injective hst
+    obtain ⟨hfin, -⟩ := BodyRun.lift hcont
+    have hcom1 : parse.transaction.Input.commit_checkpoint s1 m.cp = .ok (r, s') := by
+      unfold parse.transaction.Input.commit_checkpoint
+      rw [hown1, bind_ok]
+      dsimp only
+      rw [hclMod1, bind_ok]
+      simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, hfl1]
+      first
+        | show Std.bind (env.Environment.commit_transaction s1.env) _ = Result.ok (r, s')
+        | show Bind.bind (env.Environment.commit_transaction s1.env) _ = Result.ok (r, s')
+      rw [hct']
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      simp only [hn1, hl1, hx1, hv1, bind_ok, Aeneas.Std.bind_tc_ok]
+      exact hfin
+    have hrOk : r = .Ok () := by
+      split at hfin
+      · obtain ⟨_, -, hfin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hfin
+        exact (Prod.mk.inj (Result.ok_injective hfin)).1.symm
+      · exact (Prod.mk.inj (Result.ok_injective hfin)).1.symm
+    subst hrOk
+    have hrep1' : Rep s1 { k.flushed with marks := cut :: krest } ⟨rows, m :: rest'⟩ ctr := by
+      simpa [hkFl, Model.K.flushed] using hrep1
+    obtain ⟨hrep', hExt2⟩ := rep_commit_checkpoint_ok hrep1' hjobs1 hcom1
+    exact ⟨{ k.flushed with marks := krest }, ⟨rows, rest'⟩, hExt1.trans hExt2,
+      fun _ => ⟨rfl, rfl, by
+          have hst := Model.Step.commit (k := { k with marks := cut :: krest }) hrep.2.1 hFlOK rfl
+          simpa [Model.K.flushed] using hst, hrep'⟩,
+      fun _ h => by simp at h⟩
+
 
 /-! ### Queries -/
 
