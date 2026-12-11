@@ -4088,6 +4088,108 @@ theorem nested_group_order_sim {nst : inductive.Nested} {s : parse.Input}
     order.val.Nodup ∧ ∀ g ∈ order.val, g.val < nst.groups.val.length := by
   sorry
 
+private theorem recursorNameStep {s : parse.Input} {ev : env.Environment}
+    {rows : U32 → Option env.Decl} {parent n : U32} {part : Str}
+    (phys : RepPhysFailed s rows) (parentBound : parent.val < arenaLen s.env.names)
+    (utf8 : ∃ str, strToUTF8? part = some str)
+    (call : env.Environment.str_name s.env parent part = .ok (n, ev)) :
+    ArenasExtend s { s with env := ev } ∧ RepPhysFailed { s with env := ev } rows ∧
+      arenaLen s.env.names ≤ arenaLen ev.names ∧ n.val < arenaLen ev.names := by
+  obtain ⟨keysOK, names, keys, _, nameBound, _⟩ :=
+    str_name_keys phys.keys phys.compactNone parentBound utf8 call
+  obtain ⟨_, _, _, _, _, _, _, shape, cache, backing⟩ := str_name_frame phys.compactNone call
+  have decls : DeclsKept s.env ev := ⟨by rw [shape], by rw [shape]; exact cache⟩
+  have termBacking : Layered.Stateful.TermsBackingKept s.t s.t := by simp [Layered.Stateful.TermsBackingKept]
+  have namePrefix : NamesPrefix s.env ev :=
+    ⟨arenaVals_prefix_of_extends phys.keys.tables.1 keysOK.tables.1 names,
+      arenaVals_prefix_of_extends phys.keys.tables.2.1 keysOK.tables.2.1 keys⟩
+  have next : RepPhysFailed { s with env := ev } rows :=
+    ⟨phys.envRows.kept decls, keysOK, phys.terms,
+      termNamesIn_mono_names phys.keys.tables.1 keysOK.tables.1 phys.termNames namePrefix,
+      envNamesIn_mono_names phys.keys.tables.1 keysOK.tables.1 phys.envNames namePrefix,
+      phys.envHandles, phys.quotValid, Layered.Stateful.InputUnpacked.of_backing phys.unpacked backing termBacking,
+      phys.freshBase, backing.2.2.2.2.2.2.2.2.2.1.trans phys.compactNone,
+      phys.unleased.of_backing backing termBacking, phys.depsTail⟩
+  exact ⟨arenasExtend_of_prefix_wf phys next (Layered.Check.TermsPrefix.refl s.t) namePrefix,
+    next, arenaLen_le_of_extends phys.keys.tables.1 keysOK.tables.1 names, nameBound⟩
+
+private theorem nestedRecNamesPhysLoop (inds : Slice inductive.Ind) (nst : inductive.Nested)
+    (rows : U32 → Option env.Decl) :
+    ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind))
+      (s : parse.Input) (names : alloc.vec.Vec U32) (map : alloc.vec.Vec (U32 × U32)) out,
+      inductive.Nested.recursor_names_loop inds it nst s names map = .ok out →
+      RepPhysFailed s rows →
+      (∀ i ∈ inds.val, i.d.name.val < arenaLen s.env.names) →
+      (∀ i ∈ it.iter.slice.val, i.d.name.val < arenaLen s.env.names) →
+      (∀ n ∈ names.val, n.val < arenaLen s.env.names) →
+      (∀ p ∈ map.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names) →
+      ArenasExtend s out.2 ∧ RepPhysFailed out.2 rows ∧
+      ∀ names' map', out.1 = .Ok (names', map') →
+        (∀ n ∈ names'.val, n.val < arenaLen out.2.env.names) ∧
+        (∀ p ∈ map'.val, p.1.val < arenaLen out.2.env.names ∧ p.2.val < arenaLen out.2.env.names) := by
+  partial_induct inductive.Nested.recursor_names_loop
+  intro loop ih it s names map out call phys base entries known mapped
+  obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  rcases enumerate_next_cases' step with ⟨_, rfl⟩ | ⟨fit, rfl, sliceEq, _, _⟩
+  · cases Result.ok_injective call
+    refine ⟨ArenasExtend.refl _, phys, ?_⟩
+    intro names' map' accepted
+    cases core.result.Result.Ok.inj accepted
+    exact ⟨known, mapped⟩
+  · obtain ⟨⟨old, firstEnv⟩, oldCall, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    iterate 3 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨first, firstCall, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨part, render, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨⟨new, nextEnv⟩, newCall, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨firstGrow, firstPhys, firstLe, oldBound⟩ :=
+      recursorNameStep phys (entries _ (List.getElem_mem fit)) ⟨"rec", strToUTF8_of_bytes (bv_strOfString (strOfString_toStr (lit_fits "rec" (by decide))))⟩ oldCall
+    have firstMem : first ∈ inds.val :=
+      List.mem_of_getElem? (Layered.Terms.slice_index_usize_val firstCall)
+    have utf8 : ∃ str, strToUTF8? part = some str :=
+      ⟨_, strToUTF8_of_bytes (bv_strOfString render)⟩
+    obtain ⟨secondGrow, secondPhys, secondLe, newBound⟩ :=
+      recursorNameStep firstPhys (Nat.lt_of_lt_of_le (base _ firstMem) firstLe) utf8 newCall
+    have le := firstLe.trans secondLe
+    have grow := firstGrow.trans secondGrow
+    obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    split at call
+    · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      cases Result.ok_injective call
+      exact ⟨grow, secondPhys, fun _ _ accepted => by cases accepted⟩
+    · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      simp only [Aeneas.Std.uncurry_apply_pair] at call
+      split at call
+      · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+        cases Result.ok_injective call
+        exact ⟨grow, secondPhys, fun _ _ accepted => by cases accepted⟩
+      · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+        obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+        simp only [Aeneas.Std.uncurry_apply_pair] at call
+        split at call
+        · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+          cases Result.ok_injective call
+          exact ⟨grow, secondPhys, fun _ _ accepted => by cases accepted⟩
+        · obtain ⟨names', pushNames, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+          obtain ⟨map', pushMap, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+          have namesBound : ∀ n ∈ names'.val, n.val < arenaLen nextEnv.names := by
+            intro n mem
+            rw [Layered.Check.vec_push_val pushNames, List.mem_append, List.mem_singleton] at mem
+            rcases mem with mem | rfl
+            · exact Nat.lt_of_lt_of_le (known _ mem) le
+            · exact Nat.lt_of_lt_of_le oldBound secondLe
+          have mapBound : ∀ p ∈ map'.val, p.1.val < arenaLen nextEnv.names ∧ p.2.val < arenaLen nextEnv.names := by
+            intro p mem
+            rw [Layered.Check.vec_push_val pushMap, List.mem_append, List.mem_singleton] at mem
+            rcases mem with mem | rfl
+            · exact ⟨Nat.lt_of_lt_of_le (mapped _ mem).1 le, Nat.lt_of_lt_of_le (mapped _ mem).2 le⟩
+            · exact ⟨Nat.lt_of_lt_of_le oldBound secondLe, newBound⟩
+          obtain ⟨remaining, finalPhys, bounds⟩ := ih _ _ _ _ _ call secondPhys
+            (fun i mem => Nat.lt_of_lt_of_le (base i mem) le)
+            (fun i mem => Nat.lt_of_lt_of_le (entries i (sliceEq ▸ mem)) le) namesBound mapBound
+          exact ⟨grow.trans remaining, finalPhys, bounds⟩
+
 /-- N2.2 `Nested.recursor_names`: allocates fresh auxiliary recursor names (`T₀.rec_k`) and builds
 `recmap`, preserving `RepPhysFailed` and `ArenasExtend` with in-range output names. -/
 theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
@@ -4102,7 +4204,31 @@ theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
     ∀ auxrec recmap, r = .Ok (auxrec, recmap) →
       (∀ n ∈ auxrec.val, n.val < arenaLen s'.env.names) ∧
       (∀ p ∈ recmap.val, p.1.val < arenaLen s'.env.names ∧ p.2.val < arenaLen s'.env.names) := by
-  sorry
+  unfold inductive.Nested.recursor_names at hcall
+  obtain ⟨prior, priorCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨tail, tailCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨it, iterCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨enumerated, enumerateCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have priorEq : prior.val = recnames.val := by
+    unfold alloc.slice.Slice.to_vec at priorCall
+    obtain ⟨copy, step, priorCall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok priorCall
+    cases Result.ok_injective priorCall
+    have spec := Slice.clone_spec (s := recnames) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
+    rw [step, WP.spec_ok] at spec
+    exact (congrArg Slice.val spec).symm
+  unfold core.iter.traits.iterator.Iterator.enumerate.trait_default at enumerateCall
+  cases Result.ok_injective enumerateCall
+  unfold core.slice.Slice.iter at iterCall
+  cases Result.ok_injective iterCall
+  unfold alloc.vec.Vec.index core.slice.index.SliceIndexRangeFromUsizeSlice at tailCall
+  dsimp only [core.slice.index.SliceIndexRangeFromUsizeSlice.index] at tailCall
+  split at tailCall
+  · cases Result.ok_injective tailCall
+    exact nestedRecNamesPhysLoop inds nst rows _ _ _ _ _ hcall hp (fun i mem => (hinds i mem).1.1)
+      (fun i mem => (hnst.inds i (List.mem_of_mem_drop (by simpa [Slice.drop, Slice.from_val, alloc.vec.Vec.val] using mem))).1.1)
+      (priorEq.symm ▸ hrecn) (by simp [alloc.vec.Vec.new])
+  · simp at tailCall
+
 
 /-- N3.1 `Nested.check_container_levels`: checks container universe-level constraints (allocating
 substituted level terms in `s.t`), leaving all non-`t` fields unchanged and preserving
