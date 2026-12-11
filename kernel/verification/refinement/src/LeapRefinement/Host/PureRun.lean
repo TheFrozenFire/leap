@@ -212,4 +212,101 @@ theorem evalWith_dite_neg {p : Prop} [Decidable p] {t : p → MBody pureSignatur
 
 end Local
 
+
+/-! ### Runs on a consumed slice of the cursor -/
+
+/-- The finite step sequence of a returning loop. -/
+inductive RepeatRuns {F α : Type} (step : F → Core pureSignature (Sum α F)) :
+    F → Cursor pureSignature → α → Cursor pureSignature → Prop where
+  | done {f q a rest} : step f q = ok (.inl a, rest) → RepeatRuns step f q a rest
+  | more {f q g mid a rest} : step f q = ok (.inr g, mid) → RepeatRuns step g mid a rest → RepeatRuns step f q a rest
+
+theorem RepeatRuns.of_repeat {F α : Type} (step : F → Core pureSignature (Sum α F)) :
+    ∀ f q a rest, repeatCore step f q = ok (a, rest) → RepeatRuns step f q a rest := by
+  partial_induct repeatCore
+  intro loop ih f q a rest run
+  obtain ⟨⟨op, mid⟩, h, run⟩ := bind_eq_ok run
+  cases op with
+  | inl out =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact .done h
+  | inr g => exact .more h (ih g mid a rest run)
+
+theorem RepeatRuns.repeat {F α : Type} {step : F → Core pureSignature (Sum α F)} {f q a rest}
+    (h : RepeatRuns step f q a rest) : repeatCore step f q = ok (a, rest) := by
+  induction h with
+  | done hs => rw [repeatCore, hs, bind_ok]; rfl
+  | more hs _ ih => rw [repeatCore, hs, bind_ok]; exact ih
+
+/-- A loop of steps that each read only the front of the cursor runs the same on any other continuation of the part
+it consumed. -/
+theorem repeat_reframe {F α : Type} (step : F → Core pureSignature (Sum α F))
+    (hstep : ∀ f q x mid, step f q = ok (x, mid) → ∃ u, q = u ++ mid ∧ ∀ c, step f (u ++ c) = ok (x, c))
+    {f q a rest} (run : repeatCore step f q = ok (a, rest)) :
+    ∃ u, q = u ++ rest ∧ ∀ c, repeatCore step f (u ++ c) = ok (a, c) := by
+  have hr := RepeatRuns.of_repeat step f q a rest run
+  clear run
+  suffices ∃ u, q = u ++ rest ∧ ∀ c, RepeatRuns step f (u ++ c) a c by
+    obtain ⟨u, hu, hc⟩ := this
+    exact ⟨u, hu, fun c => (hc c).repeat⟩
+  induction hr with
+  | done hs =>
+    obtain ⟨u, rfl, hc⟩ := hstep _ _ _ _ hs
+    exact ⟨u, rfl, fun c => .done (hc c)⟩
+  | more hs _ ih =>
+    obtain ⟨u₁, rfl, hc₁⟩ := hstep _ _ _ _ hs
+    obtain ⟨u₂, rfl, hc₂⟩ := ih
+    refine ⟨u₁ ++ u₂, by rw [List.append_assoc], fun c => ?_⟩
+    rw [List.append_assoc]
+    exact .more (hc₁ (u₂ ++ c)) (hc₂ c)
+
+/-- One step of a body reads at most the front reply. -/
+theorem body_step_reframe {α : Type} (b : Body pureSignature α) (f : b.Frame) {q mid : Cursor pureSignature}
+    {x : Sum α b.Frame} (hs : b.step f q = ok (x, mid)) :
+    ∃ u, q = u ++ mid ∧ ∀ c, b.step f (u ++ c) = ok (x, c) := by
+  unfold Body.step at hs ⊢
+  cases hn : b.next f with
+  | reduce g =>
+    rw [hn] at hs
+    dsimp only at hs ⊢
+    unfold pureCore at hs ⊢
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs)
+    exact ⟨[], rfl, fun c => rfl⟩
+  | read k a r =>
+    rw [hn] at hs
+    dsimp only at hs ⊢
+    unfold bindCore at hs ⊢
+    obtain ⟨⟨v, mid'⟩, hv, e⟩ := bind_eq_ok hs
+    obtain ⟨t, rfl⟩ := (takeReply_ok_iff ..).1 hv
+    unfold pureCore at e ⊢
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective e)
+    refine ⟨[⟨k, a, v, t⟩], rfl, fun c => ?_⟩
+    rw [List.singleton_append, (takeReply_ok_iff k a v _ c).2 ⟨t, rfl⟩, bind_ok]
+    rfl
+  | done v =>
+    rw [hn] at hs
+    dsimp only at hs ⊢
+    unfold pureCore at hs ⊢
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs)
+    exact ⟨[], rfl, fun c => rfl⟩
+  | fail e => rw [hn] at hs; simp at hs
+  | unwind e => rw [hn] at hs; simp at hs
+  | abort e => rw [hn] at hs; simp at hs
+  | diverge => rw [hn] at hs; simp at hs
+
+/-- A returning run of a body on `u ++ rest` that leaves `rest` returns the same on `u` alone. -/
+theorem body_truncate {α : Type} (b : Body pureSignature α) {f : b.Frame} {u rest : Cursor pureSignature} {a : α}
+    (h : b.eval f (u ++ rest) = ok (a, rest)) : b.eval f u = ok (a, []) := by
+  obtain ⟨u', he, hr⟩ := repeat_reframe b.step (fun f q x mid hs => body_step_reframe b f hs) h
+  have hu : u = u' := List.append_cancel_right he
+  subst hu
+  have := hr []
+  rw [List.append_nil] at this
+  exact this
+
+/-- `bodyAt` on the part of the cursor a returning run consumed. -/
+theorem bodyAt_truncate {α : Type} {b : Body pureSignature α} {u rest : Cursor pureSignature} {a : α}
+    (h : b.eval b.entry (u ++ rest) = ok (a, rest)) : bodyAt b u = ok a :=
+  bodyAt_of (body_truncate b h)
+
 end Leap.Host.PureRun
