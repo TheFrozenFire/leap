@@ -2865,7 +2865,8 @@ private theorem renewBaseUncached {T : Type} (R : storage.PageRecord T)
             simp only [hflat, core.option.Option.as_ref, bind_ok]
             split
             · rfl
-            · simp only [Nat.not_lt_of_le hge, ↓reduceIte]
+            · have hnot : ¬ i < fl.prefix_len := Nat.not_lt_of_le hge
+              simp only [hnot, ↓reduceIte]
           rw [hpacked, ho2, bind_ok]
           exact hget
         · rename_i hlt
