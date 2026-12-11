@@ -62,6 +62,33 @@ theorem parse.views.ModuleViews.name_precedes_src {self : parse.views.ModuleView
   rw [hcl', bind_ok, hu1, bind_ok, hu2, bind_ok, hcl2', bind_ok]
   exact (body_lift_ok h).1
 
+/-- A returning pure run of `ModuleViews::visible` reads what the source reads. -/
+theorem parse.views.ModuleViews.visible_src {self : parse.views.ModuleViews}
+    {n : U32} {own : Option InputId} {q rest : Cursor pureSignature} {b : Bool}
+    (hb : FlatBaseOK GetKind.VecU64.kind.record self.closures)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.visible self n).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.visible self n).entry q = ok (b, rest)) :
+    parse.views.ModuleViews.visible self n = ok b := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.visible.eq_body] at h
+  unfold parse.views.ModuleViews.visible
+  generalize hc : self.current = c at h
+  cases c with
+  | none =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | some current =>
+    dsimp only at h ⊢
+    obtain ⟨oo, hoo, h⟩ := body_bind_lift_ok h
+    cases oo with
+    | none =>
+      dsimp only at h ⊢
+      rw [hoo, bind_ok]
+      exact (body_lift_ok h).1
+    | some n' =>
+      rw [hoo, bind_ok]
+      exact parse.views.ModuleViews.includes_src hb hq h
+
 end Leap.Host.Transfer
 
 end
