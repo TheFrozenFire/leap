@@ -3,6 +3,7 @@ module
 public import Kernel
 public import LeapRefinement.Host.Recorded
 public import LeapRefinement.Host.PageRecordKind
+public import LeapRefinement.Host.PageLayout
 public import LeapRefinement.Statement.KernelAPI
 
 /-!
@@ -12,7 +13,8 @@ The site alphabet of the pure bodies (`PureSite`, `pureSignature`), the rules ea
 `SimpleReplies`), and the single-process simple host (`SimpleStep`, `SimpleHost.RunsOf`).
 
 This module imports only the extracted kernel types (`Kernel`), generic recorded-cursor types
-(`Host.Recorded`), the page-record enum (`Host.PageRecordKind`), and the public API (`Statement.KernelAPI`).
+(`Host.Recorded`), the page-record enum (`Host.PageRecordKind`), the page-cache layout (`Host.PageLayout`), and the
+public API (`Statement.KernelAPI`).
 No mutex locks, channels, `OnceLock`, `File::open`, or thread spawn appear in `PureSite`; only the
 claim-queue `Mutex::new` called by `dispatch_batch` before `Checkers::run`.
 
@@ -333,9 +335,11 @@ def FileStep (σ σ' : ReplyState) (ok : Bool) (step : Sink → Option Sink) : P
   σ'.draws = σ.draws ∧ σ'.handles = σ.handles ∧ σ'.published = σ.published ∧
     (ok = true → ∃ s s', σ.staged = some s ∧ step s = some s' ∧ σ'.staged = some s')
 
-/-- Two page caches over the same image and length. -/
+/-- Two page caches over the same image and length, the second laid out as `Cache::new` lays it out whenever the
+first is. -/
 def SamePages {T : Type} (p p' : storage.page_cache.Pages T) : Prop :=
-  p'.cache.image = p.cache.image ∧ p'.cache.len = p.cache.len
+  p'.cache.image = p.cache.image ∧ p'.cache.len = p.cache.len ∧
+    (Leap.Host.CacheLayoutOK p.cache → Leap.Host.CacheLayoutOK p'.cache)
 
 /-- The pure cores that `ReplyOK` runs recursively: `Work.run`, the three `catch_worker` closures, and
 `Pages::decode_uncached`. A pure core is an extracted body with each call at a `PureSite` replaced by a read of its
@@ -450,7 +454,7 @@ inductive ReplyOK (closures : PureClosures)
   | arcPtrEqImage {σ a r t} : (r = true → a.1 = a.2) →
       ReplyOK closures owner σ ⟨.arcPtrEqImage, a, r, t⟩ σ
   -- 8. Page cache
-  | pagesNew {σ k a r t} : r.cache.image = a.1 ∧ r.cache.len = a.2 →
+  | pagesNew {σ k a r t} : r.cache.image = a.1 ∧ r.cache.len = a.2 ∧ Leap.Host.CacheLayoutOK r.cache →
       ReplyOK closures owner σ ⟨.pagesNew k, a, r, t⟩ σ
   | pagesGet {σ k a r q σ' t} :
       SimpleReplies closures owner ⟨σ.draws, [], none, none⟩ q σ' →
