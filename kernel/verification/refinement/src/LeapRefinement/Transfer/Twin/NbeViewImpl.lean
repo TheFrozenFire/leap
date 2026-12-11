@@ -293,6 +293,128 @@ theorem nbe.Engine.constant_src {self : nbe.Engine} {n : U32} {levels : nbe.List
     dsimp only at h ⊢
     exact (body_lift_ok h).1
 
+/-- Replay the application spine once its arguments spill out of the inline buffer. -/
+theorem nbe.View.peel_apps_from_loop0_loop0_src {self : nbe.View} {t : term.Terms}
+    {s : nbe.Store} {e : env.Environment} {k : nbe.Known} {head : U32} {spill : alloc.vec.Vec U32}
+    (wf : ArenaWF t.scope.packed)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : U32 × alloc.vec.Vec U32 × scope_backend.PackedNode}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from_loop0_loop0 self t s e k head spill).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from_loop0_loop0 self t s e k head spill).entry q =
+        ok (r, rest)) :
+    nbe.View.peel_apps_from_loop0_loop0 self t s e k head spill = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from_loop0_loop0.eq_body] at h
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : nbe.View × term.Terms × nbe.Store × env.Environment × nbe.Known ×
+        U32 × alloc.vec.Vec U32) (start : Cursor pureSignature)
+        (out : U32 × alloc.vec.Vec U32 × scope_backend.PackedNode) (_ : Cursor pureSignature) =>
+      ArenaWF p.2.1.scope.packed → AllReplies (LegalReply pureClosures own) start →
+        nbe.View.peel_apps_from_loop0_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1
+          p.2.2.2.2.2.2 = ok out)
+    _ ?_ () (self, t, s, e, k, head, spill) q r rest h wf hq
+  intro _ ⟨view, terms, store, ev, known, id, buf⟩ callCore ih start out finish run wf legal
+  dsimp only at run wf ⊢
+  rw [Kernel.nbe.View.peel_apps_from_loop0_loop0.eq_def]
+  obtain ⟨node, afterRead, readRun, tailRun⟩ := bind_body_ok run
+  have nodeEq : nbe.View.impl.packed { view with t := terms, s := store, env := ev, known } id = ok node :=
+    nbe.View.impl.packed_src wf legal readRun
+  obtain ⟨kind, kindEq, tailRun⟩ := bind_lift_ok tailRun
+  obtain ⟨done, doneEq, tailRun⟩ := bind_lift_ok tailRun
+  rw [nodeEq, bind_ok, kindEq, bind_ok, doneEq, bind_ok]
+  by_cases notApp : done = true
+  · rw [ite_eq_left notApp]
+    exact (MBody.evalWith_lift_ok ((evalWith_dite_pos notApp).symm.trans tailRun)).1
+  · rw [ite_eq_right notApp]
+    replace tailRun := (evalWith_dite_neg notApp).symm.trans tailRun
+    obtain ⟨⟨fn, arg⟩, binaryEq, tailRun⟩ := bind_lift_ok tailRun
+    obtain ⟨spillNext, spillEq, tailRun⟩ := bind_lift_ok tailRun
+    rw [binaryEq, bind_ok]
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only
+    rw [spillEq, bind_ok]
+    obtain ⟨_, readPrefix⟩ := body_prefix _ _ readRun
+    exact ih () (view, terms, store, ev, known, fn, spillNext) afterRead out finish
+      (MBody.evalWith_call_ok tailRun) wf (allReplies_suffix (readPrefix ▸ legal))
+
+private abbrev PeelOutput :=
+  U32 × scope_backend.PackedNode × Slice U32 × Array U32 16#usize × alloc.vec.Vec U32
+
+/-- Replay the inline application spine and the transfer to the spill buffer. -/
+theorem nbe.View.peel_apps_from_loop0_src {self : nbe.View} {t : term.Terms}
+    {s : nbe.Store} {e : env.Environment} {k : nbe.Known} {head : U32}
+    {n : Usize} {buf : Array U32 16#usize} {spill : alloc.vec.Vec U32}
+    (wf : ArenaWF t.scope.packed)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : U32 × scope_backend.PackedNode × Slice U32 × Array U32 16#usize × alloc.vec.Vec U32}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from_loop0 self t s e k head n buf spill).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from_loop0 self t s e k head n buf spill).entry q =
+        ok (r, rest)) :
+    nbe.View.peel_apps_from_loop0 self t s e k head n buf spill = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from_loop0.eq_body] at h
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : nbe.View × term.Terms × nbe.Store × env.Environment × nbe.Known ×
+        U32 × Usize × Array U32 16#usize × alloc.vec.Vec U32) (start : Cursor pureSignature)
+        (out : PeelOutput) (_ : Cursor pureSignature) =>
+      ArenaWF p.2.1.scope.packed → AllReplies (LegalReply pureClosures own) start →
+        nbe.View.peel_apps_from_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1
+          p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2 = ok out)
+    _ ?_ () (self, t, s, e, k, head, n, buf, spill) q r rest h wf hq
+  intro _ ⟨view, terms, store, ev, known, id, offset, inlineBuf, spillBuf⟩ callCore ih start out finish run wf legal
+  dsimp only at run wf ⊢
+  rw [Kernel.nbe.View.peel_apps_from_loop0.eq_def]
+  obtain ⟨node, afterRead, readRun, tailRun⟩ := bind_body_ok run
+  have nodeEq : nbe.View.impl.packed { view with t := terms, s := store, env := ev, known } id = ok node :=
+    nbe.View.impl.packed_src wf legal readRun
+  obtain ⟨kind, kindEq, tailRun⟩ := bind_lift_ok tailRun
+  obtain ⟨done, doneEq, tailRun⟩ := bind_lift_ok tailRun
+  rw [nodeEq, bind_ok, kindEq, bind_ok, doneEq, bind_ok]
+  by_cases notApp : done = true
+  · rw [ite_eq_left notApp]
+    exact (MBody.evalWith_lift_ok ((evalWith_dite_pos notApp).symm.trans tailRun)).1
+  · rw [ite_eq_right notApp]
+    replace tailRun := (evalWith_dite_neg notApp).symm.trans tailRun
+    obtain ⟨⟨fn, arg⟩, binaryEq, tailRun⟩ := bind_lift_ok tailRun
+    rw [binaryEq, bind_ok]
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only
+    obtain ⟨_, readPrefix⟩ := body_prefix _ _ readRun
+    have legalRead := allReplies_suffix (readPrefix ▸ legal)
+    by_cases full : offset = nbe.SPINE
+    · rw [ite_eq_left full]
+      replace tailRun := (evalWith_dite_pos full).symm.trans tailRun
+      obtain ⟨slice, sliceEq, tailRun⟩ := bind_lift_ok tailRun
+      obtain ⟨spilled, spilledEq, tailRun⟩ := bind_lift_ok tailRun
+      obtain ⟨out, _, spillRun, doneRun⟩ := bind_body_ok tailRun
+      have spillEq : nbe.View.peel_apps_from_loop0_loop0 view terms store ev known id spilled = ok out :=
+        nbe.View.peel_apps_from_loop0_loop0_src wf legalRead spillRun
+      rw [sliceEq, bind_ok, spilledEq, bind_ok, spillEq, bind_ok]
+      exact (MBody.evalWith_lift_ok doneRun).1
+    · rw [ite_eq_right full]
+      replace tailRun := (evalWith_dite_neg full).symm.trans tailRun
+      obtain ⟨inlineNext, inlineEq, tailRun⟩ := bind_lift_ok tailRun
+      obtain ⟨offsetNext, offsetEq, tailRun⟩ := bind_lift_ok tailRun
+      rw [inlineEq, bind_ok, offsetEq, bind_ok]
+      exact ih () (view, terms, store, ev, known, fn, offsetNext, inlineNext, spillBuf) afterRead out finish
+        (MBody.evalWith_call_ok tailRun) wf legalRead
+
+/-- Replay the application spine traversal, preserving both the inline and spill writebacks. -/
+theorem nbe.View.peel_apps_from_src {self : nbe.View} {e : U32}
+    {n : Usize} {buf : Array U32 16#usize} {spill : alloc.vec.Vec U32}
+    (wf : ArenaWF self.t.scope.packed)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : (U32 × scope_backend.PackedNode × Slice U32) × (Array U32 16#usize × alloc.vec.Vec U32)}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from self e n buf spill).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from self e n buf spill).entry q = ok (r, rest)) :
+    nbe.View.peel_apps_from self e n buf spill = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.peel_apps_from.eq_body] at h
+  unfold nbe.View.peel_apps_from
+  obtain ⟨out, _, loopRun, tailRun⟩ := body_bind_ok h
+  have loopEq : nbe.View.peel_apps_from_loop0 self self.t self.s self.env self.known e n buf spill = ok out :=
+    nbe.View.peel_apps_from_loop0_src wf hq loopRun
+  rw [loopEq, bind_ok]
+  exact (body_lift_ok tailRun).1
+
 end Leap.Host.Transfer
 
 end
