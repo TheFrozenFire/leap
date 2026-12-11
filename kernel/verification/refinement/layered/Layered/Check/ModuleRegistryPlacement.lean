@@ -77,8 +77,8 @@ theorem WriterBinds.after_registry_universes {H : Type} {inst : parse.artifact.S
     ready.store ready.levels ready.inst
   obtain ⟨wf, growth, valid⟩ := call.closed_universes arc mapErr mapErrOk ready.store ready.levels
     ready.inst ready.names inputs
-  obtain ⟨jobs, pending, batch, inactive⟩ := call.inner_idle mapErrOk mark
-  obtain ⟨_, _, _, termsAt, _⟩ := call.publish.committed arc mapErr mapErrOk jobs pending batch inactive
+  obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
+  obtain ⟨_, _, _, termsAt, _⟩ := call.publish.committed arc mapErr mapErrOk jobs inactive
   intro moduleIndex entry index key flag found read
   rw [termsAt]
   rw [call.registry_lookup arc mapErr mapErrOk mark moduleIndex] at found
@@ -103,7 +103,7 @@ theorem ReaderBinds.syntax_store_of_ready {H : Type} {inst : parse.artifact.Sect
     StoreOK call.replay.afterTerms.t.u.levels call.replay.afterTerms.t.scope ∧
       LevelArenaWF call.replay.afterTerms.t.u.levels ∧ InstOK call.replay.afterTerms.t ∧
       ArenaExtends before.t.u.levels call.replay.afterTerms.t.u.levels ∧
-      TermArenasExtend before.t.scope call.replay.afterTerms.t.scope ∧
+      TermCellsExtends before.t.scope call.replay.afterTerms.t.scope ∧
       LocalUniversesOK call.replay.afterTerms.t.u.levels call.rows := by
   obtain ⟨opening⟩ := open_module_binds call.openModule
   obtain ⟨pubStore, pubLevels, pubInst, pubNames, pubGrow, pubNodes⟩ :=
@@ -118,14 +118,14 @@ theorem ReaderBinds.syntax_store_of_ready {H : Type} {inst : parse.artifact.Sect
     enter_module_mask_frame arc markedRows empty opening.enter
   have openGrowth : ArenaExtends before.t.u.levels call.opened.t.u.levels :=
     enteredTerms.symm ▸ pubGrow.trans markedGrow
-  have openNodes : TermArenasExtend before.t.scope call.opened.t.scope :=
-    enteredTerms.symm ▸ pubNodes.trans markedNodes
+  have openNodes : TermCellsExtends before.t.scope call.opened.t.scope :=
+    enteredTerms.symm ▸ fun k v h => markedNodes k v (pubNodes k v h)
   have reg := registry.frame (call.opened_rows_registry arc mapErrOk table unmasked).1
     openGrowth ready.levels (enteredTerms.symm ▸ markedLevels)
   obtain ⟨store, wf, memo, grow, nodes, localRows⟩ := call.replay.syntax_store
     (enteredTerms.symm ▸ markedStore) (enteredTerms.symm ▸ markedLevels) (enteredTerms.symm ▸ markedInst)
     (call.replay.imported_universes reg)
-  exact ⟨store, wf, memo, openGrowth.trans grow, openNodes.trans nodes, localRows⟩
+  exact ⟨store, wf, memo, openGrowth.trans grow, fun k v h => nodes.cells k v (openNodes k v h), localRows⟩
 
 /-- A published declaration table agrees with the native name map and the
 owner map. The owner map stores the module ordinal and the row's table index.
@@ -161,7 +161,8 @@ private noncomputable abbrev nativeIndexGet (input : parse.Input) (text : Str) :
   storage.Map.get (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
     (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
     alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-    Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str) input.views.native_indices text
+    Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str)
+    PairArcStrU32.Insts.Leap_kernelStoragePageRecord input.views.native_indices text
 
 private theorem native_index_get (input : parse.Input) (text : Str) :
     parse.views.Input.native_module_index input text = nativeIndexGet input text := by
@@ -245,12 +246,12 @@ theorem RegistryOwnership.name_native_module {before after : parse.Input} {modul
                   if q = text then .ok (some module) else nativeIndexGet before q := by
                 change nativeIndexGet { before with views := { before.views with native_indices := names } } q = _
                 rw [← spelling]
-                exact map_get_insert _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr
+                exact map_get_insert _ _ _ _ _ _ _ (core.clone.CloneArc Str) lawfulEq_arcStr
                   (B := core.borrow.BorrowArc Str) (f := alloc.sync.Arc.as_ref) (fun _ => rfl)
                   lawfulEq_str wroteName q
               have modulesAt (i : U32) : moduleMapGet modules i =
                   if i = module then .ok (some stored) else moduleMapGet before.views.native_modules i :=
-                map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+                map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
                   (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 wroteModule i
               refine ⟨?_, ?_, ?_, prior.ordinalInj, prior.owner⟩
               · intro i q found
@@ -461,9 +462,9 @@ theorem RegistryOwnership.after_import {LaterOp : Type → Type} {b : BuildIdent
   obtain ⟨opened⟩ := open_module_binds l.bind.openModule
   have named := prior.nativeInverse _ _ opened.preflight.registered
   obtain ⟨_, _, _, ready, mask, active⟩ := l.bind.opened_rows_registry arc mapErrOk l.preRows unmasked
-  obtain ⟨_, closed, jobs, pending, batch, _, _, _⟩ :=
+  obtain ⟨_, closed, jobs, _, _, _⟩ :=
     l.bind.close_payload_rows arc mapErrOk ready mask active l.reads l.declarationKeys
-  have entryAt := (l.bind.publish.committed arc mapErr mapErrOk jobs pending batch closed).1 l.module.index
+  have entryAt := (l.bind.publish.committed arc mapErr mapErrOk jobs closed).1 l.module.index
   simp only [eq_self, ↓reduceIte] at entryAt
   have publishedName : alloc.sync.Arc.as_ref l.bind.publish.moduleName = l.module.name := by
     have read := l.bind.publish.ownName
@@ -663,7 +664,7 @@ theorem RegistryOwnership.after_native_registration {before after : parse.Input}
     rw [output]
     exact owners key (fresh i entry slot key found selected)
 
-private theorem default_module_lookup {V : Type} {m : storage.Map U32 V}
+private theorem default_module_lookup {V : Type} [MapRecord (U32 × V)] {m : storage.Map U32 V}
     (made : storage.Map.Insts.CoreDefaultDefault.default U32 V = .ok m) (key : U32) :
     moduleMapGet m key = .ok none := by
   unfold storage.Map.Insts.CoreDefaultDefault.default at made
@@ -845,7 +846,7 @@ theorem input_new_writer_ready (arc : ArcGetMutLaw)
     {input : parse.Input} (call : parse.Input.new threads = .ok input) :
     WriterEntryReady input ∧ SourcePartialDefinitions input := by
   have core := Layered.Session.input_new_core arc call
-  exact ⟨⟨⟨_, core.rows⟩, core.keys, (input_new_artifact_facts call).1, core.store, core.levels, core.inst⟩,
+  exact ⟨⟨⟨_, core.rows⟩, core.keys, (input_new_artifact_facts call).1, core.store, core.levels, core.inst, core.compactNone⟩,
     fun key row found _ => by cases (env_get_rows core.rows key row).mp found⟩
 
 theorem input_new_root_writer_ready (arc : ArcGetMutLaw)
@@ -856,9 +857,9 @@ theorem input_new_root_writer_ready (arc : ArcGetMutLaw)
   obtain ⟨before, created, call⟩ := bind_eq_ok call
   unfold parse.Input.into_root at call
   cases Result.ok_injective call
-  obtain ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩, partialRows⟩ :=
+  obtain ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst, comp⟩, partialRows⟩ :=
     input_new_writer_ready arc created
-  exact ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩, partialRows⟩
+  exact ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst, comp⟩, partialRows⟩
 
 /-- At one event, assign the fresh physical keys their indices in the actual
 row vector. Previously recorded keys retain their placements. -/
