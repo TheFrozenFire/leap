@@ -6082,7 +6082,7 @@ private theorem mkBytes :
   · intro c mem
     exact List.all_eq_true.mp (show "mk".toList.all (fun c => decide (c.toNat < 128)) = true by decide) c mem |> of_decide_eq_true
 
-private theorem quotient_mk_name_loop {ev ev' : env.Environment} {n : U32}
+theorem quotient_mk_name_loop {ev ev' : env.Environment} {n : U32}
     (h : env.Environment.name_loop (toStr "Quot.mk") ev (toStr "Quot.mk") 0#u32 0#usize 0#usize = .ok (n, ev')) :
     ∃ pre mid, env.Environment.str_name ev 0#u32 (toStr "Quot") = .ok (pre, mid) ∧
       env.Environment.str_name mid pre (toStr "mk") = .ok (n, ev') := by
