@@ -555,4 +555,134 @@ theorem parse.views.Input.minted_prefix_src {self : parse.Input} {n : U32}
     parse.views.Input.minted_prefix self n = ok r := by
   exact (minted_prefix_replay hlocal hcopy hmint hnames hkeys hintern hmap hq h).1
 
+private theorem view_declaration_name_loop_replay {self : parse.Input} {marker k : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : parse.Input × U32}
+    (hmint : ∀ fm, self.views.minted.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hdecls : ∀ fm, self.env.decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.env.names.base)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.env.name_keys.base)
+    (hintern : ∀ fm, self.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hmap : ∀ fm, self.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.view_declaration_name_loop self marker k).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.view_declaration_name_loop self marker k).entry q = ok (r, rest)) :
+    parse.views.Input.view_declaration_name_loop self marker k = ok r ∧
+      nameBacking r.1.env = nameBacking self.env ∧ r.1.views = self.views := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.view_declaration_name_loop.eq_body] at h
+  let spec (src : parse.Input) (marker k : U32) (start : Cursor pureSignature) (out : parse.Input × U32) :=
+    (∀ fm, src.views.minted.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+    (∀ fm, src.env.decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+    FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord src.env.names.base →
+    FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord src.env.name_keys.base →
+    (∀ fm, src.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+    (∀ fm, src.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+    AllReplies (LegalReply pureClosures own) start →
+    parse.views.Input.view_declaration_name_loop src marker k = ok out ∧
+      nameBacking out.1.env = nameBacking src.env ∧ out.1.views = src.views
+  have replay : (∃ used, q = used ++ rest) ∧ spec self marker k q r := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit) (p : parse.Input × U32 × U32) start out finish =>
+        (∃ used, start = used ++ finish) ∧ spec p.1 p.2.1 p.2.2 start out)
+      _ ?_ () (self, marker, k) q r rest h
+    intro _ ⟨src, mark, idx⟩ callCore ih start out finish run
+    have consumed := fun j x q w mid hs => (ih j x q w mid hs).1
+    refine ⟨member_prefix consumed _ _ run, ?_⟩
+    intro mintOK declsOK namesOK keysOK internOK mapOK legal
+    change Kernel.parse.views.Input.view_declaration_name_loop src mark idx = ok out ∧
+      nameBacking out.1.env = nameBacking src.env ∧ out.1.views = src.views
+    rw [Kernel.parse.views.Input.view_declaration_name_loop.eq_def]
+    dsimp only at run
+    obtain ⟨number, numberEq, run⟩ := bind_lift_ok run
+    obtain ⟨⟨copy, env'⟩, afterName, nameRun, run⟩ := bind_body_ok run
+    have nameEq := env.Environment.num_name_src namesOK keysOK internOK mapOK legal nameRun
+    have envFrame := num_name_backing nameEq
+    obtain ⟨names', keys', intern', map'⟩ := nameBacking_reads envFrame namesOK keysOK internOK mapOK
+    have declsEq : env'.decls = src.env.decls := congrArg (·.2.2.2.2) envFrame
+    have decls' : ∀ fm, env'.decls.flat = some fm →
+        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
+      declsEq.symm ▸ declsOK
+    obtain ⟨_, namePrefix⟩ := body_prefix _ _ nameRun
+    have legalName := allReplies_suffix (namePrefix ▸ legal)
+    obtain ⟨taken, afterTaken, takenRun, run⟩ := bind_body_ok run
+    have takenEq := env.Environment.taken_src decls' keys' legalName takenRun
+    obtain ⟨_, takenPrefix⟩ := body_prefix _ _ takenRun
+    have legalTaken := allReplies_suffix (takenPrefix ▸ legalName)
+    rw [numberEq, bind_ok, nameEq, bind_ok]
+    change (Std.bind (Kernel.env.Environment.taken env' copy) _ = ok out) ∧
+      nameBacking out.1.env = nameBacking src.env ∧ out.1.views = src.views
+    rw [takenEq, bind_ok]
+    obtain ⟨step, mid, stepRun, run⟩ := MBody.evalWith_bind_ok run
+    let choose : Result (parse.views.ModuleViews ⊕ (parse.Input × U32)) :=
+      if taken then ok (Sum.inl src.views)
+      else do
+        let reserved ← storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+          PairU32U32.Insts.Leap_kernelStoragePageRecord src.views.minted copy
+        if reserved then ok (Sum.inl src.views)
+        else ok (Sum.inr ({ src with env := env' }, copy))
+    have stepSpec : choose = ok step ∧
+        (step = .inl src.views ∨ step = .inr ({ src with env := env' }, copy)) := by
+      unfold choose
+      by_cases existsAlready : taken = true
+      · rw [dite_eq_left existsAlready] at stepRun
+        rw [ite_eq_left existsAlready]
+        have eq : ok (Sum.inl src.views) = ok step := (MBody.evalWith_lift_ok stepRun).1
+        exact ⟨eq, .inl (Result.ok_injective eq).symm⟩
+      · rw [dite_eq_right existsAlready] at stepRun
+        rw [ite_eq_right existsAlready]
+        obtain ⟨reserved, _, reservedRun, stepRun⟩ := bind_body_ok stepRun
+        have reservedEq := mapContainsKey_U32_EqU32_Blanket_PairU32U32 mintOK legalTaken reservedRun
+        rw [reservedEq, bind_ok]
+        cases reserved with
+        | false =>
+          have eq : ok (Sum.inr ({ src with env := env' }, copy)) = ok step := (MBody.evalWith_lift_ok stepRun).1
+          exact ⟨eq, .inr (Result.ok_injective eq).symm⟩
+        | true =>
+          have eq : ok (Sum.inl src.views) = ok step := (MBody.evalWith_lift_ok stepRun).1
+          exact ⟨eq, .inl (Result.ok_injective eq).symm⟩
+    obtain ⟨_, stepPrefix⟩ := member_prefix consumed _ _ stepRun
+    have legalStep := allReplies_suffix (stepPrefix ▸ legalTaken)
+    change (Std.bind choose _ = ok out) ∧ nameBacking out.1.env = nameBacking src.env ∧ out.1.views = src.views
+    rw [stepSpec.1, bind_ok]
+    rcases stepSpec.2 with stepEq | stepEq <;> rw [stepEq] at run ⊢
+    · obtain ⟨next, nextEq, run⟩ := bind_lift_ok run
+      change (Std.bind (lift (idx.wrapping_add 1#u32)) _ = ok out) ∧ _
+      rw [nextEq, bind_ok]
+      obtain ⟨eq, frame, views⟩ := (ih () ({ src with env := env' }, mark, next) mid out finish
+        (MBody.evalWith_call_ok run)).2 mintOK decls' names' keys' intern' map' legalStep
+      exact ⟨eq, frame.trans envFrame, views⟩
+    · have eq : ok ({ src with env := env' }, copy) = ok out := (MBody.evalWith_lift_ok run).1
+      refine ⟨eq, ?_⟩
+      cases Result.ok_injective eq
+      exact ⟨envFrame, rfl⟩
+  exact replay.2 hmint hdecls hnames hkeys hintern hmap hq
+
+/-- Replay the fresh-copy search, including the interned candidates it leaves in the environment. -/
+theorem parse.views.Input.view_declaration_name_loop_src {self : parse.Input} {marker k : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : parse.Input × U32}
+    (hmint : ∀ fm, self.views.minted.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hdecls : ∀ fm, self.env.decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.env.names.base)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.env.name_keys.base)
+    (hintern : ∀ fm, self.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hmap : ∀ fm, self.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.view_declaration_name_loop self marker k).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.view_declaration_name_loop self marker k).entry q = ok (r, rest)) :
+    parse.views.Input.view_declaration_name_loop self marker k = ok r := by
+  exact (view_declaration_name_loop_replay hmint hdecls hnames hkeys hintern hmap hq h).1
+
 end Leap.Host.Transfer
