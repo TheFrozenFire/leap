@@ -143,6 +143,56 @@ theorem env.Environment.get_opt_src {self : env.Environment} {n : U32} {own : Op
     exact (body_lift_ok h).1
 
 
+/-- A returning pure run of `get`'s error closure on a cursor of legal replies gives the source equation: the closure
+destructures its captured pair and calls `Environment::unknown_constant`, so it is that transfer. -/
+theorem
+    env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once_src
+    {c : env.Environment.get.closure} {u : Unit} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : error_ast.Error error.Diagnostic}
+    (hw : ArenaWF c.1.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once c u).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once c u).entry q = ok (r, rest)) :
+    env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once c u = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once.eq_body] at h
+  unfold env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+  exact env.Environment.unknown_constant_src hw hq h
+
+/-- A returning pure run of `Environment::get` on a cursor of legal replies gives the source equation: `get_opt`, then
+`ok_or_else`'s match, whose error arm runs the `get` closure (a second `unknown_constant` read of the names arena). -/
+theorem env.Environment.get_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : core.result.Result env.Decl (error_ast.Error error.Diagnostic)}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnames : ArenaWF self.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.get self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.get self n).entry q = ok (r, rest)) :
+    env.Environment.get self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.get.eq_body] at h
+  unfold env.Environment.get
+  obtain ⟨o, mid, hgo, h⟩ := body_bind_ok h
+  have hgo' : env.Environment.get_opt self n = ok o :=
+    env.Environment.get_opt_src hfm hq hgo
+  obtain ⟨u, hu⟩ := body_prefix _ _ hgo
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+  rw [hgo', bind_ok]
+  cases o with
+  | none =>
+    simp only [core.option.Option.ok_or_else]
+    dsimp only at h ⊢
+    obtain ⟨a, mid2, hcl, h⟩ := body_bind_ok h
+    have hcl' : env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+        (self, n) () = ok a :=
+      env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once_src
+        hnames hq1 hcl
+    rw [hcl', bind_ok]
+    exact (body_lift_ok h).1
+  | some val =>
+    simp only [core.option.Option.ok_or_else]
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
