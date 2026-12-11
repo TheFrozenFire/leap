@@ -702,6 +702,20 @@ theorem rep_rollback_wrong_ownerP
     s' = s := by
   sorry
 
+/-- rep §2, rep §4, end §1.3 (A): `release_checking_memory` on a represented or failed input, run on a legal cursor
+(it reaches page reads and the page-cache trim, so it has no source equation). A refusal returns the input; a
+successful run releases the pooled stores' values and trims decoded pages, keeping the model state, the ghost and the
+arenas both ways. -/
+theorem rep_release_checking_memoryP {o : Option InputId} {q : Cursor pureSignature}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : if k.failed then RepFailed s k g ctr else Rep s k g ctr)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory s) q = .ok (r, s')) :
+    (if k.failed then RepFailed s' k g ctr else Rep s' k g ctr) ∧
+      ArenasExtend s s' ∧ ArenasExtend s' s := by
+  sorry
+
 /-! ### The queries -/
 
 /-- m1a §6.5, plan §4 row 5: `query_loop_sim` for the query loop's body run on a legal cursor. -/
