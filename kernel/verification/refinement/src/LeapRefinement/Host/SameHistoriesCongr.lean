@@ -1742,7 +1742,7 @@ theorem dite {c : Prop} [Decidable c] {Gt : c → Body Generated.signature α} {
   rw [Body.expand_dite]
   exact Body.SameHistories.dite ht he
 
-theorem mutual {I : Type} {In Out : I → Type} {GM : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
+theorem block {I : Type} {In Out : I → Type} {GM : ∀ i, In i → MBody Generated.signature I In Out (Out i)}
     {TM : ∀ i, In i → MBody σ I In Out (Out i)} (h : ∀ i x, MBody.Equiv (GM i x) ((TM i x).expand op))
     (i₀ : I) (x₀ : In i₀) : Body.SameHistories (Body.mutual GM i₀ x₀) ((Body.mutual TM i₀ x₀).expand op) :=
   (Body.SameHistories.mutual_of_equiv h i₀ x₀).trans (Body.expand_mutual TM i₀ x₀ op).symm
