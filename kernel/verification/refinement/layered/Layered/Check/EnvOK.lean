@@ -475,6 +475,32 @@ theorem engineWorld_ctorFieldsFitU32 (h : EnvOK en.t en.env ctx rows) :
   obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some h.table hd
   exact h.ctorFields c d' parent cparams fields hr hk
 
+/-- `Engine::known` of a slot holding what its name resolves to returns that slot's declared
+constant. -/
+theorem engine_known_rows (h : EnvRows en.env rows) {k : Option U32} {what : Str} {n : U32}
+    {en' : nbe.Engine}
+    (hres : synthetic.resolve en.env en.context what = Result.ok k)
+    (hkn : nbe.Engine.impl.known en k what = Result.ok (.Ok n, en')) :
+    k = some n ∧ ∃ d, rows n = some d := by
+  cases k with
+  | none =>
+    unfold nbe.Engine.impl.known at hkn
+    simp only [synthetic.require, hres, bind_ok, core.option.Option.ok_or_else] at hkn
+    unwind hkn
+    all_goals cases (Prod.mk.inj (Result.ok_injective hkn)).1
+  | some m =>
+    unfold nbe.Engine.impl.known nbe.Engine.decl at hkn
+    simp only [env_get_opt_rows h m, bind_ok] at hkn
+    cases row : rows m with
+    | none =>
+      rw [row] at hkn
+      unwind hkn
+      all_goals cases (Prod.mk.inj (Result.ok_injective hkn)).1
+    | some d =>
+      simp only [row, bind_ok] at hkn
+      cases Result.ok_injective hkn
+      exact ⟨rfl, d, row⟩
+
 theorem engineWorld_knownReserved (h : EnvOK en.t en.env en.context rows)
     (hK : KnownOK en.env en.context en.known) :
     ∀ (k : Option U32) (what : Str) (n : U32) (en' : nbe.Engine),
@@ -485,7 +511,14 @@ theorem engineWorld_knownReserved (h : EnvOK en.t en.env en.context rows)
        k = en.known.bool_false ∧ what = toStr "Bool.false") →
       nbe.Engine.impl.known en k what = Result.ok (.Ok n, en') →
       (engineWorld en).ReservedSafe k n := by
-  sorry
+  intro k what n en' hpair hkn
+  have hmem : (k, what) ∈ knownSlots en.known ∧ what ∈ reservedTexts := by
+    rcases hpair with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      simp [knownSlots, reservedTexts]
+  have hres := hK k what hmem.1
+  obtain ⟨rfl, d, hr⟩ := engine_known_rows h.table hres hkn
+  exact ⟨rfl, declInfo d, by rw [engineWorld_decl_rows h.table, hr]; rfl,
+    h.reservedResolved hmem.2 hres hr⟩
 
 theorem engineWorld_knownDecl (h : EnvRows en.env rows) (hK : KnownOK en.env en.context en.known) :
     ∀ (k : Option U32) (what : Str) (n : U32) (en' : nbe.Engine),
@@ -498,6 +531,11 @@ theorem engineWorld_knownDecl (h : EnvRows en.env rows) (hK : KnownOK en.env en.
        k = en.known.list_cons ∧ what = toStr "List.cons") →
       nbe.Engine.impl.known en k what = Result.ok (.Ok n, en') →
       (engineWorld en).Known k n := by
-  sorry
+  intro k what n en' hpair hkn
+  have hmem : (k, what) ∈ knownSlots en.known := by
+    rcases hpair with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+      ⟨rfl, rfl⟩ <;> simp [knownSlots]
+  obtain ⟨rfl, d, hr⟩ := engine_known_rows h (hK k what hmem) hkn
+  exact ⟨rfl, by rw [engineWorld_decl_rows h, hr]; rfl⟩
 
 end Layered.Check

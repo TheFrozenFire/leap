@@ -3167,7 +3167,9 @@ theorem extending_writer_decodes_of_sections
           | _ => exact ih hl.2 (fun j hj => hlt j (List.mem_cons_of_mem _ hj))
     exact hpw _ List.nodup_range (fun _ hi => List.mem_range.mp hi)
   -- Final assembly
-  refine ⟨dir, V, hload, hdecProj, ?_, ⟨hbaseL, hbaseN, hbaseD, hbaseH⟩, hrows⟩
+  refine ⟨dir, V, hload, hdecProj, ?_, ⟨hbaseL, hbaseN, hbaseD, hbaseH⟩, hrows,
+    ⟨hcPacked, hcExtra, hcLA, hcWM, hcNats, hcStrs, hcLevels, hcNames.trans htnVal,
+     hpackRec, hextraRec, hlaRead, hwmRead, hdecNat, hdecStr, hbootSec⟩⟩
   refine ⟨⟨dir, hload, hkeysNodup, hlookN, hlookD, hlookL, hdeclsAsc, hdeclBound, hdeclIdx,
     hhintIds, hfreePairwise, fnPairs, hfnPairsDec, hfreeSpecEq ▸ hfnPerm⟩, hmetaAgree, hbootDec.2⟩
 
