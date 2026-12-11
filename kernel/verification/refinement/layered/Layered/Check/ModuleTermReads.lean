@@ -96,7 +96,7 @@ private def TermFieldResult (input : parse.Input) (reader : Reader) (rows : Rows
   | .inl (selected, tail, _, _, poly, node) =>
     selected = input ∧ ∃ record, TermLeafOnWire rows imports poly record node ∧
       reads readTerm (remainingBytes reader) record (remainingBytes tail) ∧ TermNodeAt rows imports record node
-  | .inr (.Err _, _, _) => True
+  | .inr (.Err _, stopped, _) => stopped = input
   | .inr (.Ok _, _, _) => False
 
 /-- Term records retain the cursor, term-node operands and actual interner
@@ -144,15 +144,33 @@ private theorem term_binary_tags :
     UInt8.ofNat ((3#8#uscalar : U8).val) = 3 ∧ UInt8.ofNat ((4#8#uscalar : U8).val) = 4 ∧
     UInt8.ofNat ((5#8#uscalar : U8).val) = 5 := by decide
 
-set_option maxHeartbeats 2000000 in
--- Each generated term branch preserves its own nested error sums.
-private theorem read_terms_loop_rows (imports : Imports)
+/-- A terminal term-reader operation either keeps the store or returns an interner refusal.
+The refusal's store equality follows from the node specification once the input store is valid. -/
+def TermReaderStop (before after : parse.Input) : Prop :=
+  after = before ∨ ∃ node poly scope,
+    before.t.scope.construct_artifact node poly = Result.ok (none, scope) ∧
+    after = { before with t := { before.t with scope } }
+
+theorem TermReaderStop.eq_of_wf {before after : parse.Input} (stop : TermReaderStop before after)
+    (wf : TermStoreWF before.t.scope) : after = before := by
+  rcases stop with same | ⟨node, poly, scope, call, rfl⟩
+  · exact same
+  have same := storage_node_spec wf
+    (show before.t.scope.node node poly true = Result.ok (none, scope) from call)
+  change scope = before.t.scope at same
+  rw [same]
+
+set_option maxHeartbeats 2600000 in
+private theorem read_terms_loop_prefix (imports : Imports)
     (blocks : Slice U32) (arities : Slice Usize) (count : Usize) :
     ∀ input reader rows needs literals i result,
       parse.artifact.arena.read_terms_loop imports blocks arities input reader rows
         needs literals count i = Result.ok result →
       match result with
-      | .inl (.Err _, _, _, _) => True
+      | .inl (.Err _, output, _, outRows) =>
+        ∃ records processed cursor outNeeds outLiterals,
+          TermRowsRead imports input reader rows needs literals records processed cursor outRows outNeeds outLiterals ∧
+          TermReaderStop processed output
       | .inl (.Ok _, _, _, _) => False
       | .inr (outNeeds, outLiterals, out, tail, outRows) =>
         ∃ records, records.length = count.val - i.val ∧
@@ -171,7 +189,7 @@ private theorem read_terms_loop_rows (imports : Imports)
         dsimp! only at call
         simp only [bind_ok] at call
         cases Result.ok_injective call
-        trivial
+        exact ⟨[], input, reader, needs, literals, .nil, .inl rfl⟩
       | Ok tag =>
         dsimp! only at call
         simp only [Aeneas.Std.bind_assoc] at call
@@ -216,7 +234,14 @@ private theorem read_terms_loop_rows (imports : Imports)
                 | inr stopped =>
                   rcases stopped with ⟨reason, _, _⟩
                   cases reason with
-                  | Err _ => term_rejected decoded
+                  | Err _ =>
+                    split at routed
+                    · obtain ⟨_, _, routed⟩ := bind_eq_ok routed
+                      obtain ⟨_, _, routed⟩ := bind_eq_ok routed
+                      cases Result.ok_injective routed
+                    · obtain ⟨lookup, _, routed⟩ := bind_eq_ok routed
+                      cases lookup <;> cases Result.ok_injective routed
+                      term_rejected decoded
                   | Ok _ =>
                     split at routed
                     · obtain ⟨_, _, routed⟩ := bind_eq_ok routed
@@ -413,7 +438,7 @@ private theorem read_terms_loop_rows (imports : Imports)
             term_reduce call
             obtain ⟨_, _, call⟩ := bind_eq_ok call
             cases Result.ok_injective call
-            trivial
+            exact ⟨[], input, reader, needs, literals, .nil, .inr ⟨node, poly, scope, intern, rfl⟩⟩
           | some key =>
             simp only [core.option.Option.ok_or] at call
             term_reduce call
@@ -425,7 +450,14 @@ private theorem read_terms_loop_rows (imports : Imports)
             have shorter : count.val - next.val < remaining := by omega
             have following := ih _ shorter _ _ _ _ _ next result rfl call
             cases result with
-            | inl bad => rcases bad with ⟨bad, _, _, _⟩; cases bad <;> exact following
+            | inl bad =>
+              rcases bad with ⟨reason, output, cursor, table⟩
+              cases reason with
+              | Ok _ => exact following
+              | Err _ =>
+                obtain ⟨rest, processed, prefixEnd, outNeeds, outLiterals, readRest, stop⟩ := following
+                exact ⟨(record, key) :: rest, processed, prefixEnd, outNeeds, outLiterals,
+                  .cons wire operands leaf intern assign needAt readRest, stop⟩
             | inr out =>
               rcases out with ⟨outNeeds, outLiterals, out, tail, outRows⟩
               obtain ⟨rest, len, readRest⟩ := following
@@ -434,11 +466,70 @@ private theorem read_terms_loop_rows (imports : Imports)
         · dsimp! only at call
           simp only [bind_ok] at call
           cases Result.ok_injective call
-          cases reason <;> exact fields
+          cases reason with
+          | Ok _ => exact fields
+          | Err _ => exact ⟨[], input, reader, needs, literals, .nil, .inl fields⟩
     · rename_i done
       cases Result.ok_injective call
       have past : count.val ≤ i.val := le_of_not_gt done
       exact ⟨[], (Nat.sub_eq_zero_of_le past).symm.trans measured, .nil⟩
+
+private theorem read_terms_loop_rows (imports : Imports)
+    (blocks : Slice U32) (arities : Slice Usize) (count : Usize) :
+    ∀ input reader rows needs literals i result,
+      parse.artifact.arena.read_terms_loop imports blocks arities input reader rows
+        needs literals count i = Result.ok result →
+      match result with
+      | .inl (.Err _, _, _, _) => True
+      | .inl (.Ok _, _, _, _) => False
+      | .inr (outNeeds, outLiterals, out, tail, outRows) =>
+        ∃ records, records.length = count.val - i.val ∧
+          TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals := by
+  intro input reader rows needs literals i result call
+  have trace := read_terms_loop_prefix imports blocks arities count input reader rows needs literals i result call
+  cases result with
+  | inl bad =>
+    obtain ⟨status, _, _, _⟩ := bad
+    cases status
+    · exact trace
+    · trivial
+  | inr out =>
+    obtain ⟨_, _, _, _, _⟩ := out
+    exact trace
+
+/-- The term reader's accepted prefix and its final interner outcome are available
+independently of the remaining wire bytes. -/
+theorem read_terms_prefix {imports : Imports} {blocks : Slice U32} {arities : Slice Usize}
+    {input output : parse.Input} {reader tail : Reader} {rows outRows : Rows} {status : TermStatus}
+    (call : parse.artifact.arena.read_terms input reader imports rows blocks arities =
+      Result.ok (status, output, tail, outRows)) :
+    ∃ records base start processed cursor needs literals,
+      TermRowsRead imports input start rows (alloc.vec.Vec.new Needs) base records
+        processed cursor outRows needs literals ∧ TermReaderStop processed output := by
+  unfold parse.artifact.arena.read_terms at call
+  obtain ⟨base, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨size, start⟩, _, call⟩ := bind_eq_ok call
+  cases size with
+  | Err err =>
+    cases Result.ok_injective call
+    exact ⟨[], base, reader, input, reader, _, _, .nil, .inl rfl⟩
+  | Ok count =>
+    obtain ⟨returned, loop, call⟩ := bind_eq_ok call
+    have trace := read_terms_loop_prefix imports blocks arities count _ _ _ _ _ _ _ loop
+    cases returned with
+    | inl bad =>
+      obtain ⟨status, out, cursor, outRows⟩ := bad
+      cases Result.ok_injective call
+      cases status with
+      | Ok _ => exact trace.elim
+      | Err _ =>
+        obtain ⟨records, processed, tail, needs, literals, read, stop⟩ := trace
+        exact ⟨records, base, start, processed, tail, needs, literals, read, stop⟩
+    | inr out =>
+      obtain ⟨needs, literals, output, cursor, outRows⟩ := out
+      cases Result.ok_injective call
+      obtain ⟨records, _, trace⟩ := trace
+      exact ⟨records, base, start, output, tail, needs, literals, trace, .inl rfl⟩
 
 theorem TermRowsRead.term_handles {imports input reader rows needs literals records
     out tail outRows outNeeds outLiterals}
