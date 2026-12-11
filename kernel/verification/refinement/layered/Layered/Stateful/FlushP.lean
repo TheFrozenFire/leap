@@ -648,7 +648,7 @@ theorem rep_checkpoint_okP
       let m : SavedMark := ⟨s', cp, tid, e0, g.rows⟩
       let k' : Model.K := { k with marks := k.entries.length :: k.marks }
       let g' : RepGhost := { g with marks := m :: g.marks }
-      Rep s' k' g' cp.owner.val ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
+      owner = some cp.owner ∧ Rep s' k' g' cp.owner.val ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
   sorry
 
 /-- rep §2, plan §4 row 5: a refused `checkpoint_after_flush` on a represented, quiescent input, run on a legal cursor.
