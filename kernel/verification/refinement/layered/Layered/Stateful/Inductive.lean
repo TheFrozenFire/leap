@@ -3301,6 +3301,23 @@ theorem declare_and_then_reply_cases {reply : env.Environment → DeclMapReply}
     (∃ err, result = .Err err ∧ c.2.2.1 = s) ∨ declareInnerReply reply s raw = .ok (result, c.2.2.1) := by
   sorry
 
+/-- m3-inductive §1.2 step 4: an input that has not been mutated satisfies the failed core. -/
+theorem IndFailCore.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hrep : Rep s k g ctr) : IndFailCore s k g ctr s := by
+  sorry
+
+/-- m3-inductive §1.1 (`IndFailCore`): `transaction_result` on a refusal sets `transaction_failed`, which turns
+the failed core into `RepFailed` of the poisoned model state. -/
+theorem repFailed_of_indFailCore {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : IndFailCore s₀ k g ctr s) :
+    ∃ g', RepFailed { s with transaction_failed := true } { k with failed := true } g' ctr := by
+  sorry
+
+/-- `ArenasExtend` reads only the arenas, which setting `transaction_failed` leaves alone. -/
+theorem ArenasExtend.failOn {s s' : parse.Input} (h : ArenasExtend s s') :
+    ArenasExtend s { s' with transaction_failed := true } := by
+  sorry
+
 /-- m3-inductive §1.2 step 7 with m1a §6.2–6.6 per kind: after `identical_redeclaration` returned `Ok(false)`,
 `declare_inner` dispatches on the declaration's kind (`install` for axioms, definitions, theorems and opaques,
 `add_typed` + `finish_package` for inductive blocks, `quotient::declare` + `finish_package` for quotients,
@@ -3368,57 +3385,22 @@ theorem declare_inner_reply_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  have unchanged : ∀ (res : core.result.Result Unit (error_ast.Error error.Diagnostic)),
-      declareInnerReply reply s raw = .ok (res, s) → (res = .Ok () →
-        ∃ d k' g', DenotesDeclaration s raw d ∧
-          (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
-          Model.Step k (.declare d) .ok k' ∧ Rep s k' g' ctr) →
-      ArenasExtend s s₁ ∧
-      (result = .Ok () →
-        ∃ d k' g', DenotesDeclaration s raw d ∧
-          (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
-          Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
-      (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-    intro res hres hok
-    rw [hres] at hcall
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    exact ⟨ArenasExtend.refl s, hok, fun _ _ => IndFailCore.of_rep hrep⟩
-  cases hid : declaration.identical.Input.identical_redeclaration s raw with
-  | ok r =>
-    cases r with
-    | Ok b =>
-      cases b with
-      | true =>
-        refine unchanged (.Ok ()) (by unfold declareInnerReply; simp only [hid, bind_ok, ↓reduceIte]) fun _ => ?_
-        obtain ⟨d, hden, hident⟩ := identical_redeclaration_sound hrep hid
-        exact ⟨d, k, g, hden, fun sig qk hd => identical_quotient_name hstdQuot (hd ▸ hident),
-          .declareIdentical hrep.2.1 hident, hrep⟩
-      | false => exact declare_inner_fresh_sim hrep hinv hstdQuot hreply hid hcall
-    | Err e =>
-      exact unchanged (.Err e) (by unfold declareInnerReply; simp only [hid, bind_ok]) fun h => by cases h
-  | fail e =>
-    unfold declareInnerReply at hcall
-    simp [hid] at hcall
-  | div =>
-    unfold declareInnerReply at hcall
-    simp [hid] at hcall
-
-/-- m3-inductive §1.2 step 4: an input that has not been mutated satisfies the failed core. -/
-theorem IndFailCore.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (hrep : Rep s k g ctr) : IndFailCore s k g ctr s := by
-  sorry
-
-/-- m3-inductive §1.1 (`IndFailCore`): `transaction_result` on a refusal sets `transaction_failed`, which turns
-the failed core into `RepFailed` of the poisoned model state. -/
-theorem repFailed_of_indFailCore {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (h : IndFailCore s₀ k g ctr s) :
-    ∃ g', RepFailed { s with transaction_failed := true } { k with failed := true } g' ctr := by
-  sorry
-
-/-- `ArenasExtend` reads only the arenas, which setting `transaction_failed` leaves alone. -/
-theorem ArenasExtend.failOn {s s' : parse.Input} (h : ArenasExtend s s') :
-    ArenasExtend s { s' with transaction_failed := true } := by
-  sorry
+  have hcall' := hcall
+  unfold declareInnerReply at hcall'
+  obtain ⟨rid, hid, hrest⟩ := bind_eq_ok hcall'
+  cases rid with
+  | Ok b =>
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at hrest
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrest)
+      obtain ⟨d, hden, hident⟩ := identical_redeclaration_sound hrep hid
+      exact ⟨ArenasExtend.refl s, fun _ => ⟨d, k, g, hden, fun sig qk hd => identical_quotient_name hstdQuot (hd ▸ hident),
+        .declareIdentical hrep.2.1 hident, hrep⟩, (fun err h => by cases h)⟩
+    | false => exact declare_inner_fresh_sim hrep hinv hstdQuot hreply hid hcall
+  | Err e =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrest)
+    exact ⟨ArenasExtend.refl s, (fun h => by cases h), fun _ _ => IndFailCore.of_rep hrep⟩
 
 /-- Body-level uniform 3.4 simulation theorem for `declareReply` across all 7 declaration kinds
 (covering both `Arc::get_mut` branches of `save_decls`). Under `Rep`, `ViewsIdle.root` ensures
@@ -3456,7 +3438,7 @@ theorem declare_body_sim {reply : env.Environment → DeclMapReply}
     intro s₁ err hext hcore
     obtain ⟨g', hfail⟩ := repFailed_of_indFailCore hcore
     exact ⟨{ k with failed := true }, g', ArenasExtend.failOn hext, (fun h => by cases h),
-      fun _ _ => ⟨⟨Model.Decl.inductive 0 [], .declareRefused⟩, rfl, hfail⟩⟩
+      fun _ _ => ⟨⟨Model.Decl.inductive 0 List.nil, .declareRefused⟩, rfl, hfail⟩⟩
   rcases declare_and_then_reply_cases hthen with ⟨err, rfl, hs⟩ | hinner
   · rw [hs]
     exact refused s err (ArenasExtend.refl s) (IndFailCore.of_rep hrep)
