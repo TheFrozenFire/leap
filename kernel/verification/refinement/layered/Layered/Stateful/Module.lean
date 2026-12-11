@@ -549,8 +549,7 @@ def InstalledArtifactMatches (s : parse.Input) (rawArt : parse.artifact.Installe
       ∃ h d : U32, storage.packed.MappedArtifactRows.declaration rawArt.rows ru = .ok (some h) ∧
         h.val = (bootRows[r]'hr).name ∧
         d.val = (bootRows[r]'hr).display ∧
-        (d = h → lookupModU32 s.views.copy_of h = .ok none) ∧
-        (d ≠ h → lookupModU32 s.views.copy_of h = .ok (some d))) ∧
+        ∃ od, lookupModU32 s.views.copy_of h = .ok od ∧ od.getD h = d) ∧
     (∀ e ∈ levels, e.2 = 0 →
       ∃ l : U32, l.val = e.1 ∧ Layered.Terms.LevelClosedA (arenaCell s.t.u.levels) l)
 
@@ -5123,7 +5122,7 @@ private theorem registryRowName {s : parse.Input} {inst : parse.artifact.Install
   have cntBound := cnt.hBounds
   let ru := Usize.ofNatCore i (by omega)
   have rv : ru.val = i := rfl
-  obtain ⟨h, _, get, nameVal, _, _, _⟩ := physicalRow i hi ru rv
+  obtain ⟨h, _, get, nameVal, _, _⟩ := physicalRow i hi ru rv
   obtain ⟨nm, read, denote, _⟩ := rowsBackward ru h get
   exact ⟨h, nm, nameVal, by simpa only [rv] using read, denote⟩
 
@@ -5220,7 +5219,7 @@ theorem repM_bootstrap_views {s : parse.Input} {k : Model.KM} {g : RepGhost} {ct
       tbl, ns, ls, ts, rs, bytes, decoded, rowLength, physicalRow, closed⟩ := coupled
     exact ⟨inst, art.name, tbl, ns, ls, ts, rs, read, by rwa [Leap.Image.displayView,
       ← List.map_toArray], bytes, decoded, ⟨cnt, hcnt, cntLength.trans rowLength.symm⟩,
-      fun r hr ru hru => let ⟨h, _, hread, hnm, _, _, _⟩ := physicalRow r hr ru hru; ⟨h, hread, hnm⟩,
+      fun r hr ru hru => let ⟨h, _, hread, hnm, _, _⟩ := physicalRow r hr ru hru; ⟨h, hread, hnm⟩,
       closed⟩
   · intro ord hord inst tbl ns ls ts rs read bytes decoded row mem
     obtain ⟨art, fact, coupled⟩ := artifactOfLookup hrep.views read
@@ -5299,7 +5298,7 @@ theorem repM_bootstrap_views {s : parse.Input} {k : Model.KM} {g : RepGhost} {ct
       have cntBound := cnt.hBounds
       let ru := Usize.ofNatCore i (by omega)
       have rv : ru.val = i := rfl
-      obtain ⟨h, _, hread, hn, _, _, _⟩ := physicalRow i riLt ru rv
+      obtain ⟨h, _, hread, hn, _, _⟩ := physicalRow i riLt ru rv
       obtain ⟨h', hread', den'⟩ := rowsForward ru r.name (rv.symm ▸ iLt) (by rwa [rv])
       have hEq := Option.some.inj (Result.ok_injective (hread'.symm.trans hread))
       subst h'
