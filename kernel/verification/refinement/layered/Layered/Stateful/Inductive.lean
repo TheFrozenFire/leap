@@ -3667,7 +3667,7 @@ private def BlockGroupsMatch {rows : List Model.Row} {reg : Registry}
   (∀ a, let g := (gp.groupOf a).val
     ∃ start, nst.groups.val[g]? = some start ∧ start.val ≤ a.val ∧
       a.val < ((nst.groups.val[g + 1]?).map (·.val)).getD reg.length) ∧
-  ∀ g, ∃ start (a : Fin reg.length), nst.groups.val[g.val]? = some start ∧
+  ∀ g, ∃ (start : Usize) (a : Fin reg.length), nst.groups.val[g.val]? = some start ∧
     a.val = start.val ∧ gp.groupOf a = g
 
 private def BlockStageGroupOrder (rows : List Model.Row) {b : BlockDecl} {reg : Registry}
