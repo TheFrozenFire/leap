@@ -43,6 +43,16 @@ def isShape (e : Expr) : MetaM Bool := do
 def norm (e : Expr) : MetaM Expr := do
   whnfHeadPred (← instantiateMVars e) fun e => return !(← isShape e)
 
+/-- The structures a lifted computation splits into against a body of the same shape. -/
+def liftedShapes : List Name := [``Aeneas.Std.bind, ``Bind.bind, ``dite, ``ite]
+
+/-- A lifted computation unfolded to a bind, a condition or a match. -/
+def normLifted (e : Expr) : MetaM Expr := do
+  whnfHeadPred (← instantiateMVars e) fun e => do
+    let some c := e.getAppFn.constName? | return false
+    let env ← getEnv
+    return !(liftedShapes.contains c || isCasesOnRecursor env c || (env.find? c matches some (.recInfo _)))
+
 /-- One layer of a core's definition, normalized. -/
 def unfoldCore (e : Expr) : MetaM (Option Expr) := do
   let some e' ← unfoldDefinition? e | return none
@@ -97,14 +107,32 @@ partial def proveBody (g : MVarId) : MetaM Unit := g.withContext do
   let some c := T.getAppFn.constName? | throwError "no comparison for {T}"
   if isTwinCore c then
     if (← getEnv).contains (sameName c) then
-      let gs ← applyConst g (sameName c)
-      unless gs.isEmpty do throwError "{sameName c} leaves goals against {G}"
-      return
+      let applied ← observing? do
+        let gs ← applyConst g (sameName c)
+        unless gs.isEmpty do throwError "{sameName c} leaves goals against {G}"
+      if applied.isSome then return
     let some T' ← unfoldCore T | throwError "cannot unfold {T}"
     let G' ← if G.getAppFn.constName?.any isGenCore then pure ((← unfoldCore G).getD G) else pure G
     return ← proveBody (← setSides g G' T' 3)
   if G.getAppFn.constName?.any isGenCore then
     if let some G' ← unfoldCore G then return ← proveBody (← setSides g G' T 3)
+  -- A lifted computation against a body that splits it: the computation's own bind or condition; a match splits
+  -- below on the discriminant both sides share.
+  let (g, G) ← if G.isAppOf ``Body.lift && c != ``Body.lift && c != ``Body.read then do
+      let G' := mkApp G.appFn! (← normLifted G.appArg!)
+      pure (← setSides g G' T 3, G')
+    else pure (g, G)
+  if G.isAppOf ``Body.lift && c != ``Body.lift && c != ``Body.read then
+    let e := G.appArg!
+    if c == ``Body.bind && (e.isAppOf ``Aeneas.Std.bind || e.isAppOf ``Bind.bind) then
+      for sub in ← applyConst g ``Body.Same.lift_bind do prove sub
+      return
+    if c == ``dite && e.isAppOf ``dite then
+      for sub in ← applyConst g ``Body.Same.lift_dite do prove sub
+      return
+    if c == ``dite && e.isAppOf ``ite then
+      for sub in ← applyConst g ``Body.Same.lift_ite do prove sub
+      return
   if c == ``Body.bind then
     for sub in ← applyConst g ``Body.Same.bind do prove sub
   else if c == ``Body.lift then
@@ -205,16 +233,16 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
   let mut failed : Nat := 0
   for c in env.header.moduleData[idx.toNat]!.constNames do
     let some key := keyOf[c]? | continue
-    let some gen := cores[(`Generated, key)]? | do
-      logWarning m!"{c}: no Generated core of its instance"
-      failed := failed + 1
-      continue
+    -- A function the fine host lifts whole has no `Generated` core: its comparison is against the lifted call.
     let stmt ← forallTelescope (← inferType (mkConst c)) fun xs _ => do
       let expanded ← mkAppM ``Body.expand #[mkAppN (mkConst c) xs, mkConst ``Leap.Host.Twin.fineOp]
-      mkForallFVars xs (← mkAppM ``Body.SameHistories #[mkAppN (mkConst gen) xs, expanded])
+      let fine ← match cores[(`Generated, key)]? with
+        | some gen => pure (mkAppN (mkConst gen) xs)
+        | none => mkAppOptM ``Body.lift #[some (mkConst ``Leap.Host.Generated.signature), none, some (mkAppN key xs)]
+      mkForallFVars xs (← mkAppM ``Body.SameHistories #[fine, expanded])
     let mvar ← mkFreshExprMVar stmt
     try
-      prove mvar.mvarId!
+      withCurrHeartbeats (prove mvar.mvarId!)
       let value ← instantiateMVars mvar
       if value.hasMVar then throwError "the comparison has metavariables"
       addDecl (.thmDecl (TheoremVal.mk ⟨sameName c, [], stmt⟩ value [sameName c]))
