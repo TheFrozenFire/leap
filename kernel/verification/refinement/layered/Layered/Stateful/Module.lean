@@ -383,7 +383,7 @@ theorem PackedTermsPhysOK.termsOK {t : term.Terms} (h : PackedTermsPhysOK t) :
   intro i hi
   have hle := h.phys.store.terms.store.packedBound
   have hlt : i < 2 ^ UScalarTy.U32.numBits := by
-    have : U32.max < 2 ^ UScalarTy.U32.numBits := by decide
+    have : U32.max < 2 ^ UScalarTy.U32.numBits := by simp [U32.max, U32.numBits, UScalarTy.numBits]
     omega
   let e : U32 := UScalar.ofNatCore i hlt
   obtain ⟨raw, hraw⟩ := h.phys.store.terms.decodes e (by simpa [e] using hi)
