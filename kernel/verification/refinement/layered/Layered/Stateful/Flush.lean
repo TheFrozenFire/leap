@@ -5,9 +5,10 @@ import Layered.Stateful.Declare
 
 `BatchActive` tracks term and environment snapshot leases during queued-job checking.
 `FlushWorkerContracts` describes worker delivery for the module flush paths.
-`Layered.Stateful.FlushP` uses the source frames here for coverage accounting, outcome
-settlement, pooled stores, and batch release. `Layered.Stateful.PureSim` composes the
-pure-session flush with checkpoint, commit, and query bodies.
+The source lemmas here cover coverage accounting, worker outcomes, pooled stores, and
+batch release. Settlement in `Layered.Stateful.FlushP` tracks coverage with
+`JobCheckedOKP`, which records generated-body runs. `Layered.Stateful.PureSim` composes
+the pure-session flush with checkpoint, commit, and query bodies.
 -/
 
 set_option autoImplicit false
