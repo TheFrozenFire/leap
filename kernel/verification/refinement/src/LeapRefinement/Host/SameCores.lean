@@ -100,7 +100,8 @@ partial def proveCases (g : MVarId) (d : Expr) : MetaM Unit := do
 partial def proveBody (g : MVarId) : MetaM Unit := g.withContext do
   let ty ← instantiateMVars (← g.getType)
   let G ← norm ty.appFn!.appArg!
-  let E := ty.appArg!
+  let E ← whnfHeadPred ty.appArg! fun e => return !e.isAppOf ``Body.expand
+  let g ← g.replaceTargetDefEq (mkApp ty.appFn! E)
   let T ← norm (E.getArg! 3)
   let op := E.getArg! 4
   let g ← setSides g G T 3
@@ -174,7 +175,8 @@ partial def proveMembers (g : MVarId) : MetaM Unit := g.withContext do
 partial def proveMember (g : MVarId) : MetaM Unit := g.withContext do
   let ty ← instantiateMVars (← g.getType)
   let G ← norm ty.appFn!.appArg!
-  let E := ty.appArg!
+  let E ← whnfHeadPred ty.appArg! fun e => return !e.isAppOf ``MBody.expand
+  let g ← g.replaceTargetDefEq (mkApp ty.appFn! E)
   let T ← norm (E.getArg! 5)
   let g ← setSides g G T 5
   let some c := T.getAppFn.constName? | throwError "no local comparison for {T}"
@@ -228,6 +230,12 @@ partial def proveOfBody (g : MVarId) : MetaM Unit := g.withContext do
   else throwError "embedded {B'} against {G}"
 
 end
+
+/-- A comparison `Body.SameHistories G (T.expand op)` or `MBody.Equiv G (T.expand op)`, by the shape the two sides
+share. -/
+elab "same_histories" : tactic => Tactic.liftMetaTactic fun g => do
+  withCurrHeartbeats (prove g)
+  return []
 
 /-- The comparisons of the twin cores `mod` declares, in declaration order. -/
 elab "derive_same_histories " mod:ident : command => liftTermElabM do
