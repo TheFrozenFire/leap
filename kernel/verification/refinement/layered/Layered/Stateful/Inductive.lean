@@ -1716,6 +1716,115 @@ theorem check_type_formers_frame {ck ck' : check.Checker}
       ∀ l ∈ idxs.val, l.val < arenaLen ck'.en.t.u.levels) := by
   sorry
 
+private theorem annotationBound {rows : U32 → Option env.Decl} {ck : check.Checker} {p pt : U32}
+    (phys : EnginePhysOK rows ck.en) (call : check.Checker.annotation ck p = .ok pt) :
+    pt.val < termLen ck.en.t.scope := by
+  obtain ⟨_, value, _, localAt⟩ := annotation_ok phys.terms.terms.store.terms.store call
+  exact (phys.terms.locals (pt, value) (List.mem_of_getElem? localAt)).1
+
+private def ctorParamBounds (cap : inductive.check_ctor_param_domains.closure) (ck : check.Checker) :=
+  ∀ p ∈ cap.2.1.val, p.val < termLen ck.en.t.scope
+
+private theorem ctorParamDomainStep {rows : U32 → Option env.Decl}
+    (cap : inductive.check_ctor_param_domains.closure) (ck : check.Checker)
+    (i : Usize) (dom body : U32) (out : _) (bounds : ctorParamBounds cap ck)
+    (run : inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
+      cap (ck, i, dom, body) = .ok out)
+    (hp : EnginePhysOK rows ck.en) (hdom : dom.val < termLen ck.en.t.scope) :
+    CkStep rows ck out.2.1 ∧
+      (∀ v, out.1 = .Ok (some v) → v.val < termLen out.2.1.en.t.scope) ∧
+      ctorParamBounds out.2.2 out.2.1 := by
+  unfold inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut at run
+  obtain ⟨np, params, c⟩ := cap
+  reduce_lets run
+  split at run
+  · cases Result.ok_injective run
+    exact ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, (fun _ no => by cases no), bounds⟩
+  · obtain ⟨p, read, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    obtain ⟨pt, ann, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    have pb := bounds p (List.mem_of_getElem? (Layered.Terms.slice_index_usize_val read))
+    have ptb := annotationBound hp ann
+    obtain ⟨choice, compared, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    have route : match choice with
+      | .inl mid => CkStep rows ck mid
+      | .inr failure => CkStep rows ck failure.2.1 ∧ failure.2.2 = (np, params, c) ∧
+          (∀ v, failure.1 ≠ .Ok (some v)) := by
+      split at compared
+      · obtain ⟨⟨r, mid⟩, infer, compared⟩ := Leap.Refinement.Fixpoint.bind_eq_ok compared
+        obtain ⟨step, _⟩ := checker_infer_sort_step hp hdom infer
+        cases r with
+        | Err error => cases Result.ok_injective compared; exact ⟨step, rfl, fun _ eq => by cases eq⟩
+        | Ok result => cases Result.ok_injective compared; exact step
+      · cases Result.ok_injective compared
+        exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+    cases choice with
+    | inr failure =>
+      cases Result.ok_injective run
+      obtain ⟨step, capEq, impossible⟩ := route
+      refine ⟨step, fun v eq => (impossible v eq).elim, ?_⟩
+      rw [capEq]
+      exact fun q mem => Nat.lt_of_lt_of_le (bounds q mem) (step.termLen_le hp)
+    | inl mid =>
+      obtain ⟨⟨r, final⟩, eq, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+      have le := route.termLen_le hp
+      have step := route.trans (checker_defeq_step route.1
+        (Nat.lt_of_lt_of_le hdom le) (Nat.lt_of_lt_of_le ptb le) eq)
+      have bound {q : U32} (hq : q.val < termLen ck.en.t.scope) : q.val < termLen final.en.t.scope :=
+        Nat.lt_of_lt_of_le hq (step.termLen_le hp)
+      cases r with
+      | Err error =>
+        cases Result.ok_injective run
+        exact ⟨step, (fun _ no => by cases no), fun q mem => bound (bounds q mem)⟩
+      | Ok bit =>
+        reduce_lets run
+        split at run
+        · cases Result.ok_injective run
+          exact ⟨step, (fun v got => by cases got; exact bound pb),
+            fun q mem => bound (bounds q mem)⟩
+        · simp only [lift, bind_ok] at run
+          iterate 8 obtain ⟨_, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+          cases Result.ok_injective run
+          exact ⟨step, (fun _ no => by cases no), fun q mem => bound (bounds q mem)⟩
+
+private theorem checkCtorParamDomainsLoop (params : Slice U32) (rows : U32 → Option env.Decl) (np : Usize) :
+    ∀ (it : core.slice.iter.Iter inductive.Ctor) (ck : check.Checker) out,
+      inductive.check_ctor_param_domains_loop params it ck np = .ok out →
+      EnginePhysOK rows ck.en →
+      (∀ c ∈ sliceRest it, CtorHandlesIn ck.en.t c) →
+      (∀ p ∈ params.val, p.val < termLen ck.en.t.scope) →
+      CkStep rows ck out.2 := by
+  partial_induct inductive.check_ctor_param_domains_loop
+  intro loop ih it ck out call hp hctors hps
+  obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨head, tail⟩ := slice_next_rest step
+  cases next with
+  | none =>
+    cases Result.ok_injective call
+    exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+  | some c =>
+    have mem : c ∈ sliceRest it := List.mem_of_mem_head? head.symm
+    obtain ⟨⟨r, mid⟩, telescope, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    unfold check.Checker.telescope at telescope
+    obtain ⟨opened, _⟩ :=
+      checker_telescope_loop_frame
+        inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+        ctorParamBounds (by
+          intro cap cc i a b o hc hr hcphys ha _
+          obtain ⟨⟨value, cc', cap'⟩, step, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
+          cases Result.ok_injective hr
+          exact ctorParamDomainStep cap cc i a b (value, cc', cap') hc step hcphys ha)
+        (fun _ _ _ old phys step p hit => Nat.lt_of_lt_of_le (old p hit) (step.termLen_le phys))
+        ck (np, params, c) _ c.d.ty (r, mid) telescope hp (hctors _ mem).1
+        (by simp [alloc.vec.Vec.new]) hps
+    cases r with
+    | Err error => cases Result.ok_injective call; exact opened
+    | Ok value =>
+      apply opened.trans
+      exact ih nextIt mid out call opened.1
+        (fun c' hm => declHandlesIn_of_prefix (hctors c' (sliceRest_tail_mem tail hm))
+          hp.terms.terms opened.1.terms.terms opened.2.1)
+        (fun p hm => Nat.lt_of_lt_of_le (hps p hm) (opened.termLen_le hp))
+
 /-- S2 constructor parameter domain comparison (`inductive.check_ctor_param_domains`). -/
 theorem check_ctor_param_domains_frame {ck ck' : check.Checker}
     {ctors : Slice inductive.Ctor} {params : Slice U32} {np : Usize}
@@ -1726,7 +1835,12 @@ theorem check_ctor_param_domains_frame {ck ck' : check.Checker}
     (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
     (hcall : inductive.check_ctor_param_domains ck ctors params np = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
-  sorry
+  unfold inductive.check_ctor_param_domains at hcall
+  obtain ⟨it, iter, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at iter
+  cases Result.ok_injective iter
+  exact checkCtorParamDomainsLoop params rows np _ ck (r, ck') hcall hp
+    (by simpa [sliceRest] using hctors) hps
 
 private def formerDeclarationsOut
     (out : _root_.Sum parse.Input ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input)) :
@@ -1890,7 +2004,254 @@ theorem expose_head_phys_frame {ck ck' : check.Checker} {e : U32} {res : Option 
     (hcall : inductive.expose_head ck e = .ok (res, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ e', res = some e' → e'.val < termLen ck'.en.t.scope := by
-  sorry
+  let t := ck.en.t
+  have ht := hp.terms.terms
+  have hn := hp.names.tNames
+  have noExposure (eq : (none, ck) = (res, ck')) :
+      EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+      ∀ e', res = some e' → e'.val < termLen ck'.en.t.scope := by
+    cases eq
+    exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl, fun _ impossible => by cases impossible⟩
+  have finish {head out : U32} {t₁ t₂ : term.Terms} {args : Slice U32}
+      (h₁ : TermsPhysOK t₁) (n₁ : TermNamesIn t₁ ck.en.env.names) (p₁ : TermsPrefix t t₁)
+      (headBound : head.val < termLen t₁.scope)
+      (app : term.Terms.apps t₁ head args = .ok (out, t₂))
+      (eq : (some out, { ck with en := { ck.en with t := t₂ } }) = (res, ck')) :
+      EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
+      ∀ e', res = some e' → e'.val < termLen ck'.en.t.scope := by
+    cases eq
+    obtain ⟨h₂, n₂, p₂, outBound⟩ := terms_apps_phys_frame h₁ n₁ app
+    have step := ckStep_withTerms hp h₂ n₂ (p₁.trans p₂)
+    exact ⟨step.1, step.2.1, step.2.2, fun _ result => by cases result; exact outBound headBound⟩
+  unfold inductive.expose_head at hcall
+  obtain ⟨⟨head, args⟩, spine, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  reduce_lets hcall
+  obtain ⟨raw, read⟩ := ht.store.terms.decodes e he
+  obtain ⟨argsOK, headRead, argsRead⟩ := terms_spine_spec read spine
+  obtain ⟨store, deref, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at deref
+  cases Result.ok_injective deref
+  obtain ⟨view, viewCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨_, cell⟩ := rawTermDenotes_cell headRead
+  have fields := view_node_cell viewCall cell
+  cases view <;> dsimp only at fields hcall
+  all_goals try exact noExposure (Result.ok_injective hcall)
+  case Const declName empty =>
+    obtain ⟨packed, levels, us, packedAt, readLevels, argsLevels, rfl, isEmpty⟩ := fields
+    have values := universeArgsOfList_toList argsLevels
+    have rowRead := hp.names.envRows.map declName
+    unfold lookupDeclInMap at rowRead
+    simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok, rowRead] at hcall
+    cases rowAt : rows declName with
+    | none => rw [rowAt] at hcall; exact noExposure (Result.ok_injective hcall)
+    | some row =>
+      rw [rowAt] at hcall
+      simp only [lift, bind_ok] at hcall
+      split at hcall
+      · rename_i value hints kind
+        obtain ⟨argsLevels, readArgs, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        have argsEq : argsLevels.data.val = levels := by
+          by_cases noLevels : empty = true
+          · simp only [noLevels] at readArgs
+            rw [isEmpty noLevels]
+            unfold smallvec.SmallVec.new at readArgs
+            cases Result.ok_injective readArgs
+            rfl
+          · simp only [noLevels, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at readArgs
+            unfold scope_backend.Storage.const_universe_args at readArgs
+            simp only [lift, bind_ok] at readArgs
+            obtain ⟨packed', load, readArgs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok readArgs
+            have atHead := arenaCell_of_index (α := scope_backend.PackedNode) load
+            rw [cast_usize_val, packedAt] at atHead
+            cases atHead
+            exact const_universe_args_spec ht.store.terms.store.level_args
+              ht.store.terms.store.levelArgsBound readLevels readArgs
+        by_cases isUnsafe : row.unsafe_ = true
+        · simp only [isUnsafe, ↓reduceIte] at hcall
+          exact noExposure (Result.ok_injective hcall)
+        simp only [isUnsafe, ↓reduceIte] at hcall
+        by_cases partialRow : row.«partial» = true
+        · simp only [partialRow, ↓reduceIte] at hcall
+          exact noExposure (Result.ok_injective hcall)
+        simp only [partialRow, ↓reduceIte] at hcall
+        obtain ⟨n, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        split at hcall
+        · exact noExposure (Result.ok_injective hcall)
+        · obtain ⟨ls, lsRead, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          have lsEq : ls.val = UniverseArgs.toList us := by
+            unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at lsRead
+            cases Result.ok_injective lsRead
+            exact argsEq.trans values.symm
+          have valueBound := (hh declName row rowAt).2
+          rw [kind] at valueBound
+          have levelsBound n (mem : n ∈ ls.val) : n.val < arenaLen t.u.levels :=
+            ht.store.terms.levelsIn _ _ cell n (by rwa [← lsEq])
+          obtain ⟨⟨f, mid⟩, instantiate, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨midPhys, midNames, pre, fBound⟩ :=
+            terms_instantiate_levels_phys_frame ht hn valueBound levelsBound instantiate
+          iterate 2 obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨⟨_, _⟩, app, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          exact finish midPhys midNames pre fBound app (Result.ok_injective hcall)
+      · exact noExposure (Result.ok_injective hcall)
+  case Lam ty body =>
+    rw [fields] at cell
+    have headRaw := raw_inv cell headRead
+    simp only [RawOfNode] at headRaw
+    obtain ⟨_, _, _, _, bodyRead⟩ := headRaw
+    obtain ⟨slice, sliceCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨first, splitCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases first with
+    | none => exact noExposure (Result.ok_injective hcall)
+    | some pair =>
+      obtain ⟨arg, rest⟩ := pair
+      reduce_lets hcall
+      have sliceEq := args_deref argsOK sliceCall
+      rw [← sliceEq, split_first_some splitCall] at argsRead
+      obtain ⟨_, _, argRead, _, _⟩ := List.forall₂_cons_left_iff.mp argsRead
+      obtain ⟨⟨f, mid⟩, substCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      obtain ⟨midPhys, midNames, pre, fBound⟩ :=
+        terms_subst_phys_frame ht hn (rawTermDenotes_lt ht.store.terms.store bodyRead)
+          (rawTermDenotes_lt ht.store.terms.store argRead) substCall
+      obtain ⟨⟨_, _⟩, app, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      exact finish midPhys midNames pre fBound app (Result.ok_injective hcall)
+  case Let ty value body =>
+    rw [fields] at cell
+    have headRaw := raw_inv cell headRead
+    simp only [RawOfNode] at headRaw
+    obtain ⟨_, _, _, _, _, valueRead, bodyRead⟩ := headRaw
+    obtain ⟨⟨f, mid⟩, substCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨midPhys, midNames, pre, fBound⟩ :=
+      terms_subst_phys_frame ht hn (rawTermDenotes_lt ht.store.terms.store bodyRead)
+        (rawTermDenotes_lt ht.store.terms.store valueRead) substCall
+    iterate 2 obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨⟨_, _⟩, app, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    exact finish midPhys midNames pre fBound app (Result.ok_injective hcall)
+
+private theorem ckStep_envHandles {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
+    (phys : EnginePhysOK rows ck.en) (step : CkStep rows ck ck') (hh : EnvHandlesIn ck.en.t rows) :
+    EnvHandlesIn ck'.en.t rows :=
+  envHandlesIn_mono_terms phys.terms.terms.store.terms.store step.1.terms.terms.store.terms.store
+    phys.terms.terms.levels.mem step.1.terms.terms.levels.mem hh step.2.1
+
+private theorem positiveLoopPhys (inds : Slice inductive.Ind) (params levels earlier : Slice U32)
+    (arg : U32 × Usize) (names : alloc.vec.Vec U32) (rows : U32 → Option env.Decl) :
+    ∀ (ck : check.Checker) (e : U32) (xs : alloc.vec.Vec U32) out,
+      inductive.positive_loop inds params levels earlier ck e xs arg names = .ok out →
+      EnginePhysOK rows ck.en → EnvHandlesIn ck.en.t rows → e.val < termLen ck.en.t.scope →
+      CkStep rows ck out.2 := by
+  partial_induct inductive.positive_loop
+  intro loop ih ck e xs out call hp hh he
+  obtain ⟨occurs, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨first, select, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  have firstShape : match first with
+      | .inl _ => True
+      | .inr p => p.2 = ck := by
+    split at select
+    · cases Result.ok_injective select; trivial
+    · iterate 2 obtain ⟨_, _, select⟩ := Leap.Refinement.Fixpoint.bind_eq_ok select
+      split at select <;> cases Result.ok_injective select <;> first | rfl | trivial
+  cases first with
+  | inr out' =>
+    cases Result.ok_injective call
+    rw [firstShape]
+    exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+  | inl unit =>
+    obtain ⟨⟨contractum, mid⟩, expose, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨midPhys, midTerms, midEnv, contracted⟩ := expose_head_phys_frame hp hh he expose
+    have midStep : CkStep rows ck mid := ⟨midPhys, midTerms, midEnv⟩
+    have emid := Nat.lt_of_lt_of_le he (midStep.termLen_le hp)
+    obtain ⟨branch, choose, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    have frame : match branch with
+        | .inl p => CkStep rows mid p.1 ∧ p.2.1.val < termLen p.1.en.t.scope
+        | .inr p => CkStep rows mid p.2 := by
+      cases contractum with
+      | some head =>
+        obtain ⟨⟨r, budget⟩, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+        have step : CkStep rows mid { mid with en := { mid.en with budget } } := by
+          refine ⟨⟨?_, ?_⟩, Layered.Check.TermsPrefix.refl _, rfl⟩
+          · exact ⟨midPhys.terms.terms, midPhys.terms.storeTerms, midPhys.terms.locals, midPhys.terms.frozen,
+              midPhys.terms.failureExpr⟩
+          · exact ⟨midPhys.names.tNames, midPhys.names.storeNames, midPhys.names.envRows, midPhys.names.envNames,
+              midPhys.names.keys, midPhys.names.known, midPhys.names.ctxNames, midPhys.names.params,
+              midPhys.names.failureNames⟩
+        cases r with
+        | Err error => cases Result.ok_injective choose; exact step
+        | Ok value => cases Result.ok_injective choose; exact ⟨step, contracted head rfl⟩
+      | none =>
+        obtain ⟨store, deref, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+        unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at deref
+        cases Result.ok_injective deref
+        obtain ⟨view, read, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+        have cell := view_node_spec read
+        cases view
+        case Pi a b =>
+          obtain ⟨domainBound, bodyBound⟩ := pi_children_lt midPhys.terms.terms emid cell
+          obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+          split at choose
+          · simp only [lift, bind_ok] at choose
+            iterate 8 obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+            cases Result.ok_injective choose
+            exact ⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩
+          · obtain ⟨r, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+            cases r with
+            | Err error =>
+              cases Result.ok_injective choose
+              exact ⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩
+            | Ok done =>
+              obtain ⟨⟨domain, ck1⟩, unannotated, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+              obtain ⟨phys1, pre1, env1, domainBound'⟩ :=
+                unannotated_phys_frame midPhys domainBound unannotated
+              have step1 : CkStep rows mid ck1 := ⟨phys1, pre1, env1⟩
+              obtain ⟨⟨localR, ck2⟩, create, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+              obtain ⟨step2, localBound⟩ := checker_checked_local_step phys1 domainBound' create
+              have opened := step1.trans step2
+              cases localR with
+              | Err error => cases Result.ok_injective choose; exact opened
+              | Ok value =>
+                obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+                obtain ⟨⟨term, store⟩, substitute, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+                obtain ⟨phys, named, pre, resultBound⟩ :=
+                  terms_subst_phys_frame step2.1.terms.terms step2.1.names.tNames
+                    (Nat.lt_of_lt_of_le bodyBound (opened.termLen_le midPhys))
+                    (localBound value rfl) substitute
+                cases Result.ok_injective choose
+                exact ⟨opened.trans (ckStep_withTerms step2.1 phys named pre), resultBound⟩
+        all_goals
+          obtain ⟨⟨app, after⟩, indApp, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+          cases (ind_app_frame midPhys emid indApp).1
+          reduce_lets choose
+          split at choose
+          · obtain ⟨r, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+            cases r <;> cases Result.ok_injective choose <;>
+              exact ⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩
+          · obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+            split at choose
+            · simp only [lift, bind_ok] at choose
+              iterate 9 obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+              cases Result.ok_injective choose
+              exact ⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩
+            · split at choose
+              · simp only [lift, bind_ok] at choose
+                iterate 8 obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+                cases Result.ok_injective choose
+                exact ⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩
+              · obtain ⟨r, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+                cases r with
+                | Err error =>
+                  cases Result.ok_injective choose
+                  exact ⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩
+                | Ok done =>
+                  simp only [lift, bind_ok] at choose
+                  iterate 8 obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+                  cases Result.ok_injective choose
+                  exact ⟨midPhys, Layered.Check.TermsPrefix.refl _, rfl⟩
+    cases branch with
+    | inr out' => cases Result.ok_injective call; exact midStep.trans frame
+    | inl p =>
+      obtain ⟨next, nextExpr, values⟩ := p
+      obtain ⟨step, bound⟩ := frame
+      have total := midStep.trans step
+      exact total.trans (ih next nextExpr values out call total.1 (ckStep_envHandles hp total hh) bound)
 
 /-- S4 strict positivity walk (`inductive.positive`): establishes `FieldWalkAtT` and classifies
 each constructor field as ordinary or recursive with its exit locals, preserving `EnginePhysOK`. -/
@@ -1906,7 +2267,9 @@ theorem positive_phys_frame {ck ck' : check.Checker} {e : U32}
     (hxs : ∀ x ∈ xs.val, x.val < termLen ck.en.t.scope)
     (hcall : inductive.positive ck e inds params levels earlier xs arg = .ok (r, ck')) :
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
-  sorry
+  unfold inductive.positive at hcall
+  iterate 3 obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  exact positiveLoopPhys inds params levels earlier arg _ rows ck e xs (r, ck') hcall hp hh he
 
 /-- S4.4a `check_ctor`: validates a single constructor (universe sort, parameter domains,
 `positive` field shapes, and return head), preserving `EnginePhysOK` and `TermsPrefix`. -/
@@ -1925,6 +2288,66 @@ theorem check_ctor_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.C
     ∀ refl shapes, r = .Ok (refl, shapes) →
       ∀ o ∈ shapes.val, ∀ e n, o = some (e, n) → e.val < termLen ck'.en.t.scope := by
   sorry
+
+private def ctorShapesIn (ck : check.Checker) (sh : alloc.vec.Vec (Option (U32 × Usize))) : Prop :=
+  ∀ o ∈ sh.val, ∀ e n, o = some (e, n) → e.val < termLen ck.en.t.scope
+
+private theorem checkCtorsLoopPhys (inds : Slice inductive.Ind) (params levels names : Slice U32)
+    (result : U32) (fields : inductive.Fields) (rows : U32 → Option env.Decl) :
+    ∀ (it : core.slice.iter.Iter inductive.Ctor) (ck : check.Checker) (reflexive : Bool)
+      (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))) out,
+      inductive.check_ctors_loop inds params levels names it ck result fields reflexive shapes = .ok out →
+      EnginePhysOK rows ck.en → EnvHandlesIn ck.en.t rows →
+      (∀ c ∈ sliceRest it, CtorHandlesIn ck.en.t c) →
+      (∀ ind ∈ inds.val, IndHandlesIn ck.en.t ind) →
+      (∀ p ∈ params.val, p.val < termLen ck.en.t.scope) →
+      (∀ l ∈ levels.val, l.val < arenaLen ck.en.t.u.levels) →
+      result.val < arenaLen ck.en.t.u.levels →
+      (∀ sh ∈ shapes.val, ctorShapesIn ck sh) →
+      CkStep rows ck out.2 ∧
+        ∀ refl shapes', out.1 = .Ok (refl, shapes') →
+          ∀ sh ∈ shapes'.val, ctorShapesIn out.2 sh := by
+  partial_induct inductive.check_ctors_loop
+  intro loop ih it ck reflexive shapes out call hp hh hctors hinds hps hls hres oldShapes
+  obtain ⟨⟨next, nextIt⟩, iter, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨head, tail⟩ := slice_next_rest iter
+  cases next with
+  | none =>
+    cases Result.ok_injective call
+    refine ⟨⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩, ?_⟩
+    intro refl shapes' accepted
+    cases core.result.Result.Ok.inj accepted
+    exact oldShapes
+  | some ctor =>
+    have mem : ctor ∈ sliceRest it := List.mem_of_mem_head? head.symm
+    obtain ⟨⟨r, mid⟩, check, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨phys, pre, env, bounds⟩ := check_ctor_phys_frame hp hh (hctors _ mem) hinds hps hls hres check
+    have step : CkStep rows ck mid := ⟨phys, pre, env⟩
+    cases r with
+    | Err error =>
+      obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      cases Result.ok_injective call
+      exact ⟨step, fun _ _ accepted => by cases accepted⟩
+    | Ok value =>
+      obtain ⟨isRefl, ctorShape⟩ := value
+      reduce_lets call
+      obtain ⟨reflection, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      obtain ⟨moreShapes, pushed, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      have ⟨termLe, levelLe⟩ := terms_prefix_lens hp.terms.terms phys.terms.terms pre
+      have moreBounds : ∀ sh ∈ moreShapes.val, ctorShapesIn mid sh := by
+        intro sh membership
+        rw [Layered.Check.vec_push_val pushed, List.mem_append, List.mem_singleton] at membership
+        rcases membership with old | rfl
+        · exact fun o mem e n accepted => Nat.lt_of_lt_of_le (oldShapes _ old o mem e n accepted) termLe
+        · exact bounds _ _ rfl
+      obtain ⟨step', finalBounds⟩ := ih nextIt mid reflection moreShapes out call phys
+        (ckStep_envHandles hp step hh)
+        (fun c hm => declHandlesIn_of_prefix (hctors c (sliceRest_tail_mem tail hm))
+          hp.terms.terms phys.terms.terms pre)
+        (fun i hm => declHandlesIn_of_prefix (hinds i hm) hp.terms.terms phys.terms.terms pre)
+        (fun p hm => Nat.lt_of_lt_of_le (hps p hm) termLe)
+        (fun l hm => Nat.lt_of_lt_of_le (hls l hm) levelLe) (Nat.lt_of_lt_of_le hres levelLe) moreBounds
+      exact ⟨step.trans step', finalBounds⟩
 
 /-- S4 constructor checking (`inductive.check_ctors`): iterates `check_ctor_phys_frame` across
 all constructors under `fields` (`Fields.Positive` or `Fields.Restored`), returning
@@ -1945,23 +2368,13 @@ theorem check_ctors_phys_frame {ck ck' : check.Checker}
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env ∧
     ∀ refl shapes, r = .Ok (refl, shapes) →
       ∀ sh ∈ shapes.val, ∀ o ∈ sh.val, ∀ e n, o = some (e, n) → e.val < termLen ck'.en.t.scope := by
-  sorry
-
-/-- S5 elimination check (`inductive.eliminates_only_into_prop`): determines `onlyProp` (subsingleton
-elimination) while preserving `EnginePhysOK` and `TermsPrefix`. -/
-theorem eliminates_only_into_prop_phys_frame {ck ck' : check.Checker}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
-    {params : Slice U32} {result : U32}
-    {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    {rows : U32 → Option env.Decl}
-    (hp : EnginePhysOK rows ck.en)
-    (hinds : ∀ ind ∈ inds.val, IndHandlesIn ck.en.t ind)
-    (hctors : ∀ c ∈ ctors.val, CtorHandlesIn ck.en.t c)
-    (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
-    (hres : result.val < arenaLen ck.en.t.u.levels)
-    (hcall : inductive.eliminates_only_into_prop ck inds ctors params result = .ok (r, ck')) :
-    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
-  sorry
+  unfold inductive.check_ctors at hcall
+  obtain ⟨it, run, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at run
+  cases Result.ok_injective run
+  obtain ⟨step, bounds⟩ := checkCtorsLoopPhys inds params levels names result fields rows _ ck _ _ (r, ck')
+    hcall hp hh (by simpa [sliceRest] using hctors) hinds hps hls hres (by simp [alloc.vec.Vec.new])
+  exact ⟨step.1, step.2.1, step.2.2, bounds⟩
 
 /-! ### §2.2 S6: Recursor generation and computation rules -/
 
@@ -2436,6 +2849,134 @@ theorem ctor_fields_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.
         (fun _ _ _ _ _ _ => trivial) _ _ _ _ _ hcall hs1.1 hty
         (fun v hv => by simp [alloc.vec.Vec.new] at hv) trivial
       exact ⟨hs1.trans hs2, hr2⟩
+
+private theorem levelEqFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
+    {a b : U32} {r : Bool} (hp : EnginePhysOK rows en)
+    (call : nbe.Engine.level_eq en a b = .ok (r, en')) :
+    EnginePhysOK rows en' ∧ en'.t = en.t ∧ en'.env = en.env := by
+  unfold nbe.Engine.level_eq at call
+  split at call
+  · cases Result.ok_injective call
+    exact ⟨hp, rfl, rfl⟩
+  · simp only [lift, bind_ok] at call
+    obtain ⟨cached, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    cases cached with
+    | some answer =>
+      cases Result.ok_injective call
+      exact ⟨hp, rfl, rfl⟩
+    | none =>
+      iterate 2 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      cases Result.ok_injective call
+      refine ⟨⟨?_, ?_⟩, rfl, rfl⟩
+      · exact ⟨hp.terms.terms, hp.terms.storeTerms, hp.terms.locals, hp.terms.frozen, hp.terms.failureExpr⟩
+      · exact ⟨hp.names.tNames, ⟨hp.names.storeNames.lvlNames, hp.names.storeNames.valNames⟩, hp.names.envRows, hp.names.envNames, hp.names.keys,
+          hp.names.known, hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩
+
+private theorem checkerIsPropStep {rows : U32 → Option env.Decl} {ck ck' : check.Checker}
+    {e : U32} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    (hp : EnginePhysOK rows ck.en) (he : e.val < termLen ck.en.t.scope)
+    (call : check.Checker.is_prop ck e = .ok (r, ck')) : CkStep rows ck ck' := by
+  unfold check.Checker.is_prop at call
+  obtain ⟨⟨inferred, mid⟩, infer, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨midPhys, midTerms, _⟩ := inferTermPhysFrame hp he infer
+  have midEnv := congrArg NamesKey.env (engine_infer_term_keeps_key infer)
+  cases inferred with
+  | Err err =>
+    cases Result.ok_injective call
+    exact ⟨midPhys, midTerms, midEnv⟩
+  | Ok v =>
+    obtain ⟨⟨_, final⟩, isSort, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    cases Result.ok_injective call
+    unfold nbe.Engine.is_sort_zero at isSort
+    obtain ⟨⟨r0, reduced⟩, whnf, isSort⟩ := Leap.Refinement.Fixpoint.bind_eq_ok isSort
+    obtain ⟨reducedPhys, reducedTerms⟩ := engine_whnf_phys_frame midPhys whnf
+    have reducedEnv := congrArg NamesKey.env (engine_whnf_keeps_key whnf)
+    obtain ⟨⟨r1, verdict⟩, verdictCall, isSort⟩ := Leap.Refinement.Fixpoint.bind_eq_ok isSort
+    obtain ⟨verdictPhys, verdictTerms, _⟩ := diagnostic_verdict_phys_frame reducedPhys verdictCall
+    have verdictEnv := congrArg NamesKey.env (diagnostic_verdict_keeps_key verdictCall)
+    have pre := midTerms.trans (reducedTerms ▸ verdictTerms)
+    have same := verdictEnv.trans (reducedEnv.trans midEnv)
+    cases r1 with
+    | Err error => cases Result.ok_injective isSort; exact ⟨verdictPhys, pre, same⟩
+    | Ok val =>
+      obtain ⟨_, _, isSort⟩ := Leap.Refinement.Fixpoint.bind_eq_ok isSort
+      obtain ⟨node, _, isSort⟩ := Leap.Refinement.Fixpoint.bind_eq_ok isSort
+      cases node <;> try (cases Result.ok_injective isSort; exact ⟨verdictPhys, pre, same⟩)
+      obtain ⟨⟨bit, en⟩, levelEq, isSort⟩ := Leap.Refinement.Fixpoint.bind_eq_ok isSort
+      obtain ⟨phys, terms, env⟩ := levelEqFrame verdictPhys levelEq
+      reduce_lets isSort
+      split at isSort <;> cases Result.ok_injective isSort <;>
+        exact ⟨phys, terms.symm ▸ pre, env.trans same⟩
+
+private def fieldCheckOut
+    (out : _root_.Sum (check.Checker × Bool) ((core.result.Result Bool (error_ast.Error error.Diagnostic)) × check.Checker)) :
+    check.Checker :=
+  match out with
+  | .inl p => p.1
+  | .inr p => p.2
+
+private theorem hasUnfixedDataFieldLoopFrame (ra : small_args.Arguments) (rows : U32 → Option env.Decl) :
+    ∀ (it : alloc.vec.into_iter.IntoIter U32) (ck : check.Checker) (found : Bool) out,
+      inductive.has_unfixed_data_field_loop it ck ra found = .ok out →
+      EnginePhysOK rows ck.en → CkStep rows ck (fieldCheckOut out) := by
+  partial_induct inductive.has_unfixed_data_field_loop
+  intro loop ih it ck found out call hp
+  obtain ⟨⟨next, nextIt⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  cases next with
+  | none => cases Result.ok_injective call; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+  | some field =>
+    obtain ⟨type, ann, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨⟨r, mid⟩, isProp, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    have step := checkerIsPropStep hp (annotationBound hp ann) isProp
+    cases r with
+    | Err error => cases Result.ok_injective call; exact step
+    | Ok answer =>
+      reduce_lets call
+      split at call
+      · exact step.trans (ih _ _ _ _ call step.1)
+      · iterate 2 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+        split at call <;> exact step.trans (ih _ _ _ _ call step.1)
+
+/-- S5 elimination check (`inductive.eliminates_only_into_prop`): determines `onlyProp` (subsingleton
+elimination) while preserving `EnginePhysOK` and `TermsPrefix`. -/
+theorem eliminates_only_into_prop_phys_frame {ck ck' : check.Checker}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {params : Slice U32} {result : U32}
+    {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
+    {rows : U32 → Option env.Decl}
+    (hp : EnginePhysOK rows ck.en)
+    (hinds : ∀ ind ∈ inds.val, IndHandlesIn ck.en.t ind)
+    (hctors : ∀ c ∈ ctors.val, CtorHandlesIn ck.en.t c)
+    (hps : ∀ p ∈ params.val, p.val < termLen ck.en.t.scope)
+    (hres : result.val < arenaLen ck.en.t.u.levels)
+    (hcall : inductive.eliminates_only_into_prop ck inds ctors params result = .ok (r, ck')) :
+    EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
+  unfold inductive.eliminates_only_into_prop at hcall
+  obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  split at hcall
+  · reduce_lets hcall
+    split at hcall
+    · reduce_lets hcall
+      split at hcall
+      · obtain ⟨ctor, head, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        unfold inductive.has_unfixed_data_field at hcall
+        obtain ⟨⟨r0, mid⟩, fields, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        have mem := List.mem_of_getElem? (Layered.Terms.slice_index_usize_val head)
+        obtain ⟨phys, terms, env, _⟩ := ctor_fields_phys_frame hp (hctors ctor mem) hps fields
+        have step : CkStep rows ck mid := ⟨phys, terms, env⟩
+        cases r0 with
+        | Err error => cases Result.ok_injective hcall; exact step
+        | Ok answer =>
+          obtain ⟨fs, ret⟩ := answer
+          obtain ⟨⟨_, args⟩, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨it, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨out, scan, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          have finish := step.trans (hasUnfixedDataFieldLoopFrame args rows it mid false out scan phys)
+          cases out <;> cases Result.ok_injective hcall <;> exact finish
+      · cases Result.ok_injective hcall; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+    · cases Result.ok_injective hcall; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+  · cases Result.ok_injective hcall; exact ⟨hp, Layered.Check.TermsPrefix.refl _, rfl⟩
+
 
 /-- The callback of `minor_premise`'s recursive-field telescope reads the opened locals or opens a new one. -/
 private theorem minor_premise_closure_frame {rows : U32 → Option env.Decl}
