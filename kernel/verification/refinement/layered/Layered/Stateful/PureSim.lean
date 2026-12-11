@@ -1348,6 +1348,128 @@ theorem simple_commit_step {draws draws' : Draws} {pre post : SimpleState} {ev :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr :=
   simple_commit_step_of_P hstep hcall @commit_checkpoint_owned_simP
 
+private def dropHostToken (st : HostState) (tid : TokenId) : HostState :=
+  { st with
+    tokens := (st.toSimple.dropToken tid).tokens
+    tokenOwnerIds := fun t => if t = tid then none else st.tokenOwnerIds t }
+
+private theorem dropHostToken_sim {st : HostState} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    (hsim : HostSim st k g tids ownerOf ctr) (iid : InputId) (tid : TokenId) :
+    HostSim (dropHostToken st tid) k g tids ownerOf ctr := by
+  apply hostSim_frame_between (c := .rollbackCp iid tid)
+    (obs := ⟨List.nil, [tid], st.limits, List.nil, List.nil⟩) hsim
+  exact ⟨fun _ => by simp [dropHostToken], rfl,
+    fun _ => by simp [dropHostToken, SimpleState.dropToken, HostState.toSimple], rfl,
+    fun _ => by simp [dropHostToken],
+    fun _ => by simp [dropHostToken], rfl⟩
+
+private theorem rep_failed_caches_of_live {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : if k.failed then RepFailed s k g ctr else Rep s k g ctr) :
+    RepCachesFailed s := by
+  by_cases hf : k.failed = true
+  · exact (show RepFailed s k g ctr from by simpa [hf] using h).2.2.2.2.2
+  · have cache := (show Rep s k g ctr from by simpa [hf] using h).2.2.2.2.2.1
+    exact ⟨cache.baseHolder, cache.constant⟩
+
+private theorem rollback_success_step {draws draws' : Draws} {post : SimpleState}
+    {hst : HostState} {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
+    {tid : TokenId} {m : SavedMark} {rest : List SavedMark}
+    (hproj : (hst.toSimple.updateInput iid out).dropToken tid = post)
+    (hsim : HostSim hst k g tids ownerOf ctr) (hms : MeaningMatchesState hst ms)
+    (hdraw : DrawInv draws hst.nextTokenEvent ownerOf ctr) (hsub : ∀ p ∈ draws, p ∈ draws')
+    (hin : hst.inputs iid = some inp) (htids : tids iid = tid :: (tids iid).tail)
+    (hstep : Model.Step (k iid) .rollback .ok nextK)
+    (hrep : Rep out nextK nextG (ctr iid))
+    (hmarks : (g iid).marks = m :: rest) (hmarks' : nextG.marks = rest) (htoken : m.tokenId = tid)
+    (hrestored : meaningOfInput out = meaningOfInput m.inpC) :
+    ∃ (hpost : HostState) (obs : HostObs (.rollbackCp iid tid)) (k' : InputId → Model.K)
+      (g' : InputId → RepGhost) (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
+      hpost.toSimple = post ∧
+      StepSimStep hst ⟨.rollbackCp iid tid, hst, .Ok (), hpost, obs⟩ ms (stepMeaningPost ms hpost)
+        k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
+      DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
+  let hpost := dropHostToken (popHostMark hst iid out) tid
+  let obs : HostObs (.rollbackCp iid tid) := ⟨[], [], hst.limits, [], []⟩
+  let tids' := Function.update tids iid (tids iid).tail
+  have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+    ⟨Model.inv_step (hsim.allInv iid).1 hstep,
+      standardQuots_of_step (hsim.allInv iid).2 hstep (by intro d h; cases h)⟩
+  have simNext := dropHostToken_sim (popHostMark_sim hsim hin invNext hrep hmarks hmarks') iid tid
+  have hm : stepMeaningPost ms hpost = Function.update ms iid (meaningOfInput out) :=
+    updateHostInput_meaning hms
+  refine ⟨hpost, obs, Function.update k iid nextK, Function.update g iid nextG,
+    tids', ownerOf, ctr, hproj, ?_, drawInv_mono hsub hdraw⟩
+  refine ⟨simNext, fun _ => le_rfl, fun _ _ => rfl, fun _ _ => rfl, ?_, ?_, ?_, ?_⟩
+  · intro i j
+    by_cases hj : j = iid
+    · subst j
+      simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+        Function.update_self, tids']
+      exact ⟨(tids iid).tail, htids, hstep, rfl⟩
+    · simp [ModelEventSim, Call.targetInput, tids', Ne.symm hj, Function.update_of_ne hj]
+  · have unchanged : ∀ j, (⟨.rollbackCp iid tid, .Ok ()⟩ : Event).input ≠ j →
+        stepMeaningPost ms hpost j = ms j := by
+      intro j hj
+      have hne : j ≠ iid := fun e => by subst j; exact hj rfl
+      rw [hm, Function.update_of_ne hne]
+    refine ⟨trivial, trivial, ?_, unchanged, trivial, trivial⟩
+    intro j h
+    rcases h with hn | hn
+    · rw [unchanged j hn]
+      exact ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    · exact (hn trivial).elim
+  · refine ⟨m, rest, hmarks, by simpa using hmarks', htoken, ?_⟩
+    simpa [hm] using hrestored
+  · intro j hj
+    have hne : j ≠ iid := fun e => by subst j; exact hj rfl
+    rw [Function.update_of_ne hne]
+
+private theorem rollback_refused_step {draws draws' : Draws} {post : SimpleState}
+    {hst : HostState} {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
+    {iid : InputId} {inp : parse.Input} {tid : TokenId} {err : error_ast.Error error.Diagnostic}
+    (hproj : (hst.toSimple.updateInput iid inp).dropToken tid = post)
+    (hsim : HostSim hst k g tids ownerOf ctr) (hms : MeaningMatchesState hst ms)
+    (hdraw : DrawInv draws hst.nextTokenEvent ownerOf ctr) (hsub : ∀ p ∈ draws, p ∈ draws')
+    (hin : hst.inputs iid = some inp) :
+    ∃ (hpost : HostState) (obs : HostObs (.rollbackCp iid tid)) (k' : InputId → Model.K)
+      (g' : InputId → RepGhost) (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
+      hpost.toSimple = post ∧
+      StepSimStep hst ⟨.rollbackCp iid tid, hst, .Err err, hpost, obs⟩ ms (stepMeaningPost ms hpost)
+        k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
+      DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
+  let hpost := dropHostToken hst tid
+  let obs : HostObs (.rollbackCp iid tid) := ⟨[], [], hst.limits, [], []⟩
+  have upd : hst.toSimple.updateInput iid inp = hst.toSimple := by
+    have same : (fun j => if j = iid then some inp else hst.inputs j) = hst.inputs := by
+      funext j
+      by_cases hj : j = iid
+      · subst j; simpa using hin.symm
+      · simp [hj]
+    simp only [SimpleState.updateInput, HostState.toSimple, same]
+  have proj : hpost.toSimple = post := by
+    rw [upd] at hproj
+    exact hproj
+  have sameMeaning : stepMeaningPost ms hpost = ms := by
+    funext j
+    cases hp : hst.inputs j with
+    | none => simp [stepMeaningPost, hpost, dropHostToken, hp]
+    | some inp => simpa [stepMeaningPost, hpost, dropHostToken, hp] using (hms.1 j inp hp).symm
+  refine ⟨hpost, obs, k, g, tids, ownerOf, ctr, proj, ?_, drawInv_mono hsub hdraw⟩
+  refine ⟨dropHostToken_sim hsim iid tid, fun _ => le_rfl, fun _ _ => rfl, fun _ _ => rfl,
+    ?_, ?_, fun _ => rfl, fun _ _ => rfl⟩
+  · intro i j
+    by_cases hj : j = iid
+    · subst j
+      simpa [ModelEventSim, Call.targetInput] using (Model.Step.rollbackRefused (k := k iid))
+    · simp [ModelEventSim, Call.targetInput, Ne.symm hj]
+  · rw [sameMeaning]
+    exact ⟨trivial, trivial, fun _ _ => ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩,
+      fun _ _ => rfl, trivial, trivial⟩
+
 /-- end §1.3 (A), rep §2: a `rollbackCp` step of the simple host. -/
 theorem simple_rollback_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
@@ -1356,7 +1478,66 @@ theorem simple_rollback_step {draws draws' : Draws} {pre post : SimpleState} {ev
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .rollbackCp iid tid) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
-  sorry
+  obtain ⟨c, ret⟩ := ev
+  change c = .rollbackCp iid tid at hcall
+  subst c
+  obtain ⟨⟨inp, cp⟩, q, out, staged, resolved, ran, replies, leave⟩ := hstep
+  intro hst hproj hsim hms hdraw
+  rw [← hproj] at resolved leave
+  have ⟨hin, htoken⟩ : hst.inputs iid = some inp ∧ hst.tokens tid = some cp := by
+    change (hst.inputs iid).bind (fun x => (hst.tokens tid).bind fun y => some (x, y)) =
+      some (inp, cp) at resolved
+    simp only [Option.bind_eq_some_iff, Option.some.injEq] at resolved
+    obtain ⟨found, hf, token, ht, eq⟩ := resolved
+    cases eq
+    exact ⟨hf, ht⟩
+  have hleave : some ((hst.toSimple.updateInput iid out).dropToken tid) = some post := leave
+  have hbody : (Twin.Body.Kernel.parse.transaction.Input.rollback inp cp).eval
+      (Twin.Body.Kernel.parse.transaction.Input.rollback inp cp).entry q = .ok ((ret, out), []) := by
+    simpa only [pureSessionProgram, pureSessionImpl, Occurrence.BodyImplementation.implementation,
+      simplePack, SimpleOutput] using ran
+  have hrep := hsim.liveInv iid inp hin
+  have hm := rep_marks_of_live hrep
+  have hrun := hbody
+  unfold Twin.Body.Kernel.parse.transaction.Input.rollback at hrun
+  obtain ⟨owned, hown, remaining⟩ := body_bind_lift_ok hrun
+  cases owned with
+  | Err err =>
+    dsimp only at remaining
+    obtain ⟨hf, _⟩ := Leap.Host.PureRun.body_lift_ok remaining
+    have hr : ret = .Err err := (Prod.mk.inj (Result.ok_injective hf)).1.symm
+    subst ret
+    have ho := rep_rollback_wrong_ownerP hm ((owns_checkpoint_iff hm hown).2 err rfl)
+      (SimpleReplies.allLegal replies) (bodyAt_of hbody)
+    subst out
+    exact rollback_refused_step (Option.some.inj hleave) hsim hms hdraw
+      (SimpleReplies.draws_sub replies) hin
+  | Ok u =>
+    cases u
+    dsimp only at remaining
+    repeat obtain ⟨_, _, _, remaining⟩ := body_bind_ok remaining
+    obtain ⟨hf, _⟩ := Leap.Host.PureRun.body_lift_ok remaining
+    have hr : ret = .Ok () := (Prod.mk.inj (Result.ok_injective hf)).1.symm
+    subst ret
+    obtain ⟨m, rest, hmarks, howner⟩ := (owns_checkpoint_iff hm hown).1.mp rfl
+    obtain ⟨hc, ht, htids⟩ := ownedToken_top hsim hin htoken hmarks howner
+    have len := hm.model.lenEq
+    rw [hmarks] at len
+    obtain ⟨cut, krest, hkMarks⟩ : ∃ cut rest, (k iid).marks = cut :: rest := by
+      cases h : (k iid).marks with
+      | nil => simp [h] at len
+      | cons cut rest => exact ⟨cut, rest, rfl⟩
+    have kEq : { k iid with marks := cut :: krest } = k iid := by rw [← hkMarks]
+    have gEq : (⟨(g iid).rows, m :: rest⟩ : RepGhost) = g iid := by rw [← hmarks]
+    obtain ⟨hrep', hgrow, hshrink⟩ :=
+      rep_rollback_ownedP (k := k iid) (m := m) (rest := rest) (ctr := ctr iid) (cut := cut) (krest := krest)
+        (rep_phys_of_live hrep) (by simpa only [kEq, gEq] using hm)
+        (rep_failed_caches_of_live hrep) (SimpleReplies.allLegal replies) (hc ▸ bodyAt_of hbody)
+    have markOk := hm.mark 0 m (by simp [hmarks])
+    have hrestored := meaningOfInput_eq_of_mutual_arenasExtend hrep'.2.2.1.core markOk.phys.core hshrink hgrow
+    exact rollback_success_step (Option.some.inj hleave) hsim hms hdraw
+      (SimpleReplies.draws_sub replies) hin htids (Model.Step.rollback hkMarks)
+      hrep' hmarks rfl ht hrestored
 
 /-- end §1.3 (A), m1a §6.5: a `whnfUnder` step, given the pure-run query simulation `whnf_under_simP`. The bookkeeping around it:
 the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
