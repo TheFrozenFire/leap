@@ -49,17 +49,18 @@ def IndFailCore (s₀ : parse.Input) (k : K) (g : RepGhost) (ctr : Nat) (s : par
     RepCachesFailed s
 ```
 
-The §1 ↔ §2 interface consists of two theorems for `inductive::add_typed` (`inductive.rs:721-761`), stated under `Rep s k g ctr` and `DenotesInductiveBlock s block b` (after `identical_redeclaration` returned `Ok(false)`):
+The §1 ↔ §2 interface consists of two theorems for `inductive::add_typed` (`inductive.rs:721-761`), stated under `Rep s k g ctr` (after `identical_redeclaration` returned `Ok(false)`); the accepting one concludes the block's denotation:
 
 ```lean
 /-- §2 contract on acceptance: `add_typed` installs `rs`, establishes `RowsOf` and host-parametric
 `Checks` at a spelled list `sp ⊆ spelledNames`, and restores every clause of `Rep` on the new state. -/
 theorem add_typed_ok
     {s s₁ : parse.Input} {k : K} {g : RepGhost} {ctr : Nat}
-    {block : declaration.InductiveBlock} {b : BlockDecl}
-    (hrep : Rep s k g ctr) (hinv : Inv k) (hden : DenotesInductiveBlock s block b)
+    {block : declaration.InductiveBlock}
+    (hrep : Rep s k g ctr) (hinv : Inv k)
     (hrun : inductive.add_typed s block = Result.ok (.Ok (), s₁)) :
-    ∃ (rs : List Row) (sp : List Name) (rows₁ : U32 → Option env.Decl),
+    ∃ (b : BlockDecl) (rs : List Row) (sp : List Name) (rows₁ : U32 → Option env.Decl),
+      DenotesInductiveBlock s block b ∧
       sp ⊆ spelledNames ∧
       RowsOf k.entries (.inductive b.params b.types) rs ∧
       Checks sp k.entries (.inductive b.params b.types) rs ∧
@@ -72,8 +73,8 @@ theorem add_typed_ok
 `DepClosed`, `LiteralAdmission`, or `HolderOK` on `package_verdicts`. -/
 theorem add_typed_err
     {s s₁ : parse.Input} {k : K} {g : RepGhost} {ctr : Nat}
-    {block : declaration.InductiveBlock} {b : BlockDecl} {err : error.Error}
-    (hrep : Rep s k g ctr) (hden : DenotesInductiveBlock s block b)
+    {block : declaration.InductiveBlock} {err : error.Error}
+    (hrep : Rep s k g ctr)
     (hrun : inductive.add_typed s block = Result.ok (.Err err, s₁)) :
     IndFailCore s k g ctr s₁
 ```
