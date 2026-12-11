@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Host.Accessors
 public import LeapRefinement.Transfer.Twin.Term
+public import LeapRefinement.Terms.ArenaWF
 
 /-! Transfers for the `verified_interner` sources. `Interner::get` looks in the `tail` map first and, on a
 miss, reads through the `base` arena into the `Map` page store; its premise is the `FlatMapOK`-shaped
@@ -384,5 +385,52 @@ theorem term.Universes.succ_src
   rw [Leap.Host.Twin.Body.Kernel.term.Universes.succ.eq_body] at h
   unfold term.Universes.succ
   exact term.Universes.level_src hw hfm hq h
+
+open Aeneas.Std Result Leap.Host in
+/-- The default interner's base map has no flat image, so its `FlatBaseOK` premise is vacuous. -/
+theorem interner_default_flat {K V : Type} {i : verified_interner.Interner K V}
+    (h : verified_interner.Interner.Insts.CoreDefaultDefault.default K V = ok i) :
+    (alloc.sync.Arc.deref i.base).flat = none := by
+  unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
+  obtain ⟨m, hm, h⟩ := bind_eq_ok h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  obtain ⟨ht, hh, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold alloc.sync.Arc.new at ha
+  simp only [lift] at ha
+  cases Result.ok_injective ha
+  unfold storage.Map.Insts.CoreDefaultDefault.default at hm
+  obtain ⟨m1, hm1, hm⟩ := bind_eq_ok hm
+  obtain ⟨m2, hm2, hm⟩ := bind_eq_ok hm
+  cases Result.ok_injective hm
+  simp only [alloc.sync.Arc.deref]
+
+/-- A returning pure run of `Term::Universes::default` on a cursor of legal replies gives the source
+equation. It defaults the arena and interner, then interns `Zero` in them; both defaults are well formed
+(the arena by `arena_default_wf`, the interner's map having no flat image). -/
+theorem term.Universes.Insts.CoreDefaultDefault.default_src {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : term.Universes}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.term.Universes.Insts.CoreDefaultDefault.default).eval
+      (Leap.Host.Twin.Body.Kernel.term.Universes.Insts.CoreDefaultDefault.default).entry q =
+        ok (r, rest)) :
+    term.Universes.Insts.CoreDefaultDefault.default = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.term.Universes.Insts.CoreDefaultDefault.default.eq_body] at h
+  unfold term.Universes.Insts.CoreDefaultDefault.default
+  obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+  rw [ha, bind_ok]
+  obtain ⟨a_1, h1, h⟩ := body_bind_lift_ok h
+  rw [h1, bind_ok]
+  obtain ⟨m, mid, hm, h⟩ := body_bind_ok h
+  have hw : ArenaWF a := arena_default_wf ha
+  have hfm : ∀ fm, (alloc.sync.Arc.deref a_1.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries := by
+    intro fm hf
+    rw [interner_default_flat h1] at hf
+    cases hf
+  have hm' := term.Universes.level_src hw hfm hq hm
+  rw [hm', bind_ok]
+  exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
