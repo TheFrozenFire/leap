@@ -21,4 +21,14 @@ theorem term.Universes.positive_src {self : term.Universes} {a : U32} (hw : Aren
   rw [Leap.Host.Twin.Body.Kernel.term.Universes.positive.eq_body] at h
   exact verified_universe.definitely_positive_src hw hq h
 
+/-- `term.Terms.positive` is `term.Universes.positive` on the store's universes; the twin is that test's twin. -/
+theorem term.Terms.positive_src {self : term.Terms} {a : U32} (hw : ArenaWF self.u.levels)
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.term.Terms.positive self a).eval
+      (Leap.Host.Twin.Body.Kernel.term.Terms.positive self a).entry q = ok (r, rest)) :
+    term.Terms.positive self a = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.term.Terms.positive.eq_body] at h
+  exact term.Universes.positive_src hw hq h
+
 end Leap.Host.Transfer
