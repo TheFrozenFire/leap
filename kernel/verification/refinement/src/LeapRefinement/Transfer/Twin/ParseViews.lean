@@ -224,6 +224,44 @@ theorem parse.views.Input.is_current_view_copy_src {self : parse.Input} {copy : 
     rw [hg2', bind_ok]
     exact (body_lift_ok h).1
 
+/-- A returning pure run of `Input::declared` gives the source equation. -/
+theorem parse.views.Input.declared_src {self : parse.Input} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool}
+    (hfmL : ∀ fm, self.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hfmD : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hfmC : FlatBaseOK GetKind.VecU64.kind.record self.views.closures)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.declared self n).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.declared self n).entry q = ok (r, rest)) :
+    parse.views.Input.declared self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.declared.eq_body] at h
+  unfold parse.views.Input.declared
+  obtain ⟨c, mid1, hvc, h⟩ := body_bind_ok h
+  have hvc' : parse.views.Input.visible_constant self n = ok c :=
+    parse.views.Input.visible_constant_src hfmL hq hvc
+  rw [hvc', bind_ok]
+  obtain ⟨u, hu⟩ := body_prefix _ _ hvc
+  have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu ▸ hq)
+  obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
+  rw [hm, bind_ok]
+  obtain ⟨b, mid2, hg, h⟩ := body_bind_ok h
+  have hg' := Leap.Host.Accessors.mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
+    (hfmD m hm) hq1 hg
+  rw [hg', bind_ok]
+  by_cases hb : b = true
+  · replace h := (body_dite_pos hb).symm.trans h
+    simp only [hb, ↓reduceIte]
+    obtain ⟨u2, hu2⟩ := body_prefix _ _ hg
+    have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu2 ▸ hq1)
+    exact parse.views.ModuleViews.visible_src hfmC hq2 h
+  · replace h := (body_dite_neg hb).symm.trans h
+    simp only [hb, ↓reduceIte, Bool.false_eq_true]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
