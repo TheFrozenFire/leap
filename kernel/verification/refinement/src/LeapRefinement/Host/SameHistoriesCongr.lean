@@ -1832,7 +1832,7 @@ theorem Body.lift_shown_ne_none (r : Result α) : ((Body.lift (σ := Generated.s
 
 /-- A lifted bind is the bind of the lifted parts. -/
 theorem Body.SameHistories.lift_bind (e : Result α) (f : α → Result β) :
-    Body.SameHistories (Body.lift (bind e f)) ((Body.lift e).bind fun x => Body.lift (f x)) := by
+    Body.SameHistories (Body.lift (Aeneas.Std.bind e f)) ((Body.lift e).bind fun x => Body.lift (f x)) := by
   cases e using Result.cases with
   | ret v =>
     rw [bind_ok]
@@ -1916,17 +1916,17 @@ variable {σ : Signature} {op : (k : σ.Site) → σ.Arg k → Body Generated.si
 
 theorem lift_bind {e : Result α} {f : α → Result β} {T : Body σ β}
     (h : Body.SameHistories ((Body.lift e).bind fun x => Body.lift (f x)) (T.expand op)) :
-    Body.SameHistories (Body.lift (bind e f)) (T.expand op) :=
+    Body.SameHistories (Body.lift (Aeneas.Std.bind e f)) (T.expand op) :=
   (Body.SameHistories.lift_bind e f).trans h
 
 theorem lift_dite {c : Prop} [Decidable c] {a : c → Result α} {b : ¬c → Result α} {T : Body σ α}
-    (h : Body.SameHistories (dite c (fun h => Body.lift (a h)) (fun h => Body.lift (b h))) (T.expand op)) :
-    Body.SameHistories (Body.lift (dite c a b)) (T.expand op) := by
+    (h : Body.SameHistories (_root_.dite c (fun h => Body.lift (a h)) (fun h => Body.lift (b h))) (T.expand op)) :
+    Body.SameHistories (Body.lift (_root_.dite c a b)) (T.expand op) := by
   rw [Body.lift_dite]; exact h
 
 theorem lift_ite {c : Prop} [Decidable c] {a b : Result α} {T : Body σ α}
-    (h : Body.SameHistories (dite c (fun _ => Body.lift a) (fun _ => Body.lift b)) (T.expand op)) :
-    Body.SameHistories (Body.lift (ite c a b)) (T.expand op) := by
+    (h : Body.SameHistories (_root_.dite c (fun _ => Body.lift a) (fun _ => Body.lift b)) (T.expand op)) :
+    Body.SameHistories (Body.lift (_root_.ite c a b)) (T.expand op) := by
   rw [Body.lift_ite]; exact h
 
 end Body.Same
