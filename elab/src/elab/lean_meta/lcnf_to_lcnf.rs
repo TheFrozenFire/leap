@@ -1499,7 +1499,7 @@ impl<'a> ToLcnfRunner<'a> {
 
     fn eta_reduce_implicit<C: Core>(rt: &mut Rt<MetaHost<C>>, e: Expr) -> Expr {
         if let E::Lam(bn, bi, d, b) = rt.elab().m.st_ref().get(e)
-            && matches!(bi, BI::Implicit | BI::StrictImplicit | BI::Inst)
+            && bi == BI::Implicit
         {
             let b2 = Self::eta_reduce_implicit(rt, b);
             if let E::App(f, a) = rt.elab().m.st_ref().get(b2)
