@@ -109,7 +109,7 @@ def declarations():
     # site as the kernel's own code does.
     token = re.compile(r"(?<![\w.])([A-Za-z_][\w.«»]*)")
     for block in re.split(r"^/-- ", (GEN / "FunsExternal.lean").read_text(), flags=re.M)[1:]:
-        found = re.search(r"^def\s+([^\s:(]+)", block, re.M)
+        found = re.search(r"^(?:noncomputable\s+)?def\s+([^\s:(]+)", block, re.M)
         if found and set(token.findall(block[found.start():].partition(":=")[2])) & REFUSED:
             result[found[1]] = block[found.start():].strip()
     return result

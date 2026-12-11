@@ -458,7 +458,7 @@ axiom core.sync.atomic.AtomicBoolAlign1U8.load :
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
     Source: 'src/limits.rs', lines 44:4-46:5
     `self.0.load(Ordering::Relaxed)`, the token unchanged. -/
-def limits.CancelToken.poll (t : limits.CancelToken) : Result (Bool × limits.CancelToken) := do
+noncomputable def limits.CancelToken.poll (t : limits.CancelToken) : Result (Bool × limits.CancelToken) := do
   let b ← core.sync.atomic.AtomicBoolAlign1U8.load t.flag core.sync.atomic.Ordering.Relaxed
   ok (b, t)
 
@@ -600,7 +600,7 @@ def limits.DECLARING.limitsCopy : core.marker.Copy limits.Limits := {
 /-- [leap_kernel::limits::{leap_kernel::limits::Limits}::declaring]:
     Source: 'src/limits.rs', lines 64:4-66:5
     `DECLARING.get()`. -/
-def limits.Limits.declaring : Result limits.Limits := do
+noncomputable def limits.Limits.declaring : Result limits.Limits := do
   let k ← limits.DECLARING
   std.thread.local.LocalKeyCell.get limits.DECLARING.limitsCopy k
 
