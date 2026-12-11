@@ -1,4 +1,5 @@
 import Layered.Nbe.Physical.InvBatchD
+import LeapRefinement.Host.PureRun
 import Layered.Nbe.Physical.KeyEnvFrames
 
 /-!
@@ -723,6 +724,52 @@ theorem charge_probe_step_spec {W G Δ} {en en' : nbe.Engine} {r : core.result.R
   unfold nbe.Engine.charge_probe at h
   obtain ⟨⟨r1, en1⟩, hhb, h⟩ := bind_eq_ok h
   have hp1 := Inv.of_heartbeat hinv hhb
+  cases r1 with
+  | Err _ =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact hp1
+  | Ok _ =>
+    change (match en1.probe with
+      | none => ok (core.result.Result.Ok (), en1)
+      | some left => _) = ok (r, en') at h
+    cases hp : en1.probe with
+    | none =>
+      rw [hp] at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact hp1
+    | some left =>
+      rw [hp] at h
+      by_cases h0 : left = 0#u32
+      · simp only [h0, ↓reduceIte] at h
+        obtain ⟨d, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨f, en2⟩, hf, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        have hpa := hp1.trans (hp1.inv.withProbeAborted (some 0#u32) true)
+        exact hpa.trans (EnginePost.of_fail hpa.inv hf)
+      · simp only [h0, ↓reduceIte] at h
+        obtain ⟨i, _, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact hp1.trans (hp1.inv.withProbe (some i))
+
+open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+
+/-- `charge_probe_step_spec` over the twin's pure core: its heartbeat (a poll site) enters through
+`heartbeat_specP`, so the statement carries no extra premise. -/
+theorem charge_probe_step_specP {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
+    {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+    (hinv : Inv W G Δ en) (hq : AllReplies (LegalReply c o) q)
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (r, en')) :
+    EnginePost W G Δ en en' G := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
+  obtain ⟨⟨r1, en1⟩, q1, hhbT, h⟩ := body_bind_ok h
+  have hp1 : EnginePost W G Δ en en1 G := by
+    have he := (heartbeat_specP hq (bodyAt_of hhbT)).1
+    exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+      (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+      (by rw [he]) (by rw [he]; exact hinv.trialEvals)
+      (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+  obtain ⟨h, -⟩ := body_lift_ok h
   cases r1 with
   | Err _ =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
