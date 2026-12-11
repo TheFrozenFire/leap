@@ -537,4 +537,131 @@ theorem openCalls_mem_append {p : Nat} {pre : List (Label sessionABI p)} {owner 
     exact openCalls_snoc_mem (ih hmem (fun l' hl' => hno l' (List.mem_append_left _ hl')))
       (hno l (List.mem_append_right _ (List.mem_singleton_self l)))
 
+
+/-! ### Obligation 0: the arguments at the leave -/
+
+/-- The token a call uses, if any. -/
+def tokenOf : Call → Option TokenId
+  | .commitCp _ t | .rollbackCp _ t => some t
+  | _ => none
+
+theorem sessionArgsAt_congr {st st' : HostState} {c : Call}
+    (hi : ∀ i, receiverOf c = some i → st'.inputs i = st.inputs i)
+    (ht : ∀ t, tokenOf c = some t → st'.tokens t = st.tokens t) :
+    sessionArgsAt st' c = sessionArgsAt st c := by
+  cases c <;> simp only [sessionArgsAt, receiverOf, receiverAccess, tokenOf, Option.some.injEq, forall_eq'] at hi ht ⊢
+  all_goals first | (rw [hi, ht]) | (rw [hi]) | rfl
+
+theorem sessionArgsAt_token {st : HostState} {c : Call} {a : SessionArgs c} (h : sessionArgsAt st c = some a)
+    {t : TokenId} (ht : tokenOf c = some t) : st.tokens t ≠ none := by
+  cases c <;> simp only [tokenOf, Option.some.injEq, reduceCtorEq] at ht <;> subst ht <;>
+    simp only [sessionArgsAt] at h <;> intro hn <;> simp [hn] at h
+
+theorem setKey_ne' {α β : Type} [DecidableEq α] {f : α → β} {k x : α} {v : β} (h : x ≠ k) :
+    setKey f k v x = f x := by
+  simp [setKey, h]
+
+/-- A leave keeps an input it does not hold exclusively, below the counter. -/
+theorem leave_preserves_input {st st' : HostState} {c : Call} {args : SessionArgs c} {ret : CallReturn c}
+    {out : SessionWriteback c args ret} {iid : InputId} (h : sessionLeaveState st c args ret out = some st')
+    (hne : receiverAccess c ≠ .exclusive iid) (hlt : iid < st.nextInputId) : st'.inputs iid = st.inputs iid := by
+  cases c with
+  | newInput _ =>
+    simp only [sessionLeaveState] at h
+    split at h
+    · cases h; dsimp only; exact setKey_ne' (Nat.ne_of_lt hlt)
+    · cases h
+  | inspect _ _ =>
+    cases h; rfl
+  | checkpoint j =>
+    have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
+    rcases out with ⟨inp', rawRet⟩
+    cases ret <;> cases rawRet <;> simp only [sessionLeaveState] at h
+    · split at h <;> cases h; dsimp only; exact setKey_ne' hji
+    · cases h
+    · cases h
+    · split at h <;> cases h; dsimp only; exact setKey_ne' hji
+  | commitCp j tid =>
+    have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
+    cases ret <;> simp only [sessionLeaveState] at h
+    · split at h
+      · split at h <;> cases h; dsimp only; exact setKey_ne' hji
+      · cases h
+    · cases h; dsimp only; exact setKey_ne' hji
+  | rollbackCp j tid =>
+    have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
+    cases ret <;> simp only [sessionLeaveState] at h
+    · split at h
+      · split at h <;> cases h; dsimp only; exact setKey_ne' hji
+      · cases h
+    · cases h; dsimp only; exact setKey_ne' hji
+  | strName j _ _ | numName j _ _ | level j _ | node j _ | declare j _ | flush j
+  | whnfUnder j _ _ _ | inferUnder j _ _ _ | defEqUnder j _ _ _ _ | viewOp j _
+  | releaseMem j | takeRelease j =>
+    have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
+    cases h; dsimp only; exact setKey_ne' hji
+
+/-- A leave keeps a token below the counter that it does not consume. -/
+theorem leave_preserves_token {st st' : HostState} {c : Call} {args : SessionArgs c} {ret : CallReturn c}
+    {out : SessionWriteback c args ret} {t : TokenId} (h : sessionLeaveState st c args ret out = some st')
+    (hne : ∀ i, c ≠ .rollbackCp i t) (hlt : t.1 < st.nextTokenEvent) : st'.tokens t = st.tokens t := by
+  have hfresh : t ≠ (st.nextTokenEvent, 0) := fun he => by rw [he] at hlt; exact Nat.lt_irrefl _ hlt
+  cases c with
+  | newInput _ =>
+    simp only [sessionLeaveState] at h
+    split at h
+    · cases h; rfl
+    · cases h
+  | inspect _ _ => cases h; rfl
+  | checkpoint j =>
+    rcases out with ⟨inp', rawRet⟩
+    cases ret <;> cases rawRet <;> simp only [sessionLeaveState] at h
+    · split at h
+      · rename_i htid
+        cases h; dsimp only; rw [htid]; exact setKey_ne' hfresh
+      · cases h
+    · cases h
+    · cases h
+    · split at h <;> cases h; rfl
+  | commitCp j tid =>
+    cases ret <;> simp only [sessionLeaveState] at h
+    · split at h
+      · split at h <;> cases h; rfl
+      · cases h
+    · cases h; rfl
+  | rollbackCp j tid =>
+    have htt : t ≠ tid := fun he => hne j (by rw [he])
+    cases ret <;> simp only [sessionLeaveState] at h
+    · split at h
+      · split at h <;> cases h; dsimp only; exact setKey_ne' htt
+      · cases h
+    · cases h; dsimp only; exact setKey_ne' htt
+  | strName j _ _ | numName j _ _ | level j _ | node j _ | declare j _ | flush j
+  | whnfUnder j _ _ _ | inferUnder j _ _ _ | defEqUnder j _ _ _ _ | viewOp j _
+  | releaseMem j | takeRelease j =>
+    cases h; rfl
+
+/-- A call entered at `e` is open after every later prefix up to `m` that has no public entry or return of its
+activation. -/
+theorem Run.open_between (r : Run b H) {e m : Nat} {act : Activation r.p} {c : Call} {a : SessionArgs c}
+    (he : r.log[e]? = some ⟨act, .enterABI c a⟩) (hem : e < m) (hm : m ≤ r.log.length)
+    (hno : ∀ x, e < x → x < m → ∀ l, r.log[x]? = some l → l.activation = act → l.isABI = false) :
+    (act, c) ∈ Leap.Statement.OpenCalls (A := sessionABI) (r.log.take m) := by
+  have hel : e < r.log.length := by omega
+  have hsplit : r.log.take m = (r.log.take e ++ [⟨act, .enterABI c a⟩]) ++ (r.log.take m).drop (e + 1) := by
+    rw [List.getElem?_eq_getElem hel] at he
+    have h1 : r.log.take (e + 1) = r.log.take e ++ [⟨act, .enterABI c a⟩] := by
+      rw [List.take_succ_eq_append_getElem hel, Option.some.inj he]
+    have h2 : (r.log.take m).take (e + 1) = r.log.take (e + 1) := by
+      rw [List.take_take]; congr 1; omega
+    calc r.log.take m = (r.log.take m).take (e + 1) ++ (r.log.take m).drop (e + 1) :=
+          (List.take_append_drop _ _).symm
+      _ = _ := by rw [h2, h1]
+  rw [hsplit]
+  refine openCalls_mem_append openCalls_mem_of_enter (fun l hl hact => ?_)
+  obtain ⟨x, hx, hxl⟩ := List.getElem_of_mem hl
+  simp only [List.getElem_drop, List.getElem_take] at hxl
+  simp only [List.length_drop, List.length_take] at hx
+  exact hno (e + 1 + x) (by omega) (by omega) l (by rw [List.getElem?_eq_getElem (by omega), hxl]) hact
+
 end Leap.EndStatement
