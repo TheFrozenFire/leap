@@ -720,4 +720,435 @@ theorem scope_backend.Storage.unpack_src {own : Option InputId} {self : scope_ba
   rw [hp', bind_ok]
   exact scope_backend.Storage.unpack_packed_src hwe hl hn hs hq1 h
 
+/-- A returning twin run of `StorageView::extra_at` is the source's read: the view's own slice below its length,
+the store's arena past it. -/
+theorem scope_backend.StorageView.extra_at_src {own : Option InputId} {self : scope_backend.StorageView}
+    {idx : U32} {q rest : Cursor pureSignature} {r : Array U32 2#usize}
+    (hw : ArenaWF self.storage.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.extra_at self idx).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.extra_at self idx).entry q = ok (r, rest)) :
+    scope_backend.StorageView.extra_at self idx = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.extra_at.eq_body] at h
+  unfold scope_backend.StorageView.extra_at
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  by_cases hlt : i < self.extra.len
+  · replace h := (body_dite_pos hlt).symm.trans h
+    simp only [hlt, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hlt).symm.trans h
+    simp only [hlt, ↓reduceIte]
+    exact scope_backend.Storage.extra_at_slow_src hw hq h
+
+/-- A returning twin run of `StorageView::packed_ref` is the source's read: the view's own slice below its length,
+the store's arena past it. -/
+theorem scope_backend.StorageView.packed_ref_src {own : Option InputId} {self : scope_backend.StorageView}
+    {e : U32} {q rest : Cursor pureSignature} {r : scope_backend.PackedNode}
+    (hw : ArenaWF self.storage.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.packed_ref self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.packed_ref self e).entry q = ok (r, rest)) :
+    scope_backend.StorageView.packed_ref self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.packed_ref.eq_body] at h
+  unfold scope_backend.StorageView.packed_ref
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  by_cases hlt : i < self.packed.len
+  · replace h := (body_dite_pos hlt).symm.trans h
+    simp only [hlt, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hlt).symm.trans h
+    simp only [hlt, ↓reduceIte]
+    exact scope_backend.Storage.packed_ref_slow_src hw hq h
+
+/-- A returning twin run of `Storage::free_slow` is the source's saturated free bound: the tail slot when the
+handle is past the tail base and its entry is non-zero, else the base's search. -/
+theorem scope_backend.Storage.free_slow_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
+    {q rest : Cursor pureSignature} {r : U32}
+    (hw : ArenaWF self.free_bounds)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.free_slow self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow.eq_body] at h
+  unfold scope_backend.Storage.free_slow
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨off1, hoff, h⟩ := body_bind_lift_ok h
+  rw [hoff, bind_ok]
+  cases off1 with
+  | none =>
+    obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+    have hc' : scope_backend.Storage.free_bound_lookup_base self e = ok a :=
+      scope_backend.Storage.free_bound_lookup_base_src hw hq hc
+    rw [hc', bind_ok]
+    exact (body_lift_ok h).1
+  | some off =>
+    dsimp only
+    obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
+    rw [hb, bind_ok]
+    cases b with
+    | none =>
+      obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+      have hc' : scope_backend.Storage.free_bound_lookup_base self e = ok a :=
+        scope_backend.Storage.free_bound_lookup_base_src hw hq hc
+      rw [hc', bind_ok]
+      exact (body_lift_ok h).1
+    | some bound =>
+      dsimp only
+      by_cases hz : (bound != 0#u32) = true
+      · replace h := (body_dite_pos hz).symm.trans h
+        simp only [hz, ↓reduceIte]
+        exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hz).symm.trans h
+        simp only [hz, ↓reduceIte, Bool.false_eq_true]
+        obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+        have hc' : scope_backend.Storage.free_bound_lookup_base self e = ok a :=
+          scope_backend.Storage.free_bound_lookup_base_src hw hq hc
+        rw [hc', bind_ok]
+        exact (body_lift_ok h).1
+
+/-- A returning twin run of `Storage::free_bound_lookup` is the source's lookup: a non-free node at the handle is
+`none`, and a free node past the tail base reads the tail slot, else the base's search. -/
+theorem scope_backend.Storage.free_bound_lookup_src {own : Option InputId} {self : scope_backend.Storage}
+    {e : U32} {q rest : Cursor pureSignature} {r : Option U32}
+    (hw : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.free_bound_lookup self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup.eq_body] at h
+  unfold scope_backend.Storage.free_bound_lookup
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  nth_rewrite 1 [hi]
+  rw [bind_ok]
+  obtain ⟨o, mid, ho, h⟩ := body_bind_ok h
+  have ho' : verified_arena.Arena.try_get
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok o :=
+    arena_try_get_transfer .PackedNode hw.base hq ho
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ ho
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
+  rw [ho', bind_ok]
+  cases o with
+  | none => exact (body_lift_ok h).1
+  | some val =>
+    dsimp only
+    obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+    rw [ha, bind_ok]
+    by_cases hsat : a < scope_backend.FREE_SAT
+    · replace h := (body_dite_pos hsat).symm.trans h
+      simp only [hsat, ↓reduceIte]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hsat).symm.trans h
+      simp only [hsat, ↓reduceIte]
+      obtain ⟨i2, hi2, h⟩ := body_bind_lift_ok h
+      rw [hi2, bind_ok]
+      obtain ⟨off1, hoff, h⟩ := body_bind_lift_ok h
+      rw [hoff, bind_ok]
+      cases off1 with
+      | none => exact scope_backend.Storage.free_bound_lookup_base_src hwfb hq1 h
+      | some offv =>
+        dsimp only
+        obtain ⟨b, hb, h⟩ := body_bind_lift_ok h
+        rw [hb, bind_ok]
+        cases b with
+        | none => exact scope_backend.Storage.free_bound_lookup_base_src hwfb hq1 h
+        | some bound =>
+          dsimp only
+          by_cases hz : (bound != 0#u32) = true
+          · replace h := (body_dite_pos hz).symm.trans h
+            simp only [hz, ↓reduceIte]
+            exact (body_lift_ok h).1
+          · replace h := (body_dite_neg hz).symm.trans h
+            simp only [hz, ↓reduceIte, Bool.false_eq_true]
+            exact scope_backend.Storage.free_bound_lookup_base_src hwfb hq1 h
+
+/-- A returning twin run of `Storage::meta_slow` is the source's metadata for the node: the free value is inline or
+looked up, and the mask tag either names it or reads the wide-mask arena. -/
+theorem scope_backend.Storage.meta_slow_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
+    {p : scope_backend.PackedNode} {q rest : Cursor pureSignature} {r : scope_backend.Meta}
+    (hwp : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_slow self e p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_slow self e p).entry q = ok (r, rest)) :
+    scope_backend.Storage.meta_slow self e p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_slow.eq_body] at h
+  unfold scope_backend.Storage.meta_slow
+  obtain ⟨fi, hfi, h⟩ := body_bind_lift_ok h
+  rw [hfi, bind_ok]
+  by_cases hsat : fi < scope_backend.FREE_SAT
+  · rw [dif_pos hsat] at h
+    simp only [hsat, ↓reduceIte]
+    obtain ⟨fv, hfv, h⟩ := body_bind_lift_ok h
+    rw [hfv, bind_ok]
+    obtain ⟨pl, hpl, h⟩ := body_bind_lift_ok h
+    rw [hpl, bind_ok]
+    obtain ⟨mt, hmt, h⟩ := body_bind_lift_ok h
+    rw [hmt, bind_ok]
+    cases mt with
+    | Inline u => dsimp only at h ⊢; exact (body_lift_ok h).1
+    | AllShort => dsimp only at h ⊢; exact (body_lift_ok h).1
+    | WideMask idx =>
+      dsimp only at h ⊢
+      obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+      rw [hi, bind_ok]
+      obtain ⟨v, mid, hv, h⟩ := body_bind_ok h
+      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
+        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq hv
+      rw [hv', bind_ok]
+      exact (body_lift_ok h).1
+    | WideBound idx =>
+      dsimp only at h ⊢
+      obtain ⟨v, mid, hv, h⟩ := body_bind_ok h
+      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
+        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq hv
+      rw [hv', bind_ok]
+      exact (body_lift_ok h).1
+  · rw [dif_neg hsat] at h
+    simp only [hsat, ↓reduceIte]
+    obtain ⟨o, mid, ho, h⟩ := body_bind_ok h
+    obtain ⟨o1, midA, hl, hexp⟩ := body_bind_ok ho
+    have hl' : scope_backend.Storage.free_bound_lookup self e = ok o1 :=
+      scope_backend.Storage.free_bound_lookup_src hwp hwfb hq hl
+    obtain ⟨pre, hpre⟩ := body_prefix _ _ hl
+    have hq1 : AllReplies (LegalReply pureClosures own) midA := allReplies_suffix (hpre ▸ hq)
+    obtain ⟨-, rfl⟩ := body_lift_ok hexp
+    rw [hl', bind_ok]
+    rw [(body_lift_ok hexp).1, bind_ok]
+    obtain ⟨pl, hpl, h⟩ := body_bind_lift_ok h
+    rw [hpl, bind_ok]
+    obtain ⟨mt, hmt, h⟩ := body_bind_lift_ok h
+    rw [hmt, bind_ok]
+    cases mt with
+    | Inline u => dsimp only at h ⊢; exact (body_lift_ok h).1
+    | AllShort => dsimp only at h ⊢; exact (body_lift_ok h).1
+    | WideMask idx =>
+      dsimp only at h ⊢
+      obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+      rw [hi, bind_ok]
+      obtain ⟨v, mid2, hv, h⟩ := body_bind_ok h
+      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
+        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq1 hv
+      rw [hv', bind_ok]
+      exact (body_lift_ok h).1
+    | WideBound idx =>
+      dsimp only at h ⊢
+      obtain ⟨v, mid2, hv, h⟩ := body_bind_ok h
+      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
+        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq1 hv
+      rw [hv', bind_ok]
+      exact (body_lift_ok h).1
+
+/-- A returning twin run of `Storage::meta_from_packed` is the source's metadata: an inline mask tag builds the
+`Meta` directly, otherwise `meta_slow` decides. -/
+theorem scope_backend.Storage.meta_from_packed_src {own : Option InputId} {self : scope_backend.Storage}
+    {e : U32} {p : scope_backend.PackedNode} {q rest : Cursor pureSignature} {r : scope_backend.Meta}
+    (hwp : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_from_packed self e p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_from_packed self e p).entry q = ok (r, rest)) :
+    scope_backend.Storage.meta_from_packed self e p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_from_packed.eq_body] at h
+  unfold scope_backend.Storage.meta_from_packed
+  obtain ⟨fi, hfi, h⟩ := body_bind_lift_ok h
+  rw [hfi, bind_ok]
+  obtain ⟨wb, hwb, h⟩ := body_bind_lift_ok h
+  rw [hwb, bind_ok]
+  obtain ⟨an, han, h⟩ := body_bind_lift_ok h
+  rw [han, bind_ok]
+  by_cases hz : an = 0#u32
+  · rw [dif_pos hz] at h
+    simp only [hz, ↓reduceIte]
+    by_cases hsat : fi < scope_backend.FREE_SAT
+    · rw [dif_pos hsat] at h
+      simp only [hsat, ↓reduceIte]
+      exact (body_lift_ok h).1
+    · rw [dif_neg hsat] at h
+      simp only [hsat, ↓reduceIte]
+      exact scope_backend.Storage.meta_slow_src hwp hwfb hwm hq h
+  · rw [dif_neg hz] at h
+    simp only [hz, ↓reduceIte]
+    exact scope_backend.Storage.meta_slow_src hwp hwfb hwm hq h
+
+/-- The `try_view_node` closure's `call_once` is `view_packed`. -/
+theorem scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once_src
+    {own : Option InputId} {c : scope_backend.Storage.try_view_node.closure} {p : scope_backend.PackedNode}
+    {q rest : Cursor pureSignature} {r : scope_backend.NodeView}
+    (hw : ArenaWF c.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
+        c p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
+        c p).entry q = ok (r, rest)) :
+    scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once c p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once.eq_body]
+    at h
+  exact scope_backend.Storage.view_packed_src hw hq h
+
+/-- The `try_meta_at` closure's `call_once` is `meta_from_packed` at the closure's own store and handle. -/
+theorem scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once_src
+    {own : Option InputId} {c : scope_backend.Storage.try_meta_at.closure} {p : scope_backend.PackedNode}
+    {q rest : Cursor pureSignature} {r : scope_backend.Meta}
+    (hwp : ArenaWF c.1.packed) (hwfb : ArenaWF c.1.free_bounds) (hwm : ArenaWF c.1.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once
+        c p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once
+        c p).entry q = ok (r, rest)) :
+    scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once c p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once.eq_body]
+    at h
+  exact scope_backend.Storage.meta_from_packed_src hwp hwfb hwm hq h
+
+/-- The `decode_view` closure's `call_once` is `StorageView::extra_at`. -/
+theorem scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once_src
+    {own : Option InputId} {c : scope_backend.StorageView.decode_view.closure} {idx : U32}
+    {q rest : Cursor pureSignature} {r : Array U32 2#usize}
+    (hw : ArenaWF c.storage.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        c idx).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        c idx).entry q = ok (r, rest)) :
+    scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once c idx = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once.eq_body]
+    at h
+  exact scope_backend.StorageView.extra_at_src hw hq h
+
+/-- A returning twin run of `Storage::meta_at` is the source's metadata at the handle. -/
+theorem scope_backend.Storage.meta_at_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
+    {q rest : Cursor pureSignature} {r : scope_backend.Meta}
+    (hwp : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_at self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_at self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.meta_at self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_at.eq_body] at h
+  unfold scope_backend.Storage.meta_at
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
+    arena_index_transfer .PackedNode hwp.base hq hp
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
+  rw [hp', bind_ok]
+  exact scope_backend.Storage.meta_from_packed_src hwp hwfb hwm hq1 h
+
+/-- The `meta_of` closure's `call` is `meta_at`. -/
+theorem scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call_src
+    {own : Option InputId} {c : scope_backend.Storage.meta_of.closure} {e : U32}
+    {q rest : Cursor pureSignature} {r : scope_backend.Meta}
+    (hwp : ArenaWF c.packed) (hwfb : ArenaWF c.free_bounds) (hwm : ArenaWF c.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call
+        c e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call
+        c e).entry q = ok (r, rest)) :
+    scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call c e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call.eq_body]
+    at h
+  exact scope_backend.Storage.meta_at_src hwp hwfb hwm hq h
+
+/-- A returning twin run of `Storage::meta_of` is the source's metadata for the node. -/
+theorem scope_backend.Storage.meta_of_src {own : Option InputId} {self : scope_backend.Storage}
+    {node : expr_ast.Node} {leaf : Bool} {q rest : Cursor pureSignature} {r : Option scope_backend.Meta}
+    (hwp : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of self node leaf).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of self node leaf).entry q = ok (r, rest)) :
+    scope_backend.Storage.meta_of self node leaf = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of.eq_body] at h
+  unfold scope_backend.Storage.meta_of
+  cases node <;> dsimp only at h ⊢
+  all_goals first
+    | exact (body_lift_ok h).1
+    | (obtain ⟨m1, mid1, hc1, h⟩ := body_bind_ok h
+       have hc1' := scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call_src
+         hwp hwfb hwm hq hc1
+       obtain ⟨p1, hp1⟩ := body_prefix _ _ hc1
+       have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hp1 ▸ hq)
+       rw [hc1', bind_ok]
+       first
+       | exact (body_lift_ok h).1
+       | (obtain ⟨m2, mid2, hc2, h⟩ := body_bind_ok h
+          have hc2' := scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call_src
+            hwp hwfb hwm hq1 hc2
+          obtain ⟨p2, hp2⟩ := body_prefix _ _ hc2
+          have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hp2 ▸ hq1)
+          rw [hc2', bind_ok]
+          first
+          | exact (body_lift_ok h).1
+          | (obtain ⟨m3, mid3, hc3, h⟩ := body_bind_ok h
+             have hc3' := scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call_src
+               hwp hwfb hwm hq2 hc3
+             rw [hc3', bind_ok]
+             exact (body_lift_ok h).1)))
+
+/-- A returning twin run of `Storage::push_node_slow` is the source's node push. -/
+theorem scope_backend.Storage.push_node_slow_src {own : Option InputId} {self : scope_backend.Storage}
+    {node : expr_ast.Node} {leaf : Bool} {q rest : Cursor pureSignature}
+    {r : Option U32 × scope_backend.Storage}
+    (hwp : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.push_node_slow self node leaf).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.push_node_slow self node leaf).entry q = ok (r, rest)) :
+    scope_backend.Storage.push_node_slow self node leaf = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.push_node_slow.eq_body] at h
+  unfold scope_backend.Storage.push_node_slow
+  obtain ⟨m, mid, hm, h⟩ := body_bind_ok h
+  have hm' : scope_backend.Storage.meta_of self node leaf = ok m :=
+    scope_backend.Storage.meta_of_src hwp hwfb hwm hq hm
+  obtain ⟨p, hp⟩ := body_prefix _ _ hm
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hp ▸ hq)
+  rw [hm', bind_ok]
+  cases m with
+  | none => exact (body_lift_ok h).1
+  | some val => exact (body_lift_ok h).1
+
+/-- A returning twin run of `StorageView::decode_view` is the source's view of the packed node, at the view's own
+store. -/
+theorem scope_backend.StorageView.decode_view_src {own : Option InputId} {self : scope_backend.StorageView}
+    {p : scope_backend.PackedNode} {q rest : Cursor pureSignature} {r : scope_backend.NodeView}
+    (hw : ArenaWF self.storage.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view self p).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view self p).entry q = ok (r, rest)) :
+    scope_backend.StorageView.decode_view self p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view.eq_body] at h
+  simp only [Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i1621744803.LeapRefinement.Host.Twin.Bodies.L003_7]
+    at h
+  unfold scope_backend.StorageView.decode_view scope_backend.PackedNode.decode_view
+  obtain ⟨pa, pb, pu, kind, flags, rng⟩ := p
+  cases kind <;> dsimp only at h ⊢
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+    have hc' : scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        self pb = ok a :=
+      scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once_src
+        (c := self) hw hq hc
+    rw [hc', bind_ok]
+    exact (body_lift_ok h).1
+  · obtain ⟨a, mid, hc, h⟩ := body_bind_ok h
+    have hc' : scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+        self pb = ok a :=
+      scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once_src
+        (c := self) hw hq hc
+    rw [hc', bind_ok]
+    exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+  · exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
