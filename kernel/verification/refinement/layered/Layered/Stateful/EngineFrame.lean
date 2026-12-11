@@ -469,14 +469,6 @@ theorem engine_source_sort_level_names_frame {rows : U32 → Option env.Decl} {e
     hp.terms hk (keepEngineNames hp hn)
   exact EngineNamesIn.core hf.2 (namesKey_of_eq (Kernel.nbe.Engine.source_sort_level.key_kept _ _ _ _ _ _ h rfl).2)
 
-/-- The name frame of `Engine.sort_level`. -/
-theorem engine_sort_level_names_frame {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
-    {v : nbe.V} {r : core.result.Result U32 nbe.Fail}
-    (hp : EngineTermsPhysOK en) (hk : NamesKeyOK rows en.t (NamesKey.of en))
-    (hn : EngineNamesCore (NamesKey.of en) en)
-    (h : nbe.Engine.sort_level en v = .ok (r, en')) : EngineNamesCore (NamesKey.of en) en' := by
-  sorry
-
 /-! ### Replacing the engine's terms by a prefix extension -/
 
 section TermsUpdate
