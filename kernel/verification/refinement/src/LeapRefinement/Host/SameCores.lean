@@ -197,8 +197,8 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
   let mut keyOf : Std.HashMap Name Expr := {}
   for ((inst, key), n) in cores.toList do
     if inst == `Twin then keyOf := keyOf.insert n key
-  let mut done := 0
-  let mut failed := 0
+  let mut done : Nat := 0
+  let mut failed : Nat := 0
   for c in env.header.moduleData[idx.toNat]!.constNames do
     let some key := keyOf[c]? | continue
     let some gen := cores[(`Generated, key)]? | do
