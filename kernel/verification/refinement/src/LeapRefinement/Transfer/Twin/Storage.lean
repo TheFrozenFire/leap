@@ -127,6 +127,36 @@ theorem storage.Map.entry_src {m : storage.Map env.NameKey U32} {key : env.NameK
     simp only [hb]
     exact storage.Map.overlay_entry_src hfm hq h
 
+/-- A returning pure run of `VacantEntry::insert` on a cursor of legal replies gives the source equation. Its
+`Overlay` arm inserts into the map through `Map::insert` (HostRef's `mapInsert_`); its `Local` arm touches no arena. The
+premise is the overlay map's flat form, which is vacuous on the `Local` arm. -/
+theorem storage.VacantEntry.insert_src {self : storage.VacantEntry env.NameKey U32} {value : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : storage.VacantEntry env.NameKey U32}
+    (hfm : ∀ fm, (match self with
+      | storage.VacantEntry.Local _ => none
+      | storage.VacantEntry.Overlay m _ => m.flat) = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.storage.VacantEntry.insert.NameKey_U32_PairNameKeyU32 self value).eval
+      (Leap.Host.Twin.Body.Kernel.storage.VacantEntry.insert.NameKey_U32_PairNameKeyU32 self value).entry q =
+      ok (r, rest)) :
+    storage.VacantEntry.insert env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone
+      PairNameKeyU32.Insts.Leap_kernelStoragePageRecord self value = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.storage.VacantEntry.insert.NameKey_U32_PairNameKeyU32.eq_body] at h
+  unfold storage.VacantEntry.insert
+  cases self with
+  | Local entry => dsimp only at h ⊢; exact (body_lift_ok h).1
+  | Overlay map key =>
+    dsimp only at h ⊢
+    obtain ⟨map1, mid, hins, h⟩ := body_bind_ok h
+    have hins' : storage.Map.insert env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+        env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone
+        PairNameKeyU32.Insts.Leap_kernelStoragePageRecord map key value = ok map1 :=
+      Leap.Host.Accessors.mapInsert_NameKey_U32_PairNameKeyU32 hfm hq hins
+    rw [hins', bind_ok]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
