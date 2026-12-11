@@ -13423,12 +13423,264 @@ private theorem block_flat_params_mono {a z : parse.Input} {params : alloc.vec.V
     BlockStageParams z (fun _ => .anonymous) params locals P :=
   h.imp fun _ _ hp => ⟨hp.1.mono hx, hp.2.imp (fun _ ht => ⟨ht.1, ht.2.mono hx⟩)⟩
 
+private theorem view_node_returns_of_cell {sc : scope_backend.Storage} {e : U32}
+    {node : expr_ast.Node} (hw : TermStoreWF sc) (cell : termCell sc e.val = some node) :
+    ∃ view, scope_backend.Storage.view_node sc e = .ok view := by
+  rw [termCell_eq, Option.bind_eq_some_iff] at cell
+  obtain ⟨p, hp, hn⟩ := cell
+  have packed : arenaCell sc.packed (UScalar.cast .Usize e).val = some p := by
+    rwa [cast_usize_val]
+  have read : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord sc.packed
+      (UScalar.cast .Usize e) = .ok p := arena_index_of_cell hw.packed packed
+  simp only [scope_backend.Storage.view_node.eq_def, lift, bind_ok, read,
+    scope_backend.Storage.view_packed.eq_def, scope_backend.PackedNode.decode_view.eq_def]
+  cases kind : p.kind <;> simp only [kind] <;> try exact ⟨_, rfl⟩
+  all_goals
+    simp only [packedTerm, kind, Bind.bind, Option.bind_eq_some_iff] at hn
+    obtain ⟨data, extra, v, hv, b, hb, _⟩ := hn
+    have extra' : arenaCell sc.extra (UScalar.cast .Usize p.b).val = some data := by
+      rwa [cast_usize_val]
+    have readExtra : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        ArrayU322.Insts.Leap_kernelStoragePageRecord sc.extra
+        (UScalar.cast .Usize p.b) = .ok data := arena_index_of_cell hw.extra extra'
+    simp only [scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322,
+      scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once,
+      lift, bind_ok, readExtra, Std.Array.index_usize,
+      Std.Array.getElem?_Usize_eq, show (0#usize : Usize).val = 0 from rfl,
+      show (1#usize : Usize).val = 1 from rfl, hv, hb]
+    exact ⟨_, rfl⟩
+
+private theorem gadget_value_returns {cur : parse.Input} {root : U32}
+    (phys : TermsPhysOK cur.t) (hroot : root.val < termLen cur.t.scope) :
+    ∃ view, scope_backend.Storage.view_node cur.t.scope root = .ok view := by
+  obtain ⟨raw, read⟩ := phys.store.terms.decodes root hroot
+  obtain ⟨_, cell⟩ : ∃ n, termCell cur.t.scope root.val = some n := by
+    cases read <;> exact ⟨_, ‹_›⟩
+  exact view_node_returns_of_cell phys.store.terms.store cell
+
+private theorem gadget_resolve_returns {cur : parse.Input} {rows : U32 → Option env.Decl} {text : Str}
+    (phys : RepPhysFailed cur rows) (cached : CachedContextOK cur) (idle : cur.views.current = none)
+    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash cur.views.local = .ok 0#usize)
+    (ht : SpellingText text) :
+    ∃ found, synthetic.resolve cur.env cur.context text = .ok found := by
+  obtain ⟨found, hfound⟩ := nameGet_total phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1 text
+  exact ⟨_, cached.2.2.2 text ht _ (spelling_idle_rows phys.envRows idle localLen hfound)⟩
+
+private theorem gadget_find_call_returns {cur : parse.Input} {rows : U32 → Option env.Decl} {text : Str}
+    (phys : RepPhysFailed cur rows) {found : Option U32}
+    (resolve : synthetic.resolve cur.env cur.context text = .ok found) (binary : Bool) :
+    ∃ o, inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call
+      (cur.env, cur.context, cur.t) (text, binary) = .ok o := by
+  let t := cur.t
+  have child {e c : U32} {n : expr_ast.Node}
+      (bound : e.val < termLen t.scope) (read : termCell t.scope e.val = some n)
+      (mem : c ∈ nodeChildren n) : c.val < termLen t.scope := by
+    obtain ⟨_, raw⟩ := phys.terms.store.terms.decodes e bound
+    obtain ⟨_, sub⟩ := Layered.Check.RawTermDenotes.child_raw raw read mem
+    exact rawTermDenotes_lt phys.terms.store.terms.store sub
+  erw [inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call.eq_def]
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only
+  rw [resolve, bind_ok]
+  cases found with
+  | none => exact ⟨_, rfl⟩
+  | some key =>
+    have lookup := phys.envRows.map key
+    unfold lookupDeclInMap at lookup
+    simp only [env.Environment.impl.decls, bind_ok, alloc.sync.Arc.deref, lookup]
+    cases hit : rows key with
+    | none => exact ⟨_, rfl⟩
+    | some row =>
+      simp only [lift, alloc.sync.Arc.deref, bind_ok]
+      cases kind : row.kind <;> simp only [kind] <;> try exact ⟨_, rfl⟩
+      rename_i value hints
+      split
+      · exact ⟨_, rfl⟩
+      split
+      · exact ⟨_, rfl⟩
+      split
+      · exact ⟨_, rfl⟩
+      rename_i hsize
+      have hlen : row.params.val.length = 1 := by
+        simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hsize
+        exact congrArg UScalar.val hsize
+      obtain ⟨param, hp⟩ := List.length_eq_one_iff.mp hlen
+      have hpSlice : row.params.slice.val = [param] := hp
+      have paramRead : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) row.params 0#usize =
+          .ok param := by
+        simp only [alloc.vec.Vec.index, Slice.index_usize, Slice.getElem?_Usize_eq, hpSlice,
+          show (0#usize : Usize).val = 0 from rfl, List.getElem?_cons_zero]
+      have hvalue := (phys.envHandles key row hit).2
+      rw [kind] at hvalue
+      obtain ⟨head, headRead⟩ := gadget_value_returns phys.terms hvalue
+      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, headRead]
+      cases head <;> try exact ⟨_, rfl⟩
+      rename_i sort body
+      have cell := view_node_spec headRead
+      have sortBound := child hvalue cell (by simp [nodeChildren] : sort ∈ nodeChildren (.Lam sort body))
+      have bodyBound := child hvalue cell (by simp [nodeChildren] : body ∈ nodeChildren (.Lam sort body))
+      obtain ⟨dom, domRead⟩ := gadget_value_returns phys.terms sortBound
+      simp only [domRead, bind_ok]
+      cases dom <;> try exact ⟨_, rfl⟩
+      rename_i l
+      have sortCell := view_node_scalar_cell domRead
+      have hl : l.val < arenaLen cur.t.u.levels := phys.terms.store.terms.levelsIn _ _ sortCell
+      obtain ⟨level, levelCell⟩ := phys.terms.levels.mem.cells _ hl
+      have levelRead : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          level_ast.Univ.Insts.Leap_kernelStoragePageRecord cur.t.u.levels (UScalar.cast .Usize l) =
+          .ok level := arena_index_of_cell phys.terms.levels.mem (by rwa [cast_usize_val])
+      simp only [lift, bind_ok, levelRead]
+      cases level <;> simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] <;> try exact ⟨_, rfl⟩
+      rename_i p
+      simp only [paramRead, bind_ok]
+      split
+      on_goal 2 => exact ⟨none, by simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]⟩
+      simp only [bind_ok, ↓reduceIte]
+      cases binary with
+      | false =>
+        obtain ⟨last, readLast⟩ := gadget_value_returns phys.terms bodyBound
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, readLast]
+        cases last <;> try exact ⟨_, rfl⟩
+        rename_i index
+        by_cases same : index = core.convert.num.FromU32Bool.from false
+        · exact ⟨some key, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
+        · exact ⟨none, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
+      | true =>
+        obtain ⟨middle, midRead⟩ := gadget_value_returns phys.terms bodyBound
+        simp only [↓reduceIte, midRead, bind_ok]
+        cases middle <;> simp only [bind_ok] <;> try exact ⟨_, rfl⟩
+        rename_i domain last
+        have bodyCell := view_node_spec midRead
+        have lastBound := child bodyBound bodyCell (by simp [nodeChildren] :
+          last ∈ nodeChildren (.Lam domain last))
+        obtain ⟨view, readLast⟩ := gadget_value_returns phys.terms lastBound
+        simp only [readLast, bind_ok]
+        cases view <;> try exact ⟨_, rfl⟩
+        rename_i index
+        by_cases same : index = core.convert.num.FromU32Bool.from true
+        · exact ⟨some key, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
+        · exact ⟨none, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
+
+private def CanonicalGadgetRow (r : Model.Row) (binary : Bool) : Prop :=
+  match binary with
+  | false => ∃ p h, r.params = [p] ∧ r.kind = .definition (.lam (.sort (.param p)) (.bound 0)) h
+  | true => ∃ p A h, r.params = [p] ∧
+      r.kind = .definition (.lam (.sort (.param p)) (.lam A (.bound 1))) h
+
+private theorem gadget_row_read {s cur : parse.Input} {k : Model.K} {g : RepGhost}
+    {binary : Bool} {key : U32}
+    (rows : RepRows s k g) (grow : ArenasExtend s cur) (gadget : GadgetOK cur.t g.rows binary key) :
+    ∃ n r, DenotesName cur key n ∧ r ∈ Model.logical k.entries ∧ r.name = n ∧
+      r.unsafeFlag = false ∧ r.partialFlag = false ∧ CanonicalGadgetRow r binary := by
+  obtain ⟨d, value, hints, sort, body, l, p, hit, kind, safe, total, params, atValue, atSort, atLevel,
+    unary, binaryBody⟩ := gadget
+  obtain ⟨r, mem, den⟩ := rows.sound key d hit
+  have den := den.mono grow
+  have safe' := den.unsafeEq.symm.trans safe
+  have total' := den.partialEq.symm.trans total
+  have hmem : r ∈ Model.logical k.entries := List.mem_filter.mpr
+    ⟨mem, by simp only [safe', total', Bool.not_false, Bool.and_self]⟩
+  have keyDen : DenotesName cur key r.name := (rows.envRows.names key d hit) ▸ den.name
+  refine ⟨r.name, r, keyDen, hmem, rfl, safe', total', ?_⟩
+  have hparams := den.params
+  rw [params] at hparams
+  have singleton {params : List Model.Name} (h : List.Forall₂ (DenotesName cur) (p :: []) params) :
+      ∃ nm, params = [nm] ∧ DenotesName cur p nm := by
+    cases h with
+    | cons hP tail =>
+      cases tail
+      exact ⟨_, rfl, hP⟩
+  obtain ⟨p', paramNames, hP⟩ := singleton hparams
+  have sortRead : DenotesTerm cur sort (.sort (.param p')) := .sort atSort (.param atLevel hP)
+  have hkind := den.kind
+  rw [kind] at hkind
+  cases kr : r.kind <;> simp only [kr, DenotesKind] at hkind <;> try contradiction
+  rename_i v hh
+  obtain ⟨valueRead, _⟩ := hkind
+  cases binary
+  · have hresult : DenotesTerm cur value (.lam (.sort (.param p')) (.bound 0)) :=
+      .lam atValue sortRead (.bound (unary rfl))
+    exact ⟨p', hh, paramNames, by rw [kr, DenotesTerm.functional valueRead hresult]⟩
+  · obtain ⟨a, body', atBody, atBound⟩ := binaryBody rfl
+    have openLam {e A B : U32} {tm : Model.Term}
+        (cell : termCell cur.t.scope e.val = some (.Lam A B)) (h : DenotesTerm cur e tm) :
+        ∃ T U, tm = .lam T U ∧ DenotesTerm cur A T ∧ DenotesTerm cur B U := by
+      cases h <;> rename_i eq <;> rw [cell] at eq <;> cases eq
+      exact ⟨_, _, rfl, by assumption, by assumption⟩
+    obtain ⟨_, _, _, _, tail⟩ := openLam atValue valueRead
+    obtain ⟨A, _, _, domain, _⟩ := openLam atBody tail
+    have hresult : DenotesTerm cur value (.lam (.sort (.param p')) (.lam A (.bound 1))) :=
+      .lam atValue sortRead (.lam atBody domain (.bound atBound))
+    exact ⟨p', A, hh, paramNames, by rw [kr, DenotesTerm.functional valueRead hresult]⟩
+
+private theorem front_gadget_names {s cur : parse.Input} {k : Model.K} {g : RepGhost}
+    (rows : RepRows s k g) (grow : ArenasExtend s cur) (phys : RepPhysFailed cur g.rows)
+    (cached : CachedContextOK cur) (idle : cur.views.current = none)
+    (localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash cur.views.local = .ok 0#usize) :
+    ∃ (gadgets : inductive.Gadgets) (unary binary : List Model.Name),
+      inductive.Gadgets.find cur.t cur.env cur.context = .ok gadgets ∧
+      List.Forall₂ (DenotesName cur) (gadgets.unary.val.filterMap id) unary ∧
+      List.Forall₂ (DenotesName cur) (gadgets.binary.val.filterMap id) binary ∧
+      Model.GadgetsOK (Model.logical k.entries) unary binary := by
+  have found {text : Str} (fixed : SpellingText text) (binary : Bool) :=
+    let ⟨_, resolve⟩ := gadget_resolve_returns phys cached idle localLen fixed
+    gadget_find_call_returns phys resolve binary
+  obtain ⟨u0, hu0⟩ := found (text := toStr "outParam")
+    ⟨23, by rw [spellings_val]; rfl⟩ false
+  obtain ⟨u1, hu1⟩ := found (text := toStr "semiOutParam")
+    ⟨24, by rw [spellings_val]; rfl⟩ false
+  obtain ⟨b0, hb0⟩ := found (text := toStr "optParam")
+    ⟨22, by rw [spellings_val]; rfl⟩ true
+  obtain ⟨b1, hb1⟩ := found (text := toStr "autoParam")
+    ⟨20, by rw [spellings_val]; rfl⟩ true
+  obtain ⟨gadgets, read⟩ : ∃ gad, inductive.Gadgets.find cur.t cur.env cur.context = .ok gad := by
+    let fixed : inductive.Gadgets :=
+      ⟨Array.make 2#usize (u0 :: u1 :: []), Array.make 2#usize (b0 :: b1 :: [])⟩
+    refine ⟨fixed, ?_⟩
+    rw [inductive.Gadgets.find.eq_def, hu0, bind_ok, hu1, bind_ok, hb0, bind_ok, hb1, bind_ok]
+  obtain ⟨hU, hB⟩ :=
+    gadgets_find_ok phys.envRows phys.terms.store.terms.store phys.terms.levels.mem read
+  have transfer (binary : Bool) :
+      ∀ keys : List U32, (∀ key ∈ keys, GadgetOK cur.t g.rows binary key) →
+        ∃ names, List.Forall₂ (DenotesName cur) keys names ∧
+          ∀ n ∈ names, ∃ r ∈ Model.logical k.entries, r.name = n ∧ r.unsafeFlag = false ∧ r.partialFlag = false ∧
+            CanonicalGadgetRow r binary := by
+    intro keys
+    induction keys with
+    | nil => intro _; exact ⟨[], .nil, by simp⟩
+    | cons key tail ih =>
+      intro valid
+      obtain ⟨n, r, hname, hrow, hkey, safe, total, shape⟩ :=
+        gadget_row_read rows grow (valid key List.mem_cons_self)
+      obtain ⟨ns, rel, sound⟩ := ih (fun key mem => valid key (List.mem_cons_of_mem _ mem))
+      refine ⟨n :: ns, .cons hname rel, ?_⟩
+      intro m hm
+      rcases List.mem_cons.mp hm with rfl | hm
+      · exact ⟨r, hrow, hkey, safe, total, shape⟩
+      · exact sound m hm
+  obtain ⟨unary, uNames, uRows⟩ := transfer false (gadgets.unary.val.filterMap id) (by
+    intro key mem
+    obtain ⟨o, ho, keyEq⟩ := List.mem_filterMap.mp mem
+    change o = some key at keyEq
+    exact hU key (keyEq ▸ ho))
+  obtain ⟨binary, bNames, bRows⟩ := transfer true (gadgets.binary.val.filterMap id) (by
+    intro key mem
+    obtain ⟨o, ho, keyEq⟩ := List.mem_filterMap.mp mem
+    change o = some key at keyEq
+    exact hB key (keyEq ▸ ho))
+  exact ⟨gadgets, unary, binary, read, uNames, bNames, uRows, bRows⟩
+
 /-- S0's gadget observation supplies the layout of the canonical gadgets before generation. -/
 private theorem block_flat_front_gadgets {s₁ cur : parse.Input} {k : Model.K}
     {g : RepGhost} {ctr : Nat} {checks : nbe.Store}
     (hrep : Rep s₁ k g ctr) (h : BlockStageInv s₁ k g ctr List.nil cur checks) :
     ∃ unary binary, BlockStageGadgets cur unary binary ∧ GadgetsOK (logical k.entries) unary binary := by
-  sorry
+  obtain ⟨gadgets, unary, binary, found, uNames, bNames, checked⟩ :=
+    front_gadget_names hrep.2.2.2.1 h.arenas h.phys h.context
+      h.marks.views.current h.marks.views.localMap.1
+  exact ⟨unary, binary, ⟨gadgets, found, uNames, bNames⟩, checked⟩
 
 private theorem block_param_bounds {s : parse.Input} {params : alloc.vec.Vec U32}
     {locals : alloc.vec.Vec (U32 × Option U32)} {P : List OpenBinderT} {priv : Nat → Model.Name}
