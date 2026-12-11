@@ -151,18 +151,18 @@ calibrated=$(calibrate)
 counters > "$work/before"
 steal > "$work/steal-before"
 sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null
-start=$(date +%s)
 status=0
+# The build's window (bench/window.py: wall time, counters over the build's processes, CPU time, disk reads).
 XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$out/peak PSS=$out/pss.json SAMPLER=$repo/bench/cgroup-anon-peak.py \
   PEAKPY=$repo/bench/memory-census/peak.py LOG=$out/build.out DIR=$project \
-  /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c '
+  python3 -B "$repo/bench/window.py" "$out/window.json" /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c '
     python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
     (cd "$DIR" && exec taskset -c 0-7 "$@") > "$LOG" 2>&1 & build=$!
     (if sudo -n true 2>/dev/null; then exec sudo -n python3 -B "$PEAKPY" "$build"; else exec python3 -B "$PEAKPY" "$build"; fi) > "$PSS" & pss=$!
     wait "$build"; status=$?
     kill "$sampler"; wait "$sampler" "$pss" || true
     exit "$status"' _ "${build[@]}" || status=$?
-wall=$(( $(date +%s) - start ))
+wall=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["wallSeconds"])' "$out/window.json")
 counters > "$work/after"
 steal > "$work/steal-after"
 calibrated="$calibrated $(calibrate)"
@@ -177,7 +177,7 @@ peak = [int(x) for x in (out / 'peak').read_text().split()]
 read = lambda p: {k: int(v) for k, v in (l.split() for l in Path(p).read_text().splitlines())}
 a, b = read(before), read(after)
 (out / 'result.json').write_text(json.dumps({
-    'side': side, 'shape': shape, 'revision': revision, 'mathlib': mathlib, 'exit': int(status), 'wallSeconds': int(wall),
+    'side': side, 'shape': shape, 'revision': revision, 'mathlib': mathlib, 'exit': int(status), 'wallSeconds': float(wall), 'window': json.loads((out / 'window.json').read_text()),
     'peakCgroup': peak[0], 'peakCgroupPrivate': peak[6], 'peakCgroupShmem': peak[7], 'peakCgroupMapped': peak[8],
     'peakPss': json.loads((out / 'pss.json').read_text())['peakPss'],
     'machine': {'cpu': cpu, 'cores': len([l for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('processor')])},
