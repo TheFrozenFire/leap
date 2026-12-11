@@ -268,14 +268,10 @@ partial def proveBody (inst? : Option Name) (P : Expr) (siteMap? : Option (Std.H
     unless gs.isEmpty do throwError "lift failed for {B}"
   else if c == ``Body.read then
     let k := B.getArg! 1
+    let [sub] ← applyConst g ``Body.ReadsWithin.read | throwError "read split failed for {B}"
     match siteMap? with
-    | some siteMap =>
-      let pk ← lookupSiteProof siteMap k
-      let gs ← g.apply (← mkAppM ``Body.ReadsWithin.read #[pk])
-      unless gs.isEmpty do throwError "read failed for {B}"
-    | none =>
-      let [sub] ← applyConst g ``Body.ReadsWithin.read | throwError "read split failed for {B}"
-      proveSiteProp sub
+    | some siteMap => sub.assign (← lookupSiteProof siteMap k)
+    | none => proveSiteProp sub
   else if c == ``Body.mk then
     if (← observing? (do let [] ← applyConst g ``Body.ReadsWithin.done_const | throwError "")).isSome then return
     if let some sub ← observing? (do
@@ -342,14 +338,10 @@ partial def proveMember (inst? : Option Name) (P : Expr) (siteMap? : Option (Std
     unless gs.isEmpty do throwError "local lift failed for {M}"
   else if c == ``MBody.read then
     let k := M.getArg! 4
+    let [sub] ← applyConst g ``MBody.ReadsWithin.read | throwError "local read split failed for {M}"
     match siteMap? with
-    | some siteMap =>
-      let pk ← lookupSiteProof siteMap k
-      let gs ← g.apply (← mkAppM ``MBody.ReadsWithin.read #[pk])
-      unless gs.isEmpty do throwError "local read failed for {M}"
-    | none =>
-      let [sub] ← applyConst g ``MBody.ReadsWithin.read | throwError "local read split failed for {M}"
-      proveSiteProp sub
+    | some siteMap => sub.assign (← lookupSiteProof siteMap k)
+    | none => proveSiteProp sub
   else if c == ``MBody.call then
     let gs ← applyConst g ``MBody.ReadsWithin.call
     unless gs.isEmpty do throwError "local call failed for {M}"
