@@ -1747,6 +1747,12 @@ theorem block {I : Type} {In Out : I → Type} {GM : ∀ i, In i → MBody Gener
     (i₀ : I) (x₀ : In i₀) : Body.SameHistories (Body.mutual GM i₀ x₀) ((Body.mutual TM i₀ x₀).expand op) :=
   (Body.SameHistories.mutual_of_equiv h i₀ x₀).trans (Body.expand_mutual TM i₀ x₀ op).symm
 
+/-- A family over `Fin (n + 1)` from its first member and the rest. -/
+theorem fin_succ {n : Nat} {P : Fin (n + 1) → Prop} (h0 : P 0) (hs : ∀ i, P i.succ) : ∀ i, P i :=
+  Fin.cases (motive := P) h0 hs
+
+theorem fin_zero {P : Fin 0 → Prop} : ∀ i, P i := fun i => i.elim0
+
 end Body.Same
 
 namespace MBody.Same
@@ -1779,6 +1785,20 @@ theorem ofBody_bind {G₁ : MBody Generated.signature I In Out α} {G₂ : α �
     (h₁ : MBody.Equiv G₁ (MBody.ofBody B₁)) (h₂ : ∀ v, MBody.Equiv (G₂ v) (MBody.ofBody (B₂ v))) :
     MBody.Equiv (G₁.bind G₂) (MBody.ofBody (B₁.bind B₂)) :=
   (MBody.Equiv.bind h₁ h₂).trans (MBody.Equiv.ofBody_bind B₁ B₂).symm
+
+/-- At a cut read, the operation's body against the local body it reads in. -/
+theorem read_struct {k : σ.Site} {a : σ.Arg k} {G : MBody Generated.signature I In Out (σ.Reply k)}
+    (h : MBody.Equiv G (MBody.ofBody (op k a))) : MBody.Equiv G ((MBody.ofBody (Body.read k a)).expand op) :=
+  h.trans (MBody.Same.ofBody (Body.Same.read k a))
+
+theorem ofBody_dite {c : Prop} [Decidable c] {Gt : c → MBody Generated.signature I In Out α}
+    {Ge : ¬c → MBody Generated.signature I In Out α} {Bt : c → Body Generated.signature α}
+    {Be : ¬c → Body Generated.signature α} (ht : ∀ h, MBody.Equiv (Gt h) (MBody.ofBody (Bt h)))
+    (he : ∀ h, MBody.Equiv (Ge h) (MBody.ofBody (Be h))) :
+    MBody.Equiv (dite c Gt Ge) (MBody.ofBody (I := I) (In := In) (Out := Out) (dite c Bt Be)) := by
+  by_cases h : c
+  · simp only [h, ↓reduceDIte]; exact ht h
+  · simp only [h, ↓reduceDIte]; exact he h
 
 end MBody.Same
 
