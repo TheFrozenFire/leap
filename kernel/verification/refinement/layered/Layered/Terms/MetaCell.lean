@@ -303,7 +303,7 @@ theorem CellMetaOK.meta_at {L : verified_arena.Arena level_ast.Univ} {s : scope_
       cases Result.ok_injective h
       obtain ⟨hcl, hmk⟩ := classify_spec hks
       have hnmax : p.rng ≠ core.num.U16.MAX := fun hmax => (hm.wideBound hmax).1 hz
-      refine ⟨⟨?_, fun _ => hm.short hnmax, fun hmax => absurd hmax hnmax, fun _ => ?_, hcl,
+      refine ⟨⟨?_, fun _ => hm.short hnmax, fun hmax => absurd hmax hnmax, fun hmax => absurd hmax hnmax, fun _ => ?_, hcl,
         fun hk => ⟨hnmax, hmk hk⟩⟩, fun hf0 => hm.poly (by simpa using hf0)⟩
       · rw [core.convert.num.FromU32U8.from_val_eq]; exact hm.freeInline hlt
       · rcases hm.mask hnmax with hu | ⟨-, hmk'⟩ | ⟨hnz, -⟩
