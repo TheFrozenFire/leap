@@ -1020,4 +1020,25 @@ theorem scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnc
     at h
   exact scope_backend.StorageView.extra_at_src hw hq h
 
+/-- A returning twin run of `Storage::meta_at` is the source's metadata at the handle. -/
+theorem scope_backend.Storage.meta_at_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
+    {q rest : Cursor pureSignature} {r : scope_backend.Meta}
+    (hwp : ArenaWF self.packed) (hwfb : ArenaWF self.free_bounds) (hwm : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_at self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_at self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.meta_at self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_at.eq_body] at h
+  unfold scope_backend.Storage.meta_at
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
+    arena_index_transfer .PackedNode hwp.base hq hp
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
+  rw [hp', bind_ok]
+  exact scope_backend.Storage.meta_from_packed_src hwp hwfb hwm hq1 h
+
 end Leap.Host.Transfer
