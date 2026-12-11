@@ -1,7 +1,6 @@
 import LeapRefinement.Transfer.Twin.DeclarationM4
 import LeapRefinement.Transfer.Twin.StringSchemaM4
 import LeapRefinement.Transfer.Twin.Error
-import LeapRefinement.Transfer.Twin.Error
 import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 import Layered.Check.InstallFrame
 
@@ -771,7 +770,7 @@ theorem parse.Input.check_universe_scope_idle_of_params_src
     replace legal := allReplies_suffix (pre ▸ legal)
     obtain ⟨_, emptyScope, run⟩ := body_bind_lift_ok run
     rw [emptyScope, bind_ok]
-    have nextCore := params_within_fast_install_core scopeSource
+    have nextCore := Layered.Check.params_within_fast_install_core scopeSource
     have views : next.views = s.views := nextCore.2.2.2.2.2.2.2.1
     obtain ⟨⟨checked, final⟩, _, exprRun, run⟩ := body_bind_ok run
     have exprSource := parse.Input.check_uninterpreted_expr_idle_src
