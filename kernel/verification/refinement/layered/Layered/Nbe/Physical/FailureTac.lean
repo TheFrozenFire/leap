@@ -186,6 +186,39 @@ theorem heartbeat_err {en en' : nbe.Engine} {u : nbe.Fail}
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact fail_from_diag_plain hf
 
+/-- `charge_probe_err` over the twin's pure core: its heartbeat (a poll site) enters through
+`heartbeat_errP`. -/
+private theorem charge_probe_errP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+    {en en' : nbe.Engine} {u : nbe.Fail}
+    (hq : AllReplies (LegalReply c o) q)
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (.Err u, en')) :
+    EngineFailurePlain en' := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
+  obtain ⟨⟨r1, en1⟩, q1, hhbT, h⟩ := body_bind_ok h
+  obtain ⟨h, -⟩ := body_lift_ok h
+  cases r1 with
+  | Err e1 =>
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact heartbeat_errP hq (bodyAt_of hhbT)
+  | Ok _ =>
+    change (match en1.probe with
+      | none => ok (core.result.Result.Ok (), en1)
+      | some left => _) = ok (.Err u, en') at h
+    cases hp : en1.probe with
+    | none => rw [hp] at h; cases Result.ok_injective h
+    | some left =>
+      rw [hp] at h
+      by_cases h0 : left = 0#u32
+      · simp only [h0, ↓reduceIte] at h
+        obtain ⟨d, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨u1, en2⟩, hf, h⟩ := bind_eq_ok h
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact fail_from_diag_plain hf
+      · simp only [h0, ↓reduceIte] at h
+        obtain ⟨i, -, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+
 /-- `charge_probe` refuses only with a plain error: an exhausted step budget or argument probe. -/
 theorem charge_probe_err {en en' : nbe.Engine} {u : nbe.Fail}
     (h : nbe.Engine.charge_probe en = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
