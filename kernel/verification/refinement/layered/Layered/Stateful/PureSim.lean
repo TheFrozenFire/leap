@@ -34,7 +34,7 @@ namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check Layered.Session
 open Leap.Host Leap.Host.PureRun
-open Leap.Host.Occurrence (Body)
+open Leap.Host.Occurrence (Body MBody)
 open Leap.Host.Transfer (ArcReplyOK)
 
 /-- The draws' invariant over a host state's checkpoint events and the per-input owner counters: the owner of each of
@@ -1539,6 +1539,152 @@ theorem simple_rollback_step {draws draws' : Draws} {pre post : SimpleState} {ev
       (SimpleReplies.draws_sub replies) hin htids (Model.Step.rollback hkMarks)
       hrep' hmarks rfl ht hrestored
 
+private theorem failedQueryLoopRun {s : parse.Input}
+    {iter : core.slice.iter.Iter U32} {params : alloc.vec.Vec U32} {query : parse.query.Query} {n : Usize}
+    {q rest : Cursor pureSignature}
+    {out : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input}
+    (hfailed : s.transaction_failed = true)
+    (hrun : (Twin.Body.Kernel.parse.query.Input.query_loop0 iter s params query n).eval
+      (Twin.Body.Kernel.parse.query.Input.query_loop0 iter s params query n).entry q = .ok (out, rest)) :
+    ∃ err, out = (.Err err, s) := by
+  unfold Twin.Body.Kernel.parse.query.Input.query_loop0 at hrun
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (args : core.slice.iter.Iter U32 × parse.Input × alloc.vec.Vec U32 ×
+      parse.query.Query × Usize) _ result _ =>
+      args.2.1.transaction_failed = true → ∃ err, result = (.Err err, args.2.1))
+    _ ?_ () (iter, s, params, query, n) q out rest hrun hfailed
+  intro _ args calls ih start result tail run fail
+  obtain ⟨it, state, params, qry, fuel⟩ := args
+  dsimp only at run fail ⊢
+  obtain ⟨⟨item, it'⟩, _, afterNext⟩ := bind_lift_ok run
+  cases item with
+  | some nameId =>
+    dsimp only at afterNext
+    obtain ⟨next, mid, _, afterName⟩ := bind_body_ok afterNext
+    cases next with
+    | Ok value =>
+      dsimp only at afterName
+      exact ih _ _ _ _ _ (MBody.evalWith_call_ok afterName) fail
+    | Err err =>
+      dsimp only at afterName
+      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok afterName
+      exact ⟨err, (Result.ok_injective h).symm⟩
+  | none =>
+    dsimp only at afterNext
+    obtain ⟨shape, mid, shapeRun, afterShape⟩ := MBody.evalWith_bind_ok afterNext
+    have shapeRefusal : match (generalizing := false) shape with
+        | .inr (.inr output) => ∃ err, output = (.Err err, state)
+        | _ => True := by
+      cases qry with
+      | Whnf e | Infer e =>
+        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok shapeRun
+        cases Result.ok_injective h
+        trivial
+      | DefEq a b =>
+        obtain ⟨aValid, qa, _, afterA⟩ := bind_body_ok shapeRun
+        cases aValid with
+        | Err err =>
+          dsimp only at afterA
+          obtain ⟨h, _⟩ := MBody.evalWith_lift_ok afterA
+          cases Result.ok_injective h
+          exact ⟨err, rfl⟩
+        | Ok u =>
+          dsimp only at afterA
+          obtain ⟨bValid, qb, _, afterB⟩ := bind_body_ok afterA
+          obtain ⟨h, _⟩ := MBody.evalWith_lift_ok afterB
+          cases bValid with
+          | Ok v =>
+            cases Result.ok_injective h
+            trivial
+          | Err err =>
+            cases Result.ok_injective h
+            exact ⟨err, rfl⟩
+    obtain ⟨validated, mid', validateRun, afterValidate⟩ := MBody.evalWith_bind_ok afterShape
+    have validationRefusal : match (generalizing := false) validated with
+        | .inr output => ∃ err, output = (.Err err, state)
+        | _ => True := by
+      cases shape with
+      | inr selected =>
+        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok validateRun
+        cases Result.ok_injective h
+        cases validated <;> exact shapeRefusal
+      | inl selected =>
+        obtain ⟨valid, mid'', _, afterExpr⟩ := bind_body_ok validateRun
+        obtain ⟨h, _⟩ := MBody.evalWith_lift_ok afterExpr
+        cases valid with
+        | Ok u =>
+          cases Result.ok_injective h
+          trivial
+        | Err err =>
+          cases Result.ok_injective h
+          exact ⟨err, rfl⟩
+    cases validated with
+    | inr vals =>
+      obtain ⟨err, hv⟩ := validationRefusal
+      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok afterValidate
+      exact ⟨err, (Result.ok_injective h).symm.trans hv⟩
+    | inl vals =>
+      dsimp only at afterValidate
+      obtain ⟨⟨fl, sFl⟩, mid'', flushRun, afterFlush⟩ := bind_body_ok afterValidate
+      obtain ⟨err, hr, hs⟩ := failedFlushRun fail flushRun
+      subst fl
+      subst sFl
+      dsimp only at afterFlush
+      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok afterFlush
+      exact ⟨err, (Result.ok_injective h).symm⟩
+
+private theorem failedQueryRun {s : parse.Input} {params : alloc.vec.Vec U32}
+    {query : parse.query.Query} {n : Usize} {q rest : Cursor pureSignature}
+    {out : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input}
+    (hfailed : s.transaction_failed = true)
+    (hrun : (Twin.Body.Kernel.parse.query.Input.query s params query n).eval
+      (Twin.Body.Kernel.parse.query.Input.query s params query n).entry q = .ok (out, rest)) :
+    ∃ err, out = (.Err err, s) := by
+  unfold Twin.Body.Kernel.parse.query.Input.query at hrun
+  obtain ⟨iter, _, loop⟩ := body_bind_lift_ok hrun
+  exact failedQueryLoopRun hfailed loop
+
+private theorem failedQueryEntryRun {α : Type} {s out : parse.Input}
+    {params : alloc.vec.Vec U32} {query : parse.query.Query} {n : Usize} {q rest : Cursor pureSignature}
+    {r : core.result.Result α (error_ast.Error error.Diagnostic)}
+    {finish : (core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) →
+      Result (core.result.Result α (error_ast.Error error.Diagnostic) × parse.Input)}
+    (hfailed : s.transaction_failed = true)
+    (hrun : ((Twin.Body.Kernel.parse.query.Input.query s params query n).bind fun x => Body.lift (finish x)).eval
+      ((Twin.Body.Kernel.parse.query.Input.query s params query n).bind fun x => Body.lift (finish x)).entry q
+      = .ok ((r, out), rest))
+    (hfinish : ∀ err, finish (.Err err, s) = .ok (.Err err, s)) :
+    ∃ err, r = .Err err ∧ out = s := by
+  obtain ⟨p, _, queryRun, tailRun⟩ := body_bind_ok hrun
+  obtain ⟨err, hp⟩ := failedQueryRun hfailed queryRun
+  subst p
+  obtain ⟨h, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
+  rw [hfinish] at h
+  obtain ⟨hr, ho⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨err, hr.symm, ho.symm⟩
+
+private theorem readQueryParams {inp : parse.Input} {rows : U32 → Option env.Decl}
+    {raw : List U32} {ps : List Model.Name} (hp : RepPhysFailed inp rows)
+    (h : List.Forall₂ (DenotesName inp) raw ps) :
+    raw.mapM (meaningOfInput inp).name = some ps := by
+  induction h with
+  | nil => rfl
+  | cons h _ ih =>
+    simp [List.mapM_cons, (meaningOfInput_name_iff hp).2 h, ih]
+
+private theorem modelQueryRefused (k : Model.K) : ∃ q, Model.Step k (.query q) .err k := by
+  let q := Model.Query.whnf List.nil (.sort .zero) 0
+  exact ⟨q, Model.Step.refusedBefore _ (Or.inl ⟨q, rfl⟩)⟩
+
+private theorem queryInput_resolved {st : HostState} {iid : InputId} {inp : parse.Input}
+    {ps : List U32} {h : ps.length ≤ Usize.max}
+    (resolved : (st.inputs iid).bind (fun x => if ht : ps.length ≤ Usize.max
+      then some (⟨x, ht⟩ : Subtype (fun _ : parse.Input => ps.length ≤ Usize.max)) else none) = some ⟨inp, h⟩) :
+    st.inputs iid = some inp := by
+  obtain ⟨x, hx, hr⟩ := Option.bind_eq_some_iff.mp resolved
+  simp only [dite_eq_left h, Option.some.injEq, Subtype.mk.injEq] at hr
+  simpa only [hr] using hx
+
 /-- end §1.3 (A), m1a §6.5: a `whnfUnder` step, given the pure-run query simulation `whnf_under_simP`. The bookkeeping around it:
 the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
 step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
@@ -1553,7 +1699,63 @@ theorem simple_whnf_step_of_P {draws draws' : Draws} {pre post : SimpleState} {e
     (hcall : ev.call = .whnfUnder iid ps e n)
     (hP : type_of% @whnf_under_simP) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
-  sorry
+  obtain ⟨c, ret⟩ := ev
+  change c = .whnfUnder iid ps e n at hcall
+  subst c
+  obtain ⟨⟨inp, hps⟩, q, out, staged, resolved, ran, replies, leave⟩ := hstep
+  change parse.Input at out
+  intro hst hproj hsim hms hdraw
+  rw [← hproj] at resolved leave
+  have hin : hst.inputs iid = some inp := queryInput_resolved resolved
+  have hleave : some (hst.toSimple.updateInput iid out) = some post := leave
+  have hrun : BodyRun (Twin.Body.Kernel.parse.query.Input.whnf_under inp (u32Vec ps hps) e n) q
+      ([] : Cursor pureSignature) (ret, out) := by
+    simpa only [BodyRun, List.append_nil, pureSessionProgram, pureSessionImpl,
+      Occurrence.BodyImplementation.implementation, simplePack, SimpleOutput] using ran
+  have hrep := hsim.liveInv iid inp hin
+  have postSim : WhnfSimPost inp (k iid) (g iid) (ctr iid) (u32Vec ps hps) e n ret out := by
+    by_cases hfail : (k iid).failed = true
+    · have failed : RepFailed inp (k iid) (g iid) (ctr iid) := by simpa [hfail] using hrep
+      simp only [BodyRun, List.append_nil, Twin.Body.Kernel.parse.query.Input.whnf_under] at hrun
+      obtain ⟨err, hr, ho⟩ := failedQueryEntryRun failed.1 hrun (fun _ => rfl)
+      subst ret
+      subst out
+      exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
+        fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+  obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
+  cases ret with
+  | Err err =>
+    obtain ⟨⟨query, hmodel⟩, hp, hf⟩ := herr err rfl
+    have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+      ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
+        standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro d h; cases h)⟩
+    have hrep' : if nextK.failed then RepFailed out nextK nextG (ctr iid) else Rep out nextK nextG (ctr iid) := by
+      cases he : nextK.failed
+      · simpa [he] using hp he
+      · simpa [he] using hf he
+    refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+      hin rfl rfl trivial invNext hrep' hmarks hext ?_ trivial trivial trivial
+    intro i
+    simpa [ModelEventSim, Call.targetInput] using (show ∃ q, Model.Step (k iid) (.query q) .err nextK from ⟨query, hmodel⟩)
+  | Ok output =>
+    obtain ⟨params, term, answer, hp, _, hterm, hans, hmodel, hrep'⟩ := hok output rfl
+    have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+      ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
+        standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro d h; cases h)⟩
+    have hp' := hrep'.2.2.1.core
+    refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+      hin rfl rfl trivial invNext (by simpa [hrep'.2.1] using hrep') hmarks hext ?_ trivial trivial trivial
+    intro i
+    have hmeaning : stepMeaningPost msPre (updateHostInput hst iid out) iid = meaningOfInput out := by
+      have he := congrFun (updateHostInput_meaning (iid := iid) (out := out) hms) iid
+      simpa using he
+    simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+      Nat.not_succ_le_self, hmeaning]
+    have hparams : (u32Vec ps hps).val = ps := alloc.vec.Vec.from_val _ _
+    rw [hparams] at hp
+    exact ⟨params, term, answer, readQueryParams hp' hp,
+      (meaningOfInput_term_iff hp').2 hterm, (meaningOfInput_term_iff hp').2 hans, hmodel, trivial⟩
 
 /-- end §1.3 (A), m1a §6.5: a `whnfUnder` step of the simple host. -/
 theorem simple_whnf_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
@@ -1578,7 +1780,63 @@ theorem simple_infer_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
     (hcall : ev.call = .inferUnder iid ps e n)
     (hP : type_of% @infer_under_simP) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
-  sorry
+  obtain ⟨c, ret⟩ := ev
+  change c = .inferUnder iid ps e n at hcall
+  subst c
+  obtain ⟨⟨inp, hps⟩, q, out, staged, resolved, ran, replies, leave⟩ := hstep
+  change parse.Input at out
+  intro hst hproj hsim hms hdraw
+  rw [← hproj] at resolved leave
+  have hin : hst.inputs iid = some inp := queryInput_resolved resolved
+  have hleave : some (hst.toSimple.updateInput iid out) = some post := leave
+  have hrun : BodyRun (Twin.Body.Kernel.parse.query.Input.infer_under inp (u32Vec ps hps) e n) q
+      ([] : Cursor pureSignature) (ret, out) := by
+    simpa only [BodyRun, List.append_nil, pureSessionProgram, pureSessionImpl,
+      Occurrence.BodyImplementation.implementation, simplePack, SimpleOutput] using ran
+  have hrep := hsim.liveInv iid inp hin
+  have postSim : InferSimPost inp (k iid) (g iid) (ctr iid) (u32Vec ps hps) e n ret out := by
+    by_cases hfail : (k iid).failed = true
+    · have failed : RepFailed inp (k iid) (g iid) (ctr iid) := by simpa [hfail] using hrep
+      simp only [BodyRun, List.append_nil, Twin.Body.Kernel.parse.query.Input.infer_under] at hrun
+      obtain ⟨err, hr, ho⟩ := failedQueryEntryRun failed.1 hrun (fun _ => rfl)
+      subst ret
+      subst out
+      exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
+        fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+  obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
+  cases ret with
+  | Err err =>
+    obtain ⟨⟨query, hmodel⟩, hp, hf⟩ := herr err rfl
+    have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+      ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
+        standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro d h; cases h)⟩
+    have hrep' : if nextK.failed then RepFailed out nextK nextG (ctr iid) else Rep out nextK nextG (ctr iid) := by
+      cases he : nextK.failed
+      · simpa [he] using hp he
+      · simpa [he] using hf he
+    refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+      hin rfl rfl trivial invNext hrep' hmarks hext ?_ trivial trivial trivial
+    intro i
+    simpa [ModelEventSim, Call.targetInput] using (show ∃ q, Model.Step (k iid) (.query q) .err nextK from ⟨query, hmodel⟩)
+  | Ok output =>
+    obtain ⟨params, term, answer, hp, _, hterm, hans, hmodel, hrep'⟩ := hok output rfl
+    have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+      ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
+        standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro d h; cases h)⟩
+    have hp' := hrep'.2.2.1.core
+    refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+      hin rfl rfl trivial invNext (by simpa [hrep'.2.1] using hrep') hmarks hext ?_ trivial trivial trivial
+    intro i
+    have hmeaning : stepMeaningPost msPre (updateHostInput hst iid out) iid = meaningOfInput out := by
+      have he := congrFun (updateHostInput_meaning (iid := iid) (out := out) hms) iid
+      simpa using he
+    simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+      Nat.not_succ_le_self, hmeaning]
+    have hparams : (u32Vec ps hps).val = ps := alloc.vec.Vec.from_val _ _
+    rw [hparams] at hp
+    exact ⟨params, term, answer, readQueryParams hp' hp,
+      (meaningOfInput_term_iff hp').2 hterm, (meaningOfInput_term_iff hp').2 hans, hmodel, trivial⟩
 
 /-- end §1.3 (A), m1a §6.5: a `inferUnder` step of the simple host. -/
 theorem simple_infer_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
@@ -1603,7 +1861,63 @@ theorem simple_defEq_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
     (hcall : ev.call = .defEqUnder iid ps a b n)
     (hP : type_of% @is_def_eq_under_simP) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
-  sorry
+  obtain ⟨c, ret⟩ := ev
+  change c = .defEqUnder iid ps a b n at hcall
+  subst c
+  obtain ⟨⟨inp, hps⟩, q, out, staged, resolved, ran, replies, leave⟩ := hstep
+  change parse.Input at out
+  intro hst hproj hsim hms hdraw
+  rw [← hproj] at resolved leave
+  have hin : hst.inputs iid = some inp := queryInput_resolved resolved
+  have hleave : some (hst.toSimple.updateInput iid out) = some post := leave
+  have hrun : BodyRun (Twin.Body.Kernel.parse.query.Input.is_def_eq_under inp (u32Vec ps hps) a b n) q
+      ([] : Cursor pureSignature) (ret, out) := by
+    simpa only [BodyRun, List.append_nil, pureSessionProgram, pureSessionImpl,
+      Occurrence.BodyImplementation.implementation, simplePack, SimpleOutput] using ran
+  have hrep := hsim.liveInv iid inp hin
+  have postSim : DefEqSimPost inp (k iid) (g iid) (ctr iid) (u32Vec ps hps) a b n ret out := by
+    by_cases hfail : (k iid).failed = true
+    · have failed : RepFailed inp (k iid) (g iid) (ctr iid) := by simpa [hfail] using hrep
+      simp only [BodyRun, List.append_nil, Twin.Body.Kernel.parse.query.Input.is_def_eq_under] at hrun
+      obtain ⟨err, hr, ho⟩ := failedQueryEntryRun failed.1 hrun (fun _ => rfl)
+      subst ret
+      subst out
+      exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
+        fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+  obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
+  cases ret with
+  | Err err =>
+    obtain ⟨⟨query, hmodel⟩, hp, hf⟩ := herr err rfl
+    have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+      ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
+        standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro d h; cases h)⟩
+    have hrep' : if nextK.failed then RepFailed out nextK nextG (ctr iid) else Rep out nextK nextG (ctr iid) := by
+      cases he : nextK.failed
+      · simpa [he] using hp he
+      · simpa [he] using hf he
+    refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+      hin rfl rfl trivial invNext hrep' hmarks hext ?_ trivial trivial trivial
+    intro i
+    simpa [ModelEventSim, Call.targetInput] using (show ∃ q, Model.Step (k iid) (.query q) .err nextK from ⟨query, hmodel⟩)
+  | Ok output =>
+    obtain ⟨params, lhs, rhs, hp, _, hleft, hright, hmodel, hrep'⟩ := hok output rfl
+    have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
+      ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
+        standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro d h; cases h)⟩
+    have hp' := hrep'.2.2.1.core
+    refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
+      hin rfl rfl trivial invNext (by simpa [hrep'.2.1] using hrep') hmarks hext ?_ trivial trivial trivial
+    intro i
+    have hmeaning : stepMeaningPost msPre (updateHostInput hst iid out) iid = meaningOfInput out := by
+      have he := congrFun (updateHostInput_meaning (iid := iid) (out := out) hms) iid
+      simpa using he
+    simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+      Nat.not_succ_le_self, hmeaning]
+    have hparams : (u32Vec ps hps).val = ps := alloc.vec.Vec.from_val _ _
+    rw [hparams] at hp
+    exact ⟨params, lhs, rhs, readQueryParams hp' hp,
+      (meaningOfInput_term_iff hp').2 hleft, (meaningOfInput_term_iff hp').2 hright, hmodel, trivial⟩
 
 /-- end §1.3 (A), m1a §6.5: a `defEqUnder` step of the simple host. -/
 theorem simple_defEq_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
