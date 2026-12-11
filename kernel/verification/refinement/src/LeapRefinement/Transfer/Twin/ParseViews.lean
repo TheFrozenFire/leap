@@ -326,6 +326,25 @@ theorem parse.views.Input.spelling_src {self : parse.Input} {text : Str} {own : 
       simp only [hiv, ↓reduceIte, Bool.false_eq_true]
       exact (body_lift_ok h).1
 
+/-- The display fallback looks up the captured name in the minted-name map. -/
+theorem parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOptionShared0U32.call_once_src
+    {c : parse.views.Input.display.closure} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Option U32}
+    (hfm : ∀ fm, c.1.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOptionShared0U32.call_once
+        c ()).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOptionShared0U32.call_once
+        c ()).entry q = ok (r, rest)) :
+    parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOptionShared0U32.call_once c () = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOptionShared0U32.call_once.eq_body]
+    at h
+  change storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord c.1 c.2 = ok r
+  exact Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hfm hq h
+
 end Leap.Host.Transfer
 
 end
