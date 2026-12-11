@@ -638,8 +638,7 @@ impl<'e> ToMonoCtx<'e> {
         if let Some(cached) = self.const_cache.get(&native_name) {
             return Ok(cached.clone());
         }
-        let old_exp = rt.elab().m.exporting();
-        rt.elab().m.set_exporting(self.checked_env.exporting());
+        let saved_view = rt.elab().m.enter_view(self.checked_env.exporting());
         let ctor_info = match rt.elab().m.find(native_name) {
             Some(info) => match &info.kind {
                 ConstKind::Ctor { induct, nparams, .. } => Some((*induct, *nparams as usize)),
@@ -647,7 +646,7 @@ impl<'e> ToMonoCtx<'e> {
             },
             None => None,
         };
-        rt.elab().m.set_exporting(old_exp);
+        rt.elab().m.leave_view(saved_view);
 
         let entry = if let Some((induct_native, num_params)) = ctor_info {
             let induct_lean = syntax::lean_name_owned(&mut rt.host, induct_native);
@@ -1533,13 +1532,12 @@ impl<'e> ToMonoCtx<'e> {
                 }
                 let result_ty = self.to_mono_type(rt, cases.result_type())?;
                 let native_tn = syntax::native_name_ref(&mut rt.host, tn);
-                let old_exp = rt.elab().m.exporting();
-                rt.elab().m.set_exporting(self.checked_env.exporting());
+                let saved_view = rt.elab().m.enter_view(self.checked_env.exporting());
                 let is_induct = matches!(
                     rt.elab().m.find(native_tn).map(|i| &i.kind),
                     Some(ConstKind::Induct { .. })
                 );
-                rt.elab().m.set_exporting(old_exp);
+                rt.elab().m.leave_view(saved_view);
                 if !is_induct {
                     return Err(MonoErr::Bail);
                 }
@@ -1786,8 +1784,7 @@ impl<'a> ExtractClosedCtx<'a> {
             return Ok(true);
         }
         let native_name = syntax::native_name_ref(&mut rt.host, name);
-        let old_exp = rt.elab().m.exporting();
-        rt.elab().m.set_exporting(self.exporting);
+        let saved_view = rt.elab().m.enter_view(self.exporting);
         let const_ok = {
             let m = &rt.elab().m;
             match m.find(native_name) {
@@ -1799,7 +1796,7 @@ impl<'a> ExtractClosedCtx<'a> {
                 None => true,
             }
         };
-        rt.elab().m.set_exporting(old_exp);
+        rt.elab().m.leave_view(saved_view);
         if !const_ok {
             return Ok(false);
         }

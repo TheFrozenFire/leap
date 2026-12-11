@@ -3017,21 +3017,10 @@ impl<'a> SimpRunner<'a> {
                 ));
             } else if let Some(ld) = self.overlay.find_let(arg_fv.fvar_id()) {
                 let lv = ld.value().to_owned();
-                if let LcnfLetValueView::Const(cc) = lv.borrow().view() {
-                    let Some(is_ctor) = env::is_ctor_in_env(rt, self.env.borrow(), cc.decl_name())? else {
-                        return Err(SimpErr::BailToLean);
-                    };
-                    if is_ctor {
-                        return Err(SimpErr::BailToLean);
-                    }
-                    let local_opt = if self.phase == 0 {
-                        env::compiler::lookup_base_decl_in_env(rt, self.env.borrow(), cc.decl_name())?
-                    } else {
-                        env::compiler::lookup_mono_decl_in_env(rt, self.env.borrow(), cc.decl_name())?
-                    };
-                    if local_opt.and_then(|o| o.borrow().get().map(|_| ())).is_none() {
-                        return Err(SimpErr::BailToLean);
-                    }
+                // `inline` of a let-bound constant: Lean's `inlineCandidate?` checks it against the current module's
+                // declarations (`getLocalDecl?`) and reports a constructor or a non-local declaration.
+                if let LcnfLetValueView::Const(_) = lv.borrow().view() {
+                    return Err(SimpErr::BailToLean);
                 }
                 owned_e = Some(lv);
             } else {

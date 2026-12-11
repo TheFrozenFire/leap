@@ -613,6 +613,30 @@ impl<'a> ToLcnfRunner<'a> {
         }
     }
 
+    /// The matcher `decl_name`'s arity, `MatcherInfo` and alternatives' parameter counts (`MatcherInfo.altNumParams`), or
+    /// none when it is not a matcher: from the native table, else from the environment as Lean's `Meta.getMatcherInfo?`
+    /// reads it, since Lean code adds matchers (`to_additive`'s and `to_dual`'s translations) that the table takes only
+    /// once the code's frame ends.
+    fn matcher<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, decl_name: NativeName) -> ToR<Option<(usize, Obj<lean::MatcherInfo>, Obj<lean_rt::view::Array<lean_rt::view::Nat>>)>> {
+        if let Some(mi) = rt.elab().m.info().matchers.get(&decl_name).cloned() {
+            let arity = (mi.num_params + 1 + mi.num_discrs) as usize + mi.alt_num_params.len();
+            let info = super::records::matcher_info(rt, &mi)?;
+            let alt_params = Obj::array_of(mi.alt_num_params.iter().map(|&n| Obj::of_u64(n.into())));
+            return Ok(Some((arity, info, alt_params)));
+        }
+        let names = &rt.elab().m.st_ref().names;
+        if !matches!(names.part(decl_name), crate::name::Part::Str(s) if names.sym_str(s).starts_with("match_")) {
+            return Ok(None);
+        }
+        let name = syntax::lean_name_owned(&mut rt.host, decl_name);
+        let found = lean_rt::calls::get_matcher_info_core(rt, self.env.clone(), name)?;
+        let Some(info) = found.borrow().get().map(|i| i.to_owned()) else { return Ok(None) };
+        let arity = lean_rt::calls::matcher_arity(rt, info.borrow())?;
+        let Some(arity) = arity.borrow().small() else { return Err(ToLcnfErr::BailToLean) };
+        let alt_params = lean_rt::calls::matcher_alt_num_params(rt, info.clone())?;
+        Ok(Some((arity as usize, info, alt_params)))
+    }
+
     fn const_flags<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, decl_name: NativeName) -> ToR<u8> {
         if let Some(f) = env::to_lcnf_flags_get(rt, decl_name) {
             return Ok(f);
@@ -1499,7 +1523,7 @@ impl<'a> ToLcnfRunner<'a> {
 
     fn eta_reduce_implicit<C: Core>(rt: &mut Rt<MetaHost<C>>, e: Expr) -> Expr {
         if let E::Lam(bn, bi, d, b) = rt.elab().m.st_ref().get(e)
-            && matches!(bi, BI::Implicit | BI::StrictImplicit | BI::Inst)
+            && bi == BI::Implicit
         {
             let b2 = Self::eta_reduce_implicit(rt, b);
             if let E::App(f, a) = rt.elab().m.st_ref().get(b2)
@@ -1556,9 +1580,7 @@ impl<'a> ToLcnfRunner<'a> {
             return Ok(Some(rt.elab().m.st().apps(c, &args)));
         }
         // 2. inlineMatcher
-        let matcher_info = rt.elab().m.info().matchers.get(&decl_name).cloned();
-        if let Some(mi) = matcher_info {
-            let arity = (mi.num_params + 1 + mi.num_discrs) as usize + mi.alt_num_params.len();
+        if let Some((arity, info, alt_params)) = self.matcher(rt, decl_name)? {
             if args.len() < arity {
                 return Ok(Some(self.eta_expand_n(rt, e, arity - args.len())?));
             }
@@ -1567,8 +1589,6 @@ impl<'a> ToLcnfRunner<'a> {
             let name = syntax::lean_name_owned(&mut rt.host, decl_name);
             let us: SmallVec<[Level; 4]> = rt.elab().m.st_ref().lv.list_get(us_id).iter().copied().collect();
             let levels = Obj::list_of(us.iter().map(|&u| handles::level(&mut rt.host, u)));
-            let info = super::records::matcher_info(rt, &mi)?;
-            let alt_params = Obj::array_of(mi.alt_num_params.iter().map(|&n| Obj::of_u64(n.into())));
             let matcher_args = Obj::array_of(args[..arity].iter().map(|&a| boundary::lean_expr(&mut rt.host, a)));
             let source_ctx = rt.elab().m.lctx();
             let lctx = super::state::lean_lctx(rt, source_ctx)?;
@@ -2579,9 +2599,8 @@ lean_rt::prim! {
         let names = LcnfTypeNames::new(&mut rt.elab().m);
         let special = SpecialNames::new(&mut rt.elab().m);
         let old_lctx = rt.elab().m.lctx();
-        let old_exp = rt.elab().m.exporting();
         rt.elab().m.set_lctx(Ctx(0));
-        rt.elab().m.set_exporting(exporting);
+        let saved_view = rt.elab().m.enter_view(exporting);
 
         let mut runner = ToLcnfRunner {
             c_ctx,
@@ -2620,7 +2639,7 @@ lean_rt::prim! {
         })();
 
         rt.elab().m.set_lctx(old_lctx);
-        rt.elab().m.set_exporting(old_exp);
+        rt.elab().m.leave_view(saved_view);
 
         match res {
             Ok(code) => {
@@ -2726,8 +2745,7 @@ lean_rt::prim! {
 
         let unsafe_rec_name = rt.elab().m.st().names.str(native_decl_name, "_unsafe_rec");
         let (info_type, info_value, lparams, safe) = {
-            let old_exp = rt.elab().m.exporting();
-            rt.elab().m.set_exporting(exporting);
+            let saved_view = rt.elab().m.enter_view(exporting);
             let out = (|| {
                 let m = &rt.elab().m;
                 let info = m.find(unsafe_rec_name).or_else(|| m.find(native_decl_name))?;
@@ -2750,7 +2768,7 @@ lean_rt::prim! {
                 };
                 Some((ty, val, lps, safe))
             })();
-            rt.elab().m.set_exporting(old_exp);
+            rt.elab().m.leave_view(saved_view);
             match out {
                 Some(x) => x,
                 None => return rt.fallback_fn((decl_name_arg, c_ctx, c_st, core_ctx, core_st, w)),
@@ -2774,9 +2792,8 @@ lean_rt::prim! {
         let names = LcnfTypeNames::new(&mut rt.elab().m);
         let special = SpecialNames::new(&mut rt.elab().m);
         let old_lctx = rt.elab().m.lctx();
-        let old_exp = rt.elab().m.exporting();
         rt.elab().m.set_lctx(Ctx(0));
-        rt.elab().m.set_exporting(exporting);
+        let saved_view = rt.elab().m.enter_view(exporting);
 
         let mut fresh = 0;
         let prep: ToR<(Expr, Expr)> = (|| {
@@ -2791,12 +2808,12 @@ lean_rt::prim! {
             Ok(x) => x,
             Err(ToLcnfErr::Trap(t)) => {
                 rt.elab().m.set_lctx(old_lctx);
-                rt.elab().m.set_exporting(old_exp);
+                rt.elab().m.leave_view(saved_view);
                 return Err(t);
             }
             Err(_) => {
                 rt.elab().m.set_lctx(old_lctx);
-                rt.elab().m.set_exporting(old_exp);
+                rt.elab().m.leave_view(saved_view);
                 return rt.fallback_fn((decl_name_arg, c_ctx, c_st, core_ctx, core_st, w));
             }
         };
@@ -2840,7 +2857,7 @@ lean_rt::prim! {
         })();
 
         rt.elab().m.set_lctx(old_lctx);
-        rt.elab().m.set_exporting(old_exp);
+        rt.elab().m.leave_view(saved_view);
 
         match res {
             Ok(code) => {
