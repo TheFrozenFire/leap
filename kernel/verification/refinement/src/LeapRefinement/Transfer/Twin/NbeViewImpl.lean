@@ -160,6 +160,48 @@ theorem
   unfold nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
   exact nbe.View.impl.extra_src hw hq h
 
+/-- A returning pure run of `Engine::binds_unused` on a cursor of legal replies gives the source equation: the value's
+shape decides, and the two `Pi`/`LamType` arms read `View::mask` on the terms storage. -/
+theorem nbe.Engine.binds_unused_src {self : nbe.Engine} {p : nbe.V} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool × nbe.Engine}
+    (hp : ∀ v : nbe.View, nbe.Engine.view self = ok v → ArenaWF v.t.scope.packed)
+    (hwm : ∀ v : nbe.View, nbe.Engine.view self = ok v → ArenaWF v.t.scope.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.binds_unused self p).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.binds_unused self p).entry q = ok (r, rest)) :
+    nbe.Engine.binds_unused self p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.binds_unused.eq_body] at h
+  unfold nbe.Engine.binds_unused
+  obtain ⟨a0, h0, h⟩ := body_bind_lift_ok h
+  nth_rewrite 1 [h0]
+  simp only [bind_ok]
+  obtain ⟨a1, h1, h⟩ := body_bind_lift_ok h
+  nth_rewrite 1 [h1]
+  simp only [bind_ok]
+  cases a1 with
+  | Neutral x y => exact (body_lift_ok h).1
+  | Lam x y z => exact (body_lift_ok h).1
+  | Pi x y z =>
+    dsimp only at h ⊢
+    obtain ⟨a2, h2, h⟩ := body_bind_lift_ok h
+    rw [h2, bind_ok]
+    obtain ⟨a3, mid3, hm, h⟩ := body_bind_ok h
+    have hm' : nbe.View.mask a2 z = ok a3 := nbe.View.mask_src (hp a2 h2) (hwm a2 h2) hq hm
+    rw [hm', bind_ok]
+    exact (body_lift_ok h).1
+  | LamType x y z =>
+    dsimp only at h ⊢
+    obtain ⟨a2, h2, h⟩ := body_bind_lift_ok h
+    rw [h2, bind_ok]
+    obtain ⟨a3, mid3, hm, h⟩ := body_bind_ok h
+    have hm' : nbe.View.mask a2 z = ok a3 := nbe.View.mask_src (hp a2 h2) (hwm a2 h2) hq hm
+    rw [hm', bind_ok]
+    exact (body_lift_ok h).1
+  | «Sort» x => exact (body_lift_ok h).1
+  | Nat x => exact (body_lift_ok h).1
+  | Str x => exact (body_lift_ok h).1
+  | Unused => exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
