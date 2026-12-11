@@ -12,624 +12,624 @@ open Aeneas Aeneas.Std Result Kernel Leap.Statement Leap.Host.Generated
 namespace TwinLower
 
 def vecCapacity_level (v : PureSite.Arg (PureSite.vecCapacity (.level : PureVecKind))) :=
-  pureSourceCall (PureSite.vecCapacity (.level : PureVecKind)) v
+  alloc.vec.Vec.capacity alloc.alloc.Global v
 
 def vecCapacity_name (v : PureSite.Arg (PureSite.vecCapacity (.name : PureVecKind))) :=
-  pureSourceCall (PureSite.vecCapacity (.name : PureVecKind)) v
+  alloc.vec.Vec.capacity alloc.alloc.Global v
 
 def vecCapacity_nameKey (v : PureSite.Arg (PureSite.vecCapacity (.nameKey : PureVecKind))) :=
-  pureSourceCall (PureSite.vecCapacity (.nameKey : PureVecKind)) v
+  alloc.vec.Vec.capacity alloc.alloc.Global v
 
 def vecCapacity_packed (v : PureSite.Arg (PureSite.vecCapacity (.packed : PureVecKind))) :=
-  pureSourceCall (PureSite.vecCapacity (.packed : PureVecKind)) v
+  alloc.vec.Vec.capacity alloc.alloc.Global v
 
 def vecCapacity_pair (v : PureSite.Arg (PureSite.vecCapacity (.pair : PureVecKind))) :=
-  pureSourceCall (PureSite.vecCapacity (.pair : PureVecKind)) v
+  alloc.vec.Vec.capacity alloc.alloc.Global v
 
 def vecCapacity_levelArgs (v : PureSite.Arg (PureSite.vecCapacity (.levelArgs : PureVecKind))) :=
-  pureSourceCall (PureSite.vecCapacity (.levelArgs : PureVecKind)) v
+  alloc.vec.Vec.capacity alloc.alloc.Global v
 
 def vecCapacity_wideMasks (v : PureSite.Arg (PureSite.vecCapacity (.wideMasks : PureVecKind))) :=
-  pureSourceCall (PureSite.vecCapacity (.wideMasks : PureVecKind)) v
+  alloc.vec.Vec.capacity alloc.alloc.Global v
 
 def vecCapacity_nats (v : PureSite.Arg (PureSite.vecCapacity (.nats : PureVecKind))) :=
-  pureSourceCall (PureSite.vecCapacity (.nats : PureVecKind)) v
+  alloc.vec.Vec.capacity alloc.alloc.Global v
 
 def vecCapacity_strs (v : PureSite.Arg (PureSite.vecCapacity (.strs : PureVecKind))) :=
-  pureSourceCall (PureSite.vecCapacity (.strs : PureVecKind)) v
+  alloc.vec.Vec.capacity alloc.alloc.Global v
 
 def mapCapacity_hintTail (m : PureSite.Arg (PureSite.mapCapacity (.hintTail : PureMapKind))) :=
-  pureSourceCall (PureSite.mapCapacity (.hintTail : PureMapKind)) m
+  std.collections.hash.map.HashMap.capacity m
 
 def mapCapacity_cache (m : PureSite.Arg (PureSite.mapCapacity (.cache : PureMapKind))) :=
-  pureSourceCall (PureSite.mapCapacity (.cache : PureMapKind)) m
+  std.collections.hash.map.HashMap.capacity m
 
 def storeSize (s : PureSite.Arg PureSite.storeSize) :=
-  pureSourceCall PureSite.storeSize s
+  nbe.Store.size s
 
 def nextCheckpoint (a : PureSite.Arg PureSite.nextCheckpoint) :=
-  pureSourceCall PureSite.nextCheckpoint a
+  parse.transaction.next_checkpoint a
 
 def checkersRun (c) (w) :=
-  pureSourceCall PureSite.checkersRun (c, w)
+  parse.checkers.Checkers.run c w
 
 def handleWait (h : PureSite.Arg PureSite.handleWait) :=
-  pureSourceCall PureSite.handleWait h
+  parse.checkers.Handle.wait h
 
 def claimRange (qs) (id) :=
-  pureSourceCall PureSite.claimRange (qs, id)
+  parse.claim_range qs id
 
 def claimQueueNew (v : PureSite.Arg PureSite.claimQueueNew) :=
-  pureSourceCall PureSite.claimQueueNew v
+  std.sync.poison.mutex.Mutex.new v
 
 def catchWorker_workerCursor (s) (o) (f) :=
-  pureSourceCall (PureSite.catchWorker (.workerCursor : CatchKind)) (s, o, f)
+  parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f
 
 def catchWorker_workerShared (s) (o) (f) :=
-  pureSourceCall (PureSite.catchWorker (.workerShared : CatchKind)) (s, o, f)
+  parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f
 
 def catchWorker_recheck (s) (o) (f) :=
-  pureSourceCall (PureSite.catchWorker (.recheck : CatchKind)) (s, o, f)
+  parse.catch_worker parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore s o f
 
 def stagedCreate (p : PureSite.Arg PureSite.stagedCreate) :=
-  pureSourceCall PureSite.stagedCreate p
+  snapshot.Staged.create p
 
 def bufNew (n) (f) :=
-  pureSourceCall PureSite.bufNew (n, f)
+  alloc.io.buffered.bufwriter.BufWriter.with_capacity std.fs.File.Insts.CoreIoWriteWrite n f
 
 def bufWriteAll (w) (bs) :=
-  pureSourceCall PureSite.bufWriteAll (w, bs)
+  alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.write_all std.fs.File.Insts.CoreIoWriteWrite w bs
 
 def bufStreamPosition (w : PureSite.Arg PureSite.bufStreamPosition) :=
-  pureSourceCall PureSite.bufStreamPosition w
+  alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.stream_position std.fs.File.Insts.CoreIoWriteWrite std.fs.File.Insts.CoreIoSeekSeek w
 
 def bufSeek (w) (s) :=
-  pureSourceCall PureSite.bufSeek (w, s)
+  alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoSeekSeek.seek std.fs.File.Insts.CoreIoWriteWrite std.fs.File.Insts.CoreIoSeekSeek w s
 
 def bufFlush (w : PureSite.Arg PureSite.bufFlush) :=
-  pureSourceCall PureSite.bufFlush w
+  alloc.io.buffered.bufwriter.BufWriter.Insts.CoreIoWriteWrite.flush std.fs.File.Insts.CoreIoWriteWrite w
 
 def bufIntoInner (w : PureSite.Arg PureSite.bufIntoInner) :=
-  pureSourceCall PureSite.bufIntoInner w
+  alloc.io.buffered.bufwriter.BufWriter.into_inner std.fs.File.Insts.CoreIoWriteWrite w
 
 def fileSyncAll (f : PureSite.Arg PureSite.fileSyncAll) :=
-  pureSourceCall PureSite.fileSyncAll f
+  std.fs.File.sync_all f
 
 def fsRename (a) (b) :=
-  pureSourceCall PureSite.fsRename (a, b)
+  std.fs.rename (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) (Shared0T.Insts.CoreConvertAsRef std.path.Path.Insts.CoreConvertAsRefPath) a b
 
 def fsRemoveFile (p : PureSite.Arg PureSite.fsRemoveFile) :=
-  pureSourceCall PureSite.fsRemoveFile p
+  std.fs.remove_file (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) p
 
 def mappedAligned (s : PureSite.Arg PureSite.mappedAligned) :=
-  pureSourceCall PureSite.mappedAligned s
+  flat.mapped.aligned s
 
 def arcGetMut_levelInterner (a : PureSite.Arg (PureSite.arcGetMut (.levelInterner : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.levelInterner : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_levelBase (a : PureSite.Arg (PureSite.arcGetMut (.levelBase : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.levelBase : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_nameBase (a : PureSite.Arg (PureSite.arcGetMut (.nameBase : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.nameBase : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_nameKeyBase (a : PureSite.Arg (PureSite.arcGetMut (.nameKeyBase : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.nameKeyBase : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_declMap (a : PureSite.Arg (PureSite.arcGetMut (.declMap : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.declMap : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_nameMap (a : PureSite.Arg (PureSite.arcGetMut (.nameMap : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.nameMap : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_packedBase (a : PureSite.Arg (PureSite.arcGetMut (.packedBase : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.packedBase : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_pairBase (a : PureSite.Arg (PureSite.arcGetMut (.pairBase : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.pairBase : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_levelArgsBase (a : PureSite.Arg (PureSite.arcGetMut (.levelArgsBase : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.levelArgsBase : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_wideMasksBase (a : PureSite.Arg (PureSite.arcGetMut (.wideMasksBase : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.wideMasksBase : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_natsBase (a : PureSite.Arg (PureSite.arcGetMut (.natsBase : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.natsBase : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_strsBase (a : PureSite.Arg (PureSite.arcGetMut (.strsBase : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.strsBase : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_hintMap (a : PureSite.Arg (PureSite.arcGetMut (.hintMap : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.hintMap : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_flatLevel (a : PureSite.Arg (PureSite.arcGetMut (.flatLevel : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.flatLevel : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_flatDecl (a : PureSite.Arg (PureSite.arcGetMut (.flatDecl : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.flatDecl : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_flatName (a : PureSite.Arg (PureSite.arcGetMut (.flatName : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.flatName : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_flatU32 (a : PureSite.Arg (PureSite.arcGetMut (.flatU32 : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.flatU32 : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_flatNameKey (a : PureSite.Arg (PureSite.arcGetMut (.flatNameKey : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.flatNameKey : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_flatNativeModule (a : PureSite.Arg (PureSite.arcGetMut (.flatNativeModule : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.flatNativeModule : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_flatArtifact (a : PureSite.Arg (PureSite.arcGetMut (.flatArtifact : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.flatArtifact : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 def arcGetMut_flatCopies (a : PureSite.Arg (PureSite.arcGetMut (.flatCopies : PureArcKind))) :=
-  pureSourceCall (PureSite.arcGetMut (.flatCopies : PureArcKind)) a
+  alloc.sync.Arc.get_mut alloc.alloc.Global a
 
 -- A placeholder until the fine reference-counting rows exist: the lifted source call.
 def arcStrongCount_flatLevel (a : PureSite.Arg (PureSite.arcStrongCount (.flatLevel : PureFlatMapKind))) :=
-  pureSourceCall (PureSite.arcStrongCount (.flatLevel : PureFlatMapKind)) a
+  alloc.sync.Arc.strong_count alloc.alloc.Global a
 
 -- A placeholder until the fine reference-counting rows exist: the lifted source call.
 def arcStrongCount_flatDecl (a : PureSite.Arg (PureSite.arcStrongCount (.flatDecl : PureFlatMapKind))) :=
-  pureSourceCall (PureSite.arcStrongCount (.flatDecl : PureFlatMapKind)) a
+  alloc.sync.Arc.strong_count alloc.alloc.Global a
 
 -- A placeholder until the fine reference-counting rows exist: the lifted source call.
 def arcStrongCount_flatName (a : PureSite.Arg (PureSite.arcStrongCount (.flatName : PureFlatMapKind))) :=
-  pureSourceCall (PureSite.arcStrongCount (.flatName : PureFlatMapKind)) a
+  alloc.sync.Arc.strong_count alloc.alloc.Global a
 
 -- A placeholder until the fine reference-counting rows exist: the lifted source call.
 def arcStrongCount_flatU32 (a : PureSite.Arg (PureSite.arcStrongCount (.flatU32 : PureFlatMapKind))) :=
-  pureSourceCall (PureSite.arcStrongCount (.flatU32 : PureFlatMapKind)) a
+  alloc.sync.Arc.strong_count alloc.alloc.Global a
 
 -- A placeholder until the fine reference-counting rows exist: the lifted source call.
 def arcStrongCount_flatNameKey (a : PureSite.Arg (PureSite.arcStrongCount (.flatNameKey : PureFlatMapKind))) :=
-  pureSourceCall (PureSite.arcStrongCount (.flatNameKey : PureFlatMapKind)) a
+  alloc.sync.Arc.strong_count alloc.alloc.Global a
 
 -- A placeholder until the fine reference-counting rows exist: the lifted source call.
 def arcStrongCount_flatNativeModule (a : PureSite.Arg (PureSite.arcStrongCount (.flatNativeModule : PureFlatMapKind))) :=
-  pureSourceCall (PureSite.arcStrongCount (.flatNativeModule : PureFlatMapKind)) a
+  alloc.sync.Arc.strong_count alloc.alloc.Global a
 
 -- A placeholder until the fine reference-counting rows exist: the lifted source call.
 def arcStrongCount_flatArtifact (a : PureSite.Arg (PureSite.arcStrongCount (.flatArtifact : PureFlatMapKind))) :=
-  pureSourceCall (PureSite.arcStrongCount (.flatArtifact : PureFlatMapKind)) a
+  alloc.sync.Arc.strong_count alloc.alloc.Global a
 
 -- A placeholder until the fine reference-counting rows exist: the lifted source call.
 def arcStrongCount_flatCopies (a : PureSite.Arg (PureSite.arcStrongCount (.flatCopies : PureFlatMapKind))) :=
-  pureSourceCall (PureSite.arcStrongCount (.flatCopies : PureFlatMapKind)) a
+  alloc.sync.Arc.strong_count alloc.alloc.Global a
 
 -- A placeholder until the fine reference-counting rows exist: the lifted source call.
 def arcPtrEqImage (a) (b) :=
-  pureSourceCall PureSite.arcPtrEqImage (a, b)
+  alloc.sync.Arc.ptr_eq alloc.alloc.Global a b
 
 def pagesNew_ArrayU322 (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.ArrayU322 : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.ArrayU322 : PageRecordKind).record img len
 
 def pagesNew_PairArcStrU32 (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.PairArcStrU32 : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.PairArcStrU32 : PageRecordKind).record img len
 
 def pagesNew_PairNameKeyU32 (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.PairNameKeyU32 : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.PairNameKeyU32 : PageRecordKind).record img len
 
 def pagesNew_PairU32ArcDecl (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.PairU32ArcDecl : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.PairU32ArcDecl : PageRecordKind).record img len
 
 def pagesNew_PairU32ArcInstalled (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.PairU32ArcInstalled : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.PairU32ArcInstalled : PageRecordKind).record img len
 
 def pagesNew_PairU32ArcStr (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.PairU32ArcStr : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.PairU32ArcStr : PageRecordKind).record img len
 
 def pagesNew_PairU32U32 (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.PairU32U32 : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.PairU32U32 : PageRecordKind).record img len
 
 def pagesNew_PairU32VecU32 (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.PairU32VecU32 : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.PairU32VecU32 : PageRecordKind).record img len
 
 def pagesNew_PairUnivU32 (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.PairUnivU32 : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.PairUnivU32 : PageRecordKind).record img len
 
 def pagesNew_U32 (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.U32 : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.U32 : PageRecordKind).record img len
 
 def pagesNew_U64 (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.U64 : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.U64 : PageRecordKind).record img len
 
 def pagesNew_ArcBigUint (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.ArcBigUint : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.ArcBigUint : PageRecordKind).record img len
 
 def pagesNew_ArcStr (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.ArcStr : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.ArcStr : PageRecordKind).record img len
 
 def pagesNew_ArcString (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.ArcString : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.ArcString : PageRecordKind).record img len
 
 def pagesNew_VecU32 (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.VecU32 : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.VecU32 : PageRecordKind).record img len
 
 def pagesNew_VecU64 (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.VecU64 : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.VecU64 : PageRecordKind).record img len
 
 def pagesNew_OptionArcStr (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.OptionArcStr : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.OptionArcStr : PageRecordKind).record img len
 
 def pagesNew_NameKey (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.NameKey : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.NameKey : PageRecordKind).record img len
 
 def pagesNew_Univ (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.Univ : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.Univ : PageRecordKind).record img len
 
 def pagesNew_PackedNode (img) (len) :=
-  pureSourceCall (PureSite.pagesNew (.PackedNode : PageRecordKind)) (img, len)
+  storage.page_cache.Pages.new (.PackedNode : PageRecordKind).record img len
 
 def pagesGet_ArrayU322 (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.ArrayU322 : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.ArrayU322 : PageRecordKind).record p i
 
 def pagesGet_PairArcStrU32 (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.PairArcStrU32 : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.PairArcStrU32 : PageRecordKind).record p i
 
 def pagesGet_PairNameKeyU32 (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.PairNameKeyU32 : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.PairNameKeyU32 : PageRecordKind).record p i
 
 def pagesGet_PairU32ArcDecl (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.PairU32ArcDecl : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.PairU32ArcDecl : PageRecordKind).record p i
 
 def pagesGet_PairU32ArcInstalled (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.PairU32ArcInstalled : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.PairU32ArcInstalled : PageRecordKind).record p i
 
 def pagesGet_PairU32ArcStr (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.PairU32ArcStr : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.PairU32ArcStr : PageRecordKind).record p i
 
 def pagesGet_PairU32U32 (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.PairU32U32 : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.PairU32U32 : PageRecordKind).record p i
 
 def pagesGet_PairU32VecU32 (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.PairU32VecU32 : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.PairU32VecU32 : PageRecordKind).record p i
 
 def pagesGet_PairUnivU32 (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.PairUnivU32 : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.PairUnivU32 : PageRecordKind).record p i
 
 def pagesGet_U32 (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.U32 : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.U32 : PageRecordKind).record p i
 
 def pagesGet_U64 (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.U64 : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.U64 : PageRecordKind).record p i
 
 def pagesGet_ArcBigUint (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.ArcBigUint : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.ArcBigUint : PageRecordKind).record p i
 
 def pagesGet_ArcStr (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.ArcStr : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.ArcStr : PageRecordKind).record p i
 
 def pagesGet_ArcString (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.ArcString : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.ArcString : PageRecordKind).record p i
 
 def pagesGet_VecU32 (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.VecU32 : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.VecU32 : PageRecordKind).record p i
 
 def pagesGet_VecU64 (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.VecU64 : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.VecU64 : PageRecordKind).record p i
 
 def pagesGet_OptionArcStr (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.OptionArcStr : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.OptionArcStr : PageRecordKind).record p i
 
 def pagesGet_NameKey (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.NameKey : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.NameKey : PageRecordKind).record p i
 
 def pagesGet_Univ (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.Univ : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.Univ : PageRecordKind).record p i
 
 def pagesGet_PackedNode (p) (i) :=
-  pureSourceCall (PureSite.pagesGet (.PackedNode : PageRecordKind)) (p, i)
+  storage.page_cache.Pages.get (.PackedNode : PageRecordKind).record p i
 
 def pagesTrim_ArrayU322 (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.ArrayU322 : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_PairArcStrU32 (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.PairArcStrU32 : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_PairNameKeyU32 (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.PairNameKeyU32 : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_PairU32ArcDecl (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.PairU32ArcDecl : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_PairU32ArcInstalled (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.PairU32ArcInstalled : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_PairU32ArcStr (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.PairU32ArcStr : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_PairU32U32 (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.PairU32U32 : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_PairU32VecU32 (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.PairU32VecU32 : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_PairUnivU32 (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.PairUnivU32 : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_U32 (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.U32 : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_U64 (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.U64 : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_ArcBigUint (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.ArcBigUint : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_ArcStr (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.ArcStr : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_ArcString (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.ArcString : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_VecU32 (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.VecU32 : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_VecU64 (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.VecU64 : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_OptionArcStr (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.OptionArcStr : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_NameKey (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.NameKey : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_Univ (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.Univ : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesTrim_PackedNode (p) (lim) :=
-  pureSourceCall (PureSite.pagesTrim (.PackedNode : PageRecordKind)) (p, lim)
+  storage.page_cache.Pages.trim p lim
 
 def pagesShare_ArrayU322 (p : PureSite.Arg (PureSite.pagesShare (.ArrayU322 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.ArrayU322 : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_PairArcStrU32 (p : PureSite.Arg (PureSite.pagesShare (.PairArcStrU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.PairArcStrU32 : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_PairNameKeyU32 (p : PureSite.Arg (PureSite.pagesShare (.PairNameKeyU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.PairNameKeyU32 : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_PairU32ArcDecl (p : PureSite.Arg (PureSite.pagesShare (.PairU32ArcDecl : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.PairU32ArcDecl : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_PairU32ArcInstalled (p : PureSite.Arg (PureSite.pagesShare (.PairU32ArcInstalled : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.PairU32ArcInstalled : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_PairU32ArcStr (p : PureSite.Arg (PureSite.pagesShare (.PairU32ArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.PairU32ArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_PairU32U32 (p : PureSite.Arg (PureSite.pagesShare (.PairU32U32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.PairU32U32 : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_PairU32VecU32 (p : PureSite.Arg (PureSite.pagesShare (.PairU32VecU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.PairU32VecU32 : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_PairUnivU32 (p : PureSite.Arg (PureSite.pagesShare (.PairUnivU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.PairUnivU32 : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_U32 (p : PureSite.Arg (PureSite.pagesShare (.U32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.U32 : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_U64 (p : PureSite.Arg (PureSite.pagesShare (.U64 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.U64 : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_ArcBigUint (p : PureSite.Arg (PureSite.pagesShare (.ArcBigUint : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.ArcBigUint : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_ArcStr (p : PureSite.Arg (PureSite.pagesShare (.ArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.ArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_ArcString (p : PureSite.Arg (PureSite.pagesShare (.ArcString : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.ArcString : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_VecU32 (p : PureSite.Arg (PureSite.pagesShare (.VecU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.VecU32 : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_VecU64 (p : PureSite.Arg (PureSite.pagesShare (.VecU64 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.VecU64 : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_OptionArcStr (p : PureSite.Arg (PureSite.pagesShare (.OptionArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.OptionArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_NameKey (p : PureSite.Arg (PureSite.pagesShare (.NameKey : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.NameKey : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_Univ (p : PureSite.Arg (PureSite.pagesShare (.Univ : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.Univ : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesShare_PackedNode (p : PureSite.Arg (PureSite.pagesShare (.PackedNode : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesShare (.PackedNode : PageRecordKind)) p
+  storage.page_cache.Pages.share p
 
 def pagesRenewed_ArrayU322 (p : PureSite.Arg (PureSite.pagesRenewed (.ArrayU322 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.ArrayU322 : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_PairArcStrU32 (p : PureSite.Arg (PureSite.pagesRenewed (.PairArcStrU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.PairArcStrU32 : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_PairNameKeyU32 (p : PureSite.Arg (PureSite.pagesRenewed (.PairNameKeyU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.PairNameKeyU32 : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_PairU32ArcDecl (p : PureSite.Arg (PureSite.pagesRenewed (.PairU32ArcDecl : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.PairU32ArcDecl : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_PairU32ArcInstalled (p : PureSite.Arg (PureSite.pagesRenewed (.PairU32ArcInstalled : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.PairU32ArcInstalled : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_PairU32ArcStr (p : PureSite.Arg (PureSite.pagesRenewed (.PairU32ArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.PairU32ArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_PairU32U32 (p : PureSite.Arg (PureSite.pagesRenewed (.PairU32U32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.PairU32U32 : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_PairU32VecU32 (p : PureSite.Arg (PureSite.pagesRenewed (.PairU32VecU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.PairU32VecU32 : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_PairUnivU32 (p : PureSite.Arg (PureSite.pagesRenewed (.PairUnivU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.PairUnivU32 : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_U32 (p : PureSite.Arg (PureSite.pagesRenewed (.U32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.U32 : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_U64 (p : PureSite.Arg (PureSite.pagesRenewed (.U64 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.U64 : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_ArcBigUint (p : PureSite.Arg (PureSite.pagesRenewed (.ArcBigUint : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.ArcBigUint : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_ArcStr (p : PureSite.Arg (PureSite.pagesRenewed (.ArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.ArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_ArcString (p : PureSite.Arg (PureSite.pagesRenewed (.ArcString : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.ArcString : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_VecU32 (p : PureSite.Arg (PureSite.pagesRenewed (.VecU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.VecU32 : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_VecU64 (p : PureSite.Arg (PureSite.pagesRenewed (.VecU64 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.VecU64 : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_OptionArcStr (p : PureSite.Arg (PureSite.pagesRenewed (.OptionArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.OptionArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_NameKey (p : PureSite.Arg (PureSite.pagesRenewed (.NameKey : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.NameKey : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_Univ (p : PureSite.Arg (PureSite.pagesRenewed (.Univ : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.Univ : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesRenewed_PackedNode (p : PureSite.Arg (PureSite.pagesRenewed (.PackedNode : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesRenewed (.PackedNode : PageRecordKind)) p
+  storage.page_cache.Pages.renewed p
 
 def pagesBytes_ArrayU322 (p : PureSite.Arg (PureSite.pagesBytes (.ArrayU322 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.ArrayU322 : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_PairArcStrU32 (p : PureSite.Arg (PureSite.pagesBytes (.PairArcStrU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.PairArcStrU32 : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_PairNameKeyU32 (p : PureSite.Arg (PureSite.pagesBytes (.PairNameKeyU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.PairNameKeyU32 : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_PairU32ArcDecl (p : PureSite.Arg (PureSite.pagesBytes (.PairU32ArcDecl : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.PairU32ArcDecl : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_PairU32ArcInstalled (p : PureSite.Arg (PureSite.pagesBytes (.PairU32ArcInstalled : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.PairU32ArcInstalled : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_PairU32ArcStr (p : PureSite.Arg (PureSite.pagesBytes (.PairU32ArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.PairU32ArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_PairU32U32 (p : PureSite.Arg (PureSite.pagesBytes (.PairU32U32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.PairU32U32 : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_PairU32VecU32 (p : PureSite.Arg (PureSite.pagesBytes (.PairU32VecU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.PairU32VecU32 : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_PairUnivU32 (p : PureSite.Arg (PureSite.pagesBytes (.PairUnivU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.PairUnivU32 : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_U32 (p : PureSite.Arg (PureSite.pagesBytes (.U32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.U32 : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_U64 (p : PureSite.Arg (PureSite.pagesBytes (.U64 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.U64 : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_ArcBigUint (p : PureSite.Arg (PureSite.pagesBytes (.ArcBigUint : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.ArcBigUint : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_ArcStr (p : PureSite.Arg (PureSite.pagesBytes (.ArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.ArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_ArcString (p : PureSite.Arg (PureSite.pagesBytes (.ArcString : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.ArcString : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_VecU32 (p : PureSite.Arg (PureSite.pagesBytes (.VecU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.VecU32 : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_VecU64 (p : PureSite.Arg (PureSite.pagesBytes (.VecU64 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.VecU64 : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_OptionArcStr (p : PureSite.Arg (PureSite.pagesBytes (.OptionArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.OptionArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_NameKey (p : PureSite.Arg (PureSite.pagesBytes (.NameKey : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.NameKey : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_Univ (p : PureSite.Arg (PureSite.pagesBytes (.Univ : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.Univ : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesBytes_PackedNode (p : PureSite.Arg (PureSite.pagesBytes (.PackedNode : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesBytes (.PackedNode : PageRecordKind)) p
+  storage.page_cache.Pages.bytes p
 
 def pagesIsShared_ArrayU322 (p : PureSite.Arg (PureSite.pagesIsShared (.ArrayU322 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.ArrayU322 : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_PairArcStrU32 (p : PureSite.Arg (PureSite.pagesIsShared (.PairArcStrU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.PairArcStrU32 : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_PairNameKeyU32 (p : PureSite.Arg (PureSite.pagesIsShared (.PairNameKeyU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.PairNameKeyU32 : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_PairU32ArcDecl (p : PureSite.Arg (PureSite.pagesIsShared (.PairU32ArcDecl : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.PairU32ArcDecl : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_PairU32ArcInstalled (p : PureSite.Arg (PureSite.pagesIsShared (.PairU32ArcInstalled : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.PairU32ArcInstalled : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_PairU32ArcStr (p : PureSite.Arg (PureSite.pagesIsShared (.PairU32ArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.PairU32ArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_PairU32U32 (p : PureSite.Arg (PureSite.pagesIsShared (.PairU32U32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.PairU32U32 : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_PairU32VecU32 (p : PureSite.Arg (PureSite.pagesIsShared (.PairU32VecU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.PairU32VecU32 : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_PairUnivU32 (p : PureSite.Arg (PureSite.pagesIsShared (.PairUnivU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.PairUnivU32 : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_U32 (p : PureSite.Arg (PureSite.pagesIsShared (.U32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.U32 : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_U64 (p : PureSite.Arg (PureSite.pagesIsShared (.U64 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.U64 : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_ArcBigUint (p : PureSite.Arg (PureSite.pagesIsShared (.ArcBigUint : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.ArcBigUint : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_ArcStr (p : PureSite.Arg (PureSite.pagesIsShared (.ArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.ArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_ArcString (p : PureSite.Arg (PureSite.pagesIsShared (.ArcString : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.ArcString : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_VecU32 (p : PureSite.Arg (PureSite.pagesIsShared (.VecU32 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.VecU32 : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_VecU64 (p : PureSite.Arg (PureSite.pagesIsShared (.VecU64 : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.VecU64 : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_OptionArcStr (p : PureSite.Arg (PureSite.pagesIsShared (.OptionArcStr : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.OptionArcStr : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_NameKey (p : PureSite.Arg (PureSite.pagesIsShared (.NameKey : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.NameKey : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_Univ (p : PureSite.Arg (PureSite.pagesIsShared (.Univ : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.Univ : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def pagesIsShared_PackedNode (p : PureSite.Arg (PureSite.pagesIsShared (.PackedNode : PageRecordKind))) :=
-  pureSourceCall (PureSite.pagesIsShared (.PackedNode : PageRecordKind)) p
+  storage.page_cache.Pages.is_shared p
 
 def limitsDeclaring :=
-  pureSourceCall PureSite.limitsDeclaring ()
+  limits.Limits.declaring
 
 def cancelNever :=
-  pureSourceCall PureSite.cancelNever ()
+  limits.CancelToken.never
 
 def cancelPoll (t : PureSite.Arg PureSite.cancelPoll) :=
-  pureSourceCall PureSite.cancelPoll t
+  limits.CancelToken.poll t
 
 end TwinLower

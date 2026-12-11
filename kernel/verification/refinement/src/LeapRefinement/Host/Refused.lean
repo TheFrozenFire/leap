@@ -132,12 +132,13 @@ def checkRoots (names : Array Name) (roots : Array Name) : CommandElabM Unit := 
       throwError "{n} reaches the refused symbol {path.getLast!}: {path}"
   logInfo m!"{roots.size} constants reach no refused symbol"
 
-/-- Fail on the first constant of this module, or listed extra root, whose closure reaches a refused symbol. -/
+/-- Fail on the first definition of this module, or listed extra root, whose closure reaches a refused symbol. A
+theorem runs nothing: a core's equation states the core's value, which its definition already checks. -/
 elab "refuse_in_cores " "[" names:ident,* "]" " with " "[" extra:ident,* "]" : command => do
   let listed ← names.getElems.mapM fun id => liftCoreM (realizeGlobalConstNoOverload id)
   let mut roots : Array Name := #[]
-  for (n, _) in (← getEnv).constants.map₂ do
-    roots := roots.push n
+  for (n, info) in (← getEnv).constants.map₂ do
+    unless info.isTheorem do roots := roots.push n
   for id in extra.getElems do
     roots := roots.push (← liftCoreM (realizeGlobalConstNoOverload id))
   checkRoots listed roots
