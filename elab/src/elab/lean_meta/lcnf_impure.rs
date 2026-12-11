@@ -298,13 +298,12 @@ impl<'a, 'e> ToImpureCtx<'a, 'e> {
             return Ok(ty);
         }
         let native_name = syntax::native_name_ref(&mut rt.host, name);
-        let old_exp = rt.elab().m.exporting();
-        rt.elab().m.set_exporting(self.checked_env.exporting());
+        let saved_view = rt.elab().m.enter_view(self.checked_env.exporting());
         let is_induct = matches!(
             rt.elab().m.find(native_name).map(|i| &i.kind),
             Some(ConstKind::Induct { .. })
         );
-        rt.elab().m.set_exporting(old_exp);
+        rt.elab().m.leave_view(saved_view);
         if !is_induct {
             return Ok(self.consts.tobject(rt)?);
         }
@@ -823,8 +822,7 @@ impl<'a, 'e> ToImpureCtx<'a, 'e> {
                     match self.norm_fvar(fv) {
                         Some(norm_fv) => {
                             let native_tn = syntax::native_name_ref(&mut rt.host, type_name);
-                            let old_exp = rt.elab().m.exporting();
-                            rt.elab().m.set_exporting(self.checked_env.exporting());
+                            let saved_view = rt.elab().m.enter_view(self.checked_env.exporting());
                             let ctor_native = match rt.elab().m.find(native_tn) {
                                 Some(info) => match &info.kind {
                                     ConstKind::Induct { ctors, .. } if ctors.len() == 1 => {
@@ -834,7 +832,7 @@ impl<'a, 'e> ToImpureCtx<'a, 'e> {
                                 },
                                 None => None,
                             };
-                            rt.elab().m.set_exporting(old_exp);
+                            rt.elab().m.leave_view(saved_view);
                             let Some(ctor_native) = ctor_native else {
                                 return Err(ImpErr::Bail);
                             };
@@ -895,8 +893,7 @@ impl<'a, 'e> ToImpureCtx<'a, 'e> {
                 }
 
                 let native_name = syntax::native_name_ref(&mut rt.host, name);
-                let old_exp = rt.elab().m.exporting();
-                rt.elab().m.set_exporting(self.checked_env.exporting());
+                let saved_view = rt.elab().m.enter_view(self.checked_env.exporting());
                 enum FindKind {
                     Ctor {
                         induct: NativeName,
@@ -923,7 +920,7 @@ impl<'a, 'e> ToImpureCtx<'a, 'e> {
                     },
                     None => FindKind::Other,
                 };
-                rt.elab().m.set_exporting(old_exp);
+                rt.elab().m.leave_view(saved_view);
 
                 match fk {
                     FindKind::Ctor {

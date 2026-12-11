@@ -378,13 +378,12 @@ pub(super) fn has_trivial_structure_in_ext<C: Core>(
     if !env::elaborates_natively(rt, checked_env) {
         return Ok(None);
     }
-    let old_exp = rt.elab().m.exporting();
-    rt.elab().m.set_exporting(checked_env.exporting());
+    let saved_view = rt.elab().m.enter_view(checked_env.exporting());
     let is_induct = match rt.elab().m.find(native_name) {
         Some(c) => Some(matches!(c.kind, ConstKind::Induct { .. })),
         None => None,
     };
-    rt.elab().m.set_exporting(old_exp);
+    rt.elab().m.leave_view(saved_view);
     match is_induct {
         None => return Ok(None),
         Some(false) => return Ok(Some(Obj::none())),
@@ -591,8 +590,7 @@ pub(super) fn infer_proj_type_native<C: Core>(
     let E::Const(struct_name, struct_lvls) = rt.elab().m.st_ref().get(head_fn) else {
         return Ok(None);
     };
-    let old_exp = rt.elab().m.exporting();
-    rt.elab().m.set_exporting(checked_env.exporting());
+    let saved_view = rt.elab().m.enter_view(checked_env.exporting());
     let ctor_info = match rt.elab().m.find(struct_name) {
         Some(c) => match &c.kind {
             ConstKind::Induct { nparams, nindices, ctors, is_rec, .. }
@@ -604,7 +602,7 @@ pub(super) fn infer_proj_type_native<C: Core>(
         },
         None => None,
     };
-    rt.elab().m.set_exporting(old_exp);
+    rt.elab().m.leave_view(saved_view);
     let Some((num_params, ctor_name)) = ctor_info else {
         return Ok(None);
     };
@@ -926,10 +924,9 @@ lean_rt::prim! {
         }
         let native_name = syntax::native_name_ref(&mut rt.host, decl_name.borrow());
         let exporting = checked_env.exporting();
-        let old_exp = rt.elab().m.exporting();
-        rt.elab().m.set_exporting(exporting);
+        let saved_view = rt.elab().m.enter_view(exporting);
         let Some(ty) = rt.elab().m.find(native_name).map(|c| c.ty) else {
-            rt.elab().m.set_exporting(old_exp);
+            rt.elab().m.leave_view(saved_view);
             return rt.fallback_fn((decl_name, core_ctx, core_st, w));
         };
         let mut fresh = 0;
@@ -946,7 +943,7 @@ lean_rt::prim! {
             }
         });
         rt.elab().m.set_lctx(old_lctx);
-        rt.elab().m.set_exporting(old_exp);
+        rt.elab().m.leave_view(saved_view);
         if irrelevant == Some(true) {
             boundary::advance_ngen(rt, core_st, fresh)?;
             return Ok(Obj::<EstOut<Any, Any, Any>>::ok(Obj::scalar(0)));
@@ -985,8 +982,7 @@ pub(super) fn struct_ctor_mono_fields<C: Core>(
 ) -> R<Option<StructCtorMonoFields>> {
     let type_name = syntax::native_name_ref(&mut rt.host, type_name_lean);
     let exporting = checked_env.exporting();
-    let old_exp = rt.elab().m.exporting();
-    rt.elab().m.set_exporting(exporting);
+    let saved_view = rt.elab().m.enter_view(exporting);
     let ctor_lookup = match rt.elab().m.find(type_name) {
         Some(info) => match &info.kind {
             ConstKind::Induct { ctors, .. } if ctors.len() == 1 => {
@@ -1015,7 +1011,7 @@ pub(super) fn struct_ctor_mono_fields<C: Core>(
         m.set_lctx(saved_lctx);
         ty.map(|ty| (name, ty, num_params, num_fields))
     });
-    rt.elab().m.set_exporting(old_exp);
+    rt.elab().m.leave_view(saved_view);
     let Some((ctor_name, lcnf_ty, num_params, num_fields)) = fields else {
         return Ok(None);
     };
