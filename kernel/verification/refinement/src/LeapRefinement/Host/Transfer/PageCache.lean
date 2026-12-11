@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Decode
 public import LeapRefinement.Models.Host
+public import LeapRefinement.Host.PageLayout
 
 /-!
 # Page-cache source-device pinning (`host-interface.md`, `arenaCell` pinning lemma)
@@ -31,21 +32,6 @@ open Aeneas Aeneas.Std Result Kernel
 open Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 namespace Leap.Host.Transfer
-
-/-- The cache mutex's initial `parked` map is empty (true of every `Cache.new`). -/
-def CacheEmptyParked {T : Type} (c : storage.page_cache.Cache T) : Prop :=
-  c.residents.init.parked.contents.entries = []
-
-/-- The `Pages` wrapper's underlying cache has an empty initial `parked` map. -/
-def PagesEmptyParked {T : Type} (p : storage.page_cache.Pages T) : Prop :=
-  CacheEmptyParked p.cache
-
-/-- Full layout invariant established by `Cache.new`: empty initial `parked` map and exact
-`div_ceil` page and super-block counts. -/
-structure CacheLayoutOK {T : Type} (c : storage.page_cache.Cache T) : Prop where
-  emptyParked : CacheEmptyParked c
-  numPages : c.num_pages.val = (c.len.val + 63) / 64
-  numSuper : c.cache.val.length = (c.num_pages.val + 63) / 64
 
 theorem usize_max_lt_pow : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
   simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
@@ -734,6 +720,38 @@ theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
   rw [hsub_vec]
   simp only [bind_ok, hol1_ok, hdecode, hrem]
   simp [Slice.index_usize, List.getElem?_eq_getElem hrem_lt, hval_at]
+
+/-- `pages_get_of_decode` at one decoded record: on a cache in `Cache::new`'s layout, an in-bounds read whose page
+end is representable, whose page decodes and whose decoded slices have a `decoded_bytes`, returns the record decoded
+at its index. -/
+theorem pages_get_of_decoded {T : Type} (inst : storage.PageRecord T) {p : storage.page_cache.Pages T}
+    {i : Usize} {r : T}
+    (hr : inst.decode p.cache.image i = ok r)
+    (hlay : CacheLayoutOK p.cache)
+    (hi : i.val < p.cache.len.val)
+    (hrep : (i.val / 64) * 64 + 64 ≤ Usize.max)
+    (hpage : ∀ idx : Usize, (i.val / 64) * 64 ≤ idx.val → idx.val < min ((i.val / 64) * 64 + 64) p.cache.len.val →
+      ∃ v, inst.decode p.cache.image idx = ok v)
+    (hbytes : ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode p.cache.image idx = ok x) →
+      ∃ b, inst.decoded_bytes s = ok b) :
+    storage.page_cache.Pages.get inst p i = ok r := by
+  classical
+  have : Nonempty T := ⟨r⟩
+  let f : Nat → T := fun n =>
+    if hn : ∃ v, ∃ idx : Usize, idx.val = n ∧ inst.decode p.cache.image idx = ok v then Classical.choose hn
+    else Classical.ofNonempty
+  have hf : ∀ idx : Usize, (∃ v, inst.decode p.cache.image idx = ok v) →
+      inst.decode p.cache.image idx = ok (f idx.val) := by
+    intro idx ⟨v, hv⟩
+    have hex : ∃ v, ∃ idx' : Usize, idx'.val = idx.val ∧ inst.decode p.cache.image idx' = ok v := ⟨v, idx, rfl, hv⟩
+    simp only [f, hex, ↓reduceDIte]
+    obtain ⟨idx', hval, hdec'⟩ := Classical.choose_spec hex
+    obtain rfl : idx' = idx := UScalar.eq_of_val_eq hval
+    exact hdec'
+  have hget := pages_get_of_decode inst hlay hi hrep (fun idx h1 h2 => hf idx (hpage idx h1 h2)) hbytes
+  have hfi : f i.val = r := Result.ok_injective ((hf i ⟨r, hr⟩).symm.trans hr)
+  rw [hfi] at hget
+  exact hget
 
 /-- On a packed `verified_arena.Arena` in its packed prefix (`i < fl.prefix_len`,
 `i < fl.sealed_len`, `i < a.base.len`, `a.base.values = []`, `arenaLen a ≤ Usize.max`),
