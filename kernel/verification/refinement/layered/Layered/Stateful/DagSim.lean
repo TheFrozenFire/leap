@@ -272,12 +272,283 @@ theorem held_owners_distinct {b p} (hrun : ExecPinnedM6 b p) :
     (∀ iid inp o, st.inputs iid = some inp → inp.transaction = some o → o.val ≤ st.nextOwner.val) := by
   sorry
 
+private def EventM6.frozen? : EventM6 → Option FrozenId
+  | ⟨.freeze _, .Ok fid⟩ => some fid
+  | _ => none
+
+private theorem EventM6.frozen?_eq_some {ev : EventM6} {fid : FrozenId} :
+    ev.frozen? = some fid ↔ ∃ iid, ev = ⟨.freeze iid, .Ok fid⟩ := by
+  cases ev with
+  | mk c r =>
+    cases c with
+    | freeze iid =>
+      cases r with
+      | Ok f => simp [EventM6.frozen?]
+      | Err e => simp [EventM6.frozen?]
+    | _ => simp [EventM6.frozen?]
+
+private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args : ArgsM6 c}
+    {ret : CallReturnM6 c} {out : WritebackM6 c args ret}
+    (h : m6LeaveState st c args ret out = some post) :
+    (∀ fid fr, post.frozens fid = some fr →
+      st.frozens fid = some fr ∨
+      (fid = st.nextFrozenId ∧ post.nextFrozenId = fid + 1 ∧
+        (⟨c, ret⟩ : EventM6).frozen? = some fid)) ∧
+    st.nextFrozenId ≤ post.nextFrozenId ∧
+    (∀ fid, (⟨c, ret⟩ : EventM6).frozen? = some fid →
+      post.nextFrozenId = st.nextFrozenId + 1 ∧ fid = st.nextFrozenId) := by
+  cases c <;> (try cases args) <;> (try cases ret) <;> (try cases out) <;>
+    (try (simp only [m6LeaveState, m6SessionLeaveState, loadLeaveState] at h)) <;>
+    (repeat' first | split at h | split_ifs at h) <;>
+    (try (simp only [Option.some.injEq] at h)) <;>
+    (try (cases h)) <;>
+    (try (simp only [HostStateM6.updateInput, HostStateM6.allocInput, HostStateM6.allocToken,
+      HostStateM6.dropToken, HostStateM6.allocModToken, HostStateM6.dropModToken,
+      HostStateM6.dropInput, HostStateM6.allocFrozen, setFnM6, Nat.le_succ, le_refl,
+      EventM6.frozen?, true_and, false_and, reduceCtorEq, not_true_eq_false])) <;>
+    (try (refine ⟨fun _ _ hfr => Or.inl hfr, fun _ h => ?_⟩
+          first
+          | exact h.elim
+          | (simp only [EventM6.frozen?, reduceCtorEq] at h; cases h)))
+  case freeze.up.Ok.Ok.isTrue.refl =>
+    rename_i iid0 down0 fid0 fr0 hidx
+    refine ⟨fun fid fr hfr => ?_, fun fid hf2 => ?_⟩
+    · by_cases hf : fid = st.nextFrozenId
+      · right
+        refine ⟨hf, by rw [hf], ?_⟩
+        show (⟨CallM6.freeze iid0, core.result.Result.Ok fid0⟩ : EventM6).frozen? = some fid
+        simp only [EventM6.frozen?]
+        rw [hf, ← hidx]
+      · left
+        rw [if_neg hf] at hfr
+        exact hfr
+    · change some fid0 = some fid at hf2
+      have hff : fid0 = fid := Option.some.inj hf2
+      obtain rfl : fid = fid0 := hff.symm
+      first
+        | exact ⟨rfl, hidx⟩
+        | exact hidx
+  all_goals
+    refine ⟨fun _ _ hfr => Or.inl hfr, fun _ h => ?_⟩
+  all_goals
+    first
+    | exact h.elim
+    | (simp only [EventM6.frozen?] at h)
+
+private def eventOfM6 (ev : CallEventM6) : EventM6 := ⟨ev.call, ev.ret⟩
+
+private theorem hostObs_apply_frozens {obs : HostObsM6} {st : HostStateM6} {fid : FrozenId} {fr : _}
+    (h : (obs.apply st).frozens fid = some fr) : st.frozens fid = some fr := by
+  unfold HostObsM6.apply at h
+  simp only at h
+  split at h
+  · cases h
+  · exact h
+
+private theorem hostObs_apply_next (obs : HostObsM6) (st : HostStateM6) :
+    (obs.apply st).nextFrozenId = st.nextFrozenId := rfl
+
+private def OkFreezeAt (pref : List CallEventM6) (j : Nat) (fid : FrozenId) : Prop :=
+  ∃ ev : CallEventM6, pref[j]? = some ev ∧ (⟨ev.call, ev.ret⟩ : EventM6).frozen? = some fid
+
+private theorem okFreezeAt_transcript {pref : List CallEventM6} {tr : TranscriptM6}
+    (htr : tr = pref.map eventOfM6) (j : Nat) (fid : FrozenId) :
+    OkFreezeAt pref j fid ↔ ∃ iid, tr[j]? = some (⟨.freeze iid, .Ok fid⟩ : EventM6) := by
+  subst htr
+  unfold OkFreezeAt
+  rw [List.getElem?_map]
+  constructor
+  · rintro ⟨ev, hev, hf⟩
+    obtain ⟨iid, hiid⟩ := EventM6.frozen?_eq_some.mp hf
+    exact ⟨iid, by simp only [hev, Option.map_some, hiid, eventOfM6]⟩
+  · rintro ⟨iid, hiid⟩
+    cases h : pref[j]? with
+    | none => rw [h] at hiid; simp at hiid
+    | some ev =>
+      refine ⟨ev, rfl, ?_⟩
+      have h1 := hiid
+      rw [h, Option.map_some] at h1
+      simp only [Option.some.injEq, eventOfM6] at h1 ⊢
+      rw [h1]
+      simp [EventM6.frozen?]
+
+private theorem okFreezeAt_of_transcript {pref : List CallEventM6} {tr : TranscriptM6}
+    (htr : tr = pref.map eventOfM6) {j : Nat} {fid : FrozenId} {iid : InputId}
+    (h : tr[j]? = some (⟨.freeze iid, .Ok fid⟩ : EventM6)) : OkFreezeAt pref j fid :=
+  (okFreezeAt_transcript htr j fid).mpr ⟨iid, h⟩
+
+private structure FrozenInv (pref : List CallEventM6) (k : Nat) : Prop where
+  alloc : ∀ (fid : FrozenId) (fr : _), (endStateM6 (pref.take k)).frozens fid = some fr →
+    ∃ j, j < k ∧ OkFreezeAt pref j fid
+  ident : ∀ j, j < k → ∀ fid, OkFreezeAt pref j fid →
+    fid = (endStateM6 (pref.take j)).nextFrozenId
+  mono : ∀ j j', j ≤ j' → j' ≤ k →
+    (endStateM6 (pref.take j)).nextFrozenId ≤ (endStateM6 (pref.take j')).nextFrozenId
+  incr : ∀ j, j < k → ∀ fid, OkFreezeAt pref j fid →
+    (endStateM6 (pref.take (j + 1))).nextFrozenId =
+      (endStateM6 (pref.take j)).nextFrozenId + 1
+
+private theorem frozenInv_empty (pref : List CallEventM6) : FrozenInv pref 0 := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro fid fr hfr
+    simp [endStateM6, HostStateM6.empty] at hfr
+  · intro j hj
+    exact absurd hj (Nat.not_lt_zero j)
+  · intro j j' hj hj'
+    have h2 : j' = 0 := Nat.le_zero.mp hj'
+    subst h2
+    have h1 : j = 0 := Nat.le_zero.mp hj
+    subst h1
+    exact Nat.le_refl _
+  · intro j hj
+    exact absurd hj (Nat.not_lt_zero j)
+
+private theorem frozenInv_succ {b : BuildIdentity} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    (hexec : ExecToConcurrentM6 b pref σ) {k : Nat} (hk : k < pref.length)
+    (ih : FrozenInv pref k) : FrozenInv pref (k + 1) := by
+  have hev : pref[k]? = some (pref[k]'hk) := List.getElem?_eq_getElem hk
+  have htake : pref.take (k + 1) = pref.take k ++ [pref[k]'hk] := by
+    rw [← List.take_concat_get' pref k hk]
+  have hpost : endStateM6 (pref.take (k + 1)) = (pref[k]'hk).post := by
+    rw [htake]
+    simp only [endStateM6, List.getLast?_concat]
+  obtain ⟨heqpre, owner, prior, inner, later, args, out, hlog, hlen, hframe, hren⟩ :=
+    hexec.2.2 k hk
+  obtain ⟨_hargs, hleave⟩ := hframe
+  obtain ⟨hfrz, hle, hid⟩ := m6LeaveState_frozen hleave
+  have hpreNext : (pref[k]'hk).pre.nextFrozenId = (endStateM6 (pref.take k)).nextFrozenId := by
+    rw [heqpre]; exact hostObs_apply_next _ _
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro fid fr h
+    rw [hpost] at h
+    rcases hfrz fid fr h with h1 | ⟨h2, h3, h4⟩
+    · rw [heqpre] at h1
+      obtain ⟨j, hj, hok⟩ := ih.alloc fid fr (hostObs_apply_frozens h1)
+      exact ⟨j, Nat.lt_succ_of_lt hj, hok⟩
+    · exact ⟨k, Nat.lt_succ_self k, ⟨pref[k]'hk, hev, h4⟩⟩
+  · intro j hj fid hok
+    rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hlt | heq
+    · exact ih.ident j hlt fid hok
+    · rw [heq] at hok
+      obtain ⟨ev0, hev0, hf0⟩ := hok
+      have hEq : ev0 = pref[k]'hk := by
+        rw [hev] at hev0
+        exact (Option.some.inj hev0).symm
+      subst hEq
+      rw [heq, ← hpreNext]
+      exact (hid fid hf0).2
+  · intro j j' hj hjk
+    rcases Nat.lt_or_eq_of_le hjk with hj' | hj'
+    · exact ih.mono j j' hj (Nat.lt_succ_iff.mp hj')
+    · subst hj'
+      have hmid : (endStateM6 (pref.take k)).nextFrozenId ≤ (pref[k]'hk).post.nextFrozenId := by
+        rw [← hpreNext]; exact hle
+      rcases Nat.lt_or_eq_of_le hj with hlt | heq
+      · have h1 := ih.mono j k (Nat.lt_succ_iff.mp hlt) (Nat.le_refl k)
+        rw [hpost]
+        exact Nat.le_trans h1 hmid
+      · subst heq
+        exact Nat.le_refl _
+  · intro j hj fid hok
+    rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hlt | heq
+    · exact ih.incr j hlt fid hok
+    · rw [heq] at hok
+      obtain ⟨ev0, hev0, hf0⟩ := hok
+      have hEq : ev0 = pref[k]'hk := by
+        rw [hev] at hev0
+        exact (Option.some.inj hev0).symm
+      subst hEq
+      rw [heq, hpost, ← hpreNext]
+      exact (hid fid hf0).1
+
+private theorem frozenInv_of_exec {b : BuildIdentity} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    (hexec : ExecToConcurrentM6 b pref σ) :
+    ∀ k, k ≤ pref.length → FrozenInv pref k := by
+  intro k
+  induction k with
+  | zero => intro _; exact frozenInv_empty pref
+  | succ k ih =>
+    intro hk
+    exact frozenInv_succ hexec (Nat.lt_of_succ_le hk) (ih (Nat.le_of_succ_le hk))
+
+private theorem m6ArgsAt_thaw {st : HostStateM6} {c : CallM6} {args : ArgsM6 c} {fid : FrozenId}
+    {thr : NonZeroUsize} (h : m6ArgsAt st c args) (hc : c = .thaw fid thr) :
+    ∃ fr, st.frozens fid = some fr := by
+  subst hc
+  exact ⟨args.down, h⟩
+
 /-- Every `thaw` in a run cites a unique earlier `Ok` `freeze` in the same run. -/
 theorem thaw_in_run {b tr i fid threads iid'} (hrun : RunsM6 b tr)
     (hi : tr[i]? = some (⟨.thaw fid threads, iid'⟩ : EventM6)) :
     ∃ (j : Nat) (iidF : InputId), j < i ∧ tr[j]? = some (⟨.freeze iidF, .Ok fid⟩ : EventM6) ∧
       ∀ (j' : Nat) (iidF' : InputId), tr[j']? = some (⟨.freeze iidF', .Ok fid⟩ : EventM6) → j' = j ∧ iidF' = iidF := by
-  sorry
+  obtain ⟨pref, ⟨σ, hexec⟩, htr⟩ := hrun
+  have hi' : (pref.map eventOfM6)[i]? = some (⟨.thaw fid threads, iid'⟩ : EventM6) := by
+    rw [htr] at hi
+    exact hi
+  rw [List.getElem?_map] at hi'
+  have hsome : ∃ ev : CallEventM6, pref[i]? = some ev ∧
+      eventOfM6 ev = (⟨.thaw fid threads, iid'⟩ : EventM6) := by
+    cases h : pref[i]? with
+    | none => rw [h] at hi'; cases hi'
+    | some ev =>
+      refine ⟨ev, rfl, ?_⟩
+      rw [h, Option.map_some] at hi'
+      exact Option.some.inj hi'
+  obtain ⟨ev, hev, hevEv⟩ := hsome
+  have hlen : i < pref.length := (List.getElem?_eq_some_iff.mp hev).1
+  have hevget : ev = pref[i]'hlen := by
+    have h1 := hev
+    rw [List.getElem?_eq_getElem hlen, Option.some.injEq] at h1
+    exact h1.symm
+  have hevEv' : eventOfM6 (pref[i]'hlen) = (⟨.thaw fid threads, iid'⟩ : EventM6) := by
+    rw [← hevget]; exact hevEv
+  have hcall : (pref[i]'hlen).call = .thaw fid threads := congrArg EventM6.call hevEv'
+  obtain ⟨heqpre, _owner, _prior, _inner, _later, args, out, _hlog, _hlenk, hframe, _hren⟩ :=
+    hexec.2.2 i hlen
+  obtain ⟨hargs, _hleave⟩ := hframe
+  obtain ⟨fr, hargs2⟩ := m6ArgsAt_thaw hargs hcall
+  have hst : (endStateM6 (pref.take i)).frozens fid = some fr := by
+    rw [heqpre] at hargs2
+    exact hostObs_apply_frozens hargs2
+  have hinvI : FrozenInv pref i := frozenInv_of_exec hexec i (Nat.le_of_lt hlen)
+  obtain ⟨j, hj, hok⟩ := hinvI.alloc fid fr hst
+  obtain ⟨iidF, hiF⟩ := (okFreezeAt_transcript htr j fid).mp hok
+  have hinvL : FrozenInv pref pref.length := frozenInv_of_exec hexec pref.length (Nat.le_refl _)
+  refine ⟨j, iidF, hj, hiF, ?_⟩
+  intro j' iidF' hj'
+  have hokj : OkFreezeAt pref j fid := okFreezeAt_of_transcript htr hiF
+  have hokj' : OkFreezeAt pref j' fid := okFreezeAt_of_transcript htr hj'
+  have hjlen : j < pref.length := by omega
+  have hj'len : j' < pref.length := by
+    have h1 : j' < tr.length := (List.getElem?_eq_some_iff.mp hj').1
+    rwa [htr, List.length_map] at h1
+  have hjeq : j' = j := by
+    by_contra hne
+    rcases Nat.lt_or_gt_of_ne hne with hlt | hlt
+    · have hA := hinvL.ident j' hj'len fid hokj'
+      have hB := hinvL.ident j hjlen fid hokj
+      have hC := hinvL.incr j' hj'len fid hokj'
+      have hD := hinvL.mono (j' + 1) j (by omega) (Nat.le_of_lt hjlen)
+      rw [← hA] at hC
+      rw [← hB] at hD
+      have hcon : fid + 1 ≤ fid := by rw [← hC]; exact hD
+      exact Nat.lt_irrefl fid (Nat.lt_of_succ_le hcon)
+    · have hA := hinvL.ident j' hj'len fid hokj'
+      have hB := hinvL.ident j hjlen fid hokj
+      have hC := hinvL.incr j hjlen fid hokj
+      have hD := hinvL.mono (j + 1) j' (by omega) (Nat.le_of_lt hj'len)
+      rw [← hB] at hC
+      rw [← hA] at hD
+      have hcon : fid + 1 ≤ fid := by rw [← hC]; exact hD
+      exact Nat.lt_irrefl fid (Nat.lt_of_succ_le hcon)
+  refine ⟨hjeq, ?_⟩
+  have h1 : (⟨.freeze iidF', .Ok fid⟩ : EventM6) = ⟨.freeze iidF, .Ok fid⟩ := by
+    have h2 := hj'
+    rw [hjeq] at h2
+    exact Option.some.inj (h2.symm.trans hiF)
+  have h3 : CallM6.freeze iidF' = CallM6.freeze iidF := congrArg EventM6.call h1
+  simpa using h3
 
 /-- The ABI entry a `CallM6` invokes (`stateful-layer-m6.md` §4.1). -/
 def CallM6.entry : CallM6 → AbiEntry
@@ -1138,6 +1409,170 @@ theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
       RepM s' (kW.loadBootstrap isRoot) g' 0 := by
   sorry
 
+private theorem termCell_termsCellsEq {t₁ t₂ : term.Terms} (h : TermsCellsEq t₁ t₂) (i : Nat) :
+    termCell t₁.scope i = termCell t₂.scope i := by
+  obtain ⟨h12, h21, -, -⟩ := h
+  cases h1 : termCell t₁.scope i with
+  | none =>
+    cases h2 : termCell t₂.scope i with
+    | none => rfl
+    | some x => rw [h21 i x h2] at h1; cases h1
+  | some x => exact (h12 i x h1).symm
+
+private theorem arenaCell_of_arenaVals_eq {α : Type} [ArenaRecord α]
+    {a b : Kernel.verified_arena.Arena α}
+    (ha : Leap.Refinement.Terms.ArenaWF a) (hb : Leap.Refinement.Terms.ArenaWF b)
+    (h : Leap.Refinement.Terms.arenaVals a = Leap.Refinement.Terms.arenaVals b) (i : Nat) :
+    arenaCell a i = arenaCell b i := by
+  rw [Leap.Refinement.Terms.arenaCell_eq_vals ha i,
+    Leap.Refinement.Terms.arenaCell_eq_vals hb i, h]
+
+private theorem m6_nameKeysWF {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (h : RepM s k g ctr) : Leap.Refinement.Terms.ArenaWF s.env.name_keys :=
+  h.packed.keys.keys.tables.2.1
+
+private theorem m6_levelsWF {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (h : RepM s k g ctr) : Leap.Refinement.Terms.ArenaWF s.t.u.levels :=
+  h.packed.terms.phys.levels.mem
+
+private theorem nameKeyDenotes_congr {c₁ c₂ : Nat → Option env.NameKey}
+    (h : ∀ i, c₁ i = c₂ i) {n : U32} {nm : Model.Name} :
+    NameKeyDenotes c₁ n nm ↔ NameKeyDenotes c₂ n nm := by
+  constructor
+  · intro hd
+    induction hd with
+    | root hk => exact .root (by rw [← h _]; exact hk)
+    | str hk hs _ ih => exact .str (by rw [← h _]; exact hk) hs ih
+    | num hk _ ih => exact .num (by rw [← h _]; exact hk) ih
+  · intro hd
+    induction hd with
+    | root hk => exact .root (by rw [h _]; exact hk)
+    | str hk hs _ ih => exact .str (by rw [h _]; exact hk) hs ih
+    | num hk _ ih => exact .num (by rw [h _]; exact hk) ih
+
+private theorem denotesLevel_congr {s₁ s₂ : parse.Input}
+    (hn : ∀ i, arenaCell s₁.env.name_keys i = arenaCell s₂.env.name_keys i)
+    (hl : ∀ i, arenaCell s₁.t.u.levels i = arenaCell s₂.t.u.levels i)
+    {l : U32} {u : Model.ULevel} :
+    DenotesLevel s₁ l u ↔ DenotesLevel s₂ l u := by
+  constructor
+  · intro hd
+    induction hd with
+    | zero hk => exact .zero (by rw [← hl _]; exact hk)
+    | param hk hnm => exact .param (by rw [← hl _]; exact hk) ((nameKeyDenotes_congr hn).mp hnm)
+    | succ hk _ ih => exact .succ (by rw [← hl _]; exact hk) ih
+    | max hk _ _ iha ihb => exact .max (by rw [← hl _]; exact hk) iha ihb
+    | imax hk _ _ iha ihb => exact .imax (by rw [← hl _]; exact hk) iha ihb
+  · intro hd
+    induction hd with
+    | zero hk => exact .zero (by rw [hl _]; exact hk)
+    | param hk hnm => exact .param (by rw [hl _]; exact hk) ((nameKeyDenotes_congr hn).mpr hnm)
+    | succ hk _ ih => exact .succ (by rw [hl _]; exact hk) ih
+    | max hk _ _ iha ihb => exact .max (by rw [hl _]; exact hk) iha ihb
+    | imax hk _ _ iha ihb => exact .imax (by rw [hl _]; exact hk) iha ihb
+
+private theorem denotesTerm_congr {s₁ s₂ : parse.Input}
+    (hn : ∀ i, arenaCell s₁.env.name_keys i = arenaCell s₂.env.name_keys i)
+    (hl : ∀ i, arenaCell s₁.t.u.levels i = arenaCell s₂.t.u.levels i)
+    (ht : ∀ i, termCell s₁.t.scope i = termCell s₂.t.scope i)
+    {e : U32} {t : Model.Term} :
+    DenotesTerm s₁ e t ↔ DenotesTerm s₂ e t := by
+  constructor
+  · intro hd
+    induction hd with
+    | bound hk => exact .bound (by rw [← ht _]; exact hk)
+    | free hk => exact .free (by rw [← ht _]; exact hk)
+    | sort hk hl' => exact .sort (by rw [← ht _]; exact hk) ((denotesLevel_congr hn hl).mp hl')
+    | const hk hnm hls =>
+      exact .const (by rw [← ht _]; exact hk) ((nameKeyDenotes_congr hn).mp hnm)
+        (hls.imp fun _ _ x => (denotesLevel_congr hn hl).mp x)
+    | app hk _ _ ihf iha => exact .app (by rw [← ht _]; exact hk) ihf iha
+    | lam hk _ _ iht ihb => exact .lam (by rw [← ht _]; exact hk) iht ihb
+    | pi hk _ _ iht ihb => exact .pi (by rw [← ht _]; exact hk) iht ihb
+    | letE hk _ _ _ iht ihv ihb => exact .letE (by rw [← ht _]; exact hk) iht ihv ihb
+    | proj hk hnm _ iha => exact .proj (by rw [← ht _]; exact hk) ((nameKeyDenotes_congr hn).mp hnm) iha
+    | natLit hk => exact .natLit (by rw [← ht _]; exact hk)
+    | strLit hk => exact .strLit (by rw [← ht _]; exact hk)
+  · intro hd
+    induction hd with
+    | bound hk => exact .bound (by rw [ht _]; exact hk)
+    | free hk => exact .free (by rw [ht _]; exact hk)
+    | sort hk hl' => exact .sort (by rw [ht _]; exact hk) ((denotesLevel_congr hn hl).mpr hl')
+    | const hk hnm hls =>
+      exact .const (by rw [ht _]; exact hk) ((nameKeyDenotes_congr hn).mpr hnm)
+        (hls.imp fun _ _ x => (denotesLevel_congr hn hl).mpr x)
+    | app hk _ _ ihf iha => exact .app (by rw [ht _]; exact hk) ihf iha
+    | lam hk _ _ iht ihb => exact .lam (by rw [ht _]; exact hk) iht ihb
+    | pi hk _ _ iht ihb => exact .pi (by rw [ht _]; exact hk) iht ihb
+    | letE hk _ _ _ iht ihv ihb => exact .letE (by rw [ht _]; exact hk) iht ihv ihb
+    | proj hk hnm _ iha => exact .proj (by rw [ht _]; exact hk) ((nameKeyDenotes_congr hn).mpr hnm) iha
+    | natLit hk => exact .natLit (by rw [ht _]; exact hk)
+    | strLit hk => exact .strLit (by rw [ht _]; exact hk)
+
+private theorem m6_meaningOfInput_name_iff (s : parse.Input) {n : U32} {nm : Model.Name} :
+    (meaningOfInput s).name n = some nm ↔ DenotesName s n nm := by
+  unfold meaningOfInput; dsimp only
+  split
+  · rename_i hex
+    exact ⟨fun heq => by cases heq; exact hex.choose_spec,
+      fun hden => by congr 1; exact DenotesName.functional hex.choose_spec hden⟩
+  · rename_i hnex
+    exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨nm, hden⟩ hnex⟩
+
+private theorem m6_meaningOfInput_level_iff (s : parse.Input) {l : U32} {u : Model.ULevel} :
+    (meaningOfInput s).level l = some u ↔ DenotesLevel s l u := by
+  unfold meaningOfInput; dsimp only
+  split
+  · rename_i hex
+    exact ⟨fun heq => by cases heq; exact hex.choose_spec,
+      fun hden => by congr 1; exact DenotesLevel.functional hex.choose_spec hden⟩
+  · rename_i hnex
+    exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨u, hden⟩ hnex⟩
+
+private theorem m6_meaningOfInput_term_iff (s : parse.Input) {e : U32} {t : Model.Term} :
+    (meaningOfInput s).term e = some t ↔ DenotesTerm s e t := by
+  unfold meaningOfInput; dsimp only
+  split
+  · rename_i hex
+    exact ⟨fun heq => by cases heq; exact hex.choose_spec,
+      fun hden => by congr 1; exact DenotesTerm.functional hex.choose_spec hden⟩
+  · rename_i hnex
+    exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨t, hden⟩ hnex⟩
+
+private theorem funext_option {α β : Type} {f g : α → Option β}
+    (h : ∀ a b, f a = some b ↔ g a = some b) : f = g := by
+  funext a
+  cases hf : f a with
+  | none =>
+    cases hg : g a with
+    | none => rfl
+    | some b => exact absurd ((h a b).mpr hg) (by rw [hf]; exact fun h => nomatch h)
+  | some b => exact ((h a b).mp hf).symm
+
+private theorem meaningOfInput_cellsEq {s₁ s₂ : parse.Input}
+    (ht : ∀ i, termCell s₁.t.scope i = termCell s₂.t.scope i)
+    (hl : ∀ i, arenaCell s₁.t.u.levels i = arenaCell s₂.t.u.levels i)
+    (hn : ∀ i, arenaCell s₁.env.name_keys i = arenaCell s₂.env.name_keys i) :
+    meaningOfInput s₁ = meaningOfInput s₂ := by
+  have hname : (meaningOfInput s₁).name = (meaningOfInput s₂).name :=
+    funext_option fun n nm => by
+      rw [m6_meaningOfInput_name_iff, m6_meaningOfInput_name_iff]; exact nameKeyDenotes_congr hn
+  have hlev : (meaningOfInput s₁).level = (meaningOfInput s₂).level :=
+    funext_option fun l u => by
+      rw [m6_meaningOfInput_level_iff, m6_meaningOfInput_level_iff]; exact denotesLevel_congr hn hl
+  have hterm : (meaningOfInput s₁).term = (meaningOfInput s₂).term :=
+    funext_option fun e t => by
+      rw [m6_meaningOfInput_term_iff, m6_meaningOfInput_term_iff]; exact denotesTerm_congr hn hl ht
+  cases h₂ : meaningOfInput s₂ with
+  | mk n' l' t' =>
+    rw [h₂] at hname hlev hterm
+    simp only at hname hlev hterm
+    cases h₁ : meaningOfInput s₁ with
+    | mk n l t =>
+      rw [h₁] at hname hlev hterm
+      simp only at hname hlev hterm
+      rw [hname, hlev, hterm]
+
 /-- Certified in-run `thaw` step (`thaw_sim` + `W.runMono` + `Model.DagTransition.thawFrom`):
 from an earlier `freeze` at `j < i` in the same run (`W.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩` via `W.runMono`)
 with `stateAt ⟨runIdx, j⟩ = kF`, produces a fresh input at `kF.thaw` with `meaningOfInput s' = mF`
@@ -1160,7 +1595,22 @@ theorem dag_step_thaw {F : List TranscriptM6} (W : DagWiring F) {runIdx j i : Na
       QuotEqNameM6 kF.thaw ∧
       Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) kF.thaw ∧
       RepM s' kF.thaw g' 0 := by
-  sorry
+  obtain ⟨sF, gF, ctrF, hrepF, hmeanF, hfrF⟩ := hcertF.witness
+  obtain ⟨g', hcells, hnames, hrepM⟩ := thaw_sim hfrF hcall
+  have hlt := W.runMono runIdx j i hj
+  have hq : (stateAt ⟨runIdx, j⟩).Quiescent := by rw [hstateSrc]; exact hcertF.quiescent
+  have hstep : Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt ⟨runIdx, i⟩
+      (Model.KM.init false) (stateAt ⟨runIdx, j⟩).thaw :=
+    Model.DagTransition.thawFrom hlt hq
+  rw [hstateSrc] at hstep
+  refine ⟨hlt, g', hcertF.quiescent, ?_, hstep, ?_, ?_, ?_, hrepM⟩
+  · rw [← hmeanF]
+    exact meaningOfInput_cellsEq (fun i => termCell_termsCellsEq hcells i)
+      (fun i => arenaCell_of_arenaVals_eq (m6_levelsWF hrepM) (m6_levelsWF hrepF) hcells.2.2.2 i)
+      (fun i => arenaCell_of_arenaVals_eq (m6_nameKeysWF hrepM) (m6_nameKeysWF hrepF) hnames.2 i)
+  · exact Model.KM.inv_thaw hcertF.invF hcertF.quiescent
+  · exact QuotEqNameM6.of_thaw hcertF.quiescent hcertF.quotF
+  · exact Model.ArtifactsCertified.of_thaw hcertF.certF
 
 /-! ### 5. Well-founded DAG trace simulation (`dag_trace_sim`) -/
 
