@@ -1,5 +1,7 @@
 import Layered.Nbe.Physical.Contracts
 import Layered.Nbe.Physical.CoreBodiesC1
+import LeapRefinement.Host.PureRun
+import LeapRefinement.Host.Twin.Bodies.L014_0
 
 /-!
 # Batch C1 (`StringsNats`): String Expansion and `as_nat` / `nat_from_whnf`
@@ -559,6 +561,134 @@ theorem string_constructor_step {W : World} {fs : Proof.Core.Functions}
         have hp05 := hp04.trans hp5
         obtain ⟨r4, hr4, hcall⟩ := bind_eq_ok hcall
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        cases r3 with
+        | Err err =>
+          unfold core.result.Result.map at hr4
+          cases Result.ok_injective hr4
+          exact ⟨G5, hp05, (by receipt)⟩
+        | Ok vCtor =>
+          unfold core.result.Result.map core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
+            core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once at hr4
+          simp only [bind_ok] at hr4
+          cases Result.ok_injective hr4
+          obtain ⟨vc, hvcR, hvcSc, hvcU, hvcEv⟩ := happPost
+          rw [hOlO, (hp4.ghost.valOrigin hOutR).trans hOutO, LocalOrigin.join_independent_left] at hvcU hvcEv
+          refine ⟨G5, hp05, vc, hvcR, scopedBy_closed2 hOlCl hOutCl hvcSc, usableBy_indep_eq hvcU, ?_⟩
+          intro Δ' hcur _
+          have hL5 := Evidence.mono_locals (hp4.trans hp5).ghost.locals hOutEv Δ' hcur trivial
+          have hApp5 := hvcEv Δ' hcur trivial
+          exact .strCtor hWNode hL5 hWrapOl hNmOl hApp5
+
+/-! ### Twin replay of `string_constructor_step` over the pure member -/
+
+open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+
+/-- The twin's pure member of `nbe.Engine.string_constructor`. -/
+noncomputable abbrev stringCtorMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.string_constructor.member
+
+set_option maxRecDepth 100000 in
+/-- `string_constructor_step` over the twin's pure member: the group's callees at their members, the embedded
+bodies' source equations on a legal cursor as hypotheses. -/
+theorem string_constructor_stepP {W : World} {c : PureClosures} {o : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hStringList : ∀ q, AllReplies (LegalReply c o) q →
+      StringListSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.string_list.index) q (x1, x2)))
+    (hApply : ∀ q, AllReplies (LegalReply c o) q →
+      ApplySpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index) q (x1, x2, x3)))
+    (hSup : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {out} {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.string_expansion_supported en).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.string_expansion_supported en).entry q =
+        ok (out, q') →
+      AllReplies (LegalReply c o) q → nbe.Engine.impl.string_expansion_supported en = ok out)
+    (hParts : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {out} {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.string_parts en).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.Engine.string_parts en).entry q = ok (out, q') →
+      AllReplies (LegalReply c o) q → nbe.Engine.string_parts en = ok out)
+    (hNamed : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : U32} {s : Slice U32} {out}
+        {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.named en n s).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.Engine.named en n s).entry q = ok (out, q') →
+      AllReplies (LegalReply c o) q → nbe.Engine.named en n s = ok out) :
+    ∀ q, AllReplies (LegalReply c o) q →
+      StringCtorSpec W (fun en s =>
+        atCursor (fun x => (stringCtorMember x).evalWith cc (stringCtorMember x).entry) q (en, s)) := by
+  intro q hleg G Δ en en' s e r hinv hReadS h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [stringCtorMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.string_constructor.member.eq_body] at h
+  obtain ⟨⟨b, self1⟩, q2, hsupT, h⟩ := bind_body_ok h
+  have hsup : nbe.Engine.impl.string_expansion_supported en = ok (b, self1) := hSup hinv hsupT hleg
+  have hleg2 : AllReplies (LegalReply c o) q2 := by
+    obtain ⟨u, rfl⟩ := body_prefix _ _ hsupT; exact allReplies_suffix hleg
+  obtain ⟨hp1, hsupPost⟩ := Inv.of_string_expansion_supported hinv hsup
+  cases b with
+  | false =>
+    rw [dif_neg Bool.false_ne_true] at h
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G, hp1, trivial⟩
+  | true =>
+    rw [dif_pos rfl] at h
+    have hWrap := (hsupPost rfl).2
+    obtain ⟨⟨r1, self2⟩, q3, hlistT, h⟩ := bind_call_ok h
+    have hleg3 : AllReplies (LegalReply c o) q3 := by
+      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hlistT; exact allReplies_suffix hleg2
+    obtain ⟨G2, hp2, hlistPost⟩ := (hStringList q2 hleg2) hp1.inv (hReadS.mono hp1.ext)
+      (atCursor_of hlistT)
+    have hp02 := hp1.trans hp2
+    cases r1 with
+    | Err err =>
+      dsimp only at h
+      obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G2, hp02, (by receipt)⟩
+    | Ok val =>
+      dsimp only at h
+      obtain ⟨text, vOut, hWNode, hOutR, hOutCl, hOutO, hOutEv⟩ := hlistPost
+      obtain ⟨⟨r2, self3⟩, q4, hpartsT, h⟩ := bind_body_ok h
+      have hparts : nbe.Engine.string_parts self2 = ok (r2, self3) := hParts hp2.inv hpartsT hleg3
+      have hleg4 : AllReplies (LegalReply c o) q4 := by
+        obtain ⟨u, rfl⟩ := body_prefix _ _ hpartsT; exact allReplies_suffix hleg3
+      obtain ⟨hpP, hokP, hpartsPost⟩ := Inv.of_string_parts hp2.inv hparts
+      cases r2 with
+      | Err err =>
+        dsimp only at h
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G2, hp02.trans hpP, hpartsPost⟩
+      | Ok parts =>
+        dsimp only at h
+        have hself3 := hokP parts rfl
+        subst self3
+        rcases parts with ⟨_, _, _, _, of_list⟩
+        have hKnOl := hpartsPost.2.2.2.2
+        have hWrapOl : W.StringWrapper of_list := hWrap of_list hKnOl.1
+        obtain ⟨s1, hs1, h⟩ := bind_lift_ok h
+        obtain ⟨⟨of_list1, self4⟩, q5, hnmT, h⟩ := bind_body_ok h
+        have hnm : nbe.Engine.named self2 of_list s1 = ok (of_list1, self4) :=
+          hNamed hp2.inv hnmT hleg4
+        have hleg5 : AllReplies (LegalReply c o) q5 := by
+          obtain ⟨u, rfl⟩ := body_prefix _ _ hnmT; exact allReplies_suffix hleg4
+        obtain ⟨G4, cOl, hp4, hFitsOl, hOlR, hOlO⟩ :=
+          Inv.of_named_empty hp2.inv (by rw [← Result.ok_injective hs1]; exact array_empty_to_slice_val) hnm
+        have hp04 := hp02.trans hp4
+        have hNmOl : W.Named of_list [] (.neutral (.const of_list [] cOl) []) := ⟨cOl, hFitsOl, rfl⟩
+        have hOlCl : Closed (.neutral (.const of_list [] cOl) []) := closed_of_named hNmOl
+        obtain ⟨⟨r3, self5⟩, q6, happT, h⟩ := bind_call_ok h
+        have hleg6 : AllReplies (LegalReply c o) q6 := by
+          obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ happT; exact allReplies_suffix hleg5
+        obtain ⟨G5, hp5, happPost⟩ := (hApply q5 hleg5) hp4.inv hOlR (hOutR.mono hp4.ext) (hOlCl _) (hOutCl _)
+          (by rw [hOlO]; trivial) (by rw [(hp4.ghost.valOrigin hOutR).trans hOutO]; trivial) (atCursor_of happT)
+        have hp05 := hp04.trans hp5
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨r4, hr4, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         cases r3 with
         | Err err =>
           unfold core.result.Result.map at hr4
