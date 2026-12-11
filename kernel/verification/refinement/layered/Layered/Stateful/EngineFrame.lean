@@ -3033,7 +3033,7 @@ local elab "name_bind_call " h:ident " for " fn:ident : tactic => withMainContex
   let some decl := decl | throwError "expected successful {head} call"
   replaceMainGoal [← (← getMainGoal).rename decl.fvarId h.getId]
 
-private theorem checker_bind_frame {ck ck' : check.Checker}
+theorem checker_bind_frame {ck ck' : check.Checker}
     {vars : Slice U32} {body res : U32} {lam : Bool}
     (hp : EngineTermsPhysOK ck.en)
     (hvars : ∀ v ∈ vars.val, v.val < termLen ck.en.t.scope)
@@ -3231,7 +3231,7 @@ theorem engine_level_of_sort_terms_phys_frame {en en' : nbe.Engine} {v : nbe.V}
   rw [← hkey]
   exact hpre2
 
-private theorem evalTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
+theorem evalTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.eval_term en e = .ok (r, en')) :
@@ -3243,7 +3243,7 @@ private theorem evalTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe
   obtain ⟨hp', pre, err⟩ := diagnostic_verdict_phys_frame hp1 h
   exact ⟨hp', terms ▸ pre, err⟩
 
-private theorem inferTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
+theorem inferTermPhysFrame {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {e : U32}
     {ck : Bool} {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (hp : EnginePhysOK rows en) (he : e.val < termLen en.t.scope)
     (h : nbe.Engine.infer_term en ck e = .ok (r, en')) :
