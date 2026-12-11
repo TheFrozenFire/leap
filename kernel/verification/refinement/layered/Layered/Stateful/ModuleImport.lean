@@ -1394,6 +1394,7 @@ private theorem RepPacked.store_congr {s s' : parse.Input} {rows : U32 → Optio
     ownerMapOK := by simpa only [owners] using prior.ownerMapOK
     hintsOK := by simpa only [terms, env] using prior.hintsOK
     hintChains := by simpa only [terms] using prior.hintChains
+    hintBasesUnpacked := by simpa only [terms] using prior.hintBasesUnpacked
   }
   exact ⟨by rw [terms]; exact prior.bounded.packed, by rw [terms]; exact prior.bounded.extra,
     by rw [terms]; exact prior.bounded.levelArgs, by rw [terms]; exact prior.bounded.wideMasks,
