@@ -27,6 +27,7 @@ import Layered.Check.GenerateInner
 import Layered.Check.WriterBootstrap
 import Layered.Check.QuoteInv
 import Layered.Check.QuotientCalls
+import Layered.Check.ModuleOwnerTrace
 
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
@@ -506,6 +507,9 @@ structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wh
   ownerMapOK : OwnerMapOK s.views.owners
   hintsOK : HintIndexOK s.t.scope.hints s.t.scope s.env.names
   hintChains : Layered.Check.HintChainsOK s.t.scope
+  hintBasesUnpacked :
+    (alloc.sync.Arc.deref s.t.scope.hints.heads.base).flat = none ∧
+    (alloc.sync.Arc.deref s.t.scope.hints.previous.base).flat = none
 
 /-- Structural copy placement relation (`views.rs:736-797`): relates a display name `d` to an
 installed/minted copy `a` obtained by zero or more `_leap_copy.k` markers and/or preserving string
@@ -1673,6 +1677,107 @@ theorem register_installed_sim {s s' : parse.Input} {rows : U32 → Option env.D
     ArenasExtend s s' ∧ RepPacked s' rows := by
   sorry
 
+private theorem rad_exists_lookup_entry_of_owner {om : storage.packed.OwnerMap} {n : U32} {o : Option U32}
+    (h : storage.packed.OwnerMap.owner om n = .ok o) :
+    ∃ r, storage.packed.OwnerMap.lookup_entry om n = .ok r := by
+  unfold storage.packed.OwnerMap.owner at h
+  obtain ⟨r, hr, -⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact ⟨r, hr⟩
+
+private theorem rad_owner_ok_of_lookup_entry {om : storage.packed.OwnerMap} {n : U32}
+    {r : Option (U32 × U32)} (h : storage.packed.OwnerMap.lookup_entry om n = .ok r) :
+    ∃ o, storage.packed.OwnerMap.owner om n = .ok o := by
+  unfold storage.packed.OwnerMap.owner
+  rw [h]
+  simp only [bind_ok]
+  cases r with
+  | none => exact ⟨none, by simp [Aeneas.Std.core.option.Option.map, core.option.Option.map]⟩
+  | some p =>
+    obtain ⟨a, b⟩ := p
+    exact ⟨some a, by
+      simp [Aeneas.Std.core.option.Option.map, core.option.Option.map,
+        storage.packed.OwnerMap.owner.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32U32.call_once]⟩
+
+private theorem rad_declaration_row_closure_some (a b : U32) :
+    ∃ o,
+      storage.packed.OwnerMap.declaration_row.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32OptionPairU32U32.call_once
+        () (a, b) = .ok o := by
+  refine ⟨if (b != storage.packed.NO_DECLARATION_ROW) = true then some (a, b) else none, ?_⟩
+  unfold
+    storage.packed.OwnerMap.declaration_row.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32OptionPairU32U32.call_once
+    core.bool.Bool.then_some
+  split <;> simp_all
+
+private theorem rad_declaration_row_ok_of_lookup_entry {om : storage.packed.OwnerMap} {n : U32}
+    {r : Option (U32 × U32)} (h : storage.packed.OwnerMap.lookup_entry om n = .ok r) :
+    ∃ o, storage.packed.OwnerMap.declaration_row om n = .ok o := by
+  unfold storage.packed.OwnerMap.declaration_row
+  rw [h]
+  simp only [bind_ok]
+  cases r with
+  | none => exact ⟨none, by simp [core.option.Option.and_then]⟩
+  | some p =>
+    obtain ⟨a, b⟩ := p
+    obtain ⟨m, hm⟩ := rad_declaration_row_closure_some a b
+    exact ⟨m, by simp [core.option.Option.and_then, hm]⟩
+
+private theorem rad_ownerMapOK_insert {before after : storage.packed.OwnerMap} {key : U32} {value : U32 × U32}
+    (hok : OwnerMapOK before)
+    (h : storage.packed.OwnerMap.insert before key value = .ok after) :
+    OwnerMapOK after := by
+  intro n
+  have hkey := ModuleCodec.owner_entry_insert h n
+  by_cases hn : n = key
+  · rw [if_pos hn] at hkey
+    exact ⟨rad_owner_ok_of_lookup_entry hkey,
+      rad_declaration_row_ok_of_lookup_entry hkey⟩
+  · rw [if_neg hn] at hkey
+    obtain ⟨⟨o, ho⟩, _⟩ := hok n
+    obtain ⟨r, hr⟩ := rad_exists_lookup_entry_of_owner ho
+    rw [hr] at hkey
+    exact ⟨rad_owner_ok_of_lookup_entry hkey, rad_declaration_row_ok_of_lookup_entry hkey⟩
+
+private theorem rad_ownerMapOK_register_views {views mv : parse.views.ModuleViews} {nm disp : U32}
+    {env1 : env.Environment} {flag : Bool}
+    (hok : OwnerMapOK views.owners)
+    (h : parse.views.ModuleViews.register views nm disp env1 = .ok (flag, mv)) :
+    OwnerMapOK mv.owners := by
+  unfold parse.views.ModuleViews.register at h
+  split at h
+  · cases Result.ok_injective h
+    exact hok
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨om, hom, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hok' : OwnerMapOK om := rad_ownerMapOK_insert hok hom
+    split at h
+    · obtain ⟨o1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases o1 with
+      | none => cases Result.ok_injective h; exact hok'
+      | some copies =>
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        split at h
+        · cases Result.ok_injective h; exact hok'
+        · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          cases Result.ok_injective h; exact hok'
+    · obtain ⟨o1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨_, _⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      split at h
+      · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h; exact hok'
+      · cases Result.ok_injective h; exact hok'
+
 /-- View helper V7b (`Input.register_artifact_declaration`): registers one replayed artifact
 declaration `(name, display)` in `views` without mutating `s.t` or `s.env`. -/
 theorem register_artifact_declaration_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -1680,7 +1785,33 @@ theorem register_artifact_declaration_sim {s s' : parse.Input} {rows : U32 → O
     (hp : RepPacked s rows)
     (hcall : parse.views.Input.register_artifact_declaration s nm disp = .ok s') :
     s'.t = s.t ∧ s'.env = s.env ∧ RepPacked s' rows := by
-  sorry
+  have hshape := ModuleCodec.register_artifact_keeps_input hcall
+  unfold parse.views.Input.register_artifact_declaration at hcall
+  obtain ⟨⟨flag, mv⟩, hreg, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  have hviews : s'.views = mv := by
+    simp only [uncurry] at hcall
+    split at hcall
+    · rw [(refresh_context_progress hcall).1]
+    · cases Result.ok_injective hcall; rfl
+  have hom : OwnerMapOK s'.views.owners := by
+    rw [hviews]
+    exact rad_ownerMapOK_register_views hp.ownerMapOK hreg
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hshape]
+  · rw [hshape]
+  · rw [hshape]
+    refine { hp with
+      bounded := ⟨hp.bounded.packed, hp.bounded.extra, hp.bounded.levelArgs, hp.bounded.wideMasks,
+        hp.bounded.nats, hp.bounded.strs, hp.bounded.freeBounds, hp.bounded.levels, hp.bounded.names,
+        hp.bounded.nameKeys⟩
+      baseCoherence := by
+        obtain ⟨img, shared, extending⟩ := hp.baseCoherence
+        refine ⟨img, ?_, ?_⟩
+        · exact shared
+        · intro image same
+          obtain ⟨witness⟩ := extending image same
+          exact ⟨{ witness with }⟩
+      ownerMapOK := hom }
 
 /-! ### 3b. Session calls lifted to `RepM` / `RepMFailed` (`stateful-layer-m6.md` §5.2 V) -/
 
@@ -4995,6 +5126,33 @@ private theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
     rw [← Result.ok_injective listed]
     rfl
 
+private theorem hintBasesUnpackedOfDefault {s : scope_backend.Storage}
+    (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
+      .ok { s.hints with packed := none }) :
+    (alloc.sync.Arc.deref s.hints.heads.base).flat = none ∧
+    (alloc.sync.Arc.deref s.hints.previous.base).flat = none := by
+  have flatNone {m : verified_interner.Interner U32 U32}
+      (h : verified_interner.Interner.Insts.CoreDefaultDefault.default U32 U32 = .ok m) :
+      (alloc.sync.Arc.deref m.base).flat = none := by
+    unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
+    obtain ⟨base, hb, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    unfold storage.Map.Insts.CoreDefaultDefault.default at hb
+    obtain ⟨_, _, hb⟩ := bind_eq_ok hb
+    obtain ⟨_, _, hb⟩ := bind_eq_ok hb
+    cases Result.ok_injective hb
+    rfl
+  unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at call
+  obtain ⟨head, hh, call⟩ := bind_eq_ok call
+  obtain ⟨prev, hp, call⟩ := bind_eq_ok call
+  have eq := Result.ok_injective call
+  have he : head = s.hints.heads := congrArg scope_backend.TermHints.heads eq
+  have pe : prev = s.hints.previous := congrArg scope_backend.TermHints.previous eq
+  subst head prev
+  exact ⟨flatNone hh, flatNone hp⟩
+
 private theorem hintChainsOfDefault {s : scope_backend.Storage}
     (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
       .ok { s.hints with packed := none }) : HintChainsOK s := by
@@ -5195,6 +5353,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       ownerMapOK := ownerMap
       hintsOK := ?_
       hintChains := ?_
+      hintBasesUnpacked := ?_
     }
     · intro i u cell
       rw [nameRead.len]
@@ -5210,6 +5369,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       rw [termsLen, nameRead.len]
       exact hfr.hintsMatch.2 _ (by simpa only [tShape, hintsEq, hfr.hintsMatch.1] using eq)
     · exact hintChainsOfDefault defaults
+    · exact hintBasesUnpackedOfDefault defaults
   obtain ⟨_, _, failed, noTx, noUndo, _, nameReader, levelReader, exprReader, _, _, _,
     noStores, noJobs, _, _, notRecording⟩ := input_new_rep hi
   obtain ⟨built, emptyPackage, noString, noDeps, noClique, freshFp⟩ := thawSeedFields hi
@@ -11233,6 +11393,7 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
       ownerMapOK := show OwnerMapOK init.views.owners from freshOwnerMapOK hi
       hintsOK := ?_
       hintChains := hintChainsOfDefault scFacts.hints_default
+      hintBasesUnpacked := hintBasesUnpackedOfDefault scFacts.hints_default
     }
     · intro i u h
       rw [namesRead.len]

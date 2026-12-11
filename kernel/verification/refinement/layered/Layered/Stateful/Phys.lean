@@ -1649,10 +1649,8 @@ theorem terms_instantiate_levels_phys_frame {t t' : term.Terms}
   exact ⟨⟨hok', hw', hinst'⟩, hn', hpref, hlt⟩
 
 /-- `Terms.freeze` preserves `TermsPhysOK`, `TermNamesIn`, and the node and level arenas' values, and
-flushes the free tail. The host body reaches `Terms::freeze` through `termsFreezeBody_transfer`
-(`Host/Transfer/Chains.lean`, `HasTransfer` over `exclusiveBody` and `baseAppendBody`); its
-`Arc::get_mut` sites are the `arc_exclusive_mut` of each `Arena::freeze` (seven term arenas and the
-level arena), discharged by `Layered.Check.arcGetMutLaw`. -/
+flushes the free tail. On the pure host, its `Arc::get_mut` sites are the `arc_exclusive_mut` of
+each `Arena::freeze` (seven term arenas and the level arena), handled by `ReplyOK.arcGetMut`. -/
 theorem terms_freeze_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
