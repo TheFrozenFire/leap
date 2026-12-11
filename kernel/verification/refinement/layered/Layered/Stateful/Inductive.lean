@@ -3524,7 +3524,7 @@ private def BlockSeeds (b : BlockDecl) (seeds : List (List (DExpr SessionHead)))
 private def BlockSeedRefs (rows : List Model.Row) (b : BlockDecl)
     (seeds : List (List (DExpr SessionHead))) : Prop :=
   ∀ n ∈ seeds.flatten.flatMap DExpr.constNames, n ∉ b.types.map (·.sig.name) →
-    ∃ r ∈ rows, r.name = n
+    ∃ r ∈ rows, r.name = n ∧ r.unsafeFlag = false ∧ r.partialFlag = false
 
 /-- The primary and expanded role names used by the same host's two family-axiom worlds. -/
 private def blockHostNames (b : BlockDecl) (r : Nat) (ν : Renaming) (priv : Nat → Model.Name) :
@@ -4276,7 +4276,9 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
   sorry
 
 /-- m3-inductive §2.2 N2. Check the static group partition and reserve, in registry order,
-both the recursor names used inside the save and the fresh public restoration names. -/
+both the recursor names used inside the save and the public restoration names.
+`Nested.recursor_names` checks each public name with `Environment.taken` (inductive.rs:2790).
+`taken` tests both the declaration map and existing recursor reservations (env.rs:754). -/
 private theorem block_stage_group_names {s cur out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {checks : nbe.Store} {nst nst' : inductive.Nested}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {ps unary binary : List Model.Name}
