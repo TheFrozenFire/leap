@@ -1231,4 +1231,74 @@ theorem scope_backend.TermHints.insert_src {self : scope_backend.TermHints} {tag
     rw [hi2', bind_ok]
     exact (body_lift_ok h).1
 
+/-- Transfer the packed-node fingerprint and the arena reads used by its payload. -/
+theorem scope_backend.Storage.fingerprint_packed_src {self : scope_backend.Storage} {id : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U64}
+    (hpacked : ArenaWF self.packed) (hextra : ArenaWF self.extra) (hlevels : ArenaWF self.level_args)
+    (hnats : ArenaWF self.nats) (hstrs : ArenaWF self.strs)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.fingerprint_packed self id).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.fingerprint_packed self id).entry q = ok (r, rest)) :
+    scope_backend.Storage.fingerprint_packed self id = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.fingerprint_packed.eq_body] at h
+  unfold Kernel.scope_backend.Storage.fingerprint_packed
+  obtain ⟨index, indexEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨node, afterNode, nodeRun, h⟩ := body_bind_ok h
+  have nodeEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed index = ok node :=
+    arena_index_transfer .PackedNode hpacked.base hq nodeRun
+  obtain ⟨_, nodePrefix⟩ := body_prefix _ _ nodeRun
+  have legalNode := allReplies_suffix (nodePrefix ▸ hq)
+  rw [indexEq, bind_ok, nodeEq, bind_ok]
+  generalize kindEq : node.kind = kind at h ⊢
+  cases kind with
+  | Bound | Free | «Sort» | App | Lam | Pi => exact (body_lift_ok h).1
+  | Const =>
+    obtain ⟨header, headerEq, h⟩ := body_bind_lift_ok h
+    obtain ⟨hash, hashEq, h⟩ := body_bind_lift_ok h
+    obtain ⟨tag, tagEq, h⟩ := body_bind_lift_ok h
+    change Std.bind (lift (core.convert.num.FromU64U32.from node.a)) _ = Result.ok r
+    rw [headerEq, bind_ok, hashEq, bind_ok, tagEq, bind_ok]
+    cases tag with
+    | Empty | Single _ => exact (body_lift_ok h).1
+    | Pooled offset =>
+      obtain ⟨count, afterCount, countRun, h⟩ := body_bind_ok h
+      have countEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          U32.Insts.Leap_kernelStoragePageRecord self.level_args offset = ok count :=
+        arena_index_transfer .U32 hlevels.base legalNode countRun
+      obtain ⟨_, countPrefix⟩ := body_prefix _ _ countRun
+      have legalCount := allReplies_suffix (countPrefix ▸ legalNode)
+      obtain ⟨length, lengthEq, h⟩ := body_bind_lift_ok h
+      change Std.bind (verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        U32.Insts.Leap_kernelStoragePageRecord self.level_args offset) _ = Result.ok r
+      rw [countEq, bind_ok, lengthEq, bind_ok]
+      exact scope_backend.Storage.fingerprint_packed_loop0_src hlevels legalCount h
+  | Let | Proj =>
+    obtain ⟨offset, offsetEq, h⟩ := body_bind_lift_ok h
+    obtain ⟨pair, _, pairRun, h⟩ := body_bind_ok h
+    have pairEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        ArrayU322.Insts.Leap_kernelStoragePageRecord self.extra offset = ok pair :=
+      arena_index_transfer .ArrayU322 hextra.base legalNode pairRun
+    change Std.bind (lift (UScalar.cast .Usize node.b)) _ = Result.ok r
+    rw [offsetEq, bind_ok, pairEq, bind_ok]
+    exact (body_lift_ok h).1
+  | Nat =>
+    obtain ⟨offset, offsetEq, h⟩ := body_bind_lift_ok h
+    obtain ⟨data, _, dataRun, h⟩ := body_bind_ok h
+    have dataEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcBigUint.Insts.Leap_kernelStoragePageRecord self.nats offset = ok data :=
+      arena_index_transfer .ArcBigUint hnats.base legalNode dataRun
+    change Std.bind (lift (UScalar.cast .Usize node.a)) _ = Result.ok r
+    rw [offsetEq, bind_ok, dataEq, bind_ok]
+    exact (body_lift_ok h).1
+  | Str =>
+    obtain ⟨offset, offsetEq, h⟩ := body_bind_lift_ok h
+    obtain ⟨data, _, dataRun, h⟩ := body_bind_ok h
+    have dataEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord self.strs offset = ok data :=
+      arena_index_transfer .ArcString hstrs.base legalNode dataRun
+    change Std.bind (lift (UScalar.cast .Usize node.a)) _ = Result.ok r
+    rw [offsetEq, bind_ok, dataEq, bind_ok]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
