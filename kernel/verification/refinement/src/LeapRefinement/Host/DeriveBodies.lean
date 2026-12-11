@@ -869,6 +869,7 @@ partial def mutualBodies (cx : Context) (fs : Array Name) : TacticM Unit := do
           mkForallFVars #[p] (mkAppN (mkConst ``Leap.Host.Occurrence.MBody) #[cx.sig, I, In, Out, out])
         let value ← withLocalDeclD `p A fun p => do mkLambdaFVars #[p] (← bodyOfM (mkApp member p))
         declareBody localName type value
+        declare (bodyNs cx.inst ++ f ++ `index) I (← finLit n j)
   let membersMotive ← withLocalDeclD `i I fun i => do
     mkLambdaFVars #[i] (← withLocalDeclD `x (mkApp In i) fun x => do
       mkForallFVars #[x] (mkAppN (mkConst ``Leap.Host.Occurrence.MBody) #[cx.sig, I, In, Out, mkApp Out i]))
@@ -955,3 +956,53 @@ elab "realize_unfold_equations" : command => liftTermElabM do
     unless m.getRoot ∈ [`Kernel, `KernelModel] || (`Aeneas.Std).isPrefixOf m do continue
     if ← isFixpoint n then
       let _ ← getUnfoldEqnFor? n (nonRec := true)
+
+namespace Leap.Host.DeriveBodies
+
+/-- The readable part of a specialization's name: the last component of each constant in its static arguments, a
+dictionary named by the type it is an instance for (`T.Insts.…` gives `T`), in order of first appearance. -/
+def staticSuffix (static : Array Expr) : Name := Id.run do
+  let mut parts : Array String := #[]
+  for e in static do
+    for c in e.getUsedConstants do
+      let owner := match c.components.findIdx? (· == `Insts) with
+        | some i => Name.fromComponents (c.components.take i)
+        | none => c
+      let part := owner.components.getLast?.map (·.toString) |>.getD ""
+      unless part.isEmpty || parts.contains part do parts := parts.push part
+  return .mkSimple ("_".intercalate parts.toList)
+
+/-- Each specialized core of the instance `inst` (a generic function at static arguments, named by a hash) under a
+stable name `Body.<f>.<static suffix>`, with its one-layer equation. -/
+def specializations (inst : Name) : MetaM (Array (Name × Name)) := do
+  let mut out := #[]
+  for ((i, key), core) in (coreExt.getState (← getEnv)).toList do
+    unless i == inst && key.getAppNumArgs > 0 do continue
+    let some f := key.getAppFn.constName? | continue
+    out := out.push (bodyNs inst ++ f ++ staticSuffix key.getAppArgs, core)
+  return out.qsort (·.1.lt ·.1)
+
+end Leap.Host.DeriveBodies
+
+open Leap.Host.DeriveBodies in
+/-- Stable names for the specialized cores of `I`: `Body.<f>.<static suffix>`, defined as the hashed core, with
+`eq_body`. -/
+elab "host_body_aliases " inst:ident : command => liftTermElabM do
+  let mut seen : NameSet := {}
+  for (alias, core) in ← specializations inst.getId do
+    if seen.contains alias then throwError "two specializations share the name {alias}"
+    seen := seen.insert alias
+    let info ← getConstInfo core
+    declare alias info.type (mkConst core)
+    let eqInfo ← getConstInfo (core ++ `eq_body)
+    let type := eqInfo.type.replace fun e => if e.isConstOf core then some (mkConst alias) else none
+    declareTheorem (alias ++ `eq_body) type (mkConst (core ++ `eq_body))
+  logInfo m!"{seen.size} specialized cores of {inst.getId} named"
+
+open Leap.Host.DeriveBodies in
+/-- The recoveries of `I`'s specialized cores under their stable names. -/
+elab "host_recovers_aliases " inst:ident : command => liftTermElabM do
+  for (alias, core) in ← specializations inst.getId do
+    let info ← getConstInfo (core ++ `recovers)
+    let type := info.type.replace fun e => if e.isConstOf core then some (mkConst alias) else none
+    declareTheorem (alias ++ `recovers) type (mkConst (core ++ `recovers))

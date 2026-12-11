@@ -24,8 +24,8 @@ open Leap.Refinement.Terms (termLen)
 open Leap.Host.Transfer (ArcReplyOK)
 
 /-- A derived body run from its entry on a reply cursor. -/
-noncomputable abbrev _root_.Leap.Host.Occurrence.Body.run {α : Type} (b : Leap.Host.Occurrence.Body α) :
-    Leap.Host.Core Leap.Host.Generated.signature α :=
+noncomputable abbrev _root_.Leap.Host.Occurrence.Body.run {σ : Leap.Host.Signature} {α : Type}
+    (b : Leap.Host.Occurrence.Body σ α) : Leap.Host.Core σ α :=
   b.eval b.entry
 
 /-! ### 4. Concurrent `ExecToConcurrent` → `BodyEq` seams & trace simulation -/
@@ -143,7 +143,8 @@ theorem body_lift_ok {α : Type} {v : Result α} {q rest : Leap.Host.Cursor Leap
 /-- A read body takes exactly the next reply, at its site and argument. -/
 theorem body_read_ok {k : Leap.Host.Generated.Site} {arg : Leap.Host.Generated.Arg k}
     {q rest : Leap.Host.Cursor Leap.Host.Generated.signature} {v : Leap.Host.Generated.Reply k}
-    (h : (Leap.Host.Occurrence.Body.read k arg).eval (Leap.Host.Occurrence.Body.read k arg).entry q = .ok (v, rest)) :
+    (h : (Leap.Host.Occurrence.Body.read (σ := Leap.Host.Generated.signature) k arg).eval
+      (Leap.Host.Occurrence.Body.read (σ := Leap.Host.Generated.signature) k arg).entry q = .ok (v, rest)) :
     ∃ t, q = ⟨k, arg, v, t⟩ :: rest := by
   have h' : Leap.Host.takeReply (σ := Leap.Host.Generated.signature) k arg q = .ok (v, rest) := by
     rw [← Leap.Host.Occurrence.Body.read_eval]; exact h

@@ -87,17 +87,17 @@ check_stuck_term fun (s : String) => alloc.string.String.capacity s
 -- The back function of an `onceLockGetMut` reply applied outside an `onceLockGetMutBack` read.
 fails_closed "escapes"
 check_confined_term fun (k : PageRecordKind) (c : Arg (.onceLockGetMut k)) =>
-  Body.bind (Body.read (.onceLockGetMut k) c) fun r => Body.lift (ok (r.2 none))
+  Body.bind (Body.read (σ := signature) (.onceLockGetMut k) c) fun r => Body.lift (ok (r.2 none))
 
 -- An `onceLockGetMutBack` read of a function no `onceLockGetMut` reply handed out.
 fails_closed "whose function is not"
 check_confined_term fun (k : PageRecordKind) (f : Option (OnceLockLevel.super.Value k) →
     std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)) (v : Option (OnceLockLevel.super.Value k)) =>
-  Body.read (.onceLockGetMutBack k) (f, v)
+  Body.read (σ := signature) (.onceLockGetMutBack k) (f, v)
 
 -- The write-back of the value read.
 check_confined_term fun (k : PageRecordKind) (c : Arg (.onceLockGetMut k)) =>
-  Body.bind (Body.read (.onceLockGetMut k) c) fun r => Body.read (.onceLockGetMutBack k) (r.2, r.1)
+  Body.bind (Body.read (σ := signature) (.onceLockGetMut k) c) fun r => Body.read (σ := signature) (.onceLockGetMutBack k) (r.2, r.1)
 
 -- A conditional's equation at a hypothesis built from a stand-in's equation (R1).
 fails_closed "at a hypothesis that is not the branch's"
@@ -110,7 +110,7 @@ check_host_tree Generated fun {T : Type} (A : Type) (v : alloc.vec.Vec T) =>
 -- A write-back at a kind other than the read's (R2): the kinds are compared as written.
 fails_closed "writes back an onceLockGetMut reply read at"
 check_confined_term fun (k : PageRecordKind) (c : Arg (.onceLockGetMut k)) =>
-  Body.bind (Body.read (.onceLockGetMut k) c) fun r => Body.read (.onceLockGetMutBack (id k)) (r.2, r.1)
+  Body.bind (Body.read (σ := signature) (.onceLockGetMut k) c) fun r => Body.read (σ := signature) (.onceLockGetMutBack (id k)) (r.2, r.1)
 
 /-- A constant in the rules' namespace that the rules module does not declare (R3). -/
 public def _root_.Leap.Host.Generated.Rule.outsider {T : Type} (x : alloc.vec.Vec T) :
@@ -171,14 +171,14 @@ inductive CapacitySite where
 def CapacitySite.toSite : CapacitySite → Site
   | .capacity k => .vecCapacity k
 
-def readsCapacity (k : ArenaVector) (x : Arg (.vecCapacity k)) := Body.read (.vecCapacity k) x
+def readsCapacity (k : ArenaVector) (x : Arg (.vecCapacity k)) := Body.read (σ := signature) (.vecCapacity k) x
 
-def readsExclusive (k : OpeningArc) (x : Arg (.exclusive k)) := Body.read (.exclusive k) x
+def readsExclusive (k : OpeningArc) (x : Arg (.exclusive k)) := Body.read (σ := signature) (.exclusive k) x
 
 /-- A site named by a helper definition rather than in the reading term. -/
 def exclusiveSite (k : OpeningArc) : Site := .exclusive k
 
-def readsThroughHelper (k : OpeningArc) (x : Arg (exclusiveSite k)) := Body.read (exclusiveSite k) x
+def readsThroughHelper (k : OpeningArc) (x : Arg (exclusiveSite k)) := Body.read (σ := signature) (exclusiveSite k) x
 
 check_sites_of Generated within CapacitySite.toSite at [readsCapacity]
 
