@@ -1478,22 +1478,25 @@ private theorem loop0_spec (recs : Slice env.Decl) :
 /-- The first walk ends with nothing pending. -/
 private theorem expressions_empty :
     ∀ dw out, inductive.dependencies.DependencyWalk.expressions_loop dw = Result.ok out →
-      out.terms_todo.val = [] := by
+      out.terms_todo.val = [] ∧ SameWalk dw out := by
   partial_induct inductive.dependencies.DependencyWalk.expressions_loop
   intro loop ih dw out h
   obtain ⟨⟨o, v⟩, hpop, h⟩ := bind_eq_ok h
   rcases vpop_spec hpop with ⟨rfl, hnil⟩ | ⟨e, rfl, -⟩
   · cases Result.ok_injective h
-    exact hnil
+    exact ⟨hnil, ⟨rfl, rfl, rfl⟩⟩
   obtain ⟨⟨b, hs⟩, -, h⟩ := bind_eq_ok h
   cases b with
-  | false => exact ih _ _ h
+  | false =>
+    obtain ⟨h1, h2⟩ := ih _ _ h
+    exact ⟨h1, (show SameWalk dw { dw with seen := hs, terms_todo := v } from ⟨rfl, rfl, rfl⟩).trans h2⟩
   | true =>
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨_, _, _⟩, -, h⟩ := bind_eq_ok h
-    exact ih _ _ h
+    obtain ⟨⟨x1, x2, x3⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨h1, h2⟩ := ih _ _ h
+    exact ⟨h1, (show SameWalk dw { dw with seen := x1, terms_todo := x2, names := x3 } from ⟨rfl, rfl, rfl⟩).trans h2⟩
 
 /-- With nothing pending, every node below a root has emitted its names. -/
 private theorem ExprInv.closed {t : term.Terms} {SN CN : List (Option U32)} {R : List U32} {seen : NameSet}
@@ -1504,6 +1507,95 @@ private theorem ExprInv.closed {t : term.Terms} {SN CN : List (Option U32)} {R :
   | child _ hx hc ih => exact ((hinv.1 _ ih).2 _ _ hx hc).resolve_right (by simp)
 
 theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
-  sorry
+  intro s rows known inds ctors recs P hrep hind hctor hstep hcheck d hd e he n hn
+  have wf : TermStoreWF s.t.scope := hrep.terms.store.terms.store
+  have cells : TermCellsDecode s.t.scope := hrep.terms.store.cellsDecode
+  let R : U32 → Prop := fun n => DirectNativeOrRec known recs n ∨ P n
+  have hPR : ∀ n, P n → R n := fun n h => .inr h
+  unfold inductive.dependencies.check at hcheck
+  obtain ⟨⟨natives, SN, CN⟩, hnm, h⟩ := bind_eq_ok hcheck
+  unfold nbe.recursor_dependency_names at hnm
+  have hnm' := Result.ok_injective hnm
+  simp only [Prod.mk.injEq] at hnm'
+  obtain ⟨hnat, hSN, hCN⟩ := hnm'
+  have hNv : natives.val = recursorNativeDependencies known := by rw [← hnat]; rfl
+  have hSNv : SN.val = recursorStringDependencies known := by rw [← hSN]; rfl
+  have hCNv : CN.val = recursorCharacterDependencies known := by rw [← hCN]; rfl
+  obtain ⟨hs0, hhs0, h⟩ := bind_eq_ok h
+  obtain ⟨dw, hdw, h⟩ := bind_eq_ok h
+  obtain ⟨walk, hwalk, h⟩ := bind_eq_ok h
+  obtain ⟨needed0, hneeded0, h⟩ := bind_eq_ok h
+  obtain ⟨⟨names, v⟩, htake, h⟩ := bind_eq_ok h
+  obtain ⟨⟨needed1, missing1⟩, hl1, h⟩ := bind_eq_ok h
+  obtain ⟨⟨needed2, missing2⟩, hl2, h⟩ := bind_eq_ok h
+  obtain ⟨⟨needed3, missing3⟩, hl3, h⟩ := bind_eq_ok h
+  obtain ⟨⟨needed4, missing4⟩, hl4, h⟩ := bind_eq_ok h
+  obtain ⟨⟨needed5, missing5⟩, hl5, h⟩ := bind_eq_ok h
+  -- the first walk
+  obtain ⟨-, hroots, hdw'⟩ := loop0_spec recs _ _ _ hdw
+  have hseen0 := empty_set hhs0
+  let RL := recs.val.flatMap recRoots
+  have hinv0 : ExprInv s.t SN.val CN.val RL
+      dw.seen dw.terms_todo.val dw.names.val := by
+    rw [hdw']
+    refine ⟨fun u hu => by simp [hseen0] at hu, fun r hr => .inr ?_⟩
+    obtain ⟨d', hd', hr'⟩ := List.mem_flatMap.mp hr
+    obtain ⟨j, hj, hjd⟩ := List.getElem_of_mem hd'
+    exact hroots j d' (Nat.zero_le _) (by rw [List.getElem?_eq_getElem hj, hjd]) r hr'
+  obtain ⟨hrt, hinv1⟩ := expressions_spec s.t SN CN RL wf cells _ _ hwalk (by rw [hdw']) (by rw [hdw']) (by rw [hdw']) hinv0
+  obtain ⟨hwalk_todo, hwalk_same⟩ := expressions_empty _ _ hwalk
+  -- `n` is among the collected names
+  unfold core.mem.take at htake
+  simp only [alloc.vec.Vec.Insts.CoreDefaultDefault, alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok] at htake
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htake)
+  have hnL : n ∈ walk.names.val := by
+    obtain ⟨u, hb, hown⟩ := dependencyTermName_own hn
+    rw [← hSNv, ← hCNv] at hown
+    have hrRL : e ∈ RL := List.mem_flatMap.mpr ⟨d, hd, he⟩
+    exact (hinv1.1 u (hinv1.closed hrRL hb)).1 n hown
+  -- the direct resolutions
+  have hc0 : Counted needed0 0#usize := by
+    unfold Counted card
+    unfold std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
+      std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hneeded0
+    simp only [rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault,
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default, bind_ok] at hneeded0
+    cases Result.ok_injective hneeded0
+    rfl
+  obtain ⟨hc1, hmem1⟩ := loop1_spec walk.names _ _ _ _ hl1 hc0 (fun j x hj _ => absurd hj (by simp))
+  have hres1 : ResInv walk.names.val R needed1 missing1 := ⟨hc1, fun n hn => .inl (hmem1 n hn)⟩
+  have hres2 := loop2_spec (L := walk.names.val) (R := R) _ (fun x hx => .inl (.inl (hNv ▸ hx))) _ _ _ _ hl2 hres1
+  have hres3 := loop3_spec (L := walk.names.val) (R := R) recs
+    (fun d' hd' => .inl (.inr (List.mem_map.mpr ⟨d', hd', rfl⟩))) _ _ _ _ hl3 hres2
+  have hres4 := loop4_spec (L := walk.names.val) (R := R) inds (fun x hx => hPR _ (hind x hx)) _ _ _ _ hl4 hres3
+  have hres5 := loop5_spec (L := walk.names.val) (R := R) ctors (fun x hx => hPR _ (hctor x hx)) _ _ _ _ hl5 hres4
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  split at h
+  · rename_i hzero
+    exact hres5.done hzero n hnL
+  -- the expansion from the formers and constructors
+  obtain ⟨hs1, -, h⟩ := bind_eq_ok h
+  obtain ⟨sn0, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨dw1, sn1⟩, hl6, h⟩ := bind_eq_ok h
+  obtain ⟨⟨dw2, i, sn2⟩, hl7, h⟩ := bind_eq_ok h
+  obtain ⟨st, hl8, h⟩ := bind_eq_ok h
+  obtain ⟨hP6, htodo6, hsame6⟩ := loop6_spec inds hind _ _ _ _ hl6 (by simp [alloc.vec.Vec.new])
+  obtain ⟨hP7, htodo7, hsame7⟩ := loop7_spec ctors hctor _ _ _ _ hl7 hP6
+  have hst : st = Sum.inl () := by
+    cases st with
+    | inl u => rfl
+    | inr s1 =>
+      exfalso
+      cases s1 with
+      | inl e1 => cases (Result.ok_injective h)
+      | inr e1 => cases (Result.ok_injective h)
+  have hsame := hsame6.trans hsame7
+  have hdwSN : dw.string_names = SN := by rw [hdw']
+  have hdwCN : dw.character_names = CN := by rw [hdw']
+  refine loop8_spec hstep hPR hrep.envRows SN CN hSNv hCNv wf cells inds _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl8 rfl
+    (hsame.1.trans hrt) (hsame.2.1.trans (hwalk_same.2.1.trans hdwSN))
+    (hsame.2.2.trans (hwalk_same.2.2.trans hdwCN)) ⟨hres5, hP7, ?_⟩ hst n hnL
+  rw [htodo7, htodo6]
+  simp [hwalk_todo]
 
 end Layered.Stateful
