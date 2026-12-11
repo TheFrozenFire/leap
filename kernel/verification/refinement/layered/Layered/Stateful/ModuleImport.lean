@@ -752,6 +752,7 @@ private theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     writerDisplay := ?_
     viewsBases := views.symm ▸ h.viewsBases
     localFlatNone := by rw [views]; exact h.localFlatNone
+    copyMapsUnpacked := by rw [views]; exact h.copyMapsUnpacked
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
@@ -2017,7 +2018,7 @@ private theorem wrapDirectoryIndex {start : Usize} {pos : Nat} {row : U32}
     (earlier : row.val < pos) (fits : start.val + pos ≤ Usize.max) :
     (start.wrapping_add (UScalar.cast .Usize row)).val = start.val + row.val := by
   have cast : (UScalar.cast .Usize row).val = row.val := cast_usize_val _
-  have within : start.val + row.val ≤ Usize.max := by omega
+  have inRange : start.val + row.val ≤ Usize.max := by omega
   rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rwa [cast]), cast]
 
 private def DirectoryNamePlacement (s : parse.Input) (displays keys : List U32)
@@ -3652,9 +3653,9 @@ theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.De
       arows.terms.val (#[] : _root_.Array Model.STerm).toList := by
     rw [hempty]
     exact .nil
-  have within : ∀ i ∈ arows.terms.val, i.val < termLen s.t.scope := by simp [hempty]
+  have inRange : ∀ i ∈ arows.terms.val, i.val < termLen s.t.scope := by simp [hempty]
   obtain ⟨grow, phys, names, levels, flags, decls, denotes, bounds⟩ :=
-    termRowsImport trace hp hlevels hlocU noTerms within hdecls hdeps decode
+    termRowsImport trace hp hlevels hlocU noTerms inRange hdecls hdeps decode
   exact ⟨grow, phys, names, levels, flags, decls, remaining, denotes, bounds⟩
 
 end
@@ -3888,9 +3889,9 @@ private theorem linksLoopAccepted (decls : Slice env.Decl) (input : parse.Input)
       ∀ j d, index.val ≤ j → decls.val[j]? = some d → AcceptedMember input members listed d := by
   partial_induct validate_inductive_links_loop1
   intro loop ih index run j d fromHere dAt
-  have within := (List.getElem?_eq_some_iff.mp dAt).1
+  have inRange := (List.getElem?_eq_some_iff.mp dAt).1
   have inside : index < Slice.len decls :=
-    Nat.lt_of_le_of_lt fromHere within
+    Nat.lt_of_le_of_lt fromHere inRange
   simp only [inside, ↓reduceIte] at run
   obtain ⟨atIndex, current, run⟩ := bind_eq_ok run
   by_cases sameIndex : j = index.val

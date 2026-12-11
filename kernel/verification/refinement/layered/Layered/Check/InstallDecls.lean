@@ -490,19 +490,21 @@ theorem IChecked.scope {inp s s' : parse.Input} {root : U32} {params : Slice U32
   hk.tables (check_universe_scope_install_core h) (universe_scope_tables h) (universe_scope_flag h)
 
 theorem IChecked.dep {inp s s' : parse.Input} {root self : U32} (hk : IChecked inp s) (hplain : inp.recording_deps = false)
-    (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope)
+    (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope) (hcells : TermCellsDecode inp.t.scope)
     (h : parse.Input.check_dependencies s root = Result.ok (.Ok (), s')) : IChecked inp s' ∧ RootOK inp self root := by
   have ht := hk.t
   have he := hk.env
   have hwf' : TermStoreWF s.t.scope := ht ▸ hwf
-  obtain ⟨-, -, -, hr, hdc', hreach, -⟩ := dep_ok hwf' hk.closed h
-  obtain ⟨-, hlit', hroot⟩ := plain_dependencies_literals (hk.mode.trans hplain) (he ▸ hnt) hwf' hk.closed hk.literals h
+  have hcells' : TermCellsDecode s.t.scope := ht ▸ hcells
+  obtain ⟨-, -, -, hr, hdc', hreach, -⟩ := dep_ok hwf' hcells' hk.closed h
+  obtain ⟨-, hlit', hroot⟩ := plain_dependencies_literals (hk.mode.trans hplain) (he ▸ hnt) hwf' hcells' hk.closed
+    hk.literals h
   refine ⟨⟨(check_dependencies_install_core h).trans hk.core, hr.trans hk.mode, hdc', hlit'⟩,
     fun n hn => .inl (hk.declared (hreach n (ht ▸ hn))), fun nm hl => he ▸ hroot nm (ht ▸ hl)⟩
 
 theorem IChecked.dep_mono {inp s s' : parse.Input} {root self : U32} (hk : IChecked inp s)
     (hrec : s.recording_deps = true)
-    (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope)
+    (hnt : NameTablesOK inp.env) (hwf : TermStoreWF inp.t.scope) (hcells : TermCellsDecode inp.t.scope)
     (h : parse.Input.check_dependencies_monotonic s root = Result.ok (.Ok (), s')) :
     IChecked inp s' ∧ RootOK inp self root := by
   sorry
