@@ -14275,6 +14275,78 @@ private theorem block_flat_inserted_names {cur out : parse.Input} {checks outSto
     obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hn
     exact hRec d (by simpa only [vec_deref_val] using hd)
 
+private def flatGeneratedRow (m : GeneratedMemberT) : Model.Row :=
+  ⟨m.name, m.universes, m.type,
+    .recursor m.nparams m.nindices m.nmotives m.nminors m.rules m.k m.owner, false, false⟩
+
+private theorem denotes_flat_generated_row {s : parse.Input} {raw : env.Decl} {m : GeneratedMemberG}
+    {out : GeneratedMemberT}
+    (member : DenotesGeneratedMember s (GenHead.close (fun _ => .anonymous)) raw m)
+    (converted : m.toMemberT? = some out) :
+    DenotesRow s raw (flatGeneratedRow out) := by
+  let priv : Nat → Model.Name := fun _ => .anonymous
+  let convert : GenHead × Nat × GenTerm → Option Model.Rule := fun (hd, nf, rhs) => do
+    let .name n := hd | none
+    let tm ← rhs.toTerm?
+    pure ⟨n, nf, tm⟩
+  cases hname : m.name <;> simp only [GeneratedMemberG.toMemberT?, hname, reduceCtorEq] at converted
+  cases howner : m.owner <;> simp only [howner, reduceCtorEq] at converted
+  simp only [Bind.bind, Option.bind_eq_some_iff, pure] at converted
+  obtain ⟨ty, hty, rules, hrules, eq⟩ := converted
+  have hrules : m.rules.mapM convert = some rules := hrules
+  cases Option.some.inj eq
+  obtain ⟨keyDen, params, ⟨tm, termEq, termRead⟩, safe, total,
+    rawRules, owner, np, ni, nm, nmin, kind, ownerRead, npEq, niEq, nmEq, nminEq, run⟩ := member
+  have htm := Option.some.inj (termEq.symm.trans (genTerm_close_map_toTerm priv hty))
+  subst tm
+  have readRules : ∀ {rawList genList outList},
+      List.Forall₂ (fun (r : env.Rule) (rule : GenHead × Nat × GenTerm) =>
+        DenotesName s r.ctor (GenHead.close priv rule.1) ∧ r.nfields.val = rule.2.1 ∧
+        ∃ tm, GenTerm.toTerm? (rule.2.2.mapHead (GenHead.name ∘ GenHead.close priv)) = some tm ∧
+          DenotesTerm s r.rhs tm) rawList genList →
+      genList.mapM convert = some outList → List.Forall₂ (DenotesRule s) rawList outList := by
+    intro rawList genList outList h
+    induction h generalizing outList with
+    | nil =>
+      intro eq
+      cases Option.some.inj eq
+      exact .nil
+    | @cons rawRule genRule rawTail genTail matchRule matchTail ih =>
+      intro mapped
+      simp only [List.mapM_cons, Bind.bind, Option.bind_eq_some_iff, pure] at mapped
+      obtain ⟨first, firstConv, convTail, hNext, eq⟩ := mapped
+      cases Option.some.inj eq
+      obtain ⟨hd, nf, rhs⟩ := genRule
+      cases hd <;> simp only [convert, Bind.bind, Option.bind_eq_some_iff, pure, reduceCtorEq] at firstConv
+      obtain ⟨rt, ht, eq⟩ := firstConv
+      cases Option.some.inj eq
+      obtain ⟨ctor, fields, tm, he, rd⟩ := matchRule
+      have ht' := Option.some.inj (he.symm.trans (genTerm_close_map_toTerm priv ht))
+      subst tm
+      exact .cons ⟨ctor, fields, rd⟩ (ih hNext)
+  have ruleRead := readRules run hrules
+  refine ⟨by simpa only [hname, GenHead.close, flatGeneratedRow] using keyDen, params, termRead, ?_, safe, total⟩
+  rw [kind]
+  exact ⟨npEq, niEq, nmEq, nminEq, ruleRead, rfl, by simpa only [howner, GenHead.close] using ownerRead⟩
+
+private theorem denotes_flat_generated_rows {s : parse.Input} {raw : List env.Decl}
+    {views : List GeneratedMemberG} {pkg : GeneratedPackageT}
+    (reads : List.Forall₂ (DenotesGeneratedMember s (GenHead.close (fun _ => .anonymous))) raw views)
+    (convert : views.mapM GeneratedMemberG.toMemberT? = some pkg) :
+    List.Forall₂ (DenotesRow s) raw (pkg.map flatGeneratedRow) := by
+  revert pkg
+  induction reads with
+  | nil =>
+    intro pkg convert
+    cases Option.some.inj convert
+    exact .nil
+  | cons h t ih =>
+    intro pkg convert
+    simp only [List.mapM_cons, Bind.bind, Option.bind_eq_some_iff, pure] at convert
+    obtain ⟨m, hm, rest, hrest, eq⟩ := convert
+    cases Option.some.inj eq
+    exact .cons (denotes_flat_generated_row h hm) (ih hrest)
+
 /-- The ordered row receipts needed at assembly. The former kinds here use the final metadata
 that S7 will write, interpreted over S6's output arenas. -/
 private structure BlockFlatRowsPost (out : parse.Input) (raw : List env.Decl)
@@ -14322,7 +14394,242 @@ private theorem block_flat_installed_rows {s₁ cur out : parse.Input} {checks o
     (hpkg : views.mapM GeneratedMemberG.toMemberT? = some pkg) (hlevels : BlockPackageLevels pkg) :
     BlockFlatRowsPost out (blockFlatFinalRaw first inds ctors generated recursive reflexive res idx)
       b recursive reflexive result indexLevels pkg := by
-  sorry
+  let former (pair : Model.IndDecl × ULevel) : Model.Row :=
+    let (i, l) := pair
+    ⟨i.sig.name, i.sig.params, i.sig.type,
+      .former b.params i.indices (i.ctors.map (·.sig.name)) recursive reflexive 0
+        (b.types.map (·.sig.name)) result l, false, false⟩
+  let ctor (pair : Model.IndDecl × Model.CtorDecl) : Model.Row :=
+    ⟨pair.2.sig.name, pair.2.sig.params, pair.2.sig.type,
+      .ctor pair.1.sig.name b.params pair.2.fields, false, false⟩
+  let fs := (b.types.zip indexLevels).map former
+  let ctorSigs := b.types.flatMap fun i => i.ctors.map (i, ·)
+  let cs := ctorSigs.map ctor
+  let gs := pkg.map flatGeneratedRow
+  have families := hfront.denotes.2.2.2.2.2.2.2.2
+  have levelsLen : indexLevels.length = b.types.length :=
+    hidx.length_eq.symm.trans (hcount.trans hfront.primaryCount)
+  have fLen : fs.length = b.types.length := by simp [fs, levelsLen]
+  have ctorSigsLen : ctorSigs.length = totalCtorsT b := by
+    have lengths : ∀ (types : List Model.IndDecl) (n : Nat),
+        types.foldl (fun acc t => acc + t.ctors.length) n =
+          n + (types.flatMap fun i => i.ctors.map (i, ·)).length := by
+      intro types
+      induction types with
+      | nil => simp
+      | cons hd tl ih =>
+        intro n
+        simp only [List.foldl_cons, ih, List.flatMap_cons, List.length_append, List.length_map]
+        omega
+    simpa [ctorSigs, totalCtorsT] using (lengths b.types 0).symm
+  have cLen : cs.length = totalCtorsT b := by simp [cs, ctorSigsLen]
+  have gLen : pkg.length = b.types.length := by
+    have h := List.forall₂_map_right_iff.mp (denotes_flat_generated_rows hgenerated hpkg)
+    have hnamesLen := congrArg List.length hnames
+    simp only [List.length_map] at hnamesLen
+    exact h.length_eq.symm.trans (hnamesLen.trans hfront.recnames.1)
+  have familyNames : List.Forall₂ (DenotesName out) (inds.val.map (·.d.name)) (b.types.map (·.sig.name)) := by
+    simpa only [List.forall₂_map_left_iff, List.forall₂_map_right_iff] using
+      families.imp (fun _ _ h => h.1.1.mono hext)
+  have readFormers : List.Forall₂ (DenotesRow out)
+      (blockFinalFormerRows inds.val recursive reflexive 0#usize res idx.val) fs := by
+    apply List.forall₂_iff_get.mpr
+    refine ⟨by simp [blockFinalFormerRows, hcount, hfront.primaryCount, fLen], ?_⟩
+    intro j hj hj'
+    have hji : j < inds.val.length := by simpa [blockFinalFormerRows, hcount] using hj
+    have hjb : j < b.types.length := fLen ▸ hj'
+    have hjl : j < idx.val.length := hcount.symm ▸ hji
+    have hjl' : j < indexLevels.length := levelsLen.symm ▸ hjb
+    have hi := forall₂_getElem families j hji hjb
+    have hl := forall₂_getElem hidx j hjl hjl'
+    have ct := hi.2.2.2.2.2.2.2.2
+    have ctorNames : List.Forall₂ (DenotesName out) inds.val[j].ctors.val (b.types[j].ctors.map (·.sig.name)) := by
+      rw [hi.2.2.2.2.1, ← List.zipIdx_map_fst (l := ctors.val.filter (fun c => c.induct == inds.val[j].d.name))]
+      simpa only [List.map_map, List.forall₂_map_left_iff, List.forall₂_map_right_iff, Function.comp_def] using
+        ct.imp (fun _ _ h => h.1.1.mono hext)
+    have allNames : List.Forall₂ (DenotesName out) inds.val[j].all.val (b.types.map (·.sig.name)) := by
+      rw [hi.2.2.2.1, hfront.denotes.2.2.1]
+      exact familyNames
+    have unsafeEq := (hfront.inputs.2.2.1 inds.val[j] (by
+      simp only [vec_deref_val]
+      exact List.getElem_mem hji)).1
+    have sign := hi.1.mono hext
+    simpa only [List.get_eq_getElem, blockFinalFormerRows, fs, List.getElem_map, List.getElem_zip,
+      former, blockFinalFormerRow] using
+      (show DenotesRow out (blockFinalFormerRow inds.val[j] recursive reflexive 0#usize res idx.val[j])
+        (former (b.types[j], indexLevels[j])) from
+        ⟨sign.1, sign.2.1, sign.2.2,
+          ⟨hi.2.2.2.2.2.1, hi.2.2.2.2.2.2.1, ctorNames, rfl, rfl, rfl, allNames, hres, hl⟩,
+          unsafeEq, hi.2.2.1⟩)
+  let FamilyRel (i : inductive.Ind) (d : Model.IndDecl) : Prop :=
+    DenotesSig cur i.d d.sig ∧
+    List.Forall₂ (fun (p : inductive.Ctor × Nat) (cd : Model.CtorDecl) =>
+      DenotesSig cur p.1.d cd.sig ∧ p.1.d.params.val.Nodup ∧ p.1.d.«partial» = false ∧
+      p.1.induct = i.d.name ∧ p.1.index.val = p.2 ∧ p.1.params.val = b.params ∧
+      p.1.fields.val = cd.fields ∧ p.1.d.unsafe_ = cd.unsafeFlag)
+      ((ctors.val.filter (fun c => c.induct == i.d.name)).zipIdx) d.ctors
+  have ctorFamilies : List.Forall₂ FamilyRel inds.val b.types :=
+    families.imp fun _ _ h => ⟨h.1, h.2.2.2.2.2.2.2.2⟩
+  have readCtorFamilies : ∀ {is ds}, List.Forall₂ FamilyRel is ds →
+      List.Forall₂ (fun c pair => DenotesRow out (blockCtorRow first.params c) (ctor pair))
+        (is.flatMap fun i => ctors.val.filter (·.induct == i.d.name)) (ds.flatMap fun d => d.ctors.map (d, ·)) := by
+    intro is ds rel
+    induction rel with
+    | nil => exact .nil
+    | @cons i d is ds hi tail ih =>
+      simp only [List.flatMap_cons]
+      apply forall₂_append' ?_ ih
+      rw [← List.zipIdx_map_fst (l := ctors.val.filter (·.induct == i.d.name)),
+        List.forall₂_map_left_iff, List.forall₂_map_right_iff]
+      refine forall₂_imp_left_mem hi.2 ?_
+      intro c hc cd h
+      have cMem : c.1 ∈ ctors.val := by
+        have hAll := mem_zipIdx_get hc
+        exact (List.mem_filter.mp (List.mem_of_getElem? hAll.2)).1
+      have safe := (hfront.inputs.2.2.2 c.1 (by simpa only [vec_deref_val] using cMem)).1
+      have n := hi.1.1.mono hext
+      have sig := h.1.mono hext
+      exact ⟨sig.1, sig.2.1, sig.2.2,
+        ⟨h.2.2.2.1.symm ▸ n, hfront.params.1, h.2.2.2.2.2.2.1⟩, safe, h.2.2.1⟩
+  have readCtors : List.Forall₂ (DenotesRow out) (blockCtorRows first (alloc.vec.Vec.deref ctors)) cs := by
+    unfold blockCtorRows cs
+    rw [vec_deref_val, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
+    nth_rw 1 [show ctors.val = _ from hfront.order]
+    exact readCtorFamilies ctorFamilies
+  have readGenerated : List.Forall₂ (DenotesRow out) generated.val gs :=
+    denotes_flat_generated_rows hgenerated hpkg
+  have rawDen : List.Forall₂ (DenotesRow out) (blockFlatFinalRaw first inds ctors generated recursive reflexive res idx)
+      (fs ++ cs ++ gs) :=
+    forall₂_append' (forall₂_append' readFormers readCtors) readGenerated
+  have rowChoice : ∀ {ds rs}, List.Forall₂ (DenotesRow out) ds rs →
+      (∀ r ∈ rs, ∀ qx f eq, r.kind ≠ .quotient qx f eq) → blockFlatRows out ds = rs := by
+    intro ds rs read
+    induction read with
+    | nil => intro _; rfl
+    | @cons raw model ds rs hd ht ih =>
+      intro regular
+      have nonquot : ∀ text, raw.kind ≠ .Quot text := by
+        intro text hk
+        have k := hd.kind
+        rw [hk] at k
+        cases mk : model.kind <;> simp only [mk, DenotesKind] at k <;> try contradiction
+        exact regular model List.mem_cons_self _ _ _ mk
+      have hex : ∃ r, DenotesRow out raw r := ⟨model, hd⟩
+      simp only [blockFlatRows, List.filterMap_cons, dite_eq_left hex]
+      have chosen := denotesRow_functional_of_nonquot nonquot (Classical.choose_spec hex) hd
+      rw [chosen]
+      change model :: blockFlatRows out ds = model :: rs
+      rw [ih (fun r hr => regular r (List.mem_cons_of_mem _ hr))]
+  have chosen := rowChoice rawDen (by
+    intro r hr
+    simp only [List.mem_append] at hr
+    rcases hr with (hr | hr) | hr
+    · obtain ⟨⟨_, _⟩, _, rfl⟩ := List.mem_map.mp hr
+      intro _ _ _ h
+      cases h
+    · obtain ⟨⟨_, _⟩, _, rfl⟩ := List.mem_map.mp hr
+      intro _ _ _ h
+      cases h
+    · obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr
+      intro _ _ _ h
+      cases h)
+  constructor <;> rw [chosen]
+  · exact rawDen
+  · have fNames : fs.map (·.name) = b.types.map (·.sig.name) := by
+      simp only [fs, List.map_map, Function.comp_def, former]
+      change ((b.types.zip indexLevels).map fun p => p.1.sig.name) = _
+      have zipped := List.map_fst_zip (l₁ := b.types) (l₂ := indexLevels)
+        (by omega : b.types.length ≤ indexLevels.length)
+      simpa only [List.map_map, Function.comp_def] using
+        congrArg (List.map (fun (i : Model.IndDecl) => i.sig.name)) zipped
+    have cNames : cs.map (·.name) = b.types.flatMap (fun i => i.ctors.map (·.sig.name)) := by
+      simp [cs, ctorSigs, ctor, List.map_flatMap, List.map_map, Function.comp_def]
+    have reserve : List.Forall₂ (DenotesName out) recnames.val
+        (b.types.map fun i => Lean.Name.str i.sig.name "rec") := by
+      apply List.forall₂_iff_get.mpr
+      refine ⟨by simp [hfront.recnames.1], ?_⟩
+      intro i hi hj
+      have bound : i < b.types.length := by simpa using hj
+      obtain ⟨n, read, den⟩ := hfront.recnames.2 ⟨i, bound⟩
+      rw [List.getElem?_eq_getElem hi] at read
+      cases Option.some.inj read
+      simp only [List.get_eq_getElem, List.getElem_map]
+      exact den.mono hext
+    have readNames : List.Forall₂ (DenotesName out) recnames.val (gs.map (·.name)) := by
+      rw [← hnames, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
+      exact readGenerated.imp fun _ _ h => h.name
+    have gNames := forall₂_functional (R := DenotesName out)
+      (fun _ _ _ l r => DenotesName.functional l r) readNames reserve
+    simp only [List.map_append, fNames, cNames, gNames]
+  · have names : (blockFlatFinalRaw first inds ctors generated recursive reflexive res idx).map (·.name) =
+        inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ recnames.val := by
+      simp only [blockFlatFinalRaw, blockFinalFormerRows, blockFinalFormerRow, blockCtorRows,
+        blockCtorRow, vec_deref_val, List.map_append, List.map_map, Function.comp_def, hnames]
+      have zipped := List.map_fst_zip (l₁ := inds.val) (l₂ := idx.val)
+        (by omega : inds.val.length ≤ idx.val.length)
+      have names := congrArg (List.map (fun (i : inductive.Ind) => i.d.name)) zipped
+      simp only [List.map_map, Function.comp_def] at names
+      rw [names]
+    have rel : List.Forall₂ (DenotesName out)
+        (inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ recnames.val)
+        ((fs ++ cs ++ gs).map (·.name)) := by
+      rw [← names, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
+      exact rawDen.imp fun _ _ h => h.name
+    have nd : (inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ recnames.val).Nodup := by
+      simpa only [vec_deref_val] using hfront.fresh.1
+    have distinct : ∀ {xs ys}, List.Forall₂ (DenotesName out) xs ys → xs.Nodup → ys.Nodup := by
+      intro xs ys paired
+      induction paired with
+      | nil => simp
+      | @cons x y xs ys hy ht ih =>
+        intro nodup
+        refine List.nodup_cons.mpr ⟨?_, ih (List.nodup_cons.mp nodup).2⟩
+        intro hyMem
+        obtain ⟨x', hx', den⟩ := Layered.Check.forall₂_mem_right_mem ht y hyMem
+        have same := DenotesName.inj hpost.phys.keys hy den
+        apply (List.nodup_cons.mp nodup).1
+        rw [same]
+        exact hx'
+    exact distinct rel nd
+  · intro r hr
+    simp only [List.mem_append] at hr
+    rcases hr with (hr | hr) | hr
+    · obtain ⟨⟨_, _⟩, _, rfl⟩ := List.mem_map.mp hr
+      exact ⟨rfl, rfl⟩
+    · obtain ⟨⟨_, _⟩, _, rfl⟩ := List.mem_map.mp hr
+      exact ⟨rfl, rfl⟩
+    · obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr
+      exact ⟨rfl, rfl⟩
+  · simp [fLen, cLen, gs, gLen, memberCountT, Nat.add_assoc]
+  · intro j
+    have hb : j.val < b.types.length := j.isLt
+    have hl : j.val < indexLevels.length := levelsLen.symm ▸ hb
+    have hf : j.val < fs.length := fLen.symm ▸ hb
+    refine ⟨former (b.types[j], indexLevels[j.val]'hl), ?_, ⟨rfl, rfl, rfl⟩, _, ?_, rfl⟩
+    · rw [List.getElem?_append_left (by simp [fLen]; omega), List.getElem?_append_left hf]
+      have hzip : j.val < (b.types.zip indexLevels).length := by simpa [levelsLen] using hb
+      simp only [fs, List.getElem?_map, List.getElem?_eq_getElem hzip, List.getElem_zip,
+        Option.map_some, List.get_eq_getElem]
+      rfl
+    · exact List.getElem?_eq_getElem hl
+  · have take : (((fs ++ cs ++ gs).drop b.types.length).take (totalCtorsT b)) = cs := by
+      rw [List.append_assoc, ← fLen, List.drop_left, ← cLen, List.take_left]
+    rw [take, List.forall₂_map_right_iff]
+    apply List.forall₂_iff_get.mpr
+    exact ⟨rfl, fun _ _ _ => ⟨⟨rfl, rfl, rfl⟩, rfl⟩⟩
+  · refine ⟨by simp [fLen, cLen, gs, Nat.add_assoc], ?_⟩
+    intro j
+    let m := pkg[j]
+    have lev := hlevels m (List.getElem_mem j.isLt)
+    refine ⟨flatGeneratedRow m, ?_, rfl, rfl, rfl, rfl, openTermH_lvlMapEq_refl _, lev.1, m.rules, rfl, ?_⟩
+    · have hprefix : (fs ++ cs).length = b.types.length + totalCtorsT b := by simp [fLen, cLen]
+      rw [List.getElem?_append_right (by omega : (fs ++ cs).length ≤ b.types.length + totalCtorsT b + j.val),
+        hprefix, Nat.add_sub_cancel_left, List.getElem?_map, List.getElem?_eq_getElem j.isLt, Option.map_some]
+      rfl
+    · apply List.forall₂_iff_get.mpr
+      refine ⟨rfl, fun i h₁ h₂ => ?_⟩
+      have h := lev.2 m.rules[i] (List.getElem_mem h₁)
+      exact ⟨rfl, rfl, openTermH_lvlMapEq_refl _, h.1, h.2⟩
 
 /-- The written former and constructor references checked in S2 and S4 are safe. The
 generated types and rules of S6 are covered by the block's dependency cone. The entry `Rep` supplies the backward row
