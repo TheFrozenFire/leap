@@ -698,4 +698,26 @@ theorem scope_backend.Storage.unpack_packed_src {own : Option InputId} {self : s
     simp only [hi, hv', bind_ok]
     exact (body_lift_ok h).1
 
+/-- A returning twin run of `Storage::unpack` is the source's node read at the handle. -/
+theorem scope_backend.Storage.unpack_src {own : Option InputId} {self : scope_backend.Storage}
+    {e : U32} {q rest : Cursor pureSignature} {r : expr_ast.Node}
+    (hwp : ArenaWF self.packed) (hwe : ArenaWF self.extra) (hl : ArenaWF self.level_args)
+    (hn : ArenaWF self.nats) (hs : ArenaWF self.strs)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.unpack self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack.eq_body] at h
+  unfold scope_backend.Storage.unpack
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
+    arena_index_transfer .PackedNode hwp.base hq hp
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
+  rw [hp', bind_ok]
+  exact scope_backend.Storage.unpack_packed_src hwe hl hn hs hq1 h
+
 end Leap.Host.Transfer
