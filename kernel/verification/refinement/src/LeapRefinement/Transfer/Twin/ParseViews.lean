@@ -36,6 +36,32 @@ theorem parse.views.ModuleViews.includes_src {self : parse.views.ModuleViews}
   rw [hi1, bind_ok, hcl', bind_ok]
   exact (body_lift_ok h).1
 
+/-- A returning pure run of `ModuleViews::name_precedes` reads what the source reads, for a
+well-formed names base. -/
+theorem parse.views.ModuleViews.name_precedes_src {self : parse.views.ModuleViews}
+    {left right : Usize} {own : Option InputId} {q rest : Cursor pureSignature} {b : Bool}
+    (hb : FlatBaseOK GetKind.ArcStr.kind.record self.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.name_precedes self left right).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.name_precedes self left right).entry q = ok (b, rest)) :
+    parse.views.ModuleViews.name_precedes self left right = ok b := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.name_precedes.eq_body] at h
+  obtain ⟨cl, mid, hcl, h⟩ := body_bind_ok h
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := by
+    obtain ⟨u, rfl⟩ := body_prefix _ _ hcl; exact allReplies_suffix hq
+  have hcl' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.names left = ok cl :=
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index_src GetKind.ArcStr hb hq hcl
+  obtain ⟨u1, hu1, h⟩ := body_bind_lift_ok h
+  obtain ⟨u2, hu2, h⟩ := body_bind_lift_ok h
+  obtain ⟨cl2, mid2, hcl2, h⟩ := body_bind_ok h
+  have hcl2' : storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.names right = ok cl2 :=
+    storage.Base.Insts.CoreOpsIndexIndexUsizeT.index_src GetKind.ArcStr hb hq1 hcl2
+  unfold parse.views.ModuleViews.name_precedes
+  rw [hcl', bind_ok, hu1, bind_ok, hu2, bind_ok, hcl2', bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
