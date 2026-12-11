@@ -6,8 +6,8 @@ public import LeapRefinement.Host.EntrySameHistories
 
 /-! (B) at `catchWorker` in a session run: all three `catch_worker` arms (`workerCursor`, `workerShared`, `recheck`),
 linking a returning `Ok` site return to the child site activation's caught closure via `catch*_sameHistories` and
-proving `ReplyOK` (leaving the reply state unchanged) given `r.NoSuperAlloc` and `CatchClosuresStateless` (the latter
-discharged by W3's `Twin` `ReadsWithin` certificate; never a binder on `kernel_refines_simple`). -/
+proving `ReplyOK` unconditionally (leaving the reply state unchanged) via `EntryReadsWithin` (`twinCatch*_sites`) and
+`Run.realized_noPagesGet`. -/
 
 @[expose] public section
 
@@ -176,18 +176,32 @@ theorem Run.catchOk_realized (r : Run b H) {p : Nat} (hp : p < r.log.length)
   rw [catchTwinBody_eq_catchRun] at hcs
   exact ⟨cs, hcs, hreal⟩
 
-/-- Intermediate coarse-site premise for the three `catch_worker` closures (discharged by W3's `Twin` `ReadsWithin`
-certificate; never a binder on `kernel_refines_simple`): every non-`pagesGet` reply consumed by `catchRun` keeps the
-reply state. -/
-def CatchClosuresStateless : Prop :=
-  ∀ (k : CatchKind) (a : k.Arg) (cs : Cursor pureSignature) (val : k.OkVal) (out' : parse.Progress),
-    pureSessionProgram.closures.catchRun k a cs = ok ((val, out'), []) →
-    AllReplies (fun x : ReplyAt pureSignature => (∀ k', x.site ≠ .pagesGet k') → keepsReplyState x.site = true) cs
+/-- Every reply consumed by a returning `pureSessionProgram.closures.catchRun` is in `catchCoarseSite`. -/
+theorem catchClosures_sites (k : CatchKind) (a : k.Arg) (cs : Cursor pureSignature)
+    (val : k.OkVal) (out' : parse.Progress)
+    (hcs : pureSessionProgram.closures.catchRun k a cs = ok ((val, out'), [])) :
+    AllReplies (fun x : ReplyAt pureSignature => catchCoarseSite x.site = true) cs := by
+  rw [← catchTwinBody_eq_catchRun] at hcs
+  have hrb : (catchTwinBody k a).ReadsWithin (fun s => catchCoarseSite s = true) := by
+    cases k with
+    | workerCursor => obtain ⟨s, o, _⟩ := a; exact twinCatchCursor_sites s o
+    | workerShared => obtain ⟨s, o, _⟩ := a; exact twinCatchShared_sites s o
+    | recheck => obtain ⟨s, o, _⟩ := a; exact twinCatchRecheck_sites s o
+  obtain ⟨pre, hpre_eq, hpre⟩ := hrb.eval_consumed hcs
+  rw [List.append_nil] at hpre_eq
+  subst hpre_eq
+  exact hpre
 
-/-- `(B)` at `catchWorker`: a returning fine `catch_worker` on a suffix of any activation's cursor obeys `ReplyOK` in
-every reply state `σ`, leaving `σ` unchanged (both `catchOk` and `catchErr`). -/
-theorem Run.catchWorker_replyOK (hH : WellBehavedHost H) (r : Run b H) (hno : r.NoSuperAlloc)
-    (hcatch : CatchClosuresStateless) {j : Nat} (hj : j ≤ r.log.length) (owner : Activation r.p)
+private theorem keepsReplyState_of_catchCoarseSite {s : PureSite} (h : catchCoarseSite s = true)
+    (hnpg : ∀ k', s ≠ .pagesGet k') : keepsReplyState s = true := by
+  cases s with
+  | pagesGet k' => exact absurd rfl (hnpg k')
+  | _ => simp [catchCoarseSite, keepsReplyState] at h ⊢
+
+/-- Unconditional `(B)` at `catchWorker`: a returning fine `catch_worker` on a suffix of any activation's cursor obeys
+`ReplyOK` in every reply state `σ`, leaving `σ` unchanged (both `catchOk` and `catchErr`). -/
+theorem Run.catchWorker_replyOK (hH : WellBehavedHost H) (r : Run b H)
+    {j : Nat} (hj : j ≤ r.log.length) (owner : Activation r.p)
     {k : CatchKind} {a : k.Arg} {q mid : Cursor Generated.signature} {v : PureSite.Reply (.catchWorker k)}
     (hrun : (Twin.fineOp (.catchWorker k) a).eval (Twin.fineOp (.catchWorker k) a).entry q = ok (v, mid))
     (hsuf : q <:+ cursorFor owner (r.log.take j))
@@ -221,8 +235,8 @@ theorem Run.catchWorker_replyOK (hH : WellBehavedHost H) (r : Run b H) (hno : r.
             rw [heq, hrep]
           · cases hlab_eq
     obtain ⟨cs, hcs, hreal⟩ := r.catchOk_realized hp hl
-    have hnoPG := r.realized_noPagesGet hH hno (Nat.le_of_lt hp) ⟨owner.lane, ⟨t'⟩⟩ hreal
-    have hst := hcatch k a cs val out' hcs
+    have hnoPG := r.realized_noPagesGet hH (Nat.le_of_lt hp) ⟨owner.lane, ⟨t'⟩⟩ hreal
+    have hst := catchClosures_sites k a cs val out' hcs
     have hrow := r.cursor_fineRowOK hH (Nat.le_of_lt hp) ⟨owner.lane, ⟨t'⟩⟩
     have hrok := RealizedBy.allReplies
       (P := fun x : ReplyAt pureSignature => keepsReplyState x.site = true → ∀ σ',
@@ -230,7 +244,8 @@ theorem Run.catchWorker_replyOK (hH : WellBehavedHost H) (r : Run b H) (hno : r.
       (fun k' a' q' v' mid' run' hq' t'' hk' σ' =>
         fineOp_replyOK_stateless pureSessionProgram.closures ownerInput hk' run' hq' σ' t'') hreal hrow
     have hsr : SimpleReplies pureSessionProgram.closures ownerInput σ cs σ :=
-      simpleReplies_of_stateless (fun x hx σ' => hrok x hx (hst x hx (hnoPG x hx)) σ') σ
+      simpleReplies_of_stateless
+        (fun x hx σ' => hrok x hx (keepsReplyState_of_catchCoarseSite (hst x hx) (hnoPG x hx)) σ') σ
     exact .catchOk hsr hcs
 
 end Leap.EndStatement
