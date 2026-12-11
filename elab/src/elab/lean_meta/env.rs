@@ -8528,34 +8528,8 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, idxs: &[usize]) -> R<()> 
 /// A scope change of the current module, for every scoped extension of its environment, as Lean's `pushScope`
 /// (`section`, `namespace`), `popScope` (`end`), `activateScoped ns` (`namespace`, `open`) and `setDelimitsLocal depth`
 /// (`in`) make it: each extension's state takes it when it is next read ([`scope_catch_up`]).
-pub fn scope_op<C: Core>(rt: &mut Rt<H<C>>, op: ScopeOp) -> R<()> {
+pub fn scope_op<C: Core>(rt: &mut Rt<H<C>>, op: ScopeOp) {
     rt.host.exts.scope_log.push(op);
-    apply_scope_transition(rt)
-}
-
-/// A scope transition applied where Lean applies it (ideas/heartbeats.md, rule 5): to every scoped extension's state
-/// of the module, in registration order, under the active command's or task's budget. A state the module has not built
-/// yet is built from the imports first, which is the import's work.
-fn apply_scope_transition<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
-    ensure_scoped_descrs(rt)?;
-    let mut scoped: Vec<(usize, State)> = rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors").iter()
-        .map(|(&i, (_, e))| (i, e.clone())).collect();
-    scoped.sort_unstable_by_key(|&(i, _)| i);
-    for (i, scoped_ext) in scoped {
-        let ext = scoped_ext.ref_handle().downcast::<lean::ScopedEnvExtension<Any, Any, Any>>().map_err(Trap)?
-            .ext().to_env_extension().erase().to_owned();
-        let s = match rt.host.exts.base.get(&i) {
-            Some(s) => s.clone(),
-            None => {
-                let state = import_built(rt, ext.borrow(), i)?;
-                rt.host.exts.base.insert(i, state.clone());
-                state
-            }
-        };
-        let s = if pending_records(rt, i) { import_work(rt, |rt| catch_up(rt, i, s))? } else { s };
-        scope_catch_up(rt, i, s)?;
-    }
-    Ok(())
 }
 
 /// The module state `s` of extension `i` with the scope changes it has not had applied, through Lean's own
