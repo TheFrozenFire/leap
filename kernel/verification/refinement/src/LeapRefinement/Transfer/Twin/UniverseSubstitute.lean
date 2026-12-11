@@ -46,8 +46,7 @@ private theorem make_imax_wf {source : Levels} {hints : LevelHints} {a b : U32} 
         · obtain ⟨_, _, _⟩ := r
           exact verified_level_store.intern_wf wf.1 wf.2 h
 
-/-- Replay a returning level substitution, carrying both store premises across its recursive calls. -/
-theorem verified_level_subst.substitute_src
+private theorem verified_level_subst.substitute_src_with_wf
     {source : verified_arena.Arena level_ast.Univ}
     {hints : verified_interner.Interner level_ast.Univ U32} {index : U32} {params args : Slice U32}
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -59,7 +58,7 @@ theorem verified_level_subst.substitute_src
     (h : (Leap.Host.Twin.Body.Kernel.verified_level_subst.substitute source hints index params args).eval
       (Leap.Host.Twin.Body.Kernel.verified_level_subst.substitute source hints index params args).entry q =
         ok (r, rest)) :
-    verified_level_subst.substitute source hints index params args = ok r := by
+    verified_level_subst.substitute source hints index params args = ok r ∧ SubstitutionWF r.2.1 r.2.2 := by
   rw [Leap.Host.Twin.Body.Kernel.verified_level_subst.substitute.eq_body] at h
   have replay : (∃ used, q = used ++ rest) ∧
       (SubstitutionWF source hints → AllReplies (LegalReply pureClosures own) q →
@@ -190,7 +189,53 @@ theorem verified_level_subst.substitute_src
           | have eq := verified_level_store.make_imax_src rightWF.1 rightWF.2 legalRight
               (MBody.evalWith_ofBody_ok afterRightRun)
             exact ⟨eq, make_imax_wf rightWF eq⟩
-  exact (replay.2 ⟨hw, hfm⟩ hq).1
+  exact replay.2 ⟨hw, hfm⟩ hq
+
+/-- Replay a returning level substitution, carrying both store premises across its recursive calls. -/
+theorem verified_level_subst.substitute_src
+    {source : verified_arena.Arena level_ast.Univ}
+    {hints : verified_interner.Interner level_ast.Univ U32} {index : U32} {params args : Slice U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : Option U32 × verified_arena.Arena level_ast.Univ × verified_interner.Interner level_ast.Univ U32}
+    (hw : ArenaWF source)
+    (hfm : ∀ fm, hints.base.deref.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.verified_level_subst.substitute source hints index params args).eval
+      (Leap.Host.Twin.Body.Kernel.verified_level_subst.substitute source hints index params args).entry q =
+        ok (r, rest)) :
+    verified_level_subst.substitute source hints index params args = ok r :=
+  (verified_level_subst.substitute_src_with_wf hw hfm hq h).1
+
+private theorem term.Universes.subst_level_src_with_wf
+    {self : term.Universes} {l : U32} {ps us : Slice U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × term.Universes}
+    (hw : ArenaWF self.levels)
+    (hfm : ∀ fm, self.map.base.deref.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.term.Universes.subst_level self l ps us).eval
+      (Leap.Host.Twin.Body.Kernel.term.Universes.subst_level self l ps us).entry q = ok (r, rest)) :
+    term.Universes.subst_level self l ps us = ok r ∧ SubstitutionWF r.2.levels r.2.map := by
+  rw [Leap.Host.Twin.Body.Kernel.term.Universes.subst_level.eq_body] at h
+  unfold term.Universes.subst_level
+  by_cases sameArity : ps.len = us.len
+  · rw [dite_eq_left sameArity] at h
+    simp only [sameArity, ↓reduceIte]
+    obtain ⟨result, _, substitutionRun, finish⟩ := body_bind_ok h
+    obtain ⟨resultEq, wf⟩ := verified_level_subst.substitute_src_with_wf hw hfm hq substitutionRun
+    rw [resultEq, bind_ok]
+    have eq := (body_lift_ok finish).1
+    refine ⟨eq, ?_⟩
+    obtain ⟨_, _, eq⟩ := bind_eq_ok eq
+    cases Result.ok_injective eq
+    exact wf
+  · rw [dite_eq_right sameArity] at h
+    simp only [sameArity, ↓reduceIte]
+    have eq := (body_lift_ok h).1
+    refine ⟨eq, ?_⟩
+    obtain ⟨_, _, no⟩ := bind_eq_ok eq
+    simp at no
 
 /-- Universe substitution replays the store call and returns its updated arena and hints. -/
 theorem term.Universes.subst_level_src
@@ -202,22 +247,10 @@ theorem term.Universes.subst_level_src
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.term.Universes.subst_level self l ps us).eval
       (Leap.Host.Twin.Body.Kernel.term.Universes.subst_level self l ps us).entry q = ok (r, rest)) :
-    term.Universes.subst_level self l ps us = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.term.Universes.subst_level.eq_body] at h
-  unfold term.Universes.subst_level
-  by_cases sameArity : ps.len = us.len
-  · rw [dite_eq_left sameArity] at h
-    simp only [sameArity, ↓reduceIte]
-    obtain ⟨result, _, substitutionRun, finish⟩ := body_bind_ok h
-    have resultEq := verified_level_subst.substitute_src hw hfm hq substitutionRun
-    rw [resultEq, bind_ok]
-    exact (body_lift_ok finish).1
-  · rw [dite_eq_right sameArity] at h
-    simp only [sameArity, ↓reduceIte]
-    exact (body_lift_ok h).1
+    term.Universes.subst_level self l ps us = ok r :=
+  (term.Universes.subst_level_src_with_wf hw hfm hq h).1
 
-/-- Engine level substitution replays reads and preserves the full cache and universe writeback. -/
-theorem nbe.Engine.subst_level_src
+private theorem nbe.Engine.subst_level_src_with_wf
     {self : nbe.Engine} {envId : nbe.EnvId} {l : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × nbe.Engine}
     (hw : ArenaWF self.s.u.levels)
@@ -226,7 +259,7 @@ theorem nbe.Engine.subst_level_src
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_level self envId l).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_level self envId l).entry q = ok (r, rest)) :
-    nbe.Engine.subst_level self envId l = ok r := by
+    nbe.Engine.subst_level self envId l = ok r ∧ SubstitutionWF r.2.s.u.levels r.2.s.u.map := by
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_level.eq_body] at h
   unfold nbe.Engine.subst_level
   obtain ⟨envIndex, envIndexEq, envLookup⟩ := body_bind_lift_ok h
@@ -235,14 +268,21 @@ theorem nbe.Engine.subst_level_src
   by_cases noSubst : envNode.subst = nbe.NONE
   · rw [dite_eq_left noSubst] at envRun
     simp only [noSubst, ↓reduceIte]
-    exact (body_lift_ok envRun).1
+    have eq := (body_lift_ok envRun).1
+    refine ⟨eq, ?_⟩
+    cases Result.ok_injective eq
+    exact ⟨hw, hfm⟩
   · rw [dite_eq_right noSubst] at envRun
     simp only [noSubst, ↓reduceIte]
     obtain ⟨key, keyEq, lookup⟩ := body_bind_lift_ok envRun
     obtain ⟨cached, cachedEq, cachedRun⟩ := body_bind_lift_ok lookup
     rw [keyEq, bind_ok, cachedEq, bind_ok]
     cases cached with
-    | some value => exact (body_lift_ok cachedRun).1
+    | some value =>
+      have eq := (body_lift_ok cachedRun).1
+      refine ⟨eq, ?_⟩
+      cases Result.ok_injective eq
+      exact ⟨hw, hfm⟩
     | none =>
       obtain ⟨substIndex, substIndexEq, substLookup⟩ := body_bind_lift_ok cachedRun
       obtain ⟨subst, substEq, levelsIndexRun⟩ := body_bind_lift_ok substLookup
@@ -256,12 +296,131 @@ theorem nbe.Engine.subst_level_src
         obtain ⟨args, argsEq, substRun⟩ := body_bind_lift_ok levelsRun
         obtain ⟨result, _, universesRun, finish⟩ := body_bind_ok substRun
         have argsSame : args = params := Result.ok_injective (argsEq.symm.trans paramsEq)
-        have resultEq := term.Universes.subst_level_src hw hfm hq universesRun
+        obtain ⟨resultEq, wf⟩ := term.Universes.subst_level_src_with_wf hw hfm hq universesRun
         rw [argsSame] at resultEq
         rw [resultEq, bind_ok]
-        exact (body_lift_ok finish).1
+        have eq := (body_lift_ok finish).1
+        refine ⟨eq, ?_⟩
+        obtain ⟨_, _, eq⟩ := bind_eq_ok eq
+        cases Result.ok_injective eq
+        exact wf
       · rw [dite_eq_right sameArity] at levelsRun
         simp only [sameArity, ↓reduceIte]
-        exact (body_lift_ok levelsRun).1
+        have eq := (body_lift_ok levelsRun).1
+        refine ⟨eq, ?_⟩
+        obtain ⟨_, _, eq⟩ := bind_eq_ok eq
+        cases Result.ok_injective eq
+        exact ⟨hw, hfm⟩
+
+
+/-- Engine level substitution replays reads and preserves the full cache and universe writeback. -/
+theorem nbe.Engine.subst_level_src
+    {self : nbe.Engine} {envId : nbe.EnvId} {l : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × nbe.Engine}
+    (hw : ArenaWF self.s.u.levels)
+    (hfm : ∀ fm, self.s.u.map.base.deref.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_level self envId l).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_level self envId l).entry q = ok (r, rest)) :
+    nbe.Engine.subst_level self envId l = ok r :=
+  (nbe.Engine.subst_level_src_with_wf hw hfm hq h).1
+
+
+/-- Replay the substitution loop with the level-arena and interner premises on each iteration. -/
+theorem nbe.Engine.subst_list_loop_src
+    {iter : core.ops.range.Range Usize} {self : nbe.Engine} {envId list : U32}
+    {substituted : smallvec.SmallVec (Array U32 4#usize) U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : nbe.Engine × smallvec.SmallVec (Array U32 4#usize) U32}
+    (hw : ArenaWF self.s.u.levels)
+    (hfm : ∀ fm, self.s.u.map.base.deref.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_list_loop iter self envId list substituted).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_list_loop iter self envId list substituted).entry q =
+        ok (r, rest)) :
+    nbe.Engine.subst_list_loop iter self envId list substituted = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_list_loop.eq_body] at h
+  have replay : (∃ used, q = used ++ rest) ∧
+      (SubstitutionWF self.s.u.levels self.s.u.map → AllReplies (LegalReply pureClosures own) q →
+        nbe.Engine.subst_list_loop iter self envId list substituted = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit) (p : core.ops.range.Range Usize × nbe.Engine × U32 × U32 ×
+          smallvec.SmallVec (Array U32 4#usize) U32)
+        (start : Cursor pureSignature) (out : nbe.Engine × smallvec.SmallVec (Array U32 4#usize) U32)
+        (finish : Cursor pureSignature) =>
+        (∃ used, start = used ++ finish) ∧
+          (SubstitutionWF p.2.1.s.u.levels p.2.1.s.u.map → AllReplies (LegalReply pureClosures own) start →
+            nbe.Engine.subst_list_loop p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = ok out))
+      _ ?_ () (iter, self, envId, list, substituted) q r rest h
+    intro _ ⟨cur, en, id, index, acc⟩ callCore ih start out finish run
+    refine ⟨member_prefix (fun j p q r rest hs => (ih j p q r rest hs).1) _ _ run, ?_⟩
+    intro wf legal
+    rw [Kernel.nbe.Engine.subst_list_loop.eq_def]
+    dsimp only at run
+    obtain ⟨⟨next, nextIter⟩, nextEq, run⟩ := bind_lift_ok run
+    rw [nextEq, bind_ok]
+    cases next with
+    | none => exact (MBody.evalWith_lift_ok run).1
+    | some i =>
+      obtain ⟨offset, offsetEq, run⟩ := bind_lift_ok run
+      obtain ⟨levels, levelsEq, run⟩ := bind_lift_ok run
+      obtain ⟨level, levelEq, run⟩ := bind_lift_ok run
+      obtain ⟨⟨level', en'⟩, mid, step, run⟩ := bind_body_ok run
+      obtain ⟨stepEq, nextWF⟩ := nbe.Engine.subst_level_src_with_wf wf.1 wf.2 legal step
+      obtain ⟨_, prefixEq⟩ := body_prefix _ _ step
+      have legalMid := allReplies_suffix (prefixEq ▸ legal)
+      obtain ⟨acc', pushEq, run⟩ := bind_lift_ok run
+      simp only [offsetEq, levelsEq, bind_ok]
+      change (Std.bind (Slice.index_usize levels i) _) = ok out
+      rw [levelEq, bind_ok, stepEq, bind_ok]
+      change (Std.bind (smallvec.SmallVec.push (Kernel.ArrayT4.Insts.SmallvecArray U32) acc level') _) = ok out
+      rw [pushEq, bind_ok]
+      exact (ih () (nextIter, en', id, index, acc') mid out finish (MBody.evalWith_call_ok run)).2
+        nextWF legalMid
+  exact replay.2 ⟨hw, hfm⟩ hq
+
+/-- Replay list substitution, including the final list interning and cache writeback. -/
+theorem nbe.Engine.subst_list_src
+    {self : nbe.Engine} {envId : nbe.EnvId} {list : nbe.List}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : nbe.List × nbe.Engine}
+    (hw : ArenaWF self.s.u.levels)
+    (hfm : ∀ fm, self.s.u.map.base.deref.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_list self envId list).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_list self envId list).entry q = ok (r, rest)) :
+    nbe.Engine.subst_list self envId list = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_list.eq_body] at h
+  unfold nbe.Engine.subst_list
+  obtain ⟨envIndex, envIndexEq, run⟩ := body_bind_lift_ok h
+  obtain ⟨node, nodeEq, run⟩ := body_bind_lift_ok run
+  rw [envIndexEq, bind_ok, nodeEq, bind_ok]
+  by_cases noSubst : node.subst = nbe.NONE
+  · rw [dite_eq_left noSubst] at run
+    simp only [noSubst, ↓reduceIte]
+    exact (body_lift_ok run).1
+  · rw [dite_eq_right noSubst] at run
+    simp only [noSubst, ↓reduceIte]
+    by_cases empty : list = 0#u32
+    · rw [dite_eq_left empty] at run
+      simp only [empty, ↓reduceIte]
+      simpa only [empty] using (body_lift_ok run).1
+    · rw [dite_eq_right empty] at run
+      simp only [empty, ↓reduceIte]
+      obtain ⟨key, keyEq, run⟩ := body_bind_lift_ok run
+      obtain ⟨cached, cachedEq, run⟩ := body_bind_lift_ok run
+      rw [keyEq, bind_ok, cachedEq, bind_ok]
+      cases cached with
+      | some found => exact (body_lift_ok run).1
+      | none =>
+        obtain ⟨offset, offsetEq, run⟩ := body_bind_lift_ok run
+        obtain ⟨levels, levelsEq, run⟩ := body_bind_lift_ok run
+        obtain ⟨acc, accEq, run⟩ := body_bind_lift_ok run
+        obtain ⟨⟨en, values⟩, _, loopRun, run⟩ := body_bind_ok run
+        have loopEq := nbe.Engine.subst_list_loop_src hw hfm hq loopRun
+        simp only [offsetEq, levelsEq, accEq, loopEq, bind_ok]
+        exact (body_lift_ok run).1
 
 end Leap.Host.Transfer

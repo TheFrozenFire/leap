@@ -1571,7 +1571,7 @@ theorem Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDi
   unfold Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once.PhysFrame
   intro t c u out h ht
   obtain ⟨e, args⟩ := c
-  unfold synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once at h
+  erw [synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once.eq_def] at h
   try dsimp only at h
   obtain ⟨m, -, h⟩ := bind_eq_ok h
   obtain ⟨o, -, h⟩ := bind_eq_ok h

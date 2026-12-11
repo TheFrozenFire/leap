@@ -202,7 +202,7 @@ theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hl
     (h : inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once (t, ps) ls =
       Result.ok false) :
     ∀ l ∈ ls.val, InScope (arenaCell t.u.levels) ps.val hnd l := by
-  unfold inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once at h
+  erw [inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once.eq_def] at h
   obtain ⟨iter, hi, h⟩ := bind_eq_ok h
   obtain ⟨⟨b, _⟩, ha, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
