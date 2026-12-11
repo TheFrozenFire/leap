@@ -1112,12 +1112,13 @@ theorem MBody.Simulation.refl (m : MBody Generated.signature I In Out α) : MBod
   rintro x _ rfl
   cases hx : m.next x with
   | reduce x₁ => exact .inl ⟨x₁, x₁, rfl, rfl, rfl⟩
-  | _ =>
-    refine .inr ⟨by simp [MNext.shownM], rfl, ?_, ?_⟩
-    · intro _ _ _ _ h1 h2 _
-      cases h1 <;> cases h2 <;> rfl
-    · intro _ _ _ _ h1 h2 _
-      cases h1 <;> cases h2 <;> rfl
+  | read k a r =>
+    exact .inr ⟨by simp [MNext.shownM], rfl, fun _ _ _ _ h1 h2 _ => by cases h1; cases h2; rfl,
+      fun _ _ _ _ h1 => by cases h1⟩
+  | call j a r =>
+    exact .inr ⟨by simp [MNext.shownM], rfl, fun _ _ _ _ h1 => by cases h1,
+      fun _ _ _ _ h1 h2 _ => by cases h1; cases h2; rfl⟩
+  | _ => exact .inr ⟨by simp [MNext.shownM], rfl, fun _ _ _ _ h1 => by cases h1, fun _ _ _ _ h1 => by cases h1⟩
 
 theorem MBody.ReducesN.trans {m : MBody Generated.signature I In Out α} {k : Nat} {f g : m.Frame}
     (h₁ : MBody.ReducesN m k f g) : ∀ {n : Nat} {h : m.Frame}, MBody.ReducesN m n g h → MBody.ReducesN m (n + k) f h := by
@@ -1195,7 +1196,7 @@ theorem Next.toMNext_eq_read {F : Type} {x : Next Generated.signature F α} {k :
 
 theorem Next.toMNext_ne_call {F : Type} {x : Next Generated.signature F α} {j : I} {a : In j} {r : Out j → F} :
     x.toMNext (I := I) (In := In) (Out := Out) ≠ .call j a r := by
-  cases x <;> intro h <;> cases h
+  cases x <;> (intro h; cases h)
 
 theorem Body.ReducesN.ofBody {b : Body Generated.signature α} {n : Nat} {f g : b.Frame} (r : Body.ReducesN b n f g) :
     MBody.ReducesN (MBody.ofBody (I := I) (In := In) (Out := Out) b) n f g := by
