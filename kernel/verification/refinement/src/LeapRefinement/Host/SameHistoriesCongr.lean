@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Host.SameHistories
 public import LeapRefinement.Host.BodyComposition
+public import LeapRefinement.Host.BodyExpand
 
 /-! Proof rules for `Body.SameHistories`. A body's silent steps are deterministic, so what it shows after an event list
 is fixed from any frame on the way. Two bodies admit the same histories when a relation of their frames, holding at
@@ -455,11 +456,11 @@ section Bind
 
 variable {b b' : Body Generated.signature α} {g g' : α → Body Generated.signature β}
 
-theorem Body.bind_next_inl (b : Body Generated.signature α) (g : α → Body Generated.signature β) (f : b.Frame) :
+theorem Body.bind_next_inl {σ : Signature} (b : Body σ α) (g : α → Body σ β) (f : b.Frame) :
     (b.bind g).next (Sum.inl f) = (b.next f).translate Sum.inl (fun v => .reduce (Sum.inr ⟨v, (g v).entry⟩)) :=
   rfl
 
-theorem Body.bind_next_inr (b : Body Generated.signature α) (g : α → Body Generated.signature β) (v : α)
+theorem Body.bind_next_inr {σ : Signature} (b : Body σ α) (g : α → Body σ β) (v : α)
     (h : (g v).Frame) : (b.bind g).next (Sum.inr ⟨v, h⟩) = ((g v).next h).translate (fun s => Sum.inr ⟨v, s⟩) .done :=
   rfl
 
@@ -559,5 +560,200 @@ theorem Body.SameHistories.bind (h : Body.SameHistories b b') (hg : ∀ v, Body.
     (.inl ⟨_, _, rfl, rfl, h⟩)
 
 end Bind
+
+/-! ### Expansions -/
+
+/-- A shown step after the first part of a bind that is not its finish is the first part's own. -/
+theorem Shown.inFirst_eq_self {s : Option (Shown α)} (h : Shown.inFirst (β := α) s ≠ none) :
+    Shown.inFirst (β := α) s = s := by
+  cases s with
+  | none => simp [Shown.inFirst] at h
+  | some x => cases x <;> simp_all [Shown.inFirst]
+
+/-- The step of an expansion at a caller frame: a read starts its operation, anything else is the caller's own. -/
+def Next.expandCaller {σ : Signature} {F : Type} {R : Type} {G : Type} (enter : (k : σ.Site) → σ.Arg k →
+    (σ.Reply k → F) → G) (frame : F → G) : Next σ F R → Next Generated.signature G R
+  | .reduce f' => .reduce (frame f')
+  | .read k a resume => .reduce (enter k a resume)
+  | .done v => .done v
+  | .fail e => .fail e
+  | .diverge => .diverge
+  | .unwind e => .unwind e
+  | .abort e => .abort e
+
+section Expand
+
+variable {σ : Signature} {R : Type} {op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)}
+
+theorem Body.expand_next_caller (b : Body σ R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k))
+    (f : b.Frame) :
+    (b.expand op).next (.caller f) =
+      (b.next f).expandCaller (fun k a resume => ExpandFrame.inOp k a resume (op k a).entry) ExpandFrame.caller := by
+  dsimp only [Body.expand]
+  cases b.next f <;> rfl
+
+theorem Body.expand_next_inOp (b : Body σ R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k))
+    (k : σ.Site) (a : σ.Arg k) (res : σ.Reply k → b.Frame) (g : (op k a).Frame) :
+    (b.expand op).next (.inOp k a res g) =
+      ((op k a).next g).translate (ExpandFrame.inOp k a res) (fun v => .reduce (ExpandFrame.caller (res v))) := by
+  dsimp only [Body.expand]
+  cases (op k a).next g <;> rfl
+
+theorem Body.expand_shown_inOp (b : Body σ R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k))
+    (k : σ.Site) (a : σ.Arg k) (res : σ.Reply k → b.Frame) (g : (op k a).Frame) :
+    ((b.expand op).next (.inOp k a res g)).shown = Shown.inFirst ((op k a).next g).shown := by
+  rw [Body.expand_next_inOp]
+  exact Next.shown_translate_first _ _ _
+
+/-- A lifted value expanded is the value lifted. -/
+theorem Body.expand_lift (v : Result R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    Body.SameHistories ((Body.lift (σ := σ) v).expand op) (Body.lift v) := by
+  refine Body.SameHistories.of_map (ExpandFrame.caller (b := Body.lift (σ := σ) v) (op := op)) rfl ?_
+  intro y
+  rw [Body.expand_next_caller]
+  dsimp only [Body.lift]
+  cases v.match with
+  | ok out => rfl
+  | vis e _ => cases e; rfl
+  | div => rfl
+
+theorem Body.expand_read_next_none (k : σ.Site) (a : σ.Arg k)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    ((Body.read k a).expand op).next (.caller none) = .reduce (.inOp k a some (op k a).entry) :=
+  rfl
+
+theorem Body.expand_read_next_some (k : σ.Site) (a : σ.Arg k)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) (w : σ.Reply k) :
+    ((Body.read k a).expand op).next (.caller (some w)) = .done w :=
+  rfl
+
+/-- A read expanded is the operation at its site and argument. -/
+theorem Body.expand_read (k : σ.Site) (a : σ.Arg k)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    Body.SameHistories ((Body.read k a).expand op) (op k a) := by
+  -- From an operation frame, the expansion shows what the operation shows, after one more step at its finish.
+  have inOp : ∀ g' : (op k a).Frame, ((op k a).next g').shown ≠ none →
+      ∃ n x', Body.ReducesN ((Body.read k a).expand op) n (.inOp k a some g') x' ∧
+        (((Body.read k a).expand op).next x').shown = ((op k a).next g').shown ∧
+        ∀ k' a' res res', (op k a).next g' = .read k' a' res →
+          ((Body.read k a).expand op).next x' = .read k' a' res' → ∀ v, res' v = .inOp k a some (res v) := by
+    intro g' hs
+    cases hnx : (op k a).next g' with
+    | reduce g'' => simp [hnx, Next.shown] at hs
+    | done w =>
+      refine ⟨1, .caller (some w), .step (by rw [Body.expand_next_inOp, hnx]; rfl) (.refl _), ?_, ?_⟩
+      · simp only [Body.expand_read_next_some, Next.shown]
+      · intro _ _ _ _ h1
+        cases h1
+    | read k' a' r =>
+      refine ⟨0, _, .refl _, by simp only [Body.expand_shown_inOp, hnx, Next.shown, Shown.inFirst], ?_⟩
+      intro _ _ res res' h1 h2 v
+      cases h1
+      rw [Body.expand_next_inOp, hnx] at h2
+      cases h2
+      rfl
+    | _ =>
+      refine ⟨0, _, .refl _, by simp only [Body.expand_shown_inOp, hnx, Next.shown, Shown.inFirst], ?_⟩
+      intro _ _ _ _ h1
+      cases h1
+  refine Body.SameHistories.of_simulation
+    (R := fun x g' => (x = .caller none ∧ g' = (op k a).entry) ∨ x = .inOp k a some g' ∨
+      ∃ w, x = .caller (some w) ∧ (op k a).next g' = .done w) ⟨?_, ?_⟩ ⟨?_, ?_⟩ (.inl ⟨rfl, rfl⟩)
+  · intro x g' x₁ hR hx
+    rcases hR with ⟨rfl, rfl⟩ | rfl | ⟨w, rfl, hw⟩
+    · rw [Body.expand_read_next_none] at hx
+      cases hx
+      exact ⟨0, _, .refl _, .inr (.inl rfl)⟩
+    · rw [Body.expand_next_inOp] at hx
+      rcases Next.translate_first_eq_reduce hx with ⟨g'', hg, rfl⟩ | ⟨w, hg, rfl⟩
+      · exact ⟨1, g'', .step hg (.refl _), .inr (.inl rfl)⟩
+      · exact ⟨0, g', .refl _, .inr (.inr ⟨w, rfl, hg⟩)⟩
+    · rw [Body.expand_read_next_some] at hx
+      cases hx
+  · intro x g' hR hs
+    rcases hR with ⟨rfl, rfl⟩ | rfl | ⟨w, rfl, hw⟩
+    · rw [Body.expand_read_next_none] at hs
+      simp [Next.shown] at hs
+    · rw [Body.expand_shown_inOp] at hs
+      refine ⟨0, g', .refl _, ?_, ?_⟩
+      · rw [Body.expand_shown_inOp]
+        exact (Shown.inFirst_eq_self hs).symm
+      · intro k' a' res res' h1 h2 v
+        rw [Body.expand_next_inOp] at h1
+        obtain ⟨r, hr, rfl⟩ := Next.translate_first_eq_read h1
+        rw [hr] at h2
+        cases h2
+        exact .inr (.inl rfl)
+    · refine ⟨0, g', .refl _, by simp only [Body.expand_read_next_some, hw, Next.shown], ?_⟩
+      intro _ _ _ _ h1
+      rw [Body.expand_read_next_some] at h1
+      cases h1
+  · intro g' x g'' hR hg
+    rcases hR with ⟨rfl, rfl⟩ | rfl | ⟨w, rfl, hw⟩
+    · refine ⟨2, _, .step (Body.expand_read_next_none k a op) (.step ?_ (.refl _)), .inr (.inl rfl)⟩
+      rw [Body.expand_next_inOp, hg]
+      rfl
+    · exact ⟨1, _, .step (by rw [Body.expand_next_inOp, hg]; rfl) (.refl _), .inr (.inl rfl)⟩
+    · rw [hw] at hg
+      cases hg
+  · intro g' x hR hs
+    rcases hR with ⟨rfl, rfl⟩ | rfl | ⟨w, rfl, hw⟩
+    · obtain ⟨n, x', hn, hsh, hres⟩ := inOp _ hs
+      refine ⟨n + 1, x', .step (Body.expand_read_next_none k a op) hn, hsh, ?_⟩
+      intro k' a' res res' h1 h2 v
+      exact .inr (.inl (hres k' a' res res' h1 h2 v))
+    · obtain ⟨n, x', hn, hsh, hres⟩ := inOp _ hs
+      refine ⟨n, x', hn, hsh, ?_⟩
+      intro k' a' res res' h1 h2 v
+      exact .inr (.inl (hres k' a' res res' h1 h2 v))
+    · refine ⟨0, _, .refl _, by simp only [Body.expand_read_next_some, hw, Next.shown], ?_⟩
+      intro _ _ _ _ h1
+      rw [hw] at h1
+      cases h1
+
+/-- The frames of a bind's expansion, from those of the bind of the expansions. -/
+def Body.expandBindFrame (b : Body σ α) (g : α → Body σ β)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    ((b.expand op).bind fun v => (g v).expand op).Frame → ((b.bind g).expand op).Frame
+  | .inl (.caller f) => .caller (Sum.inl f)
+  | .inl (.inOp k a res h) => .inOp k a (fun r => Sum.inl (res r)) h
+  | .inr ⟨v, .caller h⟩ => .caller (Sum.inr ⟨v, h⟩)
+  | .inr ⟨v, .inOp k a res h⟩ => .inOp k a (fun r => Sum.inr ⟨v, res r⟩) h
+
+/-- A bind expanded is the bind of the expansions. -/
+theorem Body.expand_bind (b : Body σ α) (g : α → Body σ β)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    Body.SameHistories ((b.bind g).expand op) ((b.expand op).bind fun v => (g v).expand op) := by
+  refine Body.SameHistories.of_map (Body.expandBindFrame b g op) rfl ?_
+  rintro (f | ⟨k, a, res, h⟩) | ⟨v, f | ⟨k, a, res, h⟩⟩
+  · show ((b.bind g).expand op).next (.caller (Sum.inl f)) = _
+    rw [Body.expand_next_caller, Body.bind_next_inl, Body.bind_next_inl, Body.expand_next_caller]
+    cases b.next f <;> rfl
+  · show ((b.bind g).expand op).next (.inOp k a (fun r => Sum.inl (res r)) h) = _
+    rw [Body.expand_next_inOp, Body.bind_next_inl, Body.expand_next_inOp]
+    cases (op k a).next h <;> rfl
+  · show ((b.bind g).expand op).next (.caller (Sum.inr ⟨v, f⟩)) = _
+    rw [Body.expand_next_caller, Body.bind_next_inr, Body.bind_next_inr, Body.expand_next_caller]
+    cases (g v).next f <;> rfl
+  · show ((b.bind g).expand op).next (.inOp k a (fun r => Sum.inr ⟨v, res r⟩) h) = _
+    rw [Body.expand_next_inOp, Body.bind_next_inr, Body.expand_next_inOp]
+    cases (op k a).next h <;> rfl
+
+/-- A condition's expansion is the condition of the expansions. -/
+theorem Body.expand_dite (c : Prop) [Decidable c] (t : c → Body σ R) (e : ¬c → Body σ R)
+    (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+    (dite c t e).expand op = dite c (fun h => (t h).expand op) (fun h => (e h).expand op) := by
+  by_cases h : c
+  · rw [dif_pos h, dif_pos h]
+  · rw [dif_neg h, dif_neg h]
+
+end Expand
+
+theorem Body.SameHistories.dite {c : Prop} [Decidable c] {t t' : c → Body Generated.signature α}
+    {e e' : ¬c → Body Generated.signature α} (ht : ∀ h, Body.SameHistories (t h) (t' h))
+    (he : ∀ h, Body.SameHistories (e h) (e' h)) : Body.SameHistories (dite c t e) (dite c t' e') := by
+  by_cases h : c
+  · rw [dif_pos h, dif_pos h]; exact ht h
+  · rw [dif_neg h, dif_neg h]; exact he h
 
 end Leap.Host.Occurrence
