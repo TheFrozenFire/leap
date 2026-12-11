@@ -3,7 +3,7 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.Generated.Bodies.TwinLower
-public meta import LeapRefinement.Host.BodyAliases
+meta import LeapRefinement.Host.BodyAliases
 
 /-! The specialized fine cores under stable names (`Body.<f>.<static suffix>`), each with `eq_body`. -/
 

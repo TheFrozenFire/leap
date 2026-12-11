@@ -17,8 +17,8 @@ public import LeapRefinement.Host.Generated.Recovers.L012_1
 public import LeapRefinement.Host.Generated.Recovers.L024_1
 public import LeapRefinement.Host.Generated.Recovers.L029_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
-public meta import LeapRefinement.Host.DeriveBodies
-public meta import LeapRefinement.Host.ReadCheck
+meta import LeapRefinement.Host.DeriveBodies
+meta import LeapRefinement.Host.ReadCheck
 
 @[expose] public section
 noncomputable section

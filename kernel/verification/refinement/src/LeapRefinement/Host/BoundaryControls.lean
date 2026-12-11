@@ -1,8 +1,8 @@
 module
 
 public import LeapRefinement.Host.Boundary
-public meta import LeapRefinement.Host.ReadCheck
-public meta import LeapRefinement.Host.Refused
+meta import LeapRefinement.Host.ReadCheck
+meta import LeapRefinement.Host.Refused
 
 /-!
 # Control of the arm-equation gate
