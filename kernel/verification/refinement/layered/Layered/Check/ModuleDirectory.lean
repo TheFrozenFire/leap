@@ -429,7 +429,7 @@ inductive DirectoryNameRead (s : parse.Input) (displays keys : List U32) (start 
     (position : Nat) (display key : U32) : Option Nat → parse.Input → Prop
   | replay {out} (run : parse.views.Input.replay_declaration_name s display = .ok (key, out)) :
       DirectoryNameRead s displays keys start position display key none out
-  | generated {row expected actual part ev} (earlier : row.val < position)
+  | generated {row : U32} {expected actual part ev} (earlier : row.val < position)
       (displayAt : displays[(start.wrapping_add (UScalar.cast .Usize row)).val]? = some expected)
       (keyAt : keys[(start.wrapping_add (UScalar.cast .Usize row)).val]? = some actual)
       (readKey : s.env.name_key display = .ok (.Str expected part))
