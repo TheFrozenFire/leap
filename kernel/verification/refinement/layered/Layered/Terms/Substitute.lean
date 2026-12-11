@@ -216,7 +216,7 @@ theorem set_arguments_ok {s s' : scope_backend.Storage} {values : alloc.vec.Vec 
     cases Result.ok_injective h
     exact ⟨⟨hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl,
       ⟨hok.freeNames.sound, hok.freeNames.complete⟩, hok.abstracts, hok.substs,
-      fun _ _ _ hh => absurd hh (cache_clear_empty hc), hv⟩,
+      fun _ _ _ hh => absurd hh (cache_clear_empty hc), hv, hok.hints⟩,
       ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
 
 /-- `Storage::many` (`scope_backend.rs`): simultaneous substitution of `values` from depth `0`. -/

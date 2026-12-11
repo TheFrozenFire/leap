@@ -458,8 +458,8 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
     (h : scope_backend.Storage.rewind s cp = .ok (true, s')) :
     HintChainsOK s' := by
   have hfpBack : ∀ x w, x.val < cp.packed.val →
-      scope_backend.Storage.fingerprint_packed s x = ok w →
-      scope_backend.Storage.fingerprint_packed s' x = ok w := by
+      scope_backend.Storage.fingerprint_packed s x = .ok w →
+      scope_backend.Storage.fingerprint_packed s' x = .ok w := by
     intro x w hxlt hfp
     obtain ⟨nd, hnd⟩ := hdec' x (by omega)
     exact fingerprint_packed_back_of_prefix hw' hx hnd hfp
@@ -544,7 +544,7 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
           subst hth1
           have hmaps0 : HintMapsOK id0.val
               (fun h w => scope_backend.Storage.fingerprint_packed
-                { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v } h = ok w)
+                { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v } h = .ok w)
               s.hints.min_id (internerLookup s.hints.heads) (internerLookup s.hints.previous) := by
             rw [hid0v]
             exact hc.maps
@@ -616,7 +616,7 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
             have hHintsPriv : s'.hints.private = s.hints.private := by rw [← hs'Eq]
             have hBaseEq : s'.base_len = s.base_len := by rw [← hs'Eq]
             have hmb' : HintMapsOK s.base_len.val
-                (fun h w => scope_backend.Storage.fingerprint_packed s' h = ok w)
+                (fun h w => scope_backend.Storage.fingerprint_packed s' h = .ok w)
                 s.hints.min_id (fun k => s.hints.heads.base.local.contents.lookup k)
                 (fun k => s.hints.previous.base.local.contents.lookup k) :=
               hmb.mono le_rfl (fun x w hxlt hfp => hfpBack x w (by rw [hcpeq]; exact hxlt) hfp) le_rfl
