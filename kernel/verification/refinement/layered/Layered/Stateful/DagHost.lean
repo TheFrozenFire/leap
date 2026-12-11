@@ -285,30 +285,44 @@ def projectLeaveReturnsM6 {p : Nat} (log : List (Label m6ABI p)) : List ((c : Ca
     | .leaveABI c _ ret _ => some ⟨c, ret⟩
     | _ => none
 
-/-- For a relied `writeBootstrap` activation `owner`, the staging file `src` it creates with `create_new` before its
-publishing `fsRename` is not rebound or modified by any `envFile` event or by any other activation's site return
-between that creating `fileOpen` and the rename. -/
+/-- Along one realized `BoundaryReplay` segment from `(history, r)` through `steps` to `rEnd`, every `envFile`
+observation preserves `paths src` and `inodes i`. -/
+inductive EnvFilePreservesStaging {code : CodeTable m6ABI} {p : Nat}
+    (atom : AtomicExecution p) (src : List U8) (i : Nat) :
+    List (Label m6ABI p) → Resources code p → List (Label m6ABI p) → Resources code p → Prop where
+  | nil (history r) : EnvFilePreservesStaging atom src i history r ([] : List _) r
+  | cons {history r l mid steps rEnd}
+      (head : BoundaryStep (m6PublicOps p) atom history r l mid)
+      (pres : ∀ e, l.observation = .envFile e →
+        mid.cells.files.paths src = r.cells.files.paths src ∧
+        mid.cells.files.inodes i = r.cells.files.inodes i)
+      (tail : EnvFilePreservesStaging atom src i (history ++ [l]) mid steps rEnd) :
+      EnvFilePreservesStaging atom src i history r (l :: steps) rEnd
+
+/-- For a relied `writeBootstrap` activation `owner`, along one realized replay of `σ` reaching the rename state `r`
+and continuing through `after ++ rest` to `σ.now`, `before` contains `owner`'s exclusive creating `fileOpen`
+(`opts.createNewFlag = true`) at `src` binding `(src, iSrc)`, and every intervening `envFile` observation along that
+realized segment up to `fsRename (src, dest)` preserves `paths src.bytes` and `inodes iSrc`. -/
 def StagingUnmodifiedM6 (σ : ConcurrentRuntimeM6) (owner : Activation σ.p)
-    (front before : List (Label m6ABI σ.p)) (src : std.path.PathBuf) : Prop :=
-  ∃ (preOpen mid : List (Label m6ABI σ.p)) (opts : std.fs.OpenOptions) (f : std.fs.File) (tOpen : Nat),
+    (front before after rest : List (Label m6ABI σ.p))
+    (src : std.path.PathBuf) (dest : std.path.Path) (ticket : Nat) (r : Resources σ.code σ.p) : Prop :=
+  ∃ (preOpen mid : List (Label m6ABI σ.p)) (opts : std.fs.OpenOptions) (f : std.fs.File) (tOpen : Nat)
+    (r₀ rPre : Resources σ.code σ.p) (iSrc : Nat),
     let openLabel : Label m6ABI σ.p := ⟨owner, .returnSite ⟨.fileOpen, (src, opts), .Ok f, tOpen⟩⟩
+    let renameLabel : Label m6ABI σ.p := ⟨owner, .returnSite ⟨.fsRename, (src, dest), .Ok (), ticket⟩⟩
     before = preOpen ++ openLabel :: mid ∧
     opts.createNewFlag = true ∧
-    ∀ (r₀ : Resources σ.code σ.p) (i : Nat),
-      BoundaryReplay (m6PublicOps σ.p) σ.atom ([] : List _) σ.base (front ++ preOpen ++ [openLabel]) r₀ →
-      r₀.cells.files.paths src.bytes = some i →
-      ∀ (mid₁ mid₂ : List (Label m6ABI σ.p)) (l : Label m6ABI σ.p) (r₁ r₂ : Resources σ.code σ.p),
-        mid = mid₁ ++ l :: mid₂ →
-        BoundaryReplay (m6PublicOps σ.p) σ.atom (front ++ preOpen ++ [openLabel]) r₀ mid₁ r₁ →
-        BoundaryStep (m6PublicOps σ.p) σ.atom (front ++ preOpen ++ openLabel :: mid₁) r₁ l r₂ →
-        ((∃ e, l.observation = .envFile e) ∨ (l.activation ≠ owner ∧ ∃ reply, l.observation = .returnSite reply)) →
-        r₂.cells.files.paths src.bytes = r₁.cells.files.paths src.bytes ∧
-        r₂.cells.files.inodes i = r₁.cells.files.inodes i
+    BoundaryReplay (m6PublicOps σ.p) σ.atom ([] : List _) σ.base (front ++ preOpen ++ [openLabel]) r₀ ∧
+    r₀.cells.files.paths src.bytes = some iSrc ∧
+    EnvFilePreservesStaging σ.atom src.bytes iSrc (front ++ preOpen ++ [openLabel]) r₀ mid rPre ∧
+    BoundaryStep (m6PublicOps σ.p) σ.atom (front ++ before) rPre renameLabel r ∧
+    BoundaryReplay (m6PublicOps σ.p) σ.atom (front ++ before ++ [renameLabel]) r (after ++ rest) σ.now
 
 /-- `bytes` is the content of the inode that `owner`'s last `fsRename` in `inner` bound to `dest`, read in the
-files at that rename's return; `front` is the log before `inner`. When `relied` holds, the same `src`/`before`
-satisfies `StagingUnmodifiedM6`. -/
-def RenamedContentM6 (σ : ConcurrentRuntimeM6) (owner : Activation σ.p) (front inner : List (Label m6ABI σ.p))
+files at that rename's return; `front` is the log before `inner` and `rest` is the log after `inner`. When `relied`
+holds, the same `(before, after, src, ticket, r)` satisfies `StagingUnmodifiedM6` along one realized replay to `σ.now`. -/
+def RenamedContentM6 (σ : ConcurrentRuntimeM6) (owner : Activation σ.p)
+    (front inner rest : List (Label m6ABI σ.p))
     (dest : std.path.Path) (bytes : List UInt8) (relied : Prop) : Prop :=
   ∃ (before after : List (Label m6ABI σ.p)) (src : std.path.PathBuf) (ticket : Nat) (r : Resources σ.code σ.p)
     (i : Nat) (content : List U8),
@@ -318,12 +332,12 @@ def RenamedContentM6 (σ : ConcurrentRuntimeM6) (owner : Activation σ.p) (front
       (front ++ before ++ [⟨owner, .returnSite ⟨.fsRename, (src, dest), .Ok (), ticket⟩⟩]) r ∧
     r.cells.files.paths dest.bytes = some i ∧ r.cells.files.inodes i = some content ∧
     bytes = bytesOfU8List content ∧
-    (relied → StagingUnmodifiedM6 σ owner front before src)
+    (relied → StagingUnmodifiedM6 σ owner front before after rest src dest ticket r)
 
 /-- The call events `pref` are the returns of `σ.log` in order: each one's pre state is the previous post state
 after the caller's drops, its entry and return are a bracketed pair of one activation in the log, its frame is
-retained, and an `Ok` `writeBootstrap` returns the content its own rename bound to the destination (with its staging
-file unmodified from exclusive creation to rename whenever `relied k` holds). -/
+retained, and an `Ok` `writeBootstrap` returns the content its own rename bound to the destination (with external
+`envFile` noninterference on its staging file from exclusive creation to rename whenever `relied k` holds). -/
 def ExecToConcurrentM6 (b : BuildIdentity) (relied : Nat → Prop) (pref : List CallEventM6) (σ : ConcurrentRuntimeM6) : Prop :=
   b.kernel = extractedImage ∧
   pref.map (fun ev => (⟨ev.call, ev.ret⟩ : (c : CallM6) × CallReturnM6 c)) = projectLeaveReturnsM6 σ.log ∧
@@ -337,6 +351,7 @@ def ExecToConcurrentM6 (b : BuildIdentity) (relied : Nat → Prop) (pref : List 
       (projectLeaveReturnsM6 (prior ++ ⟨owner, .enterABI ev.call args⟩ :: inner)).length = k ∧
       RetainedFrameM6 ev args out ∧
       ∀ iid path secs tc bytes, (⟨ev.call, ev.ret⟩ : EventM6) = ⟨.writeBootstrap iid path secs tc, .Ok bytes⟩ →
-        RenamedContentM6 σ owner (prior ++ [⟨owner, .enterABI ev.call args⟩]) inner (pathOfString path) bytes (relied k)
+        RenamedContentM6 σ owner (prior ++ [⟨owner, .enterABI ev.call args⟩]) inner
+          (⟨owner, .leaveABI ev.call args ev.ret out⟩ :: later) (pathOfString path) bytes (relied k)
 
 end Layered.Stateful

@@ -1745,9 +1745,9 @@ directly over `ExecToConcurrentM6` (no universal `FlushWorkerContracts` or `Step
 theorem dag_step_local_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {k i : Nat} {relied : Nat → Prop} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    {k i : Nat} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
-    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b relied pref σ)
+    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b (ReliedWrite W k) pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
     {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
     {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
@@ -1861,9 +1861,9 @@ concurrent leaves (`dag_step_{import,loadBootstrap,thaw,local}_concurrent`). -/
 theorem dag_step_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {k i : Nat} {relied : Nat → Prop} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    {k i : Nat} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
-    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b relied pref σ)
+    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b (ReliedWrite W k) pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
     {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
     {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
