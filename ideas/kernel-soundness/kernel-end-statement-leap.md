@@ -103,7 +103,7 @@ theorem kernel_sound (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
           EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid))
 ```
 
-**Host base (`ExtractionAndHostPremises b`).** Pins `b.kernel = extractedImage` and supplies the Rust library externals of [stateful-layer-premises.md](stateful-layer-premises.md) §0 (`EndStatement/Statement.lean:809-931`). Inventory coverage (`InventoryModeled` / `InventoryModeledM6`) is a separate per-build check on the concrete stamped release build at milestone 6, not a universal conjunct over arbitrary `b : BuildIdentity`.
+**Host base (`ExtractionAndHostPremises b`).** Pins `b.kernel = extractedImage` (`kernelImage`) and extends `StdLibraryLaws`, the Rust library externals and 64-bit target facts of [stateful-layer-premises.md](stateful-layer-premises.md) §0 (`EndStatement/Statement.lean`). `StdLibraryLaws` names no build; pure soundness (`pure_kernel_sound`, [stateful-layer-end.md](stateful-layer-end.md) §1.3 (A)) is proved under it alone. Inventory coverage (`InventoryModeled` / `InventoryModeledM6`) is a separate per-build check on the concrete stamped release build at milestone 6, not a universal conjunct over arbitrary `b : BuildIdentity`.
 
 **0. Non-vacuity (`NonVacuous b`).** There exists a run `Runs b tr₁` that builds `D : Type := Prop`, declares it `Ok`, and flushes `Ok`, and a run `Runs b tr₂` that builds `D : Prop := Prop`, declares it `Ok`, and gets `Err` from `flush`. This rules out a vacuous `Runs` or an always-refusing kernel.
 
