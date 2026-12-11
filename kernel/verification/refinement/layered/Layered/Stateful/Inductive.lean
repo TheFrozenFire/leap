@@ -13857,10 +13857,12 @@ private theorem block_flat_ctors_arenas {s₁ cur out : parse.Input} {k : Model.
     (hrun : inductive.check_ctors ck ctors inds (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels)
       res (alloc.vec.Vec.deref names) .Positive = .ok (.Ok (reflexive, shapes), ck'))
     (hdeclare : inductive.declare_constructors { cur with t := ck'.en.t } ctors first.params =
-      .ok (.Ok (), out)) : ArenasExtend cur out := by
+      .ok (.Ok (), out)) :
+    ArenasExtend cur out ∧
+    ∀ sh ∈ shapes.val, ∀ o ∈ sh.val, ∀ e n, o = some (e, n) → e.val < termLen out.t.scope := by
   have hp := block_flat_continuing_phys hstage hinputs hlocals hstore hstart
   obtain ⟨same, _, _⟩ := checker_continuing_fields hstart
-  obtain ⟨finish, pre, _, _⟩ := check_ctors_phys_frame hp
+  obtain ⟨finish, pre, _, shapeBounds⟩ := check_ctors_phys_frame hp
     (same.symm ▸ hstage.phys.envHandles)
     (by simpa only [same] using fun c hc => (hinputs.1.2 c hc).1)
     (by simpa only [same] using fun i hi => (hinputs.1.1 i hi).1)
@@ -13873,7 +13875,10 @@ private theorem block_flat_ctors_arenas {s₁ cur out : parse.Input} {k : Model.
   change out.t = ck'.en.t at terms
   change out.env.names = cur.env.names at names
   change out.env.name_keys = cur.env.name_keys at keys
-  simpa only [ArenasExtend, NamesPrefix, terms, names, keys] using extend
+  refine ⟨?_, ?_⟩
+  · simpa only [ArenasExtend, NamesPrefix, terms, names, keys] using extend
+  · rw [terms]
+    exact shapeBounds reflexive shapes rfl
 
 private theorem elim_universe_arenas {s : parse.Input} {ps recps : alloc.vec.Vec U32}
     {onlyProp : Bool} {t : term.Terms} {ev : env.Environment} {elim : U32}
@@ -14149,13 +14154,20 @@ private theorem block_flat_entry_post {s₁ cur out : parse.Input} {k : Model.K}
 the result level and the reserve's names. -/
 private theorem block_flat_generate_arenas {s₁ cur out : parse.Input} {k : Model.K}
     {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks outStore store spare : nbe.Store}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {first : inductive.Ind}
+    {recnames : Slice U32}
     {recps levels : alloc.vec.Vec U32} {elim : U32} {kFlag : Bool}
     {generated without : alloc.vec.Vec env.Decl}
     {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
     {ck ck' : check.Checker} {declared checked : parse.Input} {checkedStore : nbe.Store}
     (hmid : BlockStageInv s₁ k g ctr ds cur checks)
-    (hpost : BlockStageInv s₁ k g ctr (ds ++ generated.val) out outStore)
+    (hinputs : BlockStageSafeInputs cur inds ctors first)
+    (hshapes : ∀ sh ∈ shapes.val, ∀ o ∈ sh.val, ∀ e n, o = some (e, n) → e.val < termLen cur.t.scope)
+    (hrecnames : ∀ n ∈ recnames.val, n.val < arenaLen cur.env.names)
+    (hrecps : ∀ p ∈ recps.val, p.val < arenaLen cur.env.names)
+    (hlevels : ∀ l ∈ levels.val, l.val < arenaLen cur.t.u.levels)
+    (helim : elim.val < arenaLen cur.t.u.levels)
+    (hnonQuot : ∀ d ∈ generated.val, ∀ str, d.kind ≠ .Quot str)
     (hstore : parse.Input.stage_store cur checks cur.context = .ok (store, spare))
     (hstart : check.Checker.with_safety cur.t cur.env cur.context store recps false = .ok ck)
     (hrun : inductive.recursor_declarations ck inds ctors (alloc.vec.Vec.deref shapes) recnames
@@ -14168,7 +14180,82 @@ private theorem block_flat_generate_arenas {s₁ cur out : parse.Input} {k : Mod
     (hinstall : inductive.install_rules checked checkedStore (alloc.vec.Vec.deref generated) =
       .ok (out, outStore)) :
     ArenasExtend cur out := by
-  sorry
+  let hp := hmid.phys
+  let route := SpellingRouteTotal.idle hmid.marks.views.current hmid.marks.views.localMap.1
+  let total := NameMapTotal.of_unpacked hp.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
+  have ctx := cached_context_names_in hmid.context hp.envRows hp.keys.tables total route
+  obtain ⟨selected, _, pick, storeShape⟩ := stage_store_fields hstore
+  have picked := storePhysOK_for_context hmid.store pick
+  have storePhys : StorePhysOK store cur.t.scope cur.env.names := by
+    rw [storeShape]
+    exact ⟨⟨picked.termsIn.1, picked.termsIn.2⟩, ⟨picked.names.lvlNames, picked.names.valNames⟩⟩
+  have ckPhys := recursorCheckerPhys hp ctx storePhys hrecps hstart
+  obtain ⟨sameTerms, sameEnv, -⟩ := checker_with_safety_fields hstart
+  obtain ⟨finish, extended, finEnv, produced⟩ := recursor_declarations_sim ckPhys
+    (by simpa only [sameTerms, sameEnv] using hinputs.1.1)
+    (by simpa only [sameTerms, sameEnv] using hinputs.1.2)
+    (by simpa only [sameTerms, vec_deref_val] using hshapes)
+    (sameEnv.symm ▸ hrecnames)
+    (by simpa only [sameEnv, vec_deref_val] using hrecps)
+    (by simpa only [sameTerms, vec_deref_val] using hlevels)
+    (sameTerms.symm ▸ helim) hrun
+  have finalEnv := finEnv.trans sameEnv
+  have pre : TermsPrefix cur.t ck'.en.t := sameTerms ▸ extended
+  have backing : TermsBackingKept cur.t ck'.en.t := sameTerms ▸ recursorDeclarationsBacking hrun
+  let built := { cur with t := ck'.en.t }
+  have envBacking : EnvBackingKept cur.env built.env :=
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have fresh : built.t.scope.hints.packed = none ∧ built.t.scope.base_len = 0#usize := by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, packed, base, _, _, _, _⟩ := backing
+    exact ⟨packed.trans hp.freshBase.1, base.trans hp.freshBase.2⟩
+  have builtPhys : RepPhysFailed built (rowsAfter g.rows ds) := by
+    refine ⟨hp.envRows, hp.keys, finish.terms.terms, finalEnv ▸ finish.names.tNames,
+      hp.envNames, ?_, hp.quotValid, InputUnpacked.of_backing hp.unpacked envBacking backing, fresh,
+      hp.compactNone, Unleased.of_backing hp.unleased envBacking backing, hp.depsTail,
+      backing.hintBasesUnpacked hp.hintBasesUnpacked⟩
+    exact envHandlesIn_mono_terms hp.terms.store.terms.store finish.terms.terms.store.terms.store
+      hp.terms.levels.mem finish.terms.terms.levels.mem hp.envHandles pre
+  have growBuilt := arenasExtend_of_prefix_wf hp builtPhys pre (NamesPrefix.refl cur.env)
+  have builtCore := hmid.failCore.of_terms_growth builtPhys rfl rfl growBuilt
+  have bounds : ∀ d ∈ (alloc.vec.Vec.deref generated).val,
+      DeclNamesIn (arenaLen built.env.names) d ∧ DeclHandlesIn built.t d ∧ ∀ str, d.kind ≠ .Quot str := by
+    intro d hd
+    have mem : d ∈ generated.val := by simpa only [vec_deref_val] using hd
+    obtain ⟨handles, names⟩ := (produced generated rfl).2 d mem
+    exact ⟨finalEnv ▸ names, handles, hnonQuot d mem⟩
+  have bareValues := without_rules_val hwithout
+  obtain ⟨growDeclared, termsDeclared, namesDeclared, coreDeclared⟩ :=
+    declare_recs_failed_core builtCore (recs := alloc.vec.Vec.deref without) (by
+      intro d hd
+      rw [vec_deref_val, bareValues, List.mem_map] at hd
+      obtain ⟨row, mem, rfl⟩ := hd
+      exact clearRules_bounds (bounds row mem)) hdeclare
+  obtain ⟨_, declaredPhys, _, _, _⟩ := coreDeclared.2.2
+  have builtTrack : CacheTracked built :=
+    ⟨built, CacheTrack.start (by exact hmid.context) route total hp.envRows hp.keys.tables⟩
+  have declaredTrack := declare_trackP cacheTracked_trackPred hdeclare builtTrack
+  have declaredCtx := cached_context_names_in declaredTrack.cached declaredPhys.envRows
+    declaredPhys.keys.tables declaredTrack.total declaredTrack.route
+  have declaredStore : StorePhysOK ck'.en.s declared.t.scope declared.env.names := by
+    rw [termsDeclared, namesDeclared]
+    exact ⟨finish.terms.storeTerms, finalEnv ▸ finish.names.storeNames⟩
+  obtain ⟨growChecked, _, checkedPhys, checkedStoreOK, _⟩ :=
+    check_computation_rules_phys_frame declaredPhys declaredCtx (by
+      intro row mem
+      rw [termsDeclared, namesDeclared]
+      exact ⟨(bounds row mem).2.1, (bounds row mem).1⟩) declaredStore hcheck
+  have grow := growDeclared.trans growChecked
+  have termLenLe := arenaLen_le_of_extends builtPhys.terms.store.terms.store.packed
+    checkedPhys.terms.store.terms.store.packed grow.2.2.1.packed
+  have levelLenLe := arenaLen_le_of_extends builtPhys.terms.levels.mem
+    checkedPhys.terms.levels.mem grow.2.2.2.1
+  have namesLenLe := arenaLen_le_of_extends builtPhys.keys.tables.1
+    checkedPhys.keys.tables.1 grow.2.2.2.2.1
+  obtain ⟨_, growInstalled, _⟩ := install_rules_frame checkedPhys checkedStoreOK (by
+    intro row mem
+    obtain ⟨names, handles, nonQuot⟩ := bounds row mem
+    exact ⟨handles.grow_bounds termLenLe levelLenLe, names.grow_bound namesLenLe, nonQuot⟩) hinstall
+  exact growBuilt.trans (grow.trans growInstalled)
 
 private theorem block_flat_header_levels {s₁ cur : parse.Input} {checks : nbe.Store}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {b : BlockDecl}
@@ -15108,7 +15195,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
     intro i hi c hc a
     exact Fin.elim0 a
   have hTrees := hTreesIf trivial hAuxFree
-  have hExt4 := block_flat_ctors_arenas hS3 hInputs3 hLocals3
+  obtain ⟨hExt4, hShapeBounds⟩ := block_flat_ctors_arenas hS3 hInputs3 hLocals3
     (block_param_bounds hS3.phys.terms.store.terms.store hParams3) hLevels3
     (block_level_bound hS3.phys.terms.levels.mem hRes3) hSel2 hStart2 hRun2 hDeclare3
   have hExt234 := hExt23.trans hExt4
@@ -15140,7 +15227,38 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
       hfront.universes hsp hS5 hTag5 hInputs5 hRoots5 hTrees (hShapes.mono hExt5) hLv5 hGad5 hRecPs hElim
       ⟨hResolve.1, hResolve.2.1, hResolve.2.2, (fun a => Fin.elim0 a), fun a => Fin.elim0 a⟩
       hSel4 hStart4 hRun4 hKnown hDeps hWithout hDeclare4 hRules hInstall
-  have hExt6 := block_flat_generate_arenas hS5 hS6 hSel4 hStart4 hRun4 hWithout hDeclare4 hRules hInstall
+  have nameBound {n nm} (den : DenotesName { before3 with t := t7, env := e7 } n nm) :
+      n.val < arenaLen e7.names := by
+    rw [hS5.phys.keys.tables.2.2.1]
+    cases den <;> exact hS5.phys.keys.tables.2.1.some_lt ‹_›
+  have hRecNames : ∀ n ∈ (alloc.vec.Vec.deref recnames).val, n.val < arenaLen e7.names := by
+    intro n hn
+    obtain ⟨j, rfl⟩ := List.mem_iff_get.mp hn
+    have len : (alloc.vec.Vec.deref recnames).val.length = b.types.length := by
+      simpa only [vec_deref_val] using hfront.recnames.1
+    obtain ⟨n, hit, den⟩ := hResolve.2.2 (j.cast len)
+    change (alloc.vec.Vec.deref recnames).val[j.val]? = some n at hit
+    rw [List.getElem?_eq_getElem j.isLt] at hit
+    exact nameBound ((Option.some.inj hit).symm ▸ den)
+  have hRecParams : ∀ n ∈ recPs.val, n.val < arenaLen e7.names := by
+    intro n hn
+    obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left hRecPs hn
+    exact nameBound den
+  have hLevels5 : ∀ l ∈ levels.val, l.val < arenaLen t7.u.levels := by
+    intro l hl
+    obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left hLv5 hl
+    exact block_level_bound hS5.phys.terms.levels.mem den
+  have hTerms45 := (terms_prefix_lens hS4.phys.terms hS5.phys.terms hExt5.1).1
+  have hExt6 := block_flat_generate_arenas hS5 hInputs5
+    (fun sh hs o ho e n he => (hShapeBounds sh hs o ho e n he).trans_le hTerms45)
+    hRecNames hRecParams hLevels5 (block_level_bound hS5.phys.terms.levels.mem hElim)
+    (by
+      intro d hd str eq
+      obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left hGenerated hd
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, rec, _⟩ := den
+      rw [rec] at eq
+      cases eq)
+    hSel4 hStart4 hRun4 hWithout hDeclare4 hRules hInstall
   have hExtAll := hExt2345.trans hExt6
   have hExtFromS2 := hExt3.trans (hExt4.trans (hExt5.trans hExt6))
   obtain ⟨hGeneratedNames, hNonzero⟩ :=
