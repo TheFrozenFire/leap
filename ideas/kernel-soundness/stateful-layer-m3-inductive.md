@@ -41,9 +41,9 @@ def IndFailCore (s₀ : parse.Input) (k : K) (g : RepGhost) (ctr : Nat) (s : par
   ArenasExtend s₀ s ∧
   ∃ rows',
     RepPhysFailed s rows' ∧
+    RepRowsForward s k { g with rows := rows' } ∧
     RepMarks s k { g with rows := rows' } ctr ∧
-    RepCachesFailed s ∧
-    RepJobsFailed s
+    RepCachesFailed s
 ```
 
 The §1 ↔ §2 interface consists of two theorems for `inductive::add_typed` (`inductive.rs:721-761`), stated under `Rep s k g ctr` and `DenotesInductiveBlock s block b` (after `identical_redeclaration` returned `Ok(false)`):
