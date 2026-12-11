@@ -6,6 +6,8 @@
 # (MODE-MMDD-HHMM-SHORT): session.json, score.json, score.md, the builds' logs, and host.json (the VM, the generation, the
 # revisions, the session's VM time and cost). A conclusive headline (score.py: every unit converged) becomes
 # qualified/headline, the latest qualified one.
+# One compound command, read in full before it runs: the shared checkout fast-forwards under a session of hours.
+{
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/../remote/lib.sh"
 mode=$1
@@ -58,3 +60,5 @@ if [ "$mode" = headline ] && jq -e '.suite.cold.conclusive and .suite.warm.concl
   ln -sfn "$name" "$HOME/code/leap-scratch/qualified/headline"
 fi
 cat "$record/score.md"
+exit
+}
