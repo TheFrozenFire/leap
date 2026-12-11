@@ -404,6 +404,37 @@ theorem arc_exclusive_mut_transfer (x : ExclKind) {a : alloc.sync.Arc x.arc.Val}
         exact (hback t1).symm
 
 
+/-- `Arena::push` writes the tail only: the base the arena transfers read is the same. -/
+theorem arena_push_base {T : Type} {a a' : verified_arena.Arena T} {x : T}
+    (h : verified_arena.Arena.push a x = ok a') : a'.base = a.base := by
+  unfold verified_arena.Arena.push at h
+  obtain ⟨v, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+/-- A legal raw `Arc::get_mut` reply (`PureSite.arcGetMut`): either the payload, with the identity write-back, which
+is what the source's `Arc::get_mut` returns, or `none` with a write-back of the `Arc` itself. The source never returns
+`none`, so a run that takes the `none` arm has no source equation of its own: its caller relates that arm to the
+source's `some` arm. -/
+theorem arc_get_mut_reply (k : PureArcKind) {a : alloc.sync.Arc k.Val} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Option k.Val × (Option k.Val → alloc.sync.Arc k.Val)}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Body.read (σ := pureSignature) (PureSite.arcGetMut k) a).eval
+      (Body.read (σ := pureSignature) (PureSite.arcGetMut k) a).entry q = ok (r, rest)) :
+    (r.1 = some a ∧ (∀ y, r.2 (some y) = y) ∧
+        alloc.sync.Arc.get_mut alloc.alloc.Global a = ok (some a, fun o => o.getD a)) ∨
+      (r.1 = none ∧ r.2 none = a) := by
+  obtain ⟨t, hqe⟩ := body_read_ok h
+  obtain ⟨σ, σ', hok⟩ := hq _ (by rw [hqe]; exact List.mem_cons_self ..)
+  cases hok with
+  | arcGetMut hsome hnone =>
+    obtain ⟨o, back⟩ := r
+    cases o with
+    | none => exact .inr ⟨rfl, hnone rfl⟩
+    | some x =>
+      obtain ⟨rfl, hback⟩ := hsome x rfl
+      exact .inl ⟨rfl, hback, by rw [alloc.sync.Arc.get_mut.eq_source]; rfl⟩
+
 /-! ### `storage.Map` at each instantiation the kernel calls
 
 One lemma per twin alias, stated on the source call exactly as the kernel makes it. A map's reads go through its flat
