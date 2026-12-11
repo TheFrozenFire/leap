@@ -3,6 +3,7 @@ module
 public import LeapRefinement.Transfer.Twin.Env
 public import LeapRefinement.Transfer.Twin.Term
 public import LeapRefinement.Transfer.Twin.VerifiedLevelScope
+public import LeapRefinement.Transfer.Twin.ScopeBackend
 
 /-! Transfers for the `nbe.Engine` sources, bottom-up by level. `unknown_decl` is
 `Environment::unknown_constant` followed by a site-free `Engine::fail`, so it goes on
@@ -125,6 +126,19 @@ theorem
     term.Universes.level_allowed_src hw hq hall
   rw [hall', bind_ok]
   exact (body_lift_ok h).1
+
+/-- A returning pure run of `nbe::mask_slow` on a cursor of legal replies gives the source equation: the twin is the
+plain delegation `scope_backend::Storage::mask_at t.scope e`, so it is that transfer. -/
+theorem nbe.mask_slow_src {t : term.Terms} {e : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : U64}
+    (hw : ArenaWF t.scope.packed) (hwm : ArenaWF t.scope.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.mask_slow t e).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.mask_slow t e).entry q = ok (r, rest)) :
+    nbe.mask_slow t e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.mask_slow.eq_body] at h
+  unfold nbe.mask_slow
+  exact scope_backend.Storage.mask_at_src hw hwm hq h
 
 end Leap.Host.Transfer
 
