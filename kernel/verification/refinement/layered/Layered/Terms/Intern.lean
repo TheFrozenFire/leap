@@ -873,7 +873,6 @@ private theorem u64_from_u32_eq_cast (x : U32) :
     core.convert.num.FromU64U32.from x = UScalar.cast .U64 x := by
   apply UScalar.eq_of_val_eq
   simp only [core.convert.num.FromU64U32.from, UScalar.cast, UScalar.val, BitVec.toNat_setWidth]
-  exact Nat.mod_eq_of_lt (Nat.lt_trans x.bv.isLt (by decide))
 
 theorem intern_bound_loop0_hints (s : scope_backend.Storage) (i : U32) (hash : U64) (tag : U32)
     (hwf : TermStoreWF s) (hc : HintChainsOK s)
