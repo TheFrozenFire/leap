@@ -1,5 +1,6 @@
 import Layered.Stateful.StepSim
 import Layered.Stateful.Flush
+import LeapRefinement.EndStatement.ToSimple
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
 import LeapRefinement.Statement.AnswerSim
@@ -14,134 +15,222 @@ from the step's pre-state to its post-state, and folds the steps into the inputs
 
 The simple host knows the public handles only (`SimpleState`). The simulation relation is stated over any host state
 that projects onto them (`HostState.toSimple`); the step returns a host state projecting onto the post-state. The
-owners of the checkpoint events come from the draws (`DrawOwners`), whose freshness the reply rules give.
+checkpoint owners and the per-input counters are tied to the draws (`DrawInv`), whose freshness the reply rules give.
 
 The milestone 3 and 4 simulations are applied through their pure-run forms (`declare_body_simP`, `flush_simP`,
-`checkpoint_simP`, `commit_checkpoint_owned_simP`, the query `…P`): the same conclusions as the source theorems, over
-the entry's body run on a legal cursor (`bodyAt`, `AllReplies (LegalReply c o)`). A body that reaches the cancellation
-poll has no source equation on a legal cursor (`stateful-layer-plan.md` §4 row 5), so each is proved by replaying the
-source proof against the evaluator's knot contracts and the run-level contract of `positive`'s budget beat.
+`checkpoint_simP`, `commit_checkpoint_owned_simP`, the query `…P`). Each concludes the same predicate as its source
+theorem (`DeclareSimPost`, `FlushSimPost`, `CheckpointSimPost`, `CommitSimPost`, with the source instances
+`…_sim_post`), over the entry body's run on the generated program's replies (`pureSessionProgram.closures`). A body
+that reaches no pool, catch or draw site (`declare`) takes pointwise legality (`AllReplies (LegalReply …)`); one that
+does (`flush`, `checkpoint`, `commit_checkpoint`) takes the connected derivation `SimpleReplies` of the replies it
+consumes, from a state without outstanding handles (`stateful-layer-plan.md` §4 row 5). A body that reaches the
+cancellation poll has no source equation on a legal cursor, so each is proved by replaying the source proof against
+the evaluator's knot contracts and the run-level contract of `positive`'s budget beat.
 -/
 
 namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check Layered.Session
 open Leap.Host Leap.Host.PureRun
+open Leap.Host.Occurrence (Body)
 open Leap.Host.Transfer (ArcReplyOK)
 
-/-- The public handles of a host state. -/
-def _root_.Leap.EndStatement.HostState.toSimple (st : HostState) : SimpleState :=
-  ⟨st.inputs, st.nextInputId, st.tokens, st.nextTokenEvent⟩
-
-/-- The owner of each of the first `n` checkpoint events is the owner of a recorded draw. -/
-def DrawOwners (draws : Draws) (n : Nat) (ownerOf : Nat → U64) : Prop :=
-  ∀ oid, oid < n → ∃ iid, (iid, ownerOf oid) ∈ draws
+/-- The draws' invariant over a host state's checkpoint events and the per-input owner counters: the owner of each of
+the first `n` checkpoint events is a drawn identity, and each input's counter is zero or at most an identity drawn for
+that input. -/
+def DrawInv (draws : Draws) (n : Nat) (ownerOf : Nat → U64) (ctr : InputId → Nat) : Prop :=
+  (∀ oid, oid < n → ∃ iid, (iid, ownerOf oid) ∈ draws) ∧
+  ∀ iid, ctr iid = 0 ∨ ∃ v, (iid, v) ∈ draws ∧ ctr iid ≤ v.val
 
 /-- end §1.3 (A), one step of the simple host from `pre` with `draws` to `post` with `draws'` for the event `ev`:
 from every host state projecting onto `pre` that carries the simulation relation, the meaning map and the draws'
-owners, some host state projecting onto `post` carries them after the model step (`StepSimStep`). -/
+invariant, some host state projecting onto `post` carries them after the model step (`StepSimStep`). -/
 def SimpleStepSim (draws : Draws) (pre : SimpleState) (ev : Event) (post : SimpleState) (draws' : Draws)
     (msPre : InputId → Meaning) (k : InputId → Model.K) (g : InputId → RepGhost)
     (tids : InputId → List TokenId) (ownerOf : Nat → U64) (ctr : InputId → Nat) : Prop :=
   ∀ hpre : HostState, hpre.toSimple = pre → HostSim hpre k g tids ownerOf ctr →
-    MeaningMatchesState hpre msPre → DrawOwners draws hpre.nextTokenEvent ownerOf →
+    MeaningMatchesState hpre msPre → DrawInv draws hpre.nextTokenEvent ownerOf ctr →
     ∃ (hpost : HostState) (obs : HostObs ev.call) (k' : InputId → Model.K) (g' : InputId → RepGhost)
       (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
       hpost.toSimple = post ∧
       StepSimStep hpre ⟨ev.call, hpre, ev.ret, hpost, obs⟩ msPre (stepMeaningPost msPre hpost)
         k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
-      DrawOwners draws' hpost.nextTokenEvent ownerOf'
+      DrawInv draws' hpost.nextTokenEvent ownerOf' ctr'
 
-/-! ### Milestone 3 and 4 simulations over pure runs -/
+/-! ### The milestone 3 and 4 conclusions, shared by the source and pure-run theorems -/
 
-/-- m1a §6, m3-inductive §1, end §1.3 (A): `declare_body_sim` for the public declare's body run on a legal cursor. -/
-theorem declare_body_simP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+/-- m1a §6, m3-inductive §1: what a declare run from `s` to `s'` with result `r` establishes. -/
+def DeclareSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (raw : declaration.Declaration)
+    (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
+  ∃ k' g',
+    ArenasExtend s s' ∧
+    (r = .Ok () →
+      ∃ d, DenotesDeclaration s raw d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s' k' g' ctr) ∧
+    (∀ err, r = .Err err →
+      (∃ d, Model.Step k (.declare d) .err k') ∧
+      k' = { k with failed := true } ∧ RepFailed s' k' g' ctr)
+
+/-- rep §4, frame §4: what a flush run from `s` to `s'` with result `r` establishes. -/
+def FlushSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
+    (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
+  ∃ k' g',
+    Model.Step k .flush (match r with | .Ok _ => .ok | .Err _ => .err) k' ∧
+    ArenasExtend s s' ∧
+    (r = .Ok () → k' = k.flushed ∧ g' = g ∧ ArenasExtend s' s ∧
+      s'.jobs.val = [] ∧ Rep s' k' g ctr) ∧
+    (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr)
+
+/-- rep §2: what a checkpoint run from `s` to `s'` with result `r` establishes, the new mark carrying token `tid`. -/
+def CheckpointSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (tid : TokenId)
+    (r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)) (s' : parse.Input) :
+    Prop :=
+  ∃ k' g',
+    ArenasExtend s s' ∧
+    (∀ cp, r = .Ok cp →
+      ∃ e0,
+        let m : SavedMark := ⟨s', cp, tid, e0, g.rows⟩
+        k' = { k.flushed with marks := k.entries.length :: k.marks } ∧
+        g' = { g with marks := m :: g.marks } ∧
+        Model.Step k .checkpoint .ok k' ∧
+        ArenasExtend s' s ∧
+        Rep s' k' g' cp.owner.val) ∧
+    (∀ err, r = .Err err →
+      Model.Step k .checkpoint .err k' ∧
+      (k'.failed = false → Rep s' k' g' ctr) ∧
+      (k'.failed = true → RepFailed s' k' g' ctr))
+
+/-- rep §2: what a commit run of the innermost owned mark `m` from `s` to `s'` with result `r` establishes. -/
+def CommitSimPost (s : parse.Input) (k : Model.K) (rest : List SavedMark) (rows : U32 → Option env.Decl)
+    (ctr cut : Nat) (krest : List Nat)
+    (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
+  ∃ k' g',
+    ArenasExtend s s' ∧
+    (r = .Ok () →
+      k' = { k.flushed with marks := krest } ∧
+      g' = ⟨rows, rest⟩ ∧
+      Model.Step { k with marks := cut :: krest } .commit .ok k' ∧
+      Rep s' k' g' ctr) ∧
+    (∀ err, r = .Err err →
+      Model.Step { k with marks := cut :: krest } .commit .err k' ∧
+      k'.failed = true ∧ RepFailed s' k' g' ctr)
+
+/-- The source `declare_body_sim` concludes `DeclareSimPost`. -/
+theorem declare_body_sim_post {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hstdQuot : Leap.Statement.StandardQuots k.entries)
-    (hq : AllReplies (LegalReply c o) q)
-    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.declaration.Input.declare s raw) q = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (r = .Ok () →
-        ∃ d, DenotesDeclaration s raw d ∧
-          (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
-          Model.Step k (.declare d) .ok k' ∧ Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ d, Model.Step k (.declare d) .err k') ∧
-        k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
-  sorry
+    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
+    (hcall : declareReply reply s raw = .ok (r, s')) :
+    DeclareSimPost s k g ctr raw r s' :=
+  declare_body_sim hrep hinv hstdQuot hreply hcall
 
-/-- rep §4, frame §4, end §1.3 (A): `flush_sim` for the flush body run on a legal cursor. The workers' runs are the
-pool sub-runs the cursor's `waitOk` replies carry, so no worker contract is assumed. -/
-theorem flush_simP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
-    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+/-- The source `flush_sim` concludes `FlushSimPost`. -/
+theorem flush_sim_post {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hq : AllReplies (LegalReply c o) q)
-    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.Input.flush s) q = .ok (r, s')) :
-    ∃ k' g',
-      Model.Step k .flush (match r with | .Ok _ => .ok | .Err _ => .err) k' ∧
-      ArenasExtend s s' ∧
-      (r = .Ok () → k' = k.flushed ∧ g' = g ∧ ArenasExtend s' s ∧
-        s'.jobs.val = [] ∧ Rep s' k' g ctr) ∧
-      (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
-  sorry
+    (hworkers : FlushWorkerContracts s k g)
+    (hcall : parse.Input.flush s = .ok (r, s')) :
+    FlushSimPost s k g ctr r s' :=
+  flush_sim hrep hinv hworkers hcall
 
-/-- rep §2, end §1.3 (A): `checkpoint_sim` for the checkpoint body run on a legal cursor. -/
-theorem checkpoint_simP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
-    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+/-- The source `checkpoint_sim` concludes `CheckpointSimPost`. -/
+theorem checkpoint_sim_post {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
     {tid : TokenId}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hworkers : FlushWorkerContracts s k g)
     (hown : ∀ cp, r = .Ok cp → ctr < cp.owner.val)
-    (hq : AllReplies (LegalReply c o) q)
-    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint s) q = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ cp, r = .Ok cp →
-        ∃ e0,
-          let m : SavedMark := ⟨s', cp, tid, e0, g.rows⟩
-          k' = { k.flushed with marks := k.entries.length :: k.marks } ∧
-          g' = { g with marks := m :: g.marks } ∧
-          Model.Step k .checkpoint .ok k' ∧
-          ArenasExtend s' s ∧
-          Rep s' k' g' cp.owner.val) ∧
-      (∀ err, r = .Err err →
-        Model.Step k .checkpoint .err k' ∧
-        (k'.failed = false → Rep s' k' g' ctr) ∧
-        (k'.failed = true → RepFailed s' k' g' ctr)) := by
-  sorry
+    (hcall : parse.transaction.Input.checkpoint s = .ok (r, s')) :
+    CheckpointSimPost s k g ctr tid r s' :=
+  checkpoint_sim hrep hinv hworkers hown hcall
 
-/-- rep §2, end §1.3 (A): `commit_checkpoint_owned_sim` for the commit body run on a legal cursor. -/
-theorem commit_checkpoint_owned_simP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
-    {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+/-- The source `commit_checkpoint_owned_sim` concludes `CommitSimPost`. -/
+theorem commit_checkpoint_owned_sim_post {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
     (hinv : Model.Inv { k with marks := cut :: krest })
-    (hq : AllReplies (LegalReply c o) q)
-    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s m.cp) q =
-      .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (r = .Ok () →
-        k' = { k.flushed with marks := krest } ∧
-        g' = ⟨rows, rest⟩ ∧
-        Model.Step { k with marks := cut :: krest } .commit .ok k' ∧
-        Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        Model.Step { k with marks := cut :: krest } .commit .err k' ∧
-        k'.failed = true ∧ RepFailed s' k' g' ctr) := by
+    (hworkers : FlushWorkerContracts s { k with marks := cut :: krest } ⟨rows, m :: rest⟩)
+    (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (r, s')) :
+    CommitSimPost s k rest rows ctr cut krest r s' :=
+  commit_checkpoint_owned_sim hrep hinv hworkers hcall
+
+/-! ### Milestone 3 and 4 simulations over pure runs -/
+
+/-- A run of the pure body `b` that consumes the replies `used` and leaves `rest` unread, returning `a`. At a public
+entry `rest = []`; a nested run threads the reply state over `used`. -/
+def BodyRun {α : Type} (b : Body pureSignature α) (used rest : Cursor pureSignature) (a : α) : Prop :=
+  b.eval b.entry (used ++ rest) = Result.ok (a, rest)
+
+/-- m1a §6, m3-inductive §1, end §1.3 (A): `declare_body_sim` for the public declare's body run on the generated
+program's replies. Declare reaches no pool, catch or draw site, so each reply is legal on its own. -/
+theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {raw : declaration.Declaration}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hstdQuot : Leap.Statement.StandardQuots k.entries)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.declaration.Input.declare s raw) q = .ok (r, s')) :
+    DeclareSimPost s k g ctr raw r s' := by
+  sorry
+
+/-- rep §4, frame §4, end §1.3 (A): `flush_sim` for the flush body's run on replies that obey the simple host's rules
+from a state without outstanding handles. The workers' runs are the generated `Work.run` sub-runs the `waitOk`
+replies carry, so no worker contract is assumed. -/
+theorem flush_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hσ : σ.handles = [])
+    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.flush s) used rest (r, s')) :
+    FlushSimPost s k g ctr r s' := by
+  sorry
+
+/-- rep §2, end §1.3 (A): `checkpoint_sim` for the checkpoint body's run on replies that obey the simple host's rules
+from a state without outstanding handles. The input's counter is zero or bounded by one of its draws (`hctr`); a
+successful checkpoint's owner is the identity drawn in this run, fresh for the starting draws, so it exceeds the
+counter. -/
+theorem checkpoint_simP {iid : InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
+    {tid : TokenId}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ σ.draws ∧ ctr ≤ v.val)
+    (hσ : σ.handles = [])
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) σ used σ')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint s) used rest (r, s')) :
+    CheckpointSimPost s k g ctr tid r s' ∧
+      ∀ cp, r = .Ok cp → FreshDraw σ.draws iid cp.owner ∧ (iid, cp.owner) ∈ σ'.draws := by
+  sorry
+
+/-- rep §2, end §1.3 (A): `commit_checkpoint_owned_sim` for the commit body's run on replies that obey the simple
+host's rules from a state without outstanding handles. -/
+theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
+    {s s' : parse.Input} {k : Model.K} {m : SavedMark}
+    {rest' : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s { k with marks := cut :: krest } ⟨rows, m :: rest'⟩ ctr)
+    (hinv : Model.Inv { k with marks := cut :: krest })
+    (hσ : σ.handles = [])
+    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s m.cp) used rest
+      (r, s')) :
+    CommitSimPost s k rest' rows ctr cut krest r s' := by
   sorry
 
 /-! ### The per-call steps -/
 
-/-- end §1.3 (A), m1a §6, m3-inductive: a `declare` step from the pure-run declare simulation. The bookkeeping of the step around the pure-run simulation `declare_body_simP`, which it takes as an argument: the
-entry's run is the body's run on the step's cursor, the cursor is legal (`SimpleReplies.allLegal`), the target input
-is represented (`HostSim.liveInv`), and the post-state's host state, meaning map and owners follow. -/
+/-- end §1.3 (A), m1a §6, m3-inductive: a `declare` step, given the pure-run declare simulation `declare_body_simP`.
+The bookkeeping around it: the entry's run is the body's run on the step's cursor, whose replies are legal one by one
+(`SimpleReplies.allLegal`). The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
+uses `hP`; an already-failed input (`RepFailed`) refuses at `transaction_ready` before reaching any site, which the
+step proves on the twin's body directly. The post-state's host state, meaning map and draws' invariant follow. -/
 theorem simple_declare_step_of_P {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {d : declaration.Declaration}
@@ -151,9 +240,11 @@ theorem simple_declare_step_of_P {draws draws' : Draws} {pre post : SimpleState}
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
   sorry
 
-/-- end §1.3 (A), rep §4: a `flush` step from the pure-run flush simulation. The bookkeeping of the step around the pure-run simulation `flush_simP`, which it takes as an argument: the
-entry's run is the body's run on the step's cursor, the cursor is legal (`SimpleReplies.allLegal`), the target input
-is represented (`HostSim.liveInv`), and the post-state's host state, meaning map and owners follow. -/
+/-- end §1.3 (A), rep §4: a `flush` step, given the pure-run flush simulation `flush_simP`. The bookkeeping around it:
+the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
+step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
+uses `hP`; an already-failed input (`RepFailed`) refuses at `transaction_ready` before reaching any site, which the
+step proves on the twin's body directly. The post-state's host state, meaning map and draws' invariant follow. -/
 theorem simple_flush_step_of_P {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId}
@@ -163,9 +254,13 @@ theorem simple_flush_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
   sorry
 
-/-- end §1.3 (A), rep §2: a `checkpoint` step from the pure-run checkpoint simulation; the owner's freshness is the draw's (`FreshDraw`, `DrawOwners`). The bookkeeping of the step around the pure-run simulation `checkpoint_simP`, which it takes as an argument: the
-entry's run is the body's run on the step's cursor, the cursor is legal (`SimpleReplies.allLegal`), the target input
-is represented (`HostSim.liveInv`), and the post-state's host state, meaning map and owners follow. -/
+/-- end §1.3 (A), rep §2: a `checkpoint` step, given the pure-run checkpoint simulation `checkpoint_simP`. The
+bookkeeping around it: the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey
+the rules from the step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a
+represented input (`Rep`) uses `hP`, with `hctr` from the draws' invariant; an already-failed input (`RepFailed`)
+refuses before reaching any site, which the step proves on the twin's body directly. On success the new token's owner
+is the fresh draw `checkpoint_simP` returns, which re-establishes the draws' invariant for the new event and for the
+input's counter. -/
 theorem simple_checkpoint_step_of_P {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId}
@@ -175,9 +270,13 @@ theorem simple_checkpoint_step_of_P {draws draws' : Draws} {pre post : SimpleSta
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
   sorry
 
-/-- end §1.3 (A), rep §2: a `commitCp` step from the pure-run commit simulation. The bookkeeping of the step around the pure-run simulation `commit_checkpoint_owned_simP`, which it takes as an argument: the
-entry's run is the body's run on the step's cursor, the cursor is legal (`SimpleReplies.allLegal`), the target input
-is represented (`HostSim.liveInv`), and the post-state's host state, meaning map and owners follow. -/
+/-- end §1.3 (A), rep §2: a `commitCp` step, given the pure-run commit simulation `commit_checkpoint_owned_simP`. The
+bookkeeping around it: the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey
+the rules from the step's draws without handles. The target input's `HostSim.liveInv` arm and the token select the
+case: a represented input whose innermost mark is the token's (`Rep`, owned) uses `hP`; an already-failed input
+(`RepFailed`) and a token that is not the innermost mark's (unowned, refused by `owns_checkpoint_iff` before the
+flush) refuse before reaching any site, which the step proves on the twin's body directly. The post-state's host
+state, meaning map and draws' invariant follow. -/
 theorem simple_commit_step_of_P {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {tid : TokenId}
@@ -196,7 +295,7 @@ theorem simple_declare_step {draws draws' : Draws} {pre post : SimpleState} {ev 
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .declare iid d) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr :=
-  simple_declare_step_of_P hstep hcall declare_body_simP
+  simple_declare_step_of_P hstep hcall @declare_body_simP
 
 /-- end §1.3 (A), rep §4: a `flush` step of the simple host. -/
 theorem simple_flush_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
@@ -205,16 +304,16 @@ theorem simple_flush_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .flush iid) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr :=
-  simple_flush_step_of_P hstep hcall flush_simP
+  simple_flush_step_of_P hstep hcall @flush_simP
 
-/-- end §1.3 (A), rep §2: a `checkpoint` step of the simple host; the owner's freshness is the draw's (`FreshDraw`). -/
+/-- end §1.3 (A), rep §2: a `checkpoint` step of the simple host. -/
 theorem simple_checkpoint_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .checkpoint iid) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr :=
-  simple_checkpoint_step_of_P hstep hcall checkpoint_simP
+  simple_checkpoint_step_of_P hstep hcall @checkpoint_simP
 
 /-- end §1.3 (A), rep §2: a `commitCp` step of the simple host. -/
 theorem simple_commit_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
@@ -224,7 +323,7 @@ theorem simple_commit_step {draws draws' : Draws} {pre post : SimpleState} {ev :
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .commitCp iid tid) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr :=
-  simple_commit_step_of_P hstep hcall commit_checkpoint_owned_simP
+  simple_commit_step_of_P hstep hcall @commit_checkpoint_owned_simP
 
 /-- end §1.3 (A), rep §2: a `rollbackCp` step of the simple host. -/
 theorem simple_rollback_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
@@ -285,15 +384,15 @@ theorem simple_step_sim {draws draws' : Draws} {pre post : SimpleState} {ev : Ev
     exact simple_other_step hstep (by rw [hc]; trivial)
 
 /-- Caller drops between two steps keep the simulation relation: a host state projecting onto the state before the
-drops has one projecting onto the state after them, with the same relation, meaning map and owners. -/
+drops has one projecting onto the state after them, with the same relation, meaning map and draws' invariant. -/
 theorem simple_afterDrops_sim {st pre : SimpleState} {draws : Draws} {hst : HostState}
     {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     (hdrops : SimpleState.AfterDrops st pre) (hproj : hst.toSimple = st)
     (hsim : HostSim hst k g tids ownerOf ctr) (hms : MeaningMatchesState hst ms)
-    (hown : DrawOwners draws hst.nextTokenEvent ownerOf) :
+    (hdraws : DrawInv draws hst.nextTokenEvent ownerOf ctr) :
     ∃ hpre : HostState, hpre.toSimple = pre ∧ HostSim hpre k g tids ownerOf ctr ∧
-      MeaningMatchesState hpre ms ∧ DrawOwners draws hpre.nextTokenEvent ownerOf := by
+      MeaningMatchesState hpre ms ∧ DrawInv draws hpre.nextTokenEvent ownerOf ctr := by
   sorry
 
 /-- end §1.3 (A): a run of the simple host gives the meaning sequence and the per-input model trajectories that
