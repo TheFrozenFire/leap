@@ -13,7 +13,8 @@ namespace Layered.Check
 def ArenaForkKeep {α : Type} (a b : verified_arena.Arena α) : Prop :=
   b.base = a.base ∧ b.private = a.private
 
-/-- Each of the seven term arenas of `t` keeps the `.base` and `.private` fields of `s`'s. -/
+/-- Private term construction keeps the backing of the six node arenas and leaves the
+materialized free-bound arena unchanged. -/
 structure StorageForkKeep (s t : scope_backend.Storage) : Prop where
   packed : ArenaForkKeep s.packed t.packed
   extra : ArenaForkKeep s.extra t.extra
@@ -21,7 +22,7 @@ structure StorageForkKeep (s t : scope_backend.Storage) : Prop where
   wide_masks : ArenaForkKeep s.wide_masks t.wide_masks
   nats : ArenaForkKeep s.nats t.nats
   strs : ArenaForkKeep s.strs t.strs
-  free_bounds : ArenaForkKeep s.free_bounds t.free_bounds
+  freeBounds : t.free_bounds = s.free_bounds
 
 /-- `t₁` privately extends `t₀`: preserves `StoreOK`, `LevelArenaWF`, `InstOK`, the `.base` and
 `.private` fields of the term arenas and `levels`, monotonically extends them, and keeps the store's base length. -/
@@ -38,7 +39,7 @@ def TermsPrivExt (t₀ t₁ : term.Terms) : Prop :=
 theorem TermsPrivExt.of_base {t : term.Terms}
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t) :
     TermsPrivExt t t :=
-  ⟨hok, hlw, hinst, ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩,
+  ⟨hok, hlw, hinst, ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩,
     ⟨rfl, rfl⟩, .refl _, .refl _, rfl⟩
 
 theorem TermsPrivExt.nodesExt {t₀ t₁ : term.Terms} (h : TermsPrivExt t₀ t₁) :
@@ -57,7 +58,7 @@ theorem TermsPrivExt.trans {t₀ t₁ t₂ : term.Terms}
       ArenaForkKeep a c := fun h k => ⟨k.1.trans h.1, k.2.trans h.2⟩
   exact ⟨hok, lw, inst, ⟨fk k1.packed k2.packed, fk k1.extra k2.extra, fk k1.level_args k2.level_args,
     fk k1.wide_masks k2.wide_masks, fk k1.nats k2.nats, fk k1.strs k2.strs,
-    fk k1.free_bounds k2.free_bounds⟩, fk l1 l2, TermArenasExtend.trans n1 n2,
+    k2.freeBounds.trans k1.freeBounds⟩, fk l1 l2, TermArenasExtend.trans n1 n2,
     ArenaExtends.trans v1 v2, b2.trans b1⟩
 
 structure ArenaGrowth {α : Type} (a b : verified_arena.Arena α) : Prop where
@@ -133,7 +134,7 @@ private theorem level_intern_growth {a a' : verified_arena.Arena level_ast.Univ}
       rw [hp]; exact .refl _
   · cases Result.ok_injective h; exact .refl _
 
-/-- The worker may append to the tails of the seven term arenas. -/
+/-- The worker may append to the tails of the six node arenas, leaving materialized free bounds unchanged. -/
 structure StorageGrowth (s t : scope_backend.Storage) : Prop where
   packed : ArenaGrowth s.packed t.packed
   extra : ArenaGrowth s.extra t.extra
@@ -141,7 +142,7 @@ structure StorageGrowth (s t : scope_backend.Storage) : Prop where
   wide_masks : ArenaGrowth s.wide_masks t.wide_masks
   nats : ArenaGrowth s.nats t.nats
   strs : ArenaGrowth s.strs t.strs
-  free_bounds : ArenaGrowth s.free_bounds t.free_bounds
+  freeBounds : t.free_bounds = s.free_bounds
 
 /-- The worker may append to the tails of its term and level arenas. -/
 structure TermArenaGrowth (a b : term.Terms) : Prop where
@@ -149,14 +150,14 @@ structure TermArenaGrowth (a b : term.Terms) : Prop where
   levels : ArenaGrowth a.u.levels b.u.levels
 
 theorem TermArenaGrowth.refl (a : term.Terms) : TermArenaGrowth a a :=
-  ⟨⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, .refl _⟩
+  ⟨⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, rfl⟩, .refl _⟩
 
 theorem TermArenaGrowth.trans {a b c : term.Terms} (h : TermArenaGrowth a b) (k : TermArenaGrowth b c) :
     TermArenaGrowth a c :=
   ⟨⟨h.scope.packed.trans k.scope.packed, h.scope.extra.trans k.scope.extra,
     h.scope.level_args.trans k.scope.level_args, h.scope.wide_masks.trans k.scope.wide_masks,
     h.scope.nats.trans k.scope.nats, h.scope.strs.trans k.scope.strs,
-    h.scope.free_bounds.trans k.scope.free_bounds⟩, h.levels.trans k.levels⟩
+    k.scope.freeBounds.trans h.scope.freeBounds⟩, h.levels.trans k.levels⟩
 
 theorem term_level_arena_growth {a b : term.Terms} {node i}
     (call : term.Terms.level a node = Result.ok (i, b)) : TermArenaGrowth a b := by
@@ -167,7 +168,7 @@ theorem term_level_arena_growth {a b : term.Terms} {node i}
   obtain ⟨_, _, level⟩ := bind_eq_ok level
   cases Result.ok_injective level
   cases Result.ok_injective call
-  exact ⟨⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, level_intern_growth intern⟩
+  exact ⟨⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, rfl⟩, level_intern_growth intern⟩
 
 theorem terms_level_priv_ext {t₀ t₁ t₂ : term.Terms} {n : level_ast.Univ} {r : U32}
     (hExt : TermsPrivExt t₀ t₁) (h : term.Terms.level t₁ n = Result.ok (r, t₂)) :
@@ -260,7 +261,7 @@ private structure GrowthBL (s t : scope_backend.Storage) : Prop where
   baseLen : t.base_len = s.base_len
 
 private theorem GrowthBL.refl (s : scope_backend.Storage) : GrowthBL s s :=
-  ⟨⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
+  ⟨⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, rfl⟩, rfl⟩
 
 private theorem record_free_bound_base_len {s s' : scope_backend.Storage} {index free : U32}
     (h : scope_backend.Storage.record_free_bound s index free = Result.ok s') :
@@ -288,13 +289,13 @@ private theorem storage_free_variable_growth {s s' : scope_backend.Storage} {var
       | (simp only [*]; try exact .refl _; try rfl)
 
 theorem StorageGrowth.refl (s : scope_backend.Storage) : StorageGrowth s s :=
-  ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
+  ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _, rfl⟩
 
 private theorem record_free_bound_growth {s s' : scope_backend.Storage} {index free : U32}
     (h : scope_backend.Storage.record_free_bound s index free = Result.ok s') : GrowthBL s s' := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := record_free_bound_arenas h
   exact ⟨⟨h1 ▸ .refl _, h2 ▸ .refl _, h3 ▸ .refl _, h4 ▸ .refl _, h5 ▸ .refl _, h6 ▸ .refl _,
-    h7 ▸ .refl _⟩, record_free_bound_base_len h⟩
+    h7⟩, record_free_bound_base_len h⟩
 
 open Lean Elab Tactic Meta in
 /-- Close `ArenaGrowth X Y` by reflexivity or by chaining backward from `Y` through a recorded
@@ -313,13 +314,13 @@ partial def arenaChain (fuel : Nat) : TacticM Unit := withMainContext do
     let steps : Array (TSyntax `term) ←
       if t.isAppOf ``ArenaGrowth then pure #[c]
       else if t.isAppOf ``StorageGrowth then
-        [`packed, `extra, `level_args, `wide_masks, `nats, `strs, `free_bounds].toArray.mapM fun f =>
+        [`packed, `extra, `level_args, `wide_masks, `nats, `strs].toArray.mapM fun f =>
           `(term| ($(mkIdent (`StorageGrowth ++ f)) $c))
       else if t.isAppOf ``GrowthBL then
-        [`packed, `extra, `level_args, `wide_masks, `nats, `strs, `free_bounds].toArray.mapM fun f =>
+        [`packed, `extra, `level_args, `wide_masks, `nats, `strs].toArray.mapM fun f =>
           `(term| ($(mkIdent (`StorageGrowth ++ f)) (GrowthBL.growth $c)))
       else if t.isAppOf ``TermArenaGrowth then do
-        let fs ← [`packed, `extra, `level_args, `wide_masks, `nats, `strs, `free_bounds].toArray.mapM
+        let fs ← [`packed, `extra, `level_args, `wide_masks, `nats, `strs].toArray.mapM
           fun f => `(term| ($(mkIdent (`StorageGrowth ++ f)) (TermArenaGrowth.scope $c)))
         pure (fs.push (← `(term| (TermArenaGrowth.levels $c))))
       else pure #[]
@@ -333,53 +334,69 @@ partial def arenaChain (fuel : Nat) : TacticM Unit := withMainContext do
   throwError "arena_chain: no chain"
 
 open Lean Elab Tactic Meta in
-/-- Close `Y.base_len = X.base_len` by chaining `GrowthBL.baseLen` equalities from `Y` to `X`. -/
-private partial def baseLenChain (fuel : Nat) : TacticM Unit := withMainContext do
+/-- Chain equalities of the selected storage field through recorded growth facts. -/
+private partial def storageFieldChain (field : Name) (fuel : Nat) : TacticM Unit := withMainContext do
   let saved ← saveState
   try
     evalTactic (← `(tactic| rfl))
     return
   catch _ =>
     saved.restore
-  if fuel == 0 then throwError "base_len_chain: out of fuel"
+  if fuel == 0 then throwError "storage_field_chain: out of fuel"
   let target ← instantiateMVars (← getMainTarget)
-  let some (_, goalLhs, _) := target.eq? | throwError "base_len_chain: not an equality"
+  let some (_, goalLhs, _) := target.eq? | throwError "storage_field_chain: not an equality"
   for ld in ← getLCtx do
     if ld.isImplementationDetail then continue
     let t ← instantiateMVars ld.type
-    if t.isAppOf ``GrowthBL then
-      let args := t.getAppArgs
-      if args.size == 2 then
-        let bl1 := mkApp (mkConst ``scope_backend.Storage.base_len) args[1]!
-        let bl0 := mkApp (mkConst ``scope_backend.Storage.base_len) args[0]!
-        if (← isDefEq bl1 bl0) then continue
-        if !(← isDefEq goalLhs bl1) then continue
-        let c ← Term.exprToSyntax ld.toExpr
-        let saved ← saveState
-        try
-          evalTactic (← `(tactic| refine Eq.trans (GrowthBL.baseLen $c) ?_))
-          baseLenChain (fuel - 1)
-          return
-        catch _ => saved.restore
-  throwError "base_len_chain: no chain"
+    let source ←
+      if field == ``scope_backend.Storage.base_len && t.isAppOf ``GrowthBL then
+        pure (some (t.getAppArgs, mkAppM ``GrowthBL.baseLen #[ld.toExpr]))
+      else if field == ``scope_backend.Storage.free_bounds then
+        if t.isAppOf ``StorageGrowth then
+          pure (some (t.getAppArgs, mkAppM ``StorageGrowth.freeBounds #[ld.toExpr]))
+        else if t.isAppOf ``GrowthBL then
+          pure (some (t.getAppArgs, do
+            let growth ← mkAppM ``GrowthBL.growth #[ld.toExpr]
+            mkAppM ``StorageGrowth.freeBounds #[growth]))
+        else if t.isAppOf ``TermArenaGrowth then
+          pure (some (t.getAppArgs.map (mkApp (mkConst ``term.Terms.scope)), do
+            let growth ← mkAppM ``TermArenaGrowth.scope #[ld.toExpr]
+            mkAppM ``StorageGrowth.freeBounds #[growth]))
+        else pure none
+      else pure none
+    let some (args, proof) := source | continue
+    let old := mkApp (mkConst field) args[0]!
+    let new := mkApp (mkConst field) args[1]!
+    if (← isDefEq new old) then continue
+    if !(← isDefEq goalLhs new) then continue
+    let c ← Term.exprToSyntax (← proof)
+    let saved ← saveState
+    try
+      evalTactic (← `(tactic| refine Eq.trans $c ?_))
+      storageFieldChain field (fuel - 1)
+      return
+    catch _ => saved.restore
+  throwError "storage_field_chain: no chain"
 
 /-- Chain the arena growth facts recorded in the context from `X` to `Y`. -/
 elab "arena_chain" : tactic => arenaChain 12
 
 /-- Chain `base_len` equalities recorded in `GrowthBL` facts from `Y` to `X`. -/
-elab "base_len_chain" : tactic => baseLenChain 12
+elab "base_len_chain" : tactic => storageFieldChain ``scope_backend.Storage.base_len 12
+
+elab "free_bounds_chain" : tactic => storageFieldChain ``scope_backend.Storage.free_bounds 12
 
 /-- Close `GrowthBL s r` for each return `h : Result.ok x = Result.ok r` of an unwound call. -/
 macro "growth_close " h:ident : tactic => `(tactic| (
   subst_pairs
   cases Result.ok_injective $h:ident
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> first | arena_chain | base_len_chain))
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> first | arena_chain | base_len_chain | free_bounds_chain))
 
 /-- Close `TermArenaGrowth t r` for each return `h : Result.ok x = Result.ok r` of an unwound call. -/
 macro "term_growth_close " h:ident : tactic => `(tactic| (
   subst_pairs
   cases Result.ok_injective $h:ident
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> arena_chain))
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> first | arena_chain | free_bounds_chain))
 
 private theorem pack_and_push_loop_growth {mt : scope_backend.Meta} {index : U32}
     {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
@@ -407,7 +424,7 @@ private theorem pack_and_push_loop_growth {mt : scope_backend.Meta} {index : U32
     have g := pack_and_push_loop_growth k { s with level_args := a1 } s' _ (by rw [hi1]; omega) h
     have g1 := arena_push_growth ha1
     exact ⟨⟨g.growth.packed, g.growth.extra, g1.trans g.growth.level_args, g.growth.wide_masks,
-      g.growth.nats, g.growth.strs, g.growth.free_bounds⟩, g.baseLen⟩
+      g.growth.nats, g.growth.strs, g.growth.freeBounds⟩, g.baseLen⟩
 
 private theorem pack_and_push_loop_growth' {s : scope_backend.Storage} {mt : scope_backend.Meta}
     {index : U32} {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
@@ -494,7 +511,7 @@ private theorem TermsPrivExt.scope_step {t₀ t₁ t₂ : term.Terms} (hExt : Te
     ⟨fk hsfk.packed g.growth.packed, fk hsfk.extra g.growth.extra,
      fk hsfk.level_args g.growth.level_args, fk hsfk.wide_masks g.growth.wide_masks,
      fk hsfk.nats g.growth.nats, fk hsfk.strs g.growth.strs,
-     fk hsfk.free_bounds g.growth.free_bounds⟩,
+     g.growth.freeBounds.trans hsfk.freeBounds⟩,
     by rw [hu]; exact hlfk, hxN.trans hx, by rw [hu]; exact hxL, g.baseLen.trans hbl1⟩
 
 theorem terms_node_priv_ext {t₀ t₁ t₂ : term.Terms} {nd : expr_ast.Node} {r : RawTerm} {i : U32}
