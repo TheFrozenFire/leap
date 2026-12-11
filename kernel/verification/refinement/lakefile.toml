@@ -1,6 +1,6 @@
 name = "leap_refinement"
 version = "0.1.0"
-defaultTargets = ["KernelModel", "Kernel", "SessionTheory", "Model", "ImageTheory", "ModuleTheory", "LeapRefinement", "Layered", "ReleaseAudit"]
+defaultTargets = ["KernelModel", "Kernel", "SessionTheory", "Model", "ImageTheory", "ModuleTheory", "LeapRefinement", "TransferProofs", "Layered", "ReleaseAudit"]
 packagesDir = "../metalean/.lake/packages"
 
 [leanOptions]
@@ -53,6 +53,10 @@ srcDir = "theory"
 
 [[lean_lib]]
 name = "LeapRefinement"
+srcDir = "src"
+
+[[lean_lib]]
+name = "TransferProofs"
 srcDir = "src"
 
 [[lean_lib]]
