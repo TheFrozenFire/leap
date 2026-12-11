@@ -291,7 +291,7 @@ theorem le_getLastD_of_mem {l : List Nat} (hs : l.Pairwise (· < ·)) {x : Nat} 
     · rw [List.mem_singleton.mp hx]
 
 theorem getLastD_mem {l : List Nat} (hne : l ≠ []) (d : Nat) : l.getLastD d ∈ l := by
-  rw [List.getLastD_eq_getLast?, List.getLast?_eq_getLast hne, Option.getD_some]
+  rw [List.getLastD_eq_getLast?, List.getLast?_eq_some_getLast hne, Option.getD_some]
   exact List.getLast_mem hne
 
 /-- The enter position of a returned call is its matching entry: the same activation, call and operands, with no
@@ -359,5 +359,52 @@ theorem Run.enterPos_matches (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} 
     cases this
   rw [heq]
   exact ⟨hlen, henter, hbetween⟩
+
+
+/-! ### Obligation 0: the public handle counters -/
+
+/-- No handle at or above its counter: every live input and token was issued before the counters' current values. -/
+def PubFresh (st : HostState) : Prop :=
+  (∀ i, st.inputs i ≠ none → i < st.nextInputId) ∧ (∀ x y, st.tokens (x, y) ≠ none → x < st.nextTokenEvent)
+
+/-- A call's receiver. -/
+def receiverOf (c : Call) : Option InputId :=
+  match receiverAccess c with
+  | .none => none
+  | .shared i | .exclusive i => some i
+
+theorem sessionLeaveState_counters {st st' : HostState} {c : Call} {a : SessionArgs c} {ret : CallReturn c}
+    {out : SessionWriteback c a ret} (h : sessionLeaveState st c a ret out = some st') :
+    st.nextInputId ≤ st'.nextInputId ∧ st.nextTokenEvent ≤ st'.nextTokenEvent := by
+  cases c <;> simp only [sessionLeaveState] at h <;> (repeat' split at h) <;> simp_all
+  all_goals subst_vars
+  all_goals simp
+
+theorem sessionLeaveState_fresh {st st' : HostState} {c : Call} {a : SessionArgs c} {ret : CallReturn c}
+    {out : SessionWriteback c a ret} (hf : PubFresh st)
+    (hrcv : ∀ i, receiverOf c = some i → i < st.nextInputId)
+    (h : sessionLeaveState st c a ret out = some st') : PubFresh st' := by
+  obtain ⟨hi, ht⟩ := hf
+  cases c <;> simp only [sessionLeaveState] at h <;> (repeat' split at h) <;>
+    simp only [Option.some.injEq, reduceCtorEq] at h <;> (try subst h) <;>
+    simp only [receiverOf, receiverAccess, Option.some.injEq, forall_eq'] at hrcv
+  all_goals refine ⟨fun i hne => ?_, fun x y hne => ?_⟩
+  all_goals try simp only [setKey] at hne ⊢
+  all_goals (try split_ifs at hne) <;> (try subst_vars) <;>
+    first
+    | omega
+    | (have := hi _ hne; omega)
+    | (have := ht _ _ hne; omega)
+    | (simp_all; done)
+    | (simp_all; omega)
+    | exact Nat.lt_succ_of_lt (hi _ hne)
+    | exact Nat.lt_succ_of_lt (ht _ _ hne)
+
+theorem sessionDropState_fresh {st st' : HostState} {d : SessionDrop} (hf : PubFresh st)
+    (h : sessionDropState st d = some st') : PubFresh st' := by
+  obtain ⟨hi, ht⟩ := hf
+  cases d <;> simp only [sessionDropState, Option.some.injEq] at h <;> subst h <;>
+    refine ⟨fun i hne => ?_, fun x y hne => ?_⟩ <;> (try simp only [setKey] at hne ⊢) <;>
+    (try split_ifs at hne) <;> first | exact hi _ hne | exact ht _ _ hne | simp at hne
 
 end Leap.EndStatement
