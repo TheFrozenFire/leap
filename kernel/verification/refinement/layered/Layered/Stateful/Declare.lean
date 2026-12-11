@@ -2900,8 +2900,8 @@ private theorem install_deferred_single {s out : parse.Input} {jobs : alloc.vec.
   have jobsGrow : ArenasExtend out final := ArenasExtend.refl out
   have finalPhys : RepPhys final rows'.rows := by
     obtain ⟨core, partialShape, live⟩ := newPhys
-    obtain ⟨table, named, terms, termNm, envNm, handles, quot, unpacked, freshBase, compact, lease, tail⟩ := core
-    exact ⟨⟨table, named, terms, termNm, envNm, handles, quot, unpacked, freshBase, compact, lease, tail⟩,
+    obtain ⟨table, named, terms, termNm, envNm, handles, quot, unpacked, freshBase, compact, lease, tail, hints⟩ := core
+    exact ⟨⟨table, named, terms, termNm, envNm, handles, quot, unpacked, freshBase, compact, lease, tail, hints⟩,
       partialShape, live⟩
   have finalMarks : RepMarks final k' rows' ctr := by
     obtain ⟨mark, views, reads, tx, parent, owners, journals, termPrefix, namePrefix, undo, outermost,
@@ -5532,9 +5532,10 @@ private theorem QuotTerms.rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
   have envBacking : EnvBackingKept s.env s.env := by simp [EnvBackingKept]
   have unpacked : InputUnpacked { s with t } := InputUnpacked.of_backing phys.core.unpacked envBacking state.backing
   have unleased : Unleased { s with t } := Unleased.of_backing phys.core.unleased envBacking state.backing
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hint, base, _, _, _, _⟩ := state.backing
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hint, base, _⟩ := state.backing
   obtain ⟨out, marks', caches', jobs'⟩ := rep_phys_after_refused_query phys marks caches jobs state.terms
     state.names state.pref unpacked ⟨hint.trans phys.core.freshBase.1, base.trans phys.core.freshBase.2⟩ unleased
+    (state.backing.hintBasesUnpacked phys.core.hintBasesUnpacked)
   have ext := arenasExtend_of_prefix_wf phys.core out.core state.pref ⟨List.prefix_refl _, List.prefix_refl _⟩
   exact ⟨ext, notFailed, modelOK, out, rows.of_arenasExtend ext rows.envRows, marks', caches', jobs'⟩
 
