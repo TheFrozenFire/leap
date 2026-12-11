@@ -1959,9 +1959,9 @@ closed (`DeclFacts`, the semantic handoff to the next stage), the failed-level c
 (physical part, forward rows, marks, caches) holds at those rows so that a refusing stage hands `IndFailCore` to the
 frames (`BlockStageInv.failCore`), the checker store `checks` is the `stage_store` one or one a checker left over the
 same terms (physically, and as a `StoreInv` at the world and ghost of the checker that left it, a world the input's
-static world extends while the context's known constants are still the store's, which is the handoff
-`stage_store_inv` consumes: when a spelling insertion changed them, the next `stage_store` resets the store to
-`Ghost.init`; the base verdicts' holder is `caches.baseHolder`), the cached context is well formed and has progressed from `s`'s, and the
+static world extends while the store's generation is the context's, `nbe.Store.for_context`'s keep condition;
+`BlockStageInv.stage_store_inv` is the handoff: when a spelling insertion refreshed the context, the next
+`stage_store` resets the store to `Ghost.init`; the base verdicts' holder is `caches.baseHolder`), the cached context is well formed and has progressed from `s`'s, and the
 input is not poisoned. -/
 structure BlockStageInv (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (ds : List env.Decl)
     (cur : parse.Input) (checks : nbe.Store) : Prop where
@@ -1977,8 +1977,9 @@ structure BlockStageInv (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Na
   holder : HolderOK cur.t cur.env checks.verdict_known checks.native
   storeInv : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
     Layered.Nbe.Physical.StoreInv W G checks cur.env ∧
-    ∀ kn, nbe.Known.new cur.env cur.context = .ok kn → kn = checks.verdict_known →
-      Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn)
+    ((checks.generation = none ∨ checks.generation = some cur.context.generation) →
+      ∀ kn, nbe.Known.new cur.env cur.context = .ok kn →
+        Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn))
   context : CachedContextOK cur
   progress : ContextProgress cur s
   unpoisoned : cur.transaction_failed = false
@@ -2011,8 +2012,9 @@ structure BlockStageInvDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls
   holder : HolderOK cur.t cur.env checks.verdict_known checks.native
   storeInv : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
     Layered.Nbe.Physical.StoreInv W G checks cur.env ∧
-    ∀ kn, nbe.Known.new cur.env cur.context = .ok kn → kn = checks.verdict_known →
-      Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn)
+    ((checks.generation = none ∨ checks.generation = some cur.context.generation) →
+      ∀ kn, nbe.Known.new cur.env cur.context = .ok kn →
+        Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn))
   context : CachedContextOK cur
 
 /-- m3-inductive §1.5 at an N3 stage: the during-save invariant gives the during-save failed core. -/
@@ -2021,6 +2023,68 @@ theorem BlockStageInvDuringSave.failCore {s₀ s s₁ cur : parse.Input} {saved 
     (h : BlockStageInvDuringSave s₀ s saved k g ctr s₁ ds cur checks) :
     IndFailCoreDuringSave s₀ s saved k g ctr s₁ cur :=
   ⟨h.arenas₀, h.arenas₁, h.outer, rowsAfter g.rows ds, h.phys, h.rowsForward, h.journal, h.caches⟩
+
+/-- m3-inductive §1.4 and §2.4: `stage_store` over a store that is a `StoreInv` at a world `W` which the target
+world extends whenever the store's generation is kept, gives a `StoreInv` at the target world, keeping the ghost and
+local context at a kept generation and starting from `Ghost.init` at a new one. -/
+theorem storeInv_stage_store {W' : Layered.Nbe.World} {ev : env.Environment} {ctx : synthetic.Context}
+    {inp : parse.Input} {checks st' rest : nbe.Store}
+    (h : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
+      Layered.Nbe.Physical.StoreInv W G checks ev ∧
+      ((checks.generation = none ∨ checks.generation = some ctx.generation) → Layered.Nbe.WorldExtends W W'))
+    (hsel : parse.Input.stage_store inp checks ctx = .ok (st', rest))
+    (native : Layered.Nbe.Physical.NativeOK W' ⟨st', ev⟩)
+    (nativeOld : synthetic.Context.impl.known ctx = .ok checks.verdict_known →
+      Layered.Nbe.Physical.NativeOK W' ⟨checks, ev⟩) :
+    ∃ (W : Layered.Nbe.World) (G G' : Layered.Nbe.Physical.Ghost),
+      Layered.Nbe.Physical.StoreInv W G checks ev ∧ Layered.Nbe.Physical.StoreInv W' G' st' ev ∧
+      ((G' = G ∧ st'.context = checks.context) ∨
+        (G' = Layered.Nbe.Physical.Ghost.init ∧ st'.context = 0#u32)) := by
+  obtain ⟨W, G, hs, hX⟩ := h
+  by_cases kept : checks.generation = none ∨ checks.generation = some ctx.generation
+  · obtain ⟨G', hinv, hcase⟩ := stage_store_inv (hX kept) hs hsel native nativeOld
+    exact ⟨W, G, G', hs, hinv, hcase⟩
+  · cases hg : checks.generation with
+    | none => exact (kept (.inl hg)).elim
+    | some g₀ =>
+      have hne : g₀ ≠ ctx.generation := fun e => kept (.inr (e ▸ hg))
+      obtain ⟨hinv, hzero⟩ := stage_store_inv_reset hg hne hsel native nativeOld
+      exact ⟨W, G, _, hs, hinv, .inr ⟨rfl, hzero⟩⟩
+
+/-- m3-inductive §2.4: the handoff of the stage invariant's checker store to the next stage's `stage_store`, at the
+static world of the current input. -/
+theorem BlockStageInv.stage_store_inv {s cur inp : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {ds : List env.Decl} {checks st' rest : nbe.Store} {kn : nbe.Known}
+    (h : BlockStageInv s k g ctr ds cur checks)
+    (hkn : nbe.Known.new cur.env cur.context = .ok kn)
+    (hsel : parse.Input.stage_store inp checks cur.context = .ok (st', rest))
+    (native : Layered.Nbe.Physical.NativeOK (staticWorld cur.t cur.env cur.context kn) ⟨st', cur.env⟩)
+    (nativeOld : synthetic.Context.impl.known cur.context = .ok checks.verdict_known →
+      Layered.Nbe.Physical.NativeOK (staticWorld cur.t cur.env cur.context kn) ⟨checks, cur.env⟩) :
+    ∃ (W : Layered.Nbe.World) (G G' : Layered.Nbe.Physical.Ghost),
+      Layered.Nbe.Physical.StoreInv W G checks cur.env ∧
+      Layered.Nbe.Physical.StoreInv (staticWorld cur.t cur.env cur.context kn) G' st' cur.env ∧
+      ((G' = G ∧ st'.context = checks.context) ∨
+        (G' = Layered.Nbe.Physical.Ghost.init ∧ st'.context = 0#u32)) := by
+  obtain ⟨W, G, hs, hX⟩ := h.storeInv
+  exact storeInv_stage_store ⟨W, G, hs, fun kept => hX kept kn hkn⟩ hsel native nativeOld
+
+/-- m3-inductive §2.4 with §1.5: the same handoff inside `with_saved_decls`. -/
+theorem BlockStageInvDuringSave.stage_store_inv {s₀ s s₁ cur inp : parse.Input} {saved : env.SavedDecls}
+    {k : Model.K} {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks st' rest : nbe.Store} {kn : nbe.Known}
+    (h : BlockStageInvDuringSave s₀ s saved k g ctr s₁ ds cur checks)
+    (hkn : nbe.Known.new cur.env cur.context = .ok kn)
+    (hsel : parse.Input.stage_store inp checks cur.context = .ok (st', rest))
+    (native : Layered.Nbe.Physical.NativeOK (staticWorld cur.t cur.env cur.context kn) ⟨st', cur.env⟩)
+    (nativeOld : synthetic.Context.impl.known cur.context = .ok checks.verdict_known →
+      Layered.Nbe.Physical.NativeOK (staticWorld cur.t cur.env cur.context kn) ⟨checks, cur.env⟩) :
+    ∃ (W : Layered.Nbe.World) (G G' : Layered.Nbe.Physical.Ghost),
+      Layered.Nbe.Physical.StoreInv W G checks cur.env ∧
+      Layered.Nbe.Physical.StoreInv (staticWorld cur.t cur.env cur.context kn) G' st' cur.env ∧
+      ((G' = G ∧ st'.context = checks.context) ∨
+        (G' = Layered.Nbe.Physical.Ghost.init ∧ st'.context = 0#u32)) := by
+  obtain ⟨W, G, hs, hX⟩ := h.storeInv
+  exact storeInv_stage_store ⟨W, G, hs, fun kept => hX kept kn hkn⟩ hsel native nativeOld
 
 /-- m3-inductive §2.4, N4: between `Nested::new_template` and the rewind at `inductive.rs:2513`, template constants
 carry names counted down from `u32::MAX`, so only the name-blind half holds: the terms grew from `cur₀`'s by a
