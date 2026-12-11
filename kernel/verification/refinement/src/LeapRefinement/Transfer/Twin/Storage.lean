@@ -69,6 +69,34 @@ theorem storage.Base.Insts.CoreOpsIndexIndexUsizeT.index_src (g : GetKind) {b : 
     rw [get_transfer _ hb hq hg, bind_ok]
     exact (body_lift_ok h).1
 
+/-- A returning pure run of `Map::overlay_entry` on a cursor of legal replies gives the source equation. The kernel
+calls it at one instantiation only, `Map<NameKey, U32>`, and its one read is `Map::get` there, so it is HostRef's
+`mapGet_NameKey_U32_Blanket_PairNameKeyU32`. -/
+theorem storage.Map.overlay_entry_src {m : storage.Map env.NameKey U32} {key : env.NameKey}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : storage.Entry env.NameKey U32 × (storage.Entry env.NameKey U32 → storage.Map env.NameKey U32)}
+    (hfm : ∀ fm, m.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.storage.Map.overlay_entry.NameKey_U32_CloneU32_PairNameKeyU32 m key).eval
+      (Leap.Host.Twin.Body.Kernel.storage.Map.overlay_entry.NameKey_U32_CloneU32_PairNameKeyU32 m key).entry q =
+      ok (r, rest)) :
+    storage.Map.overlay_entry env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone core.clone.CloneU32
+      PairNameKeyU32.Insts.Leap_kernelStoragePageRecord m key = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.storage.Map.overlay_entry.NameKey_U32_CloneU32_PairNameKeyU32.eq_body] at h
+  unfold storage.Map.overlay_entry
+  obtain ⟨o, mid, hget, h⟩ := body_bind_ok h
+  have hget' : storage.Map.get env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket env.NameKey)
+      PairNameKeyU32.Insts.Leap_kernelStoragePageRecord m key = ok o :=
+    Leap.Host.Accessors.mapGet_NameKey_U32_Blanket_PairNameKeyU32 hfm hq hget
+  rw [hget', bind_ok]
+  cases o with
+  | none => dsimp only at h ⊢; exact (body_lift_ok h).1
+  | some value => dsimp only at h ⊢; exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
