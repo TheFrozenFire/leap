@@ -1,6 +1,7 @@
 import Layered.Check.EnvTransaction
 import Layered.Check.InputBuilders
 import Layered.Check.NativeMatches
+import Layered.Check.NativeVerdicts
 import Layered.Check.FlushBinds
 
 /-!
@@ -504,20 +505,52 @@ theorem NameTablesOK.agree {ev ev' : env.Environment} (h : NameTablesOK ev) (hE 
     obtain ⟨d, hd, hc⟩ := hdisp i k hi hk
     exact ⟨d, by rw [keyDisplay_agree hwN hwN' hE.2.2.2.2.2.2.1]; exact hd, by rw [hcN]; exact hc⟩
 
-/-- The same names match a reference package over in-memory term stores with the same cells and an
-agreeing environment without a checking cache. -/
+private theorem nativeMatchOfArenaAgreement {t t' : term.Terms} {ev ev' : env.Environment}
+    {ctx : synthetic.Context} {n : U32}
+    (terms : TermArenasExtend t.scope t'.scope)
+    (levels : ArenaExtends t.u.levels t'.u.levels)
+    (agree : EnvAgrees ev' ev)
+    (names : ArenaWF ev.names) (names' : ArenaWF ev'.names)
+    (keys : ArenaWF ev.name_keys) (keys' : ArenaWF ev'.name_keys)
+    (receipt : NativeMatch t ev ctx n) :
+    NativeMatch t' ev' ctx n := by
+  apply NativeMatch.mono terms levels ?_ ?_ ?_ ?_ receipt
+  · intro i x read
+    rwa [arena_index_agree keys keys' agree.2.2.2.2.2.2.2 i]
+  · intro i x read
+    rwa [arena_index_agree names names' agree.2.2.2.2.2.2.1 i]
+  · intro text m read
+    rwa [resolve_agree agree ctx text]
+  · intro m d read
+    rwa [lookupDeclInMap_agree agree m]
+
+private theorem nativeMatchArenaAgreement {t t' : term.Terms} {ev ev' : env.Environment}
+    {ctx : synthetic.Context} {n : U32}
+    (store : TermStoreWF t.scope) (store' : TermStoreWF t'.scope)
+    (terms : TermArenasEq t'.scope t.scope)
+    (levels : arenaCell t'.u.levels = arenaCell t.u.levels) (agree : EnvAgrees ev' ev)
+    (names : ArenaWF ev.names) (names' : ArenaWF ev'.names)
+    (keys : ArenaWF ev.name_keys) (keys' : ArenaWF ev'.name_keys) :
+    (NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n) :=
+  ⟨nativeMatchOfArenaAgreement (terms.extends store' store) (fun _ _ read => levels ▸ read)
+      agree.symm names' names keys' keys,
+    nativeMatchOfArenaAgreement (terms.symm.extends store store') (fun _ _ read => levels.symm ▸ read)
+      agree names names' keys keys'⟩
+
+/-- Agreeing environments and equal term and level arena values admit the same native receipts. -/
 def AuthorizedAgrees : Prop :=
   ∀ (t t' : term.Terms) (ev ev' : env.Environment) (ctx : synthetic.Context) (n : U32),
     StoreOK t.u.levels t.scope → StoreOK t'.u.levels t'.scope →
     LevelArenaWF t.u.levels → LevelArenaWF t'.u.levels →
-    termCell t'.scope = termCell t.scope → arenaCell t'.u.levels = arenaCell t.u.levels → EnvAgrees ev' ev →
+    TermArenasEq t'.scope t.scope → arenaCell t'.u.levels = arenaCell t.u.levels → EnvAgrees ev' ev →
     ev'.checking_cache = none → ev.checking_cache = none →
     ArenaWF ev.names → ArenaWF ev'.names →
     ArenaWF ev.name_keys → ArenaWF ev'.name_keys →
     (NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n)
 
 theorem authorizedAgrees : AuthorizedAgrees := by
-  sorry
+  intro t t' ev ev' ctx n hok hok' _ _ terms levels agree _ _ names names' keys keys'
+  exact nativeMatchArenaAgreement hok.terms.store hok'.terms.store terms levels agree names names' keys keys'
 
 #print axioms authorizedAgrees
 
@@ -556,25 +589,57 @@ theorem dite_exists_congr {α β : Type} {P Q : α → Prop} (h : ∀ a, P a ↔
   subst this
   rfl
 
-/-- Terms with the same node and level cells and an agreeing environment whose checking cache is empty or the same
-read the same world, given that the names matching a reference package agree.
+private noncomputable def staticWorldName (ev : env.Environment) (n : U32) : Result Str := do
+  let a ← env.Environment.impl.names ev
+  let i ← lift (UScalar.cast .Usize n)
+  let a1 ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+    alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i
+  Result.ok (alloc.sync.Arc.deref a1)
 
-Route: declarations: where `ev` has a dense slice, `get_opt` reads it and `hrows.dense` gives `rows n`; the target map
-gives `rows n` by `hrows.agree hE hc`; without a dense slice both read their maps. `authorized`: clearing only the
-checking cache keeps `NativeMatch` both ways at fixed terms (`.grow`, with unchanged arenas, raw rows and
-resolutions); apply that on each side, then `authorizedAgrees` (both caches empty) for the change of terms.
-`resolve_agree` gives `HeadsKept`. -/
+/-- Equal term and level arena values and an agreeing environment determine the same static world
+when the target checking cache is empty or agrees with the source. -/
 theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
     (hlw : LevelArenaWF t.u.levels) (hlw' : LevelArenaWF t'.u.levels)
-    (hcN : termCell t'.scope = termCell t.scope)
+    (hterms : TermArenasEq t'.scope t.scope)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
     (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache) (hrows : EnvRows ev rows)
     (hwN : ArenaWF ev.names) (hwN' : ArenaWF ev'.names)
     (hwK : ArenaWF ev.name_keys) (hwK' : ArenaWF ev'.name_keys) :
     staticWorld t' ev' ctx kn = staticWorld t ev ctx kn := by
-  sorry
+  classical
+  have hcN := hterms.cells_eq hok'.terms.store hok.terms.store
+  have getOpt (n : U32) : env.Environment.get_opt ev' n = env.Environment.get_opt ev n :=
+    (env_get_opt_rows (hrows.agree hE hc) n).trans (env_get_opt_rows hrows n).symm
+  have names (n : U32) : staticWorldName ev' n = staticWorldName ev n := by
+    unfold staticWorldName env.Environment.impl.names
+    simp only [lift, alloc.sync.Arc.deref, bind_ok]
+    let i := UScalar.cast .Usize n
+    have read := arena_index_agree hwN hwN' hE.2.2.2.2.2.2.1 i
+    change verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev'.names i =
+      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names i at read
+    rw [read]
+  have receipt (n : U32) : NativeMatch t' ev' ctx n ↔ NativeMatch t ev ctx n :=
+    nativeMatchArenaAgreement hok.terms.store hok'.terms.store hterms hcL hE hwN hwN' hwK hwK'
+  unfold staticWorld
+  rw [hcN, hcL]
+  congr 1
+  · funext n
+    rw [getOpt n]
+  · funext n
+    change (if h : ∃ op s, staticWorldName ev' n = .ok s ∧ native.Op.of s = .ok (some op)
+      then some h.choose else none) =
+      (if h : ∃ op s, staticWorldName ev n = .ok s ∧ native.Op.of s = .ok (some op)
+        then some h.choose else none)
+    rw [names n]
+  · funext n
+    apply propext
+    change ((∃ op s, staticWorldName ev' n = .ok s ∧ native.Op.of s = .ok (some op)) ∧ _) ↔
+      ((∃ op s, staticWorldName ev n = .ok s ∧ native.Op.of s = .ok (some op)) ∧ _)
+    rw [names n, receipt n]
 
 #print axioms staticWorld_agree
 #print axioms EnvOK.agree
