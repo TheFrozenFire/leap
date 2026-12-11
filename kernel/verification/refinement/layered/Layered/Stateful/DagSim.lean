@@ -1509,7 +1509,7 @@ private theorem denotesTerm_congr {s₁ s₂ : parse.Input}
     | natLit hk => exact .natLit (by rw [ht _]; exact hk)
     | strLit hk => exact .strLit (by rw [ht _]; exact hk)
 
-private theorem meaningOfInput_name_iff (s : parse.Input) {n : U32} {nm : Model.Name} :
+private theorem m6_meaningOfInput_name_iff (s : parse.Input) {n : U32} {nm : Model.Name} :
     (meaningOfInput s).name n = some nm ↔ DenotesName s n nm := by
   unfold meaningOfInput; dsimp only
   split
@@ -1519,7 +1519,7 @@ private theorem meaningOfInput_name_iff (s : parse.Input) {n : U32} {nm : Model.
   · rename_i hnex
     exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨nm, hden⟩ hnex⟩
 
-private theorem meaningOfInput_level_iff (s : parse.Input) {l : U32} {u : Model.ULevel} :
+private theorem m6_meaningOfInput_level_iff (s : parse.Input) {l : U32} {u : Model.ULevel} :
     (meaningOfInput s).level l = some u ↔ DenotesLevel s l u := by
   unfold meaningOfInput; dsimp only
   split
@@ -1529,7 +1529,7 @@ private theorem meaningOfInput_level_iff (s : parse.Input) {l : U32} {u : Model.
   · rename_i hnex
     exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨u, hden⟩ hnex⟩
 
-private theorem meaningOfInput_term_iff (s : parse.Input) {e : U32} {t : Model.Term} :
+private theorem m6_meaningOfInput_term_iff (s : parse.Input) {e : U32} {t : Model.Term} :
     (meaningOfInput s).term e = some t ↔ DenotesTerm s e t := by
   unfold meaningOfInput; dsimp only
   split
@@ -1556,13 +1556,13 @@ private theorem meaningOfInput_cellsEq {s₁ s₂ : parse.Input}
     meaningOfInput s₁ = meaningOfInput s₂ := by
   have hname : (meaningOfInput s₁).name = (meaningOfInput s₂).name :=
     funext_option fun n nm => by
-      rw [meaningOfInput_name_iff, meaningOfInput_name_iff]; exact nameKeyDenotes_congr hn
+      rw [m6_meaningOfInput_name_iff, m6_meaningOfInput_name_iff]; exact nameKeyDenotes_congr hn
   have hlev : (meaningOfInput s₁).level = (meaningOfInput s₂).level :=
     funext_option fun l u => by
-      rw [meaningOfInput_level_iff, meaningOfInput_level_iff]; exact denotesLevel_congr hn hl
+      rw [m6_meaningOfInput_level_iff, m6_meaningOfInput_level_iff]; exact denotesLevel_congr hn hl
   have hterm : (meaningOfInput s₁).term = (meaningOfInput s₂).term :=
     funext_option fun e t => by
-      rw [meaningOfInput_term_iff, meaningOfInput_term_iff]; exact denotesTerm_congr hn hl ht
+      rw [m6_meaningOfInput_term_iff, m6_meaningOfInput_term_iff]; exact denotesTerm_congr hn hl ht
   cases h₂ : meaningOfInput s₂ with
   | mk n' l' t' =>
     rw [h₂] at hname hlev hterm
