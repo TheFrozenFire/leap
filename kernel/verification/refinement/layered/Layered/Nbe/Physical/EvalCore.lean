@@ -625,6 +625,173 @@ theorem eval_let_loop_step {W : World} {fs : Proof.Core.Functions}
         have hevV2 := Evidence.mono_locals hp2.ghost.locals hevV
         exact .letE hndW (hevV2 Δ' hcur (hrefV Δ' hΔ')) (hevB Δ' hcur hΔ')
 
+/-! ### Twin replay of `eval_let_loop_step` over the pure member -/
+
+/-- The twin's pure member of `nbe.Engine.eval_let_loop`. -/
+noncomputable abbrev evalLetLoopMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_let_loop.member
+
+set_option maxRecDepth 100000 in
+/-- `eval_let_loop_step` over the twin's pure member. -/
+theorem eval_let_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalFnSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (x1, x2, x3)))
+    (hLetLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalLetLoopSpec W (fun x1 x2 x3 x4 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_let_loop.index) q (x1, x2, x3, x4)))
+    (hUnder : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalUnderArgsSpec W (fun x1 x2 x3 x4 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_under_args.index) q (x1, x2, x3, x4)))
+    (hPacked : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {vw : nbe.View} {e : U32} {out}
+        {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed vw e).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed vw e).entry q = ok (out, q') →
+      AllReplies (LegalReply cl own) q → nbe.View.impl.packed vw e = ok out)
+    (hExtra : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {vw : nbe.View} {idx : U32} {out}
+        {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.View.impl.extra vw idx).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.View.impl.extra vw idx).entry q = ok (out, q') →
+      AllReplies (LegalReply cl own) q → nbe.View.impl.extra vw idx = ok out) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      EvalLetLoopSpec W (fun val en env1 body =>
+        atCursor (fun x => (evalLetLoopMember x).evalWith cc (evalLetLoopMember x).entry) q (val, en, env1, body)) := by
+  intro q hleg G Δ en en' env1 e t val body σ r hinv hrep hbel hallow hndW h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [evalLetLoopMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_let_loop.member.eq_body] at h
+  obtain ⟨⟨r1, self1⟩, q2, hev1T, h⟩ := bind_call_ok h
+  have hq2 : AllReplies (LegalReply cl own) q2 := by
+    obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev1T; exact allReplies_suffix hleg
+  obtain ⟨G1, hp1, hev1Out⟩ := (hEval q hleg) hinv hrep hbel hallow (atCursor_of hev1T)
+  dsimp only at h
+  cases r1 with
+  | Err e0 =>
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G1, hp1, (by receipt)⟩
+  | Ok v =>
+    obtain ⟨aVal, hvR, hscV, huV, hevV⟩ := hev1Out
+    have henvOrig1 : G1.handles.env env1 = G.handles.env env1 := hp1.ghost.envOrigin hrep
+    have hevOrigV1 : evalOrigin W Δ G1.handles env1 val = evalOrigin W Δ G.handles env1 val := by
+      unfold evalOrigin; rw [henvOrig1]
+    rw [hevOrigV1] at huV hevV
+    have hrefV : (evalOrigin W Δ G.handles env1 val).Refines (evalOrigin W Δ G.handles env1 e) :=
+      evalOrigin_refines_of_hasFree hallow (HasFree.letV hndW)
+    have huVal : UsableBy (evalOrigin W Δ G.handles env1 e) (G1.handles.val v) :=
+      huV.trans hrefV
+    have hvalAllow : (G1.handles.val v).Allows Δ := huVal Δ (evalOrigin_allows_of_env hallow)
+    have hbelV : aVal.Below self1.d.val := hp1.sameD.symm ▸ hscV _ hbel
+    dsimp only at h
+    obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
+    obtain ⟨pb, q3, hpbT, h⟩ := bind_body_ok h
+    have hpb : nbe.View.impl.packed vw body = ok pb := hPacked hp1.inv hpbT hq2
+    have hq3 : AllReplies (LegalReply cl own) q3 := by
+      obtain ⟨u, rfl⟩ := body_prefix _ _ hpbT; exact allReplies_suffix hq2
+    obtain ⟨ndB, hndBW, -, -, -, -, -, -, -, hLetB, -, -, -⟩ := hp1.inv.world.packed vw body pb hvw hpb
+    obtain ⟨knd, hknd, h⟩ := bind_lift_ok h
+    have hkndv : knd = pb.kind := by
+      unfold scope_backend.PackedNode.impl.kind at hknd
+      exact (Result.ok_injective hknd).symm
+    subst hkndv
+    obtain ⟨bk, hbk, h⟩ := bind_lift_ok h
+    by_cases hbt : bk = true
+    · subst hbt
+      replace h := (evalWith_dite_pos (p := ((true : Bool) = true)) rfl).symm.trans h
+      have hkd : pb.kind = .Let := packedKind_let_true hbk
+      obtain ⟨nv0, nb0, hndEq, hext⟩ := hLetB hkd
+      obtain ⟨vw1, hvw1, h⟩ := bind_lift_ok h
+      rw [hvw] at hvw1
+      cases Result.ok_injective hvw1
+      obtain ⟨ai, hai, h⟩ := bind_lift_ok h
+      have haiv : ai = pb.b := by
+        unfold scope_backend.PackedNode.extra_index at hai
+        exact (Result.ok_injective hai).symm
+      subst haiv
+      obtain ⟨aArr, q4, hextT, h⟩ := bind_body_ok h
+      have hextr : nbe.View.impl.extra vw pb.b = ok aArr := hExtra hp1.inv hextT hq3
+      have hq4 : AllReplies (LegalReply cl own) q4 := by
+        obtain ⟨u, rfl⟩ := body_prefix _ _ hextT; exact allReplies_suffix hq3
+      obtain ⟨nv, hnv, h⟩ := bind_lift_ok h
+      obtain ⟨nb, hnb, h⟩ := bind_lift_ok h
+      have hndBW' : W.node body = some (.Let pb.a nv0 nb0) := by rw [← hndEq]; exact hndBW
+      obtain ⟨valEq, bodyEq⟩ := extra_pair hext hextr hnv hnb
+      subst valEq; subst bodyEq
+      obtain ⟨⟨env2, self2⟩, hextdT, h⟩ := bind_lift_ok h
+      obtain ⟨G2, hp2, hrep2, huEnv2⟩ :=
+        Inv.of_extend hp1.inv (hrep.mono hp1.ext) hvR (henvOrig1.symm ▸ hallow) hvalAllow hextdT
+      have hp12 := hp1.trans hp2
+      have hjoinRef : ((G1.handles.env env1).join (G1.handles.val v)).Refines
+          (evalOrigin W Δ G.handles env1 e) := by
+        intro Δ' hΔ'
+        have he1' : (G1.handles.env env1).Allows Δ' := by
+          rw [henvOrig1]; exact evalOrigin_env_refines hallow Δ' hΔ'
+        exact (LocalOrigin.join_allows_refines he1' (huVal Δ' hΔ')).1
+      have huEnv2E : UsableBy (evalOrigin W Δ G.handles env1 e) (G2.handles.env env2) :=
+        huEnv2.trans hjoinRef
+      have henv2Allow : (G2.handles.env env2).Allows Δ :=
+        huEnv2E Δ (evalOrigin_allows_of_env hallow)
+      have hrefB : (evalOrigin W Δ G2.handles env2 body).Refines
+          (evalOrigin W Δ G.handles env1 e) := by
+        unfold evalOrigin
+        by_cases hfb : HasFree W body
+        · simp only [hfb, HasFree.letB hndW hfb, ↓reduceIte]
+          exact LocalOrigin.Refines.refl _
+        · simp only [hfb, ↓reduceIte]
+          exact huEnv2E
+      have hbel2 : (σ.push aVal).Below self2.d.val :=
+        hp12.sameD.symm ▸ CEnv.Below.push hbel (hscV _ hbel)
+      obtain ⟨G3, hp3, hbodyOut⟩ := (hLetLoop q4 hq4) hp2.inv hrep2 hbel2 henv2Allow hndBW'
+        (atCursor_of (MBody.evalWith_call_ok h))
+      have hp13 := hp12.trans hp3
+      dsimp only at h
+      refine ⟨G3, hp13, ?_⟩
+      cases r with
+      | Err _ => receipt
+      | Ok out =>
+        obtain ⟨vr, hvr, hscB, huB, hevB⟩ := hbodyOut
+        have hevOrigB3 : evalOrigin W Δ G3.handles env2 body = evalOrigin W Δ G2.handles env2 body := by
+          unfold evalOrigin; rw [hp3.ghost.envOrigin hrep2]
+        have hevOrigE3 : evalOrigin W Δ G3.handles env1 e = evalOrigin W Δ G.handles env1 e := by
+          unfold evalOrigin; rw [hp13.ghost.envOrigin hrep]
+        rw [hevOrigB3] at huB hevB
+        rw [hevOrigE3]
+        refine ⟨vr, hvr, fun k hσB => hscB k (CEnv.Below.push hσB (hscV k hσB)),
+          huB.trans hrefB, ?_⟩
+        intro Δ' hcur hΔ'
+        have hevV3 := Evidence.mono_locals (hp2.trans hp3).ghost.locals hevV
+        exact .letE hndW (hevV3 Δ' hcur (hrefV Δ' hΔ')) (hevB Δ' hcur (hrefB Δ' hΔ'))
+    · replace h := (evalWith_dite_neg (p := (bk = true)) hbt).symm.trans h
+      obtain ⟨sl, hsl, h⟩ := bind_lift_ok h
+      have hslVal : sl.val = [v] := by
+        rw [← Result.ok_injective hsl]; simp [Array.to_slice, Array.make]
+      have hbelS : σ.Below self1.d.val := hp1.sameD.symm ▸ hbel
+      obtain ⟨G2, hp2, hbodyOut⟩ := (hUnder q3 hq3) hp1.inv (hrep.mono hp1.ext) hbelS
+        (by rw [hslVal]; exact .cons hvR .nil)
+        (by intro x hx; simp at hx; subst hx; exact hbelV)
+        (evalOrigin_allows_of_env hallow)
+        (by rw [henvOrig1]; exact evalOrigin_env_refines hallow)
+        (by intro u hu; rw [hslVal] at hu; simp at hu; subst hu; exact huVal)
+        (fun hf => ⟨Δ.context, evalOrigin_has_free (HasFree.letB hndW hf)⟩)
+        (atCursor_of (MBody.evalWith_call_ok h))
+      have hp12 := hp1.trans hp2
+      refine ⟨G2, hp12, ?_⟩
+      cases r with
+      | Err _ => receipt
+      | Ok out =>
+        obtain ⟨vr, hvr, hscB, huB, hevB⟩ := hbodyOut
+        have hevOrigE2 : evalOrigin W Δ G2.handles env1 e = evalOrigin W Δ G.handles env1 e := by
+          unfold evalOrigin; rw [hp12.ghost.envOrigin hrep]
+        rw [hevOrigE2]
+        refine ⟨vr, hvr, fun k hσB => hscB k (CEnv.Below.push hσB (hscV k hσB)), huB, ?_⟩
+        intro Δ' hcur hΔ'
+        have hevV2 := Evidence.mono_locals hp2.ghost.locals hevV
+        exact .letE hndW (hevV2 Δ' hcur (hrefV Δ' hΔ')) (hevB Δ' hcur hΔ')
+
 theorem eval_let_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     EvalLetSpec W (Proof.Core.eval_let (Proof.Core.body fs)) := by
