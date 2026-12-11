@@ -5836,7 +5836,7 @@ theorem add_typed_reply_lower {reply : env.Environment → DeclMapReply}
   cases r with
   | Err err =>
     exact .inr ⟨after, inds, ordered, hdr, ⟨0, []⟩, extend, repAfter, wfAfter, hdrWF,
-      ctorIdentity, familyMajor, (fun impossible => by cases impossible), run⟩
+      ctorIdentity, (fun impossible => by cases impossible), run⟩
   | Ok u =>
     cases u
     obtain ⟨models, sourceDeno, inputsDeno⟩ :=
@@ -5850,7 +5850,7 @@ theorem add_typed_reply_lower {reply : env.Environment → DeclMapReply}
       rw [hdNames, hinds, List.map_map]
       exact lowered_group_names lower
     refine .inr ⟨after, inds, ordered, hdr, ⟨block.params.val, models⟩, extend, repAfter, wfAfter,
-      hdrWF, ctorIdentity, familyMajor, fun _ => ⟨⟨rfl, sourceDeno⟩, ?_⟩, run⟩
+      hdrWF, ctorIdentity, fun _ => ⟨⟨rfl, sourceDeno⟩, ?_, familyMajor⟩, run⟩
     refine ⟨?_, npEq, hdNames, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro empty; simp [empty] at firstAt
     · rw [hparams, ← gFirst]
