@@ -434,4 +434,183 @@ theorem env.Environment.intern_name_in_src {self : env.Environment} {key : env.N
       rw [recordEq, bind_ok]
       exact (body_lift_ok h).1
 
+private abbrev NameInternState :=
+  alloc.sync.Arc (storage.Map U32 (alloc.sync.Arc env.Decl)) ×
+  verified_arena.Arena (alloc.sync.Arc Str) × alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32) ×
+  verified_arena.Arena env.NameKey × storage.Map env.NameKey U32 × Option (alloc.sync.Arc env.CheckingCache) ×
+  env.MapLedger × env.MapLedger × U64 × Usize × Option (alloc.vec.Vec U32) × U32 × String × Bool ×
+  env.CompactNameIntern × U32 × Usize × Usize × Slice env.NameKey
+
+private abbrev NameInternResult := U32 × env.Environment × String
+
+/-- Replay the reads and insertion of the compact string-name probe. -/
+theorem env.Environment.str_name_in_loop_src
+    {part : Str} {putCompact : Option env.CompactNameIntern → Option env.CompactNameIntern}
+    {decls : alloc.sync.Arc (storage.Map U32 (alloc.sync.Arc env.Decl))}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    {nameMap : alloc.sync.Arc (storage.Map (alloc.sync.Arc Str) U32)}
+    {keys : verified_arena.Arena env.NameKey} {nameIntern : storage.Map env.NameKey U32}
+    {cache : Option (alloc.sync.Arc env.CheckingCache)} {declsLedger namesLedger : env.MapLedger}
+    {label : U64} {undo : Usize} {written : Option (alloc.vec.Vec U32)} {pre : U32}
+    {buf : String} {track : Bool} {compact : env.CompactNameIntern} {hash : U32}
+    {mask slot : Usize} {tail : Slice env.NameKey}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × env.Environment × String}
+    (hnames : ArenaWF names) (hkeys : ArenaWF keys)
+    (hmap : ∀ fm, (alloc.sync.Arc.deref nameMap).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.str_name_in_loop part putCompact decls names nameMap
+        keys nameIntern cache declsLedger namesLedger label undo written pre buf track compact hash mask slot tail).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.str_name_in_loop part putCompact decls names nameMap
+        keys nameIntern cache declsLedger namesLedger label undo written pre buf track compact hash mask slot tail).entry
+      q = ok (r, rest)) :
+    env.Environment.str_name_in_loop part putCompact decls names nameMap keys nameIntern cache declsLedger
+      namesLedger label undo written pre buf track compact hash mask slot tail = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.str_name_in_loop.eq_body] at h
+  have replay : (∃ used, q = used ++ rest) ∧ (ArenaWF names → ArenaWF keys →
+      (∀ fm, (alloc.sync.Arc.deref nameMap).flat = some fm →
+        FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+      AllReplies (LegalReply pureClosures own) q →
+      env.Environment.str_name_in_loop part putCompact decls names nameMap keys nameIntern cache declsLedger
+        namesLedger label undo written pre buf track compact hash mask slot tail = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit) (p : Str × (Option env.CompactNameIntern → Option env.CompactNameIntern) × NameInternState)
+        (start : Cursor pureSignature) (out : NameInternResult) (finish : Cursor pureSignature) =>
+        (∃ used, start = used ++ finish) ∧
+          (match p with
+          | ⟨part, putCompact, decls, names, nameMap, keys, nameIntern, cache, declsLedger, namesLedger,
+                label, undo, written, pre, buf, track, compact, hash, mask, slot, tail⟩ =>
+            ArenaWF names → ArenaWF keys →
+              (∀ fm, (alloc.sync.Arc.deref nameMap).flat = some fm →
+                FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+              AllReplies (LegalReply pureClosures own) start →
+              env.Environment.str_name_in_loop part putCompact decls names nameMap keys nameIntern cache
+                declsLedger namesLedger label undo written pre buf track compact hash mask slot tail = ok out))
+      _ ?_ () (part, putCompact, decls, names, nameMap, keys, nameIntern, cache, declsLedger, namesLedger,
+        label, undo, written, pre, buf, track, compact, hash, mask, slot, tail) q r rest h
+    intro _ ⟨sPart, put, ds, ns, nm, ks, ni, ca, dl, nl, tag, un, wr, pr, buffer, all, ci, code, filter, cursor, suffix⟩
+      callCore ih start out finish run
+    have consumed := fun j x q w mid hs => (ih j x q w mid hs).1
+    refine ⟨member_prefix consumed _ _ run, ?_⟩
+    change ArenaWF ns → ArenaWF ks →
+      (∀ fm, (alloc.sync.Arc.deref nm).flat = some fm →
+        FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
+      AllReplies (LegalReply pureClosures own) start →
+      Kernel.env.Environment.str_name_in_loop sPart put ds ns nm ks ni ca dl nl tag un wr pr
+        buffer all ci code filter cursor suffix = ok out
+    intro namesOK keysOK mapOK legal
+    rw [Kernel.env.Environment.str_name_in_loop.eq_def]
+    dsimp only at run
+    obtain ⟨⟨storedHash, storedName⟩, slotEq, run⟩ := bind_lift_ok run
+    rw [slotEq, bind_ok]
+    let dispatch (s : NameInternResult ⊕ NameInternState) :=
+      match (generalizing := false) s with
+      | .inl result => Result.ok result
+      | .inr args =>
+        let (ds', ns', nm', ks', ni', ca', dl', nl', tag', un', wr', pr', buf', all', ci', code',
+          filter', cursor', suffix') := args
+        Kernel.env.Environment.str_name_in_loop sPart put ds' ns' nm' ks' ni' ca' dl' nl' tag' un' wr'
+          pr' buf' all' ci' code' filter' cursor' suffix'
+    change Std.bind _ dispatch = Result.ok out
+    obtain ⟨step, mid, stepRun, run⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨_, stepPrefix⟩ := member_prefix consumed _ _ stepRun
+    have legalMid := allReplies_suffix (stepPrefix ▸ legal)
+    by_cases empty : storedName = 0#u32
+    · rw [dite_eq_left empty] at stepRun
+      rw [ite_eq_left empty]
+      obtain ⟨len, lenEq, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨converted, convertedEq, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨index, indexEq, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨_, checkEq, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨len', len'Eq, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨lhs, lhsEq, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨rhs, rhsEq, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨compact', compactEq, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨part', partEq, stepRun⟩ := bind_lift_ok stepRun
+      obtain ⟨formatted, afterFormat, formatRun, stepRun⟩ := bind_body_ok stepRun
+      have formatEq := env.format_str_display_src namesOK legal formatRun
+      obtain ⟨_, formatPrefix⟩ := body_prefix _ _ formatRun
+      have legalFormat := allReplies_suffix (formatPrefix ▸ legal)
+      obtain ⟨⟨id, env'⟩, _, recordRun, stepRun⟩ := bind_body_ok stepRun
+      let updated : env.Environment :=
+        { decls := ds, names := ns, name_map := nm, name_keys := ks, name_intern := ni,
+          compact_name_intern := put (some compact'), checking_cache := ca, decls_ledger := dl,
+          names_ledger := nl, last_label := tag, saved_decls_undo := un, written := wr }
+      have recordEq : env.Environment.record_new_name updated index (.Str pr part') formatted.1 all =
+          ok (id, env') :=
+        env.Environment.record_new_name_src mapOK legalFormat recordRun
+      have stepEq : Sum.inl (id, env', formatted.2) = step :=
+        Result.ok_injective (MBody.evalWith_lift_ok stepRun).1
+      rw [← stepEq] at run
+      refine Eq.trans (congrArg (fun value => Std.bind value dispatch)
+        (show _ = Result.ok (Sum.inl (id, env', formatted.2)) from ?_)) ?_
+      · rw [lenEq, bind_ok, convertedEq, bind_ok, indexEq, bind_ok, checkEq, bind_ok]
+        nth_rewrite 1 [len'Eq]
+        rw [bind_ok, lhsEq, bind_ok]
+        change Std.bind (lift (ci.slots.len.wrapping_mul 3#usize)) _ = Result.ok (Sum.inl (id, env', formatted.2))
+        rw [rhsEq, bind_ok, compactEq, bind_ok, partEq, bind_ok, formatEq, bind_ok]
+        obtain ⟨display, buffer'⟩ := formatted
+        change Std.bind (Kernel.env.Environment.record_new_name updated index (.Str pr part') display all) _ =
+          Result.ok (Sum.inl (id, env', buffer'))
+        rw [recordEq, bind_ok]
+        rfl
+      · rw [bind_ok]
+        exact (MBody.evalWith_lift_ok run).1
+    · rw [dite_eq_right empty] at stepRun
+      rw [ite_eq_right empty]
+      obtain ⟨matched, afterMatch, matchRun, stepRun⟩ := MBody.evalWith_bind_ok stepRun
+      let advance (value : Unit ⊕ NameInternResult) : Result (NameInternResult ⊕ NameInternState) :=
+        match value with
+        | .inl _ => do
+          let i ← lift (cursor.wrapping_add 1#usize)
+          let next ← lift (i &&& filter)
+          ok (Sum.inr (ds, ns, nm, ks, ni, ca, dl, nl, tag, un, wr, pr, buffer, all, ci, code, filter, next, suffix))
+        | .inr t => ok (Sum.inl t)
+      change Std.bind (Std.bind _ advance) dispatch = Result.ok out
+      refine Eq.trans (congrArg (fun value => Std.bind (Std.bind value advance) dispatch)
+        (show _ = Result.ok matched from ?_)) ?_
+      · by_cases hashEq : storedHash = code
+        · rw [dite_eq_left hashEq] at matchRun
+          rw [ite_eq_left hashEq]
+          obtain ⟨id, idEq, matchRun⟩ := bind_lift_ok matchRun
+          obtain ⟨idx, idxEq, matchRun⟩ := bind_lift_ok matchRun
+          obtain ⟨key, afterKey, keyRun, matchRun⟩ := MBody.evalWith_bind_ok matchRun
+          have keyEq : (if idx < suffix.len then suffix.index_usize idx else
+              verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+                env.NameKey.Insts.Leap_kernelStoragePageRecord ks idx) = ok key := by
+            by_cases tailIndex : idx < suffix.len
+            · rw [dite_eq_left tailIndex] at keyRun
+              rw [ite_eq_left tailIndex]
+              exact (MBody.evalWith_lift_ok keyRun).1
+            · rw [dite_eq_right tailIndex] at keyRun
+              rw [ite_eq_right tailIndex]
+              exact arena_index_transfer .NameKey keysOK.base legal (MBody.evalWith_ofBody_ok keyRun)
+          nth_rewrite 1 [idEq]
+          rw [bind_ok, idxEq, bind_ok]
+          change Std.bind (if idx < suffix.len then suffix.index_usize idx else
+            verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+              env.NameKey.Insts.Leap_kernelStoragePageRecord ks idx) _ = Result.ok matched
+          rw [keyEq, bind_ok]
+          exact (MBody.evalWith_lift_ok matchRun).1
+        · rw [dite_eq_right hashEq] at matchRun
+          rw [ite_eq_right hashEq]
+          exact (MBody.evalWith_lift_ok matchRun).1
+      · rw [bind_ok]
+        have advanceEq : advance matched = Result.ok step := (MBody.evalWith_lift_ok stepRun).1
+        rw [advanceEq, bind_ok]
+        cases matched with
+        | inl _ =>
+          unfold advance at advanceEq
+          obtain ⟨_, _, advanceEq⟩ := bind_eq_ok advanceEq
+          obtain ⟨next, _, advanceEq⟩ := bind_eq_ok advanceEq
+          have stepEq := Result.ok_injective advanceEq
+          rw [← stepEq] at run ⊢
+          exact (ih () (sPart, put, ds, ns, nm, ks, ni, ca, dl, nl, tag, un, wr, pr, buffer, all,
+            ci, code, filter, next, suffix) mid out finish (MBody.evalWith_call_ok run)).2 namesOK keysOK mapOK legalMid
+        | inr result =>
+          have stepEq : Sum.inl result = step := Result.ok_injective advanceEq
+          rw [← stepEq] at run ⊢
+          exact (MBody.evalWith_lift_ok run).1
+  exact replay.2 hnames hkeys hmap hq
+
 end Leap.Host.Transfer
