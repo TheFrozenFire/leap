@@ -6323,7 +6323,7 @@ impl<C: Core> Elab<C> {
             return;
         }
         if let Some(mut meta) = Meta::enter(self) {
-            env::scope_op(&mut meta.rt, op);
+            env::scope_op(&mut meta.rt, op).unwrap_or_else(|Trap(t)| panic!("a scope transition: {t}"));
         }
     }
 
