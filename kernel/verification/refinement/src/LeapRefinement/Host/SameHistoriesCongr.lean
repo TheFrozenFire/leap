@@ -1582,11 +1582,11 @@ theorem Body.expand_mutual (M : ∀ i, In i → MBody σ I In Out (Out i)) (i₀
         Next.expandCaller (fun k a resume => ExpandFrame.inOp k a resume (op k a).entry) ExpandFrame.caller
           (Body.mutualStep M a k ((M c a).next f)) :=
       (Body.expand_next_caller _ op _).trans (congrArg _ (Body.mutual_next_step M i₀ x₀ a f k))
-    have hR : (Body.mutual (fun i x => (M i x).expand op) i₀ x₀).next ⟨c, a, .caller f, k.expand op⟩ =
+    have hR : (Body.mutual (fun i x => (M i x).expand op) i₀ x₀).next ⟨c, a, MExpandFrame.caller f, k.expand op⟩ =
         Body.mutualStep (fun i x => (M i x).expand op) a (k.expand op)
           (((M c a).next f).expandCaller (fun k a resume => MExpandFrame.inOp k a resume (op k a).entry)
             MExpandFrame.caller) :=
-      Body.mutual_next_step _ i₀ x₀ a (.caller f) (k.expand op)
+      Body.mutual_next_step _ i₀ x₀ a (MExpandFrame.caller f) (k.expand op)
     rw [hL, hR]
     cases (M c a).next f with
     | reduce f' => exact .inl ⟨_, _, rfl, rfl, c, a, k, .inl ⟨f', rfl, rfl⟩⟩
@@ -1600,15 +1600,16 @@ theorem Body.expand_mutual (M : ∀ i, In i → MBody σ I In Out (Out i)) (i₀
     | diverge => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
     | unwind e => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
     | abort e => exact .inr ⟨(by intro h; cases h), rfl, fun _ _ _ _ h1 => (by cases h1)⟩
-  · have hL : ((Body.mutual M i₀ x₀).expand op).next (.inOp s a' (fun v => ⟨c, a, r v, k⟩) g) =
-        ((op s a').next g).translate (ExpandFrame.inOp s a' fun v => ⟨c, a, r v, k⟩)
-          (fun v => .reduce (ExpandFrame.caller ⟨c, a, r v, k⟩)) :=
+  · have hL : ((Body.mutual M i₀ x₀).expand op).next
+          (.inOp s a' (fun v => (⟨c, a, r v, k⟩ : CallFrame M i₀)) g) =
+        ((op s a').next g).translate (ExpandFrame.inOp s a' fun v => (⟨c, a, r v, k⟩ : CallFrame M i₀))
+          (fun v => .reduce (ExpandFrame.caller (⟨c, a, r v, k⟩ : CallFrame M i₀))) :=
       Body.expand_next_inOp _ op s a' _ g
-    have hR : (Body.mutual (fun i x => (M i x).expand op) i₀ x₀).next ⟨c, a, .inOp s a' r g, k.expand op⟩ =
+    have hR : (Body.mutual (fun i x => (M i x).expand op) i₀ x₀).next ⟨c, a, MExpandFrame.inOp s a' r g, k.expand op⟩ =
         Body.mutualStep (fun i x => (M i x).expand op) a (k.expand op)
           ((Next.toMNext ((op s a').next g)).translate (MExpandFrame.inOp s a' r)
             fun v => .reduce (MExpandFrame.caller (r v))) :=
-      Body.mutual_next_step _ i₀ x₀ a (.inOp s a' r g) (k.expand op)
+      Body.mutual_next_step _ i₀ x₀ a (MExpandFrame.inOp s a' r g) (k.expand op)
     rw [hL, hR]
     cases (op s a').next g with
     | reduce g' => exact .inl ⟨_, _, rfl, rfl, c, a, k, .inr ⟨s, a', r, g', rfl, rfl⟩⟩
