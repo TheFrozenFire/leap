@@ -557,6 +557,8 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
     s.views.names.len = s.views.closures.len ∧
     s.views.parents.len = s.views.closures.len ∧
     s.views.identities.len = s.views.closures.len ∧
+    s.views.artifacts.len.val = k.artifacts.length ∧
+    s.views.modules.len.val = k.artifacts.length + (if k.view.isSome then 1 else 0) ∧
     (∀ idx : U32,
       (∃ ord : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
         ord.val < s.views.closures.len.val) ↔
@@ -1841,6 +1843,8 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
     s.views.names.len = s.views.closures.len ∧
     s.views.parents.len = s.views.closures.len ∧
     s.views.identities.len = s.views.closures.len ∧
+    s.views.artifacts.len.val = k.artifacts.length ∧
+    s.views.modules.len.val = k.artifacts.length + 1 ∧
     (∀ idx : U32,
       (∃ ord : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
         ord.val < s.views.closures.len.val) ↔
