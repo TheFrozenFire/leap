@@ -245,7 +245,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases Result.ok_injective hs1
       simp only at hs2
       cases Result.ok_injective hs2
-      simp only at h
+      dsimp only at h
       exact step self self todo1.val todo1.val e _ hcell rfl rfl rfl rfl rfl rfl (MarkStep.refl _ _)
         (fun u hu => .inl hu)
         (by simp only [nodeConsts, List.mem_singleton]; rintro _ rfl; exact ⟨d, hr⟩)
@@ -254,7 +254,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases Result.ok_injective hs1
       simp only at hs2
       cases Result.ok_injective hs2
-      simp only at h
+      dsimp only at h
       rw [← Result.ok_injective h] at accepted
       cases accepted
   | App a b | Lam a b | Pi a b =>
@@ -276,8 +276,9 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       (K := fun x y z => Result.ok (Sum.inl (({ self with dependencies := x, dependency_undo := y } :
         parse.Input), z))) hm2 hs2
     cases Result.ok_injective hk2
-    simp only at h
-    refine step self _ todo1.val t2.val e _ hcell rfl rfl rfl rfl rfl rfl (ms1.trans ms2) ?_
+    dsimp only at h
+    refine step self { self with dependencies := w2, dependency_undo := u2 } todo1.val t2.val e _ hcell
+      rfl rfl rfl rfl rfl rfl (ms1.trans ms2) ?_
       (by simp [nodeConsts]) ?_ (ih t2 _ h accepted wf hcells)
     · intro u hu
       rcases nx2 u hu with hu | rfl
@@ -315,8 +316,9 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
     cases Result.ok_injective hk3
     simp only at hs2
     cases Result.ok_injective hs2
-    simp only at h
-    refine step self _ todo1.val t3.val e _ hcell rfl rfl rfl rfl rfl rfl ((ms1.trans ms2).trans ms3) ?_
+    dsimp only at h
+    refine step self { self with dependencies := w3, dependency_undo := u3 } todo1.val t3.val e _ hcell
+      rfl rfl rfl rfl rfl rfl ((ms1.trans ms2).trans ms3) ?_
       (by simp [nodeConsts]) ?_ (ih t3 _ h accepted wf hcells)
     · intro u hu
       rcases nx3 u hu with hu | rfl
@@ -346,16 +348,16 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases Result.ok_injective hs1
       simp only at hs2
       cases Result.ok_injective hs2
-      simp only at h
-      refine step self _ todo1.val t1.val e _ hcell rfl rfl rfl rfl rfl rfl ms1 ?_ ?_ ?_
-        (ih t1 _ h accepted wf hcells)
+      dsimp only at h
+      refine step self { self with dependencies := nm1, dependency_undo := v } todo1.val todo3.val e _ hcell
+        rfl rfl rfl rfl rfl rfl ms1 ?_ ?_ ?_ (ih todo3 _ h accepted wf hcells)
       · intro u hu
         rcases nx1 u hu with hu | rfl
         · exact .inl hu
         · exact .inr (by simp [nodeChildren])
       · simp only [nodeConsts, List.mem_singleton]
         rintro _ rfl
-        exact (declared_congr (inp' := { self with dependencies := w1, dependency_undo := u1 }) rfl rfl).mp ⟨d, hr⟩
+        exact (declared_congr (inp' := { self with dependencies := nm1, dependency_undo := v }) rfl rfl).mp ⟨d, hr⟩
       · simp only [nodeChildren, List.mem_singleton]
         rintro _ rfl
         exact mk1
@@ -363,7 +365,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases Result.ok_injective hs1
       simp only at hs2
       cases Result.ok_injective hs2
-      simp only at h
+      dsimp only at h
       rw [← Result.ok_injective h] at accepted
       cases accepted
   | Nat =>
@@ -378,7 +380,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases Result.ok_injective hs1
       simp only at hs2
       cases Result.ok_injective hs2
-      simp only at h
+      dsimp only at h
       exact step self self todo1.val todo1.val e _ hcell rfl rfl rfl rfl rfl ⟨rfl, hr⟩ (MarkStep.refl _ _)
         (fun u hu => .inl hu) (by simp [nodeConsts]) (by simp [nodeChildren])
         (ih todo1 self h accepted wf hcells)
@@ -386,7 +388,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases Result.ok_injective hs1
       simp only at hs2
       cases Result.ok_injective hs2
-      simp only at h
+      dsimp only at h
       rw [← Result.ok_injective h] at accepted
       cases accepted
   | Str =>
@@ -399,15 +401,16 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
       cases Result.ok_injective hs1
       simp only at hs2
       cases Result.ok_injective hs2
-      simp only at h
-      exact step self _ todo1.val todo1.val e _ hcell rfl rfl rfl rfl rfl ⟨_, hsl, rfl⟩ (MarkStep.refl _ _)
+      dsimp only at h
+      exact step self { self with string_package := bb } todo1.val todo1.val e _ hcell rfl rfl rfl rfl rfl
+        ⟨_, hsl, rfl⟩ (MarkStep.refl _ _)
         (fun u hu => .inl hu) (by simp [nodeConsts]) (by simp [nodeChildren])
         (ih todo1 _ h accepted wf hcells)
     | Err e1 =>
       cases Result.ok_injective hs1
       simp only at hs2
       cases Result.ok_injective hs2
-      simp only at h
+      dsimp only at h
       rw [← Result.ok_injective h] at accepted
       cases accepted
   | Bound j | Free j | «Sort» j =>
@@ -415,7 +418,7 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
     cases Result.ok_injective hs1
     simp only at hs2
     cases Result.ok_injective hs2
-    simp only at h
+    dsimp only at h
     exact step self self todo1.val todo1.val e _ hcell rfl rfl rfl rfl rfl rfl (MarkStep.refl _ _)
       (fun u hu => .inl hu) (by simp [nodeConsts]) (by simp [nodeChildren])
       (ih todo1 self h accepted wf hcells)
