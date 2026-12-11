@@ -1562,7 +1562,8 @@ theorem check_block_closed_sound {s : parse.Input} {rows : U32 → Option env.De
     (hcall : inductive.check_block_closed s inds ctors .Generated = .ok (.Ok ())) :
     (∀ ind ∈ inds.val, TermClosed s.t ind.d.ty) ∧
     (∀ ct ∈ ctors.val, TermClosed s.t ct.d.ty) := by
-  sorry
+  obtain ⟨indsClosed, ctorsClosed, _⟩ := check_block_closed_ok hp.terms.store hcall
+  exact ⟨indsClosed, ctorsClosed⟩
 
 /-! ### S0 literal check keeps the input up to its string-package flag
 
@@ -5532,26 +5533,38 @@ private theorem rule_checker_verdicts_from {inp out : parse.Input}
   obtain ⟨verdicts, key⟩ := recursor_rules_preserve_types_verdict_fields checkedBody
   exact (VerdictsFrom.of_eq _ verdicts key).trans (selected.trans (stage_store_from select).2)
 
-private theorem recursorCheckerPhys {rows : U32 → Option env.Decl} {s : parse.Input}
+private theorem checker_with_safety_phys {rows : U32 → Option env.Decl}
+    {t : term.Terms} {ev : env.Environment} {context : alloc.sync.Arc synthetic.Context}
     {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
-    (phys : RepPhysFailed s rows) (ctx : ContextNamesIn s.context s.env.names)
-    (store : StorePhysOK st s.t.scope s.env.names)
-    (paramsIn : ∀ p ∈ params.val, p.val < arenaLen s.env.names)
-    (call : check.Checker.with_safety s.t s.env (alloc.sync.Arc.deref s.context) st params unsafe_ = .ok ck) :
+    (terms : TermsPhysOK t) (termNames : TermNamesIn t ev.names)
+    (envRows : EnvRows ev rows) (envNames : EnvNamesIn rows (arenaLen ev.names))
+    (keys : NameKeysOK ev) (ctx : ContextNamesIn context ev.names)
+    (store : StorePhysOK st t.scope ev.names)
+    (paramsIn : ∀ p ∈ params.val, p.val < arenaLen ev.names)
+    (call : check.Checker.with_safety t ev (alloc.sync.Arc.deref context) st params unsafe_ = .ok ck) :
     EnginePhysOK rows ck.en := by
   unfold check.Checker.with_safety at call
   obtain ⟨selected, localContext, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
   obtain ⟨en, opened, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
   cases Result.ok_injective call
-  have store' : StorePhysOK selected s.t.scope s.env.names := by
+  have store' : StorePhysOK selected t.scope ev.names := by
     unfold nbe.Store.new_local_context at localContext
     obtain ⟨_, _, localContext⟩ := Leap.Refinement.Fixpoint.bind_eq_ok localContext
     obtain ⟨_, _, localContext⟩ := Leap.Refinement.Fixpoint.bind_eq_ok localContext
     obtain ⟨_, _, localContext⟩ := Leap.Refinement.Fixpoint.bind_eq_ok localContext
     cases Result.ok_injective localContext
     exact ⟨⟨store.termsIn.1, store.termsIn.2⟩, ⟨store.names.lvlNames, store.names.valNames⟩⟩
-  exact engine_new_phys_ok phys.terms phys.termNames phys.envRows phys.envNames phys.keys
+  exact engine_new_phys_ok terms termNames envRows envNames keys
     ctx store' paramsIn (fun _ impossible => by cases impossible) opened
+
+private theorem recursorCheckerPhys {rows : U32 → Option env.Decl} {s : parse.Input}
+    {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    (phys : RepPhysFailed s rows) (ctx : ContextNamesIn s.context s.env.names)
+    (store : StorePhysOK st s.t.scope s.env.names)
+    (paramsIn : ∀ p ∈ params.val, p.val < arenaLen s.env.names)
+    (call : check.Checker.with_safety s.t s.env (alloc.sync.Arc.deref s.context) st params unsafe_ = .ok ck) :
+    EnginePhysOK rows ck.en :=
+  checker_with_safety_phys phys.terms phys.termNames phys.envRows phys.envNames phys.keys ctx store paramsIn call
 
 /-- S6.8c `check_recursor_rules`: stages `checks` via `stage_store` (`inductive.rs:1986`) and
 runs `recursor_rules_preserve_types_phys_frame` on one recursor, preserving `RepPhysFailed`,
@@ -12605,7 +12618,67 @@ theorem check_block_with_store_reply_accepted {reply : env.Environment → DeclM
       inductive.install_inductive_metadata input4 (alloc.vec.Vec.deref inds) recursive reflexive nested result
         (alloc.vec.Vec.deref idx) = .ok input5 ∧
       inductive.validate_all input5 used' = .ok (.Ok (), s') := by
-  sorry
+  unfold checkBlockWithStoreReply at hcall
+  dsimp only at hcall
+  obtain ⟨rClosed, closed, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases rClosed with
+  | Err _ => cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨⟨rLit, input1⟩, lit, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases rLit with
+    | Err _ => cases Result.ok_injective hcall
+    | Ok _ =>
+      obtain ⟨reserved, reserve, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      simp only [lift, bind_ok] at reserve
+      obtain ⟨rNames, names, reserve⟩ := Leap.Refinement.Fixpoint.bind_eq_ok reserve
+      cases rNames with
+      | Err _ =>
+        cases Result.ok_injective reserve
+        cases Result.ok_injective hcall
+      | Ok used =>
+        cases Result.ok_injective reserve
+        dsimp only at hcall
+        obtain ⟨first, index, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        obtain ⟨rMeta, metaCheck, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        cases rMeta <;> try (solve | cases Result.ok_injective hcall)
+        obtain ⟨rParams, params, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        cases rParams <;> try (solve | cases Result.ok_injective hcall)
+        obtain ⟨rNested, noNested, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        cases rNested <;> try (solve | cases Result.ok_injective hcall)
+        obtain ⟨⟨recnames, input3⟩, recs, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        obtain ⟨rRec, validRec, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        cases rRec <;> try (solve | cases Result.ok_injective hcall)
+        obtain ⟨⟨answer, input4, outChecks⟩, generate, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        cases answer with
+        | Err _ => cases Result.ok_injective hcall
+        | Ok package =>
+          obtain ⟨generated, recursive, reflexive, nested, result, idx⟩ := package
+          obtain ⟨iter, startIter, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨used', extend, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨input5, install, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨⟨answer, out⟩, validate, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          obtain ⟨mapped, map, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+          cases Result.ok_injective hcall
+          unfold core.result.Result.map_err at map
+          cases answer with
+          | Err _ =>
+            obtain ⟨_, _, map⟩ := Leap.Refinement.Fixpoint.bind_eq_ok map
+            cases Result.ok_injective map
+          | Ok _ =>
+            unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+              core.slice.Slice.iter at startIter
+            cases Result.ok_injective startIter
+            refine ⟨first, Array.to_slice (Std.Array.empty inductive.Rec), input1, input3, input4, input5,
+              used, used', recnames, generated, recursive, reflexive, nested, result, idx,
+              Layered.Check.vec_index_usize_val index, rfl, closed, lit, names, metaCheck, params, noNested, recs, validRec,
+              generate, ?_, install, validate⟩
+            intro n
+            have mem (set : NameSet) : set.Mem n ↔ SetMem set n := by
+              simp only [NameSet.Mem, SetMem, KernelModel.FiniteMap.lookup, Option.isSome_map,
+                List.find?_isSome, decide_eq_true_eq, List.mem_map]
+            rw [mem used', mem used]
+            have hn := check_block_with_store_loop_mem _ _ _ extend n
+            simpa only [sliceRest, List.drop_zero, alloc.vec.Vec.val, List.mem_map] using hn
 
 /-- m3-inductive §2.2 S0 (`inductive.rs:788-799`): the front checks of an accepted safe block, run on the package
 store taken from the represented input `s₁`, establish the empty-stage invariant and the front facts of
@@ -13024,6 +13097,37 @@ private theorem block_level_bound {s : parse.Input} {l : U32} {u : ULevel}
     (hw : ArenaWF s.t.u.levels) (h : DenotesLevel s l u) : l.val < arenaLen s.t.u.levels := by
   cases h <;> exact hw.some_lt ‹_›
 
+private theorem check_formers_and_domains_frame {ck ck' : check.Checker}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {np : Usize}
+    {params idx : alloc.vec.Vec U32} {res : U32}
+    {rows : U32 → Option env.Decl} (hp : EnginePhysOK rows ck.en)
+    (hinds : ∀ i ∈ inds.val, IndHandlesIn ck.en.t i)
+    (hctors : ∀ c ∈ ctors.val, CtorHandlesIn ck.en.t c)
+    (hrun : inductive.check_formers_and_domains ck inds ctors np (alloc.vec.Vec.new U32) =
+      .ok (.Ok (res, idx), ck', params)) :
+    CkStep rows ck ck' ∧ (∀ p ∈ params.val, p.val < termLen ck'.en.t.scope) ∧
+    res.val < arenaLen ck'.en.t.u.levels ∧ idx.val.length = inds.val.length ∧
+    (∀ l ∈ idx.val, l.val < arenaLen ck'.en.t.u.levels) := by
+  unfold inductive.check_formers_and_domains at hrun
+  obtain ⟨⟨r, mid, ps⟩, hfirst, hrun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrun
+  cases r with
+  | Err _ => cases Result.ok_injective hrun
+  | Ok answer =>
+    obtain ⟨hm, pre, env, psIn, levelsIn⟩ := check_type_formers_frame hp hinds
+      (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) hfirst
+    obtain ⟨⟨r, out⟩, hsecond, hrun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrun
+    cases r with
+    | Err _ => cases Result.ok_injective hrun
+    | Ok _ =>
+      cases Result.ok_injective hrun
+      obtain ⟨hz, pre', env'⟩ := check_ctor_param_domains_frame hm
+        (fun c hc => declHandlesIn_of_prefix (hctors c hc) hp.terms.terms hm.terms.terms pre)
+        (by simpa only [vec_deref_val] using psIn) hsecond
+      obtain ⟨hres, hlen, hl⟩ := levelsIn _ _ rfl
+      obtain ⟨ht, hu⟩ := terms_prefix_lens hm.terms.terms hz.terms.terms pre'
+      exact ⟨⟨hz, pre.trans pre', env'.trans env⟩, fun p h => (psIn p h).trans_le ht,
+        hres.trans_le hu, hlen, fun l h => (hl l h).trans_le hu⟩
+
 /-- S2 allocates the parameter universes and checks the formers. Its caller transports the
 submitted roots and the front's closedness over these local arena extensions. -/
 private theorem block_flat_formers_arenas {s₁ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -13037,7 +13141,104 @@ private theorem block_flat_formers_arenas {s₁ cur : parse.Input} {k : Model.K}
     (hstart : check.Checker.with_safety t cur.env cur.context store first.d.params false = .ok ck)
     (hrun : inductive.check_formers_and_domains ck inds ctors first.params (alloc.vec.Vec.new U32) =
       .ok (.Ok (res, idx), ck', params)) : ArenasExtend cur { cur with t := ck'.en.t } := by
-  sorry
+  have phys := hstage.phys
+  have nameBounds := (hinputs.1.1 first (List.mem_of_getElem? hinputs.2.1)).2.1.2.1
+  obtain ⟨terms, names, levelPrefix, _⟩ := terms_param_levels_frame phys.terms phys.termNames
+    (by simpa only [vec_deref_val] using nameBounds) hlevels
+  obtain ⟨scopeEq, _, _, _, _⟩ := (terms_param_levels_steps hlevels).ok
+    phys.terms.store phys.terms.levels phys.terms.inst
+  let route := SpellingRouteTotal.idle hstage.marks.views.current hstage.marks.views.localMap.1
+  let total := NameMapTotal.of_unpacked phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
+  have ctx := cached_context_names_in hstage.context phys.envRows phys.keys.tables total route
+  obtain ⟨selected, _, pick, storeShape⟩ := stage_store_fields hstore
+  have picked := storePhysOK_for_context hstage.store pick
+  have storePhys : StorePhysOK store t.scope cur.env.names := by
+    rw [scopeEq, storeShape]
+    exact ⟨⟨picked.termsIn.1, picked.termsIn.2⟩, ⟨picked.names.lvlNames, picked.names.valNames⟩⟩
+  have start := checker_with_safety_phys terms names phys.envRows phys.envNames phys.keys
+    ctx storePhys nameBounds hstart
+  obtain ⟨sameTerms, _, _⟩ := checker_with_safety_fields hstart
+  obtain ⟨step, _⟩ := check_formers_and_domains_frame start
+    (fun i hi => sameTerms.symm ▸ declHandlesIn_of_prefix (hinputs.1.1 i hi).1 phys.terms terms levelPrefix)
+    (fun c hc => sameTerms.symm ▸ declHandlesIn_of_prefix (hinputs.1.2 c hc).1 phys.terms terms levelPrefix)
+    hrun
+  exact arenasExtend_terms_of_prefix phys.terms step.1.terms.terms
+    (levelPrefix.trans (sameTerms ▸ step.2.1))
+
+private theorem checker_continuing_phys {rows : U32 → Option env.Decl} {s : parse.Input}
+    {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    {locals : alloc.vec.Vec (U32 × Option U32)} {lbs : alloc.vec.Vec (U32 × U32)}
+    (phys : RepPhysFailed s rows) (ctx : ContextNamesIn s.context s.env.names)
+    (store : StorePhysOK st s.t.scope s.env.names)
+    (paramsIn : ∀ p ∈ params.val, p.val < arenaLen s.env.names)
+    (hlocals : LocalsIn locals s.t.scope)
+    (call : check.Checker.continuing s.t s.env (alloc.sync.Arc.deref s.context) st params unsafe_
+      locals lbs = .ok ck) : EnginePhysOK rows ck.en := by
+  unfold check.Checker.continuing at call
+  obtain ⟨en, new, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨en', init, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  cases Result.ok_injective call
+  unfold nbe.Engine.initialize_locals at init
+  iterate 2 obtain ⟨_, _, init⟩ := Leap.Refinement.Fixpoint.bind_eq_ok init
+  cases Result.ok_injective init
+  obtain ⟨same, _⟩ := Layered.Check.engine_new_fields new
+  have hp := engine_new_phys_ok phys.terms phys.termNames phys.envRows phys.envNames phys.keys
+    ctx store paramsIn (fun _ impossible => by cases impossible) new
+  exact ⟨{ hp.terms with locals := same.symm ▸ hlocals },
+    ⟨hp.names.tNames, hp.names.storeNames, hp.names.envRows, hp.names.envNames, hp.names.keys,
+      hp.names.known, hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩⟩
+
+private theorem block_flat_continuing_phys {s₁ cur : parse.Input} {k : Model.K}
+    {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {prev ck : check.Checker}
+    {store rest : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {first : inductive.Ind} (hstage : BlockStageInv s₁ k g ctr ds cur prev.en.s)
+    (hinputs : BlockStageSafeInputs cur inds ctors first)
+    (hlocals : LocalsIn prev.en.locals cur.t.scope)
+    (hstore : parse.Input.stage_store cur prev.en.s cur.context = .ok (store, rest))
+    (hstart : check.Checker.continuing cur.t cur.env cur.context store first.d.params false
+      prev.en.locals prev.en.local_binders = .ok ck) :
+    EnginePhysOK (rowsAfter g.rows ds) ck.en := by
+  let phys := hstage.phys
+  let route := SpellingRouteTotal.idle hstage.marks.views.current hstage.marks.views.localMap.1
+  let total := NameMapTotal.of_unpacked phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
+  have ctx := cached_context_names_in hstage.context phys.envRows phys.keys.tables total route
+  obtain ⟨selected, _, pick, storeShape⟩ := stage_store_fields hstore
+  have picked := storePhysOK_for_context hstage.store pick
+  have storePhys : StorePhysOK store cur.t.scope cur.env.names := by
+    rw [storeShape]
+    exact ⟨⟨picked.termsIn.1, picked.termsIn.2⟩, ⟨picked.names.lvlNames, picked.names.valNames⟩⟩
+  have paramsIn := (hinputs.1.1 first (List.mem_of_getElem? hinputs.2.1)).2.1.2.1
+  exact checker_continuing_phys phys ctx storePhys paramsIn hlocals hstart
+
+private theorem declare_constructors_keeps_arenas {s out : parse.Input}
+    {ctors : Slice inductive.Ctor} {np : Usize}
+    {rows : U32 → Option env.Decl} (hrows : EnvRows s.env rows)
+    (call : inductive.declare_constructors s ctors np = .ok (.Ok (), out)) :
+    out.t = s.t ∧ out.env.names = s.env.names ∧ out.env.name_keys = s.env.name_keys := by
+  have work : ∀ (it : core.slice.iter.Iter inductive.Ctor) (inp fin : parse.Input),
+      inductive.declare_constructors_loop it inp np = .ok (.Ok (), fin) →
+      ∀ rs, EnvRows inp.env rs →
+      fin.t = inp.t ∧ fin.env.names = inp.env.names ∧ fin.env.name_keys = inp.env.name_keys := by
+    partial_induct inductive.declare_constructors_loop
+    intro loop ih it inp fin run rs rowsOK
+    obtain ⟨⟨next, tail⟩, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    cases next with
+    | none =>
+      cases Result.ok_injective run
+      exact ⟨rfl, rfl, rfl⟩
+    | some c =>
+      obtain ⟨_, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+      obtain ⟨⟨r, mid⟩, hdecl, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+      cases r with
+      | Err _ => cases Result.ok_injective run
+      | Ok _ =>
+        obtain ⟨_, midRows, hn, _, hk, _⟩ := env_insert_rows rowsOK (insert_decl_env hdecl)
+        obtain ⟨termEq, nameEq, keysEq⟩ := ih _ _ _ run _ midRows
+        have ht := congrArg parse.Input.t (insert_decl_frame hdecl).1
+        exact ⟨termEq.trans ht, nameEq.trans hn, keysEq.trans hk⟩
+  unfold inductive.declare_constructors at call
+  obtain ⟨it, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  exact work it s out run _ hrows
 
 /-- S4's positive check and constructor insertion extend S4's entry arenas. S5 reads the
 submitted roots and former result level there. -/
@@ -13059,7 +13260,54 @@ private theorem block_flat_ctors_arenas {s₁ cur out : parse.Input} {k : Model.
       res (alloc.vec.Vec.deref names) .Positive = .ok (.Ok (reflexive, shapes), ck'))
     (hdeclare : inductive.declare_constructors { cur with t := ck'.en.t } ctors first.params =
       .ok (.Ok (), out)) : ArenasExtend cur out := by
-  sorry
+  have hp := block_flat_continuing_phys hstage hinputs hlocals hstore hstart
+  obtain ⟨same, _, _⟩ := checker_continuing_fields hstart
+  obtain ⟨finish, pre, _, _⟩ := check_ctors_phys_frame hp
+    (same.symm ▸ hstage.phys.envHandles)
+    (by simpa only [same] using fun c hc => (hinputs.1.2 c hc).1)
+    (by simpa only [same] using fun i hi => (hinputs.1.1 i hi).1)
+    (by simpa only [vec_deref_val, same] using hparamBounds)
+    (by simpa only [vec_deref_val, same] using hlevelBounds)
+    (same.symm ▸ hresultBounds) hrun
+  have extend := arenasExtend_terms_of_prefix (s := cur) hstage.phys.terms finish.terms.terms (same ▸ pre)
+  obtain ⟨terms, names, keys⟩ := declare_constructors_keeps_arenas
+    (s := { cur with t := ck'.en.t }) hstage.phys.envRows hdeclare
+  change out.t = ck'.en.t at terms
+  change out.env.names = cur.env.names at names
+  change out.env.name_keys = cur.env.name_keys at keys
+  simpa only [ArenasExtend, NamesPrefix, terms, names, keys] using extend
+
+private theorem elim_universe_arenas {s : parse.Input} {ps recps : alloc.vec.Vec U32}
+    {onlyProp : Bool} {t : term.Terms} {ev : env.Environment} {elim : U32}
+    (ht : TermsPhysOK s.t) (hnt : NameTablesOK s.env) (compact : s.env.compact_name_intern = none)
+    (h : (if onlyProp then Result.ok (s.t, s.env, ps, 0#u32) else do
+      let (n, env') ← inductive.fresh_universe s.env (alloc.vec.Vec.deref ps)
+      let recps' ← alloc.vec.Vec.insert ps 0#usize n
+      let (elim', t') ← term.Terms.level s.t (.Param n)
+      Result.ok (t', env', recps', elim')) = .ok (t, ev, recps, elim)) :
+    ArenasExtend s { s with t, env := ev } := by
+  split at h
+  · cases Result.ok_injective h
+    exact arenasExtend_terms_of_prefix ht ht (Layered.Check.TermsPrefix.refl _)
+  · obtain ⟨⟨n, ev'⟩, fresh, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨⟨_, t'⟩, level, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨tables, _, _, keys⟩ := fresh_universe_spell hnt compact fresh
+    obtain ⟨_, names⟩ := (fresh_universe_interns fresh).2.2.1 hnt.1
+    obtain ⟨eq, _, levels, _, grow, _⟩ := terms_level_ok ht.store ht.levels ht.inst level
+    have sc : t.scope = s.t.scope := by simpa only using congrArg (fun x : term.Terms => x.scope) eq
+    have pre : TermsPrefix s.t t := by
+      constructor
+      all_goals first
+        | exact arenaVals_prefix_of_extends ht.levels.mem levels.mem grow
+        | rw [sc]
+    exact ⟨pre, ⟨arenaVals_prefix_of_extends hnt.1 tables.1 names,
+      arenaVals_prefix_of_extends hnt.2.1 tables.2.1 keys⟩,
+      by
+        change TermArenasExtend s.t.scope t.scope
+        rw [sc]
+        exact TermArenasExtend.refl _, grow, names, keys⟩
 
 /-- S5's checker and optional elimination-universe allocation extend S5's entry arenas. S6
 reads the submitted roots and the reserved primary recursor heads there. -/
@@ -13084,7 +13332,15 @@ private theorem block_flat_elim_arenas {s₁ cur : parse.Input} {k : Model.K} {g
           let (elim', t') ← term.Terms.level ck'.en.t (.Param n)
           Result.ok (t', env', recps', elim')) = .ok (t, ev, recps, elim)) :
     ArenasExtend cur { cur with t, env := ev } := by
-  sorry
+  have hp := block_flat_continuing_phys hstage hinputs hlocals hstore hstart
+  obtain ⟨same, _, _⟩ := checker_continuing_fields hstart
+  obtain ⟨finish, pre, _⟩ := eliminates_only_into_prop_phys_frame hp
+    (by simpa only [same] using fun i hi => (hinputs.1.1 i hi).1)
+    (by simpa only [same] using fun c hc => (hinputs.1.2 c hc).1)
+    (by simpa only [vec_deref_val, same] using hparamBounds)
+    (same.symm ▸ hresultBounds) hrun
+  have extend := arenasExtend_terms_of_prefix (s := cur) hstage.phys.terms finish.terms.terms (same ▸ pre)
+  exact extend.trans (elim_universe_arenas finish.terms.terms hstage.phys.keys.tables hstage.phys.compactNone huniv)
 
 
 private theorem block_flat_k_value {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
