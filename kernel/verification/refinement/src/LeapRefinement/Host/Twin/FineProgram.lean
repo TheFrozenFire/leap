@@ -11,7 +11,7 @@ interpretation of the cut keys (`Twin.fineImpl`), or the call lifted whole where
 noncomputable section
 namespace Leap.Statement
 
-open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence
+open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Leap.EndStatement
 open Leap.Host.Generated (PageRecordKind)
 
 /-- A pool's work. -/

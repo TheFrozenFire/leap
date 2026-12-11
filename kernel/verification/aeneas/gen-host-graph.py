@@ -1647,15 +1647,15 @@ pure site. -/
 noncomputable section
 namespace Leap.Statement
 
-open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence
+open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Leap.EndStatement
 open Leap.Host.Generated (PageRecordKind)
 
 /-- A pool's work. -/
-def pureWorkRun (w : parse.Work) : Implementation pureSourceCall (parse.Work.run w) :=
+def pureWorkRun (w : parse.Work) : Implementation (σ := pureSignature) pureSourceCall (parse.Work.run w) :=
   {work}
 
 /-- A `catch_worker` closure. -/
-def pureCatchRun : (k : CatchKind) → (a : k.Arg) → Implementation pureSourceCall (k.source a)
+def pureCatchRun : (k : CatchKind) → (a : k.Arg) → Implementation (σ := pureSignature) pureSourceCall (k.source a)
   | .workerCursor, (s, o, _) => (BodyImplementation.mk (Leap.Host.Twin.Body.PureSource.workerRunCursor s o)
       (Leap.Host.Twin.Body.PureSource.workerRunCursor.recovers s o)).implementation
   | .workerShared, (s, o, _) => (BodyImplementation.mk (Leap.Host.Twin.Body.PureSource.workerRunShared s o)
@@ -1664,7 +1664,7 @@ def pureCatchRun : (k : CatchKind) → (a : k.Arg) → Implementation pureSource
 
 /-- A page cache's decode of a page. -/
 def pureDecodeUncached : (k : PageRecordKind) → (p : storage.page_cache.Pages k.Elem) → (i : Usize) →
-    Implementation pureSourceCall (storage.page_cache.Pages.decode_uncached k.record p i)
+    Implementation (σ := pureSignature) pureSourceCall (storage.page_cache.Pages.decode_uncached k.record p i)
 {decode}
 
 /-- The closures the pure host runs recursively. -/
@@ -1677,7 +1677,7 @@ def pureClosures : PureClosures where
   decodeUncached_recovers k p i := (pureDecodeUncached k p i).recovers
 
 /-- A session call's entry. -/
-def pureSessionImpl : (c : Call) → (args : SimpleArgs c) → Implementation pureSourceCall (sessionSourceCall c args)
+def pureSessionImpl : (c : Call) → (args : SimpleArgs c) → Implementation (σ := pureSignature) pureSourceCall (sessionSourceCall c args)
 {session_impl}
 
 /-- The pure program of the session interface. -/
@@ -1709,10 +1709,10 @@ import Layered.Host.PureM6
 noncomputable section
 namespace Leap.Statement
 
-open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Layered.Host Layered.Stateful
+open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Leap.EndStatement Layered.Host Layered.Stateful
 
 /-- A module call's entry. -/
-def pureM6Impl : (c : CallM6) → (args : SimpleArgsM6 c) → Implementation pureSourceCall (m6SourceCall c args)
+def pureM6Impl : (c : CallM6) → (args : SimpleArgsM6 c) → Implementation (σ := pureSignature) pureSourceCall (m6SourceCall c args)
 {chr(10).join(lines)}
 
 /-- The pure program of the multi-process call interface. -/
@@ -1735,7 +1735,7 @@ def emit_fine_programs(text, path, source_modules, names):
     body = "\n\n".join(blocks)
     for n in names:
         body = body.replace(n, "fine" + n[len("pure"):])
-    body = (body.replace("Implementation pureSourceCall", "Implementation Leap.Host.Generated.sourceCall")
+    body = (body.replace("Implementation (σ := pureSignature) pureSourceCall", "Implementation Leap.Host.Generated.sourceCall")
             .replace("(BodyImplementation.mk ", "Leap.Host.Twin.fineImpl (BodyImplementation.mk ")
             .replace(").implementation", ")").replace("pure core", "fine expansion"))
     opens = next(l for l in text.splitlines() if l.startswith("open Aeneas"))

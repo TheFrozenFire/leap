@@ -9,7 +9,7 @@ interpretation of the cut keys (`Twin.fineImpl`), or the call lifted whole where
 noncomputable section
 namespace Leap.Statement
 
-open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Layered.Host Layered.Stateful
+open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Leap.EndStatement Layered.Host Layered.Stateful
 open Leap.Host.Generated (PageRecordKind)
 
 /-- A module call's entry. -/

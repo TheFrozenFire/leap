@@ -11,15 +11,15 @@ pure site. -/
 noncomputable section
 namespace Leap.Statement
 
-open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence
+open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Leap.EndStatement
 open Leap.Host.Generated (PageRecordKind)
 
 /-- A pool's work. -/
-def pureWorkRun (w : parse.Work) : Implementation pureSourceCall (parse.Work.run w) :=
+def pureWorkRun (w : parse.Work) : Implementation (σ := pureSignature) pureSourceCall (parse.Work.run w) :=
   (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Work.run w) (Leap.Host.Twin.Body.Kernel.parse.Work.run.recovers w)).implementation
 
 /-- A `catch_worker` closure. -/
-def pureCatchRun : (k : CatchKind) → (a : k.Arg) → Implementation pureSourceCall (k.source a)
+def pureCatchRun : (k : CatchKind) → (a : k.Arg) → Implementation (σ := pureSignature) pureSourceCall (k.source a)
   | .workerCursor, (s, o, _) => (BodyImplementation.mk (Leap.Host.Twin.Body.PureSource.workerRunCursor s o)
       (Leap.Host.Twin.Body.PureSource.workerRunCursor.recovers s o)).implementation
   | .workerShared, (s, o, _) => (BodyImplementation.mk (Leap.Host.Twin.Body.PureSource.workerRunShared s o)
@@ -28,7 +28,7 @@ def pureCatchRun : (k : CatchKind) → (a : k.Arg) → Implementation pureSource
 
 /-- A page cache's decode of a page. -/
 def pureDecodeUncached : (k : PageRecordKind) → (p : storage.page_cache.Pages k.Elem) → (i : Usize) →
-    Implementation pureSourceCall (storage.page_cache.Pages.decode_uncached k.record p i)
+    Implementation (σ := pureSignature) pureSourceCall (storage.page_cache.Pages.decode_uncached k.record p i)
   | .ArrayU322, p, i => (BodyImplementation.mk (Leap.Host.Twin.Body.PureSource.decodeUncached_ArrayU322 p i) (Leap.Host.Twin.Body.PureSource.decodeUncached_ArrayU322.recovers p i)).implementation
   | .PairArcStrU32, p, i => (BodyImplementation.mk (Leap.Host.Twin.Body.PureSource.decodeUncached_PairArcStrU32 p i) (Leap.Host.Twin.Body.PureSource.decodeUncached_PairArcStrU32.recovers p i)).implementation
   | .PairNameKeyU32, p, i => (BodyImplementation.mk (Leap.Host.Twin.Body.PureSource.decodeUncached_PairNameKeyU32 p i) (Leap.Host.Twin.Body.PureSource.decodeUncached_PairNameKeyU32.recovers p i)).implementation
@@ -60,7 +60,7 @@ def pureClosures : PureClosures where
   decodeUncached_recovers k p i := (pureDecodeUncached k p i).recovers
 
 /-- A session call's entry. -/
-def pureSessionImpl : (c : Call) → (args : SimpleArgs c) → Implementation pureSourceCall (sessionSourceCall c args)
+def pureSessionImpl : (c : Call) → (args : SimpleArgs c) → Implementation (σ := pureSignature) pureSourceCall (sessionSourceCall c args)
   | .newInput threads, () => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.new threads) (Leap.Host.Twin.Body.Kernel.parse.Input.new.recovers threads)).implementation
   | .strName _ pfx s, ⟨inp, h⟩ => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.str_name inp pfx (utf8Slice s h)) (Leap.Host.Twin.Body.Kernel.parse.Input.str_name.recovers inp pfx (utf8Slice s h))).implementation
   | .numName _ pfx k, inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.num_name inp pfx k) (Leap.Host.Twin.Body.Kernel.parse.Input.num_name.recovers inp pfx k)).implementation

@@ -7,10 +7,10 @@ import Layered.Host.PureM6
 noncomputable section
 namespace Leap.Statement
 
-open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Layered.Host Layered.Stateful
+open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Leap.EndStatement Layered.Host Layered.Stateful
 
 /-- A module call's entry. -/
-def pureM6Impl : (c : CallM6) → (args : SimpleArgsM6 c) → Implementation pureSourceCall (m6SourceCall c args)
+def pureM6Impl : (c : CallM6) → (args : SimpleArgsM6 c) → Implementation (σ := pureSignature) pureSourceCall (m6SourceCall c args)
   | .session c, args => pureSessionImpl c args.down
   | .newRoot threads, _ => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.new_root threads) (Leap.Host.Twin.Body.Kernel.parse.Input.new_root.recovers threads)).implementation
   | .nameNativeModule _ idx nm, args => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.views.Input.name_native_module args.down.val idx (stringToStr nm args.down.property)) (Leap.Host.Twin.Body.Kernel.parse.views.Input.name_native_module.recovers args.down.val idx (stringToStr nm args.down.property))).implementation
