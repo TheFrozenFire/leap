@@ -20,7 +20,7 @@ use std::{
     io::{self, BufWriter, Seek, Write},
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 #[path = "snapshot/decode.rs"]
@@ -111,6 +111,11 @@ pub(crate) type Backing = flat::Backing;
 
 const BOOTSTRAP_SOURCE: (u64, u64) = (0, 0);
 
+/// Process-wide lock serializing the file-producing region of [`write_bootstrap`],
+/// preventing another call in the same process from creating, writing, renaming, or removing
+/// a path that aliases an active staging file.
+static STAGING_LOCK: Mutex<()> = Mutex::new(());
+
 /// Save the committed dependency replay at `destination`.
 /// `input` is a fresh kernel populated by importing `sections` in order.
 /// Each section is identified by its caller module index and content hash.
@@ -125,7 +130,13 @@ pub fn write_bootstrap(
         Ok(registry) => registry,
         Err(error) => return Err(thaw::refused(&error.to_string())),
     };
-    write_staged(destination, input, &registry, BOOTSTRAP_SOURCE)?.rename(destination)
+    let guard = STAGING_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let result = match write_staged(destination, input, &registry, BOOTSTRAP_SOURCE) {
+        Ok(staged) => staged.rename(destination),
+        Err(error) => Err(error),
+    };
+    crate::storage::page_cache::unlock(guard);
+    result
 }
 
 /// Load a recorded dependency replay from its immutable mapping and check its
@@ -1029,5 +1040,100 @@ mod tests {
         assert!(!frozen.verdicts.1.is_empty() && frozen.verdicts.1.values().all(|&v| v));
         let thawed = thaw(&frozen, NonZeroUsize::MIN);
         assert!(!thawed.pooled_verdicts(frozen.verdicts.0).contains_key(&modulo));
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("leap-staging-lock-{tag}-{}-{n}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Deterministic regression for the same-process staging-path aliasing race:
+    /// writer A writes `dest_a` (staging at `dest_a.<pid>.tmp`) while writer B targets
+    /// `dest_b = dest_a.<pid>.tmp`. `STAGING_LOCK` prevents B from publishing onto A's
+    /// staging path before A's rename completes, so each destination receives its own image.
+    #[test]
+    fn write_bootstrap_serializes_aliased_staging_path() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc;
+
+        let dir = TempDir::new("alias");
+        let dest_a = dir.0.join("base");
+        let dest_b = dir.0.join(format!("base.{}.tmp", std::process::id()));
+        let tc_a: Digest = [0x11; 32];
+        let tc_b: Digest = [0x22; 32];
+
+        let input_a = Input::new(NonZeroUsize::MIN);
+        let reg_a = encode_bootstrap_registry(&input_a, &[], tc_a).unwrap();
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let b_finished = Arc::new(AtomicBool::new(false));
+        let b_finished_worker = Arc::clone(&b_finished);
+        let dest_b_worker = dest_b.clone();
+
+        // Hold STAGING_LOCK to pin writer A in the window between Staged::create and Staged::rename.
+        let guard = STAGING_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let staged_a = write_staged(&dest_a, &input_a, &reg_a, BOOTSTRAP_SOURCE).unwrap();
+        assert!(dest_b.exists(), "writer A's staging file is at dest_b");
+
+        let handle = std::thread::spawn(move || {
+            let input_b = Input::new(NonZeroUsize::MIN);
+            entered_tx.send(()).unwrap();
+            write_bootstrap(&input_b, &dest_b_worker, &[], tc_b).unwrap();
+            b_finished_worker.store(true, Ordering::SeqCst);
+        });
+
+        // Wait until B has reached write_bootstrap, then yield to confirm B is blocked on STAGING_LOCK
+        // and cannot replace A's staging file at dest_b before A renames it to dest_a.
+        entered_rx.recv().unwrap();
+        for _ in 0..32 {
+            std::thread::yield_now();
+        }
+        assert!(!b_finished.load(Ordering::SeqCst), "writer B must wait for STAGING_LOCK before publishing onto dest_b");
+
+        staged_a.rename(&dest_a).unwrap();
+        crate::storage::page_cache::unlock(guard);
+        handle.join().unwrap();
+        assert!(b_finished.load(Ordering::SeqCst));
+
+        // Verify each destination holds its own writer's bytes, not the other's.
+        let bytes_a = fs::read(&dest_a).unwrap();
+        let bytes_b = fs::read(&dest_b).unwrap();
+        assert!(load_bootstrap_mapped(flat::owned(&bytes_a), &[], tc_a, NonZeroUsize::MIN).is_ok());
+        assert!(load_bootstrap_mapped(flat::owned(&bytes_a), &[], tc_b, NonZeroUsize::MIN).is_err());
+        assert!(load_bootstrap_mapped(flat::owned(&bytes_b), &[], tc_b, NonZeroUsize::MIN).is_ok());
+        assert!(load_bootstrap_mapped(flat::owned(&bytes_b), &[], tc_a, NonZeroUsize::MIN).is_err());
+    }
+
+    /// A panic while `STAGING_LOCK` is held poisons the mutex, and a subsequent `write_bootstrap`
+    /// recovers via `PoisonError::into_inner` rather than panicking.
+    #[test]
+    fn write_bootstrap_recovers_from_poisoned_staging_lock() {
+        let _ = std::thread::spawn(|| {
+            let _guard = STAGING_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+            panic!("intentional poison");
+        })
+        .join();
+
+        let dir = TempDir::new("poison");
+        let dest = dir.0.join("base");
+        let tc: Digest = [0x33; 32];
+        let input = Input::new(NonZeroUsize::MIN);
+        write_bootstrap(&input, &dest, &[], tc).unwrap();
+        let bytes = fs::read(&dest).unwrap();
+        assert!(load_bootstrap_mapped(flat::owned(&bytes), &[], tc, NonZeroUsize::MIN).is_ok());
     }
 }
