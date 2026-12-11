@@ -1,3 +1,5 @@
+import LeapRefinement.Host.Twin.Bodies.L014_0
+import LeapRefinement.Host.PureRun
 import Layered.Nbe.Physical.Contracts
 
 /-!
@@ -420,5 +422,156 @@ theorem step_step {W : World} {fs : Proof.Core.Functions}
   | «Sort» _ | Nat _ | Str _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G, EnginePost.refl hinv, trivial⟩
+
+open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+
+/-- The twin's pure member of `nbe.Engine.step`. -/
+private noncomputable abbrev stepMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.step.member
+
+set_option maxRecDepth 100000 in
+/-- `step_step` over the twin's pure member. `guarded` is replayed by hand: its true branch is
+`of_control` then `of_fail_depth_limit`, its false branch `of_control`, the `step.closure` call at
+`step.closure…call_once.index`, then `of_control` again. `charge_probe` enters through `charge_probe_specP`, since
+it reaches the poll and so has no source equation. -/
+theorem step_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hStepC : ∀ q, AllReplies (LegalReply cl own) q →
+      StepClosureSpec W (fun x1 x2 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index) q (x1, x2))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      StepSpec W (fun en v whnfFlag =>
+        atCursor (fun x => (stepMember x).evalWith cc (stepMember x).entry) q (en, v, whnfFlag)) := by
+  intro q hleg G Δ en en' v whnfFlag a r hinv hread hbel hallow h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [stepMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.step.member.eq_body] at h
+  obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
+  obtain ⟨v2, hv2, h⟩ := bind_lift_ok h
+  obtain ⟨slot, hget, hslVal, hsv⟩ := view_val_spec hvw hv2
+  cases v2 with
+  | Neutral head sp =>
+    dsimp only at h
+    obtain ⟨i0, hi0, h⟩ := bind_lift_ok h
+    obtain ⟨s, hs, h⟩ := bind_lift_ok h
+    have hi0v : i0.val = v.val := by
+      rw [← Result.ok_injective hi0]; exact cast_u32_usize_val v
+    have hsEq : s = slot := by
+      have hg := vec_index_usize_eq hs
+      rw [hi0v, hget] at hg
+      exact (Option.some.inj hg).symm
+    by_cases hn : s.3.bv = 4294967295#32
+    · replace h := (evalWith_dite_pos (p := (s.3.bv = 4294967295#32)) hn).symm.trans h
+      obtain ⟨⟨r0, self1⟩, q2, hcpT, h⟩ := bind_body_ok h
+      have hp1 : EnginePost W G Δ en self1 G :=
+        charge_probe_specP (q := q) hinv hleg (bodyAt_of hcpT)
+      have hq2 : AllReplies (LegalReply cl own) q2 := by
+        obtain ⟨u, rfl⟩ := body_prefix _ _ hcpT; exact allReplies_suffix hleg
+      dsimp only at h
+      cases r0 with
+      | Err e0 =>
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G, hp1, FailureIn.of_plain (charge_probe_errP hleg (bodyAt_of hcpT))⟩
+      | Ok _ =>
+        obtain ⟨⟨r1, guarded⟩, q3, guardRun, afterGuard⟩ := MBody.evalWith_bind_ok h
+        have hstepRes : StepResult W G Δ self1 guarded v a r1 := by
+          obtain ⟨added, _, guardRun⟩ := bind_lift_ok guardRun
+          by_cases limit : added > self1.depth_limit
+          · replace guardRun := (evalWith_dite_pos limit).symm.trans guardRun
+            obtain ⟨out, _⟩ := MBody.evalWith_lift_ok guardRun
+            obtain ⟨depth, _, out⟩ := bind_eq_ok out
+            obtain ⟨⟨failure, _⟩, failed, out⟩ := bind_eq_ok out
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective out)
+            have hp0 : EnginePost W G Δ self1 { self1 with depth := depth } G :=
+              hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
+            exact ⟨G, hp0.trans (EnginePost.of_fail_depth_limit hp0.inv failed),
+              FailureIn.of_plain (fail_depth_limit_plain failed)⟩
+          · replace guardRun := (evalWith_dite_neg limit).symm.trans guardRun
+            obtain ⟨⟨result, afterCall⟩, _, callRun, guardRun⟩ := bind_call_ok guardRun
+            have hpA : EnginePost W G Δ self1 { self1 with depth := added } G :=
+              hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
+            obtain ⟨G2, hpB, hres⟩ := hStepC q2 hq2 hpA.inv (hp1.ext.vals v _ hsv)
+              (hread.mono hp1.ext) (hp1.sameD.symm ▸ hbel) hallow (atCursor_of callRun)
+            obtain ⟨out, _⟩ := MBody.evalWith_lift_ok guardRun
+            obtain ⟨depth, _, out⟩ := bind_eq_ok out
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective out)
+            have hpC : EnginePost W G2 Δ afterCall { afterCall with depth := depth } G2 :=
+              hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
+            refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
+            cases result with
+            | Err _ => receipt
+            | Ok _ => exact hres
+        obtain ⟨G3, hp3, hres3⟩ := hstepRes
+        have hp13 := hp1.trans hp3
+        cases r1 with
+        | Err _ =>
+          obtain ⟨out, _⟩ := MBody.evalWith_lift_ok afterGuard
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective out)
+          exact ⟨G3, hp13, hres3⟩
+        | Ok opt =>
+          have h := afterGuard
+          obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+          obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+          obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+          obtain ⟨_, hcast, h⟩ := bind_eq_ok h
+          cases Result.ok_injective hcast
+          obtain ⟨⟨s1, back⟩, hidx, h⟩ := bind_eq_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          have hi1Eq : i1 = STUCK_VAL := by rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm
+          subst hi1Eq
+          have hslot2 : ∃ sl2, guarded.s.vals.val[v.val]? = some sl2 := by
+            have hsv2 := hp13.ext.vals v _ hsv
+            unfold Rd.slotVal at hsv2
+            cases hg2 : guarded.s.vals.val[v.val]? with
+            | none => simp [hg2] at hsv2
+            | some sl2 => exact ⟨sl2, rfl⟩
+          obtain ⟨sl2, hget2⟩ := hslot2
+          have hiVal : (UScalar.cast .Usize v).val = v.val := cast_u32_usize_val v
+          obtain ⟨hs1Eq, rfl⟩ := vec_index_mut_usize_spec' (hiVal ▸ hget2) hidx
+          subst hs1Eq
+          have hvOrig2 : G3.handles.val v = G.handles.val v := hp13.ghost.vals v _ hsv
+          cases opt with
+          | none =>
+            unfold core.option.Option.map_or at hi2
+            have hi2Eq : i2 = STUCK_VAL := (Result.ok_injective hi2).symm
+            subst hi2Eq
+            have hp4 := hp3.inv.setRed hget2 (fun _ hneSt => absurd rfl hneSt)
+            exact ⟨G3, hp13.trans hp4, trivial⟩
+          | some out =>
+            unfold core.option.Option.map_or
+              nbe.Engine.step.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32
+              nbe.Engine.step.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32.call_once at hi2
+            have hi2Eq : i2 = out := (Result.ok_injective hi2).symm
+            subst hi2Eq
+            obtain ⟨b, hbR, hsc, hu, hev⟩ := hres3
+            have hp4 := hp3.inv.setRed hget2 (fun _ _ =>
+              ⟨a, b, hread.mono hp13.ext, hbR, hsc, hvOrig2.symm ▸ hu, hvOrig2.symm ▸ hev⟩)
+            exact ⟨G3, hp13.trans hp4, b, hbR.mono hp4.ext, hsc, hu, hev⟩
+    · replace h := (evalWith_dite_neg hn).symm.trans h
+      obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+      by_cases hst : s.3.bv = 4294967294#32
+      · rw [dite_eq_left hst] at h
+        have out : Result.ok (.Ok none, en) = Result.ok (r, en') := by simpa only [eq_rec_constant] using h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective out)
+        exact ⟨G, EnginePost.refl hinv, trivial⟩
+      · rw [dite_eq_right hst] at h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        have hneNone : s.red ≠ nbe.NONE := by
+          intro eq
+          apply hn
+          rw [eq, nbe_none_val]
+          rfl
+        have hneStuck : s.red ≠ STUCK_VAL := fun eq => hst (congrArg UScalar.bv eq)
+        obtain ⟨a0, b0, ha0, hb0, hsc0, hu0, hev0⟩ := hinv.cache.red v s (hsEq.symm ▸ hget) hneNone hneStuck
+        have haEq : a0 = a := Reads.functional ha0 hread
+        subst haEq
+        exact ⟨G, EnginePost.refl hinv, b0, hb0, hsc0, hu0, hev0⟩
+  | «Sort» _ | Nat _ | Str _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G, EnginePost.refl hinv, trivial⟩
+
 
 end Layered.Nbe.Physical
