@@ -606,7 +606,7 @@ theorem Body.expand_shown_inOp (b : Body σ R) (op : (k : σ.Site) → σ.Arg k 
   exact Next.shown_translate_first _ _ _
 
 /-- A lifted value expanded is the value lifted. -/
-theorem Body.expand_lift (v : Result R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
+theorem Body.expand_lift (v : Aeneas.Std.Result R) (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
     Body.SameHistories ((Body.lift (σ := σ) v).expand op) (Body.lift v) := by
   refine Body.SameHistories.of_map (ExpandFrame.caller (b := Body.lift (σ := σ) v) (op := op)) rfl ?_
   intro y
@@ -646,14 +646,14 @@ theorem Body.expand_read (k : σ.Site) (a : σ.Arg k)
       · intro _ _ _ _ h1
         cases h1
     | read k' a' r =>
-      refine ⟨0, _, .refl _, by simp only [Body.expand_shown_inOp, hnx, Next.shown, Shown.inFirst], ?_⟩
+      refine ⟨0, _, .refl _, by rw [Body.expand_shown_inOp, hnx]; rfl, ?_⟩
       intro _ _ res res' h1 h2 v
       cases h1
       rw [Body.expand_next_inOp, hnx] at h2
       cases h2
       rfl
     | _ =>
-      refine ⟨0, _, .refl _, by simp only [Body.expand_shown_inOp, hnx, Next.shown, Shown.inFirst], ?_⟩
+      refine ⟨0, _, .refl _, by rw [Body.expand_shown_inOp, hnx]; rfl, ?_⟩
       intro _ _ _ _ h1
       cases h1
   refine Body.SameHistories.of_simulation
@@ -725,7 +725,7 @@ theorem Body.expand_bind (b : Body σ α) (g : α → Body σ β)
     (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
     Body.SameHistories ((b.bind g).expand op) ((b.expand op).bind fun v => (g v).expand op) := by
   refine Body.SameHistories.of_map (Body.expandBindFrame b g op) rfl ?_
-  rintro (f | ⟨k, a, res, h⟩) | ⟨v, f | ⟨k, a, res, h⟩⟩
+  rintro ((f | ⟨k, a, res, h⟩) | ⟨v, (f | ⟨k, a, res, h⟩)⟩)
   · show ((b.bind g).expand op).next (.caller (Sum.inl f)) = _
     rw [Body.expand_next_caller, Body.bind_next_inl, Body.bind_next_inl, Body.expand_next_caller]
     cases b.next f <;> rfl
@@ -743,9 +743,7 @@ theorem Body.expand_bind (b : Body σ α) (g : α → Body σ β)
 theorem Body.expand_dite (c : Prop) [Decidable c] (t : c → Body σ R) (e : ¬c → Body σ R)
     (op : (k : σ.Site) → σ.Arg k → Body Generated.signature (σ.Reply k)) :
     (dite c t e).expand op = dite c (fun h => (t h).expand op) (fun h => (e h).expand op) := by
-  by_cases h : c
-  · rw [dif_pos h, dif_pos h]
-  · rw [dif_neg h, dif_neg h]
+  by_cases h : c <;> simp only [h, ↓reduceDIte]
 
 end Expand
 
@@ -753,7 +751,7 @@ theorem Body.SameHistories.dite {c : Prop} [Decidable c] {t t' : c → Body Gene
     {e e' : ¬c → Body Generated.signature α} (ht : ∀ h, Body.SameHistories (t h) (t' h))
     (he : ∀ h, Body.SameHistories (e h) (e' h)) : Body.SameHistories (dite c t e) (dite c t' e') := by
   by_cases h : c
-  · rw [dif_pos h, dif_pos h]; exact ht h
-  · rw [dif_neg h, dif_neg h]; exact he h
+  · simp only [h, ↓reduceDIte]; exact ht h
+  · simp only [h, ↓reduceDIte]; exact he h
 
 end Leap.Host.Occurrence
