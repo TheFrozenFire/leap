@@ -1,6 +1,6 @@
 module
 
-public import LeapRefinement.Transfer.Twin.NbeStringSchema
+public import LeapRefinement.Transfer.Twin.NbeStringSchemaClosures
 public import LeapRefinement.Transfer.Twin.ParseInstallM4
 public import LeapRefinement.Terms.Store
 
@@ -29,7 +29,7 @@ private noncomputable def readSchemaNode (t : term.Terms) (e : U32)
 private theorem read_schema_node_src {t : term.Terms} {e : U32}
     {src : scope_backend.NodeView → Result Bool} {test : scope_backend.NodeView → Body pureSignature Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF t.scope) (testSrc : SchemaTestSrc o src test)
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra) (testSrc : SchemaTestSrc o src test)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (readSchemaNode t e test).eval (readSchemaNode t e test).entry q = ok (out, rest)) :
     (do let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
@@ -40,7 +40,7 @@ private theorem read_schema_node_src {t : term.Terms} {e : U32}
   have storeEq : store = t.scope := (Result.ok_injective derefRun).symm
   subst store
   obtain ⟨node, mid, inspect, run⟩ := body_bind_ok run
-  rw [derefRun, bind_ok, scope_backend.Storage.view_node_src wf.packed wf.extra legal inspect, bind_ok]
+  rw [derefRun, bind_ok, scope_backend.Storage.view_node_src packed extra legal inspect, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ inspect
   exact testSrc node (allReplies_suffix (pre ▸ legal)) run
 
@@ -90,176 +90,17 @@ private theorem schema_pi_src {T U : Type}
     {t : term.Terms} {e : U32} {d : T} {b : U}
     {domain body : U32 → Body pureSignature Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF t.scope)
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
     (domainSrc : SchemaTestSrc o (D.call_once d) domain)
     (bodySrc : SchemaTestSrc o (B.call_once b) body)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (schemaPiBody t e domain body).eval (schemaPiBody t e domain body).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi D B t e d b = ok out := by
   rw [nbe.string_schema.Syntax.pi.eq_def]
-  apply read_schema_node_src wf _ legal run
+  apply read_schema_node_src packed extra _ legal run
   intro node q rest out legal run
   cases node <;> try exact (body_lift_ok run).1
   case Pi d b => exact schema_both_src (domainSrc d) (bodySrc b) legal run
-
-private noncomputable def schemaAppBody (t : term.Terms) (e : U32)
-    (head arg : U32 → Body pureSignature Bool) :=
-  readSchemaNode t e fun
-    | .App f a => schemaBoth (head f) (arg a)
-    | _ => Body.lift (ok false)
-
-private theorem schema_app_src {T U : Type}
-    {F : core.ops.function.FnOnce T U32 Bool} {A : core.ops.function.FnOnce U U32 Bool}
-    {t : term.Terms} {e : U32} {f : T} {a : U}
-    {head arg : U32 → Body pureSignature Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF t.scope)
-    (headSrc : SchemaTestSrc o (F.call_once f) head)
-    (argSrc : SchemaTestSrc o (A.call_once a) arg)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (schemaAppBody t e head arg).eval (schemaAppBody t e head arg).entry q = ok (out, rest)) :
-    nbe.string_schema.Syntax.app F A t e f a = ok out := by
-  rw [nbe.string_schema.Syntax.app.eq_def]
-  apply read_schema_node_src wf _ legal run
-  intro node q rest out legal run
-  cases node <;> try exact (body_lift_ok run).1
-  case App f a => exact schema_both_src (headSrc f) (argSrc a) legal run
-
-private noncomputable def schemaSortBody (t : term.Terms) (e : U32)
-    (test : U32 → Body pureSignature Bool) :=
-  readSchemaNode t e fun
-    | .Sort level => (test level).bind fun checked =>
-        Body.lift (if checked = true then ok true else ok false)
-    | _ => Body.lift (ok false)
-
-private theorem schema_sort_src {T : Type} {F : core.ops.function.FnOnce T U32 Bool}
-    {t : term.Terms} {e : U32} {f : T} {test : U32 → Body pureSignature Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF t.scope) (testSrc : SchemaTestSrc o (F.call_once f) test)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (schemaSortBody t e test).eval (schemaSortBody t e test).entry q = ok (out, rest)) :
-    nbe.string_schema.Syntax.sort F t e f = ok out := by
-  rw [nbe.string_schema.Syntax.sort.eq_def]
-  apply read_schema_node_src wf _ legal run
-  intro node q rest out legal run
-  cases node <;> try exact (body_lift_ok run).1
-  case «Sort» level =>
-    obtain ⟨_, _, testRun, run⟩ := body_bind_ok run
-    dsimp only
-    rw [testSrc level legal testRun, bind_ok]
-    exact (body_lift_ok run).1
-
-
-private noncomputable def readSchemaLevel (t : term.Terms) (l : U32)
-    (test : level_ast.Univ → Body pureSignature Bool) : Body pureSignature Bool :=
-  (Body.lift (lift (UScalar.cast .Usize l))).bind fun i =>
-    (Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i432752367.LeapRefinement.Host.Twin.Bodies.L000_4
-      t.u.levels i).bind test
-
-private theorem read_schema_level_src {t : term.Terms} {l : U32}
-    {src : level_ast.Univ → Result Bool} {test : level_ast.Univ → Body pureSignature Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : ArenaWF t.u.levels) (testSrc : SchemaTestSrc o src test)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (readSchemaLevel t l test).eval (readSchemaLevel t l test).entry q = ok (out, rest)) :
-    (do let i ← lift (UScalar.cast .Usize l)
-        let node ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          level_ast.Univ.Insts.Leap_kernelStoragePageRecord t.u.levels i
-        src node) = ok out := by
-  unfold readSchemaLevel at run
-  obtain ⟨i, castRun, run⟩ := body_bind_lift_ok run
-  obtain ⟨node, mid, inspect, run⟩ := body_bind_ok run
-  have inspectSource : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      level_ast.Univ.Insts.Leap_kernelStoragePageRecord t.u.levels i = ok node :=
-    arena_index_transfer .Univ wf.base legal inspect
-  rw [castRun, bind_ok, inspectSource, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-  exact testSrc node (allReplies_suffix (pre ▸ legal)) run
-
-private noncomputable def schemaSuccBody (t : term.Terms) (e : U32)
-    (test : U32 → Body pureSignature Bool) :=
-  readSchemaLevel t e fun
-    | .Succ level => (test level).bind fun checked =>
-        Body.lift (if checked = true then ok true else ok false)
-    | _ => Body.lift (ok false)
-
-private theorem schema_succ_src {T : Type} {F : core.ops.function.FnOnce T U32 Bool}
-    {t : term.Terms} {e : U32} {f : T} {test : U32 → Body pureSignature Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : ArenaWF t.u.levels) (testSrc : SchemaTestSrc o (F.call_once f) test)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (schemaSuccBody t e test).eval (schemaSuccBody t e test).entry q = ok (out, rest)) :
-    nbe.string_schema.Syntax.succ F t e f = ok out := by
-  rw [nbe.string_schema.Syntax.succ.eq_def]
-  apply read_schema_level_src wf _ legal run
-  intro node q rest out legal run
-  cases node <;> try exact (body_lift_ok run).1
-  case Succ level =>
-    obtain ⟨_, _, testRun, run⟩ := body_bind_ok run
-    dsimp only
-    rw [testSrc level legal testRun, bind_ok]
-    exact (body_lift_ok run).1
-
-private noncomputable def schemaConstantBody (t : term.Terms) (e expected : U32)
-    (test : Slice U32 → Body pureSignature Bool) :=
-  readSchemaNode t e fun
-    | .Const n mono =>
-        if mono = true then
-          if n = expected then
-            (Body.lift (lift (Aeneas.Std.Array.empty U32).to_slice)).bind test
-          else Body.lift (ok false)
-        else
-          if n = expected then
-            (Body.lift (term.Terms.Insts.CoreOpsDerefDerefStorage.deref t)).bind fun store =>
-              (Twin.Body.Kernel.scope_backend.Storage.const_universe_args store e).bind fun levels =>
-                (Body.lift (smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
-                  (ArrayT4.Insts.SmallvecArray U32) levels)).bind test
-          else Body.lift (ok false)
-    | _ => Body.lift (ok false)
-
-private theorem schema_constant_src {T : Type} {F : core.ops.function.FnOnce T (Slice U32) Bool}
-    {t : term.Terms} {e expected : U32} {f : T} {test : Slice U32 → Body pureSignature Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF t.scope) (testSrc : SchemaTestSrc o (F.call_once f) test)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (schemaConstantBody t e expected test).eval (schemaConstantBody t e expected test).entry q =
-      ok (out, rest)) :
-    nbe.string_schema.Syntax.constant F t e expected f = ok out := by
-  rw [nbe.string_schema.Syntax.constant.eq_def]
-  apply read_schema_node_src wf _ legal run
-  intro node q rest out legal run
-  cases node <;> try exact (body_lift_ok run).1
-  case Const n mono =>
-    dsimp only at run ⊢
-    by_cases hmono : mono = true
-    · rw [ite_eq_left hmono]
-      replace run := (body_dite_pos hmono).symm.trans run
-      by_cases named : n = expected
-      · rw [ite_eq_left named]
-        replace run := (body_dite_pos named).symm.trans run
-        obtain ⟨levels, take, run⟩ := body_bind_lift_ok run
-        rw [take, bind_ok]
-        exact testSrc levels legal run
-      · rw [ite_eq_right named]
-        exact (body_lift_ok ((body_dite_neg named).symm.trans run)).1
-    rw [ite_eq_right hmono]
-    replace run := (body_dite_neg hmono).symm.trans run
-    by_cases named : n = expected
-    · rw [ite_eq_left named]
-      replace run := (body_dite_pos named).symm.trans run
-      obtain ⟨store, derefRun, run⟩ := body_bind_lift_ok run
-      have storeEq : store = t.scope := (Result.ok_injective derefRun).symm
-      subst store
-      obtain ⟨levels, mid, argsRun, run⟩ := body_bind_ok run
-      rw [derefRun, bind_ok, scope_backend.Storage.const_universe_args_src
-        wf.packed wf.level_args legal argsRun, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ argsRun
-      obtain ⟨levels, sliceRun, run⟩ := body_bind_lift_ok run
-      rw [sliceRun, bind_ok]
-      exact testSrc levels (allReplies_suffix (pre ▸ legal)) run
-    · rw [ite_eq_right named]
-      exact (body_lift_ok ((body_dite_neg named).symm.trans run)).1
-
 
 private noncomputable def schemaConstantLiftBody (t : term.Terms) (e expected : U32)
     (test : Slice U32 → Result Bool) :=
@@ -284,12 +125,14 @@ private noncomputable def schemaConstantLiftBody (t : term.Terms) (e expected : 
 private theorem schema_constant_lift_src {T : Type} {F : core.ops.function.FnOnce T (Slice U32) Bool}
     {t : term.Terms} {e expected : U32} {f : T}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF t.scope) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (schemaConstantLiftBody t e expected (F.call_once f)).eval
       (schemaConstantLiftBody t e expected (F.call_once f)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.constant F t e expected f = ok out := by
   rw [nbe.string_schema.Syntax.constant.eq_def]
-  apply read_schema_node_src wf _ legal run
+  apply read_schema_node_src packed extra _ legal run
   intro node q rest out legal run
   cases node <;> try exact (body_lift_ok run).1
   case Const n mono =>
@@ -307,84 +150,16 @@ private theorem schema_constant_lift_src {T : Type} {F : core.ops.function.FnOnc
       subst store
       obtain ⟨levels, mid, argsRun, run⟩ := body_bind_ok run
       rw [derefRun, bind_ok, scope_backend.Storage.const_universe_args_src
-        wf.packed wf.level_args legal argsRun, bind_ok]
+        packed args legal argsRun, bind_ok]
       exact (body_lift_ok run).1
     · rw [ite_eq_right named]
       exact (body_lift_ok ((body_dite_neg named).symm.trans run)).1
-
-private theorem schema_type_one_src {t : term.Terms} {d : env.Decl} {o : Option InputId}
-    {q rest : Cursor pureSignature} {out : Bool}
-    (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call
-      ((), t) d).eval
-      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call
-        ((), t) d).entry q = ok (out, rest)) :
-    nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call ((), t) d =
-      ok out := by
-  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call.eq_body] at run
-  erw [nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call.eq_def]
-  dsimp only at run ⊢
-  obtain ⟨mono, monoRun, run⟩ := body_bind_lift_ok run
-  change (do
-    let mono ← nbe.string_schema.matches_schema.closure_1.Insts.CoreOpsFunctionFnTupleShared0DeclBool.call () d
-    if mono = true then
-      nbe.string_schema.Syntax.sort
-        nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool t d.ty t
-    else ok false) = ok out
-  rw [monoRun, bind_ok]
-  by_cases yes : mono = true
-  · rw [ite_eq_left yes]
-    replace run := (body_dite_pos yes).symm.trans run
-    let test := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once t
-    have bodyEq :
-        Twin.Body.Kernel.nbe.string_schema.Syntax.sort.i1476685398.LeapRefinement.Host.Twin.Bodies.L003_4 t d.ty t =
-          schemaSortBody t d.ty test := by
-      rw [Twin.Body.Kernel.nbe.string_schema.Syntax.sort.i1476685398.LeapRefinement.Host.Twin.Bodies.L003_4.eq_body]
-      unfold schemaSortBody readSchemaNode
-      congr 1
-      funext store
-      congr 1
-      funext node
-      cases node <;> rfl
-    rw [bodyEq] at run
-    refine schema_sort_src terms ?_ legal run
-    intro level q rest out legal run
-    change nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-      t level = ok out
-    erw [nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    dsimp only [test] at run
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    let finalTest := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once t
-    have bodyEq :
-        Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i563536511.LeapRefinement.Host.Twin.Bodies.L002_3 t level t =
-          schemaSuccBody t level finalTest := by
-      rw [Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i563536511.LeapRefinement.Host.Twin.Bodies.L002_3.eq_body]
-      unfold schemaSuccBody readSchemaLevel
-      congr 1
-      funext i
-      congr 1
-      funext node
-      cases node <;> rfl
-    erw [bodyEq] at run
-    refine schema_succ_src levels ?_ legal run
-    intro prev q rest out legal run
-    change nbe.string_schema.matches_schema.closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-      t prev = ok out
-    erw [nbe.string_schema.matches_schema.closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    dsimp only [finalTest] at run
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    exact nbe.string_schema.Syntax.zero_src levels legal run
-  · rw [ite_eq_right yes]
-    exact (body_lift_ok ((body_dite_neg yes).symm.trans run)).1
-
 
 set_option hygiene false in
 local macro "schema_body " equation:ident lhs:term:max " to " rhs:term : tactic => `(tactic| (
   have bodyEq : $lhs = $rhs := by
     erw [($equation)]
-    simp only [schemaSortBody, schemaSuccBody, schemaConstantBody, schemaConstantLiftBody, schemaAppBody, schemaPiBody,
-      readSchemaNode, readSchemaLevel, schemaBoth]
+    simp only [schemaConstantLiftBody, schemaPiBody, readSchemaNode, schemaBoth]
     congr 1
     funext read
     congr 1
@@ -393,338 +168,697 @@ local macro "schema_body " equation:ident lhs:term:max " to " rhs:term : tactic 
   erw [bodyEq] at run
 ))
 
-private theorem schema_domain_src {t : term.Terms} {e u : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call
-      (t, t) (e, u)).eval
-      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call
-        (t, t) (e, u)).entry q = ok (out, rest)) :
-    nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call (t, t) (e, u) =
-      ok out := by
-  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call.eq_body] at run
-  erw [nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call.eq_def]
-  let test := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, t, u)
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.sort.i679828954.LeapRefinement.Host.Twin.Bodies.L003_4.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.sort.i679828954.LeapRefinement.Host.Twin.Bodies.L003_4 t e (t, t, u))
-    to schemaSortBody t e test
-  refine schema_sort_src terms ?_ legal run
-  intro l q rest out legal run
-  change nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-    (t, t, u) l = ok out
-  erw [nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-  dsimp only [test] at run
-  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-  let finalTest := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, u)
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1878900115.LeapRefinement.Host.Twin.Bodies.L001_3.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1878900115.LeapRefinement.Host.Twin.Bodies.L001_3 t l (t, u))
-    to schemaSuccBody t l finalTest
-  refine schema_succ_src levels ?_ legal run
-  intro l q rest out legal run
-  change nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-    (t, u) l = ok out
-  erw [nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-  dsimp only [finalTest] at run
-  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-  let isParam := fun cell : level_ast.Univ => match cell with
-    | .Param p => if p = u then ok true else ok false
-    | _ => ok false
-  change (readSchemaLevel t l (fun cell => Body.lift (isParam cell))).eval _ q = ok (out, rest) at run
-  exact read_schema_level_src levels (fun _ _ _ _ _ check => (body_lift_ok check).1) legal run
+/-- Replay the monomorphic declaration check and its sort read. -/
+theorem nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call_src
+    {t : term.Terms} {decl : env.Decl}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (levels : ArenaWF t.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call
+      ((), t) decl).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call
+        ((), t) decl).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call
+      ((), t) decl = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call.eq_def]
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only at run ⊢
+  obtain ⟨mono, check, run⟩ := body_bind_lift_ok run
+  rw [check, bind_ok]
+  by_cases yes : mono = true
+  · rw [ite_eq_left yes]
+    exact nbe.string_schema.Syntax.sort.matches_schema_closure_2_closure_src packed extra levels legal
+      ((body_dite_pos yes).symm.trans run)
+  · rw [ite_eq_right yes]
+    exact (body_lift_ok ((body_dite_neg yes).symm.trans run)).1
 
-
-private theorem schema_list_type_src {t : term.Terms} {listDecl : env.Decl} {e u i : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+/-- Replay the list application test at the captured declaration and level store. -/
+theorem nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call_src
+    {t levelsStore : term.Terms} {decl : env.Decl} {e u i : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args) (levels : ArenaWF levelsStore.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call
-      (t, listDecl, t) (e, u, i)).eval
+      (t, decl, levelsStore) (e, u, i)).eval
       (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call
-        (t, listDecl, t) (e, u, i)).entry q = ok (out, rest)) :
+        (t, decl, levelsStore) (e, u, i)).entry q = ok (out, rest)) :
     nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call
-      (t, listDecl, t) (e, u, i) = ok out := by
+      (t, decl, levelsStore) (e, u, i) = ok out := by
   erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call.eq_body] at run
-  erw [nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call.eq_def]
-  let headTest := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-    (t, listDecl, t, u)
-  let argTest := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-    (t, i)
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.app.i3293640455.LeapRefinement.Host.Twin.Bodies.L005_2.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.app.i3293640455.LeapRefinement.Host.Twin.Bodies.L005_2
-      t e (t, listDecl, t, u) (t, i))
-    to schemaAppBody t e headTest argTest
-  refine schema_app_src terms ?_ ?_ legal run
-  · intro f q rest out legal run
-    change nbe.string_schema.matches_schema.closure_3.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-      (t, listDecl, t, u) f = ok out
-    erw [nbe.string_schema.matches_schema.closure_3.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    dsimp only [headTest] at run
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    let levelTest := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
-      (t, u)
-    schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i642112657.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i642112657.LeapRefinement.Host.Twin.Bodies.L004_4
-        t f listDecl.name (t, u))
-      to schemaConstantBody t f listDecl.name levelTest
-    refine schema_constant_src terms ?_ legal run
-    intro args q rest out legal run
-    change nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
-      (t, u) args = ok out
-    erw [nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once.eq_def]
-    dsimp only [levelTest] at run
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once.eq_body] at run
-    let isParam := fun cell : level_ast.Univ => match cell with
-      | .Param p => if p = u then ok true else ok false
-      | _ => ok false
-    change (if args.len = 1#usize then do
-          let level ← args.index_usize 0#usize
-          let idx ← lift (UScalar.cast .Usize level)
-          let cell ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-            level_ast.Univ.Insts.Leap_kernelStoragePageRecord t.u.levels idx
-          isParam cell
-        else ok false) = ok out
-    by_cases single : args.len = 1#usize
-    · rw [ite_eq_left single]
-      replace run := (body_dite_pos single).symm.trans run
-      obtain ⟨level, get, run⟩ := body_bind_lift_ok run
-      rw [get, bind_ok]
-      change (readSchemaLevel t level (fun cell => Body.lift (isParam cell))).eval _ q = ok (out, rest) at run
-      exact read_schema_level_src levels (fun _ _ _ _ _ check => (body_lift_ok check).1) legal run
-    · rw [ite_eq_right single]
-      exact (body_lift_ok ((body_dite_neg single).symm.trans run)).1
-  · intro a q rest out legal run
-    change nbe.string_schema.matches_schema.closure_3.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-      (t, i) a = ok out
-    erw [nbe.string_schema.matches_schema.closure_3.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    dsimp only [argTest] at run
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_3.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    exact nbe.string_schema.Syntax.bound_src terms.packed terms.extra legal run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call.eq_def]
+  exact nbe.string_schema.Syntax.app.matches_schema_closure_3_closure_matches_schema_closure_3_closure_1_src
+    packed extra packed extra args levels packed extra legal run
 
-private theorem schema_list_src {t : term.Terms} {d : env.Decl} {u : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, t, t) u).eval
-      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, t, t) u).entry q = ok (out, rest)) :
-    nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, t, t) u = ok out := by
-  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-  erw [nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, t), u)
-  let body := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, t), u)
+/-- Replay the universe-domain test at the syntax and level arguments it reads. -/
+theorem nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call_src
+    {t levelsStore : term.Terms} {e u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (syntaxLevels : ArenaWF t.u.levels) (captureLevels : ArenaWF levelsStore.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call
+      (t, levelsStore) (e, u)).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call
+        (t, levelsStore) (e, u)).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call
+      (t, levelsStore) (e, u) = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call.eq_def]
+  exact nbe.string_schema.Syntax.sort.matches_schema_closure_5_closure_src
+    packed extra syntaxLevels captureLevels legal run
+
+/-- Replay the application test for the argument of String.ofList. -/
+theorem nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t : term.Terms} {listDecl charDecl : env.Decl} {e : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args) (levels : ArenaWF t.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      (t, listDecl, charDecl) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        (t, listDecl, charDecl) e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      (t, listDecl, charDecl) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.Syntax.app.matches_schema_closure_6_closure_matches_schema_closure_6_closure_1_src
+    packed extra packed extra args levels packed extra args legal run
+
+set_option linter.dupNamespace false in
+/-- The string schema's declaration lookup reads the captured environment's declaration map. -/
+theorem nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once_src
+    {ev : env.Environment} {key : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Option (alloc.sync.Arc env.Decl)}
+    (mapWF : ∀ fm, ev.decls.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once
+      ev key).eval
+      (Twin.Body.Kernel.nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once
+        ev key).entry q = ok (out, rest)) :
+    nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once
+      ev key = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once.eq_def]
+  obtain ⟨map, mapRun, run⟩ := body_bind_lift_ok run
+  have mapEq : map = ev.decls.deref := (Result.ok_injective mapRun).symm
+  subst map
+  rw [mapRun, bind_ok]
+  exact mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl mapWF legal run
+
+/-- Replay the constant check with the site-free universe test used by matches_schema closure 7. -/
+theorem nbe.string_schema.Syntax.constant.matches_schema_closure_7_closure_src
+    {t : term.Terms} {e expected : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L004_4
+      t e expected ()).eval
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L004_4
+        t e expected ()).entry q = ok (out, rest)) :
+    nbe.string_schema.Syntax.constant nbe.string_schema.matches_schema.closure_7.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool
+      t e expected () = ok out := by
+  let test := nbe.string_schema.matches_schema.closure_7.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once ()
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L004_4 t e expected ())
+    to schemaConstantLiftBody t e expected test
+  exact schema_constant_lift_src packed extra args legal run
+
+/-- Replay the constant-headed type test for matches_schema closure 7. -/
+theorem nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t : term.Terms} {decl : env.Decl} {e : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl) e).entry q =
+        ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.Syntax.constant.matches_schema_closure_7_closure_src packed extra args legal run
+
+/-- Replay the constant check with the site-free universe test used by matches_schema closure 8. -/
+theorem nbe.string_schema.Syntax.constant.matches_schema_closure_8_closure_src
+    {t : term.Terms} {e expected : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L004_4
+      t e expected ()).eval
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L004_4
+        t e expected ()).entry q = ok (out, rest)) :
+    nbe.string_schema.Syntax.constant nbe.string_schema.matches_schema.closure_8.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool
+      t e expected () = ok out := by
+  let test := nbe.string_schema.matches_schema.closure_8.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once ()
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L004_4 t e expected ())
+    to schemaConstantLiftBody t e expected test
+  exact schema_constant_lift_src packed extra args legal run
+
+/-- Replay the constant-headed type test for matches_schema closure 8. -/
+theorem nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t : term.Terms} {decl : env.Decl} {e : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl) e).entry q =
+        ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.Syntax.constant.matches_schema_closure_8_closure_src packed extra args legal run
+
+/-- Replay the constant check with the site-free universe test used by matches_schema closure 9. -/
+theorem nbe.string_schema.Syntax.constant.matches_schema_closure_9_closure_src
+    {t : term.Terms} {e expected : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L004_4
+      t e expected ()).eval
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L004_4
+        t e expected ()).entry q = ok (out, rest)) :
+    nbe.string_schema.Syntax.constant nbe.string_schema.matches_schema.closure_9.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool
+      t e expected () = ok out := by
+  let test := nbe.string_schema.matches_schema.closure_9.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once ()
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L004_4 t e expected ())
+    to schemaConstantLiftBody t e expected test
+  exact schema_constant_lift_src packed extra args legal run
+
+/-- Replay the constant-headed type test for matches_schema closure 9. -/
+theorem nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t : term.Terms} {decl : env.Decl} {e : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl) e).entry q =
+        ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.Syntax.constant.matches_schema_closure_9_closure_src packed extra args legal run
+
+/-- Read the captured universe and compare the domain sort. -/
+theorem nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t levelsStore : term.Terms} {e u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (syntaxLevels : ArenaWF t.u.levels) (captureLevels : ArenaWF levelsStore.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      ((t, levelsStore), u) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        ((t, levelsStore), u) e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, levelsStore), u) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call_src
+    packed extra syntaxLevels captureLevels legal run
+
+/-- Read the captured universe and compare the domain sort. -/
+theorem nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t levelsStore : term.Terms} {e u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (syntaxLevels : ArenaWF t.u.levels) (captureLevels : ArenaWF levelsStore.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      ((t, levelsStore), u) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        ((t, levelsStore), u) e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, levelsStore), u) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call_src
+    packed extra syntaxLevels captureLevels legal run
+
+/-- Read the captured universe and compare the domain sort. -/
+theorem nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t levelsStore : term.Terms} {e u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (syntaxLevels : ArenaWF t.u.levels) (captureLevels : ArenaWF levelsStore.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      ((t, levelsStore), u) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        ((t, levelsStore), u) e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, levelsStore), u) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call_src
+    packed extra syntaxLevels captureLevels legal run
+
+/-- Read the captured universe and compare the domain sort. -/
+theorem nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t levelsStore : term.Terms} {e u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (syntaxLevels : ArenaWF t.u.levels) (captureLevels : ArenaWF levelsStore.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      ((t, levelsStore), u) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        ((t, levelsStore), u) e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, levelsStore), u) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call_src
+    packed extra syntaxLevels captureLevels legal run
+
+/-- Check the list type with the corresponding bound index. -/
+theorem nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t levelsStore : term.Terms} {listDecl : env.Decl} {e u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args) (levels : ArenaWF levelsStore.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      ((t, listDecl, levelsStore), u) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        ((t, listDecl, levelsStore), u) e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, levelsStore), u) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call_src
+    packed extra args levels legal run
+
+set_option linter.dupNamespace false in
+/-- Check the list type with the corresponding bound index. -/
+theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t levelsStore : term.Terms} {listDecl : env.Decl} {e u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args) (levels : ArenaWF levelsStore.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      ((t, listDecl, levelsStore), u) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        ((t, listDecl, levelsStore), u) e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, levelsStore), u) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call_src
+    packed extra args levels legal run
+
+set_option linter.dupNamespace false in
+/-- Check the list type with the corresponding bound index. -/
+theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t levelsStore : term.Terms} {listDecl : env.Decl} {e u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (args : ArenaWF t.scope.level_args) (levels : ArenaWF levelsStore.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      ((t, listDecl, levelsStore), u) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        ((t, listDecl, levelsStore), u) e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, levelsStore), u) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.matches_schema.closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call_src
+    packed extra args levels legal run
+
+set_option linter.dupNamespace false in
+/-- Check the zero bound index in the first constructor argument. -/
+theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t : term.Terms} {e : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      t e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        t e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once t e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.Syntax.bound_src
+    packed extra legal run
+
+/-- Replay the two universe-domain checks of the list type constructor. -/
+theorem nbe.string_schema.Syntax.pi.matches_schema_closure_10_closure_matches_schema_closure_10_closure_1_src
+    {t : term.Terms} {e : U32}
+    {ds dl bs bl : term.Terms} {du bu : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (dsPacked : ArenaWF ds.scope.packed) (dsExtra : ArenaWF ds.scope.extra)
+    (dsLevels : ArenaWF ds.u.levels)
+    (dlWF : ArenaWF dl.u.levels)
+    (bsPacked : ArenaWF bs.scope.packed) (bsExtra : ArenaWF bs.scope.extra)
+    (bsLevels : ArenaWF bs.u.levels)
+    (blWF : ArenaWF bl.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L005_2
+      t e ((ds, dl), du) ((bs, bl), bu)).eval
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L005_2
+        t e ((ds, dl), du) ((bs, bl), bu)).entry q = ok (out, rest)) :
+    nbe.string_schema.Syntax.pi
+      nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      t e ((ds, dl), du) ((bs, bl), bu) = ok out := by
+  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((ds, dl), du)
+  let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((bs, bl), bu)
   schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L005_2.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L005_2 t d.ty ((t, t), u) ((t, t), u))
-    to schemaPiBody t d.ty domain body
-  refine schema_pi_src terms ?_ ?_ legal run
-  · intro e q rest out legal run
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L005_2 t e ((ds, dl), du) ((bs, bl), bu))
+    to schemaPiBody t e domain codomain
+  refine schema_pi_src packed extra ?_ ?_ legal run
+  · intro domainExpr q rest out legal run
     dsimp only [domain] at run
-    change nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, t), u) e = ok out
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    erw [nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    exact schema_domain_src terms levels legal run
-  · intro e q rest out legal run
-    dsimp only [body] at run
-    change nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, t), u) e = ok out
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    erw [nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    exact schema_domain_src terms levels legal run
+    exact nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      dsPacked dsExtra dsLevels dlWF legal run
+  · intro bodyExpr q rest out legal run
+    dsimp only [codomain] at run
+    exact nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      bsPacked bsExtra bsLevels blWF legal run
 
-private theorem schema_nil_src {t : term.Terms} {d listDecl : env.Decl} {u : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), t, listDecl, t) u).eval
-      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), t, listDecl, t) u).entry q = ok (out, rest)) :
-    nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), t, listDecl, t) u = ok out := by
-  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-  erw [nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, t), u)
-  let body := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, t), u)
+/-- Replay the list type constructor check. -/
+theorem nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t ds dl : term.Terms} {decl : env.Decl} {u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (dsPacked : ArenaWF ds.scope.packed) (dsExtra : ArenaWF ds.scope.extra)
+    (dsLevels : ArenaWF ds.u.levels)
+    (dlWF : ArenaWF dl.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      (t, decl, (ds, dl)) u).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        (t, decl, (ds, dl)) u).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl, (ds, dl)) u = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.Syntax.pi.matches_schema_closure_10_closure_matches_schema_closure_10_closure_1_src
+    packed extra dsPacked dsExtra dsLevels dlWF dsPacked dsExtra dsLevels dlWF legal run
+
+/-- Replay the universe-domain and result-type checks of the nil constructor. -/
+theorem nbe.string_schema.Syntax.pi.matches_schema_closure_11_closure_matches_schema_closure_11_closure_1_src
+    {t : term.Terms} {e : U32}
+    {ds dl bs bl : term.Terms} {listDecl : env.Decl} {du bu : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (dsPacked : ArenaWF ds.scope.packed) (dsExtra : ArenaWF ds.scope.extra)
+    (dsLevels : ArenaWF ds.u.levels)
+    (dlWF : ArenaWF dl.u.levels)
+    (bsPacked : ArenaWF bs.scope.packed) (bsExtra : ArenaWF bs.scope.extra)
+    (bsArgs : ArenaWF bs.scope.level_args)
+    (blWF : ArenaWF bl.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L007_1
+      t e ((ds, dl), du) ((bs, listDecl, bl), bu)).eval
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L007_1
+        t e ((ds, dl), du) ((bs, listDecl, bl), bu)).entry q = ok (out, rest)) :
+    nbe.string_schema.Syntax.pi
+      nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      t e ((ds, dl), du) ((bs, listDecl, bl), bu) = ok out := by
+  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((ds, dl), du)
+  let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((bs, listDecl, bl), bu)
   schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L007_1.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L007_1 t d.ty ((t, t), u) ((t, listDecl, t), u))
-    to schemaPiBody t d.ty domain body
-  refine schema_pi_src terms ?_ ?_ legal run
-  · intro e q rest out legal run
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L007_1 t e ((ds, dl), du) ((bs, listDecl, bl), bu))
+    to schemaPiBody t e domain codomain
+  refine schema_pi_src packed extra ?_ ?_ legal run
+  · intro domainExpr q rest out legal run
     dsimp only [domain] at run
-    change nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, t), u) e = ok out
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    erw [nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    exact schema_domain_src terms levels legal run
-  · intro e q rest out legal run
-    dsimp only [body] at run
-    change nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, t), u) e = ok out
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    erw [nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    exact schema_list_type_src terms levels legal run
+    exact nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      dsPacked dsExtra dsLevels dlWF legal run
+  · intro bodyExpr q rest out legal run
+    dsimp only [codomain] at run
+    exact nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      bsPacked bsExtra bsArgs blWF legal run
 
-private theorem schema_cons_src {t : term.Terms} {d listDecl : env.Decl} {u : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), t, listDecl, t) u).eval
-      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), t, listDecl, t) u).entry q = ok (out, rest)) :
-    nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), t, listDecl, t) u = ok out := by
-  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-  erw [nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, t), u)
-  let body := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, (t, listDecl, t), u)
+/-- Replay the nil constructor type check. -/
+theorem nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t ds dl bs bl : term.Terms} {decl listDecl : env.Decl} {u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (dsPacked : ArenaWF ds.scope.packed) (dsExtra : ArenaWF ds.scope.extra)
+    (dsLevels : ArenaWF ds.u.levels)
+    (dlWF : ArenaWF dl.u.levels)
+    (bsPacked : ArenaWF bs.scope.packed) (bsExtra : ArenaWF bs.scope.extra)
+    (bsArgs : ArenaWF bs.scope.level_args)
+    (blWF : ArenaWF bl.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      (t, decl, (ds, dl), (bs, listDecl, bl)) u).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        (t, decl, (ds, dl), (bs, listDecl, bl)) u).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl, (ds, dl), (bs, listDecl, bl)) u = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.Syntax.pi.matches_schema_closure_11_closure_matches_schema_closure_11_closure_1_src
+    packed extra dsPacked dsExtra dsLevels dlWF bsPacked bsExtra bsArgs blWF legal run
+
+/-- Replay the tail and result-type checks of the cons constructor. -/
+theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_1_closure_matches_schema_closure_12_closure_1_closure_1_closure_1_src
+    {t : term.Terms} {e : U32}
+    {ds dl bs bl : term.Terms} {domainDecl bodyDecl : env.Decl} {du bu : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (dsPacked : ArenaWF ds.scope.packed) (dsExtra : ArenaWF ds.scope.extra)
+    (dsArgs : ArenaWF ds.scope.level_args)
+    (dlWF : ArenaWF dl.u.levels)
+    (bsPacked : ArenaWF bs.scope.packed) (bsExtra : ArenaWF bs.scope.extra)
+    (bsArgs : ArenaWF bs.scope.level_args)
+    (blWF : ArenaWF bl.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1704754456.LeapRefinement.Host.Twin.Bodies.L007_2
+      t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu)).eval
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1704754456.LeapRefinement.Host.Twin.Bodies.L007_2
+        t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu)).entry q = ok (out, rest)) :
+    nbe.string_schema.Syntax.pi
+      nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu) = ok out := by
+  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((ds, domainDecl, dl), du)
+  let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((bs, bodyDecl, bl), bu)
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1704754456.LeapRefinement.Host.Twin.Bodies.L007_2.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1704754456.LeapRefinement.Host.Twin.Bodies.L007_2 t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu))
+    to schemaPiBody t e domain codomain
+  refine schema_pi_src packed extra ?_ ?_ legal run
+  · intro domainExpr q rest out legal run
+    dsimp only [domain] at run
+    exact nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      dsPacked dsExtra dsArgs dlWF legal run
+  · intro bodyExpr q rest out legal run
+    dsimp only [codomain] at run
+    exact nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      bsPacked bsExtra bsArgs blWF legal run
+
+set_option linter.dupNamespace false in
+/-- Replay the last two cons constructor type checks. -/
+theorem nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t ls ll : term.Terms} {listDecl : env.Decl} {u e : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (lsPacked : ArenaWF ls.scope.packed) (lsExtra : ArenaWF ls.scope.extra)
+    (lsArgs : ArenaWF ls.scope.level_args)
+    (llWF : ArenaWF ll.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      (t, (ls, listDecl, ll), u) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        (t, (ls, listDecl, ll), u) e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, (ls, listDecl, ll), u) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_1_closure_matches_schema_closure_12_closure_1_closure_1_closure_1_src
+    packed extra lsPacked lsExtra lsArgs llWF lsPacked lsExtra lsArgs llWF legal run
+
+/-- Replay the element and tail checks of the cons constructor. -/
+theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_matches_schema_closure_12_closure_1_closure_1_src
+    {t : term.Terms} {e : U32}
+    {ds bs ls ll : term.Terms} {listDecl : env.Decl} {u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (dsPacked : ArenaWF ds.scope.packed) (dsExtra : ArenaWF ds.scope.extra)
+    (bsPacked : ArenaWF bs.scope.packed) (bsExtra : ArenaWF bs.scope.extra)
+    (lsPacked : ArenaWF ls.scope.packed) (lsExtra : ArenaWF ls.scope.extra)
+    (lsArgs : ArenaWF ls.scope.level_args)
+    (llWF : ArenaWF ll.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i67654926.LeapRefinement.Host.Twin.Bodies.L008_1
+      t e ds (bs, (ls, listDecl, ll), u)).eval
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i67654926.LeapRefinement.Host.Twin.Bodies.L008_1
+        t e ds (bs, (ls, listDecl, ll), u)).entry q = ok (out, rest)) :
+    nbe.string_schema.Syntax.pi
+      nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      t e ds (bs, (ls, listDecl, ll), u) = ok out := by
+  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ds
+  let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (bs, (ls, listDecl, ll), u)
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i67654926.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i67654926.LeapRefinement.Host.Twin.Bodies.L008_1 t e ds (bs, (ls, listDecl, ll), u))
+    to schemaPiBody t e domain codomain
+  refine schema_pi_src packed extra ?_ ?_ legal run
+  · intro domainExpr q rest out legal run
+    dsimp only [domain] at run
+    exact nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      dsPacked dsExtra legal run
+  · intro bodyExpr q rest out legal run
+    dsimp only [codomain] at run
+    exact nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      bsPacked bsExtra lsPacked lsExtra lsArgs llWF legal run
+
+/-- Replay the cons constructor checks after the universe domain. -/
+theorem nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t ls ll : term.Terms} {listDecl : env.Decl} {u e : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (lsPacked : ArenaWF ls.scope.packed) (lsExtra : ArenaWF ls.scope.extra)
+    (lsArgs : ArenaWF ls.scope.level_args)
+    (llWF : ArenaWF ll.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      (t, (ls, listDecl, ll), u) e).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        (t, (ls, listDecl, ll), u) e).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, (ls, listDecl, ll), u) e = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_matches_schema_closure_12_closure_1_closure_1_src
+    packed extra packed extra packed extra lsPacked lsExtra lsArgs llWF legal run
+
+/-- Replay the universe domain and constructor-body checks of cons. -/
+theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_matches_schema_closure_12_closure_1_src
+    {t : term.Terms} {e : U32}
+    {ds dl bs ls ll : term.Terms} {listDecl : env.Decl} {du bu : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (dsPacked : ArenaWF ds.scope.packed) (dsExtra : ArenaWF ds.scope.extra)
+    (dsLevels : ArenaWF ds.u.levels)
+    (dlWF : ArenaWF dl.u.levels)
+    (bsPacked : ArenaWF bs.scope.packed) (bsExtra : ArenaWF bs.scope.extra)
+    (lsPacked : ArenaWF ls.scope.packed) (lsExtra : ArenaWF ls.scope.extra)
+    (lsArgs : ArenaWF ls.scope.level_args)
+    (llWF : ArenaWF ll.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L009_0
+      t e ((ds, dl), du) (bs, (ls, listDecl, ll), bu)).eval
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L009_0
+        t e ((ds, dl), du) (bs, (ls, listDecl, ll), bu)).entry q = ok (out, rest)) :
+    nbe.string_schema.Syntax.pi
+      nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      t e ((ds, dl), du) (bs, (ls, listDecl, ll), bu) = ok out := by
+  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((ds, dl), du)
+  let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (bs, (ls, listDecl, ll), bu)
   schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L009_0 t d.ty ((t, t), u) (t, (t, listDecl, t), u))
-    to schemaPiBody t d.ty domain body
-  refine schema_pi_src terms ?_ ?_ legal run
-  · intro e q rest out legal run
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L009_0 t e ((ds, dl), du) (bs, (ls, listDecl, ll), bu))
+    to schemaPiBody t e domain codomain
+  refine schema_pi_src packed extra ?_ ?_ legal run
+  · intro domainExpr q rest out legal run
     dsimp only [domain] at run
-    change nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, t), u) e = ok out
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    erw [nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    exact schema_domain_src terms levels legal run
-  · intro e q rest out legal run
-    dsimp only [body] at run
-    change nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, (t, listDecl, t), u) e = ok out
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    erw [nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once t
-    let body := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, (t, listDecl, t), u)
-    schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i67654926.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i67654926.LeapRefinement.Host.Twin.Bodies.L008_1 t e t (t, (t, listDecl, t), u))
-      to schemaPiBody t e domain body
-    refine schema_pi_src terms ?_ ?_ legal run
-    · intro e q rest out legal run
-      dsimp only [domain] at run
-      change nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once t e = ok out
-      erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-      erw [nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-      exact nbe.string_schema.Syntax.bound_src terms.packed terms.extra legal run
-    · intro e q rest out legal run
-      dsimp only [body] at run
-      change nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, (t, listDecl, t), u) e = ok out
-      erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-      erw [nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-      let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, t), u)
-      let body := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, t), u)
-      schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1704754456.LeapRefinement.Host.Twin.Bodies.L007_2.eq_body
-        (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1704754456.LeapRefinement.Host.Twin.Bodies.L007_2 t e ((t, listDecl, t), u) ((t, listDecl, t), u))
-        to schemaPiBody t e domain body
-      refine schema_pi_src terms ?_ ?_ legal run
-      · intro e q rest out legal run
-        dsimp only [domain] at run
-        change nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, t), u) e = ok out
-        erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-        erw [nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-        exact schema_list_type_src terms levels legal run
-      · intro e q rest out legal run
-        dsimp only [body] at run
-        change nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((t, listDecl, t), u) e = ok out
-        erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-        erw [nbe.string_schema.matches_schema.closure_12.closure_1.closure_1.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-        exact schema_list_type_src terms levels legal run
+    exact nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      dsPacked dsExtra dsLevels dlWF legal run
+  · intro bodyExpr q rest out legal run
+    dsimp only [codomain] at run
+    exact nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      bsPacked bsExtra lsPacked lsExtra lsArgs llWF legal run
 
-private theorem schema_of_nat_src {t : term.Terms} {d natDecl charDecl : env.Decl}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (terms : TermStoreWF t.scope)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0 t d.ty (t, natDecl) (t, charDecl)).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0 t d.ty (t, natDecl) (t, charDecl)).entry q = ok (out, rest)) :
+/-- Replay the cons constructor type check. -/
+theorem nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+    {t ds dl ls ll : term.Terms} {decl listDecl : env.Decl} {u : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (dsPacked : ArenaWF ds.scope.packed) (dsExtra : ArenaWF ds.scope.extra)
+    (dsLevels : ArenaWF ds.u.levels)
+    (dlWF : ArenaWF dl.u.levels)
+    (lsPacked : ArenaWF ls.scope.packed) (lsExtra : ArenaWF ls.scope.extra)
+    (lsArgs : ArenaWF ls.scope.level_args)
+    (llWF : ArenaWF ll.u.levels)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+      (t, decl, (ds, dl), (ls, listDecl, ll)) u).eval
+      (Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
+        (t, decl, (ds, dl), (ls, listDecl, ll)) u).entry q = ok (out, rest)) :
+    nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, decl, (ds, dl), (ls, listDecl, ll)) u = ok out := by
+  erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
+  erw [Kernel.nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
+  exact nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_matches_schema_closure_12_closure_1_src
+    packed extra dsPacked dsExtra dsLevels dlWF packed extra lsPacked lsExtra lsArgs llWF legal run
+
+/-- Replay the domain and codomain checks of String.ofNat. -/
+theorem nbe.string_schema.Syntax.pi.matches_schema_closure_8_matches_schema_closure_9_src
+    {t : term.Terms} {e : U32}
+    {ds bs : term.Terms} {domainDecl bodyDecl : env.Decl}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (dsPacked : ArenaWF ds.scope.packed) (dsExtra : ArenaWF ds.scope.extra)
+    (dsArgs : ArenaWF ds.scope.level_args)
+    (bsPacked : ArenaWF bs.scope.packed) (bsExtra : ArenaWF bs.scope.extra)
+    (bsArgs : ArenaWF bs.scope.level_args)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0
+      t e (ds, domainDecl) (bs, bodyDecl)).eval
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0
+        t e (ds, domainDecl) (bs, bodyDecl)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
       nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-      nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool t d.ty (t, natDecl) (t, charDecl) = ok out := by
-  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, natDecl)
-  let body := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, charDecl)
+      nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      t e (ds, domainDecl) (bs, bodyDecl) = ok out := by
+  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (ds, domainDecl)
+  let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (bs, bodyDecl)
   schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0 t d.ty (t, natDecl) (t, charDecl))
-    to schemaPiBody t d.ty domain body
-  refine schema_pi_src terms ?_ ?_ legal run
-  · intro e q rest out legal run
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0 t e (ds, domainDecl) (bs, bodyDecl))
+    to schemaPiBody t e domain codomain
+  refine schema_pi_src packed extra ?_ ?_ legal run
+  · intro domainExpr q rest out legal run
     dsimp only [domain] at run
-    change nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, natDecl) e = ok out
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    erw [nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    let levelTest := nbe.string_schema.matches_schema.closure_8.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once ()
-    schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L004_4 t e natDecl.name ())
-      to schemaConstantLiftBody t e natDecl.name levelTest
-    exact schema_constant_lift_src terms legal run
-  · intro e q rest out legal run
-    dsimp only [body] at run
-    change nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, charDecl) e = ok out
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    erw [nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    let levelTest := nbe.string_schema.matches_schema.closure_9.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once ()
-    schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L004_4 t e charDecl.name ())
-      to schemaConstantLiftBody t e charDecl.name levelTest
-    exact schema_constant_lift_src terms legal run
+    exact nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      dsPacked dsExtra dsArgs legal run
+  · intro bodyExpr q rest out legal run
+    dsimp only [codomain] at run
+    exact nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      bsPacked bsExtra bsArgs legal run
 
-private theorem schema_of_list_src {t : term.Terms} {d listDecl charDecl stringDecl : env.Decl}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (terms : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0 t d.ty (t, listDecl, charDecl) (t, stringDecl)).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0 t d.ty (t, listDecl, charDecl) (t, stringDecl)).entry q = ok (out, rest)) :
+/-- Replay the domain and codomain checks of String.ofList. -/
+theorem nbe.string_schema.Syntax.pi.matches_schema_closure_6_matches_schema_closure_7_src
+    {t : term.Terms} {e : U32}
+    {ds bs : term.Terms} {listDecl charDecl stringDecl : env.Decl}
+    {own : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (dsPacked : ArenaWF ds.scope.packed) (dsExtra : ArenaWF ds.scope.extra)
+    (dsArgs : ArenaWF ds.scope.level_args)
+    (dsLevels : ArenaWF ds.u.levels)
+    (bsPacked : ArenaWF bs.scope.packed) (bsExtra : ArenaWF bs.scope.extra)
+    (bsArgs : ArenaWF bs.scope.level_args)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0
+      t e (ds, listDecl, charDecl) (bs, stringDecl)).eval
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0
+        t e (ds, listDecl, charDecl) (bs, stringDecl)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
       nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool
-      nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool t d.ty (t, listDecl, charDecl) (t, stringDecl) = ok out := by
-  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, listDecl, charDecl)
-  let body := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, stringDecl)
+      nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool
+      t e (ds, listDecl, charDecl) (bs, stringDecl) = ok out := by
+  let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (ds, listDecl, charDecl)
+  let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (bs, stringDecl)
   schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0 t d.ty (t, listDecl, charDecl) (t, stringDecl))
-    to schemaPiBody t d.ty domain body
-  refine schema_pi_src terms ?_ ?_ legal run
-  · intro e q rest out legal run
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0 t e (ds, listDecl, charDecl) (bs, stringDecl))
+    to schemaPiBody t e domain codomain
+  refine schema_pi_src packed extra ?_ ?_ legal run
+  · intro domainExpr q rest out legal run
     dsimp only [domain] at run
-    change nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, listDecl, charDecl) e = ok out
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    erw [nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    let headTest := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, listDecl)
-    let argTest := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, charDecl)
-    schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.app.i2295505036.LeapRefinement.Host.Twin.Bodies.L005_2.eq_body
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.app.i2295505036.LeapRefinement.Host.Twin.Bodies.L005_2 t e (t, listDecl) (t, charDecl))
-      to schemaAppBody t e headTest argTest
-    refine schema_app_src terms ?_ ?_ legal run
-    · intro e q rest out legal run
-      dsimp only [headTest] at run
-      change nbe.string_schema.matches_schema.closure_6.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, listDecl) e = ok out
-      erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-      erw [nbe.string_schema.matches_schema.closure_6.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-      let levelTest := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once t
-      schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1421581570.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
-        (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1421581570.LeapRefinement.Host.Twin.Bodies.L004_4 t e listDecl.name t)
-        to schemaConstantBody t e listDecl.name levelTest
-      refine schema_constant_src terms ?_ legal run
-      intro args q rest out legal run
-      dsimp only [levelTest] at run
-      erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once.eq_body] at run
-      change nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once t args = ok out
-      erw [nbe.string_schema.matches_schema.closure_6.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once.eq_def]
-      by_cases single : args.len = 1#usize
-      · rw [ite_eq_left single]
-        replace run := (body_dite_pos single).symm.trans run
-        obtain ⟨level, get, run⟩ := body_bind_lift_ok run
-        rw [get, bind_ok]
-        exact nbe.string_schema.Syntax.zero_src levels legal run
-      · rw [ite_eq_right single]
-        exact (body_lift_ok ((body_dite_neg single).symm.trans run)).1
-    · intro e q rest out legal run
-      dsimp only [argTest] at run
-      change nbe.string_schema.matches_schema.closure_6.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, charDecl) e = ok out
-      erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-      erw [nbe.string_schema.matches_schema.closure_6.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-      let levelTest := nbe.string_schema.matches_schema.closure_6.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once ()
-      schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1642201277.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
-        (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1642201277.LeapRefinement.Host.Twin.Bodies.L004_4 t e charDecl.name ())
-        to schemaConstantLiftBody t e charDecl.name levelTest
-      exact schema_constant_lift_src terms legal run
-  · intro e q rest out legal run
-    dsimp only [body] at run
-    change nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, stringDecl) e = ok out
-    erw [Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_body] at run
-    erw [nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once.eq_def]
-    let levelTest := nbe.string_schema.matches_schema.closure_7.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once ()
-    schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L004_4 t e stringDecl.name ())
-      to schemaConstantLiftBody t e stringDecl.name levelTest
-    exact schema_constant_lift_src terms legal run
-
+    exact nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      dsPacked dsExtra dsArgs dsLevels legal run
+  · intro bodyExpr q rest out legal run
+    dsimp only [codomain] at run
+    exact nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+      bsPacked bsExtra bsArgs legal run
 
 set_option hygiene false in
 local macro "schema_check " source:term : tactic => `(tactic| (
@@ -811,7 +945,8 @@ theorem nbe.string_schema.matches_schema_src {t : term.Terms}
   by_cases allSafe : safe = true
   · rw [ite_eq_left allSafe]
     replace run := (body_dite_pos allSafe).symm.trans run
-    schema_check (schema_type_one_src terms levels)
+    schema_check (nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call_src
+      terms.packed terms.extra levels)
     obtain ⟨monoList, mono, run⟩ := body_bind_lift_ok run
     rw [mono, bind_ok]
     let listTest := if monoList = true then
@@ -831,11 +966,14 @@ theorem nbe.string_schema.matches_schema_src {t : term.Terms}
       unfold listTest at run
       by_cases yes : monoList = true
       · rw [ite_eq_left yes]
-        exact schema_of_list_src terms levels legal ((body_dite_pos yes).symm.trans run)
+        exact nbe.string_schema.Syntax.pi.matches_schema_closure_6_matches_schema_closure_7_src
+          terms.packed terms.extra terms.packed terms.extra terms.level_args levels
+          terms.packed terms.extra terms.level_args legal ((body_dite_pos yes).symm.trans run)
       · rw [ite_eq_right yes]
         exact (body_lift_ok ((body_dite_neg yes).symm.trans run)).1
     schema_check listCheck
-    schema_check (schema_type_one_src terms levels)
+    schema_check (nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call_src
+      terms.packed terms.extra levels)
     obtain ⟨monoNat, mono, run⟩ := body_bind_lift_ok run
     rw [mono, bind_ok]
     by_cases mono : monoNat = true
@@ -843,16 +981,23 @@ theorem nbe.string_schema.matches_schema_src {t : term.Terms}
       first
       | rw [ite_eq_left mono]
         replace run := (body_dite_pos mono).symm.trans run
-        schema_check (schema_of_nat_src terms)
+        schema_check (nbe.string_schema.Syntax.pi.matches_schema_closure_8_matches_schema_closure_9_src
+          terms.packed terms.extra terms.packed terms.extra terms.level_args
+          terms.packed terms.extra terms.level_args)
       | rw [ite_eq_right mono]
         replace run := (body_dite_neg mono).symm.trans run
-      schema_poly (schema_list_src terms levels)
+      schema_poly (nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+        terms.packed terms.extra terms.packed terms.extra levels levels)
         nbe.string_schema.matches_schema.closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool
         (t, listDecl, t, t)
-      schema_poly (schema_nil_src terms levels)
+      schema_poly (nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+        terms.packed terms.extra terms.packed terms.extra levels levels
+        terms.packed terms.extra terms.level_args levels)
         nbe.string_schema.matches_schema.closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool
         (t, nilDecl, (t, t), t, listDecl, t)
-      schema_poly (schema_cons_src terms levels)
+      schema_poly (nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once_src
+        terms.packed terms.extra terms.packed terms.extra levels levels
+        terms.packed terms.extra terms.level_args levels)
         nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool
         (t, consDecl, (t, t), t, listDecl, t)
       exact (body_lift_ok run).1
@@ -884,16 +1029,8 @@ private theorem string_binding_src {ev ev' : env.Environment} {key : Option U32}
     | none => exact (body_lift_ok first).1
     | some n =>
       dsimp only at first
-      rw [Twin.Body.Kernel.nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once.eq_body] at first
-      obtain ⟨map, mapRun, lookup⟩ := body_bind_lift_ok first
-      have mapEq : map = ev.decls.deref := (Result.ok_injective mapRun).symm
-      subst map
-      dsimp only [nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl]
-      rw [nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once.eq_def,
-        mapRun, bind_ok]
-      exact mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-        (fun fm flat => by change ev.decls.flat = some fm at flat; rw [unpacked] at flat; cases flat)
-        legal lookup
+      exact nbe.string_schema.supported.closure.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once_src
+        (fun fm flat => by rw [unpacked] at flat; cases flat) legal first
   rw [firstSource, bind_ok]
   have result := (body_lift_ok run).1
   exact ⟨result, (Prod.mk.inj (Result.ok_injective result)).2.symm⟩
