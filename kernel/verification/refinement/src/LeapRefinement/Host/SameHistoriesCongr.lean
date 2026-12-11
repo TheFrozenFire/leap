@@ -463,6 +463,14 @@ theorem Body.bind_next_inr (b : Body Generated.signature α) (g : α → Body Ge
     (h : (g v).Frame) : (b.bind g).next (Sum.inr ⟨v, h⟩) = ((g v).next h).translate (fun s => Sum.inr ⟨v, s⟩) .done :=
   rfl
 
+theorem Body.bind_shown_inl (b : Body Generated.signature α) (g : α → Body Generated.signature β) (f : b.Frame) :
+    ((b.bind g).next (Sum.inl f)).shown = Shown.inFirst (b.next f).shown :=
+  Next.shown_translate_first _ _ _
+
+theorem Body.bind_shown_inr (b : Body Generated.signature α) (g : α → Body Generated.signature β) (v : α)
+    (h : (g v).Frame) : ((b.bind g).next (Sum.inr ⟨v, h⟩)).shown = ((g v).next h).shown :=
+  Next.shown_translate _ _
+
 theorem Body.ReducesN.bind_inl {n : Nat} {f f₁ : b.Frame} (h : Body.ReducesN b n f f₁) :
     Body.ReducesN (b.bind g) n (Sum.inl f) (Sum.inl f₁) := by
   induction h with
@@ -508,10 +516,10 @@ theorem Body.Simulation.bind {R₁ : b.Frame → b'.Frame → Prop} {R₂ : ∀ 
     · have hs₁ : (b.next f).shown ≠ none := by
         intro hn
         apply hs
-        simp only [Body.bind_next_inl, Next.shown_translate_first, hn, Shown.inFirst]
+        simp only [Body.bind_shown_inl, hn, Shown.inFirst]
       obtain ⟨n, g₀', hn, hsh, hres⟩ := S₁.shown hR hs₁
       refine ⟨n, Sum.inl g₀', hn.bind_inl, ?_, ?_⟩
-      · rw [Body.bind_next_inl, Body.bind_next_inl, Next.shown_translate_first, Next.shown_translate_first, hsh]
+      · rw [Body.bind_shown_inl, Body.bind_shown_inl, hsh]
       · intro k a res res' h1 h2 w
         rw [Body.bind_next_inl] at h1 h2
         obtain ⟨r, hr, rfl⟩ := Next.translate_first_eq_read h1
@@ -520,10 +528,10 @@ theorem Body.Simulation.bind {R₁ : b.Frame → b'.Frame → Prop} {R₂ : ∀ 
     · have hs₂ : ((g v).next h).shown ≠ none := by
         intro hn
         apply hs
-        rw [Body.bind_next_inr, Next.shown_translate, hn]
+        rw [Body.bind_shown_inr, hn]
       obtain ⟨n, h₀', hn, hsh, hres⟩ := (S₂ v).shown hR hs₂
       refine ⟨n, Sum.inr ⟨v, h₀'⟩, hn.bind_inr, ?_, ?_⟩
-      · rw [Body.bind_next_inr, Body.bind_next_inr, Next.shown_translate, Next.shown_translate, hsh]
+      · rw [Body.bind_shown_inr, Body.bind_shown_inr, hsh]
       · intro k a res res' h1 h2 w
         rw [Body.bind_next_inr] at h1 h2
         obtain ⟨r, hr, rfl⟩ := Next.translate_eq_read h1
