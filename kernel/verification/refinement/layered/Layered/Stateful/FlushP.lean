@@ -2193,9 +2193,49 @@ theorem rep_checkpoint_okP
       owner = some cp.owner ∧ Rep s' k' g' cp.owner.val ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
   sorry
 
-/-- rep §2, plan §4 row 5: a refused `checkpoint_after_flush` on a represented, quiescent input, run on a legal cursor.
-The identities may be exhausted (an early refusal) or `env.begin_transaction` may refuse after `t.freeze`; either way
-the input stays represented with the same model state and ghost. -/
+private theorem checkpoint_held_of_empty {ledger : env.MapLedger} (empty : ledger.holders.val = []) :
+    env.MapLedger.held ledger = .ok false := by
+  unfold env.MapLedger.held env.MapLedger.entry
+  rw [env.MapLedger.entry_loop]
+  simp [alloc.vec.Vec.len, empty, core.option.Option.is_some, bind_ok]
+
+private theorem begin_transaction_readyP {s : parse.Input} {ev : env.Environment}
+    {q rest : Cursor pureSignature} {err : error_ast.Error error.Diagnostic}
+    (unleased : Unleased s)
+    (run : let b := Twin.Body.Kernel.env.Environment.begin_transaction s.env
+      b.eval b.entry q = .ok ((.Err err, ev), rest)) :
+    False := by
+  rw [Twin.Body.Kernel.env.Environment.begin_transaction.eq_body] at run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨declsHeld, hdecls, run⟩ := body_bind_lift_ok run
+  have decls : env.Environment.decls_held { s.env with checking_cache := none } = .ok false := by
+    unfold env.Environment.decls_held
+    change Std.bind (env.MapLedger.held s.env.decls_ledger)
+      (fun b => if b then Result.ok true else Result.ok (decide (s.env.saved_decls_undo > 0#usize))) = _
+    rw [checkpoint_held_of_empty unleased.1, bind_ok]
+    simp [unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2]
+  have noDecls : declsHeld = false := Result.ok_injective (hdecls.symm.trans decls)
+  subst declsHeld
+  replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
+  obtain ⟨namesHeld, hnames, run⟩ := body_bind_lift_ok run
+  have noNames : namesHeld = false :=
+    Result.ok_injective (hnames.symm.trans (checkpoint_held_of_empty unleased.2.1))
+  subst namesHeld
+  replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  obtain ⟨tail, _⟩ := Leap.Host.PureRun.body_lift_ok run
+  iterate 3 obtain ⟨_, _, tail⟩ := bind_eq_ok tail
+  cases (Prod.mk.inj (Result.ok_injective tail)).1
+
+/-- rep §2, plan §4 row 5: a refused `checkpoint_after_flush` leaves a represented,
+quiescent input unchanged. The environment has no map holders, so the journal-start checks
+cannot refuse after the identity draw succeeds. -/
 theorem rep_checkpoint_after_flush_errP
     {o : Option InputId} {q : Cursor pureSignature}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -2206,7 +2246,25 @@ theorem rep_checkpoint_after_flush_errP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s owner) q =
       .ok (.Err err, s')) :
     Rep s' k g ctr ∧ ArenasExtend s s' := by
-  sorry
+  obtain ⟨rest, run⟩ := of_bodyAt hrun
+  rw [Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush.eq_body] at run
+  obtain ⟨draw, _, run⟩ := body_bind_lift_ok run
+  cases draw with
+  | Err reason =>
+    obtain ⟨output, _⟩ := Leap.Host.PureRun.body_lift_ok run
+    obtain ⟨_, _, output⟩ := bind_eq_ok output
+    cases Result.ok_injective output
+    exact ⟨hrep, ArenasExtend.refl _⟩
+  | Ok owner =>
+    obtain ⟨_, _, _, run⟩ := body_bind_ok run
+    obtain ⟨⟨started, ev⟩, _, start, run⟩ := body_bind_ok run
+    cases started with
+    | Err refusal =>
+      exact (begin_transaction_readyP hrep.2.2.1.core.unleased start).elim
+    | Ok names =>
+      obtain ⟨output, _⟩ := Leap.Host.PureRun.body_lift_ok run
+      iterate 7 obtain ⟨_, _, output⟩ := bind_eq_ok output
+      cases (Prod.mk.inj (Result.ok_injective output)).1
 
 /-- rep §2, plan §4 row 5: `rep_rollback_owned` for the rollback body run on a legal cursor (it reaches capacity sites). -/
 theorem rep_rollback_ownedP
