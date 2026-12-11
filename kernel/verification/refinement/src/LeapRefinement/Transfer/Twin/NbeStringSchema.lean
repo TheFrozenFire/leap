@@ -181,4 +181,62 @@ theorem nbe.string_schema.closed_level_src {t : term.Terms} {l budget : U32}
           exact (MBody.evalWith_lift_ok run).1
   exact replay.2 hw hq
 
+/-- Replay the level checks of `string_schema::ground_loop` on a legal cursor. -/
+theorem nbe.string_schema.ground_loop_src {t : term.Terms} {budget : U32}
+    {ls : smallvec.SmallVec (Std.Array U32 4#usize) U32} {i : Usize}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 ⊕ U32}
+    (hw : ArenaWF t.u.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.ground_loop t budget ls i).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.ground_loop t budget ls i).entry q = ok (r, rest)) :
+    nbe.string_schema.ground_loop t budget ls i = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.ground_loop.eq_body] at h
+  have key : (∃ used, q = used ++ rest) ∧
+      (ArenaWF t.u.levels →
+        AllReplies (LegalReply pureClosures own) q →
+          nbe.string_schema.ground_loop t budget ls i = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit)
+        (p : term.Terms × U32 × smallvec.SmallVec (Std.Array U32 4#usize) U32 × Usize)
+        (q : Cursor pureSignature) (w : U32 ⊕ U32) (mid : Cursor pureSignature) =>
+        (∃ used, q = used ++ mid) ∧
+          (ArenaWF p.1.u.levels →
+            AllReplies (LegalReply pureClosures own) q →
+              nbe.string_schema.ground_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = ok w)) _ ?_ ()
+        (t, budget, ls, i) q r rest h
+    intro _ ⟨src, bg, lv, ix⟩ callCore hcall q' w' mid' hrun
+    obtain ⟨used, hused⟩ := member_prefix
+      (fun j x q0 w0 mid0 hs => (hcall j x q0 w0 mid0 hs).1) _ _ hrun
+    refine ⟨⟨used, hused⟩, ?_⟩
+    intro hw' hq'
+    rw [Kernel.nbe.string_schema.ground_loop.eq_def]
+    dsimp only at hrun ⊢
+    obtain ⟨n, hn, hrun⟩ := bind_lift_ok hrun
+    rw [hn, bind_ok]
+    by_cases hlt : ix < n
+    · rw [dite_eq_left hlt] at hrun
+      rw [ite_eq_left hlt]
+      obtain ⟨el, hel, hrun⟩ := bind_lift_ok hrun
+      rw [hel, bind_ok]
+      obtain ⟨cl, mid2, hcl, hrun⟩ := bind_body_ok hrun
+      obtain ⟨pre2, hpre2⟩ := body_prefix _ _ hcl
+      have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hpre2 ▸ hq')
+      have hcl' : nbe.string_schema.closed_level src el bg = ok cl :=
+        nbe.string_schema.closed_level_src hw' hq' hcl
+      rw [hcl', bind_ok]
+      change (if cl.1 = true then _ else Result.ok (Sum.inl cl.2)) = Result.ok w'
+      by_cases hb : cl.1 = true
+      · rw [dite_eq_left hb] at hrun
+        rw [ite_eq_left hb]
+        obtain ⟨i3, hi3, hrun⟩ := bind_lift_ok hrun
+        rw [hi3, bind_ok]
+        exact (hcall () (src, cl.2, lv, i3) _ _ _ (MBody.evalWith_call_ok hrun)).2 hw' hq2
+      · rw [dite_eq_right hb] at hrun
+        rw [ite_eq_right hb]
+        exact (MBody.evalWith_lift_ok hrun).1
+    · rw [dite_eq_right hlt] at hrun
+      rw [ite_eq_right hlt]
+      exact (MBody.evalWith_lift_ok hrun).1
+  exact key.2 hw hq
+
 end Leap.Host.Transfer
