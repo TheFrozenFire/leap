@@ -2983,6 +2983,87 @@ theorem inductive_add_typed_eq_deviceReply
     addTypedReply deviceReply input block = inductive.add_typed input block := by
   sorry
 
+/-! ### The invariant between the stages of an accepted safe block check (`stateful-layer-m3-inductive.md` §2.4)
+
+Stated on the accepted path only: refusals go through the frames and `IndFailCore`. The witness of §2.1 stays
+outside the invariant; each stage lemma concludes its own clauses about the values it produces. -/
+
+/-- The former row `declare_checked_inductives` inserts for `i` (`inductive.rs:1436-1471`): `i.d` with the inductive
+kind (the block's parameter count from the first former `i₀`, the block's names, its recursion flag, result level and
+`i`'s index level) and the inductive identity. -/
+def blockFormerRow (i₀ i : inductive.Ind) (names : alloc.vec.Vec U32) (recursive : Bool) (result index : U32) :
+    env.Decl :=
+  { i.d with
+    kind := .Inductive i₀.params i.indices i.ctors recursive i.reflexive i.nested names result index
+    identity := some (alloc.sync.Arc.new
+      (.Inductive i.params i.indices i.ctors i.all i.nested i.recursive i.reflexive i.d.unsafe_)) }
+
+/-- The constructor row `declare_constructors` inserts for `c` (`inductive.rs:3875`): `c.d` with the constructor
+kind; its identity stays as lowered (`none`). -/
+def blockCtorRow (np : Usize) (c : inductive.Ctor) : env.Decl :=
+  { c.d with kind := .Constructor c.induct np c.fields }
+
+/-- The rows after inserting `ds` in order into `rows` (`insert_decl` writes each row at its name). -/
+def rowsAfter (rows : U32 → Option env.Decl) (ds : List env.Decl) : U32 → Option env.Decl :=
+  ds.foldl (fun r d => Function.update r d.name (some d)) rows
+
+/-- m3-inductive §2.4: after a stage of an accepted run on a safe block from `s` (rows `rows`), the input `cur` has
+grown from `s`, its rows are `rows` with the stage rows `ds` inserted, every stage row is in range, the failed-level
+physical core holds (so the frames start from it), the checker store `checks` is the `stage_store` one or one a checker
+left over the same terms, the cached context is well formed and has progressed from `s`'s, and the input is not
+poisoned. -/
+structure BlockStageInv (s : parse.Input) (rows : U32 → Option env.Decl) (ds : List env.Decl)
+    (cur : parse.Input) (checks : nbe.Store) : Prop where
+  arenas : ArenasExtend s cur
+  phys : RepPhysFailed cur (rowsAfter rows ds)
+  stageRows : ∀ d ∈ ds, DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d
+  store : StorePhysOK checks cur.t.scope cur.env.names
+  holder : HolderOK cur.t cur.env checks.verdict_known checks.native
+  context : CachedContextOK cur
+  progress : ContextProgress cur s
+  unpoisoned : cur.transaction_failed = false
+
+/-- m3-inductive §2.4 with §1.5: inside `with_saved_decls` (N3), the stage invariant of the expanded block's rows
+with the save held in the mode the declaration-map borrow chose (`SavedDeclsMode`); the physical core is the
+during-save one, since `Unleased` does not hold while the save is held. -/
+structure BlockStageInvDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls) (rows : U32 → Option env.Decl)
+    (ds : List env.Decl) (cur : parse.Input) (checks : nbe.Store) : Prop where
+  arenas : ArenasExtend s₀ cur
+  mode : SavedDeclsMode s saved cur.env
+  phys : RepPhysFailedDuringSave s saved cur (rowsAfter rows ds)
+  stageRows : ∀ d ∈ ds, DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d
+  store : StorePhysOK checks cur.t.scope cur.env.names
+  holder : HolderOK cur.t cur.env checks.verdict_known checks.native
+  context : CachedContextOK cur
+
+/-- m3-inductive §2.4, N4: between `Nested::new_template` and the rewind at `inductive.rs:2513`, template constants
+carry names counted down from `u32::MAX`, so only the name-blind half holds: the terms grew from `cur₀`'s by a
+prefix and are physically well formed, the scratch store reads only those terms, and nothing but the term store
+changed. -/
+structure BlockTemplateWindow (cur₀ cur : parse.Input) (scratch : nbe.Store) : Prop where
+  prefix : TermsPrefix cur₀.t cur.t
+  terms : TermsPhysOK cur.t
+  storeTerms : StoreTermsIn scratch cur.t.scope
+  rest : cur = { cur₀ with t := cur.t }
+
+/-- m3-inductive §2.4, N4 entry: the stage invariant puts its input in the template window with a fresh scratch
+store. -/
+theorem BlockStageInv.templateWindow {s cur : parse.Input} {rows : U32 → Option env.Decl} {ds : List env.Decl}
+    {checks : nbe.Store} (h : BlockStageInv s rows ds cur checks) {scratch : nbe.Store}
+    (hscratch : StoreTermsIn scratch cur.t.scope) :
+    BlockTemplateWindow cur cur scratch := by
+  sorry
+
+/-- m3-inductive §2.4, N4 exit: `check_zero_rank` rewinds the term store to the checkpoint it took on entry, on
+`Ok` and on `Err`, so the stage invariant of the state before the run holds again. -/
+theorem check_zero_rank_restores_stage {s cur cur' : parse.Input} {rows : U32 → Option env.Decl}
+    {ds : List env.Decl} {checks : nbe.Store} {nst : inductive.Nested} {result : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : BlockStageInv s rows ds cur checks)
+    (hcall : inductive.Nested.check_zero_rank nst cur result = .ok (r, cur')) :
+    BlockStageInv s rows ds cur' checks := by
+  sorry
+
 /-! ### `add_typed`, top down (`stateful-layer-m3-inductive.md` §1.1, §1.6, §2, paper-repin) -/
 
 /-- m3-inductive §1.1 and §2.2 S0 input lowering: `add_typed`'s loop validates every former and constructor
