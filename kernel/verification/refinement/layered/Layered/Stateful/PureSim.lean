@@ -1,4 +1,5 @@
 import Layered.Stateful.StepSim
+import Layered.Host.Refinement
 import Layered.Stateful.Flush
 import LeapRefinement.EndStatement.ToSimple
 import LeapRefinement.Host.Twin.Program
@@ -393,7 +394,279 @@ theorem simple_afterDrops_sim {st pre : SimpleState} {draws : Draws} {hst : Host
     (hdraws : DrawInv draws hst.nextTokenEvent ownerOf ctr) :
     ∃ hpre : HostState, hpre.toSimple = pre ∧ HostSim hpre k g tids ownerOf ctr ∧
       MeaningMatchesState hpre ms ∧ DrawInv draws hpre.nextTokenEvent ownerOf ctr := by
-  sorry
+  subst st
+  obtain ⟨hnext, hevent, hinputs, htokens⟩ := hdrops
+  change pre.nextInputId = hst.nextInputId at hnext
+  change pre.nextTokenEvent = hst.nextTokenEvent at hevent
+  let hpre : HostState :=
+    { hst with
+      inputs := pre.inputs
+      nextInputId := pre.nextInputId
+      tokens := pre.tokens
+      nextTokenEvent := pre.nextTokenEvent
+      tokenOwnerIds := fun tid => (pre.tokens tid).bind fun _ => hst.tokenOwnerIds tid }
+  have inputKept {iid inp} (h : pre.inputs iid = some inp) : hst.inputs iid = some inp :=
+    hinputs iid inp h
+  have tokenKept {tid cp} (h : pre.tokens tid = some cp) : hst.tokens tid = some cp :=
+    htokens tid cp h
+  refine ⟨hpre, by cases pre; rfl, ?_, ?_, by simpa [hpre, hevent] using hdraws⟩
+  · refine ⟨?_, fun iid inp h => hsim.liveInv iid inp (inputKept h), hsim.allInv, ?_⟩
+    · intro iid hi
+      have fresh := hsim.freshInputs iid (by simpa [hpre, hnext] using hi)
+      refine ⟨?_, fresh.2⟩
+      change pre.inputs iid = none
+      cases h : pre.inputs iid with
+      | none => rfl
+      | some inp =>
+        have kept := inputKept h
+        rw [fresh.1] at kept
+        cases kept
+    · refine ⟨?_, ?_, ?_, ?_⟩
+      · intro a b ha hb heq
+        exact hsim.tokens.ownerInj a b (by simpa [hpre, hevent] using ha)
+          (by simpa [hpre, hevent] using hb) heq
+      · intro tid cp h
+        have present : pre.tokens tid = some cp := h
+        obtain ⟨oid, hlt, hid, howner, hcp⟩ := hsim.tokens.liveTokens tid cp (tokenKept present)
+        exact ⟨oid, by simpa [hpre, hevent] using hlt, hid, by simp [hpre, present, howner], hcp⟩
+      · intro tid oid h
+        cases hcp : pre.tokens tid with
+        | none => simp [hpre, hcp] at h
+        | some cp =>
+          have howner : hst.tokenOwnerIds tid = some oid := by simpa [hpre, hcp] using h
+          obtain ⟨_, _, hid, hlt⟩ := hsim.tokens.tokenIdsMatch tid oid howner
+          exact ⟨cp, hcp, hid, by simpa [hpre, hevent] using hlt⟩
+      · intro iid inp hin
+        obtain ⟨htids, hlen, hlt, hmarks⟩ := hsim.tokens.inputMarks iid inp (inputKept hin)
+        refine ⟨htids, hlen, by simpa [hpre, hevent] using hlt, ?_⟩
+        intro pos oid m hpos hm
+        obtain ⟨howner, htid, hcp⟩ := hmarks pos oid m hpos hm
+        exact ⟨howner, htid, fun cp h => hcp cp (tokenKept h)⟩
+  · exact ⟨fun iid inp h => hms.1 iid inp (inputKept h),
+      fun iid hi => hms.2.1 iid (by simpa [hpre, hnext] using hi), hms.2.2⟩
+
+private theorem simpleStep_counters {prog : PureSessionProgram} {st post : SimpleState} {draws draws' : Draws} {ev : Event}
+    (step : SimpleStep prog draws st ev post draws') :
+    st.nextInputId ≤ post.nextInputId ∧ st.nextTokenEvent ≤ post.nextTokenEvent ∧
+      (∀ iid tid, ev = ⟨.checkpoint iid, .Ok tid⟩ →
+        tid = (st.nextTokenEvent, 0) ∧ post.nextTokenEvent = st.nextTokenEvent + 1) := by
+  cases step with
+  | intro args q out staged resolved ran replies leave =>
+    obtain ⟨c, ret⟩ := ev
+    cases c <;> simp only [simpleLeaveState] at leave
+    all_goals try
+      cases (Option.some.inj leave)
+      exact ⟨Nat.le_refl _, Nat.le_refl _, by intro iid tid h; cases h⟩
+    case newInput =>
+      split at leave
+      · cases (Option.some.inj leave)
+        exact ⟨Nat.le_succ _, Nat.le_refl _, by intro iid tid h; cases h⟩
+      · cases leave
+    case checkpoint =>
+      obtain ⟨inp, raw⟩ := out
+      cases raw <;> cases ret <;> simp only at leave
+      all_goals try contradiction
+      all_goals split at leave
+      all_goals try contradiction
+      · rename_i htid
+        cases (Option.some.inj leave)
+        refine ⟨Nat.le_refl _, Nat.le_succ _, ?_⟩
+        intro iid tid h
+        obtain ⟨hc, hret⟩ := Event.mk.inj h
+        have hi := Call.checkpoint.inj hc
+        subst iid
+        cases eq_of_heq hret
+        exact ⟨htid, rfl⟩
+      · cases (Option.some.inj leave)
+        refine ⟨Nat.le_refl _, Nat.le_refl _, ?_⟩
+        intro iid tid h
+        obtain ⟨hc, hret⟩ := Event.mk.inj h
+        have hi := Call.checkpoint.inj hc
+        subst iid
+        cases eq_of_heq hret
+
+private theorem simpleSteps_checkpoint_order {prog : PureSessionProgram} {st : SimpleState} {draws : Draws} {tr : Transcript}
+    (steps : SimpleSteps prog st draws tr) :
+    (∀ (i : Nat) (iid : InputId) (tid : TokenId), tr[i]? = some ⟨.checkpoint iid, .Ok tid⟩ → st.nextTokenEvent ≤ tid.1) ∧
+    (∀ (i j : Nat) (iid jid : InputId) (tid : TokenId), tr[i]? = some ⟨.checkpoint iid, .Ok tid⟩ →
+      tr[j]? = some ⟨.checkpoint jid, .Ok tid⟩ → i = j) := by
+  induction steps with
+  | nil =>
+    exact ⟨fun _ _ _ h => by simp at h, fun _ _ _ _ _ h _ => by simp at h⟩
+  | @cons st pre post draws draws' ev rest drops step tail ih =>
+    obtain ⟨_, hmono, hcheckpoint⟩ := simpleStep_counters step
+    have counter := drops.2.1
+    have head : ∀ iid tid, ev = ⟨.checkpoint iid, .Ok tid⟩ →
+        tid.1 = st.nextTokenEvent ∧ post.nextTokenEvent = tid.1 + 1 := by
+      intro iid tid h
+      obtain ⟨htid, hpost⟩ := hcheckpoint iid tid h
+      have heq : tid.1 = pre.nextTokenEvent := congrArg Prod.fst htid
+      exact ⟨heq.trans counter, by rw [heq]; exact hpost⟩
+    constructor
+    · intro i iid tid hi
+      cases i with
+      | zero => exact (head iid tid (by simpa using hi)).1.ge
+      | succ i =>
+        have later := ih.1 i iid tid (by simpa using hi)
+        simpa only [counter] using hmono.trans later
+    · intro i j iid jid tid hi hj
+      cases i <;> cases j
+      · rfl
+      · rename_i j
+        have before := (head iid tid (by simpa using hi)).2
+        have after := ih.1 j jid tid (by simpa using hj)
+        omega
+      · rename_i i
+        have before := (head jid tid (by simpa using hj)).2
+        have after := ih.1 i iid tid (by simpa using hi)
+        omega
+      · rename_i i j
+        exact congrArg Nat.succ (ih.2 i j iid jid tid (by simpa using hi) (by simpa using hj))
+
+private structure SimpleTraceHistory (tr : Transcript) (n : Nat)
+    (ms : Nat → InputId → Meaning) (k : Nat → InputId → Model.K)
+    (tids : Nat → InputId → List TokenId) : Prop where
+  base : ∀ i iid, (ms i iid).name 0#u32 = some .anonymous ∧ (ms i iid).level 0#u32 = some .zero
+  init : ∀ iid, k 0 iid = Model.K.init ∧ tids 0 iid = []
+  steps : ∀ i, i < n → ∀ ev, tr[i]? = some ev →
+    StepReadable (ms i) (ms (i + 1)) ev ∧
+    (∀ iid, ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid)) ∧
+    (∀ j, ev.RollsBackTo tr j → j < i ∧ ms (i + 1) ev.input = ms j ev.input)
+
+private def SimpleTracePrefix (tr : Transcript) (n : Nat) (st : SimpleState) (draws : Draws) : Prop :=
+  ∃ (hst : HostState) (ms : Nat → InputId → Meaning) (k : Nat → InputId → Model.K)
+    (g : InputId → RepGhost) (tids : Nat → InputId → List TokenId) (ownerOf : Nat → U64)
+    (ctr : InputId → Nat),
+    hst.toSimple = st ∧ HostSim hst (k n) g (tids n) ownerOf ctr ∧
+    MeaningMatchesState hst (ms n) ∧ DrawInv draws hst.nextTokenEvent ownerOf ctr ∧
+    MarksMatchTranscript tr ms g n ∧ SimpleTraceHistory tr n ms k tids
+
+private abbrev UniqueCheckpointEvents (tr : Transcript) : Prop :=
+  ∀ (i j : Nat) (iid jid : InputId) (tid : TokenId), tr[i]? = some ⟨.checkpoint iid, .Ok tid⟩ →
+    tr[j]? = some ⟨.checkpoint jid, .Ok tid⟩ → i = j
+
+private theorem simpleTrace_restored {tr : Transcript} {ms : Nat → InputId → Meaning}
+    {g : InputId → RepGhost} {n : Nat} {ev : Event}
+    (unique : UniqueCheckpointEvents tr) (marks : MarksMatchTranscript tr ms g n)
+    (rollback :
+      match ev.call, ev.ret with
+      | .rollbackCp iid tid, .Ok () =>
+          ∃ m rest, (g iid).marks = m :: rest ∧ m.tokenId = tid ∧ ms (n + 1) iid = meaningOfInput m.inpC
+      | _, _ => True) :
+    ∀ j, ev.RollsBackTo tr j → j < n ∧ ms (n + 1) ev.input = ms j ev.input := by
+  intro j hr
+  obtain ⟨c, ret⟩ := ev
+  cases c <;> try exact hr.elim
+  rename_i iid tid
+  cases ret with
+  | Err err => exact hr.elim
+  | Ok u =>
+    cases u
+    obtain ⟨m, rest, hhead, htid, hpost⟩ := rollback
+    have hm : m ∈ (g iid).marks := by rw [hhead]; exact List.mem_cons_self ..
+    obtain ⟨j', hj', hcp', hmean⟩ := marks iid m hm
+    obtain ⟨⟨c, r⟩, hcp, hmatch⟩ := hr
+    cases c <;> try exact hmatch.elim
+    cases r with
+    | Err err => exact hmatch.elim
+    | Ok t =>
+      obtain ⟨rfl, rfl⟩ := hmatch
+      have hj := unique j j' _ _ _ hcp (by simpa only [htid] using hcp')
+      exact ⟨by simpa only [hj] using hj', hpost.trans (by simpa [hj, Event.input, Call.targetInput] using hmean)⟩
+
+private theorem simpleTracePrefix_step {tr : Transcript} {n : Nat}
+    {st pre post : SimpleState} {draws draws' : Draws} {ev : Event}
+    (unique : UniqueCheckpointEvents tr) (atIndex : tr[n]? = some ev)
+    (drops : SimpleState.AfterDrops st pre) (step : SimpleStep pureSessionProgram draws pre ev post draws')
+    (prior : SimpleTracePrefix tr n st draws) :
+    SimpleTracePrefix tr (n + 1) post draws' := by
+  obtain ⟨hst, ms, k, g, tids, ownerOf, ctr, proj, sim, meaning, owners, marks, history⟩ := prior
+  obtain ⟨hpre, preProj, preSim, preMeaning, preOwners⟩ :=
+    simple_afterDrops_sim drops proj sim meaning owners
+  obtain ⟨hpost, obs, k', g', tids', ownerOf', ctr', postProj, stepped, postOwners⟩ :=
+    simple_step_sim step hpre preProj preSim preMeaning preOwners
+  have hnext : hpre.nextInputId ≤ hpost.nextInputId := by
+    have hpreNext := congrArg SimpleState.nextInputId preProj
+    have hpostNext := congrArg SimpleState.nextInputId postProj
+    change hpre.nextInputId = pre.nextInputId at hpreNext
+    change hpost.nextInputId = post.nextInputId at hpostNext
+    rw [hpreNext, hpostNext]
+    exact (simpleStep_counters step).1
+  let nextMeaning := stepMeaningPost (ms n) hpost
+  have postMeaning : MeaningMatchesState hpost nextMeaning := meaningMatchesState_step preMeaning hnext stepped
+  let extend {α : Type} (f : Nat → α) (next : α) : Nat → α := fun i =>
+    if i ≤ n then f i else next
+  let ms' := extend ms nextMeaning
+  let kNext := extend k k'
+  let tidsNext := extend tids tids'
+  have msHere : ms' n = ms n := ite_eq_left le_rfl
+  have msNext : ms' (n + 1) = nextMeaning := ite_eq_right (Nat.not_succ_le_self n)
+  let call : CallEvent := ⟨ev.call, hpre, ev.ret, hpost, obs⟩
+  have atCall : tr[n]? = some ⟨call.call, call.ret⟩ := by cases ev; exact atIndex
+  have stepAtIndex : StepSimStep hpre call (ms' n) (ms' (n + 1))
+      (k n) g (tids n) ownerOf ctr k' g' tids' ownerOf' ctr' := by
+    rw [msHere, msNext]
+    exact stepped
+  have oldMarks : MarksMatchTranscript tr ms' g n := by
+    intro iid m hm
+    obtain ⟨j, hj, hcp, hmean⟩ := marks iid m hm
+    exact ⟨j, hj, hcp, by simpa [ms', extend, hj.le] using hmean⟩
+  have nextMarks := marksMatchTranscript_step atCall oldMarks stepAtIndex
+  have hnot : ¬ n + 1 ≤ n := Nat.not_succ_le_self n
+  refine ⟨hpost, ms', kNext, g', tidsNext, ownerOf', ctr', postProj,
+    by simpa [kNext, tidsNext, extend, hnot] using stepped.1,
+    by simpa only [msNext] using postMeaning, postOwners, nextMarks, ?_⟩
+  refine ⟨?_, by simpa [kNext, tidsNext, extend] using history.init, ?_⟩
+  · intro i iid
+    by_cases hi : i ≤ n
+    · simpa [ms', extend, hi] using history.base i iid
+    · simpa [ms', extend, hi] using postMeaning.2.2 iid
+  · intro i hi event hevent
+    rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hi) with hlt | heq
+    · obtain ⟨read, model, restored⟩ := history.steps i hlt event hevent
+      have hi' : i + 1 ≤ n := hlt
+      refine ⟨by simpa [ms', extend, hlt.le, hi'] using read, fun iid => ?_, fun j hroll => ?_⟩
+      · have result := modelEventSim_congr
+          (ms₂ := ms') (i := i) (iid := iid) (by simp [ms', extend, hlt.le])
+          (by simp [ms', extend, hi']) (model iid)
+        simpa [kNext, tidsNext, extend, hlt.le, hi'] using result
+      · obtain ⟨hj, hrestore⟩ := restored j hroll
+        exact ⟨hj, by simpa [ms', extend, hi', (hj.trans hlt).le] using hrestore⟩
+    · subst i
+      have same := Option.some.inj (hevent.symm.trans atIndex)
+      subst event
+      have hEvent : (⟨call.call, call.ret⟩ : Event) = ev := by cases ev; rfl
+      refine ⟨?_, fun iid => ?_, ?_⟩
+      · simpa only [hEvent] using stepAtIndex.2.2.2.2.2.1
+      · have model := modelEventSim_congr (ms₂ := ms')
+          (by simp) (by simp [hnot]) (stepAtIndex.2.2.2.2.1 n iid)
+        simpa [kNext, tidsNext, extend, hnot, hEvent] using model
+      · apply simpleTrace_restored unique oldMarks
+        obtain ⟨c, r⟩ := ev
+        cases c <;> try trivial
+        cases r with
+        | Err _ => trivial
+        | Ok u =>
+          cases u
+          obtain ⟨m, rest, hhead, _, htid, hpost⟩ := stepAtIndex.2.2.2.2.2.2.1
+          exact ⟨m, rest, hhead, htid, hpost⟩
+
+private theorem simpleSteps_trace_fold {tr rest : Transcript} {st : SimpleState} {draws : Draws}
+    (unique : UniqueCheckpointEvents tr) (steps : SimpleSteps pureSessionProgram st draws rest) :
+    ∀ prior : Transcript, tr = prior ++ rest →
+      SimpleTracePrefix tr prior.length st draws →
+      ∃ ms k tids, SimpleTraceHistory tr tr.length ms k tids := by
+  induction steps with
+  | nil =>
+    intro prior split hprefix
+    obtain ⟨_, ms, k, _, tids, _, _, _, _, _, _, _, history⟩ := hprefix
+    have same : tr.length = prior.length := by simp [split]
+    exact ⟨ms, k, tids, same.symm ▸ history⟩
+  | @cons st pre post draws draws' ev rest drops step tail ih =>
+    intro prior split hprefix
+    have atIndex : tr[prior.length]? = some ev := by simp [split]
+    have extended := simpleTracePrefix_step unique atIndex drops step hprefix
+    exact ih (prior ++ [ev]) (by simpa [List.append_assoc] using split) (by simpa using extended)
 
 /-- end §1.3 (A): a run of the simple host gives the meaning sequence and the per-input model trajectories that
 `pure_kernel_sound` assembles into `SoundTranscript tr` (the simple-host counterpart of `execToConcurrent_trace_sim`). -/
@@ -405,7 +678,24 @@ theorem pure_session_trace_sim {tr : Transcript}
         (∀ iid, k 0 iid = Model.K.init ∧ tids 0 iid = []) ∧
         (∀ i ev iid, tr[i]? = some ev →
           ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid)) := by
-  sorry
+  have init : SimpleTracePrefix tr 0 SimpleState.empty ([] : Draws) := by
+    refine ⟨HostState.empty, fun _ _ => defaultMeaning, fun _ _ => Model.K.init,
+      fun _ => ⟨fun _ => none, []⟩, fun _ _ => [], fun _ => 0#u64, fun _ => 0,
+      HostState.empty_toSimple, hostSim_empty, ?_, ?_, ?_, ⟨fun _ _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩, ?_⟩⟩
+    · exact ⟨fun _ _ h => by simp [HostState.empty] at h, fun _ _ => rfl, fun _ => ⟨rfl, rfl⟩⟩
+    · exact ⟨fun _ h => False.elim (Nat.not_lt_zero _ h), fun _ => Or.inl rfl⟩
+    · intro _ _ hm
+      cases hm
+    · exact fun _ h => False.elim (Nat.not_lt_zero _ h)
+  obtain ⟨ms, k, tids, history⟩ :=
+    simpleSteps_trace_fold (simpleSteps_checkpoint_order hrun).2 hrun ([] : Transcript) rfl init
+  have eventAt {i : Nat} {ev : Event} (h : tr[i]? = some ev) :=
+    history.steps i (List.getElem?_eq_some_iff.mp h).1 ev h
+  exact ⟨ms, ⟨history.base, fun _ _ h => (eventAt h).1.built,
+    fun _ _ h => (eventAt h).1.inspected, fun _ _ iid h hno => (eventAt h).1.kept iid hno,
+    fun _ _ iid h hne => (eventAt h).1.otherInput iid hne,
+    fun _ j _ h hr => ((eventAt h).2.2 j hr).2, fun _ _ h => (eventAt h).1.declared⟩,
+    k, tids, history.init, fun _ _ iid h => (eventAt h).2.1 iid⟩
 
 /-- end §1.3 (A), pure soundness: every transcript the simple host produces with the generated session program is
 sound. Assembled from the per-call rows through `pure_session_trace_sim` and `kernel_sound_of_trace_sim`. -/
