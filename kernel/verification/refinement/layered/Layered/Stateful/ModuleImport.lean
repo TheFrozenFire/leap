@@ -7408,7 +7408,252 @@ theorem import_read_block_sim {br : parse.artifact.decls.BlockReader}
   obtain ⟨grow, phys⟩ := replayQuotientPacked hp wellFormed replayQuotientPrimitivePacked run
   exact ⟨grow, phys, fun _ ready => ready.mono hp phys grow⟩
 
-end
+private theorem BlockHandleBounds.mono {s t : parse.Input} {rows₀ rows₁ : U32 → Option env.Decl}
+    {arows : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
+    (bounds : BlockHandleBounds s arows imports) (os : RepPacked s rows₀) (ot : RepPacked t rows₁)
+    (ext : ArenasExtend s t) : BlockHandleBounds t arows imports := by
+  have names := ext.2.1.1.length_le
+  rw [arenaVals_length os.keys.keys.tables.1, arenaVals_length ot.keys.keys.tables.1] at names
+  have levels := ext.1.levels.length_le
+  rw [arenaVals_length os.terms.phys.levels.mem, arenaVals_length ot.terms.phys.levels.mem] at levels
+  have terms := termLen_le_of_prefix os.terms.phys.store.terms.store ot.terms.phys.store.terms.store ext.1
+  obtain ⟨nm, decl, lv, tm, depD, depN, depL⟩ := bounds
+  exact ⟨fun h p => (nm h p).trans_le names, fun h p => (decl h p).trans_le names,
+    fun h p => (lv h p).trans_le levels, fun h p => (tm h p).trans_le terms,
+    fun slot ir i h p q => (depD slot ir i h p q).trans_le names,
+    fun slot ir i h p q => (depN slot ir i h p q).trans_le names,
+    fun slot ir i h poly p q => (depL slot ir i h poly p q).trans_le levels⟩
+
+private theorem PayloadDenotation.mono {a b : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {names : Array Model.Name}
+    {levels : Array Model.ULevel} {terms : Array Model.STerm}
+    {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    (ctx : PayloadDenotation a arows imports names levels terms ν deps) (ext : ArenasExtend a b) :
+    PayloadDenotation b arows imports names levels terms ν deps :=
+  ⟨ctx.nameAt.imp (fun _ _ h => h.mono ext), ctx.levelAt.imp (fun _ _ h => h.mono ext),
+    ctx.termAt.imp (fun _ _ h => h.mono ext), fun _ _ h => (ctx.declAt _ _ h).mono ext,
+    fun _ _ _ _ h r => (ctx.importAt _ _ _ _ h r).mono ext⟩
+
+private theorem readMany_length {α : Type} {f : ModuleWire.Field α} {n : Nat}
+    {bytes tail : ModuleWire.WireBytes} {values : List α}
+    (read : ModuleWire.readMany n f bytes = some (values, tail)) : values.length = n := by
+  induction n generalizing bytes values tail with
+  | zero =>
+    simp only [ModuleWire.readMany, Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at read
+    rw [← read.1]
+    rfl
+  | succ n ih =>
+    simp only [ModuleWire.readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at read
+    cases head : f bytes with
+    | none => simp [head] at read
+    | some first =>
+      obtain ⟨value, next⟩ := first
+      cases rest : ModuleWire.readMany n f next with
+      | none => simp [head, rest] at read
+      | some found =>
+        obtain ⟨more, last⟩ := found
+        simp only [head, rest, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at read
+        rw [← read.1, List.length_cons, ih rest]
+
+private theorem readBlocksPacked {arows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {dir : parse.artifact.decls.Directory}
+    {needs : Slice parse.artifact.arena.Needs}
+    (aligned : dir.groups.val.length = dir.sizes.val.length) :
+    ∀ (index ordinal : Usize) s rd res s' rd' rows,
+      ordinal.val ≤ dir.groups.val.length →
+      index.val + ((dir.sizes.val.drop ordinal.val).map (·.val)).sum ≤ arows.declarations.val.length →
+      RepPacked s rows → BlockHandleBounds s arows imports →
+      parse.artifact.decls.read_blocks_loop imports needs s rd arows dir index ordinal = .ok (res, s', rd') →
+      ∃ post,
+        ArenasExtend s s' ∧ RepPacked s' post ∧
+        (∀ key d, rows key = some d → post key = some d) ∧
+        (∀ key d, post key = some d → rows key = some d ∨
+          ∃ j < ((dir.sizes.val.drop ordinal.val).map (·.val)).sum,
+            arows.declarations.val[index.val + j]? = some key) ∧
+        (res = .Ok () →
+          ∃ payloads,
+            ModuleWire.readMany ((dir.sizes.val.drop ordinal.val).map (·.val)).sum
+              ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
+              some (payloads, bytesOfU8List rd'.remaining.val) ∧
+            (∀ j < ((dir.sizes.val.drop ordinal.val).map (·.val)).sum, ∃ key d,
+              arows.declarations.val[index.val + j]? = some key ∧ post key = some d) ∧
+            ∀ (names : Array Model.Name) (levels : Array Model.ULevel) (terms : Array Model.STerm)
+              (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name),
+              PayloadDenotation s arows imports names levels terms ν deps →
+              ∀ j dm pl sr, j < ((dir.sizes.val.drop ordinal.val).map (·.val)).sum →
+                payloads[j]? = some pl → Model.decodeRow names levels terms dm pl = some sr →
+                ∃ key d, arows.declarations.val[index.val + j]? = some key ∧ post key = some d ∧
+                  DenotesRow s' d (sr.inst ν deps (index.val + j))) := by
+  partial_induct parse.artifact.decls.read_blocks_loop
+  intro loop ih index ordinal s rd res s' rd' rows ordinalFits indexFits hp bounds call
+  dsimp only at call
+  by_cases more : ordinal.val < dir.groups.val.length
+  · have guard : ordinal < alloc.vec.Vec.len dir.groups := more
+    simp only [guard, ↓reduceIte, lift, bind_ok] at call
+    obtain ⟨group, _, call⟩ := bind_eq_ok call
+    obtain ⟨size, sizeAt, call⟩ := bind_eq_ok call
+    have sizeAt := vector_index_at sizeAt
+    have splitSizes := List.drop_eq_getElem_cons (l := dir.sizes.val)
+      (i := ordinal.val) (by rwa [← aligned])
+    have hd := (List.getElem?_eq_some_iff.mp sizeAt).2
+    rw [hd] at splitSizes
+    have remaining :
+        ((dir.sizes.val.drop ordinal.val).map (·.val)).sum =
+          size.val + ((dir.sizes.val.drop (ordinal.val + 1)).map (·.val)).sum := by
+      conv_lhs => rw [splitSizes]
+      simp only [List.map_cons, List.sum_cons]
+    rw [remaining] at indexFits ⊢
+    obtain ⟨number, numbered, call⟩ := bind_eq_ok call
+    cases number with
+    | Err err =>
+      cases Result.ok_injective call
+      exact ⟨rows, ArenasExtend.refl _, hp, fun _ _ h => h, fun _ _ h => .inl h, by intro impossible; cases impossible⟩
+    | Ok number =>
+      obtain ⟨⟨blockStatus, next, middle⟩, blockCall, call⟩ := bind_eq_ok call
+      obtain ⟨headRows, firstGrow, firstRep, keepsHead, fromHead, headSound⟩ :=
+        import_read_block_sim hp bounds blockCall
+      cases blockStatus with
+      | Err err =>
+        cases Result.ok_injective call
+        refine ⟨headRows, firstGrow, firstRep, keepsHead, ?_, by intro impossible; cases impossible⟩
+        intro key d atRow
+        rcases fromHead key d atRow with old | ⟨j, inBlock, found⟩
+        · exact .inl old
+        · exact .inr ⟨j, by omega, found⟩
+      | Ok done =>
+        cases done
+        have stepOrd : (ordinal.wrapping_add 1#usize).val = ordinal.val + 1 :=
+          usize_wrapping_succ_val ordinal more dir.groups.property
+        have stepIndex : (index.wrapping_add size).val = index.val + size.val :=
+          usize_wrapping_add_val index size (by have := arows.declarations.property; omega)
+        have nextOrd : (ordinal.wrapping_add 1#usize).val ≤ dir.groups.val.length := by omega
+        have nextIdx : (index.wrapping_add size).val +
+            ((dir.sizes.val.drop (ordinal.wrapping_add 1#usize).val).map (·.val)).sum ≤
+            arows.declarations.val.length := by rw [stepOrd, stepIndex]; omega
+        obtain ⟨tailRows, tailGrow, tailRep, keepsTail, fromTail, tailSound⟩ :=
+          ih _ _ _ _ _ _ _ _ nextOrd nextIdx firstRep (bounds.mono hp firstRep firstGrow) call
+        rw [stepOrd, stepIndex] at fromTail tailSound
+        refine ⟨tailRows, firstGrow.trans tailGrow, tailRep,
+          fun key d atRow => keepsTail key d (keepsHead key d atRow), ?_, ?_⟩
+        · intro key d atRow
+          rcases fromTail key d atRow with old | ⟨j, inTail, found⟩
+          · rcases fromHead key d old with prior | ⟨j, inHead, found⟩
+            · exact .inl prior
+            · exact .inr ⟨j, by omega, found⟩
+          · exact .inr ⟨size.val + j, by omega, by simpa only [Nat.add_assoc] using found⟩
+        · intro accepted
+          obtain ⟨head, headRead, containsHead, headDenotes⟩ := headSound rfl
+          obtain ⟨tail, tailRead, containsTail, tailDenotes⟩ := tailSound accepted
+          have headLength := readMany_length headRead
+          refine ⟨head ++ tail, readMany_append_of_reads headRead tailRead, ?_, ?_⟩
+          · intro j within
+            by_cases inHead : j < size.val
+            · obtain ⟨key, d, named, installed⟩ := containsHead j inHead
+              exact ⟨key, d, named, keepsTail key d installed⟩
+            · obtain ⟨key, d, named, installed⟩ := containsTail (j - size.val) (by omega)
+              have same : index.val + size.val + (j - size.val) = index.val + j := by omega
+              rw [same] at named
+              exact ⟨key, d, named, installed⟩
+          · intro names levels terms ν deps tables j dm pl sr within payload decoded
+            by_cases inHead : j < size.val
+            · rw [List.getElem?_append_left (by omega)] at payload
+              obtain ⟨key, d, named, installed, denotes⟩ :=
+                headDenotes names levels terms ν deps tables.nameAt tables.levelAt tables.termAt
+                  tables.declAt tables.importAt j dm pl sr inHead payload decoded
+              exact ⟨key, d, named, keepsTail key d installed, denotes.mono tailGrow⟩
+            · rw [List.getElem?_append_right (by omega), headLength] at payload
+              obtain ⟨key, d, named, installed, denotes⟩ :=
+                tailDenotes names levels terms ν deps (tables.mono firstGrow)
+                  (j - size.val) dm pl sr (by omega) payload decoded
+              have same : index.val + size.val + (j - size.val) = index.val + j := by omega
+              rw [same] at named denotes
+              exact ⟨key, d, named, installed, denotes⟩
+  · have guard : ¬ ordinal < alloc.vec.Vec.len dir.groups := more
+    simp only [guard, ↓reduceIte] at call
+    cases Result.ok_injective call
+    have allRead : dir.sizes.val.drop ordinal.val = [] :=
+      List.drop_eq_nil_of_le (by omega)
+    simp only [allRead, List.map_nil, List.sum_nil]
+    refine ⟨rows, ArenasExtend.refl _, hp, fun _ _ h => h, fun _ _ h => .inl h,
+      fun _ => ⟨[], rfl, ?_, ?_⟩⟩
+    · intro _ empty
+      omega
+    · intro _ _ _ _ _ _ _ _ _ _ empty
+      omega
+
+private theorem readBlocksPackedAtStart {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
+    {arows : parse.artifact.arena.Rows} {dir : parse.artifact.decls.Directory}
+    {needs : Slice parse.artifact.arena.Needs}
+    {res : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hp : RepPacked s rows)
+    (hbounds : (∀ h ∈ arows.names.val, h.val < arenaLen s.env.names) ∧
+      (∀ h ∈ arows.declarations.val, h.val < arenaLen s.env.names) ∧
+      (∀ h ∈ arows.levels.val, h.val < arenaLen s.t.u.levels) ∧
+      (∀ h ∈ arows.terms.val, h.val < termLen s.t.scope) ∧
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32), imported.val[slot]? = some ir →
+        storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) →
+        h.val < arenaLen s.env.names) ∧
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32), imported.val[slot]? = some ir →
+        storage.packed.MappedArtifactRows.name ir i = .ok (some h) →
+        h.val < arenaLen s.env.names) ∧
+      (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32) (poly : Bool),
+        imported.val[slot]? = some ir →
+        storage.packed.MappedArtifactRows.level ir i = .ok (some (h, poly)) →
+        h.val < arenaLen s.t.u.levels))
+    (hdirLen : dir.groups.val.length = dir.sizes.val.length ∧
+      (dir.sizes.val.map (·.val)).sum = arows.declarations.val.length)
+    (hcall : parse.artifact.decls.read_blocks s rd imported arows dir needs =
+      .ok (res, s', rd')) :
+    ∃ rows',
+      ArenasExtend s s' ∧ RepPacked s' rows' ∧
+      (∀ h raw, rows h = some raw → rows' h = some raw) ∧
+      (∀ h raw, rows' h = some raw →
+        rows h = some raw ∨ h ∈ arows.declarations.val) ∧
+      (res = .Ok () →
+        ∃ pls,
+          ModuleWire.readMany ((dir.sizes.val.map (·.val)).sum) ModuleWire.readPayload
+            (bytesOfU8List rd.remaining.val) =
+            some (pls, bytesOfU8List rd'.remaining.val) ∧
+          (∀ h ∈ arows.declarations.val, (rows' h).isSome) ∧
+          (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
+              (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name),
+            List.Forall₂ (DenotesName s) arows.names.val decNames.toList →
+            List.Forall₂ (DenotesLevel s) arows.levels.val decLevels.toList →
+            List.Forall₂ (fun h st => DenotesTerm s h (st.inst ν deps))
+              arows.terms.val decTerms.toList →
+            (∀ i h, arows.declarations.val[i]? = some h → DenotesName s h (ν i)) →
+            (∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
+              imported.val[slot]? = some ir →
+              storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) →
+              DenotesName s h (deps slot i.val)) →
+            ∀ (i : Nat) dm pl sr, i < arows.declarations.val.length → pls[i]? = some pl →
+              Model.decodeRow decNames decLevels decTerms dm pl = some sr →
+              ∃ h d, arows.declarations.val[i]? = some h ∧
+                rows' h = some d ∧ DenotesRow s' d (sr.inst ν deps i))) := by
+  obtain ⟨post, grows, physical, old, found, complete⟩ :=
+    readBlocksPacked hdirLen.1 0#usize 0#usize s rd res s' rd' rows (by scalar_tac)
+      (by simpa only [show (0#usize : Usize).val = 0 from rfl, List.drop_zero, Nat.zero_add] using hdirLen.2.le)
+      hp hbounds hcall
+  simp only [show (0#usize : Usize).val = 0 from rfl, List.drop_zero, Nat.zero_add] at found complete
+  refine ⟨post, grows, physical, old, ?_, ?_⟩
+  · intro key d read
+    rcases found key d read with earlier | ⟨j, _, named⟩
+    · exact .inl earlier
+    · exact .inr (List.mem_of_getElem? named)
+  · intro accepted
+    obtain ⟨payloads, bytes, present, semantics⟩ := complete accepted
+    refine ⟨payloads, bytes, ?_, ?_⟩
+    · intro key mem
+      obtain ⟨i, within, found⟩ := List.getElem_of_mem mem
+      obtain ⟨other, d, named, read⟩ := present i (by rwa [hdirLen.2])
+      have atKey : arows.declarations.val[i]? = some key := List.getElem?_eq_some_iff.mpr ⟨within, found⟩
+      cases Option.some.inj (atKey.symm.trans named)
+      exact Option.isSome_iff_exists.mpr ⟨d, read⟩
+    · intro names levels terms ν deps nms lvs tms decls imports i dm pl sr within payload decoded
+      exact semantics _ _ _ _ _ ⟨nms, lvs, tms, decls, imports⟩ i dm pl sr
+        (by rwa [hdirLen.2]) payload decoded
+
 
 /-- Reader helper R8 (`blocks_read`, `decls.read_blocks`, `artifact/decls.rs:610-638`): with
 in-bounds handle tables (`hbounds`) and directory group/size alignment (`hdirLen`), chains
@@ -7465,7 +7710,9 @@ theorem import_read_blocks_sim {s s' : parse.Input} {rows : U32 → Option env.D
               Model.decodeRow decNames decLevels decTerms dm pl = some sr →
               ∃ h d, arows.declarations.val[i]? = some h ∧
                 rows' h = some d ∧ DenotesRow s' d (sr.inst ν deps i))) := by
-  sorry
+  exact readBlocksPackedAtStart hp hbounds hdirLen hcall
+
+end
 
 /-! ### Top-level artifact import chain (R9, R9a, R9b, R, full `import_module_artifact_sim`) -/
 
