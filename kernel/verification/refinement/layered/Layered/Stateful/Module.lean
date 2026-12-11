@@ -30,6 +30,7 @@ import Layered.Check.QuotientCalls
 import Layered.Check.ModuleOwnerTrace
 import Layered.Check.ModulePrefix
 import Layered.Check.ModuleScope
+import Layered.Check.EntryPhysNew
 
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
@@ -1036,11 +1037,913 @@ theorem rep_to_repM {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
 
 /-! ### 3. Named simulation lemmas — V (Views & naming, `stateful-layer-m6.md` §5.2) -/
 
+namespace NewRootSimProof
+set_option maxRecDepth 8000
+set_option maxHeartbeats 4000000
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
+open Layered.Terms Layered.Check Layered.Session Layered.Sim
+open Leap.Refinement.Fixpoint
+
+namespace M6DSBatch13
+
+attribute [local instance] Classical.propDecidable
+
+/-! ### 1. Map-lookup totality and `FlatMapOK` -/
+
+/-- `storage::Map::get` on an unpacked map always succeeds: it reads the in-memory hash table. -/
+theorem mapGet_ok {K Q V : Type} [DecidableEq Q] {hH : core.hash.Hash K} {hE : core.cmp.Eq K}
+    {hS : storage.StableHash K} {h1 : core.hash.Hash Q} {he1 : core.cmp.Eq Q}
+    {hs1 : storage.StableHash Q} {b : core.borrow.Borrow K Q} {f : K → Q}
+    (hb : ∀ x, b.borrow x = Result.ok (f x)) (law : LawfulEq he1)
+    (P : storage.PageRecord (K × V)) {m : storage.Map K V} (hflat : m.flat = none) (q : Q) :
+    ∃ o, storage.Map.get hH hE hS h1 he1 hs1 b P m q = Result.ok o := by
+  unfold storage.Map.get
+  rw [hashmap_get (build := rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher) hE hH hb h1 law]
+  simp only [bind_ok]
+  cases hfind : List.find? (fun p => decide (f p.1 = q)) m.local.contents.entries with
+  | none => exact ⟨none, by simp [hflat, hfind, core.option.Option.is_none]⟩
+  | some p => exact ⟨some p.2, by simp [hfind]⟩
+
+/-- A map with no flat backing satisfies `FlatMapOK` once every lookup succeeds. -/
+theorem flatMapOK_of_flatNone {K V : Type} {inst : storage.PageRecord (K × V)}
+    {lookup : storage.Map K V → K → Result (Option V)} {m : storage.Map K V}
+    {unique : Bool} {keyOK : K → Prop} (hflat : m.flat = none)
+    (total : ∀ k, keyOK k → ∃ o, lookup m k = Result.ok o) :
+    FlatMapOK inst lookup m unique keyOK := by
+  refine ⟨?_, total⟩
+  intro fa hfa
+  rw [hflat] at hfa
+  cases hfa
+
+/-- A base with no flat backing satisfies `FlatBaseOK` when its materialized values fill it. -/
+theorem flatBaseOK_of_flatNone {T : Type} {inst : storage.PageRecord T} {b : storage.Base T}
+    (hflat : b.flat = none) (hlen : b.values.val.length = b.len.val) : FlatBaseOK inst b := by
+  refine ⟨by omega, fun _ => hlen, ?_⟩
+  intro fl hfl
+  rw [hflat] at hfl
+  cases hfl
+
+/-- `storage::Map::default` is an empty unpacked map. -/
+theorem mapDefault {K V : Type} {m : storage.Map K V}
+    (h : storage.Map.Insts.CoreDefaultDefault.default K V = Result.ok m) :
+    m.flat = none ∧ m.local.contents.entries = [] ∧ m.len = 0#usize ∧ m.undo = none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at h
+  obtain ⟨hm, hhm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, _, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-! ### 2. `RepPacked` coherence sub-goals -/
+
+/-- `RepPacked.hintsOK` is vacuous when the packed hint index is absent. -/
+theorem hintIndexOK_of_none {h : scope_backend.TermHints} {sc : scope_backend.Storage}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)} (hp : h.packed = none) :
+    HintIndexOK h sc names := by
+  intro hi heq
+  rw [hp] at heq
+  cases heq
+
+/-- `RepPacked.baseCoherence`'s `SingleBaseImage` half holds with `baseImg = none` on an unpacked
+input whose packed hint index is absent. -/
+theorem singleBaseImage_none {s : parse.Input} (h : Layered.Check.InputUnpacked s)
+    (hh : s.t.scope.hints.packed = none) : SingleBaseImage s none := by
+  obtain ⟨p, e, a, w, n, str, f, l, m, nm, nk, nmp, ni, d⟩ := h
+  unfold SingleBaseImage
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro fl hfl; rw [p] at hfl; cases hfl
+  · intro fl hfl; rw [e] at hfl; cases hfl
+  · intro fl hfl; rw [a] at hfl; cases hfl
+  · intro fl hfl; rw [w] at hfl; cases hfl
+  · intro fl hfl; rw [n] at hfl; cases hfl
+  · intro fl hfl; rw [str] at hfl; cases hfl
+  · intro fl hfl; rw [f] at hfl; cases hfl
+  · intro fl hfl; rw [l] at hfl; cases hfl
+  · intro fl hfl; rw [nm] at hfl; cases hfl
+  · intro fl hfl; rw [nk] at hfl; cases hfl
+  · intro fa hfa; rw [m] at hfa; cases hfa
+  · intro fa hfa; rw [nmp] at hfa; cases hfa
+  · intro fa hfa; rw [ni] at hfa; cases hfa
+  · intro fa hfa; rw [d] at hfa; cases hfa
+  · intro hi heq; rw [hh] at heq; cases heq
+
+/-- `RepPacked.ownerMapOK` holds for the default `ModuleViews` (as built by `Input::new`). -/
+theorem ownerMapOK_of_defaultViews {mv : parse.views.ModuleViews}
+    (h : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok mv) :
+    OwnerMapOK mv.owners := by
+  unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at h
+  iterate 5 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨om, madeOwners, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  iterate 14 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨base, localEmpty, _, _⟩ := Layered.Session.owner_default_idle madeOwners
+  intro n
+  have read : storage.packed.OwnerMap.lookup_entry om n = .ok none := by
+    simp [storage.packed.OwnerMap.lookup_entry, std.collections.hash.map.HashMap.get,
+      KernelModel.FiniteMap.search, localEmpty, base, core.option.Option.as_ref]
+  simp [storage.packed.OwnerMap.owner, storage.packed.OwnerMap.declaration_row, read,
+    core.option.Option.map, core.option.Option.and_then]
+
+/-! ### 3. Fresh-input storage facts -/
+
+/-- `term::Terms::new` builds its scope and universes from the default storage, whose string arena
+and hint index are the defaults. -/
+theorem termsNewStorage {t : term.Terms} (ht : term.Terms.new = .ok t) :
+    scope_backend.Storage.Insts.CoreDefaultDefault.default = .ok t.scope ∧
+    verified_arena.Arena.Insts.CoreDefaultDefault.default (alloc.sync.Arc String) = .ok t.scope.strs ∧
+    scope_backend.TermHints.Insts.CoreDefaultDefault.default = .ok t.scope.hints := by
+  unfold term.Terms.new at ht
+  obtain ⟨sc, hs0, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+  iterate 4 obtain ⟨_, _, ht⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ht
+  cases Result.ok_injective ht
+  unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at hs0
+  obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs0
+  obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨a5, h5, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  obtain ⟨th, hth, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  iterate 4 obtain ⟨_, _, hs⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs
+  cases Result.ok_injective hs
+  exact ⟨hs0, h5, hth⟩
+
+/-- A fresh input's string-literal arena is empty. -/
+theorem termsNewStrsEmpty {t : term.Terms} (ht : term.Terms.new = .ok t) :
+    arenaLen t.scope.strs = 0 ∧ ∀ i, arenaCell t.scope.strs i = none := by
+  obtain ⟨-, hstrs, -⟩ := termsNewStorage ht
+  exact (arena_default_empty hstrs).2
+
+/-- A fresh input's term store is physically well formed. -/
+theorem termsNewPhys {t : term.Terms} (ht : term.Terms.new = .ok t) : TermsPhysOK t := by
+  obtain ⟨store, levelWF, inst, -, -⟩ := terms_new_invariants ht
+  exact ⟨store, levelWF, inst⟩
+
+/-- The interner of `TermHints::default` is unpacked. -/
+theorem hintInternerFlat {m : verified_interner.Interner U32 U32}
+    (h : verified_interner.Interner.Insts.CoreDefaultDefault.default U32 U32 = .ok m) :
+    (alloc.sync.Arc.deref m.base).flat = none := by
+  unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
+  obtain ⟨base, hb, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  unfold storage.Map.Insts.CoreDefaultDefault.default at hb
+  obtain ⟨_, _, hb⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hb
+  obtain ⟨_, _, hb⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hb
+  cases Result.ok_injective hb
+  rfl
+
+/-- The default hint interners are unpacked. -/
+theorem hintBasesUnpackedOfDefault {s : scope_backend.Storage}
+    (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
+      .ok { s.hints with packed := none }) :
+    (alloc.sync.Arc.deref s.hints.heads.base).flat = none ∧
+    (alloc.sync.Arc.deref s.hints.previous.base).flat = none := by
+  unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at call
+  obtain ⟨head, hh, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨prev, hp, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  have eq := Result.ok_injective call
+  have he : head = s.hints.heads := congrArg scope_backend.TermHints.heads eq
+  have pe : prev = s.hints.previous := congrArg scope_backend.TermHints.previous eq
+  subst he pe
+  exact ⟨hintInternerFlat hh, hintInternerFlat hp⟩
+
+theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
+    (call : verified_interner.Interner.Insts.CoreDefaultDefault.default U32 U32 = .ok m) :
+    (∀ k, hintGet m k = .ok none) ∧
+    ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord m = .ok v → v.val = [] := by
+  unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at call
+  obtain ⟨base, hb, call⟩ := bind_eq_ok call
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at call
+  obtain ⟨tail, ht, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  unfold storage.Map.Insts.CoreDefaultDefault.default at hb
+  obtain ⟨loc, hl, hb⟩ := bind_eq_ok hb
+  obtain ⟨rem, _, hb⟩ := bind_eq_ok hb
+  cases Result.ok_injective hb
+  have empty {hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+      (h : std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 U32
+        rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok hm) :
+      hm.contents.entries = [] := by
+    unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rfl
+  have locEntries := empty hl
+  have tailEntries := empty ht
+  refine ⟨fun k => ?_, fun v listed => ?_⟩
+  · simp [hintGet, verified_interner.Interner.get, storage.Map.get, std.collections.hash.map.HashMap.get,
+      locEntries, tailEntries, KernelModel.FiniteMap.search, lift, alloc.sync.Arc.deref,
+      core.option.Option.is_none]
+  · have locOrder : KernelModel.mapOrder loc = [] :=
+      List.perm_nil.mp (locEntries ▸ KernelModel.mapOrder_perm loc)
+    have tailOrder : KernelModel.mapOrder tail = [] :=
+      List.perm_nil.mp (tailEntries ▸ KernelModel.mapOrder_perm tail)
+    have baseLoop (v : alloc.vec.Vec (U32 × U32)) :
+        storage.producer.Map.entries_cloned_loop1 core.clone.CloneU32 core.clone.CloneU32
+          ⟨[]⟩ v = .ok v := by
+      rw [storage.producer.Map.entries_cloned_loop1.eq_1]
+      simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
+        bind_ok]
+      rfl
+    have tailLoop (v : alloc.vec.Vec (U32 × U32)) :
+        verified_interner.Interner.entries_loop1 core.clone.CloneU32 core.clone.CloneU32
+          ⟨[]⟩ v = .ok v := by
+      rw [verified_interner.Interner.entries_loop1.eq_1]
+      simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
+        bind_ok]
+      rfl
+    have loop0 (m : verified_interner.Interner U32 U32) (v : alloc.vec.Vec (U32 × U32)) :
+        verified_interner.Interner.entries_loop0 U32.Insts.CoreHashHash core.cmp.EqU32
+          (alloc.vec.Vec.new _) m v = .ok v := by
+      have next : alloc.vec.into_iter.IteratorIntoIter.next (alloc.vec.Vec.new (U32 × U32)) =
+          .ok (none, alloc.vec.Vec.new (U32 × U32)) := by
+        unfold alloc.vec.into_iter.IteratorIntoIter.next
+        split
+        · rfl
+        · rename_i h
+          change ([] : List (U32 × U32)) = _ at h
+          contradiction
+      erw [verified_interner.Interner.entries_loop0.eq_1, next]
+      simp only [bind_ok]
+      rfl
+    simp only [verified_interner.Interner.entries, storage.producer.Map.entries_cloned,
+      lift, alloc.sync.Arc.deref, bind_ok, storage.Map.impl.len, core.option.Option.is_none,
+      std.collections.hash.map.HashMap.len, locEntries, List.length_nil,
+      SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter,
+      std.collections.hash.map.HashMap.iter, locOrder, tailOrder, Option.isNone_none,
+      ↓reduceIte, baseLoop, tailLoop, alloc.vec.IntoIteratorVec.into_iter,
+      alloc.vec.Vec.with_capacity] at listed
+    obtain ⟨it, hit, listed⟩ := bind_eq_ok listed
+    cases Result.ok_injective hit
+    erw [loop0] at listed
+    simp only [bind_ok] at listed
+    rw [← Result.ok_injective listed]
+    rfl
+
+
+theorem hintChainsOfDefault {s : scope_backend.Storage}
+    (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
+      .ok { s.hints with packed := none }) : HintChainsOK s := by
+  unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at call
+  obtain ⟨head, hh, call⟩ := bind_eq_ok call
+  obtain ⟨prev, hp, call⟩ := bind_eq_ok call
+  have eq := Result.ok_injective call
+  have he : head = s.hints.heads := congrArg scope_backend.TermHints.heads eq
+  have pe : prev = s.hints.previous := congrArg scope_backend.TermHints.previous eq
+  subst head prev
+  obtain ⟨heads, listed⟩ := defaultHintInterner hh
+  have previous := (defaultHintInterner hp).1
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro k n h; rw [heads] at h; cases Result.ok_injective h
+  · intro n p h; rw [previous] at h; cases Result.ok_injective h
+  · intro n p h; rw [previous] at h; cases Result.ok_injective h
+  · intro n n' p h _; rw [previous] at h; cases Result.ok_injective h
+  · intro k h n got; rw [heads] at got; cases Result.ok_injective got
+  · intro k k' h got _; rw [heads] at got; cases Result.ok_injective got
+  · intro v got
+    rw [listed v got]
+    simp
+
+
+/-- A fresh input's storage has no packed hints, no base, unpacked hint interners and intact hint
+chains. -/
+theorem termsNewFresh {t : term.Terms} (ht : term.Terms.new = .ok t) :
+    t.scope.hints.packed = none ∧ t.scope.base_len = 0#usize ∧
+    (alloc.sync.Arc.deref t.scope.hints.heads.base).flat = none ∧
+    (alloc.sync.Arc.deref t.scope.hints.previous.base).flat = none ∧
+    HintChainsOK t.scope := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpacked, hbase⟩ :=
+    terms_new_rep ht
+  obtain ⟨-, -, hth⟩ := termsNewStorage ht
+  have hupd : { t.scope.hints with packed := none } = t.scope.hints := by
+    cases hh : t.scope.hints with
+    | mk pk hd pv mi pr => simp_all
+  have call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
+      .ok { t.scope.hints with packed := none } := by
+    rw [hupd, hth]
+  obtain ⟨h1, h2⟩ := hintBasesUnpackedOfDefault call
+  exact ⟨hpacked, hbase, h1, h2, hintChainsOfDefault call⟩
+
+/-! ### 4. Axiom audit -/
+
+
+end M6DSBatch13
+namespace M6DSBatch14
+
+attribute [local instance] Classical.propDecidable
+
+/-! ### 1. Fresh-environment facts -/
+
+theorem initMapFlat {K V : Type} {m : storage.Map K V}
+    (h : storage.Map.Insts.CoreDefaultDefault.default K V = .ok m) : m.flat = none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
+
+theorem initDeclMap {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    (h : storage.Map.Insts.CoreDefaultDefault.default U32 (alloc.sync.Arc env.Decl) = .ok m)
+    (n : U32) : lookupDeclInMap m n = .ok none := by
+  unfold storage.Map.Insts.CoreDefaultDefault.default at h
+  obtain ⟨hm, hhm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases Result.ok_injective h
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
+  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
+  cases Result.ok_injective hhm
+  unfold lookupDeclInMap storage.Map.get
+  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32]
+  simp [KernelModel.FiniteMap.empty, core.option.Option.is_none]
+
+theorem initEnvMaps {ev : env.Environment} (h : env.Environment.new = .ok ev) :
+    (∀ n, lookupDeclInMap ev.decls n = .ok none) ∧ ev.name_map.flat = none ∧
+    ev.name_intern.flat = none ∧ ev.decls.flat = none ∧ MapEmpty ev.decls := by
+  unfold env.Environment.new at h
+  obtain ⟨ev0, newRun, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, intern, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨_, back⟩, mapMut, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨_, names, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  cases (Result.ok_injective h).symm
+  unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at mapMut
+  obtain ⟨⟨_, _⟩, _, mapMut⟩ := Leap.Refinement.Fixpoint.bind_eq_ok mapMut
+  simp only [bind_ok] at mapMut
+  rcases Prod.mk.inj (Result.ok_injective mapMut) with ⟨rfl, rfl⟩
+  unfold env.Environment.Insts.CoreDefaultDefault.default at newRun
+  obtain ⟨decls, declsRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  obtain ⟨nameMap, mapRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  obtain ⟨_, internRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  iterate 5 obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
+  cases (Result.ok_injective newRun).symm
+  unfold alloc.sync.Arc.default at declsRun mapRun
+  exact ⟨initDeclMap declsRun, (map_insert_flat names).trans (initMapFlat mapRun),
+    (map_insert_flat intern).trans (initMapFlat internRun), initMapFlat declsRun,
+    (Layered.Session.mapEmpty_default declsRun).1⟩
+
+theorem initLiveEnv {t : term.Terms} {ev : env.Environment}
+    (h : env.Environment.new = .ok ev) (tables : NameTablesOK ev)
+    (decls : ∀ n, lookupDeclInMap ev.decls n = .ok none) :
+    EnvOK t ev synthetic.Context.LIVE (fun _ => none) := by
+  have emptyRows : EnvRows ev (fun _ => none) := by
+    constructor
+    · exact decls
+    all_goals simp [env_new_cache h]
+  refine ⟨emptyRows, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, tables.1, ?_⟩
+  all_goals
+    first
+    | simp
+    | (intro text n _ hr
+       rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at hr
+       obtain ⟨o, ho, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
+       cases Result.ok_injective hr
+       exact tables.2.2.2.2.2.1 text n ho)
+
+/-- The name arena of a fresh environment holds exactly the root text. -/
+theorem envNewNamesLen {ev : env.Environment} (h : env.Environment.new = .ok ev) :
+    arenaLen ev.names = 1 := by
+  unfold env.Environment.new at h
+  obtain ⟨e0, he0, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
+  obtain ⟨a1, ha1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨a2, ha2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m, hm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨⟨m1, back⟩, hmut, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m2, hm2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hev := Result.ok_injective h
+  unfold env.Environment.Insts.CoreDefaultDefault.default at he0
+  obtain ⟨_, _, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  obtain ⟨nms, hnms, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  iterate 8 obtain ⟨_, _, he0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok he0
+  have he0' := Result.ok_injective he0
+  have hE0names : e0.names = nms := by rw [← he0']
+  rw [hE0names] at ha1
+  unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at hmut
+  obtain ⟨⟨_, _⟩, _, hmut⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmut
+  simp only [bind_ok] at hmut
+  obtain ⟨-, hback⟩ := Prod.mk.inj (Result.ok_injective hmut)
+  have hnames : ev.names = a1 := by rw [← hev, ← hback]
+  rw [hnames]
+  obtain ⟨hwf, hlen, -⟩ := arena_default_empty hnms
+  have hpush := arena_push_wf hwf (by rw [hlen]; scalar_tac) ha1
+  rw [hpush.2.2.1, hlen]
+
+theorem toStr_empty_utf8 : strToUTF8? (toStr "") = some "" := by
+  apply strToUTF8_of_bytes
+  show bv (toStr "") = sbv ""
+  rw [sbv_empty]
+  unfold bv
+  rw [toStr_ascii (s := "") (lit_fits "" (by decide)) (by simp)]
+  rfl
+
+theorem displayUtf8_new {ev : env.Environment} (h : env.Environment.new = .ok ev) :
+    ∀ (i : Nat) (nm : alloc.sync.Arc Str), arenaCell ev.names i = some nm → (strToUTF8? nm).isSome := by
+  obtain ⟨hnt, -⟩ := env_new_tables h
+  have hlen := envNewNamesLen h
+  intro i nm hi
+  have hlt : i < arenaLen ev.names := hnt.1.some_lt hi
+  have hi0 : i = 0 := by omega
+  subst hi0
+  have h0 : arenaCell ev.names 0 = some (toStr "") := hnt.2.2.2.2.1
+  rw [h0] at hi
+  have hnm : nm = toStr "" := (Option.some.inj hi).symm
+  subst hnm
+  rw [toStr_empty_utf8]
+  rfl
+
+theorem lawfulEq_universe : LawfulEq level_ast.Univ.Insts.CoreCmpEq := by
+  intro a b
+  cases a <;> cases b <;>
+    simp [level_ast.Univ.Insts.CoreCmpPartialEqUniv.eq, level_ast.Univ.read_discriminant,
+      lift, core.cmp.impls.PartialEqU32.eq]
+  all_goals split <;> simp_all
+
+/-- `Input::new` starts with the default fingerprints. -/
+theorem inputDefaultFingerprints {threads : NonZeroUsize} {init : parse.Input}
+    (made : parse.Input.new threads = .ok init) :
+    declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok init.fingerprints := by
+  unfold parse.Input.new at made
+  iterate 16 obtain ⟨_, _, made⟩ := Leap.Refinement.Fixpoint.bind_eq_ok made
+  obtain ⟨_, _, made⟩ := Leap.Refinement.Fixpoint.bind_eq_ok made
+  obtain ⟨f, hf, made⟩ := Leap.Refinement.Fixpoint.bind_eq_ok made
+  cases Result.ok_injective made
+  exact hf
+
+theorem inputDefaultViews {threads : NonZeroUsize} {init : parse.Input}
+    (made : parse.Input.new threads = .ok init) :
+    parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views := by
+  unfold parse.Input.new at made
+  iterate 16 obtain ⟨_, _, made⟩ := Leap.Refinement.Fixpoint.bind_eq_ok made
+  obtain ⟨views, hv, made⟩ := Leap.Refinement.Fixpoint.bind_eq_ok made
+  obtain ⟨_, _, made⟩ := Leap.Refinement.Fixpoint.bind_eq_ok made
+  cases Result.ok_injective made
+  exact hv
+
+/-! ### 2. `RepPacked` at a fresh input -/
+
+theorem repPacked_new {threads : NonZeroUsize} {init : parse.Input}
+    (hnew : parse.Input.new threads = .ok init) :
+    RepPacked { init with root := true } (fun _ => none) := by
+  obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
+    baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
+  obtain ⟨keys, shape, compact, notWriting, noDeclsLedger, noNamesLedger, nameLease, keyLease,
+    savedUndo, nameFlat, keyFlat⟩ := env_new_rep he
+  obtain ⟨hnt, -⟩ := env_new_tables he
+  obtain ⟨store, levelWF, inst, noTerms, onlyZero⟩ := terms_new_invariants ht
+  obtain ⟨packedLease, extraLease, argsLease, maskLease, natsLease, strsLease, freeLease,
+    headsLease, prevLease, levelsLease, mapLease, packedFlat, extraFlat, argsFlat, maskFlat,
+    natsFlat, strsFlat, freeFlat, levelsFlat, mapFlat, hints, base⟩ := terms_new_rep ht
+  obtain ⟨decls, nameMapFlat, internFlat, declsFlat, declsEmpty⟩ := initEnvMaps he
+  obtain ⟨tphys, tnames⟩ := terms_new_phys_ok ht
+  obtain ⟨strsLen, strsNone⟩ := M6DSBatch13.termsNewStrsEmpty ht
+  obtain ⟨hpackedNone, hbaseLen, hh1, hh2, hchains⟩ := M6DSBatch13.termsNewFresh ht
+  have hmv : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views :=
+    inputDefaultViews hnew
+  have wf := store.terms.store
+  have live := initLiveEnv (t := init.t) he hnt decls
+  have unpacked : Layered.Check.InputUnpacked init :=
+    ⟨packedFlat, extraFlat, argsFlat, maskFlat, natsFlat, strsFlat, freeFlat, levelsFlat, mapFlat,
+      nameFlat, keyFlat, nameMapFlat, internFlat, declsFlat⟩
+  refine ⟨live.table, ⟨keys, displayUtf8_new he⟩,
+    ⟨wf.packed.bounded, wf.extra.bounded, wf.level_args.bounded, wf.wide_masks.bounded,
+      wf.nats.bounded, wf.strs.bounded, wf.free_bounds.bounded, store.terms.levelsWF.bounded,
+      hnt.1.bounded, hnt.2.1.bounded⟩,
+    ⟨tphys, fun i str h => by rw [strsNone i] at h; cases h⟩, tnames, ?_, ?_, ?_,
+    ⟨noDeclsLedger, noNamesLedger, nameLease, keyLease, packedLease, extraLease, argsLease,
+      maskLease, natsLease, strsLease, freeLease, headsLease, prevLease, levelsLease, mapLease,
+      savedUndo⟩, compact,
+    wf.packed.base, wf.extra.base, wf.level_args.base, wf.wide_masks.base, wf.nats.base,
+    wf.strs.base, wf.free_bounds.base, store.terms.levelsWF.base, hnt.1.base, hnt.2.1.base,
+    ?_, ?_, ?_, ?_,
+    ⟨none, M6DSBatch13.singleBaseImage_none unpacked hpackedNone, fun img h => by cases h⟩,
+    M6DSBatch13.ownerMapOK_of_defaultViews hmv,
+    M6DSBatch13.hintIndexOK_of_none hints, hchains, ⟨hh1, hh2⟩⟩
+  · intro n d hd
+    exact absurd hd (by simp)
+  · intro n d hd
+    exact absurd hd (by simp)
+  · intro n d str hd
+    exact absurd hd (by simp)
+  · exact M6DSBatch13.flatMapOK_of_flatNone (m := init.t.u.map.base) mapFlat
+      (fun k _ => M6DSBatch13.mapGet_ok (m := init.t.u.map.base)
+        (b := core.borrow.Borrow.Blanket level_ast.Univ) (f := id) (fun _ => rfl) lawfulEq_universe
+        PairUnivU32.Insts.Leap_kernelStoragePageRecord mapFlat k)
+  · exact M6DSBatch13.flatMapOK_of_flatNone (m := init.env.name_map) nameMapFlat
+      (fun k _ => M6DSBatch13.mapGet_ok (m := init.env.name_map)
+        (b := core.borrow.BorrowArc Str) (f := alloc.sync.Arc.as_ref) (fun _ => rfl) lawfulEq_str
+        PairArcStrU32.Insts.Leap_kernelStoragePageRecord nameMapFlat k)
+  · exact M6DSBatch13.flatMapOK_of_flatNone (m := init.env.name_intern) internFlat
+      (fun k _ => M6DSBatch13.mapGet_ok (m := init.env.name_intern)
+        (b := core.borrow.Borrow.Blanket env.NameKey) (f := id) (fun _ => rfl) lawfulEq_nameKey
+        PairNameKeyU32.Insts.Leap_kernelStoragePageRecord internFlat k)
+  · exact M6DSBatch13.flatMapOK_of_flatNone (m := init.env.decls) declsFlat
+      (fun k _ => ⟨none, decls k⟩)
+
+/-! ### 3. Default `ModuleViews` facts -/
+
+theorem vecDefaultVal {T : Type} {v : alloc.vec.Vec T}
+    (h : alloc.vec.Vec.Insts.CoreDefaultDefault.default T = .ok v) : v.val = [] := by
+  unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at h
+  cases Result.ok_injective h
+  rfl
+
+theorem baseDefaultFlat {T : Type} {inst : storage.PageRecord T} {b : storage.Base T}
+    (h : storage.Base.Insts.CoreDefaultDefault.default T = .ok b) : FlatBaseOK inst b := by
+  unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at h
+  cases Result.ok_injective h
+  exact ⟨by simp, fun _ => by simp, fun fl hfl => by simp at hfl⟩
+
+theorem baseDefaultLen {T : Type} {b : storage.Base T}
+    (h : storage.Base.Insts.CoreDefaultDefault.default T = .ok b) : b.len = 0#usize := by
+  unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at h
+  cases Result.ok_injective h
+  rfl
+
+theorem mapEmptyGet {K Q V : Type} [DecidableEq Q] {hH : core.hash.Hash K} {hE : core.cmp.Eq K}
+    {hS : storage.StableHash K} {h1 : core.hash.Hash Q} {he1 : core.cmp.Eq Q}
+    {hs1 : storage.StableHash Q} {b : core.borrow.Borrow K Q} {f : K → Q}
+    (hb : ∀ x, b.borrow x = Result.ok (f x)) (law : LawfulEq he1)
+    (P : storage.PageRecord (K × V)) {m : storage.Map K V} (h : MapEmpty m) (q : Q) :
+    storage.Map.get hH hE hS h1 he1 hs1 b P m q = Result.ok none := by
+  obtain ⟨hflat, hentries⟩ := h
+  unfold storage.Map.get
+  rw [hashmap_get (build := rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher) hE hH hb h1 law]
+  simp only [bind_ok]
+  rw [hentries]
+  simp [hflat, core.option.Option.is_none]
+
+/-- The facts a fresh `ModuleViews::default` holds. -/
+structure MVDefault (mv : parse.views.ModuleViews) : Prop where
+  modulesEmpty : MapEmpty mv.modules
+  modulesUndo : mv.modules.undo = none
+  ordinalsEmpty : MapEmpty mv.ordinals_by_name
+  ordinalsUndo : mv.ordinals_by_name.undo = none
+  nativeModulesEmpty : MapEmpty mv.native_modules
+  nativeIndicesEmpty : MapEmpty mv.native_indices
+  artifactsEmpty : MapEmpty mv.artifacts
+  artifactsUndo : mv.artifacts.undo = none
+  copiesEmpty : MapEmpty mv.copies
+  copiesUndo : mv.copies.undo = none
+  copyOfEmpty : MapEmpty mv.copy_of
+  copyOfUndo : mv.copy_of.undo = none
+  localEmpty : MapEmpty mv.«local»
+  mintedEmpty : MapEmpty mv.minted
+  ownersUndo : mv.owners.undo = none
+  ownersBase : mv.owners.base = none
+  ownersLen : mv.owners.len = 0#usize
+  ownersEntries : mv.owners.«local».contents.entries = []
+  currentNone : mv.current = none
+  namesOK : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord mv.names
+  namesLen : mv.names.len = 0#usize
+  closuresOK : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord mv.closures
+  closuresLen : mv.closures.len = 0#usize
+  parentsLen : mv.parents.len = 0#usize
+  identitiesLen : mv.identities.len = 0#usize
+  directEmpty : mv.direct_imports.val = []
+  blocksEmpty : mv.installed_blocks.val = []
+  partialEmpty : mv.partial_definitions.val = []
+
+theorem mvDefault {mv : parse.views.ModuleViews}
+    (h : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok mv) : MVDefault mv := by
+  obtain ⟨cur, localEmpty, mintedEmpty, copiesEmpty, copiesUndo, copyOfEmpty, copyOfUndo, hob, hoe,
+    hol, hou⟩ := Layered.Session.views_default_idle h
+  unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at h
+  obtain ⟨m, hm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m1, hm1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b, hb, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b1, hb1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b2, hb2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨om, hom, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m2, hm2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m3, hm3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m4, hm4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b3, hb3, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨v, hv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨v1, hv1, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m5, hm5, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m6, hm6, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b4, hb4, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨o, ho, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m7, hm7, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨m8, hm8, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨v2, hv2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  obtain ⟨b5, hb5, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  have hshape := Result.ok_injective h
+  subst mv
+  exact ⟨(mapEmpty_default hm).1, (mapEmpty_default hm).2, (mapEmpty_default hm1).1,
+    (mapEmpty_default hm1).2, (mapEmpty_default hm2).1, (mapEmpty_default hm3).1,
+    (mapEmpty_default hm4).1, (mapEmpty_default hm4).2, copiesEmpty, copiesUndo, copyOfEmpty,
+    copyOfUndo, localEmpty, mintedEmpty, hou, hob, hol, hoe, cur, baseDefaultFlat hb,
+    baseDefaultLen hb, baseDefaultFlat hb2, baseDefaultLen hb2, baseDefaultLen hb1,
+    baseDefaultLen hb3, vecDefaultVal hv, vecDefaultVal hv1, vecDefaultVal hv2⟩
+
+/-! ### 4. `RepViews` at the root input -/
+
+theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
+    (hnew : parse.Input.new threads = .ok init) :
+    RepViews { init with root := true } (Model.KM.init true) (fun _ => none) := by
+  obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
+    baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
+  have hmv : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views :=
+    inputDefaultViews hnew
+  obtain hd : MVDefault init.views := mvDefault hmv
+  obtain ⟨-, nameMapFlat, internFlat, declsFlat, declsEmpty⟩ := initEnvMaps he
+  have hmod : ∀ idx, lookupModU32 init.views.modules idx = .ok none := fun idx =>
+    mapEmptyGet (b := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord hd.modulesEmpty idx
+  have hcopy : ∀ idx, lookupCopiesMap init.views.copies idx = .ok none := fun idx =>
+    mapEmptyGet (b := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
+      PairU32VecU32.Insts.Leap_kernelStoragePageRecord hd.copiesEmpty idx
+  have hcopyOf : ∀ idx, lookupModU32 init.views.copy_of idx = .ok none := fun idx =>
+    mapEmptyGet (b := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord hd.copyOfEmpty idx
+  have hlocal : ∀ idx, lookupModU32 init.views.«local» idx = .ok none := fun idx =>
+    mapEmptyGet (b := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord hd.localEmpty idx
+  have hminted : ∀ idx, lookupModU32 init.views.minted idx = .ok none := fun idx =>
+    mapEmptyGet (b := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord hd.mintedEmpty idx
+  have hart : ∀ idx, lookupArtifactMap init.views.artifacts idx = .ok none := fun idx =>
+    mapEmptyGet (b := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
+      PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord hd.artifactsEmpty idx
+  have hord : ∀ k, lookupStrU32 init.views.ordinals_by_name k = .ok none := fun k =>
+    mapEmptyGet (b := core.borrow.BorrowArc Str) (f := alloc.sync.Arc.as_ref) (fun _ => rfl)
+      lawfulEq_str PairArcStrU32.Insts.Leap_kernelStoragePageRecord hd.ordinalsEmpty k
+  have hnidx : ∀ k, lookupStrU32 init.views.native_indices k = .ok none := fun k =>
+    mapEmptyGet (b := core.borrow.BorrowArc Str) (f := alloc.sync.Arc.as_ref) (fun _ => rfl)
+      lawfulEq_str PairArcStrU32.Insts.Leap_kernelStoragePageRecord hd.nativeIndicesEmpty k
+  have hlenMod : Layered.Session.mapLen init.views.modules = .ok 0#usize :=
+    MapEmpty.len hd.modulesEmpty
+  have hlenArt : Layered.Session.mapLen init.views.artifacts = .ok 0#usize :=
+    MapEmpty.len hd.artifactsEmpty
+  have hno : Model.NoUnowned (Model.KM.init true) := fun e he => by simp [Model.KM.init] at he
+  have hun : parse.views.Input.has_unowned_declarations { init with root := true } = .ok false := by
+    unfold parse.views.Input.has_unowned_declarations env.Environment.impl.decls
+    simp only [bind_ok, alloc.sync.Arc.deref]
+    rw [show storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash init.env.decls = .ok 0#usize from
+        MapEmpty.len declsEmpty, viewsIdle.ownerLen]
+    simp
+  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro idx
+    refine ⟨none, ?_, ?_⟩
+    · have hraw : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+          PairU32ArcStr.Insts.Leap_kernelStoragePageRecord init.views.native_modules idx
+          = .ok none :=
+        mapEmptyGet (b := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
+          PairU32ArcStr.Insts.Leap_kernelStoragePageRecord hd.nativeModulesEmpty idx
+      unfold parse.views.Input.native_module_name
+      rw [hraw]
+      simp
+    · simp [Model.KM.nativeNameOf, Model.KM.init]
+  · intro raw nm hstr
+    refine ⟨none, ?_, ?_⟩
+    · have hget : storage.Map.get (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global
+            Str.Insts.CoreHashHash) (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash Str.Insts.CoreHashHash
+            Str.Insts.CoreCmpEq Str.Insts.Leap_kernelStorageStableHash (core.borrow.BorrowArc Str)
+            PairArcStrU32.Insts.Leap_kernelStoragePageRecord init.views.native_indices raw = .ok none :=
+        hnidx raw
+      unfold parse.views.Input.native_module_index
+      rw [hget]
+      simp [core.option.OptionShared0T.copied]
+    · simp [Model.KM.nativeIdxOf, Model.KM.init]
+  · intro idx
+    refine ⟨none, hart idx, ?_, ?_⟩
+    · simp [Model.KM.artifactOf, Model.KM.init]
+    · intro rawArt art ho _; cases ho
+  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · exact hd.namesLen.trans hd.closuresLen.symm
+    · exact hd.parentsLen.trans hd.closuresLen.symm
+    · exact hd.identitiesLen.trans hd.closuresLen.symm
+    · exact ⟨0#usize, hlenArt, rfl⟩
+    · exact ⟨0#usize, hlenMod, by simp [Model.KM.init]⟩
+    · intro idx
+      constructor
+      · rintro ⟨ord, hord', -⟩
+        rw [hmod idx] at hord'
+        cases Result.ok_injective hord'
+      · rintro (hart' | ⟨v, hv⟩)
+        · simp [Model.KM.artifactOf, Model.KM.init] at hart'
+        · simp [Model.KM.init] at hv
+    · intro idx₁ idx₂ ord₁ ord₂ h₁ h₂
+      rw [hmod idx₁] at h₁; cases Result.ok_injective h₁
+    · intro idx ord art h₁ h₂
+      rw [hmod idx] at h₁; cases Result.ok_injective h₁
+  · refine ⟨?_, ?_⟩
+    · rw [hun]; exact ⟨fun _ => hno, fun _ => rfl⟩
+    · intro h raw r hrow _
+      cases hrow
+  · refine ⟨?_, ?_, ?_, ?_⟩
+    · rw [hd.currentNone]; simp [Model.KM.init]
+    · intro hv
+      exact ⟨hd.directEmpty, hd.blocksEmpty⟩
+    · intro v hv
+      simp [Model.KM.init] at hv
+    · intro h nm hsome _
+      simp at hsome
+  · refine ⟨?_, ?_, ?_, ?_⟩
+    · intro c disp hcp
+      rw [hcopyOf c] at hcp; cases Result.ok_injective hcp
+    · intro disp actual hl
+      rw [hlocal disp] at hl; cases Result.ok_injective hl
+    · intro c disp hm
+      rw [hminted c] at hm; cases Result.ok_injective hm
+    · intro disp cs hcs
+      rw [hcopy disp] at hcs; cases Result.ok_injective hcs
+  · intro h raw r qk fam eqName hrow _ _ _
+    cases hrow
+  · intro r hr
+    simp [Model.KM.effectiveRows, Model.KM.toK, Model.KM.init, Model.allRows] at hr
+  · intro h raw hrow
+    cases hrow
+  · rw [hd.partialEmpty]
+    exact List.Forall₂.nil
+  · intro v hv
+    simp [Model.KM.init] at hv
+  · intro e he
+    simp [Model.KM.init] at he
+  · intro v hv
+    simp [Model.KM.init] at hv
+  · exact ⟨hd.namesOK, hd.closuresOK⟩
+  · exact hd.localEmpty.1
+
+/-! ### 5. Entry-point physical invariant of a fresh input -/
+
+theorem inputCliqueAndDeps {threads : NonZeroUsize} {init : parse.Input}
+    (hnew : parse.Input.new threads = .ok init) : init.clique = none ∧ DepClosed init := by
+  unfold parse.Input.new at hnew
+  iterate 10 obtain ⟨_, _, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨nm, hnm, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  iterate 7 obtain ⟨_, _, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  cases Result.ok_injective hnew
+  refine ⟨rfl, ?_⟩
+  simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default] at hnm
+  cases Result.ok_injective hnm
+  unfold DepClosed
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  exact ⟨fun u x hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm,
+    fun u hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm, fun _ _ => rfl⟩
+
+theorem inputNewEntryPhys {threads : NonZeroUsize} {inp₀ : parse.Input}
+    (hnew : parse.Input.new threads = .ok inp₀) : EntryPhys inp₀ := by
+  obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
+    baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
+  obtain ⟨hnt, -⟩ := env_new_tables he
+  have hlv : arenaCell inp₀.t.u.levels (0#u32).val = some .Zero :=
+    (terms_new_invariants ht).2.2.2.2 0
+  have namesOK : IndexMapOK (NameOK inp₀.env) inp₀.names :=
+    Layered.Stateful.indexMapOK_of_idle hnIdx (by
+      intro v hv
+      simp only [List.mem_singleton] at hv
+      subst hv
+      exact ⟨.Root, hnt.2.2.2.1⟩)
+  have levelsOK : IndexMapOK (fun l => ∃ u, arenaCell inp₀.t.u.levels l.val = some u)
+      inp₀.levels :=
+    Layered.Stateful.indexMapOK_of_idle hlIdx (by
+      intro v hv
+      simp only [List.mem_singleton] at hv
+      subst hv
+      exact ⟨.Zero, hlv⟩)
+  have exprsOK : IndexMapOK (fun e => ∃ raw, RawTermDenotes (termCell inp₀.t.scope) e raw ∧
+      raw.freeBound = 0) inp₀.exprs :=
+    Layered.Stateful.indexMapOK_of_idle heIdx (by intro v hv; simp at hv)
+  obtain ⟨hclique, hdeps⟩ := inputCliqueAndDeps hnew
+  exact ⟨⟨⟨namesOK, levelsOK, exprsOK⟩, notRecording, hdeps⟩, hclique⟩
+
+theorem repMarksModel_init : RepMarksModel (Model.KM.init true).toK ⟨fun _ => none, []⟩ := by
+  refine ⟨rfl, ?_, ?_, ?_, ?_⟩
+  · intro c hc
+    cases hc
+  · exact List.Pairwise.nil
+  · intro i hi
+    simp at hi
+  · intro i hi
+    simp at hi
+
+theorem repJobsModel_init {s : parse.Input} (hjobs : s.jobs.val = []) :
+    RepJobsModel s (Model.KM.init true).toK ⟨fun _ => none, []⟩ := by
+  refine ⟨?_, ?_⟩
+  · rw [hjobs]
+    simp [Model.KM.toK, Model.KM.init, deferredIndices]
+  · intro j hj
+    rw [hjobs] at hj
+    simp at hj
+
+/-! ### 6. `RepMarksM`, `RepCaches`, `RepJobs` and the assembly -/
+
+theorem repMarksM_new {threads : NonZeroUsize} {init : parse.Input}
+    (hnew : parse.Input.new threads = .ok init) :
+    RepMarksM { init with root := true } (Model.KM.init true) ⟨fun _ => none, []⟩ 0 := by
+  obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
+    baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
+  have hmv : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views :=
+    inputDefaultViews hnew
+  obtain hd : MVDefault init.views := mvDefault hmv
+  have hnil : ∀ m ∈ ([] : List SavedMark), m.cp.views.current = none ∧ True := by
+    intro m hm
+    cases hm
+  refine ⟨?_, ⟨hnIdx, hlIdx, heIdx⟩, ?_, ?_, ?_, env_new_journaled he, ?_, ?_, ?_, ?_, ?_,
+    hd.ownersUndo, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, repMarksModel_init, ?_⟩
+  · intro i m hm
+    simp at hm
+  · rw [noTx]
+    rfl
+  · intro i m hm
+    simp at hm
+  · exact ⟨List.nodup_nil, fun m hm => by simp at hm⟩
+  · exact ⟨(journaled_none hd.modulesUndo).mpr rfl, fun m hm => by simp at hm⟩
+  · exact ⟨(journaled_none hd.ordinalsUndo).mpr rfl, fun m hm => by simp at hm⟩
+  · exact ⟨(journaled_none hd.artifactsUndo).mpr rfl, fun m hm => by simp at hm⟩
+  · exact ⟨(journaled_none hd.copiesUndo).mpr rfl, fun m hm => by simp at hm⟩
+  · exact ⟨(journaled_none hd.copyOfUndo).mpr rfl, fun m hm => by simp at hm⟩
+  · simp
+  · simp
+  · simp
+  · intro m hm
+    simp at hm
+  · intro hm
+    exact noUndo
+  · exact List.Pairwise.nil
+  · intro m hm
+    exact (by simp at hm)
+  · intro m hm
+    simp at hm
+  · intro i m mk hm _
+    simp at hm
+
+theorem repCaches_new {threads : NonZeroUsize} {init : parse.Input}
+    (hnew : parse.Input.new threads = .ok init) :
+    RepCaches { init with root := true } ⟨fun _ => none, []⟩ := by
+  obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
+    baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
+  obtain ⟨decls, nameMapFlat, internFlat, declsFlat, declsEmpty⟩ := initEnvMaps he
+  have shape : PartialShape init.env := (env_new_rep he).2.1
+  have dc : DeclsClosed init.t init.env := by
+    refine ⟨shape, ?_, ?_, ?_, ?_⟩ <;> intro m d hd <;>
+      exact absurd (Result.ok_injective ((decls m).symm.trans hd)) (by simp)
+  have notWriting : init.env.written = none := (env_new_rep he).2.2.2.1
+  have entry : EntryPhys init := inputNewEntryPhys hnew
+  have fpdef := inputDefaultFingerprints hnew
+  refine ⟨cached, packageHolder, baseHolder, ?_, ?_, entry, ?_, dc,
+    FingerprintsValidFor.empty fpdef,
+    ⟨notRecording, notWriting⟩⟩
+  · intro st hst
+    rw [noStores] at hst
+    simp at hst
+  · intro st hst
+    rw [noStores] at hst
+    simp at hst
+  · exact ⟨literals.1, literals.2⟩
+
+theorem repJobs_new {threads : NonZeroUsize} {init : parse.Input}
+    (hnew : parse.Input.new threads = .ok init) :
+    RepJobs { init with root := true } (Model.KM.init true).toK ⟨fun _ => none, []⟩ := by
+  obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
+    baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
+  exact RepJobs.of_empty noJobs (repJobsModel_init (s := { init with root := true }) noJobs)
+end M6DSBatch14
+end NewRootSimProof
+
+section
+set_option maxRecDepth 8000
+set_option maxHeartbeats 4000000
+open NewRootSimProof.M6DSBatch13 NewRootSimProof.M6DSBatch14
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
+open Layered.Terms Layered.Check Layered.Session Layered.Sim
+open Leap.Refinement.Fixpoint
+attribute [local instance] Classical.propDecidable
+
 /-- `Input::new_root` establishes `RepM` at `KM.init true` with empty ghost marks. -/
 theorem new_root_sim {threads : NonZeroUsize} {s : parse.Input}
     (hcall : parse.Input.new_root threads = .ok s) :
     RepM s (Model.KM.init true) ⟨fun _ => none, []⟩ 0 := by
-  sorry
+  unfold parse.Input.new_root at hcall
+  obtain ⟨init, hnew, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold parse.Input.into_root at hcall
+  have hs : s = { init with root := true } := (Result.ok_injective hcall).symm
+  subst hs
+  obtain ⟨ht, he, notFailed, -⟩ := input_new_rep hnew
+  obtain ⟨hnt, -⟩ := env_new_tables he
+  have shape : PartialShape init.env := (env_new_rep he).2.1
+  have live : EnvOK init.t init.env synthetic.Context.LIVE (fun _ => none) :=
+    initLiveEnv he hnt (initEnvMaps he).1
+  exact ⟨⟨notFailed, rfl⟩, repPacked_new hnew, shape, live, repViews_new hnew, repMarksM_new hnew,
+    repCaches_new hnew, repJobs_new hnew⟩
+end
 
 namespace NameNativeModuleProof
 set_option maxRecDepth 8000
