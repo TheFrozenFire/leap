@@ -71,20 +71,14 @@ run_on() {
   shift
   vm_ssh_for "$t" "$id" bash -s -- "$@"
 }
+# build TREE: the measured build (bench/measure-build.sh, this checkout's, whatever the probed commit's), where
+# validate-part.sh runs the elaborator (target/release), as validation's part VMs have it. A probe whose build failed
+# is a commit the bisection cannot judge.
 build() {
-  run_on 2400 "$1" <<'EOF'
-[ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
-export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
-# The measured build, where validate-part.sh runs the elaborator (target/release), as validation's part VMs have it.
-# Each step says when it fails, with its status: a probe whose build failed is a commit the bisection cannot judge.
-step() { "$@" || { s=$?; echo "probe build: \`$*\` failed with status $s"; exit 1; }; }
-cd "$1/elab" || { echo "probe build: no tree at $1/elab"; exit 1; }
-step cargo build --profile measure -q
-(cd lean-meta && step lake build -q) || exit 1
-[ ! -e native.sh ] || step ./native.sh target/measure/leap-elab
-step mkdir -p target/release
-step cp -a target/measure/leap-elab target/measure/native target/release/
-[ ! -e target/measure/leap-launch ] || step cp -a target/measure/leap-launch target/release/
+  run_on 2400 "$1" "$1/elab/target" < "$repo/bench/measure-build.sh" &&
+    run_on 60 "$1" <<'EOF'
+cd "$1/elab" && mkdir -p target/release && cp -a target/measure/leap-elab target/measure/native target/release/ &&
+  { [ ! -e target/measure/leap-launch ] || cp -a target/measure/leap-launch target/release/; }
 EOF
 }
 build "$tree" > "$out/build.log" 2>&1 || exit 3

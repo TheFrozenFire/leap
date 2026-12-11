@@ -1,11 +1,25 @@
 //! Mimalloc tuning, post-fork arena isolation, and page collection.
 
-// SAFETY: `leap_configure_build_allocator`, `leap_allocator_after_fork`, and `mi_collect` take no pointers
-// and are defined by `allocator.c` and `libmimalloc-sys`.
+// SAFETY: `leap_configure_build_allocator`, `leap_allocator_after_fork`, `mi_collect`, `leap_profile_after_fork`
+// and `leap_profile_flush` take no pointers and are defined by `allocator.c`, `libmimalloc-sys` and `profile.c`.
 unsafe extern "C" {
     safe fn leap_configure_build_allocator();
     safe fn leap_allocator_after_fork();
     safe fn mi_collect(force: bool);
+    safe fn leap_profile_after_fork();
+    safe fn leap_profile_flush();
+}
+
+/// In a build instrumented for profile-guided optimisation, start a forked child's own profile counts; nothing
+/// otherwise (`profile.c`).
+pub fn profile_after_fork() {
+    leap_profile_after_fork();
+}
+
+/// In a build instrumented for profile-guided optimisation, write this process's profile counts now (before an exit
+/// that runs no exit handlers); nothing otherwise (`profile.c`).
+pub fn profile_flush() {
+    leap_profile_flush();
 }
 
 /// Tune mimalloc's purge delay for build, kernel, and LSP processes.
