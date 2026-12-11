@@ -18,8 +18,8 @@ Provides three shared building blocks for `Marks`, `Declare`, `Inductive`, and `
 1. `RepFieldsEq` / `RepStep`: exact preservation of every `parse.Input` field read by `Rep` and
    `IndFailCore` (everything except `count`, `checkers`, `import_hints`, `stream_memo`,
    `large_checking_release`, `dep_todo`, and the six universe-scope memo fields), plus
-   `LiteralAdmission` monotonicity for `string_package`, with sorry-free transport theorems
-   `Rep.of_repStep` and `RepPhysFailed.of_repFields`;
+   `LiteralAdmission` monotonicity for `string_package`. The transport theorems
+   `Rep.of_repStep` and `RepPhysFailed.of_repFields` carry the representation across these steps.
 2. Per-pass frames for `string_literal_support`, `check_uninterpreted_expr`,
    `check_universe_scope`, `check_dependencies`, and `parse.validate_signature`;
 3. `Input::new` / `Input::new_root` fresh physical facts (`Unleased`, `compact_name_intern = none`,
