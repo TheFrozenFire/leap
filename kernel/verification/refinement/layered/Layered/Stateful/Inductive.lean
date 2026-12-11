@@ -4611,6 +4611,10 @@ structure BlockFrontOut (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (ctr :
   stage : BlockStageInv s₁ k g ctr List.nil cur checks
   /-- Only the fields `BlockInputFrame` names have changed since `s₁`. -/
   frame : BlockInputFrame s₁ cur
+  /-- `RepCaches.literals` and `RepCaches.entry` at `cur`, for the frame's changed fields (`string_package`, the
+  dependency memos): `check_block_literals` is what changes the string-package flag. -/
+  literals : Layered.Session.LiteralAdmission cur
+  entry : EntryPhys cur
   /-- The taken store is selected at the context's generation (`take_package_store` runs `stage_store`), and the
   front calls after the take keep the context: `check_block_literals` changes only the string-package flag
   (`check_block_literals_spk`) and `reserved_recursor_names` interns names without inserting a row, so no spelling
@@ -4781,7 +4785,8 @@ theorem generate_nested_reply_frame {reply : env.Environment → DeclMapReply} {
 `(generated, recursive, reflexive, nested, result, idx)` at `out`: the stage invariant over the provisional former
 rows (S3's or N5's), the constructor rows and the generated rows; the denotation `rs` of the final rows
 `install_inductive_metadata` will write, which is arena-only and so can be stated before the install; the witness
-`syn` with the returned flags; the layout; the freshness of the generated rows' names; the stage rows' names are not
+`syn` with the returned flags; the literal admission and dependency-table facts of `RepCaches` at `out`, carried
+from S0 through generation; the layout; the freshness of the generated rows' names; the stage rows' names are not
 the anonymous handle (their insertions succeeded, `insert_arc` refuses handle 0); the safe-row references of the new
 former and constructor types (`SafeBlockRefs`, from S2's and S4's acceptance); the `BlockEv` fields at every
 host of a reference-closed cone (§2.5); and the cone property of the rows (§2.9). -/
@@ -4794,7 +4799,7 @@ def BlockRouteOk (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (
     BlockStageInv s₁ k g ctr
       (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
         blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) out outStore ∧
-    BlockInputFrame s₁ out ∧
+    BlockInputFrame s₁ out ∧ Layered.Session.LiteralAdmission out ∧ EntryPhys out ∧
     idx.val.length = inds.val.length ∧ result.val < arenaLen out.t.u.levels ∧
     (∀ lv ∈ idx.val, lv.val < arenaLen out.t.u.levels) ∧
     List.Forall₂ (DenotesRow out)
@@ -4928,6 +4933,7 @@ private theorem block_stage_finish {s₁ cur cur' out : parse.Input} {k : Model.
       (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
         blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) cur checks)
     (hframe : BlockInputFrame s₁ cur)
+    (hlit : Layered.Session.LiteralAdmission cur) (hentry : EntryPhys cur)
     (hidx : idx.val.length = inds.val.length) (hres : result.val < arenaLen cur.t.u.levels)
     (hidxIn : ∀ lv ∈ idx.val, lv.val < arenaLen cur.t.u.levels)
     (hden : List.Forall₂ (DenotesRow cur)
@@ -5008,11 +5014,11 @@ private theorem check_block_reply_safe_assembly {reply : env.Environment → Dec
     hgen, hused, hinstall, hvalid⟩ := check_block_with_store_reply_accepted hcheck
   obtain ⟨ps, hfront⟩ := block_stage_front hrep hinv htake hwf hhdr hden hidC hord hsafe hfirst hrecs hclosed hlit
     hreserve hmeta hctorp hnested hrecn hcheckrec
-  obtain ⟨recStage, syn, rs, hmid, hframe, hidx, hres, hidxIn, hrows, -, -, -, hpos, hgenFresh, hnamed, hrefs,
+  obtain ⟨recStage, syn, rs, hmid, hframe, hlitR, hentryR, hidx, hres, hidxIn, hrows, -, -, -, hpos, hgenFresh, hnamed, hrefs,
     hhosts, hcone⟩ :=
     block_route_ok (sp := sp) hfront hrep hinv hsp hreply hgen
   obtain ⟨hfresh, hreserved, hext, hholder, g', pv, hrep'⟩ :=
-    block_stage_finish (sp := sp) hrep hinv hfront hmid hframe hidx hres hidxIn hrows hgenFresh hnamed
+    block_stage_finish (sp := sp) hrep hinv hfront hmid hframe hlitR hentryR hidx hres hidxIn hrows hgenFresh hnamed
       hpos.2.2.2.2.2.2.2.1 hrefs hused hinstall hvalid
   refine ⟨rs, sp, syn, g', hsp.1, hsp.2, hfresh, hreserved, hpos, hhosts, hcone, ?_, ?_⟩
   · rw [return_package_verdicts_eq hreturn]
