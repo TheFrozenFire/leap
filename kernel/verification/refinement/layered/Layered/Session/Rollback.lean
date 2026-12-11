@@ -152,5 +152,6 @@ theorem ViewsIdle.rollback {inp : parse.Input} {k : Nat} {t : term.Terms} {ev : 
     exact ⟨h.root, rfl, ⟨hmdE.len, hmdE.get⟩, ⟨mintedEmpty.len, mintedEmpty.get⟩, h.copies.rollback hm3, h.copyOf.rollback hm4,
       by rw [hob]; exact h.ownerBase, by rw [hol]; exact h.ownerEntries, holen,
       owner_idle_len (by rw [hob]; exact h.ownerBase) (by rw [hol]; exact h.ownerEntries),
-      owner_idle_get (by rw [hob]; exact h.ownerBase) (by rw [hol]; exact h.ownerEntries), hpd, hundo⟩
+      owner_idle_get (by rw [hob]; exact h.ownerBase) (by rw [hol]; exact h.ownerEntries), hpd, hundo,
+      ⟨mintedEmpty.1, (Leap.Image.map_rollback_flat hm4).trans h.copyMapsUnpacked.2⟩⟩
 end Layered.Session

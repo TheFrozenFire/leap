@@ -214,6 +214,8 @@ import Layered.Check.ModuleUtf8
 import Layered.Check.ModuleWriterAssembly
 import Layered.Theorem
 import Layered.Stateful.DagSim
+import Layered.Stateful.DeclareInstallP
+import Layered.Stateful.DeclareMutualP
 import Layered.Stateful.PureSim
 import Layered.Stateful.M6Unreached
 import Layered.Check.DeclareDecls
@@ -250,6 +252,8 @@ import Layered.Check.ModuleReturnsAssembly
 import Layered.Stateful.PackedArenas
 import Layered.Stateful.RepStep
 import Layered.Stateful.EqualSound
+import Layered.Stateful.RecursorDependencyWalk
+import Layered.Stateful.BlockFootprint
 /-!
 # Layered Verification Root Target
 

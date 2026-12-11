@@ -779,6 +779,24 @@ private theorem push_node_slow_key {s : scope_backend.Storage} {node : expr_ast.
   wind_using h [pack_and_push_key]
   all_goals first | exact pack_and_push_key h | key_close h
 
+private theorem scope_key_hints_unpacked {s s' : scope_backend.Storage} (key : scopeKey s' = scopeKey s) :
+    HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints := by
+  simp only [scopeKey, Prod.mk.injEq] at key
+  obtain ⟨-, -, -, -, -, -, -, ⟨-, heads⟩, ⟨-, previous⟩, -, -⟩ := key
+  exact HintBasesUnpacked.of_isNone heads previous
+
+theorem storage_try_push_inline_unpacked {s : scope_backend.Storage} {node : expr_ast.Node}
+    {leaf : Bool} {out : Option (Option U32) × scope_backend.Storage}
+    (call : scope_backend.Storage.try_push_inline s node leaf = Result.ok out) :
+    HintBasesUnpacked s.hints → HintBasesUnpacked out.2.hints :=
+  scope_key_hints_unpacked (try_push_inline_key call)
+
+theorem storage_push_node_slow_unpacked {s : scope_backend.Storage} {node : expr_ast.Node}
+    {leaf : Bool} {out : Option U32 × scope_backend.Storage}
+    (call : scope_backend.Storage.push_node_slow s node leaf = Result.ok out) :
+    HintBasesUnpacked s.hints → HintBasesUnpacked out.2.hints :=
+  scope_key_hints_unpacked (push_node_slow_key call)
+
 set_option maxHeartbeats 4000000 in
 private theorem storage_node_key {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}
@@ -1208,7 +1226,7 @@ theorem input_new_rep {threads : NonZeroUsize} {s : parse.Input}
   obtain ⟨hcur, hloc, hmin, hcop, hcopu, hcof, hcofu, hob, hoe, hol, hou⟩ := views_default_idle hmv
   refine ⟨ht, he, rfl, rfl, rfl, ⟨rfl, hcur, ⟨hloc.len, hloc.get⟩, ⟨hmin.len, hmin.get⟩,
     ⟨hcop.len, hcop.get, (journaled_none hcopu).mpr rfl⟩, ⟨hcof.len, hcof.get, (journaled_none hcofu).mpr rfl⟩,
-    hob, hoe, hol, owner_idle_len hob hoe, owner_idle_get hob hoe, views_default_partial hmv, by rw [hou]⟩,
+    hob, hoe, hol, owner_idle_len hob hoe, owner_idle_get hob hoe, views_default_partial hmv, by rw [hou], ⟨hmin.1, hcof.1⟩⟩,
     indexMap_single_idle him, indexMap_single_idle him1, indexMap_default_idle him2,
     ⟨knownResolutions_of_context_new hc, hcf.1, by simp [hcf.2.1], fun text htext o hsp => ?_⟩,
     fun _ _ m hmem => ?_, fun _ _ m hmem => ?_, rfl, rfl, ⟨fun hs => (by cases hs), fun root nm' hdep _ => ?_⟩,
@@ -2080,6 +2098,15 @@ private theorem storage_intern_key {s s' : scope_backend.Storage} {sh : scope_st
     | exact intern_binary_key h
     | exact storage_node_key h
     | scope_key_return h
+
+/-- Scope-store interning keeps the packed index and preserves unpacked hint bases. -/
+theorem storage_intern_hint_backing {s s' : scope_backend.Storage} {shape : scope_store.Shape}
+    {out : Option U32}
+    (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok (out, s')) :
+    s'.hints.packed = s.hints.packed ∧ (HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints) := by
+  have kept := storage_intern_key call
+  simp only [scopeKey, Prod.mk.injEq] at kept
+  exact ⟨by tauto, HintBasesUnpacked.of_isNone (by tauto) (by tauto)⟩
 
 private theorem store_intern_key {s : scope_backend.Storage} {sh : scope_store.Shape}
     {r : Option U32 × scope_backend.Storage}
