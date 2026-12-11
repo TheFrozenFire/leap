@@ -1,6 +1,7 @@
 import Layered.Stateful.Module
 import Layered.Check.ModuleTableDecode
 import Layered.Check.ModuleDirectory
+import Layered.Check.ModulePayloadReads
 import Layered.Check.Unwind
 
 /-!
@@ -2807,6 +2808,241 @@ theorem import_validate_inductive_links_sim {s : parse.Input} {decls : Slice env
       | _ => False := by
   sorry
 
+section
+open Leap.Refinement.Fixpoint Leap.Refinement.Levels
+open Layered.Terms Layered.Check.ModuleCodec
+
+private theorem wireRow_slots (r : parse.artifact.wire.Row) :
+    (wireRow r).slot.toNat = r.slot.val ∧ (wireRow r).index.toNat = r.index.val :=
+  ⟨Nat.mod_eq_of_lt (by scalar_tac), Nat.mod_eq_of_lt (by scalar_tac)⟩
+
+private theorem wireRow_self (r : parse.artifact.wire.Row) :
+    (wireRow r).slot = Model.selfSlot ↔ r.slot = parse.artifact.wire.SELF_SLOT := by
+  constructor
+  · intro eq
+    apply UScalar.eq_of_val_eq
+    have same := congrArg UInt32.toNat eq
+    rw [(wireRow_slots r).1] at same
+    simpa [Model.selfSlot, parse.artifact.wire.SELF_SLOT, core.num.U32.MAX, U32.rMax] using same
+  · intro eq
+    apply UInt32.toNat_inj.mp
+    rw [(wireRow_slots r).1, eq]
+    simp [Model.selfSlot, parse.artifact.wire.SELF_SLOT, core.num.U32.MAX, U32.rMax]
+
+private theorem termDeclarationOperand {s : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imported : Slice parse.artifact.InstalledRows} {ref : ModuleWire.WireRow} {h : U32}
+    {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    (hdecls : ∀ i h, arows.declarations.val[i]? = some h → DenotesName s h (ν i))
+    (hdeps : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
+      imported.val[slot]? = some ir →
+      storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) →
+      DenotesName s h (deps slot i.val))
+    (operand : TermRowOperand arows imported .Declarations ref h) :
+    DenotesName s h (Model.DRef.inst ν deps (Model.decodeDRef ref)) := by
+  obtain ⟨physical, rfl, read⟩ := operand
+  obtain ⟨slot, idx⟩ := wireRow_slots physical
+  rcases resolve_fields read with ⟨self, localRows, table, atKey⟩ | ⟨other, ir, installed, atKey⟩
+  · have isSelf := (wireRow_self physical).mpr self
+    unfold parse.artifact.arena.Rows.table at table
+    cases Result.ok_injective table
+    simp only [Model.decodeDRef, isSelf, beq_self_eq_true, ↓reduceIte, Model.DRef.inst, idx]
+    exact hdecls _ _ (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using atKey)
+  · have nonSelf := (wireRow_self physical).not.mpr other
+    simp only [Model.decodeDRef, beq_eq_false_iff_ne.mpr nonSelf, Bool.false_eq_true, ↓reduceIte,
+      Model.DRef.inst, slot, idx]
+    have named := hdeps _ _ (UScalar.cast .Usize physical.index) _ installed (by simpa only [parse.artifact.InstalledRows.get] using atKey)
+    rwa [cast_usize_val] at named
+
+private theorem termChildOperand {s : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imported : Slice parse.artifact.InstalledRows} {ref : ModuleWire.WireRow} {h : U32}
+    {terms : Array Model.STerm} {tm : Model.STerm}
+    {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    (prior : List.Forall₂ (fun id st => DenotesTerm s id (st.inst ν deps)) arows.terms.val terms.toList)
+    (operand : TermRowOperand arows imported .Terms ref h)
+    (decode : Model.lookupSelf terms ref = some tm) : DenotesTerm s h (tm.inst ν deps) := by
+  obtain ⟨ref, rfl, read⟩ := operand
+  obtain ⟨self, atModel⟩ := selfSlot_of_lookupSelf decode
+  rcases resolve_fields read with ⟨_, localRows, table, atKey⟩ | ⟨other, _⟩
+  · unfold parse.artifact.arena.Rows.table at table
+    cases Result.ok_injective table
+    exact tableDenotes prior (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using atKey) atModel
+  · exact (other self).elim
+
+
+private theorem payloadMapM {α β γ : Type} {R : α → β → Prop} {P : β → γ → Prop}
+    {f : α → Option γ} {refs : List α} {handles : List β} {values : List γ}
+    (pairs : List.Forall₂ R refs handles)
+    (step : ∀ a b c, R a b → f a = some c → P b c)
+    (decode : refs.mapM f = some values) : List.Forall₂ P handles values := by
+  induction pairs generalizing values with
+  | nil => cases Option.some.inj decode; exact .nil
+  | cons routed rest ih =>
+    simp only [List.mapM_cons] at decode
+    obtain ⟨there, selected, following⟩ := Option.bind_eq_some_iff.mp decode
+    obtain ⟨tail, decoded, equal⟩ := Option.bind_eq_some_iff.mp following
+    cases Option.some.inj equal
+    exact .cons (step _ _ _ routed selected) (ih decoded)
+
+private theorem payloadReferenceAsOperand {arows : parse.artifact.arena.Rows}
+    {imported : Slice parse.artifact.InstalledRows} {table : parse.artifact.arena.Table}
+    {wire : ModuleWire.WireRow} {key : U32}
+    (h : WireRefResolves arows imported table wire key) : TermRowOperand arows imported table wire key := by
+  obtain ⟨ref, eq, selected⟩ := h
+  exact ⟨ref, eq.symm, selected⟩
+
+private structure PayloadDenotation (s : parse.Input) (rows : parse.artifact.arena.Rows)
+    (imports : Slice parse.artifact.InstalledRows) (names : Array Model.Name)
+    (levels : Array Model.ULevel) (terms : Array Model.STerm)
+    (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name) : Prop where
+  nameAt : List.Forall₂ (DenotesName s) rows.names.val names.toList
+  levelAt : List.Forall₂ (DenotesLevel s) rows.levels.val levels.toList
+  termAt : List.Forall₂ (fun id st => DenotesTerm s id (st.inst ν deps)) rows.terms.val terms.toList
+  declAt : ∀ i h, rows.declarations.val[i]? = some h → DenotesName s h (ν i)
+  importAt : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
+    imports.val[slot]? = some ir → ir.declaration i = .ok (some h) → DenotesName s h (deps slot i.val)
+
+section
+variable {s : parse.Input} {arows : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
+variable {names : Array Model.Name} {levels : Array Model.ULevel} {terms : Array Model.STerm}
+variable {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+
+private theorem PayloadDenotation.nameOperand (ctx : PayloadDenotation s arows imports names levels terms ν deps)
+    {wire : ModuleWire.WireRow} {key : U32} {value : Model.Name}
+    (read : WireRefResolves arows imports .Names wire key)
+    (decode : Model.lookupSelf names wire = some value) : DenotesName s key value := by
+  obtain ⟨ref, rfl, selected⟩ := read
+  exact localNameDenotes ctx.nameAt selected decode
+
+private theorem PayloadDenotation.levelOperand (ctx : PayloadDenotation s arows imports names levels terms ν deps)
+    {wire : ModuleWire.WireRow} {key : U32} {value : Model.ULevel}
+    (operand : WireRefResolves arows imports .Levels wire key)
+    (decode : Model.lookupSelf levels wire = some value) : DenotesLevel s key value := by
+  obtain ⟨ref, rfl, read⟩ := operand
+  obtain ⟨self, atModel⟩ := selfSlot_of_lookupSelf decode
+  rcases resolve_fields read with ⟨_, localRows, table, atKey⟩ | ⟨other, _⟩
+  · unfold parse.artifact.arena.Rows.table at table
+    cases Result.ok_injective table
+    exact tableDenotes ctx.levelAt (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using atKey) atModel
+  · exact (other self).elim
+
+private theorem PayloadDenotation.termOperand (ctx : PayloadDenotation s arows imports names levels terms ν deps)
+    {wire : ModuleWire.WireRow} {key : U32} {value : Model.STerm}
+    (read : WireRefResolves arows imports .Terms wire key)
+    (decode : Model.lookupSelf terms wire = some value) : DenotesTerm s key (value.inst ν deps) :=
+  termChildOperand ctx.termAt (payloadReferenceAsOperand read) decode
+
+private theorem PayloadDenotation.declOperand (ctx : PayloadDenotation s arows imports names levels terms ν deps)
+    {wire : ModuleWire.WireRow} {key : U32}
+    (read : WireRefResolves arows imports .Declarations wire key) :
+    DenotesName s key ((Model.decodeDRef wire).inst ν deps) :=
+  termDeclarationOperand ctx.declAt ctx.importAt (payloadReferenceAsOperand read)
+
+private def decodeRuleRow (terms : Array Model.STerm) (rule : ModuleWire.RuleRec) : Option Model.SRule := do
+  let rhs ← Model.lookupSelf terms rule.rhs
+  some ⟨Model.decodeDRef rule.ctor, rule.fields, rhs⟩
+
+private theorem PayloadDenotation.rule (ctx : PayloadDenotation s arows imports names levels terms ν deps)
+    {wire : ModuleWire.RuleRec} {raw : env.Rule} {sr : Model.SRule}
+    (read : PayloadRuleRead arows imports wire raw) (decode : decodeRuleRow terms wire = some sr) :
+    DenotesRule s raw (sr.inst ν deps) := by
+  obtain ⟨rhs, found, result⟩ := Option.bind_eq_some_iff.mp decode
+  cases Option.some.inj result
+  exact ⟨ctx.declOperand read.1, read.2.1.symm, ctx.termOperand read.2.2 found⟩
+
+private theorem PayloadDenotation.kind (ctx : PayloadDenotation s arows imports names levels terms ν deps)
+    {wire : ModuleWire.KindRec} {raw : env.Kind} {sr : Model.SKind}
+    (read : PayloadKindRead arows imports wire raw) (decode : Model.decodeKind levels terms wire = some sr) :
+    DenotesKind s raw (sr.inst ν deps) := by
+  cases wire <;> cases raw <;> try exact read.elim
+  case axiom.Axiom | opaque.Opaque =>
+    cases Option.some.inj decode
+    exact trivial
+  case definition.Definition _ hint _ native =>
+    obtain ⟨body, found, made⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj made
+    refine ⟨ctx.termOperand read.1 found, ?_⟩
+    have hc := read.2
+    cases hint <;> cases native
+    all_goals first | exact hc.elim | rfl | exact congrArg Model.Hints.regular hc.symm
+  case inductive.Inductive =>
+    obtain ⟨result, resultAt, following⟩ := Option.bind_eq_some_iff.mp decode
+    obtain ⟨index, indexAt, made⟩ := Option.bind_eq_some_iff.mp following
+    cases Option.some.inj made
+    obtain ⟨params, indices, rec, reflexive, nest, ctors, all, resAt, idxAt⟩ := read
+    refine ⟨params.symm, indices.symm, ?_, rec.symm, reflexive.symm, nest.symm, ?_,
+      ctx.levelOperand resAt resultAt, ctx.levelOperand idxAt indexAt⟩
+    · rw [List.map_map, List.forall₂_map_right_iff]
+      exact ctors.flip.imp (fun _ _ h => ctx.declOperand h)
+    · rw [List.map_map, List.forall₂_map_right_iff]
+      exact all.flip.imp (fun _ _ h => ctx.declOperand h)
+  case ctor.Constructor =>
+    cases Option.some.inj decode
+    exact ⟨ctx.declOperand read.1, read.2.1.symm, read.2.2.symm⟩
+  case recursor.Recursor =>
+    obtain ⟨rules, rulesAt, made⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj made
+    obtain ⟨params, indices, motives, minors, k, owner, rawRules⟩ := read
+    refine ⟨params.symm, indices.symm, motives.symm, minors.symm, ?_, k.symm, ctx.declOperand owner⟩
+    have den := payloadMapM (P := fun actual (model : Model.SRule) => DenotesRule s actual (model.inst ν deps))
+      rawRules (fun _ _ _ read decoded => ctx.rule read decoded) rulesAt
+    exact List.forall₂_map_right_iff.mpr den
+  case quotient.Quot q s =>
+    cases Option.some.inj decode
+    cases q <;> cases read <;> rfl
+
+private theorem PayloadDenotation.row (ctx : PayloadDenotation s arows imports names levels terms ν deps)
+    {wire : ModuleWire.PayloadRec} {member : ModuleWire.DirMember} {raw : env.Decl} {sr : Model.SRow}
+    {index : Nat} (nameAt : arows.declarations.val[index]? = some raw.name)
+    (read : PayloadFieldsRead arows imports wire raw) (decode : Model.decodeRow names levels terms member wire = some sr) :
+    DenotesRow s raw (sr.inst ν deps index) := by
+  obtain ⟨display, _, following⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨params, paramsAt, following⟩ := Option.bind_eq_some_iff.mp following
+  obtain ⟨ty, tyAt, following⟩ := Option.bind_eq_some_iff.mp following
+  obtain ⟨kind, kindAt, following⟩ := Option.bind_eq_some_iff.mp following
+  obtain ⟨id, _, result⟩ := Option.bind_eq_some_iff.mp following
+  cases Option.some.inj result
+  obtain ⟨unsafeEq, partialEq, paramReads, typeRead, kindRead, _⟩ := read
+  exact ⟨ctx.declAt _ _ nameAt,
+    payloadMapM paramReads (fun _ _ _ found decoded => ctx.nameOperand found decoded) paramsAt,
+    ctx.termOperand typeRead tyAt, ctx.kind kindRead kindAt, unsafeEq.symm, partialEq.symm⟩
+
+end
+
+private theorem denotedTerm_bound {s : parse.Input} {key : U32} {tm : Model.Term}
+    (wf : TermStoreWF s.t.scope) (h : DenotesTerm s key tm) : key.val < termLen s.t.scope := by
+  cases h <;> exact termCell_some_lt wf.packed (by assumption)
+
+private theorem denotedLevel_bound {s : parse.Input} {key : U32} {level : Model.ULevel}
+    (wf : LevelArenaWF s.t.u.levels) (h : DenotesLevel s key level) :
+    key.val < arenaLen s.t.u.levels := by
+  cases h <;> exact wf.mem.some_lt (by assumption)
+
+private theorem DeclHandlesIn.of_denotation {s : parse.Input} {raw : env.Decl} {row : Model.Row}
+    (phys : TermsPhysOK s.t) (h : DenotesRow s raw row) : DeclHandlesIn s.t raw := by
+  have kinds := h.kind
+  unfold DeclHandlesIn
+  refine ⟨denotedTerm_bound phys.store.terms.store h.type, ?_⟩
+  cases rawKind : raw.kind <;> try rw [rawKind] at kinds
+  all_goals try exact True.intro
+  case Definition =>
+    cases modelKind : row.kind <;> try rw [modelKind] at kinds
+    all_goals try exact kinds.elim
+    exact denotedTerm_bound phys.store.terms.store kinds.1
+  case Inductive =>
+    cases modelKind : row.kind <;> try rw [modelKind] at kinds
+    all_goals try exact kinds.elim
+    obtain ⟨_, _, _, _, _, _, _, res, ind⟩ := kinds
+    exact ⟨denotedLevel_bound phys.levels res, denotedLevel_bound phys.levels ind⟩
+  case Recursor =>
+    cases modelKind : row.kind <;> try rw [modelKind] at kinds
+    all_goals try exact kinds.elim
+    obtain ⟨_, _, _, _, rules, _, _⟩ := kinds
+    intro rawRule mem
+    obtain ⟨i, inside, rfl⟩ := List.mem_iff_getElem.mp mem
+    have modelInside := rules.length_eq ▸ inside
+    have den := (List.forall₂_iff_get.mp rules).2 i inside modelInside
+    exact denotedTerm_bound phys.store.terms.store den.2.2
+
 /-- Reader helper R7a (`BlockReader.declaration`, `artifact/decls.rs:435-555`): over a writer-shaped
 payload (`decodeRow decNames decLevels decTerms dm pl = some sr`) with denoted and in-bounds rows
 and imported declarations (`hdeps`), consumes `pl` from `rd` without mutating `s`, producing `d`
@@ -2848,7 +3084,19 @@ theorem import_block_reader_declaration_sim {br : parse.artifact.decls.BlockRead
     bytesOfU8List rd'.remaining.val = rest ∧
     DeclHandlesIn s.t d ∧
     DenotesRow s d (sr.inst ν deps idx.val) := by
-  sorry
+  obtain ⟨record, acquired, fields⟩ := declaration_payload_decoded hcall
+  change ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
+    some (record, bytesOfU8List rd'.remaining.val) at acquired
+  obtain ⟨same, restAt⟩ := Prod.mk.inj (Option.some.inj (acquired.symm.trans hwire))
+  subst record
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, named, _⟩ := declaration_payload_header hcall
+  have lookup := vector_index_at named
+  have ctx : PayloadDenotation s br.rows br.imported decNames decLevels decTerms ν deps :=
+    ⟨hnames, hlevels, hterms, hdecls, hdeps⟩
+  have den := ctx.row lookup fields hdec
+  exact ⟨restAt, DeclHandlesIn.of_denotation hp.terms.phys den, den⟩
+
+end
 
 /-- Reader helper R7 (`BlockReader.read_block`, `artifact/decls.rs:640-760`): with in-bounds handle
 tables (`hbounds`), consumes `size.val` `ModuleWire.readPayload` records from `rd`, runs
