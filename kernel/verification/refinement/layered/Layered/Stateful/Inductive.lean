@@ -3434,9 +3434,9 @@ theorem declare_inductive_arm_sim {reply : env.Environment → DeclMapReply}
   unfold declareInnerReply at hcall
   simp only [hid, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
   obtain ⟨⟨res, s₂⟩, hadd, hfin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-  dsimp only at hfin
   cases res with
   | Ok u =>
+    dsimp only at hfin
     obtain ⟨b, sp, rs, g', hden, hsp, hrows, hchecks, hcone, hext, hrep'⟩ :=
       inductive_add_typed_body_ok hrep hinv hreply hadd
     obtain ⟨rfl, hok, -, -, -, -, -, -, hRep⟩ :=
@@ -3446,6 +3446,7 @@ theorem declare_inductive_arm_sim {reply : env.Environment → DeclMapReply}
       (fun sig qk h => by cases h), .declareNow hrep.2.1 trivial hsp hrows hchecks
         (fun np ts h hsafe => by cases h; exact hcone hsafe), hRep hrep'⟩, (fun err h => by cases h)⟩
   | Err e =>
+    dsimp only at hfin
     have hcore := inductive_add_typed_body_err hrep hinv hreply hadd
     obtain ⟨rfl, -, herr, -, -, -, -, hIF, -⟩ := finish_package_frame (s₀ := s) (k := k) (g := g) (ctr := ctr) hfin
     have hcore' := hIF hcore
