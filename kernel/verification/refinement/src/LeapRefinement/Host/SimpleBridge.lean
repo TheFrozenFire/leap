@@ -1,0 +1,245 @@
+module
+
+public import LeapRefinement.EndStatement.ToSimple
+public import LeapRefinement.Host.WellBehaved
+
+/-! (B), the public-state rows: a fine run's public state seen by the simple host. A call's leave updates the simple
+view as `simpleLeaveState` does, and the caller's drops between two leaves are simple-host drops. -/
+
+@[expose] public section
+
+namespace Leap.EndStatement
+
+open Leap.Statement
+
+/-- A session call's resolved arguments as the simple host's (the two types have the same cases). -/
+def SessionArgs.toSimple : (c : Call) → SessionArgs c → SimpleArgs c := by
+  intro c a
+  cases c <;> exact a
+
+/-- A session call's writeback as the simple host's. -/
+def SessionWriteback.toSimple : (c : Call) → (a : SessionArgs c) → (ret : CallReturn c) →
+    SessionWriteback c a ret → SimpleWriteback c (SessionArgs.toSimple c a) ret := by
+  intro c a ret w
+  cases c <;> exact w
+
+/-- Obligation 5: a leave that the fine model accepts updates the simple view as the simple host's leave does. -/
+theorem sessionLeaveState_toSimple {st st' : HostState} {c : Call} {a : SessionArgs c} {ret : CallReturn c}
+    {out : SessionWriteback c a ret} (h : sessionLeaveState st c a ret out = some st') :
+    simpleLeaveState st.toSimple c (SessionArgs.toSimple c a) ret (SessionWriteback.toSimple c a ret out) =
+      some st'.toSimple := by
+  cases c <;> simp only [sessionLeaveState] at h <;> (repeat' split at h) <;>
+    simp_all [simpleLeaveState, HostState.toSimple, SimpleState.updateInput, SimpleState.allocInput,
+      SimpleState.allocToken, SimpleState.dropToken, setKey, SessionArgs.toSimple, SessionWriteback.toSimple]
+  all_goals subst_vars
+  all_goals try simp only [setKey, and_self, and_true, true_and]
+  all_goals try rfl
+  all_goals (repeat' apply And.intro)
+  all_goals rfl
+
+/-- The caller's drop keeps the simple view's counters and removes handles only. -/
+theorem sessionDropState_afterDrops {st st' : HostState} {d : SessionDrop} (h : sessionDropState st d = some st') :
+    SimpleState.AfterDrops st.toSimple st'.toSimple := by
+  cases d with
+  | input iid =>
+    cases Option.some.inj h.symm
+    refine ⟨rfl, rfl, fun i inp hi => ?_, fun t cp ht => ht⟩
+    simp only [HostState.toSimple, setKey] at hi ⊢
+    split at hi
+    · cases hi
+    · exact hi
+  | token tid =>
+    cases Option.some.inj h.symm
+    refine ⟨rfl, rfl, fun i inp hi => hi, fun t cp ht => ?_⟩
+    simp only [HostState.toSimple, setKey] at ht ⊢
+    split at ht
+    · cases ht
+    · exact ht
+
+theorem SimpleState.AfterDrops.refl (st : SimpleState) : SimpleState.AfterDrops st st :=
+  ⟨rfl, rfl, fun _ _ h => h, fun _ _ h => h⟩
+
+theorem SimpleState.AfterDrops.trans {a b c : SimpleState} (hab : SimpleState.AfterDrops a b)
+    (hbc : SimpleState.AfterDrops b c) : SimpleState.AfterDrops a c :=
+  ⟨hbc.1.trans hab.1, hbc.2.1.trans hab.2.1, fun i inp h => hab.2.2.1 i inp (hbc.2.2.1 i inp h),
+    fun t cp h => hab.2.2.2 t cp (hbc.2.2.2 t cp h)⟩
+
+
+/-! ### Positions of a run's calls (end §1.3 (B), signed) -/
+
+variable {b : BuildIdentity} {H : Host sessionABI}
+
+open Aeneas Aeneas.Std Leap.Host Leap.Host.Occurrence
+
+/-- The label at position `j` is a `leaveABI`. -/
+def isLeave {p : Nat} : Option (Label sessionABI p) → Bool
+  | some ⟨_, .leaveABI ..⟩ => true
+  | _ => false
+
+/-- Position in `r.log` of the `k`-th `leaveABI` label (the one `r.transcript[k]` projects). -/
+def Run.leavePos (r : Run b H) (k : Nat) : Nat :=
+  ((List.range r.log.length).filter fun j => isLeave r.log[j]?).getD k 0
+
+/-- The position of the matching `enterABI` of the call that leaves at `j`: the last enter of the same activation
+before `j`. -/
+def Run.enterPos (r : Run b H) (j : Nat) : Nat :=
+  ((List.range j).filter fun e =>
+    match r.log[e]?, r.log[j]? with
+    | some l, some l' =>
+      match l.observation, l'.observation with
+      | .enterABI .., .leaveABI .. => decide (l.activation = l'.activation)
+      | _, _ => false
+    | _, _ => false).getLastD 0
+
+/-- The successful draws of the public call that leaves at position `j`: the `returned` draw events at positions
+strictly between its enter and its leave whose draw call runs on the call's own lane, with answer `some o`, in log
+order, each paired with the call's target input. Failed draws (`none`) are skipped, and only labels of the finite
+log are read. A call without a target input contributes nothing (it reaches no draw site). -/
+def Run.callDraws (r : Run b H) (j : Nat) : Draws :=
+  match r.log[j]? with
+  | some ⟨owner, .leaveABI c _ _ _⟩ =>
+    match Call.targetInput c with
+    | some iid =>
+      ((r.log.take j).drop (r.enterPos j + 1)).filterMap fun l =>
+        match l.drawEvent with
+        | some (.returned rec) =>
+            if rec.call.lane = owner.lane then rec.answer.map fun o => (iid, (⟨o.toBitVec⟩ : U64)) else none
+        | _ => none
+    | none => []
+  | _ => []
+
+/-- The draws of the calls that returned before the `k`-th, newest first, consed as `ReplyOK.drawSome` conses. Open
+calls contribute nothing. -/
+def Run.drawsBefore (r : Run b H) : Nat → Draws
+  | 0 => []
+  | k + 1 => (r.callDraws (r.leavePos k)).reverse ++ r.drawsBefore k
+
+
+/-- A label that is not a leave changes the public state only by a caller drop. -/
+theorem Run.step_afterDrops (r : Run b H) {j : Nat} (hj : j < r.log.length) (hnl : isLeave r.log[j]? = false) :
+    SimpleState.AfterDrops (r.states j).public.toSimple (r.states (j + 1)).public.toSimple := by
+  have hpub := (r.step j hj).publicEffect
+  have hget : r.log[j]? = some r.log[j] := List.getElem?_eq_getElem hj
+  rw [hget] at hnl
+  unfold PublicStep at hpub
+  generalize hl : r.log[j] = l at hpub hnl
+  obtain ⟨act, obs⟩ := l
+  cases obs with
+  | enterABI c a =>
+    obtain ⟨lim, -, he⟩ := hpub
+    simp only [sessionPublicOps] at he
+    split at he
+    · rw [← Option.some.inj he]
+      exact SimpleState.AfterDrops.refl _
+    · cases he
+  | leaveABI c a ret out => simp [isLeave] at hnl
+  | dropPublic d => exact sessionDropState_afterDrops hpub
+  | _ =>
+    dsimp only at hpub
+    rw [hpub]
+    exact SimpleState.AfterDrops.refl _
+
+/-- Over a stretch of labels with no leave, the public state changes only by caller drops. -/
+theorem Run.afterDrops_of_noLeave (r : Run b H) {i : Nat} :
+    ∀ n, i + n ≤ r.log.length → (∀ j, i ≤ j → j < i + n → isLeave r.log[j]? = false) →
+      SimpleState.AfterDrops (r.states i).public.toSimple (r.states (i + n)).public.toSimple := by
+  intro n
+  induction n with
+  | zero => intro _ _; exact SimpleState.AfterDrops.refl _
+  | succ n ih =>
+    intro hle hnl
+    have h1 := ih (by omega) (fun j h1 h2 => hnl j h1 (by omega))
+    have h2 := r.step_afterDrops (j := i + n) (by omega) (hnl _ (by omega) (by omega))
+    exact SimpleState.AfterDrops.trans h1 h2
+
+
+/-! ### The leave positions -/
+
+/-- The positions of a run's leaves, in order. -/
+def Run.leaves (r : Run b H) : List Nat :=
+  (List.range r.log.length).filter fun j => isLeave r.log[j]?
+
+theorem Run.leavePos_eq (r : Run b H) (k : Nat) : r.leavePos k = r.leaves.getD k 0 := rfl
+
+theorem Run.leaves_sorted (r : Run b H) : r.leaves.Pairwise (· < ·) :=
+  (List.pairwise_lt_range (n := r.log.length)).filter _
+
+theorem Run.mem_leaves (r : Run b H) {j : Nat} : j ∈ r.leaves ↔ j < r.log.length ∧ isLeave r.log[j]? = true := by
+  simp [Run.leaves]
+
+/-- In a strictly increasing list, the order of values is the order of indices. -/
+theorem idx_lt_of_lt {l : List Nat} (hs : l.Pairwise (· < ·)) {i j : Nat} (hi : i < l.length) (hj : j < l.length)
+    (h : l[i] < l[j]) : i < j := by
+  rcases Nat.lt_trichotomy i j with h1 | h1 | h1
+  · exact h1
+  · subst h1; omega
+  · have := List.pairwise_iff_getElem.mp hs j i hj hi h1
+    omega
+
+/-- A position before the `k`-th leave, and after the `(k-1)`-th, is no leave. -/
+theorem Run.leaves_between (r : Run b H) {k : Nat} (hk : k < r.leaves.length) {j : Nat}
+    (hj : j < r.leaves[k]) (hlo : ∀ hk' : k - 1 < r.leaves.length, 0 < k → r.leaves[k - 1] < j) :
+    isLeave r.log[j]? = false := by
+  by_contra hne
+  have hlv : isLeave r.log[j]? = true := by simpa using hne
+  have hlen : j < r.log.length := by
+    have := (r.mem_leaves.mp (List.getElem_mem hk)).1
+    omega
+  obtain ⟨m, hm, hmj⟩ := List.getElem_of_mem (r.mem_leaves.mpr ⟨hlen, hlv⟩)
+  have hmk : m < k := idx_lt_of_lt r.leaves_sorted hm hk (by rw [hmj]; exact hj)
+  cases k with
+  | zero => omega
+  | succ k =>
+    have hlt := hlo (by omega) (by omega)
+    have := idx_lt_of_lt r.leaves_sorted (i := k) (j := m) (by omega) hm (by simpa [hmj] using hlt)
+    omega
+
+
+/-- A log's returned calls are as many as its leave labels. -/
+theorem projectLeaveReturns_length {p : Nat} (log : List (Label sessionABI p)) :
+    (projectLeaveReturns log).length = ((List.range log.length).filter fun j => isLeave log[j]?).length := by
+  induction log using List.reverseRecOn with
+  | nil => rfl
+  | append_singleton l x ih =>
+    rw [List.length_append, List.length_singleton, List.range_succ, List.filter_append]
+    have hcongr : ((List.range l.length).filter fun j => isLeave (l ++ [x])[j]?) =
+        ((List.range l.length).filter fun j => isLeave l[j]?) := by
+      apply List.filter_congr
+      intro j hj
+      rw [List.getElem?_append_left (List.mem_range.mp hj)]
+    rw [hcongr, List.length_append, ← ih]
+    unfold projectLeaveReturns
+    rw [List.filterMap_append, List.length_append]
+    congr 1
+    obtain ⟨act, obs⟩ := x
+    cases obs <;> simp [isLeave, List.filter_cons]
+
+theorem Run.transcript_length (r : Run b H) : r.transcript.length = r.leaves.length := by
+  unfold Run.transcript Run.leaves
+  rw [List.length_map, projectLeaveReturns_length]
+
+/-- Between two leaves only caller drops change the public state. -/
+theorem Run.afterDrops (r : Run b H) {k : Nat} (hk : k < r.transcript.length) :
+    SimpleState.AfterDrops (r.states (if k = 0 then 0 else r.leavePos (k - 1) + 1)).public.toSimple
+      (r.states (r.leavePos k)).public.toSimple := by
+  rw [r.transcript_length] at hk
+  have hpos : ∀ m (hm : m < r.leaves.length), r.leavePos m = r.leaves[m] := fun m hm => by
+    rw [Run.leavePos_eq, List.getD_eq_getElem]
+  have hlenk : r.leaves[k] < r.log.length := (r.mem_leaves.mp (List.getElem_mem hk)).1
+  rw [hpos k hk]
+  by_cases hk0 : k = 0
+  · subst hk0
+    simp only [↓reduceIte]
+    have := r.afterDrops_of_noLeave (i := 0) r.leaves[0] (by omega)
+      (fun j _ h2 => r.leaves_between hk (by omega) (fun _ h => absurd h (by omega)))
+    simpa using this
+  · simp only [hk0, ↓reduceIte]
+    have hk1 : k - 1 < r.leaves.length := by omega
+    rw [hpos (k - 1) hk1]
+    have hlt : r.leaves[k - 1] < r.leaves[k] :=
+      List.pairwise_iff_getElem.mp r.leaves_sorted (k - 1) k hk1 hk (by omega)
+    have := r.afterDrops_of_noLeave (i := r.leaves[k - 1] + 1) (r.leaves[k] - (r.leaves[k - 1] + 1)) (by omega)
+      (fun j h1 h2 => r.leaves_between hk (by omega) (fun _ _ => by omega))
+    rwa [show r.leaves[k - 1] + 1 + (r.leaves[k] - (r.leaves[k - 1] + 1)) = r.leaves[k] by omega] at this
+
+end Leap.EndStatement
