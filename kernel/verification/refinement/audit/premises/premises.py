@@ -1,4 +1,4 @@
-"""The premise table of `SORRIES.md`: every zero-argument `Prop` that a statement under `layered/` or
+"""The premise table: every zero-argument `Prop` that a statement under `layered/` or
 `src/LeapRefinement/` takes as a hypothesis, with the theorem that discharges it and that theorem's status.
 
     premises.py props ROOT > props.tsv
