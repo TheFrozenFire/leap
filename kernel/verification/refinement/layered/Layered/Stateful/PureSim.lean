@@ -365,7 +365,34 @@ theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} 
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under s params e n) used rest (r, s')) :
     WhnfSimPost s k g ctr params e n r s' := by
-  sorry
+  obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
+  obtain ⟨k', g', hm, hext, hok, herr⟩ := query_simP hrep hinv hσ hq hb
+  cases rq with
+  | Ok ans =>
+    cases ans with
+    | Term w =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
+      refine ⟨k', g', hm, hext, ?_, ?_⟩
+      · intro res hres
+        cases hres
+        obtain ⟨ps, mq, mans, hps, hnd, hmq, hmans, hstep, hrep'⟩ := hok _ rfl
+        cases mq <;> simp only at hmq
+        rename_i ps' tm m
+        obtain ⟨h1, htm, h3⟩ := hmq
+        subst h1 h3
+        cases mans <;> simp only at hmans
+        exact ⟨ps', tm, _, hps, hnd, htm, hmans, hstep, hrep'⟩
+      · intro err hr
+        cases hr
+    | DefEq b => simp at hf
+  | Err e1 =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
+    refine ⟨k', g', hm, hext, ?_, ?_⟩
+    · intro res hres
+      cases hres
+    · intro err hr
+      cases hr
+      exact herr _ rfl
 
 /-- m1a §6.5, end §1.3 (A): `infer_under_sim` for the body's run on replies that obey the simple host's rules from a
 state without outstanding handles. -/
@@ -378,7 +405,34 @@ theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature}
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under s params e n) used rest (r, s')) :
     InferSimPost s k g ctr params e n r s' := by
-  sorry
+  obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
+  obtain ⟨k', g', hm, hext, hok, herr⟩ := query_simP hrep hinv hσ hq hb
+  cases rq with
+  | Ok ans =>
+    cases ans with
+    | Term w =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
+      refine ⟨k', g', hm, hext, ?_, ?_⟩
+      · intro res hres
+        cases hres
+        obtain ⟨ps, mq, mans, hps, hnd, hmq, hmans, hstep, hrep'⟩ := hok _ rfl
+        cases mq <;> simp only at hmq
+        rename_i ps' tm m
+        obtain ⟨h1, htm, h3⟩ := hmq
+        subst h1 h3
+        cases mans <;> simp only at hmans
+        exact ⟨ps', tm, _, hps, hnd, htm, hmans, hstep, hrep'⟩
+      · intro err hr
+        cases hr
+    | DefEq b => simp at hf
+  | Err e1 =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
+    refine ⟨k', g', hm, hext, ?_, ?_⟩
+    · intro res hres
+      cases hres
+    · intro err hr
+      cases hr
+      exact herr _ rfl
 
 /-- m1a §6.5, end §1.3 (A): `is_def_eq_under_sim` for the body's run on replies that obey the simple host's rules
 from a state without outstanding handles. -/
@@ -392,7 +446,35 @@ theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignat
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under s params a b n) used rest
       (r, s')) :
     DefEqSimPost s k g ctr params a b n r s' := by
-  sorry
+  obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
+  obtain ⟨k', g', hm, hext, hok, herr⟩ := query_simP hrep hinv hσ hq hb
+  cases rq with
+  | Ok ans =>
+    cases ans with
+    | Term w => simp at hf
+    | DefEq b0 =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
+      refine ⟨k', g', hm, hext, ?_, ?_⟩
+      · intro res hres
+        cases hres
+        obtain ⟨ps, mq, mans, hps, hnd, hmq, hmans, hstep, hrep'⟩ := hok _ rfl
+        cases mq <;> simp only at hmq
+        rename_i ps' ta tb m
+        obtain ⟨h1, hta, htb, h3⟩ := hmq
+        subst h1 h3
+        cases mans <;> simp only at hmans
+        subst hmans
+        exact ⟨ps', ta, tb, hps, hnd, hta, htb, hstep, hrep'⟩
+      · intro err hr
+        cases hr
+  | Err e1 =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hf)
+    refine ⟨k', g', hm, hext, ?_, ?_⟩
+    · intro res hres
+      cases hres
+    · intro err hr
+      cases hr
+      exact herr _ rfl
 
 /-! ### Reply states -/
 

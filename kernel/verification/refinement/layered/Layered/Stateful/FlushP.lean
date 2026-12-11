@@ -37,6 +37,17 @@ entry `rest = []`; a nested run threads the reply state over `used`. -/
 def BodyRun {α : Type} (b : Body pureSignature α) (used rest : Cursor pureSignature) (a : α) : Prop :=
   b.eval b.entry (used ++ rest) = Result.ok (a, rest)
 
+/-- A run of a body followed by a lifted step: the body consumes all the replies, and the lifted step maps its value. -/
+theorem BodyRun.bind_lift {α β : Type} {b : Body pureSignature α} {f : α → Result β}
+    {used rest : Cursor pureSignature} {a : β}
+    (h : BodyRun (b.bind fun x => Body.lift (f x)) used rest a) :
+    ∃ x, BodyRun b used rest x ∧ f x = Result.ok a := by
+  unfold BodyRun at h ⊢
+  obtain ⟨x, mid, h1, h2⟩ := body_bind_ok h
+  obtain ⟨hv, hmid⟩ := body_lift_ok h2
+  subst hmid
+  exact ⟨x, h1, hv⟩
+
 /-! ### Raw arena equality across the batch -/
 
 /-- Two term stores hold the same decoded cells and level values (`TermsCellsEq`) and the same raw values in the six
