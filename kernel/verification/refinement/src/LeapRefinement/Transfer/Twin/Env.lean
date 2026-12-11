@@ -11,7 +11,7 @@ noncomputable section
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Host Leap.Host.Occurrence Leap.Host.PureRun
 open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
-open Leap.Host.Accessors (arena_try_get_transfer)
+open Leap.Host.Accessors (arena_try_get_transfer arena_index_transfer)
 open Leap.Host.Generated (PageRecordKind)
 
 namespace Leap.Host.Transfer
@@ -35,6 +35,21 @@ theorem env.Environment.unknown_constant_src {self : env.Environment} {n : U32} 
   cases o with
   | none => exact (body_lift_ok h).1
   | some nm => exact (body_lift_ok h).1
+
+/-- A returning pure run of `Environment::name_key` on a cursor of legal replies gives the source equation: one
+`Arena::index` of the name-key arena, at the end of the run. -/
+theorem env.Environment.name_key_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : env.NameKey}
+    (hw : ArenaWF self.name_keys)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.name_key self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.name_key self n).entry q = ok (r, rest)) :
+    env.Environment.name_key self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.name_key.eq_body] at h
+  unfold env.Environment.name_key
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  exact arena_index_transfer .NameKey hw.base hq h
 
 end Leap.Host.Transfer
 
