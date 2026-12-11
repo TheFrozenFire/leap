@@ -407,4 +407,96 @@ theorem sessionDropState_fresh {st st' : HostState} {d : SessionDrop} (hf : PubF
     refine ⟨fun i hne => ?_, fun x y hne => ?_⟩ <;> (try simp only [setKey] at hne ⊢) <;>
     (try split_ifs at hne) <;> first | exact hi _ hne | exact ht _ _ hne | simp at hne
 
+
+/-- A label moves the public counters only up. -/
+theorem Run.step_counters (r : Run b H) {j : Nat} (hj : j < r.log.length) :
+    (r.states j).public.nextInputId ≤ (r.states (j + 1)).public.nextInputId ∧
+      (r.states j).public.nextTokenEvent ≤ (r.states (j + 1)).public.nextTokenEvent := by
+  have hpub := (r.step j hj).publicEffect
+  unfold PublicStep at hpub
+  generalize r.log[j] = l at hpub
+  obtain ⟨act, obs⟩ := l
+  cases obs with
+  | enterABI c a =>
+    obtain ⟨lim, -, he⟩ := hpub
+    simp only [sessionPublicOps] at he
+    split at he
+    · rw [← Option.some.inj he]; exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+    · cases he
+  | leaveABI c a ret out => exact sessionLeaveState_counters hpub
+  | dropPublic d =>
+    cases d <;> simp only [sessionPublicOps, sessionDropState] at hpub <;> rw [← Option.some.inj hpub] <;>
+      exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+  | _ => dsimp only at hpub; rw [hpub]; exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+
+theorem Run.counters_mono (r : Run b H) {m : Nat} : ∀ d, m + d ≤ r.log.length →
+    (r.states m).public.nextInputId ≤ (r.states (m + d)).public.nextInputId ∧
+      (r.states m).public.nextTokenEvent ≤ (r.states (m + d)).public.nextTokenEvent := by
+  intro d
+  induction d with
+  | zero => intro _; exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+  | succ d ih =>
+    intro hle
+    have h1 := ih (by omega)
+    have h2 := r.step_counters (j := m + d) (by omega)
+    exact ⟨Nat.le_trans h1.1 h2.1, Nat.le_trans h1.2 h2.2⟩
+
+/-- A resolved call's receiver is a live input. -/
+theorem sessionArgsAt_receiver {st : HostState} {c : Call} {a : SessionArgs c} (h : sessionArgsAt st c = some a)
+    {i : InputId} (hi : receiverOf c = some i) : st.inputs i ≠ none := by
+  cases c <;> simp only [receiverOf, receiverAccess, Option.some.injEq, reduceCtorEq] at hi <;> subst hi <;>
+    simp only [sessionArgsAt] at h <;> intro hn <;> simp [hn] at h
+
+/-- The enter check: a label entering a call resolves its arguments in the state it is taken in. -/
+theorem Run.enter_resolves (r : Run b H) {e : Nat} (he : e < r.log.length) {act : Activation r.p} {c : Call}
+    {a : SessionArgs c} (hl : r.log[e]? = some ⟨act, .enterABI c a⟩) :
+    sessionArgsAt (r.states e).public c = some a := by
+  have hpub := (r.step e he).publicEffect
+  rw [List.getElem?_eq_getElem he] at hl
+  have hl' : r.log[e] = ⟨act, .enterABI c a⟩ := Option.some.inj hl
+  unfold PublicStep at hpub
+  rw [hl'] at hpub
+  obtain ⟨lim, -, hen⟩ := hpub
+  simp only [sessionPublicOps] at hen
+  split at hen
+  · assumption
+  · cases hen
+
+/-- Every public state of a run with a well-behaved caller has its handles below its counters. -/
+theorem Run.pubFresh (r : Run b H) (hc : r.WellBehavedCaller) :
+    ∀ m, m ≤ r.log.length → PubFresh (r.states m).public := by
+  intro m
+  induction m using Nat.strong_induction_on with
+  | _ m ih =>
+    intro hm
+    cases m with
+    | zero =>
+      rw [r.start.public]
+      exact ⟨fun i h => absurd rfl h, fun x y h => absurd rfl h⟩
+    | succ m =>
+      have hfm := ih m (by omega) (by omega)
+      have hml : m < r.log.length := by omega
+      have hpub := (r.step m hml).publicEffect
+      unfold PublicStep at hpub
+      generalize hl : r.log[m] = l at hpub
+      obtain ⟨act, obs⟩ := l
+      cases obs with
+      | enterABI c a =>
+        obtain ⟨lim, -, he⟩ := hpub
+        simp only [sessionPublicOps] at he
+        split at he
+        · rw [← Option.some.inj he]; exact hfm
+        · cases he
+      | leaveABI c a ret out =>
+        refine sessionLeaveState_fresh hfm (fun i hi => ?_) hpub
+        obtain ⟨hlt, hen, -⟩ := r.enterPos_matches hc hml hl
+        have hres := r.enter_resolves (by omega) hen
+        have hfe := ih (r.enterPos m) (by omega) (by omega)
+        have hlive := sessionArgsAt_receiver hres hi
+        have hmono := r.counters_mono (m := r.enterPos m) (m - r.enterPos m) (by omega)
+        rw [show r.enterPos m + (m - r.enterPos m) = m by omega] at hmono
+        exact Nat.lt_of_lt_of_le (hfe.1 i hlive) hmono.1
+      | dropPublic d => exact sessionDropState_fresh hfm hpub
+      | _ => dsimp only at hpub; rw [hpub]; exact hfm
+
 end Leap.EndStatement
