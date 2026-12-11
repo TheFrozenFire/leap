@@ -5038,8 +5038,9 @@ theorem add_typed_reply_lower {reply : env.Environment → DeclMapReply}
       (header : inductive.BlockHeader) (b : Model.BlockDecl),
       ArenasExtend s s₁ ∧ Rep s₁ k g ctr ∧
       BlockInputsWF s₁ inds.val ctors.val ∧ BlockHeaderWF s₁ header ∧
-      (∀ c ∈ ctors.val, c.d.identity = none) ∧ CtorsFamilyMajor inds.val ctors.val ∧
-      (r = .Ok () → DenotesInductiveBlock s block b ∧ DenotesBlockInputs s₁ inds.val ctors.val header b) ∧
+      (∀ c ∈ ctors.val, c.d.identity = none) ∧
+      (r = .Ok () → DenotesInductiveBlock s block b ∧ DenotesBlockInputs s₁ inds.val ctors.val header b ∧
+        CtorsFamilyMajor inds.val ctors.val) ∧
       checkBlockReply reply s₁ inds ctors header .Generated = .ok (r, s') := by
   sorry
 
@@ -5161,9 +5162,9 @@ theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
   rcases add_typed_reply_lower hrep hrun with ⟨err, h, -⟩ | ⟨s₁, inds, ctors, header, b, hext, hrep₁, hwf, hhdr,
-      hidC, hord, hdens, hcb⟩
+      hidC, hdens, hcb⟩
   · cases h
-  · obtain ⟨hdenB, hden⟩ := hdens rfl
+  · obtain ⟨hdenB, hden, hord⟩ := hdens rfl
     cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
     · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hext', hrep'⟩ :=
         inductive_unsafe_block_body_sim hrep₁ hinv hwf hhdr hden hidC hsafe hreply hcb
@@ -5184,7 +5185,7 @@ theorem inductive_add_typed_body_err {reply : env.Environment → DeclMapReply}
     (hrun : addTypedReply reply s block = .ok (.Err err, s')) :
     IndFailCore s k g ctr s' := by
   rcases add_typed_reply_lower hrep hrun with ⟨err', -, hcore⟩ | ⟨s₁, inds, ctors, header, b, hext, hrep₁, hwf, hhdr,
-      -, -, -, hcb⟩
+      -, -, hcb⟩
   · exact hcore
   · exact (inductive_check_block_body_frame hext hrep₁ hwf hhdr hreply hcb).2
 
