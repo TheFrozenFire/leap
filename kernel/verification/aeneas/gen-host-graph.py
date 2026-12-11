@@ -1483,12 +1483,12 @@ def emit_pure():
             [f"public import LeapRefinement.Host.Twin.{what}.{name}" for name, _ in modules]) + "\n")
     (ROOT / "src/LeapRefinement/Host/Twin/Aliases.lean").write_text("\n".join(header + [
         "public import LeapRefinement.Host.Twin.Bodies", "public import LeapRefinement.Host.Twin.Bodies.Sites",
-        "public meta import LeapRefinement.Host.DeriveBodies", "",
+        "public meta import LeapRefinement.Host.BodyAliases", "",
         "/-! The specialized cores of the twin under stable names (`Body.<f>.<static suffix>`), each with `eq_body`. -/",
         "", "@[expose] public section", "noncomputable section", "", "host_body_aliases Twin"]) + "\n")
     (ROOT / "src/LeapRefinement/Host/Twin/RecoversAliases.lean").write_text("\n".join(header + [
         "public import LeapRefinement.Host.Twin.Aliases", "public import LeapRefinement.Host.Twin.Recovers",
-        "public import LeapRefinement.Host.Twin.Recovers.Sites", "public meta import LeapRefinement.Host.DeriveBodies", "",
+        "public import LeapRefinement.Host.Twin.Recovers.Sites", "public meta import LeapRefinement.Host.BodyAliases", "",
         "/-! The recoveries of the twin's specialized cores under their stable names. -/", "",
         "@[expose] public section", "noncomputable section", "", "host_recovers_aliases Twin"]) + "\n")
     emit_twin_lowering(binders, arg_types, arms, "[" + ", ".join(sorted(REFUSED)) + "]")

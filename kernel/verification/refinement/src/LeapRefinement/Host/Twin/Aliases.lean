@@ -3,7 +3,7 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies
 public import LeapRefinement.Host.Twin.Bodies.Sites
-public meta import LeapRefinement.Host.DeriveBodies
+public meta import LeapRefinement.Host.BodyAliases
 
 /-! The specialized cores of the twin under stable names (`Body.<f>.<static suffix>`), each with `eq_body`. -/
 

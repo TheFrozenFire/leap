@@ -4,7 +4,7 @@ module
 public import LeapRefinement.Host.Twin.Aliases
 public import LeapRefinement.Host.Twin.Recovers
 public import LeapRefinement.Host.Twin.Recovers.Sites
-public meta import LeapRefinement.Host.DeriveBodies
+public meta import LeapRefinement.Host.BodyAliases
 
 /-! The recoveries of the twin's specialized cores under their stable names. -/
 
