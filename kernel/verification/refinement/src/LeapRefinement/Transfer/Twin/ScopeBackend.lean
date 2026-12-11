@@ -1041,4 +1041,19 @@ theorem scope_backend.Storage.meta_at_src {own : Option InputId} {self : scope_b
   rw [hp', bind_ok]
   exact scope_backend.Storage.meta_from_packed_src hwp hwfb hwm hq1 h
 
+/-- The `meta_of` closure's `call` is `meta_at`. -/
+theorem scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call_src
+    {own : Option InputId} {c : scope_backend.Storage.meta_of.closure} {e : U32}
+    {q rest : Cursor pureSignature} {r : scope_backend.Meta}
+    (hwp : ArenaWF c.packed) (hwfb : ArenaWF c.free_bounds) (hwm : ArenaWF c.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call
+        c e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call
+        c e).entry q = ok (r, rest)) :
+    scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call c e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call.eq_body]
+    at h
+  exact scope_backend.Storage.meta_at_src hwp hwfb hwm hq h
+
 end Leap.Host.Transfer
