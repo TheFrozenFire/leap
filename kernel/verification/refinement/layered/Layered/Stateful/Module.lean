@@ -287,7 +287,7 @@ follow first-match semantics on `fa.entries` (matching `DISPLAY_TABLE` and `LEVE
 `unique = true`), and every lookup returns. -/
 structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
     (lookup : storage.Map K V → K → Result (Option V)) (m : storage.Map K V)
-    (unique : Bool := false) : Prop where
+    (unique : Bool) : Prop where
   flatOK : ∀ fa, m.flat = some fa →
     FlatBaseOK inst fa.entries ∧
     ∃ entries : List (K × V),
@@ -938,7 +938,7 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
     FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap fr.decls true ∧
     (∀ n, lookupDeclInMap fr.decls n = .ok (rows n)) ∧
     (∀ n, lookupDeclInMap fr.decls n = lookupDeclInMap s₀.env.decls n) ∧
-    fr.decls.len = s₀.env.decls.len ∧
+    Layered.Session.mapLen fr.decls = Layered.Session.mapLen s₀.env.decls ∧
     (∀ h raw, rows h = some raw → raw.«name» = h) ∧
     QuotKindValid rows ∧
     (∀ r ∈ k.effectiveRows, ∃ h raw, rows h = some raw ∧ DenotesRow s₀ raw r) ∧
@@ -2958,13 +2958,18 @@ private theorem renewMap {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
     FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m' unique ∧
       (∀ q, storage.Map.get H E S Hq Eq Sq B R m' q =
         storage.Map.get H E S Hq Eq Sq B R m q) ∧
-      m'.undo = m.undo ∧ m'.len = m.len := by
+      m'.undo = m.undo ∧
+      storage.Map.impl.len H E S m' = storage.Map.impl.len H E S m := by
   rcases renewMapShape H E S call with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
   · exact ⟨valid, fun _ => rfl, rfl, rfl⟩
   obtain ⟨base, xs, n, read, uniq, unshadowed, absent⟩ := valid.flatOK flat hflat
   obtain ⟨base', len, read'⟩ := renewBase base renewed
   have get := getAfterEntryChange H E S Hq Eq Sq B R hflat read'
-  refine ⟨⟨?_, fun q => by rw [get]; exact valid.total q⟩, get, rfl, rfl⟩
+  have hlen : storage.Map.impl.len H E S { m with flat := some { flat with entries := entries } } =
+      storage.Map.impl.len H E S m := by
+    unfold storage.Map.impl.len
+    simp [core.option.Option.is_none, hflat]
+  refine ⟨⟨?_, fun q => by rw [get]; exact valid.total q⟩, get, rfl, hlen⟩
   intro next found
   cases Option.some.inj found
   refine ⟨base', xs, n.trans (congrArg UScalar.val len).symm, ?_, uniq, ?_, ?_⟩
