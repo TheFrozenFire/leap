@@ -1073,7 +1073,9 @@ mod tests {
         use std::sync::atomic::AtomicBool;
 
         let mut input_a = Input::new(NonZeroUsize::MIN);
-        input_a.read(include_str!("../tests/nat-init-4.35.0.ndjson").as_bytes(), None).unwrap();
+        for i in 0..40_000u32 {
+            let _ = input_a.env.name(&format!("staging_alias_name_{i}"));
+        }
         let input_a = Arc::new(input_a);
         let tc_a: Digest = [0x11; 32];
         let tc_b: Digest = [0x22; 32];
