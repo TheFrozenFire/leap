@@ -453,4 +453,138 @@ theorem Body.expand_recovers_source {coarse : (k : σ.Site) → σ.Arg k → Res
     obtain ⟨used, hq, h⟩ := hop k a q v mid run
     exact ⟨used, hq, fun m _ => h m⟩
 
+
+/-! #### Prefixes: runs that stop at any frame, including inside an operation -/
+
+/-- Finitely many non-final steps of a step function, from a frame and cursor to a frame and cursor. -/
+inductive StepsTo {F α : Type} {ρ : Signature} (step : F → Core ρ (Sum α F)) :
+    F → Cursor ρ → F → Cursor ρ → Prop where
+  | refl (f : F) (q : Cursor ρ) : StepsTo step f q f q
+  | step {f g h : F} {q mid rest : Cursor ρ} (first : step f q = ok (.inr g, mid))
+      (tail : StepsTo step g mid h rest) : StepsTo step f q h rest
+
+/-- Where a prefix of the expansion from the caller's frame `f` stopped: at a caller frame its own steps reach over a
+realized coarse cursor, or inside an operation the caller entered there, after the operation's own steps. -/
+def CallerPrefix (b : Body σ R) (op : (k : σ.Site) → σ.Arg k → Body τ (σ.Reply k)) (f : b.Frame)
+    (q : Cursor τ) : ExpandFrame b op → Cursor τ → Prop
+  | .caller f', mid => ∃ cs, StepsTo b.step f cs f' [] ∧ RealizedBy op q cs mid
+  | .inOp k a resume g, mid => ∃ cs f' used, StepsTo b.step f cs f' [] ∧ b.next f' = .read k a resume ∧
+      RealizedBy op q cs used ∧ StepsTo (op k a).step (op k a).entry used g mid
+
+/-- Where a prefix of the expansion from inside operation `k a` at frame `g₀` stopped: still inside it, or after it
+returned `v` to the caller. -/
+def OpPrefix (b : Body σ R) (op : (k : σ.Site) → σ.Arg k → Body τ (σ.Reply k)) (k : σ.Site) (a : σ.Arg k)
+    (resume : σ.Reply k → b.Frame) (g₀ : (op k a).Frame) (q : Cursor τ) (fr : ExpandFrame b op)
+    (mid : Cursor τ) : Prop :=
+  (∃ g, fr = .inOp k a resume g ∧ StepsTo (op k a).step g₀ q g mid) ∨
+    ∃ v m₁, (op k a).eval g₀ q = ok (v, m₁) ∧ CallerPrefix b op (resume v) m₁ fr mid
+
+private theorem callerPrefix_cons_reduce {f f' : b.Frame} (hn : b.next f = .reduce f') :
+    ∀ {q fr mid}, CallerPrefix b op f' q fr mid → CallerPrefix b op f q fr mid := by
+  intro q fr mid h
+  cases fr with
+  | caller f'' =>
+    obtain ⟨cs, hs, hr⟩ := h
+    exact ⟨cs, .step (step_reduce hn) hs, hr⟩
+  | inOp k a resume g =>
+    obtain ⟨cs, f'', used, hs, hn', hr, ho⟩ := h
+    exact ⟨cs, f'', used, .step (step_reduce hn) hs, hn', hr, ho⟩
+
+private theorem callerPrefix_cons_read {f : b.Frame} {k : σ.Site} {a : σ.Arg k} {resume : σ.Reply k → b.Frame}
+    (hn : b.next f = .read k a resume) {v : σ.Reply k} {q m₁ : Cursor τ} (hop : (op k a).eval (op k a).entry q = ok (v, m₁)) :
+    ∀ {fr mid}, CallerPrefix b op (resume v) m₁ fr mid → CallerPrefix b op f q fr mid := by
+  have hstep : ∀ cs : Cursor σ, b.step f (⟨k, a, v, 0⟩ :: cs) = ok (.inr (resume v), cs) := by
+    intro cs
+    rw [step_read hn]
+    unfold bindCore
+    rw [(takeReply_ok_iff ..).2 ⟨0, rfl⟩, bind_ok]
+    rfl
+  intro fr mid h
+  cases fr with
+  | caller f'' =>
+    obtain ⟨cs, hs, hr⟩ := h
+    exact ⟨_ :: cs, .step (hstep cs) hs, .cons hop hr⟩
+  | inOp k' a' resume' g =>
+    obtain ⟨cs, f'', used, hs, hn', hr, ho⟩ := h
+    exact ⟨_ :: cs, f'', used, .step (hstep cs) hs, hn', .cons hop hr, ho⟩
+
+private theorem prefix_from :
+    ∀ {fr₀ : ExpandFrame b op} {q : Cursor τ} {fr : ExpandFrame b op} {mid : Cursor τ},
+      StepsTo (b.expand op).step fr₀ q fr mid →
+      match fr₀ with
+      | .caller f => CallerPrefix b op f q fr mid
+      | .inOp k a resume g₀ => OpPrefix b op k a resume g₀ q fr mid := by
+  intro fr₀ q fr mid h
+  induction h with
+  | refl fr₀ q =>
+    cases fr₀ with
+    | caller f => exact ⟨[], .refl _ _, .nil _⟩
+    | inOp k a resume g₀ => exact .inl ⟨g₀, rfl, .refl _ _⟩
+  | @step fr₀ fr₁ fr q q₁ mid first tail ih =>
+    cases fr₀ with
+    | caller f =>
+      cases hn : b.next f with
+      | reduce f' =>
+        have hs := step_reduce (c := b.expand op) (f := .caller f) (q := q) (f' := .caller f')
+          (by rw [expand_next_caller, hn])
+        obtain ⟨e1, e2⟩ := Prod.mk.inj (Result.ok_injective (hs.symm.trans first))
+        cases Sum.inr.inj e1; subst e2
+        exact callerPrefix_cons_reduce hn ih
+      | read k a resume =>
+        have hs := step_reduce (c := b.expand op) (f := .caller f) (q := q)
+          (f' := .inOp k a resume (op k a).entry) (by rw [expand_next_caller, hn])
+        obtain ⟨e1, e2⟩ := Prod.mk.inj (Result.ok_injective (hs.symm.trans first))
+        cases Sum.inr.inj e1; subst e2
+        rcases ih with ⟨g, rfl, hsg⟩ | ⟨v, m₁, hop, hc⟩
+        · exact ⟨[], f, q, .refl _ _, hn, .nil _, hsg⟩
+        · exact callerPrefix_cons_read hn hop hc
+      | done v =>
+        have hs := step_done (c := b.expand op) (f := .caller f) (q := q) (v := v) (by rw [expand_next_caller, hn])
+        cases (Prod.mk.inj (Result.ok_injective (hs.symm.trans first))).1
+      | fail e => exact absurd first (step_stuck (.inl ⟨e, by rw [expand_next_caller, hn]⟩))
+      | diverge => exact absurd first (step_stuck (.inr (.inl (by rw [expand_next_caller, hn]))))
+      | unwind e => exact absurd first (step_stuck (.inr (.inr (.inl ⟨e, by rw [expand_next_caller, hn]⟩))))
+      | abort e => exact absurd first (step_stuck (.inr (.inr (.inr ⟨e, by rw [expand_next_caller, hn]⟩))))
+    | inOp k a resume g₀ =>
+      cases hn : (op k a).next g₀ with
+      | reduce g' =>
+        have hs := step_reduce (c := b.expand op) (f := .inOp k a resume g₀) (q := q) (f' := .inOp k a resume g')
+          (by rw [expand_next_inOp, hn])
+        obtain ⟨e1, e2⟩ := Prod.mk.inj (Result.ok_injective (hs.symm.trans first))
+        cases Sum.inr.inj e1; subst e2
+        rcases ih with ⟨g, rfl, hsg⟩ | ⟨v, m₁, hop, hc⟩
+        · exact .inl ⟨g, rfl, .step (step_reduce hn) hsg⟩
+        · exact .inr ⟨v, m₁, (repeat_more (step_reduce hn)).trans hop, hc⟩
+      | read k' a' resume' =>
+        have hs := step_read (c := b.expand op) (f := .inOp k a resume g₀) (q := q)
+          (resume := fun r => .inOp k a resume (resume' r)) (by rw [expand_next_inOp, hn])
+        obtain ⟨⟨r, q₂⟩, hr, e⟩ := bind_eq_ok (hs.symm.trans first)
+        obtain ⟨e1, e2⟩ := Prod.mk.inj (Result.ok_injective e)
+        cases Sum.inr.inj e1; subst e2
+        have hop : (op k a).step g₀ q = ok (.inr (resume' r), q₂) := by
+          rw [step_read hn]
+          unfold bindCore
+          rw [hr, bind_ok]
+          rfl
+        rcases ih with ⟨g, rfl, hsg⟩ | ⟨v, m₁, hev, hc⟩
+        · exact .inl ⟨g, rfl, .step hop hsg⟩
+        · exact .inr ⟨v, m₁, (repeat_more hop).trans hev, hc⟩
+      | done v =>
+        have hs := step_reduce (c := b.expand op) (f := .inOp k a resume g₀) (q := q) (f' := .caller (resume v))
+          (by rw [expand_next_inOp, hn])
+        obtain ⟨e1, e2⟩ := Prod.mk.inj (Result.ok_injective (hs.symm.trans first))
+        cases Sum.inr.inj e1; subst e2
+        exact .inr ⟨v, q, repeat_done (step_done hn), ih⟩
+      | fail e => exact absurd first (step_stuck (.inl ⟨e, by rw [expand_next_inOp, hn]⟩))
+      | diverge => exact absurd first (step_stuck (.inr (.inl (by rw [expand_next_inOp, hn]))))
+      | unwind e => exact absurd first (step_stuck (.inr (.inr (.inl ⟨e, by rw [expand_next_inOp, hn]⟩))))
+      | abort e => exact absurd first (step_stuck (.inr (.inr (.inr ⟨e, by rw [expand_next_inOp, hn]⟩))))
+
+/-- The expansion theorem on finite prefixes: a prefix of an expanded run stopped either at a caller frame, reached by
+the caller's own steps over a coarse cursor that completed operations realize, or inside an operation that the caller
+entered at a read, after a realized coarse prefix, with the operation's own steps on the rest. -/
+theorem Body.expand_prefix {q mid : Cursor τ} {fr : ExpandFrame b op}
+    (h : StepsTo (b.expand op).step (b.expand op).entry q fr mid) : CallerPrefix b op b.entry q fr mid :=
+  prefix_from h
+
 end Leap.Host.Occurrence
