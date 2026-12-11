@@ -327,6 +327,12 @@ theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
       exact ⟨⟨nm, names, tm⟩, ⟨hnm, hnames, htm⟩, ⟨hnm, hnames, htm⟩, hnd,
         rfl, rfl, rfl, rfl⟩
 
+/-- Every quotient entry of the model trace carries its canonical name (m1a §6.4). It holds along a session trace
+by induction, since an accepted quotient declaration concludes it for its own entry; a multi-module root input
+with quotient copies uses the family form of m1a §6.4 instead. -/
+def StandardQuots (k : Model.K) : Prop :=
+  ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk
+
 /-! ### Shared failed-core invariant (`IndFailCore`, `stateful-layer-m3-inductive.md` §1.1) -/
 
 /-- Physical core preserved by every mutation inside `declare_inner` / `inductive::add_typed` /
@@ -2172,7 +2178,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     {rawRow : env.Decl} {kindStr : Str} {sig : Model.Signature} {qk : Model.QuotKind}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hstdQuot : StandardQuots k)
     (hsig : DenotesSig s rawRow sig)
     (hnodup : rawRow.params.val.Nodup)
     (hrowKind : rawRow.kind = .Quot (match qk with

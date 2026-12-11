@@ -3418,7 +3418,7 @@ theorem declare_quotient_arm_sim {reply : env.Environment → DeclMapReply}
     {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hstdQuot : StandardQuots k)
     {sig : declaration.Signature} {qk : declaration.QuotientKind}
     (hid : declaration.identical.Input.identical_redeclaration s (.Quotient sig qk) = .ok (.Ok false))
     (hcall : declareInnerReply reply s (.Quotient sig qk) = .ok (result, s₁)) :
@@ -3490,7 +3490,7 @@ theorem declare_inner_fresh_sim {reply : env.Environment → DeclMapReply}
     {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration} {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hstdQuot : StandardQuots k)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hid : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false))
     (hcall : declareInnerReply reply s raw = .ok (result, s₁)) :
@@ -3512,7 +3512,7 @@ theorem declare_inner_fresh_sim {reply : env.Environment → DeclMapReply}
 /-- m3-inductive §1.3, m1a §6.4: an identical redeclaration of a quotient repeats an earlier quotient row; by
 `Inv.rows` that row belongs to an earlier quotient entry, whose name is canonical by the trace invariant. -/
 theorem identical_quotient_name {k : Model.K} {sig : Model.Signature} {qk : Model.QuotKind} (hinv : Model.Inv k)
-    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hstdQuot : StandardQuots k)
     (hid : Model.Identical k.entries (.quotient sig qk)) : sig.name = Model.quotName qk := by
   sorry
 
@@ -3523,7 +3523,7 @@ theorem declare_inner_reply_sim {reply : env.Environment → DeclMapReply}
     {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration} {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hstdQuot : StandardQuots k)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcall : declareInnerReply reply s raw = .ok (result, s₁)) :
     ArenasExtend s s₁ ∧
@@ -3559,7 +3559,7 @@ theorem declare_body_sim {reply : env.Environment → DeclMapReply}
     {raw : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hstdQuot : StandardQuots k)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcall : declareReply reply s raw = .ok (r, s')) :
     ∃ k' g',
@@ -3623,7 +3623,7 @@ theorem declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat
     {raw : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
+    (hstdQuot : StandardQuots k)
     (hcall : declaration.Input.declare s raw = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
