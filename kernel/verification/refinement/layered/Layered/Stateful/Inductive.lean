@@ -3211,8 +3211,9 @@ its rows are the ghost's rows with the fresh stage rows `ds` inserted (S0 freshn
 closed (`DeclFacts`, the semantic handoff to the next stage), the failed-level core
 (physical part, forward rows, marks, caches) holds at those rows so that a refusing stage hands `IndFailCore` to the
 frames (`BlockStageInv.failCore`), the checker store `checks` is the `stage_store` one or one a checker left over the
-same terms (physically and as a `StoreInv` at every native world, as `stage_store_inv` consumes it; the base verdicts'
-holder is `caches.baseHolder`), the cached context is well formed and has progressed from `s`'s, and the
+same terms (physically, and as a `StoreInv` at the world and ghost of the checker that left it, a world the input's
+static world extends, which is the handoff `stage_store_inv` consumes; a reset store has `Ghost.init`; the base
+verdicts' holder is `caches.baseHolder`), the cached context is well formed and has progressed from `s`'s, and the
 input is not poisoned. -/
 structure BlockStageInv (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (ds : List env.Decl)
     (cur : parse.Input) (checks : nbe.Store) : Prop where
@@ -3226,8 +3227,9 @@ structure BlockStageInv (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Na
   stageFacts : ∀ d ∈ ds, Check.DeclFacts cur.t cur.env d
   store : StorePhysOK checks cur.t.scope cur.env.names
   holder : HolderOK cur.t cur.env checks.verdict_known checks.native
-  storeInv : ∀ W, Layered.Nbe.Physical.NativeOK W ⟨checks, cur.env⟩ →
-    Layered.Nbe.Physical.StoreInv W Layered.Nbe.Physical.Ghost.init checks cur.env
+  storeInv : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
+    Layered.Nbe.Physical.StoreInv W G checks cur.env ∧
+    ∀ kn, nbe.Known.new cur.env cur.context = .ok kn → Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn)
   context : CachedContextOK cur
   progress : ContextProgress cur s
   unpoisoned : cur.transaction_failed = false
@@ -3242,8 +3244,9 @@ theorem BlockStageInv.failCore {s cur : parse.Input} {k : Model.K} {g : RepGhost
 /-- m3-inductive §2.4 with §1.5: inside `with_saved_decls` (N3), entered at `s₁` from a stage of the block started at
 `s₀`, the stage invariant of the expanded block's rows with the save held in the mode the declaration-map borrow chose
 (the during-save physical core carries `SavedDeclsMode`; `EnvJournaledDuringSave`), with the same semantic handoff as
-`BlockStageInv`; the physical core is the during-save one, since `Unleased` does not hold while the save is held. The cached context and `transaction_failed` are left out deliberately: `guarded` sets the flag
-and a row inserted at a spelling may refresh the context inside the save (§1.5). -/
+`BlockStageInv`; the physical core is the during-save one, since `Unleased` does not hold while the save is held. The
+cached context stays well formed; its progress from the block's entry and `transaction_failed` are left out
+deliberately: `guarded` sets the flag and a row inserted at a spelling may refresh the context inside the save (§1.5). -/
 structure BlockStageInvDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls) (k : Model.K) (g : RepGhost)
     (ctr : Nat) (s₁ : parse.Input) (ds : List env.Decl) (cur : parse.Input) (checks : nbe.Store) : Prop where
   arenas₀ : ArenasExtend s₀ cur
@@ -3257,8 +3260,10 @@ structure BlockStageInvDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls
   stageFacts : ∀ d ∈ ds, Check.DeclFacts cur.t cur.env d
   store : StorePhysOK checks cur.t.scope cur.env.names
   holder : HolderOK cur.t cur.env checks.verdict_known checks.native
-  storeInv : ∀ W, Layered.Nbe.Physical.NativeOK W ⟨checks, cur.env⟩ →
-    Layered.Nbe.Physical.StoreInv W Layered.Nbe.Physical.Ghost.init checks cur.env
+  storeInv : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
+    Layered.Nbe.Physical.StoreInv W G checks cur.env ∧
+    ∀ kn, nbe.Known.new cur.env cur.context = .ok kn → Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn)
+  context : CachedContextOK cur
 
 /-- m3-inductive §1.5 at an N3 stage: the during-save invariant gives the during-save failed core. -/
 theorem BlockStageInvDuringSave.failCore {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls} {k : Model.K}
