@@ -6,6 +6,7 @@ import Layered.Check.CheckBlockNested
 import Layered.Check.NestedSetSupported
 import Layered.Check.InputShape
 import Layered.Check.GenerationVerdicts
+import Layered.Check.ModuleDeclareFacts
 import Layered.Stateful.CheckerFrames
 
 /-!
@@ -8965,22 +8966,34 @@ private theorem generation_checker_continuing_verdicts {t : term.Terms} {ev : en
   have frame := generation_engine_new_verdicts base create
   exact frame
 
+private def StageInputFields (s out : parse.Input) : Prop :=
+  out = { s with t := out.t, env := out.env, context := out.context, generations := out.generations }
+
 private abbrev StageContextFrame (s out : parse.Input) : Prop :=
-  ContextProgress out s ∧ out.base_verdicts = s.base_verdicts
+  ContextProgress out s ∧ StageInputFields s out ∧ NamesGrow s.env out.env
 
 private theorem StageContextFrame.trans {a b c : parse.Input}
     (h₁ : StageContextFrame a b) (h₂ : StageContextFrame b c) : StageContextFrame a c :=
-  ⟨h₂.1.trans h₁.1, h₂.2.trans h₁.2⟩
+  ⟨h₂.1.trans h₁.1, by
+    calc c = { b with t := c.t, env := c.env, context := c.context, generations := c.generations } := h₂.2.1
+      _ = { a with t := c.t, env := c.env, context := c.context, generations := c.generations } := by
+        rw [show b = _ from h₁.2.1], h₁.2.2.trans h₂.2.2⟩
+
+private theorem StageContextFrame.base_verdicts {s out : parse.Input}
+    (h : StageContextFrame s out) : out.base_verdicts = s.base_verdicts :=
+  congrArg parse.Input.base_verdicts (show out = _ from h.2.1)
 
 private theorem stage_context_fixed {a b : parse.Input}
     (hc : b.context = a.context) (hg : b.generations = a.generations)
-    (hb : b.base_verdicts = a.base_verdicts) : StageContextFrame a b :=
-  ⟨ContextProgress.of_eq hc hg, hb⟩
+    (frame : StageInputFields a b) (he : b.env = a.env) : StageContextFrame a b :=
+  ⟨ContextProgress.of_eq hc hg, frame, he.symm ▸ NamesGrow.refl a.env⟩
 
 private theorem stage_context_insert {inp out : parse.Input} {d : env.Decl}
     (h : parse.Input.insert_decl inp d = .ok (.Ok (), out)) : StageContextFrame inp out := by
   obtain ⟨record, progress⟩ := insert_decl_frame h
-  exact ⟨progress, by rw [record]⟩
+  obtain ⟨names, map, _, _⟩ := env_insert_name_tables (insert_decl_env h)
+  refine ⟨progress, by unfold StageInputFields; rw [record], ?_⟩
+  exact ⟨by rw [names], fun _ q => .inl (by unfold nameGet; rw [map])⟩
 
 private theorem declare_formers_context_loop (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (names : Slice U32) (rec : Bool) (res : U32) :
@@ -8995,7 +9008,7 @@ private theorem declare_formers_context_loop (inds : Slice inductive.Ind) (ctors
   cases o with
   | none =>
     cases Result.ok_injective run
-    exact stage_context_fixed rfl rfl rfl
+    exact stage_context_fixed rfl rfl rfl rfl
   | some member =>
     obtain ⟨i, index⟩ := member
     iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
@@ -9053,7 +9066,7 @@ private theorem declare_ctors_context_loop (np : Usize) :
   cases o with
   | none =>
     cases Result.ok_injective run
-    exact stage_context_fixed rfl rfl rfl
+    exact stage_context_fixed rfl rfl rfl rfl
   | some c =>
     obtain ⟨_, _, run⟩ := bind_eq_ok run
     obtain ⟨⟨verdict, next⟩, inserted, run⟩ := bind_eq_ok run
@@ -9078,7 +9091,7 @@ private theorem declare_rows_context_loop :
   cases o with
   | none =>
     cases Result.ok_injective run
-    exact stage_context_fixed rfl rfl rfl
+    exact stage_context_fixed rfl rfl rfl rfl
   | some d =>
     obtain ⟨_, _, run⟩ := bind_eq_ok run
     obtain ⟨⟨verdict, next⟩, inserted, run⟩ := bind_eq_ok run
@@ -9105,7 +9118,7 @@ private theorem check_rule_context {inp out : parse.Input} {checks checks' : nbe
   obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact stage_context_fixed rfl rfl rfl
+  exact stage_context_fixed rfl rfl rfl rfl
 
 private theorem check_rules_context_loop :
     ∀ iter inp checks out checks', inductive.check_computation_rules_loop iter inp checks =
@@ -9116,7 +9129,7 @@ private theorem check_rules_context_loop :
   cases o with
   | none =>
     cases Result.ok_injective run
-    exact stage_context_fixed rfl rfl rfl
+    exact stage_context_fixed rfl rfl rfl rfl
   | some d =>
     obtain ⟨⟨verdict, next, nextChecks⟩, hcheck, run⟩ := bind_eq_ok run
     cases verdict with
@@ -9136,9 +9149,12 @@ private theorem replace_row_context {inp out : parse.Input} {row : env.Decl}
     (h : inductive.replace inp row = .ok out) : StageContextFrame inp out := by
   unfold inductive.replace at h
   simp only [lift, bind_ok] at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨env, put, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact stage_context_fixed rfl rfl rfl
+  obtain ⟨names, map, _, _⟩ := env_put_name_tables put
+  exact ⟨ContextProgress.of_eq rfl rfl, rfl, by
+    exact ⟨by change arenaLen env.names ≥ arenaLen inp.env.names; rw [names],
+      fun _ q => .inl (by change nameGet env q = nameGet inp.env q; unfold nameGet; rw [map])⟩⟩
 
 private theorem install_rules_context_loop :
     ∀ iter inp out, inductive.install_rules_loop iter inp = .ok out → StageContextFrame inp out := by
@@ -9148,7 +9164,7 @@ private theorem install_rules_context_loop :
   cases o with
   | none =>
     cases Result.ok_injective run
-    exact stage_context_fixed rfl rfl rfl
+    exact stage_context_fixed rfl rfl rfl rfl
   | some d =>
     obtain ⟨_, _, run⟩ := bind_eq_ok run
     obtain ⟨_, replace, run⟩ := bind_eq_ok run
@@ -9175,16 +9191,23 @@ private theorem generate_inner_context {inp out : parse.Input} {checks checks' :
     ck2, end2, t4, checks2, before3, p3, ck3, end3, t6, checks3, t7, e7, p4,
     ck4, end4, t9, checks4, depCtx, known, without, declared, checked, ruleChecks,
     _, _, _, _, _, _, _, _, _, _, _, _, placedFormers, _, _, _, placedCtors, _, _, _,
-    _, _, _, _, _, _, _, _, _, placedRows, checkedRows, installed⟩ := generate_inner_calls h
-  have beforeFormers : StageContextFrame inp { inp with t := t2 } := stage_context_fixed rfl rfl rfl
+    _, fresh, _, _, _, _, _, _, _, placedRows, checkedRows, installed⟩ := generate_inner_calls h
+  have beforeFormers : StageContextFrame inp { inp with t := t2 } := stage_context_fixed rfl rfl rfl rfl
   have afterFormers := beforeFormers.trans (declare_formers_context placedFormers)
-  have beforeCtors : StageContextFrame before2 { before2 with t := t4 } := stage_context_fixed rfl rfl rfl
+  have beforeCtors : StageContextFrame before2 { before2 with t := t4 } := stage_context_fixed rfl rfl rfl rfl
   have afterCtors := (afterFormers.trans beforeCtors).trans (declare_ctors_context placedCtors)
+  have growNames : NamesGrow before3.env e7 := by
+    split at fresh
+    · cases Result.ok_injective fresh
+      exact NamesGrow.refl _
+    · obtain ⟨⟨n, e⟩, hn, fresh⟩ := bind_eq_ok fresh
+      iterate 2 obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
+      cases Result.ok_injective fresh
+      exact (fresh_universe_interns hn).2.1
   have beforeRows : StageContextFrame before3 { before3 with t := t9, env := e7 } :=
-    stage_context_fixed rfl rfl rfl
+    ⟨ContextProgress.of_eq rfl rfl, rfl, growNames⟩
   exact ((((afterCtors.trans beforeRows).trans (declare_rows_context placedRows)).trans
     (check_rules_context checkedRows)).trans (install_rules_context installed))
-
 
 private theorem computation_rules_verdicts_from {inp out : parse.Input}
     {checks checks' : nbe.Store} {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -9231,9 +9254,9 @@ theorem generate_inner_verdicts_from_phys {inp out : parse.Input} {checks checks
     _, _, _, _, _, _, _, _, start1, body1, parts1, _, placeFormers, start2, body2, parts2,
     placeCtors, start3, body3, _, parts3, _, start4, body4, parts4, _, _, _, _, placeRecs,
     checkRules, installed⟩ := generate_inner_calls hcall
-  have base2 : before2.base_verdicts = inp.base_verdicts := (declare_formers_context placeFormers).2
-  have base3 : before3.base_verdicts = inp.base_verdicts := (declare_ctors_context placeCtors).2.trans base2
-  have base4 : declared.base_verdicts = inp.base_verdicts := (declare_rows_context placeRecs).2.trans base3
+  have base2 : before2.base_verdicts = inp.base_verdicts := (declare_formers_context placeFormers).base_verdicts
+  have base3 : before3.base_verdicts = inp.base_verdicts := (declare_ctors_context placeCtors).base_verdicts.trans base2
+  have base4 : declared.base_verdicts = inp.base_verdicts := (declare_rows_context placeRecs).base_verdicts.trans base3
   have from1 := generation_checker_with_safety_verdicts inp.base_verdicts start1
   have from2 := generation_checker_continuing_verdicts inp.base_verdicts start2
   have from3 := generation_checker_continuing_verdicts inp.base_verdicts start3
@@ -13176,13 +13199,10 @@ private theorem block_flat_input_frame {s cur out : parse.Input} {checks outStor
     (hgen : inductive.generate cur checks inds ctors recnames =
       .ok (.Ok (generated, recursive, reflexive, result, idx), out, outStore)) :
     BlockInputFrame s out := by
-  have hnested : generateNestedReply deviceReply cur checks inds ctors recnames .Generated =
-      .ok (.Ok (generated, recursive, reflexive, 0#usize, result, idx), out, outStore) := by
-    unfold generateNestedReply
-    simp [hmay, hgen, bind_ok]
-  have hframe := generate_nested_reply_frame deviceReply_arcReplyOK hnested
-  unfold BlockInputFrame at hfront hframe ⊢
-  rw [hframe, hfront]
+  have fields := (generate_inner_context (block_flat_generate_accepted hgen)).2.1
+  unfold StageInputFields at fields
+  unfold BlockInputFrame at hfront ⊢
+  rw [fields, hfront]
 
 private theorem flat_closed_dexpr {s : parse.Input} {e : U32} {t : Model.Term}
     (h : DenotesTerm s e t) (hclosed : TermClosed s.t e) :
@@ -13818,11 +13838,58 @@ private theorem block_flat_entry_post {s₁ cur out : parse.Input} {k : Model.K}
     {idx : alloc.vec.Vec U32}
     (hmid : BlockStageInv s₁ k g ctr List.nil cur checks)
     (hpost : BlockStageInv s₁ k g ctr ds out outStore)
+    (hext : ArenasExtend cur out)
     (hentry : EntryPhys cur) (hlit : Layered.Session.LiteralAdmission cur)
     (hgen : inductive.generate cur checks inds ctors recnames =
       .ok (.Ok (generated, recursive, reflexive, result, idx), out, outStore)) :
     EntryPhys out ∧ Layered.Session.LiteralAdmission out := by
-  sorry
+  have source := generate_inner_context (block_flat_generate_accepted hgen)
+  have initial : RepPhysFailed cur g.rows := hmid.phys
+  have final := hpost.phys
+  have growNames := source.2.2
+  obtain ⟨⟨tables, recording, deps⟩, clique⟩ := hentry
+  have shape := source.2.1
+  unfold StageInputFields at shape
+  have termGrow := hext.2.2.1
+  have remaining {n : U32} (hit : ∃ d, g.rows n = some d) :
+      ∃ d, rowsAfter g.rows ds n = some d :=
+    foldl_update_isSome env.Decl.name id ds hit
+  have declared : ∀ n, Declared cur n → Declared out n := fun n hn =>
+    declared_of_rows final.envRows (by rw [shape]) hn (remaining (declared_rows initial.envRows hn))
+  have tables' : IngestTablesOK out := by
+    have names : out.names = cur.names := by rw [shape]
+    have levels : out.levels = cur.levels := by rw [shape]
+    have exprs : out.exprs = cur.exprs := by rw [shape]
+    exact ⟨names.symm ▸ tables.1.mono (fun _ hn => hn.mono hext.2.2.2.2.2),
+      levels.symm ▸ tables.2.1.mono (fun l ⟨u, hu⟩ => ⟨u, hext.2.2.2.1 _ _ hu⟩),
+      exprs.symm ▸ tables.2.2.mono (fun _ ⟨raw, hraw, closed⟩ => ⟨raw, hraw.mono termGrow.cells, closed⟩)⟩
+  have spelled : ∀ nm ∈ strLitNames, Spelled cur.env nm → Spelled out.env nm := by
+    intro nm mem sp
+    obtain ⟨n, d, hget, hkey, hrow⟩ := sp
+    have hden : DenotesName cur n nm := hkey
+    have hden' := hden.mono hext
+    let original := initial.keys.tables
+    let target := final.keys.tables
+    have found : ∃ x, rows n = some x :=
+      ⟨d, Result.ok_injective ((initial.envRows.map n).symm.trans hrow)⟩
+    obtain ⟨d', hrow'⟩ := remaining found
+    refine ⟨n, d', ?_, hden', (final.envRows.map n).trans (congrArg Result.ok hrow')⟩
+    rcases growNames.2 target.1.bounded _ with same | ⟨m, hm, _⟩
+    · exact same.trans hget
+    · have htext := hext.2.2.2.2.1 _ _ (original.2.2.2.2.2.1 _ _ hget)
+      have same := Layered.Session.spelling_of_mapped target (Layered.Session.strLit_fixed nm mem)
+        hden' htext hm
+      exact same ▸ hm
+  have deps' := deps.grow initial.terms.store termGrow declared
+    (by rw [shape]) (by rw [shape]) (by rw [shape])
+  refine ⟨⟨⟨tables', by rw [shape]; exact recording, deps'⟩, by rw [shape]; exact clique⟩, ?_⟩
+  apply Layered.Check.LiteralAdmission.grow_cells initial.terms.store deps hlit termGrow
+  · intro u hm
+    simpa only [DepMarked, show out.recording_deps = cur.recording_deps by rw [shape],
+      show out.stream_memo = cur.stream_memo by rw [shape],
+      show out.dependencies = cur.dependencies by rw [shape]] using hm
+  · rw [shape]
+  · exact spelled
 
 /-- S6's output grows the arenas of the elimination stage, where the composition has interpreted
 the result level and the reserve's names. -/
@@ -14529,7 +14596,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
     (by simpa only [vec_deref_val] using hIdxLen) (hRes.mono hExtFromS2)
     hIndicesFinal hGenNames hGenerated hPkg hPackageLevels
   have hRef := block_flat_reference_post hrep hfront hinv hsp hgen hS6 hRow.denotes
-  obtain ⟨hEntry, hLit⟩ := block_flat_entry_post hfront.stage hS6 hfront.entry hfront.literals hgen
+  obtain ⟨hEntry, hLit⟩ := block_flat_entry_post hfront.stage hS6 hExtAll hfront.entry hfront.literals hgen
   obtain ⟨containers, hCatalogue⟩ :=
     block_catalogue hinv (rep_safe_row_refs hrep) (block_flat_primary_fresh hfront) (hRefs4 rfl seeds hSeeds)
   have hUniformNames (i₀ : inductive.Ind) (tail : List inductive.Ind)
