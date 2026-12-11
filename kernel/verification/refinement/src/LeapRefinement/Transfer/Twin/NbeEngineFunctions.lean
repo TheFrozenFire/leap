@@ -1,10 +1,12 @@
 module
 
 public import LeapRefinement.Transfer.Twin.NbeViewImpl
+public import LeapRefinement.Transfer.Twin.Synthetic
 
-/-! Transfers for the `nbe.Engine` sources that build on `constant` and `View::class`:
-`major_function_expected` looks the constant up and reports the failure through
-`Engine::diagnostic`, which is site-free. -/
+/-! Transfers for the `nbe.Engine` sources that build on `constant`, `View::class` and
+`synthetic::require`: `major_function_expected` looks the constant up and reports the failure through
+`Engine::diagnostic`, and `View::impl::known` resolves a name through `synthetic::require` and then
+declares it. Both tails are site-free. -/
 
 @[expose] public section
 
@@ -70,6 +72,65 @@ theorem nbe.Engine.major_function_expected_src {self : nbe.Engine} {n : U32} {le
     exact (body_lift_ok h).1
   · replace h := (body_dite_neg hb).symm.trans h
     simp only [hb, ↓reduceIte, Bool.false_eq_true]
+    exact (body_lift_ok h).1
+
+/-- A returning pure run of `Engine::impl::known` on a cursor of legal replies gives the source
+equation: an unnamed constant is interned through `synthetic::require` (a miss becoming the failure
+`Engine::fail` builds), and the handle is then looked up through `Engine::decl`. -/
+theorem nbe.Engine.impl.known_src {self : nbe.Engine} {k : Option U32} {what : Str}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result U32 nbe.Fail × nbe.Engine}
+    (hfmD : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hfmN : ∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hw : ArenaWF self.env.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known self k what).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known self k what).entry q = ok (r, rest)) :
+    nbe.Engine.impl.known self k what = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known.eq_body] at h
+  unfold nbe.Engine.impl.known
+  cases k with
+  | none =>
+    dsimp only at h ⊢
+    obtain ⟨o, mid, hA, h⟩ := body_bind_ok h
+    obtain ⟨u0, hu0⟩ := body_prefix _ _ hA
+    have hqmid : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu0 ▸ hq)
+    obtain ⟨n1, mid1, hreq, hlift⟩ := body_bind_ok hA
+    have hreq' : synthetic.require self.env self.context what = ok n1 :=
+      synthetic.require_src hfmN hw hq hreq
+    obtain ⟨hv, -⟩ := body_lift_ok hlift
+    rw [hreq']
+    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    cases n1 with
+    | Ok n1' =>
+      cases Result.ok_injective hv
+      rw [bind_ok]
+      dsimp only at h ⊢
+      obtain ⟨a, mid2, hdec, h⟩ := body_bind_ok h
+      have hdec' : nbe.Engine.decl self n1' = ok a :=
+        nbe.Engine.decl_src hfmD hw hqmid hdec
+      rw [hdec']
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      exact (body_lift_ok h).1
+    | Err err =>
+      rw [hv]
+      rw [bind_ok]
+      obtain ⟨⟨f, self1⟩, hf, hv'⟩ := bind_eq_ok hv
+      cases Result.ok_injective hv'
+      dsimp only at h ⊢
+      exact (body_lift_ok h).1
+  | some k1 =>
+    dsimp only at h ⊢
+    obtain ⟨v, hv, h⟩ := body_bind_lift_ok h
+    cases Result.ok_injective hv
+    rw [bind_ok]
+    dsimp only at h ⊢
+    obtain ⟨a, mid2, hdec, h⟩ := body_bind_ok h
+    have hdec' : nbe.Engine.decl self k1 = ok a := nbe.Engine.decl_src hfmD hw hq hdec
+    rw [hdec']
+    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
     exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
