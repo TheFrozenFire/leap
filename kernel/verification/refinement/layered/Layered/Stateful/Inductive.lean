@@ -3297,7 +3297,12 @@ has idle views (`RepMarks.views`), so it is not in a module and `register_instal
 theorem in_module_false {s₀ s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (h : (∃ k' g', Rep s₁ k' g' ctr) ∨ IndFailCore s₀ k g ctr s₁) :
     parse.views.Input.in_module s₁ = .ok false := by
-  sorry
+  have idle : s₁.views.current = none := by
+    rcases h with ⟨_, _, rep⟩ | core
+    · exact rep.2.2.2.2.1.views.current
+    · obtain ⟨_, _, _, _, _, marks, _⟩ := core
+      exact marks.views.current
+  simp [parse.views.Input.in_module, idle, core.option.Option.is_some]
 
 /-- m3-inductive §1.2 steps 4–6: after the copy-name screen, either the call is refused with the input
 unchanged (the screen or the dependency-visibility check fails), or the run is `declare_inner`. -/
