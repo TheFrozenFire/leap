@@ -685,6 +685,14 @@ private theorem TermLeafOperands.checked {rows : Rows} {imports : Imports} {poly
         Bool.eq_false_iff.mpr (List.any_eq_false.mp (params.symm.trans noParams) operand selected)
       exact (columns operand.1 operand.2.1 operand.2.2 (found operand selected)).2 closed
 
+/-- The levels admitted by the wire operands are live, and a monomorphic flag certifies closedness. -/
+theorem termLeafWireChecked {rows : Rows} {imports : Imports} {poly : Bool} {node : expr_ast.Node}
+    {rec : TermRec} {levels : verified_arena.Arena level_ast.Univ}
+    (leaf : TermLeafOnWire rows imports poly rec node) (columns : UniverseOperandsOK levels rows imports) :
+    NodeLevelsOK (fun l => l.val < arenaLen levels) node ∧
+    (poly = false → NodeLevelsOK (LevelClosedA (arenaCell levels)) node) :=
+  leaf.operands.checked columns
+
 /-- Artifact term interning extends the same store as the ordinary node builder.
 The name, universe and declaration columns are read-only during this phase. -/
 theorem TermRowsRead.store_ok {imports input reader rows needs literals records
