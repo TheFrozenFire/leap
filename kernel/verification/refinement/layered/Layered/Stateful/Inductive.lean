@@ -3482,6 +3482,11 @@ private def BlockPrimaryFormersDenote (cur : parse.Input) (inds : Slice inductiv
     List.Forall₂ (DenotesName cur) i.ctors.val (d.ctors.map (·.sig.name)))
     (inds.val.take b.types.length) b.types
 
+private def BlockPrimaryRecNames (cur : parse.Input) (recnames : Slice U32) (b : BlockDecl) : Prop :=
+  recnames.val.length = b.types.length ∧
+  ∀ j : Fin b.types.length, ∃ n, recnames.val[j.val]? = some n ∧
+    DenotesName cur n (.str (b.types[j]).sig.name "rec")
+
 private def BlockPrimaryRoots {b : BlockDecl} {reg : Registry} (roots : BlockExpandedRoots b reg) : Prop :=
   ∀ j : Fin b.types.length, roots.former (Fin.castAdd reg.length j) = (b.types[j]).sig.type.toOpen
 
@@ -4248,7 +4253,8 @@ private theorem block_stage_discover {s cur mid out : parse.Input} {k : Model.K}
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
     (hids : ∀ c ∈ ctors.val, c.d.identity = none)
     (hfresh : BlockStageFresh g inds ctors List.nil)
-    (hnestedNames : inductive.reject_block_nested_names cur inds ctors = .ok (.Ok ()))
+    (hnestedNames : ∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name),
+      env.Environment.has_root cur.env n (toStr "_nested") = .ok false)
     (hgadgets : BlockStageGadgets cur unary binary)
     (hnew : inductive.Nested.new cur checks inds ctors = .ok (.Ok nst, mid, checks'))
     (hreplace : inductive.Nested.replace_ctors nst mid = .ok (.Ok (), nst', out)) :
@@ -4286,8 +4292,8 @@ private theorem block_stage_group_names {s cur out : parse.Input} {k : Model.K} 
     (hnp : nst.np.val = b.params) (hlevels : BlockStageLevels cur nst.levels ps)
     (hgadgets : BlockStageGadgets cur unary binary)
     (hfresh : BlockStageFresh g inds ctors recnames.val)
-    (hrec : List.Forall₂ (fun n (d : Model.IndDecl) => DenotesName cur n (.str d.sig.name "rec"))
-      recnames.val b.types)
+    (hrec : BlockPrimaryRecNames cur recnames b)
+    (hrecFreshModel : ∀ n ∈ recnames.val, ∀ nm, DenotesName cur n nm → FreshName k.entries nm)
     (hgroup : inductive.Nested.group_order nst cur = .ok (.Ok order))
     (hcount : inductive.Nested.set_nested_count nst (alloc.vec.Vec.len nst.mapping) = .ok nst')
     (hrun : inductive.Nested.recursor_names nst' cur inds recnames = .ok (.Ok (aux, recmap), out)) :
@@ -4296,9 +4302,11 @@ private theorem block_stage_group_names {s cur out : parse.Input} {k : Model.K} 
     nst'.np.val = b.params ∧ BlockStageLevels out nst'.levels ps ∧ BlockStageGadgets out unary binary ∧
     BlockRegistryDenotes roots out nst' priv ∧ BlockStageGroupOrder (logical k.entries) roots nst' order ∧
     nst'.inds.val.take b.types.length = inds.val.map (fun d => { d with nested := alloc.vec.Vec.len nst'.mapping }) ∧
-    List.Forall₂ (fun n (d : Model.IndDecl) => DenotesName out n (.str d.sig.name "rec")) recnames.val b.types ∧
+    BlockPrimaryRecNames out recnames b ∧
     aux.val = recnames.val ++ recmap.val.map Prod.fst ∧ recmap.val.length = reg.length ∧
     (∀ n ∈ recnames.val ++ recmap.val.map Prod.snd, g.rows n = none) ∧
+    (∀ n ∈ recnames.val ++ recmap.val.map Prod.snd,
+      ∀ nm, DenotesName out n nm → FreshName k.entries nm) ∧
     (recnames.val ++ recmap.val.map Prod.snd ++ inds.val.map (·.d.name) ++
       ctors.val.map (·.d.name)).Nodup ∧
     (∀ a : Fin reg.length, ∃ first old new, b.types[0]? = some first ∧
@@ -4351,7 +4359,7 @@ check container levels, and restore the recursor package and the original declar
 Discovery supplies a private family occurrence in an expanded constructor domain, so the
 recursive scan succeeds. Generation follows the auxiliary name list and restoration replaces
 its auxiliary suffix in order. Successful S3 and S4 insertions establish expanded-row freshness
-without a restriction on the predecessor namespace. -/
+against the saved declaration map. -/
 private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {checks scratch : nbe.Store} {reply : DeclMapReply} {nst : inductive.Nested}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -4375,8 +4383,7 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
     (hunivs : List.Forall₂ (DenotesName cur) nst.ps.val ps)
     (hnp : nst.np.val = b.params) (hlevels : BlockStageLevels cur nst.levels ps)
     (hgadgets : BlockStageGadgets cur unary binary)
-    (hrec : List.Forall₂ (fun n (d : Model.IndDecl) => DenotesName cur n (.str d.sig.name "rec"))
-      recnames.val b.types)
+    (hrec : BlockPrimaryRecNames cur recnames b)
     (hauxNames : aux.val = recnames.val ++ recmap.val.map Prod.fst)
     (hmapLength : recmap.val.length = reg.length)
     (hmap : ∀ a : Fin reg.length, ∃ first old new, b.types[0]? = some first ∧
@@ -4476,7 +4483,7 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
     (hocc : inductive.Nested.check_occurrences nst cState cStore = .ok (.Ok (), oState, oStore))
     (hdeclare : inductive.declare_constructors oState ctors first.params = .ok (.Ok (), out)) :
     BlockStageInv s k g ctr (blockFormerRows first inds names true res idx ++ blockCtorRows first ctors)
-      out oStore ∧
+      out oStore ∧ ArenasExtend cur out ∧
     oStore.generation = some oState.context.generation ∧ ContextProgress out oState ∧
     oState.context.generation.val ≤ out.context.generation.val ∧
     BlockStageLevels out nst.levels ps ∧ BlockStageGadgets out unary binary ∧
@@ -4535,7 +4542,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
     (hcheckRules : inductive.check_computation_rules restoredChecked rStore (alloc.vec.Vec.deref restored) =
       .ok (.Ok (), rulesChecked, cStore))
     (hinstall : inductive.install_rules rulesChecked cStore (alloc.vec.Vec.deref restored) = .ok (out, outStore)) :
-    BlockStageInv s k g ctr (ds ++ restored.val) out outStore ∧
+    BlockStageInv s k g ctr (ds ++ restored.val) out outStore ∧ ArenasExtend cur out ∧
     ∃ rs, List.Forall₂ (DenotesRow out) restored.val rs ∧
       InstalledPackageT (front ++ rs) b.types.length (totalCtorsT b) pkg := by
   sorry
