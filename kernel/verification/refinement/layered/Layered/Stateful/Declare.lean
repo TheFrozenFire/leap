@@ -2172,6 +2172,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     {rawRow : env.Decl} {kindStr : Str} {sig : Model.Signature} {qk : Model.QuotKind}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
     (hsig : DenotesSig s rawRow sig)
     (hnodup : rawRow.params.val.Nodup)
     (hrowKind : rawRow.kind = .Quot (match qk with
