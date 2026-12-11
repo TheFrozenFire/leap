@@ -725,6 +725,223 @@ private def SlowInv (t : term.Terms) (rows : U32 → Option env.Decl) (P : U32 �
   ResInv L R needed missing ∧ (∀ x ∈ names, P x) ∧
   ∀ e ∈ todo, ∃ n raw r, P n ∧ rows n = some raw ∧ r ∈ declRoots raw ∧ NodeBelow (termCell t.scope) r e
 
+private theorem vpop_spec {v v' : alloc.vec.Vec U32} {o : Option U32}
+    (h : alloc.vec.Vec.pop alloc.alloc.Global v = Result.ok (o, v')) :
+    (o = none ∧ v'.val = []) ∨ ∃ e, o = some e ∧ v.val = v'.val ++ [e] := by
+  rcases vec_pop_spec h with ⟨h1, h2⟩ | h3
+  · refine .inl ⟨h1, ?_⟩
+    unfold alloc.vec.Vec.pop at h
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    simp [h2]
+  · exact .inr h3
+
+private theorem SlowInv.step {t : term.Terms} {rows : U32 → Option env.Decl} {P : U32 → Prop} {L : List U32}
+    {R : U32 → Prop} {v todo' names names' : List U32} {needed needed' : NameSet} {missing missing' : Usize}
+    {e : U32} {x : expr_ast.Node}
+    (hinv : SlowInv t rows P L R (v ++ [e]) names needed missing)
+    (hx : termCell t.scope e.val = some x)
+    (htodo : ∀ y ∈ todo', y ∈ v ∨ y ∈ nodeChildren x) (hnames : ∀ y ∈ names', y ∈ names ∨ P y)
+    (hres : ResInv L R needed' missing') :
+    SlowInv t rows P L R todo' names' needed' missing' := by
+  obtain ⟨-, hP, hprov⟩ := hinv
+  obtain ⟨n0, raw, r, hP0, hrow, hr, hb⟩ := hprov e (by simp)
+  refine ⟨hres, fun y hy => (hnames y hy).elim (hP y) id, fun y hy => ?_⟩
+  rcases htodo y hy with hy | hy
+  · exact hprov y (List.mem_append_left _ hy)
+  · exact ⟨n0, raw, r, hP0, hrow, hr, .child hb hx hy⟩
+
+/-- The provenance of the node popped by the second walk. -/
+private theorem SlowInv.top {t : term.Terms} {rows : U32 → Option env.Decl} {P : U32 → Prop} {L : List U32}
+    {R : U32 → Prop} {v names : List U32} {needed : NameSet} {missing : Usize} {e : U32}
+    (hinv : SlowInv t rows P L R (v ++ [e]) names needed missing) :
+    ∃ n raw r, P n ∧ rows n = some raw ∧ r ∈ declRoots raw ∧ NodeBelow (termCell t.scope) r e :=
+  hinv.2.2 e (by simp)
+
+private theorem SlowInv.skip {t : term.Terms} {rows : U32 → Option env.Decl} {P : U32 → Prop} {L : List U32}
+    {R : U32 → Prop} {v names : List U32} {needed : NameSet} {missing : Usize} {e : U32}
+    (hinv : SlowInv t rows P L R (v ++ [e]) names needed missing) :
+    SlowInv t rows P L R v names needed missing :=
+  ⟨hinv.1, hinv.2.1, fun y hy => hinv.2.2 y (List.mem_append_left _ hy)⟩
+
+/-- The second expression walk (`dependencies.rs:116-153`) keeps `SlowInv`. -/
+private theorem expressions_resolving_spec {s : parse.Input} {rows : U32 → Option env.Decl} {known : nbe.Known}
+    {P : U32 → Prop} {L : List U32} {R : U32 → Prop}
+    (hstep : ∀ n raw m, P n → rows n = some raw → DependencyRowName s known raw m → P m)
+    (hPR : ∀ n, P n → R n)
+    (SN : Array (Option U32) 3#usize) (CN : Array (Option U32) 2#usize)
+    (hSNv : SN.val = recursorStringDependencies known) (hCNv : CN.val = recursorCharacterDependencies known)
+    (wf : TermStoreWF s.t.scope) (cells : TermCellsDecode s.t.scope) :
+    ∀ dw seen needed missing out,
+      inductive.dependencies.DependencyWalk.expressions_resolving_loop dw seen needed missing = Result.ok out →
+      dw.terms = s.t → dw.string_names = SN → dw.character_names = CN →
+      SlowInv s.t rows P L R dw.terms_todo.val dw.names.val needed missing →
+      out.1.terms = s.t ∧ out.1.string_names = SN ∧ out.1.character_names = CN ∧
+        SlowInv s.t rows P L R out.1.terms_todo.val out.1.names.val out.2.2.1 out.2.2.2 := by
+  partial_induct inductive.dependencies.DependencyWalk.expressions_resolving_loop
+  intro loop ih dw seen needed missing out h hterms hSN hCN hinv
+  -- a name met at a node below a root of a `P` row satisfies `P`
+  have reach : ∀ {e m}, (∃ n raw r, P n ∧ rows n = some raw ∧ r ∈ declRoots raw ∧
+      NodeBelow (termCell s.t.scope) r e) →
+      (∀ r, NodeBelow (termCell s.t.scope) r e → DependencyTermName s.t known r m) → P m := by
+    intro e m ⟨n, raw, r, hn, hrow, hr, hb⟩ hm
+    exact hstep n raw m hn hrow (.inl ⟨r, hr, hm r hb⟩)
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  split at hst
+  · obtain ⟨⟨o, v⟩, hpop, hst⟩ := bind_eq_ok hst
+    rcases vpop_spec hpop with ⟨rfl, hnil⟩ | ⟨e, rfl, htodo⟩
+    · cases Result.ok_injective hst
+      cases Result.ok_injective h
+      exact ⟨hterms, hSN, hCN, hinv.1, hinv.2.1, by simp [hnil]⟩
+    rw [htodo] at hinv
+    obtain ⟨⟨b, hs⟩, hins, hst⟩ := bind_eq_ok hst
+    cases b with
+    | false =>
+      cases Result.ok_injective hst
+      exact ih _ _ _ _ _ h hterms hSN hCN hinv.skip
+    | true =>
+      simp only [↓reduceIte, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hst
+      obtain ⟨nv, hnv, hst⟩ := bind_eq_ok hst
+      have hlt : e.val < termLen dw.terms.scope := by
+        have hnv' := hnv
+        unfold scope_backend.Storage.view_node at hnv'
+        simp only [lift, bind_ok] at hnv'
+        obtain ⟨p, hp, -⟩ := bind_eq_ok hnv'
+        have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+        rw [cast_usize_val] at hc'
+        rw [hterms] at hc' ⊢
+        exact wf.packed.some_lt hc'
+      rw [hterms] at hlt hnv
+      obtain ⟨x, hx⟩ := cells e.val hlt
+      have hv := view_node_cell hnv hx
+      have hprov := hinv.top
+      obtain ⟨s2, hs2, hst⟩ := bind_eq_ok hst
+      obtain ⟨⟨hsA, vA, nA, seenA, neededA, missingA⟩, hs3, hst⟩ := bind_eq_ok hst
+      cases Result.ok_injective hst
+      have hrec := ih _ _ _ _ _ h hterms hSN hCN
+      cases nv with
+      | Const n emp =>
+        obtain ⟨_, _, us, -, -, -, rfl, -⟩ := hv
+        obtain ⟨⟨v1, s1, n1, m1⟩, hr1, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2
+        cases Result.ok_injective hs3
+        have hPn : P n := reach hprov fun r hb => .inl (mentions_of_below hb (.const hx))
+        obtain ⟨hres, hnm⟩ := record_name_spec hr1 hinv.1 (hPR n hPn)
+        exact hrec (hinv.step hx (fun y hy => .inl hy)
+          (fun y hy => (hnm y hy).imp id (fun h => by subst h; exact hPn)) hres)
+      | App a c | Lam a c | Pi a c =>
+        subst hv
+        cases Result.ok_injective hs2
+        obtain ⟨v4, hv4, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨v5, hv5, hs3⟩ := bind_eq_ok hs3
+        cases Result.ok_injective hs3
+        exact hrec (hinv.step hx
+          (fun y hy => by
+            rw [vpush_val hv5, vpush_val hv4] at hy
+            simp only [List.mem_append, List.mem_singleton] at hy
+            rcases hy with (hy | rfl) | rfl
+            · exact .inl hy
+            all_goals exact .inr (by simp [nodeChildren]))
+          (fun y hy => .inl hy) hinv.1)
+      | Let a c d =>
+        subst hv
+        obtain ⟨v1, hv1, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨v2, hv2, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨v3, hv3, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2
+        cases Result.ok_injective hs3
+        exact hrec (hinv.step hx
+          (fun y hy => by
+            rw [vpush_val hv3, vpush_val hv2, vpush_val hv1] at hy
+            simp only [List.mem_append, List.mem_singleton] at hy
+            rcases hy with ((hy | rfl) | rfl) | rfl
+            · exact .inl hy
+            all_goals exact .inr (by simp [nodeChildren]))
+          (fun y hy => .inl hy) hinv.1)
+      | Proj n k a =>
+        subst hv
+        obtain ⟨⟨v1, s1, n1, m1⟩, hr1, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨v2, hv2, hs2⟩ := bind_eq_ok hs2
+        cases Result.ok_injective hs2
+        cases Result.ok_injective hs3
+        have hPn : P n := reach hprov fun r hb => .inl (mentions_of_below hb (.projOwner hx))
+        obtain ⟨hres, hnm⟩ := record_name_spec hr1 hinv.1 (hPR n hPn)
+        exact hrec (hinv.step hx
+          (fun y hy => by
+            rw [vpush_val hv2] at hy
+            simp only [List.mem_append, List.mem_singleton] at hy
+            rcases hy with hy | rfl
+            · exact .inl hy
+            · exact .inr (by simp [nodeChildren]))
+          (fun y hy => (hnm y hy).imp id (fun h => by subst h; exact hPn)) hres)
+      | Str =>
+        obtain ⟨lit, rfl⟩ := hv
+        obtain ⟨sl, hsl, hs2⟩ := bind_eq_ok hs2
+        simp only [lift] at hsl
+        cases Result.ok_injective hsl
+        obtain ⟨⟨v1, s1, n1, m1⟩, hr1, hs2⟩ := bind_eq_ok hs2
+        have hSl : ∀ m, some m ∈ (Array.to_slice dw.string_names).val → R m := by
+          intro m hm
+          rw [hSN] at hm
+          simp only [Array.to_slice, Slice.from_val] at hm
+          rw [hSNv] at hm
+          exact hPR m (reach hprov fun r hb => .inr ⟨e, lit, hb, hx, .inl hm⟩)
+        obtain ⟨hres1, hnm1⟩ := record_known_names_spec hSl _ _ _ _ _ _ hr1 hinv.1
+        have hnames1 : ∀ y ∈ v1.val, y ∈ dw.names.val ∨ P y := by
+          intro y hy
+          rcases hnm1 y hy with hy | hy
+          · exact .inl hy
+          · right
+            rw [hSN] at hy
+            simp only [Array.to_slice, Slice.from_val] at hy
+            rw [hSNv] at hy
+            exact reach hprov fun r hb => .inr ⟨e, lit, hb, hx, .inl hy⟩
+        simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+        split at hs2
+        · obtain ⟨s5, hs5, hs2⟩ := bind_eq_ok hs2
+          obtain ⟨b1, hb1, hs2⟩ := bind_eq_ok hs2
+          rw [hterms] at hs5
+          cases b1 with
+          | true =>
+            cases Result.ok_injective hs2
+            cases Result.ok_injective hs3
+            exact hrec (hinv.step hx (fun y hy => .inl hy) hnames1 hres1)
+          | false =>
+            obtain ⟨sl2, hsl2, hs2⟩ := bind_eq_ok hs2
+            simp only [lift] at hsl2
+            cases Result.ok_injective hsl2
+            obtain ⟨⟨v2, s2', n2, m2⟩, hr2, hs2⟩ := bind_eq_ok hs2
+            cases Result.ok_injective hs2
+            cases Result.ok_injective hs3
+            have hCh : ∀ m, some m ∈ CN.val → P m := by
+              intro m hm
+              rw [hCNv] at hm
+              exact reach hprov fun r hb => .inr ⟨e, lit, hb, hx, .inr ⟨hm, s5, hs5, hb1⟩⟩
+            have hCl : ∀ m, some m ∈ (Array.to_slice dw.character_names).val → R m := by
+              intro m hm
+              rw [hCN] at hm
+              simp only [Array.to_slice, Slice.from_val] at hm
+              exact hPR m (hCh m hm)
+            obtain ⟨hres2, hnm2⟩ := record_known_names_spec hCl _ _ _ _ _ _ hr2 hres1
+            exact hrec (hinv.step hx (fun y hy => .inl hy)
+              (fun y hy => by
+                rcases hnm2 y hy with hy | hy
+                · exact hnames1 y hy
+                · right
+                  rw [hCN] at hy
+                  simp only [Array.to_slice, Slice.from_val] at hy
+                  exact hCh y hy) hres2)
+        · cases Result.ok_injective hs2
+          cases Result.ok_injective hs3
+          exact hrec (hinv.step hx (fun y hy => .inl hy) hnames1 hres1)
+      | Nat | Bound j | Free j | «Sort» j =>
+        all_goals
+          cases Result.ok_injective hs2
+          cases Result.ok_injective hs3
+          exact hrec (hinv.step hx (fun y hy => .inl hy) (fun y hy => .inl hy) hinv.1)
+  · cases Result.ok_injective hst
+    cases Result.ok_injective h
+    exact ⟨hterms, hSN, hCN, hinv⟩
+
 theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
   sorry
 
