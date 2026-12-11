@@ -2353,6 +2353,7 @@ theorem inductive_unsafe_block_body_sim {reply : env.Environment → DeclMapRepl
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
     (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hunsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = false)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
@@ -2987,7 +2988,9 @@ theorem inductive_add_typed_eq_deviceReply
 /-- m3-inductive §1.1 and §2.2 S0 input lowering: `add_typed`'s loop validates every former and constructor
 signature by `into_decl`, `block_header` allocates the shared universe parameters, and `ordered_ctors` orders the
 constructors. Either the call is refused with the failed core, or it reaches `check_block` on lowered inputs that
-are well formed and denote the submitted block, with `Rep` kept across the level allocation. -/
+are well formed, whose constructors carry no identity (`into_decl`), with `Rep` kept across the level allocation;
+on acceptance the lowered inputs denote the submitted block (S0 `reserve_names` makes the former names distinct, so
+the lowering order matches the submitted lists). -/
 theorem add_typed_reply_lower {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {block : declaration.InductiveBlock} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -2997,7 +3000,8 @@ theorem add_typed_reply_lower {reply : env.Environment → DeclMapReply}
       (header : inductive.BlockHeader) (b : Model.BlockDecl),
       ArenasExtend s s₁ ∧ Rep s₁ k g ctr ∧
       BlockInputsWF s₁ inds.val ctors.val ∧ BlockHeaderWF s₁ header ∧
-      DenotesInductiveBlock s block b ∧ DenotesBlockInputs s₁ inds.val ctors.val header b ∧
+      (∀ c ∈ ctors.val, c.d.identity = none) ∧
+      (r = .Ok () → DenotesInductiveBlock s block b ∧ DenotesBlockInputs s₁ inds.val ctors.val header b) ∧
       checkBlockReply reply s₁ inds ctors header .Generated = .ok (r, s') := by
   sorry
 
@@ -3018,6 +3022,7 @@ theorem check_block_reply_safe_ok {reply : env.Environment → DeclMapReply}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
     (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
@@ -3053,14 +3058,15 @@ theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
   rcases add_typed_reply_lower hrep hrun with ⟨err, h, -⟩ | ⟨s₁, inds, ctors, header, b, hext, hrep₁, hwf, hhdr,
-      hdenB, hden, hcb⟩
+      hidC, hdens, hcb⟩
   · cases h
-  · cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
+  · obtain ⟨hdenB, hden⟩ := hdens rfl
+    cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
     · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hext', hrep'⟩ :=
-        inductive_unsafe_block_body_sim hrep₁ hinv hwf hhdr hden hsafe hreply hcb
+        inductive_unsafe_block_body_sim hrep₁ hinv hwf hhdr hden hidC hsafe hreply hcb
       exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, (fun h => by rw [hsafe] at h; cases h), hext.trans hext', hrep'⟩
     · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hcone, hext', hrep'⟩ :=
-        check_block_reply_safe_ok hrep₁ hinv hwf hhdr hden hsafe hreply hcb
+        check_block_reply_safe_ok hrep₁ hinv hwf hhdr hden hidC hsafe hreply hcb
       exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, fun _ => hcone, hext.trans hext', hrep'⟩
 
 /-- Body-level §1 ↔ §2 contract on refusal (both `Arc::get_mut` branches of `save_decls`): every
@@ -3075,7 +3081,7 @@ theorem inductive_add_typed_body_err {reply : env.Environment → DeclMapReply}
     (hrun : addTypedReply reply s block = .ok (.Err err, s')) :
     IndFailCore s k g ctr s' := by
   rcases add_typed_reply_lower hrep hrun with ⟨err', -, hcore⟩ | ⟨s₁, inds, ctors, header, b, hext, hrep₁, hwf, hhdr,
-      -, -, hcb⟩
+      -, -, -, hcb⟩
   · exact hcore
   · exact (inductive_check_block_body_frame (IndFailCore.of_rep_extend hext hrep₁) hwf hhdr hreply hcb).2
 
