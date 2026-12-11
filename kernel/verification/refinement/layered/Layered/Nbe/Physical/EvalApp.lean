@@ -2,6 +2,7 @@ import Layered.Nbe.Physical.EvalCore
 import Layered.Nbe.Physical.ApplySpine
 import LeapRefinement.Host.Twin.Bodies.L014_0
 import LeapRefinement.Host.PureRun
+import LeapRefinement.Host.Twin.Program
 
 /-!
 # Batch A1 Application Spine Evaluation (`eval_lam_args`, `eval_app*`, `eval_term`)
@@ -2756,6 +2757,80 @@ theorem eval_term_spec {W G Δ} {en en' : nbe.Engine} {e : U32} {v : nbe.V}
   | Err fail0 =>
     obtain ⟨_, herr⟩ := Layered.Check.verdict_err (f := fail0) hver
     cases herr
+
+section
+
+open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
+
+/-- The diagnostic body returns an error when evaluation failed. -/
+theorem _root_.Layered.Check.verdict_errP {o : Option InputId}
+    {q rest : Cursor pureSignature} {en en' : nbe.Engine} {f : nbe.Fail}
+    {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    (_hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (h : (Twin.Body.Kernel.nbe.diagnostic.verdict.V en (.Err f)).eval
+      (Twin.Body.Kernel.nbe.diagnostic.verdict.V en (.Err f)).entry q = ok ((r, en'), rest)) :
+    ∃ e, r = .Err e := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.V.eq_body] at h
+  obtain ⟨⟨failure, engine1⟩, _, h⟩ := body_bind_lift_ok h
+  obtain ⟨wanted, _, h⟩ := body_bind_lift_ok h
+  by_cases pending : core.option.Option.is_some wanted = true
+  · replace h := (body_dite_pos pending).symm.trans h
+    obtain ⟨h, _⟩ := body_lift_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨_, rfl⟩
+  · replace h := (body_dite_neg pending).symm.trans h
+    obtain ⟨⟨err, engine2⟩, _, _, h⟩ := body_bind_ok h
+    obtain ⟨⟨localCtx, putLocalCtx⟩, _, h⟩ := body_bind_lift_ok h
+    cases localCtx with
+    | none =>
+      obtain ⟨err', _, _, h⟩ := body_bind_ok h
+      obtain ⟨h, _⟩ := body_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨err', rfl⟩
+    | some ctx =>
+      obtain ⟨_, _, h⟩ := body_bind_lift_ok h
+      obtain ⟨err', _, _, h⟩ := body_bind_ok h
+      obtain ⟨h, _⟩ := body_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨err', rfl⟩
+
+/-- A successful term evaluation on a legal reply cursor returns a closed value. -/
+theorem eval_term_specP {W G Δ} {en en' : nbe.Engine} {e : U32} {v : nbe.V}
+    {o : Option InputId} {q : Cursor pureSignature}
+    (heval : ∀ q, AllReplies (LegalReply pureSessionProgram.closures o) q →
+      EvalFnSpec W (fun en env1 e => bodyAt (Twin.Body.Kernel.nbe.Engine.eval en env1 e) q))
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hinv : Inv W G Δ en)
+    (h : bodyAt (Twin.Body.Kernel.nbe.Engine.eval_term en e) q = ok (.Ok v, en')) :
+    ∃ G' a, EnginePost W G Δ en en' G' ∧
+      ReadsVal (EngineRd en') v a ∧
+      Closed a ∧
+      UsableBy (evalOrigin W Δ G'.handles nbe.ROOT e) (G'.handles.val v) ∧
+      Evidence W G'.locals (evalOrigin W Δ G'.handles nbe.ROOT e) (.eval CEnv.empty e a) := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  rw [Twin.Body.Kernel.nbe.Engine.eval_term.eq_body] at h
+  obtain ⟨⟨r, self1⟩, mid, evalRun, verdictRun⟩ := body_bind_ok h
+  change (Twin.Body.Kernel.nbe.diagnostic.verdict.V self1 r).eval
+    (Twin.Body.Kernel.nbe.diagnostic.verdict.V self1 r).entry mid = ok ((.Ok v, en'), rest) at verdictRun
+  obtain ⟨G1, hp1, evalPost⟩ := heval q hq hinv (envRep_root_id hinv.cache.substRoots)
+    CEnv.Below.root (by rw [hinv.cache.substRootsOrigin.1]; trivial) (bodyAt_of evalRun)
+  cases r with
+  | Ok v0 =>
+    rw [Twin.Body.Kernel.nbe.diagnostic.verdict.V.eq_body] at verdictRun
+    obtain ⟨eq, _⟩ := body_lift_ok verdictRun
+    obtain ⟨hv, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
+    cases hv
+    obtain ⟨a, read, bounded, usable, ev⟩ := evalPost
+    exact ⟨G1, a, hp1, read, fun k => bounded k CEnv.Below.root, usable, ev⟩
+  | Err f =>
+    have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
+      obtain ⟨_, rfl⟩ := body_prefix _ _ evalRun
+      exact allReplies_suffix hq
+    obtain ⟨_, impossible⟩ := Layered.Check.verdict_errP legalMid verdictRun
+    cases impossible
+
+end
 
 end Layered.Nbe.Physical
 
