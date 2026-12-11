@@ -277,7 +277,7 @@ Each row is one high-level lemma: the stage returned `Ok`, so the listed clauses
 
 Flat route: S0, S1, S2 to S6, S7, with the public constructor fields of `syn` and `pubCtor` taken from S4, since the public block and the expanded block are the same. Nested route: S0, S1, N1, N2, N3, N4, N5, N6, S7.
 
-Beside the stage invariant of 2.4, S0 hands to the routes and the routes to S7 the input frame (`BlockInputFrame`: only the terms, the environment, the context, the package verdicts, the string-package flag, the dependency and parameter memos and the transaction flag change), the literal admission and the entry clause of `RepCaches` (`BlockFrontOut`, `BlockRouteOk`).
+Beside the stage invariant of 2.4, S0 hands to the routes and the routes to S7 the input frame (`BlockInputFrame`: only the terms, the environment, the context and its generation counter, the package verdicts, the string-package flag, the dependency, level-parameter and parameter-mask memos with their work lists and undo log, and the transaction flag change), the literal admission and the entry clause of `RepCaches` (`BlockFrontOut`, `BlockRouteOk`).
 
 `check_all_restored` and `check_computation_rules` establish no clause of `BlockLayoutPos` and no field of `BlockEv`: the recursors' types and rules are derived by `block_wf` from the generated package. They can only refuse, so on the accepted path they need the physical frame of 1.4 alone.
 
