@@ -4899,6 +4899,323 @@ theorem recursorRulesPreserveTypesBacking {ck : check.Checker} {d : env.Decl}
   all_goals try simp only [ruleTypesOutTerms] at *
   all_goals first | exact (fail_not_ok h).elim | query_backing_return h
 
+private theorem recursorRuleLoopBacking (self : inductive.Recursors) :
+    ∀ iter ck ihs out, inductive.Recursors.rule_loop self iter ck ihs = .ok out →
+      TermsBackingKept ck.en.t out.1.en.t := by
+  partial_induct inductive.Recursors.rule_loop
+  intro loop ih iter ck ihs out h
+  unwind h using [verifierConstBacking, verifierAppsBacking, queryAppBacking, queryBindBacking]
+  all_goals first
+    | (have := ih _ _ _ _ h; chain_term_backing)
+    | query_backing_return h
+
+private theorem recursorRuleLoopBacking' {self : inductive.Recursors} {iter} {ck : check.Checker}
+    {ihs : alloc.vec.Vec U32} {out : check.Checker × alloc.vec.Vec U32}
+    (h : inductive.Recursors.rule_loop self iter ck ihs = .ok out) :
+    TermsBackingKept ck.en.t out.1.en.t :=
+  recursorRuleLoopBacking self _ _ _ _ h
+
+private theorem recursorRuleBacking {self : inductive.Recursors} {ck : check.Checker}
+    {ctor minor : U32} {fields : Slice U32} {recursive} {out : env.Rule × check.Checker}
+    (h : inductive.Recursors.rule self ck ctor fields recursive minor = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  rw [inductive.Recursors.rule.eq_def] at h
+  unwind h using [recursorRuleLoopBacking', verifierAppsBacking, queryBindBacking]
+  query_backing_return h
+
+private theorem recursorRulesLoopBacking (self : inductive.Recursors) (flag : Bool)
+    (owner : U32) (first : Usize) :
+    ∀ iter ck rules out,
+      inductive.Recursors.rules_loop self iter flag ck owner first rules = .ok out →
+      TermsBackingKept ck.en.t out.2.en.t := by
+  partial_induct inductive.Recursors.rules_loop
+  intro loop ih iter ck rules out h
+  unwind h using [recursorRuleBacking]
+  all_goals first
+    | (have := ih _ _ _ _ h; chain_term_backing)
+    | query_backing_return h
+
+private theorem recursorRulesBacking {self : inductive.Recursors} {ck : check.Checker}
+    {owner : U32} {ctors : Slice inductive.Ctor} {args} {first : Usize}
+    {out : alloc.vec.Vec env.Rule × check.Checker}
+    (h : inductive.Recursors.rules self ck owner ctors args first = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  rw [inductive.Recursors.rules.eq_def] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact recursorRulesLoopBacking _ _ _ _ _ _ _ _ h
+
+private theorem recursorDeclsLoopBacking (self : inductive.Recursors)
+    (inds : Slice inductive.Ind) (infos : Slice inductive.Info)
+    (ctors : Slice inductive.Ctor) (args : Slice (alloc.vec.Vec U32 ×
+      alloc.vec.Vec (U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32))) (flag : Bool) :
+    ∀ iter ck decls minor out,
+      inductive.Recursors.declarations_loop self inds infos ctors args iter flag ck decls minor =
+        .ok out → TermsBackingKept ck.en.t out.2.en.t := by
+  partial_induct inductive.Recursors.declarations_loop
+  intro loop ih iter ck decls minor out h
+  unwind h using [verifierAppsBacking, queryAppBacking, queryBindBacking, recursorRulesBacking]
+  all_goals first
+    | (have := ih _ _ _ _ _ h; chain_term_backing)
+    | query_backing_return h
+
+private theorem recursorDeclsBacking {self : inductive.Recursors} {ck : check.Checker}
+    {inds : Slice inductive.Ind} {infos : Slice inductive.Info} {ctors : Slice inductive.Ctor}
+    {args} {out : alloc.vec.Vec env.Decl × check.Checker}
+    (h : inductive.Recursors.declarations self ck inds infos ctors args = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  rw [inductive.Recursors.declarations.eq_def] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact recursorDeclsLoopBacking _ _ _ _ _ _ _ _ _ _ _ h
+
+private theorem termsSubstBacking {t t' : term.Terms} {body value result : U32}
+    (call : term.Terms.subst t body value = .ok (result, t')) :
+    TermsBackingKept t t' := by
+  let single := Slice.from [value] (by scalar_tac)
+  apply terms_subst_many_backing (vs := single)
+  change term.scope_adapter.many t body single = _
+  unfold term.scope_adapter.many
+  have step : Slice.index_usize single 0#usize = .ok value := rfl
+  change (if (1#usize : Usize) = 1#usize then _ else _) = _
+  simp only [↓reduceIte, step, bind_ok]
+  exact call
+
+private theorem unannotatedBacking {ck : check.Checker} {e : U32} {out : U32 × check.Checker}
+    (h : inductive.unannotated ck e = .ok out) : TermsBackingKept ck.en.t out.2.en.t := by
+  unfold inductive.unannotated at h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact queryBackingRefl _
+
+private theorem checkedLocalBacking {ck : check.Checker} {e : U32} {binder : Option U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    (h : check.Checker.checked_local ck e binder = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  unfold check.Checker.checked_local at h
+  obtain ⟨⟨r, en⟩, infer, h⟩ := bind_eq_ok h
+  have first := queryInferTermBacking infer
+  cases r
+  case Err =>
+    cases Result.ok_injective h
+    exact first
+  case Ok =>
+    obtain ⟨⟨_, _⟩, add, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact first.trans (queryCheckerLocalBacking add)
+
+private theorem binderLocalsLoopBacking :
+    ∀ iter ck ty locals out, inductive.binder_locals_loop iter ck ty locals = .ok out →
+      TermsBackingKept ck.en.t out.2.en.t := by
+  partial_induct inductive.binder_locals_loop
+  intro loop ih iter ck ty locals out h
+  unwind h using [rulePiBacking, unannotatedBacking, checkedLocalBacking, termsSubstBacking]
+  all_goals first
+    | (have := ih _ _ _ _ _ h; chain_term_backing)
+    | query_backing_return h
+
+private theorem binderLocalsBacking {ck : check.Checker} {ty : U32} {count : Usize} {out}
+    (h : inductive.binder_locals ck ty count = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t :=
+  binderLocalsLoopBacking _ _ _ _ _ h
+
+private theorem instantiatePisLoopBacking :
+    ∀ iter ck ty out, inductive.instantiate_pis_loop iter ck ty = .ok out →
+      TermsBackingKept ck.en.t out.2.en.t := by
+  partial_induct inductive.instantiate_pis_loop
+  intro loop ih iter ck ty out h
+  unwind h using [rulePiBacking, termsSubstBacking]
+  all_goals first
+    | (have := ih _ _ _ _ h; chain_term_backing)
+    | query_backing_return h
+
+private theorem instantiatePisBacking {ck : check.Checker} {ty : U32} {vals : Slice U32} {out}
+    (h : inductive.instantiate_pis ck ty vals = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  rw [inductive.instantiate_pis.eq_def] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact instantiatePisLoopBacking _ _ _ _ h
+
+private theorem indexLocalsLoopBacking :
+    ∀ ck ty indices ev ctx out, inductive.index_locals_loop ck ty indices ev ctx = .ok out →
+      TermsBackingKept ck.en.t out.2.en.t := by
+  partial_induct inductive.index_locals_loop
+  intro loop ih ck ty indices ev ctx out h
+  unwind h using [ruleWhnfBacking, unannotatedBacking, checkedLocalBacking, termsSubstBacking]
+  all_goals first
+    | (have := ih _ _ _ _ _ _ h; chain_term_backing)
+    | query_backing_return h
+
+private theorem indexLocalsBacking {ck : check.Checker} {ty : U32} {out}
+    (h : inductive.index_locals ck ty = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
+  indexLocalsLoopBacking _ _ _ _ _ _ h
+
+private theorem motiveInfoBacking {ck : check.Checker} {ind : inductive.Ind}
+    {params levels : Slice U32} {elim : U32} {out}
+    (h : inductive.motive_info ck ind params levels elim = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  rw [inductive.motive_info.eq_def] at h
+  unwind h using [instantiatePisBacking, indexLocalsBacking, verifierConstBacking,
+    verifierAppsBacking, checkedLocalBacking, queryNodeBacking, queryBindBacking]
+  all_goals query_backing_return h
+
+private theorem motiveInfosLoopBacking (params levels : Slice U32) (elim : U32) :
+    ∀ iter ck infos out, inductive.motive_infos_loop params levels iter ck elim infos = .ok out →
+      TermsBackingKept ck.en.t out.2.en.t := by
+  partial_induct inductive.motive_infos_loop
+  intro loop ih iter ck infos out h
+  unwind h using [motiveInfoBacking]
+  all_goals first
+    | (have := ih _ _ _ _ h; chain_term_backing)
+    | query_backing_return h
+
+private theorem motiveInfosBacking {ck : check.Checker} {inds : Slice inductive.Ind}
+    {params levels : Slice U32} {elim : U32} {out}
+    (h : inductive.motive_infos ck inds params levels elim = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  rw [inductive.motive_infos.eq_def] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact motiveInfosLoopBacking _ _ _ _ _ _ _ h
+
+private theorem ctorParamsCallbackBacking : RuleTelescopeCallback
+    inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
+  intro cap ck i a b out h
+  change (_ >>= _) = _ at h
+  obtain ⟨⟨r, finish, cap'⟩, call, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  erw [inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut.eq_def] at call
+  unwind call
+  all_goals query_backing_return call
+
+private theorem ctorFieldsCallbackBacking : RuleTelescopeCallback
+    inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
+  intro cap ck i a b out h
+  change (_ >>= _) = _ at h
+  obtain ⟨⟨r, finish, cap'⟩, call, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  erw [inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut.eq_def] at call
+  unwind call using [unannotatedBacking, checkedLocalBacking]
+  all_goals query_backing_return call
+
+private theorem minorCallbackBacking : RuleTelescopeCallback
+    inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic := by
+  intro cap ck i a b out h
+  change (_ >>= _) = _ at h
+  obtain ⟨⟨r, finish, cap'⟩, call, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  erw [inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut.eq_def] at call
+  unwind call using [unannotatedBacking, checkedLocalBacking]
+  all_goals query_backing_return call
+
+private theorem ctorFieldsBacking {ck : check.Checker} {ctor : inductive.Ctor}
+    {params : Slice U32} {out}
+    (h : inductive.ctor_fields ck ctor params = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  rw [inductive.ctor_fields.eq_def] at h
+  obtain ⟨⟨r, mid⟩, call, h⟩ := bind_eq_ok h
+  have kept := ruleTelescopeLoopBacking _ ctorParamsCallbackBacking _ _ _ _ _ call
+  cases r with
+  | Err err => cases Result.ok_injective h; exact kept
+  | Ok val =>
+    obtain ⟨ps, ty⟩ := val
+    change (if alloc.vec.Vec.len ps < Slice.len params then _ else _) = _ at h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact kept
+    · exact kept.trans (ruleTelescopeLoopBacking _ ctorFieldsCallbackBacking _ _ _ _ _ h)
+
+private theorem minorTelescopeBacking {ck : check.Checker} {shape : U32}
+    {opened : inductive.minor_premise.closure} {out}
+    (h : check.Checker.telescope
+      inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+      ck shape opened = .ok out) : TermsBackingKept ck.en.t out.2.en.t :=
+  ruleTelescopeLoopBacking _ minorCallbackBacking _ _ _ _ _ h
+
+private theorem indAppBacking {ck : check.Checker} {e : U32} {inds : Slice inductive.Ind}
+    {params levels : Slice U32} {out}
+    (h : inductive.ind_app ck e inds params levels = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t :=
+  queryBackingOfEqual (congrArg (fun c : check.Checker => c.en.t)
+    (Layered.Check.ind_app_checker (o := out.1) h))
+
+private abbrev MinorEntry := U32 × Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32
+private abbrev MinorOut :=
+  (core.result.Result (U32 × alloc.vec.Vec U32 × alloc.vec.Vec MinorEntry)
+    (error_ast.Error error.Diagnostic) × check.Checker) ⊕
+      (U32 × alloc.vec.Vec MinorEntry × check.Checker)
+
+private def minorOutTerms (out : MinorOut) : term.Terms :=
+  match out with
+  | .inl (_, ck) | .inr (_, _, ck) => ck.en.t
+
+set_option maxHeartbeats 6000000 in
+private theorem minorPremiseLoopBacking (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
+    ∀ ck ctor fields ret idx indices cf cv cv1 mt mt1 ihs recs opened slice iter i msg
+      packed extra metas ev ctx packed' extra' metas' ev' ctx' out,
+      inductive.minor_premise_loop inds params levels motives ck ctor fields ret idx indices cf cv cv1 mt
+        mt1 ihs recs opened slice iter i msg packed extra metas ev ctx packed' extra' metas' ev' ctx' = .ok out →
+        TermsBackingKept ck.en.t (minorOutTerms out) := by
+  partial_induct inductive.minor_premise_loop
+  intro loop ih ck ctor fields ret idx indices cf cv cv1 mt mt1 ihs recs opened slice iter i msg
+    packed extra metas ev ctx packed' extra' metas' ev' ctx' out h
+  unwind h using [queryBindBacking, checkedLocalBacking, minorTelescopeBacking, indAppBacking,
+    verifierAppsBacking, queryAppBacking]
+  all_goals first
+    | (have := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h; chain_term_backing)
+    | (subst_pairs; cases Result.ok_injective h; simp only [minorOutTerms];
+        first | exact queryBackingRefl _ | chain_term_backing)
+
+private theorem minorPremiseLoopBacking' {inds params levels motives ck ctor fields ret idx indices
+    cf cv cv1 mt mt1 ihs recs opened slice iter i msg packed extra metas ev ctx packed' extra' metas' ev' ctx' out}
+    (h : inductive.minor_premise_loop inds params levels motives ck ctor fields ret idx indices cf cv cv1 mt
+      mt1 ihs recs opened slice iter i msg packed extra metas ev ctx packed' extra' metas' ev' ctx' = .ok out) :
+    TermsBackingKept ck.en.t (minorOutTerms out) :=
+  minorPremiseLoopBacking _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h
+
+private theorem minorPremiseBacking {ck : check.Checker} {ctor : inductive.Ctor}
+    {shapes : Slice (Option (U32 × Usize))} {inds : Slice inductive.Ind}
+    {params levels motives : Slice U32} {out}
+    (h : inductive.minor_premise ck ctor shapes inds params levels motives = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  rw [inductive.minor_premise.eq_def] at h
+  unwind h using [ctorFieldsBacking, indAppBacking, verifierConstBacking, verifierAppsBacking, queryAppBacking,
+    minorPremiseLoopBacking']
+  all_goals (subst_pairs; cases Result.ok_injective h; simp only [minorOutTerms] at *; chain_term_backing)
+
+private theorem minorPremisesLoopBacking (inds : Slice inductive.Ind) (params levels motives : Slice U32) :
+    ∀ iter ck minors args out,
+      inductive.minor_premises_loop inds params levels motives iter ck minors args = .ok out →
+      TermsBackingKept ck.en.t out.2.en.t := by
+  partial_induct inductive.minor_premises_loop
+  intro loop ih iter ck minors args out h
+  unwind h using [minorPremiseBacking]
+  all_goals first
+    | (have := ih _ _ _ _ _ h; chain_term_backing)
+    | query_backing_return h
+
+private theorem minorPremisesBacking {ck : check.Checker} {ctors : Slice inductive.Ctor}
+    {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {inds : Slice inductive.Ind}
+    {params levels motives : Slice U32} {out}
+    (h : inductive.minor_premises ck ctors shapes inds params levels motives = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  rw [inductive.minor_premises.eq_def] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact minorPremisesLoopBacking _ _ _ _ _ _ _ _ _ h
+
+/-- Recursor generation preserves the leases and backing of the checker term store. -/
+theorem recursorDeclarationsBacking {ck : check.Checker} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
+    {recnames recps levels : Slice U32} {flag : Bool} {elim : U32} {out}
+    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels flag elim = .ok out) :
+    TermsBackingKept ck.en.t out.2.en.t := by
+  rw [inductive.recursor_declarations.eq_def] at h
+  unwind h using [ruleParamLevelsBacking, binderLocalsBacking, motiveInfosBacking,
+    minorPremisesBacking, recursorDeclsBacking]
+  all_goals query_backing_return h
+
 private theorem verifierStartTerms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {budget : U64} {depth : U32} {en : nbe.Engine}
     (h : nbe.Engine.without_native t ev ctx budget depth = .ok en) : en.t = t := by
