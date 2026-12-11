@@ -2693,9 +2693,11 @@ private theorem with_saved_decls_gen_aux_reply_refused {s₀ s s' : parse.Input}
 
 
 /-- m3-inductive §1.5, the refusal frame of the auxiliary callback on the route: an auxiliary refusal commits the inner
-journal and restores the outer failure flag, with freshness only for the submitted formers and constructors (S0) and the
-auxiliary recursor names (`recursor_names` tests `taken`, N2). A collision of an auxiliary former or constructor name
-with an installed row is a refusal by `insert_arc` (a duplicate), after a successful prefix of insertions. -/
+journal and restores the outer failure flag, with freshness only for the submitted formers and constructors and the primary recursor names (S0; `aux` is the primary
+recursor names followed by the private formers' `.rec` names, which no check tests). A collision of an auxiliary former,
+constructor or private recursor name with an installed row is a refusal by `insert_arc` (a duplicate), after a
+successful prefix of insertions; the callback replaces only rows it inserted itself (`install_rules` over the generated
+recursors `declare` inserted), never a row present at entry. -/
 theorem with_saved_decls_gen_aux_reply_refusal_frame {s₀ s s' : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -2708,7 +2710,7 @@ theorem with_saved_decls_gen_aux_reply_refusal_frame {s₀ s s' : parse.Input}
     (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
     (hfresh : (∀ ind ∈ inds.val, FreshOfAccepted k s ind.d.«name») ∧
       (∀ c ∈ ctors.val, FreshOfAccepted k s c.d.«name») ∧
-      (∀ n ∈ aux.val, FreshOfAccepted k s n))
+      (∀ n ∈ aux.val.take inds.val.length, FreshOfAccepted k s n))
     (hreply : ArcReplyOK s.env.decls reply)
     (hcall : withSavedDeclsGenAuxReply reply s (checks, nst, inds, ctors, aux, recmap) =
       .ok (.Err err, s', cap')) :
