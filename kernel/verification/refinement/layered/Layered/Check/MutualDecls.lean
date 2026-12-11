@@ -38,7 +38,23 @@ theorem mutual_insert_loop_flag (names : alloc.vec.Vec U32) (scope : alloc.vec.V
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.mutual_definitions_loop0_loop0 iter self names scope = Result.ok res →
       (litOut res).string_package = self.string_package := by
-  sorry
+  partial_induct parse.Input.mutual_definitions_loop0_loop0
+  intro loop ih iter self res h
+  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; rfl
+  | some p =>
+    obtain ⟨d, x⟩ := p
+    obtain ⟨⟨r, self1⟩, hins, h⟩ := bind_eq_ok h
+    obtain ⟨hf, -⟩ := insert_decl_frame hins
+    cases r with
+    | Ok _ =>
+      obtain ⟨i, -, h⟩ := bind_eq_ok h
+      exact (ih _ _ _ h).trans (by rw [hf])
+    | Err _ =>
+      cases Result.ok_injective h
+      simp only [litOut]
+      rw [hf]
 
 /-- The checking loop of `mutual_definitions` (`parse.rs:1291-1305`): every member's walks read the input's store and
 environment, which the loop keeps up to the captured context and the string-package flag, whose support it spells. -/
@@ -55,7 +71,111 @@ theorem mutual_roots_loop {inp : parse.Input} (hnt : NameTablesOK inp.env) (hwf 
         (selfE.string_package = true → ∀ nm ∈ strLitNames, Spelled inp.env nm) ∧
         ∃ iter2, alloc.vec.IntoIteratorVec.into_iter decls = Result.ok iter2 ∧
           parse.Input.mutual_definitions_loop0_loop0 iter2 selfE names scope = Result.ok (.inl inp') := by
-  sorry
+  partial_induct parse.Input.mutual_definitions_loop0
+  intro loop ih self iter res h hsc hsp hsub inp' hres
+  obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hn
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases hsl : sliceRest iter with
+  | nil =>
+    rw [hsl, List.head?_nil] at ho
+    subst ho
+    obtain ⟨iter2, hi2, hs⟩ := bind_eq_ok hs
+    obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+    cases s1 with
+    | inr p =>
+      cases Result.ok_injective hs
+      simp only at h
+      cases Result.ok_injective h
+      rcases hres with hres | hres
+      · cases hres
+      · cases hres
+        exact absurd rfl (mutual_insert_loop_err names scope _ _ _ hs1 inp')
+    | inl self1 =>
+      cases Result.ok_injective hs
+      simp only at h
+      cases Result.ok_injective h
+      rcases hres with hres | hres
+      · cases hres
+        exact ⟨fun q hq => (by cases hq), self, hsc, hsp, iter2, hi2, hs1⟩
+      · cases hres
+  | cons p rest =>
+    rw [hsl, List.head?_cons] at ho
+    subst ho
+    obtain ⟨d, value⟩ := p
+    have hpd : (d, value) ∈ decls.val := hsub _ (by rw [hsl]; exact .head _)
+    have key : ∀ x, s = .inr (.inl x) → ∃ (self1 self2 : parse.Input)
+        (t' : term.Terms) (ps ps' : Slice U32) (sc0 sc1 : Slice (U32 × Usize)) (rej rej' : Bool),
+        x = ({ self2 with t := t' }, decls, names, scope, iter1) ∧
+        parse.Input.check_uninterpreted_expr self d.ty ps sc0 rej = Result.ok (.Ok (), self1) ∧
+        parse.Input.check_uninterpreted_expr self1 value ps' sc1 rej' = Result.ok (.Ok (), self2) ∧
+        builtins.validate self2.t self2.env self2.context d = Result.ok (.Ok (), t') ∧
+        sc0.val = ([]) ∧ sc1.val = scope.val := by
+      intro x hx
+      subst hx
+      simp only [lift, alloc.sync.Arc.deref, parse.views.Input.context, alloc.sync.Arc.clone, bind_ok] at hs
+      unwind hs
+      all_goals first
+        | (cases Result.ok_injective hs
+           exact ⟨_, _, _, _, _, _, _, _, _, rfl, call_of_map_err ‹_› ‹_›, call_of_map_err ‹_› ‹_›, ‹_›,
+             by simp [Array.to_slice, Std.Array.empty], by rw [vec_deref_val]⟩)
+        | cases Result.ok_injective hs
+    have hnot : ∀ y, s ≠ .inr (.inr y) := by
+      intro y hy
+      subst hy
+      unwind hs
+      all_goals cases Result.ok_injective hs
+    have hinl : ∀ q, s = .inl q → q.1 ≠ .Ok () := by
+      intro q hq
+      subst hq
+      unwind hs
+      all_goals first
+        | (cases Result.ok_injective hs; exact err_ne_ok)
+        | cases Result.ok_injective hs
+    rcases s with q | x | y
+    · simp only at h
+      cases Result.ok_injective h
+      rcases hres with hres | hres
+      · cases hres
+      · cases hres
+        exact absurd rfl (hinl _ rfl)
+    · obtain ⟨self1, self2, t', ps, ps', sc0, sc1, rej, rej', rfl, hu1, hu2, hv, hsc0, hsc1⟩ :=
+        key _ rfl
+      simp only at h
+      have hsc' := hsc
+      obtain ⟨sp0, cx0, gen0, hself⟩ := hsc'
+      have he : self.env = inp.env := by rw [hself]
+      have ht : self.t = inp.t := by rw [hself]
+      have hvw : self.views = inp.views := by rw [hself]
+      have hntS : NameTablesOK self.env := he ▸ hnt
+      have hwfS : TermStoreWF self.t.scope := ht ▸ hwf
+      obtain ⟨⟨sp1, rfl⟩, hc1, hr1, hl1⟩ := uninterp_ok hntS hwfS (fun h' nm m => he ▸ hsp h' nm m) hu1
+      obtain ⟨⟨sp2, rfl⟩, hc2, hr2, hl2⟩ := uninterp_ok (self := { self with string_package := sp1 }) hntS hwfS hc1 hu2
+      have ht' := validate_flagged_terms (hfl _ hpd) hv
+      subst ht'
+      obtain ⟨hroots, selfE, hscE, hspE, iter2, hi2, hl2'⟩ := ih _ _ _ h
+        ((SPCapture.of_sp (b := self) ⟨sp2, rfl⟩).trans hsc) (fun h' nm m => he ▸ (hc2 h' nm m : Spelled self.env nm))
+        (fun q hq => hsub q (by rw [hsl]; rw [hrest, hsl] at hq; exact .tail _ hq)) inp' hres
+      refine ⟨fun q hq => ?_, selfE, hscE, hspE, iter2, hi2, hl2'⟩
+      rcases List.mem_cons.mp hq with rfl | hq
+      · refine ⟨fun n hn => ?_, fun n hn => ?_, fun nm hl => ?_, fun nm hl => ?_⟩
+        · have hn' : ConstReach (termCell self.t.scope) d.ty n := ht ▸ hn
+          rcases hr1 n hn' with hd | ⟨p, hp, -⟩
+          · exact (declared_congr hvw he).mp hd
+          · rw [hsc0] at hp
+            cases hp
+        · have hn' : ConstReach (termCell self.t.scope) value n := ht ▸ hn
+          rcases hr2 n hn' with hd | ⟨p, hp, hpn⟩
+          · exact .inl ((declared_congr hvw he).mp hd)
+          · rw [hsc1] at hp
+            exact .inr ⟨p, hp, hpn⟩
+        · have hl' : LiteralAt (termCell self.t.scope) d.ty nm := ht ▸ hl
+          exact he ▸ hl1 nm hl'
+        · have hl' : LiteralAt (termCell self.t.scope) value nm := ht ▸ hl
+          exact he ▸ (hl2 nm hl' : Spelled self.env nm)
+      · exact hroots q (by rw [hrest, hsl]; exact hq)
+    · exact absurd rfl (hnot y)
 
 /-- `Input::mutual_definitions` (`parse.rs:1284-1309`) on unsafe or partial members: every member's walks read the
 input, with the members' names in scope for its value, and the string-package flag it leaves has its support spelled.
@@ -175,6 +295,57 @@ theorem mutual_definition_block_facts {inp out : parse.Input} {defs : alloc.vec.
     (hdc : DeclsClosed inp.t inp.env) (hlit : LiteralAdmission inp)
     (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), out)) :
     DeclsClosed out.t out.env ∧ LiteralAdmission out := by
-  sorry
+  obtain ⟨u, p, decls, hflags, hf, hmd⟩ := mutual_definition_block_calls h
+  have hmem : ∀ q ∈ decls.val, ∃ m ∈ defs.val, FromDef inp.env u p m q := fun q hq => forall₂_mem_in hf q hq
+  have hfl : ∀ q ∈ decls.val, q.1.unsafe_ = true ∨ q.1.«partial» = true := by
+    intro q hq
+    obtain ⟨m, -, -, -, -, -, hu, hp, -⟩ := hmem q hq
+    rcases hflags with ⟨-, rfl, -⟩ | ⟨-, -, rfl⟩
+    · exact .inl hu
+    · exact .inr hp
+  obtain ⟨hroots, hspOut⟩ := mutual_definitions_roots hnt hok.terms.store hlit.cached hfl hmd
+  obtain ⟨selfE, ⟨sp, cx, gen, hselfE⟩, hout, hE2, -, -, hmap, hkeys, -, hold⟩ :=
+    mutual_definitions_ok hok henv (fun q hq => by
+      obtain ⟨m, -, -, -, -, hk, -, -, hv, x, hx⟩ := hmem q hq
+      exact ⟨⟨m.hints, by rw [hk, hv]⟩, henv.namesWF.some_lt hx⟩) hmd
+  subst hselfE
+  have ht : out.t = inp.t := by rw [hout]
+  have hdeps : out.recording_deps = inp.recording_deps ∧ out.stream_memo = inp.stream_memo ∧
+      out.dependencies = inp.dependencies := by rw [hout]; exact ⟨rfl, rfl, rfl⟩
+  let R := decls.val.foldl (fun (r : U32 → Option env.Decl) (q : env.Decl × U32) => Function.update r q.1.name (some q.1)) rows
+  have spell : ∀ nm, Spelled inp.env nm → Spelled out.env nm := fun nm sp =>
+    Spelled.of_rows henv.table hE2.table hold hmap hkeys sp
+  have declaredR : ∀ n, Declared inp n → ∃ x, R n = some x := fun n hn => by
+    obtain ⟨x, hx⟩ := declared_rows henv.table hn
+    exact ⟨x, hold n x hx⟩
+  have memberR : ∀ q ∈ decls.val, ∃ x, R q.1.name = some x := fun q hq =>
+    foldl_update_member (fun q : env.Decl × U32 => q.1.name) (fun q => q.1) decls.val rows q hq
+  refine ⟨?_, ?_⟩
+  · rw [ht]
+    refine DeclsClosed.of_rows hdc henv (TermArenasExtend.refl _) hE2.table hold (fun nm _ sp => spell nm sp)
+      (fun n d hR hrn => ?_)
+    rcases foldl_update_mem_or (fun q : env.Decl × U32 => q.1.name) (fun q => q.1) decls.val rows n d hR with
+      ⟨q, hq, hqn, rfl⟩ | ⟨hr, -⟩
+    · obtain ⟨m, -, -, -, -, hk, -, -, hv, -⟩ := hmem q hq
+      obtain ⟨hty, hval, hlty, hlval⟩ := hroots q hq
+      refine ⟨fun _ => by simp [plainKind, hk], by simp [declMeta, hk], fun root mem => ?_⟩
+      simp only [declRoots, hk, List.mem_cons, List.not_mem_nil, or_false] at mem
+      rcases mem with rfl | rfl
+      · exact ⟨fun c hc => declaredR c (hty c hc), fun nm hl => spell nm (hlty nm hl)⟩
+      · refine ⟨fun c hc => ?_, fun nm hl => spell nm (hlval nm (by rw [← hv] at hl; exact hl))⟩
+        rcases hval c (by rw [← hv] at hc; exact hc) with hd | ⟨p', hp', hpc⟩
+        · exact declaredR c hd
+        · obtain ⟨q', hq', rfl⟩ := List.mem_map.mp hp'
+          rw [← hpc]
+          exact memberR q' hq'
+    · rw [hr] at hrn
+      cases hrn
+  · refine ⟨fun hf' nm mem => spell nm (hspOut hf' nm mem), fun root nm hm hl => ?_⟩
+    have hm' : DepMarked inp root := by
+      unfold DepMarked at hm ⊢
+      rw [hdeps.1, hdeps.2.1, hdeps.2.2] at hm
+      exact hm
+    exact spell nm (hlit.memo root nm hm' (by rw [ht] at hl; exact hl))
 
 end Layered.Check
+

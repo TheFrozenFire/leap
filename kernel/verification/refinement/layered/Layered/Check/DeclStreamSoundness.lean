@@ -466,8 +466,8 @@ theorem const_decl_step_def_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} 
   · exact nativeSound_lift_step (L₁ := L₁) hL₀ (.step .refl) hext hNatStep
 
 /-- **Single-step `Quot` (`kind = "type"`) admission:**
-admits `E₁ = L₀.E.snoc (.quot ηeq)` from a verified `Eq` head (`EntryWF.quot`) and checked
-`Quot` type (`quotient_declare_metalean_sound`), discharging `RowReadsAsC` via `rowReadsAsC_new_quot`
+admits `E₁ = L₀.E.snoc (.quot ηeq)` from a verified `Eq` head (`EntryWF.quot`) and a checked
+`Quot` type, discharging `RowReadsAsC` via `rowReadsAsC_new_quot`
 and preserving `EnvWF` and `WorldAgreesC`. -/
 theorem quot_decl_step_type_sound {W₀ W₁ : World} {g₀ g₁ : GenContextC} {K₀ K₁ : U32 → Prop}
     {L₀ : LogicalWorld} {nNew : U32} {dNew : DeclInfo} {hndNew : dNew.params.Nodup} {occNew : Occurrence}

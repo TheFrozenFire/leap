@@ -33,7 +33,7 @@ Row N4 `check_zero_rank` / `check_zero_rank_inner` lives in `Layered.Stateful.In
 - §2.2 N1–N3, N5–N6, S7: nested discovery, group order, auxiliary generation, restoration,
   public constructors, occurrences, restored checks, metadata, validation;
 - §2.3: `may_have_nested_sound` (non-hitting characterization below `np` leading `Pi`s);
-- §§2.4–2.6: `IndStage`, `Mid`, body-level `save_decls`-chain frames (`generateNestedReply`,
+- §§2.4–2.6: `BlockStageInv`, body-level `save_decls`-chain frames (`generateNestedReply`,
   `checkBlockWithStoreReply`, `checkBlockReply`), and `inductive_unsafe_block_body_sim`;
 - §2.9: `ConeReachable` through `add_typed_refs_in_cone` (`RefsInCone`).
 -/
@@ -1921,26 +1921,6 @@ theorem may_have_nested_sound {s : parse.Input} {rows : U32 → Option env.Decl}
 
 /-! ### Flat/nested generation, intra-call `Mid`, and body-level `save_decls` chain (§§2.4–2.6) -/
 
-/-- Stages of an accepted `inductive.check_block` run (`stateful-layer-m3-inductive.md` §2.4). -/
-inductive IndStage where
-  | entry
-  | formersDeclared
-  | expandedDeclared
-  | ctorsDeclared
-  | recursorsNoRules
-  | finished
-
-/-- Intra-call accepted-path invariant (`stateful-layer-m3-inductive.md` §2.4):
-tracks the half-built environment `rows'` extending `g.rows` with stage-specific rows, closedness
-of every stage row, and `StorePhysOK` / `HolderOK` on the carried checking store. -/
-structure Mid (s : parse.Input) (stage : IndStage) (cur : parse.Input)
-    (g : RepGhost) (checks : nbe.Store) : Prop where
-  arenas : ArenasExtend s cur
-  rowsExist : ∃ rows', RepPhysFailed cur rows' ∧
-    ∀ h d, g.rows h = some d → rows' h = some d
-  storePhys : StorePhysOK checks cur.t.scope cur.env.names
-  storeHolder : HolderOK cur.t cur.env checks.verdict_known checks.native
-
 /-- S7.3a `declare_inductives`: installs the checked inductive formers into `s.env` while
 preserving `ArenasExtend` and `IndFailCore`.
 
@@ -3202,6 +3182,118 @@ theorem inductive_add_typed_eq_deviceReply
     addTypedReply deviceReply input block = inductive.add_typed input block := by
   sorry
 
+/-! ### The invariant between the stages of an accepted safe block check (`stateful-layer-m3-inductive.md` §2.4)
+
+Stated on the accepted path only: refusals go through the frames and `IndFailCore`. The witness of §2.1 stays
+outside the invariant; each stage lemma concludes its own clauses about the values it produces. -/
+
+/-- The former row `declare_checked_inductives` inserts for `i` (`inductive.rs:1436-1471`): `i.d` with the inductive
+kind (the block's parameter count from the first former `i₀`, the block's names, its recursion flag, result level and
+`i`'s index level) and the inductive identity. -/
+def blockFormerRow (i₀ i : inductive.Ind) (names : alloc.vec.Vec U32) (recursive : Bool) (result index : U32) :
+    env.Decl :=
+  { i.d with
+    kind := .Inductive i₀.params i.indices i.ctors recursive i.reflexive i.nested names result index
+    identity := some (alloc.sync.Arc.new
+      (.Inductive i.params i.indices i.ctors i.all i.nested i.recursive i.reflexive i.d.unsafe_)) }
+
+/-- The constructor row `declare_constructors` inserts for `c` (`inductive.rs:3875`): `c.d` with the constructor
+kind; its identity stays as lowered (`none`). -/
+def blockCtorRow (np : Usize) (c : inductive.Ctor) : env.Decl :=
+  { c.d with kind := .Constructor c.induct np c.fields }
+
+/-- The rows after inserting `ds` in order into `rows` (`insert_decl` writes each row at its name). -/
+def rowsAfter (rows : U32 → Option env.Decl) (ds : List env.Decl) : U32 → Option env.Decl :=
+  ds.foldl (fun r d => Function.update r d.name (some d)) rows
+
+/-- m3-inductive §2.4: after a stage of an accepted run on a safe block from `s`, the input `cur` has grown from `s`,
+its rows are the ghost's rows with the fresh stage rows `ds` inserted (S0 freshness), every stage row is in range and
+closed (`DeclFacts`, the semantic handoff to the next stage), the failed-level core
+(physical part, forward rows, marks, caches) holds at those rows so that a refusing stage hands `IndFailCore` to the
+frames (`BlockStageInv.failCore`), the checker store `checks` is the `stage_store` one or one a checker left over the
+same terms (physically and as a `StoreInv` at every native world, as `stage_store_inv` consumes it; the base verdicts'
+holder is `caches.baseHolder`), the cached context is well formed and has progressed from `s`'s, and the
+input is not poisoned. -/
+structure BlockStageInv (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (ds : List env.Decl)
+    (cur : parse.Input) (checks : nbe.Store) : Prop where
+  arenas : ArenasExtend s cur
+  phys : RepPhysFailed cur (rowsAfter g.rows ds)
+  rowsForward : RepRowsForward cur k { g with rows := rowsAfter g.rows ds }
+  marks : RepMarks cur k { g with rows := rowsAfter g.rows ds } ctr
+  caches : RepCachesFailed cur
+  fresh : ∀ d ∈ ds, g.rows d.name = none
+  stageRows : ∀ d ∈ ds, DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d
+  stageFacts : ∀ d ∈ ds, Check.DeclFacts cur.t cur.env d
+  store : StorePhysOK checks cur.t.scope cur.env.names
+  holder : HolderOK cur.t cur.env checks.verdict_known checks.native
+  storeInv : ∀ W, Layered.Nbe.Physical.NativeOK W ⟨checks, cur.env⟩ →
+    Layered.Nbe.Physical.StoreInv W Layered.Nbe.Physical.Ghost.init checks cur.env
+  context : CachedContextOK cur
+  progress : ContextProgress cur s
+  unpoisoned : cur.transaction_failed = false
+
+/-- m3-inductive §1.6 at a stage: the stage invariant gives the failed core every refusing stage hands to the
+frames. -/
+theorem BlockStageInv.failCore {s cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {ds : List env.Decl} {checks : nbe.Store} (h : BlockStageInv s k g ctr ds cur checks) :
+    IndFailCore s k g ctr cur :=
+  ⟨h.unpoisoned, h.arenas, rowsAfter g.rows ds, h.phys, h.rowsForward, h.marks, h.caches⟩
+
+/-- m3-inductive §2.4 with §1.5: inside `with_saved_decls` (N3), entered at `s₁` from a stage of the block started at
+`s₀`, the stage invariant of the expanded block's rows with the save held in the mode the declaration-map borrow chose
+(the during-save physical core carries `SavedDeclsMode`; `EnvJournaledDuringSave`), with the same semantic handoff as
+`BlockStageInv`; the physical core is the during-save one, since `Unleased` does not hold while the save is held. The cached context and `transaction_failed` are left out deliberately: `guarded` sets the flag
+and a row inserted at a spelling may refresh the context inside the save (§1.5). -/
+structure BlockStageInvDuringSave (s₀ s : parse.Input) (saved : env.SavedDecls) (k : Model.K) (g : RepGhost)
+    (ctr : Nat) (s₁ : parse.Input) (ds : List env.Decl) (cur : parse.Input) (checks : nbe.Store) : Prop where
+  arenas₀ : ArenasExtend s₀ cur
+  arenas₁ : ArenasExtend s₁ cur
+  outer : OuterMarksUntouched s₁ cur
+  phys : RepPhysFailedDuringSave s saved cur (rowsAfter g.rows ds)
+  rowsForward : RepRowsForward cur k { g with rows := rowsAfter g.rows ds }
+  journal : EnvJournaledDuringSave s saved g cur.env
+  caches : RepCachesFailed cur
+  stageRows : ∀ d ∈ ds, DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d
+  stageFacts : ∀ d ∈ ds, Check.DeclFacts cur.t cur.env d
+  store : StorePhysOK checks cur.t.scope cur.env.names
+  holder : HolderOK cur.t cur.env checks.verdict_known checks.native
+  storeInv : ∀ W, Layered.Nbe.Physical.NativeOK W ⟨checks, cur.env⟩ →
+    Layered.Nbe.Physical.StoreInv W Layered.Nbe.Physical.Ghost.init checks cur.env
+
+/-- m3-inductive §1.5 at an N3 stage: the during-save invariant gives the during-save failed core. -/
+theorem BlockStageInvDuringSave.failCore {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls} {k : Model.K}
+    {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store}
+    (h : BlockStageInvDuringSave s₀ s saved k g ctr s₁ ds cur checks) :
+    IndFailCoreDuringSave s₀ s saved k g ctr s₁ cur :=
+  ⟨h.arenas₀, h.arenas₁, h.outer, rowsAfter g.rows ds, h.phys, h.rowsForward, h.journal, h.caches⟩
+
+/-- m3-inductive §2.4, N4: between `Nested::new_template` and the rewind at `inductive.rs:2513`, template constants
+carry names counted down from `u32::MAX`, so only the name-blind half holds: the terms grew from `cur₀`'s by a
+prefix and are physically well formed, the scratch store reads only those terms, and nothing but the term store
+changed. Private to the proof of `check_zero_rank_restores_stage`. -/
+private structure BlockTemplateWindow (cur₀ cur : parse.Input) (scratch : nbe.Store) : Prop where
+  termsPrefix : TermsPrefix cur₀.t cur.t
+  metaKept : TermsMetaKept cur₀.t cur.t
+  terms : TermsPhysOK cur.t
+  storeTerms : StoreTermsIn scratch cur.t.scope
+  rest : cur = { cur₀ with t := cur.t }
+
+/-- m3-inductive §2.4, N4: `check_zero_rank` takes a checkpoint, runs the template groups in the name-blind window
+and rewinds the term store to the checkpoint on `Ok` and on `Err`: only the term store differs, its arenas are those
+of the input in both directions, and the stage invariant of the input holds again (its physical baseline is the
+stage's row map at N4 entry; the checker store's holder is restored against the rewound terms). The nested state's
+terms, the distinct mapping keys and the result level come from N1–N3. -/
+theorem check_zero_rank_restores_stage {s cur cur' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {ds : List env.Decl} {checks : nbe.Store} {nst : inductive.Nested} {result : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : BlockStageInv s k g ctr ds cur checks)
+    (hnst : NestedTermsWF nst cur.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
+    (hres : result.val < arenaLen cur.t.u.levels)
+    (hcall : inductive.Nested.check_zero_rank nst cur result = .ok (r, cur')) :
+    cur' = { cur with t := cur'.t } ∧ ArenasExtend cur cur' ∧ ArenasExtend cur' cur ∧
+      BlockStageInv s k g ctr ds cur' checks := by
+  sorry
+
 /-! ### `add_typed`, top down (`stateful-layer-m3-inductive.md` §1.1, §1.6, §2, paper-repin) -/
 
 private theorem param_levels_loop_phys :
@@ -3509,8 +3601,9 @@ theorem IndFailCore.of_rep_extend {s₀ s : parse.Input} {k : Model.K} {g : RepG
 /-- m3-inductive §2.1–2.5 (stages S0–S7 / N1–N6 of §2.2 under the intra-call invariant of §2.4): an accepted run
 on a safe block gives the installed rows `rs`, the entry spellings `sp` fixed at S0 (resolved before any row of the
 block, with the reverse coverage `add_typed_refs_in_cone` needs), the witness `syn` of §2.1 with `BlockLayoutPos`,
-freshness and reserved-name admissibility, the `BlockEv` fields at every host of the cone (§2.5), arena growth and
-`Rep` of the state extended by the checked entry. -/
+freshness and reserved-name admissibility, the `BlockEv` fields at every host of a reference-closed cone (§2.5), the
+cone property of the installed rows (§2.9, from the run's own footprint), arena growth and `Rep` of the state
+extended by the checked entry. -/
 theorem check_block_reply_safe_run {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
@@ -3528,11 +3621,13 @@ theorem check_block_reply_safe_run {reply : env.Environment → DeclMapReply}
       Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs ∧
       (∀ r ∈ rs, Model.ReservedOK (Model.logical k.entries) r) ∧
       Model.BlockLayoutPos (Model.logical k.entries) b syn rs ∧
-      (∀ (P : Model.Pred) (ν : Model.Renaming),
+      (Model.RowRefsClosed (Model.cone sp k.entries (.inductive b.params b.types) rs) →
+        ∀ (P : Model.Pred) (ν : Model.Renaming),
         Model.Hosts P ν (Model.cone sp k.entries (.inductive b.params b.types) rs) → Model.RecStable ν rs →
         (∀ r ∈ rs, (r.rename ν).name ∉ P.rows.map (·.name)) →
         Nonempty (Model.BlockEv P (b.rename ν)
           ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν))) ∧
+      Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨(.inductive b.params b.types), rs, true, sp⟩] } g' ctr := by
   sorry
@@ -3546,13 +3641,28 @@ theorem safe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {syn : Model.
     (hfresh : Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs)
     (hres : ∀ r ∈ rs, Model.ReservedOK (Model.logical k.entries) r)
     (hpos : Model.BlockLayoutPos (Model.logical k.entries) b syn rs)
-    (hev : (∀ (P : Model.Pred) (ν : Model.Renaming),
+    (hev : (Model.RowRefsClosed (Model.cone sp k.entries (.inductive b.params b.types) rs) →
+        ∀ (P : Model.Pred) (ν : Model.Renaming),
         Model.Hosts P ν (Model.cone sp k.entries (.inductive b.params b.types) rs) → Model.RecStable ν rs →
         (∀ r ∈ rs, (r.rename ν).name ∉ P.rows.map (·.name)) →
         Nonempty (Model.BlockEv P (b.rename ν)
           ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν)))) :
     Model.RowsOf k.entries (.inductive b.params b.types) rs ∧ Model.Checks sp k.entries (.inductive b.params b.types) rs := by
-  sorry
+  have hnotUnsafe : b.isUnsafe = false :=
+    List.any_eq_false.mpr fun t ht hunsafe => by
+      have h := List.all_eq_true.mp hsafe t ht
+      simp [hunsafe] at h
+  constructor
+  · change Model.BlockRows (Model.logical k.entries) (Model.flaggedNames k.entries) b rs
+    exact ⟨hfresh, hres, by
+      rw [hnotUnsafe]
+      exact ⟨syn, hpos⟩⟩
+  · intro hclosed P ν hhost hstable
+    change Nonempty (Model.BlockCheckEv P (b.rename ν) (rs.map (·.rename ν)))
+    refine ⟨fun _ hnames => ?_⟩
+    let ev := Classical.choice (hev hclosed P ν hhost hstable
+      (fun r hr => hnames _ (List.mem_map_of_mem hr)))
+    exact ⟨_, ⟨Model.blockLayoutPos_hosts (sp := sp) hpos P ν hhost hstable⟩, ev⟩
 
 /-- m3-inductive §2.6: an accepted `check_block` on a safe block (every former and constructor safe) runs the
 stages S0–S7 (flat route) or S0, S1, N1–N6, S7 (nested route) of §2.2 under the intra-call invariant of §2.4, and
@@ -3576,11 +3686,10 @@ theorem check_block_reply_safe_ok {reply : env.Environment → DeclMapReply}
       Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
-  obtain ⟨rs, sp, syn, g', hsp, hcov, hfresh, hres, hpos, hev, hext, hrep'⟩ :=
+  obtain ⟨rs, sp, syn, g', hsp, -, hfresh, hres, hpos, hev, hcone, hext, hrep'⟩ :=
     check_block_reply_safe_run hrep hinv hwf hhdr hden hidC hsafe hreply hrun
   obtain ⟨hrows, hchecks⟩ := safe_block_rows_checks hsafe hfresh hres hpos hev
-  exact ⟨rs, sp, g', hsp, hrows, hchecks,
-    add_typed_refs_in_cone hrep hinv hwf hhdr hden hsafe hreply hrun hrows hcov hchecks, hext, hrep'⟩
+  exact ⟨rs, sp, g', hsp, hrows, hchecks, hcone, hext, hrep'⟩
 
 /-- Body-level §1 ↔ §2 contract on acceptance (both `Arc::get_mut` branches of `save_decls`):
 `addTypedReply` validates all type and constructor handles via `into_decl`, installs `rs`,
@@ -4238,7 +4347,61 @@ theorem declare_quotient_arm_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  unfold declareInnerReply at hcall
+  simp only [hid, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨encoded, hencoded, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨tag, htag, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨signature, hsignature, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases signature with
+  | Err err =>
+    obtain ⟨rfl, rfl⟩ := Result.ok_injective hcall
+    exact ⟨ArenasExtend.refl _, (fun h => by cases h), fun _ _ => IndFailCore.of_rep hrep⟩
+  | Ok rawRow =>
+    let kind := quotKindOfRaw qk
+    let text : String := match kind with
+      | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"
+    have hencodedText : encoded = toStr text := by
+      cases qk <;> exact (Result.ok_injective hencoded).symm
+    have hfits : text.toByteArray.size ≤ U32.max := by
+      apply lit_fits
+      cases qk <;> dsimp [text, kind, quotKindOfRaw] <;> decide +kernel
+    have htagText : tag = text := stringOfStr_toStr hfits (by
+      change StdModel.stringOfStr encoded = .ok tag at htag
+      rwa [hencodedText] at htag)
+    have hascii : ∀ c ∈ text.toList, c.toNat < 128 := by
+      have all : (text.toList.all fun c => decide (c.toNat < 128)) = true := by
+        cases qk <;> dsimp [text, kind, quotKindOfRaw] <;> decide +kernel
+      simpa only [List.all_eq_true, decide_eq_true_eq] using all
+    have htext : strToUTF8? encoded = some text := by
+      rw [hencodedText]
+      apply strToUTF8_of_bytes
+      unfold bv
+      rw [toStr_ascii hfits hascii, sbv_ascii hascii]
+    obtain ⟨modelSig, hden, hsig, hn, hkind, hu, hp, hidentity⟩ :=
+      into_decl_denotes hrep.2.2.1.core hsignature
+    obtain ⟨⟨res, mid⟩, hquot, hfin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨hext, hok, herr⟩ :=
+      quotient_declare_sim hrep hinv hstdQuot hsig hn (hkind.trans (congrArg env.Kind.Quot htagText))
+        ⟨hu, hp⟩ (by cases qk <;> exact htext) hidentity hquot
+    cases res with
+    | Ok u =>
+      cases u
+      change parse.Input.finish_package mid (.Ok ()) = Result.ok (result, s₁) at hfin
+      obtain ⟨hname, sp, rs, g', hsp, hrows, hchecks, hrep'⟩ := hok rfl
+      obtain ⟨rfl, hcount, -, -, -, -, -, -, hRep⟩ :=
+        finish_package_frame (s₀ := s)
+          (k := { k with entries := k.entries ++ [⟨.quotient modelSig kind, rs, true, sp⟩] })
+          (g := g') (ctr := ctr) hfin
+      refine ⟨by rw [hcount rfl]; exact hext, fun _ => ?_, fun _ h => by cases h⟩
+      exact ⟨.quotient modelSig kind, _, g', ⟨hden, rfl⟩,
+        (fun _ _ h => by cases h; exact hname),
+        .declareNow hrep.2.1 trivial hsp hrows hchecks (fun _ _ h => by cases h), hRep hrep'⟩
+    | Err err =>
+      change parse.Input.finish_package mid (.Err err) = Result.ok (result, s₁) at hfin
+      obtain ⟨rfl, -, -, -, -, -, -, hIF, -⟩ :=
+        finish_package_frame (s₀ := s) (k := k) (g := g) (ctr := ctr) hfin
+      have fail := hIF (herr err rfl)
+      exact ⟨fail.2.1, (fun h => by cases h), fun _ _ => fail⟩
 
 /-- m1a §6.3, m3-inductive §1.2 step 7: a mutual definition block is installed by `mutual_definition_block` (`mutual_definition_block_sim`). -/
 theorem declare_mutual_arm_sim {reply : env.Environment → DeclMapReply}
@@ -4254,7 +4417,14 @@ theorem declare_mutual_arm_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  unfold declareInnerReply at hcall
+  simp only [hid, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨hext, hok, herr⟩ := mutual_definition_block_sim hrep hinv rfl hcall
+  refine ⟨hext, fun hr => ?_, herr⟩
+  obtain ⟨members, sp, rs, g', hden, hsp, hrows, hchecks, hrep'⟩ := hok hr
+  exact ⟨.mutualDefs members (safetyOfRaw sf), _, g', ⟨hden, rfl⟩,
+    (fun sig qk h => by cases h),
+    .declareNow hrep.2.1 trivial hsp hrows hchecks (fun np ts h => by cases h), hrep'⟩
 
 /-- m3-inductive §1.1–1.2 step 7: an inductive block is checked and installed by `add_typed` (the §1 ↔ §2
 contract `inductive_add_typed_body_ok` / `inductive_add_typed_body_err`) and closed by `finish_package`
