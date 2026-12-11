@@ -4,6 +4,11 @@ import Layered.Stateful.Flush
 import Layered.Check.WriterDecodes
 import Model.Module.Dag
 import LeapRefinement.Image.Writer
+import LeapRefinement.Image.VisitAgree
+import LeapRefinement.Image.MappedLookup
+import Layered.Check.Iter
+import Layered.Check.ParseSoundness
+import LeapRefinement.Image.FreezeThaw
 import LeapRefinement.Host.Transfer.Exclusive
 
 /-!
@@ -15,8 +20,8 @@ in `Kernel.Funs`:
 1. ABI decoding helpers for M6 module/artifact structures (`digestOfArray`, `provenanceOfRaw`,
    `DenotesModuleArg`).
 2. Relation extensions (§5.1): `RepPacked` (flat-aware `PackedNameKeysOK` / `PackedTermsPhysOK`
-   with `FlatBaseOK` / `FlatMapOK` / `SingleBaseImage` / `BaseImageOK` / `OwnerMapOK` /
-   `HintIndexOK`), `RepViews` (tying all 23 fields of `ModuleViews` + `OwnerMap` +
+   with `FlatBaseOK` / `FlatMapOK` / `SingleBaseImage` / `ExtendingBaseOK` / `OwnerMapOK` /
+   `HintIndexOK` / `HintChainsOK`), `RepViews` (tying all 23 fields of `ModuleViews` + `OwnerMap` +
    `MappedArtifactRows` to `KM`, with step-level `EqRoutePreserved`), `MarkOKM` / `RepMarksM`,
    `RepM` / `RepMFailed`, `IsEqName` / `QuotEqName` / `QuotEqNameM6`, structural `RepFrozen`,
    and `rep_to_repM`.
@@ -276,21 +281,29 @@ structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
 /-! ### 2. Relation extensions (`RepPacked`, `RepViews`, `RepM`, `RepMFailed`, `RepFrozen`) -/
 
 /-- Flat-backed `storage.Map K V` well-formedness (`storage.rs`, `storage/producer.rs`):
-when a flat backing `fa` is present, its entry base satisfies `FlatBaseOK`, its keys are distinct,
-unshadowed lookups agree with `fa.entries`, and every lookup returns. -/
+when a flat backing `fa` is present, its entry base satisfies `FlatBaseOK`, unshadowed lookups
+follow first-match semantics on `fa.entries` (matching `DISPLAY_TABLE` and `LEVEL_TABLE`
+`firstIndex` when `unique = false`, and distinct keys for `name_intern` and `decls` when
+`unique = true`), and every lookup returns. -/
 structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
-    (lookup : storage.Map K V → K → Result (Option V)) (m : storage.Map K V) : Prop where
+    (lookup : storage.Map K V → K → Result (Option V)) (m : storage.Map K V)
+    (unique : Bool := false) : Prop where
   flatOK : ∀ fa, m.flat = some fa →
     FlatBaseOK inst fa.entries ∧
     ∃ entries : List (K × V),
       entries.length = fa.entries.len.val ∧
       (∀ (i : Usize) (hi : i.val < entries.length),
         storage.Base.get inst fa.entries i = .ok (some (entries[i.val]'hi))) ∧
-      (entries.map Prod.fst).Nodup ∧
-      (∀ k v, (k, v) ∈ entries →
+      (if unique then (entries.map Prod.fst).Nodup else True) ∧
+      (∀ (i : Nat) (hi : i < entries.length),
+        (∀ j (hj : j < i), (entries[j]'(by omega)).1 ≠ (entries[i]'hi).1) →
+        KernelModel.FiniteMap.lookup m.«local».contents (entries[i]'hi).1 = none →
+        KernelModel.FiniteMap.lookup m.removed.map.contents (entries[i]'hi).1 = none →
+        lookup m (entries[i]'hi).1 = .ok (some (entries[i]'hi).2)) ∧
+      (∀ k, (∀ v, (k, v) ∉ entries) →
         KernelModel.FiniteMap.lookup m.«local».contents k = none →
         KernelModel.FiniteMap.lookup m.removed.map.contents k = none →
-        lookup m k = .ok (some v))
+        lookup m k = .ok none)
   total : ∀ k, ∃ o, lookup m k = .ok o
 
 /-- Mapped `OwnerMap` well-formedness (`storage/packed.rs`): lookups through any mapped base
@@ -346,35 +359,56 @@ theorem PackedNameKeysOK.keyDisplayOK {ev : env.Environment} (h : PackedNameKeys
     ∃ d, keyDisplay ev nk = .ok (some d) ∧ arenaCell ev.names i = some d :=
   h.keys.tables.2.2.2.2.2.2.2.2 i nk hi hc
 
-/-- Flat-aware terms/levels invariant of `RepPacked`: `u.levels` has root `.Zero` and valid level references,
-every packed term cell `< termLen t.scope` decodes cleanly, and every string literal in
-`t.scope.strs` is valid UTF-8 (`snapshot/decode.rs:132`). -/
+/-- Flat-aware terms/levels invariant of `RepPacked` (`stateful-layer-m6.md` §5.1 / §5.2 I):
+carries the flat-aware `TermsPhysOK` (`StoreOK` with `TermStoreOK`/`CellMetaOK`/`FreeNamesOK`/
+`TermStoreWF` bounds, `LevelArenaWF`, and `InstOK`), level-map agreement, and UTF-8 validity of
+every string literal in `t.scope.strs` (`snapshot/decode.rs:132`). -/
 structure PackedTermsPhysOK (t : term.Terms) : Prop where
-  levelsPos : 0 < arenaLen t.u.levels
-  levelZero : arenaCell t.u.levels 0 = some .Zero
-  levelsOK : ∀ i : Nat, i < arenaLen t.u.levels → (arenaCell t.u.levels i).isSome
+  phys : TermsPhysOK t
   levelMapOK : ∀ (u : level_ast.Univ) (id : U32),
     lookupLevelMap t.u.map.base u = .ok (some id) →
     id.val < arenaLen t.u.levels ∧ arenaCell t.u.levels id.val = some u
-  termsOK : ∀ i : Nat, i < termLen t.scope → (termCell t.scope i).isSome
   strsUtf8 : ∀ (i : Nat) (str : alloc.sync.Arc String),
     arenaCell t.scope.strs i = some str →
     ∃ bs v, alloc.string.String.as_bytes str = .ok bs ∧
       alloc.slice.Slice.to_vec core.clone.CloneU8 bs = .ok v ∧
       alloc.string.String.from_utf8 v = .ok (.Ok str)
 
-/-- Single-base-image coherence (`snapshot/encode.rs:40-59`): every flat-backed base, map, and
-hint index in `s` shares at most one backing `flat.Image` `baseImg` (so `shared_base_image`
-never copies from a mismatched image regardless of `Arc::ptr_eq`). -/
-def SingleBaseImage (s : parse.Input) (baseImg : Option flat.Image) : Prop :=
+theorem PackedTermsPhysOK.levelZero {t : term.Terms} (h : PackedTermsPhysOK t) :
+    arenaCell t.u.levels 0 = some .Zero :=
+  h.phys.levels.zeroAt0
+
+theorem PackedTermsPhysOK.levelsPos {t : term.Terms} (h : PackedTermsPhysOK t) :
+    0 < arenaLen t.u.levels :=
+  h.phys.levels.mem.some_lt h.phys.levels.zeroAt0
+
+theorem PackedTermsPhysOK.levelsOK {t : term.Terms} (h : PackedTermsPhysOK t) :
+    ∀ i : Nat, i < arenaLen t.u.levels → (arenaCell t.u.levels i).isSome :=
+  fun i hi => Option.isSome_iff_exists.mpr (h.phys.levels.mem.cells i hi)
+
+theorem PackedTermsPhysOK.termsOK {t : term.Terms} (h : PackedTermsPhysOK t) :
+    ∀ i : Nat, i < termLen t.scope → (termCell t.scope i).isSome := by
+  intro i hi
+  have hle := h.phys.store.terms.store.packedBound
+  have hlt : i < 2 ^ UScalarTy.U32.numBits := by
+    have : U32.max < 2 ^ UScalarTy.U32.numBits := by simp [U32.max, U32.numBits, UScalarTy.numBits]
+    unfold termLen at hi
+    omega
+  let e : U32 := UScalar.ofNatCore i hlt
+  obtain ⟨raw, hraw⟩ := h.phys.store.terms.decodes e (by simpa [e] using hi)
+  obtain ⟨node, hnode⟩ := Layered.Terms.rawTermDenotes_cell hraw
+  exact Option.isSome_iff_exists.mpr ⟨node, by simpa [e] using hnode⟩
+
+/-- Single-base-image coherence (`snapshot/encode.rs:40-59`, `storage.rs:106-127`): every
+image-backed page cache and packed hint index in `s` comes from the unique backing `flat.Image`
+`baseImg` (so `baseImg = none` allows both unsealed in-memory bases and sealed chunked bases with
+`pages = none` produced by `freeze`/`thaw`, and `shared_base_image` never copies from a mismatched
+image regardless of `Arc::ptr_eq`). -/
+def SingleBaseImage (s : parse.Input) (baseImg : Option (alloc.sync.Arc flat.Image)) : Prop :=
   let baseMatches {T : Type} (b : storage.Base T) : Prop :=
-    match baseImg with
-    | none => b.flat = none
-    | some img => ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → pg.cache.image = img
+    ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image
   let mapMatches {K V : Type} (m : storage.Map K V) : Prop :=
-    match baseImg with
-    | none => m.flat = none
-    | some img => ∀ fa, m.flat = some fa → baseMatches fa.entries
+    ∀ fa, m.flat = some fa → baseMatches fa.entries
   baseMatches s.t.scope.packed.base ∧
   baseMatches s.t.scope.extra.base ∧
   baseMatches s.t.scope.level_args.base ∧
@@ -389,81 +423,7 @@ def SingleBaseImage (s : parse.Input) (baseImg : Option flat.Image) : Prop :=
   mapMatches s.env.name_map ∧
   mapMatches s.env.name_intern ∧
   mapMatches s.env.decls ∧
-  match baseImg with
-  | none => s.t.scope.hints.packed = none
-  | some img => ∀ hi, s.t.scope.hints.packed = some hi → hi.image = img
-
-/-- Base-image coherence for the `shared_base_image = some img` extending path
-(`snapshot/encode.rs:228-601`): `img` has all 20 format-v10 sections, its sealed prefix matches
-`s`'s flat bases, its `DECLS` keys are strictly ascending, and its index/hash/hint/free sections
-(`HINTS`, `HINT_TABLE`, `LEVEL_TABLE`, `NAME_TABLE`, `DISPLAY_TABLE`, `DECL_INDEX`, `FREE_NAMES`,
-`FREE_BOUNDS`) are valid for `s`'s sealed prefix. -/
-structure BaseImageOK (img : flat.Image) (s : parse.Input) : Prop where
-  sectionsLen : img.sections.val.length = 20
-  packedLe : ∃ n, flat.Image.records img flat.PACKED_NODES = .ok n ∧ n.val ≤ arenaLen s.t.scope.packed
-  extraLe : ∃ n, flat.Image.records img flat.EXTRA = .ok n ∧ n.val ≤ arenaLen s.t.scope.extra
-  levelArgsLe : ∃ n, flat.Image.records img flat.LEVEL_ARGS = .ok n ∧ n.val ≤ arenaLen s.t.scope.level_args
-  wideMasksLe : ∃ n, flat.Image.records img flat.WIDE_MASKS = .ok n ∧ n.val ≤ arenaLen s.t.scope.wide_masks
-  natsLe : ∃ n, flat.Image.records img flat.NATS = .ok n ∧ n.val ≤ arenaLen s.t.scope.nats
-  strsLe : ∃ n, flat.Image.records img flat.STRS = .ok n ∧ n.val ≤ arenaLen s.t.scope.strs
-  levelsLe : ∃ n, flat.Image.records img flat.LEVELS = .ok n ∧ n.val ≤ arenaLen s.t.u.levels
-  namesLe : ∃ n, flat.Image.records img flat.NAMES = .ok n ∧ n.val ≤ arenaLen s.env.names
-  declsSorted : ∃ n, flat.Image.records img flat.DECLS = .ok n ∧
-    ∀ (i j : Usize) (k₁ k₂ : U32) (d₁ d₂ : alloc.sync.Arc env.Decl),
-      i.val < j.val → j.val < n.val →
-      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img i = .ok (k₁, d₁) →
-      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img j = .ok (k₂, d₂) →
-      k₁.val < k₂.val
-  freeNamesOK : ∃ fn, flat.Image.u32s img flat.FREE_NAMES = .ok fn
-  freeBoundsOK : ∃ nP fb,
-    flat.Image.records img flat.PACKED_NODES = .ok nP ∧
-    flat.Image.u32s img flat.FREE_BOUNDS = .ok fb ∧
-    fb.val.length % 2 = 0 ∧
-    (∀ p q, 2 * p + 1 < fb.val.length → 2 * q + 1 < fb.val.length → p < q →
-      ∀ id₁ id₂, fb.val[2 * p]? = some id₁ → fb.val[2 * q]? = some id₂ → id₁.val < id₂.val) ∧
-    (∀ p id bnd, fb.val[2 * p]? = some id → fb.val[2 * p + 1]? = some bnd →
-      id.val < nP.val ∧
-      scope_backend.Storage.free_bound_lookup s.t.scope id = .ok (some bnd)) ∧
-    (∀ id : U32, id.val < nP.val →
-      ∀ bnd, scope_backend.Storage.free_bound_lookup s.t.scope id = .ok (some bnd) →
-      bnd.val ≥ scope_backend.FREE_SAT.val →
-      ∃ p, fb.val[2 * p]? = some id ∧ fb.val[2 * p + 1]? = some bnd)
-  hintsOK : ∃ hi, hint_index.HintIndex.new img = .ok hi ∧
-    hi.nodes.val ≤ termLen s.t.scope ∧ hi.names.val ≤ arenaLen s.env.names ∧
-    (∃ hs, flat.Image.u32s img flat.HINTS = .ok hs) ∧
-    (∃ ht, flat.Image.u32s img flat.HINT_TABLE = .ok ht)
-  tablesOK :
-    (∃ hs tbl nL,
-      flat.Image.records img flat.LEVELS = .ok nL ∧
-      storage.packed.HashSlots.new img flat.LEVEL_TABLE = .ok hs ∧
-      flat.Image.u64s img flat.LEVEL_TABLE = .ok tbl ∧
-      ∀ total : Usize, nL.val ≤ total.val →
-        ∃ hashes, snapshot.encode.hashes_from_base_table tbl nL total = .ok hashes ∧
-          ∀ i : Nat, i < nL.val → ∀ u h,
-            arenaCell s.t.u.levels i = some u →
-            level_ast.Univ.Insts.Leap_kernelStorageStableHash.stable_hash u = .ok h →
-            hashes.val[i]? = some h) ∧
-    (∃ hs tbl nN,
-      flat.Image.records img flat.NAMES = .ok nN ∧
-      storage.packed.HashSlots.new img flat.NAME_TABLE = .ok hs ∧
-      flat.Image.u64s img flat.NAME_TABLE = .ok tbl ∧
-      ∀ total : Usize, nN.val ≤ total.val →
-        ∃ hashes, snapshot.encode.hashes_from_base_table tbl nN total = .ok hashes ∧
-          ∀ i : Nat, i < nN.val → ∀ nk h,
-            arenaCell s.env.name_keys i = some nk →
-            env.NameKey.Insts.Leap_kernelStorageStableHash.stable_hash nk = .ok h →
-            hashes.val[i]? = some h) ∧
-    (∃ hs tbl nN,
-      flat.Image.records img flat.NAMES = .ok nN ∧
-      storage.packed.HashSlots.new img flat.DISPLAY_TABLE = .ok hs ∧
-      flat.Image.u64s img flat.DISPLAY_TABLE = .ok tbl ∧
-      ∀ total : Usize, nN.val ≤ total.val →
-        ∃ hashes, snapshot.encode.hashes_from_base_table tbl nN total = .ok hashes ∧
-          ∀ i : Nat, i < nN.val → ∀ nm h,
-            arenaCell s.env.names i = some nm →
-            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash nm = .ok h →
-            hashes.val[i]? = some h) ∧
-    (∃ di, storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di)
+  ∀ hi, s.t.scope.hints.packed = some hi → baseImg = some hi.image
 
 /-- The arenas of a packed input have representable lengths: a loaded image's counts fit, and every
 push checks its room. -/
@@ -480,9 +440,11 @@ structure ArenasBounded (s : parse.Input) : Prop where
   nameKeys : arenaLen s.env.name_keys ≤ Usize.max
 
 /-- Packed / flat-backed physical invariant generalizing `InputUnpacked` (`stateful-layer-m6.md`
-§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK`, bounds the arenas' lengths, covers flat-backed `storage::Base` across all 10 storage arenas,
+§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK` (embedding `TermsPhysOK`),
+bounds the arenas' lengths, covers flat-backed `storage::Base` across all 10 storage arenas,
 flat-backed `storage::Map` across `u.map`, `name_map`, `name_intern`, and `decls`, single-base-
-image coherence (`SingleBaseImage` + `BaseImageOK`), `OwnerMapOK`, and `HintIndexOK`. -/
+image coherence (`SingleBaseImage` + `ExtendingBaseOK`), `OwnerMapOK`, `HintIndexOK`, and
+`HintChainsOK`. -/
 structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
   envRows : EnvRows s.env rows
   keys : PackedNameKeysOK s.env
@@ -509,17 +471,18 @@ structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wh
   namesBase : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names.base
   nameKeysBase : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord s.env.name_keys.base
   levelMapFlat : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
-    lookupLevelMap s.t.u.map.base
+    lookupLevelMap s.t.u.map.base false
   nameMapFlat : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
-    (fun m k => lookupStrU32 m k) s.env.name_map
+    (fun m k => lookupStrU32 m k) s.env.name_map false
   nameInternFlat : FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord
-    lookupNameKeyMap s.env.name_intern
+    lookupNameKeyMap s.env.name_intern true
   declsFlat : FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
-    lookupDeclInMap s.env.decls
+    lookupDeclInMap s.env.decls true
   baseCoherence : ∃ baseImg, SingleBaseImage s baseImg ∧
-    ∀ img, baseImg = some img → BaseImageOK img s
+    ∀ img, baseImg = some img → Layered.Check.ExtendingBaseOK s img
   ownerMapOK : OwnerMapOK s.views.owners
   hintsOK : HintIndexOK s.t.scope.hints s.t.scope s.env.names
+  hintChains : Layered.Check.HintChainsOK s.t.scope
 
 /-- Structural copy placement relation (`views.rs:736-797`): relates a display name `d` to an
 installed/minted copy `a` obtained by zero or more `_leap_copy.k` markers and/or preserving string
@@ -539,6 +502,94 @@ def WriterFixedCopyDisplay (s : parse.Input) (k : Model.KM) (modIdx : Model.ModI
   ∀ h d cn, rows h = some d → DenotesName s h cn → k.ownerOf cn = some modIdx →
     ∀ fn ∈ Model.fixedNames, Model.IsCopyOf fn cn →
       ∃ disp, lookupModU32 s.views.copy_of h = .ok (some disp) ∧ DenotesName s disp fn
+
+/-- Certified artifact-entry coupling shared by `RepViews.artifactsMatch` and
+`RepViewsPrePublish.artifactsMatch` (`stateful-layer-m6.md` §5.1 / §5.2 I): ties a raw
+`parse.artifact.Installed` to `art : Model.Installed`, including range lookups, certified
+`MappedArtifactRows.encoded_tables` decoding (`decodeArtifactTables`) agreeing with `declaration`
+lookups, and closed non-polymorphic levels (`LevelClosedA`). -/
+def InstalledArtifactMatches (s : parse.Input) (rawArt : parse.artifact.Installed)
+    (art : Model.Installed) : Prop :=
+  strToUTF8? rawArt.«name» = some art.name ∧
+  digestOfArray rawArt.hash = art.hash ∧
+  digestOfArray rawArt.toolchain = art.toolchain ∧
+  provenanceOfRaw rawArt.provenance = art.provenance ∧
+  rawArt.direct.val.map (fun x => UInt32.ofNat x.val) = art.direct ∧
+  (∃ cnt, storage.packed.MappedArtifactRows.declaration_count rawArt.rows = .ok cnt ∧
+    cnt.val = art.rows.length ∧
+    (∀ (i : Usize) (nm : Model.Name), i.val < art.rows.length →
+      art.rows[i.val]? = some nm →
+      ∃ h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) ∧
+        DenotesName s h nm) ∧
+    (∀ (i : Usize) h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) →
+      ∃ nm, art.rows[i.val]? = some nm ∧ DenotesName s h nm ∧ h.val < arenaLen s.env.names) ∧
+    (∀ (i : Usize) h, storage.packed.MappedArtifactRows.name rawArt.rows i = .ok (some h) →
+      h.val < arenaLen s.env.names) ∧
+    (∀ (i : Usize) h poly, storage.packed.MappedArtifactRows.level rawArt.rows i = .ok (some (h, poly)) →
+      h.val < arenaLen s.t.u.levels)) ∧
+  ∃ tblBytes names levels terms bootRows,
+    storage.packed.MappedArtifactRows.encoded_tables rawArt.rows = .ok tblBytes ∧
+    Leap.Image.decodeArtifactTables (arenaLen s.env.names)
+      (Layered.Check.u8ListToUInt8 tblBytes.val) =
+      some (names, levels, terms, bootRows) ∧
+    bootRows.length = art.rows.length ∧
+    (∀ (r : Nat) (hr : r < bootRows.length) (ru : Usize), ru.val = r →
+      ∃ h : U32, storage.packed.MappedArtifactRows.declaration rawArt.rows ru = .ok (some h) ∧
+        h.val = (bootRows[r]'hr).name) ∧
+    (∀ e ∈ levels, e.2 = 0 →
+      ∃ l : U32, l.val = e.1 ∧ Layered.Terms.LevelClosedA (arenaCell s.t.u.levels) l)
+
+/-- `decodeArtifactTables` is monotone in its name-arena length bound (`Image/WriterRows.lean`),
+so interning names never disturbs `InstalledArtifactMatches`. -/
+theorem decodeArtifactTables_mono {n n' : Nat} {bs : List UInt8}
+    {x : List Nat × List (Nat × Nat) × List Nat × List Leap.Image.BootRow}
+    (hle : n ≤ n') (h : Leap.Image.decodeArtifactTables n bs = some x) :
+    Leap.Image.decodeArtifactTables n' bs = some x := by
+  have readIdMono : ∀ {s : List UInt8} {p : Nat × List UInt8},
+      (Leap.Image.readId n).run s = some p → (Leap.Image.readId n').run s = some p := by
+    intro s p hid
+    unfold Leap.Image.readId at hid ⊢
+    simp only [StateT.run_bind, Option.bind_eq_bind] at hid ⊢
+    obtain ⟨q, hq, hid⟩ := Option.bind_eq_some_iff.mp hid
+    rw [hq, Option.bind_some]
+    split at hid
+    · cases hid
+    · rename_i hlt
+      rw [ite_eq_right (show ¬ q.1 ≥ n' by omega)]
+      exact hid
+  have readRowMono : ∀ {s : List UInt8} {p : Leap.Image.BootRow × List UInt8},
+      (Leap.Image.readRow n).run s = some p → (Leap.Image.readRow n').run s = some p := by
+    intro s p hrow
+    unfold Leap.Image.readRow at hrow ⊢
+    simp only [StateT.run_bind, Option.bind_eq_bind] at hrow ⊢
+    obtain ⟨q1, hq1, hrow⟩ := Option.bind_eq_some_iff.mp hrow
+    obtain ⟨q2, hq2, hrow⟩ := Option.bind_eq_some_iff.mp hrow
+    rw [readIdMono hq1, Option.bind_some, readIdMono hq2, Option.bind_some]
+    exact hrow
+  have mapMMono : ∀ (xs : List Nat) {s : List UInt8} {p : List Leap.Image.BootRow × List UInt8},
+      (xs.mapM (fun _ => Leap.Image.readRow n)).run s = some p →
+      (xs.mapM (fun _ => Leap.Image.readRow n')).run s = some p := by
+    intro xs
+    induction xs with
+    | nil => intro _ _ hm; exact hm
+    | cons _ tl ih =>
+      intro s p hm
+      simp only [List.mapM_cons, StateT.run_bind, Option.bind_eq_bind] at hm ⊢
+      obtain ⟨q1, hq1, hm⟩ := Option.bind_eq_some_iff.mp hm
+      obtain ⟨q2, hq2, hm⟩ := Option.bind_eq_some_iff.mp hm
+      rw [readRowMono hq1, Option.bind_some, ih hq2, Option.bind_some]
+      exact hm
+  unfold Leap.Image.decodeArtifactTables at h ⊢
+  simp only [StateT.run_bind, Option.bind_eq_bind] at h ⊢
+  obtain ⟨⟨v, rest⟩, hgo, htail⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨q1, hq1, hgo⟩ := Option.bind_eq_some_iff.mp hgo
+  obtain ⟨q2, hq2, hgo⟩ := Option.bind_eq_some_iff.mp hgo
+  obtain ⟨q3, hq3, hgo⟩ := Option.bind_eq_some_iff.mp hgo
+  obtain ⟨q4, hq4, hgo⟩ := Option.bind_eq_some_iff.mp hgo
+  obtain ⟨q5, hq5, hgo⟩ := Option.bind_eq_some_iff.mp hgo
+  rw [hq1, Option.bind_some, hq2, Option.bind_some, hq3, Option.bind_some, hq4, Option.bind_some,
+    mapMMono _ hq5, Option.bind_some, hgo, Option.bind_some]
+  exact htail
 
 /-- Full view-layer simulation invariant replacing `ViewsIdle` (`stateful-layer-m6.md` §5.1):
 ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
@@ -563,27 +614,13 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
       (o.isSome ↔ (k.artifactOf (UInt32.ofNat idx.val)).isSome) ∧
       ∀ (rawArt : parse.artifact.Installed) (art : Model.Installed),
         o = some rawArt → k.artifactOf (UInt32.ofNat idx.val) = some art →
-          strToUTF8? rawArt.«name» = some art.name ∧
-          digestOfArray rawArt.hash = art.hash ∧
-          digestOfArray rawArt.toolchain = art.toolchain ∧
-          provenanceOfRaw rawArt.provenance = art.provenance ∧
-          rawArt.direct.val.map (fun x => UInt32.ofNat x.val) = art.direct ∧
-          ∃ cnt, storage.packed.MappedArtifactRows.declaration_count rawArt.rows = .ok cnt ∧
-            cnt.val = art.rows.length ∧
-            (∀ (i : Usize) (nm : Model.Name), i.val < art.rows.length →
-              art.rows[i.val]? = some nm →
-              ∃ h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) ∧
-                DenotesName s h nm) ∧
-            (∀ (i : Usize) h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) →
-              ∃ nm, art.rows[i.val]? = some nm ∧ DenotesName s h nm ∧ h.val < arenaLen s.env.names) ∧
-            (∀ (i : Usize) h, storage.packed.MappedArtifactRows.name rawArt.rows i = .ok (some h) →
-              h.val < arenaLen s.env.names) ∧
-            (∀ (i : Usize) h poly, storage.packed.MappedArtifactRows.level rawArt.rows i = .ok (some (h, poly)) →
-              h.val < arenaLen s.t.u.levels)
+          InstalledArtifactMatches s rawArt art
   registryMatch :
     s.views.names.len = s.views.closures.len ∧
     s.views.parents.len = s.views.closures.len ∧
     s.views.identities.len = s.views.closures.len ∧
+    s.views.artifacts.len.val = k.artifacts.length ∧
+    s.views.modules.len.val = k.artifacts.length + (if k.view.isSome then 1 else 0) ∧
     (∀ idx : U32,
       (∃ ord : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
         ord.val < s.views.closures.len.val) ↔
@@ -886,25 +923,63 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
   nameKeys : BaseMatchesArena env.NameKey.Insts.Leap_kernelStoragePageRecord
     fr.name_keys s₀.env.name_keys
   levelMap : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
-    lookupLevelMap fr.level_map ∧
+    lookupLevelMap fr.level_map false ∧
     ∀ u id, lookupLevelMap fr.level_map u = .ok (some id) →
       id.val < fr.levels.len.val ∧
       storage.Base.get level_ast.Univ.Insts.Leap_kernelStoragePageRecord fr.levels
         ⟨BitVec.ofNat System.Platform.numBits id.val⟩ = .ok (some u)
   nameMap : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
-    lookupStrU32 fr.name_map ∧
+    lookupStrU32 fr.name_map false ∧
     ∀ nm, lookupStrU32 fr.name_map nm = lookupStrU32 s₀.env.name_map nm
   nameIntern : FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord
-    lookupNameKeyMap fr.name_intern ∧
+    lookupNameKeyMap fr.name_intern true ∧
     ∀ nk, lookupNameKeyMap fr.name_intern nk = lookupNameKeyMap s₀.env.name_intern nk
   declsMatch : ∃ rows : U32 → Option env.Decl,
-    FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap fr.decls ∧
+    FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap fr.decls true ∧
     (∀ n, lookupDeclInMap fr.decls n = .ok (rows n)) ∧
+    (∀ n, lookupDeclInMap fr.decls n = lookupDeclInMap s₀.env.decls n) ∧
+    fr.decls.len = s₀.env.decls.len ∧
+    (∀ h raw, rows h = some raw → raw.«name» = h) ∧
     QuotKindValid rows ∧
     (∀ r ∈ k.effectiveRows, ∃ h raw, rows h = some raw ∧ DenotesRow s₀ raw r) ∧
     (∀ h raw, rows h = some raw → ∃ r ∈ k.effectiveRows, DenotesRow s₀ raw r) ∧
     RepViews { s₀ with views := fr.views } k rows ∧
     OwnerMapOK fr.views.owners
+  viewsShared : parse.views.ModuleViews.share fr.views = .ok fr.views
+  undoClear :
+    fr.name_map.undo = none ∧
+    fr.name_intern.undo = none ∧
+    fr.decls.undo = none ∧
+    fr.views.modules.undo = none ∧
+    fr.views.ordinals_by_name.undo = none ∧
+    fr.views.artifacts.undo = none ∧
+    fr.views.copies.undo = none ∧
+    fr.views.copy_of.undo = none ∧
+    fr.views.owners.undo = none
+  freeNames : ∀ v idx,
+    Layered.Terms.CacheHas fr.storage.free_names v 0#u32 0#u32 idx ↔
+      termCell s₀.t.scope idx.val = some (.Free v)
+  baseCoherence : ∃ baseImg : Option (alloc.sync.Arc flat.Image),
+    (let baseMatches {T : Type} (b : storage.Base T) : Prop :=
+      ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image
+     let mapMatches {K V : Type} (m : storage.Map K V) : Prop :=
+      ∀ fa, m.flat = some fa → baseMatches fa.entries
+     baseMatches fr.storage.packed ∧ baseMatches fr.storage.extra ∧
+     baseMatches fr.storage.level_args ∧ baseMatches fr.storage.wide_masks ∧
+     baseMatches fr.storage.nats ∧ baseMatches fr.storage.strs ∧
+     baseMatches fr.storage.free_bounds ∧ baseMatches fr.levels ∧
+     baseMatches fr.names ∧ baseMatches fr.name_keys ∧
+     mapMatches fr.level_map ∧ mapMatches fr.name_map ∧
+     mapMatches fr.name_intern ∧ mapMatches fr.decls ∧
+     ∀ hi, fr.storage.hints = some hi → baseImg = some hi.image) ∧
+    ∀ img, baseImg = some img →
+      ∃ w : Layered.Check.ExtendingBaseWitness s₀ img,
+        ∃ fa, fr.decls.flat = some fa ∧
+          fa.entries.len.val = w.baseDir.countOf Leap.Image.DECLS ∧
+          ∀ (bi : Usize) (hbi : bi.val < w.baseV.decls.size),
+            ∃ k d, k.val = (w.baseV.decls[bi.val]'hbi).name ∧
+              Leap.Image.declK (w.baseV.decls[bi.val]'hbi) = some d ∧
+              Leap.Image.BaseUncached Leap.Image.DeclInst fa.entries bi (k, d)
   verdictsHolder : HolderOK s₀.t s₀.env fr.verdicts.1 fr.verdicts.2
 
 /-- Initial session-mode default-registry invariant (established by `Input::new` at depth 0,
@@ -914,12 +989,13 @@ def SessionViewsDefault (s : parse.Input) : Prop :=
   s.root = false ∧
   parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok s.views
 
-/-- A mark-free single-process `Rep` state with default session views (such as after `Input::new`)
-embeds into `RepM` at a viewless, artifact-free `KM`. -/
+/-- A mark-free single-process `Rep` state with default session views and valid hint chains
+(such as after `Input::new`) embeds into `RepM` at a viewless, artifact-free `KM`. -/
 theorem rep_to_repM {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hmarks : k.marks = [] ∧ g.marks = [])
-    (hviews : SessionViewsDefault s) :
+    (hviews : SessionViewsDefault s)
+    (hhints : Layered.Check.HintChainsOK s.t.scope) :
     ∃ km : Model.KM, km.toK = k ∧ km.isRoot = false ∧ km.view = none ∧
       km.artifacts = [] ∧ km.masked = [] ∧ RepM s km g ctr := by
   sorry
@@ -1824,27 +1900,13 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
       (∃ rawArt art,
         lookupArtifactMap s.views.artifacts idx = .ok (some rawArt) ∧
         k.artifactOf (UInt32.ofNat idx.val) = some art ∧
-        strToUTF8? rawArt.«name» = some art.name ∧
-        digestOfArray rawArt.hash = art.hash ∧
-        digestOfArray rawArt.toolchain = art.toolchain ∧
-        provenanceOfRaw rawArt.provenance = art.provenance ∧
-        rawArt.direct.val.map (fun x => UInt32.ofNat x.val) = art.direct ∧
-        ∃ cnt, storage.packed.MappedArtifactRows.declaration_count rawArt.rows = .ok cnt ∧
-          cnt.val = art.rows.length ∧
-          (∀ (i : Usize) (nm : Model.Name), i.val < art.rows.length →
-            art.rows[i.val]? = some nm →
-            ∃ h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) ∧
-              DenotesName s h nm) ∧
-          (∀ (i : Usize) h, storage.packed.MappedArtifactRows.declaration rawArt.rows i = .ok (some h) →
-            ∃ nm, art.rows[i.val]? = some nm ∧ DenotesName s h nm ∧ h.val < arenaLen s.env.names) ∧
-          (∀ (i : Usize) h, storage.packed.MappedArtifactRows.name rawArt.rows i = .ok (some h) →
-            h.val < arenaLen s.env.names) ∧
-          (∀ (i : Usize) h poly, storage.packed.MappedArtifactRows.level rawArt.rows i = .ok (some (h, poly)) →
-            h.val < arenaLen s.t.u.levels))
+        InstalledArtifactMatches s rawArt art)
   registryMatch :
     s.views.names.len = s.views.closures.len ∧
     s.views.parents.len = s.views.closures.len ∧
     s.views.identities.len = s.views.closures.len ∧
+    s.views.artifacts.len.val = k.artifacts.length ∧
+    s.views.modules.len.val = k.artifacts.length + 1 ∧
     (∀ idx : U32,
       (∃ ord : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
         ord.val < s.views.closures.len.val) ↔
@@ -2506,13 +2568,504 @@ theorem native_record_phys_frame {rows : U32 → Option env.Decl}
     HolderOK t' ev ctx.known vs' := by
   sorry
 
+section
+
+open Leap.Refinement.Fixpoint
+
+private theorem pagesRenewedNew {T : Type} (inst : storage.PageRecord T)
+    {p p' : storage.page_cache.Pages T}
+    (call : storage.page_cache.Pages.renewed p = .ok p') :
+    storage.page_cache.Pages.new inst p.cache.image p.cache.len = .ok p' := by
+  simpa only [storage.page_cache.Pages.renewed, storage.page_cache.Pages.new, lift,
+    alloc.sync.Arc.deref, alloc.sync.Arc.clone, bind_ok] using call
+
+private theorem baseShareFlat {T : Type} {b shared : storage.Base T} {flat : storage.Flat T}
+    (backed : b.flat = some flat) (call : storage.Base.share b = .ok shared) : shared = b := by
+  unfold storage.Base.share at call
+  simp only [backed, alloc.vec.Vec.is_empty, bind_ok] at call
+  obtain ⟨valuesOk, emptyValues, call⟩ := bind_eq_ok call
+  cases valuesOk
+  obtain ⟨tailOk, emptyTail, call⟩ := bind_eq_ok call
+  cases tailOk
+  have values : b.values = alloc.vec.Vec.new T := by
+    apply alloc.vec.Vec.ext
+    have := Layered.Terms.massert_ok emptyValues
+    simpa [alloc.vec.Vec.new] using this
+  have tail : flat.tail = alloc.vec.Vec.new T := by
+    apply alloc.vec.Vec.ext
+    have := Layered.Terms.massert_ok emptyTail
+    simpa [alloc.vec.Vec.new] using this
+  obtain ⟨iter, rawIter, call⟩ := bind_eq_ok call
+  have rest := slice_iter_rest rawIter
+  simp only [core.iter.traits.iterator.Iterator.map.default, bind_ok] at call
+  obtain ⟨chunks, collect, call⟩ := bind_eq_ok call
+  have chunkEq : chunks = flat.chunks := by
+    apply alloc.vec.Vec.ext
+    have mapped := collect_map_slice (inst := storage.Base.share.closure.Insts.CoreOpsFunctionFnMutTupleShared0ChunkChunk T)
+      (g := id) (fun _ x => ⟨(), by
+        cases x
+        simp [storage.Base.share.closure.Insts.CoreOpsFunctionFnMutTupleShared0ChunkChunk.call_mut,
+          lift, alloc.sync.Arc.clone]⟩) collect
+    simpa [rest] using mapped
+  have pages :
+      core.option.Option.map (storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages T)
+        flat.pages () = .ok flat.pages := by
+    cases hp : flat.pages with
+    | none => rfl
+    | some pg =>
+      cases pg
+      simp [core.option.Option.map,
+        storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once,
+        storage.page_cache.Pages.share, lift, alloc.sync.Arc.clone]
+  simp only [core.option.Option.as_ref, bind_ok] at call
+  rw [pages] at call
+  simp only [bind_ok] at call
+  have equal := Result.ok_injective call
+  rw [← equal, chunkEq]
+  cases b
+  simp only at backed ⊢
+  cases backed
+  cases flat
+  simp only at values tail ⊢
+  rw [values, tail]
+
+private theorem getBaseLoopEq {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq Q)
+    (B : core.borrow.Borrow K Q) (P : storage.PageRecord (K × V)) (key : Q)
+    (flat flat' : storage.FlatMap K V)
+    (read : ∀ i, storage.Base.get P flat'.entries i = storage.Base.get P flat.entries i)
+    (slots : Slice U64) (hash : U32) (sl : storage.packed.HashSlots) :
+    ∀ (n : Nat) (s remaining : Usize), remaining.val = n → ∀ m1 m2 : storage.Map K V,
+      storage.Map.get_base_loop H E B P m1 key flat' slots hash s remaining flat'.entries sl =
+      storage.Map.get_base_loop H E B P m2 key flat slots hash s remaining flat.entries sl := by
+  intro n
+  induction n using Nat.strong_induction_on with
+  | h n ih =>
+    intro s remaining hn m1 m2
+    rw [storage.Map.get_base_loop.eq_1, storage.Map.get_base_loop.eq_1]
+    by_cases positive : remaining > 0#usize
+    · have hpos : (1#usize).val ≤ remaining.val := by
+        change 0 < remaining.val at positive
+        change 1 ≤ remaining.val
+        omega
+      have step (slot : Usize) :
+          storage.Map.get_base_loop H E B P m1 key flat' slots hash slot
+              (remaining.wrapping_sub 1#usize) flat'.entries sl =
+          storage.Map.get_base_loop H E B P m2 key flat slots hash slot
+              (remaining.wrapping_sub 1#usize) flat.entries sl := by
+        apply ih _ _ _ _ rfl
+        have sub := Leap.Refinement.Models.uscalar_wrapping_sub_val remaining 1#usize hpos
+        change (UScalar.wrapping_sub remaining 1#usize).val < n
+        rw [sub]
+        change remaining.val - 1 < n
+        change 1 ≤ remaining.val at hpos
+        omega
+      simp only [positive, ↓reduceIte]
+      congr 1
+      funext entry
+      by_cases empty : entry = 0#u64
+      · simp only [empty, ↓reduceIte, bind_ok]
+      · simp only [empty, ↓reduceIte, lift, bind_ok]
+        by_cases hit : UScalar.cast .U32 (UScalar.wrapping_shr_IScalar entry 32#i32) = hash
+        · simp only [hit, ↓reduceIte]
+          simp only [alloc.sync.Arc.deref,
+            storage.Base.Insts.CoreOpsIndexIndexUsizeT.index, read]
+          generalize (do
+            let id ← core.option.Option.expect (U32.checked_sub (UScalar.cast .U32 entry) 1#u32)
+              (toStr "invalid flat slot")
+            let (k, v) ← (do
+              let o ← storage.Base.get P flat.entries (UScalar.cast .Usize id)
+              core.option.Option.expect o (toStr "base index out of bounds"))
+            let t ← B.borrow k
+            let eq ← core.cmp.impls.PartialEqShared.eq E.partialEqInst t key
+            if eq then .ok (.inr (some v)) else .ok (.inl ()) :
+              Result (Unit ⊕ Option V)) = found
+          simp only [Aeneas.Std.bind_assoc]
+          congr 1
+          funext out
+          cases out with
+          | inl _ =>
+            simp only [bind_ok]
+            exact step _
+          | inr _ => rfl
+        · simp only [hit, ↓reduceIte, bind_ok]
+          exact step _
+    · simp only [positive, ↓reduceIte]
+
+
+private theorem renewMapShape {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) {m m' : storage.Map K V}
+    (call : storage.Map.renew_pages H E S m = .ok m') :
+    m' = m ∨ ∃ flat entries,
+      m.flat = some flat ∧ storage.Base.renew_pages flat.entries = .ok entries ∧
+        m' = { m with flat := some { flat with entries := entries } } := by
+  unfold storage.Map.renew_pages at call
+  cases hflat : m.flat with
+  | none =>
+    simp only [hflat] at call
+    exact .inl (Result.ok_injective call).symm
+  | some flat =>
+    simp only [hflat, lift, alloc.sync.Arc.deref, bind_ok] at call
+    obtain ⟨pages, found, call⟩ := bind_eq_ok call
+    cases pages with
+    | none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at call
+      exact .inl (Result.ok_injective call).symm
+    | some pg =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at call
+      obtain ⟨entries, shared, call⟩ := bind_eq_ok call
+      obtain ⟨entries', renewed, call⟩ := bind_eq_ok call
+      obtain ⟨idx, cloned, call⟩ := bind_eq_ok call
+      have idxEq : idx = flat.lookup := by
+        cases hidx : flat.lookup <;>
+          simp [storage.Lookup.Insts.CoreCloneClone.clone, hidx,
+            storage.packed.HashSlots.Insts.CoreCloneClone.clone,
+            storage.packed.DenseIndex.Insts.CoreCloneClone.clone, Leap.Image.data_clone_eq] at cloned
+        all_goals exact cloned.symm
+      have hasFlat : ∃ f, flat.entries.flat = some f := by
+        unfold storage.Base.Insts.Leap_kernelStoragePageCache.pages at found
+        cases hf : flat.entries.flat with
+        | none => simp [hf, core.option.Option.as_ref] at found
+        | some f => exact ⟨f, rfl⟩
+      obtain ⟨f, hf⟩ := hasFlat
+      have entriesEq := baseShareFlat hf shared
+      exact .inr ⟨flat, entries', rfl, by simpa only [entriesEq] using renewed,
+        by simpa only [lift, alloc.sync.Arc.new, bind_ok, idxEq] using (Result.ok_injective call).symm⟩
+
+private theorem getAfterEntryChange {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) (Hq : core.hash.Hash Q) (Eq : core.cmp.Eq Q)
+    (Sq : storage.StableHash Q) (B : core.borrow.Borrow K Q) (R : storage.PageRecord (K × V))
+    {m : storage.Map K V} {flat : storage.FlatMap K V} {entries : storage.Base (K × V)}
+    (old : m.flat = some flat)
+    (read : ∀ i, storage.Base.get R entries i = storage.Base.get R flat.entries i) (q : Q) :
+    storage.Map.get H E S Hq Eq Sq B R { m with flat := some { flat with entries := entries } } q =
+      storage.Map.get H E S Hq Eq Sq B R m q := by
+  have readIndex (i : Usize) :
+      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index R entries i =
+        storage.Base.Insts.CoreOpsIndexIndexUsizeT.index R flat.entries i := by
+    unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+    rw [read]
+  have base :
+      storage.Map.get_base H E S Hq Eq Sq B R { m with flat := some { flat with entries := entries } } q =
+        storage.Map.get_base H E S Hq Eq Sq B R m q := by
+    unfold storage.Map.get_base
+    cases kind : flat.lookup with
+    | MappedHash hs =>
+      simp only [old, core.option.Option.as_ref, bind_ok, lift, alloc.sync.Arc.deref, kind]
+      congr 1
+      funext slots
+      congr 1
+      funext hash
+      congr 1
+      funext slot
+      have loop := getBaseLoopEq H Eq B R q flat { flat with entries := entries } read slots hash hs
+        (Slice.len slots).val slot (Slice.len slots) rfl { m with flat := some { flat with entries := entries } } m
+      simp only [kind] at loop
+      rw [loop]
+    | MappedDense di =>
+      simp only [old, core.option.Option.as_ref, bind_ok, lift, alloc.sync.Arc.deref, kind, readIndex]
+  unfold storage.Map.get
+  simp only [old, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+    ↓reduceIte, base]
+
+
+private theorem renewPageFields {T : Type} {p p' : storage.page_cache.Pages T}
+    (call : storage.page_cache.Pages.renewed p = .ok p') :
+    p'.cache.image = p.cache.image ∧ p'.cache.len = p.cache.len := by
+  simp only [storage.page_cache.Pages.renewed, lift, alloc.sync.Arc.deref,
+    alloc.sync.Arc.clone, alloc.sync.Arc.new, bind_ok] at call
+  obtain ⟨cache, built, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  unfold storage.page_cache.Cache.new at built
+  iterate 8 obtain ⟨_, _, built⟩ := bind_eq_ok built
+  cases Result.ok_injective built
+  exact ⟨rfl, rfl⟩
+
+private theorem baseGetAfterRenew {T : Type} (R : storage.PageRecord T)
+    {b b' : storage.Base T} {flat : storage.Flat T} {p p' : storage.page_cache.Pages T}
+    {i : Usize} (old : b.flat = some flat) (hp : flat.pages = some p)
+    (new : b' = { b with flat := some { flat with pages := some p' } })
+    (read : i.val < flat.prefix_len.val → storage.page_cache.Pages.get R p' i =
+      storage.page_cache.Pages.get R p i) :
+    storage.Base.get R b' i = storage.Base.get R b i := by
+  rw [new]
+  unfold storage.Base.get storage.Base.get_packed
+  by_cases hpre : i.val < flat.prefix_len.val
+  · have pre : i < flat.prefix_len := hpre
+    simp only [old, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+      ↓reduceIte, core.option.Option.as_ref, bind_ok, hp, pre, read hpre]
+  · have pre : ¬ i < flat.prefix_len := hpre
+    simp only [old, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+      ↓reduceIte, core.option.Option.as_ref, bind_ok, pre]
+
+private theorem renewBase {T : Type} {R : storage.PageRecord T}
+    {b b' : storage.Base T} (valid : FlatBaseOK R b)
+    (call : storage.Base.renew_pages b = .ok b') :
+    FlatBaseOK R b' ∧ b'.len = b.len ∧
+      ∀ i, storage.Base.get R b' i = storage.Base.get R b i := by
+  unfold storage.Base.renew_pages at call
+  cases hflat : b.flat with
+  | none =>
+    rw [hflat] at call
+    cases Result.ok_injective call
+    exact ⟨valid, rfl, fun _ => rfl⟩
+  | some flat =>
+    simp only [hflat] at call
+    cases hp : flat.pages with
+    | none =>
+      rw [hp] at call
+      cases Result.ok_injective call
+      exact ⟨valid, rfl, fun _ => rfl⟩
+    | some p =>
+      rw [hp] at call
+      obtain ⟨p', renewed, call⟩ := bind_eq_ok call
+      have new := (Result.ok_injective call).symm
+      obtain ⟨image, len⟩ := renewPageFields renewed
+      obtain ⟨prefixLe, sealed, tail, values, _, pages, chunks⟩ := valid.flatOK flat hflat
+      obtain ⟨pLen, pRead⟩ := pages p hp
+      have pRead' := pRead.of_same image len
+        (Leap.Host.Transfer.pages_new_layoutOK R (pagesRenewedNew R renewed))
+      have read (i : Usize) : storage.Base.get R b' i = storage.Base.get R b i := by
+        apply baseGetAfterRenew R hflat hp new
+        intro hi
+        obtain ⟨v, decoded, got⟩ := pRead.get (by omega : i.val < p.cache.len.val)
+        obtain ⟨v', decoded', got'⟩ := pRead'.get (by rw [len]; omega : i.val < p'.cache.len.val)
+        rw [image, decoded] at decoded'
+        cases Result.ok_injective decoded'
+        exact got'.trans got.symm
+      refine ⟨⟨?_, ?_, ?_⟩, by rw [new], read⟩
+      · rw [new]
+        exact valid.valuesLe
+      · intro none
+        rw [new] at none
+        cases none
+      · intro next nextEq
+        rw [new] at nextEq
+        cases Option.some.inj nextEq
+        refine ⟨prefixLe, by rw [new]; exact sealed, by rw [new]; exact tail,
+          by rw [new]; exact values, fun _ => rfl, ?_, ?_⟩
+        · intro pg hpg
+          cases Option.some.inj hpg
+          exact ⟨by rw [len]; exact pLen, pRead'⟩
+        · intro i lo hi
+          rw [read]
+          exact chunks i lo hi
+
+private theorem renewMatches {T : Type} [ArenaRecord T] {R : storage.PageRecord T}
+    {b b' : storage.Base T} {a : verified_arena.Arena T} (valid : BaseMatchesArena R b a)
+    (call : storage.Base.renew_pages b = .ok b') :
+    BaseMatchesArena R b' a := by
+  obtain ⟨hb, len, read⟩ := renewBase valid.1 call
+  exact ⟨hb, by rw [len, valid.2.1], fun i hi => by
+    rw [read]
+    exact valid.2.2 i (by rwa [len] at hi)⟩
+
+private theorem renewBaseImage {T : Type} {b b' : storage.Base T}
+    {baseImg : Option (alloc.sync.Arc flat.Image)}
+    (h : ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image)
+    (call : storage.Base.renew_pages b = .ok b') :
+    ∀ fl, b'.flat = some fl → ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image := by
+  unfold storage.Base.renew_pages at call
+  cases hflat : b.flat with
+  | none =>
+    rw [hflat] at call; cases Result.ok_injective call; exact h
+  | some fl =>
+    simp only [hflat] at call
+    cases hp : fl.pages with
+    | none =>
+      rw [hp] at call; cases Result.ok_injective call; exact h
+    | some p =>
+      rw [hp] at call
+      obtain ⟨p', renewed, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      obtain ⟨image, _⟩ := renewPageFields renewed
+      intro fl' hfl' pg' hpg'
+      cases Option.some.inj hfl'
+      cases Option.some.inj hpg'
+      rw [image]
+      exact h fl hflat p hp
+
+private theorem renewBaseUncached {T : Type} (R : storage.PageRecord T)
+    {b b' : storage.Base T} {i : Usize} {v : T}
+    (call : storage.Base.renew_pages b = .ok b')
+    (h : Leap.Image.BaseUncached R b i v) :
+    Leap.Image.BaseUncached R b' i v := by
+  unfold storage.Base.renew_pages at call
+  cases hflat : b.flat with
+  | none =>
+    rw [hflat] at call; cases Result.ok_injective call; exact h
+  | some fl =>
+    simp only [hflat] at call
+    cases hp : fl.pages with
+    | none =>
+      rw [hp] at call; cases Result.ok_injective call; exact h
+    | some p =>
+      rw [hp] at call
+      obtain ⟨p', renewed, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      obtain ⟨image, _⟩ := renewPageFields renewed
+      obtain ⟨er, hget, href⟩ := h
+      refine ⟨er, ?_, href⟩
+      unfold storage.producer.Base.get_uncached at hget ⊢
+      obtain ⟨o, ho, hget⟩ := bind_eq_ok hget
+      dsimp only
+      rw [ho, bind_ok]
+      cases o with
+      | some val => exact hget
+      | none =>
+        simp only [hflat, core.option.Option.as_ref, core.option.Option.expect, Result.ofOption,
+          bind_ok] at hget ⊢
+        split at hget
+        · rename_i hge
+          simp only [hge, ↓reduceIte]
+          obtain ⟨o2, ho2, hget⟩ := bind_eq_ok hget
+          have hpacked : storage.Base.get_packed R
+              { b with flat := some { fl with pages := some p' } } i =
+              storage.Base.get_packed R b i := by
+            unfold storage.Base.get_packed
+            simp only [hflat, core.option.Option.as_ref, bind_ok]
+            split
+            · rfl
+            · have hnot : ¬ i < fl.prefix_len := Nat.not_lt_of_le hge
+              simp only [hnot, ↓reduceIte]
+          rw [hpacked, ho2, bind_ok]
+          exact hget
+        · rename_i hlt
+          simp only [hlt, ↓reduceIte, hp, bind_ok,
+            storage.page_cache.Pages.decode_uncached,
+            storage.page_cache.Cache.decode_uncached, lift, alloc.sync.Arc.deref] at hget ⊢
+          rwa [image]
+
+private theorem renewMapImage {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) {m m' : storage.Map K V}
+    {baseImg : Option (alloc.sync.Arc flat.Image)}
+    (h : ∀ fa, m.flat = some fa → ∀ fl, fa.entries.flat = some fl →
+      ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image)
+    (call : storage.Map.renew_pages H E S m = .ok m') :
+    ∀ fa, m'.flat = some fa → ∀ fl, fa.entries.flat = some fl →
+      ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image := by
+  rcases renewMapShape H E S call with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
+  · exact h
+  intro fa hfa
+  cases Option.some.inj hfa
+  exact renewBaseImage (h flat hflat) renewed
+
+private theorem renewMap {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) (Hq : core.hash.Hash K) (Eq : core.cmp.Eq K)
+    (Sq : storage.StableHash K) (B : core.borrow.Borrow K K) (R : storage.PageRecord (K × V))
+    {m m' : storage.Map K V} {unique : Bool}
+    (valid : FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m unique)
+    (call : storage.Map.renew_pages H E S m = .ok m') :
+    FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m' unique ∧
+      (∀ q, storage.Map.get H E S Hq Eq Sq B R m' q =
+        storage.Map.get H E S Hq Eq Sq B R m q) ∧
+      m'.undo = m.undo ∧ m'.len = m.len := by
+  rcases renewMapShape H E S call with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
+  · exact ⟨valid, fun _ => rfl, rfl, rfl⟩
+  obtain ⟨base, xs, n, read, uniq, unshadowed, absent⟩ := valid.flatOK flat hflat
+  obtain ⟨base', len, read'⟩ := renewBase base renewed
+  have get := getAfterEntryChange H E S Hq Eq Sq B R hflat read'
+  refine ⟨⟨?_, fun q => by rw [get]; exact valid.total q⟩, get, rfl, rfl⟩
+  intro next found
+  cases Option.some.inj found
+  refine ⟨base', xs, n.trans (congrArg UScalar.val len).symm, ?_, uniq, ?_, ?_⟩
+  · intro i hi
+    rw [read']
+    exact read i hi
+  · intro i hi hfirst hl hr
+    rw [get]
+    exact unshadowed i hi hfirst hl hr
+  · intro k hnot hl hr
+    rw [get]
+    exact absent k hnot hl hr
+
+
 /-- Freeze helper F1b (`Frozen.renew_pages`): replaces only shared image page caches without
 changing any logical record, preserving `RepFrozen fr k s₀`. -/
 theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK} {s₀ : parse.Input}
     (hfr : RepFrozen fr k s₀)
     (hcall : snapshot.thaw.Frozen.renew_pages fr = .ok fr') :
     RepFrozen fr' k s₀ := by
-  sorry
+  unfold snapshot.thaw.Frozen.renew_pages at hcall
+  obtain ⟨storage, stored, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨levels, lev, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨names, nm, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨keys, nk, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨levelMap, lm, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨nameMap, nmap, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨nameIntern, ni, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨decls, decl, hcall⟩ := bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  unfold scope_backend.FrozenStorage.renew_pages at stored
+  obtain ⟨packed, p, stored⟩ := bind_eq_ok stored
+  obtain ⟨extra, e, stored⟩ := bind_eq_ok stored
+  obtain ⟨levelArgs, l, stored⟩ := bind_eq_ok stored
+  obtain ⟨wideMasks, w, stored⟩ := bind_eq_ok stored
+  obtain ⟨nats, nat, stored⟩ := bind_eq_ok stored
+  obtain ⟨strs, str, stored⟩ := bind_eq_ok stored
+  obtain ⟨freeBounds, free, stored⟩ := bind_eq_ok stored
+  cases Result.ok_injective stored
+  have renewLevels := renewBase hfr.levels.1 lev
+  obtain ⟨mapLevel, readLevel, _, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.levelMap.1 lm
+  obtain ⟨mapName, readName, nmapUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameMap.1 nmap
+  obtain ⟨mapIntern, readIntern, niUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameIntern.1 ni
+  obtain ⟨rows, flatDecls, declReads, declSame, declLen, tail⟩ := hfr.declsMatch
+  obtain ⟨mapDecls, readDecls, declUndo, declLen'⟩ := renewMap _ _ _ _ _ _ _ _ flatDecls decl
+  obtain ⟨baseImg, ⟨hP, hE, hLA, hWM, hN, hS, hFB, hLv, hNm, hNK, hLM, hNM, hNI, hD, hHi⟩, hExt⟩ :=
+    hfr.baseCoherence
+  refine {
+    hfr with
+    packedNodes := renewMatches hfr.packedNodes p
+    extra := renewMatches hfr.extra e
+    levelArgs := renewMatches hfr.levelArgs l
+    wideMasks := renewMatches hfr.wideMasks w
+    nats := renewMatches hfr.nats nat
+    strs := renewMatches hfr.strs str
+    freeBounds := ?_
+    levels := renewMatches hfr.levels lev
+    names := renewMatches hfr.names nm
+    nameKeys := renewMatches hfr.nameKeys nk
+    levelMap := ⟨mapLevel, ?_⟩
+    nameMap := ⟨mapName, ?_⟩
+    nameIntern := ⟨mapIntern, ?_⟩
+    declsMatch := ⟨rows, mapDecls, ?_, ?_, declLen'.trans declLen, tail⟩
+    undoClear := ⟨nmapUndo.trans hfr.undoClear.1,
+      niUndo.trans hfr.undoClear.2.1, declUndo.trans hfr.undoClear.2.2.1,
+      hfr.undoClear.2.2.2⟩
+    baseCoherence := ⟨baseImg,
+      ⟨renewBaseImage hP p, renewBaseImage hE e, renewBaseImage hLA l, renewBaseImage hWM w,
+       renewBaseImage hN nat, renewBaseImage hS str, renewBaseImage hFB free,
+       renewBaseImage hLv lev, renewBaseImage hNm nm, renewBaseImage hNK nk,
+       renewMapImage _ _ _ hLM lm, renewMapImage _ _ _ hNM nmap,
+       renewMapImage _ _ _ hNI ni, renewMapImage _ _ _ hD decl, hHi⟩, ?_⟩
+  }
+  · obtain ⟨sc, flushed, kept⟩ := hfr.freeBounds
+    exact ⟨sc, flushed, renewMatches kept free⟩
+  · intro u id found
+    have old := hfr.levelMap.2 u id ((readLevel u).symm.trans found)
+    exact ⟨by simpa only [renewLevels.2.1] using old.1,
+      (renewLevels.2.2 _).trans old.2⟩
+  · intro key
+    exact (readName key).trans (hfr.nameMap.2 key)
+  · intro key
+    exact (readIntern key).trans (hfr.nameIntern.2 key)
+  · intro key
+    exact (readDecls key).trans (declReads key)
+  · intro key
+    exact (readDecls key).trans (declSame key)
+  · intro img hImg
+    obtain ⟨wb, fa, hfa, hlen, hbi⟩ := hExt img hImg
+    rcases renewMapShape _ _ _ decl with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
+    · exact ⟨wb, fa, hfa, hlen, hbi⟩
+    · rw [hflat] at hfa; cases Option.some.inj hfa
+      have hlen' : entries.len = fa.entries.len := by
+        obtain ⟨base, -⟩ := flatDecls.flatOK fa hflat
+        exact (renewBase base renewed).2.1
+      refine ⟨wb, { fa with entries := entries }, rfl, by rw [hlen', hlen], fun bi hbiLt => ?_⟩
+      obtain ⟨k, d, hk, hd, hbu⟩ := hbi bi hbiLt
+      exact ⟨k, d, hk, hd, renewBaseUncached _ renewed hbu⟩
+
+
+end
 
 /-- Freeze/thaw helper F1c (`env.Environment.from_loaded`): installs the frozen or loaded
 declaration map and name arenas in an environment with no checking cache. -/
@@ -2586,122 +3139,21 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
     ∃ g', TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧ RepM s' k.thaw g' 0 := by
   sorry
 
-/-- Structural record- and index-level encoding invariant relating an immutable format-v10 flat
-`Image` to the quiescent source input `s₀` and bootstrap registry payload `bootstrap` it was
-encoded from (`snapshot.encode.encode`, `snapshot/thaw.rs:151-200`, `stateful-layer-m6.md` §5.2 I):
-- exact `count`, 20 sections, and exact `flat.Image.records` counts across all 9 data sections;
-- cell-for-cell `PageRecord.decode` agreement for `PACKED_NODES`, `EXTRA`, `LEVEL_ARGS`,
-  `WIDE_MASKS`, `NATS`, `STRS`, `LEVELS`, `NAMES` (`Arc Str` + `NameKey`), and `DECLS` (strictly
-  ascending keys);
-- `FREE_BOUNDS` (section 19) `img.u32s` pairs in strictly increasing `id` order matching
-  `scope_backend.Storage.free_bound_lookup s₀.t.scope`;
-- lookup/index sections 12–18 (`HINTS`/`HINT_TABLE`, `LEVEL_TABLE`, `NAME_TABLE`, `DISPLAY_TABLE`,
-  `DECL_INDEX`, `FREE_NAMES`) matching `s₀`'s maps and hints;
-- `BOOTSTRAP` (section 20) equal to `bootstrap`. -/
+/-- Certified flat-image encoding invariant relating an immutable format-v10 flat `Image` to the
+quiescent source input `s₀` and bootstrap registry payload `bootstrap` it was encoded from
+(`snapshot.encode.encode`, `snapshot/thaw.rs:151-200`, `stateful-layer-m6.md` §5.2 I):
+carries the loader witness (`Loaded`), decoded projection (`decodeProjection`), derived section
+agreement (`DerivedAgree`), inductive encoder table invariants (`EncoderTablesOK`), row-level
+agreement with `s₀` (`WriterRowsWith`), and exact `BOOTSTRAP` section bytes (`bootstrapEq`). -/
 structure ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) (bootstrap : List UInt8) : Prop where
-  countEq : img.count = s₀.count
-  sectionsLen : img.sections.val.length = 20
-  packedNodesCount : ∃ n, flat.Image.records img flat.PACKED_NODES = .ok n ∧
-    n.val = arenaLen s₀.t.scope.packed
-  extraCount : ∃ n, flat.Image.records img flat.EXTRA = .ok n ∧ n.val = arenaLen s₀.t.scope.extra
-  levelArgsCount : ∃ n, flat.Image.records img flat.LEVEL_ARGS = .ok n ∧
-    n.val = arenaLen s₀.t.scope.level_args
-  wideMasksCount : ∃ n, flat.Image.records img flat.WIDE_MASKS = .ok n ∧
-    n.val = arenaLen s₀.t.scope.wide_masks
-  natsCount : ∃ n, flat.Image.records img flat.NATS = .ok n ∧ n.val = arenaLen s₀.t.scope.nats
-  strsCount : ∃ n, flat.Image.records img flat.STRS = .ok n ∧ n.val = arenaLen s₀.t.scope.strs
-  levelsCount : ∃ n, flat.Image.records img flat.LEVELS = .ok n ∧ n.val = arenaLen s₀.t.u.levels
-  namesCount : ∃ n, flat.Image.records img flat.NAMES = .ok n ∧ n.val = arenaLen s₀.env.names
-  packedNodesEq : ∀ i : Usize, i.val < arenaLen s₀.t.scope.packed →
-    ∃ v, scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
-      arenaCell s₀.t.scope.packed i.val = some v
-  extraEq : ∀ i : Usize, i.val < arenaLen s₀.t.scope.extra →
-    ∃ v, ArrayU322.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
-      arenaCell s₀.t.scope.extra i.val = some v
-  levelArgsEq : ∀ i : Usize, i.val < arenaLen s₀.t.scope.level_args →
-    ∃ v, U32.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
-      arenaCell s₀.t.scope.level_args i.val = some v
-  wideMasksEq : ∀ i : Usize, i.val < arenaLen s₀.t.scope.wide_masks →
-    ∃ v, U64.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
-      arenaCell s₀.t.scope.wide_masks i.val = some v
-  natsEq : ∀ i : Usize, i.val < arenaLen s₀.t.scope.nats →
-    ∃ v, alloc.sync.ArcBigUint.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
-      arenaCell s₀.t.scope.nats i.val = some v
-  strsEq : ∀ i : Usize, i.val < arenaLen s₀.t.scope.strs →
-    ∃ v, alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
-      arenaCell s₀.t.scope.strs i.val = some v
-  levelsEq : ∀ i : Usize, i.val < arenaLen s₀.t.u.levels →
-    ∃ v, level_ast.Univ.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
-      arenaCell s₀.t.u.levels i.val = some v
-  namesEq : ∀ i : Usize, i.val < arenaLen s₀.env.names →
-    ∃ v, alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
-      arenaCell s₀.env.names i.val = some v
-  nameKeysEq : ∀ i : Usize, i.val < arenaLen s₀.env.name_keys →
-    ∃ v, env.NameKey.Insts.Leap_kernelStoragePageRecord.decode img i = .ok v ∧
-      arenaCell s₀.env.name_keys i.val = some v
-  declsEq : ∃ n : Usize,
-    flat.Image.records img flat.DECLS = .ok n ∧
-    (∀ i j : Usize, ∀ k₁ k₂ d₁ d₂, i.val < j.val → j.val < n.val →
-      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img i = .ok (k₁, d₁) →
-      PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img j = .ok (k₂, d₂) →
-      k₁.val < k₂.val) ∧
-    (∀ i : Usize, i.val < n.val →
-      ∃ k d, PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img i = .ok (k, d) ∧
-        lookupDeclInMap s₀.env.decls k = .ok (some d)) ∧
-    (∀ k d, lookupDeclInMap s₀.env.decls k = .ok (some d) →
-      ∃ i : Usize, i.val < n.val ∧
-        PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.decode img i = .ok (k, d))
-  freeBoundsEq : ∃ fb,
-    flat.Image.u32s img flat.FREE_BOUNDS = .ok fb ∧
-    fb.val.length % 2 = 0 ∧
-    (∀ p q, 2 * p + 1 < fb.val.length → 2 * q + 1 < fb.val.length → p < q →
-      ∀ id₁ id₂, fb.val[2 * p]? = some id₁ → fb.val[2 * q]? = some id₂ → id₁.val < id₂.val) ∧
-    (∀ p id bnd, fb.val[2 * p]? = some id → fb.val[2 * p + 1]? = some bnd →
-      id.val < arenaLen s₀.t.scope.packed ∧
-      scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok (some bnd)) ∧
-    (∀ id : U32, id.val < arenaLen s₀.t.scope.packed →
-      ∀ bnd, scope_backend.Storage.free_bound_lookup s₀.t.scope id = .ok (some bnd) →
-      bnd.val ≥ scope_backend.FREE_SAT.val →
-      ∃ p, fb.val[2 * p]? = some id ∧ fb.val[2 * p + 1]? = some bnd)
-  freeNamesEq : ∃ fn, flat.Image.u32s img flat.FREE_NAMES = .ok fn
-  hintsEq : ∃ hi, hint_index.HintIndex.new img = .ok hi ∧
-    hi.nodes.val = arenaLen s₀.t.scope.packed ∧
-    hi.names.val = arenaLen s₀.env.names
-  levelMapEq : ∀ n b hs m,
-    flat.Image.records img flat.LEVELS = .ok n →
-    snapshot.thaw.base PairUnivU32.Insts.Leap_kernelStoragePageRecord img n = .ok b →
-    storage.packed.HashSlots.new img flat.LEVEL_TABLE = .ok hs →
-    storage.Map.from_mapped_hash level_ast.Univ.Insts.CoreHashHash
-      level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash b hs = .ok m →
-    FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m ∧
-    ∀ u id, lookupLevelMap m u = .ok (some id) ↔
-      id.val < arenaLen s₀.t.u.levels ∧ arenaCell s₀.t.u.levels id.val = some u
-  nameMapEq : ∀ n b hs m,
-    flat.Image.records img flat.NAMES = .ok n →
-    snapshot.thaw.base PairArcStrU32.Insts.Leap_kernelStoragePageRecord img n = .ok b →
-    storage.packed.HashSlots.new img flat.DISPLAY_TABLE = .ok hs →
-    storage.Map.from_mapped_hash
-      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash b hs = .ok m →
-    FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord lookupStrU32 m ∧
-    ∀ nm, lookupStrU32 m nm = lookupStrU32 s₀.env.name_map nm
-  nameInternEq : ∀ n b hs m,
-    flat.Image.records img flat.NAMES = .ok n →
-    snapshot.thaw.base PairNameKeyU32.Insts.Leap_kernelStoragePageRecord img n = .ok b →
-    storage.packed.HashSlots.new img flat.NAME_TABLE = .ok hs →
-    storage.Map.from_mapped_hash env.NameKey.Insts.CoreHashHash
-      env.NameKey.Insts.CoreCmpEq env.NameKey.Insts.Leap_kernelStorageStableHash b hs = .ok m →
-    FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord lookupNameKeyMap m ∧
-    ∀ nk, lookupNameKeyMap m nk = lookupNameKeyMap s₀.env.name_intern nk
-  declIndexEq : ∀ n b di m,
-    flat.Image.records img flat.DECLS = .ok n →
-    snapshot.thaw.base PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord img n = .ok b →
-    storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di →
-    storage.Map.from_mapped_dense U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash b di = .ok m →
-    FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap m ∧
-    ∀ k, lookupDeclInMap m k = lookupDeclInMap s₀.env.decls k
+  certified : ∃ (all : Slice U8) (baseFmt : Leap.Image.ImageFormat)
+      (baseDir : Leap.Image.Directory) (baseV : Leap.Image.ImageProjection),
+    Leap.Image.Loaded all baseDir img ∧
+    Leap.Image.decodeProjection baseFmt (Leap.Image.bytesOf all) = some baseV ∧
+    Leap.Image.DerivedAgree baseFmt (Leap.Image.bytesOf all) baseV ∧
+    Layered.Check.EncoderTablesOK (Leap.Image.bytesOf all) baseDir baseV ∧
+    Leap.Image.WriterRowsWith s₀ baseV.rows.registry baseV.rows ∧
+    Layered.Check.WriterSectionsAgree s₀ (Leap.Image.bytesOf all) baseDir bootstrap
   bootstrapEq : ∃ bs, flat.Image.bootstrap img = .ok bs ∧ bytesOfU8List bs.val = bootstrap
 
 /-- Bootstrap registry encoder (`parse.artifact.io.bootstrap.encode_bootstrap_registry`):
@@ -2723,11 +3175,13 @@ call the kernel makes (`snapshot::write_bootstrap`): universally quantified over
 record `r`, the registry `encode_bootstrap_registry` returns, encoded at `BOOTSTRAP_SOURCE` from a quiescent
 `RepM` input by either the fresh or the extending path, is such that any `flat.Image.load` over a `Backing`
 exposing `buf.bytes` satisfies `ImageEncodesInput img s (bytesOfU8List reg.val)`. -/
-theorem snapshot_encode_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+theorem snapshot_encode_sim (w64 : System.Platform.numBits = 64)
+    (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
+    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8}
     {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
-    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
     (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
     (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
@@ -2739,10 +3193,12 @@ theorem snapshot_encode_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
 
 /-- Source corollary of `snapshot_encode_sim` for `snapshot.encode.encode` via
 `Layered.Check.encode_eq_some_reply`. -/
-theorem snapshot_encode_sim_source {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+theorem snapshot_encode_sim_source (w64 : System.Platform.numBits = 64)
+    (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
+    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8} {ioErr : core.io.error.Error} {buf : ByteBuf}
-    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
     (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
     (hcall : snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
@@ -2751,7 +3207,7 @@ theorem snapshot_encode_sim_source {s : parse.Input} {k : Model.KM} {g : RepGhos
       flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
       ImageEncodesInput img s (bytesOfU8List reg.val) := by
   obtain ⟨r, hr⟩ := Layered.Check.encode_eq_some_reply _ _ _ _ _ _ _ hcall
-  exact snapshot_encode_sim hrep hq hreg hr
+  exact snapshot_encode_sim w64 hkey hsort hrep hinv hq hreg hr
 
 /-- The bytes a `ByteBuf` holds, as the file-sink model of `Image/Writer.lean` sees them. -/
 def ByteBuf.sink (b : ByteBuf) : FileSink := ⟨b.bytes.map u8OfUInt8, b.pos⟩
@@ -2883,35 +3339,1096 @@ theorem loadDirectory_of_load {backing : Backing} {bytes : List UInt8} {src : U6
     | error err => rw [dir] at image; exact (False.elim image)
     | «ok» d => exact ⟨d, rfl⟩
 
+section
+
+open Result Layered.Terms
+open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Models
+open Leap.Image (BaseUncached ArenaUncached WriterInputOK DeclRowsLookup DeclInst Shadowed
+  NamesUTF8 keyView displayView)
+
+private theorem arenaTryGetOfCell {T : Type} [ArenaRecord T] {a : verified_arena.Arena T}
+    {i : Usize} {x : T} (cell : arenaCell a i.val = some x) :
+    verified_arena.Arena.try_get ArenaRecord.record a i = .ok (some x) := by
+  have bound : i.val ≤ Usize.max := by scalar_tac
+  have idx : Usize.ofNatCore i.val (by
+      have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+        simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+        have : 0 < 2 ^ System.Platform.numBits := by positivity
+        omega
+      omega) = i := UScalar.eq_of_val_eq rfl
+  unfold arenaCell at cell
+  simp only [bound, ↓reduceDIte] at cell
+  rw [idx] at cell
+  have existsRead : ∃ o, verified_arena.Arena.try_get ArenaRecord.record a i = .ok o := by
+    by_contra no
+    simp [no] at cell
+  rw [dite_eq_left existsRead] at cell
+  exact (Classical.choose_spec existsRead).trans (congrArg Result.ok cell)
+
+
+private theorem baseUncachedOfGet {T : Type} {R : storage.PageRecord T}
+    {b : storage.Base T} {i : Usize} {v : T} (wf : FlatBaseOK R b)
+    (read : storage.Base.get R b i = .ok (some v)) : BaseUncached R b i v := by
+  have original := read
+  unfold storage.Base.get at read
+  unfold BaseUncached storage.producer.Base.get_uncached
+  simp only [alloc.vec.Vec.deref, Slice.from_val, slice_get_usize_spec, bind_ok] at read ⊢
+  cases value : b.values.val[i.val]? with
+  | some x =>
+    simp only [value, bind_ok] at read ⊢
+    cases Option.some.inj (Result.ok_injective read)
+    exact ⟨.Borrowed v, rfl, rfl⟩
+  | none =>
+    simp only [value, bind_ok] at read ⊢
+    cases bf : b.flat with
+    | none => simp [bf, core.option.Option.is_none] at read
+    | some fl =>
+      simp only [bf, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at read
+      simp only [bf, core.option.Option.as_ref, core.option.Option.expect, ofOption, bind_ok]
+      by_cases inPrefix : i.val < fl.prefix_len.val
+      · have hp := wf.flatOK fl bf
+        have somePages : fl.pages.isSome := hp.2.2.2.2.1 (by omega)
+        obtain ⟨pg, hpg⟩ := Option.isSome_iff_exists.mp somePages
+        obtain ⟨v', hd, got⟩ := wf.get_prefix bf hpg inPrefix
+        cases Option.some.inj (Result.ok_injective (got.symm.trans original))
+        refine ⟨.Owned v, ?_, rfl⟩
+        have below : ¬ i ≥ fl.prefix_len := by
+          intro h
+          change fl.prefix_len.val ≤ i.val at h
+          omega
+        simp only [below, ↓reduceIte, hpg, core.option.Option.as_ref, core.option.Option.expect, ofOption,
+          bind_ok, storage.page_cache.Pages.decode_uncached, storage.page_cache.Cache.decode_uncached,
+          lift, alloc.sync.Arc.deref, hd]
+      · have past : i ≥ fl.prefix_len := Nat.le_of_not_gt inPrefix
+        exact ⟨.Borrowed v, by simp only [past, ↓reduceIte, read,
+          core.option.Option.expect, ofOption, bind_ok], rfl⟩
+
+private theorem arenaUncachedOfCell {T : Type} [ArenaRecord T] {a : verified_arena.Arena T}
+    (wf : ArenaWF a) {i : Usize} {v : T} (cell : arenaCell a i.val = some v) :
+    ArenaUncached ArenaRecord.record a i v := by
+  have read := arenaTryGetOfCell cell
+  unfold ArenaUncached storage.producer.Arena.get_uncached
+  simp only [verified_arena.Arena.base_len, verified_arena.Arena.impl.base,
+    storage.Base.impl.len, lift, alloc.sync.Arc.deref, bind_ok]
+  by_cases hlt : i.val < a.base.len.val
+  · have below : i < a.base.len := hlt
+    simp only [below, ↓reduceIte]
+    have hsize : UScalar.size .Usize = Usize.max + 1 := by
+      simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+      have hpos : 0 < 2 ^ Usize.numBits := by positivity
+      omega
+    have hiv : i.val ≤ Usize.max := by scalar_tac
+    have hlv : a.base.len.val ≤ Usize.max := by scalar_tac
+    have hb := wf.bounded
+    unfold arenaLen at hb
+    have hwrap : (core.num.Usize.wrapping_sub i a.base.len).val = i.val + (Usize.max + 1) - a.base.len.val := by
+      rw [core.num.Usize.wrapping_sub_val_eq, hsize]
+      rw [show i.val + (Usize.max + 1 - a.base.len.val) = i.val + (Usize.max + 1) - a.base.len.val by omega]
+      exact Nat.mod_eq_of_lt (by omega)
+    have htail : a.tail.val[(core.num.Usize.wrapping_sub i a.base.len).val]? = none :=
+      List.getElem?_eq_none (by rw [hwrap]; omega)
+    have base : storage.Base.get ArenaRecord.record a.base i = .ok (some v) := by
+      unfold verified_arena.Arena.try_get storage.Base.get_with_tail at read
+      unfold storage.Base.get
+      simp only [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val,
+        htail] at read ⊢
+      cases hval : a.base.values.val[i.val]? with
+      | some x => simpa only [hval] using read
+      | none =>
+        cases flat : a.base.flat with
+        | some f => simpa only [hval, flat, core.option.Option.is_none, Option.isNone_some,
+            Bool.false_eq_true, ↓reduceIte] using read
+        | none =>
+          simp [hval, flat, storage.Base.get_packed, core.option.Option.as_ref] at read
+    exact baseUncachedOfGet wf.base base
+  · have past : ¬ i < a.base.len := hlt
+    have index : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record a i = .ok v := by
+      unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+      unfold verified_arena.Arena.try_get at read
+      simp only [lift, bind_ok, alloc.sync.Arc.deref] at read ⊢
+      rw [read, bind_ok]
+      rfl
+    exact ⟨.Borrowed v, by simp only [past, ↓reduceIte, index, bind_ok], rfl⟩
+
+
+private theorem baseImagePrefix {T : Type} {b : storage.Base T} {image : flat.Image} {n : Usize}
+    (call : storage.producer.Base.image_prefix b = .ok (some (image, n))) :
+    ∃ fl pg, b.flat = some fl ∧ fl.pages = some pg ∧ pg.cache.image = image := by
+  unfold storage.producer.Base.image_prefix at call
+  simp only [alloc.vec.Vec.is_empty, bind_ok] at call
+  by_cases empty : b.values.val.isEmpty = true
+  · simp only [empty, ↓reduceIte] at call
+    cases hf : b.flat with
+    | none => simp [hf, core.option.Option.as_ref] at call
+    | some fl =>
+      cases hp : fl.pages with
+      | none => simp [hf, hp, core.option.Option.as_ref] at call
+      | some pg =>
+        simp only [hf, hp, core.option.Option.as_ref, storage.page_cache.Pages.image,
+          lift, alloc.sync.Arc.deref, bind_ok] at call
+        exact ⟨fl, pg, rfl, hp, (Prod.mk.inj (Option.some.inj (Result.ok_injective call))).1⟩
+  · simp [empty] at call
+
+private theorem arenaImagePrefix {T : Type} {a : verified_arena.Arena T} {image : flat.Image} {n : Usize}
+    (call : storage.producer.Arena.image_prefix a = .ok (some (image, n))) :
+    ∃ fl pg, a.base.flat = some fl ∧ fl.pages = some pg ∧ pg.cache.image = image := by
+  apply baseImagePrefix (n := n)
+  simpa only [storage.producer.Arena.image_prefix, verified_arena.Arena.impl.base,
+    lift, alloc.sync.Arc.deref, bind_ok] using call
+
+private theorem mapImagePrefix {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
+    (S : storage.StableHash K) {m : storage.Map K V} {image : flat.Image} {n : Usize}
+    (call : storage.producer.Map.image_prefix H E S m = .ok (some (image, n))) :
+    ∃ fa fl pg, m.flat = some fa ∧ fa.entries.flat = some fl ∧ fl.pages = some pg ∧ pg.cache.image = image := by
+  unfold storage.producer.Map.image_prefix at call
+  cases hflat : m.flat with
+  | none => simp [hflat, core.option.Option.as_ref] at call
+  | some fa =>
+    simp only [hflat, core.option.Option.as_ref, lift, alloc.sync.Arc.deref, bind_ok] at call
+    obtain ⟨fl, pg, hfl, hpg, himg⟩ := baseImagePrefix call
+    exact ⟨fa, fl, pg, rfl, hfl, hpg, himg⟩
+
+private theorem uncachedMatches {T : Type} [ArenaRecord T] {a : verified_arena.Arena T}
+    (wf : ArenaWF a) : ArenaUncachedMatches a := by
+  intro i hi
+  obtain ⟨x, read⟩ := wf.cells i hi
+  exact ⟨x, read, fun j hj => arenaUncachedOfCell wf (by rwa [hj])⟩
+
+private theorem declRowsLookupOfFlat {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    (wf : FlatMapOK DeclInst lookupDeclInMap m true) : DeclRowsLookup m := by
+  intro fa hfa
+  obtain ⟨base, rows, size, read, unique, found, absent⟩ := wf.flatOK fa hfa
+  refine ⟨rows, size, fun i hi => baseUncachedOfGet base (read i hi), unique, fun k => ?_⟩
+  have overlays (unshadowed : ¬ Shadowed m k) :
+      m.«local».contents.lookup k = none ∧ m.removed.map.contents.lookup k = none := by
+    refine ⟨(Leap.Image.finite_lookup_none _ _).mpr ?_, (Leap.Image.finite_lookup_none _ _).mpr ?_⟩
+    · exact fun v mem => unshadowed (.inl ⟨v, mem⟩)
+    · exact fun v mem => unshadowed (.inr (List.mem_map.mpr ⟨(k, v), mem, rfl⟩))
+  constructor
+  · intro d inRows no
+    obtain ⟨i, hi, row⟩ := List.getElem_of_mem inRows
+    have firstMatch : ∀ j (hj : j < i), (rows[j]'(by omega)).1 ≠ (rows[i]'hi).1 := by
+      intro j hj same
+      have jlt : j < (rows.map Prod.fst).length := by simpa using Nat.lt_trans hj hi
+      have ilt : i < (rows.map Prod.fst).length := by simpa using hi
+      have sameKey : (rows.map Prod.fst)[j]'jlt = (rows.map Prod.fst)[i]'ilt := by
+        simpa only [List.getElem_map] using same
+      exact Nat.ne_of_lt hj (unique.getElem_inj_iff.mp sameKey)
+    simpa only [row] using found i hi firstMatch (by rw [row]; exact (overlays no).1)
+      (by rw [row]; exact (overlays no).2)
+  · intro noRow no
+    exact absent k noRow (overlays no).1 (overlays no).2
+
+set_option backward.isDefEq.respectTransparency false in
+private theorem storeCacheLookup (c : verified_cache.Cache) (v : U32) :
+    ∃ k, verified_cache.pack v 0#u32 0#u32 = .ok k ∧
+      verified_cache.Cache.get c (v, 0#u32, 0#u32) = .ok (c.data.contents.lookup k) := by
+  have pack : ∃ k, verified_cache.pack v 0#u32 0#u32 = .ok k := by
+    unfold verified_cache.pack
+    simp only [lift, bind_ok]
+    exact ⟨_, rfl⟩
+  obtain ⟨k, hk⟩ := pack
+  refine ⟨k, hk, ?_⟩
+  change (do
+    let packed ← verified_cache.pack v 0#u32 0#u32
+    let o ← std.collections.hash.map.HashMap.get core.cmp.EqU128
+      U128.Insts.CoreHashHash rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+      (core.borrow.Borrow.Blanket U128) U128.Insts.CoreHashHash core.cmp.EqU128 c.data packed
+    match o with
+    | none => Result.ok none
+    | some _ => Result.ok o) = _
+  rw [hk, bind_tc_ok]
+  unfold std.collections.hash.map.HashMap.get
+  rw [KernelModel.search_spec _ _ id ⟨fun _ => rfl, Leap.Refinement.Models.eqSpec_u128⟩]
+  simp only [bind_ok, bind_tc_ok]
+  change (match c.data.contents.lookup k with
+    | none => Result.ok none
+    | some _ => Result.ok (c.data.contents.lookup k)) = _
+  cases c.data.contents.lookup k <;> rfl
+
+private theorem canonicalFreeOfStore {s : scope_backend.Storage} (wf : FreeNamesOK s) (v e : U32) :
+    termCell s e.val = some (.Free v) ↔ scope_backend.Storage.is_canonical_free s v e = .ok true := by
+  obtain ⟨packedKey, packed, read⟩ := storeCacheLookup s.free_names v
+  have same : CacheHas s.free_names v 0#u32 0#u32 e ↔ s.free_names.data.contents.lookup packedKey = some e := by
+    constructor
+    · rintro ⟨k, hk, found⟩
+      cases Result.ok_injective (packed.symm.trans hk)
+      exact found
+    · intro found
+      exact ⟨packedKey, packed, found⟩
+  have compared :
+      scope_backend.Storage.is_canonical_free s v e = .ok true ↔ s.free_names.data.contents.lookup packedKey = some e := by
+    unfold scope_backend.Storage.is_canonical_free
+    rw [read, bind_ok]
+    cases found : s.free_names.data.contents.lookup packedKey with
+    | none => simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq]
+    | some x =>
+      change Result.ok (decide (x = e)) = Result.ok true ↔ some x = some e
+      simp
+  exact ⟨fun h => compared.mpr (same.mp (wf.complete e v h)),
+    fun h => wf.sound v e (same.mpr (compared.mp h))⟩
+
+private theorem freeUniqueOfStore {s : scope_backend.Storage} (wf : TermStoreWF s) (free : FreeNamesOK s)
+    (i j : Nat) (v : U32) (hi : i < arenaLen s.packed) (hj : j < arenaLen s.packed)
+    (fromI : termCell s i = some (.Free v)) (fromJ : termCell s j = some (.Free v)) : i = j := by
+  have bound := wf.packedBound
+  have max : U32.max < 2 ^ UScalarTy.U32.numBits := by simp [U32.max_eq, UScalarTy.numBits]
+  let i' : U32 := UScalar.ofNatCore i (by omega)
+  let j' : U32 := UScalar.ofNatCore j (by omega)
+  have equal : i' = j' := free.unique (e1 := i') (e2 := j') (by simpa [i'] using fromI) (by simpa [j'] using fromJ)
+  exact congrArg UScalar.val equal
+
+private theorem writerStoreOfPacked {s : parse.Input} {rows : U32 → Option env.Decl}
+    (h : RepPacked s rows) : WriterStoreOK s := by
+  have term := h.terms.phys.store.terms
+  have store := term.store
+  have free := h.terms.phys.store.freeNames
+  have key := h.keys.keys
+  obtain ⟨namesWF, keysWF, nameLength, root, nameRoot, _, _, internAt, _⟩ := key.tables
+  have viewText (text : Str) : displayView text = strToUTF8? text := by
+    simp only [displayView, strToUTF8?, List.map_toArray]
+  have rowsAt (n : U32) (d : env.Decl) (found : lookupDeclInMap s.env.decls n = .ok (some d)) :
+      rows n = some d := Result.ok_injective ((h.envRows.map n).symm.trans found)
+  refine {
+    packedBound := h.bounded.packed
+    extraBound := store.extraLe.trans store.packedBound
+    levelArgsBound := store.levelArgsBound
+    wideMasksBound := store.wideMasksBound
+    natsBound := store.natsLe.trans store.packedBound
+    strsBound := store.strsLe.trans store.packedBound
+    levelsPos := h.terms.levelsPos
+    levelsBound := h.bounded.levels
+    namesPos := namesWF.some_lt nameRoot
+    namesBound := h.bounded.names
+    namesLenEq := nameLength
+    packedUncached := uncachedMatches store.packed
+    extraUncached := uncachedMatches store.extra
+    levelArgsUncached := uncachedMatches store.level_args
+    wideMasksUncached := uncachedMatches store.wide_masks
+    natsUncached := uncachedMatches store.nats
+    strsUncached := uncachedMatches store.strs
+    levelsUncached := uncachedMatches term.levelsWF
+    namesUncached := uncachedMatches namesWF
+    nameKeysUncached := uncachedMatches keysWF
+    writerInput := ⟨fun n d found => h.envRows.names n d (rowsAt n d found), declRowsLookupOfFlat h.declsFlat⟩
+    declNames := ?_
+    utf8 := ?_
+    nameKeysNodup := ?_
+    termDecodes := ?_
+    freeCanon := fun e v _ => canonicalFreeOfStore free v e
+    freeUnique := freeUniqueOfStore store free
+    hintChains := h.hintChains
+  }
+  · intro n d found
+    have row := rowsAt n d found
+    have bound := (h.envNames n d row).1
+    rwa [h.envRows.names n d row] at bound
+  · refine ⟨?_, ?_⟩
+    · intro i nm cell
+      simpa only [viewText] using h.keys.displayUtf8 i nm cell
+    · intro i k cell
+      cases k with
+      | Root => rfl
+      | Str p text =>
+        obtain ⟨textValue, hname⟩ := key.utf8 i p text cell
+        change (Option.map (Leap.SessionTheory.KeyView.str p.val) (displayView text)).isSome = true
+        rw [viewText, hname]; rfl
+      | Num p n => rfl
+  · intro i j k _ _ hi hj
+    obtain ⟨a, aVal, ha⟩ := internAt i k hi
+    obtain ⟨b, bVal, hb⟩ := internAt j k hj
+    cases Option.some.inj (Result.ok_injective (ha.symm.trans hb))
+    exact aVal.symm.trans bVal
+  · intro e hi
+    obtain ⟨raw, read⟩ := term.decodes e hi
+    obtain ⟨node, readNode⟩ := rawTermDenotes_cell read
+    obtain ⟨p, readPacked⟩ := termCell_packed readNode
+    have metadata := term.cells e p raw readPacked read
+    refine ⟨p, raw, readPacked, read, raw_levels_in term.levelsIn read, metadata, ?_⟩
+    intro saturated
+    obtain ⟨n, readSlow, nEq, nBound⟩ := metadata.freeSat saturated
+    rw [← free_bound_lookup_expect store.packed readPacked saturated] at readSlow
+    obtain ⟨value, readValue, readSlow⟩ := bind_eq_ok readSlow
+    cases value with
+    | none => simp [core.option.Option.expect, ofOption] at readSlow
+    | some f =>
+      cases Result.ok_injective readSlow
+      exact ⟨_, readValue, nBound, nEq⟩
+
+private theorem writerImageOfPacked {s : parse.Input} {img : Option flat.Image}
+    (coherent : SingleBaseImage s img) : SingleBaseImageCoherent s img := by
+  obtain ⟨p, e, l, w, n, str, _, u, names, keys, _, _, _, decls, hints⟩ := coherent
+  have arena {T : Type} {a : verified_arena.Arena T}
+      (fact : ∀ fl, a.base.flat = some fl → ∀ pg, fl.pages = some pg → img = some pg.cache.image) :
+      ∀ im count, storage.producer.Arena.image_prefix a = .ok (some (im, count)) → img = some im := by
+    intro im count run
+    obtain ⟨fl, pg, hfl, hpg, rfl⟩ := arenaImagePrefix run
+    exact fact fl hfl pg hpg
+  refine ⟨arena p, arena e, arena l, arena w, arena n, arena str, arena u, arena names, arena keys, ?_, hints⟩
+  intro im count run
+  obtain ⟨fa, fl, pg, hfa, hfl, hpg, rfl⟩ := mapImagePrefix _ _ _ run
+  exact decls fa hfa fl hfl pg hpg
+
 /-- A quiescent `RepM` input meets the writer's input invariants and the single-base-image premise. -/
 theorem repM_writer_inputs {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (hrep : RepM s k g ctr) (hq : k.Quiescent) :
     Layered.Check.WriterStoreOK s ∧
       ∃ baseOpt, Layered.Check.SingleBaseImageCoherent s baseOpt ∧
         ∀ img, baseOpt = some img → Layered.Check.ExtendingBaseOK s img := by
-  sorry
+  obtain ⟨base, coherent, extending⟩ := hrep.packed.baseCoherence
+  exact ⟨writerStoreOfPacked hrep.packed, base, writerImageOfPacked coherent, extending⟩
+
+end
+
+section
+
+open Result Leap.Refinement.Fixpoint Leap.Refinement.Models
+
+/-- A successful enumerated scan establishes the predicate at every remaining ordinal. -/
+private theorem enumeratedSliceAll {T P : Type} {pred : core.ops.function.FnMut P (Usize × T) Bool}
+    {Q : Nat → T → Prop} {p₀ : P}
+    (correct : ∀ i x b p', pred.call_mut p₀ (i, x) = .ok (b, p') → p' = p₀ ∧ (b = true → Q i.val x)) :
+    ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter T)) (p : P) r,
+      StdModel.all (core.iter.traits.iterator.IteratorEnumerate
+        (core.iter.traits.iterator.IteratorSliceIter T)) pred it p = .ok (true, r) →
+      p = p₀ → it.count.val + (sliceRest it.iter).length ≤ Usize.max →
+      ∀ (i : Nat) (x : T), (sliceRest it.iter)[i]? = some x → Q (it.count.val + i) x := by
+  partial_induct StdModel.all
+  intro loop ih it p r call hp fits i x0 found
+  subst p
+  beta_reduce at call
+  obtain ⟨⟨item, it'⟩, next, call⟩ := bind_eq_ok call
+  change core.iter.adapters.enumerate.IteratorEnumerate.next
+    (core.iter.traits.iterator.IteratorSliceIter T) it = .ok (item, it') at next
+  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at next
+  obtain ⟨⟨o, tail⟩, sliced, next⟩ := bind_eq_ok next
+  change core.slice.iter.IteratorSliceIter.next it.iter = .ok (o, tail) at sliced
+  obtain ⟨head, remainder⟩ := slice_next_rest sliced
+  cases hrest : sliceRest it.iter with
+  | nil => simp [hrest] at found
+  | cons x xs =>
+    rw [hrest] at head remainder fits found
+    simp only [List.head?_cons, List.tail_cons, List.length_cons] at head remainder fits
+    subst o
+    obtain ⟨count, add, next⟩ := bind_eq_ok next
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective next)
+    have addBound : it.count.val + (1#usize).val ≤ Usize.max := by
+      change it.count.val + 1 ≤ Usize.max
+      omega
+    have plus := Usize.add_spec addBound
+    rw [add, WP.spec_ok] at plus
+    have countVal : count.val = it.count.val + 1 := plus
+    simp only [uncurry_apply_pair] at call
+    obtain ⟨⟨keep, p'⟩, test, call⟩ := bind_eq_ok call
+    obtain ⟨rfl, entails⟩ := correct it.count x keep p' test
+    cases keep with
+    | false => simp [uncurry_apply_pair] at call
+    | true =>
+      simp only [uncurry_apply_pair, ↓reduceIte] at call
+      cases i with
+      | zero =>
+        cases Option.some.inj found
+        simpa using entails rfl
+      | succ j =>
+        simp only [List.getElem?_cons_succ] at found
+        have carried := ih ⟨tail, count⟩ _ r call rfl (by
+          simp only [remainder]
+          omega) j x0 (by rwa [remainder])
+        simpa [countVal, Nat.add_assoc, Nat.add_comm 1] using carried
+
+private theorem bootstrapLayoutAccepted {s : parse.Input}
+    {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize}
+    {reg : alloc.vec.Vec U8}
+    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry s sections toolchain = .ok (.Ok reg)) :
+    parse.views.bootstrap.Input.bootstrap_layout_writable s sections = .ok true := by
+  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry at call
+  obtain ⟨b, checked, call⟩ := bind_eq_ok call
+  cases b with
+  | true => exact checked
+  | false =>
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+
+private theorem bootstrapSectionOrdinals {s : parse.Input} {sections : Slice (U32 × Array U8 32#usize)}
+    (call : parse.views.bootstrap.Input.bootstrap_layout_writable s sections = .ok true) :
+    parse.views.Input.has_unowned_declarations s = .ok false ∧
+      storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash s.views.artifacts = .ok sections.len ∧
+      ∀ i p, sections.val[i]? = some p →
+        ∃ o : U32, lookupModU32 s.views.modules p.1 = .ok (some o) ∧ o.val = i := by
+  unfold parse.views.bootstrap.Input.bootstrap_layout_writable at call
+  have base : s.views.base = 0#usize := by
+    by_contra no
+    simp [no] at call
+  simp only [base, ↓reduceIte] at call
+  have current : core.option.Option.is_none s.views.current = true := by
+    by_contra no
+    simp only [no, ite_false, Result.ok.injEq, Bool.false_eq_true] at call
+  simp only [current, ↓reduceIte] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨native, _⟩, _, call⟩ := bind_eq_ok call
+  have named : native = true := by
+    cases native with
+    | true => rfl
+    | false => simp at call
+  simp only [named] at call
+  obtain ⟨moduleLen, _, call⟩ := bind_eq_ok call
+  have modules : moduleLen = sections.len := by
+    by_contra no
+    simp only [no, ite_false, Result.ok.injEq, Bool.false_eq_true] at call
+  simp only [modules, ↓reduceIte] at call
+  obtain ⟨artifactLen, artifactCount, call⟩ := bind_eq_ok call
+  have artifacts : artifactLen = sections.len := by
+    by_contra no
+    simp only [no, ite_false, Result.ok.injEq, Bool.false_eq_true] at call
+  simp only [artifacts, ↓reduceIte] at call
+  obtain ⟨unowned, foundUnowned, call⟩ := bind_eq_ok call
+  have allOwned : unowned = false := by
+    cases unowned with
+    | true => simp at call
+    | false => rfl
+  simp only [allOwned, Bool.false_eq_true, ↓reduceIte] at call
+  obtain ⟨iter, sliceCall, call⟩ := bind_eq_ok call
+  have rest : sliceRest iter = sections.val := by
+    unfold core.slice.Slice.iter at sliceCall
+    cases Result.ok_injective sliceCall
+    simp [sliceRest]
+  simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
+    core.iter.traits.iterator.Iterator.enumerate.default, core.iter.traits.iterator.Iterator.all.default,
+    bind_ok] at call
+  obtain ⟨⟨all, remaining⟩, ordered, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  refine ⟨allOwned ▸ foundUnowned, artifacts ▸ artifactCount, ?_⟩
+  let pred :=
+    parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool
+  have accepted (ord : Usize) (p : U32 × Array U8 32#usize) (b : Bool) (state : parse.Input)
+      (run : pred.call_mut s (ord, p) = .ok (b, state)) :
+      state = s ∧ (b = true → ∃ o : U32, lookupModU32 s.views.modules p.1 = .ok (some o) ∧
+        o.val = ord.val) := by
+    change parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
+      s (ord, p) = .ok (b, state) at run
+    unfold parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut at run
+    obtain ⟨o, lookup, run⟩ := bind_eq_ok run
+    have lookup' : lookupModU32 s.views.modules p.1 = .ok o := lookup
+    cases o with
+    | none =>
+      simp only [core.option.Option.is_some_and, bind_ok] at run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact ⟨rfl, fun no => by cases no⟩
+    | some o =>
+      simp only [core.option.Option.is_some_and, bind_ok,
+        parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once,
+        lift] at run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      refine ⟨rfl, fun test => ⟨o, lookup', ?_⟩⟩
+      have value : UScalar.cast .Usize o = ord := of_decide_eq_true test
+      rw [← value]
+      exact (Layered.Terms.cast_usize_val o).symm
+  have extracted := enumeratedSliceAll (p₀ := s) (pred := pred)
+    (Q := fun ord (p : U32 × Array U8 32#usize) =>
+      ∃ o : U32, lookupModU32 s.views.modules p.1 = .ok (some o) ∧ o.val = ord) accepted ⟨iter, 0#usize⟩ s remaining ordered rfl (by
+    change 0 + (sliceRest iter).length ≤ Usize.max
+    simpa only [rest, Nat.zero_add] using sections.property)
+  intro i p lookup
+  obtain ⟨ord, mapped, value⟩ := extracted i p (by simpa only [rest] using lookup)
+  change ord.val = 0 + i at value
+  exact ⟨ord, mapped, by simpa only [Nat.zero_add] using value⟩
+
+private def registryEncoded :
+    Sum (alloc.vec.Vec U8) (core.result.Result (alloc.vec.Vec U8) (error_ast.Error error.Diagnostic)) → Prop
+  | .inl _ | .inr (.Ok _) => True
+  | .inr (.Err _) => False
+
+private theorem identitiesReadArtifacts
+    (sections : Slice (U32 × Array U8 32#usize)) :
+    ∀ (iter : core.slice.iter.Iter (U32 × Array U8 32#usize)) (s : parse.Input)
+      (toolchain : Array U8 32#usize) (writer : parse.artifact.wire.Writer) (magic : Slice U8) output,
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0 sections iter s toolchain writer magic =
+        .ok output →
+      registryEncoded output →
+      ∀ p ∈ sliceRest iter, ∃ installed, lookupArtifactMap s.views.artifacts p.1 = .ok (some installed) := by
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
+  intro loop ih iter s toolchain writer magic output call good p member
+  beta_reduce at call
+  obtain ⟨⟨o, iter'⟩, next, call⟩ := bind_eq_ok call
+  obtain ⟨head, remainder⟩ := slice_next_rest next
+  cases hrest : sliceRest iter with
+  | nil => simp [hrest] at member
+  | cons q qs =>
+    rw [hrest] at head remainder member
+    simp only [List.head?_cons, List.tail_cons] at head remainder
+    subst o
+    obtain ⟨installed, found, call⟩ := bind_eq_ok call
+    have lookup : lookupArtifactMap s.views.artifacts q.1 = .ok (some installed) := by
+      unfold storage.Map.Insts.CoreOpsIndexIndexShared0QV.index at found
+      obtain ⟨o, get, found⟩ := bind_eq_ok found
+      cases o with
+      | none => simp [core.option.Option.expect, ofOption] at found
+      | some a =>
+        simp only [core.option.Option.expect, ofOption] at found
+        cases Result.ok_injective found
+        exact get
+    rcases List.mem_cons.mp member with rfl | old
+    · exact ⟨installed, lookup⟩
+    · simp only [lift, alloc.sync.Arc.deref, bind_ok] at call
+      obtain ⟨hashDiff, _, call⟩ := bind_eq_ok call
+      cases hashDiff with
+      | true =>
+        simp only [↓reduceIte, bind_ok] at call
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact False.elim good
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at call
+        obtain ⟨_, checked, call⟩ := bind_eq_ok call
+        obtain ⟨tcDiff, _, checked⟩ := bind_eq_ok checked
+        cases tcDiff with
+        | true =>
+          simp only [↓reduceIte] at checked
+          cases Result.ok_injective checked
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+          exact False.elim good
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at checked
+          iterate 3 obtain ⟨_, _, checked⟩ := bind_eq_ok checked
+          obtain ⟨byte, _, checked⟩ := bind_eq_ok checked
+          cases Result.ok_injective checked
+          exact ih _ _ _ _ _ _ call good p (by rwa [remainder])
+
+private theorem bootstrapSectionArtifacts {s : parse.Input}
+    {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize} {reg : alloc.vec.Vec U8}
+    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry s sections toolchain = .ok (.Ok reg)) :
+    ∀ p ∈ sections.val, ∃ installed, lookupArtifactMap s.views.artifacts p.1 = .ok (some installed) := by
+  have layout := bootstrapLayoutAccepted call
+  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry at call
+  rw [layout, bind_ok] at call
+  simp only [↓reduceIte, lift, bind_ok] at call
+  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨count, writer⟩, _, call⟩ := bind_eq_ok call
+  cases count with
+  | Err err => cases Result.ok_injective call
+  | Ok _ =>
+    obtain ⟨iter, hiter, call⟩ := bind_eq_ok call
+    obtain ⟨output, wrote, call⟩ := bind_eq_ok call
+    have good : registryEncoded output := by
+      cases output with
+      | inl v => trivial
+      | inr out =>
+        cases Result.ok_injective call
+        trivial
+    have rest : sliceRest iter = sections.val := by
+      unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+      cases Result.ok_injective hiter
+      simp [sliceRest]
+    simpa only [rest] using identitiesReadArtifacts sections iter s toolchain writer _ output wrote good
+
+private theorem artifactKey_value (i : U32) :
+    (UInt32.ofNat i.val).toNat = i.val := by
+  rw [UInt32.toNat_ofNat', Nat.mod_eq_of_lt]
+  exact i.hBounds
+
+private theorem artifactKey_injective :
+    Function.Injective (fun i : U32 => UInt32.ofNat i.val) := by
+  intro i j eq
+  apply UScalar.eq_of_val_eq
+  simpa only [artifactKey_value] using congrArg UInt32.toNat eq
+
+private theorem artifactLookupLocalKey {s : parse.Input}
+    (localOnly : s.views.artifacts.flat = none) {idx : U32}
+    {inst : parse.artifact.Installed}
+    (read : lookupArtifactMap s.views.artifacts idx = .ok (some inst)) :
+    idx ∈ s.views.artifacts.local.contents.entries.map Prod.fst := by
+  unfold lookupArtifactMap storage.Map.get at read
+  erw [hashMap_get_spec _ _ _ eqSpec_u32] at read
+  cases hloc : s.views.artifacts.local.contents.lookup idx with
+  | none =>
+    simp only [hloc, bind_ok, localOnly] at read
+    cases Result.ok_injective read
+  | some a =>
+    exact List.mem_map.mpr ⟨(idx, a), Leap.Image.finite_lookup_mem hloc, rfl⟩
+
+/-- Every model artifact has a concrete entry, including when the registry uses its local hash map. -/
+private theorem artifactCount_le {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (hrep : RepM s k g ctr) (hinv : k.Inv) {len : Usize}
+    (read : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.artifacts = .ok len) :
+    k.artifacts.length ≤ len.val := by
+  cases flat : s.views.artifacts.flat with
+  | some f =>
+    simp only [storage.Map.impl.len, flat, core.option.Option.is_none] at read
+    rw [← Result.ok_injective read]
+    exact Nat.le_of_eq hrep.views.registryMatch.2.2.2.1.symm
+  | none =>
+    simp only [storage.Map.impl.len, flat, core.option.Option.is_none,
+      std.collections.hash.map.HashMap.len] at read
+    let ids := (k.artifacts.map Prod.fst).map
+      (fun i => (UScalar.ofNatCore i.toNat i.toBitVec.isLt : U32))
+    have nodup : ids.Nodup := by
+      apply hinv.artifactsNodup.1.map
+      intro i j eq
+      have values := congrArg UScalar.val eq
+      simp only [UScalar.ofNatCore_val_eq] at values
+      exact UInt32.toNat_inj.mp values
+    have subset : ids ⊆ s.views.artifacts.local.contents.entries.map Prod.fst := by
+      intro idx mem
+      obtain ⟨mid, midMem, rfl⟩ := List.mem_map.mp mem
+      obtain ⟨⟨mid, ts, art⟩, artMem, rfl⟩ := List.mem_map.mp midMem
+      have hm := Model.KM.artifactOf_of_mem hinv.artifactsNodup.1 artMem
+      let idx : U32 := UScalar.ofNatCore mid.toNat mid.toBitVec.isLt
+      obtain ⟨o, ho, iffArt, _⟩ := hrep.views.artifactsMatch idx
+      have rhs : UInt32.ofNat idx.val = mid := by
+        dsimp only [idx]
+        rw [UScalar.ofNatCore_val_eq, UInt32.ofNat_toNat]
+      rw [rhs, hm] at iffArt
+      cases o with
+      | none => cases iffArt.mpr rfl
+      | some a => exact artifactLookupLocalKey flat ho
+    have le := nodup.length_le_of_subset subset
+    have lenEq := congrArg UScalar.val (Result.ok_injective read)
+    simpa [ids, ← lenEq] using le
+
+private theorem artifactOfLookup {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
+    (views : RepViews s k rows) {idx : U32} {inst : parse.artifact.Installed}
+    (read : lookupArtifactMap s.views.artifacts idx = .ok (some inst)) :
+    ∃ art, k.artifactOf (UInt32.ofNat idx.val) = some art ∧ InstalledArtifactMatches s inst art := by
+  obtain ⟨o, found, existsArt, relate⟩ := views.artifactsMatch idx
+  have eq := Result.ok_injective (found.symm.trans read)
+  cases art : k.artifactOf (UInt32.ofNat idx.val) with
+  | none =>
+    have someArt := existsArt.mp (by rw [eq]; rfl)
+    rw [art] at someArt
+    cases someArt
+  | some a => exact ⟨a, rfl, relate inst a eq art⟩
+
+private theorem registryRowName {s : parse.Input} {inst : parse.artifact.Installed}
+    {art : Model.Installed} {tbl : Slice U8} {ns ts : List Nat} {ls : List (Nat × Nat)}
+    {rs : List Leap.Image.BootRow}
+    (coupled : InstalledArtifactMatches s inst art)
+    (bytes : storage.packed.MappedArtifactRows.encoded_tables inst.rows = .ok tbl)
+    (decoded : Leap.Image.decodeArtifactTables (arenaLen s.env.names) (u8ListToUInt8 tbl.val) =
+      some (ns, ls, ts, rs)) (i : Nat) (hi : i < rs.length) :
+    ∃ (h : U32) (nm : Model.Name), h.val = (rs[i]'hi).name ∧ art.rows[i]? = some nm ∧ DenotesName s h nm := by
+  obtain ⟨_, _, _, _, _, ⟨cnt, hcnt, cntLength, _, rowsBackward, _, _⟩,
+    tbl', ns', ls', ts', rs', bytes', decoded', rowLength, physicalRow, _⟩ := coupled
+  cases Result.ok_injective (bytes'.symm.trans bytes)
+  cases Option.some.inj (decoded'.symm.trans decoded)
+  have cntBound := cnt.hBounds
+  let ru := Usize.ofNatCore i (by omega)
+  have rv : ru.val = i := rfl
+  obtain ⟨h, get, nameVal⟩ := physicalRow i hi ru rv
+  obtain ⟨nm, read, denote, _⟩ := rowsBackward ru h get
+  exact ⟨h, nm, nameVal, by simpa only [rv] using read, denote⟩
+
+private theorem registryCoversModules {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {sections : Slice (U32 × Array U8 32#usize)}
+    (hrep : RepM s k g ctr) (hinv : k.Inv) {toolchain : Array U8 32#usize}
+    {reg : alloc.vec.Vec U8}
+    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry s sections toolchain = .ok (.Ok reg)) :
+    ∀ idx, (k.artifactOf idx).isSome →
+      ∃ (ord : Nat) (hord : ord < sections.val.length),
+        UInt32.ofNat (sections.val[ord]'hord).1.val = idx := by
+  obtain ⟨_, count, ordinals⟩ := bootstrapSectionOrdinals (bootstrapLayoutAccepted call)
+  let ids := sections.val.map (fun p => UInt32.ofNat p.1.val)
+  have subset : ids ⊆ k.artifacts.map Prod.fst := by
+    intro idx mem
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp mem
+    obtain ⟨inst, read⟩ := bootstrapSectionArtifacts call p hp
+    obtain ⟨art, ha, _⟩ := artifactOfLookup hrep.views read
+    obtain ⟨ts, hm⟩ := Model.KM.artifactOf_some ha
+    exact List.mem_map.mpr ⟨(_, ts, art), hm, rfl⟩
+  have nodup : ids.Nodup := by
+    apply List.nodup_iff_injective_get.mpr
+    intro i j eq
+    have hi : i.val < sections.val.length := by simpa [ids] using i.isLt
+    have hj : j.val < sections.val.length := by simpa [ids] using j.isLt
+    have same : (sections.val[i.val]'hi).1 = (sections.val[j.val]'hj).1 := by
+      apply artifactKey_injective
+      simpa only [ids, List.get_eq_getElem, List.getElem_map] using eq
+    obtain ⟨oi, ohi, vi⟩ := ordinals i.val _ (List.getElem?_eq_getElem hi)
+    obtain ⟨oj, ohj, vj⟩ := ordinals j.val _ (List.getElem?_eq_getElem hj)
+    rw [same] at ohi
+    have oEq := Option.some.inj (Result.ok_injective (ohi.symm.trans ohj))
+    apply Fin.ext
+    rw [← vi, ← vj, oEq]
+  intro idx existsArt
+  have mem : idx ∈ ids := by
+    by_contra absent
+    have nodup' : (idx :: ids).Nodup := List.nodup_cons.mpr ⟨absent, nodup⟩
+    have subset' : idx :: ids ⊆ k.artifacts.map Prod.fst := by
+      intro j hj
+      rcases List.mem_cons.mp hj with rfl | hj
+      · cases hArt : k.artifactOf j with
+        | none => rw [hArt] at existsArt; cases existsArt
+        | some a =>
+          obtain ⟨ts, hm⟩ := Model.KM.artifactOf_some hArt
+          exact List.mem_map.mpr ⟨(_, ts, a), hm, rfl⟩
+      · exact subset hj
+    have tooMany := nodup'.length_le_of_subset subset'
+    have countLe := artifactCount_le hrep hinv count
+    simp only [ids, List.length_cons, List.length_map] at tooMany
+    change k.artifacts.length ≤ sections.val.length at countLe
+    omega
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp mem
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hp
+  exact ⟨i, hi, rfl⟩
+
+private theorem quiescentEffectiveRows {k : Model.KM} (inv : k.Inv) (hq : k.Quiescent) :
+    k.effectiveRows = k.entries.flatMap (·.rows) := by
+  have closed := inv.viewOK
+  rw [hq.2.2.2.1] at closed
+  change k.masked = [] at closed
+  rw [Model.KM.effectiveRows, closed, Model.allRows_toK]
+  change List.map id _ = _
+  rw [List.map_id]
 
 /-- A quiescent `RepM` input whose bootstrap registry encodes meets the registry writer's view invariants for
 the encoded sections. -/
 theorem repM_bootstrap_views {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8}
-    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
     (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg)) :
     Layered.Check.BootstrapViewsOK s rawSecs := by
-  sorry
+  obtain ⟨owned, _, ordinals⟩ := bootstrapSectionOrdinals (bootstrapLayoutAccepted hreg)
+  have noUnowned := hrep.views.ownersMatch.1.mp owned
+  have sectionsRead := bootstrapSectionArtifacts hreg
+  have entryAt (i : Nat) (hi : i < rawSecs.val.length) :
+      ∃ inst art, lookupArtifactMap s.views.artifacts (rawSecs.val[i]'hi).1 = .ok (some inst) ∧
+        k.artifactOf (UInt32.ofNat (rawSecs.val[i]'hi).1.val) = some art ∧
+        InstalledArtifactMatches s inst art := by
+    obtain ⟨inst, read⟩ := sectionsRead _ (List.getElem_mem hi)
+    obtain ⟨art, found, coupled⟩ := artifactOfLookup hrep.views read
+    exact ⟨inst, art, read, found, coupled⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  case refine_5 =>
+    intro i u cell
+    apply Nat.lt_of_not_ge
+    intro past
+    rw [hrep.packed.terms.phys.levels.mem.past i past] at cell
+    cases cell
+  · intro i hi
+    obtain ⟨inst, art, read, _, coupled⟩ := entryAt i hi
+    obtain ⟨display, _, _, _, _, ⟨cnt, hcnt, cntLength, _, _, _, _⟩,
+      tbl, ns, ls, ts, rs, bytes, decoded, rowLength, physicalRow, closed⟩ := coupled
+    exact ⟨inst, art.name, tbl, ns, ls, ts, rs, read, by rwa [Leap.Image.displayView,
+      ← List.map_toArray], bytes, decoded, ⟨cnt, hcnt, cntLength.trans rowLength.symm⟩,
+      physicalRow, closed⟩
+  · intro ord hord inst tbl ns ls ts rs read bytes decoded row mem
+    obtain ⟨art, fact, coupled⟩ := artifactOfLookup hrep.views read
+    obtain ⟨stamp, hm⟩ := Model.KM.artifactOf_some fact
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
+    obtain ⟨h, nm, hv, hn, denotes⟩ := registryRowName coupled bytes decoded i hi
+    have nameMem := List.mem_of_getElem? hn
+    obtain ⟨e, he, r, hr, hname, _⟩ := Model.KM.artifact_rows_owner hinv hm nm nameMem
+    have eff : r ∈ k.effectiveRows := by
+      rw [quiescentEffectiveRows hinv hq]
+      exact List.mem_flatMap.mpr ⟨e, he, hr⟩
+    obtain ⟨key, d, rowAt, dDen⟩ := hrep.views.effectiveForward r eff
+    have dkey := hrep.packed.envRows.names key d rowAt
+    have dn := dDen.name
+    rw [dkey, hname] at dn
+    have same := DenotesName.inj hrep.packed.keys.keys dn denotes
+    subst h
+    exact ⟨key, d, hv, by rw [hrep.packed.envRows.map, rowAt]⟩
+  · intro o₁ o₂ ho₁ ho₂ i₁ i₂ tb₁ tb₂ ns₁ ns₂ ls₁ ls₂ ts₁ ts₂ rs₁ rs₂ r₁ r₂ hr₁ hr₂
+      rd₁ rd₂ bytes₁ bytes₂ dec₁ dec₂ nameEq
+    obtain ⟨art₁, fact₁, coupled₁⟩ := artifactOfLookup hrep.views rd₁
+    obtain ⟨art₂, fact₂, coupled₂⟩ := artifactOfLookup hrep.views rd₂
+    obtain ⟨stamp₁, mem₁⟩ := Model.KM.artifactOf_some fact₁
+    obtain ⟨stamp₂, mem₂⟩ := Model.KM.artifactOf_some fact₂
+    obtain ⟨h₁, nm₁, hv₁, hn₁, den₁⟩ := registryRowName coupled₁ bytes₁ dec₁ r₁ hr₁
+    obtain ⟨h₂, nm₂, hv₂, hn₂, den₂⟩ := registryRowName coupled₂ bytes₂ dec₂ r₂ hr₂
+    have eqH : h₁ = h₂ := UScalar.eq_of_val_eq (hv₁.trans (nameEq.trans hv₂.symm))
+    subst h₂
+    have eqN := DenotesName.functional den₁ den₂
+    subst nm₂
+    have mid₁ := Model.KM.artifact_rows_ownerOf hinv mem₁ nm₁ (List.mem_of_getElem? hn₁)
+    have mid₂ := Model.KM.artifact_rows_ownerOf hinv mem₂ nm₁ (List.mem_of_getElem? hn₂)
+    have keyEq := artifactKey_injective (Option.some.inj (mid₁.symm.trans mid₂))
+    obtain ⟨ord₁, read₁, val₁⟩ := ordinals o₁ _ (List.getElem?_eq_getElem ho₁)
+    obtain ⟨ord₂, read₂, val₂⟩ := ordinals o₂ _ (List.getElem?_eq_getElem ho₂)
+    rw [keyEq] at read₁ fact₁
+    have ordinalEq := Option.some.inj (Result.ok_injective (read₁.symm.trans read₂))
+    have sameArt := Option.some.inj (fact₁.symm.trans fact₂)
+    subst art₂
+    obtain ⟨hi₁, e₁⟩ := List.getElem?_eq_some_iff.mp hn₁
+    obtain ⟨hi₂, e₂⟩ := List.getElem?_eq_some_iff.mp hn₂
+    exact ⟨val₁.symm.trans (congrArg UScalar.val ordinalEq |>.trans val₂),
+      (Model.KM.artifact_rows_nodup hinv mem₁).getElem_inj_iff.mp (e₁.trans e₂.symm)⟩
+  · intro key d read
+    have rowAt := Result.ok_injective ((hrep.packed.envRows.map key).symm.trans read)
+    obtain ⟨r, hr, den⟩ := hrep.views.effectiveBackward key d rowAt
+    rw [quiescentEffectiveRows hinv hq] at hr
+    obtain ⟨e, he, hr⟩ := List.mem_flatMap.mp hr
+    cases heo : e.owner with
+    | none =>
+      have no := noUnowned e he
+      rw [heo] at no
+      cases no
+    | some mid =>
+      have isArt : (k.artifactOf mid).isSome := by
+        simpa [hq.2.2.2.1] using hinv.ownersClosed e he mid heo
+      obtain ⟨ord, hord, oeq⟩ := registryCoversModules hrep hinv hreg mid isArt
+      obtain ⟨inst, art, lookup, lookupArt, coupled⟩ := entryAt ord hord
+      rw [oeq] at lookupArt
+      obtain ⟨stamp, hm⟩ := Model.KM.artifactOf_some lookupArt
+      have inside : e ∈ k.entries.take stamp := by
+        obtain ⟨j, hj⟩ := List.getElem?_of_mem he
+        have jlt : j < stamp := Nat.lt_of_not_ge (fun ge =>
+          (hinv.artifactRows _ hm).2 j e ge hj heo)
+        exact List.mem_of_getElem? (i := j) (by simp [jlt, hj])
+      have inRows : r.name ∈ art.rows := by
+        rw [(hinv.artifactRows _ hm).1]
+        apply List.mem_map.mpr
+        exact ⟨r, List.mem_flatMap.mpr ⟨e, List.mem_filter.mpr ⟨inside, by simp [heo]⟩,
+          (e.wireRows_mem_iff r).mpr hr⟩, rfl⟩
+      obtain ⟨i, getName⟩ := List.getElem?_of_mem inRows
+      obtain ⟨_, _, _, _, _, ⟨cnt, hcnt, cntLength, rowsForward, _, _, _⟩,
+        tbl, ns, ls, ts, rs, bytes, decoded, rowLength, physicalRow, _⟩ := coupled
+      have iLt := (List.getElem?_eq_some_iff.mp getName).1
+      have riLt : i < rs.length := by rw [rowLength]; exact iLt
+      have cntBound := cnt.hBounds
+      let ru := Usize.ofNatCore i (by omega)
+      have rv : ru.val = i := rfl
+      obtain ⟨h, hread, hn⟩ := physicalRow i riLt ru rv
+      obtain ⟨h', hread', den'⟩ := rowsForward ru r.name (rv.symm ▸ iLt) (by rwa [rv])
+      have hEq := Option.some.inj (Result.ok_injective (hread'.symm.trans hread))
+      subst h'
+      have dn := den.name
+      rw [hrep.packed.envRows.names key d rowAt] at dn
+      have keyEq := DenotesName.inj hrep.packed.keys.keys den' dn
+      subst h
+      exact ⟨ord, hord, inst, tbl, ns, ls, ts, rs, i, riLt, lookup, bytes, decoded, hn.symm⟩
+
+end
+
+section
+
+open Leap.Image Leap.Refinement.Fixpoint
+
+private theorem readStreamEntry (f : ImageFormat) (fp : U64) (source : U64 × U64) (count : U64)
+    (secs : List (List U8)) (h20 : secs.length = 20)
+    (hmax : (streamOf fp source count secs).length ≤ Usize.max) (i : Nat) (hi : i < 20)
+    {before n off next pos : Nat}
+    (call : readEntry f (bytesOfL (streamOf fp source count secs)) i before (88 + 32 * i) =
+      .ok ((n, off, next), pos)) :
+    n = (secs.getD i List.nil).length / widths.getD i 0 ∧ off = natOff secs i ∧
+      pos = 88 + 32 * (i + 1) := by
+  have hlen := streamOf_length fp source count secs h20
+  have hb : natOff secs 20 < 2 ^ 64 := by have := usize_max_lt; omega
+  have hsi : i < secs.length := by omega
+  obtain ⟨h1, h2, h3, h4⟩ := dirWords_get (secLens secs) 0 (u64of 728) i (by simp [secLens, h20]; omega)
+  have w1 := entry_word fp source count secs h20 hmax i 0 hi (by decide) _ h1
+  have w2 := entry_word fp source count secs h20 hmax i 1 hi (by decide) _ h2
+  have w3 := entry_word fp source count secs h20 hmax i 2 hi (by decide) _ h3
+  have w4 := entry_word fp source count secs h20 hmax i 3 hi (by decide) _ h4
+  have hW := widths_pos i hi
+  have hWl := widths_le i hi
+  have hle := natOff_mono secs (show i + 1 ≤ 20 by omega)
+  rw [natOff_succ secs i hsi] at hle
+  have hsec : secs[i].length ≤ natOff secs 20 := by simp only [alignUp8, alignDown8] at hle; omega
+  have v1 : (u64of (0 + i + 1)).val = i + 1 := by
+    rw [u64of_val, Nat.zero_add]; exact Nat.mod_eq_of_lt (show i + 1 < 2 ^ 64 by omega)
+  have v2 : (u64of (widths.getD (0 + i) 0)).val = widths.getD i 0 := by
+    rw [u64of_val, Nat.zero_add]; exact Nat.mod_eq_of_lt (by omega)
+  have hli : ((secLens secs)[i]!).val = secs[i].length := by
+    simp only [secLens, List.getElem!_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem hsi,
+      Option.map_some, Option.getD_some, u64of_val]
+    exact Nat.mod_eq_of_lt (by omega)
+  have v3 : (u64of ((secLens secs)[i]!.val / widths.getD (0 + i) 0)).val = secs[i].length / widths.getD i 0 := by
+    rw [u64of_val, hli, Nat.zero_add]; exact Nat.mod_eq_of_lt (by have := Nat.div_le_self secs[i].length (widths.getD i 0); omega)
+  have v4 := offAt_val secs h20 hb i (by omega)
+  rw [v1] at w1; rw [v2] at w2; rw [v3] at w3; rw [v4] at w4
+  simp only [Nat.mul_zero, Nat.add_zero, Nat.mul_one] at w1 w2 w3 w4
+  rw [show 88 + 32 * i + 8 * 1 = 88 + 32 * i + 8 by ring] at w2
+  rw [show 88 + 32 * i + 8 * 2 = 88 + 32 * i + 8 + 8 by ring] at w3
+  rw [show 88 + 32 * i + 8 * 3 = 88 + 32 * i + 8 + 8 + 8 by ring] at w4
+  simp only [readEntry, readWord, w1, w2, w3, w4, except_ok_bind] at call
+  have sectionAt : secs.getD i List.nil = secs[i] := by
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hsi, Option.getD_some]
+  rw [sectionAt]
+  repeat (first | (split at call <;> try contradiction) | done)
+  obtain ⟨fields, hp⟩ := Prod.mk.inj (Except.ok.inj call)
+  obtain ⟨hn, coords⟩ := Prod.mk.inj fields
+  obtain ⟨ho, _⟩ := Prod.mk.inj coords
+  exact ⟨hn.symm, ho.symm, by omega⟩
+
+private theorem readStreamEntries (f : ImageFormat) (fp : U64) (source : U64 × U64) (count : U64)
+    (secs : List (List U8)) (h20 : secs.length = 20)
+    (hmax : (streamOf fp source count secs).length ≤ Usize.max) :
+    ∀ (m i before : Nat) (counts offsets : List Nat) (last : Nat), i + m = 20 →
+      readEntries f (bytesOfL (streamOf fp source count secs)) m i before (88 + 32 * i) =
+        .ok (counts, offsets, last) →
+      counts = (List.range m).map (fun j => (secs.getD (i + j) List.nil).length / widths.getD (i + j) 0) ∧
+      offsets = (List.range m).map (fun j => natOff secs (i + j)) := by
+  intro m
+  induction m with
+  | zero =>
+    intro i before counts offsets last _ call
+    unfold readEntries at call
+    cases Except.ok.inj call
+    exact ⟨rfl, rfl⟩
+  | succ m ih =>
+    intro i before counts offsets last hi call
+    unfold readEntries at call
+    obtain ⟨⟨⟨n, off, next⟩, p⟩, entry, call⟩ := Leap.Image.bind_ok call
+    obtain ⟨rfl, rfl, rfl⟩ := readStreamEntry f fp source count secs h20 hmax i (by omega) entry
+    obtain ⟨⟨ns, offList, remaining⟩, rest, call⟩ := Leap.Image.bind_ok call
+    cases Except.ok.inj call
+    obtain ⟨rfl, rfl⟩ := ih (i + 1) next ns offList last (by omega) rest
+    simp only [List.range_succ_eq_map, List.map_cons, List.map_map, Nat.add_zero]
+    simp [Function.comp, Nat.succ_eq_add_one, Nat.add_assoc, Nat.add_comm 1]
+
+private theorem readWordCursor {b : ByteArray} {pos word next : Nat}
+    (call : readWord b pos = .ok (word, next)) :
+    leNat b pos 8 = some word ∧ next = pos + 8 := by
+  unfold readWord at call
+  split at call
+  · rename_i w read
+    cases Except.ok.inj call
+    exact ⟨read, rfl⟩
+  · cases call
+
+private theorem readBytesCursor {b : ByteArray} {pos len next : Nat} {bs : List UInt8}
+    (call : readBytes b pos len = .ok (bs, next)) :
+    next = pos + len := by
+  unfold readBytes at call
+  split at call
+  · exact (Prod.mk.inj (Except.ok.inj call)).2.symm
+  · cases call
+
+/-- An accepted output stream has the directory dictated by its section lengths. -/
+private theorem acceptedStreamDirectory {f : ImageFormat} {fp : U64} {source : U64 × U64} {count : U64}
+    {secs : List (List U8)} {d : Directory}
+    (h20 : secs.length = 20) (hmax : (streamOf fp source count secs).length ≤ Usize.max)
+    (load : loadDirectory f (bytesOfL (streamOf fp source count secs)) = .ok d) :
+    d = streamDir count.val secs := by
+  let pre := Kernel.flat.MAGIC.val ++ (core.num.U64.to_le_bytes Kernel.flat.VERSION).val ++
+    Kernel.flat.HASH.val
+  let words := [fp, source.1, source.2, count, u64of 20, (secLens secs).foldl alignStep (u64of 728)]
+  let post := leBytes64 (dirWords (secLens secs) 0 (u64of 728)) ++ writerBody secs List.nil
+  have stream : streamOf fp source count secs = pre ++ leBytes64 words ++ post := by
+    simp [streamOf, headerBytes, pre, words, post, List.append_assoc]
+  have preLen : pre.length = 40 := by
+    simp only [pre, List.length_append, Kernel.flat.MAGIC.property, Kernel.flat.HASH.property,
+      (core.num.U64.to_le_bytes Kernel.flat.VERSION).property]
+    rfl
+  have countWord : leNat (bytesOfL (streamOf fp source count secs)) 64 8 = some count.val := by
+    have read := word_in pre post words 3 (by simp [words]) (by
+      simpa only [stream, List.append_assoc] using hmax)
+    rw [preLen] at read
+    simpa [words, stream, List.append_assoc] using read
+  unfold loadDirectory at load
+  obtain ⟨⟨_, p⟩, got, load⟩ := Leap.Image.bind_ok load
+  obtain ⟨_, load⟩ := Leap.Image.ite_ok load
+  replace got := readBytesCursor got
+  subst p
+  obtain ⟨⟨_, p⟩, got, load⟩ := Leap.Image.bind_ok load
+  obtain ⟨_, load⟩ := Leap.Image.ite_ok load
+  obtain ⟨_, rfl⟩ := readWordCursor got
+  obtain ⟨⟨_, p⟩, got, load⟩ := Leap.Image.bind_ok load
+  obtain ⟨_, load⟩ := Leap.Image.ite_ok load
+  replace got := readBytesCursor got
+  subst p
+  obtain ⟨⟨_, p⟩, got, load⟩ := Leap.Image.bind_ok load
+  obtain ⟨_, rfl⟩ := readWordCursor got
+  obtain ⟨_, load⟩ := Leap.Image.ite_ok load
+  obtain ⟨⟨_, p⟩, got, load⟩ := Leap.Image.bind_ok load
+  obtain ⟨_, rfl⟩ := readWordCursor got
+  obtain ⟨⟨_, p⟩, got, load⟩ := Leap.Image.bind_ok load
+  obtain ⟨_, rfl⟩ := readWordCursor got
+  obtain ⟨_, load⟩ := Leap.Image.ite_ok load
+  obtain ⟨⟨c, p⟩, got, load⟩ := Leap.Image.bind_ok load
+  obtain ⟨countEq, rfl⟩ := readWordCursor got
+  have sameCount := Option.some.inj (countWord.symm.trans countEq)
+  subst c
+  obtain ⟨_, load⟩ := Leap.Image.ite_ok load
+  iterate 2
+    obtain ⟨⟨_, p⟩, got, load⟩ := Leap.Image.bind_ok load
+    obtain ⟨_, rfl⟩ := readWordCursor got
+    obtain ⟨_, load⟩ := Leap.Image.ite_ok load
+  obtain ⟨⟨cs, off, last⟩, directory, load⟩ := Leap.Image.bind_ok load
+  obtain ⟨rfl, rfl⟩ := readStreamEntries f fp source count secs h20 hmax 20 0 headerLen cs off last rfl directory
+  iterate 4 obtain ⟨_, load⟩ := Leap.Image.ite_ok load
+  exact (Except.ok.inj load).symm
+
+private theorem loadedImageSource {backing : Backing} {img : flat.Image} {src : U64 × U64}
+    {bytes : List UInt8} (backed : BackingBytes backing bytes)
+    (call : flat.Image.load backing src = .ok (.Ok img)) (w64 : System.Platform.numBits = 64) :
+    ∃ (all : Slice U8) (fp : U64) (d : Directory),
+      bytesOfU8List all.val = bytes ∧ _root_.flat.fingerprint = .ok fp ∧
+        loadDirectory (formatOf src fp) (bytesOf all) = .ok d ∧ Loaded all d img := by
+  let mapped : _root_.flat.mapped.Mapped := ⟨(alloc.sync.Arc.deref backing).inst.as_ref
+    (alloc.sync.Arc.deref backing).value⟩
+  have fromMapped : Kernel.flat.Image.from_mapped mapped src = .ok (.Ok img) := by
+    simpa only [Kernel.flat.Image.load, _root_.flat.mapped.Mapped.new, Std.bind_ok] using call
+  have run := fromMapped
+  unfold flat.Image.from_mapped at run
+  obtain ⟨⟨all, aligned⟩, observed, run⟩ := bind_eq_ok run
+  cases aligned with
+  | false =>
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+  | true =>
+    obtain ⟨fp, fingerprint, _⟩ := bind_eq_ok run
+    obtain ⟨read, hasBytes, backBytes⟩ := backed
+    have readSame := Leap.Image.observe_read observed
+    change (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok all at readSame
+    have same := Result.ok_injective (hasBytes.symm.trans readSame)
+    subst read
+    obtain ⟨d, loaded, shape⟩ := loaded_of_from_mapped w64 observed fingerprint fromMapped
+    exact ⟨all, fp, d, backBytes, fingerprint, loaded, shape⟩
+
+private theorem sinkBytesOfBacking {buf : ByteBuf} {all : Slice U8}
+    (bytes : bytesOfU8List all.val = buf.bytes) :
+    bytesOf all = bytesOfL buf.sink.bytes ∧ buf.sink.bytes.length ≤ Usize.max := by
+  have roundtrip (u : U8) : u8OfUInt8 (UInt8.ofNat u.val) = u := by
+    apply UScalar.eq_of_val_eq
+    change (UInt8.ofNat u.val).toNat = u.val
+    rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt (by scalar_tac)]
+  have equality : buf.sink.bytes = all.val := by
+    unfold ByteBuf.sink
+    rw [← bytes, bytesOfU8List, List.map_map]
+    change List.map (fun x : U8 => u8OfUInt8 (UInt8.ofNat x.val)) all.val = _
+    rw [show (fun x : U8 => u8OfUInt8 (UInt8.ofNat x.val)) = id from funext roundtrip, List.map_id]
+  rw [equality]
+  exact ⟨rfl, all.property⟩
+
+private theorem loadedBootstrapBytes {all : Slice U8} {d : Directory} {img : flat.Image} {boot : List UInt8}
+    (image : Loaded all d img) (written : sectionBytes (bytesOf all) d BOOTSTRAP = some boot) :
+    ∃ bs, flat.Image.bootstrap img = .ok bs ∧ bytesOfU8List bs.val = boot := by
+  obtain ⟨mapped, fmt, observed, directory, fromMapped⟩ := image
+  have idVal : Kernel.flat.BOOTSTRAP.val = BOOTSTRAP := by simp [Kernel.flat.BOOTSTRAP, BOOTSTRAP]
+  obtain ⟨bs, read, content⟩ := spec_eq_ok (section_bytes_spec mapped all observed directory
+    fromMapped Kernel.flat.BOOTSTRAP (by rw [idVal]; decide) (by rw [idVal]; decide))
+  refine ⟨bs, read, ?_⟩
+  rw [idVal] at content
+  unfold sectionBytes at written
+  rw [bytesAt_bytesOf] at written
+  have ord : d.lo BOOTSTRAP ≤ d.hi BOOTSTRAP := by
+    simp [Directory.lo, Directory.hi, Directory.rangeOf]
+  have endFits : d.hi BOOTSTRAP ≤ all.val.length := by
+    rw [← bytesOf_size]
+    exact rangeOf_le directory (by decide) (by decide)
+  have lengthEq : d.lo BOOTSTRAP + (d.hi BOOTSTRAP - d.lo BOOTSTRAP) = d.hi BOOTSTRAP :=
+    Nat.add_sub_of_le ord
+  rw [lengthEq, ite_eq_left endFits] at written
+  rw [content, bytesOfU8List]
+  exact Option.some.inj written
 
 /-- Row 16's consumer, the proof route of `snapshot_encode_sim`: `WriteBootstrapDecodes` over
 `repM_writer_inputs`, `repM_bootstrap_views` and `byteBuf_sinkFollows`, with the directory checks from the
 loader's acceptance (`dirChecks_of_loadDirectory`), gives `ImageEncodesInput` with the registry as its
 bootstrap payload. -/
-theorem bootstrap_encode_sim_of_decodes (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
+theorem bootstrap_encode_sim_of_decodes (w64 : System.Platform.numBits = 64)
+    (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
     (hboot : Layered.Check.WriteBootstrapDecodes)
     {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8}
     {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
-    (hrep : RepM s k g ctr) (hq : k.Quiescent)
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
     (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
     (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
@@ -2919,13 +4436,40 @@ theorem bootstrap_encode_sim_of_decodes (hkey : SortUnstableByKeyLaw) (hsort : S
       BackingBytes backing buf.bytes →
       flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
       ImageEncodesInput img s (bytesOfU8List reg.val) := by
-  sorry
+  intro backing img hback hload
+  obtain ⟨all, fp, d, bytes, fingerprint, accepted, image⟩ := loadedImageSource hback hload w64
+  obtain ⟨sameBytes, length⟩ := sinkBytesOfBacking bytes
+  have accepted' : loadDirectory (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp)
+      (bytesOfL buf.sink.bytes) = .ok d := by rw [← sameBytes]; exact accepted
+  have checks (count : U64) (secs : List (List U8)) (h20 : secs.length = 20)
+      (eq : buf.sink.bytes = streamOf fp snapshot.BOOTSTRAP_SOURCE count secs) :
+      DirChecks (streamDir count.val secs) (bytesOfL buf.sink.bytes) := by
+    have dEq := acceptedStreamDirectory h20 (by rw [← eq]; exact length) (by rwa [← eq])
+    rw [← dEq]
+    exact dirChecks_of_loadDirectory accepted'
+  obtain ⟨hstore, hbase⟩ := repM_writer_inputs hrep hq
+  have hviews := repM_bootstrap_views hrep hinv hq hreg
+  obtain ⟨d', V, R, acceptedWriter, projection, derived, _, tables, rows, sections, _⟩ :=
+    hboot hkey hsort r _ _ ByteBuf.sink s rawSecs rawTc reg ByteBuf.empty buf
+      (byteBuf_sinkFollows ioErr) fingerprint hstore hviews hbase hreg hcall checks
+  have sameDir := Except.ok.inj (accepted'.symm.trans acceptedWriter)
+  subst d'
+  rw [← sameBytes] at projection derived tables sections
+  refine ⟨⟨all, _, d, V, image, projection, derived, tables, ?_, sections⟩,
+    loadedBootstrapBytes image sections.bootstrap⟩
+  rw [rows.registry]
+  exact rows
+
+end
 
 /-- Bootstrap image helper (`snapshot.thaw.from_image`): decodes a flat image satisfying
-structural `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer)
+certified `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer)
 into a fresh `parse.Input` satisfying `RepPacked s' g₀.rows`, `TermsCellsEq`, `NamesCellsEq`,
 `s'.transaction_failed = false`, `s'.transaction = none`, and `s'.jobs.val = []`. -/
-theorem from_image_sim {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
+theorem from_image_sim (w64 : System.Platform.numBits = 64)
+    (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
+    (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
+    {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
     {k₀ : Model.KM} {g₀ : RepGhost} {ctr₀ : Nat} {bootstrap : List UInt8}
     {threads : NonZeroUsize}
     (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
@@ -2941,14 +4485,18 @@ with `check_quotient_members` inside `load_bootstrap_mapped{,_root}`: takes sepa
 record `r` on `Layered.Check.encodeReply r`, proves that a successful load verifies the loader's
 sections and toolchain against the encoded bootstrap registry, and restores
 `RepM s' (k₀.loadBootstrap isRoot) g' 0`. -/
-theorem load_bootstrap_mapped_sim {s₀ s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost}
+theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
+    (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
+    (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
+    (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
+    {s₀ s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost}
     {ctr₀ : Nat} {backing : Backing}
     {rawSecsW rawSecsL : Slice (U32 × Array Std.U8 32#usize)}
     {rawTcW rawTcL : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8}
     {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
     {threads : NonZeroUsize} (isRoot : Bool)
-    (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
+    (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hinv₀ : Model.KM.Inv k₀) (hq₀ : k₀.Quiescent)
     (hregEnc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ rawSecsW rawTcW = .ok (.Ok reg))
     (himgEnc : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       s₀ (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf))

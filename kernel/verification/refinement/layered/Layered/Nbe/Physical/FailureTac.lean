@@ -1,5 +1,7 @@
 import Layered.Nbe.Physical.Failure
 import Layered.Check.Unwind
+import LeapRefinement.Host.Twin.Aliases
+import LeapRefinement.Host.PureRun
 
 /-!
 # Closing refusal receipts
@@ -15,6 +17,8 @@ which carries no payload.
 namespace Layered.Nbe.Physical
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.Host Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+open Leap.Host.PureRun
 
 /-! ### Plain errors -/
 
@@ -155,6 +159,22 @@ theorem engine_lookup_err {en en' : nbe.Engine} {env1 : nbe.EnvId} {i : U32} {u 
     exact fail_lookup_plain hf
 
 /-- A refusal of the step budget is a plain error. -/
+theorem heartbeat_errP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+    {en en' : nbe.Engine} {u : nbe.Fail}
+    (hq : AllReplies (LegalReply c o) q)
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat en) q = ok (.Err u, en')) :
+    EngineFailurePlain en' := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat at h
+  obtain ⟨⟨rb, b⟩, q1, hbeatT, h⟩ := body_bind_ok h
+  obtain ⟨hv, -⟩ := body_lift_ok h
+  cases rb with
+  | Ok _ => cases Result.ok_injective hv
+  | Err err =>
+    obtain ⟨⟨u1, en1⟩, hf, hv⟩ := bind_eq_ok hv
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hv)
+    exact fail_from_diag_plain hf
+
 theorem heartbeat_err {en en' : nbe.Engine} {u : nbe.Fail}
     (h : nbe.Engine.heartbeat en = Result.ok (.Err u, en')) : EngineFailurePlain en' := by
   unfold nbe.Engine.heartbeat at h

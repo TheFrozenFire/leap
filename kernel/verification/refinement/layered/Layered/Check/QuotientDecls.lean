@@ -210,7 +210,14 @@ theorem infer_sort_nodes {stage checked : check.Checker} {ty l : U32}
     (inst : InstOK stage.en.t) :
     TermArenasExtend stage.en.t.scope checked.en.t.scope ∧ StoreOK checked.en.t.u.levels checked.en.t.scope ∧
       LevelArenaWF checked.en.t.u.levels ∧ InstOK checked.en.t := by
-  sorry
+  obtain ⟨mid, normalized, v, w, inferred, head, writes⟩ := infer_sort_level_steps call
+  have kept := (engine_whnf_terms_frame head).trans (engine_infer_terms_frame inferred)
+  rw [kept] at writes
+  obtain ⟨scope, store', levels', memo, -⟩ := writes.ok store levels inst
+  refine ⟨?_, store', levels', memo⟩
+  rw [scope]
+  exact TermArenasExtend.refl _
+
 
 theorem check_primitive_grows {input output : parse.Input} {d : env.Decl} {kind : Str} {quot mk : U32}
     {eq : Option U32} (run : quotient.check_primitive input d kind quot mk eq = Result.ok (.Ok (), output))
@@ -231,13 +238,31 @@ theorem check_primitive_grows {input output : parse.Input} {d : env.Decl} {kind 
 
 theorem DepClosed.present {a : parse.Input} (h : DepClosed a) {u : U32} (hm : DepMarked a u) :
     ∃ x, termCell a.t.scope u.val = some x := by
-  sorry
+  unfold DepClosed at h
+  unfold DepMarked at hm
+  cases hr : a.recording_deps
+  · simp only [hr, Bool.false_eq_true, ↓reduceIte] at h hm
+    exact (h.present u hm).resolve_left List.not_mem_nil
+  · simp only [hr, ↓reduceIte] at h hm
+    exact (h.1.2 u hm).resolve_left List.not_mem_nil
+
 
 theorem nodeBelow_back {a b : scope_backend.Storage} {root e : U32}
     (growth : TermArenasExtend a b) {raw : RawTerm} (decoded : RawTermDenotes (termCell a) root raw)
     (below : NodeBelow (termCell b) root e) :
     NodeBelow (termCell a) root e ∧ ∃ x, termCell a e.val = some x := by
-  sorry
+  suffices NodeBelow (termCell a) root e ∧ ∃ r, RawTermDenotes (termCell a) e r by
+    obtain ⟨path, _, denotes⟩ := this
+    exact ⟨path, rawTermDenotes_cell denotes⟩
+  induction below with
+  | root => exact ⟨.root, _, decoded⟩
+  | child _ cell child ih =>
+    obtain ⟨path, _, parent⟩ := ih
+    obtain ⟨x, old⟩ := rawTermDenotes_cell parent
+    have eq := Option.some.inj ((growth.cells _ _ old).symm.trans cell)
+    subst x
+    exact ⟨.child path old child, decode_child parent old child⟩
+
 
 /-- Literal admission across a step that grows the store, keeps the marks and the string flag, and keeps every
 spelling. -/
@@ -245,7 +270,24 @@ theorem LiteralAdmission.grow_cells {a b : parse.Input} (hok : StoreOK a.t.u.lev
     (hlit : LiteralAdmission a) (hx : TermArenasExtend a.t.scope b.t.scope)
     (hmark : ∀ u, DepMarked b u → DepMarked a u) (hflag : b.string_package = a.string_package)
     (hsp : ∀ nm ∈ strLitNames, Spelled a.env nm → Spelled b.env nm) : LiteralAdmission b := by
-  sorry
+  refine ⟨fun hf nm mem => hsp nm mem (hlit.cached (hflag ▸ hf) nm mem), fun u nm hm hl => ?_⟩
+  have hma := hmark u hm
+  obtain ⟨y, hy⟩ := hdc.present hma
+  obtain ⟨raw, hraw⟩ := hok.terms.decodes u (termCell_some_lt hok.terms.store.packed hy)
+  obtain ⟨e, below, needs⟩ := hl
+  obtain ⟨below', x, hx'⟩ := nodeBelow_back hx hraw below
+  have hcell : ∀ z, termCell b.t.scope e.val = some z → termCell a.t.scope e.val = some z :=
+    fun z hz => by rw [hx' , Option.some.inj ((hx.cells _ _ hx').symm.trans hz)]
+  have needs' : ((∃ k, termCell a.t.scope e.val = some (.Nat k)) ∧ nm ∈ natLitNames) ∨
+      ((∃ s, termCell a.t.scope e.val = some (.Str s)) ∧ nm ∈ strLitNames) := by
+    rcases needs with ⟨⟨k, cell⟩, mem⟩ | ⟨⟨s, cell⟩, mem⟩
+    · exact .inl ⟨⟨k, hcell _ cell⟩, mem⟩
+    · exact .inr ⟨⟨s, hcell _ cell⟩, mem⟩
+  have hnm : nm ∈ strLitNames := by
+    rcases needs with ⟨-, mem⟩ | ⟨-, mem⟩
+    · exact natLit_strLit _ mem
+    · exact mem
+  exact hsp nm hnm (hlit.memo u nm hma ⟨e, below', needs'⟩)
 
 /-! ### `quotient.declare` -/
 
@@ -266,7 +308,7 @@ theorem quotient_declsClosed {inp out : parse.Input} {d : env.Decl} {kind : Str}
 
 theorem env_str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
     (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : ev'.name_map.flat = ev.name_map.flat := by
-  sorry
+  exact (str_name_flat hnt h).2
 
 theorem name_loop_flat (s : Str) (bytes : Slice U8) :
     ∀ (ev : env.Environment) (n : U32) (start i : Usize) (out : U32 × env.Environment),
@@ -295,6 +337,17 @@ into the local table, and the checks and the insertion leave the map. -/
 theorem quotient_nameMapFlat {inp out : parse.Input} {d : env.Decl} {kind : Str} (hnt : NameTablesOK inp.env)
     (hroot : inp.root = false) (h : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
     out.env.name_map.flat = inp.env.name_map.flat := by
-  sorry
+  obtain ⟨_, _, _, _, _, eA, eB, eC, checked, t, _, _, _, pick, foundMk, foundEq, _, _, _, _, _,
+    primitive, _, _, inserted⟩ := quotient_declare_nonroot_calls hroot h
+  have first : eA.name_map.flat = inp.env.name_map.flat := by
+    rcases pick with ⟨_, _, rfl⟩ | ⟨_, found⟩
+    · rfl
+    · exact env_name_flat_unconditional found
+  have envBefore : checked.env = eC := by rw [quotient_primitive_frame primitive]
+  have call : parse.Input.insert_decl {checked with t} d = Result.ok (.Ok (), out) := by
+    simpa only [parse.Input.insert_decl, lift, alloc.sync.Arc.new, bind_ok] using inserted
+  have put := insert_nameMap (insert_decl_env call)
+  change out.env.name_map = checked.env.name_map at put
+  rw [put, envBefore, env_name_flat_unconditional foundEq, env_name_flat_unconditional foundMk, first]
 
 end Layered.Check
