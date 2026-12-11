@@ -3290,7 +3290,36 @@ theorem declare_reply_entry {reply : env.Environment → DeclMapReply}
       declareAndThenReply reply r1 (fresh, names, s, raw) = .ok (result, c) ∧
       (parse.views.Input.in_module c.2.2.1 = .ok false →
         parse.transaction.Input.transaction_result c.2.2.1 result = .ok (r, s')) := by
-  sorry
+  have live : parse.transaction.Input.transaction_ready s = .ok (.Ok ()) := by
+    simp [parse.transaction.Input.transaction_ready, hrep.1]
+  have noRoot : parse.Input.is_root s = .ok false :=
+    congrArg Result.ok hrep.2.2.2.2.1.views.root
+  unfold declareReply at hcall
+  rw [live, bind_ok] at hcall
+  obtain ⟨⟨names, types⟩, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨iterator, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨taken, _⟩, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  simp only [noRoot, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨screened, screen, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨result, c⟩, dispatched, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  refine ⟨names, _, screened, result, c, screen, dispatched, ?_⟩
+  intro noModule
+  rcases c with ⟨flag, returnedNames, state, declaration⟩
+  change parse.views.Input.in_module state = Result.ok false at noModule
+  change
+    (do
+      let success ← core.result.Result.is_ok result
+      if success then
+        if ¬ taken then
+          let inModule ← parse.views.Input.in_module state
+          if inModule then
+            let registered ← parse.views.Input.register_installed state (alloc.vec.Vec.deref names)
+              (alloc.vec.Vec.deref types)
+            parse.transaction.Input.transaction_result registered result
+          else parse.transaction.Input.transaction_result state result
+        else parse.transaction.Input.transaction_result state result
+      else parse.transaction.Input.transaction_result state result) = Result.ok (r, s') at hcall
+  cases result <;> simpa [core.result.Result.is_ok, bind_ok, noModule] using hcall
 
 /-- m3-inductive §1.2 step 3 after the inner run: an input that is represented, or that satisfies the failed core,
 has idle views (`RepMarks.views`), so it is not in a module and `register_installed` is bypassed. -/
@@ -3312,7 +3341,45 @@ theorem declare_and_then_reply_cases {reply : env.Environment → DeclMapReply}
     {c : declaration.Input.declare.closure_1}
     (hcall : declareAndThenReply reply r1 (fresh, names, s, raw) = .ok (result, c)) :
     (∃ err, result = .Err err ∧ c.2.2.1 = s) ∨ declareInnerReply reply s raw = .ok (result, c.2.2.1) := by
-  sorry
+  unfold declareAndThenReply at hcall
+  obtain ⟨⟨value, early, state⟩, chosen, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  let output : core.result.Result Unit (error_ast.Error error.Diagnostic) × declaration.Input.declare.closure_1 :=
+    (value, fresh, names, state, raw)
+  have returned : Result.ok output = Result.ok (result, c) := by
+    simp only [uncurry_apply_pair, ite_self] at hcall
+    exact hcall
+  have resultEq := Prod.mk.inj (Result.ok_injective returned)
+  have stateEq : c.2.2.1 = state :=
+    congrArg (fun output : declaration.Input.declare.closure_1 => output.2.2.1) resultEq.2.symm
+  rw [← resultEq.1, stateEq]
+  cases r1 with
+  | Err err =>
+    cases Result.ok_injective chosen
+    exact .inl ⟨err, rfl, rfl⟩
+  | Ok u =>
+    obtain ⟨⟨answer, innerState⟩, run, chosen⟩ := Leap.Refinement.Fixpoint.bind_eq_ok chosen
+    have answerEq : answer = value := congrArg Prod.fst (Result.ok_injective chosen)
+    have inputEq : innerState.2.2.1 = state :=
+      congrArg (fun output : _ × Bool × parse.Input => output.2.2) (Result.ok_injective chosen)
+    rw [← answerEq, ← inputEq]
+    rcases innerState with ⟨returnedFresh, returnedNames, input, returnedDecl⟩
+    unfold declareClosure1Reply at run
+    by_cases hFresh : fresh = true
+    · simp only [hFresh] at run
+      obtain ⟨⟨answer, input⟩, inner, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+      cases Result.ok_injective run
+      exact .inr inner
+    · simp only [hFresh] at run
+      obtain ⟨vis, tested, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+      cases vis with
+      | inl refusal =>
+        obtain ⟨err, rfl⟩ := Session.declare_visibility_loop_err names s 0#usize refusal tested
+        cases Result.ok_injective run
+        exact .inl ⟨err, rfl, rfl⟩
+      | inr _ =>
+        obtain ⟨⟨answer, input⟩, inner, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+        cases Result.ok_injective run
+        exact .inr inner
 
 /-- m3-inductive §1.2 step 4: an input that has not been mutated satisfies the failed core. -/
 theorem IndFailCore.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
