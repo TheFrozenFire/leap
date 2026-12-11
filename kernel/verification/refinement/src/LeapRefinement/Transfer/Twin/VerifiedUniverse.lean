@@ -254,4 +254,181 @@ theorem verified_universe.normalize_src
                     using (MBody.evalWith_lift_ok hrun).1
   exact key.2 hw hq
 
+/-- `verified_universe.compare` normalizes both levels and compares their polynomials, retrying under one more
+decision of the choice list when the comparison is undecided. -/
+theorem verified_universe.compare_src
+    {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ} {av bv : U32}
+    {choices : Slice (U32 × Bool)}
+    (hw : ArenaWF source) {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.verified_universe.compare source av bv choices).eval
+      (Leap.Host.Twin.Body.Kernel.verified_universe.compare source av bv choices).entry q = ok (r, rest)) :
+    Kernel.verified_universe.compare source av bv choices = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.verified_universe.compare.eq_body] at h
+  have key : (∃ used, q = used ++ rest) ∧
+      (ArenaWF source → AllReplies (LegalReply pureClosures own) q →
+        Kernel.verified_universe.compare source av bv choices = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit)
+        (p : Kernel.verified_arena.Arena Kernel.level_ast.Univ × U32 × U32 × Slice (U32 × Bool))
+        (q : Cursor pureSignature) (w : Bool) (mid : Cursor pureSignature) =>
+        (∃ used, q = used ++ mid) ∧
+          (ArenaWF p.1 → AllReplies (LegalReply pureClosures own) q →
+            Kernel.verified_universe.compare p.1 p.2.1 p.2.2.1 p.2.2.2 = ok w)) _ ?_
+      () (source, av, bv, choices) q r rest h
+    intro _ ⟨src, ia, ib, ch⟩ callCore hcall q' w' mid' hrun
+    obtain ⟨used, hused⟩ := member_prefix
+      (fun j x q0 w0 mid0 hs => (hcall j x q0 w0 mid0 hs).1) _ _ hrun
+    refine ⟨⟨used, hused⟩, ?_⟩
+    intro hw' hq'
+    dsimp only at hw' hrun ⊢
+    rw [Kernel.verified_universe.compare]
+    by_cases heq : ia = ib
+    · replace hrun := (evalWith_dite_pos heq).symm.trans hrun
+      simpa only [if_pos heq, bind_ok] using (MBody.evalWith_lift_ok hrun).1
+    · replace hrun := (evalWith_dite_neg heq).symm.trans hrun
+      obtain ⟨x, mid2, hx, hrun⟩ := bind_body_ok hrun
+      have hx' : Kernel.verified_universe.normalize src ia ch = ok x :=
+        verified_universe.normalize_src hw' hq' hx
+      obtain ⟨pre1, hpre1⟩ := body_prefix _ _ hx
+      have hq2 : AllReplies (LegalReply pureClosures own) mid2 := by
+        rw [hpre1] at hq'; exact allReplies_suffix hq'
+      cases x with
+      | none =>
+        simpa only [if_neg heq, bind_ok, hx'] using (MBody.evalWith_lift_ok hrun).1
+      | some v1 =>
+        dsimp only at hrun ⊢
+        obtain ⟨y, mid3, hy, hrun⟩ := bind_body_ok hrun
+        have hy' : Kernel.verified_universe.normalize src ib ch = ok y :=
+          verified_universe.normalize_src hw' hq2 hy
+        obtain ⟨pre2, hpre2⟩ := body_prefix _ _ hy
+        have hq3 : AllReplies (LegalReply pureClosures own) mid3 := by
+          rw [hpre2] at hq2; exact allReplies_suffix hq2
+        cases y with
+        | none =>
+          simpa only [if_neg heq, bind_ok, hx', hy'] using (MBody.evalWith_lift_ok hrun).1
+        | some v2 =>
+          dsimp only at hrun ⊢
+          obtain ⟨s, hs, hrun⟩ := bind_lift_ok hrun
+          cases v1 with
+          | Err nm =>
+            cases Result.ok_injective hs
+            obtain ⟨o2, ho2, hrun⟩ := bind_lift_ok hrun
+            cases o2 with
+            | none =>
+              simpa only [if_neg heq, bind_ok, hx', hy', ho2]
+                using (MBody.evalWith_lift_ok hrun).1
+            | some c =>
+              dsimp only at hrun ⊢
+              obtain ⟨b1, mid4, hc1, hrun⟩ := bind_call_ok hrun
+              have hcA : (∃ used, mid3 = used ++ mid4) ∧
+                  (ArenaWF src → AllReplies (LegalReply pureClosures own) mid3 →
+                    Kernel.verified_universe.compare src ia ib c.deref = ok b1) :=
+                hcall () (src, ia, ib, c.deref) _ _ _ hc1
+              obtain ⟨⟨u4, hu4⟩, hcA'⟩ := hcA
+              have hb1 : Kernel.verified_universe.compare src ia ib c.deref = ok b1 := hcA' hw' hq3
+              have hq4 : AllReplies (LegalReply pureClosures own) mid4 := allReplies_suffix (hu4 ▸ hq3)
+              by_cases hbt : b1 = true
+              · replace hrun := (evalWith_dite_pos hbt).symm.trans hrun
+                obtain ⟨o3, ho3, hrun⟩ := bind_lift_ok hrun
+                cases o3 with
+                | none =>
+                  simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_pos hbt, ho3]
+                    using (MBody.evalWith_lift_ok hrun).1
+                | some c1 =>
+                  dsimp only at hrun ⊢
+                  have hc1' : callCore () (src, ia, ib, c1.deref) mid4 = ok (w', mid') :=
+                    MBody.evalWith_call_ok hrun
+                  have hcB : (∃ used, mid4 = used ++ mid') ∧
+                      (ArenaWF src → AllReplies (LegalReply pureClosures own) mid4 →
+                        Kernel.verified_universe.compare src ia ib c1.deref = ok w') :=
+                    hcall () (src, ia, ib, c1.deref) _ _ _ hc1'
+                  simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_pos hbt, ho3]
+                    using hcB.2 hw' hq4
+              · replace hrun := (evalWith_dite_neg hbt).symm.trans hrun
+                simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_neg hbt]
+                  using (MBody.evalWith_lift_ok hrun).1
+          | Ok left =>
+            cases v2 with
+            | Err nm =>
+              cases Result.ok_injective hs
+              obtain ⟨o2, ho2, hrun⟩ := bind_lift_ok hrun
+              cases o2 with
+              | none =>
+                simpa only [if_neg heq, bind_ok, hx', hy', ho2]
+                  using (MBody.evalWith_lift_ok hrun).1
+              | some c =>
+                dsimp only at hrun ⊢
+                obtain ⟨b1, mid4, hc1, hrun⟩ := bind_call_ok hrun
+                have hcA : (∃ used, mid3 = used ++ mid4) ∧
+                    (ArenaWF src → AllReplies (LegalReply pureClosures own) mid3 →
+                      Kernel.verified_universe.compare src ia ib c.deref = ok b1) :=
+                  hcall () (src, ia, ib, c.deref) _ _ _ hc1
+                obtain ⟨⟨u4, hu4⟩, hcA'⟩ := hcA
+                have hb1 : Kernel.verified_universe.compare src ia ib c.deref = ok b1 := hcA' hw' hq3
+                have hq4 : AllReplies (LegalReply pureClosures own) mid4 := allReplies_suffix (hu4 ▸ hq3)
+                by_cases hbt : b1 = true
+                · replace hrun := (evalWith_dite_pos hbt).symm.trans hrun
+                  obtain ⟨o3, ho3, hrun⟩ := bind_lift_ok hrun
+                  cases o3 with
+                  | none =>
+                    simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_pos hbt, ho3]
+                      using (MBody.evalWith_lift_ok hrun).1
+                  | some c1 =>
+                    dsimp only at hrun ⊢
+                    have hc1' : callCore () (src, ia, ib, c1.deref) mid4 = ok (w', mid') :=
+                      MBody.evalWith_call_ok hrun
+                    have hcB : (∃ used, mid4 = used ++ mid') ∧
+                        (ArenaWF src → AllReplies (LegalReply pureClosures own) mid4 →
+                          Kernel.verified_universe.compare src ia ib c1.deref = ok w') :=
+                      hcall () (src, ia, ib, c1.deref) _ _ _ hc1'
+                    simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_pos hbt, ho3]
+                      using hcB.2 hw' hq4
+                · replace hrun := (evalWith_dite_neg hbt).symm.trans hrun
+                  simpa only [if_neg heq, bind_ok, hx', hy', ho2, hb1, if_neg hbt]
+                    using (MBody.evalWith_lift_ok hrun).1
+            | Ok right =>
+              obtain ⟨result, hres, hs⟩ := bind_eq_ok hs
+              cases Result.ok_injective hs
+              dsimp only at hrun ⊢
+              simpa only [if_neg heq, bind_ok, hx', hy', hres] using (MBody.evalWith_lift_ok hrun).1
+  exact key.2 hw hq
+
+/-- `verified_universe.less_or_equal` is `compare` under the empty choice list. -/
+theorem verified_universe.less_or_equal_src
+    {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ} {av bv : U32} (hw : ArenaWF source)
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.verified_universe.less_or_equal source av bv).eval
+      (Leap.Host.Twin.Body.Kernel.verified_universe.less_or_equal source av bv).entry q = ok (r, rest)) :
+    Kernel.verified_universe.less_or_equal source av bv = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.verified_universe.less_or_equal.eq_body] at h
+  exact verified_universe.compare_src
+    (choices := (alloc.vec.Vec.new (U32 × Bool)).deref) hw hq h
+
+/-- `verified_universe.equivalent` compares both ways: the first comparison picks whether the second runs. -/
+theorem verified_universe.equivalent_src
+    {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ} {av bv : U32} (hw : ArenaWF source)
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.verified_universe.equivalent source av bv).eval
+      (Leap.Host.Twin.Body.Kernel.verified_universe.equivalent source av bv).entry q = ok (r, rest)) :
+    Kernel.verified_universe.equivalent source av bv = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.verified_universe.equivalent.eq_body] at h
+  unfold Kernel.verified_universe.equivalent
+  obtain ⟨a1, mid1, hc1, h⟩ := body_bind_ok h
+  have hc1' : Kernel.verified_universe.less_or_equal source av bv = ok a1 :=
+    verified_universe.less_or_equal_src hw hq hc1
+  rw [hc1', bind_ok]
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hc1
+  have hq1 : AllReplies (LegalReply pureClosures own) mid1 := by
+    rw [hpre] at hq; exact allReplies_suffix hq
+  by_cases hb : a1 = true
+  · replace h := (body_dite_pos hb).symm.trans h
+    simp only [hb, ↓reduceIte]
+    exact verified_universe.less_or_equal_src hw hq1 h
+  · replace h := (body_dite_neg hb).symm.trans h
+    simp only [hb, ↓reduceIte, Bool.false_eq_true]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
