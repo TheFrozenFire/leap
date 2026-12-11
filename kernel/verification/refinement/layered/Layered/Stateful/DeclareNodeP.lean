@@ -14,289 +14,11 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms Leap.Host.Accessors Layered.Stateful
 
-set_option hygiene false in
-local macro "inlineRead" kind:term:max wf:term : tactic => `(tactic| (
-  obtain ⟨_, mid, get, run⟩ := body_bind_ok run
-  have source := arena_index_transfer $kind ($wf).base legal get
-  erw [source, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ get
-  replace legal := allReplies_suffix (pre ▸ legal)
-))
-
-set_option hygiene false in
-local macro "inlineLift" : tactic => `(tactic| (
-  obtain ⟨_, source, run⟩ := body_bind_lift_ok run
-  erw [source, bind_ok]
-))
-
 private theorem sourceBind {A B : Type} {step : Result A} {next : A → Result B} {a : A} {b : B}
     (hStep : step = Result.ok a) (hNext : next a = Result.ok b) :
     Aeneas.Std.bind step next = Result.ok b := by
   rw [hStep, bind_ok]
   exact hNext
-
-open Lean Elab Tactic Meta in
-local elab "inlineBranch " h:ident : tactic => withMainContext do
-  let decl ← getLocalDeclFromUserName h.getId
-  let some (_, lhs, _) := (← instantiateMVars decl.type).eq? | throwError "expected a run equation"
-  unless lhs.isAppOf ``Body.eval do throwError "expected a body evaluation"
-  let body := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData
-  if body.isAppOf ``dite then
-    let condition ← Term.exprToSyntax (body.getArg! 1)
-    evalTactic (← `(tactic| (
-      by_cases branch : $condition <;> first
-        | (replace $h := (body_dite_pos branch).symm.trans $h
-           try simp only [branch, ↓reduceIte])
-        | (replace $h := (body_dite_neg branch).symm.trans $h
-           try simp only [branch, ↓reduceIte])
-    )))
-  else
-    let discr ←
-      if body.isAppOf ``Option.casesOn then pure (body.getArg! 2)
-      else if body.isAppOf ``Sum.casesOn || body.isAppOf ``core.result.Result.casesOn then pure (body.getArg! 3)
-      else if body.isAppOf ``Option.rec || body.isAppOf ``Sum.rec || body.isAppOf ``core.result.Result.rec then
-        pure (body.getArg! (body.getAppNumArgs - 1))
-      else throwError "expected a branch"
-    let discr ← Term.exprToSyntax discr
-    evalTactic (← `(tactic| (
-      generalize choiceEq : $discr = choice at $h ⊢
-      cases choice <;> dsimp only [Aeneas.Std.uncurry_apply_pair] at $h ⊢
-    )))
-
-set_option hygiene false in
-local macro "inlineFree" : tactic => `(tactic| (
-  obtain ⟨_, mid, get, run⟩ := body_bind_ok run
-  have source := scope_backend.Storage.free_slow_src wf.free_bounds legal get
-  erw [source, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ get
-  replace legal := allReplies_suffix (pre ▸ legal)
-))
-
-set_option hygiene false in
-local macro "inlineBind" : tactic => `(tactic| (
-  obtain ⟨v, mid, step, continuation⟩ := body_bind_ok run
-  refine sourceBind (a := v) ?_ ?_
-  on_goal 1 =>
-    clear run
-    have run := step
-    clear step
-  on_goal 2 =>
-    obtain ⟨_, pre⟩ := body_prefix _ _ step
-    replace legal := allReplies_suffix (pre ▸ legal)
-    clear run
-    have run := continuation
-    clear continuation
-))
-
-set_option pp.maxSteps 900 in
-set_option maxHeartbeats 4000000 in
-private theorem scope_backend.Storage.push_binary_inline_src
-    {s : scope_backend.Storage} {kind : scope_backend.PackedKind} {binder : Bool} {a b : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option (Option U32) × scope_backend.Storage}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.push_binary_inline s kind binder a b).eval
-      (Twin.Body.Kernel.scope_backend.Storage.push_binary_inline s kind binder a b).entry q = Result.ok (out, rest)) :
-    s.push_binary_inline kind binder a b = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.push_binary_inline.eq_body] at run
-  rw [scope_backend.Storage.push_binary_inline.eq_def]
-  inlineLift
-  inlineRead .PackedNode wf.packed
-  inlineLift
-  inlineRead .PackedNode wf.packed
-  iterate 3 inlineLift
-  obtain ⟨phase, midPhase, run, finish⟩ := body_bind_ok run
-  refine sourceBind (a := phase) ?_ ?_
-  · clear finish
-    repeat' first
-      | exact (body_lift_ok run).1
-      | simpa only [*] using (body_lift_ok run).1
-      | exact scope_backend.Storage.free_slow_src wf.free_bounds legal run
-      | exact arena_index_transfer .U64 wf.wide_masks.base legal run
-      | inlineLift
-      | inlineRead .U64 wf.wide_masks
-      | inlineFree
-      | inlineBranch run
-      | inlineBind
-      | simp only [bind_assoc_eq, Aeneas.Std.bind_assoc, bind_ok, Aeneas.Std.uncurry_apply_pair]
-  · obtain ⟨_, prePhase⟩ := body_prefix _ _ run
-    replace legal := allReplies_suffix (prePhase ▸ legal)
-    clear run
-    have run := finish
-    clear finish
-    cases phase with
-    | inr out => exact (body_lift_ok run).1
-    | inl p =>
-      obtain ⟨_, _, _⟩ := p
-      dsimp only at run ⊢
-      repeat' first
-        | exact (body_lift_ok run).1
-        | simpa only [*] using (body_lift_ok run).1
-        | exact scope_backend.Storage.free_slow_src wf.free_bounds legal run
-        | inlineLift
-        | inlineRead .U64 wf.wide_masks
-        | inlineFree
-        | inlineBranch run
-        | inlineBind
-        | simp only [bind_assoc_eq, Aeneas.Std.bind_assoc, bind_ok, Aeneas.Std.uncurry_apply_pair]
-
-set_option hygiene false in
-local macro "inlineBinary" : tactic => `(tactic| (
-  obtain ⟨_, mid, call, run⟩ := body_bind_ok run
-  have source := scope_backend.Storage.push_binary_inline_src wf legal call
-  erw [source, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ call
-  replace legal := allReplies_suffix (pre ▸ legal)
-))
-
-set_option maxHeartbeats 6000000 in
-private theorem scope_backend.Storage.try_push_inline_src
-    {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option (Option U32) × scope_backend.Storage}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.try_push_inline s node leaf).eval
-      (Twin.Body.Kernel.scope_backend.Storage.try_push_inline s node leaf).entry q = Result.ok (out, rest)) :
-    s.try_push_inline node leaf = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.try_push_inline.eq_body] at run
-  rw [scope_backend.Storage.try_push_inline.eq_def]
-  obtain ⟨phase, _, run, finish⟩ := body_bind_ok run
-  refine sourceBind (a := phase) ?_ (body_lift_ok finish).1
-  clear finish
-  cases node <;> dsimp only at run ⊢
-  all_goals
-    repeat' first
-      | exact (body_lift_ok run).1
-      | simpa only [*] using (body_lift_ok run).1
-      | exact scope_backend.Storage.free_slow_src wf.free_bounds legal run
-      | exact arena_index_transfer .PackedNode wf.packed.base legal run
-      | exact arena_index_transfer .U64 wf.wide_masks.base legal run
-      | inlineLift
-      | inlineRead .PackedNode wf.packed
-      | inlineRead .U64 wf.wide_masks
-      | inlineFree
-      | inlineBinary
-      | inlineBranch run
-      | inlineBind
-      | simp only [bind_assoc_eq, Aeneas.Std.bind_assoc, bind_ok, Aeneas.Std.uncurry_apply_pair]
-
-set_option hygiene false in
-local macro "packed_read " kind:term:max wf:term : tactic => `(tactic| (
-  obtain ⟨index, cast, subRun⟩ := body_bind_lift_ok subRun
-  rw [cast, bind_ok]
-  obtain ⟨cell, mid, inspect, subRun⟩ := body_bind_ok subRun
-  have source := arena_index_transfer $kind ($wf).base legal inspect
-  erw [source, bind_ok]
-))
-
-set_option hygiene false in
-local macro "packed_finish" : tactic => `(tactic| (
-  obtain ⟨cmp, rfl⟩ := body_lift_ok subRun
-  erw [cmp, bind_ok]
-  exact (body_lift_ok returnRun).1
-))
-
-private theorem scope_backend.Storage.same_packed_src {s : scope_backend.Storage}
-    {p : scope_backend.PackedNode} {n : expr_ast.Node}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.same_packed s p n).eval
-      (Twin.Body.Kernel.scope_backend.Storage.same_packed s p n).entry q = Result.ok (out, rest)) :
-    s.same_packed p n = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.same_packed.eq_body] at run
-  rw [scope_backend.Storage.same_packed.eq_def]
-  obtain ⟨action, midAct, subRun, returnRun⟩ := body_bind_ok run
-  cases kind : p.kind <;> cases n
-  all_goals rw [kind] at subRun
-  all_goals try dsimp only at subRun ⊢
-  all_goals try packed_finish
-  case Const.Const expected levels =>
-    by_cases different : (p.a != expected) = true
-    · rw [ite_eq_left different]
-      replace subRun := (body_dite_pos different).symm.trans subRun
-      packed_finish
-    rw [ite_eq_right different]
-    replace subRun := (body_dite_neg different).symm.trans subRun
-    obtain ⟨args, sliceRun, subRun⟩ := body_bind_lift_ok subRun
-    rw [sliceRun, bind_ok]
-    obtain ⟨tag, tagRun, subRun⟩ := body_bind_lift_ok subRun
-    rw [tagRun, bind_ok]
-    cases tag <;> try packed_finish
-    case Single l =>
-      change (Aeneas.Std.bind
-        (if args.len = 1#usize then do
-          let i ← args.index_usize 0#usize
-          Result.ok (Sum.inr (decide (i = l)))
-        else Result.ok (Sum.inr false)) _) = Result.ok out
-      packed_finish
-    case Pooled off =>
-      obtain ⟨size, mid, read, subRun⟩ := body_bind_ok subRun
-      have source : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          U32.Insts.Leap_kernelStoragePageRecord s.level_args off = Result.ok size :=
-        arena_index_transfer .U32 wf.level_args.base legal read
-      dsimp only
-      rw [source, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ read
-      replace legal := allReplies_suffix (pre ▸ legal)
-      obtain ⟨len, castRun, subRun⟩ := body_bind_lift_ok subRun
-      rw [castRun, bind_ok]
-      by_cases mismatch : (len != args.len) = true
-      · rw [ite_eq_left mismatch]
-        replace subRun := (body_dite_pos mismatch).symm.trans subRun
-        packed_finish
-      · rw [ite_eq_right mismatch]
-        replace subRun := (body_dite_neg mismatch).symm.trans subRun
-        obtain ⟨loopOut, midLoop, loop, subRun⟩ := body_bind_ok subRun
-        rw [scope_backend.Storage.same_packed_loop_src wf.level_args legal loop, bind_ok]
-        cases loopOut <;> packed_finish
-  case Let.Let t v body =>
-    by_cases same : p.a = t
-    · rw [ite_eq_left same]
-      replace subRun := (body_dite_pos same).symm.trans subRun
-      packed_read .ArrayU322 wf.extra
-      packed_finish
-    · rw [ite_eq_right same]
-      replace subRun := (body_dite_neg same).symm.trans subRun
-      packed_finish
-  case Proj.Proj nm index arg =>
-    by_cases same : p.a = arg
-    · rw [ite_eq_left same]
-      replace subRun := (body_dite_pos same).symm.trans subRun
-      packed_read .ArrayU322 wf.extra
-      packed_finish
-    · rw [ite_eq_right same]
-      replace subRun := (body_dite_neg same).symm.trans subRun
-      packed_finish
-  case Nat.Nat _ =>
-    packed_read .ArcBigUint wf.nats
-    packed_finish
-  case Str.Str _ =>
-    packed_read .ArcString wf.strs
-    packed_finish
-
-
-private theorem scope_backend.Storage.matches_hint_src {s : scope_backend.Storage}
-    {id : U32} {n : expr_ast.Node} {leaf : Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.matches_hint s id n leaf).eval
-      (Twin.Body.Kernel.scope_backend.Storage.matches_hint s id n leaf).entry q = Result.ok (out, rest)) :
-    s.matches_hint id n leaf = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.matches_hint.eq_body] at run
-  rw [scope_backend.Storage.matches_hint.eq_def]
-  obtain ⟨index, cast, run⟩ := body_bind_lift_ok run
-  rw [cast, bind_ok]
-  obtain ⟨cell, midCell, read, run⟩ := body_bind_ok run
-  have source : verified_arena.Arena.try_get
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed index = Result.ok cell :=
-    arena_try_get_transfer .PackedNode wf.packed.base legal read
-  rw [source, bind_ok]
-  cases cell with
-  | none => exact (body_lift_ok run).1
-  | some p =>
-    dsimp only
-    obtain ⟨_, pre⟩ := body_prefix _ _ read
-    obtain ⟨_, midComparison, cmp, run⟩ := body_bind_ok run
-    rw [scope_backend.Storage.same_packed_src wf (allReplies_suffix (pre ▸ legal)) cmp, bind_ok]
-    exact (body_lift_ok run).1
 
 private theorem scope_backend.Storage.find_hinted_loop0_unpacked_src
     {next : Option U32} {s : scope_backend.Storage} {hash : U64} {includeBase leaf : Bool}
@@ -339,7 +61,8 @@ private theorem scope_backend.Storage.find_hinted_loop0_unpacked_src
   | some id =>
     dsimp only at run' ⊢
     obtain ⟨matched, midMatch, check, run'⟩ := bind_body_ok run'
-    rw [scope_backend.Storage.matches_hint_src wf' legal' check, bind_ok]
+    rw [scope_backend.Storage.matches_hint_src wf'.packed wf'.extra wf'.level_args
+      wf'.nats wf'.strs legal' check, bind_ok]
     by_cases found : matched = true
     · rw [ite_eq_left found]
       exact (MBody.evalWith_lift_ok ((evalWith_dite_pos found).symm.trans run')).1
@@ -449,7 +172,8 @@ theorem scope_backend.Storage.node_unpacked_src
   all_goals
     dsimp only at run ⊢
     obtain ⟨⟨inlineResult, sc⟩, midInline, pushInline, run⟩ := body_bind_ok run
-    have inlineSource := scope_backend.Storage.try_push_inline_src wf legal pushInline
+    have inlineSource := scope_backend.Storage.try_push_inline_src
+      wf.packed wf.wide_masks wf.free_bounds legal pushInline
     rw [inlineSource, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
     obtain ⟨_, preInline⟩ := body_prefix _ _ pushInline
@@ -869,7 +593,8 @@ private theorem intern_binary_loop_unpacked_src {s : scope_backend.Storage} {kin
     simp only [packed, core.option.Option.as_ref, bind_ok, ite_self]
     dsimp only at afterCache ⊢
     obtain ⟨⟨inlineResult, sc⟩, _, pushed, work⟩ := bind_body_ok afterCache
-    have source := scope_backend.Storage.push_binary_inline_src wf legal pushed
+    have source := scope_backend.Storage.push_binary_inline_src
+      wf.packed wf.wide_masks wf.free_bounds legal pushed
     rw [source, bind_ok]
     obtain ⟨keepHint, same⟩ := binary_inline_hint_frame source
     obtain ⟨_, pre⟩ := body_prefix _ _ pushed
