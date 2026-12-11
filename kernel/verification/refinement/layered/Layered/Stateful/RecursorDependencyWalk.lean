@@ -1195,6 +1195,169 @@ private theorem declaration_resolving_spec {s : parse.Input} {rows : U32 → Opt
       cases Result.ok_injective h
       exact ⟨⟨rfl, rfl, rfl⟩, hinv1⟩
 
+/-- With nothing missing, every collected name is accounted for. -/
+private theorem ResInv.done {L : List U32} {R : U32 → Prop} {needed : NameSet} {missing : Usize}
+    (h : ResInv L R needed missing) (h0 : missing = 0#usize) : ∀ n ∈ L, R n := by
+  intro n hn
+  rcases h.2 n hn with hm | hr
+  · exfalso
+    have hc : card needed = 0 := by rw [← h.1, h0]; rfl
+    have hk : n ∈ keysOf needed := mem_keysOf.mp hm
+    have : (keysOf needed).length = 0 := by simpa [keysOf, card] using hc
+    rw [List.length_eq_zero_iff] at this
+    rw [this] at hk
+    cases hk
+  · exact hr
+
+/-- Seeding the walk with the formers (`dependencies.rs:271-278`). -/
+private theorem loop6_spec {P : U32 → Prop} (inds : Slice inductive.Ind) (hP : ∀ x ∈ inds.val, P x.d.name) :
+    ∀ dw i seen out, inductive.dependencies.check_loop6 inds dw i seen = Result.ok out →
+      (∀ x ∈ dw.names.val, P x) →
+      (∀ x ∈ out.1.names.val, P x) ∧ out.1.terms_todo = dw.terms_todo ∧ SameWalk dw out.1 := by
+  partial_induct inductive.dependencies.check_loop6
+  intro loop ih dw i seen out h hnames
+  dsimp only at h
+  split at h
+  · obtain ⟨x, hx, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b, s1⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨v, hv, h⟩ := bind_eq_ok h
+    obtain ⟨i3, -, h⟩ := bind_eq_ok h
+    refine ih { dw with names := v } i3 s1 out h ?_
+    intro y hy
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at hv
+      rw [vpush_val hv] at hy
+      rcases List.mem_append.mp hy with hy | hy
+      · exact hnames y hy
+      · simp only [List.mem_singleton] at hy; subst hy; exact hP x (slice_mem hx)
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hv
+      cases Result.ok_injective hv
+      exact hnames y hy
+  · cases Result.ok_injective h
+    exact ⟨hnames, rfl, SameWalk.refl _⟩
+
+/-- Seeding the walk with the constructors (`dependencies.rs:279-286`). -/
+private theorem loop7_spec {P : U32 → Prop} (ctors : Slice inductive.Ctor) (hP : ∀ x ∈ ctors.val, P x.d.name) :
+    ∀ dw i seen out, inductive.dependencies.check_loop7 ctors dw i seen = Result.ok out →
+      (∀ x ∈ dw.names.val, P x) →
+      (∀ x ∈ out.1.names.val, P x) ∧ out.1.terms_todo = dw.terms_todo ∧ SameWalk dw out.1 := by
+  partial_induct inductive.dependencies.check_loop7
+  intro loop ih dw i seen out h hnames
+  dsimp only at h
+  split at h
+  · obtain ⟨x, hx, h⟩ := bind_eq_ok h
+    obtain ⟨⟨b, s1⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨v, hv, h⟩ := bind_eq_ok h
+    obtain ⟨i3, -, h⟩ := bind_eq_ok h
+    refine ih { dw with names := v } i3 s1 out h ?_
+    intro y hy
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at hv
+      rw [vpush_val hv] at hy
+      rcases List.mem_append.mp hy with hy | hy
+      · exact hnames y hy
+      · simp only [List.mem_singleton] at hy; subst hy; exact hP x (slice_mem hx)
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hv
+      cases Result.ok_injective hv
+      exact hnames y hy
+  · cases Result.ok_injective h
+    exact ⟨hnames, rfl, SameWalk.refl _⟩
+
+/-- The expansion loop (`dependencies.rs:287-298`) succeeds only once nothing is missing. -/
+private theorem loop8_spec {s : parse.Input} {rows : U32 → Option env.Decl} {known : nbe.Known}
+    {P : U32 → Prop} {L : List U32} {R : U32 → Prop}
+    (hstep : ∀ n raw m, P n → rows n = some raw → DependencyRowName s known raw m → P m)
+    (hPR : ∀ n, P n → R n) (henv : EnvRows s.env rows)
+    (SN : Array (Option U32) 3#usize) (CN : Array (Option U32) 2#usize)
+    (hSNv : SN.val = recursorStringDependencies known) (hCNv : CN.val = recursorCharacterDependencies known)
+    (wf : TermStoreWF s.t.scope) (cells : TermCellsDecode s.t.scope) (inds : Slice inductive.Ind) :
+    ∀ inp kn natives sn cn dw i1 needed missing names seen next t t1 t2 out,
+      inductive.dependencies.check_loop8 inds inp kn natives sn cn dw i1 needed missing names seen next t t1 t2 =
+        Result.ok out →
+      inp = s → dw.terms = s.t → dw.string_names = SN → dw.character_names = CN →
+      SlowInv s.t rows P L R dw.terms_todo.val dw.names.val needed missing →
+      out = Sum.inl () → ∀ n ∈ L, R n := by
+  partial_induct inductive.dependencies.check_loop8
+  intro loop ih inp kn natives sn cn dw i1 needed missing names seen next t t1 t2 out h hinp hterms hSN hCN hinv hout
+  subst hinp
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  obtain ⟨st1, hst1, h⟩ := bind_eq_ok h
+  split at hst
+  · dsimp only at hst
+    split at hst
+    · obtain ⟨nm, hname, hst⟩ := bind_eq_ok hst
+      obtain ⟨next1, -, hst⟩ := bind_eq_ok hst
+      obtain ⟨m, hm, hst⟩ := bind_eq_ok hst
+      obtain ⟨o, ho, hst⟩ := bind_eq_ok hst
+      have hP : P nm := hinv.2.1 nm (vec_mem hname)
+      have hrows : o = rows nm := by
+        have := henv.map nm
+        unfold env.Environment.impl.decls at hm
+        cases Result.ok_injective hm
+        unfold lookupDeclInMap at this
+        exact Result.ok_injective (ho.symm.trans this)
+      cases o with
+      | none =>
+        cases Result.ok_injective hst
+        simp only at hst1
+        cases Result.ok_injective hst1
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h rfl hterms hSN hCN hinv hout
+      | some d =>
+        obtain ⟨d1, hd1, hst⟩ := bind_eq_ok hst
+        have hd : rows nm = some d1 := by
+          simp only [lift] at hd1
+          cases Result.ok_injective hd1
+          exact hrows.symm
+        obtain ⟨⟨walk, s1, n1, m1⟩, hdecl, hst⟩ := bind_eq_ok hst
+        obtain ⟨hsame, hinv1⟩ := declaration_resolving_spec hstep hPR hP hd hdecl hinv
+        simp only [Aeneas.Std.uncurry_apply_pair] at hst
+        split at hst
+        · rename_i hzero
+          exact ResInv.done hinv1.1 hzero
+        · obtain ⟨⟨walk1, s2, n2, m2⟩, hres, hst⟩ := bind_eq_ok hst
+          cases Result.ok_injective hst
+          simp only at hst1
+          cases Result.ok_injective hst1
+          simp only [Aeneas.Std.uncurry_apply_pair] at h
+          obtain ⟨hterms2, hSN2, hCN2, hinv2⟩ := expressions_resolving_spec hstep hPR SN CN hSNv hCNv wf cells
+            _ _ _ _ _ hres (hsame.1.trans hterms) (hsame.2.1.trans hSN) (hsame.2.2.trans hCN) hinv1
+          exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h rfl hterms2 hSN2 hCN2 hinv2 hout
+    · cases Result.ok_injective hst
+      simp only at hst1
+      split at hst1
+      · rename_i hzero
+        exact ResInv.done hinv.1 hzero
+      · obtain ⟨s2, -, hst1⟩ := bind_eq_ok hst1
+        have herr : ∃ e, st1 = Sum.inr (Sum.inr e) := by
+          split at hst1
+          · exact ⟨_, (Result.ok_injective hst1).symm⟩
+          · obtain ⟨e, -, hst1⟩ := bind_eq_ok hst1
+            exact ⟨_, (Result.ok_injective hst1).symm⟩
+        obtain ⟨e, rfl⟩ := herr
+        subst hout
+        simp only at h
+        cases Result.ok_injective h
+  · cases Result.ok_injective hst
+    simp only at hst1
+    split at hst1
+    · rename_i hzero
+      exact ResInv.done hinv.1 hzero
+    · obtain ⟨s2, -, hst1⟩ := bind_eq_ok hst1
+      have herr : ∃ e, st1 = Sum.inr (Sum.inr e) := by
+        split at hst1
+        · exact ⟨_, (Result.ok_injective hst1).symm⟩
+        · obtain ⟨e, -, hst1⟩ := bind_eq_ok hst1
+          exact ⟨_, (Result.ok_injective hst1).symm⟩
+      obtain ⟨e, rfl⟩ := herr
+      subst hout
+      simp only at h
+      cases Result.ok_injective h
+
 theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
   sorry
 
