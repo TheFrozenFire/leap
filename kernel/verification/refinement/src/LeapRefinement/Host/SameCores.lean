@@ -35,7 +35,9 @@ def shapes : List Name :=
 
 def isShape (e : Expr) : MetaM Bool := do
   let some c := e.getAppFn.constName? | return true
-  return shapes.contains c || isCasesOnRecursor (← getEnv) c || isTwinCore c || isGenCore c
+  let env ← getEnv
+  return shapes.contains c || isCasesOnRecursor env c || (env.find? c matches some (.recInfo _)) || isTwinCore c ||
+    isGenCore c
 
 /-- A side with its head unfolded to one of the paired shapes; cores stay named. -/
 def norm (e : Expr) : MetaM Expr := do
@@ -58,10 +60,12 @@ def setSides (g : MVarId) (G T : Expr) (pos : Nat) : MetaM MVarId := do
 def applyConst (g : MVarId) (c : Name) : MetaM (List MVarId) := do
   g.apply (← mkConstWithFreshMVarLevels c)
 
-/-- The major premise of a `casesOn` application. -/
+/-- The major premise of a `casesOn` or recursor application. -/
 def casesMajor? (e : Expr) : MetaM (Option Expr) := do
   let some c := e.getAppFn.constName? | return none
-  unless isCasesOnRecursor (← getEnv) c do return none
+  let env ← getEnv
+  if let some (.recInfo r) := env.find? c then return e.getArg? r.getMajorIdx
+  unless isCasesOnRecursor env c do return none
   let .inductInfo ind ← getConstInfo c.getPrefix | return none
   return e.getArg? (ind.numParams + 1 + ind.numIndices)
 
@@ -122,7 +126,7 @@ partial def proveMembers (g : MVarId) : MetaM Unit := g.withContext do
   let ty ← whnfR (← instantiateMVars (← g.getType))
   let .forallE _ dom _ _ := ty | throwError "not a family of members: {ty}"
   let dom ← whnf dom
-  if dom.isConstOf ``Unit then
+  if dom.isConstOf ``Unit || dom.isConstOf ``PUnit then
     let (i, g) ← g.intro1
     for sub in ← g.cases i do prove sub.mvarId
   else if dom.isAppOfArity ``Fin 1 then
