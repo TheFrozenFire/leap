@@ -1322,6 +1322,6 @@ The module model for this route is in `theory/Model/Module/`. Its end-theorem fi
 | **M6c. Simulation of views, module calls and snapshots** | `RepViews`, `RepPacked`, `RepFrozen`; the calls of milestones 3 and 4 with an active view and a packed store; the naming and root calls; the artifact calls; the snapshot calls, `freeze` and `thaw`. |
 | **M6d. The multi-process assembly** | `Model.DagSite`, `DagWiring`, `HasBlake3CollisionM6`, `ReadableDag`, `acceptedDag`, `DepClosedM6`, `InventoryModeledM6`, `CertReg`, the readability of the family's handles, `dag_trace_sim`, `kernel_sound_dag`. |
 
-For M6d, layer (A) carries the §4.2 induction over the per-process simple runs in `SimpleSystem.RunsOf`. Layer (B) must supply those runs from the concurrent executions, including the publication facts for the snapshot writes on which a load relies. The end statement follows by composition.
+For M6d, layer (A) carries the §4.2 induction over the per-process simple runs in `SimpleSystem.RunsOf`. Layer (B) must supply those runs from the concurrent executions, including the publication facts for the snapshot writes on which a load relies; it takes `lib : StdLibraryLaws` for the `Arc` laws at `arcStrongCount` and `arcPtrEqImage`. The end statement follows by composition.
 
 M6a uses the model from milestones 1a to 1c and the wire decoder named in §7. M6b to M6d rest on the pinned extraction and on milestones 2 to 5. The state of each step is in [stateful-layer-plan.md](stateful-layer-plan.md) §4, row 6.
