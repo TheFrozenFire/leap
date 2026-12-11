@@ -1029,4 +1029,208 @@ theorem Body.SameHistories.mutual {M' : ∀ i, In i → MBody Generated.signatur
 
 end Mutual
 
+/-! ### Lockstep relations -/
+
+/-- Two steps in lockstep: both silent to related frames, or both showing the same with related resumptions. -/
+def Next.Lockstep {F G : Type} (R : F → G → Prop) (u : Next Generated.signature F α)
+    (v : Next Generated.signature G α) : Prop :=
+  (∃ x₁ y₁, u = .reduce x₁ ∧ v = .reduce y₁ ∧ R x₁ y₁) ∨
+    (u.shown ≠ none ∧ v.shown = u.shown ∧ ∀ k a r r', u = .read k a r → v = .read k a r' → ∀ w, R (r w) (r' w))
+
+/-- Bodies whose related frames step in lockstep, from related entries, admit the same histories. -/
+theorem Body.SameHistories.of_lockstep {b b' : Body Generated.signature α} (R : b.Frame → b'.Frame → Prop)
+    (h : ∀ x y, R x y → Next.Lockstep R (b.next x) (b'.next y)) (hentry : R b.entry b'.entry) :
+    Body.SameHistories b b' := by
+  refine Body.SameHistories.of_simulation (R := R) ⟨?_, ?_⟩ ⟨?_, ?_⟩ hentry
+  · intro x y x₁ hR hx
+    rcases h x y hR with ⟨x₂, y₁, hx', hy, hR₁⟩ | ⟨hs, -, -⟩
+    · rw [hx] at hx'
+      cases hx'
+      exact ⟨1, y₁, .step hy (.refl _), hR₁⟩
+    · rw [hx] at hs
+      simp [Next.shown] at hs
+  · intro x y hR hs
+    rcases h x y hR with ⟨x₂, y₁, hx', -, -⟩ | ⟨-, hsh, hres⟩
+    · rw [hx'] at hs
+      simp [Next.shown] at hs
+    · exact ⟨0, y, .refl _, hsh, hres⟩
+  · intro y x y₁ hR hy
+    rcases h x y hR with ⟨x₁, y₂, hx, hy', hR₁⟩ | ⟨hs, hsh, -⟩
+    · rw [hy] at hy'
+      cases hy'
+      exact ⟨1, x₁, .step hx (.refl _), hR₁⟩
+    · exact absurd (by rw [← hsh, hy]; rfl) hs
+  · intro y x hR hs
+    rcases h x y hR with ⟨x₁, y₂, -, hy', -⟩ | ⟨-, hsh, hres⟩
+    · rw [hy'] at hs
+      simp [Next.shown] at hs
+    · exact ⟨0, x, .refl _, hsh.symm, fun k a r r' h1 h2 w => hres k a r' r h2 h1 w⟩
+
+section MBodyRules
+
+variable {I : Type} {In Out : I → Type}
+
+/-- Two local steps in lockstep: both silent to related frames, or both showing the same with related resumptions. -/
+def MNext.Lockstep {F G : Type} (R : F → G → Prop) (u : MNext Generated.signature I In Out F α)
+    (v : MNext Generated.signature I In Out G α) : Prop :=
+  (∃ x₁ y₁, u = .reduce x₁ ∧ v = .reduce y₁ ∧ R x₁ y₁) ∨
+    (u.shownM ≠ none ∧ v.shownM = u.shownM ∧
+      (∀ k a r r', u = .read k a r → v = .read k a r' → ∀ w, R (r w) (r' w)) ∧
+      (∀ j a r r', u = .call j a r → v = .call j a r' → ∀ w, R (r w) (r' w)))
+
+theorem MBody.Simulation.of_lockstep {m m' : MBody Generated.signature I In Out α} (R : m.Frame → m'.Frame → Prop)
+    (h : ∀ x y, R x y → MNext.Lockstep R (m.next x) (m'.next y)) :
+    MBody.Simulation m m' R ∧ MBody.Simulation m' m fun y x => R x y := by
+  refine ⟨⟨?_, ?_⟩, ⟨?_, ?_⟩⟩
+  · intro x y x₁ hR hx
+    rcases h x y hR with ⟨x₂, y₁, hx', hy, hR₁⟩ | ⟨hs, -, -⟩
+    · rw [hx] at hx'
+      cases hx'
+      exact ⟨1, y₁, .step hy (.refl _), hR₁⟩
+    · rw [hx] at hs
+      simp [MNext.shownM] at hs
+  · intro x y hR hs
+    rcases h x y hR with ⟨x₂, y₁, hx', -, -⟩ | ⟨-, hsh, hres, hcall⟩
+    · rw [hx'] at hs
+      simp [MNext.shownM] at hs
+    · exact ⟨0, y, .refl _, hsh, hres, hcall⟩
+  · intro y x y₁ hR hy
+    rcases h x y hR with ⟨x₁, y₂, hx, hy', hR₁⟩ | ⟨hs, hsh, -⟩
+    · rw [hy] at hy'
+      cases hy'
+      exact ⟨1, x₁, .step hx (.refl _), hR₁⟩
+    · exact absurd (by rw [← hsh, hy]; rfl) hs
+  · intro y x hR hs
+    rcases h x y hR with ⟨x₁, y₂, -, hy', -⟩ | ⟨-, hsh, hres, hcall⟩
+    · rw [hy'] at hs
+      simp [MNext.shownM] at hs
+    · exact ⟨0, x, .refl _, hsh.symm, fun k a r r' h1 h2 w => hres k a r' r h2 h1 w,
+        fun j a r r' h1 h2 w => hcall j a r' r h2 h1 w⟩
+
+theorem MBody.Simulation.refl (m : MBody Generated.signature I In Out α) : MBody.Simulation m m Eq := by
+  refine (MBody.Simulation.of_lockstep Eq ?_).1
+  rintro x _ rfl
+  cases hx : m.next x with
+  | reduce x₁ => exact .inl ⟨x₁, x₁, rfl, rfl, rfl⟩
+  | _ =>
+    refine .inr ⟨by simp [MNext.shownM], rfl, ?_, ?_⟩
+    · intro _ _ _ _ h1 h2 _
+      cases h1 <;> cases h2 <;> rfl
+    · intro _ _ _ _ h1 h2 _
+      cases h1 <;> cases h2 <;> rfl
+
+theorem MBody.ReducesN.trans {m : MBody Generated.signature I In Out α} {k : Nat} {f g : m.Frame}
+    (h₁ : MBody.ReducesN m k f g) : ∀ {n : Nat} {h : m.Frame}, MBody.ReducesN m n g h → MBody.ReducesN m (n + k) f h := by
+  induction h₁ with
+  | refl => exact fun h₂ => h₂
+  | step hf _ ih => exact fun h₂ => .step hf (ih h₂)
+
+theorem MBody.ReducesN.snoc {m : MBody Generated.signature I In Out α} {n : Nat} {f g g' : m.Frame}
+    (h : MBody.ReducesN m n f g) (hg : m.next g = .reduce g') : MBody.ReducesN m (n + 1) f g' := by
+  induction h with
+  | refl => exact .step hg (.refl _)
+  | step hf _ ih => exact .step hf (ih hg)
+
+/-- A simulation carries a run of silent steps to a run of the other body ending at a related frame. -/
+theorem MBody.Simulation.path {m m' : MBody Generated.signature I In Out α} {R : m.Frame → m'.Frame → Prop}
+    (S : MBody.Simulation m m' R) {n : Nat} {f f₁ : m.Frame} (r : MBody.ReducesN m n f f₁) :
+    ∀ {f'}, R f f' → ∃ n' f₁', MBody.ReducesN m' n' f' f₁' ∧ R f₁ f₁' := by
+  induction r with
+  | refl => exact fun hR => ⟨0, _, .refl _, hR⟩
+  | step hf _ ih =>
+    intro f' hR
+    obtain ⟨k, f₂', hk, hR₂⟩ := S.silent hR hf
+    obtain ⟨n', f₁', hn', hR₁⟩ := ih hR₂
+    exact ⟨n' + k, f₁', hk.trans hn', hR₁⟩
+
+theorem MBody.Simulation.trans {m₁ m₂ m₃ : MBody Generated.signature I In Out α} {R : m₁.Frame → m₂.Frame → Prop}
+    {R' : m₂.Frame → m₃.Frame → Prop} (S : MBody.Simulation m₁ m₂ R) (S' : MBody.Simulation m₂ m₃ R') :
+    MBody.Simulation m₁ m₃ fun x z => ∃ y, R x y ∧ R' y z where
+  silent := by
+    rintro x z x₁ ⟨y, hR, hR'⟩ hx
+    obtain ⟨n, y₁, hn, hR₁⟩ := S.silent hR hx
+    obtain ⟨n', z₁, hn', hR₁'⟩ := S'.path hn hR'
+    exact ⟨n', z₁, hn', y₁, hR₁, hR₁'⟩
+  shown := by
+    rintro x z ⟨y, hR, hR'⟩ hs
+    obtain ⟨n, g₂, hn, hsh, hres, hcall⟩ := S.shown hR hs
+    obtain ⟨n', z₂, hn', hR₂'⟩ := S'.path hn hR'
+    obtain ⟨n'', g₃, hn'', hsh', hres', hcall'⟩ := S'.shown hR₂' (by rw [hsh]; exact hs)
+    refine ⟨n'' + n', g₃, hn'.trans hn'', hsh'.trans hsh, ?_, ?_⟩
+    · intro k a r r'' h1 h3 w
+      obtain ⟨r', h2⟩ := MNext.eq_read_of_shownM (k := k) (a := a) (by rw [hsh, h1]; rfl)
+      exact ⟨r' w, hres k a r r' h1 h2 w, hres' k a r' r'' h2 h3 w⟩
+    · intro j a r r'' h1 h3 w
+      obtain ⟨r', h2⟩ := MNext.eq_call_of_shownM (j := j) (a := a) (by rw [hsh, h1]; rfl)
+      exact ⟨r' w, hcall j a r r' h1 h2 w, hcall' j a r' r'' h2 h3 w⟩
+
+theorem MBody.Simulation.of_iff {m m' : MBody Generated.signature I In Out α} {R R' : m.Frame → m'.Frame → Prop}
+    (S : MBody.Simulation m m' R) (h : ∀ f f', R' f f' ↔ R f f') : MBody.Simulation m m' R' where
+  silent := fun hR hf => by
+    obtain ⟨n, f₁', hn, hR₁⟩ := S.silent ((h _ _).1 hR) hf
+    exact ⟨n, f₁', hn, (h _ _).2 hR₁⟩
+  shown := fun hR hs => by
+    obtain ⟨n, g', hn, hsh, hres, hcall⟩ := S.shown ((h _ _).1 hR) hs
+    exact ⟨n, g', hn, hsh, fun k a r r' h1 h2 v => (h _ _).2 (hres k a r r' h1 h2 v),
+      fun j a r r' h1 h2 v => (h _ _).2 (hcall j a r r' h1 h2 v)⟩
+
+/-- What a body's step shows its group, as a local step. -/
+def Shown.toM : Shown α → MShown I In α
+  | .read k a => .read k a
+  | .done v => .done v
+  | .fail e => .fail e
+  | .diverge => .diverge
+  | .unwind e => .unwind e
+  | .abort e => .abort e
+  | .silent => .diverge
+
+theorem Next.shownM_toMNext {F : Type} (x : Next Generated.signature F α) :
+    (x.toMNext (I := I) (In := In) (Out := Out)).shownM = x.shown.map Shown.toM := by
+  cases x <;> rfl
+
+theorem Next.toMNext_eq_read {F : Type} {x : Next Generated.signature F α} {k : Generated.signature.Site}
+    {a : Generated.signature.Arg k} {r : Generated.signature.Reply k → F}
+    (h : x.toMNext (I := I) (In := In) (Out := Out) = .read k a r) : x = .read k a r := by
+  cases x <;> first | cases h | (cases h; rfl)
+
+theorem Next.toMNext_ne_call {F : Type} {x : Next Generated.signature F α} {j : I} {a : In j} {r : Out j → F} :
+    x.toMNext (I := I) (In := In) (Out := Out) ≠ .call j a r := by
+  cases x <;> intro h <;> cases h
+
+theorem Body.ReducesN.ofBody {b : Body Generated.signature α} {n : Nat} {f g : b.Frame} (r : Body.ReducesN b n f g) :
+    MBody.ReducesN (MBody.ofBody (I := I) (In := In) (Out := Out) b) n f g := by
+  induction r with
+  | refl => exact .refl _
+  | step hf _ ih => exact .step (by show (Next.toMNext _ : MNext Generated.signature I In Out _ _) = _; rw [hf]; rfl) ih
+
+/-- A simulation of bodies is one of their embeddings into a group. -/
+theorem Body.Simulation.ofBody {b b' : Body Generated.signature α} {R : b.Frame → b'.Frame → Prop}
+    (S : Body.Simulation b b' R) :
+    MBody.Simulation (MBody.ofBody (I := I) (In := In) (Out := Out) b) (MBody.ofBody b') R where
+  silent := fun {f _ f₁} hR hf => by
+    have hf' : b.next f = .reduce f₁ := by
+      change (b.next f).toMNext = _ at hf
+      cases hb : b.next f <;> rw [hb] at hf <;> cases hf
+      rfl
+    obtain ⟨n, f₁', hn, hR₁⟩ := S.silent hR hf'
+    exact ⟨n, f₁', hn.ofBody, hR₁⟩
+  shown := fun {f _} hR hs => by
+    have hs' : (b.next f).shown ≠ none := by
+      intro hn
+      apply hs
+      change (Next.toMNext (b.next f) : MNext Generated.signature I In Out _ _).shownM = none
+      rw [Next.shownM_toMNext, hn]
+      rfl
+    obtain ⟨n, g', hn, hsh, hres⟩ := S.shown hR hs'
+    refine ⟨n, g', hn.ofBody, ?_, ?_, ?_⟩
+    · change (Next.toMNext (b'.next g') : MNext Generated.signature I In Out _ _).shownM =
+        (Next.toMNext (b.next f) : MNext Generated.signature I In Out _ _).shownM
+      rw [Next.shownM_toMNext, Next.shownM_toMNext, hsh]
+    · intro k a r r' h1 h2 v
+      exact hres k a r r' (Next.toMNext_eq_read h1) (Next.toMNext_eq_read h2) v
+    · intro j a r r' h1
+      exact absurd h1 Next.toMNext_ne_call
+
+end MBodyRules
+
 end Leap.Host.Occurrence
