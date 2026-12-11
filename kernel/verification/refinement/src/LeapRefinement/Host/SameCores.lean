@@ -257,15 +257,18 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
         | none => mkAppOptM ``Body.lift #[some (mkConst ``Leap.Host.Generated.signature), none, some (mkAppN key xs)]
       mkForallFVars xs (← mkAppM ``Body.SameHistories #[fine, expanded])
     let mvar ← mkFreshExprMVar stmt
-    try
-      withCurrHeartbeats (prove mvar.mvarId!)
-      let value ← instantiateMVars mvar
-      if value.hasMVar then throwError "the comparison has metavariables"
-      addDecl (.thmDecl (TheoremVal.mk ⟨sameName c, [], stmt⟩ value [sameName c]))
-      done := done + 1
-    catch e =>
-      logError m!"{c}: {e.toMessageData}"
-      failed := failed + 1
+    -- A comparison that fails, runs out of heartbeats or recursion, is reported for its core alone.
+    let proved ← tryCatchRuntimeEx
+      (do
+        withCurrHeartbeats (prove mvar.mvarId!)
+        let value ← instantiateMVars mvar
+        if value.hasMVar then throwError "the comparison has metavariables"
+        addDecl (.thmDecl (TheoremVal.mk ⟨sameName c, [], stmt⟩ value [sameName c]))
+        pure true)
+      fun e => do
+        logError m!"{c}: {e.toMessageData}"
+        pure false
+    if proved then done := done + 1 else failed := failed + 1
   logInfo m!"{done} comparisons, {failed} failed"
 
 end Leap.Host.SameCores
