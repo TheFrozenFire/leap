@@ -1868,7 +1868,7 @@ theorem Body.SameHistories.lift_bind (e : Result α) (f : α → Result β) :
       rcases hR with rfl | rfl
       · rw [step] at hs
         simp [Next.shown] at hs
-      · refine ⟨0, (), .refl _, (Body.bind_shown_inr _ _ v ()).symm, ?_⟩
+      · refine ⟨0, (), .refl _, (Body.bind_shown_inr (Body.lift (Result.ok v)) (fun x => Body.lift (f x)) v ()).symm, ?_⟩
         intro k a res res' h1
         rw [Body.bind_next_inr] at h1
         obtain ⟨r, hr, -⟩ := Next.translate_eq_read h1
@@ -1884,7 +1884,7 @@ theorem Body.SameHistories.lift_bind (e : Result α) (f : α → Result β) :
       refine Body.SameHistories.of_lockstep (fun _ y => y = Sum.inl ()) ?_ rfl
       rintro ⟨⟩ y rfl
       refine .inr ⟨?_, ?_, ?_⟩
-      · simp [Body.lift, Result.match.fail, Next.shown]
+      · simp [Result.match.fail, Next.shown]
       · rw [Body.bind_next_inl, hl]
         simp [Body.lift, Result.match.fail, Next.shown, Next.translate]
       · intro _ _ _ _ h1
@@ -1896,7 +1896,7 @@ theorem Body.SameHistories.lift_bind (e : Result α) (f : α → Result β) :
     refine Body.SameHistories.of_lockstep (fun _ y => y = Sum.inl ()) ?_ rfl
     rintro ⟨⟩ y rfl
     refine .inr ⟨?_, ?_, ?_⟩
-    · simp [Body.lift, Result.match.div, Next.shown]
+    · simp [Result.match.div, Next.shown]
     · rw [Body.bind_next_inl, hl]
       simp [Body.lift, Result.match.div, Next.shown, Next.translate]
     · intro _ _ _ _ h1
