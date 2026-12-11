@@ -48,6 +48,8 @@ pub fn path(export: &Path) -> PathBuf {
 /// Encode `input` into a fresh temporary file beside `destination`, synced to disk and not yet renamed into place.
 fn write_staged(destination: &Path, input: &Input, bootstrap: &[u8], source: (u64, u64)) -> io::Result<Staged> {
     let (staged, file) = Staged::create(destination)?;
+    #[cfg(test)]
+    tests::on_staged_created(destination);
     let file = match encode(input, bootstrap, source, BufWriter::with_capacity(1 << 22, file)) {
         Ok(writer) => match writer.into_inner() {
             Ok(file) => file,
@@ -1047,11 +1049,16 @@ mod tests {
     impl TempDir {
         fn new(tag: &str) -> Self {
             static COUNTER: AtomicUsize = AtomicUsize::new(0);
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!("leap-staging-lock-{tag}-{}-{n}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
+            let pid = std::process::id();
+            loop {
+                let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+                let dir = std::env::temp_dir().join(format!("leap-staging-lock-{tag}-{pid}-{n}"));
+                match fs::create_dir(&dir) {
+                    Ok(()) => return Self(dir),
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!("failed to create temp dir {}: {error}", dir.display()),
+                }
+            }
         }
     }
 
@@ -1061,65 +1068,107 @@ mod tests {
         }
     }
 
+    struct StagingHook {
+        target: PathBuf,
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    }
+
+    static STAGING_HOOK: Mutex<Option<StagingHook>> = Mutex::new(None);
+
+    pub(super) fn on_staged_created(destination: &Path) {
+        let hook = {
+            let mut slot = STAGING_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
+            let matched = slot.as_ref().is_some_and(|h| h.target == destination);
+            let taken = if matched { slot.take() } else { None };
+            crate::storage::page_cache::unlock(slot);
+            taken
+        };
+        if let Some(hook) = hook {
+            hook.entered.send(()).unwrap();
+            hook.release.recv().unwrap();
+        }
+    }
+
     /// Deterministic regression for the same-process staging-path aliasing race:
     /// two concurrent `write_bootstrap` calls in one process where writer B's destination
-    /// `dest_b = dest_a.<pid>.tmp` is writer A's staging path. Writer B waits until A creates
-    /// `dest_b` and then calls `write_bootstrap` while A is encoding a non-trivial input.
-    /// Without `STAGING_LOCK`, B renames its own image onto `dest_b` and A's final rename
-    /// publishes B's bytes at `dest_a`; with `STAGING_LOCK`, B waits until A's rename finishes,
-    /// so each destination receives its own image.
+    /// `dest_b = dest_a.<pid>.tmp` is writer A's staging path. A test-only rendezvous pauses
+    /// writer A inside `write_staged` right after `Staged::create` has created `dest_b`;
+    /// writer B then performs a nonblocking contention check on `STAGING_LOCK` before A may
+    /// proceed, and enters `write_bootstrap(&input_b, &dest_b, ...)`. A missed rendezvous or
+    /// early/absent lock fails deterministically without relying on timing; with `STAGING_LOCK`,
+    /// both destinations receive their own images.
     #[test]
     fn write_bootstrap_serializes_aliased_staging_path() {
-        use std::sync::atomic::AtomicBool;
+        use std::sync::{TryLockError, mpsc};
 
-        let mut input_a = Input::new(NonZeroUsize::MIN);
-        for i in 0..40_000u32 {
-            let _ = input_a.env.name(&format!("staging_alias_name_{i}"));
-        }
-        let input_a = Arc::new(input_a);
+        let dir = TempDir::new("alias");
+        let dest_a = dir.0.join("base");
+        let dest_b = dir.0.join(format!("base.{}.tmp", std::process::id()));
         let tc_a: Digest = [0x11; 32];
         let tc_b: Digest = [0x22; 32];
 
-        for round in 0..8 {
-            let dir = TempDir::new(&format!("alias-{round}"));
-            let dest_a = dir.0.join("base");
-            let dest_b = dir.0.join(format!("base.{}.tmp", std::process::id()));
-
-            let a_done = Arc::new(AtomicBool::new(false));
-            let a_done_b = Arc::clone(&a_done);
-            let dest_b_worker = dest_b.clone();
-
-            let worker_b = std::thread::spawn(move || {
-                let input_b = Input::new(NonZeroUsize::MIN);
-                while !dest_b_worker.exists() && !a_done_b.load(Ordering::Acquire) {
-                    std::thread::yield_now();
-                }
-                write_bootstrap(&input_b, &dest_b_worker, &[], tc_b).unwrap();
-            });
-
-            write_bootstrap(&input_a, &dest_a, &[], tc_a).unwrap();
-            a_done.store(true, Ordering::Release);
-            worker_b.join().unwrap();
-
-            let bytes_a = fs::read(&dest_a).unwrap();
-            let bytes_b = fs::read(&dest_b).unwrap();
-            assert!(
-                load_bootstrap_mapped(flat::owned(&bytes_a), &[], tc_a, NonZeroUsize::MIN).is_ok(),
-                "round {round}: dest_a did not receive writer A's image"
-            );
-            assert!(
-                load_bootstrap_mapped(flat::owned(&bytes_a), &[], tc_b, NonZeroUsize::MIN).is_err(),
-                "round {round}: dest_a received writer B's image"
-            );
-            assert!(
-                load_bootstrap_mapped(flat::owned(&bytes_b), &[], tc_b, NonZeroUsize::MIN).is_ok(),
-                "round {round}: dest_b did not receive writer B's image"
-            );
-            assert!(
-                load_bootstrap_mapped(flat::owned(&bytes_b), &[], tc_a, NonZeroUsize::MIN).is_err(),
-                "round {round}: dest_b received writer A's image"
-            );
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        {
+            let mut slot = STAGING_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
+            assert!(slot.is_none(), "unexpected active staging hook");
+            *slot = Some(StagingHook { target: dest_a.clone(), entered: entered_tx, release: release_rx });
+            crate::storage::page_cache::unlock(slot);
         }
+
+        let dest_a_worker = dest_a.clone();
+        let worker_a = std::thread::spawn(move || {
+            let input_a = Input::new(NonZeroUsize::MIN);
+            write_bootstrap(&input_a, &dest_a_worker, &[], tc_a).unwrap();
+        });
+
+        // Rendezvous: writer A is paused inside write_staged immediately after Staged::create(&dest_a).
+        entered_rx.recv().expect("writer A missed the staging rendezvous");
+        assert!(dest_b.exists(), "writer A must have created its staging file at dest_b");
+
+        let (checked_tx, checked_rx) = mpsc::channel();
+        let dest_b_worker = dest_b.clone();
+        let worker_b = std::thread::spawn(move || {
+            let contended = match STAGING_LOCK.try_lock() {
+                Err(TryLockError::WouldBlock) => true,
+                Ok(guard) => {
+                    crate::storage::page_cache::unlock(guard);
+                    false
+                }
+                Err(TryLockError::Poisoned(err)) => {
+                    crate::storage::page_cache::unlock(err.into_inner());
+                    false
+                }
+            };
+            checked_tx.send(contended).unwrap();
+            let input_b = Input::new(NonZeroUsize::MIN);
+            write_bootstrap(&input_b, &dest_b_worker, &[], tc_b).unwrap();
+        });
+
+        let contended = checked_rx.recv().expect("writer B did not report lock contention");
+        let release_res = release_tx.send(());
+        let a_res = worker_a.join();
+        let b_res = worker_b.join();
+
+        // Ensure hook slot was consumed (rendezvous ran) and no thread panicked before checking contention.
+        {
+            let slot = STAGING_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
+            let remaining = slot.is_some();
+            crate::storage::page_cache::unlock(slot);
+            assert!(!remaining, "staging rendezvous hook was not consumed");
+        }
+        release_res.unwrap();
+        a_res.unwrap();
+        b_res.unwrap();
+        assert!(contended, "STAGING_LOCK must be held while writer A is in the file-producing region");
+
+        let bytes_a = fs::read(&dest_a).unwrap();
+        let bytes_b = fs::read(&dest_b).unwrap();
+        assert!(load_bootstrap_mapped(flat::owned(&bytes_a), &[], tc_a, NonZeroUsize::MIN).is_ok());
+        assert!(load_bootstrap_mapped(flat::owned(&bytes_a), &[], tc_b, NonZeroUsize::MIN).is_err());
+        assert!(load_bootstrap_mapped(flat::owned(&bytes_b), &[], tc_b, NonZeroUsize::MIN).is_ok());
+        assert!(load_bootstrap_mapped(flat::owned(&bytes_b), &[], tc_a, NonZeroUsize::MIN).is_err());
     }
 
     /// A panic while `STAGING_LOCK` is held poisons the mutex, and a subsequent `write_bootstrap`
