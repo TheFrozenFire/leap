@@ -140,11 +140,11 @@ partial def withUnpackedAllP (P h : Expr) (siteTy : Expr) (sites : Array Expr)
     if hlt : i < sites.size then
       let s := sites[i]
       let tailList ← encodeListExpr siteTy (sites.extract (i + 1) sites.size)
-      let pExpr := mkAppN (mkConst ``AllP.head [Level.zero]) #[siteTy, P, s, tailList, curH]
+      let pExpr := mkAppN (mkConst ``AllP.head) #[siteTy, P, s, tailList, curH]
       let map := map.insert s pExpr
       if i + 1 < sites.size then
-        let tailTy := mkAppN (mkConst ``AllP [Level.zero]) #[siteTy, P, tailList]
-        let tailVal := mkAppN (mkConst ``AllP.tail [Level.zero]) #[siteTy, P, s, tailList, curH]
+        let tailTy := mkAppN (mkConst ``AllP) #[siteTy, P, tailList]
+        let tailVal := mkAppN (mkConst ``AllP.tail) #[siteTy, P, s, tailList, curH]
         withLetDecl (.mkSimple s!"hr_{i}") tailTy tailVal fun nextH => do
           mkLetFVars #[nextH] (← go (i + 1) nextH map)
       else
@@ -155,7 +155,7 @@ partial def withUnpackedAllP (P h : Expr) (siteTy : Expr) (sites : Array Expr)
 
 /-- Pack `AllP P childSites` in O(r) from `siteMap`. -/
 def packAllP (siteTy P : Expr) (siteMap : Std.HashMap Expr Expr) (childSites : Array Expr) : MetaM Expr := do
-  let mut acc := mkApp2 (mkConst ``AllP.nil [Level.zero]) siteTy P
+  let mut acc := mkApp2 (mkConst ``AllP.nil) siteTy P
   let mut tailList := mkApp (mkConst ``List.nil [Level.zero]) siteTy
   let consList := mkApp (mkConst ``List.cons [Level.zero]) siteTy
   for s in childSites.reverse do
@@ -168,7 +168,7 @@ def packAllP (siteTy P : Expr) (siteMap : Std.HashMap Expr Expr) (childSites : A
         match found with
         | some p => pure p
         | none => throwError "site {s} missing from parent site list"
-    acc := mkAppN (mkConst ``AllP.cons [Level.zero]) #[siteTy, P, s, tailList, ps, acc]
+    acc := mkAppN (mkConst ``AllP.cons) #[siteTy, P, s, tailList, ps, acc]
     tailList := mkApp2 consList s tailList
   return acc
 
@@ -401,7 +401,7 @@ def deriveMutualMembers (inst : Name) (sig : Expr) (siteTy : Expr) (fs : Array N
     let ok ← tryCatchRuntimeEx
       (withCurrHeartbeats do
         let (stmt, value) ← withLocalDecl `P .implicit predTy fun P => do
-          let allPTy := mkAppN (mkConst ``AllP [Level.zero]) #[siteTy, P, sitesConst]
+          let allPTy := mkAppN (mkConst ``AllP) #[siteTy, P, sitesConst]
           withLocalDeclD `h allPTy fun h => do
             forallTelescope (← inferType (mkConst memB)) fun xs _ => do
               let goalTy ← mkAppOptM ``MBody.ReadsWithin #[some sig, none, none, none, none, some P, some (mkAppN (mkConst memB) xs)]
@@ -533,7 +533,7 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
         declareSites sitesNm siteTy sites
         let sitesConst := mkConst sitesNm
         let (stmt, value) ← withLocalDecl `P .implicit predTy fun P => do
-          let allPTy := mkAppN (mkConst ``AllP [Level.zero]) #[siteTy, P, sitesConst]
+          let allPTy := mkAppN (mkConst ``AllP) #[siteTy, P, sitesConst]
           withLocalDeclD `h allPTy fun h => do
             forallTelescope (← inferType (mkConst c)) fun xs _ => do
               let goalTy ← mkAppOptM ``Body.ReadsWithin #[some sig, none, some P, some (mkAppN (mkConst c) xs)]
