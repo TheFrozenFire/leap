@@ -496,8 +496,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, le
     let left = match layer { Some(layer) => super::layers::leave_into(rt, layer, csref), None => Ok(()) };
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
-    // The elaborator's own flag as it was before the Lean code ran (not a mirror of a Lean environment's): in a public
-    // scope `set_exporting` puts the matching view back with it.
+    // The elaborator's own flag as it was before the Lean code ran, its view with it (`Elab::set_exporting`).
     rt.elab().set_exporting(exporting);
     let ngen = super::boundary::decl_ngen_to_core(rt, csref);
     let scope = ngen.and_then(|()| super::frame::give_macro_scope(rt, csref));

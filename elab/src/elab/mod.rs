@@ -853,6 +853,19 @@ impl<C: Core> Elab<C> {
             None => t.head_token(names),
         })
     }
+    /// Lean's `setExporting`, which every exporting change of the elaborator goes through (`replace_exporting`,
+    /// `with_exporting`). In a `module` file the engine's view follows the flag (`Meta::set_exporting`): exporting,
+    /// a definition whose body is not exposed is seen as its axiom, as in Lean's exporting environment; otherwise the
+    /// declaration's view. So each site is one of:
+    /// - a stock `withExporting`/`withoutExporting` around elaboration, lookups or reduction: the work sees what
+    ///   stock's does;
+    /// - a read of the flag for a visibility decision (a private name, a declaration's export, an auxiliary's
+    ///   name): the flag is stock's;
+    /// - the flag put back to a value saved from it.
+    /// Private constants stay in the view either way; name resolution rejects them in an exporting scope
+    /// (`resolve.rs`), as stock's exporting environment does not have them. The checkpoint fixtures
+    /// `exporting_scopes_hide_definitions` and `exporting_lean_callback` test the view in each kind of declaration
+    /// and through Lean code.
     pub fn set_exporting(&mut self, exporting: bool) {
         self.m.set_exporting(exporting);
     }
