@@ -3745,7 +3745,8 @@ private def BlockCtorShapes {b : BlockDecl} {reg : Registry} {roots : BlockExpan
       shape.val (List.finRange (trees.fields j c).length)
 
 /-- m3-inductive §2.2 S2. The checker returns its parameter handles and its actual locals
-for S4. The telescope readings use the locals of this check, in the predecessor world. -/
+for S4, together with the generation selected by `stage_store`. The telescope readings use
+the locals of this check, in the predecessor world. -/
 private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {checks store spare : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {first : inductive.Ind}
@@ -3765,6 +3766,9 @@ private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input
     (hrun : inductive.check_formers_and_domains ck inds ctors first.params (alloc.vec.Vec.new U32) =
       .ok (.Ok (res, idx), ck', params)) :
     BlockStageAt mode s k g ctr List.nil { cur with t := ck'.en.t } ck'.en.s ∧
+    ck'.en.context = cur.context ∧ ck'.en.s.generation = some cur.context.generation ∧
+    (∃ (G : Layered.Nbe.Physical.Ghost) (Δ : Layered.Nbe.Ctx),
+      Layered.Nbe.Physical.Inv (engineWorld ck'.en) G Δ ck'.en) ∧
     ∃ (result : ULevel) (indexLevels : List ULevel) (P : List OpenBinderT)
       (indices : Fin (memberCountT b reg) → List OpenBinderT),
       DenotesLevel { cur with t := ck'.en.t } res result ∧
@@ -3788,13 +3792,16 @@ private theorem block_stage_formers {mode : BlockStageMode} {s cur : parse.Input
   sorry
 
 /-- m3-inductive §2.2 S3. Only the former rows are installed. S4 consumes the recursive scan
-and closes the ordinary-exit part of the nonrecursive clause. -/
+and closes the ordinary-exit part of the nonrecursive clause. The checker store keeps its tag
+from S2. A spelling insertion advances the generation past that tag, and an insertion at the
+same generation transports the store with `StoreInv.env_grow`. -/
 private theorem block_stage_declare_formers {mode : BlockStageMode}
     {s cur cur' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {checks : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {first : inductive.Ind}
     {names idx : alloc.vec.Vec U32} {res : U32} {recursive : Bool}
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg} {priv : Nat → Model.Name}
     (hmid : BlockStageAt mode s k g ctr List.nil cur checks)
+    (htag : checks.generation = some cur.context.generation)
     (hinputs : BlockStageSafeInputs cur inds ctors first)
     (hprimary : BlockPrimaryFormersDenote cur inds b)
     (hroots : BlockStageRootsDenote roots cur inds ctors priv)
@@ -3804,7 +3811,7 @@ private theorem block_stage_declare_formers {mode : BlockStageMode}
     (hrun : inductive.declare_checked_inductives cur inds ctors (alloc.vec.Vec.deref names)
       recursive res (alloc.vec.Vec.deref idx) = .ok (.Ok (), cur')) :
     let ds := blockFormerRows first inds names recursive res idx
-    BlockStageAt mode s k g ctr ds cur' checks ∧
+    BlockStageAt mode s k g ctr ds cur' checks ∧ ContextProgress cur' cur ∧
     ∃ formerRows, List.Forall₂ (DenotesRow cur') ds formerRows ∧
       ∀ j : Fin b.types.length, ∃ r, formerRows[j.val]? = some r ∧ SigEq (b.types[j]).sig r ∧
         ∃ refl nst resL idxL, DenotesLevel cur' res resL ∧
@@ -3816,7 +3823,10 @@ private theorem block_stage_declare_formers {mode : BlockStageMode}
   sorry
 
 /-- m3-inductive §2.2 S4. Continue S2's checker, open the positive constructor telescopes and
-install the constructor rows. The checker returned by positivity is the source of S5's locals. -/
+install the constructor rows. Use `stage_store_fields` and `store_for_context_inv` to select the
+previous checker's ghost at a retained generation or `Ghost.init` after a refresh. In the retained
+case the previous checker's invariant supplies the interpretation of its locals. The checker
+returned by positivity supplies S5's locals and keeps the pre-insertion generation. -/
 private theorem block_stage_ctors {mode : BlockStageMode}
     {s cur cur' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {prev ck ck' : check.Checker} {store spare : nbe.Store}
@@ -3825,8 +3835,11 @@ private theorem block_stage_ctors {mode : BlockStageMode}
     {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg} {priv : Nat → Model.Name}
     {ps unary binary sp : List Model.Name} {rs : List Model.Row} {P : List OpenBinderT} {result : ULevel}
+    {G : Layered.Nbe.Physical.Ghost} {Δ : Layered.Nbe.Ctx}
     (hsp : BlockStageSpells k sp)
     (hmid : BlockStageAt mode s k g ctr (blockFormerRows first inds names recursive res idx) cur prev.en.s)
+    (hprevTag : prev.en.s.generation = some prev.en.context.generation)
+    (hprev : Layered.Nbe.Physical.Inv (engineWorld prev.en) G Δ prev.en)
     (hinv : Model.Inv k) (hinputs : BlockStageSafeInputs cur inds ctors first)
     (hroots : BlockStageRootsDenote roots cur inds ctors priv)
     (hfresh : BlockStageFresh g inds ctors List.nil)
@@ -3843,6 +3856,10 @@ private theorem block_stage_ctors {mode : BlockStageMode}
     (hdeclare : inductive.declare_constructors { cur with t := ck'.en.t } ctors first.params = .ok (.Ok (), cur')) :
     BlockStageAt mode s k g ctr
       (blockFormerRows first inds names recursive res idx ++ blockCtorRows first ctors) cur' ck'.en.s ∧
+    ck'.en.context = cur.context ∧ ck'.en.s.generation = some cur.context.generation ∧
+    (∃ (G : Layered.Nbe.Physical.Ghost) (Δ : Layered.Nbe.Ctx),
+      Layered.Nbe.Physical.Inv (engineWorld ck'.en) G Δ ck'.en) ∧
+    ContextProgress cur' cur ∧
     ∃ trees : BlockOpenedCtors roots,
       BlockOpenedCtorsLayout (logical k.entries) ps unary binary P trees ∧
       (recursive = false → ∀ j c x, trees.exits j c x = .ordinary) ∧
@@ -3887,7 +3904,8 @@ private def BlockKFlag {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRo
     ∃ j c, ctorsOfT roots.outss j.val = 1 ∧ trees.fields j c = List.nil
 
 /-- m3-inductive §2.2 S5. Continue S4's checker for the elimination test, take its store,
-and prepare the recursor universe before starting the fresh S6 checker. -/
+and prepare the recursor universe before starting the fresh S6 checker. As in S4, the generation
+test determines which store ghost is available when the checker continues its locals. -/
 private theorem block_stage_elimination {mode : BlockStageMode} {s cur : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {prev ck ck' : check.Checker}
     {store spare : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -3896,8 +3914,11 @@ private theorem block_stage_elimination {mode : BlockStageMode} {s cur : parse.I
     {b : BlockDecl} {reg : Registry} {roots : BlockExpandedRoots b reg}
     {trees : BlockOpenedCtors roots} {P : List OpenBinderT} {priv : Nat → Model.Name}
     {ps unary binary sp : List Model.Name} {rs : List Model.Row} {result : ULevel}
+    {G : Layered.Nbe.Physical.Ghost} {Δ : Layered.Nbe.Ctx}
     (hsp : BlockStageSpells k sp)
     (hmid : BlockStageAt mode s k g ctr ds cur prev.en.s) (hinv : Model.Inv k)
+    (hprevTag : prev.en.s.generation = some prev.en.context.generation)
+    (hprev : Layered.Nbe.Physical.Inv (engineWorld prev.en) G Δ prev.en)
     (hinputs : BlockStageSafeInputs cur inds ctors first)
     (hroots : BlockStageRootsDenote roots cur inds ctors priv)
     (htrees : BlockOpenedCtorsLayout (logical k.entries) ps unary binary P trees)
@@ -3925,6 +3946,7 @@ private theorem block_stage_elimination {mode : BlockStageMode} {s cur : parse.I
           Result.ok (t', env', recps', elim')) = .ok (t, ev, recps, elim)) :
     let out := { cur with t, env := ev }
     BlockStageAt mode s k g ctr ds out ck'.en.s ∧
+    ck'.en.s.generation = some out.context.generation ∧
     BlockKFlag trees result kFlag ∧
     (∃ (recUniverses : List Model.Name) (elimLevel : ULevel),
       List.Forall₂ (DenotesName out) recps.val recUniverses ∧ DenotesLevel out elim elimLevel ∧
@@ -3979,6 +4001,7 @@ private theorem block_stage_generate {mode : BlockStageMode} {s cur declared che
     (hps : ps.Nodup) (hsp : BlockStageSpells k sp)
     (hmid : BlockStageAt mode s k g ctr
       (blockFormerRows first inds names recursive res idx ++ blockCtorRows first ctors) cur checks)
+    (htag : checks.generation = some cur.context.generation)
     (hinputs : BlockStageSafeInputs cur inds ctors first)
     (hroots : BlockStageRootsDenote roots cur inds ctors priv)
     (htrees : BlockOpenedCtorsLayout (logical k.entries) ps unary binary P trees)
@@ -4257,7 +4280,8 @@ private theorem block_stage_auxiliary {s cur out : parse.Input} {k : Model.K} {g
   sorry
 
 /-- m3-inductive §2.2 N5. Install the primary formers, then check the public constructors and
-the saved occurrences in the public family-axiom world before installing the public constructors. -/
+the saved occurrences in the public family-axiom world before installing the public constructors.
+The occurrence checker selects at the pre-insertion generation, which its returned store keeps. -/
 private theorem block_stage_public {s cur fState cState oState out : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {checks store cStore oStore : nbe.Store}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -4283,6 +4307,8 @@ private theorem block_stage_public {s cur fState cState oState out : parse.Input
     (hdeclare : inductive.declare_constructors oState ctors first.params = .ok (.Ok (), out)) :
     BlockStageInv s k g ctr (blockFormerRows first inds names recursive res idx ++ blockCtorRows first ctors)
       out oStore ∧
+    oStore.generation = some oState.context.generation ∧ ContextProgress out oState ∧
+    oState.context.generation.val ≤ out.context.generation.val ∧
     ∃ pub : BlockPublicCtors b, BlockPublicCtorsLayout P pub ∧
       BlockAtHosts k b sp rs (fun host ν => ∀ privHost fe,
         BlockFormerReadings host ν ps roots privHost result hps fe →
@@ -4316,6 +4342,7 @@ private theorem block_stage_install_restored {s cur declared restoredChecked rul
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {known : nbe.Known}
     {restored without : alloc.vec.Vec env.Decl} {pkg : GeneratedPackageT} {views : List GeneratedMemberG}
     (hmid : BlockStageInv s k g ctr ds cur checks)
+    (htag : ∃ gen, checks.generation = some gen ∧ gen.val ≤ cur.context.generation.val)
     (hfront : List.Forall₂ (DenotesRow cur) ds front)
     (hfrontLength : front.length = b.types.length + totalCtorsT b)
     (hinputs : BlockInputsWF cur inds.val ctors.val)
