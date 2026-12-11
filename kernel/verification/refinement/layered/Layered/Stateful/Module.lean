@@ -384,6 +384,7 @@ theorem PackedTermsPhysOK.termsOK {t : term.Terms} (h : PackedTermsPhysOK t) :
   have hle := h.phys.store.terms.store.packedBound
   have hlt : i < 2 ^ UScalarTy.U32.numBits := by
     have : U32.max < 2 ^ UScalarTy.U32.numBits := by simp [U32.max, U32.numBits, UScalarTy.numBits]
+    unfold termLen at hi
     omega
   let e : U32 := UScalar.ofNatCore i hlt
   obtain ⟨raw, hraw⟩ := h.phys.store.terms.decodes e (by simpa [e] using hi)
@@ -2846,6 +2847,7 @@ private theorem renewBaseUncached {T : Type} (R : storage.PageRecord T)
       refine ⟨er, ?_, href⟩
       unfold storage.producer.Base.get_uncached at hget ⊢
       obtain ⟨o, ho, hget⟩ := bind_eq_ok hget
+      dsimp only
       rw [ho, bind_ok]
       cases o with
       | some val => exact hget
