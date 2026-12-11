@@ -280,14 +280,22 @@ structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
 
 /-! ### 2. Relation extensions (`RepPacked`, `RepViews`, `RepM`, `RepMFailed`, `RepFrozen`) -/
 
+/-- Representability guard for `env.NameKey` lookups through a flat-backed `storage.Map`
+(`env.rs:1402-1422`, `BigUint.to_u32_digits`): `.Root` and `.Str` hash unconditionally, while
+`.Num _ n` requires `n`'s base-`2^32` digit count to fit in `Usize`. -/
+def NameKeyHashable : env.NameKey → Prop
+  | .Num _ n => (num_bigint.biguint.BigUint.digits n.val).length ≤ Usize.max
+  | _ => True
+
 /-- Flat-backed `storage.Map K V` well-formedness (`storage.rs`, `storage/producer.rs`):
 when a flat backing `fa` is present, its entry base satisfies `FlatBaseOK`, unshadowed lookups
 follow first-match semantics on `fa.entries` (matching `DISPLAY_TABLE` and `LEVEL_TABLE`
 `firstIndex` when `unique = false`, and distinct keys for `name_intern` and `decls` when
-`unique = true`), and every lookup returns. -/
+`unique = true`), and every `keyOK` lookup returns (for `name_intern`, `keyOK = NameKeyHashable`,
+since `NameKey.stable_hash` calls `BigUint.to_u32_digits`; for all other maps, `fun _ => True`). -/
 structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
     (lookup : storage.Map K V → K → Result (Option V)) (m : storage.Map K V)
-    (unique : Bool := false) : Prop where
+    (unique : Bool) (keyOK : K → Prop) : Prop where
   flatOK : ∀ fa, m.flat = some fa →
     FlatBaseOK inst fa.entries ∧
     ∃ entries : List (K × V),
@@ -300,11 +308,11 @@ structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
         KernelModel.FiniteMap.lookup m.«local».contents (entries[i]'hi).1 = none →
         KernelModel.FiniteMap.lookup m.removed.map.contents (entries[i]'hi).1 = none →
         lookup m (entries[i]'hi).1 = .ok (some (entries[i]'hi).2)) ∧
-      (∀ k, (∀ v, (k, v) ∉ entries) →
+      (∀ k, keyOK k → (∀ v, (k, v) ∉ entries) →
         KernelModel.FiniteMap.lookup m.«local».contents k = none →
         KernelModel.FiniteMap.lookup m.removed.map.contents k = none →
         lookup m k = .ok none)
-  total : ∀ k, ∃ o, lookup m k = .ok o
+  total : ∀ k, keyOK k → ∃ o, lookup m k = .ok o
 
 /-- Mapped `OwnerMap` well-formedness (`storage/packed.rs`): lookups through any mapped base
 succeed cleanly for every name handle. -/
@@ -471,13 +479,13 @@ structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wh
   namesBase : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names.base
   nameKeysBase : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord s.env.name_keys.base
   levelMapFlat : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
-    lookupLevelMap s.t.u.map.base false
+    lookupLevelMap s.t.u.map.base false (fun _ => True)
   nameMapFlat : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
-    (fun m k => lookupStrU32 m k) s.env.name_map false
+    (fun m k => lookupStrU32 m k) s.env.name_map false (fun _ => True)
   nameInternFlat : FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord
-    lookupNameKeyMap s.env.name_intern true
+    lookupNameKeyMap s.env.name_intern true NameKeyHashable
   declsFlat : FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
-    lookupDeclInMap s.env.decls true
+    lookupDeclInMap s.env.decls true (fun _ => True)
   baseCoherence : ∃ baseImg, SingleBaseImage s baseImg ∧
     ∀ img, baseImg = some img → Layered.Check.ExtendingBaseOK s img
   ownerMapOK : OwnerMapOK s.views.owners
@@ -923,22 +931,22 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
   nameKeys : BaseMatchesArena env.NameKey.Insts.Leap_kernelStoragePageRecord
     fr.name_keys s₀.env.name_keys
   levelMap : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
-    lookupLevelMap fr.level_map false ∧
+    lookupLevelMap fr.level_map false (fun _ => True) ∧
     ∀ u id, lookupLevelMap fr.level_map u = .ok (some id) →
       id.val < fr.levels.len.val ∧
       storage.Base.get level_ast.Univ.Insts.Leap_kernelStoragePageRecord fr.levels
         ⟨BitVec.ofNat System.Platform.numBits id.val⟩ = .ok (some u)
   nameMap : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
-    lookupStrU32 fr.name_map false ∧
+    lookupStrU32 fr.name_map false (fun _ => True) ∧
     ∀ nm, lookupStrU32 fr.name_map nm = lookupStrU32 s₀.env.name_map nm
   nameIntern : FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord
-    lookupNameKeyMap fr.name_intern true ∧
+    lookupNameKeyMap fr.name_intern true NameKeyHashable ∧
     ∀ nk, lookupNameKeyMap fr.name_intern nk = lookupNameKeyMap s₀.env.name_intern nk
   declsMatch : ∃ rows : U32 → Option env.Decl,
-    FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap fr.decls true ∧
+    FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap fr.decls true (fun _ => True) ∧
     (∀ n, lookupDeclInMap fr.decls n = .ok (rows n)) ∧
     (∀ n, lookupDeclInMap fr.decls n = lookupDeclInMap s₀.env.decls n) ∧
-    fr.decls.len = s₀.env.decls.len ∧
+    Layered.Session.mapLen fr.decls = Layered.Session.mapLen s₀.env.decls ∧
     (∀ h raw, rows h = some raw → raw.«name» = h) ∧
     QuotKindValid rows ∧
     (∀ r ∈ k.effectiveRows, ∃ h raw, rows h = some raw ∧ DenotesRow s₀ raw r) ∧
@@ -2952,19 +2960,24 @@ private theorem renewMapImage {K V : Type} (H : core.hash.Hash K) (E : core.cmp.
 private theorem renewMap {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
     (S : storage.StableHash K) (Hq : core.hash.Hash K) (Eq : core.cmp.Eq K)
     (Sq : storage.StableHash K) (B : core.borrow.Borrow K K) (R : storage.PageRecord (K × V))
-    {m m' : storage.Map K V} {unique : Bool}
-    (valid : FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m unique)
+    {m m' : storage.Map K V} {unique : Bool} {keyOK : K → Prop}
+    (valid : FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m unique keyOK)
     (call : storage.Map.renew_pages H E S m = .ok m') :
-    FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m' unique ∧
+    FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m' unique keyOK ∧
       (∀ q, storage.Map.get H E S Hq Eq Sq B R m' q =
         storage.Map.get H E S Hq Eq Sq B R m q) ∧
-      m'.undo = m.undo ∧ m'.len = m.len := by
+      m'.undo = m.undo ∧
+      storage.Map.impl.len H E S m' = storage.Map.impl.len H E S m := by
   rcases renewMapShape H E S call with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
   · exact ⟨valid, fun _ => rfl, rfl, rfl⟩
   obtain ⟨base, xs, n, read, uniq, unshadowed, absent⟩ := valid.flatOK flat hflat
   obtain ⟨base', len, read'⟩ := renewBase base renewed
   have get := getAfterEntryChange H E S Hq Eq Sq B R hflat read'
-  refine ⟨⟨?_, fun q => by rw [get]; exact valid.total q⟩, get, rfl, rfl⟩
+  have hlen : storage.Map.impl.len H E S { m with flat := some { flat with entries := entries } } =
+      storage.Map.impl.len H E S m := by
+    unfold storage.Map.impl.len
+    simp [core.option.Option.is_none, hflat]
+  refine ⟨⟨?_, fun q hq => by rw [get]; exact valid.total q hq⟩, get, rfl, hlen⟩
   intro next found
   cases Option.some.inj found
   refine ⟨base', xs, n.trans (congrArg UScalar.val len).symm, ?_, uniq, ?_, ?_⟩
@@ -2974,9 +2987,9 @@ private theorem renewMap {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
   · intro i hi hfirst hl hr
     rw [get]
     exact unshadowed i hi hfirst hl hr
-  · intro k hnot hl hr
+  · intro k hk hnot hl hr
     rw [get]
-    exact absent k hnot hl hr
+    exact absent k hk hnot hl hr
 
 
 /-- Freeze helper F1b (`Frozen.renew_pages`): replaces only shared image page caches without
@@ -3495,7 +3508,7 @@ private theorem uncachedMatches {T : Type} [ArenaRecord T] {a : verified_arena.A
   exact ⟨x, read, fun j hj => arenaUncachedOfCell wf (by rwa [hj])⟩
 
 private theorem declRowsLookupOfFlat {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
-    (wf : FlatMapOK DeclInst lookupDeclInMap m true) : DeclRowsLookup m := by
+    (wf : FlatMapOK DeclInst lookupDeclInMap m true (fun _ => True)) : DeclRowsLookup m := by
   intro fa hfa
   obtain ⟨base, rows, size, read, unique, found, absent⟩ := wf.flatOK fa hfa
   refine ⟨rows, size, fun i hi => baseUncachedOfGet base (read i hi), unique, fun k => ?_⟩
@@ -3517,7 +3530,7 @@ private theorem declRowsLookupOfFlat {m : storage.Map U32 (alloc.sync.Arc env.De
     simpa only [row] using found i hi firstMatch (by rw [row]; exact (overlays no).1)
       (by rw [row]; exact (overlays no).2)
   · intro noRow no
-    exact absent k noRow (overlays no).1 (overlays no).2
+    exact absent k trivial noRow (overlays no).1 (overlays no).2
 
 set_option backward.isDefEq.respectTransparency false in
 private theorem storeCacheLookup (c : verified_cache.Cache) (v : U32) :
