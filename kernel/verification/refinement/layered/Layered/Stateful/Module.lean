@@ -32,6 +32,8 @@ import Layered.Check.ModulePrefix
 import Layered.Check.ModuleScope
 import Layered.Check.EntryPhysNew
 import Layered.Check.ModuleEncoder
+import Layered.Check.ModuleTableWrites
+import Layered.Check.ModuleNameWrites
 
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
@@ -5859,6 +5861,1017 @@ theorem encoder_declaration_exact {enc enc' : parse.artifact.arena.Encoder}
       ∀ row, r = .Ok row → EncoderResolvesDecl enc' ownNames row n := by
   exact EncoderDeclarationExactProof.encoder_declaration_exact_aux henc hcall
 
+section EncoderNameSelfOnlyProof
+set_option linter.unusedSimpArgs false
+set_option maxHeartbeats 4000000
+namespace EncoderNameSelfOnlyProof
+open Leap.EndStatement.ModuleWire
+open Layered.Check.ModuleCodec
+
+abbrev WField : Type → Type := Leap.EndStatement.ModuleWire.Field
+
+/-! ## Small utilities -/
+
+abbrev Shrink {α : Type} (f : WField α) : Prop :=
+  ∀ (bs : WireBytes) (x : α) (t : WireBytes), f bs = some (x, t) → t.length ≤ bs.length
+
+/-- A wire parser reads a prefix: appending to its input appends to its remainder. -/
+abbrev PApp {α : Type} (f : WField α) : Prop :=
+  ∀ (bs : WireBytes) (x : α) (t : WireBytes), f bs = some (x, t) → ∀ tail : WireBytes,
+    f (bs ++ tail) = some (x, t ++ tail)
+
+theorem bind_some {α β : Type} {o : Option (α × WireBytes)}
+    {g : α × WireBytes → Option (β × WireBytes)} {y : β} {t : WireBytes}
+    (h : Option.bind o g = some (y, t)) :
+    ∃ x mid, o = some (x, mid) ∧ g (x, mid) = some (y, t) := by
+  cases hf : o with
+  | none => simp only [hf, Option.bind_none] at h; cases h
+  | some p =>
+    obtain ⟨x, mid⟩ := p
+    simp only [hf, Option.bind_some] at h
+    exact ⟨x, mid, rfl, h⟩
+
+theorem pure_some {α : Type} {a : α} {bs : WireBytes} {y : α} {t : WireBytes}
+    (h : (pure a : WField α) bs = some (y, t)) : y = a ∧ t = bs := by
+  simp only [Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at h
+  exact ⟨h.1.symm, h.2.symm⟩
+
+theorem failure_some {α : Type} {bs : WireBytes} {y : α} {t : WireBytes}
+    (h : (failure : WField α) bs = some (y, t)) : False := by
+  have hf : (failure : WField α) bs = (none : Option (α × WireBytes)) := rfl
+  rw [hf] at h
+  cases h
+
+theorem guard_some {p : Prop} [Decidable p] {bs : WireBytes} {u : Unit} {t : WireBytes}
+    (h : (guard p : WField Unit) bs = some (u, t)) : p ∧ t = bs := by
+  by_cases hp : p
+  · have hg : (guard p : WField Unit) bs = some ((), bs) := by
+      simp [guard, hp, Pure.pure, StateT.pure]
+    rw [hg] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    exact ⟨hp, h.2.symm⟩
+  · have hm : (guard p : WField Unit) bs = (none : Option (Unit × WireBytes)) := by
+      simp only [guard, hp, if_false]
+      rfl
+    rw [hm] at h
+    cases h
+
+theorem fmLook_lookup {K V : Type} [DecidableEq K] (m : KernelModel.FiniteMap K V) (k : K) :
+    fmLook m k = KernelModel.FiniteMap.lookup m k := by
+  unfold fmLook KernelModel.FiniteMap.lookup
+  congr 1
+  apply List.find?_congr
+  intro a _
+  by_cases h : a.1 = k <;> simp [h]
+
+theorem fmLook_eq {K V : Type} [DecidableEq K] (m : KernelModel.FiniteMap K V) :
+    fmLook m = KernelModel.FiniteMap.lookup m := by
+  funext k; exact fmLook_lookup m k
+
+/-! ## `env.name_key` reads the name-key arena cell -/
+
+theorem cast_usize_val (e : U32) : (UScalar.cast .Usize e).val = e.val := by
+  scalar_tac
+
+/-- `Environment::name_key` is exactly the arena index (`env.rs:621`). -/
+theorem nameKey_arenaCell {ev : env.Environment} {n : U32} {k : env.NameKey}
+    (h : env.Environment.name_key ev n = Result.ok k) :
+    arenaCell ev.name_keys n.val = some k := by
+  unfold env.Environment.name_key at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  have hi' : UScalar.cast .Usize n = i := Result.ok_injective hi
+  have hival : i.val = n.val := by
+    rw [← hi']; exact cast_usize_val n
+  rw [← hival]
+  exact arenaCell_of_index h
+
+/-- Every `.Str` name-key cell of a `NameKeysOK` environment decodes as UTF-8. -/
+theorem nameTextsDecode_of_keys {ev : env.Environment} (keys : NameKeysOK ev) :
+    NameTextsDecode ev := by
+  intro source parent component hkey
+  have hcell : arenaCell ev.name_keys source.val = some (.Str parent component) := by
+    rw [nameKey_arenaCell hkey]
+  exact keys.utf8 source.val parent component hcell
+
+/-! ## Reading exactly `n` records -/
+
+theorem readMany_length {α : Type} (f : ModuleWire.Field α) :
+    ∀ (n : Nat) (bs : WireBytes) (xs : List α) (t : WireBytes),
+      ModuleWire.readMany n f bs = some (xs, t) → xs.length = n := by
+  intro n
+  induction n with
+  | zero =>
+    intro bs xs t h
+    simp only [readMany, Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, _⟩ := h
+    rfl
+  | succ n ih =>
+    intro bs xs t h
+    simp only [readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+    obtain ⟨a, mid, ha, hrest⟩ := bind_some h
+    obtain ⟨ys, tl, hys, hlast⟩ := bind_some hrest
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hlast)
+    simp only [List.length_cons, ih mid ys tl hys]
+
+/-! ## What `Encoder.name` leaves alone -/
+
+theorem nameWriteSteps_encoder_frame {before final : Encoder}
+    (steps : NameWriteSteps before final) :
+    final.input = before.input ∧ final.declarations = before.declarations ∧
+    final.module = before.module ∧ final.imported = before.imported ∧
+    final.import_slots = before.import_slots ∧ final.addresses = before.addresses ∧
+    final.referenced_addresses = before.referenced_addresses ∧
+    final.level_ids = before.level_ids ∧ final.term_ids = before.term_ids ∧
+    final.term_keys = before.term_keys ∧ final.levels = before.levels ∧
+    final.terms = before.terms ∧ final.rows.levels = before.rows.levels ∧
+    final.rows.level_parameters = before.rows.level_parameters ∧
+    final.rows.terms = before.rows.terms ∧ final.rows.declarations = before.rows.declarations := by
+  induction steps with
+  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | cons _ _ _ _ _ _ ih => exact ih
+
+/-- `EncoderStateOK.nameIdsOK` is exactly `NameMemoSound`. -/
+theorem nameMemoSound_of_ids {enc : Encoder}
+    (ids : ∀ h idx, KernelModel.FiniteMap.lookup enc.name_ids.contents h = some idx →
+      enc.rows.names.val[idx.val]? = some h) : NameMemoSound enc := by
+  intro source index h
+  rw [fmLook_lookup] at h
+  exact ids source index h
+
+theorem forall₂_append {α β : Type} {R : α → β → Prop} {l₁ l₂ : List α} {k₁ k₂ : List β}
+    (h₁ : List.Forall₂ R l₁ k₁) (h₂ : List.Forall₂ R l₂ k₂) :
+    List.Forall₂ R (l₁ ++ l₂) (k₁ ++ k₂) := by
+  induction h₁ with
+  | nil => exact h₂
+  | cons hr _ ih => exact List.Forall₂.cons hr ih
+
+theorem guard_ob {p : Prop} [Decidable p] {β : Type} {g : Unit → Option (β × WireBytes)}
+    {y : β} {t : WireBytes} (h : Option.bind (guard p) g = some (y, t)) :
+    p ∧ g () = some (y, t) := by
+  by_cases hp : p
+  · have hg : guard p = (some () : Option Unit) := by simp [guard, hp]
+    rw [hg, Option.bind_some] at h
+    exact ⟨hp, h⟩
+  · have hg : guard p = (none : Option Unit) := by simp [guard, hp]
+    rw [hg, Option.bind_none] at h
+    cases h
+
+
+theorem pappPure {α : Type} (a : α) : PApp (pure a : WField α) := by
+  intro bs x t h tail
+  simp only [Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
+
+theorem pappTakeBytes (n : Nat) : PApp (takeBytes n : WField WireBytes) := by
+  intro bs x t h tail
+  simp only [takeBytes] at h ⊢
+  split at h
+  · rename_i hn
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rw [if_pos (by simp; omega), List.take_append_of_le_length hn,
+      List.drop_append_of_le_length hn]
+  · cases h
+
+theorem pappReadByte : PApp readByte := by
+  intro bs x t h tail
+  cases bs with
+  | nil => simp [readByte] at h
+  | cons b rest =>
+    simp only [readByte, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
+
+theorem pappGuard {p : Prop} [Decidable p] : PApp (guard p : WField Unit) := by
+  intro bs u t h tail
+  obtain ⟨hp, rfl⟩ := guard_some h
+  obtain rfl : u = () := Subsingleton.elim u ()
+  simp [guard, hp, Pure.pure, StateT.pure]
+
+theorem guard_bind_pure {P : Prop} [Decidable P] {β : Type} {y : β} {S : WireBytes} (hp : P) :
+    Option.bind (guard P) (fun (_ : Unit) => (some (y, S) : Option (β × WireBytes))) =
+      some (y, S) := by
+  have hg : (guard P : Option Unit) = some () := by simp [guard, hp]
+  rw [hg, Option.bind_some]
+
+theorem guard_bind_applied {P : Prop} [Decidable P] {α : Type} {y : α} {S : WireBytes} (hp : P) :
+    ((guard P : WField Unit) S).bind (fun u : Unit × WireBytes => some (y, u.2)) = some (y, S) := by
+  have hg : (guard P : WField Unit) S = some ((), S) := by simp [guard, hp, Pure.pure, StateT.pure]
+  rw [hg, Option.bind_some]
+
+theorem pappReadU32 : PApp readU32 := by
+  intro bs v t h tail
+  simp only [readU32, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨x, mid, htake, hrest⟩ := bind_some h
+  obtain ⟨hv, ht⟩ := Prod.mk.inj (Option.some.inj hrest)
+  rw [← hv, ← ht]
+  simp only [pappTakeBytes 4 bs x mid htake tail, Option.bind_some]
+
+theorem pappReadCount (m : Nat) : PApp (readCount m) := by
+  intro bs n t h tail
+  simp only [readCount, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨x, mid, hread, hrest⟩ := bind_some h
+  obtain ⟨hp, hlast⟩ := guard_ob hrest
+  change some (x, mid) = some (n, t) at hlast
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hlast)
+  rw [pappReadU32 bs x mid hread tail]
+  simp only [Option.bind_some]
+  have hcond : 0 < m ∧ x ≤ List.length (mid ++ tail) / m :=
+    ⟨hp.1, Nat.le_trans hp.2 (Nat.div_le_div_right (by simp))⟩
+  exact guard_bind_pure hcond
+
+theorem pappReadRawRow : PApp readRawRow := by
+  intro bs sl t h tail
+  simp only [readRawRow, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨x, mid, hread, hrest⟩ := bind_some h
+  obtain ⟨y, mid2, hread2, hlast⟩ := bind_some hrest
+  obtain ⟨hv, ht⟩ := Prod.mk.inj (Option.some.inj hlast)
+  rw [← hv, ← ht]
+  simp only [pappReadU32 bs x mid hread tail, Option.bind_some,
+    pappReadU32 mid y mid2 hread2 tail, Option.bind_some]
+
+theorem pappReadRow : PApp readRow := by
+  intro bs x t h tail
+  simp only [readRow, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨y, mid, hread, hlast⟩ := bind_some h
+  obtain ⟨hv, ht⟩ := Prod.mk.inj (Option.some.inj hlast)
+  rw [← hv, ← ht]
+  simp only [pappReadRawRow bs y mid hread tail, Option.bind_some]
+
+theorem pappReadText : PApp readText := by
+  intro bs x t h tail
+  simp only [readText, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨a, mid1, hcount, hrest⟩ := bind_some h
+  obtain ⟨c, mid2, htake, hlast⟩ := bind_some hrest
+  rw [pappReadCount 1 bs a mid1 hcount tail]
+  simp only [Option.bind_some]
+  rw [pappTakeBytes a mid1 c mid2 htake tail]
+  simp only [Option.bind_some]
+  show (match String.fromUTF8? ⟨c.toArray⟩ with
+      | some text => (StateT.pure text : WField String)
+      | none => (failure : WField String)) (mid2 ++ tail) = some (x, t ++ tail)
+  cases hf : String.fromUTF8? ⟨c.toArray⟩ with
+  | none => simp only [hf] at hlast ⊢; exact False.elim (failure_some hlast)
+  | some text =>
+    simp only [hf] at hlast ⊢
+    obtain ⟨rfl, rfl⟩ := pure_some hlast
+    rfl
+
+theorem pappReadMany {α : Type} {f : WField α} {n : Nat} (step : PApp f) :
+    PApp (readMany n f) := by
+  intro bs recs t h tail
+  induction n generalizing bs recs t with
+  | zero =>
+    simp only [readMany, Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, rfl⟩
+  | succ n ih =>
+    simp only [readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+    obtain ⟨x, mid, hx, hrest⟩ := bind_some h
+    obtain ⟨y, mid2, hrec, hlast⟩ := bind_some hrest
+    obtain ⟨hv, ht⟩ := Prod.mk.inj (Option.some.inj hlast)
+    rw [← hv, ← ht]
+    simp only [step bs x mid hx tail, Option.bind_some, ih mid y mid2 hrec, Option.bind_some]
+
+theorem pappReadVec {α : Type} {f : WField α} {m : Nat} (step : PApp f) :
+    PApp (readVec m f) := by
+  intro bs recs t h tail
+  simp only [readVec, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨n, mid, hcount, hrec⟩ := bind_some h
+  simp only [pappReadCount m bs n mid hcount tail, Option.bind_some,
+    pappReadMany step mid recs t hrec tail]
+
+theorem pappReadBig : PApp readBig := by
+  intro bs x t h tail
+  simp only [readBig, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨a, m1, hvec, hrest⟩ := bind_some h
+  obtain ⟨u, m2, hg, hlast⟩ := bind_some hrest
+  obtain ⟨hp, hm⟩ := guard_some hg
+  change some (a, m2) = some (x, t) at hlast
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hlast)
+  rw [hm] at *
+  rw [pappReadVec (m := 4) pappReadU32 bs a m1 hvec tail]
+  simp only [Option.bind_some]
+  exact guard_bind_applied hp
+
+theorem pappBind {α β : Type} {f : WField α} {g : α → WField β}
+    (hf : PApp f) (hg : ∀ x, PApp (g x)) : PApp (StateT.bind f g) := by
+  intro bs y t h tail
+  simp only [Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨x, mid, hf', hg'⟩ := bind_some h
+  rw [hf bs x mid hf' tail]
+  simp only [Option.bind_some]
+  simpa only [Option.bind_some] using hg x mid y t hg' tail
+
+theorem pappReadName_arm : ∀ tag : UInt8, PApp (match tag with
+    | 0 => (StateT.pure NameRec.root : WField NameRec)
+    | 1 => StateT.bind readRow fun r => StateT.bind readText fun s =>
+        StateT.pure (NameRec.str r s)
+    | 2 => StateT.bind readRow fun r => StateT.bind readBig fun s =>
+        StateT.pure (NameRec.num r s)
+    | _ => (failure : WField NameRec)) := by
+  intro tag
+  split
+  · intro bs x t h tail
+    exact pappPure NameRec.root bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun r =>
+      pappBind pappReadText (fun s => pappPure (NameRec.str r s))) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun r =>
+      pappBind pappReadBig (fun s => pappPure (NameRec.num r s))) bs x t h tail
+  · intro bs x t h tail
+    exact False.elim (failure_some h)
+
+theorem pappReadName : PApp readName := pappBind pappReadByte pappReadName_arm
+
+/-! ## Wire rows and `Model.lookupSelf` -/
+
+theorem writerBytes_eq (w : Writer) : writerBytes w = bytesOfU8List w.bytes.val := rfl
+
+theorem wireRow_index_toNat (row : parse.artifact.wire.Row) :
+    (wireRow row).index.toNat = row.index.val := by
+  simp only [wireRow]
+  exact Nat.mod_eq_of_lt row.index.bv.isLt
+
+theorem wireRow_slot_self (row : parse.artifact.wire.Row)
+    (h : row.slot = parse.artifact.wire.SELF_SLOT) :
+    (wireRow row).slot = Model.selfSlot := by
+  have hv : row.slot.val = 4294967295 := by
+    rw [h]
+    simp [parse.artifact.wire.SELF_SLOT, core.num.U32.MAX, UScalar.ofNat, U32.rMax]
+  rw [show (wireRow row).slot = UInt32.ofNat row.slot.val from rfl, hv]
+  simp only [Model.selfSlot]
+  decide
+
+theorem selfSlot_of_lookupSelf {α : Type} {xs : Array α}
+    {ref : parse.artifact.wire.Row} {value : α}
+    (read : Model.lookupSelf xs (wireRow ref) = some value) :
+    ref.slot = parse.artifact.wire.SELF_SLOT ∧ xs.toList[ref.index.val]? = some value := by
+  unfold Model.lookupSelf at read
+  split at read
+  · rename_i same
+    have same := beq_iff_eq.mp same
+    have index : (wireRow ref).index.toNat = ref.index.val := by
+      change ref.index.val % (2 ^ 32) = ref.index.val
+      apply Nat.mod_eq_of_lt
+      scalar_tac
+    refine ⟨?_, ?_⟩
+    · apply UScalar.eq_of_val_eq
+      have val := congrArg UInt32.toNat same
+      change ref.slot.val % (2 ^ 32) = 4294967295 at val
+      have bound : ref.slot.val < 2 ^ 32 := by scalar_tac
+      rw [Nat.mod_eq_of_lt bound] at val
+      simpa [parse.artifact.wire.SELF_SLOT, core.num.U32.MAX, U32.rMax] using val
+    · simpa only [index, Array.getElem?_toList] using read
+  · cases read
+
+theorem lookupSelf_mono {α : Type} {acc acc' : Array α} {r : ModuleWire.WireRow} {v : α}
+    (hpre : acc.toList <+: acc'.toList) (h : Model.lookupSelf acc r = some v) :
+    Model.lookupSelf acc' r = some v := by
+  have hcond : (r.slot == Model.selfSlot) = true := by
+    by_contra hc
+    unfold Model.lookupSelf at h
+    rw [if_neg (by simpa using hc)] at h
+    cases h
+  have hgetL : acc.toList[r.index.toNat]? = some v := by
+    unfold Model.lookupSelf at h
+    rw [if_pos hcond] at h
+    rwa [Array.getElem?_toList]
+  obtain ⟨hi, _⟩ := List.getElem?_eq_some_iff.mp hgetL
+  obtain ⟨rest, hrest⟩ := hpre
+  unfold Model.lookupSelf
+  rw [if_pos hcond, ← Array.getElem?_toList, ← hrest, List.getElem?_append_left]
+  · exact hgetL
+  · rw [Array.length_toList]; exact hi
+
+/-! ## `Forall₂` index alignment -/
+
+theorem forall₂_getElem? {α β : Type} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
+    (h : List.Forall₂ R l₁ l₂) {i : Nat} {a : α} (ha : l₁[i]? = some a) :
+    ∃ b, l₂[i]? = some b ∧ R a b := by
+  obtain ⟨hlen, hall⟩ := List.forall₂_iff_get.mp h
+  obtain ⟨hi, hai⟩ := List.getElem?_eq_some_iff.mp ha
+  have h₂ : i < l₂.length := by omega
+  exact ⟨l₂.get ⟨i, h₂⟩, List.getElem?_eq_getElem h₂, by rw [← hai]; exact hall i hi h₂⟩
+
+/-! ## Decoding the appended name records -/
+
+private def decodeNameRecord (names : Array Model.Name) (rec : ModuleWire.NameRec) :
+    Option Model.Name :=
+  match rec with
+  | .root => some .anonymous
+  | .str parent suffix => do
+      let p ← Model.lookupSelf names parent
+      some (.str p suffix)
+  | .num parent limbs => do
+      let p ← Model.lookupSelf names parent
+      some (.num p (Model.bigUintVal limbs))
+
+private def decodeNamesFrom (prior : Array Model.Name) (recs : List ModuleWire.NameRec) :
+    Option (Array Model.Name) :=
+  recs.foldlM (init := prior) fun names rec => do
+    let nm ← decodeNameRecord names rec
+    some (names.push nm)
+
+private theorem decodeNamesFrom_empty (recs : List ModuleWire.NameRec) :
+    decodeNamesFrom #[] recs = Model.decodeNameTable recs := by
+  unfold Model.decodeNameTable decodeNamesFrom
+  congr 1
+  funext acc rec
+  cases rec <;> simp [decodeNameRecord, Bind.bind, Option.bind_assoc]
+
+private theorem decodeNamesFrom_append (prior : Array Model.Name)
+    (xs ys : List ModuleWire.NameRec) :
+    decodeNamesFrom prior (xs ++ ys) =
+      (decodeNamesFrom prior xs) >>= fun mid => decodeNamesFrom mid ys := by
+  unfold decodeNamesFrom
+  rw [List.foldlM_append]
+
+private theorem decodeNamesFrom_singleton (acc : Array Model.Name) (rec : ModuleWire.NameRec)
+    {nm : Model.Name} (h : decodeNameRecord acc rec = some nm) :
+    decodeNamesFrom acc ([rec] : List ModuleWire.NameRec) = some (acc.push nm) := by
+  simp only [decodeNamesFrom, List.foldlM_cons, List.foldlM_nil, Bind.bind, Pure.pure,
+    Option.bind_some, h]
+
+private theorem decodeNamesFrom_size :
+    ∀ (prior : Array Model.Name) (recs : List ModuleWire.NameRec) (acc : Array Model.Name),
+      decodeNamesFrom prior recs = some acc → acc.size = prior.size + recs.length := by
+  intro prior recs
+  induction recs generalizing prior with
+  | nil =>
+    intro acc h
+    unfold decodeNamesFrom at h
+    simp only [List.foldlM_nil, Pure.pure, Option.some.injEq] at h
+    subst h
+    simp
+  | cons rec rest ih =>
+    intro acc h
+    unfold decodeNamesFrom at h
+    simp only [List.foldlM_cons, Bind.bind, Option.bind_assoc] at h
+    obtain ⟨nm, hnm, h⟩ := Option.bind_eq_some_iff.mp h
+    simp only [Option.bind_some] at h
+    rw [ih (prior.push nm) acc h, Array.size_push]
+    simp only [List.length_cons]
+    omega
+
+/-! ## The writer-side record relation with the parent row index -/
+
+private def NameRecordWrittenM (encoder : Encoder) : env.NameKey → ModuleWire.NameRec → Prop
+  | .Root, .root => True
+  | .Str parent part, .str ref text => ∃ id,
+      nameRowIndex encoder parent = Result.ok id ∧ wireRow (ownRow id) = ref ∧
+      Leap.EndStatement.strToUTF8? (alloc.sync.Arc.deref part) = some text ∧
+      encoder.rows.names.val[id.val]? = some parent
+  | .Num parent value, .num ref words => ∃ id,
+      nameRowIndex encoder parent = Result.ok id ∧ wireRow (ownRow id) = ref ∧
+      words = (num_bigint.biguint.BigUint.digits value.val).map UScalar.val ∧
+      encoder.rows.names.val[id.val]? = some parent
+  | _, _ => False
+
+theorem bigUintVal_words (words : List U32) :
+    Model.bigUintVal (words.map UScalar.val) = num_bigint.biguint.BigUint.digitsValue words := by
+  induction words with
+  | nil => rfl
+  | cons word tail ih =>
+    simp only [Model.bigUintVal, List.map_cons, List.foldr_cons,
+      num_bigint.biguint.BigUint.digitsValue_cons] at ih ⊢
+    rw [ih]
+    rfl
+
+/-! ## The name record emitted by one field write carries its parent row -/
+
+/-- The encoder after one name component write. -/
+def setNames (e : Encoder) (h : alloc.vec.Vec U32) (nm : Writer)
+    (m : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global) :
+    Encoder :=
+  { e with rows := { e.rows with names := h }, name_ids := m, names := nm }
+
+theorem option_some_bind {α β : Type} (a : α) (f : α → Option β) :
+    Option.bind (some a) f = f a := rfl
+
+theorem NameMemoSound.append {before : Encoder} {source index : U32}
+    {handles : alloc.vec.Vec U32} {namesW : Writer} {previous memo}
+    (sound : NameMemoSound before) (allocated : index.val = before.rows.names.val.length)
+    (appended : handles.val = before.rows.names.val ++ [source])
+    (inserted : rememberName before source index = Result.ok (previous, memo)) :
+    NameMemoSound (setNames before handles namesW memo) := by
+  obtain ⟨updated, _⟩ := hm_insert _ core.cmp.EqU32 U32.Insts.CoreHashHash lawfulEq_u32 inserted
+  intro key row lookup
+  change fmLook memo.contents key = some row at lookup
+  rw [updated] at lookup
+  change handles.val[row.val]? = some key
+  by_cases same : key = source
+  · subst same
+    rw [Function.update_self] at lookup
+    cases Option.some.inj lookup
+    simp [appended, allocated]
+  · rw [Function.update_of_ne same] at lookup
+    have earlier := sound _ _ lookup
+    rw [appended, List.getElem?_append_left (List.getElem?_eq_some_iff.mp earlier).1]
+    exact earlier
+
+theorem nameFieldWrites_decodedM {encoder : Encoder} {key : env.NameKey} {output : Writer}
+    (fields : NameFieldWrites encoder key output) (memo : NameMemoSound encoder)
+    (text : ∀ parent component, key = env.NameKey.Str parent component →
+      ∃ spelling, Leap.EndStatement.strToUTF8? (alloc.sync.Arc.deref component) = some spelling) :
+    ∃ row, NameRecordWrittenM encoder key row ∧ FieldOutput encoder.names output readName row := by
+  cases fields with
+  | root tag =>
+    refine ⟨.root, trivial, ?_⟩
+    unfold readName
+    apply FieldOutput.bind (byte_output tag)
+    exact FieldOutput.pure _
+  | @str parent part id tag ref bytes output tagAt parentAt written partAt blob =>
+    obtain ⟨spelling, unicode⟩ := text parent part rfl
+    simp only [core.str.Str.as_bytes] at partAt
+    cases Result.ok_injective partAt
+    refine ⟨.str (wireRow (ownRow id)) spelling,
+      ⟨id, parentAt, rfl, unicode, memo.selected parentAt⟩, ?_⟩
+    unfold readName
+    apply FieldOutput.bind (byte_output tagAt)
+    apply FieldOutput.bind (row_output written)
+    apply FieldOutput.bind (text_output blob unicode)
+    exact FieldOutput.pure _
+  | @num parent value id tag ref output tagAt parentAt written number =>
+    obtain ⟨words, digits, wordOutput⟩ := write_nat_decoded number
+    refine ⟨.num (wireRow (ownRow id)) (words.map UScalar.val),
+      ⟨id, parentAt, rfl, congrArg (List.map UScalar.val) digits, memo.selected parentAt⟩, ?_⟩
+    unfold readName
+    apply FieldOutput.bind (byte_output tagAt)
+    apply FieldOutput.bind (row_output written)
+    apply FieldOutput.bind wordOutput
+    exact FieldOutput.pure _
+
+/-! ## The decoded name of one emitted record denotes its source handle -/
+
+theorem nameRecord_decode_denotes {input : parse.Input} {before : Encoder} {source : U32}
+    {key : env.NameKey} {rec : ModuleWire.NameRec} {acc : Array Model.Name}
+    (hinput : before.input = input)
+    (hkey : before.input.env.name_key source = Result.ok key)
+    (hrec : NameRecordWrittenM before key rec)
+    (hnames : List.Forall₂ (DenotesName input) before.rows.names.val acc.toList) :
+    ∃ nm, decodeNameRecord acc rec = some nm ∧ DenotesName input source nm := by
+  have hcell : arenaCell input.env.name_keys source.val = some key := by
+    rw [← hinput]; exact nameKey_arenaCell hkey
+  have parentLookup : ∀ {id : U32} {parent : U32},
+      nameRowIndex before parent = Result.ok id →
+      before.rows.names.val[id.val]? = some parent →
+      ∃ b, Model.lookupSelf acc (wireRow (ownRow id)) = some b ∧
+        DenotesName input parent b := by
+    intro id parent hidx hsel
+    obtain ⟨b, hb, hden⟩ := forall₂_getElem? hnames hsel
+    have hslot : (wireRow (ownRow id)).slot = Model.selfSlot := wireRow_slot_self _ rfl
+    have hidxt : (wireRow (ownRow id)).index.toNat = id.val := by
+      rw [wireRow_index_toNat]; rfl
+    have hact : acc[id.val]? = some b := by rwa [← Array.getElem?_toList]
+    have hcond : ((wireRow (ownRow id)).slot == Model.selfSlot) = true := by
+      rw [hslot]; exact beq_self_eq_true _
+    have hlook : Model.lookupSelf acc (wireRow (ownRow id)) = some b := by
+      unfold Model.lookupSelf
+      rw [if_pos hcond, hidxt]
+      exact hact
+    exact ⟨b, hlook, hden⟩
+  cases key with
+  | Root =>
+    cases rec with
+    | root => exact ⟨.anonymous, rfl, NameKeyDenotes.root hcell⟩
+    | str ref t => simp only [NameRecordWrittenM] at hrec
+    | num ref w => simp only [NameRecordWrittenM] at hrec
+  | Str parent part =>
+    cases rec with
+    | root => simp only [NameRecordWrittenM] at hrec
+    | num ref w => simp only [NameRecordWrittenM] at hrec
+    | str ref t =>
+      simp only [NameRecordWrittenM] at hrec
+      obtain ⟨id, hidx, hwire, htext, hsel⟩ := hrec
+      obtain ⟨b, hlook, hden⟩ := parentLookup hidx hsel
+      refine ⟨.str b t, ?_, NameKeyDenotes.str hcell htext hden⟩
+      rw [← hwire]
+      show Option.bind (Model.lookupSelf acc (wireRow (ownRow id)))
+        (fun p => some (Lean.Name.str p t)) = some (Lean.Name.str b t)
+      rw [hlook]
+      rfl
+  | Num parent value =>
+    cases rec with
+    | root => simp only [NameRecordWrittenM] at hrec
+    | str ref t => simp only [NameRecordWrittenM] at hrec
+    | num ref w =>
+      simp only [NameRecordWrittenM] at hrec
+      obtain ⟨id, hidx, hwire, hwords, hsel⟩ := hrec
+      obtain ⟨b, hlook, hden⟩ := parentLookup hidx hsel
+      have hval : Model.bigUintVal w = value.val := by
+        rw [hwords, bigUintVal_words, num_bigint.biguint.BigUint.digitsValue_digits]
+      refine ⟨.num b (Model.bigUintVal w), ?_, ?_⟩
+      · rw [← hwire]
+        show Option.bind (Model.lookupSelf acc (wireRow (ownRow id)))
+          (fun p => some (Lean.Name.num p (Model.bigUintVal w))) =
+            some (Lean.Name.num b (Model.bigUintVal w))
+        rw [hlook]
+        rfl
+      · rw [hval]
+        exact NameKeyDenotes.num hcell hden
+
+/-! ## Reading one more record -/
+
+theorem reads_readMany_one {α : Type} {f : WField α} {bs : WireBytes} {x : α} {t : WireBytes}
+    (h : reads f bs x t) : reads (readMany 1 f) bs ([x] : List α) t := by
+  show Option.bind (f bs) (fun p => some ([p.1], p.2)) = some ([x], t)
+  rw [show f bs = some (x, t) from h]
+  rfl
+
+/-! ## The name table of the encoder after the writes -/
+
+def NameTableDecodes (enc : Encoder) (acc : Array Model.Name)
+    (recs : List ModuleWire.NameRec) : Prop :=
+  ModuleWire.readMany enc.rows.names.val.length ModuleWire.readName
+      (bytesOfU8List enc.names.bytes.val) = some (recs, []) ∧
+    Model.decodeNameTable recs = some acc ∧
+    List.Forall₂ (DenotesName enc.input) enc.rows.names.val acc.toList
+
+theorem nameWriteSteps_decode {before final : Encoder} (steps : NameWriteSteps before final) :
+    ∀ (memo : NameMemoSound before) (text : NameTextsDecode before.input.env)
+      (acc : Array Model.Name) (recs : List ModuleWire.NameRec),
+      NameTableDecodes before acc recs →
+      ∃ acc' recs', NameTableDecodes final acc' recs' ∧ recs <+: recs' ∧
+        acc.toList <+: acc'.toList := by
+  induction steps with
+  | nil =>
+    intro memo text acc recs h
+    exact ⟨acc, recs, h, List.prefix_refl _, List.prefix_refl _⟩
+  | @cons before0 final source key nmWriter id handles previous memoId sourceAt field index appended
+      memoized following ih =>
+    intro memo text acc recs h
+    obtain ⟨hread, hdec, hfor⟩ := h
+    obtain ⟨row, hrecM, hfield⟩ :=
+      nameFieldWrites_decodedM field memo
+        (fun parent component hk => text source parent component (by rw [← hk]; exact sourceAt))
+    obtain ⟨newBytes, hfb, hfread⟩ := hfield
+    obtain ⟨nm, hnmDec, hnmDen⟩ :=
+      nameRecord_decode_denotes (before := before0) (input := before0.input) rfl sourceAt hrecM hfor
+    have hmemo :=
+      NameMemoSound.append (before := before0) (namesW := nmWriter) memo index appended memoized
+    have hmidTable :
+        NameTableDecodes (setNames before0 handles nmWriter memoId) (acc.push nm)
+          (recs ++ [row]) := by
+      refine ⟨?_, ?_, ?_⟩
+      · simp only [setNames]
+        have hlen : handles.val.length = before0.rows.names.val.length + 1 := by
+          rw [appended]; simp
+        have hb : bytesOfU8List nmWriter.bytes.val
+            = bytesOfU8List before0.names.bytes.val ++ newBytes := hfb
+        have hfirst : reads (readMany before0.rows.names.val.length readName)
+            (bytesOfU8List before0.names.bytes.val ++ newBytes) recs newBytes :=
+          pappReadMany (n := before0.rows.names.val.length) pappReadName
+            (bytesOfU8List before0.names.bytes.val) recs ([] : WireBytes) hread newBytes
+        have hcomb : reads (readMany (before0.rows.names.val.length + 1) readName)
+            (bytesOfU8List before0.names.bytes.val ++ newBytes) (recs ++ [row])
+            ([] : WireBytes) :=
+          readMany_append_of_reads hfirst
+            (reads_readMany_one (by simpa using hfread ([] : WireBytes)))
+        rw [hlen, hb]
+        exact hcomb
+      · have h1 : decodeNamesFrom #[] recs = some acc := by rwa [decodeNamesFrom_empty]
+        have h2 : decodeNamesFrom #[] (recs ++ [row]) = some (acc.push nm) := by
+          rw [decodeNamesFrom_append, h1]
+          exact decodeNamesFrom_singleton acc row hnmDec
+        rwa [← decodeNamesFrom_empty]
+      · simp only [setNames]
+        rw [appended, Array.toList_push]
+        exact forall₂_append hfor (List.Forall₂.cons hnmDen List.Forall₂.nil)
+    obtain ⟨acc', recs', htab', hpre1, hpre2⟩ :=
+      ih hmemo text (acc.push nm) (recs ++ [row]) hmidTable
+    exact ⟨acc', recs', htab', List.IsPrefix.trans ⟨[row], rfl⟩ hpre1,
+      List.IsPrefix.trans ⟨[nm], by rw [Array.toList_push]⟩ hpre2⟩
+
+/-! ## The decoded name array extends by prefix -/
+
+private theorem foldlM_prefix
+    {f : Array Model.Name → ModuleWire.NameRec → Option (Array Model.Name)}
+    (hpush : ∀ acc rec out, f acc rec = some out → acc.toList <+: out.toList) :
+    ∀ (prior : Array Model.Name) (recs : List ModuleWire.NameRec) {out : Array Model.Name},
+      recs.foldlM f prior = some out → prior.toList <+: out.toList := by
+  intro prior recs
+  induction recs generalizing prior with
+  | nil =>
+    intro out h
+    simp only [List.foldlM_nil, Pure.pure, Option.some.injEq] at h
+    rw [← h]
+  | cons rec rest ih =>
+    intro out h
+    simp only [List.foldlM_cons, Bind.bind, Option.bind_eq_some_iff] at h
+    obtain ⟨mid, hstep, hrest⟩ := h
+    exact (hpush prior rec mid hstep).trans (ih mid hrest)
+
+private theorem decodeNameStep_prefix (acc : Array Model.Name) (rec : ModuleWire.NameRec)
+    (out : Array Model.Name)
+    (h : (do let nm ← decodeNameRecord acc rec; some (acc.push nm)) = some out) :
+    acc.toList <+: out.toList := by
+  obtain ⟨nm, _, hpush⟩ := Option.bind_eq_some_iff.mp h
+  rw [← Option.some.inj hpush]
+  exact ⟨[nm], Array.toList_push.symm⟩
+
+/-- The decoded name array of a prefix of the records is a prefix of the longer array. -/
+theorem decodeNamesFrom_prefix (prior : Array Model.Name) (recs : List ModuleWire.NameRec)
+    {out : Array Model.Name} (h : decodeNamesFrom prior recs = some out) :
+    prior.toList <+: out.toList :=
+  foldlM_prefix (f := fun acc rec => do
+      let nm ← decodeNameRecord acc rec
+      some (acc.push nm)) decodeNameStep_prefix prior recs h
+
+/-! ## `decodeLevelTable` is stable under a longer name array -/
+
+private def decodeLevelStep (names : Array Model.Name) (acc : Array Model.ULevel)
+    (rec : ModuleWire.LevelRec) : Option (Array Model.ULevel) :=
+  match rec with
+  | .zero => some (acc.push .zero)
+  | .param n => do
+      let nm ← Model.lookupSelf names n
+      some (acc.push (.param nm))
+  | .succ u => do
+      let u' ← Model.lookupSelf acc u
+      some (acc.push (.succ u'))
+  | .max u v => do
+      let u' ← Model.lookupSelf acc u
+      let v' ← Model.lookupSelf acc v
+      some (acc.push (.max u' v'))
+  | .imax u v => do
+      let u' ← Model.lookupSelf acc u
+      let v' ← Model.lookupSelf acc v
+      some (acc.push (.imax u' v'))
+
+private def decodeLevelsFrom (names : Array Model.Name) (prior : Array Model.ULevel)
+    (recs : List ModuleWire.LevelRec) : Option (Array Model.ULevel) :=
+  recs.foldlM (decodeLevelStep names) prior
+
+private theorem decodeLevelsFrom_empty (names : Array Model.Name)
+    (recs : List ModuleWire.LevelRec) :
+    decodeLevelsFrom names #[] recs = Model.decodeLevelTable names recs := rfl
+
+private theorem decodeLevelsFrom_mono {names names' : Array Model.Name}
+    (hpre : names.toList <+: names'.toList) :
+    ∀ (prior : Array Model.ULevel) (recs : List ModuleWire.LevelRec)
+      (out : Array Model.ULevel),
+      decodeLevelsFrom names prior recs = some out →
+      decodeLevelsFrom names' prior recs = some out := by
+  intro prior recs out
+  induction recs generalizing prior with
+  | nil =>
+    intro h
+    unfold decodeLevelsFrom at h ⊢
+    simpa only [List.foldlM_nil] using h
+  | cons rec rest ih =>
+    intro h
+    rw [decodeLevelsFrom] at h
+    simp only [List.foldlM_cons] at h
+    obtain ⟨mid, hstep, hrest⟩ := Option.bind_eq_some_iff.mp h
+    have hstep' : decodeLevelStep names' prior rec = some mid := by
+      cases rec with
+      | zero => simpa only [decodeLevelStep] using hstep
+      | param n =>
+        simp only [decodeLevelStep] at hstep ⊢
+        obtain ⟨nm, hnm, hpush⟩ := Option.bind_eq_some_iff.mp hstep
+        exact Option.bind_eq_some_iff.mpr ⟨nm, lookupSelf_mono hpre hnm, hpush⟩
+      | succ u => simpa only [decodeLevelStep] using hstep
+      | max u v => simpa only [decodeLevelStep] using hstep
+      | imax u v => simpa only [decodeLevelStep] using hstep
+    rw [decodeLevelsFrom]
+    simp only [List.foldlM_cons]
+    rw [hstep']
+    show decodeLevelsFrom names' mid rest = some out
+    exact ih mid hrest
+
+/-- A longer name array decodes the same level records to the same levels. -/
+theorem decodeLevelTable_mono {names names' : Array Model.Name}
+    (hpre : names.toList <+: names'.toList) {recs : List ModuleWire.LevelRec}
+    {out : Array Model.ULevel} (h : Model.decodeLevelTable names recs = some out) :
+    Model.decodeLevelTable names' recs = some out := by
+  have h' : decodeLevelsFrom names #[] recs = some out := h
+  exact decodeLevelsFrom_mono hpre #[] recs out h'
+
+/-! ## `Encoder.term_key` reads only `input` and `term_ids` -/
+
+theorem termKey_frame {enc enc' : Encoder} (hinput : enc'.input = enc.input)
+    (hids : enc'.term_ids = enc.term_ids) (e : U32) (view : scope_backend.NodeView) :
+    parse.artifact.arena.Encoder.term_key enc' e view =
+      parse.artifact.arena.Encoder.term_key enc e view := by
+  unfold parse.artifact.arena.Encoder.term_key
+  simp only [
+    parse.artifact.arena.Encoder.term_key.closure.Insts.CoreOpsFunctionFnTupleU32U32.call]
+  rw [hinput, hids]
+
+/-! ## Frames for the semantic fields of `EncoderStateOK` -/
+
+theorem EncoderResolvesDecl_frame {enc enc' : Encoder} {ownNames : List U32}
+    {row : parse.artifact.wire.Row} {h : U32} (himp : enc'.imported = enc.imported)
+    (hr : EncoderResolvesDecl enc ownNames row h) :
+    EncoderResolvesDecl enc' ownNames row h := by
+  unfold EncoderResolvesDecl at hr ⊢
+  rw [himp]
+  exact hr
+
+/-! ## `STermRefsAllocated` only reads `imported` -/
+
+theorem sTermRefsAllocated_frame {enc enc' : Encoder} {ownNames : List U32}
+    (himp : enc'.imported = enc.imported) :
+    ∀ st : Model.STerm, STermRefsAllocated enc ownNames st → STermRefsAllocated enc' ownNames st := by
+  intro st
+  induction st with
+  | bound i => simp [STermRefsAllocated]
+  | sort l => simp [STermRefsAllocated]
+  | natLit k => simp [STermRefsAllocated]
+  | strLit s => simp [STermRefsAllocated]
+  | const r us =>
+    cases r with
+    | self i => simp [STermRefsAllocated]
+    | dep slot row =>
+      intro h
+      simp only [STermRefsAllocated] at h ⊢
+      obtain ⟨art, hh, i, hget, hival, hdecl⟩ := h
+      exact ⟨art, hh, i, by rw [himp]; exact hget, hival, hdecl⟩
+  | app f a ihf iha =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨ihf h.1, iha h.2⟩
+  | lam d b ihd ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨ihd h.1, ihb h.2⟩
+  | pi d b ihd ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨ihd h.1, ihb h.2⟩
+  | letE ty v b iht ihv ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨iht h.1, ihv h.2.1, ihb h.2.2⟩
+  | proj r idx s ihs =>
+    cases r with
+    | self i =>
+      intro h
+      simp only [STermRefsAllocated] at h ⊢
+      exact ⟨h.1, ihs h.2⟩
+    | dep slot row =>
+      intro h
+      simp only [STermRefsAllocated] at h ⊢
+      obtain ⟨⟨art, hh, i, hget, hival, hdecl⟩, hrest⟩ := h
+      exact ⟨⟨art, hh, i, by rw [himp]; exact hget, hival, hdecl⟩, ihs hrest⟩
+
+/-! ## Writer helper W1a: `Encoder.name` at a `SELF_SLOT` row -/
+
+theorem encoder_name_self_only_aux {enc enc' : parse.artifact.arena.Encoder}
+    {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    {root : U32} {row : parse.artifact.wire.Row}
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
+    (hcall : parse.artifact.arena.Encoder.name enc root = .ok (.Ok row, enc')) :
+    enc'.input = enc.input ∧
+    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
+    row.slot = parse.artifact.wire.SELF_SLOT ∧
+    enc'.rows.names.val[row.index.val]? = some root := by
+  obtain ⟨steps, hslot, hrootIdx⟩ := name_write_steps hcall
+  obtain ⟨hinput, hdecls, hmodule, himpEq, himpslots, haddr, _hrefaddr, hlevelIds,
+    htermIds, htermKeys, hlevelsW, htermsW, hrowsLevels, hrowsLevelParams, hrowsTerms,
+    hrowsDecls⟩ := nameWriteSteps_encoder_frame steps
+  -- the name table of the source encoder, extended by the executed writes
+  obtain ⟨recs0, decNames0, hreadNames0, hdecNames0, hfor0⟩ := henc.namesTableOK
+  have keys : NameKeysOK enc.input.env := henc.repInput.packed.keys.keys
+  obtain ⟨decNames', recs', htab', _hpreRecs, hpreNames⟩ :=
+    nameWriteSteps_decode steps (nameMemoSound_of_ids henc.nameIdsOK)
+      (nameTextsDecode_of_keys keys) decNames0 recs0 ⟨hreadNames0, hdecNames0, hfor0⟩
+  obtain ⟨hreadNames', hdecNames', hfor'⟩ := htab'
+  have memoFinal : NameMemoSound enc' :=
+    NameWriteSteps.memo_sound steps (nameMemoSound_of_ids henc.nameIdsOK)
+  -- identify the level/term triples with the ones just extended
+  obtain ⟨nRecs0, dnL0, lRecs0, decLevels0, hreadN0, hdecN0, hreadL0, hdecL0, hforL0⟩ :=
+    henc.levelsTableOK
+  obtain ⟨nRecs1, dnT0, lRecs1, decLevels1, tRecs0, decTerms0, hreadN1, hdecN1, hreadL1,
+    hdecL1, hreadT1, hdecT1, halloc0, hforT0, hids0, hkeys0⟩ := henc.termsTableOK
+  have hnames0 : nRecs0 = recs0 := by
+    have h := hreadN0
+    rw [hreadNames0] at h
+    exact (Prod.mk.inj (Option.some.inj h)).1.symm
+  have hdnL0 : dnL0 = decNames0 := by
+    rw [hnames0] at hdecN0
+    rw [hdecN0] at hdecNames0
+    exact Option.some.inj hdecNames0
+  have hdecL0' : Model.decodeLevelTable decNames0 lRecs0 = some decLevels0 := by
+    rw [← hdnL0]; exact hdecL0
+  have hdecL' : Model.decodeLevelTable decNames' lRecs0 = some decLevels0 :=
+    decodeLevelTable_mono hpreNames hdecL0'
+  have hlRecs1 : lRecs1 = lRecs0 := by
+    have h := hreadL1
+    rw [hreadL0] at h
+    exact (Prod.mk.inj (Option.some.inj h)).1.symm
+  have hnames1 : nRecs1 = recs0 := by
+    have h := hreadN1
+    rw [hreadNames0] at h
+    exact (Prod.mk.inj (Option.some.inj h)).1.symm
+  have hdnT0 : dnT0 = decNames0 := by
+    rw [hnames1] at hdecN1
+    rw [hdecN1] at hdecNames0
+    exact Option.some.inj hdecNames0
+  have hlevels1 : decLevels1 = decLevels0 := by
+    rw [hlRecs1, hdnT0] at hdecL1
+    rw [hdecL0'] at hdecL1
+    exact (Option.some.inj hdecL1).symm
+  have hdecT0' : Model.decodeTermTable decLevels0 tRecs0 = some decTerms0 := by
+    rw [← hlevels1]; exact hdecT1
+  have hpreImported : enc.imported.val <+: enc'.imported.val :=
+    ⟨[], by rw [himpEq]; simp⟩
+  refine ⟨hinput, ?_, hslot, ?_⟩
+  · exact
+      { addrNone := by rw [haddr]; exact henc.addrNone
+        modEq := by rw [hmodule]; exact henc.modEq
+        viewClosed := henc.viewClosed
+        importsInstalled := henc.importsInstalled
+        repInput := by rw [hinput]; exact henc.repInput
+        ownNodup := henc.ownNodup
+        ownDen := by
+          intro i h hi
+          rw [hinput]
+          exact henc.ownDen i h hi
+        ownSeeded := by
+          intro i h hi
+          rw [hdecls]
+          exact henc.ownSeeded i h hi
+        declsCacheOK := by
+          intro hh rw₀ hl
+          rw [hdecls] at hl
+          exact EncoderResolvesDecl_frame himpEq (henc.declsCacheOK hh rw₀ hl)
+        importedValid := by
+          intro slot art hslot
+          rw [himpEq] at hslot
+          obtain ⟨idx32, mArt, hclos, hlook, hk, hname, hhash, htool, hrow⟩ :=
+            henc.importedValid slot art hslot
+          exact ⟨idx32, mArt, hclos, by rw [hinput]; exact hlook, hk, hname, hhash, htool,
+            by intro i hh; rw [hinput]; exact hrow i hh⟩
+        importedNodup := by rw [himpEq]; exact henc.importedNodup
+        importSlotsOK := by
+          intro modIdx slot hslot
+          rw [himpslots] at hslot
+          obtain ⟨art, hart, hlook, mArt, hk, hname⟩ := henc.importSlotsOK modIdx slot hslot
+          exact ⟨art, by rw [himpEq]; exact hart, by rw [hinput]; exact hlook, mArt, hk,
+            hname⟩
+        importSlotsComplete := by
+          intro slot art hslot
+          rw [himpEq] at hslot
+          obtain ⟨modIdx, hclos, hlook, hsl, mArt, hk, hname⟩ :=
+            henc.importSlotsComplete slot art hslot
+          exact ⟨modIdx, hclos, by rw [hinput]; exact hlook, by rw [himpslots]; exact hsl,
+            mArt, hk, hname⟩
+        nameIdsOK := by
+          intro hh idx hl
+          exact memoFinal hh idx (by rw [fmLook_lookup]; exact hl)
+        levelIdsOK := by
+          refine ⟨?_, ?_⟩
+          · rw [hrowsLevelParams, hrowsLevels]; exact henc.levelIdsOK.1
+          · intro hh idx hl
+            rw [hlevelIds] at hl
+            have hu := henc.levelIdsOK.2 hh idx hl
+            rw [hrowsLevels]
+            exact hu
+        namesTableOK := ⟨recs', decNames', hreadNames', hdecNames', hfor'⟩
+        levelsTableOK :=
+          ⟨recs', decNames', lRecs0, decLevels0, hreadNames', hdecNames',
+            by rw [hrowsLevels, hlevelsW]; exact hreadL0, hdecL',
+            by rw [hrowsLevels, hinput]; exact hforL0⟩
+        termsTableOK :=
+          ⟨recs', decNames', lRecs0, decLevels0, tRecs0, decTerms0, hreadNames', hdecNames',
+            by rw [hrowsLevels, hlevelsW]; exact hreadL0, hdecL',
+            by rw [hrowsTerms, htermsW]; exact hreadT1, hdecT0',
+            by
+              intro st hst
+              exact sTermRefsAllocated_frame himpEq st (halloc0 st hst),
+            by rw [hrowsTerms, hinput]; exact hforT0,
+            by
+              intro hh idx hl
+              rw [htermIds] at hl
+              obtain ⟨st, hst, hden⟩ := hids0 hh idx hl
+              exact ⟨st, hst, by rw [hinput]; exact hden⟩,
+            by
+              intro key idx hl
+              rw [htermKeys] at hl
+              obtain ⟨h', view, hrow, hview, hkey⟩ := hkeys0 key idx hl
+              exact ⟨h', view, by rw [hrowsTerms]; exact hrow, by rw [hinput]; exact hview,
+                by rw [termKey_frame hinput htermIds]; exact hkey⟩⟩ }
+  · exact NameMemoSound.selected memoFinal hrootIdx
+
+/-! ## Summary
+
+`encoder_name_self_only` is proved outright, with no admitted goal: `nameWriteSteps_encoder_frame`
+frames the
+sixteen untouched fields, `nameWriteSteps_decode` lifts the name-table triple (records and decoded
+array both grow by prefix), `decodeLevelTable_mono` re-decodes the level table against the longer
+decoded name array, `termKey_frame` / `sTermRefsAllocated_frame` / `EncoderResolvesDecl_frame`
+transport `termsTableOK`'s key and allocation conjuncts, `NameWriteSteps.memo_sound` supplies the
+`name_ids` memo, and the final slot/row facts come from `name_write_steps` plus
+`NameMemoSound.selected`. -/
+
+end EncoderNameSelfOnlyProof
+end EncoderNameSelfOnlyProof
+
 /-- Writer helper W1a (`Encoder.name`): encodes a name tree into `enc`'s local name table,
 returning a `SELF_SLOT` wire row whose index in `enc'.rows.names` is `root` and preserving
 `EncoderStateOK`. -/
@@ -5872,7 +6885,7 @@ theorem encoder_name_self_only {enc enc' : parse.artifact.arena.Encoder}
     EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
     row.slot = parse.artifact.wire.SELF_SLOT ∧
     enc'.rows.names.val[row.index.val]? = some root := by
-  sorry
+  exact EncoderNameSelfOnlyProof.encoder_name_self_only_aux henc hcall
 
 /-- Writer helper W1b (`Encoder.level`): encodes a universe level DAG into `enc`'s local level
 table, returning a `SELF_SLOT` wire row whose index in `enc'.rows.levels` is `root` and preserving
