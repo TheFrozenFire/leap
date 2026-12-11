@@ -11,7 +11,7 @@ A failing verdict ends with the commands that run exactly its failing items agai
 verdict.py --rerun OUT PART [ITEM...]: the same judgement of rerun.sh's results in OUT, for PART alone; exit status 0
 when they pass."""
 import shlex
-import json, sys
+import json, statistics, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -219,7 +219,9 @@ MEASUREMENTS = {'memory-milestone', 'memory-milestone-user', 'heartbeat-lanes'}
 # increase over the previous night's that fails the nightly, in percent: the peak's anonymous memory and the process
 # tree's Pss at it by 5%, the cold build's wall time by 10%, in units of the VM's speed at the time (run.sh's
 # calibrationSeconds, their mean): a slower VM or a busier host is not a slower build. A wall time is judged only
-# against a night that has a calibration too.
+# against a night that has a calibration too, and every measure only against a night on the same Mathlib pin and Lean
+# version (a cutover's first night has none). Above all, the peak's anonymous memory and the Pss at it are at most
+# stock's for the same pin, Lean version and shape (the median of stock's runs, memory-milestone/stock/PIN-LEAN[-user]).
 MILESTONE = ('memory-milestone', 'memory-milestone-user')
 MILESTONE_LIMITS = {'peakCgroup': ('anon', 5), 'peakPss': ('pss', 5), 'wallSeconds': ('wall', 10)}
 
@@ -244,21 +246,47 @@ def milestone_regressions(before, after):
     return found
 
 
-def previous_milestone(out, name):
-    """(directory, result) of the newest nightly before OUT (beside it, by name) whose milestone shard NAME passed."""
+def lean_version(revision):
+    """The Lean version leap's REVISION targets (elab/lean-meta/lean-toolchain)."""
+    toolchain = subprocess.run(['git', '-C', str(Path(__file__).resolve().parents[2]), 'show', f'{revision}:elab/lean-meta/lean-toolchain'],
+                               capture_output=True, text=True).stdout.strip()
+    return toolchain.removeprefix('leanprover/lean4:v')
+
+
+def previous_milestone(out, name, result):
+    """(directory, result) of the newest nightly before OUT (beside it, by name) whose milestone shard NAME passed on
+    RESULT's Mathlib pin and Lean version."""
+    lean = lean_version(result['revision'])
     for d in sorted((d for d in out.parent.iterdir() if d.name < out.name), reverse=True):
         r = json.loads((d / name / 'result.json').read_text()) if (d / name / 'result.json').is_file() else None
-        if r and r.get('exit') == 0:
+        if r and r.get('exit') == 0 and r.get('mathlib') == result['mathlib'] and lean_version(r['revision']) == lean:
             return d, r
     return None
 
 
+def stock_milestone(result):
+    """{measure: (stock's median, runs)} of stock's runs for RESULT's Mathlib pin, Lean version and shape."""
+    suffix = '' if result['shape'] == 'root' else f'-{result["shape"]}'
+    d = Path.home() / f'code/leap-scratch/memory-milestone/stock/{result["mathlib"][:12]}-{lean_version(result["revision"])}{suffix}'
+    runs = [json.loads(p.read_text()) for p in d.glob('*/result.json')]
+    runs = [r for r in runs if r.get('exit') == 0]
+    return {k: (statistics.median(r[k] for r in runs), len(runs)) for k in ('peakCgroup', 'peakPss')} if runs else {}
+
+
 def milestone(out, name, failures):
-    """The memory milestone's shard NAME against the previous night's: each measure beyond its limit fails the nightly."""
+    """The memory milestone's shard NAME: its peak memory at most stock's (a hard gate), and against the previous
+    night's on the same pin and Lean version, each measure beyond its limit fails the nightly."""
     path = out / name / 'result.json'
     result = json.loads(path.read_text()) if path.is_file() else None
-    previous = previous_milestone(out, name)
-    if not result or result.get('exit') != 0 or not previous:
+    if not result or result.get('exit') != 0:
+        return
+    for key, (median, n) in stock_milestone(result).items():
+        if result.get(key) and result[key] > median:
+            label = MILESTONE_LIMITS[key][0]
+            failures.append((name, f'{label} over stock', f'{label} {result[key] / 2**30:.2f} GiB, over stock\'s '
+                             f'{median / 2**30:.2f} GiB (median of {n} runs on the same pin and Lean version)'))
+    previous = previous_milestone(out, name, result)
+    if not previous:
         return
     for label, text in milestone_regressions(previous[1], result).items():
         failures.append((name, label, f'{text} against {previous[0].name}'))
