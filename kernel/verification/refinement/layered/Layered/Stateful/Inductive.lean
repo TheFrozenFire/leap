@@ -3005,7 +3005,11 @@ theorem add_typed_reply_lower {reply : env.Environment → DeclMapReply}
 to `s₀`. -/
 theorem IndFailCore.of_rep_extend {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hext : ArenasExtend s₀ s) (hrep : Rep s k g ctr) : IndFailCore s₀ k g ctr s := by
-  sorry
+  obtain ⟨unfailed, _, phys, rows, marks, caches, _⟩ := hrep
+  refine ⟨unfailed, hext, g.rows, phys.core, rows.complete, ?_, ?_⟩
+  · cases g
+    exact marks
+  · exact ⟨caches.baseHolder, caches.constant⟩
 
 /-- m3-inductive §2.6: an accepted `check_block` on a safe block (every former and constructor safe) runs the
 stages S0–S7 (flat route) or S0, S1, N1–N6, S7 (nested route) of §2.2 under the intra-call invariant of §2.4, and
@@ -3444,11 +3448,7 @@ theorem declare_and_then_reply_cases {reply : env.Environment → DeclMapReply}
 /-- m3-inductive §1.2 step 4: an input that has not been mutated satisfies the failed core. -/
 theorem IndFailCore.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hrep : Rep s k g ctr) : IndFailCore s k g ctr s := by
-  obtain ⟨unfailed, _, phys, rows, marks, caches, _⟩ := hrep
-  refine ⟨unfailed, ArenasExtend.refl s, g.rows, phys.core, rows.complete, ?_, ?_⟩
-  · cases g
-    exact marks
-  · exact ⟨caches.baseHolder, caches.constant⟩
+  exact IndFailCore.of_rep_extend (ArenasExtend.refl s) hrep
 
 /-- m3-inductive §1.1 (`IndFailCore`): `transaction_result` on a refusal sets `transaction_failed`, which turns
 the failed core into `RepFailed` of the poisoned model state. -/
