@@ -633,8 +633,9 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
     s.views.names.len = s.views.closures.len ∧
     s.views.parents.len = s.views.closures.len ∧
     s.views.identities.len = s.views.closures.len ∧
-    s.views.artifacts.len.val = k.artifacts.length ∧
-    s.views.modules.len.val = k.artifacts.length + (if k.view.isSome then 1 else 0) ∧
+    (∃ n, Layered.Session.mapLen s.views.artifacts = .ok n ∧ n.val = k.artifacts.length) ∧
+    (∃ n, Layered.Session.mapLen s.views.modules = .ok n ∧
+      n.val = k.artifacts.length + (if k.view.isSome then 1 else 0)) ∧
     (∀ idx : U32,
       (∃ ord : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
         ord.val < s.views.closures.len.val) ↔
@@ -1920,8 +1921,8 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
     s.views.names.len = s.views.closures.len ∧
     s.views.parents.len = s.views.closures.len ∧
     s.views.identities.len = s.views.closures.len ∧
-    s.views.artifacts.len.val = k.artifacts.length ∧
-    s.views.modules.len.val = k.artifacts.length + 1 ∧
+    (∃ n, Layered.Session.mapLen s.views.artifacts = .ok n ∧ n.val = k.artifacts.length) ∧
+    (∃ n, Layered.Session.mapLen s.views.modules = .ok n ∧ n.val = k.artifacts.length + 1) ∧
     (∀ idx : U32,
       (∃ ord : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
         ord.val < s.views.closures.len.val) ↔
@@ -5050,43 +5051,13 @@ private theorem artifactLookupLocalKey {s : parse.Input}
 
 /-- Every model artifact has a concrete entry, including when the registry uses its local hash map. -/
 private theorem artifactCount_le {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (hrep : RepM s k g ctr) (hinv : k.Inv) {len : Usize}
+    (hrep : RepM s k g ctr) (_hinv : k.Inv) {len : Usize}
     (read : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash s.views.artifacts = .ok len) :
     k.artifacts.length ≤ len.val := by
-  cases flat : s.views.artifacts.flat with
-  | some f =>
-    simp only [storage.Map.impl.len, flat, core.option.Option.is_none] at read
-    rw [← Result.ok_injective read]
-    exact Nat.le_of_eq hrep.views.registryMatch.2.2.2.1.symm
-  | none =>
-    simp only [storage.Map.impl.len, flat, core.option.Option.is_none,
-      std.collections.hash.map.HashMap.len] at read
-    let ids := (k.artifacts.map Prod.fst).map
-      (fun i => (UScalar.ofNatCore i.toNat i.toBitVec.isLt : U32))
-    have nodup : ids.Nodup := by
-      apply hinv.artifactsNodup.1.map
-      intro i j eq
-      have values := congrArg UScalar.val eq
-      simp only [UScalar.ofNatCore_val_eq] at values
-      exact UInt32.toNat_inj.mp values
-    have subset : ids ⊆ s.views.artifacts.local.contents.entries.map Prod.fst := by
-      intro idx mem
-      obtain ⟨mid, midMem, rfl⟩ := List.mem_map.mp mem
-      obtain ⟨⟨mid, ts, art⟩, artMem, rfl⟩ := List.mem_map.mp midMem
-      have hm := Model.KM.artifactOf_of_mem hinv.artifactsNodup.1 artMem
-      let idx : U32 := UScalar.ofNatCore mid.toNat mid.toBitVec.isLt
-      obtain ⟨o, ho, iffArt, _⟩ := hrep.views.artifactsMatch idx
-      have rhs : UInt32.ofNat idx.val = mid := by
-        dsimp only [idx]
-        rw [UScalar.ofNatCore_val_eq, UInt32.ofNat_toNat]
-      rw [rhs, hm] at iffArt
-      cases o with
-      | none => cases iffArt.mpr rfl
-      | some a => exact artifactLookupLocalKey flat ho
-    have le := nodup.length_le_of_subset subset
-    have lenEq := congrArg UScalar.val (Result.ok_injective read)
-    simpa [ids, ← lenEq] using le
+  obtain ⟨n, hn, hval⟩ := hrep.views.registryMatch.2.2.2.1
+  have eq := Result.ok_injective (hn.symm.trans read)
+  omega
 
 private theorem artifactOfLookup {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
     (views : RepViews s k rows) {idx : U32} {inst : parse.artifact.Installed}
