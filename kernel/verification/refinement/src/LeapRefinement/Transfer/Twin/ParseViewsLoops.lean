@@ -436,4 +436,94 @@ theorem parse.views.ModuleViews.pop_ready_src
       rw [hloop', bind_ok]
       exact (body_lift_ok h).1
 
+/-- `parse.views.ModuleViews.canonical_ranks_loop1` pops ranks off the heap until it is empty. -/
+theorem parse.views.ModuleViews.canonical_ranks_loop1_src
+    {ready : alloc.vec.Vec Usize} {mv : parse.views.ModuleViews} {indegree : alloc.vec.Vec Usize}
+    {dependents : alloc.vec.Vec (alloc.vec.Vec Usize)} {ranks : alloc.vec.Vec Usize} {rank : Usize}
+    (hb : FlatBaseOK GetKind.ArcStr.kind.record mv.names)
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : alloc.vec.Vec Usize}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.canonical_ranks_loop1
+        ready mv indegree dependents ranks rank).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.canonical_ranks_loop1
+        ready mv indegree dependents ranks rank).entry q = ok (r, rest)) :
+    parse.views.ModuleViews.canonical_ranks_loop1 ready mv indegree dependents ranks rank = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.canonical_ranks_loop1.eq_body] at h
+  have key : (∃ used, q = used ++ rest) ∧
+      (FlatBaseOK GetKind.ArcStr.kind.record mv.names →
+        AllReplies (LegalReply pureClosures own) q →
+        parse.views.ModuleViews.canonical_ranks_loop1 ready mv indegree dependents ranks rank = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit)
+        (p : alloc.vec.Vec Usize × parse.views.ModuleViews × alloc.vec.Vec Usize ×
+          alloc.vec.Vec (alloc.vec.Vec Usize) × alloc.vec.Vec Usize × Usize)
+        (q : Cursor pureSignature) (w : alloc.vec.Vec Usize) (mid : Cursor pureSignature) =>
+        (∃ used, q = used ++ mid) ∧
+          (FlatBaseOK GetKind.ArcStr.kind.record p.2.1.names →
+            AllReplies (LegalReply pureClosures own) q →
+            parse.views.ModuleViews.canonical_ranks_loop1 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1
+              p.2.2.2.2.2 = ok w)) _
+      ?_ () (ready, mv, indegree, dependents, ranks, rank) q r rest h
+    intro _ ⟨rd, mvv, ig, dp, rk, rn⟩ callCore hcall q0 w0 mid0 hrun
+    obtain ⟨used, hused⟩ := member_prefix
+      (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
+    refine ⟨⟨used, hused⟩, ?_⟩
+    intro hb' hq'
+    dsimp only at hb' hrun ⊢
+    rw [parse.views.ModuleViews.canonical_ranks_loop1]
+    obtain ⟨pr, midP, hpop, hrun⟩ := bind_body_ok hrun
+    have hpop' : parse.views.ModuleViews.pop_ready mvv rd = ok pr :=
+      parse.views.ModuleViews.pop_ready_src hb' hq' hpop
+    obtain ⟨pre, hpre⟩ := body_prefix _ _ hpop
+    have hqP : AllReplies (LegalReply pureClosures own) midP := by
+      rw [hpre] at hq'; exact allReplies_suffix hq'
+    obtain ⟨ao, ar⟩ := pr
+    first | show Std.bind (parse.views.ModuleViews.pop_ready mvv rd) _ = Result.ok w0
+          | show Bind.bind (parse.views.ModuleViews.pop_ready mvv rd) _ = Result.ok w0
+    rw [hpop']
+    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    cases ao with
+    | none =>
+      show Result.ok rk = Result.ok w0
+      exact (MBody.evalWith_lift_ok hrun).1
+    | some val =>
+      obtain ⟨a1, hm1, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨a2, h2, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨a3, h3, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨a4, h4, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨bd, midB, hrel, hrun⟩ := bind_body_ok hrun
+      have hrel' : parse.views.ModuleViews.release_dependents mvv a3.deref a4.1 ar = ok bd :=
+        parse.views.ModuleViews.release_dependents_src hb' hqP hrel
+      obtain ⟨pre2, hpre2⟩ := body_prefix _ _ hrel
+      have hqB : AllReplies (LegalReply pureClosures own) midB := by
+        rw [hpre2] at hqP; exact allReplies_suffix hqP
+      have hcall1 : callCore () (bd.2, mvv, a4.2 bd.1, dp, a1.2 rn, a2) midB = ok (w0, mid0) :=
+        MBody.evalWith_call_ok hrun
+      first | show Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) rk val) _ = Result.ok w0
+            | show Bind.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Usize) rk val) _ = Result.ok w0
+      rw [hm1]
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      try dsimp only
+      first | show Std.bind (lift (rn.wrapping_add 1#usize)) _ = Result.ok w0
+            | show Bind.bind (lift (rn.wrapping_add 1#usize)) _ = Result.ok w0
+      rw [h2]
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      first | show Std.bind (alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec Usize)) dp val) _ = Result.ok w0
+            | show Bind.bind (alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec Usize)) dp val) _ = Result.ok w0
+      rw [h3]
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      try dsimp only
+      first | show Std.bind (lift (ig.deref_mut)) _ = Result.ok w0
+            | show Bind.bind (lift (ig.deref_mut)) _ = Result.ok w0
+      rw [h4]
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      try dsimp only
+      first | show Std.bind (parse.views.ModuleViews.release_dependents mvv a3.deref a4.1 ar) _ = Result.ok w0
+            | show Bind.bind (parse.views.ModuleViews.release_dependents mvv a3.deref a4.1 ar) _ = Result.ok w0
+      rw [hrel']
+      first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+      show parse.views.ModuleViews.canonical_ranks_loop1 (bd.2) mvv (a4.2 bd.1) dp (a1.2 rn) a2 = ok w0
+      exact (hcall () _ _ _ _ hcall1).2 hb' hqB
+  exact key.2 hb hq
+
 end Leap.Host.Transfer
