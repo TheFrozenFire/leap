@@ -366,7 +366,7 @@ theorem nested_fresh_local_name_spec {nst nst' : inductive.Nested} {env_names_le
   sorry
 
 /-- Non-value metadata of `term.Terms` preserved across term-building operations and required
-to transport `InputUnpacked`, `freshBase`, and `Unleased` across `Terms.rewind` (Z1). -/
+to transport `InputUnpacked`, `freshBase`, `Unleased`, and unpacked hint bases across `Terms.rewind` (Z1). -/
 structure TermsMetaKept (t t' : term.Terms) : Prop where
   packedFlat : t'.scope.packed.base.flat = t.scope.packed.base.flat
   extraFlat : t'.scope.extra.base.flat = t.scope.extra.base.flat
@@ -390,10 +390,11 @@ structure TermsMetaKept (t t' : term.Terms) : Prop where
   hintPrevLeases : t'.scope.hints.previous.leases = t.scope.hints.previous.leases
   levelsLeases : t'.u.levels.leases = t.u.levels.leases
   mapLeases : t'.u.map.leases = t.u.map.leases
+  hintBasesUnpacked : HintBasesUnpacked t.scope.hints → HintBasesUnpacked t'.scope.hints
 
 theorem TermsMetaKept.refl (t : term.Terms) : TermsMetaKept t t :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-   rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+   rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
 
 theorem TermsMetaKept.trans {a b c : term.Terms}
     (h1 : TermsMetaKept a b) (h2 : TermsMetaKept b c) : TermsMetaKept a c :=
@@ -407,7 +408,8 @@ theorem TermsMetaKept.trans {a b c : term.Terms}
    h2.wideMasksLeases.trans h1.wideMasksLeases, h2.natsLeases.trans h1.natsLeases,
    h2.strsLeases.trans h1.strsLeases, h2.freeBoundsLeases.trans h1.freeBoundsLeases,
    h2.hintHeadsLeases.trans h1.hintHeadsLeases, h2.hintPrevLeases.trans h1.hintPrevLeases,
-   h2.levelsLeases.trans h1.levelsLeases, h2.mapLeases.trans h1.mapLeases⟩
+   h2.levelsLeases.trans h1.levelsLeases, h2.mapLeases.trans h1.mapLeases,
+   fun h => h2.hintBasesUnpacked (h1.hintBasesUnpacked h)⟩
 
 /-- Name-blind `param_locals` frame inside `Nested::new_template` (`check_zero_rank_inner`).
 Runs `Checker::pi`, `Checker::checked_local`, and `Terms::subst` under `EngineTermsPhysOK` with

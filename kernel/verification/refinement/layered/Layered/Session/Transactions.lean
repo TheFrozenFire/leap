@@ -137,6 +137,19 @@ namespace Layered.Stateful
 
 open Layered.Session
 
+/-- Neither mutable term-hint interner uses a flat-backed base map. -/
+def HintBasesUnpacked (hints : scope_backend.TermHints) : Prop :=
+  (alloc.sync.Arc.deref hints.heads.base).flat = none ∧
+  (alloc.sync.Arc.deref hints.previous.base).flat = none
+
+theorem HintBasesUnpacked.of_isNone {hints hints' : scope_backend.TermHints}
+    (heads : hints'.heads.base.flat.isNone = hints.heads.base.flat.isNone)
+    (previous : hints'.previous.base.flat.isNone = hints.previous.base.flat.isNone)
+    (before : HintBasesUnpacked hints) : HintBasesUnpacked hints' := by
+  obtain ⟨hh, hp⟩ := before
+  exact ⟨Option.isNone_iff_eq_none.mp (heads.trans (Option.isNone_iff_eq_none.mpr hh)),
+    Option.isNone_iff_eq_none.mp (previous.trans (Option.isNone_iff_eq_none.mpr hp))⟩
+
 /-- What appending a level or a node keeps of a term store's representation: the arenas' leases,
 whether they are mapped, the hint index's leases and packed index, and the base length. -/
 def TermsBackingKept (t t' : term.Terms) : Prop :=
@@ -156,7 +169,13 @@ def TermsBackingKept (t t' : term.Terms) : Prop :=
   t'.scope.hints.previous.leases = t.scope.hints.previous.leases ∧
   t'.scope.hints.packed = t.scope.hints.packed ∧ t'.scope.base_len = t.scope.base_len ∧
   t'.u.levels.leases = t.u.levels.leases ∧ t'.u.levels.base.flat.isNone = t.u.levels.base.flat.isNone ∧
-  t'.u.map.leases = t.u.map.leases ∧ t'.u.map.base.flat.isNone = t.u.map.base.flat.isNone
+  t'.u.map.leases = t.u.map.leases ∧ t'.u.map.base.flat.isNone = t.u.map.base.flat.isNone ∧
+  (HintBasesUnpacked t.scope.hints → HintBasesUnpacked t'.scope.hints)
+
+theorem TermsBackingKept.hintBasesUnpacked {t t' : term.Terms} (h : TermsBackingKept t t') :
+    HintBasesUnpacked t.scope.hints → HintBasesUnpacked t'.scope.hints := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, keep⟩ := h
+  exact keep
 
 theorem InputUnpacked.of_backing {s s' : parse.Input} (h : InputUnpacked s)
     (he : EnvBackingKept s.env s'.env) (ht : TermsBackingKept s.t s'.t) : InputUnpacked s' := by
@@ -165,7 +184,7 @@ theorem InputUnpacked.of_backing {s s' : parse.Input} (h : InputUnpacked s)
     subst ho
     simpa using he
   obtain ⟨-, -, -, -, e5, e6, e7, e8, e9, -, -, -⟩ := he
-  obtain ⟨-, -, -, -, -, -, -, t8, t9, t10, t11, t12, t13, t14, -, -, -, -, -, t20, -, t22⟩ := ht
+  obtain ⟨-, -, -, -, -, -, -, t8, t9, t10, t11, t12, t13, t14, -, -, -, -, -, t20, -, t22, -⟩ := ht
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
   exact ⟨keep t8 h1, keep t9 h2, keep t10 h3, keep t11 h4, keep t12 h5, keep t13 h6, keep t14 h7,
     keep t20 h8, keep t22 h9, keep e5 h10, keep e6 h11, keep e7 h12, keep e8 h13, keep e9 h14⟩
@@ -428,8 +447,11 @@ theorem terms_freeze_backing {t t' : term.Terms} (h : term.Terms.freeze t = Resu
   have e7 := interner_freeze_leases h7
   have e8 := interner_freeze_leases h8
   have f2' : fb.base.flat.isNone = t.scope.free_bounds.base.flat.isNone := by rw [f2]
-  exact ⟨hpkB.1, e1, e2, e3, e4, e5, e6.trans f1, hpkB.2, e1', e2', e3', e4', e5', e6'.trans f2', e7, e8, rfl, rfl,
-    hlL, hlF, hmL, by rw [hmF]⟩
+  refine ⟨hpkB.1, e1, e2, e3, e4, e5, e6.trans f1, hpkB.2, e1', e2', e3', e4', e5', e6'.trans f2', e7, e8, rfl, rfl,
+    hlL, hlF, hmL, by rw [hmF], ?_⟩
+  have hh := interner_freeze_flat Layered.Check.arcGetMutLaw h7
+  have hp := interner_freeze_flat Layered.Check.arcGetMutLaw h8
+  exact HintBasesUnpacked.of_isNone (congrArg Option.isNone hh) (congrArg Option.isNone hp)
 
 
 end Layered.Stateful
@@ -443,7 +465,7 @@ theorem InputCore.freeze (hArc : ArcGetMutLaw) {inp : parse.Input} {rows : U32 �
     {t' : term.Terms} (hc : InputCore inp rows k) (h : term.Terms.freeze inp.t = Result.ok t') :
     InputCore { inp with t := t' } rows k := by
   obtain ⟨hok, hlw, hinst, hcellN, hcellL, -, -, -, -, -⟩ := terms_freeze_ok hc.store hc.levels hc.inst h
-  obtain ⟨-, -, -, -, -, -, -, f1, f2, f3, f4, f5, f6, f7, -, -, -, -, -, fL, -, fM⟩ := terms_freeze_backing h
+  obtain ⟨-, -, -, -, -, -, -, f1, f2, f3, f4, f5, f6, f7, -, -, -, -, -, fL, -, fM, -⟩ := terms_freeze_backing h
   have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
     intro β o o' he ho
     subst ho

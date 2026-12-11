@@ -480,7 +480,7 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
   obtain ⟨store, levelWF, inst, noTerms, onlyZero⟩ := terms_new_invariants terms
   obtain ⟨packedLease, extraLease, argsLease, maskLease, natsLease, strsLease, freeLease,
     headsLease, prevLease, levelsLease, mapLease, packedFlat, extraFlat, argsFlat, maskFlat,
-    natsFlat, strsFlat, freeFlat, levelsFlat, mapFlat, hints, base⟩ := terms_new_rep terms
+    natsFlat, strsFlat, freeFlat, levelsFlat, mapFlat, hints, base, hintBases⟩ := terms_new_rep terms
   obtain ⟨decls, nameMapFlat, internFlat, declsFlat⟩ := initEnvMaps env
   have live := initLiveEnv (t := s.t) env keys.tables decls
   have names : TermNamesIn s.t s.env.names := by
@@ -502,7 +502,7 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
       ⟨hints, base⟩, compact,
       ⟨noDeclsLedger, noNamesLedger, nameLease, keyLease, packedLease, extraLease, argsLease,
         maskLease, natsLease, strsLease, freeLease, headsLease, prevLease, levelsLease, mapLease, savedUndo⟩,
-      input_new_depsTail hcall⟩, shape, live⟩
+      input_new_depsTail hcall, hintBases⟩, shape, live⟩
     all_goals simp [EnvNamesIn, EnvHandlesIn, QuotKindValid]
   have rows : RepRows s Model.K.init ⟨fun _ => none, []⟩ := by
     refine ⟨live.table, ?_, ?_, ?_, ?_⟩
@@ -560,9 +560,9 @@ theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
     ⟨arenaVals_prefix_of_extends hp.keys.tables.1 hk'.tables.1 hxN,
       arenaVals_prefix_of_extends hp.keys.tables.2.1 hk'.tables.2.1 hxK⟩
   have hun : InputUnpacked { s with env := e' } :=
-    InputUnpacked.of_backing hp.unpacked hbk (by unfold TermsBackingKept; repeat' constructor)
+    InputUnpacked.of_backing hp.unpacked hbk (by simp [TermsBackingKept])
   have hul : Unleased { s with env := e' } :=
-    Unleased.of_backing hp.unleased hbk (by unfold TermsBackingKept; repeat' constructor)
+    Unleased.of_backing hp.unleased hbk (by simp [TermsBackingKept])
   have hpf : RepPhysFailed { s with env := e' } rows :=
     { envRows := hp.envRows.of_declsKept ⟨hdecl, hcache'⟩
       keys := hk'
@@ -575,7 +575,8 @@ theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
       freshBase := hp.freshBase
       compactNone := hcomp
       unleased := hul
-      depsTail := hp.depsTail }
+      depsTail := hp.depsTail
+      hintBasesUnpacked := hp.hintBasesUnpacked }
   refine ⟨hpf, ⟨Layered.Check.TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
     .str hcell hstr (nameKeyDenotes_mono hxK hpfx), fun hr => ⟨hpf, ?_, ?_⟩⟩
   · intro n d hd hpart
@@ -610,9 +611,9 @@ theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
     ⟨arenaVals_prefix_of_extends hp.keys.tables.1 hk'.tables.1 hxN,
       arenaVals_prefix_of_extends hp.keys.tables.2.1 hk'.tables.2.1 hxK⟩
   have hun : InputUnpacked { s with env := e' } :=
-    InputUnpacked.of_backing hp.unpacked hbk (by unfold TermsBackingKept; repeat' constructor)
+    InputUnpacked.of_backing hp.unpacked hbk (by simp [TermsBackingKept])
   have hul : Unleased { s with env := e' } :=
-    Unleased.of_backing hp.unleased hbk (by unfold TermsBackingKept; repeat' constructor)
+    Unleased.of_backing hp.unleased hbk (by simp [TermsBackingKept])
   have hpf : RepPhysFailed { s with env := e' } rows :=
     { envRows := hp.envRows.of_declsKept ⟨hdecl, hcache'⟩
       keys := hk'
@@ -625,7 +626,8 @@ theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
       freshBase := hp.freshBase
       compactNone := hcomp
       unleased := hul
-      depsTail := hp.depsTail }
+      depsTail := hp.depsTail
+      hintBasesUnpacked := hp.hintBasesUnpacked }
   refine ⟨hpf, ⟨Layered.Check.TermsPrefix.refl _, hpreN, TermArenasExtend.refl _, ArenaExtends.refl _, hxN, hxK⟩, hlt,
     .num hcell (nameKeyDenotes_mono hxK hpfx), fun hr => ⟨hpf, ?_, ?_⟩⟩
   · intro n d hd hpart
@@ -689,7 +691,9 @@ theorem rep_phys_node {s s' : parse.Input} {rows : U32 → Option env.Decl}
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpk, hbl, -⟩ := hbk
     exact ⟨hpk.trans hp.freshBase.1, hbl.trans hp.freshBase.2⟩
   have hpf : RepPhysFailed { s with t := { s.t with scope := sc } } rows := by
-    reframe hp using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono] with [hpo, hnm, hun, hul, hlen, hcells, hfb]
+    obtain ⟨heads, previous⟩ := hbk.hintBasesUnpacked hp.hintBasesUnpacked
+    reframe hp using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono] with
+      [hpo, hnm, hun, hul, hlen, hcells, hfb, heads, previous]
   have hext := arenasExtend_of_prefix_wf hp hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
   refine ⟨hpf, hext, rfl, hlt, fun hr => ?_⟩
   reframe hr using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono] with [hpf, hlen, hcells]
@@ -828,7 +832,8 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
     (ht' : TermsPhysOK t') (hn' : TermNamesIn t' s.env.names) (hpre : TermsPrefix s.t t')
     (hunp : InputUnpacked { s with t := t' })
     (hfb : t'.scope.hints.packed = none ∧ t'.scope.base_len = 0#usize)
-    (hunl : Unleased { s with t := t' }) :
+    (hunl : Unleased { s with t := t' })
+    (hintBases : HintBasesUnpacked t'.scope.hints) :
     let s' := { s with t := t' }
     RepPhys s' g.rows ∧ RepMarks s' k g ctr ∧ RepCaches s' g ∧ RepJobs s' k g := by
   intro s'
@@ -837,7 +842,7 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
   have hpf : RepPhysFailed s' g.rows :=
     ⟨hp.core.envRows, hp.core.keys, ht', hn', hp.core.envNames,
       envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpre,
-      hp.core.quotValid, hunp, hfb, hp.core.compactNone, hunl, hp.core.depsTail⟩
+      hp.core.quotValid, hunp, hfb, hp.core.compactNone, hunl, hp.core.depsTail, hintBases⟩
   have hext : ArenasExtend s s' := arenasExtend_of_prefix_wf hp.core hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
   have hlen : termLen s.t.scope ≤ termLen t'.scope := termLen_le_of_prefix hwS.store hwT.store hpre
   have hcells : ∀ i x, termCell s.t.scope i = some x → termCell t'.scope i = some x := hext.2.2.1.cells
@@ -940,6 +945,35 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
       @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp,
       @RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
 
+theorem rep_after_term_builder {s : parse.Input} {t' : term.Terms}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hpf' : RepPhysFailed { s with t := t' } g.rows)
+    (hext : ArenasExtend s { s with t := t' }) :
+    (RepFailed s k g ctr → RepFailed { s with t := t' } k g ctr) ∧
+    (Rep s k g ctr → Rep { s with t := t' } k g ctr) := by
+  let s' : parse.Input := { s with t := t' }
+  have hholder : ∀ {key : nbe.Known} {vs : NativeVerdicts},
+      HolderOK s.t s.env key vs → HolderOK s'.t s'.env key vs := fun h =>
+    h.grow hext.2.2.1 hext.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
+      (fun _ d hd => ⟨d, hd, RowKept.refl d⟩)
+  constructor
+  · rintro ⟨htf, hkf, -, hrf, hm, hcf⟩
+    have hchain : ((g.marks.reverse.map (·.inpC.t)) ++ [t']).Pairwise TermsPrefix := by
+      have h := hm.chain
+      rw [List.pairwise_append] at h ⊢
+      exact ⟨h.1, List.pairwise_singleton _ _, fun x hx y hy => by
+        rw [List.mem_singleton] at hy; subst hy
+        exact (h.2.2 x hx s.t (List.mem_singleton_self _)).trans hext.1⟩
+    refine ⟨htf, hkf, hpf',
+      fun r hr => let ⟨h, raw, h1, h2⟩ := hrf r hr; ⟨h, raw, h1, DenotesRow.mono hext h2⟩,
+      { hm with views := hm.views.congr rfl rfl, chain := hchain },
+      ⟨hholder hcf.baseHolder, hcf.constant⟩⟩
+  · rintro ⟨htf, hkf, hp, hrows, hm, hc, hj⟩
+    obtain ⟨hp', hm', hc', hj'⟩ := rep_phys_after_refused_query hp hm hc hj
+      hpf'.terms hpf'.termNames hext.1 hpf'.unpacked hpf'.freshBase hpf'.unleased hpf'.hintBasesUnpacked
+    have hrows' : RepRows s' k g := hrows.of_arenasExtend hext hrows.envRows
+    exact ⟨htf, hkf, hp', hrows', hm', hc', hj'⟩
+
 /-! ### What each component of `Rep` becomes across a checkpoint, a commit and a rollback -/
 
 private theorem mentionsName_mono {t t' : term.Terms}
@@ -996,7 +1030,8 @@ theorem rep_phys_checkpoint {s s' : parse.Input} {rows : U32 → Option env.Decl
       envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpreT,
       hp.core.quotValid, InputUnpacked.of_backing hp.core.unpacked hbk (terms_freeze_backing hfz),
       ⟨hhp.trans hp.core.freshBase.1, hbl.trans hp.core.freshBase.2⟩, hbk.2.2.2.2.2.2.2.2.2.1.trans hp.core.compactNone,
-      Unleased.of_backing hp.core.unleased hbk (terms_freeze_backing hfz), hp.core.depsTail⟩
+      Unleased.of_backing hp.core.unleased hbk (terms_freeze_backing hfz), hp.core.depsTail,
+      (terms_freeze_backing hfz).hintBasesUnpacked hp.core.hintBasesUnpacked⟩
   have hlive : EnvOK t e synthetic.Context.LIVE rows :=
     heF t _ (hp.live.grow (hTE.symm.extends hwS.store hwT.store) hwS.levelsWF hwT.levelsWF
       (fun i x hx => (by rw [arenaCell_eq_vals hwT.levelsWF, hLV, ← arenaCell_eq_vals hwS.levelsWF]; exact hx)))
@@ -1524,7 +1559,7 @@ theorem rep_phys_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
       by show EnvNamesIn rows (arenaLen e.names); rw [hnames]; try exact hp.core.envNames,
       hp.core.envHandles, hp.core.quotValid, InputUnpacked.of_backing hp.core.unpacked hbk hTB,
       hp.core.freshBase, hbk.2.2.2.2.2.2.2.2.2.1.trans hp.core.compactNone,
-      Unleased.of_backing hp.core.unleased hbk hTB, hp.core.depsTail⟩,
+      Unleased.of_backing hp.core.unleased hbk hTB, hp.core.depsTail, hp.core.hintBasesUnpacked⟩,
       hpsF hp.partialShape, heF _ _ hp.live⟩
   exact ⟨hphys, arenasExtend_of_prefix_wf hp.core hphys.core (Layered.Check.TermsPrefix.refl _)
     ⟨by show arenaVals s1.env.names <+: arenaVals e.names; rw [hnames]; try exact List.prefix_refl _,
@@ -2228,7 +2263,7 @@ theorem rollback_terms_frame {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     rw [List.pairwise_append] at hch
     exact hch.2.2 m.inpC.t (by simp) s.t (by simp)
   have hblc := terms_freeze_backing hfz
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h18, -, -, -, -⟩ := hblc
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h18, -, -, -, -, -⟩ := hblc
   have hbl0 : t.scope.base_len.val ≤ termLen m.inpC.t.scope := by
     rw [h18, hp.freshBase.2]
     simp
@@ -2254,22 +2289,22 @@ theorem rollback_backing {s s' : parse.Input} {cp : parse.transaction.Checkpoint
     (hc : s.env.compact_name_intern = none)
     (hcall : parse.transaction.Input.rollback s cp = .ok (.Ok (), s')) :
     InputUnpacked s' ∧ Unleased s' ∧ (s'.t.scope.hints.packed = none ∧ s'.t.scope.base_len = 0#usize) ∧
-      s'.env.compact_name_intern = none := by
+      s'.env.compact_name_intern = none ∧ (HintBasesUnpacked s.t.scope.hints → HintBasesUnpacked s'.t.scope.hints) := by
   obtain ⟨⟨t, hfz, hrw⟩, henv, -⟩ := rollback_fields hcall
   have hT1 : TermsBackingKept s.t t := terms_freeze_backing hfz
   have hT1c := hT1
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, h15, h16, -, -, -, -, -, -⟩ := hT1c
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, h15, h16, -, -, -, -, -, -, -⟩ := hT1c
   have hlc := hl
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hh, hp, -, -, -⟩ := hlc
   have hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept (h15.trans hh) (h16.trans hp) hrw
   have hT := hT1.trans hT2
   have hTc := hT
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h17, h18, -, -, -, -⟩ := hTc
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h17, h18, -, -, -, -, -⟩ := hTc
   have hE := env_rollback_backing henv
   have hEc := hE
   obtain ⟨-, -, -, -, -, -, -, -, -, h10, -, -⟩ := hEc
   exact ⟨InputUnpacked.of_backing hu hE hT, Unleased.of_backing hl hE hT,
-    ⟨h17.trans hf.1, h18.trans hf.2⟩, h10.trans hc⟩
+    ⟨h17.trans hf.1, h18.trans hf.2⟩, h10.trans hc, hT.hintBasesUnpacked⟩
 
 /-- `rollback` keeps the dependency memo's cells at and beyond its length clear.
 
@@ -2547,7 +2582,7 @@ theorem rep_phys_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
   have henv := (rollback_fields hcall).2.1
   obtain ⟨hrows, hkeys, henvNames, hvalsN, hvalsK⟩ := rollback_env_restores_rows hp hm henv
   obtain ⟨htP, htN, hEq, hLV⟩ := rollback_terms_frame hp hm hcall
-  obtain ⟨hunp, hunl, hfb, hci⟩ :=
+  obtain ⟨hunp, hunl, hfb, hci, keepHints⟩ :=
     rollback_backing hp.unpacked hp.unleased hp.freshBase hp.compactNone hcall
   have hdeps := rollback_depsTail hp.depsTail hcall
   obtain ⟨hps, hlive⟩ := rollback_env_live hp hm hcall
@@ -2571,7 +2606,7 @@ theorem rep_phys_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
       hmk.phys.core.terms.levels.mem htP.levels.mem hmk.phys.core.envHandles hpreT
   have hpF : RepPhysFailed s' m.rowsC :=
     ⟨hrows, hkeys, htP, hnames', henvNames, hhandles, hmk.phys.core.quotValid,
-      hunp, hfb, hci, hunl, hdeps⟩
+      hunp, hfb, hci, hunl, hdeps, keepHints hp.hintBasesUnpacked⟩
   exact ⟨⟨hpF, hps, hlive⟩, arenasExtend_of_prefix_wf hmk.phys.core hpF hpreT hpreN,
     arenasExtend_of_prefix_wf hpF hmk.phys.core hpreT' hpreN'⟩
 

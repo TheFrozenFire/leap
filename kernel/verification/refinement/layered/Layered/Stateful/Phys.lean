@@ -135,6 +135,10 @@ structure RepPhysFailed (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
   compactNone : s.env.compact_name_intern = none
   unleased : Unleased s
   depsTail : MemoTailClear s.dependencies
+  /-- Mutable hint maps have ordinary in-memory bases. -/
+  hintBasesUnpacked :
+    (alloc.sync.Arc.deref s.t.scope.hints.heads.base).flat = none ∧
+    (alloc.sync.Arc.deref s.t.scope.hints.previous.base).flat = none
 
 /-- Part 1 (physical half) for an unpoisoned input (`Rep`, `stateful-layer-rep.md` §1). -/
 structure RepPhys (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
@@ -1150,6 +1154,31 @@ theorem terms_subst_many_phys_frame {t t' : term.Terms}
   obtain ⟨hsc, hst, hx, hr⟩ := terms_subst_many_ok ht.store hte hargs hcall
   have hns := terms_subst_many_names (N := arenaLen names) ht.store hte hargs
     (allCellNames_of_termNamesIn hn) hcall
+  have hu : t'.u = t.u := by rw [hsc]
+  refine ⟨⟨hst, by rw [hu]; exact ht.levels, ht.inst.scope_grow hsc hx⟩,
+    termNamesIn_of_allCellNames (by rw [hu]; exact hn.levels) hns,
+    termsPrefix_of_extend_ph ht.store.terms.store hst.terms.store hx ht.levels.mem
+      (by rw [hu]; exact ht.levels.mem) (by rw [hu]; exact ArenaExtends.refl _), ?_⟩
+  obtain ⟨x, hxc⟩ := rawTermDenotes_cell hr
+  exact termCell_some_lt hst.terms.store.packed hxc
+
+/-- `Terms.subst` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e` and `v` are in
+range. -/
+theorem terms_subst_phys_frame {t t' : term.Terms}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)} {e v res : U32}
+    (ht : TermsPhysOK t) (hn : TermNamesIn t names)
+    (he : e.val < termLen t.scope) (hv : v.val < termLen t.scope)
+    (hcall : term.Terms.subst t e v = .ok (res, t')) :
+    TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' ∧ res.val < termLen t'.scope := by
+  obtain ⟨te, hte⟩ := ht.store.terms.decodes e he
+  obtain ⟨tv, htv⟩ := ht.store.terms.decodes v hv
+  obtain ⟨hsc, hst, hx, hr⟩ := terms_subst_ok ht.store hte htv hcall
+  have hns : AllCellNames (arenaLen names) t'.scope := by
+    unfold term.Terms.subst term.Terms.subst_at term.scope_adapter.single at hcall
+    obtain ⟨⟨o, s⟩, hs, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨i, -, hcall⟩ := bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    exact storage_single_names ht.store hte htv (allCellNames_of_termNamesIn hn) hs
   have hu : t'.u = t.u := by rw [hsc]
   refine ⟨⟨hst, by rw [hu]; exact ht.levels, ht.inst.scope_grow hsc hx⟩,
     termNamesIn_of_allCellNames (by rw [hu]; exact hn.levels) hns,
