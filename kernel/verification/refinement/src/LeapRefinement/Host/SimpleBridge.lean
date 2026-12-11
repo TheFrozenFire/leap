@@ -936,4 +936,30 @@ theorem Run.pureEntry (r : Run b H) {j : Nat} (hj : j < r.log.length) {owner : A
   exact ⟨cs, E.pure cs ret out hcs, hreal⟩
 
 
+/-! ### The `k`-th step's arguments and leave state -/
+
+/-- The simple host resolves a call's handles in the simple view as the fine model resolves them. -/
+theorem simpleArgsAt_toSimple {st : HostState} {c : Call} {a : SessionArgs c} (h : sessionArgsAt st c = some a) :
+    simpleArgsAt st.toSimple c = some (SessionArgs.toSimple c a) := by
+  cases c <;> simp only [sessionArgsAt, simpleArgsAt, HostState.toSimple, SessionArgs.toSimple] at h ⊢ <;> exact h
+
+/-- The `k`-th step's arguments: a returned call's handles resolve in the simple view at its leave. -/
+theorem Run.simpleArgsAtLeave (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} (hj : j < r.log.length)
+    {owner : Activation r.p} {c : Call} {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
+    (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
+    simpleArgsAt (r.states j).public.toSimple c = some (SessionArgs.toSimple c a) :=
+  simpleArgsAt_toSimple (r.argsAtLeave hc hj hl)
+
+/-- The `k`-th step's leave state: the leave updates the simple view as the simple host's leave does. -/
+theorem Run.simpleLeave (r : Run b H) {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {c : Call}
+    {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
+    (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
+    simpleLeaveState (r.states j).public.toSimple c (SessionArgs.toSimple c a) ret
+      (SessionWriteback.toSimple c a ret out) = some (r.states (j + 1)).public.toSimple := by
+  have hpub := (r.step j hj).publicEffect
+  unfold PublicStep at hpub
+  rw [hl] at hpub
+  exact sessionLeaveState_toSimple hpub
+
+
 end Leap.EndStatement
