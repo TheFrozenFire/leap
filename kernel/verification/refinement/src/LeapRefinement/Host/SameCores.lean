@@ -178,6 +178,14 @@ partial def proveMember (g : MVarId) : MetaM Unit := g.withContext do
   let T ← norm (E.getArg! 5)
   let g ← setSides g G T 5
   let some c := T.getAppFn.constName? | throwError "no local comparison for {T}"
+  -- A block's member family and its members' local bodies are definitions of the cores' namespaces: unfold them.
+  if isTwinCore c || isGenCore c then
+    let some T' ← unfoldCore T | throwError "cannot unfold {T}"
+    let G' ← if G.getAppFn.constName?.any fun n => isTwinCore n || isGenCore n then pure ((← unfoldCore G).getD G)
+      else pure G
+    return ← proveMember (← setSides g G' T' 5)
+  if G.getAppFn.constName?.any isGenCore then
+    if let some G' ← unfoldCore G then return ← proveMember (← setSides g G' T 5)
   if c == ``MBody.bind then
     for sub in ← applyConst g ``MBody.Same.bind do prove sub
   else if c == ``MBody.ofBody then
