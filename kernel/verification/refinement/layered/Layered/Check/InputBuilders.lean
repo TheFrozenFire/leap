@@ -332,11 +332,11 @@ theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s 
   · intro h hh
     rw [hval] at hh
     cases hh
-  · refine HintChainsOK.of_default (by rw [← UScalar.val_eq_iff]; exact hbl) ?_
+  · refine HintChainsOK.of_default hbl ?_
     unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at h
-    iterate 10 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    iterate 7 obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨th, hth, h⟩ := bind_eq_ok h
-    iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     have hpk : th.packed = none := by
       unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at hth
