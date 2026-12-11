@@ -3,6 +3,7 @@ module
 public import LeapRefinement.Transfer.Twin.Env
 public import LeapRefinement.Transfer.Twin.Term
 public import LeapRefinement.Transfer.Twin.VerifiedLevelScope
+public import LeapRefinement.Transfer.Twin.NbeView
 public import LeapRefinement.Transfer.Twin.ScopeBackend
 
 /-! Transfers for the `nbe.Engine` sources, bottom-up by level. `unknown_decl` is
@@ -208,6 +209,49 @@ theorem nbe.Engine.decl_src {self : nbe.Engine} {n : U32} {own : Option InputId}
     exact (body_lift_ok h).1
   | some val =>
     dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
+/-- A returning pure run of `Engine::subst_root` on a cursor of legal replies gives the source equation: `decl`, then
+`View::identity_levels` on the view it carries, with a site-free tail (the `ROOT` case and the table lookups). -/
+theorem nbe.Engine.subst_root_src {self : nbe.Engine} {n : U32} {levels : nbe.List}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result nbe.EnvId nbe.Fail × nbe.Engine}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hw : ArenaWF self.env.names)
+    (hv : ∀ u : nbe.Engine, ∀ v : nbe.View, nbe.Engine.view u = ok v → ArenaWF v.s.u.levels)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root self n levels).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root self n levels).entry q = ok (r, rest)) :
+    nbe.Engine.subst_root self n levels = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.subst_root.eq_body] at h
+  unfold nbe.Engine.subst_root
+  obtain ⟨a, mid, hd, h⟩ := body_bind_ok h
+  have hd' : nbe.Engine.decl self n = ok a := nbe.Engine.decl_src hfm hw hq hd
+  obtain ⟨u0, hu0⟩ := body_prefix _ _ hd
+  have hqm : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu0 ▸ hq)
+  rw [hd', bind_ok]
+  obtain ⟨res, eng⟩ := a
+  cases res with
+  | Err f =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | Ok d =>
+    first
+      | show Std.bind (nbe.Engine.view eng) _ = Result.ok r
+      | show Bind.bind (nbe.Engine.view eng) _ = Result.ok r
+    obtain ⟨v, h1, h⟩ := body_bind_lift_ok h
+    have hview : nbe.Engine.view eng = ok v := h1
+    rw [h1]
+    first | rw [bind_ok] | rw [Aeneas.Std.bind_tc_ok]
+    dsimp only
+    first
+      | show Std.bind (v.identity_levels d.params.deref levels) _ = Result.ok r
+      | show Bind.bind (v.identity_levels d.params.deref levels) _ = Result.ok r
+    obtain ⟨il, mid2, hil, h⟩ := body_bind_ok h
+    have hil' : nbe.View.identity_levels v d.params.deref levels = ok il :=
+      Leap.Host.Transfer.nbe.View.identity_levels_src (hv eng v hview) hqm hil
+    rw [hil', bind_ok]
     exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
