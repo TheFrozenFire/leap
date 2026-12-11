@@ -763,6 +763,22 @@ theorem scope_backend.StorageView.packed_ref_src {own : Option InputId} {self : 
     simp only [hlt, ↓reduceIte]
     exact scope_backend.Storage.packed_ref_slow_src hw hq h
 
+/-- A returning twin run of `StorageView::polymorphic_at` is the source's flag test on the node the view reads. -/
+theorem scope_backend.StorageView.polymorphic_at_src {own : Option InputId} {self : scope_backend.StorageView}
+    {e : U32} {q rest : Cursor pureSignature} {r : Bool}
+    (hw : ArenaWF self.storage.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.polymorphic_at self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.polymorphic_at self e).entry q = ok (r, rest)) :
+    scope_backend.StorageView.polymorphic_at self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.polymorphic_at.eq_body] at h
+  unfold scope_backend.StorageView.polymorphic_at
+  obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
+  have hp' : scope_backend.StorageView.packed_ref self e = ok pn :=
+    scope_backend.StorageView.packed_ref_src hw hq hp
+  rw [hp', bind_ok]
+  exact (body_lift_ok h).1
+
 /-- A returning twin run of `Storage::free_slow` is the source's saturated free bound: the tail slot when the
 handle is past the tail base and its entry is non-zero, else the base's search. -/
 theorem scope_backend.Storage.free_slow_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
