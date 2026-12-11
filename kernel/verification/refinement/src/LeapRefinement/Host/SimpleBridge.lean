@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.EndStatement.ToSimple
 public import LeapRefinement.Host.WellBehaved
+public import LeapRefinement.Host.Twin.Program
 
 /-! (B), the public-state rows: a fine run's public state seen by the simple host. A call's leave updates the simple
 view as `simpleLeaveState` does, and the caller's drops between two leaves are simple-host drops. -/
@@ -241,5 +242,38 @@ theorem Run.afterDrops (r : Run b H) {k : Nat} (hk : k < r.transcript.length) :
     have := r.afterDrops_of_noLeave (i := r.leaves[k - 1] + 1) (r.leaves[k] - (r.leaves[k - 1] + 1)) (by omega)
       (fun j h1 h2 => r.leaves_between hk (by omega) (fun _ _ => by omega))
     rwa [show r.leaves[k - 1] + 1 + (r.leaves[k] - (r.leaves[k - 1] + 1)) = r.leaves[k] by omega] at this
+
+
+/-- The simple view where the `k`-th call's drops start: the run's start, or just after the previous leave. -/
+def Run.dropStart (r : Run b H) (k : Nat) : Nat := if k = 0 then 0 else r.leavePos (k - 1) + 1
+
+/-- (B)'s fold: per-call simple steps at the leaves, with the caller's drops between them, make the run's transcript a
+simple-host run. `kernel_refines_simple` is this with `Run.simpleStep`. -/
+theorem Run.runsOf_of_steps (r : Run b H)
+    (hstep : ∀ k (hk : k < r.transcript.length),
+      SimpleStep pureSessionProgram (r.drawsBefore k) (r.states (r.leavePos k)).public.toSimple r.transcript[k]
+        (r.states (r.leavePos k + 1)).public.toSimple (r.drawsBefore (k + 1))) :
+    SimpleHost.RunsOf pureSessionProgram r.transcript := by
+  have suffix : ∀ m k, k + m = r.transcript.length →
+      SimpleSteps pureSessionProgram (r.states (r.dropStart k)).public.toSimple (r.drawsBefore k)
+        (r.transcript.drop k) := by
+    intro m
+    induction m with
+    | zero =>
+      intro k hk
+      rw [List.drop_of_length_le (by omega)]
+      exact .nil
+    | succ m ih =>
+      intro k hk
+      have hlt : k < r.transcript.length := by omega
+      rw [List.drop_eq_getElem_cons hlt]
+      refine .cons (r.afterDrops hlt) (hstep k hlt) ?_
+      have := ih (k + 1) (by omega)
+      simpa [Run.dropStart] using this
+  have h0 := suffix r.transcript.length 0 (by omega)
+  simp only [Run.dropStart, ↓reduceIte, List.drop_zero, Run.drawsBefore] at h0
+  unfold SimpleHost.RunsOf
+  rw [r.start.public, HostState.empty_toSimple] at h0
+  exact h0
 
 end Leap.EndStatement
