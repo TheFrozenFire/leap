@@ -341,11 +341,12 @@ example {A p} (owner : Activation p) (path content : List Aeneas.Std.U8) (pos : 
           inodes := fun j => if j = 0 then some content else none
           nextInode := 1 } } [] := by
   refine ⟨_, ⟨⟨rfl, rfl⟩, ?_⟩, rfl, rfl⟩
-  refine ⟨fun i hi => ?_, fun _ _ => rfl, fun _ _ => rfl, fun q i h => ?_, fun _ _ h => ?_, fun _ _ _ h => ?_⟩
-  · simp only [ite_eq_right_iff]; omega
-  · simp only at h; split at h <;> simp_all
-  · simp [FileState.empty] at h
-  · simp [FileState.empty] at h
+  dsimp only [FileState.Fresh, CellState.empty, FileState.empty]
+  refine ⟨fun i hi => if_neg (by omega), fun _ _ => rfl, fun _ _ => rfl, fun q i h => ?_, fun _ _ h => nomatch h,
+    fun _ _ _ h => nomatch h⟩
+  split at h
+  · cases h; omega
+  · cases h
 
 structure CellStep {A p} (atom : AtomicExecution p) (pos : Nat)
     (s : CellState p) (l : Label A p) (t : CellState p) : Prop where
