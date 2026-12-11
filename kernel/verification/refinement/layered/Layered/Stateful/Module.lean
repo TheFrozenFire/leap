@@ -34,6 +34,7 @@ import Layered.Check.EntryPhysNew
 import Layered.Check.ModuleEncoder
 import Layered.Check.ModuleTableWrites
 import Layered.Check.ModuleNameWrites
+import Layered.Check.ModuleLevelWrites
 
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
@@ -5865,10 +5866,10 @@ theorem encoder_declaration_exact {enc enc' : parse.artifact.arena.Encoder}
       ∀ row, r = .Ok row → EncoderResolvesDecl enc' ownNames row n := by
   exact EncoderDeclarationExactProof.encoder_declaration_exact_aux henc hcall
 
-section EncoderNameSelfOnlyProof
+section EncoderNameLevelProof
 set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 4000000
-namespace EncoderNameSelfOnlyProof
+namespace EncoderNameLevelProof
 open Leap.EndStatement.ModuleWire
 open Layered.Check.ModuleCodec
 
@@ -6862,19 +6863,702 @@ theorem encoder_name_self_only_aux {enc enc' : parse.artifact.arena.Encoder}
                 by rw [termKey_frame hinput htermIds]; exact hkey⟩⟩ }
   · exact NameMemoSound.selected memoFinal hrootIdx
 
+/-! ## `readLevel` reads a prefix -/
+
+theorem pappReadLevel_arm : ∀ tag : UInt8, PApp (match tag with
+    | 0 => (StateT.pure LevelRec.zero : WField LevelRec)
+    | 1 => StateT.bind readRow fun a => StateT.pure (LevelRec.param a)
+    | 2 => StateT.bind readRow fun a => StateT.pure (LevelRec.succ a)
+    | 3 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (LevelRec.max a b)
+    | 4 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (LevelRec.imax a b)
+    | _ => (failure : WField LevelRec)) := by
+  intro tag
+  split
+  · intro bs x t h tail
+    exact pappPure LevelRec.zero bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a => pappPure (LevelRec.param a)) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a => pappPure (LevelRec.succ a)) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a =>
+      pappBind pappReadRow (fun b => pappPure (LevelRec.max a b))) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a =>
+      pappBind pappReadRow (fun b => pappPure (LevelRec.imax a b))) bs x t h tail
+  · intro bs x t h tail
+    exact False.elim (failure_some h)
+
+theorem pappReadLevel : PApp readLevel := pappBind pappReadByte pappReadLevel_arm
+
+/-! ## The fields a universe write leaves alone -/
+
+theorem levelFieldWrites_encoder_frame {before written : Encoder} {node : Universe}
+    (fields : LevelFieldWrites before node written) :
+    written.input = before.input ∧ written.declarations = before.declarations ∧
+    written.module = before.module ∧ written.imported = before.imported ∧
+    written.import_slots = before.import_slots ∧ written.addresses = before.addresses ∧
+    written.referenced_addresses = before.referenced_addresses ∧
+    written.term_ids = before.term_ids ∧ written.term_keys = before.term_keys ∧
+    written.terms = before.terms ∧ written.rows.terms = before.rows.terms ∧
+    written.rows.declarations = before.rows.declarations ∧
+    written.rows.levels = before.rows.levels ∧
+    written.rows.level_parameters = before.rows.level_parameters ∧
+    written.level_ids = before.level_ids := by
+  cases fields with
+  | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ =>
+    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | param call _ _ =>
+    obtain ⟨steps, _, _⟩ := name_write_steps call
+    obtain ⟨hinput, hdecls, hmodule, himp, himpslots, haddr, hrefaddr, hlvlIds, htermIds,
+      htermKeys, _hlevels, hterms, hrowsLevels, hrowsParams, hrowsTerms, hrowsDecls⟩ :=
+      nameWriteSteps_encoder_frame steps
+    exact ⟨hinput, hdecls, hmodule, himp, himpslots, haddr, hrefaddr, htermIds, htermKeys, hterms,
+      hrowsTerms, hrowsDecls, hrowsLevels, hrowsParams, hlvlIds⟩
+
+theorem levelWriteSteps_encoder_frame {before final : Encoder}
+    (steps : LevelWriteSteps before final) :
+    final.input = before.input ∧ final.declarations = before.declarations ∧
+    final.module = before.module ∧ final.imported = before.imported ∧
+    final.import_slots = before.import_slots ∧ final.addresses = before.addresses ∧
+    final.referenced_addresses = before.referenced_addresses ∧
+    final.term_ids = before.term_ids ∧ final.term_keys = before.term_keys ∧
+    final.terms = before.terms ∧ final.rows.terms = before.rows.terms ∧
+    final.rows.declarations = before.rows.declarations := by
+  induction steps with
+  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | @cons before written final source node id flag levels parameters previous memo
+      _ _ fields _ appended _ flags _ following ih =>
+    obtain ⟨winput, wdecls, wmodule, wimp, wimpslots, waddr, wrefaddr, wtermIds, wtermKeys,
+      wterms, wrowsTerms, wrowsDecls, _wl, _wp, _wlid⟩ := levelFieldWrites_encoder_frame fields
+    obtain ⟨finput, fdecls, fmodule, fimp, fimpslots, faddr, frefaddr, ftermIds, ftermKeys,
+      fterms, frowsTerms, frowsDecls⟩ := ih
+    exact ⟨finput.trans winput, fdecls.trans wdecls, fmodule.trans wmodule, fimp.trans wimp,
+      fimpslots.trans wimpslots, faddr.trans waddr, frefaddr.trans wrefaddr,
+      ftermIds.trans wtermIds, ftermKeys.trans wtermKeys, fterms.trans wterms,
+      frowsTerms.trans wrowsTerms, frowsDecls.trans wrowsDecls⟩
+
+/-! ## The level memo of a `levelIdsOK` encoder -/
+
+theorem levelMemoSound_of_ids {enc : Encoder}
+    (ids : enc.rows.level_parameters.val.length = enc.rows.levels.val.length ∧
+      ∀ h idx, KernelModel.FiniteMap.lookup enc.level_ids.contents h = some idx →
+        enc.rows.levels.val[idx.val]? = some h) : LevelMemoSound enc := by
+  refine ⟨ids.1, ?_⟩
+  intro source index h
+  rw [fmLook_lookup] at h
+  exact ids.2 source index h
+
+theorem levelMemoSound_append {before : Encoder} {source index : U32} {flag : Bool}
+    {levels : alloc.vec.Vec U32} {parameters : alloc.vec.Vec Bool} {previous memo}
+    (sound : LevelMemoSound before) (allocated : index.val = before.rows.levels.val.length)
+    (appended : levels.val = before.rows.levels.val ++ [source])
+    (flags : parameters.val = before.rows.level_parameters.val ++ [flag])
+    (inserted : rememberLevel before source index = Result.ok (previous, memo)) :
+    LevelMemoSound { before with
+      rows := { before.rows with levels := levels, level_parameters := parameters }
+      level_ids := memo } := by
+  obtain ⟨updated, _⟩ := hm_insert _ core.cmp.EqU32 U32.Insts.CoreHashHash lawfulEq_u32 inserted
+  refine ⟨by simp only [flags, appended, List.length_append, List.length_singleton, sound.1], ?_⟩
+  intro key row lookup
+  change fmLook memo.contents key = some row at lookup
+  rw [updated] at lookup
+  change levels.val[row.val]? = some key
+  by_cases same : key = source
+  · subst same
+    rw [Function.update_self] at lookup
+    cases Option.some.inj lookup
+    simp [appended, allocated]
+  · rw [Function.update_of_ne same] at lookup
+    have earlier := sound.2 _ _ lookup
+    rwa [appended, List.getElem?_append_left (List.getElem?_eq_some_iff.mp earlier).1]
+
+/-! ## Decoding the appended level records -/
+
+private def decodeLevelRecordR (names : Array Model.Name) (levels : Array Model.ULevel)
+    (rec : LevelRec) : Option Model.ULevel :=
+  match rec with
+  | .zero => some .zero
+  | .param n => do
+      let nm ← Model.lookupSelf names n
+      some (.param nm)
+  | .succ u => do
+      let u' ← Model.lookupSelf levels u
+      some (.succ u')
+  | .max u v => do
+      let u' ← Model.lookupSelf levels u
+      let v' ← Model.lookupSelf levels v
+      some (.max u' v')
+  | .imax u v => do
+      let u' ← Model.lookupSelf levels u
+      let v' ← Model.lookupSelf levels v
+      some (.imax u' v')
+
+private theorem decodeLevelStep_singleton {names : Array Model.Name}
+    {acc : Array Model.ULevel} {rec : LevelRec} {u : Model.ULevel}
+    (h : decodeLevelRecordR names acc rec = some u) :
+    decodeLevelStep names acc rec = some (acc.push u) := by
+  cases rec with
+  | zero =>
+    simp only [decodeLevelRecordR] at h
+    cases Option.some.inj h
+    rfl
+  | param n =>
+    simp only [decodeLevelRecordR, Bind.bind] at h
+    simp only [decodeLevelStep, Bind.bind, Pure.pure]
+    obtain ⟨nm, hnm, hp⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj hp
+    exact Option.bind_eq_some_iff.mpr ⟨nm, hnm, rfl⟩
+  | succ u0 =>
+    simp only [decodeLevelRecordR, Bind.bind] at h
+    simp only [decodeLevelStep, Bind.bind, Pure.pure]
+    obtain ⟨v, hv, hp⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj hp
+    exact Option.bind_eq_some_iff.mpr ⟨v, hv, rfl⟩
+  | max u0 v0 =>
+    simp only [decodeLevelRecordR, Bind.bind] at h
+    simp only [decodeLevelStep, Bind.bind, Pure.pure]
+    obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨b, hb, hp⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj hp
+    exact Option.bind_eq_some_iff.mpr ⟨a, ha, Option.bind_eq_some_iff.mpr ⟨b, hb, rfl⟩⟩
+  | imax u0 v0 =>
+    simp only [decodeLevelRecordR, Bind.bind] at h
+    simp only [decodeLevelStep, Bind.bind, Pure.pure]
+    obtain ⟨a, ha, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨b, hb, hp⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj hp
+    exact Option.bind_eq_some_iff.mpr ⟨a, ha, Option.bind_eq_some_iff.mpr ⟨b, hb, rfl⟩⟩
+
+private theorem decodeLevelsFrom_singleton {names : Array Model.Name}
+    {acc : Array Model.ULevel} {rec : LevelRec} {u : Model.ULevel}
+    (h : decodeLevelRecordR names acc rec = some u) :
+    decodeLevelsFrom names acc ([rec] : List LevelRec) = some (acc.push u) := by
+  have hstep := decodeLevelStep_singleton h
+  unfold decodeLevelsFrom
+  simp only [List.foldlM_cons, List.foldlM_nil, Bind.bind, Pure.pure, Option.bind_some, hstep]
+
+private theorem decodeLevelsFrom_append (names : Array Model.Name)
+    (prior : Array Model.ULevel) (xs ys : List LevelRec) :
+    decodeLevelsFrom names prior (xs ++ ys) =
+      (decodeLevelsFrom names prior xs) >>= fun mid => decodeLevelsFrom names mid ys := by
+  unfold decodeLevelsFrom
+  rw [List.foldlM_append]
+
+/-! ## Table references select their source handles -/
+
+theorem lookupSelf_selfRow {α : Type} {acc : Array α} {r : parse.artifact.wire.Row} {v : α}
+    (hslot : r.slot = parse.artifact.wire.SELF_SLOT) (hact : acc[r.index.val]? = some v) :
+    Model.lookupSelf acc (wireRow r) = some v := by
+  have hwireSlot : (wireRow r).slot = Model.selfSlot := wireRow_slot_self _ hslot
+  have hidxt : (wireRow r).index.toNat = r.index.val := wireRow_index_toNat r
+  have hcond : ((wireRow r).slot == Model.selfSlot) = true := by
+    rw [hwireSlot]; exact beq_self_eq_true _
+  unfold Model.lookupSelf
+  rw [if_pos hcond, hidxt]
+  exact hact
+
+theorem lookupSelf_row_index {α : Type} {acc : Array α} {id : U32} {v : α}
+    (hact : acc[id.val]? = some v) :
+    Model.lookupSelf acc (wireRow (ownRow id)) = some v := by
+  refine lookupSelf_selfRow (r := ownRow id) ?_ ?_
+  · rfl
+  · rw [show (ownRow id).index = id from rfl]; exact hact
+
+theorem levelRow_lookup {enc : Encoder} {child id : U32} {acc : Array Model.ULevel}
+    (memo : LevelMemoSound enc) (hidx : levelRowIndex enc child = Result.ok id)
+    (hfor : List.Forall₂ (DenotesLevel enc.input) enc.rows.levels.val acc.toList) :
+    ∃ u, Model.lookupSelf acc (wireRow (ownRow id)) = some u ∧ DenotesLevel enc.input child u := by
+  have hsel := memo.selected hidx
+  obtain ⟨u, hu, hden⟩ := forall₂_getElem? hfor hsel
+  have hact : acc[id.val]? = some u := by rwa [← Array.getElem?_toList]
+  exact ⟨u, lookupSelf_row_index hact, hden⟩
+
+/-! ## The level record of one field write decodes to its source handle -/
+
+theorem levelFieldWrites_decoded {before written : Encoder} {node : Universe} {source : U32}
+    {row : LevelRec} {names : Array Model.Name} {levels : Array Model.ULevel}
+    (cell : arenaCell before.input.t.u.levels source.val = some node)
+    (memoN : NameMemoSound written) (memoL : LevelMemoSound before)
+    (hlevels : List.Forall₂ (DenotesLevel before.input) before.rows.levels.val levels.toList)
+    (hnames : List.Forall₂ (DenotesName before.input) written.rows.names.val names.toList)
+    (fields : LevelFieldWrites before node written)
+    (hrec : LevelRecordWritten before node row) :
+    ∃ u, decodeLevelRecordR names levels row = some u ∧ DenotesLevel before.input source u := by
+  cases fields with
+  | zero _ =>
+    cases row with
+    | zero => exact ⟨.zero, rfl, .zero cell⟩
+    | param r => exact hrec.elim
+    | succ r => exact hrec.elim
+    | max a b => exact hrec.elim
+    | imax a b => exact hrec.elim
+  | param nameCall tagAt refAt =>
+    rename_i parameter nameRow₀ named₀ tag₀ out₀
+    have memoN' : NameMemoSound named₀ := by
+      unfold NameMemoSound at memoN ⊢
+      exact memoN
+    cases row with
+    | param ref =>
+      obtain ⟨nameRow, named, hcall, hwire⟩ := hrec
+      have hn : named = named₀ :=
+        (Prod.mk.inj (Result.ok_injective (hcall.symm.trans nameCall))).2
+      cases hn
+      obtain ⟨_, hslotName, hidx⟩ := name_write_steps hcall
+      have hidxL : nameRowIndex { named₀ with levels := out₀ } parameter =
+          Result.ok nameRow.index := hidx
+      have hsel : ({ named₀ with levels := out₀ } : Encoder).rows.names.val[nameRow.index.val]? =
+          some parameter := memoN'.selected hidxL
+      have hselN : named₀.rows.names.val[nameRow.index.val]? = some parameter := hsel
+      obtain ⟨b, hb, hden⟩ := forall₂_getElem? hnames hselN
+      have hact : names[nameRow.index.val]? = some b := by rwa [← Array.getElem?_toList]
+      have hlook : Model.lookupSelf names ref = some b := by
+        rw [← hwire]
+        exact lookupSelf_selfRow (r := nameRow) hslotName hact
+      refine ⟨.param b, ?_, .param cell hden⟩
+      simp only [decodeLevelRecordR]
+      rw [hlook]
+      rfl
+    | zero => exact hrec.elim
+    | succ r => exact hrec.elim
+    | max a b => exact hrec.elim
+    | imax a b => exact hrec.elim
+  | succ tagAt childAt refAt =>
+    cases row with
+    | succ ref =>
+      obtain ⟨id, hidx, hwire⟩ := hrec
+      obtain ⟨u', hlook, hden⟩ := levelRow_lookup memoL hidx hlevels
+      have hlook' : Model.lookupSelf levels ref = some u' := by rw [← hwire]; exact hlook
+      refine ⟨.succ u', ?_, .succ cell hden⟩
+      simp only [decodeLevelRecordR]
+      rw [hlook']
+      rfl
+    | zero => exact hrec.elim
+    | param r => exact hrec.elim
+    | max a b => exact hrec.elim
+    | imax a b => exact hrec.elim
+  | max tagAt leftAt leftRef rightAt rightRef =>
+    cases row with
+    | max a b =>
+      obtain ⟨idL, idR, hleft, hright, hwl, hwr⟩ := hrec
+      obtain ⟨ua, hlookA, hdenA⟩ := levelRow_lookup memoL hleft hlevels
+      obtain ⟨ub, hlookB, hdenB⟩ := levelRow_lookup memoL hright hlevels
+      have hA : Model.lookupSelf levels a = some ua := by rw [← hwl]; exact hlookA
+      have hB : Model.lookupSelf levels b = some ub := by rw [← hwr]; exact hlookB
+      refine ⟨.max ua ub, ?_, .max cell hdenA hdenB⟩
+      simp only [decodeLevelRecordR]
+      rw [hA, hB]
+      rfl
+    | zero => exact hrec.elim
+    | param r => exact hrec.elim
+    | succ r => exact hrec.elim
+    | imax a b => exact hrec.elim
+  | imax tagAt leftAt leftRef rightAt rightRef =>
+    cases row with
+    | imax a b =>
+      obtain ⟨idL, idR, hleft, hright, hwl, hwr⟩ := hrec
+      obtain ⟨ua, hlookA, hdenA⟩ := levelRow_lookup memoL hleft hlevels
+      obtain ⟨ub, hlookB, hdenB⟩ := levelRow_lookup memoL hright hlevels
+      have hA : Model.lookupSelf levels a = some ua := by rw [← hwl]; exact hlookA
+      have hB : Model.lookupSelf levels b = some ub := by rw [← hwr]; exact hlookB
+      refine ⟨.imax ua ub, ?_, .imax cell hdenA hdenB⟩
+      simp only [decodeLevelRecordR]
+      rw [hA, hB]
+      rfl
+    | zero => exact hrec.elim
+    | param r => exact hrec.elim
+    | succ r => exact hrec.elim
+    | max a b => exact hrec.elim
+
+/-! ## The name table of one universe field write -/
+
+theorem levelFieldWrites_names {before written : Encoder} {node : Universe}
+    (fields : LevelFieldWrites before node written) (memo : NameMemoSound before)
+    (text : NameTextsDecode before.input.env)
+    {recs : List ModuleWire.NameRec} {acc : Array Model.Name}
+    (h : NameTableDecodes before acc recs) :
+    ∃ acc' recs', NameTableDecodes written acc' recs' ∧ recs <+: recs' ∧
+      acc.toList <+: acc'.toList ∧ NameMemoSound written := by
+  cases fields with
+  | zero _ | succ _ _ _ | max _ _ _ _ _ | imax _ _ _ _ _ =>
+    exact ⟨acc, recs, h, List.prefix_refl _, List.prefix_refl _, memo⟩
+  | param nameCall tagAt refAt =>
+    rename_i parameter row₀ named₀ tag₀ out₀
+    obtain ⟨steps, _, _⟩ := name_write_steps nameCall
+    obtain ⟨acc', recs', htab, hpreRecs, hpreNames⟩ :=
+      nameWriteSteps_decode steps memo text acc recs h
+    refine ⟨acc', recs', htab, hpreRecs, hpreNames, ?_⟩
+    have hmemo := NameWriteSteps.memo_sound (before := before) (final := named₀) steps memo
+    unfold NameMemoSound at hmemo ⊢
+    exact hmemo
+
+/-! ## `decodeTermTable` is stable under a longer level array -/
+
+private def decodeTermStep (levels : Array Model.ULevel) (acc : Array Model.STerm)
+    (rec : TermRec) : Option (Array Model.STerm) :=
+  match rec with
+  | .bound i => some (acc.push (.bound i))
+  | .sort l => do
+      let l' ← Model.lookupSelf levels l
+      some (acc.push (.sort l'))
+  | .const d ls => do
+      let ls' ← ls.mapM (Model.lookupSelf levels)
+      some (acc.push (.const (Model.decodeDRef d) ls'))
+  | .app f a => do
+      let f' ← Model.lookupSelf acc f
+      let a' ← Model.lookupSelf acc a
+      some (acc.push (.app f' a'))
+  | .lam ty body => do
+      let ty' ← Model.lookupSelf acc ty
+      let body' ← Model.lookupSelf acc body
+      some (acc.push (.lam ty' body'))
+  | .pi ty body => do
+      let ty' ← Model.lookupSelf acc ty
+      let body' ← Model.lookupSelf acc body
+      some (acc.push (.pi ty' body'))
+  | .letE ty val body => do
+      let ty' ← Model.lookupSelf acc ty
+      let val' ← Model.lookupSelf acc val
+      let body' ← Model.lookupSelf acc body
+      some (acc.push (.letE ty' val' body'))
+  | .proj owner field subj => do
+      let subj' ← Model.lookupSelf acc subj
+      some (acc.push (.proj (Model.decodeDRef owner) field subj'))
+  | .natLit limbs => some (acc.push (.natLit (Model.bigUintVal limbs)))
+  | .strLit text => some (acc.push (.strLit text))
+
+private def decodeTermsFrom (levels : Array Model.ULevel) (prior : Array Model.STerm)
+    (recs : List TermRec) : Option (Array Model.STerm) :=
+  recs.foldlM (decodeTermStep levels) prior
+
+private theorem decodeTermsFrom_empty (levels : Array Model.ULevel)
+    (recs : List TermRec) : decodeTermsFrom levels #[] recs = Model.decodeTermTable levels recs :=
+  rfl
+
+private theorem mapM_lookupSelf_mono {levels levels' : Array Model.ULevel}
+    (hpre : levels.toList <+: levels'.toList) :
+    ∀ (ls : List WireRow) (out : List Model.ULevel),
+      ls.mapM (Model.lookupSelf levels) = some out →
+      ls.mapM (Model.lookupSelf levels') = some out := by
+  intro ls
+  induction ls with
+  | nil =>
+    intro out h
+    simp only [List.mapM_nil, Option.some.injEq] at h
+    rw [← h]
+    rfl
+  | cons r rest ih =>
+    intro out h
+    rw [List.mapM_cons] at h ⊢
+    simp only [Bind.bind, Pure.pure] at h ⊢
+    obtain ⟨v, hv, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨vs, hvs, hp⟩ := Option.bind_eq_some_iff.mp h
+    cases Option.some.inj hp
+    refine Option.bind_eq_some_iff.mpr ⟨v, lookupSelf_mono hpre hv, ?_⟩
+    exact Option.bind_eq_some_iff.mpr ⟨vs, ih vs hvs, rfl⟩
+
+private theorem decodeTermStep_mono {levels levels' : Array Model.ULevel}
+    (hpre : levels.toList <+: levels'.toList) (acc : Array Model.STerm) (rec : TermRec)
+    {out : Array Model.STerm} (h : decodeTermStep levels acc rec = some out) :
+    decodeTermStep levels' acc rec = some out := by
+  cases rec with
+  | bound i => simpa only [decodeTermStep] using h
+  | sort l =>
+    simp only [decodeTermStep] at h ⊢
+    obtain ⟨v, hv, hp⟩ := Option.bind_eq_some_iff.mp h
+    exact Option.bind_eq_some_iff.mpr ⟨v, lookupSelf_mono hpre hv, hp⟩
+  | const d ls =>
+    simp only [decodeTermStep] at h ⊢
+    obtain ⟨vs, hv, hp⟩ := Option.bind_eq_some_iff.mp h
+    exact Option.bind_eq_some_iff.mpr ⟨vs, mapM_lookupSelf_mono hpre ls vs hv, hp⟩
+  | app f a => simpa only [decodeTermStep] using h
+  | lam ty body => simpa only [decodeTermStep] using h
+  | pi ty body => simpa only [decodeTermStep] using h
+  | letE ty val body => simpa only [decodeTermStep] using h
+  | proj owner field subj => simpa only [decodeTermStep] using h
+  | natLit limbs => simpa only [decodeTermStep] using h
+  | strLit text => simpa only [decodeTermStep] using h
+
+private theorem decodeTermsFrom_mono {levels levels' : Array Model.ULevel}
+    (hpre : levels.toList <+: levels'.toList) :
+    ∀ (prior : Array Model.STerm) (recs : List TermRec) (out : Array Model.STerm),
+      decodeTermsFrom levels prior recs = some out →
+      decodeTermsFrom levels' prior recs = some out := by
+  intro prior recs
+  induction recs generalizing prior with
+  | nil =>
+    intro out h
+    simp only [decodeTermsFrom, List.foldlM_nil, Pure.pure, Option.some.injEq] at h
+    rw [← h]
+    rfl
+  | cons rec rest ih =>
+    intro out h
+    simp only [decodeTermsFrom, List.foldlM_cons, Bind.bind, Option.bind_eq_some_iff] at h ⊢
+    obtain ⟨mid, hstep, hrest⟩ := h
+    exact ⟨mid, decodeTermStep_mono hpre prior rec hstep, ih mid out hrest⟩
+
+/-- A longer level array decodes the same term records to the same terms. -/
+theorem decodeTermTable_mono {levels levels' : Array Model.ULevel}
+    (hpre : levels.toList <+: levels'.toList) {recs : List TermRec}
+    {out : Array Model.STerm} (h : Model.decodeTermTable levels recs = some out) :
+    Model.decodeTermTable levels' recs = some out :=
+  decodeTermsFrom_mono hpre #[] recs out h
+
+/-! ## The level table of the encoder after the writes -/
+
+def LevelTableDecodes (enc : Encoder) (names : Array Model.Name)
+    (lacc : Array Model.ULevel) (recs : List ModuleWire.LevelRec) : Prop :=
+  ModuleWire.readMany enc.rows.levels.val.length ModuleWire.readLevel
+      (bytesOfU8List enc.levels.bytes.val) = some (recs, []) ∧
+    Model.decodeLevelTable names recs = some lacc ∧
+    List.Forall₂ (DenotesLevel enc.input) enc.rows.levels.val lacc.toList
+
+theorem levelWriteSteps_decode {before final : Encoder} (steps : LevelWriteSteps before final) :
+    ∀ (memoN : NameMemoSound before) (text : NameTextsDecode before.input.env)
+      (memoL : LevelMemoSound before)
+      (nrecs : List ModuleWire.NameRec) (names : Array Model.Name)
+      (lrecs : List ModuleWire.LevelRec) (lacc : Array Model.ULevel),
+      NameTableDecodes before names nrecs → LevelTableDecodes before names lacc lrecs →
+      ∃ nrecs' names' lrecs' lacc',
+        NameTableDecodes final names' nrecs' ∧ LevelTableDecodes final names' lacc' lrecs' ∧
+        NameMemoSound final ∧
+        nrecs <+: nrecs' ∧ names.toList <+: names'.toList ∧
+        lrecs <+: lrecs' ∧ lacc.toList <+: lacc'.toList := by
+  induction steps with
+  | nil =>
+    intro memoN text memoL nrecs names lrecs lacc ntab ltab
+    exact ⟨nrecs, names, lrecs, lacc, ntab, ltab, memoN, List.prefix_refl _,
+      List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩
+  | @cons before written final source node id flag levels parameters previous memo
+      freshAt nodeAt fields idxAt appendAt flagAt flagsAt rememberAt following ih =>
+    intro memoN text memoL nrecs names lrecs lacc ntab ltab
+    obtain ⟨hread, hdec, hfor⟩ := ltab
+    obtain ⟨hreadN, hdecN, hforN⟩ := ntab
+    obtain ⟨names1, nrecs1, ntab1, hpreRecs, hpreNames, memoN1⟩ :=
+      levelFieldWrites_names fields memoN text ⟨hreadN, hdecN, hforN⟩
+    obtain ⟨row, hrec, hfield⟩ := LevelFieldWrites.decoded (before := before) fields
+    obtain ⟨winput, _wdecls, _wmodule, _wimp, _wimpslots, _waddr, _wrefaddr, _wtermIds,
+      _wtermKeys, _wterms, _wrowsTerms, _wrowsDecls, wLevels, wParams, wLevelIds⟩ :=
+      levelFieldWrites_encoder_frame fields
+    have memoLW : LevelMemoSound written := by
+      have h := memoL
+      unfold LevelMemoSound at h ⊢
+      rw [wLevelIds, wParams, wLevels]
+      exact h
+    have textW : NameTextsDecode written.input.env := by rw [winput]; exact text
+    have cell : arenaCell before.input.t.u.levels source.val = some node := by
+      have read := nodeAt
+      simp only [levelNode, lift, bind_ok] at read
+      have hcell := Leap.EndStatement.arenaCell_of_index read
+      have address : (UScalar.cast .Usize source).val = source.val := by scalar_tac
+      rwa [address] at hcell
+    have hdecNames : Model.decodeLevelTable names1 lrecs = some lacc :=
+      decodeLevelTable_mono hpreNames hdec
+    have hnamesFor1 : List.Forall₂ (DenotesName before.input) written.rows.names.val
+        names1.toList := by
+      obtain ⟨_, _, hfor1⟩ := ntab1
+      rw [winput] at hfor1
+      exact hfor1
+    obtain ⟨u, hdecode, hden⟩ :=
+      levelFieldWrites_decoded cell memoN1 memoL hfor hnamesFor1 fields hrec
+    obtain ⟨newBytes, hfb, hfread⟩ := hfield
+    have hfirst : reads (readMany before.rows.levels.val.length readLevel)
+        (bytesOfU8List before.levels.bytes.val ++ newBytes) lrecs newBytes :=
+      pappReadMany (n := before.rows.levels.val.length) pappReadLevel
+        (bytesOfU8List before.levels.bytes.val) lrecs ([] : WireBytes) hread newBytes
+    have hcomb : reads (readMany (before.rows.levels.val.length + 1) readLevel)
+        (bytesOfU8List before.levels.bytes.val ++ newBytes) (lrecs ++ [row])
+        ([] : WireBytes) :=
+      readMany_append_of_reads hfirst
+        (reads_readMany_one (by simpa using hfread ([] : WireBytes)))
+    have hb : bytesOfU8List written.levels.bytes.val
+        = bytesOfU8List before.levels.bytes.val ++ newBytes := hfb
+    have ltab2 : LevelTableDecodes
+        { written with
+          rows := { written.rows with levels := levels, level_parameters := parameters }
+          level_ids := memo } names1 (lacc.push u) (lrecs ++ [row]) := by
+      refine ⟨?_, ?_, ?_⟩
+      · show ModuleWire.readMany levels.val.length ModuleWire.readLevel
+          (bytesOfU8List written.levels.bytes.val) = some (lrecs ++ [row], [])
+        rw [appendAt, List.length_append, List.length_singleton, wLevels, hb]
+        exact hcomb
+      · show Model.decodeLevelTable names1 (lrecs ++ [row]) = some (lacc.push u)
+        have h1 : decodeLevelsFrom names1 #[] lrecs = some lacc := hdecNames
+        have h2 : decodeLevelsFrom names1 #[] (lrecs ++ [row]) = some (lacc.push u) := by
+          rw [decodeLevelsFrom_append, h1]
+          exact decodeLevelsFrom_singleton hdecode
+        exact h2
+      · show List.Forall₂ (DenotesLevel written.input) levels.val (lacc.push u).toList
+        rw [appendAt, wLevels, Array.toList_push, winput]
+        exact forall₂_append hfor (List.Forall₂.cons hden List.Forall₂.nil)
+    have memoL2 : LevelMemoSound
+        { written with
+          rows := { written.rows with levels := levels, level_parameters := parameters }
+          level_ids := memo } :=
+      levelMemoSound_append (before := written) memoLW idxAt appendAt flagsAt rememberAt
+    have memoN2 : NameMemoSound
+        { written with
+          rows := { written.rows with levels := levels, level_parameters := parameters }
+          level_ids := memo } := by
+      have h := memoN1
+      unfold NameMemoSound at h ⊢
+      exact h
+    obtain ⟨nrecs', names', lrecs', lacc', ntab', ltab', memoN', hpreRecs', hpreNames',
+      hpreLrecs', hpreLacc'⟩ := ih memoN2 textW memoL2 nrecs1 names1 (lrecs ++ [row])
+      (lacc.push u) ntab1 ltab2
+    exact ⟨nrecs', names', lrecs', lacc', ntab', ltab', memoN',
+      List.IsPrefix.trans hpreRecs hpreRecs',
+      List.IsPrefix.trans hpreNames hpreNames',
+      List.IsPrefix.trans ⟨[row], rfl⟩ hpreLrecs',
+      List.IsPrefix.trans ⟨[u], by rw [Array.toList_push]⟩ hpreLacc'⟩
+
+/-! ## Writer helper W1b: `Encoder.level` at a `SELF_SLOT` row -/
+
+theorem encoder_level_self_only_aux {enc enc' : parse.artifact.arena.Encoder}
+    {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    {root : U32} {row : parse.artifact.wire.Row}
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
+    (hcall : parse.artifact.arena.Encoder.level enc root = .ok (.Ok row, enc')) :
+    enc'.input = enc.input ∧
+    EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
+    row.slot = parse.artifact.wire.SELF_SLOT ∧
+    enc'.rows.levels.val[row.index.val]? = some root := by
+  obtain ⟨steps, hslot, hrootIdx⟩ := level_write_steps hcall
+  obtain ⟨hinput, hdecls, hmodule, himpEq, himpslots, haddr, _hrefaddr, htermIds, htermKeys,
+    htermsW, hrowsTerms, hrowsDecls⟩ := levelWriteSteps_encoder_frame steps
+  -- the source encoder's three table triples
+  obtain ⟨recs0, decNames0, hreadNames0, hdecNames0, hfor0⟩ := henc.namesTableOK
+  have keys : NameKeysOK enc.input.env := henc.repInput.packed.keys.keys
+  obtain ⟨nRecs0, dnL0, lRecs0, decLevels0, hreadN0, hdecN0, hreadL0, hdecL0, hforL0⟩ :=
+    henc.levelsTableOK
+  obtain ⟨nRecs1, dnT0, lRecs1, decLevels1, tRecs0, decTerms0, hreadN1, hdecN1, hreadL1,
+    hdecL1, hreadT1, hdecT1, halloc0, hforT0, hids0, hkeys0⟩ := henc.termsTableOK
+  have hnames0 : nRecs0 = recs0 := by
+    have h := hreadN0
+    rw [hreadNames0] at h
+    exact (Prod.mk.inj (Option.some.inj h)).1.symm
+  have hdnL0 : dnL0 = decNames0 := by
+    rw [hnames0] at hdecN0
+    rw [hdecN0] at hdecNames0
+    exact Option.some.inj hdecNames0
+  have hdecL0' : Model.decodeLevelTable decNames0 lRecs0 = some decLevels0 := by
+    rw [← hdnL0]; exact hdecL0
+  have hlRecs1 : lRecs1 = lRecs0 := by
+    have h := hreadL1
+    rw [hreadL0] at h
+    exact (Prod.mk.inj (Option.some.inj h)).1.symm
+  have hnames1 : nRecs1 = recs0 := by
+    have h := hreadN1
+    rw [hreadNames0] at h
+    exact (Prod.mk.inj (Option.some.inj h)).1.symm
+  have hdnT0 : dnT0 = decNames0 := by
+    rw [hnames1] at hdecN1
+    rw [hdecN1] at hdecNames0
+    exact Option.some.inj hdecNames0
+  have hlevels1 : decLevels1 = decLevels0 := by
+    rw [hlRecs1, hdnT0] at hdecL1
+    rw [hdecL0'] at hdecL1
+    exact (Option.some.inj hdecL1).symm
+  have hdecT0' : Model.decodeTermTable decLevels0 tRecs0 = some decTerms0 := by
+    rw [← hlevels1]; exact hdecT1
+  -- walk the level writes
+  obtain ⟨nrecs', names', lrecs', lacc', ntab', ltab', memoN', hpreRecs', hpreNames',
+    hpreLrecs', hpreLacc'⟩ :=
+    levelWriteSteps_decode steps (nameMemoSound_of_ids henc.nameIdsOK)
+      (nameTextsDecode_of_keys keys) (levelMemoSound_of_ids henc.levelIdsOK)
+      recs0 decNames0 lRecs0 decLevels0 ⟨hreadNames0, hdecNames0, hfor0⟩
+      ⟨hreadL0, hdecL0', hforL0⟩
+  have memoL' : LevelMemoSound enc' :=
+    LevelWriteSteps.memo_sound steps (levelMemoSound_of_ids henc.levelIdsOK)
+  obtain ⟨hreadN', hdecN', hforN'⟩ := ntab'
+  obtain ⟨hreadL', hdecL', hforL'⟩ := ltab'
+  have hdecT' : Model.decodeTermTable lacc' tRecs0 = some decTerms0 :=
+    decodeTermTable_mono hpreLacc' hdecT0'
+  refine ⟨hinput, ?_, hslot, memoL'.selected hrootIdx⟩
+  exact
+    { addrNone := by rw [haddr]; exact henc.addrNone
+      modEq := by rw [hmodule]; exact henc.modEq
+      viewClosed := henc.viewClosed
+      importsInstalled := henc.importsInstalled
+      repInput := by rw [hinput]; exact henc.repInput
+      ownNodup := henc.ownNodup
+      ownDen := by
+        intro i h hi
+        rw [hinput]
+        exact henc.ownDen i h hi
+      ownSeeded := by
+        intro i h hi
+        rw [hdecls]
+        exact henc.ownSeeded i h hi
+      declsCacheOK := by
+        intro hh rw₀ hl
+        rw [hdecls] at hl
+        exact EncoderResolvesDecl_frame himpEq (henc.declsCacheOK hh rw₀ hl)
+      importedValid := by
+        intro slot art hslot
+        rw [himpEq] at hslot
+        obtain ⟨idx32, mArt, hclos, hlook, hk, hname, hhash, htool, hrow⟩ :=
+          henc.importedValid slot art hslot
+        exact ⟨idx32, mArt, hclos, by rw [hinput]; exact hlook, hk, hname, hhash, htool,
+          by intro i hh; rw [hinput]; exact hrow i hh⟩
+      importedNodup := by rw [himpEq]; exact henc.importedNodup
+      importSlotsOK := by
+        intro modIdx slot hslot
+        rw [himpslots] at hslot
+        obtain ⟨art, hart, hlook, mArt, hk, hname⟩ := henc.importSlotsOK modIdx slot hslot
+        exact ⟨art, by rw [himpEq]; exact hart, by rw [hinput]; exact hlook, mArt, hk, hname⟩
+      importSlotsComplete := by
+        intro slot art hslot
+        rw [himpEq] at hslot
+        obtain ⟨modIdx, hclos, hlook, hsl, mArt, hk, hname⟩ :=
+          henc.importSlotsComplete slot art hslot
+        exact ⟨modIdx, hclos, by rw [hinput]; exact hlook, by rw [himpslots]; exact hsl,
+          mArt, hk, hname⟩
+      nameIdsOK := by
+        intro hh idx hl
+        exact memoN' hh idx (by rw [fmLook_lookup]; exact hl)
+      levelIdsOK := by
+        have h := memoL'
+        unfold LevelMemoSound at h
+        refine ⟨h.1, ?_⟩
+        intro hh idx hl
+        exact h.2 hh idx (by rw [fmLook_lookup]; exact hl)
+      namesTableOK := ⟨nrecs', names', hreadN', hdecN', hforN'⟩
+      levelsTableOK := ⟨nrecs', names', lrecs', lacc', hreadN', hdecN', hreadL', hdecL', hforL'⟩
+      termsTableOK :=
+        ⟨nrecs', names', lrecs', lacc', tRecs0, decTerms0, hreadN', hdecN', hreadL', hdecL',
+          by rw [hrowsTerms, htermsW]; exact hreadT1, hdecT',
+          by
+            intro st hst
+            exact sTermRefsAllocated_frame himpEq st (halloc0 st hst),
+          by rw [hrowsTerms, hinput]; exact hforT0,
+          by
+            intro hh idx hl
+            rw [htermIds] at hl
+            obtain ⟨st, hst, hden⟩ := hids0 hh idx hl
+            exact ⟨st, hst, by rw [hinput]; exact hden⟩,
+          by
+            intro key idx hl
+            rw [htermKeys] at hl
+            obtain ⟨h', view, hrow, hview, hkey⟩ := hkeys0 key idx hl
+            exact ⟨h', view, by rw [hrowsTerms]; exact hrow, by rw [hinput]; exact hview,
+              by rw [termKey_frame hinput htermIds]; exact hkey⟩⟩ }
 /-! ## Summary
 
-`encoder_name_self_only` is proved outright, with no admitted goal: `nameWriteSteps_encoder_frame`
-frames the
-sixteen untouched fields, `nameWriteSteps_decode` lifts the name-table triple (records and decoded
-array both grow by prefix), `decodeLevelTable_mono` re-decodes the level table against the longer
-decoded name array, `termKey_frame` / `sTermRefsAllocated_frame` / `EncoderResolvesDecl_frame`
-transport `termsTableOK`'s key and allocation conjuncts, `NameWriteSteps.memo_sound` supplies the
-`name_ids` memo, and the final slot/row facts come from `name_write_steps` plus
-`NameMemoSound.selected`. -/
+`encoder_name_self_only` (W1a) and `encoder_level_self_only` (W1b) are both proved outright.  The
+level write is walked by `levelWriteSteps_decode`: `levelFieldWrites_names` lifts the name table
+across the nested `Encoder.name` call of a `.Param` operand (reusing `nameWriteSteps_decode`),
+`levelFieldWrites_decoded` decodes the appended level record against the memoed child rows
+(`levelRow_lookup`) and the freshly interned parameter name, `decodeLevelTable_mono` re-decodes the
+older records against the longer name array, `decodeTermTable_mono` re-decodes the untouched term
+records against the longer level array, `levelWriteSteps_encoder_frame` frames the twelve untouched
+encoder fields, and `levelMemoSound_append` / `LevelWriteSteps.memo_sound` maintain the level memo. -/
 
-end EncoderNameSelfOnlyProof
-end EncoderNameSelfOnlyProof
+end EncoderNameLevelProof
+end EncoderNameLevelProof
 
 /-- Writer helper W1a (`Encoder.name`): encodes a name tree into `enc`'s local name table,
 returning a `SELF_SLOT` wire row whose index in `enc'.rows.names` is `root` and preserving
@@ -6889,11 +7573,11 @@ theorem encoder_name_self_only {enc enc' : parse.artifact.arena.Encoder}
     EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
     row.slot = parse.artifact.wire.SELF_SLOT ∧
     enc'.rows.names.val[row.index.val]? = some root := by
-  exact EncoderNameSelfOnlyProof.encoder_name_self_only_aux henc hcall
+  exact EncoderNameLevelProof.encoder_name_self_only_aux henc hcall
 
-/-- Writer helper W1b (`Encoder.level`): encodes a universe level DAG into `enc`'s local level
-table, returning a `SELF_SLOT` wire row whose index in `enc'.rows.levels` is `root` and preserving
-`EncoderStateOK`. -/
+/-- Writer helper W1b (`Encoder.level`): encodes a universe level tree into `enc`'s local level
+table, returning a `SELF_SLOT` wire row whose index in `enc'.rows.levels` is `root` and
+preserving `EncoderStateOK`. -/
 theorem encoder_level_self_only {enc enc' : parse.artifact.arena.Encoder}
     {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
     {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
@@ -6904,7 +7588,7 @@ theorem encoder_level_self_only {enc enc' : parse.artifact.arena.Encoder}
     EncoderStateOK enc' k M g ctr ownNames ownFn deps ∧
     row.slot = parse.artifact.wire.SELF_SLOT ∧
     enc'.rows.levels.val[row.index.val]? = some root := by
-  sorry
+  exact EncoderNameLevelProof.encoder_level_self_only_aux henc hcall
 
 /-- Writer helper W1c (`Encoder.term`): encodes a term DAG in post-order into `enc`'s local term
 table (deduplicating structurally equal `Node` keys via `term_keys`, `arena.rs:261-270`), returning
