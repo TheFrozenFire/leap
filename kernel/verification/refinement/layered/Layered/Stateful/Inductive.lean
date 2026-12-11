@@ -8510,40 +8510,43 @@ private theorem FreshOfAccepted.extend {s s' : parse.Input} {k : Model.K} {n : U
   have same := DenotesName.functional (before.mono grow) denotes
   exact h row member (same ▸ before)
 
-private theorem recursor_declarations_names {ck ck' : check.Checker} {inds : Slice inductive.Ind}
+private theorem recursor_declarations_names_ordered {ck ck' : check.Checker} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
     {recnames recps levels : Slice U32} {isK : Bool} {elim : U32}
     {recs : alloc.vec.Vec env.Decl}
     (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels isK elim =
       .ok (.Ok recs, ck')) :
-    ∀ d ∈ recs.val, d.name ∈ recnames.val := by
+    recs.val.map (·.name) = recnames.val.take inds.val.length := by
   have work (self : inductive.Recursors) (infos : Slice inductive.Info) (args) (b : Bool) :
       ∀ it ck generated idx out,
         inductive.Recursors.declarations_loop self inds infos ctors args it b ck generated idx = .ok out →
-        (∀ d ∈ generated.val, d.name ∈ self.names.val) → ∀ d ∈ out.1.val, d.name ∈ self.names.val := by
+        it.iter.slice = inds → it.iter.i ≤ inds.val.length → it.count.val = it.iter.i →
+        generated.val.map (·.name) = self.names.val.take it.iter.i →
+        out.1.val.map (·.name) = self.names.val.take inds.val.length := by
     partial_induct inductive.Recursors.declarations_loop
-    intro loop ih it ck generated idx out run known
-    obtain ⟨⟨entry, it'⟩, _, run⟩ := bind_eq_ok run
-    cases entry with
-    | none =>
-      cases Result.ok_injective run
-      exact known
-    | some entry =>
-      obtain ⟨i, ind⟩ := entry
+    intro loop ih it ck generated idx out run hslice hle hcount known
+    obtain ⟨⟨entry, it'⟩, next, run⟩ := bind_eq_ok run
+    rcases enumerate_next_cases' next with ⟨finished, rfl⟩ | ⟨more, rfl, nextSlice, nextIndex, nextCount⟩
+    · cases Result.ok_injective run
+      rw [hslice] at finished
+      simpa only [Nat.le_antisymm hle finished] using known
+    · dsimp only at run
       iterate 4 obtain ⟨_, _, run⟩ := bind_eq_ok run
-      iterate 4 obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
-      obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
-      obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+      iterate 6 obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
       obtain ⟨_, _, run⟩ := bind_eq_ok run
       obtain ⟨key, read, run⟩ := bind_eq_ok run
       iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
       obtain ⟨next, push, run⟩ := bind_eq_ok run
-      apply ih _ _ _ _ _ run
-      intro d hd
-      rw [vec_push_val_phys push, List.mem_append, List.mem_singleton] at hd
-      rcases hd with hd | rfl
-      · exact known d hd
-      · exact List.mem_of_getElem? (slice_index_usize_val read)
+      have atKey := slice_index_usize_val read
+      rw [hcount] at atKey
+      obtain ⟨hkey, keyEq⟩ := List.getElem?_eq_some_iff.mp atKey
+      apply ih _ _ _ _ _ run (nextSlice.trans hslice)
+      · rw [nextIndex, ← hslice]
+        omega
+      · rw [nextCount, nextIndex, hcount]
+      · rw [vec_push_val_phys push, List.map_append, known, nextIndex,
+          List.take_succ_eq_append_getElem hkey, keyEq]
+        rfl
   unfold inductive.recursor_declarations at h
   iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨loc, _⟩, _, h⟩ := bind_eq_ok h
@@ -8563,8 +8566,251 @@ private theorem recursor_declarations_names {ck ck' : check.Checker} {inds : Sli
         obtain ⟨⟨_, _⟩, declarations, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         unfold inductive.Recursors.declarations at declarations
-        iterate 2 obtain ⟨_, _, declarations⟩ := bind_eq_ok declarations
-        exact work _ _ _ _ _ _ _ _ _ declarations (by simp [alloc.vec.Vec.new])
+        obtain ⟨it, iterCall, declarations⟩ := bind_eq_ok declarations
+        unfold core.slice.Slice.iter at iterCall
+        cases Result.ok_injective iterCall
+        obtain ⟨_, countCall, declarations⟩ := bind_eq_ok declarations
+        unfold core.iter.traits.iterator.Iterator.enumerate.trait_default at countCall
+        cases Result.ok_injective countCall
+        exact work _ _ _ _ _ _ _ _ _ declarations rfl (Nat.zero_le _) rfl rfl
+
+private theorem recursor_declarations_names {ck ck' : check.Checker} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
+    {recnames recps levels : Slice U32} {isK : Bool} {elim : U32}
+    {recs : alloc.vec.Vec env.Decl}
+    (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels isK elim =
+      .ok (.Ok recs, ck')) :
+    ∀ d ∈ recs.val, d.name ∈ recnames.val := by
+  intro d hd
+  have hn := List.mem_map.mpr (f := fun d : env.Decl => d.name) ⟨d, hd, rfl⟩
+  rw [recursor_declarations_names_ordered h] at hn
+  exact List.mem_of_mem_take hn
+
+private theorem inserted_name_nonzero {s s' : parse.Input} {d : env.Decl}
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
+    d.name.val ≠ 0 := by
+  intro zero
+  have anon : d.name = 0#u32 := by apply UScalar.eq_of_val_eq; exact zero
+  have inserted := insert_decl_env call
+  unfold env.Environment.insert env.Environment.insert_arc at inserted
+  simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok, anon, ↓reduceIte] at inserted
+  obtain ⟨_, _, inserted⟩ := bind_eq_ok inserted
+  cases (Prod.mk.inj (Result.ok_injective inserted)).1
+
+private theorem declared_names_nonzero {s s' : parse.Input} {ds : Slice env.Decl}
+    (call : inductive.declare s ds = .ok (.Ok (), s')) :
+    ∀ d ∈ ds.val, d.name.val ≠ 0 := by
+  have work : ∀ (it : core.slice.iter.Iter env.Decl) s s',
+      inductive.declare_loop it s = .ok (.Ok (), s') →
+      ∀ d ∈ sliceRest it, d.name.val ≠ 0 := by
+    partial_induct inductive.declare_loop
+    intro loop ih it s s' run
+    obtain ⟨⟨entry, tail⟩, next, run⟩ := bind_eq_ok run
+    obtain ⟨head, rest⟩ := slice_next_rest next
+    cases hs : sliceRest it with
+    | nil => simp
+    | cons d ds =>
+      rw [hs] at head rest
+      simp only [List.head?_cons, List.tail_cons] at head rest
+      subst entry
+      obtain ⟨copy, clone, afterClone⟩ := bind_eq_ok run
+      obtain ⟨⟨r, mid⟩, ins, go⟩ := bind_eq_ok afterClone
+      cases r with
+      | Err e => cases Result.ok_injective go
+      | Ok u =>
+        cases u
+        have hnz := inserted_name_nonzero ins
+        have same := decl_clone_eq clone
+        subst copy
+        intro n hn
+        rcases List.mem_cons.mp hn with rfl | hn
+        · exact hnz
+        · exact ih _ _ _ go n (rest.symm ▸ hn)
+  unfold inductive.declare at call
+  obtain ⟨it, start, call⟩ := bind_eq_ok call
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at start
+  cases Result.ok_injective start
+  simpa [sliceRest] using work _ _ _ call
+
+private theorem declared_ctors_nonzero {s s' : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize}
+    (call : inductive.declare_constructors s ctors np = .ok (.Ok (), s')) :
+    ∀ c ∈ ctors.val, c.d.name.val ≠ 0 := by
+  have work : ∀ (it : core.slice.iter.Iter inductive.Ctor) s s',
+      inductive.declare_constructors_loop it s np = .ok (.Ok (), s') →
+      ∀ c ∈ sliceRest it, c.d.name.val ≠ 0 := by
+    partial_induct inductive.declare_constructors_loop
+    intro loop ih it s s' run
+    obtain ⟨⟨entry, tail⟩, next, run⟩ := bind_eq_ok run
+    obtain ⟨head, rest⟩ := slice_next_rest next
+    cases hs : sliceRest it with
+    | nil => simp
+    | cons c cs =>
+      rw [hs] at head rest
+      simp only [List.head?_cons, List.tail_cons] at head rest
+      subst entry
+      obtain ⟨copy, clone, afterClone⟩ := bind_eq_ok run
+      obtain ⟨⟨r, mid⟩, ins, go⟩ := bind_eq_ok afterClone
+      cases r with
+      | Err e => cases Result.ok_injective go
+      | Ok u =>
+        cases u
+        have hnz := inserted_name_nonzero ins
+        have same := decl_clone_eq clone
+        subst copy
+        intro n hn
+        rcases List.mem_cons.mp hn with rfl | hn
+        · exact hnz
+        · exact ih _ _ _ go n (rest.symm ▸ hn)
+  unfold inductive.declare_constructors at call
+  obtain ⟨it, start, call⟩ := bind_eq_ok call
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at start
+  cases Result.ok_injective start
+  simpa [sliceRest] using work _ _ _ call
+
+private theorem declared_formers_nonzero {s s' : parse.Input}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names idx : Slice U32}
+    {recursive : Bool} {result : U32}
+    (hcount : inds.val.length = idx.val.length)
+    (call : inductive.declare_checked_inductives s inds ctors names recursive result idx =
+      .ok (.Ok (), s')) :
+    ∀ i ∈ inds.val, i.d.name.val ≠ 0 := by
+  have work : ∀ it s out,
+      inductive.declare_checked_inductives_loop inds ctors names it s recursive result = .ok out →
+      ((sliceRest it.fst).length = (sliceRest it.snd).length) →
+      (match out with | .inl _ => True | .inr p => p.1 = .Ok ()) →
+      ∀ i ∈ sliceRest it.fst, i.d.name.val ≠ 0 := by
+    partial_induct inductive.declare_checked_inductives_loop
+    intro loop ih it s out run count accepted
+    obtain ⟨⟨entry, tail⟩, next, run⟩ := bind_eq_ok run
+    rcases zip_slice_next next with ⟨rfl, empty | empty⟩ | ⟨i, l, rfl, fstRest, sndRest⟩
+    · simp [empty]
+    · have hnil : sliceRest it.fst = [] := by simpa [empty] using count
+      simp [hnil]
+    · iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨branch, choose, run⟩ := bind_eq_ok run
+      split at choose
+      · obtain ⟨_, _, choose⟩ := bind_eq_ok choose
+        cases Result.ok_injective choose
+        cases Result.ok_injective run
+        cases accepted
+      · obtain ⟨d, clone, choose⟩ := bind_eq_ok choose
+        iterate 6 obtain ⟨_, _, choose⟩ := bind_eq_ok choose
+        obtain ⟨⟨r, mid⟩, ins, choose⟩ := bind_eq_ok choose
+        cases r with
+        | Err e =>
+          cases Result.ok_injective choose
+          cases Result.ok_injective run
+          cases accepted
+        | Ok u =>
+          cases u
+          cases Result.ok_injective choose
+          have hnz := inserted_name_nonzero ins
+          have same := decl_clone_eq clone
+          subst d
+          rw [fstRest]
+          intro j hj
+          rcases List.mem_cons.mp hj with rfl | hj
+          · exact hnz
+          · rw [fstRest, sndRest] at count
+            exact ih _ _ _ run (Nat.succ.inj count) accepted j hj
+  unfold inductive.declare_checked_inductives at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨opt, _, call⟩ := bind_eq_ok call
+  reduce_lets call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases (Prod.mk.inj (Result.ok_injective call)).1
+  · obtain ⟨it, iterCall, call⟩ := bind_eq_ok call
+    unfold core.slice.Slice.iter at iterCall
+    cases Result.ok_injective iterCall
+    obtain ⟨zip, zipCall, call⟩ := bind_eq_ok call
+    simp only [core.iter.traits.iterator.Iterator.zip.trait_default,
+      core.iter.traits.iterator.Iterator.zip.default,
+      SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at zipCall
+    cases Result.ok_injective zipCall
+    obtain ⟨out, step, call⟩ := bind_eq_ok call
+    cases out with
+    | inl out =>
+      simpa [sliceRest] using work _ _ _ step (by simpa [sliceRest] using hcount) True.intro
+    | inr out =>
+      have accepted := congrArg Prod.fst (Result.ok_injective call)
+      simpa [sliceRest] using work _ _ _ step (by simpa [sliceRest] using hcount) accepted
+
+private theorem checked_index_levels_length {ck ck' : check.Checker}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {np : Usize}
+    {params params' idx : alloc.vec.Vec U32} {res : U32}
+    (run : inductive.check_formers_and_domains ck inds ctors np params =
+      .ok (.Ok (res, idx), ck', params')) :
+    idx.val.length = inds.val.length := by
+  have work : ∀ it ck ps result indices out,
+      inductive.check_type_formers_loop it ck np ps result indices = .ok out →
+      ∀ r xs, out.1 = .Ok (r, xs) →
+      xs.val.length = indices.val.length + (it.iter.slice.val.length - it.iter.i) := by
+    partial_induct inductive.check_type_formers_loop
+    intro loop ih it ck ps result indices out run r xs accepted
+    obtain ⟨⟨entry, tail⟩, next, run⟩ := bind_eq_ok run
+    rcases enumerate_next_cases' next with ⟨done, rfl⟩ | ⟨fit, rfl, sameSlice, nextIndex, _⟩
+    · cases Result.ok_injective run
+      cases core.result.Result.Ok.inj accepted
+      omega
+    · obtain ⟨⟨a, ck1⟩, _, run⟩ := bind_eq_ok run
+      cases a with
+      | Err e => cases Result.ok_injective run; cases accepted
+      | Ok _ =>
+        obtain ⟨⟨a, ck2, ps2⟩, _, run⟩ := bind_eq_ok run
+        cases a with
+        | Err e => cases Result.ok_injective run; cases accepted
+        | Ok triple =>
+          obtain ⟨count, ty, lev⟩ := triple
+          reduce_lets run
+          obtain ⟨indices', push, run⟩ := bind_eq_ok run
+          split at run
+          · obtain ⟨_, _, run⟩ := bind_eq_ok run
+            cases Result.ok_injective run
+            cases accepted
+          · simp only [lift, bind_ok] at run
+            split at run
+            · obtain ⟨_, _, run⟩ := bind_eq_ok run
+              cases Result.ok_injective run
+              cases accepted
+            · obtain ⟨⟨a, ck3⟩, _, run⟩ := bind_eq_ok run
+              have recur {lvl} (go : loop tail ck3 ps2 lvl indices' = .ok out) :
+                  xs.val.length = indices.val.length + (it.iter.slice.val.length - it.iter.i) := by
+                have h := ih _ _ _ _ _ _ go r xs accepted
+                rw [Layered.Check.vec_push_val push, sameSlice, nextIndex] at h
+                simp only [List.length_append, List.length_cons, List.length_nil] at h
+                omega
+              cases a with
+              | Err e => cases Result.ok_injective run; cases accepted
+              | Ok lvl =>
+                reduce_lets run
+                split at run
+                · exact recur run
+                · obtain ⟨_, _, run⟩ := bind_eq_ok run
+                  split at run
+                  · exact recur run
+                  · obtain ⟨_, _, run⟩ := bind_eq_ok run
+                    cases Result.ok_injective run
+                    cases accepted
+  unfold inductive.check_formers_and_domains at run
+  obtain ⟨⟨a, mid, ps⟩, formers, run⟩ := bind_eq_ok run
+  cases a with
+  | Err e => cases Result.ok_injective run
+  | Ok answer =>
+    obtain ⟨⟨r, ck₂⟩, _, run⟩ := bind_eq_ok run
+    cases r with
+    | Err e => cases Result.ok_injective run
+    | Ok _ =>
+      cases Result.ok_injective run
+      unfold inductive.check_type_formers at formers
+      obtain ⟨it, first, formers⟩ := bind_eq_ok formers
+      unfold core.slice.Slice.iter at first
+      cases Result.ok_injective first
+      obtain ⟨_, enumerate, formers⟩ := bind_eq_ok formers
+      unfold core.iter.traits.iterator.Iterator.enumerate.trait_default at enumerate
+      cases Result.ok_injective enumerate
+      simpa [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.from_val] using
+        work _ _ _ _ _ _ formers _ _ rfl
 
 private theorem restore_map_find_none (keyName : U32) :
     ∀ (it it' : core.slice.iter.Iter (U32 × U32)),
@@ -13665,8 +13911,7 @@ private def blockFlatStageRaw (first : inductive.Ind) (inds : alloc.vec.Vec indu
     blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val
 
 /-- S6 installs the primary recursors in the order of the reserved names. The successful S3,
-S4 and S6 insertions collectively certify that these handles are nonzero and distinct from
-the former and constructor handles. -/
+S4 and S6 insertions certify that the former, constructor and recursor names have nonzero handles. -/
 private theorem block_flat_inserted_names {cur out : parse.Input} {checks outStore : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {res : U32}
@@ -13676,7 +13921,38 @@ private theorem block_flat_inserted_names {cur out : parse.Input} {checks outSto
     (hcount : recnames.val.length = inds.val.length) :
     generated.val.map (·.name) = recnames.val ∧
     ∀ n ∈ inds.val.map (·.d.name) ++ ctors.val.map (·.d.name) ++ recnames.val, n.val ≠ 0 := by
-  sorry
+  obtain ⟨t, i, univs, levels, params, locals1, binders1, locals2, binders2, names, shapes, onlyProp,
+    kFlag, recPs, elim, p1, ck1, end1, t2, checks1, before2, p2, ck2, end2, t4, checks2, before3,
+    p3, ck3, end3, t6, checks3, t7, e7, p4, ck4, end4, t9, checks4, depCtx, known, without,
+    declared, checked, rulesChecks, hi, hUnivs, hNames, hl1, hb1, hl2, hb2, hLevels, hStart1,
+    hRun1, hParts1, hRecursive, hDeclare2, hStart2, hRun2, hParts2, hDeclare3, hStart3, hRun3,
+    hK, hParts3, hUniv, hStart4, hRun4, hParts4, hDepCtx, hKnown, hDeps, hWithout, hDeclare4,
+    hRules, hInstall⟩ := generate_inner_calls (block_flat_generate_accepted hgen)
+  have namesEq := recursor_declarations_names_ordered hRun4
+  rw [← hcount, List.take_length] at namesEq
+  have nidx := checked_index_levels_length hRun1
+  have hInd := declared_formers_nonzero (by simpa only [vec_deref_val] using nidx.symm) hDeclare2
+  have hCtor := declared_ctors_nonzero hDeclare3
+  have hRec := declared_names_nonzero hDeclare4
+  have hNamesWithout : without.val.map (·.name) = generated.val.map (·.name) := by
+    have vals := Layered.Check.without_rules_val hWithout
+    rw [vals, vec_deref_val, List.map_map]
+    congr 1
+    funext d
+    change (Layered.Check.clearRules d).name = d.name
+    unfold Layered.Check.clearRules
+    split <;> rfl
+  refine ⟨namesEq, ?_⟩
+  intro n hn
+  simp only [List.mem_append] at hn
+  rcases hn with (hn | hn) | hn
+  · obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hn
+    exact hInd i hi
+  · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
+    exact hCtor c hc
+  · rw [← namesEq, ← hNamesWithout] at hn
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hn
+    exact hRec d (by simpa only [vec_deref_val] using hd)
 
 /-- The ordered row receipts needed at assembly. The former kinds here use the final metadata
 that S7 will write, interpreted over S6's output arenas. -/
