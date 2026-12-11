@@ -544,6 +544,14 @@ theorem input_context_envOK {inp : parse.Input} {ctx : synthetic.Context} {t : t
     (live : EnvOK t inp.env synthetic.Context.LIVE rows) (cache : CachedContextOK inp)
     (names : NameMapTotal inp.env) (route : SpellingRouteTotal inp)
     (capture : parse.views.Input.context inp = Result.ok ctx) : EnvOK t inp.env ctx rows := by
-  sorry
+  have context := input_context_eq capture
+  subst ctx
+  refine { live with reservedNamed := ?_ }
+  intro text n member resolves
+  obtain ⟨o, spelled⟩ := spelling_returns live.table names route (reserved_spelling member)
+  have out := Result.ok_injective ((cache.2.2.2 text (reserved_spelling member) o spelled).symm.trans resolves)
+  have read := (spelling_positive live.table (out ▸ spelled)).1
+  apply live.reservedNamed text n member
+  rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), read, Std.bind_ok]
 
 end Layered.Check

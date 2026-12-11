@@ -61,7 +61,7 @@ theorem checker_with_safety_ok {rows : U32 → Option env.Decl} {t : term.Terms}
   cases Result.ok_injective run
   obtain ⟨ht, hev, hctx, hk, hp, hx, hl, _⟩ := engine_new_fields new
   have hkn := Result.ok_injective (hk.symm.trans hK)
-  have agrees := engine_new_declMetaClass hE.table new
+  have agrees := engine_new_declMetaClass hE.table hE.quotKind new
   obtain ⟨outer, world⟩ := fresh_engine_outer ht hev hctx hkn hp hx (hev ▸ agrees) hok hlw hinst hE hKO hW hNat
   have worldMatches : WorldMatches W en := world ▸ outer.world
   obtain ⟨G', Δ, inv, store, _, _, hparams, hsafety, hpartial, _, gadgets⟩ :=
@@ -100,7 +100,7 @@ theorem checker_continuing_ok {rows : U32 → Option env.Decl} {t : term.Terms} 
   have hkn : e.known = kn := Result.ok_injective (hknew.symm.trans hK)
   have hdm : DeclMetaClassAgrees e.decl_meta ev := by
     rw [← hev]
-    exact engine_new_declMetaClass hE.table hnew
+    exact engine_new_declMetaClass hE.table hE.quotKind hnew
   obtain ⟨ho, hWe⟩ := fresh_engine_outer (rows := rows) (ev := ev)
     (en := { { e with locals := locals } with local_binders := lbs }) ht hev hctx hkn hn hm hdm hok hlw hinst hE
     hKO hW hNat

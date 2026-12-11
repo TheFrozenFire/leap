@@ -139,11 +139,70 @@ theorem get_flat {T : Type} (inst : storage.PageRecord T) {b : storage.Base T} {
          | some p => do let t ← storage.page_cache.Pages.get inst p i; Result.ok (some t)
          | none => Result.ok none)
       else Result.ok (tileGet f.chunks.val i.val) := by
-  sorry
+  have hv : b.values.val = [] := by have := hl.len; simp only [BaseLenWF, hf] at this; exact this.1
+  obtain ⟨hpre, htile⟩ := hl.tiles f hf
+  unfold storage.Base.get storage.Base.get_packed
+  simp only [vec_slice_get, hv, List.getElem?_nil, bind_ok, hf, core.option.Option.is_none,
+    Option.isNone_some, Bool.false_eq_true, ↓reduceIte, core.option.Option.as_ref]
+  by_cases hs : f.sealed_len.val ≤ i.val
+  · have h1 : i ≥ f.sealed_len := by simp only [ge_iff_le, UScalar.le_equiv]; omega
+    have hw : (Std.Usize.wrapping_sub i f.sealed_len).val = i.val - f.sealed_len.val :=
+      uscalar_wrapping_sub_val i f.sealed_len hs
+    simp only [h1, hs, ↓reduceIte, lift, bind_ok, hw]
+  · have h1 : ¬ i ≥ f.sealed_len := by simp only [ge_iff_le, UScalar.le_equiv]; omega
+    simp only [h1, hs, ↓reduceIte]
+    by_cases hp : i.val < f.prefix_len.val
+    · have h2 : i < f.prefix_len := by simp only [UScalar.lt_equiv]; omega
+      simp only [h2, hp, ↓reduceIte]
+      cases f.pages <;> rfl
+    · have h2 : ¬ i < f.prefix_len := by simp only [UScalar.lt_equiv]; omega
+      simp only [h2, hp, ↓reduceIte]
+      obtain ⟨k, ⟨hk0, hkl⟩, hcut, hle, hget⟩ := htile.cut (i := i.val) (by omega) (by omega)
+      obtain ⟨r, hr, hrv⟩ := StdModel.partitionPoint_cut
+        (storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool inst)
+        (alloc.vec.Vec.deref f.chunks) i ⟨k, by simp only [alloc.vec.Vec.deref, Slice.from_val]; omega⟩ (· = i) rfl
+        (fun p hp' j => by
+          subst hp'
+          refine ⟨p, ?_, rfl⟩
+          simp only [storage.Base.get_packed.closure.Insts.CoreOpsFunctionFnMutTupleShared1ChunkBool.call_mut,
+            UScalar.le_equiv]
+          have := hcut j.val (by simpa [alloc.vec.Vec.deref, Slice.from_val] using j.isLt)
+          simp only [alloc.vec.Vec.deref, Slice.from_val] at this ⊢
+          rw [decide_eq_decide.mpr this])
+      rw [hr, bind_ok]
+      have hsp := Usize.checked_sub_bv_spec r 1#usize
+      simp only [lift, bind_ok]
+      cases hc : Usize.checked_sub r 1#usize with
+      | none =>
+        simp only [hc] at hsp
+        exfalso
+        revert hsp
+        simp only [imp_false]
+        scalar_tac
+      | some m =>
+        simp only [hc] at hsp
+        have hm : m.val = k - 1 := by
+          have := hsp.2.1; have h1 : (1#usize : Usize).val = 1 := rfl
+          have hr1 : r.val = k := by simpa using hrv
+          omega
+        have hml : m.val < f.chunks.val.length := by omega
+        have hidx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (storage.Chunk T)) f.chunks m =
+            Result.ok f.chunks.val[k - 1] := by
+          simp only [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize]
+          have hget' : f.chunks[m.val]? = some f.chunks.val[k - 1] := by
+            change f.chunks.val[m.val]? = _
+            simp only [hm]
+            exact List.getElem?_eq_getElem _
+          rw [hget']
+        have hw : (Std.Usize.wrapping_sub i f.chunks.val[k - 1].start).val = i.val - f.chunks.val[k - 1].start.val :=
+          uscalar_wrapping_sub_val i _ hle
+        simp only [hidx, bind_ok, alloc.sync.Arc.deref, hw, hget]
 
 theorem get_plain {T : Type} (inst : storage.PageRecord T) {b : storage.Base T} (hf : b.flat = none) (i : Usize) :
     storage.Base.get inst b i = Result.ok b.values.val[i.val]? := by
-  sorry
+  unfold storage.Base.get
+  simp only [vec_slice_get, bind_ok]
+  cases b.values.val[i.val]? <;> simp [hf, core.option.Option.is_none]
 
 /-- `seal` moves the materialized values, or a flat part's tail, into a chunk at the sealed length:
 it keeps the layout and every read, and leaves a flat part with no values and an empty tail whose
@@ -153,7 +212,96 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
     BaseLayout b' ∧ b'.values.val = [] ∧
       (∃ f', b'.flat = some f' ∧ f'.tail.val = [] ∧ f'.pages = b.flat.bind (·.pages)) ∧
       ∀ i, storage.Base.get inst b' i = storage.Base.get inst b i := by
-  sorry
+  have hlen := hl.len
+  have hnew : ∀ (U : Type), (alloc.vec.Vec.new U).val = [] := fun _ => rfl
+  have hvl : ∀ {U : Type} (v : alloc.vec.Vec U), (alloc.vec.Vec.len v).val = v.val.length :=
+    fun v => by simp [alloc.vec.Vec.len]
+  unfold storage.Base.seal at h
+  cases hf : b.flat with
+  | none =>
+    simp only [BaseLenWF, hf] at hlen
+    simp only [hf, core.option.Option.get_or_insert_with, core.option.Option.unwrap_or_else,
+      storage.Base.seal.closure.Insts.CoreOpsFunctionFnOnceTupleFlat.call_once, bind_ok,
+      alloc.vec.Vec.is_empty, core.mem.take, alloc.vec.Vec.Insts.CoreDefaultDefault.default,
+      lift, alloc.sync.Arc.new] at h
+    by_cases hve : b.values.val = []
+    · simp only [hve, List.isEmpty_nil, ↓reduceIte, bind_ok] at h
+      cases Result.ok_injective h
+      have hl' : BaseLayout (storage.Base.mk b.values b.len
+          (some (storage.Flat.mk 0#usize (alloc.vec.Vec.new _) 0#usize (alloc.vec.Vec.new T) none))) :=
+        ⟨⟨hve, by simp [hlen, hve, hnew]⟩, fun f hf' => by
+          cases hf'; exact ⟨Nat.le_refl _, rfl⟩⟩
+      refine ⟨hl', hve, ⟨_, rfl, hnew T, by simp⟩, fun i => ?_⟩
+      rw [get_flat inst hl' rfl, get_plain inst hf, hve]
+      simp [hnew]
+    · have hne : b.values.val.isEmpty = false := by simpa using hve
+      simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
+      simp only at hv2
+      obtain ⟨c2, hc2, hv2⟩ := bind_eq_ok hv2
+      cases Result.ok_injective hv2
+      simp only [uncurry_apply_pair, hnew, List.isEmpty_nil, ↓reduceIte] at h
+      cases Result.ok_injective h
+      cases Result.ok_injective h
+      have hc2' := vec_push_val hc2
+      simp only [hnew, List.nil_append] at hc2'
+      have hw : (Std.Usize.wrapping_add 0#usize (alloc.vec.Vec.len b.values)).val = b.values.val.length := by
+        rw [usize_wrapping_add_val _ _ (by simp only [hvl]; scalar_tac)]
+        simp [hvl]
+      have hl' : BaseLayout (storage.Base.mk (alloc.vec.Vec.new T) b.len (some (storage.Flat.mk 0#usize c2
+          (Std.Usize.wrapping_add 0#usize (alloc.vec.Vec.len b.values)) (alloc.vec.Vec.new T) none))) := by
+        refine ⟨⟨hnew T, by simp only [hw, hnew, hlen]; rfl⟩, fun f hf' => ?_⟩
+        cases hf'
+        refine ⟨Nat.zero_le _, ?_⟩
+        simp only [hc2', ChunksTile, hw]
+        exact ⟨trivial, by simp⟩
+      refine ⟨hl', hnew T, ⟨_, rfl, hnew T, by simp⟩, fun i => ?_⟩
+      rw [get_flat inst hl' rfl, get_plain inst hf]
+      simp only [hw, hnew]
+      by_cases hi : b.values.val.length ≤ i.val
+      · simp [hi]
+      · simp [hi, tileGet, hc2']
+  | some f =>
+    simp only [BaseLenWF, hf] at hlen
+    obtain ⟨hpre, htile⟩ := hl.tiles f hf
+    simp only [hf, core.option.Option.get_or_insert_with, core.option.Option.unwrap_or_else, bind_ok,
+      alloc.vec.Vec.is_empty, core.mem.take, alloc.vec.Vec.Insts.CoreDefaultDefault.default,
+      lift, alloc.sync.Arc.new, hlen.1, List.isEmpty_nil, ↓reduceIte, uncurry_apply_pair] at h
+    by_cases ht : f.tail.val = []
+    · simp only [ht, List.isEmpty_nil, ↓reduceIte] at h
+      cases Result.ok_injective h
+      have hb : storage.Base.mk b.values b.len (some f) = b := by rw [← hf]
+      rw [hb]
+      exact ⟨hl, hlen.1, ⟨f, hf, ht, by simp⟩, fun _ => rfl⟩
+    · have hne : f.tail.val.isEmpty = false := by simpa using ht
+      simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨c2, hc2, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      have hc2' := vec_push_val hc2
+      have hw : (Std.Usize.wrapping_add f.sealed_len (alloc.vec.Vec.len f.tail)).val =
+          f.sealed_len.val + f.tail.val.length := by
+        rw [usize_wrapping_add_val _ _ (by simp only [hvl]; scalar_tac)]
+        simp [hvl]
+      have hl' : BaseLayout (storage.Base.mk b.values b.len (some (storage.Flat.mk f.prefix_len c2
+          (Std.Usize.wrapping_add f.sealed_len (alloc.vec.Vec.len f.tail)) (alloc.vec.Vec.new T) f.pages))) := by
+        refine ⟨⟨hlen.1, by simp only [hw, hnew, hlen.2]; rfl⟩, fun f' hf' => ?_⟩
+        cases hf'
+        refine ⟨by simp only [hw]; omega, ?_⟩
+        simp only [hc2', hw]
+        exact htile.append ⟨f.sealed_len, f.tail⟩ rfl
+      refine ⟨hl', hlen.1, ⟨_, rfl, hnew T, by simp⟩, fun i => ?_⟩
+      rw [get_flat inst hl' rfl, get_flat inst hl hf]
+      simp only [hw, hnew, hc2']
+      by_cases h1 : f.sealed_len.val + f.tail.val.length ≤ i.val
+      · have h2 : f.sealed_len.val ≤ i.val := by omega
+        simp only [h1, h2, ↓reduceIte, List.getElem?_nil]
+        rw [List.getElem?_eq_none (by omega)]
+      · by_cases h2 : f.sealed_len.val ≤ i.val
+        · have h3 : ¬ i.val < f.prefix_len.val := by omega
+          simp only [h1, h2, h3, ↓reduceIte]
+          rw [tileGet_append_new _ htile rfl h2]
+        · simp only [h1, h2, ↓reduceIte]
+          rw [tileGet_append_old _ htile rfl (by omega)]
 
 /-- A base's image cache, if any, is a handle of some page family whose two rules hold and whose
 records end, with a page, within `usize`. -/
