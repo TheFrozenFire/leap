@@ -85,6 +85,30 @@ theorem nbe.View.universe_args_src {self : nbe.View} {e : U32} {own : Option Inp
   rw [hik', bind_ok]
   exact scope_backend.Storage.const_universe_args_from_packed_src (hl a h1) hqm h
 
+/-- A returning pure run of `View::str_literal` on a cursor of legal replies gives the source equation: the terms
+storage is derefed inside the run, then `impl::packed` on the view and `str_literal_at` on that storage. -/
+theorem nbe.View.str_literal_src {self : nbe.View} {e : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Str}
+    (hp : ArenaWF self.t.scope.packed)
+    (hs : ∀ a : scope_backend.Storage,
+      term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.t = ok a → ArenaWF a.strs)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.str_literal self e).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.str_literal self e).entry q = ok (r, rest)) :
+    nbe.View.str_literal self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.str_literal.eq_body] at h
+  unfold nbe.View.str_literal
+  obtain ⟨a, h1, h⟩ := body_bind_lift_ok h
+  rw [h1, bind_ok]
+  obtain ⟨a1, mid1, hik, h⟩ := body_bind_ok h
+  have hik' : nbe.View.impl.packed self e = ok a1 := nbe.View.impl.packed_src hp hq hik
+  obtain ⟨u0, hu0⟩ := body_prefix _ _ hik
+  have hqm : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hu0 ▸ hq)
+  rw [hik', bind_ok]
+  obtain ⟨a2, h2, h⟩ := body_bind_lift_ok h
+  rw [h2, bind_ok]
+  exact scope_backend.Storage.str_literal_at_src (hs a h1) hqm h
+
 end Leap.Host.Transfer
 
 end
