@@ -5346,6 +5346,641 @@ theorem encoder_term_self_only {enc enc' : parse.artifact.arena.Encoder}
         DenotesTerm enc'.input root (st.inst ownFn deps') := by
   sorry
 
+namespace EncoderTablesTermsProof
+open Leap.EndStatement.ModuleWire Layered.Check.ModuleCodec Layered.Sim
+
+abbrev WField : Type → Type := Leap.EndStatement.ModuleWire.Field
+
+/-- A wire parser never lengthens its input. -/
+abbrev Shrink {α : Type} (f : WField α) : Prop :=
+  ∀ (bs : WireBytes) (x : α) (t : WireBytes), f bs = some (x, t) → t.length ≤ bs.length
+
+/-- A wire parser reads a prefix: appending to its input appends to its remainder. -/
+abbrev PApp {α : Type} (f : WField α) : Prop :=
+  ∀ (bs : WireBytes) (x : α) (t : WireBytes), f bs = some (x, t) → ∀ tail : WireBytes,
+    f (bs ++ tail) = some (x, t ++ tail)
+
+theorem bind_some {α β : Type} {o : Option (α × WireBytes)}
+    {g : α × WireBytes → Option (β × WireBytes)} {y : β} {t : WireBytes}
+    (h : Option.bind o g = some (y, t)) :
+    ∃ x mid, o = some (x, mid) ∧ g (x, mid) = some (y, t) := by
+  cases hf : o with
+  | none => simp only [hf, Option.bind_none] at h; cases h
+  | some p =>
+    obtain ⟨x, mid⟩ := p
+    simp only [hf, Option.bind_some] at h
+    exact ⟨x, mid, rfl, h⟩
+
+theorem pure_some {α : Type} {a : α} {bs : WireBytes} {y : α} {t : WireBytes}
+    (h : (pure a : WField α) bs = some (y, t)) : y = a ∧ t = bs := by
+  simp only [Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at h
+  exact ⟨h.1.symm, h.2.symm⟩
+
+theorem failure_some {α : Type} {bs : WireBytes} {y : α} {t : WireBytes}
+    (h : (failure : WField α) bs = some (y, t)) : False := by
+  have hf : (failure : WField α) bs = (none : Option (α × WireBytes)) := rfl
+  rw [hf] at h
+  cases h
+
+theorem guard_some {p : Prop} [Decidable p] {bs : WireBytes} {u : Unit} {t : WireBytes}
+    (h : (guard p : WField Unit) bs = some (u, t)) : p ∧ t = bs := by
+  by_cases hp : p
+  · have hg : (guard p : WField Unit) bs = some ((), bs) := by
+      simp [guard, hp, Pure.pure, StateT.pure]
+    rw [hg] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    exact ⟨hp, h.2.symm⟩
+  · have hm : (guard p : WField Unit) bs = (none : Option (Unit × WireBytes)) := by
+      simp [guard, hp]
+      rfl
+    rw [hm] at h
+    cases h
+
+theorem guard_ob {p : Prop} [Decidable p] {β : Type} {g : Unit → Option (β × WireBytes)}
+    {y : β} {t : WireBytes} (h : Option.bind (guard p) g = some (y, t)) :
+    p ∧ g () = some (y, t) := by
+  by_cases hp : p
+  · have hg : guard p = (some () : Option Unit) := by simp [guard, hp]
+    rw [hg, Option.bind_some] at h
+    exact ⟨hp, h⟩
+  · have hg : guard p = (none : Option Unit) := by simp [guard, hp]
+    rw [hg, Option.bind_none] at h
+    cases h
+
+/-! ### Primitive parsers -/
+
+theorem takeBytes_step {n : Nat} {bs x t : WireBytes}
+    (h : takeBytes n bs = some (x, t)) : t.length ≤ bs.length := by
+  unfold takeBytes at h
+  split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.2]
+    exact (List.length_drop ..).trans_le (Nat.sub_le ..)
+  · cases h
+
+theorem readByte_step {bs : WireBytes} {x : UInt8} {t : WireBytes}
+    (h : readByte bs = some (x, t)) : t.length + 1 ≤ bs.length := by
+  cases bs with
+  | nil => simp [readByte] at h
+  | cons b rest =>
+    simp only [readByte, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.2]
+    simp
+
+theorem readU32_step {bs : WireBytes} {v : Nat} {t : WireBytes}
+    (h : readU32 bs = some (v, t)) : t.length ≤ bs.length := by
+  simp only [readU32, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨x, mid, htake, hrest⟩ := bind_some h
+  have ht : mid = t := congrArg Prod.snd (Option.some.inj hrest)
+  rw [← ht]
+  exact takeBytes_step htake
+
+theorem readCount_step {m : Nat} {bs : WireBytes} {n : Nat} {t : WireBytes}
+    (h : readCount m bs = some (n, t)) : t.length ≤ bs.length := by
+  simp only [readCount, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨x, mid, hread, hrest⟩ := bind_some h
+  obtain ⟨-, hlast⟩ := guard_ob hrest
+  have ht : mid = t := congrArg Prod.snd (Option.some.inj hlast)
+  rw [← ht]
+  exact readU32_step hread
+
+theorem readRawRow_step {bs : WireBytes} {slot index : Nat} {t : WireBytes}
+    (h : readRawRow bs = some ((slot, index), t)) : t.length ≤ bs.length := by
+  simp only [readRawRow, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨x, mid, hread, hrest⟩ := bind_some h
+  obtain ⟨y, mid2, hread2, hlast⟩ := bind_some hrest
+  have ht : mid2 = t := congrArg Prod.snd (Option.some.inj hlast)
+  rw [← ht]
+  exact (readU32_step hread2).trans (readU32_step hread)
+
+theorem readRow_step {bs : WireBytes} {x : WireRow} {t : WireBytes}
+    (h : readRow bs = some (x, t)) : t.length ≤ bs.length := by
+  simp only [readRow, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨y, mid, hread, hlast⟩ := bind_some h
+  have ht : mid = t := congrArg Prod.snd (Option.some.inj hlast)
+  rw [← ht]
+  exact readRawRow_step hread
+
+theorem readText_step {bs : WireBytes} {x : String} {t : WireBytes}
+    (h : readText bs = some (x, t)) : t.length ≤ bs.length := by
+  simp only [readText, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨a, mid1, hcount, hrest⟩ := bind_some h
+  obtain ⟨c, mid2, htake, hlast⟩ := bind_some hrest
+  cases hf : String.fromUTF8? ⟨c.toArray⟩ with
+  | none => simp only [hf] at hlast; exact absurd (failure_some hlast) (by simp)
+  | some text =>
+    simp only [hf] at hlast
+    obtain ⟨-, ht⟩ := pure_some hlast
+    rw [ht]
+    exact (takeBytes_step htake).trans (readCount_step hcount)
+
+theorem readMany_tail_le {α : Type} {f : WField α} {n : Nat} (step : Shrink f) :
+    ∀ (bs : WireBytes) (recs : List α) (tail : WireBytes),
+      readMany n f bs = some (recs, tail) → tail.length ≤ bs.length := by
+  intro bs recs tail h
+  induction n generalizing bs recs tail with
+  | zero =>
+    simp only [readMany, Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.2]
+  | succ n ih =>
+    simp only [readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+    obtain ⟨x, mid, hx, hrest⟩ := bind_some h
+    obtain ⟨y, mid2, hrec, hlast⟩ := bind_some hrest
+    have ht : mid2 = tail := congrArg Prod.snd (Option.some.inj hlast)
+    rw [← ht]
+    exact (ih mid y mid2 hrec).trans (step bs x mid hx)
+
+theorem readMany_count_le {α : Type} {f : WField α} {n : Nat}
+    (step : ∀ (bs : WireBytes) (x : α) (t : WireBytes), f bs = some (x, t) → t.length + 1 ≤ bs.length) :
+    ∀ (bs : WireBytes) (recs : List α) (tail : WireBytes),
+      readMany n f bs = some (recs, tail) → n + tail.length ≤ bs.length := by
+  intro bs recs tail h
+  induction n generalizing bs recs tail with
+  | zero =>
+    simp only [readMany, Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.2]
+    omega
+  | succ n ih =>
+    simp only [readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+    obtain ⟨x, mid, hx, hrest⟩ := bind_some h
+    obtain ⟨y, mid2, hrec, hlast⟩ := bind_some hrest
+    have ht : mid2 = tail := congrArg Prod.snd (Option.some.inj hlast)
+    rw [← ht] at *
+    have first := ih mid y mid2 hrec
+    have second := step bs x mid hx
+    omega
+
+theorem readVec_le {α : Type} {f : WField α} {m : Nat} {bs : WireBytes} {recs : List α}
+    {t : WireBytes} (step : Shrink f) (h : readVec m f bs = some (recs, t)) :
+    t.length ≤ bs.length := by
+  simp only [readVec, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨n, mid, hcount, hrest⟩ := bind_some h
+  exact (readMany_tail_le step mid recs t hrest).trans (readCount_step hcount)
+
+theorem readBig_step {bs : WireBytes} {x : List Nat} {t : WireBytes}
+    (h : readBig bs = some (x, t)) : t.length ≤ bs.length := by
+  simp only [readBig, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨a, mid, hvec, hrest⟩ := bind_some h
+  obtain ⟨u, mid2, hg, hlast⟩ := bind_some hrest
+  have ht : mid2 = t := congrArg Prod.snd (Option.some.inj hlast)
+  obtain ⟨-, hmid⟩ := guard_some hg
+  rw [← ht, hmid]
+  exact readVec_le (fun bs x t h => readU32_step h) hvec
+
+
+
+theorem Shrink.pure {α : Type} (a : α) : Shrink (pure a : WField α) := by
+  intro bs x t h
+  obtain ⟨-, ht⟩ := pure_some h
+  rw [ht]
+
+theorem Shrink.bind {α β : Type} {f : WField α} {g : α → WField β}
+    (hf : Shrink f) (hg : ∀ x, Shrink (g x)) : Shrink (StateT.bind f g) := by
+  intro bs y t h
+  simp only [Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨x, mid, hf', hg'⟩ := bind_some h
+  exact (hg x mid y t hg').trans (hf bs x mid hf')
+
+theorem readByte_eq {bs : WireBytes} {x : UInt8} {t : WireBytes}
+    (h : readByte bs = some (x, t)) : bs = x :: t := by
+  cases bs with
+  | nil => simp [readByte] at h
+  | cons b rest =>
+    simp only [readByte, Option.some.injEq, Prod.mk.injEq] at h
+    rw [h.1, h.2]
+
+theorem readRow_shrink : Shrink readRow := fun bs x t h => readRow_step h
+theorem readText_shrink : Shrink readText := fun bs x t h => readText_step h
+theorem readBig_shrink : Shrink readBig := fun bs x t h => readBig_step h
+theorem readU32_shrink : Shrink readU32 := fun bs x t h => readU32_step h
+theorem readVecRow_shrink : Shrink (readVec 8 readRow) := fun bs x t h => readVec_le readRow_shrink h
+
+/-! ### The tagged record parsers consume their tag byte -/
+
+theorem readName_arm : ∀ tag : UInt8, Shrink (match tag with
+    | 0 => (StateT.pure NameRec.root : WField NameRec)
+    | 1 => StateT.bind readRow fun r => StateT.bind readText fun s =>
+        StateT.pure (NameRec.str r s)
+    | 2 => StateT.bind readRow fun r => StateT.bind readBig fun s =>
+        StateT.pure (NameRec.num r s)
+    | _ => (failure : WField NameRec)) := by
+  intro tag bs x t h
+  split at h
+  · exact (Shrink.pure NameRec.root) bs x t h
+  · exact (Shrink.bind readRow_shrink fun r =>
+      Shrink.bind readText_shrink fun s => Shrink.pure (NameRec.str r s)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun r =>
+      Shrink.bind readBig_shrink fun s => Shrink.pure (NameRec.num r s)) bs x t h
+  · exact False.elim (failure_some h)
+
+theorem readName_step : ∀ (bs : WireBytes) (x : NameRec) (t : WireBytes),
+    readName bs = some (x, t) → t.length + 1 ≤ bs.length := by
+  intro bs x t h
+  simp only [readName, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨tag, rest, hbyte, hrest⟩ := bind_some h
+  have hbs : bs = tag :: rest := readByte_eq hbyte
+  have hlen := readName_arm tag rest x t hrest
+  rw [hbs, List.length_cons]
+  omega
+
+theorem readLevel_arm : ∀ tag : UInt8, Shrink (match tag with
+    | 0 => (StateT.pure LevelRec.zero : WField LevelRec)
+    | 1 => StateT.bind readRow fun a => StateT.pure (LevelRec.param a)
+    | 2 => StateT.bind readRow fun a => StateT.pure (LevelRec.succ a)
+    | 3 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (LevelRec.max a b)
+    | 4 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (LevelRec.imax a b)
+    | _ => (failure : WField LevelRec)) := by
+  intro tag bs x t h
+  split at h
+  · exact (Shrink.pure LevelRec.zero) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a =>
+      Shrink.pure (LevelRec.param a)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a =>
+      Shrink.pure (LevelRec.succ a)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a => Shrink.bind readRow_shrink fun b =>
+      Shrink.pure (LevelRec.max a b)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a => Shrink.bind readRow_shrink fun b =>
+      Shrink.pure (LevelRec.imax a b)) bs x t h
+  · exact False.elim (failure_some h)
+
+theorem readLevel_step : ∀ (bs : WireBytes) (x : LevelRec) (t : WireBytes),
+    readLevel bs = some (x, t) → t.length + 1 ≤ bs.length := by
+  intro bs x t h
+  simp only [readLevel, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨tag, rest, hbyte, hrest⟩ := bind_some h
+  have hbs : bs = tag :: rest := readByte_eq hbyte
+  have hlen := readLevel_arm tag rest x t hrest
+  rw [hbs, List.length_cons]
+  omega
+
+theorem readTerm_arm : ∀ tag : UInt8, Shrink (match tag with
+    | 0 => StateT.bind readU32 fun a => StateT.pure (TermRec.bound a)
+    | 1 => StateT.bind readRow fun a => StateT.pure (TermRec.sort a)
+    | 2 => StateT.bind readRow fun a => StateT.bind (readVec 8 readRow) fun b =>
+        StateT.pure (TermRec.const a b)
+    | 3 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (TermRec.app a b)
+    | 4 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (TermRec.lam a b)
+    | 5 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (TermRec.pi a b)
+    | 6 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.bind readRow fun c => StateT.pure (TermRec.letE a b c)
+    | 7 => StateT.bind readRow fun a => StateT.bind readU32 fun b =>
+        StateT.bind readRow fun c => StateT.pure (TermRec.proj a b c)
+    | 8 => StateT.bind readBig fun a => StateT.pure (TermRec.natLit a)
+    | 9 => StateT.bind readText fun a => StateT.pure (TermRec.strLit a)
+    | _ => (failure : WField TermRec)) := by
+  intro tag bs x t h
+  split at h
+  · exact (Shrink.bind readU32_shrink fun a => Shrink.pure (TermRec.bound a)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a => Shrink.pure (TermRec.sort a)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a => Shrink.bind readVecRow_shrink fun b =>
+      Shrink.pure (TermRec.const a b)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a => Shrink.bind readRow_shrink fun b =>
+      Shrink.pure (TermRec.app a b)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a => Shrink.bind readRow_shrink fun b =>
+      Shrink.pure (TermRec.lam a b)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a => Shrink.bind readRow_shrink fun b =>
+      Shrink.pure (TermRec.pi a b)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a => Shrink.bind readRow_shrink fun b =>
+      Shrink.bind readRow_shrink fun c => Shrink.pure (TermRec.letE a b c)) bs x t h
+  · exact (Shrink.bind readRow_shrink fun a => Shrink.bind readU32_shrink fun b =>
+      Shrink.bind readRow_shrink fun c => Shrink.pure (TermRec.proj a b c)) bs x t h
+  · exact (Shrink.bind readBig_shrink fun a => Shrink.pure (TermRec.natLit a)) bs x t h
+  · exact (Shrink.bind readText_shrink fun a => Shrink.pure (TermRec.strLit a)) bs x t h
+  · exact False.elim (failure_some h)
+
+theorem readTerm_step : ∀ (bs : WireBytes) (x : TermRec) (t : WireBytes),
+    readTerm bs = some (x, t) → t.length + 1 ≤ bs.length := by
+  intro bs x t h
+  simp only [readTerm, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h
+  obtain ⟨tag, rest, hbyte, hrest⟩ := bind_some h
+  have hbs : bs = tag :: rest := readByte_eq hbyte
+  have hlen := readTerm_arm tag rest x t hrest
+  rw [hbs, List.length_cons]
+  omega
+
+/-! ### The emitted table bytes -/
+
+theorem write_tables_bytes {encoder : parse.artifact.arena.Encoder}
+    {start final : parse.artifact.wire.Writer}
+    (call : encoder.write_tables start = Result.ok (.Ok (), final)) :
+    ∃ names levels : U32,
+      names.val = encoder.rows.names.val.length ∧ levels.val = encoder.rows.levels.val.length ∧
+        final.bytes.val = start.bytes.val ++ (core.num.U32.to_le_bytes names).val ++
+          encoder.names.bytes.val ++ (core.num.U32.to_le_bytes levels).val ++ encoder.levels.bytes.val := by
+  unfold parse.artifact.arena.Encoder.write_tables at call
+  obtain ⟨⟨status, afterNames⟩, wroteNames, call⟩ := bind_eq_ok call
+  cases status with
+  | Err err => cases Result.ok_injective call
+  | Ok _ =>
+    obtain ⟨nameBytes, addedNames, call⟩ := bind_eq_ok call
+    obtain ⟨⟨status, afterLevels⟩, wroteLevels, call⟩ := bind_eq_ok call
+    cases status with
+    | Err err => cases Result.ok_injective call
+    | Ok _ =>
+      obtain ⟨levelBytes, addedLevels, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      obtain ⟨names, nameCount, namesWritten⟩ := written_count_word wroteNames
+      obtain ⟨levels, levelCount, levelsWritten⟩ := written_count_word wroteLevels
+      refine ⟨names, levels, ?_, ?_, ?_⟩
+      · simpa only [alloc.vec.Vec.len_val] using index32_value nameCount
+      · simpa only [alloc.vec.Vec.len_val] using index32_value levelCount
+      · simp only [append_bytes addedLevels, write_u32_bytes levelsWritten,
+          append_bytes addedNames, write_u32_bytes namesWritten, alloc.vec.Vec.deref, Slice.from_val]
+
+theorem write_terms_bytes {encoder : parse.artifact.arena.Encoder}
+    {start final : parse.artifact.wire.Writer}
+    (call : encoder.write_terms start = Result.ok (.Ok (), final)) :
+    ∃ terms : U32, terms.val = encoder.rows.terms.val.length ∧
+      final.bytes.val = start.bytes.val ++ (core.num.U32.to_le_bytes terms).val ++ encoder.terms.bytes.val := by
+  unfold parse.artifact.arena.Encoder.write_terms at call
+  obtain ⟨⟨status, countEnd⟩, counted, call⟩ := bind_eq_ok call
+  cases status with
+  | Err err => cases Result.ok_injective call
+  | Ok _ =>
+    obtain ⟨_, appended, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    obtain ⟨terms, narrowed, counted⟩ := written_count_word counted
+    exact ⟨terms, by simpa only [alloc.vec.Vec.len_val] using index32_value narrowed, by
+      simp only [append_bytes appended, write_u32_bytes counted, alloc.vec.Vec.deref, Slice.from_val]⟩
+
+/-- A counted vector whose payload reads back as `records` also reads back through `readVec`. -/
+theorem readVec_one_reads {α : Type} {field : WField α} {word : U32} {size : Nat}
+    {bytes tail : WireBytes} {records : List α}
+    (count : word.val = size) (width : size ≤ bytes.length) (papp : PApp (readMany size field))
+    (parsed : readMany size field bytes = some (records, List.nil)) :
+    readVec 1 field
+      ((core.num.U32.to_le_bytes word).val.map (fun b => UInt8.ofNat b.val) ++ (bytes ++ tail)) =
+      some (records, tail) := by
+  have parsed' : readMany size field (bytes ++ tail) = some (records, tail) := by
+    simpa using papp bytes records List.nil parsed tail
+  have countAt := Layered.Check.ModuleCodec.canonical_word_reads word (bytes ++ tail)
+  have fits : size ≤ bytes.length + tail.length := by omega
+  simp only [reads] at countAt
+  simp [readVec, readCount, Bind.bind, StateT.bind, Pure.pure, StateT.pure, countAt, parsed',
+    fits, count, guard]
+
+
+
+/-! ### Suffix transparency of the wire parsers -/
+
+theorem pappPure {α : Type} (a : α) : PApp (pure a : WField α) := by
+  intro bs x t h tail
+  simp only [Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
+
+theorem pappTakeBytes (n : Nat) : PApp (takeBytes n : WField WireBytes) := by
+  intro bs x t h tail
+  simp only [takeBytes] at h ⊢
+  split at h
+  · rename_i hn
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rw [if_pos (by simp; omega), List.take_append_of_le_length hn,
+      List.drop_append_of_le_length hn]
+  · cases h
+
+theorem pappReadByte : PApp readByte := by
+  intro bs x t h tail
+  cases bs with
+  | nil => simp [readByte] at h
+  | cons b rest =>
+    simp only [readByte, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
+
+theorem pappGuard {p : Prop} [Decidable p] : PApp (guard p : WField Unit) := by
+  intro bs u t h tail
+  obtain ⟨hp, rfl⟩ := guard_some h
+  obtain rfl : u = () := Subsingleton.elim u ()
+  simp [guard, hp, Pure.pure, StateT.pure]
+
+theorem guard_bind_pure {P : Prop} [Decidable P] {β : Type} {y : β} {S : WireBytes} (hp : P) :
+    Option.bind (guard P) (fun (_ : Unit) => (some (y, S) : Option (β × WireBytes))) =
+      some (y, S) := by
+  have hg : (guard P : Option Unit) = some () := by simp [guard, hp]
+  rw [hg, Option.bind_some]
+
+theorem guard_bind_applied {P : Prop} [Decidable P] {α : Type} {y : α} {S : WireBytes} (hp : P) :
+    ((guard P : WField Unit) S).bind (fun u : Unit × WireBytes => some (y, u.2)) = some (y, S) := by
+  have hg : (guard P : WField Unit) S = some ((), S) := by simp [guard, hp, Pure.pure, StateT.pure]
+  rw [hg, Option.bind_some]
+
+theorem pappReadU32 : PApp readU32 := by
+  intro bs v t h tail
+  simp only [readU32, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨x, mid, htake, hrest⟩ := bind_some h
+  obtain ⟨hv, ht⟩ := Prod.mk.inj (Option.some.inj hrest)
+  rw [← hv, ← ht]
+  simp only [pappTakeBytes 4 bs x mid htake tail, Option.bind_some]
+
+theorem pappReadCount (m : Nat) : PApp (readCount m) := by
+  intro bs n t h tail
+  simp only [readCount, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨x, mid, hread, hrest⟩ := bind_some h
+  obtain ⟨hp, hlast⟩ := guard_ob hrest
+  change some (x, mid) = some (n, t) at hlast
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hlast)
+  rw [pappReadU32 bs x mid hread tail]
+  simp only [Option.bind_some]
+  have hcond : 0 < m ∧ x ≤ List.length (mid ++ tail) / m :=
+    ⟨hp.1, Nat.le_trans hp.2 (Nat.div_le_div_right (by simp))⟩
+  exact guard_bind_pure hcond
+
+theorem pappReadRawRow : PApp readRawRow := by
+  intro bs sl t h tail
+  simp only [readRawRow, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨x, mid, hread, hrest⟩ := bind_some h
+  obtain ⟨y, mid2, hread2, hlast⟩ := bind_some hrest
+  obtain ⟨hv, ht⟩ := Prod.mk.inj (Option.some.inj hlast)
+  rw [← hv, ← ht]
+  simp only [pappReadU32 bs x mid hread tail, Option.bind_some,
+    pappReadU32 mid y mid2 hread2 tail, Option.bind_some]
+
+theorem pappReadRow : PApp readRow := by
+  intro bs x t h tail
+  simp only [readRow, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨y, mid, hread, hlast⟩ := bind_some h
+  obtain ⟨hv, ht⟩ := Prod.mk.inj (Option.some.inj hlast)
+  rw [← hv, ← ht]
+  simp only [pappReadRawRow bs y mid hread tail, Option.bind_some]
+
+theorem pappReadText : PApp readText := by
+  intro bs x t h tail
+  simp only [readText, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨a, mid1, hcount, hrest⟩ := bind_some h
+  obtain ⟨c, mid2, htake, hlast⟩ := bind_some hrest
+  rw [pappReadCount 1 bs a mid1 hcount tail]
+  simp only [Option.bind_some]
+  rw [pappTakeBytes a mid1 c mid2 htake tail]
+  simp only [Option.bind_some]
+  show (match String.fromUTF8? ⟨c.toArray⟩ with
+      | some text => (StateT.pure text : WField String)
+      | none => (failure : WField String)) (mid2 ++ tail) = some (x, t ++ tail)
+  cases hf : String.fromUTF8? ⟨c.toArray⟩ with
+  | none => simp only [hf] at hlast ⊢; exact False.elim (failure_some hlast)
+  | some text =>
+    simp only [hf] at hlast ⊢
+    obtain ⟨rfl, rfl⟩ := pure_some hlast
+    rfl
+
+theorem pappReadMany {α : Type} {f : WField α} {n : Nat} (step : PApp f) :
+    PApp (readMany n f) := by
+  intro bs recs t h tail
+  induction n generalizing bs recs t with
+  | zero =>
+    simp only [readMany, Pure.pure, StateT.pure, Option.some.injEq, Prod.mk.injEq] at h ⊢
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, rfl⟩
+  | succ n ih =>
+    simp only [readMany, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+    obtain ⟨x, mid, hx, hrest⟩ := bind_some h
+    obtain ⟨y, mid2, hrec, hlast⟩ := bind_some hrest
+    obtain ⟨hv, ht⟩ := Prod.mk.inj (Option.some.inj hlast)
+    rw [← hv, ← ht]
+    simp only [step bs x mid hx tail, Option.bind_some, ih mid y mid2 hrec, Option.bind_some]
+
+theorem pappReadVec {α : Type} {f : WField α} {m : Nat} (step : PApp f) :
+    PApp (readVec m f) := by
+  intro bs recs t h tail
+  simp only [readVec, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨n, mid, hcount, hrec⟩ := bind_some h
+  simp only [pappReadCount m bs n mid hcount tail, Option.bind_some,
+    pappReadMany step mid recs t hrec tail]
+
+theorem pappReadBig : PApp readBig := by
+  intro bs x t h tail
+  simp only [readBig, Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨a, m1, hvec, hrest⟩ := bind_some h
+  obtain ⟨u, m2, hg, hlast⟩ := bind_some hrest
+  obtain ⟨hp, hm⟩ := guard_some hg
+  change some (a, m2) = some (x, t) at hlast
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hlast)
+  rw [hm] at *
+  rw [pappReadVec (m := 4) pappReadU32 bs a m1 hvec tail]
+  simp only [Option.bind_some]
+  exact guard_bind_applied hp
+
+theorem pappBind {α β : Type} {f : WField α} {g : α → WField β}
+    (hf : PApp f) (hg : ∀ x, PApp (g x)) : PApp (StateT.bind f g) := by
+  intro bs y t h tail
+  simp only [Bind.bind, StateT.bind, Pure.pure, StateT.pure] at h ⊢
+  obtain ⟨x, mid, hf', hg'⟩ := bind_some h
+  rw [hf bs x mid hf' tail]
+  simp only [Option.bind_some]
+  simpa only [Option.bind_some] using hg x mid y t hg' tail
+
+theorem pappReadName_arm : ∀ tag : UInt8, PApp (match tag with
+    | 0 => (StateT.pure NameRec.root : WField NameRec)
+    | 1 => StateT.bind readRow fun r => StateT.bind readText fun s =>
+        StateT.pure (NameRec.str r s)
+    | 2 => StateT.bind readRow fun r => StateT.bind readBig fun s =>
+        StateT.pure (NameRec.num r s)
+    | _ => (failure : WField NameRec)) := by
+  intro tag
+  split
+  · intro bs x t h tail
+    exact pappPure NameRec.root bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun r =>
+      pappBind pappReadText (fun s => pappPure (NameRec.str r s))) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun r =>
+      pappBind pappReadBig (fun s => pappPure (NameRec.num r s))) bs x t h tail
+  · intro bs x t h tail
+    exact False.elim (failure_some h)
+
+theorem pappReadName : PApp readName := pappBind pappReadByte pappReadName_arm
+
+theorem pappReadLevel_arm : ∀ tag : UInt8, PApp (match tag with
+    | 0 => (StateT.pure LevelRec.zero : WField LevelRec)
+    | 1 => StateT.bind readRow fun a => StateT.pure (LevelRec.param a)
+    | 2 => StateT.bind readRow fun a => StateT.pure (LevelRec.succ a)
+    | 3 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (LevelRec.max a b)
+    | 4 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (LevelRec.imax a b)
+    | _ => (failure : WField LevelRec)) := by
+  intro tag
+  split
+  · intro bs x t h tail
+    exact pappPure LevelRec.zero bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a => pappPure (LevelRec.param a)) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a => pappPure (LevelRec.succ a)) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a =>
+      pappBind pappReadRow (fun b => pappPure (LevelRec.max a b))) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a =>
+      pappBind pappReadRow (fun b => pappPure (LevelRec.imax a b))) bs x t h tail
+  · intro bs x t h tail
+    exact False.elim (failure_some h)
+
+theorem pappReadLevel : PApp readLevel := pappBind pappReadByte pappReadLevel_arm
+
+theorem pappReadTerm_arm : ∀ tag : UInt8, PApp (match tag with
+    | 0 => StateT.bind readU32 fun a => StateT.pure (TermRec.bound a)
+    | 1 => StateT.bind readRow fun a => StateT.pure (TermRec.sort a)
+    | 2 => StateT.bind readRow fun a => StateT.bind (readVec 8 readRow) fun b =>
+        StateT.pure (TermRec.const a b)
+    | 3 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (TermRec.app a b)
+    | 4 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (TermRec.lam a b)
+    | 5 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.pure (TermRec.pi a b)
+    | 6 => StateT.bind readRow fun a => StateT.bind readRow fun b =>
+        StateT.bind readRow fun c => StateT.pure (TermRec.letE a b c)
+    | 7 => StateT.bind readRow fun a => StateT.bind readU32 fun b =>
+        StateT.bind readRow fun c => StateT.pure (TermRec.proj a b c)
+    | 8 => StateT.bind readBig fun a => StateT.pure (TermRec.natLit a)
+    | 9 => StateT.bind readText fun a => StateT.pure (TermRec.strLit a)
+    | _ => (failure : WField TermRec)) := by
+  intro tag
+  split
+  · intro bs x t h tail
+    exact pappBind pappReadU32 (fun a => pappPure (TermRec.bound a)) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a => pappPure (TermRec.sort a)) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a =>
+      pappBind (pappReadVec (m := 8) pappReadRow) (fun b =>
+        pappPure (TermRec.const a b))) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a =>
+      pappBind pappReadRow (fun b => pappPure (TermRec.app a b))) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a =>
+      pappBind pappReadRow (fun b => pappPure (TermRec.lam a b))) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a =>
+      pappBind pappReadRow (fun b => pappPure (TermRec.pi a b))) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a =>
+      pappBind pappReadRow (fun b =>
+        pappBind pappReadRow (fun c => pappPure (TermRec.letE a b c)))) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadRow (fun a =>
+      pappBind pappReadU32 (fun b =>
+        pappBind pappReadRow (fun c => pappPure (TermRec.proj a b c)))) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadBig (fun a => pappPure (TermRec.natLit a)) bs x t h tail
+  · intro bs x t h tail
+    exact pappBind pappReadText (fun a => pappPure (TermRec.strLit a)) bs x t h tail
+  · intro bs x t h tail
+    exact False.elim (failure_some h)
+
+theorem pappReadTerm : PApp readTerm := pappBind pappReadByte pappReadTerm_arm
+
+end EncoderTablesTermsProof
+
 /-- Writer helper W2 (`encoder_tables` / `writer_tables_self_only`, `Encoder.write_tables` —
 closes Finding A): emits the name and level vectors into `w` so they decode via `ModuleWire`
 using `SELF_SLOT` only, matching `enc.rows.names` and `enc.rows.levels`. -/
@@ -5366,7 +6001,43 @@ theorem encoder_tables_self_only {enc : parse.artifact.arena.Encoder}
       Model.decodeLevelTable decNames levels = some decLevels ∧
       List.Forall₂ (DenotesName enc.input) enc.rows.names.val decNames.toList ∧
       List.Forall₂ (DenotesLevel enc.input) enc.rows.levels.val decLevels.toList := by
-  sorry
+  open EncoderTablesTermsProof in
+  open Leap.EndStatement.ModuleWire in
+  obtain ⟨namesWord, levelsWord, hnamesLen, hlevelsLen, hbytes⟩ := write_tables_bytes hcall
+  obtain ⟨nRecs, decNames, lRecs, decLevels, hreadN, hdecN, hreadL, hdecL, hlevels⟩ :=
+    henc.levelsTableOK
+  obtain ⟨nRecs', decNames', hreadN', hdecN', hnames'⟩ := henc.namesTableOK
+  have hlen : nRecs' = nRecs :=
+    congrArg Prod.fst (Option.some.inj (hreadN'.symm.trans hreadN))
+  have hdecEq : decNames' = decNames := by
+    rw [hlen, hdecN] at hdecN'
+    exact (Option.some.inj hdecN').symm
+  have hnames : List.Forall₂ (DenotesName enc.input) enc.rows.names.val decNames.toList := by
+    rw [← hdecEq]
+    exact hnames'
+  set nb : WireBytes := bytesOfU8List enc.names.bytes.val with hnb
+  set lb : WireBytes := bytesOfU8List enc.levels.bytes.val with hlb
+  set nw : WireBytes := (core.num.U32.to_le_bytes namesWord).val.map (fun b => UInt8.ofNat b.val)
+    with hnw
+  set lw : WireBytes := (core.num.U32.to_le_bytes levelsWord).val.map (fun b => UInt8.ofNat b.val)
+    with hlw
+  have widthN : enc.rows.names.val.length ≤ nb.length := by
+    have h := readMany_count_le readName_step nb nRecs List.nil hreadN
+    simpa using h
+  have widthL : enc.rows.levels.val.length ≤ lb.length := by
+    have h := readMany_count_le readLevel_step lb lRecs List.nil hreadL
+    simpa using h
+  have hN : readVec 1 readName (nw ++ (nb ++ (lw ++ lb))) = some (nRecs, lw ++ lb) :=
+    readVec_one_reads (tail := lw ++ lb) hnamesLen widthN (pappReadMany pappReadName) hreadN
+  have hL : readVec 1 readLevel (lw ++ lb) = some (lRecs, List.nil) := by
+    simpa only [List.append_nil] using
+      (readVec_one_reads (tail := List.nil) hlevelsLen widthL (pappReadMany pappReadLevel) hreadL)
+  refine ⟨nw ++ (nb ++ (lw ++ lb)), nRecs, lRecs, decNames, decLevels, ?_, ?_, hdecN, hdecL,
+    hnames, hlevels⟩
+  · show bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ (nw ++ (nb ++ (lw ++ lb)))
+    rw [hbytes, hnw, hnb, hlw, hlb]
+    simp only [bytesOfU8List, List.map_append, List.append_assoc, List.append_nil]
+  · simp [hN, hL]
 
 /-- Writer helper W3 (`Encoder.write_terms`): emits the first-use term DAG whose non-declaration
 references (levels and child terms) decode via `ModuleWire` using `SELF_SLOT` only, while
@@ -5394,7 +6065,26 @@ theorem encoder_terms_self_only {enc : parse.artifact.arena.Encoder}
         Model.decodeTermTable decLevels terms = some decTerms ∧
         List.Forall₂ (fun h st => DenotesTerm enc.input h (st.inst ownFn deps))
           enc.rows.terms.val decTerms.toList) := by
-  sorry
+  open EncoderTablesTermsProof in
+  open Leap.EndStatement.ModuleWire in
+  obtain ⟨termsWord, htermsLen, hbytes⟩ := write_terms_bytes hcall
+  obtain ⟨nRecs, decNames, lRecs, decLevels, tRecs, decTerms, hreadN, hdecN, hreadL, hdecL,
+    hreadT, hdecT, -, hterms, -, -⟩ := henc.termsTableOK
+  set tb : WireBytes := bytesOfU8List enc.terms.bytes.val with htb
+  set tw : WireBytes := (core.num.U32.to_le_bytes termsWord).val.map (fun b => UInt8.ofNat b.val)
+    with htw
+  have widthT : enc.rows.terms.val.length ≤ tb.length := by
+    have h := readMany_count_le readTerm_step tb tRecs List.nil hreadT
+    simpa using h
+  have hT : readVec 1 readTerm (tw ++ tb) = some (tRecs, List.nil) := by
+    simpa only [List.append_nil] using
+      readVec_one_reads (tail := List.nil) htermsLen widthT (pappReadMany pappReadTerm) hreadT
+  refine ⟨tw ++ tb, tRecs, decNames, decLevels, decTerms, ?_, ?_,
+    ⟨nRecs, lRecs, hreadN, hdecN, hreadL, hdecL, hdecT, hterms⟩⟩
+  · show bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ (tw ++ tb)
+    rw [hbytes, htw, htb]
+    simp only [bytesOfU8List, List.map_append, List.append_assoc, List.append_nil]
+  · simp [hT]
 
 /-- Writer helper W4a (`write_decl_records`, `decls.write_decl`): encodes one declaration `d`
 (denoting `r : Model.Row`) into `w`, preserving `EncoderStateOK` and appending a suffix that
