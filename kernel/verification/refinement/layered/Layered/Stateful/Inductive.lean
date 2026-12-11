@@ -1959,7 +1959,8 @@ closed (`DeclFacts`, the semantic handoff to the next stage), the failed-level c
 (physical part, forward rows, marks, caches) holds at those rows so that a refusing stage hands `IndFailCore` to the
 frames (`BlockStageInv.failCore`), the checker store `checks` is the `stage_store` one or one a checker left over the
 same terms (physically, and as a `StoreInv` at the world and ghost of the checker that left it, a world the input's
-static world extends while the store's generation is the context's, `nbe.Store.for_context`'s keep condition;
+static world extends while the store's generation is unset or is the context's, `nbe.Store.for_context`'s keep
+condition;
 `BlockStageInv.stage_store_inv` is the handoff: when a spelling insertion refreshed the context, the next
 `stage_store` resets the store to `Ghost.init`; the base verdicts' holder is `caches.baseHolder`), the cached context is well formed and has progressed from `s`'s, and the
 input is not poisoned. -/
