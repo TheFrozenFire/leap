@@ -884,7 +884,7 @@ theorem ReaderBinds.after_cells_eq_wireViews {H : Type} {inst : parse.artifact.S
     call.opened_rows_registry arc mapErrOk table unmasked
   obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
   obtain ⟨declarations, payTrace, payNames, replayRows, _⟩ := call.replayed_rows openedRows
-  have hNodeGrowToAfterTerms : TermArenasExtend before.t.scope call.replay.afterTerms.t.scope :=
+  have hNodeGrowToAfterTerms : TermCellsExtends before.t.scope call.replay.afterTerms.t.scope :=
     (call.syntax_store_of_ready arc mapErr mapErrOk ready unmasked registry).2.2.2.2.1
   have hEffTypes : ∀ key row, effective key = some row → TermClosed call.replay.afterTerms.t row.ty := by
     intro key row found
@@ -903,17 +903,17 @@ theorem ReaderBinds.after_cells_eq_wireViews {H : Type} {inst : parse.artifact.S
     (openedRows.kept prepared.1.1) ⟨afterTermsStore, hAfterTermsLevelsWF, afterTermsInst⟩
     hEffTypes (payNames.symm ▸ distinct)
   obtain ⟨settled, flush, closedTerms⟩ := artifact_commit_terms call.closeModule
-  obtain ⟨idleJobs, idlePending, idleBatch⟩ := call.replay_idle arc mapErrOk table unmasked
-  have settledTerms := (flush_idle mapErr mapErrOk idleJobs idlePending idleBatch flush).1
-  obtain ⟨_, inactive, jobs, pending, batch, _, _, _⟩ :=
+  have idleJobs := call.replay_idle arc mapErrOk table unmasked
+  have settledTerms := (flush_idle mapErr idleJobs flush).1
+  obtain ⟨_, inactive, jobs, _, _, _⟩ :=
     call.close_payload_rows arc mapErrOk openedRows mask active payTrace payNames
   have finalTerms : after.t = call.replayed.t :=
-    (call.publish.committed arc mapErr mapErrOk jobs pending batch inactive).2.2.2.1.trans
+    (call.publish.committed arc mapErr mapErrOk jobs inactive).2.2.2.1.trans
       (closedTerms.trans settledTerms)
   have hTablesToAfterLevels : ArenaExtends call.replay.afterTables.t.u.levels after.t.u.levels := by
     rw [finalTerms, ← dirTerms, ← afterTermsLevelsEq]
     exact payLevelGrow
-  have hTermsToAfterNodes : TermArenasExtend call.replay.afterTerms.t.scope after.t.scope := by
+  have hTermsToAfterNodes : TermCellsExtends call.replay.afterTerms.t.scope after.t.scope := by
     rw [finalTerms]
     exact payNodeGrow
   -- 3. Tie decoded SectionRecords to levelRun and termTrace.
@@ -1030,7 +1030,7 @@ theorem ReaderBinds.after_cells_eq_wireViews {H : Type} {inst : parse.artifact.S
     change r0 = rec at hEqR
     subst hEqR
     obtain ⟨atRows, fields, hTab, hPref, hNodeAt, hCell⟩ :=
-      traceObs.cell_at hAfterDirStore.terms.wf hAtPair
+      traceObs.cell_at hAfterDirStore.terms.store hAtPair
     have hKeyAt : call.rows.terms.val[i]? = some key := by
       rw [hTermsCol, List.getElem?_map, hAtPair]; rfl
     have hExtD : RowsTableExtends atRows call.rows .Declarations := by

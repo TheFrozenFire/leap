@@ -43,7 +43,6 @@ abbrev MutexKind.Value : MutexKind → Type
   | .handle => std.sync.mpsc.Receiver (MessageKind.result.Msg)
 
 inductive Site where
-  | declaring_parse_Input_install
   | claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range
   | catchWorker_parse_worker_entry_0
   | catchWorker_parse_worker_entry_1
@@ -81,10 +80,10 @@ inductive Site where
   | mutexIntoInner
   | spawn
   | atomicUpdate
-  | cancelPoll
+  | atomicBoolLoad
+  | localKeyGet
 
 def Arg : Site → Type
-  | .declaring_parse_Input_install => Unit
   | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range => Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) × Std.Usize
   | .catchWorker_parse_worker_entry_0 => (parse.WorkerState parse.Cursor) × parse.Progress × Unit
   | .catchWorker_parse_worker_entry_1 => (parse.WorkerState parse.Shared) × parse.Progress × Unit
@@ -122,10 +121,10 @@ def Arg : Site → Type
   | .mutexIntoInner => std.sync.poison.mutex.Mutex MutexKind.handle.Value
   | .spawn => std.thread.builder.Builder × parse.checkers.Checkers.start.closure × parse.checkers.Checkers
   | .atomicUpdate => core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64) × core.sync.atomic.Ordering × core.sync.atomic.Ordering × parse.transaction.next_checkpoint.closure
-  | .cancelPoll => limits.CancelToken
+  | .atomicBoolLoad => core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8) × core.sync.atomic.Ordering
+  | .localKeyGet => std.thread.local.LocalKey (core.cell.Cell limits.Limits)
 
 def Reply : Site → Type
-  | .declaring_parse_Input_install => limits.Limits
   | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range => (Option (Std.Usize × Std.Usize))
   | .catchWorker_parse_worker_entry_0 => core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × (alloc.vec.Vec (Std.Usize × Std.Usize))) Unit × parse.Progress
   | .catchWorker_parse_worker_entry_1 => core.result.Result ((core.result.Result Unit (Std.Usize × (error_ast.Error error.Diagnostic))) × nbe.Store × (alloc.vec.Vec (Std.Usize × Std.Usize))) Unit × parse.Progress
@@ -163,12 +162,12 @@ def Reply : Site → Type
   | .mutexIntoInner => core.result.Result MutexKind.handle.Value (std.sync.poison.PoisonError MutexKind.handle.Value)
   | .spawn => core.result.Result (std.thread.join_handle.JoinHandle Unit) core.io.error.Error
   | .atomicUpdate => core.result.Result Std.U64 Std.U64
-  | .cancelPoll => Bool × limits.CancelToken
+  | .atomicBoolLoad => Bool
+  | .localKeyGet => limits.Limits
 
 abbrev signature : Signature := ⟨Site, Arg, Reply⟩
 
 def sourceCall : (k : signature.Site) → signature.Arg k → Result (signature.Reply k)
-  | .declaring_parse_Input_install, () => limits.Limits.declaring
   | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range, (a0, a1) => parse.claim_range a0 a1
   | .catchWorker_parse_worker_entry_0, (s, o, f) => parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Cursor.Insts.Leap_kernelParseRanges) s o f
   | .catchWorker_parse_worker_entry_1, (s, o, f) => parse.catch_worker (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize parse.Shared.Insts.Leap_kernelParseRanges) s o f
@@ -206,6 +205,7 @@ def sourceCall : (k : signature.Site) → signature.Arg k → Result (signature.
   | .mutexIntoInner, m => std.sync.poison.mutex.Mutex.into_inner m
   | .spawn, (b, f) => std.thread.builder.Builder.spawn (parse.checkers.spawn.closure_1.Insts.CoreOpsFunctionFnOnceTupleTuple parse.checkers.Checkers.start.closure.Insts.CoreOpsFunctionFnOnceTupleCheckersTuple) b f
   | .atomicUpdate, (a, set, fetch, f) => core.sync.atomic.AtomicU64Align8U64.fetch_update parse.transaction.next_checkpoint.closure.Insts.CoreOpsFunctionFnMutTupleU64OptionU64 a set fetch f
-  | .cancelPoll, t => limits.CancelToken.poll t
+  | .atomicBoolLoad, (a, o) => core.sync.atomic.AtomicBoolAlign1U8.load a o
+  | .localKeyGet, k => std.thread.local.LocalKeyCell.get limits.DECLARING.limitsCopy k
 
 end Leap.Host.Generated

@@ -3605,19 +3605,12 @@ private theorem thawedNameKeys {ev ev' : env.Environment} (old : PackedNameKeysO
       (by rwa [names.cell] at named)
   · exact fun i q h => old.displayUtf8 i q (by rwa [names.cell] at h)
 
-private theorem thawedLiveEnv {t t' : term.Terms} {ev ev' : env.Environment} {rows : U32 → Option env.Decl}
+private theorem liveEnvOfReads {t t' : term.Terms} {ev ev' : env.Environment} {rows : U32 → Option env.Decl}
     (old : EnvOK t ev synthetic.Context.LIVE rows) (table : EnvRows ev' rows)
     (names : ArenaReads ev.names ev'.names) (nodes : termCell t'.scope = termCell t.scope)
     (levels : arenaLen t'.u.levels = arenaLen t.u.levels)
-    (nameMap : ∀ k, nameGet ev' k = nameGet ev k) :
+    (nameSound : ∀ text n, nameGet ev' text = .ok (some n) → arenaCell ev'.names n.val = some text) :
     EnvOK t' ev' synthetic.Context.LIVE rows := by
-  have resolution (text : Str) :
-      synthetic.resolve ev' synthetic.Context.LIVE text = synthetic.resolve ev synthetic.Context.LIVE text := by
-    have same := nameMap text
-    unfold nameGet at same
-    unfold synthetic.resolve
-    simp only [env.Environment.impl.name_map, bind_ok]
-    rw [same]
   exact {
     table
     tyClosed := fun n d h => by unfold TermClosed; rw [nodes]; exact old.tyClosed n d h
@@ -3629,9 +3622,11 @@ private theorem thawedLiveEnv {t t' : term.Terms} {ev ev' : env.Environment} {ro
       rw [levels]; exact old.resLevel n d np ni ctors rec refl nst all res idx hd hk
     ctorFields := old.ctorFields
     reservedSafe := fun n d text hd hn ht => old.reservedSafe n d text hd (by rwa [names.cell] at hn) ht
-    reservedNamed := fun text n ht hr => by
-      rw [names.cell]
-      exact old.reservedNamed text n ht (by rwa [resolution] at hr)
+    reservedNamed := fun text n _ hr => by
+      rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at hr
+      obtain ⟨_, lookup, same⟩ := bind_eq_ok hr
+      cases Result.ok_injective same
+      exact nameSound text n lookup
     rowsNamed := fun n d hd => by rw [names.len]; exact old.rowsNamed n d hd
     namesWF := names.wf old.namesWF
     quotKind := old.quotKind
@@ -4018,7 +4013,8 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
     rw [evDecls]; exact sameDecls n
   have newKeys := thawedNameKeys oldRep.packed.keys nameRead keyRead displayLookup internLookup
   have newLive : EnvOK out.t out.env synthetic.Context.LIVE rows :=
-    thawedLiveEnv oldRep.live table nameRead nodes lRead.len displayLookup
+    liveEnvOfReads oldRep.live table nameRead nodes lRead.len
+      newKeys.keys.tables.2.2.2.2.2.1
   have hterms : PackedTermsPhysOK out.t := by
     refine ⟨⟨store, levelsWF, loadedFreshInst ht sc _⟩, ?_, ?_⟩
     · intro u id found
@@ -4232,14 +4228,12 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       exact False.elim (plain u dep)
   have noJobs' : out.jobs.val = [] := noJobs
   have jobs : RepJobs out k.thaw.toK ⟨rows, []⟩ := by
-    refine ⟨?_, RepJobsModel.of_all_checked noJobs' ?_⟩
-    · intro job mem
-      rw [noJobs'] at mem
-      cases mem
-    · intro e mem
-      rw [hfrThaw, Model.KM.toK] at mem
-      obtain ⟨m, hm, rfl⟩ := List.mem_map.mp mem
-      exact hfr.quiescent.2.2.2.2 m hm
+    apply RepJobs.of_empty noJobs'
+    apply RepJobsModel.of_all_checked noJobs'
+    intro e mem
+    rw [hfrThaw, Model.KM.toK] at mem
+    obtain ⟨m, hm, rfl⟩ := List.mem_map.mp mem
+    exact hfr.quiescent.2.2.2.2 m hm
   exact {
     notFailed := ⟨failed, by rw [hfrThaw]; exact hfr.quiescent.1⟩
     packed := hPacked
@@ -9985,11 +9979,23 @@ private theorem fromImageCalls {img : flat.Image} {s : parse.Input} {threads : N
       ⟨nd, bd, ixd, declCount, declBase, declIndex, declMap⟩, he, hc⟩
 
 
-/-- Bootstrap image helper (`snapshot.thaw.from_image`): decodes a flat image satisfying
-certified `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer)
-into a fresh `parse.Input` satisfying `RepPacked s' g₀.rows`, `TermsCellsEq`, `NamesCellsEq`,
-`s'.transaction_failed = false`, `s'.transaction = none`, and `s'.jobs.val = []`. -/
-theorem from_image_sim (w64 : System.Platform.numBits = 64)
+
+/-- Successful flat loading retains the producer's declaration and arena relations.
+The bootstrap registry is restored on top of these physical tables. -/
+private structure FromImageRep (s₀ s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
+  packed : RepPacked s rows
+  terms : TermsCellsEq s.t s₀.t
+  names : NamesCellsEq s.env s₀.env
+  failed : s.transaction_failed = false
+  transaction : s.transaction = none
+  jobs : s.jobs.val = []
+  live : EnvOK s.t s.env synthetic.Context.LIVE rows
+  partialShape : PartialShape s.env
+  extend : ArenasExtend s₀ s
+  reverse : ArenasExtend s s₀
+  initialContext : ContextBuilt s
+
+private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
     (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
     (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
     {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
@@ -9998,8 +10004,7 @@ theorem from_image_sim (w64 : System.Platform.numBits = 64)
     (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
     (henc : ImageEncodesInput img s₀ bootstrap)
     (hcall : snapshot.thaw.from_image img threads = .ok (.Ok s')) :
-    RepPacked s' g₀.rows ∧ TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧
-      s'.transaction_failed = false ∧ s'.transaction = none ∧ s'.jobs.val = [] := by
+    FromImageRep s₀ s' g₀.rows := by
   obtain ⟨all, fmt, d, v, image, projected, derived, tables, written, sections⟩ := henc.certified
   have checked := image
   obtain ⟨_, _, _, decodedDir, _⟩ := checked
@@ -10209,7 +10214,40 @@ theorem from_image_sim (w64 : System.Platform.numBits = 64)
       rw [termLenEq, namesRead.len, hintNodes, hintNames, sections.countPacked, sections.countNames]
       exact ⟨le_rfl, le_rfl, hintLength⟩
   obtain ⟨_, _, failed, noTx, _, _, _, _, _, _, _, _, _, noJobs, _, _, _⟩ := input_new_rep hi
-  exact ⟨hPacked, cells, nameCells, failed, noTx, noJobs⟩
+  have live := liveEnvOfReads (t' := out.t) hrep₀.live evRows namesRead nodes levelRead.len
+    keysOK.keys.tables.2.2.2.2.2.1
+  have partialShape : PartialShape out.env := by
+    intro handle decl call
+    rw [evRows.map] at call
+    apply hrep₀.partialShape handle decl
+    rwa [old.envRows.map]
+  have ⟨grow, back⟩ := arenasExtendFromReads (s := s₀) (s' := out)
+    ndRead eRead aRead wRead nRead sRead levelRead namesRead keysRead oldStore.terms.store oldL.mem oldN oldK
+  have initialContext : ContextBuilt out := by
+    have built := (thawSeedFields hi).1
+    exact (refresh_context_cached (inp := { init with
+      t := out.t
+      env := out.env
+      count := out.count }) built refresh).2.2.1
+  exact ⟨hPacked, cells, nameCells, failed, noTx, noJobs, live, partialShape, grow, back, initialContext⟩
+
+/-- Bootstrap image helper (`snapshot.thaw.from_image`): decodes a flat image satisfying
+certified `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer)
+into a fresh `parse.Input` satisfying `RepPacked s' g₀.rows`, `TermsCellsEq`, `NamesCellsEq`,
+`s'.transaction_failed = false`, `s'.transaction = none`, and `s'.jobs.val = []`. -/
+theorem from_image_sim (w64 : System.Platform.numBits = 64)
+    (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
+    (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
+    {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
+    {k₀ : Model.KM} {g₀ : RepGhost} {ctr₀ : Nat} {bootstrap : List UInt8}
+    {threads : NonZeroUsize}
+    (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
+    (henc : ImageEncodesInput img s₀ bootstrap)
+    (hcall : snapshot.thaw.from_image img threads = .ok (.Ok s')) :
+    RepPacked s' g₀.rows ∧ TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧
+      s'.transaction_failed = false ∧ s'.transaction = none ∧ s'.jobs.val = [] := by
+  have loaded := fromImageRepOfRead w64 hsize hsizeUsize hrep₀ hq₀ henc hcall
+  exact ⟨loaded.packed, loaded.terms, loaded.names, loaded.failed, loaded.transaction, loaded.jobs⟩
 
 end
 

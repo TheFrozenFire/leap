@@ -91,7 +91,7 @@ def drawInputs {p} (t : ResourceId p .invocation) (arg : Generated.Arg DrawSite)
   [.enter t.serial DrawSite arg, .leave ⟨DrawSite, arg, drawReply answer, t.serial⟩]
 
 def isResourceSite : Generated.Site → Bool
-  | .atomicUpdate | .declaring_parse_Input_install => true
+  | .atomicUpdate | .localKeyGet => true
   | _ => false
 
 def Entry.resourceLeaf {A} : Entry A → Bool
@@ -101,7 +101,7 @@ def Entry.resourceLeaf {A} : Entry A → Bool
 /-- At its return, declaring reads its reply. A draw has already consumed its counter observation. -/
 def returnInputs (r : ReplyAt Generated.signature) : List BindEvent :=
   match r.site with
-  | .declaring_parse_Input_install => [.enter r.ticket r.site r.arg, .leave r]
+  | .localKeyGet => [.enter r.ticket r.site r.arg, .leave r]
   | _ => []
 
 def bracketInputs {A p} (leaf : Bool) (who emitter : Activation p) : Option (Bracket A p) → List BindEvent

@@ -102,6 +102,42 @@ theorem synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosti
     have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
     exact Leap.Host.Transfer.env.Environment.unknown_constant_src hw hq1 h
 
+/-- A returning twin run of `synthetic::require` is the source's requirement: a resolved name is returned, and a
+missing one becomes the diagnostic the closure builds. -/
+theorem synthetic.require_src {env1 : env.Environment} {context : synthetic.Context} {text : Str}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hfm : ∀ m, env.Environment.impl.name_map env1 = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hw : ArenaWF env1.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.synthetic.require env1 context text).eval
+      (Leap.Host.Twin.Body.Kernel.synthetic.require env1 context text).entry q = ok (r, rest)) :
+    synthetic.require env1 context text = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.synthetic.require.eq_body] at h
+  unfold synthetic.require
+  obtain ⟨o, mid, ho, h⟩ := body_bind_ok h
+  have ho' : synthetic.resolve env1 context text = ok o :=
+    synthetic.resolve_src hfm hq ho
+  obtain ⟨p0, hp0⟩ := body_prefix _ _ ho
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hp0 ▸ hq)
+  rw [ho', bind_ok]
+  cases o with
+  | none =>
+    dsimp only at h ⊢
+    simp only [core.option.Option.ok_or_else]
+    obtain ⟨e, mid2, he, h⟩ := body_bind_ok h
+    have he' : synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+        (env1, text) () = ok e :=
+      synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once_src
+        hfm hw hq1 he
+    rw [he', bind_ok]
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    simp only [core.option.Option.ok_or_else]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
