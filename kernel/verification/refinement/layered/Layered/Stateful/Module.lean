@@ -31,6 +31,7 @@ import Layered.Check.ModuleOwnerTrace
 import Layered.Check.ModulePrefix
 import Layered.Check.ModuleScope
 import Layered.Check.EntryPhysNew
+import Layered.Check.ModuleEncoder
 
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
@@ -5268,6 +5269,580 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
           scope_backend.Storage.view_node enc.input.t.scope h' = .ok view ∧
           parse.artifact.arena.Encoder.term_key enc h' view = .ok key)
 
+section EncoderDeclarationExactProof
+set_option linter.unusedSimpArgs false
+set_option maxHeartbeats 4000000
+namespace EncoderDeclarationExactProof
+open Layered.Check.ModuleCodec
+
+theorem prefixGetElem?_some {α : Type} {l₁ l₂ : List α} (h : l₁ <+: l₂) {i : Nat} {a : α}
+    (hi : l₁[i]? = some a) : l₂[i]? = some a := by
+  obtain ⟨t, rfl⟩ := h
+  have hlen : i < l₁.length := by
+    by_contra hc
+    rw [List.getElem?_eq_none (by omega)] at hi
+    cases hi
+  rw [List.getElem?_append_left hlen]
+  exact hi
+
+theorem sTermRefsAllocated_mono {enc enc' : parse.artifact.arena.Encoder} {ownNames : List U32}
+    (hpre : enc.imported.val <+: enc'.imported.val) :
+    ∀ st : Model.STerm, STermRefsAllocated enc ownNames st → STermRefsAllocated enc' ownNames st := by
+  intro st
+  induction st with
+  | bound i => simp [STermRefsAllocated]
+  | sort l => simp [STermRefsAllocated]
+  | natLit k => simp [STermRefsAllocated]
+  | strLit s => simp [STermRefsAllocated]
+  | const r us =>
+    cases r with
+    | self i => simp [STermRefsAllocated]
+    | dep slot row =>
+      intro h
+      simp only [STermRefsAllocated] at h ⊢
+      obtain ⟨art, hh, i, hget, hival, hdecl⟩ := h
+      exact ⟨art, hh, i, prefixGetElem?_some hpre hget, hival, hdecl⟩
+  | app f a ihf iha =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨ihf h.1, iha h.2⟩
+  | lam d b ihd ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨ihd h.1, ihb h.2⟩
+  | pi d b ihd ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨ihd h.1, ihb h.2⟩
+  | letE ty v b iht ihv ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨iht h.1, ihv h.2.1, ihb h.2.2⟩
+  | proj r idx s ihs =>
+    cases r with
+    | self i =>
+      intro h
+      simp only [STermRefsAllocated] at h ⊢
+      exact ⟨h.1, ihs h.2⟩
+    | dep slot row =>
+      intro h
+      simp only [STermRefsAllocated] at h ⊢
+      obtain ⟨⟨art, hh, i, hget, hival, hdecl⟩, hrest⟩ := h
+      exact ⟨⟨art, hh, i, prefixGetElem?_some hpre hget, hival, hdecl⟩, ihs hrest⟩
+
+theorem sTerm_inst_congr {enc : parse.artifact.arena.Encoder} {ownNames : List U32}
+    {ownFn : Nat → Model.Name} {deps deps' : Nat → Nat → Model.Name}
+    (hagree : ∀ slot < enc.imported.val.length, ∀ rowIdx, deps' slot rowIdx = deps slot rowIdx) :
+    ∀ st : Model.STerm, STermRefsAllocated enc ownNames st →
+      st.inst ownFn deps' = st.inst ownFn deps := by
+  intro st
+  induction st with
+  | bound i => simp [Model.STerm.inst]
+  | sort l => simp [Model.STerm.inst]
+  | natLit k => simp [Model.STerm.inst]
+  | strLit s => simp [Model.STerm.inst]
+  | const r us =>
+    cases r with
+    | self i => simp [Model.STerm.inst, Model.DRef.inst]
+    | dep slot row =>
+      intro h
+      simp only [STermRefsAllocated] at h
+      obtain ⟨art, hh, i, hget, hival, hdecl⟩ := h
+      have hlen : slot < enc.imported.val.length := by
+        by_contra hc
+        rw [List.getElem?_eq_none (by omega)] at hget
+        cases hget
+      simp only [Model.STerm.inst, Model.DRef.inst, hagree slot hlen row]
+  | app f a ihf iha =>
+    intro h
+    simp only [STermRefsAllocated] at h
+    simp only [Model.STerm.inst, ihf h.1, iha h.2]
+  | lam d b ihd ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h
+    simp only [Model.STerm.inst, ihd h.1, ihb h.2]
+  | pi d b ihd ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h
+    simp only [Model.STerm.inst, ihd h.1, ihb h.2]
+  | letE ty v b iht ihv ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h
+    simp only [Model.STerm.inst, iht h.1, ihv h.2.1, ihb h.2.2]
+  | proj r idx s ihs =>
+    cases r with
+    | self i =>
+      intro h
+      simp only [STermRefsAllocated] at h
+      simp only [Model.STerm.inst, Model.DRef.inst, ihs h.2]
+    | dep slot row =>
+      intro h
+      simp only [STermRefsAllocated] at h
+      obtain ⟨⟨art, hh, i, hget, hival, hdecl⟩, hrest⟩ := h
+      have hlen : slot < enc.imported.val.length := by
+        by_contra hc
+        rw [List.getElem?_eq_none (by omega)] at hget
+        cases hget
+      simp only [Model.STerm.inst, Model.DRef.inst, hagree slot hlen row, ihs hrest]
+
+theorem forall₂_denotes_inst_congr {l₁ : List U32} {l₂ : List Model.STerm}
+    {D : U32 → Model.Term → Prop} {f g : Model.STerm → Model.Term}
+    (h : List.Forall₂ (fun h st => D h (f st)) l₁ l₂)
+    (hfg : ∀ st ∈ l₂, f st = g st) :
+    List.Forall₂ (fun h st => D h (g st)) l₁ l₂ := by
+  induction h with
+  | nil => exact List.Forall₂.nil
+  | cons hr _ ih =>
+    refine List.Forall₂.cons ?_ (ih (fun st hst => hfg st (List.mem_cons_of_mem _ hst)))
+    exact (hfg _ List.mem_cons_self) ▸ hr
+
+theorem u32_cast_usize (i : U32) :
+    (⟨BitVec.ofNat System.Platform.numBits i.val⟩ : Usize) = UScalar.cast .Usize i := by
+  show (⟨BitVec.ofNat System.Platform.numBits i.val⟩ : Usize) = ⟨BitVec.zeroExtend System.Platform.numBits i.bv⟩
+  congr 1
+  simp [BitVec.zeroExtend]
+
+
+theorem fmLook_lookup {K V : Type} [DecidableEq K] (m : KernelModel.FiniteMap K V) (k : K) :
+    fmLook m k = KernelModel.FiniteMap.lookup m k := by
+  unfold fmLook KernelModel.FiniteMap.lookup
+  congr 1
+  apply List.find?_congr
+  intro a _
+  by_cases h : a.1 = k <;> simp [h]
+
+theorem fmLook_eq {K V : Type} [DecidableEq K] (m : KernelModel.FiniteMap K V) :
+    fmLook m = KernelModel.FiniteMap.lookup m := by
+  funext k; exact fmLook_lookup m k
+
+theorem moduleMapGet_eq_lookupArtifactMap
+    (m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)) (k : U32) :
+    moduleMapGet m k = lookupArtifactMap m k := rfl
+
+theorem moduleMapGet_eq_lookupModU32 (m : storage.Map U32 U32) (k : U32) :
+    moduleMapGet m k = lookupModU32 m k := rfl
+
+
+theorem sTermRefsAllocated_frame {enc enc' : parse.artifact.arena.Encoder} {ownNames : List U32}
+    (himp : enc'.imported = enc.imported) :
+    ∀ st : Model.STerm, STermRefsAllocated enc ownNames st → STermRefsAllocated enc' ownNames st := by
+  intro st
+  induction st with
+  | bound i => simp [STermRefsAllocated]
+  | sort l => simp [STermRefsAllocated]
+  | natLit k => simp [STermRefsAllocated]
+  | strLit s => simp [STermRefsAllocated]
+  | const r us =>
+    cases r with
+    | self i => simp [STermRefsAllocated]
+    | dep slot row =>
+      intro h
+      simp only [STermRefsAllocated] at h ⊢
+      obtain ⟨art, hh, i, hget, hival, hdecl⟩ := h
+      rw [himp]
+      exact ⟨art, hh, i, hget, hival, hdecl⟩
+  | app f a ihf iha =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨ihf h.1, iha h.2⟩
+  | lam d b ihd ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨ihd h.1, ihb h.2⟩
+  | pi d b ihd ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨ihd h.1, ihb h.2⟩
+  | letE ty v b iht ihv ihb =>
+    intro h
+    simp only [STermRefsAllocated] at h ⊢
+    exact ⟨iht h.1, ihv h.2.1, ihb h.2.2⟩
+  | proj r idx s ihs =>
+    cases r with
+    | self i =>
+      intro h
+      simp only [STermRefsAllocated] at h ⊢
+      exact ⟨h.1, ihs h.2⟩
+    | dep slot row =>
+      intro h
+      simp only [STermRefsAllocated] at h ⊢
+      obtain ⟨⟨art, hh, i, hget, hival, hdecl⟩, hrest⟩ := h
+      rw [himp]
+      exact ⟨⟨art, hh, i, hget, hival, hdecl⟩, ihs hrest⟩
+
+/-- `declarations` lookups through the hash map are `FiniteMap.lookup`s. -/
+theorem declGet_lookup {α : Type}
+    (m : std.collections.hash.map.HashMap U32 α rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (key : U32) {o : Option α}
+    (call : std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
+      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+      (core.borrow.Borrow.Blanket U32) U32.Insts.CoreHashHash core.cmp.EqU32 m key = Result.ok o) :
+    KernelModel.FiniteMap.lookup m.contents key = o := by
+  rw [hashmap_get _ core.cmp.EqU32 U32.Insts.CoreHashHash (f := id) (fun _ => rfl)
+    U32.Insts.CoreHashHash lawfulEq_u32] at call
+  simp only [id] at call
+  have h : fmLook m.contents key = o := Result.ok_injective call
+  rwa [fmLook_lookup] at h
+
+
+set_option backward.isDefEq.respectTransparency false in
+theorem encoder_declaration_exact_aux {enc enc' : parse.artifact.arena.Encoder}
+    {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {ownNames : List U32} {ownFn : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    {n : U32} {r : core.result.Result parse.artifact.wire.Row (error_ast.Error error.Diagnostic)}
+    (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
+    (hcall : parse.artifact.arena.Encoder.declaration enc n = .ok (r, enc')) :
+    enc'.input = enc.input ∧
+    enc.imported.val <+: enc'.imported.val ∧
+    ∃ deps',
+      (∀ slot < enc.imported.val.length, ∀ rowIdx, deps' slot rowIdx = deps slot rowIdx) ∧
+      EncoderStateOK enc' k M g ctr ownNames ownFn deps' ∧
+      ∀ row, r = .Ok row → EncoderResolvesDecl enc' ownNames row n := by
+  unfold parse.artifact.arena.Encoder.declaration at hcall
+  obtain ⟨o, ho, hcall⟩ := bind_eq_ok hcall
+  have hoLook : KernelModel.FiniteMap.lookup enc.declarations.contents n = o :=
+    declGet_lookup enc.declarations n ho
+  cases o with
+  | some cached =>
+      obtain ⟨hRef, hState⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      cases hState
+      refine ⟨rfl, List.prefix_refl _, deps, fun _ _ _ => rfl, henc, ?_⟩
+      intro row hrow
+      have hEq : cached = row := core.result.Result.Ok.inj (hRef.trans hrow)
+      exact henc.declsCacheOK n row (by rw [hoLook, hEq])
+  | none =>
+      simp only [henc.addrNone] at hcall
+      obtain ⟨o1, ho1, hcall⟩ := bind_eq_ok hcall
+      cases o1 with
+      | none =>
+          simp only [core.option.Option.ok_or, bind_ok] at hcall
+          obtain ⟨e1, he1, hcall⟩ := bind_eq_ok hcall
+          obtain ⟨hRef, hState⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          cases hState
+          refine ⟨rfl, List.prefix_refl _, deps, fun _ _ _ => rfl, henc, ?_⟩
+          intro row hrow
+          rw [← hRef] at hrow
+          cases hrow
+      | some p =>
+          obtain ⟨dep, idxRow, inst0⟩ := p
+          simp only [core.option.Option.ok_or, bind_ok] at hcall
+          obtain ⟨o2, ho2, hcall⟩ := bind_eq_ok hcall
+          have ho2Look : KernelModel.FiniteMap.lookup enc.import_slots.contents dep = o2 :=
+            declGet_lookup enc.import_slots dep ho2
+          obtain ⟨moduleName, hdi, hidx, himports, hmodMap, hget⟩ := imported_declaration_fields ho1
+          rw [moduleMapGet_eq_lookupArtifactMap] at hmodMap
+          cases o2 with
+          | some slot =>
+              obtain ⟨⟨prev, hm⟩, hp, hcall⟩ := bind_eq_ok hcall
+              obtain ⟨hRef, hState⟩ := Prod.mk.inj (Result.ok_injective hcall)
+              cases hState
+              have hmLook := (hm_insert (build := rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher)
+                core.cmp.EqU32 U32.Insts.CoreHashHash lawfulEq_u32 hp).1
+              rw [fmLook_eq, fmLook_eq] at hmLook
+              obtain ⟨art, hart, hartMap, mArt, hArtOf, hname⟩ :=
+                henc.importSlotsOK dep slot ho2Look
+              have hsame : art = inst0 :=
+                Option.some.inj (Result.ok_injective (hartMap.symm.trans hmodMap))
+              refine ⟨rfl, List.prefix_refl _, deps, fun _ _ _ => rfl, ?_, ?_⟩
+              · refine ⟨rfl, henc.modEq, henc.viewClosed, henc.importsInstalled, henc.repInput,
+                  henc.ownNodup, henc.ownDen, ?_, ?_, henc.importedValid, henc.importedNodup,
+                  henc.importSlotsOK, henc.importSlotsComplete, henc.nameIdsOK, henc.levelIdsOK,
+                  henc.namesTableOK, henc.levelsTableOK, ?_⟩
+                · intro i h hi
+                  have hne : h ≠ n := by
+                    intro hEq
+                    have hcontra := henc.ownSeeded i h hi
+                    rw [hEq, hoLook] at hcontra
+                    cases hcontra
+                  have hgoal : KernelModel.FiniteMap.lookup hm.contents h =
+                      some ⟨parse.artifact.wire.SELF_SLOT, ⟨BitVec.ofNat 32 i⟩⟩ := by
+                    rw [hmLook, Function.update_of_ne hne]
+                    exact henc.ownSeeded i h hi
+                  exact hgoal
+                · intro h row hrow
+                  have hrowL : KernelModel.FiniteMap.lookup hm.contents h = some row := hrow
+                  by_cases hn : h = n
+                  · subst hn
+                    rw [hmLook, Function.update_self] at hrowL
+                    have hrowEq : row = ⟨slot, idxRow⟩ := (Option.some.inj hrowL).symm
+                    subst hrowEq
+                    refine Or.inr ⟨inst0, ?_, ?_⟩
+                    · rw [hsame] at hart; exact hart
+                    · rw [u32_cast_usize idxRow]
+                      exact hget
+                  · rw [hmLook, Function.update_of_ne hn] at hrowL
+                    exact henc.declsCacheOK h row hrowL
+                · obtain ⟨nRecs, decNames, lRecs, decLevels, tRecs, decTerms, hRead, hNames,
+                    hReadL, hLevels, hReadT, hTerms, hRefs, hDen, hIds, hKeys⟩ := henc.termsTableOK
+                  exact ⟨nRecs, decNames, lRecs, decLevels, tRecs, decTerms, hRead, hNames,
+                    hReadL, hLevels, hReadT, hTerms,
+                    fun st hst => sTermRefsAllocated_frame (enc := enc) (by rfl) st (hRefs st hst),
+                    hDen, hIds, hKeys⟩
+              · intro row hrow
+                have hrowEq : row = ⟨slot, idxRow⟩ :=
+                  (core.result.Result.Ok.inj (hRef.trans hrow)).symm
+                subst hrowEq
+                refine Or.inr ⟨inst0, ?_, ?_⟩
+                · rw [hsame] at hart; exact hart
+                · rw [u32_cast_usize idxRow]
+                  exact hget
+          | none =>
+              obtain ⟨r1, hr1, hcall⟩ := bind_eq_ok hcall
+              cases r1 with
+              | Err e =>
+                  obtain ⟨hRef, hState⟩ := Prod.mk.inj (Result.ok_injective hcall)
+                  cases hState
+                  refine ⟨rfl, List.prefix_refl _, deps, fun _ _ _ => rfl, henc, ?_⟩
+                  intro row hrow
+                  rw [← hRef] at hrow
+                  cases hrow
+              | Ok val =>
+                  have hval : val.val = enc.imported.val.length := by
+                    have h := index32_value hr1
+                    simpa using h
+                  obtain ⟨⟨prevS, hm⟩, hp, hcall⟩ := bind_eq_ok hcall
+                  obtain ⟨aNew, haNew, hcall⟩ := bind_eq_ok hcall
+                  obtain ⟨v, hv, hcall⟩ := bind_eq_ok hcall
+                  obtain ⟨⟨prevD, hm1⟩, hp1, hcall⟩ := bind_eq_ok hcall
+                  obtain ⟨hRef, hState⟩ := Prod.mk.inj (Result.ok_injective hcall)
+                  cases hState
+                  have haEq : aNew = inst0 := by
+                    simp only [lift, alloc.sync.Arc.clone] at haNew
+                    exact (Result.ok_injective haNew).symm
+                  have hpush : v.val = enc.imported.val ++ [inst0] := by
+                    have := vec_push_val hv
+                    rw [haEq] at this
+                    exact this
+                  have hpre : enc.imported.val <+: v.val := ⟨[inst0], by rw [hpush]⟩
+                  have hartNew : v.val[val.val]? = some inst0 := by
+                    rw [hpush, hval]; simp
+                  have hmLook := (hm_insert (build := rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher)
+                    core.cmp.EqU32 U32.Insts.CoreHashHash lawfulEq_u32 hp).1
+                  rw [fmLook_eq, fmLook_eq] at hmLook
+                  have hm1Look := (hm_insert (build := rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher)
+                    core.cmp.EqU32 U32.Insts.CoreHashHash lawfulEq_u32 hp1).1
+                  rw [fmLook_eq, fmLook_eq] at hm1Look
+                  obtain ⟨hnamLen, hparLen, hidLen, hartLen, hmodLen, hordIff, hinjIff, hnamesOK⟩ :=
+                    henc.repInput.views.registryMatch
+                  obtain ⟨mArt, hmArtOf, hrawMatch⟩ : ∃ mArt, k.artifactOf (UInt32.ofNat dep.val) = some mArt ∧
+                      InstalledArtifactMatches enc.input inst0 mArt := by
+                    refine (henc.repInput.views.artifactsMatch dep).elim ?_ ?_
+                    · intro hleft
+                      rw [hleft.1] at hmodMap
+                      cases Result.ok_injective hmodMap
+                    · rintro ⟨rawArt, mArt, hrawMap, hmArtOf, hrawMatch⟩
+                      have hraw : rawArt = inst0 :=
+                        Option.some.inj (Result.ok_injective (hrawMap.symm.trans hmodMap))
+                      subst hraw
+                      exact ⟨mArt, hmArtOf, hrawMatch⟩
+                  obtain ⟨hstr, hhash, htool, _hprov, _hdir, hrows, _htbl⟩ := hrawMatch
+                  obtain ⟨_cnt, _hcount1, _hcount2, _hfwd, hrowBwd, _hnameB, _hlevelB⟩ := hrows
+                  have hclosure : UInt32.ofNat dep.val ∈ Model.closureOf' k (M.imports.map Prod.fst) := by
+                    obtain ⟨src, dst, hsrcMod, hdstMod, hne, hincl⟩ := artifact_imports_fields himports
+                    rw [moduleMapGet_eq_lookupModU32] at hsrcMod hdstMod
+                    obtain ⟨hinj, hinclIff⟩ := hinjIff enc.module dep src dst hsrcMod hdstMod
+                    have hiff := hinclIff.1 hincl
+                    rw [henc.modEq, if_pos rfl] at hiff
+                    rcases hiff with hsame | hmem
+                    · exfalso
+                      rw [hsame] at hmArtOf
+                      rw [henc.repInput.views.pendingUnpublished] at hmArtOf
+                      cases hmArtOf
+                    · exact hmem
+                  let deps' : Nat → Nat → Model.Name := fun slot rowIdx =>
+                    if slot = enc.imported.val.length then (mArt.rows[rowIdx]?).getD .anonymous
+                    else deps slot rowIdx
+                  have hnewd : ∀ rowIdx, deps' enc.imported.val.length rowIdx =
+                      (mArt.rows[rowIdx]?).getD .anonymous := by
+                    intro rowIdx
+                    simp only [deps', if_true]
+                  have hagree : ∀ slot < enc.imported.val.length, ∀ rowIdx,
+                      deps' slot rowIdx = deps slot rowIdx := by
+                    intro slot hs rowIdx
+                    have hne : slot ≠ enc.imported.val.length := by omega
+                    simp only [deps', hne, if_false]
+                  refine ⟨rfl, hpre, deps', hagree, ?_, ?_⟩
+                  · refine ⟨rfl, henc.modEq, henc.viewClosed, henc.importsInstalled, henc.repInput,
+                      henc.ownNodup, henc.ownDen, ?_, ?_, ?_, ?_, ?_, ?_, henc.nameIdsOK,
+                      henc.levelIdsOK, henc.namesTableOK, henc.levelsTableOK, ?_⟩
+                    · intro i h hi
+                      have hne : h ≠ n := by
+                        intro hEq
+                        have hcontra := henc.ownSeeded i h hi
+                        rw [hEq, hoLook] at hcontra
+                        cases hcontra
+                      have hgoal : KernelModel.FiniteMap.lookup hm1.contents h =
+                          some ⟨parse.artifact.wire.SELF_SLOT, ⟨BitVec.ofNat 32 i⟩⟩ := by
+                        rw [hm1Look, Function.update_of_ne hne]
+                        exact henc.ownSeeded i h hi
+                      exact hgoal
+                    · intro h row hrow
+                      have hrowL : KernelModel.FiniteMap.lookup hm1.contents h = some row := hrow
+                      by_cases hn : h = n
+                      · subst hn
+                        rw [hm1Look, Function.update_self] at hrowL
+                        have hrowEq : row = ⟨val, idxRow⟩ := (Option.some.inj hrowL).symm
+                        subst hrowEq
+                        refine Or.inr ⟨inst0, ?_, ?_⟩
+                        · exact hartNew
+                        · rw [u32_cast_usize idxRow]; exact hget
+                      · rw [hm1Look, Function.update_of_ne hn] at hrowL
+                        have hres := henc.declsCacheOK h row hrowL
+                        rcases hres with ⟨hs, hi⟩ | ⟨art, hart, hdecl⟩
+                        · exact Or.inl ⟨hs, hi⟩
+                        · exact Or.inr ⟨art, prefixGetElem?_some hpre hart, hdecl⟩
+                    · intro slot art hslot
+                      by_cases hlt : slot < enc.imported.val.length
+                      · have hget' : enc.imported.val[slot]? = some art := by
+                          rw [hpush] at hslot
+                          rwa [List.getElem?_append_left hlt] at hslot
+                        obtain ⟨idx32, hm, hclos, hartMap, hmOf, hname, hd1, hd2, hden⟩ :=
+                          henc.importedValid slot art hget'
+                        refine ⟨idx32, hm, hclos, hartMap, hmOf, hname, hd1, hd2, ?_⟩
+                        intro i h hdec
+                        rw [hagree slot hlt]
+                        exact hden i h hdec
+                      · have hbnd : slot < enc.imported.val.length + 1 := by
+                          have h1 : slot < v.val.length := (List.getElem?_eq_some_iff.mp hslot).1
+                          rw [hpush] at h1
+                          simpa using h1
+                        have hge : slot = enc.imported.val.length := by omega
+                        subst hge
+                        have hsameI : art = inst0 := by
+                          rw [hpush] at hslot
+                          have h1 : (enc.imported.val ++ [inst0])[enc.imported.val.length]? = some inst0 := by simp
+                          rw [h1] at hslot
+                          exact (Option.some.inj hslot).symm
+                        subst hsameI
+                        refine ⟨dep, mArt, hclosure, hmodMap, hmArtOf, hstr, hhash, htool, ?_⟩
+                        intro i h hdec
+                        obtain ⟨nm, hnm, hdn, _⟩ := hrowBwd i h hdec
+                        rw [hnewd i.val, hnm]
+                        exact hdn
+                    · -- importedNodup
+                      have hnotin : mArt.name ∉ enc.imported.val.filterMap (fun art => strToUTF8? art.«name») := by
+                        intro hmem
+                        obtain ⟨art, hartMem, hartName⟩ := List.mem_filterMap.mp hmem
+                        obtain ⟨slot, hslotLt, hslotEq⟩ := List.getElem_of_mem hartMem
+                        obtain ⟨modIdx, hmodClos, hmodMapA, hslots, mA, hmAOf, hnameA⟩ :=
+                          henc.importSlotsComplete slot art (by rw [← hslotEq]; exact List.getElem?_eq_getElem hslotLt)
+                        obtain ⟨mA1, hmA1Of, hmA1Match⟩ : ∃ mA1, k.artifactOf (UInt32.ofNat modIdx.val) = some mA1 ∧
+                            InstalledArtifactMatches enc.input art mA1 := by
+                          refine (henc.repInput.views.artifactsMatch modIdx).elim ?_ ?_
+                          · intro hleft
+                            rw [hleft.1] at hmodMapA
+                            cases Result.ok_injective hmodMapA
+                          · rintro ⟨rA, mA1, hrA, hmA1, hmA1M⟩
+                            have hEqA : rA = art :=
+                              Option.some.inj (Result.ok_injective (hrA.symm.trans hmodMapA))
+                            subst hEqA
+                            exact ⟨mA1, hmA1, hmA1M⟩
+                        obtain ⟨hmA1Str, _, _, _, _, _, _⟩ := hmA1Match
+                        have hnameEq : mA1.name = mArt.name :=
+                          Option.some.inj (hmA1Str.symm.trans hartName)
+                        obtain ⟨ord1, hord1, _⟩ := (hordIff modIdx).mpr (Or.inl (by rw [hmA1Of]; rfl))
+                        obtain ⟨ord2, hord2, _⟩ := (hordIff dep).mpr (Or.inl (by rw [hmArtOf]; rfl))
+                        obtain ⟨rawNm1, hraw1, hraw1Name, hraw1Ord⟩ := hnamesOK modIdx ord1 mA1 hord1 hmA1Of
+                        obtain ⟨rawNm2, hraw2, hraw2Name, hraw2Ord⟩ := hnamesOK dep ord2 mArt hord2 hmArtOf
+                        have hNmEq : mA1.name = mArt.name := hnameEq
+                        have hraw1Name' : strToUTF8? rawNm1 = some mArt.name := hraw1Name.trans (by rw [hNmEq])
+                        have hrawEq : rawNm1 = rawNm2 := strToUTF8?_inj hraw1Name' hraw2Name
+                        have hordEq : ord1 = ord2 := by
+                          rw [hrawEq] at hraw1Ord
+                          rw [hraw2Ord] at hraw1Ord
+                          exact (Option.some.inj (Result.ok_injective hraw1Ord)).symm
+                        have hidxEq : modIdx = dep :=
+                          ((hinjIff modIdx dep ord1 ord2 hord1 hord2).1).mp hordEq
+                        subst hidxEq
+                        rw [ho2Look] at hslots
+                        cases hslots
+                      have hfm : (v.val.filterMap (fun art => strToUTF8? art.«name»)) =
+                          (enc.imported.val.filterMap (fun art => strToUTF8? art.«name») ++ [mArt.name]) := by
+                        rw [hpush, List.filterMap_append]
+                        simp [hstr]
+                      rw [hfm]
+                      exact henc.importedNodup.append (List.nodup_singleton mArt.name)
+                        (fun a ha hb => by
+                          rw [List.mem_singleton] at hb
+                          subst hb
+                          exact hnotin ha)
+                    · intro modIdx slot hlook
+                      have hlookL : KernelModel.FiniteMap.lookup hm.contents modIdx = some slot := hlook
+                      rw [hmLook] at hlookL
+                      by_cases hdep : modIdx = dep
+                      · subst hdep
+                        rw [Function.update_self] at hlookL
+                        have hslot : slot = val := (Option.some.inj hlookL).symm
+                        subst hslot
+                        exact ⟨inst0, hartNew, hmodMap, mArt, hmArtOf, hstr⟩
+                      · rw [Function.update_of_ne hdep] at hlookL
+                        obtain ⟨art, hart, hartMap, mA, hmA, hname⟩ := henc.importSlotsOK modIdx slot hlookL
+                        exact ⟨art, prefixGetElem?_some hpre hart, hartMap, mA, hmA, hname⟩
+                    · intro slot art hslot
+                      by_cases hlt : slot < enc.imported.val.length
+                      · have hget' : enc.imported.val[slot]? = some art := by
+                          rw [hpush] at hslot
+                          rwa [List.getElem?_append_left hlt] at hslot
+                        obtain ⟨modIdx, hclos, hartMap, hslots, mA, hmA, hname⟩ :=
+                          henc.importSlotsComplete slot art hget'
+                        have hne : modIdx ≠ dep := by
+                          intro hEq
+                          subst hEq
+                          rw [ho2Look] at hslots
+                          cases hslots
+                        refine ⟨modIdx, hclos, hartMap, ?_, mA, hmA, hname⟩
+                        rw [hmLook, Function.update_of_ne hne]
+                        exact hslots
+                      · have hbnd : slot < enc.imported.val.length + 1 := by
+                          have h1 : slot < v.val.length := (List.getElem?_eq_some_iff.mp hslot).1
+                          rw [hpush] at h1
+                          simpa using h1
+                        have hge : slot = enc.imported.val.length := by omega
+                        subst hge
+                        have hsameI : art = inst0 := by
+                          rw [hpush] at hslot
+                          have h1 : (enc.imported.val ++ [inst0])[enc.imported.val.length]? = some inst0 := by simp
+                          rw [h1] at hslot
+                          exact (Option.some.inj hslot).symm
+                        subst hsameI
+                        refine ⟨dep, hclosure, hmodMap, ?_, mArt, hmArtOf, hstr⟩
+                        rw [hmLook, Function.update_self]
+                        refine congrArg some ?_
+                        rw [← hval]
+                        exact UScalar.eq_of_val_eq (by
+                          show val.val = (BitVec.ofNat 32 val.val).toNat
+                          rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt]
+                          exact val.bv.isLt)
+                    · obtain ⟨nRecs, decNames, lRecs, decLevels, tRecs, decTerms, hRead, hNames,
+                        hReadL, hLevels, hReadT, hTerms, hRefs, hDen, hIds, hKeys⟩ := henc.termsTableOK
+                      refine ⟨nRecs, decNames, lRecs, decLevels, tRecs, decTerms, hRead, hNames,
+                        hReadL, hLevels, hReadT, hTerms, ?_, ?_, ?_, hKeys⟩
+                      · intro st hst
+                        exact sTermRefsAllocated_mono (enc := enc) hpre st (hRefs st hst)
+                      · refine forall₂_denotes_inst_congr (f := fun st => st.inst ownFn deps)
+                          (g := fun st => st.inst ownFn deps') hDen ?_
+                        intro st hst
+                        exact (sTerm_inst_congr (deps' := deps') hagree st (hRefs st hst)).symm
+                      · intro h idx hidx
+                        obtain ⟨st, hst, hden⟩ := hIds h idx hidx
+                        refine ⟨st, hst, ?_⟩
+                        have hinst : st.inst ownFn deps' = st.inst ownFn deps := by
+                          obtain ⟨hlt, hEq⟩ := Array.getElem?_eq_some_iff.mp hst
+                          have hmem : st ∈ decTerms.toList := by
+                            rw [← hEq]
+                            exact Array.mem_toList_iff.mpr (Array.getElem_mem hlt)
+                          exact sTerm_inst_congr (deps' := deps') hagree st (hRefs st hmem)
+                        rw [hinst]
+                        exact hden
+                  · intro row hrow
+                    have hrowEq : row = ⟨val, idxRow⟩ :=
+                      (core.result.Result.Ok.inj (hRef.trans hrow)).symm
+                    subst hrowEq
+                    exact Or.inr ⟨inst0, hartNew, by rw [u32_cast_usize idxRow]; exact hget⟩
+
+end EncoderDeclarationExactProof
+end EncoderDeclarationExactProof
+
 /-- Writer helper W1 (`writer_decl_ref_exact`, `Encoder.declaration`): preserves `EncoderStateOK`
 at an extended slot interpretation `deps'` (agreeing with `deps` on all previously allocated slots
 `< enc.imported.val.length`) and maps every in-module declaration to `SELF_SLOT` and every imported
@@ -5284,7 +5859,7 @@ theorem encoder_declaration_exact {enc enc' : parse.artifact.arena.Encoder}
       (∀ slot < enc.imported.val.length, ∀ rowIdx, deps' slot rowIdx = deps slot rowIdx) ∧
       EncoderStateOK enc' k M g ctr ownNames ownFn deps' ∧
       ∀ row, r = .Ok row → EncoderResolvesDecl enc' ownNames row n := by
-  sorry
+  exact EncoderDeclarationExactProof.encoder_declaration_exact_aux henc hcall
 
 /-- Writer helper W1a (`Encoder.name`): encodes a name tree into `enc`'s local name table,
 returning a `SELF_SLOT` wire row whose index in `enc'.rows.names` is `root` and preserving
