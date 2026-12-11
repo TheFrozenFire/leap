@@ -26,6 +26,7 @@ import Layered.Check.ModuleDirectImports
 import Layered.Check.GenerateInner
 import Layered.Check.WriterBootstrap
 import Layered.Check.QuoteInv
+import Layered.Check.QuotientCalls
 
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
@@ -1222,15 +1223,74 @@ theorem subsumes_read_only {t : term.Terms} {ev : env.Environment} {a b : U32} {
         exact ⟨da, db, h1, h2,
           alloc.vec.Vec.ext da.params db.params (Layered.Check.vec_u32_ne_false hb2)⟩
 
+private theorem canonical_ranks_loop1_len (mv : parse.views.ModuleViews)
+    (dependents : alloc.vec.Vec (alloc.vec.Vec Usize)) :
+    ∀ (ready : alloc.vec.Vec Usize)
+      (indegree : alloc.vec.Vec Usize)
+      (ranks : alloc.vec.Vec Usize) (rank : Usize)
+      (out : alloc.vec.Vec Usize),
+      parse.views.ModuleViews.canonical_ranks_loop1 ready mv indegree dependents ranks rank = .ok out →
+      out.val.length = ranks.val.length := by
+  partial_induct parse.views.ModuleViews.canonical_ranks_loop1
+  intro loop ih ready indegree ranks rank out h
+  obtain ⟨⟨o, ready1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    rfl
+  | some modIdx =>
+    obtain ⟨⟨_, back⟩, hmut, h⟩ := bind_eq_ok h
+    simp only [lift, bind_ok] at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    have hlen : (back rank).val.length = ranks.val.length := by
+      unfold alloc.vec.Vec.index_mut core.slice.index.SliceIndexUsizeSlice at hmut
+      obtain ⟨p, hp, hmut⟩ := bind_eq_ok hmut
+      cases Result.ok_injective hmut
+      unfold core.slice.index.Usize.index_mut Slice.index_mut_usize at hp
+      obtain ⟨_, -, hp⟩ := bind_eq_ok hp
+      cases Result.ok_injective hp
+      change (ranks.slice.set modIdx rank).val.length = ranks.slice.val.length
+      have hlenN : ∀ (xs : List Usize), (Data.ListN.ListN.fromList xs).toList.length = xs.length := by
+        intro xs
+        induction xs with
+        | nil => rfl
+        | cons _ _ ih => simp [Data.ListN.ListN.fromList, Data.ListN.ListN.toList, ih]
+      simp [Slice.set, Slice.setAtNat, Slice.from, Slice.val, hlenN]
+    exact (ih _ _ _ _ _ h).trans hlen
+
 /-- View helper V3b (`ModuleViews.canonical_ranks`): read-only Kahn topological sort over the
-current closure returning a positive rank for every module in `closure(current)`. -/
+current closure returning a rank vector of length `cur.val + 1`. -/
 theorem canonical_ranks_total {mv : parse.views.ModuleViews}
     {ranks : alloc.vec.Vec Usize} {cur : U32}
     (hcur : mv.current = some cur)
     (hbound : cur.val < mv.closures.len.val)
     (hcall : parse.views.ModuleViews.canonical_ranks mv = .ok ranks) :
     ranks.val.length = cur.val + 1 := by
-  sorry
+  unfold parse.views.ModuleViews.canonical_ranks at hcall
+  rw [hcur] at hcall
+  simp only [core.option.Option.expect, ofOption, lift, bind_ok] at hcall
+  obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨_, _, _⟩, -, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨ranks0, hr0, hcall⟩ := bind_eq_ok hcall
+  have hlen := canonical_ranks_loop1_len mv _ _ _ _ _ _ hcall
+  have hcurVal : (UScalar.cast .Usize cur).val = cur.val := Layered.Terms.cast_usize_val cur
+  have hmax : cur.val + 1 ≤ Usize.max := by
+    have := mv.closures.len.hBounds
+    have hUm : Usize.max = 2 ^ UScalarTy.Usize.numBits - 1 := by
+      simp [Usize.max, Usize.numBits, UScalarTy.numBits]
+    omega
+  have hadd : (Usize.wrapping_add (UScalar.cast .Usize cur) 1#usize).val = cur.val + 1 := by
+    rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rw [hcurVal]; exact hmax), hcurVal]
+    rfl
+  have hr0Len : ranks0.val.length = (Usize.wrapping_add (UScalar.cast .Usize cur) 1#usize).val := by
+    unfold alloc.vec.from_elem at hr0
+    obtain ⟨l, -, hr0⟩ := bind_eq_ok hr0
+    cases Result.ok_injective hr0
+    simpa [List.length_replicate] using l.property
+  rw [hlen, hr0Len, hadd]
 
 private theorem copies_index_lookup {mv : parse.views.ModuleViews} {display : U32}
     {copies : alloc.vec.Vec U32}
@@ -1592,8 +1652,8 @@ theorem check_quotient_member_sim {s : parse.Input} {k : Model.KM} {g : RepGhost
     (hrep : RepM s k g ctr)
     (hcall : parse.views.Input.check_quotient_member s quot kind display = .ok (.Ok ())) :
     storage.packed.OwnerMap.owner s.views.owners quot = .ok s.views.current ∧
-    parse.views.Input.quotient_member s quot kind display = .ok none := by
-  sorry
+    parse.views.Input.quotient_member s quot kind display = .ok none :=
+  Layered.Check.check_quotient_member_ok hcall
 
 /-- View helper V6b (`Input.check_quotient_members`): read-only verification of `Model.QuotUnique`
 across all `Quot.mk`, `Quot.lift`, and `Quot.ind` buckets (called on `load_bootstrap_mapped`). -/
