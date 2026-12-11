@@ -41,7 +41,7 @@ namespace Leap.EndStatement
 
 /-- No session entry body reads `.onceLockNew k .super`. -/
 theorem sessionEntry_noSuperAlloc (c : Call) (args : SessionArgs c) :
-    (sessionEntryCode c args).body.ReadsWithin (fun s => ∀ k, s ≠ .onceLockNew k .super) := by
+    (sessionEntryCode c args).body.ReadsWithin (fun (s : Generated.Site) => ∀ k, s ≠ .onceLockNew k .super) := by
   cases c with
   | inspect _ op => cases op <;> reads_within
   | viewOp _ op => cases op <;> reads_within
@@ -49,13 +49,15 @@ theorem sessionEntry_noSuperAlloc (c : Call) (args : SessionArgs c) :
 
 /-- No worker-thread body reads `.onceLockNew k .super`. -/
 theorem threadEntry_noSuperAlloc (start : ThreadStart) :
-    (threadEntryCode (A := sessionABI) start).body.ReadsWithin (fun s => ∀ k, s ≠ .onceLockNew k .super) := by
+    (threadEntryCode (A := sessionABI) start).body.ReadsWithin
+      (fun (s : Generated.Site) => ∀ k, s ≠ .onceLockNew k .super) := by
   reads_within
 
 /-- No site entry body reads `.onceLockNew k' .super` (no site exclusion is needed because
 `siteEntryCode (.onceLockNew k l) a` is `primitiveEntryCode`, which reads nothing). -/
 theorem siteEntry_noSuperAlloc (k : Generated.Site) (a : Generated.Arg k) :
-    (siteEntryCode (A := sessionABI) k a).body.ReadsWithin (fun s => ∀ k', s ≠ .onceLockNew k' .super) := by
+    (siteEntryCode (A := sessionABI) k a).body.ReadsWithin
+      (fun (s : Generated.Site) => ∀ k', s ≠ .onceLockNew k' .super) := by
   cases k with
   | onceLockGetOrInit rk lv => cases rk <;> cases lv <;> reads_within
   | _ => reads_within
@@ -64,7 +66,7 @@ theorem siteEntry_noSuperAlloc (k : Generated.Site) (a : Generated.Arg k) :
 
 /-- No session entry body other than `Call.checkpoint` reads `.atomicUpdate`. -/
 theorem sessionEntry_noAtomicUpdate (c : Call) (args : SessionArgs c) (hc : ∀ iid, c ≠ .checkpoint iid) :
-    (sessionEntryCode c args).body.ReadsWithin (· ≠ .atomicUpdate) := by
+    (sessionEntryCode c args).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .atomicUpdate) := by
   cases c with
   | checkpoint iid => exact absurd rfl (hc iid)
   | inspect _ op => cases op <;> reads_within
@@ -74,18 +76,18 @@ theorem sessionEntry_noAtomicUpdate (c : Call) (args : SessionArgs c) (hc : ∀ 
 /-- No session entry without exclusive receiver access reads `.atomicUpdate`. -/
 theorem sessionEntry_noAtomicUpdate_of_nonExclusive (c : Call) (args : SessionArgs c)
     (hc : ∀ iid, receiverAccess c ≠ .exclusive iid) :
-    (sessionEntryCode c args).body.ReadsWithin (· ≠ .atomicUpdate) :=
+    (sessionEntryCode c args).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .atomicUpdate) :=
   sessionEntry_noAtomicUpdate c args fun iid h => hc iid (h ▸ rfl)
 
 /-- No worker-thread body reads `.atomicUpdate`. -/
 theorem threadEntry_noAtomicUpdate (start : ThreadStart) :
-    (threadEntryCode (A := sessionABI) start).body.ReadsWithin (· ≠ .atomicUpdate) := by
+    (threadEntryCode (A := sessionABI) start).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .atomicUpdate) := by
   reads_within
 
 /-- No site entry body other than `.atomicUpdate` reads `.atomicUpdate` (`siteEntryCode .atomicUpdate a` is
 `drawEntryCode a`, which reads its own `.atomicUpdate` draw). -/
 theorem siteEntry_noAtomicUpdate (k : Generated.Site) (a : Generated.Arg k) (hk : k ≠ .atomicUpdate) :
-    (siteEntryCode (A := sessionABI) k a).body.ReadsWithin (· ≠ .atomicUpdate) := by
+    (siteEntryCode (A := sessionABI) k a).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .atomicUpdate) := by
   cases k with
   | atomicUpdate => exact absurd rfl hk
   | onceLockGetOrInit rk lv => cases rk <;> cases lv <;> reads_within
@@ -93,7 +95,7 @@ theorem siteEntry_noAtomicUpdate (k : Generated.Site) (a : Generated.Arg k) (hk 
 
 /-- Every cut-key fine interpretation other than `.nextCheckpoint` reads no `.atomicUpdate`. -/
 theorem fineOp_noAtomicUpdate (key : PureSite) (arg : PureSite.Arg key) (hk : key ≠ .nextCheckpoint) :
-    (Twin.fineOp key arg).ReadsWithin (· ≠ .atomicUpdate) := by
+    (Twin.fineOp key arg).ReadsWithin (fun (s : Generated.Site) => s ≠ .atomicUpdate) := by
   cases key with
   | nextCheckpoint => exact absurd rfl hk
   | vecCapacity k => cases k <;> reads_within
@@ -115,7 +117,7 @@ theorem fineOp_noAtomicUpdate (key : PureSite) (arg : PureSite.Arg key) (hk : ke
 /-- No session entry body reads `.mutexLock .handle`, `.mutexUnlock .handle`, or `.senderClone .result`. -/
 theorem sessionEntry_noHandleOrResultClone (c : Call) (args : SessionArgs c) :
     (sessionEntryCode c args).body.ReadsWithin
-      (fun s => s ≠ .mutexLock .handle ∧ s ≠ .mutexUnlock .handle ∧ s ≠ .senderClone .result) := by
+      (fun (s : Generated.Site) => s ≠ .mutexLock .handle ∧ s ≠ .mutexUnlock .handle ∧ s ≠ .senderClone .result) := by
   cases c with
   | inspect _ op => cases op <;> reads_within
   | viewOp _ op => cases op <;> reads_within
@@ -124,20 +126,20 @@ theorem sessionEntry_noHandleOrResultClone (c : Call) (args : SessionArgs c) :
 /-- No worker-thread body reads `.mutexLock .handle`, `.mutexUnlock .handle`, or `.senderClone .result`. -/
 theorem threadEntry_noHandleOrResultClone (start : ThreadStart) :
     (threadEntryCode (A := sessionABI) start).body.ReadsWithin
-      (fun s => s ≠ .mutexLock .handle ∧ s ≠ .mutexUnlock .handle ∧ s ≠ .senderClone .result) := by
+      (fun (s : Generated.Site) => s ≠ .mutexLock .handle ∧ s ≠ .mutexUnlock .handle ∧ s ≠ .senderClone .result) := by
   reads_within
 
 /-- No site entry body reads `.mutexLock .handle`, `.mutexUnlock .handle`, or `.senderClone .result`. -/
 theorem siteEntry_noHandleOrResultClone (k : Generated.Site) (a : Generated.Arg k) :
     (siteEntryCode (A := sessionABI) k a).body.ReadsWithin
-      (fun s => s ≠ .mutexLock .handle ∧ s ≠ .mutexUnlock .handle ∧ s ≠ .senderClone .result) := by
+      (fun (s : Generated.Site) => s ≠ .mutexLock .handle ∧ s ≠ .mutexUnlock .handle ∧ s ≠ .senderClone .result) := by
   cases k with
   | onceLockGetOrInit rk lv => cases rk <;> cases lv <;> reads_within
   | _ => reads_within
 
 /-- No session entry body reads `.send .result`. -/
 theorem sessionEntry_noSendResult (c : Call) (args : SessionArgs c) :
-    (sessionEntryCode c args).body.ReadsWithin (· ≠ .send .result) := by
+    (sessionEntryCode c args).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .send .result) := by
   cases c with
   | inspect _ op => cases op <;> reads_within
   | viewOp _ op => cases op <;> reads_within
@@ -145,7 +147,7 @@ theorem sessionEntry_noSendResult (c : Call) (args : SessionArgs c) :
 
 /-- No site entry body reads `.send .result`. -/
 theorem siteEntry_noSendResult (k : Generated.Site) (a : Generated.Arg k) :
-    (siteEntryCode (A := sessionABI) k a).body.ReadsWithin (· ≠ .send .result) := by
+    (siteEntryCode (A := sessionABI) k a).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .send .result) := by
   cases k with
   | onceLockGetOrInit rk lv => cases rk <;> cases lv <;> reads_within
   | _ => reads_within
@@ -153,25 +155,26 @@ theorem siteEntry_noSendResult (k : Generated.Site) (a : Generated.Arg k) :
 /-- The worker task body `Leap.Host.Generated.Body.Kernel.parse.Work.run` reads no `.send .result` (leaving the outer
 worker loop's own result send as the sole `.send .result`). -/
 theorem workRun_noSendResult (w : parse.Work) :
-    (Leap.Host.Generated.Body.Kernel.parse.Work.run w).ReadsWithin (· ≠ .send .result) := by
+    (Leap.Host.Generated.Body.Kernel.parse.Work.run w).ReadsWithin (fun (s : Generated.Site) => s ≠ .send .result) := by
   reads_within
 
 /-- The pool re-parking body `Leap.Host.Generated.Body.Kernel.parse.checkers.Pool.impl.idle` reads no `.send .result`
 (leaving the outer worker loop's own result send as the sole `.send .result`). -/
 theorem poolIdle_noSendResult (self : parse.checkers.Pool) (thread : parse.checkers.Thread) :
-    (Leap.Host.Generated.Body.Kernel.parse.checkers.Pool.impl.idle self thread).ReadsWithin (· ≠ .send .result) := by
+    (Leap.Host.Generated.Body.Kernel.parse.checkers.Pool.impl.idle self thread).ReadsWithin
+      (fun (s : Generated.Site) => s ≠ .send .result) := by
   reads_within
 
 /-- No worker-thread body reads `.channelNew .result`, `.mutexNew .handle`, or `.send .task`. -/
 theorem threadEntry_noPoolCreateOrSendTask (start : ThreadStart) :
     (threadEntryCode (A := sessionABI) start).body.ReadsWithin
-      (fun s => s ≠ .channelNew .result ∧ s ≠ .mutexNew .handle ∧ s ≠ .send .task) := by
+      (fun (s : Generated.Site) => s ≠ .channelNew .result ∧ s ≠ .mutexNew .handle ∧ s ≠ .send .task) := by
   reads_within
 
 /-- No site entry body reads `.channelNew .result`, `.mutexNew .handle`, or `.send .task`. -/
 theorem siteEntry_noPoolCreateOrSendTask (k : Generated.Site) (a : Generated.Arg k) :
     (siteEntryCode (A := sessionABI) k a).body.ReadsWithin
-      (fun s => s ≠ .channelNew .result ∧ s ≠ .mutexNew .handle ∧ s ≠ .send .task) := by
+      (fun (s : Generated.Site) => s ≠ .channelNew .result ∧ s ≠ .mutexNew .handle ∧ s ≠ .send .task) := by
   cases k with
   | onceLockGetOrInit rk lv => cases rk <;> cases lv <;> reads_within
   | _ => reads_within
@@ -189,14 +192,16 @@ def sessionCoarseSite : PureSite → Bool
   | .stagedCreate | .bufWriteAll | .bufStreamPosition | .bufSeek | .bufFlush | .bufIntoInner
   | .fileSyncAll | .fsRename | .fsRemoveFile | .arcStrongCount _ | .arcPtrEqImage => false
 
-/-- Exact coarse keys `Twin.Body.Kernel.parse.Work.run` can read: the two worker `catchWorker` arms. -/
+/-- Exact coarse keys `Twin.Body.Kernel.parse.Work.run` can read: the two worker `catchWorker` arms plus the
+level-interner `arcGetMut` and `Univ`/`PairUnivU32` `pagesGet` used by `worker_entry` outside the catch. -/
 def workRunCoarseSite : PureSite → Bool
-  | .catchWorker .workerCursor | .catchWorker .workerShared => true
-  | .catchWorker .recheck
+  | .arcGetMut .levelInterner | .catchWorker .workerCursor | .catchWorker .workerShared
+  | .pagesGet .PairUnivU32 | .pagesGet .Univ => true
+  | .arcGetMut _ | .catchWorker .recheck | .pagesGet _
   | .vecCapacity _ | .mapCapacity _ | .storeSize | .claimRange | .claimQueueNew | .bufNew | .mappedAligned
-  | .arcGetMut _ | .pagesNew _ | .pagesTrim _ | .pagesShare _ | .pagesRenewed _ | .pagesBytes _ | .pagesIsShared _
+  | .pagesNew _ | .pagesTrim _ | .pagesShare _ | .pagesRenewed _ | .pagesBytes _ | .pagesIsShared _
   | .limitsDeclaring | .cancelNever | .cancelPoll
-  | .nextCheckpoint | .checkersRun | .handleWait | .pagesGet _
+  | .nextCheckpoint | .checkersRun | .handleWait
   | .stagedCreate | .bufWriteAll | .bufStreamPosition | .bufSeek | .bufFlush | .bufIntoInner
   | .fileSyncAll | .fsRename | .fsRemoveFile | .arcStrongCount _ | .arcPtrEqImage => false
 
@@ -217,7 +222,7 @@ theorem coarseEntry_sessionSites (c : Call) (args : SessionArgs c) :
   | viewOp _ op => cases op <;> reads_within
   | _ => reads_within
 
-/-- `Twin.Body.Kernel.parse.Work.run` reads only `.catchWorker .workerCursor` and `.catchWorker .workerShared`. -/
+/-- `Twin.Body.Kernel.parse.Work.run` reads only `workRunCoarseSite` keys. -/
 theorem twinWorkRun_sites (w : parse.Work) :
     (Leap.Host.Twin.Body.Kernel.parse.Work.run w).ReadsWithin (fun s => workRunCoarseSite s = true) := by
   reads_within
