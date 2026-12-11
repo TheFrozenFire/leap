@@ -1476,8 +1476,7 @@ end
 /-! ### §2.2 N1–N3: Nested discovery, group order, auxiliary generation, and restoration -/
 
 /-- `copy_levels`: substitutes universe parameter handles `ps ↦ ls` in `e`, preserving
-`TermsPhysOK` and `TermsPrefix` (name-blind; full `TermNamesIn` when `e` and `ls` use only
-in-range names). -/
+`TermsPhysOK`, `TermsPrefix`, and the bound on a successful result handle. -/
 theorem copy_levels_phys_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (ht : TermsPhysOK t) (he : e.val < termLen t.scope)
@@ -1485,7 +1484,42 @@ theorem copy_levels_phys_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32}
     (hcall : inductive.copy_levels t e ps ls = .ok (r, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧
     ∀ e', r = .Ok e' → e'.val < termLen t'.scope := by
-  sorry
+  cases r with
+  | Err _ =>
+    unfold inductive.copy_levels at hcall
+    simp only [letFun] at hcall
+    split at hcall
+    · obtain ⟨_, _, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      cases Result.ok_injective finish
+      exact ⟨ht, Layered.Check.TermsPrefix.refl t, fun _ impossible => by cases impossible⟩
+    · obtain ⟨_, _, emptyRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+      split at emptyRun
+      · cases Result.ok_injective emptyRun
+      · obtain ⟨_, _, copyRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok emptyRun
+        obtain ⟨_, _, memoRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok copyRun
+        obtain ⟨⟨_, _, _, _⟩, _, finish⟩ := Leap.Refinement.Fixpoint.bind_eq_ok memoRun
+        cases Result.ok_injective finish
+  | Ok v =>
+    have source : RawScoped t.scope e (fun _ => True) := by
+      obtain ⟨raw, read⟩ := ht.store.terms.decodes e he
+      exact ⟨raw, read, fun _ _ => trivial⟩
+    obtain ⟨grow, resultScope⟩ :=
+      copyLevelsScoped (F := fun _ => True) ht.store ht.levels ht.inst hls source hcall
+    obtain ⟨store', levels', inst', terms, levels⟩ := grow ht.store ht.levels ht.inst
+    have extendsTerms : TermsPrefix t t' :=
+      ⟨arenaVals_prefix_of_extends ht.store.terms.store.packed store'.terms.store.packed terms.packed,
+       arenaVals_prefix_of_extends ht.store.terms.store.extra store'.terms.store.extra terms.extra,
+       arenaVals_prefix_of_extends ht.store.terms.store.level_args store'.terms.store.level_args
+         terms.level_args,
+       arenaVals_prefix_of_extends ht.store.terms.store.wide_masks store'.terms.store.wide_masks
+         terms.wide_masks,
+       arenaVals_prefix_of_extends ht.store.terms.store.nats store'.terms.store.nats terms.nats,
+       arenaVals_prefix_of_extends ht.store.terms.store.strs store'.terms.store.strs terms.strs,
+       arenaVals_prefix_of_extends ht.levels.mem levels'.mem levels⟩
+    refine ⟨⟨store', levels', inst'⟩, extendsTerms, fun v' same => ?_⟩
+    cases same
+    obtain ⟨_, read, _⟩ := resultScope
+    exact rawTermDenotes_lt store'.terms.store read
 
 section
 
