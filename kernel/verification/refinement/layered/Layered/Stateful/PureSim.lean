@@ -20,8 +20,8 @@ checkpoint owners and the per-input counters are tied to the draws (`DrawInv`), 
 
 The milestone 3 and 4 simulations are applied through their pure-run forms (`declare_body_simP`, `flush_simP`,
 `checkpoint_simP`, `commit_checkpoint_owned_simP`, `whnf_under_simP`, `infer_under_simP`, `is_def_eq_under_simP`). Each concludes the same predicate as its source
-theorem (`DeclareSimPost`, `FlushSimPost`, `CheckpointSimPost`, `CommitSimPost`, `WhnfSimPost`, `InferSimPost`, `DefEqSimPost`, with the source instances
-`…_sim_post`), over the entry body's run on the generated program's replies (`pureSessionProgram.closures`). A body
+theorem (`DeclareSimPost`, `FlushSimPost`, `CheckpointSimPost`, `CommitSimPost`, `WhnfSimPost`, `InferSimPost`, `DefEqSimPost`, each the source theorem's
+conclusion with the marks of the witness ghost fixed (`….source`), over the entry body's run on the generated program's replies (`pureSessionProgram.closures`). A body
 that reaches no pool, catch or draw site (`declare`) takes pointwise legality (`AllReplies (LegalReply …)`); one that
 does (`flush`, `checkpoint`, `commit_checkpoint`, the three queries) takes the connected derivation `SimpleReplies` of the replies it
 consumes, from a state without outstanding handles (`stateful-layer-plan.md` §4 row 5). A body that reaches the
@@ -64,7 +64,7 @@ def SimpleStepSim (draws : Draws) (pre : SimpleState) (ev : Event) (post : Simpl
 def DeclareSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (raw : declaration.Declaration)
     (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
-    ArenasExtend s s' ∧
+    g'.marks = g.marks ∧ ArenasExtend s s' ∧
     (r = .Ok () →
       ∃ d, DenotesDeclaration s raw d ∧
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
@@ -81,7 +81,7 @@ def FlushSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
     ArenasExtend s s' ∧
     (r = .Ok () → k' = k.flushed ∧ g' = g ∧ ArenasExtend s' s ∧
       s'.jobs.val = [] ∧ Rep s' k' g ctr) ∧
-    (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr)
+    (∀ err, r = .Err err → k' = { k with failed := true } ∧ g'.marks = g.marks ∧ RepFailed s' k' g' ctr)
 
 /-- rep §2: what a checkpoint run from `s` to `s'` with result `r` establishes, the new mark carrying token `tid`. -/
 def CheckpointSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (tid : TokenId)
@@ -98,12 +98,12 @@ def CheckpointSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
         ArenasExtend s' s ∧
         Rep s' k' g' cp.owner.val) ∧
     (∀ err, r = .Err err →
-      Model.Step k .checkpoint .err k' ∧
+      Model.Step k .checkpoint .err k' ∧ g'.marks = g.marks ∧
       (k'.failed = false → Rep s' k' g' ctr) ∧
       (k'.failed = true → RepFailed s' k' g' ctr))
 
 /-- rep §2: what a commit run of the innermost owned mark `m` from `s` to `s'` with result `r` establishes. -/
-def CommitSimPost (s : parse.Input) (k : Model.K) (rest : List SavedMark) (rows : U32 → Option env.Decl)
+def CommitSimPost (s : parse.Input) (k : Model.K) (m : SavedMark) (rest : List SavedMark) (rows : U32 → Option env.Decl)
     (ctr cut : Nat) (krest : List Nat)
     (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
@@ -115,50 +115,75 @@ def CommitSimPost (s : parse.Input) (k : Model.K) (rest : List SavedMark) (rows 
       Rep s' k' g' ctr) ∧
     (∀ err, r = .Err err →
       Model.Step { k with marks := cut :: krest } .commit .err k' ∧
-      k'.failed = true ∧ RepFailed s' k' g' ctr)
+      k'.failed = true ∧ g'.marks = m :: rest ∧ RepFailed s' k' g' ctr)
 
-/-- The source `declare_body_sim` concludes `DeclareSimPost`. -/
-theorem declare_body_sim_post {reply : env.Environment → DeclMapReply}
-    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {raw : declaration.Declaration}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hstdQuot : Leap.Statement.StandardQuots k.entries)
-    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
-    (hcall : declareReply reply s raw = .ok (r, s')) :
-    DeclareSimPost s k g ctr raw r s' :=
-  declare_body_sim hrep hinv hstdQuot hreply hcall
+/-- `DeclareSimPost` is the conclusion of the source `declare_body_sim` with the marks of the witness ghost fixed. -/
+theorem DeclareSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {s' : parse.Input}
+    (h : DeclareSimPost s k g ctr raw r s') :
+  ∃ k' g',
+    ArenasExtend s s' ∧
+    (r = .Ok () →
+      ∃ d, DenotesDeclaration s raw d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
+        Model.Step k (.declare d) .ok k' ∧ Rep s' k' g' ctr) ∧
+    (∀ err, r = .Err err →
+      (∃ d, Model.Step k (.declare d) .err k') ∧
+      k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
+  obtain ⟨k', g', -, h⟩ := h
+  exact ⟨k', g', h⟩
 
-/-- The source `flush_sim` concludes `FlushSimPost`. -/
-theorem flush_sim_post {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hworkers : FlushWorkerContracts s k g)
-    (hcall : parse.Input.flush s = .ok (r, s')) :
-    FlushSimPost s k g ctr r s' :=
-  flush_sim hrep hinv hworkers hcall
+/-- `FlushSimPost` is the conclusion of the source `flush_sim` with the marks of the witness ghost fixed. -/
+theorem FlushSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {s' : parse.Input}
+    (h : FlushSimPost s k g ctr r s') :
+  ∃ k' g',
+    Model.Step k .flush (match r with | .Ok _ => .ok | .Err _ => .err) k' ∧
+    ArenasExtend s s' ∧
+    (r = .Ok () → k' = k.flushed ∧ g' = g ∧ ArenasExtend s' s ∧
+      s'.jobs.val = [] ∧ Rep s' k' g ctr) ∧
+    (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
+  obtain ⟨k', g', h1, h2, h3, h4⟩ := h
+  exact ⟨k', g', h1, h2, h3, fun err he => ⟨(h4 err he).1, (h4 err he).2.2⟩⟩
 
-/-- The source `checkpoint_sim` concludes `CheckpointSimPost`. -/
-theorem checkpoint_sim_post {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
-    {tid : TokenId}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hworkers : FlushWorkerContracts s k g)
-    (hown : ∀ cp, r = .Ok cp → ctr < cp.owner.val)
-    (hcall : parse.transaction.Input.checkpoint s = .ok (r, s')) :
-    CheckpointSimPost s k g ctr tid r s' :=
-  checkpoint_sim hrep hinv hworkers hown hcall
+/-- `CheckpointSimPost` is the conclusion of the source `checkpoint_sim` with the marks of the witness ghost fixed. -/
+theorem CheckpointSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {tid : TokenId}
+    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)} {s' : parse.Input}
+    (h : CheckpointSimPost s k g ctr tid r s') :
+  ∃ k' g',
+    ArenasExtend s s' ∧
+    (∀ cp, r = .Ok cp →
+      ∃ e0,
+        let m : SavedMark := ⟨s', cp, tid, e0, g.rows⟩
+        k' = { k.flushed with marks := k.entries.length :: k.marks } ∧
+        g' = { g with marks := m :: g.marks } ∧
+        Model.Step k .checkpoint .ok k' ∧
+        ArenasExtend s' s ∧
+        Rep s' k' g' cp.owner.val) ∧
+    (∀ err, r = .Err err →
+      Model.Step k .checkpoint .err k' ∧
+      (k'.failed = false → Rep s' k' g' ctr) ∧
+      (k'.failed = true → RepFailed s' k' g' ctr)) := by
+  obtain ⟨k', g', h1, h2, h3⟩ := h
+  exact ⟨k', g', h1, h2, fun err he => ⟨(h3 err he).1, (h3 err he).2.2⟩⟩
 
-/-- The source `commit_checkpoint_owned_sim` concludes `CommitSimPost`. -/
-theorem commit_checkpoint_owned_sim_post {s s' : parse.Input} {k : Model.K} {m : SavedMark}
-    {rest : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s { k with marks := cut :: krest } ⟨rows, m :: rest⟩ ctr)
-    (hinv : Model.Inv { k with marks := cut :: krest })
-    (hworkers : FlushWorkerContracts s { k with marks := cut :: krest } ⟨rows, m :: rest⟩)
-    (hcall : parse.transaction.Input.commit_checkpoint s m.cp = .ok (r, s')) :
-    CommitSimPost s k rest rows ctr cut krest r s' :=
-  commit_checkpoint_owned_sim hrep hinv hworkers hcall
+/-- `CommitSimPost` is the conclusion of the source `commit_checkpoint_owned_sim` with the marks of the witness ghost fixed. -/
+theorem CommitSimPost.source {s : parse.Input} {k : Model.K} {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
+    {ctr cut : Nat} {krest : List Nat}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {s' : parse.Input}
+    (h : CommitSimPost s k m rest rows ctr cut krest r s') :
+  ∃ k' g',
+    ArenasExtend s s' ∧
+    (r = .Ok () →
+      k' = { k.flushed with marks := krest } ∧
+      g' = ⟨rows, rest⟩ ∧
+      Model.Step { k with marks := cut :: krest } .commit .ok k' ∧
+      Rep s' k' g' ctr) ∧
+    (∀ err, r = .Err err →
+      Model.Step { k with marks := cut :: krest } .commit .err k' ∧
+      k'.failed = true ∧ RepFailed s' k' g' ctr) := by
+  obtain ⟨k', g', h1, h2, h3⟩ := h
+  exact ⟨k', g', h1, h2, fun err he => ⟨(h3 err he).1, (h3 err he).2.1, (h3 err he).2.2.2⟩⟩
 
 /-! ### Milestone 3 and 4 simulations over pure runs -/
 
@@ -217,7 +242,7 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s m.cp) used rest
       (r, s')) :
-    CommitSimPost s k rest' rows ctr cut krest r s' := by
+    CommitSimPost s k m rest' rows ctr cut krest r s' := by
   sorry
 
 /-! ### Queries -/
@@ -226,7 +251,7 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
 def WhnfSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (params : alloc.vec.Vec U32) (e : U32)
     (n : Usize) (r : core.result.Result U32 (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
-    ArenasExtend s s' ∧
+    g'.marks = g.marks ∧ ArenasExtend s s' ∧
     (∀ res, r = .Ok res →
       ∃ ps tm resTm,
         List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
@@ -242,7 +267,7 @@ def WhnfSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (para
 def InferSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (params : alloc.vec.Vec U32) (e : U32)
     (n : Usize) (r : core.result.Result U32 (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
-    ArenasExtend s s' ∧
+    g'.marks = g.marks ∧ ArenasExtend s s' ∧
     (∀ res, r = .Ok res →
       ∃ ps tm resTm,
         List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
@@ -258,7 +283,7 @@ def InferSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (par
 def DefEqSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (params : alloc.vec.Vec U32) (a b : U32)
     (n : Usize) (r : core.result.Result Bool (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
-    ArenasExtend s s' ∧
+    g'.marks = g.marks ∧ ArenasExtend s s' ∧
     (∀ eq, r = .Ok eq →
       ∃ ps ta tb,
         List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
@@ -270,35 +295,62 @@ def DefEqSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (par
       (k'.failed = false → Rep s' k' g' ctr) ∧
       (k'.failed = true → RepFailed s' k' g' ctr))
 
-/-- The source `whnf_under_sim` concludes `WhnfSimPost`. -/
-theorem whnf_under_sim_post {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hworkers : FlushWorkerContracts s k g)
-    (hcall : parse.query.Input.whnf_under s params e n = .ok (r, s')) :
-    WhnfSimPost s k g ctr params e n r s' :=
-  whnf_under_sim hrep hinv hworkers hcall
+/-- `WhnfSimPost` is the conclusion of the source `whnf_under_sim` with the marks of the witness ghost fixed. -/
+theorem WhnfSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {params : alloc.vec.Vec U32} {e : U32}
+    {n : Usize} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {s' : parse.Input}
+    (h : WhnfSimPost s k g ctr params e n r s') :
+  ∃ k' g',
+    ArenasExtend s s' ∧
+    (∀ res, r = .Ok res →
+      ∃ ps tm resTm,
+        List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+        DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
+        Model.Step k (.query (.whnf ps tm n.val)) (.answer (.term resTm)) k' ∧
+        Rep s' k' g' ctr) ∧
+    (∀ err, r = .Err err →
+      (∃ q, Model.Step k (.query q) .err k') ∧
+      (k'.failed = false → Rep s' k' g' ctr) ∧
+      (k'.failed = true → RepFailed s' k' g' ctr)) := by
+  obtain ⟨k', g', -, h⟩ := h
+  exact ⟨k', g', h⟩
 
-/-- The source `infer_under_sim` concludes `InferSimPost`. -/
-theorem infer_under_sim_post {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hworkers : FlushWorkerContracts s k g)
-    (hcall : parse.query.Input.infer_under s params e n = .ok (r, s')) :
-    InferSimPost s k g ctr params e n r s' :=
-  infer_under_sim hrep hinv hworkers hcall
+/-- `InferSimPost` is the conclusion of the source `infer_under_sim` with the marks of the witness ghost fixed. -/
+theorem InferSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {params : alloc.vec.Vec U32} {e : U32}
+    {n : Usize} {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {s' : parse.Input}
+    (h : InferSimPost s k g ctr params e n r s') :
+  ∃ k' g',
+    ArenasExtend s s' ∧
+    (∀ res, r = .Ok res →
+      ∃ ps tm resTm,
+        List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+        DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
+        Model.Step k (.query (.infer ps tm n.val)) (.answer (.term resTm)) k' ∧
+        Rep s' k' g' ctr) ∧
+    (∀ err, r = .Err err →
+      (∃ q, Model.Step k (.query q) .err k') ∧
+      (k'.failed = false → Rep s' k' g' ctr) ∧
+      (k'.failed = true → RepFailed s' k' g' ctr)) := by
+  obtain ⟨k', g', -, h⟩ := h
+  exact ⟨k', g', h⟩
 
-/-- The source `is_def_eq_under_sim` concludes `DefEqSimPost`. -/
-theorem is_def_eq_under_sim_post {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
-    {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hworkers : FlushWorkerContracts s k g)
-    (hcall : parse.query.Input.is_def_eq_under s params a b n = .ok (r, s')) :
-    DefEqSimPost s k g ctr params a b n r s' :=
-  is_def_eq_under_sim hrep hinv hworkers hcall
+/-- `DefEqSimPost` is the conclusion of the source `is_def_eq_under_sim` with the marks of the witness ghost fixed. -/
+theorem DefEqSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {params : alloc.vec.Vec U32} {a b : U32}
+    {n : Usize} {r : core.result.Result Bool (error_ast.Error error.Diagnostic)} {s' : parse.Input}
+    (h : DefEqSimPost s k g ctr params a b n r s') :
+  ∃ k' g',
+    ArenasExtend s s' ∧
+    (∀ eq, r = .Ok eq →
+      ∃ ps ta tb,
+        List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+        DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧
+        Model.Step k (.query (.defEq ps ta tb n.val)) (.answer (.flag eq)) k' ∧
+        Rep s' k' g' ctr) ∧
+    (∀ err, r = .Err err →
+      (∃ q, Model.Step k (.query q) .err k') ∧
+      (k'.failed = false → Rep s' k' g' ctr) ∧
+      (k'.failed = true → RepFailed s' k' g' ctr)) := by
+  obtain ⟨k', g', -, h⟩ := h
+  exact ⟨k', g', h⟩
 
 /-- m1a §6.5, end §1.3 (A): `whnf_under_sim` for the body's run on replies that obey the simple host's rules from a
 state without outstanding handles (the query's flush reaches the pool and a catch site). -/

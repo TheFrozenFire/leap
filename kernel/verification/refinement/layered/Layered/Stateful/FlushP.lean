@@ -448,7 +448,7 @@ theorem recheck_phys_frameP
     BatchActive s₀ k g ctr batch s' 0 ∧
     (∀ err, oerr = some err → ErrorPhysOK err batch.env.names) := by
   sorry
-/-- rep §4, frame §4, plan §4 row 5: `dispatch_batch_phys_frame` for the body run on replies that obey the simple host's rules from a state without handles. Each dispatched handle is recorded in the final reply state, and every work recorded with it delivers a checked outcome on every legal run (`WorkRunsOK`); this replaces the worker contracts. -/
+/-- rep §4, frame §4, plan §4 row 5: `dispatch_batch_phys_frame` for the body run on replies that obey the simple host's rules. Each dispatched handle is recorded in the final reply state, and every work recorded with it delivers a checked outcome on every legal run (`WorkRunsOK`); this replaces the worker contracts. -/
 theorem dispatch_batch_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s' : parse.Input}
@@ -672,12 +672,12 @@ theorem query_loop_simP
 
 /-- m1a §6.5: what a `query` run from `s` to `s'` with result `r` establishes: on an answer, the parameters and the
 query's operands denote a model query whose answer the result denotes, and the model steps to it; on a refusal, the
-model refuses, poisoned or not. -/
+model refuses, poisoned or not. The saved marks are unchanged. -/
 def QuerySimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (params : alloc.vec.Vec U32)
     (qry : parse.query.Query) (n : Usize)
     (r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
-    ArenasExtend s s' ∧
+    g'.marks = g.marks ∧ ArenasExtend s s' ∧
     (∀ ans, r = .Ok ans →
       ∃ (ps : List Model.Name) (mq : Model.Query) (mans : Model.QueryAnswer),
         List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
