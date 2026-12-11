@@ -720,4 +720,46 @@ theorem scope_backend.Storage.unpack_src {own : Option InputId} {self : scope_ba
   rw [hp', bind_ok]
   exact scope_backend.Storage.unpack_packed_src hwe hl hn hs hq1 h
 
+/-- A returning twin run of `StorageView::extra_at` is the source's read: the view's own slice below its length,
+the store's arena past it. -/
+theorem scope_backend.StorageView.extra_at_src {own : Option InputId} {self : scope_backend.StorageView}
+    {idx : U32} {q rest : Cursor pureSignature} {r : Array U32 2#usize}
+    (hw : ArenaWF self.storage.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.extra_at self idx).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.extra_at self idx).entry q = ok (r, rest)) :
+    scope_backend.StorageView.extra_at self idx = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.extra_at.eq_body] at h
+  unfold scope_backend.StorageView.extra_at
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  by_cases hlt : i < self.extra.len
+  · replace h := (body_dite_pos hlt).symm.trans h
+    simp only [hlt, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hlt).symm.trans h
+    simp only [hlt, ↓reduceIte]
+    exact scope_backend.Storage.extra_at_slow_src hw hq h
+
+/-- A returning twin run of `StorageView::packed_ref` is the source's read: the view's own slice below its length,
+the store's arena past it. -/
+theorem scope_backend.StorageView.packed_ref_src {own : Option InputId} {self : scope_backend.StorageView}
+    {e : U32} {q rest : Cursor pureSignature} {r : scope_backend.PackedNode}
+    (hw : ArenaWF self.storage.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.packed_ref self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.packed_ref self e).entry q = ok (r, rest)) :
+    scope_backend.StorageView.packed_ref self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.packed_ref.eq_body] at h
+  unfold scope_backend.StorageView.packed_ref
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  by_cases hlt : i < self.packed.len
+  · replace h := (body_dite_pos hlt).symm.trans h
+    simp only [hlt, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hlt).symm.trans h
+    simp only [hlt, ↓reduceIte]
+    exact scope_backend.Storage.packed_ref_slow_src hw hq h
+
 end Leap.Host.Transfer
