@@ -779,6 +779,24 @@ private theorem push_node_slow_key {s : scope_backend.Storage} {node : expr_ast.
   wind_using h [pack_and_push_key]
   all_goals first | exact pack_and_push_key h | key_close h
 
+private theorem scope_key_hints_unpacked {s s' : scope_backend.Storage} (key : scopeKey s' = scopeKey s) :
+    HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints := by
+  simp only [scopeKey, Prod.mk.injEq] at key
+  obtain ⟨-, -, -, -, -, -, -, ⟨-, heads⟩, ⟨-, previous⟩, -, -⟩ := key
+  exact HintBasesUnpacked.of_isNone heads previous
+
+theorem storage_try_push_inline_unpacked {s : scope_backend.Storage} {node : expr_ast.Node}
+    {leaf : Bool} {out : Option (Option U32) × scope_backend.Storage}
+    (call : scope_backend.Storage.try_push_inline s node leaf = Result.ok out) :
+    HintBasesUnpacked s.hints → HintBasesUnpacked out.2.hints :=
+  scope_key_hints_unpacked (try_push_inline_key call)
+
+theorem storage_push_node_slow_unpacked {s : scope_backend.Storage} {node : expr_ast.Node}
+    {leaf : Bool} {out : Option U32 × scope_backend.Storage}
+    (call : scope_backend.Storage.push_node_slow s node leaf = Result.ok out) :
+    HintBasesUnpacked s.hints → HintBasesUnpacked out.2.hints :=
+  scope_key_hints_unpacked (push_node_slow_key call)
+
 set_option maxHeartbeats 4000000 in
 private theorem storage_node_key {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}

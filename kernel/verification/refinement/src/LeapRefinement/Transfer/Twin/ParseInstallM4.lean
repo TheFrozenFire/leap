@@ -222,7 +222,7 @@ private theorem screen_copy_name_src {s : parse.Input} {n : U32}
   obtain ⟨_, hMid⟩ := body_prefix _ _ keyRun
   have legalMid := allReplies_suffix (hMid ▸ legal)
   obtain ⟨copy, midCopy, copyRun, run⟩ := body_bind_ok run
-  rw [parse.views.has_copy_component_src keys legalMid copyRun, bind_ok]
+  rw [parse.views.has_copy_component_src keys.base legalMid copyRun, bind_ok]
   by_cases hasCopy : copy = true
   · rw [ite_eq_left hasCopy]
     replace run := (body_dite_pos hasCopy).symm.trans run
