@@ -1723,10 +1723,20 @@ impl<C: Core> Elab<C> {
         }
         // Retain the instantiated body for consumers of the info tree.
         self.with_incremental_body(val, |me| me.with_body_info(&body, |me| {
-            let value = me.elab_ensuring(&body, Some(ty))?;
-            me.synthesize(Postpone::No)?;
-            Ok(me.m.instantiate_mvars(value))
+            me.with_public_def_view(|me| {
+                let value = me.elab_ensuring(&body, Some(ty))?;
+                me.synthesize(Postpone::No)?;
+                Ok(me.m.instantiate_mvars(value))
+            })
         }))
+    }
+
+    /// In an exporting scope, elaborate public headers and exposed bodies with only exposed definitions reducible.
+    pub(super) fn with_public_def_view<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let view = if self.module_file && self.exporting() { self.m.enter_public_view() } else { None };
+        let result = f(self);
+        self.m.leave_view(view);
+        result
     }
 
     /// `elabFunValues` checks the inferred type of a public definition elaborated in the private scope.
@@ -1802,13 +1812,15 @@ impl<C: Core> Elab<C> {
         let decl_name = self.decl_name;
         let header_ref = self.header_ref(decl);
         let short = [self.decl_short];
-        let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound_forbidding(&short, |me| me.elab_binders_ex_then(&binders, |me, xs| {
-            let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
-            let ty = me.elab_def_header_type(ty_stx.as_ref(), val)?;
-            me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
-            me.synthesize(Postpone::No)?;
-            Ok(((binder_ids, bfvars), ty))
-        })))))?;
+        let (((binder_ids, bfvars), ty), autos) = self.with_public_def_view(|me| {
+            me.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound_forbidding(&short, |me| me.elab_binders_ex_then(&binders, |me, xs| {
+                let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
+                let ty = me.elab_def_header_type(ty_stx.as_ref(), val)?;
+                me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
+                me.synthesize(Postpone::No)?;
+                Ok(((binder_ids, bfvars), ty))
+            })))))
+        })?;
         let mut ty = ty;
         let mut bfvars = self.add_auto_bound_inferring_names(autos, bfvars, std::slice::from_mut(&mut ty))?;
         let mut ty = self.m.instantiate_mvars(ty);

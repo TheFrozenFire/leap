@@ -854,18 +854,20 @@ impl<C: Core> Elab<C> {
         })
     }
     /// Lean's `setExporting`, which every exporting change of the elaborator goes through (`replace_exporting`,
-    /// `with_exporting`). In a `module` file the engine's view follows the flag (`Meta::set_exporting`): exporting,
-    /// a definition whose body is not exposed is seen as its axiom, as in Lean's exporting environment; otherwise the
-    /// declaration's view. So each site is one of:
-    /// - a stock `withExporting`/`withoutExporting` around elaboration, lookups or reduction: the work sees what
-    ///   stock's does;
-    /// - a read of the flag for a visibility decision (a private name, a declaration's export, an auxiliary's
-    ///   name): the flag is stock's;
+    /// `with_exporting`). In a `module` file the engine's view follows the flag in the public scope
+    /// (`Meta::set_exporting`): there, while exporting, a definition whose body is not exposed is seen as its axiom, as
+    /// in Lean's exporting environment. The public scope is entered where stock elaborates with exporting on: public
+    /// signatures (definition headers, axiom types, inductive types with their constructors and fields) and exposed
+    /// bodies (`with_public_def_view`), and native elaboration that Lean code calls (`options::with_core_rt`). Outside
+    /// it the flag decides visibility only, for work stock does where bodies unfold (proofs, bodies that are not
+    /// exposed, realizations, compilation). So each site is one of:
+    /// - a stock `withExporting`/`withoutExporting` around elaboration, lookups or reduction: in the public scope the
+    ///   view follows, outside it the work sees bodies as stock's does there;
+    /// - a read of the flag for a visibility decision (a private name, a declaration's export, an auxiliary's name);
     /// - the flag put back to a value saved from it.
-    /// Private constants stay in the view either way; name resolution rejects them in an exporting scope
-    /// (`resolve.rs`), as stock's exporting environment does not have them. The checkpoint fixtures
-    /// `exporting_scopes_hide_definitions` and `exporting_lean_callback` test the view in each kind of declaration
-    /// and through Lean code.
+    /// Private constants stay in every view; name resolution rejects them in an exporting scope (`resolve.rs`). The
+    /// checkpoint fixtures `exporting_scopes_hide_definitions` and `exporting_lean_callback` test the public scope's
+    /// reach, with controls where the body unfolds.
     pub fn set_exporting(&mut self, exporting: bool) {
         self.m.set_exporting(exporting);
     }

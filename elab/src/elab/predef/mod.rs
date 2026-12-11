@@ -195,6 +195,10 @@ impl<C: Core> Elab<C> {
     /// (when := …)` covers both), so in a `module` file the recursion of an exposed definition sees only exposed
     /// bodies.
     pub fn add_pre_definitions(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
+        self.with_public_def_view(|me| me.add_pre_definitions_core(preds))
+    }
+
+    fn add_pre_definitions_core(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
         // `elabMutualDef`'s `checkAllDeclNamesDistinct` on `MutualClosure.main`'s pre-definitions, `let rec`s and `where`
         // declarations included.
         self.check_all_decl_names_distinct(&preds)?;
