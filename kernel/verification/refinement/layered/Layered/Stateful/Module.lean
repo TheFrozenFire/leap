@@ -1610,6 +1610,7 @@ structure MVDefault (mv : parse.views.ModuleViews) : Prop where
   directEmpty : mv.direct_imports.val = []
   blocksEmpty : mv.installed_blocks.val = []
   partialEmpty : mv.partial_definitions.val = []
+  repeatedWF : BaseLenWF mv.repeated
 
 theorem mvDefault {mv : parse.views.ModuleViews}
     (h : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok mv) : MVDefault mv := by
@@ -1643,7 +1644,8 @@ theorem mvDefault {mv : parse.views.ModuleViews}
     (mapEmpty_default hm4).1, (mapEmpty_default hm4).2, copiesEmpty, copiesUndo, copyOfEmpty,
     copyOfUndo, localEmpty, mintedEmpty, hou, hob, hol, hoe, cur, baseDefaultFlat hb,
     baseDefaultLen hb, baseDefaultFlat hb2, baseDefaultLen hb2, baseDefaultLen hb1,
-    baseDefaultLen hb3, vecDefaultVal hv, vecDefaultVal hv1, vecDefaultVal hv2⟩
+    baseDefaultLen hb3, vecDefaultVal hv, vecDefaultVal hv1, vecDefaultVal hv2,
+    BaseLenWF.default hb4⟩
 
 /-! ### 4. `RepViews` at the root input -/
 
@@ -1854,7 +1856,8 @@ theorem repMarksM_new {threads : NonZeroUsize} {init : parse.Input}
     intro m hm
     cases hm
   refine ⟨?_, ⟨hnIdx, hlIdx, heIdx⟩, ?_, ?_, ?_, env_new_journaled he, ?_, ?_, ?_, ?_, ?_,
-    hd.ownersUndo, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, repMarksModel_init, ?_⟩
+    by simp [ModuleCodec.OwnerJournaled, hd.ownersUndo], hd.repeatedWF,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, repMarksModel_init, ?_⟩
   · intro i m hm
     simp at hm
   · rw [noTx]
@@ -2808,8 +2811,8 @@ theorem repMarksM_native_frame {s : parse.Input}
     {k k' : Model.KM} {g : RepGhost} {ctr : Nat} (prior : RepMarksM s k g ctr)
     (hmarks : g.marks = []) (hk : k'.toK = k.toK) :
     RepMarksM ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) k' g ctr := by
-  obtain ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, M1, N1, O1, P1, Q1, R1, S1, T1, U1, V1⟩ := prior
-  refine ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, ?_, N1, O1, P1, Q1, R1, S1, T1, ?_, ?_⟩
+  obtain ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, M1, N1, O1, P1, Q1, R1, S1, T1, U1, V1⟩ := prior
+  refine ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, ?_, N1, O1, P1, Q1, R1, S1, T1, ?_, ?_⟩
   · rw [hmarks]
     simp
   · rw [hk]
