@@ -187,6 +187,21 @@ theorem CommitSimPost.source {s : parse.Input} {k : Model.K} {m : SavedMark} {re
   obtain ⟨k', g', h1, h2, h3⟩ := h
   exact ⟨k', g', h1, h2, fun err he => ⟨(h3 err he).1, (h3 err he).2.1, (h3 err he).2.2.2⟩⟩
 
+/-! ### Reply states -/
+
+/-- Draws only grow along a reply derivation: every draw of the starting state is a draw of the final state. The
+`checkpoint_simP` proof uses it to carry freshness from the draw site back to the starting draws. -/
+theorem SimpleReplies.draws_sub {c : PureClosures} {o : Option InputId} {σ σ' : ReplyState}
+    {q : Cursor pureSignature} (h : SimpleReplies c o σ q σ') : ∀ p ∈ σ.draws, p ∈ σ'.draws := by
+  induction h using SimpleReplies.rec
+    (motive_1 := fun before _ after _ => ∀ p ∈ before.draws, p ∈ after.draws)
+  all_goals try intro p hp
+  all_goals first
+    | assumption
+    | exact List.mem_cons_of_mem _ (by assumption)
+    | rwa [‹FileStep _ _ _ _›.1]
+    | solve_by_elim
+
 /-! ### Milestone 3 and 4 simulations over pure runs -/
 
 /-- m1a §6, m3-inductive §1, end §1.3 (A): `declare_body_sim` for the public declare's body run on the generated
@@ -215,6 +230,34 @@ theorem flush_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
     FlushSimPost s k g ctr r s' :=
   flush_with_order_simP hrep hinv hσ hq hrun
 
+/-- A successful `checkpoint_after_flush` hands out the identity it was given. -/
+theorem checkpoint_after_flush_owner {s s' : parse.Input} {o : U64} {q rest : Cursor pureSignature}
+    {cp : parse.transaction.Checkpoint}
+    (h : (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s (some o)).eval
+      (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s (some o)).entry q =
+      Result.ok ((core.result.Result.Ok cp, s'), rest)) : cp.owner = o := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush.eq_body] at h
+  obtain ⟨x, hx, h⟩ := Leap.Host.PureRun.body_bind_lift_ok h
+  simp only [core.option.Option.ok_or] at hx
+  cases Result.ok_injective hx
+  obtain ⟨a, m1, hf1, h2⟩ :=
+    Leap.Host.PureRun.body_bind_ok (b := Leap.Host.Twin.Body.Kernel.term.Terms.freeze s.t) h
+  obtain ⟨⟨r1, e⟩, m2, hf2, h3⟩ := Leap.Host.PureRun.body_bind_ok h2
+  obtain ⟨hv, -⟩ := Leap.Host.PureRun.body_lift_ok h3
+  cases r1 with
+  | Err err => simp at hv
+  | Ok val1 =>
+  simp at hv
+  obtain ⟨_, -, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+  obtain ⟨_, -, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+  obtain ⟨_, -, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+  obtain ⟨⟨_, _⟩, -, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+  obtain ⟨⟨_, _⟩, -, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+  obtain ⟨_, -, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+  obtain ⟨_, -, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+  simp only [Result.ok.injEq, Prod.mk.injEq, core.result.Result.Ok.injEq] at hv
+  rw [← hv.1]
+
 /-- rep §2, end §1.3 (A): `checkpoint_sim` for the checkpoint body's run on replies that obey the simple host's rules
 from a state without outstanding handles. The input's counter is zero or bounded by one of its draws (`hctr`); a
 successful checkpoint's owner is the identity drawn in this run, fresh for the starting draws, so it exceeds the
@@ -230,7 +273,99 @@ theorem checkpoint_simP {iid : InputId} {used rest : Cursor pureSignature} {σ �
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint s) used rest (r, s')) :
     CheckpointSimPost s k g ctr tid r s' ∧
       ∀ cp, r = .Ok cp → FreshDraw σ.draws iid cp.owner ∧ (iid, cp.owner) ∈ σ'.draws := by
-  sorry
+  obtain ⟨⟨r1, s1⟩, u₁, u₂, rfl, hfl, hcont⟩ := BodyRun.bind hrun
+  obtain ⟨σ₁, hq₁, hq₂⟩ := SimpleReplies.split hq
+  have hsub₁ := SimpleReplies.draws_sub hq₁
+  have hsub₂ := SimpleReplies.draws_sub hq₂
+  obtain ⟨k₁, g₁, hstep₁, hext₁, hok₁, herr₁⟩ := flush_simP hrep hinv hσ hq₁ hfl
+  cases r1 with
+  | Err e =>
+    unfold BodyRun at hcont
+    change (Body.lift (σ := Leap.Host.Twin.signature) (Result.ok (core.result.Result.Err e, s1))).eval
+      (Body.lift (σ := Leap.Host.Twin.signature) (Result.ok (core.result.Result.Err e, s1))).entry (u₂ ++ rest) =
+      Result.ok ((r, s'), rest) at hcont
+    obtain ⟨hv, -⟩ := Leap.Host.PureRun.body_lift_ok hcont
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hv).symm
+    obtain ⟨hk₁, hmarks, hfail⟩ := herr₁ e rfl
+    subst hk₁
+    refine ⟨⟨{ k with failed := true }, g₁, hext₁, ?_, ?_⟩, ?_⟩
+    · intro cp h; simp at h
+    · intro err _
+      exact ⟨Model.Step.refusedInFlush .checkpoint (Or.inr (Or.inl rfl)), hmarks,
+        fun h => by simp at h, fun _ => hfail⟩
+    · intro cp h; simp at h
+  | Ok u =>
+    obtain ⟨hk₁, hg₁, hext₁', hjobs, hrep₁⟩ := hok₁ rfl
+    subst hk₁
+    subst g₁
+    have hfOK : k.FlushOK := by cases hstep₁; assumption
+    have hnf : k.failed = false := hrep.2.1
+    unfold BodyRun at hcont
+    change ((Body.lift (σ := Leap.Host.Twin.signature) parse.transaction.CHECKPOINTS).bind fun a =>
+      (Body.read (σ := Leap.Host.Twin.signature) Leap.Statement.PureSite.nextCheckpoint a).bind fun a =>
+        Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s1 a).eval
+      ((Body.lift (σ := Leap.Host.Twin.signature) parse.transaction.CHECKPOINTS).bind fun a =>
+      (Body.read (σ := Leap.Host.Twin.signature) Leap.Statement.PureSite.nextCheckpoint a).bind fun a =>
+        Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s1 a).entry (u₂ ++ rest) =
+      Result.ok ((r, s'), rest) at hcont
+    obtain ⟨a₂, -, hc₁⟩ := Leap.Host.PureRun.body_bind_lift_ok hcont
+    obtain ⟨a₃, mid, hread, hc₂⟩ := Leap.Host.PureRun.body_bind_ok hc₁
+    obtain ⟨t, hcur⟩ := Leap.Host.PureRun.body_read_ok hread
+    obtain ⟨u₃, rfl⟩ := Leap.Host.PureRun.body_prefix _ _ hc₂
+    have hu₂ : u₂ = ⟨Leap.Statement.PureSite.nextCheckpoint, a₂, a₃, t⟩ :: u₃ := by
+      have := hcur
+      rw [← List.cons_append] at this
+      exact List.append_cancel_right this
+    subst hu₂
+    cases hq₂ with
+    | cons hr hq₃ =>
+    have hsub₃ := SimpleReplies.draws_sub hq₃
+    have hlegal := SimpleReplies.allLegal hq₃
+    have hat : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s1 a₃) u₃ =
+        Result.ok (r, s') := BodyRun.bodyAt (rest := rest) hc₂
+    cases r with
+    | Err err =>
+      obtain ⟨hrep', hext₂⟩ := rep_checkpoint_after_flush_errP hrep₁ hjobs hlegal hat
+      refine ⟨⟨k.flushed, g, hext₁.trans hext₂, ?_, ?_⟩, ?_⟩
+      · intro cp h; simp at h
+      · intro err' _
+        exact ⟨Model.Step.refusedAfter .checkpoint (Or.inr rfl) hnf hfOK, rfl, fun _ => hrep',
+          fun h => by simp [Model.K.flushed, hnf] at h⟩
+      · intro cp h; simp at h
+    | Ok cp =>
+      cases hr with
+      | drawNone =>
+        exfalso
+        rw [Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush.eq_body] at hc₂
+        obtain ⟨x, hx, hc₃⟩ := Leap.Host.PureRun.body_bind_lift_ok hc₂
+        simp only [core.option.Option.ok_or] at hx
+        cases Result.ok_injective hx
+        dsimp only at hc₃
+        obtain ⟨hv, -⟩ := body_lift_ok' hc₃
+        obtain ⟨e1, -, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+        simp at hv
+      | @drawSome _ _ o _ _ hi hfresh =>
+        cases hi
+        have hfresh₀ : FreshDraw σ.draws iid o :=
+          ⟨hfresh.1, fun p hp => hfresh.2.1 p (hsub₁ p hp), fun p hp => hfresh.2.2 p (hsub₁ p hp)⟩
+        have hlt : ctr < o.val := by
+          rcases hctr with h0 | ⟨v, hv, hle⟩
+          · rw [h0]; exact hfresh₀.1
+          · exact Nat.lt_of_le_of_lt hle (hfresh₀.2.2 _ hv rfl)
+        have hcpo : cp.owner = o := checkpoint_after_flush_owner hc₂
+        obtain ⟨e0, -, hrep', hext₂, hext₂'⟩ :=
+          rep_checkpoint_okP (tid := tid) hrep₁ hjobs (hcpo ▸ hlt) hlegal hat
+        subst hcpo
+        refine ⟨⟨{ k.flushed with marks := k.entries.length :: k.marks },
+          { g with marks := ⟨s', cp, tid, e0, g.rows⟩ :: g.marks }, hext₁.trans hext₂, ?_, ?_⟩, ?_⟩
+        · intro cp' h
+          cases h
+          exact ⟨e0, by simp [Model.K.flushed], rfl, Model.Step.checkpoint hnf hfOK, hext₂'.trans hext₁',
+            by simpa [Model.K.flushed] using hrep'⟩
+        · intro err h; simp at h
+        · intro cp' h
+          cases h
+          exact ⟨hfresh₀, hsub₃ _ (List.mem_cons_self ..)⟩
 
 /-- rep §2, end §1.3 (A): `commit_checkpoint_owned_sim` for the commit body's run on replies that obey the simple
 host's rules from a state without outstanding handles. -/
@@ -475,21 +610,6 @@ theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignat
     · intro err hr
       cases hr
       exact herr _ rfl
-
-/-! ### Reply states -/
-
-/-- Draws only grow along a reply derivation: every draw of the starting state is a draw of the final state. The
-`checkpoint_simP` proof uses it to carry freshness from the draw site back to the starting draws. -/
-theorem SimpleReplies.draws_sub {c : PureClosures} {o : Option InputId} {σ σ' : ReplyState}
-    {q : Cursor pureSignature} (h : SimpleReplies c o σ q σ') : ∀ p ∈ σ.draws, p ∈ σ'.draws := by
-  induction h using SimpleReplies.rec
-    (motive_1 := fun before _ after _ => ∀ p ∈ before.draws, p ∈ after.draws)
-  all_goals try intro p hp
-  all_goals first
-    | assumption
-    | exact List.mem_cons_of_mem _ (by assumption)
-    | rwa [‹FileStep _ _ _ _›.1]
-    | solve_by_elim
 
 /-! ### The per-call steps -/
 

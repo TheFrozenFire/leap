@@ -68,6 +68,16 @@ theorem BodyRun.bind {α β : Type} {b : Body pureSignature α} {g : α → Body
   · unfold BodyRun; rw [List.append_assoc] at h1; exact h1
   · unfold BodyRun; exact h2
 
+/-- `body_lift_ok` for a lifted step whose entry frame has been reduced to `()`. -/
+theorem body_lift_ok' {α : Type} {v : Result α} {q rest : Cursor pureSignature} {a : α}
+    (h : (Body.lift (σ := pureSignature) v).eval () q = Result.ok (a, rest)) : v = Result.ok a ∧ rest = q :=
+  Leap.Host.PureRun.body_lift_ok h
+
+/-- A body run that leaves `rest` unread runs the same on the consumed replies alone. -/
+theorem BodyRun.bodyAt {α : Type} {b : Body pureSignature α} {used rest : Cursor pureSignature} {a : α}
+    (h : BodyRun b used rest a) : bodyAt b used = Result.ok a := by
+  sorry
+
 /-- A run of a body followed by a lifted step: the body consumes all the replies, and the lifted step maps its value. -/
 theorem BodyRun.bind_lift {α β : Type} {b : Body pureSignature α} {f : α → Result β}
     {used rest : Cursor pureSignature} {a : β}
