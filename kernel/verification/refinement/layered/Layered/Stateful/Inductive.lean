@@ -2624,7 +2624,11 @@ private theorem discard_decls_name_arenas {ev ev' : env.Environment} {saved : en
     cases Result.ok_injective h
     exact ⟨rfl, rfl⟩
 
-/-- m3-inductive §1.5: an auxiliary refusal commits the inner journal and restores the outer failure flag. -/
+/-- m3-inductive §1.5: an auxiliary refusal commits the inner journal and restores the outer failure flag. Conditional
+on `hfresh`, the freshness of the expanded block's names, which no route supplies in general (a declaration named under
+`_nested` can be installed, and the auxiliary constructor names are not looked up): the refusal frame of
+`generate_nested` is proved from a form without it, taking the collisions from `insert_arc`'s refusal of a duplicate on
+the successful prefix of insertions. -/
 theorem with_saved_decls_gen_aux_reply_refused {s₀ s s' : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
