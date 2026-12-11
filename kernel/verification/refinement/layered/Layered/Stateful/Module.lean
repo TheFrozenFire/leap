@@ -4705,6 +4705,7 @@ private theorem writerStoreOfPacked {s : parse.Input} {rows : U32 → Option env
     strsBound := store.strsLe.trans store.packedBound
     levelsPos := h.terms.levelsPos
     levelsBound := h.bounded.levels
+    levelsWF := term.levelsWF
     namesPos := namesWF.some_lt nameRoot
     namesBound := h.bounded.names
     namesLenEq := nameLength

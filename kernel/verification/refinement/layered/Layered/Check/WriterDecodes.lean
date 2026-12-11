@@ -811,6 +811,7 @@ structure WriterStoreOK (input : parse.Input) : Prop where
   strsBound : arenaLen input.t.scope.strs ≤ U32.max
   levelsPos : 0 < arenaLen input.t.u.levels
   levelsBound : arenaLen input.t.u.levels ≤ Usize.max
+  levelsWF : Leap.Refinement.Terms.ArenaWF input.t.u.levels
   namesPos : 0 < arenaLen input.env.names
   namesBound : arenaLen input.env.names ≤ Usize.max
   namesLenEq : arenaLen input.env.names = arenaLen input.env.name_keys
