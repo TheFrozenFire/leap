@@ -2447,4 +2447,236 @@ theorem rewind_loop_hints_spec (sc : scope_backend.StorageCheckpoint) (keep : Us
     have hminEq : min id.val sc.packed.val = id.val := Nat.min_eq_left hle
     exact ⟨hfh, huh, hfp, hup, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, hminEq.symm ▸ hmaps⟩
 
+/-! ### 5. Preservation of `hints`/`base_len` across push helpers and `Storage::node` -/
+
+/-- A write leaves `hints` and `base_len` untouched. -/
+def KeepsHints (s s' : scope_backend.Storage) : Prop :=
+  s'.hints = s.hints ∧ s'.base_len = s.base_len
+
+theorem KeepsHints.refl (s : scope_backend.Storage) : KeepsHints s s := ⟨rfl, rfl⟩
+
+theorem KeepsHints.trans {a b c : scope_backend.Storage} (h1 : KeepsHints a b) (h2 : KeepsHints b c) :
+    KeepsHints a c := ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
+
+theorem record_free_bound_hints {s s' : scope_backend.Storage} {index free : U32}
+    (h : scope_backend.Storage.record_free_bound s index free = ok s') : KeepsHints s s' := by
+  unfold scope_backend.Storage.record_free_bound at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact KeepsHints.refl _)
+    | (unfold scope_backend.Storage.record_free_bound_grow at h
+       unwind h
+       all_goals (cases Result.ok_injective h; exact KeepsHints.refl _))
+
+theorem free_variable_hints {s s' : scope_backend.Storage} {var : U32} {o : Option U32}
+    (h : scope_backend.Storage.free_variable s var = ok (o, s')) : KeepsHints s s' := by
+  unfold scope_backend.Storage.free_variable at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact KeepsHints.refl _)
+    | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+       first
+         | exact KeepsHints.refl _
+         | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩))
+
+set_option maxHeartbeats 8000000 in
+-- `wind` splits the inline push cases of `push_binary_inline` in one step.
+theorem push_binary_inline_hints {sc s' : scope_backend.Storage}
+    {kind : scope_backend.PackedKind} {binder : Bool} {a b : U32} {o : Option (Option U32)}
+    (h : scope_backend.Storage.push_binary_inline sc kind binder a b = ok (o, s')) : KeepsHints sc s' := by
+  unfold scope_backend.Storage.push_binary_inline at h
+  unwind h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  cases st with
+  | inl t =>
+    wind h
+    all_goals
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      first
+        | exact KeepsHints.refl _
+        | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩)
+  | inr p =>
+    simp only at h
+    cases Result.ok_injective h
+    wind hst
+    all_goals try (cases Result.ok_injective hst; done)
+    all_goals
+      have h2 := Sum.inr.inj (Result.ok_injective hst)
+      cases h2
+      first
+        | exact KeepsHints.refl _
+        | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩)
+
+set_option maxHeartbeats 8000000 in
+-- `wind` splits the inline push cases of `try_push_inline` in one step.
+theorem try_push_inline_hints {sc s' : scope_backend.Storage}
+    {node : expr_ast.Node} {leaf : Bool} {o : Option (Option U32)}
+    (h : scope_backend.Storage.try_push_inline sc node leaf = ok (o, s')) : KeepsHints sc s' := by
+  unfold scope_backend.Storage.try_push_inline at h
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  cases st with
+  | inl pn =>
+    cases node with
+    | App x y | Lam x y | Pi x y =>
+      obtain ⟨⟨o0, s1⟩, -, hst⟩ := bind_eq_ok hst
+      cases Result.ok_injective hst
+    | _ =>
+      wind hst
+      all_goals try (cases Result.ok_injective hst; done)
+      all_goals
+        have hpn := Sum.inl.inj (Result.ok_injective hst)
+        subst hpn
+        wind h
+        all_goals
+          obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          first
+            | exact KeepsHints.refl _
+            | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩)
+  | inr p =>
+    simp only at h
+    cases Result.ok_injective h
+    cases node with
+    | App x y | Lam x y | Pi x y =>
+      obtain ⟨⟨o0, s1⟩, hb, hst⟩ := bind_eq_ok hst
+      cases Sum.inr.inj (Result.ok_injective hst)
+      exact push_binary_inline_hints hb
+    | _ =>
+      wind hst
+      all_goals try (cases Result.ok_injective hst; done)
+      all_goals
+        have h2 := Sum.inr.inj (Result.ok_injective hst)
+        cases h2
+        first
+          | exact KeepsHints.refl _
+          | (have hk := record_free_bound_hints ‹_›; exact ⟨hk.1, hk.2⟩)
+
+theorem pack_and_push_hints {sc s' : scope_backend.Storage} {node : expr_ast.Node}
+    {mt : scope_backend.Meta} {o : Option U32}
+    (h : scope_backend.Storage.pack_and_push sc node mt = ok (o, s')) : KeepsHints sc s' := by
+  unfold scope_backend.Storage.pack_and_push at h
+  obtain ⟨len, -, h⟩ := bind_eq_ok h
+  obtain ⟨o0, -, h⟩ := bind_eq_ok h
+  cases o0 with
+  | none => cases Result.ok_injective h; exact KeepsHints.refl _
+  | some val =>
+    dsimp only at h
+    obtain ⟨st, hst, h⟩ := bind_eq_ok h
+    cases st with
+    | inr p =>
+      cases Result.ok_injective h
+      cases node <;> simp only [lift, bind_ok] at hst <;> unwind hst <;>
+        first | (cases Result.ok_injective hst; exact KeepsHints.refl _) | skip
+    | inl t =>
+      obtain ⟨index, kind, a, b, pe, pl, pn, ps⟩ := t
+      dsimp only at h
+      obtain ⟨extra1, -, h⟩ := bind_eq_ok h
+      obtain ⟨la1, -, h⟩ := bind_eq_ok h
+      obtain ⟨nats1, -, h⟩ := bind_eq_ok h
+      obtain ⟨strs1, -, h⟩ := bind_eq_ok h
+      obtain ⟨o1, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨u1, wm1⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨flags, -, h⟩ := bind_eq_ok h
+      obtain ⟨rng, -, h⟩ := bind_eq_ok h
+      obtain ⟨packed1, -, h⟩ := bind_eq_ok h
+      obtain ⟨fb1, -, h⟩ := bind_eq_ok h
+      rcases ite_ok h with ⟨-, h⟩ | ⟨-, h⟩
+      · obtain ⟨self1, hrec, h⟩ := bind_eq_ok h
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact record_free_bound_hints hrec
+      · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact KeepsHints.refl _
+
+theorem push_node_slow_hints {sc s' : scope_backend.Storage} {node : expr_ast.Node}
+    {leaf : Bool} {o : Option U32}
+    (h : scope_backend.Storage.push_node_slow sc node leaf = ok (o, s')) : KeepsHints sc s' := by
+  unfold scope_backend.Storage.push_node_slow at h
+  obtain ⟨om, -, h⟩ := bind_eq_ok h
+  cases om with
+  | none => cases Result.ok_injective h; exact KeepsHints.refl _
+  | some mt => exact pack_and_push_hints h
+
+theorem storage_node_hints {sc s' : scope_backend.Storage} {node : expr_ast.Node}
+    {leaf uh : Bool} {i : U32} (hwf : TermStoreWF sc) (hh : HintChainsOK sc)
+    (h : scope_backend.Storage.node sc node leaf uh = ok (some i, s')) :
+    HintChainsOK s' := by
+  unfold scope_backend.Storage.node at h
+  split at h
+  · obtain ⟨hwf', hx, -, hnew⟩ := free_variable_spec hwf h
+    have hk := free_variable_hints h
+    have hlen : termLen sc ≤ termLen s' :=
+      arenaLen_le_of_extends_wf hwf.packed hwf'.packed hx.packed
+    exact hh.of_arenas_extend hwf' hx hlen hk.1 hk.2
+  · obtain ⟨len, -, h⟩ := bind_eq_ok h
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨hash, hhash, h⟩ := bind_eq_ok h
+      obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+      cases sm with
+      | inr p =>
+        cases Result.ok_injective h
+        rcases ite_ok hsm with ⟨-, hsm⟩ | ⟨-, hsm⟩
+        · obtain ⟨ib, -, hsm⟩ := bind_eq_ok hsm
+          obtain ⟨o, -, hsm⟩ := bind_eq_ok hsm
+          cases o with
+          | none => cases Result.ok_injective hsm
+          | some id => cases Sum.inr.inj (Result.ok_injective hsm); exact hh
+        · cases Result.ok_injective hsm
+      | inl _ =>
+        dsimp only at h
+        obtain ⟨⟨o, self1⟩, hti, h⟩ := bind_eq_ok h
+        have hp := try_push_inline_spec hwf hti
+        have hkh1 := try_push_inline_hints hti
+        obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+        have htail : ∀ {self2 : scope_backend.Storage} {val : U32},
+            TermStoreWF self2 → TermArenasExtend sc self2 → Found self2 node val →
+            termLen self2 = termLen sc + 1 → val.val = termLen sc → KeepsHints sc self2 →
+            (if uh = true then
+              do
+              let i1 ← lift (UScalar.cast .U32 hash)
+              let th ← scope_backend.TermHints.insert self2.hints i1 val
+              ok (some val, { self2 with hints := th })
+            else ok (some val, self2)) = ok (some i, s') → HintChainsOK s' := by
+          intro self2 val hwf2 hx2 hf2 hlen2 hval2 hkh2 h
+          split at h
+          · rename_i huh
+            subst huh
+            simp only [↓reduceIte] at hhash
+            simp only [lift, bind_ok] at h
+            obtain ⟨th, hins, h⟩ := bind_eq_ok h
+            obtain ⟨hi, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            cases Option.some.inj hi
+            obtain ⟨old, hcell, hsame⟩ := hf2
+            have hfpNew := fingerprint_packed_eq_node hwf2 hcell hsame hhash
+            exact hh.of_insert hwf2 hx2 (by omega) (by omega) hkh2.1 hkh2.2 hfpNew rfl hins rfl
+          · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact hh.of_arenas_extend hwf2 hx2 (by omega) hkh2.1 hkh2.2
+        cases o with
+        | none =>
+          cases (hp : self1 = sc)
+          obtain ⟨⟨o1, self2⟩, hslow, hs1⟩ := bind_eq_ok hs1
+          cases o1 with
+          | none =>
+            cases Result.ok_injective hs1
+            cases (Prod.mk.inj (Result.ok_injective h)).1
+          | some val =>
+            cases Result.ok_injective hs1
+            have hkh2 := push_node_slow_hints hslow
+            unfold scope_backend.Storage.push_node_slow at hslow
+            obtain ⟨om, -, hslow⟩ := bind_eq_ok hslow
+            cases om with
+            | none => cases (Prod.mk.inj (Result.ok_injective hslow)).1
+            | some mt =>
+              obtain ⟨hwf2, hx2, hf2, hlen2, hval2, -⟩ := pack_and_push_spec hwf hslow
+              exact htail hwf2 hx2 hf2 hlen2 hval2 hkh2 h
+        | some res =>
+          cases res with
+          | none =>
+            cases Result.ok_injective hs1
+            cases (Prod.mk.inj (Result.ok_injective h)).1
+          | some val =>
+            cases Result.ok_injective hs1
+            obtain ⟨hwf2, hx2, hf2, hlen2, hval2, -⟩ := hp
+            exact htail hwf2 hx2 hf2 hlen2 hval2 hkh1 h
+    · cases (Prod.mk.inj (Result.ok_injective h)).1
+
 end Layered.Terms

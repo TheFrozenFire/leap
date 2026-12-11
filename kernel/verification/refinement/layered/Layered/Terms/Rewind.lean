@@ -413,4 +413,227 @@ theorem storage_rewind_post {s s' : scope_backend.Storage} {cp : scope_backend.S
         · cases Result.ok_injective hs1x
     · cases Result.ok_injective hsres
 
+private theorem clear_all_if_above_false {th th' : scope_backend.TermHints} {cp : Usize}
+    (h : scope_backend.TermHints.clear_all_if_above th cp = .ok (false, th')) :
+    th' = th := by
+  unfold scope_backend.TermHints.clear_all_if_above at h
+  by_cases hp : th.private = true
+  · simp only [hp, ↓reduceIte] at h
+    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+  · simp only [hp, ↓reduceIte] at h
+    obtain ⟨b1, -, h⟩ := bind_eq_ok h
+    cases b1 with
+    | true =>
+      simp only [↓reduceIte] at h
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b2, -, h⟩ := bind_eq_ok h
+      cases b2 with
+      | true =>
+        simp only [↓reduceIte] at h
+        exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
+        by_cases hlt : UScalar.cast .Usize th.min_id < cp
+        · simp only [hlt, ↓reduceIte] at h
+          exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+        · simp only [hlt, ↓reduceIte] at h
+          by_cases hne : (th.min_id != core.num.U32.MAX) = true
+          · simp only [hne, ↓reduceIte] at h
+            obtain ⟨_, -, h⟩ := bind_eq_ok h
+            obtain ⟨_, -, h⟩ := bind_eq_ok h
+            cases (Prod.mk.inj (Result.ok_injective h)).1
+          · simp only [hne, ↓reduceIte] at h
+            cases (Prod.mk.inj (Result.ok_injective h)).1
+
+/-- A successful `Storage::rewind` preserves `HintChainsOK` whenever the rewound store `s'`
+reads the prefix `s₀` (`termLen s' = cp.packed.val`, `TermArenasExtend s' s`, and every cell below
+`cp.packed.val` decodes in `s'`). -/
+theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
+    (hc : HintChainsOK s) (hw : TermStoreWF s) (hw' : TermStoreWF s')
+    (hx : TermArenasExtend s' s) (hlen' : termLen s' = cp.packed.val)
+    (hcpLe : cp.packed.val ≤ termLen s) (hbl : s.base_len.val ≤ cp.packed.val)
+    (hdec' : ∀ i : U32, i.val < termLen s' → ∃ nd, termCell s' i.val = some nd)
+    (h : scope_backend.Storage.rewind s cp = .ok (true, s')) :
+    HintChainsOK s' := by
+  have hfpBack : ∀ x w, x.val < cp.packed.val →
+      scope_backend.Storage.fingerprint_packed s x = ok w →
+      scope_backend.Storage.fingerprint_packed s' x = ok w := by
+    intro x w hxlt hfp
+    obtain ⟨nd, hnd⟩ := hdec' x (by omega)
+    exact fingerprint_packed_back_of_prefix hw' hx hnd hfp
+  unfold scope_backend.Storage.rewind at h
+  obtain ⟨c, -, h⟩ := bind_eq_ok h
+  obtain ⟨c1, -, h⟩ := bind_eq_ok h
+  obtain ⟨c2, -, h⟩ := bind_eq_ok h
+  obtain ⟨v, -, h⟩ := bind_eq_ok h
+  obtain ⟨keep, -, h⟩ := bind_eq_ok h
+  obtain ⟨ct0, -, h⟩ := bind_eq_ok h
+  cases ct0
+  case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
+  simp only [↓reduceIte] at h
+  obtain ⟨ct1, -, h⟩ := bind_eq_ok h
+  cases ct1
+  case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
+  simp only [↓reduceIte] at h
+  obtain ⟨ct2, -, h⟩ := bind_eq_ok h
+  cases ct2
+  case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
+  simp only [↓reduceIte] at h
+  obtain ⟨ct3, -, h⟩ := bind_eq_ok h
+  cases ct3
+  case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
+  simp only [↓reduceIte] at h
+  obtain ⟨ct4, -, h⟩ := bind_eq_ok h
+  cases ct4
+  case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
+  simp only [↓reduceIte] at h
+  obtain ⟨ct5, -, h⟩ := bind_eq_ok h
+  cases ct5
+  case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
+  simp only [↓reduceIte] at h
+  obtain ⟨ct6, -, h⟩ := bind_eq_ok h
+  cases ct6
+  case false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases (Prod.mk.inj (Result.ok_injective h)).1
+  simp only [↓reduceIte] at h
+  obtain ⟨sres, hsres, h⟩ := bind_eq_ok h
+  rcases sres with _ | p
+  · dsimp only at h
+    obtain ⟨⟨b7, th⟩, hclr, h⟩ := bind_eq_ok h
+    obtain ⟨s1r, hs1r, h⟩ := bind_eq_ok h
+    rcases s1r with th1 | p
+    · dsimp only at h
+      obtain ⟨⟨v1, ib⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨b8, a⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨a1, a2, a3, a4, a5, a6, ok1⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨c3, -, h⟩ := bind_eq_ok h
+      obtain ⟨-, hs'Eq⟩ := Prod.mk.inj (Result.ok_injective h)
+      have hHintsEq : s'.hints = th1 := by rw [← hs'Eq]
+      have hBaseEq : s'.base_len = s.base_len := by rw [← hs'Eq]
+      cases b7 with
+      | true =>
+        simp only [↓reduceIte] at hs1r
+        have hth1 : th1 = th := Sum.inl.inj (Result.ok_injective hs1r).symm
+        subst hth1
+        obtain ⟨hfH, huH, hfP, huP, -, hbl0, hlu⟩ := clear_all_if_above_spec hc hclr
+        exact {
+          headsFlat := hHintsEq ▸ hfH
+          headsUndo := hHintsEq ▸ huH
+          prevFlat := hHintsEq ▸ hfP
+          prevUndo := hHintsEq ▸ huP
+          maps := by
+            rw [hHintsEq]
+            exact (HintMapsOK.empty (termLen s') _ th.min_id).congr rfl (fun _ _ _ hf => hf) le_rfl
+              (fun k => (hlu k).1) (fun k => (hlu k).2)
+          baseChains := fun hpos => by rw [hBaseEq] at hpos; omega
+        }
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1r
+        have hthEq : th = s.hints := clear_all_if_above_false hclr
+        subst hthEq
+        obtain ⟨id0, hid0, hs1r⟩ := bind_eq_ok hs1r
+        have hid0v : id0.val = termLen s := arena_len_of_bounded hw.packed.bounded hid0
+        obtain ⟨s2, hs2, hs1r⟩ := bind_eq_ok hs1r
+        cases s2 with
+        | inl s3 =>
+          have e := Result.ok_injective hs1r
+          injection e with e
+        | inr s3 =>
+          have hth1 : th1 = s3.hints := Sum.inl.inj (Result.ok_injective hs1r).symm
+          subst hth1
+          have hmaps0 : HintMapsOK id0.val
+              (fun h w => scope_backend.Storage.fingerprint_packed
+                { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v } h = ok w)
+              s.hints.min_id (internerLookup s.hints.heads) (internerLookup s.hints.previous) := by
+            rw [hid0v]
+            exact hc.maps
+          have hbound : termLen { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v } ≤ U32.max := by
+            show arenaLen s.packed ≤ U32.max
+            exact hw.packedBound
+          obtain ⟨hfH, huH, hfP, huP, hmin, hpriv, hprH, hprP, hbH, hbP, hmaps⟩ :=
+            rewind_loop_hints_spec cp keep
+              { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v }
+              id0 s3 (by show id0.val ≤ arenaLen s.packed; omega) hbound
+              hc.headsFlat hc.headsUndo hc.prevFlat hc.prevUndo hmaps0 hs2
+          have hminEq : min id0.val cp.packed.val = termLen s' := by omega
+          exact {
+            headsFlat := hHintsEq ▸ hfH
+            headsUndo := hHintsEq ▸ huH
+            prevFlat := hHintsEq ▸ hfP
+            prevUndo := hHintsEq ▸ huP
+            maps := by
+              rw [hHintsEq]
+              exact hmaps.mono (by omega) (fun x w hxlt hfp => hfpBack x w (by omega) hfp) le_rfl
+            baseChains := fun hpos => by
+              rw [hBaseEq] at hpos ⊢
+              rw [hHintsEq]
+              obtain ⟨q1, q2, q3, hmb⟩ := hc.baseChains hpos
+              refine ⟨hpriv.trans q1, hprH.trans q2, hprP.trans q3, ?_⟩
+              rw [hbH q2, hbP q3, hmin]
+              exact hmb.mono le_rfl (fun x w hxlt hfp => hfpBack x w (by omega) hfp) le_rfl
+          }
+    · split at hs1r
+      · cases Result.ok_injective hs1r
+      · obtain ⟨_, -, hs1r⟩ := bind_eq_ok hs1r
+        obtain ⟨s2, -, hs1r⟩ := bind_eq_ok hs1r
+        rcases s2 with s3 | s3
+        · have e := Result.ok_injective hs1r
+          injection e with e
+          subst e
+          cases (Prod.mk.inj (Result.ok_injective h)).1
+        · cases Result.ok_injective hs1r
+  · have hp := Result.ok_injective h
+    subst hp
+    split at hsres
+    · rename_i hpos
+      have hpos' : s.base_len.val > 0 := hpos
+      obtain ⟨s1x, hs1x, hsres⟩ := bind_eq_ok hsres
+      rcases s1x with _ | q
+      · cases Result.ok_injective hsres
+      · have hq := Result.ok_injective hsres
+        injection hq with hq
+        subst hq
+        split at hs1x
+        · rename_i hcpeq
+          obtain ⟨ib, -, hs1x⟩ := bind_eq_ok hs1x
+          split at hs1x
+          · obtain ⟨v1, -, hs1x⟩ := bind_eq_ok hs1x
+            obtain ⟨⟨b7, a⟩, -, hs1x⟩ := bind_eq_ok hs1x
+            obtain ⟨⟨a1, a2, a3, a4, a5, a6, ok1⟩, -, hs1x⟩ := bind_eq_ok hs1x
+            obtain ⟨i1, hi1, hs1x⟩ := bind_eq_ok hs1x
+            obtain ⟨i2, hi2, hs1x⟩ := bind_eq_ok hs1x
+            obtain ⟨c3, -, hs1x⟩ := bind_eq_ok hs1x
+            have hfin := Result.ok_injective hs1x
+            injection hfin with hfin
+            obtain ⟨-, hs'Eq⟩ := Prod.mk.inj hfin
+            obtain ⟨hb1, hp1, -, hlu1⟩ := interner_clear_local_spec hi1
+            obtain ⟨hb2, hp2, -, hlu2⟩ := interner_clear_local_spec hi2
+            obtain ⟨q1, q2, q3, hmb⟩ := hc.baseChains hpos'
+            have hHintsH : s'.hints.heads = i1 := by rw [← hs'Eq]
+            have hHintsP : s'.hints.previous = i2 := by rw [← hs'Eq]
+            have hHintsMin : s'.hints.min_id = s.hints.min_id := by rw [← hs'Eq]
+            have hHintsPriv : s'.hints.private = s.hints.private := by rw [← hs'Eq]
+            have hBaseEq : s'.base_len = s.base_len := by rw [← hs'Eq]
+            have hmb' : HintMapsOK s.base_len.val
+                (fun h w => scope_backend.Storage.fingerprint_packed s' h = ok w)
+                s.hints.min_id (fun k => s.hints.heads.base.local.contents.lookup k)
+                (fun k => s.hints.previous.base.local.contents.lookup k) :=
+              hmb.mono le_rfl (fun x w hxlt hfp => hfpBack x w (by rw [hcpeq]; exact hxlt) hfp) le_rfl
+            exact {
+              headsFlat := by rw [hHintsH, hb1]; exact hc.headsFlat
+              headsUndo := by rw [hHintsH, hb1]; exact hc.headsUndo
+              prevFlat := by rw [hHintsP, hb2]; exact hc.prevFlat
+              prevUndo := by rw [hHintsP, hb2]; exact hc.prevUndo
+              maps := by
+                rw [hHintsH, hHintsP, hHintsMin, hlen', hcpeq]
+                exact hmb'.congr rfl (fun _ _ _ hf => hf) le_rfl hlu1 hlu2
+              baseChains := fun _ => by
+                rw [hHintsPriv, hHintsH, hHintsP, hHintsMin, hBaseEq, hb1, hb2, hp1, hp2]
+                exact ⟨q1, q2, q3, hmb'⟩
+            }
+          · cases Result.ok_injective hs1x
+        · cases Result.ok_injective hs1x
+    · cases Result.ok_injective hsres
+
 end Layered.Terms

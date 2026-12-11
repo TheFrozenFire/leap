@@ -3437,7 +3437,7 @@ private theorem thawedStore {f : snapshot.thaw.Frozen} {k : Model.KM} {s₀ : pa
     {sc : scope_backend.Storage} (hf : RepFrozen f k s₀)
     (call : scope_backend.Storage.from_frozen f.storage = .ok sc) :
     StoreOK (frozenArena f.levels) sc ∧ termCell sc = termCell s₀.t.scope := by
-  obtain ⟨pEq, eEq, lEq, wEq, nEq, sEq, fbEq, _, fnEq, _, init, initialized, scEq⟩ := thawedScope hf call
+  obtain ⟨pEq, eEq, lEq, wEq, nEq, sEq, fbEq, _, fnEq, hintsDef, init, initialized, scEq⟩ := thawedScope hf call
   obtain ⟨_, _, hrep⟩ := hf.producerRep
   obtain ⟨flushed, flushedCall, frozenBounds⟩ := hf.freeBounds
   obtain ⟨shape, empty, oldStore⟩ := flush_free_tail_spec hrep.packed.terms.phys.store.terms flushedCall
@@ -3482,7 +3482,8 @@ private theorem thawedStore {f : snapshot.thaw.Frozen} {k : Model.KM} {s₀ : pa
     · rw [hshape]; exact strs
     · rw [baseLen']; exact Nat.zero_le _
     · exact fun ne => False.elim (ne tail')
-  refine ⟨⟨oldStore.of_same level same, ?_, ?_, ?_, ?_, ?_⟩, termReads⟩
+  refine ⟨⟨oldStore.of_same level same, ?_, ?_, ?_, ?_, ?_,
+    Layered.Terms.HintChainsOK.of_default baseLen' hintsDef⟩, termReads⟩
   · constructor
     · intro v idx known
       rw [fnEq] at known
@@ -9532,6 +9533,7 @@ private structure LoadedScopeFacts (src : parse.Input) (s : scope_backend.Storag
   hints_eq : s.hints.packed = some hints
   hints_default : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
     .ok { s.hints with packed := none }
+  base_zero : s.base_len = 0#usize
   bounds_wf : InMemoryArenaWF s.free_bounds
   bounds_unleased : s.free_bounds.leases = 0#usize
   bounds : FreeBoundsOK s
@@ -9646,7 +9648,7 @@ private theorem loadedScopeFacts (w64 : System.Platform.numBits = 64)
   refine ⟨by rw [eqFinal, eqStart], by rw [eqFinal, eqStart], by rw [eqFinal, eqStart],
     by rw [eqFinal, eqStart], by rw [eqFinal, eqStart], by rw [eqFinal, eqStart],
     by rw [eqFinal, eqStart]; exact hintsMade.1,
-    by rw [eqFinal, eqStart]; exact hintsMade.2, memory, ?_, shape, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    by rw [eqFinal, eqStart]; exact hintsMade.2, base, memory, ?_, shape, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [lease, eqStart]; exact noBoundLease
   · exact loadedSaturatedRead sections directory projection derived rows source.terms
       boundWire' (ArenaWF.of_inMemory memory) shape emptyTail readCell
@@ -9728,11 +9730,12 @@ private theorem fromImageStore {u u' : verified_arena.Arena level_ast.Univ}
     (abstract : s'.abstract_cache.data.contents.entries = [])
     (subst : s'.subst_cache.data.contents.entries = [])
     (block : s'.block_cache.data.contents.entries = [])
-    (values : s'.values.val = []) :
+    (values : s'.values.val = [])
+    (hints : Layered.Terms.HintChainsOK s') :
     StoreOK u' s' ∧ termCell s' = termCell s := by
   obtain ⟨terms, cells⟩ :=
     fromImageTermStore old.terms levels packed extra args masks nats strs bounds boundShape boundReads
-  refine ⟨⟨terms, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_⟩, cells⟩
+  refine ⟨⟨terms, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_, hints⟩, cells⟩
   · intro v id cached
     rw [cells]
     exact (names v id).mp cached
@@ -10115,6 +10118,7 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
   obtain ⟨store, nodes⟩ := fromImageStore oldStore levelRead ndRead eRead aRead wRead nRead sRead
     (ArenaWF.of_inMemory scFacts.bounds_wf) scFacts.bounds scFacts.bound_reads scFacts.names
     scFacts.abstract_empty scFacts.subst_empty scFacts.block_empty scFacts.values_empty
+    (Layered.Terms.HintChainsOK.of_default scFacts.base_zero scFacts.hints_default)
   have levelWF := thawedLevelWF oldL levelRead
   have hterms : PackedTermsPhysOK out.t := by
     refine ⟨⟨store, levelWF, loadedFreshInst ht sc _⟩, ?_, ?_⟩

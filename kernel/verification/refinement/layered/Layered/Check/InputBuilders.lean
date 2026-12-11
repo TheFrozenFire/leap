@@ -290,7 +290,7 @@ theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s 
   have hfree : ∀ k, arenaCell s.free_bounds k = none :=
     fun k => hwf.free_bounds.past k (by rw [hlfb]; exact Nat.zero_le _)
   have hftv : s.free_tail.val = [] := hft
-  refine ⟨⟨hL, hwf, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨hL, hwf, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩
   · intro e he
     rw [hlen] at he
     exact absurd he (by omega)
@@ -332,6 +332,19 @@ theorem storeOK_of_storage_default {L : verified_arena.Arena level_ast.Univ} {s 
   · intro h hh
     rw [hval] at hh
     cases hh
+  · refine HintChainsOK.of_default (by rw [← UScalar.val_eq_iff]; exact hbl) ?_
+    unfold scope_backend.Storage.Insts.CoreDefaultDefault.default at h
+    iterate 10 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨th, hth, h⟩ := bind_eq_ok h
+    iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have hpk : th.packed = none := by
+      unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at hth
+      obtain ⟨_, _, hth⟩ := bind_eq_ok hth
+      obtain ⟨_, _, hth⟩ := bind_eq_ok hth
+      cases Result.ok_injective hth
+      rfl
+    simpa [hpk] using hth
 
 /-- Fresh terms instantiate nothing. Route: unfold `term.Terms.new` at `ht` and take it apart with `peel` (from
 `Layered.Check.Unwind`) before any `cases Result.ok_injective ht`, which would leave the components opaque. The hash map
