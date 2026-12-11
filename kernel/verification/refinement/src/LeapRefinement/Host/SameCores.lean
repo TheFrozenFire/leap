@@ -249,18 +249,18 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
   let mut failed : Nat := 0
   for c in env.header.moduleData[idx.toNat]!.constNames do
     let some key := keyOf[c]? | continue
-    -- A function the fine host lifts whole has no `Generated` core: its comparison is against the lifted call.
-    let stmt ← forallTelescope (← inferType (mkConst c)) fun xs _ => do
-      let expanded ← mkAppM ``Body.expand #[mkAppN (mkConst c) xs, mkConst ``Leap.Host.Twin.fineOp]
-      let fine ← match cores[(`Generated, key)]? with
-        | some gen => pure (mkAppN (mkConst gen) xs)
-        | none => mkAppOptM ``Body.lift #[some (mkConst ``Leap.Host.Generated.signature), none, some (mkAppN key xs)]
-      mkForallFVars xs (← mkAppM ``Body.SameHistories #[fine, expanded])
-    let mvar ← mkFreshExprMVar stmt
     -- A comparison that fails, runs out of heartbeats or recursion, is reported for its core alone.
     let proved ← tryCatchRuntimeEx
-      (do
-        withCurrHeartbeats (prove mvar.mvarId!)
+      (withCurrHeartbeats do
+        -- A function the fine host lifts whole has no `Generated` core: its comparison is against the lifted call.
+        let stmt ← forallTelescope (← inferType (mkConst c)) fun xs _ => do
+          let expanded ← mkAppM ``Body.expand #[mkAppN (mkConst c) xs, mkConst ``Leap.Host.Twin.fineOp]
+          let fine ← match cores[(`Generated, key)]? with
+            | some gen => pure (mkAppN (mkConst gen) xs)
+            | none => mkAppOptM ``Body.lift #[some (mkConst ``Leap.Host.Generated.signature), none, some (mkAppN key xs)]
+          mkForallFVars xs (← mkAppM ``Body.SameHistories #[fine, expanded])
+        let mvar ← mkFreshExprMVar stmt
+        prove mvar.mvarId!
         let value ← instantiateMVars mvar
         if value.hasMVar then throwError "the comparison has metavariables"
         addDecl (.thmDecl (TheoremVal.mk ⟨sameName c, [], stmt⟩ value [sameName c]))
