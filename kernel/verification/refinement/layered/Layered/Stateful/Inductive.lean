@@ -11239,67 +11239,7 @@ theorem generate_restore_cone_reachable {before : List Model.Entry} {d : Model.D
   · exact Or.inr (Or.inr (Or.inl hsp))
   · exact Or.inr (Or.inr (Or.inr hcone))
 
-/-- §2.9 item 1 (`inductive.dependencies.check`, `inductive/dependencies.rs:220-310`): refuses
-unless every constant name mentioned by `rd.ty` and every `rl.rhs` of every generated recursor
-`rd ∈ recs` is a native/literal result name from `known` (in `sp`), a recursor name in `recs`, a
-former or constructor name in `inds`/`ctors`, or reachable along `Row.refs` from `inds`/`ctors`
-in `Model.cone`. -/
-theorem inductive_dependencies_check_sound {s : parse.Input} {rows : U32 → Option env.Decl}
-    {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {known : nbe.Known} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
-    {recs : Slice env.Decl} {b : Model.BlockDecl} {sp blockHeads : List Model.Name}
-    (hp : RepPhysFailed s rows) (hinv : Model.Inv k)
-    (hdisj : ∀ r ∈ Model.logical k.entries, r.name ∉ blockHeads)
-    (hrows : ∀ n raw, rows n = some raw →
-      (∃ r ∈ Model.logical k.entries, DenotesRow s raw r) ∨
-      (∃ ind ∈ inds.val, ind.d.«name» = n ∧ raw.ty = ind.d.ty ∧
-        (raw.kind = .Axiom ∨
-          ∃ ps ix cs rec refl nr all n1 n2, raw.kind = .Inductive ps ix cs rec refl nr all n1 n2 ∧
-            cs.val = ind.ctors.val ∧ all.val = ind.all.val)) ∨
-      (∃ c ∈ ctors.val, c.d.«name» = n ∧ raw.ty = c.d.ty ∧
-        (raw.kind = .Axiom ∨ ∃ np nf, raw.kind = .Constructor c.induct np nf)))
-    (hwf : BlockInputsWF s inds.val ctors.val)
-    (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
-    (hheads : (∀ ind ∈ inds.val,
-        (∃ nm, DenotesName s ind.d.«name» nm ∧ nm ∈ blockHeads) ∧
-        (∀ h ∈ ind.ctors.val, ∃ c ∈ ctors.val, c.d.«name» = h) ∧
-        (∀ h ∈ ind.all.val, ∃ ind' ∈ inds.val, ind'.d.«name» = h)) ∧
-      (∀ c ∈ ctors.val,
-        (∃ nm, DenotesName s c.d.«name» nm ∧ nm ∈ blockHeads) ∧
-        (∃ ind ∈ inds.val, ind.d.«name» = c.induct)) ∧
-      (∀ rd ∈ recs.val, ∃ nm, DenotesName s rd.«name» nm ∧ nm ∈ blockHeads))
-    (hknown : ∀ opt ∈ ([known.nat, known.nat_zero, known.nat_succ, known.bool_true,
-        known.bool_false, known.string_of_list, known.list_nil, known.char_,
-        known.list_cons, known.char_of_nat] : List (Option U32)),
-      ∀ h, opt = some h → ∃ nm, DenotesName s h nm ∧ (nm ∈ sp ∨ nm ∈ blockHeads))
-    (hsp : ∀ n nm, DenotesName s n nm →
-      (∃ r, rows n = some r ∧ nm ∈ Model.spelledNames) → nm ∈ sp ∨ nm ∈ blockHeads)
-    (hquotPrereq : ∀ n qk raw, rows n = some raw → raw.kind = .Quot qk →
-      (∀ pre h, strToUTF8? pre = some "Eq" →
-        quotient.prerequisite_of s pre = .ok (some h) →
-        ∃ nm, DenotesName s h nm ∧
-          ConeReachable k.entries (.inductive b.params b.types) sp blockHeads List.nil nm) ∧
-      (qk = "lift" ∨ qk = "ind" →
-        ∀ pre h, strToUTF8? pre = some "Quot.mk" →
-          quotient.prerequisite_of s pre = .ok (some h) →
-          ∃ nm, DenotesName s h nm ∧
-            ConeReachable k.entries (.inductive b.params b.types) sp blockHeads List.nil nm))
-    (hblockMentions : (∀ ind ∈ inds.val, ∀ tm, DenotesTerm s ind.d.ty tm →
-        ∀ nm ∈ tm.mentions, nm ∈ (Model.Decl.inductive b.params b.types).mentions) ∧
-      (∀ c ∈ ctors.val, ∀ tm, DenotesTerm s c.d.ty tm →
-        ∀ nm ∈ tm.mentions, nm ∈ (Model.Decl.inductive b.params b.types).mentions))
-    (hcall : inductive.dependencies.check s known inds ctors recs = .ok (.Ok ())) :
-    ∀ rd ∈ recs.val,
-      (∀ tm, DenotesTerm s rd.ty tm →
-        ∀ nm ∈ tm.mentions,
-          ConeReachable k.entries (.inductive b.params b.types) sp blockHeads List.nil nm) ∧
-      (∀ ps ix mt mn rules rk ind, rd.kind = .Recursor ps ix mt mn rules rk ind →
-        ∀ rl ∈ rules.val, ∀ tm, DenotesTerm s rl.rhs tm →
-          ∀ nm ∈ tm.mentions,
-            ConeReachable k.entries (.inductive b.params b.types) sp blockHeads List.nil nm) := by
-  sorry
-
-/-- §2.9 full theorem: chains `inductive_dependencies_check_sound`, `core_preserves_storeConeClosed`,
+/-- §2.9 full theorem: chains the dependency walk, `core_preserves_storeConeClosed`,
 `quote_preserves_coneReachable`, `checker_whnf_cone_reachable`, `checker_infer_cone_reachable`,
 `expose_head_footprint`, `unannotated_footprint`, `subst_footprint`, `instantiate_levels_footprint`,
 `abstract_free_footprint`, `abstract_range_footprint`, `generate_inner_cone_reachable`,

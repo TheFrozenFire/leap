@@ -1723,7 +1723,7 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
 /-- `checkpoint_after_flush` on a flushed unpoisoned input (`s.jobs.val = []`) with a checkpoint
 identity above `ctr` pushes a `SavedMark` and restores `Rep` with `cp.owner` as the new counter
 (`k.entries` unchanged, `k.marks` extended by `k.entries.length`). `parse.transaction.Input.checkpoint`
-is `flush` followed by this step (`Flush.checkpoint_sim`).
+is `flush` followed by this step (`checkpoint_simP`).
 
 Route: `Rep`'s parts are `rep_phys_checkpoint`, `repRows_checkpoint`, `repMarks_checkpoint` and
 `rep_caches_checkpoint` (with `hrep`'s views idle); `RepJobs`: `RepJobsModel.all_checked_of_empty` on the incoming model

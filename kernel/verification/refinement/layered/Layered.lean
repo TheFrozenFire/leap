@@ -252,6 +252,8 @@ import Layered.Check.ModuleReturnsAssembly
 import Layered.Stateful.PackedArenas
 import Layered.Stateful.RepStep
 import Layered.Stateful.EqualSound
+import Layered.Stateful.RecursorDependencyWalk
+import Layered.Stateful.BlockFootprint
 /-!
 # Layered Verification Root Target
 

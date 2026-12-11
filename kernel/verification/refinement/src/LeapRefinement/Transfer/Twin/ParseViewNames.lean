@@ -17,7 +17,7 @@ open Leap.EndStatement Leap.Statement Leap.Host Leap.Host.Accessors Leap.Host.Oc
 namespace Leap.Host.Transfer
 
 /-- Name interning preserves the backing read by the name and declaration transfers. -/
-private abbrev nameBacking (ev : env.Environment) :=
+abbrev nameBacking (ev : env.Environment) :=
   (ev.names.base, ev.name_keys.base, ev.name_map.flat, ev.name_intern.flat, ev.decls)
 
 private theorem record_new_name_backing {before after : env.Environment} {n found : U32}
@@ -115,7 +115,8 @@ private theorem num_name_backing {before after : env.Environment} {pre r : U32}
     obtain ⟨_, _, run⟩ := bind_eq_ok run
     exact num_probe_backing _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ run rfl
 
-private theorem nameBacking_reads {before after : env.Environment}
+/-- Transport the name arenas' and maps' flat-base invariants across a backing frame. -/
+theorem nameBacking_reads {before after : env.Environment}
     (frame : nameBacking after = nameBacking before)
     (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord before.names.base)
     (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord before.name_keys.base)
@@ -135,8 +136,8 @@ private theorem nameBacking_reads {before after : env.Environment}
   have internEq : after.name_intern.flat = before.name_intern.flat := congrArg (·.2.2.2.1) frame
   exact ⟨namesEq.symm ▸ hnames, keysEq.symm ▸ hkeys, internEq.symm ▸ hintern, mapEq.symm ▸ hmap⟩
 
-/-- A legal display run returns the source's relocated name and updated input. -/
-theorem parse.views.Input.display_src {self : parse.Input} {n : U32}
+/-- A returning display run preserves the backing for name reads and the view maps. -/
+theorem parse.views.Input.display_replay {self : parse.Input} {n : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × parse.Input}
     (hcopy : ∀ fm, self.views.copy_of.flat = some fm →
       FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
@@ -151,7 +152,8 @@ theorem parse.views.Input.display_src {self : parse.Input} {n : U32}
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.display self n).eval
       (Leap.Host.Twin.Body.Kernel.parse.views.Input.display self n).entry q = ok (r, rest)) :
-    parse.views.Input.display self n = ok r := by
+    parse.views.Input.display self n = ok r ∧
+      nameBacking r.2.env = nameBacking self.env ∧ r.2.views = self.views := by
   rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.display.eq_body] at h
   let spec (src : parse.Input) (idx : U32) (start : Cursor pureSignature) (out : U32 × parse.Input) :=
     (∀ fm, src.views.copy_of.flat = some fm →
@@ -165,7 +167,7 @@ theorem parse.views.Input.display_src {self : parse.Input} {n : U32}
     (∀ fm, src.env.name_map.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
     AllReplies (LegalReply pureClosures own) start →
-    parse.views.Input.display src idx = ok out ∧ nameBacking out.2.env = nameBacking src.env
+    parse.views.Input.display src idx = ok out ∧ nameBacking out.2.env = nameBacking src.env ∧ out.2.views = src.views
   have replay : (∃ used, q = used ++ rest) ∧ spec self n q r := by
     refine Body.mutual_spec
       (spec := fun (_ : Unit) (p : parse.Input × U32) start out finish =>
@@ -175,7 +177,7 @@ theorem parse.views.Input.display_src {self : parse.Input} {n : U32}
     have consumed := fun j x q w mid hs => (ih j x q w mid hs).1
     refine ⟨member_prefix consumed _ _ run, ?_⟩
     intro copyOK mintOK namesOK keysOK internOK mapOK legal
-    change Kernel.parse.views.Input.display src idx = ok out ∧ nameBacking out.2.env = nameBacking src.env
+    change Kernel.parse.views.Input.display src idx = ok out ∧ nameBacking out.2.env = nameBacking src.env ∧ out.2.views = src.views
     rw [Kernel.parse.views.Input.display.eq_def]
     dsimp only at run
     obtain ⟨firstName, afterCopy, copyRun, run⟩ := bind_body_ok run
@@ -200,7 +202,7 @@ theorem parse.views.Input.display_src {self : parse.Input} {n : U32}
       have resultEq : ok (found, src) = ok out := (MBody.evalWith_lift_ok run).1
       refine ⟨resultEq, ?_⟩
       cases Result.ok_injective resultEq
-      rfl
+      exact ⟨rfl, rfl⟩
     | none =>
       obtain ⟨key, afterKey, keyRun, run⟩ := bind_body_ok run
       have keyEq := env.Environment.name_key_src keysOK legalFallback keyRun
@@ -213,24 +215,24 @@ theorem parse.views.Input.display_src {self : parse.Input} {n : U32}
         have resultEq : ok (idx, src) = ok out := (MBody.evalWith_lift_ok run).1
         refine ⟨resultEq, ?_⟩
         cases Result.ok_injective resultEq
-        rfl
+        exact ⟨rfl, rfl⟩
       | Str parent part | Num parent part =>
         obtain ⟨⟨prefix', updated⟩, afterParent, parentRun, run⟩ := bind_call_ok run
         obtain ⟨⟨_, parentPrefix⟩, parentSpec⟩ := ih () (src, parent) afterKey _ afterParent parentRun
         have legalParent := allReplies_suffix (parentPrefix ▸ legalKey)
-        obtain ⟨parentEq, frame⟩ := parentSpec copyOK mintOK namesOK keysOK internOK mapOK legalKey
+        obtain ⟨parentEq, frame, views⟩ := parentSpec copyOK mintOK namesOK keysOK internOK mapOK legalKey
         have parentEq' : parse.views.Input.display src parent = ok (prefix', updated) := parentEq
         change (Std.bind (Kernel.parse.views.Input.display src parent) _ = Result.ok out) ∧
-          nameBacking out.2.env = nameBacking src.env
+          nameBacking out.2.env = nameBacking src.env ∧ out.2.views = src.views
         rw [parentEq', bind_ok]
-        change (if prefix' = parent then _ else _) = Result.ok out ∧ nameBacking out.2.env = nameBacking src.env
+        change (if prefix' = parent then _ else _) = Result.ok out ∧ nameBacking out.2.env = nameBacking src.env ∧ out.2.views = src.views
         by_cases unchanged : prefix' = parent
         · rw [dite_eq_left unchanged] at run
           rw [ite_eq_left unchanged]
           have resultEq : ok (idx, updated) = ok out := (MBody.evalWith_lift_ok run).1
           refine ⟨resultEq, ?_⟩
           cases Result.ok_injective resultEq
-          exact frame
+          exact ⟨frame, views⟩
         · rw [dite_eq_right unchanged] at run
           rw [ite_eq_right unchanged]
           obtain ⟨updatedNames, updatedKeys, updatedIntern, updatedMap⟩ :=
@@ -244,15 +246,34 @@ theorem parse.views.Input.display_src {self : parse.Input} {n : U32}
             have resultEq : ok (id, { updated with env := env' }) = ok out := (MBody.evalWith_lift_ok run).1
             refine ⟨resultEq, ?_⟩
             cases Result.ok_injective resultEq
-            exact (str_name_backing nameEq).trans frame
+            exact ⟨(str_name_backing nameEq).trans frame, views⟩
           | obtain ⟨⟨id, env'⟩, _, nameRun, run⟩ := bind_body_ok run
             have nameEq := env.Environment.num_name_src updatedNames updatedKeys updatedIntern updatedMap legalParent nameRun
             rw [nameEq, bind_ok]
             have resultEq : ok (id, { updated with env := env' }) = ok out := (MBody.evalWith_lift_ok run).1
             refine ⟨resultEq, ?_⟩
             cases Result.ok_injective resultEq
-            exact (num_name_backing nameEq).trans frame
-  exact (replay.2 hcopy hmint hnames hkeys hintern hmap hq).1
+            exact ⟨(num_name_backing nameEq).trans frame, views⟩
+  exact replay.2 hcopy hmint hnames hkeys hintern hmap hq
+
+/-- A legal display run returns the source's relocated name and updated input. -/
+theorem parse.views.Input.display_src {self : parse.Input} {n : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × parse.Input}
+    (hcopy : ∀ fm, self.views.copy_of.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hmint : ∀ fm, self.views.minted.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.env.names.base)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.env.name_keys.base)
+    (hintern : ∀ fm, self.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hmap : ∀ fm, self.env.name_map.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.display self n).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.display self n).entry q = ok (r, rest)) :
+    parse.views.Input.display self n = ok r := by
+  exact (parse.views.Input.display_replay hcopy hmint hnames hkeys hintern hmap hq h).1
 
 /-- Transfer a public display-name call, including the empty-map fast path. -/
 theorem parse.views.Input.display_name_src {self : parse.Input} {n : U32}
@@ -291,7 +312,8 @@ theorem parse.views.Input.display_name_src {self : parse.Input} {n : U32}
     rw [ite_eq_right copyEmpty]
     exact parse.views.Input.display_src hcopy hmint hnames hkeys hintern hmap hq h
 
-private theorem relocate_minted_prefix_replay {self : parse.Input} {n : U32}
+/-- A returning minted-prefix relocation preserves the backing for name reads and the view maps. -/
+theorem parse.views.Input.relocate_minted_prefix_replay {self : parse.Input} {n : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Option U32 × parse.Input}
     (hlocal : ∀ fm, self.views.local.flat = some fm →
       FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
@@ -500,7 +522,7 @@ theorem parse.views.Input.relocate_minted_prefix_src {self : parse.Input} {n : U
     (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.relocate_minted_prefix self n).eval
       (Leap.Host.Twin.Body.Kernel.parse.views.Input.relocate_minted_prefix self n).entry q = ok (r, rest)) :
     parse.views.Input.relocate_minted_prefix self n = ok r := by
-  exact (relocate_minted_prefix_replay hlocal hcopy hmint hnames hkeys hintern hmap hq h).1
+  exact (parse.views.Input.relocate_minted_prefix_replay hlocal hcopy hmint hnames hkeys hintern hmap hq h).1
 
 private theorem minted_prefix_replay {self : parse.Input} {n : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Option U32 × parse.Input}
@@ -534,7 +556,7 @@ private theorem minted_prefix_replay {self : parse.Input} {n : U32}
     exact ⟨rfl, rfl⟩
   · rw [dite_eq_right empty] at h
     rw [ite_eq_right empty]
-    exact relocate_minted_prefix_replay hlocal hcopy hmint hnames hkeys hintern hmap hq h
+    exact parse.views.Input.relocate_minted_prefix_replay hlocal hcopy hmint hnames hkeys hintern hmap hq h
 
 /-- Transfer a minted-prefix lookup with its environment writeback. -/
 theorem parse.views.Input.minted_prefix_src {self : parse.Input} {n : U32}
@@ -557,7 +579,8 @@ theorem parse.views.Input.minted_prefix_src {self : parse.Input} {n : U32}
     parse.views.Input.minted_prefix self n = ok r := by
   exact (minted_prefix_replay hlocal hcopy hmint hnames hkeys hintern hmap hq h).1
 
-private theorem view_declaration_name_loop_replay {self : parse.Input} {marker k : U32}
+/-- Each iteration of the fresh-name search preserves the name backing and the view maps. -/
+theorem parse.views.Input.view_declaration_name_loop_replay {self : parse.Input} {marker k : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : parse.Input × U32}
     (hmint : ∀ fm, self.views.minted.flat = some fm →
       FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
@@ -685,7 +708,7 @@ theorem parse.views.Input.view_declaration_name_loop_src {self : parse.Input} {m
     (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.view_declaration_name_loop self marker k).eval
       (Leap.Host.Twin.Body.Kernel.parse.views.Input.view_declaration_name_loop self marker k).entry q = ok (r, rest)) :
     parse.views.Input.view_declaration_name_loop self marker k = ok r := by
-  exact (view_declaration_name_loop_replay hmint hdecls hnames hkeys hintern hmap hq h).1
+  exact (parse.views.Input.view_declaration_name_loop_replay hmint hdecls hnames hkeys hintern hmap hq h).1
 
 private noncomputable abbrev insertViewName :=
   storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
@@ -1081,7 +1104,7 @@ theorem parse.views.Input.view_declaration_name_src {self : parse.Input} {n : U3
             obtain ⟨_, markerPrefix⟩ := body_prefix _ _ markerRun
             have legalMarker := allReplies_suffix (markerPrefix ▸ legalCandidate)
             obtain ⟨⟨updated, copy⟩, afterLoop, loopRun, h⟩ := body_bind_ok h
-            obtain ⟨loopEq, loopFrame, loopViews⟩ := view_declaration_name_loop_replay
+            obtain ⟨loopEq, loopFrame, loopViews⟩ := parse.views.Input.view_declaration_name_loop_replay
               (self := { input with env := env' }) inputMint markerDecls markerNames markerKeys markerIntern
               markerMap legalMarker loopRun
             have updatedDeclEq : updated.env.decls = env'.decls := congrArg (·.2.2.2.2) loopFrame
