@@ -637,7 +637,7 @@ private theorem env_insert_arc_compact {ev ev' : env.Environment} {d : alloc.syn
     | (cases Result.ok_injective h; rfl)
     | (cases Result.ok_injective h; clear_steps; assumption)
 
-private theorem insert_decl_compact {inp out : parse.Input} {d : env.Decl}
+theorem insert_decl_compact {inp out : parse.Input} {d : env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : parse.Input.insert_decl inp d = Result.ok (r, out)) :
     out.env.compact_name_intern = inp.env.compact_name_intern := by
