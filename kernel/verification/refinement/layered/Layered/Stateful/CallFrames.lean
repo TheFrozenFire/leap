@@ -820,7 +820,7 @@ private theorem construct_key {s s' : scope_backend.Storage} {nd : expr_ast.Node
 private theorem scopeKey_backing {t : term.Terms} {sc : scope_backend.Storage}
     (hk : scopeKey sc = scopeKey t.scope) : TermsBackingKept t { t with scope := sc } := by
   simp only [scopeKey, Prod.mk.injEq] at hk
-  obtain ⟨⟨l0, b0⟩, ⟨l1, b1⟩, ⟨l2, b2⟩, ⟨l3, b3⟩, ⟨l4, b4⟩, ⟨l5, b5⟩, ⟨l6, b6⟩, hh, hp, hpk, hbl⟩ := hk
+  obtain ⟨⟨l0, b0⟩, ⟨l1, b1⟩, ⟨l2, b2⟩, ⟨l3, b3⟩, ⟨l4, b4⟩, ⟨l5, b5⟩, ⟨l6, b6⟩, ⟨hh, hf⟩, ⟨hp, hpf⟩, hpk, hbl⟩ := hk
   exact ⟨l0, l1, l2, l3, l4, l5, l6, by rw [b0], by rw [b1], by rw [b2], by rw [b3], by rw [b4],
     by rw [b5], by rw [b6], hh, hp, hpk, hbl, rfl, rfl, rfl, rfl, HintBasesUnpacked.of_isNone hf hpf⟩
 
