@@ -3,6 +3,7 @@ import Layered.Check.ModuleTableDecode
 import Layered.Check.ModuleDirectory
 import Layered.Check.ModulePayloadReads
 import Layered.Check.Unwind
+import Layered.Terms.Hints
 
 /-!
 # Milestone 6 artifact reader simulation statements (`Layered.Stateful.ModuleImport`)
@@ -2747,70 +2748,8 @@ theorem import_read_directory_sim {s s' : parse.Input} {rows : U32 → Option en
 
 end
 
-/-- Reader helper R5 (`terms_read`, `arena.read_terms`, `artifact/arena.rs:552-645`): on empty
-`arows.terms` over a writer-shaped wire table (`decodeTermTable decLevels tRecs = some decTerms`,
-pinning level and child references to `SELF_SLOT`), consumes `ModuleWire.readVec 1 readTerm` from
-`rd` and builds `arows'.terms` with in-bounds handles denoting `decTerms` instantiated at
-`(ν, deps)`, preserving `ArenasExtend` and `RepPacked`. -/
-theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
-    {arows arows' : parse.artifact.arena.Rows}
-    {declBlocks : Slice U32} {declArities : Slice Usize}
-    {needs : alloc.vec.Vec parse.artifact.arena.Needs × parse.artifact.arena.Needs}
-    {tRecs : List ModuleWire.TermRec} {rest : List UInt8}
-    {decLevels : Array Model.ULevel} {decTerms : Array Model.STerm}
-    {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
-    (hp : RepPacked s rows)
-    (hempty : arows.terms.val = [])
-    (hlevels : List.Forall₂ (DenotesLevel s) arows.levels.val decLevels.toList)
-    (hlocU : Layered.Check.ModuleCodec.LocalUniversesOK s.t.u.levels arows)
-    (hdecls : ∀ i h, arows.declarations.val[i]? = some h → DenotesName s h (ν i))
-    (hdeps : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
-      imported.val[slot]? = some ir →
-      storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) →
-      DenotesName s h (deps slot i.val))
-    (hwire : ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List rd.remaining.val) =
-      some (tRecs, rest))
-    (hdecT : Model.decodeTermTable decLevels tRecs = some decTerms)
-    (hcall : parse.artifact.arena.read_terms s rd imported arows declBlocks declArities =
-      .ok (.Ok needs, s', rd', arows')) :
-    ArenasExtend s s' ∧ RepPacked s' rows ∧
-    arows'.names = arows.names ∧ arows'.levels = arows.levels ∧
-    arows'.level_parameters = arows.level_parameters ∧ arows'.declarations = arows.declarations ∧
-    bytesOfU8List rd'.remaining.val = rest ∧
-    List.Forall₂ (fun h st => DenotesTerm s' h (st.inst ν deps))
-      arows'.terms.val decTerms.toList ∧
-    ∀ h ∈ arows'.terms.val, h.val < termLen s'.t.scope := by
-  sorry
-
-/-- Reader helper R6 (`links_valid`, `decls.validate_inductive_links`, `artifact/decls.rs:767-884`):
-on duplicate-free block declarations, read-only verification that every member is an inductive
-former, constructor, or recursor, every constructor matches a former in `decls` with the same
-`params` and appears in its `ctors`, and every recursor targets a former in `decls` or visible via
-`parse.views.Input.get_dependency` (supporting nested inductives). -/
-theorem import_validate_inductive_links_sim {s : parse.Input} {decls : Slice env.Decl}
-    (hnodup : (decls.val.map (·.«name»)).Nodup)
-    (hcall : parse.artifact.decls.validate_inductive_links s decls = .ok (.Ok ())) :
-    ∀ d ∈ decls.val,
-      match d.kind with
-      | .Inductive _ _ _ _ _ _ _ _ _ => True
-      | .Constructor ind params _ =>
-          ∃ f ∈ decls.val, f.«name» = ind ∧
-            ∃ ni ctors rec refl nst all r i,
-              f.kind = .Inductive params ni ctors rec refl nst all r i ∧
-              d.«name» ∈ ctors.val
-      | .Recursor _ _ _ _ _ _ ind =>
-          (∃ f ∈ decls.val, f.«name» = ind ∧
-            ∃ np ni ctors rec refl nst all r i,
-              f.kind = .Inductive np ni ctors rec refl nst all r i) ∨
-          (∃ f, parse.views.Input.get_dependency s ind = .ok (.Ok f) ∧
-            ∃ np ni ctors rec refl nst all r i,
-              f.kind = .Inductive np ni ctors rec refl nst all r i)
-      | _ => False := by
-  sorry
-
 section
-open Leap.Refinement.Fixpoint Leap.Refinement.Levels
+open Leap.Refinement.Fixpoint
 open Layered.Terms Layered.Check.ModuleCodec
 
 private theorem wireRow_slots (r : parse.artifact.wire.Row) :
@@ -2869,6 +2808,886 @@ private theorem termChildOperand {s : parse.Input} {arows : parse.artifact.arena
     exact tableDenotes prior (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using atKey) atModel
   · exact (other self).elim
 
+
+private theorem recordFree_hints {s s' : scope_backend.Storage} {index free : U32}
+    (call : s.record_free_bound index free = .ok s') : s'.hints = s.hints := by
+  unfold scope_backend.Storage.record_free_bound at call
+  unwind call
+  all_goals first
+    | (cases Result.ok_injective call; rfl)
+    | (unfold scope_backend.Storage.record_free_bound_grow at call
+       unwind call
+       all_goals (cases Result.ok_injective call; rfl))
+
+set_option maxHeartbeats 4000000 in
+private theorem binaryInline_hints {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+    {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
+    (call : s.push_binary_inline kind binder a b = .ok r) : r.2.hints = s.hints := by
+  unfold scope_backend.Storage.push_binary_inline at call
+  wind_using call [recordFree_hints]
+  all_goals (cases Result.ok_injective call; first | rfl | assumption)
+
+set_option maxHeartbeats 5000000 in
+private theorem tryPushInline_hints {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {r : Option (Option U32) × scope_backend.Storage}
+    (call : s.try_push_inline node leaf = .ok r) : r.2.hints = s.hints := by
+  unfold scope_backend.Storage.try_push_inline at call
+  wind_using call [recordFree_hints, binaryInline_hints]
+  all_goals (subst_pairs; cases Result.ok_injective call; first | rfl | assumption)
+
+set_option maxHeartbeats 5000000 in
+private theorem packPush_hints {s : scope_backend.Storage} {node : expr_ast.Node}
+    {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
+    (call : s.pack_and_push node mt = .ok r) : r.2.hints = s.hints := by
+  unfold scope_backend.Storage.pack_and_push at call
+  wind_using call [recordFree_hints]
+  all_goals (subst_pairs; cases Result.ok_injective call; first | rfl | assumption)
+
+private theorem freeVariable_hints {s : scope_backend.Storage} {var : U32}
+    {r : Option U32 × scope_backend.Storage}
+    (call : s.free_variable var = .ok r) : r.2.hints = s.hints := by
+  unfold scope_backend.Storage.free_variable at call
+  wind_using call [recordFree_hints]
+  all_goals (subst_pairs; cases Result.ok_injective call; first | rfl | assumption)
+
+private theorem pushSlow_fresh_hints {s st : scope_backend.Storage} {node : expr_ast.Node}
+    {poly : Bool} {id : U32} (wf : TermStoreWF s)
+    (call : s.push_node_slow node poly = .ok (some id, st)) :
+    id.val = termLen s ∧ st.hints = s.hints := by
+  unfold scope_backend.Storage.push_node_slow at call
+  obtain ⟨metadata, _, call⟩ := bind_eq_ok call
+  cases metadata with
+  | none => cases Result.ok_injective call
+  | some => exact ⟨(pack_and_push_spec wf call).2.2.2.2.1, packPush_hints call⟩
+
+private theorem newHint {st output : scope_backend.Storage} {hash : U64} {key id : U32}
+    (call : (do
+      let tag ← lift (UScalar.cast .U32 hash)
+      let hints ← st.hints.insert tag id
+      .ok (some id, { st with hints := hints })) = Result.ok (some key, output)) :
+    key = id ∧ ∃ tag, st.hints.insert tag key = .ok output.hints := by
+  simp only [lift, bind_ok] at call
+  obtain ⟨hints, written, call⟩ := bind_eq_ok call
+  obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  cases Option.some.inj same
+  exact ⟨rfl, _, written⟩
+
+private theorem constructArtifact_hints {s s' : scope_backend.Storage} {node : expr_ast.Node}
+    {poly : Bool} {key : U32} (wf : TermStoreWF s)
+    (call : s.construct_artifact node poly = .ok (some key, s')) :
+    s'.hints = s.hints ∨ (key.val = termLen s ∧ ∃ tag, s.hints.insert tag key = .ok s'.hints) := by
+  unfold scope_backend.Storage.construct_artifact scope_backend.Storage.node at call
+  split at call
+  · exact .inl (freeVariable_hints call)
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨valid, _, call⟩ := bind_eq_ok call
+    by_cases okChildren : valid = true
+    · simp only [okChildren, ↓reduceIte] at call
+      obtain ⟨hash, _, call⟩ := bind_eq_ok call
+      obtain ⟨found, foundAt, call⟩ := bind_eq_ok call
+      cases found with
+      | inr pair =>
+        obtain ⟨_, _, foundAt⟩ := bind_eq_ok foundAt
+        obtain ⟨hit, _, foundAt⟩ := bind_eq_ok foundAt
+        cases hit with
+        | none => cases Result.ok_injective foundAt
+        | some =>
+          cases Sum.inr.inj (Result.ok_injective foundAt)
+          cases Result.ok_injective call
+          exact .inl rfl
+      | inl _ =>
+        obtain ⟨⟨inlineResult, inline⟩, inlineAt, call⟩ := bind_eq_ok call
+        obtain ⟨selected, selectedAt, call⟩ := bind_eq_ok call
+        cases inlineResult with
+        | none =>
+          cases (try_push_inline_spec wf inlineAt : inline = s)
+          obtain ⟨⟨slowResult, slow⟩, slowAt, selectedAt⟩ := bind_eq_ok selectedAt
+          cases slowResult with
+          | none =>
+            cases Result.ok_injective selectedAt
+            cases Result.ok_injective call
+          | some id =>
+            cases Result.ok_injective selectedAt
+            obtain ⟨position, start⟩ := pushSlow_fresh_hints wf slowAt
+            obtain ⟨rfl, tag, written⟩ := newHint call
+            exact .inr ⟨position, tag, by rwa [start] at written⟩
+        | some inlineKey =>
+          cases inlineKey with
+          | none =>
+            cases Result.ok_injective selectedAt
+            cases Result.ok_injective call
+          | some id =>
+            cases Result.ok_injective selectedAt
+            obtain ⟨rfl, tag, written⟩ := newHint call
+            have position := (try_push_inline_spec wf inlineAt).2.2.2.2.1
+            have start := tryPushInline_hints inlineAt
+            exact .inr ⟨position, tag, by rwa [start] at written⟩
+    · simp only [Bool.eq_false_iff.mpr okChildren, Bool.false_eq_true, ↓reduceIte] at call
+      cases Result.ok_injective call
+
+
+private abbrev HintTable := verified_interner.Interner U32 U32
+
+private noncomputable def hintBaseGet (m : storage.Map U32 U32) (key : U32) : Result (Option U32) :=
+  storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    (core.borrow.Borrow.Blanket U32) PairU32U32.Insts.Leap_kernelStoragePageRecord m key
+
+private theorem hintGet_tail (m : HintTable) (key : U32) :
+    Layered.Check.hintGet m key = match fmLook m.tail.contents key with
+      | none => hintBaseGet m.base key
+      | some found => .ok (some found) := by
+  unfold Layered.Check.hintGet verified_interner.Interner.get
+  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32, bind_ok]
+  simp only [fmLook, id_eq, lift, bind_ok, alloc.sync.Arc.deref, hintBaseGet]
+  cases (m.tail.contents.entries.find? (fun p => decide (p.1 = key))) <;> rfl
+
+private theorem hintPutGet {before after : HintTable} {key value : U32}
+    (call : verified_interner.Interner.insert U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord before key value = .ok after)
+    (q : U32) :
+    Layered.Check.hintGet after q = if q = key then .ok (some value) else Layered.Check.hintGet before q := by
+  have tailCase (after : HintTable) (baseEq : after.base = before.base)
+      (contents : after.tail.contents = before.tail.contents.put key value) :
+      Layered.Check.hintGet after q = if q = key then .ok (some value) else Layered.Check.hintGet before q := by
+    rw [hintGet_tail after, hintGet_tail before, baseEq, contents, fmLook_put]
+    by_cases same : q = key
+    · simp [same]
+    · simp [same, Function.update_of_ne]
+  unfold verified_interner.Interner.insert at call
+  split at call
+  · obtain ⟨⟨old, tail⟩, put, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact tailCase _ rfl (hashmap_insert _ _ _ lawfulEq_u32 put)
+  · obtain ⟨empty, measured, call⟩ := bind_eq_ok call
+    split at call
+    · rename_i isEmpty
+      split at call
+      · obtain ⟨⟨old, tail⟩, put, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        exact tailCase _ rfl (hashmap_insert _ _ _ lawfulEq_u32 put)
+      · obtain ⟨⟨base, back⟩, opened, call⟩ := bind_eq_ok call
+        obtain ⟨rfl, related⟩ := arc_exclusive_mut_eq opened
+        obtain ⟨newBase, put, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        have noTail : before.tail.contents.entries = [] := by
+          apply List.isEmpty_iff.mp
+          exact (Result.ok_injective measured).trans isEmpty
+        rw [hintGet_tail, hintGet_tail before]
+        simp only [fmLook, noTail, List.find?_nil, Option.map_none, related]
+        simpa only [hintBaseGet, id_eq] using
+          (map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+            (f := id) (fun _ => rfl) lawfulEq_u32 put q)
+    · obtain ⟨⟨old, tail⟩, put, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      exact tailCase _ rfl (hashmap_insert _ _ _ lawfulEq_u32 put)
+
+private theorem hintInsertLookup {before after : scope_backend.TermHints} {tag key : U32}
+    (call : before.insert tag key = .ok after) :
+    ∃ oldHead,
+      Layered.Check.hintGet before.heads tag = .ok oldHead ∧
+      (∀ q, Layered.Check.hintGet after.heads q =
+        if q = tag then .ok (some key) else Layered.Check.hintGet before.heads q) ∧
+      (∀ q, Layered.Check.hintGet after.previous q =
+        if q = key ∧ oldHead.isSome then .ok oldHead else Layered.Check.hintGet before.previous q) ∧
+      after.packed = before.packed ∧
+      after.heads.leases = before.heads.leases ∧ after.previous.leases = before.previous.leases := by
+  have leases {before after : HintTable} {k v : U32}
+      (call : verified_interner.Interner.insert U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+        PairU32U32.Insts.Leap_kernelStoragePageRecord before k v = .ok after) :
+      after.leases = before.leases := by
+    unfold verified_interner.Interner.insert at call
+    split at call
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      rfl
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      split at call
+      · split at call
+        · obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+          rfl
+        · obtain ⟨_, _, call⟩ := bind_eq_ok call
+          obtain ⟨_, _, call⟩ := bind_eq_ok call
+          cases Result.ok_injective call
+          rfl
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        rfl
+  unfold scope_backend.TermHints.insert at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨head, read, call⟩ := bind_eq_ok call
+  cases head with
+  | none =>
+    obtain ⟨heads, put, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact ⟨none, read, hintPutGet put, fun _ => by simp, rfl, leases put, rfl⟩
+  | some old =>
+    obtain ⟨previous, putPrev, call⟩ := bind_eq_ok call
+    obtain ⟨heads, putHeads, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    refine ⟨some old, read, hintPutGet putHeads, ?_, rfl, leases putHeads, leases putPrev⟩
+    intro q
+    simpa only [Option.isSome_some, and_true] using hintPutGet putPrev q
+
+
+private theorem hintChains_after_insert {before after : scope_backend.Storage} {tag key : U32}
+    {oldHead : Option U32} (prior : Layered.Check.HintChainsOK before)
+    (fresh : termLen before = key.val) (inserted : key.val < termLen after)
+    (grow : termLen before ≤ termLen after)
+    (headAt : Layered.Check.hintGet before.hints.heads tag = .ok oldHead)
+    (heads : ∀ q, Layered.Check.hintGet after.hints.heads q =
+      if q = tag then .ok (some key) else Layered.Check.hintGet before.hints.heads q)
+    (previous : ∀ q, Layered.Check.hintGet after.hints.previous q =
+      if q = key ∧ oldHead.isSome then .ok oldHead else Layered.Check.hintGet before.hints.previous q)
+    (listed : ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord after.hints.heads = Result.ok v →
+      (v.val.map (·.1)).Nodup ∧ ∀ e ∈ v.val, Layered.Check.hintGet after.hints.heads e.1 = Result.ok (some e.2)) :
+    Layered.Check.HintChainsOK after := by
+  have headCases : ∀ q n, Layered.Check.hintGet after.hints.heads q = .ok (some n) →
+      (q = tag ∧ n = key) ∨ (q ≠ tag ∧ Layered.Check.hintGet before.hints.heads q = .ok (some n)) := by
+    intro q n read
+    rw [heads] at read
+    by_cases same : q = tag
+    · simp only [same, ↓reduceIte] at read
+      exact .inl ⟨same, (Option.some.inj (Result.ok_injective read)).symm⟩
+    · exact .inr ⟨same, by simpa only [same, ↓reduceIte] using read⟩
+  have previousCases : ∀ q n, Layered.Check.hintGet after.hints.previous q = .ok (some n) →
+      (q = key ∧ oldHead = some n) ∨ Layered.Check.hintGet before.hints.previous q = .ok (some n) := by
+    intro q n read
+    rw [previous] at read
+    split at read
+    · rename_i wrote
+      exact .inl ⟨wrote.1, Result.ok_injective read⟩
+    · exact .inr read
+  have oldHeadSmall {n : U32} (found : oldHead = some n) : n.val < key.val := by
+    rw [← fresh]
+    exact prior.headsIn tag n (headAt.trans (congrArg Result.ok found))
+  have oldPreviousSmall {q n : U32} (found : Layered.Check.hintGet before.hints.previous q = .ok (some n)) :
+      n.val < key.val :=
+    (prior.prevDown q n found).trans (fresh ▸ prior.prevKeysIn q n found)
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, listed⟩
+  · intro q n read
+    rcases headCases q n read with ⟨_, rfl⟩ | ⟨_, old⟩
+    · exact inserted
+    · exact (prior.headsIn q n old).trans_le grow
+  · intro q n read
+    rcases previousCases q n read with ⟨rfl, written⟩ | old
+    · exact oldHeadSmall written
+    · exact prior.prevDown q n old
+  · intro q n read
+    rcases previousCases q n read with ⟨rfl, _⟩ | old
+    · exact inserted
+    · exact (prior.prevKeysIn q n old).trans_le grow
+  · intro q q' n read read'
+    rcases previousCases q n read with ⟨rfl, wrote⟩ | old <;>
+      rcases previousCases q' n read' with ⟨rfl, wrote'⟩ | old'
+    · rfl
+    · exact (prior.headNotPrev tag n q' (headAt.trans (congrArg Result.ok wrote)) old').elim
+    · exact (prior.headNotPrev tag n q (headAt.trans (congrArg Result.ok wrote')) old).elim
+    · exact prior.prevInj q q' n old old'
+  · intro q h n newHead newPrev
+    rcases headCases q h newHead with ⟨rfl, rfl⟩ | ⟨other, oldHeadAt⟩ <;>
+      rcases previousCases n h newPrev with ⟨rfl, wrote⟩ | oldPrev
+    · exact (Nat.lt_irrefl _ (oldHeadSmall wrote))
+    · exact (Nat.lt_irrefl _ (oldPreviousSmall oldPrev))
+    · exact other (prior.headsInj q tag h oldHeadAt (headAt.trans (congrArg Result.ok wrote)))
+    · exact prior.headNotPrev q h n oldHeadAt oldPrev
+  · intro q q' n read read'
+    rcases headCases q n read with ⟨rfl, rfl⟩ | ⟨_, old⟩ <;>
+      rcases headCases q' n read' with ⟨rfl, same⟩ | ⟨_, old'⟩
+    · rfl
+    · have bound := prior.headsIn q' _ old'
+      omega
+    · subst n
+      exact (Nat.lt_irrefl _ (fresh ▸ prior.headsIn q key old)).elim
+    · exact prior.headsInj q q' n old old'
+
+
+private theorem hintInterner_flat {before after : HintTable} {k v : U32}
+    (call : verified_interner.Interner.insert U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord before k v = .ok after) :
+    after.base.flat = before.base.flat := by
+  unfold verified_interner.Interner.insert at call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    rfl
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · split at call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        rfl
+      · obtain ⟨⟨base, back⟩, opened, call⟩ := bind_eq_ok call
+        obtain ⟨rfl, related⟩ := arc_exclusive_mut_eq opened
+        obtain ⟨_, put, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        simp only [related]
+        exact map_insert_flat put
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      rfl
+
+private theorem hintInsert_flats {before after : scope_backend.TermHints} {tag key : U32}
+    (call : before.insert tag key = .ok after) :
+    after.heads.base.flat = before.heads.base.flat ∧ after.previous.base.flat = before.previous.base.flat := by
+  unfold scope_backend.TermHints.insert at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨head, _, call⟩ := bind_eq_ok call
+  cases head with
+  | none =>
+    obtain ⟨_, inserted, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact ⟨hintInterner_flat inserted, rfl⟩
+  | some old =>
+    obtain ⟨_, insertedPrev, call⟩ := bind_eq_ok call
+    obtain ⟨_, insertedHead, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact ⟨hintInterner_flat insertedHead, hintInterner_flat insertedPrev⟩
+
+private theorem constructArtifact_hintChains {s sc : scope_backend.Storage} {node : expr_ast.Node}
+    {poly : Bool} {key : U32}
+    (wf : TermStoreWF s) (prior : Layered.Check.HintChainsOK s)
+    (headsFlat : s.hints.heads.base.flat = none) (prevFlat : s.hints.previous.base.flat = none)
+    (call : s.construct_artifact node poly = .ok (some key, sc)) :
+    Layered.Check.HintChainsOK sc ∧ sc.hints.heads.base.flat = none ∧ sc.hints.previous.base.flat = none := by
+  have nodeSpec := storage_node_spec wf (show s.node node poly true = _ from call)
+  have wf' := nodeSpec.1
+  have grow := arenaLen_le_of_extends wf.packed wf'.packed nodeSpec.2.1.packed
+  rcases constructArtifact_hints wf call with same | ⟨fresh, tag, inserted⟩
+  · refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, same.symm ▸ headsFlat, same.symm ▸ prevFlat⟩
+    · intro k n read
+      exact Nat.lt_of_lt_of_le (prior.headsIn k n (by rwa [same] at read)) grow
+    · simpa only [same] using prior.prevDown
+    · intro n p read
+      exact Nat.lt_of_lt_of_le (prior.prevKeysIn n p (by rwa [same] at read)) grow
+    · simpa only [same] using prior.prevInj
+    · simpa only [same] using prior.headNotPrev
+    · simpa only [same] using prior.headsInj
+    · simpa only [same] using prior.headsListed
+  · obtain ⟨head, atHead, heads, prev, _⟩ := hintInsertLookup inserted
+    obtain ⟨headsBase, prevBase⟩ := hintInsert_flats inserted
+    have headsNone := headsBase.trans headsFlat
+    have prevNone := prevBase.trans prevFlat
+    obtain ⟨stored, atKey, _⟩ := nodeSpec.2.2.1
+    have bound := termCell_some_lt wf'.packed atKey
+    exact ⟨hintChains_after_insert prior fresh.symm bound grow atHead heads prev
+      (fun _ listed => Layered.Terms.interner_entries_spec headsNone listed), headsNone, prevNone⟩
+
+
+private theorem arenaCell_before_extension {α : Type} [ArenaRecord α]
+    {a b : verified_arena.Arena α} (hw : ArenaWF a) (grow : ArenaExtends a b)
+    {i : Nat} {x : α} (inside : i < arenaLen a) (read : arenaCell b i = some x) :
+    arenaCell a i = some x := by
+  obtain ⟨y, original⟩ := hw.cells i inside
+  have same := Option.some.inj ((grow i y original).symm.trans read)
+  exact same ▸ original
+
+private theorem artifactBaseCoherence {s : parse.Input} {sc : scope_backend.Storage}
+    {img : Option (alloc.sync.Arc flat.Image)}
+    (prior : SingleBaseImage s img) (witness : ∀ i, img = some i → ExtendingBaseOK s i)
+    (hw : TermStoreWF s.t.scope) (hw' : TermStoreWF sc) (grow : TermArenasExtend s.t.scope sc)
+    (packed : sc.packed.base = s.t.scope.packed.base) (extra : sc.extra.base = s.t.scope.extra.base)
+    (levelArgs : sc.level_args.base = s.t.scope.level_args.base)
+    (wideMasks : sc.wide_masks.base = s.t.scope.wide_masks.base)
+    (nats : sc.nats.base = s.t.scope.nats.base) (strs : sc.strs.base = s.t.scope.strs.base)
+    (freeBounds : sc.free_bounds.base = s.t.scope.free_bounds.base)
+    (hints : sc.hints.packed = s.t.scope.hints.packed) :
+    let s' := { s with t := { s.t with scope := sc } }
+    SingleBaseImage s' img ∧ ∀ i, img = some i → ExtendingBaseOK s' i := by
+  dsimp only
+  refine ⟨?_, ?_⟩
+  · simpa only [SingleBaseImage, packed, extra, levelArgs, wideMasks, nats, strs, freeBounds, hints] using prior
+  · intro img' eq
+    obtain ⟨old⟩ := witness img' eq
+    refine ⟨{
+      all := old.all
+      baseFmt := old.baseFmt
+      baseDir := old.baseDir
+      baseV := old.baseV
+      loaded := old.loaded
+      decoded := old.decoded
+      derived := old.derived
+      tables := old.tables
+      packedLe := old.packedLe.trans (arenaLen_le_of_extends hw.packed hw'.packed grow.packed)
+      extraLe := old.extraLe.trans (arenaLen_le_of_extends hw.extra hw'.extra grow.extra)
+      levelArgsLe := old.levelArgsLe.trans (arenaLen_le_of_extends hw.level_args hw'.level_args grow.level_args)
+      wideMasksLe := old.wideMasksLe.trans (arenaLen_le_of_extends hw.wide_masks hw'.wide_masks grow.wide_masks)
+      natsLe := old.natsLe.trans (arenaLen_le_of_extends hw.nats hw'.nats grow.nats)
+      strsLe := old.strsLe.trans (arenaLen_le_of_extends hw.strs hw'.strs grow.strs)
+      levelsLe := old.levelsLe
+      namesLe := old.namesLe
+      prefixKeys := old.prefixKeys
+      prefixDisplay := old.prefixDisplay
+      prefixLevels := old.prefixLevels
+      prefixNodes := ?_
+      prefixPacked := ?_
+      prefixExtra := ?_
+      prefixLevelArgs := ?_
+      prefixWideMasks := ?_
+      prefixNats := ?_
+      prefixStrs := ?_
+      declsFlat := old.declsFlat }⟩
+    · intro i inImage
+      obtain ⟨nd, read, equal⟩ := Option.bind_eq_some_iff.mp (old.prefixNodes i inImage)
+      change (termCell sc i).bind Leap.Image.nodeView = _
+      rw [grow.cells i nd read]
+      exact equal
+    · intro i bound p raw read bits
+      exact old.prefixPacked i bound p raw
+        (arenaCell_before_extension hw.packed grow.packed (bound.trans_le old.packedLe) read) bits
+    · intro i bound p read
+      exact old.prefixExtra i bound p
+        (arenaCell_before_extension hw.extra grow.extra (bound.trans_le old.extraLe) read)
+    · intro i bound p read
+      exact old.prefixLevelArgs i bound p
+        (arenaCell_before_extension hw.level_args grow.level_args (bound.trans_le old.levelArgsLe) read)
+    · intro i bound p read
+      exact old.prefixWideMasks i bound p
+        (arenaCell_before_extension hw.wide_masks grow.wide_masks (bound.trans_le old.wideMasksLe) read)
+    · intro i bound p read
+      exact old.prefixNats i bound p
+        (arenaCell_before_extension hw.nats grow.nats (bound.trans_le old.natsLe) read)
+    · intro i bound p read
+      exact old.prefixStrs i bound p
+        (arenaCell_before_extension hw.strs grow.strs (bound.trans_le old.strsLe) read)
+
+private theorem artifactPackedFrame {s : parse.Input} {sc : scope_backend.Storage} {rows : U32 → Option env.Decl}
+    {nd : expr_ast.Node} {poly : Bool} {key : U32} (prior : RepPacked s rows)
+    (names : NodeNamesIn (arenaLen s.env.names) nd)
+    (live : NodeLevelsOK (fun l => l.val < arenaLen s.t.u.levels) nd)
+    (closed : poly = false → NodeLevelsOK (LevelClosedA (arenaCell s.t.u.levels)) nd)
+    (call : scope_backend.Storage.construct_artifact s.t.scope nd poly = .ok (some key, sc))
+    (backing : TermsBackingKept s.t { s.t with scope := sc })
+    (packed : sc.packed.base = s.t.scope.packed.base) (extra : sc.extra.base = s.t.scope.extra.base)
+    (levelArgs : sc.level_args.base = s.t.scope.level_args.base)
+    (wideMasks : sc.wide_masks.base = s.t.scope.wide_masks.base)
+    (nats : sc.nats.base = s.t.scope.nats.base) (strs : sc.strs.base = s.t.scope.strs.base)
+    (freeBounds : sc.free_bounds.base = s.t.scope.free_bounds.base)
+    (strsUtf8 : ∀ i (str : alloc.sync.Arc String), arenaCell sc.strs i = some str →
+      ∃ bs v, alloc.string.String.as_bytes str = .ok bs ∧
+        alloc.slice.Slice.to_vec core.clone.CloneU8 bs = .ok v ∧
+        alloc.string.String.from_utf8 v = .ok (.Ok str))
+    (hintChains : Layered.Check.HintChainsOK sc)
+    (hintBases : sc.hints.heads.base.flat = none ∧ sc.hints.previous.base.flat = none) :
+    let s' := { s with t := { s.t with scope := sc } }
+    ArenasExtend s s' ∧ RepPacked s' rows := by
+  dsimp only
+  have hw := prior.terms.phys.store.terms.store
+  have hLevels := prior.terms.phys.levels
+  obtain ⟨afterStore, termGrow⟩ := storage_node_store_ok prior.terms.phys.store closed live call
+  have nodeSpec := storage_node_spec hw (show s.t.scope.node nd poly true = _ from call)
+  have nextWF := afterStore.terms.store
+  have pfx : TermsPrefix s.t { s.t with scope := sc } := by
+    refine ⟨arenaVals_prefix_of_extends hw.packed nextWF.packed termGrow.packed,
+      arenaVals_prefix_of_extends hw.extra nextWF.extra termGrow.extra,
+      arenaVals_prefix_of_extends hw.level_args nextWF.level_args termGrow.level_args,
+      arenaVals_prefix_of_extends hw.wide_masks nextWF.wide_masks termGrow.wide_masks,
+      arenaVals_prefix_of_extends hw.nats nextWF.nats termGrow.nats,
+      arenaVals_prefix_of_extends hw.strs nextWF.strs termGrow.strs, List.prefix_refl _⟩
+  have shape : ScopeOnly s.t { s.t with scope := sc } := by
+    repeat' constructor
+  have inst := prior.terms.phys.inst.scope_grow shape termGrow
+  have phys : TermsPhysOK { s.t with scope := sc } := ⟨afterStore, hLevels, inst⟩
+  have termNames : TermNamesIn { s.t with scope := sc } s.env.names :=
+    ⟨prior.termNames.levels, node_push_names_ph prior.terms.phys.store nodeSpec prior.termNames.nodes names⟩
+  have arenas : ArenasExtend s { s with t := { s.t with scope := sc } } :=
+    ⟨pfx, (ArenasExtend.refl s).2.1, termGrow, .refl _, .refl _, .refl _⟩
+  have hintsAt := backing
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hints, _⟩ := hintsAt
+  obtain ⟨img, paired, base⟩ := prior.baseCoherence
+  refine ⟨arenas, { prior with
+    terms := { prior.terms with phys := phys, strsUtf8 := strsUtf8 }
+    bounded := { prior.bounded with
+      packed := nextWF.packed.bounded
+      extra := nextWF.extra.bounded
+      levelArgs := nextWF.level_args.bounded
+      wideMasks := nextWF.wide_masks.bounded
+      nats := nextWF.nats.bounded
+      strs := nextWF.strs.bounded
+      freeBounds := nextWF.free_bounds.bounded }
+    termNames := termNames
+    envHandles := envHandlesIn_mono_terms hw nextWF hLevels.mem hLevels.mem prior.envHandles pfx
+    unleased := prior.unleased.of_backing (by unfold EnvBackingKept; repeat' constructor) backing
+    packedNodesBase := packed.symm ▸ prior.packedNodesBase
+    extraBase := extra.symm ▸ prior.extraBase
+    levelArgsBase := levelArgs.symm ▸ prior.levelArgsBase
+    wideMasksBase := wideMasks.symm ▸ prior.wideMasksBase
+    natsBase := nats.symm ▸ prior.natsBase
+    strsBase := strs.symm ▸ prior.strsBase
+    freeBoundsBase := freeBounds.symm ▸ prior.freeBoundsBase
+    baseCoherence := ⟨img, artifactBaseCoherence paired base hw nextWF termGrow
+      packed extra levelArgs wideMasks nats strs freeBounds hints⟩
+    hintsOK := ?_
+    hintChains := hintChains
+    hintBasesUnpacked := hintBases }⟩
+  intro hi linked
+  obtain ⟨bound, names, count⟩ := prior.hintsOK hi (hints.symm.trans linked)
+  exact ⟨Nat.le_trans bound (arenaLen_le_of_extends hw.packed nextWF.packed termGrow.packed), names, count⟩
+
+private theorem artifactImportFrame {s : parse.Input} {sc : scope_backend.Storage}
+    {a : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
+    {rows : U32 → Option env.Decl} {rec : ModuleWire.TermRec} {node : expr_ast.Node}
+    {poly : Bool} {key : U32}
+    (prior : RepPacked s rows) (operand : TermNodeAt a imports rec node)
+    (names : NodeNamesIn (arenaLen s.env.names) node)
+    (live : NodeLevelsOK (fun l => l.val < arenaLen s.t.u.levels) node)
+    (closed : poly = false → NodeLevelsOK (LevelClosedA (arenaCell s.t.u.levels)) node)
+    (call : s.t.scope.construct_artifact node poly = .ok (some key, sc)) :
+    ArenasExtend s { s with t := { s.t with scope := sc } } ∧
+      RepPacked { s with t := { s.t with scope := sc } } rows := by
+  have wf := prior.terms.phys.store.terms.store
+  obtain ⟨chains, heads, prev⟩ :=
+    constructArtifact_hintChains wf prior.hintChains prior.hintBasesUnpacked.1 prior.hintBasesUnpacked.2 call
+  obtain ⟨backing, packed, extra, levelArgs, wideMasks, nats, strs, freeBounds⟩ :=
+    construct_artifact_backing call
+  obtain ⟨grows, after⟩ := artifactPackedFrame prior names live closed call backing
+    packed extra levelArgs wideMasks nats strs freeBounds
+    (operand.construct_strs_utf8 wf prior.terms.strsUtf8 call) chains ⟨heads, prev⟩
+  exact ⟨grows, after⟩
+
+private def decodeTermRecord (levels : Array Model.ULevel) (terms : Array Model.STerm) :
+    ModuleWire.TermRec → Option Model.STerm
+  | .bound i => some (.bound i)
+  | .sort l => return .sort (← Model.lookupSelf levels l)
+  | .const d ls => return .const (Model.decodeDRef d) (← ls.mapM (Model.lookupSelf levels))
+  | .app f a => return .app (← Model.lookupSelf terms f) (← Model.lookupSelf terms a)
+  | .lam t b => return .lam (← Model.lookupSelf terms t) (← Model.lookupSelf terms b)
+  | .pi t b => return .pi (← Model.lookupSelf terms t) (← Model.lookupSelf terms b)
+  | .letE t v b => return .letE (← Model.lookupSelf terms t) (← Model.lookupSelf terms v) (← Model.lookupSelf terms b)
+  | .proj o f a => return .proj (Model.decodeDRef o) f (← Model.lookupSelf terms a)
+  | .natLit words => some (.natLit (Model.bigUintVal words))
+  | .strLit text => some (.strLit text)
+
+private def decodeTermsFrom (levels : Array Model.ULevel) (terms : Array Model.STerm)
+    (recs : List ModuleWire.TermRec) : Option (Array Model.STerm) :=
+  recs.foldlM (init := terms) fun acc rec => do
+    let tm ← decodeTermRecord levels acc rec
+    some (acc.push tm)
+
+private theorem decodeTermsFrom_empty (levels : Array Model.ULevel) (recs : List ModuleWire.TermRec) :
+    decodeTermsFrom levels #[] recs = Model.decodeTermTable levels recs := by
+  unfold decodeTermsFrom Model.decodeTermTable
+  congr 1
+  funext acc rec
+  cases rec <;> simp [decodeTermRecord, Bind.bind, Option.bind_assoc]
+
+private theorem termLevelOperands {s : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imported : Slice parse.artifact.InstalledRows} {levels : Array Model.ULevel}
+    (prior : List.Forall₂ (DenotesLevel s) arows.levels.val levels.toList)
+    (flags : LocalUniversesOK s.t.u.levels arows)
+    (operands : List LevelOperand) (us : List Model.ULevel)
+    (reads : ∀ op ∈ operands, LevelRowAt arows imported op.1 op.2.1 op.2.2)
+    (decode : (operands.map (wireRow ∘ Prod.fst)).mapM (Model.lookupSelf levels) = some us) :
+    List.Forall₂ (DenotesLevel s) (operands.map (·.2.1)) us ∧
+    ∀ op ∈ operands, UniverseRowOK s.t.u.levels op.2.1 op.2.2 := by
+  induction operands generalizing us with
+  | nil =>
+    cases Option.some.inj decode
+    exact ⟨.nil, by simp⟩
+  | cons op rest ih =>
+    simp only [List.map_cons, List.mapM_cons, Function.comp_apply] at decode
+    obtain ⟨u, model, after⟩ := Option.bind_eq_some_iff.mp decode
+    obtain ⟨tail, tailAt, equal⟩ := Option.bind_eq_some_iff.mp after
+    cases Option.some.inj equal
+    obtain ⟨den, flag⟩ := localLevelDenotes prior flags (reads op List.mem_cons_self) model
+    obtain ⟨tailDen, allFlags⟩ := ih tail (fun p mem => reads p (List.mem_cons_of_mem _ mem)) tailAt
+    refine ⟨.cons den tailDen, ?_⟩
+    intro p mem
+    rcases List.mem_cons.mp mem with rfl | mem
+    · exact flag
+    · exact allFlags p mem
+
+private theorem termRecordLevels {s : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imported : Slice parse.artifact.InstalledRows} {levels : Array Model.ULevel} {terms : Array Model.STerm}
+    {poly : Bool} {rec : ModuleWire.TermRec} {node : expr_ast.Node} {tm : Model.STerm}
+    (prior : List.Forall₂ (DenotesLevel s) arows.levels.val levels.toList)
+    (flags : LocalUniversesOK s.t.u.levels arows)
+    (leaf : TermLeafOnWire arows imported poly rec node) (operands : TermNodeAt arows imported rec node)
+    (decode : decodeTermRecord levels terms rec = some tm) :
+    NodeLevelsOK (fun l => l.val < arenaLen s.t.u.levels) node ∧
+      (poly = false → NodeLevelsOK (LevelClosedA (arenaCell s.t.u.levels)) node) := by
+  cases rec <;> cases node
+  all_goals try (first | exact operands.elim | exact ⟨True.intro, fun _ => True.intro⟩)
+  case sort.Sort =>
+    obtain ⟨ref, rfl, read⟩ := leaf
+    obtain ⟨u, found, _⟩ := Option.bind_eq_some_iff.mp decode
+    exact (localLevelDenotes prior flags read found).2
+  case const.Const =>
+    obtain ⟨levels, ops, rfl, handles, reads, packed, flag⟩ := leaf
+    obtain ⟨us, found, _⟩ := Option.bind_eq_some_iff.mp decode
+    have checks := (termLevelOperands prior flags ops us reads found).2
+    have contents := universe_args_toList packed
+    rw [Layered.Check.vec_deref_val, handles] at contents
+    refine ⟨?_, ?_⟩
+    · intro l mem
+      rw [contents] at mem
+      obtain ⟨op, selected, rfl⟩ := List.mem_map.mp mem
+      exact (checks op selected).1
+    · intro noParams l mem
+      rw [contents] at mem
+      obtain ⟨op, selected, rfl⟩ := List.mem_map.mp mem
+      exact (checks op selected).2
+        (Bool.eq_false_iff.mpr (List.any_eq_false.mp (flag.symm.trans noParams) op selected))
+
+private theorem termRecordNames {s : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imported : Slice parse.artifact.InstalledRows} {rec : ModuleWire.TermRec} {node : expr_ast.Node}
+    {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    (names : NameKeysOK s.env)
+    (decls : ∀ i h, arows.declarations.val[i]? = some h → DenotesName s h (ν i))
+    (imports : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
+      imported.val[slot]? = some ir → ir.declaration i = .ok (some h) → DenotesName s h (deps slot i.val))
+    (operand : TermNodeAt arows imported rec node) :
+    NodeNamesIn (arenaLen s.env.names) node := by
+  cases rec <;> cases node
+  all_goals try (first | exact operand.elim | exact True.intro)
+  all_goals exact denotedNameIn names (termDeclarationOperand decls imports operand.1)
+
+private theorem bigUintVal_words (words : List U32) :
+    Model.bigUintVal (words.map UScalar.val) = num_bigint.biguint.BigUint.digitsValue words := by
+  induction words with
+  | nil => rfl
+  | cons word tail ih =>
+    simp only [Model.bigUintVal, List.map_cons, List.foldr_cons,
+      num_bigint.biguint.BigUint.digitsValue_cons] at ih ⊢
+    rw [ih]
+    rfl
+
+private theorem termRecordDenotes {s : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imported : Slice parse.artifact.InstalledRows} {levels : Array Model.ULevel} {terms : Array Model.STerm}
+    {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    {rec : ModuleWire.TermRec} {node stored : expr_ast.Node} {key : U32} {tm : Model.STerm}
+    (levelPrefix : List.Forall₂ (DenotesLevel s) arows.levels.val levels.toList)
+    (flags : LocalUniversesOK s.t.u.levels arows)
+    (termPrefix : List.Forall₂ (fun id st => DenotesTerm s id (st.inst ν deps)) arows.terms.val terms.toList)
+    (decls : ∀ i h, arows.declarations.val[i]? = some h → DenotesName s h (ν i))
+    (imports : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
+      imported.val[slot]? = some ir → ir.declaration i = .ok (some h) → DenotesName s h (deps slot i.val))
+    (operand : TermNodeAt arows imported rec node)
+    (decode : decodeTermRecord levels terms rec = some tm)
+    (cell : termCell s.t.scope key.val = some stored) (same : NodeSame stored node) :
+    DenotesTerm s key (tm.inst ν deps) := by
+  cases rec <;> cases node <;> try exact operand.elim
+  all_goals cases stored <;> try exact same.elim
+  case bound.Bound.Bound =>
+    cases Option.some.inj decode
+    simp only [NodeSame] at same
+    simp only [TermNodeAt] at operand
+    rw [Model.STerm.inst, operand, ← same]
+    exact .bound cell
+  case sort.Sort.Sort =>
+    obtain ⟨ref, poly, rfl, read⟩ := operand
+    obtain ⟨u, found, sameTm⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj sameTm
+    simp only [NodeSame] at same
+    cases same
+    exact .sort cell (localLevelDenotes levelPrefix flags read found).1
+  case const.Const.Const =>
+    obtain ⟨head, limbs, ops, rfl, handles, reads, packed⟩ := operand
+    obtain ⟨us, selected, sameTm⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj sameTm
+    obtain ⟨nameEq, argsEq⟩ := same
+    cases nameEq
+    exact .const cell (termDeclarationOperand decls imports head)
+      (by rw [argsEq, universe_args_toList packed, Layered.Check.vec_deref_val, handles]
+          exact (termLevelOperands levelPrefix flags ops us reads selected).1)
+  case app.App.App | lam.Lam.Lam | pi.Pi.Pi =>
+    obtain ⟨a, readA, rest⟩ := Option.bind_eq_some_iff.mp decode
+    obtain ⟨b, readB, equal⟩ := Option.bind_eq_some_iff.mp rest
+    cases Option.some.inj equal
+    obtain ⟨eqA, eqB⟩ := same
+    cases eqA
+    cases eqB
+    first
+    | exact .app cell (termChildOperand termPrefix operand.1 readA) (termChildOperand termPrefix operand.2 readB)
+    | exact .lam cell (termChildOperand termPrefix operand.1 readA) (termChildOperand termPrefix operand.2 readB)
+    | exact .pi cell (termChildOperand termPrefix operand.1 readA) (termChildOperand termPrefix operand.2 readB)
+  case letE.Let.Let =>
+    obtain ⟨a, readA, rest⟩ := Option.bind_eq_some_iff.mp decode
+    obtain ⟨b, readB, rest⟩ := Option.bind_eq_some_iff.mp rest
+    obtain ⟨c, readC, equal⟩ := Option.bind_eq_some_iff.mp rest
+    cases Option.some.inj equal
+    obtain ⟨eqA, eqB, eqC⟩ := same
+    cases eqA
+    cases eqB
+    cases eqC
+    exact .letE cell (termChildOperand termPrefix operand.1 readA)
+      (termChildOperand termPrefix operand.2.1 readB) (termChildOperand termPrefix operand.2.2 readC)
+  case proj.Proj.Proj =>
+    obtain ⟨a, found, equal⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj equal
+    obtain ⟨eqName, eqField, eqSubject⟩ := same
+    cases eqName
+    cases eqField
+    cases eqSubject
+    obtain ⟨head, field, child⟩ := operand
+    simpa only [Model.STerm.inst, field] using
+      DenotesTerm.proj cell (termDeclarationOperand decls imports head) (termChildOperand termPrefix child found)
+  case natLit.Nat.Nat =>
+    cases Option.some.inj decode
+    obtain ⟨limbs, rfl, made⟩ := operand
+    rw [num_bigint.biguint.BigUint.new_spec] at made
+    simp only [NodeSame] at same
+    have value := congrArg num_bigint.biguint.BigUint.val (Result.ok_injective made)
+    change num_bigint.biguint.BigUint.digitsValue limbs.val = _ at value
+    simp only [alloc.sync.Arc.deref] at value
+    rw [Model.STerm.inst, bigUintVal_words, value, ← same]
+    exact .natLit cell
+  case strLit.Str.Str =>
+    cases Option.some.inj decode
+    obtain ⟨field, read, made⟩ := operand
+    have utf8 := strToUTF8_of_bytes (bv_stringOfStr made)
+    have value := Option.some.inj (utf8.symm.trans read)
+    simp only [NodeSame] at same
+    rw [Model.STerm.inst, ← value, ← same]
+    exact .strLit cell
+
+private theorem termRowsImport {imports : Slice parse.artifact.InstalledRows}
+    {s rd arows needs literals records s' rd' arows' needs' literals'}
+    {rows : U32 → Option env.Decl} {levels : Array Model.ULevel}
+    {terms terms' : Array Model.STerm} {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    (trace : TermRowsRead imports s rd arows needs literals records s' rd' arows' needs' literals')
+    (hp : RepPacked s rows)
+    (levelsAt : List.Forall₂ (DenotesLevel s) arows.levels.val levels.toList)
+    (flags : LocalUniversesOK s.t.u.levels arows)
+    (termsAt : List.Forall₂ (fun id st => DenotesTerm s id (st.inst ν deps)) arows.terms.val terms.toList)
+    (bounds : ∀ id ∈ arows.terms.val, id.val < termLen s.t.scope)
+    (declAt : ∀ i h, arows.declarations.val[i]? = some h → DenotesName s h (ν i))
+    (depAt : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
+      imports.val[slot]? = some ir → ir.declaration i = .ok (some h) → DenotesName s h (deps slot i.val))
+    (decode : decodeTermsFrom levels terms (records.map Prod.fst) = some terms') :
+    ArenasExtend s s' ∧ RepPacked s' rows ∧
+    arows'.names = arows.names ∧ arows'.levels = arows.levels ∧
+    arows'.level_parameters = arows.level_parameters ∧ arows'.declarations = arows.declarations ∧
+    List.Forall₂ (fun id st => DenotesTerm s' id (st.inst ν deps)) arows'.terms.val terms'.toList ∧
+    ∀ id ∈ arows'.terms.val, id.val < termLen s'.t.scope := by
+  induction trace generalizing terms with
+  | nil =>
+    cases Option.some.inj decode
+    exact ⟨ArenasExtend.refl _, hp, rfl, rfl, rfl, rfl, termsAt, bounds⟩
+  | @cons s rd arows needs literals nextLits after need poly node rec scope key
+      termRows nextNeeds rest s' rd' arows' needs' literals' wire operands leaf call assign needPush restTrace ih =>
+    simp only [decodeTermsFrom, List.map_cons, List.foldlM_cons, Bind.bind, Option.bind_assoc] at decode
+    obtain ⟨tm, decodedTerm, decodedTail⟩ := Option.bind_eq_some_iff.mp decode
+    obtain ⟨live, closed⟩ := termRecordLevels levelsAt flags leaf operands decodedTerm
+    have names := termRecordNames hp.keys.keys declAt depAt operands
+    obtain ⟨grow, packed⟩ := artifactImportFrame hp operands names live closed call
+    let mid : parse.Input := { s with t := { s.t with scope := scope } }
+    have wf := hp.terms.phys.store.terms.store
+    have wf' := packed.terms.phys.store.terms.store
+    have fact := storage_node_spec wf (show s.t.scope.node node poly true = _ from call)
+    obtain ⟨stored, atKey, same⟩ := fact.2.2.1
+    have midLevels : List.Forall₂ (DenotesLevel mid) arows.levels.val levels.toList :=
+      levelsAt.imp fun _ _ den => DenotesLevel.mono grow den
+    have midTerms : List.Forall₂ (fun i st => DenotesTerm mid i (st.inst ν deps)) arows.terms.val terms.toList :=
+      termsAt.imp fun _ _ den => DenotesTerm.mono grow den
+    have dn : ∀ i h, arows.declarations.val[i]? = some h → DenotesName mid h (ν i) :=
+      fun i h found => DenotesName.mono grow (declAt i h found)
+    have de : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
+        imports.val[slot]? = some ir → ir.declaration i = .ok (some h) → DenotesName mid h (deps slot i.val) :=
+      fun slot ir i h installed found => DenotesName.mono grow (depAt slot ir i h installed found)
+    have sound := termRecordDenotes midLevels flags midTerms dn de operands decodedTerm atKey same
+    have termRowsVal := Leap.Refinement.Models.vec_push_val assign
+    have termRowsDen : List.Forall₂ (fun i st => DenotesTerm mid i (st.inst ν deps)) termRows.val
+        (terms.push tm).toList := by
+      rw [termRowsVal, Array.toList_push]
+      exact Layered.Check.forall₂_snoc_intro (R := fun i st => DenotesTerm mid i (Model.STerm.inst ν deps st)) sound midTerms
+    have termRowsBounds : ∀ i ∈ termRows.val, i.val < termLen mid.t.scope := by
+      intro i mem
+      rw [termRowsVal, List.mem_append] at mem
+      rcases mem with mem | added
+      · exact Nat.lt_of_lt_of_le (bounds i mem) (arenaLen_le_of_extends wf.packed wf'.packed grow.2.2.1.packed)
+      · obtain rfl := List.mem_singleton.mp added
+        exact termCell_some_lt wf'.packed atKey
+    obtain ⟨further, output, names, levelsKept, flagsKept, declKept, termsDen, termsBound⟩ :=
+      ih packed midLevels flags termRowsDen termRowsBounds dn de decodedTail
+    exact ⟨grow.trans further, output, names, levelsKept, flagsKept, declKept, termsDen, termsBound⟩
+
+/-- Reader helper R5 (`terms_read`, `arena.read_terms`, `artifact/arena.rs:552-645`): on empty
+`arows.terms` over a writer-shaped wire table (`decodeTermTable decLevels tRecs = some decTerms`,
+pinning level and child references to `SELF_SLOT`), consumes `ModuleWire.readVec 1 readTerm` from
+`rd` and builds `arows'.terms` with in-bounds handles denoting `decTerms` instantiated at
+`(ν, deps)`, preserving `ArenasExtend` and `RepPacked`. -/
+theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {rd rd' : parse.artifact.wire.Reader} {imported : Slice parse.artifact.InstalledRows}
+    {arows arows' : parse.artifact.arena.Rows}
+    {declBlocks : Slice U32} {declArities : Slice Usize}
+    {needs : alloc.vec.Vec parse.artifact.arena.Needs × parse.artifact.arena.Needs}
+    {tRecs : List ModuleWire.TermRec} {rest : List UInt8}
+    {decLevels : Array Model.ULevel} {decTerms : Array Model.STerm}
+    {ν : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    (hp : RepPacked s rows)
+    (hempty : arows.terms.val = [])
+    (hlevels : List.Forall₂ (DenotesLevel s) arows.levels.val decLevels.toList)
+    (hlocU : Layered.Check.ModuleCodec.LocalUniversesOK s.t.u.levels arows)
+    (hdecls : ∀ i h, arows.declarations.val[i]? = some h → DenotesName s h (ν i))
+    (hdeps : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
+      imported.val[slot]? = some ir →
+      storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) →
+      DenotesName s h (deps slot i.val))
+    (hwire : ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List rd.remaining.val) =
+      some (tRecs, rest))
+    (hdecT : Model.decodeTermTable decLevels tRecs = some decTerms)
+    (hcall : parse.artifact.arena.read_terms s rd imported arows declBlocks declArities =
+      .ok (.Ok needs, s', rd', arows')) :
+    ArenasExtend s s' ∧ RepPacked s' rows ∧
+    arows'.names = arows.names ∧ arows'.levels = arows.levels ∧
+    arows'.level_parameters = arows.level_parameters ∧ arows'.declarations = arows.declarations ∧
+    bytesOfU8List rd'.remaining.val = rest ∧
+    List.Forall₂ (fun h st => DenotesTerm s' h (st.inst ν deps))
+      arows'.terms.val decTerms.toList ∧
+    ∀ h ∈ arows'.terms.val, h.val < termLen s'.t.scope := by
+  obtain ⟨records, _, _, readWire, _, trace⟩ := read_terms_decoded hcall
+  change ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List rd.remaining.val) =
+    some (records.map Prod.fst, bytesOfU8List rd'.remaining.val) at readWire
+  obtain ⟨wire, remaining⟩ := Prod.mk.inj (Option.some.inj (readWire.symm.trans hwire))
+  have decode : decodeTermsFrom decLevels #[] (records.map Prod.fst) = some decTerms := by
+    rwa [decodeTermsFrom_empty, wire]
+  have noTerms : List.Forall₂ (fun id st => DenotesTerm s id (st.inst ν deps))
+      arows.terms.val (#[] : _root_.Array Model.STerm).toList := by
+    rw [hempty]
+    exact .nil
+  have within : ∀ i ∈ arows.terms.val, i.val < termLen s.t.scope := by simp [hempty]
+  obtain ⟨grow, phys, names, levels, flags, decls, denotes, bounds⟩ :=
+    termRowsImport trace hp hlevels hlocU noTerms within hdecls hdeps decode
+  exact ⟨grow, phys, names, levels, flags, decls, remaining, denotes, bounds⟩
+
+end
+
+/-- Reader helper R6 (`links_valid`, `decls.validate_inductive_links`, `artifact/decls.rs:767-884`):
+on duplicate-free block declarations, read-only verification that every member is an inductive
+former, constructor, or recursor, every constructor matches a former in `decls` with the same
+`params` and appears in its `ctors`, and every recursor targets a former in `decls` or visible via
+`parse.views.Input.get_dependency` (supporting nested inductives). -/
+theorem import_validate_inductive_links_sim {s : parse.Input} {decls : Slice env.Decl}
+    (hnodup : (decls.val.map (·.«name»)).Nodup)
+    (hcall : parse.artifact.decls.validate_inductive_links s decls = .ok (.Ok ())) :
+    ∀ d ∈ decls.val,
+      match d.kind with
+      | .Inductive _ _ _ _ _ _ _ _ _ => True
+      | .Constructor ind params _ =>
+          ∃ f ∈ decls.val, f.«name» = ind ∧
+            ∃ ni ctors rec refl nst all r i,
+              f.kind = .Inductive params ni ctors rec refl nst all r i ∧
+              d.«name» ∈ ctors.val
+      | .Recursor _ _ _ _ _ _ ind =>
+          (∃ f ∈ decls.val, f.«name» = ind ∧
+            ∃ np ni ctors rec refl nst all r i,
+              f.kind = .Inductive np ni ctors rec refl nst all r i) ∨
+          (∃ f, parse.views.Input.get_dependency s ind = .ok (.Ok f) ∧
+            ∃ np ni ctors rec refl nst all r i,
+              f.kind = .Inductive np ni ctors rec refl nst all r i)
+      | _ => False := by
+  sorry
+
+section
+open Leap.Refinement.Fixpoint Leap.Refinement.Levels
+open Layered.Terms Layered.Check.ModuleCodec
 
 private theorem payloadMapM {α β γ : Type} {R : α → β → Prop} {P : β → γ → Prop}
     {f : α → Option γ} {refs : List α} {handles : List β} {values : List γ}
