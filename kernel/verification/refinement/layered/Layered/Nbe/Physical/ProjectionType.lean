@@ -1748,4 +1748,194 @@ theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option Inpu
         (by rw [hp1.ghost.valOrigin hsR]; exact hsA)⟩
 
 
+
+private noncomputable abbrev projectionParamLoopMember :=
+  Twin.Body.Kernel.nbe.Engine.projection_type_loop0.member
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+-- The large argument tuple is projected through the recursive branch.
+/-- Replay one round of the projection parameter instantiation loop at a legal reply cursor. -/
+theorem projection_type_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ front, q = front ++ mid)
+    (hTyPi : ∀ q, AllReplies (LegalReply cl own) q →
+      TyPiSpec W (fun en ty => atCursor (cc Twin.Body.Kernel.nbe.Engine.ty_pi.index) q (en, ty)))
+    (hPiApply : ∀ q, AllReplies (LegalReply cl own) q →
+      PiApplySpec W (fun en pi v => atCursor (cc Twin.Body.Kernel.nbe.Engine.pi_apply.index) q (en, pi, v)))
+    (hLoop0 : ∀ q, AllReplies (LegalReply cl own) q →
+      ProjTypeLoop0Spec W (fun iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1
+          i3 v1 result i4 b2 b3 opt params1 indices1 result1 prop ty start
+          s1 s2 dm6 e c s3 s4 dm7 e1 c1 s5 s6 dm8 e2 c2 s7 s8 dm9 e3 c3 =>
+        atCursor (cc Twin.Body.Kernel.nbe.Engine.projection_type_loop0.index) q
+          (iter, en, s, st, n, i, check1, st1, sn, ls, sp, i1, v, i2, params, indices, ctors, b, b1,
+          i3, v1, result, i4, b2, b3, opt, params1, indices1, result1, prop, ty, start,
+          s1, s2, dm6, e, c, s3, s4, dm7, e1, c1, s5, s6, dm8, e2, c2, s7, s8, dm9, e3, c3)))
+    (hInner : ∀ q, AllReplies (LegalReply cl own) q →
+      ProjTypeLoop0Loop0Spec W (fun iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1
+          i3 v1 result i4 b2 b3 opt params1 indices1 result1 prop ty start
+          s1 s2 dm1 e c s3 s4 dm2 e1 c1 s5 s6 dm3 e2 c2 s7 s8 dm4 e3 c3 s9 s10 dm5 e4 c4 =>
+        atCursor (cc Twin.Body.Kernel.nbe.Engine.projection_type_loop0_loop0.index) q
+          (iter, en, s, st, n, i, check1, st1, sn, ls, sp, i1, v, i2, params, indices, ctors, b, b1,
+          i3, v1, result, i4, b2, b3, opt, params1, indices1, result1, prop, ty, start,
+          s1, s2, dm1, e, c, s3, s4, dm2, e1, c1, s5, s6, dm3, e2, c2, s7, s8, dm4, e3, c3, s9, s10, dm5, e4, c4))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      ProjTypeLoop0Spec W (fun iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1
+          i3 v1 result i4 b2 b3 opt params1 indices1 result1 prop ty start
+          s1 s2 dm6 e c s3 s4 dm7 e1 c1 s5 s6 dm8 e2 c2 s7 s8 dm9 e3 c3 =>
+        atCursor (fun arg => (projectionParamLoopMember arg).evalWith cc (projectionParamLoopMember arg).entry) q
+          (iter, en, s, st, n, i, check1, st1, sn, ls, sp, i1, v, i2, params, indices, ctors, b, b1,
+          i3, v1, result, i4, b2, b3, opt, params1, indices1, result1, prop, ty, start,
+          s1, s2, dm6, e, c, s3, s4, dm7, e1, c1, s5, s6, dm8, e2, c2, s7, s8, dm9, e3, c3)) := by
+  intro q hq G Δ iter en s st n i check1 st1 sn ls sp i1 v i2 params indices ctors b b1
+    i3 v1 result i4 b2 b3 opt params1 indices1 result1 prop ty start
+    s1 s2 dm6 e c s3 s4 dm7 e1 c1 s5 s6 dm8 e2 c2 s7 s8 dm9 e3 c3
+    a A sargs vs tc o out hinv hsR hsp hbvs hspNd hle hend htyR haBel hABel hsargsBel htcBel
+    hoA hsUs hargUs htyUs htyA hcall0
+  obtain ⟨rest, hcall⟩ := of_atCursor hcall0
+  dsimp only [projectionParamLoopMember] at hcall
+  rw [Twin.Body.Kernel.nbe.Engine.projection_type_loop0.member.eq_body] at hcall
+  simp only [Prod.fst, Prod.snd] at hcall
+  have hsV : ValAt G Δ (EngineRd en) en.d s := ⟨a, hsR, haBel, hsUs Δ hoA⟩
+  obtain ⟨⟨o1, iter1⟩, hnext, hcall⟩ := bind_lift_ok hcall
+  obtain ⟨hnextSome, hnextNone⟩ := range_next_usize_spec hnext
+  obtain ⟨nd, hnd, hstart, hparamsLen⟩ := hspNd
+  have ⟨nd', hnd', hvsLen, hargsAt⟩ := hbvs
+  have hndEq : nd' = nd := Option.some.inj (hnd'.symm.trans hnd)
+  subst nd'
+  have hforAll : List.Forall₂ (ReadsVal (EngineRd en)) vs sargs := spine_forall2_pt hsp hbvs
+  have hsargsLen : sargs.length = params.val := by
+    rw [← hforAll.length_eq, hvsLen, hparamsLen]
+  by_cases hlt : iter.start.val < iter.end.val
+  · obtain ⟨hoptSome, hiter1Start, hiter1End⟩ := hnextSome hlt
+    subst hoptSome
+    obtain ⟨i5, hi5, hcall⟩ := bind_lift_ok hcall
+    obtain ⟨ap, hap, hcall⟩ := bind_lift_ok hcall
+    obtain ⟨⟨r0, self1⟩, q1, htypi, hcall⟩ := bind_call_ok hcall
+    have hq1 : AllReplies (LegalReply cl own) q1 := by
+      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ htypi; exact allReplies_suffix hq
+    have hposVs : iter.start.val < vs.length := by rw [hvsLen, ← hparamsLen, ← hend]; exact hlt
+    have hi5Val : i5.val = start.val + iter.start.val := by
+      rw [← Result.ok_injective hi5]
+      apply usize_wrapping_add_val
+      have hentry := (List.getElem?_eq_some_iff.mp (hargsAt iter.start.val hposVs)).1
+      change nd.start.val + iter.start.val < en.s.spine_args.val.length at hentry
+      rw [hstart]
+      exact (Nat.le_of_lt hentry).trans en.s.spine_args.slice.property
+    have hposArgs : iter.start.val < sargs.length := by rw [hsargsLen, ← hend]; exact hlt
+    have hapEq : ap = vs[iter.start.val]'hposVs := by
+      have hget := vec_index_usize_eq hap
+      rw [hi5Val, hstart, hargsAt iter.start.val hposVs] at hget
+      exact Option.some.inj hget.symm
+    have hapR : ReadsVal (EngineRd en) ap (sargs[iter.start.val]'hposArgs) := by
+      rw [hapEq]
+      exact forall₂_getElem_pt hforAll iter.start.val hposVs hposArgs
+    have hapMem : ap ∈ vs := hapEq ▸ List.getElem_mem hposVs
+    have hapBel : ScopedBy A.Below (sargs[iter.start.val]'hposArgs) :=
+      hsargsBel _ (List.getElem_mem hposArgs)
+    obtain ⟨G1, hp1, htypiOut⟩ := hTyPi q hq hinv htyR (htcBel en.d.val haBel hABel) htyA (atCursor_of htypi)
+    have hsR1 : ReadsVal (EngineRd self1) s a := hsR.mono hp1.ext
+    have hsA1 : (G1.handles.val s).Allows Δ := by rw [hp1.ghost.valOrigin hsR]; exact hsUs Δ hoA
+    cases r0 with
+    | Err e5 =>
+      obtain ⟨hcall, _⟩ := MBody.evalWith_lift_ok hcall
+      cases Result.ok_injective hcall
+      exact ⟨fun r en' heq => by cases heq; exact ⟨G1, hp1, e5, rfl, by receipt⟩,
+             fun _ _ heq => (nomatch heq)⟩
+    | Ok opi =>
+      cases opi with
+      | none =>
+        obtain ⟨hcall, _⟩ := MBody.evalWith_lift_ok hcall
+        obtain ⟨⟨f1, self2⟩, hperr, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨hpE, hfail⟩ := projection_error_spec hp1.inv hperr
+        have hf1 := hfail a hsR1 (hp1.sameD ▸ haBel) hsA1
+        cases Result.ok_injective hcall
+        exact ⟨fun r en' heq => by cases heq; exact ⟨G1, hp1.trans hpE, f1, rfl, by receipt⟩,
+               fun _ _ heq => (nomatch heq)⟩
+      | some pi =>
+        obtain ⟨T0, P, hpiR, hscP, htyEv0, hwh0⟩ := htypiOut
+        have hpiR_o : PiRep W G1 (EngineRd self1) pi P o := piRep_lift_origin (Δ := Δ) hpiR htyUs
+        have htyEv0_o : TyEvalEv W G1.locals o tc T0 := htyEv0.mono_origin htyUs
+        have hwh0_o : Evidence W G1.locals o (.whnf T0 P) := fun Δ' hcur hΔ' =>
+          hwh0 Δ' hcur (htyUs Δ' hΔ')
+        obtain ⟨⟨r1, self2⟩, q2, hpia, hcall⟩ := bind_call_ok hcall
+        have hq2 : AllReplies (LegalReply cl own) q2 := by
+          obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hpia; exact allReplies_suffix hq1
+        have hapUs1 : UsableBy o (G1.handles.val ap) := by
+          rw [hp1.ghost.valOrigin hapR]; exact hargUs ap hapMem
+        obtain ⟨G2, hp2, hpiaOut⟩ := hPiApply q1 hq1 hp1.inv hpiR_o (hapR.mono hp1.ext)
+          (hp1.sameD ▸ hscP en.d.val (htcBel en.d.val haBel hABel))
+          (hp1.sameD ▸ hapBel en.d.val hABel) hoA (hapUs1 Δ hoA) (atCursor_of hpia)
+        have hp12 := hp1.trans hp2
+        cases r1 with
+        | Err e4 =>
+          obtain ⟨hcall, _⟩ := MBody.evalWith_lift_ok hcall
+          cases Result.ok_injective hcall
+          exact ⟨fun r en' heq => by cases heq; exact ⟨G2, hp12, e4, rfl, by receipt⟩,
+                 fun _ _ heq => nomatch heq⟩
+        | Ok tyNext =>
+          obtain ⟨tcNext, htcNextR, htcNextBel, htyNextUs, htyNextA, hinstBridge⟩ := hpiaOut
+          have hjoinRef : (o.join (G1.handles.val ap)).Refines o := by
+            intro Δ' hΔ'
+            exact (LocalOrigin.join_allows_refines hΔ' (hapUs1 Δ' hΔ')).1
+          have hsUs2 : UsableBy o (G2.handles.val s) := by
+            rw [hp12.ghost.valOrigin hsR]; exact hsUs
+          have hargUs2 : ∀ u ∈ vs, UsableBy o (G2.handles.val u) := by
+            intro u hu
+            obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hu
+            have hkA : k < sargs.length := hforAll.length_eq ▸ hk
+            rw [hp12.ghost.valOrigin (forall₂_getElem_pt hforAll k hk hkA)]
+            exact hargUs _ hu
+          have htcNextBelFull : ∀ k, a.Below k → A.Below k → tcNext.Below k := fun k haK hAK =>
+            htcNextBel k (hscP k (htcBel k haK hAK)) (hapBel k hAK)
+          have hrec := hLoop0 q2 hq2 hp2.inv (hsR.mono hp12.ext)
+            (hsp.mono hp12.ext) (spineHandles_mono_pt hp12.ext hbvs)
+            ⟨nd, hp12.ext.spines _ _ hnd, hstart, hparamsLen⟩
+            (by rw [hiter1Start]; rw [hend] at hlt; omega) (hiter1End.trans hend)
+            htcNextR (hp12.sameD ▸ haBel) (hp12.sameD ▸ hABel) hsargsBel htcNextBelFull
+            hoA hsUs2 hargUs2 (htyNextUs.trans hjoinRef) htyNextA (atCursor_of (MBody.evalWith_call_ok hcall))
+          refine ⟨fun r en' heq => ?_, fun valOut enOut heq => ?_⟩
+          · obtain ⟨G3, hp3, err, herr⟩ := hrec.1 r en' heq
+            exact ⟨G3, hp12.trans hp3, err, herr⟩
+          · obtain ⟨G3, τ, T', T1, T2, P2, hp3, hvalR, hscτ, huτ, htyEv', himEv, hpfEv, hwh2, hpi2, hdom2, hpg2⟩ :=
+              hrec.2 valOut enOut heq
+            have hp13 := hp12.trans hp3
+            have htyEv'_join : TyEvalEv W G3.locals (o.join (G1.handles.val ap)) tcNext T' :=
+              htyEv'.mono_origin (fun Δ' hΔ' => LocalOrigin.join_allows_left hΔ')
+            have hinstEv : Evidence W G3.locals o (.inst P (sargs[iter.start.val]'hposArgs) T') :=
+              fun Δ' hcur hΔ' =>
+                hinstBridge G3.locals T' hp3.ghost.locals htyEv'_join Δ' hcur (hjoinRef Δ' hΔ')
+            have hg13 : LocalTable.Grows G1.locals G3.locals :=
+              (hp2.ghost.trans hp3.ghost hp2.ext).locals
+            have htyEv0_3 : TyEvalEv W G3.locals o tc T0 := htyEv0_o.mono_locals hg13
+            have hwh0_3 : Evidence W G3.locals o (.whnf T0 P) := Evidence.mono_locals hg13 hwh0_o
+            have hdropEq : sargs.drop iter.start.val =
+                (sargs[iter.start.val]'hposArgs) :: sargs.drop iter1.start.val := by
+              rw [hiter1Start]; exact List.drop_eq_getElem_cons hposArgs
+            refine ⟨G3, τ, T0, T1, T2, P2, hp13, hvalR, hscτ, huτ, htyEv0_3, ?_, hpfEv, hwh2, hpi2, hdom2, hpg2⟩
+            rw [hdropEq]
+            intro Δ' hcur hΔ'
+            exact .instManyCons (hwh0_3 Δ' hcur hΔ') hpiR_o.isPi (hinstEv Δ' hcur hΔ') (himEv Δ' hcur hΔ')
+  · have hge : iter.end.val ≤ iter.start.val := Nat.le_of_not_lt hlt
+    have hnone := (hnextNone hge).1
+    subst hnone
+    obtain ⟨s9, q1, hinner, hcall⟩ := bind_call_ok hcall
+    obtain ⟨hcall, _⟩ := MBody.evalWith_lift_ok hcall
+    have hs9Eq : s9 = out := by
+      cases s9 with
+      | inl _ => exact Result.ok_injective hcall
+      | inr _ => exact Result.ok_injective hcall
+    subst hs9Eq
+    have hrec := hInner q hq hinv hsR (Nat.zero_le _) rfl htyR
+      haBel hABel htcBel hoA hsUs htyUs htyA (atCursor_of hinner)
+    have hdropNil : sargs.drop iter.start.val = [] :=
+      List.drop_eq_nil_of_le (by rw [hsargsLen, ← hend]; exact hge)
+    refine ⟨hrec.1, fun valOut enOut heq => ?_⟩
+    obtain ⟨G1, τ, T0, T2, P2, hp1, hvalR, hscτ, huτ, htyEv0, hpfEv, hwh2, hpi2, hdom2, hpg2⟩ :=
+      hrec.2 valOut enOut heq
+    refine ⟨G1, τ, T0, T0, T2, P2, hp1, hvalR, hscτ, huτ, htyEv0, ?_, ?_, hwh2, hpi2, hdom2, hpg2⟩
+    · rw [hdropNil]; exact fun _ _ _ => .instManyNil
+    · simpa [UScalar.ofNatCore_val_eq] using hpfEv
+
 end Layered.Nbe.Physical
