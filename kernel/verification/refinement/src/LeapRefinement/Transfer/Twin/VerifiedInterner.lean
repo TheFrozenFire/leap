@@ -327,4 +327,25 @@ theorem verified_level_store.make_imax_src
           simp only [h4, ↓reduceIte]
           exact verified_level_store.intern_src hw hfm hq1 h
 
+/-- A returning pure run of `term::Universes::imax` on a cursor of legal replies gives the source equation.
+One `make_imax` call, then a site-free `Option::expect` and the record rebuild. -/
+theorem term.Universes.imax_src
+    {self : term.Universes} {a b : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × term.Universes}
+    (hw : ArenaWF self.levels)
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.map.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.term.Universes.imax self a b).eval
+      (Leap.Host.Twin.Body.Kernel.term.Universes.imax self a b).entry q = ok (r, rest)) :
+    term.Universes.imax self a b = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.term.Universes.imax.eq_body] at h
+  unfold term.Universes.imax
+  obtain ⟨m, mid, hm, h⟩ := body_bind_ok h
+  obtain ⟨u, hu⟩ := body_prefix _ _ hm
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+  have hm' := verified_level_store.make_imax_src hw hfm hq hm
+  rw [hm', bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
