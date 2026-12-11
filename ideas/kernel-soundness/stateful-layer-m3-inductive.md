@@ -16,18 +16,21 @@ A session inductive declaration is an immediate, poisoning-mutating call (`state
 /-- Uniform 3.4 simulation theorem for `Input::declare(Declaration::Inductive block)`. -/
 theorem declare_inductive_sim
     {s s' : parse.Input} {k : K} {g : RepGhost} {ctr : Nat}
-    {block : declaration.InductiveBlock} {b : BlockDecl}
+    {block : declaration.InductiveBlock}
     {r : core.result.Result Unit error.Error}
     (hrep : Rep s k g ctr)
     (hinv : Inv k)
-    (hden : DenotesInductiveBlock s block b)
     (hrun : declaration.Input.declare s (.Inductive block) = Result.ok (r, s')) :
     ∃ k' g',
-      Step k (.declare (.inductive b.params b.types)) (outcomeOf r) k' ∧
       ArenasExtend s s' ∧
-      (r = .Ok () → Rep s' k' g' ctr) ∧
-      (r = .Err _ → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr)
+      (r = .Ok () →
+        ∃ b, DenotesInductiveBlock s block b ∧
+          Step k (.declare (.inductive b.params b.types)) .ok k' ∧ Rep s' k' g' ctr) ∧
+      (∀ err, r = .Err err →
+        (∃ d, Step k (.declare d) .err k') ∧ k' = { k with failed := true } ∧ RepFailed s' k' g' ctr)
 ```
+
+The denotation of the block is a conclusion on acceptance, not a premise: the kernel validates the submitted block, and a refused argument need not denote anything, so a refusal is `Step.declareRefused` at an arbitrary declaration. In Lean this is the inductive case of `declare_body_sim` (`L/Stateful/Inductive.lean`), which covers all seven kinds of declaration.
 
 At `fd7185ea7f`, `struct Input` (`parse.rs:349-411`) has S1, S2, and S3 in place: there is no `pending`, `pending_batch`, `defer_submit`, `dep_graph`, `context_source`, `context_reset`, or `checks` field; `package_verdicts : (Known, FxHashMap<Name, bool>)` replaces `checks` (`:370`); and `rollback` calls `refresh_context(true)` (`parse/transaction.rs:607`) and `clear_checking_stores()` (`:582, 617-620`). Consequently, `RepCaches` replaces `checksShape`/`checksHolder` by `packageHolder : HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2`, `RepCachesFailed` drops `contextShape` (keeping `baseHolder` and the constant-field clause `recording_deps = false ∧ env.written = none`), and `Unleased s` (`stateful-layer-frame.md:106-116`) includes `s.env.saved_decls_undo = 0#usize` (`env.rs:872, 891, 907`).
 
