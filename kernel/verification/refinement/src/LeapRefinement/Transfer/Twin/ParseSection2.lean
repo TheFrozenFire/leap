@@ -209,6 +209,47 @@ theorem alloc.vec.FromIteratorVec.iterToList.ns_lex_order_src {it : NsLexIter}
     exact ih () ({ iter := nextIter, f := nextF }, y :: via) afterCall out finish
       (MBody.evalWith_call_ok runOuter) (frame ▸ wf) (allReplies_suffix (callPrefix ▸ legal))
 
+/-- A returning pure run of `parse::ns_lex_order` on a cursor of legal replies gives the source equation: the
+names arena and the job slice feed an enumerated `map` adapter, whose collect loop applies the sort-key closure
+to every job; the sort and the second collect are site-free. -/
+theorem parse.ns_lex_order_src {jobs : Slice parse.Job} {env1 : env.Environment}
+    (hw : ArenaWF env1.names)
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : alloc.vec.Vec Usize}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.ns_lex_order jobs env1).eval
+      (Leap.Host.Twin.Body.Kernel.parse.ns_lex_order jobs env1).entry q = ok (r, rest)) :
+    parse.ns_lex_order jobs env1 = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.ns_lex_order.eq_body] at h
+  unfold parse.ns_lex_order
+  simp only [core.iter.traits.iterator.Iterator.collect.default, core.iter.traits.collect.FromIteratorVec,
+    alloc.vec.FromIteratorVec.from_iter, core.iter.traits.collect.IntoIterator.Blanket,
+    core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok]
+  obtain ⟨names, hnames, run⟩ := body_bind_lift_ok h
+  obtain ⟨iter, hiter, run⟩ := body_bind_lift_ok run
+  obtain ⟨enumIter, henum, run⟩ := body_bind_lift_ok run
+  obtain ⟨m, hmap, run⟩ := body_bind_lift_ok run
+  obtain ⟨mInner, afterFill, innerRun, tailRun⟩ := body_bind_ok run
+  obtain ⟨mTwo, hmIdentity, filledRun0⟩ := body_bind_lift_ok innerRun
+  cases Result.ok_injective hmIdentity
+  obtain ⟨keyed, afterCall, callRun, filledRun⟩ := body_bind_ok filledRun0
+  obtain ⟨hvec, _⟩ := body_lift_ok filledRun
+  have hnamesEq : names = env1.names := by
+    unfold env.Environment.impl.names at hnames
+    exact (Result.ok_injective hnames).symm
+  cases Result.ok_injective hmap
+  have hmf : ({ iter := enumIter, f := names } : NsLexIter).f = names := rfl
+  have hkeys : alloc.vec.FromIteratorVec.iterToList NsLexIterInst { iter := enumIter, f := names } [] =
+      ok keyed :=
+    alloc.vec.FromIteratorVec.iterToList.ns_lex_order_src (hmf ▸ hnamesEq ▸ hw) hq callRun
+  have htail := (body_lift_ok tailRun).1
+  simp only [core.iter.traits.iterator.Iterator.collect.default, alloc.vec.FromIteratorVec.from_iter,
+    core.iter.traits.collect.IntoIterator.Blanket.into_iter, core.iter.traits.iterator.Iterator.map.default,
+    bind_ok] at htail
+  simp only [core.iter.traits.iterator.Iterator.collect.default, alloc.vec.FromIteratorVec.from_iter,
+    core.iter.traits.collect.IntoIterator.Blanket.into_iter, core.iter.traits.iterator.Iterator.map.default,
+    NsLexIterInst, hnames, hiter, henum, hkeys, hvec, bind_ok]
+  exact htail
+
 end Leap.Host.Transfer
 
 end
