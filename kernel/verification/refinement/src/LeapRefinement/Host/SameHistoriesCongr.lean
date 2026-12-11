@@ -1748,7 +1748,7 @@ theorem block {I : Type} {In Out : I → Type} {GM : ∀ i, In i → MBody Gener
   (Body.SameHistories.mutual_of_equiv h i₀ x₀).trans (Body.expand_mutual TM i₀ x₀ op).symm
 
 /-- A family over `Fin (n + 1)` from its first member and the rest. -/
-theorem fin_succ {n : Nat} {P : Fin (n + 1) → Prop} (h0 : P 0) (hs : ∀ i, P i.succ) : ∀ i, P i :=
+theorem fin_succ {n : Nat} {P : Fin (n + 1) → Prop} (h0 : P 0) (hs : ∀ i : Fin n, P i.succ) : ∀ i, P i :=
   Fin.cases (motive := P) h0 hs
 
 theorem fin_zero {P : Fin 0 → Prop} : ∀ i, P i := fun i => i.elim0
@@ -1795,7 +1795,7 @@ theorem ofBody_dite {c : Prop} [Decidable c] {Gt : c → MBody Generated.signatu
     {Ge : ¬c → MBody Generated.signature I In Out α} {Bt : c → Body Generated.signature α}
     {Be : ¬c → Body Generated.signature α} (ht : ∀ h, MBody.Equiv (Gt h) (MBody.ofBody (Bt h)))
     (he : ∀ h, MBody.Equiv (Ge h) (MBody.ofBody (Be h))) :
-    MBody.Equiv (dite c Gt Ge) (MBody.ofBody (I := I) (In := In) (Out := Out) (dite c Bt Be)) := by
+    MBody.Equiv (_root_.dite c Gt Ge) (MBody.ofBody (I := I) (In := In) (Out := Out) (_root_.dite c Bt Be)) := by
   by_cases h : c
   · simp only [h, ↓reduceDIte]; exact ht h
   · simp only [h, ↓reduceDIte]; exact he h
