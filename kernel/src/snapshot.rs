@@ -49,7 +49,7 @@ pub fn path(export: &Path) -> PathBuf {
 fn write_staged(destination: &Path, input: &Input, bootstrap: &[u8], source: (u64, u64)) -> io::Result<Staged> {
     let (staged, file) = Staged::create(destination)?;
     #[cfg(test)]
-    tests::on_staged_created(destination);
+    tests::on_staged_created();
     let file = match encode(input, bootstrap, source, BufWriter::with_capacity(1 << 22, file)) {
         Ok(writer) => match writer.into_inner() {
             Ok(file) => file,
@@ -1069,21 +1069,16 @@ mod tests {
     }
 
     struct StagingHook {
-        target: PathBuf,
         entered: std::sync::mpsc::Sender<()>,
         release: std::sync::mpsc::Receiver<()>,
     }
 
-    static STAGING_HOOK: Mutex<Option<StagingHook>> = Mutex::new(None);
+    thread_local! {
+        static STAGING_HOOK: std::cell::RefCell<Option<StagingHook>> = const { std::cell::RefCell::new(None) };
+    }
 
-    pub(super) fn on_staged_created(destination: &Path) {
-        let hook = {
-            let mut slot = STAGING_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
-            let matched = slot.as_ref().is_some_and(|h| h.target == destination);
-            let taken = if matched { slot.take() } else { None };
-            crate::storage::page_cache::unlock(slot);
-            taken
-        };
+    pub(super) fn on_staged_created() {
+        let hook = STAGING_HOOK.with(|slot| slot.borrow_mut().take());
         if let Some(hook) = hook {
             hook.entered.send(()).unwrap();
             hook.release.recv().unwrap();
@@ -1092,12 +1087,13 @@ mod tests {
 
     /// Deterministic regression for the same-process staging-path aliasing race:
     /// two concurrent `write_bootstrap` calls in one process where writer B's destination
-    /// `dest_b = dest_a.<pid>.tmp` is writer A's staging path. A test-only rendezvous pauses
-    /// writer A inside `write_staged` right after `Staged::create` has created `dest_b`;
-    /// writer B then performs a nonblocking contention check on `STAGING_LOCK` before A may
-    /// proceed, and enters `write_bootstrap(&input_b, &dest_b, ...)`. A missed rendezvous or
-    /// early/absent lock fails deterministically without relying on timing; with `STAGING_LOCK`,
-    /// both destinations receive their own images.
+    /// `dest_b = dest_a.<pid>.tmp` is writer A's staging path. A thread-local test-only
+    /// rendezvous pauses writer A inside `write_staged` right after `Staged::create` has
+    /// created `dest_b`; writer B then performs a nonblocking contention check on
+    /// `STAGING_LOCK` before A may proceed, and enters `write_bootstrap(&input_b, &dest_b, ...)`.
+    /// If writer A misses the rendezvous, thread-local destruction drops `entered` so
+    /// `entered_rx.recv()` fails immediately rather than hanging; if `STAGING_LOCK` is absent
+    /// or released early, contention fails deterministically without relying on timing.
     #[test]
     fn write_bootstrap_serializes_aliased_staging_path() {
         use std::sync::{TryLockError, mpsc};
@@ -1110,20 +1106,22 @@ mod tests {
 
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
-        {
-            let mut slot = STAGING_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
-            assert!(slot.is_none(), "unexpected active staging hook");
-            *slot = Some(StagingHook { target: dest_a.clone(), entered: entered_tx, release: release_rx });
-            crate::storage::page_cache::unlock(slot);
-        }
 
         let dest_a_worker = dest_a.clone();
         let worker_a = std::thread::spawn(move || {
+            STAGING_HOOK.with(|slot| {
+                let prev = slot.borrow_mut().replace(StagingHook { entered: entered_tx, release: release_rx });
+                assert!(prev.is_none(), "unexpected active staging hook");
+            });
             let input_a = Input::new(NonZeroUsize::MIN);
             write_bootstrap(&input_a, &dest_a_worker, &[], tc_a).unwrap();
+            let remaining = STAGING_HOOK.with(|slot| slot.borrow_mut().take().is_some());
+            assert!(!remaining, "staging rendezvous hook was not consumed");
         });
 
         // Rendezvous: writer A is paused inside write_staged immediately after Staged::create(&dest_a).
+        // If writer A returns or panics without hitting the hook, its thread-local drops `entered_tx`
+        // and recv() immediately fails with Disconnected.
         entered_rx.recv().expect("writer A missed the staging rendezvous");
         assert!(dest_b.exists(), "writer A must have created its staging file at dest_b");
 
@@ -1151,13 +1149,6 @@ mod tests {
         let a_res = worker_a.join();
         let b_res = worker_b.join();
 
-        // Ensure hook slot was consumed (rendezvous ran) and no thread panicked before checking contention.
-        {
-            let slot = STAGING_HOOK.lock().unwrap_or_else(PoisonError::into_inner);
-            let remaining = slot.is_some();
-            crate::storage::page_cache::unlock(slot);
-            assert!(!remaining, "staging rendezvous hook was not consumed");
-        }
         release_res.unwrap();
         a_res.unwrap();
         b_res.unwrap();
