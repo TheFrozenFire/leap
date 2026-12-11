@@ -107,6 +107,42 @@ theorem env.format_str_display_src {names : verified_arena.Arena (alloc.sync.Arc
     rw [hidx', bind_ok]
     exact (body_lift_ok h).1
 
+/-- A returning pure run of `Environment::get_opt` on a cursor of legal replies gives the source equation. The map
+read is `storage.Map::get` at the `(U32, Arc Decl)` instantiation, whose premise is the map's flat form being a
+well-formed flat base. -/
+theorem env.Environment.get_opt_src {self : env.Environment} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Option env.Decl}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.env.Environment.get_opt self n).eval
+      (Leap.Host.Twin.Body.Kernel.env.Environment.get_opt self n).entry q = ok (r, rest)) :
+    env.Environment.get_opt self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.env.Environment.get_opt.eq_body] at h
+  unfold env.Environment.get_opt
+  obtain ⟨o, h1, h⟩ := body_bind_lift_ok h
+  rw [h1, bind_ok]
+  obtain ⟨o1, h2, h⟩ := body_bind_lift_ok h
+  rw [h2, bind_ok]
+  cases o1 with
+  | none =>
+    dsimp only at h ⊢
+    obtain ⟨m, h3, h⟩ := body_bind_lift_ok h
+    rw [h3, bind_ok]
+    cases Result.ok_injective h3
+    obtain ⟨o2, mid, hget, h⟩ := body_bind_ok h
+    have hget' : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket Std.U32)
+        PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref self.decls) n = ok o2 :=
+      Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl hfm hq hget
+    rw [hget', bind_ok]
+    exact (body_lift_ok h).1
+  | some dense =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
+
 end Leap.Host.Transfer
 
 end
