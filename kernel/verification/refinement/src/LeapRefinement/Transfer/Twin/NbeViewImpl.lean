@@ -202,6 +202,42 @@ theorem nbe.Engine.binds_unused_src {self : nbe.Engine} {p : nbe.V} {own : Optio
   | Str x => exact (body_lift_ok h).1
   | Unused => exact (body_lift_ok h).1
 
+/-- A returning pure run of `Engine::pi_uses_binder` on a cursor of legal replies gives the source equation: the two
+three-field `Pi` shapes read `View::mask`, the `Value` shape delegates to `Engine::binds_unused`. -/
+theorem nbe.Engine.pi_uses_binder_src {self : nbe.Engine} {pi : nbe.Pi} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool × nbe.Engine}
+    (hp : ∀ v : nbe.View, nbe.Engine.view self = ok v → ArenaWF v.t.scope.packed)
+    (hwm : ∀ v : nbe.View, nbe.Engine.view self = ok v → ArenaWF v.t.scope.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_uses_binder self pi).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_uses_binder self pi).entry q = ok (r, rest)) :
+    nbe.Engine.pi_uses_binder self pi = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_uses_binder.eq_body] at h
+  unfold nbe.Engine.pi_uses_binder
+  cases pi with
+  | Term x1 x2 x3 =>
+    dsimp only at h ⊢
+    obtain ⟨a1, h1, h⟩ := body_bind_lift_ok h
+    rw [h1, bind_ok]
+    obtain ⟨a2, mid2, hm, h⟩ := body_bind_ok h
+    have hm' : nbe.View.mask a1 x3 = ok a2 := nbe.View.mask_src (hp a1 h1) (hwm a1 h1) hq hm
+    rw [hm', bind_ok]
+    exact (body_lift_ok h).1
+  | Closure x1 x2 x3 =>
+    dsimp only at h ⊢
+    obtain ⟨a1, h1, h⟩ := body_bind_lift_ok h
+    rw [h1, bind_ok]
+    obtain ⟨a2, mid2, hm, h⟩ := body_bind_ok h
+    have hm' : nbe.View.mask a1 x3 = ok a2 := nbe.View.mask_src (hp a1 h1) (hwm a1 h1) hq hm
+    rw [hm', bind_ok]
+    exact (body_lift_ok h).1
+  | Value x1 =>
+    dsimp only at h ⊢
+    obtain ⟨a1, mid1, hb, h⟩ := body_bind_ok h
+    have hb' : nbe.Engine.binds_unused self x1 = ok a1 := nbe.Engine.binds_unused_src hp hwm hq hb
+    rw [hb', bind_ok]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
