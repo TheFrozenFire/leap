@@ -2001,6 +2001,238 @@ theorem major_premise_loop_step {W : World} {fs : Proof.Core.Functions}
           exact ⟨fun res en' hc => hcombine res en' (hrec.1 res en' hc),
             fun res en' hc => hcombine res en' (hrec.2 res en' hc)⟩
 
+/-! ### Twin replay of `major_premise_loop_step` over the pure member -/
+
+open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+
+/-- The twin's pure member of `nbe.Engine.major_premise_loop`. -/
+noncomputable abbrev majorPremiseLoopMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.major_premise_loop.member
+
+set_option maxRecDepth 100000 in
+/-- `major_premise_loop_step` over the twin's pure member. -/
+theorem major_premise_loop_stepP {W : World} {c : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hWhnf : ∀ q, AllReplies (LegalReply c own) q →
+      WhnfSpec W (fun x1 x2 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index) q (x1, x2)))
+    (hLamDomain : ∀ q, AllReplies (LegalReply c own) q →
+      LamDomainSpec W (fun x1 x2 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain.index) q (x1, x2)))
+    (hInstantiate : ∀ q, AllReplies (LegalReply c own) q →
+      InstantiateSpec W (fun x1 x2 x3 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate.index) q (x1, x2, x3)))
+    (hLoop : ∀ q, AllReplies (LegalReply c own) q →
+      MajorPremiseLoopSpec W (fun x1 x2 x3 x4 x5 x6 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.major_premise_loop.index) q
+          (x1, x2, x3, x4, x5, x6)))
+    (hMajorFunctionExpected : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {n : U32} {levels : nbe.List}
+      {args : Slice nbe.V} {out : nbe.Fail × nbe.Engine} {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.major_function_expected en n levels args).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.Engine.major_function_expected en n levels args).entry q =
+        ok (out, q') →
+      AllReplies (LegalReply c own) q → nbe.Engine.major_function_expected en n levels args = ok out) :
+    ∀ q, AllReplies (LegalReply c own) q →
+      MajorPremiseLoopSpec W (fun pre iter en n levels ty =>
+        atCursor (fun x => (majorPremiseLoopMember x).evalWith cc (majorPremiseLoopMember x).entry) q
+          (pre, iter, en, n, levels, ty)) := by
+  unfold MajorPremiseLoopSpec
+  intro q hleg G Δ pre iter en n levels ty us preVals T o out
+    hinv hlvls hSliceEq hCountEq hiLe hfor hpreB htyR hTB hoA htyU hpreU h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [majorPremiseLoopMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.major_premise_loop.member.eq_body] at h
+  simp only [Prod.fst, Prod.snd] at h
+  obtain ⟨⟨oNext, iter1⟩, hnext, h⟩ := bind_lift_ok h
+  rcases enumerate_next_cases hnext with ⟨hge, rfl, rfl⟩ | ⟨hlt, rfl, hiter1S, hiter1I, hiter1C⟩
+  · have hiEq : iter.iter.i = pre.val.length := by rw [hSliceEq] at hge; omega
+    have hdropNil : preVals.drop iter.iter.i = [] :=
+      List.drop_eq_nil_of_le (by rw [← hfor.length_eq, hiEq])
+    dsimp only at h
+    obtain ⟨⟨rWh, self1⟩, q2, hwhT, h⟩ := bind_call_ok h
+    have hleg2 : AllReplies (LegalReply c own) q2 := by
+      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hwhT
+      exact allReplies_suffix hleg
+    obtain ⟨G1, hp1, hwhPost⟩ := (hWhnf q hleg) hinv htyR hTB (htyU Δ hoA) (atCursor_of hwhT)
+    dsimp only at h
+    cases rWh with
+    | Err err =>
+      obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+      cases Result.ok_injective h
+      exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩)⟩
+    | Ok pV =>
+      simp only [Prod.fst, Prod.snd] at h
+      obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
+      obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
+      obtain ⟨bPi, hbPi, h⟩ := bind_lift_ok h
+      cases bPi with
+      | false =>
+        replace h := (evalWith_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans h
+        obtain ⟨⟨f, self2⟩, q3, hmfeT, h⟩ := bind_body_ok h
+        have hmfe : nbe.Engine.major_function_expected self1 n levels pre = ok (f, self2) :=
+          hMajorFunctionExpected hp1.inv hmfeT hleg2
+        have hfor1 : List.Forall₂ (ReadsVal (EngineRd self1)) pre.val preVals :=
+          hfor.imp (fun _ _ hr => hr.mono hp1.ext)
+        have hallow1 : ∀ u ∈ pre.val, (G1.handles.val u).Allows Δ := fun u hu => by
+          obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor hu
+          rw [hp1.ghost.valOrigin hru]; exact hpreU u hu Δ hoA
+        obtain ⟨G2, hp2, hf2⟩ := Inv.of_major_function_expected hp1.inv (lvlsReads_mono hlvls hp1.ext) hfor1 hallow1
+          (fun a ha => hp1.sameD.symm ▸ hpreB a ha) hmfe
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        cases Result.ok_injective h
+        exact ⟨(fun _ _ hc => by cases hc),
+          (fun _ _ hc => by cases hc; exact ⟨G2, hp1.trans hp2, (by receipt)⟩)⟩
+      | true =>
+        replace h := (evalWith_dite_pos (p := ((true : Bool) = true)) rfl).symm.trans h
+        have hIsPi : IsPi P := view_is_pi_true hvw hPR hbPi
+        have hPUo : UsableBy o (G1.handles.val pV) := usableBy_trans htyU hPU
+        obtain ⟨⟨rDom, self2⟩, q3, hdomT, h⟩ := bind_call_ok h
+        have hleg3 : AllReplies (LegalReply c own) q3 := by
+          obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hdomT
+          exact allReplies_suffix hleg2
+        obtain ⟨G2, hp2, hdomPost⟩ := (hLamDomain q2 hleg2) hp1.inv hPR (.inr hIsPi)
+          (hPSc _ (hp1.sameD.symm ▸ hTB)) (hPUo Δ hoA) (atCursor_of hdomT)
+        have hp12 := hp1.trans hp2
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        cases Result.ok_injective h
+        refine ⟨fun _ _ hc => ?_, (fun _ _ hc => by cases hc)⟩
+        cases hc
+        refine ⟨G2, hp12, ?_⟩
+        cases rDom with
+        | Err _ => receipt
+        | Ok domV =>
+          obtain ⟨D, hDR, hDSc, hDU, hDEv⟩ := hdomPost
+          rw [hdropNil]
+          refine ⟨T, P, D, hDR, fun k ⟨hTk, _⟩ => hDSc k (hPSc k hTk),
+            usableBy_trans hPUo hDU,
+            fun _ _ _ => .instManyNil,
+            fun Δ' hcur hallow => (hPEv.mono_locals hp2.ghost.locals) Δ' hcur (htyU Δ' hallow),
+            hIsPi,
+            fun Δ' hcur hallow => hDEv Δ' hcur (hPUo Δ' hallow)⟩
+  · have hltPre : iter.iter.i < pre.val.length := hSliceEq ▸ hlt
+    have hltVals : iter.iter.i < preVals.length := hfor.length_eq ▸ hltPre
+    let aV := iter.iter.slice.val[iter.iter.i]'hlt
+    have haVEqPre : aV = pre.val[iter.iter.i]'hltPre := by
+      simp only [aV]; grind
+    have haVRead : ReadsVal (EngineRd en) aV (preVals[iter.iter.i]'hltVals) := by
+      rw [haVEqPre]
+      exact (List.forall₂_iff_get.mp hfor).2 iter.iter.i hltPre hltVals
+    have haVMem : aV ∈ pre.val := by rw [haVEqPre]; exact List.getElem_mem hltPre
+    have haValMem : preVals[iter.iter.i]'hltVals ∈ preVals := List.getElem_mem hltVals
+    dsimp only at h
+    obtain ⟨⟨rWh, self1⟩, q2, hwhT, h⟩ := bind_call_ok h
+    have hleg2 : AllReplies (LegalReply c own) q2 := by
+      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hwhT
+      exact allReplies_suffix hleg
+    obtain ⟨G1, hp1, hwhPost⟩ := (hWhnf q hleg) hinv htyR hTB (htyU Δ hoA) (atCursor_of hwhT)
+    dsimp only at h
+    cases rWh with
+    | Err err =>
+      obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+      cases Result.ok_injective h
+      exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G1, hp1, (by receipt)⟩)⟩
+    | Ok pV =>
+      simp only [Prod.fst, Prod.snd] at h
+      obtain ⟨P, hPR, hPSc, hPU, hPEv⟩ := hwhPost
+      obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
+      obtain ⟨bPi, hbPi, h⟩ := bind_lift_ok h
+      cases bPi with
+      | false =>
+        replace h := (evalWith_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans h
+        obtain ⟨s1, hs1, h⟩ := bind_lift_ok h
+        obtain ⟨hs1Val, _⟩ := slice_range_to_val hs1
+        obtain ⟨⟨f, self2⟩, q3, hmfeT, h⟩ := bind_body_ok h
+        have hmfe : nbe.Engine.major_function_expected self1 n levels s1 = ok (f, self2) :=
+          hMajorFunctionExpected hp1.inv hmfeT hleg2
+        have hfor1 : List.Forall₂ (ReadsVal (EngineRd self1)) s1.val
+            (preVals.take iter.count.val) := by
+          rw [hs1Val]
+          exact forall₂_take (hfor.imp (fun _ _ hr => hr.mono hp1.ext)) iter.count.val
+        have hallow1 : ∀ u ∈ s1.val, (G1.handles.val u).Allows Δ := fun u hu => by
+          rw [hs1Val] at hu
+          have huPre := List.mem_of_mem_take hu
+          obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor huPre
+          rw [hp1.ghost.valOrigin hru]; exact hpreU u huPre Δ hoA
+        obtain ⟨G2, hp2, hf2⟩ := Inv.of_major_function_expected hp1.inv (lvlsReads_mono hlvls hp1.ext) hfor1 hallow1
+          (fun a ha => hp1.sameD.symm ▸ hpreB a (List.mem_of_mem_take ha)) hmfe
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        cases Result.ok_injective h
+        exact ⟨(fun _ _ hc => by cases hc),
+          (fun _ _ hc => by cases hc; exact ⟨G2, hp1.trans hp2, (by receipt)⟩)⟩
+      | true =>
+        replace h := (evalWith_dite_pos (p := ((true : Bool) = true)) rfl).symm.trans h
+        have hIsPi : IsPi P := view_is_pi_true hvw hPR hbPi
+        have hPUo : UsableBy o (G1.handles.val pV) := usableBy_trans htyU hPU
+        have haVU1 : UsableBy o (G1.handles.val aV) :=
+          (hp1.ghost.valOrigin haVRead).symm ▸ hpreU aV haVMem
+        obtain ⟨⟨rInst, self2⟩, q3, hinstT, h⟩ := bind_call_ok h
+        have hleg3 : AllReplies (LegalReply c own) q3 := by
+          obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hinstT
+          exact allReplies_suffix hleg2
+        obtain ⟨G2, hp2, hinstPost⟩ := (hInstantiate q2 hleg2) hp1.inv hPR hIsPi
+          (haVRead.mono hp1.ext) (hPSc _ (hp1.sameD.symm ▸ hTB))
+          (hp1.sameD.symm ▸ hpreB _ haValMem) (hPUo Δ hoA) (haVU1 Δ hoA) (atCursor_of hinstT)
+        have hp12 := hp1.trans hp2
+        dsimp only at h
+        cases rInst with
+        | Err err =>
+          obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+          cases Result.ok_injective h
+          exact ⟨(fun _ _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G2, hp12, (by receipt)⟩)⟩
+        | Ok val1 =>
+          simp only [Prod.fst, Prod.snd] at h
+          obtain ⟨T', hT'R, hT'Sc0, hT'U0, hT'Ev⟩ := hinstPost
+          have hJoinRef : ((G1.handles.val pV).join (G1.handles.val aV)).Refines o :=
+            origin_join_refines_of_parts hPUo haVU1
+          have hT'Sc : ScopedBy (fun k => T.Below k ∧ (preVals[iter.iter.i]'hltVals).Below k) T' :=
+            fun k ⟨hTk, haK⟩ => hT'Sc0 k ⟨hPSc k hTk, haK⟩
+          have hT'U : UsableBy o (G2.handles.val val1) := usableBy_trans hJoinRef hT'U0
+          have hWhEv : Evidence W G2.locals o (.whnf T P) :=
+            fun Δ' hcur hallow => (hPEv.mono_locals hp2.ghost.locals) Δ' hcur (htyU Δ' hallow)
+          have hInstEv : Evidence W G2.locals o (.inst P (preVals[iter.iter.i]'hltVals) T') :=
+            fun Δ' hcur hallow => hT'Ev Δ' hcur (hJoinRef Δ' hallow)
+          have hpreU2 : ∀ u ∈ pre.val, UsableBy o (G2.handles.val u) := fun u hu => by
+            obtain ⟨_, hru⟩ := forall₂_mem_readsVal hfor hu
+            rw [hp12.ghost.valOrigin hru]; exact hpreU u hu
+          have hrecT : cc Leap.Host.Twin.Body.Kernel.nbe.Engine.major_premise_loop.index
+              (pre, iter1, self2, n, levels, val1) q3 = ok (out, rest) :=
+            MBody.evalWith_call_ok h
+          have hrec := (hLoop q3 hleg3) hp12.inv (lvlsReads_mono hlvls hp12.ext)
+            (by rw [hiter1S]; exact hSliceEq) (by omega) (by omega)
+            (hfor.imp (fun _ _ hr => hr.mono hp12.ext))
+            (fun a ha => hp12.sameD.symm ▸ hpreB a ha)
+            hT'R (hT'Sc _ ⟨hp12.sameD.symm ▸ hTB, hp12.sameD.symm ▸ hpreB _ haValMem⟩)
+            hoA hT'U hpreU2 (atCursor_of hrecT)
+          have hcombine : ∀ res en',
+              MajorPremiseLoopPost W G2 Δ self2 en' o T' (preVals.drop iter1.iter.i) res →
+              MajorPremiseLoopPost W G Δ en en' o T (preVals.drop iter.iter.i) res := by
+            intro res en' ⟨G3, hp3, hpost⟩
+            have hp13 := hp12.trans hp3
+            refine ⟨G3, hp13, ?_⟩
+            cases res with
+            | Err _ => receipt
+            | Ok domV =>
+              obtain ⟨Tf, P', D, hDR, hDSc, hDU, hMany, hWh', hPi', hDom'⟩ := hpost
+              rw [hiter1I] at hDSc hMany
+              have hDropCons : preVals.drop iter.iter.i =
+                  (preVals[iter.iter.i]'hltVals) :: preVals.drop (iter.iter.i + 1) :=
+                List.drop_eq_getElem_cons hltVals
+              rw [hDropCons]
+              refine ⟨Tf, P', D, hDR, ?_, hDU, fun Δ' hcur hallow => ?_, hWh', hPi', hDom'⟩
+              · intro k ⟨hTk, hall⟩
+                exact hDSc k ⟨hT'Sc k ⟨hTk, hall _ (List.mem_cons_self ..)⟩,
+                  fun a ha => hall a (List.mem_cons_of_mem _ ha)⟩
+              · exact .instManyCons
+                  ((hWhEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
+                  hIsPi
+                  ((hInstEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
+                  (hMany Δ' hcur hallow)
+          exact ⟨fun res en' hc => hcombine res en' (hrec.1 res en' hc),
+            fun res en' hc => hcombine res en' (hrec.2 res en' hc)⟩
+
 theorem major_premise_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     MajorPremiseSpec W (Proof.Core.major_premise (Proof.Core.body fs)) := by
