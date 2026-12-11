@@ -343,7 +343,7 @@ private theorem vacantEntry_with_key_entry {K V : Type} {hash : core.hash.Hash K
 theorem env.Environment.intern_name_in_src {self : env.Environment} {key : env.NameKey}
     {buf : String} {track : Bool} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : U32 × env.Environment × String}
-    (hnames : ArenaWF self.names)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.names.base)
     (hintern : ∀ fm, self.name_intern.flat = some fm →
       FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hmap : ∀ fm, (alloc.sync.Arc.deref self.name_map).flat = some fm →
@@ -455,7 +455,7 @@ theorem env.Environment.str_name_in_loop_src
     {buf : String} {track : Bool} {compact : env.CompactNameIntern} {hash : U32}
     {mask slot : Usize} {tail : Slice env.NameKey}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × env.Environment × String}
-    (hnames : ArenaWF names) (hkeys : ArenaWF keys)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names.base) (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord keys.base)
     (hmap : ∀ fm, (alloc.sync.Arc.deref nameMap).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -467,7 +467,7 @@ theorem env.Environment.str_name_in_loop_src
     env.Environment.str_name_in_loop part putCompact decls names nameMap keys nameIntern cache declsLedger
       namesLedger label undo written pre buf track compact hash mask slot tail = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.env.Environment.str_name_in_loop.eq_body] at h
-  have replay : (∃ used, q = used ++ rest) ∧ (ArenaWF names → ArenaWF keys →
+  have replay : (∃ used, q = used ++ rest) ∧ (FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names.base → FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord keys.base →
       (∀ fm, (alloc.sync.Arc.deref nameMap).flat = some fm →
         FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
       AllReplies (LegalReply pureClosures own) q →
@@ -480,7 +480,7 @@ theorem env.Environment.str_name_in_loop_src
           (match p with
           | ⟨part, putCompact, decls, names, nameMap, keys, nameIntern, cache, declsLedger, namesLedger,
                 label, undo, written, pre, buf, track, compact, hash, mask, slot, tail⟩ =>
-            ArenaWF names → ArenaWF keys →
+            FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names.base → FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord keys.base →
               (∀ fm, (alloc.sync.Arc.deref nameMap).flat = some fm →
                 FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
               AllReplies (LegalReply pureClosures own) start →
@@ -492,7 +492,7 @@ theorem env.Environment.str_name_in_loop_src
       callCore ih start out finish run
     have consumed := fun j x q w mid hs => (ih j x q w mid hs).1
     refine ⟨member_prefix consumed _ _ run, ?_⟩
-    change ArenaWF ns → ArenaWF ks →
+    change FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ns.base → FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ks.base →
       (∀ fm, (alloc.sync.Arc.deref nm).flat = some fm →
         FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
       AllReplies (LegalReply pureClosures own) start →
@@ -584,7 +584,7 @@ theorem env.Environment.str_name_in_loop_src
               exact (MBody.evalWith_lift_ok keyRun).1
             · rw [dite_eq_right tailIndex] at keyRun
               rw [ite_eq_right tailIndex]
-              exact arena_index_transfer .NameKey keysOK.base legal (MBody.evalWith_ofBody_ok keyRun)
+              exact arena_index_transfer .NameKey keysOK legal (MBody.evalWith_ofBody_ok keyRun)
           nth_rewrite 1 [idEq]
           rw [bind_ok, idxEq, bind_ok]
           change Std.bind (if idx < suffix.len then suffix.index_usize idx else
@@ -632,7 +632,7 @@ theorem env.Environment.num_name_in_loop_src
     {num : num_bigint.biguint.BigUint} {buf : String} {track : Bool} {compact : env.CompactNameIntern} {hash : U32}
     {mask slot : Usize} {tail : Slice env.NameKey}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × env.Environment × String}
-    (hnames : ArenaWF names) (hkeys : ArenaWF keys)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names.base) (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord keys.base)
     (hmap : ∀ fm, (alloc.sync.Arc.deref nameMap).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -644,7 +644,7 @@ theorem env.Environment.num_name_in_loop_src
     env.Environment.num_name_in_loop putCompact decls names nameMap keys nameIntern cache declsLedger
       namesLedger label undo written pre num buf track compact hash mask slot tail = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.env.Environment.num_name_in_loop.eq_body] at h
-  have replay : (∃ used, q = used ++ rest) ∧ (ArenaWF names → ArenaWF keys →
+  have replay : (∃ used, q = used ++ rest) ∧ (FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names.base → FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord keys.base →
       (∀ fm, (alloc.sync.Arc.deref nameMap).flat = some fm →
         FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
       AllReplies (LegalReply pureClosures own) q →
@@ -657,7 +657,7 @@ theorem env.Environment.num_name_in_loop_src
           (match p with
           | ⟨putCompact, decls, names, nameMap, keys, nameIntern, cache, declsLedger, namesLedger,
                 label, undo, written, pre, num, buf, track, compact, hash, mask, slot, tail⟩ =>
-            ArenaWF names → ArenaWF keys →
+            FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord names.base → FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord keys.base →
               (∀ fm, (alloc.sync.Arc.deref nameMap).flat = some fm →
                 FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
               AllReplies (LegalReply pureClosures own) start →
@@ -669,7 +669,7 @@ theorem env.Environment.num_name_in_loop_src
       callCore ih start out finish run
     have consumed := fun j x q w mid hs => (ih j x q w mid hs).1
     refine ⟨member_prefix consumed _ _ run, ?_⟩
-    change ArenaWF ns → ArenaWF ks →
+    change FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ns.base → FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ks.base →
       (∀ fm, (alloc.sync.Arc.deref nm).flat = some fm →
         FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
       AllReplies (LegalReply pureClosures own) start →
@@ -760,7 +760,7 @@ theorem env.Environment.num_name_in_loop_src
               exact (MBody.evalWith_lift_ok keyRun).1
             · rw [dite_eq_right tailIndex] at keyRun
               rw [ite_eq_right tailIndex]
-              exact arena_index_transfer .NameKey keysOK.base legal (MBody.evalWith_ofBody_ok keyRun)
+              exact arena_index_transfer .NameKey keysOK legal (MBody.evalWith_ofBody_ok keyRun)
           nth_rewrite 1 [idEq]
           rw [bind_ok, idxEq, bind_ok]
           change Std.bind (if idx < suffix.len then suffix.index_usize idx else
@@ -793,7 +793,7 @@ theorem env.Environment.num_name_in_loop_src
 theorem env.Environment.str_name_in_src {self : env.Environment} {pre : U32}
     {part : Str} {buf : String} {track : Bool} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : U32 × env.Environment × String}
-    (hnames : ArenaWF self.names) (hkeys : ArenaWF self.name_keys)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.names.base) (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.name_keys.base)
     (hintern : ∀ fm, self.name_intern.flat = some fm →
       FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hmap : ∀ fm, (alloc.sync.Arc.deref self.name_map).flat = some fm →
@@ -830,7 +830,7 @@ theorem env.Environment.str_name_in_src {self : env.Environment} {pre : U32}
 theorem env.Environment.num_name_in_src {self : env.Environment} {pre : U32}
     {num : num_bigint.biguint.BigUint} {buf : String} {track : Bool} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : U32 × env.Environment × String}
-    (hnames : ArenaWF self.names) (hkeys : ArenaWF self.name_keys)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.names.base) (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.name_keys.base)
     (hintern : ∀ fm, self.name_intern.flat = some fm →
       FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hmap : ∀ fm, (alloc.sync.Arc.deref self.name_map).flat = some fm →
@@ -862,7 +862,7 @@ theorem env.Environment.num_name_in_src {self : env.Environment} {pre : U32}
 /-- A legal twin run of `Environment::str_name` supplies the source result of string interning. -/
 theorem env.Environment.str_name_src {self : env.Environment} {pre : U32}
     {part : Str} {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × env.Environment}
-    (hnames : ArenaWF self.names) (hkeys : ArenaWF self.name_keys)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.names.base) (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.name_keys.base)
     (hintern : ∀ fm, self.name_intern.flat = some fm →
       FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hmap : ∀ fm, (alloc.sync.Arc.deref self.name_map).flat = some fm →
@@ -883,7 +883,7 @@ theorem env.Environment.str_name_src {self : env.Environment} {pre : U32}
 theorem env.Environment.num_name_src {self : env.Environment} {pre : U32}
     {num : num_bigint.biguint.BigUint} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : U32 × env.Environment}
-    (hnames : ArenaWF self.names) (hkeys : ArenaWF self.name_keys)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.names.base) (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.name_keys.base)
     (hintern : ∀ fm, self.name_intern.flat = some fm →
       FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hmap : ∀ fm, (alloc.sync.Arc.deref self.name_map).flat = some fm →

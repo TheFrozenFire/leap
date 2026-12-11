@@ -3,6 +3,7 @@ module
 public import LeapRefinement.Host.Accessors
 public import LeapRefinement.Transfer.Twin.ScopeBackend
 public import LeapRefinement.Transfer.Twin.Env
+public import LeapRefinement.Transfer.Twin.EnvIntern
 
 /-! Transfers for the `parse` sources. Each is a `keep(a)` row: the twin body's returning run on a cache
 of legal replies becomes the source equation. `parse.Input.get_level` reads the level arena through one
@@ -46,7 +47,7 @@ theorem parse.Input.name_key_src {self : parse.Input} {n : U32} {own : Option In
     parse.Input.name_key self n = ok r := by
   unfold Leap.Host.Twin.Body.Kernel.parse.Input.name_key at h
   unfold parse.Input.name_key
-  exact Leap.Host.Transfer.env.Environment.name_key_src hw hq h
+  exact Leap.Host.Transfer.env.Environment.name_key_src hw.base hq h
 
 /-- A returning pure run of `parse::Input::name_text` on a cursor of legal replies gives the source
 equation: the names accessor, the cast, one `Arena::index` of the names arena, then `Arc::deref`. -/
@@ -106,5 +107,46 @@ theorem parse.Input.get_node_src {self : parse.Input} {expr : U32} {own : Option
   obtain ⟨hwp, hwe, hl, hn, hs⟩ := hw s ha
   rw [ha, bind_ok]
   exact Leap.Host.Transfer.scope_backend.Storage.unpack_src hwp hwe hl hn hs hq h
+
+/-- Transfer a string name and its updated input environment. -/
+theorem parse.Input.str_name_src {self : parse.Input} {pre : U32}
+    {part : Str} {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × parse.Input}
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.env.names.base)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.env.name_keys.base)
+    (hintern : ∀ fm, self.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hmap : ∀ fm, (alloc.sync.Arc.deref self.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.Input.str_name self pre part).eval
+      (Leap.Host.Twin.Body.Kernel.parse.Input.str_name self pre part).entry q = ok (r, rest)) :
+    parse.Input.str_name self pre part = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.str_name.eq_body] at h
+  unfold Kernel.parse.Input.str_name
+  obtain ⟨out, _, internRun, h⟩ := body_bind_ok h
+  have internEq := env.Environment.str_name_src hnames hkeys hintern hmap hq internRun
+  rw [internEq, bind_ok]
+  exact (body_lift_ok h).1
+
+/-- Transfer a numeric name and its updated input environment. -/
+theorem parse.Input.num_name_src {self : parse.Input} {pre : U32}
+    {part : num_bigint.biguint.BigUint} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : U32 × parse.Input}
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord self.env.names.base)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord self.env.name_keys.base)
+    (hintern : ∀ fm, self.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hmap : ∀ fm, (alloc.sync.Arc.deref self.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.Input.num_name self pre part).eval
+      (Leap.Host.Twin.Body.Kernel.parse.Input.num_name self pre part).entry q = ok (r, rest)) :
+    parse.Input.num_name self pre part = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.num_name.eq_body] at h
+  unfold Kernel.parse.Input.num_name
+  obtain ⟨out, _, internRun, h⟩ := body_bind_ok h
+  have internEq := env.Environment.num_name_src hnames hkeys hintern hmap hq internRun
+  rw [internEq, bind_ok]
+  exact (body_lift_ok h).1
 
 end Leap.Host.Transfer

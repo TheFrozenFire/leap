@@ -733,4 +733,29 @@ theorem parse.views.ModuleViews.canonical_ranks_loop0_src
       exact (MBody.evalWith_lift_ok run).1
   exact replay.2 hp hn hq
 
+/-- Replay the spelling lookups used to refresh the input's checking context. -/
+theorem parse.views.Input.refresh_context_src {self : parse.Input} {force : Bool}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : parse.Input}
+    (hfmN : ∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hfmL : ∀ fm, self.views.local.flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hfmD : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hfmC : FlatBaseOK GetKind.VecU64.kind.record self.views.closures)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context self force).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context self force).entry q = ok (r, rest)) :
+    parse.views.Input.refresh_context self force = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.refresh_context.eq_body] at h
+  unfold Kernel.parse.views.Input.refresh_context
+  obtain ⟨spellings, spellingsEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨iterator, iteratorEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨enumerated, enumerateEq, h⟩ := body_bind_lift_ok h
+  obtain ⟨names, _, loopRun, h⟩ := body_bind_ok h
+  have loopEq := parse.views.Input.refresh_context_loop_src hfmN hfmL hfmD hfmC hq loopRun
+  change Std.bind (lift synthetic.SPELLINGS.to_slice) _ = Result.ok r
+  rw [spellingsEq, bind_ok, iteratorEq, bind_ok, enumerateEq, bind_ok, loopEq, bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
