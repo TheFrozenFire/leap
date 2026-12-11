@@ -114,6 +114,85 @@ theorem holds_refusal_frame {v w : native.Verifier} {ctx : Slice (U32 × U32)} {
     (domains : ∀ pair ∈ ctx.val, pair.2.val < termLen v.en.t.scope)
     (call : native.Verifier.holds v ctx ty lhs rhs = Result.ok (none, w)) :
     TermsPrivExt v.en.t w.en.t ∧ (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat) := by
-  sorry
+  unfold native.Verifier.holds at call
+  obtain ⟨⟨built, pi, l, r⟩, wrap, call⟩ := bind_eq_ok call
+  obtain ⟨same, ext, sameU⟩ := holds_loop_frame ctx v ty lhs rhs _ (built, pi, l, r) wrap
+    (TermsPrivExt.of_base state.store state.levels state.inst) ht hl hr domains
+  change built = { v with en := { v.en with t := built.en.t } } at same
+  have enEq : built.en = { v.en with t := built.en.t } := congrArg native.Verifier.en same
+  have nodes : NodeOverlayOK v.en :=
+    ⟨fun k x h => by simp [state.noNodes.1] at h, fun k x h => by simp [state.noNodes.2] at h⟩
+  obtain ⟨inv, -⟩ := verifier_term_step state.inv state.store state.levels state.envOK state.known
+    nodes state.declMeta ext.1 ext.2.1 ext.nodesExt ext.levelsExt state.inst ext.2.2.1
+  rw [← enEq] at inv
+  have inv : Inv (worldIn false built.en) G Δ built.en := inv
+  have outer : OuterOKIn false rows built.en := by
+    rw [enEq]
+    exact ⟨ext.1, ext.2.1, ext.2.2.1,
+      ⟨fun k x h => by simp [state.noNodes.1] at h, fun k x h => by simp [state.noNodes.2] at h⟩, state.declMeta,
+      state.envOK.grow ext.nodesExt state.levels.mem ext.2.1.mem ext.levelsExt, state.known, trivial⟩
+  have finish : ∀ {G' : Ghost} {e : nbe.Engine}, ReadbackPostIn false rows G Δ built.en e G' →
+      w = { built with en := e } →
+      TermsPrivExt v.en.t w.en.t ∧ (ArcGetMutLaw → w.en.t.u.map.base.flat = v.en.t.u.map.base.flat) := by
+    rintro G' e p rfl
+    exact ⟨ext.trans p.grow,
+      fun hArc => Eq.trans (p.map hArc) (congrArg (fun u : term.Universes => u.map.base.flat) sameU)⟩
+  have done : ∀ {e : nbe.Engine}, Result.ok ((none : Option Unit), { built with en := e }) = Result.ok (none, w) →
+      w = { built with en := e } := fun h => (Prod.mk.inj (Result.ok_injective h)).2.symm
+  obtain ⟨⟨r1, e⟩, h1, call⟩ := bind_eq_ok call
+  obtain ⟨G1, p1⟩ := check_decl_type_frameIn inv outer h1
+  cases r1 with
+  | Err _ => refusal_exit finish done p1 call
+  | Ok _ =>
+  simp only [uncurry_apply_pair, core.result.Result.ok, bind_ok] at call
+  obtain ⟨⟨r2, e1⟩, h2, call⟩ := bind_eq_ok call
+  obtain ⟨G2, p2⟩ := check_decl_value_frameIn p1.inv p1.outer h2
+  have p12 := p1.trans p2
+  cases r2 with
+  | Err _ => refusal_exit finish done p12 call
+  | Ok good =>
+  cases good with
+  | false => refusal_exit finish done p12 call
+  | true =>
+  simp only [uncurry_apply_pair, native.yes, ↓reduceIte, bind_ok] at call
+  by_cases same : r = l
+  · simp only [same, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at call
+    cases (Prod.mk.inj (Result.ok_injective call)).1
+  have ne : (r != l) = true := by simpa using same
+  rw [ite_eq_left_of_eq_true _ _ (eq_true ne)] at call
+  obtain ⟨⟨r3, e2⟩, h3, call⟩ := bind_eq_ok call
+  obtain ⟨G3, p3⟩ := check_decl_value_frameIn p2.inv p2.outer h3
+  have p13 := p12.trans p3
+  cases r3 with
+  | Err _ => refusal_exit finish done p13 call
+  | Ok good =>
+  cases good with
+  | false => refusal_exit finish done p13 call
+  | true =>
+  simp only [uncurry_apply_pair, ↓reduceIte, bind_ok] at call
+  obtain ⟨⟨ra, e3⟩, h4, call⟩ := bind_eq_ok call
+  obtain ⟨G4, p4, va⟩ := eval_term_frameIn p3.inv p3.outer h4
+  have p14 := p13.trans p4
+  cases ra with
+  | Err _ => refusal_exit finish done p14 call
+  | Ok a =>
+  simp only [uncurry_apply_pair] at call
+  obtain ⟨⟨rb, e4⟩, h5, call⟩ := bind_eq_ok call
+  obtain ⟨G5, p5, vb⟩ := eval_term_frameIn p4.inv p4.outer h5
+  have p15 := p14.trans p5
+  cases rb with
+  | Err _ => refusal_exit finish done p15 call
+  | Ok b =>
+  simp only [uncurry_apply_pair] at call
+  obtain ⟨⟨rc, e5⟩, h6, call⟩ := bind_eq_ok call
+  obtain ⟨G6, p6⟩ := types_agree_frameIn p5.inv p5.outer (valAt_post p5 (va a rfl)) (vb b rfl) h6
+  have p16 := p15.trans p6
+  cases rc with
+  | Err _ => refusal_exit finish done p16 call
+  | Ok good =>
+  cases good with
+  | false => refusal_exit finish done p16 call
+  | true =>
+  simp at call
 
 end Layered.Check

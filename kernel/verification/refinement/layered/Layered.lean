@@ -97,6 +97,7 @@ import Layered.Check.TermLevelsIn
 import Layered.Check.InputPrefix
 import Layered.Check.NameTables
 import Layered.Check.Transaction
+import Layered.Check.SavedBatch
 import Layered.Check.TypeFormers
 import Layered.Check.ValidateAllDeps
 import Layered.Check.VerifyRecsOk
