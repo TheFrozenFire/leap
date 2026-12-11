@@ -951,7 +951,7 @@ private theorem artifactMatches_grow {s s' : parse.Input} {raw : parse.artifact.
   obtain ⟨hn, hh, ht, hp, hd, ⟨cnt, hcnt, n, forward, backward, named, leveled⟩,
     bs, ns, ls, ts, rows, payload, decoded, rowCount, rowAt, closed⟩ := h
   refine ⟨hn, hh, ht, hp, hd, ⟨cnt, hcnt, n, ?_, ?_,
-    fun i h get => (named i h get).trans_le names, fun i h p get => (leveled i h p get).trans_le levels⟩,
+    fun i h get => (named i h get).trans_le names, ?_⟩,
     bs, ns, ls, ts, rows, payload, decodeArtifactTables_mono names decoded, rowCount, ?_, ?_⟩
   · intro j nm inside row
     obtain ⟨h, atRow, dn⟩ := forward j nm inside row
@@ -959,6 +959,9 @@ private theorem artifactMatches_grow {s s' : parse.Input} {raw : parse.artifact.
   · intro j h atRow
     obtain ⟨nm, row, dn, inside⟩ := backward j h atRow
     exact ⟨nm, row, dn.mono grow, inside.trans_le names⟩
+  · intro i h p get
+    obtain ⟨within, closed⟩ := leveled i h p get
+    exact ⟨within.trans_le levels, fun flag => (closed flag).mono grow.2.2.2.1⟩
   · rw [views]; exact rowAt
   · intro e mem zero
     obtain ⟨l, hl, hclosed⟩ := closed e mem zero

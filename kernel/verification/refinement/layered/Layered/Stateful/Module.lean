@@ -556,7 +556,8 @@ def InstalledArtifactMatches (s : parse.Input) (rawArt : parse.artifact.Installe
     (∀ (i : Usize) h, storage.packed.MappedArtifactRows.name rawArt.rows i = .ok (some h) →
       h.val < arenaLen s.env.names) ∧
     (∀ (i : Usize) h poly, storage.packed.MappedArtifactRows.level rawArt.rows i = .ok (some (h, poly)) →
-      h.val < arenaLen s.t.u.levels)) ∧
+      h.val < arenaLen s.t.u.levels ∧
+        (poly = false → Layered.Terms.LevelClosedA (arenaCell s.t.u.levels) h))) ∧
   ∃ tblBytes names levels terms bootRows,
     storage.packed.MappedArtifactRows.encoded_tables rawArt.rows = .ok tblBytes ∧
     Leap.Image.decodeArtifactTables (arenaLen s.env.names)
@@ -7273,8 +7274,8 @@ private theorem artifactMatchesOfReads {s s' : parse.Input} {raw : parse.artifac
     rw [names]
     exact named i h get
   · intro i h p get
-    rw [levels]
-    exact leveled i h p get
+    obtain ⟨within, closed⟩ := leveled i h p get
+    exact ⟨levels.symm ▸ within, fun flag => (closed flag).mono grow.2.2.2.1⟩
   · rwa [names]
   · rw [views]; exact rowAt
   · intro e mem zero
@@ -14459,8 +14460,13 @@ private theorem readRowExactly (bound : Nat) : readsExactly (Leap.Image.readRow 
     readBindExactly (readTakeExactly 32) fun _ =>
     readBindExactly readU32Exactly fun _ => readPureExactly _
 
-private theorem readLevelExactly :
-    readsExactly (do let l ← Leap.Image.readU32; let param ← Leap.Image.readByte; pure (l, param)) 5 := by
+private def readBootstrapLevel : Cursor (Nat × Nat) := do
+  let l ← Leap.Image.readU32
+  let param ← Leap.Image.readByte
+  pure (l, param)
+
+private theorem readLevelExactly : readsExactly readBootstrapLevel 5 := by
+  unfold readBootstrapLevel
   exact readBindExactly readU32Exactly fun _ => readBindExactly readByteExactly fun _ => readPureExactly _
 
 private def readBootstrapN {α : Type} (reader : Cursor α) : Nat → Cursor (List α)
@@ -14500,7 +14506,8 @@ private theorem tablePayloadWithSuffix {bound : Nat} {bs suffix : List UInt8}
       Leap.Image.readCount 4 afterLevels = some (nt, afterTermsCount) ∧
       Leap.Image.take (nt * 4) afterTermsCount = some (afterTermsCount.take (nt * 4), afterTerms) ∧
       Leap.Image.readCount 44 afterTerms = some (nd, afterDeclsCount) ∧
-      readBootstrapN (Leap.Image.readRow bound) nd afterDeclsCount = some (rows, suffix) := by
+      readBootstrapN (Leap.Image.readRow bound) nd afterDeclsCount = some (rows, suffix) ∧
+      readBootstrapN readBootstrapLevel nl afterLevelsCount = some (levels, afterLevels) := by
   have body := decodeArtifactTables_go decoded suffix
   unfold tablesGo at body
   rw [cursor_bind_apply] at body
@@ -14532,7 +14539,8 @@ private theorem tablePayloadWithSuffix {bound : Nat} {bs suffix : List UInt8}
   rw [← readBootstrapN_mapM] at levelsRead
   obtain ⟨fits, remains⟩ := readBootstrapNExactly readLevelExactly nl _ _ _ levelsRead
   refine ⟨nn, nl, nt, nd, afterNamesCount, remNames, afterLevelsCount, remLevels, afterTermsCount, remTerms,
-    declsAfterCount, readNamesCount, tookNames, readLevelsCount, ?_, readTermsCount, tookTerms, declsCount, ?_⟩
+    declsAfterCount, readNamesCount, tookNames, readLevelsCount, ?_, readTermsCount, tookTerms, declsCount,
+    ?_, levelsRead⟩
   · simp only [Leap.Image.take, fits, remains, ↓reduceIte]
   · rwa [readBootstrapN_mapM]
 
@@ -14603,7 +14611,7 @@ private theorem bootstrapSuffixSplit {full xs y z : List UInt8}
     _ = _ := by rw [← anchor, written, List.append_assoc]
 
 private structure BootstrapTablesLayout (image : flat.Image) (nameBound : Nat) (table : storage.packed.MappedArtifactRows)
-    (encoded : List UInt8) (rows : List BootRow) : Prop where
+    (encoded : List UInt8) (levels : List (Nat × Nat)) (rows : List BootRow) : Prop where
   nameBound : table.name_bound.val = nameBound
   levelBound : flat.Image.records image flat.LEVELS = .ok table.level_bound
   encoded : ∃ raw, table.encoded_tables = .ok raw ∧ bytesOfU8List raw.val = encoded
@@ -14613,6 +14621,12 @@ private structure BootstrapTablesLayout (image : flat.Image) (nameBound : Nat) (
     table.declarations.end.val ≤ raw.val.length ∧
     readBootstrapRows bound rows.length ((bytesOfU8List raw.val).drop table.declarations.start.val) =
       some (rows, suffix)
+  levelBytes : ∃ (raw : Slice U8) (count : Nat) (suffix : List UInt8),
+    flat.Data.bytes table.data = .ok raw ∧
+    table.levels.start.val + count * 5 = table.levels.end.val ∧
+    table.levels.end.val ≤ raw.val.length ∧
+    readBootstrapN readBootstrapLevel count ((bytesOfU8List raw.val).drop table.levels.start.val) =
+      some (levels, suffix)
 
 private theorem readBootstrapRows_length {bound n : Nat} {xs ys : List UInt8} {rows : List BootRow}
     (read : readBootstrapRows bound n xs = some (rows, ys)) : n = rows.length := by
@@ -14645,12 +14659,12 @@ private theorem bootstrapTablesMatch {image : flat.Image} {input out : parse.Inp
         parse.views.bootstrap.Input.restore_bootstrap_module input module nm direct = .ok (.Ok ord, named) ∧
         BootstrapCopyTrace contents.2.2.2 named out ∧ BootstrapImageOwnerReads image owners ord contents.2.2.2 ∧
           ModuleCodec.remainingBytes tail = suffix ∧
-          BootstrapTablesLayout image bound art.rows encoded contents.2.2.2 := by
+          BootstrapTablesLayout image bound art.rows encoded contents.2.1 contents.2.2.2 := by
   obtain ⟨named, ord, boot, names, levels, terms, decls, nameBound, rowCount, rows, registered, bootRead,
     readNames, readLevels, readTerms, readCount, nameCount, readRows, copied, ownerReads, data, declStart, declEnd, namesBound, levelsBound⟩ := read
   obtain ⟨nn, nl, nt, nd, afterNamesCount, afterNames, afterLevelsCount, afterLevels, afterTermsCount,
     afterTerms, afterDeclsCount, namesCount, namesPayload, levelsCount, levelsPayload, termsCount,
-    termsPayload, declsCount, declsPayload⟩ := tablePayloadWithSuffix (suffix := suffix) decoded
+    termsPayload, declsCount, declsPayload, parsedLevels⟩ := tablePayloadWithSuffix (suffix := suffix) decoded
   have boundActual := boundEq nameBound nameCount
   have anchor := anchored boot bootRead
   have rowLen := congrArg List.length anchor
@@ -14661,7 +14675,7 @@ private theorem bootstrapTablesMatch {image : flat.Image} {input out : parse.Inp
   rw [← initial] at namesCount
   obtain ⟨namesTail, namesWithin, namesStart, _⟩ := bootstrapRangeMatch (by decide) rowWithin readNames namesCount namesPayload
   rw [← namesTail] at levelsCount
-  obtain ⟨levelsTail, levelsWithin, _, _⟩ := bootstrapRangeMatch (by decide) (namesWithin.trans rowWithin)
+  obtain ⟨levelsTail, levelsWithin, levelsStart, levelsEnd⟩ := bootstrapRangeMatch (by decide) (namesWithin.trans rowWithin)
     readLevels levelsCount levelsPayload
   rw [← levelsTail] at termsCount
   obtain ⟨termsTail, termsWithin, _, _⟩ := bootstrapRangeMatch (by decide) (levelsWithin.trans (namesWithin.trans rowWithin))
@@ -14772,13 +14786,36 @@ private theorem bootstrapTablesMatch {image : flat.Image} {input out : parse.Inp
     (by rwa [← readBootstrapRows_eq])
   have declCountLen : rowCount.val = contents.2.2.2.length := by
     exact readBootstrapRows_length readRows
-  refine ⟨named, ord, registered, copied, ownerReads, suffixEq, ⟨by rw [namesBound, boundActual], levelsBound, fullTables, ?_⟩⟩
-  refine ⟨boot, nameBound.val, ModuleCodec.remainingBytes tail, readData, ?_, by omega, ?_⟩
-  · have lens := congrArg List.length declFinal.2
-    simp only [remainingLength, List.length_drop] at lens
-    rw [declarationEnd, declOffset, ← declCountLen]
-    omega
-  · rwa [← declAnchor, ← declCountLen]
+  refine ⟨named, ord, registered, copied, ownerReads, suffixEq,
+    ⟨by rw [namesBound, boundActual], levelsBound, fullTables, ?_, ?_⟩⟩
+  · refine ⟨boot, nameBound.val, ModuleCodec.remainingBytes tail, readData, ?_, by omega, ?_⟩
+    · have lens := congrArg List.length declFinal.2
+      simp only [remainingLength, List.length_drop] at lens
+      rw [declarationEnd, declOffset, ← declCountLen]
+      omega
+    · rwa [← declAnchor, ← declCountLen]
+  · have namesFit := (readTakeExactly _ _ _ _ namesPayload).1
+    have levelCountFit := (readCountExactly _ _ _ _ levelsCount).1
+    have levelsFit := (readTakeExactly _ _ _ _ levelsPayload).1
+    have levelDrop : afterLevelsCount = (bytesOfU8List boot.val).drop
+        (boot.val.length - rowInput.remaining.val.length + (4 + nn * 4 + 4)) := by
+      rw [levelCountDrop, namesTail, namesDrop, startDrop, anchor]
+      simp only [List.drop_drop, Nat.add_assoc]
+    have offset : art.rows.levels.start.val =
+        boot.val.length - rowInput.remaining.val.length + (4 + nn * 4 + 4) := by
+      have namesLen := congrArg List.length namesDrop
+      have countLen := congrArg List.length levelCountDrop
+      rw [namesTail] at countLen levelCountFit
+      simp only [remainingLength, List.length_drop] at namesLen countLen
+      change rowInput.remaining.val.length ≤ boot.val.length at rowWithin
+      change art.rows.levels.start.val = boot.val.length - afterLevelsCount.length at levelsStart
+      omega
+    refine ⟨boot, nl, afterLevels, readData, levelsEnd.symm, ?_, ?_⟩
+    · change art.rows.levels.end.val ≤ boot.val.length
+      change art.rows.levels.start.val = boot.val.length - afterLevelsCount.length at levelsStart
+      change art.rows.levels.end.val = art.rows.levels.start.val + nl * 5 at levelsEnd
+      omega
+    · rwa [offset, ← levelDrop]
 
 private theorem restoreBootstrapNameFrame {s s' : parse.Input} {modIdx : U32}
     {nm : Str} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -15677,23 +15714,179 @@ private def bootstrapRangeLength (range : core.ops.range.Range Usize) : Usize :=
   UScalar.ofNatCore (range.end.val - range.start.val)
     (lt_of_le_of_lt (Nat.sub_le ..) range.end.hBounds)
 
-private theorem bootstrapRangeCount {range : core.ops.range.Range Usize} (n : Nat)
-    (shape : range.start.val + n * 44 = range.end.val) :
+private theorem bootstrapRangeCount {range : core.ops.range.Range Usize} (width : Usize)
+    (positive : 0 < width.val) (n : Nat) (shape : range.start.val + n * width.val = range.end.val) :
     ∃ count : Usize,
-      (bootstrapRangeLength range / 44#usize : Result Usize) = .ok count ∧ count.val = n := by
-  have hdiv := Usize.div_spec (x := bootstrapRangeLength range) (y := 44#usize) (by decide)
+      (bootstrapRangeLength range / width : Result Usize) = .ok count ∧ count.val = n := by
+  have hdiv := Usize.div_spec (x := bootstrapRangeLength range) (y := width) (by scalar_tac)
   obtain ⟨word, divided, nval⟩ := spec_eq_ok hdiv
   refine ⟨word, divided, ?_⟩
   rw [nval]
-  change (range.end.val - range.start.val) / 44 = n
-  rw [← shape, Nat.add_sub_cancel_left, Nat.mul_div_cancel _ (by decide)]
+  change (range.end.val - range.start.val) / width.val = n
+  rw [← shape, Nat.add_sub_cancel_left, Nat.mul_div_cancel _ positive]
+
+private theorem readBootstrapN_at {α : Type} {reader : Cursor α} {width n : Nat}
+    (exactWidth : readsExactly reader width) {input tail : List UInt8} {values : List α}
+    (read : readBootstrapN reader n input = some (values, tail)) (i : Nat) (inside : i < n) :
+    ∃ value rest, values[i]? = some value ∧
+      reader (input.drop (i * width)) = some (value, rest) := by
+  induction n generalizing input tail values i with
+  | zero => omega
+  | succ n ih =>
+    unfold readBootstrapN at read
+    rw [cursor_bind_apply] at read
+    obtain ⟨⟨value, next⟩, first, read⟩ := Option.bind_eq_some_iff.mp read
+    rw [cursor_bind_apply] at read
+    obtain ⟨⟨rest, final⟩, remaining, read⟩ := Option.bind_eq_some_iff.mp read
+    cases Option.some.inj read
+    cases i with
+    | zero => exact ⟨value, next, rfl, by simpa using first⟩
+    | succ i =>
+      obtain ⟨selected, suffix, atValue, load⟩ := ih remaining i (by omega)
+      have nextBytes := (exactWidth _ _ _ first).2
+      rw [nextBytes, List.drop_drop] at load
+      exact ⟨selected, suffix, atValue, by simpa only [Nat.succ_mul, Nat.add_comm] using load⟩
+
+private theorem readBootstrapLevel_fields {input tail : List UInt8} {key flag : Nat}
+    (read : readBootstrapLevel input = some ((key, flag), tail)) :
+    key = u32LE (input.take 4) ∧ (input[4]?).map UInt8.toNat = some flag := by
+  unfold readBootstrapLevel at read
+  rw [cursor_bind_apply] at read
+  obtain ⟨⟨word, next⟩, wordRead, read⟩ := Option.bind_eq_some_iff.mp read
+  rw [cursor_bind_apply] at read
+  obtain ⟨⟨byte, rest⟩, byteRead, read⟩ := Option.bind_eq_some_iff.mp read
+  cases Option.some.inj read
+  have nextBytes := (readU32Exactly _ _ _ wordRead).2
+  have wordVal : word = u32LE (input.take 4) := by
+    unfold Leap.Image.readU32 at wordRead
+    rw [cursor_bind_apply] at wordRead
+    obtain ⟨⟨bytes, _⟩, picked, wordRead⟩ := Option.bind_eq_some_iff.mp wordRead
+    cases Option.some.inj wordRead
+    unfold Leap.Image.take at picked
+    split at picked
+    · cases Option.some.inj picked
+      rfl
+    · cases picked
+  refine ⟨wordVal, ?_⟩
+  rw [nextBytes] at byteRead
+  have position : (input.drop 4)[0]? = input[4]? := by rw [List.getElem?_drop]
+  rw [← position]
+  cases restBytes : input.drop 4 with
+  | nil => simp [restBytes, Leap.Image.readByte, Leap.Image.take, cursor_bind_apply] at byteRead
+  | cons b bs =>
+    rw [restBytes, readByte_cons] at byteRead
+    cases Option.some.inj byteRead
+    rfl
+
+private theorem bootstrapTableLevel {image : flat.Image} {nameBound : Nat} {table : storage.packed.MappedArtifactRows}
+    {encoded : List UInt8} {levels : List (Nat × Nat)} {rows : List BootRow}
+    (layout : BootstrapTablesLayout image nameBound table encoded levels rows)
+    {i : Usize} {key : U32}
+    (call : table.level i = .ok (some (key, false))) : (key.val, 0) ∈ levels := by
+  obtain ⟨raw, count, suffix, data, range, endFits, parsed⟩ := layout.levelBytes
+  unfold storage.packed.MappedArtifactRows.level at call
+  simp only [lift, Std.bind_ok] at call
+  obtain ⟨found, rowRead, call⟩ := bind_eq_ok call
+  cases found with
+  | none => cases Result.ok_injective call
+  | some bytes =>
+    unfold storage.packed.MappedArtifactRows.row
+      core.ops.range.RangeUsize.Insts.CoreIterTraitsExact_sizeExactSizeIteratorUsize.len at rowRead
+    obtain ⟨limit, divides, limitVal⟩ := bootstrapRangeCount 5#usize (by decide) count range
+    unfold bootstrapRangeLength at divides
+    simp only [Std.bind_ok, divides] at rowRead
+    split at rowRead
+    · cases Result.ok_injective rowRead
+    · rename_i earlier
+      have inside : i.val < count := by
+        change ¬ limit.val ≤ i.val at earlier
+        omega
+      let offset := i.wrapping_mul 5#usize
+      let lo := table.levels.start.wrapping_add offset
+      let hi := lo.wrapping_add 5#usize
+      have boundWord : table.levels.end.val < UScalar.size .Usize := by
+        rw [UScalar.size_def]
+        exact table.levels.end.hBounds
+      have mulBound : i.val * 5 + 5 ≤ count * 5 := by omega
+      have offsetEq : offset.val = i.val * 5 := by
+        dsimp only [offset]
+        rw [Usize.wrapping_mul_val_eq]
+        change i.val * 5 % UScalar.size .Usize = _
+        exact Nat.mod_eq_of_lt (by omega)
+      have loEq : lo.val = table.levels.start.val + i.val * 5 := by
+        dsimp only [lo]
+        rw [Usize.wrapping_add_val_eq, offsetEq]
+        exact Nat.mod_eq_of_lt (by omega)
+      have hiEq : hi.val = lo.val + 5 := by
+        dsimp only [hi]
+        rw [Usize.wrapping_add_val_eq]
+        change (lo.val + 5) % UScalar.size .Usize = _
+        exact Nat.mod_eq_of_lt (by omega)
+      have valid : lo ≤ hi := by change lo.val ≤ hi.val; omega
+      have inImage : hi.val ≤ raw.val.length := by omega
+      obtain ⟨slice, sliced, contents, size⟩ := spec_eq_ok
+        (core.slice.index.SliceIndexRangeUsizeSlice.index.step_spec { start := lo, «end» := hi } raw valid inImage)
+      have readAt : core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice U8) raw
+          { start := lo, «end» := hi } = .ok slice := sliced
+      simp only [lift, data, Std.bind_ok] at rowRead
+      rw [readAt, Std.bind_ok] at rowRead
+      have sliceEq : slice = bytes := Option.some.inj (Result.ok_injective rowRead)
+      subst bytes
+      have len : slice.val.length = 5 := by
+        change slice.val.length = hi.val - lo.val at size
+        omega
+      let payload := ((bytesOfU8List raw.val).drop table.levels.start.val).drop (i.val * 5)
+      have same : bytesOfU8List slice.val = payload.take 5 := by
+        rw [contents]
+        simp only [bytesOfU8List, List.slice, List.map_take, List.map_drop, List.drop_drop,
+          hiEq, Nat.add_sub_cancel_left, loEq, payload]
+      obtain ⟨⟨observed, flag⟩, _, atLevel, modelRead⟩ := readBootstrapN_at readLevelExactly parsed i.val inside
+      obtain ⟨word, last⟩ := readBootstrapLevel_fields modelRead
+      obtain ⟨id, idRead, idVal⟩ := bootstrapArtifactId (show 4 ≤ slice.val.length by omega)
+      have flagAt : Slice.index_usize slice 4#usize = .ok (slice.val[4]'(by omega)) := by
+        have within : (4#usize).val < slice.val.length := by
+          change 4 < slice.val.length
+          omega
+        simp only [Slice.index_usize, Slice.getElem?_Usize_eq, List.getElem?_eq_getElem within]
+        rfl
+      have wordEq : observed = id.val := by
+        rw [word, idVal, same, List.take_take]
+        rfl
+      have flagEq : flag = (slice.val[4]'(by omega)).val := by
+        have atFlag := congrArg (fun (xs : List UInt8) => (xs[4]?).map UInt8.toNat) same
+        have byteRange : (slice.val[4]'(by omega)).val < 256 := (slice.val[4]'(by omega)).hBounds
+        have selectedFlag : ((payload.take 5)[4]?).map UInt8.toNat = (payload[4]?).map UInt8.toNat := by
+          simp
+        rw [selectedFlag, last] at atFlag
+        simp [bytesOfU8List, List.getElem?_eq_getElem (show 4 < slice.val.length by omega),
+          UInt8.toNat_ofNat', Nat.mod_eq_of_lt byteRange] at atFlag
+        exact atFlag.symm
+      simp only [idRead, Std.bind_ok] at call
+      split at call
+      · cases Result.ok_injective call
+      · simp only [flagAt, Std.bind_ok] at call
+        split at call
+        · cases Result.ok_injective call
+        · rename_i lower
+          have out := Prod.mk.inj (Option.some.inj (Result.ok_injective call))
+          have byteZero : (slice.val[4]'(by omega)).val = 0 := by
+            have notOne := of_decide_eq_false out.2
+            have notLarger : (slice.val[4]'(by omega)).val ≤ 1 := by scalar_tac
+            have differs : (slice.val[4]'(by omega)).val ≠ 1 := by
+              intro same
+              apply notOne
+              exact UScalar.eq_of_val_eq same
+            omega
+          rw [wordEq, flagEq, byteZero, out.1] at atLevel
+          exact List.mem_of_getElem? atLevel
 
 private theorem bootstrapTableDeclaration {image : flat.Image} {nameBound : Nat} {table : storage.packed.MappedArtifactRows}
-    {encoded : List UInt8} {rows : List BootRow} (layout : BootstrapTablesLayout image nameBound table encoded rows) :
+    {encoded : List UInt8} {levels : List (Nat × Nat)} {rows : List BootRow}
+    (layout : BootstrapTablesLayout image nameBound table encoded levels rows) :
     (∃ n, table.declaration_count = .ok n ∧ n.val = rows.length) ∧
     ∀ i : Usize, ∃ out, table.declaration i = .ok out ∧ out.map (·.val) = (rows[i.val]?).map (·.name) := by
   obtain ⟨raw, bound, suffix, data, declRange, endFits, parsed⟩ := layout.declarationBytes
-  obtain ⟨count, word, countVal⟩ := bootstrapRangeCount _ declRange
+  obtain ⟨count, word, countVal⟩ := bootstrapRangeCount 44#usize (by decide) _ declRange
   have declCount : table.declaration_count = .ok count := by
     unfold storage.packed.MappedArtifactRows.declaration_count
       core.ops.range.RangeUsize.Insts.CoreIterTraitsExact_sizeExactSizeIteratorUsize.len
@@ -15816,7 +16009,7 @@ private theorem bootstrapModuleMatchesWriter {input out : parse.Input} {image : 
       parse.views.bootstrap.Input.restore_bootstrap_module input module art.name art.direct.deref = .ok (.Ok ord, named) ∧
       BootstrapCopyTrace contents.2.2.2 named out ∧ BootstrapImageOwnerReads image owners ord contents.2.2.2 ∧
         ModuleCodec.remainingBytes tail = suffix ∧
-        BootstrapTablesLayout image bound art.rows encoded contents.2.2.2 := by
+        BootstrapTablesLayout image bound art.rows encoded contents.2.1 contents.2.2.2 := by
   obtain ⟨nm, text, count, afterText, startDirect, startTables, parsedText, parsedWireText,
     nameEq, hashEq, tcEq, provEq, countRead, parsedDirect, tables⟩ := bootstrapReadModuleSpec call
   have encodedText := bootstrapWireText textRead textBound (encU32Table direct ++ encoded ++ suffix)
@@ -15875,7 +16068,7 @@ private structure BootstrapReplayedArtifact (image : flat.Image) (mapping : Slic
   contents : List Nat × List (Nat × Nat) × List Nat × List BootRow
   oldTbl : original.rows.encoded_tables = .ok tbl
   parsed : decodeArtifactTables (arenaLen old.env.names) (bytesOfU8List tbl.val) = some contents
-  newTbl : BootstrapTablesLayout image (arenaLen old.env.names) actual.rows (bytesOfU8List tbl.val) contents.2.2.2
+  newTbl : BootstrapTablesLayout image (arenaLen old.env.names) actual.rows (bytesOfU8List tbl.val) contents.2.1 contents.2.2.2
   named : parse.Input
   ordinal : U32
   register : parse.views.bootstrap.Input.restore_bootstrap_module before idx actual.name actual.direct.deref = .ok (.Ok ordinal, named)
@@ -16032,7 +16225,13 @@ private theorem bootstrapArtifactMatches {image : flat.Image} {old out before af
     have bound := restoredNameBound call
     simpa only [restored.newTbl.nameBound, names] using bound
   · intro i h poly call
-    simpa only [levelBound] using restoredLevelBound call
+    refine ⟨by simpa only [levelBound] using restoredLevelBound call, ?_⟩
+    intro constant
+    subst poly
+    have mem := bootstrapTableLevel restored.newTbl call
+    obtain ⟨l, val, closed⟩ := levelClosed (h.val, 0) mem rfl
+    cases UScalar.eq_of_val_eq val
+    exact levels.symm ▸ closed
   · obtain ⟨raw, atRaw, exactBytes⟩ := restored.newTbl.encoded
     refine ⟨raw, restored.contents.1, restored.contents.2.1, restored.contents.2.2.1, restored.contents.2.2.2,
       atRaw, ?_, rowLength, ?_, ?_⟩
