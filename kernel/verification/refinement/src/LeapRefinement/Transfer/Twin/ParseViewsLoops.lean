@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Transfer.Twin.ParseViews
+public import LeapRefinement.Transfer.Twin.ScopeBackend
 
 /-! Transfer lemmas for the `parse.views` loops: a twin run on a cursor of legal replies is the source equation. -/
 
@@ -757,5 +758,180 @@ theorem parse.views.Input.refresh_context_src {self : parse.Input} {force : Bool
   change Std.bind (lift synthetic.SPELLINGS.to_slice) _ = Result.ok r
   rw [spellingsEq, bind_ok, iteratorEq, bind_ok, enumerateEq, bind_ok, loopEq, bind_ok]
   exact (body_lift_ok h).1
+
+/-! `parse.views.prop_cheap`'s three walks: each round is a `view_node` of the term's store and a tail
+recursion on the binder's body (loop 0: `Pi`), the application head (loop 1: `App`, counting the
+arguments), and the argument spine (loop 2: `Pi`, bounded by the argument count). -/
+
+/-- `parse.views.prop_cheap_loop0` walks `Pi` binders down to the head. -/
+theorem parse.views.prop_cheap_loop0_src {t : term.Terms} {e : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32}
+    (hw : ArenaWF t.scope.packed) (hwe : ArenaWF t.scope.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.prop_cheap_loop0 t e).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.prop_cheap_loop0 t e).entry q = ok (r, rest)) :
+    parse.views.prop_cheap_loop0 t e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.prop_cheap_loop0.eq_body] at h
+  have key : (∃ used, q = used ++ rest) ∧
+      (ArenaWF t.scope.packed → ArenaWF t.scope.extra →
+        AllReplies (LegalReply pureClosures own) q →
+          parse.views.prop_cheap_loop0 t e = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit) (p : term.Terms × U32) (q : Cursor pureSignature) (w : U32)
+        (mid : Cursor pureSignature) =>
+        (∃ used, q = used ++ mid) ∧
+          (ArenaWF p.1.scope.packed → ArenaWF p.1.scope.extra →
+            AllReplies (LegalReply pureClosures own) q →
+              parse.views.prop_cheap_loop0 p.1 p.2 = ok w)) _ ?_ () (t, e) q r rest h
+    intro _ ⟨src, hd⟩ callCore hcall q' w' mid' hrun
+    obtain ⟨used, hused⟩ := member_prefix
+      (fun j x q0 w0 mid0 hs => (hcall j x q0 w0 mid0 hs).1) _ _ hrun
+    refine ⟨⟨used, hused⟩, ?_⟩
+    intro hw' hwe' hq'
+    rw [Kernel.parse.views.prop_cheap_loop0.eq_def]
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref
+    simp only [bind_ok] at ⊢
+    dsimp only at hrun
+    obtain ⟨a1, ha1, hrun⟩ := bind_lift_ok hrun
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at ha1
+    cases Result.ok_injective ha1
+    obtain ⟨nv, mid1, hvn, hrun⟩ := bind_body_ok hrun
+    have hvn' : scope_backend.Storage.view_node src.scope hd = ok nv :=
+      Leap.Host.Transfer.scope_backend.Storage.view_node_src hw' hwe' hq' hvn
+    obtain ⟨pre1, hpre1⟩ := body_prefix _ _ hvn
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq')
+    rw [hvn', bind_ok]
+    cases nv with
+    | Pi _ body => exact (hcall () (src, body) _ _ _ (MBody.evalWith_call_ok hrun)).2 hw' hwe' hq1
+    | Bound _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Free _ => exact (MBody.evalWith_lift_ok hrun).1
+    | «Sort» _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Const _ _ => exact (MBody.evalWith_lift_ok hrun).1
+    | App _ _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Lam _ _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Let _ _ _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Proj _ _ _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Nat => exact (MBody.evalWith_lift_ok hrun).1
+    | Str => exact (MBody.evalWith_lift_ok hrun).1
+  exact key.2 hw hwe hq
+
+/-- `parse.views.prop_cheap_loop1` walks the application head, counting the arguments it passes. -/
+theorem parse.views.prop_cheap_loop1_src {t : term.Terms} {e : U32} {args : Usize}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × Usize}
+    (hw : ArenaWF t.scope.packed) (hwe : ArenaWF t.scope.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.prop_cheap_loop1 t e args).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.prop_cheap_loop1 t e args).entry q = ok (r, rest)) :
+    parse.views.prop_cheap_loop1 t e args = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.prop_cheap_loop1.eq_body] at h
+  have key : (∃ used, q = used ++ rest) ∧
+      (ArenaWF t.scope.packed → ArenaWF t.scope.extra →
+        AllReplies (LegalReply pureClosures own) q →
+          parse.views.prop_cheap_loop1 t e args = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit) (p : term.Terms × U32 × Usize) (q : Cursor pureSignature)
+        (w : U32 × Usize) (mid : Cursor pureSignature) =>
+        (∃ used, q = used ++ mid) ∧
+          (ArenaWF p.1.scope.packed → ArenaWF p.1.scope.extra →
+            AllReplies (LegalReply pureClosures own) q →
+              parse.views.prop_cheap_loop1 p.1 p.2.1 p.2.2 = ok w)) _ ?_ () (t, e, args) q r rest h
+    intro _ ⟨src, hd, ag⟩ callCore hcall q' w' mid' hrun
+    obtain ⟨used, hused⟩ := member_prefix
+      (fun j x q0 w0 mid0 hs => (hcall j x q0 w0 mid0 hs).1) _ _ hrun
+    refine ⟨⟨used, hused⟩, ?_⟩
+    intro hw' hwe' hq'
+    rw [Kernel.parse.views.prop_cheap_loop1.eq_def]
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref
+    simp only [bind_ok] at ⊢
+    dsimp only at hrun
+    obtain ⟨a1, ha1, hrun⟩ := bind_lift_ok hrun
+    unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at ha1
+    cases Result.ok_injective ha1
+    obtain ⟨nv, mid1, hvn, hrun⟩ := bind_body_ok hrun
+    have hvn' : scope_backend.Storage.view_node src.scope hd = ok nv :=
+      Leap.Host.Transfer.scope_backend.Storage.view_node_src hw' hwe' hq' hvn
+    obtain ⟨pre1, hpre1⟩ := body_prefix _ _ hvn
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq')
+    rw [hvn', bind_ok]
+    cases nv with
+    | App f _ =>
+      dsimp only at hrun ⊢
+      obtain ⟨a2, ha2, hrun⟩ := bind_lift_ok hrun
+      rw [ha2, bind_ok]
+      exact (hcall () (src, f, a2) _ _ _ (MBody.evalWith_call_ok hrun)).2 hw' hwe' hq1
+    | Bound _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Free _ => exact (MBody.evalWith_lift_ok hrun).1
+    | «Sort» _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Const _ _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Lam _ _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Pi _ _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Let _ _ _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Proj _ _ _ => exact (MBody.evalWith_lift_ok hrun).1
+    | Nat => exact (MBody.evalWith_lift_ok hrun).1
+    | Str => exact (MBody.evalWith_lift_ok hrun).1
+  exact key.2 hw hwe hq
+
+/-- `parse.views.prop_cheap_loop2` walks `args` `Pi` binders of the argument spine; when the count runs
+out or the node is not a `Pi` it returns `inr` of the node it stopped at. -/
+theorem parse.views.prop_cheap_loop2_src {t : term.Terms} {args : Usize} {p : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Unit ⊕ U32}
+    (hw : ArenaWF t.scope.packed) (hwe : ArenaWF t.scope.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.prop_cheap_loop2 t args p).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.prop_cheap_loop2 t args p).entry q = ok (r, rest)) :
+    parse.views.prop_cheap_loop2 t args p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.prop_cheap_loop2.eq_body] at h
+  have key : (∃ used, q = used ++ rest) ∧
+      (ArenaWF t.scope.packed → ArenaWF t.scope.extra →
+        AllReplies (LegalReply pureClosures own) q →
+          parse.views.prop_cheap_loop2 t args p = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit) (p : term.Terms × Usize × U32) (q : Cursor pureSignature)
+        (w : Unit ⊕ U32) (mid : Cursor pureSignature) =>
+        (∃ used, q = used ++ mid) ∧
+          (ArenaWF p.1.scope.packed → ArenaWF p.1.scope.extra →
+            AllReplies (LegalReply pureClosures own) q →
+              parse.views.prop_cheap_loop2 p.1 p.2.1 p.2.2 = ok w)) _ ?_ () (t, args, p) q r rest h
+    intro _ ⟨src, ag, hd⟩ callCore hcall q' w' mid' hrun
+    obtain ⟨used, hused⟩ := member_prefix
+      (fun j x q0 w0 mid0 hs => (hcall j x q0 w0 mid0 hs).1) _ _ hrun
+    refine ⟨⟨used, hused⟩, ?_⟩
+    intro hw' hwe' hq'
+    rw [Kernel.parse.views.prop_cheap_loop2.eq_def]
+    by_cases hgt : ag > 0#usize
+    · rw [dite_eq_left hgt] at hrun
+      rw [ite_eq_left hgt]
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref
+      simp only [bind_ok] at ⊢
+      dsimp only at hrun
+      obtain ⟨a1, ha1, hrun⟩ := bind_lift_ok hrun
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at ha1
+      cases Result.ok_injective ha1
+      obtain ⟨nv, mid1, hvn, hrun⟩ := bind_body_ok hrun
+      have hvn' : scope_backend.Storage.view_node src.scope hd = ok nv :=
+        Leap.Host.Transfer.scope_backend.Storage.view_node_src hw' hwe' hq' hvn
+      obtain ⟨pre1, hpre1⟩ := body_prefix _ _ hvn
+      have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq')
+      rw [hvn', bind_ok]
+      cases nv with
+      | Pi _ body =>
+        dsimp only at hrun ⊢
+        obtain ⟨a2, ha2, hrun⟩ := bind_lift_ok hrun
+        rw [ha2, bind_ok]
+        exact (hcall () (src, a2, body) _ _ _ (MBody.evalWith_call_ok hrun)).2 hw' hwe' hq1
+      | Bound _ => exact (MBody.evalWith_lift_ok hrun).1
+      | Free _ => exact (MBody.evalWith_lift_ok hrun).1
+      | «Sort» _ => exact (MBody.evalWith_lift_ok hrun).1
+      | Const _ _ => exact (MBody.evalWith_lift_ok hrun).1
+      | App _ _ => exact (MBody.evalWith_lift_ok hrun).1
+      | Lam _ _ => exact (MBody.evalWith_lift_ok hrun).1
+      | Let _ _ _ => exact (MBody.evalWith_lift_ok hrun).1
+      | Proj _ _ _ => exact (MBody.evalWith_lift_ok hrun).1
+      | Nat => exact (MBody.evalWith_lift_ok hrun).1
+      | Str => exact (MBody.evalWith_lift_ok hrun).1
+    · rw [dite_eq_right hgt] at hrun
+      rw [ite_eq_right hgt]
+      exact (MBody.evalWith_lift_ok hrun).1
+  exact key.2 hw hwe hq
 
 end Leap.Host.Transfer

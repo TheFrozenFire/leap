@@ -91,12 +91,12 @@ def MarksBelow (inp : parse.Input) (N : Nat) : Prop :=
 /-- `check_dependencies` from a root that decodes in an arena of length `N`, which the current one
 extends, marks only nodes below `N`. -/
 theorem MarksBelow.of_dep {self self' : parse.Input} {root : U32} {a : scope_backend.Storage}
-    (hwf : TermStoreWF self.t.scope) (hwa : TermStoreWF a) (hdc : DepClosed self)
-    (hx : TermArenasExtend a self.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
+    (hwf : TermStoreWF self.t.scope) (hcells : TermCellsDecode self.t.scope) (hwa : TermStoreWF a)
+    (hdc : DepClosed self) (hx : TermArenasExtend a self.t.scope) (hroot : ∃ raw, RawTermDenotes (termCell a) root raw)
     (hmb : MarksBelow self (termLen a))
     (h : parse.Input.check_dependencies self root = Result.ok (.Ok (), self')) :
     MarksBelow self' (termLen a) := by
-  obtain ⟨-, -, -, -, -, -, hb⟩ := dep_ok hwf hdc h
+  obtain ⟨-, -, -, -, -, -, hb⟩ := dep_ok hwf hcells hdc h
   intro u hu
   rcases hb _ (decodes_childClosed hx) (fun v hv => by
       simp only [List.mem_singleton] at hv; subst hv; exact hroot) u hu with hm | ⟨raw, hr⟩
@@ -169,7 +169,8 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
     {i4 i5 : U32} {v : alloc.vec.Vec U32} {i6 : U32} {b1 b2 : Bool} {o : Option (alloc.sync.Arc env.Identity)} :
     ∀ (iter : core.slice.iter.Iter env.Rule) (input : parse.Input) res,
       inductive.validate_all_loop0_loop0 iter input n0 iter1 n1 decl i i1 i2 i3 rules b i4 i5 v i6 b1 b2 o =
-        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → DepClosed input →
+        Result.ok res → ∀ inp', res = Sum.inl inp' → TermStoreWF input.t.scope → TermCellsDecode input.t.scope →
+        DepClosed input →
         DepClosed inp' ∧ inp'.t = input.t ∧ inp'.env = input.env ∧ inp'.views = input.views ∧
         inp'.recording_deps = input.recording_deps ∧
         (input.recording_deps = false → inp'.stream_memo = input.stream_memo) ∧
@@ -178,7 +179,7 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
           (∀ r ∈ sliceRest iter, ∃ raw, RawTermDenotes (termCell a) r.rhs raw) →
           MarksBelow input (termLen a) → MarksBelow inp' (termLen a) := by
   partial_induct inductive.validate_all_loop0_loop0
-  intro loop ih iter input res h inp' hres hwf hdc
+  intro loop ih iter input res h inp' hres hwf hcells hdc
   obtain ⟨⟨o1, iter2⟩, hnext, h1⟩ := bind_eq_ok h
   obtain ⟨ho, hrest⟩ := slice_next_rest hnext
   try simp only [Aeneas.Std.uncurry_apply_pair] at h1
@@ -200,14 +201,14 @@ theorem validate_rules_deps {n0 : U32} {iter1 : std.collections.hash.set.IntoIte
       cases hres
     | Ok u =>
       cases u
-      obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach, -⟩ := dep_ok hwf hdc hcd
+      obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach, -⟩ := dep_ok hwf hcells hdc hcd
       obtain ⟨hdc', ht', he', hv', hr', hdg', hall, hmk'⟩ :=
-        ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) hdc1
+        ih iter2 input1 res h2 inp' hres (by rw [h1t]; exact hwf) (by rw [h1t]; exact hcells) hdc1
       refine ⟨hdc', ht'.trans h1t, he'.trans h1e, hv'.trans h1v, hr'.trans h1r,
         fun h0 => (hdg' (h1r.trans h0)).trans (check_dependencies_memo h0 hcd), fun r hr c hc => ?_,
         fun a hwa hxa hroots hm => hmk' a hwa (by rw [h1t]; exact hxa)
           (fun r hr => hroots r (by rw [hcons]; exact List.mem_cons_of_mem _ hr))
-          (MarksBelow.of_dep hwf hwa hdc hxa (hroots rule (by rw [hcons]; exact List.mem_cons_self)) hm hcd)⟩
+          (MarksBelow.of_dep hwf hcells hwa hdc hxa (hroots rule (by rw [hcons]; exact List.mem_cons_self)) hm hcd)⟩
       rw [hcons] at hr
       rcases List.mem_cons.mp hr with rfl | hr
       · exact hreach c hc
@@ -338,7 +339,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
   | Err e => cases Result.ok_injective h; cases hok
   | Ok u =>
   cases u
-  obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach1, -⟩ := dep_ok hsok.terms.store hdc hdep
+  obtain ⟨h1t, h1e, h1v, h1r, hdc1, hreach1, -⟩ := dep_ok hsok.terms.store hsok.cellsDecode hdc hdep
   try dsimp only at h
   obtain ⟨sk, hsk, h⟩ := bind_eq_ok h
   have hskr : ∀ q, sk = Sum.inr q → q.1 ≠ .Ok () := by
@@ -373,7 +374,8 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
           at hit2
         cases Result.ok_injective hit2
         obtain ⟨hdc2, ht2, he2, hv2, hr2, hdg2, hall, hmk2⟩ :=
-          validate_rules_deps _ _ _ hs1 _ rfl (by rw [h1t]; exact hsok.terms.store) hdc1
+          validate_rules_deps _ _ _ hs1 _ rfl (by rw [h1t]; exact hsok.terms.store)
+            (by rw [h1t]; exact hsok.cellsDecode) hdc1
         refine ⟨hdc2, ht2.trans h1t, he2.trans h1e, hv2.trans h1v, hr2, hdg2, rfl,
           fun np ni nm nmin rules' k ind hk' r hr c hc => ?_,
           fun a hwa hxa hroots hm => hmk2 a hwa (by rw [h1t]; exact hxa)
@@ -414,7 +416,7 @@ theorem validate_all_loop_deps (hbv : BuiltinsValidateFrame) {rows : U32 → Opt
       hdcR, fun a hwa hxa hroots hm => hmkR a hwa (hxa.trans hx')
       (fun n hn d hd => hroots n (by rw [hrem]; exact List.mem_cons_of_mem _ hn) d hd)
       (hmk2 a hwa hxa (hroots x hxmem val hrx).2
-        (MarksBelow.of_dep hsok.terms.store hwa hdc hxa (hroots x hxmem val hrx).1 hm hdep)), ?_⟩
+        (MarksBelow.of_dep hsok.terms.store hsok.cellsDecode hwa hdc hxa (hroots x hxmem val hrx).1 hm hdep)), ?_⟩
     intro n hn d hd
     simp only [hrem, List.mem_cons] at hn
     rcases hn with rfl | hn
