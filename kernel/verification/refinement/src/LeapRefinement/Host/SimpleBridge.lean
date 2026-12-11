@@ -499,4 +499,42 @@ theorem Run.pubFresh (r : Run b H) (hc : r.WellBehavedCaller) :
       | dropPublic d => exact sessionDropState_fresh hfm hpub
       | _ => dsimp only at hpub; rw [hpub]; exact hfm
 
+
+/-! ### Obligation 0: open calls -/
+
+theorem openCalls_snoc_mem {p : Nat} {pre : List (Label sessionABI p)} {l : Label sessionABI p}
+    {owner : Activation p} {c : Call} (hmem : (owner, c) ∈ Leap.Statement.OpenCalls (A := sessionABI) pre)
+    (hl : l.activation = owner → l.isABI = false) : (owner, c) ∈ Leap.Statement.OpenCalls (A := sessionABI) (pre ++ [l]) := by
+  unfold Leap.Statement.OpenCalls at hmem ⊢
+  rw [List.foldl_append, List.foldl_cons, List.foldl_nil]
+  obtain ⟨act, obs⟩ := l
+  cases obs with
+  | enterABI c' a' => exact List.mem_cons_of_mem _ hmem
+  | leaveABI c' a' r' o' =>
+    refine List.mem_filter.mpr ⟨hmem, ?_⟩
+    simp only [ne_eq, decide_eq_true_eq]
+    intro heq
+    have := hl heq.symm
+    simp [Label.isABI] at this
+  | _ => exact hmem
+
+theorem openCalls_mem_of_enter {p : Nat} {pre : List (Label sessionABI p)} {owner : Activation p} {c : Call}
+    {a : SessionArgs c} : (owner, c) ∈ Leap.Statement.OpenCalls (A := sessionABI) (pre ++ [⟨owner, .enterABI c a⟩]) := by
+  unfold Leap.Statement.OpenCalls
+  rw [List.foldl_append, List.foldl_cons, List.foldl_nil]
+  exact List.mem_cons_self ..
+
+/-- An open call stays open over labels with no public entry or return of its own activation. -/
+theorem openCalls_mem_append {p : Nat} {pre : List (Label sessionABI p)} {owner : Activation p} {c : Call} :
+    ∀ {xs : List (Label sessionABI p)}, (owner, c) ∈ Leap.Statement.OpenCalls (A := sessionABI) pre →
+      (∀ l ∈ xs, l.activation = owner → l.isABI = false) → (owner, c) ∈ Leap.Statement.OpenCalls (A := sessionABI) (pre ++ xs) := by
+  intro xs
+  induction xs using List.reverseRecOn with
+  | nil => intro h _; simpa using h
+  | append_singleton xs l ih =>
+    intro hmem hno
+    rw [← List.append_assoc]
+    exact openCalls_snoc_mem (ih hmem (fun l' hl' => hno l' (List.mem_append_left _ hl')))
+      (hno l (List.mem_append_right _ (List.mem_singleton_self l)))
+
 end Leap.EndStatement
