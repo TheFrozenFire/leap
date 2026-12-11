@@ -568,4 +568,30 @@ theorem scope_backend.Storage.same_packed_loop_src {own : Option InputId} {s : s
     simp only [hlt, ↓reduceIte]
     exact (MBody.evalWith_lift_ok hrun).1
 
+/-- A returning twin run of `Storage::free_bound_lookup_base` is the source's lookup result. -/
+theorem scope_backend.Storage.free_bound_lookup_base_src {own : Option InputId}
+    {self : scope_backend.Storage} {e : U32} {q rest : Cursor pureSignature} {r : Option U32}
+    (hw : ArenaWF self.free_bounds)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup_base self e).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup_base self e).entry q = ok (r, rest)) :
+    scope_backend.Storage.free_bound_lookup_base self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_bound_lookup_base.eq_body] at h
+  unfold scope_backend.Storage.free_bound_lookup_base
+  obtain ⟨len, hlen, h⟩ := body_bind_lift_ok h
+  rw [hlen, bind_ok]
+  by_cases hz : len = 0#usize
+  · replace h := (body_dite_pos hz).symm.trans h
+    simp only [hz, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hz).symm.trans h
+    simp only [hz, ↓reduceIte]
+    obtain ⟨v, mid, hv, h⟩ := body_bind_ok h
+    have hv' : scope_backend.Storage.free_bound_lookup_base_loop self e 0#usize len = ok v :=
+      scope_backend.Storage.free_bound_lookup_base_loop_src hw hq hv
+    rw [hv', bind_ok]
+    cases v with
+    | inl i => exact (body_lift_ok h).1
+    | inr u => exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
