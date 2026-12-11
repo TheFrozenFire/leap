@@ -204,19 +204,6 @@ theorem native_record_phys_rewind {s : parse.Input} {t' : term.Terms} {ctx : syn
     TermsOnlyPhys { s with t := t' } := by
   sorry
 
-/-- `parse.Input.take_package_store` physical/error frame: moves `s.package_verdicts` into a
-fresh `nbe.Store` staged for the current context and runs `native::record` (via
-`native_record_phys_rewind`, which rewinds `s.t`), preserving `ArenasExtend` bidirectionally,
-`s'.env = s.env`, `IndFailCore`, and `StorePhysOK`. -/
-theorem take_package_store_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {checks : nbe.Store}
-    (hcore : IndFailCore s₀ k g ctr s)
-    (hcall : parse.Input.take_package_store s = .ok (checks, s')) :
-    ArenasExtend s s' ∧ ArenasExtend s' s ∧ s'.env = s.env ∧
-    IndFailCore s₀ k g ctr s' ∧
-    StorePhysOK checks s'.t.scope s'.env.names := by
-  sorry
-
 /-- `parse.Input.take_package_store` full `Rep` spec (`stateful-layer-m3-inductive.md` §1.4):
 establishes `StorePhysOK` and `HolderOK` on `checks` while preserving `Rep` apart from temporarily
 moving out `package_verdicts`. -/
@@ -267,6 +254,66 @@ theorem IndFailCore.of_packageVerdicts {s₀ s : parse.Input} {k : Model.K} {g :
   exact ⟨htf, hae, rows', RepPhysFailed.of_packageVerdicts hp, RepRowsForward.of_packageVerdicts hrw,
     RepMarks.of_packageVerdicts hrm, RepCachesFailed.of_packageVerdicts hrc⟩
 
+/-- `parse.Input.take_package_store` physical/error frame: moves `s.package_verdicts` into a
+fresh `nbe.Store` staged for the current context and runs `native::record` (via
+`native_record_phys_rewind`, which rewinds `s.t`), preserving `ArenasExtend` bidirectionally,
+`s'.env = s.env`, `IndFailCore`, and `StorePhysOK`. -/
+theorem take_package_store_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {checks : nbe.Store}
+    (hcore : IndFailCore s₀ k g ctr s)
+    (hcall : parse.Input.take_package_store s = .ok (checks, s')) :
+    ArenasExtend s s' ∧ ArenasExtend s' s ∧ s'.env = s.env ∧
+    IndFailCore s₀ k g ctr s' ∧
+    StorePhysOK checks s'.t.scope s'.env.names := by
+  obtain ⟨ctx, empty, original, staged, _, ops, _, _, horiginal, hstage, _, hrecord,
+    hchecks, hout⟩ := Layered.Check.take_package_store_fields hcall
+  obtain ⟨unfailed, hbase, rows, phys, forward, marks, caches⟩ := hcore
+  obtain ⟨hgrow, hrewind, hterms⟩ := native_record_phys_rewind phys.termsOnly hrecord
+  let t' := s'.t
+  have heq : s' = { s with t := t', package_verdicts := (nbe.Known.NONE, empty) } := hout
+  rw [heq]
+  have hunpacked : InputUnpacked { s with t := t' } := by
+    obtain ⟨p, e, a, w, n, str, f, l, m⟩ := hterms.termsUnpacked
+    exact ⟨p, e, a, w, n, str, f, l, m, phys.unpacked.2.2.2.2.2.2.2.2.2⟩
+  have hunleased : Unleased { s with t := t' } := by
+    obtain ⟨p, e, a, w, n, str, f, h, hpr, l, m⟩ := hterms.termsUnleased
+    exact ⟨phys.unleased.1, phys.unleased.2.1, phys.unleased.2.2.1,
+      phys.unleased.2.2.2.1, p, e, a, w, n, str, f, h, hpr, l, m,
+      phys.unleased.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+  have phys' : RepPhysFailed { s with t := t' } rows :=
+    ⟨phys.envRows, phys.keys, hterms.terms, hterms.termNames, phys.envNames,
+      envHandlesIn_mono_terms phys.terms.store.terms.store hterms.terms.store.terms.store
+        phys.terms.levels.mem hterms.terms.levels.mem phys.envHandles hgrow.1,
+      phys.quotValid, hunpacked, hterms.freshBase, phys.compactNone, hunleased, phys.depsTail⟩
+  have chain : ((g.marks.reverse.map (·.inpC.t)) ++ [t']).Pairwise TermsPrefix := by
+    have old := marks.chain
+    rw [List.pairwise_append] at old ⊢
+    refine ⟨old.1, List.pairwise_singleton _ _, ?_⟩
+    intro x hx y hy
+    rw [List.mem_singleton] at hy
+    subst y
+    exact (old.2.2 x hx s.t (List.mem_singleton_self _)).trans hgrow.1
+  have core' : IndFailCore s₀ k g ctr { s with t := t' } := by
+    refine ⟨unfailed, Layered.Sim.ArenasExtend.trans hbase hgrow, rows, phys', ?_, ?_, ?_⟩
+    · intro row mem
+      obtain ⟨nm, raw, present, denotes⟩ := forward row mem
+      exact ⟨nm, raw, present, denotes.mono hgrow⟩
+    · exact { marks with views := marks.views.congr rfl rfl, chain := chain }
+    · exact ⟨caches.baseHolder.grow hgrow.2.2.1 hgrow.2.2.2.1
+        (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _), caches.constant⟩
+  refine ⟨hgrow, hrewind, rfl, IndFailCore.of_packageVerdicts core', ?_⟩
+  obtain ⟨selected, _, hselected, hstaged⟩ := stage_store_fields hstage
+  have hpos : StorePhysOK selected s.t.scope s.env.names :=
+    storePhysOK_for_context (storePhysOK_with_verdicts horiginal) hselected
+  have hstagedPhys : StorePhysOK staged s.t.scope s.env.names := by
+    rw [hstaged]
+    exact ⟨hpos.termsIn, ⟨hpos.names.lvlNames, hpos.names.valNames⟩⟩
+  have hchecksPhys : StorePhysOK checks s.t.scope s.env.names := by
+    rw [hchecks]
+    exact ⟨hstagedPhys.termsIn, ⟨hstagedPhys.names.lvlNames, hstagedPhys.names.valNames⟩⟩
+  exact storePhysOK_mono phys.terms.store.terms.store hterms.terms.store.terms.store
+    phys.keys.tables.1 phys.keys.tables.1 hchecksPhys hgrow.1 hgrow.2.1
+
 /-- `parse.Input.return_package_verdicts` physical/error frame: writes `checks.into_verdicts()`
 back into `s'.package_verdicts`, preserving `s.t`, `s.env`, and `IndFailCore`. -/
 theorem return_package_verdicts_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
@@ -289,7 +336,33 @@ theorem return_package_verdicts_rep {s s' : parse.Input} {k : Model.K} {g : RepG
     (hhold : HolderOK s.t s.env checks.verdict_known checks.native)
     (hcall : parse.Input.return_package_verdicts s checks = .ok s') :
     Rep s' k g ctr := by
-  sorry
+  unfold parse.Input.return_package_verdicts at hcall
+  obtain ⟨p, hp, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold nbe.Store.into_verdicts at hp
+  cases Result.ok_injective hp
+  cases Result.ok_injective hcall
+  obtain ⟨unfailed, modelUnfailed, phys, rows, marks, caches, jobs⟩ := hrep
+  have hext := arenasExtend_of_packageVerdicts
+    (s := { s with package_verdicts := oldVerdicts }) (pv := (checks.verdict_known, checks.native))
+  refine ⟨unfailed, modelUnfailed, ?_, rows.of_arenasExtend hext rows.envRows,
+    RepMarks.of_packageVerdicts (s := { s with package_verdicts := oldVerdicts }) marks, ?_, ?_⟩
+  · exact ⟨RepPhysFailed.of_packageVerdicts (s := { s with package_verdicts := oldVerdicts }) phys.core,
+      phys.partialShape, phys.live⟩
+  · refine ⟨caches.cached, hhold, caches.baseHolder, ?_, caches.poolPhys, caches.entry,
+      ⟨caches.literals.cached, caches.literals.memo⟩, ?_, caches.constant⟩
+    swap
+    · exact caches.fingerprints.mono
+        ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    intro st hst
+    rcases caches.pool st hst with good | ⟨tag, gen, live, le, holder, bounds, eligible⟩
+    · exact .inl good
+    · refine .inr ⟨tag, gen, live, le, holder, bounds, ?_⟩
+      intro reader ctx hreader htag
+      apply eligible reader ctx _ htag
+      cases hreader with
+      | captured => exact .captured
+      | queued hj => exact .queued hj
+  · reframe jobs using [@DenotesRow.mono, @DenotesTerm.mono, @DenotesName.mono] with [hext]
 
 /-! ### §1.5 Body-level `save_decls` chain (`host-interface.md:225`, `env.rs:869-911`)
 
@@ -2341,7 +2414,42 @@ theorem inductive_check_block_body_frame {reply : env.Environment → DeclMapRep
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hcall : checkBlockReply reply s inds ctors header .Generated = .ok (r, s')) :
     ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
-  sorry
+  unfold checkBlockReply at hcall
+  obtain ⟨⟨checks, taken⟩, htake, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨result, checked, checks'⟩, hcheck, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨returned, hreturn, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+  obtain ⟨hext, _, henv, hcore₁, hstore⟩ := take_package_store_frame hcore htake
+  obtain ⟨_, hphys, _, _, _⟩ := hcore.2.2
+  obtain ⟨_, hphys₁, _, _, _⟩ := hcore₁.2.2
+  have termsLe : termLen s.t.scope ≤ termLen taken.t.scope :=
+    arenaLen_le_of_extends hphys.terms.store.terms.store.packed
+      hphys₁.terms.store.terms.store.packed hext.2.2.1.packed
+  have levelsLe : arenaLen s.t.u.levels ≤ arenaLen taken.t.u.levels :=
+    arenaLen_le_of_extends hphys.terms.levels.mem hphys₁.terms.levels.mem hext.2.2.2.1
+  have handles (d : env.Decl) (hd : DeclHandlesIn s.t d) : DeclHandlesIn taken.t d := by
+    refine ⟨Nat.lt_of_lt_of_le hd.1 termsLe, ?_⟩
+    have hk := hd.2
+    cases hknd : d.kind <;> simp only [hknd] at hk ⊢
+    all_goals first
+      | exact True.intro
+      | exact Nat.lt_of_lt_of_le hk termsLe
+      | exact ⟨Nat.lt_of_lt_of_le hk.1 levelsLe, Nat.lt_of_lt_of_le hk.2 levelsLe⟩
+      | exact fun rule mem => Nat.lt_of_lt_of_le (hk rule mem) termsLe
+  have hwf₁ : BlockInputsWF taken inds.val ctors.val := by
+    refine ⟨fun ind mem => ?_, fun ctor mem => ?_⟩
+    · obtain ⟨handle, bound⟩ := hwf.1 ind mem
+      exact ⟨handles ind.d handle, by simpa only [henv] using bound⟩
+    · obtain ⟨handle, bound⟩ := hwf.2 ctor mem
+      exact ⟨handles ctor.d handle, by simpa only [henv] using bound⟩
+  have hhdr₁ : BlockHeaderWF taken header := by
+    refine ⟨?_, ?_, fun lv mem => Nat.lt_of_lt_of_le (hhdr.2.2 lv mem) levelsLe⟩
+    · simpa only [henv] using hhdr.1
+    · simpa only [henv] using hhdr.2.1
+  obtain ⟨hext₁, hcore₂, _⟩ :=
+    check_block_with_store_body_frame hcore₁ hstore hwf₁ hhdr₁ hreply hcheck
+  obtain ⟨rfl, hcore₃⟩ := return_package_verdicts_frame hcore₂ hreturn
+  exact ⟨Layered.Sim.ArenasExtend.trans hext hext₁, hcore₃⟩
 
 /-- §2.6 body-level unsafe inductive blocks (`.Generated` route, both `Arc::get_mut` branches):
 produces `Model.RowsOf` (via `BlockUnsafeLayout`, with `ReservedOK`, row flags, `nst`, and
