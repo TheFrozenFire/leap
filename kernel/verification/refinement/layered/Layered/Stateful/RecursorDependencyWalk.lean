@@ -942,6 +942,122 @@ private theorem expressions_resolving_spec {s : parse.Input} {rows : U32 → Opt
     cases Result.ok_injective h
     exact ⟨hterms, hSN, hCN, hinv⟩
 
+private theorem vec_mem {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = Result.ok x) : x ∈ v.val := by
+  rw [alloc.vec.Vec.index_slice_index] at h
+  obtain ⟨hi, rfl⟩ := Leap.Refinement.Models.vec_index_val h
+  exact List.getElem_mem hi
+
+/-- The walk's fixed fields: terms and the string and character name slots. -/
+private def SameWalk (a b : inductive.dependencies.DependencyWalk) : Prop :=
+  b.terms = a.terms ∧ b.string_names = a.string_names ∧ b.character_names = a.character_names
+
+private theorem SameWalk.refl (a : inductive.dependencies.DependencyWalk) : SameWalk a a := ⟨rfl, rfl, rfl⟩
+
+private theorem SameWalk.trans {a b c : inductive.dependencies.DependencyWalk} (h1 : SameWalk a b)
+    (h2 : SameWalk b c) : SameWalk a c :=
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.trans h1.2.2⟩
+
+/-- Recording names of the vector `xs` (a former's constructors or its block) while some are missing. -/
+private theorem decl_loop0_spec {t : term.Terms} {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {L : List U32} {R : U32 → Prop} (hPR : ∀ n, P n → R n) :
+    ∀ dw input d seen needed missing i i1 ctors b b1 i2 all i3 i4 i5 out,
+      inductive.dependencies.DependencyWalk.declaration_resolving_loop0 dw input d seen needed missing i i1
+        ctors b b1 i2 all i3 i4 i5 = Result.ok out →
+      (∀ x ∈ ctors.val, P x) →
+      SlowInv t rows P L R dw.terms_todo.val dw.names.val needed missing →
+      out.2.1 = d ∧ out.1.terms_todo = dw.terms_todo ∧ SameWalk dw out.1 ∧
+        SlowInv t rows P L R out.1.terms_todo.val out.1.names.val out.2.2.2.1 out.2.2.2.2 := by
+  partial_induct inductive.dependencies.DependencyWalk.declaration_resolving_loop0
+  intro loop ih dw input d seen needed missing i i1 ctors b b1 i2 all i3 i4 i5 out h hP hinv
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  split at hst
+  · split at hst
+    · obtain ⟨x, hx, hst⟩ := bind_eq_ok hst
+      obtain ⟨⟨v, s1, n1, m1⟩, hr, hst⟩ := bind_eq_ok hst
+      obtain ⟨i8, -, hst⟩ := bind_eq_ok hst
+      cases Result.ok_injective hst
+      have hPx : P x := hP x (vec_mem hx)
+      obtain ⟨hres, hnm⟩ := record_name_spec hr hinv.1 (hPR x hPx)
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      exact ih { dw with names := v } input d s1 n1 m1 i i1 ctors b b1 i2 all i3 i4 i8 out h hP
+        ⟨hres, fun y hy => (hnm y hy).elim (hinv.2.1 y) (fun h => by subst h; exact hPx), hinv.2.2⟩
+    · cases Result.ok_injective hst
+      cases Result.ok_injective h
+      exact ⟨rfl, rfl, SameWalk.refl _, hinv⟩
+  · cases Result.ok_injective hst
+    cases Result.ok_injective h
+    exact ⟨rfl, rfl, SameWalk.refl _, hinv⟩
+
+private theorem decl_loop1_spec {t : term.Terms} {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {L : List U32} {R : U32 → Prop} (hPR : ∀ n, P n → R n) :
+    ∀ dw input d seen needed missing i i1 ctors b b1 i2 all i3 i4 i5 out,
+      inductive.dependencies.DependencyWalk.declaration_resolving_loop1 dw input d seen needed missing i i1
+        ctors b b1 i2 all i3 i4 i5 = Result.ok out →
+      (∀ x ∈ all.val, P x) →
+      SlowInv t rows P L R dw.terms_todo.val dw.names.val needed missing →
+      out.1.terms_todo = dw.terms_todo ∧ SameWalk dw out.1 ∧
+        SlowInv t rows P L R out.1.terms_todo.val out.1.names.val out.2.2.1 out.2.2.2 := by
+  partial_induct inductive.dependencies.DependencyWalk.declaration_resolving_loop1
+  intro loop ih dw input d seen needed missing i i1 ctors b b1 i2 all i3 i4 i5 out h hP hinv
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  split at hst
+  · split at hst
+    · obtain ⟨x, hx, hst⟩ := bind_eq_ok hst
+      obtain ⟨⟨v, s1, n1, m1⟩, hr, hst⟩ := bind_eq_ok hst
+      obtain ⟨i8, -, hst⟩ := bind_eq_ok hst
+      cases Result.ok_injective hst
+      have hPx : P x := hP x (vec_mem hx)
+      obtain ⟨hres, hnm⟩ := record_name_spec hr hinv.1 (hPR x hPx)
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      exact ih { dw with names := v } input d s1 n1 m1 i i1 ctors b b1 i2 all i3 i4 i8 out h hP
+        ⟨hres, fun y hy => (hnm y hy).elim (hinv.2.1 y) (fun h => by subst h; exact hPx), hinv.2.2⟩
+    · cases Result.ok_injective hst
+      cases Result.ok_injective h
+      exact ⟨rfl, SameWalk.refl _, hinv⟩
+  · cases Result.ok_injective hst
+    cases Result.ok_injective h
+    exact ⟨rfl, SameWalk.refl _, hinv⟩
+
+/-- Recording a recursor's rule constructors and queueing its rule right-hand sides. -/
+private theorem decl_loop2_spec {t : term.Terms} {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {L : List U32} {R : U32 → Prop} (hPR : ∀ n, P n → R n) {n0 : U32} {d0 : env.Decl}
+    (hn0 : P n0) (hrow : rows n0 = some d0) :
+    ∀ dw input d seen needed missing i i1 i2 i3 rules b induct i4 out,
+      inductive.dependencies.DependencyWalk.declaration_resolving_loop2 dw input d seen needed missing i i1
+        i2 i3 rules b induct i4 = Result.ok out →
+      (∀ r ∈ rules.val, P r.ctor ∧ r.rhs ∈ declRoots d0) →
+      SlowInv t rows P L R dw.terms_todo.val dw.names.val needed missing →
+      SameWalk dw out.1 ∧ SlowInv t rows P L R out.1.terms_todo.val out.1.names.val out.2.2.1 out.2.2.2 := by
+  partial_induct inductive.dependencies.DependencyWalk.declaration_resolving_loop2
+  intro loop ih dw input d seen needed missing i i1 i2 i3 rules b induct i4 out h hP hinv
+  obtain ⟨st, hst, h⟩ := bind_eq_ok h
+  split at hst
+  · split at hst
+    · obtain ⟨r, hr0, hst⟩ := bind_eq_ok hst
+      obtain ⟨⟨v, s1, n1, m1⟩, hrec, hst⟩ := bind_eq_ok hst
+      obtain ⟨r1, hr1, hst⟩ := bind_eq_ok hst
+      obtain ⟨v1, hv1, hst⟩ := bind_eq_ok hst
+      obtain ⟨i6, -, hst⟩ := bind_eq_ok hst
+      cases Result.ok_injective hst
+      obtain ⟨hPc, -⟩ := hP r (vec_mem hr0)
+      obtain ⟨-, hroot⟩ := hP r1 (vec_mem hr1)
+      obtain ⟨hres, hnm⟩ := record_name_spec hrec hinv.1 (hPR _ hPc)
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      exact ih { dw with terms_todo := v1, names := v } input d s1 n1 m1 i i1 i2 i3 rules b induct i6 out h hP
+        ⟨hres, fun y hy => (hnm y hy).elim (hinv.2.1 y) (fun h => by subst h; exact hPc), fun y hy => by
+          rw [vpush_val hv1] at hy
+          rcases List.mem_append.mp hy with hy | hy
+          · exact hinv.2.2 y hy
+          · simp only [List.mem_singleton] at hy; subst hy
+            exact ⟨n0, d0, _, hn0, hrow, hroot, .root⟩⟩
+    · cases Result.ok_injective hst
+      cases Result.ok_injective h
+      exact ⟨SameWalk.refl _, hinv⟩
+  · cases Result.ok_injective hst
+    cases Result.ok_injective h
+    exact ⟨SameWalk.refl _, hinv⟩
+
 theorem recursor_dependency_walk_sound : RecursorDependencyWalkSound := by
   sorry
 
