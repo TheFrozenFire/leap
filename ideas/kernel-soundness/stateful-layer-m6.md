@@ -1288,7 +1288,7 @@ For local wire and placement facts, use the hypotheses supplied by the actual wr
 |---|---|
 | Imported name, level and term references cannot be swapped. | A writer's tables refer to its own section only: `Encoder::{name, level, term}` (`arena.rs:136-259`) emit `SELF_SLOT` and nothing else (`writer_tables_self_only`), and the receiver's theorem R is stated for sections a writer produced. |
 | Every dependency carries its full invariant. | The multi-process induction takes each dependency from an earlier run, where `KM.Inv` holds at every prefix. No premise about an imported prefix is listed by hand. |
-| Distinct wire addresses name distinct rows. | `Encodes`, `OwnersBijective` and the reader's duplicate check (`decls.rs:350`): local tables decode directly to trees, and Lemma D builds one injective `φ : Renaming` from the writer's and the receiver's row namings. |
+| Distinct wire addresses name distinct rows. | `Encodes`, the one-to-one correspondence of owners and rows, and the reader's duplicate check (`decls.rs:350`): local tables decode directly to trees, and Lemma D builds one injective `φ : Renaming` from the writer's and the receiver's row namings. |
 
 ---
 
@@ -1320,6 +1320,6 @@ The page cache is not extracted code on this route: it is a family of sites of t
 | **M6a. The model and the tree-level theory** | `KM`, `MaskedDef`, the steps, `KM.Inv`, `effectiveRows_safe_eq`, M1 (`cone_in_closure`), M2 (`checks_rename`), M3 (`rowsOf_rename`, per declaration kind, `BlockLayout` included), `ASection`, `Encodes`, `SectionOf`, `Realized`, Lemma D (`deps_correspond`). |
 | **M6b. Artifact and snapshot codecs** | The artifact writer W and reader R. The flat image: its sections and record decoders, the fresh branch and the branch that extends a shared base image, the bootstrap registry, the packed storage (`OwnerMap`, the mapped artifact rows, the dense index and hash slots), and the staged file. |
 | **M6c. Simulation of views, module calls and snapshots** | `RepViews`, `RepPacked`, `RepFrozen`; the calls of milestones 3 and 4 with an active view and a packed store; the naming and root calls; the artifact calls; the snapshot calls, `freeze` and `thaw`. |
-| **M6d. The multi-process assembly** | `Site`, `DagWiring`, `HasBlake3Collision`, `ReadableDag`, `acceptedDag`, `DepClosedM6`, `InventoryModeledM6`, `CertReg`, `dag_readable`, `dag_trace_sim`, `kernel_sound_dag`. |
+| **M6d. The multi-process assembly** | `Site`, `DagWiring`, `HasBlake3Collision`, `ReadableDag`, `acceptedDag`, `DepClosedM6`, `InventoryModeledM6`, `CertReg`, the readability of the family's handles, `dag_trace_sim`, `kernel_sound_dag`. |
 
 M6a rests on milestones 1a to 1c only. M6b to M6d rest on the pinned extraction and on milestones 2 to 5. The state of each step is in [stateful-layer-plan.md](stateful-layer-plan.md) §4, row 6.
