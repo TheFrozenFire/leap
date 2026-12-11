@@ -24,6 +24,8 @@ public import LeapRefinement.Host.DrawHistory
 public import LeapRefinement.Host.BodyExpand
 public import LeapRefinement.Host.PureRun
 public import LeapRefinement.Host.Accessors
+public import LeapRefinement.Host.SameHistories
+public import LeapRefinement.Host.FinePages
 public import LeapRefinement.Host.Twin.FineProgram
 public import LeapRefinement.Host.Twin.RecoversAliases
 public import LeapRefinement.Host.Generated.RecoversAliases
