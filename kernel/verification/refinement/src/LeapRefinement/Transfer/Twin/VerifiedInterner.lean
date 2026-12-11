@@ -348,4 +348,25 @@ theorem term.Universes.imax_src
   rw [hm', bind_ok]
   exact (body_lift_ok h).1
 
+/-- A returning pure run of `term::Universes::level` on a cursor of legal replies gives the source equation.
+One `intern` call, then a site-free `Option::expect` and the record rebuild. -/
+theorem term.Universes.level_src
+    {self : term.Universes} {n : level_ast.Univ}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × term.Universes}
+    (hw : ArenaWF self.levels)
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.map.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.term.Universes.level self n).eval
+      (Leap.Host.Twin.Body.Kernel.term.Universes.level self n).entry q = ok (r, rest)) :
+    term.Universes.level self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.term.Universes.level.eq_body] at h
+  unfold term.Universes.level
+  obtain ⟨m, mid, hm, h⟩ := body_bind_ok h
+  obtain ⟨u, hu⟩ := body_prefix _ _ hm
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+  have hm' := verified_level_store.intern_src hw hfm hq hm
+  rw [hm', bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
