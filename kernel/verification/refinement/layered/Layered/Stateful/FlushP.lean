@@ -36,13 +36,27 @@ entry `rest = []`; a nested run threads the reply state over `used`. -/
 def BodyRun {α : Type} (b : Body pureSignature α) (used rest : Cursor pureSignature) (a : α) : Prop :=
   b.eval b.entry (used ++ rest) = Result.ok (a, rest)
 
+/-! ### Raw arena equality across the batch -/
+
+/-- Two term stores hold the same decoded cells and level values (`TermsCellsEq`) and the same raw values in the six
+node arenas (`TermArenasEq`): what a fork (`terms_fork_leased_phys_frame`), a freeze and a rewind to a checkpoint
+(`terms_rewind_phys_frame`) keep. -/
+def TermsForkEq (t₁ t₂ : term.Terms) : Prop :=
+  TermsCellsEq t₁ t₂ ∧ TermArenasEq t₁.scope t₂.scope
+
+/-- `BatchActive` with the leased input's node arenas raw-equal to the pre-dispatch input's, as the freeze in
+`dispatch_batch` leaves them; settlement needs it for the two-way `ArenasExtend`. -/
+def BatchActiveP (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
+    (batch : parse.Batch) (s : parse.Input) (nTermLeases : Nat) : Prop :=
+  BatchActive s₀ k g ctr batch s nTermLeases ∧ TermArenasEq s.t.scope s₀.t.scope
+
 /-! ### Checked jobs and worker outcomes over pure runs -/
 
 /-- `JobCheckedOK` with the job checked on a run of the generated `check_job` on a legal cursor. -/
 def JobCheckedOKP (o : Option InputId) (s₀ : parse.Input) (rows : U32 → Option env.Decl)
     (ev : env.Environment) (job : parse.Job) : Prop :=
   ∃ (t t' : term.Terms) (st st' : nbe.Store) (q : Cursor pureSignature),
-    TermsPhysOK t ∧ TermNamesIn t ev.names ∧ TermsCellsEq t s₀.t ∧
+    TermsPhysOK t ∧ TermNamesIn t ev.names ∧ TermsForkEq t s₀.t ∧
     StorePhysOK st t.scope ev.names ∧ StorePoolEntryOK s₀ rows st ∧
     AllReplies (LegalReply pureSessionProgram.closures o) q ∧
     bodyAt (Leap.Host.Twin.Body.Kernel.parse.check_job t ev st job) q = .ok (t', st', .Ok ())
@@ -80,7 +94,7 @@ fork of `s₀`'s terms and a pooled store, with the premises of the worker's run
 def WorkReady (s₀ : parse.Input) (g : RepGhost) (batch : parse.Batch) (work : parse.Work) : Prop :=
   work.jobs = batch.jobs ∧ work.order = batch.order ∧ work.env = batch.env ∧
   (∀ j ∈ work.jobs.val, j ∈ s₀.jobs.val) ∧
-  TermsPhysOK work.terms ∧ TermNamesIn work.terms work.env.names ∧ TermsCellsEq work.terms s₀.t ∧
+  TermsPhysOK work.terms ∧ TermNamesIn work.terms work.env.names ∧ TermsForkEq work.terms s₀.t ∧
   EnvRows work.env g.rows ∧ EnvNamesIn g.rows (arenaLen work.env.names) ∧
   FlushNameKeysOK work.env ∧ EnvSnapshotOf work.env s₀.env ∧
   StorePhysOK work.store work.terms.scope work.env.names ∧ StorePoolEntryOK s₀ g.rows work.store ∧
@@ -148,7 +162,7 @@ theorem check_declaration_soundP
     (hj : s.jobs.val[j]? = some job)
     (hidx : (deferredIndices k.entries)[j]? = some idx)
     (he : k.entries[idx]? = some e)
-    (hsnapT : TermsPhysOK t ∧ TermNamesIn t ev.names ∧ TermsCellsEq t s.t)
+    (hsnapT : TermsPhysOK t ∧ TermNamesIn t ev.names ∧ TermsForkEq t s.t)
     (hsnapE : EnvRows ev g.rows ∧ EnvSnapshotOf ev s.env ∧ FlushNameKeysOK ev)
     (hst : StorePoolEntryOK s g.rows st ∧ StorePhysOK st t.scope ev.names)
     (hgen : st.generation = none ∨ st.generation = some job.context.generation)
@@ -174,7 +188,7 @@ theorem check_job_soundP
     (hj : s.jobs.val[j]? = some job)
     (hidx : (deferredIndices k.entries)[j]? = some idx)
     (he : k.entries[idx]? = some e)
-    (hsnapT : TermsPhysOK t ∧ TermNamesIn t ev.names ∧ TermsCellsEq t s.t)
+    (hsnapT : TermsPhysOK t ∧ TermNamesIn t ev.names ∧ TermsForkEq t s.t)
     (hsnapE : EnvRows ev g.rows ∧ EnvSnapshotOf ev s.env ∧ FlushNameKeysOK ev)
     (hst : StorePoolEntryOK s g.rows st ∧ StorePhysOK st t.scope ev.names)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -197,7 +211,7 @@ theorem check_job_phys_frameP
     (hjobMem : job ∈ s₀.jobs.val)
     (ht : TermsPhysOK t)
     (hn : TermNamesIn t ev.names)
-    (htEq : TermsCellsEq t s₀.t)
+    (htEq : TermsForkEq t s₀.t)
     (hrows : EnvRows ev g.rows)
     (hen : EnvNamesIn g.rows (arenaLen ev.names))
     (hkeys : FlushNameKeysOK ev)
@@ -231,7 +245,7 @@ theorem check_one_phys_frameP
     (hjobMem : job ∈ s₀.jobs.val)
     (ht : TermsPhysOK t)
     (hn : TermNamesIn t ev.names)
-    (htEq : TermsCellsEq t s₀.t)
+    (htEq : TermsForkEq t s₀.t)
     (hrows : EnvRows ev g.rows)
     (hen : EnvNamesIn g.rows (arenaLen ev.names))
     (hkeys : FlushNameKeysOK ev)
@@ -246,7 +260,7 @@ theorem check_one_phys_frameP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.check_one t ev st job base budget) q = .ok ((t', st', r), budget')) :
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧
     StorePhysOK st' s₀.t.scope ev.names ∧ StorePoolEntryOK s₀ g.rows st' ∧
-    (r = .Ok () → TermsCellsEq t' t ∧ term.Terms.checkpoint t' = .ok base ∧
+    (r = .Ok () → TermsForkEq t' t ∧ term.Terms.checkpoint t' = .ok base ∧
       JobCheckedOKP o s₀ g.rows ev job) ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
@@ -271,7 +285,7 @@ theorem check_positions_phys_soundP
     (hjobsSub : ∀ j ∈ jobs.val, j ∈ s₀.jobs.val)
     (ht : TermsPhysOK t)
     (hn : TermNamesIn t ev.names)
-    (htEq : TermsCellsEq t s₀.t)
+    (htEq : TermsForkEq t s₀.t)
     (hrows : EnvRows ev g.rows)
     (hen : EnvNamesIn g.rows (arenaLen ev.names))
     (hkeys : FlushNameKeysOK ev)
@@ -289,7 +303,7 @@ theorem check_positions_phys_soundP
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧
     StorePhysOK st' s₀.t.scope ev.names ∧ StorePoolEntryOK s₀ g.rows st' ∧
     CoveredJobsCheckedP o s₀ g.rows ev jobs.val order.val covered'.val ∧
-    (r = .Ok () → TermsCellsEq t' t ∧ term.Terms.checkpoint t' = .ok base) ∧
+    (r = .Ok () → TermsForkEq t' t ∧ term.Terms.checkpoint t' = .ok base) ∧
     (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err ev.names) := by
   sorry
 /-- rep §4, plan §4 row 5: `check_job_sound_of_checkedOK` for a job checked on a pure run. -/
@@ -322,7 +336,7 @@ theorem worker_catch_cursor_soundP
     (hjobsSub : ∀ j ∈ state.jobs.val, j ∈ s₀.jobs.val)
     (ht : TermsPhysOK state.terms)
     (hn : TermNamesIn state.terms state.env.names)
-    (htEq : TermsCellsEq state.terms s₀.t)
+    (htEq : TermsForkEq state.terms s₀.t)
     (hrows : EnvRows state.env g.rows)
     (hen : EnvNamesIn g.rows (arenaLen state.env.names))
     (hkeys : FlushNameKeysOK state.env)
@@ -359,7 +373,7 @@ theorem worker_catch_shared_soundP
     (hjobsSub : ∀ j ∈ state.jobs.val, j ∈ s₀.jobs.val)
     (ht : TermsPhysOK state.terms)
     (hn : TermNamesIn state.terms state.env.names)
-    (htEq : TermsCellsEq state.terms s₀.t)
+    (htEq : TermsForkEq state.terms s₀.t)
     (hrows : EnvRows state.env g.rows)
     (hen : EnvNamesIn g.rows (arenaLen state.env.names))
     (hkeys : FlushNameKeysOK state.env)
@@ -414,7 +428,7 @@ theorem recheck_run_phys_frameP
     (hjobsSub : ∀ j ∈ state.batch.jobs.val, j ∈ s₀.jobs.val)
     (ht : TermsPhysOK state.terms)
     (hn : TermNamesIn state.terms state.batch.env.names)
-    (htEq : TermsCellsEq state.terms s₀.t)
+    (htEq : TermsForkEq state.terms s₀.t)
     (hrows : EnvRows state.batch.env g.rows)
     (hen : EnvNamesIn g.rows (arenaLen state.batch.env.names))
     (hkeys : FlushNameKeysOK state.batch.env)
@@ -443,10 +457,10 @@ theorem recheck_phys_frameP
     {seen : Slice Bool}
     {before : Usize}
     {oerr : Option (error_ast.Error error.Diagnostic)}
-    (hact : BatchActive s₀ k g ctr batch s 0)
+    (hact : BatchActiveP s₀ k g ctr batch s 0)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.recheck s batch seen before) used rest (oerr, s')) :
-    BatchActive s₀ k g ctr batch s' 0 ∧
+    BatchActiveP s₀ k g ctr batch s' 0 ∧
     (∀ err, oerr = some err → ErrorPhysOK err batch.env.names) := by
   sorry
 /-- rep §4, frame §4, plan §4 row 5: `dispatch_batch_phys_frame` for the body run on replies that obey the simple host's rules. Each dispatched handle is recorded in the final reply state, and every work recorded with it delivers a checked outcome on every legal run (`WorkRunsOK`); this replaces the worker contracts. -/
@@ -466,7 +480,7 @@ theorem dispatch_batch_phys_frameP
     ArenasExtend s₀ s' ∧ ArenasExtend s' s₀ ∧
     s'.transaction_failed = true ∧
     (∀ dispatched batch, r = .Ok (dispatched, batch) →
-      BatchActive s₀ k g ctr batch s' dispatched.val.length ∧
+      BatchActiveP s₀ k g ctr batch s' dispatched.val.length ∧
       ∀ d ∈ dispatched.val, (∃ work, (d.handle, work) ∈ σ'.handles) ∧
         ∀ work, (d.handle, work) ∈ σ'.handles → WorkRunsOK o s₀ g.rows batch work) ∧
     (∀ err, r = .Err err →
@@ -481,11 +495,11 @@ theorem join_abandoned_frameP
     {ctr : Nat}
     {batch : parse.Batch}
     {dispatched : alloc.vec.Vec parse.Dispatched}
-    (hact : BatchActive s₀ k g ctr batch s dispatched.val.length)
+    (hact : BatchActiveP s₀ k g ctr batch s dispatched.val.length)
     (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.join_abandoned s dispatched) used rest s') :
-    BatchActive s₀ k g ctr batch s' 0 := by
+    BatchActiveP s₀ k g ctr batch s' 0 := by
   sorry
 /-- rep §4, frame §4, plan §4 row 5: `settle_batch_loop_phys_and_coverage` for the body run on replies that obey the simple host's rules; a successful wait returns the outcome of the recorded work's run (`waitOk`). -/
 theorem settle_batch_loop_phys_and_coverageP
@@ -500,7 +514,7 @@ theorem settle_batch_loop_phys_and_coverageP
     {covCount covCount' : Usize}
     {covOk covOk' : Bool}
     {earliest earliest' panic1 panic1' : Option (Usize × error_ast.Error error.Diagnostic)}
-    (hact : BatchActive s₀ k g ctr batch s iter.val.length)
+    (hact : BatchActiveP s₀ k g ctr batch s iter.val.length)
     (hseenLen : seen.val.length = batch.jobs.val.length)
     (hseen : ∀ (j : Nat) (job : parse.Job),
       seen.val[j]? = some true → batch.jobs.val[j]? = some job →
@@ -510,7 +524,7 @@ theorem settle_batch_loop_phys_and_coverageP
     (hreg : ∀ d ∈ iter.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch_loop iter s batch seen covCount covOk earliest panic1) used rest (s', seen', covCount', covOk', earliest', panic1')) :
-    BatchActive s₀ k g ctr batch s' 0 ∧
+    BatchActiveP s₀ k g ctr batch s' 0 ∧
     seen'.val.length = batch.jobs.val.length ∧
     (∀ (j : Nat) (job : parse.Job),
       seen'.val[j]? = some true → batch.jobs.val[j]? = some job →
@@ -528,7 +542,7 @@ theorem settle_batch_phys_frameP
     {dispatched : alloc.vec.Vec parse.Dispatched}
     {batch : parse.Batch}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hact : BatchActive s₀ k g ctr batch s dispatched.val.length)
+    (hact : BatchActiveP s₀ k g ctr batch s dispatched.val.length)
     (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (r, s')) :
@@ -545,7 +559,7 @@ theorem settle_batch_coverage_okP
     {ctr : Nat}
     {dispatched : alloc.vec.Vec parse.Dispatched}
     {batch : parse.Batch}
-    (hact : BatchActive s₀ k g ctr batch s dispatched.val.length)
+    (hact : BatchActiveP s₀ k g ctr batch s dispatched.val.length)
     (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (.Ok (), s')) :
@@ -562,7 +576,7 @@ theorem settle_batch_soundP
     {dispatched : alloc.vec.Vec parse.Dispatched}
     {batch : parse.Batch}
     (hinv : Model.Inv k)
-    (hact : BatchActive s₀ k g ctr batch s dispatched.val.length)
+    (hact : BatchActiveP s₀ k g ctr batch s dispatched.val.length)
     (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (.Ok (), s')) :
