@@ -1510,7 +1510,7 @@ theorem with_saved_decls_gen_aux_eq_deviceReply
       parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s cap := by
   obtain ⟨checks, nested, inds, ctors, names, map⟩ := cap
   unfold withSavedDeclsGenAuxReply
-    parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
+  erw [parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_def]
   rw [save_decls_at_device]
   simp only [parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1,
     inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once,
@@ -1777,7 +1777,7 @@ private theorem checkCtorParamDomainsLoop (params : Slice U32) (rows : U32 → O
   | some c =>
     have mem : c ∈ sliceRest it := List.mem_of_mem_head? head.symm
     obtain ⟨⟨r, mid⟩, telescope, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
-    unfold check.Checker.telescope at telescope
+    erw [check.Checker.telescope.eq_def] at telescope
     obtain ⟨opened, _⟩ :=
       checker_telescope_loop_frame
         inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -3255,7 +3255,7 @@ theorem check_ctor_phys_frame {rows : U32 → Option env.Decl} {ck ck' : check.C
     exact ⟨step.1, step.2.1, step.2.2, fun _ _ impossible => by cases impossible⟩
   | Ok level =>
     obtain ⟨⟨bodyResult, opened, k0, k1, k2, k3⟩, telescope, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-    unfold check.Checker.telescope01check_ctorclosure at telescope
+    erw [check.Checker.telescope01check_ctorclosure.eq_def] at telescope
     reduce_lets telescope
     obtain ⟨⟨tr, cc, cap, back0, back1, back2, back3⟩, runLoop, telescope⟩ := Leap.Refinement.Fixpoint.bind_eq_ok telescope
     have eq := Result.ok_injective telescope
@@ -5177,7 +5177,7 @@ theorem recursor_app_check_rule_phys_frame {rows : U32 → Option env.Decl}
             dIn.1 happ.inductLevels instantiate
           have step := ckStep_withTerms hp ht htNames hpre
           obtain ⟨⟨rr, ck1⟩, telescope, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-          unfold check.Checker.telescope at telescope
+          erw [check.Checker.telescope.eq_def] at telescope
           obtain ⟨tel, telIn⟩ := checker_telescope_loop_frame
             inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
             (fun (cap : inductive.RecursorApp.check_rule.closure) ck =>
