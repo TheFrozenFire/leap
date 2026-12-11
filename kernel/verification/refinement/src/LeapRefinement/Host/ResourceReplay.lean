@@ -333,7 +333,7 @@ def CellEffect {A p} (s : CellState p) (l : Label A p) (pos : Nat)
     | .envFile _ => False
 
 /-- Another program's file creation replays on the session's initial cells, before any lane exists. -/
-example {A p} (owner : Activation p) (path content : List U8) (pos : Nat) :
+example {A p} (owner : Activation p) (path content : List Aeneas.Std.U8) (pos : Nat) :
     CellEffect (A := A) (CellState.empty p) ⟨owner, .envFile (.create path content)⟩ pos
       { CellState.empty p with
         files := { FileState.empty with
