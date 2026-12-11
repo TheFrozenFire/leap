@@ -624,7 +624,7 @@ theorem flush_with_order_simP
       ArenasExtend s s' ∧
       (r = .Ok () → k' = k.flushed ∧ g' = g ∧ ArenasExtend s' s ∧
         s'.jobs.val = [] ∧ Rep s' k' g ctr) ∧
-      (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
+      (∀ err, r = .Err err → k' = { k with failed := true } ∧ g'.marks = g.marks ∧ RepFailed s' k' g' ctr) := by
   sorry
 
 /-! ### Checkpoint and rollback -/
@@ -649,6 +649,21 @@ theorem rep_checkpoint_okP
       let k' : Model.K := { k with marks := k.entries.length :: k.marks }
       let g' : RepGhost := { g with marks := m :: g.marks }
       Rep s' k' g' cp.owner.val ∧ ArenasExtend s s' ∧ ArenasExtend s' s := by
+  sorry
+
+/-- rep §2, plan §4 row 5: a refused `checkpoint_after_flush` on a represented, quiescent input, run on a legal cursor.
+The identities may be exhausted (an early refusal) or `env.begin_transaction` may refuse after `t.freeze`; either way
+the input stays represented with the same model state and ghost. -/
+theorem rep_checkpoint_after_flush_errP
+    {o : Option InputId} {q : Cursor pureSignature}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {owner : Option U64} {err : error_ast.Error error.Diagnostic}
+    (hrep : Rep s k g ctr)
+    (hquiesc : s.jobs.val = [])
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint_after_flush s owner) q =
+      .ok (.Err err, s')) :
+    Rep s' k g ctr ∧ ArenasExtend s s' := by
   sorry
 
 /-- rep §2, plan §4 row 5: `rep_rollback_owned` for the rollback body run on a legal cursor (it reaches capacity sites). -/
