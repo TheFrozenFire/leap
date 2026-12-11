@@ -323,7 +323,7 @@ private theorem install_arc_src {s out : parse.Input} {k : Model.K} {g : RepGhos
   have phys := hrep.2.2.1.core
   have views := hrep.2.2.2.2.1.views
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, names, _, decls⟩ := phys.unpacked
-  exact insert_decl_arc_idle_src phys.envRows phys.keys.tables.1 hrep.2.2.2.2.2.1.constant.2
+  exact insert_decl_arc_idle_src phys.envRows phys.keys.tables.1
     decls names views.current views.localMap.1 legal run
 
 private theorem install_row_src {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}

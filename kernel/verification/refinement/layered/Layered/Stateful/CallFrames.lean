@@ -849,6 +849,7 @@ theorem terms_node_backing {t t' : term.Terms} {nd : expr_ast.Node} {e : U32}
   have hk := construct_key hc
   exact ⟨rfl, scopeKey_backing hk⟩
 
+
 /-- `Input::node` (`parse.rs:794-799`) changes only the term store's expression storage, keeping
 the representation. -/
 theorem input_node_frame {s s' : parse.Input} {nd : expr_ast.Node} {e : U32}

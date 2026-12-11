@@ -1106,34 +1106,6 @@ private theorem intern_name_in_prefix_lt {ev ev' : env.Environment} {key : env.N
           simpa only [U32.cast_Usize_val_eq] using index_cell_iff.mp hidx
         exact hk.tables.1.some_lt hcell
 
-private theorem rep_after_term_builder {s : parse.Input} {t' : term.Terms}
-    {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (hpf' : RepPhysFailed { s with t := t' } g.rows)
-    (hext : ArenasExtend s { s with t := t' }) :
-    (RepFailed s k g ctr → RepFailed { s with t := t' } k g ctr) ∧
-    (Rep s k g ctr → Rep { s with t := t' } k g ctr) := by
-  let s' : parse.Input := { s with t := t' }
-  have hholder : ∀ {key : nbe.Known} {vs : NativeVerdicts},
-      HolderOK s.t s.env key vs → HolderOK s'.t s'.env key vs := fun h =>
-    h.grow hext.2.2.1 hext.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
-      (fun _ d hd => ⟨d, hd, RowKept.refl d⟩)
-  constructor
-  · rintro ⟨htf, hkf, -, hrf, hm, hcf⟩
-    have hchain : ((g.marks.reverse.map (·.inpC.t)) ++ [t']).Pairwise TermsPrefix := by
-      have h := hm.chain
-      rw [List.pairwise_append] at h ⊢
-      exact ⟨h.1, List.pairwise_singleton _ _, fun x hx y hy => by
-        rw [List.mem_singleton] at hy; subst hy
-        exact (h.2.2 x hx s.t (List.mem_singleton_self _)).trans hext.1⟩
-    refine ⟨htf, hkf, hpf',
-      fun r hr => let ⟨h, raw, h1, h2⟩ := hrf r hr; ⟨h, raw, h1, DenotesRow.mono hext h2⟩,
-      { hm with views := hm.views.congr rfl rfl, chain := hchain },
-      ⟨hholder hcf.baseHolder, hcf.constant⟩⟩
-  · rintro ⟨htf, hkf, hp, hrows, hm, hc, hj⟩
-    obtain ⟨hp', hm', hc', hj'⟩ := rep_phys_after_refused_query hp hm hc hj
-      hpf'.terms hpf'.termNames hext.1 hpf'.unpacked hpf'.freshBase hpf'.unleased hpf'.hintBasesUnpacked
-    have hrows' : RepRows s' k g := hrows.of_arenasExtend hext hrows.envRows
-    exact ⟨htf, hkf, hp', hrows', hm', hc', hj'⟩
 
 private theorem input_level_univNamesIn {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {u : level_ast.Univ} {res : U32} (hp : RepPhysFailed s rows)
