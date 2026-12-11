@@ -3384,19 +3384,33 @@ theorem declare_and_then_reply_cases {reply : env.Environment → DeclMapReply}
 /-- m3-inductive §1.2 step 4: an input that has not been mutated satisfies the failed core. -/
 theorem IndFailCore.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hrep : Rep s k g ctr) : IndFailCore s k g ctr s := by
-  sorry
+  obtain ⟨unfailed, _, phys, rows, marks, caches, _⟩ := hrep
+  refine ⟨unfailed, ArenasExtend.refl s, g.rows, phys.core, rows.complete, ?_, ?_⟩
+  · cases g
+    exact marks
+  · exact ⟨caches.baseHolder, caches.constant⟩
 
 /-- m3-inductive §1.1 (`IndFailCore`): `transaction_result` on a refusal sets `transaction_failed`, which turns
 the failed core into `RepFailed` of the poisoned model state. -/
 theorem repFailed_of_indFailCore {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (h : IndFailCore s₀ k g ctr s) :
     ∃ g', RepFailed { s with transaction_failed := true } { k with failed := true } g' ctr := by
-  sorry
+  obtain ⟨_, _, rows, phys, forward, marks, caches⟩ := h
+  refine ⟨{ g with rows }, rfl, rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩⟩
+  · cases phys
+    constructor <;> assumption
+  · intro row member
+    obtain ⟨n, raw, present, denotes⟩ := forward row member
+    have extend : ArenasExtend s { s with transaction_failed := true } := ArenasExtend.refl s
+    exact ⟨n, raw, present, denotes.mono extend⟩
+  · refine { marks with views := marks.views.congr rfl rfl, model := ?_ }
+    cases marks.model
+    constructor <;> assumption
 
 /-- `ArenasExtend` reads only the arenas, which setting `transaction_failed` leaves alone. -/
 theorem ArenasExtend.failOn {s s' : parse.Input} (h : ArenasExtend s s') :
     ArenasExtend s { s' with transaction_failed := true } := by
-  sorry
+  exact h
 
 /-- m1a §6.2–6.3, m3-inductive §1.2 step 7: an axiom is validated by `into_decl` and installed by `install` (`declare_install_sim`, with `into_decl_denotes`). -/
 theorem declare_axiom_arm_sim {reply : env.Environment → DeclMapReply}
