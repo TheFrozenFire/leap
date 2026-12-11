@@ -8,6 +8,8 @@ import LeapRefinement.Host.Transfer.Initialization
 /-!
 # Pure-session flush and worker simulation
 
+`stateful-layer-rep.md` §4, `stateful-layer-frame.md` §4 and `stateful-layer-plan.md` §4 row 5.
+
 A body that reaches cancellation, pages, borrow, memory, or range claims runs on a legal
 cursor (`bodyAt`, `AllReplies (LegalReply …)`). Pool, catch, and draw sites use the connected
 reply derivation over the consumed cursor (`SimpleReplies`, `BodyRun`). The reply rules use
@@ -174,7 +176,7 @@ def WorkReady (s₀ : parse.Input) (g : RepGhost) (batch : parse.Batch) (work : 
 
 /-! ### Job checking on a legal cursor -/
 
-/-- A legal checker run gives soundness for an accepted typed declaration. -/
+/-- frame §4, plan §4 row 5: A legal checker run gives soundness for an accepted typed declaration. -/
 theorem check_typed_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s : parse.Input}
@@ -213,7 +215,7 @@ theorem check_typed_soundP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.check.check_typed en job.decl job.value job.theorem) q = .ok (.Ok (), en')) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   sorry
-/-- A legal declaration-checking run gives the model checks for an accepted declaration. -/
+/-- frame §4, plan §4 row 5: A legal declaration-checking run gives the model checks for an accepted declaration. -/
 theorem check_declaration_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s : parse.Input}
@@ -239,7 +241,7 @@ theorem check_declaration_soundP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.check.check_declaration t ev job.context st job.decl job.value job.theorem job.limits) q = .ok (t', st', .Ok ())) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   sorry
-/-- A legal run of a queued check job establishes its model checks. -/
+/-- rep §4, plan §4 row 5: A legal run of a queued check job establishes its model checks. -/
 theorem check_job_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s : parse.Input}
@@ -264,7 +266,7 @@ theorem check_job_soundP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.check_job t ev st job) q = .ok (t', st', .Ok ())) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   sorry
-/-- Physical and store invariants for the job check on a legal cursor. -/
+/-- frame §4, plan §4 row 5: Physical and store invariants for the job check on a legal cursor. -/
 theorem check_job_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -296,7 +298,7 @@ theorem check_job_phys_frameP
     StorePhysOK st' t'.scope ev.names ∧ CheckedStoreOK t' ev job.context st' ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
-/-- Physical invariants for a single worker check, with `JobCheckedOKP` on success. -/
+/-- frame §4, plan §4 row 5: Physical invariants for a single worker check, with `JobCheckedOKP` on success. -/
 theorem check_one_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -333,7 +335,7 @@ theorem check_one_phys_frameP
       JobCheckedOKP o s₀ g.rows ev job) ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
-/-- Physical and coverage invariants for the worker position loop. -/
+/-- frame §4, plan §4 row 5: Physical and coverage invariants for the worker position loop. -/
 theorem check_positions_phys_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -375,7 +377,7 @@ theorem check_positions_phys_soundP
     (r = .Ok () → TermsForkEq t' t ∧ term.Terms.checkpoint t' = .ok base) ∧
     (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err ev.names) := by
   sorry
-/-- Derive the model checks from the recorded legal job run. -/
+/-- rep §4, plan §4 row 5: Derive the model checks from the recorded legal job run. -/
 theorem check_job_sound_of_checkedOKP {o : Option InputId} {s : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {ev : env.Environment} {j idx : Nat} {job : parse.Job} {e : Model.Entry}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
@@ -390,7 +392,7 @@ theorem check_job_sound_of_checkedOKP {o : Option InputId} {s : parse.Input} {k 
 
 /-! ### The workers -/
 
-/-- Physical and coverage invariants for the cursor worker closure supplied by `ReplyOK.catchOk`. -/
+/-- frame §4, plan §4 row 5: Physical and coverage invariants for the cursor worker closure supplied by `ReplyOK.catchOk`. -/
 theorem worker_catch_cursor_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -427,7 +429,7 @@ theorem worker_catch_cursor_soundP
     (∀ idx err, r = .Err (idx, err) → ErrorPhysOK err state.env.names) := by
   sorry
 
-/-- Physical and coverage invariants for the shared worker closure supplied by `ReplyOK.catchOk`. -/
+/-- frame §4, plan §4 row 5: Physical and coverage invariants for the shared worker closure supplied by `ReplyOK.catchOk`. -/
 theorem worker_catch_shared_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -483,7 +485,7 @@ theorem catchRun_handles {o : Option InputId} {k : CatchKind} {a : k.Arg} {q : C
     σ'.handles = σ.handles := by
   sorry
 
-/-- Physical invariants for the cold recheck closure on a legal cursor. -/
+/-- frame §4, plan §4 row 5: Physical invariants for the cold recheck closure on a legal cursor. -/
 theorem recheck_run_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -516,7 +518,7 @@ theorem recheck_run_phys_frameP
     StorePoolEntryOK s₀ g.rows st' ∧
     (∀ idx err, oerr = some (idx, err) → ErrorPhysOK err state.batch.env.names) := by
   sorry
-/-- A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
+/-- frame §4, plan §4 row 5: A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
 theorem recheck_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -533,7 +535,7 @@ theorem recheck_phys_frameP
     BatchActiveP s₀ k g ctr batch s' 0 ∧
     (∀ err, oerr = some err → ErrorPhysOK err batch.env.names) := by
   sorry
-/-- Dispatch records each handle and its work with `WorkRunsOK` in the reply state. -/
+/-- rep §4, frame §4, plan §4 row 5: Dispatch records each handle and its work with `WorkRunsOK` in the reply state. -/
 theorem dispatch_batch_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s' : parse.Input}
@@ -556,7 +558,7 @@ theorem dispatch_batch_phys_frameP
     (∀ err, r = .Err err →
       IndFailCore s₀ k g ctr { s' with transaction_failed := false }) := by
   sorry
-/-- Joining abandoned work preserves the frame using the outcomes of its recorded handles. -/
+/-- frame §4, plan §4 row 5: Joining abandoned work preserves the frame using the outcomes of its recorded handles. -/
 theorem join_abandoned_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -571,7 +573,7 @@ theorem join_abandoned_frameP
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.join_abandoned s dispatched) used rest s') :
     BatchActiveP s₀ k g ctr batch s' 0 := by
   sorry
-/-- The settlement loop preserves the physical frame and coverage as `ReplyOK.waitOk` supplies recorded worker outcomes. -/
+/-- rep §4, frame §4, plan §4 row 5: The settlement loop preserves the physical frame and coverage as `ReplyOK.waitOk` supplies recorded worker outcomes. -/
 theorem settle_batch_loop_phys_and_coverageP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -602,7 +604,7 @@ theorem settle_batch_loop_phys_and_coverageP
     (∀ idx err, earliest' = some (idx, err) → ErrorPhysOK err batch.env.names) ∧
     (∀ idx err, panic1' = some (idx, err) → ErrorPhysOK err batch.env.names) := by
   sorry
-/-- Settle the batch while preserving the physical frame under connected replies. -/
+/-- frame §4, plan §4 row 5: Settle the batch while preserving the physical frame under connected replies. -/
 theorem settle_batch_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -620,7 +622,7 @@ theorem settle_batch_phys_frameP
     s'.transaction_failed = true ∧
     IndFailCore s₀ k g ctr { s' with transaction_failed := false } := by
   sorry
-/-- Successful settlement verifies coverage of every queued job. -/
+/-- rep §4, plan §4 row 5: Successful settlement verifies coverage of every queued job. -/
 theorem settle_batch_coverage_okP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -636,7 +638,7 @@ theorem settle_batch_coverage_okP
     ∀ (j : Nat) (job : parse.Job), batch.jobs.val[j]? = some job →
       JobCheckedOKP o s₀ g.rows batch.env job := by
   sorry
-/-- Successful settlement gives the model checks for the covered jobs. -/
+/-- rep §4, plan §4 row 5: Successful settlement gives the model checks for the covered jobs. -/
 theorem settle_batch_soundP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -656,7 +658,7 @@ theorem settle_batch_soundP
   sorry
 /-! ### The flush -/
 
-/-- Queued checking starts without handles and consumes connected replies for its dispatched work. -/
+/-- rep §4, frame §4, plan §4 row 5: Queued checking starts without handles and consumes connected replies for its dispatched work. -/
 theorem check_queued_with_order_simP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input}
@@ -675,7 +677,7 @@ theorem check_queued_with_order_simP
     (r = .Ok () → k.FlushOK ∧ ArenasExtend s' s ∧ Rep s' k.flushed g ctr ∧ s'.jobs.val = []) ∧
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
   sorry
-/-- Ordered flush starts without handles and consumes connected replies for the worker batch. -/
+/-- rep §4, plan §4 row 5: Ordered flush starts without handles and consumes connected replies for the worker batch. -/
 theorem flush_with_order_simP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input}

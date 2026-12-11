@@ -217,14 +217,6 @@ structure FlushWorkerContracts (s₀ : parse.Input) (k : Model.K) (g : RepGhost)
         state prog () = .ok (.Ok (found, st), prog') →
       parse.recheck_run state prog = .ok ((found, st), prog')
 
-/-- `parse.CheckingBudget.decide` selects one of the three `StoreAction` branches (`Keep`, `Clear`,
-`Release`) purely from budget sizes without mutating any terms, environment, or store. -/
-theorem checking_budget_decide_ok {budget budget' : parse.CheckingBudget}
-    {liveBefore liveSize capSize : Usize} {action : parse.StoreAction}
-    (hcall : parse.CheckingBudget.decide budget liveBefore liveSize capSize = .ok (action, budget')) :
-    action = .Keep ∨ action = .Clear ∨ action = .Release := by
-  cases action <;> simp
-
 /-- `parse.covered_indices`: sound accounting of verified original job indices for both `some _`
 and `none` returns (since `settle_batch_loop` retains the mutated `seen'` even when
 `covered_indices` returns `none`). Every index marked `true` in `seen'` was either already `true`
@@ -315,20 +307,6 @@ theorem release_batch_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhos
     s'.clique = s.clique ∧ s'.root = s.root ∧ s'.root_view = s.root_view ∧
     s'.threads = s.threads ∧ s'.recording_deps = s.recording_deps := by
   sorry
-
-/-- `parse.Input.clique_complete` succeeds (`.Ok ()`) iff `s.clique = none` (no open partial
-mutual-definition clique). -/
-theorem clique_complete_sound {s : parse.Input}
-    (hcall : parse.Input.clique_complete s = .ok (.Ok ())) :
-    s.clique = none := by
-  unfold parse.Input.clique_complete at hcall
-  cases hc : s.clique with
-  | none => rfl
-  | some clique =>
-    exfalso
-    simp only [hc] at hcall
-    unwind hcall
-    all_goals cases Result.ok_injective hcall
 
 /-- Assembling `Model.K.FlushOK` from per-deferred-entry `Model.Checks`: if every unchecked entry
 indexed by `deferredIndices k.entries` satisfies `Model.Checks`, then `k.FlushOK` holds. -/
