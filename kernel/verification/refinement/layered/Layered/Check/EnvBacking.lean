@@ -1,6 +1,5 @@
 module
 
-public import LeapRefinement.Host.Accessors
 public import LeapRefinement.Models.Host
 
 /-! # Backing frames for map updates and name interning -/
