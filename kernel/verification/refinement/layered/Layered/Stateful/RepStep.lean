@@ -275,7 +275,7 @@ theorem RepCaches.of_repStep {s s' : parse.Input} {g : RepGhost}
 
 theorem RepJobs.of_repFields {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     (h : RepJobs s k g) (hf : RepFieldsEq s s') : RepJobs s' k g := by
-  refine ⟨fun job hj => ?_, ?_⟩
+  refine ⟨fun job hj => ?_, ?_, ?_, ?_⟩
   · rw [hf.jobs] at hj
     have hjo := h.jobs job hj
     exact ⟨hjo.row, hjo.safe, hjo.params,
@@ -283,6 +283,8 @@ theorem RepJobs.of_repFields {s s' : parse.Input} {k : Model.K} {g : RepGhost}
       by rw [hf.env]; exact hjo.known,
       by rw [hf.t, hf.env]; exact hjo.env,
       ⟨by rw [hf.t]; exact hjo.closed.1, fun e he => by rw [hf.t]; exact hjo.closed.2 e he⟩⟩
+  · rw [hf.jobs]; exact h.gens
+  · rw [hf.jobs, hf.context]; exact h.gensCached
   · obtain ⟨hlen, hmap⟩ := h.model
     have hext := ArenasExtend.of_repFields hf
     refine ⟨by rw [hf.jobs]; exact hlen, fun i hi => ?_⟩
@@ -1155,7 +1157,7 @@ theorem rep_after_name_builder {s s' : parse.Input} {k : Model.K} {g : RepGhost}
        by rw [show s'.fingerprints = s.fingerprints by rw [hshape]]; exact hc.fingerprints.mono hFpa,
        ⟨by rw [hrecEq]; exact hc.constant.1, hwritten.trans hc.constant.2⟩⟩
     have hj' : RepJobs s' k g := by
-      refine ⟨fun job hmem => ?_, ?_⟩
+      refine ⟨fun job hmem => ?_, ?_, ?_, ?_⟩
       · rw [hjobsEq] at hmem
         have hj0 := hj.jobs job hmem
         exact
@@ -1167,6 +1169,8 @@ theorem rep_after_name_builder {s s' : parse.Input} {k : Model.K} {g : RepGhost}
               rw [resolve_nonlive_env hj0.dead.1]; exact hj0.known i text o ht hkn
             env := henvOK g.rows job.context hj0.env
             closed := by rw [htEq]; exact hj0.closed }
+      · rw [hjobsEq]; exact hj.gens
+      · rw [hjobsEq, show s'.context = s.context by rw [hshape]]; exact hj.gensCached
       · refine ⟨by rw [hjobsEq]; exact hj.model.lenEq, fun i hi => ?_⟩
         have hi0 : i < s.jobs.val.length := by rw [← hjobsEq]; exact hi
         have hjobEq : s'.jobs.val[i]'hi = s.jobs.val[i]'hi0 := by

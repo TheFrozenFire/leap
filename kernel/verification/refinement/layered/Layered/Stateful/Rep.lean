@@ -134,7 +134,15 @@ structure JobOK (s : parse.Input) (rows : U32 → Option env.Decl) (job : parse.
 /-- Part 4: queued jobs (no batch is in flight between calls). -/
 structure RepJobs (s : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
   jobs : ∀ job ∈ s.jobs.val, JobOK s g.rows job
+  gens : ∀ job ∈ s.jobs.val, ∀ other ∈ s.jobs.val,
+    job.context.generation = other.context.generation → job.context = other.context
+  gensCached : ∀ job ∈ s.jobs.val, job.context.generation = s.context.generation → job.context = s.context
   model : RepJobsModel s k g
+
+/-- An empty queue has no job contexts to compare. -/
+theorem RepJobs.of_empty {s : parse.Input} {k : Model.K} {g : RepGhost}
+    (empty : s.jobs.val = []) (model : RepJobsModel s k g) : RepJobs s k g := by
+  refine ⟨?_, ?_, ?_, model⟩ <;> simp [empty]
 
 /-! ### Part 5: failed input caches (`stateful-layer-rep.md` §5) -/
 
