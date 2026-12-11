@@ -20,7 +20,11 @@ if [ -s "$2/newly-failing.txt" ]; then
     source "$wt/bench/remote/lib.sh"
     shared_pin
     status=0
+    # The probes ephemeral VMs (probe.sh), one per position in a round, recorded in PROBE_VMS and deleted at the end.
+    export PROBE_VMS=$2/bisect/vms
+    mkdir -p "$PROBE_VMS"
     REMOTE_SHARED_GENERATION=$SHARED_PINNED python3 "$wt/bench/remote/validate-bisect.py" "$2" 2> >(tee "$2/bisect.err" >&2) || status=$?
+    for f in "$PROBE_VMS"/*; do [ ! -s "$f" ] || bo delete "$(cat "$f")" --yes > /dev/null || say "deleting probe VM $(cat "$f") failed"; done
     if [ ! -s "$2/culprits.txt" ]; then
       why="exited $status"
       [ -z "$stopped" ] || why="was stopped (its unit runtime limit or a stop)"

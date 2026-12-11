@@ -53,13 +53,17 @@ from performance import (MEMORY_HISTORY, PROJECT_MEMORY, comparable_projects, cp
 items, heads = passes(out)
 (out / 'passes.txt.tmp').write_text(''.join(f'{p}\n' for p in sorted(items)))
 # The previous run: of the other runs beside OUT, the one at the closest ancestor of OUT's revision (validations can
-# finish out of order).
+# finish out of order) on the same Lean version: across a Lean version's cutover the projects' pins and baselines are
+# another series', and the first run of the new version has no previous one.
 rev = (out / 'revision').read_text().strip()
 def git(*a):
     return subprocess.run(['git', '-C', repo, *a], capture_output=True, text=True)
+def toolchain(r):
+    return git('show', f'{r}:elab/lean-meta/lean-toolchain').stdout.strip()
+lean = toolchain(rev)
 def depth(p):
     r = (p / 'revision').read_text().strip()
-    if git('merge-base', '--is-ancestor', r, rev).returncode != 0:
+    if git('merge-base', '--is-ancestor', r, rev).returncode != 0 or toolchain(r) != lean:
         return None
     return int(git('rev-list', '--count', r).stdout), (p / 'passes.txt').stat().st_mtime
 runs = [(d, p) for p in out.parent.iterdir() if p != out and (p / 'passes.txt').exists() and (p / 'revision').exists()
@@ -115,12 +119,18 @@ if runs:
                    if regression(c)}
     full = full_projects(prev, out)
     for change in full_changes(prev, out, full.keys()):
-        note = '' if full[change.project] else ' (different CPU or VM size; requires paired confirmation)'
-        # A full project's peak memory goes against the median of its last runs (performance.memory_baseline): a
-        # single run's peak varies with which modules overlap at it.
+        note = ''
+        # A full project's peak memory goes against the median of its last runs on the same CPU model and VM size
+        # (performance.memory_baseline): a single run's peak varies with which modules overlap at it.
         if change.metric == PROJECT_MEMORY and (median := memory_baseline(out, change.project)) is not None:
             change = replace(change, before=median)
-            note = f' against the median of its last {MEMORY_HISTORY} runs' + note
+            note = f' against the median of its last {MEMORY_HISTORY} runs on this CPU'
+        elif change.metric == PROJECT_MEMORY or not full[change.project]:
+            # A peak with no baseline of this machine's runs, or another metric against one run on another CPU model or
+            # VM size, is unconfirmed, not lost: it waits for more runs of this machine, or a paired confirmation.
+            if regression(change):
+                print(f'  unconfirmed (no comparable history on this CPU and VM size): {change.report()}')
+            continue
         if regression(change):
             performance[change.item] = change.report() + note
     # Fixture tests recorded as known failures (bench/fixtures-known.txt: a test, its owner, why) are not newly failing
