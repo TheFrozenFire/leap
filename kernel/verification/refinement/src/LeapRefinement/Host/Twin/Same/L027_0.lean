@@ -37,4 +37,5 @@ meta import LeapRefinement.Host.SameCores
 @[expose] public section
 
 set_option maxHeartbeats 20000000 in
+set_option maxRecDepth 100000 in
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L027_0

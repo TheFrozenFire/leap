@@ -1469,7 +1469,8 @@ def emit_pure():
                             "public import LeapRefinement.Host.SameHistoriesCongr"]
         compare += [f"public import LeapRefinement.Host.Twin.Same.{m}" for m in imports]
         compare += [LIBRARY_FIXPOINTS, "meta import LeapRefinement.Host.SameCores", "", "@[expose] public section",
-                    "", HEARTBEAT_CAP, f"derive_same_histories LeapRefinement.Host.Twin.Bodies.{name}"]
+                    "", HEARTBEAT_CAP, "set_option maxRecDepth 100000 in",
+                    f"derive_same_histories LeapRefinement.Host.Twin.Bodies.{name}"]
         (same / f"{name}.lean").write_text("\n".join(compare) + "\n")
     # The closures' monomorphic wrappers: the worker loops' closures at each ranges instance and a page cache's decode
     # at each kind, derived in a module of their own.
@@ -1713,6 +1714,8 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Occurrence Leap.Statement
 
+-- An arm's pure run is the body's run once the pure program's entry unfolds.
+{HEARTBEAT_CAP}
 def coarseEntry (c : Call) (args : SessionArgs c) : CoarseEntry c args := by
   cases c with
 """ + "\n".join(arms) + """
