@@ -1259,4 +1259,151 @@ theorem congruent_fn_step {W : World} {fs : Proof.Core.Functions}
                 · exact .inl (.congOfBody h1)
                 · exact .inr (.congOfBody h2)
 
+
+/-! ### Twin replay of `congruent_fn_step` over the pure member -/
+
+/-- The twin's pure member of `nbe.Engine.congruent`. -/
+noncomputable abbrev congruentMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent.member
+
+set_option maxRecDepth 100000 in
+/-- `congruent_fn_step` over the twin's pure member. -/
+theorem congruent_fn_stepP {W : World} {c : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hCongruentStep : ∀ q, AllReplies (LegalReply c own) q →
+      CongruentBodySpec W (fun x1 x2 x3 x4 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_step.index) q (x1, x2, x3, x4)))
+    (hSameClosure : ∀ {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {x y : nbe.V} {out}
+        {q q' : Cursor pureSignature},
+      Inv W G Δ en →
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_closure en x y).eval
+          (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_closure en x y).entry q = ok (out, q') →
+      AllReplies (LegalReply c own) q → nbe.Engine.same_closure en x y = ok out) :
+    ∀ q, AllReplies (LegalReply c own) q →
+      CongruentSpec W (fun en x y budget =>
+        atCursor (fun x => (congruentMember x).evalWith cc (congruentMember x).entry) q (en, x, y, budget)) := by
+  unfold CongruentSpec
+  intro q hleg G Δ en en' x y budget budget' ax ay r hinv hxR hyR haxB hayB hxA hyA h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [congruentMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent.member.eq_body] at h
+  obtain ⟨b, hb, h⟩ := bind_lift_ok h
+  cases b with
+  | true =>
+    rw [dif_pos rfl] at h
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hxy : x = y := by
+      unfold nbe.V.Insts.CoreCmpPartialEqV.eq at hb
+      exact of_decide_eq_true (Result.ok_injective hb)
+    subst hxy
+    have haEq : ax = ay := hxR.functional hyR
+    subst haEq
+    exact ⟨G, EnginePost.refl hinv, fun _ _ _ _ => .inl .congRefl⟩
+  | false =>
+    rw [dif_neg Bool.false_ne_true] at h
+    by_cases hbud0 : budget = 0#u32
+    · rw [dif_pos hbud0] at h
+      obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
+    · rw [dif_neg hbud0] at h
+      obtain ⟨bud1, hwsub, h⟩ := bind_lift_ok h
+      obtain ⟨b1, hb1, h⟩ := bind_lift_ok h
+      obtain ⟨key, hkey, h⟩ := bind_lift_ok h
+      obtain ⟨eager, heager, h⟩ := bind_lift_ok h
+      obtain ⟨tEq, htEq, h⟩ := bind_lift_ok h
+      obtain ⟨oEq, hoEq, h⟩ := bind_lift_ok h
+      have hKeyOrd := pack_ordered_spec hb1 hkey
+      cases oEq with
+      | some _ =>
+        dsimp only at h
+        replace h := (evalWith_dite_pos (p := (core.option.Option.is_some (some _) = true)) (by rfl)).symm.trans h
+        obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        refine ⟨G, EnginePost.refl hinv, fun _ Δ' hcur hal => ?_⟩
+        rcases hKeyOrd with ⟨_, hxyK⟩ | ⟨_, hyxK⟩
+        · have hConv := array_equal_get_spec hinv htEq hoEq hxyK hxR hyR
+          rcases hConv Δ' hcur hal with h1 | h2
+          · exact .inl (.congConv (dir := true) (fun _ => h1) (fun h => by cases h))
+          · exact .inl (.congConv (dir := false) (fun h => by cases h) (fun _ => h2))
+        · have hConv := conv_evidence_comm hyA hxA (array_equal_get_spec hinv htEq hoEq hyxK hyR hxR)
+          rcases hConv Δ' hcur hal with h1 | h2
+          · exact .inl (.congConv (dir := true) (fun _ => h1) (fun h => by cases h))
+          · exact .inl (.congConv (dir := false) (fun h => by cases h) (fun _ => h2))
+      | none =>
+        dsimp only at h
+        replace h := (evalWith_dite_neg (p := (core.option.Option.is_some (none : Option Unit) = true)) (by simp)).symm.trans h
+        obtain ⟨⟨r1, self1⟩, q2, hscT, h⟩ := bind_body_ok h
+        have hleg2 : AllReplies (LegalReply c own) q2 := by
+          obtain ⟨u, rfl⟩ := body_prefix _ _ hscT; exact allReplies_suffix hleg
+        have hsc : nbe.Engine.same_closure en x y = ok (r1, self1) := hSameClosure hinv hscT hleg
+        obtain ⟨hpSc, hokSc, hfiSc, hscSound⟩ := Inv.of_same_closure hinv hxR hyR hsc
+        dsimp only at h
+        cases r1 with
+        | Err e1 =>
+          obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+          obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G, hpSc, hfiSc e1 rfl⟩
+        | Ok bSc =>
+          have hself1Eq := hokSc bSc rfl
+          subst hself1Eq
+          cases bSc with
+          | true =>
+            dsimp only at h
+            replace h := (evalWith_dite_pos (p := ((true : Bool) = true)) rfl).symm.trans h
+            obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+            obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨G, EnginePost.refl hinv, fun _ _ _ _ => .inl (.congClosure (hscSound rfl))⟩
+          | false =>
+            dsimp only at h
+            replace h := (evalWith_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans h
+            obtain ⟨tInc, hinc, h⟩ := bind_lift_ok h
+            obtain ⟨oInc, hoInc, h⟩ := bind_lift_ok h
+            cases oInc with
+            | some _ =>
+              replace h := (evalWith_dite_pos (p := (core.option.Option.is_some (some _) = true)) (by rfl)).symm.trans h
+              obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+              obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
+            | none =>
+              replace h := (evalWith_dite_neg (p := (core.option.Option.is_some (none : Option Unit) = true)) (by simp)).symm.trans h
+              obtain ⟨⟨r2, self2, bud2⟩, q3, hstepT, h⟩ := bind_call_ok h
+              have hleg3 : AllReplies (LegalReply c own) q3 := by
+                obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hstepT; exact allReplies_suffix hleg2
+              obtain ⟨G2, hp2, hstepPost⟩ := (hCongruentStep q2 hleg2) hinv hxR hyR haxB hayB hxA hyA
+                (atCursor_of hstepT)
+              cases r2 with
+              | Err e2 =>
+                obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+                obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                exact ⟨G2, hp2, (by receipt)⟩
+              | Ok val1 =>
+                obtain ⟨hv, -⟩ := MBody.evalWith_lift_ok h
+                obtain ⟨s', hs', hv⟩ := bind_eq_ok hv
+                obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hv)
+                have live : key ≠ core.num.U64.MAX := by
+                  rcases hKeyOrd with ⟨_, hxy⟩ | ⟨_, hyx⟩
+                  · exact table_key_pair_live hxy (.inl (val_read_lt_max hinv.clearable hxR))
+                  · exact table_key_pair_live hyx (.inl (val_read_lt_max hinv.clearable hyR))
+                have hrec := record_congruence_spec hp2.inv live hs' (fun hval => by
+                  have hBody := hstepPost hval
+                  have hConvXY : ConversionEvidence W G2.locals ((G2.handles.val x).join (G2.handles.val y)) ax ay := by
+                    rw [hp2.ghost.valOrigin hxR, hp2.ghost.valOrigin hyR]
+                    intro Δ' hcur hal
+                    rcases hBody Δ' hcur hal with h1 | h2
+                    · exact .inl (.convCong (.congOfBody h1))
+                    · exact .inr (.convCong (.congOfBody h2))
+                  rcases hKeyOrd with ⟨_, hxyK⟩ | ⟨_, hyxK⟩
+                  · exact ⟨x, y, ax, ay, hxyK, hxR.mono hp2.ext, hyR.mono hp2.ext, hConvXY⟩
+                  · exact ⟨y, x, ay, ax, hyxK, hyR.mono hp2.ext, hxR.mono hp2.ext,
+                      conv_evidence_comm (by rw [hp2.ghost.valOrigin hxR]; exact hxA)
+                        (by rw [hp2.ghost.valOrigin hyR]; exact hyA) hConvXY⟩)
+                refine ⟨G2, hp2.trans hrec, fun hval Δ' hcur hal => ?_⟩
+                rcases hstepPost hval Δ' hcur hal with h1 | h2
+                · exact .inl (.congOfBody h1)
+                · exact .inr (.congOfBody h2)
+
 end Layered.Nbe.Physical

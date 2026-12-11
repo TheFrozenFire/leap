@@ -412,4 +412,69 @@ theorem terms_instantiate_levels_base_len {a b : term.Terms} {e i : U32} {ps us 
   wind_using call [instantiate_go_base_len']
   all_goals base_len_close call
 
+
+theorem terms_subst_base_len {t t' : term.Terms} {e v r : U32}
+    (h : term.Terms.subst t e v = .ok (r, t')) :
+    t'.scope.base_len = t.scope.base_len := by
+  unfold term.Terms.subst term.Terms.subst_at term.scope_adapter.single at h
+  obtain ⟨⟨o, sc⟩, step, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact scope_single_base_len step
+
+private theorem abstract_range_go_base_len (p : U32 × U32) :
+    ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
+      term.Terms.abstract_range.go t e p depth cache = Result.ok out →
+      out.2.1.scope.base_len = t.scope.base_len := by
+  partial_induct term.Terms.abstract_range.go
+  intro go ih t e depth cache out h
+  unwind h using [terms_node_base_len]
+  all_goals steps_with (ih _ _ _ _ _)
+  all_goals base_len_close h
+
+theorem terms_abstract_range_base_len {t₁ t₂ : term.Terms} {e lo hi r : U32}
+    (h : term.Terms.abstract_range t₁ e lo hi = Result.ok (r, t₂)) : t₂.scope.base_len = t₁.scope.base_len := by
+  unfold term.Terms.abstract_range at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _, _⟩, hgo, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact abstract_range_go_base_len _ _ _ _ _ _ hgo
+
+private theorem save_abstract_base_len {s s' : scope_backend.Storage} {e target depth v : U32}
+    (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth v =
+      Result.ok s') : s'.base_len = s.base_len := by
+  unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
+  unwind h
+  all_goals base_len_close h
+
+private theorem close_atom_base_len (target : U32) :
+    ∀ (s : scope_backend.Storage) (e depth : U32) (res : Option U32 × scope_backend.Storage),
+      verified_scope_engine.close_atom
+        scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = Result.ok res →
+      res.2.base_len = s.base_len := by
+  partial_induct verified_scope_engine.close_atom
+  intro go ih s e depth res h
+  unwind h using [store_intern_base_len, save_abstract_base_len]
+  all_goals steps_with (ih _ _ _ _)
+  all_goals base_len_close h
+
+private theorem close_atom_base_len' {s : scope_backend.Storage} {e target depth : U32}
+    {res : Option U32 × scope_backend.Storage}
+    (h : verified_scope_engine.close_atom
+      scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = Result.ok res) :
+    res.2.base_len = s.base_len :=
+  close_atom_base_len target s e depth res h
+
+private theorem adapter_close_base_len {t t' : term.Terms} {e var depth r : U32}
+    (h : term.scope_adapter.close t e var depth = Result.ok (r, t')) : t'.scope.base_len = t.scope.base_len := by
+  unfold term.scope_adapter.close scope_backend.Storage.close at h
+  unwind h using [terms_node_base_len, close_atom_base_len']
+  all_goals base_len_close h
+
+theorem terms_abstract_free_base_len {t₁ t₂ : term.Terms} {e var depth r : U32}
+    (h : term.Terms.abstract_free t₁ e var depth = Result.ok (r, t₂)) : t₂.scope.base_len = t₁.scope.base_len := by
+  unfold term.Terms.abstract_free at h
+  unwind h
+  all_goals first | exact adapter_close_base_len h | base_len_close h
+
 end Layered.Check

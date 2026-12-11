@@ -55,8 +55,25 @@ theorem node_declsClosed {inp out : parse.Input} {nd : expr_ast.Node} {idx : U32
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out :=
   store_grow_facts hok henv hdc hdep hlit (node_frame h) (node_baseFrame hok h).2.1
 
+theorem NameStep.of_str_name {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
+    (hc : ev.compact_name_intern = none) (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : NameStep ev ev' := by
+  exact NameStep.of_str hnt hc h
+
 theorem NameStep.of_num_name {ev ev' : env.Environment} {pre n : U32} {num : num_bigint.biguint.BigUint}
     (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none) (h : env.Environment.num_name ev pre num = Result.ok (n, ev')) : NameStep ev ev' := by
-  sorry
+  have same : ({ ev with compact_name_intern := none } : env.Environment) = ev := by
+    cases ev
+    cases hc
+    rfl
+  unfold env.Environment.num_name at h
+  obtain ⟨buf, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨i, e, buf'⟩, interned, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold env.Environment.num_name_in at interned
+  rw [hc] at interned
+  simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair, same] at interned
+  obtain ⟨_, names, decls⟩ := intern_name_facts hnt interned
+  obtain ⟨tables, _, _, keys⟩ := intern_name_tables hnt interned
+  exact ⟨decls, intern_name_grow interned, tables, names, keys⟩
 
 end Layered.Check
