@@ -989,20 +989,20 @@ open Leap.Host.DeriveBodies in
 `eq_body`. -/
 elab "host_body_aliases " inst:ident : command => liftTermElabM do
   let mut seen : NameSet := {}
-  for (alias, core) in ← specializations inst.getId do
-    if seen.contains alias then throwError "two specializations share the name {alias}"
-    seen := seen.insert alias
+  for (stable, core) in ← specializations inst.getId do
+    if seen.contains stable then throwError "two specializations share the name {stable}"
+    seen := seen.insert stable
     let info ← getConstInfo core
-    declare alias info.type (mkConst core)
+    declare stable info.type (mkConst core)
     let eqInfo ← getConstInfo (core ++ `eq_body)
-    let type := eqInfo.type.replace fun e => if e.isConstOf core then some (mkConst alias) else none
-    declareTheorem (alias ++ `eq_body) type (mkConst (core ++ `eq_body))
+    let type := eqInfo.type.replace fun e => if e.isConstOf core then some (mkConst stable) else none
+    declareTheorem (stable ++ `eq_body) type (mkConst (core ++ `eq_body))
   logInfo m!"{seen.size} specialized cores of {inst.getId} named"
 
 open Leap.Host.DeriveBodies in
 /-- The recoveries of `I`'s specialized cores under their stable names. -/
 elab "host_recovers_aliases " inst:ident : command => liftTermElabM do
-  for (alias, core) in ← specializations inst.getId do
+  for (stable, core) in ← specializations inst.getId do
     let info ← getConstInfo (core ++ `recovers)
-    let type := info.type.replace fun e => if e.isConstOf core then some (mkConst alias) else none
-    declareTheorem (alias ++ `recovers) type (mkConst (core ++ `recovers))
+    let type := info.type.replace fun e => if e.isConstOf core then some (mkConst stable) else none
+    declareTheorem (stable ++ `recovers) type (mkConst (core ++ `recovers))
