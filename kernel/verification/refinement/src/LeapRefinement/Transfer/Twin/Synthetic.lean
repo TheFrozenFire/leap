@@ -40,6 +40,34 @@ theorem synthetic.is_protected_src {env1 : env.Environment} {n : U32} {own : Opt
   rw [ht', bind_ok]
   exact (body_lift_ok h).1
 
+/-- A returning pure run of `synthetic::resolve` gives the source equation: `position`, a dite on
+`context.live`, then either the name map lookup or one `and_then` lift. -/
+theorem synthetic.resolve_src {env1 : env.Environment} {context : synthetic.Context} {text : Str}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Option U32}
+    (hfm : ∀ m, env.Environment.impl.name_map env1 = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.synthetic.resolve env1 context text).eval
+      (Leap.Host.Twin.Body.Kernel.synthetic.resolve env1 context text).entry q = ok (r, rest)) :
+    synthetic.resolve env1 context text = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.synthetic.resolve.eq_body] at h
+  unfold synthetic.resolve
+  obtain ⟨pz, hpz, h⟩ := body_bind_lift_ok h
+  rw [hpz, bind_ok]
+  by_cases hl : context.live = true
+  · replace h := (body_dite_pos hl).symm.trans h
+    simp only [hl, ↓reduceIte]
+    obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
+    rw [hm, bind_ok]
+    obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
+    have hg' := Leap.Host.Accessors.mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32
+      (hfm m hm) hq hg
+    rw [hg', bind_ok]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hl).symm.trans h
+    simp only [hl, ↓reduceIte, Bool.false_eq_true]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end

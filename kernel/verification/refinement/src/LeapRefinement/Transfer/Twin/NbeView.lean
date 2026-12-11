@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Host.Accessors
+public import LeapRefinement.Transfer.Twin.Env
 
 /-! Transfer lemmas for the `nbe.View` sources: a twin run on a cursor of legal replies is the source equation. -/
 
@@ -103,5 +104,47 @@ theorem nbe.View.identity_levels_src {vw : nbe.View} (hw : ArenaWF vw.s.u.levels
     have hl' := nbe.View.identity_levels_loop_src hw hq hl
     simp only [hi2, hit, hl', bind_ok]
     cases r <;> exact (body_lift_ok h).1
+
+/-- A returning pure run of `View::decl` gives the source equation: the twin body is the
+`Environment::get_opt` call itself. -/
+theorem nbe.View.decl_src {self : nbe.View} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Option env.Decl}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.decl self n).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.decl self n).entry q = ok (r, rest)) :
+    nbe.View.decl self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.decl.eq_body] at h
+  unfold nbe.View.decl
+  exact Leap.Host.Transfer.env.Environment.get_opt_src hfm hq h
+
+/-- A returning pure run of `View::class` gives the source equation: the `decl_meta` emptiness test, then
+the declarations lookup and one `Option.map` lift. -/
+theorem nbe.View.class_src {self : nbe.View} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : nbe.Class}
+    (hfm : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.class self n).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.class self n).entry q = ok (r, rest)) :
+    nbe.View.class self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.class.eq_body] at h
+  unfold nbe.View.class
+  obtain ⟨ie, hie, h⟩ := body_bind_lift_ok h
+  rw [hie, bind_ok]
+  by_cases he : ie = true
+  · replace h := (body_dite_pos he).symm.trans h
+    simp only [he, ↓reduceIte]
+    obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
+    rw [hm, bind_ok]
+    obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
+    have hg' := Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
+      (hfm m hm) hq hg
+    rw [hg', bind_ok]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg he).symm.trans h
+    simp only [he, ↓reduceIte, Bool.false_eq_true]
+    exact (body_lift_ok h).1
 
 end Leap.Host.Transfer
