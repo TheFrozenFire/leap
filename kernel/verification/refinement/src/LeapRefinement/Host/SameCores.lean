@@ -213,7 +213,7 @@ elab "derive_same_histories " mod:ident : command => liftTermElabM do
       prove mvar.mvarId!
       let value ← instantiateMVars mvar
       if value.hasMVar then throwError "the comparison has metavariables"
-      addDecl (.thmDecl { name := sameName c, levelParams := [], type := stmt, value })
+      addDecl (.thmDecl (TheoremVal.mk ⟨sameName c, [], stmt⟩ value [sameName c]))
       done := done + 1
     catch e =>
       logError m!"{c}: {e.toMessageData}"
