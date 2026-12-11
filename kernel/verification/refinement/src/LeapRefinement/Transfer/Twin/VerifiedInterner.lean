@@ -369,4 +369,20 @@ theorem term.Universes.level_src
   rw [hm', bind_ok]
   exact (body_lift_ok h).1
 
+/-- A returning pure run of `term::Universes::succ` on a cursor of legal replies gives the source equation.
+It is `Universes::level` on the `Succ` node. -/
+theorem term.Universes.succ_src
+    {self : term.Universes} {a : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × term.Universes}
+    (hw : ArenaWF self.levels)
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.map.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.term.Universes.succ self a).eval
+      (Leap.Host.Twin.Body.Kernel.term.Universes.succ self a).entry q = ok (r, rest)) :
+    term.Universes.succ self a = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.term.Universes.succ.eq_body] at h
+  unfold term.Universes.succ
+  exact term.Universes.level_src hw hfm hq h
+
 end Leap.Host.Transfer
