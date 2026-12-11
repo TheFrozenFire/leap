@@ -3204,6 +3204,278 @@ theorem inductive_add_typed_eq_deviceReply
 
 /-! ### `add_typed`, top down (`stateful-layer-m3-inductive.md` §1.1, §1.6, §2, paper-repin) -/
 
+private theorem param_levels_loop_phys :
+    ∀ (iter : core.slice.iter.Iter U32) (u : term.Universes) (acc : alloc.vec.Vec U32)
+      (out : alloc.vec.Vec U32 × term.Universes),
+      term.Universes.param_levels_loop iter u acc = .ok out →
+      ∀ (s : parse.Input) (rows : U32 → Option env.Decl),
+        s.t.u = u → RepPhysFailed s rows →
+        (∀ p ∈ sliceRest iter, p.val < arenaLen s.env.names) →
+        let s' := { s with t := { s.t with u := out.2 } }
+        RepPhysFailed s' rows ∧ ArenasExtend s s' := by
+  partial_induct term.Universes.param_levels_loop
+  intro loop ih iter u acc out call s rows same phys names
+  obtain ⟨⟨o, iter'⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  obtain ⟨head, rest⟩ := slice_next_rest next
+  cases o with
+  | none =>
+    cases Result.ok_injective call
+    cases s
+    cases same
+    exact ⟨phys, ArenasExtend.refl _⟩
+  | some p =>
+    obtain ⟨⟨l, u'⟩, intern, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨acc', _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    have order : sliceRest iter = p :: sliceRest iter' := by
+      cases h : sliceRest iter with
+      | nil => simp [h] at head
+      | cons q qs =>
+        rw [h] at head rest
+        simp only [List.head?_cons, Option.some.injEq] at head
+        rw [← head, rest]
+        rfl
+    let t' : term.Terms := { s.t with u := u' }
+    let s' : parse.Input := { s with t := t' }
+    have level : term.Terms.level s.t (.Param p) = .ok (l, t') := by
+      unfold term.Terms.level
+      rw [same, intern]
+      simp only [bind_ok]
+      rfl
+    have pBound : p.val < arenaLen s.env.names := names p (by rw [order]; exact List.mem_cons_self)
+    obtain ⟨terms, termNames, pre, _⟩ := terms_level_phys_frame (u := .Param p) phys.terms phys.termNames pBound level
+    obtain ⟨_, backing⟩ := terms_level_backing level
+    have envBacking : EnvBackingKept s.env s'.env :=
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    have unpacked : InputUnpacked s' := InputUnpacked.of_backing phys.unpacked envBacking backing
+    have unleased : Unleased s' := Unleased.of_backing phys.unleased envBacking backing
+    have handles := envHandlesIn_mono_terms phys.terms.store.terms.store terms.store.terms.store
+      phys.terms.levels.mem terms.levels.mem phys.envHandles pre
+    have phys' : RepPhysFailed s' rows :=
+      ⟨phys.envRows, phys.keys, terms, termNames, phys.envNames, handles, phys.quotValid,
+        unpacked, phys.freshBase, phys.compactNone, unleased, phys.depsTail⟩
+    have extend := arenasExtend_of_prefix_wf phys phys' pre (NamesPrefix.refl _)
+    obtain ⟨final, tail⟩ := ih iter' u' acc' out call s' rows rfl phys'
+      (fun q hq => names q (by rw [order]; exact List.mem_cons_of_mem _ hq))
+    exact ⟨final, Layered.Sim.ArenasExtend.trans extend tail⟩
+
+private theorem param_levels_phys {s : parse.Input} {t' : term.Terms}
+    {ps : Slice U32} {levels : alloc.vec.Vec U32} {rows : U32 → Option env.Decl}
+    (phys : RepPhysFailed s rows) (names : ∀ p ∈ ps.val, p.val < arenaLen s.env.names)
+    (call : term.Terms.param_levels s.t ps = .ok (levels, t')) :
+    RepPhysFailed { s with t := t' } rows ∧ ArenasExtend s { s with t := t' } := by
+  unfold term.Terms.param_levels at call
+  obtain ⟨⟨out, u⟩, run, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  cases Result.ok_injective call
+  unfold term.Universes.param_levels at run
+  obtain ⟨iter, hiter, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  apply param_levels_loop_phys _ _ _ _ run s rows rfl phys
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  simpa [sliceRest] using names
+
+/-- The constructor row built from one source constructor at its position in the former's list. -/
+private def LoweredCtor (s : parse.Input) (np parent : U32)
+    (raw : declaration.Constructor × Nat) (ctor : inductive.Ctor) : Prop :=
+  declaration.Signature.into_decl raw.1.signature s .Axiom raw.1.unsafe_ false = .ok (.Ok ctor.d) ∧
+  ctor.induct = parent ∧ ctor.index.val = raw.2 ∧ ctor.params.val = np.val ∧
+  ctor.fields.val = raw.1.fields.val
+
+private theorem enumerate_ctor_next
+    {iter iter' : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter declaration.Constructor)}
+    {o : Option (Usize × declaration.Constructor)}
+    (call : core.iter.adapters.enumerate.IteratorEnumerate.next
+      (core.iter.traits.iterator.IteratorVecIntoIter declaration.Constructor) iter = .ok (o, iter')) :
+    (o = none ∧ iter.iter.val = []) ∨
+      ∃ c, o = some (iter.count, c) ∧ iter.iter.val = c :: iter'.iter.val ∧
+        iter'.count.val = iter.count.val + 1 := by
+  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at call
+  obtain ⟨⟨o, rem⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  rcases intoIter_next next with ⟨rfl, empty⟩ | ⟨c, rfl, rest⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact .inl ⟨rfl, empty⟩
+  · obtain ⟨count, add, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    have sum := UScalar.add_equiv iter.count 1#usize
+    rw [add] at sum
+    simp only [Result.match.ok] at sum
+    have one : (1#usize).val = 1 := rfl
+    refine .inr ⟨c, rfl, rest, ?_⟩
+    change count.val = iter.count.val + 1
+    omega
+
+private theorem add_typed_ctor_rows (input : parse.Input) (np : U32) (names : alloc.vec.Vec U32)
+    (inds : alloc.vec.Vec inductive.Ind) (tail : alloc.vec.into_iter.IntoIter declaration.Inductive)
+    (indices : U32) (unsafeFlag : Bool) (parent : U32) :
+    ∀ iter (ctors out : alloc.vec.Vec inductive.Ctor),
+      inductive.add_typed_loop0_loop0 iter input np names inds ctors tail indices unsafeFlag parent =
+        .ok (.inl out) →
+      ∃ added, out.val = ctors.val ++ added ∧
+        List.Forall₂ (LoweredCtor input np parent) (iter.iter.val.zipIdx iter.count.val) added := by
+  partial_induct inductive.add_typed_loop0_loop0
+  intro loop ih iter ctors out call
+  obtain ⟨⟨o, iter'⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  rcases enumerate_ctor_next next with ⟨rfl, empty⟩ | ⟨raw, rfl, order, count⟩
+  · cases Result.ok_injective call
+    exact ⟨[], by simp, by simp [empty]⟩
+  · obtain ⟨r, cast, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨r', hmap, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨s, branch, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    cases r with
+    | Err _ =>
+      unfold core.result.Result.map_err at hmap
+      obtain ⟨_, _, hmap⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hmap
+      cases Result.ok_injective hmap
+      obtain ⟨_, _, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
+      cases Result.ok_injective branch
+      cases Result.ok_injective call
+    | Ok index =>
+      unfold core.result.Result.map_err at hmap
+      cases Result.ok_injective hmap
+      obtain ⟨checked, lower, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
+      cases checked with
+      | Err _ =>
+        cases Result.ok_injective branch
+        cases Result.ok_injective call
+      | Ok d =>
+        obtain ⟨i, hi, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
+        obtain ⟨n, hn, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
+        obtain ⟨f, hf, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
+        obtain ⟨ctors', push, branch⟩ := Leap.Refinement.Fixpoint.bind_eq_ok branch
+        cases Result.ok_injective branch
+        obtain ⟨added, addedEq, rows⟩ := ih iter' ctors' out call
+        simp only [lift] at hi hn hf
+        cases Result.ok_injective hi
+        cases Result.ok_injective hn
+        cases Result.ok_injective hf
+        let ctor : inductive.Ctor := {
+          d := d
+          induct := parent
+          index := UScalar.cast .Usize index
+          params := UScalar.cast .Usize np
+          fields := UScalar.cast .Usize raw.fields }
+        refine ⟨ctor :: added, ?_, ?_⟩
+        · rw [addedEq, Layered.Nbe.vec_push push, List.append_assoc]
+          rfl
+        · rw [order, List.zipIdx_cons, ← count]
+          exact .cons ⟨lower, rfl, (cast_usize_val index).trans (try_from_ok cast).1,
+            cast_usize_val np, cast_usize_val raw.fields⟩ rows
+
+/-- One former and its own constructors before the final ordering step. -/
+private def LoweredFormer (s : parse.Input) (np : U32) (names : List U32)
+    (raw : declaration.Inductive) (group : inductive.Ind × List inductive.Ctor) : Prop :=
+  declaration.Signature.into_decl raw.signature s .Axiom raw.unsafe_ false = .ok (.Ok group.1.d) ∧
+  group.1.params.val = np.val ∧ group.1.indices.val = raw.indices.val ∧
+  group.1.all.val = names ∧
+  group.1.ctors.val = raw.constructors.val.map (·.signature.name) ∧
+  List.Forall₂ (LoweredCtor s np raw.signature.name) raw.constructors.val.zipIdx group.2
+
+private theorem block_header_err_state {s s' : parse.Input} {inds : Slice inductive.Ind}
+    {err : error_ast.Error error.Diagnostic}
+    (call : inductive.block_header s inds = .ok (.Err err, s')) : s' = s := by
+  unfold inductive.block_header at call
+  obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    exact (Prod.mk.inj (Result.ok_injective call)).2.symm
+  · iterate 5 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    cases (Prod.mk.inj (Result.ok_injective call)).1
+
+private theorem add_typed_reply_rows (reply : env.Environment → DeclMapReply)
+    (s : parse.Input) (np : U32) (names : alloc.vec.Vec U32) :
+    ∀ iter (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
+      (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (out : parse.Input),
+      addTypedLoop0Reply reply iter s np names inds ctors = .ok (r, out) →
+      (∃ err, r = .Err err ∧ out = s) ∨
+      ∃ (groups : List (inductive.Ind × List inductive.Ctor))
+        (allInds : alloc.vec.Vec inductive.Ind) (allCtors : alloc.vec.Vec inductive.Ctor)
+        (header : inductive.BlockHeader) (afterHeader : parse.Input),
+        List.Forall₂ (LoweredFormer s np names.val) iter.val groups ∧
+        allInds.val = inds.val ++ groups.map Prod.fst ∧
+        allCtors.val = ctors.val ++ groups.flatMap Prod.snd ∧
+        inductive.block_header s (alloc.vec.Vec.deref allInds) = .ok (.Ok header, afterHeader) ∧
+        ((∃ err, r = .Err err ∧ out = afterHeader) ∨
+          ∃ ordered, inductive.ordered_ctors (alloc.vec.Vec.deref allInds) allCtors = .ok (.Ok ordered) ∧
+            checkBlockReply reply afterHeader allInds ordered header .Generated = .ok (r, out)) := by
+  partial_induct addTypedLoop0Reply
+  intro loop ih iter inds ctors r out call
+  obtain ⟨⟨o, iter'⟩, next, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  rcases intoIter_next next with ⟨rfl, empty⟩ | ⟨raw, rfl, order⟩
+  · obtain ⟨⟨hdr, afterHeader⟩, hhdr, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    cases hdr with
+    | Err err =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+      exact .inl ⟨err, rfl, block_header_err_state hhdr⟩
+    | Ok header =>
+      obtain ⟨sorted, hsort, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      refine .inr ⟨[], inds, ctors, header, afterHeader, ?_, by simp, by simp, hhdr, ?_⟩
+      · rw [empty]; exact .nil
+      · cases sorted with
+        | Err err =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+          exact .inl ⟨err, rfl, rfl⟩
+        | Ok ordered => exact .inr ⟨ordered, hsort, call⟩
+  · obtain ⟨i, hi, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨mapped, hmap, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨ctorNames, hnames, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨checked, lower, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    cases checked with
+    | Err err =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+      exact .inl ⟨err, rfl, rfl⟩
+    | Ok d =>
+      obtain ⟨params, hp, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      obtain ⟨indices, hx, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      obtain ⟨allNames, hgames, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      obtain ⟨inds', push, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      obtain ⟨cs, hcs, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      obtain ⟨enumerated, henum, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      obtain ⟨res, hres, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+      cases res with
+      | inr err =>
+        obtain ⟨err, rfl⟩ := add_typed_ctors_err _ _ _ _ _ _ _ _ _ _ _ hres
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+        exact .inl ⟨err, rfl, rfl⟩
+      | inl ctors' =>
+        rcases ih iter' inds' ctors' r out call with refused | lowered
+        · exact .inl refused
+        · obtain ⟨groups, allInds, allCtors, header, afterHeader, hf, heI, heC, hhdr, next⟩ := lowered
+          unfold alloc.vec.IntoIteratorVec.into_iter at hcs
+          cases Result.ok_injective hcs
+          simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
+            core.iter.traits.iterator.Iterator.enumerate.default] at henum
+          cases Result.ok_injective henum
+          obtain ⟨added, addedEq, ctorRows⟩ := add_typed_ctor_rows _ _ _ _ _ _ _ _ _ _ _ hres
+          simp only [lift] at hp hx
+          cases Result.ok_injective hp
+          cases Result.ok_injective hx
+          rw [vec_clone_ok (fun _ => rfl)] at hgames
+          cases Result.ok_injective hgames
+          let former : inductive.Ind := {
+            d := d
+            params := UScalar.cast .Usize np
+            indices := UScalar.cast .Usize raw.indices
+            ctors := ctorNames
+            nested := 0#usize
+            recursive := false
+            reflexive := false
+            all := names }
+          refine .inr ⟨(former, added) :: groups, allInds, allCtors, header, afterHeader, ?_, ?_, ?_, hhdr, next⟩
+          · rw [order]
+            refine .cons ⟨lower, cast_usize_val np, cast_usize_val raw.indices, rfl, ?_, ctorRows⟩ hf
+            unfold core.slice.Slice.iter at hi
+            cases Result.ok_injective hi
+            simp only [core.iter.traits.iterator.Iterator.map.default] at hmap
+            cases Result.ok_injective hmap
+            have mapped := collect_map_slice (g := fun c : declaration.Constructor => c.signature.name)
+              (fun _ _ => ⟨(), rfl⟩) hnames
+            simpa [former, sliceRest, alloc.vec.Vec.deref] using mapped
+          · rw [heI, Layered.Nbe.vec_push push, List.append_assoc]
+            rfl
+          · rw [heC, addedEq, List.append_assoc]
+            rfl
+
 /-- m3-inductive §1.1 and §2.2 S0 input lowering: `add_typed`'s loop validates every former and constructor
 signature by `into_decl`, `block_header` allocates the shared universe parameters, and `ordered_ctors` orders the
 constructors. Either the call is refused with the failed core, or it reaches `check_block` on lowered inputs that
