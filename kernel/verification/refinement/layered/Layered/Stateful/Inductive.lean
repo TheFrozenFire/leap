@@ -2503,7 +2503,9 @@ theorem nested_replace_ctors_stage_phys {s₀ s s' : parse.Input} {k : Model.K} 
     (hstage : BlockStagePhys s₀ k g ctr ds s checks) (hnst : NestedWF nst s)
     (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
     ArenasExtend s s' ∧ BlockStagePhys s₀ k g ctr ds s' checks ∧ NestedWF nst' s' := by
-  sorry
+  obtain ⟨grow, phys, nested⟩ := nested_replace_ctors_sim hstage.phys hnst hcall
+  obtain ⟨pass, _⟩ := replaceCtorsNames hcall hnst.noLocalNames hstage.phys.keys.tables hstage.phys.compactNone
+  exact ⟨grow, hstage.of_input_names phys pass grow, nested⟩
 
 /-- m3-inductive §1.6 at a stage: the stage invariant gives the failed core every refusing stage hands to the
 frames. -/
