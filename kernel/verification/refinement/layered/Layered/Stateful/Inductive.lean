@@ -3288,7 +3288,15 @@ theorem declare_reply_entry {reply : env.Environment → DeclMapReply}
       (c : declaration.Input.declare.closure_1),
       parse.views.Input.screen_copy_names s (alloc.vec.Vec.deref names) = .ok r1 ∧
       declareAndThenReply reply r1 (fresh, names, s, raw) = .ok (result, c) ∧
-      parse.transaction.Input.transaction_result c.2.2.1 result = .ok (r, s') := by
+      (parse.views.Input.in_module c.2.2.1 = .ok false →
+        parse.transaction.Input.transaction_result c.2.2.1 result = .ok (r, s')) := by
+  sorry
+
+/-- m3-inductive §1.2 step 3 after the inner run: an input that is represented, or that satisfies the failed core,
+has idle views (`RepMarks.views`), so it is not in a module and `register_installed` is bypassed. -/
+theorem in_module_false {s₀ s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (h : (∃ k' g', Rep s₁ k' g' ctr) ∨ IndFailCore s₀ k g ctr s₁) :
+    parse.views.Input.in_module s₁ = .ok false := by
   sorry
 
 /-- m3-inductive §1.2 steps 4–6: after the copy-name screen, either the call is refused with the input
@@ -3478,9 +3486,9 @@ theorem declare_inner_fresh_sim {reply : env.Environment → DeclMapReply}
   | Quotient sig qk => exact declare_quotient_arm_sim hrep hinv hstdQuot hid hcall
   | MutualDefinitions defs sf => exact declare_mutual_arm_sim hrep hinv hid hcall
 
-/-- m3-inductive §1.3, m1a §6.4: an identical redeclaration of a quotient repeats an earlier quotient entry,
-whose name is canonical by the trace invariant. -/
-theorem identical_quotient_name {k : Model.K} {sig : Model.Signature} {qk : Model.QuotKind}
+/-- m3-inductive §1.3, m1a §6.4: an identical redeclaration of a quotient repeats an earlier quotient row; by
+`Inv.rows` that row belongs to an earlier quotient entry, whose name is canonical by the trace invariant. -/
+theorem identical_quotient_name {k : Model.K} {sig : Model.Signature} {qk : Model.QuotKind} (hinv : Model.Inv k)
     (hstdQuot : ∀ e ∈ k.entries, ∀ sig qk, e.decl = .quotient sig qk → sig.name = Model.quotName qk)
     (hid : Model.Identical k.entries (.quotient sig qk)) : sig.name = Model.quotName qk := by
   sorry
@@ -3534,7 +3542,7 @@ theorem declare_inner_reply_sim {reply : env.Environment → DeclMapReply}
       simp only [↓reduceIte] at hrest
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrest)
       obtain ⟨d, hden, hident⟩ := identical_redeclaration_sound hrep hid
-      exact ⟨ArenasExtend.refl s, fun _ => ⟨d, k, g, hden, fun sig qk hd => identical_quotient_name hstdQuot (hd ▸ hident),
+      exact ⟨ArenasExtend.refl s, fun _ => ⟨d, k, g, hden, fun sig qk hd => identical_quotient_name hinv hstdQuot (hd ▸ hident),
         .declareIdentical hrep.2.1 hident, hrep⟩, (fun err h => by cases h)⟩
     | false => exact declare_inner_fresh_sim hrep hinv hstdQuot hreply hid hcall
   | Err e =>
@@ -3563,8 +3571,10 @@ theorem declare_body_sim {reply : env.Environment → DeclMapReply}
       (∀ err, r = .Err err →
         (∃ d, Model.Step k (.declare d) .err k') ∧
         k' = { k with failed := true } ∧ RepFailed s' k' g' ctr) := by
-  obtain ⟨names, fresh, r1, result, c, -, hthen, htr⟩ := declare_reply_entry hrep hcall
-  obtain ⟨rfl, rfl⟩ := Session.transaction_result_eq htr
+  obtain ⟨names, fresh, r1, result, c, -, hthen, htr'⟩ := declare_reply_entry hrep hcall
+  have finish : ((∃ k' g', Rep c.2.2.1 k' g' ctr) ∨ IndFailCore s k g ctr c.2.2.1) →
+      r = result ∧ s' = Session.failOn result c.2.2.1 :=
+    fun h => Session.transaction_result_eq (htr' (in_module_false h))
   have refused : ∀ (s₁ : parse.Input) (err : error_ast.Error error.Diagnostic), ArenasExtend s s₁ →
       IndFailCore s k g ctr s₁ →
       ∃ k' g', ArenasExtend s (Session.failOn (.Err err) s₁) ∧
@@ -3579,14 +3589,18 @@ theorem declare_body_sim {reply : env.Environment → DeclMapReply}
     exact ⟨{ k with failed := true }, g', ArenasExtend.failOn hext, (fun h => by cases h),
       fun _ _ => ⟨⟨Model.Decl.inductive 0 List.nil, .declareRefused⟩, rfl, hfail⟩⟩
   rcases declare_and_then_reply_cases hthen with ⟨err, rfl, hs⟩ | hinner
-  · rw [hs]
+  · obtain ⟨rfl, rfl⟩ := finish (.inl ⟨k, g, hs ▸ hrep⟩)
+    rw [hs]
     exact refused s err (ArenasExtend.refl s) (IndFailCore.of_rep hrep)
   · obtain ⟨hext, hok, herr⟩ := declare_inner_reply_sim hrep hinv hstdQuot hreply hinner
-    cases r with
+    cases result with
     | Ok u =>
       obtain ⟨d, k', g', hden, hq, hstep, hrep'⟩ := hok rfl
+      obtain ⟨rfl, rfl⟩ := finish (.inl ⟨k', g', hrep'⟩)
       exact ⟨k', g', hext, fun _ => ⟨d, hden, hq, hstep, hrep'⟩, (fun err h => by cases h)⟩
-    | Err err => exact refused _ err hext (herr err rfl)
+    | Err err =>
+      obtain ⟨rfl, rfl⟩ := finish (.inr (herr err rfl))
+      exact refused _ err hext (herr err rfl)
 
 /-- Source-level corollary of `declare_flagged_body_sim` at `deviceReply`. -/
 theorem declare_flagged_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
