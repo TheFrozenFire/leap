@@ -89,4 +89,26 @@ theorem parse.views.ModuleViews.push_ready_loop_src
       exact (MBody.evalWith_lift_ok hrun).1
   exact key.2 hb hq
 
+/-- `parse.views.ModuleViews.push_ready` appends a module to the ready heap and sifts it up. -/
+theorem parse.views.ModuleViews.push_ready_src
+    {self : parse.views.ModuleViews} {ready : alloc.vec.Vec Usize} {module : Usize}
+    (hb : FlatBaseOK GetKind.ArcStr.kind.record self.names)
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : alloc.vec.Vec Usize}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.push_ready self ready module).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.push_ready self ready module).entry q = ok (r, rest)) :
+    parse.views.ModuleViews.push_ready self ready module = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.push_ready.eq_body] at h
+  unfold parse.views.ModuleViews.push_ready
+  obtain ⟨rd1, hrd1, h⟩ := body_bind_lift_ok h
+  rw [hrd1, bind_ok]
+  obtain ⟨lp, mid, hloop, h⟩ := body_bind_ok h
+  have hloop' : parse.views.ModuleViews.push_ready_loop self rd1 module ready.len = ok lp :=
+    parse.views.ModuleViews.push_ready_loop_src hb hq hloop
+  obtain ⟨pre, hpre⟩ := body_prefix _ _ hloop
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := by
+    rw [hpre] at hq; exact allReplies_suffix hq
+  rw [hloop', bind_ok]
+  exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
