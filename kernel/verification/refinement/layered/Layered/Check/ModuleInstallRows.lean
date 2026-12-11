@@ -685,7 +685,7 @@ theorem select_partial_axioms_frame (arc : ArcGetMutLaw)
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   exact select_partial_axioms_frame_loop arc prior _ _ _ _ _ _ call rows (by simp [empty, PartialMaskFrame])
 
-private theorem add_module_loop_views {imports : Slice U32} {views : parse.views.ModuleViews}
+theorem add_module_loop_views {imports : Slice U32} {views : parse.views.ModuleViews}
     {module : U32} :
     ∀ closure parents i result,
       parse.views.ModuleViews.add_module_loop imports views module closure parents i = Result.ok (.inr result) →
