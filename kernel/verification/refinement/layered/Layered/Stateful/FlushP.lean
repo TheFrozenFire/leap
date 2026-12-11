@@ -1005,46 +1005,113 @@ theorem recheck_run_phys_frameP
     obtain ⟨hv, _⟩ := MBody.evalWith_lift_ok run
     cases Result.ok_injective hv
     exact ⟨storePhys_at_source stOK tEq, stPool, by simp⟩
-/-- frame §4, plan §4 row 5: A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
-theorem recheck_phys_frameP
-    {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
-    {s₀ s s' : parse.Input}
-    {k : Model.K}
-    {g : RepGhost}
-    {ctr : Nat}
-    {batch : parse.Batch}
-    {seen : Slice Bool}
-    {before : Usize}
-    {oerr : Option (error_ast.Error error.Diagnostic)}
-    (hact : BatchActiveP s₀ k g ctr batch s 0)
-    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.recheck s batch seen before) used rest (oerr, s')) :
-    BatchActiveP s₀ k g ctr batch s' 0 ∧
-    (∀ err, oerr = some err → ErrorPhysOK err batch.env.names) := by
-  sorry
-/-- rep §4, frame §4, plan §4 row 5: Dispatch records each handle and its work with `WorkRunsOK` in the reply state. -/
-theorem dispatch_batch_phys_frameP
-    {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
-    {s₀ s' : parse.Input}
-    {k : Model.K}
-    {g : RepGhost}
-    {ctr : Nat}
-    {storeBudget : Usize × Usize}
-    {useNsLex : Bool}
-    {r : core.result.Result (alloc.vec.Vec parse.Dispatched × parse.Batch)
-      (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s₀ k g ctr)
-    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_batch { s₀ with transaction_failed := true } storeBudget useNsLex) used rest (r, s')) :
-    ArenasExtend s₀ s' ∧ ArenasExtend s' s₀ ∧
-    s'.transaction_failed = true ∧
-    (∀ dispatched batch, r = .Ok (dispatched, batch) →
-      BatchActiveP s₀ k g ctr batch s' dispatched.val.length ∧
-      ∀ d ∈ dispatched.val, (∃ work, (d.handle, work) ∈ σ'.handles) ∧
-        ∀ work, (d.handle, work) ∈ σ'.handles → WorkRunsOK o s₀ g.rows batch work) ∧
-    (∀ err, r = .Err err →
-      IndFailCore s₀ k g ctr { s' with transaction_failed := false }) := by
-  sorry
+private theorem pooled_store_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {s s' : parse.Input} {st : nbe.Store}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.parse.Input.pooled_store s
+      b.eval b.entry q = .ok ((st, s'), rest)) :
+    parse.Input.pooled_store s = .ok (st, s') := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.parse.Input.pooled_store.eq_body] at run
+  obtain ⟨⟨old, stores⟩, pop, run⟩ := body_bind_lift_ok run
+  unfold parse.Input.pooled_store
+  rw [pop, bind_ok]
+  cases old with
+  | none =>
+    obtain ⟨copy, clone, run⟩ := body_bind_lift_ok run
+    obtain ⟨st', _, storeRun, tailRun⟩ := body_bind_ok run
+    rw [Twin.Body.Kernel.nbe.Store.with_verdicts.eq_body] at storeRun
+    obtain ⟨_, _, defaultRun, storeTail⟩ := body_bind_ok storeRun
+    have defaultSrc := store_default_src legal defaultRun
+    obtain ⟨storeOut, _⟩ := Leap.Host.PureRun.body_lift_ok storeTail
+    obtain ⟨out, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
+    have created : nbe.Store.with_verdicts s.base_verdicts.1 copy = .ok st' := by
+      unfold nbe.Store.with_verdicts
+      rw [defaultSrc, bind_ok]
+      exact storeOut
+    change Std.bind (std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
+      core.clone.CloneU32 core.clone.CloneBool rustc_hash.FxBuildHasher.Insts.CoreCloneClone
+      core.clone.CloneGlobal s.base_verdicts.2) (fun hm =>
+        Std.bind (nbe.Store.with_verdicts s.base_verdicts.1 hm) fun store =>
+          Result.ok (store, { s with stores := stores })) = _
+    rw [clone, bind_ok, created, bind_ok]
+    exact out
+  | some st' =>
+    exact (Leap.Host.PureRun.body_lift_ok run).1
+
+private theorem deadContext_names_in {ev : env.Environment} {ctx : synthetic.Context}
+    (dead : ctx.live = false) (known : KnownResolutions ev ctx ctx.known)
+    (bounded : ∀ {text n}, SpellingText text → synthetic.resolve ev ctx text = .ok (some n) →
+      n.val < arenaLen ev.names) :
+    ContextNamesIn ctx ev.names := by
+  have knownBound : ∀ (i : Nat) text o, (knownTexts.map toStr)[i]? = some text →
+      (knownOptions ctx.known)[i]? = some o →
+      ∀ (n : U32), o = some n → n.val < arenaLen ev.names := by
+    intro i text o ht ho n hn
+    subst o
+    exact bounded (known_spelling (List.mem_of_getElem? ht)) (known i text (some n) ht ho)
+  refine ⟨?_, ?_⟩
+  · intro o ho n hn
+    subst o
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ho
+    have iSlots : i < 25 := by
+      simpa only [ctx.names.property, show (25#usize).val = 25 from rfl] using
+        (List.getElem?_eq_some_iff.mp hi).1
+    have iSpellings : i < synthetic.SPELLINGS.val.length := by
+      simpa [synthetic.SPELLINGS.property] using iSlots
+    let text := synthetic.SPELLINGS.val[i]
+    apply bounded (text := text) ⟨i, List.getElem?_eq_getElem iSpellings⟩
+    have small : i < 2 ^ UScalarTy.Usize.numBits :=
+      iSlots.trans (25#usize).hBounds
+    let j : Usize := UScalar.ofNatCore i small
+    have pos : synthetic.position text = .ok (some j) := by
+      unfold synthetic.position core.slice.Slice.binary_search
+      simp only [lift, bind_ok, Array.to_slice, Slice.from_val, synthetic.SPELLINGS.property]
+      have search := spelling_search_indexed ⟨i, iSlots⟩
+      dsimp only [Fin.val, Shared0A.Insts.CoreCmpOrd] at search
+      simp only [show (25#usize).val = 25 from rfl, text, search, bind_ok]
+      have fits : i < 2 ^ System.Platform.numBits := small
+      simp [fits, core.result.Result.ok]
+      exact UScalar.eq_of_val_eq rfl
+    unfold synthetic.resolve
+    rw [pos, bind_ok, dead]
+    simp [core.option.Option.and_then,
+      synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once,
+      Array.index_usize, j, hi]
+  · unfold KnownNamesIn
+    exact ⟨knownBound 0 _ _ rfl rfl, knownBound 1 _ _ rfl rfl, knownBound 2 _ _ rfl rfl,
+      knownBound 3 _ _ rfl rfl, knownBound 4 _ _ rfl rfl, knownBound 5 _ _ rfl rfl,
+      knownBound 6 _ _ rfl rfl, knownBound 7 _ _ rfl rfl, knownBound 8 _ _ rfl rfl,
+      knownBound 9 _ _ rfl rfl, knownBound 10 _ _ rfl rfl, knownBound 11 _ _ rfl rfl,
+      knownBound 12 _ _ rfl rfl, knownBound 13 _ _ rfl rfl⟩
+
+private theorem queued_context_names_in {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {job : parse.Job} (jobs : RepJobs s k g) (mem : job ∈ s.jobs.val) :
+    ContextNamesIn job.context s.env.names := by
+  have valid := jobs.jobs job mem
+  obtain ⟨j, inQueue⟩ := List.getElem?_of_mem mem
+  obtain ⟨bound, atIndex⟩ := List.getElem?_eq_some_iff.mp inQueue
+  have entry := jobs.model.entries j bound
+  dsimp only at entry
+  rw [atIndex] at entry
+  obtain ⟨_, _, _, _, _, _, resolved, _⟩ := entry
+  apply deadContext_names_in valid.dead.1 valid.known
+  intro text n spelling h
+  obtain ⟨_, _, atName, _⟩ := (resolved text spelling n).mp h
+  exact valid.env.namesWF.some_lt atName
+
+private theorem forkTerms_cells {t child : term.Terms}
+    (ht : TermsPhysOK t) (hc : TermsPhysOK child)
+    (same : TermArenasEq child.scope t.scope) (levels : arenaVals child.u.levels = arenaVals t.u.levels) :
+    TermsForkEq child t := by
+  have fromChild := same.extends hc.store.terms.store ht.store.terms.store
+  have toChild := same.symm.extends ht.store.terms.store hc.store.terms.store
+  have childLength : termLen child.scope = termLen t.scope := by
+    change arenaLen child.scope.packed = arenaLen t.scope.packed
+    rw [← arenaVals_length hc.store.terms.store.packed, ← arenaVals_length ht.store.terms.store.packed, same.packed]
+  exact ⟨⟨fromChild.cells, toChild.cells, childLength, levels⟩, same⟩
+
+
 private theorem retireArena_fields {α : Type} {a a' : verified_arena.Arena α}
     {lease : verified_arena.ArenaLease}
     (h : verified_arena.Arena.retire a lease = .ok a') :
@@ -1068,6 +1135,266 @@ private theorem retireInterner_fields {K V : Type} {h : core.hash.Hash K} {e : c
   cases Result.ok_injective hn
   exact (Result.ok_injective run).symm
 
+private theorem wrapping_retire_after_fork (u : Usize) (room : u < core.num.Usize.MAX) :
+    (u.wrapping_add 1#usize).wrapping_sub 1#usize = u := by
+  have bound : u.val < Usize.max := room
+  have added := Leap.Refinement.Models.usize_wrapping_succ_val u bound (Nat.le_refl _)
+  apply UScalar.eq_of_val_eq
+  rw [Leap.Refinement.Models.usize_wrapping_pred_val _ (by rw [added]; omega), added]
+  omega
+
+private theorem arena_retire_after_fork {α : Type} {a child owner out : verified_arena.Arena α}
+    {lease : verified_arena.ArenaLease}
+    (fork : verified_arena.Arena.fork_leased a = .ok ((child, lease), owner))
+    (retire : verified_arena.Arena.retire owner lease = .ok out) :
+    out = a := by
+  unfold verified_arena.Arena.fork_leased at fork
+  iterate 3 obtain ⟨_, _, fork⟩ := bind_eq_ok fork
+  obtain ⟨_, room, fork⟩ := bind_eq_ok fork
+  simp only [lift, alloc.sync.Arc.clone, bind_ok] at fork
+  have owned := (Prod.mk.inj (Result.ok_injective fork)).2
+  subst owner
+  rw [retireArena_fields retire, wrapping_retire_after_fork a.leases (by simpa using massert_ok room)]
+
+private theorem interner_retire_after_fork {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
+    {stable : storage.StableHash K} {clone : core.clone.Clone K}
+    {a child owner out : verified_interner.Interner K V} {lease : verified_interner.InternerLease}
+    (fork : verified_interner.Interner.fork_leased hash eq stable clone a = .ok ((child, lease), owner))
+    (retire : verified_interner.Interner.retire hash eq stable clone owner lease = .ok out) :
+    out = a := by
+  unfold verified_interner.Interner.fork_leased at fork
+  iterate 3 obtain ⟨_, _, fork⟩ := bind_eq_ok fork
+  obtain ⟨_, room, fork⟩ := bind_eq_ok fork
+  simp only [lift, alloc.sync.Arc.clone, bind_ok] at fork
+  obtain ⟨_, _, fork⟩ := bind_eq_ok fork
+  have owned := (Prod.mk.inj (Result.ok_injective fork)).2
+  subst owner
+  rw [retireInterner_fields retire, wrapping_retire_after_fork a.leases (by simpa using massert_ok room)]
+
+private theorem hints_retire_after_fork {a child owner out : scope_backend.TermHints}
+    {lease : scope_backend.HintsLease}
+    (fork : scope_backend.TermHints.fork_leased a = .ok ((child, lease), owner))
+    (retire : scope_backend.TermHints.retire owner lease = .ok out) :
+    out = a := by
+  unfold scope_backend.TermHints.fork_leased at fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hHeads, fork⟩ := bind_eq_ok fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hPrev, fork⟩ := bind_eq_ok fork
+  obtain ⟨_, _, fork⟩ := bind_eq_ok fork
+  cases Result.ok_injective fork
+  unfold scope_backend.TermHints.retire at retire
+  obtain ⟨_, hrHeads, retire⟩ := bind_eq_ok retire
+  obtain ⟨_, hrPrev, retire⟩ := bind_eq_ok retire
+  cases Result.ok_injective retire
+  rw [interner_retire_after_fork hHeads hrHeads, interner_retire_after_fork hPrev hrPrev]
+
+private theorem scope_retire_after_fork {a child owner out : scope_backend.Storage}
+    {lease : scope_backend.StorageLease}
+    (fork : scope_backend.Storage.fork_leased a = .ok ((child, lease), owner))
+    (retire : scope_backend.Storage.retire owner lease = .ok out) :
+    out = a := by
+  unfold scope_backend.Storage.fork_leased at fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hPacked, fork⟩ := bind_eq_ok fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hExtra, fork⟩ := bind_eq_ok fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hArgs, fork⟩ := bind_eq_ok fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hWide, fork⟩ := bind_eq_ok fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hNats, fork⟩ := bind_eq_ok fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hStrings, fork⟩ := bind_eq_ok fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hBounds, fork⟩ := bind_eq_ok fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hHints, fork⟩ := bind_eq_ok fork
+  iterate 5 obtain ⟨_, _, fork⟩ := bind_eq_ok fork
+  cases Result.ok_injective fork
+  unfold scope_backend.Storage.retire at retire
+  obtain ⟨_, hRPacked, retire⟩ := bind_eq_ok retire
+  obtain ⟨_, hRExtra, retire⟩ := bind_eq_ok retire
+  obtain ⟨_, hRArgs, retire⟩ := bind_eq_ok retire
+  obtain ⟨_, hRWide, retire⟩ := bind_eq_ok retire
+  obtain ⟨_, hRNats, retire⟩ := bind_eq_ok retire
+  obtain ⟨_, hRStrings, retire⟩ := bind_eq_ok retire
+  obtain ⟨_, hRBounds, retire⟩ := bind_eq_ok retire
+  obtain ⟨_, hRHints, retire⟩ := bind_eq_ok retire
+  cases Result.ok_injective retire
+  rw [arena_retire_after_fork hPacked hRPacked, arena_retire_after_fork hExtra hRExtra,
+    arena_retire_after_fork hArgs hRArgs, arena_retire_after_fork hWide hRWide,
+    arena_retire_after_fork hNats hRNats, arena_retire_after_fork hStrings hRStrings,
+    arena_retire_after_fork hBounds hRBounds, hints_retire_after_fork hHints hRHints]
+
+private theorem universes_retire_after_fork {a child owner out : term.Universes}
+    {levels : verified_arena.ArenaLease} {map : verified_interner.InternerLease}
+    (fork : term.Universes.fork_leased a = .ok ((child, levels, map), owner))
+    (retire : term.Universes.retire owner levels map = .ok out) :
+    out = a := by
+  unfold term.Universes.fork_leased at fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hLevels, fork⟩ := bind_eq_ok fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hMap, fork⟩ := bind_eq_ok fork
+  cases Result.ok_injective fork
+  unfold term.Universes.retire at retire
+  obtain ⟨_, hrLevels, retire⟩ := bind_eq_ok retire
+  obtain ⟨_, hrMap, retire⟩ := bind_eq_ok retire
+  cases Result.ok_injective retire
+  rw [arena_retire_after_fork hLevels hrLevels, interner_retire_after_fork hMap hrMap]
+
+private theorem terms_retire_after_fork {t child owner out : term.Terms}
+    {lease : term.TermsLease}
+    (fork : term.Terms.fork_leased t = .ok ((child, lease), owner))
+    (retire : term.Terms.retire owner lease = .ok out) :
+    out = t := by
+  unfold term.Terms.fork_leased at fork
+  obtain ⟨⟨⟨_, _⟩, _⟩, hScope, fork⟩ := bind_eq_ok fork
+  obtain ⟨⟨⟨_, _, _⟩, _⟩, hUniverses, fork⟩ := bind_eq_ok fork
+  obtain ⟨_, _, fork⟩ := bind_eq_ok fork
+  cases Result.ok_injective fork
+  unfold term.Terms.retire at retire
+  obtain ⟨_, hrScope, retire⟩ := bind_eq_ok retire
+  obtain ⟨_, hrUniverses, retire⟩ := bind_eq_ok retire
+  cases Result.ok_injective retire
+  rw [scope_retire_after_fork hScope hrScope, universes_retire_after_fork hUniverses hrUniverses]
+
+/-- frame §4, plan §4 row 5: A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
+theorem recheck_phys_frameP
+    {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
+    {s₀ s s' : parse.Input}
+    {k : Model.K}
+    {g : RepGhost}
+    {ctr : Nat}
+    {batch : parse.Batch}
+    {seen : Slice Bool}
+    {before : Usize}
+    {oerr : Option (error_ast.Error error.Diagnostic)}
+    (hact : BatchActiveP s₀ k g ctr batch s 0)
+    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.recheck s batch seen before) used rest (oerr, s')) :
+    BatchActiveP s₀ k g ctr batch s' 0 ∧
+    (∀ err, oerr = some err → ErrorPhysOK err batch.env.names) := by
+  rw [Twin.Body.Kernel.parse.Input.recheck.eq_body] at hrun
+  obtain ⟨⟨⟨child, lease⟩, owner⟩, fork, run⟩ := hrun.lift_bind
+  obtain ⟨base, checkpoint, run⟩ := run.lift_bind
+  obtain ⟨⟨store, mid⟩, qpool, qcatch, rfl, poolRun, run⟩ := run.bind
+  obtain ⟨_, poolReplies, catchReplies⟩ := SimpleReplies.split hq
+  have source := pooled_store_src (Leap.Host.PureRun.SimpleReplies.allLegal poolReplies) poolRun.truncate
+  have act := hact.1
+  have core := act.preRep.2.2.1.core
+  obtain ⟨⟨_, rfl, remaining⟩, poolPhys, storePool⟩ :=
+    pooled_store_ok (s := { s with t := owner }) core.terms core.termNames
+      act.pool act.baseHolder act.baseSame source
+  obtain ⟨_, _, run⟩ := run.lift_bind
+  obtain ⟨reply, read, tail⟩ := run.bind_lift
+  obtain ⟨ticket, cursor⟩ := body_read_ok read.truncate
+  subst qcatch
+  cases catchReplies with
+  | cons hreply hrest =>
+    cases hreply with
+    | @catchOk _ _ _ result progress qr _ _ caught caughtRun =>
+      obtain ⟨childPhys, childNames, sameNodes, sameLevels, _, _, _, _, _, _⟩ :=
+        terms_fork_leased_phys_frame act.termsPhys act.termNames act.freeTailEmpty fork
+      have childFork := (forkTerms_cells act.termsPhys childPhys sameNodes sameLevels).trans ⟨act.termsEq, hact.2⟩
+      have envLen : arenaLen batch.env.names = arenaLen s₀.env.names := by
+        rw [← arenaVals_length act.batchEnvKeys.tables.1, ← arenaVals_length core.keys.tables.1,
+          act.batchEnvSnap.2.2.1]
+      have curLen : arenaLen s.env.names = arenaLen s₀.env.names := by
+        rw [← arenaVals_length act.keys.tables.1, ← arenaVals_length core.keys.tables.1, act.namesEq.1]
+      have childBatchNames : TermNamesIn child batch.env.names :=
+        ⟨fun i u hu => by rw [envLen, ← curLen]; exact childNames.levels i u hu,
+          fun i n hn => by rw [envLen, ← curLen]; exact childNames.nodes i n hn⟩
+      have envBatchNames : EnvNamesIn g.rows (arenaLen batch.env.names) := by
+        rw [envLen, ← curLen]
+        exact act.envNames
+      have physInBatch : StorePhysOK store child.scope batch.env.names := by
+        apply storePhys_at_fork (h := ?_) childFork
+        apply storePhysOK_mono core.terms.store.terms.store core.terms.store.terms.store
+          core.keys.tables.1 act.batchEnvKeys.tables.1 poolPhys (Layered.Check.TermsPrefix.refl _)
+        exact ⟨by rw [act.batchEnvSnap.2.2.1], by rw [act.batchEnvSnap.2.2.2]⟩
+      have jobsSub : ∀ j ∈ batch.jobs.val, j ∈ s₀.jobs.val := by rw [act.batchJobs]; exact fun _ h => h
+      have jobChecks : ∀ j ∈ batch.jobs.val, ContextNamesIn j.context batch.env.names ∧
+          DeclNamesIn (arenaLen batch.env.names) j.decl ∧ j.decl.ty.val < termLen child.scope ∧
+          ∀ v, j.value = some v → v.val < termLen child.scope := by
+        intro j hj
+        have member := jobsSub j hj
+        have job := act.preRep.2.2.2.2.2.2.jobs j member
+        have ctx := queued_context_names_in act.preRep.2.2.2.2.2.2 member
+        rcases ctx with ⟨slots, known⟩
+        refine ⟨⟨fun o ho n hn => by rw [envLen]; exact slots o ho n hn, ?_⟩,
+          envBatchNames _ _ job.row, ?_, ?_⟩
+        · unfold KnownNamesIn at known ⊢
+          rwa [envLen]
+        · obtain ⟨_, den, _⟩ := job.closed.1
+          rw [childFork.1.2.2.1]
+          exact rawTermDenotes_lt core.terms.store.terms.store den
+        · intro v hv
+          obtain ⟨_, den, _⟩ := job.closed.2 v (by simp [hv])
+          rw [childFork.1.2.2.1]
+          exact rawTermDenotes_lt core.terms.store.terms.store den
+      have replay := recheck_run_phys_frameP (hrep := act.preRep) (hjobsSub := jobsSub) (ht := childPhys)
+        childBatchNames childFork act.batchEnvRows envBatchNames act.batchEnvKeys act.batchEnvSnap
+        physInBatch storePool checkpoint jobChecks (Leap.Host.PureRun.SimpleReplies.allLegal caught)
+        (bodyAt_of caughtRun)
+      obtain ⟨physical, pooled, diagnostics⟩ := replay
+      obtain ⟨stores, push, tail⟩ := bind_eq_ok tail
+      obtain ⟨err, map, tail⟩ := bind_eq_ok tail
+      obtain ⟨terms, retire, tail⟩ := bind_eq_ok tail
+      have restored := terms_retire_after_fork fork retire
+      subst terms
+      cases Result.ok_injective tail
+      refine ⟨⟨{ act with pool := ?_ }, hact.2⟩, ?_⟩
+      · intro st mem
+        rw [Layered.Check.vec_push_val push, List.mem_append] at mem
+        rcases mem with mem | mem
+        · exact remaining st mem
+        · have eq := List.mem_singleton.mp mem
+          subst st
+          refine ⟨pooled, storePhysOK_mono core.terms.store.terms.store core.terms.store.terms.store
+            act.batchEnvKeys.tables.1 core.keys.tables.1 physical (Layered.Check.TermsPrefix.refl _) ?_⟩
+          exact ⟨by rw [act.batchEnvSnap.2.2.1], by rw [act.batchEnvSnap.2.2.2]⟩
+      · intro e he
+        cases found : result.1 with
+        | none =>
+          rw [found] at map
+          change Result.ok none = .ok oerr at map
+          have impossible := (Result.ok_injective map).trans he
+          cases impossible
+        | some pair =>
+          rcases pair with ⟨idx, diag⟩
+          rw [found] at map
+          unfold Aeneas.Std.core.option.Option.map at map
+          change Std.bind (Result.ok diag) (fun d => Result.ok (some d)) = .ok oerr at map
+          rw [bind_ok] at map
+          have eq := Option.some.inj ((Result.ok_injective map).trans he)
+          subst e
+          exact diagnostics idx diag found
+    | catchErr =>
+      obtain ⟨err, plain, tail⟩ := bind_eq_ok tail
+      obtain ⟨terms, retire, tail⟩ := bind_eq_ok tail
+      have restored := terms_retire_after_fork fork retire
+      subst terms
+      cases Result.ok_injective tail
+      refine ⟨⟨{ act with pool := remaining }, hact.2⟩, ?_⟩
+      intro e he
+      cases Option.some.inj he
+      have storage : errorStorage err = none := error_str_fact s₀.t plain
+      simp [ErrorPhysOK, storage]
+
+/-- rep §4, frame §4, plan §4 row 5: Dispatch records each handle and its work with `WorkRunsOK` in the reply state. -/
+theorem dispatch_batch_phys_frameP
+    {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
+    {s₀ s' : parse.Input}
+    {k : Model.K}
+    {g : RepGhost}
+    {ctr : Nat}
+    {storeBudget : Usize × Usize}
+    {useNsLex : Bool}
+    {r : core.result.Result (alloc.vec.Vec parse.Dispatched × parse.Batch)
+      (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s₀ k g ctr)
+    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_batch { s₀ with transaction_failed := true } storeBudget useNsLex) used rest (r, s')) :
+    ArenasExtend s₀ s' ∧ ArenasExtend s' s₀ ∧
+    s'.transaction_failed = true ∧
+    (∀ dispatched batch, r = .Ok (dispatched, batch) →
+      BatchActiveP s₀ k g ctr batch s' dispatched.val.length ∧
+      ∀ d ∈ dispatched.val, (∃ work, (d.handle, work) ∈ σ'.handles) ∧
+        ∀ work, (d.handle, work) ∈ σ'.handles → WorkRunsOK o s₀ g.rows batch work) ∧
+    (∀ err, r = .Err err →
+      IndFailCore s₀ k g ctr { s' with transaction_failed := false }) := by
+  sorry
 private theorem BatchActiveP.retire_store
     {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr n : Nat} {batch : parse.Batch}
     {t' : term.Terms} {lease : term.TermsLease} {stores : alloc.vec.Vec nbe.Store}
