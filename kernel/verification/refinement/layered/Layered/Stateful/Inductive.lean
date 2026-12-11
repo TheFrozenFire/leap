@@ -2353,6 +2353,7 @@ theorem inductive_unsafe_block_body_sim {reply : env.Environment → DeclMapRepl
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
     (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hunsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = false)
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
@@ -2982,6 +2983,113 @@ theorem inductive_add_typed_eq_deviceReply
     addTypedReply deviceReply input block = inductive.add_typed input block := by
   sorry
 
+/-! ### `add_typed`, top down (`stateful-layer-m3-inductive.md` §1.1, §1.6, §2, paper-repin) -/
+
+/-- m3-inductive §1.1 and §2.2 S0 input lowering: `add_typed`'s loop validates every former and constructor
+signature by `into_decl`, `block_header` allocates the shared universe parameters, and `ordered_ctors` orders the
+constructors. Either the call is refused with the failed core, or it reaches `check_block` on lowered inputs that
+are well formed, whose constructors carry no identity (`into_decl`), with `Rep` kept across the level allocation;
+on acceptance the lowered inputs denote the submitted block (S0 `reserve_names` makes the former names distinct, so
+the lowering order matches the submitted lists). -/
+theorem add_typed_reply_lower {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {block : declaration.InductiveBlock} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hcall : addTypedReply reply s block = .ok (r, s')) :
+    (∃ err, r = .Err err ∧ IndFailCore s k g ctr s') ∨
+    ∃ (s₁ : parse.Input) (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
+      (header : inductive.BlockHeader) (b : Model.BlockDecl),
+      ArenasExtend s s₁ ∧ Rep s₁ k g ctr ∧
+      BlockInputsWF s₁ inds.val ctors.val ∧ BlockHeaderWF s₁ header ∧
+      (∀ c ∈ ctors.val, c.d.identity = none) ∧
+      (r = .Ok () → DenotesInductiveBlock s block b ∧ DenotesBlockInputs s₁ inds.val ctors.val header b) ∧
+      checkBlockReply reply s₁ inds ctors header .Generated = .ok (r, s') := by
+  sorry
+
+/-- m3-inductive §1.6: a represented input reached by arena growth from `s₀` satisfies the failed core relative
+to `s₀`. -/
+theorem IndFailCore.of_rep_extend {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hext : ArenasExtend s₀ s) (hrep : Rep s k g ctr) : IndFailCore s₀ k g ctr s := by
+  sorry
+
+/-- m3-inductive §2.1–2.5 (stages S0–S7 / N1–N6 of §2.2 under the intra-call invariant of §2.4): an accepted run
+on a safe block gives the installed rows `rs`, the entry spellings `sp` fixed at S0 (resolved before any row of the
+block, with the reverse coverage `add_typed_refs_in_cone` needs), the witness `syn` of §2.1 with `BlockLayoutPos`,
+freshness and reserved-name admissibility, the `BlockEv` fields at every host of a reference-closed cone (§2.5), the
+cone property of the installed rows (§2.9, from the run's own footprint), arena growth and `Rep` of the state
+extended by the checked entry. -/
+theorem check_block_reply_safe_run {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {b : Model.BlockDecl}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
+    (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
+    (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
+    ∃ (rs : List Model.Row) (sp : List Model.Name) (syn : Model.BlockSyn b) (g' : RepGhost),
+      sp ⊆ Model.spelledNames ∧
+      (∀ nm, nm ∈ Model.spelledNames → (∃ r ∈ Model.logical k.entries, r.name = nm) → nm ∈ sp) ∧
+      Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs ∧
+      (∀ r ∈ rs, Model.ReservedOK (Model.logical k.entries) r) ∧
+      Model.BlockLayoutPos (Model.logical k.entries) b syn rs ∧
+      (Model.RowRefsClosed (Model.cone sp k.entries (.inductive b.params b.types) rs) →
+        ∀ (P : Model.Pred) (ν : Model.Renaming),
+        Model.Hosts P ν (Model.cone sp k.entries (.inductive b.params b.types) rs) → Model.RecStable ν rs →
+        (∀ r ∈ rs, (r.rename ν).name ∉ P.rows.map (·.name)) →
+        Nonempty (Model.BlockEv P (b.rename ν)
+          ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν))) ∧
+      Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
+      ArenasExtend s s' ∧
+      Rep s' { k with entries := k.entries ++ [⟨(.inductive b.params b.types), rs, true, sp⟩] } g' ctr := by
+  sorry
+
+/-- m3-inductive §2.5 with m1c (`BlockRows`, `BlockCheckEv`, `blockLayoutPos_hosts`): freshness, reserved-name
+admissibility and the layout of a safe block give `RowsOf`; the layout carried to each host and the `BlockEv` there
+give `Checks`. -/
+theorem safe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {syn : Model.BlockSyn b}
+    {rs : List Model.Row} {sp : List Model.Name}
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hfresh : Model.BlockFresh (Model.logical k.entries) (Model.flaggedNames k.entries) rs)
+    (hres : ∀ r ∈ rs, Model.ReservedOK (Model.logical k.entries) r)
+    (hpos : Model.BlockLayoutPos (Model.logical k.entries) b syn rs)
+    (hev : (Model.RowRefsClosed (Model.cone sp k.entries (.inductive b.params b.types) rs) →
+        ∀ (P : Model.Pred) (ν : Model.Renaming),
+        Model.Hosts P ν (Model.cone sp k.entries (.inductive b.params b.types) rs) → Model.RecStable ν rs →
+        (∀ r ∈ rs, (r.rename ν).name ∉ P.rows.map (·.name)) →
+        Nonempty (Model.BlockEv P (b.rename ν)
+          ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν)))) :
+    Model.RowsOf k.entries (.inductive b.params b.types) rs ∧ Model.Checks sp k.entries (.inductive b.params b.types) rs := by
+  sorry
+
+/-- m3-inductive §2.6: an accepted `check_block` on a safe block (every former and constructor safe) runs the
+stages S0–S7 (flat route) or S0, S1, N1–N6, S7 (nested route) of §2.2 under the intra-call invariant of §2.4, and
+the witness of §2.1 gives `BlockRows` and `BlockCheckEv`: the installed rows `rs` satisfy `RowsOf`, `Checks` at a
+spelled list, and `RefsInCone` (§2.9), and `Rep` holds of the extended model state. -/
+theorem check_block_reply_safe_ok {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {b : Model.BlockDecl}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
+    (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
+    (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
+    ∃ rs sp g',
+      sp ⊆ Model.spelledNames ∧
+      Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
+      Model.Checks sp k.entries (.inductive b.params b.types) rs ∧
+      Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
+      ArenasExtend s s' ∧
+      Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
+  obtain ⟨rs, sp, syn, g', hsp, -, hfresh, hres, hpos, hev, hcone, hext, hrep'⟩ :=
+    check_block_reply_safe_run hrep hinv hwf hhdr hden hidC hsafe hreply hrun
+  obtain ⟨hrows, hchecks⟩ := safe_block_rows_checks hsafe hfresh hres hpos hev
+  exact ⟨rs, sp, g', hsp, hrows, hchecks, hcone, hext, hrep'⟩
+
 /-- Body-level §1 ↔ §2 contract on acceptance (both `Arc::get_mut` branches of `save_decls`):
 `addTypedReply` validates all type and constructor handles via `into_decl`, installs `rs`,
 establishes `DenotesInductiveBlock`, `RowsOf`, `Checks` at `sp ⊆ spelledNames`, and `RefsInCone` on
@@ -3004,7 +3112,17 @@ theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
         Model.RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
       ArenasExtend s s' ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
-  sorry
+  rcases add_typed_reply_lower hrep hrun with ⟨err, h, -⟩ | ⟨s₁, inds, ctors, header, b, hext, hrep₁, hwf, hhdr,
+      hidC, hdens, hcb⟩
+  · cases h
+  · obtain ⟨hdenB, hden⟩ := hdens rfl
+    cases hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag))
+    · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hext', hrep'⟩ :=
+        inductive_unsafe_block_body_sim hrep₁ hinv hwf hhdr hden hidC hsafe hreply hcb
+      exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, (fun h => by rw [hsafe] at h; cases h), hext.trans hext', hrep'⟩
+    · obtain ⟨rs, sp, g', hsp, hrows, hchecks, hcone, hext', hrep'⟩ :=
+        check_block_reply_safe_ok hrep₁ hinv hwf hhdr hden hidC hsafe hreply hcb
+      exact ⟨b, sp, rs, g', hdenB, hsp, hrows, hchecks, fun _ => hcone, hext.trans hext', hrep'⟩
 
 /-- Body-level §1 ↔ §2 contract on refusal (both `Arc::get_mut` branches of `save_decls`): every
 error exit from `addTypedReply` (including unknown handles refused inside `into_decl`) preserves
@@ -3017,7 +3135,10 @@ theorem inductive_add_typed_body_err {reply : env.Environment → DeclMapReply}
     (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
     (hrun : addTypedReply reply s block = .ok (.Err err, s')) :
     IndFailCore s k g ctr s' := by
-  sorry
+  rcases add_typed_reply_lower hrep hrun with ⟨err', -, hcore⟩ | ⟨s₁, inds, ctors, header, b, hext, hrep₁, hwf, hhdr,
+      -, -, hcb⟩
+  · exact hcore
+  · exact (inductive_check_block_body_frame (IndFailCore.of_rep_extend hext hrep₁) hwf hhdr hreply hcb).2
 
 /-- Source-level corollary of `inductive_add_typed_body_ok` at `deviceReply`. -/
 theorem inductive_add_typed_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -3290,14 +3411,48 @@ theorem declare_reply_entry {reply : env.Environment → DeclMapReply}
       declareAndThenReply reply r1 (fresh, names, s, raw) = .ok (result, c) ∧
       (parse.views.Input.in_module c.2.2.1 = .ok false →
         parse.transaction.Input.transaction_result c.2.2.1 result = .ok (r, s')) := by
-  sorry
+  have live : parse.transaction.Input.transaction_ready s = .ok (.Ok ()) := by
+    simp [parse.transaction.Input.transaction_ready, hrep.1]
+  have noRoot : parse.Input.is_root s = .ok false :=
+    congrArg Result.ok hrep.2.2.2.2.1.views.root
+  unfold declareReply at hcall
+  rw [live, bind_ok] at hcall
+  obtain ⟨⟨names, types⟩, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨iterator, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨taken, _⟩, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  simp only [noRoot, bind_ok, Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨screened, screen, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨⟨result, c⟩, dispatched, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  refine ⟨names, _, screened, result, c, screen, dispatched, ?_⟩
+  intro noModule
+  rcases c with ⟨flag, returnedNames, state, declaration⟩
+  change parse.views.Input.in_module state = Result.ok false at noModule
+  change
+    (do
+      let success ← core.result.Result.is_ok result
+      if success then
+        if ¬ taken then
+          let inModule ← parse.views.Input.in_module state
+          if inModule then
+            let registered ← parse.views.Input.register_installed state (alloc.vec.Vec.deref names)
+              (alloc.vec.Vec.deref types)
+            parse.transaction.Input.transaction_result registered result
+          else parse.transaction.Input.transaction_result state result
+        else parse.transaction.Input.transaction_result state result
+      else parse.transaction.Input.transaction_result state result) = Result.ok (r, s') at hcall
+  cases result <;> simpa [core.result.Result.is_ok, bind_ok, noModule] using hcall
 
 /-- m3-inductive §1.2 step 3 after the inner run: an input that is represented, or that satisfies the failed core,
 has idle views (`RepMarks.views`), so it is not in a module and `register_installed` is bypassed. -/
 theorem in_module_false {s₀ s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (h : (∃ k' g', Rep s₁ k' g' ctr) ∨ IndFailCore s₀ k g ctr s₁) :
     parse.views.Input.in_module s₁ = .ok false := by
-  sorry
+  have idle : s₁.views.current = none := by
+    rcases h with ⟨_, _, rep⟩ | core
+    · exact rep.2.2.2.2.1.views.current
+    · obtain ⟨_, _, _, _, _, marks, _⟩ := core
+      exact marks.views.current
+  simp [parse.views.Input.in_module, idle, core.option.Option.is_some]
 
 /-- m3-inductive §1.2 steps 4–6: after the copy-name screen, either the call is refused with the input
 unchanged (the screen or the dependency-visibility check fails), or the run is `declare_inner`. -/
@@ -3307,24 +3462,81 @@ theorem declare_and_then_reply_cases {reply : env.Environment → DeclMapReply}
     {c : declaration.Input.declare.closure_1}
     (hcall : declareAndThenReply reply r1 (fresh, names, s, raw) = .ok (result, c)) :
     (∃ err, result = .Err err ∧ c.2.2.1 = s) ∨ declareInnerReply reply s raw = .ok (result, c.2.2.1) := by
-  sorry
+  unfold declareAndThenReply at hcall
+  obtain ⟨⟨value, early, state⟩, chosen, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  let output : core.result.Result Unit (error_ast.Error error.Diagnostic) × declaration.Input.declare.closure_1 :=
+    (value, fresh, names, state, raw)
+  have returned : Result.ok output = Result.ok (result, c) := by
+    simp only [uncurry_apply_pair, ite_self] at hcall
+    exact hcall
+  have resultEq := Prod.mk.inj (Result.ok_injective returned)
+  have stateEq : c.2.2.1 = state :=
+    congrArg (fun output : declaration.Input.declare.closure_1 => output.2.2.1) resultEq.2.symm
+  rw [← resultEq.1, stateEq]
+  cases r1 with
+  | Err err =>
+    cases Result.ok_injective chosen
+    exact .inl ⟨err, rfl, rfl⟩
+  | Ok u =>
+    obtain ⟨⟨answer, innerState⟩, run, chosen⟩ := Leap.Refinement.Fixpoint.bind_eq_ok chosen
+    have answerEq : answer = value := congrArg Prod.fst (Result.ok_injective chosen)
+    have inputEq : innerState.2.2.1 = state :=
+      congrArg (fun output : _ × Bool × parse.Input => output.2.2) (Result.ok_injective chosen)
+    rw [← answerEq, ← inputEq]
+    rcases innerState with ⟨returnedFresh, returnedNames, input, returnedDecl⟩
+    unfold declareClosure1Reply at run
+    by_cases hFresh : fresh = true
+    · simp only [hFresh] at run
+      obtain ⟨⟨answer, input⟩, inner, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+      cases Result.ok_injective run
+      exact .inr inner
+    · simp only [hFresh] at run
+      obtain ⟨vis, tested, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+      cases vis with
+      | inl refusal =>
+        obtain ⟨err, rfl⟩ := Session.declare_visibility_loop_err names s 0#usize refusal tested
+        cases Result.ok_injective run
+        exact .inl ⟨err, rfl, rfl⟩
+      | inr _ =>
+        obtain ⟨⟨answer, input⟩, inner, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+        cases Result.ok_injective run
+        exact .inr inner
 
 /-- m3-inductive §1.2 step 4: an input that has not been mutated satisfies the failed core. -/
 theorem IndFailCore.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hrep : Rep s k g ctr) : IndFailCore s k g ctr s := by
-  sorry
+  obtain ⟨unfailed, _, phys, rows, marks, caches, _⟩ := hrep
+  refine ⟨unfailed, ArenasExtend.refl s, g.rows, phys.core, rows.complete, ?_, ?_⟩
+  · cases g
+    exact marks
+  · exact ⟨caches.baseHolder, caches.constant⟩
 
 /-- m3-inductive §1.1 (`IndFailCore`): `transaction_result` on a refusal sets `transaction_failed`, which turns
 the failed core into `RepFailed` of the poisoned model state. -/
 theorem repFailed_of_indFailCore {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (h : IndFailCore s₀ k g ctr s) :
     ∃ g', RepFailed { s with transaction_failed := true } { k with failed := true } g' ctr := by
+  obtain ⟨_, _, rows, phys, forward, marks, caches⟩ := h
+  refine ⟨{ g with rows }, rfl, rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩⟩
+  · cases phys
+    constructor <;> assumption
+  · intro row member
+    obtain ⟨n, raw, present, denotes⟩ := forward row member
+    have extend : ArenasExtend s { s with transaction_failed := true } := ArenasExtend.refl s
+    exact ⟨n, raw, present, denotes.mono extend⟩
+  · refine { marks with views := marks.views.congr rfl rfl, model := ?_ }
+    cases marks.model
+    constructor <;> assumption
+
+/-- `ArenasExtend` is transitive: each of its prefix and cell-extension clauses is. -/
+theorem ArenasExtend.trans {s₀ s₁ s₂ : parse.Input} (h₁ : ArenasExtend s₀ s₁) (h₂ : ArenasExtend s₁ s₂) :
+    ArenasExtend s₀ s₂ := by
   sorry
 
 /-- `ArenasExtend` reads only the arenas, which setting `transaction_failed` leaves alone. -/
 theorem ArenasExtend.failOn {s s' : parse.Input} (h : ArenasExtend s s') :
     ArenasExtend s { s' with transaction_failed := true } := by
-  sorry
+  exact h
 
 /-- m3-inductive §1.2 step 7 for the installed kinds (m1a §6.2–6.3): `install` installs the denoted row, checked
 now (`Immediate`) or deferred, or is refused with the failed core. -/
@@ -3363,7 +3575,24 @@ theorem declare_axiom_arm_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  unfold declareInnerReply at hcall
+  rw [hid, bind_ok] at hcall
+  simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨signatureResult, intoDecl, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases signatureResult with
+  | Err err =>
+    cases Result.ok_injective hcall
+    exact ⟨ArenasExtend.refl _, (fun impossible => by cases impossible), fun _ _ => IndFailCore.of_rep hrep⟩
+  | Ok row =>
+    obtain ⟨signature, rawSig, rowSig, nodup, kindEq, unsafeEq, partialEq, identityEq⟩ :=
+      into_decl_denotes hrep.2.2.1.core intoDecl
+    let d := Model.Decl.axiom signature u
+    have denotes : DenotesInstallInput s row none false d := ⟨rowSig, nodup, kindEq, unsafeEq, partialEq, identityEq, rfl, rfl⟩
+    obtain ⟨extension, accepted, refused⟩ := declare_install_sim (fp := false) hrep hinv denotes
+      (fun impossible => by cases impossible) (by intro _ _ impossible; simp [d] at impossible) hcall
+    refine ⟨extension, fun success => ?_, refused⟩
+    obtain ⟨k', g', step, rep⟩ := accepted success
+    exact ⟨d, k', g', ⟨rawSig, rfl⟩, (by intro _ _ impossible; simp [d] at impossible), step, rep⟩
 
 /-- m1a §6.2–6.3, m3-inductive §1.2 step 7: a definition's value is validated (`valid_expr_denotes`), its signature by `into_decl`, and the row is installed (`declare_install_sim`). -/
 theorem declare_definition_arm_sim {reply : env.Environment → DeclMapReply}
@@ -3379,7 +3608,50 @@ theorem declare_definition_arm_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  unfold declareInnerReply at hcall
+  rw [hid, bind_ok] at hcall
+  simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨valueResult, validValue, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases valueResult with
+  | Err err =>
+    cases Result.ok_injective hcall
+    exact ⟨ArenasExtend.refl _, (fun impossible => by cases impossible), fun _ _ => IndFailCore.of_rep hrep⟩
+  | Ok checked =>
+    cases checked
+    have dispatch :
+        (∃ err, result = .Err err ∧ s₁ = s) ∨
+          ∃ row, sig.into_decl s (.Definition v h) (safetyOfRaw sf == .unsafe) (safetyOfRaw sf == .partial) =
+            Result.ok (.Ok row) ∧ parse.Input.install s row (some v) false false = Result.ok (result, s₁) := by
+      cases sf <;> simp only [bind_ok] at hcall
+      all_goals
+        obtain ⟨signatureResult, intoDecl, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+        cases signatureResult with
+        | Err err =>
+          cases Result.ok_injective hcall
+          exact .inl ⟨err, rfl, rfl⟩
+        | Ok row =>
+          refine .inr ⟨row, ?_, hcall⟩
+          simpa only [
+            show (safetyOfRaw .Safe == .unsafe) = false by decide,
+            show (safetyOfRaw .Safe == .partial) = false by decide,
+            show (safetyOfRaw .Unsafe == .unsafe) = true by decide,
+            show (safetyOfRaw .Unsafe == .partial) = false by decide,
+            show (safetyOfRaw .Partial == .unsafe) = false by decide,
+            show (safetyOfRaw .Partial == .partial) = true by decide] using intoDecl
+    rcases dispatch with ⟨err, rfl, rfl⟩ | ⟨row, intoDecl, installed⟩
+    · exact ⟨ArenasExtend.refl _, (fun impossible => by cases impossible), fun _ _ => IndFailCore.of_rep hrep⟩
+    · obtain ⟨body, bodyRead⟩ := valid_expr_denotes hrep.2.2.1.core validValue
+      obtain ⟨signature, rawSig, rowSig, nodup, kindEq, unsafeEq, partialEq, identityEq⟩ :=
+        into_decl_denotes hrep.2.2.1.core intoDecl
+      let d := Model.Decl.definition signature body (hintsOfRaw h) (safetyOfRaw sf)
+      have denotes : DenotesInstallInput s row (some v) false d :=
+        ⟨v, h, rowSig, nodup, bodyRead, rfl, kindEq, unsafeEq, partialEq, identityEq, rfl, rfl⟩
+      obtain ⟨extension, accepted, refused⟩ := declare_install_sim hrep hinv denotes
+        (fun impossible => by cases impossible) (by intro _ _ impossible; simp [d] at impossible) installed
+      refine ⟨extension, fun success => ?_, refused⟩
+      obtain ⟨k', g', step, rep⟩ := accepted success
+      exact ⟨d, k', g', ⟨rawSig, bodyRead, rfl, rfl⟩,
+        (by intro _ _ impossible; simp [d] at impossible), step, rep⟩
 
 /-- m1a §6.2–6.3, m3-inductive §1.2 step 7: a theorem's value is validated, its signature by `into_decl`, and `typed_theorem` installs it deferred (`declare_install_sim`). -/
 theorem declare_theorem_arm_sim {reply : env.Environment → DeclMapReply}
@@ -3395,7 +3667,32 @@ theorem declare_theorem_arm_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  unfold declareInnerReply at hcall
+  rw [hid, bind_ok] at hcall
+  simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨valueResult, validValue, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases valueResult with
+  | Err err =>
+    cases Result.ok_injective hcall
+    exact ⟨ArenasExtend.refl _, (fun impossible => by cases impossible), fun _ _ => IndFailCore.of_rep hrep⟩
+  | Ok checked =>
+    cases checked
+    obtain ⟨signatureResult, intoDecl, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases signatureResult with
+    | Err err =>
+      cases Result.ok_injective hcall
+      exact ⟨ArenasExtend.refl _, (fun impossible => by cases impossible), fun _ _ => IndFailCore.of_rep hrep⟩
+    | Ok row =>
+      obtain ⟨body, bodyRead⟩ := valid_expr_denotes hrep.2.2.1.core validValue
+      obtain ⟨signature, rawSig, rowSig, nodup, kindEq, unsafeEq, partialEq, identityEq⟩ :=
+        into_decl_denotes hrep.2.2.1.core intoDecl
+      let d := Model.Decl.theorem signature body
+      have denotes : DenotesInstallInput s row (some v) true d := ⟨v, rowSig, nodup, bodyRead, kindEq, unsafeEq, partialEq, identityEq, rfl, rfl⟩
+      obtain ⟨extension, accepted, refused⟩ := declare_install_sim (fp := true) hrep hinv denotes
+        (fun _ => rfl) (by intro _ _ impossible; simp [d] at impossible) hcall
+      refine ⟨extension, fun success => ?_, refused⟩
+      obtain ⟨k', g', step, rep⟩ := accepted success
+      exact ⟨d, k', g', ⟨rawSig, bodyRead⟩, (by intro _ _ impossible; simp [d] at impossible), step, rep⟩
 
 /-- m1a §6.2–6.3, m3-inductive §1.2 step 7: an opaque's value is validated, its signature by `into_decl`, and the row is installed (`declare_install_sim`). -/
 theorem declare_opaque_arm_sim {reply : env.Environment → DeclMapReply}
@@ -3411,7 +3708,32 @@ theorem declare_opaque_arm_sim {reply : env.Environment → DeclMapReply}
         (∀ sig qk, d = .quotient sig qk → sig.name = Model.quotName qk) ∧
         Model.Step k (.declare d) .ok k' ∧ Rep s₁ k' g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
-  sorry
+  unfold declareInnerReply at hcall
+  rw [hid, bind_ok] at hcall
+  simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+  obtain ⟨valueResult, validValue, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases valueResult with
+  | Err err =>
+    cases Result.ok_injective hcall
+    exact ⟨ArenasExtend.refl _, (fun impossible => by cases impossible), fun _ _ => IndFailCore.of_rep hrep⟩
+  | Ok checked =>
+    cases checked
+    obtain ⟨signatureResult, intoDecl, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases signatureResult with
+    | Err err =>
+      cases Result.ok_injective hcall
+      exact ⟨ArenasExtend.refl _, (fun impossible => by cases impossible), fun _ _ => IndFailCore.of_rep hrep⟩
+    | Ok row =>
+      obtain ⟨body, bodyRead⟩ := valid_expr_denotes hrep.2.2.1.core validValue
+      obtain ⟨signature, rawSig, rowSig, nodup, kindEq, unsafeEq, partialEq, identityEq⟩ :=
+        into_decl_denotes hrep.2.2.1.core intoDecl
+      let d := Model.Decl.opaque signature body u
+      have denotes : DenotesInstallInput s row (some v) false d := ⟨v, rowSig, nodup, bodyRead, kindEq, unsafeEq, partialEq, identityEq, rfl, rfl⟩
+      obtain ⟨extension, accepted, refused⟩ := declare_install_sim (fp := false) hrep hinv denotes
+        (fun impossible => by cases impossible) (by intro _ _ impossible; simp [d] at impossible) hcall
+      refine ⟨extension, fun success => ?_, refused⟩
+      obtain ⟨k', g', step, rep⟩ := accepted success
+      exact ⟨d, k', g', ⟨rawSig, bodyRead, rfl⟩, (by intro _ _ impossible; simp [d] at impossible), step, rep⟩
 
 /-- m1a §6.4, m3-inductive §1.2 step 7: a quotient's signature is validated by `into_decl`, `quotient::declare` installs it (`quotient_declare_sim`, which needs `hstdQuot`), and `finish_package` closes the package (`finish_package_frame`). -/
 theorem declare_quotient_arm_sim {reply : env.Environment → DeclMapReply}
