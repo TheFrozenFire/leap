@@ -34,4 +34,74 @@ theorem nbe.View.name_src {self : nbe.View} {n : U32} (hw : ArenaWF self.env.nam
   rw [hc', bind_ok]
   exact (body_lift_ok h).1
 
+/-- `nbe.View.identity_levels_loop` zips a view's parameter list against the levels it names. -/
+theorem nbe.View.identity_levels_loop_src {s : nbe.Store} (hw : ArenaWF s.u.levels)
+    {own : Option InputId}
+    {iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter U32) (core.slice.iter.Iter U32)}
+    {q rest : Cursor pureSignature} {w : Unit ⊕ Unit}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.identity_levels_loop iter s).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.identity_levels_loop iter s).entry q = ok (w, rest)) :
+    nbe.View.identity_levels_loop iter s = ok w := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.identity_levels_loop.eq_body] at h
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (p : core.iter.adapters.zip.Zip (core.slice.iter.Iter U32) (core.slice.iter.Iter U32) × nbe.Store)
+      (q : Cursor pureSignature) (w : Unit ⊕ Unit) _ => p.2 = s →
+      AllReplies (LegalReply pureClosures own) q →
+      nbe.View.identity_levels_loop p.1 p.2 = ok w) _ ?_ () (iter, s) q w rest h rfl hq
+  intro _ ⟨it, s'⟩ callCore hcall q' w' mid' hrun hs hq'
+  dsimp only at hs hrun ⊢
+  subst hs
+  rw [nbe.View.identity_levels_loop]
+  obtain ⟨⟨o, it1⟩, hnext, hrun⟩ := bind_lift_ok hrun
+  rw [hnext, bind_ok]
+  cases o with
+  | none => exact (MBody.evalWith_lift_ok hrun).1
+  | some pr =>
+    obtain ⟨p1, l⟩ := pr
+    dsimp only at hrun
+    obtain ⟨i, hi, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨u, mid1, hu, hrun⟩ := bind_body_ok hrun
+    have hu' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        level_ast.Univ.Insts.Leap_kernelStoragePageRecord s'.u.levels i = ok u :=
+      arena_index_transfer .Univ hw.base hq' hu
+    obtain ⟨pre, hpre⟩ := body_prefix _ _ hu
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre ▸ hq')
+    obtain ⟨bv, hb, hrun⟩ := bind_lift_ok hrun
+    by_cases hbt : bv = true
+    · replace hrun := (evalWith_dite_pos hbt).symm.trans hrun
+      have hrec := hcall () (it1, s') _ _ _ (MBody.evalWith_call_ok hrun) rfl hq1
+      simp [hi, hu', hb, hbt]
+      exact hrec
+    · replace hrun := (evalWith_dite_neg hbt).symm.trans hrun
+      simp [hi, hu', hb, hbt]
+      exact Result.ok_injective (MBody.evalWith_lift_ok hrun).1
+
+/-- `nbe.View.identity_levels` checks a view's parameters against its levels. -/
+theorem nbe.View.identity_levels_src {vw : nbe.View} (hw : ArenaWF vw.s.u.levels)
+    {own : Option InputId} {params : Slice U32} {levels : nbe.List}
+    {q rest : Cursor pureSignature} {b : Bool}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.identity_levels vw params levels).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.identity_levels vw params levels).entry q = ok (b, rest)) :
+    nbe.View.identity_levels vw params levels = ok b := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.View.identity_levels.eq_body] at h
+  unfold nbe.View.identity_levels
+  obtain ⟨ls, hls, h⟩ := body_bind_lift_ok h
+  rw [hls, bind_ok]
+  dsimp only
+  by_cases hc : (params.len != ls.len) = true
+  · replace h := (body_dite_pos hc).symm.trans h
+    simp only [hc, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hc).symm.trans h
+    simp only [hc, ↓reduceIte, Bool.false_eq_true]
+    obtain ⟨i2, hi2, h⟩ := body_bind_lift_ok h
+    obtain ⟨it, hit, h⟩ := body_bind_lift_ok h
+    obtain ⟨r, mid, hl, h⟩ := body_bind_ok h
+    have hl' := nbe.View.identity_levels_loop_src hw hq hl
+    simp only [hi2, hit, hl', bind_ok]
+    cases r <;> exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
