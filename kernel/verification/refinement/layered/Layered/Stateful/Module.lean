@@ -2825,6 +2825,7 @@ certified `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k�
 into a fresh `parse.Input` satisfying `RepPacked s' g₀.rows`, `TermsCellsEq`, `NamesCellsEq`,
 `s'.transaction_failed = false`, `s'.transaction = none`, and `s'.jobs.val = []`. -/
 theorem from_image_sim (w64 : System.Platform.numBits = 64)
+    (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
     {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
     {k₀ : Model.KM} {g₀ : RepGhost} {ctr₀ : Nat} {bootstrap : List UInt8}
     {threads : NonZeroUsize}
@@ -2842,6 +2843,7 @@ record `r` on `Layered.Check.encodeReply r`, proves that a successful load verif
 sections and toolchain against the encoded bootstrap registry, and restores
 `RepM s' (k₀.loadBootstrap isRoot) g' 0`. -/
 theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
+    (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
     (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
     {s₀ s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost}
     {ctr₀ : Nat} {backing : Backing}
