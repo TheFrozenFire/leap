@@ -52,14 +52,14 @@ theorem ReaderBinds.replayed_cells_eq_after {H : Type} {inst : parse.artifact.Se
     artifactCells call.replayed = artifactCells after := by
   obtain ⟨_, _, effective, opened, mask, active⟩ := call.opened_rows_registry arc mapErrOk table unmasked
   obtain ⟨declarations, trace, order, _, _⟩ := call.replayed_rows opened
-  obtain ⟨_, inactive, jobs, pending, batch, _, _, _⟩ :=
+  obtain ⟨_, inactive, jobs, _, _, _⟩ :=
     call.close_payload_rows arc mapErrOk opened mask active trace order
-  obtain ⟨replayJobs, replayPending, replayBatch⟩ := call.replay_idle arc mapErrOk table unmasked
+  have replayJobs := call.replay_idle arc mapErrOk table unmasked
   obtain ⟨flushed1, hFlush1, hT1, hKeys1⟩ := artifact_commit_cells_eq arc call.closeModule
-  have hIdle1 := flush_idle mapErr mapErrOk replayJobs replayPending replayBatch hFlush1
+  have hIdle1 := flush_idle mapErr replayJobs hFlush1
   let publishing := { call.closed with views := { call.closed.views with artifacts := call.publish.registry } }
   obtain ⟨flushed2, hFlush2, hT2, hKeys2⟩ := artifact_commit_cells_eq (before := publishing) arc call.publish.close
-  have hIdle2 := flush_idle mapErr mapErrOk (inp := publishing) jobs pending batch hFlush2
+  have hIdle2 := flush_idle mapErr (inp := publishing) jobs hFlush2
   have hT : after.t = call.replayed.t := hT2.trans (hIdle2.1.trans (hT1.trans hIdle1.1))
   have hKeys : after.env.name_keys = call.replayed.env.name_keys :=
     hKeys2.trans ((congrArg env.Environment.name_keys hIdle2.2.1).trans

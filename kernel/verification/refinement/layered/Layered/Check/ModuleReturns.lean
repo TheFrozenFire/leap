@@ -2,6 +2,9 @@ import LeapRefinement.EndStatement.ModuleGraph
 import Layered.Check.ModuleCommit
 import Layered.Check.ModuleDirectImports
 import Layered.Check.ModuleSectionWrites
+import Layered.Check.NativeFrame
+import Layered.Check.NativeVerdicts
+import Layered.Session.Names
 import Layered.Session.Spelling
 import Layered.Session.Flush
 import Layered.Session.TermBuilders
@@ -15,6 +18,10 @@ open Leap.EndStatement ModuleWire
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Session
 
 namespace Layered.Check.ModuleCodec
+
+/-- Pointwise extension of decoded term cells across a scope storage step. -/
+abbrev TermCellsExtends (a b : scope_backend.Storage) : Prop :=
+  ∀ slot value, termCell a slot = some value → termCell b slot = some value
 
 /-- The guarded commit runs the writer at the receiver and compound handle
 selected from the call's pre-state. -/
@@ -45,11 +52,11 @@ theorem module_arg_name_decodes {arg : ModuleArg} {module : parse.artifact.Modul
 /-- The captured name-arena invariant supplies UTF-8 at each structural
 name operand read by the writer. -/
 theorem name_texts_decode {environment : env.Environment}
-    (names : Layered.Session.NameKeysOK environment) : NameTextsDecode environment := by
+    (names : NameKeysOK environment) : NameTextsDecode environment := by
   intro source parent component read
   unfold env.Environment.name_key at read
   simp only [lift, bind_ok] at read
-  have found := Layered.Terms.arena_index_cell names.tables.2.1 read
+  have found := Layered.Check.index_cell_iff.mp read
   have index : (UScalar.cast .Usize source).val = source.val := by scalar_tac
   rw [index] at found
   exact names.utf8 _ _ _ found
@@ -73,7 +80,7 @@ theorem WriterBinds.decoderInputs_of_registry {H : Type} {inst : parse.artifact.
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
-    (names : Layered.Session.NameKeysOK call.closed.env) (registry : RegistryNamesDecode before)
+    (names : NameKeysOK call.closed.env) (registry : RegistryNamesDecode before)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (quotients : CanonicalQuotPayloads call.closed)
@@ -86,34 +93,6 @@ theorem WriterBinds.decoderInputs_of_registry {H : Type} {inst : parse.artifact.
   rw [call.inner_registry mapErrOk index] at selected
   exact registry index entry selected
 
-private theorem finish_success_frame {before after : parse.Input}
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
-    (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
-      Result.ok (.Ok (), t') → r = .Ok ())
-    (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
-    (inst : InstOK before.t) (names : FlushNameTablesOK before.env)
-    (call : parse.Input.finish before = Result.ok (.Ok (), after)) :
-    SettleFrame before after ∧ FlushNameTablesOK after.env := by
-  obtain ⟨mid, verdict, frame, nameTables, mapped, envAt, viewsAt, rootAt, fingerprintsAt⟩ :=
-    finish_pre arc store levels inst names call
-  obtain rfl := mapErrOk _ _ _ mapped
-  rw [mapErr _] at mapped
-  have termAt := (Prod.mk.inj (Result.ok_injective mapped)).2.symm
-  refine ⟨⟨viewsAt.trans frame.views, rootAt.trans frame.root, fingerprintsAt.trans frame.fingerprints,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
-  · rw [termAt]; exact frame.store
-  · rw [termAt]; exact frame.levels
-  · rw [termAt]; exact frame.inst
-  · rw [termAt]; exact frame.nodes
-  · rw [termAt]; exact frame.levelCells
-  · rw [termAt]; exact frame.map
-  · rw [envAt]; exact frame.env
-  · rw [envAt]; exact frame.cache
-  · rw [envAt]; exact frame.namesWF
-  · rw [envAt]; exact frame.keysWF
-  · rw [termAt]; exact frame.metaCells
-  · rw [envAt]; exact nameTables
-
 theorem flush_success_frame {before after : parse.Input}
     (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
@@ -122,18 +101,37 @@ theorem flush_success_frame {before after : parse.Input}
     (inst : InstOK before.t) (names : FlushNameTablesOK before.env)
     (call : parse.Input.flush before = Result.ok (.Ok (), after)) :
     SettleFrame before after := by
-  obtain ⟨_, _, _, _, _, _, _, _, first, second, finish₁, dispatch, finish₂⟩ := flush_ok mapErrOk call
-  obtain ⟨frame₁, names₁⟩ := finish_success_frame arc mapErr mapErrOk store levels inst names finish₁
-  rcases dispatch with ⟨_, rfl⟩ | ⟨_, budget, _, sent⟩
-  · exact frame₁.trans (finish_success_frame arc mapErr mapErrOk frame₁.store frame₁.levels frame₁.inst names₁ finish₂).1
-  · obtain ⟨frameS, namesS⟩ := submit_jobs_frame arc
-      (a := {first with transaction_failed := true}) (b := {second with transaction_failed := true})
-      frame₁.store frame₁.levels frame₁.inst names₁ sent
-    have combined : SettleFrame first second :=
-      ⟨frameS.views, frameS.root, frameS.fingerprints, frameS.store, frameS.levels, frameS.inst, frameS.nodes,
-        frameS.levelCells, frameS.map, frameS.env, frameS.cache, frameS.namesWF, frameS.keysWF, frameS.metaCells⟩
-    exact frame₁.trans (combined.trans
-      (finish_success_frame arc mapErr mapErrOk combined.store combined.levels combined.inst namesS finish₂).1)
+  obtain ⟨_, _, _, _, _, _, budgets, hcheck, _⟩ := flush_ok call
+  rcases check_queued_ok hcheck with ⟨_, rfl⟩ | ⟨_, _, dispatched, batch, inp1, inp2, hdisp, hset, rfl⟩
+  · exact SettleFrame.ofTerms names rfl rfl rfl rfl store levels inst
+      (fun _ => rfl) (fun _ => rfl) (Layered.Session.TermsBackingKept.refl _)
+  · obtain ⟨frameD, namesD⟩ := dispatch_batch_frame arc
+      (a := { before with transaction_failed := true }) store levels inst names hdisp
+    obtain ⟨mid, verdict, frameS, _, mapped, outEq⟩ :=
+      settle_batch_pre arc frameD.store frameD.levels frameD.inst namesD hset
+    obtain rfl := mapErrOk _ _ _ mapped
+    rw [mapErr] at mapped
+    have termAt : inp2.t = mid.t := (Prod.mk.inj (Result.ok_injective mapped)).2.symm
+    have hmid : inp2 = mid := by
+      rw [outEq, termAt]
+    have frameDS : SettleFrame { before with transaction_failed := true } mid := frameD.trans frameS
+    exact {
+      views := by simpa [hmid] using frameDS.views
+      root := by simpa [hmid] using frameDS.root
+      fingerprints := by simpa [hmid] using frameDS.fingerprints
+      store := by simpa [hmid] using frameDS.store
+      levels := by simpa [hmid] using frameDS.levels
+      inst := by simpa [hmid] using frameDS.inst
+      nodes := by simpa [hmid] using frameDS.nodes
+      levelCells := by simpa [hmid] using frameDS.levelCells
+      termsBacking := by simpa [hmid] using frameDS.termsBacking
+      env := by simpa [hmid] using frameDS.env
+      cache := by simpa [hmid] using frameDS.cache
+      compact := by simpa [hmid] using frameDS.compact
+      namesWF := by simpa [hmid] using frameDS.namesWF
+      keysWF := by simpa [hmid] using frameDS.keysWF
+      backing := by simpa [hmid] using frameDS.backing
+    }
 
 /-- The stores and structural names survive a checkpoint in an active or
 inactive module. Freezing preserves the cells used by earlier registry entries. -/
@@ -143,17 +141,17 @@ theorem checkpoint_physical {before after : parse.Input} {cp : parse.transaction
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
-    (memo : InstOK before.t) (names : Layered.Session.NameKeysOK before.env) :
+    (memo : InstOK before.t) (names : NameKeysOK before.env) :
     StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
       NameKeysOK after.env ∧ ArenaExtends before.t.u.levels after.t.u.levels ∧
-      TermArenasExtend before.t.scope after.t.scope := by
+      TermCellsExtends before.t.scope after.t.scope := by
   obtain ⟨_, flush, freeze, began, _⟩ := Layered.Check.input_checkpoint_frame call
   have frame := flush_success_frame arc mapErr mapErrOk store levels memo names.tables.flush flush
-  obtain ⟨storeAt, wf, instAt, nodeCells, _, levelCells, _⟩ :=
-    Layered.Check.terms_freeze_ok frame.store frame.levels frame.inst (fun _ _ _ h => arc _ _ _ h) freeze
-  have namesAt := names.agree frame.env frame.namesWF frame.keysWF
+  obtain ⟨storeAt, wf, instAt, nodeCells, levelCells, _⟩ :=
+    Layered.Check.terms_freeze_ok frame.store frame.levels frame.inst freeze
+  have namesAt := Layered.Session.NameKeysOK.agree names frame.env frame.namesWF frame.keysWF
   obtain ⟨agree, displays, keys⟩ := begin_env_agrees arc frame.namesWF frame.keysWF began
-  refine ⟨storeAt, wf, instAt, namesAt.agree agree displays keys, ?_, ?_⟩
+  refine ⟨storeAt, wf, instAt, Layered.Session.NameKeysOK.agree namesAt agree displays keys, ?_, ?_⟩
   · intro slot value found
     simpa only [levelCells, frame.levelCells] using found
   · intro slot value found
@@ -183,7 +181,7 @@ theorem WriterBinds.decoderInputs_of_ready {H : Type} {inst : parse.artifact.Sec
     unfold env.Environment.name_key at read
     simp only [lift, bind_ok] at read
     rw [keys] at read
-    have found := arena_index_cell frame.keysWF read
+    have found := Layered.Check.index_cell_iff.mp read
     have cast : (UScalar.cast .Usize source).val = source.val := by scalar_tac
     rw [cast, ← keys, cells] at found
     exact names.utf8 _ _ _ found
@@ -243,7 +241,7 @@ theorem WriterBinds.closed_universes {H : Type} {inst : parse.artifact.SectionHa
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (store : StoreOK before.t.u.levels before.t.scope) (levels : LevelArenaWF before.t.u.levels)
-    (memo : InstOK before.t) (names : Layered.Session.NameKeysOK before.env) (inputs : call.DecoderInputs) :
+    (memo : InstOK before.t) (names : NameKeysOK before.env) (inputs : call.DecoderInputs) :
     LevelArenaWF call.closed.t.u.levels ∧ ArenaExtends before.t.u.levels call.closed.t.u.levels ∧
       LocalUniversesOK call.closed.t.u.levels call.rows := by
   obtain ⟨settled, flush, termsAt⟩ := artifact_commit_terms call.closeModule
@@ -596,6 +594,7 @@ structure WriterEntryReady (input : parse.Input) : Prop where
   store : StoreOK input.t.u.levels input.t.scope
   levels : LevelArenaWF input.t.u.levels
   inst : InstOK input.t
+  compact : input.env.compact_name_intern = none
 
 theorem ArtifactsReady.reads_frame {before after : parse.Input} {rows : U32 → Option env.Decl}
     (ready : ArtifactsReady before) (entry : EnvRows before.env rows) (exit : EnvRows after.env rows)
@@ -622,16 +621,13 @@ theorem ArtifactsReady.rows_frame {before after : parse.Input} {rows : U32 → O
   exact ready.reads_frame entry exit (fun key => by rw [registry])
     (congrArg (fun fields => fields.1.val) views) (congrArg (fun fields => fields.2.2.2.val) views)
 
-private theorem WriterEntryReady.intern {before after : parse.Input} {key : env.NameKey} {nameKey : U32}
-    (ready : WriterEntryReady before) (main : KeyLive before.env key)
-    (intern : env.Environment.intern_name before.env key = Result.ok (nameKey, after.env))
-    (returned : after = { before with env := after.env }) : WriterEntryReady after := by
-  obtain ⟨rows, table⟩ := ready.rows
-  have kept := table.of_declsKept (intern_name_facts ready.names.tables intern).2.2
-  have views : after.views = before.views := by rw [returned]
-  have terms : after.t = before.t := by rw [returned]
-  exact ⟨⟨rows, kept⟩, ready.names.intern main intern, ready.artifacts.rows_frame table kept (congrArg moduleViewFields views),
-    terms.symm ▸ ready.store, terms.symm ▸ ready.levels, terms.symm ▸ ready.inst⟩
+private theorem env_rollback_compact {ev ev' : env.Environment} {n : Usize}
+    (h : env.Environment.rollback_transaction ev n = Result.ok ev') :
+    ev'.compact_name_intern = ev.compact_name_intern := by
+  unfold env.Environment.rollback_transaction at h
+  iterate 19 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  rfl
 
 /-- The flush and the environment journal opened by a successful
 checkpoint retain the same name-map backing. -/
@@ -649,34 +645,24 @@ theorem checkpoint_name_backing {before after : parse.Input} {cp : parse.transac
   exact agree.2.2.2.1.trans frame.env.2.2.2.1
 
 /-- The physical tables at an owned rollback are the saved checkpoint's
-tables. This result uses the state returned by the join, before the rewind. -/
-theorem restored_checkpoint_physical {joined saved after : parse.Input}
-    {frozen : term.Terms} {cp : parse.transaction.Checkpoint}
+tables. -/
+theorem restored_checkpoint_physical {before saved after : parse.Input}
+    {cp : parse.transaction.Checkpoint}
     {rows : U32 → Option env.Decl} {snapshots : List env.Environment} {snapshot : env.Environment}
-    (arc : ArcGetMutLaw) (current : WriterEntryReady joined) (savedReady : WriterEntryReady saved)
+    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (current : WriterEntryReady before) (savedReady : WriterEntryReady saved)
     (savedRows : EnvRows saved.env rows) (agrees : EnvAgrees saved.env snapshot)
-    (journal : EnvJournaled joined.env (snapshots ++ [snapshot]))
+    (journal : EnvJournaled before.env (snapshots ++ [snapshot]))
     (mark : term.Terms.checkpoint saved.t = Result.ok cp.terms)
     (nameExtent : cp.names.val = arenaLen saved.env.names)
-    (nodes : arenaVals saved.t.scope <+: arenaVals joined.t.scope)
-    (levels : arenaVals saved.t.u.levels <+: arenaVals joined.t.u.levels)
-    (freeze : term.Terms.freeze joined.t = Result.ok frozen)
-    (rewind : term.Terms.rewind frozen cp.terms = Result.ok after.t)
-    (undo : env.Environment.rollback_transaction joined.env cp.names = Result.ok after.env) :
+    (pre : TermsPrefix saved.t before.t)
+    (baseBound : before.t.scope.base_len.val ≤ termLen saved.t.scope)
+    (call : parse.transaction.Input.rollback before cp = Result.ok (.Ok (), after)) :
     EnvRows after.env rows ∧ NameKeysOK after.env ∧ EnvJournaled after.env snapshots ∧
       StoreOK after.t.u.levels after.t.scope ∧ LevelArenaWF after.t.u.levels ∧ InstOK after.t ∧
       termCell after.t.scope = termCell saved.t.scope ∧
-      arenaCell after.t.u.levels = arenaCell saved.t.u.levels := by
-  obtain ⟨store, univs, _, nodesAt, metasAt, levelsAt, _⟩ :=
-    terms_freeze_ok current.store current.levels current.inst (fun _ _ _ h => arc _ _ _ h) freeze
-  have frozenNodes := arenaVals_eq_of_cells current.store.terms.nodesWF store.terms.nodesWF nodesAt
-  have frozenMetas := arenaVals_eq_of_cells current.store.terms.metasWF store.terms.metasWF metasAt
-  have frozenLevels := arenaVals_eq_of_cells current.levels.mem univs.mem levelsAt
-  obtain ⟨nodeExtent, levelExtent⟩ := terms_checkpoint_spec savedReady.store.terms.nodesWF
-    savedReady.levels.mem mark
-  obtain ⟨afterStore, afterLevels, afterInst, rowNodes, _, rowLevels⟩ :=
-    terms_rewind_restores (fun _ _ _ h => arc _ _ _ h) savedReady.store savedReady.levels store univs
-      (frozenNodes ▸ nodes) (frozenMetas ▸ metas) (frozenLevels ▸ levels) nodeExtent levelExtent rewind
+      arenaCell after.t.u.levels = arenaCell saved.t.u.levels ∧
+      after.env.compact_name_intern = none := by
   have names := savedReady.names.tables
   have nameLength : cp.names.val = (arenaVals snapshot.names).length := by
     rw [← agrees.2.2.2.2.2.2.1, arenaVals_length names.1]
@@ -684,13 +670,21 @@ theorem restored_checkpoint_physical {joined saved after : parse.Input}
   have keyLength : cp.names.val = (arenaVals snapshot.name_keys).length := by
     rw [← agrees.2.2.2.2.2.2.2, arenaVals_length names.2.1, ← names.2.2.1]
     exact nameExtent
-  obtain ⟨journal, restored, wfNames, wfKeys, cache⟩ :=
-    env_rollback_journaled arc journal current.names.tables.1 current.names.tables.2.1 nameLength keyLength undo
+  obtain ⟨afterStore, afterLevels, afterInst, rowNodes, rowLevels, envJournal, restored, wfNames, wfKeys, cache, _⟩ :=
+    input_rollback_restores arc mapErr current.store current.levels current.inst
+      savedReady.store savedReady.levels pre baseBound mark journal
+      current.names.tables.1 current.names.tables.2.1 nameLength keyLength call
   have same := restored.trans agrees.symm
-  refine ⟨savedRows.agree same (.inl cache), savedReady.names.agree same wfNames wfKeys, journal,
-    afterStore, afterLevels, afterInst, funext (fun slot => ?_), funext (fun slot => ?_)⟩
-  · rw [arenaCell_eq_vals afterStore.terms.nodesWF, arenaCell_eq_vals savedReady.store.terms.nodesWF, rowNodes]
-  · rw [arenaCell_eq_vals afterLevels.mem, arenaCell_eq_vals savedReady.levels.mem, rowLevels]
+  have hcomp : after.env.compact_name_intern = none := by
+    rcases checkpoint_rollback_frame call with ⟨_, hbad, _⟩ | ⟨_, _, _, _, undo, _, _⟩
+    · cases hbad
+    · exact (env_rollback_compact undo).trans current.compact
+  refine ⟨savedRows.agree same (.inl cache),
+    Layered.Session.NameKeysOK.agree savedReady.names same wfNames wfKeys, envJournal,
+    afterStore, afterLevels, afterInst,
+    rowNodes.cells_eq afterStore.terms.store savedReady.store.terms.store,
+    funext (fun slot => ?_), hcomp⟩
+  rw [arenaCell_eq_vals afterLevels.mem, arenaCell_eq_vals savedReady.levels.mem, rowLevels]
 
 /-- The name builders retain physical readiness through active and inactive views. -/
 theorem WriterEntryReady.str_name {before after : parse.Input} {pre key : U32} {text : Str}
@@ -698,15 +692,31 @@ theorem WriterEntryReady.str_name {before after : parse.Input} {pre key : U32} {
     (utf8 : ∃ spelling, strToUTF8? text = some spelling)
     (call : parse.Input.str_name before pre text = Result.ok (key, after)) :
     WriterEntryReady after ∧ after.views = before.views := by
-  obtain ⟨intern, returned⟩ := input_str_name_call call
-  exact ⟨ready.intern (key := .Str pre text) ⟨parent, utf8⟩ intern returned, by rw [returned]⟩
+  obtain ⟨hstr, returned⟩ := input_str_name_call call
+  obtain ⟨_, _, _, _, _, _, _, hshape, hcache, _⟩ := str_name_frame ready.compact hstr
+  obtain ⟨hkeys, hcomp'⟩ := Layered.Session.NameKeysOK.strName ready.names ready.compact parent utf8 hstr
+  obtain ⟨rows, table⟩ := ready.rows
+  have hdecl : DeclsKept before.env after.env := ⟨by rw [hshape], by rw [hshape]; exact hcache⟩
+  have kept := table.of_declsKept hdecl
+  have views : after.views = before.views := by rw [returned]
+  have terms : after.t = before.t := by rw [returned]
+  exact ⟨⟨⟨rows, kept⟩, hkeys, ready.artifacts.rows_frame table kept (congrArg moduleViewFields views),
+    terms.symm ▸ ready.store, terms.symm ▸ ready.levels, terms.symm ▸ ready.inst, hcomp'⟩, views⟩
 
 theorem WriterEntryReady.num_name {before after : parse.Input} {pre key : U32} {number : num_bigint.biguint.BigUint}
     (ready : WriterEntryReady before) (parent : pre.val < arenaLen before.env.name_keys)
     (call : parse.Input.num_name before pre number = Result.ok (key, after)) :
     WriterEntryReady after ∧ after.views = before.views := by
-  obtain ⟨intern, returned⟩ := input_num_name_call call
-  exact ⟨ready.intern (key := .Num pre number) parent intern returned, by rw [returned]⟩
+  obtain ⟨hnum, returned⟩ := input_num_name_call call
+  obtain ⟨_, _, _, _, _, _, _, hshape, hcache, _⟩ := num_name_frame ready.compact hnum
+  obtain ⟨hkeys, hcomp'⟩ := Layered.Session.NameKeysOK.numName ready.names ready.compact parent hnum
+  obtain ⟨rows, table⟩ := ready.rows
+  have hdecl : DeclsKept before.env after.env := ⟨by rw [hshape], by rw [hshape]; exact hcache⟩
+  have kept := table.of_declsKept hdecl
+  have views : after.views = before.views := by rw [returned]
+  have terms : after.t = before.t := by rw [returned]
+  exact ⟨⟨⟨rows, kept⟩, hkeys, ready.artifacts.rows_frame table kept (congrArg moduleViewFields views),
+    terms.symm ▸ ready.store, terms.symm ▸ ready.levels, terms.symm ▸ ready.inst, hcomp'⟩, views⟩
 
 private theorem WriterEntryReady.terms {before after : parse.Input} (ready : WriterEntryReady before)
     (returned : after = { before with t := after.t }) (store : StoreOK after.t.u.levels after.t.scope)
@@ -717,7 +727,8 @@ private theorem WriterEntryReady.terms {before after : parse.Input} (ready : Wri
   have afterRows : EnvRows after.env rows := environment.symm ▸ table
   have views : after.views = before.views := by rw [returned]
   exact ⟨⟨⟨rows, afterRows⟩, environment.symm ▸ ready.names,
-    ready.artifacts.rows_frame table afterRows (congrArg moduleViewFields views), store, levels, inst⟩, views⟩
+    ready.artifacts.rows_frame table afterRows (congrArg moduleViewFields views), store, levels, inst,
+    environment.symm ▸ ready.compact⟩, views⟩
 
 /-- The term builders grow the input arenas without changing the owner tables or masks. -/
 theorem WriterEntryReady.level {before after : parse.Input} {level : level_ast.Univ} {key : U32}
@@ -732,9 +743,9 @@ theorem WriterEntryReady.node {before after : parse.Input} {node : expr_ast.Node
       (arenaLen before.t.u.levels) (termLen before.t.scope) node)
     (call : parse.Input.node before node = Result.ok (key, after)) :
     WriterEntryReady after ∧ after.views = before.views := by
+  have _ := live
   obtain ⟨step, returned⟩ := input_node_call call
-  obtain ⟨raw, decoded⟩ := rawOfNode_live ready.store live
-  obtain ⟨store, grows, u, _⟩ := terms_node_store_ok ready.store decoded step
+  obtain ⟨store, grows, u, _⟩ := terms_node_store_ok ready.store step
   have scope := terms_node_scope step
   obtain ⟨values, same, memo⟩ := ready.inst
   have inst : InstOK after.t := by
@@ -747,107 +758,114 @@ private theorem WriterEntryReady.settle {before after : parse.Input} (ready : Wr
     (frame : SettleFrame before after) : WriterEntryReady after := by
   obtain ⟨rows, table⟩ := ready.rows
   have kept := table.agree frame.env (.inr frame.cache)
-  exact ⟨⟨rows, kept⟩, ready.names.agree frame.env frame.namesWF frame.keysWF,
-    ready.artifacts.rows_frame table kept (congrArg moduleViewFields frame.views), frame.store, frame.levels, frame.inst⟩
+  exact ⟨⟨rows, kept⟩, Layered.Session.NameKeysOK.agree ready.names frame.env frame.namesWF frame.keysWF,
+    ready.artifacts.rows_frame table kept (congrArg moduleViewFields frame.views), frame.store, frame.levels, frame.inst,
+    frame.compact.trans ready.compact⟩
 
-theorem WriterEntryReady.finish {before after : parse.Input}
+private abbrev WriterBatchFrame (before input : parse.Input) : Prop := WriterEntryReady input ∧ input.views = before.views ∧
+    (∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) ↔
+      env.Environment.get before.env key = Result.ok (.Ok row)) ∧
+    TermCellsExtends before.t.scope input.t.scope ∧ ArenaExtends before.t.u.levels input.t.u.levels
+
+private theorem WriterEntryReady.settle_batch_frame {before after : parse.Input}
+    {dispatched : alloc.vec.Vec parse.Dispatched} {batch : parse.Batch}
     {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (ready : WriterEntryReady before) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
-    (call : parse.Input.finish before = Result.ok (verdict, after)) :
-    WriterEntryReady after ∧ after.views = before.views ∧
-      (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
-        env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-      TermArenasExtend before.t.scope after.t.scope ∧
-      ArenaExtends before.t.u.levels after.t.u.levels := by
-  obtain ⟨mid, pending, frame, _, mapped, envAt, viewAt, _, _⟩ :=
-    finish_pre arc ready.store ready.levels ready.inst ready.names.tables.flush call
+    (call : parse.Input.settle_batch before dispatched batch = Result.ok (verdict, after)) :
+    WriterBatchFrame before after := by
+  obtain ⟨mid, pending, frame, _, mapped, outEq⟩ :=
+    settle_batch_pre arc ready.store ready.levels ready.inst ready.names.tables.flush call
   have middle := ready.settle frame
   obtain ⟨rows, entryRows⟩ := ready.rows
   have table := entryRows.agree frame.env (.inr frame.cache)
+  have envAt : after.env = mid.env := by rw [outEq]
+  have viewAt : after.views = mid.views := by rw [outEq]
   have afterRows : EnvRows after.env rows := by rw [envAt]; exact table
-  have step : ImportTermsOK after.t ∧ TermArenasExtend mid.t.scope after.t.scope ∧
+  have step : ImportTermsOK after.t ∧ TermCellsExtends mid.t.scope after.t.scope ∧
       ArenaExtends mid.t.u.levels after.t.u.levels := by
     cases pending with
     | Ok value =>
       cases value
       rw [okFrame] at mapped
       rw [← (Prod.mk.inj (Result.ok_injective mapped)).2]
-      exact ⟨⟨middle.store, middle.levels, middle.inst⟩, .refl _, .refl _, .refl _⟩
+      exact ⟨⟨middle.store, middle.levels, middle.inst⟩, fun _ _ h => h, .refl _⟩
     | Err error =>
       rw [errFrame] at mapped
       obtain ⟨⟨_, terms⟩, imported, mapped⟩ := bind_eq_ok mapped
-      obtain ⟨importedTerms, nodes, levels, _, metas⟩ :=
+      obtain ⟨importedTerms, nodes, levels, _, _⟩ :=
         import_diag_terms_ok arc ⟨middle.store, middle.levels, middle.inst⟩ imported
       rw [← (Prod.mk.inj (Result.ok_injective mapped)).2]
-      exact ⟨importedTerms, nodes, levels, metas⟩
-  obtain ⟨terms, nodes, levels, metas⟩ := step
-  have keepsNodes : TermArenasExtend before.t.scope mid.t.scope := fun k _ read => (frame.nodes k).trans read
+      exact ⟨importedTerms, fun i x hx => nodes.cells i x hx, levels⟩
+  obtain ⟨terms, nodes, levels⟩ := step
+  have keepsNodes : TermCellsExtends before.t.scope mid.t.scope := fun k _ read => (frame.nodes k).trans read
   have keepsLevels : ArenaExtends before.t.u.levels mid.t.u.levels := fun k _ read => (frame.levelCells k).trans read
-  exact ⟨⟨⟨rows, afterRows⟩, envAt.symm ▸ middle.names, middle.artifacts.rows_frame table afterRows (congrArg moduleViewFields viewAt),
-    terms.store, terms.levels, terms.inst⟩, viewAt.trans frame.views,
+  exact ⟨⟨⟨rows, afterRows⟩, envAt.symm ▸ middle.names,
+    middle.artifacts.rows_frame table afterRows (congrArg moduleViewFields viewAt),
+    terms.store, terms.levels, terms.inst, envAt.symm ▸ middle.compact⟩,
+    viewAt.trans frame.views,
     fun key row => (env_get_rows afterRows key row).trans (env_get_rows entryRows key row).symm,
-    keepsNodes.trans nodes, keepsLevels.trans levels, (arenaExtends_of_cells frame.metaCells).trans metas⟩
+    fun k v h => nodes k v (keepsNodes k v h), keepsLevels.trans levels⟩
 
-private abbrev WriterBatchFrame (before input : parse.Input) : Prop := WriterEntryReady input ∧ input.views = before.views ∧
-    (∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) ↔
-      env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-    TermArenasExtend before.t.scope input.t.scope ∧ ArenaExtends before.t.u.levels input.t.u.levels
-private theorem writer_batch_methods {before : parse.Input}
-    (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
-    (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
-      core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
-        let (e', t') ← error.ErrorDiagnostic.import e t
-        Result.ok (.Err e', t'))) :
-    let P := WriterBatchFrame before
-    (∀ {a b verdict}, P a → parse.Input.finish a = Result.ok (verdict, b) → P b) ∧
-    (∀ {a b budget verdict}, P a → parse.Input.submit a budget = Result.ok (verdict, b) → P b) ∧
-    (∀ {a}, P a → ∀ value, P { a with transaction_failed := value }) := by
-  let P := WriterBatchFrame before
-  have poison {input : parse.Input} (entry : P input) (value : Bool) :
-      P { input with transaction_failed := value } := by
-    obtain ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩,
-      views, retained, growNodes, growLevels⟩ := entry
-    exact ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst⟩,
-      views, retained, growNodes, growLevels⟩
-  have finish {a b : parse.Input} {ret} (entry : P a) (ran : parse.Input.finish a = Result.ok (ret, b)) : P b := by
-    obtain ⟨entryReady, views, retained, growNodes, growLevels⟩ := entry
-    obtain ⟨ready, viewAt, kept, nodes, levels, _⟩ := entryReady.finish arc okFrame errFrame ran
-    exact ⟨ready, viewAt.trans views, fun key row => (kept key row).trans (retained key row),
-      growNodes.trans nodes, growLevels.trans levels⟩
-  have jobs {a b : parse.Input} {budget ret} (entry : P a)
-      (ran : parse.Input.submit_jobs a budget = Result.ok (ret, b)) : P b := by
-    obtain ⟨entryReady, views, retained, growNodes, growLevels⟩ := entry
-    obtain ⟨frame, _⟩ := submit_jobs_frame arc entryReady.store entryReady.levels entryReady.inst
-      entryReady.names.tables.flush ran
-    obtain ⟨rows, table⟩ := entryReady.rows
-    have kept := table.agree frame.env (.inr frame.cache)
-    exact ⟨entryReady.settle frame, frame.views.trans views,
-      fun key row => (env_get_rows kept key row).trans ((env_get_rows table key row).symm.trans (retained key row)),
-      growNodes.trans (fun k _ read => (frame.nodes k).trans read),
-      growLevels.trans (fun k _ read => (frame.levelCells k).trans read)⟩
-  exact ⟨finish, input_submit_preserves P finish jobs poison, poison⟩
-
-/-- Submitting jobs retains the declaration rows and the module view, and
-extends the term cells even if settlement reports a diagnostic. -/
-theorem WriterEntryReady.submit {before after : parse.Input} {budget : Usize}
-    {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+/-- Checking queued jobs retains the declaration rows and the module view, and
+extends the term cells even if dispatch or settlement reports a diagnostic. -/
+theorem WriterEntryReady.check_queued {before after : parse.Input} {budgets : Usize × Usize}
+    {useNsLex : Bool} {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (ready : WriterEntryReady before) (arc : ArcGetMutLaw) (okFrame : MapErrOkLaw)
     (errFrame : ∀ (e : error_ast.Error error.Diagnostic) (t : term.Terms),
       core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 (T0 := Unit) (.Err e) t = (do
         let (e', t') ← error.ErrorDiagnostic.import e t
         Result.ok (.Err e', t')))
-    (call : parse.Input.submit before budget = Result.ok (verdict, after)) :
-    WriterEntryReady after ∧ after.views = before.views ∧
-      (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
-        env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-      TermArenasExtend before.t.scope after.t.scope ∧
-      ArenaExtends before.t.u.levels after.t.u.levels := by
-  obtain ⟨_, submit, _⟩ := writer_batch_methods (before := before) arc okFrame errFrame
-  exact submit ⟨ready, rfl, fun _ _ => Iff.rfl, .refl _, .refl _⟩ call
+    (call : parse.Input.check_queued_with_order before budgets useNsLex = Result.ok (verdict, after)) :
+    WriterBatchFrame before after := by
+  unfold parse.Input.check_queued_with_order at call
+  obtain ⟨empty, _, call⟩ := bind_eq_ok call
+  cases empty with
+  | true =>
+    simp only [↓reduceIte] at call
+    cases (Prod.mk.inj (Result.ok_injective call)).2
+    exact ⟨ready, rfl, fun _ _ => Iff.rfl, fun _ _ h => h, .refl _⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at call
+    unfold parse.Input.guarded at call
+    simp only [core.mem.replace,
+      parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic,
+      parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once] at call
+    obtain ⟨⟨_, inp1⟩, hbody, hret⟩ := bind_eq_ok call
+    cases (Prod.mk.inj (Result.ok_injective hret)).2
+    obtain ⟨⟨r, inpD⟩, hdisp, hbody⟩ := bind_eq_ok hbody
+    obtain ⟨frameD, _⟩ := dispatch_batch_frame arc
+      (a := { before with transaction_failed := true })
+      ready.store ready.levels ready.inst ready.names.tables.flush hdisp
+    have readyP : WriterEntryReady { before with transaction_failed := true } :=
+      ⟨ready.rows, ready.names, ⟨ready.artifacts.1, ready.artifacts.2, ready.artifacts.3, ready.artifacts.4⟩,
+        ready.store, ready.levels, ready.inst, ready.compact⟩
+    have readyD : WriterEntryReady inpD := readyP.settle frameD
+    obtain ⟨rows, table⟩ := ready.rows
+    have keptD := table.agree frameD.env (.inr frameD.cache)
+    have hD : WriterBatchFrame before inpD :=
+      ⟨readyD, frameD.views,
+        fun key row => (env_get_rows keptD key row).trans (env_get_rows table key row).symm,
+        fun k _ h => (frameD.nodes k).trans h, fun k _ h => (frameD.levelCells k).trans h⟩
+    cases r with
+    | Err _ =>
+      cases (Prod.mk.inj (Result.ok_injective hbody)).2
+      exact ⟨⟨readyD.rows, readyD.names,
+        ⟨readyD.artifacts.1, readyD.artifacts.2, readyD.artifacts.3, readyD.artifacts.4⟩,
+        readyD.store, readyD.levels, readyD.inst, readyD.compact⟩,
+        hD.2.1, hD.2.2.1, hD.2.2.2.1, hD.2.2.2.2⟩
+    | Ok pair =>
+      obtain ⟨readyS, viewsS, keptS, nodesS, levelsS⟩ :=
+        readyD.settle_batch_frame arc okFrame errFrame hbody
+      exact ⟨⟨readyS.rows, readyS.names,
+        ⟨readyS.artifacts.1, readyS.artifacts.2, readyS.artifacts.3, readyS.artifacts.4⟩,
+        readyS.store, readyS.levels, readyS.inst, readyS.compact⟩,
+        viewsS.trans hD.2.1,
+        fun key row => (keptS key row).trans (hD.2.2.1 key row),
+        fun k v h => nodesS k v (hD.2.2.2.1 k v h), hD.2.2.2.2.trans levelsS⟩
 
 /-- The actual flush preserves the writer's physical invariants on successful
 and failed verdicts, including when a module view is active. -/
@@ -862,11 +880,23 @@ theorem WriterEntryReady.flush {before after : parse.Input}
     WriterEntryReady after ∧ after.views = before.views ∧
       (∀ key row, env.Environment.get after.env key = Result.ok (.Ok row) ↔
         env.Environment.get before.env key = Result.ok (.Ok row)) ∧
-      TermArenasExtend before.t.scope after.t.scope ∧
+      TermCellsExtends before.t.scope after.t.scope ∧
       ArenaExtends before.t.u.levels after.t.u.levels := by
-  obtain ⟨finish, submit, poison⟩ := writer_batch_methods (before := before) arc okFrame errFrame
-  exact input_flush_preserves (WriterBatchFrame before) finish submit poison
-    ⟨ready, rfl, fun _ _ => Iff.rfl, .refl _, .refl _⟩ call
+  have poison {input : parse.Input} (entry : WriterBatchFrame before input) (value : Bool) :
+      WriterBatchFrame before { input with transaction_failed := value } := by
+    obtain ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst, comp⟩,
+      views, retained, growNodes, growLevels⟩ := entry
+    exact ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst, comp⟩,
+      views, retained, growNodes, growLevels⟩
+  have checkQ {a b : parse.Input} {budgets useNsLex ret} (entry : WriterBatchFrame before a)
+      (ran : parse.Input.check_queued_with_order a budgets useNsLex = Result.ok (ret, b)) :
+      WriterBatchFrame before b := by
+    obtain ⟨entryReady, views, retained, growNodes, growLevels⟩ := entry
+    obtain ⟨readyB, viewsB, keptB, nodesB, levelsB⟩ := entryReady.check_queued arc okFrame errFrame ran
+    exact ⟨readyB, viewsB.trans views, fun key row => (keptB key row).trans (retained key row),
+      fun k v h => nodesB k v (growNodes k v h), growLevels.trans levelsB⟩
+  exact input_flush_preserves (WriterBatchFrame before) checkQ poison
+    ⟨ready, rfl, fun _ _ => Iff.rfl, fun _ _ h => h, .refl _⟩ call
 
 theorem writer_at_return_of_ready {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (w : Product p)
