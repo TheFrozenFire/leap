@@ -3,6 +3,7 @@ import Layered.Stateful.Query
 import Layered.Stateful.Marks
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
+import LeapRefinement.Host.Transfer.Initialization
 
 /-!
 # Milestone 4 over pure runs: the flush, its workers and the queries
@@ -702,6 +703,447 @@ theorem rep_rollback_wrong_ownerP
     s' = s := by
   sorry
 
+section ReleaseMemory
+
+open Leap.Host.Occurrence (MBody)
+
+private theorem release_values_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {st out : nbe.Store}
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : (Twin.Body.Kernel.nbe.Store.release_values st).eval
+      (Twin.Body.Kernel.nbe.Store.release_values st).entry q = .ok (out, rest)) :
+    nbe.Store.release_values st = .ok out := by
+  unfold Twin.Body.Kernel.nbe.Store.release_values at hrun
+  obtain ⟨⟨native, _⟩, hn, afterNative⟩ := body_bind_lift_ok hrun
+  obtain ⟨⟨signatures, _⟩, hs, afterSigs⟩ := body_bind_lift_ok afterNative
+  obtain ⟨clean, mid, cleanRun, tailRun⟩ := body_bind_ok afterSigs
+  unfold Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default at cleanRun
+  obtain ⟨freshU, mid', universeRun, afterUniverses⟩ := body_bind_ok cleanRun
+  have universeSource := Leap.Host.Transfer.universes_default_src hq universeRun
+  obtain ⟨cleanTail, _⟩ := Leap.Host.PureRun.body_lift_ok afterUniverses
+  obtain ⟨endEq, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
+  have cleanSource : nbe.Store.Insts.CoreDefaultDefault.default = .ok clean := by
+    unfold nbe.Store.Insts.CoreDefaultDefault.default
+    rwa [universeSource, bind_ok]
+  unfold nbe.Store.release_values
+  simp only [hn, hs, cleanSource, bind_ok]
+  exact endEq
+
+private theorem release_loop_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {s out : parse.Input} {i : Usize}
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : (Twin.Body.Kernel.parse.Input.release_checking_memory_loop s i).eval
+      (Twin.Body.Kernel.parse.Input.release_checking_memory_loop s i).entry q = .ok (out, rest)) :
+    parse.Input.release_checking_memory_loop s i = .ok out := by
+  unfold Twin.Body.Kernel.parse.Input.release_checking_memory_loop at hrun
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (args : parse.Input × Usize) qc result _ =>
+      AllReplies (LegalReply pureSessionProgram.closures o) qc →
+        parse.Input.release_checking_memory_loop args.1 args.2 = .ok result)
+    _ ?_ () (s, i) q out rest hrun hq
+  intro _ args calls ih start result tail run legal
+  obtain ⟨inp, j⟩ := args
+  dsimp only at run ⊢
+  rw [parse.Input.release_checking_memory_loop]
+  dsimp only
+  by_cases inside : j < inp.stores.len
+  · replace run := (evalWith_dite_pos inside).symm.trans run
+    obtain ⟨⟨st, back⟩, hget, afterGet⟩ := bind_lift_ok run
+    obtain ⟨released, mid, releaseRun, afterRelease⟩ := bind_body_ok afterGet
+    have hr := release_values_src legal releaseRun
+    have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
+      obtain ⟨front, rfl⟩ := body_prefix _ _ releaseRun
+      exact allReplies_suffix legal
+    obtain ⟨next, hnext, afterStep⟩ := bind_lift_ok afterRelease
+    have htail := ih _ _ _ _ _ (MBody.evalWith_call_ok afterStep) legalMid
+    simp only [inside, ↓reduceIte, hget, bind_ok]
+    change (do
+      let fresh ← nbe.Store.release_values st
+      let index ← lift (j.wrapping_add 1#usize)
+      parse.Input.release_checking_memory_loop { inp with stores := back fresh } index) = .ok result
+    simp only [hr, bind_tc_ok, hnext]
+    exact htail
+  · replace run := (evalWith_dite_neg inside).symm.trans run
+    obtain ⟨outEq, _⟩ := MBody.evalWith_lift_ok run
+    simpa only [inside, ↓reduceIte] using outEq
+
+private noncomputable abbrev evalReleaseBody {α : Type} (b : Body pureSignature α) := b.eval b.entry
+
+private theorem legalArcMut {o : Option InputId} {k : PureArcKind} {a : alloc.sync.Arc k.Val}
+    {r : Option k.Val × (Option k.Val → alloc.sync.Arc k.Val)} {q rest : Cursor pureSignature}
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (h : evalReleaseBody (Body.read (σ := pureSignature) (PureSite.arcGetMut k) a) q = .ok (r, rest)) :
+    Leap.Host.Transfer.ArcReplyOK a r := by
+  obtain ⟨ticket, cursor⟩ := Leap.Host.PureRun.body_read_ok h
+  obtain ⟨_, _, allowed⟩ := hq _ (cursor.symm ▸ List.mem_cons_self ..)
+  cases allowed with
+  | arcGetMut hSome hNone => exact ⟨hSome, hNone⟩
+
+private abbrev PagesMutResult (E C : Type) :=
+  Option (storage.page_cache.Pages E) × (Option (storage.page_cache.Pages E) → C)
+
+
+private theorem unpackedArcPagesMut {o : Option InputId} {k : PureArcKind}
+    {E : Type} {a : alloc.sync.Arc k.Val} {q rest : Cursor pureSignature}
+    {result : PagesMutResult E (alloc.sync.Arc k.Val)}
+    {tail : (Option k.Val × (Option k.Val → alloc.sync.Arc k.Val)) →
+      Body pureSignature (PagesMutResult E (alloc.sync.Arc k.Val))}
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hnone : ∀ back, tail (none, back) = Body.lift (.ok (none, fun _ => back none)))
+    (hsome : ∀ {back mid finish outcome}, evalReleaseBody (tail (some a, back)) mid =
+      .ok (outcome, finish) → outcome.1 = none ∧ outcome.2 none = back (some a))
+    (h : evalReleaseBody ((Body.read (σ := pureSignature) (PureSite.arcGetMut k) a).bind tail) q =
+      .ok (result, rest)) :
+    result.1 = none ∧ result.2 none = a := by
+  obtain ⟨⟨value, back⟩, mid, readRun, tailRun⟩ := body_bind_ok h
+  have allowed := legalArcMut hq readRun
+  cases value with
+  | none =>
+    rw [hnone] at tailRun
+    obtain ⟨ret, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
+    cases Result.ok_injective ret
+    exact ⟨rfl, allowed.2 rfl⟩
+  | some current =>
+    obtain ⟨he, hw⟩ := allowed.1 current rfl
+    subst current
+    obtain ⟨hp, hb⟩ := hsome tailRun
+    exact ⟨hp, hb.trans (hw a)⟩
+
+private theorem unpackedLiftPagesMut {E A : Type} {cache : A} {q rest : Cursor pureSignature}
+    {r : PagesMutResult E A}
+    (h : evalReleaseBody (Body.lift (.ok (none, fun _ => cache))) q = .ok (r, rest)) :
+    r.1 = none ∧ r.2 none = cache := by
+  obtain ⟨hr, _⟩ := Leap.Host.PureRun.body_lift_ok h
+  cases Result.ok_injective hr
+  exact ⟨rfl, rfl⟩
+
+private theorem unpackedCachePagesMut {E A C : Type} {q rest : Cursor pureSignature}
+    {result : PagesMutResult E C} {cache : A} {wrap : A → C}
+    {pagesMut : Body pureSignature (PagesMutResult E A)}
+    (hunpacked : ∀ {outcome tail}, evalReleaseBody pagesMut q = .ok (outcome, tail) →
+      outcome.1 = none ∧ outcome.2 none = cache)
+    (h : evalReleaseBody (pagesMut.bind fun p => Body.lift
+      (let (pages, put) := p
+       Result.ok (pages, fun next => wrap (put next)))) q = .ok (result, rest)) :
+    result.1 = none ∧ result.2 none = wrap cache := by
+  obtain ⟨⟨pages, put⟩, mid, hfirst, htail⟩ := body_bind_ok h
+  obtain ⟨hp, hw⟩ := hunpacked hfirst
+  obtain ⟨ret, _⟩ := Leap.Host.PureRun.body_lift_ok htail
+  cases Result.ok_injective ret
+  exact ⟨hp, congrArg wrap hw⟩
+
+private theorem unpackedVisit {E C : Type} {q rest : Cursor pureSignature} {out : parse.pages.Budget × C}
+    {cache : C} {budget : parse.pages.Budget}
+    {pagesMut : Body pureSignature (PagesMutResult E C)}
+    {pagesOf : C → Body pureSignature (Option (storage.page_cache.Pages E))}
+    {withPage : PagesMutResult E C → storage.page_cache.Pages E → Body pureSignature (Sum C (parse.pages.Budget × C))}
+    {withBytes : C → storage.page_cache.Pages E → Body pureSignature (parse.pages.Budget × C)}
+    (hunpacked : ∀ {p tail}, evalReleaseBody pagesMut q = .ok (p, tail) → p.1 = none ∧ p.2 none = cache)
+    (hpages : pagesOf cache = Body.lift (.ok none))
+    (h : evalReleaseBody (pagesMut.bind fun p =>
+      (Option.casesOn (motive := fun _ => Body pureSignature (Sum C (parse.pages.Budget × C)))
+        p.1 (Body.lift (.ok (.inl (p.2 none)))) (withPage p)).bind fun v =>
+        Sum.casesOn v (fun c =>
+          if _ : core.option.Option.is_none budget.keep = true then
+            (pagesOf c).bind fun options =>
+              Option.casesOn options (Body.lift (.ok (budget, c))) (withBytes c)
+          else Body.lift (.ok (budget, c)))
+          (fun res => Body.lift (.ok res))) q = .ok (out, rest)) :
+    out = (budget, cache) := by
+  obtain ⟨⟨pages, put⟩, mid, hfirst, tailRun⟩ := body_bind_ok h
+  obtain ⟨hp, hw⟩ := hunpacked hfirst
+  change put none = cache at hw
+  change pages = none at hp
+  subst pages
+  dsimp only at tailRun
+  obtain ⟨choice, hc, afterChoice⟩ := body_bind_lift_ok tailRun
+  cases Result.ok_injective hc
+  dsimp only at afterChoice
+  by_cases hk : core.option.Option.is_none budget.keep = true
+  · replace afterChoice := (body_dite_pos hk).symm.trans afterChoice
+    rw [hw, hpages] at afterChoice
+    obtain ⟨maybe, hv, afterView⟩ := body_bind_lift_ok afterChoice
+    cases Result.ok_injective hv
+    obtain ⟨he, _⟩ := Leap.Host.PureRun.body_lift_ok afterView
+    simpa only [hw] using (Result.ok_injective he).symm
+  · replace afterChoice := (body_dite_neg hk).symm.trans afterChoice
+    obtain ⟨he, _⟩ := Leap.Host.PureRun.body_lift_ok afterChoice
+    simpa only [hw] using (Result.ok_injective he).symm
+
+
+
+open Twin.Body.Kernel.parse.pages.Budget.visit
+open Twin.Body.Kernel.verified_arena.Arena.Insts.Leap_kernelStoragePageCache.pages_mut
+open Twin.Body.Kernel.verified_interner.Interner.Insts.Leap_kernelStoragePageCachePair.pages_mut
+open Twin.Body.Kernel.alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut
+open Twin.Body.Kernel.storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut
+
+private theorem releaseCursorSuffix {o : Option InputId} {q rest : Cursor pureSignature}
+    {α : Type} {b : Body pureSignature α} {out : α}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : evalReleaseBody b q = .ok (out, rest)) :
+    AllReplies (LegalReply pureSessionProgram.closures o) rest := by
+  obtain ⟨front, rfl⟩ := body_prefix _ _ run
+  exact allReplies_suffix legal
+
+local macro "unpacked_arena_visit " visit:ident wrapper:ident arc:ident
+    " at " run:ident " with " cache:term ", " legal:term ", " flat:term : tactic =>
+  `(tactic|
+    (unfold $visit at $run:ident
+     refine unpackedVisit ?_ ?_ $run
+     · intro p tail hmut
+       unfold $wrapper at hmut
+       refine unpackedCachePagesMut (wrap := fun base => { $cache with base := base }) ?_ hmut
+       intro result remain harc
+       unfold $arc at harc
+       refine unpackedArcPagesMut $legal (fun _ => rfl) ?_ harc
+       intro back mid finish outcome hr
+       obtain ⟨ret, _⟩ := Leap.Host.PureRun.body_lift_ok hr
+       change (do
+         let (pages, put) ← storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut ($cache).base
+         Result.ok (pages, fun next => back (some (put next)))) = Result.ok outcome at ret
+       unfold storage.Base.Insts.Leap_kernelStoragePageCache.pages_mut at ret
+       rw [($flat), bind_ok] at ret
+       cases Result.ok_injective ret
+       exact ⟨rfl, rfl⟩
+     · simp only [verified_arena.Arena.Insts.Leap_kernelStoragePageCache.pages,
+         alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages, storage.Base.Insts.Leap_kernelStoragePageCache.pages,
+         alloc.sync.Arc.deref, lift, bind_ok, ($flat), core.option.Option.as_ref]))
+
+local macro "unpacked_arc_map " arc:ident mapBody:ident " at " run:ident
+    " with " legal:term ", " flat:term : tactic =>
+  `(tactic|
+    (unfold $arc at $run:ident
+     refine unpackedArcPagesMut $legal (fun _ => rfl) ?_ $run
+     intro back mid finish outcome hr
+     dsimp only at hr
+     refine unpackedCachePagesMut (wrap := fun x => back (some x)) ?_ hr
+     intro result remain hmap
+     unfold $mapBody at hmap
+     rw [($flat)] at hmap
+     exact unpackedLiftPagesMut hmap))
+
+private theorem unpackedVisitLevelInterner {o : Option InputId} {q rest : Cursor pureSignature}
+    {cache : verified_interner.Interner level_ast.Univ U32} {budget : parse.pages.Budget} {out}
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q) (hf : cache.base.flat = none)
+    (h : evalReleaseBody (i2808477289.LeapRefinement.Host.Twin.Bodies.L001_4
+      budget cache) q = .ok (out, rest)) : out = (budget, cache) := by
+  unfold i2808477289.LeapRefinement.Host.Twin.Bodies.L001_4 at h
+  refine unpackedVisit ?_ ?_ h
+  · intro p tail hmut
+    unfold i3170974163.LeapRefinement.Host.Twin.Bodies.L001_4 at hmut
+    refine unpackedCachePagesMut (wrap := fun base => { cache with base := base }) ?_ hmut
+    intro result remain harc
+    unpacked_arc_map i1516972294.LeapRefinement.Host.Twin.Bodies.L001_4
+      i3513541095.LeapRefinement.Host.Twin.Bodies.L001_4 at harc with hq, hf
+  · simp only [
+      Twin.Body.Kernel.verified_interner.Interner.Insts.Leap_kernelStoragePageCachePair.pages.i3267826927.LeapRefinement.Host.Twin.Bodies.L001_4,
+      alloc.sync.Arc.deref, lift, bind_ok, storage.Map.Insts.Leap_kernelStoragePageCachePair.pages,
+      hf, core.option.Option.as_ref]
+
+private theorem unpackedScopeTrimPass {o : Option InputId} {q rest : Cursor pureSignature}
+    {s : parse.Input} {budget : parse.pages.Budget} {out} (hu : InputUnpacked s)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (h : evalReleaseBody (Twin.Body.Kernel.scope_backend.Storage.trim_pass s.t.scope budget)
+      q = .ok (out, rest)) : out = (s.t.scope, budget) := by
+  obtain ⟨hp, he, ha, hw, hn, hs, hb, _⟩ := hu
+  unfold Twin.Body.Kernel.scope_backend.Storage.trim_pass at h
+  obtain ⟨a, q₁, run, h⟩ := body_bind_ok h
+  have legal₁ := releaseCursorSuffix hq run
+  have eq : a = (budget, s.t.scope.packed) := by
+    unpacked_arena_visit i4227463359.LeapRefinement.Host.Twin.Bodies.L000_10
+      i3134639538.LeapRefinement.Host.Twin.Bodies.L000_10
+      i4120713175.LeapRefinement.Host.Twin.Bodies.L000_10 at run with s.t.scope.packed, hq, hp
+  subst a
+  obtain ⟨a, q₂, run, h⟩ := body_bind_ok h
+  have legal₂ := releaseCursorSuffix legal₁ run
+  have eq : a = (budget, s.t.scope.extra) := by
+    unpacked_arena_visit i2163598328.LeapRefinement.Host.Twin.Bodies.L000_10
+      i734584529.LeapRefinement.Host.Twin.Bodies.L000_10
+      i1458559391.LeapRefinement.Host.Twin.Bodies.L000_10 at run with s.t.scope.extra, legal₁, he
+  subst a
+  obtain ⟨a, q₃, run, h⟩ := body_bind_ok h
+  have legal₃ := releaseCursorSuffix legal₂ run
+  have eq : a = (budget, s.t.scope.level_args) := by
+    unpacked_arena_visit i1273455923.LeapRefinement.Host.Twin.Bodies.L000_10
+      i1585774436.LeapRefinement.Host.Twin.Bodies.L000_10
+      i1685856456.LeapRefinement.Host.Twin.Bodies.L000_10 at run with s.t.scope.level_args, legal₂, ha
+  subst a
+  obtain ⟨a, q₄, run, h⟩ := body_bind_ok h
+  have legal₄ := releaseCursorSuffix legal₃ run
+  have eq : a = (budget, s.t.scope.wide_masks) := by
+    unpacked_arena_visit i3390629112.LeapRefinement.Host.Twin.Bodies.L000_10
+      i4002152244.LeapRefinement.Host.Twin.Bodies.L000_10
+      i1788638063.LeapRefinement.Host.Twin.Bodies.L000_10 at run with s.t.scope.wide_masks, legal₃, hw
+  subst a
+  obtain ⟨a, q₅, run, h⟩ := body_bind_ok h
+  have legal₅ := releaseCursorSuffix legal₄ run
+  have eq : a = (budget, s.t.scope.nats) := by
+    unpacked_arena_visit i2867786309.LeapRefinement.Host.Twin.Bodies.L000_10
+      i3656721854.LeapRefinement.Host.Twin.Bodies.L000_10
+      i1688405007.LeapRefinement.Host.Twin.Bodies.L000_10 at run with s.t.scope.nats, legal₄, hn
+  subst a
+  obtain ⟨a, q₆, run, h⟩ := body_bind_ok h
+  have legal₆ := releaseCursorSuffix legal₅ run
+  have eq : a = (budget, s.t.scope.strs) := by
+    unpacked_arena_visit i4170767556.LeapRefinement.Host.Twin.Bodies.L000_10
+      i3759648656.LeapRefinement.Host.Twin.Bodies.L000_10
+      i2189042690.LeapRefinement.Host.Twin.Bodies.L000_10 at run with s.t.scope.strs, legal₅, hs
+  subst a
+  obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  have eq : a = (budget, s.t.scope.free_bounds) := by
+    unpacked_arena_visit i2163598328.LeapRefinement.Host.Twin.Bodies.L000_10
+      i734584529.LeapRefinement.Host.Twin.Bodies.L000_10
+      i1458559391.LeapRefinement.Host.Twin.Bodies.L000_10 at run with s.t.scope.free_bounds, legal₆, hb
+  subst a
+  exact (Result.ok_injective (Leap.Host.PureRun.body_lift_ok h).1).symm
+
+private theorem unpackedEnvTrimPass {o : Option InputId} {q rest : Cursor pureSignature}
+    {s : parse.Input} {budget : parse.pages.Budget} {out} (hu : InputUnpacked s)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (h : evalReleaseBody (Twin.Body.Kernel.env.Environment.trim_pass s.env budget) q = .ok (out, rest)) :
+    out = (s.env, budget) := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, hn, hk, hm, hi, hd⟩ := hu
+  unfold Twin.Body.Kernel.env.Environment.trim_pass at h
+  obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  have legal₁ := releaseCursorSuffix hq run
+  have eq : a = (budget, s.env.names) := by
+    unpacked_arena_visit i2295365121.LeapRefinement.Host.Twin.Bodies.L000_1
+      i2066494994.LeapRefinement.Host.Twin.Bodies.L000_1
+      i1762170487.LeapRefinement.Host.Twin.Bodies.L000_1 at run with s.env.names, hq, hn
+  subst a
+  obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  have legal₂ := releaseCursorSuffix legal₁ run
+  have eq : a = (budget, s.env.name_keys) := by
+    unpacked_arena_visit i2545694986.LeapRefinement.Host.Twin.Bodies.L000_1
+      i242107515.LeapRefinement.Host.Twin.Bodies.L000_1
+      i2267234824.LeapRefinement.Host.Twin.Bodies.L000_1 at run with s.env.name_keys, legal₁, hk
+  subst a
+  obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  have legal₃ := releaseCursorSuffix legal₂ run
+  have eq : a = (budget, s.env.name_map) := by
+    unfold i3755350970.LeapRefinement.Host.Twin.Bodies.L000_1 at run
+    refine unpackedVisit ?_ ?_ run
+    · intro p tail hmut
+      unpacked_arc_map i603743869.LeapRefinement.Host.Twin.Bodies.L000_1
+        i2354800799.LeapRefinement.Host.Twin.Bodies.L000_1 at hmut with legal₂, hm
+    · simp only [alloc.sync.Arc.deref, lift, bind_ok, storage.Map.Insts.Leap_kernelStoragePageCachePair.pages,
+        hm, core.option.Option.as_ref]
+  subst a
+  obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  have legal₄ := releaseCursorSuffix legal₃ run
+  have eq : a = (budget, s.env.name_intern) := by
+    unfold i3393209163.LeapRefinement.Host.Twin.Bodies.L000_1 at run
+    refine unpackedVisit ?_ ?_ run
+    · intro p tail hmut
+      unfold i3559808082.LeapRefinement.Host.Twin.Bodies.L000_1 at hmut
+      rw [hi] at hmut
+      exact unpackedLiftPagesMut hmut
+    · simp only [storage.Map.Insts.Leap_kernelStoragePageCachePair.pages, hi, core.option.Option.as_ref, bind_ok]
+  subst a
+  obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  have eq : a = (budget, s.env.decls) := by
+    unfold i2972715038.LeapRefinement.Host.Twin.Bodies.L000_1 at run
+    refine unpackedVisit ?_ ?_ run
+    · intro p tail hmut
+      unpacked_arc_map i238749431.LeapRefinement.Host.Twin.Bodies.L000_1
+        i3055102063.LeapRefinement.Host.Twin.Bodies.L000_1 at hmut with legal₄, hd
+    · simp only [alloc.sync.Arc.deref, lift, bind_ok, storage.Map.Insts.Leap_kernelStoragePageCachePair.pages,
+        hd, core.option.Option.as_ref]
+  subst a
+  exact (Result.ok_injective (Leap.Host.PureRun.body_lift_ok h).1).symm
+
+private theorem unpackedVisitInput {o : Option InputId} {q rest : Cursor pureSignature}
+    {s : parse.Input} {budget : parse.pages.Budget} {out} (hu : InputUnpacked s)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (h : evalReleaseBody (Twin.Body.Kernel.parse.pages.Budget.visit_input budget s) q = .ok (out, rest)) :
+    out = (budget, s) := by
+  have huFields := hu
+  obtain ⟨_, _, _, _, _, _, _, hlevels, hmap, _⟩ := huFields
+  unfold Twin.Body.Kernel.parse.pages.Budget.visit_input at h
+  obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  have legal₁ := releaseCursorSuffix hq run
+  have eq := unpackedScopeTrimPass hu hq run
+  subst a
+  obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  have legal₂ := releaseCursorSuffix legal₁ run
+  have eq : a = (budget, s.t.u.levels) := by
+    unpacked_arena_visit i1226498283.LeapRefinement.Host.Twin.Bodies.L001_4
+      i3409193514.LeapRefinement.Host.Twin.Bodies.L001_4
+      i3310733411.LeapRefinement.Host.Twin.Bodies.L001_4 at run with s.t.u.levels, legal₁, hlevels
+  subst a
+  obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  have legal₃ := releaseCursorSuffix legal₂ run
+  have eq := unpackedVisitLevelInterner legal₂ hmap run
+  subst a
+  obtain ⟨a, _, run, h⟩ := body_bind_ok h
+  have eq := unpackedEnvTrimPass hu legal₃ run
+  subst a
+  exact (Result.ok_injective (Leap.Host.PureRun.body_lift_ok h).1).symm
+
+/-- On an unpacked input each page visitor has no pages to trim or count. The exclusive borrow
+still consumes a reply, and legality ensures that writing it back leaves its cache unchanged. -/
+private theorem trim_decoded_pages_unpackedP {o : Option InputId} {q rest : Cursor pureSignature}
+    {s out : parse.Input} (hu : InputUnpacked s)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (h : evalReleaseBody (Twin.Body.Kernel.parse.pages.trim_decoded_pages s) q = .ok (out, rest)) :
+    out = s := by
+  unfold Twin.Body.Kernel.parse.pages.trim_decoded_pages at h
+  obtain ⟨limit, _, h⟩ := body_bind_lift_ok h
+  unfold Twin.Body.Kernel.parse.pages.trim at h
+  obtain ⟨budget, _, h⟩ := body_bind_lift_ok h
+  obtain ⟨a, _, hv, h⟩ := body_bind_ok h
+  have legal := releaseCursorSuffix hq hv
+  have eq := unpackedVisitInput hu hq hv
+  subst a
+  obtain ⟨available, _, h⟩ := body_bind_lift_ok h
+  by_cases trim : budget.reclaimable > available
+  · replace h := (body_dite_pos trim).symm.trans h
+    obtain ⟨a, _, hv, h⟩ := body_bind_ok h
+    have eq := unpackedVisitInput hu legal hv
+    subst a
+    exact (Result.ok_injective (Leap.Host.PureRun.body_lift_ok h).1).symm
+  · replace h := (body_dite_neg trim).symm.trans h
+    exact (Result.ok_injective (Leap.Host.PureRun.body_lift_ok h).1).symm
+
+private theorem rep_release_loop {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hrep : Rep s k g ctr) (hloop : parse.Input.release_checking_memory_loop s 0#usize = .ok out) :
+    Rep out k g ctr := by
+  have hframe := Layered.Session.release_loop_frame s 0#usize out hloop
+  have hshape : out = { s with stores := out.stores } := by rw [← hframe]
+  have hFpa : FingerprintsAgree s { s with stores := out.stores } := by
+    exact ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+      fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
+  have hrel := release_loop_pool hloop
+  obtain ⟨hfailed, hkfailed, hp, hrows, hmarks, hc, hjobs⟩ := hrep
+  obtain ⟨cached, pkg, base, pool, _, entry, lit, fps, cst⟩ := hc
+  refine ⟨hshape.symm ▸ hfailed, hkfailed, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+  · rw [hshape]; reframe_rep hp with [ArenasExtend.refl s, hFpa]
+  · rw [hshape]; reframe_rep hrows with [ArenasExtend.refl s]
+  · rw [hshape]; reframe_rep hmarks with [ArenasExtend.refl s]
+  · rw [hshape]; reframe_rep cached with [ArenasExtend.refl s, hFpa]
+  · rw [hshape]; reframe_rep pkg with [ArenasExtend.refl s, hFpa]
+  · rw [hshape]; reframe_rep base with [ArenasExtend.refl s, hFpa]
+  · intro st hst
+    -- Both the untagged and tagged entries preserve the native receipts and their key.
+    have hentry := PoolReleased.entries hrel pool st hst
+    rw [hshape]
+    reframe_rep hentry with [ArenasExtend.refl s, hFpa]
+  · intro st hst
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hst
+    obtain ⟨old, _, run⟩ := hrel.2 i _ (List.getElem?_eq_getElem hi)
+    have ht := congrArg parse.Input.t hshape
+    change out.t = s.t at ht
+    have he := congrArg parse.Input.env hshape
+    change out.env = s.env at he
+    rw [ht, he]
+    exact storePhysOK_release_values run
+  · rw [hshape]; reframe_rep entry with [ArenasExtend.refl s, hFpa]
+  · rw [hshape]; reframe_rep lit with [ArenasExtend.refl s, hFpa]
+  · rw [hshape]; reframe_rep fps with [ArenasExtend.refl s, hFpa]
+  · rw [hshape]; reframe_rep cst with [ArenasExtend.refl s, hFpa]
+  · rw [hshape]; reframe_rep hjobs with [ArenasExtend.refl s]
+
 /-- rep §2, rep §4, end §1.3 (A): `release_checking_memory` on a represented or failed input, run on a legal cursor
 (it reaches page reads and the page-cache trim, so it has no source equation). A refusal returns the input; a
 successful run releases the pooled stores' values and trims decoded pages, keeping the model state, the ghost and the
@@ -714,7 +1156,56 @@ theorem rep_release_checking_memoryP {o : Option InputId} {q : Cursor pureSignat
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory s) q = .ok (r, s')) :
     (if k.failed then RepFailed s' k g ctr else Rep s' k g ctr) ∧
       ArenasExtend s s' ∧ ArenasExtend s' s := by
-  sorry
+  obtain ⟨rest, hrun⟩ := of_bodyAt hrun
+  unfold Twin.Body.Kernel.parse.Input.release_checking_memory at hrun
+  obtain ⟨ready, hready, hrun⟩ := body_bind_lift_ok hrun
+  cases ready with
+  | Err err =>
+    obtain ⟨h, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
+    have eq := (Prod.mk.inj (Result.ok_injective h)).2
+    subst s'
+    exact ⟨hrep, ArenasExtend.refl s, ArenasExtend.refl s⟩
+  | Ok u =>
+    obtain ⟨empty, _, hrun⟩ := body_bind_lift_ok hrun
+    by_cases hempty : empty = true
+    · replace hrun := (body_dite_pos hempty).symm.trans hrun
+      obtain ⟨released, _, loopRun, hrun⟩ := body_bind_ok hrun
+      obtain ⟨trimmed, _, trimRun, hrun⟩ := body_bind_ok hrun
+      obtain ⟨h, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
+      have eq := (Prod.mk.inj (Result.ok_injective h)).2
+      subst s'
+      have htf : s.transaction_failed = false := by
+        unfold parse.transaction.Input.transaction_ready at hready
+        cases hflag : s.transaction_failed with
+        | false => rfl
+        | true =>
+          rw [hflag] at hready
+          simp only [↓reduceIte] at hready
+          obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hready
+          cases Result.ok_injective hc
+      cases hfailed : k.failed with
+      | true =>
+        simp only [hfailed, ↓reduceIte] at hrep
+        rw [hrep.1] at htf
+        cases htf
+      | false =>
+        simp only [hfailed, Bool.false_eq_true, ↓reduceIte] at hrep ⊢
+        have hloop := release_loop_src hq loopRun
+        have hframe := Layered.Session.release_loop_frame s 0#usize released hloop
+        have hshape : released = {s with stores := released.stores} := by rw [← hframe]
+        have hu : InputUnpacked released := by rw [hshape]; exact hrep.2.2.1.core.unpacked
+        have htrim := trim_decoded_pages_unpackedP hu (releaseCursorSuffix hq loopRun) trimRun
+        subst trimmed
+        exact ⟨rep_release_loop hrep hloop, by rw [hshape]; exact ArenasExtend.refl s,
+          by rw [hshape]; exact ArenasExtend.refl s⟩
+    · replace hrun := (body_dite_neg hempty).symm.trans hrun
+      obtain ⟨h, _⟩ := Leap.Host.PureRun.body_lift_ok hrun
+      obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      have eq := (Prod.mk.inj (Result.ok_injective h)).2
+      subst s'
+      exact ⟨hrep, ArenasExtend.refl s, ArenasExtend.refl s⟩
+
+end ReleaseMemory
 
 /-! ### The queries -/
 
