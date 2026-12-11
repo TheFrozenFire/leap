@@ -742,6 +742,7 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
     FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.views.names ∧
     FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
   localFlatNone : s.views.«local».flat = none
+  copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
 
 /-- Checkpoint mark invariant for module-layer inputs (`RepM` / `RepMFailed`): identical to
 `MarkOK` in `Rep.lean` except that it uses `RepPacked` (allowing flat-backed storage) and drops
@@ -2677,6 +2678,7 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
     FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.views.names ∧
     FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
   localFlatNone : s.views.«local».flat = none
+  copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
 
 /-- Model-level pre-publication state relation: `k` is the post-inner-commit state obtained from a
 valid (`KM.Inv`) pre-commit state `kPre` whose active view is `M` and whose top two marks are
@@ -4924,6 +4926,7 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     writerDisplay := ?_
     viewsBases := by simpa only [views] using h.viewsBases
     localFlatNone := by simpa only [views] using h.localFlatNone
+    copyMapsUnpacked := by simpa only [views] using h.copyMapsUnpacked
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
@@ -13667,7 +13670,7 @@ private theorem restoreBootstrapCopyFields {s out : parse.Input} {nm display : U
     (call : parse.views.bootstrap.Input.restore_bootstrap_copy s nm display seen = .ok out) :
     out = { s with views := { s.views with
       copies := out.views.copies, copy_of := out.views.copy_of, repeated := out.views.repeated } } ∧
-      (s.views.copy_of.undo = none → out.views.copy_of.undo = none) := by
+      (s.views.copy_of.undo = none → out.views.copy_of.undo = none ∧ out.views.copy_of.flat = s.views.copy_of.flat) := by
   unfold parse.views.bootstrap.Input.restore_bootstrap_copy at call
   unwind call
   all_goals
@@ -13675,8 +13678,8 @@ private theorem restoreBootstrapCopyFields {s out : parse.Input} {nm display : U
     refine ⟨rfl, ?_⟩
     intro cleared
     first
-    | exact cleared
-    | exact (map_insert_undo_none _ _ _ _ cleared (by assumption)).1
+    | exact ⟨cleared, rfl⟩
+    | exact map_insert_undo_none _ _ _ _ cleared (by assumption)
 
 private theorem BootstrapCopyTrace.fields {s out : parse.Input} {rows : List BootRow}
     (trace : BootstrapCopyTrace rows s out) :
@@ -14598,17 +14601,19 @@ private structure BootstrapCopyInv (s : parse.Input) (rows : List BootRow) : Pro
     (∃ r ∈ rows, r.display = d.val) ∧ (h = d ∨ lookupModU32 s.views.copy_of h = .ok (some d))
   copiesUndo : s.views.copies.undo = none
   routesUndo : s.views.copy_of.undo = none
+  routesFlat : s.views.copy_of.flat = none
 
 private theorem BootstrapCopyInv.congr {s out : parse.Input} {rows : List BootRow}
     (prior : BootstrapCopyInv s rows) (bucket : out.views.copies = s.views.copies)
     (routes : out.views.copy_of = s.views.copy_of) : BootstrapCopyInv out rows := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simpa only [routes] using prior.total
   · simpa only [routes] using prior.route
   · simpa only [BootstrapBucketMember, routes, bucket] using prior.forced
   · simpa only [BootstrapBucketMember, routes, bucket] using prior.bucket
   · simpa only [bucket] using prior.copiesUndo
   · simpa only [routes] using prior.routesUndo
+  · simpa only [routes] using prior.routesFlat
 
 private theorem BootstrapCopyInv.push {s out : parse.Input} {rows : List BootRow} {r : BootRow}
     {nm display : U32} {seen : Bool} (prior : BootstrapCopyInv s rows)
@@ -14620,7 +14625,8 @@ private theorem BootstrapCopyInv.push {s out : parse.Input} {rows : List BootRow
   have oldOther {p : BootRow} (hp : p ∈ rows) {h : U32} (hh : p.name = h.val) : h ≠ nm := by
     rintro rfl
     exact fresh (List.mem_map.mpr ⟨p, hp, hh.trans atName.symm⟩)
-  refine ⟨?_, ?_, ?_, ?_, noUndo prior.copiesUndo, (restoreBootstrapCopyFields call).2 prior.routesUndo⟩
+  have ⟨routesUndo', routesFlat'⟩ := (restoreBootstrapCopyFields call).2 prior.routesUndo
+  refine ⟨?_, ?_, ?_, ?_, noUndo prior.copiesUndo, routesUndo', routesFlat'.trans prior.routesFlat⟩
   · intro h
     rw [rule]
     split
@@ -14980,6 +14986,7 @@ private structure BootstrapInactive (s : parse.Input) : Prop where
   localEmpty : ∀ n : U32, lookupModU32 s.views.«local» n = .ok none
   localFlat : s.views.«local».flat = none
   mintedEmpty : ∀ n : U32, lookupModU32 s.views.minted n = .ok none
+  mintedFlat : s.views.minted.flat = none
 
 private theorem BootstrapInactive.kept {s out : parse.Input} (prior : BootstrapInactive s)
     (current : out.views.current = s.views.current) (direct : out.views.direct_imports = s.views.direct_imports)
@@ -14988,7 +14995,7 @@ private theorem BootstrapInactive.kept {s out : parse.Input} (prior : BootstrapI
     (localEmpty : out.views.«local» = s.views.«local») (mintedEmpty : out.views.minted = s.views.minted) : BootstrapInactive out := by
   exact ⟨current.trans prior.current, direct ▸ prior.direct, blocks ▸ prior.blocks, mask ▸ prior.masked,
     by simpa only [localEmpty] using prior.localEmpty, by simpa only [localEmpty] using prior.localFlat,
-    by simpa only [mintedEmpty] using prior.mintedEmpty⟩
+    by simpa only [mintedEmpty] using prior.mintedEmpty, by simpa only [mintedEmpty] using prior.mintedFlat⟩
 
 private theorem BootstrapRegistryReplay.inactive {old input out : parse.Input} {image : flat.Image}
     {tc : BootstrapDigest} {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
@@ -15123,7 +15130,7 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
   have natives : BootstrapNativeInv k s (List.nil : List U32) := by
     exact ⟨fun idx => ⟨none, absName idx, by simp⟩, fun raw _ _ => ⟨none, absIndex raw, by simp⟩⟩
   have copyState : BootstrapCopyInv s (List.nil : List BootRow) := by
-    refine ⟨fun h => ⟨none, route.get h⟩, ?_, by simp, ?_, copyUndo, routeUndo⟩
+    refine ⟨fun h => ⟨none, route.get h⟩, ?_, by simp, ?_, copyUndo, routeUndo, route.1⟩
     · intro h d hd
       have empty := route.get h
       change lookupModU32 s.views.copy_of h = _ at empty
@@ -15135,7 +15142,7 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
       rw [empty] at found
       cases Result.ok_injective found
   have inactive : BootstrapInactive s := by
-    refine ⟨current, ?_, ?_, mask, localEmpty.get, localEmpty.1, mintedEmpty.get⟩
+    refine ⟨current, ?_, ?_, mask, localEmpty.get, localEmpty.1, mintedEmpty.get, mintedEmpty.1⟩
     · rw [shape]
       unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at directMade
       cases Result.ok_injective directMade
@@ -16236,6 +16243,7 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     viewsBases := ⟨flatBaseOK_of_flat_none _ registry.namesFlat registry.names.namesWell,
       flatBaseOK_of_flat_none _ registry.closuresFlat registry.closures.order.length⟩
     localFlatNone := inactive.localFlat
+    copyMapsUnpacked := ⟨inactive.mintedFlat, copies.routesFlat⟩
   }
   · intro idx
     change ∃ o, lookupArtifactMap out.views.artifacts idx = .ok o ∧
