@@ -15,7 +15,8 @@ Other programs change the same filesystem between this process's calls: they wri
 create a file at an unbound path, unlink a path or rebind it to an inode (`FileEnvEvent`, logged as
 `Observation.envFile`). An environment event changes only what it names; a creation takes the next inode. A site's row
 holds whatever events come between two calls. A write another process relies on additionally needs its staging file
-untouched between its creation and its rename, a premise of the multi-process relied-write rows only.
+untouched between its creation and its rename: `ExecToConcurrentM6`'s `RenamedContentM6` clause and the relied-write
+clause of `SimpleStepM6`.
 -/
 
 @[expose] public section
