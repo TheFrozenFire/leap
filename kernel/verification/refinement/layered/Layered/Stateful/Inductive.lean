@@ -1728,6 +1728,86 @@ theorem check_ctor_param_domains_frame {ck ck' : check.Checker}
     EnginePhysOK rows ck'.en ∧ TermsPrefix ck.en.t ck'.en.t ∧ ck'.en.env = ck.en.env := by
   sorry
 
+private def formerDeclarationsOut
+    (out : _root_.Sum parse.Input ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input)) :
+    parse.Input :=
+  match out with
+  | .inl s => s
+  | .inr p => p.2
+
+private theorem declareCheckedInductivesLoopPhys (inds : Slice inductive.Ind)
+    (ctors : Slice inductive.Ctor) (names : Slice U32) (recursive : Bool) (res : U32) :
+    ∀ (it : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
+      (s : parse.Input) out,
+      inductive.declare_checked_inductives_loop inds ctors names it s recursive res = .ok out →
+      ∀ rows, RepPhysFailed s rows →
+      (∀ i ∈ sliceRest it.fst, IndHandlesIn s.t i ∧ IndNamesIn (arenaLen s.env.names) i) →
+      (∀ n ∈ names.val, n.val < arenaLen s.env.names) →
+      res.val < arenaLen s.t.u.levels →
+      (∀ idx ∈ sliceRest it.snd, idx.val < arenaLen s.t.u.levels) →
+      ∃ rows', ArenasExtend s (formerDeclarationsOut out) ∧ (formerDeclarationsOut out).t = s.t ∧
+        RepPhysFailed (formerDeclarationsOut out) rows' ∧
+        (∀ n d, rows n = some d → rows' n = some d) := by
+  partial_induct inductive.declare_checked_inductives_loop
+  intro loop ih it s out call rows phys formers allNames resBound indices
+  obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  rcases zip_slice_next step with ⟨rfl, _⟩ | ⟨ind, idx, rfl, fstRest, sndRest⟩
+  · cases Result.ok_injective call
+    exact ⟨rows, ArenasExtend.refl _, rfl, phys, fun _ _ h => h⟩
+  · iterate 2 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨branch, choose, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    split at choose
+    · obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      cases Result.ok_injective choose
+      cases Result.ok_injective call
+      exact ⟨rows, ArenasExtend.refl _, rfl, phys, fun _ _ h => h⟩
+    · obtain ⟨d, cloneDecl, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      iterate 2 obtain ⟨_, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨identity, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨first, _, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨rowCtors, cloneCtors, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨rowNames, copyNames, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      obtain ⟨⟨r, s₁⟩, insert, choose⟩ := Leap.Refinement.Fixpoint.bind_eq_ok choose
+      cases r with
+      | Err e =>
+        cases Result.ok_injective choose
+        cases Result.ok_injective call
+        cases insert_decl_refused insert
+        exact ⟨rows, ArenasExtend.refl _, rfl, phys, fun _ _ h => h⟩
+      | Ok u =>
+        cases u
+        cases Result.ok_injective choose
+        cases decl_clone_eq cloneDecl
+        rw [vec_clone_ok (fun _ => rfl)] at cloneCtors
+        cases Result.ok_injective cloneCtors
+        rw [fstRest] at formers
+        rw [sndRest] at indices
+        obtain ⟨handles, goodNames⟩ := formers ind List.mem_cons_self
+        let row : env.Decl := { ind.d with
+          kind := .Inductive first.params ind.indices ind.ctors recursive ind.reflexive ind.nested rowNames res idx,
+          identity := some identity }
+        have insertRow : parse.Input.insert_decl s row = .ok (.Ok (), s₁) := insert
+        have namesIn : DeclNamesIn (arenaLen s.env.names) row :=
+          ⟨goodNames.1.1, goodNames.1.2.1, goodNames.2.1, fun n mem =>
+            allNames n (Layered.Session.slice_to_vec_u32 copyNames ▸ mem)⟩
+        have handlesIn : DeclHandlesIn s.t row := ⟨handles.1, resBound, indices idx List.mem_cons_self⟩
+        obtain ⟨nextPhys, grow, absent⟩ := insert_decl_core_phys phys namesIn handlesIn
+          (by intro tag h; cases h) insertRow
+        obtain ⟨_, _, nameEq, _, _, _⟩ := env_insert_rows phys.envRows (insert_decl_env insertRow)
+        have termEq : s₁.t = s.t := by rw [(insert_decl_frame insertRow).1]
+        obtain ⟨rows', tailGrow, tailTerms, finalPhys, keep⟩ := ih nextIt s₁ out call _ nextPhys
+          (fun i mem => by rw [termEq, nameEq]; exact formers i (List.mem_cons_of_mem _ mem))
+          (fun n mem => by rw [nameEq]; exact allNames n mem)
+          (termEq.symm ▸ resBound)
+          (fun l mem => termEq.symm ▸ indices l (List.mem_cons_of_mem _ mem))
+        refine ⟨rows', grow.trans tailGrow, tailTerms.trans termEq, finalPhys, ?_⟩
+        intro n d hit
+        have different : n ≠ row.name := by
+          intro eq
+          rw [eq, absent] at hit
+          cases hit
+        exact keep n d (by rw [Function.update_of_ne different]; exact hit)
+
 /-- S3 temporary former installation (`inductive.declare_checked_inductives`): installs each former
 as `Kind.Inductive` with no constructor or recursor rows yet, preserving `RepPhysFailed` and
 `ArenasExtend` over an extended row map `rows'`. -/
@@ -1743,7 +1823,29 @@ theorem declare_checked_inductives_frame {s s' : parse.Input} {rows : U32 → Op
       .ok (r, s')) :
     ∃ rows', ArenasExtend s s' ∧ s'.t = s.t ∧ RepPhysFailed s' rows' ∧
       (∀ n d, rows n = some d → n ∉ inds.val.map (·.d.«name») → rows' n = some d) := by
-  sorry
+  unfold inductive.declare_checked_inductives at hcall
+  obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  obtain ⟨opt, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases opt with
+  | none =>
+    obtain ⟨_, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    exact ⟨rows, ArenasExtend.refl _, rfl, hp, fun _ _ h _ => h⟩
+  | some _ =>
+    obtain ⟨it, iterCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    unfold core.slice.Slice.iter at iterCall
+    cases Result.ok_injective iterCall
+    obtain ⟨zip, zipCall, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    simp only [core.iter.traits.iterator.Iterator.zip.trait_default,
+      core.iter.traits.iterator.Iterator.zip.default,
+      SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at zipCall
+    cases Result.ok_injective zipCall
+    obtain ⟨out, step, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    obtain ⟨rows', grow, terms, phys, keep⟩ := declareCheckedInductivesLoopPhys inds ctors names
+      recursive result _ s out step rows hp (by simpa [sliceRest] using hwf.1)
+      hnames hres (by simpa [sliceRest] using hidx)
+    cases out <;> cases Result.ok_injective hcall <;>
+      exact ⟨rows', grow, terms, phys, fun n d h _ => keep n d h⟩
 
 
 /-- `TermStoreWF` out of the physical engine invariant. -/
