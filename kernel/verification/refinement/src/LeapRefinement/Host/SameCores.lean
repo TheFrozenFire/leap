@@ -3,7 +3,7 @@ module
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Ops
 public meta import Lean
-meta import LeapRefinement.Host.DeriveBodies
+public meta import LeapRefinement.Host.DeriveBodies
 
 /-!
 # The twin's cores against the fine host's
