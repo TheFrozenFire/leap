@@ -932,30 +932,55 @@ private theorem singleton_insert {dir : parse.artifact.decls.Directory}
       0#usize = Result.ok out) :
     match out with
     | .inl (after, tail) =>
-      tail = reader ∧ ∃ env' display,
-        env.Environment.insert before.env row = Result.ok (core.result.Result.Ok (), env') ∧
+      tail = reader ∧ ∃ inserted display,
+        parse.Input.insert_decl before row = Result.ok (core.result.Result.Ok (), inserted) ∧
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) dir.display start = Result.ok display ∧
-        parse.views.Input.register_artifact_declaration { before with env := env' }
+        parse.views.Input.register_artifact_declaration inserted
           row.name display = Result.ok after
     | .inr (.Err _, _, _) => True
     | .inr (.Ok _, _, _) => False := by
-  sorry
+  rw [parse.artifact.decls.BlockReader.read_block_loop0_loop1] at call
+  obtain ⟨⟨o, rest⟩, popped, call⟩ := bind_eq_ok call
+  unfold alloc.vec.Vec.pop at popped
+  obtain ⟨ho, hrestEq⟩ := Prod.mk.inj (Result.ok_injective popped)
+  have hpop : o = some row := by rw [← ho, onlyRow]; rfl
+  have hrest : rest.val = [] := by
+    rw [← hrestEq, alloc.vec.Vec.from_val, onlyRow]
+    rfl
+  subst hpop
+  obtain ⟨⟨r1, inserted⟩, hins, call⟩ := bind_eq_ok call
+  cases r1 with
+  | Err err =>
+    cases Result.ok_injective call
+    trivial
+  | Ok _ =>
+    simp only [lift, usize_wrapping_add_zero, bind_ok] at call
+    obtain ⟨display, hdisp, call⟩ := bind_eq_ok call
+    obtain ⟨after, hreg, call⟩ := bind_eq_ok call
+    rw [parse.artifact.decls.BlockReader.read_block_loop0_loop1] at call
+    obtain ⟨⟨o2, rest2⟩, popped2, call⟩ := bind_eq_ok call
+    unfold alloc.vec.Vec.pop at popped2
+    obtain ⟨ho2, -⟩ := Prod.mk.inj (Result.ok_injective popped2)
+    have hpop2 : o2 = none := by rw [← ho2, hrest]; rfl
+    subst hpop2
+    cases Result.ok_injective call
+    exact ⟨rfl, inserted, display, hins, hdisp, hreg⟩
 
 set_option maxHeartbeats 600000 in
 -- The single-member specialization eliminates the other generated group branches.
 /-- Replay reads the member once, validates a quotient with the directory display slot
-and inserts and registers that same row. -/
+and inserts and registers that same row (`stateful-layer-m6.md` §5.2 R). -/
 theorem single_block_calls {block : parse.artifact.decls.BlockReader} {before after : parse.Input}
     {reader tail : parse.artifact.wire.Reader} {start : Usize}
     (call : block.read_block before reader .Single 1#usize start = Result.ok (.Ok (), after, tail)) :
-    ∃ row checked count env' display,
+    ∃ row checked count inserted display,
       block.declaration before reader .Single start = Result.ok (.Ok row, tail) ∧
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.directory.display start = Result.ok display ∧
       (∀ tag, row.kind = .Quot tag →
         row.unsafe_ = false ∧ row.«partial» = false ∧ row.identity = none ∧
         quotient.check_replayed before row display = Result.ok (.Ok (), checked)) ∧
-      env.Environment.insert checked.env row = Result.ok (core.result.Result.Ok (), env') ∧
-      parse.views.Input.register_artifact_declaration { checked with count, env := env' }
+      parse.Input.insert_decl { checked with count } row = Result.ok (core.result.Result.Ok (), inserted) ∧
+      parse.views.Input.register_artifact_declaration inserted
         row.name display = Result.ok after := by
   unfold parse.artifact.decls.BlockReader.read_block at call
   rw [parse.artifact.decls.BlockReader.read_block_loop0] at call <;>

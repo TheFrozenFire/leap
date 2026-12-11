@@ -21,7 +21,7 @@ arena prefixes.
 namespace Layered.Check
 
 open Aeneas Aeneas.Std Result Kernel Leap.Image Leap.EndStatement Leap.SessionTheory
-  Leap.Refinement.Terms Leap.Refinement.Fixpoint
+  Leap.Refinement.Terms Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 /-! ### 1. The base image and its backing -/
 
@@ -181,7 +181,43 @@ def WriteExtraExtendingSpec : Prop :=
 
 
 theorem writeExtraExtendingSpec : WriteExtraExtendingSpec := by
-  sorry
+  intro W wi si abs input baseImg x0 x1 hs hok ⟨hb⟩ hcall d0 c0 hx0
+  unfold snapshot.encode.write_extra at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    dsimp only at hcall
+    obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+    have hnVal : n.val = arenaLen input.t.scope.extra :=
+      arena_len_eq hn (Nat.le_trans hok.extraBound u32_max_le_usize_max)
+    have hrnVal : rn.val = hb.baseDir.countOf flat.EXTRA.val := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_EXTRA_val]; decide) (by rw [sec_EXTRA_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
+    have hle : rn.val ≤ n.val := by rw [hrnVal, hnVal, show flat.EXTRA.val = EXTRA from sec_EXTRA_val]; exact hb.extraLe
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_extra_loop_spec wi si abs input hs hok ⟨rn, n⟩ xmid s1 hnVal hle hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk hspec
+    | inl x2 =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+      obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hcell⟩ := hspec dmid cmid hxmid
+      refine ⟨d1, c1, rn.val, ws, hx1,
+        ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+        by rw [← hnVal]; exact hle, by rw [hwl, hnVal],
+        fun i pair hge hi hc => hcell i pair hge (hnVal ▸ hi) hc⟩
+      · rw [hother1 j (by rw [← show flat.EXTRA.val = EXTRA from sec_EXTRA_val]; exact hj), hsec0 j, ite_eq_right hj]
+      · rw [show flat.EXTRA.val = EXTRA from sec_EXTRA_val, hsec1, ← show flat.EXTRA.val = EXTRA from sec_EXTRA_val, hsec0, ite_eq_left rfl]
 /-- Extending `write_level_args`: copies the base's `LEVEL_ARGS` and appends 1 word per suffix entry. -/
 def WriteLevelArgsExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -202,7 +238,43 @@ def WriteLevelArgsExtendingSpec : Prop :=
 
 
 theorem writeLevelArgsExtendingSpec : WriteLevelArgsExtendingSpec := by
-  sorry
+  intro W wi si abs input baseImg x0 x1 hs hok ⟨hb⟩ hcall d0 c0 hx0
+  unfold snapshot.encode.write_level_args at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    dsimp only at hcall
+    obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+    have hnVal : n.val = arenaLen input.t.scope.level_args :=
+      arena_len_eq hn (Nat.le_trans (by have := hok.levelArgsBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max)
+    have hrnVal : rn.val = hb.baseDir.countOf flat.LEVEL_ARGS.val := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_LEVEL_ARGS_val]; decide) (by rw [sec_LEVEL_ARGS_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
+    have hle : rn.val ≤ n.val := by rw [hrnVal, hnVal, show flat.LEVEL_ARGS.val = LEVEL_ARGS from sec_LEVEL_ARGS_val]; exact hb.levelArgsLe
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_level_args_loop_spec wi si abs input hs hok ⟨rn, n⟩ xmid s1 hnVal hle hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk hspec
+    | inl x2 =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+      obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hcell⟩ := hspec dmid cmid hxmid
+      refine ⟨d1, c1, rn.val, ws, hx1,
+        ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+        by rw [← hnVal]; exact hle, by rw [hwl, hnVal],
+        fun i hi w hge hc => hcell i hi w hge hc⟩
+      · rw [hother1 j (by rw [← show flat.LEVEL_ARGS.val = LEVEL_ARGS from sec_LEVEL_ARGS_val]; exact hj), hsec0 j, ite_eq_right hj]
+      · rw [show flat.LEVEL_ARGS.val = LEVEL_ARGS from sec_LEVEL_ARGS_val, hsec1, ← show flat.LEVEL_ARGS.val = LEVEL_ARGS from sec_LEVEL_ARGS_val, hsec0, ite_eq_left rfl]
 /-- Extending `write_wide_masks`: copies the base's `WIDE_MASKS` and appends 1 `u64` per suffix entry. -/
 def WriteWideMasksExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -223,7 +295,43 @@ def WriteWideMasksExtendingSpec : Prop :=
 
 
 theorem writeWideMasksExtendingSpec : WriteWideMasksExtendingSpec := by
-  sorry
+  intro W wi si abs input baseImg x0 x1 hs hok ⟨hb⟩ hcall d0 c0 hx0
+  unfold snapshot.encode.write_wide_masks at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    dsimp only at hcall
+    obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+    have hnVal : n.val = arenaLen input.t.scope.wide_masks :=
+      arena_len_eq hn (Nat.le_trans (by have := hok.wideMasksBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max)
+    have hrnVal : rn.val = hb.baseDir.countOf flat.WIDE_MASKS.val := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_WIDE_MASKS_val]; decide) (by rw [sec_WIDE_MASKS_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
+    have hle : rn.val ≤ n.val := by rw [hrnVal, hnVal, show flat.WIDE_MASKS.val = WIDE_MASKS from sec_WIDE_MASKS_val]; exact hb.wideMasksLe
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_wide_masks_loop_spec wi si abs input hs hok ⟨rn, n⟩ xmid s1 hnVal hle hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk hspec
+    | inl x2 =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+      obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hcell⟩ := hspec dmid cmid hxmid
+      refine ⟨d1, c1, rn.val, ws, hx1,
+        ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+        by rw [← hnVal]; exact hle, by rw [hwl, hnVal],
+        fun i hi w hge hc => hcell i hi w hge hc⟩
+      · rw [hother1 j (by rw [← show flat.WIDE_MASKS.val = WIDE_MASKS from sec_WIDE_MASKS_val]; exact hj), hsec0 j, ite_eq_right hj]
+      · rw [show flat.WIDE_MASKS.val = WIDE_MASKS from sec_WIDE_MASKS_val, hsec1, ← show flat.WIDE_MASKS.val = WIDE_MASKS from sec_WIDE_MASKS_val, hsec0, ite_eq_left rfl]
 /-- Extending `write_nats`: copies the base's `NATS` and appends 3 words per suffix entry, whose byte
 ranges the extended `pool` (based past the base's `BYTES`) holds. -/
 def WriteNatsExtendingSpec : Prop :=
@@ -252,7 +360,49 @@ def WriteNatsExtendingSpec : Prop :=
 
 
 theorem writeNatsExtendingSpec : WriteNatsExtendingSpec := by
-  sorry
+  intro W wi si abs input baseImg x0 x1 p0 p1 hs hok ⟨hb⟩ hcall
+  unfold snapshot.encode.write_nats at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    dsimp only at hcall
+    obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+    have hnVal : n.val = arenaLen input.t.scope.nats :=
+      arena_len_eq hn (Nat.le_trans hok.natsBound u32_max_le_usize_max)
+    have hrnVal : rn.val = hb.baseDir.countOf flat.NATS.val := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_NATS_val]; decide) (by rw [sec_NATS_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
+    have hle : rn.val ≤ n.val := by rw [hrnVal, hnVal, show flat.NATS.val = NATS from sec_NATS_val]; exact hb.natsLe
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_nats_loop_spec wi si abs input hs hok ⟨rn, n⟩ xmid p0 s1 hnVal hle hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk hspec
+    | inl pair =>
+      rcases pair with ⟨x2, p2⟩
+      obtain ⟨-, h2⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
+      obtain ⟨hext, hbody⟩ := hspec
+      refine ⟨hext, fun d0 c0 hx0 => ?_⟩
+      obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+      obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hdec⟩ := hbody dmid cmid hxmid
+      refine ⟨d1, c1, rn.val, ws, hx1,
+        ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+        by rw [← hnVal]; exact hle, by rw [hwl, hnVal],
+        fun b dir Wd Bd hpr hpin _ hrecs i nv hge hi hc =>
+          hdec b dir Wd Bd hpr hpin (fun j hj1 hj2 => hrecs j hj1 (hnVal ▸ hj2))
+            i nv hge (hnVal ▸ hi) hc⟩
+      · rw [hother1 j (by rw [← show flat.NATS.val = NATS from sec_NATS_val]; exact hj), hsec0 j, ite_eq_right hj]
+      · rw [show flat.NATS.val = NATS from sec_NATS_val, hsec1, ← show flat.NATS.val = NATS from sec_NATS_val, hsec0, ite_eq_left rfl]
 /-- Extending `write_strs`: as `WriteNatsExtendingSpec` for `STRS`. -/
 def WriteStrsExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -280,7 +430,49 @@ def WriteStrsExtendingSpec : Prop :=
 
 
 theorem writeStrsExtendingSpec : WriteStrsExtendingSpec := by
-  sorry
+  intro W wi si abs input baseImg x0 x1 p0 p1 hs hok ⟨hb⟩ hcall
+  unfold snapshot.encode.write_strs at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    dsimp only at hcall
+    obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+    have hnVal : n.val = arenaLen input.t.scope.strs :=
+      arena_len_eq hn (Nat.le_trans hok.strsBound u32_max_le_usize_max)
+    have hrnVal : rn.val = hb.baseDir.countOf flat.STRS.val := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_STRS_val]; decide) (by rw [sec_STRS_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
+    have hle : rn.val ≤ n.val := by rw [hrnVal, hnVal, show flat.STRS.val = STRS from sec_STRS_val]; exact hb.strsLe
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_strs_loop_spec wi si abs input hs hok ⟨rn, n⟩ xmid p0 s1 hnVal hle hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk hspec
+    | inl pair =>
+      rcases pair with ⟨x2, p2⟩
+      obtain ⟨-, h2⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
+      obtain ⟨hext, hbody⟩ := hspec
+      refine ⟨hext, fun d0 c0 hx0 => ?_⟩
+      obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+      obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hdec⟩ := hbody dmid cmid hxmid
+      refine ⟨d1, c1, rn.val, ws, hx1,
+        ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+        by rw [← hnVal]; exact hle, by rw [hwl, hnVal],
+        fun b dir Wd Bd hpr hpin _ hrecs i sv hge hi hc =>
+          hdec b dir Wd Bd hpr hpin (fun j hj1 hj2 => hrecs j hj1 (hnVal ▸ hj2))
+            i sv hge (hnVal ▸ hi) hc⟩
+      · rw [hother1 j (by rw [← show flat.STRS.val = STRS from sec_STRS_val]; exact hj), hsec0 j, ite_eq_right hj]
+      · rw [show flat.STRS.val = STRS from sec_STRS_val, hsec1, ← show flat.STRS.val = STRS from sec_STRS_val, hsec0, ite_eq_left rfl]
 /-- `hashes_from_base_table`: from a base table whose nonzero slots name ids of `H` under their
 hashes (the slot clause of `BaseHashTableOK`), a returning call recovers `H` in its first `|H|` slots
 of a vector of length `totalLen`; its own assertions give each id once and every id. -/
@@ -325,10 +517,350 @@ def WriteLevelsExtendingSpec : Prop :=
             decodeLevel b dir i = some (levelView u)
 
 
-theorem writeLevelsExtendingSpec : WriteLevelsExtendingSpec := by
-  sorry
-/-- Extending `write_names`: copies the base's `NAMES`, appends 8 words per suffix name, and returns
-`(name_hashes, display_hashes)` matching `keyHash`/`strHash` on every name. -/
+private def bitSet (bits : alloc.vec.Vec U64) (id : Nat) : Prop :=
+  ∃ h : id / 64 < bits.val.length, (bits.val[id / 64]'h).val.testBit (id % 64) = true
+
+private theorem not_mem_erase_of_nodup {a : Nat} : ∀ {l : List Nat}, l.Nodup → a ∉ l.erase a
+  | [], _ => by simp
+  | x :: xs, hnd => by
+    rw [List.nodup_cons] at hnd
+    unfold List.erase
+    by_cases h : x == a
+    · have hxa : x = a := of_decide_eq_true h
+      subst hxa; simp [hnd.1]
+    · simp only [h, List.mem_cons, not_or]
+      exact ⟨fun hax => h (decide_eq_true hax.symm), not_mem_erase_of_nodup hnd.2⟩
+
+private theorem nodup_length_le_range :
+    ∀ (n : Nat) (l : List Nat), l.Nodup → (∀ x ∈ l, x < n) → l.length ≤ n
+  | 0, [], _, _ => Nat.le_refl 0
+  | 0, a :: _, _, hsub => absurd (hsub a (List.mem_cons_self ..)) (by omega)
+  | n + 1, l, hnd, hsub => by
+    by_cases hmem : n ∈ l
+    · have heraseNd : (l.erase n).Nodup := hnd.erase n
+      have heraseSub : ∀ x ∈ l.erase n, x < n := by
+        intro x hx
+        have hxL : x ∈ l := List.mem_of_mem_erase hx
+        have hlt := hsub x hxL
+        have hne : x ≠ n := fun hEq => not_mem_erase_of_nodup hnd (hEq ▸ hx)
+        omega
+      have ih := nodup_length_le_range n (l.erase n) heraseNd heraseSub
+      have hlen := List.length_erase_of_mem hmem
+      omega
+    · have hsub' : ∀ x ∈ l, x < n := by
+        intro x hx
+        have hlt := hsub x hx
+        have hne : x ≠ n := fun hEq => hmem (hEq ▸ hx)
+        omega
+      exact Nat.le_succ_of_le (nodup_length_le_range n l hnd hsub')
+
+private theorem u64At_lt_countOf {b : ByteArray} {d : Directory} {sec i v : Nat}
+    (hw : widths.getD (sec - 1) 0 = 8) (h : u64At b d sec i = some v) :
+    i < d.countOf sec := by
+  unfold u64At wordAt at h
+  split at h
+  · rename_i hle
+    simp only [Directory.lo, Directory.hi, Directory.rangeOf, hw] at hle
+    omega
+  · cases h
+
+private theorem u64_and_val (a b : U64) : (a &&& b).val = a.val &&& b.val :=
+  BitVec.toNat_and a.bv b.bv
+
+private theorem u64_or_val (a b : U64) : (a ||| b).val = a.val ||| b.val :=
+  BitVec.toNat_or a.bv b.bv
+
+private theorem usize_and_val (a b : Usize) : (a &&& b).val = a.val &&& b.val :=
+  BitVec.toNat_and a.bv b.bv
+
+private theorem hashes_from_base_table_loop_spec (baseLen totalLen : Usize) (H : List Nat)
+    (hHlen : H.length = baseLen.val) (hle : baseLen.val ≤ totalLen.val) :
+    ∀ (iter : core.slice.iter.Iter U64)
+      (hs0 : alloc.vec.Vec U32) (bits0 : alloc.vec.Vec U64) (seen0 : Usize)
+      (hs1 : alloc.vec.Vec U32) (seen1 : Usize) (seenL : List Nat),
+      (∀ s (hsl : s < iter.slice.val.length), iter.i ≤ s → (iter.slice.val[s]'hsl).val ≠ 0 →
+        0 < (iter.slice.val[s]'hsl).val % 2 ^ 32 ∧
+        ∃ hlt : (iter.slice.val[s]'hsl).val % 2 ^ 32 - 1 < H.length,
+          (iter.slice.val[s]'hsl).val / 2 ^ 32 = H[(iter.slice.val[s]'hsl).val % 2 ^ 32 - 1]'hlt) →
+      hs0.val.length = totalLen.val →
+      (∀ id, id < baseLen.val → id / 64 < bits0.val.length) →
+      seenL.Nodup →
+      (∀ id ∈ seenL, id < baseLen.val) →
+      seenL.length = seen0.val →
+      (∀ id, id < baseLen.val → (id ∈ seenL ↔ bitSet bits0 id)) →
+      (∀ id ∈ seenL, ∀ (h1 : id < hs0.val.length) (h2 : id < H.length), (hs0.val[id]'h1).val = H[id]'h2) →
+      snapshot.encode.hashes_from_base_table_loop iter baseLen hs0 bits0 seen0 = Result.ok (hs1, seen1) →
+      hs1.val.length = totalLen.val ∧
+      ∃ seenL' : List Nat,
+        seenL'.Nodup ∧
+        (∀ id ∈ seenL', id < baseLen.val) ∧
+        seenL'.length = seen1.val ∧
+        ∀ id ∈ seenL', ∀ (h1 : id < hs1.val.length) (h2 : id < H.length), (hs1.val[id]'h1).val = H[id]'h2 := by
+  partial_induct snapshot.encode.hashes_from_base_table_loop
+  intro loop ih iter hs0 bits0 seen0 hs1 seen1 seenL hOld hhs0 hbitsLen hnd hmemLt hseenLen hbitsIff hhsVal hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  · rename_i hlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
+    have hOld1 : ∀ s (hsl : s < iter.slice.val.length), iter.i + 1 ≤ s → (iter.slice.val[s]'hsl).val ≠ 0 →
+        0 < (iter.slice.val[s]'hsl).val % 2 ^ 32 ∧
+        ∃ hlt : (iter.slice.val[s]'hsl).val % 2 ^ 32 - 1 < H.length,
+          (iter.slice.val[s]'hsl).val / 2 ^ 32 = H[(iter.slice.val[s]'hsl).val % 2 ^ 32 - 1]'hlt :=
+      fun s hsl hs => hOld s hsl (by omega)
+    change (if _ then _ else _) = _ at hcall
+    set entry := iter.slice.val[iter.i]'hlt'
+    have hentryEq : entry = iter.slice.val[iter.i]'hlt' := rfl
+    split at hcall
+    · rename_i hne
+      have heNe : entry.val ≠ 0 := by
+        intro hz
+        have h0 : entry = 0#u64 := UScalar.eq_of_val_eq hz
+        change (entry != 0#u64) = true at hne
+        rw [h0] at hne
+        exact absurd hne (by decide)
+      obtain ⟨hmodPos, hltH, hdivEq⟩ := hOld iter.i hlt' (Nat.le_refl _) (by rwa [← hentryEq])
+      simp only [← hentryEq] at hmodPos hltH hdivEq
+      simp only [lift, Std.bind_ok] at hcall
+      obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
+      have hi1Val : i1.val = entry.val % 2 ^ 32 - 1 := by
+        have hcast : (UScalar.cast .U32 entry).val = entry.val % 2 ^ 32 := by
+          rw [UScalar.cast_val_eq]; rfl
+        have hsp := core.num.checked_sub_UScalar_bv_spec (UScalar.cast .U32 entry) 1#u32
+        change core.option.Option.expect (U32.checked_sub (UScalar.cast .U32 entry) 1#u32)
+          (toStr "invalid base table slot") = Result.ok i1 at hi1
+        cases ho : U32.checked_sub (UScalar.cast .U32 entry) 1#u32 with
+        | none => rw [ho] at hi1; simp [core.option.Option.expect] at hi1
+        | some v =>
+          rw [ho] at hi1
+          have ho' : core.num.checked_sub_UScalar (UScalar.cast .U32 entry) 1#u32 = some v := ho
+          rw [ho'] at hsp
+          simp only [core.option.Option.expect] at hi1
+          cases Result.ok_injective hi1
+          have h1 : (1#u32 : U32).val = 1 := by scalar_tac
+          omega
+      have hidVal : (UScalar.cast .Usize i1).val = entry.val % 2 ^ 32 - 1 := by
+        rw [UScalar.cast_val_eq, hi1Val]
+        have hsz : 2 ^ 32 ≤ 2 ^ UScalarTy.Usize.numBits := by
+          rcases System.Platform.numBits_eq with hb | hb <;> simp [UScalarTy.numBits, hb]
+        have : i1.val < 2 ^ 32 := i1.bv.isLt
+        exact Nat.mod_eq_of_lt (by omega)
+      obtain ⟨_, hltB, hcall⟩ := bind_eq_ok hcall
+      have hidLt : (UScalar.cast .Usize i1).val < baseLen.val := by
+        unfold massert at hltB
+        split at hltB
+        · rename_i hc; simpa [UScalar.lt_equiv] using hc
+        · exact (fail_not_ok hltB).elim
+      set id := UScalar.cast .Usize i1
+      have hshr6 : (UScalar.wrapping_shr_IScalar id 6#i32).val = id.val / 64 := by
+        change (id.bv >>> (6 % UScalarTy.Usize.numBits)).toNat = _
+        have h6 : 6 % UScalarTy.Usize.numBits = 6 := by
+          rcases System.Platform.numBits_eq with hb | hb <;> simp [UScalarTy.numBits, hb]
+        rw [h6, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]; rfl
+      have hmod64 : (id &&& 63#usize).val = id.val % 64 := by
+        rw [usize_and_val]
+        have h63 : (63#usize : Usize).val = 2 ^ 6 - 1 := by scalar_tac
+        rw [h63, Nat.and_two_pow_sub_one_eq_mod]
+      have hmaskVal : (UScalar.wrapping_shl_UScalar 1#u64 (id &&& 63#usize)).val = 2 ^ (id.val % 64) := by
+        change ((1#u64 : U64).bv <<< ((id &&& 63#usize).val % 64)).toNat = _
+        rw [hmod64, Nat.mod_mod, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
+        have h1 : (1#u64 : U64).bv.toNat = 1 := by decide
+        have hlt64 : 2 ^ (id.val % 64) < 2 ^ 64 := Nat.pow_lt_pow_right (by decide) (Nat.mod_lt _ (by decide))
+        rw [h1, Nat.one_mul]
+        change (2 ^ (id.val % 64)) % 2 ^ 64 = _
+        exact Nat.mod_eq_of_lt hlt64
+      obtain ⟨word0, hword0, hcall⟩ := bind_eq_ok hcall
+      have hword0Eq : word0 = bits0.val[id.val / 64]'(hbitsLen id.val hidLt) := by
+        rw [alloc.vec.Vec.index_slice_index] at hword0
+        unfold alloc.vec.Vec.index_usize at hword0
+        have hltW : (UScalar.wrapping_shr_IScalar id 6#i32).val < bits0.val.length := by
+          rw [hshr6]; exact hbitsLen id.val hidLt
+        have hok := Result.ok_injective (by simpa [Slice.index_usize, hltW] using hword0)
+        simpa [hshr6] using hok.symm
+      obtain ⟨_, hnotSeen, hcall⟩ := bind_eq_ok hcall
+      have hbitZero : (bits0.val[id.val / 64]'(hbitsLen id.val hidLt)).val.testBit (id.val % 64) = false := by
+        unfold massert at hnotSeen
+        split at hnotSeen
+        · rename_i hz
+          have hzw : (word0 &&& UScalar.wrapping_shl_UScalar 1#u64 (id &&& 63#usize)).val = 0 := by
+            rw [hz]; rfl
+          have ht := congrArg (fun x => x.testBit (id.val % 64)) hzw
+          rw [u64_and_val, Nat.testBit_and, hmaskVal, Nat.testBit_two_pow_self, Bool.and_true, hword0Eq, Nat.zero_testBit] at ht
+          exact ht
+        · exact (fail_not_ok hnotSeen).elim
+      have hidNotMem : id.val ∉ seenL := by
+        intro hmem
+        obtain ⟨_, ht⟩ := (hbitsIff id.val hidLt).mp hmem
+        rw [hbitZero] at ht; cases ht
+      obtain ⟨⟨word1, backB⟩, himutB, hcall⟩ := bind_eq_ok hcall
+      have hword1Eq : word1 = bits0.val[id.val / 64]'(hbitsLen id.val hidLt) := by
+        rw [alloc.vec.Vec.index_mut_slice_index] at himutB
+        unfold alloc.vec.Vec.index_mut_usize at himutB
+        obtain ⟨x, hx, himutB⟩ := bind_eq_ok himutB
+        obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective himutB)
+        unfold alloc.vec.Vec.index_usize at hx
+        have hltW : (UScalar.wrapping_shr_IScalar id 6#i32).val < bits0.val.length := by
+          rw [hshr6]; exact hbitsLen id.val hidLt
+        have hok := Result.ok_injective (by simpa [Slice.index_usize, hltW] using hx)
+        simpa [hshr6] using hok.symm
+      have hbackB : ∀ v, (backB v).val = bits0.val.set (id.val / 64) v := by
+        intro v
+        rw [alloc.vec.Vec.index_mut_slice_index] at himutB
+        unfold alloc.vec.Vec.index_mut_usize at himutB
+        obtain ⟨_, _, himutB⟩ := bind_eq_ok himutB
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective himutB)
+        simp [hshr6]
+      obtain ⟨⟨_, backH⟩, himutH, hcall⟩ := bind_eq_ok hcall
+      have hbackH : ∀ v, (backH v).val = hs0.val.set id.val v := by
+        intro v
+        rw [alloc.vec.Vec.index_mut_slice_index] at himutH
+        unfold alloc.vec.Vec.index_mut_usize at himutH
+        obtain ⟨_, _, himutH⟩ := bind_eq_ok himutH
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective himutH)
+        exact alloc.vec.Vec.set_val_eq hs0 id v
+      set hVal := UScalar.cast .U32 (UScalar.wrapping_shr_IScalar entry 32#i32)
+      have hhVal : hVal.val = H[id.val]'(by omega) := by
+        rw [UScalar.cast_val_eq]
+        change (entry.bv >>> (32 % 64)).toNat % 2 ^ 32 = _
+        rw [show (32 % 64 : Nat) = 32 from rfl, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+        have hlt64 : entry.bv.toNat < 2 ^ 64 := entry.bv.isLt
+        rw [Nat.mod_eq_of_lt (by omega)]
+        simpa [hidVal] using hdivEq
+      have hseenLt : seen0.val < baseLen.val := by
+        have hle' : (id.val :: seenL).length ≤ baseLen.val :=
+          nodup_length_le_range baseLen.val (id.val :: seenL) (List.nodup_cons.mpr ⟨hidNotMem, hnd⟩)
+            (fun x hx => by
+              rcases List.mem_cons.mp hx with rfl | hx
+              · exact hidLt
+              · exact hmemLt x hx)
+        simp only [List.length_cons] at hle'
+        omega
+      have hseen1Val : (Usize.wrapping_add seen0 1#usize).val = seen0.val + 1 := by
+        rw [Usize.wrapping_add_val_eq]
+        have h1 : (1#usize : Usize).val = 1 := by scalar_tac
+        have hlt : baseLen.val < 2 ^ UScalarTy.Usize.numBits := baseLen.bv.isLt
+        rw [h1, UScalar.size_def, Nat.mod_eq_of_lt (by omega)]
+      refine ih _ _ _ _ hs1 seen1 (id.val :: seenL) hOld1 (by rw [hbackH, List.length_set, hhs0])
+        (fun j hj => by rw [hbackB, List.length_set]; exact hbitsLen j hj)
+        (List.nodup_cons.mpr ⟨hidNotMem, hnd⟩)
+        (fun j hj => by
+          rcases List.mem_cons.mp hj with rfl | hj
+          · exact hidLt
+          · exact hmemLt j hj)
+        (by rw [List.length_cons, hseenLen, hseen1Val]) ?_ ?_ hcall
+      · intro j hj
+        constructor
+        · intro hmem
+          refine ⟨by rw [hbackB, List.length_set]; exact hbitsLen j hj, ?_⟩
+          rcases List.mem_cons.mp hmem with rfl | hmem
+          · simp only [hbackB, List.getElem_set_self, u64_or_val, Nat.testBit_or, hmaskVal,
+              Nat.testBit_two_pow_self, Bool.or_true]
+          · obtain ⟨_, htj⟩ := (hbitsIff j hj).mp hmem
+            by_cases hdiv : j / 64 = id.val / 64
+            · simp only [hbackB, hdiv, List.getElem_set_self, u64_or_val, Nat.testBit_or]
+              simp only [hword1Eq, ← hdiv, htj, Bool.true_or]
+            · simp only [hbackB, List.getElem_set_ne (Ne.symm hdiv)]; exact htj
+        · rintro ⟨_, htj⟩
+          by_cases hdiv : j / 64 = id.val / 64
+          · simp only [hbackB, hdiv, List.getElem_set_self, u64_or_val, Nat.testBit_or,
+              hmaskVal, Nat.testBit_two_pow] at htj
+            rcases Bool.or_eq_true _ _ |>.mp htj with hOldB | hNewB
+            · exact List.mem_cons_of_mem _ ((hbitsIff j hj).mpr ⟨hbitsLen j hj, by
+                simpa only [hword1Eq, ← hdiv] using hOldB⟩)
+            · have hmodEq : id.val % 64 = j % 64 := of_decide_eq_true hNewB
+              have : j = id.val := by omega
+              subst this; exact List.mem_cons_self ..
+          · simp only [hbackB, List.getElem_set_ne (Ne.symm hdiv)] at htj
+            exact List.mem_cons_of_mem _ ((hbitsIff j hj).mpr ⟨hbitsLen j hj, htj⟩)
+      · intro j hj h1 h2
+        rcases List.mem_cons.mp hj with rfl | hj
+        · simp only [hbackH, List.getElem_set_self]
+          exact hhVal
+        · have hneJ : j ≠ id.val := fun h => hidNotMem (h ▸ hj)
+          simp only [hbackH, List.getElem_set_ne (Ne.symm hneJ)]
+          exact hhsVal j hj (by rw [hhs0]; omega) h2
+    · exact ih _ hs0 bits0 seen0 hs1 seen1 seenL hOld1 hhs0 hbitsLen hnd hmemLt hseenLen hbitsIff hhsVal hcall
+  · rename_i hge
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨hhs0, seenL, hnd, hmemLt, hseenLen, hhsVal⟩
+
+theorem hashesFromBaseTableSpec : HashesFromBaseTableSpec := by
+  intro old baseLen totalLen hs H hOld hHlen hle hcall
+  unfold snapshot.encode.hashes_from_base_table at hcall
+  obtain ⟨hs0, hhs0, hcall⟩ := bind_eq_ok hcall
+  have hhs0Len : hs0.val.length = totalLen.val := by
+    have hsp := alloc.vec.from_elem_spec core.clone.CloneU32 0#u32 totalLen rfl
+    rw [hhs0, WP.spec_ok] at hsp; exact hsp.2
+  obtain ⟨nWords, hnWords, hcall⟩ := bind_eq_ok hcall
+  have hnWordsVal : nWords.val = (baseLen.val + 63) / 64 := by
+    unfold core.num.Usize.div_ceil at hnWords
+    have h64 : (64#usize : Usize).val = 64 := by scalar_tac
+    obtain ⟨q, hq, hnWords⟩ := bind_eq_ok hnWords
+    obtain ⟨r, hr, hnWords⟩ := bind_eq_ok hnWords
+    have hqVal : q.val = baseLen.val / 64 := by
+      have hsp := Usize.div_spec (x := baseLen) (y := 64#usize) (by omega)
+      rw [hq, WP.spec_ok] at hsp; rw [h64] at hsp; exact hsp
+    have hrVal : r.val = baseLen.val % 64 := by
+      have hsp := Usize.rem_spec (x := baseLen) (y := 64#usize) (by omega)
+      rw [hr, WP.spec_ok] at hsp; rw [h64] at hsp; exact hsp
+    split at hnWords
+    · rename_i hr0
+      cases Result.ok_injective hnWords
+      have hrz : baseLen.val % 64 = 0 := by rw [← hrVal, hr0]; rfl
+      omega
+    · rename_i hrne
+      have hrnz : baseLen.val % 64 ≠ 0 := by
+        intro hz; exact hrne (UScalar.eq_of_val_eq (by rw [hrVal, hz]; rfl))
+      have h1 : (1#usize : Usize).val = 1 := by scalar_tac
+      have hmax64 : 64 ≤ Usize.max := by scalar_tac
+      have hbaseLe : baseLen.val ≤ Usize.max := by scalar_tac
+      have hltM : q.val + 1 ≤ Usize.max := by omega
+      have hsp := Usize.add_spec (x := q) (y := 1#usize) (by omega)
+      rw [hnWords, WP.spec_ok] at hsp
+      omega
+  obtain ⟨bits0, hbits0, hcall⟩ := bind_eq_ok hcall
+  have hbits0Spec := alloc.vec.from_elem_spec core.clone.CloneU64 0#u64 nWords rfl
+  rw [hbits0, WP.spec_ok] at hbits0Spec
+  obtain ⟨it, hit, hcall⟩ := bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
+  cases Result.ok_injective hit
+  obtain ⟨⟨hs1, seen1⟩, hloop, hcall⟩ := bind_eq_ok hcall
+  change (if _ then _ else _) = _ at hcall
+  split at hcall
+  · rename_i hseenEq
+    cases Result.ok_injective hcall
+    have hbitsLen : ∀ id, id < baseLen.val → id / 64 < bits0.val.length := by
+      intro id hid; rw [hbits0Spec.1, List.length_replicate, hnWordsVal]; omega
+    have hbits0Iff : ∀ id, id < baseLen.val → (id ∈ ([] : List Nat) ↔ bitSet bits0 id) := by
+      intro id hid
+      simp only [List.not_mem_nil, false_iff]
+      rintro ⟨h, ht⟩
+      simp only [hbits0Spec.1, List.getElem_replicate] at ht
+      change (0 : Nat).testBit (id % 64) = true at ht
+      simp at ht
+    obtain ⟨hhs1Len, seenL, hnd, hmemLt, hseenLen, hhsVal⟩ :=
+      hashes_from_base_table_loop_spec baseLen totalLen H hHlen hle _ hs0 bits0 0#usize hs seen1 ([])
+        (fun s hsl _ => hOld s hsl) hhs0Len hbitsLen List.nodup_nil (by simp) rfl hbits0Iff (by simp) hloop
+    refine ⟨hhs1Len, fun i hH h => ?_⟩
+    have hiMem : i ∈ seenL := by
+      by_contra hnot
+      have hle' : (i :: seenL).length ≤ baseLen.val :=
+        nodup_length_le_range baseLen.val (i :: seenL) (List.nodup_cons.mpr ⟨hnot, hnd⟩)
+          (fun x hx => by
+            rcases List.mem_cons.mp hx with rfl | hx
+            · omega
+            · exact hmemLt x hx)
+      simp only [List.length_cons, hseenLen, hseenEq] at hle'
+      omega
+    exact hhsVal i hiMem h hH
+  · obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+    exact (fail_not_ok hcall).elim
+
+/-- Extending `write_names`: copies the base's `NAMES`, restores `name_hashes` and `display_hashes`
+from the base's `NAME_TABLE` and `DISPLAY_TABLE`, and appends suffix records and hashes. -/
 def WriteNamesExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) (x0 x1 : flat.writer.Writer W)
@@ -364,9 +896,6 @@ def WriteNamesExtendingSpec : Prop :=
             arenaCell input.env.names i = some s → displayView s = some ds →
             decodeDisplay b dir i = some ds)
 
-
-theorem writeNamesExtendingSpec : WriteNamesExtendingSpec := by
-  sorry
 /-- `Map::is_overridden_or_removed` on the declaration map answers whether a key has a local entry or
 is removed. -/
 def IsOverriddenOrRemovedSpec : Prop :=
@@ -377,7 +906,25 @@ def IsOverriddenOrRemovedSpec : Prop :=
 
 
 theorem isOverriddenOrRemovedSpec : IsOverriddenOrRemovedSpec := by
-  sorry
+  intro m k b h
+  unfold storage.producer.Map.is_overridden_or_removed at h
+  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+  erw [hashMap_contains_key_spec _ _ _ eqSpec_u32] at hb1
+  cases Result.ok_injective hb1
+  split at h
+  · rename_i h1
+    cases Result.ok_injective h
+    exact ⟨fun _ => .inl (Option.isSome_iff_exists.mp h1), fun _ => rfl⟩
+  · rename_i h1
+    erw [hashSet_contains_spec _ _ _ eqSpec_u32] at h
+    cases Result.ok_injective h
+    constructor
+    · intro h2
+      obtain ⟨⟨⟩, hu⟩ := Option.isSome_iff_exists.mp h2
+      exact .inr hu
+    · rintro (⟨v, hv⟩ | hr)
+      · rw [hv] at h1; simp at h1
+      · rw [hr]; rfl
 /-- `Map::sorted_local_entries` (over `SortUnstableByLaw`) lists the local entries of the map once
 each, in strictly ascending key order. -/
 def SortedLocalEntriesSpec : Prop :=
@@ -389,8 +936,103 @@ def SortedLocalEntriesSpec : Prop :=
     ∀ k d, (k, d) ∈ es.val ↔ m.«local».contents.lookup k = some d
 
 
+private theorem collect_map_iter {K V : Type} (xs : List (K × V))
+    {v : alloc.vec.Vec (K × V)}
+    (h : core.iter.traits.iterator.Iterator.collect.default
+        (std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV K V)
+        (core.iter.traits.collect.FromIteratorVec (K × V)) ⟨xs⟩ = Result.ok v) :
+    v.val = xs := by
+  have hruns : ∀ (l acc : List (K × V)),
+      alloc.vec.FromIteratorVec.iterToList
+        (std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV K V)
+        ⟨l⟩ acc = Result.ok (acc.reverse ++ l) := by
+    intro l
+    induction l with
+    | nil =>
+      intro acc
+      rw [alloc.vec.FromIteratorVec.iterToList]
+      simp [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV,
+        std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next]
+    | cons x tl ih =>
+      intro acc
+      rw [alloc.vec.FromIteratorVec.iterToList]
+      have hnext : (std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV K V).next
+          { remaining := x :: tl } = Result.ok (some x, { remaining := tl }) := by
+        simp [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next]
+      rw [hnext, Std.bind_ok]
+      change alloc.vec.FromIteratorVec.iterToList
+        (std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV K V)
+        { remaining := tl } (x :: acc) = Result.ok (acc.reverse ++ x :: tl)
+      rw [ih (x :: acc), List.reverse_cons, List.append_assoc]; rfl
+  simp only [core.iter.traits.iterator.Iterator.collect.default,
+    alloc.vec.FromIteratorVec.from_iter,
+    core.iter.traits.collect.IntoIterator.Blanket.into_iter,
+    Std.bind_ok, hruns, List.reverse_nil, List.nil_append] at h
+  split at h
+  · cases Result.ok_injective h; exact Slice.from_val _ _
+  · exact (fail_not_ok h).elim
+
 theorem sortedLocalEntriesSpec : SortedLocalEntriesSpec := by
-  sorry
+  intro m es hsort h
+  unfold storage.producer.Map.sorted_local_entries at h
+  obtain ⟨it, hit, h⟩ := bind_eq_ok h
+  unfold std.collections.hash.map.HashMap.iter at hit
+  cases Result.ok_injective hit
+  obtain ⟨entries, hent, h⟩ := bind_eq_ok h
+  have hentVal : entries.val = KernelModel.mapOrder m.«local» := collect_map_iter _ hent
+  simp only [lift, alloc.vec.Vec.deref_mut, Std.bind_ok] at h
+  obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hpre : TotalPreorder (fun a b : U32 × alloc.sync.Arc env.Decl => compare a.1.val b.1.val) := by
+    refine ⟨fun _ => by simp,
+      fun a b => by
+        simp only [Ord.compare, compareOfLessAndEq]
+        split <;> split <;> (try split) <;> simp <;> omega,
+      fun a b c hab hbc => by
+        simp only [Ord.compare, compareOfLessAndEq] at hab hbc ⊢
+        split at hab <;> [skip; (split at hab <;> [skip; exact absurd rfl hab])]
+        · split at hbc <;> [skip; (split at hbc <;> [skip; exact absurd rfl hbc])]
+          · split <;> [simp; (split <;> [simp; omega])]
+          · split <;> [simp; (split <;> [simp; omega])]
+        · split at hbc <;> [skip; (split at hbc <;> [skip; exact absurd rfl hbc])]
+          · split <;> [simp; (split <;> [simp; omega])]
+          · split <;> [simp; (split <;> [simp; omega])]⟩
+  have hfn : ∀ a b : U32 × alloc.sync.Arc env.Decl,
+      (storage.producer.Map.sorted_local_entries.closure.Insts.CoreOpsFunctionFnMutPairShared4PairShared0KShared1VShared5PairShared2KShared3VOrdering
+        (alloc.sync.Arc env.Decl) U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash core.cmp.OrdU32).call_mut () (a, b) =
+      Result.ok (compare a.1.val b.1.val, ()) := by
+    rintro ⟨ka, va⟩ ⟨kb, vb⟩
+    simp [storage.producer.Map.sorted_local_entries.closure.Insts.CoreOpsFunctionFnMutPairShared4PairShared0KShared1VShared5PairShared2KShared3VOrdering.call_mut,
+      Std.bind_ok]
+  obtain ⟨hperm, hpw⟩ := hsort _ _ () _ s1 hpre hfn hs1
+  have hpermM : s1.val.Perm m.«local».contents.entries :=
+    hperm.trans (by change entries.val.Perm m.«local».contents.entries; rw [hentVal]; exact KernelModel.mapOrder_perm m.«local»)
+  have hndKeys : (s1.val.map Prod.fst).Nodup :=
+    (hpermM.map Prod.fst).nodup_iff.mpr m.«local».contents.unique
+  refine ⟨?_, fun k d => ?_⟩
+  · have hstrict : ∀ (l : List (U32 × alloc.sync.Arc env.Decl)),
+        (l.map Prod.fst).Nodup →
+        l.Pairwise (fun a b => compare a.1.val b.1.val ≠ .gt) →
+        l.Pairwise (fun a b => a.1.val < b.1.val) := by
+      intro l hnd hp
+      induction hp with
+      | nil => exact .nil
+      | @cons x xs hrel _ ih =>
+        rw [List.map_cons, List.nodup_cons] at hnd
+        refine List.pairwise_cons.mpr ⟨fun y hy => ?_, ih hnd.2⟩
+        have hle : x.1.val ≤ y.1.val := by
+          have hng := hrel y hy
+          simp only [Ord.compare, compareOfLessAndEq] at hng
+          split at hng
+          · omega
+          · split at hng <;> [omega; exact absurd rfl hng]
+        have hne : x.1 ≠ y.1 := fun hEq => hnd.1 (List.mem_map.mpr ⟨y, hy, hEq.symm⟩)
+        have hneV : x.1.val ≠ y.1.val := fun hEq => hne (UScalar.eq_of_val_eq hEq)
+        omega
+    exact hstrict s1.val hndKeys hpw
+  · change (k, d) ∈ s1.val ↔ m.«local».contents.lookup k = some d
+    rw [hpermM.mem_iff, ← finite_lookup_some]
 /-- Extending `write_decls`: writes `DECLS` as the declarations of the input in strictly ascending name
 order: the base's records whose names the input neither overrides nor removes, copied word for word,
 merged with the input's local declarations, encoded; `DECL_INDEX` maps each name to its one-based
@@ -986,6 +1628,184 @@ theorem decodeProjection_rows {f : ImageFormat} {b : ByteArray} {V : ImageProjec
   obtain ⟨h1, h2, h3⟩ := hV
   rw [h1, h2, h3]
   exact ⟨d, hld, hk, hds, hlv⟩
+
+theorem writeLevelsExtendingSpec : WriteLevelsExtendingSpec := by
+  intro W wi si abs input baseImg x0 x1 lh hs hok ⟨hb⟩ hcall
+  unfold snapshot.encode.write_levels at hcall
+  obtain ⟨total, htotal, hcall⟩ := bind_eq_ok hcall
+  have htotVal : total.val = arenaLen input.t.u.levels := arena_len_eq htotal hok.levelsBound
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    cases hOk
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    obtain ⟨oldTbl, holdTbl, hs0⟩ := bind_eq_ok hs0
+    obtain ⟨v0, hv0, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    have hrnVal : rn.val = hb.baseDir.countOf LEVELS := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_LEVELS_val]; decide) (by rw [sec_LEVELS_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval
+      rwa [show flat.LEVELS.val = LEVELS from sec_LEVELS_val] at hval
+    have hle : rn.val ≤ total.val := by rw [hrnVal, htotVal]; exact hb.levelsLe
+    obtain ⟨dR, hdR, _, _, hdecLvl⟩ := decodeProjection_rows hb.decoded
+    obtain ⟨_, _, _, hldBase, _⟩ := hb.loaded
+    have hdEq : dR = hb.baseDir := loadDirectory_det hdR hldBase
+    subst hdEq
+    have hbaseLen : hb.baseV.levels.size = rn.val := (decodeAll_at hdecLvl).1.trans hrnVal.symm
+    have hOldSlot : ∀ s (hsl : s < oldTbl.val.length), (oldTbl.val[s]'hsl).val ≠ 0 →
+        0 < (oldTbl.val[s]'hsl).val % 2 ^ 32 ∧
+        ∃ hlt : (oldTbl.val[s]'hsl).val % 2 ^ 32 - 1 < (hb.baseV.levels.toList.map levelHash).length,
+          (oldTbl.val[s]'hsl).val / 2 ^ 32 =
+            (hb.baseV.levels.toList.map levelHash)[(oldTbl.val[s]'hsl).val % 2 ^ 32 - 1]'hlt := by
+      intro s hsl hne
+      have hu := (base_image_reads hb.loaded (by rw [sec_LEVEL_TABLE_val]; decide) (by rw [sec_LEVEL_TABLE_val]; decide)).2.2.2.2 oldTbl holdTbl s hsl
+      rw [show flat.LEVEL_TABLE.val = LEVEL_TABLE from sec_LEVEL_TABLE_val] at hu
+      have hsLt : s < hb.baseDir.countOf LEVEL_TABLE :=
+        u64At_lt_countOf (by decide) hu
+      obtain ⟨e, he, hokE⟩ := hb.tables.1.1 s hsLt
+      rw [hu] at he; cases Option.some.inj he
+      obtain ⟨hp, hlt, hdv⟩ := hokE hne
+      exact ⟨hp, by simpa using hlt, by simpa using hdv⟩
+    obtain ⟨hv0Len, hv0Pre⟩ := hashesFromBaseTableSpec oldTbl rn total v0
+      (hb.baseV.levels.toList.map levelHash) hOldSlot (by simp [hbaseLen]) hle hv0
+    dsimp only at hcall
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_levels_loop_spec wi si abs input hs hok ⟨rn, total⟩ xmid v0 s1
+      htotVal hle hv0Len hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk (hspec lh)
+    | inl pair =>
+      rcases pair with ⟨x2, lh1⟩
+      obtain ⟨hOk, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      cases hOk
+      obtain ⟨hlhLen, hpre, hsuf, hbody⟩ := hspec
+      refine ⟨by rw [hlhLen, htotVal], fun i hi u hc => ?_, fun d0 c0 hx0 => ?_⟩
+      · by_cases hlt : i < rn.val
+        · rw [hpre i hlt hi (by rw [hv0Len, ← hlhLen]; exact hi)]
+          have hiV : i < hb.baseV.levels.size := by omega
+          rw [hv0Pre i (by simp [hiV]) (by rw [hv0Len, ← hlhLen]; exact hi)]
+          have hp := hb.prefixLevels i hiV
+          rw [hc, Option.map_some] at hp
+          simp only [List.getElem_map, Array.getElem_toList, Option.some.inj hp]
+        · exact hsuf i hi u (Nat.le_of_not_lt hlt) hc
+      · obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+        obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hdec⟩ := hbody dmid cmid hxmid
+        refine ⟨d1, c1, rn.val, ws, hx1,
+          ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+          by rw [← htotVal]; exact hle, by rw [hwl, htotVal],
+          fun b dir _ hrecs i u hge hi hc =>
+            hdec b dir (fun j hj1 hj2 => hrecs j hj1 (htotVal ▸ hj2)) i u hge (htotVal ▸ hi) hc⟩
+        · rw [hother1 j (by rw [← show flat.LEVELS.val = LEVELS from sec_LEVELS_val]; exact hj), hsec0 j, ite_eq_right hj]
+        · rw [show flat.LEVELS.val = LEVELS from sec_LEVELS_val, hsec1, ← show flat.LEVELS.val = LEVELS from sec_LEVELS_val, hsec0, ite_eq_left rfl]
+
+theorem writeNamesExtendingSpec : WriteNamesExtendingSpec := by
+  intro W wi si abs input baseImg x0 x1 p0 p1 tn nh dh hs hok ⟨hb⟩ htn hcall
+  unfold snapshot.encode.write_names at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    cases hOk
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    obtain ⟨oldNT, holdNT, hs0⟩ := bind_eq_ok hs0
+    obtain ⟨v0, hv0, hs0⟩ := bind_eq_ok hs0
+    obtain ⟨oldDT, holdDT, hs0⟩ := bind_eq_ok hs0
+    obtain ⟨v1, hv1, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    have hrnVal : rn.val = hb.baseDir.countOf NAMES := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_NAMES_val]; decide) (by rw [sec_NAMES_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval
+      rwa [show flat.NAMES.val = NAMES from sec_NAMES_val] at hval
+    have hle : rn.val ≤ tn.val := by rw [hrnVal, htn]; exact hb.namesLe
+    obtain ⟨dR, hdR, hdecK, hdecD, _⟩ := decodeProjection_rows hb.decoded
+    obtain ⟨_, _, _, hldBase, _⟩ := hb.loaded
+    have hdEq : dR = hb.baseDir := loadDirectory_det hdR hldBase
+    subst hdEq
+    have hbaseKLen : hb.baseV.keys.size = rn.val := (decodeAll_at hdecK).1.trans hrnVal.symm
+    have hbaseDLen : hb.baseV.display.size = rn.val := (decodeAll_at hdecD).1.trans hrnVal.symm
+    have hOldK : ∀ s (hsl : s < oldNT.val.length), (oldNT.val[s]'hsl).val ≠ 0 →
+        0 < (oldNT.val[s]'hsl).val % 2 ^ 32 ∧
+        ∃ hlt : (oldNT.val[s]'hsl).val % 2 ^ 32 - 1 < (hb.baseV.keys.toList.map keyHash).length,
+          (oldNT.val[s]'hsl).val / 2 ^ 32 =
+            (hb.baseV.keys.toList.map keyHash)[(oldNT.val[s]'hsl).val % 2 ^ 32 - 1]'hlt := by
+      intro s hsl hne
+      have hu := (base_image_reads hb.loaded (by rw [sec_NAME_TABLE_val]; decide) (by rw [sec_NAME_TABLE_val]; decide)).2.2.2.2 oldNT holdNT s hsl
+      rw [show flat.NAME_TABLE.val = NAME_TABLE from sec_NAME_TABLE_val] at hu
+      have hsLt : s < hb.baseDir.countOf NAME_TABLE :=
+        u64At_lt_countOf (by decide) hu
+      obtain ⟨e, he, hokE⟩ := hb.tables.2.1.1 s hsLt
+      rw [hu] at he; cases Option.some.inj he
+      obtain ⟨hp, hlt, hdv⟩ := hokE hne
+      exact ⟨hp, by simpa using hlt, by simpa using hdv⟩
+    have hOldD : ∀ s (hsl : s < oldDT.val.length), (oldDT.val[s]'hsl).val ≠ 0 →
+        0 < (oldDT.val[s]'hsl).val % 2 ^ 32 ∧
+        ∃ hlt : (oldDT.val[s]'hsl).val % 2 ^ 32 - 1 < (hb.baseV.display.toList.map strHash).length,
+          (oldDT.val[s]'hsl).val / 2 ^ 32 =
+            (hb.baseV.display.toList.map strHash)[(oldDT.val[s]'hsl).val % 2 ^ 32 - 1]'hlt := by
+      intro s hsl hne
+      have hu := (base_image_reads hb.loaded (by rw [sec_DISPLAY_TABLE_val]; decide) (by rw [sec_DISPLAY_TABLE_val]; decide)).2.2.2.2 oldDT holdDT s hsl
+      rw [show flat.DISPLAY_TABLE.val = DISPLAY_TABLE from sec_DISPLAY_TABLE_val] at hu
+      have hsLt : s < hb.baseDir.countOf DISPLAY_TABLE :=
+        u64At_lt_countOf (by decide) hu
+      obtain ⟨e, he, hokE⟩ := hb.tables.2.2.1.1 s hsLt
+      rw [hu] at he; cases Option.some.inj he
+      obtain ⟨hp, hlt, hdv⟩ := hokE hne
+      exact ⟨hp, by simpa using hlt, by simpa using hdv⟩
+    obtain ⟨hv0Len, hv0Pre⟩ := hashesFromBaseTableSpec oldNT rn tn v0
+      (hb.baseV.keys.toList.map keyHash) hOldK (by simp [hbaseKLen]) hle hv0
+    obtain ⟨hv1Len, hv1Pre⟩ := hashesFromBaseTableSpec oldDT rn tn v1
+      (hb.baseV.display.toList.map strHash) hOldD (by simp [hbaseDLen]) hle hv1
+    dsimp only at hcall
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_names_loop_spec wi si abs input hs hok ⟨rn, tn⟩ xmid p0 v0 v1 s1
+      htn hle hv0Len hv1Len hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk (hspec (nh, dh))
+    | inl quad =>
+      rcases quad with ⟨x2, p2, nh2, dh2⟩
+      obtain ⟨hOk, hrest⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      cases hOk
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hrest
+      obtain ⟨hext, hnhLen, hdhLen, hpreN, hpreD, hsufN, hsufD, hbody⟩ := hspec
+      refine ⟨hext, hnhLen, hdhLen, fun i hi k kv hc hkv => ?_, fun i hi s ds hc hds => ?_, fun d0 c0 hx0 => ?_⟩
+      · by_cases hlt : i < rn.val
+        · rw [hpreN i hlt hi (by rw [hv0Len, ← hnhLen]; exact hi)]
+          have hiV : i < hb.baseV.keys.size := by omega
+          rw [hv0Pre i (by simp [hiV]) (by rw [hv0Len, ← hnhLen]; exact hi)]
+          have hp := hb.prefixKeys i hiV
+          rw [hc, Option.bind_some, hkv] at hp
+          simp only [List.getElem_map, Array.getElem_toList, Option.some.inj hp]
+        · exact hsufN i hi k kv (Nat.le_of_not_lt hlt) hc hkv
+      · by_cases hlt : i < rn.val
+        · rw [hpreD i hlt hi (by rw [hv1Len, ← hdhLen]; exact hi)]
+          have hiV : i < hb.baseV.display.size := by omega
+          rw [hv1Pre i (by simp [hiV]) (by rw [hv1Len, ← hdhLen]; exact hi)]
+          have hp := hb.prefixDisplay i hiV
+          rw [hc, Option.bind_some, hds] at hp
+          simp only [List.getElem_map, Array.getElem_toList, Option.some.inj hp]
+        · exact hsufD i hi s ds (Nat.le_of_not_lt hlt) hc hds
+      · obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+        obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hdec⟩ := hbody dmid cmid hxmid
+        refine ⟨d1, c1, rn.val, ws, hx1,
+          ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+          hle, hwl, fun b dir Wd Bd hpr hpin _ hrecs => hdec b dir Wd Bd hpr hpin hrecs⟩
+        · rw [hother1 j (by rw [← show flat.NAMES.val = NAMES from sec_NAMES_val]; exact hj), hsec0 j, ite_eq_right hj]
+        · rw [show flat.NAMES.val = NAMES from sec_NAMES_val, hsec1, ← show flat.NAMES.val = NAMES from sec_NAMES_val, hsec0, ite_eq_left rfl]
 
 /-- A base section the writer copied: its bytes and record count, read through the base directory. -/
 theorem base_section_of {all : Slice U8} {d : Directory} {img : alloc.sync.Arc flat.Image}

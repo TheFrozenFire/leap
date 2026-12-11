@@ -2514,9 +2514,8 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
     RepFrozen fr' k s₀ := by
   sorry
 
-/-- Freeze/thaw helper F1c (`env.Environment.from_loaded`): builds a fresh unleased `Environment`
-from frozen/loaded bases and maps, establishing `EnvRows`, `NameKeysOK`, `EnvNamesIn`, and
-empty transaction journals. -/
+/-- Freeze/thaw helper F1c (`env.Environment.from_loaded`): installs the frozen or loaded
+declaration map and name arenas in an environment with no checking cache. -/
 theorem env_from_loaded_ok {names : verified_arena.Arena (alloc.sync.Arc Str)}
     {nameKeys : verified_arena.Arena env.NameKey}
     {nameMap : storage.Map (alloc.sync.Arc Str) U32}
@@ -2527,7 +2526,23 @@ theorem env_from_loaded_ok {names : verified_arena.Arena (alloc.sync.Arc Str)}
     (hkeyName : ∀ n d, rows n = some d → d.«name» = n)
     (hcall : env.Environment.from_loaded names nameKeys nameMap nameIntern decls = .ok ev) :
     EnvRows ev rows ∧ ev.names = names ∧ ev.name_keys = nameKeys := by
-  sorry
+  unfold env.Environment.from_loaded at hcall
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at hcall
+  obtain ⟨initial, created, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases Result.ok_injective hcall
+  have noCache : initial.checking_cache = none := by
+    unfold env.Environment.Insts.CoreDefaultDefault.default at created
+    iterate 5 obtain ⟨_, _, created⟩ := Leap.Refinement.Fixpoint.bind_eq_ok created
+    simp only [core.option.Option.Insts.CoreDefaultDefault.default, bind_ok] at created
+    iterate 2 obtain ⟨_, _, created⟩ := Leap.Refinement.Fixpoint.bind_eq_ok created
+    cases Result.ok_injective created
+    rfl
+  refine ⟨⟨hdecls, hkeyName, ?_, ?_, ?_, ?_, ?_⟩, rfl, rfl⟩
+  all_goals
+    intro cache table found
+    change initial.checking_cache = some cache at found
+    rw [noCache] at found
+    cases found
 
 /-- Freeze helper F1 (`snapshot.thaw.freeze_within`): checks `ensure_quiescent`, `in_module`,
 and lease absence before sealing; records visible native verdicts via `native_record_phys_frame`;
@@ -2741,10 +2756,101 @@ theorem snapshot_encode_sim_source {s : parse.Input} {k : Model.KM} {g : RepGhos
 /-- The bytes a `ByteBuf` holds, as the file-sink model of `Image/Writer.lean` sees them. -/
 def ByteBuf.sink (b : ByteBuf) : FileSink := ⟨b.bytes.map u8OfUInt8, b.pos⟩
 
+private theorem roundtripSinkByte (b : U8) : u8OfUInt8 (UInt8.ofNat b.val) = b := by
+  apply UScalar.eq_of_val_eq
+  change (UInt8.ofNat b.val).toNat = b.val
+  rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt (by scalar_tac)]
+
+private theorem sinkWrite (buf : ByteBuf) (bs : List U8) :
+    (buf.writeBytes (bytesOfU8List bs)).sink = buf.sink.put bs := by
+  cases bs with
+  | nil => simp [ByteBuf.writeBytes, bytesOfU8List, FileSink.put]
+  | cons b tail =>
+    have roundtrip : (bytesOfU8List (b :: tail)).map u8OfUInt8 = b :: tail := by
+      unfold bytesOfU8List
+      rw [List.map_map]
+      change List.map (fun x : U8 => u8OfUInt8 (UInt8.ofNat x.val)) (b :: tail) = _
+      rw [show (fun x : U8 => u8OfUInt8 (UInt8.ofNat x.val)) = id from funext roundtripSinkByte, List.map_id]
+    unfold ByteBuf.writeBytes FileSink.put ByteBuf.sink
+    simp only [bytesOfU8List, List.map_cons, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
+      List.cons_ne_nil, List.length_map, List.map_append, List.map_take, List.map_drop,
+      List.map_replicate]
+    have zeroByte : u8OfUInt8 (0 : UInt8) = 0#u8 := by rfl
+    have length : (buf.bytes.map u8OfUInt8).length = buf.bytes.length := by simp
+    rw [zeroByte]
+    simp only [List.length_cons, List.length_map]
+    change FileSink.mk
+      ((buf.bytes.map u8OfUInt8 ++ List.replicate (buf.pos - buf.bytes.length) 0#u8).take buf.pos ++
+        (bytesOfU8List (b :: tail)).map u8OfUInt8 ++
+        (buf.bytes.map u8OfUInt8 ++ List.replicate (buf.pos - buf.bytes.length) 0#u8).drop
+          (buf.pos + (b :: tail).length))
+      (buf.pos + (b :: tail).length) = _
+    rw [roundtrip, List.take_append, List.drop_append, List.take_replicate, List.drop_replicate,
+      length, Nat.min_self]
+    have h : (buf.pos - buf.bytes.length) - (buf.pos + (b :: tail).length - buf.bytes.length) = 0 := by omega
+    rw [h]
+    simp only [List.replicate_zero, List.append_nil, List.length_cons]
+
+private theorem u64OfPos (p : Nat) (bounded : p ≤ U64.max) :
+    (UScalar.mk (BitVec.ofNat 64 p) : U64).val = p := by
+  change (BitVec.ofNat 64 p).toNat = p
+  rw [U64.max_eq] at bounded
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+
+private theorem seekSuccess {w w' : ByteBuf} {pos : Int} {n : U64} {ioErr : core.io.error.Error}
+    (call : (if 0 ≤ pos ∧ pos ≤ (U64.max : Int) then
+      Result.ok ((.Ok ⟨BitVec.ofNat 64 pos.toNat⟩ : core.result.Result U64 core.io.error.Error),
+        { w with pos := pos.toNat })
+      else Result.ok ((.Err ioErr : core.result.Result U64 core.io.error.Error), w)) = .ok (.Ok n, w')) :
+    (0 ≤ pos ∧ pos < (2 ^ 64 : Int)) ∧ n.val = pos.toNat ∧ w' = { w with pos := pos.toNat } := by
+  split at call
+  next valid =>
+    obtain ⟨number, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    cases core.result.Result.Ok.inj number
+    have bound : pos.toNat ≤ U64.max := by omega
+    refine ⟨⟨valid.1, ?_⟩, u64OfPos _ bound, rfl⟩
+    rw [U64.max_eq] at valid
+    norm_num at valid ⊢
+    omega
+  next _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+
 /-- `ByteBuf`'s writer and seeker follow the file-sink model. -/
 theorem byteBuf_sinkFollows (ioErr : core.io.error.Error) :
-    SinkFollows (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr) ByteBuf.sink := by
-  sorry
+    SinkFollows (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr) ByteBuf.sink where
+  write_all := by
+    intro w s w' h
+    simp only [ByteBuf.writeInst] at h
+    split at h
+    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact sinkWrite w s.val
+    · cases (Prod.mk.inj (Result.ok_injective h)).1
+  flush := by
+    intro w w' h
+    exact congrArg ByteBuf.sink (Prod.mk.inj (Result.ok_injective h)).2.symm
+  seek := by
+    intro w p n w' h
+    cases p with
+    | Start start =>
+      obtain ⟨_, value, rfl⟩ := seekSuccess (pos := (start.val : Int)) h
+      rw [value, Int.toNat_natCast]
+      exact ⟨rfl, rfl⟩
+    | Current delta =>
+      obtain ⟨fit, value, rfl⟩ := seekSuccess (pos := (w.pos : Int) + delta.val) h
+      rw [value]
+      exact ⟨by simp only [FileSink.seekPos, ByteBuf.sink, fit, true_and, ↓reduceIte], rfl⟩
+    | End delta =>
+      obtain ⟨fit, value, rfl⟩ := seekSuccess (pos := (w.bytes.length : Int) + delta.val) h
+      rw [value]
+      exact ⟨by simp only [FileSink.seekPos, ByteBuf.sink, List.length_map, fit, true_and, ↓reduceIte], rfl⟩
+  stream_position := by
+    intro w n w' h
+    simp only [ByteBuf.seekInst] at h
+    split at h
+    next valid =>
+      obtain ⟨number, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases core.result.Result.Ok.inj number
+      exact ⟨u64OfPos _ valid, rfl⟩
+    next _ => cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- O1: an image `flat.Image.load` accepts from a backing exposing `bytes` passes the directory reading on
 those bytes, at either bootstrap flag (`loadDirectory` does not read it; `LoaderAgrees.load_spec`). -/
@@ -2753,7 +2859,29 @@ theorem loadDirectory_of_load {backing : Backing} {bytes : List UInt8} {src : U6
     (hb : BackingBytes backing bytes) (hfp : _root_.flat.fingerprint = Result.ok fp)
     (h : flat.Image.load backing src = .ok (.Ok img)) :
     ∃ d, Leap.Image.loadDirectory (Leap.Image.formatOfWith boot src fp) ⟨bytes.toArray⟩ = .ok d := by
-  sorry
+  let mapped : _root_.flat.mapped.Mapped := ⟨(alloc.sync.Arc.deref backing).inst.as_ref
+    (alloc.sync.Arc.deref backing).value⟩
+  have run : Kernel.flat.Image.from_mapped mapped src = .ok (.Ok img) := by
+    simpa only [Kernel.flat.Image.load, _root_.flat.mapped.Mapped.new, bind_ok] using h
+  unfold Kernel.flat.Image.from_mapped at run
+  obtain ⟨⟨all, aligned⟩, observed, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  cases aligned with
+  | false =>
+    obtain ⟨_, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    cases Result.ok_injective run
+  | true =>
+    obtain ⟨read, hasBytes, rfl⟩ := hb
+    have readSame := Leap.Image.observe_read observed
+    change (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok all at readSame
+    have sameRead := Result.ok_injective (hasBytes.symm.trans readSame)
+    subst read
+    have accepted := Leap.Image.load_spec backing src all observed hfp w64
+    rw [h] at accepted
+    have image := (WP.spec_ok _).mp accepted
+    change ∃ d, Leap.Image.loadDirectory (Leap.Image.formatOf src fp) (Leap.Image.bytesOf all) = .ok d
+    cases dir : Leap.Image.loadDirectory (Leap.Image.formatOf src fp) (Leap.Image.bytesOf all) with
+    | error err => rw [dir] at image; exact (False.elim image)
+    | «ok» d => exact ⟨d, rfl⟩
 
 /-- A quiescent `RepM` input meets the writer's input invariants and the single-base-image premise. -/
 theorem repM_writer_inputs {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}

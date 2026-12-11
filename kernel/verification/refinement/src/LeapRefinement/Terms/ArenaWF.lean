@@ -19,11 +19,46 @@ namespace Leap.Refinement.Terms
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
 
+/-- A page cache whose reads below its length return the image's records: laid out as `Cache::new` lays it out,
+every record below its length decodes, the end of every page below it is representable, and, when it holds a
+record, `decoded_bytes` returns on slices of decoded records (the cache counts decoded bytes when it caches a page). -/
+structure PagesReadOK {T : Type} (inst : storage.PageRecord T) (pg : storage.page_cache.Pages T) : Prop where
+  layout : Leap.Host.CacheLayoutOK pg.cache
+  decodes : ∀ i : Usize, i.val < pg.cache.len.val → ∃ v, inst.decode pg.cache.image i = .ok v
+  pageEnd : ∀ i : Usize, i.val < pg.cache.len.val → (i.val / 64) * 64 + 64 ≤ Usize.max
+  bytes : 0 < pg.cache.len.val → ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode pg.cache.image idx = .ok x) →
+    ∃ n, inst.decoded_bytes s = .ok n
+
+/-- Below its length, a cache whose reads return the image's records reads the decoded record. -/
+theorem PagesReadOK.get {T : Type} {inst : storage.PageRecord T} {pg : storage.page_cache.Pages T}
+    (h : PagesReadOK inst pg) {i : Usize} (hi : i.val < pg.cache.len.val) :
+    ∃ v, inst.decode pg.cache.image i = .ok v ∧ storage.page_cache.Pages.get inst pg i = .ok v := by
+  obtain ⟨v, hv⟩ := h.decodes i hi
+  exact ⟨v, hv, Leap.Host.Transfer.pages_get_of_decoded inst hv h.layout hi (h.pageEnd i hi)
+    (fun idx _ h2 => h.decodes idx (Nat.lt_of_lt_of_le h2 (Nat.min_le_right _ _))) (h.bytes (by omega))⟩
+
+/-- An empty cache in `Cache::new`'s layout reads as the image's records, at every record kind. -/
+theorem PagesReadOK.of_empty {T : Type} (inst : storage.PageRecord T) {pg : storage.page_cache.Pages T}
+    (hlay : Leap.Host.CacheLayoutOK pg.cache) (h0 : pg.cache.len.val = 0) : PagesReadOK inst pg where
+  layout := hlay
+  decodes i hi := absurd hi (by omega)
+  pageEnd i hi := absurd hi (by omega)
+  bytes hpos := absurd hpos (by omega)
+
+/-- A cache over the same image and length, in `Cache::new`'s layout, reads as the original does. -/
+theorem PagesReadOK.of_same {T : Type} {inst : storage.PageRecord T} {pg pg' : storage.page_cache.Pages T}
+    (h : PagesReadOK inst pg) (him : pg'.cache.image = pg.cache.image) (hl : pg'.cache.len = pg.cache.len)
+    (hlay : Leap.Host.CacheLayoutOK pg'.cache) : PagesReadOK inst pg' where
+  layout := hlay
+  decodes i hi := by rw [him]; exact h.decodes i (by rw [← hl]; exact hi)
+  pageEnd i hi := h.pageEnd i (by rw [← hl]; exact hi)
+  bytes hpos := by rw [him]; exact h.bytes (by rw [← hl]; exact hpos)
+
 /-- Flat-backed `storage.Base T` well-formedness (`storage.rs`, `storage/page_cache.rs`):
 materialized values fit within `b.len` and fill it when the base is not flat; a flat base holds no materialized values, its prefix and
 sealed bounds are ordered, its tail holds exactly the records from `sealed_len` to `len`, a non-empty
-prefix has pages, every paged prefix index decodes cleanly via `inst.decode` and agrees with
-`storage.Base.get`, and every index between the prefix and `sealed_len` reads from the chunks. -/
+prefix has pages, whose length is the prefix length and whose reads return the image's records (`PagesReadOK`), and
+every index between the prefix and `sealed_len` reads from the chunks. -/
 structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base T) : Prop where
   valuesLe : b.values.val.length ≤ b.len.val
   memLen : b.flat = none → b.values.val.length = b.len.val
@@ -33,13 +68,38 @@ structure FlatBaseOK {T : Type} (inst : storage.PageRecord T) (b : storage.Base 
     fl.sealed_len.val + fl.tail.val.length = b.len.val ∧
     b.values.val = [] ∧
     (0 < fl.prefix_len.val → fl.pages.isSome) ∧
-    (∀ pg, fl.pages = some pg →
-      pg.cache.len.val = fl.prefix_len.val ∧
-      ∀ i : Usize, i.val < fl.prefix_len.val →
-        ∃ v, inst.decode pg.cache.image i = .ok v ∧
-          storage.Base.get inst b i = .ok (some v)) ∧
+    (∀ pg, fl.pages = some pg → pg.cache.len.val = fl.prefix_len.val ∧ PagesReadOK inst pg) ∧
     ∀ i : Usize, fl.prefix_len.val ≤ i.val → i.val < fl.sealed_len.val →
       ∃ v, storage.Base.get inst b i = .ok (some v)
+
+/-- Below the prefix length a well-formed flat base reads the record its pages decode from the image. -/
+theorem FlatBaseOK.get_prefix {T : Type} {inst : storage.PageRecord T} {b : storage.Base T}
+    (hb : FlatBaseOK inst b) {fl : storage.Flat T} (hf : b.flat = some fl) {pg : storage.page_cache.Pages T}
+    (hpg : fl.pages = some pg) {i : Usize} (hi : i.val < fl.prefix_len.val) :
+    ∃ v, inst.decode pg.cache.image i = .ok v ∧ storage.Base.get inst b i = .ok (some v) := by
+  obtain ⟨hps, -, -, hv0, -, hpages, -⟩ := hb.flatOK fl hf
+  obtain ⟨hcl, hread⟩ := hpages pg hpg
+  obtain ⟨v, hv, hpv⟩ := hread.get (show i.val < pg.cache.len.val by omega)
+  refine ⟨v, hv, ?_⟩
+  unfold storage.Base.get storage.Base.get_packed
+  simp [alloc.vec.Vec.deref, Slice.from_val, slice_get_usize_spec, hv0, hf, hpg,
+    core.option.Option.as_ref, core.option.Option.is_none, hpv,
+    show ¬ fl.sealed_len.val ≤ i.val by omega, hi]
+
+/-- `Base::from_packed` over pages whose length is the base's and whose reads return the image's records gives a
+well-formed flat base. -/
+theorem FlatBaseOK.of_from_packed {T : Type} {inst : storage.PageRecord T} {len : Usize}
+    {p : storage.page_cache.Pages T} {b : storage.Base T}
+    (h : storage.Base.from_packed inst len p = Result.ok b) (hl : p.cache.len = len) (hp : PagesReadOK inst p) :
+    FlatBaseOK inst b := by
+  unfold storage.Base.from_packed at h
+  cases Result.ok_injective h
+  refine ⟨by simp [alloc.vec.Vec.new], (by intro h; cases h), fun fl hfl => ?_⟩
+  cases hfl
+  refine ⟨Nat.le_refl _, Nat.le_refl _, by simp [alloc.vec.Vec.new], rfl, fun _ => rfl,
+    fun pg hpg => ?_, fun i h1 h2 => by simp only at h1 h2; exact absurd h2 (by omega)⟩
+  cases hpg
+  exact ⟨by rw [hl], hp⟩
 
 /-- A base thawed over an image (`snapshot::thaw::base`: fresh pages over the image, then
 `Base::from_packed`) is well formed when every record below its length decodes from the image, the
@@ -65,43 +125,11 @@ theorem FlatBaseOK.thaw_base {T : Type} {inst : storage.PageRecord T} {image : a
     cases Result.ok_injective hc
     exact ⟨rfl, rfl⟩
   obtain ⟨hl, him⟩ := hfields
-  unfold storage.Base.from_packed at h
-  cases Result.ok_injective h
-  -- every handle below the length reads its decoded record through the fresh pages
-  have hget : ∀ i : Usize, i.val < len.val →
-      ∃ v, inst.decode image i = .ok v ∧ storage.page_cache.Pages.get inst p i = .ok v := by
-    intro i hi
-    classical
-    have : Nonempty T := ⟨Classical.choose (hdec i hi)⟩
-    let f : Nat → T := fun n =>
-      if hn : ∃ v, ∃ idx : Usize, idx.val = n ∧ inst.decode image idx = .ok v then
-        Classical.choose hn
-      else Classical.ofNonempty
-    have hf : ∀ idx : Usize, idx.val < len.val → inst.decode image idx = .ok (f idx.val) := by
-      intro idx hidx
-      have hex : ∃ v, ∃ idx' : Usize, idx'.val = idx.val ∧ inst.decode image idx' = .ok v := by
-        obtain ⟨v, hv⟩ := hdec idx hidx
-        exact ⟨v, idx, rfl, hv⟩
-      simp only [f, hex, ↓reduceDIte]
-      obtain ⟨idx', hval, hdec'⟩ := Classical.choose_spec hex
-      obtain rfl : idx' = idx := UScalar.eq_of_val_eq hval
-      exact hdec'
-    refine ⟨f i.val, hf i hi, Leap.Host.Transfer.pages_get_of_decode inst hlay (by rw [hl]; exact hi)
-      (hrep i hi) (fun idx _ h2 => by rw [him]; exact hf idx (by rw [hl] at h2; omega))
-      (by rw [him]; exact hbytes)⟩
-  refine ⟨by simp [alloc.vec.Vec.new], (by intro h; cases h), fun fl hfl => ?_⟩
-  cases hfl
-  refine ⟨Nat.le_refl _, Nat.le_refl _, by simp [alloc.vec.Vec.new], rfl, fun _ => rfl,
-    fun pg hpg => ?_, fun i h1 h2 => by simp only at h1 h2; exact absurd h2 (by omega)⟩
-  cases hpg
-  refine ⟨by rw [hl], fun i hi => ?_⟩
-  simp only at hi
-  obtain ⟨v, hv, hpv⟩ := hget i hi
-  refine ⟨v, by rw [him]; exact hv, ?_⟩
-  unfold storage.Base.get storage.Base.get_packed
-  simp [alloc.vec.Vec.new, alloc.vec.Vec.deref, Slice.from_val, slice_get_usize_spec,
-    core.option.Option.as_ref, core.option.Option.is_none, hpv,
-    show ¬ len.val ≤ i.val by omega, hi]
+  exact FlatBaseOK.of_from_packed h hl
+    { layout := hlay
+      decodes := fun i hi => by rw [him]; exact hdec i (by rw [← hl]; exact hi)
+      pageEnd := fun i hi => hrep i (by rw [← hl]; exact hi)
+      bytes := fun _ => by rw [him]; exact hbytes }
 
 /-- An arena whose cells below its length read, in memory or from a mapped prefix, whose cells
 past it are empty, and whose length is representable. -/
