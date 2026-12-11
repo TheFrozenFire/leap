@@ -55,6 +55,7 @@ structure MarkOK (below : Nat) (m : SavedMark) : Prop where
                m.inpC.env.checking_cache = none
   entry      : EntryPhys m.inpC                                           -- Check/EntryPhysCore.lean:24
   literals   : LiteralAdmission m.inpC                                    -- Check/NdjsonDeps.lean:1423
+  declsClosed : DeclsClosed m.inpC.t m.inpC.env                           -- Check/EnvInvariant.lean:206
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   -- the token's fields, one clause each (field table 7)
   owner      : m.inpC.transaction = some m.cp.owner
@@ -150,6 +151,8 @@ structure RepCaches (s : parse.Input) (g : RepGhost) : Prop where
   entry        : EntryPhys s                                              -- Check/EntryPhysCore.lean:24
   -- the string-package flag and the literals of marked roots: `string_package`
   literals     : LiteralAdmission s                                       -- Check/NdjsonDeps.lean:1423
+  -- every installed row's constants, block metadata, and literal support are declared/spelled
+  declsClosed  : DeclsClosed s.t s.env                                    -- Check/EnvInvariant.lean:206
   -- theorem fingerprints: `fingerprints`
   fingerprints : FingerprintsValidFor s s.fingerprints                    -- Check/Fingerprints.lean:519
   -- fields at their initial value on a session input
@@ -250,6 +253,7 @@ structure RepCachesFailed (s : parse.Input) : Prop where
 | `string_package`, `count`, `clique` | nothing | restored from the token, or cleared |
 | the six universe-scope fields | nothing | two cleared, four kept; no clause in either relation (section 3) |
 | `stream_memo`, `recording_deps` | `recording_deps = false` | memo cleared, recording disabled |
+| `declsClosed` (`DeclsClosed s.t s.env`) | nothing (a refused mutual block can leave an installed member naming an uninstalled one) | restored from the saved mark (`MarkOK.declsClosed`) |
 
 ## 6. Model correspondence
 
