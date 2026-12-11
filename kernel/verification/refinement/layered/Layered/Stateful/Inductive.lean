@@ -2374,6 +2374,57 @@ theorem BlockStageInv.toPhys {s₀ cur : parse.Input} {k : Model.K} {g : RepGhos
     BlockStagePhys s₀ k g ctr ds cur checks :=
   ⟨h.unpoisoned, h.arenas, h.phys, h.rowsForward, h.marks, h.caches, h.context, h.store⟩
 
+/-- A discovery step grows terms and names while preserving the original row map. -/
+private theorem BlockStagePhys.of_input_names {s₀ s s' : parse.Input}
+    {k : Model.K} {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store}
+    (h : BlockStagePhys s₀ k g ctr ds s checks)
+    (phys : RepPhysFailed s' (rowsAfter g.rows ds))
+    (pass : NestedInputNames s s') (grow : ArenasExtend s s') :
+    BlockStagePhys s₀ k g ctr ds s' checks := by
+  have shape := pass.fields
+  have env := pass.env
+  have termsLe := arenaLen_le_of_extends h.phys.terms.store.terms.store.packed
+    phys.terms.store.terms.store.packed grow.2.2.1.packed
+  have namesLe := env.growth.1
+  have storeNames : StoreNamesOK checks s'.env.names := by
+    refine ⟨?_, ?_⟩
+    · intro i u read
+      have bounded := h.store.names.lvlNames i u read
+      cases u <;> simp only [UnivNamesIn] at bounded ⊢
+      all_goals first | exact bounded | exact bounded.trans_le namesLe
+    · intro i slot read
+      have bounded := h.store.names.valNames i slot read
+      cases value : slot.val with
+      | Neutral head args =>
+        cases head <;> simp only [value] at bounded ⊢ <;>
+          first | exact bounded | exact bounded.trans_le namesLe
+      | _ => all_goals simpa only [value] using bounded
+  refine ⟨by rw [shape]; exact h.unpoisoned, h.arenas.trans grow, phys, ?_, ?_, ?_,
+    pass.cached h.context, ⟨h.store.termsIn.mono termsLe, storeNames⟩⟩
+  · intro r hr
+    obtain ⟨n, raw, present, den⟩ := h.rowsForward r hr
+    exact ⟨n, raw, present, den.mono grow⟩
+  · have journal := env.journaled _ h.marks.journaled
+    have nameChain := pairwise_snoc_extend h.marks.nameChain grow.2.1
+    have old := h.marks.chain
+    rw [List.pairwise_append] at old
+    have chain : (g.marks.reverse.map (·.inpC.t) ++ [s'.t]).Pairwise TermsPrefix := by
+      rw [List.pairwise_append]
+      refine ⟨old.1, List.pairwise_singleton _ _, ?_⟩
+      intro x hx y hy
+      rw [List.mem_singleton] at hy
+      subst y
+      exact (old.2.2 x hx s.t (List.mem_singleton_self _)).trans grow.1
+    rw [shape]
+    exact ⟨h.marks.mark, h.marks.views.congr rfl rfl, h.marks.readers, h.marks.transaction,
+      h.marks.parents, h.marks.owners, journal, chain, nameChain, h.marks.depUndo, h.marks.outermost,
+      h.marks.depUndoDesc, h.marks.outermostUndo, h.marks.constant, h.marks.model⟩
+  · refine ⟨?_, ⟨by rw [shape]; exact h.caches.constant.1, env.written.trans h.caches.constant.2⟩⟩
+    have base : s'.base_verdicts = s.base_verdicts := by rw [shape]
+    rw [base]
+    exact h.caches.baseHolder.grow grow.2.2.1 grow.2.2.2.1
+      (IndexExtends.of_extends env.keys) (IndexExtends.of_extends env.names) pass.rowsKept
+
 /-- Term-only updates preserve the physical stage at its fixed row map. -/
 private theorem BlockStagePhys.of_terms_growth {s₀ s s' : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {ds : List env.Decl} {checks checks' : nbe.Store}
@@ -2452,27 +2503,6 @@ theorem nested_replace_ctors_stage_phys {s₀ s s' : parse.Input} {k : Model.K} 
     (hstage : BlockStagePhys s₀ k g ctr ds s checks) (hnst : NestedWF nst s)
     (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
     ArenasExtend s s' ∧ BlockStagePhys s₀ k g ctr ds s' checks ∧ NestedWF nst' s' := by
-  sorry
-
-/-- m3-inductive §2.2 N2: the count update and recursor-name allocation preserve the physical
-stage. A successful allocation yields the name bounds and freshness of the public restoration names. -/
-theorem nested_recursor_names_stage_phys {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
-    {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store} {nst nst' : inductive.Nested}
-    {inds : Slice inductive.Ind} {recnames : Slice U32} {nnested : Usize}
-    {r : core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32))
-      (error_ast.Error error.Diagnostic)}
-    (hstage : BlockStagePhys s₀ k g ctr ds s checks) (hnst : NestedWF nst s)
-    (hinds : ∀ ind ∈ inds.val, IndNamesIn (arenaLen s.env.names) ind)
-    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
-    (hcount : inductive.Nested.set_nested_count nst nnested = .ok nst')
-    (hcall : inductive.Nested.recursor_names nst' s inds recnames = .ok (r, s')) :
-    ArenasExtend s s' ∧ BlockStagePhys s₀ k g ctr ds s' checks ∧
-    NestedWF nst' s' ∧ nst'.mapping = nst.mapping ∧
-    ∀ aux recmap, r = .Ok (aux, recmap) →
-      aux.val = recnames.val ++ recmap.val.map Prod.fst ∧
-      (∀ n ∈ aux.val, n.val < arenaLen s'.env.names) ∧
-      ∀ p ∈ recmap.val, p.1.val < arenaLen s'.env.names ∧ p.2.val < arenaLen s'.env.names ∧
-        FreshOfAccepted k s' p.2 := by
   sorry
 
 /-- m3-inductive §1.6 at a stage: the stage invariant gives the failed core every refusing stage hands to the
@@ -3507,6 +3537,58 @@ private theorem NestedWF.grow_bounds {a b : parse.Input} {nst : inductive.Nested
     obtain ⟨x, y, z⟩ := h.ctorMapping p hp
     exact ⟨x.trans_le names, y.trans_le names, z.trans_le names⟩
   · exact fun n hn => (h.skipNames n hn).trans_le names
+
+/-- m3-inductive §2.2 N2: the count update and recursor-name allocation preserve the physical
+stage. A successful allocation yields the name bounds and freshness of the public restoration names. -/
+theorem nested_recursor_names_stage_phys {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store} {nst nst' : inductive.Nested}
+    {inds : Slice inductive.Ind} {recnames : Slice U32} {nnested : Usize}
+    {r : core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32))
+      (error_ast.Error error.Diagnostic)}
+    (hstage : BlockStagePhys s₀ k g ctr ds s checks) (hnst : NestedWF nst s)
+    (hinds : ∀ ind ∈ inds.val, IndNamesIn (arenaLen s.env.names) ind)
+    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
+    (hcount : inductive.Nested.set_nested_count nst nnested = .ok nst')
+    (hcall : inductive.Nested.recursor_names nst' s inds recnames = .ok (r, s')) :
+    ArenasExtend s s' ∧ BlockStagePhys s₀ k g ctr ds s' checks ∧
+    NestedWF nst' s' ∧ nst'.mapping = nst.mapping ∧
+    ∀ aux recmap, r = .Ok (aux, recmap) →
+      aux.val = recnames.val ++ recmap.val.map Prod.fst ∧
+      (∀ n ∈ aux.val, n.val < arenaLen s'.env.names) ∧
+      ∀ p ∈ recmap.val, p.1.val < arenaLen s'.env.names ∧ p.2.val < arenaLen s'.env.names ∧
+        FreshOfAccepted k s' p.2 := by
+  obtain ⟨shape, values⟩ := setNestedCount hcount
+  have nstCount : NestedWF nst' s := by
+    have indTerms : ∀ i ∈ nst'.inds.val, IndHandlesIn s.t i := by
+      intro i mem
+      rw [values, List.mem_map] at mem
+      obtain ⟨before, atBefore, rfl⟩ := mem
+      exact hnst.terms.inds before atBefore
+    have indNames : ∀ i ∈ nst'.inds.val, IndNamesIn (arenaLen s.env.names) i := by
+      intro i mem
+      rw [values, List.mem_map] at mem
+      obtain ⟨before, atBefore, rfl⟩ := mem
+      exact hnst.inds before atBefore
+    rw [shape] at indTerms indNames ⊢
+    exact ⟨{ hnst.terms with inds := indTerms }, hnst.noLocalNames, hnst.ps, indNames,
+      hnst.indNames, hnst.ctors, hnst.mappingNames, hnst.ctorMapping, hnst.skipNames⟩
+  obtain ⟨grow, phys, bounds⟩ := nested_recursor_names_sim hstage.phys nstCount hinds hrecn hcall
+  obtain ⟨_, pass, names⟩ := nestedRecursorNameFrame hcall hstage.phys.keys.tables
+    hstage.phys.compactNone hstage.phys.envRows
+  have terms := arenaLen_le_of_extends hstage.phys.terms.store.terms.store.packed
+    phys.terms.store.terms.store.packed grow.2.2.1.packed
+  have levels := arenaLen_le_of_extends hstage.phys.terms.levels.mem phys.terms.levels.mem grow.2.2.2.1
+  have stage := hstage.of_input_names phys pass grow
+  refine ⟨grow, stage, nstCount.grow_bounds terms levels pass.env.growth.1, by rw [shape], ?_⟩
+  intro aux recmap accepted
+  obtain ⟨auxBounds, mapBounds⟩ := bounds aux recmap accepted
+  obtain ⟨auxValues, absent⟩ := names aux recmap accepted
+  refine ⟨auxValues, auxBounds, fun p mem => ⟨(mapBounds p mem).1, (mapBounds p mem).2, ?_⟩⟩
+  intro row member denotes
+  obtain ⟨n, raw, present, rowDenotes⟩ := stage.rowsForward row member
+  have equal := DenotesName.inj phys.keys denotes rowDenotes.name
+  rw [← equal, absent p mem] at present
+  cases present
 
 private theorem generate_existing_lookup {inp out : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}

@@ -321,7 +321,7 @@ private theorem NestedName.mono {ev ev' : env.Environment} {n : U32}
   obtain ⟨hn, text, cell, display⟩ := h
   exact ⟨hn, text, extend _ _ cell, display⟩
 
-private structure NestedNameFrame (before after : env.Environment) : Prop where
+structure NestedNameFrame (before after : env.Environment) : Prop where
   tables : NameTablesOK after
   compact : after.compact_name_intern = none
   declarations : DeclsKept before after
@@ -331,26 +331,28 @@ private structure NestedNameFrame (before after : env.Environment) : Prop where
   spelling : ∀ text, SpellingText text → nameGet after text = nameGet before text
   total : NameMapTotal before → NameMapTotal after
   journaled : ∀ snaps, EnvJournaled before snaps → EnvJournaled after snaps
+  written : after.written = before.written
 
 private theorem NestedNameFrame.refl {e : env.Environment}
     (ht : NameTablesOK e) (hc : e.compact_name_intern = none) : NestedNameFrame e e :=
-  ⟨ht, hc, .refl _, .refl _, .refl _, .refl _, (fun _ _ => rfl), id, fun _ => id⟩
+  ⟨ht, hc, .refl _, .refl _, .refl _, .refl _, (fun _ _ => rfl), id, (fun _ => id), rfl⟩
 
 private theorem NestedNameFrame.trans {a b c : env.Environment}
     (ab : NestedNameFrame a b) (bc : NestedNameFrame b c) : NestedNameFrame a c :=
   ⟨bc.tables, bc.compact, ab.declarations.trans bc.declarations, ab.growth.trans bc.growth,
     ab.names.trans bc.names, ab.keys.trans bc.keys, (fun t ht => (bc.spelling t ht).trans (ab.spelling t ht)),
-    bc.total ∘ ab.total, fun snaps hj => bc.journaled snaps (ab.journaled snaps hj)⟩
+    bc.total ∘ ab.total, (fun snaps hj => bc.journaled snaps (ab.journaled snaps hj)),
+    bc.written.trans ab.written⟩
 
 private theorem nestedInternFrame {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    {buf buf' : String} {track : Bool} (tables : NameTablesOK ev)
+    {buf buf' : String} (tables : NameTablesOK ev) (nonroot : key ≠ .Root)
     (compact : ev'.compact_name_intern = none)
     (nonspelling : ∀ d, keyDisplay ev key = Result.ok (some d) → ¬ SpellingText d)
-    (call : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
+    (call : env.Environment.intern_name_in ev key buf true = Result.ok (n, ev', buf')) :
     NestedNameFrame ev ev' ∧ arenaCell ev'.name_keys n.val = some key := by
   obtain ⟨final, lookup, keyAt, keys⟩ := intern_name_tables tables call
   refine ⟨⟨final, compact, intern_name_kept call, intern_name_grow call,
-    (intern_name_keep call tables.1).2, keys, ?_, ?_, ?_⟩, keyAt⟩
+    (intern_name_keep call tables.1).2, keys, ?_, ?_, ?_, ?_⟩, keyAt⟩
   · intro text fixed
     rcases lookup text with equal | ⟨new, hdisplay, rfl, _⟩
     · exact equal
@@ -362,6 +364,8 @@ private theorem nestedInternFrame {ev ev' : env.Environment} {key : env.NameKey}
     · exact ⟨some n, read⟩
   · intro snaps saved
     exact intern_name_journaled saved tables.1 tables.2.1 call
+  · obtain ⟨_, _, _, _, _, _, _, shape, _⟩ := intern_name_in_frame nonroot call
+    rw [shape]
 
 private theorem strNameOrdinary {ev ev' : env.Environment} {pre n : U32} {part : Str}
     (hc : ev.compact_name_intern = none)
@@ -411,7 +415,7 @@ private theorem nestedChildIntern {ev ev' : env.Environment} {n pre : U32} {key 
     (shape : (∃ part, key = .Str pre part) ∨ ∃ digit, key = .Num pre digit)
     (h : env.Environment.intern_name_in ev key buf true = .ok (n, ev', buf')) :
     NestedNameFrame ev ev' ∧ NestedName ev' n := by
-  obtain ⟨frame, keyAt⟩ := nestedInternFrame ht hc
+  obtain ⟨frame, keyAt⟩ := nestedInternFrame ht (by rcases shape with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> intro eq <;> cases eq) hc
     (fun d hd => (nestedChildDisplay ht.1 parent shape hd).not_spelling) h
   have pos : 0 < n.val := by
     by_contra hn
@@ -767,7 +771,7 @@ private theorem nestedStrName {ev ev' : env.Environment} {pre n : U32} {part : S
     (h : env.Environment.str_name ev pre part = .ok (n, ev')) :
     NestedNameFrame ev ev' ∧ NestedName ev' n := by
   obtain ⟨_, _, intern⟩ := strNameOrdinary hc h
-  obtain ⟨frame, key⟩ := nestedInternFrame ht (str_name_compact hc h)
+  obtain ⟨frame, key⟩ := nestedInternFrame ht (by intro eq; cases eq) (str_name_compact hc h)
     (fun d hd => (nested _ d ht.1 (.refl _) hd).not_spelling) intern
   have pos : 0 < n.val := by
     by_contra hn
@@ -1000,7 +1004,7 @@ private theorem recNameFrame {ev ev' : env.Environment} {pre n : U32} {part : St
     (h : env.Environment.str_name ev pre part = .ok (n, ev')) :
     NestedNameFrame ev ev' ∧ RecGood ev' n := by
   obtain ⟨_, _, intern⟩ := strNameOrdinary hc h
-  obtain ⟨frame, key⟩ := nestedInternFrame ht (str_name_compact hc h)
+  obtain ⟨frame, key⟩ := nestedInternFrame ht (by intro eq; cases eq) (str_name_compact hc h)
     (fun _ display => recComponent_not_spelling prefixBytes display) intern
   have pos : 0 < n.val := by
     by_contra hn
@@ -1330,7 +1334,7 @@ private theorem addAuxNames {self next : inductive.Nested} {inp out : parse.Inpu
 private abbrev NestedReplaceResult :=
   core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input
 
-private structure NestedInputNames (inp out : parse.Input) : Prop where
+structure NestedInputNames (inp out : parse.Input) : Prop where
   fields : out = { inp with t := out.t, env := out.env }
   env : NestedNameFrame inp.env out.env
 
@@ -1602,7 +1606,104 @@ private theorem nestedRecNames {inp out : parse.Input} {nst : inductive.Nested} 
     omega
   · simp at htail
 
-private theorem NestedInputNames.cached {inp out : parse.Input}
+/-- Recursor-name allocation keeps the input's declarations, including on a name collision. -/
+theorem nestedRecursorNameFrame {inp out : parse.Input} {nst : inductive.Nested}
+    {inds : Slice inductive.Ind} {recnames : Slice U32}
+    {r : core.result.Result (alloc.vec.Vec U32 × alloc.vec.Vec (U32 × U32))
+      (error_ast.Error error.Diagnostic)}
+    (h : inductive.Nested.recursor_names nst inp inds recnames = .ok (r, out))
+    (tables : NameTablesOK inp.env) (compact : inp.env.compact_name_intern = none)
+    {rows : U32 → Option env.Decl} (rowMap : EnvRows inp.env rows) :
+    out = { inp with env := out.env } ∧ NestedInputNames inp out ∧
+    ∀ names map, r = .Ok (names, map) →
+      names.val = recnames.val ++ map.val.map Prod.fst ∧ ∀ p ∈ map.val, rows p.2 = none := by
+  have work : ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter inductive.Ind))
+      (s : parse.Input) (names : alloc.vec.Vec U32) (map : alloc.vec.Vec (U32 × U32)) result,
+      inductive.Nested.recursor_names_loop inds it nst s names map = .ok result →
+      NameTablesOK s.env → s.env.compact_name_intern = none → EnvRows s.env rows →
+      (names.val = recnames.val ++ map.val.map Prod.fst) → (∀ p ∈ map.val, rows p.2 = none) →
+      result.2 = { s with env := result.2.env } ∧ NestedNameFrame s.env result.2.env ∧
+      ∀ finalNames finalMap, result.1 = .Ok (finalNames, finalMap) →
+        finalNames.val = recnames.val ++ finalMap.val.map Prod.fst ∧
+          ∀ p ∈ finalMap.val, rows p.2 = none := by
+    partial_induct inductive.Nested.recursor_names_loop
+    intro loop ih it s names map result run nt cn er acc fresh
+    obtain ⟨⟨next, nextIt⟩, hNext, run⟩ := bind_eq_ok run
+    cases next with
+    | none =>
+      cases Result.ok_injective run
+      refine ⟨rfl, .refl nt cn, ?_⟩
+      intro finalNames finalMap accepted
+      cases core.result.Result.Ok.inj accepted
+      exact ⟨acc, fresh⟩
+    | some entry =>
+      obtain ⟨idx, member⟩ := entry
+      obtain ⟨⟨old, firstEnv⟩, holdName, run⟩ := bind_eq_ok run
+      obtain ⟨_, start, run⟩ := bind_eq_ok run
+      iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨_, digits, run⟩ := bind_eq_ok run
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨_, render, run⟩ := bind_eq_ok run
+      obtain ⟨⟨new, nextEnv⟩, hnewName, run⟩ := bind_eq_ok run
+      have oldPrefix : sbv "rec" <+: bv (toStr "rec") := by
+        rw [bv_strOfString (strOfString_toStr (lit_fits "rec" (by decide)))]
+      obtain ⟨first, _⟩ := recNameFrame nt cn oldPrefix holdName
+      obtain ⟨second, _⟩ := recNameFrame first.tables first.compact
+        (recNameSuffix start digits render) hnewName
+      have both := first.trans second
+      obtain ⟨taken, hTaken, run⟩ := bind_eq_ok run
+      split at run
+      · obtain ⟨_, _, run⟩ := bind_eq_ok run
+        cases Result.ok_injective run
+        exact ⟨rfl, both, fun _ _ accepted => by cases accepted⟩
+      · rename_i notTaken
+        have free : rows new = none := taken_false_rows (er.kept both.declarations)
+          (by have eq : taken = false := Bool.eq_false_of_not_eq_true notTaken; simpa only [eq] using hTaken)
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+        simp only [Aeneas.Std.uncurry_apply_pair] at run
+        split at run
+        · obtain ⟨_, _, run⟩ := bind_eq_ok run
+          cases Result.ok_injective run
+          exact ⟨rfl, both, fun _ _ accepted => by cases accepted⟩
+        · obtain ⟨_, _, run⟩ := bind_eq_ok run
+          obtain ⟨⟨_, _⟩, _, run⟩ := bind_eq_ok run
+          simp only [Aeneas.Std.uncurry_apply_pair] at run
+          split at run
+          · obtain ⟨_, _, run⟩ := bind_eq_ok run
+            cases Result.ok_injective run
+            exact ⟨rfl, both, fun _ _ accepted => by cases accepted⟩
+          · obtain ⟨names', pushNames, run⟩ := bind_eq_ok run
+            obtain ⟨map', pushMap, run⟩ := bind_eq_ok run
+            have namesEq := vecPushValues pushNames
+            have mapEq := vecPushValues pushMap
+            have appended : names'.val = recnames.val ++ map'.val.map Prod.fst := by
+              simp only [namesEq, mapEq, acc, List.map_append, List.map_cons, List.map_nil, List.append_assoc]
+            have freeMap : ∀ p ∈ map'.val, rows p.2 = none := by
+              intro p mem
+              rw [mapEq, List.mem_append, List.mem_singleton] at mem
+              rcases mem with mem | rfl
+              · exact fresh _ mem
+              · exact free
+            obtain ⟨shape, frame, final⟩ := ih _ _ _ _ _ run both.tables both.compact
+              (er.kept both.declarations) appended freeMap
+            exact ⟨shape, both.trans frame, final⟩
+  unfold inductive.Nested.recursor_names at h
+  obtain ⟨prior, hprior, h⟩ := bind_eq_ok h
+  iterate 3 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  have priorEq : prior.val = recnames.val := by
+    unfold alloc.slice.Slice.to_vec at hprior
+    obtain ⟨copy, step, hprior⟩ := bind_eq_ok hprior
+    cases Result.ok_injective hprior
+    have spec := Slice.clone_spec (s := recnames) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
+    rw [step, WP.spec_ok] at spec
+    exact (congrArg Slice.val spec).symm
+  obtain ⟨shape, frame, final⟩ := work _ _ _ _ _ h tables compact rowMap
+    (by simpa [alloc.vec.Vec.new] using priorEq) (by simp [alloc.vec.Vec.new])
+  change out = { inp with env := out.env } at shape
+  exact ⟨shape, ⟨by rw [shape], frame⟩, final⟩
+
+theorem NestedInputNames.cached {inp out : parse.Input}
     (pass : NestedInputNames inp out) (cache : CachedContextOK inp) : CachedContextOK out := by
   have ctx : out.context = inp.context := by rw [pass.fields]
   have views : out.views = inp.views := by rw [pass.fields]
@@ -1626,7 +1727,7 @@ private theorem NestedInputNames.envOK {inp out : parse.Input} {rows : U32 → O
   exact env.intern pass.env.declarations pass.env.growth (fun _ => ⟨pass.env.tables.1, pass.env.names⟩)
     (fun _ text n lookup _ => pass.env.tables.2.2.2.2.2.1 text n lookup)
 
-private theorem NestedInputNames.rowsKept {inp out : parse.Input}
+theorem NestedInputNames.rowsKept {inp out : parse.Input}
     (pass : NestedInputNames inp out) : RowsKept inp.env out.env := by
   intro n d hit
   exact ⟨d, by rwa [pass.env.declarations.1], .refl _⟩
@@ -1970,7 +2071,7 @@ private theorem setNestedCountLoop (nested : Usize) (orig : List inductive.Ind) 
     have : it.i < it.slice.len := by simp [Slice.len, same]; omega
     exact (exhausted this).elim
 
-private theorem setNestedCount {before after : inductive.Nested} {nested : Usize}
+theorem setNestedCount {before after : inductive.Nested} {nested : Usize}
     (h : inductive.Nested.set_nested_count before nested = .ok after) :
     after = { before with inds := after.inds } ∧
       after.inds.val = before.inds.val.map (fun d => { d with nested }) := by
