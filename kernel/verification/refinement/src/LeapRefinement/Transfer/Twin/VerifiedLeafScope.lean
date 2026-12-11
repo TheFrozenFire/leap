@@ -63,6 +63,47 @@ theorem verified_leaf_scope.parameters_loop_src {source : verified_arena.Arena l
     simp only [hi, Bool.false_eq_true, ↓reduceIte]
     exact (MBody.evalWith_lift_ok hrun).1
 
+/-- A returning twin run of `verified_leaf_scope::parameters` is the source's parameter check: a `Sort` consults
+the level scope and negates it, a `Const` runs the parameter loop over its universe arguments, and everything
+else passes. -/
+theorem verified_leaf_scope.parameters_src {own : Option InputId} {node : expr_ast.Node}
+    {source : verified_arena.Arena level_ast.Univ} {q rest : Cursor pureSignature} {r : Bool}
+    (hw : ArenaWF source)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.verified_leaf_scope.parameters node source).eval
+      (Leap.Host.Twin.Body.Kernel.verified_leaf_scope.parameters node source).entry q = ok (r, rest)) :
+    verified_leaf_scope.parameters node source = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.verified_leaf_scope.parameters.eq_body] at h
+  unfold verified_leaf_scope.parameters
+  obtain ⟨ps, hps, h⟩ := body_bind_lift_ok h
+  rw [hps, bind_ok]
+  cases node with
+  | Bound a =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | Free a =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | «Sort» idx =>
+    dsimp only at h ⊢
+    obtain ⟨b, mid, hb, h⟩ := body_bind_ok h
+    have hb' : verified_level_scope.allowed source idx ps = ok b :=
+      verified_level_scope.allowed_src hw hq hb
+    rw [hb', bind_ok]
+    exact (body_lift_ok h).1
+  | Const n idx =>
+    dsimp only at h ⊢
+    obtain ⟨sl, hsl, h⟩ := body_bind_lift_ok h
+    rw [hsl, bind_ok]
+    obtain ⟨s, mid, hs, h⟩ := body_bind_ok h
+    have hs' : verified_leaf_scope.parameters_loop source ps sl 0#usize = ok s :=
+      verified_leaf_scope.parameters_loop_src hw hq hs
+    rw [hs', bind_ok]
+    exact (body_lift_ok h).1
+  | _ =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
