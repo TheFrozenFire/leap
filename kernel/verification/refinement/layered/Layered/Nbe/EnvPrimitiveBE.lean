@@ -2,6 +2,8 @@ import Layered.Nbe.IdIndex
 import Layered.Nbe.SpineNeutralBE
 import Layered.Nbe.LevelPrimitiveBE
 import Layered.Nbe.Judgments
+import LeapRefinement.Host.Twin.Aliases
+import LeapRefinement.Host.PureRun
 
 /-!
 # Environment Extension, View Helpers, and Control Primitives (`EnvPrimitiveBE`)
@@ -17,6 +19,8 @@ physical-gate evaluator functions (`eval_leaf`, `eval_memo`, `apply`, `project`,
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Models
+open Leap.Host Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+open Leap.Host.PureRun
 
 namespace Layered.Nbe
 
@@ -1917,6 +1921,26 @@ theorem engine_fail_spec {T1 : Type} (inst : core.convert.Into T1 nbe.Failure)
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   rfl
+
+theorem heartbeat_specP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+    {e e' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
+    (hq : AllReplies (LegalReply c o) q)
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat e) q = ok (r, e')) :
+    e' = { e with budget := e'.budget, failure := e'.failure } ∧
+    (r = .Ok () → e' = { e with budget := e'.budget }) := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat at h
+  obtain ⟨⟨rb, b⟩, q1, hbeatT, h⟩ := body_bind_ok h
+  obtain ⟨hv, -⟩ := body_lift_ok h
+  cases rb with
+  | Ok val =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hv)
+    exact ⟨rfl, fun _ => rfl⟩
+  | Err err =>
+    obtain ⟨⟨_, e1⟩, hfail, hv⟩ := bind_eq_ok hv
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hv)
+    have hf := engine_fail_spec _ hfail
+    exact ⟨by rw [hf], fun h0 => by cases h0⟩
 
 theorem heartbeat_spec {e e' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
     (h : nbe.Engine.heartbeat e = ok (r, e')) :

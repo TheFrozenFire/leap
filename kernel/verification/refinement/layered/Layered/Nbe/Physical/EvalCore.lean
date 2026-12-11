@@ -1,24 +1,3 @@
--- ATTEMPT (unverified, not committed): eval_compound_stepP, Layered/Nbe/Physical/EvalCore.lean
--- Branch when saved: ds1d-replay @ 418c6806df (4 member rows landed, tree green).
--- DONE in this attempt and confirmed by the compiler: hkEq without .symm; every tail call uses
---   `(atCursor_of (MBody.evalWith_call_ok h))` (App, Let, project-in-Proj); Lam/Pi get
---   `binary`'s components as the node's children (hbin' : (p.a, p.b) = (d0, b0) by unfolding
---   scope_backend.PackedNode.binary and Result.ok_injective) -- Lam and Pi now close.
--- REMAINING (3), all in the same idiom:
---  1. App: do the same hbin' subst for `binary`'s pair (f0, a0) before
---     `by rw [← hA hk']; simpa using hndW` -- the goal currently reads
---     `W.node e = some (App (f0,a0).1 (f0,a0).2)` against hA's `some (App p.a p.b)`.
---  2. Let and Proj: the four tuple equalities come from the source's `extra_pair hext ha hv hb`;
---     in the member they are separate lifts (extra_index, ofBody impl.extra, index_usize 0/1), so
---     pass `extra_pair hext ha hextr hv hb` with hextr the impl.extra *source equation*
---     (hypothesis hExtra, poll-free: nbe.View.impl.extra reaches only Pages.get/OnceLock) and then
---     `subst` -- that is what makes `rw [← hndEq]` find `Node.Let p.a v0 b0`.
---  3. Let and Proj: delete `rw [hvw] at hvw1` + `cases Result.ok_injective hvw1`. In the member
---     `bind_lift_ok` already returns `hvw1 : en.view = ok vw1` (the lift's value IS the source
---     equation); the source needed the rw only because it had `v2` vs `vw`. This is the error at
---     the Proj branch (`pattern en.view not found in p.unary = ok vw1`), and Proj additionally
---     needs its `lift p.2.2.unary` bound first (it feeds the eval call's value argument).
--- Poll pre-flight: done. eval_compound's only embedded body is nbe.View.impl.extra -> poll-free.
 import Layered.Nbe.Physical.Contracts
 import LeapRefinement.Host.PureRun
 import LeapRefinement.Host.Twin.Bodies.L014_0
