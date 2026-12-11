@@ -331,7 +331,8 @@ pub(super) type ImpureOverlay = LocalContextOverlay<true>;
 /// Pending changes to the three local-declaration maps for one LCNF purity.
 pub(super) struct LocalContextOverlay<const IMPURE: bool> {
     /// The state's local context the pending changes apply to. Released while [`Self::flush`] updates the state's
-    /// own, so that the update finds its maps unshared and changes them in place.
+    /// own and while Lean code runs ([`Self::flush_for_lean`]), so that they find its maps unshared and change them
+    /// in place.
     base_lctx: Option<Obj<LcnfLCtx>>,
     ngen_prefix: Obj<Name>,
     ngen_idx: u64,
@@ -459,6 +460,19 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             self.next_idx_dirty = false;
         }
         self.flush_ngen(rt, core_st)
+    }
+
+    /// [`Self::flush`] before Lean code that updates the state's local context, which [`Self::reload`] reads back
+    /// after it: the snapshot is released meanwhile, so that the Lean code finds the maps unshared too.
+    pub(super) fn flush_for_lean<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        c_st: Ref<'_, StRef<CompilerMState>>,
+        core_st: Ref<'_, StRef<CoreState>>,
+    ) -> R<()> {
+        self.flush(rt, c_st, core_st)?;
+        self.base_lctx = None;
+        Ok(())
     }
 
     fn flush_ngen<C: Core>(
@@ -1595,7 +1609,7 @@ impl<'a> SimpRunner<'a> {
             Ref<'a, StRef<CoreState>>,
         ) -> SimpR<T>,
     ) -> SimpR<T> {
-        self.overlay.flush(rt, self.c_st, self.core_st)?;
+        self.overlay.flush_for_lean(rt, self.c_st, self.core_st)?;
         let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st);
         if !self.overlay.reload(rt, self.c_st, self.core_st) {
             return Err(SimpErr::BailToLean);
