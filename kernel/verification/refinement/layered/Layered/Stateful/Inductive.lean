@@ -3061,7 +3061,21 @@ theorem safe_block_rows_checks {k : Model.K} {b : Model.BlockDecl} {syn : Model.
         Nonempty (Model.BlockEv P (b.rename ν)
           ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν)))) :
     Model.RowsOf k.entries (.inductive b.params b.types) rs ∧ Model.Checks sp k.entries (.inductive b.params b.types) rs := by
-  sorry
+  have hnotUnsafe : b.isUnsafe = false :=
+    List.any_eq_false.mpr fun t ht hunsafe => by
+      have h := List.all_eq_true.mp hsafe t ht
+      simp [hunsafe] at h
+  constructor
+  · change Model.BlockRows (Model.logical k.entries) (Model.flaggedNames k.entries) b rs
+    exact ⟨hfresh, hres, by
+      rw [hnotUnsafe]
+      exact ⟨syn, hpos⟩⟩
+  · intro hclosed P ν hhost hstable
+    change Nonempty (Model.BlockCheckEv P (b.rename ν) (rs.map (·.rename ν)))
+    refine ⟨fun _ hnames => ?_⟩
+    let ev := Classical.choice (hev hclosed P ν hhost hstable
+      (fun r hr => hnames _ (List.mem_map_of_mem hr)))
+    exact ⟨_, ⟨Model.blockLayoutPos_hosts (sp := sp) hpos P ν hhost hstable⟩, ev⟩
 
 /-- m3-inductive §2.6: an accepted `check_block` on a safe block (every former and constructor safe) runs the
 stages S0–S7 (flat route) or S0, S1, N1–N6, S7 (nested route) of §2.2 under the intra-call invariant of §2.4, and
