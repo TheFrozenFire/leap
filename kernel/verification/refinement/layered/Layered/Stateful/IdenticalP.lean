@@ -213,6 +213,15 @@ private theorem duplicate_mutual_src_aux {o : Option InputId}
   rw [iterRun, bind_ok, enumerateRun, bind_ok]
   exact duplicate_mutual_loop_src_aux read hq run
 
+/-- Replay the duplicate-name diagnostic for a mutual declaration. -/
+theorem duplicate_mutual_src {o : Option InputId} {ev : env.Environment} {names : Slice U32}
+    {q rest : Cursor pureSignature} {out : error_ast.Error error.Diagnostic}
+    (namesOK : ArenaWF ev.names) (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (h : (Twin.Body.Kernel.error.duplicate_mutual ev names).eval
+      (Twin.Body.Kernel.error.duplicate_mutual ev names).entry q = .ok (out, rest)) :
+    error.duplicate_mutual ev names = .ok out :=
+  duplicate_mutual_src_aux (fun legal rd => arena_index_transfer .ArcStr namesOK.base legal rd) hq h
+
 private abbrev IdenticalIn := Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.In
 private abbrev IdenticalOut := Twin.Body.Kernel.declaration.identical.Input.identical_redeclaration.Out
 
