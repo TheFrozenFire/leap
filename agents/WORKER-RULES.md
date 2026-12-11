@@ -59,7 +59,7 @@ The host is shared: in your own shell it's for editing, git and light scripts. N
 
 ## Messages
 
-Message another worker with `t3_thread_send` to its thread below. Send with `mode: "steer"` first; only if no turn is running, use `"auto"`. Never queue. Message only when the recipient must act or decide: no acknowledgements, thanks or progress updates. Talk to the owner of a problem directly. Report to the orchestrator when you land something, when you're blocked, or when a decision isn't yours. Don't start delegates or subagents.
+Message another worker with `t3_thread_send` to its thread below. Send with `mode: "steer"` first; only if no turn is running, use `"auto"`. Never queue. Message only when the recipient must act or decide: no acknowledgements, thanks or progress updates. Talk to the owner of a problem directly. Report to the orchestrator when you land something, when you're blocked, or when a decision isn't yours. Don't start delegates or subagents, except short-lived helpers a team lead spawns for a bounded batch of mechanical work: they run as the lead's own children, and the lead steers and retires them (Gregor, 12-11).
 
 - orchestrator (Leap main): 5599ed93-b4a1-48b8-8747-8840d73bf56a
 - meta layer: thread:delegated-task:command%3Amcp%3A503f89a0-0699-4590-adc9-233e16923eff%3Adelegate-task%3A0a6dca50-cf7c-4cee-8f94-abdf1a30f2e1
