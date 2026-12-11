@@ -20,6 +20,8 @@
 + /pgo/
 + /pgo/mathlib-lean-path.txt
 + /pgo/leap.profdata
++ /pgo/leap-plain.fdata
++ /pgo/leap-pgo.fdata
 + /verif-elab/
 + /verif-elab/comppoly/
 + /verif-elab/compstark/
