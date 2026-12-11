@@ -178,6 +178,38 @@ theorem
   rw [hcm', bind_ok]
   exact (body_lift_ok h).1
 
+/-- A returning pure run of `Engine::decl` on a cursor of legal replies gives the source equation: `get_opt` on the
+decls map, and `unknown_decl` (which reads the names arena) on its `none` branch. -/
+theorem nbe.Engine.decl_src {self : nbe.Engine} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature}
+    {r : core.result.Result env.Decl nbe.Fail × nbe.Engine}
+    (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hw : ArenaWF self.env.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl self n).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl self n).entry q = ok (r, rest)) :
+    nbe.Engine.decl self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.decl.eq_body] at h
+  unfold nbe.Engine.decl
+  obtain ⟨a, mid, hgo, h⟩ := body_bind_ok h
+  have hgo' : env.Environment.get_opt self.env n = ok a :=
+    env.Environment.get_opt_src hfm hq hgo
+  obtain ⟨u0, hu0⟩ := body_prefix _ _ hgo
+  have hqm : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu0 ▸ hq)
+  rw [hgo', bind_ok]
+  cases a with
+  | none =>
+    dsimp only at h ⊢
+    obtain ⟨b, mid2, hud, h⟩ := body_bind_ok h
+    have hud' : nbe.Engine.unknown_decl self n = ok b :=
+      nbe.Engine.unknown_decl_src hw hqm hud
+    rw [hud', bind_ok]
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
