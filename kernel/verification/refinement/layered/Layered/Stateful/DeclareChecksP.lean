@@ -1,7 +1,7 @@
 import LeapRefinement.Transfer.Twin.DeclarationM4
 import LeapRefinement.Transfer.Twin.StringSchemaM4
 import LeapRefinement.Transfer.Twin.Error
-import LeapRefinement.Transfer.Twin.ErrorM4
+import LeapRefinement.Transfer.Twin.Error
 import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 import Layered.Check.InstallFrame
 
