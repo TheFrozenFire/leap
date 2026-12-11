@@ -36,7 +36,8 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let before = self.aux_decls.len();
         let attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
-        let r = self.axiom_type(&d.arg(2), short, &user_univs, &attrs);
+        // A public axiom's type is a signature: elaborated in the public scope, as stock's `withExporting`.
+        let r = self.with_public_def_view(|me| me.axiom_type(&d.arg(2), short, &user_univs, &attrs));
         self.m.set_lctx(lctx);
         self.level_names = saved_univs;
         let (lparams, ty) = r?;
@@ -114,7 +115,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn file_example(&mut self, c: &Syntax) -> R<()> {
         let c = self.example_as_def(c);
         // `expandDeclId`'s `mkDeclName`: private in a module file unless `public` (`applyVisibility`).
-        let name = self.file_decl_name(&c)?;
+        let name = self.file_decl_name_ex(&c, true)?;
         // `runTermElabM` elaborates the section variables before `elabMutualDef`'s `withoutModifyingEnv`, under
         // `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`: what they record is kept. An error is the
         // declaration's, reported where it elaborates them again.

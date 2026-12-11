@@ -38,16 +38,15 @@ file_build() {
   # WARM=1: the page cache as the previous build left it; otherwise dropped, as stock's cold build starts.
   [ -n "${WARM:-}" ] || { sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null; } ||
     { echo "build failed: the page cache could not be dropped" > "$d.log"; return 0; }
-  # The build's wall time alone ($d.seconds): from here, as stock-wall.py's timer starts after its cache drop.
-  local start=$(date +%s%N)
+  # The build's window alone ($d.window.json, bench/window.py: its wall time, counters, CPU time and disk reads): from
+  # here, as stock-wall.py's starts after its cache drop.
   PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
     LEAP_TOOLCHAIN=$s/deps/leap/$name LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
-    taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
+    python3 -B "$(dirname "$0")/window.py" "$d.window.json" taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
     "$bin" build "${checkout[$p]}" "$deps" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
-  echo "$(( $(date +%s%N) - start ))" > "$d.seconds"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
     python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"], m["peakMemory"], m["peakMemoryMillis"], m["peakMemoryAnon"], m["peakMemoryFile"], m["peakCgroupPrivate"], m["peakCgroupShmem"], m["peakCgroupMapped"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
       "$d/memory.json" "$d.peak"
@@ -70,19 +69,22 @@ files_part() {
   trap 'rm -rf "$warm"' EXIT
   file_build "$bin" "$p" "$warm/$p" --startup-only "$@"
   dest=$out/files/$p
-  # The measured build from a dropped page cache (cold: wall.json's wall), then the same build again from the page
-  # cache it left (warm), each timed alone (file_build's $d.seconds).
+  # The measured build from a dropped page cache (cold: wall.json's wall and window), then the same build again from
+  # the page cache it left (warm: warm and warmWindow), each timed alone (file_build's $d.window.json).
   file_build "$bin" "$p" "$dest" "$@"
   WARM=1 file_build "$bin" "$p" "$warm/$p-warm" "$@"
   if [ -d "$dest" ]; then
-    python3 - "$dest/wall.json" "$(cat "$dest.seconds")" "$(cat "$warm/$p-warm.seconds" 2> /dev/null)" \
+    python3 - "$dest/wall.json" "$dest.window.json" "$warm/$p-warm.window.json" \
       "$(find "$dest/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)" "$("$(dirname "$0")/cpu-id.sh")" <<'PY'
-import json, sys
+import json, os, sys
 path, cold, warm, lanes, cpu = sys.argv[1:]
-json.dump({'wall': int(cold) / 1e9, 'warm': int(warm) / 1e9 if warm else None, 'lanes': int(lanes), 'cpu': cpu}, open(path, 'w'))
+cold = json.load(open(cold))
+warm = json.load(open(warm)) if os.path.exists(warm) else None
+json.dump({'wall': cold['wallSeconds'], 'warm': warm and warm['wallSeconds'], 'lanes': int(lanes), 'cpu': cpu,
+           'window': cold, 'warmWindow': warm}, open(path, 'w'))
 PY
   fi
-  rm -f "$dest.seconds"
+  rm -f "$dest.window.json"
   [ "${STOCK_WALL:-}" != 1 ] || python3 -B "$(dirname "$0")/stock-wall.py" "$p" "$out/files/$p.stock-wall.json" > "$out/files/$p.stock-wall.log" 2>&1 || true
 }
 

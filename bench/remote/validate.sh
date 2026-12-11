@@ -51,7 +51,7 @@ up() {
   native_objects_get "$id" >> "$out/vm-$id.log" 2>&1 || return 1
   vm_ssh "$id" "touch /home/agent/validate/.native-marker" || return 1
   # The parts script and its memory sampler are the lane's, so any commit can be validated.
-  vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/validate-builds.sh" "$repo/bench/project-set.sh" "$repo/bench/leap-toolchain.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$repo/bench/cpu-id.sh" "$repo/bench/stock-deps.sh" "$id:/home/agent/validate/" || return 1
+  vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/validate-builds.sh" "$repo/bench/project-set.sh" "$repo/bench/leap-toolchain.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$repo/bench/window.py" "$repo/bench/cpu-id.sh" "$repo/bench/stock-deps.sh" "$id:/home/agent/validate/" || return 1
 }
 
 # Stock's wall time for a full build of each project, the baseline of the files parts' wall times, changes only with
@@ -117,14 +117,14 @@ lane() {
   if [ "$i" = 0 ]; then
     touch "$products/building"
     # The build's target shapes the binary's instructions; its processor does not.
-    echo "target $(grep -o 'target-cpu=[a-z0-9-]*' "$repo/bench/remote/validate-build.sh" | head -1)" >> "$out/cpus.txt"
+    echo "target $(grep -o 'target-cpu=[a-z0-9-]*' "$repo/bench/measure-build.sh" | head -1)" >> "$out/cpus.txt"
     # Lean code runs from native code (leap-elab's default), which shapes the instructions too.
     echo "native on" >> "$out/cpus.txt"
     echo "performance-suite $perf_suite" >> "$out/cpus.txt"
     # One build, the measured one (the measure profile, without profile-guided passes), for every part: the binary the
     # performance parts measure is the one the others run.
     status=0
-    vm_ssh_for 2400 "$id" "bash -s -- $tree" < "$repo/bench/remote/validate-build.sh" > "$out/build.log" 2>&1 || status=$?
+    vm_ssh_for 2400 "$id" "bash -s -- $tree $tree/elab/target/performance" < "$repo/bench/measure-build.sh" > "$out/build.log" 2>&1 || status=$?
     # The build's own end, which its steps' lines do not show when the connection or the time limit ended it.
     case $status in 124) why=" (timed out)" ;; 255) why=" (the connection to $id was lost)" ;; *) why= ;; esac
     echo "build: exit $status$why" >> "$out/build.log"
@@ -408,10 +408,10 @@ for p in "${pids[@]:1}"; do wait "$p" || true; done
 echo "total: $(elapsed $start)" >> "$out/timing.txt"
 [ -e "$products/built" ] || { say "the build failed; see $out/build.log"; exit 1; }
 "$repo/bench/validate-board.sh" "$out"
-# The stock exports of fixture modules the fixtures part made (fixture-stock.py) join the shared data, so that the next
-# runs and every VM have them.
+# The stock exports of fixture modules the fixtures part made (fixture-stock.py) join the shared data of the validated
+# revision's series (shared-write's, by the checkout it runs in), so that the next runs and every VM have them.
 if [ -n "$(ls -A "$out/fixture-stock" 2> /dev/null)" ]; then
-  "$REMOTE_DIR/shared-write" bash -c 'mkdir -p "$HOME/code/leap-scratch/fixture-stock" && cp -a --update=none "$1"/. "$HOME/code/leap-scratch/fixture-stock/"' \
-    _ "$out/fixture-stock" || true
+  (cd "$repo" && "$REMOTE_DIR/shared-write" bash -c 'mkdir -p "$HOME/code/leap-scratch/fixture-stock" && cp -a --update=none "$1"/. "$HOME/code/leap-scratch/fixture-stock/"' \
+    _ "$out/fixture-stock") || say "publishing the fixtures' stock exports ($out/fixture-stock) failed"
 fi
 python3 -B "$HOME/code/leap/bench/dashboard/collect.py" || true
