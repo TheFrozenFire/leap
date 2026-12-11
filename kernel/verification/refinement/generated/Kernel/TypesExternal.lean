@@ -35,10 +35,6 @@ axiom core.mem.alignment.Alignment : Type
 @[rust_type "core::cell::Cell"]
 axiom core.cell.Cell (T : Type _) : Type
 
-/-- [leap_kernel::limits::CancelToken]
-    Source: 'src/limits.rs', lines 36:0-36:51
-    A check's cancellation flag (`&'static AtomicBool`, opaque): only its polls are observed. -/
-axiom limits.CancelToken : Type
 
 /-- [std::sync::once_lock::OnceLock]
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 109:0-109:22
@@ -103,6 +99,12 @@ structure core.sync.atomic.Atomic (T : Type) (Clause0_Storage : Type) : Type whe
   /-- The value it was created with, which its cell holds until the first write. -/
   init : T
 
+/-- [leap_kernel::limits::CancelToken]
+    Source: 'src/limits.rs', lines 36:0-36:51
+    A check's cancellation flag: the `&'static AtomicBool` it polls. -/
+structure limits.CancelToken : Type where
+  flag : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)
+
 /-- [std::sync::mpsc::Sender]
     Source: '/rustc/library/std/src/sync/mpsc.rs', lines 340:0-340:20
     Name pattern: [std::sync::mpsc::Sender]
@@ -131,9 +133,11 @@ axiom std.sync.mpsc.SyncSender (T : Type _) : Type
 /-- [std::thread::local::LocalKey]
     Source: '/rustc/library/std/src/thread/local.rs', lines 115:0-115:31
     Name pattern: [std::thread::local::LocalKey]
-    Visibility: public -/
+    Visibility: public
+    A thread-local key is named by the host's key; each thread reads its own cell of it. -/
 @[rust_type "std::thread::local::LocalKey"]
-axiom std.thread.local.LocalKey (T : Type _) : Type
+structure std.thread.local.LocalKey.{u} (T : Type u) : Type where
+  key : Nat
 
 /-- The handle of a caller's image backing (`flat::mapped::Mapped`, opaque): what the backing's `AsRef` gives, which
 does not change while the handle lives. -/

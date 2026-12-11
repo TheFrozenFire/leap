@@ -57,7 +57,7 @@ def _root_.Leap.Host.Generated.Site.group : Site → LawGroup
   | .mutexNew _ | .mutexLock _ | .mutexUnlock _ | .mutexIntoInner
   | .channelNew _ | .send _ | .recv _ | .senderClone _
   | .atomicUpdate | .claim_parse_Shared_Insts_Leap_kernelParseRanges_next_range => .sync
-  | .declaring_parse_Input_install | .cancelPoll => .limits
+  | .localKeyGet | .atomicBoolLoad => .limits
   | .processId | .fileOpen | .fileSyncAll | .fsRename | .bufNew | .bufWriteAll | .bufFlush | .bufSeek
   | .bufStreamPosition | .bufIntoInner | .removeFile => .files
   | .exclusive _ => .refcount

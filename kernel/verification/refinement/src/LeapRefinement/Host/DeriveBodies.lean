@@ -79,6 +79,12 @@ def implementedHead (type : Expr) : MetaM (Option Name) :=
 
 def kernelName (n : Name) : Bool := n.getRoot == `Kernel
 
+/-- A declaration of the kernel's external models, which `Kernel.FunsExternal` declares outside the `Kernel` namespace.
+One defined over a refused std operation (`CancelToken::poll` over `AtomicBool::load`) reaches a site; a derivation
+unfolds it in place, as a library function. -/
+def externalModel (env : Environment) (n : Name) : Bool :=
+  (env.getModuleIdxFor? n).any fun i => env.allImportedModuleNames[i.toNat]! == `Kernel.FunsExternal
+
 def context (inst : Name) (refused : Array Name) (recovers : Bool) : MetaM Context := do
   let env ← getEnv
   let mut rules : NameMap (Array Name) := {}
@@ -87,7 +93,7 @@ def context (inst : Name) (refused : Array Name) (recovers : Bool) : MetaM Conte
     if (ruleNs inst).isPrefixOf n && !n.isInternal then
       if let some head ← implementedHead info.type then
         rules := rules.insert head ((rules.getD head #[]).push n)
-    if kernelName n then
+    if kernelName n || externalModel env n then
       if let some value := info.value? (allowOpaque := true) then
         for c in value.getUsedConstants do
           uses := uses.insert c ((uses.getD c #[]).push n)

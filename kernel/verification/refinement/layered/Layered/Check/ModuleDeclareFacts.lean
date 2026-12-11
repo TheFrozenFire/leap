@@ -286,12 +286,7 @@ private theorem enter_module_direct_imports_of_identity {before after : parse.In
           | false =>
             obtain ⟨_, _, checked⟩ := bind_eq_ok checked
             split at checked
-            · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
-              split at checked
-              · exact nomatch Result.ok_injective checked
-              · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
-                cases Sum.inr.inj (Result.ok_injective checked)
-                exact ⟨_, rfl⟩
+            · exact nomatch Result.ok_injective checked
             · obtain ⟨_, _, checked⟩ := bind_eq_ok checked
               cases Sum.inr.inj (Result.ok_injective checked)
               exact ⟨_, rfl⟩
@@ -323,15 +318,21 @@ private theorem enter_module_direct_imports_of_identity {before after : parse.In
               obtain ⟨b5, _, call⟩ := bind_eq_ok call
               have hViewsEq : after.views = { mv2 with direct_imports := v } := by
                 split at call
-                · unfold parse.transaction.Input.clear_checking_stores_for_mask
-                    parse.Input.clear_dependencies at call
-                  simp only [Aeneas.Std.bind_assoc, bind_ok] at call
-                  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
-                  cases Result.ok_injective call; rfl
-                · unfold parse.Input.clear_dependencies at call
-                  simp only [Aeneas.Std.bind_assoc, bind_ok] at call
-                  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
-                  cases Result.ok_injective call; rfl
+                · obtain ⟨s1, hclear, call⟩ := bind_eq_ok call
+                  unfold parse.transaction.Input.clear_checking_stores_for_mask at hclear
+                  obtain ⟨s2, hdeps, call⟩ := bind_eq_ok call
+                  unfold parse.Input.clear_dependencies at hdeps
+                  iterate 2 obtain ⟨_, _, hdeps⟩ := bind_eq_ok hdeps
+                  cases Result.ok_injective hdeps
+                  cases Result.ok_injective call
+                  exact congrArg parse.Input.views (refresh_context_progress hclear).1
+                · obtain ⟨s1, href, call⟩ := bind_eq_ok call
+                  obtain ⟨s2, hdeps, call⟩ := bind_eq_ok call
+                  unfold parse.Input.clear_dependencies at hdeps
+                  iterate 2 obtain ⟨_, _, hdeps⟩ := bind_eq_ok hdeps
+                  cases Result.ok_injective hdeps
+                  cases Result.ok_injective call
+                  exact congrArg parse.Input.views (refresh_context_progress href).1
               rw [hViewsEq] at hId
               dsimp only at hId
               have hO1Eq : o1 = some idVal := Result.ok_injective (hO1.symm.trans hId)
@@ -361,14 +362,16 @@ theorem ArtifactToolchainOK.after_enter_module {before after : parse.Input}
   obtain ⟨_, _, _, _, hArtEq, _, registered, owner, ⟨registration⟩, hModsEq, hClosEq, hCurEq,
     hIdEq, _, _, hNatEq, _, _, _, _, _, _, _⟩ :=
     enter_module_mask_frame arc table unmasked call
-  have hClosExt := (base_push_extends_and_index order.length registration.closureAppend).1
+  have hClosExt := (base_push_extends_and_index (r := alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord)
+    order.length registration.closureAppend).1
   have hAfterMod : ∀ key, moduleMapGet after.views.modules key =
       if key = module then Result.ok (some owner) else moduleMapGet before.views.modules key := by
     intro key
     rw [hModsEq]
-    exact map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
-      (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
-      registration.moduleIndexInsert key
+    simpa only [moduleMapGet, MapRecord.record, id_eq] using
+      map_get_insert _ _ _ _ _ _ PairU32U32.Insts.Leap_kernelStoragePageRecord core.clone.CloneU32 lawfulEq_u32
+        (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
+        registration.moduleIndexInsert key
   have hArtNeModule : ∀ m em, moduleMapGet before.views.artifacts m = Result.ok (some em) → m ≠ module := by
     intro m em hArtM hEq
     subst hEq
@@ -422,7 +425,8 @@ theorem ArtifactToolchainOK.after_enter_module {before after : parse.Input}
     | some idName =>
       rw [hNatEq] at hNatOpt
       have hNatReg := Result.ok_injective (registration.nativeLookup.symm.trans hNatOpt)
-      have hBaseId := base_push_extends_and_index identityWF registration.identityAppend
+      have hBaseId := base_push_extends_and_index (r := core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord)
+        identityWF registration.identityAppend
       have hIdxEq : UScalar.cast .Usize owner = before.views.identities.len := by
         apply UScalar.eq_of_val_eq
         have hc : (UScalar.cast .Usize owner).val = owner.val := by scalar_tac
@@ -490,7 +494,7 @@ theorem ArtifactToolchainOK.after_writer {H : Type} {inst : parse.artifact.Secti
     (own : RegistryOwnership before) (order : ClosureOrder before.views)
     (tc : ArtifactToolchainOK before) :
     ArtifactToolchainOK after := by
-  obtain ⟨_, _, _, closedInactive⟩ := call.inner_idle mapErrOk mark
+  obtain ⟨_, closedInactive⟩ := call.inner_idle mapErrOk mark
   obtain ⟨_, _, _, _, hModsEq, _⟩ := call.owner_registry mapErrOk
   have hClosEq := (call.owner_registry mapErrOk).1
   obtain ⟨cur, hCur, hModCur, hNatCur⟩ := call.entry_module
@@ -598,9 +602,9 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
     effective, openedRows, mask, activeCur⟩ :=
     call.opened_rows_registry arc mapErrOk table unmasked
   obtain ⟨_, _, _, _, _, _, trace, names, _, _, _, _⟩ := call.reserved_payload_keys
-  obtain ⟨_, closedInactive, jobs, pending, batch, _, _, closedRegistry⟩ :=
+  obtain ⟨_, closedInactive, jobs, _, _, closedRegistry⟩ :=
     call.close_payload_rows arc mapErrOk openedRows mask activeCur trace names
-  have hFinalArt := (call.publish.committed arc mapErr mapErrOk jobs pending batch closedInactive).1
+  have hFinalArt := (call.publish.committed arc mapErr mapErrOk jobs closedInactive).1
   have hAfterArt : ∀ key, moduleMapGet after.views.artifacts key =
       if key = arg.index then
         Result.ok (some (alloc.sync.Arc.new
@@ -627,7 +631,8 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
     have markedLookup : moduleMapGet marked.native_modules arg.index = Result.ok (some identity) := by
       rw [markedFrame.2.2.1]; exact namedAt
     have nativeAt := Result.ok_injective (registration.nativeLookup.symm.trans markedLookup)
-    have base := base_push_extends_and_index (markedFrame.2.1.symm ▸ identityWF) registration.identityAppend
+    have base := base_push_extends_and_index (r := core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord)
+      (markedFrame.2.1.symm ▸ identityWF) registration.identityAppend
     have idxEq : UScalar.cast .Usize ordinal = marked.identities.len := by
       apply UScalar.eq_of_val_eq
       have converted : (UScalar.cast .Usize ordinal).val = ordinal.val := by scalar_tac
@@ -654,10 +659,11 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
         rw [hOut, hIn, hRep, modules]
       rw [h1]
       have h2 : moduleMapGet registered.modules key =
-          if key = arg.index then Result.ok (some ordinal) else moduleMapGet marked.modules key :=
-        map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
-          (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
-          registration.moduleIndexInsert key
+          if key = arg.index then Result.ok (some ordinal) else moduleMapGet marked.modules key := by
+        simpa only [moduleMapGet, MapRecord.record, id_eq] using
+          map_get_insert _ _ _ _ _ _ PairU32U32.Insts.Leap_kernelStoragePageRecord core.clone.CloneU32 lawfulEq_u32
+            (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32
+            registration.moduleIndexInsert key
       by_cases hEq : key = arg.index
       · simpa [hEq] using h2
       · rw [ite_eq_right hEq] at h2 ⊢
@@ -675,7 +681,8 @@ theorem ArtifactToolchainOK.after_import {H : Type} {inst : parse.artifact.Secti
       simp only [List.get_eq_getElem, hReqAt] at hAt
       exact ⟨call.imports.modules.val[i]'(hLen ▸ hi), hAt.1, hAt.2.2⟩
     have hMarkedWF : BaseLenWF marked.closures := markedClosures.symm ▸ order.length
-    have hClosExt := (base_push_extends_and_index hMarkedWF registration.closureAppend).1
+    have hClosExt := (base_push_extends_and_index (r := alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord)
+      hMarkedWF registration.closureAppend).1
     refine ⟨?_, (fun _ _ _ hc => by rw [hAfterCur] at hc; cases hc),
       (fun _ _ _ _ _ hc => by rw [hAfterCur] at hc; cases hc), ?_⟩
     swap
@@ -819,17 +826,100 @@ namespace Layered.Check
 
 /-! ### 2. `display_name`, `ModuleViews.register`, and `register_installed` facts -/
 
-private theorem intern_name_flat_uncond {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
-    (h : env.Environment.intern_name ev key = Result.ok (n, ev')) :
+private theorem insert_if_absent_flat {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K}
+    {S : storage.StableHash K} {C : core.clone.Clone K} {P : storage.PageRecord (K × V)}
+    {m m' : storage.Map K V} {key : K} {v : V} {inserted : Bool}
+    (h : storage.Map.insert_if_absent H E S C P m key v = Result.ok (inserted, m')) :
+    m'.flat = m.flat := by
+  unfold storage.Map.insert_if_absent at h
+  unwind h
+  all_goals
+    cases Result.ok_injective h
+    first | rfl | exact map_insert_flat (by assumption)
+
+private theorem record_new_name_flat {ev ev' : env.Environment} {n n' : U32}
+    {key : env.NameKey} {display : alloc.sync.Arc Str} {track : Bool}
+    (h : env.Environment.record_new_name ev n key display track = Result.ok (n', ev')) :
     ev'.name_map.flat = ev.name_map.flat := by
-  unfold env.Environment.intern_name at h
+  have insertFlat {H : core.hash.Hash (alloc.sync.Arc Str)} {E : core.cmp.Eq (alloc.sync.Arc Str)}
+      {S : storage.StableHash (alloc.sync.Arc Str)} {e : env.Environment} {m m' : storage.Map (alloc.sync.Arc Str) U32}
+      {back : storage.Map (alloc.sync.Arc Str) U32 → env.Environment}
+      (hm : env.Environment.name_map_mut e = Result.ok (m, back))
+      (hs : storage.Map.insert H E S (core.clone.CloneArc Str)
+        PairArcStrU32.Insts.Leap_kernelStoragePageRecord m display n = Result.ok m') :
+      (back m').name_map.flat = e.name_map.flat := by
+    obtain ⟨hm', hb⟩ := name_map_mut_eq hm
+    rw [(hb _).1, map_insert_flat hs, hm']; rfl
+  unfold env.Environment.record_new_name at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr p =>
+    cases track
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hs
+      obtain ⟨tracked, -, hs⟩ := bind_eq_ok hs
+      cases tracked
+      · obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+        cases Sum.inr.inj (Result.ok_injective hs)
+        cases Result.ok_injective h
+        rfl
+      · cases Result.ok_injective hs
+    · cases Result.ok_injective hs
+  | inl _ =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨held, -, h⟩ := bind_eq_ok h
+    cases held
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨⟨o, back⟩, hArc, h⟩ := bind_eq_ok h
+      cases o with
+      | none =>
+        obtain ⟨_, hb⟩ | ⟨hn, _⟩ := arcGetMutLaw _ _ _ hArc
+        · obtain ⟨found, -, h⟩ := bind_eq_ok h
+          cases found
+          · simp only [Bool.false_eq_true, ↓reduceIte] at h
+            obtain ⟨⟨_, _⟩, hm, h⟩ := bind_eq_ok h
+            obtain ⟨_, hs, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            exact (insertFlat hm hs).trans (congrArg storage.Map.flat hb)
+          · cases Result.ok_injective h
+            exact congrArg storage.Map.flat hb
+        · cases hn
+      | some map =>
+        obtain ⟨hn, _⟩ | ⟨he, hb⟩ := arcGetMutLaw _ _ _ hArc
+        · cases hn
+        · cases he
+          obtain ⟨⟨inserted, m⟩, hs, h⟩ := bind_eq_ok h
+          have hflat := insert_if_absent_flat hs
+          cases inserted
+          · cases Result.ok_injective h
+            dsimp only; rw [hb, hflat]
+          · obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+            cases Result.ok_injective h
+            dsimp only; rw [hb, hflat]
+    · simp only [↓reduceIte] at h
+      obtain ⟨found, -, h⟩ := bind_eq_ok h
+      cases found
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨⟨_, _⟩, hm, h⟩ := bind_eq_ok h
+        obtain ⟨_, hs, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        simpa using insertFlat hm hs
+      · cases Result.ok_injective h
+        rfl
+
+private theorem intern_name_in_flat {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
+    {buf buf' : String} {track : Bool}
+    (h : env.Environment.intern_name_in ev key buf track = Result.ok (n, ev', buf')) :
+    ev'.name_map.flat = ev.name_map.flat := by
+  unfold env.Environment.intern_name_in at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨e, back⟩, _, h⟩ := bind_eq_ok h
   cases e with
   | Occupied _ =>
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases Result.ok_injective h
     rfl
   | Vacant _ =>
     obtain ⟨⟨⟨key1, _⟩, _⟩, _, h⟩ := bind_eq_ok h
@@ -839,123 +929,145 @@ private theorem intern_name_flat_uncond {ev ev' : env.Environment} {key : env.Na
       cases key1 with
       | Root =>
         cases Result.ok_injective hs
-        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        cases Result.ok_injective h
         rfl
       | Str _ _ | Num _ _ =>
-        iterate 3 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+        obtain ⟨⟨_, _⟩, _, hs⟩ := bind_eq_ok hs
         cases Result.ok_injective hs
     | inl _ =>
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
       simp only [lift, bind_ok] at h
       obtain ⟨_, -, h⟩ := bind_eq_ok h
       obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      simp only [alloc.sync.Arc.clone] at h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      split at h
-      · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        rfl
-      · obtain ⟨⟨m1, nmb⟩, hnm, h⟩ := bind_eq_ok h
-        obtain ⟨m2, hmins, h⟩ := bind_eq_ok h
-        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        obtain ⟨hm1, hb2⟩ := name_map_mut_eq hnm
-        obtain ⟨hmap, -, -, -⟩ := hb2 m2
-        have hfl := map_insert_flat hmins
-        simp only [alloc.sync.Arc.deref] at hm1 hmap ⊢
-        rw [hmap, hfl, hm1]
+      obtain ⟨⟨_, e1⟩, hrec, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      simpa using record_new_name_flat hrec
 
-theorem env_str_name_flat_uncond {ev ev' : env.Environment} {pre n : U32} {part : Str}
+theorem env_str_name_flat_compact {ev ev' : env.Environment} {pre n : U32} {part : Str}
+    (hc : ev.compact_name_intern = none)
     (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
     ev'.name_map.flat = ev.name_map.flat := by
   unfold env.Environment.str_name at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact intern_name_flat_uncond h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _, _⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.str_name_in core.option.Option.as_mut at run
+  simp only [hc, bind_ok] at run
+  obtain ⟨_, -, run⟩ := bind_eq_ok run
+  simpa using intern_name_in_flat run
 
-theorem env_num_name_flat_uncond {ev ev' : env.Environment} {pre n : U32}
-    {part : num_bigint.biguint.BigUint}
+theorem env_num_name_flat_compact {ev ev' : env.Environment} {pre n : U32}
+    {part : num_bigint.biguint.BigUint} (hc : ev.compact_name_intern = none)
     (h : env.Environment.num_name ev pre part = Result.ok (n, ev')) :
     ev'.name_map.flat = ev.name_map.flat := by
   unfold env.Environment.num_name at h
-  exact intern_name_flat_uncond h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _, _⟩, run, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold env.Environment.num_name_in core.option.Option.as_mut at run
+  simp only [hc, bind_ok] at run
+  simpa using intern_name_in_flat run
 
 theorem env_num_name_flat {ev ev' : env.Environment} {pre n : U32}
-    {part : num_bigint.biguint.BigUint} (_hnt : NameTablesOK ev)
+    {part : num_bigint.biguint.BigUint} (_hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
     (h : env.Environment.num_name ev pre part = Result.ok (n, ev')) :
     ev'.name_map.flat = ev.name_map.flat :=
-  env_num_name_flat_uncond h
+  env_num_name_flat_compact hc h
 
 theorem NameStep.of_num {ev ev' : env.Environment} {pre n : U32}
-    {part : num_bigint.biguint.BigUint} (hnt : NameTablesOK ev)
-    (h : env.Environment.num_name ev pre part = Result.ok (n, ev')) : NameStep ev ev' := by
-  unfold env.Environment.num_name at h
-  exact NameStep.of_intern hnt h
+    {part : num_bigint.biguint.BigUint} (hnt : NameTablesOK ev) (hc : ev.compact_name_intern = none)
+    (h : env.Environment.num_name ev pre part = Result.ok (n, ev')) : NameStep ev ev' :=
+  NameStep.of_num_name hnt hc h
+
+private theorem env_name_compact {ev ev' : env.Environment} {s : Str} {n : U32}
+    (hc : ev.compact_name_intern = none)
+    (h : env.Environment.name ev s = Result.ok (n, ev')) : ev'.compact_name_intern = none := by
+  have nameLoop (bytes : Slice U8) :
+      ∀ (e : env.Environment) (key : U32) (start i : Usize) (res : U32 × env.Environment),
+      e.compact_name_intern = none → env.Environment.name_loop s e bytes key start i = Result.ok res →
+      res.2.compact_name_intern = none := by
+    partial_induct env.Environment.name_loop
+    intro loop ih e key start i res hc0 call
+    unwind call
+    all_goals first
+      | (cases Result.ok_injective call; exact hc0)
+      | exact ih _ _ _ _ _ hc0 call
+      | exact ih _ _ _ _ _ (str_name_compact hc0 ‹_›) call
+  unfold env.Environment.name at h
+  unwind h
+  · exact nameLoop _ ev 0#u32 0#usize 0#usize (n, ev') hc h
+  · cases Result.ok_injective h; exact hc
 
 private theorem display_step_flat (inp : parse.Input) :
     ∀ (n : U32) (p : U32 × parse.Input),
+      inp.env.compact_name_intern = none →
       parse.views.Input.display inp n = Result.ok p →
       p.2.env.name_map.flat = inp.env.name_map.flat ∧
+      p.2.env.compact_name_intern = none ∧
       (NameTablesOK inp.env → NameStep inp.env p.2.env) ∧
       p.2.t = inp.t ∧ p.2.views = inp.views ∧ DepKeep p.2 inp ∧
       p.2.string_package = inp.string_package ∧ p.2.jobs = inp.jobs ∧
       p.2.base_verdicts = inp.base_verdicts ∧ p.2.root = inp.root := by
   partial_induct parse.views.Input.display
-  intro loop ih n p h
+  intro loop ih n p hc h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨o1, _, h⟩ := bind_eq_ok h
   cases o1 with
   | some orig =>
     cases Result.ok_injective h
-    exact ⟨rfl, fun hnt => NameStep.refl hnt, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl, rfl⟩
+    exact ⟨rfl, hc, fun hnt => NameStep.refl hnt, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl, rfl⟩
   | none =>
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨k, _, h⟩ := bind_eq_ok h
     cases k with
     | Root =>
       cases Result.ok_injective h
-      exact ⟨rfl, fun hnt => NameStep.refl hnt, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl, rfl⟩
+      exact ⟨rfl, hc, fun hnt => NameStep.refl hnt, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl, rfl⟩
     | Str parent suffix =>
       obtain ⟨⟨disp, next⟩, hRec, h⟩ := bind_eq_ok h
-      obtain ⟨fl1, st1, ht1, hv1, hd1, hsp1, hj1, hb1, hr1⟩ := ih parent (disp, next) hRec
+      obtain ⟨fl1, hc1, st1, ht1, hv1, hd1, hsp1, hj1, hb1, hr1⟩ := ih parent (disp, next) hc hRec
       change (if disp = parent then _ else _) = _ at h
       split at h
       · cases Result.ok_injective h
-        exact ⟨fl1, st1, ht1, hv1, hd1, hsp1, hj1, hb1, hr1⟩
+        exact ⟨fl1, hc1, st1, ht1, hv1, hd1, hsp1, hj1, hb1, hr1⟩
       · simp only [lift, bind_ok] at h
         obtain ⟨⟨_, e'⟩, hStr, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        exact ⟨(env_str_name_flat_uncond hStr).trans fl1,
-          fun hnt => (st1 hnt).trans (NameStep.of_str (st1 hnt).2.2.1 hStr),
+        exact ⟨(env_str_name_flat_compact hc1 hStr).trans fl1, str_name_compact hc1 hStr,
+          fun hnt => (st1 hnt).trans (NameStep.of_str (st1 hnt).2.2.1 hc1 hStr),
           ht1, hv1, hd1, hsp1, hj1, hb1, hr1⟩
     | Num parent suffix =>
       obtain ⟨⟨disp, next⟩, hRec, h⟩ := bind_eq_ok h
-      obtain ⟨fl1, st1, ht1, hv1, hd1, hsp1, hj1, hb1, hr1⟩ := ih parent (disp, next) hRec
+      obtain ⟨fl1, hc1, st1, ht1, hv1, hd1, hsp1, hj1, hb1, hr1⟩ := ih parent (disp, next) hc hRec
       change (if disp = parent then _ else _) = _ at h
       split at h
       · cases Result.ok_injective h
-        exact ⟨fl1, st1, ht1, hv1, hd1, hsp1, hj1, hb1, hr1⟩
+        exact ⟨fl1, hc1, st1, ht1, hv1, hd1, hsp1, hj1, hb1, hr1⟩
       · obtain ⟨⟨_, e'⟩, hNum, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        exact ⟨(env_num_name_flat_uncond hNum).trans fl1,
-          fun hnt => (st1 hnt).trans (NameStep.of_num (st1 hnt).2.2.1 hNum),
+        exact ⟨(env_num_name_flat_compact hc1 hNum).trans fl1, num_name_compact hc1 hNum,
+          fun hnt => (st1 hnt).trans (NameStep.of_num (st1 hnt).2.2.1 hc1 hNum),
           ht1, hv1, hd1, hsp1, hj1, hb1, hr1⟩
 
-theorem display_name_flat_uncond {inp out : parse.Input} {n disp : U32}
+theorem display_name_flat_compact {inp out : parse.Input} {n disp : U32}
+    (hc : inp.env.compact_name_intern = none)
     (h : parse.views.Input.display_name inp n = Result.ok (disp, out)) :
-    out.env.name_map.flat = inp.env.name_map.flat := by
+    out.env.name_map.flat = inp.env.name_map.flat ∧ out.env.compact_name_intern = none := by
   unfold parse.views.Input.display_name at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   split at h
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     split at h
-    · cases Result.ok_injective h; rfl
-    · exact (display_step_flat inp n (disp, out) h).1
-  · exact (display_step_flat inp n (disp, out) h).1
+    · cases Result.ok_injective h; exact ⟨rfl, hc⟩
+    · have r := display_step_flat inp n (disp, out) hc h
+      exact ⟨r.1, r.2.1⟩
+  · have r := display_step_flat inp n (disp, out) hc h
+    exact ⟨r.1, r.2.1⟩
 
 theorem display_name_step_and_flat {inp out : parse.Input} {n disp : U32}
-    (hnt : NameTablesOK inp.env)
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
     (h : parse.views.Input.display_name inp n = Result.ok (disp, out)) :
     NameStep inp.env out.env ∧ out.env.name_map.flat = inp.env.name_map.flat ∧
+    out.env.compact_name_intern = none ∧
     out.t = inp.t ∧ out.views = inp.views ∧ DepKeep out inp ∧
     out.string_package = inp.string_package ∧ out.jobs = inp.jobs ∧
     out.base_verdicts = inp.base_verdicts ∧ out.root = inp.root := by
@@ -965,18 +1077,18 @@ theorem display_name_step_and_flat {inp out : parse.Input} {n disp : U32}
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     split at h
     · cases Result.ok_injective h
-      exact ⟨NameStep.refl hnt, rfl, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl, rfl⟩
-    · obtain ⟨fl, st, rest⟩ := display_step_flat inp n (disp, out) h
-      exact ⟨st hnt, fl, rest⟩
-  · obtain ⟨fl, st, rest⟩ := display_step_flat inp n (disp, out) h
-    exact ⟨st hnt, fl, rest⟩
+      exact ⟨NameStep.refl hnt, rfl, hc, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl, rfl⟩
+    · obtain ⟨fl, hc', st, rest⟩ := display_step_flat inp n (disp, out) hc h
+      exact ⟨st hnt, fl, hc', rest⟩
+  · obtain ⟨fl, hc', st, rest⟩ := display_step_flat inp n (disp, out) hc h
+    exact ⟨st hnt, fl, hc', rest⟩
 
 /-- `ModuleViews.register` keeps `current` and `closures` and is monotone on `ModuleViews.visible`
 whenever the active module's closure includes itself. -/
 theorem views_register_visible_mono {v v' : parse.views.ModuleViews} {n display : U32}
-    {ev : env.Environment}
+    {ev : env.Environment} {changed : Bool}
     (hSelfInc : ∀ c, v.current = some c → parse.views.ModuleViews.includes v c c = Result.ok true)
-    (h : parse.views.ModuleViews.register v n display ev = Result.ok v') :
+    (h : parse.views.ModuleViews.register v n display ev = Result.ok (changed, v')) :
     v'.current = v.current ∧ v'.closures = v.closures ∧
     (∀ k, parse.views.ModuleViews.visible v k = Result.ok true →
       parse.views.ModuleViews.visible v' k = Result.ok true) := by
@@ -1063,14 +1175,15 @@ private theorem nameStep_declared_mono {a b : parse.Input} {rows : U32 → Optio
 private theorem register_installed_loop0_facts (types : Slice U32) :
     ∀ (inp : parse.Input) (installed : alloc.vec.Vec U32) (i : Usize)
       (p : parse.Input × alloc.vec.Vec U32 × Usize),
-      NameTablesOK inp.env →
+      NameTablesOK inp.env → inp.env.compact_name_intern = none →
       parse.views.Input.register_installed_loop0 types inp installed i = Result.ok p →
       NameStep inp.env p.1.env ∧ p.1.env.name_map.flat = inp.env.name_map.flat ∧
+      p.1.env.compact_name_intern = none ∧
       p.1.t = inp.t ∧ p.1.views = inp.views ∧ DepKeep p.1 inp ∧
       p.1.string_package = inp.string_package ∧ p.1.jobs = inp.jobs ∧
       p.1.base_verdicts = inp.base_verdicts := by
   partial_induct parse.views.Input.register_installed_loop0
-  intro loop ih inp installed i p hnt h
+  intro loop ih inp installed i p hnt hc h
   unfold parse.views.Input.register_installed_loop0 at h
   dsimp only at h
   split at h
@@ -1078,24 +1191,26 @@ private theorem register_installed_loop0_facts (types : Slice U32) :
     obtain ⟨⟨_, e⟩, hStr, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
-    have hSt := NameStep.of_str hnt hStr
+    have hSt := NameStep.of_str hnt hc hStr
     have hFl := env_str_name_flat hnt hStr
-    obtain ⟨st, fl, ht, hv, hd, hsp, hj, hb⟩ := ih { inp with env := e } _ _ p hSt.2.2.1 h
-    exact ⟨hSt.trans st, fl.trans hFl, ht, hv, hd, hsp, hj, hb⟩
+    have hc1 := str_name_compact hc hStr
+    obtain ⟨st, fl, hc2, ht, hv, hd, hsp, hj, hb⟩ := ih { inp with env := e } _ _ p hSt.2.2.1 hc1 h
+    exact ⟨hSt.trans st, fl.trans hFl, hc2, ht, hv, hd, hsp, hj, hb⟩
   · cases Result.ok_injective h
-    exact ⟨NameStep.refl hnt, rfl, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl⟩
+    exact ⟨NameStep.refl hnt, rfl, hc, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl⟩
 
 private theorem register_installed_loop1_facts (i1 : Usize) (first first1 : U32) (nested : Usize) :
     ∀ (inp : parse.Input) (installed : alloc.vec.Vec U32) (k : Usize)
       (p : parse.Input × alloc.vec.Vec U32),
-      NameTablesOK inp.env →
+      NameTablesOK inp.env → inp.env.compact_name_intern = none →
       parse.views.Input.register_installed_loop1 inp installed i1 first first1 nested k = Result.ok p →
       NameStep inp.env p.1.env ∧ p.1.env.name_map.flat = inp.env.name_map.flat ∧
+      p.1.env.compact_name_intern = none ∧
       p.1.t = inp.t ∧ p.1.views = inp.views ∧ DepKeep p.1 inp ∧
       p.1.string_package = inp.string_package ∧ p.1.jobs = inp.jobs ∧
       p.1.base_verdicts = inp.base_verdicts := by
   partial_induct parse.views.Input.register_installed_loop1
-  intro loop ih inp installed k p hnt h
+  intro loop ih inp installed k p hnt hc h
   dsimp only at h
   split at h
   · simp only [lift, bind_ok] at h
@@ -1104,64 +1219,67 @@ private theorem register_installed_loop1_facts (i1 : Usize) (first first1 : U32)
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, e⟩, hStr, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
-    have hSt := NameStep.of_str hnt hStr
+    have hSt := NameStep.of_str hnt hc hStr
     have hFl := env_str_name_flat hnt hStr
-    obtain ⟨st, fl, ht, hv, hd, hsp, hj, hb⟩ := ih { inp with env := e } _ _ p hSt.2.2.1 h
-    exact ⟨hSt.trans st, fl.trans hFl, ht, hv, hd, hsp, hj, hb⟩
+    have hc1 := str_name_compact hc hStr
+    obtain ⟨st, fl, hc2, ht, hv, hd, hsp, hj, hb⟩ := ih { inp with env := e } _ _ p hSt.2.2.1 hc1 h
+    exact ⟨hSt.trans st, fl.trans hFl, hc2, ht, hv, hd, hsp, hj, hb⟩
   · cases Result.ok_injective h
-    exact ⟨NameStep.refl hnt, rfl, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl⟩
+    exact ⟨NameStep.refl hnt, rfl, hc, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl⟩
 
 private theorem register_installed_loop2_facts (installed : alloc.vec.Vec U32) :
-    ∀ (inp : parse.Input) (i : Usize) (out : parse.Input),
-      NameTablesOK inp.env →
+    ∀ (inp : parse.Input) (changed : Bool) (i : Usize) (out : parse.Input × Bool),
+      NameTablesOK inp.env → inp.env.compact_name_intern = none →
       (∀ c, inp.views.current = some c → parse.views.ModuleViews.includes inp.views c c = Result.ok true) →
-      parse.views.Input.register_installed_loop2 inp installed i = Result.ok out →
-      NameStep inp.env out.env ∧ out.env.name_map.flat = inp.env.name_map.flat ∧
-      out.t = inp.t ∧ out.views.current = inp.views.current ∧ out.views.closures = inp.views.closures ∧
+      parse.views.Input.register_installed_loop2 inp installed changed i = Result.ok out →
+      NameStep inp.env out.1.env ∧ out.1.env.name_map.flat = inp.env.name_map.flat ∧
+      out.1.env.compact_name_intern = none ∧
+      out.1.t = inp.t ∧ out.1.views.current = inp.views.current ∧ out.1.views.closures = inp.views.closures ∧
       (∀ k, parse.views.ModuleViews.visible inp.views k = Result.ok true →
-        parse.views.ModuleViews.visible out.views k = Result.ok true) ∧
-      DepKeep out inp ∧ out.string_package = inp.string_package ∧
-      out.jobs = inp.jobs ∧ out.base_verdicts = inp.base_verdicts := by
+        parse.views.ModuleViews.visible out.1.views k = Result.ok true) ∧
+      DepKeep out.1 inp ∧ out.1.string_package = inp.string_package ∧
+      out.1.jobs = inp.jobs ∧ out.1.base_verdicts = inp.base_verdicts := by
   partial_induct parse.views.Input.register_installed_loop2
-  intro loop ih inp i out hnt hSelfInc h
+  intro loop ih inp changed i out hnt hc hSelfInc h
   unfold parse.views.Input.register_installed_loop2 at h
   dsimp only at h
   split at h
   · obtain ⟨n, _, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
     obtain ⟨⟨disp, self1⟩, hDisp, h⟩ := bind_eq_ok h
-    obtain ⟨mv, hReg, h⟩ := bind_eq_ok h
-    obtain ⟨st1, fl1, ht1, hv1, hd1, hsp1, hj1, hb1, _⟩ := display_name_step_and_flat hnt hDisp
+    obtain ⟨⟨b, mv⟩, hReg, h⟩ := bind_eq_ok h
+    obtain ⟨st1, fl1, hc1, ht1, hv1, hd1, hsp1, hj1, hb1, _⟩ := display_name_step_and_flat hnt hc hDisp
     have hSelf1 : ∀ c, self1.views.current = some c →
         parse.views.ModuleViews.includes self1.views c c = Result.ok true := by
       rw [hv1]; exact hSelfInc
     obtain ⟨hCur1, hClos1, hVis1⟩ := views_register_visible_mono hSelf1 hReg
     have hSelf2 : ∀ c, mv.current = some c →
         parse.views.ModuleViews.includes mv c c = Result.ok true := by
-      intro c hc
+      intro c hc'
       unfold parse.views.ModuleViews.includes
       rw [hClos1]
-      exact hSelf1 c (hCur1 ▸ hc)
-    obtain ⟨st2, fl2, ht2, hCur2, hClos2, hVis2, hd2, hsp2, hj2, hb2⟩ :=
-      ih { self1 with views := mv } _ out st1.2.2.1 hSelf2 h
-    refine ⟨st1.trans st2, fl2.trans fl1, ht2.trans ht1,
+      exact hSelf1 c (hCur1 ▸ hc')
+    obtain ⟨st2, fl2, hc2, ht2, hCur2, hClos2, hVis2, hd2, hsp2, hj2, hb2⟩ :=
+      ih { self1 with views := mv } _ _ out st1.2.2.1 hc1 hSelf2 h
+    refine ⟨st1.trans st2, fl2.trans fl1, hc2, ht2.trans ht1,
       hCur2.trans (hCur1.trans (congrArg parse.views.ModuleViews.current hv1)),
       hClos2.trans (hClos1.trans (congrArg parse.views.ModuleViews.closures hv1)),
       fun k hk => hVis2 k (hVis1 k (hv1.symm ▸ hk)),
       hd2.trans hd1, hsp2.trans hsp1, hj2.trans hj1, hb2.trans hb1⟩
   · cases Result.ok_injective h
-    exact ⟨NameStep.refl hnt, rfl, rfl, rfl, rfl, fun _ hv => hv, DepKeep.refl _, rfl, rfl, rfl⟩
+    exact ⟨NameStep.refl hnt, rfl, hc, rfl, rfl, rfl, fun _ hv => hv, DepKeep.refl _, rfl, rfl, rfl⟩
 
 /-- `Input::register_installed` (`parse/views.rs:1012-1042`) under an active (or inactive) module view
 performs only `NameStep` updates on `env` and monotone owner registration on `views`, preserving
 `NameTablesOK`, `name_map.flat`, `DeclsClosed`, `DepClosed`, `LiteralAdmission`, `base_verdicts`,
 and `JobsReady` (for dead job contexts). -/
 theorem register_installed_frame {inp out : parse.Input} {names types : Slice U32}
-    (hnt : NameTablesOK inp.env)
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
     (hSelfInc : ∀ c, inp.views.current = some c →
       parse.views.ModuleViews.includes inp.views c c = Result.ok true)
     (h : parse.views.Input.register_installed inp names types = Result.ok out) :
     NameStep inp.env out.env ∧ out.env.name_map.flat = inp.env.name_map.flat ∧
+    out.env.compact_name_intern = none ∧
     out.t = inp.t ∧ out.views.current = inp.views.current ∧ out.views.closures = inp.views.closures ∧
     (∀ k, parse.views.ModuleViews.visible inp.views k = Result.ok true →
       parse.views.ModuleViews.visible out.views k = Result.ok true) ∧
@@ -1170,18 +1288,19 @@ theorem register_installed_frame {inp out : parse.Input} {names types : Slice U3
   unfold parse.views.Input.register_installed at h
   obtain ⟨installed, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨self1, installed1, idx⟩, h0, h⟩ := bind_eq_ok h
-  obtain ⟨st0, fl0, ht0, hv0, hd0, hsp0, hj0, hb0⟩ :=
-    register_installed_loop0_facts types inp installed 0#usize _ hnt h0
+  obtain ⟨st0, fl0, hc0, ht0, hv0, hd0, hsp0, hj0, hb0⟩ :=
+    register_installed_loop0_facts types inp installed 0#usize _ hnt hc h0
   obtain ⟨oFirst, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨self2, installed2⟩, h1, h⟩ := bind_eq_ok h
   have hMid : NameStep self1.env self2.env ∧ self2.env.name_map.flat = self1.env.name_map.flat ∧
+      self2.env.compact_name_intern = none ∧
       self2.t = self1.t ∧ self2.views = self1.views ∧ DepKeep self2 self1 ∧
       self2.string_package = self1.string_package ∧ self2.jobs = self1.jobs ∧
       self2.base_verdicts = self1.base_verdicts := by
     cases oFirst with
     | none =>
       cases Result.ok_injective h1
-      exact ⟨NameStep.refl st0.2.2.1, rfl, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl⟩
+      exact ⟨NameStep.refl st0.2.2.1, rfl, hc0, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl⟩
     | some first =>
       obtain ⟨r, _, h1⟩ := bind_eq_ok h1
       cases r with
@@ -1191,15 +1310,24 @@ theorem register_installed_frame {inp out : parse.Input} {names types : Slice U3
         cases hk : d.kind with
         | Inductive _ _ _ _ _ nested _ _ _ =>
           rw [hk] at h1
-          exact register_installed_loop1_facts idx first first nested self1 installed1 0#usize _ st0.2.2.1 h1
+          exact register_installed_loop1_facts idx first first nested self1 installed1 0#usize _ st0.2.2.1 hc0 h1
         | _ => rw [hk] at h1; exact (vis_not_ok h1).elim
-  obtain ⟨st1, fl1, ht1, hv1, hd1, hsp1, hj1, hb1⟩ := hMid
-  obtain ⟨self3, h2, h⟩ := bind_eq_ok h
+  obtain ⟨st1, fl1, hc1, ht1, hv1, hd1, hsp1, hj1, hb1⟩ := hMid
+  obtain ⟨⟨self3, changed⟩, h2, h⟩ := bind_eq_ok h
   have hSelf2 : ∀ c, self2.views.current = some c →
       parse.views.ModuleViews.includes self2.views c c = Result.ok true := by
     rw [hv1, hv0]; exact hSelfInc
-  obtain ⟨st2, fl2, ht2, hCur2, hClos2, hVis2, hd2, hsp2, hj2, hb2⟩ :=
-    register_installed_loop2_facts installed2 self2 0#usize self3 st1.2.2.1 hSelf2 h2
+  obtain ⟨st2, fl2, hc2, ht2, hCur2, hClos2, hVis2, hd2, hsp2, hj2, hb2⟩ :=
+    register_installed_loop2_facts installed2 self2 false 0#usize (self3, changed) st1.2.2.1 hc1 hSelf2 h2
+  obtain ⟨self4, h4, h⟩ := bind_eq_ok h
+  have hRef : self4 = { self3 with context := self4.context, generations := self4.generations } := by
+    cases changed with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h4
+      cases Result.ok_injective h4; rfl
+    | true =>
+      simp only [↓reduceIte] at h4
+      exact (refresh_context_progress h4).1
   obtain ⟨b, _, h⟩ := bind_eq_ok h
   have hOut : out.env = self3.env ∧ out.t = self3.t ∧
       out.views.current = self3.views.current ∧ out.views.closures = self3.views.closures ∧
@@ -1210,11 +1338,13 @@ theorem register_installed_frame {inp out : parse.Input} {names types : Slice U3
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
       cases Result.ok_injective h
+      rw [hRef]
       exact ⟨rfl, rfl, rfl, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl⟩
     | true =>
       simp only [↓reduceIte] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
+      rw [hRef]
       exact ⟨rfl, rfl, rfl, rfl, rfl, DepKeep.refl _, rfl, rfl, rfl⟩
   obtain ⟨he3, ht3, hCur3, hClos3, hOwn3, hd3, hsp3, hj3, hb3⟩ := hOut
   have hVis3 : ∀ k, parse.views.ModuleViews.visible self3.views k = Result.ok true →
@@ -1224,6 +1354,7 @@ theorem register_installed_frame {inp out : parse.Input} {names types : Slice U3
     rw [hCur3, hClos3, hOwn3]
     exact hk
   refine ⟨he3.symm ▸ (st0.trans (st1.trans st2)), he3.symm ▸ (fl2.trans (fl1.trans fl0)),
+    he3.symm ▸ hc2,
     ht3.trans (ht2.trans (ht1.trans ht0)),
     hCur3.trans (hCur2.trans (congrArg parse.views.ModuleViews.current (hv1.trans hv0))),
     hClos3.trans (hClos2.trans (congrArg parse.views.ModuleViews.closures (hv1.trans hv0))),
@@ -1236,26 +1367,29 @@ theorem register_installed_frame {inp out : parse.Input} {names types : Slice U3
 private theorem register_installed_loop0_flat (types : Slice U32) :
     ∀ (inp : parse.Input) (installed : alloc.vec.Vec U32) (i : Usize)
       (p : parse.Input × alloc.vec.Vec U32 × Usize),
+      inp.env.compact_name_intern = none →
       parse.views.Input.register_installed_loop0 types inp installed i = Result.ok p →
-      p.1.env.name_map.flat = inp.env.name_map.flat := by
+      p.1.env.name_map.flat = inp.env.name_map.flat ∧ p.1.env.compact_name_intern = none := by
   partial_induct parse.views.Input.register_installed_loop0
-  intro loop ih inp installed i p h
+  intro loop ih inp installed i p hc h
   dsimp only at h
   split at h
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, e⟩, hStr, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
-    exact (ih { inp with env := e } _ _ p h).trans (env_str_name_flat_uncond hStr)
-  · cases Result.ok_injective h; rfl
+    have r := ih { inp with env := e } _ _ p (str_name_compact hc hStr) h
+    exact ⟨r.1.trans (env_str_name_flat_compact hc hStr), r.2⟩
+  · cases Result.ok_injective h; exact ⟨rfl, hc⟩
 
 private theorem register_installed_loop1_flat (i1 : Usize) (first first1 : U32) (nested : Usize) :
     ∀ (inp : parse.Input) (installed : alloc.vec.Vec U32) (k : Usize)
       (p : parse.Input × alloc.vec.Vec U32),
+      inp.env.compact_name_intern = none →
       parse.views.Input.register_installed_loop1 inp installed i1 first first1 nested k = Result.ok p →
-      p.1.env.name_map.flat = inp.env.name_map.flat := by
+      p.1.env.name_map.flat = inp.env.name_map.flat ∧ p.1.env.compact_name_intern = none := by
   partial_induct parse.views.Input.register_installed_loop1
-  intro loop ih inp installed k p h
+  intro loop ih inp installed k p hc h
   dsimp only at h
   split at h
   · simp only [lift, bind_ok] at h
@@ -1264,39 +1398,42 @@ private theorem register_installed_loop1_flat (i1 : Usize) (first first1 : U32) 
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, e⟩, hStr, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
-    exact (ih { inp with env := e } _ _ p h).trans (env_str_name_flat_uncond hStr)
-  · cases Result.ok_injective h; rfl
+    have r := ih { inp with env := e } _ _ p (str_name_compact hc hStr) h
+    exact ⟨r.1.trans (env_str_name_flat_compact hc hStr), r.2⟩
+  · cases Result.ok_injective h; exact ⟨rfl, hc⟩
 
 private theorem register_installed_loop2_flat (installed : alloc.vec.Vec U32) :
-    ∀ (inp : parse.Input) (i : Usize) (out : parse.Input),
-      parse.views.Input.register_installed_loop2 inp installed i = Result.ok out →
-      out.env.name_map.flat = inp.env.name_map.flat := by
+    ∀ (inp : parse.Input) (changed : Bool) (i : Usize) (out : parse.Input × Bool),
+      inp.env.compact_name_intern = none →
+      parse.views.Input.register_installed_loop2 inp installed changed i = Result.ok out →
+      out.1.env.name_map.flat = inp.env.name_map.flat ∧ out.1.env.compact_name_intern = none := by
   partial_induct parse.views.Input.register_installed_loop2
-  intro loop ih inp i out h
+  intro loop ih inp changed i out hc h
   dsimp only at h
   split at h
   · obtain ⟨n, _, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
     obtain ⟨⟨disp, self1⟩, hDisp, h⟩ := bind_eq_ok h
-    obtain ⟨mv, _, h⟩ := bind_eq_ok h
-    have hRec : out.env.name_map.flat = self1.env.name_map.flat :=
-      ih { self1 with views := mv } _ out h
-    exact hRec.trans (display_name_flat_uncond hDisp)
-  · cases Result.ok_injective h; rfl
+    obtain ⟨⟨_, mv⟩, _, h⟩ := bind_eq_ok h
+    have hD := display_name_flat_compact hc hDisp
+    have hRec := ih { self1 with views := mv } _ _ out hD.2 h
+    exact ⟨hRec.1.trans hD.1, hRec.2⟩
+  · cases Result.ok_injective h; exact ⟨rfl, hc⟩
 
-/-- `Input::register_installed` unconditionally preserves `env.name_map.flat`. -/
+/-- `Input::register_installed` preserves `env.name_map.flat` when `compact_name_intern = none`. -/
 theorem register_installed_nameMapFlat {inp out : parse.Input} {names types : Slice U32}
+    (hc : inp.env.compact_name_intern = none)
     (h : parse.views.Input.register_installed inp names types = Result.ok out) :
     out.env.name_map.flat = inp.env.name_map.flat := by
   unfold parse.views.Input.register_installed at h
   obtain ⟨installed, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨self1, installed1, idx⟩, h0, h⟩ := bind_eq_ok h
-  have fl0 := register_installed_loop0_flat types inp installed 0#usize _ h0
+  obtain ⟨fl0, hc0⟩ := register_installed_loop0_flat types inp installed 0#usize _ hc h0
   obtain ⟨oFirst, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨self2, installed2⟩, h1, h⟩ := bind_eq_ok h
-  have fl1 : self2.env.name_map.flat = self1.env.name_map.flat := by
+  have fl1 : self2.env.name_map.flat = self1.env.name_map.flat ∧ self2.env.compact_name_intern = none := by
     cases oFirst with
-    | none => cases Result.ok_injective h1; rfl
+    | none => cases Result.ok_injective h1; exact ⟨rfl, hc0⟩
     | some first =>
       obtain ⟨r, _, h1⟩ := bind_eq_ok h1
       cases r with
@@ -1306,24 +1443,30 @@ theorem register_installed_nameMapFlat {inp out : parse.Input} {names types : Sl
         cases hk : d.kind with
         | Inductive _ _ _ _ _ nested _ _ _ =>
           rw [hk] at h1
-          exact register_installed_loop1_flat idx first first nested self1 installed1 0#usize _ h1
+          exact register_installed_loop1_flat idx first first nested self1 installed1 0#usize _ hc0 h1
         | _ => rw [hk] at h1; exact (vis_not_ok h1).elim
-  obtain ⟨self3, h2, h⟩ := bind_eq_ok h
-  have fl2 := register_installed_loop2_flat installed2 self2 0#usize self3 h2
+  obtain ⟨⟨self3, changed⟩, h2, h⟩ := bind_eq_ok h
+  have fl2 := (register_installed_loop2_flat installed2 self2 false 0#usize (self3, changed) fl1.2 h2).1
+  obtain ⟨self4, h4, h⟩ := bind_eq_ok h
+  have hRef : self4.env = self3.env := by
+    cases changed with
+    | false => simp only [Bool.false_eq_true, ↓reduceIte] at h4; cases Result.ok_injective h4; rfl
+    | true => simp only [↓reduceIte] at h4; rw [(refresh_context_progress h4).1]
   obtain ⟨b, _, h⟩ := bind_eq_ok h
-  have fl3 : out.env = self3.env := by
+  have fl3 : out.env = self4.env := by
     cases b with
     | false => simp only [Bool.false_eq_true, ↓reduceIte] at h; cases Result.ok_injective h; rfl
     | true =>
       simp only [↓reduceIte] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h; rfl
-  rw [fl3, fl2, fl1, fl0]
+  rw [fl3, hRef, fl2, fl1.1, fl0]
 
 theorem register_installed_facts {inp out : parse.Input} {names types : Slice U32}
     {rows : U32 → Option env.Decl}
     (hRows : EnvRows inp.env rows)
-    (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope)
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
+    (hok : StoreOK inp.t.u.levels inp.t.scope)
     (hdc : DeclsClosed inp.t inp.env) (hdep : DepClosed inp) (hlit : LiteralAdmission inp)
     (hSelfInc : ∀ c, inp.views.current = some c →
       parse.views.ModuleViews.includes inp.views c c = Result.ok true)
@@ -1331,16 +1474,16 @@ theorem register_installed_facts {inp out : parse.Input} {names types : Slice U3
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out ∧
     out.env.name_map.flat = inp.env.name_map.flat ∧ out.base_verdicts = inp.base_verdicts ∧
     ((∀ j ∈ inp.jobs.val, j.context.live = false) → JobsReady inp → JobsReady out) := by
-  obtain ⟨hStep, hFlat, hT, _, _, hVis, hDk, hSp, hJobs, hBase⟩ :=
-    register_installed_frame hnt hSelfInc h
+  obtain ⟨hStep, hFlat, _, hT, _, _, hVis, hDk, hSp, hJobs, hBase⟩ :=
+    register_installed_frame hnt hc hSelfInc h
   have hDcOut : DeclsClosed out.t out.env := by
     rw [hT]
     exact DeclsClosed.intern hdc hnt hStep.2.2.1 hStep.1.1 hStep.2.2.2.1 hStep.2.2.2.2 hStep.2.1
   have hDepOut : DepClosed out :=
-    DepClosed.grow hdep hok (hT.symm ▸ ArenaExtends.refl _)
+    DepClosed.grow hdep hok (hT.symm ▸ TermArenasExtend.refl _)
       (fun n hn => nameStep_declared_mono hRows hStep hVis hn) hDk.1 hDk.2.2 hDk.2.1
   have hLitOut : LiteralAdmission out :=
-    LiteralAdmission.grow_cells hok hdep hlit (hT.symm ▸ ArenaExtends.refl _)
+    LiteralAdmission.grow_cells hok hdep hlit (hT.symm ▸ TermArenasExtend.refl _)
       (fun u hu => by unfold DepMarked at hu ⊢; rw [hDk.1, hDk.2.1, hDk.2.2] at hu; exact hu)
       hSp (fun nm hnm sp => hStep.spelled hnt hnm sp)
   refine ⟨hDcOut, hDepOut, hLitOut, hFlat, hBase, ?_⟩
@@ -1358,9 +1501,10 @@ theorem register_installed_facts {inp out : parse.Input} {names types : Slice U3
 /-! ### 3. `quotient.declare` at arbitrary `inp.root : Bool` (`false` or `true`) -/
 
 theorem quotient_prerequisite_step_flat {inp out : parse.Input} {text : Str} {n : U32}
-    (hnt : NameTablesOK inp.env)
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
     (h : quotient.prerequisite inp text = Result.ok (n, out)) :
     NameStep inp.env out.env ∧ out.env.name_map.flat = inp.env.name_map.flat ∧
+    out.env.compact_name_intern = none ∧
     out = { inp with env := out.env } := by
   unfold quotient.prerequisite at h
   obtain ⟨⟨n0, e'⟩, hNm, h⟩ := bind_eq_ok h
@@ -1375,33 +1519,86 @@ theorem quotient_prerequisite_step_flat {inp out : parse.Input} {text : Str} {n 
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       exact (Prod.mk.inj (Result.ok_injective h)).2.symm
   subst hOut
-  exact ⟨env_name_step hnt hNm, env_name_flat hnt hNm, rfl⟩
+  exact ⟨env_name_step hnt hc hNm, env_name_flat hnt hc hNm, env_name_compact hc hNm, rfl⟩
 
-/-- `quotient::declare` keeps `env.name_map.flat` on both session (`inp.root = false`) and
-import-root (`inp.root = true`) inputs. -/
+private theorem insert_decl_arc_all_frame {inp out : parse.Input} {d : env.Decl}
+    (h : parse.Input.insert_decl_arc inp d = Result.ok (.Ok (), out)) :
+    env.Environment.insert inp.env d = Result.ok (.Ok (), out.env) ∧
+    out.views = inp.views ∧ out.t = inp.t ∧ out.string_package = inp.string_package ∧
+    DepKeep out inp ∧ out.env.compact_name_intern = inp.env.compact_name_intern := by
+  have hdecl : parse.Input.insert_decl inp d = Result.ok (.Ok (), out) := by
+    unfold parse.Input.insert_decl
+    simpa only [lift, alloc.sync.Arc.new, bind_ok] using h
+  refine ⟨insert_decl_env hdecl, ?_, ?_, ?_, ?_, insert_decl_compact hdecl⟩
+  all_goals
+    unfold parse.Input.insert_decl_arc at h
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+    obtain ⟨⟨r, e⟩, -, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+    | Ok u =>
+      obtain ⟨b, -, h⟩ := bind_eq_ok h
+      cases b
+      · cases (Prod.mk.inj (Result.ok_injective h)).2
+        first | rfl | exact DepKeep.refl _
+      · simp only [↓reduceIte] at h
+        obtain ⟨self1, hr, h⟩ := bind_eq_ok h
+        cases (Prod.mk.inj (Result.ok_injective h)).2
+        rw [(refresh_context_progress hr).1]
+        try exact DepKeep.refl _
+
+private theorem validate_signature_store_ok {t t' : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
+    (h : parse.validate_signature t ev ctx d = Result.ok (r, t')) :
+    StoreOK t'.u.levels t'.scope := by
+  obtain ⟨base, checked, _, hb, hv, _, hbranch⟩ := validate_signature_calls h
+  have hx := builtins_validate_priv_ext hok hlw hinst hv
+  rcases hbranch with ⟨_, rfl⟩ | ⟨_, hrew⟩
+  · exact hx.1
+  · let pre : TermsPrefix t checked :=
+      ⟨arenaVals_prefix_of_extends hok.terms.store.packed hx.1.terms.store.packed hx.nodesExt.packed,
+       arenaVals_prefix_of_extends hok.terms.store.extra hx.1.terms.store.extra hx.nodesExt.extra,
+       arenaVals_prefix_of_extends hok.terms.store.level_args hx.1.terms.store.level_args hx.nodesExt.level_args,
+       arenaVals_prefix_of_extends hok.terms.store.wide_masks hx.1.terms.store.wide_masks hx.nodesExt.wide_masks,
+       arenaVals_prefix_of_extends hok.terms.store.nats hx.1.terms.store.nats hx.nodesExt.nats,
+       arenaVals_prefix_of_extends hok.terms.store.strs hx.1.terms.store.strs hx.nodesExt.strs,
+       arenaVals_prefix_of_extends hlw.mem hx.2.1.mem hx.levelsExt⟩
+    have hbl : checked.scope.base_len.val ≤ termLen t.scope := by
+      rw [hx.2.2.2.2.2.2.2]; exact hok.terms.freeBounds.baseLen
+    exact (terms_rewind_restores hok hlw hx.1 hx.2.1 pre hbl hb hrew).1
+
+/-- `quotient::declare` keeps `env.name_map.flat` and `compact_name_intern = none` on both
+session (`inp.root = false`) and import-root (`inp.root = true`) inputs. -/
 theorem quotient_nameMapFlat_anyRoot {inp out : parse.Input} {d : env.Decl} {kind : Str}
-    (hnt : NameTablesOK inp.env) (h : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
-    out.env.name_map.flat = inp.env.name_map.flat := by
-  obtain ⟨spelling, display, first, quot, selected, mk, atMk, eq, atEq, ctor, checked, t, envOut,
-    -, -, route, -, family, nameMk, -, -, nameEq, -, -, -, primitive, -, -, inserted, returned⟩ :=
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
+    (h : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
+    out.env.name_map.flat = inp.env.name_map.flat ∧ out.env.compact_name_intern = none := by
+  obtain ⟨spelling, display, first, quot, selected, mk, atMk, eq, atEq, ctor, checked, t,
+    -, -, route, -, family, nameMk, -, -, nameEq, -, -, -, primitive, -, -, inserted⟩ :=
     quotient_declare_calls h
-  have step0 : NameStep inp.env first.env ∧ first.env.name_map.flat = inp.env.name_map.flat := by
+  have step0 : NameStep inp.env first.env ∧ first.env.name_map.flat = inp.env.name_map.flat ∧
+      first.env.compact_name_intern = none := by
     rcases route with ⟨-, rfl, -⟩ | ⟨-, hDisp⟩
-    · exact ⟨NameStep.refl hnt, rfl⟩
-    · obtain ⟨st, fl, _⟩ := display_name_step_and_flat hnt hDisp
-      exact ⟨st, fl⟩
-  have step1 : NameStep first.env selected.env ∧ selected.env.name_map.flat = first.env.name_map.flat := by
+    · exact ⟨NameStep.refl hnt, rfl, hc⟩
+    · obtain ⟨st, fl, hc', _⟩ := display_name_step_and_flat hnt hc hDisp
+      exact ⟨st, fl, hc'⟩
+  have step1 : NameStep first.env selected.env ∧ selected.env.name_map.flat = first.env.name_map.flat ∧
+      selected.env.compact_name_intern = none := by
     rcases family with ⟨-, -, rfl⟩ | ⟨-, hPr⟩
-    · exact ⟨NameStep.refl step0.1.2.2.1, rfl⟩
-    · obtain ⟨st, fl, _⟩ := quotient_prerequisite_step_flat step0.1.2.2.1 hPr
-      exact ⟨st, fl⟩
-  obtain ⟨st2, fl2, _⟩ := quotient_prerequisite_step_flat step1.1.2.2.1 nameMk
-  obtain ⟨st3, fl3, _⟩ := quotient_prerequisite_step_flat st2.2.2.1 nameEq
+    · exact ⟨NameStep.refl step0.1.2.2.1, rfl, step0.2.2⟩
+    · obtain ⟨st, fl, hc', _⟩ := quotient_prerequisite_step_flat step0.1.2.2.1 step0.2.2 hPr
+      exact ⟨st, fl, hc'⟩
+  obtain ⟨st2, fl2, hc2, _⟩ := quotient_prerequisite_step_flat step1.1.2.2.1 step1.2.2 nameMk
+  obtain ⟨st3, fl3, hc3, _⟩ := quotient_prerequisite_step_flat st2.2.2.1 hc2 nameEq
   have hcEnv : checked.env = atEq.env := by rw [quotient_primitive_frame primitive]
-  rw [hcEnv] at inserted
-  have map : envOut.name_map = atEq.env.name_map := insert_nameMap inserted
-  subst returned
-  rw [map, fl3, fl2, step1.2, step0.2]
+  obtain ⟨insEnv, _, _, _, _, insComp⟩ := insert_decl_arc_all_frame inserted
+  have map : out.env.name_map = atEq.env.name_map := by
+    rw [← hcEnv]
+    exact insert_nameMap insEnv
+  refine ⟨?_, insComp.trans (hcEnv.symm ▸ hc3)⟩
+  rw [map, fl3, fl2, step1.2.1, step0.2.1]
 
 private theorem checker_into_parts_terms {ck : check.Checker} {t : term.Terms} {s : nbe.Store}
     (call : check.Checker.into_parts ck = Result.ok (t, s)) : t = ck.en.t := by
@@ -1592,9 +1789,9 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
         (by rw [terms, scope]; exact hI) (by rw [terms, scope]; exact hC)
         (by rw [terms]; exact LvlEval.param levelCell) accepted
       rw [checker_into_parts_terms returned]
-      exact ⟨ok', wf', memo', fun i x cell => nodes i x (by rw [terms, scope]; exact cell)⟩
+      exact ⟨ok', wf', memo', by rw [← scope, ← terms]; exact nodes⟩
     obtain ⟨store2, _, _, nodes2⟩ := hEqRes
-    exact ⟨t2, rfl, store2, fun i x cell => nodes2 i x (by rwa [scope1])⟩
+    exact ⟨t2, rfl, store2, by rwa [← scope1]⟩
   obtain ⟨t2, rfl, store2, nodes2⟩ := hStage
   obtain ⟨⟨start, _⟩, took, run⟩ := bind_eq_ok run
   cases take_terms took
@@ -1610,7 +1807,7 @@ private theorem check_primitive_sig_and_prereqs {input output : parse.Input} {d 
   have hckt : base.en.t = t2 := checker_new_terms baseAt
   have hTck : RawTermDenotes (termCell base.en.t.scope) d.ty T := by
     rw [hckt]
-    exact hT.mono nodes2
+    exact hT.mono nodes2.cells
   obtain ⟨hTsig, _⟩ := check_quotient_type_sig (hckt ▸ store2) hTck checkedAt
   exact ⟨⟨u, v, hTsig⟩, hDq, hDm, hEqRow⟩
 
@@ -1619,7 +1816,8 @@ session (`inp.root = false`) and import-root (`inp.root = true`) inputs whenever
 safe quotient declaration whose name is in bounds (as constructed by `Signature::into_decl`). -/
 theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kind : Str} {k : String}
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
-    (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (henv : EnvOK inp.t inp.env ctx rows)
     (hdc : DeclsClosed inp.t inp.env) (hdep : DepClosed inp) (hlit : LiteralAdmission inp)
     (hk : d.kind = .Quot k) (hks : ∃ x, StdModel.strOfString k = Result.ok x)
@@ -1627,9 +1825,9 @@ theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kin
     (hNamed : ∃ x, arenaCell inp.env.names d.name.val = some x)
     (h : quotient.declare inp d kind = Result.ok (.Ok (), out)) :
     DeclsClosed out.t out.env ∧ DepClosed out ∧ LiteralAdmission out := by
-  obtain ⟨spelling, display, first, quot, selected, mk, atMk, eq, atEq, ctor, checked, t, envOut,
+  obtain ⟨spelling, display, first, quot, selected, mk, atMk, eq, atEq, ctor, checked, t,
     closed, primName, route, -, family, nameMk, -, -, nameEq, -, -, -, primitive, -, validate,
-    inserted, returned⟩ := quotient_declare_calls h
+    inserted⟩ := quotient_declare_calls h
   have hKindStr : kind = toStr "type" ∨ kind = toStr "ctor" ∨ kind = toStr "lift" ∨ kind = toStr "ind" := by
     unfold quotient.primitive_name at primName
     simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok] at primName
@@ -1643,26 +1841,28 @@ theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kin
           · exact .inr (.inr (.inr (by simpa using ‹decide _ = true›)))
           · obtain ⟨_, _, contra⟩ := bind_eq_ok primName
             cases Result.ok_injective contra
-  have step0 : NameStep inp.env first.env ∧ first.t = inp.t ∧ first.views = inp.views ∧
+  have step0 : NameStep inp.env first.env ∧ first.env.compact_name_intern = none ∧
+      first.t = inp.t ∧ first.views = inp.views ∧
       first.string_package = inp.string_package ∧ DepKeep first inp := by
     rcases route with ⟨-, rfl, -⟩ | ⟨-, hDisp⟩
-    · exact ⟨NameStep.refl hnt, rfl, rfl, rfl, DepKeep.refl _⟩
-    · obtain ⟨st, _, ht, hv, hdk, hsp, _⟩ := display_name_step_and_flat hnt hDisp
-      exact ⟨st, ht, hv, hsp, hdk⟩
-  have step1 : NameStep first.env selected.env ∧ selected = { first with env := selected.env } := by
+    · exact ⟨NameStep.refl hnt, hc, rfl, rfl, rfl, DepKeep.refl _⟩
+    · obtain ⟨st, _, hc', ht, hv, hdk, hsp, _⟩ := display_name_step_and_flat hnt hc hDisp
+      exact ⟨st, hc', ht, hv, hsp, hdk⟩
+  have step1 : NameStep first.env selected.env ∧ selected.env.compact_name_intern = none ∧
+      selected = { first with env := selected.env } := by
     rcases family with ⟨-, -, rfl⟩ | ⟨-, hPr⟩
-    · exact ⟨NameStep.refl step0.1.2.2.1, rfl⟩
-    · obtain ⟨st, _, hs⟩ := quotient_prerequisite_step_flat step0.1.2.2.1 hPr
-      exact ⟨st, hs⟩
-  obtain ⟨st2, _, hAtMk⟩ := quotient_prerequisite_step_flat step1.1.2.2.1 nameMk
-  obtain ⟨st3, _, hAtEq⟩ := quotient_prerequisite_step_flat st2.2.2.1 nameEq
+    · exact ⟨NameStep.refl step0.1.2.2.1, step0.2.1, rfl⟩
+    · obtain ⟨st, _, hc', hs⟩ := quotient_prerequisite_step_flat step0.1.2.2.1 step0.2.1 hPr
+      exact ⟨st, hc', hs⟩
+  obtain ⟨st2, _, hc2, hAtMk⟩ := quotient_prerequisite_step_flat step1.1.2.2.1 step1.2.1 nameMk
+  obtain ⟨st3, _, _, hAtEq⟩ := quotient_prerequisite_step_flat st2.2.2.1 hc2 nameEq
   have stepC : NameStep inp.env atEq.env := step0.1.trans (step1.1.trans (st2.trans st3))
-  have hAtEqT : atEq.t = inp.t := by rw [hAtEq, hAtMk, step1.2]; exact step0.2.1
-  have hAtEqViews : atEq.views = inp.views := by rw [hAtEq, hAtMk, step1.2]; exact step0.2.2.1
+  have hAtEqT : atEq.t = inp.t := by rw [hAtEq, hAtMk, step1.2.2]; exact step0.2.2.1
+  have hAtEqViews : atEq.views = inp.views := by rw [hAtEq, hAtMk, step1.2.2]; exact step0.2.2.2.1
   have hAtEqFlag : atEq.string_package = inp.string_package := by
-    rw [hAtEq, hAtMk, step1.2]; exact step0.2.2.2.1
+    rw [hAtEq, hAtMk, step1.2.2]; exact step0.2.2.2.2.1
   have hAtEqDep : DepKeep atEq inp := by
-    rw [hAtEq, hAtMk, step1.2]; exact step0.2.2.2.2
+    rw [hAtEq, hAtMk, step1.2.2]; exact step0.2.2.2.2.2
   have hrowsC : EnvRows atEq.env rows := henv.table.kept stepC.1
   obtain ⟨T, hT, hT0⟩ := check_closed_ok hok closed
   obtain ⟨⟨u, v, hTsig⟩, hDq, hDm, ⟨eqi, hEqRow⟩⟩ := check_primitive_sig_and_prereqs
@@ -1679,20 +1879,21 @@ theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kin
       exact ⟨raw, hAtEqT.symm ▸ hraw⟩)
     (hAtEqT.symm ▸ hT)
   obtain ⟨-, -, -, xV, -⟩ := builtinsValidateFrame _ _ _ _ _ _ validate okP lwP instP
-  subst returned
-  have hx : TermArenasExtend inp.t.scope t.scope := (hAtEqT ▸ xP).trans xV
+  obtain ⟨insEnv, insViews, insT, insFlag, insDep, _⟩ := insert_decl_arc_all_frame inserted
+  have hx : TermArenasExtend inp.t.scope out.t.scope := by
+    rw [insT]; exact (hAtEqT ▸ xP).trans xV
   have hcP := quotient_primitive_frame primitive
-  have hvw : checked.views = inp.views := by rw [hcP, hAtEqViews]
-  have hflag : checked.string_package = inp.string_package := by rw [hcP, hAtEqFlag]
+  have hvw : out.views = inp.views := by rw [insViews, hcP, hAtEqViews]
+  have hflag : out.string_package = inp.string_package := by rw [insFlag, hcP, hAtEqFlag]
   have hcEnv : checked.env = atEq.env := by rw [hcP]
-  rw [hcEnv] at inserted
-  obtain ⟨hfresh, outRows, -, map, keys, -⟩ := env_insert_rows hrowsC inserted
+  have insEnv' : env.Environment.insert atEq.env d = Result.ok (.Ok (), out.env) := hcEnv ▸ insEnv
+  obtain ⟨hfresh, outRows, -, map, keys, -⟩ := env_insert_rows hrowsC insEnv'
   have hdcC : DeclsClosed inp.t atEq.env :=
     DeclsClosed.intern hdc hnt stepC.2.2.1 stepC.1.1 stepC.2.2.2.1 stepC.2.2.2.2 stepC.2.1
   have hroots : ∀ root ∈ declRoots d, root = d.ty := by
     intro root mem
     simpa [declRoots, hk] using mem
-  have hdcOut : DeclsClosed inp.t envOut := by
+  have hdcOut : DeclsClosed inp.t out.env := by
     refine DeclsClosed.insert_row hdcC hrowsC outRows hfresh map keys (fun hp => by rw [hsafe.2] at hp; cases hp)
       (by simp [declMeta, hk]) (fun root mem n hn => ?_) (fun root mem nm hl => ?_)
     · rw [hroots root mem] at hn
@@ -1711,7 +1912,7 @@ theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kin
       cases this
   have hNamedC : d.name.val < arenaLen atEq.env.names := by
     obtain ⟨x, hxNm⟩ := hNamed
-    exact arenaCell_some_lt stepC.2.2.1.1 (stepC.2.2.2.1 _ _ hxNm)
+    exact stepC.2.2.1.1.some_lt (stepC.2.2.2.1 _ _ hxNm)
   have hE3 : EnvOK inp.t atEq.env synthetic.Context.LIVE rows := by
     have hELive := envOK_live_of_nameTablesOK henv hnt
     refine ⟨hrowsC, hELive.tyClosed, hELive.valueClosed, hELive.rhsClosed, hELive.resLevel,
@@ -1727,21 +1928,21 @@ theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kin
       exact stepC.2.2.1.2.2.2.2.2.1 text m ho
     · intro k r hr
       exact Nat.lt_of_lt_of_le (hELive.rowsNamed k r hr) stepC.2.1.1
-  have hEnv' : EnvOK inp.t envOut synthetic.Context.LIVE (Function.update rows d.name (some d)) :=
-    hE3.insert_quot inserted hk ⟨_, hT, hT0⟩ hsafe hNamedC hks
+  have hEnv' : EnvOK inp.t out.env synthetic.Context.LIVE (Function.update rows d.name (some d)) :=
+    hE3.insert_quot insEnv' hk ⟨_, hT, hT0⟩ hsafe hNamedC hks
   have hdk := quotient_declare_depKeep h
-  have hdecl : ∀ n, Declared inp n → Declared { checked with t, env := envOut } n := by
+  have hdecl : ∀ n, Declared inp n → Declared out n := by
     intro n hn
     obtain ⟨x, hxr⟩ := declared_rows henv.table hn
-    refine declared_of_rows (b := { checked with t, env := envOut }) outRows hvw hn ⟨x, ?_⟩
+    refine declared_of_rows (b := out) outRows hvw hn ⟨x, ?_⟩
     have hne : n ≠ d.name := by rintro rfl; rw [hfresh] at hxr; cases hxr
     rw [Function.update_of_ne hne]
     exact hxr
   refine ⟨DeclsClosed.grow hdcOut hEnv' hx, DepClosed.grow hdep hok hx hdecl hdk.1 hdk.2.2 hdk.2.1, ?_⟩
   refine LiteralAdmission.grow_cells hok hdep hlit hx (fun u hu => ?_) hflag
-    (fun nm hnm sp => spelled_insert hrowsC inserted (stepC.spelled hnt hnm sp))
+    (fun nm hnm sp => spelled_insert hrowsC insEnv' (stepC.spelled hnt hnm sp))
   unfold DepMarked at hu ⊢
-  rw [hcP, hAtEqDep.1, hAtEqDep.2.1, hAtEqDep.2.2] at hu
+  rw [insDep.1, insDep.2.1, insDep.2.2, hcP, hAtEqDep.1, hAtEqDep.2.1, hAtEqDep.2.2] at hu
   exact hu
 
 /-! ### 4. Name-table, store, and row preservation across `install` and `mutual_definition_block` -/
@@ -1802,7 +2003,9 @@ theorem install_tables_store_rows (hArc : ArcBaseGetMutLaw) {inp inp' : parse.In
     (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope)
     (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    NameTablesOK inp'.env ∧ StoreOK inp'.t.u.levels inp'.t.scope ∧ ∃ rows', EnvRows inp'.env rows' := by
+    NameTablesOK inp'.env ∧ inp'.env.compact_name_intern = inp.env.compact_name_intern ∧
+    StoreOK inp'.t.u.levels inp'.t.scope ∧ ∃ rows', EnvRows inp'.env rows' := by
+  have _ : ArcBaseGetMutLaw := hArc
   unfold parse.Input.install at h
   obtain ⟨r0, _, h⟩ := bind_eq_ok h
   cases r0 with
@@ -1888,89 +2091,188 @@ theorem install_tables_store_rows (hArc : ArcBaseGetMutLaw) {inp inp' : parse.In
                        clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
                 have hT2 : self2.t = inp.t := (hCore2.trans hCore1).1
                 have hEnv2 : self2.env = inp.env := (hCore2.trans hCore1).2.1
-                cases unint with
-                | true =>
-                  have hfl : d.unsafe_ = true ∨ d.«partial» = true := by
-                    cases hu : d.unsafe_
-                    · simp only [hu, Bool.false_eq_true, ↓reduceIte] at hun
-                      exact .inr (Result.ok_injective hun)
-                    · exact .inl rfl
-                  simp only [↓reduceIte, lift, bind_ok] at h
-                  obtain ⟨⟨ctx3, self3⟩, hctx3, h⟩ := bind_eq_ok h
-                  have hT3 : self3.t = inp.t := by rw [input_context_shape hctx3, hT2]
-                  have hEnv3 : self3.env = inp.env := by rw [input_context_shape hctx3, hEnv2]
-                  obtain ⟨⟨r2, t1⟩, hval1, h⟩ := bind_eq_ok h
-                  cases r2 with
-                  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                  | Ok _ =>
-                    obtain ⟨⟨r3, e⟩, hins, h⟩ := bind_eq_ok h
+                simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+                obtain ⟨ctx3, _, h⟩ := bind_eq_ok h
+                obtain ⟨⟨r2, t1⟩, hval1, h⟩ := bind_eq_ok h
+                cases r2 with
+                | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                | Ok _ =>
+                  have hOkT1 : StoreOK t1.u.levels t1.scope :=
+                    validate_signature_store_ok (hT2.symm ▸ hok) (hT2.symm ▸ hlw) (hT2.symm ▸ hinst) hval1
+                  cases unint with
+                  | true =>
+                    simp only [↓reduceIte, lift, bind_ok] at h
+                    obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
                     cases r3 with
                     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
                     | Ok _ =>
                       cases (Prod.mk.inj (Result.ok_injective h)).2
-                      have ht1 : t1 = self3.t :=
-                        validate_flagged_terms (d := { d with kind := k1, identity := idOpt }) hfl hval1
-                      obtain ⟨hn, hm, hk, hi⟩ := env_insert_name_tables hins
-                      exact ⟨(hEnv3.symm ▸ hnt).congr hn hm hk hi, ht1.symm ▸ hT3.symm ▸ hok,
-                        _, (env_insert_rows (hEnv3.symm ▸ hRows) hins).2.1⟩
-                | false =>
-                  simp only [Bool.false_eq_true, ↓reduceIte, lift, bind_ok] at h
-                  obtain ⟨_, -, h⟩ := bind_eq_ok h
-                  obtain ⟨dg, _, h⟩ := bind_eq_ok h
-                  simp only [alloc.sync.Arc.new] at h
-                  obtain ⟨⟨ctx3, self3⟩, hctx3, h⟩ := bind_eq_ok h
-                  have hT3 : self3.t = inp.t := by rw [input_context_shape hctx3, hT2]
-                  have hEnv3 : self3.env = inp.env := by rw [input_context_shape hctx3, hEnv2]
-                  simp only [alloc.sync.Arc.clone] at h
-                  obtain ⟨⟨r2, e⟩, hins, h⟩ := bind_eq_ok h
-                  cases r2 with
-                  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                  | Ok _ =>
-                    obtain ⟨_, -, h⟩ := bind_eq_ok h
-                    obtain ⟨v, -, h⟩ := bind_eq_ok h
-                    obtain ⟨hn, hm, hk, hi⟩ := env_insert_arc_name_tables hins
-                    have hntE : NameTablesOK e := (hEnv3.symm ▸ hnt).congr hn hm hk hi
-                    have hRowsE : EnvRows e (Function.update rows d.name (some { d with kind := k1, identity := idOpt })) :=
-                      insert_arc_rows (hEnv3.symm ▸ hRows) hins
-                    split at h
-                    · cases (Prod.mk.inj (Result.ok_injective h)).2
-                      exact ⟨hntE, hT3.symm ▸ hok, _, hRowsE⟩
-                    · split at h
-                      · obtain ⟨_, -, h⟩ := bind_eq_ok h
-                        obtain ⟨⟨r3, self4⟩, hsub, h⟩ := bind_eq_ok h
-                        cases r3 with
-                        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
-                        | Ok _ =>
-                          cases (Prod.mk.inj (Result.ok_injective h)).2
-                          have hSub := submit_dep_frame (fun r t t' hh => settle_map_err_ok hh) hArc
-                            (hT3.symm ▸ hok) (hT3.symm ▸ hlw) (hT3.symm ▸ hinst) hntE.flush hsub
-                          have hOk4 : StoreOK self4.t.u.levels self4.t.scope := hSub.2.2.2.2.2.1
-                          have hDecls4 : self4.env.decls = e.decls := hSub.2.2.2.2.2.2.2.2.2.2.1
-                          have hInt4 : self4.env.name_intern = e.name_intern := hSub.2.2.2.2.2.2.2.2.2.2.2.2.1
-                          have hCache4 : self4.env.checking_cache = e.checking_cache :=
-                            hSub.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-                          have hKeys4 : ∀ k, arenaCell self4.env.name_keys k = arenaCell e.name_keys k :=
-                            hSub.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-                          have hFl4 : FlushNameTablesOK self4.env :=
-                            hSub.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-                          exact ⟨NameTablesOK.of_flush hFl4 hntE hInt4 hKeys4, hOk4, _,
-                            hRowsE.kept ⟨hDecls4, .inl hCache4⟩⟩
-                      · cases (Prod.mk.inj (Result.ok_injective h)).2
-                        exact ⟨hntE, hT3.symm ▸ hok, _, hRowsE⟩
+                      have hinsArc : parse.Input.insert_decl_arc { self2 with t := t1 }
+                          { d with kind := k1, identity := idOpt } = Result.ok (.Ok (), self3) := by
+                        unfold parse.Input.insert_decl at hins
+                        simpa only [lift, alloc.sync.Arc.new, bind_ok] using hins
+                      obtain ⟨insEnv, _, insT, _, _, insComp⟩ := insert_decl_arc_all_frame hinsArc
+                      obtain ⟨hn, hm, hk, hi⟩ := env_insert_name_tables insEnv
+                      exact ⟨(hEnv2.symm ▸ hnt).congr hn hm hk hi, insComp.trans (congrArg env.Environment.compact_name_intern hEnv2),
+                        insT.symm ▸ hOkT1, _, (env_insert_rows (hEnv2.symm ▸ hRows) insEnv).2.1⟩
+                  | false =>
+                    simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.new, alloc.sync.Arc.clone, bind_ok] at h
+                    obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
+                    cases r3 with
+                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                    | Ok _ =>
+                      obtain ⟨_, -, h⟩ := bind_eq_ok h
+                      obtain ⟨_, -, h⟩ := bind_eq_ok h
+                      cases (Prod.mk.inj (Result.ok_injective h)).2
+                      obtain ⟨insEnv, _, insT, _, _, insComp⟩ := insert_decl_arc_all_frame hins
+                      obtain ⟨hn, hm, hk, hi⟩ := env_insert_name_tables insEnv
+                      exact ⟨(hEnv2.symm ▸ hnt).congr hn hm hk hi, insComp.trans (congrArg env.Environment.compact_name_intern hEnv2),
+                        insT.symm ▸ hOkT1, _, (env_insert_rows (hEnv2.symm ▸ hRows) insEnv).2.1⟩
+
+private theorem install_compact {inp inp' : parse.Input} {d : env.Decl}
+    {value : Option U32} {thm fp : Bool}
+    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
+    inp'.env.compact_name_intern = inp.env.compact_name_intern := by
+  unfold parse.Input.install at h
+  obtain ⟨r0, _, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok _ =>
+    obtain ⟨b0, _, h⟩ := bind_eq_ok h
+    cases b0 with
+    | true =>
+      simp only [↓reduceIte] at h
+      iterate 8 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).1
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b1, _, h⟩ := bind_eq_ok h
+      cases b1 with
+      | true =>
+        simp only [↓reduceIte] at h
+        iterate 8 obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases (Prod.mk.inj (Result.ok_injective h)).1
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨r1, _, h⟩ := bind_eq_ok h
+        cases r1 with
+        | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+        | Ok _ =>
+          obtain ⟨sVal, hsVal, h⟩ := bind_eq_ok h
+          cases sVal with
+          | inr p =>
+            cases value with
+            | none => cases Result.ok_injective hsVal
+            | some v =>
+              obtain ⟨r2, _, hsVal⟩ := bind_eq_ok hsVal
+              cases r2 with
+              | Ok _ => cases Result.ok_injective hsVal
+              | Err _ =>
+                cases Sum.inr.inj (Result.ok_injective hsVal)
+                cases (Prod.mk.inj (Result.ok_injective h)).1
+          | inl _ =>
+            obtain ⟨unint, _, h⟩ := bind_eq_ok h
+            obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+            cases s1 with
+            | inr _ =>
+              have hp1 := (Prod.mk.inj (Result.ok_injective h)).1
+              cases unint <;> (
+                simp only [↓reduceIte, Bool.false_eq_true] at hs1
+                unwind hs1
+                all_goals first
+                  | contradiction
+                  | (simp at hs1; done)
+                  | (have h0 := Sum.inr.inj (Result.ok_injective hs1); rw [← h0] at hp1; cases hp1))
+            | inl tup =>
+              rcases tup with ⟨self1, k1, value2⟩
+              have hCore1 : InputInstallCoreEq self1 inp := by
+                cases unint <;> (
+                  simp only [↓reduceIte, Bool.false_eq_true] at hs1
+                  unwind hs1 using [check_uninterpreted_expr_install_core, check_dependencies_monotonic_install_core,
+                    check_dependencies_install_core, check_universe_scope_install_core]
+                  all_goals first
+                    | (simp at hs1; done)
+                    | (cases Result.ok_injective hs1; done)
+                    | (have h0 := Sum.inl.inj (Result.ok_injective hs1)
+                       obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj h0
+                       clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true]))
+              obtain ⟨_, _, h⟩ := bind_eq_ok h
+              obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+              cases s2 with
+              | inr _ =>
+                have hp1 := (Prod.mk.inj (Result.ok_injective h)).1
+                unwind hs2
+                all_goals first
+                  | (simp at hs2; done)
+                  | (cases Result.ok_injective hs2; done)
+                  | (have h0 := Sum.inr.inj (Result.ok_injective hs2); rw [← h0] at hp1; cases hp1)
+              | inl tup2 =>
+                rcases tup2 with ⟨self2, idOpt⟩
+                have hCore2 : InputInstallCoreEq self2 self1 := by
+                  unwind hs2 using [fingerprint_of_install_core]
+                  all_goals first
+                    | (simp at hs2; done)
+                    | (cases Result.ok_injective hs2; exact InputInstallCoreEq.refl _)
+                    | (have h0 := Sum.inl.inj (Result.ok_injective hs2)
+                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h0
+                       clear_steps; simp_all only [InputInstallCoreEq, InputOuterEq, and_true])
+                have hEnv2 : self2.env = inp.env := (hCore2.trans hCore1).2.1
+                simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+                obtain ⟨_, _, h⟩ := bind_eq_ok h
+                obtain ⟨⟨r2, t1⟩, _, h⟩ := bind_eq_ok h
+                cases r2 with
+                | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                | Ok _ =>
+                  cases unint with
+                  | true =>
+                    simp only [↓reduceIte, lift, bind_ok] at h
+                    obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
+                    cases r3 with
+                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                    | Ok _ =>
+                      cases (Prod.mk.inj (Result.ok_injective h)).2
+                      exact (insert_decl_compact hins).trans (congrArg env.Environment.compact_name_intern hEnv2)
+                  | false =>
+                    simp only [Bool.false_eq_true, ↓reduceIte, lift, alloc.sync.Arc.new, alloc.sync.Arc.clone, bind_ok] at h
+                    obtain ⟨⟨r3, self3⟩, hins, h⟩ := bind_eq_ok h
+                    cases r3 with
+                    | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+                    | Ok _ =>
+                      obtain ⟨_, -, h⟩ := bind_eq_ok h
+                      obtain ⟨_, -, h⟩ := bind_eq_ok h
+                      cases (Prod.mk.inj (Result.ok_injective h)).2
+                      exact (insert_decl_arc_all_frame hins).2.2.2.2.2.trans
+                        (congrArg env.Environment.compact_name_intern hEnv2)
+
+private theorem insert_decl_nameMap_local {inp out : parse.Input} {d : env.Decl}
+    (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) :
+    out.env.name_map = inp.env.name_map :=
+  insert_nameMap (insert_decl_env h)
 
 private theorem mutual_insert_loop_nameMap (names : alloc.vec.Vec U32)
     (scope : alloc.vec.Vec (U32 × Usize)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)) (self : parse.Input)
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.mutual_definitions_loop0_loop0 iter self names scope = Result.ok res →
-      ∀ out, res = .inl out → out.env.name_map = self.env.name_map := by
+      ∀ out, res = .inl out →
+        out.env.name_map = self.env.name_map ∧
+        out.env.compact_name_intern = self.env.compact_name_intern := by
   partial_induct parse.Input.mutual_definitions_loop0_loop0
   intro loop ih iter self res h out hres
-  unwind h using [insert_nameMap]
-  all_goals first
-    | (subst hres; cases Result.ok_injective h; rfl)
-    | (subst hres; cases Result.ok_injective h)
-    | (have := ih _ _ _ h out hres; clear_steps; simp_all only [])
+  obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
+  cases o with
+  | none =>
+    subst hres; cases Result.ok_injective h; exact ⟨rfl, rfl⟩
+  | some p =>
+    obtain ⟨⟨r, self1⟩, hins, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ => subst hres; cases Result.ok_injective h
+    | Ok u =>
+      cases u
+      simp only [lift, bind_ok] at h
+      obtain ⟨hm, hc⟩ := ih iter1 _ res h out hres
+      exact ⟨(show out.env.name_map = self1.env.name_map from hm).trans (insert_decl_nameMap_local hins),
+        (show out.env.compact_name_intern = self1.env.compact_name_intern from hc).trans (insert_decl_compact hins)⟩
 
 private theorem call_of_map_err' {T E F O : Type} {inst : core.ops.function.FnOnce O E F}
     {x : Result (core.result.Result T E × parse.Input)} {r : core.result.Result T E} {s : parse.Input} {f : O} {v : T}
@@ -1983,7 +2285,9 @@ private theorem mutual_loop0_nameMap (decls : alloc.vec.Vec (env.Decl × U32))
     (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize)) :
     ∀ (self : parse.Input) (iter : core.slice.iter.Iter (env.Decl × U32)) res,
       parse.Input.mutual_definitions_loop0 self decls names scope iter = Result.ok res →
-      ∀ out, (res = .inr out ∨ res = .inl (.Ok (), out)) → out.env.name_map = self.env.name_map := by
+      ∀ out, (res = .inr out ∨ res = .inl (.Ok (), out)) →
+        out.env.name_map = self.env.name_map ∧
+        out.env.compact_name_intern = self.env.compact_name_intern := by
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih self iter res h out hres
   obtain ⟨⟨o, iter1⟩, _, h⟩ := bind_eq_ok h
@@ -2029,32 +2333,32 @@ private theorem mutual_loop0_nameMap (decls : alloc.vec.Vec (env.Decl × U32))
         unwind hs
         all_goals cases Result.ok_injective hs
       | inl tup =>
-        have key : ∃ (self1 self2 self3 : parse.Input) (t' : term.Terms) (ps ps' : Slice U32)
+        have key : ∃ (self1 self2 : parse.Input) (t' : term.Terms) (ps ps' : Slice U32)
             (sc0 sc1 : Slice (U32 × Usize)) (rej rej' : Bool) (d0 : env.Decl) (v0 : U32),
-            tup = ({ self3 with t := t' }, decls, names, scope, iter1) ∧
+            tup = ({ self2 with t := t' }, decls, names, scope, iter1) ∧
             parse.Input.check_uninterpreted_expr self d0.ty ps sc0 rej = Result.ok (.Ok (), self1) ∧
-            parse.Input.check_uninterpreted_expr self1 v0 ps' sc1 rej' = Result.ok (.Ok (), self2) ∧
-            ∃ ctx, parse.views.Input.context self2 = Result.ok (ctx, self3) := by
+            parse.Input.check_uninterpreted_expr self1 v0 ps' sc1 rej' = Result.ok (.Ok (), self2) := by
           obtain ⟨d0, v0⟩ := p
           simp only [lift, alloc.sync.Arc.deref, bind_ok] at hs
           unwind hs
           all_goals first
             | (cases Result.ok_injective hs
-               exact ⟨_, _, _, _, _, _, _, _, _, _, d0, v0, rfl,
-                 call_of_map_err' ‹_› ‹_›, call_of_map_err' ‹_› ‹_›, _, ‹_›⟩)
+               exact ⟨_, _, _, _, _, _, _, _, _, d0, v0, rfl,
+                 call_of_map_err' ‹_› ‹_›, call_of_map_err' ‹_› ‹_›⟩)
             | cases Result.ok_injective hs
-        obtain ⟨self1, self2, self3, t', _, _, _, _, _, _, _, _, rfl, hu1, hu2, ctx, hcap⟩ := key
+        obtain ⟨self1, self2, t', _, _, _, _, _, _, _, _, rfl, hu1, hu2⟩ := key
         simp only at h
         have hE1 : self1.env = self.env := (check_uninterpreted_expr_install_core hu1).2.1
         have hE2 : self2.env = self1.env := (check_uninterpreted_expr_install_core hu2).2.1
-        have hE3 : self3.env = self2.env := by rw [input_context_shape hcap]
-        have hRec := ih { self3 with t := t' } iter1 res h out hres
-        exact hRec.trans (congrArg env.Environment.name_map (hE3.trans (hE2.trans hE1)))
+        obtain ⟨hRecM, hRecC⟩ := ih { self2 with t := t' } iter1 res h out hres
+        exact ⟨hRecM.trans (congrArg env.Environment.name_map (hE2.trans hE1)),
+          hRecC.trans (congrArg env.Environment.compact_name_intern (hE2.trans hE1))⟩
 
 theorem mutual_definition_block_nameMap {inp out : parse.Input}
     {defs : alloc.vec.Vec declaration.MutualDefinition} {sf : declaration.Safety}
     (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), out)) :
-    out.env.name_map = inp.env.name_map := by
+    out.env.name_map = inp.env.name_map ∧
+    out.env.compact_name_intern = inp.env.compact_name_intern := by
   obtain ⟨_, _, decls, -, -, hmd⟩ := mutual_definition_block_calls h
   unfold parse.Input.mutual_definitions at hmd
   iterate 3 obtain ⟨_, _, hmd⟩ := bind_eq_ok hmd
@@ -2084,7 +2388,8 @@ active module views (`inp.views.current = none` or `some c` with self-inclusive 
 both session (`inp.root = false`) and import-root (`inp.root = true`) inputs. -/
 theorem declare_declsClosed_full (hArc : ArcBaseGetMutLaw) {inp out : parse.Input}
     {d : declaration.Declaration} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
-    (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (henv : EnvOK inp.t inp.env ctx rows)
     (hdc : DeclsClosed inp.t inp.env) (hdep : DepClosed inp) (hlit : LiteralAdmission inp)
     (hSelfInc : ∀ c, inp.views.current = some c →
@@ -2096,35 +2401,36 @@ theorem declare_declsClosed_full (hArc : ArcBaseGetMutLaw) {inp out : parse.Inpu
   have hVFrame : checked.views = inp.views :=
     (declare_inner_views_frame (fun r t t' hh => (settle_map_err_ok hh).1) inner).1
   have hInnerFacts : DeclsClosed checked.t checked.env ∧ DepClosed checked ∧ LiteralAdmission checked ∧
-      NameTablesOK checked.env ∧ StoreOK checked.t.u.levels checked.t.scope ∧
+      NameTablesOK checked.env ∧ checked.env.compact_name_intern = none ∧
+      StoreOK checked.t.u.levels checked.t.scope ∧
       ∃ rows', EnvRows checked.env rows' := by
     rcases declare_inner_arms inner with ⟨-, rfl⟩ | ⟨-, arm⟩
-    · exact ⟨hdc, hdep, hlit, hnt, hok, rows, henv.table⟩
+    · exact ⟨hdc, hdep, hlit, hnt, hc, hok, rows, henv.table⟩
     · cases d with
       | Axiom sig uns =>
         obtain ⟨decl, hdecl, hi⟩ := arm
         obtain ⟨a, b, c⟩ := install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
           (.inl (signature_into_decl_ok hdecl).2.2.2.1) hi
-        obtain ⟨nt', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
-        exact ⟨a, b, c, nt', ok', rw'⟩
+        obtain ⟨nt', hc', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
+        exact ⟨a, b, c, nt', hc'.trans hc, ok', rw'⟩
       | Definition sig val hints safety =>
         obtain ⟨-, decl, hdecl, hi⟩ := arm
         obtain ⟨a, b, c⟩ := install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
           (.inr (.inl ⟨val, hints, (signature_into_decl_ok hdecl).2.2.2.1, rfl⟩)) hi
-        obtain ⟨nt', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
-        exact ⟨a, b, c, nt', ok', rw'⟩
+        obtain ⟨nt', hc', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
+        exact ⟨a, b, c, nt', hc'.trans hc, ok', rw'⟩
       | Theorem sig val =>
         obtain ⟨-, decl, hdecl, hi⟩ := arm
         obtain ⟨a, b, c⟩ := install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
           (.inr (.inr (signature_into_decl_ok hdecl).2.2.2.1)) hi
-        obtain ⟨nt', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
-        exact ⟨a, b, c, nt', ok', rw'⟩
+        obtain ⟨nt', hc', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
+        exact ⟨a, b, c, nt', hc'.trans hc, ok', rw'⟩
       | Opaque sig val uns =>
         obtain ⟨-, decl, hdecl, hi⟩ := arm
         obtain ⟨a, b, c⟩ := install_declsClosed hArc hnt hok hlw hinst henv hdc hdep hlit
           (.inr (.inr (signature_into_decl_ok hdecl).2.2.2.1)) hi
-        obtain ⟨nt', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
-        exact ⟨a, b, c, nt', ok', rw'⟩
+        obtain ⟨nt', hc', ok', rw'⟩ := install_tables_store_rows hArc henv.table hnt hok hlw hinst hi
+        exact ⟨a, b, c, nt', hc'.trans hc, ok', rw'⟩
       | Inductive block => exact absurd rfl (hnotInd block)
       | Quotient sig kind =>
         obtain ⟨kindStr, s, decl, inp1, -, hinto, hdecl, hq, hf⟩ := arm
@@ -2133,47 +2439,50 @@ theorem declare_declsClosed_full (hArc : ArcBaseGetMutLaw) {inp out : parse.Inpu
             alloc.string.String.Insts.CoreConvertFromShared0Str.from at hinto
           exact strOfString_stringOfStr hinto
         have hSig := signature_into_decl_ok hdecl
-        obtain ⟨a, b, c⟩ := quotient_declsClosed_anyRoot hnt hok hlw hinst henv hdc hdep hlit
+        obtain ⟨a, b, c⟩ := quotient_declsClosed_anyRoot hnt hc hok hlw hinst henv hdc hdep hlit
           hSig.2.2.2.1 ⟨kindStr, hStr⟩ ⟨hSig.2.2.2.2.1, hSig.2.2.2.2.2.1⟩ hSig.2.2.2.2.2.2.2.1 hq
         obtain ⟨a', b', c'⟩ := finish_package_facts hf a b c
-        have hNtRwQ : NameTablesOK inp1.env ∧ ∃ rows', EnvRows inp1.env rows' := by
-          obtain ⟨_, _, first, _, selected, _, atMk, _, atEq, _, ch, _, envOut,
-            -, -, route, -, family, nameMk, -, -, nameEq, -, -, -, prim, -, -, ins, ret⟩ :=
+        have hNtRwQ : NameTablesOK inp1.env ∧ inp1.env.compact_name_intern = none ∧
+            ∃ rows', EnvRows inp1.env rows' := by
+          obtain ⟨_, _, first, _, selected, _, atMk, _, atEq, _, ch, _,
+            -, -, route, -, family, nameMk, -, -, nameEq, -, -, -, prim, -, -, ins⟩ :=
             quotient_declare_calls hq
-          have st0 : NameStep inp.env first.env := by
+          have st0 : NameStep inp.env first.env ∧ first.env.compact_name_intern = none := by
             rcases route with ⟨-, rfl, -⟩ | ⟨-, hDisp⟩
-            · exact NameStep.refl hnt
-            · exact (display_name_step_and_flat hnt hDisp).1
-          have st1 : NameStep first.env selected.env := by
+            · exact ⟨NameStep.refl hnt, hc⟩
+            · obtain ⟨st, _, hc', _⟩ := display_name_step_and_flat hnt hc hDisp
+              exact ⟨st, hc'⟩
+          have st1 : NameStep first.env selected.env ∧ selected.env.compact_name_intern = none := by
             rcases family with ⟨-, -, rfl⟩ | ⟨-, hPr⟩
-            · exact NameStep.refl st0.2.2.1
-            · exact (quotient_prerequisite_step_flat st0.2.2.1 hPr).1
-          have st2 := (quotient_prerequisite_step_flat st1.2.2.1 nameMk).1
-          have st3 := (quotient_prerequisite_step_flat st2.2.2.1 nameEq).1
-          have stepC := st0.trans (st1.trans (st2.trans st3))
-          have hcEnv : ch.env = atEq.env := by rw [quotient_primitive_frame prim]
-          rw [hcEnv] at ins
-          obtain ⟨-, outRows, hN, hM, hK, hI⟩ := env_insert_rows (henv.table.kept stepC.1) ins
-          subst ret
-          exact ⟨st3.2.2.1.congr hN hM hK hI, _, outRows⟩
-        have hOkQ : StoreOK inp1.t.u.levels inp1.t.scope := by
-          obtain ⟨_, _, first, _, selected, _, atMk, _, atEq, _, ch, tV, _,
-            closed, -, route, -, family, nameMk, -, -, nameEq, -, -, -, prim, -, val, _, ret⟩ :=
-            quotient_declare_calls hq
-          have st0 : NameStep inp.env first.env ∧ first.t = inp.t := by
-            rcases route with ⟨-, rfl, -⟩ | ⟨-, hDisp⟩
-            · exact ⟨NameStep.refl hnt, rfl⟩
-            · obtain ⟨st, _, ht, _⟩ := display_name_step_and_flat hnt hDisp
-              exact ⟨st, ht⟩
-          have st1 : NameStep first.env selected.env ∧ selected = { first with env := selected.env } := by
-            rcases family with ⟨-, -, rfl⟩ | ⟨-, hPr⟩
-            · exact ⟨NameStep.refl st0.1.2.2.1, rfl⟩
-            · obtain ⟨st, _, hs⟩ := quotient_prerequisite_step_flat st0.1.2.2.1 hPr
-              exact ⟨st, hs⟩
-          obtain ⟨st2, _, hAtMk⟩ := quotient_prerequisite_step_flat st1.1.2.2.1 nameMk
-          obtain ⟨st3, _, hAtEq⟩ := quotient_prerequisite_step_flat st2.2.2.1 nameEq
+            · exact ⟨NameStep.refl st0.1.2.2.1, st0.2⟩
+            · obtain ⟨st, _, hc', _⟩ := quotient_prerequisite_step_flat st0.1.2.2.1 st0.2 hPr
+              exact ⟨st, hc'⟩
+          obtain ⟨st2, _, hc2, _⟩ := quotient_prerequisite_step_flat st1.1.2.2.1 st1.2 nameMk
+          obtain ⟨st3, _, hc3, _⟩ := quotient_prerequisite_step_flat st2.2.2.1 hc2 nameEq
           have stepC := st0.1.trans (st1.1.trans (st2.trans st3))
-          have hAtEqT : atEq.t = inp.t := by rw [hAtEq, hAtMk, st1.2]; exact st0.2
+          have hcEnv : ch.env = atEq.env := by rw [quotient_primitive_frame prim]
+          obtain ⟨insEnv, _, _, _, _, insComp⟩ := insert_decl_arc_all_frame ins
+          obtain ⟨-, outRows, hN, hM, hK, hI⟩ := env_insert_rows (henv.table.kept stepC.1) (hcEnv ▸ insEnv)
+          exact ⟨st3.2.2.1.congr hN hM hK hI, insComp.trans (hcEnv.symm ▸ hc3), _, outRows⟩
+        have hOkQ : StoreOK inp1.t.u.levels inp1.t.scope := by
+          obtain ⟨_, _, first, _, selected, _, atMk, _, atEq, _, ch, tV,
+            closed, -, route, -, family, nameMk, -, -, nameEq, -, -, -, prim, -, val, ins⟩ :=
+            quotient_declare_calls hq
+          have st0 : NameStep inp.env first.env ∧ first.env.compact_name_intern = none ∧ first.t = inp.t := by
+            rcases route with ⟨-, rfl, -⟩ | ⟨-, hDisp⟩
+            · exact ⟨NameStep.refl hnt, hc, rfl⟩
+            · obtain ⟨st, _, hc', ht, _⟩ := display_name_step_and_flat hnt hc hDisp
+              exact ⟨st, hc', ht⟩
+          have st1 : NameStep first.env selected.env ∧ selected.env.compact_name_intern = none ∧
+              selected = { first with env := selected.env } := by
+            rcases family with ⟨-, -, rfl⟩ | ⟨-, hPr⟩
+            · exact ⟨NameStep.refl st0.1.2.2.1, st0.2.1, rfl⟩
+            · obtain ⟨st, _, hc', hs⟩ := quotient_prerequisite_step_flat st0.1.2.2.1 st0.2.1 hPr
+              exact ⟨st, hc', hs⟩
+          obtain ⟨st2, _, hc2, hAtMk⟩ := quotient_prerequisite_step_flat st1.1.2.2.1 st1.2.1 nameMk
+          obtain ⟨st3, _, _, hAtEq⟩ := quotient_prerequisite_step_flat st2.2.2.1 hc2 nameEq
+          have stepC := st0.1.trans (st1.1.trans (st2.trans st3))
+          have hAtEqT : atEq.t = inp.t := by rw [hAtEq, hAtMk, st1.2.2]; exact st0.2.2
           have hrowsC : EnvRows atEq.env rows := henv.table.kept stepC.1
           obtain ⟨T, hT, -⟩ := check_closed_ok hok closed
           obtain ⟨_, okP, lwP, instP⟩ := check_primitive_grows prim
@@ -2183,66 +2492,72 @@ theorem declare_declsClosed_full (hArc : ArcBaseGetMutLaw) {inp out : parse.Inpu
               exact ⟨raw, hAtEqT.symm ▸ hraw⟩)
             (hAtEqT.symm ▸ hT)
           obtain ⟨okV, _⟩ := builtinsValidateFrame _ _ _ _ _ _ val okP lwP instP
-          subst ret
+          obtain ⟨_, _, insT, _⟩ := insert_decl_arc_all_frame ins
+          rw [insT]
           exact okV
         have hFp := finish_package_ok hf
-        exact ⟨a', b', c', hFp.2.2.1.symm ▸ hNtRwQ.1, hFp.2.1.symm ▸ hOkQ, hFp.2.2.1.symm ▸ hNtRwQ.2⟩
+        exact ⟨a', b', c', hFp.2.2.1.symm ▸ hNtRwQ.1, hFp.2.2.1.symm ▸ hNtRwQ.2.1,
+          hFp.2.1.symm ▸ hOkQ, hFp.2.2.1.symm ▸ hNtRwQ.2.2⟩
       | MutualDefinitions defs safety =>
         obtain ⟨hDcM, hLitM⟩ := mutual_definition_block_facts hnt hok henv hdc hlit arm
+        have hMutComp := (mutual_definition_block_nameMap arm).2
         obtain ⟨u, p, decls, -, hf, hmd⟩ := mutual_definition_block_calls arm
-        obtain ⟨selfE, ⟨_, _, _, _, _, hselfE⟩, hout, hE2, -, hN, hM, hK, hI, hold⟩ :=
+        obtain ⟨selfE, ⟨_, _, _, hselfE⟩, hout, hE2, -, hN, hM, hK, hI, hold⟩ :=
           mutual_definitions_ok hok henv (fun q hq => by
             obtain ⟨m, -, -, -, -, hk, -, -, hv, x, hx⟩ := forall₂_mem_in hf q hq
-            exact ⟨⟨m.hints, by rw [hk, hv]⟩, arenaCell_some_lt henv.namesWF hx⟩) hmd
+            exact ⟨⟨m.hints, by rw [hk, hv]⟩, henv.namesWF.some_lt hx⟩) hmd
         subst hselfE
         have hTM : checked.t = inp.t := by rw [hout]
         have hDepM : DepClosed checked := by
-          refine DepClosed.grow hdep hok (hTM.symm ▸ ArenaExtends.refl _) (fun n hn => ?_)
+          refine DepClosed.grow hdep hok (hTM.symm ▸ TermArenasExtend.refl _) (fun n hn => ?_)
             (by rw [hout]) (by rw [hout]) (by rw [hout])
           obtain ⟨x, hx⟩ := declared_rows henv.table hn
           exact declared_of_rows hE2.table hVFrame hn ⟨x, hold n x hx⟩
-        exact ⟨hDcM, hDepM, hLitM, hnt.congr hN hM hK hI, hTM.symm ▸ hok, _, hE2.table⟩
-  obtain ⟨hDcC, hDepC, hLitC, hNtC, hOkC, rowsC, hRowsC⟩ := hInnerFacts
+        exact ⟨hDcM, hDepM, hLitM, hnt.congr hN hM hK hI, hMutComp.trans hc, hTM.symm ▸ hok, _, hE2.table⟩
+  obtain ⟨hDcC, hDepC, hLitC, hNtC, hCompC, hOkC, rowsC, hRowsC⟩ := hInnerFacts
   rcases registration with rfl | ⟨_, _, -, -, hReg⟩
   · exact ⟨hDcC, hDepC, hLitC⟩
   · obtain ⟨hDcO, hDepO, hLitO, _⟩ :=
-      register_installed_facts hRowsC hNtC hOkC hDcC hDepC hLitC (hVFrame.symm ▸ hSelfInc) hReg
+      register_installed_facts hRowsC hNtC hCompC hOkC hDcC hDepC hLitC (hVFrame.symm ▸ hSelfInc) hReg
     exact ⟨hDcO, hDepO, hLitO⟩
 
 /-- `Input::declare` of a constant, quotient primitive, or mutual definition block preserves
 `env.name_map.flat` under both idle and active module views and on both session and import-root
 inputs. -/
 theorem declare_nameMapFlat_full {inp out : parse.Input} {d : declaration.Declaration}
-    (hnt : NameTablesOK inp.env)
+    (hnt : NameTablesOK inp.env) (hc : inp.env.compact_name_intern = none)
     (hnotInd : ∀ blk, d ≠ .Inductive blk)
     (h : declaration.Input.declare inp d = Result.ok (.Ok (), out)) :
     out.env.name_map.flat = inp.env.name_map.flat := by
   obtain ⟨checked, -, inner, registration⟩ := declare_success_calls h
-  have hInner : checked.env.name_map.flat = inp.env.name_map.flat := by
+  have hInner : checked.env.name_map.flat = inp.env.name_map.flat ∧
+      checked.env.compact_name_intern = none := by
     rcases declare_inner_arms inner with ⟨-, rfl⟩ | ⟨-, arm⟩
-    · rfl
+    · exact ⟨rfl, hc⟩
     · cases d with
       | Axiom sig uns =>
         obtain ⟨decl, -, hi⟩ := arm
-        rw [install_nameMap hi]
+        exact ⟨by rw [install_nameMap hi], (install_compact hi).trans hc⟩
       | Definition sig val hints safety =>
         obtain ⟨-, decl, -, hi⟩ := arm
-        rw [install_nameMap hi]
+        exact ⟨by rw [install_nameMap hi], (install_compact hi).trans hc⟩
       | Theorem sig val =>
         obtain ⟨-, decl, -, hi⟩ := arm
-        rw [install_nameMap hi]
+        exact ⟨by rw [install_nameMap hi], (install_compact hi).trans hc⟩
       | Opaque sig val uns =>
         obtain ⟨-, decl, -, hi⟩ := arm
-        rw [install_nameMap hi]
+        exact ⟨by rw [install_nameMap hi], (install_compact hi).trans hc⟩
       | Inductive block => exact absurd rfl (hnotInd block)
       | Quotient sig kind =>
         obtain ⟨kindStr, s, decl, inp1, -, -, -, hq, hf⟩ := arm
+        obtain ⟨hf1, hc1⟩ := quotient_nameMapFlat_anyRoot hnt hc hq
         rw [(finish_package_ok hf).2.2.1]
-        exact quotient_nameMapFlat_anyRoot hnt hq
+        exact ⟨hf1, hc1⟩
       | MutualDefinitions defs safety =>
-        rw [mutual_definition_block_nameMap arm]
+        obtain ⟨hm, hc'⟩ := mutual_definition_block_nameMap arm
+        exact ⟨by rw [hm], hc'.trans hc⟩
   rcases registration with rfl | ⟨_, _, -, -, hReg⟩
-  · exact hInner
-  · exact (register_installed_nameMapFlat hReg).trans hInner
+  · exact hInner.1
+  · exact (register_installed_nameMapFlat hInner.2 hReg).trans hInner.1
 
 end Layered.Check

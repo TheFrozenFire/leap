@@ -120,6 +120,10 @@ def parse_template_closure_monos(path: pathlib.Path) -> list[str]:
     return list(dict.fromkeys(monos))
 
 
+# A dotted Lean name; it stops before an explicit universe list (`LocalKey.{u}`).
+QUALIFIED_NAME = r"[A-Za-z0-9_\u00ab\u00bb']+(?:\.[A-Za-z0-9_\u00ab\u00bb']+)*"
+
+
 def parse_defined_names(paths: list[pathlib.Path]) -> dict[str, tuple[str, str]]:
     """Returns map: exact_qualified_name -> (kind, file_relpath).
     Comment-stripped; tracks namespace stack without bare-name aliasing."""
@@ -148,7 +152,7 @@ def parse_defined_names(paths: list[pathlib.Path]) -> dict[str, tuple[str, str]]
                 line,
             )
             if m and i + 1 < len(lines):
-                m2 = re.match(r"^\s*([A-Za-z0-9_.\u00ab\u00bb']+)", lines[i + 1])
+                m2 = re.match(rf"^\s*({QUALIFIED_NAME})", lines[i + 1])
                 if m2:
                     kind, name = m.group(1), m2.group(1)
                     qname = ".".join(ns + [name]) if ns else name
@@ -157,7 +161,7 @@ def parse_defined_names(paths: list[pathlib.Path]) -> dict[str, tuple[str, str]]
                     continue
             m = re.match(
                 r"^(?:(?:private|protected|noncomputable|unsafe|partial)\s+)*"
-                r"(axiom|opaque|def|abbrev|structure|inductive)\s+([A-Za-z0-9_.\u00ab\u00bb']+)",
+                rf"(axiom|opaque|def|abbrev|structure|inductive)\s+({QUALIFIED_NAME})",
                 line,
             )
             if m:

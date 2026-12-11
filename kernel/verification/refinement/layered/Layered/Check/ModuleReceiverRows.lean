@@ -10,7 +10,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel
 open Leap.EndStatement ModuleWire Leap.SessionTheory Leap.ModuleTheory
-open Layered.Session Layered.Terms
+open Layered.Session Layered.Terms Leap.Refinement.Terms
 
 namespace Layered.Check.ModuleCodec
 
