@@ -277,21 +277,25 @@ structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
 /-! ### 2. Relation extensions (`RepPacked`, `RepViews`, `RepM`, `RepMFailed`, `RepFrozen`) -/
 
 /-- Flat-backed `storage.Map K V` well-formedness (`storage.rs`, `storage/producer.rs`):
-when a flat backing `fa` is present, its entry base satisfies `FlatBaseOK`, its keys are distinct,
-unshadowed lookups agree with `fa.entries`, and every lookup returns. -/
+when a flat backing `fa` is present, its entry base satisfies `FlatBaseOK`, unshadowed lookups
+follow first-match semantics on `fa.entries` (matching `DISPLAY_TABLE` and `LEVEL_TABLE`
+`firstIndex` when `unique = false`, and distinct keys for `name_intern` and `decls` when
+`unique = true`), and every lookup returns. -/
 structure FlatMapOK {K V : Type} (inst : storage.PageRecord (K × V))
-    (lookup : storage.Map K V → K → Result (Option V)) (m : storage.Map K V) : Prop where
+    (lookup : storage.Map K V → K → Result (Option V)) (m : storage.Map K V)
+    (unique : Bool := false) : Prop where
   flatOK : ∀ fa, m.flat = some fa →
     FlatBaseOK inst fa.entries ∧
     ∃ entries : List (K × V),
       entries.length = fa.entries.len.val ∧
       (∀ (i : Usize) (hi : i.val < entries.length),
         storage.Base.get inst fa.entries i = .ok (some (entries[i.val]'hi))) ∧
-      (entries.map Prod.fst).Nodup ∧
-      (∀ k v, (k, v) ∈ entries →
-        KernelModel.FiniteMap.lookup m.«local».contents k = none →
-        KernelModel.FiniteMap.lookup m.removed.map.contents k = none →
-        lookup m k = .ok (some v)) ∧
+      (if unique then (entries.map Prod.fst).Nodup else True) ∧
+      (∀ (i : Nat) (hi : i < entries.length),
+        (∀ j (hj : j < i), (entries[j]'(by omega)).1 ≠ (entries[i]'hi).1) →
+        KernelModel.FiniteMap.lookup m.«local».contents (entries[i]'hi).1 = none →
+        KernelModel.FiniteMap.lookup m.removed.map.contents (entries[i]'hi).1 = none →
+        lookup m (entries[i]'hi).1 = .ok (some (entries[i]'hi).2)) ∧
       (∀ k, (∀ v, (k, v) ∉ entries) →
         KernelModel.FiniteMap.lookup m.«local».contents k = none →
         KernelModel.FiniteMap.lookup m.removed.map.contents k = none →
@@ -463,13 +467,13 @@ structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wh
   namesBase : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names.base
   nameKeysBase : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord s.env.name_keys.base
   levelMapFlat : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
-    lookupLevelMap s.t.u.map.base
+    lookupLevelMap s.t.u.map.base false
   nameMapFlat : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
-    (fun m k => lookupStrU32 m k) s.env.name_map
+    (fun m k => lookupStrU32 m k) s.env.name_map false
   nameInternFlat : FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord
-    lookupNameKeyMap s.env.name_intern
+    lookupNameKeyMap s.env.name_intern true
   declsFlat : FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
-    lookupDeclInMap s.env.decls
+    lookupDeclInMap s.env.decls true
   baseCoherence : ∃ baseImg, SingleBaseImage s baseImg ∧
     ∀ img, baseImg = some img → Layered.Check.ExtendingBaseOK s img
   ownerMapOK : OwnerMapOK s.views.owners
@@ -530,6 +534,82 @@ def InstalledArtifactMatches (s : parse.Input) (rawArt : parse.artifact.Installe
         h.val = (bootRows[r]'hr).name) ∧
     (∀ e ∈ levels, e.2 = 0 →
       ∃ l : U32, l.val = e.1 ∧ Layered.Terms.LevelClosedA (arenaCell s.t.u.levels) l)
+
+/-- `decodeArtifactTables` is monotone in its name-arena length bound (`Image/WriterRows.lean`),
+so interning names never disturbs `InstalledArtifactMatches`. -/
+theorem decodeArtifactTables_mono {n n' : Nat} {bs : List UInt8}
+    {x : List Nat × List (Nat × Nat) × List Nat × List Leap.Image.BootRow}
+    (hle : n ≤ n') (h : Leap.Image.decodeArtifactTables n bs = some x) :
+    Leap.Image.decodeArtifactTables n' bs = some x := by
+  have readIdMono : ∀ {s : List UInt8} {a : Nat} {r : List UInt8},
+      (Leap.Image.readId n).run s = some (a, r) → (Leap.Image.readId n').run s = some (a, r) := by
+    intro s a r hid
+    unfold Leap.Image.readId at hid ⊢
+    simp only [StateT.run_bind, Option.bind_eq_bind] at hid ⊢
+    cases hu : (Leap.Image.readU32).run s with
+    | none => rw [hu] at hid; cases hid
+    | some p =>
+      rw [hu] at hid ⊢
+      dsimp only at hid ⊢
+      split at hid
+      · cases hid
+      · rename_i hlt
+        have hlt' : ¬ p.1 ≥ n' := by omega
+        rw [if_neg hlt']
+        exact hid
+  have readRowMono : ∀ {s : List UInt8} {row : Leap.Image.BootRow} {r : List UInt8},
+      (Leap.Image.readRow n).run s = some (row, r) →
+      (Leap.Image.readRow n').run s = some (row, r) := by
+    intro s row r hrow
+    unfold Leap.Image.readRow at hrow ⊢
+    simp only [StateT.run_bind, Option.bind_eq_bind] at hrow ⊢
+    cases h1 : (Leap.Image.readId n).run s with
+    | none => rw [h1] at hrow; cases hrow
+    | some p1 =>
+      rw [h1] at hrow; rw [readIdMono h1]; dsimp only at hrow ⊢
+      cases h2 : (Leap.Image.readId n).run p1.2 with
+      | none => rw [h2] at hrow; cases hrow
+      | some p2 =>
+        rw [h2] at hrow; rw [readIdMono h2]; exact hrow
+  have mapMMono : ∀ (xs : List Nat) {s : List UInt8} {rows : List Leap.Image.BootRow} {r : List UInt8},
+      (xs.mapM (fun _ => Leap.Image.readRow n)).run s = some (rows, r) →
+      (xs.mapM (fun _ => Leap.Image.readRow n')).run s = some (rows, r) := by
+    intro xs
+    induction xs with
+    | nil => intro _ _ _ hm; exact hm
+    | cons _ tl ih =>
+      intro s rows r hm
+      simp only [List.mapM_cons, StateT.run_bind, Option.bind_eq_bind] at hm ⊢
+      cases hr : (Leap.Image.readRow n).run s with
+      | none => rw [hr] at hm; cases hm
+      | some p1 =>
+        rw [hr] at hm; rw [readRowMono hr]; dsimp only at hm ⊢
+        cases ht : (tl.mapM (fun _ => Leap.Image.readRow n)).run p1.2 with
+        | none => rw [ht] at hm; cases hm
+        | some p2 =>
+          rw [ht] at hm; rw [ih ht]; exact hm
+  unfold Leap.Image.decodeArtifactTables at h ⊢
+  simp only [StateT.run_bind, Option.bind_eq_bind] at h ⊢
+  cases h1 : (Leap.Image.readU32Table).run bs with
+  | none => rw [h1] at h; cases h
+  | some p1 =>
+    rw [h1] at h ⊢; dsimp only at h ⊢
+    cases h2 : (Leap.Image.readLevelTable).run p1.2 with
+    | none => rw [h2] at h; cases h
+    | some p2 =>
+      rw [h2] at h ⊢; dsimp only at h ⊢
+      cases h3 : (Leap.Image.readU32Table).run p2.2 with
+      | none => rw [h3] at h; cases h
+      | some p3 =>
+        rw [h3] at h ⊢; dsimp only at h ⊢
+        cases h4 : (Leap.Image.readCount 44).run p3.2 with
+        | none => rw [h4] at h; cases h
+        | some p4 =>
+          rw [h4] at h ⊢; dsimp only at h ⊢
+          cases h5 : ((List.range p4.1).mapM (fun _ => Leap.Image.readRow n)).run p4.2 with
+          | none => rw [h5] at h; cases h
+          | some p5 =>
+            rw [h5] at h; rw [mapMMono _ h5]; exact h
 
 /-- Full view-layer simulation invariant replacing `ViewsIdle` (`stateful-layer-m6.md` §5.1):
 ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
@@ -863,19 +943,19 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
   nameKeys : BaseMatchesArena env.NameKey.Insts.Leap_kernelStoragePageRecord
     fr.name_keys s₀.env.name_keys
   levelMap : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
-    lookupLevelMap fr.level_map ∧
+    lookupLevelMap fr.level_map false ∧
     ∀ u id, lookupLevelMap fr.level_map u = .ok (some id) →
       id.val < fr.levels.len.val ∧
       storage.Base.get level_ast.Univ.Insts.Leap_kernelStoragePageRecord fr.levels
         ⟨BitVec.ofNat System.Platform.numBits id.val⟩ = .ok (some u)
   nameMap : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
-    lookupStrU32 fr.name_map ∧
+    lookupStrU32 fr.name_map false ∧
     ∀ nm, lookupStrU32 fr.name_map nm = lookupStrU32 s₀.env.name_map nm
   nameIntern : FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord
-    lookupNameKeyMap fr.name_intern ∧
+    lookupNameKeyMap fr.name_intern true ∧
     ∀ nk, lookupNameKeyMap fr.name_intern nk = lookupNameKeyMap s₀.env.name_intern nk
   declsMatch : ∃ rows : U32 → Option env.Decl,
-    FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap fr.decls ∧
+    FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap fr.decls true ∧
     (∀ n, lookupDeclInMap fr.decls n = .ok (rows n)) ∧
     (∀ n, lookupDeclInMap fr.decls n = lookupDeclInMap s₀.env.decls n) ∧
     fr.decls.len = s₀.env.decls.len ∧
@@ -887,7 +967,6 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
     OwnerMapOK fr.views.owners
   viewsShared : parse.views.ModuleViews.share fr.views = .ok fr.views
   undoClear :
-    fr.level_map.undo = none ∧
     fr.name_map.undo = none ∧
     fr.name_intern.undo = none ∧
     fr.decls.undo = none ∧
@@ -930,12 +1009,13 @@ def SessionViewsDefault (s : parse.Input) : Prop :=
   s.root = false ∧
   parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok s.views
 
-/-- A mark-free single-process `Rep` state with default session views (such as after `Input::new`)
-embeds into `RepM` at a viewless, artifact-free `KM`. -/
+/-- A mark-free single-process `Rep` state with default session views and valid hint chains
+(such as after `Input::new`) embeds into `RepM` at a viewless, artifact-free `KM`. -/
 theorem rep_to_repM {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hmarks : k.marks = [] ∧ g.marks = [])
-    (hviews : SessionViewsDefault s) :
+    (hviews : SessionViewsDefault s)
+    (hhints : Layered.Check.HintChainsOK s.t.scope) :
     ∃ km : Model.KM, km.toK = k ∧ km.isRoot = false ∧ km.view = none ∧
       km.artifacts = [] ∧ km.masked = [] ∧ RepM s km g ctr := by
   sorry
@@ -2892,28 +2972,28 @@ private theorem renewMapImage {K V : Type} (H : core.hash.Hash K) (E : core.cmp.
 private theorem renewMap {K V : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K)
     (S : storage.StableHash K) (Hq : core.hash.Hash K) (Eq : core.cmp.Eq K)
     (Sq : storage.StableHash K) (B : core.borrow.Borrow K K) (R : storage.PageRecord (K × V))
-    {m m' : storage.Map K V}
-    (valid : FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m)
+    {m m' : storage.Map K V} {unique : Bool}
+    (valid : FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m unique)
     (call : storage.Map.renew_pages H E S m = .ok m') :
-    FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m' ∧
+    FlatMapOK R (storage.Map.get H E S Hq Eq Sq B R) m' unique ∧
       (∀ q, storage.Map.get H E S Hq Eq Sq B R m' q =
         storage.Map.get H E S Hq Eq Sq B R m q) ∧
       m'.undo = m.undo ∧ m'.len = m.len := by
   rcases renewMapShape H E S call with rfl | ⟨flat, entries, hflat, renewed, rfl⟩
   · exact ⟨valid, fun _ => rfl, rfl, rfl⟩
-  obtain ⟨base, xs, n, read, unique, unshadowed, absent⟩ := valid.flatOK flat hflat
+  obtain ⟨base, xs, n, read, uniq, unshadowed, absent⟩ := valid.flatOK flat hflat
   obtain ⟨base', len, read'⟩ := renewBase base renewed
   have get := getAfterEntryChange H E S Hq Eq Sq B R hflat read'
   refine ⟨⟨?_, fun q => by rw [get]; exact valid.total q⟩, get, rfl, rfl⟩
   intro next found
   cases Option.some.inj found
-  refine ⟨base', xs, n.trans (congrArg UScalar.val len).symm, ?_, unique, ?_, ?_⟩
+  refine ⟨base', xs, n.trans (congrArg UScalar.val len).symm, ?_, uniq, ?_, ?_⟩
   · intro i hi
     rw [read']
     exact read i hi
-  · intro k v hmem hl hr
+  · intro i hi hfirst hl hr
     rw [get]
-    exact unshadowed k v hmem hl hr
+    exact unshadowed i hi hfirst hl hr
   · intro k hnot hl hr
     rw [get]
     exact absent k hnot hl hr
@@ -2945,7 +3025,7 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
   obtain ⟨freeBounds, free, stored⟩ := bind_eq_ok stored
   cases Result.ok_injective stored
   have renewLevels := renewBase hfr.levels.1 lev
-  obtain ⟨mapLevel, readLevel, lmUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.levelMap.1 lm
+  obtain ⟨mapLevel, readLevel, _, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.levelMap.1 lm
   obtain ⟨mapName, readName, nmapUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameMap.1 nmap
   obtain ⟨mapIntern, readIntern, niUndo, _⟩ := renewMap _ _ _ _ _ _ _ _ hfr.nameIntern.1 ni
   obtain ⟨rows, flatDecls, declReads, declSame, declLen, tail⟩ := hfr.declsMatch
@@ -2968,9 +3048,9 @@ theorem frozen_renew_pages_eq {fr fr' : snapshot.thaw.Frozen} {k : Model.FrozenK
     nameMap := ⟨mapName, ?_⟩
     nameIntern := ⟨mapIntern, ?_⟩
     declsMatch := ⟨rows, mapDecls, ?_, ?_, declLen'.trans declLen, tail⟩
-    undoClear := ⟨lmUndo.trans hfr.undoClear.1, nmapUndo.trans hfr.undoClear.2.1,
-      niUndo.trans hfr.undoClear.2.2.1, declUndo.trans hfr.undoClear.2.2.2.1,
-      hfr.undoClear.2.2.2.2⟩
+    undoClear := ⟨nmapUndo.trans hfr.undoClear.1,
+      niUndo.trans hfr.undoClear.2.1, declUndo.trans hfr.undoClear.2.2.1,
+      hfr.undoClear.2.2.2⟩
     baseCoherence := ⟨baseImg,
       ⟨renewBaseImage hP p, renewBaseImage hE e, renewBaseImage hLA l, renewBaseImage hWM w,
        renewBaseImage hN nat, renewBaseImage hS str, renewBaseImage hFB free,
@@ -3092,7 +3172,8 @@ structure ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) (bootstrap :
     Leap.Image.decodeProjection baseFmt (Leap.Image.bytesOf all) = some baseV ∧
     Leap.Image.DerivedAgree baseFmt (Leap.Image.bytesOf all) baseV ∧
     Layered.Check.EncoderTablesOK (Leap.Image.bytesOf all) baseDir baseV ∧
-    Leap.Image.WriterRowsWith s₀ baseV.rows.registry baseV.rows
+    Leap.Image.WriterRowsWith s₀ baseV.rows.registry baseV.rows ∧
+    Layered.Check.WriterSectionsAgree s₀ (Leap.Image.bytesOf all) baseDir bootstrap
   bootstrapEq : ∃ bs, flat.Image.bootstrap img = .ok bs ∧ bytesOfU8List bs.val = bootstrap
 
 /-- Bootstrap registry encoder (`parse.artifact.io.bootstrap.encode_bootstrap_registry`):
@@ -3323,6 +3404,7 @@ into a fresh `parse.Input` satisfying `RepPacked s' g₀.rows`, `TermsCellsEq`, 
 `s'.transaction_failed = false`, `s'.transaction = none`, and `s'.jobs.val = []`. -/
 theorem from_image_sim (w64 : System.Platform.numBits = 64)
     (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
+    (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
     {img : alloc.sync.Arc flat.Image} {s₀ s' : parse.Input}
     {k₀ : Model.KM} {g₀ : RepGhost} {ctr₀ : Nat} {bootstrap : List UInt8}
     {threads : NonZeroUsize}
@@ -3341,6 +3423,7 @@ sections and toolchain against the encoded bootstrap registry, and restores
 `RepM s' (k₀.loadBootstrap isRoot) g' 0`. -/
 theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
+    (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
     (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
     {s₀ s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost}
     {ctr₀ : Nat} {backing : Backing}
