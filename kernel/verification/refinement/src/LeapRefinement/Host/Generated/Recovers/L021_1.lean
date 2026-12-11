@@ -2,7 +2,6 @@
 module
 
 public import LeapRefinement.Host.Generated.Bodies.L021_1
-public import LeapRefinement.Host.Generated.Recovers.L000_3
 public import LeapRefinement.Host.Generated.Recovers.L001_0
 public import LeapRefinement.Host.Generated.Recovers.L001_1
 public import LeapRefinement.Host.Generated.Recovers.L001_3

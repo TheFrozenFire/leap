@@ -5,6 +5,7 @@ public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Generated.Bodies.L000_0
 public import LeapRefinement.Host.Generated.Bodies.L000_2
+public import LeapRefinement.Host.Generated.Bodies.L000_3
 public import LeapRefinement.Host.Generated.Bodies.L000_4
 public import LeapRefinement.Host.Generated.Bodies.L000_9
 public import LeapRefinement.Host.Generated.Bodies.L001_1

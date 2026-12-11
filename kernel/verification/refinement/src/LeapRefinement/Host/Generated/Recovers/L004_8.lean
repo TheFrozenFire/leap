@@ -4,7 +4,6 @@ module
 public import LeapRefinement.Host.Generated.Bodies.L004_8
 public import LeapRefinement.Host.Generated.Recovers.L003_7
 public import LeapRefinement.Host.Generated.Recovers.L003_8
-public import LeapRefinement.Host.Generated.Recovers.L003_9
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.DeriveBodies
 meta import LeapRefinement.Host.ReadCheck
