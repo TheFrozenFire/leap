@@ -4265,59 +4265,6 @@ structure ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) (bootstrap :
     Layered.Check.WriterSectionsAgree s₀ (Leap.Image.bytesOf all) baseDir bootstrap
   bootstrapEq : ∃ bs, flat.Image.bootstrap img = .ok bs ∧ bytesOfU8List bs.val = bootstrap
 
-/-- Bootstrap registry encoder (`parse.artifact.io.bootstrap.encode_bootstrap_registry`):
-serializes `s`'s quiescent module views and artifact registry for `(sections, toolchain)` without
-mutating `s`, establishing `Model.NoUnowned k ∧ Model.SectionsMatch k secs tc`. -/
-theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
-    {reg : alloc.vec.Vec Std.U8}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
-    (hcall : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg)) :
-    Model.NoUnowned k ∧
-    Model.SectionsMatch k
-      (rawSecs.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2))
-      (digestOfArray rawTc) := by
-  sorry
-
-/-- Snapshot writer (`Layered.Check.encodeReply r` on `ByteBuf`, `stateful-layer-m6.md` §5.2 I), on the one
-call the kernel makes (`snapshot::write_bootstrap`): universally quantified over every 10-bit `PtrEqReplies`
-record `r`, the registry `encode_bootstrap_registry` returns, encoded at `BOOTSTRAP_SOURCE` from a quiescent
-`RepM` input by either the fresh or the extending path, is such that any `flat.Image.load` over a `Backing`
-exposing `buf.bytes` satisfies `ImageEncodesInput img s (bytesOfU8List reg.val)`. -/
-theorem snapshot_encode_sim (w64 : System.Platform.numBits = 64)
-    (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
-    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
-    {reg : alloc.vec.Vec Std.U8}
-    {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
-    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
-    (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
-    ∀ (backing : Backing) (img : flat.Image),
-      BackingBytes backing buf.bytes →
-      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
-      ImageEncodesInput img s (bytesOfU8List reg.val) := by
-  sorry
-
-/-- Source corollary of `snapshot_encode_sim` for `snapshot.encode.encode` via
-`Layered.Check.encode_eq_some_reply`. -/
-theorem snapshot_encode_sim_source (w64 : System.Platform.numBits = 64)
-    (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
-    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
-    {reg : alloc.vec.Vec Std.U8} {ioErr : core.io.error.Error} {buf : ByteBuf}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
-    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
-    (hcall : snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
-    ∀ (backing : Backing) (img : flat.Image),
-      BackingBytes backing buf.bytes →
-      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
-      ImageEncodesInput img s (bytesOfU8List reg.val) := by
-  obtain ⟨r, hr⟩ := Layered.Check.encode_eq_some_reply _ _ _ _ _ _ _ hcall
-  exact snapshot_encode_sim w64 hkey hsort hrep hinv hq hreg hr
-
 /-- The bytes a `ByteBuf` holds, as the file-sink model of `Image/Writer.lean` sees them. -/
 def ByteBuf.sink (b : ByteBuf) : FileSink := ⟨b.bytes.map u8OfUInt8, b.pos⟩
 
@@ -4950,6 +4897,43 @@ private def registryEncoded :
   | .inl _ | .inr (.Ok _) => True
   | .inr (.Err _) => False
 
+private theorem u8_list_zip_eq_mod : ∀ (xs ys : List U8), xs.length = ys.length →
+    List.allM (fun (x, y) => core.cmp.PartialEqU8.eq x y) (List.zip xs ys) =
+      Result.ok (decide (xs = ys))
+  | [], [], _ => rfl
+  | x :: xs, y :: ys, hlen => by
+    simp only [List.zip_cons_cons, List.allM]
+    have htl := u8_list_zip_eq_mod xs ys (by simpa using hlen)
+    by_cases hxy : x = y
+    · subst hxy
+      have heq : liftFun2 core.cmp.impls.PartialEqU8.eq x x = Result.ok true := by
+        simp [liftFun2, core.cmp.impls.PartialEqU8.eq]
+      rw [heq]; simp only [bind_tc_ok]; simpa using htl
+    · have hne : liftFun2 core.cmp.impls.PartialEqU8.eq x y = Result.ok false := by
+        simp [liftFun2, core.cmp.impls.PartialEqU8.eq, hxy]
+      rw [hne]; simp only [bind_tc_ok]; simp [hxy]; rfl
+
+private theorem u8_array_ne_false {n : Usize} {a b : Array U8 n}
+    (h : core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a b = Result.ok false) :
+    a = b := by
+  unfold core.array.equality.PartialEqArray.ne core.array.equality.PartialEqArray.eq at h
+  have hlen : a.val.length = b.val.length := a.property.trans b.property.symm
+  simp only [hlen, ↓reduceIte] at h
+  have compare :
+      (fun p : U8 × U8 => match p with
+        | (x, y) => do
+          let different ← core.cmp.PartialEqU8.ne x y
+          Result.ok (decide (different ≠ true))) =
+      (fun (x, y) => core.cmp.PartialEqU8.eq x y) := by
+    funext p
+    rcases p with ⟨x, y⟩
+    by_cases same : x = y <;> simp [liftFun2, core.cmp.impls.PartialEqU8.eq, same]
+  rw [compare, u8_list_zip_eq_mod _ _ hlen] at h
+  have htrue : decide (a.val = b.val) = true := by
+    cases hd : decide (a.val = b.val) <;> simp [hd] at h
+    rfl
+  exact Std.Array.ext _ _ (of_decide_eq_true htrue)
+
 private theorem identitiesReadArtifacts
     (sections : Slice (U32 × Array U8 32#usize)) :
     ∀ (iter : core.slice.iter.Iter (U32 × Array U8 32#usize)) (s : parse.Input)
@@ -4957,7 +4941,9 @@ private theorem identitiesReadArtifacts
       parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0 sections iter s toolchain writer magic =
         .ok output →
       registryEncoded output →
-      ∀ p ∈ sliceRest iter, ∃ installed, lookupArtifactMap s.views.artifacts p.1 = .ok (some installed) := by
+      ∀ p ∈ sliceRest iter,
+        ∃ installed, lookupArtifactMap s.views.artifacts p.1 = .ok (some installed) ∧
+          installed.hash = p.2 ∧ installed.toolchain = toolchain := by
   partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
   intro loop ih iter s toolchain writer magic output call good p member
   beta_reduce at call
@@ -4979,29 +4965,31 @@ private theorem identitiesReadArtifacts
         simp only [core.option.Option.expect, ofOption] at found
         cases Result.ok_injective found
         exact get
-    rcases List.mem_cons.mp member with rfl | old
-    · exact ⟨installed, lookup⟩
-    · simp only [lift, alloc.sync.Arc.deref, bind_ok] at call
-      obtain ⟨hashDiff, _, call⟩ := bind_eq_ok call
-      cases hashDiff with
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at call
+    obtain ⟨hashDiff, hhashDiff, call⟩ := bind_eq_ok call
+    cases hashDiff with
+    | true =>
+      simp only [↓reduceIte, bind_ok] at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      exact False.elim good
+    | false =>
+      have hhashEq : installed.hash = q.2 := u8_array_ne_false hhashDiff
+      simp only [Bool.false_eq_true, ↓reduceIte] at call
+      obtain ⟨_, checked, call⟩ := bind_eq_ok call
+      obtain ⟨tcDiff, htcDiff, checked⟩ := bind_eq_ok checked
+      cases tcDiff with
       | true =>
-        simp only [↓reduceIte, bind_ok] at call
+        simp only [↓reduceIte] at checked
+        cases Result.ok_injective checked
         obtain ⟨_, _, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
         exact False.elim good
       | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at call
-        obtain ⟨_, checked, call⟩ := bind_eq_ok call
-        obtain ⟨tcDiff, _, checked⟩ := bind_eq_ok checked
-        cases tcDiff with
-        | true =>
-          simp only [↓reduceIte] at checked
-          cases Result.ok_injective checked
-          obtain ⟨_, _, call⟩ := bind_eq_ok call
-          cases Result.ok_injective call
-          exact False.elim good
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at checked
+        have htcEq : installed.toolchain = toolchain := u8_array_ne_false htcDiff
+        rcases List.mem_cons.mp member with rfl | old
+        · exact ⟨installed, lookup, hhashEq, htcEq⟩
+        · simp only [Bool.false_eq_true, ↓reduceIte] at checked
           iterate 3 obtain ⟨_, _, checked⟩ := bind_eq_ok checked
           obtain ⟨byte, _, checked⟩ := bind_eq_ok checked
           cases Result.ok_injective checked
@@ -5010,7 +4998,9 @@ private theorem identitiesReadArtifacts
 private theorem bootstrapSectionArtifacts {s : parse.Input}
     {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize} {reg : alloc.vec.Vec U8}
     (call : parse.artifact.io.bootstrap.encode_bootstrap_registry s sections toolchain = .ok (.Ok reg)) :
-    ∀ p ∈ sections.val, ∃ installed, lookupArtifactMap s.views.artifacts p.1 = .ok (some installed) := by
+    ∀ p ∈ sections.val,
+      ∃ installed, lookupArtifactMap s.views.artifacts p.1 = .ok (some installed) ∧
+        installed.hash = p.2 ∧ installed.toolchain = toolchain := by
   have layout := bootstrapLayoutAccepted call
   unfold parse.artifact.io.bootstrap.encode_bootstrap_registry at call
   rw [layout, bind_ok] at call
@@ -5144,7 +5134,7 @@ private theorem registryCoversModules {s : parse.Input} {k : Model.KM} {g : RepG
   have subset : ids ⊆ k.artifacts.map Prod.fst := by
     intro idx mem
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp mem
-    obtain ⟨inst, read⟩ := bootstrapSectionArtifacts call p hp
+    obtain ⟨inst, read, _, _⟩ := bootstrapSectionArtifacts call p hp
     obtain ⟨art, ha, _⟩ := artifactOfLookup hrep.views read
     obtain ⟨ts, hm⟩ := Model.KM.artifactOf_some ha
     exact List.mem_map.mpr ⟨(_, ts, art), hm, rfl⟩
@@ -5208,7 +5198,7 @@ theorem repM_bootstrap_views {s : parse.Input} {k : Model.KM} {g : RepGhost} {ct
       ∃ inst art, lookupArtifactMap s.views.artifacts (rawSecs.val[i]'hi).1 = .ok (some inst) ∧
         k.artifactOf (UInt32.ofNat (rawSecs.val[i]'hi).1.val) = some art ∧
         InstalledArtifactMatches s inst art := by
-    obtain ⟨inst, read⟩ := sectionsRead _ (List.getElem_mem hi)
+    obtain ⟨inst, read, _, _⟩ := sectionsRead _ (List.getElem_mem hi)
     obtain ⟨art, found, coupled⟩ := artifactOfLookup hrep.views read
     exact ⟨inst, art, read, found, coupled⟩
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
@@ -5570,6 +5560,100 @@ theorem bootstrap_encode_sim_of_decodes (w64 : System.Platform.numBits = 64)
     loadedBootstrapBytes image sections.bootstrap⟩
   rw [rows.registry]
   exact rows
+
+/-- Bootstrap registry encoder (`parse.artifact.io.bootstrap.encode_bootstrap_registry`):
+serializes `s`'s quiescent module views and artifact registry for `(sections, toolchain)` without
+mutating `s`, establishing `Model.NoUnowned k ∧ Model.SectionsMatch k secs tc`. -/
+theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
+    {reg : alloc.vec.Vec Std.U8}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
+    (hcall : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg)) :
+    Model.NoUnowned k ∧
+    Model.SectionsMatch k
+      (rawSecs.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2))
+      (digestOfArray rawTc) := by
+  have _ := hq
+  obtain ⟨owned, _, ordinals⟩ := bootstrapSectionOrdinals (bootstrapLayoutAccepted hcall)
+  have noUnowned := hrep.views.ownersMatch.1.mp owned
+  have sectionsRead := bootstrapSectionArtifacts hcall
+  have hnodup : ((rawSecs.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)).map Prod.fst).Nodup := by
+    rw [List.map_map]
+    apply List.nodup_iff_injective_get.mpr
+    intro i j eq
+    have hi : i.val < rawSecs.val.length := by simpa using i.isLt
+    have hj : j.val < rawSecs.val.length := by simpa using j.isLt
+    have same : (rawSecs.val[i.val]'hi).1 = (rawSecs.val[j.val]'hj).1 := by
+      apply artifactKey_injective
+      simpa only [Function.comp_apply, List.get_eq_getElem, List.getElem_map] using eq
+    obtain ⟨oi, ohi, vi⟩ := ordinals i.val _ (List.getElem?_eq_getElem hi)
+    obtain ⟨oj, ohj, vj⟩ := ordinals j.val _ (List.getElem?_eq_getElem hj)
+    rw [same] at ohi
+    have oEq := Option.some.inj (Result.ok_injective (ohi.symm.trans ohj))
+    apply Fin.ext
+    rw [← vi, ← vj, oEq]
+  have hfwd : ∀ p ∈ rawSecs.val.map (fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)),
+      ∃ art, k.artifactOf p.1 = some art ∧ art.hash = p.2 ∧ art.toolchain = digestOfArray rawTc := by
+    intro p hp
+    obtain ⟨q, hqMem, rfl⟩ := List.mem_map.mp hp
+    obtain ⟨inst, read, hhash, htc⟩ := sectionsRead q hqMem
+    obtain ⟨art, found, coupled⟩ := artifactOfLookup hrep.views read
+    exact ⟨art, found, by rw [← coupled.2.1, hhash], by rw [← coupled.2.2.1, htc]⟩
+  have hbwd : ∀ a ∈ k.artifacts,
+      (a.1, a.2.2.hash) ∈ rawSecs.val.map (fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) := by
+    intro a ha
+    have hfind : k.artifactOf a.1 = some a.2.2 :=
+      Model.KM.artifactOf_of_mem hinv.artifactsNodup.1 ha
+    obtain ⟨ord, hord, hid⟩ := registryCoversModules hrep hinv hcall a.1 (by simp [hfind])
+    let q := rawSecs.val[ord]'hord
+    have hqMem : q ∈ rawSecs.val := List.getElem_mem hord
+    obtain ⟨inst, read, hhash, _⟩ := sectionsRead q hqMem
+    obtain ⟨art, found, coupled⟩ := artifactOfLookup hrep.views read
+    have hartEq : art = a.2.2 := Option.some.inj (by rw [← hid] at hfind; exact found.symm.trans hfind)
+    subst hartEq
+    refine List.mem_map.mpr ⟨q, hqMem, ?_⟩
+    exact Prod.ext hid (by rw [← hhash, coupled.2.1])
+  exact ⟨noUnowned, hnodup, hfwd, hbwd⟩
+
+/-- Snapshot writer (`Layered.Check.encodeReply r` on `ByteBuf`, `stateful-layer-m6.md` §5.2 I), on the one
+call the kernel makes (`snapshot::write_bootstrap`): universally quantified over every 10-bit `PtrEqReplies`
+record `r`, the registry `encode_bootstrap_registry` returns, encoded at `BOOTSTRAP_SOURCE` from a quiescent
+`RepM` input by either the fresh or the extending path, is such that any `flat.Image.load` over a `Backing`
+exposing `buf.bytes` satisfies `ImageEncodesInput img s (bytesOfU8List reg.val)`. -/
+theorem snapshot_encode_sim (w64 : System.Platform.numBits = 64)
+    (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
+    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
+    {reg : alloc.vec.Vec Std.U8}
+    {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
+    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
+    (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
+    ∀ (backing : Backing) (img : flat.Image),
+      BackingBytes backing buf.bytes →
+      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
+      ImageEncodesInput img s (bytesOfU8List reg.val) :=
+  bootstrap_encode_sim_of_decodes w64 hkey hsort Layered.Check.writeBootstrapDecodes_proved
+    hrep hinv hq hreg hcall
+
+/-- Source corollary of `snapshot_encode_sim` for `snapshot.encode.encode` via
+`Layered.Check.encode_eq_some_reply`. -/
+theorem snapshot_encode_sim_source (w64 : System.Platform.numBits = 64)
+    (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
+    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
+    {reg : alloc.vec.Vec Std.U8} {ioErr : core.io.error.Error} {buf : ByteBuf}
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
+    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
+    (hcall : snapshot.encode.encode (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
+      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf)) :
+    ∀ (backing : Backing) (img : flat.Image),
+      BackingBytes backing buf.bytes →
+      flat.Image.load backing snapshot.BOOTSTRAP_SOURCE = .ok (.Ok img) →
+      ImageEncodesInput img s (bytesOfU8List reg.val) := by
+  obtain ⟨r, hr⟩ := Layered.Check.encode_eq_some_reply _ _ _ _ _ _ _ hcall
+  exact snapshot_encode_sim w64 hkey hsort hrep hinv hq hreg hr
 
 end
 
