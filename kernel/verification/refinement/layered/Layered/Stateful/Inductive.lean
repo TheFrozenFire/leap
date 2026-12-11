@@ -3081,7 +3081,7 @@ theorem inductive_add_typed_body_err {reply : env.Environment → DeclMapReply}
     (hrun : addTypedReply reply s block = .ok (.Err err, s')) :
     IndFailCore s k g ctr s' := by
   rcases add_typed_reply_lower hrep hrun with ⟨err', -, hcore⟩ | ⟨s₁, inds, ctors, header, b, hext, hrep₁, hwf, hhdr,
-      -, -, -, hcb⟩
+      -, -, hcb⟩
   · exact hcore
   · exact (inductive_check_block_body_frame (IndFailCore.of_rep_extend hext hrep₁) hwf hhdr hreply hcb).2
 
