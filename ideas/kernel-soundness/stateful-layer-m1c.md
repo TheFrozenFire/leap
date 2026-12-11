@@ -1579,7 +1579,7 @@ theorem axMapCtx_noSelfCtorRecr {ζ₀ : Sigs} {ι : IndSig} {ℓ₀ k : Nat}
     {ℓ a b : Nat} (Δ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ a b) :
     (axMapCtx (.step .refl) target Δ).Forall fun _ t => t.NoSelfCtorRecr := ...   -- induction on `Δ`
 
--- Two 1-line `NoSelfCtorRecr` companions (not yet in `Metalean`; `NoSelfCtorRecr.rename` is at `M/Syntax/Expr.lean:948`):
+-- Both transport lemmas are in theory/Model/Inductive/AxInst.lean.
 theorem Expr.NoSelfCtorRecr.map_step {ζ : Sigs} {ι : IndSig} {ℓ n : Nat} (e : Expr ζ ℓ n) :
     (e.map (.step (sig := .inductive ι) .refl)).NoSelfCtorRecr := ...   -- 1-line induction on `e` (every head is `.there _`)
 
