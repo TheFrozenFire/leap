@@ -161,6 +161,69 @@ theorem parse.views.Input.visible_constant_src {self : parse.Input} {n : U32} {o
     rw [hg', bind_ok]
     exact (body_lift_ok h).1
 
+/-- A returning pure run of `Input::repeated` gives the source equation. -/
+theorem parse.views.Input.repeated_src {self : parse.Input} {n : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool}
+    (hfm1 : ∀ fm, self.views.copies.flat = some fm →
+      FlatBaseOK Kernel.PairU32VecU32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hfm2 : ∀ fm, self.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.repeated self n).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.repeated self n).entry q = ok (r, rest)) :
+    parse.views.Input.repeated self n = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.repeated.eq_body] at h
+  unfold parse.views.Input.repeated
+  obtain ⟨b, mid, hg, h⟩ := body_bind_ok h
+  have hg' := Leap.Host.Accessors.mapContainsKey_U32_Vec_EqU32_Blanket_PairU32VecU32 hfm1 hq hg
+  rw [hg', bind_ok]
+  by_cases hb : b = true
+  · replace h := (body_dite_pos hb).symm.trans h
+    simp only [hb, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hb).symm.trans h
+    simp only [hb, ↓reduceIte, Bool.false_eq_true]
+    obtain ⟨u, hu⟩ := body_prefix _ _ hg
+    have hq2 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+    obtain ⟨o, mid2, hg2, h⟩ := body_bind_ok h
+    have hg2' := Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 hfm2 hq2 hg2
+    unfold storage.Map.contains_key
+    rw [hg2', bind_ok]
+    exact (body_lift_ok h).1
+
+/-- A returning pure run of `Input::is_current_view_copy` gives the source equation. -/
+theorem parse.views.Input.is_current_view_copy_src {self : parse.Input} {copy : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hfm : ∀ fm, self.views.minted.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hfm2 : ∀ fm, self.views.copy_of.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.is_current_view_copy self copy).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.is_current_view_copy self copy).entry q = ok (r, rest)) :
+    parse.views.Input.is_current_view_copy self copy = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.is_current_view_copy.eq_body] at h
+  unfold parse.views.Input.is_current_view_copy
+  obtain ⟨b, mid, hg, h⟩ := body_bind_ok h
+  have hg' := Leap.Host.Accessors.mapContainsKey_U32_EqU32_Blanket_PairU32U32 hfm hq hg
+  rw [hg', bind_ok]
+  by_cases hb : b = true
+  · replace h := (body_dite_pos hb).symm.trans h
+    simp only [hb, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hb).symm.trans h
+    simp only [hb, ↓reduceIte, Bool.false_eq_true]
+    obtain ⟨u, hu⟩ := body_prefix _ _ hg
+    have hq2 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+    obtain ⟨o, mid2, hg2, h⟩ := body_bind_ok h
+    have hg2' := Leap.Host.Accessors.mapContainsKey_U32_EqU32_Blanket_PairU32U32 hfm2 hq2 hg2
+    rw [hg2', bind_ok]
+    exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
