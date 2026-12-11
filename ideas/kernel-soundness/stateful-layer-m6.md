@@ -1282,41 +1282,44 @@ For local wire and placement facts, use the hypotheses supplied by the actual wr
 
 ---
 
-## 6. Resolution of W2's findings A–C
+## 6. Three properties the design has by construction
 
-The three gaps an audit found in the earlier module statement do not arise here:
-
-| Finding | Old batch-2b failure | Resolution in Milestone 6 |
-|---|---|---|
-| **A:** Imported `.name`/`.level`/`.term` wire refs (`slot ≠ SELF_SLOT`) unconstrained | Arbitrary external section could swap imported name/level/term slots. | Closed by writer theorem `writer_tables_self_only`: `Encoder::{name,level,term}` (`arena.rs:136-259`) emit only `SELF_SLOT`. R is stated only for writer-shaped sections. *(Optional cleanup: refuse `slot ≠ SELF_SLOT` on non-decl tables in `arena::resolve`.)* |
-| **B:** External leaf premises omitted intermediate-prefix `Inv`, `CutWF`, `qualifiedReplay`, `RecursorCtorInj`, `OrgInj` | Hand-written leaf premises missed invariants of `ModuleTheory.Inv`. | Dissolved by zero-external-root DAG induction: every dependency comes from an earlier run whose full `KM.Inv` holds at every prefix; no physical cuts or virtual epochs exist. |
-| **C:** `S.slot` not required injective on used wire addresses | Cell-level `Reloc` failed if two wire refs aliased one source slot. | Closed by `Encodes` + `OwnersBijective` + R's duplicate check (`decls.rs:350`): local tables decode directly to trees (`SELF_SLOT`), and Lemma D builds one injective `φ : Renaming` from the writer's and receiver's distinct row namings. |
+| Property | How it holds |
+|---|---|
+| Imported name, level and term references cannot be swapped. | A writer's tables refer to its own section only: `Encoder::{name, level, term}` (`arena.rs:136-259`) emit `SELF_SLOT` and nothing else (`writer_tables_self_only`), and the receiver's theorem R is stated for sections a writer produced. |
+| Every dependency carries its full invariant. | The multi-process induction takes each dependency from an earlier run, where `KM.Inv` holds at every prefix. No premise about an imported prefix is listed by hand. |
+| Distinct wire addresses name distinct rows. | `Encodes`, `OwnersBijective` and the reader's duplicate check (`decls.rs:350`): local tables decode directly to trees, and Lemma D builds one injective `φ : Renaming` from the writer's and the receiver's row namings. |
 
 ---
 
-## 7. Measured reuse inventory (`origin/kernel-module-theorem`, `b886f5659c`, 0 `sorry`)
+## 7. Where the module and snapshot work lives in Lean
 
-| Component on `b886f5659c` | Measured size | Disposition in Milestone 6 |
+Paths are under `kernel/verification/refinement/`.
+
+| Part | Lean | Section |
 |---|---|---|
-| `EndStatement/ModuleWire.lean` | 1 file, 384 lines | **Direct reuse** at `theory/Model/Module/Wire.lean` (namespace `Model.Module.Wire`, zero imports; defines `Encodes`). In the same commit with no re-export left behind, update all seven importers (`Model/Module/Section.lean`, `Layered/Check/ModuleArtifactReady.lean`, `Layered/Check/ModuleCodec.lean`, `EndStatement/ModuleCalls.lean`, `EndStatement/ModuleSources.lean`, `EndStatement/ModuleWireView.lean`, `theory/ModuleTheory/Cuts.lean`), change the namespace from `Leap.EndStatement.ModuleWire` to `Model.Module.Wire`, and re-pin the file header's Rust reader line citations (`artifact/arena.rs`, `decls.rs`, `mod.rs`) from `f7b82d7bdb` to the frozen `fd7185ea7f`. |
-| `Layered/Check/Module*` + `M4Views.lean` + `WriterDecodes.lean` | 68 files, 44,961 lines | **Heavy quarry (~30k lines reusable codec & view-ops lemmas; ~15k lines retired):** reuse low-level Aeneas simulation of `encode`, `manifest`, `arena`, `decls`, `M4Views.lean` (2,481 lines); retire physical-cut/world-family glue (`ModuleImportChain`, `ModuleReplayEngine`, `ModuleTranslationBridge`). |
-| `src/LeapRefinement/Image/*` + `KernelModel/FlatCast.lean` | 39 files, 13,183 lines | **Direct reuse + extend:** reuse `FlatCast.lean` (106), `LoaderAgrees.lean` (2,406+), `FreshProof.lean` (415, `DECLS` fresh only), `FreezeThaw.lean` (595, `decls` only), `Bootstrap.lean` (360), `PageCache.lean`. Extend to all 20 sections / 13 record decoders (`flat.rs:8-35`, `snapshot/decode.rs:22-36`), `shared_base_image` extending branch, full `bootstrap.rs`, `Staged`, and extracted `page_cache.rs`. |
-| `theory/ModuleTheory/` (all 53 files, incl. `HeadTransport`/`QuotTransport`/`ReadingTransport`) | 53 files, 15,475 lines | **Retired** under Route (a) (host-parametric `Checks` replaces `EnvMap` transport and cut/origin machinery). |
-| `theory/ImageTheory/` | 23 files, 3,898 lines | **Retired** (`writeBootstrap`/`loadBootstrap`/`freeze`/`thaw` preserve `KM` identically). |
-| `EndStatement/Module*` (other 13 files) | 13 files, 3,391 lines | **Retired** with `EndStatement/` (superseded by §1.6 `kernel_sound_dag`). |
+| The model `KM`, its steps and its invariant | `theory/Model/Module/{Syntax, Step}.lean` | 2.1, 2.3 |
+| Cones, renaming and the host-parametric checks (M1, M2, M3) | `theory/Model/Module/{Cone, Rename}.lean` | 2.4 |
+| Abstract sections: `ASection`, `decodeASection`, `Encodes`, `SectionOf`, `Realized` | `theory/Model/Module/Section.lean`; the wire decoder `decodeSection` is in `src/LeapRefinement/EndStatement/ModuleWire.lean` | 3.1 |
+| Lemma D and the soundness of an import | `theory/Model/Module/{Corresp, ImportSound, Dag}.lean` | 4.2 |
+| Source lemmas of the artifact writer and reader | `layered/Layered/Check/Module*.lean` | 3.2, and the source-lemma table of 5.2 |
+| Source lemmas of the image writer and loader | `layered/Layered/Check/Writer*.lean`, `src/LeapRefinement/Image/` | 3.3, and the source-lemma table of 5.2 |
+| Simulation of views, module calls, snapshots, `freeze` and `thaw` | `layered/Layered/Stateful/{Module, ModuleImport}.lean` | 5 |
+| The multi-process theorem | `layered/Layered/Stateful/{DagTypes, DagSim, DagHost}.lean`, `layered/Layered/Host/PureM6.lean` | 4 |
+
+The page cache is not extracted code on this route: it is a family of sites of the simple host, with one reply rule each (`pagesNew`, `pagesGet`, `pagesBytes`, `pagesTrim`, `pagesShare`, `pagesRenewed`, `pagesIsShared` in `ReplyOK`, `src/LeapRefinement/Statement/PureHost.lean`).
+
+`theory/ModuleTheory/` and `theory/ImageTheory/` are not on this route. The end theorems' files import one module of the first (`ModuleTheory.HeadTransport`, through `layered/Layered/Check/SigsEmbSyntax.lean`) and none of the second.
 
 ---
 
-## 8. Sub-milestones and grounded size estimate
+## 8. Steps
 
-Counts **new or re-cut Lean lines** on top of the direct reuse and quarried codec lemmas in §7:
+| Step | Scope |
+|---|---|
+| **M6a. The model and the tree-level theory** | `KM`, `MaskedDef`, the steps, `KM.Inv`, `effectiveRows_safe_eq`, M1 (`cone_in_closure`), M2 (`checks_rename`), M3 (`rowsOf_rename`, per declaration kind, `BlockLayout` included), `ASection`, `Encodes`, `SectionOf`, `Realized`, Lemma D (`deps_correspond`). |
+| **M6b. Artifact and snapshot codecs** | The artifact writer W and reader R. The flat image: its sections and record decoders, the fresh branch and the branch that extends a shared base image, the bootstrap registry, the packed storage (`OwnerMap`, the mapped artifact rows, the dense index and hash slots), and the staged file. |
+| **M6c. Simulation of views, module calls and snapshots** | `RepViews`, `RepPacked`, `RepFrozen`; the calls of milestones 3 and 4 with an active view and a packed store; the naming and root calls; the artifact calls; the snapshot calls, `freeze` and `thaw`. |
+| **M6d. The multi-process assembly** | `Site`, `DagWiring`, `HasBlake3Collision`, `ReadableDag`, `acceptedDag`, `DepClosedM6`, `InventoryModeledM6`, `CertReg`, `dag_readable`, `dag_trace_sim`, `kernel_sound_dag`. |
 
-| Sub-milestone | Scope | New / re-cut Lean lines | Basis |
-|---|---|---|---|
-| **M6a. Model `KM` & tree-level module theory** | `KM`, `MaskedDef`, steps, `KM.Inv`, `effectiveRows_safe_eq`, M1 (`cone_in_closure`), M2 (`checks_rename`), M3 (`rowsOf_rename`), `ASection`/`Encodes`/`SectionOf`/`Realized`, Lemma D (`deps_correspond`) | **1,700–2,900** | §§2–3; no `EnvMap`/`HeadTransport`/`entry_setSupported_mapHead` needed under Route (a); M3 is per declaration kind including `BlockLayout` |
-| **M6b. Artifact & snapshot codecs + `Pages` boundary closure** | Artifact W & R (3,000–5,500 over quarried `Module*`); flat-image fresh 20-section / 13-decoder (`flat.rs` 307, `flat/writer.rs` 85, `snapshot/encode.rs` 709, `decode.rs` 269, `thaw.rs` 205, `pages.rs` 80: 3,000–5,500) + `shared_base_image` extending (2,500–4,500, incl. `write_hints_extending` 155 LOC & 6 packed term sections) + full `bootstrap.rs` (260 LOC) / `storage/packed.rs` (323 LOC: `OwnerMap`, `MappedArtifactRows`, `DenseIndex`, `HashSlots`) / `storage/producer.rs` (164 LOC) (1,500–2,500) + `Staged` (`snapshot.rs` 146 LOC: 300–500); extracted `page_cache.rs` (225 LOC) + `flat::Image`/`HashSlots` boundary proofs (1,500–2,500) | **11,800–21,000** | §3, §5.2; grounded in `Image/*` (13,183 lines for `DECLS` fresh only), ~2,200 lines of `artifact/*`, and 2,773 measured non-test Rust lines across `flat*`/`snapshot*`/`storage*`/`bootstrap.rs` at `fd7185ea7f` |
-| **M6c. Simulation of active views, module calls, snapshots, `freeze`/`thaw`** | `RepViews` (incl. `Eq`-route immutability), `RepPacked`, `RepFrozen`; lifting M3–M4 calls from `ViewsIdle`/`InputUnpacked` (2,500–4,500); naming & root calls (1,200–2,000 over `M4Views.lean`); artifact calls (1,500–2,500); snapshot & `freeze`/`thaw` calls (1,500–2,500) | **6,700–11,500** | §5; `views.rs` is 1,057 lines with 23 fields; `thaw.rs` 205 lines |
-| **M6d. Multi-process DAG assembly (`kernel_sound_dag`)** | `Site`, `DagWiring`, `HasBlake3Collision`, `ReadableDag`, `acceptedDag`, `DepClosedM6`, `InventoryModeledM6`, `CertReg`, `dag_readable`, `dag_trace_sim`, `kernel_sound_dag` | **1,000–1,800** | §4; on top of Milestone 5's `trace_sim` and projections ([stateful-layer-end.md](stateful-layer-end.md)) |
-| **Total M6** | Full Milestone 6 (zero external-root premises, zero opaque in-house code) | **21,200–37,200** | *(Route (a)'s host-parametric store invariant in M3–M4 is already part of M3–M4 for clause 4)* |
-
-*Parallelism:* **M6a** depends only on M1a–M1c and can run in parallel with M0 and M2–M4. Un-opaquing `storage/page_cache.rs`, `storage/{packed,producer}.rs`, `flat::Image::load`, and `bootstrap` runs in the single re-pin extraction (if `page_cache.rs`'s `fn` pointers block Charon/Aeneas, a safe-Rust static decoder refactor lands under a freeze exception with A/B before re-extracting); **M6b–M6d** run on that extraction.
+M6a rests on milestones 1a to 1c only. M6b to M6d rest on the pinned extraction and on milestones 2 to 5. The state of each step is in [stateful-layer-plan.md](stateful-layer-plan.md) §4, row 6.
