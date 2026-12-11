@@ -150,7 +150,8 @@ mod tests {
                     }
                     let mut payload = state.borrow().copy_ctor();
                     payload.set(0, stack);
-                    rt.call_values(set_state, vec![Value::Obj(persistent.to_owned()), Value::Obj(env.clone()), Value::Obj(payload)]).unwrap()
+                    // `log := .missing`, `setState`'s default.
+                    rt.call_values(set_state, vec![Value::Obj(persistent.to_owned()), Value::Obj(env.clone()), Value::Obj(payload), Value::Obj(Obj::scalar(0))]).unwrap()
                 };
                 for (top, top0) in [(&empty, &empty), (&below, &below), (&top, &below), (&below, &top), (&top, &independent)] {
                     for depth in 0..=3 {
