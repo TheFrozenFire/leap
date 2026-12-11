@@ -1234,6 +1234,198 @@ theorem Body.Simulation.ofBody {b b' : Body Generated.signature α} {R : b.Frame
     · intro j a r r' h1
       exact absurd h1 Next.toMNext_ne_call
 
+
+theorem MNext.shownM_translate {F G : Type} (φ : F → G) (x : MNext Generated.signature I In Out F α) :
+    (x.translate φ MNext.done).shownM = x.shownM := by
+  cases x <;> rfl
+
+/-- What a first part shows inside a local bind: its finish is the bind's silent step into the continuation. -/
+def MShown.inFirst : Option (MShown I In α) → Option (MShown I In β)
+  | some (.read k a) => some (.read k a)
+  | some (.call j a) => some (.call j a)
+  | some (.done _) => none
+  | some (.fail e) => some (.fail e)
+  | some .diverge => some .diverge
+  | some (.unwind e) => some (.unwind e)
+  | some (.abort e) => some (.abort e)
+  | none => none
+
+theorem MNext.shownM_translate_first {F G : Type} (φ : F → G) (ψ : α → G) (x : MNext Generated.signature I In Out F α) :
+    (x.translate (β := β) φ (fun v => .reduce (ψ v))).shownM = MShown.inFirst x.shownM := by
+  cases x <;> rfl
+
+theorem MNext.translate_eq_reduce {F G : Type} {φ : F → G} {x : MNext Generated.signature I In Out F α} {y : G}
+    (h : x.translate φ MNext.done = .reduce y) : ∃ x₀, x = .reduce x₀ ∧ y = φ x₀ := by
+  cases x with
+  | reduce x₀ => cases h; exact ⟨x₀, rfl, rfl⟩
+  | _ => cases h
+
+theorem MNext.translate_first_eq_reduce {F G : Type} {φ : F → G} {ψ : α → G} {x : MNext Generated.signature I In Out F α}
+    {y : G} (h : x.translate (β := β) φ (fun v => .reduce (ψ v)) = .reduce y) :
+    (∃ x₀, x = .reduce x₀ ∧ y = φ x₀) ∨ (∃ v, x = .done v ∧ y = ψ v) := by
+  cases x with
+  | reduce x₀ => cases h; exact .inl ⟨x₀, rfl, rfl⟩
+  | done v => cases h; exact .inr ⟨v, rfl, rfl⟩
+  | _ => cases h
+
+theorem MNext.translate_eq_read {F G : Type} {φ : F → G} {x : MNext Generated.signature I In Out F α}
+    {k : Generated.signature.Site} {a : Generated.signature.Arg k} {res : Generated.signature.Reply k → G}
+    (h : x.translate φ MNext.done = .read k a res) : ∃ res₀, x = .read k a res₀ ∧ res = φ ∘ res₀ := by
+  cases x with
+  | read k' a' r => cases h; exact ⟨r, rfl, rfl⟩
+  | _ => cases h
+
+theorem MNext.translate_first_eq_read {F G : Type} {φ : F → G} {ψ : α → G} {x : MNext Generated.signature I In Out F α}
+    {k : Generated.signature.Site} {a : Generated.signature.Arg k} {res : Generated.signature.Reply k → G}
+    (h : x.translate (β := β) φ (fun v => .reduce (ψ v)) = .read k a res) :
+    ∃ res₀, x = .read k a res₀ ∧ res = φ ∘ res₀ := by
+  cases x with
+  | read k' a' r => cases h; exact ⟨r, rfl, rfl⟩
+  | _ => cases h
+
+theorem MNext.translate_eq_call {F G : Type} {φ : F → G} {x : MNext Generated.signature I In Out F α} {j : I}
+    {a : In j} {res : Out j → G} (h : x.translate φ MNext.done = .call j a res) :
+    ∃ res₀, x = .call j a res₀ ∧ res = φ ∘ res₀ := by
+  cases x with
+  | call j' a' r => cases h; exact ⟨r, rfl, rfl⟩
+  | _ => cases h
+
+theorem MNext.translate_first_eq_call {F G : Type} {φ : F → G} {ψ : α → G} {x : MNext Generated.signature I In Out F α}
+    {j : I} {a : In j} {res : Out j → G} (h : x.translate (β := β) φ (fun v => .reduce (ψ v)) = .call j a res) :
+    ∃ res₀, x = .call j a res₀ ∧ res = φ ∘ res₀ := by
+  cases x with
+  | call j' a' r => cases h; exact ⟨r, rfl, rfl⟩
+  | _ => cases h
+
+section MBind
+
+variable {m m' : MBody Generated.signature I In Out α} {g g' : α → MBody Generated.signature I In Out β}
+
+theorem MBody.bind_next_inl {σ : Signature} (m : MBody σ I In Out α) (g : α → MBody σ I In Out β) (f : m.Frame) :
+    (m.bind g).next (Sum.inl f) = (m.next f).translate Sum.inl (fun a => .reduce (Sum.inr ⟨a, (g a).entry⟩)) :=
+  rfl
+
+theorem MBody.bind_next_inr {σ : Signature} (m : MBody σ I In Out α) (g : α → MBody σ I In Out β) (a : α)
+    (h : (g a).Frame) : (m.bind g).next (Sum.inr ⟨a, h⟩) = ((g a).next h).translate (fun f' => Sum.inr ⟨a, f'⟩) .done :=
+  rfl
+
+theorem MBody.bind_shownM_inl (m : MBody Generated.signature I In Out α) (g : α → MBody Generated.signature I In Out β)
+    (f : m.Frame) : ((m.bind g).next (Sum.inl f)).shownM = MShown.inFirst (m.next f).shownM :=
+  MNext.shownM_translate_first _ _ _
+
+theorem MBody.bind_shownM_inr (m : MBody Generated.signature I In Out α) (g : α → MBody Generated.signature I In Out β)
+    (a : α) (h : (g a).Frame) : ((m.bind g).next (Sum.inr ⟨a, h⟩)).shownM = ((g a).next h).shownM :=
+  MNext.shownM_translate _ _
+
+theorem MBody.ReducesN.bind_inl {n : Nat} {f f₁ : m.Frame} (h : MBody.ReducesN m n f f₁) :
+    MBody.ReducesN (m.bind g) n (Sum.inl f) (Sum.inl f₁) := by
+  induction h with
+  | refl => exact .refl _
+  | step hf _ ih => exact .step (by rw [MBody.bind_next_inl, hf]; rfl) ih
+
+theorem MBody.ReducesN.bind_inr {a : α} {n : Nat} {h h₁ : (g a).Frame} (r : MBody.ReducesN (g a) n h h₁) :
+    MBody.ReducesN (m.bind g) n (Sum.inr ⟨a, h⟩) (Sum.inr ⟨a, h₁⟩) := by
+  induction r with
+  | refl => exact .refl _
+  | step hf _ ih => exact .step (by rw [MBody.bind_next_inr, hf]; rfl) ih
+
+/-- Frames of two local binds related in their first parts, or at one value in their continuations. -/
+def MBody.BindRel (R₁ : m.Frame → m'.Frame → Prop) (R₂ : ∀ v, (g v).Frame → (g' v).Frame → Prop)
+    (x : (m.bind g).Frame) (x' : (m'.bind g').Frame) : Prop :=
+  (∃ f f', x = Sum.inl f ∧ x' = Sum.inl f' ∧ R₁ f f') ∨
+    (∃ v h h', x = Sum.inr ⟨v, h⟩ ∧ x' = Sum.inr ⟨v, h'⟩ ∧ R₂ v h h')
+
+theorem MBody.Simulation.bind {R₁ : m.Frame → m'.Frame → Prop} {R₂ : ∀ v, (g v).Frame → (g' v).Frame → Prop}
+    (S₁ : MBody.Simulation m m' R₁) (S₂ : ∀ v, MBody.Simulation (g v) (g' v) (R₂ v))
+    (hentry : ∀ v, R₂ v (g v).entry (g' v).entry) :
+    MBody.Simulation (m.bind g) (m'.bind g') (MBody.BindRel R₁ R₂) where
+  silent := by
+    intro x x' x₁ hR hx
+    rcases hR with ⟨f, f', rfl, rfl, hR⟩ | ⟨v, h, h', rfl, rfl, hR⟩
+    · rw [MBody.bind_next_inl] at hx
+      rcases MNext.translate_first_eq_reduce hx with ⟨f₁, hf, rfl⟩ | ⟨w, hf, rfl⟩
+      · obtain ⟨n, f₁', hn, hR₁⟩ := S₁.silent hR hf
+        exact ⟨n, Sum.inl f₁', hn.bind_inl, .inl ⟨f₁, f₁', rfl, rfl, hR₁⟩⟩
+      · obtain ⟨n, g₀', hn, hsh, -⟩ := S₁.shown hR (by simp [hf, MNext.shownM])
+        rw [hf] at hsh
+        have hg₀' := MNext.eq_done_of_shownM hsh
+        refine ⟨n + 1, Sum.inr ⟨w, (g' w).entry⟩, hn.bind_inl.snoc ?_, .inr ⟨w, _, _, rfl, rfl, hentry w⟩⟩
+        rw [MBody.bind_next_inl, hg₀']
+        rfl
+    · rw [MBody.bind_next_inr] at hx
+      obtain ⟨h₁, hh, rfl⟩ := MNext.translate_eq_reduce hx
+      obtain ⟨n, h₁', hn, hR₂⟩ := (S₂ v).silent hR hh
+      exact ⟨n, Sum.inr ⟨v, h₁'⟩, hn.bind_inr, .inr ⟨v, h₁, h₁', rfl, rfl, hR₂⟩⟩
+  shown := by
+    intro x x' hR hs
+    rcases hR with ⟨f, f', rfl, rfl, hR⟩ | ⟨v, h, h', rfl, rfl, hR⟩
+    · have hs₁ : (m.next f).shownM ≠ none := by
+        intro hn
+        apply hs
+        simp only [MBody.bind_shownM_inl, hn, MShown.inFirst]
+      obtain ⟨n, g₀', hn, hsh, hres, hcall⟩ := S₁.shown hR hs₁
+      refine ⟨n, Sum.inl g₀', hn.bind_inl, ?_, ?_, ?_⟩
+      · rw [MBody.bind_shownM_inl, MBody.bind_shownM_inl, hsh]
+      · intro k a res res' h1 h2 w
+        rw [MBody.bind_next_inl] at h1 h2
+        obtain ⟨r, hr, rfl⟩ := MNext.translate_first_eq_read h1
+        obtain ⟨r', hr', rfl⟩ := MNext.translate_first_eq_read h2
+        exact .inl ⟨_, _, rfl, rfl, hres k a r r' hr hr' w⟩
+      · intro j a res res' h1 h2 w
+        rw [MBody.bind_next_inl] at h1 h2
+        obtain ⟨r, hr, rfl⟩ := MNext.translate_first_eq_call h1
+        obtain ⟨r', hr', rfl⟩ := MNext.translate_first_eq_call h2
+        exact .inl ⟨_, _, rfl, rfl, hcall j a r r' hr hr' w⟩
+    · have hs₂ : ((g v).next h).shownM ≠ none := by
+        intro hn
+        apply hs
+        rw [MBody.bind_shownM_inr, hn]
+      obtain ⟨n, h₀', hn, hsh, hres, hcall⟩ := (S₂ v).shown hR hs₂
+      refine ⟨n, Sum.inr ⟨v, h₀'⟩, hn.bind_inr, ?_, ?_, ?_⟩
+      · rw [MBody.bind_shownM_inr, MBody.bind_shownM_inr, hsh]
+      · intro k a res res' h1 h2 w
+        rw [MBody.bind_next_inr] at h1 h2
+        obtain ⟨r, hr, rfl⟩ := MNext.translate_eq_read h1
+        obtain ⟨r', hr', rfl⟩ := MNext.translate_eq_read h2
+        exact .inr ⟨v, _, _, rfl, rfl, hres k a r r' hr hr' w⟩
+      · intro j a res res' h1 h2 w
+        rw [MBody.bind_next_inr] at h1 h2
+        obtain ⟨r, hr, rfl⟩ := MNext.translate_eq_call h1
+        obtain ⟨r', hr', rfl⟩ := MNext.translate_eq_call h2
+        exact .inr ⟨v, _, _, rfl, rfl, hcall j a r r' hr hr' w⟩
+
+theorem MBody.BindRel.flip_iff {R₁ : m.Frame → m'.Frame → Prop} {R₂ : ∀ v, (g v).Frame → (g' v).Frame → Prop}
+    (x : (m.bind g).Frame) (x' : (m'.bind g').Frame) :
+    MBody.BindRel (fun f' f => R₁ f f') (fun v h' h => R₂ v h h') x' x ↔ MBody.BindRel R₁ R₂ x x' := by
+  constructor
+  · rintro (⟨f', f, h1, h2, h3⟩ | ⟨v, h', h, h1, h2, h3⟩)
+    · exact .inl ⟨f, f', h2, h1, h3⟩
+    · exact .inr ⟨v, h, h', h2, h1, h3⟩
+  · rintro (⟨f, f', h1, h2, h3⟩ | ⟨v, h, h', h1, h2, h3⟩)
+    · exact .inl ⟨f', f, h2, h1, h3⟩
+    · exact .inr ⟨v, h', h, h2, h1, h3⟩
+
+end MBind
+
+/-- Local bodies whose frames map into another's, step for step, simulate it in both directions. -/
+theorem MBody.Simulation.of_map {m m' : MBody Generated.signature I In Out α} (F : m'.Frame → m.Frame)
+    (hnext : ∀ y, m.next (F y) = (m'.next y).translate F .done) :
+    MBody.Simulation m m' (fun x y => x = F y) ∧ MBody.Simulation m' m fun y x => x = F y := by
+  refine MBody.Simulation.of_lockstep _ ?_
+  rintro x y rfl
+  rw [hnext]
+  cases hy : m'.next y with
+  | reduce y₁ => exact .inl ⟨F y₁, y₁, rfl, rfl, rfl⟩
+  | read k a r =>
+    exact .inr ⟨by simp [MNext.translate, MNext.shownM], rfl, fun _ _ _ _ h1 h2 _ => (by cases h1; cases h2; rfl),
+      fun _ _ _ _ h1 => (by cases h1)⟩
+  | call j a r =>
+    exact .inr ⟨by simp [MNext.translate, MNext.shownM], rfl, fun _ _ _ _ h1 => (by cases h1),
+      fun _ _ _ _ h1 h2 _ => (by cases h1; cases h2; rfl)⟩
+  | _ =>
+    exact .inr ⟨by simp [MNext.translate, MNext.shownM], rfl, fun _ _ _ _ h1 => (by cases h1),
+      fun _ _ _ _ h1 => (by cases h1)⟩
+
 end MBodyRules
 
 end Leap.Host.Occurrence
