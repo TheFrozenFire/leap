@@ -1,0 +1,552 @@
+module
+
+public import LeapRefinement.Host.SameHistories
+
+/-! Proof rules for `Body.SameHistories`. A body's silent steps are deterministic, so what it shows after an event list
+is fixed from any frame on the way. Two bodies admit the same histories when a relation of their frames, holding at
+the entries, matches each frame's next step in both directions (`Body.Simulation`): a silent step by silent steps of
+the other body to a related frame, any other step by silent steps to a frame showing the same, with related
+resumptions. From it: equivalence, a lockstep frame map (`Body.SameHistories.of_map`), and `Body.bind` congruence. -/
+
+@[expose] public section
+
+namespace Leap.Host.Occurrence
+
+variable {α β : Type}
+
+/-! ### Observable steps -/
+
+theorem Next.shown_translate {F G : Type} (φ : F → G) (x : Next Generated.signature F α) :
+    (x.translate φ Next.done).shown = x.shown := by
+  cases x <;> rfl
+
+/-- What a first part shows inside a bind: its finish is the bind's silent step into the continuation. -/
+def Shown.inFirst : Option (Shown α) → Option (Shown β)
+  | some (.read k a) => some (.read k a)
+  | some (.fail e) => some (.fail e)
+  | some .diverge => some .diverge
+  | some (.unwind e) => some (.unwind e)
+  | some (.abort e) => some (.abort e)
+  | some .silent => some .silent
+  | some (.done _) => none
+  | none => none
+
+theorem Next.shown_translate_first {F G : Type} (φ : F → G) (ψ : α → G) (x : Next Generated.signature F α) :
+    (x.translate (β := β) φ (fun v => .reduce (ψ v))).shown = Shown.inFirst x.shown := by
+  cases x <;> rfl
+
+theorem Next.shown_ne_silent {F : Type} (x : Next Generated.signature F α) : x.shown ≠ some .silent := by
+  cases x <;> simp [Next.shown]
+
+theorem Next.eq_done_of_shown {F : Type} {x : Next Generated.signature F α} {v : α}
+    (h : x.shown = some (.done v)) : x = .done v := by
+  cases x with
+  | done w => simp only [Next.shown, Option.some.injEq, Shown.done.injEq] at h; rw [h]
+  | _ => simp [Next.shown] at h
+
+theorem Next.translate_eq_read {F G : Type} {φ : F → G} {x : Next Generated.signature F α}
+    {k : Generated.signature.Site} {a : Generated.signature.Arg k} {res : Generated.signature.Reply k → G}
+    (h : x.translate φ Next.done = .read k a res) : ∃ res₀, x = .read k a res₀ ∧ res = φ ∘ res₀ := by
+  cases x with
+  | read k' a' r => cases h; exact ⟨r, rfl, rfl⟩
+  | _ => cases h
+
+theorem Next.translate_first_eq_read {F G : Type} {φ : F → G} {ψ : α → G} {x : Next Generated.signature F α}
+    {k : Generated.signature.Site} {a : Generated.signature.Arg k} {res : Generated.signature.Reply k → G}
+    (h : x.translate (β := β) φ (fun v => .reduce (ψ v)) = .read k a res) :
+    ∃ res₀, x = .read k a res₀ ∧ res = φ ∘ res₀ := by
+  cases x with
+  | read k' a' r => cases h; exact ⟨r, rfl, rfl⟩
+  | _ => cases h
+
+theorem Next.translate_eq_reduce {F G : Type} {φ : F → G} {x : Next Generated.signature F α} {y : G}
+    (h : x.translate φ Next.done = .reduce y) : ∃ x₀, x = .reduce x₀ ∧ y = φ x₀ := by
+  cases x with
+  | reduce x₀ => cases h; exact ⟨x₀, rfl, rfl⟩
+  | _ => cases h
+
+theorem Next.translate_first_eq_reduce {F G : Type} {φ : F → G} {ψ : α → G} {x : Next Generated.signature F α}
+    {y : G} (h : x.translate (β := β) φ (fun v => .reduce (ψ v)) = .reduce y) :
+    (∃ x₀, x = .reduce x₀ ∧ y = φ x₀) ∨ (∃ v, x = .done v ∧ y = ψ v) := by
+  cases x with
+  | reduce x₀ => cases h; exact .inl ⟨x₀, rfl, rfl⟩
+  | done v => cases h; exact .inr ⟨v, rfl, rfl⟩
+  | _ => cases h
+
+/-! ### Silent runs -/
+
+section Silent
+
+variable {b : Body Generated.signature α}
+
+theorem Body.ReducesN.trans {m : Nat} {f g : b.Frame} (h₁ : Body.ReducesN b m f g) :
+    ∀ {n : Nat} {h : b.Frame}, Body.ReducesN b n g h → Body.ReducesN b (n + m) f h := by
+  induction h₁ with
+  | refl => exact fun h₂ => h₂
+  | step hf _ ih => exact fun h₂ => .step hf (ih h₂)
+
+theorem Body.ReducesN.succ_inv {n : Nat} {f h : b.Frame} (r : Body.ReducesN b (n + 1) f h) :
+    ∃ g, b.next f = .reduce g ∧ Body.ReducesN b n g h := by
+  cases r with
+  | step hf rest => exact ⟨_, hf, rest⟩
+
+theorem Body.ReducesN.zero_inv {f h : b.Frame} (r : Body.ReducesN b 0 f h) : f = h := by
+  cases r
+  rfl
+
+theorem Body.ReducesN.take {k : Nat} {f h : b.Frame} (r : Body.ReducesN b k f h) :
+    ∀ {n : Nat}, n ≤ k → ∃ g, Body.ReducesN b n f g := by
+  intro n
+  induction n generalizing k f with
+  | zero => exact fun _ => ⟨f, .refl f⟩
+  | succ n ih =>
+    intro hn
+    obtain ⟨k, rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
+    obtain ⟨g, hf, rest⟩ := r.succ_inv
+    obtain ⟨g', hg'⟩ := ih rest (by omega)
+    exact ⟨g', .step hf hg'⟩
+
+/-- A silent run stops at the first frame whose next step is not silent: no silent run from the same frame is
+longer, and each shorter one leads there. -/
+theorem Body.ReducesN.le_of_settled {m : Nat} {f h : b.Frame} (hh : Body.ReducesN b m f h) :
+    ∀ {n : Nat} {g : b.Frame}, Body.ReducesN b n f g → (b.next g).shown ≠ none →
+      m ≤ n ∧ Body.ReducesN b (n - m) h g := by
+  induction hh with
+  | refl => exact fun hg _ => ⟨Nat.zero_le _, by simpa using hg⟩
+  | step hf _ ih =>
+    intro n g hg hs
+    cases n with
+    | zero =>
+      have := hg.zero_inv
+      subst this
+      simp [hf, Next.shown] at hs
+    | succ n =>
+      obtain ⟨g₁, hg₁, hgr⟩ := hg.succ_inv
+      rw [hf] at hg₁
+      cases hg₁
+      obtain ⟨hle, hr⟩ := ih hgr hs
+      exact ⟨by omega, by rw [Nat.add_sub_add_right]; exact hr⟩
+
+theorem Body.ReducesN.settled_unique {m n : Nat} {f g h : b.Frame} (hg : Body.ReducesN b n f g)
+    (hgs : (b.next g).shown ≠ none) (hh : Body.ReducesN b m f h) (hhs : (b.next h).shown ≠ none) : h = g := by
+  obtain ⟨-, hr⟩ := hh.le_of_settled hg hgs
+  cases hnm : n - m with
+  | zero => rw [hnm] at hr; exact hr.zero_inv
+  | succ k =>
+    rw [hnm] at hr
+    obtain ⟨_, hf, -⟩ := hr.succ_inv
+    simp [hf, Next.shown] at hhs
+
+theorem Body.settled_or_silent (f : b.Frame) :
+    (∃ n g, Body.ReducesN b n f g ∧ (b.next g).shown ≠ none) ∨ ∀ n, ∃ g, Body.ReducesN b n f g := by
+  classical
+  by_cases hall : ∀ n, ∃ g, Body.ReducesN b n f g
+  · exact .inr hall
+  · left
+    push Not at hall
+    obtain ⟨n, hn⟩ := hall
+    by_contra hno
+    push Not at hno
+    have hext : ∀ m, ∃ g, Body.ReducesN b m f g := by
+      intro m
+      induction m with
+      | zero => exact ⟨f, .refl f⟩
+      | succ m ih =>
+        obtain ⟨g, hg⟩ := ih
+        have hs := hno m g hg
+        cases hnx : b.next g with
+        | reduce g' => exact ⟨g', hg.snoc hnx⟩
+        | _ => simp [hnx, Next.shown] at hs
+    obtain ⟨g, hg⟩ := hext n
+    exact hn g hg
+
+theorem Body.not_silent_of_settled {n : Nat} {f g : b.Frame} (hg : Body.ReducesN b n f g)
+    (hs : (b.next g).shown ≠ none) (hsil : ∀ m, ∃ h, Body.ReducesN b m f h) : False := by
+  obtain ⟨h, hh⟩ := hsil (n + 1)
+  have := (hh.le_of_settled hg hs).1
+  omega
+
+/-! ### Inverting prefixes -/
+
+theorem BodyPrefix.nil_inv {f g : b.Frame} (h : BodyPrefix b (.running f) [] (.running g)) :
+    ∃ n, Body.ReducesN b n f g := by
+  have key : ∀ {i xs j}, BodyPrefix b i xs j → ∀ {f : b.Frame}, i = .running f → xs = [] → j = .running g →
+      ∃ n, Body.ReducesN b n f g := by
+    intro i xs j h
+    induction h with
+    | stop => intro f hi _ hj; subst hi; cases hj; exact ⟨0, .refl _⟩
+    | reduce atBind _ ih =>
+      intro f hi hx hj
+      cases hi
+      obtain ⟨n, hn⟩ := ih rfl hx hj
+      exact ⟨n + 1, .step atBind hn⟩
+    | enter => intro _ _ hx; cases hx
+    | leave => intro _ hi; cases hi
+  exact key h rfl rfl rfl
+
+theorem BodyPrefix.running_cons_inv {f g : b.Frame} {e : BindEvent} {evs : List BindEvent}
+    (h : BodyPrefix b (.running f) (e :: evs) (.running g)) :
+    ∃ n h' k a res t v rest, Body.ReducesN b n f h' ∧ b.next h' = .read k a res ∧ e = .enter t k a ∧
+      evs = .leave ⟨k, a, v, t⟩ :: rest ∧ BodyPrefix b (.running (res v)) rest (.running g) := by
+  have key : ∀ {i xs j}, BodyPrefix b i xs j → ∀ {f : b.Frame}, i = .running f → xs = e :: evs →
+      j = .running g →
+      ∃ n h' k a res t v rest, Body.ReducesN b n f h' ∧ b.next h' = .read k a res ∧ e = .enter t k a ∧
+        evs = .leave ⟨k, a, v, t⟩ :: rest ∧ BodyPrefix b (.running (res v)) rest (.running g) := by
+    intro i xs j h
+    induction h with
+    | stop => intro _ _ hx; cases hx
+    | reduce atBind _ ih =>
+      intro f hi hx hj
+      cases hi
+      obtain ⟨n, h', k, a, res, t, v, rest, hn, hr, he, hev, hp⟩ := ih rfl hx hj
+      exact ⟨n + 1, h', k, a, res, t, v, rest, .step atBind hn, hr, he, hev, hp⟩
+    | enter atBind tail _ =>
+      intro f hi hx hj
+      cases hi
+      cases hx
+      subst hj
+      cases tail with
+      | leave atBind' tail' =>
+        rw [atBind] at atBind'
+        cases atBind'
+        exact ⟨0, _, _, _, _, _, _, _, .refl _, atBind, rfl, rfl, tail'⟩
+    | leave => intro _ hi; cases hi
+  exact key h rfl rfl rfl
+
+theorem BodyPrefix.reduce_inv {f f₁ : b.Frame} {evs : List BindEvent} {j : CursorState b.Frame}
+    (hf : b.next f = .reduce f₁) (hp : BodyPrefix b (.running f) evs j) :
+    (evs = [] ∧ j = .running f) ∨ BodyPrefix b (.running f₁) evs j := by
+  cases hp with
+  | stop => exact .inl ⟨rfl, rfl⟩
+  | reduce atBind tail => rw [hf] at atBind; cases atBind; exact .inr tail
+  | enter atBind => rw [hf] at atBind; cases atBind
+
+end Silent
+
+/-! ### What a body shows from a frame -/
+
+/-- From frame `f`, after the event list `evs`, `b` next does `o`. -/
+def Body.ShowsFrom (b : Body Generated.signature α) (f : b.Frame) (evs : List BindEvent) (o : Shown α) : Prop :=
+  ∃ g, BodyPrefix b (.running f) evs (.running g) ∧
+    ((∃ n h, Body.ReducesN b n g h ∧ (b.next h).shown = some o) ∨
+     (o = .silent ∧ ∀ n, ∃ h, Body.ReducesN b n g h))
+
+/-- Two frames of two bodies show the same after every event list. -/
+def Body.FrameSame (b b' : Body Generated.signature α) (f : b.Frame) (f' : b'.Frame) : Prop :=
+  ∀ evs o, b.ShowsFrom f evs o ↔ b'.ShowsFrom f' evs o
+
+section ShowsFrom
+
+variable {b : Body Generated.signature α}
+
+theorem Body.ShowsFrom.reduce_iff {f f₁ : b.Frame} {evs : List BindEvent} {o : Shown α}
+    (hf : b.next f = .reduce f₁) : b.ShowsFrom f evs o ↔ b.ShowsFrom f₁ evs o := by
+  constructor
+  · rintro ⟨g, hp, hs⟩
+    rcases hp.reduce_inv hf with ⟨rfl, he⟩ | hp'
+    · cases he
+      rcases hs with ⟨n, h, hn, hsh⟩ | ⟨ho, hsil⟩
+      · cases n with
+        | zero =>
+          have := hn.zero_inv
+          subst this
+          simp [hf, Next.shown] at hsh
+        | succ n =>
+          obtain ⟨f₂, hf₂, hn'⟩ := hn.succ_inv
+          rw [hf] at hf₂
+          cases hf₂
+          exact ⟨f₁, .stop _, .inl ⟨n, h, hn', hsh⟩⟩
+      · refine ⟨f₁, .stop _, .inr ⟨ho, fun n => ?_⟩⟩
+        obtain ⟨h, hh⟩ := hsil (n + 1)
+        obtain ⟨f₂, hf₂, hn'⟩ := hh.succ_inv
+        rw [hf] at hf₂
+        cases hf₂
+        exact ⟨h, hn'⟩
+    · exact ⟨g, hp', hs⟩
+  · rintro ⟨g, hp, hs⟩
+    exact ⟨g, .reduce hf hp, hs⟩
+
+theorem Body.ShowsFrom.read_iff {n : Nat} {f g : b.Frame} {k : Generated.signature.Site}
+    {a : Generated.signature.Arg k} {res : Generated.signature.Reply k → b.Frame} {t : Nat}
+    {v : Generated.signature.Reply k} {ys : List BindEvent} {o : Shown α}
+    (hn : Body.ReducesN b n f g) (hr : b.next g = .read k a res) :
+    b.ShowsFrom f (.enter t k a :: .leave ⟨k, a, v, t⟩ :: ys) o ↔ b.ShowsFrom (res v) ys o := by
+  constructor
+  · rintro ⟨g₂, hp, hs⟩
+    obtain ⟨n₁, h₁, k₁, a₁, res₁, t₁, v₁, rest, hn₁, hr₁, he, hev, hp'⟩ := hp.running_cons_inv
+    have := hn.settled_unique (by simp [hr, Next.shown]) hn₁ (by simp [hr₁, Next.shown])
+    subst this
+    rw [hr] at hr₁
+    cases hr₁
+    cases he
+    cases hev
+    exact ⟨g₂, hp', hs⟩
+  · rintro ⟨g₂, hp, hs⟩
+    exact ⟨g₂, hn.toPrefix.append (.enter hr (.leave hr hp)), hs⟩
+
+end ShowsFrom
+
+theorem Body.FrameSame.symm {b b' : Body Generated.signature α} {f : b.Frame} {f' : b'.Frame}
+    (h : Body.FrameSame b b' f f') : Body.FrameSame b' b f' f :=
+  fun evs o => (h evs o).symm
+
+/-! ### Simulations -/
+
+/-- A relation of frames that matches each step of `b` by steps of `b'`: a silent step by silent steps to a related
+frame, any other step by silent steps to a frame showing the same, whose resumptions after each reply are related. -/
+structure Body.Simulation (b b' : Body Generated.signature α) (R : b.Frame → b'.Frame → Prop) : Prop where
+  silent : ∀ {f f' f₁}, R f f' → b.next f = .reduce f₁ → ∃ n f₁', Body.ReducesN b' n f' f₁' ∧ R f₁ f₁'
+  shown : ∀ {f f'}, R f f' → (b.next f).shown ≠ none → ∃ n g', Body.ReducesN b' n f' g' ∧
+    (b'.next g').shown = (b.next f).shown ∧
+    ∀ k a res res', b.next f = .read k a res → b'.next g' = .read k a res' → ∀ v, R (res v) (res' v)
+
+section Simulation
+
+variable {b b' : Body Generated.signature α} {R : b.Frame → b'.Frame → Prop}
+
+theorem Body.Simulation.of_iff {R' : b.Frame → b'.Frame → Prop} (S : Body.Simulation b b' R)
+    (h : ∀ f f', R' f f' ↔ R f f') : Body.Simulation b b' R' where
+  silent := fun hR hf => by
+    obtain ⟨n, f₁', hn, hR₁⟩ := S.silent ((h _ _).1 hR) hf
+    exact ⟨n, f₁', hn, (h _ _).2 hR₁⟩
+  shown := fun hR hs => by
+    obtain ⟨n, g', hn, hsh, hres⟩ := S.shown ((h _ _).1 hR) hs
+    exact ⟨n, g', hn, hsh, fun k a res res' h1 h2 v => (h _ _).2 (hres k a res res' h1 h2 v)⟩
+
+theorem Body.Simulation.settle (S : Body.Simulation b b' R) {n : Nat} {f g : b.Frame}
+    (hg : Body.ReducesN b n f g) : ∀ {f' : b'.Frame}, R f f' → (b.next g).shown ≠ none →
+      ∃ n' g', Body.ReducesN b' n' f' g' ∧ (b'.next g').shown = (b.next g).shown ∧
+        ∀ k a res res', b.next g = .read k a res → b'.next g' = .read k a res' → ∀ v, R (res v) (res' v) := by
+  induction hg with
+  | refl => exact fun hR hs => S.shown hR hs
+  | step hf _ ih =>
+    intro f' hR hs
+    obtain ⟨m, f₁', hm, hR₁⟩ := S.silent hR hf
+    obtain ⟨n', g', hn', hsh, hres⟩ := ih hR₁ hs
+    exact ⟨n' + m, g', hm.trans hn', hsh, hres⟩
+
+private theorem Body.Simulation.showsFrom_nil (S : Body.Simulation b b' R)
+    (S' : Body.Simulation b' b fun y x => R x y) {f : b.Frame} {f' : b'.Frame} {o : Shown α} (hR : R f f')
+    (hs : b.ShowsFrom f [] o) : b'.ShowsFrom f' [] o := by
+  obtain ⟨g, hp, hs⟩ := hs
+  obtain ⟨m, hm⟩ := hp.nil_inv
+  rcases hs with ⟨n, h, hn, hsh⟩ | ⟨rfl, hsil⟩
+  · obtain ⟨n', g', hn', hsh', -⟩ := S.settle (hm.trans hn) hR (by rw [hsh]; simp)
+    exact ⟨f', .stop _, .inl ⟨n', g', hn', hsh'.trans hsh⟩⟩
+  · refine ⟨f', .stop _, .inr ⟨rfl, ?_⟩⟩
+    rcases Body.settled_or_silent (b := b') f' with ⟨n', g', hn', hs'⟩ | hsil'
+    · exfalso
+      obtain ⟨n, g, hn, hsh, -⟩ := S'.settle hn' hR hs'
+      have hsilf : ∀ n, ∃ h, Body.ReducesN b n f h := fun n => by
+        obtain ⟨h, hh⟩ := hsil n
+        exact (hm.trans hh).take (by omega)
+      exact Body.not_silent_of_settled hn (by rw [hsh]; exact hs') hsilf
+    · exact hsil'
+
+theorem Body.Simulation.showsFrom (S : Body.Simulation b b' R) (S' : Body.Simulation b' b fun y x => R x y)
+    {evs : List BindEvent} {f : b.Frame} {f' : b'.Frame} {o : Shown α} (hR : R f f')
+    (hs : b.ShowsFrom f evs o) : b'.ShowsFrom f' evs o := by
+  suffices key : ∀ (N : Nat) (evs : List BindEvent) (f : b.Frame) (f' : b'.Frame), evs.length ≤ N → R f f' →
+      b.ShowsFrom f evs o → b'.ShowsFrom f' evs o from key _ evs f f' (Nat.le_refl _) hR hs
+  intro N
+  induction N with
+  | zero =>
+    intro evs f f' hl hR hs
+    cases evs with
+    | nil => exact S.showsFrom_nil S' hR hs
+    | cons => simp at hl
+  | succ N ih =>
+    intro evs f f' hl hR hs
+    cases evs with
+    | nil => exact S.showsFrom_nil S' hR hs
+    | cons e evs =>
+      obtain ⟨g, hp, hs⟩ := hs
+      obtain ⟨n, h, k, a, res, t, v, rest, hn, hread, rfl, rfl, hp'⟩ := hp.running_cons_inv
+      obtain ⟨n', g', hn', hsh, hres⟩ := S.settle hn hR (by simp [hread, Next.shown])
+      rw [hread] at hsh
+      cases hnx : b'.next g' with
+      | read k' a' res' =>
+        rw [hnx] at hsh
+        simp only [Next.shown, Option.some.injEq, Shown.read.injEq] at hsh
+        obtain ⟨rfl, ha⟩ := hsh
+        cases ha
+        have hl' : rest.length ≤ N := by simp at hl; omega
+        obtain ⟨g₂, hp₂, hs₂⟩ := ih rest (res v) (res' v) hl' (hres k a res res' hread hnx v) ⟨g, hp', hs⟩
+        exact ⟨g₂, hn'.toPrefix.append (.enter (t := t) hnx (.leave hnx hp₂)), hs₂⟩
+      | _ => rw [hnx] at hsh; simp [Next.shown] at hsh
+
+/-- Two bodies admit the same histories when a relation of their frames, holding at the entries, is a simulation in
+both directions. -/
+theorem Body.SameHistories.of_simulation (S : Body.Simulation b b' R) (S' : Body.Simulation b' b fun y x => R x y)
+    (h : R b.entry b'.entry) : Body.SameHistories b b' :=
+  fun _ _ => ⟨S.showsFrom S' h, S'.showsFrom S h⟩
+
+end Simulation
+
+/-! ### Equivalence -/
+
+theorem Body.SameHistories.refl (b : Body Generated.signature α) : Body.SameHistories b b :=
+  fun _ _ => Iff.rfl
+
+theorem Body.SameHistories.symm {b b' : Body Generated.signature α} (h : Body.SameHistories b b') :
+    Body.SameHistories b' b :=
+  fun evs o => (h evs o).symm
+
+theorem Body.SameHistories.trans {b₁ b₂ b₃ : Body Generated.signature α} (h₁ : Body.SameHistories b₁ b₂)
+    (h₂ : Body.SameHistories b₂ b₃) : Body.SameHistories b₁ b₃ :=
+  fun evs o => (h₁ evs o).trans (h₂ evs o)
+
+/-! ### Frames showing the same -/
+
+/-- Frames that show the same after every event list are a simulation. -/
+theorem Body.FrameSame.simulation {b b' : Body Generated.signature α} :
+    Body.Simulation b b' (Body.FrameSame b b') where
+  silent := fun {_ f' _} hR hf =>
+    ⟨0, f', .refl _, fun evs o => (Body.ShowsFrom.reduce_iff hf).symm.trans (hR evs o)⟩
+  shown := fun {f _} hR hs => by
+    obtain ⟨s, hsome⟩ := Option.ne_none_iff_exists'.mp hs
+    obtain ⟨g, hp, hs'⟩ := (hR [] s).mp ⟨f, .stop _, .inl ⟨0, f, .refl f, hsome⟩⟩
+    obtain ⟨m, hm⟩ := hp.nil_inv
+    rcases hs' with ⟨n, h, hn, hsh⟩ | ⟨rfl, -⟩
+    · refine ⟨n + m, h, hm.trans hn, hsh.trans hsome.symm, ?_⟩
+      intro k a res res' h1 h2 v ys o
+      exact (Body.ShowsFrom.read_iff (t := 0) (.refl f) h1).symm.trans
+        ((hR _ o).trans (Body.ShowsFrom.read_iff (hm.trans hn) h2))
+    · exact absurd hsome (Next.shown_ne_silent _)
+
+theorem Body.FrameSame.simulation_symm {b b' : Body Generated.signature α} :
+    Body.Simulation b' b fun f' f => Body.FrameSame b b' f f' :=
+  Body.FrameSame.simulation.of_iff fun _ _ => ⟨Body.FrameSame.symm, Body.FrameSame.symm⟩
+
+/-! ### Lockstep frame maps -/
+
+/-- A body whose frames map into another's, step for step, admits its histories. -/
+theorem Body.SameHistories.of_map {b b' : Body Generated.signature α} (F : b'.Frame → b.Frame)
+    (hentry : F b'.entry = b.entry) (hnext : ∀ y, b.next (F y) = (b'.next y).translate F .done) :
+    Body.SameHistories b b' := by
+  refine Body.SameHistories.of_simulation (R := fun x y => x = F y) ⟨?_, ?_⟩ ⟨?_, ?_⟩ hentry.symm
+  · intro x y x₁ hR hx
+    subst hR
+    rw [hnext] at hx
+    obtain ⟨y₁, hy, rfl⟩ := Next.translate_eq_reduce hx
+    exact ⟨1, y₁, .step hy (.refl _), rfl⟩
+  · intro x y hR _
+    subst hR
+    refine ⟨0, y, .refl _, by rw [hnext, Next.shown_translate], ?_⟩
+    intro k a res res' h1 h2 v
+    rw [hnext, h2] at h1
+    cases h1
+    rfl
+  · intro y x y₁ hR hy
+    refine ⟨1, F y₁, .step (by rw [hR, hnext, hy]; rfl) (.refl _), rfl⟩
+  · intro y x hR _
+    refine ⟨0, x, .refl _, by rw [hR, hnext, Next.shown_translate], ?_⟩
+    intro k a res res' h1 h2 v
+    rw [hR, hnext, h1] at h2
+    cases h2
+    rfl
+
+/-! ### Binds -/
+
+section Bind
+
+variable {b b' : Body Generated.signature α} {g g' : α → Body Generated.signature β}
+
+theorem Body.bind_next_inl (b : Body Generated.signature α) (g : α → Body Generated.signature β) (f : b.Frame) :
+    (b.bind g).next (Sum.inl f) = (b.next f).translate Sum.inl (fun v => .reduce (Sum.inr ⟨v, (g v).entry⟩)) :=
+  rfl
+
+theorem Body.bind_next_inr (b : Body Generated.signature α) (g : α → Body Generated.signature β) (v : α)
+    (h : (g v).Frame) : (b.bind g).next (Sum.inr ⟨v, h⟩) = ((g v).next h).translate (fun s => Sum.inr ⟨v, s⟩) .done :=
+  rfl
+
+theorem Body.ReducesN.bind_inl {n : Nat} {f f₁ : b.Frame} (h : Body.ReducesN b n f f₁) :
+    Body.ReducesN (b.bind g) n (Sum.inl f) (Sum.inl f₁) := by
+  induction h with
+  | refl => exact .refl _
+  | step hf _ ih => exact .step (by rw [Body.bind_next_inl, hf]; rfl) ih
+
+theorem Body.ReducesN.bind_inr {v : α} {n : Nat} {h h₁ : (g v).Frame} (r : Body.ReducesN (g v) n h h₁) :
+    Body.ReducesN (b.bind g) n (Sum.inr ⟨v, h⟩) (Sum.inr ⟨v, h₁⟩) := by
+  induction r with
+  | refl => exact .refl _
+  | step hf _ ih => exact .step (by rw [Body.bind_next_inr, hf]; rfl) ih
+
+/-- Frames of two binds related in their first parts, or at one value in their continuations. -/
+def Body.BindRel (R₁ : b.Frame → b'.Frame → Prop) (R₂ : ∀ v, (g v).Frame → (g' v).Frame → Prop)
+    (x : (b.bind g).Frame) (x' : (b'.bind g').Frame) : Prop :=
+  (∃ f f', x = Sum.inl f ∧ x' = Sum.inl f' ∧ R₁ f f') ∨
+    (∃ v h h', x = Sum.inr ⟨v, h⟩ ∧ x' = Sum.inr ⟨v, h'⟩ ∧ R₂ v h h')
+
+theorem Body.Simulation.bind {R₁ : b.Frame → b'.Frame → Prop} {R₂ : ∀ v, (g v).Frame → (g' v).Frame → Prop}
+    (S₁ : Body.Simulation b b' R₁) (S₂ : ∀ v, Body.Simulation (g v) (g' v) (R₂ v))
+    (hentry : ∀ v, R₂ v (g v).entry (g' v).entry) :
+    Body.Simulation (b.bind g) (b'.bind g') (Body.BindRel R₁ R₂) where
+  silent := by
+    intro x x' x₁ hR hx
+    rcases hR with ⟨f, f', rfl, rfl, hR⟩ | ⟨v, h, h', rfl, rfl, hR⟩
+    · rw [Body.bind_next_inl] at hx
+      rcases Next.translate_first_eq_reduce hx with ⟨f₁, hf, rfl⟩ | ⟨w, hf, rfl⟩
+      · obtain ⟨n, f₁', hn, hR₁⟩ := S₁.silent hR hf
+        exact ⟨n, Sum.inl f₁', hn.bind_inl, .inl ⟨f₁, f₁', rfl, rfl, hR₁⟩⟩
+      · obtain ⟨n, g₀', hn, hsh, -⟩ := S₁.shown hR (by simp [hf, Next.shown])
+        rw [hf] at hsh
+        have hg₀' := Next.eq_done_of_shown hsh
+        refine ⟨n + 1, Sum.inr ⟨w, (g' w).entry⟩, hn.bind_inl.snoc ?_, .inr ⟨w, _, _, rfl, rfl, hentry w⟩⟩
+        rw [Body.bind_next_inl, hg₀']
+        rfl
+    · rw [Body.bind_next_inr] at hx
+      obtain ⟨h₁, hh, rfl⟩ := Next.translate_eq_reduce hx
+      obtain ⟨n, h₁', hn, hR₂⟩ := (S₂ v).silent hR hh
+      exact ⟨n, Sum.inr ⟨v, h₁'⟩, hn.bind_inr, .inr ⟨v, h₁, h₁', rfl, rfl, hR₂⟩⟩
+  shown := by
+    intro x x' hR hs
+    rcases hR with ⟨f, f', rfl, rfl, hR⟩ | ⟨v, h, h', rfl, rfl, hR⟩
+    · have hs₁ : (b.next f).shown ≠ none := by
+        intro hn
+        apply hs
+        simp only [Body.bind_next_inl, Next.shown_translate_first, hn, Shown.inFirst]
+      obtain ⟨n, g₀', hn, hsh, hres⟩ := S₁.shown hR hs₁
+      refine ⟨n, Sum.inl g₀', hn.bind_inl, ?_, ?_⟩
+      · rw [Body.bind_next_inl, Body.bind_next_inl, Next.shown_translate_first, Next.shown_translate_first, hsh]
+      · intro k a res res' h1 h2 w
+        rw [Body.bind_next_inl] at h1 h2
+        obtain ⟨r, hr, rfl⟩ := Next.translate_first_eq_read h1
+        obtain ⟨r', hr', rfl⟩ := Next.translate_first_eq_read h2
+        exact .inl ⟨_, _, rfl, rfl, hres k a r r' hr hr' w⟩
+    · have hs₂ : ((g v).next h).shown ≠ none := by
+        intro hn
+        apply hs
+        rw [Body.bind_next_inr, Next.shown_translate, hn]
+      obtain ⟨n, h₀', hn, hsh, hres⟩ := (S₂ v).shown hR hs₂
+      refine ⟨n, Sum.inr ⟨v, h₀'⟩, hn.bind_inr, ?_, ?_⟩
+      · rw [Body.bind_next_inr, Body.bind_next_inr, Next.shown_translate, Next.shown_translate, hsh]
+      · intro k a res res' h1 h2 w
+        rw [Body.bind_next_inr] at h1 h2
+        obtain ⟨r, hr, rfl⟩ := Next.translate_eq_read h1
+        obtain ⟨r', hr', rfl⟩ := Next.translate_eq_read h2
+        exact .inr ⟨v, _, _, rfl, rfl, hres k a r r' hr hr' w⟩
+
+theorem Body.BindRel.flip_iff {R₁ : b.Frame → b'.Frame → Prop} {R₂ : ∀ v, (g v).Frame → (g' v).Frame → Prop}
+    (x : (b.bind g).Frame) (x' : (b'.bind g').Frame) :
+    Body.BindRel (fun f' f => R₁ f f') (fun v h' h => R₂ v h h') x' x ↔ Body.BindRel R₁ R₂ x x' := by
+  constructor
+  · rintro (⟨f', f, h1, h2, h3⟩ | ⟨v, h', h, h1, h2, h3⟩)
+    · exact .inl ⟨f, f', h2, h1, h3⟩
+    · exact .inr ⟨v, h, h', h2, h1, h3⟩
+  · rintro (⟨f, f', h1, h2, h3⟩ | ⟨v, h, h', h1, h2, h3⟩)
+    · exact .inl ⟨f', f, h2, h1, h3⟩
+    · exact .inr ⟨v, h', h, h2, h1, h3⟩
+
+/-- Binds of parts admitting the same histories admit the same histories. -/
+theorem Body.SameHistories.bind (h : Body.SameHistories b b') (hg : ∀ v, Body.SameHistories (g v) (g' v)) :
+    Body.SameHistories (b.bind g) (b'.bind g') :=
+  Body.SameHistories.of_simulation
+    (Body.Simulation.bind Body.FrameSame.simulation (fun _ => Body.FrameSame.simulation) hg)
+    ((Body.Simulation.bind Body.FrameSame.simulation_symm (fun _ => Body.FrameSame.simulation_symm)
+      (fun v => hg v)).of_iff fun x' x => Body.BindRel.flip_iff x x')
+    (.inl ⟨_, _, rfl, rfl, h⟩)
+
+end Bind
+
+end Leap.Host.Occurrence
