@@ -52,9 +52,8 @@ lemmas for non-inductive declarations matching `stateful-layer-plan.md` §3.4 an
 The top-level body-level `save_decls` chain (`addTypedReply` → `declareInnerReply` → `declareReply`,
 `inductive_add_typed_body_{Result.ok,err}`, `declare_body_sim`, and their source corollaries at
 `deviceReply`) lives at the end of `Layered/Stateful/Inductive.lean` after `checkBlockReply`.
-The top-level flush/checkpoint/commit simulation theorems (`check_queued_with_order_sim`,
-`flush_with_order_sim`, `flush_sim`, `checkpoint_sim`, `commit_checkpoint_owned_sim`) live at the
-end of `Layered/Stateful/Flush.lean` after `settle_batch_sound` and `clique_complete_sound`.
+The pure-session flush, checkpoint, and commit simulations are in
+`Layered.Stateful.FlushP` and `Layered.Stateful.PureSim`.
 -/
 
 set_option autoImplicit false

@@ -1,6 +1,7 @@
 import TransferProofs
 import Lean.Util.CollectAxioms
 import Lean.Util.FoldConsts
+import Lean.Util.ForEachExpr
 
 open Lean
 
@@ -36,7 +37,31 @@ private def bodyRoots (env : Environment) : Array Name := Id.run do
         pending := pending.push called
   return roots
 
-private def emitBodies (env : Environment) : CoreM Unit := do
+-- MBody.call encodes a named mutual call by the input family and a literal
+-- index. The selected member occurs in the family's Fin.cases dispatcher.
+private partial def finMember (family : Expr) (index : Nat) : Option Name := do
+  let family := family.consumeMData
+  unless family.isAppOfArity ``Fin.cases 4 do none
+  let args := family.getAppArgs
+  if index == 0 then args[2]!.consumeMData.constName? else finMember args[3]! (index - 1)
+
+private def mutualCallees (env : Environment) (code : Expr) : MetaM (Array Name) := do
+  let targets ← IO.mkRef #[]
+  code.forEach fun expr => do
+    unless expr.isAppOfArity `Leap.Host.Occurrence.MBody.call 6 do return
+    let args := expr.getAppArgs
+    let some inputFamily := args[2]!.constName? | return
+    unless isTwin inputFamily && inputFamily.getString! == "In" do return
+    let family := inputFamily.getPrefix ++ `members
+    let some value := (env.find? family).bind ConstantInfo.value?
+      | throwError "missing Twin member family {family}"
+    let index ← Meta.whnf (mkProj ``Fin 0 args[4]!)
+    let some index ← Meta.getNatValue? index | throwError "non-literal member of {family}"
+    let some target := finMember value index | throwError "missing member {index} of {family}"
+    targets.modify (·.push target)
+  targets.get
+
+private def emitBodies (env : Environment) : MetaM Unit := do
   let roots := bodyRoots env
   if roots.isEmpty then
     throwError "pureSessionProgram has no Twin entry bodies"
@@ -53,14 +78,19 @@ private def emitBodies (env : Environment) : CoreM Unit := do
       (fun _ => info.value?)
       | throwError "Twin body has no equation or value: {declName}"
     let used := body.getUsedConstants
-    let deps := used.filter fun dep => dep != declName && isTwin dep
+    let recursiveCall := used.contains `Leap.Host.Occurrence.MBody.call
+    let recursive := recursiveCall || used.contains `Leap.Host.Occurrence.Body.mutual
+    let auxiliary ← Meta.forallTelescope info.type fun _ result =>
+      pure (result.isAppOf `Leap.Host.Occurrence.MBody)
+    let members ← if recursiveCall then mutualCallees env body else pure #[]
+    let deps := (used ++ members).filter fun dep => dep != declName && isTwin dep
     let sites := used.filter fun dep => dep.toString.startsWith sitePrefix
     if sites.isEmpty &&
         (used.contains `Leap.Host.Occurrence.Body.read || used.contains `Leap.Host.Occurrence.MBody.read) then
       throwError "unidentified host site in {declName}"
-    let recursive := used.contains `Leap.Host.Occurrence.MBody.call
-    logInfo m!"BODY\t{declName}\t{recursive}\t{words sites}\t{words deps}"
-    pending := pending ++ deps
+    logInfo m!"BODY\t{declName}\t{recursive}\t{auxiliary}\t{words sites}\t{words deps}"
+    -- A local call also reaches the source function's returning entry.
+    pending := pending ++ deps ++ members.map (·.getPrefix)
 where
   words (names : Array Name) : String := String.intercalate " " (names.toList.map Name.toString)
 
@@ -167,6 +197,6 @@ end TransferInventory
 -- The Python driver classifies sites, deduplicates instances, and checks coverage.
 run_cmd do
   let env ← getEnv
-  Elab.Command.liftCoreM (TransferInventory.emitBodies env)
+  Elab.Command.liftTermElabM (TransferInventory.emitBodies env)
   Elab.Command.liftCoreM (TransferInventory.emitAliases env)
   Elab.Command.liftTermElabM (TransferInventory.emitProofs env)
