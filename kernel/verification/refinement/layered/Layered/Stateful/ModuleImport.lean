@@ -1257,6 +1257,163 @@ private theorem LevelRowReads.tableFrame {imports input reader rows keys output 
   | cons _ _ _ _ _ _ ih => exact ih
 
 
+private def ImportedNameBounds (s : parse.Input) (imports : Slice parse.artifact.InstalledRows) : Prop :=
+  ∀ (slot : Nat) (entry : parse.artifact.InstalledRows) (index : Usize) (key : U32),
+    imports.val[slot]? = some entry → entry.name index = .ok (some key) → key.val < arenaLen s.env.names
+
+private def LocalNameBounds (s : parse.Input) (rows : parse.artifact.arena.Rows) : Prop :=
+  ∀ key ∈ rows.names.val, key.val < arenaLen s.env.names
+
+private theorem resolvedReplayNameBound {s : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {ref : parse.artifact.wire.Row} {key : U32}
+    (names : LocalNameBounds s arows) (imported : ImportedNameBounds s imports)
+    (read : parse.artifact.arena.resolve ref arows imports .Names = .ok (.Ok key)) :
+    key.val < arenaLen s.env.names := by
+  rcases resolve_fields read with ⟨_, values, table, atKey⟩ | ⟨_, entry, selected, atKey⟩
+  · unfold parse.artifact.arena.Rows.table at table
+    cases Result.ok_injective table
+    apply names key
+    simpa only [alloc.vec.Vec.deref, Slice.from_val] using List.mem_of_getElem? atKey
+  · exact imported _ _ _ _ selected (by simpa only [parse.artifact.InstalledRows.get, bind_ok] using atKey)
+
+private theorem replayNameRecordPacked {s s' : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {rows : U32 → Option env.Decl} {snaps : List env.Environment}
+    {key : U32} {rec : ModuleWire.NameRec}
+    (record : NameRecordAt arows imports s s' key rec) (hp : RepPacked s rows)
+    (journal : EnvJournaled s.env snaps) (names : LocalNameBounds s arows)
+    (imported : ImportedNameBounds s imports) :
+    ArenasExtend s s' ∧ RepPacked s' rows ∧ EnvJournaled s'.env snaps ∧
+      key.val < arenaLen s'.env.names ∧ s'.env.written = s.env.written := by
+  have arenas := hp.keys.keys.tables
+  have ⟨keys, grows, journal', bound, written⟩ :
+      NameKeysOK s'.env ∧ ArenasExtend s s' ∧ EnvJournaled s'.env snaps ∧ key.val < arenaLen s'.env.names ∧
+        s'.env.written = s.env.written := by
+    cases rec with
+    | root =>
+      obtain ⟨rfl, rfl⟩ := record
+      exact ⟨hp.keys.keys, .refl _, journal, arenas.1.some_lt arenas.2.2.2.2.1, rfl⟩
+    | str parent part =>
+      obtain ⟨_, _, _, _, _, selected, utf8, call, rfl⟩ := record
+      obtain ⟨keys', names', structure', _, bound, _⟩ :=
+        str_name_keys hp.keys.keys hp.compactNone (resolvedReplayNameBound names imported selected) ⟨_, utf8⟩ call
+      obtain ⟨_, _, _, _, _, _, _, shape, _⟩ := str_name_frame hp.compactNone call
+      exact ⟨keys', namesArenaStep hp.keys.keys keys' names' structure',
+        str_name_journaled journal arenas.1 arenas.2.1 call, bound, congrArg (·.written) shape⟩
+    | num parent digits =>
+      obtain ⟨_, _, _, _, _, _, selected, _, _, call, rfl⟩ := record
+      obtain ⟨keys', names', structure', _, bound, _⟩ :=
+        num_name_keys hp.keys.keys hp.compactNone (resolvedReplayNameBound names imported selected) call
+      obtain ⟨_, _, _, _, _, _, _, shape, _⟩ := num_name_frame hp.compactNone call
+      exact ⟨keys', namesArenaStep hp.keys.keys keys' names' structure',
+        num_name_journaled journal arenas.1 arenas.2.1 call, bound, congrArg (·.written) shape⟩
+  exact ⟨grows, (nameRecord_packed hp keys grows record).2, journal', bound, written⟩
+
+private theorem NameRowReads.replayPacked {imports input reader arows keys output tail result}
+    (trace : NameRowReads imports input reader arows keys output tail result)
+    {rows : U32 → Option env.Decl} {snaps : List env.Environment}
+    (hp : RepPacked input rows) (journal : EnvJournaled input.env snaps)
+    (names : LocalNameBounds input arows) (imported : ImportedNameBounds input imports) :
+    ArenasExtend input output ∧ RepPacked output rows ∧ EnvJournaled output.env snaps ∧
+      LocalNameBounds output result ∧ ImportedNameBounds output imports ∧
+      output.env.written = input.env.written := by
+  induction trace with
+  | nil => exact ⟨.refl _, hp, journal, names, imported, rfl⟩
+  | @cons s rd arows keys s' tail result tag start next key after nameRows read fields push rest ih =>
+    obtain ⟨rec, observed, _⟩ := fields.decoded read
+    obtain ⟨grows, packed, journal', bound, written⟩ := replayNameRecordPacked observed hp journal names imported
+    have length := arenaLen_le_of_extends hp.keys.keys.tables.1 packed.keys.keys.tables.1 grows.2.2.2.2.1
+    have names' : LocalNameBounds next { arows with names := nameRows } := by
+      intro id included
+      change id ∈ nameRows.val at included
+      rw [Leap.Refinement.Models.vec_push_val push, List.mem_append] at included
+      rcases included with old | new
+      · exact (names _ old).trans_le length
+      · obtain rfl := List.mem_singleton.mp new
+        exact bound
+    obtain ⟨later, final, journalFinal, namesFinal, importsFinal, lastWritten⟩ :=
+      ih packed journal' names' (fun slot entry index id found selected =>
+        (imported slot entry index id found selected).trans_le length)
+    exact ⟨grows.trans later, final, journalFinal, namesFinal, importsFinal, lastWritten.trans written⟩
+
+private theorem replayLevelNames {s : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {tag : U8} {start tail : parse.artifact.wire.Reader}
+    {node : level_ast.Univ} {flag : Bool} (read : ReadLevelFields arows imports tag start node flag tail)
+    (names : LocalNameBounds s arows) (imported : ImportedNameBounds s imports) :
+    UnivNamesIn (arenaLen s.env.names) node := by
+  cases read with
+  | zero => trivial
+  | param _ selected => exact resolvedReplayNameBound names imported selected
+  | succ => trivial
+  | binary => split <;> trivial
+
+private theorem LevelRowReads.replayPacked {imports input reader arows entries output tail result}
+    (trace : LevelRowReads imports input reader arows entries output tail result)
+    {rows : U32 → Option env.Decl} (hp : RepPacked input rows)
+    (names : LocalNameBounds input arows) (imported : ImportedNameBounds input imports) :
+    ArenasExtend input output ∧ RepPacked output rows := by
+  induction trace with
+  | nil => exact ⟨.refl _, hp⟩
+  | @cons s rd arows entries final tail result tag start node flag after key arena map
+      levelRows flagRows _ fields intern _ _ _ ih =>
+    have live := replayLevelNames fields names imported
+    have wf := hp.terms.phys.levels
+    obtain ⟨wf', grows, _⟩ := intern_spec wf intern
+    have packed := tableLevelPacked (u := ⟨arena, map⟩) hp live intern
+    have ⟨later, out⟩ := ih packed names imported
+    exact ⟨(levelArenaStep (s := s) (u := ⟨arena, map⟩) wf wf' grows).trans later, out⟩
+
+private theorem NameRowReads.replayShape {imports input reader arows keys output tail result}
+    (trace : NameRowReads imports input reader arows keys output tail result) :
+    output = { input with env := output.env } ∧ result.levels = arows.levels ∧
+      result.level_parameters = arows.level_parameters ∧ result.declarations = arows.declarations ∧
+      result.terms = arows.terms := by
+  induction trace with
+  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  | cons _ fields _ _ ih => cases fields <;> exact ih
+
+private theorem LevelRowReads.replayShape {imports input reader arows keys output tail result}
+    (trace : LevelRowReads imports input reader arows keys output tail result) :
+    output = { input with t := output.t } ∧ result.names = arows.names ∧
+      result.declarations = arows.declarations ∧ result.terms = arows.terms := by
+  induction trace with
+  | nil => exact ⟨rfl, rfl, rfl, rfl⟩
+  | cons _ _ _ _ _ _ ih => exact ih
+
+private theorem replayTablesPacked {s s' : parse.Input} {imported : Slice parse.artifact.InstalledRows}
+    {rd rd' : parse.artifact.wire.Reader} {arows arows' : parse.artifact.arena.Rows}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {rows : U32 → Option env.Decl} {snaps : List env.Environment}
+    (hp : RepPacked s rows) (journal : EnvJournaled s.env snaps)
+    (names : LocalNameBounds s arows) (depNames : ImportedNameBounds s imported)
+    (levels : LocalUniversesOK s.t.u.levels arows) (depLevels : ImportedUniversesOK s.t.u.levels imported)
+    (read : parse.artifact.arena.read_tables s rd imported arows = .ok (status, s', rd', arows')) :
+    ArenasExtend s s' ∧ RepPacked s' rows ∧ EnvJournaled s'.env snaps ∧
+      LocalNameBounds s' arows' ∧ ImportedNameBounds s' imported ∧
+      LocalUniversesOK s'.t.u.levels arows' ∧ ImportedUniversesOK s'.t.u.levels imported ∧
+      s' = { s with env := s'.env, t := s'.t } ∧
+      arows'.declarations = arows.declarations ∧ arows'.terms = arows.terms ∧
+      s'.env.written = s.env.written := by
+  obtain ⟨_, _, namedInput, _, namedRows, _, _, _, nameReads, levelReads⟩ := read_tables_prefix read
+  obtain ⟨nameGrow, namePacked, nameJournal, nameBounds, importedBounds, written⟩ :=
+    NameRowReads.replayPacked nameReads hp journal names depNames
+  obtain ⟨nameShape, levelCol, flagCol, declCol, termCol⟩ := NameRowReads.replayShape nameReads
+  obtain ⟨levelShape, nameCol, declCol', termCol'⟩ := LevelRowReads.replayShape levelReads
+  have nameTerms : namedInput.t = s.t := congrArg (·.t) nameShape
+  have envSame : s'.env = namedInput.env := congrArg (·.env) levelShape
+  have levelAtNames : LocalUniversesOK namedInput.t.u.levels namedRows := by
+    simpa only [LocalUniversesOK, levelCol, flagCol, nameTerms] using levels
+  obtain ⟨_, _, localAfter, importedAfter, _⟩ := levelReads.universe_store namePacked.terms.phys.levels
+    levelAtNames (by simpa only [nameTerms] using depLevels)
+  obtain ⟨levelGrow, out⟩ := LevelRowReads.replayPacked levelReads namePacked nameBounds importedBounds
+  refine ⟨nameGrow.trans levelGrow, out, envSame ▸ nameJournal, ?_, ?_, localAfter,
+    importedAfter, ?_, declCol'.trans declCol, termCol'.trans termCol, envSame ▸ written⟩
+  · simpa only [LocalNameBounds, nameCol, envSame] using nameBounds
+  · simpa only [ImportedNameBounds, envSame] using importedBounds
+  · conv_lhs => rw [levelShape, nameShape]
+    change { s with env := namedInput.env, t := s'.t } = _
+    rw [envSame]
+
+
 /-- Reader helper R3 (`tables_read`, `arena.read_tables`, `artifact/arena.rs:444-508`): on fresh
 empty `arows` tables over a writer-shaped wire prefix (`decodeNameTable = some decNames` and
 `decodeLevelTable = some decLevels`, which pin all table references to `SELF_SLOT`), consumes the
@@ -3439,6 +3596,93 @@ private theorem artifactImportFrame {s : parse.Input} {sc : scope_backend.Storag
     packed extra levelArgs wideMasks nats strs freeBounds
     (operand.construct_strs_utf8 wf prior.terms.strsUtf8 call) chains ⟨heads, prev⟩
   exact ⟨grows, after⟩
+
+private def ImportedDeclBounds (s : parse.Input) (imports : Slice parse.artifact.InstalledRows) : Prop :=
+  ∀ (slot : Nat) (entry : parse.artifact.InstalledRows) (index : Usize) (key : U32),
+    imports.val[slot]? = some entry → entry.declaration index = .ok (some key) → key.val < arenaLen s.env.names
+
+private def LocalDeclBounds (s : parse.Input) (rows : parse.artifact.arena.Rows) : Prop :=
+  ∀ key ∈ rows.declarations.val, key.val < arenaLen s.env.names
+
+private theorem replayDeclOperandBound {s : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {ref : ModuleWire.WireRow} {key : U32}
+    (names : LocalDeclBounds s arows) (imported : ImportedDeclBounds s imports)
+    (read : TermRowOperand arows imports .Declarations ref key) :
+    key.val < arenaLen s.env.names := by
+  obtain ⟨ref, rfl, selected⟩ := read
+  rcases resolve_fields selected with ⟨_, values, table, atKey⟩ | ⟨_, entry, found, atKey⟩
+  · unfold parse.artifact.arena.Rows.table at table
+    cases Result.ok_injective table
+    apply names key
+    simpa only [alloc.vec.Vec.deref, Slice.from_val] using List.mem_of_getElem? atKey
+  · exact imported _ _ _ _ found (by simpa only [parse.artifact.InstalledRows.get, bind_ok] using atKey)
+
+private theorem replayTermNames {s : parse.Input} {arows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {rec : ModuleWire.TermRec} {node : expr_ast.Node}
+    (decls : LocalDeclBounds s arows) (imported : ImportedDeclBounds s imports)
+    (operand : TermNodeAt arows imports rec node) : NodeNamesIn (arenaLen s.env.names) node := by
+  cases rec <;> cases node
+  all_goals try (first | exact operand.elim | exact True.intro)
+  all_goals exact replayDeclOperandBound decls imported operand.1
+
+private theorem TermRowsRead.replayPacked {imports s rd arows needs literals records s' rd' arows' needs' literals'}
+    (trace : TermRowsRead imports s rd arows needs literals records s' rd' arows' needs' literals')
+    {rows : U32 → Option env.Decl} (hp : RepPacked s rows)
+    (levels : UniverseOperandsOK s.t.u.levels arows imports)
+    (decls : LocalDeclBounds s arows) (imported : ImportedDeclBounds s imports)
+    (bounds : ∀ id ∈ arows.terms.val, id.val < termLen s.t.scope) :
+    ArenasExtend s s' ∧ RepPacked s' rows ∧ s' = { s with t := s'.t } ∧
+      arows'.names = arows.names ∧ arows'.levels = arows.levels ∧
+      arows'.level_parameters = arows.level_parameters ∧ arows'.declarations = arows.declarations ∧
+      (∀ id ∈ arows'.terms.val, id.val < termLen s'.t.scope) := by
+  induction trace with
+  | nil => exact ⟨.refl _, hp, rfl, rfl, rfl, rfl, rfl, bounds⟩
+  | @cons s rd arows needs literals nextLits after need poly node rec scope key
+      termRows nextNeeds rest s' rd' arows' needs' literals' wire operands leaf call assign needPush restTrace ih =>
+    obtain ⟨live, closed⟩ := termLeafWireChecked leaf levels
+    have nameBounds := replayTermNames decls imported operands
+    obtain ⟨grow, packed⟩ := artifactImportFrame hp operands nameBounds live closed call
+    let mid : parse.Input := { s with t := { s.t with scope := scope } }
+    have wf := hp.terms.phys.store.terms.store
+    have wf' := packed.terms.phys.store.terms.store
+    have fact := storage_node_spec wf (show s.t.scope.node node poly true = _ from call)
+    obtain ⟨stored, atKey, _⟩ := fact.2.2.1
+    have termRowsBounds : ∀ id ∈ termRows.val, id.val < termLen mid.t.scope := by
+      intro id included
+      rw [Leap.Refinement.Models.vec_push_val assign, List.mem_append] at included
+      rcases included with old | new
+      · exact (bounds id old).trans_le (arenaLen_le_of_extends wf.packed wf'.packed grow.2.2.1.packed)
+      · obtain rfl := List.mem_singleton.mp new
+        exact termCell_some_lt wf'.packed atKey
+    have nextLevels : UniverseOperandsOK mid.t.u.levels { arows with terms := termRows } imports := by
+      intro ref level params found
+      exact levels ref level params (by simpa only [LevelRowAt, parse.artifact.arena.Rows.level] using found)
+    obtain ⟨later, physical, shape, names, levelCol, flagCol, declCol, termBound⟩ :=
+      ih packed nextLevels decls imported termRowsBounds
+    exact ⟨grow.trans later, physical, shape, names, levelCol, flagCol, declCol, termBound⟩
+
+private theorem replayTermsPrefixPacked {s s' : parse.Input} {imported : Slice parse.artifact.InstalledRows}
+    {rd rd' : parse.artifact.wire.Reader} {arows arows' : parse.artifact.arena.Rows}
+    {blocks : Slice U32} {arities : Slice Usize}
+    {status : core.result.Result (alloc.vec.Vec parse.artifact.arena.Needs × parse.artifact.arena.Needs)
+      (error_ast.Error error.Diagnostic)}
+    {rows : U32 → Option env.Decl} (hp : RepPacked s rows)
+    (levels : UniverseOperandsOK s.t.u.levels arows imported)
+    (decls : LocalDeclBounds s arows) (deps : ImportedDeclBounds s imported)
+    (bounds : ∀ id ∈ arows.terms.val, id.val < termLen s.t.scope)
+    (call : parse.artifact.arena.read_terms s rd imported arows blocks arities =
+      .ok (status, s', rd', arows')) :
+    ArenasExtend s s' ∧ RepPacked s' rows ∧ s' = { s with t := s'.t } ∧
+      arows'.names = arows.names ∧ arows'.levels = arows.levels ∧
+      arows'.level_parameters = arows.level_parameters ∧ arows'.declarations = arows.declarations ∧
+      (∀ id ∈ arows'.terms.val, id.val < termLen s'.t.scope) := by
+  obtain ⟨_, _, _, processed, _, _, _, trace, stop⟩ := read_terms_prefix call
+  obtain ⟨grow, packed, shape, nameCol, levelCol, flagCol, declCol, termBound⟩ :=
+    TermRowsRead.replayPacked trace hp levels decls deps bounds
+  have same := stop.eq_of_wf packed.terms.phys.store.terms.store
+  subst s'
+  exact ⟨grow, packed, shape, nameCol, levelCol, flagCol, declCol, termBound⟩
+
 
 private def decodeTermRecord (levels : Array Model.ULevel) (terms : Array Model.STerm) :
     ModuleWire.TermRec → Option Model.STerm
