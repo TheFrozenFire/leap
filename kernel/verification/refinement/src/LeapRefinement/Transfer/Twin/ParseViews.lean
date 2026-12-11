@@ -262,6 +262,70 @@ theorem parse.views.Input.declared_src {self : parse.Input} {n : U32} {own : Opt
     simp only [hb, ↓reduceIte, Bool.false_eq_true]
     exact (body_lift_ok h).1
 
+/-- A returning pure run of `Input::spelling` gives the source equation. -/
+theorem parse.views.Input.spelling_src {self : parse.Input} {text : Str} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Option U32}
+    (hfmN : ∀ m, env.Environment.impl.name_map self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK Kernel.PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hfmL : ∀ fm, self.views.local.flat = some fm →
+      FlatBaseOK Kernel.PairU32U32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hfmD : ∀ m, env.Environment.impl.decls self.env = ok m → ∀ fm, m.flat = some fm →
+      FlatBaseOK Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (hfmC : FlatBaseOK GetKind.VecU64.kind.record self.views.closures)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.Input.spelling self text).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.Input.spelling self text).entry q = ok (r, rest)) :
+    parse.views.Input.spelling self text = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.Input.spelling.eq_body] at h
+  unfold parse.views.Input.spelling
+  obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
+  rw [hm, bind_ok]
+  obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
+  have hg' := Leap.Host.Accessors.mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32 (hfmN m hm) hq hg
+  rw [hg', bind_ok]
+  obtain ⟨u, hu⟩ := body_prefix _ _ hg
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hu ▸ hq)
+  cases o with
+  | none =>
+    dsimp only at h ⊢
+    exact (body_lift_ok h).1
+  | some val =>
+    dsimp only at h ⊢
+    obtain ⟨i, mid2, hvc, h⟩ := body_bind_ok h
+    have hvc' : parse.views.Input.visible_constant self val = ok i :=
+      parse.views.Input.visible_constant_src hfmL hq1 hvc
+    rw [hvc', bind_ok]
+    obtain ⟨u2, hu2⟩ := body_prefix _ _ hvc
+    have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hu2 ▸ hq1)
+    by_cases hiv : i = val
+    · replace h := (body_dite_pos hiv).symm.trans h
+      simp only [hiv, ↓reduceIte]
+      obtain ⟨m1, hm1, h⟩ := body_bind_lift_ok h
+      rw [hm1, bind_ok]
+      obtain ⟨b, mid3, hg2, h⟩ := body_bind_ok h
+      have hg2' := Leap.Host.Accessors.mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
+        (hfmD m1 hm1) hq2 hg2
+      rw [hg2', bind_ok]
+      obtain ⟨u3, hu3⟩ := body_prefix _ _ hg2
+      have hq3 : AllReplies (LegalReply pureClosures own) mid3 := allReplies_suffix (hu3 ▸ hq2)
+      by_cases hb : b = true
+      · replace h := (body_dite_pos hb).symm.trans h
+        simp only [hb, ↓reduceIte]
+        obtain ⟨v, mid4, hvis, h⟩ := body_bind_ok h
+        have hvis' : parse.views.ModuleViews.visible self.views val = ok v :=
+          parse.views.ModuleViews.visible_src hfmC hq3 hvis
+        rw [hvis', bind_ok]
+        exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hb).symm.trans h
+        simp only [hb, ↓reduceIte, Bool.false_eq_true]
+        exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hiv).symm.trans h
+      simp only [hiv, ↓reduceIte, Bool.false_eq_true]
+      exact (body_lift_ok h).1
+
 end Leap.Host.Transfer
 
 end
