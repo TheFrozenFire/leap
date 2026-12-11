@@ -181,7 +181,43 @@ def WriteExtraExtendingSpec : Prop :=
 
 
 theorem writeExtraExtendingSpec : WriteExtraExtendingSpec := by
-  sorry
+  intro W wi si abs input baseImg x0 x1 hs hok ⟨hb⟩ hcall d0 c0 hx0
+  unfold snapshot.encode.write_extra at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    dsimp only at hcall
+    obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+    have hnVal : n.val = arenaLen input.t.scope.extra :=
+      arena_len_eq hn (Nat.le_trans hok.extraBound u32_max_le_usize_max)
+    have hrnVal : rn.val = hb.baseDir.countOf flat.EXTRA.val := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_EXTRA_val]; decide) (by rw [sec_EXTRA_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
+    have hle : rn.val ≤ n.val := by rw [hrnVal, hnVal, show flat.EXTRA.val = EXTRA from sec_EXTRA_val]; exact hb.extraLe
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_extra_loop_spec wi si abs input hs hok ⟨rn, n⟩ xmid s1 hnVal hle hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk hspec
+    | inl x2 =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+      obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hcell⟩ := hspec dmid cmid hxmid
+      refine ⟨d1, c1, rn.val, ws, hx1,
+        ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+        by rw [← hnVal]; exact hle, by rw [hwl, hnVal],
+        fun i pair hge hi hc => hcell i pair hge (hnVal ▸ hi) hc⟩
+      · rw [hother1 j (by rw [← show flat.EXTRA.val = EXTRA from sec_EXTRA_val]; exact hj), hsec0 j, ite_eq_right hj]
+      · rw [show flat.EXTRA.val = EXTRA from sec_EXTRA_val, hsec1, ← show flat.EXTRA.val = EXTRA from sec_EXTRA_val, hsec0, ite_eq_left rfl]
 /-- Extending `write_level_args`: copies the base's `LEVEL_ARGS` and appends 1 word per suffix entry. -/
 def WriteLevelArgsExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -202,7 +238,43 @@ def WriteLevelArgsExtendingSpec : Prop :=
 
 
 theorem writeLevelArgsExtendingSpec : WriteLevelArgsExtendingSpec := by
-  sorry
+  intro W wi si abs input baseImg x0 x1 hs hok ⟨hb⟩ hcall d0 c0 hx0
+  unfold snapshot.encode.write_level_args at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    dsimp only at hcall
+    obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+    have hnVal : n.val = arenaLen input.t.scope.level_args :=
+      arena_len_eq hn (Nat.le_trans (by have := hok.levelArgsBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max)
+    have hrnVal : rn.val = hb.baseDir.countOf flat.LEVEL_ARGS.val := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_LEVEL_ARGS_val]; decide) (by rw [sec_LEVEL_ARGS_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
+    have hle : rn.val ≤ n.val := by rw [hrnVal, hnVal, show flat.LEVEL_ARGS.val = LEVEL_ARGS from sec_LEVEL_ARGS_val]; exact hb.levelArgsLe
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_level_args_loop_spec wi si abs input hs hok ⟨rn, n⟩ xmid s1 hnVal hle hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk hspec
+    | inl x2 =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+      obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hcell⟩ := hspec dmid cmid hxmid
+      refine ⟨d1, c1, rn.val, ws, hx1,
+        ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+        by rw [← hnVal]; exact hle, by rw [hwl, hnVal],
+        fun i hi w hge hc => hcell i hi w hge hc⟩
+      · rw [hother1 j (by rw [← show flat.LEVEL_ARGS.val = LEVEL_ARGS from sec_LEVEL_ARGS_val]; exact hj), hsec0 j, ite_eq_right hj]
+      · rw [show flat.LEVEL_ARGS.val = LEVEL_ARGS from sec_LEVEL_ARGS_val, hsec1, ← show flat.LEVEL_ARGS.val = LEVEL_ARGS from sec_LEVEL_ARGS_val, hsec0, ite_eq_left rfl]
 /-- Extending `write_wide_masks`: copies the base's `WIDE_MASKS` and appends 1 `u64` per suffix entry. -/
 def WriteWideMasksExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -223,7 +295,43 @@ def WriteWideMasksExtendingSpec : Prop :=
 
 
 theorem writeWideMasksExtendingSpec : WriteWideMasksExtendingSpec := by
-  sorry
+  intro W wi si abs input baseImg x0 x1 hs hok ⟨hb⟩ hcall d0 c0 hx0
+  unfold snapshot.encode.write_wide_masks at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    dsimp only at hcall
+    obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+    have hnVal : n.val = arenaLen input.t.scope.wide_masks :=
+      arena_len_eq hn (Nat.le_trans (by have := hok.wideMasksBound; simp only [U32.max, UScalarTy.numBits, U32.numBits]; omega) u32_max_le_usize_max)
+    have hrnVal : rn.val = hb.baseDir.countOf flat.WIDE_MASKS.val := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_WIDE_MASKS_val]; decide) (by rw [sec_WIDE_MASKS_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
+    have hle : rn.val ≤ n.val := by rw [hrnVal, hnVal, show flat.WIDE_MASKS.val = WIDE_MASKS from sec_WIDE_MASKS_val]; exact hb.wideMasksLe
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_wide_masks_loop_spec wi si abs input hs hok ⟨rn, n⟩ xmid s1 hnVal hle hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk hspec
+    | inl x2 =>
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+      obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hcell⟩ := hspec dmid cmid hxmid
+      refine ⟨d1, c1, rn.val, ws, hx1,
+        ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+        by rw [← hnVal]; exact hle, by rw [hwl, hnVal],
+        fun i hi w hge hc => hcell i hi w hge hc⟩
+      · rw [hother1 j (by rw [← show flat.WIDE_MASKS.val = WIDE_MASKS from sec_WIDE_MASKS_val]; exact hj), hsec0 j, ite_eq_right hj]
+      · rw [show flat.WIDE_MASKS.val = WIDE_MASKS from sec_WIDE_MASKS_val, hsec1, ← show flat.WIDE_MASKS.val = WIDE_MASKS from sec_WIDE_MASKS_val, hsec0, ite_eq_left rfl]
 /-- Extending `write_nats`: copies the base's `NATS` and appends 3 words per suffix entry, whose byte
 ranges the extended `pool` (based past the base's `BYTES`) holds. -/
 def WriteNatsExtendingSpec : Prop :=
@@ -252,7 +360,49 @@ def WriteNatsExtendingSpec : Prop :=
 
 
 theorem writeNatsExtendingSpec : WriteNatsExtendingSpec := by
-  sorry
+  intro W wi si abs input baseImg x0 x1 p0 p1 hs hok ⟨hb⟩ hcall
+  unfold snapshot.encode.write_nats at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    dsimp only at hcall
+    obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+    have hnVal : n.val = arenaLen input.t.scope.nats :=
+      arena_len_eq hn (Nat.le_trans hok.natsBound u32_max_le_usize_max)
+    have hrnVal : rn.val = hb.baseDir.countOf flat.NATS.val := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_NATS_val]; decide) (by rw [sec_NATS_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
+    have hle : rn.val ≤ n.val := by rw [hrnVal, hnVal, show flat.NATS.val = NATS from sec_NATS_val]; exact hb.natsLe
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_nats_loop_spec wi si abs input hs hok ⟨rn, n⟩ xmid p0 s1 hnVal hle hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk hspec
+    | inl pair =>
+      rcases pair with ⟨x2, p2⟩
+      obtain ⟨-, h2⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
+      obtain ⟨hext, hbody⟩ := hspec
+      refine ⟨hext, fun d0 c0 hx0 => ?_⟩
+      obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+      obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hdec⟩ := hbody dmid cmid hxmid
+      refine ⟨d1, c1, rn.val, ws, hx1,
+        ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+        by rw [← hnVal]; exact hle, by rw [hwl, hnVal],
+        fun b dir Wd Bd hpr hpin _ hrecs i nv hge hi hc =>
+          hdec b dir Wd Bd hpr hpin (fun j hj1 hj2 => hrecs j hj1 (hnVal ▸ hj2))
+            i nv hge (hnVal ▸ hi) hc⟩
+      · rw [hother1 j (by rw [← show flat.NATS.val = NATS from sec_NATS_val]; exact hj), hsec0 j, ite_eq_right hj]
+      · rw [show flat.NATS.val = NATS from sec_NATS_val, hsec1, ← show flat.NATS.val = NATS from sec_NATS_val, hsec0, ite_eq_left rfl]
 /-- Extending `write_strs`: as `WriteNatsExtendingSpec` for `STRS`. -/
 def WriteStrsExtendingSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
@@ -280,7 +430,49 @@ def WriteStrsExtendingSpec : Prop :=
 
 
 theorem writeStrsExtendingSpec : WriteStrsExtendingSpec := by
-  sorry
+  intro W wi si abs input baseImg x0 x1 p0 p1 hs hok ⟨hb⟩ hcall
+  unfold snapshot.encode.write_strs at hcall
+  obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, Std.bind_ok] at hs0
+  obtain ⟨sb, hsb, hs0⟩ := bind_eq_ok hs0
+  obtain ⟨⟨r0, xmid⟩, hput, hs0⟩ := bind_eq_ok hs0
+  cases r0 with
+  | Err _ =>
+    cases Result.ok_injective hs0
+    cases Result.ok_injective hcall
+  | Ok _ =>
+    obtain ⟨rn, hrn, hs0⟩ := bind_eq_ok hs0
+    cases Result.ok_injective hs0
+    dsimp only at hcall
+    obtain ⟨n, hn, hcall⟩ := bind_eq_ok hcall
+    have hnVal : n.val = arenaLen input.t.scope.strs :=
+      arena_len_eq hn (Nat.le_trans hok.strsBound u32_max_le_usize_max)
+    have hrnVal : rn.val = hb.baseDir.countOf flat.STRS.val := by
+      obtain ⟨rn', hrn', hval⟩ := (base_image_reads hb.loaded (by rw [sec_STRS_val]; decide) (by rw [sec_STRS_val]; decide)).2.1
+      rw [Result.ok_injective (hrn'.symm.trans hrn)] at hval; exact hval
+    have hle : rn.val ≤ n.val := by rw [hrnVal, hnVal, show flat.STRS.val = STRS from sec_STRS_val]; exact hb.strsLe
+    obtain ⟨s1, hloop, hcall⟩ := bind_eq_ok hcall
+    have hspec := write_strs_loop_spec wi si abs input hs hok ⟨rn, n⟩ xmid p0 s1 hnVal hle hloop
+    cases s1 with
+    | inr p =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      exact absurd hOk hspec
+    | inl pair =>
+      rcases pair with ⟨x2, p2⟩
+      obtain ⟨-, h2⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj h2
+      obtain ⟨hext, hbody⟩ := hspec
+      refine ⟨hext, fun d0 c0 hx0 => ?_⟩
+      obtain ⟨dmid, cmid, hxmid, hdm0, -, hsec0⟩ := put_view hs hx0 hput
+      obtain ⟨d1, c1, ws, hx1, hdm1, hother1, hsec1, hwl, hdec⟩ := hbody dmid cmid hxmid
+      refine ⟨d1, c1, rn.val, ws, hx1,
+        ⟨sb, rn, hsb, hrn, rfl, Nat.le_trans hdm0 hdm1, fun j hj => ?_, ?_⟩,
+        by rw [← hnVal]; exact hle, by rw [hwl, hnVal],
+        fun b dir Wd Bd hpr hpin _ hrecs i sv hge hi hc =>
+          hdec b dir Wd Bd hpr hpin (fun j hj1 hj2 => hrecs j hj1 (hnVal ▸ hj2))
+            i sv hge (hnVal ▸ hi) hc⟩
+      · rw [hother1 j (by rw [← show flat.STRS.val = STRS from sec_STRS_val]; exact hj), hsec0 j, ite_eq_right hj]
+      · rw [show flat.STRS.val = STRS from sec_STRS_val, hsec1, ← show flat.STRS.val = STRS from sec_STRS_val, hsec0, ite_eq_left rfl]
 /-- `hashes_from_base_table`: from a base table whose nonzero slots name ids of `H` under their
 hashes (the slot clause of `BaseHashTableOK`), a returning call recovers `H` in its first `|H|` slots
 of a vector of length `totalLen`; its own assertions give each id once and every id. -/
