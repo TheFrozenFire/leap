@@ -1,5 +1,6 @@
 import Layered.Stateful.StepSim
 import Layered.Stateful.Flush
+import Layered.Stateful.FlushP
 import LeapRefinement.EndStatement.ToSimple
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
@@ -160,11 +161,6 @@ theorem commit_checkpoint_owned_sim_post {s s' : parse.Input} {k : Model.K} {m :
   commit_checkpoint_owned_sim hrep hinv hworkers hcall
 
 /-! ### Milestone 3 and 4 simulations over pure runs -/
-
-/-- A run of the pure body `b` that consumes the replies `used` and leaves `rest` unread, returning `a`. At a public
-entry `rest = []`; a nested run threads the reply state over `used`. -/
-def BodyRun {α : Type} (b : Body pureSignature α) (used rest : Cursor pureSignature) (a : α) : Prop :=
-  b.eval b.entry (used ++ rest) = Result.ok (a, rest)
 
 /-- m1a §6, m3-inductive §1, end §1.3 (A): `declare_body_sim` for the public declare's body run on the generated
 program's replies. Declare reaches no pool, catch or draw site, so each reply is legal on its own. -/
