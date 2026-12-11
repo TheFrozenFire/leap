@@ -111,4 +111,81 @@ theorem parse.views.ModuleViews.push_ready_src
   rw [hloop', bind_ok]
   exact (body_lift_ok h).1
 
+/-- `parse.views.ModuleViews.release_dependents_loop` decrements each dependent's indegree and pushes those that reach
+zero onto the ready heap. -/
+theorem parse.views.ModuleViews.release_dependents_loop_src
+    {dependents : Slice Usize} {self : parse.views.ModuleViews} {indegree : Slice Usize}
+    {ready : alloc.vec.Vec Usize} {i : Usize}
+    (hb : FlatBaseOK GetKind.ArcStr.kind.record self.names)
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Slice Usize × alloc.vec.Vec Usize}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.release_dependents_loop
+        dependents self indegree ready i).eval
+      (Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.release_dependents_loop
+        dependents self indegree ready i).entry q = ok (r, rest)) :
+    parse.views.ModuleViews.release_dependents_loop dependents self indegree ready i = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.release_dependents_loop.eq_body] at h
+  have key : (∃ used, q = used ++ rest) ∧
+      (FlatBaseOK GetKind.ArcStr.kind.record self.names →
+        AllReplies (LegalReply pureClosures own) q →
+        parse.views.ModuleViews.release_dependents_loop dependents self indegree ready i = ok r) := by
+    refine Body.mutual_spec
+      (spec := fun (_ : Unit)
+        (p : Slice Usize × parse.views.ModuleViews × Slice Usize × alloc.vec.Vec Usize × Usize)
+        (q : Cursor pureSignature) (w : Slice Usize × alloc.vec.Vec Usize) (mid : Cursor pureSignature) =>
+        (∃ used, q = used ++ mid) ∧
+          (FlatBaseOK GetKind.ArcStr.kind.record p.2.1.names →
+            AllReplies (LegalReply pureClosures own) q →
+            parse.views.ModuleViews.release_dependents_loop p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 =
+              ok w)) _
+      ?_ () (dependents, self, indegree, ready, i) q r rest h
+    intro _ ⟨dp, mv, ig, rd, iv⟩ callCore hcall q0 w0 mid0 hrun
+    obtain ⟨used, hused⟩ := member_prefix
+      (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
+    refine ⟨⟨used, hused⟩, ?_⟩
+    intro hb' hq'
+    dsimp only at hb' hrun ⊢
+    rw [parse.views.ModuleViews.release_dependents_loop]
+    by_cases hc : iv < dp.len
+    · rw [dif_pos hc] at hrun
+      obtain ⟨a1, h1, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨a2, h2, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨a3, h3, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨a4, h4, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨a5, h5, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨bp, midB, hbr, hrun⟩ := MBody.evalWith_bind_ok hrun
+      by_cases hz : a5 = 0#usize
+      · rw [dif_pos hz] at hbr
+        have hpush : (Twin.Body.Kernel.parse.views.ModuleViews.push_ready mv rd a1).eval
+            (Twin.Body.Kernel.parse.views.ModuleViews.push_ready mv rd a1).entry q0 = ok (bp, midB) :=
+          MBody.evalWith_ofBody_ok hbr
+        have hpush' : parse.views.ModuleViews.push_ready mv rd a1 = ok bp :=
+          parse.views.ModuleViews.push_ready_src hb' hq' hpush
+        obtain ⟨pre, hpre⟩ := body_prefix _ _ hpush
+        have hqP : AllReplies (LegalReply pureClosures own) midB := by
+          rw [hpre] at hq'; exact allReplies_suffix hq'
+        obtain ⟨a6, h6, hrun⟩ := bind_lift_ok hrun
+        have hcall1 : callCore () (dp, mv, a4, bp, a6) midB = ok (w0, mid0) :=
+          MBody.evalWith_call_ok hrun
+        simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, h1, h2, h3, h4, h5, if_pos hz,
+          hpush', h6] at ⊢
+        show parse.views.ModuleViews.release_dependents_loop dp mv a4 bp a6 = ok w0
+        exact (hcall () _ _ _ _ hcall1).2 hb' hqP
+      · rw [dif_neg hz] at hbr
+        obtain ⟨hbrv, hmidb⟩ := MBody.evalWith_lift_ok hbr
+        have hbd : bp = rd := (Result.ok_injective hbrv).symm
+        obtain ⟨a6, h6, hrun⟩ := bind_lift_ok hrun
+        rw [hbd] at hrun
+        have hqB : AllReplies (LegalReply pureClosures own) midB := hmidb ▸ hq'
+        have hcall1 : callCore () (dp, mv, a4, rd, a6) midB = ok (w0, mid0) :=
+          MBody.evalWith_call_ok hrun
+        simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_pos hc, h1, h2, h3, h4, h5, if_neg hz,
+          h6] at ⊢
+        show parse.views.ModuleViews.release_dependents_loop dp mv a4 rd a6 = ok w0
+        exact (hcall () _ _ _ _ hcall1).2 hb' hqB
+    · rw [dif_neg hc] at hrun
+      simp only [Aeneas.Std.bind_tc_ok, bind_ok, if_neg hc] at ⊢
+      exact (MBody.evalWith_lift_ok hrun).1
+  exact key.2 hb hq
+
 end Leap.Host.Transfer
