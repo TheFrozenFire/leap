@@ -17,8 +17,8 @@ work, and every legal run of that work delivers a checked outcome (`WorkRunsOK`,
 wait returns the outcome of that run (`ReplyOK.waitOk`), and a successful catch the run of the generated closure
 (`ReplyOK.catchOk`). A checked job is checked on a run of the generated `check_job` (`JobCheckedOKP`).
 
-The source stage lemmas of `Layered.Stateful.Flush` over `FlushWorkerContracts` and the source runs of these functions
-are replaced by the lemmas here; the stages that reach no site (`covered_indices_sound`, `settle_worker_outcome_sound`)
+The (A) rows use the lemmas here in place of the source stage lemmas of `Layered.Stateful.Flush` over
+`FlushWorkerContracts`; the stages that reach no site (`covered_indices_sound`, `settle_worker_outcome_sound`)
 and the functions that reach only page reads and the borrow (through their transfer lemmas) keep their source lemmas.
 -/
 
@@ -389,6 +389,15 @@ theorem work_run_soundP {o : Option InputId} {s₀ : parse.Input} {k : Model.K} 
 
 /-! ### Dispatch, settlement and recheck -/
 
+/-- frame §4: a run of a generated catch closure (the two workers' and `recheck_run`'s) records and consumes no
+handle: those closures reach no dispatch or wait. A settlement step uses it across a `catchOk` reply. -/
+theorem catchRun_handles {o : Option InputId} {k : CatchKind} {a : k.Arg} {q : Cursor pureSignature}
+    {σ σ' : ReplyState} {res : k.OkVal} {out' : parse.Progress}
+    (hq : SimpleReplies pureSessionProgram.closures o σ q σ')
+    (hrun : pureSessionProgram.closures.catchRun k a q = .ok ((res, out'), [])) :
+    σ'.handles = σ.handles := by
+  sorry
+
 /-- frame §4, plan §4 row 5: `recheck_run_phys_frame` for the body run on a legal cursor. -/
 theorem recheck_run_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
@@ -439,7 +448,7 @@ theorem recheck_phys_frameP
     BatchActive s₀ k g ctr batch s' 0 ∧
     (∀ err, oerr = some err → ErrorPhysOK err batch.env.names) := by
   sorry
-/-- rep §4, frame §4, plan §4 row 5: `dispatch_batch_phys_frame` for the body run on replies that obey the simple host's rules from a state without handles. Each dispatched handle is recorded in the final reply state with work every legal run of which delivers a checked outcome (`WorkRunsOK`); this replaces the worker contracts. -/
+/-- rep §4, frame §4, plan §4 row 5: `dispatch_batch_phys_frame` for the body run on replies that obey the simple host's rules from a state without handles. Each dispatched handle is recorded in the final reply state, and every work recorded with it delivers a checked outcome on every legal run (`WorkRunsOK`); this replaces the worker contracts. -/
 theorem dispatch_batch_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s' : parse.Input}
@@ -451,18 +460,18 @@ theorem dispatch_batch_phys_frameP
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched × parse.Batch)
       (error_ast.Error error.Diagnostic)}
     (hrep : Rep s₀ k g ctr)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_batch { s₀ with transaction_failed := true } storeBudget useNsLex) used rest (r, s')) :
     ArenasExtend s₀ s' ∧ ArenasExtend s' s₀ ∧
     s'.transaction_failed = true ∧
     (∀ dispatched batch, r = .Ok (dispatched, batch) →
       BatchActive s₀ k g ctr batch s' dispatched.val.length ∧
-      ∀ d ∈ dispatched.val, ∃ work, (d.handle, work) ∈ σ'.handles ∧ WorkRunsOK o s₀ g.rows batch work) ∧
+      ∀ d ∈ dispatched.val, (∃ work, (d.handle, work) ∈ σ'.handles) ∧
+        ∀ work, (d.handle, work) ∈ σ'.handles → WorkRunsOK o s₀ g.rows batch work) ∧
     (∀ err, r = .Err err →
       IndFailCore s₀ k g ctr { s' with transaction_failed := false }) := by
   sorry
-/-- frame §4, plan §4 row 5: `join_abandoned_frame` for the body run on replies that obey the simple host's rules; each handle it waits on is recorded with its work (`hreg`). -/
+/-- frame §4, plan §4 row 5: `join_abandoned_frame` for the body run on replies that obey the simple host's rules; every work recorded with a handle it waits on delivers a checked outcome (`hreg`). -/
 theorem join_abandoned_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -472,7 +481,7 @@ theorem join_abandoned_frameP
     {batch : parse.Batch}
     {dispatched : alloc.vec.Vec parse.Dispatched}
     (hact : BatchActive s₀ k g ctr batch s dispatched.val.length)
-    (hreg : ∀ d ∈ dispatched.val, ∃ work, (d.handle, work) ∈ σ.handles ∧ WorkRunsOK o s₀ g.rows batch work)
+    (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.join_abandoned s dispatched) used rest s') :
     BatchActive s₀ k g ctr batch s' 0 := by
@@ -497,7 +506,7 @@ theorem settle_batch_loop_phys_and_coverageP
       JobCheckedOKP o s₀ g.rows batch.env job)
     (hfailErr : (∀ idx err, earliest = some (idx, err) → ErrorPhysOK err batch.env.names) ∧
       (∀ idx err, panic1 = some (idx, err) → ErrorPhysOK err batch.env.names))
-    (hreg : ∀ d ∈ iter.val, ∃ work, (d.handle, work) ∈ σ.handles ∧ WorkRunsOK o s₀ g.rows batch work)
+    (hreg : ∀ d ∈ iter.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch_loop iter s batch seen covCount covOk earliest panic1) used rest (s', seen', covCount', covOk', earliest', panic1')) :
     BatchActive s₀ k g ctr batch s' 0 ∧
@@ -519,7 +528,7 @@ theorem settle_batch_phys_frameP
     {batch : parse.Batch}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hact : BatchActive s₀ k g ctr batch s dispatched.val.length)
-    (hreg : ∀ d ∈ dispatched.val, ∃ work, (d.handle, work) ∈ σ.handles ∧ WorkRunsOK o s₀ g.rows batch work)
+    (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (r, s')) :
     ArenasExtend s₀ s' ∧
@@ -536,7 +545,7 @@ theorem settle_batch_coverage_okP
     {dispatched : alloc.vec.Vec parse.Dispatched}
     {batch : parse.Batch}
     (hact : BatchActive s₀ k g ctr batch s dispatched.val.length)
-    (hreg : ∀ d ∈ dispatched.val, ∃ work, (d.handle, work) ∈ σ.handles ∧ WorkRunsOK o s₀ g.rows batch work)
+    (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (.Ok (), s')) :
     ∀ (j : Nat) (job : parse.Job), batch.jobs.val[j]? = some job →
@@ -553,7 +562,7 @@ theorem settle_batch_soundP
     {batch : parse.Batch}
     (hinv : Model.Inv k)
     (hact : BatchActive s₀ k g ctr batch s dispatched.val.length)
-    (hreg : ∀ d ∈ dispatched.val, ∃ work, (d.handle, work) ∈ σ.handles ∧ WorkRunsOK o s₀ g.rows batch work)
+    (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (.Ok (), s')) :
     k.FlushOK ∧ ArenasExtend s₀ s' ∧ ArenasExtend s' s₀ ∧
