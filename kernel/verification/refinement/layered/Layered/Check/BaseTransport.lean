@@ -67,7 +67,7 @@ theorem tileGet_append_new {T : Type} : ∀ {s m : Nat} {cs : List (storage.Chun
 
 /-- In a tiling of `[s, e)`, an index of the range has a cut: the chunks starting at or before it
 are the first `k`, and the `k`-th covers it and gives `tileGet`. -/
-theorem ChunksTile.cut {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)} {i : Nat},
+theorem _root_.Leap.Refinement.Terms.ChunksTile.cut {T : Type} : ∀ {s e : Nat} {cs : List (storage.Chunk T)} {i : Nat},
     ChunksTile s cs e → s ≤ i → i < e →
     ∃ k, ∃ hk : 0 < k ∧ k ≤ cs.length,
       (∀ (j : Nat) (hj : j < cs.length), (cs[j].start.val ≤ i ↔ j < k)) ∧
