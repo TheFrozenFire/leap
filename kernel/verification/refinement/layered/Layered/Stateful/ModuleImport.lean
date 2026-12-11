@@ -1,4 +1,5 @@
 import Layered.Stateful.Module
+import Layered.Check.ModuleTableRows
 
 /-!
 # Milestone 6 artifact reader simulation statements (`Layered.Stateful.ModuleImport`)
@@ -95,7 +96,8 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
     List.Forall₂ (DenotesName s') arows'.names.val decNames.toList ∧
     List.Forall₂ (DenotesLevel s') arows'.levels.val decLevels.toList ∧
     (∀ h ∈ arows'.names.val, h.val < arenaLen s'.env.names) ∧
-    (∀ h ∈ arows'.levels.val, h.val < arenaLen s'.t.u.levels) := by
+    (∀ h ∈ arows'.levels.val, h.val < arenaLen s'.t.u.levels) ∧
+    Layered.Check.ModuleCodec.LocalUniversesOK s'.t.u.levels arows' := by
   sorry
 
 /-- The tag consumed by Group.read for each wire directory group. -/
@@ -289,6 +291,7 @@ theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.De
     (hp : RepPacked s rows)
     (hempty : arows.terms.val = [])
     (hlevels : List.Forall₂ (DenotesLevel s) arows.levels.val decLevels.toList)
+    (hlocU : Layered.Check.ModuleCodec.LocalUniversesOK s.t.u.levels arows)
     (hdecls : ∀ i h, arows.declarations.val[i]? = some h → DenotesName s h (ν i))
     (hdeps : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
       imported.val[slot]? = some ir →
