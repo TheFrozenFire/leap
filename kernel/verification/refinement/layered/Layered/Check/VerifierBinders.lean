@@ -106,7 +106,7 @@ theorem verifier_state_new {t : term.Terms} {ev : env.Environment} {ctx : synthe
   obtain ⟨het, heenv, hectx, hkn, hpk, hex, hloc, -⟩ := engine_new_fields hnew
   have hkn' : en1.known = kn := Result.ok_injective (hkn.symm.trans known)
   refine ⟨G, Δ, ⟨inv, ?_, ?_, ?_, ?_, ?_,
-    (engine_new_declMetaClass envOK.table hnew : DeclMetaClassAgrees en1.decl_meta en1.env), ⟨hpk, hex⟩, hloc⟩, hp, hu, hpa, hdep, hctx0, het, heenv, hectx, hkn'⟩
+    (engine_new_declMetaClass envOK.table envOK.quotKind hnew : DeclMetaClassAgrees en1.decl_meta en1.env), ⟨hpk, hex⟩, hloc⟩, hp, hu, hpa, hdep, hctx0, het, heenv, hectx, hkn'⟩
   · show StoreOK en1.t.u.levels en1.t.scope
     rw [het]; exact store
   · show LevelArenaWF en1.t.u.levels
