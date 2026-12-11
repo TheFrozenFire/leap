@@ -733,9 +733,9 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
   refine ⟨ht, he, ?_, ?_⟩
   · intro accepted
     have success := accepted ▸ hcall
-    have dep := dep_ok hp.core.terms.store.terms.store hc.entry.1.2.2 success
+    have dep := dep_ok hp.core.terms.store.terms.store hp.core.terms.store.cellsDecode hc.entry.1.2.2 success
     have literals := (plain_dependencies_literals plain hp.core.keys.tables hp.core.terms.store.terms.store
-      hc.entry.1.2.2 hc.literals success).2.1
+      hp.core.terms.store.cellsDecode hc.entry.1.2.2 hc.literals success).2.1
     have midClosed : DepClosed mid := by
       have closed := dep.2.2.2.2.1
       simp only [DepClosed, plain', Bool.false_eq_true, ↓reduceIte] at closed
@@ -2330,10 +2330,11 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
       · exact hval root hv
     obtain ⟨stableT, stableE, success, _⟩ :=
       check_dependencies_rep_frame pre.2.1 (den.mono pre.1) call
-    have dep := dep_ok pre.2.1.2.2.1.core.terms.store.terms.store pre.2.1.2.2.2.2.2.1.entry.1.2.2 call
+    have dep := dep_ok pre.2.1.2.2.1.core.terms.store.terms.store pre.2.1.2.2.1.core.terms.store.cellsDecode
+      pre.2.1.2.2.2.2.2.1.entry.1.2.2 call
     have hlits := (plain_dependencies_literals pre.2.1.2.2.2.2.2.1.constant.1
       pre.2.1.2.2.1.core.keys.tables pre.2.1.2.2.1.core.terms.store.terms.store
-      pre.2.1.2.2.2.2.2.1.entry.1.2.2 pre.2.1.2.2.2.2.2.1.literals call).2.2
+      pre.2.1.2.2.1.core.terms.store.cellsDecode pre.2.1.2.2.2.2.2.1.entry.1.2.2 pre.2.1.2.2.2.2.2.1.literals call).2.2
     have grow : ArenasExtend a b :=
       ⟨stableT.symm ▸ Layered.Check.TermsPrefix.refl a.t, stableE.symm ▸ NamesPrefix.refl a.env,
         stableT.symm ▸ TermArenasExtend.refl a.t.scope,
