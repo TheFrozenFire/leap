@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -174,6 +175,35 @@ class DualWidthTest(unittest.TestCase):
         for b in builds:
             del b['window']['ownSeconds']
         self.assertEqual(qscore.score({'arms': ['main', 'cand'], 'builds': builds, 'suiteOnly': True})['units'][0]['interfered'], [])
+    def test_qualified_score_flags_mixed_startup_lists(self):
+        builds = []
+        for r in range(1, 5):
+            for arm in ('stock', 'leap'):
+                b = {'round': r, 'unit': 'aeneas', 'cache': 'cold', 'arm': arm, 'ok': True,
+                     'window': {'wallSeconds': 100.0, 'counters': {'instructions:u': {'count': 1000}}}}
+                if arm == 'leap':
+                    b['startupList'] = 'recorded' if r == 1 else 'learned'
+                builds.append(b)
+        s = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'forcedLanes': False, 'suiteOnly': True, 'builds': builds})
+        u = next(u for u in s['units'] if u['unit'] == 'aeneas' and u['cache'] == 'cold')
+        self.assertEqual(u['mixedStartup'], ['leap'])
+        self.assertEqual(u['startupLists'], {'leap': {'recorded': [1], 'learned': [2, 3, 4]}})
+        self.assertIn('leap startup list learned in r2,3,4, recorded in r1', qscore.markdown(s))
+
+    def test_startup_lists_classifies_a_builds_use(self):
+        lists = load_module('startup_lists', BENCH / 'startup-lists.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / 'startup-files'
+            self.assertEqual(lists.snapshot(d), {})
+            d.mkdir()
+            (d / 'k1').write_text('x')
+            before = lists.snapshot(d)
+            self.assertEqual(lists.use(before, lists.snapshot(d)), 'none')
+            os.utime(d / 'k1', ns=(1, 10 ** 18))
+            self.assertEqual(lists.use(before, lists.snapshot(d)), 'learned')
+            (d / 'k2.tmp9').write_text('y')
+            (d / 'k2').write_text('y')
+            self.assertEqual(lists.use(before, lists.snapshot(d)), 'recorded')
 
 if __name__ == '__main__':
     unittest.main()

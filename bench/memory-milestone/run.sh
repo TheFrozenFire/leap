@@ -166,6 +166,8 @@ counters > "$work/before"
 steal > "$work/steal-before"
 sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null
 status=0
+# Leap's learned startup lists live in the run's own home, so its build is always their first use (startupList).
+python3 -B "$repo/bench/startup-lists.py" snapshot "$work/home/.cache/leap/startup-files" > "$work/lists-before"
 # The build's window (bench/window.py: wall time, counters over the build's processes, CPU time, disk reads).
 XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$out/peak PSS=$out/pss.json SAMPLER=$repo/bench/cgroup-anon-peak.py \
   PEAKPY=$repo/bench/memory-census/peak.py LOG=$out/build.out DIR=$project BUILD_CPUS=$cpus BENCH_CPUS=$cpus \
@@ -177,6 +179,8 @@ XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$out/peak PSS=$out/pss.json SAMPLER=$rep
     kill "$sampler"; wait "$sampler" "$pss" || true
     exit "$status"' _ "${build[@]}" || status=$?
 wall=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["wallSeconds"])' "$out/window.json")
+python3 -B "$repo/bench/startup-lists.py" snapshot "$work/home/.cache/leap/startup-files" > "$work/lists-after"
+startup_list=$(python3 -B "$repo/bench/startup-lists.py" use "$work/lists-before" "$work/lists-after")
 counters > "$work/after"
 steal > "$work/steal-after"
 calibrated="$calibrated $(calibrate)"
@@ -186,10 +190,10 @@ if [ "$side" = leap ]; then
   effective_lanes=$(for d in "$project"/.lake/leap/*/lanes; do find "$d" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | wc -l; done 2>/dev/null | sort -n | tail -1)
 fi
 python3 - "$out" "$side" "$shape" "$revision" "$mathlib" "$status" "$wall" "$work/before" "$work/after" "$calibrated" \
-  "$work/steal-before" "$work/steal-after" "$("$repo/bench/cpu-id.sh")" "$width" "$cpus" "$lanes" "$effective_lanes" <<'RESULT'
+  "$work/steal-before" "$work/steal-after" "$("$repo/bench/cpu-id.sh")" "$width" "$cpus" "$lanes" "$effective_lanes" "$startup_list" <<'RESULT'
 import json, os, sys
 from pathlib import Path
-out, side, shape, revision, mathlib, status, wall, before, after, calibrated, steal_before, steal_after, cpu, width, cpus, lanes, effective_lanes = sys.argv[1:]
+out, side, shape, revision, mathlib, status, wall, before, after, calibrated, steal_before, steal_after, cpu, width, cpus, lanes, effective_lanes, startup_list = sys.argv[1:]
 (s0, t0), (s1, t1) = (map(int, Path(p).read_text().split()) for p in (steal_before, steal_after))
 out = Path(out)
 peak = [int(x) for x in (out / 'peak').read_text().split()]
@@ -197,7 +201,7 @@ read = lambda p: {k: int(v) for k, v in (l.split() for l in Path(p).read_text().
 a, b = read(before), read(after)
 (out / 'result.json').write_text(json.dumps({
     'side': side, 'shape': shape, 'width': int(width), 'cpus': cpus,
-    'forcedLanes': int(lanes) if lanes else None, 'effectiveLanes': int(effective_lanes or 0),
+    'forcedLanes': int(lanes) if lanes else None, 'effectiveLanes': int(effective_lanes or 0), 'startupList': startup_list,
     'revision': revision, 'mathlib': mathlib, 'exit': int(status), 'wallSeconds': float(wall), 'window': json.loads((out / 'window.json').read_text()),
     'peakCgroup': peak[0], 'peakCgroupPrivate': peak[6], 'peakCgroupShmem': peak[7], 'peakCgroupMapped': peak[8],
     'peakPss': json.loads((out / 'pss.json').read_text())['peakPss'],
