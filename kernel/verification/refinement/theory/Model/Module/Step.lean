@@ -1781,7 +1781,7 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
       have aAll : nm ∈ (allRows (k.toK.entries.take i)).map (·.name) := by
         obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
         exact List.mem_map_of_mem (List.mem_filter.mp hr).1
-      exact ⟨by simp only [logical, htoK i (Nat.le_of_lt hiL)]; exact a,
+      exact ⟨by change nm ∈ (logical (kT.toK.entries.take i)).map (·.name); rw [htoK i (Nat.le_of_lt hiL)]; exact a,
         hvisT i e hi' hiL nm (Or.inl aAll) dv⟩
     strLitSafe := fun i e hi hstr nm hnm => by
       obtain ⟨hiL, hi'⟩ := getElem?_take_some (n := mk.len) (L := k.entries) hi
@@ -1789,7 +1789,7 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
       have aAll : nm ∈ (allRows (k.toK.entries.take i)).map (·.name) := by
         obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
         exact List.mem_map_of_mem (List.mem_filter.mp hr).1
-      exact ⟨by simp only [logical, htoK i (Nat.le_of_lt hiL)]; exact a,
+      exact ⟨by change nm ∈ (logical (kT.toK.entries.take i)).map (·.name); rw [htoK i (Nat.le_of_lt hiL)]; exact a,
         hvisT i e hi' hiL nm (Or.inl aAll) dv⟩ }
 
 /-- `KM.Inv` is preserved by `beginModule`.
