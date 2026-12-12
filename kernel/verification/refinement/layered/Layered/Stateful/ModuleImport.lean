@@ -856,6 +856,7 @@ private theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     viewsBases := views.symm ▸ h.viewsBases
     localFlatNone := by rw [views]; exact h.localFlatNone
     copyMapsUnpacked := by rw [views]; exact h.copyMapsUnpacked
+    copyRoutesDistinct := by rw [views]; exact h.copyRoutesDistinct
     activeIdentity := by simpa only [views] using h.activeIdentity
     eqCopyInstalled := by
       intro c disp route den
