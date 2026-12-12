@@ -1179,7 +1179,7 @@ theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment
     {st : nbe.Store}
     (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
     (hlw : LevelArenaWF t.u.levels) (hlw' : LevelArenaWF t'.u.levels)
-    (hcN : termCell t'.scope = termCell t.scope)
+    (hterms : TermArenasEq t'.scope t.scope)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
     (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache) (hrows : EnvRows ev rows)
     (hwN : ArenaWF ev.names) (hwN' : ArenaWF ev'.names)
@@ -1230,7 +1230,7 @@ theorem storeInv_staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment
     have h1 := contains_decl_rows hrows' hb'
     have h2 := contains_decl_rows hrows hb
     cases b <;> cases b' <;> simp_all
-  rw [staticWorld_agree hok hok' hlw hlw' hcN hcL hE hc hrows hwN hwN' hwK hwK']
+  rw [staticWorld_agree hok hok' hlw hlw' hterms hcL hE hc hrows hwN hwN' hwK hwK']
   refine Layered.Nbe.Physical.StoreInv.transport (W := staticWorld t ev ctx kn) (G := G) (G' := G)
     (s := st) (s' := st) (env := ev) (env' := ev') h h.clearable (fun _ _ hh => hh) rfl rfl
     (fun _ _ hh => hh) h.cache.scopes h.scopesValid h.scopesBound h.lastScopeValid
@@ -1295,7 +1295,7 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
         obtain ⟨htag', jobRows, G, hjr, hkn, henv, hsi, hlocs⟩ := hread s.env s.context .captured htag
         obtain rfl := hjr rfl
         refine ⟨htag', g.rows, G, fun _ => rfl, fun slot text hmem => ?_, hEnvT _ _ henv,
-          storeInv_staticWorld_agree hp.core.terms.store htP.store hp.core.terms.levels htP.levels hcells hcL hag
+          storeInv_staticWorld_agree hp.core.terms.store htP.store hp.core.terms.levels htP.levels hTE hcL hag
             (.inl hcache) hp.core.envRows hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK hsi, hlocs⟩
         rw [resolve_agree hag]; exact hkn slot text hmem
   · have hspelled : ∀ nm, Spelled s.env nm → Spelled e nm := fun nm ⟨k, d, h1, h2, h3⟩ =>
@@ -1713,7 +1713,7 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
         refine ⟨htag', jobRows, G, fun _ => rfl, fun slot text hmem => ?_,
           (env_commit_frame (rows := jobRows) hcom).2.2.2.2.2 _ _ henv,
           storeInv_staticWorld_agree hp.core.terms.store hp.core.terms.store hp.core.terms.levels
-            hp.core.terms.levels rfl rfl hag (.inr hcc) hp.core.envRows hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK hsi, hlocs⟩
+            hp.core.terms.levels (TermArenasEq.refl _) rfl hag (.inr hcc) hp.core.envRows hp.core.keys.tables.1 hwN hp.core.keys.tables.2.1 hwK hsi, hlocs⟩
         rw [resolve_agree hag]; exact hkn slot text hmem
   · have hcore : InputCore s1 rows (rest.length + 1) := ⟨hp.core.envRows, hp.partialShape, hp.core.keys,
       hp.core.compactNone, hp.core.terms.store, hp.core.terms.levels, hp.core.terms.inst, hp.core.unpacked, hm.views, hc.fingerprints⟩

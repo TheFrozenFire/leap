@@ -32,7 +32,7 @@ structure OuterOK (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop wher
   levels : LevelArenaWF en.t.u.levels
   inst : InstOK en.t
   nodes : NodeOverlayOK en
-  declMeta : DeclMetaClassAgrees en.decl_meta en.env
+  declMeta : DeclMetaAgrees en.decl_meta en.env
   env : EnvOK en.t en.env en.context rows
   known : KnownOK en.env en.context en.known
   nat : ∀ n, (engineWorld en).authorized n → NatReservedOK (engineWorld en)

@@ -43,13 +43,13 @@ theorem SameFork.trans {α : Type} {a b c : verified_arena.Arena α} (h : SameFo
 theorem TermsFrame.refl {rows ev ctx} {t : term.Terms} (h : FrameIn rows ev ctx t) : TermsFrame t t :=
   ⟨h.store, h.levels, h.inst, TermArenasEq.refl _, rfl,
     ⟨SameFork.refl _, SameFork.refl _, SameFork.refl _, SameFork.refl _, SameFork.refl _, SameFork.refl _,
-      SameFork.refl _, SameFork.refl _⟩, PackingKeep.refl t⟩
+      rfl, SameFork.refl _⟩, PackingKeep.refl t⟩
 
 theorem TermsFrame.trans {t u v : term.Terms} (a : TermsFrame t u) (b : TermsFrame u v) : TermsFrame t v := by
   obtain ⟨-, -, -, ea, la, ⟨f1, f2, f3, f4, f5, f6, f7, f8⟩, pa⟩ := a
   obtain ⟨sb, wb, ib, eb, lb, ⟨g1, g2, g3, g4, g5, g6, g7, g8⟩, pb⟩ := b
   exact ⟨sb, wb, ib, eb.trans ea, lb.trans la,
-    ⟨f1.trans g1, f2.trans g2, f3.trans g3, f4.trans g4, f5.trans g5, f6.trans g6, f7.trans g7, f8.trans g8⟩,
+    ⟨f1.trans g1, f2.trans g2, f3.trans g3, f4.trans g4, f5.trans g5, f6.trans g6, g7.trans f7, f8.trans g8⟩,
     pa.trans pb⟩
 
 theorem FrameIn.frame {rows ev ctx} {t t' : term.Terms} (h : FrameIn rows ev ctx t) (f : TermsFrame t t') :
@@ -87,8 +87,8 @@ theorem op_step_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Decl} 
     verifier_rewind_frame arc hin.store hin.levels hin.inst hcp ext hrw
   have sf : ∀ {α : Type} {a b : verified_arena.Arena α}, ArenaForkKeep a b → SameFork a b :=
     fun k p => ⟨k.2 ▸ p, k.1⟩
-  refine ⟨hs, hw, hi, heq, hvals, ⟨sf f1, sf f2, sf f3, sf f4, sf f5, sf f6, sf f7, sf fl⟩,
-    ⟨by rw [f1.1], by rw [f2.1], by rw [f3.1], by rw [f4.1], by rw [f5.1], by rw [f6.1], by rw [f7.1],
+  refine ⟨hs, hw, hi, heq, hvals, ⟨sf f1, sf f2, sf f3, sf f4, sf f5, sf f6, f7, sf fl⟩,
+    ⟨by rw [f1.1], by rw [f2.1], by rw [f3.1], by rw [f4.1], by rw [f5.1], by rw [f6.1], by rw [f7],
       by rw [fl.1], fun hArc => ?_⟩⟩
   exact (Layered.Session.terms_rewind_map_flat hArc hrw).trans
     ((step.map hArc).trans (Layered.Session.terms_succ_map_flat hArc hsucc))

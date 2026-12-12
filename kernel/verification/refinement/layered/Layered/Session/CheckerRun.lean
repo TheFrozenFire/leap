@@ -44,6 +44,6 @@ theorem TermsRun.of_levelSteps (hArc : ArcGetMutLaw) {t t' : term.Terms} (h : Le
   · rw [hs]; exact TermArenasExtend.refl _
   · exact ⟨by rw [hg.scope.packed.base], by rw [hg.scope.extra.base], by rw [hg.scope.level_args.base],
       by rw [hg.scope.wide_masks.base], by rw [hg.scope.nats.base], by rw [hg.scope.strs.base],
-      by rw [hg.scope.free_bounds.base], by rw [hg.levels.base], LevelSteps.mapKeep hArc h⟩
+      by rw [hg.scope.freeBounds], by rw [hg.levels.base], LevelSteps.mapKeep hArc h⟩
 
 end Layered.Session

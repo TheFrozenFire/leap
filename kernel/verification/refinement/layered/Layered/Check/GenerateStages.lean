@@ -105,13 +105,13 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
   obtain ⟨htc, hevc, hctxc, hknc, hnc, hmc, hlc, hgn⟩ := checker_with_safety_fields hws
   have hknc' : ck.en.known = kn := Result.ok_injective (hknc.symm.trans hKI)
   have hWM : engineWorld { ck.en with t := inp.t } = W := hWI _ rfl hevc hctxc hknc'
-  have hdm : DeclMetaClassAgrees ck.en.decl_meta inp.env := by
+  have hdm : DeclMetaAgrees ck.en.decl_meta inp.env := by
     have hws' := hws
     unfold check.Checker.with_safety at hws'
     obtain ⟨store1, -, hws'⟩ := bind_eq_ok hws'
     obtain ⟨en, hnew, hws'⟩ := bind_eq_ok hws'
     cases Result.ok_injective hws'
-    simpa [(engine_new_fields hnew).2.1] using (engine_new_declMetaClass hEI.table hEI.quotKind hnew)
+    simpa [(engine_new_fields hnew).2.1] using (engine_new_declMetaAgrees hEI.table hEI.quotKind hnew)
   obtain ⟨hoM, -⟩ := fresh_engine_outer (rows := rows) (en := { ck.en with t := inp.t }) rfl hevc hctxc hknc'
     hnc hmc hdm hokI hlwI hinstI hEI hKO hWI hNat
   have hauth0 : ∀ n, NativeMatch inp.t inp.env ctx n → NativeMatch t inp.env ctx n := fun n ha => by

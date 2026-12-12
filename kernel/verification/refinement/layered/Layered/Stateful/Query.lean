@@ -3183,16 +3183,16 @@ private theorem backing_of_store_eq {a b : term.Terms}
   simp [TermsBackingKept, scope, levels]
 
 open Lean Elab Tactic Meta in
-local elab "chain_term_backing" : tactic => withMainContext do
+private def chainTermFrame (frame same trans : Expr) : TacticM Unit := withMainContext do
   let goal ← getMainGoal
   let type := (← instantiateMVars (← goal.getType)).consumeMData
-  unless type.isAppOfArity ``TermsBackingKept 2 do
+  unless type.getAppFn == frame && type.getAppNumArgs == 2 do
     throwError "expected a term backing goal, got {type}"
   let #[src, dst] := type.getAppArgs | throwError "expected endpoints"
   let mut facts := #[]
   for d in ← getLCtx do
     let ty := (← instantiateMVars d.type).consumeMData
-    if ty.isAppOfArity ``TermsBackingKept 2 then
+    if ty.getAppFn == frame && ty.getAppNumArgs == 2 then
       let args := ty.getAppArgs
       facts := facts.push (args[0]!, args[1]!, d.toExpr)
   let bridge (a b : Expr) : MetaM (Option Expr) := do
@@ -3203,7 +3203,7 @@ local elab "chain_term_backing" : tactic => withMainContext do
     let sameScope ← withReducible (isDefEq ascope bscope)
     let sameUniverses ← withReducible (isDefEq au bu)
     if sameScope && sameUniverses then
-      return some (← mkAppOptM ``backing_of_store_eq #[some a, some b,
+      return some (← mkAppOptM' same #[some a, some b,
         some (← mkEqRefl ascope), some (← mkEqRefl au)])
     return none
   let rec search (src : Expr) (used : Array Expr) (fuel : Nat) : MetaM (Option Expr) := do
@@ -3215,12 +3215,17 @@ local elab "chain_term_backing" : tactic => withMainContext do
         if !used.contains step then
           if let some head ← bridge src a then
             if let some tail ← search b (used.push step) fuel then
-              let middle ← mkAppM ``TermsBackingKept.trans #[head, step]
-              return some (← mkAppM ``TermsBackingKept.trans #[middle, tail])
+              let middle ← mkAppM' trans #[head, step]
+              return some (← mkAppM' trans #[middle, tail])
       return none
   let some proof ← search src #[] facts.size | throwError "the recorded calls do not connect {src} to {dst}"
   goal.assign proof
   replaceMainGoal []
+
+open Lean Elab Tactic Meta in
+local elab "chain_term_backing" : tactic =>
+  chainTermFrame (mkConst ``TermsBackingKept) (mkConst ``backing_of_store_eq)
+    (mkConst ``TermsBackingKept.trans)
 
 local macro "term_backing_return " h:ident : tactic => `(tactic| (
   subst_pairs
@@ -3435,9 +3440,49 @@ theorem checker_bind_backing {ck ck' : check.Checker}
   all_goals steps_with (fun h => terms_abstract_range_backing h)
   all_goals term_backing_return h
 
-theorem queryExportLevelBacking :
+/-- A relation on terms preserved by each write used during readback and diagnostics. -/
+structure CheckerTermFrame (keeps : term.Terms → term.Terms → Prop) : Prop where
+  sameStores : ∀ {a b : term.Terms}, b.scope = a.scope → b.u = a.u → keeps a b
+  trans : ∀ {a b c}, keeps a b → keeps b c → keeps a c
+  node : ∀ {t : term.Terms} {node : expr_ast.Node} {out : U32 × term.Terms},
+    term.Terms.node t node = .ok out → keeps t out.2
+  level : ∀ {t : term.Terms} {node : level_ast.Univ} {out : U32 × term.Terms},
+    term.Terms.level t node = .ok out → keeps t out.2
+  instantiate : ∀ {t t' : term.Terms} {e i : U32} {ps us : Slice U32},
+    term.Terms.instantiate_levels t e ps us = .ok (i, t') → keeps t t'
+  substMany : ∀ {t t' : term.Terms} {e i : U32} {vs : Slice U32},
+    term.Terms.subst_many t e vs = .ok (i, t') → keeps t t'
+
+private theorem CheckerTermFrame.refl {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) (t : term.Terms) : keeps t t := laws.sameStores rfl rfl
+
+private theorem CheckerTermFrame.of_eq {keeps : term.Terms → term.Terms → Prop}
+    (laws : CheckerTermFrame keeps) {a b : term.Terms} (same : b = a) : keeps a b := by
+  subst b
+  exact laws.refl a
+
+private theorem checkerBackingFrame : CheckerTermFrame TermsBackingKept where
+  sameStores := backing_of_store_eq
+  trans := TermsBackingKept.trans
+  node := fun run => (terms_node_backing run).2
+  level := fun run => (terms_level_backing run).2
+  instantiate := terms_instantiate_levels_backing
+  substMany := terms_subst_many_backing
+
+open Lean Elab Tactic Meta in
+local elab "chain_checker_term_frame" frame:ident laws:ident : tactic => do
+  let rel := (← getFVarFromUserName frame.getId)
+  let law := (← getFVarFromUserName laws.getId)
+  chainTermFrame rel (← mkAppM ``CheckerTermFrame.sameStores #[law])
+    (← mkAppM ``CheckerTermFrame.trans #[law])
+
+section DiagnosticFrame
+variable {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+
+include laws in
+theorem checkerExportLevelFrame :
     ∀ (e : nbe.Engine) (l : U32) (out : U32 × nbe.Engine),
-      nbe.Engine.export_level e l = .ok out → TermsBackingKept e.t out.2.t := by
+      nbe.Engine.export_level e l = .ok out → keeps e.t out.2.t := by
   partial_induct nbe.Engine.export_level
   intro go ih e l out run
   peel run as ⟨u, _ignored⟩
@@ -3446,14 +3491,14 @@ theorem queryExportLevelBacking :
     peel run as ⟨out', step⟩
     obtain ⟨l', t⟩ := out'
     cases Result.ok_injective run
-    exact (terms_level_backing step).2
+    exact laws.level step
   | Succ _ =>
     peel run as ⟨out', recurse⟩
     obtain ⟨l', en⟩ := out'
     peel run as ⟨done, step⟩
     obtain ⟨l'', t⟩ := done
     cases Result.ok_injective run
-    exact (ih _ _ _ recurse).trans (terms_level_backing step).2
+    exact laws.trans (ih _ _ _ recurse) (laws.level step)
   | Max _ _ | IMax _ _ =>
     peel run as ⟨out', left⟩
     obtain ⟨l', en⟩ := out'
@@ -3462,15 +3507,16 @@ theorem queryExportLevelBacking :
     peel run as ⟨done, step⟩
     obtain ⟨l''', t⟩ := done
     cases Result.ok_injective run
-    exact ((ih _ _ _ left).trans (ih _ _ _ right)).trans (terms_level_backing step).2
+    exact laws.trans (laws.trans (ih _ _ _ left) (ih _ _ _ right)) (laws.level step)
 
-private theorem queryQuoteExportLevelsBacking (v : nbe.V) (head : nbe.Head) (sp n : U32)
+include laws in
+private theorem checkerQuoteExportLevelsFrame (v : nbe.V) (head : nbe.Head) (sp n : U32)
     (l : nbe.List) (c : nbe.Class) (sp1 n1 : U32) (l1 : nbe.List)
     (env : env.Environment) (ctx : synthetic.Context) :
     ∀ (iter : core.ops.range.Range Usize) (en : nbe.Engine) (levels : alloc.vec.Vec U32)
       (out : nbe.Engine × alloc.vec.Vec U32),
       nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
-        iter v en head sp n l c sp1 n1 l1 levels env ctx = .ok out → TermsBackingKept en.t out.1.t := by
+        iter v en head sp n l c sp1 n1 l1 levels env ctx = .ok out → keeps en.t out.1.t := by
   partial_induct nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
   intro loop ih iter en levels out h
   peel h as ⟨next, _ignored⟩
@@ -3478,17 +3524,14 @@ private theorem queryQuoteExportLevelsBacking (v : nbe.V) (head : nbe.Head) (sp 
   cases o with
   | none =>
     cases Result.ok_injective h
-    exact queryBackingRefl _
+    exact laws.refl _
   | some i =>
     peel h as ⟨level, _ignored⟩
     peel h as ⟨exported, hexport⟩
     obtain ⟨l', en'⟩ := exported
     peel h as ⟨entry, _ignored⟩
     obtain ⟨_, back⟩ := entry
-    exact (queryExportLevelBacking _ _ _ hexport).trans (ih iter' en' (back l') out h)
-private theorem queryBackingOfEqual {a b : term.Terms} (eq : b = a) : TermsBackingKept a b := by
-  subst b
-  simp [TermsBackingKept]
+    exact laws.trans (checkerExportLevelFrame laws _ _ _ hexport) (ih iter' en' (back l') out h)
 
 private theorem queryLamDomainTerms {en out : nbe.Engine} {v : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
     (call : nbe.Engine.lam_domain en v = .ok (r, out)) : out.t = en.t := by
@@ -3549,17 +3592,18 @@ private def quoteSpineOutput : (nbe.Engine × U32) ⊕ QuoteBackingResult → nb
 
 set_option maxHeartbeats 3000000 in
 -- The mutual frame unfolds each readback branch and the spine loop.
-private theorem quote_terms_backing :
-    ∀ en v out, nbe.Engine.quote en v = .ok out → TermsBackingKept en.t out.2.t := by
+include laws in
+private theorem quote_terms_frame :
+    ∀ en v out, nbe.Engine.quote en v = .ok out → keeps en.t out.2.t := by
   let Q : (nbe.Engine → nbe.V → Result QuoteBackingResult) → Prop :=
-    fun f => ∀ en v out, f en v = .ok out → TermsBackingKept en.t out.2.t
+    fun f => ∀ en v out, f en v = .ok out → keeps en.t out.2.t
   let C : (nbe.Engine.quote.closure → nbe.Engine → Result QuoteBackingResult) → Prop :=
-    fun f => ∀ v en out, f v en = .ok out → TermsBackingKept en.t out.2.t
+    fun f => ∀ v en out, f v en = .ok out → keeps en.t out.2.t
   let B : (nbe.Engine → nbe.V → nbe.V → Result QuoteBackingResult) → Prop :=
-    fun f => ∀ en v x out, f en v x = .ok out → TermsBackingKept en.t out.2.t
+    fun f => ∀ en v x out, f en v x = .ok out → keeps en.t out.2.t
   let L : (core.ops.range.Range Usize → nbe.Engine → U32 → U32 →
       Result ((nbe.Engine × U32) ⊕ QuoteBackingResult)) → Prop :=
-    fun f => ∀ iter en e start out, f iter en e start = .ok out → TermsBackingKept en.t (quoteSpineOutput out).t
+    fun f => ∀ iter en e start out, f iter en e start = .ok out → keeps en.t (quoteSpineOutput out).t
   refine nbe.Engine.quote.fixpoint_induct Q C B L
     (by unfold Q; admissible_call_eq_ok) (by unfold C; admissible_call_eq_ok)
     (by unfold B; admissible_call_eq_ok) (by unfold L; admissible_call_eq_ok) ?_ ?_ ?_ ?_
@@ -3571,7 +3615,7 @@ private theorem quote_terms_backing :
       obtain ⟨f, en'⟩ := failure
       cases Result.ok_injective h
       have kept := queryFailDepthTerms hfail
-      exact queryBackingOfEqual kept
+      exact laws.of_eq kept
     · peel h as ⟨called, hcall⟩
       obtain ⟨r, en'⟩ := called
       cases Result.ok_injective h
@@ -3584,8 +3628,8 @@ private theorem quote_terms_backing :
     | Neutral head sp =>
       obtain ⟨step, hstep, h⟩ := bind_eq_ok h
       have stepBacking : match step with
-          | .inl (en', _, _, _) => TermsBackingKept en.t en'.t
-          | .inr pair => TermsBackingKept en.t pair.2.t := by
+          | .inl (en', _, _, _) => keeps en.t en'.t
+          | .inr pair => keeps en.t pair.2.t := by
         cases head with
         | Var level ty =>
           simp only at hstep
@@ -3593,17 +3637,17 @@ private theorem quote_terms_backing :
           · peel hstep as ⟨failed, hfail⟩
             obtain ⟨f, en'⟩ := failed
             cases Result.ok_injective hstep
-            exact queryBackingOfEqual (queryFailStrTerms hfail)
+            exact laws.of_eq (queryFailStrTerms hfail)
           · peel hstep as ⟨built, hnode⟩
             obtain ⟨e, t⟩ := built
             cases Result.ok_injective hstep
-            exact (terms_node_backing hnode).2
+            exact (laws.node hnode)
         | Local id =>
           peel hstep as ⟨li, _ignored⟩
           peel hstep as ⟨built, hnode⟩
           obtain ⟨e, t⟩ := built
           cases Result.ok_injective hstep
-          exact (terms_node_backing hnode).2
+          exact (laws.node hnode)
         | Proj n i base =>
           peel hstep as ⟨quoted, hquote⟩
           obtain ⟨r, en'⟩ := quoted
@@ -3616,20 +3660,20 @@ private theorem quote_terms_backing :
             peel hstep as ⟨built, hnode⟩
             obtain ⟨e', t⟩ := built
             cases Result.ok_injective hstep
-            exact hq.trans (terms_node_backing hnode).2
+            exact laws.trans hq (laws.node hnode)
         | Const n ls cls =>
           peel hstep as ⟨view', _ignored⟩
           peel hstep as ⟨slice, _ignored⟩
           peel hstep as ⟨levels, _ignored⟩
           peel hstep as ⟨exported, hexport⟩
           obtain ⟨en', levels'⟩ := exported
-          have backing := queryQuoteExportLevelsBacking _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hexport
+          have backing := checkerQuoteExportLevelsFrame laws _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hexport
           peel hstep as ⟨built, hconst⟩
           obtain ⟨e, t⟩ := built
           cases Result.ok_injective hstep
           unfold term.Terms.constant at hconst
           peel hconst as ⟨args, _ignored⟩
-          exact backing.trans (terms_node_backing hconst).2
+          exact laws.trans backing (laws.node hconst)
       cases step with
       | inr pair =>
         cases Result.ok_injective h
@@ -3643,35 +3687,35 @@ private theorem quote_terms_backing :
         | inl finished =>
           obtain ⟨en'', e'⟩ := finished
           cases Result.ok_injective h
-          exact stepBacking.trans hresult
+          exact laws.trans stepBacking hresult
         | inr pair =>
           cases Result.ok_injective h
-          exact stepBacking.trans hresult
+          exact laws.trans stepBacking hresult
     | «Sort» l =>
       peel h as ⟨exported, hexport⟩
       obtain ⟨l', en'⟩ := exported
       peel h as ⟨built, hnode⟩
       obtain ⟨e, t⟩ := built
       cases Result.ok_injective h
-      exact (queryExportLevelBacking _ _ _ hexport).trans (terms_node_backing hnode).2
+      exact laws.trans (checkerExportLevelFrame laws _ _ _ hexport) (laws.node hnode)
     | Nat n =>
       peel h as ⟨a, _ignored⟩
       peel h as ⟨built, hnode⟩
       obtain ⟨e, t⟩ := built
       cases Result.ok_injective h
-      exact (terms_node_backing hnode).2
+      exact (laws.node hnode)
     | Str e =>
       cases Result.ok_injective h
-      exact queryBackingOfEqual rfl
+      exact laws.of_eq rfl
     | Unused =>
       peel h as ⟨failed, hfail⟩
       obtain ⟨f, en'⟩ := failed
       cases Result.ok_injective h
-      exact queryBackingOfEqual (queryFailStrTerms hfail)
+      exact laws.of_eq (queryFailStrTerms hfail)
     | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ =>
       peel h as ⟨domain, hdomain⟩
       obtain ⟨r, en1⟩ := domain
-      have dBack := queryBackingOfEqual (queryLamDomainTerms hdomain)
+      have dBack := laws.of_eq (queryLamDomainTerms hdomain)
       cases r with
       | Err _ =>
         cases Result.ok_injective h
@@ -3679,7 +3723,7 @@ private theorem quote_terms_backing :
       | Ok dom =>
         peel h as ⟨quoted, hquote⟩
         obtain ⟨r, en2⟩ := quoted
-        have qBack := dBack.trans (ihQuote en1 dom (r, en2) hquote)
+        have qBack := laws.trans dBack (ihQuote en1 dom (r, en2) hquote)
         cases r with
         | Err _ =>
           cases Result.ok_injective h
@@ -3690,14 +3734,14 @@ private theorem quote_terms_backing :
           peel h as ⟨quotedBody, hbody⟩
           obtain ⟨r, en4⟩ := quotedBody
           have bodyBack := ihBody _ v x (r, en4) hbody
-          have bBack := (qBack.trans (queryBackingOfEqual (queryFreshTerms hfresh))).trans bodyBack
+          have bBack := laws.trans (laws.trans qBack (laws.of_eq (queryFreshTerms hfresh))) bodyBack
           cases r with
           | Err _ =>
             peel h as ⟨failed, hfail⟩
             obtain ⟨f, en5⟩ := failed
             cases Result.ok_injective h
             have kept := queryBinderFailureTerms hfail
-            exact bBack.trans (queryBackingOfEqual kept)
+            exact laws.trans bBack (laws.of_eq kept)
           | Ok bodyExpr =>
             peel h as ⟨view', _ignored⟩
             peel h as ⟨val', _ignored⟩
@@ -3706,7 +3750,7 @@ private theorem quote_terms_backing :
                peel h as ⟨built, hnode⟩
                obtain ⟨e, t⟩ := built
                cases Result.ok_injective h
-               exact bBack.trans (terms_node_backing hnode).2)
+               exact laws.trans bBack (laws.node hnode))
   · intro quote ih en v x out h
     peel h as ⟨view, _ignored⟩
     peel h as ⟨val, _ignored⟩
@@ -3718,15 +3762,15 @@ private theorem quote_terms_backing :
        cases r with
        | Err _ =>
          cases Result.ok_injective h
-         exact queryBackingOfEqual kept
-       | Ok v' => exact (queryBackingOfEqual kept).trans (ih en' v' out h))
+         exact laws.of_eq kept
+       | Ok v' => exact laws.trans (laws.of_eq kept) (ih en' v' out h))
   · intro quote loop ihQuote ihLoop iter en e start out h
     peel h as ⟨next, _ignored⟩
     obtain ⟨o, iter'⟩ := next
     cases o with
     | none =>
       cases Result.ok_injective h
-      exact queryBackingOfEqual rfl
+      exact laws.of_eq rfl
     | some i =>
       peel h as ⟨arg, _ignored⟩
       peel h as ⟨quoted, hquote⟩
@@ -3739,7 +3783,21 @@ private theorem quote_terms_backing :
       | Ok a =>
         peel h as ⟨built, happ⟩
         obtain ⟨e', t⟩ := built
-        exact (hq.trans (terms_node_backing happ).2).trans (ihLoop iter' _ e' start out h)
+        exact laws.trans (laws.trans hq (laws.node happ)) (ihLoop iter' _ e' start out h)
+
+end DiagnosticFrame
+
+theorem queryExportLevelBacking :
+    ∀ (e : nbe.Engine) (l : U32) (out : U32 × nbe.Engine),
+      nbe.Engine.export_level e l = .ok out → TermsBackingKept e.t out.2.t :=
+  checkerExportLevelFrame checkerBackingFrame
+
+private theorem quote_terms_backing :
+    ∀ en v out, nbe.Engine.quote en v = .ok out → TermsBackingKept en.t out.2.t :=
+  quote_terms_frame checkerBackingFrame
+
+private theorem queryBackingOfEqual {a b : term.Terms} (eq : b = a) : TermsBackingKept a b :=
+  checkerBackingFrame.of_eq eq
 
 private theorem queryPushLocalTerms {en en' : nbe.Engine} {ty i : U32} {value : Option U32}
     (call : nbe.Engine.push_local en ty value = .ok (i, en')) :
@@ -3869,6 +3927,10 @@ private theorem queryExactVarsTerms {en en' : nbe.Engine} {envId : nbe.EnvId}
 
 private abbrev QueryLevelIter := core.slice.iter.IterMut U32
 
+section DiagnosticFrame
+variable {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+
+include laws in
 private theorem queryDiagnosticExport (i e len : U32) (vars : alloc.vec.Vec U32)
     (mentioned : Usize) (values : alloc.vec.Vec U32) (subst : U32)
     (params : alloc.sync.Arc (Slice U32)) (i1 : U32)
@@ -3879,7 +3941,7 @@ private theorem queryDiagnosticExport (i e len : U32) (vars : alloc.vec.Vec U32)
     ∀ (it : QueryLevelIter) back en out,
       nbe.diagnostic.diagnostic_expr_loop0_loop0 it back en i e len vars mentioned values
         subst params i1 packed extra declMeta ev ctx packed' extra' declMeta' ev' ctx' = .ok out →
-      TermsBackingKept en.t out.1.t := by
+      keeps en.t out.1.t := by
   partial_induct nbe.diagnostic.diagnostic_expr_loop0_loop0
   intro loop ih it back en out h
   peel h as ⟨step, stepRun⟩
@@ -3888,10 +3950,10 @@ private theorem queryDiagnosticExport (i e len : U32) (vars : alloc.vec.Vec U32)
   · cases Result.ok_injective stepRun
     peel h as ⟨exported, exportRun⟩
     obtain ⟨_, en'⟩ := exported
-    exact (queryExportLevelBacking _ _ _ exportRun).trans (ih _ _ en' out h)
+    exact laws.trans (checkerExportLevelFrame laws _ _ _ exportRun) (ih _ _ en' out h)
   · cases Result.ok_injective stepRun
     cases Result.ok_injective h
-    exact queryBackingRefl _
+    exact laws.refl _
 
 private def queryDiagExprOutput :
     (U32 × nbe.Engine) ⊕ (core.result.Result U32 nbe.Fail × nbe.Engine ×
@@ -3901,12 +3963,13 @@ private def queryDiagExprOutput :
   | .inl out => out.2
   | .inr out => out.2.1
 
+include laws in
 private theorem queryDiagnosticExprLoop (envId e len : U32) (vars : alloc.vec.Vec U32)
     (packed : Slice scope_backend.PackedNode) (extra : Slice (Array U32 2#usize))
     (declMeta : Slice env.DeclMeta) (ev : env.Environment) (ctx : synthetic.Context) :
     ∀ iter en mentioned values out,
       nbe.diagnostic.diagnostic_expr_loop0 iter en envId e len vars mentioned values
-        packed extra declMeta ev ctx = .ok out → TermsBackingKept en.t (queryDiagExprOutput out).t := by
+        packed extra declMeta ev ctx = .ok out → keeps en.t (queryDiagExprOutput out).t := by
   partial_induct nbe.diagnostic.diagnostic_expr_loop0
   intro loop ih iter en mentioned values out h
   peel h as ⟨step, _ignored⟩
@@ -3915,10 +3978,10 @@ private theorem queryDiagnosticExprLoop (envId e len : U32) (vars : alloc.vec.Ve
   | none =>
     peel h as ⟨envNode, _ignored⟩
     obtain ⟨⟨en1, e1⟩, subst, h⟩ := bind_eq_ok h
-    have backing : TermsBackingKept en.t en1.t := by
+    have backing : keeps en.t en1.t := by
       peel subst as ⟨branch, _ignored⟩
       · cases Result.ok_injective subst
-        exact queryBackingRefl _
+        exact laws.refl _
       · iterate 5 peel subst as ⟨unused, _ignored⟩
         peel subst as ⟨iterator, iteratorRun⟩
         obtain ⟨it, set⟩ := iterator
@@ -3928,23 +3991,23 @@ private theorem queryDiagnosticExprLoop (envId e len : U32) (vars : alloc.vec.Ve
         cases Result.ok_injective iteratorRun
         peel subst as ⟨exported, exportedRun⟩
         obtain ⟨en2, it', set⟩ := exported
-        have back := queryDiagnosticExport envId e len vars mentioned values envNode.subst _
+        have back := queryDiagnosticExport laws envId e len vars mentioned values envNode.subst _
           nbe.NONE packed extra declMeta ev ctx en.packed en.extra en.decl_meta en.env en.context
           _ _ _ _ exportedRun
         peel subst as ⟨inst, instRun⟩
         obtain ⟨e2, t⟩ := inst
         cases Result.ok_injective subst
-        exact back.trans (terms_instantiate_levels_backing instRun)
+        exact laws.trans back (laws.instantiate instRun)
     peel h as ⟨sub, subRun⟩
     obtain ⟨e2, t⟩ := sub
     cases Result.ok_injective h
-    exact backing.trans (terms_subst_many_backing subRun)
+    exact laws.trans backing (laws.substMany subRun)
   | some i =>
     obtain ⟨step, stepRun, h⟩ := bind_eq_ok h
     have backing : match step with
         | .inl _ => True
-        | .inr (.inl (en', _, _, _)) => TermsBackingKept en.t en'.t
-        | .inr (.inr (r, en', _, _)) => TermsBackingKept en.t en'.t := by
+        | .inr (.inl (en', _, _, _)) => keeps en.t en'.t
+        | .inr (.inr (r, en', _, _)) => keeps en.t en'.t := by
       peel stepRun as ⟨branch, _ignored⟩
       · peel stepRun as ⟨var, _ignored⟩
         peel stepRun as ⟨branch, _ignored⟩
@@ -3954,11 +4017,11 @@ private theorem queryDiagnosticExprLoop (envId e len : U32) (vars : alloc.vec.Ve
           cases r with
           | Err _ =>
             cases Result.ok_injective stepRun
-            exact queryBackingOfEqual kept
+            exact laws.of_eq kept
           | Ok v =>
             peel stepRun as ⟨quoted, quoteRun⟩
             obtain ⟨r, en''⟩ := quoted
-            have back := (queryBackingOfEqual kept).trans (quote_terms_backing _ _ _ quoteRun)
+            have back := laws.trans (laws.of_eq kept) (quote_terms_frame laws _ _ _ quoteRun)
             cases r <;> (cases Result.ok_injective stepRun; exact back)
         · cases Result.ok_injective stepRun
           trivial
@@ -3966,14 +4029,14 @@ private theorem queryDiagnosticExprLoop (envId e len : U32) (vars : alloc.vec.Ve
         trivial
     obtain ⟨next, nextRun, h⟩ := bind_eq_ok h
     have back : match next with
-        | .inl (en', _, _, _) => TermsBackingKept en.t en'.t
-        | .inr (_, en', _, _) => TermsBackingKept en.t en'.t := by
+        | .inl (en', _, _, _) => keeps en.t en'.t
+        | .inr (_, en', _, _) => keeps en.t en'.t := by
       cases step with
       | inl iter'' =>
         peel nextRun as ⟨node, nodeRun⟩
         obtain ⟨id, t⟩ := node
         cases Result.ok_injective nextRun
-        exact (terms_node_backing nodeRun).2
+        exact laws.node nodeRun
       | inr step =>
         cases Result.ok_injective nextRun
         cases next <;> exact backing
@@ -3985,16 +4048,17 @@ private theorem queryDiagnosticExprLoop (envId e len : U32) (vars : alloc.vec.Ve
     | inl state =>
       obtain ⟨en', mentioned', iter'', term⟩ := state
       peel h as ⟨values', _ignored⟩
-      exact back.trans (ih iter'' en' mentioned' values' out h)
+      exact laws.trans back (ih iter'' en' mentioned' values' out h)
 
 private theorem queryFailTerms {en en' : nbe.Engine} {T : Type} {convert : core.convert.Into T nbe.Failure} {f : T} {r : nbe.Fail}
     (h : nbe.Engine.fail convert en f = .ok (r, en')) : en'.t = en.t :=
   (nbe.Engine.fail.terms_kept convert _ _ _ h).2
 
+include laws in
 private theorem queryDiagnosticExprBacking {en : nbe.Engine} {envId : nbe.EnvId} {e : U32}
     {out : core.result.Result U32 nbe.Fail × nbe.Engine}
     (h : nbe.diagnostic.diagnostic_expr en envId e = .ok out) :
-    TermsBackingKept en.t out.2.t := by
+    keeps en.t out.2.t := by
   unfold nbe.diagnostic.diagnostic_expr at h
   peel h as ⟨env, _ignored⟩
   peel h as ⟨en1, varsRun⟩
@@ -4004,10 +4068,10 @@ private theorem queryDiagnosticExprBacking {en : nbe.Engine} {envId : nbe.EnvId}
   · peel h as ⟨failed, failRun⟩
     obtain ⟨f, out⟩ := failed
     cases Result.ok_injective h
-    exact queryBackingOfEqual ((queryFailTerms failRun).trans kept)
+    exact laws.of_eq ((queryFailTerms failRun).trans kept)
   · peel h as ⟨iter, _ignored⟩
     peel h as ⟨step, stepRun⟩
-    have back := (queryBackingOfEqual kept).trans (queryDiagnosticExprLoop _ _ _ _ _ _ _ _ _ _ _ _ _ _ stepRun)
+    have back := laws.trans (laws.of_eq kept) (queryDiagnosticExprLoop laws _ _ _ _ _ _ _ _ _ _ _ _ _ _ stepRun)
     cases step with
     | inl pair =>
       obtain ⟨e', en'⟩ := pair
@@ -4017,6 +4081,238 @@ private theorem queryDiagnosticExprBacking {en : nbe.Engine} {envId : nbe.EnvId}
       obtain ⟨r, en', _, _⟩ := pair
       cases Result.ok_injective h
       exact back
+
+include laws in
+private theorem checkerQuoteFrame {en : nbe.Engine} {v : nbe.V}
+    {out : core.result.Result U32 nbe.Fail × nbe.Engine}
+    (h : nbe.Engine.quote en v = .ok out) : keeps en.t out.2.t :=
+  quote_terms_frame laws _ _ _ h
+
+include laws in
+private theorem checkerAppFrame {t : term.Terms} {f a : U32}
+    {out : U32 × term.Terms} (h : term.Terms.app t f a = .ok out) : keeps t out.2 := by
+  unfold term.Terms.app at h
+  exact laws.node h
+
+local macro "checker_frame_return " h:ident frame:ident tr:ident : tactic => `(tactic| (
+  subst_pairs
+  cases Result.ok_injective $h:ident
+  first
+  | exact CheckerTermFrame.refl $tr:ident _
+  | chain_checker_term_frame $frame:ident $tr:ident))
+
+include laws in
+private theorem queryDiagnosticTermBacking {en : nbe.Engine} {expr : nbe.diagnostic.DiagnosticExpr}
+    {out : core.result.Result U32 nbe.Fail × nbe.Engine}
+    (h : nbe.diagnostic.diagnostic_term en expr = .ok out) : keeps en.t out.2.t := by
+  let quote := @checkerQuoteFrame keeps laws
+  let app := @checkerAppFrame keeps laws
+  let node := @CheckerTermFrame.node keeps laws
+  unfold nbe.diagnostic.diagnostic_term at h
+  cases expr <;> simp only at h
+  all_goals
+    first
+    | exact quote h
+    | exact queryDiagnosticExprBacking laws h
+    | (unwind h using [quote, app, node]
+       all_goals checker_frame_return h keeps laws)
+
+private theorem queryTyValueTerms {en en' : nbe.Engine} {ty : nbe.Ty}
+    {r : core.result.Result nbe.V nbe.Fail}
+    (h : nbe.Engine.ty_value en ty = .ok (r, en')) : en'.t = en.t := by
+  rw [nbe.Engine.ty_value.eq_def] at h
+  cases ty with
+  | Value _ =>
+    cases Result.ok_injective h
+    rfl
+  | Term _ _ => exact engine_eval_terms_frame h
+
+include laws in
+private theorem queryTyValueBacking {en : nbe.Engine} {ty : nbe.Ty}
+    {out : core.result.Result nbe.V nbe.Fail × nbe.Engine}
+    (h : nbe.Engine.ty_value en ty = .ok out) : keeps en.t out.2.t :=
+  laws.of_eq (queryTyValueTerms (r := out.1) h)
+
+private abbrev QueryDiagnosticResult := core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail
+
+include laws in
+private theorem queryBuildDiagnosticBacking {en : nbe.Engine} {kind : nbe.diagnostic.DiagnosticKind}
+    {out : QueryDiagnosticResult × nbe.Engine}
+    (h : nbe.diagnostic.build_diagnostic en kind = .ok out) :
+    keeps en.t out.2.t := by
+  let quote := @checkerQuoteFrame keeps laws
+  let ty := @queryTyValueBacking keeps laws
+  let expr := @queryDiagnosticExprBacking keeps laws
+  let term := @queryDiagnosticTermBacking keeps laws
+  unfold nbe.diagnostic.build_diagnostic at h
+  cases kind <;> simp only at h <;>
+    unwind h using [quote, ty, expr, term]
+  all_goals checker_frame_return h keeps laws
+
+private theorem queryRestoreDiagnosticTerms {en en' : nbe.Engine} {state : nbe.diagnostic.DiagnosticState}
+    (h : nbe.diagnostic.Engine.restore_diagnostic_state en state = .ok en') : en'.t = en.t := by
+  unfold nbe.diagnostic.Engine.restore_diagnostic_state at h
+  cases Result.ok_injective h
+  rfl
+
+private theorem querySourceBinderTerms {en en' : nbe.Engine} {source : U32} {r : nbe.Fail}
+    (h : nbe.diagnostic.Engine.source_binder en source = .ok (r, en')) : en'.t = en.t :=
+  (nbe.diagnostic.Engine.source_binder.terms_kept _ _ _ h).2
+
+include laws in
+private theorem queryBinderFailureBacking {en : nbe.Engine} {d : nbe.V}
+    {out : nbe.Fail × nbe.Engine} (h : nbe.diagnostic.Engine.binder_failure en d = .ok out) :
+    keeps en.t out.2.t :=
+  laws.of_eq (queryBinderFailureTerms (f := out.1) h)
+
+include laws in
+private theorem querySourceBinderBacking {en : nbe.Engine} {source : U32}
+    {out : nbe.Fail × nbe.Engine} (h : nbe.diagnostic.Engine.source_binder en source = .ok out) :
+    keeps en.t out.2.t :=
+  laws.of_eq (querySourceBinderTerms (r := out.1) h)
+
+include laws in
+private theorem queryExceptionBindersBacking (ds saved : nbe.diagnostic.DiagnosticState)
+    (ev : env.Environment) (ctx : synthetic.Context)
+    (packed : Slice scope_backend.PackedNode) (extra : Slice (Array U32 2#usize))
+    (declMeta : Slice env.DeclMeta) (ev1 : env.Environment) (ctx1 : synthetic.Context)
+    (packed' : Slice scope_backend.PackedNode) (extra' : Slice (Array U32 2#usize))
+    (declMeta' : Slice env.DeclMeta) (ev2 : env.Environment) (ctx2 : synthetic.Context) :
+    ∀ iter en r out,
+      nbe.diagnostic.exception_loop0_loop0 iter en ds saved r ev ctx packed extra declMeta ev1 ctx1
+        packed' extra' declMeta' ev2 ctx2 = .ok out → keeps en.t out.1.t := by
+  partial_induct nbe.diagnostic.exception_loop0_loop0
+  intro loop ih iter en r out h
+  peel h as ⟨step, _ignored⟩
+  obtain ⟨o, iter'⟩ := step
+  cases o with
+  | none =>
+    cases Result.ok_injective h
+    exact laws.refl _
+  | some binder =>
+    obtain ⟨state, domain, source⟩ := binder
+    peel h as ⟨en1, restore⟩
+    obtain ⟨⟨en2, r2⟩, stepRun, h⟩ := bind_eq_ok h
+    have back : keeps en1.t en2.t := by
+      let quote := @checkerQuoteFrame keeps laws
+      let binder := @queryBinderFailureBacking keeps laws
+      let source := @querySourceBinderBacking keeps laws
+      cases r <;> simp only at stepRun <;>
+        unwind stepRun using [quote, binder, source]
+      all_goals checker_frame_return stepRun keeps laws
+    exact laws.trans (laws.of_eq (queryRestoreDiagnosticTerms restore))
+      (laws.trans back (ih iter' en2 r2 out h))
+
+private theorem queryTakeFailureTerms {en en' : nbe.Engine} {f : nbe.Failure}
+    (h : nbe.Engine.take_failure en = .ok (f, en')) : en'.t = en.t :=
+  (nbe.Engine.take_failure.terms_kept _ _ h).2
+
+include laws in
+private theorem queryExceptionLoopBacking (ev : env.Environment) (ctx : synthetic.Context) :
+    ∀ en f out, nbe.diagnostic.exception_loop0 en f ev ctx = .ok out →
+      keeps en.t out.2.t := by
+  partial_induct nbe.diagnostic.exception_loop0
+  intro loop ih en f out h
+  cases f with
+  | Error err =>
+    simp only [bind_ok] at h
+    cases Result.ok_injective h
+    exact laws.refl _
+  | Diagnostic pending =>
+    peel h as ⟨saved, _ignored⟩
+    peel h as ⟨en1, restore⟩
+    peel h as ⟨built, buildRun⟩
+    obtain ⟨r, en2⟩ := built
+    peel h as ⟨iter, _ignored⟩
+    peel h as ⟨bound, bindRun⟩
+    obtain ⟨en3, r'⟩ := bound
+    peel h as ⟨en4, restoreSaved⟩
+    have back := laws.trans (laws.of_eq (queryRestoreDiagnosticTerms restore))
+      (laws.trans (queryBuildDiagnosticBacking laws buildRun)
+        (laws.trans (queryExceptionBindersBacking laws _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ bindRun)
+          (laws.of_eq (queryRestoreDiagnosticTerms restoreSaved))))
+    cases r' with
+    | Ok err =>
+      simp only [bind_ok] at h
+      cases Result.ok_injective h
+      exact back
+    | Err _ =>
+      peel h as ⟨failed, failRun⟩
+      obtain ⟨f', en5⟩ := failed
+      unwind h
+      exact laws.trans back (laws.trans (laws.of_eq (queryTakeFailureTerms failRun)) (ih en5 f' out h))
+
+include laws in
+private theorem queryExceptionBacking {en : nbe.Engine} {f : nbe.Failure}
+    {out : error_ast.Error error.Diagnostic × nbe.Engine}
+    (h : nbe.diagnostic.exception en f = .ok out) : keeps en.t out.2.t :=
+  queryExceptionLoopBacking laws en.env en.context en f out h
+
+include laws in
+private theorem queryTakeFailureBacking {en : nbe.Engine} {out : nbe.Failure × nbe.Engine}
+    (h : nbe.Engine.take_failure en = .ok out) : keeps en.t out.2.t :=
+  laws.of_eq (queryTakeFailureTerms (f := out.1) h)
+
+include laws in
+theorem checkerVerdictFrame {T : Type} {en : nbe.Engine} {r : core.result.Result T nbe.Fail}
+    {out : core.result.Result T (error_ast.Error error.Diagnostic) × nbe.Engine}
+    (h : nbe.diagnostic.verdict en r = .ok out) : keeps en.t out.2.t := by
+  let take := @queryTakeFailureBacking keeps laws
+  let except := @queryExceptionBacking keeps laws
+  unfold nbe.diagnostic.verdict at h
+  cases r <;> simp only at h <;> unwind h using [take, except]
+  all_goals checker_frame_return h keeps laws
+
+include laws in
+private theorem checkerInferTermFrame {en : nbe.Engine} {e : U32} {checked : Bool}
+    {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
+    (call : nbe.Engine.infer_term en checked e = .ok out) : keeps en.t out.2.t := by
+  unfold nbe.Engine.infer_term at call
+  obtain ⟨step, inferred, verdict⟩ := bind_eq_ok call
+  exact laws.trans (laws.of_eq (Layered.Check.engine_infer_terms_frame (result := step.1) inferred))
+    (checkerVerdictFrame laws verdict)
+
+include laws in
+private theorem checkerSortLevelFrame {en : nbe.Engine} {v : nbe.V}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × nbe.Engine}
+    (call : nbe.Engine.level_of_sort en v = .ok out) : keeps en.t out.2.t := by
+  unfold nbe.Engine.level_of_sort at call
+  obtain ⟨step, sorted, verdict⟩ := bind_eq_ok call
+  exact laws.trans (laws.of_eq (engine_sort_level_terms_frame (r := step.1) sorted))
+    (checkerVerdictFrame laws verdict)
+
+include laws in
+/-- Sort checking preserves the frame through both readback and universe export. -/
+theorem checkerInferSortFrame {ck checked : check.Checker} {e : U32} {checkFlag : Bool}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (call : check.Checker.infer_sort ck e checkFlag = .ok (r, checked)) :
+    keeps ck.en.t checked.en.t := by
+  unfold check.Checker.infer_sort at call
+  obtain ⟨⟨r, inferred⟩, infer, call⟩ := bind_eq_ok call
+  have kept := checkerInferTermFrame laws infer
+  cases r with
+  | Err err =>
+    cases Result.ok_injective call
+    exact kept
+  | Ok ty =>
+    obtain ⟨⟨_, sorted⟩, sort, call⟩ := bind_eq_ok call
+    have kept := laws.trans kept (checkerSortLevelFrame laws sort)
+    obtain ⟨result, _, call⟩ := bind_eq_ok call
+    cases result with
+    | Err err =>
+      cases Result.ok_injective call
+      exact kept
+    | Ok lv =>
+      obtain ⟨⟨_, exported⟩, exportAt, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      exact laws.trans kept (checkerExportLevelFrame laws sorted lv (_, exported) exportAt)
+
+end DiagnosticFrame
+
+theorem queryVerdictBacking {T : Type} {en : nbe.Engine} {r : core.result.Result T nbe.Fail}
+    {out : core.result.Result T (error_ast.Error error.Diagnostic) × nbe.Engine}
+    (h : nbe.diagnostic.verdict en r = .ok out) : TermsBackingKept en.t out.2.t :=
+  checkerVerdictFrame checkerBackingFrame h
 
 private theorem queryQuoteBacking' {en : nbe.Engine} {v : nbe.V}
     {out : core.result.Result U32 nbe.Fail × nbe.Engine}
@@ -4041,155 +4337,10 @@ local macro "query_backing_return " h:ident : tactic => `(tactic| (
   | exact queryBackingRefl _
   | chain_term_backing))
 
-private theorem queryDiagnosticTermBacking {en : nbe.Engine} {expr : nbe.diagnostic.DiagnosticExpr}
-    {out : core.result.Result U32 nbe.Fail × nbe.Engine}
-    (h : nbe.diagnostic.diagnostic_term en expr = .ok out) : TermsBackingKept en.t out.2.t := by
-  unfold nbe.diagnostic.diagnostic_term at h
-  cases expr <;> simp only at h
-  all_goals
-    first
-    | exact queryQuoteBacking' h
-    | exact queryDiagnosticExprBacking h
-    | (unwind h using [queryQuoteBacking', queryAppBacking, queryNodeBacking]
-       all_goals query_backing_return h)
-
-private theorem queryTyValueTerms {en en' : nbe.Engine} {ty : nbe.Ty}
-    {r : core.result.Result nbe.V nbe.Fail}
-    (h : nbe.Engine.ty_value en ty = .ok (r, en')) : en'.t = en.t := by
-  rw [nbe.Engine.ty_value.eq_def] at h
-  cases ty with
-  | Value _ =>
-    cases Result.ok_injective h
-    rfl
-  | Term _ _ => exact engine_eval_terms_frame h
-
-private theorem queryTyValueBacking {en : nbe.Engine} {ty : nbe.Ty}
-    {out : core.result.Result nbe.V nbe.Fail × nbe.Engine}
-    (h : nbe.Engine.ty_value en ty = .ok out) : TermsBackingKept en.t out.2.t :=
-  queryBackingOfEqual (queryTyValueTerms (r := out.1) h)
-
-private abbrev QueryDiagnosticResult := core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail
-
-private theorem queryBuildDiagnosticBacking {en : nbe.Engine} {kind : nbe.diagnostic.DiagnosticKind}
-    {out : QueryDiagnosticResult × nbe.Engine}
-    (h : nbe.diagnostic.build_diagnostic en kind = .ok out) :
-    TermsBackingKept en.t out.2.t := by
-  unfold nbe.diagnostic.build_diagnostic at h
-  cases kind <;> simp only at h <;>
-    unwind h using [queryQuoteBacking', queryTyValueBacking, queryDiagnosticExprBacking, queryDiagnosticTermBacking]
-  all_goals query_backing_return h
-
-private theorem queryRestoreDiagnosticTerms {en en' : nbe.Engine} {state : nbe.diagnostic.DiagnosticState}
-    (h : nbe.diagnostic.Engine.restore_diagnostic_state en state = .ok en') : en'.t = en.t := by
-  unfold nbe.diagnostic.Engine.restore_diagnostic_state at h
-  cases Result.ok_injective h
-  rfl
-
-private theorem querySourceBinderTerms {en en' : nbe.Engine} {source : U32} {r : nbe.Fail}
-    (h : nbe.diagnostic.Engine.source_binder en source = .ok (r, en')) : en'.t = en.t :=
-  (nbe.diagnostic.Engine.source_binder.terms_kept _ _ _ h).2
-
-private theorem queryBinderFailureBacking {en : nbe.Engine} {d : nbe.V}
-    {out : nbe.Fail × nbe.Engine} (h : nbe.diagnostic.Engine.binder_failure en d = .ok out) :
-    TermsBackingKept en.t out.2.t :=
-  queryBackingOfEqual (queryBinderFailureTerms (f := out.1) h)
-
-private theorem querySourceBinderBacking {en : nbe.Engine} {source : U32}
-    {out : nbe.Fail × nbe.Engine} (h : nbe.diagnostic.Engine.source_binder en source = .ok out) :
-    TermsBackingKept en.t out.2.t :=
-  queryBackingOfEqual (querySourceBinderTerms (r := out.1) h)
-
-private theorem queryExceptionBindersBacking (ds saved : nbe.diagnostic.DiagnosticState)
-    (ev : env.Environment) (ctx : synthetic.Context)
-    (packed : Slice scope_backend.PackedNode) (extra : Slice (Array U32 2#usize))
-    (declMeta : Slice env.DeclMeta) (ev1 : env.Environment) (ctx1 : synthetic.Context)
-    (packed' : Slice scope_backend.PackedNode) (extra' : Slice (Array U32 2#usize))
-    (declMeta' : Slice env.DeclMeta) (ev2 : env.Environment) (ctx2 : synthetic.Context) :
-    ∀ iter en r out,
-      nbe.diagnostic.exception_loop0_loop0 iter en ds saved r ev ctx packed extra declMeta ev1 ctx1
-        packed' extra' declMeta' ev2 ctx2 = .ok out → TermsBackingKept en.t out.1.t := by
-  partial_induct nbe.diagnostic.exception_loop0_loop0
-  intro loop ih iter en r out h
-  peel h as ⟨step, _ignored⟩
-  obtain ⟨o, iter'⟩ := step
-  cases o with
-  | none =>
-    cases Result.ok_injective h
-    exact queryBackingRefl _
-  | some binder =>
-    obtain ⟨state, domain, source⟩ := binder
-    peel h as ⟨en1, restore⟩
-    obtain ⟨⟨en2, r2⟩, stepRun, h⟩ := bind_eq_ok h
-    have back : TermsBackingKept en1.t en2.t := by
-      cases r <;> simp only at stepRun <;>
-        unwind stepRun using [queryQuoteBacking', queryBinderFailureBacking, querySourceBinderBacking]
-      all_goals query_backing_return stepRun
-    exact (queryBackingOfEqual (queryRestoreDiagnosticTerms restore)).trans
-      (back.trans (ih iter' en2 r2 out h))
-
-private theorem queryTakeFailureTerms {en en' : nbe.Engine} {f : nbe.Failure}
-    (h : nbe.Engine.take_failure en = .ok (f, en')) : en'.t = en.t :=
-  (nbe.Engine.take_failure.terms_kept _ _ h).2
-
-private theorem queryExceptionLoopBacking (ev : env.Environment) (ctx : synthetic.Context) :
-    ∀ en f out, nbe.diagnostic.exception_loop0 en f ev ctx = .ok out →
-      TermsBackingKept en.t out.2.t := by
-  partial_induct nbe.diagnostic.exception_loop0
-  intro loop ih en f out h
-  cases f with
-  | Error err =>
-    simp only [bind_ok] at h
-    cases Result.ok_injective h
-    exact queryBackingRefl _
-  | Diagnostic pending =>
-    peel h as ⟨saved, _ignored⟩
-    peel h as ⟨en1, restore⟩
-    peel h as ⟨built, buildRun⟩
-    obtain ⟨r, en2⟩ := built
-    peel h as ⟨iter, _ignored⟩
-    peel h as ⟨bound, bindRun⟩
-    obtain ⟨en3, r'⟩ := bound
-    peel h as ⟨en4, restoreSaved⟩
-    have back := (queryBackingOfEqual (queryRestoreDiagnosticTerms restore)).trans
-      ((queryBuildDiagnosticBacking buildRun).trans
-        ((queryExceptionBindersBacking _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ bindRun).trans
-          (queryBackingOfEqual (queryRestoreDiagnosticTerms restoreSaved))))
-    cases r' with
-    | Ok err =>
-      simp only [bind_ok] at h
-      cases Result.ok_injective h
-      exact back
-    | Err _ =>
-      peel h as ⟨failed, failRun⟩
-      obtain ⟨f', en5⟩ := failed
-      unwind h
-      exact back.trans ((queryBackingOfEqual (queryTakeFailureTerms failRun)).trans (ih en5 f' out h))
-
-private theorem queryExceptionBacking {en : nbe.Engine} {f : nbe.Failure}
-    {out : error_ast.Error error.Diagnostic × nbe.Engine}
-    (h : nbe.diagnostic.exception en f = .ok out) : TermsBackingKept en.t out.2.t :=
-  queryExceptionLoopBacking en.env en.context en f out h
-
-private theorem queryTakeFailureBacking {en : nbe.Engine} {out : nbe.Failure × nbe.Engine}
-    (h : nbe.Engine.take_failure en = .ok out) : TermsBackingKept en.t out.2.t :=
-  queryBackingOfEqual (queryTakeFailureTerms (f := out.1) h)
-
-theorem queryVerdictBacking {T : Type} {en : nbe.Engine} {r : core.result.Result T nbe.Fail}
-    {out : core.result.Result T (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.diagnostic.verdict en r = .ok out) : TermsBackingKept en.t out.2.t := by
-  unfold nbe.diagnostic.verdict at h
-  cases r <;> simp only at h <;> unwind h using [queryTakeFailureBacking, queryExceptionBacking]
-  all_goals query_backing_return h
-
 private theorem queryEvalTermsBacking {en : nbe.Engine} {id : nbe.EnvId} {e : U32}
     {out : core.result.Result nbe.V nbe.Fail × nbe.Engine}
     (h : nbe.Engine.eval en id e = .ok out) : TermsBackingKept en.t out.2.t :=
   queryBackingOfEqual (engine_eval_terms_frame (r := out.1) h)
-
-private theorem queryInferTermsBacking {en : nbe.Engine} {checked : Bool} {id : nbe.EnvId} {e : U32}
-    {out : core.result.Result nbe.V nbe.Fail × nbe.Engine}
-    (h : nbe.Engine.infer en checked id e = .ok out) : TermsBackingKept en.t out.2.t :=
-  queryBackingOfEqual (Layered.Check.engine_infer_terms_frame (result := out.1) h)
 
 private theorem queryWhnfTermsBacking {en : nbe.Engine} {v : nbe.V}
     {out : core.result.Result nbe.V nbe.Fail × nbe.Engine}
@@ -4210,10 +4361,8 @@ private theorem queryEvalTermBacking {en : nbe.Engine} {e : U32}
 
 theorem queryInferTermBacking {en : nbe.Engine} {e : U32} {checked : Bool}
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
-    (h : nbe.Engine.infer_term en checked e = .ok out) : TermsBackingKept en.t out.2.t := by
-  unfold nbe.Engine.infer_term at h
-  obtain ⟨step, call, h⟩ := bind_eq_ok h
-  exact (queryInferTermsBacking call).trans (queryVerdictBacking h)
+    (h : nbe.Engine.infer_term en checked e = .ok out) : TermsBackingKept en.t out.2.t :=
+  checkerInferTermFrame checkerBackingFrame h
 
 private theorem queryWeakHeadBacking {en : nbe.Engine} {v : nbe.V}
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic) × nbe.Engine}
@@ -5330,6 +5479,28 @@ private theorem queryAuthorizedBacking (ev : env.Environment) (ctx : synthetic.C
         apply queryVerifierRunBacking hints inRange
         rw [native.verify_loop.eq_def]
         simpa only [inRange, ↓reduceIte] using h
+
+/-- Recording native verdicts keeps the term arenas' leases and backing, including packed hints. -/
+theorem native_record_backing {ev : env.Environment} {ctx : synthetic.Context}
+    {t out : term.Terms} {vs after : NativeVerdicts} {ops : Slice U32}
+    (hints : t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize)
+    (call : native.record t ev ctx vs ops = .ok (out, after)) :
+    TermsBackingKept t out := by
+  suffices loop : ∀ t vs i t' vs', native.record_loop ops t ev ctx vs i = .ok (t', vs') →
+      (t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize) →
+      TermsBackingKept t t' from loop _ _ _ _ _ call hints
+  clear call hints t out vs after
+  partial_induct native.record_loop
+  intro next ih t vs i t' vs' call hints
+  dsimp only at call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨⟨_, _, _⟩, step, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, finish⟩ := bind_eq_ok call
+    have keep := queryAuthorizedBacking ev ctx _ _ _ _ step hints
+    exact keep.trans (ih _ _ _ _ _ finish (queryHintLeases keep hints))
+  · cases Result.ok_injective call
+    exact queryBackingRefl _
 
 private theorem queryLiveContextNames (a : verified_arena.Arena (alloc.sync.Arc Str)) :
     ContextNamesIn synthetic.Context.LIVE a := by
