@@ -17,7 +17,7 @@ Complete stage-by-stage statement decomposition of `inductive.add_typed` (`Decla
 Row N4 `check_zero_rank` / `check_zero_rank_inner` lives in `Layered.Stateful.InductiveZeroRank`):
 - §1.3: `identical_inductive_sim` (`declaration/identical.rs`);
 - §1.4: `finish_package_frame`, `stage_store_spec`, `take_package_store_frame`,
-  `take_package_store_spec`, `return_package_verdicts_frame`, `return_package_verdicts_rep`;
+  `return_package_verdicts_frame`, `return_package_verdicts_rep`;
 - §1.5 (body-level `save_decls` chain, `host-interface.md:225`): `DeclMapReply`, `saveDeclsReply`,
   `save_decls_reply_spec` (exercising both `Arc::get_mut` branches under `ArcReplyOK` with explicit
   empty-holders precondition), pure source `restore_decls_ok` / `discard_decls_err`, dual-path
@@ -668,19 +668,6 @@ theorem native_record_phys_rewind {s : parse.Input} {t' : term.Terms} {ctx : syn
     ArenasExtend s { s with t := t' } ∧
     ArenasExtend { s with t := t' } s ∧
     TermsOnlyPhys { s with t := t' } := by
-  sorry
-
-/-- `parse.Input.take_package_store` full `Rep` spec (`stateful-layer-m3-inductive.md` §1.4):
-establishes `StorePhysOK` and `HolderOK` on `checks` while preserving `Rep` apart from temporarily
-moving out `package_verdicts`. -/
-theorem take_package_store_spec {s s' : parse.Input} {checks : nbe.Store}
-    {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (hrep : Rep s k g ctr)
-    (hcall : parse.Input.take_package_store s = .ok (checks, s')) :
-    ArenasExtend s s' ∧ ArenasExtend s' s ∧ s'.env = s.env ∧
-    StorePhysOK checks s'.t.scope s'.env.names ∧
-    HolderOK s'.t s'.env checks.verdict_known checks.native ∧
-    Rep { s' with package_verdicts := s.package_verdicts } k g ctr := by
   sorry
 
 /-! ### Replacing `package_verdicts`
@@ -7622,6 +7609,60 @@ theorem check_zero_rank_restores_stage_phys {s₀ s s' : parse.Input} {k : Model
 
 /-! ### Flat/nested generation and the body-level `save_decls` chain (§§2.4–2.6) -/
 
+private theorem declareInductivesLoopCore {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (inds : Slice inductive.Ind) (recursive : Bool) (result : U32) (names : alloc.vec.Vec U32) :
+    ∀ (it : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
+      (s : parse.Input) out,
+      inductive.declare_inductives_loop inds it s recursive result names = .ok out →
+      IndFailCore s₀ k g ctr s →
+      (∀ i ∈ sliceRest it.fst, IndHandlesIn s.t i ∧ IndNamesIn (arenaLen s.env.names) i) →
+      (∀ n ∈ names.val, n.val < arenaLen s.env.names) →
+      result.val < arenaLen s.t.u.levels →
+      (∀ idx ∈ sliceRest it.snd, idx.val < arenaLen s.t.u.levels) →
+      ArenasExtend s out.2 ∧ out.2.t = s.t ∧ IndFailCore s₀ k g ctr out.2 := by
+  partial_induct inductive.declare_inductives_loop
+  intro loop ih it s out call core formers allNames resBound indices
+  obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  rcases zip_slice_next step with ⟨rfl, _⟩ | ⟨ind, idx, rfl, fstRest, sndRest⟩
+  · cases Result.ok_injective call
+    exact ⟨ArenasExtend.refl _, rfl, core⟩
+  · obtain ⟨d, cloneDecl, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    iterate 2 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨identity, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨first, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨rowCtors, cloneCtors, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨rowNames, copyNames, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨⟨r, s₁⟩, insert, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    try simp only [Aeneas.Std.uncurry_apply_pair] at call
+    cases decl_clone_eq cloneDecl
+    rw [vec_clone_ok (fun _ => rfl)] at cloneCtors copyNames
+    cases Result.ok_injective cloneCtors
+    cases Result.ok_injective copyNames
+    rw [fstRest] at formers
+    rw [sndRest] at indices
+    obtain ⟨handles, goodNames⟩ := formers ind List.mem_cons_self
+    let row : env.Decl := { ind.d with
+      kind := .Inductive first.params ind.indices ind.ctors recursive ind.reflexive ind.nested names result idx,
+      identity := some identity }
+    have insertRow : parse.Input.insert_decl s row = .ok (r, s₁) := insert
+    have namesIn : DeclNamesIn (arenaLen s.env.names) row :=
+      ⟨goodNames.1.1, goodNames.1.2.1, goodNames.2.1, allNames⟩
+    have handlesIn : DeclHandlesIn s.t row := ⟨handles.1, resBound, indices idx List.mem_cons_self⟩
+    obtain ⟨grow, termEq, nameEq, core'⟩ :=
+      core.insert_decl namesIn handlesIn (fun q h => by cases h) insertRow
+    cases r with
+    | Err e =>
+      cases Result.ok_injective call
+      exact ⟨grow, termEq, core'⟩
+    | Ok u =>
+      obtain ⟨tailGrow, tailTerms, tailCore⟩ := ih nextIt s₁ out call core'
+        (fun i mem => by rw [termEq, nameEq]; exact formers i (List.mem_cons_of_mem _ mem))
+        (fun n mem => by rw [nameEq]; exact allNames n mem)
+        (termEq.symm ▸ resBound)
+        (fun l mem => termEq.symm ▸ indices l (List.mem_cons_of_mem _ mem))
+      exact ⟨grow.trans tailGrow, tailTerms.trans termEq, tailCore⟩
+
 /-- S7.3a `declare_inductives`: installs the checked inductive formers into `s.env` while
 preserving `ArenasExtend` and `IndFailCore`.
 
@@ -7637,7 +7678,74 @@ theorem declare_inductives_frame {s₀ s s' : parse.Input} {k : Model.K} {g : Re
     (hidx : ∀ l ∈ indexLevels.val, l.val < arenaLen s.t.u.levels)
     (hcall : inductive.declare_inductives s inds recursive result indexLevels = .ok (r, s')) :
     ArenasExtend s s' ∧ s'.t = s.t ∧ IndFailCore s₀ k g ctr s' := by
-  sorry
+  unfold inductive.declare_inductives at hcall
+  obtain ⟨i, hi, h1⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold core.slice.Slice.iter at hi
+  cases Result.ok_injective hi
+  obtain ⟨m, hm, h2⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h1
+  simp only [core.iter.traits.iterator.Iterator.map.default] at hm
+  cases Result.ok_injective hm
+  obtain ⟨names, hnames, h3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h2
+  have hnv : names.val = inds.val.map (·.d.name) := by
+    have := collect_map_slice (g := fun i : inductive.Ind => i.d.name) (fun _ x => ⟨(), rfl⟩) hnames
+    simpa [sliceRest] using this
+  obtain ⟨iter1, hi1, h3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h3
+  unfold core.slice.Slice.iter at hi1
+  cases Result.ok_injective hi1
+  obtain ⟨iter, hiter, h4⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h3
+  simp only [core.iter.traits.iterator.Iterator.zip.trait_default, core.iter.traits.iterator.Iterator.zip.default,
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at hiter
+  cases Result.ok_injective hiter
+  exact declareInductivesLoopCore inds recursive result names _ s _ h4 hcore
+    (fun i hi => by
+      have mem : i ∈ inds.val := by simpa [sliceRest] using hi
+      exact ⟨(hinds i mem).1, (hinds i mem).2.1⟩)
+    (fun n hn => by
+      rw [hnv] at hn
+      obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hn
+      exact (hinds i hi).2.1.1.1)
+    hres (fun l hl => hidx l (by simpa [sliceRest] using hl))
+
+private theorem declareConstructorsLoopCore {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (np : Usize) :
+    ∀ (it : core.slice.iter.Iter inductive.Ctor) (s : parse.Input) out,
+      inductive.declare_constructors_loop it s np = .ok out →
+      IndFailCore s₀ k g ctr s →
+      (∀ c ∈ sliceRest it, CtorHandlesIn s.t c ∧ CtorNamesIn (arenaLen s.env.names) c) →
+      ArenasExtend s out.2 ∧ out.2.t = s.t ∧ IndFailCore s₀ k g ctr out.2 := by
+  partial_induct inductive.declare_constructors_loop
+  intro loop ih it s out call core ctorsIn
+  obtain ⟨⟨next, nextIt⟩, step, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  try simp only [Aeneas.Std.uncurry_apply_pair] at call
+  obtain ⟨head, tail⟩ := slice_next_rest step
+  cases next with
+  | none =>
+    cases Result.ok_injective call
+    exact ⟨ArenasExtend.refl _, rfl, core⟩
+  | some c =>
+    have mem : c ∈ sliceRest it := List.mem_of_mem_head? head.symm
+    obtain ⟨d, cloneDecl, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨⟨r, s₁⟩, insert, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    try simp only [Aeneas.Std.uncurry_apply_pair] at call
+    cases decl_clone_eq cloneDecl
+    obtain ⟨handles, goodNames⟩ := ctorsIn c mem
+    let row : env.Decl := { c.d with kind := .Constructor c.induct np c.fields }
+    have insertRow : parse.Input.insert_decl s row = .ok (r, s₁) := insert
+    have namesIn : DeclNamesIn (arenaLen s.env.names) row :=
+      ⟨goodNames.1.1, goodNames.1.2.1, goodNames.2⟩
+    have handlesIn : DeclHandlesIn s.t row := ⟨handles.1, trivial⟩
+    obtain ⟨grow, termEq, nameEq, core'⟩ :=
+      core.insert_decl namesIn handlesIn (fun q h => by cases h) insertRow
+    cases r with
+    | Err e =>
+      cases Result.ok_injective call
+      exact ⟨grow, termEq, core'⟩
+    | Ok u =>
+      obtain ⟨tailGrow, tailTerms, tailCore⟩ := ih nextIt s₁ out call core'
+        (fun c' mem' => by
+          rw [termEq, nameEq]
+          exact ctorsIn c' (sliceRest_tail_mem tail mem'))
+      exact ⟨grow.trans tailGrow, tailTerms.trans termEq, tailCore⟩
 
 /-- S7.3a `declare_constructors`: installs the checked constructors into `s.env` while
 preserving `ArenasExtend` and `IndFailCore`.
@@ -7652,7 +7760,13 @@ theorem declare_constructors_frame {s₀ s s' : parse.Input} {k : Model.K} {g : 
       FreshOfAccepted k s c.d.«name»)
     (hcall : inductive.declare_constructors s ctors np = .ok (r, s')) :
     ArenasExtend s s' ∧ s'.t = s.t ∧ IndFailCore s₀ k g ctr s' := by
-  sorry
+  unfold inductive.declare_constructors at hcall
+  obtain ⟨it, iter, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at iter
+  cases Result.ok_injective iter
+  exact declareConstructorsLoopCore np _ s _ hcall hcore (fun c mem => by
+    have mem' : c ∈ ctors.val := by simpa [sliceRest] using mem
+    exact ⟨(hctors c mem').1, (hctors c mem').2.1⟩)
 
 /-- S7.3b `generate_inner`: chains S2–S6 (`check_type_formers`, `declare_checked_inductives`,
 `check_ctors`, `eliminates_only_into_prop`, `recursor_declarations`) for an ordinary block. -/
@@ -17578,9 +17692,7 @@ theorem check_block_reply_safe_ok {reply : env.Environment → DeclMapReply}
 `addTypedReply` validates all type and constructor handles via `into_decl`, installs `rs`,
 establishes `DenotesInductiveBlock`, `RowsOf`, `Checks` at `sp ⊆ spelledNames`, and `RefsInCone` on
 safe blocks, preserves `ArenasExtend`, and restores `Rep` for `k` extended by the checked inductive
-entry. Proof route: `Check.inductive_declare_entry_sound` (`Check/InductiveDeclareEntry`), with
-`Check.check_block_nested_ok` (`Check/CheckBlockNested`) and `Check.check_container_levels_cert`
-(`Check/NestedSetSupported`) for nested blocks. -/
+entry. The safe arm uses the accepted block route and the unsafe arm uses the unsafe block simulation. -/
 theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {block : declaration.InductiveBlock}

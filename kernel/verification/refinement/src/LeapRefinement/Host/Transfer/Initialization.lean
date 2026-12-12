@@ -332,11 +332,14 @@ theorem universes_default_src {out : term.Universes} {q rest : Cursor pureSignat
   unfold term.Universes.Insts.CoreDefaultDefault.default
   simpa only [ha, hi, levelSource, bind_ok] using outResult
 
-private theorem termsNewSource {out : term.Terms} {q rest : Cursor pureSignature}
+/-- A legal run of the term initializer returns the extracted initial store. -/
+theorem terms_new_src {out : term.Terms} {q rest : Cursor pureSignature}
     {closures : PureClosures} {owner : Option InputId}
     (hq : AllReplies (LegalReply closures owner) q)
-    (h : runInputBody Twin.Body.Kernel.term.Terms.new q = Result.ok (out, rest)) :
+    (h : let b := Twin.Body.Kernel.term.Terms.new
+      b.eval b.entry q = Result.ok (out, rest)) :
     term.Terms.new = Result.ok out := by
+  dsimp only at h
   unfold Twin.Body.Kernel.term.Terms.new Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default at h
   obtain ⟨scope, hscope, afterScope⟩ := body_bind_lift_ok h
   obtain ⟨u, mid, universeRun, tailRun⟩ := body_bind_ok afterScope
@@ -354,7 +357,7 @@ theorem input_new_src {out : parse.Input} {q rest : Cursor pureSignature}
   unfold Twin.Body.Kernel.parse.Input.new at h
   obtain ⟨terms, q1, termsRun, afterTerms⟩ := body_bind_ok h
   obtain ⟨environment, q2, environmentRun, tailRun⟩ := body_bind_ok afterTerms
-  have termsSource := termsNewSource hq termsRun
+  have termsSource := terms_new_src hq termsRun
   obtain ⟨environmentSource, _⟩ := environmentNewSource environmentRun
   obtain ⟨tailSource, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
   unfold parse.Input.new

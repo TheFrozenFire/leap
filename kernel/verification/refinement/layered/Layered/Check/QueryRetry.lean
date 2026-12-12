@@ -642,79 +642,6 @@ theorem QueryState.nat (hNR : AuthorizedNatReserved) {ev : env.Environment} {kn 
   have h := hNR { en with t := t, env := ev, context := synthetic.Context.LIVE, known := kn } rows st.env rfl hK
   rwa [engineWorld_eq_staticWorld rfl rfl rfl rfl] at h
 
-/-- A pass that requests an authorization, and the authorization, keep what a query pass needs and extend the
-terms. -/
-theorem query_retry_step (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR : AuthorizedNatReserved)
-    {ev : env.Environment} {kn : nbe.Known} {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
-    {t t2 : term.Terms} {s : nbe.Store} {ck ck' : check.Checker}
-    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)} {op : U32} {b : Bool}
-    {hm : NativeVerdicts}
-    (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn) (hR : KnownResolutions ev synthetic.Context.LIVE kn)
-    (st : QueryState rows ev kn t s) (hops : ∀ x ∈ queryOperands q, x.val < termLen t.scope)
-    (pass : QueryPass ev params q n t s ck r ck' (some op))
-    (auth : native.authorized ck'.en.t ev synthetic.Context.LIVE ck'.en.s.native op = Result.ok (b, t2, hm)) :
-    QueryState rows ev kn t2 { ck'.en.s with native := hm } ∧ TermArenasExtend t.scope t2.scope ∧
-      ArenaExtends t.u.levels t2.u.levels := by
-  obtain ⟨hqc, hans, hwant⟩ := pass
-  obtain ⟨G, hst⟩ := st.inv
-  obtain ⟨G1, Δ, hinv, ho, -, -, hckt, hcke, hckc, hckk, hloc, -⟩ :=
-    query_checker_ok (rows := rows) hqc st.store st.levels st.inst st.env hK (st.nat hNR ck.en hK) hst
-  obtain ⟨G2, hp⟩ := answer_retry_post hF hinv ho hloc hqc.wanted (by rw [hckt]; exact hops) hans hwant
-  have hE1 : EnvOK ck'.en.t ev synthetic.Context.LIVE rows := by
-    have := hp.outer.env
-    rwa [hp.env, hp.context, hcke, hckc] at this
-  have hxN : TermArenasExtend t.scope ck'.en.t.scope := hckt ▸ hp.xN
-  have hxL : ArenaExtends t.u.levels ck'.en.t.u.levels := hckt ▸ hp.xL
-  have hclosed1 : DeclsClosed ck'.en.t ev := st.closed.grow st.env hxN
-  have hv1 : VerdictsOK ck'.en.t ev synthetic.Context.LIVE ck'.en.s.native := by
-    rw [hp.native]
-    intro m hmem
-    exact NativeMatch.mono hxN hxL (IndexExtends.refl _) (IndexExtends.refl _) (fun _ _ h => h) (fun _ _ h => h)
-      (hqc.receipts st.receipts m hmem)
-  have hS1 : StoreInv (staticWorld ck'.en.t ev synthetic.Context.LIVE kn) G2 ck'.en.s ev := by
-    have := hp.inv.toStoreInv
-    rwa [engineWorld_eq_staticWorld rfl (hp.env.trans hcke) (hp.context.trans hckc) (hp.known.trans hckk),
-      hp.env, hcke] at this
-  obtain ⟨hs2, hl2, hi2, nvals, lvals, -, -⟩ :=
-    vf _ _ _ _ _ _ _ _ _ _ hp.outer.store hp.outer.levels hp.outer.inst hE1 hK hR hclosed1 hv1 auth
-  have nodes : termCell t2.scope = termCell ck'.en.t.scope := nvals.cells_eq hs2.terms.store hp.outer.store.terms.store
-  have levels := arenaCell_agree hp.outer.levels.mem hl2.mem lvals
-  have env2 : EnvOK t2 ev synthetic.Context.LIVE rows := envOK_of_cells_eq hE1 rfl rfl rfl hE1.namesWF
-    rfl (fun _ => rfl) (congrFun nodes) (arenaLen_agree hp.outer.levels.mem hl2.mem lvals)
-  have world := staticWorld_of_cells (ev := ev) (ctx := synthetic.Context.LIVE) (kn := kn) nvals
-    hp.outer.store.terms.store hs2.terms.store levels
-  have fresh := (authorized_verdicts vf hp.outer.store hp.outer.levels hp.outer.inst hE1 hK hR hclosed1 hv1 auth).1
-  refine ⟨⟨hs2, hl2, hi2, env2, hclosed1.of_cells nodes, fresh, G2, ?_⟩,
-    hxN.trans (nvals.symm.extends hp.outer.store.terms.store hs2.terms.store), fun i x hx => ?_⟩
-  · exact hS1.mono_world_with_native (by rw [world]; exact WorldExtends.refl _) (VerdictsOK.nativeOK_static fresh)
-  · rw [levels]; exact hxL i x hx
-
-private theorem termLen_lt_of_extends {L L' : verified_arena.Arena level_ast.Univ} {sc sc' : scope_backend.Storage}
-    (hok : StoreOK L sc) (hok' : StoreOK L' sc') (hx : TermArenasExtend sc sc') {x : Nat}
-    (h : x < termLen sc) : x < termLen sc' := by
-  obtain ⟨y, hy⟩ := termCell_some_of_lt hok h
-  exact termCell_some_lt hok'.terms.store.packed (hx.cells _ _ hy)
-
-/-- Every authorization round of a query keeps what a query pass needs and extends the terms, so the pass of the
-last round runs on terms and a store satisfying it. -/
-theorem QueryPasses.state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR : AuthorizedNatReserved)
-    {ev : env.Environment} {kn : nbe.Known} {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
-    (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn) (hR : KnownResolutions ev synthetic.Context.LIVE kn)
-    {t : term.Terms} {s : nbe.Store} {out : term.Terms × nbe.Store}
-    (hp : QueryPasses ev params q n t s out) :
-    QueryState rows ev kn t s → (∀ x ∈ queryOperands q, x.val < termLen t.scope) →
-      QueryState rows ev kn out.1 out.2 ∧ TermArenasExtend t.scope out.1.scope ∧
-        ArenaExtends t.u.levels out.1.u.levels := by
-  induction hp with
-  | done => intro st _; exact ⟨st, .refl _, .refl _⟩
-  | retry pass auth _ ih =>
-    intro st hops
-    obtain ⟨st2, hx, hl⟩ := query_retry_step hF vf hNR hK hR st hops pass auth
-    obtain ⟨st3, hx3, hl3⟩ := ih st2 fun x hx' => termLen_lt_of_extends st.store st2.store hx (hops x hx')
-    exact ⟨st3, hx.trans hx3, hl.trans hl3⟩
-
-#print axioms QueryPasses.state
-
 /-- A store seeded with a verdict map satisfies the store invariant in every world that authorizes the map. -/
 theorem with_verdicts_storeInv {known : nbe.Known} {hm : NativeVerdicts} {s : nbe.Store}
     (hs : nbe.Store.with_verdicts known hm = Result.ok s) {W : Nbe.World} {ev : env.Environment}
@@ -740,34 +667,5 @@ theorem QueryStart.state {inp ready : parse.Input} {q : parse.query.Query} {stor
   obtain ⟨_, known, _, _, _, hk, _, hs⟩ := start
   exact ⟨known, hk, knownResolutions_of_live_known hk, hok, hlw, hinst, hE, hc, receipts, Ghost.init,
     with_verdicts_storeInv hs (VerdictsOK.nativeOK_static receipts)⟩
-
-/-- A returning query passes its guards and runs its authorization rounds to a last pass whose terms and store
-satisfy what a query pass needs and extend the post-guard input's terms. -/
-theorem query_last_pass_state (hF : NativeAuthorizedFrame) (vf : VerifierFrame) (hNR : AuthorizedNatReserved)
-    {inp out : parse.Input} {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
-    {answer : parse.query.Answer} (run : parse.query.Input.query inp params q n = Result.ok (.Ok answer, out)) :
-    ∃ ready store t s ck ck', QueryStart inp q ready store ∧
-      QueryPasses ready.env params q n ready.t store (t, s) ∧
-      QueryPass ready.env params q n t s ck (.Ok answer) ck' none ∧ out = { ready with t := ck'.en.t } ∧
-      (StoreOK ready.t.u.levels ready.t.scope → LevelArenaWF ready.t.u.levels → InstOK ready.t →
-        EnvOK ready.t ready.env synthetic.Context.LIVE rows → DeclsClosed ready.t ready.env →
-        HolderOK ready.t ready.env ready.base_verdicts.1 ready.base_verdicts.2 →
-        (∀ s ∈ ready.stores.val, HolderOK ready.t ready.env s.verdict_known s.native) →
-        (∀ x ∈ queryOperands q, x.val < termLen ready.t.scope) →
-        ∃ kn, nbe.Known.new ready.env synthetic.Context.LIVE = Result.ok kn ∧
-          KnownResolutions ready.env synthetic.Context.LIVE kn ∧ QueryState rows ready.env kn t s ∧
-          (∀ m, (staticWorld t ready.env synthetic.Context.LIVE kn).authorized m →
-            NatReservedOK (staticWorld t ready.env synthetic.Context.LIVE kn)) ∧
-          TermArenasExtend ready.t.scope t.scope ∧ ArenaExtends ready.t.u.levels t.u.levels ∧
-          ∀ x ∈ queryOperands q, x.val < termLen t.scope) := by
-  obtain ⟨ready, store, t, s, ck, ck', start, passes, last, hout⟩ := query_last_pass run
-  refine ⟨ready, store, t, s, ck, ck', start, passes, last, hout, ?_⟩
-  intro hok hlw hinst hE hc base pool hops
-  obtain ⟨kn, hK, hR, st0⟩ := QueryStart.state start hok hlw hinst hE hc base pool
-  obtain ⟨st, hx, hl⟩ := QueryPasses.state hF vf hNR hK hR passes st0 hops
-  exact ⟨kn, hK, hR, st, st.nat hNR ck.en hK, hx, hl,
-    fun x hx' => termLen_lt_of_extends hok st.store hx (hops x hx')⟩
-
-#print axioms query_last_pass_state
 
 end Layered.Check
