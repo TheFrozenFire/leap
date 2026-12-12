@@ -935,6 +935,7 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     localFlatNone := by rw [views]; exact h.localFlatNone
     copyMapsUnpacked := by rw [views]; exact h.copyMapsUnpacked
     nativeIndicesFlatNone := by rw [views]; exact h.nativeIndicesFlatNone
+    identitiesFlatOK := by rw [views]; exact h.identitiesFlatOK
     closureSupport := by rw [views]; exact h.closureSupport
     copyOfInstalled := by rw [views]; exact h.copyOfInstalled
     copyOfMintedAgree := by rw [views]; exact h.copyOfMintedAgree

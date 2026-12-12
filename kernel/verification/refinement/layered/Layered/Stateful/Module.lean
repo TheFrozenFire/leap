@@ -1063,6 +1063,9 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
   copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
   /-- `views.native_indices` is always a local map and is never built from mapped snapshot data. -/
   nativeIndicesFlatNone : s.views.native_indices.flat = none
+  /-- `views.identities` stays a valid `FlatBaseOK` arena: it is never built from mapped snapshot
+  data, and `ModuleViews::seal` is the only operation that gives it a flat part. -/
+  identitiesFlatOK : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities
   closureSupport :
     ∀ idx₁ ord₁ ord₂ : U32,
       lookupModU32 s.views.modules idx₁ = .ok (some ord₁) →
@@ -1467,7 +1470,7 @@ theorem PrefixSafeRowRefs.append_non_former_ctor {es : List Model.Entry} {eNew :
       cases hi
 
 private theorem toClosedDExpr_constNames_mem_mentions :
-    ∀ {t : Model.Term} {e : Metalean.DExpr Model.SessionHead},
+    ∀ {t : Model.Term} {e},
       Model.OpenTerm.toClosedDExpr t.toOpen = some e →
       ∀ n ∈ Model.DExpr.constNames e, n ∈ t.mentions
   | .bound _, _, h, n, hn => by
@@ -2381,6 +2384,7 @@ structure MVDefault (mv : parse.views.ModuleViews) : Prop where
   partialEmpty : mv.partial_definitions.val = []
   repeatedWF : BaseLenWF mv.repeated
   repeatedOK : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord mv.repeated
+  identitiesOK : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord mv.identities
   parentsIdentitiesWF : BaseLenWF mv.parents ∧ BaseLenWF mv.identities
 
 theorem mvDefault {mv : parse.views.ModuleViews}
@@ -2416,7 +2420,7 @@ theorem mvDefault {mv : parse.views.ModuleViews}
     copyOfUndo, localEmpty, mintedEmpty, hou, hob, hol, hoe, cur, baseDefaultFlat hb,
     baseDefaultLen hb, baseDefaultFlat hb2, baseDefaultLen hb2, baseDefaultLen hb1,
     baseDefaultLen hb3, vecDefaultVal hv, vecDefaultVal hv1, vecDefaultVal hv2,
-    BaseLenWF.default hb4, baseDefaultFlat hb4, ⟨BaseLenWF.default hb1, BaseLenWF.default hb3⟩⟩
+    BaseLenWF.default hb4, baseDefaultFlat hb4, baseDefaultFlat hb3, ⟨BaseLenWF.default hb1, BaseLenWF.default hb3⟩⟩
 
 /-! ### 4. `RepViews` at the root input -/
 
@@ -2465,7 +2469,7 @@ theorem repViews_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inpu
         U32.Insts.Leap_kernelStorageStableHash init.env.decls = .ok 0#usize from
         MapEmpty.len declsEmpty, viewsIdle.ownerLen]
     simp
-  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro idx
     refine ⟨none, ?_, ?_⟩
     · have hraw : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
@@ -2581,6 +2585,7 @@ theorem repViews_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inpu
   · exact hd.localEmpty.1
   · exact ⟨hd.mintedEmpty.1, hd.copyOfEmpty.1⟩
   · exact hd.nativeIndicesEmpty.1
+  · exact hd.identitiesOK
   · intro idx₁ _ _ h _
     rw [hmod idx₁] at h
     cases Result.ok_injective h
@@ -3552,6 +3557,7 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
     localFlatNone := prior.localFlatNone
     copyMapsUnpacked := prior.copyMapsUnpacked
     nativeIndicesFlatNone := (map_insert_flat wrote2).trans prior.nativeIndicesFlatNone
+    identitiesFlatOK := prior.identitiesFlatOK
     copyRoutesDistinct := prior.copyRoutesDistinct
     activeIdentity := by
       intro v ord hv active
@@ -6960,6 +6966,7 @@ theorem repM_error_rollback {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     localFlatNone := by dsimp only [s']; rw [hvLoc]; exact hrep.views.localFlatNone
     copyMapsUnpacked := by dsimp only [s']; rw [hvMint, hvCopOf]; exact hrep.views.copyMapsUnpacked
     nativeIndicesFlatNone := by dsimp only [s']; rw [hvNatI]; exact hrep.views.nativeIndicesFlatNone
+    identitiesFlatOK := by dsimp only [s']; rw [hvIdent]; exact hrep.views.identitiesFlatOK
     closureSupport := fun idx₁ ord₁ ord₂ h1 h2 => by
       dsimp only [s'] at h1 h2 ⊢
       rw [hvModGet] at h1
@@ -7811,6 +7818,7 @@ theorem repViews_clearMarkDeps {m : SavedMark} {k : Model.KM}
     localFlatNone := h.localFlatNone
     copyMapsUnpacked := h.copyMapsUnpacked
     nativeIndicesFlatNone := h.nativeIndicesFlatNone
+    identitiesFlatOK := h.identitiesFlatOK
     closureSupport := h.closureSupport
     copyOfInstalled := h.copyOfInstalled
     copyOfMintedAgree := h.copyOfMintedAgree
@@ -9050,6 +9058,10 @@ theorem enter_module_view_ok_repM
       rw [hs'Views]; dsimp only
       rw [hmv2Rest.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hmvNatI]
       exact hrep.views.nativeIndicesFlatNone
+    identitiesFlatOK := by
+      rw [hs'Views]; dsimp only
+      rw [hmv2Rest.2.2.2.2.2.1]
+      exact flatBaseOK_push hrep.views.identitiesFlatOK reg.identityAppend
     closureSupport := by
       intro idx₁ ord₁ ord₂ h1 h2
       rw [hmodViews] at h1
@@ -9932,7 +9944,7 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
               simp only [core.option.Option.is_some_and,
                 parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool.call_once,
                 core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default,
-                Str.Insts.CoreCmpPartialEqStr.eq, bind_ok] at hb3
+                Str.Insts.CoreCmpPartialEqStr.eq, Std.bind_ok] at hb3
               have hrawEq : rawNat = modName := by
                 have hb := Result.ok_injective hb3
                 simpa using hb
@@ -10289,6 +10301,7 @@ theorem repM_root_view_transport {s : parse.Input} {k1 k' : Model.KM} {g : RepGh
     localFlatNone := hrep.views.localFlatNone
     copyMapsUnpacked := hrep.views.copyMapsUnpacked
     nativeIndicesFlatNone := hrep.views.nativeIndicesFlatNone
+    identitiesFlatOK := hrep.views.identitiesFlatOK
     closureSupport := fun idx₁ ord₁ ord₂ h1 h2 => by
       obtain ⟨idx₂, hidx₂, hcl⟩ := hrep.views.closureSupport idx₁ ord₁ ord₂ h1 h2
       exact ⟨idx₂, hidx₂, (hkCloAt _ _).mpr hcl⟩
@@ -11995,6 +12008,7 @@ private theorem repViews_nameStep {s s' : parse.Input} {k : Model.KM}
     localFlatNone := by rw [views]; exact h.localFlatNone
     copyMapsUnpacked := by rw [views]; exact h.copyMapsUnpacked
     nativeIndicesFlatNone := by rw [views]; exact h.nativeIndicesFlatNone
+    identitiesFlatOK := by rw [views]; exact h.identitiesFlatOK
     closureSupport := by rw [views]; exact h.closureSupport
     copyOfInstalled := by rw [views]; exact h.copyOfInstalled
     copyOfMintedAgree := by rw [views]; exact h.copyOfMintedAgree
@@ -15055,6 +15069,7 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
     localFlatNone := ?_
     copyMapsUnpacked := ?_
     nativeIndicesFlatNone := by rw [hnatI]; exact prior.nativeIndicesFlatNone
+    identitiesFlatOK := by rw [hids]; exact prior.identitiesFlatOK
     closureSupport := fun idx₁ ord₁ ord₂ hmod hinc => by
       rw [hmods] at hmod
       rw [viewNameState_includes_eq shape] at hinc
@@ -17439,6 +17454,7 @@ theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
     localFlatNone := by simpa only [kept] using prior.localFlatNone
     copyMapsUnpacked := by simpa only [kept] using prior.copyMapsUnpacked
     nativeIndicesFlatNone := by simpa only [kept] using prior.nativeIndicesFlatNone
+    identitiesFlatOK := by simpa only [kept] using prior.identitiesFlatOK
     closureSupport := by simpa only [k', kept, Model.closureOfAt] using prior.closureSupport
     copyOfInstalled := ?_
     copyOfMintedAgree := by simpa only [kept] using prior.copyOfMintedAgree
@@ -19973,6 +19989,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     localFlatNone := localFlat
     copyMapsUnpacked := ⟨mintedCol.symm ▸ prior.views.copyMapsUnpacked.1, copyFlat⟩
     nativeIndicesFlatNone := nativeIdx.symm ▸ prior.views.nativeIndicesFlatNone
+    identitiesFlatOK := ids'.symm ▸ prior.views.identitiesFlatOK
     closureSupport := by
       simpa only [k', Model.closureOfAt, modules, includeFrame] using prior.views.closureSupport
     copyOfInstalled := ?_
@@ -22882,6 +22899,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
     localFlatNone := localFlat
     copyMapsUnpacked := ⟨mintedCol.symm ▸ prior.views.copyMapsUnpacked.1, copyFlat⟩
     nativeIndicesFlatNone := nativeIdx.symm ▸ prior.views.nativeIndicesFlatNone
+    identitiesFlatOK := ids'.symm ▸ prior.views.identitiesFlatOK
     closureSupport := by
       simpa only [k', Model.closureOfAt, modules, includeFrame] using prior.views.closureSupport
     copyOfInstalled := ?_
@@ -25268,6 +25286,7 @@ private theorem restorePackedViews {s out : parse.Input} {k : Model.KM} {ctr : N
     localFlatNone := localFlat
     copyMapsUnpacked := ⟨mintedEmpty.1, maps.copyOf.2.trans prior.copyMapsUnpacked.2⟩
     nativeIndicesFlatNone := by rw [columns.nativeIndices]; exact prior.nativeIndicesFlatNone
+    identitiesFlatOK := by rw [columns.identities]; exact prior.identitiesFlatOK
     closureSupport := by simpa only [includes, modules] using prior.closureSupport
     copyOfInstalled := fun c disp h => by
       rw [copyOf c] at h; exact prior.copyOfInstalled c disp h
@@ -27165,6 +27184,9 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
   copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
   /-- `views.native_indices` is always a local map and is never built from mapped snapshot data. -/
   nativeIndicesFlatNone : s.views.native_indices.flat = none
+  /-- `views.identities` stays a valid `FlatBaseOK` arena: it is never built from mapped snapshot
+  data, and `ModuleViews::seal` is the only operation that gives it a flat part. -/
+  identitiesFlatOK : FlatBaseOK core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord s.views.identities
   closureSupport :
     ∀ idx₁ ord₁ ord₂ : U32,
       lookupModU32 s.views.modules idx₁ = .ok (some ord₁) →
@@ -35024,6 +35046,7 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
       localFlatNone := by rw [sharedEq]; exact localEmpty.1
       copyMapsUnpacked := ⟨by rw [sharedEq]; exact mintedEmpty.1, by rw [copyOfEq]; exact rep.copyMapsUnpacked.2⟩
       nativeIndicesFlatNone := by rw [nativeIdxEq]; exact rep.nativeIndicesFlatNone
+      identitiesFlatOK := by rw [sharedEq]; exact (sealBaseFrame rep.identitiesFlatOK sealIds).1
       closureSupport := by simpa only [includes, modulesEq] using rep.closureSupport
       copyOfInstalled := fun c disp h => by rw [copyOfEq] at h; exact rep.copyOfInstalled c disp h
       copyOfMintedAgree := fun c _ _ _ h2 => by
@@ -36604,6 +36627,7 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     localFlatNone := by simpa only [views] using h.localFlatNone
     copyMapsUnpacked := by simpa only [views] using h.copyMapsUnpacked
     nativeIndicesFlatNone := by simpa only [views] using h.nativeIndicesFlatNone
+    identitiesFlatOK := by simpa only [views] using h.identitiesFlatOK
     closureSupport := by rw [views]; exact h.closureSupport
     copyOfInstalled := by rw [views]; exact h.copyOfInstalled
     copyOfMintedAgree := by rw [views]; exact h.copyOfMintedAgree
@@ -47218,6 +47242,7 @@ private structure BootstrapRegistryView (k : Model.KM) (s : parse.Input) (keys :
   namesUndo : s.views.ordinals_by_name.undo = none
   namesFlat : s.views.names.flat = none
   closuresFlat : s.views.closures.flat = none
+  identitiesFlat : s.views.identities.flat = none
 
 private theorem BootstrapRegistryView.transfer {k : Model.KM} {keys : List U32} {before after : parse.Input}
     (prior : BootstrapRegistryView k before keys) (mods : after.views.modules = before.views.modules)
@@ -47228,11 +47253,12 @@ private theorem BootstrapRegistryView.transfer {k : Model.KM} {keys : List U32} 
     (byRaw : after.views.native_indices = before.views.native_indices) : BootstrapRegistryView k after keys := by
   refine ⟨prior.closures.transfer mods closure,
     prior.names.transfer mods closure names parents identities ordinals,
-    prior.natives.transfer byIdx byRaw, ?_, ?_, ?_, ?_⟩
+    prior.natives.transfer byIdx byRaw, ?_, ?_, ?_, ?_, ?_⟩
   · simpa only [mods] using prior.modulesUndo
   · simpa only [ordinals] using prior.namesUndo
   · simpa only [names] using prior.namesFlat
   · simpa only [closure] using prior.closuresFlat
+  · simpa only [identities] using prior.identitiesFlat
 
 private theorem BootstrapRegistryView.register {k : Model.KM} {keys : List U32} {before after : parse.Input}
     {idx ord : U32} {nm : Str} {imports : Slice U32} {art : Model.Installed}
@@ -47255,7 +47281,8 @@ private theorem BootstrapRegistryView.register {k : Model.KM} {keys : List U32} 
     (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.modulesUndo) register.moduleIndexInsert).1,
     (map_insert_undo_none _ _ _ _ (by rw [rename]; exact prior.namesUndo) register.nameInsert).1,
     by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.namesFlat) register.nameAppend,
-    by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.closuresFlat) register.closureAppend⟩
+    by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.closuresFlat) register.closureAppend,
+    by rw [shape]; exact base_push_flat_none (by rw [rename]; exact prior.identitiesFlat) register.identityAppend⟩
 
 private theorem BootstrapRegistryReplay.views {old input out : parse.Input} {image : flat.Image} {k : Model.KM}
     {tc : BootstrapDigest} {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
@@ -48063,7 +48090,8 @@ private theorem bootstrapSeedRegistry {image : flat.Image} {seen : Slice U64} {k
   exact ⟨⟨observed, slots, natives, by rw [shape]; exact (Layered.Session.mapEmpty_default moduleMade).2,
     by rw [shape]; exact (Layered.Session.mapEmpty_default ordinalsMade).2,
     by rw [shape]; unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at namesMade; cases Result.ok_injective namesMade; rfl,
-    by rw [shape]; unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at closuresMade; cases Result.ok_injective closuresMade; rfl⟩, copyState, inactive,
+    by rw [shape]; unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at closuresMade; cases Result.ok_injective closuresMade; rfl,
+    by rw [shape]; unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at identityMade; cases Result.ok_injective identityMade; rfl⟩, copyState, inactive,
     fun idx => by rw [shape]; exact (Layered.Session.mapEmpty_default artifactMade).1.get idx,
     by rw [shape]; exact (Layered.Session.mapEmpty_default artifactMade).2⟩
 
@@ -49257,6 +49285,7 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     localFlatNone := inactive.localFlat
     copyMapsUnpacked := ⟨inactive.mintedFlat, copies.routesFlat⟩
     nativeIndicesFlatNone := registry.natives.indicesFlat
+    identitiesFlatOK := flatBaseOK_of_flat_none _ registry.identitiesFlat registry.names.parentsIdentitiesWF.2
     closureSupport := by
       intro idx₁ ord₁ ord₂ h₁ hinc
       simpa only [Model.closureOfAt, Model.KM.loadBootstrap] using
