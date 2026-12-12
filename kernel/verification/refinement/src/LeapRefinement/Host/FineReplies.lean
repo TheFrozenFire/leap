@@ -13,6 +13,7 @@ transitions satisfy at every site return outside the limits group. -/
 namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Statement Leap.Host Leap.Host.Occurrence Leap.Host.Generated
+open Leap.Host.Transfer (ArcReplyOK)
 
 /-! ### A body's run consumes a prefix of its cursor -/
 

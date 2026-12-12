@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Host.BodyPrefix
 public import LeapRefinement.Host.FileRows
+public import LeapRefinement.Host.Transfer.Exclusive
 
 /-! Replay of the checkpoint, channel, lane, scope, flag, thread-start, `OnceLock`, `Mutex` and file components of a
 common log. Every `Generated.Site` return carries an explicit contract (no wildcard arm). The synchronization edges
@@ -11,6 +12,8 @@ position. -/
 @[expose] public section
 
 namespace Leap.Host.Occurrence
+
+open Leap.Host.Transfer (ArcReplyOK)
 
 /-- The closures of the threads `spawn` started, by lane, until the thread enters it. -/
 structure ThreadStarts where
@@ -110,13 +113,6 @@ def Label.action {A p} (l : Label A p) : AtomicAction p :=
   | .poll flag _ bit => .read flag bit
   | .returnSite r => siteAction r
   | _ => .other
-
-/-- Per-site reply contract for `.exclusive k` (`host-interface.md:211`):
-`o = some x → x = a ∧ ∀ y, back (some y) = y`, and `o = none → back none = a`. -/
-def ArcReplyOK {T : Type _} (a : Aeneas.Std.alloc.sync.Arc T)
-    (reply : Option T × (Option T → Aeneas.Std.alloc.sync.Arc T)) : Prop :=
-  (∀ x, reply.1 = some x → x = a ∧ ∀ y, reply.2 (some y) = y) ∧
-  (reply.1 = none → reply.2 none = a)
 
 open Aeneas.Std Kernel in
 /-- The cell an `AtomicBool::load` reads is a flag's, and an allocated flag's cell exists. -/

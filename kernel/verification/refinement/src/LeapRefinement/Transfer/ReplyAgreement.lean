@@ -109,18 +109,33 @@ theorem PrefixAgreement.membed {I : Type} {In Out : I → Type}
     PureReplyAgreement own ((MBody.ofBody body).evalWith calls (MBody.ofBody body).entry) :=
   fun q r rest run hq => agree q r rest (MBody.evalWith_ofBody_ok run) hq
 
+/-- Recover the source result of an embedded local call from its returning run and consumed replies. -/
+theorem PrefixAgreement.msource_eq {I : Type} {In Out : I → Type}
+    {own : Option InputId} {calls : ∀ i, In i → Core pureSignature (Out i)}
+    {α : Type} {b : Body pureSignature α} {source : Result α}
+    {q rest : Cursor pureSignature} {r : α}
+    (recovery : Recovers pureSourceCall source (b.eval b.entry))
+    (agreement : PureReplyAgreement own ((MBody.ofBody b).evalWith calls (MBody.ofBody b).entry))
+    (run : (MBody.ofBody b).evalWith calls (MBody.ofBody b).entry q = ok (r, rest))
+    (legal : AllReplies (LegalReply pureClosures own) q) :
+    source = ok r := by
+  obtain ⟨consumed, consumedEq, close⟩ := recovery q r rest (MBody.evalWith_ofBody_ok run)
+  obtain ⟨used, prefixEq, hmatch⟩ := agreement q r rest run legal
+  exact close (List.append_cancel_right (prefixEq.symm.trans consumedEq) ▸ hmatch)
+
 theorem PrefixAgreement.mbind {I : Type} {In Out : I → Type}
     {own : Option InputId} {calls : ∀ i, In i → Core pureSignature (Out i)}
     {α β : Type} {first : MBody pureSignature I In Out α} {next : α → MBody pureSignature I In Out β}
     (firstAgree : PureReplyAgreement own (first.evalWith calls first.entry))
     (nextAgree : ∀ a q mid, first.evalWith calls first.entry q = ok (a, mid) →
+      AllReplies (LegalReply pureClosures own) q →
       PureReplyAgreement own ((next a).evalWith calls (next a).entry)) :
     PureReplyAgreement own ((first.bind next).evalWith calls (first.bind next).entry) := by
   intro q r rest run hq
   obtain ⟨a, mid, front, back⟩ := MBody.evalWith_bind_ok run
   obtain ⟨left, hleft, agreeLeft⟩ := firstAgree q a mid front hq
   have legalMid : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hleft ▸ hq)
-  obtain ⟨right, hright, agreeRight⟩ := nextAgree a q mid front mid r rest back legalMid
+  obtain ⟨right, hright, agreeRight⟩ := nextAgree a q mid front hq mid r rest back legalMid
   refine ⟨left ++ right, ?_, ?_⟩
   · rw [hleft, hright, List.append_assoc]
   · intro event mem

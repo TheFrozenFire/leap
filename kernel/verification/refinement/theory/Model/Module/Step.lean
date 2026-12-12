@@ -118,7 +118,7 @@ inductive KM.Step (blake3 : List UInt8 → Digest) : KM → MCall → MOutcome �
   | other {k o} :
       KM.Step blake3 k (.session .other) o k
   | declareIdentical {k d} :
-      k.failed = false → Identical k.toK.entries d →
+      k.failed = false → Identical k.effectiveEntries d →
       KM.Step blake3 k (.session (.declare d)) .ok k
   | declareNow {k d sp rs} :
       k.failed = false → Immediate d →

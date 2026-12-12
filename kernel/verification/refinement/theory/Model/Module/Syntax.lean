@@ -278,6 +278,15 @@ open (`stateful-layer-m6.md` §2.1). -/
 def KM.effectiveRows (k : KM) : List Row :=
   (allRows k.toK.entries).map (maskRow k.masked)
 
+/-- Entries used by the duplicate check, retaining declaration identity witnesses and applying the
+active masks to their installed rows. -/
+def KM.effectiveEntries (k : KM) : List Entry :=
+  k.toK.entries.map fun e => { e with rows := e.rows.map (maskRow k.masked) }
+
+theorem KM.allRows_effectiveEntries (k : KM) :
+    allRows k.effectiveEntries = k.effectiveRows := by
+  simp [KM.effectiveEntries, KM.effectiveRows, allRows, List.flatMap_map, List.map_flatMap]
+
 /-! ### Basic projection and closure lemmas -/
 
 theorem KM.toK_init (root : Bool) : (KM.init root).toK = K.init := by
