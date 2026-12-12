@@ -29,12 +29,18 @@ result. -/
 theorem inductive.reserved_recursor_names_loop_src {iter : core.slice.iter.Iter U32} {input : parse.Input}
     {recnames : alloc.vec.Vec U32} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : alloc.vec.Vec U32 × parse.Input}
-    (hn : NameReadsOK input.env)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord input.env.name_keys.base)
+    (hintern : ∀ fm, input.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hmap : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names_loop iter input recnames).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names_loop iter input recnames).entry q =
         ok (r, rest)) :
     inductive.reserved_recursor_names_loop iter input recnames = ok r := by
+  have hn : NameReadsOK input.env := ⟨hnames, hkeys, hintern, hmap⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names_loop.eq_body] at h
   have key : (∃ used, q = used ++ rest) ∧
       (NameReadsOK input.env → AllReplies (LegalReply pureClosures own) q →
@@ -79,16 +85,22 @@ theorem inductive.reserved_recursor_names_loop_src {iter : core.slice.iter.Iter 
 /-- `reserved_recursor_names` (`inductive.rs:1014-1020`): a legal twin run is the source's result. -/
 theorem inductive.reserved_recursor_names_src {input : parse.Input} {names : Slice U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : alloc.vec.Vec U32 × parse.Input}
-    (hn : NameReadsOK input.env)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord input.env.name_keys.base)
+    (hintern : ∀ fm, input.env.name_intern.flat = some fm →
+      FlatBaseOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hmap : ∀ fm, (alloc.sync.Arc.deref input.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names input names).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names input names).entry q = ok (r, rest)) :
     inductive.reserved_recursor_names input names = ok r := by
+  have hn : NameReadsOK input.env := ⟨hnames, hkeys, hintern, hmap⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.reserved_recursor_names.eq_body] at h
   obtain ⟨iter, iterEq, h⟩ := body_bind_lift_ok h
   unfold inductive.reserved_recursor_names
   rw [iterEq, bind_ok]
-  exact inductive.reserved_recursor_names_loop_src hn hq h
+  exact inductive.reserved_recursor_names_loop_src hnames hkeys hintern hmap hq h
 
 /-- The reads of `Environment::taken`: the flat declaration map and the name keys. -/
 def TakenReadsOK (ev : env.Environment) : Prop :=
@@ -101,12 +113,15 @@ twin run is the source's result. -/
 theorem inductive.check_recursor_names_loop_src {names : Slice U32} {ctors : Slice inductive.Ctor}
     {iter : core.slice.iter.Iter U32} {input : parse.Input} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (ht : TakenReadsOK input.env)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord input.env.name_keys.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.check_recursor_names_loop names ctors iter input).eval
       (Leap.Host.Twin.Body.Kernel.inductive.check_recursor_names_loop names ctors iter input).entry q =
         ok (r, rest)) :
     inductive.check_recursor_names_loop names ctors iter input = ok r := by
+  have ht : TakenReadsOK input.env := ⟨hdecls, hkeys⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.check_recursor_names_loop.eq_body] at h
   have key : (∃ used, q = used ++ rest) ∧
       (TakenReadsOK input.env → AllReplies (LegalReply pureClosures own) q →
@@ -164,17 +179,20 @@ theorem inductive.check_recursor_names_loop_src {names : Slice U32} {ctors : Sli
 theorem inductive.check_recursor_names_src {input : parse.Input} {recnames names : Slice U32}
     {ctors : Slice inductive.Ctor} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (ht : TakenReadsOK input.env)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord input.env.name_keys.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.check_recursor_names input recnames names ctors).eval
       (Leap.Host.Twin.Body.Kernel.inductive.check_recursor_names input recnames names ctors).entry q =
         ok (r, rest)) :
     inductive.check_recursor_names input recnames names ctors = ok r := by
+  have ht : TakenReadsOK input.env := ⟨hdecls, hkeys⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.check_recursor_names.eq_body] at h
   obtain ⟨iter, iterEq, h⟩ := body_bind_lift_ok h
   unfold inductive.check_recursor_names
   rw [iterEq, bind_ok]
-  exact inductive.check_recursor_names_loop_src ht hq h
+  exact inductive.check_recursor_names_loop_src hdecls hkeys hq h
 
 /-- `reserve_names_loop` inserts each submitted name into the used set until a name is taken or repeated; a legal
 twin run is the source's result, and a stop at a name returns the input it was given. -/
@@ -267,12 +285,14 @@ theorem inductive.reserve_names_loop_src
     {own : Option InputId} {q rest : Cursor pureSignature}
     {r : _root_.Sum (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (parse.Input × U32)}
-    (ht : TakenReadsOK input.env)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord input.env.name_keys.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reserve_names_loop iter input used).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reserve_names_loop iter input used).entry q = ok (r, rest)) :
     inductive.reserve_names_loop iter input used = ok r :=
-  (reserve_names_loop_src_input ht hq h).1
+  (reserve_names_loop_src_input ⟨hdecls, hkeys⟩ hq h).1
 
 /-- `reserve_names` (`inductive.rs:942-964`): a legal twin run is the source's result. -/
 theorem inductive.reserve_names_src {input : parse.Input} {inds : Slice inductive.Ind}
@@ -280,12 +300,15 @@ theorem inductive.reserve_names_src {input : parse.Input} {inds : Slice inductiv
     {q rest : Cursor pureSignature}
     {r : core.result.Result (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (error_ast.Error error.Diagnostic)}
-    (ht : TakenReadsOK input.env)
+    (hdecls : ∀ fm, (alloc.sync.Arc.deref input.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hkeys : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord input.env.name_keys.base)
     (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reserve_names input inds ctors recs).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reserve_names input inds ctors recs).entry q = ok (r, rest)) :
     inductive.reserve_names input inds ctors recs = ok r := by
+  have ht : TakenReadsOK input.env := ⟨hdecls, hkeys⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.reserve_names.eq_body] at h
   obtain ⟨used, hused, h⟩ := body_bind_lift_ok h
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
@@ -403,16 +426,17 @@ theorem inductive.check_block_closed_loop0_src
       exact Result.ok_injective done
 
 /-- `check_block_closed` (`inductive.rs:821-836`) on the `.Generated` route, the only one `check_block` takes
-for a session block: a legal twin run is the source's result. -/
+for a session block: a legal twin run is the source's result. The `Export` loops are not covered. -/
 theorem inductive.check_block_closed_generated_src {input : parse.Input} {inds : Slice inductive.Ind}
-    {ctors : Slice inductive.Ctor} {own : Option InputId} {q rest : Cursor pureSignature}
+    {ctors : Slice inductive.Ctor} {records : inductive.BlockRecords} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (names : ArenaWF input.env.names) (packed : ArenaWF input.t.scope.packed)
+    (hgen : records = .Generated) (names : ArenaWF input.env.names) (packed : ArenaWF input.t.scope.packed)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.inductive.check_block_closed input inds ctors .Generated).eval
-      (Leap.Host.Twin.Body.Kernel.inductive.check_block_closed input inds ctors .Generated).entry q =
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.check_block_closed input inds ctors records).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.check_block_closed input inds ctors records).entry q =
         ok (r, rest)) :
-    inductive.check_block_closed input inds ctors .Generated = ok r := by
+    inductive.check_block_closed input inds ctors records = ok r := by
+  subst hgen
   rw [Leap.Host.Twin.Body.Kernel.inductive.check_block_closed.eq_body] at h
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
@@ -512,11 +536,13 @@ theorem inductive.reject_nested_names_loop_src {todo : alloc.vec.Vec U32} {input
     {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic) ×
       std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × alloc.vec.Vec U32}
-    (hn : NestedReadsOK input)
+    (hpacked : ArenaWF input.t.scope.packed) (hextra : ArenaWF input.t.scope.extra)
+    (hkeys : ArenaWF input.env.name_keys) (hnames : ArenaWF input.env.names)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names_loop todo input nm seen).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names_loop todo input nm seen).entry q = ok (r, rest)) :
     inductive.reject_nested_names_loop todo input nm seen = ok r := by
+  have hn : NestedReadsOK input := ⟨hpacked, hextra, hkeys, hnames⟩
   obtain ⟨packed, extra, keys, names⟩ := hn
   rw [Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names_loop.eq_body] at h
   refine (Body.mutual_spec
@@ -872,17 +898,19 @@ theorem inductive.reject_nested_names_src {input : parse.Input} {nm e : U32}
     {todo : alloc.vec.Vec U32} {own : Option InputId} {q rest : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic) ×
       std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × alloc.vec.Vec U32}
-    (hn : NestedReadsOK input)
+    (hpacked : ArenaWF input.t.scope.packed) (hextra : ArenaWF input.t.scope.extra)
+    (hkeys : ArenaWF input.env.name_keys) (hnames : ArenaWF input.env.names)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names input nm e seen todo).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names input nm e seen todo).entry q = ok (r, rest)) :
     inductive.reject_nested_names input nm e seen todo = ok r := by
+  have hn : NestedReadsOK input := ⟨hpacked, hextra, hkeys, hnames⟩
   rw [Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names.eq_body] at h
   obtain ⟨t1, ht1, h⟩ := body_bind_lift_ok h
   obtain ⟨t2, ht2, h⟩ := body_bind_lift_ok h
   unfold inductive.reject_nested_names
   rw [ht1, bind_ok, ht2, bind_ok]
-  exact inductive.reject_nested_names_loop_src hn hq h
+  exact inductive.reject_nested_names_loop_src hpacked hextra hkeys hnames hq h
 
 /-- The reads of `reject_block_nested_names`: those of `reject_nested_names` and the idle copy and minted views
 `reject_copy_name` reads. -/
@@ -968,7 +996,7 @@ theorem inductive.reject_block_nested_names_loop_src
       | Ok u =>
         dsimp only at hrun
         obtain ⟨⟨r1, sn1, td1⟩, mid3, nestRun, hrun⟩ := bind_body_ok hrun
-        have nestEq := inductive.reject_nested_names_src hnest hq2 nestRun
+        have nestEq := inductive.reject_nested_names_src hnest.1 hnest.2.1 hnest.2.2.1 hnest.2.2.2 hq2 nestRun
         obtain ⟨pre3, hpre3⟩ := body_prefix _ _ nestRun
         have hq3 : AllReplies (LegalReply pureClosures own) mid3 := allReplies_suffix (hpre3 ▸ hq2)
         cases r1 with
@@ -1000,5 +1028,86 @@ theorem inductive.reject_block_nested_names_src {input : parse.Input} {inds : Sl
   unfold inductive.reject_block_nested_names
   rw [hsn, bind_ok, hi, bind_ok, hm, bind_ok, hi1, bind_ok, hm1, bind_ok, hc, bind_ok]
   exact inductive.reject_block_nested_names_loop_src hn hq h
+
+/-- The state of `uniform_loop`. -/
+abbrev UniformLoopState :=
+  core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32) × term.Terms × env.Environment × U32 × Usize ×
+    U32 × std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global × U32 ×
+    small_args.Arguments × U32 × Bool × scope_backend.Storage × U32 × Bool × Bool × Slice U32
+
+/-- `uniform_loop` checks that each of a constant's leading arguments is the bound variable of the matching
+parameter; a legal twin run is the source's result. -/
+theorem inductive.uniform_loop_src
+    {iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32)} {t : term.Terms}
+    {env1 : env.Environment} {e : U32} {np : Usize} {depth : U32}
+    {seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {f : U32} {args : small_args.Arguments} {n : U32} {empty : Bool} {s : scope_backend.Storage} {n1 : U32}
+    {empty1 levelsMatch : Bool} {s1 : Slice U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra) (names : ArenaWF env1.names)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.uniform_loop iter t env1 e np depth seen f args n empty s n1 empty1
+        levelsMatch s1).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.uniform_loop iter t env1 e np depth seen f args n empty s n1 empty1
+        levelsMatch s1).entry q = ok (r, rest)) :
+    inductive.uniform_loop iter t env1 e np depth seen f args n empty s n1 empty1 levelsMatch s1 = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.uniform_loop.eq_body] at h
+  refine (Body.mutual_spec
+    (spec := fun (_ : Unit) (p : UniformLoopState) (q : Cursor pureSignature)
+      (w : core.result.Result Unit (error_ast.Error error.Diagnostic)) (mid : Cursor pureSignature) =>
+      (∃ used, q = used ++ mid) ∧
+        (p.2.1 = t → p.2.2.1 = env1 → AllReplies (LegalReply pureClosures own) q →
+          inductive.uniform_loop p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1
+            p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1
+            p.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+            p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = ok w)) _
+    ?_ () (iter, t, env1, e, np, depth, seen, f, args, n, empty, s, n1, empty1, levelsMatch, s1) q r rest h).2
+    rfl rfl hq
+  clear h
+  intro _ ⟨it, t', ev, e', np', depth', sn, f', args', n', em, s', n1', em1, lm, s1'⟩ callCore hcall q0 w0 mid0 hrun
+  obtain ⟨u0, hu0⟩ := member_prefix
+    (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
+  refine ⟨⟨u0, hu0⟩, ?_⟩
+  intro ht hev hq'
+  dsimp only at ht hev hrun ⊢
+  subst t' ev
+  rw [inductive.uniform_loop]
+  obtain ⟨⟨o, it1⟩, hnext, hrun⟩ := bind_lift_ok hrun
+  rw [hnext, bind_ok]
+  cases o with
+  | none => exact (MBody.evalWith_lift_ok hrun).1
+  | some pr =>
+    obtain ⟨i, a⟩ := pr
+    dsimp only at hrun
+    obtain ⟨sc, hsc, hrun⟩ := bind_lift_ok hrun
+    have scEq : sc = t.scope := (Result.ok_injective hsc).symm
+    subst scEq
+    obtain ⟨nv, mid1, viewRun, hrun⟩ := bind_body_ok hrun
+    have viewEq := scope_backend.Storage.view_node_src packed extra hq' viewRun
+    obtain ⟨pre1, hpre1⟩ := body_prefix _ _ viewRun
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq')
+    obtain ⟨i1, hi1, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨i2, hi2, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨i3, hi3, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨b, hb, hrun⟩ := bind_lift_ok hrun
+    by_cases hbt : b = true
+    · replace hrun := (evalWith_dite_pos hbt).symm.trans hrun
+      obtain ⟨na, hna, hrun⟩ := bind_lift_ok hrun
+      have naEq : na = env1.names := (Result.ok_injective hna).symm
+      subst naEq
+      obtain ⟨i4, hi4, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨args1, mid2, argsRun, hrun⟩ := bind_body_ok hrun
+      have argsEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord env1.names i4 = ok args1 :=
+        arena_index_transfer .ArcStr names.base hq1 argsRun
+      have done := (MBody.evalWith_lift_ok hrun).1
+      simp only [core.convert.IntoFrom.into] at done ⊢
+      simp [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, viewEq, hi1, hi2, hi3, hb, hbt, hna, hi4, argsEq]
+      exact done
+    · replace hrun := (evalWith_dite_neg hbt).symm.trans hrun
+      have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl rfl hq1
+      simp [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, viewEq, hi1, hi2, hi3, hb, hbt]
+      exact hrec
 
 end Leap.Host.Transfer
