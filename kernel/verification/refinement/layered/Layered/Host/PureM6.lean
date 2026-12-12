@@ -290,7 +290,9 @@ structure PureM6Program where
   entry_recovers : ∀ c args, Recovers pureSourceCall (m6SourceCall c args) (entry c args)
 
 /-- One multi-process call step on the simple host. `relied` says whether a successful load reads this event's
-published bytes: only then must they be what the call wrote to its staging file. -/
+published bytes: only then must they be what the call wrote to its staging file. A `writeBootstrap` event that is
+not relied on (or returns `Err`, so `ev.published = none`) has no external staging-file preservation hypothesis in
+`RunsM6` and leaves the process's `SimpleStateM6` and `Draws` unchanged (`writeBootstrapUnrelied`). -/
 inductive SimpleStepM6 (prog : PureM6Program) (relied : Prop)
     (draws : Draws) (pre : SimpleStateM6) (ev : EventM6) (post : SimpleStateM6) (draws' : Draws) : Prop
   | intro (args : SimpleArgsM6 ev.call) (q : Cursor pureSignature) (out : SimpleWritebackM6 ev.call args ev.ret)
@@ -301,6 +303,14 @@ inductive SimpleStepM6 (prog : PureM6Program) (relied : Prop)
         ⟨draws', [], staged', published⟩ →
       (relied → published = ev.published) →
       simpleLeaveStateM6 pre ev.call args ev.ret out = some post →
+      SimpleStepM6 prog relied draws pre ev post draws'
+  | writeBootstrapUnrelied (iid : InputId) (path : String) (secs : List (U32 × Model.Digest)) (tc : Model.Digest) :
+      ev.call = .writeBootstrap iid path secs tc →
+      (¬ relied ∨ ev.published = none) →
+      pre.inputs iid ≠ none →
+      (ev.published.isSome → ∃ inp, pre.inputs iid = some inp ∧ inp.transaction_failed = false ∧ inp.jobs.val = []) →
+      post = pre →
+      draws' = draws →
       SimpleStepM6 prog relied draws pre ev post draws'
 
 /-- A finite sequence of M6 simple-host steps from event index `i` and `(st, draws)` along `tr`, with caller handle
