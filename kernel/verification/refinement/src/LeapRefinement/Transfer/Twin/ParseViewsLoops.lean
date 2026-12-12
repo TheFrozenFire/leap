@@ -601,7 +601,7 @@ theorem parse.views.Input.refresh_context_loop_src
     | some val =>
       obtain ⟨a1, midS, hspell, hrun⟩ := bind_body_ok hrun
       have hspell' : parse.views.Input.spelling sl val.2 = ok a1 :=
-        parse.views.Input.spelling_src hN hL hD hC hq' hspell
+        parse.views.Input.spelling_src hN (fun _ _ _ => hL) hD (fun _ _ => hC) hq' hspell
       obtain ⟨pre, hpre⟩ := body_prefix _ _ hspell
       have hqS : AllReplies (LegalReply pureClosures own) midS := by
         rw [hpre] at hq'; exact allReplies_suffix hq'
