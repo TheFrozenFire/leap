@@ -65,6 +65,9 @@ theorems = [
   { theorem = "Layered.Stateful.check_block_unsafe_runP" },
 ]
 
+[contracts."Kernel.inductive.check_block_literals"]
+theorems = [{ theorem = "Layered.Stateful.check_block_literals_runP" }]
+
 [contracts."Kernel.native.Verifier.holds"]
 theorems = [{ theorem = "Layered.Check.nativeHolds_positive_callsP" }]
 

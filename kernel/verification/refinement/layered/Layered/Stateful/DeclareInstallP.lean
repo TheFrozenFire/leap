@@ -923,9 +923,10 @@ theorem declare_opaque_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
   declare_constant_armP hrep hinv trivial hid hq hrun
 
 
-/-- m3-inductive §1.1–1.2 step 7 and §1.7: the quotient arm of `declare_inner` on the generated run. The
-source simulation `quotient_declare_sim` is not a producer for it: `quotient::declare` reaches `cancelNever` and
-`cancelPoll`, which no transfer covers, and its successful ghost does not keep the marks. -/
+/-- m3-inductive §1.1–1.2 step 7 and §1.7: the quotient arm of `declare_inner` on the generated run. The source
+`quotient_declare_sim` does not supply it as stated: `quotient::declare` reaches `cancelNever` and `cancelPoll`, so on
+the generated run its accepting half applies only through the false-poll simulation of §1.7, the refusal and
+cancellation frame is on the run, and its conclusion does not state the marks equality. -/
 theorem declare_quotient_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {q : Cursor pureSignature} {result : DeclareResult}
     {sig : declaration.Signature} {qk : declaration.QuotientKind}
