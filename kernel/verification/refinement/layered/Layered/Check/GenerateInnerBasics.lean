@@ -4,6 +4,7 @@ import Layered.Check.InternName
 import Layered.Check.RecursorClosed
 import Layered.Check.FreshUniverse
 import Layered.Check.HolderTransport
+import Layered.Check.InferHeads
 
 /-!
 # Lemmas Around `generate_inner`
@@ -504,10 +505,18 @@ private theorem ruleAppsPost {en : nbe.Engine} {t : term.Terms} {fn result : U32
     (handles : RuleHandles en.t.scope args.val)
     (run : term.Terms.apps en.t fn args = Result.ok (result, t)) :
     QuotePost rows G Δ en { en with t } G ∧
-      ∃ raw', RawTermDenotes (termCell t.scope) result raw' := by
-  obtain ⟨_, hargs⟩ := handles.forall₂
+      ∃ ras : List RawTerm, RawTermDenotes (termCell t.scope) result (ras.foldl .app raw) := by
+  obtain ⟨ras, hargs⟩ := handles.forall₂
   obtain ⟨store, grow, _, hresult⟩ := apps_store_ok outer.store denotes hargs run
-  exact ⟨scope_write_post nativeAuthorizedFrame inv outer (apps_scope run) store grow, _, hresult⟩
+  exact ⟨scope_write_post nativeAuthorizedFrame inv outer (apps_scope run) store grow, ras, hresult⟩
+
+/-- A check-mode inference in a safe frame gives safe heads for the inferred term. -/
+private theorem computationInferHeads {ck ck' : check.Checker} {e w : U32}
+    (inv : Inv (engineWorld ck.en) G Δ ck.en) (outer : OuterOK rows ck.en) (safe : Δ.unsafe_ = false)
+    (run : check.Checker.infer ck e true = Result.ok (.Ok w, ck')) :
+    SafeHeads (termCell ck.en.t.scope) rows e := by
+  obtain ⟨_, _, replay⟩ := checker_infer_check_replays (engineWorld ck.en) inv run
+  exact replay.safeHeads outer.env.table safe
 
 private theorem computationInferPost {ck ck' : check.Checker} {e w : U32}
     (inv : Inv (engineWorld ck.en) G Δ ck.en) (outer : OuterOK rows ck.en)
@@ -548,6 +557,7 @@ private theorem computationInferPost {ck ck' : check.Checker} {e w : U32}
           (use Δ (evalOrigin_allows_of_env allows)) quote
         exact ⟨G2, post.trans after⟩
 
+set_option maxHeartbeats 400000 in
 private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Rule}
     {ck ck' : check.Checker} {levels : List Lvl}
     (run : inductive.RecursorApp.check_rule app ck rule = Result.ok (.Ok (), ck'))
@@ -556,7 +566,8 @@ private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Ru
     (argsOK : RuleHandles ck.en.t.scope app.induct_args.val)
     (levelsOK : List.Forall₂ (LvlEval (arenaCell ck.en.t.u.levels)) app.induct_levels.val levels)
     (rhsOK : ∃ raw, RawTermDenotes (termCell ck.en.t.scope) rule.rhs raw) :
-    ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
+      (Δ.unsafe_ = false → SafeHeads (termCell ck.en.t.scope) rows rule.rhs) := by
   unfold inductive.RecursorApp.check_rule at run
   obtain ⟨status, lookup, run⟩ := bind_eq_ok run
   cases status with
@@ -652,25 +663,31 @@ private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Ru
             have throughLhs := lhsPost.trans p11
             obtain ⟨rhsRaw, rhsDen⟩ := rhsOK
             obtain ⟨⟨rhs, t8⟩, apps, run⟩ := bind_eq_ok run
-            obtain ⟨p12, _, denRhs⟩ := ruleAppsPost throughLhs.inv throughLhs.outer
+            obtain ⟨p12, ras1, denRhs⟩ := ruleAppsPost throughLhs.inv throughLhs.outer
               (rhsDen.mono throughLhs.xN.cells) (prefixOK.mono throughLhs.xN) apps
             obtain ⟨⟨rhs1, t9⟩, apps, run⟩ := bind_eq_ok run
             have fieldsOK8 : RuleHandles t8.scope (alloc.vec.Vec.deref fields).val := by
               rw [vec_deref_val]
               exact fieldsOK.mono (((((p4.trans p5).trans p6).trans p7).trans p8).trans
                 (((p9.trans p10).trans p11).trans p12)).xN
-            obtain ⟨p13, _, _⟩ := ruleAppsPost p12.inv p12.outer denRhs fieldsOK8 apps
+            obtain ⟨p13, ras2, denRhs1⟩ := ruleAppsPost p12.inv p12.outer denRhs fieldsOK8 apps
             obtain ⟨⟨status, ck4⟩, infer, run⟩ := bind_eq_ok run
             cases status with
             | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
             | Ok rhsTy =>
               obtain ⟨G5, p14⟩ := computationInferPost p13.inv p13.outer infer
+              have toRhs := (throughLhs.trans p12).trans p13
+              have heads : Δ.unsafe_ = false → SafeHeads (termCell ck.en.t.scope) rows rule.rhs := fun safe =>
+                (SafeHeads.of_apps (ras := ras1 ++ ras2) (rhsDen.mono toRhs.xN.cells)
+                  (by rw [List.foldl_append]; exact denRhs1)
+                  (computationInferHeads p13.inv p13.outer safe infer)).shrink toRhs.xN.cells
               obtain ⟨⟨status, ck5⟩, defeq, run⟩ := bind_eq_ok run
               cases status with
               | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
               | Ok agrees =>
                 cases agrees with
                 | false =>
+                  clear heads toRhs
                   unwind run
                   all_goals first
                     | contradiction
@@ -679,8 +696,7 @@ private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Ru
                   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
                   obtain ⟨G6, _, _, final, _, _, _, _⟩ :=
                     checker_defeq_true (engineWorld ck4.en) p14.inv defeq
-                  exact ⟨G6, (((throughLhs.trans p12).trans p13).trans p14).trans
-                    (QuotePost.of_engine p14.outer final)⟩
+                  exact ⟨G6, (toRhs.trans p14).trans (QuotePost.of_engine p14.outer final), heads⟩
 
     | _ =>
       all_goals
@@ -696,7 +712,8 @@ private theorem computationRulesLoopPost {app : inductive.RecursorApp} :
         RuleHandles ck.en.t.scope app.prefix.val → RuleHandles ck.en.t.scope app.induct_args.val →
         ∀ levels : List Lvl, List.Forall₂ (LvlEval (arenaCell ck.en.t.u.levels)) app.induct_levels.val levels →
         (∀ rule ∈ sliceRest iter, ∃ raw, RawTermDenotes (termCell ck.en.t.scope) rule.rhs raw) →
-        ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
+        ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
+          (Δ.unsafe_ = false → ∀ rule ∈ sliceRest iter, SafeHeads (termCell ck.en.t.scope) rows rule.rhs) := by
   partial_induct inductive.recursor_rules_preserve_types_loop
   intro loop ih iter ck out run ck' accepted G Δ inv outer prefixOK argsOK levels lvlOK rhsOK
   obtain ⟨⟨next, iter'⟩, pop, run⟩ := bind_eq_ok run
@@ -708,7 +725,7 @@ private theorem computationRulesLoopPost {app : inductive.RecursorApp} :
     cases Result.ok_injective run
     rcases accepted with same | impossible
     · cases Sum.inl.inj same
-      exact ⟨G, .refl inv outer⟩
+      exact ⟨G, .refl inv outer, fun _ rule mem => by simp [remaining] at mem⟩
     · cases impossible
   | cons rule rest =>
     simp only [remaining, List.head?_cons, List.tail_cons] at head tail
@@ -722,13 +739,16 @@ private theorem computationRulesLoopPost {app : inductive.RecursorApp} :
       · cases (Prod.mk.inj (Sum.inr.inj impossible)).1
     | Ok done =>
       cases done
-      obtain ⟨G1, step⟩ := computationRulePost checked inv outer prefixOK argsOK lvlOK
+      obtain ⟨G1, step, headSafe⟩ := computationRulePost checked inv outer prefixOK argsOK lvlOK
         (rhsOK rule (by rw [remaining]; exact List.mem_cons_self))
-      obtain ⟨G2, restPost⟩ := ih iter' middle _ run ck' accepted G1 Δ step.inv step.outer
+      obtain ⟨G2, restPost, restSafe⟩ := ih iter' middle _ run ck' accepted G1 Δ step.inv step.outer
         (prefixOK.mono step.xN) (argsOK.mono step.xN) levels
         (lvlOK.imp fun _ _ h => LvlEval.mono step.xL h) (fun d hd =>
           (rhsOK d (by rw [remaining]; exact List.mem_cons_of_mem _ (tail ▸ hd))).imp fun _ h => h.mono step.xN.cells)
-      exact ⟨G2, step.trans restPost⟩
+      refine ⟨G2, step.trans restPost, fun safe r mem => ?_⟩
+      rcases List.mem_cons.mp mem with rfl | later
+      · exact headSafe safe
+      · exact (restSafe safe r (tail ▸ later)).shrink step.xN.cells
 
 private theorem computationMajorLevels {t : term.Terms} {head majorName : U32}
     {empty : Bool} {args : smallvec.SmallVec (Array U32 4#usize) U32}
@@ -764,7 +784,11 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
     (hRhs : ∀ params indices motives minors rules k owner,
       d.kind = .Recursor params indices motives minors rules k owner →
       ∀ rule ∈ rules.val, rule.rhs.val < termLen ck.en.t.scope) :
-    ∃ G', QuotePost rows G Δ ck.en ck'.en G' := by
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧
+      (Δ.unsafe_ = false → SafeHeads (termCell ck.en.t.scope) rows d.ty ∧
+        ∀ params indices motives minors rules k owner,
+          d.kind = .Recursor params indices motives minors rules k owner →
+          ∀ rule ∈ rules.val, SafeHeads (termCell ck.en.t.scope) rows rule.rhs) := by
   unfold inductive.recursor_rules_preserve_types at run
   cases kind : d.kind with
   | Recursor params indices motives minors rules k owner =>
@@ -778,7 +802,9 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
     cases status with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
     | Ok _ =>
-      obtain ⟨G2, p2, _, _⟩ := infer_sort_post nativeAuthorizedFrame p1.inv p1.outer infer
+      obtain ⟨G2, p2, _, _, _, _, tyReplay, _⟩ := infer_sort_post nativeAuthorizedFrame p1.inv p1.outer infer
+      have tyHeads : Δ.unsafe_ = false → SafeHeads (termCell ck.en.t.scope) rows d.ty := fun safe =>
+        (tyReplay.safeHeads p2.outer.env.table safe).shrink (p1.trans p2).xN.cells
       iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
       obtain ⟨leading, _, run⟩ := bind_eq_ok run
       obtain ⟨⟨status, ck2⟩, opened, run⟩ := bind_eq_ok run
@@ -826,7 +852,7 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
               obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
               exact .inl rfl
             | inr pair => exact .inr (congrArg Sum.inr (Result.ok_injective run))
-          obtain ⟨G5, tail⟩ := computationRulesLoopPost _ _ _ rulesRun _ accepted G4 Δ post.inv post.outer
+          obtain ⟨G5, tail, rulesSafe⟩ := computationRulesLoopPost _ _ _ rulesRun _ accepted G4 Δ post.inv post.outer
             (by
               intro x hx
               rw [vec_deref_val] at hx
@@ -843,7 +869,13 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
               have rhs := hRhs params indices motives minors rules k owner kind rule (by
                 simpa [sliceRest, alloc.vec.Vec.val] using mem)
               exact (outer.store.terms.decodes rule.rhs rhs).imp fun _ h => h.mono post.xN.cells)
-          exact ⟨G5, post.trans tail⟩
+          refine ⟨G5, post.trans tail, fun safe => ⟨tyHeads safe, ?_⟩⟩
+          intro params' indices' motives' minors' rules' k' owner' kind' rule mem
+          cases kind'
+          simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+            core.slice.Slice.iter] at intoIter
+          cases Result.ok_injective intoIter
+          exact (rulesSafe safe rule (by simpa [sliceRest, alloc.vec.Vec.val] using mem)).shrink post.xN.cells
 
   | _ =>
     all_goals
@@ -856,6 +888,10 @@ private theorem computationRecursorFrame {inp out : parse.Input} {checks checks'
     (hRhs : ∀ params indices motives minors rules k owner,
       d.kind = .Recursor params indices motives minors rules k owner →
       ∀ rule ∈ rules.val, rule.rhs.val < termLen inp.t.scope) :
+    (d.unsafe_ = false → SafeHeads (termCell inp.t.scope) rows d.ty ∧
+      ∀ params indices motives minors rules k owner,
+        d.kind = .Recursor params indices motives minors rules k owner →
+        ∀ rule ∈ rules.val, SafeHeads (termCell inp.t.scope) rows rule.rhs) ∧
     out = { inp with t := out.t } ∧
       TermArenasExtend inp.t.scope out.t.scope ∧ ArenaExtends inp.t.u.levels out.t.u.levels ∧
       VerdictsFrom checks' checks inp.base_verdicts ∧ GenerationCheckInput out checks' rows := by
@@ -877,10 +913,10 @@ private theorem computationRecursorFrame {inp out : parse.Input} {checks checks'
     simp [nbe.Known.new, synthetic.known, entry.captured]
   have selectedKey := (stage_store_from hstage).1
   have held := checker_with_safety_store opened (by rw [selectedKey]; exact knownRun)
-  obtain ⟨G0, Δ, inv0, outer0, _, _, ht, env0, context0, known0, _, _, _, _, _⟩ :=
+  obtain ⟨G0, Δ, inv0, outer0, _, _, ht, env0, context0, known0, _, _, safety, _, _⟩ :=
     checker_with_safety_ok opened entry.storeOK entry.levelWF entry.instOK entry.envOK knownRun
       entry.resolutions.knownOK (worldOf_static _ _ _ _) (fun n hn => entry.natReserved ⟨n, hn⟩) hstore
-  obtain ⟨G1, post⟩ := computationRecursorPost checked inv0 outer0
+  obtain ⟨G1, post, heads⟩ := computationRecursorPost checked inv0 outer0
     (by simpa only [ht] using hty) (by simpa only [ht] using hRhs)
   have xN : TermArenasExtend inp.t.scope endCheck.en.t.scope := ht ▸ post.xN
   have xL : ArenaExtends inp.t.u.levels endCheck.en.t.u.levels := ht ▸ post.xL
@@ -896,7 +932,7 @@ private theorem computationRecursorFrame {inp out : parse.Input} {checks checks'
       (staticWorld endCheck.en.t inp.env inp.context inp.context.known) := by
     rw [← initialWorld, ← worldEq]
     exact post.wx
-  refine ⟨rfl, xN, xL, verdicts,
+  refine ⟨fun safe => by simpa only [ht] using heads (safety.trans safe), rfl, xN, xL, verdicts,
     post.outer.store, post.outer.levels, post.outer.inst, finalEnv, finalLive, entry.captured,
     entry.generationBound, entry.resolutions, ?_, ?_, ?_, ?_⟩
   · rintro ⟨n, hn⟩
@@ -946,7 +982,7 @@ private theorem computationLoopFrame :
     | Ok done =>
       cases done
       obtain ⟨bound, rhs⟩ := hterms d (by rw [remaining]; exact List.mem_cons_self)
-      obtain ⟨step, xn, xl, v1, entry1⟩ := computationRecursorFrame check entry bound rhs
+      obtain ⟨_, step, xn, xl, v1, entry1⟩ := computationRecursorFrame check entry bound rhs
       have keepsBound : ∀ {i : U32}, i.val < termLen inp.t.scope → i.val < termLen inp1.t.scope := by
         intro i hi
         obtain ⟨raw, den⟩ := entry.storeOK.terms.decodes i hi
@@ -971,6 +1007,84 @@ theorem computationRulesFrame : ComputationRulesFrame := by
   exact ⟨same, final.storeOK, final.levelWF, final.instOK, xN, xL, verdicts, final⟩
 
 #print axioms computationRulesFrame
+
+/-- The type and the rule right-hand sides of a recursor whose computation rules were checked. -/
+private def RecursorSafeHeads (nodes : Nat → Option expr_ast.Node) (rows : U32 → Option env.Decl)
+    (d : env.Decl) : Prop :=
+  SafeHeads nodes rows d.ty ∧
+    ∀ params indices motives minors rules k owner,
+      d.kind = .Recursor params indices motives minors rules k owner →
+      ∀ rule ∈ rules.val, SafeHeads nodes rows rule.rhs
+
+private theorem RecursorSafeHeads.shrink {nodes nodes' : Nat → Option expr_ast.Node}
+    (hn : ∀ i x, nodes i = some x → nodes' i = some x) {d : env.Decl}
+    (h : RecursorSafeHeads nodes' rows d) : RecursorSafeHeads nodes rows d :=
+  ⟨h.1.shrink hn, fun params indices motives minors rules k owner kind rule mem =>
+    (h.2 params indices motives minors rules k owner kind rule mem).shrink hn⟩
+
+private theorem computationLoopHeads :
+    ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (checks : nbe.Store) out,
+      inductive.check_computation_rules_loop iter inp checks = Result.ok out →
+      ∀ inp' checks', out = (.Ok (), inp', checks') → GenerationCheckInput inp checks rows →
+        (∀ d ∈ sliceRest iter, d.ty.val < termLen inp.t.scope ∧
+          ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
+            ∀ rule ∈ rules.val, rule.rhs.val < termLen inp.t.scope) →
+        ∀ d ∈ sliceRest iter, d.unsafe_ = false → RecursorSafeHeads (termCell inp.t.scope) rows d := by
+  partial_induct inductive.check_computation_rules_loop
+  intro loop ih iter inp checks out run inp' checks' eq entry hterms
+  subst eq
+  obtain ⟨⟨next, iter'⟩, pop, run⟩ := bind_eq_ok run
+  obtain ⟨head, tail⟩ := slice_next_rest pop
+  cases remaining : sliceRest iter with
+  | nil => intro d mem; simp at mem
+  | cons d more =>
+    simp only [remaining, List.head?_cons, List.tail_cons] at head tail
+    cases head
+    obtain ⟨⟨status, inp1, store1⟩, check, run⟩ := bind_eq_ok run
+    cases status with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+    | Ok done =>
+      cases done
+      obtain ⟨bound, rhs⟩ := hterms d (by rw [remaining]; exact List.mem_cons_self)
+      obtain ⟨heads, step, xn, _, _, entry1⟩ := computationRecursorFrame check entry bound rhs
+      have keepsBound : ∀ {i : U32}, i.val < termLen inp.t.scope → i.val < termLen inp1.t.scope := by
+        intro i hi
+        obtain ⟨raw, den⟩ := entry.storeOK.terms.decodes i hi
+        exact rawTermDenotes_lt entry1.storeOK.terms.store (den.mono xn.cells)
+      have later := ih iter' inp1 store1 _ run inp' checks' rfl entry1 (by
+        intro row hmem
+        obtain ⟨old, oldRhs⟩ := hterms row (by rw [remaining]; exact List.mem_cons_of_mem _ (tail ▸ hmem))
+        exact ⟨keepsBound old, fun np ni nm nmin rules k ind kind rule mem =>
+          keepsBound (oldRhs np ni nm nmin rules k ind kind rule mem)⟩)
+      intro row mem safe
+      rcases List.mem_cons.mp mem with rfl | rest
+      · exact heads safe
+      · exact (later row (tail ▸ rest) safe).shrink xn.cells
+
+/-- `inductive::check_computation_rules` (`inductive.rs:1978-1998`): each recursor is checked by a
+fresh checker at its own safety, which infers its type (`infer_sort(d.ty, true)`) and each rule's
+right-hand side applied to locals (`infer(rhs, true)`) in check mode. For a safe recursor every constant
+head and projection owner of the type and of the rule right-hand sides is a row with both flags
+clear. -/
+theorem computation_rules_safe_heads {rows : U32 → Option env.Decl} {inp inp' : parse.Input}
+    {checks checks' : nbe.Store} {recs : Slice env.Decl}
+    (run : inductive.check_computation_rules inp checks recs = Result.ok (.Ok (), inp', checks'))
+    (entry : GenerationCheckInput inp checks rows)
+    (hterms : ∀ d ∈ recs.val, d.ty.val < termLen inp.t.scope ∧
+      ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
+        ∀ rule ∈ rules.val, rule.rhs.val < termLen inp.t.scope) :
+    ∀ d ∈ recs.val, d.unsafe_ = false →
+      SafeHeads (termCell inp.t.scope) rows d.ty ∧
+        ∀ params indices motives minors rules k owner,
+          d.kind = .Recursor params indices motives minors rules k owner →
+          ∀ rule ∈ rules.val, SafeHeads (termCell inp.t.scope) rows rule.rhs := by
+  unfold inductive.check_computation_rules at run
+  obtain ⟨iter, start, run⟩ := bind_eq_ok run
+  simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter] at start
+  cases Result.ok_injective start
+  intro d mem safe
+  exact computationLoopHeads _ _ _ _ run _ _ rfl entry (by simpa [sliceRest] using hterms) d
+    (by simpa [sliceRest] using mem) safe
 
 end
 
