@@ -924,6 +924,12 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     localFlatNone := by rw [views]; exact h.localFlatNone
     copyMapsUnpacked := by rw [views]; exact h.copyMapsUnpacked
     closureSupport := by rw [views]; exact h.closureSupport
+    recDisplaySuffix := h.recDisplaySuffix_transport grow
+      (fun _ _ h _ => h) (fun _ h => h)
+      (fun x d hx => by
+        obtain ⟨r, _, hr⟩ := h.effectiveBackward x d hx
+        exact ⟨r.name, rowNames x d hx ▸ hr.name⟩)
+      (fun x _ ox' hox => ⟨ox', by rwa [views] at hox, rfl⟩)
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
