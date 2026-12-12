@@ -458,10 +458,12 @@ def core.sync.atomic.AtomicBoolAlign1U8.load.source (a : core.sync.atomic.Atomic
 opaque core.sync.atomic.AtomicBoolAlign1U8.load.sealed (a : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) (o : core.sync.atomic.Ordering) : {r : Result Bool // r = @core.sync.atomic.AtomicBoolAlign1U8.load.source a o} := ⟨_, rfl⟩
 
 /-- `AtomicBool::load`: sealed proof device returning `ok false` for source-level proofs of uncancelled runs.
-No trusted object depends on it: `gen-host-graph.py` refuses every generated body core (`Generated` and `Twin`)
-and `Boundary.lean` refuses every `armEquation` that still references `load`, `load.sealed`, or `load.source`,
-so every runtime poll goes through `.atomicBoolLoad` (governed by the live flag) on the fine host and
-`PureSite.cancelPoll` (arbitrary Boolean reply) on the simple host. -/
+`refuse_in_cores` (`gen-host-graph.py`) rejects `load`, `load.sealed`, and `load.source` in every generated
+body core (`Generated` and `Twin`), and `refuse_in_arms` (`Host/Boundary.lean`) checks every arm
+implementation (whole lifts must be device-free; gated cores have checked arguments and their matching
+recovery). Source indices and recovery statements may still reach `load`; every runtime poll goes through
+`.atomicBoolLoad` (governed by the live flag) on the fine host and `PureSite.cancelPoll` (arbitrary Boolean
+reply) on the simple host. -/
 def core.sync.atomic.AtomicBoolAlign1U8.load (a : core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) (o : core.sync.atomic.Ordering) : Result Bool :=
   (@core.sync.atomic.AtomicBoolAlign1U8.load.sealed a o).1
 
