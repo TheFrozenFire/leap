@@ -129619,7 +129619,7 @@ def snapshot.thaw.from_image
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::snapshot::{impl core::ops::drop::Drop for leap_kernel::snapshot::Staged}::drop]:
-    Source: 'src/snapshot.rs', lines 101:4-105:5
+    Source: 'src/snapshot.rs', lines 103:4-107:5
     Visibility: public -/
 def snapshot.Staged.Insts.CoreOpsDropDrop.drop
   (self : snapshot.Staged) : Result snapshot.Staged := do
@@ -129632,7 +129632,7 @@ def snapshot.Staged.Insts.CoreOpsDropDrop.drop
     ok self
 
 /-- [leap_kernel::snapshot::{leap_kernel::snapshot::Staged}::discard]:
-    Source: 'src/snapshot.rs', lines 93:4-97:5 -/
+    Source: 'src/snapshot.rs', lines 95:4-99:5 -/
 def snapshot.Staged.discard
   (self : snapshot.Staged) (error1 : core.io.error.Error) :
   Result core.io.error.Error
@@ -129643,7 +129643,7 @@ def snapshot.Staged.discard
   ok error1
 
 /-- [leap_kernel::snapshot::{leap_kernel::snapshot::Staged}::create]:
-    Source: 'src/snapshot.rs', lines 75:4-81:5 -/
+    Source: 'src/snapshot.rs', lines 77:4-83:5 -/
 def snapshot.Staged.create
   (destination : std.path.Path) :
   Result (core.result.Result (snapshot.Staged × std.fs.File)
@@ -129676,7 +129676,7 @@ def snapshot.Staged.create
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::snapshot::write_staged]:
-    Source: 'src/snapshot.rs', lines 49:0-62:1 -/
+    Source: 'src/snapshot.rs', lines 49:0-64:1 -/
 def snapshot.write_staged
   (destination : std.path.Path) (input : parse.Input)
   (bootstrap : Slice Std.U8) (source : (Std.U64 × Std.U64)) :
@@ -129720,7 +129720,7 @@ def snapshot.write_staged
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::snapshot::{leap_kernel::snapshot::Staged}::rename]:
-    Source: 'src/snapshot.rs', lines 84:4-90:5 -/
+    Source: 'src/snapshot.rs', lines 86:4-92:5 -/
 def snapshot.Staged.rename
   (self : snapshot.Staged) (destination : std.path.Path) :
   Result (core.result.Result Unit core.io.error.Error)
@@ -129737,7 +129737,7 @@ def snapshot.Staged.rename
     ok (core.result.Result.Err e)
 
 /-- Trait implementation: [leap_kernel::snapshot::{impl core::ops::drop::Drop for leap_kernel::snapshot::Staged}]
-    Source: 'src/snapshot.rs', lines 100:0-106:1 -/
+    Source: 'src/snapshot.rs', lines 102:0-108:1 -/
 @[reducible]
 def snapshot.Staged.Insts.CoreOpsDropDrop : core.ops.drop.Drop snapshot.Staged
   := {
@@ -129745,12 +129745,18 @@ def snapshot.Staged.Insts.CoreOpsDropDrop : core.ops.drop.Drop snapshot.Staged
 }
 
 /-- [leap_kernel::snapshot::BOOTSTRAP_SOURCE]
-    Source: 'src/snapshot.rs', lines 112:0-112:44 -/
+    Source: 'src/snapshot.rs', lines 114:0-114:44 -/
 @[global_simps, irreducible]
 def snapshot.BOOTSTRAP_SOURCE : (Std.U64 × Std.U64) := (0#u64, 0#u64)
 
+/-- [leap_kernel::snapshot::STAGING_LOCK]
+    Source: 'src/snapshot.rs', lines 119:0-119:48 -/
+@[global_simps, irreducible]
+def snapshot.STAGING_LOCK : Result (std.sync.poison.mutex.Mutex Unit) :=
+  std.sync.poison.mutex.Mutex.new ()
+
 /-- [leap_kernel::snapshot::write_bootstrap]:
-    Source: 'src/snapshot.rs', lines 117:0-129:1
+    Source: 'src/snapshot.rs', lines 124:0-142:1
     Visibility: public -/
 def snapshot.write_bootstrap
   (input : parse.Input) (destination : std.path.Path)
@@ -129766,12 +129772,23 @@ def snapshot.write_bootstrap
         toolchain
     match r1 with
     | core.result.Result.Ok registry =>
+      let m ← snapshot.STAGING_LOCK
+      let r2 ← std.sync.poison.mutex.Mutex.lock m
+      let guard ←
+        core.result.Result.unwrap_or_else
+          (std.sync.poison.PoisonError.into_inner.Insts.CoreOpsFunctionFnOnceTuplePoisonErrorT
+          (std.sync.poison.mutex.MutexGuard Unit)) r2 ()
       let s := alloc.vec.Vec.deref registry
-      let r2 ←
+      let r3 ←
         snapshot.write_staged destination input s snapshot.BOOTSTRAP_SOURCE
-      match r2 with
-      | core.result.Result.Ok val => snapshot.Staged.rename val destination
-      | core.result.Result.Err e => ok (core.result.Result.Err e)
+      match r3 with
+      | core.result.Result.Ok staged =>
+        let result ← snapshot.Staged.rename staged destination
+        storage.page_cache.unlock guard
+        ok result
+      | core.result.Result.Err error1 =>
+        storage.page_cache.unlock guard
+        ok (core.result.Result.Err error1)
     | core.result.Result.Err error1 =>
       let s ←
         alloc.string.ToString.Blanket.to_string
@@ -129782,7 +129799,7 @@ def snapshot.write_bootstrap
   | core.result.Result.Err _ => ok r
 
 /-- [leap_kernel::snapshot::load_bootstrap_mapped]:
-    Source: 'src/snapshot.rs', lines 133:0-148:1
+    Source: 'src/snapshot.rs', lines 146:0-161:1
     Visibility: public -/
 def snapshot.load_bootstrap_mapped
   (backing : alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice
@@ -129826,7 +129843,7 @@ def snapshot.load_bootstrap_mapped
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::snapshot::load_bootstrap_mapped_root]:
-    Source: 'src/snapshot.rs', lines 153:0-160:1
+    Source: 'src/snapshot.rs', lines 166:0-173:1
     Visibility: public -/
 def snapshot.load_bootstrap_mapped_root
   (backing : alloc.sync.Arc (Dyn (fun _dyn => core.convert.AsRef _dyn (Slice
