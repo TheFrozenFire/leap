@@ -24,7 +24,7 @@ private noncomputable abbrev identicalIndex :=
 
 private theorem identical_index_src {m : DeclMap} {key : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : alloc.sync.Arc env.Decl}
-    (unpacked : m.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (declMap : ∀ fm, m.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (identicalIndex m key).eval (identicalIndex m key).entry q = ok (out, rest)) :
     DeclMapIndex m key = ok out := by
   dsimp only [identicalIndex] at run
@@ -33,7 +33,7 @@ private theorem identical_index_src {m : DeclMap} {key : U32}
   unfold DeclMapIndex storage.Map.Insts.CoreOpsIndexIndexShared0QV.index
   obtain ⟨_, _, getRun, finish⟩ := body_bind_ok run
   rw [mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-    (fun fm flat => by rw [unpacked] at flat; cases flat) legal getRun, bind_ok]
+    declMap legal getRun, bind_ok]
   exact (body_lift_ok finish).1
 
 private abbrev TypeCompareResult :=
@@ -42,7 +42,7 @@ private abbrev TypeCompareResult :=
 private theorem identical_constructor_src {s : parse.Input} {eq : declaration.identical.Equal}
     {ctor : declaration.Constructor} {parent params : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : TypeCompareResult}
-    (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope) (unpacked : s.env.decls.flat = none)
+    (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope) (declMap : ∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.declaration.identical.Input.identical_constructor s eq ctor parent params).eval
       (Twin.Body.Kernel.declaration.identical.Input.identical_constructor s eq ctor parent params).entry q =
@@ -53,7 +53,7 @@ private theorem identical_constructor_src {s : parse.Input} {eq : declaration.id
   obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok run
   obtain ⟨row, mid, lookup, afterLookup⟩ := body_bind_ok afterMap
   have sameMap : m = s.env.decls.deref := (Result.ok_injective mapRun).symm
-  have noFlat : m.flat = none := sameMap.symm ▸ unpacked
+  have noFlat : ∀ fm, m.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := sameMap.symm ▸ declMap
   have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
     obtain ⟨_, rfl⟩ := body_prefix _ _ lookup
     exact allReplies_suffix legal
@@ -90,7 +90,7 @@ set_option maxHeartbeats 1500000 in
 -- The loop carries the extracted metadata fields through each constructor comparison.
 private theorem identical_type_loop_src {p : TypeLoopArgs}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : TypeLoopResult}
-    (levels : ArenaWF p.1.t.u.levels) (scope : TermStoreWF p.1.t.scope) (unpacked : p.1.env.decls.flat = none)
+    (levels : ArenaWF p.1.t.u.levels) (scope : TermStoreWF p.1.t.scope) (declMap : ∀ fm, p.1.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (typeLoopBody p).eval (typeLoopBody p).entry q = ok (out, rest)) :
     TypeLoopSource p = ok out := by
@@ -100,12 +100,12 @@ private theorem identical_type_loop_src {p : TypeLoopArgs}
   rw [Twin.Body.Kernel.declaration.identical.Input.identical_type_loop.eq_body] at run
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : TypeLoopArgs) q (out : TypeLoopResult) (_ : Cursor pureSignature) =>
-      ArenaWF p.1.t.u.levels → TermStoreWF p.1.t.scope → p.1.env.decls.flat = none →
+      ArenaWF p.1.t.u.levels → TermStoreWF p.1.t.scope → (∀ fm, p.1.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
       AllReplies (LegalReply pureSessionProgram.closures o) q → TypeLoopSource p = ok out)
     _ ?_ () (s, eq, i, blockParams, old, m, params, indices, ctors, all, unsafety, index,
-      declName, v, ty, kind, u, partial_, id, it, b, b') q out rest run levels scope unpacked legal
+      declName, v, ty, kind, u, partial_, id, it, b, b') q out rest run levels scope declMap legal
   intro _ ⟨s, eq, i, blockParams, old, m, params, indices, ctors, all, unsafety, index,
-    declName, v, ty, kind, u, partial_, id, it, b, b'⟩ cc ih cursor out tail run levels scope unpacked legal
+    declName, v, ty, kind, u, partial_, id, it, b, b'⟩ cc ih cursor out tail run levels scope declMap legal
   dsimp only [TypeLoopSource]
   rw [declaration.identical.Input.identical_type_loop.eq_def]
   by_cases more : index < i.constructors.len
@@ -129,7 +129,7 @@ private theorem identical_type_loop_src {p : TypeLoopArgs}
       have legalCtor : AllReplies (LegalReply pureSessionProgram.closures o) afterCtor := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ compare
         exact allReplies_suffix legal
-      rw [identical_constructor_src levels scope unpacked legal compare, bind_ok]
+      rw [identical_constructor_src levels scope declMap legal compare, bind_ok]
       simp only [Aeneas.Std.uncurry_apply_pair]
       obtain ⟨source, eqMid⟩ := MBody.evalWith_lift_ok finish
       subst mid
@@ -146,7 +146,7 @@ private theorem identical_type_loop_src {p : TypeLoopArgs}
         rw [nextRun, bind_ok, bind_ok]
         exact ih () (s, eq', i, blockParams, old, m, params, indices, ctors, all, unsafety, next,
           declName, v, ty, kind, u, partial_, id, it, b, b') _ _ _ (MBody.evalWith_call_ok dispatch)
-          levels scope unpacked legalCtor
+          levels scope declMap legalCtor
   · replace run := (evalWith_dite_neg more).symm.trans run
     rw [ite_eq_right more]
     exact (MBody.evalWith_lift_ok run).1
@@ -154,7 +154,7 @@ private theorem identical_type_loop_src {p : TypeLoopArgs}
 private theorem identical_type_src {s : parse.Input} {eq : declaration.identical.Equal}
     {i : declaration.Inductive} {blockParams : U32} {names : alloc.vec.Vec U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : TypeCompareResult}
-    (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope) (unpacked : s.env.decls.flat = none)
+    (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope) (declMap : ∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.declaration.identical.Input.identical_type s eq i blockParams names).eval
       (Twin.Body.Kernel.declaration.identical.Input.identical_type s eq i blockParams names).entry q =
@@ -165,7 +165,7 @@ private theorem identical_type_src {s : parse.Input} {eq : declaration.identical
   obtain ⟨m, mapRun, afterMap⟩ := body_bind_lift_ok run
   obtain ⟨row, mid, lookup, afterLookup⟩ := body_bind_ok afterMap
   have sameMap : m = s.env.decls.deref := (Result.ok_injective mapRun).symm
-  have noFlat : m.flat = none := sameMap.symm ▸ unpacked
+  have noFlat : ∀ fm, m.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := sameMap.symm ▸ declMap
   have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
     obtain ⟨_, rfl⟩ := body_prefix _ _ lookup
     exact allReplies_suffix legal
@@ -244,7 +244,7 @@ private theorem identical_type_src {s : parse.Input} {eq : declaration.identical
                     have source := identical_type_loop_src
                       (p := (s, eq', i, blockParams, row, m, params, indices, ctors, all, unsafety, 0#usize,
                         old.name, old.params, old.ty, old.kind, old.unsafe_, old.partial, old.identity, idIdx, flag, flag'))
-                      levels scope unpacked legalSig loopRun
+                      levels scope declMap legalSig loopRun
                     dsimp only [TypeLoopSource] at source
                     rw [source, bind_ok]
                     exact (body_lift_ok finish).1
@@ -262,7 +262,7 @@ private abbrev ConstructorScanResult := Sum (parse.Input × declaration.Inductiv
 private theorem identical_compare_formers_src {iter : FormerIter} {s : parse.Input}
     {ib : declaration.InductiveBlock} {names : alloc.vec.Vec U32} {eq : declaration.identical.Equal}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Sum Unit BlockResult}
-    (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope) (unpacked : s.env.decls.flat = none)
+    (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope) (declMap : ∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.declaration.identical.Input.identical_block_loop0_loop0 iter s ib names eq).eval
       (Twin.Body.Kernel.declaration.identical.Input.identical_block_loop0_loop0 iter s ib names eq).entry q =
@@ -272,11 +272,11 @@ private theorem identical_compare_formers_src {iter : FormerIter} {s : parse.Inp
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : FormerIter × parse.Input × declaration.InductiveBlock × alloc.vec.Vec U32 ×
       declaration.identical.Equal) q (out : Sum Unit BlockResult) (_ : Cursor pureSignature) =>
-      ArenaWF p.2.1.t.u.levels → TermStoreWF p.2.1.t.scope → p.2.1.env.decls.flat = none →
+      ArenaWF p.2.1.t.u.levels → TermStoreWF p.2.1.t.scope → (∀ fm, p.2.1.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
       AllReplies (LegalReply pureSessionProgram.closures o) q →
       declaration.identical.Input.identical_block_loop0_loop0 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = ok out)
-    _ ?_ () (iter, s, ib, names, eq) q out rest run levels scope unpacked legal
-  intro _ ⟨iter, s, ib, names, eq⟩ cc ih cursor out tail run levels scope unpacked legal
+    _ ?_ () (iter, s, ib, names, eq) q out rest run levels scope declMap legal
+  intro _ ⟨iter, s, ib, names, eq⟩ cc ih cursor out tail run levels scope declMap legal
   obtain ⟨⟨former, iter'⟩, iterRun, afterIter⟩ := bind_lift_ok run
   rw [declaration.identical.Input.identical_block_loop0_loop0.eq_def, iterRun, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -285,7 +285,7 @@ private theorem identical_compare_formers_src {iter : FormerIter} {s : parse.Inp
   | some i =>
     obtain ⟨⟨r, eq'⟩, mid, formerRun, finish⟩ := bind_body_ok afterIter
     dsimp only
-    erw [identical_type_src levels scope unpacked legal formerRun, bind_ok]
+    erw [identical_type_src levels scope declMap legal formerRun, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
     cases r with
     | Err _ => exact (MBody.evalWith_lift_ok finish).1
@@ -294,12 +294,12 @@ private theorem identical_compare_formers_src {iter : FormerIter} {s : parse.Inp
         obtain ⟨_, rfl⟩ := body_prefix _ _ formerRun
         exact allReplies_suffix legal
       exact ih () (iter', s, ib, names, eq') _ _ _ (MBody.evalWith_call_ok finish)
-        levels scope unpacked legalMid
+        levels scope declMap legalMid
 
 private theorem identical_scan_ctors_src {iter : CtorIter} {s : parse.Input}
     {ib : declaration.InductiveBlock} {used : UsedNames} {occupied missing : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : ConstructorScanResult}
-    (unpacked : s.env.decls.flat = none)
+    (declMap : ∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.declaration.identical.Input.identical_block_loop0_loop1
       iter s ib used occupied missing).eval
@@ -311,12 +311,12 @@ private theorem identical_scan_ctors_src {iter : CtorIter} {s : parse.Input}
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : CtorIter × parse.Input × declaration.InductiveBlock × UsedNames × Bool × Bool)
       q (out : ConstructorScanResult) (_ : Cursor pureSignature) =>
-      p.2.1.env.decls.flat = none → AllReplies (LegalReply pureSessionProgram.closures o) q →
+      (∀ fm, p.2.1.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) → AllReplies (LegalReply pureSessionProgram.closures o) q →
       declaration.identical.Input.identical_block_loop0_loop1 p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2 =
         ok out ∧
       (∀ s' ib' used' oc mi, out = .inl (s', ib', used', oc, mi) → s' = p.2.1 ∧ ib' = p.2.2.1))
-    _ ?_ () (iter, s, ib, used, occupied, missing) q out rest run unpacked legal
-  intro _ ⟨iter, s, ib, used, occupied, missing⟩ cc ih cursor out tail run unpacked legal
+    _ ?_ () (iter, s, ib, used, occupied, missing) q out rest run declMap legal
+  intro _ ⟨iter, s, ib, used, occupied, missing⟩ cc ih cursor out tail run declMap legal
   obtain ⟨⟨ctor, iter'⟩, iterRun, afterIter⟩ := bind_lift_ok run
   rw [declaration.identical.Input.identical_block_loop0_loop1.eq_def, iterRun, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -339,19 +339,19 @@ private theorem identical_scan_ctors_src {iter : CtorIter} {s : parse.Input}
       obtain ⟨m, mapRun, afterMap⟩ := bind_lift_ok afterSeen
       obtain ⟨found, mid, containsRun, finish⟩ := bind_body_ok afterMap
       have sameMap : m = s.env.decls.deref := (Result.ok_injective mapRun).symm
-      have noFlat : m.flat = none := sameMap.symm ▸ unpacked
+      have noFlat : ∀ fm, m.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := sameMap.symm ▸ declMap
       rw [mapRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-        (fun fm flat => by rw [noFlat] at flat; cases flat) legal containsRun, bind_ok]
+        noFlat legal containsRun, bind_ok]
       have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ containsRun
         exact allReplies_suffix legal
       by_cases existsAlready : found = true
       · replace finish := (evalWith_dite_pos existsAlready).symm.trans finish
         rw [ite_eq_left existsAlready]
-        exact ih () (iter', s, ib, seen, true, missing) _ _ _ (MBody.evalWith_call_ok finish) unpacked legalMid
+        exact ih () (iter', s, ib, seen, true, missing) _ _ _ (MBody.evalWith_call_ok finish) declMap legalMid
       · replace finish := (evalWith_dite_neg existsAlready).symm.trans finish
         rw [ite_eq_right existsAlready]
-        exact ih () (iter', s, ib, seen, occupied, true) _ _ _ (MBody.evalWith_call_ok finish) unpacked legalMid
+        exact ih () (iter', s, ib, seen, occupied, true) _ _ _ (MBody.evalWith_call_ok finish) declMap legalMid
     · replace afterSeen := (evalWith_dite_neg newName).symm.trans afterSeen
       rw [ite_eq_right newName]
       have done := (MBody.evalWith_lift_ok afterSeen).1
@@ -366,7 +366,7 @@ set_option maxHeartbeats 1500000 in
 private theorem identical_block_loop_src {iter : FormerIter} {s : parse.Input}
     {ib : declaration.InductiveBlock} {names : alloc.vec.Vec U32} {used : UsedNames} {occupied missing : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : BlockResult}
-    (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope) (unpacked : s.env.decls.flat = none)
+    (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope) (declMap : ∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.declaration.identical.Input.identical_block_loop0
       iter s ib names used occupied missing).eval
@@ -379,11 +379,11 @@ private theorem identical_block_loop_src {iter : FormerIter} {s : parse.Input}
       (p : FormerIter × parse.Input × declaration.InductiveBlock × alloc.vec.Vec U32 × UsedNames × Bool × Bool)
       q (out : BlockResult) (_ : Cursor pureSignature) =>
       let (iter, s, ib, names, used, oc, mi) := p
-      ArenaWF s.t.u.levels → TermStoreWF s.t.scope → s.env.decls.flat = none →
+      ArenaWF s.t.u.levels → TermStoreWF s.t.scope → (∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
       AllReplies (LegalReply pureSessionProgram.closures o) q →
       declaration.identical.Input.identical_block_loop0 iter s ib names used oc mi = ok out)
-    _ ?_ () (iter, s, ib, names, used, occupied, missing) q out rest run levels scope unpacked legal
-  intro _ ⟨iter, s, ib, names, used, occupied, missing⟩ cc ih cursor out tail run levels scope unpacked legal
+    _ ?_ () (iter, s, ib, names, used, occupied, missing) q out rest run levels scope declMap legal
+  intro _ ⟨iter, s, ib, names, used, occupied, missing⟩ cc ih cursor out tail run levels scope declMap legal
   obtain ⟨⟨former, iter'⟩, iterRun, afterIter⟩ := bind_lift_ok run
   rw [declaration.identical.Input.identical_block_loop0.eq_def, iterRun, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -402,7 +402,7 @@ private theorem identical_block_loop_src {iter : FormerIter} {s : parse.Input}
         obtain ⟨_, startIter, start⟩ := bind_lift_ok afterDefault
         obtain ⟨_, _, compare, finish⟩ := bind_body_ok start
         rw [defaultRun, bind_ok, startIter, bind_ok,
-          identical_compare_formers_src levels scope unpacked legal compare, bind_ok]
+          identical_compare_formers_src levels scope declMap legal compare, bind_ok]
         exact (MBody.evalWith_lift_ok finish).1
     · replace afterIter := (evalWith_dite_neg occupiedName).symm.trans afterIter
       rw [ite_eq_right occupiedName]
@@ -419,9 +419,9 @@ private theorem identical_block_loop_src {iter : FormerIter} {s : parse.Input}
       obtain ⟨m, mapRun, afterMap⟩ := bind_lift_ok afterSeen
       obtain ⟨found, mid, containsRun, afterContains⟩ := bind_body_ok afterMap
       have sameMap : m = s.env.decls.deref := (Result.ok_injective mapRun).symm
-      have noFlat : m.flat = none := sameMap.symm ▸ unpacked
+      have noFlat : ∀ fm, m.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := sameMap.symm ▸ declMap
       rw [mapRun, bind_ok, mapContainsKey_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-        (fun fm flat => by rw [noFlat] at flat; cases flat) legal containsRun, bind_ok]
+        noFlat legal containsRun, bind_ok]
       have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ containsRun
         exact allReplies_suffix legal
@@ -431,7 +431,7 @@ private theorem identical_block_loop_src {iter : FormerIter} {s : parse.Input}
       have legalScan : AllReplies (LegalReply pureSessionProgram.closures o) afterScan := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ scanRun
         exact allReplies_suffix legalMid
-      obtain ⟨sourceScan, sameParameters⟩ := identical_scan_ctors_src unpacked legalMid scanRun
+      obtain ⟨sourceScan, sameParameters⟩ := identical_scan_ctors_src declMap legalMid scanRun
       rw [stateRun, bind_ok]
       simp only [Aeneas.Std.uncurry_apply_pair]
       rw [startCtorIter, bind_ok, sourceScan, bind_ok]
@@ -442,7 +442,7 @@ private theorem identical_block_loop_src {iter : FormerIter} {s : parse.Input}
         obtain ⟨sameInput, sameBlock⟩ := sameParameters _ _ _ _ _ rfl
         subst s' ib'
         exact ih () (iter', s, ib, names', used', oc', mi') _ _ _ (MBody.evalWith_call_ok finish)
-          levels scope unpacked legalScan
+          levels scope declMap legalScan
     · replace afterSeen := (evalWith_dite_neg freshName).symm.trans afterSeen
       rw [ite_eq_right freshName]
       exact (MBody.evalWith_lift_ok afterSeen).1
@@ -451,7 +451,7 @@ private theorem identical_block_loop_src {iter : FormerIter} {s : parse.Input}
 theorem declaration.identical.Input.identical_block_src {s : parse.Input} {ib : declaration.InductiveBlock}
     {o : Option InputId} {q rest : Cursor pureSignature}
     {out : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope) (unpacked : s.env.decls.flat = none)
+    (levels : ArenaWF s.t.u.levels) (scope : TermStoreWF s.t.scope) (declMap : ∀ fm, s.env.decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.declaration.identical.Input.identical_block s ib).eval
       (Twin.Body.Kernel.declaration.identical.Input.identical_block s ib).entry q = ok (out, rest)) :
@@ -461,7 +461,7 @@ theorem declaration.identical.Input.identical_block_src {s : parse.Input} {ib : 
   obtain ⟨_, defaultRun, afterDefault⟩ := body_bind_lift_ok run
   obtain ⟨_, iterRun, start⟩ := body_bind_lift_ok afterDefault
   rw [defaultRun, bind_ok, iterRun, bind_ok]
-  exact identical_block_loop_src levels scope unpacked legal start
+  exact identical_block_loop_src levels scope declMap legal start
 
 end Leap.Host.Transfer
 
