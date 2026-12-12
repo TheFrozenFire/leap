@@ -111,3 +111,21 @@ derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.with_const_unive
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.with_const_universe_args.i1914011973_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args.i1914011973.LeapRefinement.Host.Twin.Bodies.L005_1
   with "0.0.0" "0.2.0" "2.0.1.0.0"
+
+derive_transfer_source Leap.Host.Transfer.inductive.dependencies.DependencyWalk.expressions_resolving_loop_src
+  from Leap.Host.Twin.Body.Kernel.inductive.dependencies.DependencyWalk.expressions_resolving_loop
+  with "0.0.0.0.0" "0.0.0.1.0" "0.0.0.5.0"
+
+derive_transfer_source Leap.Host.Transfer.inductive.dependencies.DependencyWalk.expressions_resolving_src
+  from Leap.Host.Twin.Body.Kernel.inductive.dependencies.DependencyWalk.expressions_resolving
+  with "0.0.0.0.0" "0.0.0.1.0" "0.0.0.5.0"
+
+derive_transfer_source Leap.Host.Transfer.parse.views.ModuleViews.canonical_ranks_src
+  from Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.canonical_ranks
+  with "0.2" "0.3" "0.4"
+
+set_option maxHeartbeats 1800000 in
+-- Schema matching replays the nested scans of the fixed declaration array.
+derive_transfer_source Leap.Host.Transfer.nbe.string_schema.matches_schema_flat_src
+  from Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema
+  with "0.0.0.0" "0.0.1.0" "0.0.2.0" "0.1.0.0"

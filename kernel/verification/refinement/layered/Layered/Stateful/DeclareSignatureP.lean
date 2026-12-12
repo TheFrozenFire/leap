@@ -42,7 +42,9 @@ theorem check_signature_from_expected_src {ck : check.Checker} {nm : Str} {u ty 
     obtain ⟨_, pre⟩ := body_prefix _ _ expectedRun
     obtain ⟨same, _, equality, run⟩ := body_bind_ok run
     change (Aeneas.Std.bind (next.en.t.same_structure ty e) _) = Result.ok out
-    rw [term.Terms.same_structure_src (store e rfl) (allReplies_suffix (pre ▸ legal)) equality, bind_ok]
+    have arenas := store e rfl
+    rw [term.Terms.same_structure_src arenas.packed arenas.extra arenas.level_args arenas.nats arenas.strs
+      (allReplies_suffix (pre ▸ legal)) equality, bind_ok]
     exact (body_lift_ok run).1
 
 private abbrev Verdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
@@ -253,7 +255,9 @@ theorem check_signature_for_budget_of_expected_src {ck : check.Checker} {nm : St
     dsimp only at run ⊢
     obtain ⟨same, _, comparison, run⟩ := body_bind_ok run
     change (Aeneas.Std.bind (next.en.t.same_structure ty e) _) = _
-    rw [term.Terms.same_structure_src (wf e rfl) (allReplies_suffix (pre ▸ legal)) comparison, bind_ok]
+    have arenas := wf e rfl
+    rw [term.Terms.same_structure_src arenas.packed arenas.extra arenas.level_args arenas.nats arenas.strs
+      (allReplies_suffix (pre ▸ legal)) comparison, bind_ok]
     have applied := congrArg (fun x : Result _ =>
       Aeneas.Std.bind x (fun p => Result.ok (p.1, withBudget p.2 budget))) (body_lift_ok run).1
     by_cases identical : same = true

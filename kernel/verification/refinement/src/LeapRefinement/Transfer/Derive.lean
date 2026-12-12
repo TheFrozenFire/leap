@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Transfer.ReplyAgreement
+public meta import Layered.Check.Unwind
 public meta import Lean
 public meta import Lean.Util.CollectAxioms
 
@@ -128,6 +129,81 @@ private def solveFlatBaseAssumption : TacticM Bool := withMainContext do
     state.restore
   return false
 
+/-- Follow the returning branch and unfold its result until the original base
+premise applies to the returned projection. -/
+private partial def baseFromRun (run : Ident) (fuel : Nat) : TacticM Unit := withMainContext do
+  if ← solveFlatBaseAssumption then return
+  if fuel == 0 then throwError "returned projection recursion limit"
+  let decl ← getLocalDeclFromUserName run.getId
+  let some (_, lhs, _) := decl.type.eq? | throwError "expected a run equation"
+  let lhs := lhs.consumeMData.headBeta
+  let localBody := lhs.isAppOf ``MBody.evalWith
+  let some code := lhs.getAppArgs[if localBody then 6 else 2]?
+    | throwError "expected a body run"
+  let code := code.consumeMData.headBeta
+  let head := code.getAppFn.constName?.getD .anonymous
+  if head == ``MBody.bind || head == ``Body.bind then
+    let tail := mkIdent (← mkFreshUserName `lastRun)
+    if localBody then
+      evalTactic (← `(tactic| obtain ⟨_, _, _, $tail:ident⟩ := MBody.evalWith_bind_ok $run:ident))
+    else
+      evalTactic (← `(tactic| obtain ⟨_, _, _, $tail:ident⟩ := body_bind_ok $run:ident))
+    baseFromRun tail (fuel - 1)
+    return
+  if head == ``MBody.ofBody then
+    let embedded := mkIdent (← mkFreshUserName `embeddedRun)
+    evalTactic (← `(tactic| have $embedded:ident := MBody.evalWith_ofBody_ok $run:ident))
+    baseFromRun embedded (fuel - 1)
+    return
+  if head == ``Body.lift || head == ``MBody.lift then
+    if localBody then
+      evalTactic (← `(tactic| have returned := (MBody.evalWith_lift_ok $run:ident).1))
+    else
+      evalTactic (← `(tactic| have returned := (body_lift_ok $run:ident).1))
+    evalTactic (← `(tactic| unwind returned; all_goals cases Result.ok_injective returned))
+    for goal in ← getGoals do
+      setGoals [goal]
+      unless ← solveFlatBaseAssumption do throwError "returned base is changed"
+    return
+  if head == ``dite || head == ``ite then
+    let condition ← Term.exprToSyntax code.getAppArgs[1]!
+    let branch := mkIdent (← mkFreshUserName `branch)
+    evalTactic (← `(tactic| by_cases $branch:ident : $condition))
+    let [yes, no] ← getGoals | throwError "expected two run branches"
+    setGoals [yes]
+    evalTactic (← `(tactic| first
+      | rw [evalWith_dite_pos $branch] at $run:ident
+      | rw [body_dite_pos $branch] at $run:ident
+      | simp only [dif_pos $branch, if_pos $branch] at $run:ident))
+    baseFromRun run (fuel - 1)
+    setGoals [no]
+    evalTactic (← `(tactic| first
+      | rw [evalWith_dite_neg $branch] at $run:ident
+      | rw [body_dite_neg $branch] at $run:ident
+      | simp only [dif_neg $branch, if_neg $branch] at $run:ident))
+    baseFromRun run (fuel - 1)
+    return
+  if (← getEnv).contains (head ++ `eq_body) then
+    let eq := mkIdent (head ++ `eq_body)
+    evalTactic (← `(tactic| rw [$eq:term] at $run:ident))
+    baseFromRun run (fuel - 1)
+    return
+  if let some discr ← caseDiscriminant code then
+    let value ← Term.exprToSyntax discr
+    let branchValue := mkIdent (← mkFreshUserName `branchValue)
+    let branchEq := mkIdent (← mkFreshUserName `branchEq)
+    evalTactic (← `(tactic| generalize $branchEq:ident : $value:term = $branchValue:ident at $run:ident))
+    evalTactic (← `(tactic| cases $branchValue:ident))
+    for goal in ← getGoals do
+      setGoals [goal]
+      evalTactic (← `(tactic| try dsimp only at $run:ident))
+      baseFromRun run (fuel - 1)
+    return
+  evalTactic (← `(tactic| split at $run:ident))
+  for goal in ← getGoals do
+    setGoals [goal]
+    baseFromRun run (fuel - 1)
+
 elab "transfer_input_base" : tactic => withMainContext do
   if ← solveFlatBaseAssumption then return
   for decl in ← getLCtx do
@@ -137,7 +213,21 @@ elab "transfer_input_base" : tactic => withMainContext do
       evalTactic (← `(tactic| rw [$eq:term]))
       unless ← solveFlatBaseAssumption do throwError "expected a capture premise"
       then return
-  throwError "expected the input flat-base premise for {← getMainTarget}"
+  let target ← whnfR (← getMainTarget)
+  unless target.isAppOfArity ``FlatBaseOK 3 do
+    throwError "expected a flat-base goal"
+  for decl in ← getLCtx do
+    if decl.userName.eraseMacroScopes != `firstRun then continue
+    let some (_, _, rhs) := decl.type.eq? | continue
+    let .app _ pair := rhs | continue
+    let some value := pair.getAppArgs[2]? | continue
+    let relevant := value.find? fun sub =>
+      match sub with
+      | .fvar fid => target.containsFVar fid
+      | _ => false
+    if relevant.isNone then continue
+    if ← attempt (baseFromRun (mkIdent decl.userName) 22) then return
+  throwError "expected the input flat-base premise for {target}"
 
 private partial def solveInvariant : TacticM Unit := withMainContext do
   let goal ← whnfR (← getMainTarget)
@@ -345,7 +435,7 @@ private def proveOne (output bodyName : Name) (paths : Array (Nat × Array Nat))
         let legal ← mkAppM ``LegalReply #[mkConst ``pureClosures, own]
         let agreement ← mkAppM ``PrefixAgreement #[args[2]!, legal, args[4]!]
         let proof ← mkFreshExprSyntheticOpaqueMVar agreement
-        let openGoals ← Tactic.run proof.mvarId! (Tactic.withoutRecover (solveAgreement 70))
+        let openGoals ← Tactic.run proof.mvarId! (Tactic.withoutRecover (solveAgreement 180))
         unless openGoals.isEmpty do throwError "open agreement goals"
         let agreementProof ← instantiateMVars proof
         let inputs := params.push own
