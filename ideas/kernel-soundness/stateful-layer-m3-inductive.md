@@ -280,7 +280,7 @@ The propagation is proved separately from the returned engine frame and from the
 
 **The storage.** `Rep` keeps unpacked bases (`RepPhys`: `InputUnpacked`, no packed hints, zero base length; `L/Stateful/Phys.lean`). `RepM` admits the flat and packed bases of a bootstrap or a thaw (`RepPacked`, `L/Stateful/Module.lean`). Neither implies the other: `RepPacked` adds the UTF-8 facts of the strings and displays, `HintChainsOK`, `OwnerMapOK` and the arena bounds, and `RepPhys` adds unpackedness. The shared input takes their common projections. `RepStoreCore`, in a new module `L/Stateful/PackedPhys.lean` below `InductiveRunP`, has the following parts:
 
-- `EnvRows`, the name keys (`NameKeysOK`, the `keys` projection of `PackedNameKeysOK`) and the physical terms (`TermsPhysOK`, the `terms` projection of `PackedTermsPhysOK`);
+- `EnvRows`, the name keys (`NameKeysOK`, the `keys` projection of `PackedNameKeysOK`) and the physical terms (`TermsPhysOK`, the `phys` projection of `PackedTermsPhysOK`);
 - `TermNamesIn`, `EnvNamesIn`, `EnvHandlesIn`, `QuotKindValid`, `Unleased`, `compact_name_intern = none`, `MemoTailClear` on the dependencies and `HintBasesUnpacked`;
 - the backing of every base and map read, conditional on the base being flat: `FlatBaseOK` and `FlatMapOK` where flat, vacuous where unpacked.
 
@@ -289,11 +289,14 @@ The propagation is proved separately from the returned engine frame and from the
 **The input.** `BlockInputNeutral s k g rows`, with `rows` the model rows the caller tracks, collects what the route reads:
 
 - `RepStoreCore s g.rows`, `PartialShape s.env`, `DeclIdentityOK s k.entries g.rows` and `s.transaction_failed = false`;
-- `EnvOK` at the context the checkers use, `s.context`, and at `synthetic.Context.LIVE` for the installation. Each caller supplies both; the step from the cached context to the live one is not derived from `ViewsIdle`;
+- `EnvOK` at the context the checkers use, `s.context`, and at `synthetic.Context.LIVE` for the installation. Each caller supplies both; the step from the cached context to the live one is not derived from `ViewsIdle`. Under `RepM` the captured `EnvOK` follows the argument of `freezeCapturedEnv` (`L/Stateful/Module.lean`), factored out: it combines `LIVE`, the cached context, `NameMapTotal` from the totality of `packed.nameMapFlat`, and `SpellingRouteTotal` from `repM_active_route_total`. The inactive `freezeRouteTotal` does not apply;
 - the rows in both directions:
   - forward, every `r ∈ rows` has a raw row `raw` with `g.rows h = some raw` and `DenotesRow s raw r` (the forward half of `RepRows` under `Rep`, `RepViews.effectiveForward` under `RepM`);
   - backward, on the safe rows the checker reads (the backward half of `RepRows`, `RepViews.effectiveBackward`; the masked rows are unsafe axioms);
-- `Model.Inv k`, supplied as `hinv` under `Rep` and from `Model.KM.Inv` under `RepM`;
+- `Model.Inv k`, supplied as `hinv` under `Rep`; under `RepM`, `KM.Inv.base` gives `Model.Inv k.toK`;
+- the safety of the rows the block reads:
+  - the safe references of the safe rows (`SafeBlockRefs`). The nested route needs them (§2.1, `SafeRowRefs` in `L/Stateful/Inductive.lean`), separately from the backward relation. Under `Rep` they are `RepRows.safeBlockRefs`. Under `RepM` they are open: `RepM` and `RepViews` do not carry them, and `KM.Inv.depsVisible` gives membership and visibility, not safety. The producer is either the safety of the former and constructor types carried across registration, masks, saved marks, artifacts, replay, freeze and bootstrap, or a narrower reachability result at the actual reads;
+  - the safety of the string literals: `RepRows.strLitSafe` under `Rep`, `KM.Inv.strLitSafe` under `RepM`;
 - `RepCaches s g` and `RepJobs s k g`. These carry `CachedContextOK`, from which `ContextWellFormed.of_cached` gives the context the checkers build from, and the literal facts `LiteralAdmission` and `StringPackageOK`;
 - the reads of the marks: `s.env.decls_ledger.holders = []`, `s.env.saved_decls_undo = 0`, `EnvJournaled s.env (g.marks.reverse.map (·.e0))`, and `IndexIdle` on the names, levels and terms;
 - the reads of the views:
@@ -308,23 +311,27 @@ The spelling facts are the actual reads of the stages, not a blanket `SpellingNa
 **Acceptance.** On `Ok`, `inductive_checked_block_runP` gives:
 
 - `DenotesInductiveBlock s block b`, the spelled list with `sp ⊆ Model.spelledNames`, and `out.transaction_failed = false`;
+- `SafeBlockRefs` and the safety of the string literals at the extended table;
 - raw rows `raws` and model rows `rs` with `List.Forall₂ (DenotesRow out) raws rs` (the pairing of `block_flat_reference_post` and `register_checked_block`);
 - fresh names (`∀ d ∈ raws, g.rows d.name = none`), the new table `rows'` with `rows' h = some d ↔ g.rows h = some d ∨ (d ∈ raws ∧ d.name = h)`, the installed names in order, `Nodup`, and the primary type names;
 - `RowsOf`, `Checks` and, on a safe block, `RefsInCone`, as in §1.1;
 - `RepStoreCore out rows'`, `PartialShape out.env` and `EnvOK` at `out`. With `k'` the model extended by the block's entry, it also gives `RepCaches out { g with rows := rows' }`, `RepJobs out k' { g with rows := rows' }`, `DeclIdentityOK out k'.entries rows'`, `StringPackageOK out` and `ArenasExtend s out`;
 - the frame `out.views = s.views`, `out.root = s.root`, `out.root_view = s.root_view` and `out.transaction = s.transaction`;
 - the refreshed context. `refresh_context` rewrites `context` and `generations`; at `out`, `CachedContextOK out` holds for the context re-resolved in the unchanged current view;
-- the reads of the marks at `out` (the holders, `saved_decls_undo`, `EnvJournaled out.env` with the same snapshots, `IndexIdle`). For every mark of `g.marks`, the prefix of its saved terms and names and its dependency-undo bound are kept.
+- the reads of the marks at `out`: the holders, `saved_decls_undo`, `EnvJournaled out.env` with the same snapshots, and `IndexIdle`;
+- for every mark of `g.marks`: `DepUndoAt`, which is the bound on the undo length and the restoration of every memo flag, and the prefixes of its saved terms and names;
+- the empty outermost undo;
+- relative to the entry, the saved base image, length and hints, `base_verdicts` and `threads`.
 
 The ghost keeps `g.marks`. From these conclusions and the frame, each caller rebuilds the rest of its marks invariant: `RepMarks` under `Rep`, and `RepMarksM` under `RepM` (`DepUndoAt`, the journal, the prefixes, the saved base image, length and hints, and the constants).
 
 **Refusal.** On `Err`, cancellation included, it gives a failed core without the views:
 
 - `s'.transaction_failed = false` and `ArenasExtend s s'`;
-- `RepStoreCore s' rows'` at some table `rows'`, and each caller's own storage facts as on acceptance;
+- `RepStoreCore s' rows'` at some table `rows'`, and each caller's failed storage facts: `RepPhysFailed` under `Rep`, the storage part of `RepMFailed` under `RepM`. Neither the full `RepPhys` nor `EnvOK` nor `PartialShape` is required at the refused output;
 - the witnesses of the caller's rows: every row of `rows` is still present in `rows'` and still denotes, so the old effective rows are kept under masking;
 - `RepCachesFailed s'`;
-- the reads of the marks at `s'`, as on acceptance;
+- the reads and transports of the marks at `s'`, as on acceptance;
 - the same frame on `views`, `root`, `root_view` and `transaction`.
 
 It has no `MarkOK` and no forward relation over the unmasked `allRows`. Under `Rep` the caller rebuilds `IndFailCore` from it and the entry's `RepMarks`, with `rows = allRows`. Under `RepM` the caller rebuilds `RepMFailed` after poisoning, with `rows = effectiveRows`, keeping the routing bounds and `RepCachesFailed`.
