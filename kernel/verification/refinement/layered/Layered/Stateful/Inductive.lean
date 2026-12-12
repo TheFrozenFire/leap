@@ -10137,6 +10137,89 @@ private theorem install_rules_failed_core {s₀ base s s' : parse.Input} {k : Mo
     exact baseC.baseHolder.grow full.2.2.1 full.2.2.2.1
       (IndexExtends.of_extends full.2.2.2.2.2) (IndexExtends.of_extends full.2.2.2.2.1) fromBase
 
+
+private theorem install_metadata_outer (recursive reflexive : Bool) (nested : Usize) (result : U32)
+    {snaps : List env.Environment} :
+    ∀ (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32))
+      (s s' : parse.Input),
+      inductive.install_inductive_metadata_loop iter s recursive reflexive nested result = .ok s' →
+      EnvJournaled s.env snaps → s.env.written = none →
+      s' = { s with env := s'.env } ∧ EnvJournaled s'.env snaps ∧ s'.env.written = none := by
+  partial_induct inductive.install_inductive_metadata_loop
+  intro loop ih iter s s' call journal written
+  obtain ⟨⟨o, iter'⟩, _, call⟩ := bind_eq_ok call
+  cases o with
+  | none => cases Result.ok_injective call; exact ⟨rfl, journal, written⟩
+  | some p =>
+    obtain ⟨ind, idx⟩ := p
+    iterate 6 obtain ⟨_, _, call⟩ := bind_eq_ok call
+    obtain ⟨s₁, replace, rest⟩ := bind_eq_ok call
+    have journal' := inductive_replace_journaled journal replace
+    unfold inductive.replace at replace
+    simp only [lift, bind_ok] at replace
+    obtain ⟨ev, put, replace⟩ := bind_eq_ok replace
+    have fields : s₁ = { s with env := ev } := (Result.ok_injective replace).symm
+    have written' : s₁.env.written = none := by
+      rw [fields]
+      unfold env.Environment.put at put
+      simp only [written, lift, bind_ok] at put
+      obtain ⟨⟨map, back⟩, borrowed, put⟩ := bind_eq_ok put
+      obtain ⟨inserted, _, put⟩ := bind_eq_ok put
+      cases Result.ok_injective put
+      exact (decls_mut_back_fields borrowed inserted).2.2.2.2.trans written
+    obtain ⟨shape, outJournal, outWritten⟩ := ih _ _ _ rest journal' written'
+    exact ⟨by rw [shape, fields], outJournal, outWritten⟩
+
+/-- S7.1 `install_inductive_metadata` (`inductive.rs:3813-3847`) keeps the failed core. The forward rows need the
+replaced former names fresh against the accepted rows; the base holder grows from the pre-block base, whose rows
+are kept up to the metadata step and are disjoint from the replaced names; `Environment::put` writes no log because
+the failed caches keep `written = none`. -/
+theorem install_inductive_metadata_core {s₀ base s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {inds : Slice inductive.Ind} {recursive reflexive : Bool} {nested : Usize}
+    {result : U32} {indexLevels : Slice U32} {baseRows : U32 → Option env.Decl}
+    (core : IndFailCore s₀ k g ctr s)
+    (baseC : RepCachesFailed base) (baseTable : EnvRows base.env baseRows)
+    (baseValue : s.base_verdicts = base.base_verdicts) (baseGrow : ArenasExtend base s)
+    (kept : ∀ n d, baseRows n = some d → lookupDeclInMap s.env.decls n = .ok (some d))
+    (fresh : ∀ n d, baseRows n = some d → n ∉ inds.val.map (·.d.«name»))
+    (hinds : ∀ ind ∈ inds.val, IndHandlesIn s.t ind ∧ IndNamesIn (arenaLen s.env.names) ind)
+    (hres : result.val < arenaLen s.t.u.levels)
+    (hidx : ∀ l ∈ indexLevels.val, l.val < arenaLen s.t.u.levels)
+    (noModelNames : ∀ ind ∈ inds.val, FreshOfAccepted k s ind.d.«name»)
+    (call : inductive.install_inductive_metadata s inds recursive reflexive nested result indexLevels = .ok s') :
+    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
+  obtain ⟨unpoisoned, prior, rows, phys, forward, marks, caches⟩ := core
+  obtain ⟨nextRows, grow, terms, outPhys, keep⟩ := install_inductive_metadata_frame phys hinds hres hidx call
+  have loopCall := call
+  unfold inductive.install_inductive_metadata at loopCall
+  obtain ⟨_, _, loopCall⟩ := bind_eq_ok loopCall
+  obtain ⟨_, _, loopCall⟩ := bind_eq_ok loopCall
+  obtain ⟨shape, journal, written⟩ :=
+    install_metadata_outer recursive reflexive nested result _ _ _ loopCall marks.journaled caches.constant.2
+  refine ⟨grow, ⟨by rw [shape]; exact unpoisoned, prior.trans grow, nextRows, outPhys, ?_, ?_, ?_⟩⟩
+  · intro row member
+    obtain ⟨n, raw, present, denotes⟩ := forward row member
+    have skip : n ∉ inds.val.map (·.d.«name») := by
+      intro hit
+      obtain ⟨ind, hind, he⟩ := List.mem_map.mp hit
+      exact noModelNames ind hind row member (he.symm ▸ (phys.envRows.names n raw present ▸ denotes.name))
+    exact ⟨n, raw, keep n raw present skip, denotes.mono grow⟩
+  · exact ⟨marks.mark, marks.views.congr (by rw [shape]) (by rw [shape]), by rw [shape]; exact marks.readers,
+      by rw [shape]; exact marks.transaction, marks.parents, marks.owners, journal, terms.symm ▸ marks.chain,
+      pairwise_snoc_extend marks.nameChain grow.2.1, by intro m hm; unfold DepUndoAt; rw [shape]; exact marks.depUndo m hm,
+      by rw [shape]; exact marks.outermost, marks.depUndoDesc, marks.outermostUndo, by rw [shape]; exact marks.constant,
+      ⟨marks.model.lenEq, marks.model.markBounds, marks.model.markDesc, marks.model.markRows, marks.model.markChecked⟩⟩
+  · have fromBase : RowsKept base.env s'.env := by
+      intro n row read
+      have old := Result.ok_injective ((baseTable.map n).symm.trans read)
+      have found := Result.ok_injective ((phys.envRows.map n).symm.trans (kept n row old))
+      exact ⟨row, (outPhys.envRows.map n).trans (congrArg Result.ok (keep n row found (fresh n row old))), .refl _⟩
+    have full := baseGrow.trans grow
+    refine ⟨?_, by rw [show s'.recording_deps = s.recording_deps by rw [shape]]; exact ⟨caches.constant.1, written⟩⟩
+    rw [show s'.base_verdicts = s.base_verdicts by rw [shape], baseValue]
+    exact baseC.baseHolder.grow full.2.2.1 full.2.2.2.1
+      (IndexExtends.of_extends full.2.2.2.2.2) (IndexExtends.of_extends full.2.2.2.2.1) fromBase
+
 private theorem saved_auxiliary_recursors {s s' : parse.Input} {reply : DeclMapReply}
     {checks checks' : nbe.Store} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {aux : alloc.vec.Vec U32} {recmap : alloc.vec.Vec (U32 × U32)}

@@ -1,0 +1,138 @@
+module
+
+public import LeapRefinement.Image.Install
+public import LeapRefinement.Transfer.Twin.EnvInstallM4
+
+/-! Source equations for the metadata install of an inductive block (m3-inductive §1.7, S7). -/
+
+@[expose] public section
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+open Leap.EndStatement Leap.Statement Leap.Host Leap.Host.Accessors Leap.Host.Occurrence Leap.Host.PureRun
+
+namespace Leap.Host.Transfer
+
+private theorem put_decls_flat {ev ev' : env.Environment} {d : alloc.sync.Arc env.Decl}
+    (h : env.Environment.put ev d = .ok ev') : ev'.decls.flat = ev.decls.flat := by
+  unfold env.Environment.put at h
+  split at h
+  · obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+    obtain ⟨m2, hins, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    unfold env.Environment.decls_mut at hdm
+    obtain ⟨⟨i, i1⟩, _, hdm⟩ := bind_eq_ok hdm
+    obtain ⟨⟨m0, mb⟩, hmm, hdm⟩ := bind_eq_ok hdm
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdm)
+    unfold alloc.sync.Arc.make_mut at hmm
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
+    exact Leap.Image.map_insert_flat hins
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨m1, back⟩, hdm, h⟩ := bind_eq_ok h
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+    obtain ⟨m2, hins, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    unfold env.Environment.decls_mut at hdm
+    obtain ⟨⟨i, i1⟩, _, hdm⟩ := bind_eq_ok hdm
+    obtain ⟨⟨m0, mb⟩, hmm, hdm⟩ := bind_eq_ok hdm
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdm)
+    unfold alloc.sync.Arc.make_mut at hmm
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
+    exact Leap.Image.map_insert_flat hins
+
+/-- `inductive::replace` (`inductive.rs:2173-2175`): on an unpacked declaration map a twin run is the source's result. -/
+theorem inductive.replace_src {input out : parse.Input} {d : env.Decl}
+    {q rest : Cursor pureSignature}
+    (unpacked : input.env.decls.flat = none)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.replace input d).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.replace input d).entry q = .ok (out, rest)) :
+    inductive.replace input d = .ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.replace.eq_body] at h
+  obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+  obtain ⟨e, mid, putRun, h⟩ := body_bind_ok h
+  have putEq := env.Environment.put_src unpacked putRun
+  unfold inductive.replace
+  rw [ha, bind_ok, putEq, bind_ok]
+  exact (body_lift_ok h).1
+
+private theorem replace_decls_flat {input out : parse.Input} {d : env.Decl}
+    (h : inductive.replace input d = .ok out) : out.env.decls.flat = input.env.decls.flat := by
+  unfold inductive.replace at h
+  simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+  obtain ⟨e, put, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact put_decls_flat put
+
+/-- `install_inductive_metadata_loop`: on an unpacked declaration map a twin run is the source's result. -/
+theorem inductive.install_inductive_metadata_loop_src
+    {iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32)}
+    {input out : parse.Input} {recursive reflexive : Bool} {nested : Usize} {result : U32}
+    {q rest : Cursor pureSignature}
+    (unpacked : input.env.decls.flat = none)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.install_inductive_metadata_loop iter input recursive reflexive
+      nested result).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.install_inductive_metadata_loop iter input recursive reflexive
+        nested result).entry q = .ok (out, rest)) :
+    inductive.install_inductive_metadata_loop iter input recursive reflexive nested result = .ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.install_inductive_metadata_loop.eq_body] at h
+  refine (Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (p : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind) (core.slice.iter.Iter U32) ×
+        parse.Input × Bool × Bool × Usize × U32)
+      (q : Cursor pureSignature) (w : parse.Input) (mid : Cursor pureSignature) =>
+      (∃ used, q = used ++ mid) ∧
+        (p.2.1.env.decls.flat = none →
+          inductive.install_inductive_metadata_loop p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2 = .ok w)) _
+    ?_ () (iter, input, recursive, reflexive, nested, result) q out rest h).2 unpacked
+  intro _ ⟨it, inp, rc, rf, ns, res⟩ callCore hcall q0 w0 mid0 hrun
+  obtain ⟨u0, hu0⟩ := member_prefix
+    (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
+  refine ⟨⟨u0, hu0⟩, ?_⟩
+  intro flat
+  dsimp only at flat hrun ⊢
+  rw [inductive.install_inductive_metadata_loop]
+  obtain ⟨⟨o, it1⟩, hnext, hrun⟩ := bind_lift_ok hrun
+  rw [hnext, bind_ok]
+  cases o with
+  | none =>
+    exact (MBody.evalWith_lift_ok hrun).1
+  | some p =>
+    obtain ⟨ind, index⟩ := p
+    dsimp only at hrun ⊢
+    obtain ⟨d, hd, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨v, hv, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨v1, hv1, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨v2, hv2, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨v3, hv3, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨a, ha, hrun⟩ := bind_lift_ok hrun
+    obtain ⟨inp1, mid1, replaceRun, hrun⟩ := bind_body_ok hrun
+    have replaceEq := inductive.replace_src flat replaceRun
+    have flat1 : inp1.env.decls.flat = none := (replace_decls_flat replaceEq).trans flat
+    have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 flat1
+    obtain rfl : v2 = v := Result.ok_injective (hv2.symm.trans hv)
+    obtain rfl : v3 = v1 := Result.ok_injective (hv3.symm.trans hv1)
+    simp only [lift, Result.ok.injEq] at ha
+    subst ha
+    simp [hd, hv2, hv3, lift, replaceEq]
+    exact hrec
+
+/-- `install_inductive_metadata` (`inductive.rs:3813-3847`): on an unpacked declaration map a twin run is the source's
+result. -/
+theorem inductive.install_inductive_metadata_src {input out : parse.Input} {inds : Slice inductive.Ind}
+    {recursive reflexive : Bool} {nested : Usize} {result : U32} {indexLevels : Slice U32}
+    {q rest : Cursor pureSignature}
+    (unpacked : input.env.decls.flat = none)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.install_inductive_metadata input inds recursive reflexive nested
+      result indexLevels).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.install_inductive_metadata input inds recursive reflexive nested
+        result indexLevels).entry q = .ok (out, rest)) :
+    inductive.install_inductive_metadata input inds recursive reflexive nested result indexLevels = .ok out := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.install_inductive_metadata.eq_body] at h
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  obtain ⟨iter, hiter, h⟩ := body_bind_lift_ok h
+  unfold inductive.install_inductive_metadata
+  rw [hi, bind_ok, hiter, bind_ok]
+  exact inductive.install_inductive_metadata_loop_src unpacked h
+
+end Leap.Host.Transfer
