@@ -1,22 +1,33 @@
-//! The files a build's startup reads, learned from one startup and read into the page cache at the next one's start:
-//! from a cold page cache the startup otherwise waits on its page faults one page at a time, at a small fraction of
-//! the rate concurrent large reads get from the same disk.
+//! What a build's startup reads from disk, learned from one cold startup and read into the page cache at the start of
+//! the next: from a cold page cache the startup otherwise waits on its page faults one page at a time, at a small
+//! fraction of the rate concurrent large reads get from the same disk.
 //!
-//! At the end of its startup the build lists which pages of the read-only file mappings of its process and of the
-//! processes it started (the kernel worker) are in the page cache, by file and range, in the leap cache
-//! (`startup-files/KEY`, KEY of the executable, the build's inputs and toolchain). The next build with that key reads
-//! those ranges at its start, in pieces of up to 8 MiB on parallel threads, before it maps any of them. Pages outside
-//! them stay out of the page cache, so the mappings' fault-around maps no more of them than without the list. A file
-//! whose size changed since is skipped. A list no build has written for [`KEEP`] is removed.
+//! A build that starts with no list, or with one whose files have changed, records one at the end of its startup if
+//! that startup ran cold ([`COLD_FAULTS`] major page faults or more): the pages of the read-only file mappings of its
+//! process and of the processes it started (the kernel worker) that are in the page cache, by file and range, in the
+//! leap cache (`startup-files/KEY`, KEY of the executable, the build's inputs and toolchain). From a cold page cache,
+//! those are the pages the startup read. Files written since the build started (caches it made) are left out: their
+//! pages are in the page cache because they were written. A build that finds a list reads its ranges at its start,
+//! in pieces of up to 8 MiB on parallel threads, before it maps any of them, and keeps the list as it is: what the
+//! page cache holds after such a startup is no longer what the startup read. A list no build has used for [`KEEP`]
+//! is removed.
 
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-/// How long a list no build rewrites is kept.
+/// How long a list no build uses is kept.
 const KEEP: std::time::Duration = std::time::Duration::from_secs(14 * 24 * 3600);
 
-/// A mapped file and its ranges, as `(offset, length)`, merged and in file order.
+/// The major page faults from which a startup counts as cold: a cold startup takes hundreds of thousands, a warm one
+/// almost none.
+const COLD_FAULTS: u64 = 20_000;
+
+/// When this build started, and whether it found a usable list ([`prefetch`]).
+static STARTED: OnceLock<(std::time::SystemTime, bool)> = OnceLock::new();
+
+/// A mapped file and its ranges, as `(offset, length)`, in file order.
 struct Mapped {
     path: PathBuf,
     size: u64,
@@ -35,8 +46,26 @@ fn list_path(inputs: &super::Inputs) -> PathBuf {
     crate::elab::lean_meta::cache_dir().join("startup-files").join(crate::artifact::hex(h.finalize().as_bytes()))
 }
 
-/// The read-only file mappings of process `pid` and of its descendants, added to `out` by path.
-fn collect(pid: u32, out: &mut std::collections::BTreeMap<PathBuf, Vec<(u64, u64)>>) {
+/// Process `pid` and its descendants.
+fn tree(pid: u32, out: &mut Vec<u32>) {
+    out.push(pid);
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return };
+    for t in tasks.flatten() {
+        let Ok(children) = std::fs::read_to_string(t.path().join("children")) else { continue };
+        for c in children.split_whitespace().filter_map(|c| c.parse().ok()) {
+            tree(c, out);
+        }
+    }
+}
+
+/// Process `pid`'s major page faults (`/proc/PID/stat`'s tenth field after the command).
+fn major_faults(pid: u32) -> u64 {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return 0 };
+    stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(9)).and_then(|f| f.parse().ok()).unwrap_or(0)
+}
+
+/// The read-only file mappings of process `pid`, added to `out` by path.
+fn mappings(pid: u32, out: &mut std::collections::BTreeMap<PathBuf, Vec<(u64, u64)>>) {
     let Ok(maps) = std::fs::read_to_string(format!("/proc/{pid}/maps")) else { return };
     for line in maps.lines() {
         // `start-end perms offset dev inode path`
@@ -44,17 +73,9 @@ fn collect(pid: u32, out: &mut std::collections::BTreeMap<PathBuf, Vec<(u64, u64
         let (Some(range), Some(perms), Some(offset), Some(_), Some(inode)) = (f.next(), f.next(), f.next(), f.next(), f.next()) else { continue };
         let path: Vec<&str> = f.collect();
         if inode == "0" || path.is_empty() || !perms.starts_with('r') || perms.as_bytes()[1] == b'w' || line.ends_with("(deleted)") { continue; }
-        let path = PathBuf::from(path.join(" "));
         let Some((start, end)) = range.split_once('-') else { continue };
         let (Ok(start), Ok(end), Ok(offset)) = (u64::from_str_radix(start, 16), u64::from_str_radix(end, 16), u64::from_str_radix(offset, 16)) else { continue };
-        out.entry(path).or_default().push((offset, end - start));
-    }
-    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return };
-    for t in tasks.flatten() {
-        let Ok(children) = std::fs::read_to_string(t.path().join("children")) else { continue };
-        for c in children.split_whitespace().filter_map(|c| c.parse().ok()) {
-            collect(c, out);
-        }
+        out.entry(PathBuf::from(path.join(" "))).or_default().push((offset, end - start));
     }
 }
 
@@ -91,15 +112,23 @@ fn resident(file: &std::fs::File, off: u64, len: u64) -> Vec<(u64, u64)> {
     runs
 }
 
-/// Record the files this process and the processes it started map now, for the next build of `inputs`.
+/// At the end of the startup of a build of `inputs`: record its list if it started with none and ran cold (see the
+/// module's comment).
 pub(super) fn record(inputs: &super::Inputs) {
+    let Some(&(started, false)) = STARTED.get() else { return };
+    let mut pids = Vec::new();
+    tree(std::process::id(), &mut pids);
+    if pids.iter().map(|&p| major_faults(p)).sum::<u64>() < COLD_FAULTS { return; }
     let mut by_path = std::collections::BTreeMap::new();
-    collect(std::process::id(), &mut by_path);
+    for &p in &pids {
+        mappings(p, &mut by_path);
+    }
     let mut text = String::new();
     for (path, mut ranges) in by_path {
-        let Ok(meta) = std::fs::metadata(&path) else { continue };
-        let size = meta.len();
         let Ok(file) = std::fs::File::open(&path) else { continue };
+        let Ok(meta) = file.metadata() else { continue };
+        if meta.modified().is_ok_and(|t| t >= started) { continue; }
+        let size = meta.len();
         for (off, len) in merge(&mut ranges, size) {
             for (off, len) in resident(&file, off, len) {
                 text.push_str(&format!("{}\t{size}\t{off}\t{len}\n", path.display()));
@@ -121,9 +150,16 @@ pub(super) fn record(inputs: &super::Inputs) {
     }
 }
 
-/// Read into the page cache the ranges the last startup of a build of `inputs` mapped (see the module's comment).
+/// At the start of a build of `inputs`: read into the page cache the ranges of its list (see the module's comment).
+/// A list some of whose files have changed size since is read for the others and recorded again.
 pub(super) fn prefetch(inputs: &super::Inputs) {
-    let Ok(text) = std::fs::read_to_string(list_path(inputs)) else { return };
+    let started = std::time::SystemTime::now();
+    let list = list_path(inputs);
+    let Ok(text) = std::fs::read_to_string(&list) else {
+        let _ = STARTED.set((started, false));
+        return;
+    };
+    let _ = std::fs::File::options().append(true).open(&list).and_then(|f| f.set_modified(started));
     let mut files: Vec<Mapped> = Vec::new();
     for line in text.lines() {
         let mut f = line.split('\t');
@@ -137,8 +173,12 @@ pub(super) fn prefetch(inputs: &super::Inputs) {
     }
     const PIECE: u64 = 8 << 20;
     let mut pieces: Vec<(usize, u64, u64)> = Vec::new();
+    let mut changed = false;
     for (i, m) in files.iter().enumerate() {
-        if std::fs::metadata(&m.path).map_or(true, |meta| meta.len() != m.size) { continue; }
+        if std::fs::metadata(&m.path).map_or(true, |meta| meta.len() != m.size) {
+            changed = true;
+            continue;
+        }
         for &(off, len) in &m.ranges {
             let mut at = off;
             while at < off + len {
@@ -148,6 +188,7 @@ pub(super) fn prefetch(inputs: &super::Inputs) {
             }
         }
     }
+    let _ = STARTED.set((started, !changed));
     // Interleave the files' pieces so that each thread's contiguous share spans many of them.
     pieces.sort_unstable_by_key(|&(_, at, n)| (at / PIECE, std::cmp::Reverse(n)));
     super::par::map(&pieces, |&(i, at, n)| {
