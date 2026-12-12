@@ -8606,7 +8606,9 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
 inner `commit_artifact_checkpoint`, `artifact_commit_imports`, `artifact_encode_sim`, and outer
 `publication` commit/rollback with BLAKE3 `blake3M6`). -/
 theorem commit_encodes
-    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {o : Option Leap.Statement.InputId}
+    {used rest : Leap.Host.Occurrence.Cursor Leap.Statement.pureSignature}
+    {rs rs' : Leap.Statement.ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
@@ -8614,7 +8616,7 @@ theorem commit_encodes
     {r : core.result.Result parse.artifact.Section (error_ast.Error error.Diagnostic)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
-    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (hq : Leap.Statement.SimpleReplies Leap.Statement.pureSessionProgram.closures o rs used rs')
     (hmod : DenotesModuleArg s rawMod M)
     (hkind : s.transaction = some mcp.module.owner →
       ∃ mIn mOut ms smIn smOut srest,
@@ -8624,7 +8626,7 @@ theorem commit_encodes
     (hboot : rawProv ≠ .StockBootstrap →
       ∀ h ∈ s.views.installed_blocks.val.flatMap (·.val),
         ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
+    (hrun : Leap.Host.PureRun.BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
       s mcp rawMod rawProv) used rest (r, s')) :
     ∃ k' g',
       (∀ sec, r = .Ok sec →
