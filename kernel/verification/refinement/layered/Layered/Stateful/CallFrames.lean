@@ -664,6 +664,24 @@ private def scopeKey (s : scope_backend.Storage) :=
     (s.hints.heads.leases, s.hints.heads.base.flat.isNone),
     (s.hints.previous.leases, s.hints.previous.base.flat.isNone), s.hints.packed, s.base_len)
 
+/-- The page-reading bases carried by expression storage, including the packed hint index. -/
+structure ScopePageBasesKept (s t : scope_backend.Storage) : Prop where
+  packed : t.packed.base = s.packed.base
+  extra : t.extra.base = s.extra.base
+  levelArgs : t.level_args.base = s.level_args.base
+  wideMasks : t.wide_masks.base = s.wide_masks.base
+  nats : t.nats.base = s.nats.base
+  strs : t.strs.base = s.strs.base
+  freeBounds : t.free_bounds.base = s.free_bounds.base
+  packedHints : t.hints.packed = s.hints.packed
+
+private theorem scope_page_bases_of_key {s t : scope_backend.Storage}
+    (key : scopeKey t = scopeKey s) : ScopePageBasesKept s t := by
+  simp only [scopeKey, Prod.mk.injEq] at key
+  obtain ⟨⟨_, packed⟩, ⟨_, extra⟩, ⟨_, args⟩, ⟨_, masks⟩, ⟨_, nats⟩, ⟨_, strs⟩,
+    ⟨_, bounds⟩, _, _, hints, _⟩ := key
+  exact ⟨packed, extra, args, masks, nats, strs, bounds, hints⟩
+
 /-- Close `scopeKey r = scopeKey s` for each return `h : Result.ok x = Result.ok r` of an unwound
 call, from the recorded facts of its sub-calls. -/
 macro "key_close " h:ident : tactic => `(tactic| (
@@ -2263,6 +2281,14 @@ private theorem scope_close_key (target : U32) :
   all_goals steps_with (ih _ _ _ _)
   all_goals scope_key_return h
 
+/-- Every return from the closing loop keeps the scope bases it can read. -/
+theorem scope_close_page_bases {s : scope_backend.Storage} {e target depth : U32}
+    {out : Option U32 × scope_backend.Storage}
+    (run : verified_scope_engine.close_atom
+      scope_backend.Storage.Insts.Leap_kernelScope_storeStore s e target depth = .ok out) :
+    ScopePageBasesKept s out.2 :=
+  scope_page_bases_of_key (scope_close_key target s e depth out run)
+
 theorem terms_abstract_free_backing {t t' : term.Terms} {e var depth r : U32}
     (run : term.Terms.abstract_free t e var depth = .ok (r, t')) : TermsBackingKept t t' := by
   unfold term.Terms.abstract_free at run
@@ -2288,6 +2314,29 @@ private theorem terms_node_scope_key {t : term.Terms} {nd : expr_ast.Node} {out 
   peel run as ⟨e, _ignored⟩
   cases Result.ok_injective run
   exact construct_key construct
+
+private theorem apps_loop_page_key :
+    ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (f : U32) (out : U32 × term.Terms),
+      term.Terms.apps_loop iter t f = .ok out → scopeKey out.2.scope = scopeKey t.scope ∧ out.2.u = t.u := by
+  partial_induct term.Terms.apps_loop
+  intro loop ih iter t f out run
+  obtain ⟨⟨arg, iter'⟩, _, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  cases arg with
+  | none =>
+    cases Result.ok_injective run
+    exact ⟨rfl, rfl⟩
+  | some a =>
+    obtain ⟨⟨f', t'⟩, app, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+    unfold term.Terms.app at app
+    obtain ⟨key, u⟩ := ih iter' t' f' out run
+    exact ⟨key.trans (terms_node_scope_key app), u.trans (terms_node_backing app).1⟩
+
+/-- Building an application spine preserves its scope bases and its universe store. -/
+theorem terms_apps_loop_page_bases {iter : core.slice.iter.Iter U32} {t : term.Terms}
+    {f : U32} {out : U32 × term.Terms} (run : term.Terms.apps_loop iter t f = .ok out) :
+    ScopePageBasesKept t.scope out.2.scope ∧ out.2.u = t.u := by
+  obtain ⟨key, u⟩ := apps_loop_page_key iter t f out run
+  exact ⟨scope_page_bases_of_key key, u⟩
 
 set_option maxHeartbeats 4000000 in
 -- Range abstraction unfolds each node shape and its recursive returns.
