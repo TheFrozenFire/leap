@@ -5192,8 +5192,14 @@ private theorem envOK_nameStep {t : term.Terms} {ev ev' : env.Environment} {ctx 
       exact hxN _ _ (hE.reservedNamed text n hmem hres)
   rowsNamed := fun n d hrow => Nat.lt_of_lt_of_le (hE.rowsNamed n d hrow) hlenLe
   namesWF := hnt'.1
-  declsFlat := by rw [hdecls.1]; exact hE.declsFlat
-  nameMapFlat := by rw [hnameMapFlat]; exact hE.nameMapFlat
+  declsFlat := fun fm hfm => by
+    simp only [alloc.sync.Arc.deref] at hfm ⊢
+    rw [hdecls.1] at hfm
+    exact hE.declsFlat fm hfm
+  nameMapFlat := fun fm hfm => by
+    simp only [alloc.sync.Arc.deref] at hfm ⊢
+    rw [hnameMapFlat] at hfm
+    exact hE.nameMapFlat fm hfm
   quotKind := hE.quotKind
 
 private theorem artifactMatches_grow {s s' : parse.Input} {raw : parse.artifact.Installed}
@@ -5757,16 +5763,11 @@ theorem display_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
   DisplayNameProof.display_name_repM_sim_impl hrep hinv hcall
 
 namespace ViewDeclarationNameProof
--/
-
-set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
 open Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Check Layered.Check.ModuleCodec Layered.Session Layered.Sim
 open Layered.Nbe Layered.Nbe.Physical
-
-namespace Layered.Stateful.M6KimiBatch27b
 
 /-! ### 1. Basic helpers on `DenotesName`, `DecoderNameSteps`, and maps -/
 
@@ -6790,8 +6791,12 @@ private theorem viewNameState_envOK_live {s s' : parse.Input} {rows : U32 → Op
       exact (hp'.keys.nameMapOK ho).2
     rowsNamed := fun n d hr => (prior.rowsNamed n d hr).trans_le hle
     namesWF := hp'.keys.keys.tables.1
-    declsFlat := fun fm hfm => (hp'.declsFlat.flatOK fm hfm).1
-    nameMapFlat := fun fm hfm => (hp'.nameMapFlat.flatOK fm hfm).1
+    declsFlat := fun fm hfm => by
+      simp only [alloc.sync.Arc.deref] at hfm ⊢
+      exact (hp'.declsFlat.flatOK fm hfm).1
+    nameMapFlat := fun fm hfm => by
+      simp only [alloc.sync.Arc.deref] at hfm ⊢
+      exact (hp'.nameMapFlat.flatOK fm hfm).1
     quotKind := prior.quotKind
   }
 
