@@ -381,4 +381,3 @@ theorem termHints_clear_unpacked {th th' : scope_backend.TermHints} {n : Usize} 
     simp_all [HintBasesUnpacked, alloc.sync.Arc.deref]
 
 end Layered.Check.HintUnpacked
-

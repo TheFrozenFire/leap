@@ -341,4 +341,3 @@ theorem mutual_definition_block_facts {inp out : parse.Input} {defs : alloc.vec.
     exact spell nm (hlit.memo root nm hm' (by rw [ht] at hl; exact hl))
 
 end Layered.Check
-

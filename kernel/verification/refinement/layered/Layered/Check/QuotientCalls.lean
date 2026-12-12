@@ -884,4 +884,3 @@ theorem image_quotient_members_unique {inp : parse.Input}
   (image_quotient_members_scan call).assigned kind text pair
 
 end Layered.Check
-
