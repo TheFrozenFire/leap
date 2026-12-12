@@ -90,6 +90,18 @@ theorem moduleViews_flushed {s : parse.Input} {k : Model.KM} {rows : U32 → Opt
   refine { h with
     ownersMatch := ?_
     viewMatch := ?_
+    quotientCopyOwners := ⟨
+      fun key cs hget => by
+        obtain ⟨hb, dn, hdn, hnr⟩ := h.quotientCopyOwners.1 key cs hget
+        exact ⟨hb, dn, hdn, fun hr qk hq heq => by
+          simpa only [Model.KM.ownerOf_flushed] using hnr hr qk hq heq⟩,
+      fun hr disp actual qk hrt hne hden => by
+        simpa only [Model.KM.ownerOf_flushed] using h.quotientCopyOwners.2 hr disp actual qk hrt hne hden⟩
+    rootQuotEqTether := fun hr fam eqName hlog hown => by
+      have hlog0 : ∃ r ∈ Model.logical k.toK.entries, r.name = fam ∧ r.kind = .quotient .type fam eqName := by
+        simpa only [Model.KM.toK_flushed, Model.logical, Model.K.flushed, List.flatMap_map] using hlog
+      rw [Model.KM.ownerOf_flushed] at hown
+      exact h.rootQuotEqTether hr fam eqName hlog0 hown
     effectiveForward := ?_
     effectiveBackward := ?_
     maskOwners := ?_
