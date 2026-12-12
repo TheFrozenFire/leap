@@ -5157,25 +5157,34 @@ lean_rt::prim! {
             updated_funs: Vec::new(),
         };
         let Some(new_code) = ctx.go(rt, code.clone())? else {
+            drop(ctx);
             return rt.fallback_fn((code, ext_ctx, ext_st, scope_st, c_ctx, c_st, core_ctx, core_st, w));
         };
-        if ctx.ngen_dirty {
-            let new_ngen_idx = ctx.ngen_idx;
+        let JpExtendCtx {
+            ngen_dirty,
+            ngen_idx,
+            next_idx_dirty,
+            next_idx,
+            new_params,
+            updated_lets,
+            updated_funs,
+            ..
+        } = ctx;
+        if ngen_dirty {
             core_st.modify(rt, |st| {
                 let mut sm = st.into_mut();
                 sm.update_ngen(|ng| {
                     let mut ngm = ng.into_mut();
-                    ngm.set_idx(Obj::small(new_ngen_idx));
+                    ngm.set_idx(Obj::small(ngen_idx));
                     ngm.into_obj()
                 });
                 (sm.into_obj(), ())
             })?;
         }
-        if ctx.next_idx_dirty {
-            let new_next = ctx.next_idx;
+        if next_idx_dirty {
             c_st.modify(rt, |st| {
                 let mut sm = st.into_mut();
-                sm.set_next_idx(Obj::small(new_next));
+                sm.set_next_idx(Obj::small(next_idx));
                 (sm.into_obj(), ())
             })?;
         }
@@ -5184,9 +5193,9 @@ lean_rt::prim! {
             c_st,
             0,
             LCtxEraseBatch::default(),
-            ctx.new_params,
-            ctx.updated_lets,
-            ctx.updated_funs,
+            new_params,
+            updated_lets,
+            updated_funs,
         )?;
         Ok(Obj::<EstOut<Any, Any, LcnfCode>>::ok(new_code))
     }
@@ -8118,27 +8127,41 @@ lean_rt::prim! {
             live_visiting: FxHashSet::default(),
         };
         if !ctx.analyze_propagated_borrows(decl.borrow().to_signature().params(), code.borrow()) {
+            drop(ctx);
             return rt.fallback_fn((decl, c_ctx, c_st, core_ctx, core_st, w));
         }
         let old_params = decl.borrow().to_signature().params().to_owned();
         let new_params = ctx.apply_ownedness_params(old_params.clone());
         let Some(code1) = ctx.apply_ownedness_code(code.clone()) else {
+            drop(ctx);
             return rt.fallback_fn((decl, c_ctx, c_st, core_ctx, core_st, w));
         };
         ctx.relaxed_reuse = false;
         let Some(code2) = ctx.insert_reset_reuse_code(rt, code1)? else {
+            drop(ctx);
             return rt.fallback_fn((decl, c_ctx, c_st, core_ctx, core_st, w));
         };
         ctx.relaxed_reuse = true;
         ctx.already_found = LocalFVarSet::new();
         if !ctx.collect_resets(code2.borrow()) {
+            drop(ctx);
             return rt.fallback_fn((decl, c_ctx, c_st, core_ctx, core_st, w));
         }
         let Some(code3) = ctx.insert_reset_reuse_code(rt, code2)? else {
+            drop(ctx);
             return rt.fallback_fn((decl, c_ctx, c_st, core_ctx, core_st, w));
         };
-        if ctx.ngen_dirty {
-            let final_ngen_idx = ctx.ngen_idx;
+        let ResetReuseCtx {
+            ngen_dirty,
+            ngen_idx: final_ngen_idx,
+            next_idx_dirty: next_dirty,
+            next_idx: final_next_idx,
+            jp_overrides,
+            upsert_params: up_p,
+            upsert_lets: up_l,
+            ..
+        } = ctx;
+        if ngen_dirty {
             core_st.modify(rt, |st| {
                 let mut sm = st.into_mut();
                 sm.update_ngen(|ng| {
@@ -8149,12 +8172,8 @@ lean_rt::prim! {
                 (sm.into_obj(), ())
             })?;
         }
-        let upsert_funs = ctx.jp_overrides.into_upsert_vec();
-        if ctx.next_idx_dirty || !ctx.upsert_params.is_empty() || !ctx.upsert_lets.is_empty() || !upsert_funs.is_empty() {
-            let final_next_idx = ctx.next_idx;
-            let next_dirty = ctx.next_idx_dirty;
-            let up_p = ctx.upsert_params;
-            let up_l = ctx.upsert_lets;
+        let upsert_funs = jp_overrides.into_upsert_vec();
+        if next_dirty || !up_p.is_empty() || !up_l.is_empty() || !upsert_funs.is_empty() {
             c_st.modify(rt, |st| {
                 let mut stm = st.into_mut();
                 if next_dirty {
@@ -9827,6 +9846,7 @@ lean_rt::prim! {
         let params = decl.borrow().to_signature().params().to_owned();
         // 1. collectResetTargets
         if !ctx.collect_reset_targets(code.borrow()) {
+            drop(ctx);
             return rt.fallback_fn((decl, c_ctx, c_st, core_ctx, core_st, w));
         }
         // 2. withParams decl.params { code.explicitRc >>= addDecForDeadParams decl.params }
@@ -9848,15 +9868,20 @@ lean_rt::prim! {
             ctx.idx += 1;
         }
         let Some(code1) = ctx.code_explicit_rc(rt, code.clone())? else {
+            drop(ctx);
             return rt.fallback_fn((decl, c_ctx, c_st, core_ctx, core_st, w));
         };
         let Some(code2) = ctx.add_dec_for_dead_params(params.borrow(), code1) else {
+            drop(ctx);
             return rt.fallback_fn((decl, c_ctx, c_st, core_ctx, core_st, w));
         };
-        // 3. Batch commit lctx updates
-        if !ctx.upsert_lets.is_empty() || !ctx.upsert_funs.is_empty() {
-            let up_l = ctx.upsert_lets;
-            let up_f = ctx.upsert_funs;
+        // 3. Batch commit lctx updates (drop ctx.lctx first so c_st.lctx is unshared).
+        let ExplicitRcCtx {
+            upsert_lets: up_l,
+            upsert_funs: up_f,
+            ..
+        } = ctx;
+        if !up_l.is_empty() || !up_f.is_empty() {
             c_st.modify(rt, |st| {
                 let mut stm = st.into_mut();
                 stm.update_lctx(|lctx| {
@@ -10995,7 +11020,257 @@ lean_rt::prim! {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Lean.Compiler.LCNF.mkFixedParamsMap (native port of FixedParams.lean)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum FixedAbsVal {
+    Top,
+    Erased,
+    Val(u32),
+}
+
+struct FixedParamsCtx<'a> {
+    decls: &'a [Ref<'a, LcnfDecl>],
+    by_hash: &'a FxHashMap<u64, SmallVec<[usize; 2]>>,
+    canonical_idx: &'a [usize],
+    main_name: Ref<'a, Name>,
+    main_params_len: usize,
+    fixed: Vec<bool>,
+    visited: FxHashSet<(usize, SmallVec<[FixedAbsVal; 8]>)>,
+}
+
+struct FixedAssign<'a> {
+    entries: SmallVec<[(u64, Ref<'a, FVarId>, FixedAbsVal); 16]>,
+}
+
+impl<'a> FixedAssign<'a> {
+    fn from_decl(decl: Ref<'a, LcnfDecl>, vals: &[FixedAbsVal]) -> Self {
+        let params = decl.to_signature().params();
+        let n = params.len().min(vals.len());
+        let mut entries = SmallVec::with_capacity(n);
+        for i in 0..n {
+            let fv = params.get(i).unwrap().fvar_id();
+            entries.push((lean_rt::name::hash(fv), fv, vals[i]));
+        }
+        Self { entries }
+    }
+
+    #[inline]
+    fn get(&self, fv: Ref<'_, FVarId>) -> Option<FixedAbsVal> {
+        let h = lean_rt::name::hash(fv);
+        for &(eh, efv, v) in self.entries.iter().rev() {
+            if eh == h && (efv.same(fv) || lean_rt::name::eq(efv, fv)) {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn eval_fvar(&self, fv: Ref<'_, FVarId>) -> FixedAbsVal {
+        self.get(fv).unwrap_or(FixedAbsVal::Top)
+    }
+
+    fn eval_arg<C: Core>(&self, rt: &mut Rt<MetaHost<C>>, arg: Ref<'_, LcnfArg>) -> R<FixedAbsVal> {
+        match arg.view() {
+            LcnfArgView::Erased => Ok(FixedAbsVal::Erased),
+            LcnfArgView::Fvar(f) => Ok(self.eval_fvar(f.fvar_id())),
+            LcnfArgView::Type(t) => match t.expr().view(rt)? {
+                ExprView::Fvar(ef) => Ok(self.eval_fvar(ef.fvar_id(rt)?)),
+                _ => Ok(FixedAbsVal::Top),
+            },
+        }
+    }
+}
+
+impl<'a> FixedParamsCtx<'a> {
+    fn is_equivalent_fun_decl(&self, assign: &FixedAssign<'a>, decl: Ref<'a, LcnfFunDecl>) -> Option<u32> {
+        let LcnfCodeView::Let(lc) = decl.value().view() else { return None };
+        let LcnfCodeView::Return(rc) = lc.k().view() else { return None };
+        let ld = lc.decl();
+        let LcnfLetValueView::Fvar(fv_call) = ld.value().view() else { return None };
+        let params = decl.params();
+        let args = fv_call.args();
+        if args.len() != params.len() {
+            return None;
+        }
+        if !lean_rt::name::eq(rc.fvar_id(), ld.fvar_id()) {
+            return None;
+        }
+        let Some(FixedAbsVal::Val(fun_idx)) = assign.get(fv_call.fvar_id()) else {
+            return None;
+        };
+        for i in 0..params.len() {
+            let p_fv = params.get(i).unwrap().fvar_id();
+            match args.get(i).unwrap().view() {
+                LcnfArgView::Erased => {}
+                LcnfArgView::Fvar(a) if lean_rt::name::eq(a.fvar_id(), p_fv) => {}
+                _ => return None,
+            }
+        }
+        Some(fun_idx)
+    }
+
+    fn eval_app<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        assign: &FixedAssign<'a>,
+        decl_name: Ref<'a, Name>,
+        args: Ref<'a, Array<LcnfArg>>,
+    ) -> R<bool> {
+        if lean_rt::name::eq(decl_name, self.main_name) {
+            for i in 0..self.main_params_len {
+                if i < args.len() {
+                    let v = assign.eval_arg(rt, args.get(i).unwrap())?;
+                    if v != FixedAbsVal::Val(i as u32) && v != FixedAbsVal::Erased {
+                        self.fixed[i] = false;
+                    }
+                } else {
+                    self.fixed[i] = false;
+                }
+            }
+            if !self.fixed.iter().any(|&b| b) {
+                return Ok(false);
+            }
+        }
+        let h = lean_rt::name::hash(decl_name);
+        let Some(cands) = self.by_hash.get(&h) else {
+            return Ok(true);
+        };
+        for &idx in cands {
+            let target = self.decls[idx];
+            if !lean_rt::name::eq(decl_name, target.to_signature().name()) {
+                continue;
+            }
+            let p_len = target.to_signature().params().len();
+            let mut vals: SmallVec<[FixedAbsVal; 8]> = SmallVec::with_capacity(p_len);
+            for i in 0..p_len {
+                if i < args.len() {
+                    vals.push(assign.eval_arg(rt, args.get(i).unwrap())?);
+                } else {
+                    vals.push(FixedAbsVal::Top);
+                }
+            }
+            let key = (self.canonical_idx[idx], vals.clone());
+            if self.visited.insert(key) {
+                if let LcnfDeclValueView::Code(c) = target.value().view() {
+                    let mut child_assign = FixedAssign::from_decl(target, &vals);
+                    if !self.eval_code(rt, &mut child_assign, c.code())? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn eval_code<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        assign: &mut FixedAssign<'a>,
+        mut code: Ref<'a, LcnfCode>,
+    ) -> R<bool> {
+        loop {
+            match code.view() {
+                LcnfCodeView::Let(c) => {
+                    if let LcnfLetValueView::Const(cc) = c.decl().value().view() {
+                        if !self.eval_app(rt, assign, cc.decl_name(), cc.args())? {
+                            return Ok(false);
+                        }
+                    }
+                    code = c.k();
+                }
+                LcnfCodeView::Fun(c) => {
+                    let fd = c.decl();
+                    if let Some(param_idx) = self.is_equivalent_fun_decl(assign, fd) {
+                        let fv = fd.fvar_id();
+                        assign.entries.push((lean_rt::name::hash(fv), fv, FixedAbsVal::Val(param_idx)));
+                        let cont = self.eval_code(rt, assign, c.k())?;
+                        assign.entries.pop();
+                        return Ok(cont);
+                    } else {
+                        if !self.eval_code(rt, assign, fd.value())? {
+                            return Ok(false);
+                        }
+                        code = c.k();
+                    }
+                }
+                LcnfCodeView::Jp(c) => {
+                    if !self.eval_code(rt, assign, c.decl().value())? {
+                        return Ok(false);
+                    }
+                    code = c.k();
+                }
+                LcnfCodeView::Cases(c) => {
+                    let alts = c.cases().alts();
+                    for i in 0..alts.len() {
+                        let alt_code = match alts.get(i).unwrap().view() {
+                            LcnfAltView::Alt(a) => a.code(),
+                            LcnfAltView::Default(a) => a.code(),
+                            LcnfAltView::CtorAlt(a) => a.code(),
+                        };
+                        if !self.eval_code(rt, assign, alt_code)? {
+                            return Ok(false);
+                        }
+                    }
+                    return Ok(true);
+                }
+                LcnfCodeView::Return(_) | LcnfCodeView::Jmp(_) | LcnfCodeView::Unreach(_) => return Ok(true),
+                _ => return Ok(true),
+            }
+        }
+    }
+}
+
+lean_rt::prim! {
+    fn lcnf_mk_fixed_params_map[C: Core](rt: MetaHost<C>, decls: Obj) -> Obj {
+        let decls_ref = decls.borrow().downcast::<Array<LcnfDecl>>().map_err(lean_rt::interp::Trap)?;
+        let n = decls_ref.len();
+        let decl_slice: Vec<Ref<'_, LcnfDecl>> = (0..n).map(|i| decls_ref.get(i).unwrap()).collect();
+        let mut by_hash: FxHashMap<u64, SmallVec<[usize; 2]>> = FxHashMap::default();
+        let mut canonical_idx: Vec<usize> = Vec::with_capacity(n);
+        for (i, &d) in decl_slice.iter().enumerate() {
+            let nm = d.to_signature().name();
+            let h = lean_rt::name::hash(nm);
+            let bucket = by_hash.entry(h).or_default();
+            let canon = bucket.iter().copied().find(|&j| lean_rt::name::eq(nm, decl_slice[j].to_signature().name())).unwrap_or(i);
+            canonical_idx.push(canon);
+            bucket.push(i);
+        }
+        let mut result: Obj<TreeImpl<Name, Any>> = Obj::<TreeImpl<Name, Any>>::leaf();
+        for &decl in &decl_slice {
+            let sig = decl.to_signature();
+            let num_params = sig.params().len();
+            let fixed = match decl.value().view() {
+                LcnfDeclValueView::Code(c) => {
+                    let init_vals: SmallVec<[FixedAbsVal; 8]> = (0..num_params).map(|i| FixedAbsVal::Val(i as u32)).collect();
+                    let mut assign = FixedAssign::from_decl(decl, &init_vals);
+                    let mut ctx = FixedParamsCtx {
+                        decls: &decl_slice,
+                        by_hash: &by_hash,
+                        canonical_idx: &canonical_idx,
+                        main_name: sig.name(),
+                        main_params_len: num_params,
+                        fixed: vec![true; num_params],
+                        visited: FxHashSet::default(),
+                    };
+                    let _ = ctx.eval_code(rt, &mut assign, c.code())?;
+                    ctx.fixed
+                }
+                LcnfDeclValueView::Extern(_) => vec![true; num_params],
+            };
+            let arr = Obj::array_of(fixed.into_iter().map(|b| Obj::<Any>::scalar(b as usize))).erase();
+            result = super::terms::name_tree_insert(result, sig.name().to_owned(), arr)?;
+        }
+        Ok(result.erase())
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    rt.over_typed("Lean.Compiler.LCNF.mkFixedParamsMap", lcnf_mk_fixed_params_map::<C>());
     rt.over_sig(eval_app_loop::<C>());
     rt.over_sig(lcnf_code_depends_on::<C>());
     rt.over_sig(lcnf_code_decl_depends_on::<C>());

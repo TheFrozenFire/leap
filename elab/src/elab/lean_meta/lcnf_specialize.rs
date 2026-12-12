@@ -568,50 +568,50 @@ lean_rt::prim! {
         }
 
         if !need_deep.is_empty() {
-            let Some(overlay) = PureOverlay::from_state(rt, compiler_st, core_st) else {
-                return rt.fallback_fn((decls, compiler_ctx, compiler_st, core_ctx, core_st, w));
-            };
-            let mut ctx = SpecializeCheckCtx {
-                overlay,
-                env_obj: env_obj.clone(),
-                core_ctx,
-                core_st,
-                scope: FVarMap::new(),
-                ground: FVarMap::new(),
-            };
-            for idx in need_deep {
-                let d = decls.borrow().get(idx).unwrap().to_owned();
-                let params = d.borrow().to_signature().params();
-                ctx.scope.clear();
-                ctx.ground.clear();
-                for p in params.iter() {
-                    let fv = p.fvar_id();
-                    ctx.scope.insert(fv.to_owned(), ());
-                    let ty = p.type_().to_owned();
-                    let is_tf = is_type_former_type_lean(rt, ty.clone())?;
-                    let is_grd = if is_tf {
-                        true
-                    } else {
-                        match is_arrow_class_lean(rt, ty, core_ctx, core_st)? {
-                            Some(v) => v,
-                            None => {
-                                return rt.fallback_fn((
-                                    decls, compiler_ctx, compiler_st, core_ctx, core_st, w,
-                                ));
+            let needs_lean = (|| -> R<bool> {
+                let Some(overlay) = PureOverlay::from_state(rt, compiler_st, core_st) else {
+                    return Ok(true);
+                };
+                let mut ctx = SpecializeCheckCtx {
+                    overlay,
+                    env_obj: env_obj.clone(),
+                    core_ctx,
+                    core_st,
+                    scope: FVarMap::new(),
+                    ground: FVarMap::new(),
+                };
+                for idx in need_deep {
+                    let d = decls.borrow().get(idx).unwrap().to_owned();
+                    let params = d.borrow().to_signature().params();
+                    ctx.scope.clear();
+                    ctx.ground.clear();
+                    for p in params.iter() {
+                        let fv = p.fvar_id();
+                        ctx.scope.insert(fv.to_owned(), ());
+                        let ty = p.type_().to_owned();
+                        let is_tf = is_type_former_type_lean(rt, ty.clone())?;
+                        let is_grd = if is_tf {
+                            true
+                        } else {
+                            match is_arrow_class_lean(rt, ty, core_ctx, core_st)? {
+                                Some(v) => v,
+                                None => return Ok(true),
                             }
+                        };
+                        if is_grd {
+                            ctx.ground.insert(fv.to_owned(), ());
                         }
-                    };
-                    if is_grd {
-                        ctx.ground.insert(fv.to_owned(), ());
+                    }
+                    if let LcnfDeclValueView::Code(c) = d.borrow().value().view() {
+                        if matches!(ctx.scan_code(rt, c.code())?, SpecScan::NeedsLean) {
+                            return Ok(true);
+                        }
                     }
                 }
-                if let LcnfDeclValueView::Code(c) = d.borrow().value().view() {
-                    if matches!(ctx.scan_code(rt, c.code())?, SpecScan::NeedsLean) {
-                        return rt.fallback_fn((
-                            decls, compiler_ctx, compiler_st, core_ctx, core_st, w,
-                        ));
-                    }
-                }
+                Ok(false)
+            })()?;
+            if needs_lean {
+                return rt.fallback_fn((decls, compiler_ctx, compiler_st, core_ctx, core_st, w));
             }
         }
 
