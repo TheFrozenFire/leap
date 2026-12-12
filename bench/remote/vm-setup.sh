@@ -76,6 +76,11 @@ for p in lake lean leanc leanchecker leanmake leanpkg; do [ -e $H/.elan/bin/$p ]
 if [ ! -x $H/.cargo/bin/rustup ]; then
   curl -sSf https://sh.rustup.rs | sh -s -- -y -q --default-toolchain 1.100.0 --component llvm-tools --no-modify-path
 fi
+# perf for the running kernel (bench/window.py's build windows count with it): a VM that booted a kernel Ubuntu's
+# upgrades installed has no tools for it until they are installed too, after the upgrade's own unfinished installs.
+perf stat -e instructions:u true > /dev/null 2>&1 ||
+  { sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y -qq > /dev/null &&
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq linux-tools-$(uname -r) > /dev/null; } || true
 # The clone remote-run, probes and sessions push revisions into: one made shallow (the saved snapshot's) takes a push
 # that moves its shallow boundary.
 [ ! -d $H/code/leap/.git ] || git -C $H/code/leap config receive.shallowUpdate true

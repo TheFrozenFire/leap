@@ -206,8 +206,12 @@ vm_up() {
   else
     (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
   fi
-  # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds.
+  # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds and perf
+  # for the running kernel (the build windows' counters: validation, probes, qualified sessions).
+  local perf=
+  [ -z "$(ready_paths "$role")" ] || perf='perf stat -e instructions:u true > /dev/null 2>&1 || echo "perf for kernel $(uname -r)"'
   missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/elab/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
+    $perf
     for f in $(ready_paths "$role" | of_roots "$id" | of_series "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
