@@ -1207,7 +1207,7 @@ Everything in Milestone 1b depends **only** on `Metalean` (zero dependency on Ae
 ### 6.3 Handoff note for Milestone 3 (Rust `native::authorized` → `VerifiedClosed`)
 
 The port holds most of the Rust-to-`ClosedCheck` bridge needed in Milestone 3 (*read*):
-- `Layered/Check/VerifierCalls.lean` (`nativeAuthorized_callsP`, `nativeVerify_dependencies_startP`, `nativeVerifyLoop_dependenciesP`, `nativeVerifyLoop_tailP`: the parts of a returning run of the generated verifier) and `Layered/Check/VerifierSchemaP.lean` (`nativeHolds_positive_callsP`: the checks inside a positive run of `holds`),
+- `Layered/Check/VerifierCalls.lean` (`nativeAuthorized_callsP`, `nativeVerify_dependencies_startP`, `nativeVerifyLoop_dependenciesP`, `nativeVerifyLoop_tailP`: the parts of a returning run of the generated `authorized` and of a run of `verify` that returned `true`) and `Layered/Check/VerifierSchemaP.lean` (`nativeHolds_positive_callsP`: the checks inside a positive run of `holds`),
 - `Layered/Check/VerifierHolds.lean` (`holds_calls`),
 - `Layered/Check/VerifierTelescope.lean` (`holds_loop_terms`, `holds_telescope_certificate`),
 - `Layered/Check/VerifierRowInterpretation.lean` (`bitwise_function_reading`, `fix_functional_reading`, `fix_functional_wrapped_reading`),
