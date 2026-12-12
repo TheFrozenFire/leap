@@ -1148,19 +1148,16 @@ private theorem install_marks_frame {s s' : parse.Input} {k : Model.K} {g : RepG
   · rw [record]
     exact hm.constant m mem
 
-private theorem install_context_frame {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
-    (phys : RepPhysFailed s rows) (cache : CachedContextOK s) {marks : Nat} (views : ViewsIdle s marks)
+private theorem install_context_frame_of_routes {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {d : env.Decl} (table : EnvRows s.env rows) (keys : NameTablesOK s.env)
+    (cache : CachedContextOK s) (route : SpellingRouteTotal s) (names : NameMapTotal s.env)
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) : CachedContextOK s' := by
-  have localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.local = Result.ok 0#usize := views.localMap.1
-  have track := CacheTrack.start cache (SpellingRouteTotal.idle views.current localLen)
-    (NameMapTotal.of_unpacked phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1) phys.envRows phys.keys.tables
+  have track := CacheTrack.start cache route names table keys
   have arcCall : parse.Input.insert_decl_arc s (alloc.sync.Arc.new d) = .ok (.Ok (), s') := by
     unfold parse.Input.insert_decl at call
     simpa only [lift, bind_ok] using call
   obtain ⟨_, tracked, _⟩ := track.insert_decl_arc arcCall
   exact tracked.cached
-
 
 private theorem declaration_identity_insert
     {s s' : parse.Input} {rows rows' : U32 → Option env.Decl} (views : s'.views = s.views)
@@ -1304,9 +1301,12 @@ private theorem RepOpen.toRep {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1.toRepCaches hdc, h.2.2.2.2.2.2⟩
 
 set_option maxHeartbeats 1500000 in
-private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhost} {marks : Nat} {d : env.Decl}
-    (phys : RepPhys s g.rows) (views : ViewsIdle s marks) (hc : RepCachesOpen s g)
-    (out : RepPhys s' (Function.update g.rows d.name (some d))) (grow : ArenasExtend s s')
+private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g : RepGhost} {d : env.Decl}
+    (inputRows : EnvRows s.env g.rows) (inputKeys : NameTablesOK s.env)
+    (inputStore : StoreOK s.t.u.levels s.t.scope)
+    (route : SpellingRouteTotal s) (nameMapTotal : NameMapTotal s.env) (hc : RepCachesOpen s g)
+    (live : EnvOK s'.t s'.env synthetic.Context.LIVE (Function.update g.rows d.name (some d)))
+    (grow : ArenasExtend s s')
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s'))
     (jobs' : alloc.vec.Vec parse.Job)
     (covered : ∀ job ∈ jobs'.val, job ∈ s.jobs.val ∨ job.context = s.context) :
@@ -1314,7 +1314,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
   let rows' := Function.update g.rows d.name (some d)
   have ins := insert_decl_env call
   obtain ⟨record, progress⟩ := insert_decl_frame call
-  obtain ⟨fresh, table, names, nameMap, keys, _⟩ := env_insert_rows phys.core.envRows ins
+  obtain ⟨fresh, table, names, nameMap, keys, _⟩ := env_insert_rows inputRows ins
   have written := (env_insert_backing ins).2.2.2.2.2 hc.constant.2
   have terms : s'.t = s.t := by rw [record]
   have hv : s'.views = s.views := by rw [record]
@@ -1330,7 +1330,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
     rwa [Function.update_of_ne ne]
   have rowsKept : RowsKept s.env s'.env := by
     intro n old read
-    have found := Result.ok_injective ((phys.core.envRows.map n).symm.trans read)
+    have found := Result.ok_injective ((inputRows.map n).symm.trans read)
     exact ⟨old, by rw [table.map]; exact congrArg Result.ok (keep n old found), RowKept.refl _⟩
   have transportHolder {kn : nbe.Known} {native : NativeVerdicts} :
       HolderOK s.t s.env kn native → HolderOK s'.t s'.env kn native :=
@@ -1339,7 +1339,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
   have declaredKeep (n : U32) : Declared s n → Declared s' n := by
     rintro ⟨row, run⟩
     obtain ⟨visible, declared⟩ := get_dependency_fields run
-    have found := (env_get_rows phys.core.envRows n row).mp declared
+    have found := (env_get_rows inputRows n row).mp declared
     have declared' := (env_get_rows table n row).mpr (keep n row found)
     refine ⟨row, ?_⟩
     unfold parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility
@@ -1348,13 +1348,13 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
   have lits : LiteralAdmission { s' with jobs := jobs' } := by
     refine ⟨fun flag nm mem => ?_, fun root nm marked lit => ?_⟩
     · have hflag : s.string_package = true := by rw [record] at flag; exact flag
-      exact spelled_insert phys.core.envRows ins (hc.literals.cached hflag nm mem)
-    · apply spelled_insert phys.core.envRows ins
+      exact spelled_insert inputRows ins (hc.literals.cached hflag nm mem)
+    · apply spelled_insert inputRows ins
       rw [terms] at lit
       unfold DepMarked at marked
       rw [recEq, stream, deps] at marked
       exact hc.literals.memo root nm marked lit
-  have caches := install_context_frame phys.core hc.cached views call
+  have caches := install_context_frame_of_routes inputRows inputKeys hc.cached route nameMapTotal call
   refine ⟨caches, ?_, ?_, ?_, ?_, ?_, lits, ?_, ⟨recEq.trans hc.constant.1, written⟩⟩
   · rw [show s'.package_verdicts = s.package_verdicts by rw [record]]
     exact transportHolder hc.packageHolder
@@ -1387,7 +1387,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
       subst oldRows
       have readerEq : reader = s'.env := by cases eligible <;> rfl
       subst reader
-      have after := EnvOK.nonlive_grow dead envOK out.live grow.2.2.2.2.1
+      have after := EnvOK.nonlive_grow dead envOK live grow.2.2.2.2.1
       have afterSame : EnvOK s.t s'.env tag rows' := terms ▸ after
       have world := staticWorld_extends_grow (kn := tag.known) dead envOK afterSame
         (TermArenasExtend.refl _) (ArenaExtends.refl _) grow.2.2.2.2.1 grow.2.2.2.2.2 keep
@@ -1411,7 +1411,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
     rw [terms, names]
     exact hc.poolPhys store mem
   · refine ⟨⟨?_, recEq.trans hc.constant.1,
-      hc.entry.1.2.2.grow phys.core.terms.store grow.2.2.1 declaredKeep recEq stream deps⟩, ?_⟩
+      hc.entry.1.2.2.grow inputStore grow.2.2.1 declaredKeep recEq stream deps⟩, ?_⟩
     · have hIngest := hc.entry.1.1
       unfold IngestTablesOK at hIngest ⊢
       have nameOK : NameOK s'.env = NameOK s.env := by funext n; unfold NameOK; rw [keys]
@@ -1423,7 +1423,34 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
     exact hc.fingerprints.mono ⟨fun e node h => grow.2.2.1.cells e.val node h,
       fun l u h => by rw [terms]; exact h,
       fun n key h => by unfold env.Environment.name_key at h ⊢; rw [keys]; exact h,
-      fun _ _ h => declaration_identity_insert hv phys.core.envRows table keep h⟩
+      fun _ _ h => declaration_identity_insert hv inputRows table keep h⟩
+
+private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhost} {marks : Nat} {d : env.Decl}
+    (phys : RepPhys s g.rows) (views : ViewsIdle s marks) (hc : RepCachesOpen s g)
+    (out : RepPhys s' (Function.update g.rows d.name (some d))) (grow : ArenasExtend s s')
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s'))
+    (jobs' : alloc.vec.Vec parse.Job)
+    (covered : ∀ job ∈ jobs'.val, job ∈ s.jobs.val ∨ job.context = s.context) :
+    RepCachesOpen { s' with jobs := jobs' } { g with rows := Function.update g.rows d.name (some d) } := by
+  have localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.local = Result.ok 0#usize := views.localMap.1
+  exact install_caches_jobs_frame_open_of_routes phys.core.envRows phys.core.keys.tables phys.core.terms.store
+    (SpellingRouteTotal.idle views.current localLen)
+    (NameMapTotal.of_unpacked phys.core.unpacked.2.2.2.2.2.2.2.2.2.2.2.1)
+    hc out.live grow call jobs' covered
+
+/-- Inserting a row preserves the caches using the actual name and spelling routes. -/
+theorem insert_decl_caches_of_routes {s s' : parse.Input} {g : RepGhost} {d : env.Decl}
+    (inputRows : EnvRows s.env g.rows) (inputKeys : NameTablesOK s.env)
+    (inputStore : StoreOK s.t.u.levels s.t.scope)
+    (route : SpellingRouteTotal s) (nameMapTotal : NameMapTotal s.env) (hc : RepCaches s g)
+    (live : EnvOK s'.t s'.env synthetic.Context.LIVE (Function.update g.rows d.name (some d)))
+    (grow : ArenasExtend s s')
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) (closed : DeclsClosed s'.t s'.env) :
+    RepCaches s' { g with rows := Function.update g.rows d.name (some d) } := by
+  have kept : s'.jobs = s.jobs := congrArg (·.jobs) (insert_decl_frame call).1
+  exact (install_caches_jobs_frame_open_of_routes inputRows inputKeys inputStore route nameMapTotal
+    hc.toOpen live grow call s'.jobs (fun _ mem => .inl (kept ▸ mem))).toRepCaches closed
 
 private theorem install_caches_jobs_frame {s s' : parse.Input} {g : RepGhost} {marks : Nat} {d : env.Decl}
     (phys : RepPhys s g.rows) (views : ViewsIdle s marks) (hc : RepCaches s g)
@@ -1589,9 +1616,9 @@ private theorem deferred_indices_snoc (es : List Model.Entry) (e : Model.Entry) 
   rw [List.getElem?_append_right (Nat.le_refl es.length), Nat.sub_self]
   cases h : e.checked <;> simp [h, Option.any]
 
-private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGhost}
+theorem insert_decl_keeps_jobs_of_rows {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {d : env.Decl} {e : Model.Entry}
-    (phys : RepPhys s g.rows) (jobs : RepJobs s k g)
+    (inputRows : EnvRows s.env g.rows) (jobs : RepJobs s k g)
     (ready : e.checked = true) (admissible : RowOK s.t s.env d)
     (grow : ArenasExtend s s')
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
@@ -1601,7 +1628,7 @@ private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGh
   let k' := { k with entries := k.entries ++ [e] }
   have ins := insert_decl_env call
   obtain ⟨record, progress⟩ := insert_decl_frame call
-  obtain ⟨absent, table, names, _, keys, _⟩ := env_insert_rows phys.core.envRows ins
+  obtain ⟨absent, table, names, _, keys, _⟩ := env_insert_rows inputRows ins
   have th : s'.t = s.t := by rw [record]
   have jh : s'.jobs = s.jobs := by rw [record]
   have back : ArenasExtend s' s := by
@@ -1679,6 +1706,16 @@ private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGh
         ⟨text, h, read, (resolve_nonlive_env dead text).trans slot, den.mono grow⟩,
         fun ⟨text, h, read, slot, den⟩ =>
           ⟨text, h, read, (resolve_nonlive_env dead text).symm.trans slot, den.mono back⟩⟩
+
+private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    {d : env.Decl} {e : Model.Entry}
+    (phys : RepPhys s g.rows) (jobs : RepJobs s k g)
+    (ready : e.checked = true) (admissible : RowOK s.t s.env d)
+    (grow : ArenasExtend s s')
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
+    RepJobs s' { k with entries := k.entries ++ [e] }
+      { g with rows := Function.update g.rows d.name (some d) } :=
+  insert_decl_keeps_jobs_of_rows phys.core.envRows jobs ready admissible grow call
 
 private def immediateRow (d : env.Decl) (val : Option U32) (isThm : Bool) : env.Decl :=
   { d with identity :=
