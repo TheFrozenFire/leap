@@ -9619,9 +9619,9 @@ theorem decoderNameSteps_backing {entry after : env.Environment}
   | num call =>
     intro hc
     obtain ⟨buf, buf', hin⟩ := numNameInternLocal hc call
-    obtain ⟨_, _, _, _, _, _, _, hdecls, _, _, hnb, _, hkb, hmf, hif, _⟩ :=
+    obtain ⟨_, _, _, _, _, _, _, rfl, _, _, hnb, _, hkb, hmf, hif, _⟩ :=
       intern_name_in_frame (by intro eq; cases eq) hin
-    exact ⟨num_name_compact hc call, hdecls, hnb, hkb, hmf, hif⟩
+    exact ⟨num_name_compact hc call, rfl, hnb, hkb, hmf, hif⟩
   | trans first second ih₁ ih₂ =>
     intro hc
     obtain ⟨hc₁, hd₁, hnb₁, hkb₁, hmf₁, hif₁⟩ := ih₁ hc
@@ -9631,9 +9631,9 @@ theorem decoderNameSteps_backing {entry after : env.Environment}
     intro hc
     obtain ⟨hc₁, hd₁, hnb₁, hkb₁, hmf₁, hif₁⟩ := ih hc
     obtain ⟨buf, buf', hin⟩ := str_name_intern_local hc₁ call
-    obtain ⟨_, _, _, _, _, _, _, hdecls, _, _, hnb, _, hkb, hmf, hif, _⟩ :=
+    obtain ⟨_, _, _, _, _, _, _, rfl, _, _, hnb, _, hkb, hmf, hif, _⟩ :=
       intern_name_in_frame (by intro eq; cases eq) hin
-    exact ⟨str_name_compact hc₁ call, hdecls.trans hd₁, hnb.trans hnb₁, hkb.trans hkb₁,
+    exact ⟨str_name_compact hc₁ call, hd₁, hnb.trans hnb₁, hkb.trans hkb₁,
       hmf.trans hmf₁, hif.trans hif₁⟩
 
 /-- Decoder name steps with unchanged terms preserve `SingleBaseImage`. -/
@@ -9960,6 +9960,7 @@ theorem register_installed_sim {s s' : parse.Input} {rows : U32 → Option env.D
     ArenasExtend s s' ∧ RepPacked s' rows :=
   RegisterInstalledProof.register_installed_sim_impl hp hcall
 
+section DisplayNameSection
 namespace DisplayNameProof
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
@@ -10806,6 +10807,7 @@ theorem display_name_repM_sim_impl {s s' : parse.Input} {k : Model.KM} {g : RepG
     }, grow⟩
 
 end DisplayNameProof
+end DisplayNameSection
 
 /-- View naming call `display_name`: valid on both `RepM` and `RepMFailed`, may intern display
 prefix names while preserving `RepM`/`RepMFailed` and `ArenasExtend`. -/
@@ -10817,6 +10819,7 @@ theorem display_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧ ArenasExtend s s' :=
   DisplayNameProof.display_name_repM_sim_impl hrep hinv hcall
 
+section ViewDeclarationNameSection
 namespace ViewDeclarationNameProof
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
@@ -12030,8 +12033,8 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
     closureSupport := fun idx₁ ord₁ ord₂ hmod hinc => by
       rw [hmods] at hmod
       rw [viewNameState_includes_eq shape] at hinc
-      obtain ⟨idx₂, hmem, hmod₂⟩ := prior.closureSupport idx₁ ord₁ ord₂ hmod hinc
-      exact ⟨idx₂, hmem, by rwa [hmods]⟩
+      obtain ⟨idx₂, hmod₂, hmem⟩ := prior.closureSupport idx₁ ord₁ ord₂ hmod hinc
+      exact ⟨idx₂, by rwa [hmods], hmem⟩
   }
   · refine ⟨?_, ?_, ?_, ?_⟩
     · intro c disp hget
@@ -12610,6 +12613,7 @@ theorem declaration_name_repM_sim_impl {s s' : parse.Input} {k : Model.KM} {g : 
   exact view_declaration_name_sim_impl hrep hinv hcall
 
 end ViewDeclarationNameProof
+end ViewDeclarationNameSection
 
 /-- View helper V5 (`Input.view_declaration_name` & `replay_declaration_name`): may intern a fresh
 `_leap_copy` name (using `minted_prefix` / `relocate_minted_prefix`) and update `views.minted` /
@@ -20947,6 +20951,7 @@ theorem encoder_term_self_only {enc enc' : parse.artifact.arena.Encoder}
         DenotesTerm enc'.input root (st.inst ownFn deps') :=
   EncoderTermSelfOnlyProof.encoder_term_self_only_impl henc hcall
 
+section WriteBlockEncodesSection
 namespace WriteBlockEncodesProof
 
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Layered.Sim Layered.Check Layered.Session
@@ -21846,6 +21851,7 @@ theorem write_block_encodes_impl
     hDirOut, hPayOut, hDirRead0, hDigest, hBlkLen.symm, hPayRead0, hNoCopy⟩
 
 end WriteBlockEncodesProof
+end WriteBlockEncodesSection
 
 /-- Writer helper W4a (`write_decl_records`, `decls.write_decl`): encodes one declaration `d`
 (denoting `r : Model.Row`) into `w`, preserving `EncoderStateOK` and appending a suffix that
