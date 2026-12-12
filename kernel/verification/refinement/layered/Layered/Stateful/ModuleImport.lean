@@ -923,6 +923,17 @@ private theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     viewsBases := views.symm ▸ h.viewsBases
     localFlatNone := by rw [views]; exact h.localFlatNone
     copyMapsUnpacked := by rw [views]; exact h.copyMapsUnpacked
+    activeIdentity := by simpa only [views] using h.activeIdentity
+    eqCopyInstalled := by
+      intro c disp route den
+      rw [views] at route
+      obtain ⟨_, _, _, nm, _, denOld, _⟩ := h.displayRouting.1 c disp route
+      exact h.eqCopyInstalled c disp route ((denOld.mono grow).functional den ▸ denOld)
+    eqMintedLocal := by
+      intro c disp route den
+      rw [views] at route ⊢
+      obtain ⟨_, _, _, nm, _, denOld, _⟩ := h.displayRouting.2.2.1 c disp route
+      exact h.eqMintedLocal c disp route ((denOld.mono grow).functional den ▸ denOld)
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx

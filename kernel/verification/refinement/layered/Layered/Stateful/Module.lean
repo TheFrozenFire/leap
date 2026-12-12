@@ -775,6 +775,15 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
     FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
   localFlatNone : s.views.«local».flat = none
   copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
+  activeIdentity : ∀ v ord, k.view = some v → s.views.current = some ord →
+    ∃ identity, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+        core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord
+        s.views.identities (UScalar.cast .Usize ord) = .ok identity ∧
+      identity.isSome = (k.nativeNameOf v.module).isSome
+  eqCopyInstalled : ∀ c disp, lookupModU32 s.views.copy_of c = .ok (some disp) →
+    DenotesName s disp `Eq → (rows c).isSome
+  eqMintedLocal : ∀ c disp, lookupModU32 s.views.minted c = .ok (some disp) →
+    DenotesName s disp `Eq → s.views.current.isSome ∧ lookupModU32 s.views.«local» disp = .ok (some c)
 
 /-- Checkpoint mark invariant for module-layer inputs. Saves the checked environment and
 entry invariants along with the packed storage and the view cursors needed to restore an
@@ -1773,7 +1782,7 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
         U32.Insts.Leap_kernelStorageStableHash init.env.decls = .ok 0#usize from
         MapEmpty.len declsEmpty, viewsIdle.ownerLen]
     simp
-  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro idx
     refine ⟨none, ?_, ?_⟩
     · have hraw : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
@@ -1859,6 +1868,14 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
   · exact ⟨hd.namesOK, hd.closuresOK⟩
   · exact hd.localEmpty.1
   · exact ⟨hd.mintedEmpty.1, hd.copyOfEmpty.1⟩
+  · intro v ord hv
+    simp [Model.KM.init] at hv
+  · intro c disp route _
+    rw [hcopyOf c] at route
+    cases Result.ok_injective route
+  · intro c disp route _
+    rw [hminted c] at route
+    cases Result.ok_injective route
 
 /-! ### 5. Entry-point physical invariant of a fresh input -/
 
@@ -2698,6 +2715,12 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
     viewsBases := prior.viewsBases
     localFlatNone := prior.localFlatNone
     copyMapsUnpacked := prior.copyMapsUnpacked
+    activeIdentity := by
+      intro v ord hv active
+      rw [nativeNameOf_ne (hfresh v hv)]
+      exact prior.activeIdentity v ord hv active
+    eqCopyInstalled := prior.eqCopyInstalled
+    eqMintedLocal := prior.eqMintedLocal
   }
 
 
@@ -11403,7 +11426,18 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
       writerDisplay := ?_
       viewsBases := ⟨by rw [sharedEq]; exact namesWF, by rw [sharedEq]; exact closuresWF⟩
       localFlatNone := by rw [sharedEq]; exact localEmpty.1
-      copyMapsUnpacked := ⟨by rw [sharedEq]; exact mintedEmpty.1, by rw [copyOfEq]; exact rep.copyMapsUnpacked.2⟩ }
+      copyMapsUnpacked := ⟨by rw [sharedEq]; exact mintedEmpty.1, by rw [copyOfEq]; exact rep.copyMapsUnpacked.2⟩
+      activeIdentity := by intro v ord view; rw [inactive] at view; cases view
+      eqCopyInstalled := by
+        intro c disp route den
+        exact rep.eqCopyInstalled c disp (by simpa only [copyOfEq] using route)
+          ((nameEq _ _).mp den)
+      eqMintedLocal := by
+        intro c disp route _
+        simp only [sharedEq] at route
+        change lookupU32Key d.minted c = .ok (some disp) at route
+        rw [mintedEmpty.get] at route
+        cases Result.ok_injective route }
   · simpa only [parse.views.Input.native_module_name, nativeEq] using rep.nativesByIdx
   · simpa only [parse.views.Input.native_module_index, nativeIdxEq] using rep.nativesByName
   · simpa only [InstalledArtifactMatches, artifactEq, copyOfEq, nameEq] using rep.artifactsMatch
@@ -13225,6 +13259,14 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     viewsBases := by simpa only [views] using h.viewsBases
     localFlatNone := by simpa only [views] using h.localFlatNone
     copyMapsUnpacked := by simpa only [views] using h.copyMapsUnpacked
+    activeIdentity := by intro v ord view; rw [noView] at view; cases view
+    eqCopyInstalled := by
+      intro c disp route den
+      exact h.eqCopyInstalled c disp (by simpa only [views] using route) (den.mono back)
+    eqMintedLocal := by
+      intro c disp route den
+      rw [views]
+      exact h.eqMintedLocal c disp (by simpa only [views] using route) (den.mono back)
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
@@ -23732,7 +23774,9 @@ private theorem bootstrapDisplayReplay {old out : parse.Input} {k : Model.KM} {g
       ∃ cn dn, DenotesName out c cn ∧ DenotesName out disp dn ∧ ViewNamePlacement dn cn) ∧
     (∀ disp cs, lookupCopiesMap out.views.copies disp = .ok (some cs) →
       ∀ c ∈ cs.val, c.val < arenaLen out.env.names ∧
-        (c = disp ∨ lookupModU32 out.views.copy_of c = .ok (some disp))) := by
+        (c = disp ∨ lookupModU32 out.views.copy_of c = .ok (some disp))) ∧
+    (∀ c disp, lookupModU32 out.views.copy_of c = .ok (some disp) →
+      DenotesName out disp `Eq → (g.rows c).isSome) := by
   have oldRoute : ∀ h d, lookupModU32 out.views.copy_of h = .ok (some d) →
       lookupModU32 old.views.copy_of h = .ok (some d) := by
     intro h d hd
@@ -23750,20 +23794,24 @@ private theorem bootstrapDisplayReplay {old out : parse.Input} {k : Model.KM} {g
     intro c disp route
     obtain ⟨hc, hd, cn, dn, denC, denD, pos⟩ := oldViews.displayRouting.1 c disp (oldRoute c disp route)
     exact ⟨sameNames.symm ▸ hc, sameNames.symm ▸ hd, cn, dn, denC.mono grow, denD.mono grow, pos⟩
-  refine ⟨first, ?_⟩
-  intro d cs got c here
-  obtain ⟨⟨r, mem, named⟩, same | rd⟩ := routing.bucket d c ⟨cs, got, here⟩
-  · subst c
-    obtain ⟨idx, _, group, src, member⟩ := (rowSource r).mp mem
-    obtain ⟨h', d', _, hd', hBound, route⟩ := bootstrapSourceDisplay oldViews src member
-    have eq : d' = d := UScalar.eq_of_val_eq (hd'.symm.trans named)
-    subst d'
-    refine ⟨?_, .inl rfl⟩
-    rw [sameNames]
-    by_cases self : h' = d
-    · exact self ▸ hBound
-    · exact (oldViews.displayRouting.1 h' d (bootstrapNontrivialRoute route self)).2.1
-  · exact ⟨(first c d rd).1, .inr rd⟩
+  refine ⟨first, ?_, ?_⟩
+  · intro d cs got c here
+    obtain ⟨⟨r, mem, named⟩, same | rd⟩ := routing.bucket d c ⟨cs, got, here⟩
+    · subst c
+      obtain ⟨idx, _, group, src, member⟩ := (rowSource r).mp mem
+      obtain ⟨h', d', _, hd', hBound, route⟩ := bootstrapSourceDisplay oldViews src member
+      have eq : d' = d := UScalar.eq_of_val_eq (hd'.symm.trans named)
+      subst d'
+      refine ⟨?_, .inl rfl⟩
+      rw [sameNames]
+      by_cases self : h' = d
+      · exact self ▸ hBound
+      · exact (oldViews.displayRouting.1 h' d (bootstrapNontrivialRoute route self)).2.1
+    · exact ⟨(first c d rd).1, .inr rd⟩
+  · intro c disp route den
+    have old := oldRoute c disp route
+    obtain ⟨_, _, _, nm, _, denOld, _⟩ := oldViews.displayRouting.1 c disp old
+    exact oldViews.eqCopyInstalled c disp old ((denOld.mono grow).functional den ▸ denOld)
 
 private theorem bootstrapQuotientDisplay {old out : parse.Input} {k : Model.KM} {g : RepGhost}
     {keys : List U32} {all : List BootRow} (oldViews : RepViews old k g.rows)
@@ -25103,7 +25151,7 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     registryMatch := ?_
     ownersMatch := ?_
     viewMatch := ?_
-    displayRouting := ⟨displays.1, ?_, ?_, displays.2⟩
+    displayRouting := ⟨displays.1, ?_, ?_, displays.2.1⟩
     quotientDisplay := bootstrapQuotientDisplay rep copies across grow back allDecls
     effectiveForward := ?_
     effectiveBackward := ?_
@@ -25115,6 +25163,12 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
       flatBaseOK_of_flat_none _ registry.closuresFlat registry.closures.order.length⟩
     localFlatNone := inactive.localFlat
     copyMapsUnpacked := ⟨inactive.mintedFlat, copies.routesFlat⟩
+    activeIdentity := by intro v ord view; cases view
+    eqCopyInstalled := displays.2.2
+    eqMintedLocal := by
+      intro c disp route _
+      rw [inactive.mintedEmpty] at route
+      cases Result.ok_injective route
   }
   · intro idx
     change ∃ o, lookupArtifactMap out.views.artifacts idx = .ok o ∧
