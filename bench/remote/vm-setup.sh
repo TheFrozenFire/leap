@@ -76,6 +76,12 @@ for p in lake lean leanc leanchecker leanmake leanpkg; do [ -e $H/.elan/bin/$p ]
 if [ ! -x $H/.cargo/bin/rustup ]; then
   curl -sSf https://sh.rustup.rs | sh -s -- -y -q --default-toolchain 1.100.0 --component llvm-tools --no-modify-path
 fi
+# perf for every installed kernel (bench/window.py's build windows count with it), the running one and those it may boot
+# next (a snapshot made of this disk boots its newest): a kernel Ubuntu's upgrades installed has no tools until they are
+# installed too, after the upgrade's own unfinished installs.
+tools=$(for k in $(ls /boot | sed -n 's/^vmlinuz-//p'); do [ -x /usr/lib/linux-tools/$k/perf ] || echo linux-tools-$k; done)
+[ -z "$tools" ] || { sudo DEBIAN_FRONTEND=noninteractive apt-get -f install -y -qq > /dev/null &&
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $tools > /dev/null; } || true
 # The clone remote-run, probes and sessions push revisions into: one made shallow (the saved snapshot's) takes a push
 # that moves its shallow boundary.
 [ ! -d $H/code/leap/.git ] || git -C $H/code/leap config receive.shallowUpdate true
