@@ -1,4 +1,8 @@
 import Layered
+import Model
+import ModuleTheory
 import TransferProofs
 
-/-! Check that the layered proofs and all transfer equations can be imported together. -/
+/-! Audit the layered proofs, model libraries and transfer equations together. -/
+
+#audit_library_axioms
