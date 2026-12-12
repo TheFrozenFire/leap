@@ -20,14 +20,14 @@ measurements=
 result_dir() {
   case $1 in
     perf-*) echo "performance/files/${1#perf-}" ;;
-    full-pss-*) echo "files/${1#full-pss-}" ;;
+    full-memory-*) echo "files/${1#full-memory-}" ;;
   esac
 }
 if [ "${1:-}" = --performance-base ]; then
   performance_base=$(git -C "$repo" rev-parse --verify "$2^{commit}")
   measurements=$3
   for part in ${measurements//,/ }; do
-    case $part in perf-comppoly|perf-compstark|perf-aeneas|full-pss-comppoly|full-pss-compstark|full-pss-aeneas) ;; *) exit 2 ;; esac
+    case $part in perf-comppoly|perf-compstark|perf-aeneas|full-memory-comppoly|full-memory-compstark|full-memory-aeneas) ;; *) exit 2 ;; esac
   done
   rm -rf "$out/reference" "$out/performance"
   shift 3
@@ -136,7 +136,7 @@ rm -f "$out/lost-parts.txt"
 for spec in "$@"; do
   part=${spec%%:*}
   case $part in
-    full-pss-*) rm -rf "$out/files/${part#full-pss-}" ;;
+    full-memory-*) rm -rf "$out/files/${part#full-memory-}" ;;
   esac
   modules=
   [ "$part" = "$spec" ] || modules=${spec#*:}
@@ -154,7 +154,7 @@ export LEAP_BUILD_LANES=$6
 if ! "$partsh" "$tree" "$out" "$part" ${modules//,/ }; then
   case $part in
     perf-*) rm -rf "$out/performance/files/${part#perf-}" ;;
-    full-pss-*) rm -rf "$out/files/${part#full-pss-}" ;;
+    full-memory-*) rm -rf "$out/files/${part#full-memory-}" ;;
   esac
 fi
 ! grep -rqs 'written by an elaborator with other data types' "$out/$part.log" "$out/$part" || exit 125

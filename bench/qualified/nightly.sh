@@ -13,10 +13,14 @@ mkdir -p "$queue"
 request=$(ls -tr "$queue" | head -1)
 status=0
 if [ -n "$request" ]; then
-  read -r first second third < "$queue/$request" || true
+  read -r first second rest < "$queue/$request" || true
   w=${second:-8}
   extra=()
-  [ "${third:-}" != "--suite-only" ] || extra+=(--suite-only)
+  for tok in $rest; do
+    case $tok in
+      --suite-only|--force-lanes) extra+=("$tok") ;;
+    esac
+  done
   if [ "$first" = headline ]; then
     "$REMOTE_DIR/../qualified/run.sh" --width "$w" "${extra[@]}" headline || status=$?
   else
@@ -28,7 +32,7 @@ else
   [ $(( 10#$(date +%j) % 2 )) = 0 ] || w=16
   "$REMOTE_DIR/../qualified/run.sh" --width "$w" headline || status=$?
 fi
-record=$(ls -td "$HOME"/code/leap-scratch/qualified/*-*/ | head -1)
+record=$(ls -td "$HOME"/code/leap-scratch/qualified/*-*/ "$HOME"/code/leap-scratch/qualified/diagnostics/*-*/ 2> /dev/null | head -1)
 thread_event "$(cat "$R/kernel-audit/infra")" "qualified-$(date +%s)" "$(jq -nc --arg record "$record" --argjson status "$status" \
   --arg score "$(cat "$record/score.md" 2> /dev/null)" '{event: "qualified session ended", record: $record, exit: $status, score: $score}')"
 exit "$status"

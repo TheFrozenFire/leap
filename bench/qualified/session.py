@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""session.py [--width 8|16] [--suite-only] OUT A B: a qualified speed session (plan §9.1) on this VM, which is
-exclusive to it: arms A and B, each `stock` or a leap checkout whose measured build (elab/target/measure) is made,
-compared in balanced rounds (AB, BA, ...) on both yardsticks at width W (8 or 16 cores, equal CPU affinity 0-(W-1) and
-concurrency W for both arms): the verification suite's five full builds (validation's files-P build for a leap arm,
+"""session.py [--width 8|16] [--suite-only] [--force-lanes] OUT A B: a qualified speed session (plan §9.1) on this VM,
+which is exclusive to it: arms A and B, each `stock` or a leap checkout whose measured build (elab/target/measure) is
+made, compared in balanced rounds (AB, BA, ...) on both yardsticks at width W (8 or 16 cores, equal CPU affinity
+0-(W-1) for both arms): the verification suite's five full builds (validation's files-P build for a leap arm,
 stock-wall.py's build of the same modules for stock), from cold and then from warm page cache, and the Mathlib user
 path (a cold build of all of Mathlib as a fresh project's dependency, memory-milestone/run.sh user; omitted with
---suite-only). Each build gets fresh outputs and its cache state, and its window (bench/window.py: wall time from exec
-to exit, user and kernel instructions and cycles of its processes, CPU busy and idle time over the selected CPUs, disk
-reads). Four rounds, AB BA AB BA: two balanced blocks (score.ROUNDS).
-OUT/session.json: width, cpus, the machine (topology, CPU, Boat agent affinity), the inputs (revisions, toolchains,
-shared generation, project manifests and module lists) and every build, kept whether it succeeded or not;
-OUT/score.json and OUT/score.md (score.py) at the end."""
+--suite-only). By default (plain Leap, for release headline and milestone comparisons), Leap runs without forced lane
+counts (`LEAP_BUILD_LANES` unset, no `-j`) and actual effective lanes are recorded on every build. Pass `--force-lanes`
+only for forced-width diagnostic sessions (`LEAP_BUILD_LANES=W` / `-j W`). Each build gets fresh outputs and its cache
+state, and its window (bench/window.py: wall time from exec to exit, user and kernel instructions and cycles of its
+processes, CPU busy and idle time over the selected CPUs, disk reads). Four rounds, AB BA AB BA: two balanced blocks
+(score.ROUNDS).
+OUT/session.json: width, cpus, forcedLanes, the machine (topology, CPU, Boat agent affinity), the inputs (revisions,
+toolchains, shared generation, project manifests and module lists) and every build (with actual `lanes`), kept whether
+it succeeded or not; OUT/score.json and OUT/score.md (score.py) at the end."""
 import hashlib, json, os, platform, shutil, subprocess, sys, time
 from pathlib import Path
 
@@ -19,11 +22,14 @@ repo = here.parent.parent
 args = sys.argv[1:]
 width = int(os.environ.get('BENCH_WIDTH', '8'))
 suite_only = False
+force_lanes = False
 while args and args[0].startswith('--'):
     if args[0] == '--width' and len(args) >= 2:
         width, args = int(args[1]), args[2:]
     elif args[0] == '--suite-only':
         suite_only, args = True, args[1:]
+    elif args[0] == '--force-lanes':
+        force_lanes, args = True, args[1:]
     else:
         sys.exit(f'session.py: unknown option {args[0]}')
 if width not in (8, 16):
@@ -100,10 +106,14 @@ def suite(arm, p, d):
         if r.returncode != 0 or not (d / 'stock-wall.json').exists():
             return [(c, {'ok': False, 'why': f'stock-wall.py exited {r.returncode}'}) for c in ('cold', 'warm')]
         w = json.loads((d / 'stock-wall.json').read_text())
-        return [('cold', {'ok': w['windows'][0]['exit'] == 0, 'window': w['windows'][0]}),
-                ('warm', {'ok': w['warmWindow']['exit'] == 0, 'window': w['warmWindow']})]
-    r = run(Path(arm) / 'bench/validate-part.sh', arm, d, f'files-{p}',
-            env=dict(os.environ, LEAP_BUILD_LANES=str(width), BENCH_WIDTH=str(width), BENCH_CPUS=cpus),
+        return [('cold', {'ok': w['windows'][0]['exit'] == 0, 'lanes': width, 'window': w['windows'][0]}),
+                ('warm', {'ok': w['warmWindow']['exit'] == 0, 'lanes': width, 'window': w['warmWindow']})]
+    env = dict(os.environ)
+    env.pop('LEAP_BUILD_LANES', None)
+    if force_lanes:
+        env['LEAP_BUILD_LANES'] = str(width)
+    env.update(BENCH_WIDTH=str(width), BENCH_CPUS=cpus)
+    r = run(Path(arm) / 'bench/validate-part.sh', arm, d, f'files-{p}', env=env,
             stdout=open(d / 'part.log', 'w'), stderr=subprocess.STDOUT)
     wall = d / f'files/{p}/wall.json'
     if not wall.exists():
@@ -116,8 +126,9 @@ def suite(arm, p, d):
     memory = d / f'files/{p}/memory.json'
     peak = json.loads(memory.read_text()).get('peakCgroup') if memory.exists() else None
     cold = {'ok': w['window']['exit'] == 0 and len(rows) == expected, 'modules': len(rows), 'expected': expected,
-            'built': built, 'peakCgroup': peak, 'window': w['window']}
-    warm = {'ok': bool(w['warmWindow']) and w['warmWindow']['exit'] == 0, 'window': w['warmWindow']}
+            'built': built, 'lanes': w['lanes'], 'peakCgroup': peak, 'window': w['window']}
+    warm = {'ok': bool(w['warmWindow']) and w['warmWindow']['exit'] == 0,
+            'lanes': w['warmLanes'], 'window': w['warmWindow']}
     return [('cold', cold), ('warm', warm)]
 
 
@@ -125,14 +136,17 @@ def mathlib(arm, d):
     """One arm's cold build of all of Mathlib as a fresh project's dependency into D at width W."""
     tree = Path(next(a for a in arms if a != 'stock') if arm == 'stock' else arm)
     side = 'stock' if arm == 'stock' else 'leap'
-    r = run(tree / 'bench/memory-milestone/run.sh', side, 'user', d, cwd=tree,
-            env=dict(os.environ, BENCH_WIDTH=str(width), BENCH_CPUS=cpus),
+    env = dict(os.environ)
+    env.pop('LEAP_BUILD_LANES', None)
+    env.update(BENCH_WIDTH=str(width), BENCH_CPUS=cpus, BENCH_LANES=str(width) if force_lanes else '')
+    r = run(tree / 'bench/memory-milestone/run.sh', side, 'user', d, cwd=tree, env=env,
             stdout=open(f'{d}.log', 'w'), stderr=subprocess.STDOUT)
     res = d / 'result.json'
     if not res.exists():
         return {'ok': False, 'why': f'run.sh exited {r.returncode}'}
     x = json.loads(res.read_text())
-    return {'ok': x['exit'] == 0, 'peakCgroup': x['peakCgroup'], 'peakPss': x['peakPss'], 'window': x['window'],
+    return {'ok': x['exit'] == 0, 'lanes': x['effectiveLanes'], 'peakCgroup': x['peakCgroup'],
+            'peakPss': x['peakPss'], 'window': x['window'],
             'calibrationSeconds': x['calibrationSeconds'], 'stealPercent': x['stealPercent']}
 
 
@@ -159,7 +173,7 @@ def main():
             build_leap(a)
     for p in ('strata', 'veil'):
         run('bash', repo / 'bench/stock-deps.sh', p, stdout=open(out / f'stock-deps-{p}.log', 'w'), stderr=subprocess.STDOUT, check=True)
-    state = {'arms': arms, 'width': width, 'cpus': cpus, 'suiteOnly': suite_only,
+    state = {'arms': arms, 'width': width, 'cpus': cpus, 'suiteOnly': suite_only, 'forcedLanes': force_lanes,
              'machine': machine(), 'inputs': manifest(), 'started': time.time(), 'builds': []}
     units = [('suite', p) for p in PROJECTS] + ([] if suite_only else [('mathlib', 'mathlib')])
     for rounds in range(1, ROUNDS + 1):

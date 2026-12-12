@@ -477,11 +477,13 @@ lean_rt::prim! {
         let new_code = match ctx.visit_code(rt, code_obj.borrow()) {
             Ok(c) => c,
             Err(MonoErr::Bail) => {
+                drop(ctx);
                 core_st.modify(rt, |_| (saved_core, ()))?;
                 return rt.fallback_fn((decl, state_ref, compiler_ctx, compiler_st, core_ctx, core_st, w));
             }
             Err(MonoErr::Trap(t)) => return Err(t),
         };
+        drop(saved_core);
         ctx.overlay.flush(rt, compiler_st, core_st)?;
         let out_decl = if new_code.borrow().same(code_obj.borrow()) {
             decl
@@ -1637,11 +1639,13 @@ lean_rt::prim! {
         let (new_type, new_params, new_val) = match res {
             Ok(v) => v,
             Err(MonoErr::Bail) => {
+                drop(ctx);
                 core_st.modify(rt, |_| (saved_core, ()))?;
                 return rt.fallback_fn((decl, compiler_ctx, compiler_st, core_ctx, core_st, w));
             }
             Err(MonoErr::Trap(t)) => return Err(t),
         };
+        drop(saved_core);
         ctx.overlay.flush(rt, compiler_st, core_st)?;
         let new_sig = Obj::<LcnfSignature>::new(
             sig.borrow().name().to_owned(),
@@ -2441,6 +2445,7 @@ lean_rt::prim! {
         let new_code = match ctx.visit_code(rt, code_obj.borrow()) {
             Ok(c) => c,
             Err(MonoErr::Bail) => {
+                drop(ctx);
                 // Restore core_st.env in case a partial extraction mutated it before bailing.
                 core_st.modify(rt, |st| {
                     let mut m = st.into_mut();
@@ -2451,6 +2456,7 @@ lean_rt::prim! {
             }
             Err(MonoErr::Trap(t)) => return Err(t),
         };
+        drop(saved_env);
         ctx.overlay.flush(rt, compiler_st, core_st)?;
         let mut out_decl = if new_code.borrow().same(code_obj.borrow()) {
             decl

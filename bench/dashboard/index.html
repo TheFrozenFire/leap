@@ -579,7 +579,8 @@ function render() {
     const tr = el('tr', {}, qb);
     const read = x => x && x.median ? `${times(x.median)} (${fmt(x.min, 2)}–${fmt(x.max, 2)}) ${x.verdict}` : `– ${x ? x.verdict : ''}`;
     el('td', {}, tr, fmtTime(Date.parse(r.time)));
-    el('td', {}, tr, `${r.width || 8}c`);
+    const leapLanes = [...new Set(Object.entries(r.lanes || {}).filter(([arm]) => arm !== 'stock').flatMap(([, ls]) => ls))].sort((x, y) => x - y);
+    el('td', {}, tr, `${r.width || 8}c, ${r.legacyForced ? `leap forced to ${r.width || 8} lanes` : `leap ${leapLanes.join('–') || '?'} lanes`}`);
     el('td', {}, tr, r.mode === 'headline' ? `stock ÷ ${r.main.slice(0, 9)}` : `${r.main.slice(0, 9)} ÷ ${r.candidate.slice(0, 9)}`);
     el('td', {}, tr, read(r.suite.cold)); el('td', {}, tr, read(r.suite.warm)); el('td', {}, tr, r.suiteOnly ? '– (suite-only)' : read(r.mathlib));
     el('td', {}, tr, r.dollars == null ? '–' : `$${fmt(r.dollars, 2)}`);
@@ -623,7 +624,7 @@ function render() {
   const mem = document.getElementById('memory-grid'); mem.replaceChildren();
   // All of Mathlib (the milestone's cold 8-lane runs) beside each project's full build (per validation), leap's over
   // stock's on one scale for both measures, by commit time.
-  c = card(mem, 'Peak memory, leap ÷ stock', 'Cold builds on the same machine as stock\'s: all of Mathlib (every cold 8-lane run of main, as in the milestone\'s chart: as a fresh project\'s dependency, dashed as the workspace, dotted the dependency lane\'s daily build) and each project\'s full build in validation. Left the build cgroup\'s peak anonymous memory, right the process tree\'s total Pss at the peak; one scale and one time axis for both, below 1 is leaner.', true);
+  c = card(mem, 'Peak memory, leap ÷ stock', 'Cold builds on the same machine as stock\'s: all of Mathlib (every cold 8-lane run of main, as in the milestone\'s chart: as a fresh project\'s dependency, dashed as the workspace, dotted the dependency lane\'s daily build) and each project\'s full build in validation. Left the build cgroup\'s peak anonymous memory, right the process tree\'s total Pss at the peak (Mathlib\'s runs only: no sampler walks the page tables of a validation build, whose time is measured); one scale and one time axis for both, below 1 is leaner.', true);
   const memoryGrid = el('div', { class: 'grid' }, c);
   const gib = v => v ? `${fmt(v, 2)} GiB` : '–';
   const MEM = [{ key: 'mathlib', name: 'All of Mathlib, as a dependency', color: '--s4' },
@@ -636,14 +637,13 @@ function render() {
       return { ...at({ ...p.r, time: p.r.commitTime || p.r.time }), method: p.method, shape: p.shape, values: { [key]: p[measure] },
         note: { [key]: `${gib(leap / 2 ** 30)} vs ${gib(stock / 2 ** 30)}` } };
     });
-    const [ours, theirs] = measure === 'anon' ? ['peakAnon', 'stockPeakAnon'] : ['peakPss', 'stockPeakPss'];
-    for (const r of DATA.validate) {
+    for (const r of measure === 'anon' ? DATA.validate : []) {
       const values = {}, note = {};
       for (const { key } of PS) {
         const f = r.files[key];
-        if (!f || !f[ours] || !f[theirs]) continue;
-        values[key] = f[ours] / f[theirs];
-        note[key] = `${gib(f[ours])} vs ${gib(f[theirs])}`;
+        if (!f || !f.peakAnon || !f.stockPeakAnon) continue;
+        values[key] = f.peakAnon / f.stockPeakAnon;
+        note[key] = `${gib(f.peakAnon)} vs ${gib(f.stockPeakAnon)}`;
       }
       if (Object.keys(values).length) rows.push({ ...at({ ...r, time: r.commitTime || r.time }), values, note });
     }

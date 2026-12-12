@@ -41,25 +41,36 @@ class DualWidthTest(unittest.TestCase):
         for r in range(1, 5):
             for p in qscore.PROJECTS:
                 for cache in ('cold', 'warm'):
-                    builds.append({'round': r, 'unit': p, 'cache': cache, 'arm': 'stock', 'ok': True,
+                    builds.append({'round': r, 'unit': p, 'cache': cache, 'arm': 'stock', 'ok': True, 'lanes': 16,
                                    'window': {'wallSeconds': 100.0, 'counters': {'instructions:u': {'count': 1000}}}})
-                    builds.append({'round': r, 'unit': p, 'cache': cache, 'arm': 'leap', 'ok': True,
+                    builds.append({'round': r, 'unit': p, 'cache': cache, 'arm': 'leap', 'ok': True, 'lanes': 16,
                                    'window': {'wallSeconds': 19.0, 'counters': {'instructions:u': {'count': 500}}}})
-        s16 = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True, 'builds': builds})
+        s16 = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True,
+                            'forcedLanes': False, 'builds': builds})
         self.assertEqual(s16['width'], 16)
         self.assertEqual(s16['cpus'], '0-15')
         self.assertTrue(s16['suiteOnly'])
+        self.assertFalse(s16['forcedLanes'])
+        self.assertEqual(s16['lanes'], {'stock': [16], 'leap': [16]})
         self.assertTrue(s16['suite']['cold']['complete'])
         self.assertEqual(s16['suite']['cold']['verdict'], 'met')
         self.assertFalse(any(u['unit'] == 'mathlib' for u in s16['units']))
         md = qscore.markdown(s16)
-        self.assertIn('(16 cores, CPUs 0-15)', md)
+        self.assertIn('(16 cores, CPUs 0-15, plain Leap)', md)
+        self.assertIn('| 16/16 |', md)
 
-        # Legacy session without width defaults to 8 cores
+        # A forced-width session is tagged
+        s16f = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True,
+                             'forcedLanes': True, 'builds': builds})
+        self.assertTrue(s16f['forcedLanes'])
+        self.assertIn('(16 cores, CPUs 0-15, forced 16 lanes)', qscore.markdown(s16f))
+
+        # A session from before plain measurement (no width, no forcedLanes) ran forced 8 lanes on 8 cores
         s8 = qscore.score({'arms': ['stock', 'leap'], 'builds': builds})
         self.assertEqual(s8['width'], 8)
         self.assertEqual(s8['cpus'], '0-7')
-        self.assertIn('(8 cores, CPUs 0-7)', qscore.markdown(s8))
+        self.assertTrue(s8['forcedLanes'])
+        self.assertIn('(8 cores, CPUs 0-7, forced 8 lanes)', qscore.markdown(s8))
 
     def test_breadth_score_isolates_stock_by_width_and_rejects_zero_modules(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,7 +121,11 @@ class DualWidthTest(unittest.TestCase):
             try:
                 collect.SCRATCH = Path(tmp)
                 qroot = Path(tmp) / 'qualified'
-                for name, w in [('headline-1211-0216-aaa', None), ('headline-w16-1212-0300-bbb', 16)]:
+                for name, w, forced in [
+                    ('headline-1211-0216-aaa', None, False),
+                    ('headline-w16-1212-0300-bbb', 16, False),
+                    ('headline-w16-forced-1212-0310-ccc', 16, True),
+                ]:
                     d = qroot / name
                     d.mkdir(parents=True)
                     host = {'mode': 'headline', 'main': 'abc123456', 'candidate': '', 'started': '2026-12-12T00:00:00Z'}
@@ -121,6 +136,10 @@ class DualWidthTest(unittest.TestCase):
                         host['width'] = w
                         sc['width'] = w
                         sc['cpus'] = f'0-{w - 1}'
+                    if w is not None:
+                        # A session since plain measurement records forcedLanes and its builds' lanes.
+                        host['forcedLanes'] = sc['forcedLanes'] = forced
+                        sc['lanes'] = {'stock': [w], '/tmp/leap': [w if forced else 8]}
                     (d / 'host.json').write_text(json.dumps(host))
                     (d / 'score.json').write_text(json.dumps(sc))
                 rows = {r['run']: r for r in collect.qualified()}
@@ -128,9 +147,33 @@ class DualWidthTest(unittest.TestCase):
                 self.assertEqual(rows['headline-1211-0216-aaa']['cpus'], '0-7')
                 self.assertEqual(rows['headline-w16-1212-0300-bbb']['width'], 16)
                 self.assertEqual(rows['headline-w16-1212-0300-bbb']['cpus'], '0-15')
+                self.assertNotIn('headline-w16-forced-1212-0310-ccc', rows)
+                self.assertTrue(rows['headline-1211-0216-aaa']['legacyForced'])
+                self.assertFalse(rows['headline-w16-1212-0300-bbb']['legacyForced'])
+                self.assertEqual(rows['headline-w16-1212-0300-bbb']['lanes']['/tmp/leap'], [8])
             finally:
                 collect.SCRATCH = old_scratch
 
+    def test_qualified_score_flags_interfered_builds(self):
+        def win(own, steal, foreign):
+            return {'wallSeconds': 100.0, 'ownSeconds': own, 'counters': {'instructions:u': {'count': 1000}},
+                    'cpus': {'stealSeconds': steal, 'foreignSeconds': foreign}}
+        builds = []
+        for r in range(1, 5):
+            builds.append({'round': r, 'unit': 'aeneas', 'cache': 'cold', 'arm': 'main', 'ok': True,
+                           'window': win(400.0, 30.0 if r == 2 else 1.0, 0.0)})
+            builds.append({'round': r, 'unit': 'aeneas', 'cache': 'cold', 'arm': 'cand', 'ok': True,
+                           'window': win(400.0, 0.0, 40.0 if r == 3 else 2.0)})
+        s = qscore.score({'arms': ['main', 'cand'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True, 'builds': builds})
+        u = next(u for u in s['units'] if u['unit'] == 'aeneas' and u['cache'] == 'cold')
+        self.assertEqual([(x['round'], x['arm']) for x in u['interfered']], [(2, 'main'), (3, 'cand')])
+        md = qscore.markdown(s)
+        self.assertIn('r2 main lost 8% to steal and other processes', md)
+        self.assertIn('r3 cand lost 10% to steal and other processes', md)
+        # Windows from a window.py that records neither are not flagged
+        for b in builds:
+            del b['window']['ownSeconds']
+        self.assertEqual(qscore.score({'arms': ['main', 'cand'], 'builds': builds, 'suiteOnly': True})['units'][0]['interfered'], [])
 
 if __name__ == '__main__':
     unittest.main()

@@ -87,12 +87,10 @@ def files_board(out):
             'geomean': number(speed.get('geomean of stock over ours', {}).get(p, '')),
             'span': number(speed.get('8-core span (G)', {}).get(p, '')),
             'stockSpan': number(speed.get('stock 8-core span (G)', {}).get(p, '')),
-            # RAM: the build cgroup's peak anonymous memory, the headline, and its process tree's peak PSS, the second
-            # check, leap's and stock's; the peak with the page cache read (and that cache) is a diagnostic.
+            # RAM: the build cgroup's peak anonymous memory, leap's and stock's; the peak with the page cache read (and
+            # that cache) is a diagnostic. The timed build's process tree is not walked, so it has no PSS.
             'peakAnon': number(memory.get('leap peak anonymous memory', {}).get(p, '')),
             'stockPeakAnon': number(memory.get('stock lake build peak anonymous memory', {}).get(p, '')),
-            'peakPss': number(memory.get('leap peak PSS', {}).get(p, '')),
-            'stockPeakPss': number(memory.get('stock lake build peak PSS', {}).get(p, '')),
             'peakMemory': number(memory.get('leap peak memory with page cache (diagnostic)', {}).get(p, '')),
             'stockPeakMemory': number(memory.get('stock lake build peak memory with page cache (diagnostic)', {}).get(p, '')),
             'pageCache': number(memory.get('leap page cache at that peak (diagnostic)', {}).get(p, '')),
@@ -167,14 +165,14 @@ def guards(out, sha):
                 modules[m] = [sum(row['instructions'][k] for k in STAGES), stock[m]]
         r = {'modules': modules}
         memory = json.loads(text(d / 'memory.json') or '{}')
-        for key, name in (('peakCgroup', 'peakAnon'), ('peakPss', 'peakPss'), ('peakMemory', 'peakMemory')):
+        for key, name in (('peakCgroup', 'peakAnon'), ('peakMemory', 'peakMemory')):
             if type(memory.get(key)) is int:
                 r[name] = memory[key]
         if (d / 'trace.jsonl').is_file():
             r['span'] = span.span(span.read(d / 'trace.jsonl'))
         stock_memory = json.loads(text(SCRATCH / 'baseline-run/guard-memory' / f'{p}.json') or '{}')
         if sorted(stock_memory.get('targets', [])) == sorted(targets.get(p, ())):
-            for key, name in (('peakCgroup', 'stockPeakAnon'), ('peakPss', 'stockPeakPss'), ('peakMemory', 'stockPeakMemory')):
+            for key, name in (('peakCgroup', 'stockPeakAnon'), ('peakMemory', 'stockPeakMemory')):
                 if key in stock_memory:
                     r[name] = stock_memory[key]
         result[p] = r
@@ -535,12 +533,19 @@ def qualified():
         if not score or not host:
             continue
         s, h = json.loads(score), json.loads(host)
+        # Forced-width diagnostic sessions (qualified/diagnostics) stay out of the release series. A session from before
+        # plain measurement has no forcedLanes: its leap arms ran LEAP_BUILD_LANES at its width, which at 8 cores is the
+        # lane count plain Leap takes there (no such session ran at 16), so it stays, marked.
+        forced = s.get('forcedLanes', h.get('forcedLanes'))
+        if forced:
+            continue
         usage = json.loads(text(d / 'usage.json') or '{}')
         units = {(u['unit'], u['cache']): {k: u.get(k) for k in ('median', 'min', 'max', 'verdict')} for u in s['units']}
         width = int(s.get('width', h.get('width', 8)))
         cpus = s.get('cpus', h.get('cpus', f'0-{width - 1}'))
         yield {'run': d.name, 'time': h['started'], 'mode': h['mode'], 'width': width, 'cpus': cpus,
                'suiteOnly': bool(s.get('suiteOnly', h.get('suiteOnly', False))),
+               'lanes': s.get('lanes'), 'legacyForced': forced is None,
                'main': h['main'], 'candidate': h['candidate'],
                'rounds': s['rounds'], 'threshold': s['threshold'], 'mathlib': units.get(('mathlib', 'cold')),
                'suite': {c: {k: s['suite'][c].get(k) for k in ('median', 'min', 'max', 'verdict', 'complete')} for c in ('cold', 'warm')},
