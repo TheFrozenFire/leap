@@ -490,7 +490,9 @@ theorem stage_world_agrees (hmid : Mid s stage cur checks) (hhost : Hosts P ν (
     WorldAgreesC (stageWorld cur) g (footprintOf stage) (logicalOf P ν fe stage priv)
 ```
 
-For the session block proof, `sp` contains the spellings with logical rows at S0 (§2.9). Fix it before installing any row of the block.
+Fix the same `sp` for both callers at S0, before installing any row of the block (§§1.8, 2.9). Each spelling in `sp` belongs to `Model.fixedNames` and resolves to a handle satisfying `Declared` at entry, which includes visibility. Apply `ν.fixed` to those names. For a gadget or `And` used through a row reference, follow the reference to the renamed row. The host may rename any of these five names.
+
+For `stage_world_agrees`, prove that each logged derivation transfers to a world restricted to the predecessor cone and the public and private heads available at that stage. Use the footprint argument of §2.9 to justify the restriction. `WorldAgreesC.spellingsAgree` ranges over all 25 entries of `fixedSpellings`, including the five names outside `Model.fixedNames`. If a resolved handle is outside the restriction, both its declaration in the restricted world and its logical support must be absent. Follow the case split in `HostBridge.worldAgreesC_of_hosts` and account separately for the stage heads.
 
 ### 2.6 Unsafe blocks
 
