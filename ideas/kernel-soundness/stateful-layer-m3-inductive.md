@@ -122,36 +122,46 @@ Every installation site of `Identity::Inductive` (`inductive.rs:1453, 3832, 3856
 
 ### 1.4 Package store and verdict lifecycle (`take_package_store`, `stage_store`, `return_package_verdicts`)
 
-*Code:* `parse.rs:2684-2710`, `inductive.rs:762-773`, `nbe.rs:835-882`.
+*Code:* `parse.rs:2691-2719`, `inductive.rs:762-773`, `nbe.rs:878-885`.
 
 ```lean
-/-- `take_package_store` builds a fresh `Store` with `StorePhysOK` and `HolderOK`, growing arenas
-at most monotonically (`native::record` rewinds its schema terms) and preserving `Rep` apart from
-temporarily moving out `package_verdicts`. -/
-theorem take_package_store_spec
-    {s s₁ : parse.Input} {st : nbe.Store} {k : K} {g : RepGhost} {ctr : Nat}
-    (hrep : Rep s k g ctr)
-    (hrun : parse.Input.take_package_store s = Result.ok (st, s₁)) :
-    ArenasExtend s s₁ ∧ s₁.env = s.env ∧
-    StorePhysOK st s₁.t.scope.nodes s₁.env.names ∧
-    HolderOK s₁.t s₁.env st.verdict_known st.native ∧
-    Rep { s₁ with package_verdicts := s.package_verdicts } k g ctr
+/-- At the front of a returning generated block check, the package-store subrun supplies its
+recorder's postcondition and the holder at the exact store passed to the block checker. -/
+theorem check_block_recorded_holderP
+    (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
+    (envOK : EnvOK inp.t inp.env inp.context rows) (cached : CachedContextOK inp)
+    (closed : DeclsClosed inp.t inp.env)
+    (package : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
+    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : let body := Twin.Body.Kernel.inductive.check_block inp inds ctors header recursors
+      body.eval body.entry q = .ok ((result, out), rest)) :
+    ∃ store recorded cursor,
+      (let body := Twin.Body.Kernel.parse.Input.take_package_store inp
+       body.eval body.entry q = .ok ((store, recorded), cursor)) ∧
+      AllReplies (LegalReply pureClosures owner) cursor ∧
+      recorded.env = inp.env ∧ recorded.context = inp.context ∧ recorded.generations = inp.generations ∧
+      store.verdict_known = inp.context.known ∧
+      NativeRecordPost inp.t recorded.t inp.env inp.context rows store.native ∧
+      HolderOK recorded.t inp.env store.verdict_known store.native
 
-/-- `stage_store` preserves `StorePhysOK` and `HolderOK` across every intra-block checker stage,
-resetting values/verdicts whenever `context.known()` changes and merging `base_verdicts` when
-`known` matches. -/
+/-- `stage_store` preserves `StorePhysOK` and `HolderOK` across every intra-block checker stage.
+A generation change clears the cached values and keeps the native verdicts; a known-key mismatch
+then clears the native verdicts; when the key matches `base_verdicts`, its entries are merged. -/
 theorem stage_store_spec
-    {s : parse.Input} {st st' : nbe.Store} {ctx : synthetic.Context}
-    (hphys : StorePhysOK st s.t.scope.nodes s.env.names)
+    {s : parse.Input} {st st' stRem : nbe.Store} {ctx : synthetic.Context}
+    (hphys : StorePhysOK st s.t.scope s.env.names)
     (hhold : HolderOK s.t s.env st.verdict_known st.native)
     (hbase : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2)
-    (hrun : parse.Input.stage_store s st ctx = Result.ok (st', _)) :
-    StorePhysOK st' s.t.scope.nodes s.env.names ∧
+    (hcall : parse.Input.stage_store s st ctx = .ok (st', stRem)) :
+    StorePhysOK st' s.t.scope s.env.names ∧
     HolderOK s.t s.env st'.verdict_known st'.native ∧
     st'.verdict_known = ctx.known
 ```
 
-*Proof sketch:* `take_package_store` (`parse.rs:2695-2706`) moves `s.package_verdicts` into `Store::with_verdicts` (which has empty value/env/memo tables, hence `StorePhysOK` trivially, and `HolderOK` from `RepCaches.packageHolder`), runs `stage_store` at `s.context()`, and runs `native::record` (`:2704`) over `visible_operations()`. Each `native::verify` call uses M2's `native_authorized_phys_frame` (`stateful-layer-frame.md` §3 step 6: preserves `TermsPhysOK`/`TermNamesIn` and rewinds `t` to its pre-verify checkpoint) and extends `HolderOK` by `VerdictProvenance` (with M1b's `native_row_sound` supplying the calculus equations when `nbe::Engine` later consumes a verdict). Inside `check_block_with_store`, no `Checker` method writes `store.native` or `store.verdict_known` (confirmed by exhaustive grep across `kernel/src` at `fd7185ea7f`), so `HolderOK` is preserved monotonically under arena growth and environment extension across every stage, and reset to empty whenever `context.known()` changes (`nbe.rs:849-851`). At exit of `check_block` (`inductive.rs:771`), `return_package_verdicts` (`parse.rs:2708-2710`) stores `checks.into_verdicts()` into `s.package_verdicts`, directly re-establishing `RepCaches.packageHolder` on `Ok` (and needing no invariant on `Err`, since `package_verdicts` is absent from `RepFailed`).
+**Open: S0 on the generated run.** A positive native verdict is witnessed by a generated verifier run (`NativeMatch.run`, [host-native-refinement.md](host-native-refinement.md)), so a source equation for `take_package_store` cannot supply the `HolderOK` of `BlockFrontOut`. `block_stage_front` and its callers take the source equation and must take the generated `check_block` run from the real caller instead. Split that run once with `body_bind_ok`, keeping both sides: apply `take_package_store_frameP` to the first, as `check_block_recorded_holderP` does, and continue the block with the second, the `check_block_with_store` run at the recorded store and the remaining cursor. The source equation is not kept beside it as an independent assumption. The remaining physical frame of the package store is a separate obligation.
+
+*Proof sketch:* `take_package_store` (`parse.rs:2702-2717`) moves `s.package_verdicts` into `Store::with_verdicts` (which has empty value/env/memo tables, hence `StorePhysOK` trivially, and `HolderOK` from `RepCaches.packageHolder`), runs `stage_store` at `s.context()`, and runs `native::record` (`:2711`) over `visible_operations()`. Its postcondition is `NativeRecordPost` with the holder at the recorded store (`check_block_recorded_holderP`; the verifier steps are in [host-native-refinement.md](host-native-refinement.md)). Inside `check_block_with_store`, no `Checker` method writes `store.native` or `store.verdict_known` (confirmed by exhaustive grep across `kernel/src` at `fd7185ea7f`), so `HolderOK` is preserved monotonically under arena growth and environment extension across every stage, and reset to empty whenever `context.known()` changes (`nbe.rs:849-851`). At exit of `check_block` (`inductive.rs:771`), `return_package_verdicts` (`parse.rs:2715-2717`) stores `checks.into_verdicts()` into `s.package_verdicts`, directly re-establishing `RepCaches.packageHolder` on `Ok` (and needing no invariant on `Err`, since `package_verdicts` is absent from `RepFailed`).
 
 *Consequence for `check_all_restored` and `check_computation_rules`:* Because `Checker` never writes native verdicts and `BlockEv` does not read their outputs (§2), both `check_all_restored` (`inductive.rs:3893`) and `check_computation_rules` (`:1978`) need **only** M2's pure physical `Engine`/`Checker` frame lemma (preserving `TermsPhysOK`, `TermNamesIn`, `ArenasExtend`, `StorePhysOK`, and leaving `env` and `store.native`/`verdict_known` unchanged) on both `Ok` and `Err`.
 
@@ -217,6 +227,36 @@ Chaining these local preservation facts along `add_typed` → `check_block` → 
 
 ---
 
+### 1.7 Run premises on the block route
+
+Two inventories record what a body's generated run can be related to. The transfer inventory (`scripts/transfer_inventory.py`, row T) covers the transfer sites, page reads and the exclusive `Arc` borrow, and lists which bodies have a source equation recovered from their runs. The other-site report (`scripts/other_site_contracts.py`) lists every other site a body reaches through its callees, with the transfer sites subtracted. A body absent from the other-site report reaches no *other* site; it may still reach a transfer site. On the inductive arm `declare` and `declare_inner` reach `cancelNever`, `cancelPoll`, `limitsDeclaring` and `mapCapacity`; `add_typed`, `check_block`, `take_package_store` and `check_block_with_store` reach the same except `limitsDeclaring`. A run on a nonempty consumed prefix need not contain a poll; where it does, agreement with the source call cannot be derived from legality alone: the simple host allows any `(false, t')` reply to a poll and an unrestricted `cancelNever` reply, while the source `CancelToken.poll` binds the axiomatic `AtomicBoolAlign1U8.load` (`generated/Kernel/FunsExternal.lean`, `Statement/PureHost.lean`). A statement over the source equation of such a body has no producer on the route.
+
+**The producer rule.** A statement kept in source form names its producer at the actual call: a proved empty consumed prefix on the actual branch; a row T transfer recovering the source equation under the actual premises (transfer inventory); or, for the other sites, a `_src` theorem listed in `other_site_contracts.toml` that gives the source result from the run by agreement proved under the row T premises or by a checked normalization preserving the required postcondition (as `validate_plain_src` and the budget normalization of `Checker.new` do). A statement with none of these is stated over the run. Recoverability is checked at the call, not by the body's name: a transfer or a mapped site may cover only one branch, and a call that never polls may still read a capacity or choose an `Arc` writeback. The transfers and simulations named below are obligations unless a proof is cited.
+
+**The run form.** Internally a statement quantifies `owner`, `q` and `rest`, takes `AllReplies (LegalReply pureClosures owner) q` and the generated run `let body := Twin.Body.Kernel.<f> args; body.eval body.entry q = .ok ((result, out), rest)`, and concludes on every returned result where a frame is needed, refusal and cancellation included. Each bind of the run is split once with `body_bind_ok`, keeping both sides; `body_prefix` and `allReplies_suffix` give the prefix's run and the continuation's legal cursor, and the continuation receives the same owner, the returned state and the remaining cursor. The entry statements take `SimpleReplies.allLegal`; `BodyRun … used rest` with `SimpleReplies` stays at the boundaries whose reply state is correlated (pool, file and draw effects). Where only `used` is legal, the run is truncated before an internal statement is applied. A statement in run form never concludes the source equation.
+
+**Polling bodies (open).** For a body that reaches `cancelPoll`, the accepting conclusions are to come from the run as follows: a proved simulation from a run whose polls all answered `false` to the false-poll interpretation of the body, equal modulo the token and preserving the budget's remaining count, `reached`, the probe state, `aborted`, the stores and every observable output. The false-poll interpretation is the extracted source function, with `core.sync.atomic.AtomicBoolAlign1U8.load` a sealed proof device of value `ok false`, as `Arc.get_mut` is (`load.source`, the opaque `load.sealed`, `load.eq_source`). Only the load is sealed: `CancelToken.poll` stays pinned to the relaxed load and the unchanged token (with its negative control), and the fine `atomicBoolLoad` read and the unrestricted simple `cancelPoll` are unchanged, so every runtime poll still reads the host site with any reply. The source theorems about polling functions are then theorems about the false-poll interpretation, and the simulation is the bridge to them; it relates arbitrary false-reply token writebacks and the `cancelNever` reply to the source up to the token, and discharges the other sites separately. The reclassification removes the load from the library axioms and adds none; it is accepted only with the exact external reclassification, the generated core and arm checks and the claim dependency checks, source-indexed claims included, since removing an axiom alone does not show the trusted statement unchanged. If isolation fails, the interpretation is the generated run on a cursor whose polls all answer `false`, and the polling statements and the evaluator theorems under them are proved over runs. No axiom on the load and no restriction of the host is added, and a source proof is reused only through a proved bridge to its premises. On the inductive path the checker engines start from `Engine::new` through `Checker::new`, `with_safety` and `continuing` (`check.rs`, `nbe.rs`): recorded native verdicts, `wanted = None`, an unlimited budget, `probe = None` (each new probe gets `PROBE_BUDGET`), `aborted = false`; `Checker::infer` and `whnf` propagate refusals without `finish`. This is the starting invariant, separate from the on-demand retry of the worker. The simulation is scoped to the M3 paths where its side conditions are proved. `aborted = false` holds on entry to the two probe recoveries (`native_arithmetic`, `probe_spines`), which act only when `aborted` is set. Once a heartbeat is cancelled, its failure propagates to the return of this M3 invocation with no return to ordinary evaluation and no further heartbeat; cleanup, diagnostics and moving the failure out of its slot are allowed. This needs the handlers that recover other errors to let this one through: `signature` returns when `aborted` or `budget.spent()` holds, and `spent` holds because `reached` is set; `check_telescope` returns on an `Unsupported` error. The stored failure stays `Error(Unsupported …)` meanwhile: the binder wrappers rewrite only diagnostic failures, and `take_error_if_msg` takes only the "type expected" error. No forward step may run after the cancelled heartbeat, because `Budget::beat` polls again on a later heartbeat and succeeds on a false reply while heartbeats remain. No retry runs: `check_typed` re-runs for a diagnostic only on errors other than `Unsupported`, and the outer retry of `check::check_declaration` depends on `wanted` even on `Unsupported`, which the native path sets before the heartbeat. A true poll sets `reached` and is otherwise kept as a refusal on the run, with the frames of both verdicts. The evaluator's mutual group (`eval`, `whnf`, `quote`, the `Checker` methods the stages call) has one induction over its runs, instantiated with the semantic, the physical and the name specifications; the name statements of §2.9 are an instance of it.
+
+**The inductive arm, from the real caller.** "No other site" means absent from the other-site report; such a body may still reach a transfer site and then needs a row T transfer under the actual premises or a run statement. Every body on these paths that the table does not list follows the same rule, among them `Signature.into_decl` for the formers and the constructors before `block_header`, and the post-restore `inductive.dependencies.check`, `inductive.declare`, `install_rules` and `package_error`; the transfer inventory lists these as missing, and the transfer obligations report body frames for `check_block_literals` and `block_header`.
+
+| Step | Body | Other sites reached | Form of the M3 statement |
+|---|---|---|---|
+| Entry | `declare`, `declare_inner` | poll, `cancelNever`, `limitsDeclaring`, capacity | run |
+| Entry | `add_typed`, `add_typed_loop0` | poll, `cancelNever`, capacity | run; split at `block_header`, `ordered_ctors` and `check_block` |
+| Entry | `block_header`, `ordered_ctors` | no other site | `block_header`: row T transfer (missing) or run; `ordered_ctors` is in neither list: a proved empty consumed prefix where established |
+| Block | `check_block` | poll, `cancelNever`, capacity | run; one split at `take_package_store` (`take_package_store_frameP`, §1.4), the continuation is `check_block_with_store` then `return_package_verdicts` |
+| S0 | `check_block_closed`, `check_block_literals`, `reserve_names`, `check_ind_metadata`, `check_ctor_params`, `reject_block_nested_names`, `reserved_recursor_names`, `check_recursor_names` | no other site | row T transfer (missing) or run; `check_ind_metadata` is in neither list: a proved empty consumed prefix where established |
+| S1 | `may_have_nested` | no other site | row T transfer (missing) or run |
+| Flat S2–S6 | `generate_inner`, `generate`, `check_recursor_rules`, `check_computation_rules` | poll, `cancelNever` | run, by the polling-body argument |
+| Flat S2–S6 | `check_type_formers`, `check_ctors`, `eliminates_only_into_prop`, `recursor_declarations` | poll | run, by the polling-body argument |
+| Flat S3 | `declare_checked_inductives` | no other site | row T transfer (missing) or run |
+| Nested N1–N6 | `generate_nested`, `Nested.new`, `generate_auxiliary`, `check_zero_rank`, `check_original_ctors`, `check_occurrences`, `check_all_restored` | poll, `cancelNever` (`generate_nested`, `check_zero_rank`: capacity) | run, by the polling-body argument |
+| Nested | `Nested.replace_ctors`, `restore_recursors` | `cancelNever` | source with a `_src` transfer covering the branches used, or run |
+| Nested | `Nested.group_order`, `Nested.recursor_names`, `declare_inductives`, `declare_constructors` | no other site | row T transfer (missing) or run |
+| Saved declarations | `with_saved_decls` (`generate_nested`'s closure) | poll, `cancelNever` | run; the `Arc::get_mut` reply and writeback of `save_decls` stay in the continuation, and the restore on acceptance and the discard on refusal are split off it (§1.5) |
+| S7 | `install_inductive_metadata` | no other site | row T transfer (missing) or run |
+| S7 | `validate_all`: the whole loop, `check_dependencies` on the type and every rule right-hand side, then `builtins.validate` | `cancelNever` | run over the whole loop, both Rust verdicts, unless a `validate_all_src` covering every branch is proved; `check_dependencies` needs a row T transfer (missing) or its run; the plain and axiom replays of `builtins.validate` cover specific branches, and the remaining reserved signatures need the frame on the run or an extended budget normalization under the layout premises |
+
 ## 2. Inductive block simulation (`inductive.rs`)
 
 Kernel lines are at `fd7185ea7f`. *Read* in full for this section: `inductive.rs:205-272, 337-676, 677-1055, 1197-1475, 1488-1768, 2265-2288, 2366-2461, 2488-2516, 3570-3613, 3648-3898`; `check.rs:165-222, 243-262, 318-470`. The bodies of `group_order`, `check_zero_rank_inner`, `restore_recursors`, `add_auxiliary`, `check_occurrences`, `check_original_ctors` and of the recursor generator below `recursor_declarations` are cited by line range and described from [stateful-layer-m1c.md](stateful-layer-m1c.md) §2 and §2.1.
@@ -260,7 +300,7 @@ Each row is one high-level lemma: the stage returned `Ok`, so the listed clauses
 
 | # | Stage (`inductive.rs`) | Clauses of `BlockLayoutPos` | Fields of `BlockEv` | Quarry |
 |---|---|---|---|---|
-| S0 | front: `check_block_closed`, `check_block_literals`, `reserve_names`, `check_ind_metadata`, `check_ctor_params` with `uniform`, `reject_block_nested_names`, `check_recursor_names` (`:788-799`) | clause 1 header (safety, shared universe parameters), freshness of the submitted and primary recursor names up to the anonymous name (through `taken`), `UniformOccsOK`, closedness of the submitted trees | `universes_nodup`, `primNames_nodup` | `CheckBlock.lean` (`check_block_front_generated`), `Uniform.lean` |
+| S0 | front: `check_block_closed`, `check_block_literals`, `reserve_names`, `check_ind_metadata`, `check_ctor_params` with `uniform`, `reject_block_nested_names`, `check_recursor_names` (`:788-799`) | clause 1 header (safety, shared universe parameters), freshness of the submitted and primary recursor names up to the anonymous name (through `taken`), `UniformOccsOK`, closedness of the submitted trees | `universes_nodup`, `primNames_nodup` | `Stateful/Inductive.lean` (`block_stage_front`, open on the generated run, §1.4), `Uniform.lean` |
 | S1 | routing: `may_have_nested` (`:3648-3752`) | flat route: `ReplaceQueueAt` at `registry = []` for a catalogue of the same seeds (2.3), the catalogue from S4's `BlockSeedRefs` through `block_catalogue`; `GroupOrderOK` and `ZeroCheckNestedOK` are then vacuous | none | new |
 | S2 | formers: `check_type_formers`, `check_ctor_param_domains` (`:1209-1219, 1391-1417`) | `arity`, `former` at the primaries; `indexLevels` | `fe : FormerEv` with `np_eq`, `dims_idx`, `FormerReadsT` | `TypeFormers.lean` |
 | S3 | `has_recursive_ctor`, `declare_checked_inductives` (`:1250-1251`) | the `recursive` clause; the former rows' position and provisional kind | none | `GenerateInnerOk.lean` (`generate_phase2`) |
