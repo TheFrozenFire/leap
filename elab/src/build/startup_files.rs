@@ -5,9 +5,15 @@
 //! At the end of its startup the build lists the read-only file mappings of its process and of the processes it
 //! started (the kernel worker), by file and range, in the leap cache (`startup-files/KEY`, KEY of the executable, the
 //! build's inputs and toolchain). The next build with that key reads those ranges at its start, in 8 MiB pieces on
-//! parallel threads, before it maps any of them. A file whose size changed since is skipped.
+//! parallel threads, before it maps any of them. A file whose size changed since is skipped. A list no build has
+//! written for [`KEEP`] is removed.
+
+#![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
+
+/// How long a list no build rewrites is kept.
+const KEEP: std::time::Duration = std::time::Duration::from_secs(14 * 24 * 3600);
 
 /// A mapped file and its ranges, as `(offset, length)`, merged and in file order.
 struct Mapped {
@@ -51,6 +57,22 @@ fn collect(pid: u32, out: &mut std::collections::BTreeMap<PathBuf, Vec<(u64, u64
     }
 }
 
+/// `ranges` of a file of `size` bytes, as `(offset, length)`, cut at its end and merged where they overlap or touch,
+/// in file order.
+fn merge(ranges: &mut [(u64, u64)], size: u64) -> Vec<(u64, u64)> {
+    ranges.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for &(off, len) in ranges.iter() {
+        let end = (off + len).min(size);
+        if off >= end { continue; }
+        match merged.last_mut() {
+            Some(last) if off <= last.0 + last.1 => last.1 = last.1.max(end - last.0),
+            _ => merged.push((off, end - off)),
+        }
+    }
+    merged
+}
+
 /// Record the files this process and the processes it started map now, for the next build of `inputs`.
 pub(super) fn record(inputs: &super::Inputs) {
     let mut by_path = std::collections::BTreeMap::new();
@@ -59,22 +81,19 @@ pub(super) fn record(inputs: &super::Inputs) {
     for (path, mut ranges) in by_path {
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         let size = meta.len();
-        ranges.sort_unstable();
-        let mut merged: Vec<(u64, u64)> = Vec::new();
-        for (off, len) in ranges {
-            let end = (off + len).min(size);
-            if off >= end { continue; }
-            match merged.last_mut() {
-                Some(last) if off <= last.0 + last.1 => last.1 = last.1.max(end - last.0),
-                _ => merged.push((off, end - off)),
-            }
-        }
-        for (off, len) in merged {
+        for (off, len) in merge(&mut ranges, size) {
             text.push_str(&format!("{}\t{size}\t{off}\t{len}\n", path.display()));
         }
     }
     let file = list_path(inputs);
-    let _ = std::fs::create_dir_all(file.parent().expect("the lists' directory"));
+    let dir = file.parent().expect("the lists' directory");
+    let _ = std::fs::create_dir_all(dir);
+    let now = std::time::SystemTime::now();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > KEEP)) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
     let tmp = file.with_extension(format!("tmp{}", std::process::id()));
     if std::fs::write(&tmp, text).is_ok() {
         let _ = std::fs::rename(&tmp, &file);
@@ -123,4 +142,13 @@ pub(super) fn prefetch(inputs: &super::Inputs) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn merge_cuts_at_the_end_and_joins_overlapping_and_touching_ranges() {
+        let mut ranges = vec![(8192, 4096), (0, 4096), (4096, 2048), (20000, 100), (30000, 4096), (40000, 10)];
+        assert_eq!(super::merge(&mut ranges, 32000), vec![(0, 6144), (8192, 4096), (20000, 100), (30000, 2000)]);
+    }
 }
