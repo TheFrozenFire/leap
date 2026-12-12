@@ -91,3 +91,23 @@ set_option maxHeartbeats 600000 in
 derive_transfer_source Leap.Host.Transfer.StdModel.find.i205454776_src
   from Leap.Host.Twin.Body.StdModel.find.i205454776.LeapRefinement.Host.Twin.Bodies.L022_0
   with "1.0.0.0.0" "1.0.0.1.0" "1.0.0.2.0" "1.0.0.4.0" "1.0.0.5.0" "1.0.1.0.0"
+
+set_option maxHeartbeats 600000 in
+derive_transfer_source Leap.Host.Transfer.inductive.params_within_loop_src
+  from Leap.Host.Twin.Body.Kernel.inductive.params_within_loop
+  with "2.0.0.0" "2.0.1.0" "2.0.2.0" "2.1.0.0"
+
+set_option maxHeartbeats 600000 in
+derive_transfer_source Leap.Host.Transfer.inductive.params_within_src
+  from Leap.Host.Twin.Body.Kernel.inductive.params_within
+  with "0.0.0.0" "0.0.1.0" "0.0.2.0" "0.1.0.0"
+
+set_option maxHeartbeats 600000 in
+derive_transfer_source Leap.Host.Transfer.inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool.call_mut_src
+  from Leap.Host.Twin.Body.Kernel.inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool.call_mut
+  with "0.0.0.0.0" "0.0.0.1.0" "0.0.0.2.0" "0.0.1.0.0"
+
+set_option maxHeartbeats 600000 in
+derive_transfer_source Leap.Host.Transfer.StdModel.any.i2557791095_src
+  from Leap.Host.Twin.Body.StdModel.any.i2557791095.LeapRefinement.Host.Twin.Bodies.L015_0
+  with "1.0.0.0.0" "1.0.0.1.0" "1.0.0.2.0" "1.0.1.0.0"
