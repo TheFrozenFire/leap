@@ -46,7 +46,8 @@ BASE_WRITE_BOOTSTRAP = """pub fn write_bootstrap(destination: &Path) -> io::Resu
 }"""
 
 
-def crate(write_staged=BASE_WRITE_STAGED, write_bootstrap=BASE_WRITE_BOOTSTRAP, extra="", static_decl="static STAGING_LOCK: Mutex<()> = Mutex::new(());"):
+def crate(write_staged=BASE_WRITE_STAGED, write_bootstrap=BASE_WRITE_BOOTSTRAP, extra="",
+          static_decl="static STAGING_LOCK: Mutex<()> = Mutex::new(());"):
     return f"""pub mod storage {{
     pub mod page_cache {{
         pub fn unlock<T>(guard: std::sync::MutexGuard<'_, T>) {{ drop(guard); }}
@@ -129,7 +130,6 @@ def main():
         (work / "src").mkdir()
         (work / "Cargo.toml").write_text(CARGO)
         base = compile_(work, crate())
-        # Pin the control crate's own STAGING_LOCK and write_bootstrap lexemes
         translated = json.load(open(base))["translated"]
         files = {f["id"]: f for f in translated["files"]}
         pins = []
@@ -143,20 +143,60 @@ def main():
         if len(pins) != 2 or check(base) is not None:
             raise SystemExit(f"the control's base crate failed: {check(base)}")
 
-        swapped_ws = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
+        # Controls for every finding:
+        swapped_tuple_panic = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
     let (staged, file) = Staged::create(destination)?;
     let writer = BufWriter::with_capacity(1 << 22, file);
-    let _holder = (writer, staged);
+    let _holder = (staged, writer);
     let _ = destination.exists();
-    panic!("force unwind drop of tuple with wrong field order")
+    panic!("force unwind drop of tuple with Staged before BufWriter")
 }"""
-        swapped_ws_explicit = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
+        projected_drop_ws = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
+    let mut pair = Staged::create(destination)?;
+    let _moved_file = pair.1;
+    let writer = BufWriter::with_capacity(1 << 22, _moved_file);
+    let _ = destination.exists();
+    drop(pair.0);
+    drop(writer);
+    Err(io::Error::other("unreachable"))
+}"""
+        swapped_ws_unwind = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
     use std::io::Write;
     let (staged, file) = Staged::create(destination)?;
     let mut _file_first = BufWriter::with_capacity(1 << 22, file);
     let _staged_second = staged;
     let _ = _file_first.flush();
     Ok(_staged_second)
+}"""
+        split_prefix_unwind = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
+    use std::io::Write;
+    let (staged, file) = Staged::create(destination)?;
+    let mut writer = BufWriter::with_capacity(1 << 22, file);
+    { let _drop_staged_early = staged; }
+    let _ = writer.flush();
+    Err(io::Error::other("unreachable"))
+}"""
+        loop_cross_iter = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
+    let mut i = 0u32;
+    let mut held_file: Option<BufWriter<File>> = None;
+    loop {
+        if i == 0 {
+            let (staged, file) = Staged::create(destination)?;
+            held_file = Some(BufWriter::with_capacity(1 << 22, file));
+            drop(staged);
+        } else {
+            let _ = held_file.take();
+            break;
+        }
+        i += 1;
+    }
+    Err(io::Error::other("done"))
+}"""
+        unlock_before_rename = """pub fn write_bootstrap(destination: &Path) -> io::Result<()> {
+    let guard = STAGING_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let staged = write_staged(destination)?;
+    crate::storage::page_cache::unlock(guard);
+    staged.rename(destination)
 }"""
         swapped_wb_order = """pub fn write_bootstrap(destination: &Path) -> io::Result<()> {
     let staged = write_staged(destination)?;
@@ -177,19 +217,43 @@ def main():
 
         changes = [
             ("a second Mutex::new(())", crate(extra="pub fn rogue() -> Mutex<()> { Mutex::new(()) }"),
-             "calls Mutex::new at unit or type-variable payload"),
+             "mentions Mutex<()> or Mutex<TypeVar>"),
+            ("Mutex::<()>::default()", crate(extra="pub fn rogue_def() -> Mutex<()> { Mutex::default() }"),
+             "mentions Mutex<()> or Mutex<TypeVar>"),
+            ("Mutex::from(())", crate(extra="pub fn rogue_from() -> Mutex<()> { Mutex::from(()) }"),
+             "mentions Mutex<()> or Mutex<TypeVar>"),
             ("a generic Mutex::new<T>", crate(extra="pub fn make_mutex<T>(x: T) -> Mutex<T> { Mutex::new(x) }"),
-             "calls Mutex::new at unit or type-variable payload"),
-            ("a rogue OpenOptions::open outside Staged::create",
-             crate(extra="pub fn rogue_open(p: &Path) -> io::Result<File> { OpenOptions::new().write(true).open(p) }"),
-             "calls file site std::fs::{impl}::open outside allowed"),
-            ("swapped unwind drop order in write_staged (Staged dropped before BufWriter)",
-             crate(write_staged=swapped_ws_explicit),
-             "drops Staged before BufOrFile"),
+             "mentions Mutex<()> or Mutex<TypeVar>"),
+            ("a struct field holding Mutex<()>", crate(extra="pub struct RogueHolder { pub m: Mutex<()> }"),
+             "has a field owning/referencing Mutex<()> or Mutex<TypeVar>"),
+            ("locking STAGING_LOCK outside write_bootstrap",
+             crate(extra="pub fn rogue_lock() { let _g = STAGING_LOCK.lock(); }"),
+             "mentions Mutex<()> or Mutex<TypeVar>"),
+            ("a rogue std::fs::read outside ALLOWED_STD_FS",
+             crate(extra="pub fn rogue_read(p: &Path) -> io::Result<Vec<u8>> { fs::read(p) }"),
+             "outside ALLOWED_STD_FS"),
+            ("compound tuple (staged, writer) dropped on panic!",
+             crate(write_staged=swapped_tuple_panic),
+             "compound drop drops Staged before BufWriter"),
+            ("projected-place drop of Staged before BufWriter",
+             crate(write_staged=projected_drop_ws),
+             "before consuming BufWriter"),
+            ("swapped unwind drop order in write_staged (Staged before BufWriter)",
+             crate(write_staged=swapped_ws_unwind),
+             "drops Staged before BufWriter"),
+            ("prefix-to-cleanup split drop order in write_staged",
+             crate(write_staged=split_prefix_unwind),
+             "drops Staged before BufWriter"),
+            ("cross-iteration loop drop order (Staged iter 0, File iter 1)",
+             crate(write_staged=loop_cross_iter),
+             "before"),
+            ("unlock(guard) before staged.rename(destination) (call move)",
+             crate(write_bootstrap=unlock_before_rename),
+             "releases/drops Guard before consuming Staged"),
             ("write_staged called before STAGING_LOCK.lock()",
              crate(write_bootstrap=swapped_wb_order),
              "unexpected normal control-flow call paths"),
-            ("swapped unwind drop order in write_bootstrap (MutexGuard dropped before Staged)",
+            ("swapped unwind drop order in write_bootstrap (Guard before Staged)",
              crate(write_bootstrap=swapped_wb_unwind),
              "drops Guard before Staged"),
             ("mutated write_bootstrap source lexeme",

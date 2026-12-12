@@ -3,7 +3,6 @@ module
 
 public import LeapRefinement.Host.Generated.Rules
 public import LeapRefinement.Host.Generated.Equations
-public import LeapRefinement.Host.Generated.Bodies.L000_11
 public import LeapRefinement.Host.Generated.Bodies.L000_12
 public import LeapRefinement.Host.Generated.Bodies.L001_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
