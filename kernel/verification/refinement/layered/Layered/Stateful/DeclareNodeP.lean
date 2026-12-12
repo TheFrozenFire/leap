@@ -271,7 +271,6 @@ theorem term.Terms.constant_src {t : term.Terms} {nm : U32} {us : Slice U32}
   rw [args, bind_ok]
   exact term.Terms.node_src terms levels bases legal run
 
-/-- Resolve a name, read its row, and replay the resulting constant write. -/
 set_option linter.unusedVariables false in
 theorem scope_backend.Storage.node_unpacked_src
     {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
@@ -305,6 +304,7 @@ theorem term.Terms.constant_unpacked_src {t : term.Terms} {nm : U32} {us : Slice
     t.constant nm us = Result.ok out :=
   term.Terms.constant_src terms levels bases legal run
 
+/-- Resolve a name, read its row, and replay the resulting constant write. -/
 theorem check.Checker.named_const_unpacked_src {ck : check.Checker} {nm : Str} {us : Slice U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
     {o : Option InputId} {q rest : Cursor pureSignature}
