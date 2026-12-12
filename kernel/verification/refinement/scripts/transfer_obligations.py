@@ -6,8 +6,10 @@ INPUT rows give body argument numbers and field paths, starting at zero.
 FRAME rows group return demands by source producer and field. FRAME_INSTANCE
 rows retain the specialization, and UNRESOLVED rows list unsupported shapes.
 BORROW rows list each instantiated body containing an exclusive-borrow read
-and its checked enclosing source equations. PRODUCER rows order frame
-producers by the number of source names that use them.
+and its checked enclosing source equations. ARM_DEPENDENT_BORROW rows show
+boundaries with arm-dependent results. BORROW_CALLER rows list their reverse
+caller closure and each caller's current equation status. PRODUCER rows order
+frame producers by the number of source names that use them.
 A constructor-qualified component refers to a field available in that branch.
 Projection-only counts are candidates for replay without new arena frames.
 """
@@ -16,15 +18,17 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from functools import cache
 import json
-import os
 import subprocess
-import sys
 import tempfile
 
 from transfer_inventory import (
     HERE, TRANSFER_SITES, equation_index, identify_instances, read_inventory,
     source_name, transitive_sites,
 )
+
+
+from run_contracts import run_lean
+from transfer_borrows import check_borrow_mapping
 
 
 # Accessors.get_packed_transfer discharges the direct page-read cases from
@@ -45,19 +49,6 @@ class Requirements:
         self.frames.update(other.frames)
         self.unresolved.update(other.unresolved)
         return grows
-
-
-def run_lean(script, variables=None):
-    result = subprocess.run(
-        ["lake", "env", "lean", str(HERE / script)], cwd=HERE.parent, text=True,
-        stdout=subprocess.PIPE, env={**os.environ, **(variables or {})},
-    )
-    if result.returncode:
-        for line in result.stdout.splitlines():
-            if not line.startswith("TRACE\t"):
-                print(line, file=sys.stderr)
-        result.check_returncode()
-    return result.stdout
 
 
 def trace_bodies(names, canonical):
@@ -225,18 +216,44 @@ def solve(bodies, sites, trace_names, calls, unresolved, returns, dispatchers):
     return requirements
 
 
+def report_borrow_callers(bodies, sites, indexed, records):
+    direct_callers = defaultdict(set)
+    for caller, body in bodies.items():
+        for callee in body.calls:
+            direct_callers[callee].add(caller)
+    boundaries = {body for body, entry in records.items() if "boundary" not in entry}
+    callers_of_boundaries = set()
+    for boundary in sorted(boundaries):
+        print("ARM_DEPENDENT_BORROW", boundary, sep="\t")
+        seen = {boundary}
+        pending = deque([boundary])
+        while pending:
+            for caller in direct_callers[pending.popleft()] - seen:
+                seen.add(caller)
+                pending.append(caller)
+        seen.remove(boundary)
+        callers_of_boundaries.update(seen)
+        for caller in sorted(seen):
+            checked = sorted(proof.name for proof in indexed[caller] if proof.status == "clean")
+            scope = "other-site" if sites[caller] - TRANSFER_SITES else "transfer"
+            if bodies[caller].auxiliary:
+                scope = "auxiliary"
+            status = "recorded" if caller in records else "exact" if checked else "candidate"
+            print("BORROW_CALLER", boundary, caller, scope, status, *checked, sep="\t")
+    print("SUMMARY", "arm_dependent_borrow_instances", len(boundaries), sep="\t")
+    print("SUMMARY", "arm_dependent_borrow_callers", len(callers_of_boundaries), sep="\t")
+
+
 def main():
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE.parent, text=True).strip()
     print("HEAD", head, sep="\t")
     roots, raw_bodies, aliases, equations = read_inventory(run_lean("TransferInventory.lean"))
-    _, bodies, instance = identify_instances(roots, raw_bodies, aliases)
+    roots, bodies, instance = identify_instances(roots, raw_bodies, aliases)
     indexed, _ = equation_index(equations, instance)
     sites = transitive_sites(bodies)
-    scoped = {name for name, effects in sites.items() if effects and effects <= TRANSFER_SITES}
-    missing = {
-        name for name in scoped
-        if not bodies[name].auxiliary and not any(proof.status == "clean" for proof in indexed[name])
-    }
+    scoped, _, _, candidates, proved = transfer_candidates(bodies, sites, indexed)
+    records, _ = check_borrow_mapping(roots, bodies, sites, candidates, proved, instance)
+    missing = candidates - proved - records.keys()
     page_bodies = {name for name in scoped if "pagesGet" in sites[name]}
     unexpected = {
         name for name in page_bodies if "pagesGet" in bodies[name].sites and source_name(name) != PAGE_PRIMITIVE
@@ -270,6 +287,8 @@ def main():
             checked = sorted(proof.name for proof in indexed[name] if proof.status == "clean")
             print("BORROW", source_name(name), name, "transfer" if name in scoped else "other-site",
                   *checked, sep="\t")
+
+    report_borrow_callers(bodies, sites, indexed, records)
 
     by_source = defaultdict(Requirements)
     for name in sorted(missing):
