@@ -992,10 +992,10 @@ structure ViewPrefixes (saved live : parse.views.ModuleViews) : Prop where
     live.partial_definitions = saved.partial_definitions
 
 /-- Model-side checkpoint invariant for module-layer inputs (`stateful-layer-m6.md` §5.1):
-replaces `RepMarksModel k.toK g` inside `RepMarksM` so saved marks carry their per-mark effective
-rows in `RepMarksM.markViews` (under `mk.view` and `mk.masked`) rather than unmasked `RepRows`,
-while retaining original entry declarations for `DeclIdentityOK` (`select_partial_axioms` sets
-`identity := none`, so `DeclIdentityOK` holds under any mask). -/
+records descending in-bounds entry cuts, checked prefixes, and per-mark `DeclIdentityOK` over
+original entry declarations (`select_partial_axioms` sets `identity := none`, so `DeclIdentityOK`
+holds under any mask), while `RepMarksM.markViews` carries each mark's effective rows under its
+saved `mk.view` and `mk.masked`. -/
 structure RepMarksModelM (k : Model.KM) (g : RepGhost) : Prop where
   lenEq : g.marks.length = k.marks.length
   markBounds : ∀ mk ∈ k.marks, mk.len ≤ k.entries.length
@@ -2229,7 +2229,8 @@ theorem new_sim {threads : NonZeroUsize} {s : parse.Input}
   have live : EnvOK s.t s.env synthetic.Context.LIVE (fun _ => none) :=
     initLiveEnv he hnt (initEnvMaps he).1
   exact ⟨⟨notFailed, rfl⟩, repPacked_new false hcall, shape, live, repViews_new false hcall,
-    repMarksM_new false hcall, repCaches_new false hcall, repJobs_new false hcall⟩
+    repMarksM_new false hcall, repCaches_new false hcall, repJobs_new false hcall,
+    fun _ _ h => by cases h⟩
 
 /-- `Input::new_root` establishes `RepM` at `KM.init true` with empty ghost marks. -/
 theorem new_root_sim {threads : NonZeroUsize} {s : parse.Input}
@@ -2973,7 +2974,6 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
       intro v ord hv active
       rw [nativeNameOf_ne (hfresh v hv)]
       exact prior.activeIdentity v ord hv active
-    eqCopyInstalled := prior.eqCopyInstalled
     eqMintedLocal := prior.eqMintedLocal
     declarationCounts := prior.declarationCounts
     ownerSupport := prior.ownerSupport
@@ -6341,6 +6341,18 @@ theorem repM_error_rollback {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
         obtain ⟨r, _, hr⟩ := hrep.views.effectiveBackward x d hx
         exact ⟨r.name, hrep.packed.envRows.names x d hx ▸ hr.name⟩)
       (fun x _ ox' hox => ⟨ox', by dsimp only [s'] at hox; rwa [hvCopOf] at hox, rfl⟩)
+    copyRoutesDistinct := ⟨fun c disp h => by dsimp only [s'] at h; rw [hvCopOf] at h; exact hrep.views.copyRoutesDistinct.1 c disp h,
+      fun c disp h => by dsimp only [s'] at h; rw [hvMint] at h; exact hrep.views.copyRoutesDistinct.2 c disp h⟩
+    activeIdentity := fun v ord hv hcur => by
+      dsimp only [s'] at hcur ⊢; rw [hvCur] at hcur; rw [hvIdent]
+      exact hrep.views.activeIdentity v ord hv hcur
+    eqMintedLocal := fun c disp h1 h2 => by
+      dsimp only [s'] at h1 ⊢; rw [hvMint] at h1; rw [hvLoc, hvCur]
+      exact hrep.views.eqMintedLocal c disp h1 (h2.mono hextB)
+    declarationCounts := by
+      obtain ⟨nd, no, hnd, hno, hlen, hle⟩ := hrep.views.declarationCounts
+      exact ⟨nd, no, by dsimp only [s']; exact hlenE1.trans hnd, by dsimp only [s']; rwa [hvOwn], hlen, hle⟩
+    ownerSupport := fun h hr => by dsimp only [s']; rw [hvOwn]; exact hrep.views.ownerSupport h hr
   }
   have hmarks : RepMarksM s' k g ctr := {
     mark := hrep.marks.mark
@@ -6599,7 +6611,8 @@ theorem repM_error_rollback {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
     views := hviews
     marks := hmarks
     caches := hcaches
-    jobs := hjobs }
+    jobs := hjobs
+    identityOK := DeclIdentityOK.of_arenasExtend hextF hrep.identityOK }
 
 /-! ### 7. Success-path helpers and `enter_module_view_sim_strong` -/
 
@@ -7065,7 +7078,12 @@ theorem repViews_clearMarkDeps {m : SavedMark} {k : Model.KM}
     copyOfInstalled := h.copyOfInstalled
     copyOfMintedAgree := h.copyOfMintedAgree
     mintedStrRelocated := h.mintedStrRelocated_transport hextF (fun _ _ hx => hx) (fun _ _ hx => hx) (fun _ _ hx => hx)
-    recDisplaySuffix := h.recDisplaySuffix }
+    recDisplaySuffix := h.recDisplaySuffix
+    copyRoutesDistinct := h.copyRoutesDistinct
+    activeIdentity := h.activeIdentity
+    eqMintedLocal := fun c disp h1 h2 => h.eqMintedLocal c disp h1 (h2.mono hextB)
+    declarationCounts := h.declarationCounts
+    ownerSupport := h.ownerSupport }
 
 theorem nameKeysOK_of_nonDeclEq {ev ev' : env.Environment}
     (h : NameKeysOK ev) (hnd : EnvNonDeclEq ev' ev) : NameKeysOK ev' where
@@ -8194,6 +8212,36 @@ theorem enter_module_view_ok_repM
       rw [hs'Views] at hmem; dsimp only at hmem
       rw [hmv2Rest.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hmvBlk, hsBlkEmpty] at hmem
       cases hmem
+    eqMintedLocal := fun c disp hmi hdn => by
+      rw [hs'Views] at hmi; dsimp only at hmi
+      rw [hmv2Rest.2.2.2.2.2.2.2.2.2.2.2.1, hmvMint] at hmi
+      have hact := (hrep.views.eqMintedLocal c disp hmi (hdn.mono hextB)).1
+      rw [hcurNone] at hact; cases hact
+    declarationCounts := by
+      obtain ⟨nd, no, hndLen, hnoLen, hndVal, hle⟩ := hrep.views.declarationCounts
+      have heffLen : k'.effectiveRows.length = k.effectiveRows.length := by
+        simp only [k', Model.KM.effectiveRows, Model.KM.toK, List.length_map]
+      refine ⟨nd, no, ?_, by rw [hownViews]; exact hnoLen, by rw [heffLen]; exact hndVal, hle⟩
+      rw [hs'Env, hlenE']; exact hndLen
+    ownerSupport := fun h hr => by
+      rw [hownViews]
+      apply hrep.views.ownerSupport h
+      by_cases hmem : ∃ row ∈ mv1.partial_definitions.val, row.«name» = h
+      · obtain ⟨row, hrm, hreq⟩ := hmem
+        obtain ⟨_, _, masked, hmk, _⟩ := hframe'.1 row hrm
+        dsimp only [g'] at hr
+        rw [← hreq, hmk] at hr; cases hr
+      · push_neg at hmem
+        dsimp only [g'] at hr
+        rw [hframe'.2 h hmem] at hr; exact hr
+    copyRoutesDistinct := ⟨fun c disp hc => by
+      rw [hs'Views] at hc; dsimp only at hc
+      rw [hmv2Rest.2.2.2.2.2.2.2.2.2.1, hmvCopOf] at hc
+      exact hrep.views.copyRoutesDistinct.1 c disp hc,
+      fun c disp hm => by
+      rw [hs'Views] at hm; dsimp only at hm
+      rw [hmv2Rest.2.2.2.2.2.2.2.2.2.2.2.1, hmvMint] at hm
+      exact hrep.views.copyRoutesDistinct.2 c disp hm⟩
   }
   -- Build RepMarksM s' k' g' ctr
   have hmarkCurNone : ∀ m ∈ g.marks, m.inpC.views.current = none := by
@@ -8624,7 +8672,18 @@ theorem enter_module_view_ok_repM
     views := hviews
     marks := hmarks
     caches := hcaches
-    jobs := hjobs }
+    jobs := hjobs
+    identityOK := fun h raw hr => by
+      dsimp only [g'] at hr
+      by_cases hmem : ∃ row ∈ mv1.partial_definitions.val, row.«name» = h
+      · obtain ⟨row, hrm, hreq⟩ := hmem
+        obtain ⟨_, _, masked, hmk, _, _, _, _, _, _, hnoId⟩ := hframe'.1 row hrm
+        rw [← hreq, hmk] at hr
+        cases Option.some.inj hr
+        simp [DeclIdentityOK, hnoId]
+      · push_neg at hmem
+        rw [hframe'.2 h hmem] at hr
+        exact (hrep.identityOK h raw hr).of_arenasExtend hextF }
   refine ⟨hextF, hextB, hmodArtNone, hnameFreshModel, himpInstalled,
     fun maskPairs hfp => (hmaskProps maskPairs hfp).1,
     k', g', by rw [hcurViews]; rfl, rfl, rfl, rfl, rfl, rfl, hrep.notFailed.2,
@@ -9062,6 +9121,14 @@ theorem repM_root_view_transport {s : parse.Input} {k1 k' : Model.KM} {g : RepGh
         obtain ⟨r, _, hr⟩ := hrep.views.effectiveBackward x d hx
         exact ⟨r.name, hrep.packed.envRows.names x d hx ▸ hr.name⟩)
       (fun x _ ox' hox => ⟨ox', hox, rfl⟩)
+    copyRoutesDistinct := hrep.views.copyRoutesDistinct
+    activeIdentity := fun v ord hv hcur => by
+      rw [hv'] at hv; cases Option.some.inj hv
+      rw [hkNatN, hvm]
+      exact hrep.views.activeIdentity v1 ord hv1 hcur
+    eqMintedLocal := fun c disp h1 h2 => hrep.views.eqMintedLocal c disp h1 (h2.mono hextB)
+    declarationCounts := by simpa only [hkEff] using hrep.views.declarationCounts
+    ownerSupport := hrep.views.ownerSupport
   }
   have hmarks : RepMarksM s' k' g ctr := {
     mark := hrep.marks.mark
@@ -9177,7 +9244,10 @@ theorem repM_root_view_transport {s : parse.Input} {k1 k' : Model.KM} {g : RepGh
     views := hviews
     marks := hmarks
     caches := hcaches
-    jobs := hjobs }
+    jobs := hjobs
+    identityOK := by
+      rw [hkToK]
+      exact DeclIdentityOK.of_arenasExtend hextF hrep.identityOK }
 
 theorem enter_root_view_sim_impl {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -10651,6 +10721,14 @@ private theorem repViews_nameStep {s s' : parse.Input} {k : Model.KM}
         obtain ⟨r, _, hr⟩ := h.effectiveBackward x d hx
         exact ⟨r.name, rowNames x d hx ▸ hr.name⟩)
       (fun x _ ox' hox => ⟨ox', by rwa [views] at hox, rfl⟩)
+    copyRoutesDistinct := by rw [views]; exact h.copyRoutesDistinct
+    activeIdentity := by simpa only [views] using h.activeIdentity
+    eqMintedLocal := fun c disp route den => by
+      rw [views] at route ⊢
+      obtain ⟨_, _, _, nm, _, denOld, _⟩ := h.displayRouting.2.2.1 c disp route
+      exact h.eqMintedLocal c disp route ((denOld.mono grow).functional den ▸ denOld)
+    declarationCounts := by simpa only [views, decls] using h.declarationCounts
+    ownerSupport := by simpa only [views] using h.ownerSupport
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
@@ -11138,6 +11216,7 @@ theorem display_name_repM_sim_impl {s s' : parse.Input} {k : Model.KM} {g : RepG
           hrep.packed.compactNone ht)
       caches := hcachesJobs.1
       jobs := hcachesJobs.2
+      identityOK := DeclIdentityOK.of_arenasExtend grow hrep.identityOK
     }, grow⟩
 
 end DisplayNameProof
@@ -11947,6 +12026,38 @@ private theorem view_declaration_name_loop_trace {rows : U32 → Option env.Decl
           map_contains_key_u32_false hminted,
           fun base den => ⟨number.val, hden _ den⟩⟩
 
+private def nameDepth : Model.Name → Nat
+  | .anonymous => 0
+  | .str p _ => nameDepth p + 1
+  | .num p _ => nameDepth p + 1
+
+private theorem nameDepth_le_of_placement {d a : Model.Name} (hp : ViewNamePlacement d a) :
+    nameDepth d ≤ nameDepth a := by
+  induction hp with
+  | same _ => exact le_rfl
+  | copy _ _ ih => dsimp [nameDepth]; omega
+  | str _ _ ih => dsimp [nameDepth]; omega
+  | num _ _ ih => dsimp [nameDepth]; omega
+
+private theorem relocatedFrom_not_denotes {s : parse.Input} {h : U32} {nm : Model.Name}
+    (hk : NameKeysOK s.env)
+    (hco : ∀ c d, lookupModU32 s.views.copy_of c = .ok (some d) → c ≠ d)
+    (hmi : ∀ c d, lookupModU32 s.views.minted c = .ok (some d) → c ≠ d)
+    (hr : RelocatedFrom s h nm) (hd : DenotesName s h nm) : False := by
+  induction hr with
+  | copy hc hn _ => exact hco _ _ hc (DenotesName.inj hk hd hn)
+  | minted hm hn _ => exact hmi _ _ hm (DenotesName.inj hk hd hn)
+  | str hs _ _ _ ih =>
+    cases hd with
+    | root hc => rw [hs] at hc; cases hc
+    | num hc _ => rw [hs] at hc; cases hc
+    | str hc _ hpar => rw [hs] at hc; cases Option.some.inj hc; exact ih hpar
+  | num hn _ ih =>
+    cases hd with
+    | root hc => rw [hn] at hc; cases hc
+    | str hc _ _ => rw [hn] at hc; cases hc
+    | num hc hpar => rw [hn] at hc; cases Option.some.inj hc; exact ih hpar
+
 /-- Outcome of the view-mutating path of `view_declaration_name`. -/
 private structure ViewNameMutated (s s' : parse.Input) (rows : U32 → Option env.Decl)
     (n ret : U32) : Prop where
@@ -11974,6 +12085,7 @@ private structure ViewNameMutated (s s' : parse.Input) (rows : U32 → Option en
       strToUTF8? suf = some sufStr →
       DenotesName s' n dn →
       ¬ NameHasCopyComponent dn ∧ ∃ dnPar, RelocatedFrom s' par dnPar ∧ dn = .str dnPar sufStr
+  retNe : ∀ (k : Model.KM), RepViews s k rows → ret ≠ n
 
 private theorem recordMutation {s pre out : parse.Input} {rows : U32 → Option env.Decl}
     {n ret : U32} {localMap mintedMap : storage.Map U32 U32} {generation : U64}
@@ -12003,7 +12115,8 @@ private theorem recordMutation {s pre out : parse.Input} {rows : U32 → Option 
         arenaCell pre.env.name_keys ret.val = some (.Str par suf) →
         strToUTF8? suf = some sufStr →
         DenotesName pre n dn →
-        ¬ NameHasCopyComponent dn ∧ ∃ dnPar, RelocatedFrom pre par dnPar ∧ dn = .str dnPar sufStr) :
+        ¬ NameHasCopyComponent dn ∧ ∃ dnPar, RelocatedFrom pre par dnPar ∧ dn = .str dnPar sufStr)
+    (hretNe : ∀ (k : Model.KM), RepViews s k rows → ret ≠ n) :
     ViewNameState s out ∧ ArenasExtend s out ∧ RepPacked out rows ∧
     s.generations.val ≤ out.generations.val ∧
     (out.context = s.context ∨ s.generations.val < out.context.generation.val) ∧
@@ -12073,7 +12186,8 @@ private theorem recordMutation {s pre out : parse.Input} {rows : U32 → Option 
         rw [hmintedGet x]
         have hne : x ≠ ret := by
           intro heq; subst heq; rw [hretMintedNone] at hm; cases Result.ok_injective hm
-        rw [if_neg hne, ← hviewsPre]; exact hm⟩⟩
+        rw [if_neg hne, ← hviewsPre]; exact hm,
+      hretNe⟩⟩
 
 private theorem view_declaration_name_trace {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {n ret : U32} {protect : Bool}
@@ -12231,6 +12345,20 @@ private theorem view_declaration_name_trace {s s' : parse.Input} {rows : U32 →
                         have hEq := (hdn0.mono growNamed).functional hdn
                         subst hEq
                         exact ⟨hnoCopy, (relStrTrace k hv dn0 hdn0 hnoCopy candidate rfl).2 par suf sufStr hcell hsuf⟩)
+                      (fun k hv hEq => by
+                        subst hEq
+                        cases hasCopy with
+                        | true => cases Result.ok_injective relocatedAt
+                        | false =>
+                          obtain ⟨dn0, hdn0⟩ := denotesName_total_of_wf (s := s) hp.keys.keys
+                            (by rw [← hp.keys.keys.tables.2.2.1]; exact hnBound)
+                          have hnoCopy := has_copy_component_false hcopy dn0 hdn0
+                          have hrel := (relStrTrace k hv dn0 hdn0 hnoCopy candidate rfl).1
+                          have hvEq : named.views = s.views := congrArg (·.views) shapeNamed
+                          exact relocatedFrom_not_denotes packedNamed.keys.keys
+                            (by rw [hvEq]; exact hv.copyRoutesDistinct.1)
+                            (by rw [hvEq]; exact hv.copyRoutesDistinct.2)
+                            hrel (hdn0.mono growNamed))
           cases branch1 with
           | inr found =>
             obtain ⟨_, _⟩ := found
@@ -12298,6 +12426,22 @@ private theorem view_declaration_name_trace {s s' : parse.Input} {rows : U32 →
                   obtain ⟨num, cDen⟩ := copyDen base mDen
                   cases cDen with
                   | num hc _ => rw [hcell] at hc; cases hc)
+                (fun k hv hEq => by
+                  obtain ⟨dn0, hdn0⟩ := denotesName_total_of_wf (s := s) hp.keys.keys
+                    (by rw [← hp.keys.keys.tables.2.2.1]; exact hnBound)
+                  have hbase : ∃ base, DenotesName named (relocated.getD n) base ∧
+                      ViewNamePlacement dn0 base := by
+                    cases relocated with
+                    | none => exact ⟨dn0, hdn0.mono growNamed, .same _⟩
+                    | some cand => exact relPlaced (RepViews.toLocalNameRoute hv) dn0 hdn0 cand rfl
+                  obtain ⟨base, baseDen, basePl⟩ := hbase
+                  have mDen : DenotesName { named with env := interned } marker
+                      (.str base "_leap_copy") := markerDen base "_leap_copy" copyMarkerSpelling baseDen
+                  obtain ⟨num, cDen⟩ := copyDen base mDen
+                  have hsame := (hdn0.mono hgrowPre).functional (hEq ▸ cDen)
+                  have hle := nameDepth_le_of_placement basePl
+                  rw [hsame] at hle
+                  dsimp [nameDepth] at hle; omega)
             exact ⟨h1, h2, h3, hframe, h4, h5, .inr h6⟩
 
 /-! ### 3. Transport of `RepMarksM`, `RepCachesFailed`, `EnvOK`, `RepViews`, `RepCaches`, `RepJobs`, `EqRoutePreserved` -/
@@ -12653,6 +12797,39 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
         obtain ⟨r, _, hr⟩ := prior.effectiveBackward x d hx
         exact ⟨r.name, hp.envRows.names x d hx ▸ hr.name⟩)
       (fun x _ ox' hox => ⟨ox', by rwa [hcopyOf] at hox, rfl⟩)
+    copyRoutesDistinct := ⟨by simpa only [hcopyOf] using prior.copyRoutesDistinct.1, by
+      rcases hbranch with ⟨hveq, -, -⟩ | hmut
+      · simpa only [hveq] using prior.copyRoutesDistinct.2
+      · intro c disp hget
+        rw [hmut.mintedGet] at hget
+        by_cases hcr : c = ret
+        · subst c; simp only [↓reduceIte] at hget
+          cases Option.some.inj (Result.ok_injective hget)
+          exact hmut.retNe k prior
+        · rw [if_neg hcr] at hget; exact prior.copyRoutesDistinct.2 c disp hget⟩
+    activeIdentity := fun v ord hv hcur' => by
+      rw [hcur] at hcur'; rw [hids]
+      exact prior.activeIdentity v ord hv hcur'
+    eqMintedLocal := fun c disp hget hden => by
+      rcases hbranch with ⟨hveq, -, -⟩ | hmut
+      · rw [hveq] at hget ⊢
+        obtain ⟨_, _, _, dn0, _, hdn0, _⟩ := prior.displayRouting.2.2.1 c disp hget
+        have hEq := (hdn0.mono grow).functional hden
+        exact prior.eqMintedLocal c disp hget (hEq ▸ hdn0)
+      · rw [hmut.mintedGet] at hget
+        by_cases hcr : c = ret
+        · subst c; simp only [↓reduceIte] at hget
+          cases Option.some.inj (Result.ok_injective hget)
+          exact ⟨by rw [hcur]; exact hmut.currentSome, by rw [hmut.localGet]; simp⟩
+        · rw [if_neg hcr] at hget
+          obtain ⟨_, _, _, dn0, _, hdn0, _⟩ := prior.displayRouting.2.2.1 c disp hget
+          have hEq := (hdn0.mono grow).functional hden
+          obtain ⟨hcs, hloc⟩ := prior.eqMintedLocal c disp hget (hEq ▸ hdn0)
+          have hne : disp ≠ n := by
+            intro hd; subst hd; rw [hmut.localNone] at hloc; cases Result.ok_injective hloc
+          exact ⟨by rw [hcur]; exact hcs, by rw [hmut.localGet, if_neg hne]; exact hloc⟩
+    declarationCounts := by simpa only [hdecls, howners] using prior.declarationCounts
+    ownerSupport := fun h hr => by rw [howners]; exact prior.ownerSupport h hr
   }
   · refine ⟨?_, ?_, ?_, ?_⟩
     · intro c disp hget
@@ -13142,7 +13319,8 @@ theorem view_declaration_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : 
     hgrow hshape hgenLe hctxProg
   have hrep' : RepM s' k g ctr :=
     ⟨⟨(congrArg (·.transaction_failed) hshape).trans hrep.notFailed.1, hrep.notFailed.2⟩,
-      hpacked', hpartial', hlive', hviews', hmarks', hcaches', hjobs'⟩
+      hpacked', hpartial', hlive', hviews', hmarks', hcaches', hjobs',
+      DeclIdentityOK.of_arenasExtend hgrow hrep.identityOK⟩
   exact ⟨hrep', hgrow, viewNameState_eqRoutePreserved hrep.views.localFlatNone hbranch⟩
 
 /-- Poisoned (`RepMFailed`) simulation of `Input.view_declaration_name`: preserves `RepMFailed`
@@ -14791,8 +14969,14 @@ private theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     viewsBases := by simpa only [kept] using prior.viewsBases
     localFlatNone := by simpa only [kept] using prior.localFlatNone
     copyMapsUnpacked := by simpa only [kept] using prior.copyMapsUnpacked
+    closureSupport := by simpa only [k', kept, Model.closureOfAt] using prior.closureSupport
+    copyOfInstalled := ?_
+    copyOfMintedAgree := by simpa only [kept] using prior.copyOfMintedAgree
+    mintedStrRelocated := prior.mintedStrRelocated_transport grow
+      (fun _ _ h => by rwa [kept]) (fun _ _ h => by rwa [kept] at h) (fun _ _ h => by rwa [kept])
+    recDisplaySuffix := fun x _ _ _ _ _ _ _ _ hmem => by
+      rw [kept, (prior.viewMatch.2.1 inactive).2] at hmem; cases hmem
     activeIdentity := by simp [k', inactive]
-    eqCopyInstalled := ?_
     eqMintedLocal := ?_
     declarationCounts := ⟨nd, no, declLen, ownerLen, by rw [effective, List.length_append]; exact ndCount,
       Nat.le_of_lt bound⟩
@@ -14858,9 +15042,9 @@ private theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     · cases List.mem_singleton.mp new
       rw [unowned] at owned
       cases owned
-  · intro c disp route den
+  · intro c disp route
     rw [kept] at route
-    obtain ⟨d, found⟩ := Option.isSome_iff_exists.mp (prior.eqCopyInstalled c disp route (den.mono back))
+    obtain ⟨d, found⟩ := Option.isSome_iff_exists.mp (prior.copyOfInstalled c disp route)
     exact Option.isSome_iff_exists.mpr ⟨d, keeps _ _ found⟩
   · intro c disp route den
     rw [kept] at route ⊢
@@ -16470,12 +16654,71 @@ private theorem append_active_visibility {s out : parse.Input} {k : Model.KM}
       prior.viewMatch.2.2.2 h nm installed (nameAt.mono back)
 
 
+private theorem recursor_parent_mem_allRows {k : Model.KM} {r : Model.Row} {parNm : Model.Name}
+    {suf : String} (inv : Model.KM.Inv k)
+    (hmem : r ∈ k.effectiveRows)
+    (hrec : ∃ np ni nm nmin rules kf ind, r.kind = .recursor np ni nm nmin rules kf ind)
+    (hname : r.name = .str parNm suf) :
+    parNm ∈ (Model.allRows k.toK.entries).map (·.name) := by
+  unfold Model.KM.effectiveRows at hmem
+  obtain ⟨r0, hr0All, hr0Eq⟩ := List.mem_map.mp hmem
+  have hr0Rec : ∃ np ni nm nmin rules kf ind, r0.kind = .recursor np ni nm nmin rules kf ind := by
+    unfold Model.maskRow at hr0Eq
+    split at hr0Eq
+    · rw [← hr0Eq] at hrec; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hrec; cases hk
+    · rw [hr0Eq]; exact hrec
+  have hr0Name : r0.name = .str parNm suf := by
+    have hk : (Model.maskRow k.masked r0).name = r0.name := by unfold Model.maskRow; split <;> rfl
+    rw [← hk, hr0Eq, hname]
+  unfold Model.allRows at hr0All
+  obtain ⟨e, heMem, hr0InE⟩ := List.mem_flatMap.mp hr0All
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem heMem
+  have hrowsOf := inv.toK.rows i (k.toK.entries[i]'hi) (List.getElem?_eq_getElem hi)
+  cases hd : (k.toK.entries[i]'hi).decl with
+  | «axiom» sig u =>
+    rw [hd] at hrowsOf; cases u
+    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+  | definition sig v h sf =>
+    rw [hd] at hrowsOf; cases sf
+    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+  | «theorem» sig v =>
+    rw [hd] at hrowsOf; obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+  | «opaque» sig v u =>
+    rw [hd] at hrowsOf; cases u
+    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+  | quotient sig qk =>
+    rw [hd] at hrowsOf; obtain ⟨_, _, _, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+  | mutualDefs defs sf =>
+    rw [hd] at hrowsOf; obtain ⟨_, _, hre⟩ := hrowsOf
+    rw [hre] at hr0InE; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr0InE
+    obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+  | «inductive» np types =>
+    rw [hd] at hrowsOf
+    obtain ⟨nst, hshape⟩ := Model.BlockRows.shape hrowsOf
+    rcases hshape.cases hr0InE with ⟨_, _, _, _, _, _, hk⟩ | ⟨_, _, _, _, _, hk⟩ | ⟨hdrop, _⟩
+    · obtain ⟨_, _, _, _, _, _, _, hk'⟩ := hr0Rec; rw [hk] at hk'; cases hk'
+    · obtain ⟨_, _, _, _, _, _, _, hk'⟩ := hr0Rec; rw [hk] at hk'; cases hk'
+    · have hrecNm := (hshape.recNames r0.name).mp (List.mem_map_of_mem hdrop)
+      have hparInTypes : ∃ t ∈ types, parNm = t.sig.name := by
+        rcases hrecNm with ⟨t, ht, hstr⟩ | ⟨t₀, _, hhd, _, _, hstr⟩
+        · rw [hr0Name] at hstr; cases hstr; exact ⟨t, ht, rfl⟩
+        · rw [hr0Name] at hstr; cases hstr; exact ⟨t₀, List.mem_of_head? hhd, rfl⟩
+      obtain ⟨t, ht, rfl⟩ := hparInTypes
+      have htMem := (hshape.primary_mem.2 t ht).1
+      obtain ⟨rt, hrtInE, hrtNm⟩ := List.mem_map.mp htMem
+      exact List.mem_map.mpr ⟨rt, List.mem_flatMap.mpr ⟨k.toK.entries[i]'hi, List.getElem_mem hi, hrtInE⟩, hrtNm⟩
+
 private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     {g : RepGhost} {ctr : Nat} {v : Model.View} {d : env.Decl} {r : Model.Row}
     {entry : Model.MEntry} {names types : Slice U32}
     {written : parse.views.ModuleViews} {display : U32} {changed : Bool} {nd : Usize}
     (prior : RepM s k g ctr) (inv : Model.KM.Inv k) (view : k.view = some v)
     (beforeViews : before.views = s.views)
+    (selected : parse.views.Input.display_name before d.name = .ok (display, before))
     (write : before.views.register d.name display before.env = .ok (changed, written))
     (outViews : out.views = { written with installed_blocks := out.views.installed_blocks })
     (visible : ∀ h, out.views.visible h = s.views.visible h)
@@ -16632,8 +16875,13 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     viewsBases := by simpa only [namesCol', closures] using prior.views.viewsBases
     localFlatNone := localFlat
     copyMapsUnpacked := ⟨mintedCol.symm ▸ prior.views.copyMapsUnpacked.1, copyFlat⟩
+    closureSupport := by
+      simpa only [k', Model.closureOfAt, modules, includeFrame] using prior.views.closureSupport
+    copyOfInstalled := ?_
+    copyOfMintedAgree := ?_
+    mintedStrRelocated := ?_
+    recDisplaySuffix := ?_
     activeIdentity := ?_
-    eqCopyInstalled := ?_
     eqMintedLocal := ?_
     declarationCounts := ⟨nd, no, outDecls, ownerLen, by rw [effective, List.length_append, List.length_singleton]; exact declCount, bound⟩
     ownerSupport := support
@@ -16719,18 +16967,92 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
       obtain ⟨disp, copy, shown⟩ := prior.views.writerDisplay v view named h raw cn old
         (meaning.mono back) owner fn fixed relocated
       exact ⟨disp, (copyKept h ne).trans copy, shown.mono grow⟩
-  · intro w ord found active
-    rw [ids']
-    exact prior.views.activeIdentity w ord found (current'.symm ▸ active)
-  · intro c disp route nameAt
+  · intro c disp route
     by_cases freshKey : c = d.name
     · subst c
       change (Function.update g.rows d.name (some d) d.name).isSome
       simp
     · rw [copyKept c freshKey] at route
       obtain ⟨raw, read⟩ := Option.isSome_iff_exists.mp
-        (prior.views.eqCopyInstalled c disp route (nameAt.mono back))
+        (prior.views.copyOfInstalled c disp route)
       exact Option.isSome_iff_exists.mpr ⟨raw, keeps _ _ read⟩
+  · intro c d₁ d₂ h1 h2
+    rw [mintedCol] at h2
+    by_cases freshKey : c = d.name
+    · subst c
+      rw [copyLookup] at h1
+      split at h1
+      · rename_i hne
+        have hd1 : display = d₁ := Option.some.inj (Result.ok_injective h1)
+        obtain ⟨_, _, hroute⟩ := display_name_of_copy_route prior.views beforeViews
+          (.inr ⟨d₂, beforeViews.symm ▸ h2⟩) selected
+        rcases hroute with hco | ⟨_, hmi⟩
+        · rw [beforeViews] at hco
+          have his := prior.views.copyOfInstalled d.name display hco
+          rw [fresh] at his; cases his
+        · rw [beforeViews, h2] at hmi
+          exact hd1.symm.trans (Option.some.inj (Result.ok_injective hmi)).symm
+      · have his := prior.views.copyOfInstalled d.name d₁ h1
+        rw [fresh] at his; cases his
+    · rw [copyKept c freshKey] at h1
+      exact prior.views.copyOfMintedAgree c d₁ d₂ h1 h2
+  · exact prior.views.mintedStrRelocated_transport grow
+      (fun x dx hco => by
+        have hne : x ≠ d.name := fun heq => by
+          have his := prior.views.copyOfInstalled x dx hco
+          rw [heq, fresh] at his; cases his
+        rw [copyKept x hne]; exact hco)
+      (fun _ _ h => by rwa [mintedCol] at h)
+      (fun _ _ h => by rwa [mintedCol])
+  · intro x dx par suf sufStr oh opar dnH dnPar hmem hx hpar hrec hcell hsuf hcoX hcoP hdnH hdnP
+    have hxNe : x ≠ d.name := by
+      intro heq; subst heq
+      rw [show rows' d.name = some d from Function.update_self ..] at hx
+      cases Option.some.inj hx
+      obtain ⟨_, _, _, _, _, _, _, hk⟩ := hrec
+      rw [kind] at hk; cases hk
+    have hxOld : g.rows x = some dx := by simpa only [rows', Function.update_of_ne hxNe] using hx
+    have hmemOld : x ∈ s.views.installed_blocks.val.flatMap (·.val) := by
+      obtain ⟨installed, _, record, _, _, _, hblks, _, _, _, hinstEq⟩ := register_installed_blocks call
+      rw [hblks] at hmem
+      cases record with
+      | false => simpa only [beforeViews] using hmem
+      | true =>
+        simp only [↓reduceIte, List.flatMap_append, List.mem_append, List.flatMap_cons, List.flatMap_nil,
+          List.append_nil, beforeViews, hinstEq noTypes, namesEq, List.mem_singleton] at hmem
+        exact hmem.resolve_right hxNe
+    have hcellOld : arenaCell s.env.name_keys x.val = some (.Str par suf) :=
+      back.2.2.2.2.2 x.val _ hcell
+    have hparNe : par ≠ d.name := by
+      intro heq; subst heq
+      obtain ⟨rx, hrxMem, hrxDen⟩ := prior.views.effectiveBackward x dx hxOld
+      have hrxRec : ∃ np ni nm nmin rules kf ind, rx.kind = .recursor np ni nm nmin rules kf ind := by
+        obtain ⟨np, ni, nm, nmin, rules, kf, ind, hk⟩ := hrec
+        have hdk := hrxDen.kind
+        rw [hk] at hdk
+        cases hrk : rx.kind with
+        | recursor np' ni' nm' nmin' rules' kf' ind' => exact ⟨np', ni', nm', nmin', rules', kf', ind', rfl⟩
+        | _ => rw [hrk] at hdk; exact hdk.elim
+      have hrxName : DenotesName s x rx.name := prior.packed.envRows.names x dx hxOld ▸ hrxDen.name
+      cases hrxName with
+      | root hc => rw [hcellOld] at hc; cases hc
+      | num hc _ => rw [hcellOld] at hc; cases hc
+      | str hc hsp hparDen =>
+        rw [hcellOld] at hc; cases Option.some.inj hc
+        cases Option.some.inj (hsp.symm.trans hsuf)
+        have hparMem := recursor_parent_mem_allRows inv hrxMem hrxRec rfl
+        have hsame := hparDen.functional (denotes.name.mono back)
+        rw [hsame] at hparMem
+        exact modelFresh hparMem
+    have hparOld : ∃ dPar, g.rows par = some dPar := by
+      obtain ⟨dPar, hdPar⟩ := hpar
+      exact ⟨dPar, by simpa only [rows', Function.update_of_ne hparNe] using hdPar⟩
+    exact prior.views.recDisplaySuffix x dx par suf sufStr oh opar dnH dnPar hmemOld hxOld hparOld hrec
+      hcellOld hsuf (by rwa [copyKept x hxNe] at hcoX) (by rwa [copyKept par hparNe] at hcoP)
+      (hdnH.mono back) (hdnP.mono back)
+  · intro w ord found active
+    rw [ids']
+    exact prior.views.activeIdentity w ord found (current'.symm ▸ active)
   · intro c disp route nameAt
     rw [mintedCol] at route
     exact ⟨by simp [current', current], eqRoute c disp route nameAt⟩
@@ -17296,7 +17618,7 @@ private theorem register_preserves_rep_views {s before out : parse.Input}
     have earlier := shown.mono back
     rw [eqLocal disp earlier]
     exact (prior.views.eqMintedLocal c disp read earlier).2
-  have postViews := append_active_views prior inv view views wrote outViews visible outRoot outTerms outNames
+  have postViews := append_active_views prior inv view views selected wrote outViews visible outRoot outTerms outNames
     grow back fresh (denotes.mono grow) kind ordinary modelFresh single wire owned namesEq noTypes decls
     declCount call (fun disp cs h read mem => buckets disp h ⟨cs, read, mem⟩) newFixed eqMinted routing
   exact ⟨postViews, eq_route_preserved_by_registration prior.views.localFlatNone postViews.localFlatNone eqLocal⟩
@@ -19066,6 +19388,20 @@ private theorem restorePackedViews {s out : parse.Input} {k : Model.KM} {ctr : N
         obtain ⟨r, _, hr⟩ := prior.effectiveBackward x d hx
         exact ⟨r.name, saved.envRows.names x d hx ▸ hr.name⟩)
       (fun x _ ox' hox => ⟨ox', by rwa [copyOf x] at hox, rfl⟩)
+    copyRoutesDistinct := ⟨by simpa only [copyOf] using prior.copyRoutesDistinct.1, fun c disp route => by
+      rw [show lookupModU32 out.views.minted c = .ok none from mintedEmpty.get c] at route
+      cases Result.ok_injective route⟩
+    activeIdentity := fun v ord hv hcur => by
+      rw [columns.current] at hcur; rw [columns.identities]
+      exact prior.activeIdentity v ord hv hcur
+    eqMintedLocal := fun c disp route _ => by
+      rw [show lookupModU32 out.views.minted c = .ok none from mintedEmpty.get c] at route
+      cases Result.ok_injective route
+    declarationCounts := by
+      have declLen := mapLen_snap core.envAgree.1 core.envAgree.2.1
+      unfold Layered.Session.mapLen at declLen
+      simpa only [declLen, ownerLen] using prior.declarationCounts
+    ownerSupport := fun h hr => by rw [owners]; exact prior.ownerSupport h hr
   }, ownersOK, visible⟩
   · intro i
     obtain ⟨o, lookup, present, matched⟩ := prior.artifactsMatch i
@@ -19760,8 +20096,18 @@ private theorem rollbackPackedOwned {s out : parse.Input} {k : Model.KM} {ctr : 
         exact hc
       simp; exact hchk
     exact ⟨by simp [jobs, hdef], fun i hi => by simp [jobs] at hi⟩
+  have identityOK' : DeclIdentityOK out (rollbackModel k mk ms).toK.entries m.rowsC := by
+    have h0 := marks.model.markIdentity 0 (by simp)
+    have hget : k.marks[0]'(marks.model.lenEq ▸ Nat.zero_lt_succ rest.length) = mk := by
+      simp only [stack, List.getElem_cons_zero]
+    rw [hget] at h0
+    have htake : (rollbackModel k mk ms).toK.entries = k.toK.entries.take mk.len := by
+      simp only [rollbackModel, Model.KM.toK, List.map_take]
+    rw [htake]
+    obtain ⟨forward, _⟩ := packedRollbackReads (marks.mark 0 m rfl).packed core
+    exact DeclIdentityOK.of_arenasExtend forward h0
   exact ⟨⟨notFailed, rfl⟩, rollbackPackedInvariant packed marks owners call, shape, core.live, views,
-    restorePackedMarks packed marks stack active call, restoredCaches, .of_empty jobs restoredJobs⟩
+    restorePackedMarks packed marks stack active call, restoredCaches, .of_empty jobs restoredJobs, identityOK'⟩
 
 end ModuleRollbackProof
 

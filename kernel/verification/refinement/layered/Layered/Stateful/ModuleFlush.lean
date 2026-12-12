@@ -91,7 +91,8 @@ theorem moduleViews_flushed {s : parse.Input} {k : Model.KM} {rows : U32 → Opt
     effectiveBackward := ?_
     maskOwners := ?_
     fixedUnrelocated := ?_
-    writerDisplay := ?_ }
+    writerDisplay := ?_
+    declarationCounts := by simpa only [effectiveRows_flushed] using h.declarationCounts }
   · refine ⟨h.ownersMatch.1.trans (noUnowned_flushed k).symm, ?_⟩
     simpa only [Model.KM.ownerOf_flushed] using h.ownersMatch.2
   · refine ⟨h.viewMatch.1, h.viewMatch.2.1, ?_, ?_⟩
@@ -194,7 +195,7 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
   have mkModel : RepMarksModelM k.flushed g := old.marks.model.of_flushed
   have mkOut := h.moduleMarks old.marks mkModel
   refine ⟨ready.notFailed, h.modulePhysical old.packed, ready.partialShape, ready.live,
-    moduleViews_flushed (h.moduleViews old), mkOut ?_, ready.caches, ?_⟩
+    moduleViews_flushed (h.moduleViews old), mkOut ?_, ready.caches, ?_, ?_⟩
   · intro i m mk hm hmk
     have oldMk : k.marks[i]? = some mk := hmk
     obtain ⟨cur, saved⟩ := old.marks.markViews i m mk hm oldMk
@@ -208,6 +209,8 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
     rwa [cut]
   · rw [Model.KM.toK_flushed]
     exact ready.jobs
+  · rw [Model.KM.toK_flushed]
+    exact (DeclIdentityOK.of_arenasExtend h.growth old.identityOK).of_flushed
 
 theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (h : FlushFrame s out g) (old : RepM s k g ctr)
