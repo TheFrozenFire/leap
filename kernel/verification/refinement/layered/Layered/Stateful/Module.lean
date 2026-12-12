@@ -13774,6 +13774,14 @@ private theorem artifactMatches_viewNameState {s s' : parse.Input}
     rw [ht]
     exact hlvls e he hzero
 
+private theorem map_empty_of_unpacked_zero {m : storage.Map U32 U32}
+    (flat : m.flat = none) (len : mapLen m = .ok 0#usize) : MapEmpty m := by
+  unfold mapLen storage.Map.impl.len at len
+  simp only [flat, core.option.Option.is_none, Option.isNone, ↓reduceIte,
+    std.collections.hash.map.HashMap.len] at len
+  have count := congrArg (·.val) (Result.ok_injective len)
+  exact ⟨flat, List.length_eq_zero_iff.mp count⟩
+
 private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} {n ret : U32}
     (prior : RepViews s k rows) (hinv : Model.KM.Inv k) (hp : RepPacked s rows) (hp' : RepPacked s' rows)
@@ -14004,10 +14012,10 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                 cases hdnOld with
                 | @str _ pre0 part suf par hcell hutf hpreDen =>
                   cases hmp with
-                  | direct hsn hloc hcurr =>
+                  | @direct _ _ found hsn hloc hcurr =>
                     rcases hsn with ⟨_, hc⟩ | ⟨_, hc⟩
                     · rw [hcell] at hc; cases Option.some.inj hc
-                      have hneP : _ ≠ pre0 := by
+                      have hneP : found ≠ pre0 := by
                         intro heq; subst heq
                         rcases is_current_view_copy_true hcurr with ⟨d, hd⟩ | ⟨d, hd⟩
                         · obtain ⟨_, _, cn, dn, hcn, hdn', hpl⟩ := prior.displayRouting.2.2.1 pre0 d hd
@@ -14018,7 +14026,7 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                           have hce : cn = `Quot := hcn.functional hpreDen
                           have hde : dn = `Quot := viewNamePlacement_eq_of_noCopy (by simp [NameHasCopyComponent]) (hce ▸ hpl)
                           exact prior.copyRoutesDistinct.1 pre0 d hd (DenotesName.inj hp.keys.keys hpreDen (hde ▸ hdn'))
-                      have hparSome := (prior.inactiveQuotCopiesNone.2 hrf pre0 _ .type (.inl hloc) hneP hpreDen).resolve_right (fun h => h.1 rfl)
+                      have hparSome := (prior.inactiveQuotCopiesNone.2 hrf pre0 found .type (.inl hloc) hneP hpreDen).resolve_right (fun h => h.1 rfl)
                       obtain ⟨raw0, hraw0⟩ := Option.isSome_iff_exists.mp hparSome
                       obtain ⟨rEff, hrEffMem, hrEffDen⟩ := prior.effectiveBackward pre0 raw0 hraw0
                       have hnmEq : rEff.name = `Quot := (hp.envRows.names pre0 raw0 hraw0 ▸ hrEffDen.name).functional hpreDen
@@ -14111,7 +14119,7 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
         split at hvc
         · rename_i hzero
           have hkeyEq : key = disp := (Result.ok_injective hvc).symm
-          subst hkeyEq
+          subst key
           have hzeroNone : lookupModU32 s.views.«local» disp = .ok none :=
             (map_empty_of_unpacked_zero prior.localFlatNone (hzero ▸ hlen1)).get disp
           split
@@ -16993,14 +17001,6 @@ private theorem screen_copy_name_reads_route {s : parse.Input} {key : U32} {actu
         simp only [Bool.false_eq_true, ↓reduceIte] at call
         unwind call
         all_goals cases Result.ok_injective call
-
-private theorem map_empty_of_unpacked_zero {m : storage.Map U32 U32}
-    (flat : m.flat = none) (len : mapLen m = .ok 0#usize) : MapEmpty m := by
-  unfold mapLen storage.Map.impl.len at len
-  simp only [flat, core.option.Option.is_none, Option.isNone, ↓reduceIte,
-    std.collections.hash.map.HashMap.len] at len
-  have count := congrArg (·.val) (Result.ok_injective len)
-  exact ⟨flat, List.length_eq_zero_iff.mp count⟩
 
 theorem display_name_of_copy_route {s before out : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} {key dst : U32}
@@ -24258,7 +24258,7 @@ private theorem selectAllLoopPicksUnique {views : parse.views.ModuleViews} {term
                 | some x => cases Result.ok_injective hexp; exact ho
               have hiBv : (⟨BitVec.ofNat System.Platform.numBits i.val⟩ : Usize) = i := by
                 cases i with
-                | mk bv => exact congrArg UScalar.mk (BitVec.ofNat_toNat)
+                | mk bv => exact congrArg UScalar.mk ((BitVec.ofNat_toNat _ bv).trans (BitVec.setWidth_eq bv))
               rw [hiBv] at hgetIdx
               have hdispEq : display = disp := Option.some.inj (Result.ok_injective (hgetI.symm.trans hgetIdx))
               exact (hdd hdispEq).elim
