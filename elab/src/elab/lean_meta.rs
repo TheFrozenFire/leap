@@ -26,6 +26,7 @@ mod lcnf_simp;
 mod lcnf_specialize;
 mod lcnf_to_lcnf;
 mod lcnf_types;
+mod lcnf_worklists;
 mod config;
 mod grind;
 mod discr_tree;

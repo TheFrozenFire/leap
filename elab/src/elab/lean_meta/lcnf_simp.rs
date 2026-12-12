@@ -406,15 +406,16 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
         true
     }
 
-    pub(super) fn flush<C: Core>(
+    fn flush_inner<C: Core>(
         &mut self,
         rt: &mut Rt<MetaHost<C>>,
         c_st: Ref<'_, StRef<CompilerMState>>,
         core_st: Ref<'_, StRef<CoreState>>,
+        keep_snapshot: bool,
     ) -> R<()> {
         let lctx_dirty = !self.params.is_empty() || !self.lets.is_empty() || !self.funs.is_empty();
+        self.base_lctx = None;
         if lctx_dirty || self.next_idx_dirty {
-            self.base_lctx = None;
             let new_next = self.next_idx;
             let update_next = self.next_idx_dirty;
             let new_lctx = c_st.modify(rt, |st| {
@@ -453,13 +454,24 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
                     });
                 }
                 let out = sm.into_obj();
-                let snapshot = out.borrow().lctx().to_owned();
+                let snapshot = keep_snapshot.then(|| out.borrow().lctx().to_owned());
                 (out, snapshot)
             })?;
-            self.base_lctx = Some(new_lctx);
+            self.base_lctx = new_lctx;
             self.next_idx_dirty = false;
+        } else if keep_snapshot {
+            self.base_lctx = Some(c_st.with_value(rt, |st| st.lctx().to_owned()));
         }
         self.flush_ngen(rt, core_st)
+    }
+
+    pub(super) fn flush<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        c_st: Ref<'_, StRef<CompilerMState>>,
+        core_st: Ref<'_, StRef<CoreState>>,
+    ) -> R<()> {
+        self.flush_inner(rt, c_st, core_st, false)
     }
 
     /// [`Self::flush`] before Lean code that updates the state's local context, which [`Self::reload`] reads back
@@ -470,9 +482,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
         c_st: Ref<'_, StRef<CompilerMState>>,
         core_st: Ref<'_, StRef<CoreState>>,
     ) -> R<()> {
-        self.flush(rt, c_st, core_st)?;
-        self.base_lctx = None;
-        Ok(())
+        self.flush_inner(rt, c_st, core_st, false)
     }
 
     fn flush_ngen<C: Core>(
@@ -1559,6 +1569,7 @@ struct SimpRunner<'a> {
     core_st: Ref<'a, StRef<CoreState>>,
     env: Obj<Any>,
     folders: Obj<SMap<Name, Any>>,
+    builtin_only_folders: bool,
     phase: u8,
     small_threshold: u64,
     max_rec_inline_if_reduce: u64,
@@ -1569,6 +1580,8 @@ struct SimpRunner<'a> {
     inline_defs: bool,
     implemented_by: bool,
     overlay: PureOverlay,
+    orig_c_st: Option<Obj<CompilerMState>>,
+    orig_core_st: Option<Obj<CoreState>>,
     subst: FVarMap<Obj<LcnfArg>>,
     used: FVarSet,
     binder_renaming: FVarMap<Obj<Name>>,
@@ -1598,6 +1611,67 @@ impl<'a> SimpRunner<'a> {
         self.simplified = true;
     }
 
+    /// Fast pre-check for `ConstantFold.builtinFolders` that avoids `flush_and_reload`
+    /// (and pinning `orig_c_st`) on the >95% of arithmetic/relation/conversion ops whose
+    /// arguments are distinct non-literal variables.
+    fn can_builtin_folder_fire(&self, name: Ref<'_, Name>, args: Ref<'_, Array<LcnfArg>>) -> bool {
+        fn is_name_1(n: Ref<'_, Name>, a: &str) -> bool {
+            match n.view() {
+                NameView::Str(s) => s.str().bytes() == a.as_bytes() && matches!(s.pre().view(), NameView::Anonymous),
+                _ => false,
+            }
+        }
+        fn is_name_2(n: Ref<'_, Name>, a: &str, b: &str) -> bool {
+            match n.view() {
+                NameView::Str(s) => s.str().bytes() == b.as_bytes() && is_name_1(s.pre(), a),
+                _ => false,
+            }
+        }
+        if is_name_1(name, "getObjTagNat") {
+            return true;
+        }
+        let is_list_to_array = is_name_2(name, "List", "toArray");
+        let is_task_get = is_name_2(name, "Task", "get");
+        let mut fvars: SmallVec<[Ref<'_, FVarId>; 4]> = SmallVec::new();
+        for i in 0..args.len() {
+            if let LcnfArgView::Fvar(f) = args.get(i).unwrap().view() {
+                let fv = f.fvar_id();
+                if !is_list_to_array && !is_task_get {
+                    for &prev in &fvars {
+                        if prev.same(fv) || lean_rt::name::eq(prev, fv) {
+                            return true;
+                        }
+                    }
+                }
+                fvars.push(fv);
+                if let Some(let_decl) = self.overlay.find_let(fv) {
+                    match let_decl.value().view() {
+                        LcnfLetValueView::Lit(_) if !is_list_to_array && !is_task_get => return true,
+                        LcnfLetValueView::Const(c) => {
+                            let cn = c.decl_name();
+                            if is_list_to_array {
+                                if is_name_2(cn, "List", "nil") || is_name_2(cn, "List", "cons") {
+                                    return true;
+                                }
+                            } else if is_task_get {
+                                if is_name_2(cn, "Task", "pure") {
+                                    return true;
+                                }
+                            } else if is_name_2(cn, "Bool", "true")
+                                || is_name_2(cn, "Bool", "false")
+                                || is_name_2(cn, "Char", "ofNat")
+                            {
+                                return true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        false
+    }
+
     fn flush_and_reload<C: Core, T>(
         &mut self,
         rt: &mut Rt<MetaHost<C>>,
@@ -1609,6 +1683,10 @@ impl<'a> SimpRunner<'a> {
             Ref<'a, StRef<CoreState>>,
         ) -> SimpR<T>,
     ) -> SimpR<T> {
+        if self.orig_c_st.is_none() {
+            self.orig_c_st = Some(self.c_st.with_value(rt, |st| st.to_owned()));
+            self.orig_core_st = Some(self.core_st.with_value(rt, |st| st.to_owned()));
+        }
         self.overlay.flush_for_lean(rt, self.c_st, self.core_st)?;
         let out = f(rt, self.c_ctx, self.c_st, self.core_ctx, self.core_st);
         if !self.overlay.reload(rt, self.c_st, self.core_st) {
@@ -4279,6 +4357,7 @@ impl<'a> SimpRunner<'a> {
                 }
                 if let LcnfLetValueView::Const(cc) = decl.borrow().value().view()
                     && smap_contains_name(self.folders.borrow(), cc.decl_name())
+                    && (!self.builtin_only_folders || self.can_builtin_folder_fire(cc.decl_name(), cc.args()))
                 {
                     let d_owned = decl.clone();
                     let folders = self.folders.clone();
@@ -4716,8 +4795,6 @@ lean_rt::prim! {
             return rt.fallback_fn((decl, config, c_ctx, c_st, core_ctx, core_st, w));
         }
         env::simp_decl_cache_begin(rt, checked_env, c_ctx.phase(), small_threshold)?;
-        let orig_c_st = c_st.with_value(rt, |st| st.to_owned());
-        let orig_core_st = core_st.with_value(rt, |st| st.to_owned());
 
         let mut eta_poly = config.borrow().eta_poly();
         let mut inline_partial = config.borrow().inline_partial();
@@ -4748,6 +4825,15 @@ lean_rt::prim! {
             return rt.fallback_fn((decl, config, c_ctx, c_st, core_ctx, core_st, w));
         };
         let folders = folder_pair.snd().to_owned();
+        let builtin_only_folders = match rt.find_str("Lean.Compiler.LCNF.Simp.ConstantFold.builtinFolders") {
+            Some(f) => {
+                let bf = rt.call_values(f, Vec::new())?;
+                bf.borrow().downcast::<SMap<Name, Any>>().is_ok_and(|b| {
+                    folders.borrow().field1().same(b.field1()) && folders.borrow().field2().same(b.field2())
+                })
+            }
+            _ => false,
+        };
         let Some(overlay) = PureOverlay::from_state(rt, c_st, core_st) else {
             return rt.fallback_fn((decl, config, c_ctx, c_st, core_ctx, core_st, w));
         };
@@ -4758,6 +4844,7 @@ lean_rt::prim! {
             core_st,
             env: env_obj,
             folders,
+            builtin_only_folders,
             phase: c_ctx.phase(),
             small_threshold,
             max_rec_inline_if_reduce,
@@ -4768,6 +4855,8 @@ lean_rt::prim! {
             inline_defs,
             implemented_by,
             overlay,
+            orig_c_st: None,
+            orig_core_st: None,
             subst: FVarMap::new(),
             used: FVarSet::new(),
             binder_renaming: FVarMap::new(),
@@ -4782,17 +4871,28 @@ lean_rt::prim! {
         let res = runner.run(rt, decl.clone());
         match res {
             Ok(out_decl) => {
+                runner.orig_c_st = None;
+                runner.orig_core_st = None;
                 runner.overlay.flush(rt, c_st, core_st)?;
                 Ok(Obj::<EstOut<Any, Any, LcnfDecl>>::ok(out_decl))
             }
             Err(SimpErr::Trap(t)) => Err(t),
             Err(SimpErr::LeanErr(e)) => {
+                runner.orig_c_st = None;
+                runner.orig_core_st = None;
                 runner.overlay.flush(rt, c_st, core_st)?;
                 Ok(Obj::<EstOut<Any, Any, LcnfDecl>>::error(e))
             }
             Err(SimpErr::BailToLean) => {
-                c_st.modify(rt, |_| (orig_c_st, ()))?;
-                core_st.modify(rt, |_| (orig_core_st, ()))?;
+                let orig_c = runner.orig_c_st.take();
+                let orig_core = runner.orig_core_st.take();
+                drop(runner);
+                if let Some(st) = orig_c {
+                    c_st.modify(rt, |_| (st, ()))?;
+                }
+                if let Some(st) = orig_core {
+                    core_st.modify(rt, |_| (st, ()))?;
+                }
                 rt.fallback_fn((decl, config, c_ctx, c_st, core_ctx, core_st, w))
             }
         }
@@ -5484,6 +5584,7 @@ lean_rt::prim! {
             }
             Err(CseErr::Trap(t)) => Err(t),
             Err(CseErr::BailToLean) => {
+                drop(runner);
                 rt.fallback_fn((should_elim_fun_decls, code, c_ctx, c_st, core_ctx, core_st, w))
             }
         }

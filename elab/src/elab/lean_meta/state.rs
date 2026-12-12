@@ -1963,10 +1963,13 @@ fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarCont
 
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value, held:
 /// its version may be restored before the entry is read); `removed` when `old` has keys `new` lacks.
-fn phm_added<'m, V>(old: Ref<'_, PhmNode<lean::Name, V>>, new: Ref<'m, PhmNode<lean::Name, V>>, out: &mut Vec<Change<'m, V>>, removed: &mut bool) {
+fn phm_added_ext<'m, V>(old: Ref<'_, PhmNode<lean::Name, V>>, new: Ref<'m, PhmNode<lean::Name, V>>, out: &mut Vec<Change<'m, V>>) -> bool {
     let mut changes = Vec::new();
-    super::phm::phm_diff(Some(old), new, &|x, y| x.eq(y), &mut changes, removed);
+    if !super::phm::phm_diff_ext(Some(old), new, &|x, y| x.eq(y), &mut changes) {
+        return false;
+    }
     out.extend(changes.into_iter().map(|(k, v, o)| (k, v, o.map(Ref::to_owned))));
+    true
 }
 
 /// Whether metavariable declaration `d` of engine metavariable `j` declares one of another type: a context
@@ -2096,13 +2099,15 @@ fn is_empty(m: Ref<'_, lean::MetavarContext>) -> bool {
 /// What `m` adds to the version context `base`, when `m` extends it: it has every entry `base` has.
 fn extension<'m>(base: Ref<'_, lean::MetavarContext>, m: Ref<'m, lean::MetavarContext>) -> Option<Added<'m>> {
     let mut a = Added { decls: Vec::new(), assigns: Vec::new(), delayed: Vec::new(), ldecls: Vec::new(), lassigns: Vec::new() };
-    let mut removed = false;
-    phm_added(base.decls(), m.decls(), &mut a.decls, &mut removed);
-    phm_added(base.e_assignment(), m.e_assignment(), &mut a.assigns, &mut removed);
-    phm_added(base.d_assignment(), m.d_assignment(), &mut a.delayed, &mut removed);
-    phm_added(base.l_decls(), m.l_decls(), &mut a.ldecls, &mut removed);
-    phm_added(base.l_assignment(), m.l_assignment(), &mut a.lassigns, &mut removed);
-    (!removed).then_some(a)
+    if !phm_added_ext(base.l_assignment(), m.l_assignment(), &mut a.lassigns)
+        || !phm_added_ext(base.d_assignment(), m.d_assignment(), &mut a.delayed)
+        || !phm_added_ext(base.l_decls(), m.l_decls(), &mut a.ldecls)
+        || !phm_added_ext(base.e_assignment(), m.e_assignment(), &mut a.assigns)
+        || !phm_added_ext(base.decls(), m.decls(), &mut a.decls)
+    {
+        return None;
+    }
+    Some(a)
 }
 
 impl Added<'_> {
@@ -2131,22 +2136,23 @@ fn base_of<'m, C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'m, lean::MetavarContex
         }
         sibling = true;
     }
-    let root = extension(rt.host.sync.versions[0].context(), m)?;
-    if !sibling {
+    if sibling {
+        let mut held: Vec<(u64, usize)> = rt.host.sync.held.iter().map(|(&k, v)| (v.seq, k)).collect();
+        held.sort_unstable_by(|a, b| b.cmp(a));
+        for (_, k) in held {
+            if let Some(a) = extension(rt.host.sync.held[&k].context(), m)
+                && !a.reassigns()
+            {
+                let v = rt.host.sync.held.remove(&k).expect("a held version");
+                with_postponed(rt, |rt| restore_held(rt, v));
+                return Some((rt.host.sync.versions.len() - 1, a));
+            }
+        }
+        let root = extension(rt.host.sync.versions[0].context(), m)?;
+        with_postponed(rt, |rt| restore_version(rt, 0));
         return Some((0, root));
     }
-    let mut held: Vec<(u64, usize)> = rt.host.sync.held.iter().map(|(&k, v)| (v.seq, k)).collect();
-    held.sort_unstable_by(|a, b| b.cmp(a));
-    for (_, k) in held {
-        if let Some(a) = extension(rt.host.sync.held[&k].context(), m)
-            && !a.reassigns()
-        {
-            let v = rt.host.sync.held.remove(&k).expect("a held version");
-            with_postponed(rt, |rt| restore_held(rt, v));
-            return Some((rt.host.sync.versions.len() - 1, a));
-        }
-    }
-    with_postponed(rt, |rt| restore_version(rt, 0));
+    let root = extension(rt.host.sync.versions[0].context(), m)?;
     Some((0, root))
 }
 
