@@ -9930,6 +9930,7 @@ private theorem replayMarks_store {s s' : parse.Input} {k : Model.KM} {g : RepGh
     copyOf := views ▸ prior.copyOf
     ownerUndo := by rw [views]; exact prior.ownerUndo
     repeatedWF := by rw [views]; exact prior.repeatedWF
+    parentsIdentitiesWF := by rw [views]; exact prior.parentsIdentitiesWF
     natives := by rw [views]; exact prior.natives
     viewChain := by rw [views]; exact prior.viewChain
     chain := extendCheckpointChain prior.chain (fun _ frame => frame.trans grow.1)
@@ -10134,6 +10135,9 @@ private theorem replayMarks_names {s s' : parse.Input} {k : Model.KM} {g : RepGh
     copyOf := by simpa only [ViewMapJournaled, copyOf] using prior.copyOf
     ownerUndo := by rw [owners]; exact prior.ownerUndo
     repeatedWF := by rw [congrArg (·.views.repeated) preserve]; exact prior.repeatedWF
+    parentsIdentitiesWF := by
+      rw [congrArg (·.views.parents) preserve, congrArg (·.views.identities) preserve]
+      exact prior.parentsIdentitiesWF
     natives := by
       rw [congrArg (·.views.native_modules) preserve, congrArg (·.views.native_indices) preserve]
       exact prior.natives
@@ -10338,6 +10342,10 @@ private theorem replayRegistration_marks {s s' : parse.Input} {k : Model.KM} {g 
       ownerUndo := ⟨owners, fun m mem => ownerBase.trans (prior.ownerUndo.2.1 m mem),
         fun closed => (active closed).elim⟩
       repeatedWF := repeated.2.1
+      parentsIdentitiesWF := by
+        change BaseLenWF views.parents ∧ BaseLenWF views.identities
+        rw [viewShape]
+        exact prior.parentsIdentitiesWF
       natives := by
         rw [congrArg (·.native_modules) viewShape, congrArg (·.native_indices) viewShape]
         exact prior.natives
@@ -10396,6 +10404,7 @@ private theorem replayMarks_fields {s s' : parse.Input} {k : Model.KM} {g : RepG
     copyOf := kept.views.symm ▸ prior.copyOf
     ownerUndo := by rw [kept.views]; exact prior.ownerUndo
     repeatedWF := by rw [kept.views]; exact prior.repeatedWF
+    parentsIdentitiesWF := by rw [kept.views]; exact prior.parentsIdentitiesWF
     natives := by rw [kept.views]; exact prior.natives
     viewChain := by rw [kept.views]; exact prior.viewChain
     chain := by rw [kept.t]; exact prior.chain

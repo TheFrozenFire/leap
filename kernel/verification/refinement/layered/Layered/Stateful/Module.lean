@@ -841,6 +841,7 @@ structure RepMarksM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) 
     (∀ m ∈ g.marks, s.views.owners.base = m.inpC.views.owners.base) ∧
     (g.marks = [] → s.views.owners.undo = none)
   repeatedWF : BaseLenWF s.views.repeated
+  parentsIdentitiesWF : BaseLenWF s.views.parents ∧ BaseLenWF s.views.identities
   viewChain : (g.marks.reverse.map (·.inpC.views) ++ [s.views]).Pairwise ViewPrefixes
   chain : (g.marks.reverse.map (·.inpC.t) ++ [s.t]).Pairwise TermsPrefix
   nameChain : (g.marks.reverse.map (·.inpC.env) ++ [s.env]).Pairwise NamesPrefix
@@ -998,6 +999,7 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
     OwnerMapOK fr.views.owners
   viewsShared : parse.views.ModuleViews.share fr.views = .ok fr.views
   repeatedWF : BaseLenWF fr.views.repeated
+  parentsIdentitiesWF : BaseLenWF fr.views.parents ∧ BaseLenWF fr.views.identities
   undoClear :
     fr.name_map.undo = none ∧
     fr.name_intern.undo = none ∧
@@ -1631,6 +1633,7 @@ structure MVDefault (mv : parse.views.ModuleViews) : Prop where
   blocksEmpty : mv.installed_blocks.val = []
   partialEmpty : mv.partial_definitions.val = []
   repeatedWF : BaseLenWF mv.repeated
+  parentsIdentitiesWF : BaseLenWF mv.parents ∧ BaseLenWF mv.identities
 
 theorem mvDefault {mv : parse.views.ModuleViews}
     (h : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok mv) : MVDefault mv := by
@@ -1665,7 +1668,7 @@ theorem mvDefault {mv : parse.views.ModuleViews}
     copyOfUndo, localEmpty, mintedEmpty, hou, hob, hol, hoe, cur, baseDefaultFlat hb,
     baseDefaultLen hb, baseDefaultFlat hb2, baseDefaultLen hb2, baseDefaultLen hb1,
     baseDefaultLen hb3, vecDefaultVal hv, vecDefaultVal hv1, vecDefaultVal hv2,
-    BaseLenWF.default hb4⟩
+    BaseLenWF.default hb4, ⟨BaseLenWF.default hb1, BaseLenWF.default hb3⟩⟩
 
 /-! ### 4. `RepViews` at the root input -/
 
@@ -1877,7 +1880,7 @@ theorem repMarksM_new {threads : NonZeroUsize} {init : parse.Input}
     intro m hm
     cases hm
   refine ⟨?_, ⟨hnIdx, hlIdx, heIdx⟩, ?_, ?_, ?_, env_new_journaled he, ?_, ?_, ?_, ?_, ?_,
-    by simp [ModuleCodec.OwnerJournaled, hd.ownersUndo], hd.repeatedWF,
+    by simp [ModuleCodec.OwnerJournaled, hd.ownersUndo], hd.repeatedWF, hd.parentsIdentitiesWF,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by simp, repMarksModel_init, ?_⟩
   · intro i m hm
     simp at hm
@@ -2834,8 +2837,10 @@ theorem repMarksM_native_frame {s : parse.Input}
     {k k' : Model.KM} {g : RepGhost} {ctr : Nat} (prior : RepMarksM s k g ctr)
     (hmarks : g.marks = []) (hk : k'.toK = k.toK) :
     RepMarksM ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) k' g ctr := by
-  obtain ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, M1, N1, O1, P1, Q1, R1, S1, T1, _, U1, V1⟩ := prior
-  refine ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, ?_, N1, O1, P1, Q1, R1, S1, T1, by simp [hmarks], ?_, ?_⟩
+  obtain ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, parentsIdentitiesWF, _, N1, O1, P1, Q1, R1,
+    S1, T1, _, U1, _⟩ := prior
+  refine ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, parentsIdentitiesWF, ?_, N1, O1, P1, Q1, R1,
+    S1, T1, by simp [hmarks], ?_, ?_⟩
   · rw [hmarks]
     simp
   · rw [hk]
@@ -10256,8 +10261,10 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
     {k : Model.KM} {rows : U32 → Option env.Decl} (rep : RepViews s k rows)
     (inv : Model.KM.Inv k) (inactive : k.view = none)
     (priorRepeated : BaseLenWF s.views.repeated)
+    (priorColumns : BaseLenWF s.views.parents ∧ BaseLenWF s.views.identities)
     (call : parse.Input.freeze_views s = .ok (v, out)) :
     RepViews {s with views := v} k rows ∧ BaseLenWF v.repeated ∧
+    (BaseLenWF v.parents ∧ BaseLenWF v.identities) ∧
     parse.views.ModuleViews.share v = .ok v ∧ v.owners = s.views.owners ∧
     v.modules = s.views.modules ∧ v.ordinals_by_name = s.views.ordinals_by_name ∧
     v.artifacts = s.views.artifacts ∧ v.copies = s.views.copies ∧ v.copy_of = s.views.copy_of := by
@@ -10317,8 +10324,11 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
   have namesWF := (sealBaseFrame rep.viewsBases.1 sealNames).1
   have closuresWF := (sealBaseFrame rep.viewsBases.2 sealClosures).1
   have repeatedWF := (sealBaseLenWF priorRepeated sealRepeated).1
-  refine ⟨?_, by rw [sharedEq]; exact repeatedWF, sharedAgain, ownerEq, modulesEq, ordEq,
-    artifactEq, copiesEq, copyOfEq⟩
+  have parentsIdentitiesWF : BaseLenWF shared.parents ∧ BaseLenWF shared.identities := by
+    rw [sharedEq]
+    exact ⟨(sealBaseLenWF priorColumns.1 sealParents).1, (sealBaseLenWF priorColumns.2 sealIds).1⟩
+  refine ⟨?_, by rw [sharedEq]; exact repeatedWF, parentsIdentitiesWF,
+    sharedAgain, ownerEq, modulesEq, ordEq, artifactEq, copiesEq, copyOfEq⟩
   refine
     { rootEq := rep.rootEq
       nativesByIdx := ?_
@@ -11551,8 +11561,8 @@ private theorem freezeRawRep {s : parse.Input} {k : Model.KM} {g : RepGhost} {ct
     rw [sealedViews, bind_ok, share, bind_ok, eq]
     exact ⟨_, rfl⟩
   obtain ⟨_, viewsCall⟩ := viewsCall
-  obtain ⟨views, repeated, shared, owners, modules, ordinals, artifacts, copies, copyOf⟩ :=
-    freezeViewsRep rep.views inv current rep.marks.repeatedWF viewsCall
+  obtain ⟨views, repeated, parentsIdentities, shared, owners, modules, ordinals, artifacts, copies, copyOf⟩ :=
+    freezeViewsRep rep.views inv current rep.marks.repeatedWF rep.marks.parentsIdentitiesWF viewsCall
   obtain ⟨noDisplay, noIntern, noDecls, noModules, noOrdinals, noArtifacts, noCopies, noCopyOf, noOwners⟩ :=
     quiescentUndoClear rep.marks nil
   obtain ⟨mid, flushed, boundBase⟩ := columns.freeBounds
@@ -11588,6 +11598,7 @@ private theorem freezeRawRep {s : parse.Input} {k : Model.KM} {g : RepGhost} {ct
       rep.views.effectiveForward, rep.views.effectiveBackward, views, owners.symm ▸ rep.packed.ownerMapOK⟩
     viewsShared := shared
     repeatedWF := repeated
+    parentsIdentitiesWF := parentsIdentities
     undoClear := ⟨display.symm ▸ noDisplay, intern.symm ▸ noIntern, decls.symm ▸ noDecls,
       modules.symm ▸ noModules, ordinals.symm ▸ noOrdinals, artifacts.symm ▸ noArtifacts,
       copies.symm ▸ noCopies, copyOf.symm ▸ noCopyOf, owners.symm ▸ noOwners⟩
@@ -12383,6 +12394,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
       copyOf := viewsEq.symm ▸ rep.marks.copyOf
       ownerUndo := viewsEq.symm ▸ rep.marks.ownerUndo
       repeatedWF := viewsEq.symm ▸ rep.marks.repeatedWF
+      parentsIdentitiesWF := viewsEq.symm ▸ rep.marks.parentsIdentitiesWF
       viewChain := viewsEq.symm ▸ rep.marks.viewChain
       natives := viewsEq.symm ▸ rep.marks.natives
       chain := by simp [marks]
@@ -12954,6 +12966,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       copyOf := by simp [ViewMapJournaled, Journaled, vShape, copyOfUndo]
       ownerUndo := by rw [vShape]; simp [ModuleCodec.OwnerJournaled, ownerUndo]
       repeatedWF := vShape.symm ▸ hfr.repeatedWF
+      parentsIdentitiesWF := vShape.symm ▸ hfr.parentsIdentitiesWF
       natives := by simp
       viewChain := ?_
       chain := ?_
@@ -21890,6 +21903,7 @@ private structure BootstrapNameSlots (k : Model.KM) (views : parse.views.ModuleV
   parentLen : views.parents.len = views.closures.len
   identityLen : views.identities.len = views.closures.len
   namesWell : BaseLenWF views.names
+  parentsIdentitiesWF : BaseLenWF views.parents ∧ BaseLenWF views.identities
   find : ∀ (idx ord : U32) (artifact : Model.Installed),
     lookupModU32 views.modules idx = .ok (some ord) →
     k.artifactOf (UInt32.ofNat idx.val) = some artifact →
@@ -21925,9 +21939,14 @@ private theorem BootstrapNameSlots.of_registration {k : Model.KM} {before after 
   have lengthName := base_push_len_succ registration.nameAppend
   have lengthParent := base_push_len_succ registration.parentAppend
   have lengthIdentity := base_push_len_succ registration.identityAppend
+  have parentGrowth := base_push_extends_and_index
+    (r := alloc.vec.VecU32.Insts.Leap_kernelStoragePageRecord) prior.parentsIdentitiesWF.1 registration.parentAppend
+  have identityGrowth := base_push_extends_and_index
+    (r := core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord) prior.parentsIdentitiesWF.2 registration.identityAppend
   refine ⟨UScalar.eq_of_val_eq (by rw [lengthName, lengthClosure, prior.nameLen]),
     UScalar.eq_of_val_eq (by rw [lengthParent, lengthClosure, prior.parentLen]),
-    UScalar.eq_of_val_eq (by rw [lengthIdentity, lengthClosure, prior.identityLen]), nameGrowth.2.1, ?_⟩
+    UScalar.eq_of_val_eq (by rw [lengthIdentity, lengthClosure, prior.identityLen]), nameGrowth.2.1,
+    ⟨parentGrowth.1.2.1, identityGrowth.1.2.1⟩, ?_⟩
   intro j o jart lookup coupled
   by_cases same : j = idx
   · subst j
@@ -22098,7 +22117,8 @@ private theorem BootstrapNameSlots.transfer {k : Model.KM} {before after : parse
     (parents : after.parents = before.parents) (identities : after.identities = before.identities)
     (ordinals : after.ordinals_by_name = before.ordinals_by_name) : BootstrapNameSlots k after := by
   refine ⟨by rw [names, closure, prior.nameLen], by rw [parents, closure, prior.parentLen],
-    by rw [identities, closure, prior.identityLen], names.symm ▸ prior.namesWell, ?_⟩
+    by rw [identities, closure, prior.identityLen], names.symm ▸ prior.namesWell,
+    by rw [parents, identities]; exact prior.parentsIdentitiesWF, ?_⟩
   simpa only [mods, names, ordinals] using prior.find
 
 private theorem BootstrapNativeInv.transfer {k : Model.KM} {keys : List U32} {before after : parse.Input}
@@ -22899,10 +22919,12 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
       rw [initModule] at found
       cases Result.ok_injective found
   have slots : BootstrapNameSlots k s.views := by
-    refine ⟨nmLen, parentLen, idLen, by rw [shape]; exact BaseLenWF.default namesMade, ?_⟩
-    intro idx _ _ found _
-    rw [initModule] at found
-    cases Result.ok_injective found
+    refine ⟨nmLen, parentLen, idLen, by rw [shape]; exact BaseLenWF.default namesMade, ?_, ?_⟩
+    · rw [shape]
+      exact ⟨BaseLenWF.default parentsMade, BaseLenWF.default identityMade⟩
+    · intro idx _ _ found _
+      rw [initModule] at found
+      cases Result.ok_injective found
   have natives : BootstrapNativeInv k s (List.nil : List U32) := by
     exact ⟨fun idx => ⟨none, absName idx, by simp⟩, fun raw _ _ => ⟨none, absIndex raw, by simp⟩⟩
   have repeatedWF : BaseLenWF s.views.repeated := by
@@ -23665,7 +23687,9 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
     (views : RepViews out (k.loadBootstrap root) rows)
     (cached : CachedContextOK out) (fp : FingerprintsValidFor out out.fingerprints)
     (journal : EnvJournaled out.env (List.nil : List env.Environment)) (undo : BootstrapViewUndoClear out)
-    (repeatedWF : BaseLenWF out.views.repeated) (written : out.env.written = none) :
+    (repeatedWF : BaseLenWF out.views.repeated)
+    (parentsIdentitiesWF : BaseLenWF out.views.parents ∧ BaseLenWF out.views.identities)
+    (written : out.env.written = none) :
     RepM out (k.loadBootstrap root) ⟨rows, []⟩ 0 := by
   obtain ⟨_, _, failed, noTx, noUndo, _, nameReader, levelReader, exprReader, _, _, _,
     noStores, noJobs, _, _, notRecording⟩ := input_new_rep initial
@@ -23698,6 +23722,7 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
       copyOf := by simp [ViewMapJournaled, Journaled, undo.copyOf]
       ownerUndo := by simp [ModuleCodec.OwnerJournaled, undo.owners]
       repeatedWF := repeatedWF
+      parentsIdentitiesWF := parentsIdentitiesWF
       natives := by simp
       viewChain := ?_
       chain := ?_
@@ -24346,13 +24371,16 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
   · rw [rootShape]; cases isRoot <;> exact namesEq
   · rw [rootShape]
     cases isRoot
-    · exact bootstrapRepAfterViews made fresh hq₀ packed live partialShape declsClosedPlain views cached (FingerprintsValidFor.empty fps) journalPlain undo copies.repeatedWF writtenPlain
+    · exact bootstrapRepAfterViews made fresh hq₀ packed live partialShape declsClosedPlain views cached
+        (FingerprintsValidFor.empty fps) journalPlain undo copies.repeatedWF
+        registry.names.parentsIdentitiesWF writtenPlain
     · have freshRoot : FreshLoadedFields init { plain with root := true } := by
         exact congrArg (fun s : parse.Input => {s with root := true}) fresh
       have rootUndo : BootstrapViewUndoClear {plain with root := true} :=
         ⟨undo.modules, undo.ordinals, undo.artifacts, undo.copies, undo.copyOf, undo.owners⟩
       exact bootstrapRepAfterViews made freshRoot hq₀ (bootstrapRootPacked packed) live partialShape declsClosedPlain
-        (bootstrapRootViews views) cached (FingerprintsValidFor.empty fps) journalPlain rootUndo copies.repeatedWF writtenPlain
+        (bootstrapRootViews views) cached (FingerprintsValidFor.empty fps) journalPlain rootUndo
+        copies.repeatedWF registry.names.parentsIdentitiesWF writtenPlain
 
 end
 
