@@ -71,7 +71,6 @@ private def GroupOrderReads (s : parse.Input) : Prop :=
   FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record s.t.scope.extra.base ∧
   FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names.base
 
-set_option maxHeartbeats 2000000 in
 /-- Replay the constructor-dependency scan followed by the topological sort. -/
 theorem inductive.Nested.group_order_loop0_loop1_src
     {n : inductive.Nested} {input : parse.Input} {ngroups : Usize}
@@ -220,7 +219,6 @@ private structure GroupScanReads (s : parse.Input) : Prop where
     FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries
   names : ArenaWF s.env.names
 
-set_option maxHeartbeats 2000000 in
 /-- Replay the group scan and check each container's parameter prefix. -/
 theorem inductive.Nested.group_order_loop0_src {n : inductive.Nested} {input : parse.Input} {ngroups : Usize}
     {groupOf : std.collections.hash.map.HashMap U32 Usize rustc_hash.FxBuildHasher alloc.alloc.Global}
