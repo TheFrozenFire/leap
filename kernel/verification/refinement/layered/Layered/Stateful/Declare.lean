@@ -231,9 +231,8 @@ private theorem nameKeyDenotes_of_tables {ev : env.Environment} (hk : NameKeysOK
       obtain ⟨nm, hnm⟩ := ih p.val hp p k' rfl hcell'
       exact ⟨.num nm kk.val, .num hcell hnm⟩
 
-/-- `declaration.Input.valid_name` succeeds only on handles denoting a name in `s.env.names`. -/
-theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {nm : U32}
-    (hp : RepPhysFailed s rows)
+private theorem valid_name_denotes_of_keys {s : parse.Input} {nm : U32}
+    (keys : NameKeysOK s.env)
     (hcall : declaration.Input.valid_name s nm = .ok (.Ok ())) :
     ∃ n, DenotesName s nm n := by
   unfold declaration.Input.valid_name at hcall
@@ -249,8 +248,15 @@ theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {n
       rw [← arenaCell_of_try_get ho]
       simp [U32.cast_Usize_val_eq]
     have hlenN : nm.val < Leap.EndStatement.arenaLen s.env.names :=
-      lt_arenaLen_of_cell hp.keys.tables.1 hcell
-    exact denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hlenN)
+      lt_arenaLen_of_cell keys.tables.1 hcell
+    exact denotesName_total_of_wf keys (by rw [← keys.tables.2.2.1]; exact hlenN)
+
+/-- `declaration.Input.valid_name` succeeds only on handles denoting a name in `s.env.names`. -/
+theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {nm : U32}
+    (hp : RepPhysFailed s rows)
+    (hcall : declaration.Input.valid_name s nm = .ok (.Ok ())) :
+    ∃ n, DenotesName s nm n :=
+  valid_name_denotes_of_keys hp.keys hcall
 
 /-- `declaration.Input.valid_expr` succeeds only on handles denoting a term in `s.t`. -/
 theorem valid_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {e : U32}
@@ -295,9 +301,9 @@ private theorem exists_forall₂ {α β : Type} {P : α → β → Prop} :
 /-- `declaration.Signature.into_decl` validates the declaration name, every universe parameter name
 (requiring no duplicates), and the type expression handle, producing a `Model.Signature` denoted by
 both `raw` and the resulting `env.Decl`. -/
-theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
+theorem into_decl_denotes_of_arenas {s : parse.Input}
     {raw : declaration.Signature} {kind : env.Kind} {u p : Bool} {d : env.Decl}
-    (hp : RepPhysFailed s rows)
+    (hp : DenotationArenasOK s)
     (hcall : declaration.Signature.into_decl raw s kind u p = .ok (.Ok d)) :
     ∃ sig,
       DenotesDeclSig s raw sig ∧ DenotesSig s d sig ∧
@@ -324,7 +330,7 @@ theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
       cases Result.ok_injective h3
       obtain ⟨hall, hnd, hty, rfl, rfl, rfl, rfl⟩ :=
         Layered.Check.into_decl_loop_ok raw s u p _ _ _ _ _ hs
-      obtain ⟨nm, hnm⟩ := valid_name_denotes hp hr
+      obtain ⟨nm, hnm⟩ := valid_name_denotes_of_keys hp.keys hr
       have hpar : ∀ q ∈ raw.params.val, ∃ n, DenotesName s q n := by
         intro q hq
         obtain ⟨x, hx⟩ := hall q (by simpa [Layered.Check.sliceRest, alloc.vec.Vec.val] using hq)
@@ -333,10 +339,20 @@ theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
         exact denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hlen)
       obtain ⟨names, hnames⟩ := exists_forall₂ raw.params.val hpar
       obtain ⟨x, hx⟩ := hty
-      obtain ⟨tm, htm⟩ := denotesTerm_total_of_wf hp
+      obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas hp
         (lt_arenaLen_of_cell hp.terms.store.terms.store.packed hx)
       exact ⟨⟨nm, names, tm⟩, ⟨hnm, hnames, htm⟩, ⟨hnm, hnames, htm⟩, hnd,
         rfl, rfl, rfl, rfl⟩
+
+theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
+    {raw : declaration.Signature} {kind : env.Kind} {u p : Bool} {d : env.Decl}
+    (hp : RepPhysFailed s rows)
+    (hcall : declaration.Signature.into_decl raw s kind u p = .ok (.Ok d)) :
+    ∃ sig,
+      DenotesDeclSig s raw sig ∧ DenotesSig s d sig ∧
+      d.params.val.Nodup ∧ d.kind = kind ∧ d.unsafe_ = u ∧ d.«partial» = p ∧
+      d.identity = none :=
+  into_decl_denotes_of_arenas hp.denotationArenas hcall
 
 /-! ### Shared failed-core invariant (`IndFailCore`, `stateful-layer-m3-inductive.md` §1.1) -/
 
@@ -658,7 +674,7 @@ theorem check_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
   have hclosed := check_closed_ok hp.terms.store hcall
   exact ⟨hclosed, TermClosed.lt hclosed (TermArenasExtend.refl s.t.scope) hp.terms.store.terms.store⟩
 
-private theorem denotes_mentions_reach {s : parse.Input} {root : U32} {tm : Model.Term}
+theorem denotes_mentions_reach {s : parse.Input} {root : U32} {tm : Model.Term}
     (den : DenotesTerm s root tm) {nm : Model.Name} (member : nm ∈ tm.mentions) :
     ∃ n, DenotesName s n nm ∧ ConstReach (termCell s.t.scope) root n := by
   have below {u r : U32} {nd : expr_ast.Node}
@@ -2096,7 +2112,7 @@ private theorem fixed_reserved_name {nm : Model.Name} (member : Model.isReserved
     simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
       Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
 
-private theorem flagged_model_reserved {t t' : term.Terms} {ev : env.Environment}
+theorem flagged_model_reserved {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} {before : List Model.Row} {row : Model.Row}
     (namesOK : NameTablesOK ev) (den : NameKeyDenotes (arenaCell ev.name_keys) d.name row.name)
     (flagged : d.unsafe_ = true ∨ d.«partial» = true)

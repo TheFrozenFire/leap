@@ -5056,6 +5056,333 @@ theorem register_artifact_declaration_sim {s s' : parse.Input} {rows : U32 → O
           exact ⟨{ witness with }⟩
       ownerMapOK := hom }
 
+/-! ### Packed declaration installation -/
+
+section
+open Classical KernelModel
+open Leap.Refinement.Fixpoint
+open Layered.Terms Layered.Check.ModuleCodec
+
+theorem FlatMapOK.insert {K V : Type} [DecidableEq K] {P : storage.PageRecord (K × V)}
+    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
+    {C : core.clone.Clone K} {Hq : core.hash.Hash K} {Eq : core.cmp.Eq K}
+    {Sq : storage.StableHash K} {B : core.borrow.Borrow K K}
+    (law : LawfulEq E) (lawQ : LawfulEq Eq) (borrow : ∀ k, B.borrow k = .ok k)
+    {before after : storage.Map K V} {key : K} {value : V} {unique : Bool} {keyOK : K → Prop}
+    (prior : FlatMapOK P (storage.Map.get H E S Hq Eq Sq B P)
+      before unique keyOK)
+    (call : storage.Map.insert H E S C P before key value = .ok after) :
+    FlatMapOK P (storage.Map.get H E S Hq Eq Sq B P) after unique keyOK := by
+  have lookup := map_get_insert H E S Hq Eq Sq P C law
+    (B := B) (f := id) borrow lawQ call
+  refine prior.of_flat_eq (map_insert_flat call) ?_
+  intro q good
+  by_cases same : q = key
+  · exact ⟨some value, by simpa only [id_eq, same, ↓reduceIte] using lookup q⟩
+  · rw [show storage.Map.get H E S Hq Eq Sq B P after q =
+        storage.Map.get H E S Hq Eq Sq B P before q from by
+          simpa only [id_eq, same, ↓reduceIte] using lookup q]
+    exact prior.total q good
+
+theorem FlatMapOK.of_unmapped {K V : Type} [DecidableEq K] {P : storage.PageRecord (K × V)}
+    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
+    {Hq : core.hash.Hash K} {Eq : core.cmp.Eq K} {Sq : storage.StableHash K} {B : core.borrow.Borrow K K}
+    (lawQ : LawfulEq Eq) (borrow : ∀ k, B.borrow k = .ok k)
+    {m : storage.Map K V} {unique : Bool} {keyOK : K → Prop}
+    (flat : m.flat = none) :
+    FlatMapOK P (storage.Map.get H E S Hq Eq Sq B P) m unique keyOK := by
+  refine ⟨?_, ?_⟩
+  · intro fa hfa
+    rw [flat] at hfa
+    cases hfa
+  · intro key _
+    unfold storage.Map.get
+    rw [hashmap_get _ E H (B := B) (f := fun k => k) borrow Hq lawQ, bind_ok]
+    split
+    · rw [flat]
+      exact ⟨_, rfl⟩
+    · exact ⟨_, rfl⟩
+
+theorem FlatMapOK.insertIfAbsent_mapped {K V : Type} [DecidableEq K]
+    {P : storage.PageRecord (K × V)}
+    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
+    {C : core.clone.Clone K} {Hq : core.hash.Hash K} {Eq : core.cmp.Eq K}
+    {Sq : storage.StableHash K} {B : core.borrow.Borrow K K}
+    (law : LawfulEq E) (lawQ : LawfulEq Eq) (borrow : ∀ k, B.borrow k = .ok k)
+    {before after : storage.Map K V} {key : K} {value : V} {unique : Bool} {keyOK : K → Prop}
+    {found : Bool} {backing : alloc.sync.Arc (storage.FlatMap K V)}
+    (prior : FlatMapOK P (storage.Map.get H E S Hq Eq Sq B P) before unique keyOK)
+    (flat : before.flat = some backing)
+    (call : storage.Map.insert_if_absent H E S C P before key value = .ok (found, after)) :
+    FlatMapOK P (storage.Map.get H E S Hq Eq Sq B P) after unique keyOK := by
+  unfold storage.Map.insert_if_absent at call
+  simp only [flat, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte, bind_ok] at call
+  change (do
+    let present ← storage.Map.contains_key H E S H E S (core.borrow.Borrow.Blanket K) P before key
+    if present then .ok (false, before) else
+      let out ← storage.Map.insert H E S C P before key value
+      .ok (true, out)) = .ok (found, after) at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · cases Result.ok_injective call
+    exact prior
+  · obtain ⟨_, put, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact prior.insert law lawQ borrow put
+
+private def DeclMapOK (ev : env.Environment) : Prop :=
+  FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap ev.decls true (fun _ => True)
+
+private def DeclBackingKept (before after : env.Environment) : Prop :=
+  after.decls.flat = before.decls.flat ∧
+  after.decls_ledger.holders = before.decls_ledger.holders ∧
+  after.names_ledger = before.names_ledger ∧
+  after.saved_decls_undo = before.saved_decls_undo ∧
+  after.compact_name_intern = before.compact_name_intern
+
+private theorem DeclBackingKept.refl (ev : env.Environment) : DeclBackingKept ev ev :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem DeclBackingKept.trans {a b c : env.Environment}
+    (ab : DeclBackingKept a b) (bc : DeclBackingKept b c) : DeclBackingKept a c :=
+  ⟨bc.1.trans ab.1, bc.2.1.trans ab.2.1, bc.2.2.1.trans ab.2.2.1,
+    bc.2.2.2.1.trans ab.2.2.2.1, bc.2.2.2.2.trans ab.2.2.2.2⟩
+
+private theorem declsMutPacked {ev : env.Environment} {map out : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    {back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment} {d : env.Decl}
+    (old : DeclMapOK ev) (opened : ev.decls_mut = .ok (map, back))
+    (written : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      core.clone.CloneU32 PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord map d.name d = .ok out) :
+    DeclBackingKept ev (back out) ∧ DeclMapOK (back out) := by
+  obtain ⟨rfl, decls, _, _, _, _, _⟩ := decls_mut_back opened out
+  obtain ⟨holders, names, undo, compact, _⟩ := decls_mut_back_fields opened out
+  refine ⟨⟨by rw [decls]; exact map_insert_flat written, holders, names, undo, compact⟩, ?_⟩
+  unfold DeclMapOK at old ⊢
+  rw [decls]
+  exact old.insert lawfulEq_u32 lawfulEq_u32 (fun _ => rfl) written
+
+private theorem envPutPacked {ev ev' : env.Environment} {d : env.Decl}
+    (old : DeclMapOK ev) (put : ev.put d = .ok ev') : DeclBackingKept ev ev' ∧ DeclMapOK ev' := by
+  unfold env.Environment.put at put
+  cases log : ev.written with
+  | none =>
+    simp only [log] at put
+    obtain ⟨⟨m, back⟩, opened, put⟩ := bind_eq_ok put
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at put
+    obtain ⟨next, written, put⟩ := bind_eq_ok put
+    cases Result.ok_injective put
+    exact declsMutPacked old opened written
+  | some log =>
+    simp only [log, lift, alloc.sync.Arc.deref, bind_ok] at put
+    obtain ⟨log', _, put⟩ := bind_eq_ok put
+    obtain ⟨⟨m, back⟩, opened, put⟩ := bind_eq_ok put
+    obtain ⟨next, written, put⟩ := bind_eq_ok put
+    cases Result.ok_injective put
+    exact declsMutPacked (ev := { ev with written := some log' }) old opened written
+
+private theorem insertAbsentDeclMap {before after : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    {d : env.Decl}
+    (old : FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap before true (fun _ => True))
+    (inserted : storage.Map.insert_if_absent U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      core.clone.CloneU32 PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord before d.name d = .ok (true, after)) :
+    FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord lookupDeclInMap after true (fun _ => True) := by
+  cases flat : before.flat with
+  | none =>
+    have next := (map_insert_if_absent_flat inserted).trans flat
+    exact FlatMapOK.of_unmapped lawfulEq_u32 (fun _ => rfl) next
+  | some fa =>
+    exact old.insertIfAbsent_mapped lawfulEq_u32 lawfulEq_u32 (fun _ => rfl) flat inserted
+
+private theorem envInsertPacked {ev ev' : env.Environment} {d : env.Decl}
+    (prior : DeclMapOK ev) (call : ev.insert d = .ok (.Ok (), ev')) :
+    DeclBackingKept ev ev' ∧ DeclMapOK ev' := by
+  unfold env.Environment.insert env.Environment.insert_arc at call
+  simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok] at call
+  by_cases anon : d.name = 0#u32
+  · simp only [anon, ↓reduceIte] at call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases (Prod.mk.inj (Result.ok_injective call)).1
+  simp only [anon, ↓reduceIte] at call
+  obtain ⟨held, _, call⟩ := bind_eq_ok call
+  obtain ⟨step, choose, call⟩ := bind_eq_ok call
+  have keep : match step with
+      | .inl out => out = ev
+      | .inr out => out.1 = .Ok () → DeclBackingKept ev out.2 ∧ DeclMapOK out.2 := by
+    cases held with
+    | true => simp only [↓reduceIte] at choose; cases Result.ok_injective choose; rfl
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at choose
+      obtain ⟨path, selectPath, choose⟩ := bind_eq_ok choose
+      have keepPath : match path with
+          | .inl m => m = ev.decls
+          | .inr out => out.1 = .Ok () → DeclBackingKept ev out.2 ∧ DeclMapOK out.2 := by
+        by_cases noWrites : core.option.Option.is_none ev.written = true
+        · rw [ite_eq_left noWrites] at selectPath
+          obtain ⟨⟨opened, back⟩, borrow, selectPath⟩ := bind_eq_ok selectPath
+          rcases arcGetMutLaw ev.decls opened back borrow with ⟨rfl, restore⟩ | ⟨rfl, restore⟩
+          · cases Result.ok_injective selectPath
+            exact restore
+          · obtain ⟨⟨added, m⟩, insert, selectPath⟩ := bind_eq_ok selectPath
+            cases added with
+            | true =>
+              obtain ⟨⟨_, _⟩, _, selectPath⟩ := bind_eq_ok selectPath
+              cases Result.ok_injective selectPath
+              intro _
+              simp only [restore]
+              exact ⟨⟨map_insert_if_absent_flat insert, rfl, rfl, rfl, rfl⟩, insertAbsentDeclMap prior insert⟩
+            | false =>
+              iterate 6 obtain ⟨_, _, selectPath⟩ := bind_eq_ok selectPath
+              cases Result.ok_injective selectPath
+              intro impossible
+              cases impossible
+        · rw [ite_eq_right noWrites] at selectPath
+          cases Result.ok_injective selectPath
+          rfl
+      cases path with
+      | inl m => cases Result.ok_injective choose; cases keepPath; rfl
+      | inr out => cases Result.ok_injective choose; exact keepPath
+  cases step with
+  | inl out =>
+    rw [show out = ev from keep] at call
+    peel call as ⟨present, found⟩
+    cases present with
+    | true =>
+      simp only [↓reduceIte] at call
+      unwind call
+      cases (Prod.mk.inj (Result.ok_injective call)).1
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at call
+      peel call as ⟨out, put⟩
+      cases Result.ok_injective call
+      exact envPutPacked prior put
+  | inr out =>
+    cases Result.ok_injective call
+    exact keep rfl
+
+private theorem blockInsertBase {s s' : parse.Input} {img : Option (alloc.sync.Arc flat.Image)}
+    (prior : SingleBaseImage s img) (base : ∀ i, img = some i → ExtendingBaseOK s i)
+    (terms : s'.t = s.t) (names : s'.env.names = s.env.names) (keys : s'.env.name_keys = s.env.name_keys)
+    (nameMap : s'.env.name_map = s.env.name_map) (intern : s'.env.name_intern = s.env.name_intern)
+    (declFlat : s'.env.decls.flat = s.env.decls.flat) :
+    SingleBaseImage s' img ∧ ∀ i, img = some i → ExtendingBaseOK s' i := by
+  refine ⟨?_, ?_⟩
+  · simpa only [SingleBaseImage, terms, names, keys, nameMap, intern, declFlat] using prior
+  · intro img' equal
+    obtain ⟨old⟩ := base img' equal
+    refine ⟨{
+      all := old.all
+      baseFmt := old.baseFmt
+      baseDir := old.baseDir
+      baseV := old.baseV
+      loaded := old.loaded
+      decoded := old.decoded
+      derived := old.derived
+      tables := old.tables
+      packedLe := by rw [terms]; exact old.packedLe
+      extraLe := by rw [terms]; exact old.extraLe
+      levelArgsLe := by rw [terms]; exact old.levelArgsLe
+      wideMasksLe := by rw [terms]; exact old.wideMasksLe
+      natsLe := by rw [terms]; exact old.natsLe
+      strsLe := by rw [terms]; exact old.strsLe
+      namesLe := by rw [names]; exact old.namesLe
+      levelsLe := by rw [terms]; exact old.levelsLe
+      prefixKeys := by rw [keys]; exact old.prefixKeys
+      prefixDisplay := by rw [names]; exact old.prefixDisplay
+      prefixLevels := by rw [terms]; exact old.prefixLevels
+      prefixNodes := by rw [terms]; exact old.prefixNodes
+      prefixPacked := by rw [terms]; exact old.prefixPacked
+      prefixExtra := by rw [terms]; exact old.prefixExtra
+      prefixLevelArgs := by rw [terms]; exact old.prefixLevelArgs
+      prefixWideMasks := by rw [terms]; exact old.prefixWideMasks
+      prefixNats := by rw [terms]; exact old.prefixNats
+      prefixStrs := by rw [terms]; exact old.prefixStrs
+      declsFlat := by rw [declFlat]; exact old.declsFlat }⟩
+
+structure PackedDeclOK (s : parse.Input) (d : env.Decl) : Prop where
+  names : DeclNamesIn (arenaLen s.env.names) d
+  handles : DeclHandlesIn s.t d
+  quotTag : ∀ tag, d.kind = .Quot tag → (quotKindOfStr? tag).isSome
+
+theorem insertDeclPacked {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
+    (prior : RepPacked s rows) (wellFormed : PackedDeclOK s d)
+    (call : s.insert_decl d = .ok (.Ok (), s')) :
+    rows d.name = none ∧ RepPacked s' (Function.update rows d.name (some d)) := by
+  have inserted := insert_decl_env call
+  obtain ⟨vacant, envRows, names, nameMap, keys, intern⟩ := env_insert_rows prior.envRows inserted
+  obtain ⟨⟨declFlat, declHolders, nameLedger, saved, compact⟩, declsGood⟩ :=
+    envInsertPacked prior.declsFlat inserted
+  have shape := (insert_decl_frame call).1
+  have terms := congrArg parse.Input.t shape
+  have views := congrArg parse.Input.views shape
+  obtain ⟨img, paired, base⟩ := prior.baseCoherence
+  refine ⟨vacant, {
+    envRows := envRows
+    keys := ⟨Layered.Session.NameKeysOK.congr_names prior.keys.keys names nameMap keys intern,
+      fun i text read => prior.keys.displayUtf8 i text (by rwa [← names])⟩
+    bounded := ?_
+    terms := by simpa only [terms] using prior.terms
+    termNames := by simpa only [terms, names] using prior.termNames
+    envNames := ?_
+    envHandles := ?_
+    quotValid := ?_
+    unleased := by
+      simpa only [Unleased, terms, names, keys, declHolders, nameLedger, saved] using prior.unleased
+    compactNone := compact.trans prior.compactNone
+    packedNodesBase := by simpa only [terms] using prior.packedNodesBase
+    extraBase := by simpa only [terms] using prior.extraBase
+    levelArgsBase := by simpa only [terms] using prior.levelArgsBase
+    wideMasksBase := by simpa only [terms] using prior.wideMasksBase
+    natsBase := by simpa only [terms] using prior.natsBase
+    strsBase := by simpa only [terms] using prior.strsBase
+    freeBoundsBase := by simpa only [terms] using prior.freeBoundsBase
+    levelsBase := by simpa only [terms] using prior.levelsBase
+    namesBase := by simpa only [names] using prior.namesBase
+    nameKeysBase := by simpa only [keys] using prior.nameKeysBase
+    levelMapFlat := by simpa only [terms] using prior.levelMapFlat
+    nameMapFlat := by rw [nameMap]; exact prior.nameMapFlat
+    nameInternFlat := by rw [intern]; exact prior.nameInternFlat
+    declsFlat := declsGood
+    baseCoherence := ⟨img, blockInsertBase paired base terms names keys nameMap intern declFlat⟩
+    ownerMapOK := by simpa only [views] using prior.ownerMapOK
+    hintsOK := by simpa only [terms, names] using prior.hintsOK
+    hintChains := by simpa only [terms] using prior.hintChains
+    hintBasesUnpacked := by simpa only [terms] using prior.hintBasesUnpacked
+    depsTail := (congrArg (·.dependencies) shape).symm ▸ prior.depsTail }⟩
+  · exact ⟨by rw [terms]; exact prior.bounded.packed, by rw [terms]; exact prior.bounded.extra,
+      by rw [terms]; exact prior.bounded.levelArgs, by rw [terms]; exact prior.bounded.wideMasks,
+      by rw [terms]; exact prior.bounded.nats, by rw [terms]; exact prior.bounded.strs,
+      by rw [terms]; exact prior.bounded.freeBounds, by rw [terms]; exact prior.bounded.levels,
+      by rw [names]; exact prior.bounded.names, by rw [keys]; exact prior.bounded.nameKeys⟩
+  · intro n row read
+    rw [names]
+    by_cases key : n = d.name
+    · subst n
+      simp only [Function.update_self, Option.some.injEq] at read
+      subst row
+      exact wellFormed.names
+    · rw [Function.update_of_ne key] at read
+      exact prior.envNames n row read
+  · intro n row read
+    rw [terms]
+    by_cases key : n = d.name
+    · subst n
+      simp only [Function.update_self, Option.some.injEq] at read
+      subst row
+      exact wellFormed.handles
+    · rw [Function.update_of_ne key] at read
+      exact prior.envHandles n row read
+  · intro n row tag read kind
+    by_cases key : n = d.name
+    · subst n
+      simp only [Function.update_self, Option.some.injEq] at read
+      subst row
+      exact wellFormed.quotTag tag kind
+    · rw [Function.update_of_ne key] at read
+      exact prior.quotValid n row tag read kind
+
+
+end
+
 /-! ### 3b. Session calls lifted to `RepM` / `RepMFailed` (`stateful-layer-m6.md` §5.2 V) -/
 
 /-- Draw-explicit verbatim extraction of `parse.transaction.Input.checkpoint` (`Funs.lean:105941-105952`)
