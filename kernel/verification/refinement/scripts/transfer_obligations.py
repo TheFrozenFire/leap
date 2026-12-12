@@ -6,8 +6,10 @@ INPUT rows give body argument numbers and field paths, starting at zero.
 FRAME rows group return demands by source producer and field. FRAME_INSTANCE
 rows retain the specialization, and UNRESOLVED rows list unsupported shapes.
 BORROW rows list each instantiated body containing an exclusive-borrow read
-and its checked enclosing source equations. PRODUCER rows order frame
-producers by the number of source names that use them.
+and its checked enclosing source equations. ARM_DEPENDENT_BORROW rows show
+boundaries with arm-dependent results. BORROW_CALLER rows list their reverse
+caller closure and each caller's current equation status. PRODUCER rows order
+frame producers by the number of source names that use them.
 A constructor-qualified component refers to a field available in that branch.
 Projection-only counts are candidates for replay without new arena frames.
 """
@@ -31,6 +33,11 @@ from transfer_inventory import (
 # FlatBaseOK of this boundary's first argument.
 PAGE_PRIMITIVE = "Kernel.storage.Base.get_packed"
 CALLBACK_RESULT = "callback-result"
+ARM_DEPENDENT_BORROWS = {
+    "Kernel.alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut",
+    "Kernel.env.Environment.save_decls",
+    "Kernel.storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut",
+}
 
 
 @dataclass
@@ -225,6 +232,36 @@ def solve(bodies, sites, trace_names, calls, unresolved, returns, dispatchers):
     return requirements
 
 
+def report_borrow_callers(bodies, sites, indexed):
+    direct_callers = defaultdict(set)
+    for caller, body in bodies.items():
+        for callee in body.calls:
+            direct_callers[callee].add(caller)
+    boundaries = {
+        body for body, data in bodies.items()
+        if "arcGetMut" in data.sites and source_name(body) in ARM_DEPENDENT_BORROWS
+    }
+    callers_of_boundaries = set()
+    for boundary in sorted(boundaries):
+        print("ARM_DEPENDENT_BORROW", boundary, sep="\t")
+        seen = {boundary}
+        pending = deque([boundary])
+        while pending:
+            for caller in direct_callers[pending.popleft()] - seen:
+                seen.add(caller)
+                pending.append(caller)
+        seen.remove(boundary)
+        callers_of_boundaries.update(seen)
+        for caller in sorted(seen):
+            checked = sorted(proof.name for proof in indexed[caller] if proof.status == "clean")
+            scope = "other-site" if sites[caller] - TRANSFER_SITES else "transfer"
+            if bodies[caller].auxiliary:
+                scope = "auxiliary"
+            print("BORROW_CALLER", boundary, caller, scope, *checked, sep="\t")
+    print("SUMMARY", "arm_dependent_borrow_instances", len(boundaries), sep="\t")
+    print("SUMMARY", "arm_dependent_borrow_callers", len(callers_of_boundaries), sep="\t")
+
+
 def main():
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE.parent, text=True).strip()
     print("HEAD", head, sep="\t")
@@ -270,6 +307,8 @@ def main():
             checked = sorted(proof.name for proof in indexed[name] if proof.status == "clean")
             print("BORROW", source_name(name), name, "transfer" if name in scoped else "other-site",
                   *checked, sep="\t")
+
+    report_borrow_callers(bodies, sites, indexed)
 
     by_source = defaultdict(Requirements)
     for name in sorted(missing):
