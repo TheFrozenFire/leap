@@ -11338,7 +11338,7 @@ section
 
 open Layered.Nbe
 
-private theorem full_infer_head_rows {W : Layered.Nbe.World} {Δ : Ctx} {σ : CEnv} {e : U32} {τ : CVal}
+theorem full_infer_head_rows {W : Layered.Nbe.World} {Δ : Ctx} {σ : CEnv} {e : U32} {τ : CVal}
     (proof : Derives W Δ (.infer .full σ e τ)) {n : U32} (occurrence : CTermNames W.node e n) :
     ∃ d, W.decl n = some d ∧ (Δ.unsafe_ = false → d.Safe) := by
   suffices general : ∀ {Δ f}, Derives W Δ f → ∀ σ e τ, f = .infer .full σ e τ →
