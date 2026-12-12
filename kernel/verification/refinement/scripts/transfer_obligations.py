@@ -18,9 +18,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from functools import cache
 import json
-import os
 import subprocess
-import sys
 import tempfile
 
 from transfer_inventory import (
@@ -29,15 +27,14 @@ from transfer_inventory import (
 )
 
 
+from run_contracts import run_lean
+from transfer_borrows import check_borrow_mapping
+
+
 # Accessors.get_packed_transfer discharges the direct page-read cases from
 # FlatBaseOK of this boundary's first argument.
 PAGE_PRIMITIVE = "Kernel.storage.Base.get_packed"
 CALLBACK_RESULT = "callback-result"
-ARM_DEPENDENT_BORROWS = {
-    "Kernel.alloc.sync.Arc.Insts.Leap_kernelStoragePageCache.pages_mut",
-    "Kernel.env.Environment.save_decls",
-    "Kernel.storage.Map.Insts.Leap_kernelStoragePageCachePair.pages_mut",
-}
 
 
 @dataclass
@@ -52,19 +49,6 @@ class Requirements:
         self.frames.update(other.frames)
         self.unresolved.update(other.unresolved)
         return grows
-
-
-def run_lean(script, variables=None):
-    result = subprocess.run(
-        ["lake", "env", "lean", str(HERE / script)], cwd=HERE.parent, text=True,
-        stdout=subprocess.PIPE, env={**os.environ, **(variables or {})},
-    )
-    if result.returncode:
-        for line in result.stdout.splitlines():
-            if not line.startswith("TRACE\t"):
-                print(line, file=sys.stderr)
-        result.check_returncode()
-    return result.stdout
 
 
 def trace_bodies(names, canonical):
@@ -232,15 +216,12 @@ def solve(bodies, sites, trace_names, calls, unresolved, returns, dispatchers):
     return requirements
 
 
-def report_borrow_callers(bodies, sites, indexed):
+def report_borrow_callers(bodies, sites, indexed, records):
     direct_callers = defaultdict(set)
     for caller, body in bodies.items():
         for callee in body.calls:
             direct_callers[callee].add(caller)
-    boundaries = {
-        body for body, data in bodies.items()
-        if "arcGetMut" in data.sites and source_name(body) in ARM_DEPENDENT_BORROWS
-    }
+    boundaries = {body for body, entry in records.items() if "boundary" not in entry}
     callers_of_boundaries = set()
     for boundary in sorted(boundaries):
         print("ARM_DEPENDENT_BORROW", boundary, sep="\t")
@@ -257,7 +238,8 @@ def report_borrow_callers(bodies, sites, indexed):
             scope = "other-site" if sites[caller] - TRANSFER_SITES else "transfer"
             if bodies[caller].auxiliary:
                 scope = "auxiliary"
-            print("BORROW_CALLER", boundary, caller, scope, *checked, sep="\t")
+            status = "recorded" if caller in records else "exact" if checked else "candidate"
+            print("BORROW_CALLER", boundary, caller, scope, status, *checked, sep="\t")
     print("SUMMARY", "arm_dependent_borrow_instances", len(boundaries), sep="\t")
     print("SUMMARY", "arm_dependent_borrow_callers", len(callers_of_boundaries), sep="\t")
 
@@ -266,14 +248,12 @@ def main():
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE.parent, text=True).strip()
     print("HEAD", head, sep="\t")
     roots, raw_bodies, aliases, equations = read_inventory(run_lean("TransferInventory.lean"))
-    _, bodies, instance = identify_instances(roots, raw_bodies, aliases)
+    roots, bodies, instance = identify_instances(roots, raw_bodies, aliases)
     indexed, _ = equation_index(equations, instance)
     sites = transitive_sites(bodies)
-    scoped = {name for name, effects in sites.items() if effects and effects <= TRANSFER_SITES}
-    missing = {
-        name for name in scoped
-        if not bodies[name].auxiliary and not any(proof.status == "clean" for proof in indexed[name])
-    }
+    scoped, _, _, candidates, proved = transfer_candidates(bodies, sites, indexed)
+    records, _ = check_borrow_mapping(roots, bodies, sites, candidates, proved, instance)
+    missing = candidates - proved - records.keys()
     page_bodies = {name for name in scoped if "pagesGet" in sites[name]}
     unexpected = {
         name for name in page_bodies if "pagesGet" in bodies[name].sites and source_name(name) != PAGE_PRIMITIVE
@@ -308,7 +288,7 @@ def main():
             print("BORROW", source_name(name), name, "transfer" if name in scoped else "other-site",
                   *checked, sep="\t")
 
-    report_borrow_callers(bodies, sites, indexed)
+    report_borrow_callers(bodies, sites, indexed, records)
 
     by_source = defaultdict(Requirements)
     for name in sorted(missing):

@@ -9,6 +9,8 @@ beyond cursor legality and the flat-base or arena invariants. AUXILIARY rows
 are local mutual members and dispatchers, which contribute edges and sites.
 UNREACHED_SPECIALIZATION lists extra instances of a reached equation.
 UNREACHED_PROOF lists equations whose instances are all outside the walk.
+BORROW_RECORD lists reviewed assignments to a consuming row and the status
+of each declaration. Candidate totals include the recorded instances.
 """
 
 import argparse
@@ -19,6 +21,9 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+
+
+from transfer_borrows import check_borrow_mapping
 
 
 HERE = Path(__file__).resolve().parent
@@ -179,20 +184,28 @@ def equation_index(equations, instance):
     return indexed, unmatched
 
 
-def write_report(roots, bodies, indexed, unmatched):
-    sites = transitive_sites(bodies)
+def transfer_candidates(bodies, sites, indexed):
     scoped = {name for name, effects in sites.items() if effects and effects <= TRANSFER_SITES}
     accessors = {
         name for name in scoped
         if any(e.kind == "accessor" and e.status == "clean" for e in indexed[name])
     }
-    levels = call_levels({name: bodies[name].calls & scoped for name in scoped}, accessors)
     auxiliaries = {name for name in scoped if bodies[name].auxiliary}
     transfers = scoped - accessors - auxiliaries
     proved = {
         name for name in transfers
         if any(e.kind == "transfer" and e.status == "clean" for e in indexed[name])
     }
+    return scoped, accessors, auxiliaries, transfers, proved
+
+
+def write_report(roots, bodies, indexed, unmatched, canonical):
+    sites = transitive_sites(bodies)
+    scoped, accessors, auxiliaries, transfers, proved = transfer_candidates(bodies, sites, indexed)
+    levels = call_levels({name: bodies[name].calls & scoped for name in scoped}, accessors)
+    records, invalid = check_borrow_mapping(roots, bodies, sites, transfers, proved, canonical)
+    recorded = set(records)
+    in_scope = transfers - recorded
     sources = defaultdict(set)
     for name in transfers:
         sources[source_name(name)].add(name)
@@ -203,15 +216,22 @@ def write_report(roots, bodies, indexed, unmatched):
         lemmas = sorted(e.name for e in indexed[name] if e.kind == "accessor" and e.status == "clean")
         print("ACCESSOR", source_name(name), name, *lemmas, sep="\t")
     for name in sorted(transfers, key=lambda n: (levels[n], n)):
-        status = "present" if name in proved else "missing"
+        status = "present" if name in proved else "recorded" if name in recorded else "missing"
         shape = "recursive" if bodies[name].recursive else "nonrecursive"
         lemmas = sorted(f"{e.name}({e.status})" for e in indexed[name] if e.kind == "transfer")
         print("BODY", levels[name], status, shape, source_name(name), name, *lemmas, sep="\t")
     source_levels = {name: max(levels[body] for body in instances) for name, instances in sources.items()}
     for name in sorted(sources, key=lambda n: (source_levels[n], n)):
         instances = sources[name]
-        status = "present" if instances <= proved else "missing"
-        print("SOURCE", source_levels[name], status, name, len(instances & proved), len(instances), sep="\t")
+        exact = instances & proved
+        moved = instances & recorded
+        if instances - (exact | moved):
+            status = "missing"
+        elif not moved:
+            status = "present"
+        else:
+            status = "recorded" if not exact else "mixed"
+        print("SOURCE", source_levels[name], status, name, len(exact), len(instances), len(moved), sep="\t")
 
     other_by_site = defaultdict(list)
     for name, effects in sorted(sites.items()):
@@ -234,16 +254,20 @@ def write_report(roots, bodies, indexed, unmatched):
     for name in sorted(unmatched):
         print("UNMATCHED_PROOF", name, sep="\t")
 
-    missing = transfers - proved
+    missing = in_scope - proved
     missing_recursive = sum(bodies[name].recursive for name in missing)
-    sources_proved = sum(instances <= proved for instances in sources.values())
+    required_sources = [instances - recorded for instances in sources.values() if instances - recorded]
+    sources_proved = sum(instances <= proved for instances in required_sources)
     print("SUMMARY", "program_roots", len(roots), sep="\t")
     print("SUMMARY", "reached_instantiations", len(bodies), sep="\t")
     print("SUMMARY", "accessor_instantiations", len(accessors), sep="\t")
     print("SUMMARY", "transfer_auxiliaries", len(auxiliaries), sep="\t")
     print("SUMMARY", "other_site_instantiations", sum(bool(effects - TRANSFER_SITES) for effects in sites.values()), sep="\t")
-    print("SUMMARY", "transfer_instantiations", len(proved), len(transfers), sep="\t")
-    print("SUMMARY", "transfer_sources", sources_proved, len(sources), sep="\t")
+    print("SUMMARY", "transfer_candidates", len(transfers), len(sources), sep="\t")
+    print("SUMMARY", "borrow_recorded_boundaries", sum("boundary" not in entry for entry in records.values()), sep="\t")
+    print("SUMMARY", "borrow_recorded_callers", sum("boundary" in entry for entry in records.values()), sep="\t")
+    print("SUMMARY", "transfer_instantiations", len(proved), len(in_scope), sep="\t")
+    print("SUMMARY", "transfer_sources", sources_proved, len(required_sources), sep="\t")
     print("SUMMARY", "missing_recursive_instantiations", missing_recursive, sep="\t")
     print("SUMMARY", "missing_nonrecursive_instantiations", len(missing) - missing_recursive, sep="\t")
     missing_source_shapes = defaultdict(set)
@@ -254,12 +278,12 @@ def write_report(roots, bodies, indexed, unmatched):
     print("SUMMARY", "missing_mixed_sources", sum(len(v) == 2 for v in missing_source_shapes.values()), sep="\t")
     for site, instances in sorted(other_by_site.items()):
         print("SUMMARY", f"other_site.{site}", len(instances), sep="\t")
-    return missing, unreached_proofs
+    return missing, unreached_proofs, invalid
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="fail on missing transfers or wholly unreached proofs")
+    parser.add_argument("--check", action="store_true", help="fail on missing transfers, invalid borrow records, or wholly unreached proofs")
     args = parser.parse_args()
     build = subprocess.run(
         ["lake", "env", "lean", str(HERE / "TransferInventory.lean")],
@@ -271,8 +295,8 @@ def main():
     roots, raw_bodies, aliases, equations = read_inventory(build.stdout)
     roots, bodies, instance = identify_instances(roots, raw_bodies, aliases)
     indexed, unmatched = equation_index(equations, instance)
-    missing, unreached_proofs = write_report(roots, bodies, indexed, unmatched)
-    return int(args.check and bool(missing or unreached_proofs))
+    missing, unreached_proofs, invalid = write_report(roots, bodies, indexed, unmatched, instance)
+    return int(args.check and bool(missing or unreached_proofs or invalid))
 
 
 if __name__ == "__main__":
