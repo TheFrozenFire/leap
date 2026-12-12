@@ -483,7 +483,7 @@ impl Meta {
             self.give_map(cache);
             res
         })();
-        let escaped = self.mvars.len() > mvars_before || !self.postponed.ptr_eq(&postponed_before);
+        let escaped = r.is_err() || self.mvars.len() > mvars_before || !self.postponed.ptr_eq(&postponed_before);
         for &id in &ids {
             if self.fvars[id as usize].val == Some(super::LAZY_LET_VAL) {
                 if escaped {
@@ -943,5 +943,117 @@ mod tests {
         assert_eq!(m.lctx, ctx);
         let instance = m.push_local(Name::ANON, instance_ty, None, BI::Default, false);
         assert_eq!(m.ctx_insts(m.lctx), vec![m.fvar_id(instance)]);
+    }
+}
+
+
+#[cfg(test)]
+mod lazy_let_tests {
+    use super::*;
+    use crate::env::{Const, Env, Kind, Store};
+    use crate::expr::{BI, E};
+
+    fn meta_with_nat() -> Meta {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let one = m.st.lv.one();
+        let ty = m.st.sort(one);
+        m.env.push(Const { name: m.k.nat, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        let f_name = m.n("f");
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let nat_nat = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        m.env.push(Const { name: f_name, lparams: vec![], ty: nat_nat, kind: Kind::Axiom, unsafe_: false });
+        // P : Nat -> Type
+        let p_name = m.n("P");
+        let p_ty = m.st.pi(Name::ANON, BI::Default, nat, ty);
+        m.env.push(Const { name: p_name, lparams: vec![], ty: p_ty, kind: Kind::Axiom, unsafe_: false });
+        // mkP : (n : Nat) -> P n
+        let mkp = m.n("mkP");
+        let p_c = m.st.cnst(p_name, &[]);
+        let b0 = m.st.bvar(0);
+        let p_b0 = m.st.app(p_c, b0);
+        let mkp_ty = m.st.pi(Name::ANON, BI::Default, nat, p_b0);
+        m.env.push(Const { name: mkp, lparams: vec![], ty: mkp_ty, kind: Kind::Axiom, unsafe_: false });
+        m
+    }
+
+    #[test]
+    fn infer_lambda_lazy_let_dropped_kept_and_unfolded() {
+        let mut m = meta_with_nat();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let f = m.st.cnst(m.n("f"), &[]);
+        let mkp = m.st.cnst(m.n("mkP"), &[]);
+        let p = m.st.cnst(m.n("P"), &[]);
+        let b0 = m.st.bvar(0);
+        let b1 = m.st.bvar(1);
+        let x_n = m.n("x");
+        let y_n = m.n("y");
+        let z_n = m.n("z");
+
+        // 1. Unused let dropped by used_let_only, lazy value never materialized:
+        //    fun (x : Nat) => let y : Nat := f x; x  :  Nat -> Nat
+        let f_b0 = m.st.app(f, b0);
+        let let_unused = m.st.mk(E::Let(y_n, nat, f_b0, b1, false));
+        let lam1 = m.st.lam(x_n, BI::Default, nat, let_unused);
+        let ty1 = m.infer(lam1).unwrap();
+        assert_eq!(ty1, m.st.pi(x_n, BI::Default, nat, nat));
+        assert!(m.lazy_lets.is_empty());
+        assert!(m.lazy_let_xs.is_empty());
+
+        // 2. Used let kept in result type without re-abstracting lazy value:
+        //    fun (x : Nat) => let y : Nat := f x; mkP y  :  (x : Nat) -> let y := f x; P y
+        let mkp_b0 = m.st.app(mkp, b0);
+        let let_used = m.st.mk(E::Let(y_n, nat, f_b0, mkp_b0, false));
+        let lam2 = m.st.lam(x_n, BI::Default, nat, let_used);
+        let ty2 = m.infer(lam2).unwrap();
+        let p_b0 = m.st.app(p, b0);
+        let exp2 = m.st.pi(x_n, BI::Default, nat, m.st.mk(E::Let(y_n, nat, f_b0, p_b0, false)));
+        assert_eq!(ty2, exp2);
+        assert!(m.lazy_lets.is_empty());
+
+        // 3. Lazy let unfolded by whnf/defeq during infer (type-level let):
+        //    fun (x : Nat) => let T : Type := P x; fun (h : T) => h  :  (x : Nat) -> let T := P x; T -> T
+        let one = m.st.lv.one();
+        let sort1 = m.st.sort(one);
+        let inner_lam = m.st.lam(z_n, BI::Default, b0, b0);
+        let let_ty = m.st.mk(E::Let(y_n, sort1, p_b0, inner_lam, false));
+        let lam3 = m.st.lam(x_n, BI::Default, nat, let_ty);
+        let ty3 = m.infer(lam3).unwrap();
+        let inner_pi = m.st.pi(z_n, BI::Default, b0, b1);
+        let exp3 = m.st.pi(x_n, BI::Default, nat, m.st.mk(E::Let(y_n, sort1, p_b0, inner_pi, false)));
+        assert_eq!(ty3, exp3);
+        assert!(m.lazy_lets.is_empty());
+
+        // 4. Nested infer_lambda inside infer_lambda (nested let referencing outer + inner binder):
+        //    fun (x : Nat) => let y : Nat := f x; fun (z : Nat) => let w : Nat := f y; mkP w
+        let w_n = m.n("w");
+        let f_b1 = m.st.app(f, b1); // under [x, y, z], b1 is y
+        let inner_let = m.st.mk(E::Let(w_n, nat, f_b1, mkp_b0, false));
+        let inner = m.st.lam(z_n, BI::Default, nat, inner_let);
+        let outer_let = m.st.mk(E::Let(y_n, nat, f_b0, inner, false));
+        let outer = m.st.lam(x_n, BI::Default, nat, outer_let);
+        let ty4 = m.infer(outer).unwrap();
+        let exp4 = m.st.pi(
+            x_n, BI::Default, nat,
+            m.st.mk(E::Let(y_n, nat, f_b0,
+                m.st.pi(z_n, BI::Default, nat,
+                    m.st.mk(E::Let(w_n, nat, f_b1, p_b0, false))), false)),
+        );
+        assert_eq!(ty4, exp4);
+        assert!(m.lazy_lets.is_empty());
+        assert!(m.lazy_let_xs.is_empty());
+
+        // 5. Lazy let materialized cleanly if unfolded explicitly via whnf inside infer:
+        //    fun (x : Nat) => let y : Nat := f x; (fun (z : P (f x)) => z) (mkP y)
+        //    Here infer_app checks defeq(P y, P (f x)) which forces materializing lazy y!
+        let p_fx = m.st.app(p, m.st.app(f, b1)); // under [x, y], b1 is x
+        let id_pfx = m.st.lam(z_n, BI::Default, p_fx, b0);
+        let app_ok = m.st.app(id_pfx, mkp_b0);
+        let lam5 = m.st.lam(x_n, BI::Default, nat, m.st.mk(E::Let(y_n, nat, f_b0, app_ok, false)));
+        let ty5 = m.infer(lam5).unwrap();
+        // Result type is (x : Nat) -> P (f x) (y unused in P (f x), dropped!)
+        let exp5 = m.st.pi(x_n, BI::Default, nat, m.st.app(p, f_b0));
+        assert_eq!(ty5, exp5);
+        assert!(m.lazy_lets.is_empty());
+        assert!(m.lazy_let_xs.is_empty());
     }
 }
