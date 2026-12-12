@@ -141,6 +141,15 @@ private def caseOrigins (env : Environment) (captures : Captures) (code : Expr)
       visit branchCaptures (mkAppN body (args.extract branchEnd args.size))
   return some (.join branches)
 
+-- The compiler's matchers are case splits. Read their elaborated definition
+-- when the metavariable reducer leaves the generated matcher application opaque.
+private def unfoldMatcher (env : Environment) (value : Expr) : Option Expr := do
+  let .const head levels := value.getAppFn | none
+  guard (isMatcherCore env head)
+  let info ← env.find? head
+  let rhs ← info.value?
+  return (mkAppN (rhs.instantiateLevelParams info.levelParams levels) value.getAppArgs).headBeta
+
 -- Lifted pure matchers can rebuild or pass through arena-bearing records.
 private partial def pureOrigin (env : Environment) (captures : Captures) (value : Expr) : MetaM Origin := do
   let value := value.consumeMData.headBeta
@@ -154,9 +163,8 @@ private partial def pureOrigin (env : Environment) (captures : Captures) (value 
       return .join #[← pureOrigin env captures args[3]!, ← pureOrigin env captures args[4]!]
     if let some branches ← caseOrigins env captures value (pureOrigin env) then
       return branches
-    if isMatcherCore env head then
-      if let some unfolded ← unfoldDefinition? value then
-        return ← pureOrigin env captures unfolded
+    if let some unfolded := unfoldMatcher env value then
+      return ← pureOrigin env captures unfolded
     if let some projection := env.getProjectionFnInfo? head then
       if let some parent := args[projection.numParams]? then
         let projected := (← pureOrigin env captures parent).project projection.i
@@ -192,8 +200,10 @@ private partial def lifted (env : Environment) (captures : Captures) (value : Ex
     return .join branches
   if let some branches ← caseOrigins env captures value (lifted env) then
     return branches
+  if let some unfolded := unfoldMatcher env value then
+    return ← lifted env captures unfolded
   if let some head := value.getAppFn.constName? then
-    if isMatcherCore env head || [`Aeneas.Std.uncurry, `Kernel.nbe.Engine.view,
+    if [`Aeneas.Std.uncurry, `Kernel.nbe.Engine.view,
         `Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
         `Kernel.env.Environment.impl.decls].contains head then
       if let some unfolded ← unfoldDefinition? value then
@@ -329,9 +339,8 @@ private partial def inspect (owner : String) (captures : Captures) (loop : Optio
     let result ← (show Inspect (Option Origin) from fun state =>
       caseOrigins env captures code (fun captured body => inspect owner captured loop body state))
     if let some branches := result then return branches
-  if isMatcherCore env head then
-    if let some next ← unfoldDefinition? code then
-      return ← inspect owner captures loop next
+  if let some next := unfoldMatcher env code then
+    return ← inspect owner captures loop next
   if let some next ← withTransparency .reducible (unfoldDefinition? code) then
     return ← inspect owner captures loop next
   unresolved head.toString
