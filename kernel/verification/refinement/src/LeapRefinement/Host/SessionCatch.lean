@@ -90,7 +90,7 @@ private theorem Run.finished_catchSite (r : Run b H) {p : Nat} (hp : p < r.log.l
     rw [hnotErr] at hce; cases hce
   | returnOnceLockGetOrInit _ _ =>
     simp [isOnceLockGetOrInit] at hnotInit
-  | returnSite _ _ done_ _ =>
+  | returnSite _ _ done_ _ _ =>
     have frames := hist.frames owner.lane
     rw [hs] at frames
     cases frames with

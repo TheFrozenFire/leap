@@ -92,5 +92,6 @@ structure CodePinned {A : ABI} (code : CodeTable A)
   abi : ∀ c args, code (.abi c args) = entry c args
   thread : ∀ start, code (.thread start) = threadEntryCode start
   site : ∀ k a, code (.site k a) = siteEntryCode k a
+  stagedDrop : ∀ path, code (.stagedDrop path) = stagedDropEntryCode path
 
 end Leap.Host.Occurrence

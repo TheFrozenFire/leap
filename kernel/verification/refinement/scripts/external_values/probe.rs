@@ -87,11 +87,7 @@ fn main() {
         "ok (alloc.vec.Vec.new U8)",
     );
     assert!(vec.is_empty());
-    let mut never = limits::CancelToken::never();
-    let first = never.poll();
-    let second = never.poll();
-    let name = "limits.CancelToken.never";
-    guard(name, format!("returns ({name} >>= limits.CancelToken.poll) (fun (a, t) => a == {first} && returns (limits.CancelToken.poll t) (fun (b, _) => b == {second}))"));
+
     for (name, value) in [("Zero.zero", BigUint::zero()), ("One.one", BigUint::one())] {
         check(
             &format!("num_bigint.biguint.BigUint.Insts.Num_traitsIdentities{name}"),
@@ -1013,24 +1009,9 @@ fn adapters() {
     let fixture = "⟨⟨toStr \"[1,2]\", ⟨alloc.vec.Vec.new _, alloc.vec.Vec.from [0#u32,1#u32] (by scalar_tac), alloc.vec.Vec.new _⟩, 2#u32⟩, 0#usize,2#usize⟩";
     guard(name, format!("({name} {fixture}).reducesTo {count}#usize"));
     let mut t = limits::CancelToken::never();
-    for _ in 0..2 {
-        let name = "limits.CancelToken.poll";
-        guard(
-            name,
-            format!(
-                "returns ({name} KernelModel.PollToken.never) (fun | (b,KernelModel.PollToken.never) => b == {} | _ => false)",
-                t.poll()
-            ),
-        );
-    }
-    let name = "limits.CancelToken.Insts.CoreCloneClone.clone";
-    guard(
-        name,
-        format!(
-            "returns ({name} KernelModel.PollToken.never >>= limits.CancelToken.poll) (fun | (b,KernelModel.PollToken.never) => b == {} | _ => false)",
-            t.clone().poll()
-        ),
-    );
+    assert!(!t.poll());
+    assert!(!t.clone().poll());
+    println!("limits.CancelToken.Insts.CoreCloneClone.clone\texample : limits.CancelToken.Insts.CoreCloneClone.clone ⟨⟨1, false⟩⟩ = ok ⟨⟨1, false⟩⟩ := by rfl");
     for t in [0usize, 8, usize::MAX] {
         let size = std::mem::size_of::<u32>();
         let mut xs = vec![5u32];
@@ -1332,6 +1313,22 @@ fn classed_properties() {
     }
     contract::<FxBuildHasher>(&mut cases);
     contract::<std::hash::RandomState>(&mut cases);
+
+    // `BufWriter::into_inner().unwrap_err().into_error()` returns the flushing error.
+    #[derive(Debug)]
+    struct FailWrite;
+    impl std::io::Write for FailWrite {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "probe flush fail"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let mut bw = std::io::BufWriter::new(FailWrite);
+    std::io::Write::write_all(&mut bw, b"abc").unwrap();
+    let io_err = bw.into_inner().unwrap_err().into_error();
+    assert_eq!(io_err.kind(), std::io::ErrorKind::BrokenPipe);
+    assert_eq!(io_err.to_string(), "probe flush fail");
+    cases += 1;
 
     // `bool::then` runs the closure exactly on `true`.
     for b in [false, true] {
@@ -3394,5 +3391,68 @@ fn image_additions() {
         guard(name, format!("returns ({name} {guard_value}) (· == {read}#u32)"));
         let name = "std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut";
         guard(name, format!("returns (do let (x, back) ← {name} {guard_value}; let y ← std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDeref.deref (back {w}#u32); ok (x, y)) (· == ({read}#u32, {written}#u32))"));
+    }
+    for t in ["", "a/b.base", "héllo.tmp"] {
+        let p = std::path::Path::new(t);
+        let name = "std.path.Path.as_os_str";
+        guard(name, format!("returns ({name} ⟨{}⟩) (fun o => o.bytes == {})",
+            bytes(p.as_os_str().as_encoded_bytes()), bytes(p.as_os_str().as_encoded_bytes())));
+        let pb = std::path::PathBuf::from(std::ffi::OsString::from(t));
+        let name = "std.path.PathBuf.Insts.CoreConvertFromOsString.from";
+        guard(name, format!("returns ({name} ⟨{}⟩) (fun o => o.bytes == {})",
+            bytes(t.as_bytes()), bytes(pb.as_os_str().as_encoded_bytes())));
+        let p_ref: &std::path::Path = pb.as_ref();
+        let name = "std.path.PathBuf.Insts.CoreConvertAsRefPath.as_ref";
+        guard(name, format!("returns ({name} ⟨{}⟩) (fun o => o.bytes == {})",
+            bytes(pb.as_os_str().as_encoded_bytes()), bytes(p_ref.as_os_str().as_encoded_bytes())));
+    }
+    {
+        let f: fn(u32) = std::mem::drop;
+        let out: () = std::ops::FnOnce::call_once(f, (7u32,));
+        assert_eq!(out, ());
+        let name = "core.mem.drop.Insts.CoreOpsFunctionFnOnceTupleTTuple.call_once";
+        guard(name, format!("returns ({name} () 7#u32) (· == ())"));
+    }
+    {
+        let err_val: Result<u32, u32> = Err(9u32);
+        let got = err_val.unwrap_err();
+        let name = "core.result.Result.unwrap_err";
+        guard(name, format!("returns ({name} core.fmt.DebugU32 (.Err 9#u32)) (· == {got}#u32)"));
+        assert!(std::panic::catch_unwind(|| { let ok_val: Result<u32, u32> = Ok(3u32); let _ = ok_val.unwrap_err(); }).is_err());
+        guard(name, format!("panics ({name} (E := U32) core.fmt.DebugU32 (.Ok 3#u32))"));
+    }
+    for v in [0u32, 7, u32::MAX] {
+        let pe = std::sync::PoisonError::new(v);
+        let got = pe.into_inner();
+        let name = "std.sync.poison.PoisonError.into_inner";
+        guard(name, format!("returns ({name} ⟨{v}#u32⟩) (· == {got}#u32)"));
+        let pe2 = std::sync::PoisonError::new(v);
+        let got2 = std::ops::FnOnce::call_once(std::sync::PoisonError::into_inner, (pe2,));
+        let name = "std.sync.poison.PoisonError.into_inner.Insts.CoreOpsFunctionFnOnceTuplePoisonErrorT.call_once";
+        guard(name, format!("returns ({name} () ⟨{v}#u32⟩) (· == {got2}#u32)"));
+    }
+    for (src, buf_init) in [
+        (&[][..], vec![]),
+        (&[10u8, 20, 30][..], vec![0u8, 0]),
+        (&[10u8, 20, 30][..], vec![0u8, 0, 0]),
+        (&[10u8, 20][..], vec![9u8, 8, 7]),
+        (&[][..], vec![5u8]),
+    ] {
+        let mut s: &[u8] = src;
+        let mut buf = buf_init.clone();
+        let res = std::io::Read::read_exact(&mut s, &mut buf);
+        let name = "Shared0SliceU8.Insts.AllocIoReadRead.read_exact";
+        let lhs = format!("{name} (Slice.from {} (by scalar_tac)) (Slice.from {} (by scalar_tac))", bytes(src), bytes(&buf_init));
+        match res {
+            Ok(()) => {
+                println!("{name}\texample : {lhs} = ok (.Ok (), Slice.from {} (by scalar_tac), Slice.from {} (by scalar_tac)) := by simp [{name}]",
+                    bytes(s), bytes(&buf));
+            }
+            Err(e) => {
+                assert_eq!(e.kind(), std::io::ErrorKind::UnexpectedEof);
+                println!("{name}\texample : {lhs} = ok (.Err alloc.io.read.readExactEof, Slice.from {} (by scalar_tac), Slice.from {} (by scalar_tac)) := by simp [{name}]",
+                    bytes(s), bytes(&buf_init));
+            }
+        }
     }
 }

@@ -413,18 +413,21 @@ def OnceLockLevel.init (k : PageRecordKind) :
   | .page => storage.page_cache.Cache.get.closure_1.Insts.CoreOpsFunctionFnOnceTupleBoxSlice k.record
 
 /-- The mutexes the kernel creates: a page cache's residents, a claim queue, the pool's idle list (the `CHECKERS`
-static's, which Aeneas evaluates at every use), and a work's result handle. -/
+static's, which Aeneas evaluates at every use), a work's result handle, and the process-wide `STAGING_LOCK`
+static (uniqueness checked by `check-staging-lock.py`). -/
 inductive MutexKind where
   | residents (k : PageRecordKind)
   | claimQueue
   | idle
   | handle
+  | staging
 
 abbrev MutexKind.Value : MutexKind → Type
   | .residents k => storage.page_cache.Residents k.Elem
   | .claimQueue => Std.Usize × Std.Usize
   | .idle => alloc.vec.Vec parse.checkers.Thread
-  | .handle => std.sync.mpsc.Receiver (MessageKind.result.Msg)"""]
+  | .handle => std.sync.mpsc.Receiver (MessageKind.result.Msg)
+  | .staging => Unit"""]
     return "\n".join(lines)
 
 def emit_instructions(bodies, sites):
@@ -689,14 +692,16 @@ MODULE_ENTRIES = [
 
 # The closure a checking thread runs (`threadEntryCode`): `spawn`'s `closure_1` calls it on the thread `spawn` starts.
 THREAD_START = "parse.checkers.Checkers.start.closure.Insts.CoreOpsFunctionFnOnceTupleCheckersTuple.call_once"
+# The destructor `Staged::drop`, which runs as a pinned unwinding child (`Entry.stagedDrop`).
+STAGED_DROP = "snapshot.Staged.Insts.CoreOpsDropDrop.drop"
 
 
 def site_reaching(bodies):
     """The functions on `Call` paths that reach a host site, below the whole-function sites, and the call graph."""
     graph = callees(bodies)
     calls = (ROOT / "src/LeapRefinement/EndStatement/Calls.lean").read_text()
-    # A checking thread's start closure (`threadEntryCode`) runs on the lane `spawn` starts, which no body calls.
-    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {THREAD_START} | set(MODULE_ENTRIES)
+    # A checking thread's start closure (`threadEntryCode`) and `Staged::drop` (`Entry.stagedDrop`) are roots no body calls directly.
+    roots = sorted(n for n in set(re.findall(r"Kernel\.([\w.]+)", calls)) | {THREAD_START, STAGED_DROP} | set(MODULE_ENTRIES)
                    if n in bodies)
     barrier = {"nbe.Store.size", "snapshot.pages.decoded_bytes", "storage.page_cache.unlock"}
     reach, stack = set(), list(roots)

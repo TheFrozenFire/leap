@@ -22,7 +22,7 @@ import subprocess
 
 from check_external_templates import ROOT
 from external_values.coverage import FIXTURES
-from external_values.classes import UNUSED
+from external_values.classes import PROOF_DEVICES, UNUSED
 
 # Helpers outside the class, by reason.
 EXCEPTIONS = {
@@ -33,6 +33,10 @@ EXCEPTIONS = {
     "KernelModel.mapOrderVal": ("contract row", "OrderSites: every permutation"),
     "KernelModel.setOrder": ("contract row", "OrderSites: every permutation"),
     "KernelModel.setOrderVal": ("contract row", "OrderSites: every permutation"),
+    "std.collections.hash.map.HashMap.capacity.sealed": ("contract row", "CapacitySites: sealed carrier of HashMap.capacity"),
+    "std.collections.hash.map.HashMap.capacity.source": ("contract row", "CapacitySites: source value of HashMap.capacity"),
+    "limits.DECLARING.limitsCopy": ("boundary delegation", "BoundaryDelegations.declaring_limits_copy: Copy dictionary for limits.Limits.declaring"),
+    **{f"{n}.{s}": ("proof device", "Refused.refusedClosure: sealed helper of proof device") for n in PROOF_DEVICES for s in ("sealed", "source")},
 }
 # Removing this direct case must leave this helper uncovered: the recursion through an intermediate is load-bearing.
 DROP_CONTROL = ("core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.sum", "StdModel.takeWhileNext")

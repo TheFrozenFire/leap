@@ -1070,7 +1070,7 @@ theorem deps_recParents {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASection}
           (base, base') ∈ correspPairs kW kR M_W σ_M ν_R ∧ r' = .str base' s := by
   intro r hr hrec base s hn
   have hrows := sectionOf_ownRows hSec
-  have hpar := hSec.2.2.2.2.2.2.2
+  have hpar := hSec.2.2.2.2.2.2.2.1
   have hsufW := hSec.2.2.2.2.2.2.1
   have hsufR := hReal.2.2.2.2.1
   rw [hrows] at hr

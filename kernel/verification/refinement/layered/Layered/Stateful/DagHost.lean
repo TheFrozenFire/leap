@@ -228,7 +228,7 @@ def openPublicStepM6 {p : Nat} (openActs : List (Activation p × ReceiverAccess)
     List (Activation p × ReceiverAccess) :=
   match l.observation with
   | .enterABI c _ => (l.activation, receiverAccessM6 c) :: openActs
-  | .leaveABI _ _ _ _ => openActs.filter fun x => decide (x.1 ≠ l.activation)
+  | .leaveABI _ _ _ _ | .leaveUnwoundABI _ _ => openActs.filter fun x => decide (x.1 ≠ l.activation)
   | _ => openActs
 
 /-- The public activations entered in `log` and not yet left, with the receiver each borrows. -/
@@ -260,9 +260,36 @@ def PublicWellBracketedM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
         ∀ l' ∈ inner, l'.activation = l.activation → l'.isABI = false) ∧
   (∀ pre l, pre ++ [l] <+: log → l.isABI = true →
     ∀ pre' l', pre' ++ [l'] <+: pre → l'.activation.ticket = l.activation.ticket →
-      l'.activation.lane = l.activation.lane)
+      l'.activation.lane = l.activation.lane) ∧
+  (∀ pre l, pre ++ [l] <+: log →
+    ∀ c args, l.observation = .leaveUnwoundABI c args →
+      (l.activation, receiverAccessM6 c) ∈ OpenPublicM6 pre ∧
+      ∃ prior inner, pre = prior ++ ⟨l.activation, .enterABI c args⟩ :: inner ∧
+        ∀ l' ∈ inner, l'.activation = l.activation → l'.isABI = false)
 
 /-! ### The runtime and the execution predicate -/
+
+/-- The receiver handle invalidated for later public calls if an M6 call leaves unwound: its
+receiver `Input` (empty for calls with no `Input` receiver such as `newRoot`, `loadBootstrapMapped`,
+`loadBootstrapMappedRoot`, `thaw`, and `session (.newInput _)`). -/
+def retiredOnUnwindM6 (c : CallM6) : List DropM6 :=
+  match receiverAccessM6 c with
+  | .none => []
+  | .shared iid | .exclusive iid => [.input iid]
+
+/-- An `Input` receiver of an M6 call that left unwound is not passed to any later M6 public call
+(`kernel-end-statement.md:589, 703`; `kernel-end-statement-leap.md` Part 2 row 11). This predicate
+scopes only `Input` retirement (leaving `dropPublic` of live handles admitted); `ConcurrentRuntimeM6`
+enforces `Input` disjointness (`DisjointLivePublicM6`) and `Input` retirement (`NoReuseAfterUnwindM6`)
+without adding a separate M6 `Borrowing` move-discipline predicate (`m6PublicOps.enter` leaves the
+public table unchanged, whereas moved-handle consumption on unwind is enforced on the session surface
+by `Borrowing` in `WellBehavedCaller`). -/
+def NoReuseAfterUnwindM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
+  ∀ pre l post, log = pre ++ l :: post →
+    ∀ c args, l.observation = .leaveUnwoundABI c args →
+      ∀ h ∈ retiredOnUnwindM6 c,
+        ∀ l' ∈ post,
+          ∀ c' args', l'.observation = .enterABI c' args' → h ∉ retiredOnUnwindM6 c'
 
 /-- One process's replayed log over the M6 ABI, from a process start, running the extracted code. -/
 structure ConcurrentRuntimeM6 where
@@ -277,6 +304,7 @@ structure ConcurrentRuntimeM6 where
   pinned : CodePinned code m6EntryCode
   disjoint : DisjointLivePublicM6 log
   bracketed : PublicWellBracketedM6 log
+  noReuse : NoReuseAfterUnwindM6 log
 
 /-- The `(call, return)` pairs of `log`'s returns, in order. -/
 def projectLeaveReturnsM6 {p : Nat} (log : List (Label m6ABI p)) : List ((c : CallM6) × CallReturnM6 c) :=

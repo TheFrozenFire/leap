@@ -181,7 +181,7 @@ def main():
             raise ValueError(f"{len(inputs)} ABI inputs give {fingerprint:016x}, but Cargo supplied {match[1]}")
         references = (LOADER.parent / "external_values/CaseReferences.lean").read_text()
         counts = {}
-        equations = ["import Kernel", "import Lean", references,
+        equations = ["import Kernel", "import LeapRefinement.Fixpoint", "import Lean", references,
                      "open Aeneas Aeneas.Std Result Kernel KernelModel.FlatCast"]
         add_checked_case(equations, counts, "flat.fingerprint",
                          f"example : flat.fingerprint = ok 0x{match[1]}#u64 := by rfl")
@@ -206,11 +206,15 @@ def main():
                     error = f"(flat.invalidDataError (toStr {json.dumps(message, ensure_ascii=False)}))"
                 else:
                     raise ValueError(f"unexpected rejection kind: {row}")
-                add_checked_case(equations, contract_cases, "flat.Rejection.into_io",
-                                 f"example : Kernel.flat.Rejection.into_io .{variant} = ok {error} := by simp [Kernel.flat.Rejection.into_io, flat.bad, Shared0SliceU8.Insts.AllocIoReadRead.read_exact, core.result.Result.unwrap_err, core.slice.index.Slice.index]")
+                add_checked_case(equations, contract_cases, "Kernel.flat.Rejection.into_io",
+                                 (f"example : Kernel.flat.Rejection.into_io .{variant} = ok {error} := by simp [Kernel.flat.Rejection.into_io, core.array.Array.index, core.ops.index.IndexSlice, core.slice.index.Slice.index, core.slice.index.SliceIndexRangeFullSlice.index, Array.to_slice, Array.to_slice_mut, lift, bind_ok, Shared0SliceU8.Insts.AllocIoReadRead.read_exact, core.result.Result.unwrap_err]" if variant == "Eof" else f"example : Kernel.flat.Rejection.into_io .{variant} = ok {error} := by simp [Kernel.flat.Rejection.into_io, flat.bad]"))
                 rejections.add(variant)
                 continue
             fields = row.split("\t")
+            if fields[0] == "host-row":
+                _, symbol = fields
+                contract_cases[symbol] = contract_cases.get(symbol, 0) + 1
+                continue
             if fields[0] == "refused":
                 _, caller, kind, message = fields
                 if kind != "Other" or caller not in {"freeze_within", "held"} or caller in refusals:
@@ -283,7 +287,7 @@ def main():
         checked.check_returncode()
         receipts = re.findall(r"^LoaderCaseReference (\S+) (\S+)$", checked.stdout, re.M)
         references = {target for theorem, target in receipts if theorem.startswith("LoaderHostRows.")}
-        rejection = "flat.Rejection.into_io"
+        rejection = "Kernel.flat.Rejection.into_io"
         if sum(name == rejection and theorem.startswith("LoaderValueCase.") for theorem, name in receipts) != len(rejections):
             raise ValueError("the rejection arms lack a checked reference to into_io")
         references.add(rejection)

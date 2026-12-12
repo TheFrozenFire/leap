@@ -306,7 +306,7 @@ theorem Run.enterPos_matches (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} 
       ∀ e, r.enterPos j < e → e < j → ∀ l, r.log[e]? = some l → l.activation = act → l.isABI = false := by
   have hpre : r.log.take j ++ [r.log[j]] <+: r.log := by
     rw [← List.take_succ_eq_append_getElem hj]; exact List.take_prefix _ _
-  obtain ⟨-, prior, inner, hsplit, hinner⟩ := hc.2.1 _ _ hpre c a ret out (by rw [hl])
+  obtain ⟨-, prior, inner, hsplit, hinner⟩ := hc.2.1.1 _ _ hpre c a ret out (by rw [hl])
   rw [hl] at hsplit
   dsimp only at hsplit hinner
   have hlen : prior.length < j := by
@@ -514,6 +514,12 @@ theorem openCalls_snoc_mem {p : Nat} {pre : List (Label sessionABI p)} {l : Labe
   cases obs with
   | enterABI c' a' => exact List.mem_cons_of_mem _ hmem
   | leaveABI c' a' r' o' =>
+    refine List.mem_filter.mpr ⟨hmem, ?_⟩
+    simp only [ne_eq, decide_eq_true_eq]
+    intro heq
+    have := hl heq.symm
+    simp [Label.isABI] at this
+  | leaveUnwoundABI c' a' =>
     refine List.mem_filter.mpr ⟨hmem, ?_⟩
     simp only [ne_eq, decide_eq_true_eq]
     intro heq
@@ -781,7 +787,7 @@ theorem Run.argsAtLeave (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} (hj :
         · cases he'
       | leaveABI c' a' ret' out' =>
         refine leave_preserves_input hpub (fun hex => ?_) hilt
-        obtain ⟨hopen', -⟩ := hc.2.1 _ _ hpre c' a' ret' out' rfl
+        obtain ⟨hopen', -⟩ := hc.2.1.1 _ _ hpre c' a' ret' out' rfl
         have hmem : (act', ReceiverAccess.exclusive i) ∈ OpenPublic (r.log.take m) :=
           mem_openPublic.2 ⟨c', hopen', hex⟩
         rw [htakeM d (by omega)] at hmem

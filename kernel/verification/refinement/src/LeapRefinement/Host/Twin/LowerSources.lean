@@ -101,6 +101,15 @@ def fsRename (a : std.path.PathBuf) (b : std.path.Path) :=
 def fsRemoveFile (p : PureSite.Arg PureSite.fsRemoveFile) :=
   std.fs.remove_file (Shared0T.Insts.CoreConvertAsRef std.path.PathBuf.Insts.CoreConvertAsRefPath) p
 
+def stagingLockNew :=
+  std.sync.poison.mutex.Mutex.new ()
+
+def stagingLock (m : PureSite.Arg PureSite.stagingLock) :=
+  std.sync.poison.mutex.Mutex.lock m
+
+def stagingUnlock (g : PureSite.Arg PureSite.stagingUnlock) :=
+  storage.page_cache.unlock g
+
 def mappedAligned (s : PureSite.Arg PureSite.mappedAligned) :=
   flat.mapped.aligned s
 
