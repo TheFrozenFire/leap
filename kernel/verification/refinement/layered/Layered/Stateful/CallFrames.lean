@@ -1356,7 +1356,7 @@ theorem env_begin_frame {ev ev' : env.Environment} {n : Usize} {rows : U32 → O
     refine ⟨⟨he''.table.1, he''.table.2, he''.table.3, he''.table.4, he''.table.5, he''.table.6, he''.table.7⟩,
       he''.tyClosed, he''.valueClosed, he''.rhsClosed, he''.resLevel, he''.ctorFields,
       fun n d text hd hc ht => he''.reservedSafe n d text hd ?_ ht, fun text n ht hres => ?_,
-      fun n d hd => ?_, wfN', he''.quotKind⟩
+      fun n d hd => ?_, wfN', he''.declsFlat, he''.nameMapFlat, he''.quotKind⟩
     · have hc' : arenaCell a n.val = some text := hc
       rw [cellN] at hc'
       exact hc'

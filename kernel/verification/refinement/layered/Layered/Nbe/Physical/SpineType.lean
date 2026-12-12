@@ -1,3 +1,5 @@
+import LeapRefinement.Host.Twin.Bodies.L014_0
+import LeapRefinement.Host.PureRun
 import Layered.Nbe.Physical.Contracts
 import Layered.Nbe.Physical.CoreBodiesD
 
@@ -690,6 +692,617 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
         exact .vNeutral (hder1 Δ' hcur hp' hsc' hu' hpa' hΔ')
           (by simpa [CHead.bare] using hder2 Δ' hcur hp' hsc' hu' hpa' hΔ')
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨G1, hp1, (by receipt)⟩
+
+
+/-! ### Twin replay of `spine_type_loop` and `spine_type` -/
+
+open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+
+private noncomputable abbrev spineTypeLoopMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.spine_type_loop.member
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+-- The large loop tuple is projected through the recursive branch.
+/-- `spine_type_loop_step` over the twin's pure member. -/
+theorem spine_type_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hTyPi : ∀ q, AllReplies (LegalReply cl own) q →
+      TyPiSpec W (fun en t =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_pi.index) q (en, t)))
+    (hPiDomain : ∀ q, AllReplies (LegalReply cl own) q →
+      PiDomainSpec W (fun en pi =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_domain.index) q (en, pi)))
+    (hCheckedType : ∀ q, AllReplies (LegalReply cl own) q →
+      CheckedTypeSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.index) q (en, v)))
+    (hConvTypes : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvTypesSpec W (fun en a b =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_types.index) q (en, a, b)))
+    (hPiApply : ∀ q, AllReplies (LegalReply cl own) q →
+      PiApplySpec W (fun en pi a =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_apply.index) q (en, pi, a)))
+    (hTyValue : ∀ q, AllReplies (LegalReply cl own) q →
+      TyValueSpec W (fun en t =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.index) q (en, t)))
+    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      SpineTypeLoopSpec W (fun iter en h sp check1 t start len start1 len1 ty s s1 dm1 e c e1 c1 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.spine_type_loop.index) q
+          (iter, en, h, sp, check1, t, start, len, start1, len1, ty, s, s1, dm1, e, c, e1, c1))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      SpineTypeLoopSpec W (fun iter en h sp check1 t start len start1 len1 ty s s1 dm1 e c e1 c1 =>
+        atCursor (fun arg => (spineTypeLoopMember arg).evalWith cc (spineTypeLoopMember arg).entry) q
+          (iter, en, h, sp, check1, t, start, len, start1, len1, ty, s, s1, dm1, e, c, e1, c1)) := by
+  intro q hleg G Δ iter en h sp check1 t start len start1 len1 ty s s1 dm1 e c e1 c1
+    ch args vs tc o out hinv hh hcls hsp hbvs hspNd hle htyR hbel htcBel hoA hheadUs hargUs htyUs htyA hcall0
+  obtain ⟨rest, hcall⟩ := of_atCursor hcall0
+  dsimp only [spineTypeLoopMember] at hcall
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.spine_type_loop.member.eq_body] at hcall
+  dsimp only at hcall
+  obtain ⟨⟨opt, iter1⟩, hnext, hcall⟩ := bind_lift_ok hcall
+  obtain ⟨hnextSome, hnextNone⟩ := range_next_usize_spec hnext
+  obtain ⟨nd, hnd, hstart, hend⟩ := hspNd
+  have ⟨nd', hnd', hvsLen, hargsAt⟩ := hbvs
+  have hndEq : nd' = nd := Option.some.inj (hnd'.symm.trans hnd)
+  subst nd'
+  have hforAll : List.Forall₂ (ReadsVal (EngineRd en)) vs args := spine_forall2 hsp hbvs
+  have hargsLen : args.length = iter.end.val := by
+    rw [← hforAll.length_eq, hvsLen, hend]
+  by_cases hlt : iter.start.val < iter.end.val
+  · obtain ⟨hoptSome, hiter1Start, hiter1End⟩ := hnextSome hlt
+    subst hoptSome
+    obtain ⟨i, hi, hcall⟩ := bind_lift_ok hcall
+    obtain ⟨a, ha, hcall⟩ := bind_lift_ok hcall
+    obtain ⟨⟨r0, self1⟩, q1, htypi, hcall⟩ := bind_call_ok hcall
+    have hq1 : AllReplies (LegalReply cl own) q1 := by
+      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ htypi; exact allReplies_suffix hleg
+    have hposVs : iter.start.val < vs.length := by omega
+    have hiVal : i.val = start1.val + iter.start.val := by
+      rw [← Result.ok_injective hi]
+      apply usize_wrapping_add_val
+      have hentry := (List.getElem?_eq_some_iff.mp (hargsAt iter.start.val hposVs)).1
+      change nd.start.val + iter.start.val < en.s.spine_args.val.length at hentry
+      rw [hstart]
+      exact (Nat.le_of_lt hentry).trans en.s.spine_args.slice.property
+    have hposArgs : iter.start.val < args.length := by omega
+    have haEq : a = vs[iter.start.val]'hposVs := by
+      have hget := vec_index_usize_eq ha
+      rw [hiVal, hstart, hargsAt iter.start.val hposVs] at hget
+      exact Option.some.inj hget.symm
+    have haR : ReadsVal (EngineRd en) a (args[iter.start.val]'hposArgs) := by
+      rw [haEq]
+      exact forall₂_getElem hforAll iter.start.val hposVs hposArgs
+    have haMem : a ∈ vs := haEq ▸ List.getElem_mem hposVs
+    have haBel : ∀ k, (CVal.neutral ch args).Below k → (args[iter.start.val]'hposArgs).Below k := by
+      intro k hk
+      cases hk with
+      | neutral _ hargsK => exact hargsK _ (List.getElem_mem hposArgs)
+    obtain ⟨G1, hp1, htypiOut⟩ := hTyPi q hleg hinv htyR (htcBel en.d.val hbel) htyA (atCursor_of htypi)
+    have hnd1 : self1.s.spines.val[sp.val]? = some nd := hp1.ext.spines _ _ hnd
+    have hh1 : Reads (EngineRd self1) .head h ch := hh.mono hp1.ext
+    have hsp1 : Reads (EngineRd self1) .spine sp args := hsp.mono hp1.ext
+    have hbvs1 : SpineHandles (EngineRd self1) sp vs := spineHandles_mono hp1.ext hbvs
+    have hheadUs1 : UsableBy o (headOrigin G1 (EngineRd self1) h) := by
+      rw [headOrigin_mono hp1.ext hp1.ghost (fun lid info hi0 => by
+        obtain ⟨_, _, _, _, _, hsv0, _, _⟩ := hinv.localHead lid info hi0
+        exact Option.isSome_iff_exists.mpr ⟨_, hsv0⟩) hh]
+      exact hheadUs
+    have hargUs1 : ∀ u ∈ vs, UsableBy o (G1.handles.val u) := by
+      intro u hu
+      obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hu
+      have hkA : k < args.length := hforAll.length_eq ▸ hk
+      have hru : ReadsVal (EngineRd en) (vs[k]'hk) (args[k]'hkA) :=
+        forall₂_getElem hforAll k hk hkA
+      rw [hp1.ghost.valOrigin hru]
+      exact hargUs _ hu
+    have haOrig1 : G1.handles.val a = G.handles.val a := hp1.ghost.valOrigin haR
+    have haUs1 : UsableBy o (G1.handles.val a) := haOrig1.symm ▸ hargUs a haMem
+    obtain ⟨s2, q2, hs2, hcall⟩ := MBody.evalWith_bind_ok hcall
+    cases r0 with
+    | Err failure =>
+      obtain ⟨hs2', _⟩ := MBody.evalWith_lift_ok hs2
+      cases Result.ok_injective hs2'
+      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
+      cases Result.ok_injective hcall'
+      exact ⟨G1, hp1, htypiOut⟩
+    | Ok opi =>
+    cases opi with
+    | none =>
+      obtain ⟨hs2', _⟩ := MBody.evalWith_lift_ok hs2
+      obtain ⟨i1, hi1, hs2'⟩ := bind_eq_ok hs2'
+      cases (Result.ok_injective hi1).symm.trans (Result.ok_injective hi)
+      obtain ⟨i2, hi2, hs2'⟩ := bind_eq_ok hs2'
+      obtain ⟨s3, hs3, hs2'⟩ := bind_eq_ok hs2'
+      obtain ⟨pa, hpa, hs2'⟩ := bind_eq_ok hs2'
+      obtain ⟨s4, hs4, hs2'⟩ := bind_eq_ok hs2'
+      obtain ⟨⟨pref, self3⟩, hnas, hs2'⟩ := bind_eq_ok hs2'
+      obtain ⟨e2, -, hs2'⟩ := bind_eq_ok hs2'
+      obtain ⟨⟨f, self4⟩, hdiag, hs2'⟩ := bind_eq_ok hs2'
+      cases Result.ok_injective hs2'
+      obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
+      cases Result.ok_injective hcall'
+      obtain ⟨G3, hp3, hpv⟩ := spine_prefix_neutral_err (pref := pref) (en' := self3) hp1.inv hh1 hcls hsp1
+        hbvs1 hnd1 hstart (by omega) hiVal hoA hheadUs1 hargUs1 (hp1.sameD.symm ▸ hbel)
+        (by simp only [hi2, hs3, hpa, hs4, hnas, bind_ok])
+      exact ⟨G3, hp1.trans (hp3.trans (EnginePost.of_diagnostic hp3.inv hdiag)),
+        diagnostic_failureOK (by simp only [KindAt, ExprAt]; exact hpv) hdiag⟩
+    | some pi =>
+      obtain ⟨T0, P, hpiR, hscP, htyEv0, hwh0⟩ := htypiOut
+      have hpiR_o : PiRep W G1 (EngineRd self1) pi P o := by
+        cases pi with
+        | Term env1 d b =>
+          obtain ⟨σ, henv, rfl, huE, hfd, hfb⟩ := hpiR
+          refine ⟨σ, henv, rfl, huE.trans htyUs, ?_, ?_⟩
+          · intro hf
+            obtain ⟨c0, hc0⟩ := hfd hf
+            cases ho : o with
+            | independent =>
+              have hthis := htyUs { Δ with context := c0 + 1 } (by simp [LocalOrigin.Allows, ho])
+              rw [hc0] at hthis; change c0 + 1 = c0 at hthis; omega
+            | dependent c1 => exact ⟨c1, rfl⟩
+          · intro hf
+            obtain ⟨c0, hc0⟩ := hfb hf
+            cases ho : o with
+            | independent =>
+              have hthis := htyUs { Δ with context := c0 + 1 } (by simp [LocalOrigin.Allows, ho])
+              rw [hc0] at hthis; change c0 + 1 = c0 at hthis; omega
+            | dependent c1 => exact ⟨c1, rfl⟩
+        | Closure p env1 b =>
+          obtain ⟨d, σ, hsv, hpR, rfl, henv, huP⟩ := hpiR
+          exact ⟨d, σ, hsv, hpR, rfl, henv, huP.trans htyUs⟩
+        | Value p =>
+          obtain ⟨d, D, env1, σ, b, hsv, hpR, rfl, henv, huP⟩ := hpiR
+          exact ⟨d, D, env1, σ, b, hsv, hpR, rfl, henv, huP.trans htyUs⟩
+      have htyEv0_o : TyEvalEv W G1.locals o tc T0 := htyEv0.mono_origin htyUs
+      have hwh0_o : Evidence W G1.locals o (.whnf T0 P) := fun Δ' hcur hΔ' =>
+        hwh0 Δ' hcur (htyUs Δ' hΔ')
+      obtain ⟨s3, q3, hs3, hs2⟩ := MBody.evalWith_bind_ok hs2
+      have hs3Spec :
+          (∃ G2 self2, s3 = .inl (self2, iter1, pi) ∧ EnginePost W G1 Δ self1 self2 G2 ∧
+            AllReplies (LegalReply cl own) q3 ∧
+            (check1 = true →
+              ∃ D ta, Evidence W G2.locals o (.dom P D) ∧
+                ScopedEvidence W G2 o Δ.scope (.vtype .full (args[iter.start.val]'hposArgs) ta) ∧
+                ConversionEvidence W G2.locals o D ta)) ∨
+          (∃ G2 rErr self2, s3 = .inr (rErr, self2) ∧ EnginePost W G1 Δ self1 self2 G2 ∧
+            ∃ err, rErr = .Err err ∧ FailureIn W G2 Δ self2 err) := by
+        cases check1 with
+        | false =>
+          rw [evalWith_dite_neg (p := (false = true)) (by decide)] at hs3
+          obtain ⟨hs3', hq3Eq⟩ := MBody.evalWith_lift_ok hs3
+          subst hq3Eq
+          cases Result.ok_injective hs3'
+          exact .inl ⟨G1, self1, rfl, EnginePost.refl hp1.inv, hq1, fun hc0 => nomatch hc0⟩
+        | true =>
+          rw [evalWith_dite_pos (p := (true = true)) rfl] at hs3
+          obtain ⟨⟨r1, self2⟩, q1a, hdom, hs3⟩ := bind_call_ok hs3
+          have hq1a : AllReplies (LegalReply cl own) q1a := by
+            obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hdom; exact allReplies_suffix hq1
+          obtain ⟨G2, hp2, hdomOut⟩ := hPiDomain q1 hq1 hp1.inv hpiR_o
+            (hp1.sameD ▸ hscP en.d.val (htcBel en.d.val hbel)) hoA (atCursor_of hdom)
+          cases r1 with
+          | Err e1 =>
+            obtain ⟨hs3', _⟩ := MBody.evalWith_lift_ok hs3
+            cases Result.ok_injective hs3'
+            exact .inr ⟨G2, .Err e1, self2, rfl, hp2, e1, rfl, by receipt⟩
+          | Ok valD =>
+            obtain ⟨D, hDR, hscD, huD, hevD⟩ := hdomOut
+            obtain ⟨⟨r2, self3⟩, q1b, hchk, hs3⟩ := bind_call_ok hs3
+            have hq1b : AllReplies (LegalReply cl own) q1b := by
+              obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hchk; exact allReplies_suffix hq1a
+            have haUs2 : UsableBy o (G2.handles.val a) := by
+              rw [hp2.ghost.valOrigin (haR.mono hp1.ext)]; exact haUs1
+            obtain ⟨G3, hp3, hchkOut⟩ := hCheckedType q1a hq1a hp2.inv (haR.mono (hp1.ext.trans hp2.ext))
+              (hp2.sameD ▸ hp1.sameD ▸ haBel en.d.val hbel) (haUs2 Δ hoA) (atCursor_of hchk)
+            have hp23 := hp2.trans hp3
+            cases r2 with
+            | Err e2 =>
+              obtain ⟨hs3', _⟩ := MBody.evalWith_lift_ok hs3
+              cases Result.ok_injective hs3'
+              exact .inr ⟨G3, .Err e2, self3, rfl, hp23, e2, rfl, by receipt⟩
+            | Ok valTa =>
+              obtain ⟨ta, htaR, hscTa, huTa, hevTa⟩ := hchkOut
+              obtain ⟨⟨r3, self4⟩, q1c, hconv, hs3⟩ := bind_call_ok hs3
+              have hq1c : AllReplies (LegalReply cl own) q1c := by
+                obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hconv; exact allReplies_suffix hq1b
+              obtain ⟨hs3', hq3Eq⟩ := MBody.evalWith_lift_ok hs3
+              subst hq3Eq
+              obtain ⟨s6, hs6, hs3'⟩ := bind_eq_ok hs3'
+              have hDUs3 : UsableBy o (G3.handles.val valD) := by
+                rw [hp3.ghost.valOrigin hDR]; exact huD
+              have htaUs3 : UsableBy o (G3.handles.val valTa) := huTa.trans haUs2
+              obtain ⟨G4, hp4, hconvOut⟩ := hConvTypes q1b hq1b hp3.inv (hDR.mono hp3.ext) htaR
+                (hp3.sameD ▸ hp2.sameD ▸ hp1.sameD ▸ hscD en.d.val (hscP en.d.val (htcBel en.d.val hbel)))
+                (hp3.sameD ▸ hp2.sameD ▸ hp1.sameD ▸ hscTa en.d.val (haBel en.d.val hbel))
+                (hDUs3 Δ hoA) (htaUs3 Δ hoA) (atCursor_of hconv)
+              have hp24 := hp23.trans hp4
+              cases r3 with
+              | Err e3 =>
+                cases Result.ok_injective hs6
+                cases Result.ok_injective hs3'
+                exact .inr ⟨G4, .Err e3, self4, rfl, hp24, e3, rfl, by receipt⟩
+              | Ok eqB =>
+                cases eqB with
+                | true =>
+                  simp only [↓reduceIte] at hs6
+                  cases Result.ok_injective hs6
+                  cases Result.ok_injective hs3'
+                  have hjoinRef : ((G3.handles.val valD).join (G3.handles.val valTa)).Refines o := by
+                    intro Δ' hΔ'
+                    exact (LocalOrigin.join_allows_refines (hDUs3 Δ' hΔ') (htaUs3 Δ' hΔ')).1
+                  refine .inl ⟨G4, self4, rfl, hp24, hq1c, fun _ => ⟨D, ta,
+                    Evidence.mono_locals (hp3.ghost.trans hp4.ghost hp3.ext).locals hevD, ?_, ?_⟩⟩
+                  · obtain ⟨info, hinfo, hder⟩ := hevTa.mono hp4.ghost.locals hp4.ghost.scopes
+                    exact ⟨info, hinfo, fun Δ' hcur hp' hsc' hu' hpa' hΔ' =>
+                      hder Δ' hcur hp' hsc' hu' hpa' (haUs2 Δ' hΔ')⟩
+                  · exact fun Δ' hcur hΔ' => hconvOut rfl Δ' hcur (hjoinRef Δ' hΔ')
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at hs6
+                  obtain ⟨i1, hi1, hs6⟩ := bind_eq_ok hs6
+                  cases (Result.ok_injective hi1).symm.trans (Result.ok_injective hi)
+                  obtain ⟨i2, hi2, hs6⟩ := bind_eq_ok hs6
+                  obtain ⟨s7, hs7, hs6⟩ := bind_eq_ok hs6
+                  obtain ⟨pa, hpa, hs6⟩ := bind_eq_ok hs6
+                  obtain ⟨s8, hs8, hs6⟩ := bind_eq_ok hs6
+                  obtain ⟨⟨pref, self5⟩, hnas, hs6⟩ := bind_eq_ok hs6
+                  obtain ⟨⟨f0, self6⟩, hdiag, hs6⟩ := bind_eq_ok hs6
+                  cases Result.ok_injective hs6
+                  cases Result.ok_injective hs3'
+                  have hp14 := hp1.trans hp24
+                  have hheadUs4 : UsableBy o (headOrigin G4 (EngineRd self4) h) := by
+                    rw [headOrigin_mono hp14.ext hp14.ghost (fun lid info hi0 => by
+                      obtain ⟨_, _, _, _, _, hsv0, _, _⟩ := hinv.localHead lid info hi0
+                      exact Option.isSome_iff_exists.mpr ⟨_, hsv0⟩) hh]
+                    exact hheadUs
+                  have hargUs4 : ∀ u ∈ vs, UsableBy o (G4.handles.val u) := by
+                    intro u hu
+                    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hu
+                    have hkA : k < args.length := hforAll.length_eq ▸ hk
+                    have hru : ReadsVal (EngineRd en) (vs[k]'hk) (args[k]'hkA) :=
+                      forall₂_getElem hforAll k hk hkA
+                    rw [hp14.ghost.valOrigin hru]
+                    exact hargUs _ hu
+                  obtain ⟨G5, hp5, hpv⟩ := spine_prefix_neutral_err (pref := pref) (en' := self5) hp4.inv
+                    (hh.mono hp14.ext) hcls (hsp.mono hp14.ext) (spineHandles_mono hp14.ext hbvs)
+                    (hp14.ext.spines _ _ hnd) hstart (by omega) hiVal hoA hheadUs4 hargUs4
+                    (hp14.sameD.symm ▸ hbel) (by simp only [hi2, hs7, hpa, hs8, hnas, bind_ok])
+                  have hty5 : TyAt G5 Δ (EngineRd self5) self5.d ty :=
+                    TyAt.post (hp14.trans hp5) (TyAt.of_rep htyR (htcBel en.d.val hbel) htyA)
+                  have hta5 : ValAt G5 Δ (EngineRd self5) self5.d valTa :=
+                    ValAt.post (hp4.trans hp5) ⟨ta, htaR, hp3.sameD ▸ hp2.sameD ▸ hp1.sameD ▸
+                      hscTa en.d.val (haBel en.d.val hbel), htaUs3 Δ hoA⟩
+                  exact .inr ⟨G5, .Err f0, self6, rfl,
+                    (hp24.trans hp5).trans (EnginePost.of_diagnostic hp5.inv hdiag), f0, rfl,
+                    diagnostic_failureOK (by simp only [KindAt, ExprAt]; exact ⟨hpv, hty5, hta5⟩) hdiag⟩
+      rcases hs3Spec with ⟨G2, self2, rfl, hp2, hq3, hchkEv⟩ | ⟨G2, rErr, self2, rfl, hp2, err, rfl, hf2⟩
+      · have hp12 := hp1.trans hp2
+        obtain ⟨s5, q5, hs5, hs2⟩ := MBody.evalWith_bind_ok hs2
+        obtain ⟨⟨r1, self3⟩, q4, hpia, hs5⟩ := bind_call_ok hs5
+        have hq4 : AllReplies (LegalReply cl own) q4 := by
+          obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hpia; exact allReplies_suffix hq3
+        have hpiR2 : PiRep W G2 (EngineRd self2) pi P o := by
+          cases pi with
+          | Term env1 d b =>
+            obtain ⟨σ, henv, rfl, huE, hfd, hfb⟩ := hpiR_o
+            exact ⟨σ, henv.mono hp2.ext, rfl, by rw [hp2.ghost.envOrigin henv]; exact huE, hfd, hfb⟩
+          | Closure p env1 b =>
+            obtain ⟨d, σ, hsv, hpR, rfl, henv, huP⟩ := hpiR_o
+            exact ⟨d, σ, hp2.ext.vals _ _ hsv, hpR.mono hp2.ext, rfl, henv.mono hp2.ext,
+              by rw [hp2.ghost.valOrigin hpR]; exact huP⟩
+          | Value p =>
+            obtain ⟨d, D, env1, σ, b, hsv, hpR, rfl, henv, huP⟩ := hpiR_o
+            exact ⟨d, D, env1, σ, b, hp2.ext.vals _ _ hsv, hpR.mono hp2.ext, rfl, henv.mono hp2.ext,
+              by rw [hp2.ghost.valOrigin hpR]; exact huP⟩
+        have haUs2 : UsableBy o (G2.handles.val a) := by
+          rw [hp12.ghost.valOrigin haR]; exact hargUs a haMem
+        obtain ⟨G3, hp3, hpiaOut⟩ := hPiApply q3 hq3 hp2.inv hpiR2 (haR.mono hp12.ext)
+          (hp12.sameD ▸ hscP en.d.val (htcBel en.d.val hbel))
+          (hp12.sameD ▸ haBel en.d.val hbel) hoA (haUs2 Δ hoA) (atCursor_of hpia)
+        have hp13 := hp12.trans hp3
+        cases r1 with
+        | Err e2 =>
+          obtain ⟨hs5', _⟩ := MBody.evalWith_lift_ok hs5
+          cases Result.ok_injective hs5'
+          obtain ⟨hs2', _⟩ := MBody.evalWith_lift_ok hs2
+          cases Result.ok_injective hs2'
+          obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
+          cases Result.ok_injective hcall'
+          exact ⟨G3, hp13, (by receipt)⟩
+        | Ok tyNext =>
+          obtain ⟨hs5', hq5Eq⟩ := MBody.evalWith_lift_ok hs5
+          subst hq5Eq
+          cases Result.ok_injective hs5'
+          obtain ⟨hs2', hq2Eq⟩ := MBody.evalWith_lift_ok hs2
+          subst hq2Eq
+          cases Result.ok_injective hs2'
+          obtain ⟨tcNext, htcNextR, htcNextBel, htyNextUs, htyNextA, hinstBridge⟩ := hpiaOut
+          have hjoinRef : (o.join (G2.handles.val a)).Refines o := by
+            intro Δ' hΔ'
+            exact (LocalOrigin.join_allows_refines hΔ' (haUs2 Δ' hΔ')).1
+          have hheadUs3 : UsableBy o (headOrigin G3 (EngineRd self3) h) := by
+            rw [headOrigin_mono hp13.ext hp13.ghost (fun lid info hi0 => by
+              obtain ⟨_, _, _, _, _, hsv0, _, _⟩ := hinv.localHead lid info hi0
+              exact Option.isSome_iff_exists.mpr ⟨_, hsv0⟩) hh]
+            exact hheadUs
+          have hargUs3 : ∀ u ∈ vs, UsableBy o (G3.handles.val u) := by
+            intro u hu
+            obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hu
+            have hkA : k < args.length := hforAll.length_eq ▸ hk
+            have hru : ReadsVal (EngineRd en) (vs[k]'hk) (args[k]'hkA) :=
+              forall₂_getElem hforAll k hk hkA
+            rw [hp13.ghost.valOrigin hru]
+            exact hargUs _ hu
+          have htcNextBelFull : ∀ k, (CVal.neutral ch args).Below k → tcNext.Below k := fun k hk =>
+            htcNextBel k (hscP k (htcBel k hk)) (haBel k hk)
+          have hrec := hLoop q2 hq4 hp3.inv (hh.mono hp13.ext) hcls
+            (hsp.mono hp13.ext) (spineHandles_mono hp13.ext hbvs)
+            ⟨nd, hp13.ext.spines _ _ hnd, hstart, hiter1End.symm ▸ hend⟩
+            (by rw [hiter1Start, hiter1End]; omega) htcNextR (hp13.sameD ▸ hbel) htcNextBelFull hoA
+            hheadUs3 hargUs3 (htyNextUs.trans hjoinRef) htyNextA (atCursor_of (MBody.evalWith_call_ok hcall))
+          obtain ⟨G4, hp4, hrecOut⟩ := hrec
+          have hp14 := hp13.trans hp4
+          refine ⟨G4, hp14, ?_⟩
+          cases out with
+          | inl p | inr p =>
+            rcases p with ⟨rOut, enOut⟩
+            cases rOut with
+            | Err _ => receipt
+            | Ok outV =>
+              obtain ⟨τ, T', houtR, hscτ, huτ, htyEv', hspEv⟩ := hrecOut
+              have htyEv'_join : TyEvalEv W G4.locals (o.join (G2.handles.val a)) tcNext T' :=
+                htyEv'.mono_origin (fun Δ' hΔ' => LocalOrigin.join_allows_left hΔ')
+              have hinstEv : Evidence W G4.locals o (.inst P (args[iter.start.val]'hposArgs) T') :=
+                fun Δ' hcur hΔ' =>
+                  hinstBridge G4.locals T' hp4.ghost.locals htyEv'_join Δ' hcur (hjoinRef Δ' hΔ')
+              have htyEv0_4 : TyEvalEv W G4.locals o tc T0 :=
+                htyEv0_o.mono_locals ((hp2.ghost.trans hp3.ghost hp2.ext).trans hp4.ghost (hp2.ext.trans hp3.ext)).locals
+              have hwh0_4 : Evidence W G4.locals o (.whnf T0 P) :=
+                Evidence.mono_locals ((hp2.ghost.trans hp3.ghost hp2.ext).trans hp4.ghost (hp2.ext.trans hp3.ext)).locals hwh0_o
+              have hdropEq : args.drop iter.start.val = (args[iter.start.val]'hposArgs) :: args.drop iter1.start.val := by
+                rw [hiter1Start]; exact List.drop_eq_getElem_cons hposArgs
+              have htakeEq : args.take iter1.start.val = args.take iter.start.val ++ [args[iter.start.val]'hposArgs] := by
+                rw [hiter1Start]; exact List.take_succ_eq_append_getElem hposArgs
+              have hsnocEq : (CVal.neutral ch (args.take iter.start.val)).snocApp (args[iter.start.val]'hposArgs) =
+                  CVal.neutral ch (args.take iter1.start.val) := by
+                simp [CVal.snocApp, htakeEq]
+              refine ⟨τ, T0, houtR, hscτ, huτ, htyEv0_4, ?_⟩
+              cases check1 with
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at hspEv ⊢
+                rw [hdropEq]
+                intro Δ' hcur hΔ'
+                exact .spineAppIO (hwh0_4 Δ' hcur hΔ') hpiR_o.isPi (hinstEv Δ' hcur hΔ')
+                  (hsnocEq.symm ▸ hspEv Δ' hcur hΔ')
+              | true =>
+                simp only [↓reduceIte] at hspEv ⊢
+                obtain ⟨D, ta, hdomEv, hvtEv, hconvEv⟩ := hchkEv rfl
+                have hg24 : LocalTable.Grows G2.locals G4.locals :=
+                  (hp3.ghost.trans hp4.ghost hp3.ext).locals
+                have hsc24 := (hp3.ghost.trans hp4.ghost hp3.ext).scopes
+                obtain ⟨info, hinfo, hderSp⟩ := hspEv
+                obtain ⟨infoVt, hinfoVt, hderVt⟩ := hvtEv.mono hg24 hsc24
+                have hinfoEq : infoVt = info := Option.some.inj (hinfoVt.symm.trans hinfo)
+                subst infoVt
+                have hdom4 := Evidence.mono_locals hg24 hdomEv
+                have hconv4 := ConversionEvidence.mono_locals hg24 hconvEv
+                refine ⟨info, hinfo, fun Δ' hcur hp' hsc' hu' hpa' hΔ' => ?_⟩
+                rw [hdropEq]
+                have hvtD := hderVt Δ' hcur hp' hsc' hu' hpa' hΔ'
+                rcases hconv4 Δ' hcur hΔ' with hlr | hrl
+                · exact .spineAppFull (dir := true) (hwh0_4 Δ' hcur hΔ') hpiR_o.isPi
+                    (hdom4 Δ' hcur hΔ') hvtD (fun _ => hlr) (fun hc0 => nomatch hc0)
+                    (hinstEv Δ' hcur hΔ') (hsnocEq.symm ▸ hderSp Δ' hcur hp' hsc' hu' hpa' hΔ')
+                · exact .spineAppFull (dir := false) (hwh0_4 Δ' hcur hΔ') hpiR_o.isPi
+                    (hdom4 Δ' hcur hΔ') hvtD (fun hc0 => nomatch hc0) (fun _ => hrl)
+                    (hinstEv Δ' hcur hΔ') (hsnocEq.symm ▸ hderSp Δ' hcur hp' hsc' hu' hpa' hΔ')
+      · obtain ⟨s5, q5, hs5, hs2⟩ := MBody.evalWith_bind_ok hs2
+        obtain ⟨hs5', _⟩ := MBody.evalWith_lift_ok hs5
+        cases Result.ok_injective hs5'
+        obtain ⟨hs2', _⟩ := MBody.evalWith_lift_ok hs2
+        cases Result.ok_injective hs2'
+        obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
+        cases Result.ok_injective hcall'
+        exact ⟨G2, hp1.trans hp2, (by receipt)⟩
+  · have hge : iter.end.val ≤ iter.start.val := Nat.le_of_not_lt hlt
+    have hnone := (hnextNone hge).1
+    subst hnone
+    obtain ⟨⟨r1, self1⟩, q1, htyv, hcall⟩ := bind_call_ok hcall
+    obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
+    cases Result.ok_injective hcall'
+    obtain ⟨G1, hp1, htyvOut⟩ := hTyValue q hleg hinv htyR (htcBel en.d.val hbel) htyA (atCursor_of htyv)
+    refine ⟨G1, hp1, ?_⟩
+    cases r1 with
+    | Err _ => receipt
+    | Ok outV =>
+      obtain ⟨b, hbR, hscB, huB, htyEv⟩ := htyvOut
+      have hdropNil : args.drop iter.start.val = [] := List.drop_eq_nil_of_le (by omega)
+      refine ⟨b, b, hbR, fun k hk => hscB k (htcBel k hk), huB.trans htyUs, htyEv.mono_origin htyUs, ?_⟩
+      cases check1 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        rw [hdropNil]
+        exact fun _ _ _ => .spineNil
+      | true =>
+        simp only [↓reduceIte]
+        rw [hdropNil]
+        exact ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry, fun _ _ _ _ _ _ _ => .spineNil⟩
+
+private noncomputable abbrev spineTypeMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.spine_type.member
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+/-- `spine_type_step` over the twin's pure member. -/
+theorem spine_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
+    {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+      Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hCheckedHeadType : ∀ q, AllReplies (LegalReply cl own) q →
+      CheckedHeadTypeSpec W (fun en h =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_head_type.index) q (en, h)))
+    (hHeadType : ∀ q, AllReplies (LegalReply cl own) q →
+      HeadTypeSpec W (fun en h =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.head_type.index) q (en, h)))
+    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      SpineTypeLoopSpec W (fun iter en h sp check1 t start len start1 len1 ty s s1 dm1 e c e1 c1 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.spine_type_loop.index) q
+          (iter, en, h, sp, check1, t, start, len, start1, len1, ty, s, s1, dm1, e, c, e1, c1))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      SpineTypeSpec W (fun en h sp check1 =>
+        atCursor (fun arg => (spineTypeMember arg).evalWith cc (spineTypeMember arg).entry)
+          q (en, h, sp, check1)) := by
+  intro q hleg G Δ en en' h sp check1 ch args vs o r hinv hh hcls hsp hbvs hbel hoA hheadUs hargUs hcall0
+  obtain ⟨rest, hcall⟩ := of_atCursor hcall0
+  dsimp only [spineTypeMember] at hcall
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.spine_type.member.eq_body] at hcall
+  obtain ⟨s0, q0, hs0, hcall⟩ := MBody.evalWith_bind_ok hcall
+  have hheadBel : (CVal.neutral ch []).Below en.d.val := by
+    cases hbel with | neutral h1 _ => exact .neutral h1 (fun _ hm => nomatch hm)
+  have hs0Spec :
+      (∃ G1 self1 t1 T_hd, s0 = .inl (self1, t1, en.env, en.context) ∧
+        EnginePost W G Δ en self1 G1 ∧
+        AllReplies (LegalReply cl own) q0 ∧
+        ReadsVal (EngineRd self1) t1 T_hd ∧
+        ScopedBy (CVal.neutral ch []).Below T_hd ∧
+        UsableBy o (G1.handles.val t1) ∧
+        (if check1 then ScopedEvidence W G1 o Δ.scope (.headTy .full ch T_hd)
+         else Evidence W G1.locals o (.headTy .io ch T_hd))) ∨
+      (∃ G1 rErr self1, s0 = .inr (rErr, self1) ∧ EnginePost W G Δ en self1 G1 ∧
+        ∃ err, rErr = .Err err ∧ FailureIn W G1 Δ self1 err) := by
+    cases check1 with
+    | true =>
+      rw [evalWith_dite_pos (p := (true = true)) rfl] at hs0
+      obtain ⟨⟨r1, self1⟩, q1, hcht, hs0⟩ := bind_call_ok hs0
+      have hq1 : AllReplies (LegalReply cl own) q1 := by
+        obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hcht; exact allReplies_suffix hleg
+      obtain ⟨G1, hp1, hchtOut⟩ := hCheckedHeadType q hleg hinv hh hheadBel (hheadUs Δ hoA) (atCursor_of hcht)
+      obtain ⟨hs0', hq0Eq⟩ := MBody.evalWith_lift_ok hs0
+      subst hq0Eq
+      cases r1 with
+      | Err e1 =>
+        cases Result.ok_injective hs0'
+        exact .inr ⟨G1, .Err e1, self1, rfl, hp1, e1, rfl, by receipt⟩
+      | Ok t1 =>
+        cases Result.ok_injective hs0'
+        obtain ⟨T_hd, ht1R, hscT, huT, hevT⟩ := hchtOut
+        refine .inl ⟨G1, self1, t1, T_hd, rfl, hp1, hq1, ht1R, hscT, huT.trans hheadUs, ?_⟩
+        simp only [↓reduceIte]
+        obtain ⟨info, hinfo, hder⟩ := hevT
+        exact ⟨info, hinfo, fun Δ' hcur hp' hsc' hu' hpa' hΔ' =>
+          hder Δ' hcur hp' hsc' hu' hpa' (hheadUs Δ' hΔ')⟩
+    | false =>
+      rw [evalWith_dite_neg (p := (false = true)) (by decide)] at hs0
+      obtain ⟨⟨r1, self1⟩, q1, hht, hs0⟩ := bind_call_ok hs0
+      have hq1 : AllReplies (LegalReply cl own) q1 := by
+        obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hht; exact allReplies_suffix hleg
+      obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q hleg hinv hh hheadBel (hheadUs Δ hoA) (atCursor_of hht)
+      obtain ⟨hs0', hq0Eq⟩ := MBody.evalWith_lift_ok hs0
+      subst hq0Eq
+      cases r1 with
+      | Err e1 =>
+        cases Result.ok_injective hs0'
+        exact .inr ⟨G1, .Err e1, self1, rfl, hp1, e1, rfl, by receipt⟩
+      | Ok t1 =>
+        cases Result.ok_injective hs0'
+        obtain ⟨T_hd, ht1R, hscT, huT, hevT⟩ := hhtOut
+        refine .inl ⟨G1, self1, t1, T_hd, rfl, hp1, hq1, ht1R, hscT, huT.trans hheadUs, ?_⟩
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        exact fun Δ' hcur hΔ' => hevT Δ' hcur (hheadUs Δ' hΔ')
+  rcases hs0Spec with ⟨G1, self1, t1, T_hd, rfl, hp1, hq0, ht1R, hscT, huT, hhdEv⟩ |
+      ⟨G1, rErr, self1, rfl, hp1, err, rfl, hf1⟩
+  · obtain ⟨isp, hisp, hcall⟩ := bind_lift_ok hcall
+    obtain ⟨nd, hnd, hcall⟩ := bind_lift_ok hcall
+    obtain ⟨ns, hns, hcall⟩ := bind_lift_ok hcall
+    obtain ⟨nl, hnl, hcall⟩ := bind_lift_ok hcall
+    have hnsVal : ns.val = nd.start.val := by
+      rw [← Result.ok_injective hns]; exact cast_u32_usize_val nd.start
+    have hnlVal : nl.val = nd.len.val := by
+      rw [← Result.ok_injective hnl]; exact cast_u32_usize_val nd.len
+    obtain ⟨s2, q2, hloop, hcall⟩ := bind_call_ok hcall
+    obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
+    have hndGet : self1.s.spines.val[sp.val]? = some nd := by
+      have hg := vec_index_usize_eq hnd
+      rw [← Result.ok_injective hisp, cast_u32_usize_val] at hg; exact hg
+    have hforAll : List.Forall₂ (ReadsVal (EngineRd en)) vs args := spine_forall2 hsp hbvs
+    have hheadUs1 : UsableBy o (headOrigin G1 (EngineRd self1) h) := by
+      rw [headOrigin_mono hp1.ext hp1.ghost (fun lid info hi0 => by
+        obtain ⟨_, _, _, _, _, hsv0, _, _⟩ := hinv.localHead lid info hi0
+        exact Option.isSome_iff_exists.mpr ⟨_, hsv0⟩) hh]
+      exact hheadUs
+    have hargUs1 : ∀ u ∈ vs, UsableBy o (G1.handles.val u) := by
+      intro u hu
+      obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hu
+      have hkA : k < args.length := hforAll.length_eq ▸ hk
+      have hru : ReadsVal (EngineRd en) (vs[k]'hk) (args[k]'hkA) :=
+        forall₂_getElem hforAll k hk hkA
+      rw [hp1.ghost.valOrigin hru]
+      exact hargUs _ hu
+    have htcBel : ∀ k, (CVal.neutral ch args).Below k → (TyCode.val T_hd).Below k := by
+      intro k hk
+      cases hk with | neutral h1 _ => exact hscT k (.neutral h1 (fun _ hm => nomatch hm))
+    have hrec := hLoop q0 hq0 hp1.inv (hh.mono hp1.ext) hcls
+      (hsp.mono hp1.ext) (spineHandles_mono hp1.ext hbvs)
+      ⟨nd, hndGet, hnsVal, hnlVal⟩
+      (Nat.zero_le _) (.val ht1R) (hp1.sameD ▸ hbel) htcBel hoA
+      hheadUs1 hargUs1 huT (huT Δ hoA) (atCursor_of hloop)
+    have hrec' : ∃ G2, EnginePost W G1 Δ self1 en' G2 ∧
+        match (generalizing := false) r with
+        | .Err f => FailureIn W G2 Δ en' f
+        | .Ok outV =>
+          ∃ τ T0, ReadsVal (EngineRd en') outV τ ∧
+            ScopedBy (CVal.neutral ch args).Below τ ∧
+            UsableBy o (G2.handles.val outV) ∧
+            TyEvalEv W G2.locals o (.val T_hd) T0 ∧
+            (if check1 then ScopedEvidence W G2 o Δ.scope (.spine .full (.neutral ch []) T0 args τ)
+             else Evidence W G2.locals o (.spine .io (.neutral ch []) T0 args τ)) := by
+      cases s2 with
+      | inl p =>
+        cases Result.ok_injective hcall'
+        obtain ⟨G2, hp2, hrecOut⟩ := hrec
+        refine ⟨G2, hp2, ?_⟩
+        cases r with
+        | Err _ => receipt
+        | Ok outV =>
+          obtain ⟨τ, T0, h1, h2, h3, h4, h5⟩ := hrecOut
+          exact ⟨τ, T0, h1, h2, h3, h4, by simpa [UScalar.ofNatCore_val_eq] using h5⟩
+      | inr p =>
+        cases Result.ok_injective hcall'
+        obtain ⟨G2, hp2, hrecOut⟩ := hrec
+        refine ⟨G2, hp2, ?_⟩
+        cases r with
+        | Err _ => receipt
+        | Ok outV =>
+          obtain ⟨τ, T0, h1, h2, h3, h4, h5⟩ := hrecOut
+          exact ⟨τ, T0, h1, h2, h3, h4, by simpa [UScalar.ofNatCore_val_eq] using h5⟩
+    obtain ⟨G2, hp2, hrecOut⟩ := hrec'
+    refine ⟨G2, hp1.trans hp2, ?_⟩
+    cases r with
+    | Err _ => receipt
+    | Ok outV =>
+      obtain ⟨τ, T0, houtR, hscτ, huτ, htyEv0, hspEv⟩ := hrecOut
+      change T0 = T_hd at htyEv0
+      subst T0
+      refine ⟨τ, houtR, hscτ, huτ, ?_⟩
+      cases check1 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hhdEv hspEv ⊢
+        intro Δ' hcur hΔ'
+        exact .vNeutral (Evidence.mono_locals hp2.ghost.locals hhdEv Δ' hcur hΔ')
+          (by simpa [CHead.bare] using hspEv Δ' hcur hΔ')
+      | true =>
+        simp only [↓reduceIte] at hhdEv hspEv ⊢
+        obtain ⟨info1, hinfo1, hder1⟩ := hhdEv.mono hp2.ghost.locals hp2.ghost.scopes
+        obtain ⟨info2, hinfo2, hder2⟩ := hspEv
+        have hinfoEq : info1 = info2 := Option.some.inj (hinfo1.symm.trans hinfo2)
+        subst info1
+        refine ⟨info2, hinfo2, fun Δ' hcur hp' hsc' hu' hpa' hΔ' => ?_⟩
+        exact .vNeutral (hder1 Δ' hcur hp' hsc' hu' hpa' hΔ')
+          (by simpa [CHead.bare] using hder2 Δ' hcur hp' hsc' hu' hpa' hΔ')
+  · obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
     exact ⟨G1, hp1, (by receipt)⟩
 
 end Layered.Nbe.Physical

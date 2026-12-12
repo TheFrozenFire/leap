@@ -362,7 +362,7 @@ theorem elim_universe_ok {ctx : synthetic.Context} {rows' : U32 → Option env.D
   obtain ⟨ht', hok', hlw', hinst', hxL, hcell⟩ := terms_level_ok hok hlw hinst hl
   have hsc : t'.scope = t.scope := by rw [ht']
   refine ⟨hok', hlw', hinst', hsc, hxL, hcell, ?_, (hkeep hE.namesWF).2⟩
-  exact (hE.intern hk hg hkeep hc).grow (by rw [hsc]; exact TermArenasExtend.refl _) hlw.mem hlw'.mem hxL
+  exact (hE.intern hk hg hkeep hc (fresh_universe_map_flat hfu)).grow (by rw [hsc]; exact TermArenasExtend.refl _) hlw.mem hlw'.mem hxL
 
 /-- The fourth phase of `generate_inner` (`inductive.rs:1057-1060`): a fresh checker over the term store
 and the environment with the eliminator universe, under the recursors' universe parameters, at the

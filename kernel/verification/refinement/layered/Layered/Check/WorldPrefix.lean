@@ -314,6 +314,10 @@ theorem engineWorld_matches_prefix_with_authorization {M F : nbe.Engine} {rows :
   srcLevelCell _ _ h := hxL _ _ h
   srcLevelArenaWF := hlw
   nodeAvoids := hwF.nodeAvoids
+  storeWF := hok.terms.store
+  namesWF := hE.namesWF
+  declsFlat := hE.declsFlat
+  nameMapFlat := hE.nameMapFlat
 
 /-- The world of a later engine `F` matches an earlier engine `M` whose term arenas it extends. -/
 theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env.Decl}

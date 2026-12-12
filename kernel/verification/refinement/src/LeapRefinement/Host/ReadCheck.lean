@@ -395,7 +395,7 @@ def coveredFamilies (inst : Name) (emb : Expr) : MetaM NameSet := do
 /-- Every rule of the host instance `I` is one `read` of the site it is named for, a site whose whole family the
 instance's embedding `emb` covers: each read of a core of `I`, which the walk confines to `I`'s rules, is of a site of
 `I`. -/
-elab "check_host_rules " inst:ident " within " emb:term : command => liftTermElabM do
+elab "check_host_rules " inst:ident &"within" emb:term : command => liftTermElabM do
   let inst := inst.getId
   requireModule inst `Rules
   let covered ← coveredFamilies inst (← instantiateMVars (← Term.elabTermAndSynthesize emb none))

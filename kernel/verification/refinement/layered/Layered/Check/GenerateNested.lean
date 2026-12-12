@@ -1062,7 +1062,10 @@ theorem generate_nested_split {input out : parse.Input} {checks checksOut : nbe.
 the saved ones, read over the grown terms and the grown, consistent name tables. -/
 theorem EnvOK.restored {t : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hd : ∀ n, lookupDeclInMap ev'.decls n = lookupDeclInMap ev.decls n)
-    (hc : ev'.checking_cache = none) (hx : ArenaExtends ev.names ev'.names) (hnt : NameTablesOK ev') :
+    (hc : ev'.checking_cache = none) (hx : ArenaExtends ev.names ev'.names) (hnt : NameTablesOK ev')
+    (hfd : ev'.decls.flat = ev.decls.flat)
+    (hfmN : ∀ fm, (alloc.sync.Arc.deref ev'.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) :
     EnvOK t ev' ctx rows where
   table := hE.table.restore hd hc
   tyClosed := hE.tyClosed
@@ -1084,6 +1087,8 @@ theorem EnvOK.restored {t : term.Terms} {ev ev' : env.Environment} {ctx : synthe
       exact hnt.2.2.2.2.2.1 text m ho
   rowsNamed m d hd' := Nat.lt_of_lt_of_le (hE.rowsNamed m d hd') (arenaLen_le_of_extends hE.namesWF hnt.1 hx)
   namesWF := hnt.1
+  declsFlat := fun fm hfm => hE.declsFlat fm (hfd ▸ hfm)
+  nameMapFlat := hfmN
   quotKind := hE.quotKind
 
 theorem DeclFacts.grow {t t' : term.Terms} {ev ev' : env.Environment} {d : env.Decl} (h : DeclFacts t ev d)
@@ -1113,7 +1118,11 @@ theorem generate_nested_restored_ok {ctx : synthetic.Context} (hOC : OriginalCto
     (hgC : TermsGrow input3.t inpC.t) (hxC : ArenaExtends input3.env.names inpC.env.names)
     (hntC : NameTablesOK inpC.env) (hresC : res.val < arenaLen inpC.t.u.levels)
     (hrowsC : ∀ d ∈ decls.val, RowOK inpC.t inpC.env d)
-    (hd4 : ∀ n, lookupDeclInMap input4.env.decls n = lookupDeclInMap input3.env.decls n) (hc4 : input4.env.checking_cache = none)
+    (hd4 : ∀ n, lookupDeclInMap input4.env.decls n = lookupDeclInMap input3.env.decls n)
+    (hfd4 : input4.env.decls.flat = input3.env.decls.flat)
+    (hfm4 : ∀ fm, (alloc.sync.Arc.deref input4.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hc4 : input4.env.checking_cache = none)
     (hn4 : input4.env.names = inpC.env.names) (hm4 : input4.env.name_map = inpC.env.name_map)
     (hk4 : input4.env.name_keys = inpC.env.name_keys) (hi4 : input4.env.name_intern = inpC.env.name_intern)
     (ht4 : input4.t = inpC.t)
@@ -1173,7 +1182,7 @@ theorem generate_nested_restored_ok {ctx : synthetic.Context} (hOC : OriginalCto
   have hE4z : EnvOK input4z.t input4z.env synthetic.Context.LIVE rows := by
     rw [he4z]
     exact ((hE3.live_of_nameTables hnt3).grow (hNC.trans hNZ) hlw3.mem hlZ.mem (hLC.trans hLZ)).restored hd4 hc4
-      (by rw [hn4]; exact hxC) (he4z ▸ hnt4z)
+      (by rw [hn4]; exact hxC) (he4z ▸ hnt4z) hfd4 hfm4
   have hGrowFacts : ∀ d, DeclFacts input3.t input3.env d → DeclFacts input4z.t input4z.env d :=
     fun _ h => h.grow (hNC.trans hNZ) hE3.namesWF hE4z.namesWF (hn4z.symm ▸ hxC)
   have hRestored : ∀ d ∈ decls.val, RowOK input4z.t input4z.env d :=
@@ -1439,12 +1448,12 @@ private theorem decl_lookup_of_overlay {before out : DeclMap}
 private theorem decl_checkpoint_rollback {before active out : DeclMap} (tracked : DeclCheckpoint before active)
     (h : storage.Map.rollback U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 active = Result.ok out) :
-    ∀ n, lookupDeclInMap out n = lookupDeclInMap before n := by
+    (∀ n, lookupDeclInMap out n = lookupDeclInMap before n) ∧ out.flat = before.flat := by
   obtain ⟨hflat, undo, hundo, hpos, hreplay⟩ := tracked
   obtain ⟨hoverlay, hflat', _, _, _⟩ :=
     map_rollback_spec _ _ _ _ lawfulKey_u32 hundo h
       (fun p hp => by simpa only [hp, Option.getD_some] using hpos)
-  exact decl_lookup_of_overlay (hoverlay.trans hreplay) (hflat'.trans hflat)
+  exact ⟨decl_lookup_of_overlay (hoverlay.trans hreplay) (hflat'.trans hflat), hflat'.trans hflat⟩
 
 private def SavedDeclState (before active : DeclMap) (saved : env.SavedDecls) : Prop :=
   match saved.map with
@@ -1457,19 +1466,19 @@ private theorem save_decls_state {before active : env.Environment} {saved : env.
     (∀ n, lookupDeclInMap active.decls n = lookupDeclInMap before.decls n) ∧
     active.checking_cache = before.checking_cache ∧ active.names = before.names ∧
     active.name_map = before.name_map ∧ active.name_keys = before.name_keys ∧ active.name_intern = before.name_intern ∧
-      active.compact_name_intern = before.compact_name_intern := by
+      active.compact_name_intern = before.compact_name_intern ∧ active.decls.flat = before.decls.flat := by
   unfold env.Environment.save_decls at h
   obtain ⟨⟨o, back⟩, hget, h⟩ := bind_eq_ok h
   rcases arcGetMutLaw before.decls o back hget with ⟨rfl, hb⟩ | ⟨rfl, hb⟩
   · obtain ⟨⟨label, ledger⟩, _, h⟩ := bind_eq_ok h
     simp only [hb, lift, alloc.sync.Arc.clone, bind_ok] at h
     cases Result.ok_injective h
-    exact ⟨rfl, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ⟨rfl, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · obtain ⟨begun, hbegin, h⟩ := bind_eq_ok h
     simp only [hb, lift, bind_ok] at h
     cases Result.ok_injective h
     obtain ⟨hov, hflat, _, _, _⟩ := map_begin_spec _ _ _ hbegin
-    exact ⟨decl_checkpoint_begin hbegin, decl_lookup_of_overlay hov hflat, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ⟨decl_checkpoint_begin hbegin, decl_lookup_of_overlay hov hflat, rfl, rfl, rfl, rfl, rfl, rfl, hflat⟩
 
 private theorem restore_decls_state {before active out : env.Environment} {saved : env.SavedDecls}
     (tracked : SavedDeclState before.decls active.decls saved)
@@ -1477,7 +1486,7 @@ private theorem restore_decls_state {before active out : env.Environment} {saved
     (∀ n, lookupDeclInMap out.decls n = lookupDeclInMap before.decls n) ∧ out.checking_cache = none ∧
       out.names = active.names ∧ out.name_map = active.name_map ∧
         out.name_keys = active.name_keys ∧ out.name_intern = active.name_intern ∧
-        out.compact_name_intern = active.compact_name_intern := by
+        out.compact_name_intern = active.compact_name_intern ∧ out.decls.flat = before.decls.flat := by
   unfold env.Environment.restore_decls at h
   cases hsave : saved.map with
   | some map =>
@@ -1485,7 +1494,7 @@ private theorem restore_decls_state {before active out : env.Environment} {saved
     rw [hsave] at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨fun _ => by rw [tracked], rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ⟨fun _ => by rw [tracked], rfl, rfl, rfl, rfl, rfl, rfl, by rw [tracked]⟩
   | none =>
     simp only [SavedDeclState, hsave] at tracked
     rw [hsave] at h
@@ -1493,7 +1502,8 @@ private theorem restore_decls_state {before active out : env.Environment} {saved
     simp only [lift, alloc.sync.Arc.make_mut, bind_ok] at h
     obtain ⟨decls, hrollback, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨decl_checkpoint_rollback tracked hrollback, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    obtain ⟨hlook, hfl⟩ := decl_checkpoint_rollback tracked hrollback
+    exact ⟨hlook, rfl, rfl, rfl, rfl, rfl, rfl, hfl⟩
 
 private structure DeclCheckpointKeeps (input output : DeclMap) : Prop where
   run : ∀ {base}, DeclCheckpoint base input → DeclCheckpoint base output
@@ -1973,7 +1983,9 @@ theorem with_saved_decls_auxiliary_frame {inp inp' : parse.Input} {f c' : induct
       inp'.env.name_intern = inp1.env.name_intern ∧
       inp0.env.compact_name_intern = inp.env.compact_name_intern ∧
       inp'.env.compact_name_intern = inp1.env.compact_name_intern ∧
-      (CachedContextOK inp1 → CachedContextOK inp') := by
+      (CachedContextOK inp1 → CachedContextOK inp') ∧
+      inp0.env.decls.flat = inp.env.decls.flat ∧
+      inp'.env.decls.flat = inp.env.decls.flat := by
   obtain ⟨checks, ns, inds, ctors, names, recmap⟩ := f
   erw [parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_def] at h
   obtain ⟨⟨saved, begun⟩, hsave, h⟩ := bind_eq_ok h
@@ -1999,14 +2011,14 @@ theorem with_saved_decls_auxiliary_frame {inp inp' : parse.Input} {f c' : induct
   obtain ⟨restored, hrestore, h⟩ := bind_eq_ok h
   obtain ⟨updated, hrefresh, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨savedState, inputDecls, inputCache, inputNames, inputMap, inputKeys, inputIntern, inputCompact⟩ :=
+  obtain ⟨savedState, inputDecls, inputCache, inputNames, inputMap, inputKeys, inputIntern, inputCompact, inputFlat⟩ :=
     save_decls_state hsave
-  obtain ⟨outputDecls, outputCache, outputNames, outputMap, outputKeys, outputIntern, outputCompact⟩ :=
+  obtain ⟨outputDecls, outputCache, outputNames, outputMap, outputKeys, outputIntern, outputCompact, outputFlat⟩ :=
     restore_decls_state (savedState.generate_auxiliary hgen) hrestore
   have refreshed := (refresh_context_progress hrefresh).1
   have henv : inp'.env = restored := congrArg parse.Input.env refreshed
   refine ⟨_, _, _, rfl, inputDecls, inputCache, inputNames, inputMap, inputKeys, inputIntern,
-    hgen, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, inputCompact, ?_, ?cache⟩
+    hgen, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, inputCompact, ?_, ?cache, inputFlat, ?_⟩
   · simpa only [henv] using refreshed
   case cache =>
     intro cache
@@ -2039,7 +2051,7 @@ theorem with_saved_decls_auxiliary {inp inp' : parse.Input} {f c' : inductive.ge
       inp'.env.name_map = inp1.env.name_map ∧ inp'.env.name_keys = inp1.env.name_keys ∧
       inp'.env.name_intern = inp1.env.name_intern := by
   obtain ⟨entry, inner, store, hEntry, hDecls, hCache, hNames, hMap, hKeys, hIntern,
-    hAux, hClosure, hOutput, hSaved, hOutCache, hOutNames, hOutMap, hOutKeys, hOutIntern, _, _, _⟩ :=
+    hAux, hClosure, hOutput, hSaved, hOutCache, hOutNames, hOutMap, hOutKeys, hOutIntern, _, _, _, _, _⟩ :=
     with_saved_decls_auxiliary_frame h
   exact ⟨entry, inner, store, hEntry, hDecls, hCache, hNames, hMap, hKeys, hIntern,
     hAux, hClosure, hOutput, hSaved, hOutCache, hOutNames, hOutMap, hOutKeys, hOutIntern⟩

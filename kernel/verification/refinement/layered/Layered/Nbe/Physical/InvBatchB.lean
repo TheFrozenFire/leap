@@ -813,7 +813,8 @@ theorem under_spec {T T2 : Type}
 theorem Inv.of_univ_growth {W G Δ} {en : nbe.Engine} {u' : term.Universes}
     (hinv : Inv W G Δ en)
     (hw' : LevelArenaWF u'.levels)
-    (hext : ArenaExtends en.s.u.levels u'.levels) :
+    (hext : ArenaExtends en.s.u.levels u'.levels)
+    (huFlat : LevelMapFlatOK u') :
     EnginePost W G Δ en { en with s := { en.s with u := u' } } G := by
   let en' := { en with s := { en.s with u := u' } }
   have hx : StoreExtends (EngineRd en) (EngineRd en') :=
@@ -851,7 +852,7 @@ theorem Inv.of_univ_growth {W G Δ} {en : nbe.Engine} {u' : term.Universes}
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hw'
-      clearable := by cases hinv.clearable; constructor <;> assumption
+      clearable := { hinv.clearable with uFlat := huFlat }
       localEvalClearable := hinv.localEvalClearable
       cache := hc'
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
@@ -874,7 +875,7 @@ theorem Inv.of_univ_succ {W G Δ} {en : nbe.Engine} {l l' : U32} {u' : term.Univ
       (EngineRd { en with s := { en.s with u := u' } }).LvlReads l' ul.succ := by
   unfold term.Universes.succ at h
   obtain ⟨hw', hext, hcell⟩ := universes_level_spec hinv.levels h
-  exact ⟨Inv.of_univ_growth hinv hw' hext, .succ hcell (hl.mono hext)⟩
+  exact ⟨Inv.of_univ_growth hinv hw' hext (universes_level_uFlat hinv.clearable.uFlat h), .succ hcell (hl.mono hext)⟩
 
 theorem Inv.of_univ_imax {W G Δ} {en : nbe.Engine} {a b l' : U32} {u' : term.Universes} {ua ub : Lvl}
     (hinv : Inv W G Δ en)
@@ -893,7 +894,7 @@ theorem Inv.of_univ_imax {W G Δ} {en : nbe.Engine} {a b l' : U32} {u' : term.Un
     subst hidx
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     obtain ⟨hw', hext, hev⟩ := make_imax_lvlEval hinv.levels ha hb hmk
-    exact ⟨Inv.of_univ_growth hinv hw' hext, hev⟩
+    exact ⟨Inv.of_univ_growth hinv hw' hext (make_imax_uFlat hinv.clearable.uFlat hmk), hev⟩
 
 /-! ### 5. `identity_levels` and `subst_root` -/
 

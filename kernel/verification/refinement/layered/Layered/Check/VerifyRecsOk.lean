@@ -452,12 +452,14 @@ theorem verify_recs_ok {input out : parse.Input} {recs : Slice inductive.Rec} {g
 row or admissible. -/
 theorem EnvOK.of_rows {t : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context}
     {R R' : U32 → Option env.Decl} (hE : EnvOK t ev ctx R) (htab : EnvRows ev' R') (hn : ev'.names = ev.names)
-    (hm : ev'.name_map = ev.name_map) (hrow : ∀ n d, R' n = some d → R n = some d ∨ RowOK t ev d) :
+    (hm : ev'.name_map = ev.name_map) (hfd : ev'.decls.flat = ev.decls.flat)
+    (hrow : ∀ n d, R' n = some d → R n = some d ∨ RowOK t ev d) :
     EnvOK t ev' ctx R' := by
   refine ⟨htab, fun n d' hd => ?_, fun n d' val hints hd hk => ?_,
     fun n d' np ni nm nmin rules k ind r hd hk hr => ?_,
     fun n d' np ni ctors rec refl nst all res idx hd hk => ?_, fun n d' parent cparams fields hd hk => ?_,
     fun n d' text hd hc ht => ?_, fun text n ht hr => ?_, fun n d' hd => ?_, hn ▸ hE.namesWF,
+    fun fm hfm => hE.declsFlat fm (hfd ▸ hfm), hm ▸ hE.nameMapFlat,
     fun n d' q hd hk => ?_⟩
   · rcases hrow n d' hd with e | ⟨h, -⟩
     · exact hE.tyClosed n d' e

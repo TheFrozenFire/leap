@@ -1843,26 +1843,30 @@ theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kin
             cases Result.ok_injective contra
   have step0 : NameStep inp.env first.env ∧ first.env.compact_name_intern = none ∧
       first.t = inp.t ∧ first.views = inp.views ∧
-      first.string_package = inp.string_package ∧ DepKeep first inp := by
+      first.string_package = inp.string_package ∧ DepKeep first inp ∧
+      first.env.name_map.flat = inp.env.name_map.flat := by
     rcases route with ⟨-, rfl, -⟩ | ⟨-, hDisp⟩
-    · exact ⟨NameStep.refl hnt, hc, rfl, rfl, rfl, DepKeep.refl _⟩
-    · obtain ⟨st, _, hc', ht, hv, hdk, hsp, _⟩ := display_name_step_and_flat hnt hc hDisp
-      exact ⟨st, hc', ht, hv, hsp, hdk⟩
+    · exact ⟨NameStep.refl hnt, hc, rfl, rfl, rfl, DepKeep.refl _, rfl⟩
+    · obtain ⟨st, hfl, hc', ht, hv, hdk, hsp, _⟩ := display_name_step_and_flat hnt hc hDisp
+      exact ⟨st, hc', ht, hv, hsp, hdk, hfl⟩
   have step1 : NameStep first.env selected.env ∧ selected.env.compact_name_intern = none ∧
-      selected = { first with env := selected.env } := by
+      selected = { first with env := selected.env } ∧
+      selected.env.name_map.flat = first.env.name_map.flat := by
     rcases family with ⟨-, -, rfl⟩ | ⟨-, hPr⟩
-    · exact ⟨NameStep.refl step0.1.2.2.1, step0.2.1, rfl⟩
-    · obtain ⟨st, _, hc', hs⟩ := quotient_prerequisite_step_flat step0.1.2.2.1 step0.2.1 hPr
-      exact ⟨st, hc', hs⟩
-  obtain ⟨st2, _, hc2, hAtMk⟩ := quotient_prerequisite_step_flat step1.1.2.2.1 step1.2.1 nameMk
-  obtain ⟨st3, _, _, hAtEq⟩ := quotient_prerequisite_step_flat st2.2.2.1 hc2 nameEq
+    · exact ⟨NameStep.refl step0.1.2.2.1, step0.2.1, rfl, rfl⟩
+    · obtain ⟨st, hfl, hc', hs⟩ := quotient_prerequisite_step_flat step0.1.2.2.1 step0.2.1 hPr
+      exact ⟨st, hc', hs, hfl⟩
+  obtain ⟨st2, hfl2, hc2, hAtMk⟩ := quotient_prerequisite_step_flat step1.1.2.2.1 step1.2.1 nameMk
+  obtain ⟨st3, hfl3, _, hAtEq⟩ := quotient_prerequisite_step_flat st2.2.2.1 hc2 nameEq
   have stepC : NameStep inp.env atEq.env := step0.1.trans (step1.1.trans (st2.trans st3))
-  have hAtEqT : atEq.t = inp.t := by rw [hAtEq, hAtMk, step1.2.2]; exact step0.2.2.1
-  have hAtEqViews : atEq.views = inp.views := by rw [hAtEq, hAtMk, step1.2.2]; exact step0.2.2.2.1
+  have hAtEqMapFlat : atEq.env.name_map.flat = inp.env.name_map.flat :=
+    hfl3.trans (hfl2.trans (step1.2.2.2.trans step0.2.2.2.2.2.2))
+  have hAtEqT : atEq.t = inp.t := by rw [hAtEq, hAtMk, step1.2.2.1]; exact step0.2.2.1
+  have hAtEqViews : atEq.views = inp.views := by rw [hAtEq, hAtMk, step1.2.2.1]; exact step0.2.2.2.1
   have hAtEqFlag : atEq.string_package = inp.string_package := by
-    rw [hAtEq, hAtMk, step1.2.2]; exact step0.2.2.2.2.1
+    rw [hAtEq, hAtMk, step1.2.2.1]; exact step0.2.2.2.2.1
   have hAtEqDep : DepKeep atEq inp := by
-    rw [hAtEq, hAtMk, step1.2.2]; exact step0.2.2.2.2.2
+    rw [hAtEq, hAtMk, step1.2.2.1]; exact step0.2.2.2.2.2.1
   have hrowsC : EnvRows atEq.env rows := henv.table.kept stepC.1
   obtain ⟨T, hT, hT0⟩ := check_closed_ok hok closed
   obtain ⟨⟨u, v, hTsig⟩, hDq, hDm, ⟨eqi, hEqRow⟩⟩ := check_primitive_sig_and_prereqs
@@ -1916,7 +1920,8 @@ theorem quotient_declsClosed_anyRoot {inp out : parse.Input} {d : env.Decl} {kin
   have hE3 : EnvOK inp.t atEq.env synthetic.Context.LIVE rows := by
     have hELive := envOK_live_of_nameTablesOK henv hnt
     refine ⟨hrowsC, hELive.tyClosed, hELive.valueClosed, hELive.rhsClosed, hELive.resLevel,
-      hELive.ctorFields, ?_, ?_, ?_, stepC.2.2.1.1, hELive.quotKind⟩
+      hELive.ctorFields, ?_, ?_, ?_, stepC.2.2.1.1,
+      stepC.1.1 ▸ hELive.declsFlat, fun fm hfm => hELive.nameMapFlat fm (hAtEqMapFlat ▸ hfm), hELive.quotKind⟩
     · intro k r text hr hcell hres
       obtain ⟨x, hx0⟩ := arenaCell_of_lt hELive.namesWF (hELive.rowsNamed k r hr)
       obtain rfl := Option.some.inj (hcell.symm.trans (stepC.2.2.2.1 _ _ hx0))
