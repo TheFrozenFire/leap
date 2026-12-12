@@ -663,18 +663,20 @@ impl Meta {
         // The new metavariable's type abstracts the reverted variables.
         let mut fresh = FxHashMap::default();
         let ty = self.elim(&to_revert, decl.ty, &mut fresh)?;
-        let mut t = self.st.abstract_fvars(ty, &to_revert);
+        let mut t = self.abstract_fvars_newer(ty, &to_revert);
         for i in (0..to_revert.len()).rev() {
-            let d = self.fvars[to_revert[i] as usize].clone();
+            let vid = to_revert[i];
+            let d = self.fvars[vid as usize].clone();
             let dt = self.st.head_beta(d.ty);
             let dt = self.elim(&to_revert, dt, &mut fresh)?;
-            let dt = self.st.abstract_fvars(dt, &to_revert[..i]);
+            let dt = self.abstract_fvars_newer(dt, &to_revert[..i]);
             match d.val {
                 // A `let` variable enters the type only when the type uses it (`usedLetOnly`).
-                Some(v) if !d.nondep => {
+                Some(_) if !d.nondep => {
                     if self.st.has_loose_bvar(t, 0) {
+                        let v = self.fvar_val(vid).expect("let value");
                         let vv = self.elim(&to_revert, v, &mut fresh)?;
-                        let vv = self.st.abstract_fvars(vv, &to_revert[..i]);
+                        let vv = self.abstract_fvars_newer(vv, &to_revert[..i]);
                         let l = self.st.mk(E::Let(d.name, dt, vv, t, false));
                         t = if new_kind == MKind::SyntheticOpaque {
                             let l2 = self.st.lift_loose(l, 0, 1);
@@ -731,9 +733,9 @@ impl Meta {
                 out.push(x);
                 continue;
             }
-            let d = self.fvars[x as usize].clone();
-            let mut dep = self.depends_on_any(d.ty, &out);
-            if !dep && let Some(v) = d.val {
+            let d_ty = self.fvars[x as usize].ty;
+            let mut dep = self.depends_on_any(d_ty, &out);
+            if !dep && let Some(v) = self.fvar_val(x) {
                 dep = self.depends_on_any(v, &out);
             }
             if dep {

@@ -196,10 +196,11 @@ impl Published {
     ) -> Option<bool> {
         if o.is_scalar() { return Some(true); }
         let addr = o.addr();
-        if images.contains(addr) { return Some(true); }
         let rc = o.ref_count();
-        if rc == 0 && persistent.contains(addr) { return Some(true); }
-        if rc != 1 && self.contains_id(o.id()) { return Some(true); }
+        if rc != 1 {
+            if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
+            if self.contains_id(o.id()) { return Some(true); }
+        }
         let fields = match o.graph_node() {
             lean_rt::obj::GraphNode::Compound(fields) => fields,
             lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if rc <= 0 => return Some(true),
@@ -222,6 +223,7 @@ impl Published {
         }
         let mut all_ok = true;
         for &field in fields {
+            if field.is_scalar() { continue; }
             match self.immutable_fresh_rec(field, false, depth + 1, images, persistent) {
                 Some(true) => {}
                 Some(false) => all_ok = false,

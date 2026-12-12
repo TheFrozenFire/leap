@@ -381,26 +381,40 @@ impl Meta {
 
     pub(crate) fn infer_lambda(&mut self, e: Expr) -> R<Expr> {
         let saved = self.lctx;
+        let mvars_before = self.mvars.len();
+        let postponed_before = self.postponed.clone();
+        let xs_start = self.lazy_let_xs.len();
+        let mut xs: Vec<Expr> = Vec::new();
+        let mut ids: Vec<u32> = Vec::new();
+        let mut binders: Vec<(bool, Name, BI, bool, Expr, Expr)> = Vec::new();
         let r = (|| {
-            let mut xs: Vec<Expr> = Vec::new();
-            let mut ids = Vec::new();
             let mut body = e;
             loop {
                 match self.st.get(body) {
-                    E::Lam(x, bi, d, b) => {
+                    E::Lam(x, bi, orig_d, b) => {
                         crate::units::unit(crate::units::Path::Infer);
-                        let d = self.st.instantiate_rev(d, &xs);
+                        let d = self.st.instantiate_rev(orig_d, &xs);
                         let h = self.push_local_raw(x, d, None, bi);
-                        ids.push(self.fvar_id(h));
+                        let id = self.fvar_id(h);
+                        ids.push(id);
                         xs.push(h);
+                        self.lazy_let_xs.push(h);
+                        binders.push((false, x, bi, false, orig_d, Expr(0)));
                         body = b;
                     }
-                    E::Let(x, ty, v, b, nd) => {
-                        let ty = self.st.instantiate_rev(ty, &xs);
-                        let v = self.st.instantiate_rev(v, &xs);
-                        let h = self.push_local(x, ty, Some(v), BI::Default, nd);
-                        ids.push(self.fvar_id(h));
+                    E::Let(x, orig_ty, orig_v, b, nd) => {
+                        let ty = self.st.instantiate_rev(orig_ty, &xs);
+                        let lazy = !xs.is_empty() && self.st.ex.lbr(orig_v) > 0;
+                        let init_v = if lazy { super::LAZY_LET_VAL } else { orig_v };
+                        let h = self.push_local(x, ty, Some(init_v), BI::Default, nd);
+                        let id = self.fvar_id(h);
+                        if lazy {
+                            self.lazy_lets.insert(id, (orig_v, xs_start, xs.len()));
+                        }
+                        ids.push(id);
                         xs.push(h);
+                        self.lazy_let_xs.push(h);
+                        binders.push((true, x, BI::Default, nd, orig_ty, orig_v));
                         body = b;
                     }
                     _ => break,
@@ -408,8 +422,79 @@ impl Meta {
             }
             let t = self.st.instantiate_rev(body, &xs);
             let ty = self.infer(t)?;
-            self.mk_binding_ext(false, &ids, ty, false, true, false)
+            if ids.is_empty() {
+                return Ok(ty);
+            }
+            let mut cache = self.take_map();
+            let res = (|| {
+                let mut r = self.elim(&ids, ty, &mut cache)?;
+                r = self.abstract_fvars_newer(r, &ids);
+                let mut dropped: u32 = 0;
+                for i in (0..ids.len()).rev() {
+                    let (is_let, name, bi, nd, orig_ty, orig_v) = binders[i];
+                    let id = ids[i];
+                    if is_let {
+                        if !self.st.has_loose_bvar(r, dropped) {
+                            dropped += 1;
+                            continue;
+                        }
+                        if dropped != 0 {
+                            r = self.st.lower_loose(r, dropped, dropped);
+                            dropped = 0;
+                        }
+                        let t = if !self.st.ex.has_mvar(orig_ty) && self.st.ex.lbr(orig_ty) <= i as u32 {
+                            orig_ty
+                        } else {
+                            if !cache.is_empty() { cache.clear(); }
+                            let dt = self.fvars[id as usize].ty;
+                            let dt = self.elim(&ids, dt, &mut cache)?;
+                            self.abstract_fvars_newer(dt, &ids[..i])
+                        };
+                        let v = if !self.st.ex.has_mvar(orig_v) && self.st.ex.lbr(orig_v) <= i as u32 {
+                            orig_v
+                        } else {
+                            if !cache.is_empty() { cache.clear(); }
+                            let dv = self.fvar_val(id).expect("let value");
+                            let dv = self.elim(&ids, dv, &mut cache)?;
+                            self.abstract_fvars_newer(dv, &ids[..i])
+                        };
+                        r = self.st.mk(E::Let(name, t, v, r, nd));
+                    } else {
+                        if dropped != 0 {
+                            r = self.st.lower_loose(r, dropped, dropped);
+                            dropped = 0;
+                        }
+                        let t = if !self.st.ex.has_mvar(orig_ty) && self.st.ex.lbr(orig_ty) <= i as u32 {
+                            self.st.head_beta(orig_ty)
+                        } else {
+                            if !cache.is_empty() { cache.clear(); }
+                            let dt = self.st.head_beta(self.fvars[id as usize].ty);
+                            let dt = self.elim(&ids, dt, &mut cache)?;
+                            self.abstract_fvars_newer(dt, &ids[..i])
+                        };
+                        r = self.st.pi(name, bi, t, r);
+                    }
+                }
+                if dropped != 0 {
+                    r = self.st.lower_loose(r, dropped, dropped);
+                }
+                Ok(r)
+            })();
+            self.give_map(cache);
+            res
         })();
+        let escaped = self.mvars.len() > mvars_before || !self.postponed.ptr_eq(&postponed_before);
+        for &id in &ids {
+            if self.fvars[id as usize].val == Some(super::LAZY_LET_VAL) {
+                if escaped {
+                    self.materialize_fvar_val(id);
+                } else {
+                    self.lazy_lets.remove(&id);
+                    self.fvars[id as usize].val = None;
+                }
+            }
+        }
+        self.lazy_let_xs.truncate(xs_start);
         self.lctx = saved;
         r
     }

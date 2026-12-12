@@ -580,6 +580,9 @@ impl LocalKind {
     }
 }
 
+/// Sentinel stored in `FVarDecl.val` while a `let` binder's value in `infer_lambda` awaits first read.
+pub(crate) const LAZY_LET_VAL: Expr = Expr(u32::MAX);
+
 impl FVarDecl {
     /// Lean's `LocalDecl.isImplementationDetail`: hidden from tactics, instance search and goal display.
     pub fn is_implementation_detail(&self) -> bool { self.kind != LocalKind::Default }
@@ -1881,6 +1884,8 @@ pub struct Meta {
     pub lasting: lasting::Lasting,
     /// The newest free variable of terms, for instantiating delayed assignments.
     pub fvbound: fvbound::FvBound,
+    pub(crate) lazy_lets: FxHashMap<u32, (Expr, usize, usize)>,
+    pub(crate) lazy_let_xs: Vec<Expr>,
     /// Exact memo tables lent to traversals.
     pub memo_pool: mpool::MemoPool,
     /// The constants this declaration has looked up, with all their prefixes: what anything it stores for
@@ -2132,6 +2137,8 @@ impl Meta {
             xcands: xcands::XCands::default(),
             lasting: lasting::Lasting::default(),
             fvbound: fvbound::FvBound::default(),
+            lazy_lets: FxHashMap::default(),
+            lazy_let_xs: Vec::new(),
             memo_pool: mpool::MemoPool::default(),
             found: Default::default(),
             recent_finds: vec![std::cell::Cell::new(Name::ANON); 1024].into_boxed_slice().try_into().unwrap(),
@@ -2211,6 +2218,8 @@ impl Meta {
         self.found = Default::default();
         for slot in self.recent_finds.iter() { slot.set(Name::ANON); }
         self.fvbound.clear();
+        self.lazy_lets.clear();
+        self.lazy_let_xs.clear();
         self.st.ex.rewind();
         self.st.lv.rewind();
     }
@@ -2574,6 +2583,37 @@ impl Meta {
         id
     }
     /// Add a local declaration to the current context; returns the fvar.
+    /// Value of local declaration `id`, instantiating a lazy `infer_lambda` `let` value on first read.
+    #[inline(always)]
+    pub(crate) fn fvar_val(&mut self, id: u32) -> Option<Expr> {
+        let v = self.fvars[id as usize].val?;
+        if v == LAZY_LET_VAL {
+            Some(self.materialize_fvar_val(id))
+        } else {
+            Some(v)
+        }
+    }
+    /// Unfoldable `let` value of local declaration `id` (`None` for non-let or `have`/`nondep` bindings).
+    #[inline(always)]
+    pub(crate) fn fvar_let_val(&mut self, id: u32) -> Option<Expr> {
+        let d = &self.fvars[id as usize];
+        if d.nondep { return None; }
+        let v = d.val?;
+        if v == LAZY_LET_VAL {
+            Some(self.materialize_fvar_val(id))
+        } else {
+            Some(v)
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn materialize_fvar_val(&mut self, id: u32) -> Expr {
+        let (orig_v, start, len) = self.lazy_lets.remove(&id).expect("lazy let value registered");
+        let xs: smallvec::SmallVec<[Expr; 16]> = self.lazy_let_xs[start..start + len].iter().copied().collect();
+        let v = self.st.instantiate_rev(orig_v, &xs);
+        self.fvars[id as usize].val = Some(v);
+        v
+    }
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         self.push_local_kind(name, ty, val, bi, nondep, LocalKind::Default)
     }
