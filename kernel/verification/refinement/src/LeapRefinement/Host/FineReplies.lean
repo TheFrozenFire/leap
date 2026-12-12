@@ -151,12 +151,13 @@ rows: memory, the claim queue, `BufWriter::new`, the mapped image, `Arc::get_mut
 and limits. -/
 def keepsReplyState : PureSite → Bool
   | .vecCapacity _ | .mapCapacity _ | .storeSize | .claimRange | .claimQueueNew | .bufNew | .mappedAligned
-  | .arcGetMut _ | .pagesNew _ | .pagesTrim _ | .pagesShare _ | .pagesRenewed _ | .pagesBytes _ | .pagesIsShared _
+  | .stagingLockNew | .stagingLock | .stagingUnlock
+  | .arcGetMut _ | .arcStrongCount _ | .arcPtrEqImage
+  | .pagesNew _ | .pagesTrim _ | .pagesShare _ | .pagesRenewed _ | .pagesBytes _ | .pagesIsShared _
   | .limitsDeclaring | .cancelNever | .cancelPoll => true
   | .nextCheckpoint | .checkersRun | .handleWait | .catchWorker _ | .stagedCreate | .bufWriteAll
   | .bufStreamPosition | .bufSeek | .bufFlush | .bufIntoInner | .fileSyncAll | .fsRename | .fsRemoveFile
-  | .stagingLockNew | .stagingLock | .stagingUnlock
-  | .arcStrongCount _ | .arcPtrEqImage | .pagesGet _ => false
+  | .pagesGet _ => false
 
 /-- Obligation 3 at the keys that keep the reply state: a returning fine run on replies obeying their rows replies
 what the simple host's rule allows, in every reply state. -/
@@ -188,7 +189,12 @@ theorem fineOp_replyOK_stateless (closures : PureClosures) (owner : Option Input
   case claimRange => exact .claimRange
   case claimQueueNew => exact .claimQueueNew
   case bufNew => exact .bufNew
+  case stagingLockNew => exact .stagingLockNew
+  case stagingLock => exact .stagingLock
+  case stagingUnlock => exact .stagingUnlock
   case mappedAligned => exact .mappedAligned
+  case arcStrongCount => exact .arcStrongCount
+  case arcPtrEqImage => exact .arcPtrEqImage
   case pagesBytes => exact .pagesBytes
   case pagesIsShared => exact .pagesIsShared
   case limitsDeclaring => exact .limitsDeclaring

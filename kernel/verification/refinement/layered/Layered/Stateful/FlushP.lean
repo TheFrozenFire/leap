@@ -2669,7 +2669,7 @@ private theorem queued_context_names_in {s : parse.Input} {k : Model.K} {g : Rep
   obtain ⟨_, _, _, _, _, _, resolved, _⟩ := entry
   apply deadContext_names_in valid.dead.1 valid.known
   intro text n spelling h
-  obtain ⟨_, _, atName, _⟩ := (resolved text spelling n).mp h
+  obtain ⟨_, _, atName, _⟩ := resolved text spelling n h
   exact valid.env.namesWF.some_lt atName
 
 private theorem forkTerms_cells {t child owner : term.Terms} {lease : term.TermsLease}
@@ -3880,9 +3880,21 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
   have clearedPhysical : FlushPhysical cleared g.rows := by
     cases physical
     constructor <;> assumption
+  have stringPkgSafe : StringPackageOK cleared := by
+    refine ⟨fun enabled nm hnm => ?_, fun e x marked cell => ?_⟩
+    · obtain ⟨text, h, d, hsp, hcell, hspell, hdecl, hu, hp, hden⟩ :=
+        preCaches.stringPackageSafe.1 (sameString ▸ enabled) nm hnm
+      have hnameCells := arenaCell_agree pre.keys.tables.1 keys.tables.1 envAgrees.2.2.2.2.2.2.1
+      exact ⟨text, h, d, hsp, by rw [hnameCells]; exact hcell, (keptSpelling text).trans hspell,
+        (lookupDeclInMap_agree envAgrees h).trans hdecl, hu, hp, hden.mono forward⟩
+    · rw [sameString]
+      apply preCaches.stringPackageSafe.2 e x _ (sameTermCells ▸ cell)
+      unfold DepMarked at marked ⊢
+      rw [sameRecording, sameDeps, preCaches.constant.1] at marked
+      simpa only [preCaches.constant.1, Bool.false_eq_true, ↓reduceIte] using marked
   refine ⟨frame, backward, act.guarded, empty, ⟨⟨rfl, act.entry.notFailed.2⟩,
     clearedPhysical, shape, envOK, journals, ?_, RepJobs.of_empty empty (RepJobsModel.of_flushed empty)⟩⟩
-  exact ⟨cached, packageHolder, holder, pool, poolPhys, entry, literals,
+  exact ⟨cached, packageHolder, holder, pool, poolPhys, entry, literals, stringPkgSafe,
     declsClosed_of_agree preCaches.declsClosed sameTermCells (lookupDeclInMap_agree envAgrees) spelling shape,
     fingerprints, sameRecording.trans preCaches.constant.1, sameWritten.trans preCaches.constant.2⟩
 
@@ -5975,8 +5987,8 @@ private theorem rep_release_loop {s out : parse.Input} {k : Model.K} {g : RepGho
       fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
   have hrel := release_loop_pool hloop
   obtain ⟨hfailed, hkfailed, hp, hrows, hmarks, hc, hjobs⟩ := hrep
-  obtain ⟨cached, pkg, base, pool, _, entry, lit, closed, fps, cst⟩ := hc
-  refine ⟨hshape.symm ▸ hfailed, hkfailed, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+  obtain ⟨cached, pkg, base, pool, _, entry, lit, spSafe, closed, fps, cst⟩ := hc
+  refine ⟨hshape.symm ▸ hfailed, hkfailed, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
   · rw [hshape]; reframe_rep hp with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep hrows with [ArenasExtend.refl s]
   · rw [hshape]; reframe_rep hmarks with [ArenasExtend.refl s]
@@ -5999,6 +6011,7 @@ private theorem rep_release_loop {s out : parse.Input} {k : Model.K} {g : RepGho
     exact storePhysOK_release_values run
   · rw [hshape]; reframe_rep entry with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep lit with [ArenasExtend.refl s, hFpa]
+  · rw [hshape]; exact spSafe
   · rw [hshape]; exact closed
   · rw [hshape]; reframe_rep fps with [ArenasExtend.refl s, hFpa]
   · rw [hshape]; reframe_rep cst with [ArenasExtend.refl s, hFpa]
@@ -6292,8 +6305,8 @@ private theorem replyOK_noPool_handles
   | stagingUnlock => exact ⟨.stagingUnlock, rfl⟩
   | mappedAligned => exact ⟨.mappedAligned, rfl⟩
   | arcGetMut h1 h2 => exact ⟨.arcGetMut h1 h2, rfl⟩
-  | arcStrongCount h => exact ⟨.arcStrongCount h, rfl⟩
-  | arcPtrEqImage h => exact ⟨.arcPtrEqImage h, rfl⟩
+  | arcStrongCount => exact ⟨.arcStrongCount, rfl⟩
+  | arcPtrEqImage => exact ⟨.arcPtrEqImage, rfl⟩
   | pagesNew h => exact ⟨.pagesNew h, rfl⟩
   | pagesGet hsub hdec => exact ⟨.pagesGet hsub hdec, rfl⟩
   | pagesTrim h => exact ⟨.pagesTrim h, rfl⟩
