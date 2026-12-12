@@ -468,6 +468,39 @@ pub(in crate::elab::lean_meta) fn lookup_impure_sig_in_env<C: Core>(
     }
 }
 
+/// Read only `decl.to_signature().params().len()` from `baseExt` (phase 0) or `monoExt` (phase 1),
+/// avoiding a full recursive `Shape` walk over the callee `LcnfDecl` and its `Expr` types.
+pub(in crate::elab::lean_meta) fn lookup_decl_arity_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+    phase: u8,
+) -> R<Option<usize>> {
+    let ext = if phase == 0 {
+        cached_ext(rt, |e| &mut e.base_ext, "Lean.Compiler.LCNF.baseExt")?
+    } else {
+        cached_ext(rt, |e| &mut e.mono_ext, "Lean.Compiler.LCNF.monoExt")?
+    };
+    let Some(opt) = lookup_ext(rt, env, ext, name.erase(), false, false)? else {
+        return Ok(None);
+    };
+    let opt_ref = opt.borrow();
+    if opt_ref.is_scalar() {
+        return Ok(None);
+    }
+    Ok(Some(opt_ref.field(0).field(0).field(3).array_size()))
+}
+
+/// Raw `Option (Signature .impure)` lookup in `impureSigExt` without walking `Signature.type_` `Expr`s.
+pub(in crate::elab::lean_meta) fn lookup_impure_sig_raw_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Obj>> {
+    let ext = cached_ext(rt, |e| &mut e.impure_sig_ext, "Lean.Compiler.LCNF.impureSigExt")?;
+    lookup_ext(rt, env, ext, name.erase(), true, false)
+}
+
 pub(in crate::elab::lean_meta) fn lookup_ir_decl_in_env<C: Core>(
     rt: &mut Rt<H<C>>,
     env: Ref<'_>,
@@ -821,16 +854,11 @@ fn run_worklist<C: Core>(rt: &mut Rt<H<C>>, args: &[u64], entry: &str) -> R<u64>
     Ok(Obj::ctor(0, [value], 0).into_raw() as u64)
 }
 
-fn borrow_worklist<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
-    run_worklist(rt, args, "_private.LeapMeta.CompilerWorklists.0.Leap.solveBorrowConstraints")
-}
-
 fn branch_worklist<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     run_worklist(rt, args, "Leap.solveBranchAssignments")
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("_private.Lean.Compiler.LCNF.InferBorrow.0.Lean.Compiler.LCNF.infer", borrow_worklist, Own::Borrow);
     rt.over("Lean.Compiler.LCNF.UnreachableBranches.inferMain", branch_worklist, Own::Borrow);
     rt.over_typed("Lean.hasNeverExtractAttribute", never_extract::<C>());
     rt.over_typed("_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit", never_extract::<C>());

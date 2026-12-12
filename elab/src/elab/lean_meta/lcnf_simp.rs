@@ -4826,7 +4826,7 @@ lean_rt::prim! {
         };
         let folders = folder_pair.snd().to_owned();
         let builtin_only_folders = match rt.find_str("Lean.Compiler.LCNF.Simp.ConstantFold.builtinFolders") {
-            Some(f) if rt.fns[f as usize].head.is_some() => {
+            Some(f) => {
                 let bf = rt.call_values(f, Vec::new())?;
                 bf.borrow().downcast::<SMap<Name, Any>>().is_ok_and(|b| {
                     folders.borrow().field1().same(b.field1()) && folders.borrow().field2().same(b.field2())
