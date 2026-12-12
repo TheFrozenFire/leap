@@ -5787,15 +5787,15 @@ theorem query_loop_simP
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hkr : KnownResolutions s.env synthetic.Context.LIVE kn)
     (hstate : QueryState g.rows s.env kn s.t st)
-    (hq : match q with
+    (hq : match (generalizing := false) q with
       | .Whnf e | .Infer e => e.val < termLen s.t.scope
       | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope)
-    (hnoFree : match q with
+    (hnoFree : match (generalizing := false) q with
       | .Whnf e | .Infer e => scope_backend.Storage.has_free_at s.t.scope e = .ok false
       | .DefEq a b =>
           scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
           scope_backend.Storage.has_free_at s.t.scope b = .ok false)
-    (hlit : match q with
+    (hlit : match (generalizing := false) q with
       | .Whnf e | .Infer e =>
           HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true
       | .DefEq a b =>

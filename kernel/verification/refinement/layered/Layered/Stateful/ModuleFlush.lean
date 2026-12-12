@@ -348,7 +348,7 @@ theorem whnf_under_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
-  have legal := (poolHandleFrame (query_balanced s params (.whnf e) n) hb hq).2
+  have legal := (poolHandleFrame (query_balanced s params (.Whnf e) n) hb hq).2
   have post := query_simP entry rows hinv.base rfl legal hb
   obtain ⟨k', hok, herr⟩ := module_query_post (blake3 := blake3) hrep post
   cases rq with
@@ -401,7 +401,7 @@ theorem infer_under_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
-  have legal := (poolHandleFrame (query_balanced s params (.infer e) n) hb hq).2
+  have legal := (poolHandleFrame (query_balanced s params (.Infer e) n) hb hq).2
   have post := query_simP entry rows hinv.base rfl legal hb
   obtain ⟨k', hok, herr⟩ := module_query_post (blake3 := blake3) hrep post
   cases rq with
@@ -454,7 +454,7 @@ theorem is_def_eq_under_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := module_supplier hrep hinv
-  have legal := (poolHandleFrame (query_balanced s params (.defEq a b) n) hb hq).2
+  have legal := (poolHandleFrame (query_balanced s params (.DefEq a b) n) hb hq).2
   have post := query_simP entry rows hinv.base rfl legal hb
   obtain ⟨k', hok, herr⟩ := module_query_post (blake3 := blake3) hrep post
   cases rq with
