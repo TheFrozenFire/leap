@@ -6,11 +6,11 @@
 //! that startup ran cold ([`COLD_FAULTS`] major page faults or more): the pages of the read-only file mappings of its
 //! process and of the processes it started (the kernel worker) that are in the page cache, by file and range, in the
 //! leap cache (`startup-files/KEY`, KEY of the executable, the build's inputs and toolchain). From a cold page cache,
-//! those are the pages the startup read. Files written since the build started (caches it made) are left out: their
-//! pages are in the page cache because they were written. A build that finds a list reads its ranges at its start,
-//! in pieces of up to 8 MiB on parallel threads, before it maps any of them, and keeps the list as it is: what the
-//! page cache holds after such a startup is no longer what the startup read. A list no build has used for [`KEEP`]
-//! is removed.
+//! those are the pages the startup read, unless the startup made one of leap's large caches ([`cache_written`]):
+//! then the whole cache is in the page cache because it was written, and the list waits for the next cold startup.
+//! A build that finds a list reads its ranges at its start, in pieces of up to 8 MiB on parallel threads, before it
+//! maps any of them, and keeps the list as it is: what the page cache holds after such a startup is no longer what
+//! the startup read. A list no build has used for [`KEEP`] is removed.
 
 #![forbid(unsafe_code)]
 
@@ -24,8 +24,17 @@ const KEEP: std::time::Duration = std::time::Duration::from_secs(14 * 24 * 3600)
 /// almost none.
 const COLD_FAULTS: u64 = 20_000;
 
-/// When this build started, and whether it found a usable list ([`prefetch`]).
-static STARTED: OnceLock<(std::time::SystemTime, bool)> = OnceLock::new();
+/// Whether this build found a usable list ([`prefetch`]).
+static FOUND: OnceLock<bool> = OnceLock::new();
+
+/// Whether this process wrote one of leap's large caches ([`cache_written`]).
+static WROTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Note that this process wrote one of leap's large caches the startup maps (the startup region pack, a dependency
+/// snapshot): its startup records no list.
+pub(crate) fn cache_written() {
+    WROTE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// A mapped file and its ranges, as `(offset, length)`, in file order.
 struct Mapped {
@@ -115,7 +124,7 @@ fn resident(file: &std::fs::File, off: u64, len: u64) -> Vec<(u64, u64)> {
 /// At the end of the startup of a build of `inputs`: record its list if it started with none and ran cold (see the
 /// module's comment).
 pub(super) fn record(inputs: &super::Inputs) {
-    let Some(&(started, false)) = STARTED.get() else { return };
+    if FOUND.get() != Some(&false) || WROTE.load(std::sync::atomic::Ordering::Relaxed) { return; }
     let mut pids = Vec::new();
     tree(std::process::id(), &mut pids);
     if pids.iter().map(|&p| major_faults(p)).sum::<u64>() < COLD_FAULTS { return; }
@@ -127,7 +136,6 @@ pub(super) fn record(inputs: &super::Inputs) {
     for (path, mut ranges) in by_path {
         let Ok(file) = std::fs::File::open(&path) else { continue };
         let Ok(meta) = file.metadata() else { continue };
-        if meta.modified().is_ok_and(|t| t >= started) { continue; }
         let size = meta.len();
         for (off, len) in merge(&mut ranges, size) {
             for (off, len) in resident(&file, off, len) {
@@ -153,13 +161,12 @@ pub(super) fn record(inputs: &super::Inputs) {
 /// At the start of a build of `inputs`: read into the page cache the ranges of its list (see the module's comment).
 /// A list some of whose files have changed size since is read for the others and recorded again.
 pub(super) fn prefetch(inputs: &super::Inputs) {
-    let started = std::time::SystemTime::now();
     let list = list_path(inputs);
     let Ok(text) = std::fs::read_to_string(&list) else {
-        let _ = STARTED.set((started, false));
+        let _ = FOUND.set(false);
         return;
     };
-    let _ = std::fs::File::options().append(true).open(&list).and_then(|f| f.set_modified(started));
+    let _ = std::fs::File::options().append(true).open(&list).and_then(|f| f.set_modified(std::time::SystemTime::now()));
     let mut files: Vec<Mapped> = Vec::new();
     for line in text.lines() {
         let mut f = line.split('\t');
@@ -188,7 +195,7 @@ pub(super) fn prefetch(inputs: &super::Inputs) {
             }
         }
     }
-    let _ = STARTED.set((started, !changed));
+    let _ = FOUND.set(!changed);
     // Interleave the files' pieces so that each thread's contiguous share spans many of them.
     pieces.sort_unstable_by_key(|&(_, at, n)| (at / PIECE, std::cmp::Reverse(n)));
     super::par::map(&pieces, |&(i, at, n)| {

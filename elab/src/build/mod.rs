@@ -18,7 +18,7 @@ pub(crate) mod lsp_env;
 pub(crate) mod module_data;
 pub(crate) mod memory;
 mod options;
-mod startup_files;
+pub(crate) mod startup_files;
 pub(crate) mod plan;
 pub(crate) mod par;
 pub(crate) mod plan_cache;
