@@ -1375,43 +1375,6 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
       RepM s' k' g' ctr := by
   sorry
 
-/-- Certified bootstrap load step (`CertReg.snapshots` + `Module.load_bootstrap_mapped_sim` +
-`Model.DagTransition.loadBootstrapFrom`): from producer site `src = W.snapshotSrc cur`
-(`W.lt src cur`) with `stateAt src = kAt src.run src.step iidJ`, verifies `load_bootstrap_mapped{,_root}`
-derives `secsL = secsW ∧ tcL = tcW` from `decode_bootstrap_registry` (`snapshot.rs:118-132`) and
-produces a fresh input at `(kAt src.run src.step iidJ).loadBootstrap isRoot` with
-`meaningOfInput s' = ms src.run src.step iidJ` (for `ReadableDag.loadInherits`). -/
-theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
-    {kAt : Nat → Nat → InputId → Model.KM}
-    {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {pathJ : String}
-    {backing : Backing} {bytes : List UInt8}
-    {secsW secsL : List (U32 × Model.Digest)} {tcW tcL : Model.Digest}
-    {threads : NonZeroUsize} {s' : parse.Input}
-    (isRoot : Bool) {stateAt : Model.DagSite → Model.KM}
-    (hreg : CertReg F W ms importRen kAt cur)
-    (hlt : W.lt src cur)
-    (hsrc : W.snapshotSrc cur = some src)
-    (hFsrc : F[src.run]? = some trJ)
-    (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6))
-    (hrel : ReliedWrite W src.run src.step)
-    (hstateSrc : stateAt src = kAt src.run src.step iidJ)
-    (hback : BackingBytes backing bytes)
-    (hload : LoadBootstrapStep isRoot backing secsL tcL threads (.Ok s')) :
-    let kW := kAt src.run src.step iidJ
-    secsL = secsW ∧ tcL = tcW ∧
-    ∃ (g' : RepGhost),
-      kW.Quiescent ∧
-      meaningOfInput s' = ms src.run src.step iidJ ∧
-      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur
-        (Model.KM.init isRoot) (kW.loadBootstrap isRoot) ∧
-      Model.KM.Inv (kW.loadBootstrap isRoot) ∧
-      QuotEqNameM6 (kW.loadBootstrap isRoot) ∧
-      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F))
-        (kW.loadBootstrap isRoot) ∧
-      RepM s' (kW.loadBootstrap isRoot) g' 0 := by
-  sorry
-
 private theorem termCell_termsCellsEq {t₁ t₂ : term.Terms} (h : TermsCellsEq t₁ t₂) (i : Nat) :
     termCell t₁.scope i = termCell t₂.scope i := by
   obtain ⟨h12, h21, -, -⟩ := h
@@ -1575,6 +1538,98 @@ private theorem meaningOfInput_cellsEq {s₁ s₂ : parse.Input}
       rw [h₁] at hname hlev hterm
       simp only at hname hlev hterm
       rw [hname, hlev, hterm]
+
+private theorem digestOfArray_abiDigest (d : Model.Digest) : digestOfArray (abiDigest d) = d := by
+  apply Vector.ext
+  intro i hi
+  simp only [digestOfArray, abiDigest, Array.from_val, List.map_map, Vector.getElem_mk,
+    List.getElem_toArray, List.getElem_map, Function.comp_def, u8OfUInt8, UScalar.ofNatCore_val_eq]
+  exact UInt8.ofNat_toNat
+
+private theorem abiSections_inj {xs ys : List (U32 × Model.Digest)}
+    {hx : xs.length ≤ Usize.max} {hy : ys.length ≤ Usize.max}
+    (h : ((abiSections xs hx).val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) =
+      ((abiSections ys hy).val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2))) :
+    xs = ys := by
+  simp only [abiSections, abiSlice, Slice.from_val, List.map_map, Function.comp_def,
+    digestOfArray_abiDigest] at h
+  have hinj : Function.Injective (fun p : U32 × Model.Digest => (UInt32.ofNat p.1.val, p.2)) := by
+    intro ⟨a₁, d₁⟩ ⟨a₂, d₂⟩ heq
+    obtain ⟨ha, hd⟩ := Prod.mk.inj heq
+    have hval : a₁.val = a₂.val := by
+      have ha' := congrArg UInt32.toNat ha
+      have h1 : a₁.val < 2 ^ 32 := by scalar_tac
+      have h2 : a₂.val < 2 ^ 32 := by scalar_tac
+      simpa [UInt32.toNat_ofNat, Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt h2] using ha'
+    exact Prod.ext (UScalar.eq_of_val_eq hval) hd
+  exact List.map_injective_iff.mpr hinj h
+
+/-- Certified bootstrap load step (`CertReg.snapshots` + `Module.load_bootstrap_mapped_sim` +
+`Model.DagTransition.loadBootstrapFrom`): from producer site `src = W.snapshotSrc cur`
+(`W.lt src cur`) with `stateAt src = kAt src.run src.step iidJ`, verifies `load_bootstrap_mapped{,_root}`
+derives `secsL = secsW ∧ tcL = tcW` from `decode_bootstrap_registry` (`snapshot.rs:118-132`) and
+produces a fresh input at `(kAt src.run src.step iidJ).loadBootstrap isRoot` with
+`meaningOfInput s' = ms src.run src.step iidJ` (for `ReadableDag.loadInherits`). -/
+theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
+    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
+    {kAt : Nat → Nat → InputId → Model.KM}
+    {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {pathJ : String}
+    {backing : Backing} {bytes : List UInt8}
+    {secsW secsL : List (U32 × Model.Digest)} {tcW tcL : Model.Digest}
+    {threads : NonZeroUsize} {s' : parse.Input}
+    (laws : StdLibraryLaws)
+    (isRoot : Bool) {stateAt : Model.DagSite → Model.KM}
+    (hreg : CertReg F W ms importRen kAt cur)
+    (hlt : W.lt src cur)
+    (_hsrc : W.snapshotSrc cur = some src)
+    (hFsrc : F[src.run]? = some trJ)
+    (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6))
+    (hrel : ReliedWrite W src.run src.step)
+    (hstateSrc : stateAt src = kAt src.run src.step iidJ)
+    (hback : BackingBytes backing bytes)
+    (hload : LoadBootstrapStep isRoot backing secsL tcL threads (.Ok s')) :
+    let kW := kAt src.run src.step iidJ
+    secsL = secsW ∧ tcL = tcW ∧
+    ∃ (g' : RepGhost),
+      kW.Quiescent ∧
+      meaningOfInput s' = ms src.run src.step iidJ ∧
+      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur
+        (Model.KM.init isRoot) (kW.loadBootstrap isRoot) ∧
+      Model.KM.Inv (kW.loadBootstrap isRoot) ∧
+      QuotEqNameM6 (kW.loadBootstrap isRoot) ∧
+      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F))
+        (kW.loadBootstrap isRoot) ∧
+      RepM s' (kW.loadBootstrap isRoot) g' 0 := by
+  have hcert := hreg.snapshots src trJ iidJ pathJ secsW tcW bytes hlt hFsrc hevSrc hrel
+  obtain ⟨sW, gW, ctrW, hrepW, hmeanW, hsecsW, reg, hregLen, r, ioErr, buf, _hqRaw, hregEnc, himgEnc, hbytes⟩ :=
+    hcert.witness
+  obtain ⟨hsecsL, hloadRaw⟩ := hload
+  have hback' : BackingBytes backing buf.bytes := by rwa [← hbytes]
+  have hslice : Slice.from reg.val hregLen = alloc.vec.Vec.deref reg := by
+    simp [alloc.vec.Vec.deref, Slice.from]
+  have hsrc0 : (0#u64, 0#u64) = snapshot.BOOTSTRAP_SOURCE := by
+    unfold snapshot.BOOTSTRAP_SOURCE; rfl
+  rw [hslice, hsrc0] at himgEnc
+  obtain ⟨hsecsEq, htcEq, g', hcells, hnames, hrepM⟩ :=
+    load_bootstrap_mapped_sim laws.platform64 laws.sizeOfTotal laws.sizeOfUsize
+      laws.sortUnstableByKeyLaw laws.sortUnstableByLaw isRoot hrepW hcert.invW hcert.quiescent
+      hregEnc himgEnc hback' hloadRaw
+  have hsecs : secsL = secsW := abiSections_inj hsecsEq
+  have htc : tcL = tcW := by
+    simpa only [digestOfArray_abiDigest] using htcEq
+  have hstep : Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur
+      (Model.KM.init isRoot) ((stateAt src).loadBootstrap isRoot) :=
+    Model.DagTransition.loadBootstrapFrom isRoot hlt
+      (hstateSrc ▸ hcert.quiescent) (hstateSrc ▸ hcert.noUnowned)
+  rw [hstateSrc] at hstep
+  refine ⟨hsecs, htc, g', hcert.quiescent, ?_, hstep, ?_, ?_, ?_, hrepM⟩
+  · rw [← hmeanW]
+    exact meaningOfInput_cellsEq (fun i => termCell_termsCellsEq hcells i)
+      (fun i => arenaCell_of_arenaVals_eq (m6_levelsWF hrepM) (m6_levelsWF hrepW) hcells.2.2.2 i)
+      (fun i => arenaCell_of_arenaVals_eq (m6_nameKeysWF hrepM) (m6_nameKeysWF hrepW) hnames.2 i)
+  · exact Model.KM.inv_loadBootstrap hcert.invW hcert.quiescent hcert.noUnowned isRoot
+  · exact QuotEqNameM6.of_loadBootstrap hcert.quiescent hcert.quotW isRoot
+  · exact Model.ArtifactsCertified.of_loadBootstrap isRoot hcert.certW
 
 /-- Certified in-run `thaw` step (`thaw_sim` + `W.runMono` + `Model.DagTransition.thawFrom`):
 from an earlier `freeze` at `j < i` in the same run (`W.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩` via `W.runMono`)
@@ -1806,6 +1861,7 @@ theorem dag_step_loadBootstrap_concurrent {b : BuildIdentity} {F : List Transcri
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
     {k i : Nat} {relied : Nat → Prop} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    (laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
     (hi : i < pref.length) (hconc : ExecToConcurrentM6 b relied pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
@@ -1862,6 +1918,7 @@ theorem dag_step_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : Dag
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
     {k i : Nat} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    (laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
     (hi : i < pref.length) (hconc : ExecToConcurrentM6 b (ReliedWrite W k) pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
@@ -1887,7 +1944,7 @@ theorem dag_step_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : Dag
       (⟨(pref[i]'hi).call, (pref[i]'hi).ret⟩ : EventM6) = ⟨.loadBootstrapMapped bs secs tc th, .Ok j⟩ ∨
       (⟨(pref[i]'hi).call, (pref[i]'hi).ret⟩ : EventM6) = ⟨.loadBootstrapMappedRoot bs secs tc th, .Ok j⟩
   · obtain ⟨bs, secs, tc, th, j, hev⟩ := hlb
-    exact dag_step_loadBootstrap_concurrent hFk htr hi hconc hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
+    exact dag_step_loadBootstrap_concurrent laws hFk htr hi hconc hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
   by_cases hth : ∃ fid th j, (⟨(pref[i]'hi).call, (pref[i]'hi).ret⟩ : EventM6) = ⟨.thaw fid th, j⟩
   · obtain ⟨fid, th, j, hev⟩ := hth
     exact dag_step_thaw_concurrent hFk htr hi hconc hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
@@ -2750,6 +2807,7 @@ exhibits an explicit BLAKE3 collision, or there exist handle meanings `ms`, impo
 process in `F`. -/
 theorem dag_trace_sim {b : BuildIdentity}
     {F : List TranscriptM6} (W : DagWiring F)
+    (laws : StdLibraryLaws)
     (hruns : ∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b (ReliedWrite W k) tr) :
     HasBlake3CollisionM6 F ∨
     ∃ (ms : Nat → Nat → InputId → Meaning)
@@ -2897,7 +2955,7 @@ theorem dag_trace_sim {b : BuildIdentity}
                 obtain ⟨gPre, cpPre, ctrPre, fmPre, fmsPre, hsimPre, hmsPre, hsyncPre, hcpPre, hmkPre, hfrPre⟩ := hpre
                 obtain ⟨renAt, kP, gP, cpP, ctrP, fmP, fmsP,
                     hsimP, hcpP, hsyncP, hmesP, hreadP, hmkP, hfrP, hsettleP, hsecP, hsnapP⟩ :=
-                  dag_step_concurrent hFk htr hi hconc hnc hsimPre hmsPre (hmsStepEq s.run s.step hi)
+                  dag_step_concurrent laws hFk htr hi hconc hnc hsimPre hmsPre (hmsStepEq s.run s.step hi)
                     hsyncPre hcpPre hmkPre hfrPre hreg
                 have hnextLe : (endStateM6 ((prefOf s.run).take s.step)).nextInputId ≤
                     ((prefOf s.run)[s.step]'hi).post.nextInputId := by
@@ -4378,7 +4436,7 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
 theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     KernelSoundDagConclusion b := by
   refine ⟨non_vacuous_of_host host, fun F W hruns => ?_⟩
-  rcases dag_trace_sim W hruns with hcoll | ⟨ms, importRen, kAt, hread, hsim⟩
+  rcases dag_trace_sim W host.toStdLibraryLaws hruns with hcoll | ⟨ms, importRen, kAt, hread, hsim⟩
   · exact .inl hcoll
   · exact .inr ⟨ms, importRen, hread, fun k tr hk => soundDagTranscript_of_traceSim hk (hsim k tr hk)⟩
 
