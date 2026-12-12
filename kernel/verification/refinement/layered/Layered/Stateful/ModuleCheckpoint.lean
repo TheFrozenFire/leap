@@ -2783,9 +2783,11 @@ theorem checkpoint_repM_sim_strong
       ctr ≤ ctr' ∧ ArenasExtend s s' ∧ s'.root_view = s.root_view ∧ g'.rows = g.rows ∧
       (∀ cp, r = .Ok cp →
         FreshDraw rs.draws iid cp.owner ∧ (iid, cp.owner) ∈ rs'.draws ∧ ctr' = cp.owner.val ∧
+        ArenasExtend s' s ∧
+        (∀ p h, SelectedPartialHandle s'.views p h ↔ SelectedPartialHandle s.views p h) ∧
         (∃ m, g'.marks = m :: g.marks ∧ m.cp = cp ∧ ArenasExtend s m.inpC ∧
           m.rowsC = g.rows ∧ s' = m.inpC) ∧
-        k' = { k.flushed with marks := ⟨k.entries.length, .session, k.view, k.masked⟩ :: k.marks } ∧
+        k' = { k.flushed with marks := ⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩ :: k.marks } ∧
         s'.jobs.val = [] ∧
         Model.KM.Step blake3 k (.session .checkpoint) .ok k' ∧
         RepM s' k' g' ctr') ∧
@@ -2797,7 +2799,7 @@ theorem checkpoint_repM_sim_strong
   obtain ⟨⟨r1, s1⟩, u₁, u₂, rfl, hfl, hcont⟩ := BodyRun.bind hrun
   obtain ⟨rs₁, hq₁, hq₂⟩ := SimpleReplies.split hq
   have hsub₁ := simpleReplies_draws_sub hq₁
-  obtain ⟨k₁, hstep₁, hext₁, hrv₁, _, hok₁, herr₁⟩ :=
+  obtain ⟨k₁, hstep₁, hext₁, hrv₁, hviews₁, hok₁, herr₁⟩ :=
     flush_repM_local (blake3 := blake3) hrep hinv hq₁ hfl
   cases r1 with
   | Err e =>
@@ -2876,21 +2878,33 @@ theorem checkpoint_repM_sim_strong
         have hsrc : parse.transaction.Input.checkpoint_after_flush s1 (some o) = .ok (.Ok cp, s') :=
           checkpoint_after_flush_ok_src hrep₁.packed hlegal hat
         have hown : ctr < cp.owner.val := hcpo ▸ hlt
-        obtain ⟨hrep', hext₂, -, hrv₂, hjobs'⟩ :=
+        obtain ⟨hrep', hext₂, hext₂', hrv₂, hjobs'⟩ :=
           repM_checkpoint_ok (tid := (iid, 0)) hrep₁ hinv₁ hjobs hown hsrc
         have hextAll : ArenasExtend s s' := hext₁.trans hext₂
+        have hextBack : ArenasExtend s' s := hext₂'.trans hext₁'
+        have hselEq : ∀ p h, SelectedPartialHandle s'.views p h ↔ SelectedPartialHandle s.views p h := by
+          obtain ⟨_, _, _, _, _, _, _, _, mv, _, _, _, _, _, _, _, _, hvb, _, _, hs'Eq, _⟩ :=
+            checkpoint_after_flush_steps hsrc
+          have hvbS := views_begin_steps hvb
+          have hModGet := map_get_eq_of_undo (map_begin_frame hvbS.modules)
+          have hCopGet := map_get_eq_of_undo (map_begin_frame hvbS.copies)
+          obtain ⟨_, _, hOwnEq, _, _⟩ := owner_map_begin_ops hvbS.owners
+          intro p h
+          rw [hs'Eq]
+          dsimp only
+          simp only [SelectedPartialHandle, hModGet, hCopGet, hOwnEq, hviews₁]
         have hlenFl : k.flushed.entries.length = k.entries.length := by
           simp [Model.KM.flushed]
         have hstep' : Model.KM.Step blake3 k (.session .checkpoint) .ok
-            { k.flushed with marks := ⟨k.flushed.entries.length, .session, k.flushed.view, k.flushed.masked⟩ :: k.flushed.marks } := by
+            { k.flushed with marks := ⟨k.flushed.entries.length, k.flushed.artifacts.length, .session, k.flushed.view, k.flushed.masked⟩ :: k.flushed.marks } := by
           rw [hlenFl]
           exact Model.KM.Step.checkpoint hrep.notFailed.2 hfOK
-        refine ⟨{ k.flushed with marks := ⟨k.flushed.entries.length, .session, k.flushed.view, k.flushed.masked⟩ :: k.flushed.marks },
+        refine ⟨{ k.flushed with marks := ⟨k.flushed.entries.length, k.flushed.artifacts.length, .session, k.flushed.view, k.flushed.masked⟩ :: k.flushed.marks },
           { g with marks := ⟨s', cp, (iid, 0), s1.env, g.rows⟩ :: g.marks }, cp.owner.val,
           Nat.le_of_lt hown, hextAll, hrv₂.trans hrv₁, rfl, ?_, fun _ h => by cases h⟩
         intro cp' hcp'
         cases hcp'
-        refine ⟨hcpo ▸ hfresh₀, hcpo ▸ hsub₃ _ (List.mem_cons_self ..), rfl,
+        refine ⟨hcpo ▸ hfresh₀, hcpo ▸ hsub₃ _ (List.mem_cons_self ..), rfl, hextBack, hselEq,
           ⟨⟨s', cp, (iid, 0), s1.env, g.rows⟩, rfl, rfl, hextAll, rfl, rfl⟩,
           by simp [Model.KM.flushed], hjobs', hstep', hrep'⟩
 
@@ -2918,7 +2932,7 @@ theorem checkpoint_repM_sim
   obtain ⟨k', g', ctr', hle, hext, _, _, hok, herr⟩ :=
     checkpoint_repM_sim_strong (blake3 := blake3) hrep hinv hctr hq hrun
   exact ⟨k', g', ctr', hle, hext,
-    fun cp h => let ⟨a, b, c, _, _, _, d, e⟩ := hok cp h; ⟨a, b, c, d, e⟩,
+    fun cp h => let ⟨a, b, c, _, _, _, _, _, d, e⟩ := hok cp h; ⟨a, b, c, d, e⟩,
     fun err h => let ⟨a, _, b, c, d⟩ := herr err h; ⟨a, b, c, d⟩⟩
 
 /-! ### 3. Commit-checkpoint helpers and Target 2: `commit_checkpoint_repM_sim` -/
