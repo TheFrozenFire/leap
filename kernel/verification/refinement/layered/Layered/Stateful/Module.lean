@@ -6374,6 +6374,7 @@ private theorem restorePackedViews {s out : parse.Input} {k : Model.KM} {ctr : N
     viewsBases := by simpa only [columns.names, columns.closures] using prior.viewsBases
     localFlatNone := localFlat
     copyMapsUnpacked := ⟨mintedEmpty.1, maps.copyOf.2.trans prior.copyMapsUnpacked.2⟩
+    closureSupport := by simpa only [includes, modules] using prior.closureSupport
   }, ownersOK, visible⟩
   · intro i
     obtain ⟨o, lookup, present, matched⟩ := prior.artifactsMatch i
@@ -6511,8 +6512,8 @@ private def rollbackModel (k : Model.KM) (mk : Model.Mark) (ms : List Model.Mark
 private theorem viewsModelAdministration {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
     (prior : RepViews s k rows) (marks : List Model.Mark) (failed : Bool) :
     RepViews s { k with marks := marks, failed := failed } rows := by
-  obtain ⟨a, b, c, d, e, f, g, h, i, j, l, m, n, o, p, q, r, t⟩ := prior
-  exact ⟨a, b, c, d, e, f, g, h, i, j, l, m, n, o, p, q, r, t⟩
+  obtain ⟨a, b, c, d, e, f, g, h, i, j, l, m, n, o, p, q, r, t, u⟩ := prior
+  exact ⟨a, b, c, d, e, f, g, h, i, j, l, m, n, o, p, q, r, t, u⟩
 
 private theorem rollbackModel_twice {k : Model.KM} {m n : Model.Mark} {mid rest : List Model.Mark}
     (order : n.len ≤ m.len) :
