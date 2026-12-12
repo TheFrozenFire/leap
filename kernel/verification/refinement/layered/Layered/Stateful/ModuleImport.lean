@@ -7218,7 +7218,7 @@ private theorem ReplayTermLayout.of_growth {a b : term.Terms} (grow : TermArenaG
     (levelMap : ReplayLevelMapFrame a.u.map b.u.map) : ReplayTermLayout a b :=
   ⟨by simp only [replayArenaBases, grow.scope.packed.base, grow.scope.extra.base,
     grow.scope.level_args.base, grow.scope.wide_masks.base, grow.scope.nats.base,
-    grow.scope.strs.base, grow.scope.free_bounds.base, grow.levels.base], levelMap⟩
+    grow.scope.strs.base, grow.scope.freeBounds, grow.levels.base], levelMap⟩
 
 private theorem replayLevelMap {a : term.Terms} {node : level_ast.Univ} {out : U32 × term.Terms}
     (call : term.Terms.level a node = Result.ok out) : ReplayLevelMapFrame a.u.map out.2.u.map := by
