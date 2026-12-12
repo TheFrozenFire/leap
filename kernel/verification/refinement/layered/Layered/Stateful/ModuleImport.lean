@@ -38,6 +38,9 @@ namespace Layered.Stateful
 open Aeneas Aeneas.Std Result Kernel
 open Leap.EndStatement Leap.SessionTheory Leap.Refinement.Terms
 open Layered.Sim Layered.Check Layered.Session
+open Leap.Host.PureRun (BodyRun)
+open Leap.Host.Occurrence (Cursor)
+open Leap.Statement (pureSignature InputId ReplyState SimpleReplies pureSessionProgram FreshDraw)
 
 /-! ### Reader helpers R2–R8 (`manifest`, `arena`, `decls`) -/
 
@@ -11237,7 +11240,8 @@ bytes, both session and root importers): anchored directly to a represented pre-
 via `openModuleArtifactDraw`, failing in `parse.artifact.replay` on arbitrary wire bytes, and
 invoking `rollback_module_artifact` always succeeds (`r = .Ok ()`), preserves all arenas of `s₀`
 (`ArenasExtend s₀ s'`), and restores unpoisoned `RepM s' k₀.flushed g₀ ctr'` (with `ctr ≤ ctr'`). -/
-theorem import_open_replay_err_rollback_sim {draw₁ draw₂ : Option U64}
+theorem import_open_replay_err_rollback_sim
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s₀ sOpen sErr s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {imports : parse.artifact.ResolvedImports}
@@ -11246,7 +11250,6 @@ theorem import_open_replay_err_rollback_sim {draw₁ draw₂ : Option U64}
     {err : error_ast.Error error.Diagnostic}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s₀ k₀ g₀ ctr) (hinv : Model.KM.Inv k₀)
-    (hwork : FlushWorkerContracts s₀ k₀.toK g₀)
     (hmod : DenotesModuleArg s₀ rawMod M)
     (himps : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
       List.Forall₂
@@ -11256,14 +11259,19 @@ theorem import_open_replay_err_rollback_sim {draw₁ draw₂ : Option U64}
             digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
             digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
         imports.modules.val M.imports)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hopen : openModuleArtifactDraw draw₁ draw₂ s₀ rawMod imports = .ok (.Ok mcp, sOpen))
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hopen : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact s₀ rawMod imports)
+      used rest (.Ok mcp, sOpen))
     (hreplay : parse.artifact.replay sOpen rd rawMod prov = .ok (.Err err, sErr))
     (hrb : parse.artifact.Input.rollback_module_artifact sErr mcp = .ok (r, s')) :
     ∃ ctr',
       ctr ≤ ctr' ∧
-      draw₁ = some mcp.publication.owner ∧ draw₂ = some mcp.module.owner ∧
+      FreshDraw rs.draws iid mcp.publication.owner ∧
+      FreshDraw rs.draws iid mcp.module.owner ∧
+      mcp.publication.owner.val < mcp.module.owner.val ∧
+      (iid, mcp.publication.owner) ∈ rs'.draws ∧
+      (iid, mcp.module.owner) ∈ rs'.draws ∧
       ctr' = mcp.module.owner.val ∧
       k₀.toK.FlushOK ∧
       r = .Ok () ∧
@@ -11271,18 +11279,18 @@ theorem import_open_replay_err_rollback_sim {draw₁ draw₂ : Option U64}
       RepM s' k₀.flushed g₀ ctr' := by
   sorry
 
-/-- Reader helper R9a (`openModuleArtifactDraw`): flushes pending jobs (via `hwork`), verifies
-`k.nativeNameOf M.index = some M.name` and `k.artifactOf M.index = none`, opens the paired
-`(publication, module)` checkpoints at `(draw₁, draw₂)`, and enters `M`'s module view
-inside `importHashedArtifactDraw` (for both session and root importers), preserving `ArenasExtend`
+/-- Reader helper R9a (`open_module_artifact`) over `BodyRun` and `SimpleReplies`: flushes pending
+jobs, verifies `k.nativeNameOf M.index = some M.name` and `k.artifactOf M.index = none`, opens the
+paired `(publication, module)` checkpoints with fresh drawn owners, and enters `M`'s module view
+inside `import_module_artifact` (for both session and root importers), preserving `ArenasExtend`
 and establishing `OpenImportInv k k' M` and `RepM` on `.Ok mcp` or `RepM`/`RepMFailed` on `.Err`. -/
-theorem import_open_module_artifact_sim {draw₁ draw₂ : Option U64}
+theorem import_open_module_artifact_sim
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     {ctr : Nat} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {imports : parse.artifact.ResolvedImports}
     {r : core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
     (hmod : DenotesModuleArg s rawMod M)
     (himps : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
       List.Forall₂
@@ -11292,13 +11300,18 @@ theorem import_open_module_artifact_sim {draw₁ draw₂ : Option U64}
             digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
             digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
         imports.modules.val M.imports)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hcall : openModuleArtifactDraw draw₁ draw₂ s rawMod imports = .ok (r, s')) :
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact s rawMod imports)
+      used rest (r, s')) :
     ∃ k' g' ctr',
       ctr ≤ ctr' ∧ ArenasExtend s s' ∧
       (∀ mcp, r = .Ok mcp →
-        draw₁ = some mcp.publication.owner ∧ draw₂ = some mcp.module.owner ∧
+        FreshDraw rs.draws iid mcp.publication.owner ∧
+        FreshDraw rs.draws iid mcp.module.owner ∧
+        mcp.publication.owner.val < mcp.module.owner.val ∧
+        (iid, mcp.publication.owner) ∈ rs'.draws ∧
+        (iid, mcp.module.owner) ∈ rs'.draws ∧
         ctr' = mcp.module.owner.val ∧
         OpenImportInv k k' M ∧
         (∃ smIn smOut, g'.marks = smIn :: smOut :: g.marks ∧
@@ -11311,59 +11324,24 @@ theorem import_open_module_artifact_sim {draw₁ draw₂ : Option U64}
         if k'.failed then RepMFailed s' k' g' ctr' else RepM s' k' g' ctr') := by
   sorry
 
-/-- Reader helper R9b (`importHashedArtifactDraw`): verifies the section hash via `hasher`, reads
-the manifest, calls `openModuleArtifactDraw` (using `hwork` and fresh `(draw₁, draw₂)`), `replay`,
-and `commit_artifact_checkpoint` (rolling back cleanly via `rollback_module_artifact` on error),
-establishing `RefsInstalled`, `Realized`, and `RepM` at the post-import state. -/
-theorem import_hashed_artifact_sim {H : Type} {inst : parse.artifact.SectionHasher H}
-    {blake3 : List UInt8 → Model.Digest}
-    {draw₁ draw₂ : Option U64}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize} {hasher : H}
-    {σ : Model.ASection} {prov : parse.artifact.manifest.Provenance}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hhashFn : ∀ bs h, inst.hash hasher bs = .ok h →
-      digestOfArray h = blake3 (bytesOfU8List bs.val))
-    (hhash : blake3 (bytesOfU8List rawBytes.val) = digestOfArray rawHash)
-    (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
-    (hcall : importHashedArtifactDraw inst draw₁ draw₂ s rawMod rawBytes rawHash hasher =
-      .ok (.Ok prov, s')) :
-    ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (g' : RepGhost),
-      provenanceOfRaw prov = σ.provenance ∧ k.toK.FlushOK ∧
-      Model.RefsInstalled k.flushed M σ ∧ Model.Realized k.flushed M σ ν new ∧
-      (∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
-      ArenasExtend s s' ∧
-      RepM s'
-        { k.flushed with
-          entries := k.flushed.entries ++ new
-          artifacts := (M.index, k.flushed.entries.length + new.length,
-            ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
-              M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts }
-        g' ctr := by
-  sorry
-
-/-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): instantiates
-`import_hashed_artifact_sim` with the extracted BLAKE3 section hasher `blake3M6`. -/
+/-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): simulates the generated
+`import_module_artifact` body over `BodyRun` and `SimpleReplies` (BLAKE3 hash check, manifest read,
+`open_module_artifact`, `replay`, and inner/outer `commit_artifact_checkpoint`), establishing
+`RefsInstalled`, `Realized`, and `RepM` at the post-import state. -/
 theorem import_realizes
-    {draw₁ draw₂ : Option U64}
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
     {σ : Model.ASection} {prov : parse.artifact.manifest.Provenance}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
     (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
     (hhash : blake3M6 (bytesOfU8List rawBytes.val) = digestOfArray rawHash)
     (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
-    (hcall : importModuleArtifactDraw draw₁ draw₂ s rawMod rawBytes rawHash =
-      .ok (.Ok prov, s')) :
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s rawMod rawBytes rawHash) used rest (.Ok prov, s')) :
     ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (g' : RepGhost),
       provenanceOfRaw prov = σ.provenance ∧
       k.toK.FlushOK ∧
@@ -11380,14 +11358,14 @@ theorem import_realizes
         g' ctr := by
   sorry
 
-/-- Full `importModuleArtifactDraw` simulation combining `import_realizes` (R) with the DAG writer's
-certified `SectionOf kW MW σ` and `Model.Module.ImportSound` (`deps_correspond` +
-`renaming_of_partial` + `import_entries_valid`) to step `KM.Step.importModule` on `.Ok` (producing
-the renaming `φ` and preserving `QuotEqNameM6`), while covering `.Err` on arbitrary inputs
-(including poisoned `k.failed = true`, bad bytes, hash mismatches, or uncertified sections) with
-no writer-certification premise. -/
+/-- Full `import_module_artifact` simulation over `BodyRun` and `SimpleReplies`, combining
+`import_realizes` (R) with the DAG writer's certified `SectionOf kW MW σ` and
+`Model.Module.ImportSound` (`deps_correspond` + `renaming_of_partial` + `import_entries_valid`) to
+step `KM.Step.importModule` on `.Ok` (producing the renaming `φ` and preserving `QuotEqNameM6`),
+while covering `.Err` on arbitrary inputs (including poisoned `k.failed = true`, bad bytes, hash
+mismatches, or uncertified sections) with no writer-certification premise. -/
 theorem import_module_artifact_sim
-    {draw₁ draw₂ : Option U64}
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
@@ -11395,12 +11373,12 @@ theorem import_module_artifact_sim
     {secOfHash : Model.Digest → Option Model.ASection}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
-    (hwork : k.failed = false → FlushWorkerContracts s k.toK g)
     (hcertR : Model.ArtifactsCertified secOfHash k)
     (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hcall : importModuleArtifactDraw draw₁ draw₂ s rawMod rawBytes rawHash = .ok (r, s')) :
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s rawMod rawBytes rawHash) used rest (r, s')) :
     (∀ prov (kW : Model.KM) (MW : Model.ModuleArg) (σ : Model.ASection),
       r = .Ok prov →
       Model.KM.Inv kW → kW.isRoot = false → QuotEqNameM6 kW → Model.ArtifactsCertified secOfHash kW →
