@@ -1419,7 +1419,10 @@ theorem initLiveEnv {t : term.Terms} {ev : env.Environment}
     constructor
     · exact decls
     all_goals simp [env_new_cache h]
-  refine ⟨emptyRows, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, tables.1, ?_⟩
+  have hmaps := initEnvMaps h
+  refine ⟨emptyRows, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, tables.1,
+    fun _ hf => by simp [hmaps.2.2.2.1] at hf,
+    fun _ hf => by simp [hmaps.2.1] at hf, ?_⟩
   all_goals
     first
     | simp

@@ -3,6 +3,7 @@ import LeapRefinement.Transfer.Twin.Env
 import LeapRefinement.Transfer.Twin.Error
 import LeapRefinement.Transfer.Twin.NbeEngine
 import LeapRefinement.Transfer.Twin.NbeEngineExtra
+import LeapRefinement.Transfer.Twin.ProjectionReplay
 import LeapRefinement.Transfer.Twin.NbeEngineFunctions
 import LeapRefinement.Transfer.Twin.NbeEngineImport
 import LeapRefinement.Transfer.Twin.NbeEngineString
@@ -240,7 +241,7 @@ theorem infer_compound_loop1_loop0_src {W G Δ} {iter : core.ops.range.Range Usi
         s3 s4 s5 e3 c2).entry q = ok (r, rest)) :
     nbe.Engine.infer_compound_loop1_loop0 iter en check1 env1 e p first_f first_a head hp_node args
       head_env args_len t idx function i e1 c args1 s s1 s2 e2 c1 s3 s4 s5 e3 c2 = ok r :=
-  knot_infer_compound_loop1_loop0_src hinv.world.storeWF.packed hq h
+  nbe.Engine.infer_compound_loop1_loop0_src hinv.world.storeWF.packed.base hq h
 
 theorem level_eq_src {W G Δ} {en : nbe.Engine} {a b : U32} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : Bool × nbe.Engine}
@@ -267,8 +268,7 @@ theorem literal_src {W G Δ} {en : nbe.Engine} {e : U32} {own : Option InputId}
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.literal en e).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.literal en e).entry q = ok (r, rest)) :
     nbe.Engine.literal en e = ok r :=
-  knot_literal_src hinv.world.storeWF.packed
-    (fun _ hd => terms_deref_eq hd ▸ hinv.world.storeWF.nats) hq h
+  nbe.Engine.literal_src hinv.world.storeWF.packed.base hinv.world.storeWF.nats.base hq h
 
 theorem major_function_expected_src {W G Δ} {en : nbe.Engine} {n : U32} {levels : nbe.List}
     {args : Slice nbe.V} {own : Option InputId} {q rest : Cursor pureSignature}
