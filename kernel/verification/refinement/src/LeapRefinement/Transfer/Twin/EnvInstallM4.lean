@@ -27,39 +27,8 @@ private noncomputable abbrev declMapContains :=
     U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
     (core.borrow.Borrow.Blanket U32) PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
 
-private noncomputable abbrev twinInsert :=
-  Twin.Body.Kernel.storage.Map.insert.i4217912126.LeapRefinement.Host.Twin.Bodies.L000_1
-
 private noncomputable abbrev twinInsertIfAbsent :=
   Twin.Body.Kernel.storage.Map.insert_if_absent.i3395234245.LeapRefinement.Host.Twin.Bodies.L001_1
-
-private theorem decl_map_insert_src {m out : DeclMap} {key : U32} {d : alloc.sync.Arc env.Decl}
-    {q rest : Cursor pureSignature} (unpacked : m.flat = none)
-    (run : (twinInsert m key d).eval (twinInsert m key d).entry q = ok (out, rest)) :
-    declMapInsert m key d = ok out := by
-  dsimp only [twinInsert] at run
-  rw [Twin.Body.Kernel.storage.Map.insert.i4217912126.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body] at run
-  dsimp only [declMapInsert]
-  rw [storage.Map.insert.eq_def]
-  obtain ⟨step, choose, run⟩ := body_bind_lift_ok run
-  dsimp only
-  rw [choose, bind_ok]
-  cases step with
-  | inr out' => exact (body_lift_ok run).1
-  | inl token =>
-    cases token
-    have noCheck : ¬ core.option.Option.is_some m.flat = true := by
-      rw [unpacked]
-      decide
-    obtain ⟨length, _, lengthRun, run⟩ := body_bind_ok run
-    have lengthEq : length = m.len :=
-      (Result.ok_injective (body_lift_ok ((body_dite_neg noCheck).symm.trans lengthRun)).1).symm
-    subst length
-    dsimp only
-    rw [ite_eq_right noCheck, bind_ok]
-    unfold storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK
-      storage.Map.insert.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MapUndoK.call_once
-    exact (body_lift_ok run).1
 
 private theorem decl_map_insert_if_absent_src {m out : DeclMap} {inserted : Bool}
     {key : U32} {d : alloc.sync.Arc env.Decl} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -87,8 +56,10 @@ private theorem decl_map_insert_if_absent_src {m out : DeclMap} {inserted : Bool
     rw [ite_eq_right has]
     replace run := (body_dite_neg has).symm.trans run
     obtain ⟨_, _, insert, run⟩ := body_bind_ok run
-    have inserted := decl_map_insert_src unpacked insert
-    dsimp only [declMapInsert] at inserted ⊢
+    obtain ⟨_, pre⟩ := body_prefix _ _ lookup
+    have inserted := mapInsert_U32_Arc_Decl_EqU32_CloneU32_PairU32ArcDecl
+      (fun _ flat => by rw [unpacked] at flat; cases flat) (allReplies_suffix (pre ▸ legal)) insert
+    dsimp only [declMapInsert]
     rw [inserted, bind_ok]
     exact (body_lift_ok run).1
 
@@ -223,10 +194,12 @@ private theorem decls_mut_map {s : env.Environment} {m : DeclMap}
   simp only [Aeneas.Std.uncurry_apply_pair, alloc.sync.Arc.make_mut, bind_ok] at call
   exact (Prod.mk.inj (Result.ok_injective call)).1.symm
 
-/-- `Environment::put` (`env.rs:829-834`): on an unpacked declaration map a twin run is the source's result. -/
+/-- `Environment::put` (`env.rs:829-834`): a legal twin run gives the source's result. -/
 theorem env.Environment.put_src {s out : env.Environment} {d : alloc.sync.Arc env.Decl}
-    {q rest : Cursor pureSignature}
-    (unpacked : s.decls.flat = none)
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (declMap : ∀ fm, s.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.env.Environment.put s d).eval
       (Twin.Body.Kernel.env.Environment.put s d).entry q = ok (out, rest)) :
     s.put d = ok out := by
@@ -241,8 +214,8 @@ theorem env.Environment.put_src {s out : env.Environment} {d : alloc.sync.Arc en
     obtain ⟨_, _, insert, run⟩ := body_bind_ok run
     rw [borrow, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
-    have inserted := decl_map_insert_src (decls_mut_map borrow ▸ unpacked) insert
-    dsimp only [declMapInsert] at inserted
+    have inserted := mapInsert_U32_Arc_Decl_EqU32_CloneU32_PairU32ArcDecl
+      (decls_mut_map borrow ▸ declMap) legal insert
     rw [rowRun, bind_ok, inserted, bind_ok]
     exact (body_lift_ok run).1
   | some log =>
@@ -257,8 +230,8 @@ theorem env.Environment.put_src {s out : env.Environment} {d : alloc.sync.Arc en
     obtain ⟨_, _, insert, run⟩ := body_bind_ok run
     rw [rowRun, bind_ok, write, bind_ok, borrow, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
-    have inserted := decl_map_insert_src (decls_mut_map borrow ▸ unpacked) insert
-    dsimp only [declMapInsert] at inserted
+    have inserted := mapInsert_U32_Arc_Decl_EqU32_CloneU32_PairU32ArcDecl
+      (decls_mut_map borrow ▸ declMap) legal insert
     rw [bind_ok, inserted, bind_ok]
     exact (body_lift_ok run).1
 
@@ -500,7 +473,9 @@ theorem env.Environment.insert_arc_unpacked_src {s out : env.Environment} {d : a
     · rw [ite_eq_right existsAlready]
       replace run := (body_dite_neg existsAlready).symm.trans run
       obtain ⟨_, _, put, run⟩ := body_bind_ok run
-      rw [env.Environment.put_src (s := { s with checking_cache := none }) unpacked put, bind_ok]
+      rw [env.Environment.put_src (s := { s with checking_cache := none })
+        (fun _ flat => by change s.decls.flat = _ at flat; rw [unpacked] at flat; cases flat)
+        legalPresent put, bind_ok]
       exact (body_lift_ok run).1
   · subst phase
     rw [source]
