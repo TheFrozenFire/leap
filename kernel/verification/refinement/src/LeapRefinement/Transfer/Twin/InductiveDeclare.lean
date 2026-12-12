@@ -269,4 +269,185 @@ theorem inductive.declare_checked_inductives_src
       (allReplies_suffix (pre ▸ legal)) loop, bind_ok]
     exact (body_lift_ok run).1
 
+
+/-- Replay each declaration insertion and stop on the first refusal. -/
+theorem inductive.declare_inductives_loop_src
+    {s out : parse.Input} {inds : Slice inductive.Ind} {iter : FamilyIter}
+    {recursive : Bool} {result : U32} {familyNames : alloc.vec.Vec U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (names : ArenaWF s.env.names)
+    (nameMap : ∀ fm, s.env.name_map.deref.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.declare_inductives_loop inds iter s recursive result familyNames).eval
+      (Twin.Body.Kernel.inductive.declare_inductives_loop inds iter s recursive result familyNames).entry q = .ok ((r, out), rest)) :
+    inductive.declare_inductives_loop inds iter s recursive result familyNames = .ok (r, out) := by
+  rw [Twin.Body.Kernel.inductive.declare_inductives_loop.eq_body] at run
+  let spec (_ : Unit) (p : Slice inductive.Ind × FamilyIter × parse.Input × Bool × U32 × alloc.vec.Vec U32)
+      (cursor : Cursor pureSignature) (out : InsertVerdict × parse.Input) (_ : Cursor pureSignature) :=
+    let (inds, iter, input, recursive, result, familyNames) := p
+    InsertReads input → AllReplies (LegalReply pureClosures own) cursor →
+      inductive.declare_inductives_loop inds iter input recursive result familyNames = Result.ok out
+  refine Body.mutual_spec (spec := spec) _ ?_ () (inds, iter, s, recursive, result, familyNames)
+    q (r, out) rest run ⟨names, nameMap, declMap, localMap, closures⟩ legal
+  intro _ ⟨inds, iter, s, recursive, result, familyNames⟩ calls ih cursor out tail run wf legal
+  dsimp only at wf run ⊢
+  rw [inductive.declare_inductives_loop.eq_def]
+  obtain ⟨⟨next, iter⟩, iterEq, run⟩ := bind_lift_ok run
+  rw [iterEq, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases next with
+  | none => exact (MBody.evalWith_lift_ok run).1
+  | some p =>
+    obtain ⟨ind, index⟩ := p
+    dsimp only at run ⊢
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    obtain ⟨_, rowEq, run⟩ := bind_lift_ok run
+    rw [rowEq, bind_ok]
+    obtain ⟨ctorsFirst, firstClone, run⟩ := bind_lift_ok run
+    rw [firstClone, bind_ok]
+    iterate 3
+      obtain ⟨_, pureStep, run⟩ := bind_lift_ok run
+      rw [pureStep, bind_ok]
+    obtain ⟨ctorsAgain, secondClone, run⟩ := bind_lift_ok run
+    have same := Result.ok_injective (secondClone.symm.trans firstClone)
+    subst ctorsAgain
+    rw [bind_ok]
+    obtain ⟨_, allEq, run⟩ := bind_lift_ok run
+    rw [allEq, bind_ok]
+    obtain ⟨⟨verdict, next⟩, _, insert, run⟩ := bind_body_ok run
+    have source := parse.Input.insert_decl_src wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal insert
+    rw [source, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    cases verdict with
+    | Err err => exact (MBody.evalWith_lift_ok run).1
+    | Ok u =>
+      cases u
+      obtain ⟨_, pre⟩ := body_prefix _ _ insert
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok run)
+        (wf.after_insert source) (allReplies_suffix (pre ▸ legal))
+
+/-- Replay the declaration scan over the submitted slice. -/
+theorem inductive.declare_inductives_src
+    {s out : parse.Input} {inds : Slice inductive.Ind} {recursive : Bool} {result : U32} {indexLevels : Slice U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (names : ArenaWF s.env.names)
+    (nameMap : ∀ fm, s.env.name_map.deref.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.declare_inductives s inds recursive result indexLevels).eval
+      (Twin.Body.Kernel.inductive.declare_inductives s inds recursive result indexLevels).entry q = .ok ((r, out), rest)) :
+    inductive.declare_inductives s inds recursive result indexLevels = .ok (r, out) := by
+  rw [Twin.Body.Kernel.inductive.declare_inductives.eq_body] at run
+  rw [inductive.declare_inductives.eq_def]
+  obtain ⟨firstIter, firstEq, run⟩ := body_bind_lift_ok run
+  rw [firstEq, bind_ok]
+  iterate 2
+    obtain ⟨_, stepEq, run⟩ := body_bind_lift_ok run
+    rw [stepEq, bind_ok]
+  obtain ⟨secondIter, secondEq, run⟩ := body_bind_lift_ok run
+  have same := Result.ok_injective (secondEq.symm.trans firstEq)
+  subst secondIter
+  rw [bind_ok]
+  obtain ⟨_, zipEq, run⟩ := body_bind_lift_ok run
+  rw [zipEq, bind_ok]
+  exact inductive.declare_inductives_loop_src names nameMap declMap localMap closures legal run
+
+/-- Replay each declaration insertion and stop on the first refusal. -/
+theorem inductive.declare_constructors_loop_src
+    {s out : parse.Input} {iter : core.slice.iter.Iter inductive.Ctor}
+    {np : Usize}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (names : ArenaWF s.env.names)
+    (nameMap : ∀ fm, s.env.name_map.deref.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.declare_constructors_loop iter s np).eval
+      (Twin.Body.Kernel.inductive.declare_constructors_loop iter s np).entry q = .ok ((r, out), rest)) :
+    inductive.declare_constructors_loop iter s np = .ok (r, out) := by
+  rw [Twin.Body.Kernel.inductive.declare_constructors_loop.eq_body] at run
+  let spec (_ : Unit) (p : core.slice.iter.Iter inductive.Ctor × parse.Input × Usize)
+      (cursor : Cursor pureSignature) (out : InsertVerdict × parse.Input) (_ : Cursor pureSignature) :=
+    let (iter, input, np) := p
+    InsertReads input → AllReplies (LegalReply pureClosures own) cursor →
+      inductive.declare_constructors_loop iter input np = Result.ok out
+  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s, np)
+    q (r, out) rest run ⟨names, nameMap, declMap, localMap, closures⟩ legal
+  intro _ ⟨iter, s, np⟩ calls ih cursor out tail run wf legal
+  dsimp only at wf run ⊢
+  rw [inductive.declare_constructors_loop.eq_def]
+  obtain ⟨⟨next, iter⟩, iterEq, run⟩ := bind_lift_ok run
+  rw [iterEq, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  cases next with
+  | none => exact (MBody.evalWith_lift_ok run).1
+  | some p =>
+    dsimp only at run ⊢
+    obtain ⟨_, rowEq, run⟩ := bind_lift_ok run
+    rw [rowEq, bind_ok]
+    obtain ⟨⟨verdict, next⟩, _, insert, run⟩ := bind_body_ok run
+    have source := parse.Input.insert_decl_src wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal insert
+    rw [source, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    cases verdict with
+    | Err err => exact (MBody.evalWith_lift_ok run).1
+    | Ok u =>
+      cases u
+      obtain ⟨_, pre⟩ := body_prefix _ _ insert
+      exact ih () _ _ _ _ (MBody.evalWith_call_ok run)
+        (wf.after_insert source) (allReplies_suffix (pre ▸ legal))
+
+/-- Replay the declaration scan over the submitted slice. -/
+theorem inductive.declare_constructors_src
+    {s out : parse.Input} {ctors : Slice inductive.Ctor} {np : Usize}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (names : ArenaWF s.env.names)
+    (nameMap : ∀ fm, s.env.name_map.deref.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.declare_constructors s ctors np).eval
+      (Twin.Body.Kernel.inductive.declare_constructors s ctors np).entry q = .ok ((r, out), rest)) :
+    inductive.declare_constructors s ctors np = .ok (r, out) := by
+  rw [Twin.Body.Kernel.inductive.declare_constructors.eq_body] at run
+  rw [inductive.declare_constructors.eq_def]
+  obtain ⟨_, stepEq, run⟩ := body_bind_lift_ok run
+  rw [stepEq, bind_ok]
+  exact inductive.declare_constructors_loop_src names nameMap declMap localMap closures legal run
+
 end Leap.Host.Transfer
