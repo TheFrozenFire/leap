@@ -1,4 +1,6 @@
 import Layered
 import TransferProofs
 
-/-! Check that the layered proofs and all transfer equations can be imported together. -/
+/-! Audit the combined layered proofs and transfer equations. -/
+
+#audit_library_axioms
