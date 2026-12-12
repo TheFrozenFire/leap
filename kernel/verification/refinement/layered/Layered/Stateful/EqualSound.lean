@@ -766,11 +766,27 @@ theorem equal_expr_sound {t : term.Terms} {eq eq' : declaration.identical.Equal}
       · exact (hinv.2 x y old).mono levels exprs
       · exact valid
 
+/-- Correspondence for the rows that an identical redeclaration reads. -/
+structure RedeclarationRows (s : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
+  envRows : EnvRows s.env g.rows
+  complete : ∀ r ∈ Model.allRows k.entries, ∃ h raw, g.rows h = some raw ∧ DenotesRow s raw r
+  sound : ∀ h raw, g.rows h = some raw → ∃ r ∈ Model.allRows k.entries, DenotesRow s raw r
+  identityOK : DeclIdentityOK s k.entries g.rows
+
+structure RedeclarationFacts (s : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
+  arenas : DenotationArenasOK s
+  rows : RedeclarationRows s k g
+
+theorem RedeclarationFacts.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (rep : Rep s k g ctr) : RedeclarationFacts s k g := by
+  obtain ⟨_, _, phys, rows, _⟩ := rep
+  exact ⟨phys.core.denotationArenas, rows.envRows, rows.complete, rows.sound, rows.identityOK⟩
+
 /-- `Equal.signature` returning `true` certifies exact name and parameter-list equality and
 transfers `DenotesSig` from the installed `old` row to the submitted `rawSig`. -/
-theorem equal_signature_sound {s : parse.Input} {rows : U32 → Option env.Decl}
+theorem equal_signature_sound_of_arenas {s : parse.Input}
     {eq eq' : declaration.identical.Equal} {rawSig : declaration.Signature} {old : env.Decl}
-    (hp : RepPhysFailed s rows) (hinv : EqualInv s.t eq)
+    (hp : DenotationArenasOK s) (hinv : EqualInv s.t eq)
     (hcall : declaration.identical.Equal.signature eq s rawSig old = .ok (true, eq')) :
     EqualInv s.t eq' ∧
     rawSig.«name» = old.«name» ∧
@@ -810,9 +826,9 @@ theorem hints_equal_sound {a b : env.Hints}
 
 /-- A fresh `Fingerprints::default().expr(s, e)` call returning `.Ok f` inspects `try_view_node e`
 on its first step, so `e` is in range of `s.t.scope` and denotes a `Model.Term`. -/
-theorem fingerprints_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
+theorem fingerprints_expr_denotes_of_arenas {s : parse.Input}
     {fp₀ fp' : declaration.identical.Fingerprints} {e : U32} {f : U128}
-    (hp : RepPhysFailed s rows)
+    (hp : DenotationArenasOK s)
     (hdef : declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok fp₀)
     (hcall : declaration.identical.Fingerprints.expr fp₀ s e = .ok (.Ok f, fp')) :
     ∃ tm, DenotesTerm s e tm := by
@@ -851,7 +867,7 @@ theorem fingerprints_expr_denotes {s : parse.Input} {rows : U32 → Option env.D
     | some p =>
       have cell := arenaCell_of_try_get read
       rw [U32.cast_Usize_val_eq] at cell
-      exact denotesTerm_total_of_wf hp (hp.terms.store.terms.store.packed.some_lt cell)
+      exact denotesTerm_total_of_arenas hp (hp.terms.store.terms.store.packed.some_lt cell)
 
 /-! ### 3. Per-declaration identical helpers (`identical_constructor`, `identical_type`,
 `identical_block`, `identical_mutual_definitions`) -/
@@ -873,7 +889,7 @@ private theorem equal_decl_index {ev : env.Environment} {rows : U32 → Option e
     rfl
 
 private theorem equal_model_row {s : parse.Input} {k : Model.K} {g : RepGhost}
-    (hrows : RepRows s k g) (keys : NameKeysOK s.env) {n : U32} {d : env.Decl}
+    (hrows : RedeclarationRows s k g) (keys : NameKeysOK s.env) {n : U32} {d : env.Decl}
     (hd : g.rows n = some d) : ∃ r, Model.findRow k.entries r.name = some r ∧ DenotesRow s d r := by
   obtain ⟨r, mem, den⟩ := hrows.sound n d hd
   cases hit : Model.findRow k.entries r.name with
@@ -916,10 +932,10 @@ private theorem equal_ctor_fields {old : env.Decl} {parent blockParams : U32}
 
 /-- `identical_constructor` succeeding preserves `EqualInv` and produces the matching installed
 constructor row `rc` in `k.entries`. -/
-theorem identical_constructor_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem identical_constructor_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
     {eq eq' : declaration.identical.Equal} {c : declaration.Constructor}
     {parent blockParams : U32}
-    (hrep : Rep s k g ctr) (hinv : EqualInv s.t eq)
+    (hrep : RedeclarationFacts s k g) (hinv : EqualInv s.t eq)
     (hcall : declaration.identical.Input.identical_constructor s eq c parent blockParams =
       .ok (.Ok (), eq')) :
     EqualInv s.t eq' ∧
@@ -933,7 +949,7 @@ theorem identical_constructor_sound {s : parse.Input} {k : Model.K} {g : RepGhos
       rc.partialFlag = false ∧
       rc.unsafeFlag = c.unsafe_ ∧
       rc.kind = .ctor pNm blockParams.val c.fields.val := by
-  obtain ⟨_, _, hp, hrows, _⟩ := hrep
+  obtain ⟨hp, hrows⟩ := hrep
   unfold declaration.identical.Input.identical_constructor at hcall
   simp only [env.Environment.impl.decls, lift, bind_ok, alloc.sync.Arc.deref] at hcall
   obtain ⟨old, hindex, hcall⟩ := bind_eq_ok hcall
@@ -973,8 +989,8 @@ theorem identical_constructor_sound {s : parse.Input} {k : Model.K} {g : RepGhos
                 (by assumption) (by assumption) (by assumption)
           exact ⟨verified.1, verified.2, rfl⟩
       obtain ⟨kind, unsafeEq, rfl⟩ := fields
-      obtain ⟨r, find, den⟩ := equal_model_row hrows hp.core.keys hold
-      obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound hp.core hinv signature
+      obtain ⟨r, find, den⟩ := equal_model_row hrows hp.keys hold
+      obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound_of_arenas hp hinv signature
       have submit := transfer _ (row_signature den)
       have knd := den.kind
       rw [kind] at knd
@@ -994,13 +1010,13 @@ private def CtorInstalled (k : Model.K) (p : Model.Name) (n : Nat) (c : Model.Ct
   ∃ r, Model.findRow k.entries c.sig.name = some r ∧ Model.SigEq c.sig r ∧
     r.partialFlag = false ∧ r.unsafeFlag = c.unsafeFlag ∧ r.kind = .ctor p n c.fields
 
-private theorem equal_type_loop (k : Model.K) (g : RepGhost) (ctr : Nat) (parent : Model.Name) :
+private theorem equal_type_loop (k : Model.K) (g : RepGhost) (parent : Model.Name) :
     ∀ s eq i (blockParams : U32) old m np ni (tags names : alloc.vec.Vec U32) u
       (index : Usize) n params ty kind uns part id depth rec nonempty out eq',
       declaration.identical.Input.identical_type_loop s eq i blockParams old m np ni tags names u index
         n params ty kind uns part id depth rec nonempty = .ok out →
       (out = .inr eq' ∨ out = .inl (.Ok (), eq')) →
-      Rep s k g ctr → EqualInv s.t eq → DenotesName s i.signature.«name» parent →
+      RedeclarationFacts s k g → EqualInv s.t eq → DenotesName s i.signature.«name» parent →
       tags.val.length = i.constructors.val.length →
       EqualInv s.t eq' ∧ ∃ ctors : List Model.CtorDecl,
         List.Forall₂ (CtorMatches s) (i.constructors.val.drop index.val) ctors ∧
@@ -1025,7 +1041,7 @@ private theorem equal_type_loop (k : Model.K) (g : RepGhost) (ctr : Nat) (parent
         cases result
         simp only [Aeneas.Std.uncurry_apply_pair, lift, bind_ok] at h
         obtain ⟨valid, sig, row, p, dn, dp, dt, parentRead, found, sigEq, npart, safe, knd⟩ :=
-          identical_constructor_sound hrep hinv call
+          identical_constructor_sound_of_facts hrep hinv call
         have sameParent := DenotesName.functional parentRead hparent
         subst p
         let c : Model.CtorDecl := ⟨sig, ctor.fields.val, ctor.unsafe_⟩
@@ -1076,10 +1092,10 @@ private theorem names_forall₂_functional {s : parse.Input} {raw : List U32} {n
 
 /-- `identical_type` succeeding preserves `EqualInv` and produces the matching installed former
 row and constructor rows in `k.entries`. -/
-theorem identical_type_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem identical_type_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
     {eq eq' : declaration.identical.Equal} {i : declaration.Inductive}
     {blockParams : U32} {names : alloc.vec.Vec U32} {mNames : List Model.Name}
-    (hrep : Rep s k g ctr) (hinv : EqualInv s.t eq)
+    (hrep : RedeclarationFacts s k g) (hinv : EqualInv s.t eq)
     (hnames : List.Forall₂ (DenotesName s) names.val mNames)
     (hcall : declaration.identical.Input.identical_type s eq i blockParams names =
       .ok (.Ok (), eq')) :
@@ -1103,7 +1119,7 @@ theorem identical_type_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr
         Model.SigEq c.sig rc ∧ rc.partialFlag = false ∧ rc.unsafeFlag = c.unsafeFlag ∧
         rc.kind = .ctor sig.name blockParams.val c.fields := by
   have rep := hrep
-  obtain ⟨_, _, hp, hrows, _⟩ := hrep
+  obtain ⟨hp, hrows⟩ := hrep
   unfold declaration.identical.Input.identical_type at hcall
   simp only [env.Environment.impl.decls, lift, bind_ok, alloc.sync.Arc.deref] at hcall
   obtain ⟨old, hindex, hcall⟩ := bind_eq_ok hcall
@@ -1155,11 +1171,11 @@ theorem identical_type_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr
                 assumption
               · exact congrArg UScalar.val (equal_guard (by assumption) : tags.len = i.constructors.len)
           obtain ⟨checked, run, done_, npEq, niEq, allEq, unsEq, ctorsLen⟩ := accepted
-          obtain ⟨row, found, den⟩ := equal_model_row hrows hp.core.keys hold
-          obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound hp.core hinv signature
+          obtain ⟨row, found, den⟩ := equal_model_row hrows hp.keys hold
+          obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound_of_arenas hp hinv signature
           have submit := transfer _ (row_signature den)
           let sig : Model.Signature := ⟨row.name, row.params, row.type⟩
-          obtain ⟨eqFinal, ctors, ctorDen, ctorNames, ctorRows⟩ := equal_type_loop k g ctr sig.name
+          obtain ⟨eqFinal, ctors, ctorDen, ctorNames, ctorRows⟩ := equal_type_loop k g sig.name
             s q i blockParams old s.env.decls np ni tags all uns 0#usize old.name old.params old.ty
             old.kind old.unsafe_ old.partial old.identity n x y checked eq' run done_ rep valid submit.1 ctorsLen
           have hkind := den.kind
@@ -1357,18 +1373,18 @@ private theorem equal_block_scan :
 
 private theorem TypesChecked.names_denote {s : parse.Input} {block : declaration.InductiveBlock}
     {names : alloc.vec.Vec U32} {eq : declaration.identical.Equal} {is : List declaration.Inductive}
-    {k : Model.K} {g : RepGhost} {ctr : Nat} (hrep : Rep s k g ctr)
+    {k : Model.K} {g : RepGhost} (hrep : RedeclarationFacts s k g)
     (checked : TypesChecked s block names eq is) :
     ∃ ms, List.Forall₂ (DenotesName s) (is.map formerName) ms := by
   induction checked with
   | nil => exact ⟨[], .nil⟩
   | @cons eq eq' i rest call tail ih =>
-    obtain ⟨_, _, hp, hrows, _⟩ := hrep
+    obtain ⟨hp, hrows⟩ := hrep
     unfold declaration.identical.Input.identical_type at call
     simp only [env.Environment.impl.decls, lift, bind_ok, alloc.sync.Arc.deref] at call
     obtain ⟨old, hindex, _⟩ := bind_eq_ok call
     have read := equal_decl_index hrows.envRows hindex
-    obtain ⟨row, _, den⟩ := equal_model_row hrows hp.core.keys read
+    obtain ⟨row, _, den⟩ := equal_model_row hrows hp.keys read
     obtain ⟨ms, hms⟩ := ih
     have dn : DenotesName s (formerName i) row.name := by
       simpa only [formerName, hrows.envRows.names _ _ read] using den.name
@@ -1389,7 +1405,7 @@ private def TypeInstalled (k : Model.K) (p : Nat) (members : List Model.Name) (i
 
 private theorem TypesChecked.denotes {s : parse.Input} {block : declaration.InductiveBlock}
     {names : alloc.vec.Vec U32} {eq : declaration.identical.Equal} {is : List declaration.Inductive}
-    {k : Model.K} {g : RepGhost} {ctr : Nat} (hrep : Rep s k g ctr) {ms : List Model.Name}
+    {k : Model.K} {g : RepGhost} (hrep : RedeclarationFacts s k g) {ms : List Model.Name}
     (checked : TypesChecked s block names eq is) (hnames : List.Forall₂ (DenotesName s) names.val ms) :
     EqualInv s.t eq → ∃ types, List.Forall₂ (TypeMatches s) is types ∧
       ∀ i ∈ types, TypeInstalled k block.params.val ms i := by
@@ -1398,7 +1414,7 @@ private theorem TypesChecked.denotes {s : parse.Input} {block : declaration.Indu
   | @cons eq eq' raw rest call tail ih =>
     intro hi
     obtain ⟨next, sig, ctors, row, ds, dp, dt, dc, found, sigEq, safe, dflag, hk, ctorRows⟩ :=
-      identical_type_sound hrep hi hnames call
+      identical_type_sound_of_facts hrep hi hnames call
     obtain ⟨types, den, installed⟩ := ih next
     let i : Model.IndDecl := ⟨sig, raw.indices.val, ctors, raw.unsafe_⟩
     have matchesType : TypeMatches s raw i := ⟨ds, dp, dt, rfl, dc, rfl⟩
@@ -1463,9 +1479,9 @@ private theorem names_nodup_of_denotes {s : parse.Input} (keys : NameKeysOK s.en
 
 /-- `identical_block` returning `.Ok true` certifies that `block` denotes a `Model.BlockDecl`
 satisfying `Model.Identical k.entries (.inductive block.params.val types)`. -/
-theorem identical_block_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem identical_block_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
     {block : declaration.InductiveBlock}
-    (hrep : Rep s k g ctr)
+    (hrep : RedeclarationFacts s k g)
     (hcall : declaration.identical.Input.identical_block s block = .ok (.Ok true)) :
     ∃ types : List Model.IndDecl,
       List.Forall₂ (fun (ri : declaration.Inductive) (mi : Model.IndDecl) =>
@@ -1503,8 +1519,8 @@ theorem identical_block_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
   obtain ⟨types, den, installed⟩ := checked.denotes hrep namesOK valid
   have memberNames := names_forall₂_functional denNames (type_names_match den)
   have allNames := block_names_match den
-  obtain ⟨_, _, hp, _⟩ := hrep
-  have nodup := names_nodup_of_denotes hp.core.keys allNames unique
+  obtain ⟨hp, _⟩ := hrep
+  have nodup := names_nodup_of_denotes hp.keys allNames unique
   have someType : types ≠ [] := by
     intro nil
     have len := den.length_eq
@@ -1633,15 +1649,15 @@ private theorem equal_clone_signature {sig sig' : declaration.Signature}
     congrArg (fun sl : Slice U32 => (⟨sl⟩ : alloc.vec.Vec U32)) (Slice.ext _ _ same)
   rw [hv]
 
-private theorem equal_present_definition {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+private theorem equal_present_definition {s : parse.Input} {k : Model.K} {g : RepGhost}
     {raw : declaration.MutualDefinition} {sf : declaration.Safety} {ans : Bool}
-    (hrep : Rep s k g ctr) (present : mutualPresent g.rows raw = true)
+    (hrep : RedeclarationFacts s k g) (present : mutualPresent g.rows raw = true)
     (h : declaration.identical.Input.identical_redeclaration s
       (.Definition raw.signature raw.value raw.hints sf) = .ok (.Ok ans)) :
     ∃ d : Model.MutualDef, MutualMatches s raw d ∧
       ∃ r, Model.findRow k.entries d.sig.name = some r ∧
         Model.SingleIdentical k.entries (.definition d.sig d.value d.hints (modelSafety sf)) r := by
-  obtain ⟨_, _, hp, hrows, _⟩ := hrep
+  obtain ⟨hp, hrows⟩ := hrep
   rw [declaration.identical.Input.identical_redeclaration.eq_def] at h
   simp only [env.Environment.impl.decls, lift, bind_ok, alloc.sync.Arc.deref] at h
   peel h as ⟨entry, read⟩
@@ -1675,9 +1691,9 @@ private theorem equal_present_definition {s : parse.Input} {k : Model.K} {g : Re
       all_goals exact ⟨_, _, _, rfl, by assumption, by first | assumption | rfl,
         by first | assumption | rfl, by assumption, by assumption⟩
     obtain ⟨value, hints, other, same, kind, unsafeEq, partialEq, hintEq, compare⟩ := success
-    obtain ⟨r, found, den⟩ := equal_model_row hrows hp.core.keys slot
-    obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound hp.core (equal_default_inv fresh) (same ▸ signature)
-    obtain ⟨valid', _, _, pair⟩ := equal_expr_sound hp.core.terms.levels.mem hp.core.terms.store.terms.store valid compare
+    obtain ⟨r, found, den⟩ := equal_model_row hrows hp.keys slot
+    obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound_of_arenas hp (equal_default_inv fresh) (same ▸ signature)
+    obtain ⟨valid', _, _, pair⟩ := equal_expr_sound hp.terms.levels.mem hp.terms.store.terms.store valid compare
     have dkind := den.kind
     rw [kind] at dkind
     cases hk : r.kind <;> simp only [hk, DenotesKind] at dkind
@@ -1690,8 +1706,8 @@ private theorem equal_present_definition {s : parse.Input} {k : Model.K} {g : Re
         (hints_equal_sound hintEq).trans dh⟩, r, found, ⟨rfl, rfl, rfl⟩, hk,
         den.unsafeEq.symm.trans unsafeEq, den.partialEq.symm.trans partialEq⟩
 
-private theorem mutual_run_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (hrep : Rep s k g ctr) (sf : declaration.Safety)
+private theorem mutual_run_sound {s : parse.Input} {k : Model.K} {g : RepGhost}
+    (hrep : RedeclarationFacts s k g) (sf : declaration.Safety)
     (iter : core.slice.iter.Iter declaration.MutualDefinition)
     (out : Unit ⊕ core.result.Result Bool (error_ast.Error error.Diagnostic))
     (h : declaration.identical.Input.identical_mutual_definitions_loop iter s sf = .ok out)
@@ -1734,8 +1750,8 @@ private theorem mutual_names_match {s : parse.Input}
   | cons h ht ih => exact .cons h.1 ih
 
 private theorem identical_mutual_definitions_checked {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {ctr : Nat} {defs : Slice declaration.MutualDefinition} {rawSf : declaration.Safety}
-    (hrep : Rep s k g ctr)
+    {defs : Slice declaration.MutualDefinition} {rawSf : declaration.Safety}
+    (hrep : RedeclarationFacts s k g)
     (hcall : declaration.identical.Input.identical_mutual_definitions s defs rawSf =
       .ok (.Ok true)) :
     ∃ mDefs : List Model.MutualDef, List.Forall₂ (MutualMatches s) defs.val mDefs ∧
@@ -1769,7 +1785,7 @@ private theorem identical_mutual_definitions_checked {s : parse.Input} {k : Mode
     subst filtered
     try simp only [counted, bind_ok] at hcall
     have rep := hrep
-    obtain ⟨_, _, hp, hrows, _⟩ := hrep
+    obtain ⟨hp, hrows⟩ := hrep
     have size := count_mutual_present hrows.envRows counted
     rw [equal_slice_iter scanRead] at size
     by_cases zero : count = 0#usize
@@ -1811,13 +1827,13 @@ private theorem identical_mutual_definitions_checked {s : parse.Input} {k : Mode
           have len := den.length_eq
           rw [nil, List.length_nil] at len
           exact rawNonempty (List.length_eq_zero_iff.mp len)
-        exact ⟨model, den, modelNonempty, names_nodup_of_denotes hp.core.keys related rawUnique, rows⟩
+        exact ⟨model, den, modelNonempty, names_nodup_of_denotes hp.keys related rawUnique, rows⟩
 
 /-- `identical_mutual_definitions` returning `.Ok true` certifies that `defs` denotes a
 `List Model.MutualDef` satisfying `Model.Identical k.entries (.mutualDefs mDefs sf)`. -/
-theorem identical_mutual_definitions_sound {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {ctr : Nat} {defs : Slice declaration.MutualDefinition} {rawSf : declaration.Safety}
-    (hrep : Rep s k g ctr)
+theorem identical_mutual_definitions_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {defs : Slice declaration.MutualDefinition} {rawSf : declaration.Safety}
+    (hrep : RedeclarationFacts s k g)
     (hcall : declaration.identical.Input.identical_mutual_definitions s defs rawSf =
       .ok (.Ok true)) :
     let sf : Model.Safety := match rawSf with
@@ -1833,5 +1849,112 @@ theorem identical_mutual_definitions_sound {s : parse.Input} {k : Model.K} {g : 
       Model.Identical k.entries (.mutualDefs mDefs sf) := by
   have checked := identical_mutual_definitions_checked hrep hcall
   cases rawSf <;> exact checked
+
+theorem equal_signature_sound {s : parse.Input} {rows : U32 → Option env.Decl}
+    {eq eq' : declaration.identical.Equal} {rawSig : declaration.Signature} {old : env.Decl}
+    (hp : RepPhysFailed s rows) (hinv : EqualInv s.t eq)
+    (hcall : declaration.identical.Equal.signature eq s rawSig old = .ok (true, eq')) :
+    EqualInv s.t eq' ∧
+    rawSig.«name» = old.«name» ∧
+    rawSig.params.val = old.params.val ∧
+    ∀ sig, DenotesSig s old sig →
+      DenotesName s rawSig.«name» sig.name ∧
+      List.Forall₂ (DenotesName s) rawSig.params.val sig.params ∧
+      DenotesTerm s rawSig.ty sig.type :=
+  equal_signature_sound_of_arenas hp.denotationArenas hinv hcall
+
+theorem fingerprints_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
+    {fp₀ fp' : declaration.identical.Fingerprints} {e : U32} {f : U128}
+    (hp : RepPhysFailed s rows)
+    (hdef : declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = .ok fp₀)
+    (hcall : declaration.identical.Fingerprints.expr fp₀ s e = .ok (.Ok f, fp')) :
+    ∃ tm, DenotesTerm s e tm :=
+  fingerprints_expr_denotes_of_arenas hp.denotationArenas hdef hcall
+
+theorem identical_constructor_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {eq eq' : declaration.identical.Equal} {c : declaration.Constructor}
+    {parent blockParams : U32}
+    (hrep : Rep s k g ctr) (hinv : EqualInv s.t eq)
+    (hcall : declaration.identical.Input.identical_constructor s eq c parent blockParams =
+      .ok (.Ok (), eq')) :
+    EqualInv s.t eq' ∧
+    ∃ (sig : Model.Signature) (rc : Model.Row) (pNm : Model.Name),
+      DenotesName s c.signature.«name» sig.name ∧
+      List.Forall₂ (DenotesName s) c.signature.params.val sig.params ∧
+      DenotesTerm s c.signature.ty sig.type ∧
+      DenotesName s parent pNm ∧
+      Model.findRow k.entries sig.name = some rc ∧
+      Model.SigEq sig rc ∧
+      rc.partialFlag = false ∧
+      rc.unsafeFlag = c.unsafe_ ∧
+      rc.kind = .ctor pNm blockParams.val c.fields.val :=
+  identical_constructor_sound_of_facts (RedeclarationFacts.of_rep hrep) hinv hcall
+
+theorem identical_type_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {eq eq' : declaration.identical.Equal} {i : declaration.Inductive}
+    {blockParams : U32} {names : alloc.vec.Vec U32} {mNames : List Model.Name}
+    (hrep : Rep s k g ctr) (hinv : EqualInv s.t eq)
+    (hnames : List.Forall₂ (DenotesName s) names.val mNames)
+    (hcall : declaration.identical.Input.identical_type s eq i blockParams names =
+      .ok (.Ok (), eq')) :
+    EqualInv s.t eq' ∧
+    ∃ (sig : Model.Signature) (ctors : List Model.CtorDecl) (r : Model.Row),
+      DenotesName s i.signature.«name» sig.name ∧
+      List.Forall₂ (DenotesName s) i.signature.params.val sig.params ∧
+      DenotesTerm s i.signature.ty sig.type ∧
+      List.Forall₂ (fun (rc : declaration.Constructor) (mc : Model.CtorDecl) =>
+        DenotesName s rc.signature.«name» mc.sig.name ∧
+        List.Forall₂ (DenotesName s) rc.signature.params.val mc.sig.params ∧
+        DenotesTerm s rc.signature.ty mc.sig.type ∧
+        rc.fields.val = mc.fields ∧ rc.unsafe_ = mc.unsafeFlag)
+        i.constructors.val ctors ∧
+      Model.findRow k.entries sig.name = some r ∧
+      Model.SigEq sig r ∧ r.partialFlag = false ∧ r.unsafeFlag = i.unsafe_ ∧
+      (∃ rec refl nst res idx,
+        r.kind = .former blockParams.val i.indices.val (ctors.map (·.sig.name))
+          rec refl nst mNames res idx) ∧
+      ∀ c ∈ ctors, ∃ rc, Model.findRow k.entries c.sig.name = some rc ∧
+        Model.SigEq c.sig rc ∧ rc.partialFlag = false ∧ rc.unsafeFlag = c.unsafeFlag ∧
+        rc.kind = .ctor sig.name blockParams.val c.fields :=
+  identical_type_sound_of_facts (RedeclarationFacts.of_rep hrep) hinv hnames hcall
+
+theorem identical_block_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {block : declaration.InductiveBlock}
+    (hrep : Rep s k g ctr)
+    (hcall : declaration.identical.Input.identical_block s block = .ok (.Ok true)) :
+    ∃ types : List Model.IndDecl,
+      List.Forall₂ (fun (ri : declaration.Inductive) (mi : Model.IndDecl) =>
+        DenotesName s ri.signature.«name» mi.sig.name ∧
+        List.Forall₂ (DenotesName s) ri.signature.params.val mi.sig.params ∧
+        DenotesTerm s ri.signature.ty mi.sig.type ∧
+        ri.indices.val = mi.indices ∧
+        List.Forall₂ (fun (rc : declaration.Constructor) (mc : Model.CtorDecl) =>
+          DenotesName s rc.signature.«name» mc.sig.name ∧
+          List.Forall₂ (DenotesName s) rc.signature.params.val mc.sig.params ∧
+          DenotesTerm s rc.signature.ty mc.sig.type ∧
+          rc.fields.val = mc.fields ∧ rc.unsafe_ = mc.unsafeFlag)
+          ri.constructors.val mi.ctors ∧
+        ri.unsafe_ = mi.unsafeFlag)
+        block.types.val types ∧
+      Model.Identical k.entries (.inductive block.params.val types) :=
+  identical_block_sound_of_facts (RedeclarationFacts.of_rep hrep) hcall
+
+theorem identical_mutual_definitions_sound {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {ctr : Nat} {defs : Slice declaration.MutualDefinition} {rawSf : declaration.Safety}
+    (hrep : Rep s k g ctr)
+    (hcall : declaration.identical.Input.identical_mutual_definitions s defs rawSf =
+      .ok (.Ok true)) :
+    let sf : Model.Safety := match rawSf with
+      | .Safe => .safe | .Unsafe => .unsafe | .Partial => .partial
+    ∃ mDefs : List Model.MutualDef,
+      List.Forall₂ (fun (rd : declaration.MutualDefinition) (md : Model.MutualDef) =>
+        DenotesName s rd.signature.«name» md.sig.name ∧
+        List.Forall₂ (DenotesName s) rd.signature.params.val md.sig.params ∧
+        DenotesTerm s rd.signature.ty md.sig.type ∧
+        DenotesTerm s rd.value md.value ∧
+        hintsOfRaw rd.hints = md.hints)
+        defs.val mDefs ∧
+      Model.Identical k.entries (.mutualDefs mDefs sf) :=
+  identical_mutual_definitions_sound_of_facts (RedeclarationFacts.of_rep hrep) hcall
 
 end Layered.Stateful
