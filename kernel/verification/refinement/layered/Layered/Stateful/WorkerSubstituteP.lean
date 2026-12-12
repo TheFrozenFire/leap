@@ -1,5 +1,4 @@
 import Layered.Stateful.DeclareNodeP
-import Layered.Terms.ScopeContract
 import LeapRefinement.Transfer.Twin.DeclarationM4
 import LeapRefinement.Transfer.Twin.ProjectionReplay
 import LeapRefinement.Transfer.Twin.UniverseSubstitute
@@ -404,34 +403,11 @@ private def ScopeSelectionOK : ScopeSelection → Prop
   | .inl p => ScopeReplayOK p.1
   | .inr p => ScopeReplayOK p.2
 
-private theorem node_spec_store {s s' : scope_backend.Storage} {node : expr_ast.Node}
-    {out : Option U32} (wf : TermStoreWF s) (post : NodeSpec s node (out, s')) : TermStoreWF s' := by
-  cases out with
-  | none => exact post.symm ▸ wf
-  | some _ => exact post.1
-
 private theorem scope_intern_wf {s s' : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32} (wf : ScopeReplayOK s)
-    (source : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok (out, s')) : ScopeReplayOK s' := by
-  refine ⟨?_, (storage_intern_hint_backing source).2 wf.2⟩
-  cases shape with
-  | Rigid key => exact (intern_rigid_same source).symm ▸ wf.1
-  | Bound index => exact node_spec_store wf.1 (intern_bound_spec wf.1 source)
-  | App a b => exact node_spec_store wf.1 (intern_binary_spec (Or.inl rfl) wf.1 source)
-  | Bind lambda a b =>
-    cases lambda
-    · exact node_spec_store wf.1 (intern_binary_spec (Or.inr (Or.inr rfl)) wf.1 source)
-    · exact node_spec_store wf.1 (intern_binary_spec (Or.inr (Or.inl rfl)) wf.1 source)
-  | Let a v b =>
-    have node : s.node (.Let a v b) false true = Result.ok (out, s') := by
-      simpa only [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern.eq_def,
-        scope_backend.make_node, bind_ok] using source
-    exact node_spec_store wf.1 (storage_node_spec wf.1 node)
-  | Proj n i a =>
-    have node : s.node (.Proj n i a) false true = Result.ok (out, s') := by
-      simpa only [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern.eq_def,
-        scope_backend.make_node, bind_ok] using source
-    exact node_spec_store wf.1 (storage_node_spec wf.1 node)
+    (source : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok (out, s')) :
+    ScopeReplayOK s' :=
+  ⟨scope_intern_storeWF wf.1 source, (storage_intern_hint_backing source).2 wf.2⟩
 
 set_option hygiene false in
 local macro "scope_return " step:ident : tactic => `(tactic| (

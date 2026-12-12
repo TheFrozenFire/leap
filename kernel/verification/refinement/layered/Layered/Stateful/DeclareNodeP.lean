@@ -1,5 +1,5 @@
 import Layered.Stateful.CallFrames
-import Layered.Terms.Push
+import Layered.Terms.ScopeContract
 import LeapRefinement.Transfer.Twin.ScopeBackend
 import LeapRefinement.Transfer.Twin.ProjectionReplay
 import LeapRefinement.Transfer.Twin.VerifiedInterner
@@ -495,7 +495,7 @@ private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option
               | none => exact (MBody.evalWith_lift_ok run).1
               | some index => record_bound_hint (storage_push_node_slow_unpacked source bases)
 
-/-- Replay bound-variable interning with unpacked hint tables. -/
+/-- Replay bound-variable interning when the mutable hint bases are unpacked. -/
 private theorem scope_backend.Storage.intern_bound_src {s : scope_backend.Storage} {i : U32}
     {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
     (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
@@ -516,17 +516,6 @@ private theorem scope_backend.Storage.intern_bound_src {s : scope_backend.Storag
   obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
   rw [copied, bind_ok]
   exact intern_bound_loop_src wf bases legal run
-
-set_option linter.unusedVariables false in
-/-- Replay bound-variable interning with unpacked hint tables. -/
-theorem scope_backend.Storage.intern_bound_unpacked_src {s : scope_backend.Storage} {i : U32}
-    {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (packed : s.hints.packed = none) (bases : HintBasesUnpacked s.hints)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.intern_bound s i).eval
-      (Twin.Body.Kernel.scope_backend.Storage.intern_bound s i).entry q = Result.ok (out, rest)) :
-    s.intern_bound i = Result.ok out :=
-  scope_backend.Storage.intern_bound_src wf bases legal run
 
 private theorem bind_nested_ok {A B C : Type} {step : Result A} {a : A}
     {first : A → Result B} {second : B → Result C} (source : step = Result.ok a) :
@@ -825,17 +814,6 @@ private theorem scope_backend.Storage.intern_binary_src {s : scope_backend.Stora
   rw [intern_binary_loop_src wf bases legal loop, bind_ok]
   cases phase <;> exact (body_lift_ok run).1
 
-set_option linter.unusedVariables false in
-theorem scope_backend.Storage.intern_binary_unpacked_src {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
-    {binder : Bool} {word : U64} {a b : U32} {out : Option U32 × scope_backend.Storage}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (packed : s.hints.packed = none) (bases : HintBasesUnpacked s.hints)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.intern_binary s kind binder word a b).eval
-      (Twin.Body.Kernel.scope_backend.Storage.intern_binary s kind binder word a b).entry q = Result.ok (out, rest)) :
-    s.intern_binary kind binder word a b = Result.ok out :=
-  scope_backend.Storage.intern_binary_src wf bases legal run
-
 /-- Replay scope-store interning using the mapped arenas and the packed and mutable hint tables. -/
 theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
     {s : scope_backend.Storage} {shape : scope_store.Shape}
@@ -873,17 +851,39 @@ theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
     | none => exact (body_lift_ok run).1
     | some _ => exact scope_backend.Storage.node_src wf bases legal run
 
-set_option linter.unusedVariables false in
-/-- Replay scope-store interning using the unpacked storage's arena and hint reads. -/
-theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_unpacked_src
-    {s : scope_backend.Storage} {shape : scope_store.Shape}
-    {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (packed : s.hints.packed = none) (bases : HintBasesUnpacked s.hints)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).eval
-      (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).entry q =
-        Result.ok (out, rest)) :
-    scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out :=
-  scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src wf bases legal run
+private theorem nodeSpec_storeWF {s : scope_backend.Storage} {node : expr_ast.Node}
+    {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
+    (spec : Layered.Terms.NodeSpec s node out) : TermStoreWF out.2 := by
+  obtain ⟨index, next⟩ := out
+  cases index with
+  | none => rw [show next = s from spec]; exact wf
+  | some _ => exact spec.1
+
+/-- Scope-store interning preserves the well-formedness of the returned store. -/
+theorem scope_intern_storeWF {s : scope_backend.Storage} {shape : scope_store.Shape}
+    {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
+    (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out) :
+    TermStoreWF out.2 := by
+  cases shape with
+  | Rigid key =>
+    obtain ⟨index, next⟩ := out
+    rw [Layered.Terms.intern_rigid_same call]
+    exact wf
+  | Bound index =>
+    exact nodeSpec_storeWF wf (Layered.Terms.intern_bound_spec wf call)
+  | App a b =>
+    exact nodeSpec_storeWF wf (Layered.Terms.intern_binary_spec (.inl rfl) wf call)
+  | Bind lambda a b =>
+    cases lambda
+    · exact nodeSpec_storeWF wf (Layered.Terms.intern_binary_spec (.inr (.inr rfl)) wf call)
+    · exact nodeSpec_storeWF wf (Layered.Terms.intern_binary_spec (.inr (.inl rfl)) wf call)
+  | Let a v b =>
+    unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
+    simp only [scope_backend.make_node, bind_ok] at call
+    exact nodeSpec_storeWF wf (Layered.Terms.storage_node_spec wf call)
+  | Proj n i a =>
+    unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
+    simp only [scope_backend.make_node, bind_ok] at call
+    exact nodeSpec_storeWF wf (Layered.Terms.storage_node_spec wf call)
 
 end Leap.Host.Transfer

@@ -954,40 +954,6 @@ theorem close_atom_of_intern_src {store : scope_backend.Storage} {e target depth
 private def ScopeReplayOK (s : scope_backend.Storage) : Prop :=
   TermStoreWF s ∧ s.hints.packed = none ∧ HintBasesUnpacked s.hints
 
-private theorem nodeSpec_storeWF {s : scope_backend.Storage} {node : expr_ast.Node}
-    {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
-    (spec : Layered.Terms.NodeSpec s node out) : TermStoreWF out.2 := by
-  obtain ⟨index, next⟩ := out
-  cases index with
-  | none => rw [show next = s from spec]; exact wf
-  | some _ => exact spec.1
-
-private theorem scope_intern_storeWF {s : scope_backend.Storage} {shape : scope_store.Shape}
-    {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
-    (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out) :
-    TermStoreWF out.2 := by
-  cases shape with
-  | Rigid key =>
-    obtain ⟨index, next⟩ := out
-    rw [Layered.Terms.intern_rigid_same call]
-    exact wf
-  | Bound index =>
-    exact nodeSpec_storeWF wf (Layered.Terms.intern_bound_spec wf call)
-  | App a b =>
-    exact nodeSpec_storeWF wf (Layered.Terms.intern_binary_spec (.inl rfl) wf call)
-  | Bind lambda a b =>
-    cases lambda
-    · exact nodeSpec_storeWF wf (Layered.Terms.intern_binary_spec (.inr (.inr rfl)) wf call)
-    · exact nodeSpec_storeWF wf (Layered.Terms.intern_binary_spec (.inr (.inl rfl)) wf call)
-  | Let a v b =>
-    unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
-    simp only [scope_backend.make_node, bind_ok] at call
-    exact nodeSpec_storeWF wf (Layered.Terms.storage_node_spec wf call)
-  | Proj n i a =>
-    unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
-    simp only [scope_backend.make_node, bind_ok] at call
-    exact nodeSpec_storeWF wf (Layered.Terms.storage_node_spec wf call)
-
 private theorem scope_intern_replay {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
     (pre : ScopeReplayOK s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -996,8 +962,8 @@ private theorem scope_intern_replay {s : scope_backend.Storage} {shape : scope_s
         Result.ok (out, rest)) :
     scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out ∧
       ScopeReplayOK out.2 := by
-  have source := scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_unpacked_src
-    pre.1 pre.2.1 pre.2.2 legal run
+  have source := scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
+    pre.1 pre.2.2 legal run
   obtain ⟨index, next⟩ := out
   obtain ⟨packed, keep⟩ := storage_intern_hint_backing source
   exact ⟨source, scope_intern_storeWF pre.1 source, packed.trans pre.2.1, keep pre.2.2⟩
