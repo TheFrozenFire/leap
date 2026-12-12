@@ -149,6 +149,26 @@ class DualWidthTest(unittest.TestCase):
             finally:
                 collect.SCRATCH = old_scratch
 
+    def test_qualified_score_flags_interfered_builds(self):
+        def win(own, steal, foreign):
+            return {'wallSeconds': 100.0, 'ownSeconds': own, 'counters': {'instructions:u': {'count': 1000}},
+                    'cpus': {'stealSeconds': steal, 'foreignSeconds': foreign}}
+        builds = []
+        for r in range(1, 5):
+            builds.append({'round': r, 'unit': 'aeneas', 'cache': 'cold', 'arm': 'main', 'ok': True,
+                           'window': win(400.0, 30.0 if r == 2 else 1.0, 0.0)})
+            builds.append({'round': r, 'unit': 'aeneas', 'cache': 'cold', 'arm': 'cand', 'ok': True,
+                           'window': win(400.0, 0.0, 40.0 if r == 3 else 2.0)})
+        s = qscore.score({'arms': ['main', 'cand'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True, 'builds': builds})
+        u = next(u for u in s['units'] if u['unit'] == 'aeneas' and u['cache'] == 'cold')
+        self.assertEqual([(x['round'], x['arm']) for x in u['interfered']], [(2, 'main'), (3, 'cand')])
+        md = qscore.markdown(s)
+        self.assertIn('r2 main lost 8% to steal and other processes', md)
+        self.assertIn('r3 cand lost 10% to steal and other processes', md)
+        # Windows from a window.py that records neither are not flagged
+        for b in builds:
+            del b['window']['ownSeconds']
+        self.assertEqual(qscore.score({'arms': ['main', 'cand'], 'builds': builds, 'suiteOnly': True})['units'][0]['interfered'], [])
 
 if __name__ == '__main__':
     unittest.main()

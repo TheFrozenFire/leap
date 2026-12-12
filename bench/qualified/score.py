@@ -7,7 +7,9 @@ the five projects' ratios, from cold and from warm separately, then the median a
 round missing a project's pair leaves the suite incomplete. A claim's threshold (5× for the headline, 1× for a
 milestone: the candidate faster than main) is met when all four ratios meet it, below when all four are under it, and
 inconclusive otherwise. Failed attempts are counted and kept; an arm whose user instructions spread by more than 1% over
-its builds is flagged for investigation. Counters explain work and scheduling; no calibration enters a score."""
+its builds is flagged for investigation, and a build whose CPUs lost more than 5% of its own CPU time to steal and to
+other processes (bench/window.py's stealSeconds and foreignSeconds, in builds whose window.py records them) is flagged
+as interfered. Counters explain work and scheduling; no calibration enters a score."""
 import json, math, statistics, sys
 from pathlib import Path
 
@@ -18,6 +20,15 @@ ROUNDS = 4
 
 def instructions(b):
     return (b.get('window') or {}).get('counters', {}).get('instructions:u', {}).get('count')
+
+
+def interference(b):
+    """The CPU time B's CPUs lost to steal and to other processes, as a fraction of B's own; None when unrecorded."""
+    w = b.get('window') or {}
+    c, own = w.get('cpus', {}), w.get('ownSeconds')
+    if not own or 'stealSeconds' not in c:
+        return None
+    return (c['stealSeconds'] + max(c['foreignSeconds'], 0)) / own
 
 
 def verdict(ratios, threshold, rounds):
@@ -63,7 +74,9 @@ def score(state):
         ratios = [p['ratio'] for p in pairs]
         units.append({'unit': unit, 'cache': cache, 'pairs': pairs, 'failed': len(builds) - len(ok), **(summary(ratios) or {}),
                       'lanes': unit_lanes, 'verdict': verdict(ratios, threshold, rounds), 'instructionSpread': spread,
-                      'investigate': [arm for arm, s in spread.items() if s > 0.01]})
+                      'investigate': [arm for arm, s in spread.items() if s > 0.01],
+                      'interfered': [{'round': x['round'], 'arm': x['arm'], 'lost': interference(x)} for x in ok
+                                     if (interference(x) or 0) > 0.05]})
     suite = {}
     for cache in ('cold', 'warm'):
         per_round = []
@@ -107,6 +120,7 @@ def markdown(s):
         ul = u.get('lanes') or {}
         lanes_col = f'{_fmt_lanes(ul.get(a))}/{_fmt_lanes(ul.get(b))}'
         flags = [f'{arm} instructions spread {u["instructionSpread"][arm]:.1%}' for arm in u['investigate']]
+        flags += [f'r{x["round"]} {x["arm"]} lost {x["lost"]:.0%} to steal and other processes' for x in u['interfered']]
         if u['failed']:
             flags.append(f'{u["failed"]} failed builds')
         lines.append(f'| {u["unit"]} | {u["cache"]} | {lanes_col} | {rng(u)} | {pairs} | {u["verdict"]} | {"; ".join(flags)} |')
