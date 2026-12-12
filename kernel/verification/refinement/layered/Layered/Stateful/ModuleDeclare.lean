@@ -4013,19 +4013,20 @@ private theorem quotient_type_root_reply_success {blake3 : List UInt8 → Model.
         obtain ⟨hEq, dEq, hdEq, hdenEq⟩ := checkedRep.views.effectiveForward rEq hrEqEff
         have hEqKey : hEq = eqKey := DenotesName.inj checkedRep.packed.keys.keys
           (checkedRep.packed.envRows.names hEq dEq hdEq ▸ hdenEq.name) (hrEqName ▸ eqDenoted)
-        subst hEqKey
+        subst hEq
         have hnoAx : dEq.kind ≠ .Axiom := fun hk => by
           have h := hdenEq.kind; rw [hk, hrEqKind] at h; cases h
         have hnoOp : dEq.kind ≠ .Opaque := fun hk => by
           have h := hdenEq.kind; rw [hk, hrEqKind] at h; cases h
         have hcoEq : eqKey ≠ eqDisp → lookupModU32 checked.views.copy_of eqKey = .ok (some eqDisp) := by
           intro hne
-          rcases visible_constant_val atEq with same | ⟨key, resolved, rfl⟩
+          rcases visible_constant_val atEq with same | ⟨key, resolved, hkEq⟩
           · exact (hne same).elim
-          · rcases (checkedRep.views.displayRouting.2.1 eqDisp key resolved).2.1 with same | hco | hmi
+          · subst key
+            rcases (checkedRep.views.displayRouting.2.1 eqDisp eqKey resolved).2.1 with same | hco | hmi
             · exact (hne same).elim
             · exact hco
-            · exact checkedRep.views.eqMintedInstalledCopyOf key eqDisp hmi eqDisplay eqInstalled
+            · exact checkedRep.views.eqMintedInstalledCopyOf eqKey eqDisp hmi eqDisplay eqInstalled
         exact ⟨eqDisp, eqKey, dEq, eqDisplay, eqDenoted, atEq, hdEq, hnoAx, hnoOp, eqSeen, hcoEq⟩)
       namesEq typesEq register installFactsFull
     refine ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans afterGrow, postQuot, ?_, post⟩

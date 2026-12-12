@@ -99,8 +99,9 @@ theorem moduleViews_flushed {s : parse.Input} {k : Model.KM} {rows : U32 → Opt
         simpa only [Model.KM.ownerOf_flushed] using h.inactiveQuotCopiesNone.2 hr disp actual qk hrt hne hden⟩
     rootQuotEqTether := fun hr fam eqName hlog hown => by
       have hlog0 : ∃ r ∈ Model.logical k.toK.entries, r.name = fam ∧ r.kind = .quotient .type fam eqName := by
-        simpa only [Model.KM.toK_flushed, Model.logical_flushed] using hlog
-      exact h.rootQuotEqTether hr fam eqName hlog0 (by simpa only [Model.KM.ownerOf_flushed] using hown)
+        simpa only [Model.KM.toK_flushed, Model.logical, Model.allRows_flushed] using hlog
+      exact h.rootQuotEqTether hr fam eqName hlog0
+        (by simpa only [Model.KM.ownerOf_flushed, Model.KM.flushed] using hown)
     effectiveForward := ?_
     effectiveBackward := ?_
     maskOwners := ?_
