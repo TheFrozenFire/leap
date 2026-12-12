@@ -13,10 +13,14 @@ mkdir -p "$queue"
 request=$(ls -tr "$queue" | head -1)
 status=0
 if [ -n "$request" ]; then
-  read -r first second third < "$queue/$request" || true
+  read -r first second rest < "$queue/$request" || true
   w=${second:-8}
   extra=()
-  [ "${third:-}" != "--suite-only" ] || extra+=(--suite-only)
+  for tok in $rest; do
+    case $tok in
+      --suite-only|--force-lanes) extra+=("$tok") ;;
+    esac
+  done
   if [ "$first" = headline ]; then
     "$REMOTE_DIR/../qualified/run.sh" --width "$w" "${extra[@]}" headline || status=$?
   else

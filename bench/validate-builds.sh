@@ -78,15 +78,21 @@ files_part() {
   file_build "$bin" "$p" "$dest" "$@"
   WARM=1 file_build "$bin" "$p" "$warm/$p-warm" "$@"
   if [ -d "$dest" ]; then
+    local cold_lanes warm_lanes
+    cold_lanes=$(find "$dest/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)
+    [ "$cold_lanes" -gt 0 ] || [ ! -s "$dest/status.jsonl" ] || cold_lanes=1
+    warm_lanes=$(find "$warm/$p-warm/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)
+    [ "$warm_lanes" -gt 0 ] || [ ! -s "$warm/$p-warm/status.jsonl" ] || warm_lanes=1
     python3 - "$dest/wall.json" "$dest.window.json" "$warm/$p-warm.window.json" \
-      "$(find "$dest/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)" "$("$(dirname "$0")/cpu-id.sh")" "${BENCH_WIDTH:-8}" <<'PY'
+      "$cold_lanes" "$warm_lanes" "$("$(dirname "$0")/cpu-id.sh")" "${BENCH_WIDTH:-8}" "${LEAP_BUILD_LANES:-}" <<'PY'
 import json, os, sys
-path, cold, warm, lanes, cpu, width = sys.argv[1:]
+path, cold, warm, lanes, warm_lanes, cpu, width, forced = sys.argv[1:]
 width = int(width)
 cold = json.load(open(cold))
 warm = json.load(open(warm)) if os.path.exists(warm) else None
-json.dump({'wall': cold['wallSeconds'], 'warm': warm and warm['wallSeconds'], 'lanes': int(lanes), 'width': width,
-           'cpus': f'0-{width - 1}', 'cpu': cpu, 'window': cold, 'warmWindow': warm}, open(path, 'w'))
+json.dump({'wall': cold['wallSeconds'], 'warm': warm and warm['wallSeconds'], 'lanes': int(lanes),
+           'warmLanes': int(warm_lanes) if warm else None, 'forcedLanes': bool(forced),
+           'width': width, 'cpus': f'0-{width - 1}', 'cpu': cpu, 'window': cold, 'warmWindow': warm}, open(path, 'w'))
 PY
   fi
   rm -f "$dest.window.json"
