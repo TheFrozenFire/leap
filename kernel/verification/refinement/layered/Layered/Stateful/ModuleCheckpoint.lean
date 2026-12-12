@@ -2372,6 +2372,20 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
       hc.entry.2⟩
     literals := ⟨fun hpk nm hm => hspelled nm (hc.literals.cached hpk nm hm),
       fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd (by rw [← hcells]; exact hl))⟩
+    stringPackageSafe :=
+      ⟨fun hsp0 nm hnm => by
+        obtain ⟨text, h, d, hst, hcell, hsp1, hdecl, huns, hpart0, hdn⟩ := hc.stringPackageSafe.1 hsp0 nm hnm
+        have hnamesCell : arenaCell e.names = arenaCell s.env.names :=
+          (arenaReadsOfValues hp.keys.keys.tables.1 hwN hag.2.2.2.2.2.2.1).cell
+        refine ⟨text, h, d, hst, ?_, ?_, ?_, huns, hpart0, ?_⟩
+        · dsimp only; rw [hnamesCell]; exact hcell
+        · rw [spelling_agree_checkpoint (a := s) hag hloc hcur hcl hOwnEq]; exact hsp1
+        · dsimp only; rw [lookupDeclInMap_agree hag]; exact hdecl
+        · exact hdn.mono ⟨⟨by simp [hTE.packed], by simp [hTE.extra], by simp [hTE.level_args],
+              by simp [hTE.wide_masks], by simp [hTE.nats], by simp [hTE.strs], by simp [hLV]⟩,
+            ⟨by simp [hag.2.2.2.2.2.2.1], by simp [hag.2.2.2.2.2.2.2]⟩,
+            hxN, hxL, fun i v hv => by dsimp only; rw [hnamesCell]; exact hv, hxK⟩,
+       fun e x hdm htc => hc.stringPackageSafe.2 e x hdm (by rw [← hcells]; exact htc)⟩
     declsClosed := declsClosed_of_agree hc.declsClosed hcells (lookupDeclInMap_agree hag)
       hspelled (hpsF hpart)
     fingerprints := hc.fingerprints.mono
@@ -2485,6 +2499,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
     live := hlive'
     entry := hcaches'.entry
     literals := hcaches'.literals
+    stringPackageSafe := hcaches'.stringPackageSafe
     idle := ⟨hjobs', by dsimp only [m]; rw [hs']; exact hrep.notFailed.1, by dsimp only [m]; rw [hs']; exact hcache⟩
     declsClosed := hcaches'.declsClosed
     baseHolder := hcaches'.baseHolder
@@ -2719,7 +2734,7 @@ private theorem repM_checkpoint_ok {s s' : parse.Input} {k : Model.KM} {g : RepG
     views := hviews'
     marks := hMarks'
     caches := ⟨hcaches'.cached, hcaches'.packageHolder, hcaches'.baseHolder, hcaches'.pool,
-      hcaches'.poolPhys, hcaches'.entry, hcaches'.literals, hcaches'.declsClosed,
+      hcaches'.poolPhys, hcaches'.entry, hcaches'.literals, hcaches'.stringPackageSafe, hcaches'.declsClosed,
       hcaches'.fingerprints, hcaches'.constant⟩
     jobs := RepJobs.of_empty hjobs' (RepJobsModel.of_all_checked hjobs' hchkK)
     identityOK := hId'
@@ -3843,6 +3858,18 @@ private theorem repCaches_commit_open
       hc.entry.2⟩
     literals := ⟨fun hpk nm hm' => hspelled nm (hc.literals.cached hpk nm hm'),
       fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd hl)⟩
+    stringPackageSafe :=
+      ⟨fun hsp0 nm hnm => by
+        obtain ⟨text, h, d, hst, hcell, hsp1, hdecl, huns, hpart0, hdn⟩ := hc.stringPackageSafe.1 hsp0 nm hnm
+        refine ⟨text, h, d, hst, ?_, ?_, ?_, huns, hpart0, ?_⟩
+        · dsimp only; rw [hnamesEq]; exact hcell
+        · rw [hspell]; exact hsp1
+        · dsimp only; rw [lookupDeclInMap_agree hagEnv]; exact hdecl
+        · exact hdn.mono ⟨Layered.Check.TermsPrefix.refl _, ⟨by simp [hnamesEq], by simp [hkeysEq]⟩,
+            TermArenasExtend.refl _, ArenaExtends.refl _,
+            fun i v hv => by dsimp only; rw [hnamesEq]; exact hv,
+            fun i v hv => by dsimp only; rw [hkeysEq]; exact hv⟩,
+       fun e x hdm htc => hc.stringPackageSafe.2 e x hdm htc⟩
     declsClosed := declsClosed_of_agree hc.declsClosed rfl (lookupDeclInMap_agree hagEnv) hspelled hpsE
     fingerprints := FingerprintsValidFor.mono hc.fingerprints hfpAgree
     constant := ⟨hc.constant.1, by dsimp only; rw [he5Eq]; exact hc.constant.2⟩ }
