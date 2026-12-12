@@ -10,6 +10,7 @@ import LeapRefinement.Transfer.Twin.Error
 import LeapRefinement.Transfer.Twin.IdenticalBlock
 import LeapRefinement.Transfer.Twin.IdenticalEqual
 import LeapRefinement.Transfer.Twin.IdenticalFingerprint
+import LeapRefinement.Transfer.Twin.InductiveFront
 import LeapRefinement.Transfer.Twin.LevelStoreWF
 import LeapRefinement.Transfer.Twin.NbeEngine
 import LeapRefinement.Transfer.Twin.NbeEngineFunctions

@@ -175,10 +175,10 @@ theorem check_block_unsafe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost
   sorry
 
 /-- §1.6 and §1.7: on every result of a generated `check_block` run on a legal cursor, refusal and cancellation
-included, the arenas extend and the failed core from the entry input holds. On acceptance and refusal it is composed
-from `package_store_split_runP`, the continuation bridge and `check_block_split_frame`. On cancellation, it is
-composed from the split, the cancellation frame of the continuation run and `return_package_verdicts_frame`, with no
-source equation. -/
+included, the arenas extend and the failed core from the entry input holds. It is composed from
+`package_store_split_runP`, the run frame of the continuation and `return_package_verdicts_frame`, with no source
+equation for a polling body; on an eligible accepting subrun the continuation bridge and `check_block_split_frame`
+give the same. -/
 theorem check_block_frame_runP {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {q : Cursor pureSignature}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
@@ -189,6 +189,23 @@ theorem check_block_frame_runP {s₀ s s' : parse.Input} {k : Model.K} {g : RepG
     (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q = .ok (r, s')) :
     ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
+  sorry
+
+/-- §1.7, S0 literal check on the generated run (`inductive.rs:838-853`, `.Generated`): a run on a legal cursor is
+the source call for the same result and input (so it changes only the string-package flag,
+`check_block_literals_spk`), and an accepting run keeps the literal admission of its input. The physical facts of the
+input (name tables, unpacked terms) and its idle views give the exact spelling lookups on a false-to-true flag
+change; the split of the recorded prefix supplies them at S0 (`PackageStoreSplit.core`, with `RepMarks.views`). The row T transfer of `check_string_literals` is the
+route to its proof. -/
+theorem check_block_literals_runP {s s' : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {rows : U32 → Option env.Decl} {k : Nat} {o : Option InputId} {q : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hp : RepPhysFailed s rows) (hviews : Layered.Session.ViewsIdle s k)
+    (hadm : Layered.Session.LiteralAdmission s)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block_literals s inds ctors .Generated) q = .ok (r, s')) :
+    inductive.check_block_literals s inds ctors .Generated = .ok (r, s') ∧
+      (r = .Ok () → Layered.Session.LiteralAdmission s') := by
   sorry
 
 /-- §2.2, §2.9 and §1.7: the route of a safe block accepted by the generated `check_block` run on a legal cursor,
