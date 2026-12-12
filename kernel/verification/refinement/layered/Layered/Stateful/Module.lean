@@ -22337,6 +22337,7 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
   have neverSafe : row.safe = false := by
     unfold Model.Row.safe
     rw [← rowDen.unsafeEq, ← rowDen.partialEq]
+    change (!rawRow.unsafe_ && !rawRow.«partial») = false
     rcases rowFlags with h | h <;> simp [h]
   have ⟨_, checkedShape⟩ := scope
   have insertedEnv : s.env.insert rawRow = .ok (.Ok (), inserted.env) := by
