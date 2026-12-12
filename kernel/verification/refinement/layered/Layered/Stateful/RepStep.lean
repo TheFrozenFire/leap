@@ -550,33 +550,8 @@ theorem check_dependencies_rep_fields {s s' : parse.Input} {e : U32}
     hf.generations, hf.transaction, hf.transaction_failed, hf.clique, hf.views, hf.fingerprints,
     hf.root, step.tail htail, step.undo⟩
 
-private theorem validation_checkpoint_lengths {t : term.Terms} {cp : term.TermsCheckpoint}
-    (ht : TermsPhysOK t) (h : term.Terms.checkpoint t = .ok cp) :
-    cp.storage.packed.val = arenaLen t.scope.packed ∧
-    cp.storage.extra.val = arenaLen t.scope.extra ∧
-    cp.storage.level_args.val = arenaLen t.scope.level_args ∧
-    cp.storage.wide_masks.val = arenaLen t.scope.wide_masks ∧
-    cp.storage.nats.val = arenaLen t.scope.nats ∧
-    cp.storage.strs.val = arenaLen t.scope.strs ∧ cp.levels.val = arenaLen t.u.levels := by
-  unfold term.Terms.checkpoint at h
-  peel h as ⟨mark, hm⟩
-  peel h as ⟨levels, hl⟩
-  cases Result.ok_injective h
-  unfold scope_backend.Storage.checkpoint at hm
-  peel hm as ⟨packed, hp⟩
-  peel hm as ⟨extra, he⟩
-  peel hm as ⟨args, ha⟩
-  peel hm as ⟨wide, hw⟩
-  peel hm as ⟨nats, hn⟩
-  peel hm as ⟨strs, hs⟩
-  cases Result.ok_injective hm
-  let w := ht.store.terms.store
-  exact ⟨arena_len_of_bounded w.packed.bounded hp, arena_len_of_bounded w.extra.bounded he,
-    arena_len_of_bounded w.level_args.bounded ha, arena_len_of_bounded w.wide_masks.bounded hw,
-    arena_len_of_bounded w.nats.bounded hn, arena_len_of_bounded w.strs.bounded hs,
-    arena_len_of_bounded ht.levels.mem.bounded hl⟩
-
-private theorem validation_same_checkpoint {t t' : term.Terms} {cp : term.TermsCheckpoint}
+/-- Equal checkpoints on a term prefix give exact cell and level arena values. -/
+theorem terms_same_checkpoint_arenas {t t' : term.Terms} {cp : term.TermsCheckpoint}
     (ht : TermsPhysOK t) (ht' : TermsPhysOK t') (pre : TermsPrefix t t')
     (ha : term.Terms.checkpoint t = .ok cp) (hb : term.Terms.checkpoint t' = .ok cp) :
     TermArenasEq t'.scope t.scope ∧ arenaVals t'.u.levels = arenaVals t.u.levels := by
@@ -588,8 +563,8 @@ private theorem validation_same_checkpoint {t t' : term.Terms} {cp : term.TermsC
     rw [List.length_append, arenaVals_length wa, arenaVals_length wb, len] at hl
     have nil : extra = [] := List.length_eq_zero_iff.mp (by omega)
     simpa only [nil, List.append_nil] using parts.symm
-  obtain ⟨ap, ae, aa, aw, an, astr, al⟩ := validation_checkpoint_lengths ht ha
-  obtain ⟨bp, be, ba, bw, bn, bs, bl⟩ := validation_checkpoint_lengths ht' hb
+  obtain ⟨ap, ae, aa, aw, an, astr, al⟩ := terms_checkpoint_spec ht.store.terms.store ht.levels.mem ha
+  obtain ⟨bp, be, ba, bw, bn, bs, bl⟩ := terms_checkpoint_spec ht'.store.terms.store ht'.levels.mem hb
   let w := ht.store.terms.store
   let w' := ht'.store.terms.store
   exact ⟨⟨restore w.packed w'.packed pre.packed (ap.symm.trans bp),
@@ -635,7 +610,7 @@ theorem validate_signature_rep_frame {s : parse.Input} {k : Model.K} {g : RepGho
   have result : TermsPhysOK t' ∧ TermArenasEq t'.scope s.t.scope ∧
       arenaVals t'.u.levels = arenaVals s.t.u.levels ∧ TermsBackingKept s.t t' := by
     rcases finish with ⟨rfl, rfl⟩ | ⟨_, rewind⟩
-    · obtain ⟨eq, lev⟩ := validation_same_checkpoint orig ht pre baseCall markCall
+    · obtain ⟨eq, lev⟩ := terms_same_checkpoint_arenas orig ht pre baseCall markCall
       exact ⟨ht, eq, lev, keep⟩
     · obtain ⟨store, eq, lev⟩ := terms_rewind_store_frame orig ht pre baseLen baseCall rewind
       exact ⟨store, eq, lev, keep.trans (terms_rewind_backing_kept rewind)⟩
