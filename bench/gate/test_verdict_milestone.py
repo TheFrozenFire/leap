@@ -60,6 +60,13 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             # Legacy unknown-kernel and 6.8 stock samples have low Pss (5.20 GiB) that must be excluded for 7.0 runs.
             write_json(sd / 'legacy-unknown/result.json', make_result('stock', 'root', 3.60, 5.10, kernel=None))
             write_json(sd / 'k68-run/result.json', make_result('stock', 'root', 3.60, 5.20, kernel=K68))
+            wrong_pin = make_result('stock', 'root', 2.00, 2.00, kernel=K70)
+            wrong_pin['mathlib'] = PIN[:12] + '0' * (len(PIN) - 12)
+            write_json(sd / 'k70-wrong-pin/result.json', wrong_pin)
+            wrong_lean = make_result('stock', 'root', 2.10, 2.10, kernel=K70)
+            wrong_lean['revision'] = 'leanprover/lean4:v4.35.0'
+            write_json(sd / 'k70-wrong-lean/result.json', wrong_lean)
+            write_json(sd / 'k70-wrong-shape/result.json', make_result('stock', 'user', 2.20, 2.20, kernel=K70))
             write_json(sd / 'k70-run1/result.json', make_result('stock', 'root', 3.64, 5.90, kernel=K70))
             write_json(sd / 'k70-run2/result.json', make_result('stock', 'root', 3.68, 6.10, kernel=K70))
 
@@ -67,7 +74,7 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             st = verdict.stock_milestone(cur, stock_root=sroot, lean_of=lambda _: '4.36.0')
             self.assertEqual(st['kernel'], K70)
             self.assertEqual(st['matched'], 2)
-            self.assertEqual(st['excluded'], 2)
+            self.assertEqual(st['excluded'], 5)
             self.assertAlmostEqual(st['metrics']['peakCgroup']['median'] / GIB, 3.66, places=2)
             self.assertAlmostEqual(st['metrics']['peakPss']['median'] / GIB, 6.00, places=2)
 
@@ -259,27 +266,50 @@ class MilestoneKernelMatchTest(unittest.TestCase):
             self.assertIn('prev main-1211-0300-d889f398f:', vt2)
             self.assertIn('n=1, excl=2, PASS', vt2)
 
-    def test_dashboard_collect_isolates_kernels_and_preserves_legacy_history(self):
+    def test_dashboard_collect_enforces_exact_pin_lean_shape_kernel_and_preserves_legacy_readings(self):
         with tempfile.TemporaryDirectory() as tmp:
             old_ms = collect.MILESTONE
             try:
                 collect.MILESTONE = Path(tmp)
-                sd = stock_dir(Path(tmp) / 'stock', 'user')
-                write_json(sd / 'legacy/result.json', make_result('stock', 'user', 3.34, 6.88, kernel=None))
-                write_json(sd / 'k70/result.json', make_result('stock', 'user', 3.21, 7.34, kernel=K70))
+                sd_436 = stock_dir(Path(tmp) / 'stock', 'user', lean='4.36.0')
+                sd_435 = stock_dir(Path(tmp) / 'stock', 'user', lean='4.35.0')
+                # Legacy unknown-kernel stock on 4.36
+                write_json(sd_436 / 'legacy/result.json', make_result('stock', 'user', 3.34, 6.88, kernel=None))
+                # Matching 4.36 + 7.0 stock
+                write_json(sd_436 / 'k70/result.json', make_result('stock', 'user', 3.21, 7.34, kernel=K70))
+                # Different full pin sharing 12-char prefix inside same dir must be excluded
+                wrong_pin = make_result('stock', 'user', 2.00, 2.00, kernel=K70)
+                wrong_pin['mathlib'] = PIN[:12] + '0' * (len(PIN) - 12)
+                write_json(sd_436 / 'k70-wrong-pin/result.json', wrong_pin)
+                # Different Lean version dir (4.35.0) with same pin prefix + 7.0 kernel must be excluded
+                wrong_lean = make_result('stock', 'user', 2.50, 2.50, kernel=K70)
+                wrong_lean['revision'] = 'leanprover/lean4:v4.35.0'
+                write_json(sd_435 / 'k70-435/result.json', wrong_lean)
+                # Different shape inside same dir must be excluded
+                wrong_shape = make_result('stock', 'root', 2.60, 2.60, kernel=K70)
+                write_json(sd_436 / 'k70-wrong-shape/result.json', wrong_shape)
 
-                # Legacy pre-kernel Leap run matches only legacy pre-kernel stock (raw history preserved)
-                s_legacy = collect.stock_milestone(make_result('leap', 'user', 3.10, 4.59, kernel=None))
-                self.assertEqual(s_legacy['runs'], 1)
-                self.assertAlmostEqual(s_legacy['peakPss'] / GIB, 6.88, places=2)
+                # Legacy unknown-kernel Leap run: raw reading preserved, stock comparison unavailable (NOT matched unknown-to-unknown)
+                legacy_dir = Path(tmp) / 'nightly/main-1211-0300-d889f398f/memory-milestone-user'
+                write_json(legacy_dir / 'result.json', make_result('leap', 'user', 3.10, 4.59, kernel=None, rev=REV_A))
+                self.assertIsNone(collect.stock_milestone(make_result('leap', 'user', 3.10, 4.59, kernel=None), lean_of=lambda _: '4.36.0'))
+                row = collect.milestone(legacy_dir, 'main-1211-0300-d889f398f/memory-milestone-user')
+                self.assertAlmostEqual(row['leap']['peakPss'] / GIB, 4.59, places=2)
+                self.assertIsNone(row['kernel'])
+                self.assertIsNone(row['stock'])
 
-                # 7.0 Leap run matches only 7.0 stock
-                s_70 = collect.stock_milestone(make_result('leap', 'user', 3.12, 5.78, kernel=K70))
+                # Known-kernel 7.0 + 4.36 Leap run matches ONLY the exact pin + Lean 4.36 + shape user + kernel 7.0 stock
+                s_70 = collect.stock_milestone(make_result('leap', 'user', 3.12, 5.78, kernel=K70), lean_of=lambda _: '4.36.0')
                 self.assertEqual(s_70['runs'], 1)
                 self.assertAlmostEqual(s_70['peakPss'] / GIB, 7.34, places=2)
 
-                # Unmatched 6.8 Leap run gets None (never mixes 7.0 or unknown stock)
-                self.assertIsNone(collect.stock_milestone(make_result('leap', 'user', 3.10, 4.59, kernel=K68)))
+                # Different Lean version (4.35.0) gets ONLY the 4.35.0 stock run
+                s_435 = collect.stock_milestone(make_result('leap', 'user', 3.12, 5.78, kernel=K70), lean_of=lambda _: '4.35.0')
+                self.assertEqual(s_435['runs'], 1)
+                self.assertAlmostEqual(s_435['peakPss'] / GIB, 2.50, places=2)
+
+                # Unmatched 6.8 Leap run gets None (comparison unavailable)
+                self.assertIsNone(collect.stock_milestone(make_result('leap', 'user', 3.10, 4.59, kernel=K68), lean_of=lambda _: '4.36.0'))
             finally:
                 collect.MILESTONE = old_ms
 

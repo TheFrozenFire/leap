@@ -278,17 +278,32 @@ def previous_milestone(out, name, result, lean_of=lean_version):
     return None
 
 
+def stock_lean_version(result):
+    """The Lean version of a stock result.json (revision like 'leanprover/lean4:v4.36.0')."""
+    rev = result.get('revision')
+    return rev.strip().removeprefix('leanprover/lean4:v') if isinstance(rev, str) and rev.strip() else None
+
+
 def stock_milestone(result, stock_root=None, lean_of=lean_version):
-    """Stock's matched runs for RESULT's Mathlib pin, Lean version, shape and running kernel release. Cached stock runs
-    with a different or unknown kernel are excluded."""
-    suffix = '' if result['shape'] == 'root' else f'-{result["shape"]}'
+    """Stock's matched runs for RESULT's exact Mathlib pin, Lean version, shape and running kernel release. Cached
+    stock runs with a different pin, Lean version, shape, or a different or unknown kernel are excluded."""
+    shape = result.get('shape', 'root')
+    pin = result.get('mathlib') or ''
+    lean = lean_of(result['revision']) if result.get('revision') else ''
+    suffix = '' if shape == 'root' else f'-{shape}'
     root = (Path(stock_root) if stock_root is not None
             else Path(os.environ['LEAP_MILESTONE_STOCK_ROOT']) if os.environ.get('LEAP_MILESTONE_STOCK_ROOT')
             else Path.home() / 'code/leap-scratch/memory-milestone/stock')
-    d = root / f'{result["mathlib"][:12]}-{lean_of(result["revision"])}{suffix}'
-    ok_runs = [r for p in sorted(d.glob('*/result.json')) if (r := json.loads(p.read_text())).get('exit') == 0]
+    d = root / f'{pin[:12]}-{lean}{suffix}' if pin and lean else None
+    ok_runs = [r for p in (sorted(d.glob('*/result.json')) if d is not None else [])
+               if (r := json.loads(p.read_text())).get('exit') == 0]
     kernel = kernel_release(result)
-    matched = [r for r in ok_runs if kernel is not None and kernel_release(r) == kernel]
+    matched = [r for r in ok_runs
+               if kernel is not None
+               and r.get('mathlib') == pin
+               and stock_lean_version(r) == lean
+               and r.get('shape', 'root') == shape
+               and kernel_release(r) == kernel]
     excluded = len(ok_runs) - len(matched)
     metrics = {}
     for k in MILESTONE_MEMORY:

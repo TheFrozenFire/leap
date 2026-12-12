@@ -378,23 +378,50 @@ def agent_hours(seen):
 
 
 MILESTONE = SCRATCH / 'memory-milestone'
+_LEAN_VERSION_CACHE = {}
 
 
-def stock_milestone(result):
-    """Stock's measurement for a leap result's Mathlib pin, toolchain, shape (root: Mathlib as the workspace; user: a
-    fresh project's dependency) and running kernel release (memory-milestone/stock/PIN-LEAN[-user]/*/result.json,
-    bench/memory-milestone/run.sh stock's, made by the nightly's milestone shards): the median of its matched runs,
-    each measure over the runs that have it. When RESULT records machine.kernel, cached stock samples with different or
-    unknown kernels are excluded; legacy runs without machine.kernel match only legacy stock runs without machine.kernel
-    so raw history stays unmixed. Wall time compares only on the result's chip (cpu-id.sh's CPU)."""
+def _kernel_release(result):
+    k = (result.get('machine') or {}).get('kernel')
+    return k.strip() if isinstance(k, str) and k.strip() else None
+
+
+def _lean_version(revision):
+    if not revision:
+        return ''
+    if revision not in _LEAN_VERSION_CACHE:
+        r = subprocess.run(['git', '-C', str(REPO), 'show', f'{revision}:elab/lean-meta/lean-toolchain'],
+                           capture_output=True, text=True)
+        _LEAN_VERSION_CACHE[revision] = r.stdout.strip().removeprefix('leanprover/lean4:v')
+    return _LEAN_VERSION_CACHE[revision]
+
+
+def _stock_lean_version(result):
+    rev = result.get('revision')
+    return rev.strip().removeprefix('leanprover/lean4:v') if isinstance(rev, str) and rev.strip() else None
+
+
+def stock_milestone(result, lean_of=None):
+    """Stock's measurement for a leap result's exact Mathlib pin, Lean version, shape (root: Mathlib as the workspace;
+    user: a fresh project's dependency) and known running kernel release (memory-milestone/stock/PIN-LEAN[-user]/*/result.json).
+    Returns None (comparison unavailable) when the measurement's kernel or Lean version is unknown or no cached stock
+    run matches the exact pin, Lean version, shape and kernel release; raw legacy readings stay preserved on the run.
+    Wall time compares only on the result's chip (cpu-id.sh's CPU)."""
+    kernel = _kernel_release(result)
+    pin = result.get('mathlib') or ''
+    lean = (lean_of or _lean_version)(result.get('revision') or '')
+    if not (kernel and pin and lean):
+        return None
     shape = result.get('shape', 'root')
-    kernel = (result.get('machine') or {}).get('kernel')
-    kernel = kernel if isinstance(kernel, str) and kernel.strip() else None
-    runs = [json.loads(text(f)) for f in sorted(MILESTONE.glob(f"stock/{result['mathlib'][:12]}-*/*/result.json"))]
-    def run_kernel(r):
-        k = (r.get('machine') or {}).get('kernel')
-        return k if isinstance(k, str) and k.strip() else None
-    runs = [r for r in runs if r['exit'] == 0 and r.get('shape', 'root') == shape and run_kernel(r) == kernel]
+    suffix = '' if shape == 'root' else f'-{shape}'
+    d = MILESTONE / 'stock' / f'{pin[:12]}-{lean}{suffix}'
+    runs = [json.loads(text(f)) for f in sorted(d.glob('*/result.json'))]
+    runs = [r for r in runs
+            if r.get('exit') == 0
+            and r.get('mathlib') == pin
+            and _stock_lean_version(r) == lean
+            and r.get('shape', 'root') == shape
+            and _kernel_release(r) == kernel]
     if not runs:
         return None
     median = lambda k, rs: statistics.median(v) if (v := [r[k] for r in rs if k in r]) else None
@@ -405,16 +432,16 @@ def stock_milestone(result):
 
 
 def milestone(d, run):
-    """A memory milestone run RUN (bench/memory-milestone/run.sh leap's result.json in D), with stock's for its Mathlib pin.
-    Its method: the milestone's own (run.sh; the default), or an earlier cold all-Mathlib run of main from a worker's
-    harness (harness), or of main with a diagnostic probe or perf sampling (probe), with a note on what set it apart."""
+    """A memory milestone run RUN (bench/memory-milestone/run.sh leap's result.json in D), with stock's for its exact
+    Mathlib pin, Lean version, shape and known kernel release (stock is None when comparison is unavailable, while the
+    raw leap readings are preserved)."""
     r = json.loads(text(d / 'result.json'))
     leap = {k: r[k] for k in ('exit', 'wallSeconds', 'peakCgroup', 'peakPss', 'peakCgroupPrivate', 'peakCgroupShmem',
                               'peakCgroupMapped') if k in r}
     main = r.get('main', r['revision'])
     return {'source': 'milestone', 'run': run, 'time': r.get('time') or iso(d / 'result.json'), 'revision': r['revision'],
             'main': main, 'commitTime': commit_time(main), 'mathlib': r['mathlib'], 'method': r.get('method', 'milestone'),
-            'shape': r.get('shape', 'root'),
+            'shape': r.get('shape', 'root'), 'kernel': _kernel_release(r),
             'note': r.get('note', ''), 'leap': leap, 'stock': stock_milestone(r)}
 
 
@@ -422,14 +449,16 @@ def deps_milestone(d):
     """The dependency lane's all-of-Mathlib part (validate-deps/RUN's mathlib-all, D the run): its leap-elab build's
     cgroup anon peak, its process tree's Pss and its wall time, measured alone (deps-part.sh's memory.json: peakCgroup,
     peakTreePss, buildSeconds), against stock's runs of
-    Mathlib as the workspace at the pin it built (the lane builds Mathlib's own modules, not a project over them). Its
-    method and shape are `deps`: a different pipeline (dependencies.py over a dependency set), shown apart."""
+    Mathlib as the workspace at the pin, Lean version and kernel it built. Its method and shape are `deps`: a different
+    pipeline (dependencies.py over a dependency set), shown apart."""
     m = json.loads(text(d / 'mathlib-all/memory.json'))
     revision = text(d / 'revision').strip()
+    probe = {'mathlib': m['mathlib'], 'shape': 'root', 'revision': revision, 'machine': m.get('machine') or {}}
     return {'source': 'milestone', 'run': f'{d.name}/mathlib-all', 'time': iso(d / 'mathlib-all.ended'), 'revision': revision,
             'main': revision, 'commitTime': commit_time(revision), 'mathlib': m['mathlib'], 'method': 'deps', 'shape': 'deps',
+            'kernel': _kernel_release(probe),
             'note': '', 'leap': {'exit': 0, 'wallSeconds': m['buildSeconds'], 'peakCgroup': m['peakCgroup'], 'peakPss': m['peakTreePss']},
-            'stock': stock_milestone({'mathlib': m['mathlib'], 'shape': 'root'})}
+            'stock': stock_milestone(probe)}
 
 
 def milestone_runs():
