@@ -1,6 +1,7 @@
 import Layered.Stateful.CallFrames
-import Layered.Terms.Push
+import Layered.Terms.ScopeContract
 import LeapRefinement.Transfer.Twin.ScopeBackend
+import LeapRefinement.Transfer.Twin.ProjectionReplay
 import LeapRefinement.Transfer.Twin.VerifiedInterner
 import LeapRefinement.Transfer.Twin.VerifiedLeafScope
 import LeapRefinement.Transfer.Twin.Env
@@ -372,10 +373,11 @@ local macro "with_bound_slot " body:tacticSeq : tactic => `(tactic| (
 ))
 
 set_option maxHeartbeats 3200000 in
-private theorem intern_bound_loop_unpacked_src {s : scope_backend.Storage} {next : Option U32}
+-- Replay covers candidate scans and all three bound-node write paths.
+private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option U32}
     {i tag : U32} {hash : U64} {out : Option U32 × scope_backend.Storage}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (packed : s.hints.packed = none) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.intern_bound_loop0 next s i hash tag).eval
       (Twin.Body.Kernel.scope_backend.Storage.intern_bound_loop0 next s i hash tag).entry q =
@@ -383,13 +385,16 @@ private theorem intern_bound_loop_unpacked_src {s : scope_backend.Storage} {next
     scope_backend.Storage.intern_bound_loop0 next s i hash tag = Result.ok out := by
   rw [Twin.Body.Kernel.scope_backend.Storage.intern_bound_loop0.eq_body] at run
   let spec (_ : Unit) (p : Option U32 × scope_backend.Storage × U32 × U64 × U32)
-      (q : Cursor pureSignature) (out : Option U32 × scope_backend.Storage) (_ : Cursor pureSignature) :=
+      (q : Cursor pureSignature) (out : Option U32 × scope_backend.Storage) (finish : Cursor pureSignature) :=
     let (next, s, i, hash, tag) := p
-    TermStoreWF s → s.hints.packed = none → HintBasesUnpacked s.hints →
-      AllReplies (LegalReply pureSessionProgram.closures o) q →
-      scope_backend.Storage.intern_bound_loop0 next s i hash tag = Result.ok out
-  refine Body.mutual_spec (spec := spec) _ ?_ () (next, s, i, hash, tag) q out rest run wf packed bases legal
-  intro _ ⟨next, s, i, hash, tag⟩ cc ih cursor out tail run wf packed bases legal
+    (∃ used, q = used ++ finish) ∧
+      (TermStoreWF s → HintBasesUnpacked s.hints →
+        AllReplies (LegalReply pureSessionProgram.closures o) q →
+        scope_backend.Storage.intern_bound_loop0 next s i hash tag = Result.ok out)
+  apply (Body.mutual_spec (spec := spec) _ ?_ () (next, s, i, hash, tag) q out rest run).2 wf bases legal
+  intro _ ⟨next, s, i, hash, tag⟩ cc ih cursor out tail run
+  refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
+  intro wf bases legal
   rw [scope_backend.Storage.intern_bound_loop0.eq_def]
   cases next with
   | some id =>
@@ -415,72 +420,85 @@ private theorem intern_bound_loop_unpacked_src {s : scope_backend.Storage} {next
       replace legal := allReplies_suffix (pre ▸ legal)
       obtain ⟨next, copied, run⟩ := bind_lift_ok run
       rw [copied, bind_ok]
-      exact ih () (next, s, i, hash, tag) _ _ _ (MBody.evalWith_call_ok run) wf packed bases legal
+      exact (ih () (next, s, i, hash, tag) _ _ _ (MBody.evalWith_call_ok run)).2 wf bases legal
   | none =>
     dsimp only at run ⊢
     obtain ⟨hints, loaded, run⟩ := bind_lift_ok run
-    have noHints : hints = none := by
-      simpa only [packed, core.option.Option.as_ref] using (Result.ok_injective loaded).symm
-    subst hints
     rw [loaded, bind_ok]
-    obtain ⟨route, cache, run⟩ := bind_lift_ok run
-    rw [cache, bind_ok]
-    cases Result.ok_injective cache
-    by_cases small : i < 31#u32
-    · rw [ite_eq_left small]
-      replace run := (evalWith_dite_pos small).symm.trans run
-      with_bound_slot
-        iterate 4 read_bound_lift
-        record_bound_hint bases
-    · rw [ite_eq_right small]
-      replace run := (evalWith_dite_neg small).symm.trans run
-      by_cases wide : i < 64#u32
-      · rw [ite_eq_left wide]
-        replace run := (evalWith_dite_pos wide).symm.trans run
-        with_bound_slot
-          iterate 2 read_bound_lift
-          obtain ⟨wid, cast, run⟩ := bind_lift_ok run
-          rw [cast, bind_ok]
-          cases wid with
-          | none => exact (MBody.evalWith_lift_ok run).1
-          | some w =>
+    obtain ⟨route, mid, inspect, run⟩ := MBody.evalWith_bind_ok run
+    refine sourceBind (a := route) ?_ ?_
+    · cases hints with
+      | none => exact (MBody.evalWith_lift_ok inspect).1
+      | some packedHints =>
+        dsimp only at inspect ⊢
+        obtain ⟨_, deref, inspect⟩ := bind_lift_ok inspect
+        rw [deref, bind_ok]
+        obtain ⟨_, candidates, inspect⟩ := bind_lift_ok inspect
+        rw [candidates, bind_ok]
+        obtain ⟨hit, _, scan, inspect⟩ := bind_body_ok inspect
+        rw [scope_backend.Storage.intern_bound_loop0_loop0_src wf.packed.base legal scan, bind_ok]
+        cases hit <;> exact (MBody.evalWith_lift_ok inspect).1
+    · obtain ⟨_, pre⟩ := member_prefix
+        (fun i x q w mid call => (ih i x q w mid call).1) _ _ inspect
+      replace legal := allReplies_suffix (pre ▸ legal)
+      cases route with
+      | inr out => exact (MBody.evalWith_lift_ok run).1
+      | inl _ =>
+        by_cases small : i < 31#u32
+        · rw [ite_eq_left small]
+          replace run := (evalWith_dite_pos small).symm.trans run
+          with_bound_slot
+            iterate 4 read_bound_lift
+            record_bound_hint bases
+        · rw [ite_eq_right small]
+          replace run := (evalWith_dite_neg small).symm.trans run
+          by_cases wide : i < 64#u32
+          · rw [ite_eq_left wide]
+            replace run := (evalWith_dite_pos wide).symm.trans run
+            with_bound_slot
+              iterate 2 read_bound_lift
+              obtain ⟨wid, cast, run⟩ := bind_lift_ok run
+              rw [cast, bind_ok]
+              cases wid with
+              | none => exact (MBody.evalWith_lift_ok run).1
+              | some w =>
+                read_bound_lift
+                obtain ⟨limit, compute, run⟩ := bind_lift_ok run
+                rw [compute, bind_ok]
+                by_cases full : w ≥ limit
+                · rw [ite_eq_left full]
+                  exact (MBody.evalWith_lift_ok ((evalWith_dite_pos full).symm.trans run)).1
+                · rw [ite_eq_right full]
+                  replace run := (evalWith_dite_neg full).symm.trans run
+                  iterate 7 read_bound_lift
+                  record_bound_hint bases
+          · rw [ite_eq_right wide]
+            replace run := (evalWith_dite_neg wide).symm.trans run
             read_bound_lift
             obtain ⟨limit, compute, run⟩ := bind_lift_ok run
             rw [compute, bind_ok]
-            by_cases full : w ≥ limit
-            · rw [ite_eq_left full]
-              exact (MBody.evalWith_lift_ok ((evalWith_dite_pos full).symm.trans run)).1
-            · rw [ite_eq_right full]
-              replace run := (evalWith_dite_neg full).symm.trans run
-              iterate 7 read_bound_lift
-              record_bound_hint bases
-      · rw [ite_eq_right wide]
-        replace run := (evalWith_dite_neg wide).symm.trans run
-        read_bound_lift
-        obtain ⟨limit, compute, run⟩ := bind_lift_ok run
-        rw [compute, bind_ok]
-        by_cases inline : i < limit
-        · rw [ite_eq_left inline]
-          replace run := (evalWith_dite_pos inline).symm.trans run
-          with_bound_slot
-            iterate 3 read_bound_lift
-            record_bound_hint bases
-        · rw [ite_eq_right inline]
-          replace run := (evalWith_dite_neg inline).symm.trans run
-          obtain ⟨⟨idx, storage⟩, _, slow, run⟩ := bind_body_ok run
-          have source := scope_backend.Storage.push_node_slow_src wf.packed wf.free_bounds wf.wide_masks legal slow
-          refine (bind_ok_of source).trans ?_
-          simp only [Aeneas.Std.uncurry_apply_pair]
-          obtain ⟨_, pre⟩ := body_prefix _ _ slow
-          replace legal := allReplies_suffix (pre ▸ legal)
-          cases idx with
-          | none => exact (MBody.evalWith_lift_ok run).1
-          | some index => record_bound_hint (storage_push_node_slow_unpacked source bases)
+            by_cases inline : i < limit
+            · rw [ite_eq_left inline]
+              replace run := (evalWith_dite_pos inline).symm.trans run
+              with_bound_slot
+                iterate 3 read_bound_lift
+                record_bound_hint bases
+            · rw [ite_eq_right inline]
+              replace run := (evalWith_dite_neg inline).symm.trans run
+              obtain ⟨⟨idx, storage⟩, _, slow, run⟩ := bind_body_ok run
+              have source := scope_backend.Storage.push_node_slow_src wf.packed wf.free_bounds wf.wide_masks legal slow
+              refine (bind_ok_of source).trans ?_
+              simp only [Aeneas.Std.uncurry_apply_pair]
+              obtain ⟨_, pre⟩ := body_prefix _ _ slow
+              replace legal := allReplies_suffix (pre ▸ legal)
+              cases idx with
+              | none => exact (MBody.evalWith_lift_ok run).1
+              | some index => record_bound_hint (storage_push_node_slow_unpacked source bases)
 
-/-- Replay bound-variable interning with unpacked hint tables. -/
-theorem scope_backend.Storage.intern_bound_unpacked_src {s : scope_backend.Storage} {i : U32}
+/-- Replay bound-variable interning when the mutable hint bases are unpacked. -/
+private theorem scope_backend.Storage.intern_bound_src {s : scope_backend.Storage} {i : U32}
     {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (packed : s.hints.packed = none) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.intern_bound s i).eval
       (Twin.Body.Kernel.scope_backend.Storage.intern_bound s i).entry q = Result.ok (out, rest)) :
@@ -497,7 +515,7 @@ theorem scope_backend.Storage.intern_bound_unpacked_src {s : scope_backend.Stora
   replace legal := allReplies_suffix (pre ▸ legal)
   obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
   rw [copied, bind_ok]
-  exact intern_bound_loop_unpacked_src wf packed bases legal run
+  exact intern_bound_loop_src wf bases legal run
 
 private theorem bind_nested_ok {A B C : Type} {step : Result A} {a : A}
     {first : A → Result B} {second : B → Result C} (source : step = Result.ok a) :
@@ -563,23 +581,28 @@ private noncomputable def binaryPush (kind : scope_backend.PackedKind) (a b : U3
     | none => Result.ok (.inr (none, store))
 
 set_option maxHeartbeats 3300000 in
-private theorem intern_binary_loop_unpacked_src {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+-- Replay covers the packed candidate scan and the inline and slow write paths.
+private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {word hash : U64} {a b tag : U32} {len : Usize} {inc : Bool} {next : Option U32}
     {out : BinaryScanOut} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (packed : s.hints.packed = none) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.intern_binary_loop0 s kind binder word a b len hash tag inc next).eval
       (Twin.Body.Kernel.scope_backend.Storage.intern_binary_loop0 s kind binder word a b len hash tag inc next).entry q =
         Result.ok (out, rest)) :
     s.intern_binary_loop0 kind binder word a b len hash tag inc next = Result.ok out := by
   rw [Twin.Body.Kernel.scope_backend.Storage.intern_binary_loop0.eq_body] at run
-  let spec (_ : Unit) (p : BinaryScanArgs) (q : Cursor pureSignature) (out : BinaryScanOut) (_ : Cursor pureSignature) :=
+  let spec (_ : Unit) (p : BinaryScanArgs) (q : Cursor pureSignature) (out : BinaryScanOut) (finish : Cursor pureSignature) :=
     let (s, kind, binder, word, a, b, len, hash, tag, inc, next) := p
-    TermStoreWF s → s.hints.packed = none → HintBasesUnpacked s.hints →
-      AllReplies (LegalReply pureSessionProgram.closures o) q →
-      s.intern_binary_loop0 kind binder word a b len hash tag inc next = Result.ok out
-  refine Body.mutual_spec (spec := spec) _ ?_ () (s, kind, binder, word, a, b, len, hash, tag, inc, next) q out rest run wf packed bases legal
-  intro _ ⟨s, kind, binder, word, a, b, len, hash, tag, inc, next⟩ cc ih cursor out tail run wf packed bases legal
+    (∃ used, q = used ++ finish) ∧
+      (TermStoreWF s → HintBasesUnpacked s.hints →
+        AllReplies (LegalReply pureSessionProgram.closures o) q →
+        s.intern_binary_loop0 kind binder word a b len hash tag inc next = Result.ok out)
+  apply (Body.mutual_spec (spec := spec) _ ?_ () (s, kind, binder, word, a, b, len, hash, tag, inc, next)
+    q out rest run).2 wf bases legal
+  intro _ ⟨s, kind, binder, word, a, b, len, hash, tag, inc, next⟩ cc ih cursor out tail run
+  refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
+  intro wf bases legal
   rw [scope_backend.Storage.intern_binary_loop0.eq_def]
   obtain ⟨route, _, work, finish⟩ := MBody.evalWith_bind_ok run
   cases next with
@@ -612,105 +635,129 @@ private theorem intern_binary_loop_unpacked_src {s : scope_backend.Storage} {kin
       obtain ⟨next, _, routeEq⟩ := bind_eq_ok eq
       refine (bind_ok_of eq).trans ?_
       cases Result.ok_injective routeEq
-      exact ih () (s, kind, binder, word, a, b, len, hash, tag, inc, next) _ _ _
-        (MBody.evalWith_call_ok finish) wf packed bases legal
+      exact (ih () (s, kind, binder, word, a, b, len, hash, tag, inc, next) _ _ _
+        (MBody.evalWith_call_ok finish)).2 wf bases legal
   | none =>
     dsimp only at work ⊢
     obtain ⟨cache, afterLookup, lookup, afterCache⟩ := MBody.evalWith_bind_ok work
-    have cached : cache = .inl kind ∧ afterLookup = cursor := by
-      by_cases useBase : inc = true
-      · replace lookup := (evalWith_dite_pos useBase).symm.trans lookup
+    refine (bind_nested_ok (a := cache) ?_).trans ?_
+    · by_cases useBase : inc = true
+      · rw [ite_eq_left useBase]
+        replace lookup := (evalWith_dite_pos useBase).symm.trans lookup
         obtain ⟨opts, view, lookup⟩ := bind_lift_ok lookup
-        have empty : opts = none := by
-          simpa only [packed, core.option.Option.as_ref] using (Result.ok_injective view).symm
-        subst opts
-        obtain ⟨eq, sameCursor⟩ := MBody.evalWith_lift_ok lookup
-        exact ⟨(Result.ok_injective eq).symm, sameCursor⟩
-      · obtain ⟨eq, sameCursor⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg useBase).symm.trans lookup)
-        exact ⟨(Result.ok_injective eq).symm, sameCursor⟩
-    obtain ⟨cacheReady, atEntry⟩ := cached
-    rw [cacheReady, atEntry] at afterCache
-    simp only [packed, core.option.Option.as_ref, bind_ok, ite_self]
-    dsimp only at afterCache ⊢
-    obtain ⟨⟨inlineResult, sc⟩, _, pushed, work⟩ := bind_body_ok afterCache
-    have source := scope_backend.Storage.push_binary_inline_src
-      wf.packed wf.wide_masks wf.free_bounds legal pushed
-    rw [source, bind_ok]
-    obtain ⟨keepHint, same⟩ := binary_inline_hint_frame source
-    obtain ⟨_, pre⟩ := body_prefix _ _ pushed
-    replace legal := allReplies_suffix (pre ▸ legal)
-    obtain ⟨stage, afterChoice, choose, work⟩ := MBody.evalWith_bind_ok work
-    have advance : binaryPush kind a b inlineResult sc = Result.ok stage ∧
-        (∀ (storage : scope_backend.Storage) (index : U32),
-          stage = .inl (storage, index) → HintBasesUnpacked storage.hints) ∧
-        AllReplies (LegalReply pureSessionProgram.closures o) afterChoice := by
-      cases inlineResult with
-      | some found =>
-        cases found
-        all_goals
-          obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
-          obtain rfl := Result.ok_injective source
-          first
-          | exact ⟨source, fun _ _ h => by cases h, legal⟩
-          | exact ⟨source, fun _ _ h => by cases h <;> exact keepHint.symm ▸ bases, legal⟩
-      | none =>
-        have sameStorage : sc = s := same rfl
-        subst sc
-        dsimp only at choose
-        obtain ⟨_, nodeRun, choose⟩ := bind_lift_ok choose
-        obtain ⟨⟨found, storage⟩, _, slow, choose⟩ := bind_body_ok choose
-        have slowSource := scope_backend.Storage.push_node_slow_src wf.packed wf.free_bounds wf.wide_masks legal slow
-        obtain ⟨_, pre⟩ := body_prefix _ _ slow
+        rw [view, bind_ok]
+        cases opts with
+        | none => exact (MBody.evalWith_lift_ok lookup).1
+        | some packedHints =>
+          dsimp only at lookup ⊢
+          obtain ⟨_, node, lookup⟩ := bind_lift_ok lookup
+          rw [node, bind_ok]
+          obtain ⟨_, deref, lookup⟩ := bind_lift_ok lookup
+          rw [deref, bind_ok]
+          obtain ⟨_, candidates, lookup⟩ := bind_lift_ok lookup
+          rw [candidates, bind_ok]
+          obtain ⟨hit, _, scan, lookup⟩ := bind_body_ok lookup
+          rw [scope_backend.Storage.intern_binary_loop0_loop0_src wf.packed.base legal scan, bind_ok]
+          cases hit <;> exact (MBody.evalWith_lift_ok lookup).1
+      · rw [ite_eq_right useBase]
+        exact (MBody.evalWith_lift_ok ((evalWith_dite_neg useBase).symm.trans lookup)).1
+    · obtain ⟨_, pre⟩ := member_prefix
+        (fun i x q w mid call => (ih i x q w mid call).1) _ _ lookup
+      replace legal := allReplies_suffix (pre ▸ legal)
+      cases cache with
+      | inr hit =>
+        obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok afterCache
+        refine (bind_ok_of eq).trans ?_
+        cases Result.ok_injective eq
+        exact (MBody.evalWith_lift_ok finish).1
+      | inl chosenKind =>
+        dsimp only at afterCache ⊢
+        obtain ⟨⟨inlineResult, sc⟩, _, pushed, work⟩ := bind_body_ok afterCache
+        have source := scope_backend.Storage.push_binary_inline_src
+          wf.packed wf.wide_masks wf.free_bounds legal pushed
+        rw [source, bind_ok]
+        obtain ⟨keepHint, same⟩ := binary_inline_hint_frame source
+        obtain ⟨_, pre⟩ := body_prefix _ _ pushed
         replace legal := allReplies_suffix (pre ▸ legal)
-        cases found
-        all_goals
-          obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
-          obtain rfl := Result.ok_injective source
-          refine ⟨?_, ?_, legal⟩
-          · dsimp only [binaryPush]
-            refine (bind_ok_of nodeRun).trans ?_
-            refine (bind_ok_of slowSource).trans ?_
-            exact source
-          · intro storage' index h
-            first
-            | cases h; exact storage_push_node_slow_unpacked slowSource bases
-            | cases h
-    obtain ⟨sourceChoice, goodHints, legal⟩ := advance
-    first | erw [sourceChoice, bind_ok] | refine (bind_nested_ok sourceChoice).trans ?_
-    obtain ⟨committed, _, commit, work⟩ := MBody.evalWith_bind_ok work
-    cases stage with
-    | inr out =>
-      dsimp only at commit ⊢
-      obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
-      refine (bind_nested_ok commitEq).trans ?_
-      cases Result.ok_injective commitEq
-      dsimp only at work ⊢
-      obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
-      refine (bind_ok_of phaseEq).trans ?_
-      cases Result.ok_injective phaseEq
-      exact (MBody.evalWith_lift_ok finish).1
-    | inl out =>
-      obtain ⟨storage, index⟩ := out
-      dsimp only at commit ⊢
-      obtain ⟨_, _, ins, commit⟩ := bind_body_ok commit
-      have valid := goodHints storage index rfl
-      have sourceIns := scope_backend.TermHints.insert_src
-        (fun _ flat => by rw [valid.1] at flat; cases flat)
-        (fun _ flat => by rw [valid.2] at flat; cases flat) legal ins
-      refine (bind_nested3_ok sourceIns).trans ?_
-      obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
-      refine (bind_nested_ok commitEq).trans ?_
-      cases Result.ok_injective commitEq
-      dsimp only at work ⊢
-      obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
-      refine (bind_ok_of phaseEq).trans ?_
-      cases Result.ok_injective phaseEq
-      exact (MBody.evalWith_lift_ok finish).1
+        obtain ⟨stage, afterChoice, choose, work⟩ := MBody.evalWith_bind_ok work
+        have advance : binaryPush chosenKind a b inlineResult sc = Result.ok stage ∧
+            (∀ (storage : scope_backend.Storage) (index : U32),
+              stage = .inl (storage, index) → HintBasesUnpacked storage.hints) ∧
+            AllReplies (LegalReply pureSessionProgram.closures o) afterChoice := by
+          cases inlineResult with
+          | some found =>
+            cases found with
+            | none =>
+              obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
+              obtain rfl := Result.ok_injective source
+              refine ⟨source, ?_, legal⟩
+              intro _ _ hit
+              cases hit
+            | some index =>
+              obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
+              obtain rfl := Result.ok_injective source
+              refine ⟨source, ?_, legal⟩
+              intro _ _ hit
+              cases hit
+              exact keepHint.symm ▸ bases
+          | none =>
+            have sameStorage : sc = s := same rfl
+            subst sc
+            dsimp only at choose
+            obtain ⟨_, nodeRun, choose⟩ := bind_lift_ok choose
+            obtain ⟨⟨found, storage⟩, _, slow, choose⟩ := bind_body_ok choose
+            have slowSource := scope_backend.Storage.push_node_slow_src wf.packed wf.free_bounds wf.wide_masks legal slow
+            obtain ⟨_, pre⟩ := body_prefix _ _ slow
+            replace legal := allReplies_suffix (pre ▸ legal)
+            cases found
+            all_goals
+              obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
+              obtain rfl := Result.ok_injective source
+              refine ⟨?_, ?_, legal⟩
+              · dsimp only [binaryPush]
+                refine (bind_ok_of nodeRun).trans ?_
+                refine (bind_ok_of slowSource).trans ?_
+                exact source
+              · intro storage' index h
+                first
+                | cases h; exact storage_push_node_slow_unpacked slowSource bases
+                | cases h
+        obtain ⟨sourceChoice, goodHints, legal⟩ := advance
+        refine (bind_nested_ok sourceChoice).trans ?_
+        obtain ⟨committed, _, commit, work⟩ := MBody.evalWith_bind_ok work
+        cases stage with
+        | inr out =>
+          dsimp only at commit ⊢
+          obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
+          refine (bind_nested_ok commitEq).trans ?_
+          cases Result.ok_injective commitEq
+          dsimp only at work ⊢
+          obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
+          refine (bind_ok_of phaseEq).trans ?_
+          cases Result.ok_injective phaseEq
+          exact (MBody.evalWith_lift_ok finish).1
+        | inl out =>
+          obtain ⟨storage, index⟩ := out
+          dsimp only at commit ⊢
+          obtain ⟨_, _, ins, commit⟩ := bind_body_ok commit
+          have valid := goodHints storage index rfl
+          have sourceIns := scope_backend.TermHints.insert_src
+            (fun _ flat => by rw [valid.1] at flat; cases flat)
+            (fun _ flat => by rw [valid.2] at flat; cases flat) legal ins
+          refine (bind_nested3_ok sourceIns).trans ?_
+          obtain ⟨commitEq, rfl⟩ := MBody.evalWith_lift_ok commit
+          refine (bind_nested_ok commitEq).trans ?_
+          cases Result.ok_injective commitEq
+          dsimp only at work ⊢
+          obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
+          refine (bind_ok_of phaseEq).trans ?_
+          cases Result.ok_injective phaseEq
+          exact (MBody.evalWith_lift_ok finish).1
 
-theorem scope_backend.Storage.intern_binary_unpacked_src {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+private theorem scope_backend.Storage.intern_binary_src {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {word : U64} {a b : U32} {out : Option U32 × scope_backend.Storage}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (packed : s.hints.packed = none) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.intern_binary s kind binder word a b).eval
       (Twin.Body.Kernel.scope_backend.Storage.intern_binary s kind binder word a b).entry q = Result.ok (out, rest)) :
@@ -764,14 +811,14 @@ theorem scope_backend.Storage.intern_binary_unpacked_src {s : scope_backend.Stor
   obtain ⟨_, before⟩ := body_prefix _ _ heads
   replace legal := allReplies_suffix (before ▸ legal)
   obtain ⟨phase, _, loop, run⟩ := body_bind_ok run
-  rw [intern_binary_loop_unpacked_src wf packed bases legal loop, bind_ok]
+  rw [intern_binary_loop_src wf bases legal loop, bind_ok]
   cases phase <;> exact (body_lift_ok run).1
 
-/-- Replay scope-store interning using the unpacked storage's arena and hint reads. -/
-theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_unpacked_src
+/-- Replay scope-store interning using the mapped arenas and the packed and mutable hint tables. -/
+theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
     {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32 × scope_backend.Storage} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (packed : s.hints.packed = none) (bases : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s) (bases : HintBasesUnpacked s.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).eval
       (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape).entry q =
@@ -780,15 +827,15 @@ theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_unpacked_
   rw [Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern.eq_body] at run
   rw [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern.eq_def]
   cases shape <;> dsimp only at run ⊢
-  case Bound => exact scope_backend.Storage.intern_bound_unpacked_src wf packed bases legal run
-  case App => exact scope_backend.Storage.intern_binary_unpacked_src wf packed bases legal run
+  case Bound => exact scope_backend.Storage.intern_bound_src wf bases legal run
+  case App => exact scope_backend.Storage.intern_binary_src wf bases legal run
   case Bind lambda a b =>
     by_cases isLambda : lambda = true
     · rw [ite_eq_left isLambda]
-      exact scope_backend.Storage.intern_binary_unpacked_src wf packed bases legal
+      exact scope_backend.Storage.intern_binary_src wf bases legal
         ((body_dite_pos isLambda).symm.trans run)
     · rw [ite_eq_right isLambda]
-      exact scope_backend.Storage.intern_binary_unpacked_src wf packed bases legal
+      exact scope_backend.Storage.intern_binary_src wf bases legal
         ((body_dite_neg isLambda).symm.trans run)
   case Rigid =>
     obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
@@ -802,6 +849,41 @@ theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_unpacked_
     rw [made, bind_ok]
     cases candidate with
     | none => exact (body_lift_ok run).1
-    | some _ => exact scope_backend.Storage.node_unpacked_src wf packed bases legal run
+    | some _ => exact scope_backend.Storage.node_src wf bases legal run
+
+private theorem nodeSpec_storeWF {s : scope_backend.Storage} {node : expr_ast.Node}
+    {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
+    (spec : Layered.Terms.NodeSpec s node out) : TermStoreWF out.2 := by
+  obtain ⟨index, next⟩ := out
+  cases index with
+  | none => rw [show next = s from spec]; exact wf
+  | some _ => exact spec.1
+
+/-- Scope-store interning preserves the well-formedness of the returned store. -/
+theorem scope_intern_storeWF {s : scope_backend.Storage} {shape : scope_store.Shape}
+    {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
+    (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok out) :
+    TermStoreWF out.2 := by
+  cases shape with
+  | Rigid key =>
+    obtain ⟨index, next⟩ := out
+    rw [Layered.Terms.intern_rigid_same call]
+    exact wf
+  | Bound index =>
+    exact nodeSpec_storeWF wf (Layered.Terms.intern_bound_spec wf call)
+  | App a b =>
+    exact nodeSpec_storeWF wf (Layered.Terms.intern_binary_spec (.inl rfl) wf call)
+  | Bind lambda a b =>
+    cases lambda
+    · exact nodeSpec_storeWF wf (Layered.Terms.intern_binary_spec (.inr (.inr rfl)) wf call)
+    · exact nodeSpec_storeWF wf (Layered.Terms.intern_binary_spec (.inr (.inl rfl)) wf call)
+  | Let a v b =>
+    unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
+    simp only [scope_backend.make_node, bind_ok] at call
+    exact nodeSpec_storeWF wf (Layered.Terms.storage_node_spec wf call)
+  | Proj n i a =>
+    unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at call
+    simp only [scope_backend.make_node, bind_ok] at call
+    exact nodeSpec_storeWF wf (Layered.Terms.storage_node_spec wf call)
 
 end Leap.Host.Transfer
