@@ -125,17 +125,19 @@ Every installation site of `Identity::Inductive` (`inductive.rs:1453, 3832, 3856
 *Code:* `parse.rs:2684-2710`, `inductive.rs:762-773`, `nbe.rs:835-882`.
 
 ```lean
-/-- `take_package_store` builds a fresh `Store` with `StorePhysOK` and `HolderOK`, growing arenas
-at most monotonically (`native::record` rewinds its schema terms) and preserving `Rep` apart from
-temporarily moving out `package_verdicts`. -/
-theorem take_package_store_spec
-    {s s₁ : parse.Input} {st : nbe.Store} {k : K} {g : RepGhost} {ctr : Nat}
-    (hrep : Rep s k g ctr)
-    (hrun : parse.Input.take_package_store s = Result.ok (st, s₁)) :
-    ArenasExtend s s₁ ∧ s₁.env = s.env ∧
-    StorePhysOK st s₁.t.scope.nodes s₁.env.names ∧
-    HolderOK s₁.t s₁.env st.verdict_known st.native ∧
-    Rep { s₁ with package_verdicts := s.package_verdicts } k g ctr
+/-- At the front of a returning generated block check, the package-store subrun supplies its
+recorder's postcondition and the holder at the exact store passed to the block checker. -/
+theorem check_block_recorded_holderP
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : (Twin.Body.Kernel.inductive.check_block inp inds ctors header recursors).eval _ q =
+      .ok ((result, out), rest)) :
+    ∃ store recorded cursor,
+      (Twin.Body.Kernel.parse.Input.take_package_store inp).eval _ q = .ok ((store, recorded), cursor) ∧
+      AllReplies (LegalReply pureClosures owner) cursor ∧
+      recorded.env = inp.env ∧ recorded.context = inp.context ∧ recorded.generations = inp.generations ∧
+      store.verdict_known = inp.context.known ∧
+      NativeRecordPost inp.t recorded.t inp.env inp.context rows store.native ∧
+      HolderOK recorded.t inp.env store.verdict_known store.native
 
 /-- `stage_store` preserves `StorePhysOK` and `HolderOK` across every intra-block checker stage,
 resetting values/verdicts whenever `context.known()` changes and merging `base_verdicts` when
@@ -151,7 +153,9 @@ theorem stage_store_spec
     st'.verdict_known = ctx.known
 ```
 
-*Proof sketch:* `take_package_store` (`parse.rs:2695-2706`) moves `s.package_verdicts` into `Store::with_verdicts` (which has empty value/env/memo tables, hence `StorePhysOK` trivially, and `HolderOK` from `RepCaches.packageHolder`), runs `stage_store` at `s.context()`, and runs `native::record` (`:2704`) over `visible_operations()`. Each `native::verify` call uses M2's `native_authorized_phys_frame` (`stateful-layer-frame.md` §3 step 6: preserves `TermsPhysOK`/`TermNamesIn` and rewinds `t` to its pre-verify checkpoint) and extends `HolderOK` by `VerdictProvenance` (with M1b's `native_row_sound` supplying the calculus equations when `nbe::Engine` later consumes a verdict). Inside `check_block_with_store`, no `Checker` method writes `store.native` or `store.verdict_known` (confirmed by exhaustive grep across `kernel/src` at `fd7185ea7f`), so `HolderOK` is preserved monotonically under arena growth and environment extension across every stage, and reset to empty whenever `context.known()` changes (`nbe.rs:849-851`). At exit of `check_block` (`inductive.rs:771`), `return_package_verdicts` (`parse.rs:2708-2710`) stores `checks.into_verdicts()` into `s.package_verdicts`, directly re-establishing `RepCaches.packageHolder` on `Ok` (and needing no invariant on `Err`, since `package_verdicts` is absent from `RepFailed`).
+**Open: S0 on the generated run.** A positive native verdict is witnessed by a generated verifier run (`NativeMatch.run`, [host-native-refinement.md](host-native-refinement.md)), so a source equation for `take_package_store` cannot supply the `HolderOK` of `BlockFrontOut`. `block_stage_front` and its callers take the source equation and must take the generated `check_block` run from the real caller instead. Split that run once with `check_block_recorded_holderP`, so the rest of the block uses exactly the recorded store and the remaining cursor; the source equation is not kept beside it as an independent assumption. The remaining physical frame of the package store is a separate obligation.
+
+*Proof sketch:* `take_package_store` (`parse.rs:2695-2706`) moves `s.package_verdicts` into `Store::with_verdicts` (which has empty value/env/memo tables, hence `StorePhysOK` trivially, and `HolderOK` from `RepCaches.packageHolder`), runs `stage_store` at `s.context()`, and runs `native::record` (`:2704`) over `visible_operations()`. Its postcondition is `NativeRecordPost` with the holder at the recorded store (`check_block_recorded_holderP`; the verifier steps are in [host-native-refinement.md](host-native-refinement.md)). Inside `check_block_with_store`, no `Checker` method writes `store.native` or `store.verdict_known` (confirmed by exhaustive grep across `kernel/src` at `fd7185ea7f`), so `HolderOK` is preserved monotonically under arena growth and environment extension across every stage, and reset to empty whenever `context.known()` changes (`nbe.rs:849-851`). At exit of `check_block` (`inductive.rs:771`), `return_package_verdicts` (`parse.rs:2708-2710`) stores `checks.into_verdicts()` into `s.package_verdicts`, directly re-establishing `RepCaches.packageHolder` on `Ok` (and needing no invariant on `Err`, since `package_verdicts` is absent from `RepFailed`).
 
 *Consequence for `check_all_restored` and `check_computation_rules`:* Because `Checker` never writes native verdicts and `BlockEv` does not read their outputs (§2), both `check_all_restored` (`inductive.rs:3893`) and `check_computation_rules` (`:1978`) need **only** M2's pure physical `Engine`/`Checker` frame lemma (preserving `TermsPhysOK`, `TermNamesIn`, `ArenasExtend`, `StorePhysOK`, and leaving `env` and `store.native`/`verdict_known` unchanged) on both `Ok` and `Err`.
 
@@ -260,7 +264,7 @@ Each row is one high-level lemma: the stage returned `Ok`, so the listed clauses
 
 | # | Stage (`inductive.rs`) | Clauses of `BlockLayoutPos` | Fields of `BlockEv` | Quarry |
 |---|---|---|---|---|
-| S0 | front: `check_block_closed`, `check_block_literals`, `reserve_names`, `check_ind_metadata`, `check_ctor_params` with `uniform`, `reject_block_nested_names`, `check_recursor_names` (`:788-799`) | clause 1 header (safety, shared universe parameters), freshness of the submitted and primary recursor names up to the anonymous name (through `taken`), `UniformOccsOK`, closedness of the submitted trees | `universes_nodup`, `primNames_nodup` | `CheckBlock.lean` (`check_block_front_generated`), `Uniform.lean` |
+| S0 | front: `check_block_closed`, `check_block_literals`, `reserve_names`, `check_ind_metadata`, `check_ctor_params` with `uniform`, `reject_block_nested_names`, `check_recursor_names` (`:788-799`) | clause 1 header (safety, shared universe parameters), freshness of the submitted and primary recursor names up to the anonymous name (through `taken`), `UniformOccsOK`, closedness of the submitted trees | `universes_nodup`, `primNames_nodup` | `Stateful/Inductive.lean` (`block_stage_front`, open on the generated run, §1.4), `Uniform.lean` |
 | S1 | routing: `may_have_nested` (`:3648-3752`) | flat route: `ReplaceQueueAt` at `registry = []` for a catalogue of the same seeds (2.3), the catalogue from S4's `BlockSeedRefs` through `block_catalogue`; `GroupOrderOK` and `ZeroCheckNestedOK` are then vacuous | none | new |
 | S2 | formers: `check_type_formers`, `check_ctor_param_domains` (`:1209-1219, 1391-1417`) | `arity`, `former` at the primaries; `indexLevels` | `fe : FormerEv` with `np_eq`, `dims_idx`, `FormerReadsT` | `TypeFormers.lean` |
 | S3 | `has_recursive_ctor`, `declare_checked_inductives` (`:1250-1251`) | the `recursive` clause; the former rows' position and provisional kind | none | `GenerateInnerOk.lean` (`generate_phase2`) |
