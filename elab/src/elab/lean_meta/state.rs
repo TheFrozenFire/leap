@@ -1345,14 +1345,15 @@ fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
     let id = decl_parts(d).id;
     let key = NameRef(id);
     let Some(&x) = rt.host.hs.fvar_of.get(&key) else { return Ok(None) };
-    // The ID's variable, then its others newest first. Conversions only append to them.
+    if same_decl(rt, l, x, d)? {
+        return Ok(Some(x));
+    }
+    // Check alternative declarations for the same ID newest first. Conversions only append to them.
     let n = rt.host.hs.fvar_alts().get(&key).map_or(0, |xs| xs.len());
-    for i in 0..=n {
-        let y = if i == 0 { x } else { rt.host.hs.fvar_alts()[&key][n - i] };
-        if (i == 0 || y != x) && same_decl(rt, l, y, d)? {
-            if i != 0 {
-                rt.host.hs.map_fvar(NameKey::of(id), y);
-            }
+    for i in 1..=n {
+        let y = rt.host.hs.fvar_alts()[&key][n - i];
+        if y != x && same_decl(rt, l, y, d)? {
+            rt.host.hs.map_fvar(NameKey::of(id), y);
             return Ok(Some(y));
         }
     }

@@ -1116,6 +1116,9 @@ impl<'a> BranchInterp<'a> {
                 }
                 _ => {}
             }
+            if self.vals[param as usize].beq(&self.vals[arg as usize]) {
+                continue;
+            }
             let arg_val = self.vals[arg as usize].clone();
             if matches!(self.vals[param as usize], RsVal::Bot) {
                 self.vals[param as usize] = RsVal::widen(self.ctors, RsVal::Bot, arg_val);

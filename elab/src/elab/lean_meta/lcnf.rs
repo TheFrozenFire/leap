@@ -3105,10 +3105,13 @@ fn bulk_erase_fvar_map<V>(
     let mut m = map.into_mut();
     let mut removed_count = 0usize;
     m.update_buckets(|mut buckets| {
+        let slice = buckets.make_mut();
         for key in keys {
             let idx = fvar_hash_index(key.borrow()) & mask;
             let mut removed = false;
-            buckets.update(idx, |head| assoc_erase_fvar(head, key.borrow(), &mut removed));
+            let slot = &mut slice[idx];
+            let cur = std::mem::replace(slot, Obj::<AssocList<FVarId, V>>::nil());
+            *slot = assoc_erase_fvar(cur, key.borrow(), &mut removed);
             if removed {
                 removed_count += 1;
             }
@@ -3190,13 +3193,15 @@ fn bulk_upsert_fvar_map<V>(
         let mut m = map.into_mut();
         m.set_size(Obj::small(new_size));
         m.update_buckets(|mut buckets| {
+            let slice = buckets.make_mut();
             for ((_, idx_h, key, val), ex) in dedup.into_iter().zip(existed) {
-                let idx = idx_h & mask;
-                if ex {
-                    buckets.update(idx, |head| assoc_set_value(head, key.borrow(), val));
+                let slot = &mut slice[idx_h & mask];
+                let cur = std::mem::replace(slot, Obj::<AssocList<FVarId, V>>::nil());
+                *slot = if ex {
+                    assoc_set_value(cur, key.borrow(), val)
                 } else {
-                    buckets.update(idx, |tail| Obj::<AssocList<FVarId, V>>::cons(key, val, tail));
-                }
+                    Obj::<AssocList<FVarId, V>>::cons(key, val, cur)
+                };
             }
             buckets
         });

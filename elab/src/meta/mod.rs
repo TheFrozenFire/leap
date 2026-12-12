@@ -639,6 +639,20 @@ pub struct EtaSaved {
 /// metavariable" error, until the declaration comes (`declare_fvar`, `redeclare_mvar`).
 pub const UNDECLARED: Ctx = Ctx(u32::MAX);
 
+#[inline]
+pub(super) fn ctx_root_bit(root: u32) -> u64 {
+    let h = root.wrapping_mul(0x9e37_79b9);
+    (1u64 << (h & 63)) | (1u64 << ((h >> 6) & 63))
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RemapNode {
+    parent: u32,
+    root: u32,
+    fvar: u32,
+    depth: u32,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct CtxNode {
     pub fvar: u32,
@@ -653,6 +667,8 @@ pub struct CtxNode {
     pub run: Ctx,
     /// An ancestor link for logarithmic searches within increasing runs.
     pub jump: Ctx,
+    /// Monotonic 2-bit Bloom filter of `fvar_root(fvar)` across this node and all ancestors.
+    pub root_bloom: u64,
 }
 
 impl CtxNode {
@@ -1674,12 +1690,17 @@ pub struct Meta {
     ctx_membership: ctx::Membership,
     /// Free variable translations by term and immutable receiving context.
     ctx_remaps: Option<Box<crate::env::TCache>>,
-    /// Distinct aliased-root mappings seen in local contexts, mapped to compact cache IDs for `ctx_remaps`.
-    ctx_remap_keys: FxHashMap<Vec<(u32, u32)>, u32>,
-    /// Cached `root -> local_fvar` maps indexed by `remap_key_id - 1` so misses never re-walk `ctx_nodes`.
-    ctx_remap_locals: Vec<FxHashMap<u32, u32>>,
+    /// Parent-delta trie of aliased-root mappings `(parent_kid, root, fvar, depth)`; index 0 is the empty map.
+    ctx_remap_nodes: Vec<RemapNode>,
+    /// O(1) transition table `(parent_kid, root, fvar) -> kid` for `ctx_remap_nodes`.
+    ctx_remap_step: FxHashMap<(u32, u32, u32), u32>,
+    /// Single mutable `root -> local_fvar` map synchronized to `active_remap_kid` via `active_remap_undo`.
+    active_remap_kid: u32,
+    active_remap_locals: FxHashMap<u32, u32>,
+    active_remap_undo: Vec<(u32, Option<u32>)>,
     /// Per-context cached `(fvar_alias_ver, remap_key_id, lower_bound)` for `fvars_in_context`; `remap_key_id == 0` means no aliased roots in `ctx`.
     ctx_remap_ids: FxHashMap<u32, (u64, u32, u32)>,
+    alias_events: Vec<(u64, u64)>,
     ctx_names: FxHashMap<u32, im::HashMap<Name, u32>>,
     /// Binder infos a context node gives its variable other than its declaration's (Lean's `LocalDecl.binderInfo`,
     /// which Lean code changes per context, `setBinderInfosD`), by node.
@@ -2015,12 +2036,16 @@ impl Meta {
                 inst: false,
                 kind: LocalKind::Default,
             }],
-            ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
+            ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0), root_bloom: 0 }],
             ctx_membership: Default::default(),
             ctx_remaps: None,
-            ctx_remap_keys: FxHashMap::default(),
-            ctx_remap_locals: Vec::new(),
+            ctx_remap_nodes: vec![RemapNode { parent: 0, root: 0, fvar: 0, depth: 0 }],
+            ctx_remap_step: FxHashMap::default(),
+            active_remap_kid: 0,
+            active_remap_locals: FxHashMap::default(),
+            active_remap_undo: Vec::new(),
             ctx_remap_ids: FxHashMap::default(),
+            alias_events: Vec::new(),
             ctx_names: Default::default(),
             ctx_bis: Default::default(),
             lctx: Ctx(0),
@@ -2571,7 +2596,8 @@ impl Meta {
         let p = self.ctx_nodes[prev.0 as usize];
         let id = Ctx(self.ctx_nodes.len() as u32);
         let last_inst = if self.fvars[fvar as usize].inst { id } else { p.last_inst };
-        let mut node = CtxNode { fvar, name, prev, len: p.len + 1, last_inst, run: id, jump: Ctx(0) };
+        let root_bloom = p.root_bloom | ctx_root_bit(self.st.fvar_root(fvar));
+        let mut node = CtxNode { fvar, name, prev, len: p.len + 1, last_inst, run: id, jump: Ctx(0), root_bloom };
         node.index(&self.ctx_nodes, id);
         self.ctx_nodes.push(node);
         id
@@ -2589,7 +2615,8 @@ impl Meta {
         let alias = self.push_local_kind(name, ty, val, bi, nondep, d.kind);
         let root = self.st.fvar_root(x);
         let id = self.fvar_id(alias);
-        self.st.add_fvar_alias(id, root);
+        self.record_fvar_alias(id, root);
+        self.ctx_nodes[self.lctx.0 as usize].root_bloom |= ctx_root_bit(root);
         alias
     }
     /// A term binder's local kind comes from the first name component, including for macro-scoped names.
@@ -2693,6 +2720,10 @@ impl Meta {
         if c.0 <= home.0 {
             return c == home;
         }
+        let b = ctx_root_bit(self.st.fvar_root(x));
+        if (self.ctx_nodes[c.0 as usize].root_bloom & b) != b {
+            return false;
+        }
         if let Some(value) = self.ctx_membership.get(c, x) {
             return value;
         }
@@ -2707,9 +2738,13 @@ impl Meta {
         if let Some(cache) = self.ctx_remaps.take() {
             self.st.pool.give(cache);
         }
-        crate::shared::clear_map(&mut self.ctx_remap_keys);
-        self.ctx_remap_locals.clear();
+        self.ctx_remap_nodes.truncate(1);
+        crate::shared::clear_map(&mut self.ctx_remap_step);
+        self.active_remap_kid = 0;
+        crate::shared::clear_map(&mut self.active_remap_locals);
+        self.active_remap_undo.clear();
         crate::shared::clear_map(&mut self.ctx_remap_ids);
+        self.alias_events.clear();
     }
 
     fn ctx_contains_uncached(&self, c: Ctx, x: u32) -> bool {
@@ -2760,72 +2795,136 @@ impl Meta {
 
     /// Read an open term produced in another local context using this context's
     /// declarations for the same Lean free variables. Unrelated variables stay free.
+    #[inline]
+    fn record_fvar_alias(&mut self, alias: u32, root: u32) {
+        self.st.add_fvar_alias(alias, root);
+        let ver = self.st.fvar_alias_ver;
+        if self.alias_events.last().is_some_and(|&(v, _)| v.wrapping_add(1) != ver) {
+            self.alias_events.clear();
+        }
+        self.alias_events.push((ver, ctx_root_bit(root)));
+    }
+
+    #[inline]
+    fn ctx_remap_still_valid(&self, ver: u64, alias_ver: u64, c_bloom: u64) -> bool {
+        if ver == alias_ver {
+            return true;
+        }
+        let diff = alias_ver.wrapping_sub(ver) as usize;
+        if diff == 0 || diff > 128 || self.alias_events.len() < diff {
+            return false;
+        }
+        let tail = &self.alias_events[self.alias_events.len() - diff..];
+        if tail[0].0 != ver.wrapping_add(1) || tail[diff - 1].0 != alias_ver {
+            return false;
+        }
+        tail.iter().all(|&(_, bit)| (c_bloom & bit) != bit)
+    }
+
+    #[inline]
+    fn step_remap_kid(&mut self, parent: u32, root: u32, fvar: u32) -> u32 {
+        if let Some(&existing) = self.ctx_remap_step.get(&(parent, root, fvar)) {
+            return existing;
+        }
+        let depth = self.ctx_remap_nodes[parent as usize].depth + 1;
+        let next = self.ctx_remap_nodes.len() as u32;
+        self.ctx_remap_nodes.push(RemapNode { parent, root, fvar, depth });
+        self.ctx_remap_step.insert((parent, root, fvar), next);
+        next
+    }
+
+    #[inline]
+    fn pop_active_remap_step(&mut self) {
+        let (root, prev) = self.active_remap_undo.pop().expect("active_remap_undo tracks active_remap_kid depth");
+        match prev {
+            Some(old) => {
+                self.active_remap_locals.insert(root, old);
+            }
+            None => {
+                self.active_remap_locals.remove(&root);
+            }
+        }
+        self.active_remap_kid = self.ctx_remap_nodes[self.active_remap_kid as usize].parent;
+    }
+
+    #[inline]
+    fn push_active_remap_step(&mut self, kid: u32) {
+        let n = self.ctx_remap_nodes[kid as usize];
+        let prev = self.active_remap_locals.insert(n.root, n.fvar);
+        self.active_remap_undo.push((n.root, prev));
+        self.active_remap_kid = kid;
+    }
+
+    fn sync_active_remap(&mut self, target: u32) {
+        if self.active_remap_kid == target {
+            return;
+        }
+        if target != 0 && self.ctx_remap_nodes[target as usize].parent == self.active_remap_kid {
+            self.push_active_remap_step(target);
+            return;
+        }
+        let mut a = self.active_remap_kid;
+        let mut b = target;
+        let mut down: smallvec::SmallVec<[u32; 16]> = smallvec::SmallVec::new();
+        while self.ctx_remap_nodes[a as usize].depth > self.ctx_remap_nodes[b as usize].depth {
+            self.pop_active_remap_step();
+            a = self.active_remap_kid;
+        }
+        while self.ctx_remap_nodes[b as usize].depth > self.ctx_remap_nodes[a as usize].depth {
+            down.push(b);
+            b = self.ctx_remap_nodes[b as usize].parent;
+        }
+        while a != b {
+            self.pop_active_remap_step();
+            a = self.active_remap_kid;
+            down.push(b);
+            b = self.ctx_remap_nodes[b as usize].parent;
+        }
+        for nid in down.into_iter().rev() {
+            self.push_active_remap_step(nid);
+        }
+    }
+
     pub(crate) fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
         if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
             return e;
         }
         let alias_ver = self.st.fvar_alias_ver;
-        let (key_id, lower_bound) = if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&ctx.0) && ver == alias_ver {
+        let (key_id, lower_bound) = if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&ctx.0)
+            && self.ctx_remap_still_valid(ver, alias_ver, self.ctx_nodes[ctx.0 as usize].root_bloom)
+        {
+            if ver != alias_ver {
+                self.ctx_remap_ids.insert(ctx.0, (alias_ver, kid, lo));
+            }
             (kid, lo)
         } else {
-            let mut suffix_nodes: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::new();
-            let mut suffix_aliased: smallvec::SmallVec<[(u32, u32); 4]> = smallvec::SmallVec::new();
-            let mut first_aliased_idx: Option<usize> = None;
+            let mut suffix_nodes: smallvec::SmallVec<[u32; 16]> = smallvec::SmallVec::new();
             let mut c = ctx;
-            let (base_kid, base_lo) = loop {
+            let (mut kid, mut lo) = loop {
                 if c.0 == 0 {
                     break (0u32, u32::MAX);
                 }
-                if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&c.0) && ver == alias_ver {
+                if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&c.0)
+                    && self.ctx_remap_still_valid(ver, alias_ver, self.ctx_nodes[c.0 as usize].root_bloom)
+                {
+                    if ver != alias_ver {
+                        self.ctx_remap_ids.insert(c.0, (alias_ver, kid, lo));
+                    }
                     break (kid, lo);
                 }
-                let node = self.ctx_nodes[c.0 as usize];
-                let root = self.st.fvar_root(node.fvar);
-                if self.st.aliased_roots.contains_key(&root) {
-                    if first_aliased_idx.is_none() {
-                        first_aliased_idx = Some(suffix_nodes.len());
-                    }
-                    suffix_aliased.push((root, node.fvar));
-                }
                 suffix_nodes.push(c.0);
-                c = node.prev;
+                c = self.ctx_nodes[c.0 as usize].prev;
             };
-            if suffix_aliased.is_empty() {
-                for cid in suffix_nodes {
-                    self.ctx_remap_ids.insert(cid, (alias_ver, base_kid, base_lo));
+            for &cid in suffix_nodes.iter().rev() {
+                let node = self.ctx_nodes[cid as usize];
+                let root = self.st.fvar_root(node.fvar);
+                if let Some(&rlo) = self.st.aliased_roots.get(&root) {
+                    lo = lo.min(rlo);
+                    kid = self.step_remap_kid(kid, root, node.fvar);
                 }
-                (base_kid, base_lo)
-            } else {
-                let mut locals = if base_kid != 0 {
-                    self.ctx_remap_locals[(base_kid - 1) as usize].clone()
-                } else {
-                    FxHashMap::default()
-                };
-                for &(root, fvar) in suffix_aliased.iter().rev() {
-                    locals.insert(root, fvar);
-                }
-                let mut lo = base_lo;
-                for &(root, _) in &suffix_aliased {
-                    if let Some(&rlo) = self.st.aliased_roots.get(&root) {
-                        lo = lo.min(rlo);
-                    }
-                }
-                let mut pairs: Vec<(u32, u32)> = locals.iter().map(|(&r, &f)| (r, f)).collect();
-                pairs.sort_unstable_by_key(|&(r, _)| r);
-                let kid = if let Some(&existing) = self.ctx_remap_keys.get(&pairs) {
-                    existing
-                } else {
-                    let next_id = self.ctx_remap_locals.len() as u32 + 1;
-                    self.ctx_remap_locals.push(locals);
-                    self.ctx_remap_keys.insert(pairs, next_id);
-                    next_id
-                };
-                let cache_upto = first_aliased_idx.unwrap_or(0);
-                for &cid in &suffix_nodes[..=cache_upto] {
-                    self.ctx_remap_ids.insert(cid, (alias_ver, kid, lo));
-                }
-                (kid, lo)
+                self.ctx_remap_ids.insert(cid, (alias_ver, kid, lo));
             }
+            (kid, lo)
         };
         if key_id == 0 || e.0 < lower_bound {
             return e;
@@ -2837,14 +2936,14 @@ impl Meta {
             return result;
         }
         // A new declaration for an existing FVarId extends the alias map without changing earlier contexts or terms.
-        let locals = &self.ctx_remap_locals[(key_id - 1) as usize];
+        self.sync_active_remap(key_id);
         let cache = self.ctx_remaps.get_or_insert_with(|| self.st.pool.take());
-        self.st.remap_fvars_in(e, locals, key_id, lower_bound, cache)
+        self.st.remap_fvars_in(e, &self.active_remap_locals, key_id, lower_bound, cache)
     }
 
     /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
     /// including its membership in the metavariable's local instances.
-    fn instantiate_lctx_mvars(&mut self, ctx: Ctx) -> (Ctx, FxHashMap<u32, u32>) {
+    fn instantiate_lctx_mvars(&mut self, ctx: Ctx) -> (Ctx, FxHashMap<u32, u32>, u32) {
         self.map_lctx_suffix(ctx, Ctx(0), |me, prefix, ty, val| {
             (me.instantiate_mvars_in(prefix, ty), val.map(|v| me.instantiate_mvars_in(prefix, v)))
         })
@@ -2871,7 +2970,7 @@ impl Meta {
     fn map_lctx_suffix(
         &mut self, ctx: Ctx, base: Ctx,
         mut f: impl FnMut(&mut Self, Ctx, Expr, Option<Expr>) -> (Expr, Option<Expr>),
-    ) -> (Ctx, FxHashMap<u32, u32>) {
+    ) -> (Ctx, FxHashMap<u32, u32>, u32) {
         let mut nodes = Vec::with_capacity((self.ctx_len(ctx) - self.ctx_len(base)) as usize);
         let mut prefix = ctx;
         while prefix != base {
@@ -2879,12 +2978,21 @@ impl Meta {
             prefix = self.ctx_nodes[prefix.0 as usize].prev;
         }
         let mut changed = FxHashMap::default();
+        let mut changed_lo = u32::MAX;
+        let mut remap_ver = 0u32;
+        let mut cache: Option<Box<crate::env::TCache>> = None;
         for original in nodes.into_iter().rev() {
             let node = self.ctx_nodes[original.0 as usize];
             let decl = self.fvars[node.fvar as usize].clone();
             let (ty, val) = f(self, prefix, decl.ty, decl.val);
-            let ty = self.st.remap_fvars(ty, &changed);
-            let val = val.map(|v| self.st.remap_fvars(v, &changed));
+            let (ty, val) = if changed.is_empty() {
+                (ty, val)
+            } else {
+                let c = cache.get_or_insert_with(|| self.st.pool.take());
+                let ty = self.st.remap_fvars_in(ty, &changed, remap_ver, changed_lo, c);
+                let val = val.map(|v| self.st.remap_fvars_in(v, &changed, remap_ver, changed_lo, c));
+                (ty, val)
+            };
             if prefix == node.prev && ty == decl.ty && val == decl.val {
                 prefix = original;
                 continue;
@@ -2894,23 +3002,35 @@ impl Meta {
                 prefix = self.push_named_bi(prefix, node.fvar, node.name, bi);
             } else {
                 let local = self.fvars.len() as u32;
+                let root = self.st.fvar_root(node.fvar);
                 self.fvars.push(FVarDecl { name: node.name, ty, val, bi, ..decl });
+                self.record_fvar_alias(local, root);
                 prefix = self.push_node(prefix, local);
                 self.fvars[local as usize].home = prefix;
-                let root = self.st.fvar_root(node.fvar);
-                self.st.add_fvar_alias(local, root);
+                changed_lo = changed_lo.min(self.st.fvar_lower_bound(root));
                 changed.insert(root, local);
+                remap_ver = remap_ver.wrapping_add(1);
             }
         }
-        (prefix, changed)
+        if let Some(c) = cache {
+            self.st.pool.give(c);
+        }
+        (prefix, changed, changed_lo)
     }
 
     pub fn instantiate_mvar_decl_mvars(&mut self, m: u32) {
         let mty = self.mvar_ty(m);
         let d = self.mdecl(m).clone();
-        let (ctx, changes) = self.instantiate_lctx_mvars(d.lctx);
+        let (ctx, changes, changes_lo) = self.instantiate_lctx_mvars(d.lctx);
         let ty = self.instantiate_mvars_in(ctx, mty);
-        let ty = self.st.remap_fvars(ty, &changes);
+        let ty = if changes.is_empty() || ty.0 < changes_lo || !self.st.has_fvar(ty) {
+            ty
+        } else {
+            let mut cache = self.st.pool.take();
+            let res = self.st.remap_fvars_in(ty, &changes, 0, changes_lo, &mut cache);
+            self.st.pool.give(cache);
+            res
+        };
         if ctx != d.lctx || ty != d.ty {
             self.redeclare_mvar(m, ty, ctx, d.kind, d.depth, d.user_name);
         }
