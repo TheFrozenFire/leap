@@ -9628,13 +9628,7 @@ private theorem replayQuotNameFixed (q : Model.QuotKind) : Model.quotName q ∈ 
   cases q <;> decide
 
 set_option maxHeartbeats 3200000 in
-/-- Reader helper R9 (`parse.artifact.replay`, `artifact/mod.rs:503-537`): semantic decoder on `.Ok`
-for the post-manifest wire suffix of a writer-shaped section `σ` inside an open module view for `M`
-(taking `OpenImportInv k₀ k M` established by `import_open_module_artifact_sim`, valid on both
-session and root importers): establishes `RefsInstalled`, `Realized`, non-copy of `fixedNames`,
-exact row denotations (`DenotesRow`) and converse row-origin frame for every installed row of `new`,
-and declaration/address alignment for `register_installed`. -/
-theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat}
+private theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rd : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {prov : parse.artifact.manifest.Provenance}
     {arows : parse.artifact.arena.Rows}
@@ -9673,7 +9667,10 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
       addrs.val.length = arows.declarations.val.length ∧
       (∀ i h, arows.declarations.val[i]? = some h →
         DenotesName s' h (ν i) ∧ (rows' h).isSome) ∧
-      ReplayIdentityMatches s' rows' arows.declarations.val σ ν (Model.depRowOf k σ) := by
+      ReplayIdentityMatches s' rows' arows.declarations.val σ ν (Model.depRowOf k σ) ∧
+      (∀ h ∈ arows.names.val, h.val < arenaLen s'.env.names) ∧
+      (∀ h ∈ arows.declarations.val, h.val < arenaLen s'.env.names) ∧
+      LocalUniversesOK s'.t.u.levels arows := by
   obtain ⟨call⟩ := replay_binds hcall
   obtain ⟨manifest, parsedManifest, sameName, _, direct⟩ := hpre
   obtain ⟨records, decodedRecords, decodedSection⟩ := Option.bind_eq_some_iff.mp henc
@@ -10018,7 +10015,7 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
   refine ⟨growToTerms.trans finishGrow, ν, new, post, hpFinish, oldRows, freshRows, installed,
     ⟨refBounds, ?_, fresh, fixed, suffix, layout, ?_, fun _ h => replayWireEntries_flags h,
       replayQuotientsUnique hinv layout layoutRows uniqueNames fresh canonical owned⟩,
-    ?_, ?_, by rw [layout, rowsLength]; simp [Model.ASection.inst], ?_, ?_, ?_, ?_⟩
+    ?_, ?_, by rw [layout, rowsLength]; simp [Model.ASection.inst], ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro i j ib jb same
     exact injective i j (by rwa [← rowsLength, declsTerms] at ib) (by rwa [← rowsLength, declsTerms] at jb) same
   · have eq := congrArg (List.map List.length) groupLayout
@@ -10055,6 +10052,72 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
       ⟨namesDenote, levelsDenote, denTerms, declsDenote,
         fun slot ir i h found read => (depNames slot ir i h found read).mono growTerms⟩
     exact ⟨h, _, named, read, row, (ctx.mono finishGrow).rowIdentity fields decoded⟩
+
+  · have length := arenaLen_le_of_extends hpTerms.keys.keys.tables.1 hpFinish.keys.keys.tables.1
+      finishGrow.2.2.2.2.1
+    exact fun h mem => (nameHandles h mem).trans_le length
+  · have length := arenaLen_le_of_extends hpTerms.keys.keys.tables.1 hpFinish.keys.keys.tables.1
+      finishGrow.2.2.2.2.1
+    exact fun h mem => (declHandles h mem).trans_le length
+  · rcases localDirU with ⟨len, keys⟩
+    refine ⟨by rw [levelsTerms, flagsTerms]; exact len, ?_⟩
+    intro i key flag found flagged
+    rw [levelsTerms] at found
+    rw [flagsTerms] at flagged
+    exact (keys i key flag found flagged).mono (growTerms.trans finishGrow).2.2.2.1
+      hpDir.terms.phys.levels hpFinish.terms.phys.levels
+
+/-- Reader helper R9 (`parse.artifact.replay`, `artifact/mod.rs:503-537`): semantic decoder on `.Ok`
+for the post-manifest wire suffix of a writer-shaped section `σ` inside an open module view for `M`
+(taking `OpenImportInv k₀ k M` established by `import_open_module_artifact_sim`, valid on both
+session and root importers): establishes `RefsInstalled`, `Realized`, non-copy of `fixedNames`,
+exact row denotations (`DenotesRow`) and converse row-origin frame for every installed row of `new`,
+and declaration/address alignment for `register_installed`. -/
+theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rd : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
+    {prov : parse.artifact.manifest.Provenance}
+    {arows : parse.artifact.arena.Rows}
+    {addrs : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
+    {σ : Model.ASection} {manifestPrefix : List UInt8}
+    (hrep : RepM s k g ctr) (hinv : OpenImportInv k₀ k M)
+    (hidx : UInt32.ofNat rawMod.index.val = M.index)
+    (hname : strToUTF8? rawMod.«name» = some M.name)
+    (htool : digestOfArray rawMod.toolchain = M.toolchain)
+    (henc : Model.Encodes σ (manifestPrefix ++ bytesOfU8List rd.remaining.val))
+    (hpre : ∃ hd,
+      ModuleWire.readManifestPrefix (manifestPrefix ++ bytesOfU8List rd.remaining.val) =
+        some (hd, bytesOfU8List rd.remaining.val) ∧
+      hd.name = M.name ∧ hd.toolchain = M.toolchain ∧
+      List.Forall₂
+        (fun imp pair =>
+          ∃ art, k.artifactOf imp.1 = some art ∧
+            art.name = pair.1 ∧ art.hash = pair.2 ∧ art.hash = imp.2 ∧
+            art.toolchain = M.toolchain)
+        M.imports hd.direct)
+    (hprov : provenanceOfRaw prov = σ.provenance)
+    (hcall : parse.artifact.replay s rd rawMod prov = .ok (.Ok (arows, addrs), s')) :
+    ArenasExtend s s' ∧
+    ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (rows' : U32 → Option env.Decl),
+      RepPacked s' rows' ∧
+      (∀ h raw, g.rows h = some raw → rows' h = some raw) ∧
+      (∀ h raw, rows' h = some raw → g.rows h = some raw ∨ h ∈ arows.declarations.val) ∧
+      Model.RefsInstalled k M σ ∧ Model.Realized k M σ ν new ∧
+      (∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
+      (∀ e ∈ new, ∀ r ∈ e.rows,
+        ∃ h d, DenotesName s' h r.name ∧ rows' h = some d ∧ DenotesRow s' d r) ∧
+      arows.declarations.val.length = (new.flatMap (·.wireRows)).length ∧
+      (∃ recs, ModuleWire.decodeSection (manifestPrefix ++ bytesOfU8List rd.remaining.val) = some recs ∧
+        ∀ b blk, recs.directory[b]? = some blk →
+          BlockAddressesAt addrs.val ((recs.directory.take b).map (·.members.length)).sum blk) ∧
+      addrs.val.length = arows.declarations.val.length ∧
+      (∀ i h, arows.declarations.val[i]? = some h →
+        DenotesName s' h (ν i) ∧ (rows' h).isSome) ∧
+      ReplayIdentityMatches s' rows' arows.declarations.val σ ν (Model.depRowOf k σ) := by
+  obtain ⟨grow, ν, rows, after, packed, kept, added, refs, realized, copies, denotes,
+      count, addresses, lengthEq, handles, identities, _, _, _⟩ :=
+    import_replay_sim_with_tables hrep hinv hidx hname htool henc hpre hprov hcall
+  exact ⟨grow, ν, rows, after, packed, kept, added, refs, realized, copies, denotes,
+    count, addresses, lengthEq, handles, identities⟩
 
 
 end
@@ -11828,6 +11891,229 @@ theorem import_open_module_artifact_sim
         if k'.failed then RepMFailed s' k' g' ctr' else RepM s' k' g' ctr') := by
   sorry
 
+section
+open Leap.Host.PureRun
+open Layered.Check.ModuleCodec
+
+/-- The successful host run visits the same states used by the reader and
+publication simulations, with each effectful call retaining its reply slice. -/
+private structure ImportSuccessRun
+    (input output : parse.Input) (arg : parse.artifact.Module)
+    (bytes : Slice U8) (hash : Array U8 32#usize)
+    (provenance : parse.artifact.manifest.Provenance)
+    (iid : InputId) (rs : ReplyState) : Type where
+  imports : parse.artifact.ResolvedImports
+  start : parse.artifact.wire.Reader
+  payload : parse.artifact.wire.Reader
+  checkpoint : parse.artifact.ModuleCheckpoint
+  opened : parse.Input
+  replayed : parse.Input
+  closed : parse.Input
+  rows : parse.artifact.arena.Rows
+  addresses : alloc.vec.Vec (Array U8 32#usize × U32)
+  packed : parse.artifact.InstalledRows
+  ownedName : alloc.sync.Arc Str
+  registry : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)
+  usedResolve : Cursor pureSignature
+  restResolve : Cursor pureSignature
+  usedOpen : Cursor pureSignature
+  restOpen : Cursor pureSignature
+  usedReplay : Cursor pureSignature
+  restReplay : Cursor pureSignature
+  usedClose : Cursor pureSignature
+  restClose : Cursor pureSignature
+  usedPack : Cursor pureSignature
+  restPack : Cursor pureSignature
+  usedInsert : Cursor pureSignature
+  restInsert : Cursor pureSignature
+  usedPublish : Cursor pureSignature
+  restPublish : Cursor pureSignature
+  openStart : ReplyState
+  openReplies : ReplyState
+  hashResult : parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher.hash () bytes = .ok hash
+  resolve : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Module.resolve_imports arg input)
+    usedResolve restResolve (.Ok imports)
+  resolveReplies : SimpleReplies pureSessionProgram.closures (some iid) rs usedResolve openStart
+  initReader : parse.artifact.wire.Reader.new bytes = .ok start
+  manifest : parse.artifact.manifest.read start arg imports.modules.deref = .ok (.Ok provenance, payload)
+  openModule : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact input arg imports)
+    usedOpen restOpen (.Ok checkpoint, opened)
+  openLegal : SimpleReplies pureSessionProgram.closures (some iid) openStart usedOpen openReplies
+  replay : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.replay opened payload arg provenance)
+    usedReplay restReplay (.Ok (rows, addresses), replayed)
+  replayLegal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures (some iid)) usedReplay
+  closeModule : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint replayed checkpoint.module)
+    usedClose restClose (.Ok (), closed)
+  closeStart : ReplyState
+  closeEnd : ReplyState
+  closeLegal : SimpleReplies pureSessionProgram.closures (some iid) closeStart usedClose closeEnd
+  pack : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.InstalledRows.from_owned closed rows addresses.deref)
+    usedPack restPack packed
+  packLegal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures (some iid)) usedPack
+  ownName : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from arg.name = .ok ownedName
+  insert : BodyRun
+    (Leap.Host.Twin.Body.Kernel.storage.Map.insert.i4233408301.LeapRefinement.Host.Twin.Bodies.L006_3
+      closed.views.artifacts arg.index
+      (alloc.sync.Arc.new ⟨ownedName, hash, arg.toolchain, provenance, imports.direct, packed⟩))
+    usedInsert restInsert registry
+  insertLegal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures (some iid)) usedInsert
+  publish : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint
+    { closed with views := { closed.views with artifacts := registry } } checkpoint.publication)
+    usedPublish restPublish (.Ok (), output)
+  publishStart : ReplyState
+  publishEnd : ReplyState
+  publishLegal : SimpleReplies pureSessionProgram.closures (some iid) publishStart usedPublish publishEnd
+
+private theorem import_success_run
+    {s out : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {hash : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    {iid : InputId} {rs rs' : ReplyState} {used rest : Cursor pureSignature}
+    (replies : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (ran : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s arg bytes hash) used rest (.Ok tag, out)) :
+    Nonempty (ImportSuccessRun s out arg bytes hash tag iid rs) := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact.eq_body,
+    Leap.Host.Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body] at ran
+  obtain ⟨actual, hashAt, hashing⟩ := BodyRun.lift_bind ran
+  obtain ⟨marked, compared, checked⟩ := BodyRun.lift_bind hashing
+  by_cases differs : marked = true
+  · rw [dite_eq_left differs] at checked
+    obtain ⟨e, _, result⟩ := Leap.Refinement.Fixpoint.bind_eq_ok (BodyRun.lift checked).1
+    cases (Prod.mk.inj (Result.ok_injective result)).1
+  · rw [dite_eq_right differs] at checked
+    rw [u8_array_ne] at compared
+    have hashMatches : actual = hash := of_not_not (by
+      intro mismatch
+      rw [decide_eq_true mismatch] at compared
+      exact differs (Result.ok_injective compared).symm)
+    have hashResult := hashMatches ▸ hashAt
+    obtain ⟨rResolve, resolveUsed, afterResolve, rfl, resolved, ran⟩ := BodyRun.bind checked
+    obtain ⟨resolvedState, resolveReplies, replies⟩ := SimpleReplies.split replies
+    cases rResolve with
+    | Err _ =>
+      cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift ran).1)).1
+    | Ok imports =>
+      obtain ⟨start, reader, ran⟩ := BodyRun.lift_bind ran
+      obtain ⟨⟨rManifest, payload⟩, manifest, ran⟩ := BodyRun.lift_bind ran
+      cases rManifest with
+      | Err _ => cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift ran).1)).1
+      | Ok prov =>
+        obtain ⟨⟨rOpen, opened⟩, openUsed, afterOpen, rfl, opening, ran⟩ := BodyRun.bind ran
+        obtain ⟨openState, openReplies, replies⟩ := SimpleReplies.split replies
+        cases rOpen with
+        | Err _ => cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift ran).1)).1
+        | Ok checkpoint =>
+          obtain ⟨⟨rReplay, replayed⟩, replayUsed, afterReplay, rfl, replay, ran⟩ := BodyRun.bind ran
+          obtain ⟨replayState, replayReplies, replies⟩ := SimpleReplies.split replies
+          cases rReplay with
+          | Err _ =>
+            obtain ⟨⟨rRollback, _⟩, _, _, _, _, finish⟩ := BodyRun.bind ran
+            cases rRollback <;> cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).1
+          | Ok payloadRows =>
+            obtain ⟨rows, addresses⟩ := payloadRows
+            obtain ⟨⟨rClose, closed⟩, closeUsed, afterClose, rfl, close, ran⟩ := BodyRun.bind ran
+            obtain ⟨closeState, closeReplies, replies⟩ := SimpleReplies.split replies
+            cases rClose with
+            | Err _ =>
+              obtain ⟨⟨rRollback, _⟩, _, _, _, _, finish⟩ := BodyRun.bind ran
+              cases rRollback <;> cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).1
+            | Ok done =>
+              cases done
+              obtain ⟨packed, packUsed, afterPack, rfl, pack, ran⟩ := BodyRun.bind ran
+              obtain ⟨packState, packReplies, replies⟩ := SimpleReplies.split replies
+              obtain ⟨ownedName, madeName, ran⟩ := BodyRun.lift_bind ran
+              obtain ⟨witness, arc, ran⟩ := BodyRun.lift_bind ran
+              simp only [lift, Result.ok.injEq] at arc
+              subst witness
+              obtain ⟨registry, insertUsed, afterInsert, rfl, insert, ran⟩ := BodyRun.bind ran
+              obtain ⟨insertState, insertReplies, replies⟩ := SimpleReplies.split replies
+              obtain ⟨⟨rPublish, published⟩, publish, ran⟩ := BodyRun.bind_lift ran
+              cases rPublish with
+              | Err _ => cases (Prod.mk.inj (Result.ok_injective ran)).1
+              | Ok u =>
+                cases u
+                have eq := Prod.mk.inj (Result.ok_injective ran)
+                have sameOutput : published = out := eq.2
+                subst published
+                cases core.result.Result.Ok.inj eq.1
+                exact ⟨{
+                  imports := imports, start := start, payload := payload, checkpoint := checkpoint
+                  opened := opened, replayed := replayed, closed := closed, rows := rows, addresses := addresses
+                  packed := packed, ownedName := ownedName, registry := registry
+                  usedResolve := resolveUsed, restResolve := _, usedOpen := openUsed, restOpen := _
+                  usedReplay := replayUsed, restReplay := _, usedClose := closeUsed, restClose := _
+                  usedPack := packUsed, restPack := _, usedInsert := insertUsed, restInsert := _
+                  usedPublish := afterInsert, restPublish := rest, openStart := resolvedState, openReplies := openState
+                  hashResult := hashResult, resolve := resolved, resolveReplies := resolveReplies
+                  initReader := reader, manifest := manifest, openModule := opening
+                  openLegal := openReplies
+                  replay := replay, replayLegal := SimpleReplies.allLegal replayReplies, closeModule := close
+                  closeStart := replayState, closeEnd := closeState, closeLegal := closeReplies
+                  pack := pack, packLegal := SimpleReplies.allLegal packReplies, ownName := madeName
+                  insert := insert, insertLegal := SimpleReplies.allLegal insertReplies, publish := publish
+                  publishStart := insertState, publishEnd := rs', publishLegal := replies }⟩
+end
+
+
+private theorem open_module_artifact_ok_guards
+    {s s' : parse.Input} {rawMod : parse.artifact.Module} {imports : parse.artifact.ResolvedImports}
+    {mcp : parse.artifact.ModuleCheckpoint} {q rest : Cursor pureSignature}
+    (hrun : (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact
+      s rawMod imports).eval
+      (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact
+      s rawMod imports).entry q = .ok ((.Ok mcp, s'), rest)) :
+    s.transaction_failed = false ∧
+    s.views.current = none ∧
+    parse.views.Input.has_unowned_declarations s = .ok false := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact.eq_body] at hrun
+  obtain ⟨r0, hr0, h1⟩ := Leap.Host.PureRun.body_bind_lift_ok hrun
+  cases r0 with
+  | Err e =>
+    obtain ⟨hv, _⟩ := Leap.Host.PureRun.body_lift_ok h1
+    cases (Prod.mk.inj (Result.ok_injective hv)).1
+  | Ok _ =>
+    have hnf : s.transaction_failed = false := by
+      unfold parse.transaction.Input.transaction_ready at hr0
+      cases htf : s.transaction_failed
+      · rfl
+      · simp [htf] at hr0
+        obtain ⟨_, _, hr0⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr0
+        cases Result.ok_injective hr0
+    obtain ⟨bIn, hbIn, h2⟩ := Leap.Host.PureRun.body_bind_lift_ok h1
+    by_cases hbt : bIn = true
+    · subst hbt
+      rw [dite_eq_left rfl] at h2
+      obtain ⟨hv, _⟩ := Leap.Host.PureRun.body_lift_ok h2
+      obtain ⟨_, _, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+      cases (Prod.mk.inj (Result.ok_injective hv)).1
+    · have hbInF : bIn = false := Bool.eq_false_iff.mpr hbt
+      subst hbInF
+      rw [dite_eq_right hbt] at h2
+      have hcur : s.views.current = none := by
+        unfold parse.views.Input.in_module at hbIn
+        cases hc : s.views.current
+        · rfl
+        · simp [hc, core.option.Option.is_some] at hbIn
+      obtain ⟨oNat, _, _, h3⟩ := Leap.Host.PureRun.body_bind_ok h2
+      obtain ⟨bNe, _, h4⟩ := Leap.Host.PureRun.body_bind_lift_ok h3
+      by_cases hbNeT : bNe = true
+      · subst hbNeT
+        rw [dite_eq_left rfl] at h4
+        obtain ⟨hv, _⟩ := Leap.Host.PureRun.body_lift_ok h4
+        obtain ⟨_, _, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+        cases (Prod.mk.inj (Result.ok_injective hv)).1
+      · rw [dite_eq_right hbNeT] at h4
+        obtain ⟨bUn, hbUn, h5⟩ := Leap.Host.PureRun.body_bind_lift_ok h4
+        by_cases hbUnT : bUn = true
+        · subst hbUnT
+          rw [dite_eq_left rfl] at h5
+          obtain ⟨hv, _⟩ := Leap.Host.PureRun.body_lift_ok h5
+          obtain ⟨_, _, hv⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hv
+          cases (Prod.mk.inj (Result.ok_injective hv)).1
+        · have hbUnF : bUn = false := Bool.eq_false_iff.mpr hbUnT
+          subst hbUnF
+          exact ⟨hnf, hcur, hbUn⟩
+
 /-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): simulates the generated
 `import_module_artifact` body over `BodyRun` and `SimpleReplies` (BLAKE3 hash check, manifest read,
 `open_module_artifact`, `replay`, and inner/outer `commit_artifact_checkpoint`), establishing
@@ -11870,6 +12156,119 @@ theorem import_realizes
                 M.imports.map Prod.fst, Model.rowNamesOf installed⟩) :: k.artifacts }
           g' ctr) := by
   sorry
+
+/-- The decoded reader rows determine the renamed writer entries and their
+declaration identities and reserved-name safety. -/
+private theorem certified_import_entries
+    {k kW : Model.KM} {M MW : Model.ModuleArg} {σ : Model.ASection}
+    {ν : Nat → Model.Name} {decoded : List Model.MEntry}
+    {secOfHash : Model.Digest → Option Model.ASection} {bytes : List UInt8} {hash : Model.Digest}
+    (hinv : Model.KM.Inv k) (hinvW : Model.KM.Inv kW)
+    (hquot : QuotEqNameM6 k) (hquotW : QuotEqNameM6 kW) (notRootW : kW.isRoot = false)
+    (cert : Model.ArtifactsCertified secOfHash k) (certW : Model.ArtifactsCertified secOfHash kW)
+    (checkedW : ∀ e ∈ kW.entries, e.owner = some MW.index → e.checked = true)
+    (closureW : ∀ o, o ∈ Model.closureOfAt kW MW.index ↔ o ∈ Model.closureOf kW MW)
+    (sectionW : Model.SectionOf kW MW σ)
+    (healthy : k.failed = false) (inactive : k.view = none) (owned : Model.NoUnowned k)
+    (flushed : k.toK.FlushOK)
+    (hashAt : blake3M6 bytes = hash) (encoding : Model.Encodes σ bytes)
+    (refs : Model.RefsInstalled k.flushed M σ) (realized : Model.Realized k.flushed M σ ν decoded)
+    (noncopy : ∀ e ∈ decoded, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) :
+    ∃ φ : Model.Renaming,
+      let installed := (kW.entries.filter (·.owner == some MW.index)).map
+        (Model.MEntry.renameForImport φ M.index)
+      let after : Model.KM :=
+        { k.flushed with
+          entries := k.flushed.entries ++ installed
+          artifacts := (M.index, k.flushed.entries.length + installed.length,
+            ⟨M.name, hash, M.toolchain, σ.provenance, M.imports.map Prod.fst,
+              Model.rowNamesOf installed⟩) :: k.artifacts }
+      Model.Realized k.flushed M σ ν installed ∧
+      σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed ∧
+      (∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
+        r.unsafeFlag = false ∧ r.partialFlag = false) ∧
+      QuotEqNameM6 after ∧ Model.KM.Step blake3M6 k (.importModule M bytes hash) .ok after := by
+  have invFlushed := Model.KM.inv_flushed hinv flushed
+  have certFlushed := cert.of_flushed
+  obtain ⟨bijection, _, readback, parents⟩ :=
+    Model.deps_correspond hinvW invFlushed certW certFlushed sectionW refs realized
+  obtain ⟨φ, extending, _⟩ := Model.renaming_of_partial bijection parents
+  have wire := (readback φ extending).2
+  have installed := Model.import_realized_transfer sectionW realized wire
+  have identities := Model.import_identities_agree hinvW invFlushed certW certFlushed sectionW refs extending
+  have safe := Model.import_reserved_safe (M_W := MW) (M_R := M) (φ := φ) hinvW
+  have copies := Model.import_noncopy_transfer (M_R := M) wire noncopy
+  have valid := Model.import_entries_valid hinvW hinv certW cert checkedW closureW sectionW refs realized extending
+  refine ⟨φ, installed, identities, safe, ?_,
+    .importModule healthy inactive owned flushed hashAt encoding refs installed copies valid⟩
+  intro e member row rowMem kind family eqName quot
+  rcases List.mem_append.mp member with old | new
+  · obtain ⟨e₀, e₀Mem, rfl⟩ := List.mem_map.mp old
+    exact hquot e₀ e₀Mem row rowMem kind family eqName quot
+  · obtain ⟨eW, memberW, rfl⟩ := List.mem_map.mp new
+    obtain ⟨rowW, rowMemW, rfl⟩ := List.mem_map.mp rowMem
+    cases kindW : rowW.kind <;>
+      simp only [Model.Row.rename, Model.Kind.rename, kindW, Model.Kind.quotient.injEq] at quot <;>
+      try contradiction
+    case quotient kind₀ fam₀ eq₀ =>
+      obtain ⟨rfl, rfl, rfl⟩ := quot
+      have validW := hquotW eW (List.mem_filter.mp memberW).1 rowW rowMemW kind₀ fam₀ eq₀ kindW
+      simp only [notRootW, Bool.false_eq_true, ↓reduceIte] at validW
+      obtain ⟨rfl, rfl⟩ := validW
+      have quotFixed := φ.fixed `Quot (by simp [Model.fixedNames])
+      have eqFixed := φ.fixed `Eq (by simp [Model.fixedNames])
+      cases k.isRoot <;> simp [Model.KM.flushed, quotFixed, eqFixed, IsEqName]
+
+
+private theorem import_refused_before_or_opened
+    {s s' : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {hash : Array U8 32#usize}
+    {err : error_ast.Error error.Diagnostic}
+    {iid : InputId} {rs rs' : ReplyState} {used rest : Cursor pureSignature}
+    (replies : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (ran : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact s arg bytes hash)
+      used rest (.Err err, s')) :
+    s' = s ∨ ∃ imports start payload prov resolvedUsed resolvedRest openStart,
+      s.transaction_failed = false ∧
+      BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Module.resolve_imports arg s)
+        resolvedUsed resolvedRest (.Ok imports) ∧
+      SimpleReplies pureSessionProgram.closures (some iid) rs resolvedUsed openStart ∧
+      parse.artifact.wire.Reader.new bytes = .ok start ∧
+      parse.artifact.manifest.read start arg imports.modules.deref = .ok (.Ok prov, payload) := by
+  rw [Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact.eq_body,
+    Leap.Host.Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body] at ran
+  obtain ⟨actual, hashAt, hashing⟩ := BodyRun.lift_bind ran
+  obtain ⟨marked, compared, checked⟩ := BodyRun.lift_bind hashing
+  by_cases differs : marked = true
+  · rw [dite_eq_left differs] at checked
+    obtain ⟨e, _, result⟩ := Leap.Refinement.Fixpoint.bind_eq_ok (BodyRun.lift checked).1
+    exact .inl (Prod.mk.inj (Result.ok_injective result)).2.symm
+  · rw [dite_eq_right differs] at checked
+    obtain ⟨rResolve, resolveUsed, afterResolve, rfl, resolved, ran⟩ := BodyRun.bind checked
+    obtain ⟨resolvedState, resolveReplies, replies⟩ := SimpleReplies.split replies
+    cases rResolve with
+    | Err _ =>
+      exact .inl (Prod.mk.inj (Result.ok_injective (BodyRun.lift ran).1)).2.symm
+    | Ok imports =>
+      obtain ⟨start, reader, ran⟩ := BodyRun.lift_bind ran
+      obtain ⟨⟨rManifest, payload⟩, manifest, ran⟩ := BodyRun.lift_bind ran
+      cases rManifest with
+      | Err _ => exact .inl (Prod.mk.inj (Result.ok_injective (BodyRun.lift ran).1)).2.symm
+      | Ok prov =>
+        cases failed : s.transaction_failed
+        · exact .inr ⟨imports, start, payload, prov, resolveUsed, _, resolvedState, rfl,
+            resolved, resolveReplies, reader, manifest⟩
+        · obtain ⟨⟨opened, state⟩, _, _, _, opening, finish⟩ := BodyRun.bind ran
+          rw [Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact.eq_body] at opening
+          obtain ⟨ready, guardRun, opening⟩ := BodyRun.lift_bind opening
+          have wasRefused : ∃ e, ready = .Err e := by
+            unfold parse.transaction.Input.transaction_ready at guardRun
+            simp only [failed, ↓reduceIte] at guardRun
+            obtain ⟨e, _, result⟩ := Leap.Refinement.Fixpoint.bind_eq_ok guardRun
+            exact ⟨e, (Result.ok_injective result).symm⟩
+          obtain ⟨e, rfl⟩ := wasRefused
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (BodyRun.lift opening).1)
+          exact .inl (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).2.symm
 
 /-- Full `import_module_artifact` simulation over `BodyRun` and `SimpleReplies`, combining
 `import_realizes` (R) with the DAG writer's certified `SectionOf kW MW σ` and
@@ -11921,6 +12320,33 @@ theorem import_module_artifact_sim
         Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
           .err k' ∧
         if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr) := by
-  sorry
+  constructor
+  · intro prov kW MW σ returned invW notRootW quotW certW checkedW closureW sectionW
+      hash encoding _certified
+    subst r
+    obtain ⟨observed⟩ := import_success_run hq hrun
+    obtain ⟨ready, current, noUnowned⟩ := open_module_artifact_ok_guards observed.openModule
+    have healthy : k.failed = false := by
+      cases failed : k.failed
+      · rfl
+      · simp only [failed, ↓reduceIte] at hrep
+        rw [hrep.failed.1] at ready
+        cases ready
+    simp only [healthy, Bool.false_eq_true, ↓reduceIte] at hrep
+    have inactive := hrep.views.viewMatch.1.mp current
+    have owned := hrep.views.ownersMatch.1.mp noUnowned
+    obtain ⟨ν, decoded, postGhost, _, flushed, refs, realized, noncopy, growth, marks, publish⟩ :=
+      import_realizes hrep hinv hmod hctr hq hash encoding hrun
+    obtain ⟨φ, installed, identities, safe, quot, step⟩ :=
+      certified_import_entries hinv invW hquot quotW notRootW hcertR certW checkedW closureW sectionW
+        healthy inactive owned flushed hash encoding refs realized noncopy
+    exact ⟨φ, _, postGhost, rfl, growth, quot, marks, step, publish _ installed identities safe⟩
+  · intro err result
+    subst r
+    rcases import_refused_before_or_opened hq hrun with same | opened
+    · subst s'
+      exact ⟨k, g, ArenasExtend.refl _, hquot, Or.inl rfl, .importModuleRefusedBefore, hrep⟩
+    · sorry
+
 
 end Layered.Stateful
