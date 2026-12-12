@@ -35,6 +35,71 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.PureRun Leap.Host.Transfer
 open Leap.Statement Leap.EndStatement Layered.Sim Layered.Session Layered.Check
 
+private theorem stage_store_loop_generation :
+    ∀ iter store out, parse.Input.stage_store_loop iter store = .ok out → out.generation = store.generation := by
+  partial_induct parse.Input.stage_store_loop
+  intro loop ih iter store out run
+  obtain ⟨⟨o, iter1⟩, _, run⟩ := bind_eq_ok run
+  cases o with
+  | none => cases Result.ok_injective run; rfl
+  | some p =>
+    obtain ⟨n, verdict⟩ := p
+    simp only [nbe.Store.verdicts, bind_ok] at run
+    obtain ⟨⟨e, eb⟩, _, run⟩ := bind_eq_ok run
+    obtain ⟨⟨b, ob⟩, _, run⟩ := bind_eq_ok run
+    dsimp only at run
+    have h := ih _ _ _ run
+    exact h
+
+private theorem for_context_run_generation {st out : nbe.Store} {c : synthetic.Context}
+    {q rest : Cursor pureSignature}
+    (run : (Twin.Body.Kernel.nbe.Store.for_context st c).eval
+      (Twin.Body.Kernel.nbe.Store.for_context st c).entry q = .ok (out, rest)) :
+    out.generation = some c.generation := by
+  rw [Twin.Body.Kernel.nbe.Store.for_context.eq_body] at run
+  obtain ⟨b, _, run⟩ := body_bind_lift_ok run
+  cases b with
+  | true =>
+    rw [body_dite_pos rfl] at run
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, _, _, run⟩ := body_bind_ok run
+    obtain ⟨hv, -⟩ := body_lift_ok run
+    obtain ⟨_, _, hv⟩ := bind_eq_ok hv
+    obtain ⟨_, _, hv⟩ := bind_eq_ok hv
+    cases Result.ok_injective hv; rfl
+  | false =>
+    rw [body_dite_neg Bool.false_ne_true] at run
+    obtain ⟨hv, -⟩ := body_lift_ok run
+    obtain ⟨_, _, hv⟩ := bind_eq_ok hv
+    obtain ⟨_, _, hv⟩ := bind_eq_ok hv
+    cases Result.ok_injective hv; rfl
+
+private theorem stage_store_run_generation {self : parse.Input} {st : nbe.Store} {c : synthetic.Context}
+    {q rest : Cursor pureSignature} {out : nbe.Store × nbe.Store}
+    (run : (Twin.Body.Kernel.parse.Input.stage_store self st c).eval
+      (Twin.Body.Kernel.parse.Input.stage_store self st c).entry q = .ok (out, rest)) :
+    out.1.generation = some c.generation := by
+  rw [Twin.Body.Kernel.parse.Input.stage_store.eq_body] at run
+  obtain ⟨a, mid, _, run⟩ := body_bind_ok run
+  obtain ⟨a1, mid1, fc, run⟩ := body_bind_ok run
+  have g := for_context_run_generation fc
+  obtain ⟨hv, -⟩ := body_lift_ok run
+  obtain ⟨k, _, hv⟩ := bind_eq_ok hv
+  rcases hbv : self.base_verdicts with ⟨k1, hm⟩
+  rw [hbv] at hv
+  obtain ⟨b, _, hv⟩ := bind_eq_ok hv
+  cases b with
+  | true =>
+    simp only [↓reduceIte] at hv
+    obtain ⟨iter, _, hv⟩ := bind_eq_ok hv
+    obtain ⟨st1, hloop, hv⟩ := bind_eq_ok hv
+    cases Result.ok_injective hv
+    exact (stage_store_loop_generation _ _ _ hloop).trans g
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hv
+    cases Result.ok_injective hv
+    exact g
+
 /-- §1.4 S0 on the generated run: the store `take_package_store` records is selected at the context's generation
 (`stage_store` runs `nbe.Store.for_context`, and `native::record` changes only the native verdicts), and the
 recorded input keeps the context. -/
@@ -44,7 +109,28 @@ theorem package_store_tagP {s₁ s : parse.Input} {checks : nbe.Store} {o : Opti
     (run : let body := Twin.Body.Kernel.parse.Input.take_package_store s₁
       body.eval body.entry q = .ok ((checks, s), rest)) :
     checks.generation = some s.context.generation := by
-  sorry
+  dsimp only at run
+  rw [Twin.Body.Kernel.parse.Input.take_package_store.eq_body] at run
+  obtain ⟨ctx, hctx, run⟩ := body_bind_lift_ok run
+  obtain ⟨hm, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨st0, mid0, _, run⟩ := body_bind_ok run
+  obtain ⟨c, hc, run⟩ := body_bind_lift_ok run
+  obtain ⟨st1, mid1, stageRun, run⟩ := body_bind_ok run
+  obtain ⟨ops, mid2, _, run⟩ := body_bind_ok run
+  obtain ⟨c1, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨pr, hv, run⟩ := body_bind_lift_ok run
+  obtain ⟨tr, mid3, _, run⟩ := body_bind_ok run
+  obtain ⟨hv2, -⟩ := body_lift_ok run
+  have hgen := stage_store_run_generation stageRun
+  unfold nbe.Store.verdicts at hv
+  cases Result.ok_injective hv
+  unfold parse.views.Input.context at hctx
+  cases Result.ok_injective hctx
+  simp only [lift, alloc.sync.Arc.deref, alloc.sync.Arc.clone] at hc
+  cases Result.ok_injective hc
+  obtain ⟨t', hm2⟩ := tr
+  cases Result.ok_injective hv2
+  exact hgen
 
 /-- §1.4 S0 on the generated run, the physical backing of the recorded prefix: the recording rewinds the terms
 around every operation it replays, so the arenas extend both ways, the recorded store is physically backed, carries

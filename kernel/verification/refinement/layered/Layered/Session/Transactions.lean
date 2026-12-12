@@ -137,25 +137,6 @@ namespace Layered.Stateful
 
 open Layered.Session
 
-/-- Neither mutable term-hint interner uses a flat-backed base map. -/
-def HintBasesUnpacked (hints : scope_backend.TermHints) : Prop :=
-  (alloc.sync.Arc.deref hints.heads.base).flat = none ∧
-  (alloc.sync.Arc.deref hints.previous.base).flat = none
-
-
-/-- The term-store hint chains use unpacked base maps. -/
-theorem _root_.Layered.Terms.HintChainsOK.hintBasesUnpacked {s : scope_backend.Storage}
-    (h : Layered.Terms.HintChainsOK s) : HintBasesUnpacked s.hints :=
-  ⟨h.headsFlat, h.prevFlat⟩
-
-theorem HintBasesUnpacked.of_isNone {hints hints' : scope_backend.TermHints}
-    (heads : hints'.heads.base.flat.isNone = hints.heads.base.flat.isNone)
-    (previous : hints'.previous.base.flat.isNone = hints.previous.base.flat.isNone)
-    (before : HintBasesUnpacked hints) : HintBasesUnpacked hints' := by
-  obtain ⟨hh, hp⟩ := before
-  exact ⟨Option.isNone_iff_eq_none.mp (heads.trans (Option.isNone_iff_eq_none.mpr hh)),
-    Option.isNone_iff_eq_none.mp (previous.trans (Option.isNone_iff_eq_none.mpr hp))⟩
-
 /-- What appending a level or a node keeps of a term store's representation: the arenas' leases,
 whether they are mapped, the hint index's leases and packed index, and the base length. -/
 def TermsBackingKept (t t' : term.Terms) : Prop :=

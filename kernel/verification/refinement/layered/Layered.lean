@@ -103,6 +103,7 @@ import Layered.Check.TypeFormers
 import Layered.Check.ValidateAllDeps
 import Layered.Check.VerifyRecsOk
 import Layered.Check.VerifierFrameTheorem
+import Layered.Check.VerifierLoopDecompP
 import Layered.Nbe.CTermNames
 import Layered.Nbe.NbeSoundness
 import Layered.Nbe.Sound.DerivesSound
@@ -184,7 +185,6 @@ import Layered.Session.DeclsCut
 import Layered.Session.ReadyRows
 import Layered.Session.TermsGrow
 import Layered.Session.ValidateMap
-
 import Layered.Check.ModuleBinds
 import Layered.Check.ModuleClosure
 import Layered.Check.ModuleCodec
@@ -218,6 +218,7 @@ import Layered.Stateful.UnwindWitnessesM6
 import Layered.Stateful.DeclareInstallP
 import Layered.Stateful.DeclareMutualP
 import Layered.Stateful.InductiveRunP
+import Layered.Stateful.EvalPollSim
 import Layered.Stateful.PureSim
 import Layered.Stateful.ModuleFlush
 import Layered.Stateful.M6Unreached
@@ -260,6 +261,19 @@ import Layered.Stateful.BlockFootprint
 import Layered.Stateful.SaveDeclsBorrow
 import Layered.Stateful.WorkerSubstituteP
 import Layered.Nbe.Physical.Knot
+import Layered.Check.TermArenasEq
+import Layered.Check.VerifierLevelP
+import Layered.Check.VerifierInstP
+import Layered.Check.VerifierHoldsP
+import Layered.Check.VerifierOpPrimP
+import Layered.Check.VerifierOpMethodsP
+import Layered.Check.VerifierOpLoopsP
+import Layered.Check.VerifierOpFrameP
+import Layered.Check.HintUnpacked
+import Layered.Stateful.TermsBackingP
+import Layered.Stateful.EngineBackingKeyP
+import Layered.Stateful.NativeBackingP
+
 /-!
 # Layered Verification Root Target
 

@@ -1,7 +1,7 @@
 import Layered.Check.EnvTransaction
 import Layered.Check.InputBuilders
 import Layered.Check.NativeMatches
-import Layered.Check.NativeVerdicts
+import Layered.Check.TermArenasEq
 import Layered.Check.FlushBinds
 
 /-!

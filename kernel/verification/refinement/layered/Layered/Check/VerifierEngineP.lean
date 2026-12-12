@@ -77,7 +77,7 @@ private theorem verifierBudget_eq (hb : U64) : limits.Budget.fixed hb = .ok (ver
   unfold limits.Budget.fixed limits.CancelToken.never limits.NEVER verifierBudget sourceBudget
   simp only [bind_ok]
 
-private theorem engine_without_native_normalized_src {t : term.Terms} {ev : env.Environment}
+theorem engine_without_native_normalized_src {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {hb : U64} {depth : U32} {en : nbe.Engine}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (flat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →

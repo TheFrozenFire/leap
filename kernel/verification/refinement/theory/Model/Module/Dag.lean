@@ -295,38 +295,49 @@ theorem ArtifactsCertified.of_append_entry {secOfHash : Digest → Option ASecti
     rw [ht]
     exact h8
 
-/-- `ArtifactsCertified` is preserved by truncating artifacts (`rollback`, `rollbackModule`,
-`commitModuleRefused`).
-Proof idea: `k.artifacts.filter _` is a sublist of `k.artifacts`, `hinv.artifactsClosed` keeps
-every retained artifact's direct/transitive dependencies retained, and earlier entries are unchanged. -/
+/-- `ArtifactsCertified` is preserved by truncating artifacts to a saved mark (`rollback`,
+`rollbackModule`, `commitModuleRefused`).
+Proof idea: `k.artifactsAt mk.artLen` is a suffix of `k.artifacts`, so `hinv.artifactsClosed.drop`
+and key uniqueness keep every retained artifact's direct and transitive dependencies in the suffix
+(without relying on entry timestamps), while `hinv.marksArtLen` supplies `ts ≤ mk.len`. -/
 theorem ArtifactsCertified.of_truncate {secOfHash : Digest → Option ASection} {k : KM}
     {mk : Mark} {ms : List Mark}
-    (hinv : KM.Inv k) (hcert : ArtifactsCertified secOfHash k) :
+    (hinv : KM.Inv k) (hmk : mk ∈ k.marks) (hcert : ArtifactsCertified secOfHash k) :
     ArtifactsCertified secOfHash { k with
       entries := k.entries.take mk.len
       marks := ms
-      artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len)
+      artifacts := k.artifactsAt mk.artLen
       view := mk.view
       masked := mk.masked
       failed := false } := by
-  set K' : KM := { k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len), view := mk.view, masked := mk.masked, failed := false } with hK'
+  set K' : KM := { k with entries := k.entries.take mk.len, marks := ms, artifacts := k.artifactsAt mk.artLen, view := mk.view, masked := mk.masked, failed := false } with hK'
   intro idx ts art hp
-  obtain ⟨hp', hts⟩ := List.mem_filter.mp hp
-  have htsL : ts ≤ mk.len := by simpa using hts
+  have hsub : ∀ q ∈ k.artifactsAt mk.artLen, q ∈ k.artifacts :=
+    fun q hq => (KM.artifactsAt_sublist k mk.artLen).subset hq
+  have hp' : (idx, ts, art) ∈ k.artifacts := hsub _ hp
+  have htsL : ts ≤ mk.len := (hinv.marksArtLen.2 mk hmk).2 _ hp
   obtain ⟨σ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hcert idx ts art hp'
-  have hnd' : ((k.artifacts.filter fun p => p.2.1 ≤ mk.len).map Prod.fst).Nodup :=
-    (List.filter_sublist.map _).nodup hinv.artifactsNodup.1
-  have hndn' : ((k.artifacts.filter fun p => p.2.1 ≤ mk.len).map fun p => p.2.2.name).Nodup :=
-    (List.filter_sublist.map _).nodup hinv.artifactsNodup.2.1
-  -- every artifact reachable from `art.direct` is retained
+  have hnd' : ((k.artifactsAt mk.artLen).map Prod.fst).Nodup :=
+    ((KM.artifactsAt_sublist k mk.artLen).map _).nodup hinv.artifactsNodup.1
+  have hndn' : ((k.artifactsAt mk.artLen).map fun p => p.2.2.name).Nodup :=
+    ((KM.artifactsAt_sublist k mk.artLen).map _).nodup hinv.artifactsNodup.2.1
+  have hcl' : ArtifactsClosed (k.artifactsAt mk.artLen) := hinv.artifactsClosed.drop _
+  -- every artifact reachable from `art.direct` is retained in the suffix
   have hkeep : ∀ m ∈ closureReach k.artifacts art.direct, ∀ ts' a', (m, ts', a') ∈ k.artifacts →
-      (m, ts', a') ∈ k.artifacts.filter (fun p => p.2.1 ≤ mk.len) := by
+      (m, ts', a') ∈ k.artifactsAt mk.artLen := by
     intro m hm ts' a' hma
-    refine List.mem_filter.mpr ⟨hma, ?_⟩
-    have := closureReach_ts_le hinv.artifactsClosed hinv.artifactsMono.1 hinv.artifactsNodup.1 hp'
-      m (closureReach_direct_sub hp' m hm) ts' a' hma
-    simp only [decide_eq_true_eq]
-    omega
+    have hdir : ∀ d ∈ art.direct, ∃ q ∈ k.artifactsAt mk.artLen, q.1 = d := fun d hd =>
+      hcl'.direct_mem hp hd
+    have hreach : ∃ q ∈ k.artifactsAt mk.artLen, q.1 = m :=
+      closureReach_ind (P := fun x => ∃ q ∈ k.artifactsAt mk.artLen, q.1 = x) hdir
+        (fun x tsx ax d hax ⟨q, hq, hq1⟩ hd => by
+          have hpeq : q = (x, tsx, ax) := eq_of_mem_of_key_nodup hinv.artifactsNodup.1 (hsub q hq) hax hq1
+          subst hpeq
+          exact hcl'.direct_mem hq hd)
+        m hm
+    obtain ⟨q, hq, hq1⟩ := hreach
+    have hpeq : q = (m, ts', a') := eq_of_mem_of_key_nodup hinv.artifactsNodup.1 (hsub q hq) hma hq1
+    rwa [← hpeq]
   have hOf : ∀ d a, k.artifactOf d = some a → d ∈ closureReach k.artifacts art.direct →
       KM.artifactOf K' d = some a := by
     intro d a hda hd
@@ -357,8 +368,8 @@ theorem ArtifactsCertified.of_truncate {secOfHash : Digest → Option ASection} 
   · intro p hpr
     obtain ⟨ridx, rart, hridx, hrart, hrn, hrh⟩ := h5 p hpr
     refine ⟨ridx, rart, ?_, hOf ridx rart hrart hridx, hrn, hrh⟩
-    exact (closureReach_sublist_closed (fun q hq => (List.mem_filter.mp hq).1)
-      (fun m hm ts' a' hma => hkeep m (closureReach_mono_arts (fun q hq => (List.mem_filter.mp hq).1)
+    exact (closureReach_sublist_closed hsub
+      (fun m hm ts' a' hma => hkeep m (closureReach_mono_arts hsub
         m hm) ts' a' hma) ridx).mp hridx
   · intro s i hdepS
     obtain ⟨refName, refHash, idx', art', hs, hby, hi⟩ := h6.2 s i hdepS
@@ -595,7 +606,7 @@ theorem ArtifactsCertified.of_localStep {blake3 : List UInt8 → Digest} {emitte
   | query _ _ _ => exact hcert.of_flushed
   | checkpoint _ _ => exact hcert.of_flushed
   | commit _ _ _ _ _ => exact hcert.of_flushed
-  | rollback _ _ => exact hcert.of_truncate hinv
+  | rollback hm _ => exact hcert.of_truncate hinv (by rw [hm]; exact List.mem_cons_self ..)
   | sessionRefusedBefore _ => exact hcert
   | sessionRefusedInFlush _ => exact hcert
   | sessionRefusedAfter _ _ _ => exact hcert.of_flushed
@@ -610,13 +621,13 @@ theorem ArtifactsCertified.of_localStep {blake3 : List UInt8 → Digest} {emitte
       rw [← hblake]
       exact secOfHashFrom_of_encodes hnc (hemit M prov bytes h rfl rfl) henc
     exact hcert.of_commitModule hinv hsec hreg
-  | commitModuleRefused _ _ _ => exact hcert.of_truncate hinv
+  | commitModuleRefused hm _ _ => exact hcert.of_truncate hinv (by rw [hm]; exact List.mem_cons_of_mem _ (List.mem_cons_self ..))
   | commitModuleUnowned => exact hcert
   | @importModule M bytes h _ _ _ _ _ _ _ _ _ _ _ _ _ => exact absurd rfl (hnoImp M bytes h rfl)
   | importModuleRefusedBefore => exact hcert
   | importModuleRefusedInFlush => exact hcert
   | importModuleRefusedAfter _ _ => exact hcert.of_flushed
-  | rollbackModule _ _ _ => exact hcert.of_truncate hinv
+  | rollbackModule hm _ _ => exact hcert.of_truncate hinv (by rw [hm]; exact List.mem_cons_of_mem _ (List.mem_cons_self ..))
   | rollbackModuleRefused => exact hcert
   | enterRootView _ _ _ _ _ _ => exact hcert
   | enterRootViewRefused => exact hcert
