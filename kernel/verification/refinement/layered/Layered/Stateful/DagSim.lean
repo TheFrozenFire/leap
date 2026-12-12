@@ -2,7 +2,7 @@ import Layered.Stateful.DagTypes
 import Layered.Stateful.DagHost
 import Layered.Host.PureProgramM6
 import Layered.Stateful.Module
-import Layered.Stateful.ModuleImport
+import Layered.Stateful.ModuleDeclare
 import Layered.Stateful.StepSim
 import Layered.Check.Unwind
 import LeapRefinement.Statement.Runs
