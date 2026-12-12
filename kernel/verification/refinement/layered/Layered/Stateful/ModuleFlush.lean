@@ -154,6 +154,10 @@ theorem FlushFrame.moduleMarks {s out : parse.Input} {k k' : Model.KM} {g : RepG
     constant := ?_
     natives := ?_
     savedBaseLen := fun m hm => (baseLenKept h.termsBacking).trans (old.savedBaseLen m hm)
+    savedPackedHints := fun m hm => by
+      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, eq, -⟩ := h.termsBacking
+      exact eq.trans (old.savedPackedHints m hm)
+    savedBaseImage := fun m hm img hi => h.image img (old.savedBaseImage m hm img hi)
     model := model
     markViews := savedViews }
   · rw [h.readers.1, h.readers.2.1, h.readers.2.2]
@@ -219,7 +223,7 @@ theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepG
     { old.marks.model with lenEq := old.marks.model.lenEq }
   have view := h.moduleViews old
   refine ⟨⟨poison, rfl⟩, h.modulePhysical old.packed, view.effectiveForward, ?_,
-    h.moduleMarks old.marks mkModel ?_, h.failedCaches old.caches.constant⟩
+    h.moduleMarks old.marks mkModel ?_, h.failedCaches old.caches.constant, view.localFlatNone⟩
   · exact ⟨fun n a hn => (view.displayRouting.2.1 n a hn).1,
       fun d cs hit c mem => (view.displayRouting.2.2.2 d cs hit c mem).1⟩
   · intro i m mk hm hmk
