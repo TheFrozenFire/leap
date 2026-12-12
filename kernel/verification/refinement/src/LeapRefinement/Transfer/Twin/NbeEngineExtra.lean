@@ -462,6 +462,69 @@ private theorem subst_list_body_env {self : nbe.Engine} {env1 : nbe.EnvId} {list
         cases Result.ok_injective htail
         exact (engine_list_frame hlist).1.trans he1
 
+/-- 1. `scope_backend.Storage.nat_literal_at_src` -/
+theorem knot_nat_literal_at_src {self : scope_backend.Storage} {idx : U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : num_bigint.biguint.BigUint}
+    (hw : ArenaWF self.nats)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.nat_literal_at self idx).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.nat_literal_at self idx).entry q = ok (r, rest)) :
+    scope_backend.Storage.nat_literal_at self idx = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.nat_literal_at.eq_body] at h
+  unfold scope_backend.Storage.nat_literal_at
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  rw [hi, bind_ok]
+  obtain ⟨a, mid, hix, h⟩ := body_bind_ok h
+  have hix' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcBigUint.Insts.Leap_kernelStoragePageRecord self.nats i = ok a :=
+    arena_index_transfer .ArcBigUint hw.base hq hix
+  rw [hix', bind_ok]
+  exact (body_lift_ok h).1
+
+/-- 2. `nbe.Engine.literal_src` -/
+theorem knot_literal_src {self : nbe.Engine} {e : U32} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : nbe.V × nbe.Engine}
+    (hp : ArenaWF self.t.scope.packed)
+    (hn : ∀ st : scope_backend.Storage,
+      term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.t = ok st → ArenaWF st.nats)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.literal self e).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.literal self e).entry q = ok (r, rest)) :
+    nbe.Engine.literal self e = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.literal.eq_body] at h
+  unfold nbe.Engine.literal
+  obtain ⟨o, ho, h⟩ := body_bind_lift_ok h
+  rw [ho, bind_ok]
+  cases o with
+  | some v => exact (body_lift_ok h).1
+  | none =>
+    obtain ⟨v, hv, h⟩ := body_bind_lift_ok h
+    rw [hv, bind_ok]
+    obtain ⟨p, mid1, hp1, h⟩ := body_bind_ok h
+    have hvF := engine_view_fields hv
+    have hp1' : nbe.View.impl.packed v e = ok p :=
+      nbe.View.impl.packed_src (hvF.1 ▸ hp) hq hp1
+    rw [hp1', bind_ok]
+    obtain ⟨u1, hu1⟩ := body_prefix _ _ hp1
+    have hq1 := allReplies_suffix (hu1 ▸ hq)
+    obtain ⟨pk, hpk, h⟩ := body_bind_lift_ok h
+    rw [hpk, bind_ok]
+    cases pk with
+    | Nat =>
+      dsimp only at h ⊢
+      obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
+      rw [hs, bind_ok]
+      obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+      rw [hi, bind_ok]
+      obtain ⟨bu, mid2, hbu, h⟩ := body_bind_ok h
+      have hbu' : scope_backend.Storage.nat_literal_at s i = ok bu :=
+        knot_nat_literal_at_src (hn s hs) hq1 hbu
+      rw [hbu', bind_ok]
+      exact (body_lift_ok h).1
+    | _ =>
+      dsimp only at h ⊢
+      exact (body_lift_ok h).1
+
 /-- 3. `nbe.Engine.apply_many_loop0_loop0_src` -/
 theorem nbe.Engine.apply_many_loop0_loop0_src
     {args : Slice nbe.V} {e : nbe.Engine} {f : nbe.V} {i : Usize} {i1 : U32}
@@ -525,6 +588,91 @@ theorem nbe.Engine.apply_many_loop0_loop0_src
     cases Result.ok_injective hs_eq
     rw [bind_ok]
     exact (MBody.evalWith_lift_ok hrun).1
+
+/-- 4. `nbe.Engine.infer_compound_loop1_loop0_src` -/
+theorem knot_infer_compound_loop1_loop0_src
+    {iter : core.ops.range.Range Usize} {self : nbe.Engine} {check1 : Bool}
+    {env1 : nbe.EnvId} {e : U32} {p : scope_backend.PackedNode}
+    {first_f first_a head : U32} {hp_node : scope_backend.PackedNode}
+    {args : Slice U32} {head_env : nbe.EnvId} {args_len : Usize} {t : nbe.Ty}
+    {idx : Usize} {function i : U32} {e1 : env.Environment} {c : synthetic.Context}
+    {args1 : Slice U32} {s : Slice scope_backend.PackedNode} {s1 : Slice (Array U32 2#usize)}
+    {s2 : Slice env.DeclMeta} {e2 : env.Environment} {c1 : synthetic.Context}
+    {s3 : Slice scope_backend.PackedNode} {s4 : Slice (Array U32 2#usize)}
+    {s5 : Slice env.DeclMeta} {e3 : env.Environment} {c2 : synthetic.Context}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : nbe.Engine × U32}
+    (hp : ArenaWF self.t.scope.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound_loop1_loop0
+        iter self check1 env1 e p first_f first_a head hp_node args head_env args_len
+        t idx function i e1 c args1 s s1 s2 e2 c1 s3 s4 s5 e3 c2).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound_loop1_loop0
+        iter self check1 env1 e p first_f first_a head hp_node args head_env args_len
+        t idx function i e1 c args1 s s1 s2 e2 c1 s3 s4 s5 e3 c2).entry q = ok (r, rest)) :
+    nbe.Engine.infer_compound_loop1_loop0 iter self check1 env1 e p first_f first_a head
+      hp_node args head_env args_len t idx function i e1 c args1 s s1 s2 e2 c1 s3 s4 s5 e3 c2 = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound_loop1_loop0.eq_body] at h
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (x : core.ops.range.Range Usize × nbe.Engine × Bool × nbe.EnvId × U32 ×
+        scope_backend.PackedNode × U32 × U32 × U32 × scope_backend.PackedNode ×
+        Slice U32 × nbe.EnvId × Usize × nbe.Ty × Usize × U32 × U32 × env.Environment ×
+        synthetic.Context × Slice U32 × Slice scope_backend.PackedNode × Slice (Array U32 2#usize) ×
+        Slice env.DeclMeta × env.Environment × synthetic.Context × Slice scope_backend.PackedNode ×
+        Slice (Array U32 2#usize) × Slice env.DeclMeta × env.Environment × synthetic.Context)
+      (q : Cursor pureSignature) (r : nbe.Engine × U32) _ =>
+      ArenaWF x.2.1.t.scope.packed → AllReplies (LegalReply pureClosures own) q →
+      nbe.Engine.infer_compound_loop1_loop0 x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2.1
+        x.2.2.2.2.2.1 x.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        x.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = ok r)
+    _ ?_ () (iter, self, check1, env1, e, p, first_f, first_a, head, hp_node, args, head_env,
+      args_len, t, idx, function, i, e1, c, args1, s, s1, s2, e2, c1, s3, s4, s5, e3, c2) q r rest h hp hq
+  intro _ ⟨iter', self', check1', env1', e', p', first_f', first_a', head', hp_node', args',
+    head_env', args_len', t', idx', function', i', e1', c', args1', s', s1', s2', e2', c1',
+    s3', s4', s5', e3', c2'⟩ callCore hcall q' r' mid' hrun hp' hq'
+  dsimp only at hrun hp' ⊢
+  rw [nbe.Engine.infer_compound_loop1_loop0]
+  obtain ⟨⟨o, iter1⟩, ho, hrun⟩ := bind_lift_ok hrun
+  rw [ho, bind_ok]
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only
+  cases o with
+  | none => exact (MBody.evalWith_lift_ok hrun).1
+  | some _ =>
+    obtain ⟨v, hv, hrun⟩ := bind_lift_ok hrun
+    rw [hv, bind_ok]
+    obtain ⟨fp, mid1, hfp, hrun⟩ := bind_body_ok hrun
+    have hvF := engine_view_fields hv
+    have hfp' : nbe.View.impl.packed v function' = ok fp :=
+      nbe.View.impl.packed_src (hvF.1 ▸ hp') hq' hfp
+    rw [hfp', bind_ok]
+    obtain ⟨u1, hu1⟩ := body_prefix _ _ hfp
+    have hq1 := allReplies_suffix (hu1 ▸ hq')
+    obtain ⟨pk, hpk, hrun⟩ := bind_lift_ok hrun
+    rw [hpk, bind_ok]
+    obtain ⟨b, hb, hrun⟩ := bind_lift_ok hrun
+    rw [hb, bind_ok]
+    by_cases hbt : b = true
+    · replace hrun := (evalWith_dite_pos hbt).symm.trans hrun
+      simp only [hbt, ↓reduceIte]
+      obtain ⟨⟨function1, _⟩, hbin, hrun⟩ := bind_lift_ok hrun
+      rw [hbin, bind_ok]
+      dsimp! (config := {zeta := true, iota := true, proj := true}) only
+      exact hcall () _ _ _ _ (MBody.evalWith_call_ok hrun) hp' hq1
+    · replace hrun := (evalWith_dite_neg hbt).symm.trans hrun
+      simp only [hbt, Bool.false_eq_true, ↓reduceIte]
+      exact hcall () _ _ _ _ (MBody.evalWith_call_ok hrun) hp' hq1
 
 /-- 6. `nbe.View.nonrec_structure_src` -/
 theorem nbe.View.nonrec_structure_src {self : nbe.View} {n : U32} {own : Option InputId}
