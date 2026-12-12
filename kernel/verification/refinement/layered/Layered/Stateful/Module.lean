@@ -43640,7 +43640,7 @@ private theorem is_seen_update_mono {seen seen1 : Slice U64} {i11 : Usize}
       have hz := congrArg UScalar.bv hzero
       have hbv2 : (i12 &&& Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv = (0#u64).bv := by
         apply BitVec.eq_of_getLsbD_eq
-        intro k
+        intro k _
         have hk := congrArg (fun v => v.getLsbD k) hz
         simp only [UScalar.bv_and, UScalar.bv_or, BitVec.getLsbD_and, BitVec.getLsbD_or] at hk ⊢
         have h0 : (0#u64).bv.getLsbD k = false := by
@@ -43651,7 +43651,7 @@ private theorem is_seen_update_mono {seen seen1 : Slice U64} {i11 : Usize}
         generalize i12.bv.getLsbD k = b1
         generalize i10.bv.getLsbD k = b2
         generalize (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv.getLsbD k = b3
-        cases b1 <;> cases b2 <;> cases b3 <;> decide
+        cases b1 <;> cases b2 <;> cases b3 <;> simp
       exact congrArg BitVec.toNat hbv2
     · rw [List.getElem?_set_ne (Ne.symm heq), ← ho']
       exact hr
@@ -43691,7 +43691,7 @@ private theorem is_seen_update_self {seen seen1 : Slice U64} {record1 i9 i11 : U
   have hz := congrArg UScalar.bv hzero
   have hbit : (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = (0#u64).bv := by
     apply BitVec.eq_of_getLsbD_eq
-    intro k
+    intro k _
     have hk := congrArg (fun v => v.getLsbD k) hz
     simp only [UScalar.bv_and, UScalar.bv_or, BitVec.getLsbD_and, BitVec.getLsbD_or] at hk ⊢
     have h0 : (0#u64).bv.getLsbD k = false := by
@@ -43701,7 +43701,7 @@ private theorem is_seen_update_self {seen seen1 : Slice U64} {record1 i9 i11 : U
     revert hk
     generalize i12.bv.getLsbD k = b1
     generalize (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv.getLsbD k = b2
-    cases b1 <;> cases b2 <;> decide
+    cases b1 <;> cases b2 <;> simp
   have hshVal : (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = (1#64) <<< (i9.val % 64) := rfl
   rw [hshVal] at hbit
   have hmodLt : i9.val % 64 < 64 := Nat.mod_lt _ (by decide)
