@@ -5733,7 +5733,7 @@ theorem queryLoopRecordUpdate {s out : parse.Input} {params : alloc.vec.Vec U32}
 
 /-! ### The queries -/
 
-/-- m1a §6.5, plan §4 row 5: `query_loop_sim` for the query loop's body run on a legal cursor. -/
+/-- m1a §6.5, plan §4 row 5: the query loop's body run on a legal cursor. -/
 theorem query_loop_simP
     {o : Option InputId} {qc : Cursor pureSignature}
     {s s' : parse.Input}
