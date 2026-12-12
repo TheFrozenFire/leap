@@ -167,14 +167,6 @@ def SingleBaseImage (s : parse.Input) (baseImg : Option (alloc.sync.Arc flat.Ima
   mapMatches s.env.decls ∧
   ∀ hi, s.t.scope.hints.packed = some hi → baseImg = some hi.image
 
-def LevelMapBaseOK (t : term.Terms) : Prop :=
-  ∀ fm, t.u.map.base.flat = some fm →
-    FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-
-theorem LevelMapBaseOK.of_mapKeep {t t' : term.Terms}
-    (h : LevelMapBaseOK t) (keep : Layered.Session.MapKeep t t') : LevelMapBaseOK t' :=
-  fun fm some => h fm (keep.symm.trans some)
-
 theorem checkedChildLevelMapBase {t₀ t t' : term.Terms}
     (base : LevelMapBaseOK t₀) (fork : TermsForkEq t t₀)
     (keep : Layered.Session.MapKeep t t') : LevelMapBaseOK t' :=
@@ -261,12 +253,6 @@ theorem declared_agrees {s out : parse.Input} {rows : U32 → Option env.Decl}
     (n : U32) : Declared out n ↔ Declared s n :=
   ⟨fun h => declared_of_rows before views.symm h (declared_rows after h),
     fun h => declared_of_rows after views h (declared_rows before h)⟩
-
-def TermStringsUtf8 (t : term.Terms) : Prop :=
-  ∀ (i : Nat) (str : alloc.sync.Arc String), arenaCell t.scope.strs i = some str →
-    ∃ bs v, alloc.string.String.as_bytes str = .ok bs ∧
-      alloc.slice.Slice.to_vec core.clone.CloneU8 bs = .ok v ∧
-      alloc.string.String.from_utf8 v = .ok (.Ok str)
 
 /-- A worker diagnostic is well formed in the batch's names. If the entry strings are valid,
 its attached term store also has valid strings. -/
@@ -643,18 +629,32 @@ private theorem release_values_src {o : Option InputId} {q rest : Cursor pureSig
   simp only [hn, hs, cleanSource, bind_ok]
   exact endEq
 
-private theorem workerEngine_new_key {t : term.Terms} {frozen : Option term.Frozen}
+set_option maxHeartbeats 1500000 in
+-- A worker installs its job budget before running check_typed.
+private theorem workerEngine_new_normalize_budget_src {t : term.Terms} {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafeFlag partialFlag : Bool} {en : nbe.Engine}
     {q rest : Cursor pureSignature}
     (dead : ctx.live = false)
     (run : let b := Twin.Body.Kernel.nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag
       b.eval b.entry q = .ok (en, rest)) :
-    en.s.verdict_known = ctx.known := by
+    ∃ budget, limits.Budget.unlimited = .ok budget ∧
+      nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag =
+        .ok { en with budget := budget } := by
   dsimp only at run
   rw [Twin.Body.Kernel.nbe.Engine.new.eq_body] at run
+  rw [nbe.Engine.new.eq_def]
   obtain ⟨pick, picked, run⟩ := body_bind_lift_ok run
+  rcases lastScope : s.last_scope with ⟨past, first, second, scope⟩
+  simp only [lastScope] at picked ⊢
+  change ∃ budget, limits.Budget.unlimited = .ok budget ∧
+    Aeneas.Std.bind (if (scope != 0#u32) = true then _ else _) _ =
+      .ok { en with budget := budget }
+  erw [picked, bind_ok]
   obtain ⟨⟨F,V,C,S,id⟩, selected, run⟩ := body_bind_lift_ok run
+  simp only [lastScope] at selected
+  erw [selected, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
   have ctxSame : C = ctx := by
     cases pick with
     | inl _ =>
@@ -688,22 +688,39 @@ private theorem workerEngine_new_key {t : term.Terms} {frozen : Option term.Froz
   rw [Twin.Body.Kernel.nbe.Known.new.eq_body, Twin.Body.Kernel.synthetic.known.eq_body] at knownRun
   have knownEq := (body_lift_ok ((body_dite_neg (by simp [dead])).symm.trans knownRun)).1
   change Result.ok ctx.known = .ok known at knownEq
-  cases Result.ok_injective knownEq
-  obtain ⟨store, kept, run⟩ := body_bind_lift_ok run
-  have key : store.verdict_known = ctx.known := by
-    rw [keep_verdicts_for_spec] at kept
-    split at kept
-    · rename_i same
-      cases Result.ok_injective kept
-      exact same
-    · obtain ⟨_, _, kept⟩ := bind_eq_ok kept
-      cases Result.ok_injective kept
-      rfl
-  iterate 11 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  have sourceKnown : nbe.Known.new V ctx = .ok known := (known_new_nonlive dead).trans knownEq
+  rw [sourceKnown, bind_ok]
+  iterate 10
+    obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run
+    rw [lifted, bind_ok]
+  obtain ⟨infer, mkInfer, run⟩ := body_bind_lift_ok run
+  obtain ⟨eval, mkEval, run⟩ := body_bind_lift_ok run
+  have sameTable : eval = infer := Result.ok_injective (mkEval.symm.trans mkInfer)
+  subst eval
+  rw [mkInfer, bind_ok]
   obtain ⟨_, _, _, run⟩ := body_bind_ok run
-  obtain ⟨done, _⟩ := body_lift_ok run
-  cases Result.ok_injective done
-  exact key
+  let budget : limits.Budget :=
+    { left := core.num.U64.MAX, cancel := ⟨⟨1, false⟩⟩, reached := none }
+  have budgetRun : limits.Budget.unlimited = .ok budget := by
+    unfold limits.Budget.unlimited limits.CancelToken.never limits.NEVER budget
+    simp only [bind_ok]
+  erw [budgetRun]
+  have finish := (body_lift_ok run).1
+  cases Result.ok_injective finish
+  refine ⟨budget, rfl, ?_⟩
+  erw [bind_ok, bind_ok]
+
+private theorem workerEngine_new_key {t : term.Terms} {frozen : Option term.Frozen}
+    {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
+    {params : alloc.vec.Vec U32} {unsafeFlag partialFlag : Bool} {en : nbe.Engine}
+    {q rest : Cursor pureSignature}
+    (dead : ctx.live = false)
+    (run : let b := Twin.Body.Kernel.nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag
+      b.eval b.entry q = .ok (en, rest)) :
+    en.s.verdict_known = ctx.known := by
+  obtain ⟨_, _, source⟩ := workerEngine_new_normalize_budget_src dead run
+  obtain ⟨_, _, _, known, _, _, _, _, key, _⟩ := engine_new_overlay_fields source
+  exact key.trans (Result.ok_injective (known.symm.trans (known_new_nonlive dead)))
 
 private theorem workerDeclarationLoop_key
     {t out : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
@@ -3543,8 +3560,92 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
     declsClosed_of_agree preCaches.declsClosed sameTermCells (lookupDeclInMap_agree envAgrees) spelling shape,
     fingerprints, sameRecording.trans preCaches.constant.1, sameWritten.trans preCaches.constant.2⟩
 
+private theorem arenaCell_eq_of_extension {α : Type} [ArenaRecord α]
+    {a b : verified_arena.Arena α} (old : ArenaWF a) (grow : ArenaExtends a b)
+    {i : Nat} (hi : i < arenaLen a) : arenaCell b i = arenaCell a i := by
+  obtain ⟨v, atOld⟩ := arenaCell_of_lt old hi
+  rw [grow i v atOld, atOld]
+
+private theorem arenaLen_le_of_growth {α : Type} {a b : verified_arena.Arena α}
+    (h : ArenaGrowth a b) : arenaLen a ≤ arenaLen b := by
+  unfold arenaLen
+  rw [h.base]
+  exact Nat.add_le_add_left h.tail.length_le _
+
+private theorem extendingBase_after_diagnostic {s : parse.Input} {t : term.Terms}
+    {img : alloc.sync.Arc flat.Image}
+    (old : TermsPhysOK s.t)
+    (grow : ArenasExtend s { s with t := t })
+    (step : TermArenaGrowth s.t t)
+    (before : ExtendingBaseOK s img) : ExtendingBaseOK { s with t := t } img := by
+  obtain ⟨w⟩ := before
+  have cell := grow.2.2.1
+  let wf := old.store.terms.store
+  refine ⟨{
+    all := w.all
+    baseFmt := w.baseFmt
+    baseDir := w.baseDir
+    baseV := w.baseV
+    loaded := w.loaded
+    decoded := w.decoded
+    derived := w.derived
+    tables := w.tables
+    packedLe := w.packedLe.trans (arenaLen_le_of_growth step.scope.packed)
+    extraLe := w.extraLe.trans (arenaLen_le_of_growth step.scope.extra)
+    levelArgsLe := w.levelArgsLe.trans (arenaLen_le_of_growth step.scope.level_args)
+    wideMasksLe := w.wideMasksLe.trans (arenaLen_le_of_growth step.scope.wide_masks)
+    natsLe := w.natsLe.trans (arenaLen_le_of_growth step.scope.nats)
+    strsLe := w.strsLe.trans (arenaLen_le_of_growth step.scope.strs)
+    levelsLe := w.levelsLe.trans (arenaLen_le_of_growth step.levels)
+    namesLe := w.namesLe
+    prefixKeys := w.prefixKeys
+    prefixDisplay := w.prefixDisplay
+    prefixLevels := ?_
+    prefixNodes := ?_
+    prefixPacked := ?_
+    prefixExtra := ?_
+    prefixLevelArgs := ?_
+    prefixWideMasks := ?_
+    prefixNats := ?_
+    prefixStrs := ?_
+    declsFlat := w.declsFlat }⟩
+  · intro i hi
+    have read := w.prefixLevels i hi
+    cases atOld : arenaCell s.t.u.levels i with
+    | none => simp [atOld] at read
+    | some level =>
+      rw [atOld] at read
+      rw [grow.2.2.2.1 i level atOld]
+      exact read
+  · intro i hi
+    have read := w.prefixNodes i hi
+    cases atOld : termCell s.t.scope i with
+    | none => simp [atOld] at read
+    | some node =>
+      rw [atOld] at read
+      rw [cell.node atOld]
+      exact read
+  · intro i hi p raw atNew enc
+    rw [arenaCell_eq_of_extension wf.packed cell.packed (hi.trans_le w.packedLe)] at atNew
+    exact w.prefixPacked i hi p raw atNew enc
+  · intro i hi val atNew
+    rw [arenaCell_eq_of_extension wf.extra cell.extra (hi.trans_le w.extraLe)] at atNew
+    exact w.prefixExtra i hi val atNew
+  · intro i hi val atNew
+    rw [arenaCell_eq_of_extension wf.level_args cell.level_args (hi.trans_le w.levelArgsLe)] at atNew
+    exact w.prefixLevelArgs i hi val atNew
+  · intro i hi val atNew
+    rw [arenaCell_eq_of_extension wf.wide_masks cell.wide_masks (hi.trans_le w.wideMasksLe)] at atNew
+    exact w.prefixWideMasks i hi val atNew
+  · intro i hi val atNew
+    rw [arenaCell_eq_of_extension wf.nats cell.nats (hi.trans_le w.natsLe)] at atNew
+    exact w.prefixNats i hi val atNew
+  · intro i hi val atNew
+    rw [arenaCell_eq_of_extension wf.strs cell.strs (hi.trans_le w.strsLe)] at atNew
+    exact w.prefixStrs i hi val atNew
+
 /-- Mapped diagnostic import extends the released term store, retaining the shared frame and
-the input image. The attached store supplies the string evidence used when importing literals. -/
+the input image. The node replay preserves UTF-8 by checking each new string's fingerprint. -/
 private theorem settlement_import_attachedP
     {o : Option InputId} {q rest : Cursor pureSignature}
     {s₀ released : parse.Input} {g : RepGhost} {post : term.Terms}
@@ -3556,7 +3657,49 @@ private theorem settlement_import_attachedP
     (run : let b := Twin.Body.Kernel.error.ErrorDiagnostic.import err released.t
       b.eval b.entry q = .ok ((err', post), rest)) :
     FlushFrame s₀ { released with t := post } g := by
-  sorry
+  obtain ⟨phys, names, pre, step⟩ :=
+    error_import_terms_frameP frame.physical.terms frame.physical.termNames
+      frame.physical.levelMapBase errOK.1 legal run
+  let before := frame.physical
+  have grow := arenasExtend_terms_of_prefix before.terms phys pre
+  have hintIndex : HintIndexOK post.scope.hints post.scope released.env.names := by
+    intro hi hit
+    rw [packedHintsKept step.backing] at hit
+    obtain ⟨nodes, names, sections⟩ := before.hintIndex hi hit
+    exact ⟨nodes.trans (arenaLen_le_of_growth step.growth.scope.packed), names, sections⟩
+  have ready : FlushPhysical ({ released with t := post } : parse.Input) g.rows :=
+    { before with
+      terms := phys
+      termNames := names
+      envHandles := envHandlesIn_mono_terms before.terms.store.terms.store phys.store.terms.store
+        before.terms.levels.mem phys.levels.mem before.envHandles pre
+      unleased := before.unleased.of_backing
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ step.backing
+      levelMapBase := before.levelMapBase.of_mapKeep step.mapKeep
+      hintIndex := hintIndex }
+  refine { frame with
+    growth := frame.growth.trans grow
+    physical := ready
+    termsBacking := frame.termsBacking.trans step.backing
+    mapKeep := frame.mapKeep.trans step.mapKeep
+    baseHolder := frame.baseHolder.grow grow.2.2.1 grow.2.2.2.1
+      (IndexExtends.refl _) (IndexExtends.refl _)
+      (fun _ d look => ⟨d, look, RowKept.refl d⟩)
+    hintChains := fun _ =>
+      let h := phys.store.hints
+      ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj, h.headsListed⟩
+    image := ?_
+    extendsImage := fun img same prior =>
+      extendingBase_after_diagnostic before.terms grow step.growth (frame.extendsImage img same prior)
+    strings := fun valid => step.strings (frame.strings valid) }
+  intro img same
+  have kept := frame.image img same
+  have scope := step.growth.scope
+  simpa only [SingleBaseImage, scope.packed.base, scope.extra.base, scope.level_args.base,
+    scope.wide_masks.base, scope.nats.base, scope.strs.base,
+    congrArg verified_arena.Arena.base scope.freeBounds, step.growth.levels.base,
+    (show post.u.map.base.flat = released.t.u.map.base.flat from step.mapKeep),
+    packedHintsKept step.backing] using kept
 
 private theorem settlement_import_frameP
     {o : Option InputId} {q rest : Cursor pureSignature}
