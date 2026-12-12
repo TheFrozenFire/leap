@@ -104,27 +104,33 @@ noncomputable def twinGet : (g : GetKind) → storage.Base g.kind.Elem → Usize
   | .VecU64 => Leap.Host.Twin.Body.Kernel.storage.Base.get.Vec_U64_VecU64
   | .OptionArcStr => Leap.Host.Twin.Body.Kernel.storage.Base.get.Option_Arc_Str_OptionArcStr
 
-/-- A returning pure run of `Base::get_packed` on a cursor of legal replies reads what the source reads, for a
-well-formed flat base. -/
-theorem get_packed_transfer (k : PageRecordKind) {b : storage.Base k.Elem} {i : Usize} {own : Option InputId}
+private theorem packed_lift_replay {α : Type} {v : Result α} {o : α} {q rest : Cursor pureSignature}
+    (h : (Body.lift v).eval (Body.lift v).entry q = ok (o, rest)) :
+    v = ok o ∧ ∃ used, q = used ++ rest ∧ Matches pureSourceCall used := by
+  obtain ⟨hv, hrest⟩ := body_lift_ok h
+  exact ⟨hv, [], hrest.symm, by simp [Matches]⟩
+
+/-- The page replies consumed by a packed-base read agree with the source calls. -/
+theorem get_packed_replay (k : PageRecordKind) {b : storage.Base k.Elem} {i : Usize} {own : Option InputId}
     {q rest : Cursor pureSignature} {o : Option k.Elem}
     (hb : FlatBaseOK k.record b)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (twinGetPacked k b i).eval (twinGetPacked k b i).entry q = ok (o, rest)) :
-    storage.Base.get_packed k.record b i = ok o := by
+    storage.Base.get_packed k.record b i = ok o ∧
+      ∃ used, q = used ++ rest ∧ Matches pureSourceCall used := by
   cases k <;> simp only [twinGetPacked] at h <;> (first | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Array_U32_ofNat_Nat_instOfNatNat__proof_3_ArrayU322.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Arc_Str_U32_PairArcStrU32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_NameKey_U32_PairNameKeyU32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Decl_PairU32ArcDecl.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Installed_PairU32ArcInstalled.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Arc_Str_PairU32ArcStr.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_PairU32U32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_U32_Vec_PairU32VecU32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Prod_Univ_U32_PairUnivU32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.U32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.U64.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_BigUint_ArcBigUint.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_Str_ArcStr.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Arc_String_ArcString.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U32_VecU32.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Vec_U64_VecU64.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Option_Arc_Str_OptionArcStr.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.NameKey.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.Univ.eq_body] at h | rw [Leap.Host.Twin.Body.Kernel.storage.Base.get_packed.PackedNode.eq_body] at h) <;>
   · obtain ⟨fo, hfo, h⟩ := body_bind_lift_ok h
     have hfl := as_ref_ok hfo
     unfold storage.Base.get_packed
     rw [hfo, bind_ok]
     cases fo with
-    | none => exact (body_lift_ok h).1
+    | none => exact packed_lift_replay h
     | some fl =>
       dsimp only at h ⊢
       by_cases hs : i ≥ fl.sealed_len
       · replace h := (body_dite_pos hs).symm.trans h
         simp only [hs, ↓reduceIte]
-        exact (body_lift_ok h).1
+        exact packed_lift_replay h
       · replace h := (body_dite_neg hs).symm.trans h
         simp only [hs, ↓reduceIte]
         by_cases hp : i < fl.prefix_len
@@ -133,22 +139,38 @@ theorem get_packed_transfer (k : PageRecordKind) {b : storage.Base k.Elem} {i : 
           obtain ⟨po, hpo, h⟩ := body_bind_lift_ok h
           rw [hpo, bind_ok]
           cases po with
-          | none => exact (body_lift_ok h).1
+          | none => exact packed_lift_replay h
           | some pg =>
             dsimp only at h ⊢
             obtain ⟨v, mid, hr, h⟩ := body_bind_ok h
             obtain ⟨t, hqe⟩ := body_read_ok hr
-            have hv := (body_lift_ok h).1
+            obtain ⟨hv, hrest⟩ := body_lift_ok h
             have hdec := pagesGet_decode (hq _ (by rw [hqe]; exact List.mem_cons_self ..))
             obtain ⟨-, -, -, -, -, hpages, -⟩ := hb.flatOK fl hfl
             obtain ⟨hcl, hread⟩ := hpages pg (as_ref_ok hpo)
             obtain ⟨v', hv', hget⟩ := hread.get (show i.val < pg.cache.len.val by rw [hcl]; exact hp)
             cases Result.ok_injective (hdec.symm.trans hv')
             rw [hget, bind_ok]
-            exact hv
+            subst rest
+            subst q
+            refine ⟨hv, [_], rfl, ?_⟩
+            intro reply mem
+            obtain rfl := List.mem_singleton.mp mem
+            exact hget
         · replace h := (body_dite_neg hp).symm.trans h
           simp only [hp, ↓reduceIte]
-          exact (body_lift_ok h).1
+          exact packed_lift_replay h
+
+
+/-- A returning pure run of `Base::get_packed` on a cursor of legal replies reads what the source reads, for a
+well-formed flat base. -/
+theorem get_packed_transfer (k : PageRecordKind) {b : storage.Base k.Elem} {i : Usize} {own : Option InputId}
+    {q rest : Cursor pureSignature} {o : Option k.Elem}
+    (hb : FlatBaseOK k.record b)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (twinGetPacked k b i).eval (twinGetPacked k b i).entry q = ok (o, rest)) :
+    storage.Base.get_packed k.record b i = ok o := by
+  exact (get_packed_replay k hb hq h).1
 
 /-- A returning pure run of `Base::get` on a cursor of legal replies reads what the source reads, for a well-formed
 flat base. -/
@@ -403,6 +425,20 @@ theorem arc_exclusive_mut_transfer (x : ExclKind) {a : alloc.sync.Arc x.arc.Val}
         funext t1
         exact (hback t1).symm
 
+
+/-- A successful exclusive borrow lends the original payload and its write-back returns the replacement. -/
+theorem arc_exclusive_mut_frame {T : Type} {a : alloc.sync.Arc T}
+    {payload : T} {back : T → alloc.sync.Arc T}
+    (h : verified_exclusive.arc_exclusive_mut a = ok (payload, back)) :
+    payload = a ∧ ∀ value, back value = value := by
+  have source : verified_exclusive.arc_exclusive_mut a = ok (a, fun value => value) := by
+    unfold verified_exclusive.arc_exclusive_mut
+    rw [alloc.sync.Arc.get_mut.eq_source]
+    simp [alloc.sync.Arc.get_mut.source, bind_ok, core.option.Option.expect0Mut1T0,
+      core.option.Option.unwrapMut0T0]
+  have frame := Result.ok_injective (h.symm.trans source)
+  cases frame
+  exact ⟨rfl, fun _ => rfl⟩
 
 /-- `Arena::push` writes the tail only: the base the arena transfers read is the same. -/
 theorem arena_push_base {T : Type} {a a' : verified_arena.Arena T} {x : T}

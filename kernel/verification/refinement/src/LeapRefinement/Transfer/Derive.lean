@@ -1,0 +1,316 @@
+module
+
+public import LeapRefinement.Transfer.ReplyAgreement
+public meta import Lean
+public meta import Lean.Util.CollectAxioms
+
+public meta section
+
+open Lean Meta Elab Tactic
+open Aeneas Aeneas.Std Result Kernel
+open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
+open Leap.Refinement.Terms Leap.Host.Accessors
+
+namespace Leap.Host.Transfer
+
+private def attempt (action : TacticM Unit) : TacticM Bool := do
+  let before ← saveState
+  try
+    Tactic.withoutRecover action
+    unless (← getGoals).isEmpty do throwError "open goals"
+    return true
+  catch _ =>
+    before.restore
+    return false
+
+private def caseDiscriminant (code : Expr) : MetaM (Option Expr) := do
+  let some head := code.getAppFn.constName? | return none
+  let args := code.getAppArgs
+  if isCasesOnRecursor (← getEnv) head then
+    let .inductInfo family ← getConstInfo head.getPrefix | return none
+    return args[family.numParams + family.numIndices + 1]?
+  if let .recInfo family ← getConstInfo head then
+    return args[family.numParams + family.numMotives + family.numMinors + family.numIndices]?
+  return none
+
+private def normalizeBody (code : Expr) : MetaM Expr := do
+  let code := code.consumeMData.headBeta
+  if let some discr ← caseDiscriminant code then
+    let discr ← whnfR discr
+    if let some ctor := discr.getAppFn.constName? then
+      if let .ctorInfo _ ← getConstInfo ctor then
+        return ← whnfR code
+  return code
+
+private partial def packedProjections (value state : Expr) : MetaM (Array (Expr × Expr)) := do
+  let value := value.consumeMData.headBeta
+  if value.isAppOfArity ``Prod.mk 4 then
+    let fields := value.getAppArgs
+    return #[(value, state)] ++
+      (← packedProjections fields[2]! (mkProj ``Prod 0 state)) ++
+      (← packedProjections fields[3]! (mkProj ``Prod 1 state))
+  return #[(value, state)]
+
+private partial def reproject (base old replacement : Expr) : MetaM (Option Expr) := do
+  if ← withoutModifyingState (isDefEq base old) then return some replacement
+  if let .proj type field parent := base.consumeMData then
+    return (← reproject parent old replacement).map (mkProj type field)
+  return none
+
+private def invariantFor (memberType input : Expr) (indexType : Expr) : MetaM Expr := do
+  let inputs := (← getLCtx).getFVarIds
+  withLocalDeclD `memberIndex indexType fun i =>
+  withLocalDeclD `memberState (mkApp memberType i) fun x => do
+    let packed ← packedProjections input x
+    let mut facts := #[]
+    for fvar in inputs do
+      let info ← fvar.getDecl
+      let prop ← whnfR info.type
+      if prop.isAppOf ``FlatBaseOK then
+        for (old, replacement) in packed do
+          if let some base ← reproject prop.appArg! old replacement then
+            facts := facts.push (← mkAppM ``FlatBaseOK #[prop.getAppArgs[1]!, base])
+            break
+    let invariant ← if facts.isEmpty then pure (mkConst ``True)
+      else (facts.extract 0 (facts.size - 1)).foldrM (fun first rest => mkAppM ``And #[first, rest]) facts.back!
+    mkLambdaFVars #[i, x] invariant
+
+private def namedLocal (wanted : Name) : TacticM Expr := withMainContext do
+  let mut found := none
+  for decl in ← getLCtx do
+    if decl.userName.eraseMacroScopes == wanted then found := some (Expr.fvar decl.fvarId)
+  let some proof := found | throwError "expected loop hypothesis {wanted}"
+  return proof
+
+private partial def exposeFacts (proof : Expr) : TacticM Unit := withMainContext do
+  let type ← whnfR (← inferType proof)
+  if type.isAppOf ``And then
+    let left ← mkAppM ``And.left #[proof]
+    let right ← mkAppM ``And.right #[proof]
+    exposeFacts left
+    exposeFacts right
+  else if type.isAppOf ``FlatBaseOK then
+    let goal ← (← getMainGoal).assert `baseOK type proof
+    let (_, next) ← goal.intro1P
+    setGoals [next]
+
+elab "transfer_input_base" : tactic => withMainContext do
+  let goal ← getMainGoal
+  let target ← goal.getType
+  for candidate in ← getLCtx do
+    if candidate.isImplementationDetail then continue
+    let type := candidate.type.consumeMData.headBeta
+    if !type.isAppOf ``FlatBaseOK then continue
+    let state ← saveState
+    if ← withTransparency .default (isDefEq type target) then
+      goal.assign candidate.toExpr
+      replaceMainGoal []
+      return
+    state.restore
+  throwError "expected the input flat-base premise for {target}"
+
+private partial def solveInvariant : TacticM Unit := withMainContext do
+  let goal ← whnfR (← getMainTarget)
+  if goal.isAppOf ``And then
+    evalTactic (← `(tactic| apply And.intro))
+    for goal in ← getGoals do
+      setGoals [goal]
+      solveInvariant
+  else if goal.isAppOf ``FlatBaseOK then
+    evalTactic (← `(tactic| transfer_input_base))
+  else
+    evalTactic (← `(tactic| first | assumption | exact True.intro | rfl))
+
+private def changeBody (goal core newBody : Expr) (localBody : Bool) : TacticM Unit := do
+  let pos := if localBody then 6 else 2
+  let entry ← mkAppM (if localBody then ``MBody.entry else ``Body.entry) #[newBody]
+  let evalArgs := ((core.getAppArgs).set! pos newBody).set! (pos + 1) entry
+  let newCore := mkAppN core.getAppFn evalArgs
+  let newGoal := mkAppN goal.getAppFn (goal.getAppArgs.set! 4 newCore)
+  setGoals [← (← getMainGoal).change newGoal]
+
+private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContext do
+  if fuel == 0 then throwError "agreement recursion limit"
+  let goal ← whnfR (← getMainTarget).consumeMData.headBeta
+  unless goal.isAppOf ``PrefixAgreement do throwError "expected prefix agreement: {goal}"
+  let core := goal.getAppArgs.back!.consumeMData.headBeta
+  let localBody := core.isAppOf ``MBody.evalWith
+  let some code := core.getAppArgs[if localBody then 6 else 2]?
+    | throwError "expected an evaluated body: {core}"
+  let action := solveAgreement (fuel - 1)
+  if localBody then
+    if ← attempt (evalTactic (← `(tactic| exact PrefixAgreement.mlift))) then return
+  else if ← attempt (evalTactic (← `(tactic| exact PrefixAgreement.lift))) then return
+  let reduced ← normalizeBody code
+  if code != reduced then changeBody goal core reduced localBody
+  let code := reduced
+  let head := code.getAppFn.constName?.getD .anonymous
+  if head.toString.contains "storage.Base.get_packed" then
+    let .inductInfo kind ← getConstInfo `Leap.Host.Generated.PageRecordKind
+      | throwError "page record kinds"
+    for ctor in kind.ctors do
+      let arg := mkIdent ctor
+      if ← attempt (evalTactic (← `(tactic| exact PrefixAgreement.packed $arg (by transfer_input_base)))) then return
+  if head == ``Body.bind || head == ``MBody.bind then
+    if localBody then
+      evalTactic (← `(tactic| apply PrefixAgreement.mbind))
+    else
+      evalTactic (← `(tactic| apply PrefixAgreement.bind))
+    let first :: next :: _ ← getGoals | throwError "expected two bind agreement goals"
+    setGoals [first]
+    action
+    setGoals [next]
+    evalTactic (← `(tactic| intro value cursor rest firstRun))
+    if localBody then
+      evalTactic (← `(tactic| try (have hval := (MBody.evalWith_lift_ok firstRun).1
+                                   simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
+                                     Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
+                                   cases Result.ok_injective hval)))
+    else
+      evalTactic (← `(tactic| try (have hval := (body_lift_ok firstRun).1
+                                   simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
+                                     Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
+                                   cases Result.ok_injective hval)))
+    action
+    return
+  if (← getEnv).contains (head ++ `eq_body) then
+    let equation := mkIdent (head ++ `eq_body)
+    let saved ← saveState
+    try
+      evalTactic (← `(tactic| rw [$equation:term]))
+    catch _ =>
+      saved.restore
+      let eqTerm ← mkConstWithFreshMVarLevels (head ++ `eq_body)
+      let eqType ← inferType (mkAppN eqTerm code.getAppArgs)
+      let some (_, _, rhs) := eqType.eq? | throwError "body equation at {head}"
+      changeBody goal core rhs localBody
+    action
+    return
+  if let some discr ← caseDiscriminant code then
+    let goal ← getMainGoal
+    let (chosen, goal) ← if let .fvar id := discr then
+        pure (id, goal)
+      else
+        let (vars, generalized) ← goal.generalize #[{expr := discr, hName? := some `caseEq}]
+        pure (vars[0]!, generalized)
+    let sides ← goal.cases chosen
+    for side in sides do
+      setGoals [side.mvarId]
+      action
+    return
+  if head == ``dite then
+    if localBody then
+      evalTactic (← `(tactic| apply PrefixAgreement.mdite))
+    else
+      evalTactic (← `(tactic| apply PrefixAgreement.dite))
+    for goal in ← getGoals do
+      setGoals [goal]
+      evalTactic (← `(tactic| intro conditionProof))
+      action
+    return
+  if head == ``MBody.ofBody then
+    evalTactic (← `(tactic| apply PrefixAgreement.membed))
+    action
+    return
+  if head == ``MBody.call then
+    let args := code.getAppArgs
+    let ih ← namedLocal `oracle
+    let oracle := mkApp2 ih args[4]! args[5]!
+    let oracleType ← inferType oracle
+    let invariant := oracleType.getAppArgs[2]!.getAppArgs[4]!
+    let own := goal.getAppArgs[3]!.appArg!
+    let rule := mkAppN (mkConst ``PrefixAgreement.mcall)
+      #[args[1]!, args[2]!, args[3]!, own, invariant, core.getAppArgs[5]!,
+        args[4]!, args[5]!, oracle]
+    setGoals (← (← getMainGoal).apply rule)
+    solveInvariant
+    return
+  if head == ``Body.mutual then
+    let args := code.getAppArgs
+    unless ← isDefEq args[1]! (mkConst ``Unit) do throwError "non-Unit loop family"
+    let invariant ← invariantFor args[2]! args[6]! args[1]!
+    let own := goal.getAppArgs[3]!.appArg!
+    let rule := mkAppN (mkConst ``PrefixAgreement.mutual)
+      #[args[1]!, args[2]!, args[3]!, own, args[4]!, args[5]!, args[6]!, invariant]
+    let [member, start] ← (← getMainGoal).apply rule | throwError "expected member and initial invariant"
+    setGoals [start]
+    solveInvariant
+    setGoals [member]
+    evalTactic (← `(tactic| intro i state; cases i; intro calls oracle))
+    evalTactic (← `(tactic| apply MemberAgreement.introCore))
+    evalTactic (← `(tactic| intro invariantFacts))
+    exposeFacts (← namedLocal `invariantFacts)
+    action
+    return
+  if ← attempt do
+    evalTactic (← `(tactic| split))
+    let goals ← getGoals
+    for goal in goals do
+      setGoals [goal]
+      action
+    then return
+  throwError "agreement for {head}: {code}"
+
+private def flatPremise (root : Expr) (path : Array Nat) : MetaM Expr := do
+  let base ← path.foldlM (fun current index => do
+    let type ← whnf (← inferType current)
+    let some record := type.getAppFn.constName? | throwError "unknown projection source"
+    pure (mkProj record index current)) root
+  let type ← whnf (← inferType base)
+  unless type.isAppOf `Kernel.storage.Base do throwError "input projection does not select a storage base"
+  let .inductInfo kind ← getConstInfo `Leap.Host.Generated.PageRecordKind
+    | throwError "page record kinds"
+  for ctor in kind.ctors do
+    let tag := mkConst ctor
+    let element ← mkAppM `Leap.Host.Generated.PageRecordKind.Elem #[tag]
+    if ← isDefEq element type.appArg! then
+      return ← mkAppM ``FlatBaseOK #[← mkAppM `Leap.Host.Generated.PageRecordKind.record #[tag], base]
+  throwError "page record for {type}"
+
+private def proveOne (output bodyName : Name) (paths : Array (Nat × Array Nat)) : TermElabM Unit := do
+  let recovery ← mkConstWithFreshMVarLevels (bodyName ++ `recovers)
+  forallTelescope (← inferType recovery) fun params recovers => do
+    let args := recovers.getAppArgs
+    let prems ← paths.mapM fun (position, path) => flatPremise params[position]! path
+    let theorems := prems.map fun premise => (`baseOK, BinderInfo.default, fun _ => pure premise)
+    withLocalDecls theorems fun assumptions => do
+      withLocalDeclD `own (mkApp (mkConst ``Option [Level.zero]) (mkConst ``InputId)) fun own => do
+        let legal ← mkAppM ``LegalReply #[mkConst ``pureClosures, own]
+        let agreement ← mkAppM ``PrefixAgreement #[args[2]!, legal, args[4]!]
+        let proof ← mkFreshExprSyntheticOpaqueMVar agreement
+        let openGoals ← Tactic.run proof.mvarId! (Tactic.withoutRecover (solveAgreement 70))
+        unless openGoals.isEmpty do throwError "open agreement goals"
+        let agreementProof ← instantiateMVars proof
+        let cursorTy ← mkAppM ``Cursor #[args[0]!]
+        withLocalDeclD `q cursorTy fun q => withLocalDeclD `rest cursorTy fun rest =>
+        withLocalDeclD `r args[1]! fun r => do
+          let legalTy ← mkAppM ``AllReplies #[legal, q]
+          let result ← mkAppM ``Aeneas.Std.Result.ok #[← mkAppM ``Prod.mk #[r, rest]]
+          let runTy ← mkEq (mkApp args[4]! q) result
+          withLocalDeclD `hq legalTy fun hq => withLocalDeclD `run runTy fun run => do
+            let eq ← mkAppM ``PrefixAgreement.source_eq
+              #[mkAppN recovery params, agreementProof, run, hq]
+            let inferred := params ++ #[own, q, rest, r]
+            let locals := inferred.foldl (fun locals var => locals.setBinderInfo var.fvarId! .implicit) (← getLCtx)
+            let value ← withLCtx locals (← getLocalInstances) do
+              mkLambdaFVars (inferred ++ assumptions ++ #[hq, run]) eq
+            let type ← inferType value
+            addDecl (.thmDecl (TheoremVal.mk ⟨output, [], type⟩ value [output]))
+            let axioms ← collectAxioms output
+            if axioms.contains `sorryAx then throwError "generated equation depends on sorryAx"
+
+
+/-- Derive a source equation from the generated recovery and checked page-reply agreement.
+Each field path starts with the zero-based source argument number. -/
+elab "derive_transfer_source " output:ident " from " body:ident " with " paths:str* : command => do
+  let bodyName ← Elab.Command.liftTermElabM (realizeGlobalConstNoOverload body)
+  let fields ← paths.mapM fun path => do
+    let parts := path.getString.splitOn "."
+    let indices ← parts.toArray.mapM fun part =>
+      match part.toNat? with
+      | some n => pure n
+      | none => throwErrorAt path "expected a dot-separated field path"
+    return (indices[0]!, indices.extract 1 indices.size)
+  Elab.Command.liftTermElabM <| Term.withoutErrToSorry (proveOne output.getId bodyName fields)
+
+end Leap.Host.Transfer

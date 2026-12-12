@@ -437,6 +437,13 @@ private theorem try_push_inline_growth {s : scope_backend.Storage} {node : expr_
   wind_using h [arena_push_growth, record_free_bound_growth, push_binary_inline_growth]
   all_goals growth_close h
 
+/-- The inline node writer preserves the backing of all seven scope storage arenas. -/
+theorem try_push_inline_storage_growth {s : scope_backend.Storage} {node : expr_ast.Node}
+    {leaf : Bool} {r : Option (Option U32) × scope_backend.Storage}
+    (h : scope_backend.Storage.try_push_inline s node leaf = Result.ok r) :
+    StorageGrowth s r.2 :=
+  (try_push_inline_growth h).growth
+
 set_option maxHeartbeats 4000000 in
 -- the extracted body unwinds into many returns, each closed by chaining growth facts
 private theorem pack_and_push_growth {s : scope_backend.Storage} {node : expr_ast.Node}

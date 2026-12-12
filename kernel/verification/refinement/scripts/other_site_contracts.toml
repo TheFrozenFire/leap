@@ -1,0 +1,29 @@
+# Review each entry against the instantiated run, including any bridge.
+modules = ["Layered.Stateful.FlushP", "Layered.Stateful.PureSim"]
+
+[contracts."Kernel.declaration.Input.declare"]
+theorem = "Layered.Stateful.declare_body_simP"
+
+[contracts."Kernel.parse.Input.check_queued_with_order"]
+theorem = "Layered.Stateful.check_queued_with_order_simP"
+
+[contracts."Kernel.parse.Input.flush"]
+theorem = "Layered.Stateful.flush_simP"
+
+[contracts."Kernel.parse.Input.flush_with_order"]
+theorem = "Layered.Stateful.flush_with_order_simP"
+
+[contracts."Kernel.parse.Input.release_checking_memory"]
+theorem = "Layered.Stateful.rep_release_checking_memoryP"
+
+[contracts."Kernel.parse.query.Input.query"]
+theorem = "Layered.Stateful.query_simP"
+
+[contracts."Kernel.parse.query.Input.query_loop0_loop0"]
+theorem = "Layered.Stateful.query_loop_simP"
+
+[contracts."Kernel.parse.transaction.Input.checkpoint"]
+theorem = "Layered.Stateful.checkpoint_simP"
+
+[contracts."Kernel.parse.transaction.Input.commit_checkpoint"]
+theorem = "Layered.Stateful.commit_checkpoint_owned_simP"
