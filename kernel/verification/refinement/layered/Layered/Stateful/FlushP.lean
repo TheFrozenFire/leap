@@ -1205,6 +1205,137 @@ private theorem worker_staticWorld_snapshot {t : term.Terms} {ev ev' : env.Envir
       ((∃ op s, nameAt ev n = .ok s ∧ native.Op.of s = .ok (some op)) ∧ _)
     exact propext (and_congr (exists_congr fun op => ops n op) (receipt n))
 
+private theorem workerSelectedStore_seed {s₀ : parse.Input} {k : Model.K} {g : RepGhost}
+    {t : term.Terms} {ev : env.Environment} {job : parse.Job} {st selected : nbe.Store}
+    (hrep : FlushInput s₀ k g) (mem : job ∈ s₀.jobs.val)
+    (ht : TermsPhysOK t) (fork : TermsForkEq t s₀.t)
+    (rows : EnvRows ev g.rows) (keys : FlushNameKeysOK ev) (snap : EnvSnapshotOf ev s₀.env)
+    (pool : StorePoolEntryOK s₀ g.rows st)
+    (selectedRun : st.for_context job.context = .ok selected) :
+    EnvOK t ev job.context g.rows ∧ KnownResolutions ev job.context job.context.known ∧
+    selected.generation = some job.context.generation ∧
+    HolderOK t ev selected.verdict_known selected.native ∧
+    (∀ n, (n, true) ∈ selected.native.contents.entries → n.val < arenaLen ev.names) ∧
+    staticWorld t ev job.context job.context.known = staticWorld s₀.t s₀.env job.context job.context.known ∧
+    DeclsClosed t ev ∧
+    ∃ G, StoreInv (staticWorld t ev job.context job.context.known) G selected ev ∧
+      ∀ lid, G.locals selected.context.val lid = none := by
+  let src := hrep.phys.terms
+  have valid := hrep.jobs.jobs job mem
+  obtain ⟨selectedOK, generation⟩ := pool_for_job hrep.jobs mem pool selectedRun
+  have reader := workerEnvOK valid.env snap rows keys.tables.1
+  have namesEq := arenaCell_agree valid.env.namesWF keys.tables.1 snap.2.2.1
+  have keysEq := arenaCell_agree hrep.phys.keys.tables.flush.2.1 keys.tables.2.1 snap.2.2.2
+  have nodes := fork.2.1.cells_eq ht.store.terms.store src.store.terms.store
+  have levels := arenaCell_agree src.levels.mem ht.levels.mem fork.1.2.2.2
+  have lvlLen := arenaLen_agree src.levels.mem ht.levels.mem fork.1.2.2.2
+  have forkEnv : EnvOK t ev job.context g.rows :=
+    envOK_of_cells_eq reader rfl rfl rfl reader.namesWF rfl (fun _ => rfl) (congrFun nodes) lvlLen
+  have known : KnownResolutions ev job.context job.context.known := by
+    intro i txt m atText atSlot
+    rw [resolve_name_map snap.2.1]
+    exact valid.known i txt m atText atSlot
+  have receipts : HolderOK t ev selected.verdict_known selected.native := by
+    apply selectedOK.holder.grow (fork.2.1.symm.extends src.store.terms.store ht.store.terms.store)
+      (fun i x hit => by rwa [levels])
+      (fun i x hit => index_cell_iff.mpr (keysEq.symm ▸ index_cell_iff.mp hit))
+      (fun i x hit => index_cell_iff.mpr (namesEq.symm ▸ index_cell_iff.mp hit))
+    intro _ d hit
+    exact ⟨d, by rwa [snap.1], RowKept.refl d⟩
+  have worldSnap := worker_staticWorld_snapshot (t := t) (ctx := job.context)
+    (kn := job.context.known) valid.env.table reader.table snap namesEq keysEq
+  have worldFork := staticWorld_of_cells (ev := s₀.env) (ctx := job.context)
+    (kn := job.context.known) fork.2.1 src.store.terms.store ht.store.terms.store levels
+  have world := worldSnap.trans worldFork
+  have closed : DeclsClosed t ev := by
+    apply declsClosed_of_agree hrep.caches.declsClosed nodes
+    · intro n
+      rw [snap.1]
+    · intro nm h
+      obtain ⟨n, d, named, key, declared⟩ := h
+      exact ⟨n, d, by simpa only [nameGet, snap.2.1] using named, keysEq.symm ▸ key, snap.1.symm ▸ declared⟩
+    · unfold PartialShape
+      rw [snap.1]
+      exact hrep.partialShape
+  refine ⟨forkEnv, known, generation, receipts, ?_⟩
+  rcases selectedOK with ⟨fresh, _⟩ | ⟨tag, tagGen, _, _, _, bounds, read⟩
+  · rw [generation] at fresh
+    contradiction
+  · have eq := Option.some.inj (tagGen.symm.trans generation)
+    obtain ⟨_, jobRows, G, req, _, henv, inv, locals⟩ :=
+      read s₀.env job.context (.queued mem) eq
+    obtain rfl := req rfl
+    refine ⟨?_, world, closed, G, world.symm ▸ StoreInv.env_congr_rows inv henv reader, locals⟩
+    intro n hit
+    rw [arenaLen_agree valid.env.namesWF keys.tables.1 snap.2.2.1]
+    exact bounds n hit
+
+/-- The first typed attempt of a selected job supplies the term and store facts from readback.
+The job returns those terms and that store when the first attempt requests no native verdict. -/
+theorem check_job_first_postP
+    {o : Option InputId} {q : Cursor pureSignature}
+    {s₀ : parse.Input} {k : Model.K} {g : RepGhost}
+    {t t' : term.Terms} {ev : env.Environment} {st st' : nbe.Store}
+    {job : parse.Job} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : FlushInput s₀ k g) (jobMem : job ∈ s₀.jobs.val)
+    (phys : TermsPhysOK t) (fork : TermsForkEq t s₀.t) (rows : EnvRows ev g.rows)
+    (keys : FlushNameKeysOK ev) (snap : EnvSnapshotOf ev s₀.env)
+    (storePhys : StorePhysOK st t.scope ev.names) (pool : StorePoolEntryOK s₀ g.rows st)
+    (safeNat : ∀ n, (staticWorld s₀.t s₀.env job.context job.context.known).authorized n →
+      NatReservedOK (staticWorld s₀.t s₀.env job.context job.context.known))
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : bodyAt (Twin.Body.Kernel.parse.check_job t ev st job) q = .ok (t', st', r)) :
+    ∃ checked : nbe.Engine,
+      TermsPhysOK checked.t ∧ TermsPrefix t checked.t ∧ Layered.Session.MapKeep t checked.t ∧
+      LevelMapBaseOK checked.t ∧ DeclsClosed checked.t ev ∧ CheckedStoreOK checked.t ev job.context checked.s ∧
+      (nbe.Engine.impl.wanted checked = .ok none → t' = checked.t ∧ st' = checked.s) := by
+  obtain ⟨rest, run⟩ := of_bodyAt run
+  rw [Twin.Body.Kernel.parse.check_job.eq_body] at run
+  obtain ⟨ctx, ctxEq, run⟩ := body_bind_lift_ok run
+  change Result.ok job.context = .ok ctx at ctxEq
+  cases Result.ok_injective ctxEq
+  obtain ⟨selected, _, select, run⟩ := body_bind_ok run
+  have selectedSrc := store_for_context_src legal select
+  obtain ⟨ctxKnown, _, _, knownRun, _, _, _, _, selectedFields⟩ :=
+    store_for_context_spec selectedSrc
+  unfold synthetic.Context.impl.known at knownRun
+  obtain ⟨_, _, knownRun⟩ := bind_eq_ok knownRun
+  cases Result.ok_injective knownRun
+  have selectedKey : selected.verdict_known = job.context.known := by rw [selectedFields]
+  have selectedPhys := storePhysOK_for_context storePhys selectedSrc
+  obtain ⟨envOK, known, generation, holder, bounds, world, closed, G, inv, empty⟩ :=
+    workerSelectedStore_seed hrep jobMem phys fork rows keys snap pool selectedSrc
+  have flat := hrep.phys.levelMapBase.of_mapKeep fork.2.2
+  obtain ⟨_, cut⟩ := body_prefix _ _ select
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨ctx, ctxEq, run⟩ := body_bind_lift_ok run
+  change Result.ok job.context = .ok ctx at ctxEq
+  cases Result.ok_injective ctxEq
+  obtain ⟨d, dEq, run⟩ := body_bind_lift_ok run
+  change Result.ok job.decl = .ok d at dEq
+  cases Result.ok_injective dEq
+  rw [Twin.Body.Kernel.check.check_declaration.eq_body] at run
+  obtain ⟨live, liveEq, run⟩ := body_bind_lift_ok run
+  change Result.ok job.context.live = .ok live at liveEq
+  cases Result.ok_injective liveEq
+  obtain ⟨_, asserted, run⟩ := body_bind_lift_ok run
+  have dead : job.context.live = false := Bool.eq_false_iff.mpr (massert_ok asserted)
+  obtain ⟨⟨mid, after, verdict⟩, _, check, run⟩ := body_bind_ok run
+  have safeNat' : ∀ n, (staticWorld t ev job.context job.context.known).authorized n →
+      NatReservedOK (staticWorld t ev job.context job.context.known) := by
+    rw [world]
+    exact safeNat
+  obtain ⟨checked, finished, tPhys, pre, map, mapBase, decls, checkedStore, terminal⟩ :=
+    workerDeclarationLoop_first_postP dead phys flat selectedPhys envOK known.knownOK
+      safeNat' inv empty selectedKey generation closed holder bounds legal check
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  obtain ⟨ret, _⟩ := body_lift_ok run
+  cases Result.ok_injective ret
+  refine ⟨checked, tPhys, pre, map, mapBase, decls, checkedStore, ?_⟩
+  intro noRetry
+  have h := terminal noRetry
+  exact ⟨congrArg Prod.fst h, congrArg (fun p => p.2.1) h⟩
+
 private theorem workerCheckedPool {s₀ : parse.Input} {k : Model.K} {g : RepGhost}
     {t child : term.Terms} {ev : env.Environment} {job : parse.Job} {st out : nbe.Store}
     (hrep : FlushInput s₀ k g) (jobMem : job ∈ s₀.jobs.val)
