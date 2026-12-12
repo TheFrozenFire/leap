@@ -629,18 +629,32 @@ private theorem release_values_src {o : Option InputId} {q rest : Cursor pureSig
   simp only [hn, hs, cleanSource, bind_ok]
   exact endEq
 
-private theorem workerEngine_new_key {t : term.Terms} {frozen : Option term.Frozen}
+set_option maxHeartbeats 1500000 in
+-- A worker installs its job budget before running check_typed.
+private theorem workerEngine_new_normalize_budget_src {t : term.Terms} {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafeFlag partialFlag : Bool} {en : nbe.Engine}
     {q rest : Cursor pureSignature}
     (dead : ctx.live = false)
     (run : let b := Twin.Body.Kernel.nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag
       b.eval b.entry q = .ok (en, rest)) :
-    en.s.verdict_known = ctx.known := by
+    ∃ budget, limits.Budget.unlimited = .ok budget ∧
+      nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag =
+        .ok { en with budget := budget } := by
   dsimp only at run
   rw [Twin.Body.Kernel.nbe.Engine.new.eq_body] at run
+  rw [nbe.Engine.new.eq_def]
   obtain ⟨pick, picked, run⟩ := body_bind_lift_ok run
+  rcases lastScope : s.last_scope with ⟨past, first, second, scope⟩
+  simp only [lastScope] at picked ⊢
+  change ∃ budget, limits.Budget.unlimited = .ok budget ∧
+    Aeneas.Std.bind (if (scope != 0#u32) = true then _ else _) _ =
+      .ok { en with budget := budget }
+  erw [picked, bind_ok]
   obtain ⟨⟨F,V,C,S,id⟩, selected, run⟩ := body_bind_lift_ok run
+  simp only [lastScope] at selected
+  erw [selected, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
   have ctxSame : C = ctx := by
     cases pick with
     | inl _ =>
@@ -674,22 +688,39 @@ private theorem workerEngine_new_key {t : term.Terms} {frozen : Option term.Froz
   rw [Twin.Body.Kernel.nbe.Known.new.eq_body, Twin.Body.Kernel.synthetic.known.eq_body] at knownRun
   have knownEq := (body_lift_ok ((body_dite_neg (by simp [dead])).symm.trans knownRun)).1
   change Result.ok ctx.known = .ok known at knownEq
-  cases Result.ok_injective knownEq
-  obtain ⟨store, kept, run⟩ := body_bind_lift_ok run
-  have key : store.verdict_known = ctx.known := by
-    rw [keep_verdicts_for_spec] at kept
-    split at kept
-    · rename_i same
-      cases Result.ok_injective kept
-      exact same
-    · obtain ⟨_, _, kept⟩ := bind_eq_ok kept
-      cases Result.ok_injective kept
-      rfl
-  iterate 11 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  have sourceKnown : nbe.Known.new V ctx = .ok known := (known_new_nonlive dead).trans knownEq
+  rw [sourceKnown, bind_ok]
+  iterate 10
+    obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run
+    rw [lifted, bind_ok]
+  obtain ⟨infer, mkInfer, run⟩ := body_bind_lift_ok run
+  obtain ⟨eval, mkEval, run⟩ := body_bind_lift_ok run
+  have sameTable : eval = infer := Result.ok_injective (mkEval.symm.trans mkInfer)
+  subst eval
+  rw [mkInfer, bind_ok]
   obtain ⟨_, _, _, run⟩ := body_bind_ok run
-  obtain ⟨done, _⟩ := body_lift_ok run
-  cases Result.ok_injective done
-  exact key
+  let budget : limits.Budget :=
+    { left := core.num.U64.MAX, cancel := ⟨⟨1, false⟩⟩, reached := none }
+  have budgetRun : limits.Budget.unlimited = .ok budget := by
+    unfold limits.Budget.unlimited limits.CancelToken.never limits.NEVER budget
+    simp only [bind_ok]
+  erw [budgetRun]
+  have finish := (body_lift_ok run).1
+  cases Result.ok_injective finish
+  refine ⟨budget, rfl, ?_⟩
+  erw [bind_ok, bind_ok]
+
+private theorem workerEngine_new_key {t : term.Terms} {frozen : Option term.Frozen}
+    {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
+    {params : alloc.vec.Vec U32} {unsafeFlag partialFlag : Bool} {en : nbe.Engine}
+    {q rest : Cursor pureSignature}
+    (dead : ctx.live = false)
+    (run : let b := Twin.Body.Kernel.nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag
+      b.eval b.entry q = .ok (en, rest)) :
+    en.s.verdict_known = ctx.known := by
+  obtain ⟨_, _, source⟩ := workerEngine_new_normalize_budget_src dead run
+  obtain ⟨_, _, _, known, _, _, _, _, key, _⟩ := engine_new_overlay_fields source
+  exact key.trans (Result.ok_injective (known.symm.trans (known_new_nonlive dead)))
 
 private theorem workerDeclarationLoop_key
     {t out : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
