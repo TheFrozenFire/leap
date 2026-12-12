@@ -671,6 +671,22 @@ theorem RelocatedFrom.mono {s s' : parse.Input} (grow : ArenasExtend s s')
   | str hs hu hne _ ih => exact .str (grow.2.2.2.2.2 _ _ hs) hu hne ih
   | num hn _ ih => exact .num (grow.2.2.2.2.2 _ _ hn) ih
 
+/-- Every `.Recursor` row `h ∈ handles` with `NameKey::Str(par, suf)` and installed parent `par`
+keeps its `.str dnPar sufStr` suffix on its committed display name via `views.copy_of`. -/
+def RecDisplaySuffixAt (s : parse.Input) (rows : U32 → Option env.Decl) (handles : List U32) : Prop :=
+  ∀ h d par suf sufStr oh opar dnH dnPar,
+    h ∈ handles →
+    rows h = some d →
+    (∃ dPar, rows par = some dPar) →
+    (∃ np ni nm nmin rules kf ind, d.kind = .Recursor np ni nm nmin rules kf ind) →
+    arenaCell s.env.name_keys h.val = some (.Str par suf) →
+    strToUTF8? suf = some sufStr →
+    lookupModU32 s.views.copy_of h = .ok oh →
+    lookupModU32 s.views.copy_of par = .ok opar →
+    DenotesName s (oh.getD h) dnH →
+    DenotesName s (opar.getD par) dnPar →
+    dnH = .str dnPar sufStr
+
 /-- Full view-layer simulation invariant replacing `ViewsIdle` (`stateful-layer-m6.md` §5.1):
 ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
 module registry, `native_modules`/`native_indices`, `artifacts`, `owners`, active view & closures,
@@ -810,18 +826,7 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
     lookupModU32 s.views.minted h = .ok (some dH) →
     DenotesName s dH dnH →
     ¬ NameHasCopyComponent dnH ∧ ∃ dnPar, RelocatedFrom s par dnPar ∧ dnH = .str dnPar sufStr
-  recDisplaySuffix : ∀ h d par suf sufStr oh opar dnH dnPar,
-    h ∈ s.views.installed_blocks.val.flatMap (·.val) →
-    rows h = some d →
-    (∃ dPar, rows par = some dPar) →
-    (∃ np ni nm nmin rules kf ind, d.kind = .Recursor np ni nm nmin rules kf ind) →
-    arenaCell s.env.name_keys h.val = some (.Str par suf) →
-    strToUTF8? suf = some sufStr →
-    lookupModU32 s.views.copy_of h = .ok oh →
-    lookupModU32 s.views.copy_of par = .ok opar →
-    DenotesName s (oh.getD h) dnH →
-    DenotesName s (opar.getD par) dnPar →
-    dnH = .str dnPar sufStr
+  recDisplaySuffix : RecDisplaySuffixAt s rows (s.views.installed_blocks.val.flatMap (·.val))
 
 /-- Transport `RepViews.mintedStrRelocated` across `ArenasExtend` with agreeing `copy_of`/`minted`. -/
 theorem RepViews.mintedStrRelocated_transport {s s' : parse.Input} {k : Model.KM}
@@ -15900,18 +15905,6 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
       ∃ cn dn, DenotesName s c cn ∧ DenotesName s disp dn ∧ ViewNamePlacement dn cn
   copyOfInstalled : ∀ c disp, lookupModU32 s.views.copy_of c = .ok (some disp) → (rows c).isSome
   mintedEmpty : ∀ c, lookupModU32 s.views.minted c = .ok none
-  recDisplaySuffix : ∀ h d par suf sufStr oh opar dnH dnPar,
-    h ∈ s.views.installed_blocks.val.flatMap (·.val) →
-    rows h = some d →
-    (∃ dPar, rows par = some dPar) →
-    (∃ np ni nm nmin rules kf ind, d.kind = .Recursor np ni nm nmin rules kf ind) →
-    arenaCell s.env.name_keys h.val = some (.Str par suf) →
-    strToUTF8? suf = some sufStr →
-    lookupModU32 s.views.copy_of h = .ok oh →
-    lookupModU32 s.views.copy_of par = .ok opar →
-    DenotesName s (oh.getD h) dnH →
-    DenotesName s (opar.getD par) dnPar →
-    dnH = .str dnPar sufStr
 
 /-- Model-level pre-publication state relation: `k` is the post-inner-commit state obtained from a
 valid (`KM.Inv`) pre-commit state `kPre` whose active view is `M` and whose top two marks are
@@ -15985,6 +15978,7 @@ theorem commit_module_inner_for_encode_sim
         List.Forall₂
           (fun blk e => List.Forall₂ (fun h r => DenotesName s' h r.name) blk.val e.wireRows)
           s.views.installed_blocks.val (k'.entries.filter (·.owner == some M.index)) ∧
+        RecDisplaySuffixAt s' g'.rows (s.views.installed_blocks.val.flatMap (·.val)) ∧
         (∀ (sf : parse.Input) (rr : core.result.Result Unit (error_ast.Error error.Diagnostic)),
           parse.transaction.Input.rollback s' mcp.publication = .ok (rr, sf) →
           rr = .Ok () ∧
@@ -19298,6 +19292,7 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     (hblks : List.Forall₂
       (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.wireRows)
       blocks.val (k.entries.filter (·.owner == some M.index)))
+    (hrecSuf : RecDisplaySuffixAt s g.rows (blocks.val.flatMap (·.val)))
     (hboot : rawProv ≠ .StockBootstrap →
       ∀ blk ∈ blocks.val, ∀ h ∈ blk.val, ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
     (hhash : ∀ bs h, inst.hash hasher bs = .ok h →
