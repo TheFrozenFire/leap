@@ -234,8 +234,8 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
       | Theorem fp =>
         obtain ⟨e, he, sig, v, hd, hsig⟩ := h0
         exact ⟨{ e with checked := true }, List.mem_map.mpr ⟨e, he, rfl⟩, sig, v, hd, hsig⟩
-      | Inductive .. => exact h0
-      | Constructor .. => exact h0
+      | Inductive _ _ _ _ _ _ _ _ => exact h0
+      | Constructor _ _ _ _ => exact h0
 
 theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (h : FlushFrame s out g) (old : RepM s k g ctr)
