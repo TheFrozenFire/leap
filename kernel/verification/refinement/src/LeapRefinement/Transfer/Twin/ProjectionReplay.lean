@@ -223,7 +223,7 @@ derive_transfer_source Leap.Host.Transfer.check.Checker.free_src
   from Leap.Host.Twin.Body.Kernel.check.Checker.free
   with "0.0.0.0.0.0" "0.0.0.0.1.0"
 
-derive_transfer_source Leap.Host.Transfer.declaration.Input.valid_expr_src
+derive_transfer_source Leap.Host.Transfer.declaration.Input.valid_expr_flat_src
   from Leap.Host.Twin.Body.Kernel.declaration.Input.valid_expr
   with "0.0.0.0.0" "0.0.0.1.0" "0.0.0.3.0" "0.0.0.6.0"
 
@@ -343,7 +343,7 @@ derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.Insts.Leap_kerne
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape
   with "0.0.0" "0.1.0"
 
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.nodes_equal_src
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.nodes_equal_flat_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.nodes_equal
   with "0.0.0" "0.1.0" "0.2.0" "0.4.0" "0.5.0"
 
