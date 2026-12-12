@@ -1,3 +1,4 @@
+import LeapRefinement.Transfer.Twin.ProjectionReplay
 import LeapRefinement.Transfer.Twin.ScopeBackend
 import Layered.Stateful.CallFrames
 import Layered.Check.Unwind
@@ -9,67 +10,6 @@ namespace Leap.Host.Transfer
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms Leap.Host.Accessors Layered.Stateful
-
-private theorem rewind_free_bounds_loop_src
-    {s : scope_backend.Storage} {limit lo hi out : Usize}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : ArenaWF s.free_bounds) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.free_bounds_prefix_below_loop s limit lo hi).eval
-      (Twin.Body.Kernel.scope_backend.Storage.free_bounds_prefix_below_loop s limit lo hi).entry q =
-        Result.ok (out, rest)) :
-    s.free_bounds_prefix_below_loop limit lo hi = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.free_bounds_prefix_below_loop.eq_body] at run
-  let spec (_ : Unit) (p : scope_backend.Storage × Usize × Usize × Usize)
-      (q : Cursor pureSignature) (out : Usize) (_ : Cursor pureSignature) :=
-    let (s, limit, lo, hi) := p
-    ArenaWF s.free_bounds → AllReplies (LegalReply pureSessionProgram.closures o) q →
-      s.free_bounds_prefix_below_loop limit lo hi = Result.ok out
-  refine Body.mutual_spec (spec := spec) _ ?_ () (s, limit, lo, hi) q out rest run wf legal
-  intro _ ⟨s, limit, lo, hi⟩ cc ih q out rest run wf legal
-  rw [scope_backend.Storage.free_bounds_prefix_below_loop.eq_def]
-  by_cases searching : lo < hi
-  · rw [ite_eq_left searching]
-    replace run := (evalWith_dite_pos searching).symm.trans run
-    iterate 2
-      obtain ⟨_, step, run⟩ := bind_lift_ok run
-      rw [step, bind_ok]
-    obtain ⟨mid, step, run⟩ := bind_lift_ok run
-    rw [step, bind_ok]
-    obtain ⟨pair, _, read, run⟩ := bind_body_ok run
-    have readSource : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        ArrayU322.Insts.Leap_kernelStoragePageRecord s.free_bounds mid = Result.ok pair :=
-      arena_index_transfer .ArrayU322 wf.base legal read
-    rw [readSource, bind_ok]
-    obtain ⟨_, front⟩ := body_prefix _ _ read
-    replace legal := allReplies_suffix (front ▸ legal)
-    obtain ⟨_, atZero, run⟩ := bind_lift_ok run
-    rw [atZero, bind_ok]
-    obtain ⟨index, cast, run⟩ := bind_lift_ok run
-    rw [cast, bind_ok]
-    by_cases below : index < limit
-    · rw [ite_eq_left below]
-      replace run := (evalWith_dite_pos below).symm.trans run
-      obtain ⟨next, advance, run⟩ := bind_lift_ok run
-      rw [advance, bind_ok]
-      exact ih () (s, limit, next, hi) _ _ _ (MBody.evalWith_call_ok run) wf legal
-    · rw [ite_eq_right below]
-      exact ih () (s, limit, lo, mid) _ _ _ (MBody.evalWith_call_ok ((evalWith_dite_neg below).symm.trans run)) wf legal
-  · rw [ite_eq_right searching]
-    exact (MBody.evalWith_lift_ok ((evalWith_dite_neg searching).symm.trans run)).1
-
-/-- Replay the binary search for the free-bound entries retained by a rewind. -/
-theorem scope_backend.Storage.free_bounds_prefix_below_src
-    {s : scope_backend.Storage} {limit out : Usize} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : ArenaWF s.free_bounds) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.free_bounds_prefix_below s limit).eval
-      (Twin.Body.Kernel.scope_backend.Storage.free_bounds_prefix_below s limit).entry q =
-        Result.ok (out, rest)) :
-    s.free_bounds_prefix_below limit = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.free_bounds_prefix_below.eq_body] at run
-  rw [scope_backend.Storage.free_bounds_prefix_below.eq_def]
-  obtain ⟨_, length, run⟩ := body_bind_lift_ok run
-  rw [length, bind_ok]
-  exact rewind_free_bounds_loop_src wf legal run
 
 private abbrev MapU32 := storage.Map U32 U32
 private abbrev InternerU32 := verified_interner.Interner U32 U32
@@ -473,7 +413,7 @@ theorem scope_backend.Storage.rewind_unpacked_src
        try dsimp only at run ⊢)
     | exact (body_lift_ok run).1
     | exact verified_cache.Cache.release_src run
-    | exact scope_backend.Storage.free_bounds_prefix_below_src wf.free_bounds legal run
+    | exact scope_backend.Storage.free_bounds_prefix_below_src wf.free_bounds.base legal run
     | exact truncatePacked_src legal run
     | exact truncatePairs_src legal run
     | exact truncateLevelArgs_src legal run
