@@ -66,7 +66,7 @@ structure TermsSameFork (t t' : term.Terms) : Prop where
   wide_masks : SameFork t.scope.wide_masks t'.scope.wide_masks
   nats : SameFork t.scope.nats t'.scope.nats
   strs : SameFork t.scope.strs t'.scope.strs
-  free_bounds : SameFork t.scope.free_bounds t'.scope.free_bounds
+  freeBounds : t'.scope.free_bounds = t.scope.free_bounds
   levels : SameFork t.u.levels t'.u.levels
 
 /-- The structural obligation for a returning native authorization, including a private fork. -/

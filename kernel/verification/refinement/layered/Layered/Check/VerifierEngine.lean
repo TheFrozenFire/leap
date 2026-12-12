@@ -48,7 +48,7 @@ theorem verifier_engine_inv {t : term.Terms} {ev : env.Environment} {ctx : synth
   have hkn' : en1.known = kn := Result.ok_injective (hkn.symm.trans known)
   have ho : OuterOKIn false rows en1 := by
     refine ⟨?_, ?_, ?_, ⟨fun k x h => (by rw [hpk] at h; cases h), fun k x h => (by rw [hex] at h; cases h)⟩,
-      engine_new_declMetaClass envOK.table envOK.quotKind hnew, ?_, ?_, trivial⟩
+      engine_new_declMetaAgrees envOK.table envOK.quotKind hnew, ?_, ?_, trivial⟩
     · rw [het]; exact store
     · rw [het]; exact levels
     · rw [het]; exact _inst

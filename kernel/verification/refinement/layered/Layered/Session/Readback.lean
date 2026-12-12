@@ -126,7 +126,7 @@ theorem PrivGrow.of_growth {a b : term.Terms} (hg : TermArenaGrowth a b) (ha : S
     fun g => ⟨g.base, g.privacy⟩
   ⟨hb, hlb, hib,
     ⟨keep hg.scope.packed, keep hg.scope.extra, keep hg.scope.level_args, keep hg.scope.wide_masks,
-      keep hg.scope.nats, keep hg.scope.strs, keep hg.scope.free_bounds⟩,
+      keep hg.scope.nats, keep hg.scope.strs, hg.scope.freeBounds⟩,
     keep hg.levels,
     ⟨hg.scope.packed.cells wa.packed wb.packed, hg.scope.extra.cells wa.extra wb.extra,
       hg.scope.level_args.cells wa.level_args wb.level_args, hg.scope.wide_masks.cells wa.wide_masks wb.wide_masks,

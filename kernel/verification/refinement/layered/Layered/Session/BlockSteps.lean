@@ -29,7 +29,7 @@ theorem LevelSteps.typed (hArc : ArcGetMutLaw) {inp : parse.Input} {t' : term.Te
     · rw [hsc]; exact TermArenasExtend.refl _
     · exact ⟨by rw [hg.scope.packed.base], by rw [hg.scope.extra.base], by rw [hg.scope.level_args.base],
         by rw [hg.scope.wide_masks.base], by rw [hg.scope.nats.base], by rw [hg.scope.strs.base],
-        by rw [hg.scope.free_bounds.base], by rw [hg.levels.base], LevelSteps.mapKeep hArc h⟩
+        by rw [hg.scope.freeBounds], by rw [hg.levels.base], LevelSteps.mapKeep hArc h⟩
 
 /-- `block_header` (`inductive.rs:493-507`) interns the parameters' levels, or refuses an empty block untouched. -/
 theorem block_header_typed (hArc : ArcGetMutLaw) {s s' : parse.Input} {inds : Slice inductive.Ind}

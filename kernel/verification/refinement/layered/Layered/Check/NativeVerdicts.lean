@@ -260,19 +260,19 @@ theorem authorized_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs n b t' vs'
 
 /-- Recording a slice of operations preserves receipts for the map and all its new positive entries, the metadata
 arena's values and the store's packing. -/
-theorem record_frame_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs' operations}
+theorem record_frame_verdicts_bounds (vf : VerifierFrame) {t ev ctx rows kn vs t' vs' operations}
     (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
     (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = Result.ok kn)
     (hr : KnownResolutions ev ctx kn) (hc : DeclsClosed t ev) (hv : VerdictsOK t ev ctx vs)
     (h : native.record t ev ctx vs operations = Result.ok (t', vs')) : StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       EnvOK t' ev ctx rows ∧ termCell t'.scope = termCell t.scope ∧
       arenaCell t'.u.levels = arenaCell t.u.levels ∧ VerdictsOK t' ev ctx vs' ∧
-      TermArenasEq t'.scope t.scope ∧ PackingKeep t t' := by
+      TermArenasEq t'.scope t.scope ∧ PackingKeep t t' ∧ t'.scope.free_bounds = t.scope.free_bounds := by
   suffices loop : ∀ t vs i t' vs', native.record_loop operations t ev ctx vs i = Result.ok (t', vs') →
       AtEntry t ev ctx rows vs (StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
         EnvOK t' ev ctx rows ∧ termCell t'.scope = termCell t.scope ∧
         arenaCell t'.u.levels = arenaCell t.u.levels ∧ VerdictsOK t' ev ctx vs' ∧
-        TermArenasEq t'.scope t.scope ∧ PackingKeep t t') from
+        TermArenasEq t'.scope t.scope ∧ PackingKeep t t' ∧ t'.scope.free_bounds = t.scope.free_bounds) from
     loop _ _ _ _ _ h hs hl hi he hc hv
   clear h hs hl hi he hc hv t vs t' vs'
   partial_induct native.record_loop
@@ -282,12 +282,26 @@ theorem record_frame_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs' o
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, _, _⟩, ha, h⟩ := bind_eq_ok h
     obtain ⟨_, _, hnext⟩ := bind_eq_ok h
+    have bounds := (vf _ _ _ _ _ _ _ _ _ _ hs hl hi he hk hr hc hv ha).2.2.2.2.2.1.freeBounds
     obtain ⟨hs1, hl1, hi1, he1, hc1, hn, hlev, hm, pk⟩ := authorization_cells vf hs hl hi he hk hr hc hv ha
-    obtain ⟨hs2, hl2, hi2, he2, hn2, hlev2, hv2, hm2, pk2⟩ :=
+    obtain ⟨hs2, hl2, hi2, he2, hn2, hlev2, hv2, hm2, pk2, bounds2⟩ :=
       ih _ _ _ _ _ hnext hs1 hl1 hi1 he1 hc1 (authorized_verdicts vf hs hl hi he hk hr hc hv ha).1
-    exact ⟨hs2, hl2, hi2, he2, hn2.trans hn, hlev2.trans hlev, hv2, hm2.trans hm, pk.trans pk2⟩
+    exact ⟨hs2, hl2, hi2, he2, hn2.trans hn, hlev2.trans hlev, hv2, hm2.trans hm, pk.trans pk2, bounds2.trans bounds⟩
   · cases Result.ok_injective h
-    exact ⟨hs, hl, hi, he, rfl, rfl, hv, TermArenasEq.refl _, .refl _⟩
+    exact ⟨hs, hl, hi, he, rfl, rfl, hv, TermArenasEq.refl _, .refl _, rfl⟩
+
+
+theorem record_frame_verdicts (vf : VerifierFrame) {t ev ctx rows kn vs t' vs' operations}
+    (hs : StoreOK t.u.levels t.scope) (hl : LevelArenaWF t.u.levels) (hi : InstOK t)
+    (he : EnvOK t ev ctx rows) (hk : nbe.Known.new ev ctx = Result.ok kn)
+    (hr : KnownResolutions ev ctx kn) (hc : DeclsClosed t ev) (hv : VerdictsOK t ev ctx vs)
+    (h : native.record t ev ctx vs operations = Result.ok (t', vs')) : StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
+      EnvOK t' ev ctx rows ∧ termCell t'.scope = termCell t.scope ∧
+      arenaCell t'.u.levels = arenaCell t.u.levels ∧ VerdictsOK t' ev ctx vs' ∧
+      TermArenasEq t'.scope t.scope ∧ PackingKeep t t' := by
+  obtain ⟨store, levels, inst, env, nodes, levelCells, verdicts, arenas, packing, _⟩ :=
+    record_frame_verdicts_bounds vf hs hl hi he hk hr hc hv h
+  exact ⟨store, levels, inst, env, nodes, levelCells, verdicts, arenas, packing⟩
 
 
 /-- Every positive entry after recording has a receipt at the returned terms. -/
