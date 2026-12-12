@@ -13,6 +13,7 @@ import LeapRefinement.Image.MappedLookup
 import Layered.Check.Iter
 import Layered.Check.DeclareFrames
 import Layered.Check.ParseSoundness
+import Layered.Check.WorkerCalls
 import LeapRefinement.Image.FreezeThaw
 import LeapRefinement.Host.Transfer.Exclusive
 import LeapRefinement.Host.Transfer.MapClone
@@ -5597,8 +5598,9 @@ theorem declare_identical_repM_sim {blake3 : List UInt8 → Model.Digest}
     fun _ _ _ _ _ hit _ _ => hit, rep⟩
 
 private theorem poisonRepM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (rep : RepM s k g ctr) :
-    RepMFailed { s with transaction_failed := true } { k with failed := true } g ctr := by
+    (rep : RepM s k g ctr) (sp : Bool) :
+    RepMFailed { s with transaction_failed := true, string_package := sp }
+      { k with failed := true } g ctr := by
   refine ⟨⟨rfl, rfl⟩, ?_, ?_, ?_, ?_, ⟨rep.caches.baseHolder, rep.caches.constant⟩⟩
   · have packed := rep.packed
     refine { packed with
@@ -5610,7 +5612,7 @@ private theorem poisonRepM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr 
     exact ⟨{ witness with }⟩
   · intro r hr
     obtain ⟨h, raw, found, den⟩ := rep.views.effectiveForward r hr
-    exact ⟨h, raw, found, den.mono (show ArenasExtend s { s with transaction_failed := true } from ArenasExtend.refl s)⟩
+    exact ⟨h, raw, found, den.mono (show ArenasExtend s { s with transaction_failed := true, string_package := sp } from ArenasExtend.refl s)⟩
   · exact ⟨fun d h atLocal => (rep.views.displayRouting.2.1 d h atLocal).1,
       fun d cs got h found => (rep.views.displayRouting.2.2.2 d cs got h found).1⟩
   · have marks := rep.marks
@@ -5635,7 +5637,7 @@ private theorem unchangedDeclareRefusal {blake3 : List UInt8 → Model.Digest}
       fun failed => Bool.noConfusion (rep.notFailed.2.symm.trans failed)⟩
   · subst s'
     exact ⟨{ k with failed := true }, g, ArenasExtend.refl s, ⟨d, .declareRefused⟩,
-      fun impossible => Bool.noConfusion impossible, fun _ => ⟨rfl, poisonRepM rep⟩⟩
+      fun impossible => Bool.noConfusion impossible, fun _ => ⟨rfl, poisonRepM rep s.string_package⟩⟩
 
 open Aeneas.Std.Result Leap.Refinement.Fixpoint in
 private theorem declareReplyDispatch {reply : env.Environment → DeclMapReply}
@@ -5669,6 +5671,205 @@ private theorem declareReplyDispatch {reply : env.Environment → DeclMapReply}
     | true =>
       simp only [↓reduceIte] at rest
       exact .inr (.inl ⟨verdict.trans (Prod.mk.inj (Result.ok_injective rest)).1.symm, check⟩)
+
+section
+
+open Aeneas.Std.Result Leap.Refinement.Fixpoint
+
+private theorem builtins_validate_flagged_terms {t out : term.Terms}
+    {ev : env.Environment} {ctx : synthetic.Context} {row : env.Decl} {verdict}
+    (flagged : row.unsafe_ = true ∨ row.«partial» = true)
+    (call : builtins.validate t ev ctx row = .ok (verdict, out)) :
+    out = t ∧ (verdict = .Ok () →
+      ∃ text, arenaCell ev.names row.name.val = some text ∧ builtins.reserved_shape text = .ok none) := by
+  unfold builtins.validate at call
+  simp only [env.Environment.impl.names, lift, alloc.sync.Arc.as_ref, bind_ok] at call
+  obtain ⟨text, indexed, call⟩ := bind_eq_ok call
+  obtain ⟨quotient, _, call⟩ := bind_eq_ok call
+  obtain ⟨shape, kind, call⟩ := bind_eq_ok call
+  obtain ⟨route, routed, call⟩ := bind_eq_ok call
+  cases route with
+  | inl _ =>
+    rcases flagged with unsafe_ | partialFlag
+    · simp only [unsafe_, ↓reduceIte] at call
+      iterate 5 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨verdictEq, stateEq⟩ := Prod.mk.inj (Result.ok_injective call)
+      exact ⟨stateEq.symm, fun h => by rw [h] at verdictEq; cases verdictEq⟩
+    · cases unsafe_ : row.unsafe_ <;>
+        simp only [unsafe_, partialFlag, Bool.false_eq_true, ↓reduceIte] at call <;>
+        (iterate 5 obtain ⟨_, _, call⟩ := bind_eq_ok call
+         obtain ⟨verdictEq, stateEq⟩ := Prod.mk.inj (Result.ok_injective call)
+         exact ⟨stateEq.symm, fun h => by rw [h] at verdictEq; cases verdictEq⟩)
+  | inr outPair =>
+    cases quotient with
+    | true => cases Result.ok_injective routed
+    | false =>
+      cases shape with
+      | some shape =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at routed
+        cases Result.ok_injective routed
+      | none =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at routed
+        have same := Sum.inr.inj (Result.ok_injective routed)
+        subst outPair
+        refine ⟨(Prod.mk.inj (Result.ok_injective call)).2.symm, fun _ => ⟨text, ?_, kind⟩⟩
+        have atName := arenaCell_of_index indexed
+        simpa only [Layered.Terms.cast_usize_val] using atName
+
+private theorem validate_signature_flagged_terms {t out : term.Terms}
+    {ev : env.Environment} {ctx : synthetic.Context} {row : env.Decl} {verdict}
+    (flagged : row.unsafe_ = true ∨ row.«partial» = true)
+    (call : parse.validate_signature t ev ctx row = .ok (verdict, out)) : out = t := by
+  obtain ⟨base, checked, mark, baseCall, validate, markCall, finish⟩ := validate_signature_calls call
+  cases (builtins_validate_flagged_terms flagged validate).1
+  rcases finish with ⟨_, same⟩ | ⟨distinct, _⟩
+  · exact same
+  · exact (distinct (Result.ok_injective (markCall.symm.trans baseCall))).elim
+
+/-- Unsafe axiom installation writes the exact row on success and at most the string-package flag on refusal. -/
+private theorem unsafe_axiom_install_outcome {s out : parse.Input} {row : env.Decl}
+    (flagged : row.unsafe_ = true) (axiomKind : row.kind = .Axiom)
+    {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (call : parse.Input.install s row none false false = .ok (verdict, out)) :
+    match verdict with
+    | .Err _ => SPOnly out s
+    | .Ok () =>
+      parse.Input.check_closed s row.name row.ty = .ok (.Ok ()) ∧
+        ∃ checked inserted : parse.Input,
+          parse.Input.check_uninterpreted_expr s row.ty (alloc.vec.Vec.deref row.params)
+            (Array.to_slice (Std.Array.empty (U32 × Usize))) false = .ok (.Ok (), checked) ∧
+          (∃ ctx, builtins.validate checked.t checked.env ctx row = .ok (.Ok (), checked.t)) ∧
+          parse.Input.insert_decl checked row = .ok (.Ok (), inserted) ∧
+          out = { inserted with count := out.count } := by
+  unfold parse.Input.install at call
+  obtain ⟨screen, _, call⟩ := bind_eq_ok call
+  cases screen with
+  | Err _ =>
+    cases Result.ok_injective call
+    exact SPOnly.refl _
+  | Ok _ =>
+    obtain ⟨nested, _, call⟩ := bind_eq_ok call
+    cases nested with
+    | true =>
+      simp only [↓reduceIte, lift, bind_ok] at call
+      unwind call
+      cases Result.ok_injective call
+      exact SPOnly.refl _
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at call
+      obtain ⟨occupied, _, call⟩ := bind_eq_ok call
+      cases occupied with
+      | true =>
+        simp only [↓reduceIte, lift, bind_ok] at call
+        unwind call
+        cases Result.ok_injective call
+        exact SPOnly.refl _
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at call
+        obtain ⟨closed, closedRun, call⟩ := bind_eq_ok call
+        cases closed with
+        | Err _ =>
+          cases Result.ok_injective call
+          exact SPOnly.refl _
+        | Ok u =>
+          cases u
+          simp only [flagged, lift, bind_ok, ↓reduceIte, axiomKind] at call
+          obtain ⟨scopedPack, scopeCheck, call⟩ := bind_eq_ok call
+          obtain ⟨⟨scopedVerdict, checked⟩, scopedRun, scopeCheck⟩ := bind_eq_ok scopeCheck
+          obtain ⟨mapped, mappedRun, scopeCheck⟩ := bind_eq_ok scopeCheck
+          cases mapped with
+          | Err _ =>
+            cases Result.ok_injective scopeCheck
+            cases Result.ok_injective call
+            exact check_uninterpreted_expr_sp scopedRun
+          | Ok u =>
+            cases u
+            cases Result.ok_injective scopeCheck
+            have scopedOK := map_err_ok_inv mappedRun
+            obtain ⟨opaqueFlag, isOpaque, call⟩ := bind_eq_ok call
+            have noOpaque : opaqueFlag = false := (Result.ok_injective isOpaque).symm
+            subst opaqueFlag
+            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at call
+            obtain ⟨capture, _, call⟩ := bind_eq_ok call
+            obtain ⟨⟨validated, terms⟩, validation, call⟩ := bind_eq_ok call
+            have rowShape :
+                { row with kind := .Axiom, unsafe_ := true, identity := row.identity } = row := by
+              cases row
+              simp_all
+            rw [rowShape] at validation call
+            have termsKept := validate_signature_flagged_terms (.inl flagged) validation
+            subst terms
+            cases validated with
+            | Err _ =>
+              cases Result.ok_injective call
+              exact check_uninterpreted_expr_sp scopedRun
+            | Ok u =>
+              cases u
+              obtain ⟨_, validatedTerms, _, _, builtinsCall, _, _⟩ := validate_signature_calls validation
+              have validated := (builtins_validate_flagged_terms (.inl flagged) builtinsCall).1
+              have admissible : ∃ ctx, builtins.validate checked.t checked.env ctx row =
+                  .ok (.Ok (), checked.t) :=
+                ⟨capture.deref, validated ▸ builtinsCall⟩
+              obtain ⟨⟨verdict, inserted⟩, insert, call⟩ := bind_eq_ok call
+              cases verdict with
+              | Err _ =>
+                cases Result.ok_injective call
+                exact (insert_decl_refused insert).symm ▸ check_uninterpreted_expr_sp scopedRun
+              | Ok u =>
+                cases u
+                cases Result.ok_injective call
+                exact ⟨closedRun, checked, inserted, scopedOK ▸ scopedRun, admissible, insert, rfl⟩
+
+private theorem unsafe_axiom_inner_refusal {reply : env.Environment → DeclMapReply}
+    {s out : parse.Input} {raw : declaration.Signature} {err : error_ast.Error error.Diagnostic}
+    (arenas : DenotationArenasOK s)
+    (fresh : declaration.identical.Input.identical_redeclaration s (.Axiom raw true) = .ok (.Ok false))
+    (call : declareInnerReply reply s (.Axiom raw true) = .ok (.Err err, out)) :
+    SPOnly out s := by
+  unfold declareInnerReply at call
+  simp only [fresh, bind_ok, Bool.false_eq_true, ↓reduceIte] at call
+  obtain ⟨lowered, lower, call⟩ := bind_eq_ok call
+  cases lowered with
+  | Err _ =>
+    cases Result.ok_injective call
+    exact SPOnly.refl _
+  | Ok d =>
+    obtain ⟨_, _, _, _, kind, unsafeFlag, _, _⟩ := into_decl_denotes_of_arenas arenas lower
+    exact unsafe_axiom_install_outcome unsafeFlag kind call
+
+private theorem unsafe_axiom_reply_refusal {blake3 : List UInt8 → Model.Digest}
+    {reply : env.Environment → DeclMapReply} {s out : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Signature}
+    {err : error_ast.Error error.Diagnostic}
+    (rep : RepM s k g ctr)
+    (fresh : declaration.identical.Input.identical_redeclaration s (.Axiom raw true) = .ok (.Ok false))
+    (call : declareReply reply s (.Axiom raw true) = .ok (.Err err, out)) :
+    ∃ k' g', ArenasExtend s out ∧
+      (∃ d, Model.KM.Step blake3 k (.session (.declare d)) .err k') ∧
+      (k'.failed = false → k' = k ∧ RepM out k' g' ctr) ∧
+      (k'.failed = true → k' = { k with failed := true } ∧ RepMFailed out k' g' ctr) := by
+  rcases declareReplyStages call with ⟨_, _, rfl⟩ | ⟨names, types, freshFlag, screen, verdict, body,
+    published, _, _, _, dispatched, registered, finish⟩
+  · exact unchangedDeclareRefusal rep (.inl rfl)
+  obtain ⟨verdictEq, returned⟩ := transaction_result_eq finish
+  rw [← verdictEq] at dispatched registered returned
+  have publishEq : published = body.2.2.1 := by
+    simpa only [declareSucceeded, Bool.false_eq_true, false_and, ↓reduceIte] using registered
+  have unchanged : SPOnly body.2.2.1 s := by
+    rcases declare_and_then_reply_cases dispatched with ⟨_, _, kept⟩ | inner
+    · exact kept.symm ▸ SPOnly.refl _
+    · exact unsafe_axiom_inner_refusal
+        ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩ fresh inner
+  obtain ⟨sp, shape⟩ := unchanged
+  have outShape : out = { s with transaction_failed := true, string_package := sp } := by
+    rw [returned, publishEq, shape]
+    rfl
+  rw [outShape]
+  exact ⟨{ k with failed := true }, g, ArenasExtend.refl s,
+    ⟨.axiom ⟨.anonymous, [], .sort .zero⟩ false, .declareRefused⟩,
+    fun impossible => Bool.noConfusion impossible, fun _ => ⟨rfl, poisonRepM rep sp⟩⟩
+
+end
 
 /-- Lifted body-level `declareReply` simulation under `RepM`:
 - on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
@@ -5705,7 +5906,12 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
     exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
   · obtain ⟨d, decoded, stepped, growth, route, post⟩ := declare_identical_repM_sim hrep hcall identical
     exact ⟨k, g, growth, fun _ => ⟨d, decoded, hquot, route, stepped, post⟩, fun _ impossible => by cases impossible⟩
-  · sorry
+  · by_cases unsafeRefusal : ∃ sig err, raw = .Axiom sig true ∧ r = .Err err
+    · obtain ⟨sig, err, rfl, rfl⟩ := unsafeRefusal
+      obtain ⟨k', g', growth, stepped, live, failed⟩ :=
+        unsafe_axiom_reply_refusal (blake3 := blake3) hrep fresh hcall
+      exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
+    · sorry
 
 /-- Source-level corollary of `declare_repM_body_sim` at `deviceReply`. -/
 theorem declare_repM_sim {blake3 : List UInt8 → Model.Digest}
