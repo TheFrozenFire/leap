@@ -1256,7 +1256,7 @@ theorem check_job_first_postP
   change Result.ok job.context = .ok ctx at ctxEq
   cases Result.ok_injective ctxEq
   obtain ⟨selected, _, select, run⟩ := body_bind_ok run
-  have selectedSrc := store_for_context_src legal select
+  have selectedSrc := Leap.Host.Transfer.nbe.Store.for_context_src legal select
   obtain ⟨ctxKnown, _, _, knownRun, _, _, _, _, selectedFields⟩ :=
     store_for_context_spec selectedSrc
   unfold synthetic.Context.impl.known at knownRun
