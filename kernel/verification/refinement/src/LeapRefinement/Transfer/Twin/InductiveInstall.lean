@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Image.Install
 public import LeapRefinement.Transfer.Twin.EnvInstallM4
+public import LeapRefinement.Transfer.Twin.NbeStore
 
 /-! Source equations for the metadata install of an inductive block (m3-inductive §1.7, S7). -/
 
@@ -150,5 +151,32 @@ theorem inductive.install_inductive_metadata_src {input out : parse.Input} {inds
   unfold inductive.install_inductive_metadata
   rw [hi, bind_ok, hiter, bind_ok]
   exact inductive.install_inductive_metadata_loop_src declMap legal h
+
+
+/-- Replay each rule insertion under the declaration-map backing invariant. -/
+theorem inductive.install_rules_loop_src {iter : core.slice.iter.Iter env.Decl} {input out : parse.Input}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (declMap : ∀ fm, input.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.install_rules_loop iter input).eval
+      (Twin.Body.Kernel.inductive.install_rules_loop iter input).entry q = .ok (out, rest)) :
+    inductive.install_rules_loop iter input = .ok out := by
+  -- Follow install_inductive_metadata_loop_src with replace_src, replace_decls_flat and body_prefix.
+  sorry
+
+/-- Replay rule installation followed by the verdict-preserving store reset. -/
+theorem inductive.install_rules_src {input out : parse.Input} {checks checks' : nbe.Store}
+    {recs : Slice env.Decl} {own : Option InputId} {q rest : Cursor pureSignature}
+    (declMap : ∀ fm, input.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.inductive.install_rules input checks recs).eval
+      (Twin.Body.Kernel.inductive.install_rules input checks recs).entry q =
+        .ok ((out, checks'), rest)) :
+    inductive.install_rules input checks recs = .ok (out, checks') := by
+  -- Follow install_inductive_metadata_src through install_rules_loop_src.
+  -- Unfold reset_keeping_verdicts and use nbe.Store.Insts.CoreDefaultDefault.default_src on its subrun.
+  sorry
 
 end Leap.Host.Transfer

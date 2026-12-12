@@ -3,6 +3,7 @@ module
 public import LeapRefinement.Terms.Store
 public import LeapRefinement.Transfer.Twin.Declaration
 public import LeapRefinement.Transfer.Twin.Env
+public import LeapRefinement.Transfer.Twin.ProjectionReplay
 public import LeapRefinement.Transfer.Twin.ScopeBackendM4
 
 /-! Source transfers for the checks that lower and validate declarations. -/
@@ -211,6 +212,44 @@ theorem declaration.Signature.into_decl_src {s : parse.Input} {sig : declaration
     dsimp only
     rw [iterRun, bind_ok, into_decl_loop_src names wf legalMid lower, bind_ok]
     exact (body_lift_ok finish).1
+
+
+/-- Replay signature validation from the backing of the arenas it reads. -/
+theorem declaration.Signature.into_decl_loop_flat_src {s : parse.Input} {sig : declaration.Signature}
+    {iter : core.slice.iter.Iter U32} {unsafety partialFlag : Bool}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {out : Sum (core.result.Result env.Decl (error_ast.Error error.Diagnostic)) (U32 × U32 × Bool × Bool)}
+    (names : ArenaWF s.env.names)
+    (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.t.scope.packed.base)
+    (extra : FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record s.t.scope.extra.base)
+    (wide : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord s.t.scope.wide_masks.base)
+    (free : FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record s.t.scope.free_bounds.base)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.declaration.Signature.into_decl_loop iter sig s unsafety partialFlag).eval
+      (Twin.Body.Kernel.declaration.Signature.into_decl_loop iter sig s unsafety partialFlag).entry q =
+        .ok (out, rest)) :
+    declaration.Signature.into_decl_loop iter sig s unsafety partialFlag = .ok out := by
+  -- Follow into_decl_loop_src and use valid_expr_flat_src in the nonduplicate branch.
+  -- Reuse valid_name_src and duplicate_universe_src for the name reads.
+  sorry
+
+/-- Replay signature lowering from the backing of the arenas it reads. -/
+theorem declaration.Signature.into_decl_flat_src {s : parse.Input} {sig : declaration.Signature}
+    {kind : env.Kind} {unsafety partialFlag : Bool}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {out : core.result.Result env.Decl (error_ast.Error error.Diagnostic)}
+    (names : ArenaWF s.env.names)
+    (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.t.scope.packed.base)
+    (extra : FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record s.t.scope.extra.base)
+    (wide : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord s.t.scope.wide_masks.base)
+    (free : FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record s.t.scope.free_bounds.base)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.declaration.Signature.into_decl sig s kind unsafety partialFlag).eval
+      (Twin.Body.Kernel.declaration.Signature.into_decl sig s kind unsafety partialFlag).entry q =
+        .ok (out, rest)) :
+    sig.into_decl s kind unsafety partialFlag = .ok out := by
+  -- Follow into_decl_src with valid_name_src and into_decl_loop_flat_src.
+  sorry
 
 private theorem has_free_at_src {s : scope_backend.Storage} {root : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
