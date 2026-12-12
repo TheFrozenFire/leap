@@ -7,8 +7,12 @@ The entry statements of the inductive block take the generated run of the called
 cursor, as the other declare arms do. The `Arc::get_mut` reply of `save_decls` is the cursor's reply.
 The run of `check_block` is split once at `take_package_store` (`take_package_store_frameP`); the
 continuation is the `check_block_with_store` run at the recorded store and the remaining cursor,
-then `return_package_verdicts`. Accepting conclusions come through the false-poll simulation of
-§1.7 to the source function with the sealed load; refusal and cancellation frames are on the run.
+then `return_package_verdicts`. The package recording may consume a true poll and record a negative
+native verdict on an accepting run, so no all-false history of the whole run is assumed: the false-poll
+simulation of §1.7 to the source function with the sealed load applies to the particular accepting
+checking subruns where it is proved, its all-false premise concerns the consumed segment of that
+subrun, and that a true poll there gives a refusal is its own obligation. Refusal and cancellation
+frames are on the run.
 -/
 
 set_option autoImplicit false
@@ -26,7 +30,7 @@ theorem inductive_add_typed_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
     {o : Option InputId} {q : Cursor pureSignature} {block : declaration.InductiveBlock}
     {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : bodyAt (Twin.Body.Kernel.inductive.add_typed s block) q = .ok (result, s')) :
     (result = .Ok () →
       ∃ b sp rs g',
@@ -53,7 +57,7 @@ theorem check_block_safe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} 
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hord : CtorsFamilyMajor inds.val ctors.val)
     (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q =
       .ok (.Ok (), s')) :
     ∃ (rs : List Model.Row) (sp : List Model.Name) (syn : Model.BlockSyn b) (g' : RepGhost),
@@ -83,7 +87,7 @@ theorem check_block_unsafe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost
     (hden : DenotesBlockInputs s inds.val ctors.val header b)
     (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
     (hunsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = false)
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q =
       .ok (.Ok (), s')) :
     ∃ rs sp g',
@@ -104,7 +108,7 @@ theorem check_block_frame_runP {s₀ s s' : parse.Input} {k : Model.K} {g : RepG
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hext₀ : ArenasExtend s₀ s) (hrep : Rep s k g ctr)
     (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q = .ok (r, s')) :
     ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
   sorry

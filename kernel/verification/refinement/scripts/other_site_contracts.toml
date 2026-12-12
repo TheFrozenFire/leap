@@ -13,6 +13,7 @@ modules = [
   "Layered.Stateful.DeclareSignatureP",
   "Layered.Stateful.DeclareValidationP",
   "Layered.Stateful.FlushP",
+  "Layered.Stateful.InductiveRunP",
   "Layered.Stateful.PureSim",
 ]
 
@@ -47,8 +48,16 @@ theorems = [
   { theorem = "Layered.Stateful.declare_theorem_armP" },
 ]
 
+[contracts."Kernel.inductive.add_typed"]
+theorems = [{ theorem = "Layered.Stateful.inductive_add_typed_runP" }]
+
 [contracts."Kernel.inductive.check_block"]
-theorems = [{ theorem = "Layered.Check.check_block_recorded_holderP" }]
+theorems = [
+  { theorem = "Layered.Check.check_block_recorded_holderP" },
+  { theorem = "Layered.Stateful.check_block_frame_runP" },
+  { theorem = "Layered.Stateful.check_block_safe_runP" },
+  { theorem = "Layered.Stateful.check_block_unsafe_runP" },
+]
 
 [contracts."Kernel.native.Verifier.holds"]
 theorems = [{ theorem = "Layered.Check.nativeHolds_positive_callsP" }]
