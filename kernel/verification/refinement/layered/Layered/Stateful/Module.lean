@@ -23192,27 +23192,6 @@ private theorem ensureQuiescentFields {s : parse.Input}
         | exact ⟨root, emptyQueue, rfl, rfl, rfl⟩
         | (obtain ⟨_, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call)
 
-private theorem noUncheckedWhenJobsEmpty {s : parse.Input} {k : Model.K}
-    {g : RepGhost} (rep : RepJobsModel s k g) (jobs : s.jobs.val = []) :
-    ∀ e ∈ k.entries, e.checked = true := by
-  have empty : Layered.Sim.deferredIndices k.entries = [] := by
-    apply List.eq_nil_of_length_eq_zero
-    rw [← rep.lenEq, jobs]
-    rfl
-  intro e stored
-  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem stored
-  cases checked : (k.entries[i]'hi).checked with
-  | true => rfl
-  | false =>
-    have mis : i ∈ Layered.Sim.deferredIndices k.entries := by
-      unfold Layered.Sim.deferredIndices
-      apply List.mem_filterMap.mpr
-      refine ⟨⟨i, hi⟩, by simp, ?_⟩
-      change (if (k.entries[i]'hi).checked = true then none else some i) = some i
-      simp only [checked, Bool.false_eq_true, ↓reduceIte]
-    rw [empty] at mis
-    cases mis
-
 private theorem freezeModelQuiescent {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (rep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (root : s.root = false) (jobs : s.jobs.val = []) (tx : s.transaction = none)
@@ -23236,7 +23215,7 @@ private theorem freezeModelQuiescent {s : parse.Input} {k : Model.KM} {g : RepGh
       simpa only [Model.KM.toK_marks, List.length_map, marks, List.length_nil] using live.marks.model.lenEq.symm
     have checked : Model.AllChecked k := by
       intro e mem
-      exact noUncheckedWhenJobsEmpty live.jobs.model jobs _ (List.mem_map.mpr ⟨e, mem, rfl⟩)
+      exact live.jobs.model.all_checked_of_empty jobs _ (List.mem_map.mpr ⟨e, mem, rfl⟩)
     exact ⟨⟨failed, live.views.rootEq ▸ root, modelMarks, live.views.viewMatch.1.mp current, checked⟩, live, marks⟩
 
 private abbrev FrozenLevelMap := storage.Map level_ast.Univ U32
