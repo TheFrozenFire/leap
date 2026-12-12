@@ -1994,41 +1994,110 @@ theorem refusal_after_query_loop {s mid out : parse.Input} {k : Model.K} {g : Re
 
 /-! ### Dispatch, settlement and recheck -/
 
+private theorem simpleReplies_catchCoarse_frame
+    {o : Option InputId} {σ σ' : ReplyState}
+    {q : Cursor pureSignature} {hs : List (WorkHandle × parse.Work)}
+    (hsites : ∀ r ∈ q, catchCoarseSite r.site = true)
+    (hq : SimpleReplies pureSessionProgram.closures o σ q σ') :
+    σ' = σ ∧ SimpleReplies pureSessionProgram.closures o { σ with handles := hs } q { σ with handles := hs } := by
+  induction q generalizing σ with
+  | nil =>
+    cases hq
+    exact ⟨rfl, .nil⟩
+  | cons r rs ih =>
+    cases hq with
+    | cons hrep hrest =>
+      have hr := hsites r List.mem_cons_self
+      have ht := fun x hx => hsites x (List.mem_cons_of_mem _ hx)
+      cases hrep with
+      | vecCapacity h =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons (.vecCapacity h) hrest'⟩
+      | mapCapacity h =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons (.mapCapacity h) hrest'⟩
+      | storeSize =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons .storeSize hrest'⟩
+      | claimRange =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons .claimRange hrest'⟩
+      | claimQueueNew =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons .claimQueueNew hrest'⟩
+      | bufNew =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons .bufNew hrest'⟩
+      | mappedAligned =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons .mappedAligned hrest'⟩
+      | arcGetMut h1 h2 =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons (.arcGetMut h1 h2) hrest'⟩
+      | pagesNew h =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons (.pagesNew h) hrest'⟩
+      | pagesGet hsub hdec =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons (.pagesGet hsub hdec) hrest'⟩
+      | pagesTrim h =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons (.pagesTrim h) hrest'⟩
+      | pagesShare h =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons (.pagesShare h) hrest'⟩
+      | pagesRenewed h =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons (.pagesRenewed h) hrest'⟩
+      | pagesBytes =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons .pagesBytes hrest'⟩
+      | pagesIsShared =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons .pagesIsShared hrest'⟩
+      | limitsDeclaring =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons .limitsDeclaring hrest'⟩
+      | cancelNever =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons .cancelNever hrest'⟩
+      | cancelPoll =>
+        obtain ⟨rfl, hrest'⟩ := ih ht hrest
+        exact ⟨rfl, .cons .cancelPoll hrest'⟩
+      | _ =>
+        simp only [catchCoarseSite] at hr
+        contradiction
+
+private theorem catchRun_sites {k : CatchKind} {a : k.Arg} {q : Cursor pureSignature}
+    {res : k.OkVal} {out' : parse.Progress}
+    (hrun : pureSessionProgram.closures.catchRun k a q = .ok ((res, out'), [])) :
+    ∀ r ∈ q, catchCoarseSite r.site = true := by
+  cases k <;> rcases a with ⟨state, progress, extra⟩
+  · change (Leap.Host.Twin.Body.PureSource.workerRunCursor state progress).eval
+      (Leap.Host.Twin.Body.PureSource.workerRunCursor state progress).entry q = _ at hrun
+    obtain ⟨pre, hq, hsites⟩ := (twinCatchCursor_sites state progress).eval_consumed hrun
+    rw [hq, List.append_nil]
+    exact hsites
+  · change (Leap.Host.Twin.Body.PureSource.workerRunShared state progress).eval
+      (Leap.Host.Twin.Body.PureSource.workerRunShared state progress).entry q = _ at hrun
+    obtain ⟨pre, hq, hsites⟩ := (twinCatchShared_sites state progress).eval_consumed hrun
+    rw [hq, List.append_nil]
+    exact hsites
+  · change (Leap.Host.Twin.Body.Kernel.parse.recheck_run state progress).eval
+      (Leap.Host.Twin.Body.Kernel.parse.recheck_run state progress).entry q = _ at hrun
+    obtain ⟨pre, hq, hsites⟩ := (twinCatchRecheck_sites state progress).eval_consumed hrun
+    rw [hq, List.append_nil]
+    exact hsites
+
 /-- frame §4: a run of a generated catch closure (the two workers' and `recheck_run`'s) records and consumes no
 handle: those closures reach no dispatch or wait. A settlement step uses it across a `catchOk` reply. -/
 theorem catchRun_handles {o : Option InputId} {k : CatchKind} {a : k.Arg} {q : Cursor pureSignature}
     {σ σ' : ReplyState} {res : k.OkVal} {out' : parse.Progress}
     (hq : SimpleReplies pureSessionProgram.closures o σ q σ')
     (hrun : pureSessionProgram.closures.catchRun k a q = .ok ((res, out'), [])) :
-    σ'.handles = σ.handles := by
-  have hsites : ∀ reply ∈ q, catchCoarseSite reply.site = true := by
-    cases k <;> rcases a with ⟨state, progress, extra⟩
-    · change (Leap.Host.Twin.Body.PureSource.workerRunCursor state progress).eval
-        (Leap.Host.Twin.Body.PureSource.workerRunCursor state progress).entry q = _ at hrun
-      obtain ⟨pre, hq, hsites⟩ := (twinCatchCursor_sites state progress).eval_consumed hrun
-      rw [hq, List.append_nil]
-      exact hsites
-    · change (Leap.Host.Twin.Body.PureSource.workerRunShared state progress).eval
-        (Leap.Host.Twin.Body.PureSource.workerRunShared state progress).entry q = _ at hrun
-      obtain ⟨pre, hq, hsites⟩ := (twinCatchShared_sites state progress).eval_consumed hrun
-      rw [hq, List.append_nil]
-      exact hsites
-    · change (Leap.Host.Twin.Body.Kernel.parse.recheck_run state progress).eval
-        (Leap.Host.Twin.Body.Kernel.parse.recheck_run state progress).entry q = _ at hrun
-      obtain ⟨pre, hq, hsites⟩ := (twinCatchRecheck_sites state progress).eval_consumed hrun
-      rw [hq, List.append_nil]
-      exact hsites
-  clear hrun
-  induction q generalizing σ with
-  | nil => cases hq; rfl
-  | cons r rs ih =>
-    cases hq with
-    | cons hreply hrest =>
-      have hr := hsites r List.mem_cons_self
-      have ht := fun r hr => hsites r (List.mem_cons_of_mem _ hr)
-      clear hsites
-      cases hreply <;> simp only [catchCoarseSite] at hr <;> try contradiction
-      all_goals exact ih hrest ht
+    σ'.handles = σ.handles :=
+  congrArg ReplyState.handles
+    (simpleReplies_catchCoarse_frame (hs := σ.handles) (catchRun_sites hrun) hq).1
 
 /-- frame §4, plan §4 row 5: Physical invariants for the cold recheck closure on a legal cursor. -/
 theorem recheck_run_phys_frameP
@@ -5824,6 +5893,187 @@ theorem session_query_post {s out : parse.Input} {k : Model.K} {g : RepGhost} {c
     exact ⟨k', g, rfl, post.growth,
       (fun _ bad => by cases bad), fun _ _ => ⟨⟨fallback, step⟩, ready, poison⟩⟩
 
+/-! ### Framing the caller’s pool -/
+
+private theorem fileStep_handles_replace {σ σ' : ReplyState} {isOk : Bool} {step : Sink → Option Sink}
+    {hs : List (WorkHandle × parse.Work)}
+    (hf : FileStep σ σ' isOk step) :
+    FileStep { σ with handles := hs } { σ' with handles := hs } isOk step ∧ σ'.handles = σ.handles :=
+  ⟨⟨hf.1, rfl, hf.2.2.1, hf.2.2.2⟩, hf.2.1⟩
+
+private theorem replyOK_noPool_handles
+    {o : Option InputId} {σ σ' : ReplyState}
+    {r : ReplyAt pureSignature} {hs : List (WorkHandle × parse.Work)}
+    (hno : Leap.EndStatement.noPoolSite r.site = true)
+    (hrep : ReplyOK pureSessionProgram.closures o σ r σ') :
+    ReplyOK pureSessionProgram.closures o { σ with handles := hs } r { σ' with handles := hs } ∧
+    σ'.handles = σ.handles := by
+  cases hrep with
+  | vecCapacity h => exact ⟨.vecCapacity h, rfl⟩
+  | mapCapacity h => exact ⟨.mapCapacity h, rfl⟩
+  | storeSize => exact ⟨.storeSize, rfl⟩
+  | drawNone => exact ⟨.drawNone, rfl⟩
+  | drawSome hown hfresh => exact ⟨.drawSome hown hfresh, rfl⟩
+  | runErr | runOk _ | waitLost _ | waitOk _ _ _ =>
+    simp only [Leap.EndStatement.noPoolSite] at hno
+    contradiction
+  | claimRange => exact ⟨.claimRange, rfl⟩
+  | claimQueueNew => exact ⟨.claimQueueNew, rfl⟩
+  | catchOk hsub hrun =>
+    obtain ⟨rfl, hsub'⟩ := simpleReplies_catchCoarse_frame (catchRun_sites hrun) hsub
+    exact ⟨.catchOk hsub' hrun, rfl⟩
+  | catchErr => exact ⟨.catchErr, rfl⟩
+  | stagedCreateOk => exact ⟨.stagedCreateOk, rfl⟩
+  | stagedCreateErr hf =>
+    obtain ⟨hf', hh⟩ := fileStep_handles_replace hf
+    exact ⟨.stagedCreateErr hf', hh⟩
+  | bufNew => exact ⟨.bufNew, rfl⟩
+  | bufWriteAll hf =>
+    obtain ⟨hf', hh⟩ := fileStep_handles_replace hf
+    exact ⟨.bufWriteAll hf', hh⟩
+  | bufStreamPosition hf =>
+    obtain ⟨hf', hh⟩ := fileStep_handles_replace hf
+    exact ⟨.bufStreamPosition hf', hh⟩
+  | bufSeek hf =>
+    obtain ⟨hf', hh⟩ := fileStep_handles_replace hf
+    exact ⟨.bufSeek hf', hh⟩
+  | bufFlush hf =>
+    obtain ⟨hf', hh⟩ := fileStep_handles_replace hf
+    exact ⟨.bufFlush hf', hh⟩
+  | bufIntoInner hf =>
+    obtain ⟨hf', hh⟩ := fileStep_handles_replace hf
+    exact ⟨.bufIntoInner hf', hh⟩
+  | fileSyncAll hf =>
+    obtain ⟨hf', hh⟩ := fileStep_handles_replace hf
+    exact ⟨.fileSyncAll hf', hh⟩
+  | renameOk hst => exact ⟨.renameOk hst, rfl⟩
+  | renameErr hf =>
+    obtain ⟨hf', hh⟩ := fileStep_handles_replace hf
+    exact ⟨.renameErr hf', hh⟩
+  | removeFileOk => exact ⟨.removeFileOk, rfl⟩
+  | removeFileErr hf =>
+    obtain ⟨hf', hh⟩ := fileStep_handles_replace hf
+    exact ⟨.removeFileErr hf', hh⟩
+  | mappedAligned => exact ⟨.mappedAligned, rfl⟩
+  | arcGetMut h1 h2 => exact ⟨.arcGetMut h1 h2, rfl⟩
+  | arcStrongCount h => exact ⟨.arcStrongCount h, rfl⟩
+  | arcPtrEqImage h => exact ⟨.arcPtrEqImage h, rfl⟩
+  | pagesNew h => exact ⟨.pagesNew h, rfl⟩
+  | pagesGet hsub hdec => exact ⟨.pagesGet hsub hdec, rfl⟩
+  | pagesTrim h => exact ⟨.pagesTrim h, rfl⟩
+  | pagesShare h => exact ⟨.pagesShare h, rfl⟩
+  | pagesRenewed h => exact ⟨.pagesRenewed h, rfl⟩
+  | pagesBytes => exact ⟨.pagesBytes, rfl⟩
+  | pagesIsShared => exact ⟨.pagesIsShared, rfl⟩
+  | limitsDeclaring => exact ⟨.limitsDeclaring, rfl⟩
+  | cancelNever => exact ⟨.cancelNever, rfl⟩
+  | cancelPoll => exact ⟨.cancelPoll, rfl⟩
+
+private theorem perm_wait_unique_key
+    {handles hs₀ hs' rest frame : List (WorkHandle × parse.Work)}
+    {h : WorkHandle} {work work' : parse.Work}
+    (hperm : handles.Perm (hs₀ ++ frame))
+    (hperm_hs : hs₀.Perm ((h, work) :: hs'))
+    (hperm_rep : handles.Perm ((h, work') :: rest))
+    (hnodup : (hs₀.map Prod.fst).Nodup)
+    (hdisj : ∀ p ∈ hs₀, ∀ q ∈ frame, p.1 ≠ q.1) :
+    work' = work ∧
+    rest.Perm (hs' ++ frame) ∧
+    (hs'.map Prod.fst).Nodup ∧
+    (∀ p ∈ hs', ∀ q ∈ frame, p.1 ≠ q.1) := by
+  have hnodup_cons : (h :: hs'.map Prod.fst).Nodup := by
+    have := hnodup.perm (hperm_hs.map Prod.fst)
+    simpa [List.map_cons] using this
+  obtain ⟨hnotin_hs', hnodup'⟩ := List.nodup_cons.mp hnodup_cons
+  have hmem_hs₀ : (h, work) ∈ hs₀ := hperm_hs.symm.subset List.mem_cons_self
+  have hdisj' : ∀ p ∈ hs', ∀ q ∈ frame, p.1 ≠ q.1 := fun p hp q hq =>
+    hdisj p (hperm_hs.symm.subset (List.mem_cons_of_mem _ hp)) q hq
+  have hcomb : ((h, work') :: rest).Perm ((h, work) :: (hs' ++ frame)) :=
+    hperm_rep.symm.trans (hperm.trans (hperm_hs.append_right frame))
+  have hmem_comb : (h, work') ∈ (h, work) :: (hs' ++ frame) :=
+    hcomb.subset List.mem_cons_self
+  have hwork : work' = work := by
+    rcases List.mem_cons.mp hmem_comb with heq | htail
+    · exact (Prod.mk.inj heq).2
+    · rcases List.mem_append.mp htail with h1 | h2
+      · exfalso
+        exact hnotin_hs' (List.mem_map.mpr ⟨(h, work'), h1, rfl⟩)
+      · exfalso
+        exact hdisj (h, work) hmem_hs₀ (h, work') h2 rfl
+  subst hwork
+  exact ⟨rfl, (List.perm_cons (h, work')).mp hcomb, hnodup', hdisj'⟩
+
+private theorem simpleReplies_handle_frame_aux
+    {o : Option InputId} {σ σ' : ReplyState}
+    {used : Cursor pureSignature}
+    {hs₀ hs₁ frame : List (WorkHandle × parse.Work)}
+    (hbal : Leap.EndStatement.PoolSteps hs₀ used hs₁)
+    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (hperm : σ.handles.Perm (hs₀ ++ frame))
+    (hnodup : (hs₀.map Prod.fst).Nodup)
+    (hdisj : ∀ p ∈ hs₀, ∀ q ∈ frame, p.1 ≠ q.1) :
+    SimpleReplies pureSessionProgram.closures o { σ with handles := hs₀ } used { σ' with handles := hs₁ } ∧
+    σ'.handles.Perm (hs₁ ++ frame) := by
+  induction hbal generalizing σ with
+  | nil =>
+    cases hq
+    exact ⟨.nil, hperm⟩
+  | @cons hs_prev _ _ _ _ hstep hsteps ih =>
+    cases hq with
+    | cons hrep hrest =>
+      cases hstep with
+      | @runOk c work h t =>
+        cases hrep with
+        | runOk hfresh =>
+          have hfresh_hs : ∀ p ∈ hs_prev, p.1 ≠ h := fun p hp =>
+            hfresh p (hperm.symm.subset (List.mem_append_left frame hp))
+          have hfresh_frame : ∀ q ∈ frame, q.1 ≠ h := fun q hq =>
+            hfresh q (hperm.symm.subset (List.mem_append_right hs_prev hq))
+          have hperm1 : ((h, work) :: σ.handles).Perm (((h, work) :: hs_prev) ++ frame) :=
+            hperm.cons (h, work)
+          have hnodup1 : (((h, work) :: hs_prev).map Prod.fst).Nodup :=
+            List.nodup_cons.mpr ⟨fun hmem => by
+              obtain ⟨p, hp, hpeq⟩ := List.mem_map.mp hmem
+              exact hfresh_hs p hp hpeq, hnodup⟩
+          have hdisj1 : ∀ p ∈ (h, work) :: hs_prev, ∀ q ∈ frame, p.1 ≠ q.1 := fun p hp q hq => by
+            rcases List.mem_cons.mp hp with rfl | hp'
+            · exact (hfresh_frame q hq).symm
+            · exact hdisj p hp' q hq
+          obtain ⟨hrest', hperm'⟩ := ih hrest hperm1 hnodup1 hdisj1
+          exact ⟨.cons (.runOk hfresh_hs) hrest', hperm'⟩
+      | runErr =>
+        cases hrep with
+        | runErr =>
+          obtain ⟨hrest', hperm'⟩ := ih hrest hperm hnodup hdisj
+          exact ⟨.cons .runErr hrest', hperm'⟩
+      | wait hperm_hs =>
+        cases hrep with
+        | waitLost hperm_rep =>
+          obtain ⟨rfl, hperm1, hnodup1, hdisj1⟩ :=
+            perm_wait_unique_key hperm hperm_hs hperm_rep hnodup hdisj
+          obtain ⟨hrest', hperm'⟩ := ih hrest hperm1 hnodup1 hdisj1
+          exact ⟨.cons (.waitLost hperm_hs) hrest', hperm'⟩
+        | waitOk hperm_rep hsub hwork =>
+          obtain ⟨rfl, hperm1, hnodup1, hdisj1⟩ :=
+            perm_wait_unique_key hperm hperm_hs hperm_rep hnodup hdisj
+          obtain ⟨hrest', hperm'⟩ := ih hrest hperm1 hnodup1 hdisj1
+          exact ⟨.cons (.waitOk hperm_hs hsub hwork) hrest', hperm'⟩
+      | other hno =>
+        obtain ⟨hrep', hh⟩ := replyOK_noPool_handles (hs := _) hno hrep
+        have hperm1 : _ := hh ▸ hperm
+        obtain ⟨hrest', hperm'⟩ := ih hrest hperm1 hnodup hdisj
+        exact ⟨.cons hrep' hrest', hperm'⟩
+
+private theorem simpleReplies_handle_frame {o : Option InputId} {σ σ' : ReplyState}
+    {used : Cursor pureSignature}
+    (hbal : Leap.EndStatement.PoolSteps [] used ([]))
+    (hq : SimpleReplies pureSessionProgram.closures o σ used σ') :
+    SimpleReplies pureSessionProgram.closures o { σ with handles := [] } used { σ' with handles := [] } ∧
+    σ'.handles.Perm σ.handles := by
+  have h := simpleReplies_handle_frame_aux (frame := σ.handles) hbal hq
+    (List.Perm.refl _) List.nodup_nil (fun _ hmem => nomatch hmem)
+  simpa only [List.nil_append] using h
+
 /-- Project the pool owned by this returning call while retaining the caller's handles. -/
 theorem poolHandleFrame
     {α : Type} {b : Occurrence.Body pureSignature α} {o : Option InputId}
@@ -5833,6 +6083,10 @@ theorem poolHandleFrame
     σ'.handles.Perm σ.handles ∧
       SimpleReplies pureSessionProgram.closures o
         { σ with handles := [] } used { σ' with handles := [] } := by
-  sorry
+  obtain ⟨consumed, cursor, handles⟩ := balanced (used ++ rest) value rest run
+  have same : used = consumed := List.append_cancel_right cursor
+  subst consumed
+  obtain ⟨projected, kept⟩ := simpleReplies_handle_frame handles replies
+  exact ⟨kept, projected⟩
 
 end Layered.Stateful
