@@ -14797,12 +14797,12 @@ private theorem flagged_declaration_inner_refusal {reply : env.Environment → D
       | exact lowerRefusal (.inl rfl) call
       | exact lowerRefusal (.inr rfl) call
 
-private theorem flagged_declaration_reply_refusal {blake3 : List UInt8 → Model.Digest}
+private theorem declare_reply_refusal_of_spOnly {blake3 : List UInt8 → Model.Digest}
     {reply : env.Environment → DeclMapReply} {s out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
     {err : error_ast.Error error.Diagnostic}
-    (rep : RepM s k g ctr) (flagged : FlaggedSingle raw)
-    (fresh : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false))
+    (rep : RepM s k g ctr)
+    (innerRefusal : ∀ after, declareInnerReply reply s raw = .ok (.Err err, after) → SPOnly after s)
     (call : declareReply reply s raw = .ok (.Err err, out)) :
     ∃ k' g', ArenasExtend s out ∧
       (∃ d, Model.KM.Step blake3 k (.session (.declare d)) .err k') ∧
@@ -14818,8 +14818,7 @@ private theorem flagged_declaration_reply_refusal {blake3 : List UInt8 → Model
   have unchanged : SPOnly body.2.2.1 s := by
     rcases declare_and_then_reply_cases dispatched with ⟨_, _, kept⟩ | inner
     · exact kept.symm ▸ SPOnly.refl _
-    · exact flagged_declaration_inner_refusal
-        ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩ flagged fresh inner
+    · exact innerRefusal _ inner
   obtain ⟨sp, shape⟩ := unchanged
   have outShape : out = { s with transaction_failed := true, string_package := sp } := by
     rw [returned, publishEq, shape]
@@ -14828,6 +14827,45 @@ private theorem flagged_declaration_reply_refusal {blake3 : List UInt8 → Model
   exact ⟨{ k with failed := true }, g, ArenasExtend.refl s,
     ⟨.axiom ⟨.anonymous, [], .sort .zero⟩ false, .declareRefused⟩,
     fun impossible => Bool.noConfusion impossible, fun _ => ⟨rfl, poisonRepM rep sp⟩⟩
+
+/-- A fresh safe mutual declaration is rejected before lowering any member. -/
+private theorem safe_mutual_declaration_inner_refusal
+    {reply : env.Environment → DeclMapReply} {s out : parse.Input}
+    {defs : alloc.vec.Vec declaration.MutualDefinition} {r : DeclareVerdict}
+    (fresh : declaration.identical.Input.identical_redeclaration s (.MutualDefinitions defs .Safe) =
+      .ok (.Ok false))
+    (call : declareInnerReply reply s (.MutualDefinitions defs .Safe) = .ok (r, out)) :
+    out = s ∧ r ≠ .Ok () := by
+  simp only [declareInnerReply, fresh, bind_ok, Bool.false_eq_true, ↓reduceIte] at call
+  unfold declaration.Input.mutual_definition_block at call
+  unwind call
+  all_goals
+    cases Result.ok_injective call
+    exact ⟨rfl, fun no => by cases no⟩
+
+private theorem safe_mutual_declaration_reply_refusal
+    {reply : env.Environment → DeclMapReply} {s out : parse.Input}
+    {defs : alloc.vec.Vec declaration.MutualDefinition} {r : DeclareVerdict}
+    (fresh : declaration.identical.Input.identical_redeclaration s (.MutualDefinitions defs .Safe) =
+      .ok (.Ok false))
+    (call : declareReply reply s (.MutualDefinitions defs .Safe) = .ok (r, out)) :
+    ∃ err, r = .Err err ∧ (out = s ∨ out = { s with transaction_failed := true }) := by
+  rcases declareReplyStages call with ⟨err, verdict, returned⟩ | ⟨_, _, _, _, res, body,
+    published, _, _, _, _, dispatched, registered, finish⟩
+  · exact ⟨err, verdict, .inl returned⟩
+  obtain ⟨verdict, returned⟩ := transaction_result_eq finish
+  have refuse {err : error_ast.Error error.Diagnostic} (failed : res = .Err err) (kept : body.2.2.1 = s) :
+      ∃ e, r = .Err e ∧ (out = s ∨ out = { s with transaction_failed := true }) := by
+    have publication : published = body.2.2.1 := by
+      rw [failed] at registered
+      simpa only [declareSucceeded, Bool.false_eq_true, false_and, ↓reduceIte] using registered
+    exact ⟨err, verdict.trans failed, .inr (by rw [returned, publication, kept, failed]; rfl)⟩
+  rcases declare_and_then_reply_cases dispatched with ⟨err, failure, kept⟩ | inner
+  · exact refuse failure kept
+  obtain ⟨kept, refused⟩ := safe_mutual_declaration_inner_refusal fresh inner
+  cases res with
+  | Err err => exact refuse rfl kept
+  | Ok u => cases u; exact (refused rfl).elim
 
 end
 
@@ -18829,7 +18867,9 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
     · cases r with
       | Err err =>
         obtain ⟨k', g', growth, stepped, live, failed⟩ :=
-          flagged_declaration_reply_refusal (blake3 := blake3) hrep flagged fresh hcall
+          declare_reply_refusal_of_spOnly (blake3 := blake3) hrep
+            (fun _ => flagged_declaration_inner_refusal
+              ⟨hrep.packed.keys.keys, hrep.packed.terms.phys, hrep.packed.termNames⟩ flagged fresh) hcall
         exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
       | Ok answer =>
         cases answer
@@ -18837,7 +18877,14 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
           flagged_declaration_reply_success hrep hinv hquot flagged fresh hcall
         exact ⟨k', g', growth, fun _ => ⟨d, denotes, quot, routes, stepped, post⟩,
           fun _ impossible => by cases impossible⟩
-    · sorry
+    · by_cases safeMutual : ∃ defs, raw = .MutualDefinitions defs .Safe
+      · obtain ⟨defs, rfl⟩ := safeMutual
+        obtain ⟨_, rfl, refused⟩ := safe_mutual_declaration_reply_refusal fresh hcall
+        obtain ⟨k', g', growth, stepped, live, failed⟩ :=
+          unchangedDeclareRefusal (blake3 := blake3) hrep refused
+        exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
+      · sorry
+
 
 /-- Source-level corollary of `declare_repM_body_sim` at `deviceReply`. -/
 theorem declare_repM_sim {blake3 : List UInt8 → Model.Digest}
