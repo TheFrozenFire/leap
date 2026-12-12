@@ -4,6 +4,8 @@ import Layered.Stateful.DeclareNodeP
 import Layered.Stateful.ErrorImport
 import Layered.Check.ModuleTermReads
 import LeapRefinement.Transfer.Twin.Error
+import LeapRefinement.Host.Transfer.Initialization
+import Layered.Session.Alloc
 
 /-!
 # Diagnostic import on a legal reply cursor
@@ -905,5 +907,127 @@ theorem error_import_phys_frameP
   obtain ⟨phys, names, pre, frame⟩ :=
     error_import_terms_frameP baseOK baseNames baseMap errOK legal run
   exact ⟨phys, names, pre, frame.backing⟩
+
+
+private theorem attachProvisionals_frame
+    {names : verified_arena.Arena (alloc.sync.Arc Str)} {src base : term.Terms}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    {i : error.Importer} {decls : alloc.vec.Vec declaration.Signature} {idx : Usize}
+    {out : error.Importer × alloc.vec.Vec declaration.Signature × Usize}
+    (srcOK : TermsPhysOK src) (srcNames : TermNamesIn src names)
+    (flat : LevelMapBaseOK base) (initial : DiagnosticImportOK names src base i)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.error.Diagnostic.attach_loop0 i decls idx
+      b.eval b.entry q = .ok (out, rest)) :
+    DiagnosticImportOK names src base out.1 := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.error.Diagnostic.attach_loop0.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : error.Importer × alloc.vec.Vec declaration.Signature × Usize)
+      qc (out : error.Importer × alloc.vec.Vec declaration.Signature × Usize) _ =>
+      DiagnosticImportOK names src base p.1 →
+      AllReplies (LegalReply pureSessionProgram.closures o) qc →
+      DiagnosticImportOK names src base out.1)
+    _ ?_ () _ q out rest run initial legal
+  intro _ ⟨imp, decls, idx⟩ calls ih start result tail run frame legal
+  dsimp only at run frame
+  by_cases inRange : idx < decls.len
+  · replace run := (evalWith_dite_pos inRange).symm.trans run
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨_, imp'⟩, mid, expr, run⟩ := bind_body_ok run
+    have frame := importExpression_frame srcOK srcNames flat frame legal expr
+    obtain ⟨pref, cut⟩ := body_prefix _ _ expr
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    exact ih () _ mid result tail (MBody.evalWith_call_ok run) frame (allReplies_suffix (cut ▸ legal))
+  · replace run := (evalWith_dite_neg inRange).symm.trans run
+    obtain ⟨done, _⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective done
+    exact frame
+
+private theorem termsNewStringsUtf8 {t : term.Terms} (run : term.Terms.new = .ok t) :
+    TermStringsUtf8 t := by
+  unfold term.Terms.new term.Terms.Insts.CoreDefaultDefault.default at run
+  obtain ⟨scope, init, run⟩ := bind_eq_ok run
+  iterate 4 obtain ⟨_, _, run⟩ := bind_eq_ok run
+  cases Result.ok_injective run
+  obtain ⟨_, len, _, _, _, _, _, _, _, _, wf⟩ := Layered.Check.storage_default_empty init
+  have stringsLen : arenaLen scope.strs = 0 :=
+    Nat.eq_zero_of_le_zero (wf.strsLe.trans_eq len)
+  intro i str cell
+  rw [wf.strs.past i (by rw [stringsLen]; exact Nat.zero_le _)] at cell
+  cases cell
+
+private theorem diagnosticAttachStorageP {t : term.Terms} {ev : env.Environment}
+    {d d' : error.Diagnostic} {o : Option InputId} {q rest : Cursor pureSignature}
+    (phys : TermsPhysOK t) (names : TermNamesIn t ev.names) (fresh : d.storage = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.error.Diagnostic.attach d t ev
+      b.eval b.entry q = .ok (d', rest)) :
+    ∀ st, d'.storage = some st →
+      TermsPhysOK st.terms ∧ TermNamesIn st.terms ev.names ∧ TermStringsUtf8 st.terms := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.error.Diagnostic.attach.eq_body] at run
+  have absent : ¬ core.option.Option.is_some d.storage = true := by
+    simp [fresh, core.option.Option.is_some]
+  replace run := (body_dite_neg absent).symm.trans run
+  obtain ⟨target, _, new, run⟩ := body_bind_ok run
+  have initialized := Leap.Host.Transfer.terms_new_src legal new
+  obtain ⟨targetPhys, targetNames⟩ := terms_new_phys_ok (names := ev.names) initialized
+  have flat : LevelMapBaseOK target := by
+    intro fm some
+    rw [Layered.Session.terms_new_map_flat arcGetMutLaw initialized] at some
+    cases some
+  obtain ⟨pref, cut⟩ := body_prefix _ _ new
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨exprs, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨levels, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨_, imp⟩, _, importErr, run⟩ := body_bind_ok run
+  have frame : DiagnosticImportOK ev.names t target
+      { source := t, target := target, exprs := exprs, levels := levels } :=
+    ⟨⟨rfl, targetPhys, targetNames, Layered.Check.TermsPrefix.refl _⟩, .refl _⟩
+  have frame := importException_frame phys names flat frame legal importErr
+  obtain ⟨pref, cut⟩ := body_prefix _ _ importErr
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨finished, _, _⟩, _, prov, run⟩ := body_bind_ok run
+  have frame := attachProvisionals_frame phys names flat frame legal prov
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  iterate 3 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  obtain ⟨done, _⟩ := body_lift_ok run
+  cases Result.ok_injective done
+  intro st stored
+  cases Option.some.inj stored
+  exact ⟨frame.1.target, frame.1.targetNames, frame.2.strings (termsNewStringsUtf8 initialized)⟩
+
+/-- Attaching an error on a legal reply cursor imports its diagnostic into a well-formed private
+term store with bounded names and valid UTF-8. -/
+theorem error_attach_phys_frameP {t : term.Terms} {ev : env.Environment}
+    {err err' : error_ast.Error error.Diagnostic}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (phys : TermsPhysOK t) (names : TermNamesIn t ev.names) (fresh : ErrorNoStorage err)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.error.ErrorDiagnostic.attach err t ev
+      b.eval b.entry q = .ok (err', rest)) :
+    ErrorPhysOK err' ev.names ∧
+      ∀ st, errorStorage err' = some st → TermStringsUtf8 st.terms := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.error.ErrorDiagnostic.attach.eq_body] at run
+  obtain ⟨⟨d, back⟩, exposed, run⟩ := body_bind_lift_ok run
+  obtain ⟨d', _, attach, run⟩ := body_bind_ok run
+  obtain ⟨done, _⟩ := body_lift_ok run
+  cases err <;>
+    simp only [ErrorNoStorage, errorStorage] at fresh <;>
+    simp only [error.ErrorDiagnostic.diagnostic_mut] at exposed <;>
+    cases Result.ok_injective exposed <;>
+    cases Result.ok_injective done
+  all_goals
+    have storage := diagnosticAttachStorageP phys names fresh legal attach
+    exact ⟨fun st stored => ⟨(storage st stored).1, (storage st stored).2.1⟩,
+      fun st stored => (storage st stored).2.2⟩
+
 
 end Layered.Stateful
