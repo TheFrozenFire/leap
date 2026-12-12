@@ -288,7 +288,7 @@ theorem import_manifest_references_sim {s : parse.Input} {k₀ k : Model.KM} {g 
       rw [← hpName, hpq, hqName]
     -- closure membership of the referenced index
     obtain ⟨src, dst, hsrc, hdst, hne, hincl⟩ := artifact_imports_fields himport
-    obtain ⟨rg1, rg2, rg3, rg4, rg5, rg6, rg7, rg8⟩ := hrep.views.registryMatch
+    obtain ⟨rg1, rg2, rg3, rg4, rg5, rg6, rg7, rg8, _⟩ := hrep.views.registryMatch
     have hsrc' : lookupModU32 s.views.modules rawMod.index = Result.ok (some src) := hsrc
     have hdst' : lookupModU32 s.views.modules ref.2.1 = Result.ok (some dst) := hdst
     have hinClosure : UInt32.ofNat ref.2.1.val ∈
@@ -934,11 +934,14 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     viewsBases := views.symm ▸ h.viewsBases
     localFlatNone := by rw [views]; exact h.localFlatNone
     copyMapsUnpacked := by rw [views]; exact h.copyMapsUnpacked
+    nativeIndicesFlatNone := by rw [views]; exact h.nativeIndicesFlatNone
+    identitiesFlatOK := by rw [views]; exact h.identitiesFlatOK
     closureSupport := by rw [views]; exact h.closureSupport
     copyOfInstalled := by rw [views]; exact h.copyOfInstalled
     copyOfMintedAgree := by rw [views]; exact h.copyOfMintedAgree
     mintedStrRelocated := h.mintedStrRelocated_transport grow
       (fun _ _ hc => by rwa [views]) (fun _ _ hm => by rwa [views] at hm) (fun _ _ hm => by rwa [views])
+    mintedDirtyDirect := h.mintedDirtyDirect_transport grow (fun _ _ hm => by rwa [views] at hm)
     recDisplaySuffix := h.recDisplaySuffix_transport grow
       (fun _ hx => by rwa [views] at hx)
       (fun _ _ h _ => h) (fun _ h => h)
@@ -1063,8 +1066,8 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     obtain ⟨r, mem, dr⟩ := h.effectiveBackward n raw hr
     exact ⟨r, mem, dr.mono grow⟩
   · rw [views]
-    exact h.maskedExact.imp (fun _ _ ⟨dr, d', atRow, dn, kind, unsafeEq⟩ =>
-      ⟨dr.mono grow, d', atRow, dn.mono grow, kind, unsafeEq⟩)
+    exact h.maskedExact.imp (fun _ _ ⟨dr, d', atRow, dn, kind, unsafeEq, tyEq⟩ =>
+      ⟨dr.mono grow, d', atRow, dn.mono grow, kind, unsafeEq, tyEq⟩)
   · intro v present native x raw nm atRow dn owned fn fixed copy
     obtain ⟨d, dAt, display⟩ := h.writerDisplay v present native x raw nm atRow
       (nameBefore x nm (by simp [atRow]) dn) owned fn fixed copy
@@ -11221,7 +11224,7 @@ theorem quotient_primitive_live_repM {s s' : parse.Input}
   have newLevels := packed.terms.phys.store.terms.levelsWF
   have levels := arenaLen_le_of_extends oldLevels newLevels grow.2.2.2.1
   refine ⟨grow, rep.notFailed, packed, rep.partialShape,
-    rep.live.grow grow.2.2.1 oldLevels newLevels grow.2.2.2.1, ?_, marks, caches, jobs, ?_⟩
+    rep.live.grow grow.2.2.1 oldLevels newLevels grow.2.2.2.1, ?_, marks, caches, jobs, ?_, rep.prefixSafeRowRefs⟩
   · exact rep.views.tables_grow grow rfl rfl rfl rfl (fun _ _ h => h) rep.packed.envRows.names le_rfl levels
   · exact DeclIdentityOK.of_arenasExtend grow rep.identityOK
 

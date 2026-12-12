@@ -1033,10 +1033,17 @@ private theorem quotient_type_nonroot_reply_success {blake3 : List UInt8 → Mod
         (count.symm ▸ effectiveRows_room_at_fresh_key checkedRep inv vacant packedRow.names.1) envCall
       exact ⟨next, no, by rwa [counted], viewBefore.symm ▸ ro,
         nextCount.trans (congrArg (· + 1) count), by omega⟩
+    have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
+      checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
+        rcases List.mem_singleton.mp hr with rfl
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc
     rw [final]
     exact ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans nextGrow, postQuot,
       (fun active => by simp [idle] at active),
-      ⟨⟨healthy, rep.notFailed.2⟩, packed, partialShape, live, views, marks, caches, jobs, identityPost⟩⟩
+      ⟨⟨healthy, rep.notFailed.2⟩, packed, partialShape, live, views, marks, caches, jobs, identityPost,
+        by simpa [k', Model.KM.toK] using hprefixSafe⟩⟩
   | some v =>
     obtain ⟨ord, _, active, _⟩ := checkedRep.views.viewMatch.2.2.1 v view
     have current : body.2.2.1.views.current = some ord := viewBefore.symm ▸ active
@@ -1086,12 +1093,18 @@ private theorem quotient_type_nonroot_reply_success {blake3 : List UInt8 → Mod
       cases shape
     have noMask : Model.maskRow k.masked model = model := maskRow_of_fresh_name inv view actualFresh.2.1
     have owned : entry.owner = some v.module := by simp [entry, view]
+    have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
+      checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
+        rcases List.mem_singleton.mp hr with rfl
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc
     obtain ⟨afterGrow, route, post⟩ := register_checked_single entry checkedRep inv view modelRow
       (fun _ _ _ _ _ kind other => (other (noMember out _ _ _ kind)).elim) noRec noMask
       rfl rfl owned (SPOnly.refl checked) installed counted screenAt
       (fun hr => by rw [checkedRep.views.rootEq, ← rep.views.rootEq, nonRoot] at hr; cases hr)
       (fun _ _ _ hr => by rw [checkedRep.views.rootEq, ← rep.views.rootEq, nonRoot] at hr; cases hr)
-      namesEq typesEq register installFactsFull
+      namesEq typesEq register hprefixSafe installFactsFull
     refine ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans afterGrow, postQuot, ?_, post⟩
     intro activeView kept display dest namedEq resolved present visible
     have viewsKeep : out.views.current = checked.views.current := by rw [viewsEq]; exact kept
@@ -1593,9 +1606,18 @@ private theorem mutual_declaration_success {blake3 : List UInt8 → Model.Digest
             rw [idle] at active
             cases active)
         ⟨next, no, nextCount, viewsEq.symm ▸ ro, length, by omega⟩
+    have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
+      rep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
+        obtain ⟨rawRow, rawMem, den⟩ := Model.forall₂_mem_right rowOrder hr
+        obtain ⟨_, _, hk⟩ := definitions rawRow rawMem
+        have hdk := den.kind; rw [hk] at hdk
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · cases rk : r.kind <;> rw [rk] at hdk hf <;> simp [DenotesKind, Model.Kind.isFormer] at hdk hf
+        · rw [hc] at hdk; cases hdk
     rw [final]
     exact ⟨k', g', d, ⟨decoded, rfl⟩, step, growth, postQuot, (fun active => by simp [idle] at active),
-      ⟨⟨healthy, rep.notFailed.2⟩, packed, closed.partialShape, live, views, marks, caches, jobs', identities⟩⟩
+      ⟨⟨healthy, rep.notFailed.2⟩, packed, closed.partialShape, live, views, marks, caches, jobs', identities,
+        by simpa [k', Model.KM.toK] using hprefixSafe⟩⟩
   | some v =>
     obtain ⟨ordinal, _, active, _⟩ := rep.views.viewMatch.2.2.1 v view
     obtain ⟨declNames, noTypes⟩ := mutual_declaration_names named
@@ -1643,12 +1665,20 @@ private theorem mutual_declaration_success {blake3 : List UInt8 → Model.Digest
     have typesEq : (alloc.vec.Vec.deref types).val = [] := (vec_deref_val types).trans noTypes
     have owned : entry.owner = some v.module := by simp [entry, view]
     have screenFact := screen_copy_members (screenedOK ▸ screened)
+    have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
+      rep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
+        obtain ⟨rawRow, rawMem, den⟩ := Model.forall₂_mem_right rowOrder hr
+        obtain ⟨_, _, hk⟩ := definitions rawRow rawMem
+        have hdk := den.kind; rw [hk] at hdk
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · cases rk : r.kind <;> rw [rk] at hdk hf <;> simp [DenotesKind, Model.Kind.isFormer] at hdk hf
+        · rw [hc] at hdk; cases hdk
     obtain ⟨growth, eqRoute, post⟩ :=
       register_checked_block entry rep inv view viewsEq rootEq rootViewEq termEq namesEq keysEq nameMap fpEq
         rowFresh rowOrder rowLookup noQuotient noRecursor
         (fun r mem => maskRow_of_fresh_name inv view (modelFresh r mem).2.1)
         modelFresh rfl owned registeredNames typesEq distinct screenFact
-        (fun hr => freshFlag ▸ (rootActive hr).2) nextCount length register
+        (fun hr => freshFlag ▸ (rootActive hr).2) nextCount length register hprefixSafe
         ⟨healthy, packed, closed.partialShape, live, marks, caches, jobs', identities⟩
     exact ⟨k', g', d, ⟨decoded, rfl⟩, step, growth, postQuot, eqRoute, post⟩
 
@@ -2857,10 +2887,17 @@ private theorem quotient_member_nonroot_reply_success {blake3 : List UInt8 → M
           (count.symm ▸ effectiveRows_room_at_fresh_key checkedRep inv vacant packedRow.names.1) envCall
         exact ⟨next, no, by rwa [counted], viewBefore.symm ▸ ro,
           nextCount.trans (congrArg (· + 1) count), by omega⟩
+    have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
+      checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
+        rcases List.mem_singleton.mp hr with rfl
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc
     rw [final]
     exact ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans nextGrow, postQuot,
       (fun active => by simp [idle] at active),
-      ⟨⟨healthy, rep.notFailed.2⟩, packed, partialShape, live, views, marks, caches, jobs, identityPost⟩⟩
+      ⟨⟨healthy, rep.notFailed.2⟩, packed, partialShape, live, views, marks, caches, jobs, identityPost,
+        by simpa [k', Model.KM.toK] using hprefixSafe⟩⟩
   | some v =>
     obtain ⟨ord, _, active, _⟩ := checkedRep.views.viewMatch.2.2.1 v view
     have current : body.2.2.1.views.current = some ord := viewBefore.symm ▸ active
@@ -2922,11 +2959,17 @@ private theorem quotient_member_nonroot_reply_success {blake3 : List UInt8 → M
         (shown.mono nextGrow) (by cases qk <;> rfl) selected
       rw [unchanged.1]
       exact shown.mono (nextGrow.trans (register_installed_sim packed register).1)
+    have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
+      checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
+        rcases List.mem_singleton.mp hr with rfl
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc
     obtain ⟨afterGrow, route, post⟩ := register_checked_single entry checkedRep inv view modelRow memberDisplay
       noRec noMask rfl rfl owned (SPOnly.refl checked) installed counted screenAt
       (fun hr => by rw [checkedRep.views.rootEq, ← rep.views.rootEq, nonRoot] at hr; cases hr)
       (fun _ _ kind _ => (isMember (Model.Kind.quotient.inj kind).1).elim)
-      namesEq typesEq register installFactsFull
+      namesEq typesEq register hprefixSafe installFactsFull
     refine ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans afterGrow, postQuot, ?_, post⟩
     intro activeView kept display dest namedEq resolved present visible
     have viewsKeep : out.views.current = checked.views.current := by rw [viewsEq]; exact kept
@@ -3710,10 +3753,16 @@ private theorem quotient_member_root_reply_success {blake3 : List UInt8 → Mode
     have allowedChecked : synthetic.is_protected checked.env row.name = .ok false := by
       rw [protected_name_grown arenas.keys.tables sigAt.1 grows, rawName]
       exact quotient_root_gate_unprotected root absent call
+    have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
+      checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
+        rcases List.mem_singleton.mp hr with rfl
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc
     obtain ⟨afterGrow, route, post⟩ := register_checked_single entry checkedRep inv view modelRow memberDisplay
       noRec noMask rfl rfl owned (SPOnly.refl checked) installed counted screenAt (fun _ => allowedChecked)
       (fun _ _ kind _ => (isMember (Model.Kind.quotient.inj kind).1).elim)
-      namesEq typesEq register installFactsFull
+      namesEq typesEq register hprefixSafe installFactsFull
     refine ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans afterGrow, postQuot, ?_, post⟩
     intro activeView kept display dest namedEq resolved present visible
     have viewsKeep : out.views.current = checked.views.current := by rw [viewsEq]; exact kept
@@ -4028,7 +4077,13 @@ private theorem quotient_type_root_reply_success {blake3 : List UInt8 → Model.
             · exact hco
             · exact checkedRep.views.eqMintedInstalledCopyOf eqKey eqDisp hmi eqDisplay eqInstalled
         exact ⟨eqDisp, eqKey, dEq, eqDisplay, eqDenoted, atEq, hdEq, hnoAx, hnoOp, eqSeen, hcoEq⟩)
-      namesEq typesEq register installFactsFull
+      namesEq typesEq register
+      (checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
+        rcases List.mem_singleton.mp hr with rfl
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc)
+      installFactsFull
     refine ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans afterGrow, postQuot, ?_, post⟩
     intro activeView kept display dest namedEq resolved present visible
     have viewsKeep : out.views.current = checked.views.current := by rw [viewsEq]; exact kept
