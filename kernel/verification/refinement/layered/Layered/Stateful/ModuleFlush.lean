@@ -217,8 +217,25 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
     rwa [cut]
   · rw [Model.KM.toK_flushed]
     exact ready.jobs
-  · rw [Model.KM.toK_flushed]
-    exact (DeclIdentityOK.of_arenasExtend h.growth old.identityOK).of_flushed
+  · intro n raw hrow
+    have h0 := DeclIdentityOK.of_arenasExtend h.growth old.identityOK n raw hrow
+    rw [Model.KM.toK_flushed]
+    cases hid : raw.identity with
+    | none => trivial
+    | some id =>
+      rw [hid] at h0
+      cases id with
+      | Body val isThm =>
+        cases isThm
+        · obtain ⟨e, he, sig, v, u, hd, hsig, hv, hu⟩ := h0
+          exact ⟨{ e with checked := true }, List.mem_map.mpr ⟨e, he, rfl⟩, sig, v, u, hd, hsig, hv, hu⟩
+        · obtain ⟨e, he, sig, v, hd, hsig, hv⟩ := h0
+          exact ⟨{ e with checked := true }, List.mem_map.mpr ⟨e, he, rfl⟩, sig, v, hd, hsig, hv⟩
+      | Theorem fp =>
+        obtain ⟨e, he, sig, v, hd, hsig⟩ := h0
+        exact ⟨{ e with checked := true }, List.mem_map.mpr ⟨e, he, rfl⟩, sig, v, hd, hsig⟩
+      | Inductive .. => exact h0
+      | Constructor .. => exact h0
 
 theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (h : FlushFrame s out g) (old : RepM s k g ctr)
