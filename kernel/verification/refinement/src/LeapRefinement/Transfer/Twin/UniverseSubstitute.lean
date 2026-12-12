@@ -1,11 +1,18 @@
 module
 
 public import LeapRefinement.Transfer.Twin.LevelStoreWF
+meta import LeapRefinement.Transfer.Derive
 
 @[expose] public section
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Host Leap.Host.Occurrence Leap.Host.PureRun
 open Leap.Statement Leap.EndStatement Leap.Refinement.Terms Leap.Host.Accessors
+
+derive_transfer_source Leap.Host.Transfer.verified_level_subst.identity_loop_src
+  from Leap.Host.Twin.Body.Kernel.verified_level_subst.identity_loop with "2.0"
+
+derive_transfer_source Leap.Host.Transfer.verified_level_subst.identity_src
+  from Leap.Host.Twin.Body.Kernel.verified_level_subst.identity with "0.0"
 
 namespace Leap.Host.Transfer
 
@@ -249,6 +256,28 @@ theorem term.Universes.subst_level_src
       (Leap.Host.Twin.Body.Kernel.term.Universes.subst_level self l ps us).entry q = ok (r, rest)) :
     term.Universes.subst_level self l ps us = ok r :=
   (term.Universes.subst_level_src_with_wf hw hfm hq h).1
+
+theorem term.Terms.subst_level_src_with_wf
+    {self : term.Terms} {l : U32} {ps us : Slice U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : U32 × term.Terms}
+    (hw : ArenaWF self.u.levels)
+    (hfm : ∀ fm, self.u.map.base.deref.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.term.Terms.subst_level self l ps us).eval
+      (Twin.Body.Kernel.term.Terms.subst_level self l ps us).entry q = ok (r, rest)) :
+    self.subst_level l ps us = ok r ∧ r.2.scope = self.scope ∧ ArenaWF r.2.u.levels ∧
+      (∀ fm, r.2.u.map.base.deref.flat = some fm →
+        FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) := by
+  rw [Twin.Body.Kernel.term.Terms.subst_level.eq_body] at run
+  obtain ⟨⟨_, _⟩, _, call, finish⟩ := body_bind_ok run
+  obtain ⟨source, levels, hints⟩ := term.Universes.subst_level_src_with_wf hw hfm hq call
+  unfold term.Terms.subst_level
+  rw [source, bind_ok]
+  have result := (body_lift_ok finish).1
+  refine ⟨result, ?_⟩
+  cases Result.ok_injective result
+  exact ⟨rfl, levels, hints⟩
 
 private theorem nbe.Engine.subst_level_src_with_wf
     {self : nbe.Engine} {envId : nbe.EnvId} {l : U32}

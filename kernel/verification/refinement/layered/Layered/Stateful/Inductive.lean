@@ -897,7 +897,8 @@ def saveDeclsReply (ev : env.Environment) (reply : DeclMapReply) :
 theorem save_decls_eq_bind_reply (ev : env.Environment) :
     env.Environment.save_decls ev =
       (alloc.sync.Arc.get_mut alloc.alloc.Global ev.decls) >>= saveDeclsReply ev := by
-  sorry
+  unfold env.Environment.save_decls saveDeclsReply
+  rfl
 
 /-- Dual-path save mode established by `saveDeclsReply` (`env.rs:869-878`) from an entry state
 with `s.env.decls_ledger.holders.val = []`:
@@ -9756,6 +9757,16 @@ def generateNestedReply (reply : env.Environment → DeclMapReply) (input : pars
     | core.result.Result.Err e =>
       Result.ok (core.result.Result.Err e, input1, checks1)
 
+/-- `with_saved_decls_gen_aux_eq_deviceReply` at an explicit capture tuple, the form in which the
+call appears in `generate_nested`. -/
+private theorem with_saved_decls_gen_aux_tuple_eq_deviceReply (s : parse.Input) (checks : nbe.Store)
+    (nested : inductive.Nested) (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
+    (aux : alloc.vec.Vec Std.U32) (recmap : alloc.vec.Vec (Std.U32 × Std.U32)) :
+    withSavedDeclsGenAuxReply (deviceReply s.env) s (checks, nested, inds, ctors, aux, recmap) =
+      parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 s
+        (checks, nested, inds, ctors, aux, recmap) :=
+  with_saved_decls_gen_aux_eq_deviceReply s _
+
 /-- Extraction pin: at `deviceReply`, `generateNestedReply` equals `inductive.generate_nested`
 verbatim for every `records : inductive.BlockRecords` (by unfolding and
 `with_saved_decls_gen_aux_eq_deviceReply`). -/
@@ -9765,7 +9776,9 @@ theorem generate_nested_eq_deviceReply
     (records : inductive.BlockRecords) :
     generateNestedReply deviceReply input checks inds ctors recnames records =
       inductive.generate_nested input checks inds ctors recnames records := by
-  sorry
+  unfold generateNestedReply inductive.generate_nested
+  simp only [with_saved_decls_gen_aux_tuple_eq_deviceReply]
+  rfl
 
 section
 
@@ -10617,7 +10630,9 @@ theorem check_block_with_store_eq_deviceReply
     (recursors : inductive.BlockRecords) :
     checkBlockWithStoreReply deviceReply input checks inds ctors header recursors =
       inductive.check_block_with_store input checks inds ctors header recursors := by
-  sorry
+  unfold checkBlockWithStoreReply inductive.check_block_with_store
+  simp only [generate_nested_eq_deviceReply]
+  rfl
 
 /-- Verbatim body-level extraction of `inductive.check_block` (`Funs.lean:83582-83593`) with only
 `inductive.check_block_with_store` replaced by `checkBlockWithStoreReply reply`. -/
@@ -10640,7 +10655,8 @@ theorem check_block_eq_deviceReply
     (recursors : inductive.BlockRecords) :
     checkBlockReply deviceReply input inds ctors header recursors =
       inductive.check_block input inds ctors header recursors := by
-  sorry
+  unfold checkBlockReply inductive.check_block
+  simp only [check_block_with_store_eq_deviceReply]
 
 /-- Body-level `check_block_with_store` (`.Generated` route, both `Arc::get_mut` branches), m3 §1.6: from the
 package store taken from a represented input, S0 either refuses with the failed core or is accepted and establishes the §2.4 stage invariant,
@@ -11319,6 +11335,26 @@ def addTypedReply (reply : env.Environment → DeclMapReply)
   addTypedLoop0Reply reply iter input block.params names (alloc.vec.Vec.new
     inductive.Ind) (alloc.vec.Vec.new inductive.Ctor)
 
+private theorem intoIter_next_nil {T : Type} {it : alloc.vec.into_iter.IntoIter T}
+    (h : it.val = []) :
+    alloc.vec.into_iter.IteratorIntoIter.next it = Result.ok (none, it) := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next
+  split
+  · rfl
+  · rename_i heq; rw [h] at heq; cases heq
+
+private theorem intoIter_next_cons {T : Type} {it : alloc.vec.into_iter.IntoIter T} {q : T}
+    {l : List T} (h : it.val = q :: l) :
+    ∃ it', it'.val = l ∧ alloc.vec.into_iter.IteratorIntoIter.next it = Result.ok (some q, it') := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next
+  split
+  · rename_i heq; rw [h] at heq; cases heq
+  · rename_i hd tl heq
+    rw [h] at heq
+    simp only [List.cons.injEq] at heq
+    obtain ⟨rfl, rfl⟩ := heq
+    exact ⟨_, by simp [alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val], rfl⟩
+
 /-- Extraction pin: at `deviceReply`, `addTypedLoop0Reply` equals `inductive.add_typed_loop0`. -/
 theorem add_typed_loop0_eq_deviceReply
     (iter : alloc.vec.into_iter.IntoIter declaration.Inductive)
@@ -11326,13 +11362,36 @@ theorem add_typed_loop0_eq_deviceReply
     (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) :
     addTypedLoop0Reply deviceReply iter input i names inds ctors =
       inductive.add_typed_loop0 iter input i names inds ctors := by
-  sorry
+  suffices h : ∀ n (iter : alloc.vec.into_iter.IntoIter declaration.Inductive),
+      iter.val.length = n → ∀ input i names inds ctors,
+      addTypedLoop0Reply deviceReply iter input i names inds ctors =
+        inductive.add_typed_loop0 iter input i names inds ctors from
+    h _ iter rfl input i names inds ctors
+  intro n
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+  intro iter hlen input i names inds ctors
+  unfold addTypedLoop0Reply inductive.add_typed_loop0
+  rcases hv : iter.val with _ | ⟨q, l⟩
+  · rw [intoIter_next_nil hv]
+    simp only [bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    simp only [check_block_eq_deviceReply]
+    rfl
+  · obtain ⟨it', hl, hn⟩ := intoIter_next_cons hv
+    have lt : it'.val.length < n := by rw [← hlen, hv, hl]; simp
+    rw [hn]
+    simp only [bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    simp only [ih _ lt it' rfl]
+    rfl
 
 /-- Extraction pin: at `deviceReply`, `addTypedReply` equals `inductive.add_typed`. -/
 theorem inductive_add_typed_eq_deviceReply
     (input : parse.Input) (block : declaration.InductiveBlock) :
     addTypedReply deviceReply input block = inductive.add_typed input block := by
-  sorry
+  unfold addTypedReply inductive.add_typed
+  simp only [add_typed_loop0_eq_deviceReply]
 
 /-! ### Clauses of the accepted block stages (m3-inductive §2.2, §2.4–2.5) -/
 
@@ -17780,24 +17839,42 @@ def declareReply (reply : env.Environment → DeclMapReply)
 `declareReply` at `deviceReply`. -/
 theorem declare_inner_eq_deviceReply (s : parse.Input) (d : declaration.Declaration) :
     declareInnerReply deviceReply s d = declaration.Input.declare_inner s d := by
-  sorry
+  unfold declareInnerReply declaration.Input.declare_inner
+  simp only [inductive_add_typed_eq_deviceReply]
+  rfl
 
 theorem declare_closure1_eq_deviceReply (c : declaration.Input.declare.closure_1) :
     declareClosure1Reply deviceReply c () =
       declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
         c () := by
-  sorry
+  unfold declareClosure1Reply
+    declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+  simp only [declare_inner_eq_deviceReply]
+  rfl
 
 theorem declare_and_then_eq_deviceReply
     (r : core.result.Result Unit (error_ast.Error error.Diagnostic))
     (op : declaration.Input.declare.closure_1) :
     declareAndThenReply deviceReply r op =
       core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 r op := by
-  sorry
+  unfold declareAndThenReply core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1
+  simp only [declare_closure1_eq_deviceReply]
+  rfl
+
+/-- `declare_and_then_eq_deviceReply` at an explicit closure tuple, the form in which the call
+appears in `declare`. -/
+private theorem declare_and_then_tuple_eq_deviceReply
+    (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (b : Bool)
+    (names : alloc.vec.Vec Std.U32) (s : parse.Input) (d : declaration.Declaration) :
+    declareAndThenReply deviceReply r (b, names, s, d) =
+      core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1 r (b, names, s, d) :=
+  declare_and_then_eq_deviceReply r _
 
 theorem declare_eq_deviceReply (s : parse.Input) (d : declaration.Declaration) :
     declareReply deviceReply s d = declaration.Input.declare s d := by
-  sorry
+  unfold declareReply declaration.Input.declare
+  simp only [declare_and_then_tuple_eq_deviceReply]
+  rfl
 
 /-- Body-level immediate flagged single-row or mutual-definition declaration (`Axiom true`,
 `Definition .unsafe/.partial`, `Opaque true`, `MutualDefinitions`): installed directly with
