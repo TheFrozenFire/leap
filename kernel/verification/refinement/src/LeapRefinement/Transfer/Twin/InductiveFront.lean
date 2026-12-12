@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Transfer.Twin.DeclarationM4
+public import LeapRefinement.Transfer.Twin.ParseInstallM4
 public import LeapRefinement.Transfer.Twin.ParseViewNames
 
 /-! Source equations for the front checks of an inductive block (m3-inductive §1.7, S0). -/
@@ -176,7 +177,86 @@ theorem inductive.check_recursor_names_src {input : parse.Input} {recnames names
   exact inductive.check_recursor_names_loop_src ht hq h
 
 /-- `reserve_names_loop` inserts each submitted name into the used set until a name is taken or repeated; a legal
-twin run is the source's result. -/
+twin run is the source's result, and a stop at a name returns the input it was given. -/
+private theorem reserve_names_loop_src_input
+    {iter : core.iter.adapters.chain.Chain (core.iter.adapters.chain.Chain
+      (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ind) inductive.reserve_names.closure)
+      (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ctor) inductive.reserve_names.closure_1))
+      (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Rec) inductive.reserve_names.closure_2)}
+    {input : parse.Input}
+    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : _root_.Sum (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (parse.Input × U32)}
+    (ht : TakenReadsOK input.env)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.reserve_names_loop iter input used).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.reserve_names_loop iter input used).entry q = ok (r, rest)) :
+    inductive.reserve_names_loop iter input used = ok r ∧ ∀ i n, r = .inr (i, n) → i = input := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.reserve_names_loop.eq_body] at h
+  refine (Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (p : core.iter.adapters.chain.Chain (core.iter.adapters.chain.Chain
+        (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ind) inductive.reserve_names.closure)
+        (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ctor) inductive.reserve_names.closure_1))
+        (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Rec) inductive.reserve_names.closure_2) ×
+        parse.Input × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (q : Cursor pureSignature)
+      (w : _root_.Sum (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+        (parse.Input × U32)) (mid : Cursor pureSignature) =>
+      (∃ used, q = used ++ mid) ∧
+        (TakenReadsOK p.2.1.env → AllReplies (LegalReply pureClosures own) q →
+          inductive.reserve_names_loop p.1 p.2.1 p.2.2 = ok w ∧ ∀ i n, w = .inr (i, n) → i = p.2.1)) _
+    ?_ () (iter, input, used) q r rest h).2 ht hq
+  intro _ ⟨it, inp, us⟩ callCore hcall q0 w0 mid0 hrun
+  obtain ⟨u0, hu0⟩ := member_prefix
+    (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
+  refine ⟨⟨u0, hu0⟩, ?_⟩
+  intro ht' hq'
+  dsimp only at ht' hrun ⊢
+  rw [inductive.reserve_names_loop]
+  obtain ⟨⟨o, it1⟩, hnext, hrun⟩ := bind_lift_ok hrun
+  rw [hnext, bind_ok]
+  cases o with
+  | none =>
+    have done := (MBody.evalWith_lift_ok hrun).1
+    refine ⟨done, fun i n hw => ?_⟩
+    cases (Result.ok_injective done).trans hw
+  | some n =>
+    dsimp only at hrun
+    obtain ⟨taken, mid1, takenRun, hrun⟩ := bind_body_ok hrun
+    have takenEq := env.Environment.taken_src ht'.1 ht'.2 hq' takenRun
+    obtain ⟨pre1, hpre1⟩ := body_prefix _ _ takenRun
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq')
+    obtain ⟨s, hs, hrun⟩ := bind_lift_ok hrun
+    cases s with
+    | inl _ =>
+      have done := (MBody.evalWith_lift_ok hrun).1
+      refine ⟨?_, fun i n' hw => ?_⟩
+      · simp [takenEq, hs]
+        exact Result.ok_injective done
+      · have := (Result.ok_injective done).trans hw
+        cases this
+        rfl
+    | inr t =>
+      obtain ⟨i, hs', c⟩ := t
+      have same : i = inp := by
+        by_cases hb : taken = true
+        · simp [hb] at hs
+        · simp only [hb, Bool.false_eq_true, ↓reduceIte] at hs
+          obtain ⟨⟨b1, us1⟩, _, hs⟩ := bind_eq_ok hs
+          by_cases hb1 : b1 = true
+          · simp only [hb1] at hs
+            cases Result.ok_injective hs
+            rfl
+          · simp [hb1] at hs
+      subst same
+      obtain ⟨hrec, hin⟩ := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 ht' hq1
+      refine ⟨?_, hin⟩
+      simp [takenEq, hs]
+      exact hrec
+
+/-- `reserve_names_loop`: a legal twin run is the source's result. -/
 theorem inductive.reserve_names_loop_src
     {iter : core.iter.adapters.chain.Chain (core.iter.adapters.chain.Chain
       (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ind) inductive.reserve_names.closure)
@@ -191,63 +271,82 @@ theorem inductive.reserve_names_loop_src
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Leap.Host.Twin.Body.Kernel.inductive.reserve_names_loop iter input used).eval
       (Leap.Host.Twin.Body.Kernel.inductive.reserve_names_loop iter input used).entry q = ok (r, rest)) :
-    inductive.reserve_names_loop iter input used = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.inductive.reserve_names_loop.eq_body] at h
-  have key : (∃ used, q = used ++ rest) ∧
-      (TakenReadsOK input.env → AllReplies (LegalReply pureClosures own) q →
-        inductive.reserve_names_loop iter input used = ok r) := by
-    refine Body.mutual_spec
-      (spec := fun (_ : Unit)
-        (p : core.iter.adapters.chain.Chain (core.iter.adapters.chain.Chain
-          (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ind) inductive.reserve_names.closure)
-          (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ctor) inductive.reserve_names.closure_1))
-          (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Rec) inductive.reserve_names.closure_2) ×
-          parse.Input × std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
-        (q : Cursor pureSignature)
-        (w : _root_.Sum (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
-          (parse.Input × U32)) (mid : Cursor pureSignature) =>
-        (∃ used, q = used ++ mid) ∧
-          (TakenReadsOK p.2.1.env → AllReplies (LegalReply pureClosures own) q →
-            inductive.reserve_names_loop p.1 p.2.1 p.2.2 = ok w)) _
-      ?_ () (iter, input, used) q r rest h
-    intro _ ⟨it, inp, us⟩ callCore hcall q0 w0 mid0 hrun
-    obtain ⟨u0, hu0⟩ := member_prefix
-      (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
-    refine ⟨⟨u0, hu0⟩, ?_⟩
-    intro ht' hq'
-    dsimp only at ht' hrun ⊢
-    rw [inductive.reserve_names_loop]
-    obtain ⟨⟨o, it1⟩, hnext, hrun⟩ := bind_lift_ok hrun
-    rw [hnext, bind_ok]
-    cases o with
-    | none => exact (MBody.evalWith_lift_ok hrun).1
-    | some n =>
-      dsimp only at hrun
-      obtain ⟨taken, mid1, takenRun, hrun⟩ := bind_body_ok hrun
-      have takenEq := env.Environment.taken_src ht'.1 ht'.2 hq' takenRun
-      obtain ⟨pre1, hpre1⟩ := body_prefix _ _ takenRun
-      have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq')
-      obtain ⟨s, hs, hrun⟩ := bind_lift_ok hrun
-      cases s with
-      | inl _ =>
-        have done := (MBody.evalWith_lift_ok hrun).1
-        simp [takenEq, hs]
-        exact Result.ok_injective done
-      | inr t =>
-        obtain ⟨i, hs', c⟩ := t
-        have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 ?_ hq1
-        · simp [takenEq, hs]
-          exact hrec
-        · by_cases hb : taken = true
-          · simp [hb] at hs
-          · simp only [hb, Bool.false_eq_true, ↓reduceIte] at hs
-            obtain ⟨⟨b1, us1⟩, _, hs⟩ := bind_eq_ok hs
-            by_cases hb1 : b1 = true
-            · simp only [hb1] at hs
-              cases Result.ok_injective hs
-              exact ht'
-            · simp [hb1] at hs
-  exact key.2 ht hq
+    inductive.reserve_names_loop iter input used = ok r :=
+  (reserve_names_loop_src_input ht hq h).1
+
+/-- `reserve_names` (`inductive.rs:942-964`): a legal twin run is the source's result. -/
+theorem inductive.reserve_names_src {input : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {recs : Slice inductive.Rec} {own : Option InputId}
+    {q rest : Cursor pureSignature}
+    {r : core.result.Result (std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (error_ast.Error error.Diagnostic)}
+    (ht : TakenReadsOK input.env)
+    (hnames : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.reserve_names input inds ctors recs).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.reserve_names input inds ctors recs).entry q = ok (r, rest)) :
+    inductive.reserve_names input inds ctors recs = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.reserve_names.eq_body] at h
+  obtain ⟨used, hused, h⟩ := body_bind_lift_ok h
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
+  obtain ⟨i1, hi1, h⟩ := body_bind_lift_ok h
+  obtain ⟨m1, hm1, h⟩ := body_bind_lift_ok h
+  obtain ⟨c, hc, h⟩ := body_bind_lift_ok h
+  obtain ⟨i2, hi2, h⟩ := body_bind_lift_ok h
+  obtain ⟨m2, hm2, h⟩ := body_bind_lift_ok h
+  obtain ⟨it, hit, h⟩ := body_bind_lift_ok h
+  obtain ⟨s, mid, loopRun, h⟩ := body_bind_ok h
+  obtain ⟨loopEq, loopInput⟩ := reserve_names_loop_src_input ht hq loopRun
+  obtain ⟨pre1, hpre1⟩ := body_prefix _ _ loopRun
+  have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre1 ▸ hq)
+  unfold inductive.reserve_names
+  cases s with
+  | inl hs =>
+    simp [Aeneas.Std.bind_tc_ok, hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq]
+    exact Result.ok_injective (body_lift_ok h).1
+  | inr p =>
+    obtain ⟨i3, n⟩ := p
+    cases loopInput i3 n rfl
+    dsimp only at h
+    obtain ⟨taken, mid2, takenRun, h⟩ := body_bind_ok h
+    have takenEq := env.Environment.taken_src ht.1 ht.2 hq1 takenRun
+    obtain ⟨pre2, hpre2⟩ := body_prefix _ _ takenRun
+    have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hpre2 ▸ hq1)
+    by_cases hb : taken = true
+    · replace h := (body_dite_pos hb).symm.trans h
+      simp [Aeneas.Std.bind_tc_ok, hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb]
+      exact (body_lift_ok h).1
+    · replace h := (body_dite_neg hb).symm.trans h
+      obtain ⟨i4, hi4, h⟩ := body_bind_lift_ok h
+      cases Result.ok_injective (hi4.symm.trans hi)
+      obtain ⟨⟨b1, i4'⟩, hb1, h⟩ := body_bind_lift_ok h
+      by_cases hb1' : b1 = true
+      · replace h := (body_dite_pos hb1').symm.trans h
+        simp [Aeneas.Std.bind_tc_ok, hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb, hb1, hb1']
+        exact (body_lift_ok h).1
+      · replace h := (body_dite_neg hb1').symm.trans h
+        obtain ⟨i5, hi5, h⟩ := body_bind_lift_ok h
+        cases Result.ok_injective (hi5.symm.trans hi1)
+        obtain ⟨f, hf, h⟩ := body_bind_lift_ok h
+        obtain ⟨i6, hi6, h⟩ := body_bind_lift_ok h
+        by_cases hgt : i6 > 1#usize
+        · replace h := (body_dite_pos hgt).symm.trans h
+          have hgt' : 1 < (↑i6 : ℕ) := by simpa using hgt
+          obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
+          have aEq : a = input.env.names := (Result.ok_injective ha).symm
+          subst aEq
+          obtain ⟨i7, hi7, h⟩ := body_bind_lift_ok h
+          obtain ⟨args, mid3, argsRun, h⟩ := body_bind_ok h
+          have argsEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+              alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names i7 = ok args :=
+            arena_index_transfer .ArcStr hnames hq2 argsRun
+          simp [Aeneas.Std.bind_tc_ok, hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb, hb1, hb1', hf, hi6, hgt', ha, hi7, argsEq]
+          exact (body_lift_ok h).1
+        · replace h := (body_dite_neg hgt).symm.trans h
+          have hgt' : ¬ 1 < (↑i6 : ℕ) := by simpa using hgt
+          simp [Aeneas.Std.bind_tc_ok, hused, hi, hm, hi1, hm1, hc, hi2, hm2, hit, loopEq, takenEq, hb, hb1, hb1', hf, hi6, hgt']
+          exact (body_lift_ok h).1
 
 /-- `check_block_closed_loop0` checks that each former and constructor type is closed; a legal twin run is the
 source's result. -/
@@ -327,5 +426,579 @@ theorem inductive.check_block_closed_generated_src {input : parse.Input} {inds :
   cases s with
   | inl _ => exact (body_lift_ok h).1
   | inr e => exact (body_lift_ok h).1
+
+/-- `literal_has_occ_loop` looks each literal's text up in the name map and asks whether the name is one of the
+block's; a legal twin run is the source's result. -/
+theorem inductive.literal_has_occ_loop_src {names : Slice U32} {iter : core.slice.iter.Iter Str}
+    {env1 : env.Environment} {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hmap : ∀ fm, (alloc.sync.Arc.deref env1.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.literal_has_occ_loop names iter env1).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.literal_has_occ_loop names iter env1).entry q = ok (r, rest)) :
+    inductive.literal_has_occ_loop names iter env1 = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.literal_has_occ_loop.eq_body] at h
+  refine (Body.mutual_spec
+    (spec := fun (_ : Unit) (p : Slice U32 × core.slice.iter.Iter Str × env.Environment)
+      (q : Cursor pureSignature) (w : Bool) (mid : Cursor pureSignature) =>
+      (∃ used, q = used ++ mid) ∧
+        (p.2.2 = env1 → AllReplies (LegalReply pureClosures own) q →
+          inductive.literal_has_occ_loop p.1 p.2.1 p.2.2 = ok w)) _
+    ?_ () (names, iter, env1) q r rest h).2 rfl hq
+  intro _ ⟨ns, it, ev⟩ callCore hcall q0 w0 mid0 hrun
+  obtain ⟨u0, hu0⟩ := member_prefix
+    (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
+  refine ⟨⟨u0, hu0⟩, ?_⟩
+  intro hev hq'
+  dsimp only at hev hrun ⊢
+  subst ev
+  rw [inductive.literal_has_occ_loop]
+  obtain ⟨⟨o, it1⟩, hnext, hrun⟩ := bind_lift_ok hrun
+  rw [hnext, bind_ok]
+  cases o with
+  | none => exact (MBody.evalWith_lift_ok hrun).1
+  | some text =>
+    dsimp only at hrun
+    obtain ⟨m, hm, hrun⟩ := bind_lift_ok hrun
+    have mEq : m = alloc.sync.Arc.deref env1.name_map := by
+      simpa [env.Environment.impl.name_map] using (Result.ok_injective hm).symm
+    subst mEq
+    obtain ⟨o1, mid1, getRun, hrun⟩ := bind_body_ok hrun
+    have getEq := mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32 hmap hq' getRun
+    obtain ⟨pre1, hpre1⟩ := body_prefix _ _ getRun
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq')
+    cases o1 with
+    | none =>
+      have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+      simp [hm, getEq]
+      exact hrec
+    | some n =>
+      dsimp only at hrun
+      obtain ⟨b, hb, hrun⟩ := bind_lift_ok hrun
+      by_cases hbt : b = true
+      · replace hrun := (evalWith_dite_pos hbt).symm.trans hrun
+        simp [hm, getEq, hb, hbt]
+        exact (Result.ok_injective (MBody.evalWith_lift_ok hrun).1).symm
+      · replace hrun := (evalWith_dite_neg hbt).symm.trans hrun
+        have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+        simp [hm, getEq, hb, hbt]
+        exact hrec
+
+/-- `literal_has_occ` (`inductive.rs:205-214`): a legal twin run is the source's result. -/
+theorem inductive.literal_has_occ_src {env1 : env.Environment} {literals : Slice Str} {names : Slice U32}
+    {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
+    (hmap : ∀ fm, (alloc.sync.Arc.deref env1.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.literal_has_occ env1 literals names).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.literal_has_occ env1 literals names).entry q = ok (r, rest)) :
+    inductive.literal_has_occ env1 literals names = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.literal_has_occ.eq_body] at h
+  obtain ⟨iter, iterEq, h⟩ := body_bind_lift_ok h
+  unfold inductive.literal_has_occ
+  rw [iterEq, bind_ok]
+  exact inductive.literal_has_occ_loop_src hmap hq h
+
+/-- The reads of `reject_nested_names`: the packed and extra arenas of the terms' scope, the name keys and the
+names. -/
+def NestedReadsOK (input : parse.Input) : Prop :=
+  ArenaWF input.t.scope.packed ∧ ArenaWF input.t.scope.extra ∧ ArenaWF input.env.name_keys ∧
+  ArenaWF input.env.names
+
+/-- `reject_nested_names_loop` walks the subterms of a type and refuses a constant or projection owner under the
+reserved root `_nested`; a legal twin run is the source's result. -/
+theorem inductive.reject_nested_names_loop_src {todo : alloc.vec.Vec U32} {input : parse.Input} {nm : U32}
+    {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic) ×
+      std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × alloc.vec.Vec U32}
+    (hn : NestedReadsOK input)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names_loop todo input nm seen).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names_loop todo input nm seen).entry q = ok (r, rest)) :
+    inductive.reject_nested_names_loop todo input nm seen = ok r := by
+  obtain ⟨packed, extra, keys, names⟩ := hn
+  rw [Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names_loop.eq_body] at h
+  refine (Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (p : alloc.vec.Vec U32 × parse.Input × U32 ×
+        std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (q : Cursor pureSignature)
+      (w : core.result.Result Unit (error_ast.Error error.Diagnostic) ×
+        std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × alloc.vec.Vec U32)
+      (mid : Cursor pureSignature) =>
+      (∃ used, q = used ++ mid) ∧
+        (p.2.1 = input → AllReplies (LegalReply pureClosures own) q →
+          inductive.reject_nested_names_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = ok w)) _
+    ?_ () (todo, input, nm, seen) q r rest h).2 rfl hq
+  clear h
+  intro _ ⟨td, inp, nm', sn⟩ callCore hcall q0 w0 mid0 hrun
+  obtain ⟨u0, hu0⟩ := member_prefix
+    (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
+  refine ⟨⟨u0, hu0⟩, ?_⟩
+  intro hinp hq'
+  dsimp only at hinp hrun ⊢
+  subst inp
+  rw [inductive.reject_nested_names_loop]
+  obtain ⟨⟨o, td1⟩, hpop, hrun⟩ := bind_lift_ok hrun
+  cases o with
+  | none =>
+    simp [hpop]
+    exact Result.ok_injective (MBody.evalWith_lift_ok hrun).1
+  | some e =>
+    dsimp only at hrun
+    obtain ⟨⟨b, sn1⟩, hins, hrun⟩ := bind_lift_ok hrun
+    by_cases hb : b = true
+    · replace hrun := (evalWith_dite_pos hb).symm.trans hrun
+      obtain ⟨sc, hsc, hrun⟩ := bind_lift_ok hrun
+      have scEq : sc = input.t.scope := (Result.ok_injective hsc).symm
+      subst scEq
+      obtain ⟨nv, mid1, viewRun, hrun⟩ := bind_body_ok hrun
+      have viewEq := scope_backend.Storage.view_node_src packed extra hq' viewRun
+      obtain ⟨pre1, hpre1⟩ := body_prefix _ _ viewRun
+      have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq')
+      cases nv with
+      | Bound _ =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+        subst hmid2
+        obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s4, hs4, hrun⟩ := bind_lift_ok hrun
+        first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+        first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+        first | (simp only [Result.ok.injEq] at hs3; subst hs3) | (simp at hs3; subst hs3)
+        cases s4 with
+        | inl p =>
+          have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]; exact hrec)
+        | inr r4 =>
+          have done := (MBody.evalWith_lift_ok hrun).1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]; exact Result.ok_injective done)
+      | Free _ =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+        subst hmid2
+        obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s4, hs4, hrun⟩ := bind_lift_ok hrun
+        first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+        first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+        first | (simp only [Result.ok.injEq] at hs3; subst hs3) | (simp at hs3; subst hs3)
+        cases s4 with
+        | inl p =>
+          have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]; exact hrec)
+        | inr r4 =>
+          have done := (MBody.evalWith_lift_ok hrun).1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]; exact Result.ok_injective done)
+      | «Sort» _ =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+        subst hmid2
+        obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s4, hs4, hrun⟩ := bind_lift_ok hrun
+        first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+        first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+        first | (simp only [Result.ok.injEq] at hs3; subst hs3) | (simp at hs3; subst hs3)
+        cases s4 with
+        | inl p =>
+          have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]; exact hrec)
+        | inr r4 =>
+          have done := (MBody.evalWith_lift_ok hrun).1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]; exact Result.ok_injective done)
+      | Const n u =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨rooted, mid3, rootRun, s1Run⟩ := bind_body_ok s1Run
+        have rootEq := env.Environment.has_root_src keys hq1 rootRun
+        obtain ⟨pre3, hpre3⟩ := body_prefix _ _ rootRun
+        have hq3 : AllReplies (LegalReply pureClosures own) mid3 := allReplies_suffix (hpre3 ▸ hq1)
+        by_cases hr : rooted = true
+        · replace s1Run := (evalWith_dite_pos hr).symm.trans s1Run
+          obtain ⟨a, ha, s1Run⟩ := bind_lift_ok s1Run
+          have aEq : a = input.env.names := (Result.ok_injective ha).symm
+          subst aEq
+          obtain ⟨i7, hi7, s1Run⟩ := bind_lift_ok s1Run
+          obtain ⟨args, mid4, argsRun, s1Run⟩ := bind_body_ok s1Run
+          have argsEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+              alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names i7 = ok args :=
+            arena_index_transfer .ArcStr names.base hq3 argsRun
+          obtain ⟨pre4, hpre4⟩ := body_prefix _ _ argsRun
+          have hq4 : AllReplies (LegalReply pureClosures own) mid4 := allReplies_suffix (hpre4 ▸ hq3)
+          obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+          subst hmid2
+          obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+          obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+          obtain ⟨u0, hu0, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨u1, hu1, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨u2, hu2, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨u3, hu3, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨u4, hu4, hs1⟩ := bind_eq_ok hs1
+          simp only [core.convert.IntoFrom.into] at hu4
+          first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+          first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+          cases s3 with
+          | inl p =>
+            have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq4
+            simp at hs3
+            try (subst hs3; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, rootEq, hr, ha, hi7, argsEq, hu0, hu1, hu2, hu3, hu4]; exact hrec)
+          | inr r4 =>
+            have done := (MBody.evalWith_lift_ok hrun).1
+            simp at hs3
+            try (subst hs3; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, rootEq, hr, ha, hi7, argsEq, hu0, hu1, hu2, hu3, hu4]; exact Result.ok_injective done)
+        · replace s1Run := (evalWith_dite_neg hr).symm.trans s1Run
+          obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+          subst hmid2
+          obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+          obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+          first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+          first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+          cases s3 with
+          | inl p =>
+            have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq3
+            simp at hs3
+            try (subst hs3; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, rootEq, hr]; exact hrec)
+          | inr r4 =>
+            have done := (MBody.evalWith_lift_ok hrun).1
+            simp at hs3
+            try (subst hs3; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, rootEq, hr]; exact Result.ok_injective done)
+      | App x y =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+        subst hmid2
+        obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s4, hs4, hrun⟩ := bind_lift_ok hrun
+        first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+        first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+        obtain ⟨v0, hv0, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨v1, hv1, hs3⟩ := bind_eq_ok hs3
+        first | (simp only [Result.ok.injEq] at hs3; subst hs3) | (simp at hs3; subst hs3)
+        cases s4 with
+        | inl p =>
+          have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, hv0, hv1]; exact hrec)
+        | inr r4 =>
+          have done := (MBody.evalWith_lift_ok hrun).1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, hv0, hv1]; exact Result.ok_injective done)
+      | Lam x y =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+        subst hmid2
+        obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s4, hs4, hrun⟩ := bind_lift_ok hrun
+        first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+        first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+        obtain ⟨v0, hv0, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨v1, hv1, hs3⟩ := bind_eq_ok hs3
+        first | (simp only [Result.ok.injEq] at hs3; subst hs3) | (simp at hs3; subst hs3)
+        cases s4 with
+        | inl p =>
+          have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, hv0, hv1]; exact hrec)
+        | inr r4 =>
+          have done := (MBody.evalWith_lift_ok hrun).1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, hv0, hv1]; exact Result.ok_injective done)
+      | Pi x y =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+        subst hmid2
+        obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s4, hs4, hrun⟩ := bind_lift_ok hrun
+        first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+        first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+        obtain ⟨v0, hv0, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨v1, hv1, hs3⟩ := bind_eq_ok hs3
+        first | (simp only [Result.ok.injEq] at hs3; subst hs3) | (simp at hs3; subst hs3)
+        cases s4 with
+        | inl p =>
+          have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, hv0, hv1]; exact hrec)
+        | inr r4 =>
+          have done := (MBody.evalWith_lift_ok hrun).1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, hv0, hv1]; exact Result.ok_injective done)
+      | Let x y z =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+        subst hmid2
+        obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s4, hs4, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨u0, hu0, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨u1, hu1, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨u2, hu2, hs1⟩ := bind_eq_ok hs1
+        first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+        simp only [hu0, hu1, hu2, bind_ok, Result.ok.injEq] at hs2
+        subst hs2
+        first | (simp only [Result.ok.injEq] at hs3; subst hs3) | (simp at hs3; subst hs3)
+        cases s4 with
+        | inl p =>
+          have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, hu0, hu1, hu2]; exact hrec)
+        | inr r4 =>
+          have done := (MBody.evalWith_lift_ok hrun).1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, hu0, hu1, hu2]; exact Result.ok_injective done)
+      | Proj n i x =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨rooted, mid3, rootRun, s1Run⟩ := bind_body_ok s1Run
+        have rootEq := env.Environment.has_root_src keys hq1 rootRun
+        obtain ⟨pre3, hpre3⟩ := body_prefix _ _ rootRun
+        have hq3 : AllReplies (LegalReply pureClosures own) mid3 := allReplies_suffix (hpre3 ▸ hq1)
+        by_cases hr : rooted = true
+        · replace s1Run := (evalWith_dite_pos hr).symm.trans s1Run
+          obtain ⟨a, ha, s1Run⟩ := bind_lift_ok s1Run
+          have aEq : a = input.env.names := (Result.ok_injective ha).symm
+          subst aEq
+          obtain ⟨i7, hi7, s1Run⟩ := bind_lift_ok s1Run
+          obtain ⟨args, mid4, argsRun, s1Run⟩ := bind_body_ok s1Run
+          have argsEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+              alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names i7 = ok args :=
+            arena_index_transfer .ArcStr names.base hq3 argsRun
+          obtain ⟨pre4, hpre4⟩ := body_prefix _ _ argsRun
+          have hq4 : AllReplies (LegalReply pureClosures own) mid4 := allReplies_suffix (hpre4 ▸ hq3)
+          obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+          subst hmid2
+          obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+          obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+          obtain ⟨u0, hu0, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨u1, hu1, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨u2, hu2, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨u3, hu3, hs1⟩ := bind_eq_ok hs1
+          obtain ⟨u4, hu4, hs1⟩ := bind_eq_ok hs1
+          simp only [core.convert.IntoFrom.into] at hu4
+          first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+          first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+          cases s3 with
+          | inl p =>
+            have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq4
+            simp at hs3
+            try (subst hs3; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, rootEq, hr, ha, hi7, argsEq, hu0, hu1, hu2, hu3, hu4]; exact hrec)
+          | inr r4 =>
+            have done := (MBody.evalWith_lift_ok hrun).1
+            simp at hs3
+            try (subst hs3; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, rootEq, hr, ha, hi7, argsEq, hu0, hu1, hu2, hu3, hu4]; exact Result.ok_injective done)
+        · replace s1Run := (evalWith_dite_neg hr).symm.trans s1Run
+          obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+          subst hmid2
+          obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+          obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+          obtain ⟨u0, hu0, hs1⟩ := bind_eq_ok hs1
+          first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+          first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+          cases s3 with
+          | inl p =>
+            have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq3
+            simp at hs3
+            try (subst hs3; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, rootEq, hr, hu0]; exact hrec)
+          | inr r4 =>
+            have done := (MBody.evalWith_lift_ok hrun).1
+            simp at hs3
+            try (subst hs3; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, rootEq, hr, hu0]; exact Result.ok_injective done)
+      | Nat =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+        subst hmid2
+        obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s4, hs4, hrun⟩ := bind_lift_ok hrun
+        first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+        first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+        first | (simp only [Result.ok.injEq] at hs3; subst hs3) | (simp at hs3; subst hs3)
+        cases s4 with
+        | inl p =>
+          have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]; exact hrec)
+        | inr r4 =>
+          have done := (MBody.evalWith_lift_ok hrun).1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]; exact Result.ok_injective done)
+      | Str =>
+        dsimp only at hrun
+        obtain ⟨s1, mid2, s1Run, hrun⟩ := MBody.evalWith_bind_ok hrun
+        obtain ⟨hs1, hmid2⟩ := MBody.evalWith_lift_ok s1Run
+        subst hmid2
+        obtain ⟨s2, hs2, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s3, hs3, hrun⟩ := bind_lift_ok hrun
+        obtain ⟨s4, hs4, hrun⟩ := bind_lift_ok hrun
+        first | (simp only [Result.ok.injEq] at hs1; subst hs1) | (simp at hs1; subst hs1)
+        first | (simp only [Result.ok.injEq] at hs2; subst hs2) | (simp at hs2; subst hs2)
+        first | (simp only [Result.ok.injEq] at hs3; subst hs3) | (simp at hs3; subst hs3)
+        cases s4 with
+        | inl p =>
+          have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]; exact hrec)
+        | inr r4 =>
+          have done := (MBody.evalWith_lift_ok hrun).1
+          simp at hs4
+          try (subst hs4; simp [hpop, hins, hb, viewEq, term.Terms.Insts.CoreOpsDerefDerefStorage.deref]; exact Result.ok_injective done)
+    · replace hrun := (evalWith_dite_neg hb).symm.trans hrun
+      have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq'
+      simp [hpop, hins, hb]
+      exact hrec
+
+/-- `reject_nested_names` (`inductive.rs:1097-1132`): a legal twin run is the source's result. -/
+theorem inductive.reject_nested_names_src {input : parse.Input} {nm e : U32}
+    {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {todo : alloc.vec.Vec U32} {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic) ×
+      std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × alloc.vec.Vec U32}
+    (hn : NestedReadsOK input)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names input nm e seen todo).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names input nm e seen todo).entry q = ok (r, rest)) :
+    inductive.reject_nested_names input nm e seen todo = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.reject_nested_names.eq_body] at h
+  obtain ⟨t1, ht1, h⟩ := body_bind_lift_ok h
+  obtain ⟨t2, ht2, h⟩ := body_bind_lift_ok h
+  unfold inductive.reject_nested_names
+  rw [ht1, bind_ok, ht2, bind_ok]
+  exact inductive.reject_nested_names_loop_src hn hq h
+
+/-- The reads of `reject_block_nested_names`: those of `reject_nested_names` and the idle copy and minted views
+`reject_copy_name` reads. -/
+def BlockNestedReadsOK (input : parse.Input) : Prop :=
+  NestedReadsOK input ∧ input.views.minted.flat = none ∧ input.views.copy_of.flat = none
+
+/-- `reject_block_nested_names_loop` refuses a former or constructor named under `_nested`, a copy name, or a
+type mentioning a `_nested` constant; a legal twin run is the source's result. -/
+theorem inductive.reject_block_nested_names_loop_src
+    {iter : core.iter.adapters.chain.Chain
+      (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ind) inductive.reject_block_nested_names.closure)
+      (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ctor)
+        inductive.reject_block_nested_names.closure_1)}
+    {input : parse.Input}
+    {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {todo : alloc.vec.Vec U32} {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hn : BlockNestedReadsOK input)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop iter input seen todo).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop iter input seen todo).entry q =
+        ok (r, rest)) :
+    inductive.reject_block_nested_names_loop iter input seen todo = ok r := by
+  obtain ⟨hnest, minted, copyOf⟩ := hn
+  obtain ⟨packed, extra, keys, names⟩ := id hnest
+  rw [Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names_loop.eq_body] at h
+  refine (Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (p : core.iter.adapters.chain.Chain
+        (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ind) inductive.reject_block_nested_names.closure)
+        (core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ctor)
+          inductive.reject_block_nested_names.closure_1) × parse.Input ×
+        std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × alloc.vec.Vec U32)
+      (q : Cursor pureSignature) (w : core.result.Result Unit (error_ast.Error error.Diagnostic))
+      (mid : Cursor pureSignature) =>
+      (∃ used, q = used ++ mid) ∧
+        (p.2.1 = input → AllReplies (LegalReply pureClosures own) q →
+          inductive.reject_block_nested_names_loop p.1 p.2.1 p.2.2.1 p.2.2.2 = ok w)) _
+    ?_ () (iter, input, seen, todo) q r rest h).2 rfl hq
+  clear h
+  intro _ ⟨it, inp, sn, td⟩ callCore hcall q0 w0 mid0 hrun
+  obtain ⟨u0, hu0⟩ := member_prefix
+    (fun j x a b c hs => (hcall j x a b c hs).1) _ _ hrun
+  refine ⟨⟨u0, hu0⟩, ?_⟩
+  intro hinp hq'
+  dsimp only at hinp hrun ⊢
+  subst inp
+  rw [inductive.reject_block_nested_names_loop]
+  obtain ⟨⟨o, it1⟩, hnext, hrun⟩ := bind_lift_ok hrun
+  rw [hnext, bind_ok]
+  cases o with
+  | none => exact (MBody.evalWith_lift_ok hrun).1
+  | some d =>
+    dsimp only at hrun
+    obtain ⟨rooted, mid1, rootRun, hrun⟩ := bind_body_ok hrun
+    have rootEq := env.Environment.has_root_src keys hq' rootRun
+    obtain ⟨pre1, hpre1⟩ := body_prefix _ _ rootRun
+    have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq')
+    by_cases hr : rooted = true
+    · replace hrun := (evalWith_dite_pos hr).symm.trans hrun
+      obtain ⟨a, ha, hrun⟩ := bind_lift_ok hrun
+      have aEq : a = input.env.names := (Result.ok_injective ha).symm
+      subst aEq
+      obtain ⟨i7, hi7, hrun⟩ := bind_lift_ok hrun
+      obtain ⟨args, mid4, argsRun, hrun⟩ := bind_body_ok hrun
+      have argsEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord input.env.names i7 = ok args :=
+        arena_index_transfer .ArcStr names.base hq1 argsRun
+      have done := (MBody.evalWith_lift_ok hrun).1
+      simp only [core.convert.IntoFrom.into] at done ⊢
+      simp [rootEq, hr, ha, hi7, argsEq]
+      exact done
+    · replace hrun := (evalWith_dite_neg hr).symm.trans hrun
+      obtain ⟨copy, mid2, copyRun, hrun⟩ := bind_body_ok hrun
+      have copyEq := parse.views.Input.reject_copy_name_src keys names minted copyOf hq1 copyRun
+      obtain ⟨pre2, hpre2⟩ := body_prefix _ _ copyRun
+      have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hpre2 ▸ hq1)
+      cases copy with
+      | Err err =>
+        have done := (MBody.evalWith_lift_ok hrun).1
+        simp [rootEq, hr, copyEq]
+        exact Result.ok_injective done
+      | Ok u =>
+        dsimp only at hrun
+        obtain ⟨⟨r1, sn1, td1⟩, mid3, nestRun, hrun⟩ := bind_body_ok hrun
+        have nestEq := inductive.reject_nested_names_src hnest hq2 nestRun
+        obtain ⟨pre3, hpre3⟩ := body_prefix _ _ nestRun
+        have hq3 : AllReplies (LegalReply pureClosures own) mid3 := allReplies_suffix (hpre3 ▸ hq2)
+        cases r1 with
+        | Ok u' =>
+          have hrec := (hcall () _ _ _ _ (MBody.evalWith_call_ok hrun)).2 rfl hq3
+          simp [rootEq, hr, copyEq, nestEq]
+          exact hrec
+        | Err err =>
+          have done := (MBody.evalWith_lift_ok hrun).1
+          simp [rootEq, hr, copyEq, nestEq]
+          exact Result.ok_injective done
+
+/-- `reject_block_nested_names` (`inductive.rs:997-1012`): a legal twin run is the source's result. -/
+theorem inductive.reject_block_nested_names_src {input : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hn : BlockNestedReadsOK input)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names input inds ctors).eval
+      (Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names input inds ctors).entry q = ok (r, rest)) :
+    inductive.reject_block_nested_names input inds ctors = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.inductive.reject_block_nested_names.eq_body] at h
+  obtain ⟨sn, hsn, h⟩ := body_bind_lift_ok h
+  obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
+  obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
+  obtain ⟨i1, hi1, h⟩ := body_bind_lift_ok h
+  obtain ⟨m1, hm1, h⟩ := body_bind_lift_ok h
+  obtain ⟨c, hc, h⟩ := body_bind_lift_ok h
+  unfold inductive.reject_block_nested_names
+  rw [hsn, bind_ok, hi, bind_ok, hm, bind_ok, hi1, bind_ok, hm1, bind_ok, hc, bind_ok]
+  exact inductive.reject_block_nested_names_loop_src hn hq h
 
 end Leap.Host.Transfer
