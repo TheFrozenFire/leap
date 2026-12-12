@@ -1,6 +1,5 @@
 import LeapRefinement.Terms.Store
 import LeapRefinement.Terms.NodeEq
-import LeapRefinement.Transfer.StorageFrames
 import Layered.Check.Unwind
 
 /-!
@@ -175,19 +174,29 @@ theorem pack_and_push_loop_spec {mt : scope_backend.Meta} {index : U32}
       rw [show arenaLen s.level_args + (j + 1) = arenaLen s.level_args + 1 + j by omega, this,
         show i.val + 1 + j = i.val + (j + 1) by omega]
 
-/-- Recording a free bound leaves the seven term arenas unchanged. -/
+/-- `record_free_bound` writes only the free-bound tail, not the seven term arenas. -/
 theorem record_free_bound_arenas {s s' : scope_backend.Storage} {index free : U32}
     (h : scope_backend.Storage.record_free_bound s index free = ok s') :
     s'.packed = s.packed ∧ s'.extra = s.extra ∧ s'.level_args = s.level_args ∧
       s'.wide_masks = s.wide_masks ∧ s'.nats = s.nats ∧ s'.strs = s.strs ∧
       s'.free_bounds = s.free_bounds := by
-  obtain ⟨_, _, rfl⟩ := Leap.Host.Transfer.scope_backend.Storage.record_free_bound_frame h
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  unfold scope_backend.Storage.record_free_bound at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+    | (unfold scope_backend.Storage.record_free_bound_grow at h
+       unwind h
+       all_goals (cases Result.ok_injective h; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩))
 
 theorem record_free_bound_caches {s s' : scope_backend.Storage} {index free : U32}
     (h : scope_backend.Storage.record_free_bound s index free = ok s') : KeepsCaches s s' := by
-  obtain ⟨_, _, rfl⟩ := Leap.Host.Transfer.scope_backend.Storage.record_free_bound_frame h
-  exact KeepsCaches.refl _
+  unfold scope_backend.Storage.record_free_bound at h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact KeepsCaches.refl _)
+    | (unfold scope_backend.Storage.record_free_bound_grow at h
+       unwind h
+       all_goals (cases Result.ok_injective h; exact KeepsCaches.refl _))
 
 theorem keeps_rec {sc S S1 S' : scope_backend.Storage} {index free : U32}
     (hrec : scope_backend.Storage.record_free_bound S index free = ok S1) (h0 : KeepsCaches sc S)
