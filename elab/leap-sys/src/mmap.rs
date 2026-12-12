@@ -116,6 +116,18 @@ pub fn map_immutable_range(file: &File, offset: usize, len: usize, page: usize) 
     Ok((mmap, prefix))
 }
 
+/// Which pages of the file mapping `map` are in the page cache (`mincore`), one flag per page of `page` bytes. Nothing
+/// of the mapping is read, so the file may change meanwhile.
+pub fn resident_pages(map: &memmap2::Mmap, page: usize) -> io::Result<Vec<bool>> {
+    let mut flags = vec![0u8; map.len().div_ceil(page)];
+    // SAFETY: `map` is a live page-aligned mapping of `map.len()` bytes and `flags` holds one byte for each of its
+    // pages; `mincore` writes `flags` alone.
+    if unsafe { libc::mincore(map.as_ptr().cast_mut().cast(), map.len(), flags.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(flags.into_iter().map(|f| f & 1 != 0).collect())
+}
+
 /// Release clean pages of an immutable read-only file mapping back to the OS (`MADV_DONTNEED`),
 /// dropping them from this process's page tables while keeping the pages in the kernel page cache.
 pub fn release_mmap_pages(image: &memmap2::Mmap) -> io::Result<()> {

@@ -2,11 +2,12 @@
 //! from a cold page cache the startup otherwise waits on its page faults one page at a time, at a small fraction of
 //! the rate concurrent large reads get from the same disk.
 //!
-//! At the end of its startup the build lists the read-only file mappings of its process and of the processes it
-//! started (the kernel worker), by file and range, in the leap cache (`startup-files/KEY`, KEY of the executable, the
-//! build's inputs and toolchain). The next build with that key reads those ranges at its start, in 8 MiB pieces on
-//! parallel threads, before it maps any of them. A file whose size changed since is skipped. A list no build has
-//! written for [`KEEP`] is removed.
+//! At the end of its startup the build lists which pages of the read-only file mappings of its process and of the
+//! processes it started (the kernel worker) are in the page cache, by file and range, in the leap cache
+//! (`startup-files/KEY`, KEY of the executable, the build's inputs and toolchain). The next build with that key reads
+//! those ranges at its start, in pieces of up to 8 MiB on parallel threads, before it maps any of them. Pages outside
+//! them stay out of the page cache, so the mappings' fault-around maps no more of them than without the list. A file
+//! whose size changed since is skipped. A list no build has written for [`KEEP`] is removed.
 
 #![forbid(unsafe_code)]
 
@@ -73,6 +74,23 @@ fn merge(ranges: &mut [(u64, u64)], size: u64) -> Vec<(u64, u64)> {
     merged
 }
 
+/// The runs of `file[off..off + len]` (`off` page-aligned) that are in the page cache, as `(offset, length)`.
+fn resident(file: &std::fs::File, off: u64, len: u64) -> Vec<(u64, u64)> {
+    const PAGE: u64 = 4096;
+    let Ok((map, _)) = crate::artifact::map_immutable_range(file, off as usize, len as usize) else { return Vec::new() };
+    let Ok(pages) = leap_sys::mmap::resident_pages(&map, PAGE as usize) else { return Vec::new() };
+    let mut runs: Vec<(u64, u64)> = Vec::new();
+    for (i, _) in pages.iter().enumerate().filter(|(_, &r)| r) {
+        let at = off + i as u64 * PAGE;
+        let n = PAGE.min(off + len - at);
+        match runs.last_mut() {
+            Some(last) if last.0 + last.1 == at => last.1 += n,
+            _ => runs.push((at, n)),
+        }
+    }
+    runs
+}
+
 /// Record the files this process and the processes it started map now, for the next build of `inputs`.
 pub(super) fn record(inputs: &super::Inputs) {
     let mut by_path = std::collections::BTreeMap::new();
@@ -81,8 +99,11 @@ pub(super) fn record(inputs: &super::Inputs) {
     for (path, mut ranges) in by_path {
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         let size = meta.len();
+        let Ok(file) = std::fs::File::open(&path) else { continue };
         for (off, len) in merge(&mut ranges, size) {
-            text.push_str(&format!("{}\t{size}\t{off}\t{len}\n", path.display()));
+            for (off, len) in resident(&file, off, len) {
+                text.push_str(&format!("{}\t{size}\t{off}\t{len}\n", path.display()));
+            }
         }
     }
     let file = list_path(inputs);
