@@ -11411,7 +11411,7 @@ theorem import_replay_err_frame {s s' : parse.Input} {k₀ k : Model.KM} {g : Re
     intro empty
     have length := hrep.marks.model.lenEq
     rw [empty, hinv.2.2.2.2.2.2.2] at length
-    simp [Model.KM.toK] at length
+    simp at length
   exact replayError_fromBlocks hrep (fun read mapped => replayImportedBounds hrep.views read mapped)
     (fun packed marks caches bounds sizes call => replayBlocksRollback packed marks caches bounds active sizes call) hcall
 

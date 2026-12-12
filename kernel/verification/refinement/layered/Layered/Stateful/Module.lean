@@ -793,6 +793,73 @@ structure ViewPrefixes (saved live : parse.views.ModuleViews) : Prop where
   active : saved.current.isSome → live.direct_imports = saved.direct_imports ∧
     live.partial_definitions = saved.partial_definitions
 
+/-- Model-side checkpoint invariant for module-layer inputs (`stateful-layer-m6.md` §5.1):
+replaces `RepMarksModel k.toK g` inside `RepMarksM` so saved marks carry their per-mark effective
+rows in `RepMarksM.markViews` (under `mk.view` and `mk.masked`) rather than unmasked `RepRows`,
+while retaining original entry declarations for `DeclIdentityOK` (`select_partial_axioms` sets
+`identity := none`, so `DeclIdentityOK` holds under any mask). -/
+structure RepMarksModelM (k : Model.KM) (g : RepGhost) : Prop where
+  lenEq : g.marks.length = k.marks.length
+  markBounds : ∀ mk ∈ k.marks, mk.len ≤ k.entries.length
+  markDesc : (k.marks.map (·.len)).Pairwise (· ≥ ·)
+  markIdentity : ∀ (i : Nat) (hi : i < g.marks.length),
+    let m := g.marks[i]'hi
+    let mk := k.marks[i]'(lenEq ▸ hi)
+    DeclIdentityOK m.inpC (k.toK.entries.take mk.len) m.rowsC
+  markChecked : ∀ (i : Nat) (hi : i < g.marks.length),
+    let mk := k.marks[i]'(lenEq ▸ hi)
+    ∀ e ∈ k.entries.take mk.len, e.checked = true
+
+theorem RepMarksModelM.of_same_entries_marks {k k' : Model.KM} {g : RepGhost}
+    (h : RepMarksModelM k g) (he : k'.entries = k.entries) (hm : k'.marks = k.marks) :
+    RepMarksModelM k' g where
+  lenEq := hm ▸ h.lenEq
+  markBounds := fun mk mem => he ▸ h.markBounds mk (hm ▸ mem)
+  markDesc := hm ▸ h.markDesc
+  markIdentity := fun i hi => by
+    have hi' : i < k.marks.length := h.lenEq ▸ hi
+    have hget : k'.marks[i]'(hm ▸ h.lenEq ▸ hi) = k.marks[i]'hi' := by
+      cases k'; cases k; dsimp only at hm; subst hm; rfl
+    have htoK : k'.toK.entries = k.toK.entries := by simp [Model.KM.toK, he]
+    simpa only [hget, htoK] using h.markIdentity i hi
+  markChecked := fun i hi => by
+    have hi' : i < k.marks.length := h.lenEq ▸ hi
+    have hget : k'.marks[i]'(hm ▸ h.lenEq ▸ hi) = k.marks[i]'hi' := by
+      cases k'; cases k; dsimp only at hm; subst hm; rfl
+    simpa only [hget, he] using h.markChecked i hi
+
+theorem RepMarksModelM.of_flushed {k : Model.KM} {g : RepGhost}
+    (h : RepMarksModelM k g) : RepMarksModelM k.flushed g where
+  lenEq := h.lenEq
+  markBounds := fun mk mem => by
+    simpa only [Model.KM.flushed, List.length_map] using h.markBounds mk mem
+  markDesc := h.markDesc
+  markIdentity := fun i hi => by
+    have hchecked := h.markChecked i hi
+    have htake : k.flushed.toK.entries.take (k.marks[i]'(h.lenEq ▸ hi)).len =
+        k.toK.entries.take (k.marks[i]'(h.lenEq ▸ hi)).len := by
+      simp only [Model.KM.toK, Model.KM.flushed, ← List.map_take, List.map_map]
+      refine List.map_congr_left fun e mem => ?_
+      have hc : e.checked = true := hchecked e mem
+      cases e with
+      | mk e owner => cases e; simp_all
+    change DeclIdentityOK (g.marks[i]'hi).inpC
+      (k.flushed.toK.entries.take (k.marks[i]'(h.lenEq ▸ hi)).len) (g.marks[i]'hi).rowsC
+    rw [htake]
+    exact h.markIdentity i hi
+  markChecked := fun i hi e mem => by
+    simp only [Model.KM.flushed, ← List.map_take, List.mem_map] at mem
+    obtain ⟨e₀, _, rfl⟩ := mem
+    rfl
+
+theorem RepMarksModelM.of_nil {k : Model.KM} {rows : U32 → Option env.Decl}
+    (h : k.marks = []) : RepMarksModelM k ⟨rows, []⟩ where
+  lenEq := by simp [h]
+  markBounds := by simp [h]
+  markDesc := by simp [h]
+  markIdentity := fun i hi => by simp at hi
+  markChecked := fun i hi => by simp at hi
+
 /-- Module-layer transaction and checkpoint-mark invariant replacing `RepMarks` inside `RepM` /
 `RepMFailed`: omits `ViewsIdle` (replaced by `RepViews`) and uses `MarkOKM` so root inputs and
 active module views are satisfiable. -/
@@ -831,7 +898,7 @@ structure RepMarksM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) 
   savedBaseLen : ∀ m ∈ g.marks, s.t.scope.base_len = m.inpC.t.scope.base_len
   savedPackedHints : ∀ m ∈ g.marks, s.t.scope.hints.packed = m.inpC.t.scope.hints.packed
   savedBaseImage : ∀ m ∈ g.marks, ∀ img, SingleBaseImage m.inpC img → SingleBaseImage s img
-  model : RepMarksModel k.toK g
+  model : RepMarksModelM k g
   markViews : ∀ (i : Nat) (m : SavedMark) (mk : Model.Mark), g.marks[i]? = some m → k.marks[i]? = some mk →
     m.cp.views.current.isSome = mk.view.isSome ∧
     RepViews m.inpC
@@ -1822,15 +1889,8 @@ theorem repViews_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inpu
 
 /-! ### 5. Entry-point physical invariant of a fresh input -/
 
-theorem repMarksModel_init (isRoot : Bool) : RepMarksModel (Model.KM.init isRoot).toK ⟨fun _ => none, []⟩ := by
-  refine ⟨rfl, ?_, ?_, ?_, ?_⟩
-  · intro c hc
-    cases hc
-  · exact List.Pairwise.nil
-  · intro i hi
-    simp at hi
-  · intro i hi
-    simp at hi
+theorem repMarksModel_init (isRoot : Bool) : RepMarksModelM (Model.KM.init isRoot) ⟨fun _ => none, []⟩ :=
+  RepMarksModelM.of_nil rfl
 
 theorem repJobsModel_init (isRoot : Bool) {s : parse.Input} (hjobs : s.jobs.val = []) :
     RepJobsModel s (Model.KM.init isRoot).toK ⟨fun _ => none, []⟩ := by
@@ -2838,8 +2898,19 @@ theorem repMarksM_native_frame {s : parse.Input}
     S1, T1, by simp [hmarks], savedBaseLen, savedPackedHints, savedBaseImage, ?_, ?_⟩
   · rw [hmarks]
     simp
-  · rw [hk]
-    exact U1
+  · have hkmarks : k'.marks = [] := by
+      have hlen := U1.lenEq
+      rw [hmarks] at hlen
+      have hkm : k.marks = [] := List.eq_nil_of_length_eq_zero hlen.symm
+      have hmk : k'.toK.marks = k.toK.marks := congrArg (·.marks) hk
+      simp only [Model.KM.toK, hkm, List.map_nil, List.map_eq_nil_iff] at hmk
+      exact hmk
+    exact {
+      lenEq := by simp [hmarks, hkmarks]
+      markBounds := by simp [hkmarks]
+      markDesc := by simp [hkmarks]
+      markIdentity := fun i hi => by simp [hmarks] at hi
+      markChecked := fun i hi => by simp [hmarks] at hi }
   · intro i m mk hi
     rw [hmarks] at hi
     simp at hi
@@ -2929,7 +3000,6 @@ theorem name_native_module_sim {blake3 : List UInt8 → Model.Digest}
     have hkmarks : k.marks = [] := by
       have h := hrep.marks.model.lenEq
       rw [hmarks] at h
-      simp only [Model.KM.toK, List.length_nil, List.length_map] at h
       exact List.eq_nil_of_length_eq_zero h.symm
     rw [hs']
     refine ⟨{ k with natives := (UInt32.ofNat modIdx.val, modStr) :: k.natives },
@@ -7858,7 +7928,7 @@ theorem enter_module_view_ok_repM
     obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hm
     have hlt : i < g.marks.length := (List.getElem?_eq_some_iff.mp hi).1
     have hltK : i < k.marks.length := by
-      have := hrep.marks.model.lenEq; simp only [Model.KM.toK, List.length_map] at this; omega
+      have := hrep.marks.model.lenEq; omega
     let mk := k.marks[i]'hltK
     have hmkAt : k.marks[i]? = some mk := List.getElem?_eq_getElem hltK
     have hmv := (hrep.marks.markViews i m mk hi hmkAt).1
@@ -8044,10 +8114,14 @@ theorem enter_module_view_ok_repM
       lenEq := by dsimp only [g']; rw [List.length_map]; exact hrep.marks.model.lenEq
       markBounds := hrep.marks.model.markBounds
       markDesc := hrep.marks.model.markDesc
-      markRows := fun i hi => by
+      markIdentity := fun i hi => by
         have hi0 : i < g.marks.length := by simpa [g'] using hi
-        have h0 := hrep.marks.model.markRows i hi0
-        simpa only [g', k', Model.KM.toK, List.getElem_map] using repRows_clearMarkDeps h0
+        have h0 := hrep.marks.model.markIdentity i hi0
+        have hextC : ArenasExtend (g.marks[i]'hi0).inpC (clearMarkDeps (g.marks[i]'hi0)).inpC := by
+          simpa only [ArenasExtend, clearMarkDeps] using ArenasExtend.refl (g.marks[i]'hi0).inpC
+        have hres := DeclIdentityOK.of_arenasExtend hextC h0
+        have hrows : (clearMarkDeps (g.marks[i]'hi0)).rowsC = (g.marks[i]'hi0).rowsC := rfl
+        simpa only [g', k', Model.KM.toK, List.getElem_map, hrows] using hres
       markChecked := fun i hi => by
         have hi0 : i < g.marks.length := by simpa [g'] using hi
         exact hrep.marks.model.markChecked i hi0 }
@@ -8733,7 +8807,7 @@ theorem repM_root_view_transport {s : parse.Input} {k1 k' : Model.KM} {g : RepGh
     savedBaseLen := hrep.marks.savedBaseLen
     savedPackedHints := hrep.marks.savedPackedHints
     savedBaseImage := hrep.marks.savedBaseImage
-    model := by rw [hkToK]; exact hrep.marks.model
+    model := hrep.marks.model.of_same_entries_marks he hm
     markViews := fun i m mk hmi hmki => by
       have hkEq : { k' with
           entries := k'.entries.take mk.len
@@ -8890,7 +8964,7 @@ theorem enter_root_view_sim_impl {blake3 : List UInt8 → Model.Digest}
           have hkMarksNe : k.marks ≠ [] := by
             intro hemp
             have hgNil : g.marks = [] := by
-              have := hrep.marks.model.lenEq; simp [Model.KM.toK, hemp] at this; exact this
+              have := hrep.marks.model.lenEq; simp [hemp] at this; exact this
             have htx := hrep.marks.transaction; rw [hgNil] at htx
             rw [htx] at htxSome; cases htxSome
           have hkViewNone : k.view = none := hrep.views.viewMatch.1.mp hcurNone
@@ -14183,15 +14257,54 @@ private theorem restorePackedMarks {s out : parse.Input} {k : Model.KM} {ctr : N
     cases rest <;> rfl
   have order (n : Model.Mark) (mem : n ∈ ms) : n.len ≤ mk.len := by
     have desc := marks.model.markDesc
-    simp only [Model.KM.toK, stack, List.map_cons] at desc
+    simp only [stack, List.map_cons] at desc
     exact (List.pairwise_cons.mp desc).1 _ (List.mem_map_of_mem mem)
   have declaredTail (n : SavedMark) (mem : n ∈ rest) :
       n.cp.dependency_undo.val ≤ m.cp.dependency_undo.val :=
     (List.pairwise_cons.mp marks.depUndoDesc).1 _ (List.mem_map_of_mem mem)
-  have model : RepMarksModel (rollbackModel k mk ms).toK ⟨m.rowsC, rest⟩ := by
-    have cuts : k.toK.marks = mk.len :: ms.map (·.len) := by simp [Model.KM.toK, stack]
-    simpa only [rollbackModel, Model.KM.toK, List.map_take] using
-      RepMarksModel.rollback_marks (g := ⟨rows, m :: rest⟩) rfl cuts marks.model
+  have model : RepMarksModelM (rollbackModel k mk ms) ⟨m.rowsC, rest⟩ := by
+    have hlenMs : rest.length = ms.length := by
+      have hlen := marks.model.lenEq
+      simp only [stack, List.length_cons] at hlen
+      omega
+    refine {
+      lenEq := hlenMs
+      markBounds := fun n mem => by
+        have hle := order n mem
+        have hmkle := marks.model.markBounds mk (by rw [stack]; exact List.mem_cons_self)
+        simp only [rollbackModel, List.length_take]
+        omega
+      markDesc := by
+        have desc := marks.model.markDesc
+        simp only [stack, List.map_cons] at desc
+        exact (List.pairwise_cons.mp desc).2
+      markIdentity := fun i hi => by
+        have hi' : i + 1 < (m :: rest).length := Nat.succ_lt_succ hi
+        have hims : i < ms.length := hlenMs ▸ hi
+        have h0 := marks.model.markIdentity (i + 1) hi'
+        have hget : k.marks[i + 1]'(marks.model.lenEq ▸ hi') = ms[i]'hims := by
+          simp only [stack, List.getElem_cons_succ]
+        have hle : (ms[i]'hims).len ≤ mk.len := order _ (List.getElem_mem hims)
+        have htake : (rollbackModel k mk ms).toK.entries.take (ms[i]'hims).len =
+            k.toK.entries.take (ms[i]'hims).len := by
+          simp only [rollbackModel, Model.KM.toK, List.map_take, List.take_take, Nat.min_eq_left hle]
+        change DeclIdentityOK (rest[i]'hi).inpC
+          ((rollbackModel k mk ms).toK.entries.take (ms[i]'hims).len) (rest[i]'hi).rowsC
+        rw [htake, ← hget]
+        exact h0
+      markChecked := fun i hi => by
+        have hi' : i + 1 < (m :: rest).length := Nat.succ_lt_succ hi
+        have hims : i < ms.length := hlenMs ▸ hi
+        have h0 := marks.model.markChecked (i + 1) hi'
+        have hget : k.marks[i + 1]'(marks.model.lenEq ▸ hi') = ms[i]'hims := by
+          simp only [stack, List.getElem_cons_succ]
+        have hle : (ms[i]'hims).len ≤ mk.len := order _ (List.getElem_mem hims)
+        have htake : (rollbackModel k mk ms).entries.take (ms[i]'hims).len =
+            k.entries.take (ms[i]'hims).len := by
+          simp only [rollbackModel, List.take_take, Nat.min_eq_left hle]
+        change ∀ e ∈ (rollbackModel k mk ms).entries.take (ms[i]'hims).len, e.checked = true
+        rw [htake, ← hget]
+        exact h0 }
   have pref : ViewPrefixes m.inpC.views s.views := by
     have chain := marks.viewChain
     simp only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] at chain
@@ -14619,7 +14732,6 @@ private theorem rollbackPackedOwned {s out : parse.Input} {k : Model.KM} {ctr : 
     have atPhys : (⟨rows, m :: rest⟩ : RepGhost).marks[j + 1]? = some n := h
     have inside : j + 1 < k.marks.length := by
       have len := marks.model.lenEq
-      simp only [Model.KM.toK, List.length_map] at len
       rw [← len]
       exact (List.getElem?_eq_some_iff.mp atPhys).1
     let later := k.marks[j + 1]'inside
@@ -14638,10 +14750,28 @@ private theorem rollbackPackedOwned {s out : parse.Input} {k : Model.KM} {ctr : 
     restorePackedViews packed marks viewPrior masked localFlat minted routes call
   obtain ⟨shape, restoredCaches⟩ := restorePackedCaches packed marks caches visible call
   have core := packedRollbackCore packed marks (marks.savedBaseLen m List.mem_cons_self) call
-  have cuts : k.toK.marks = mk.len :: ms.map (·.len) := by simp [Model.KM.toK, stack]
   have restoredJobs : RepJobsModel out (rollbackModel k mk ms).toK ⟨m.rowsC, rest⟩ := by
-    simpa only [rollbackModel, Model.KM.toK, List.map_take] using
-      RepMarksModel.rollback_jobs (g := ⟨rows, m :: rest⟩) rfl cuts marks.model jobs
+    have hchecked0 : ∀ e ∈ k.entries.take mk.len, e.checked = true := by
+      have h0 := marks.model.markChecked 0 (by simp)
+      have hget : k.marks[0]'(marks.model.lenEq ▸ Nat.zero_lt_succ rest.length) = mk := by
+        simp only [stack, List.getElem_cons_zero]
+      simpa only [hget] using h0
+    have hdef : deferredIndices (rollbackModel k mk ms).toK.entries = [] := by
+      unfold deferredIndices
+      rw [List.filterMap_eq_nil_iff]
+      intro idx _
+      have hlt : idx.val < (k.entries.take mk.len).length := by
+        have := idx.isLt
+        simpa only [rollbackModel, Model.KM.toK, List.length_map] using this
+      have hc := hchecked0 _ (List.getElem_mem hlt)
+      have hchk : ((rollbackModel k mk ms).toK.entries[idx]).checked = true := by
+        have hlt' : idx.val < ((k.entries.take mk.len).map Model.MEntry.toEntry).length := by
+          rw [List.length_map]; exact hlt
+        change (((k.entries.take mk.len).map Model.MEntry.toEntry)[idx.val]'hlt').checked = true
+        rw [List.getElem_map]
+        exact hc
+      simp; exact hchk
+    exact ⟨by simp [jobs, hdef], fun i hi => by simp [jobs] at hi⟩
   exact ⟨⟨notFailed, rfl⟩, rollbackPackedInvariant packed marks owners call, shape, core.live, views,
     restorePackedMarks packed marks stack active call, restoredCaches, .of_empty jobs restoredJobs⟩
 
@@ -15014,7 +15144,7 @@ theorem rollback_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
       (valid.pop stack) rfl (outToken.symm ▸ outer)
     have order : mOut.len ≤ mIn.len := by
       have desc := marks.model.markDesc
-      simp only [Model.KM.toK, stack, List.map_cons] at desc
+      simp only [stack, List.map_cons] at desc
       exact (List.pairwise_cons.mp desc).1 _ List.mem_cons_self
     rw [rollbackModel_twice order] at second
     have accepted : r = .Ok () := by
@@ -23223,7 +23353,7 @@ private theorem freezeModelQuiescent {s : parse.Input} {k : Model.KM} {g : RepGh
       | cons head tail => simp [hs] at transaction
     have modelMarks : k.marks = [] := by
       apply List.eq_nil_of_length_eq_zero
-      simpa only [Model.KM.toK_marks, List.length_map, marks, List.length_nil] using live.marks.model.lenEq.symm
+      simpa only [marks, List.length_nil] using live.marks.model.lenEq.symm
     have checked : Model.AllChecked k := by
       intro e mem
       exact noUncheckedWhenJobsEmpty live.jobs.model jobs _ (List.mem_map.mpr ⟨e, mem, rfl⟩)
@@ -25534,13 +25664,8 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
     EnvJournaled.nil (by simpa only [eShape, evDecls] using declsUndo)
       (by simpa only [eShape, evDisplay] using nameMapUndo)
       (by simpa only [eShape, evIntern] using nameInternUndo)
-  have noMarkModel : RepMarksModel k.thaw.toK ⟨rows, []⟩ := by
-    refine ⟨by simp [noMark], ?_, by simp [noMark], ?_, ?_⟩
-    · simp [noMark]
-    · intro i hi
-      simp at hi
-    · intro i hi
-      simp at hi
+  have noMarkModel : RepMarksModelM k.thaw ⟨rows, []⟩ :=
+    RepMarksModelM.of_nil (List.map_eq_nil_iff.mp noMark)
   have marks : RepMarksM out k.thaw ⟨rows, []⟩ 0 := by
     refine {
       mark := ?_
@@ -36329,13 +36454,8 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
   obtain ⟨_, emptyPackage, emptyBase, noString, noDeps, noClique, _⟩ := bootstrapInputSeedFields initial
   let loaded := k.loadBootstrap root
   have noMark : loaded.toK.marks = [] := rfl
-  have noMarkModel : RepMarksModel loaded.toK ⟨rows, []⟩ := by
-    refine ⟨by simp [noMark], ?_, by simp [noMark], ?_, ?_⟩
-    · simp [noMark]
-    · intro i hi
-      simp at hi
-    · intro i hi
-      simp at hi
+  have noMarkModel : RepMarksModelM loaded ⟨rows, []⟩ :=
+    RepMarksModelM.of_nil rfl
   have readers : IndexIdle out.names ([0#u32]) 0 ∧ IndexIdle out.levels ([0#u32]) 0 ∧
       IndexIdle out.exprs (List.nil : List U32) 0 := by
     rw [fresh]
