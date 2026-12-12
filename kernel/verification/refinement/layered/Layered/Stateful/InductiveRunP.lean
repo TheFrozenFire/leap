@@ -191,18 +191,20 @@ theorem check_block_frame_runP {s₀ s s' : parse.Input} {k : Model.K} {g : RepG
     ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
   sorry
 
-/-- §1.7, S0 literal check on the generated run (`inductive.rs:838-853`, `.Generated`): a run on a legal cursor
-changes only the string-package flag, and an accepting run keeps the literal admission of its input. The physical
-facts of the input (name tables, unpacked terms) give the exact spelling lookups on a false-to-true flag change; the
-split of the recorded prefix supplies them at S0 (`PackageStoreSplit.core`). The row T transfer of
-`check_string_literals` is the route to its proof. -/
+/-- §1.7, S0 literal check on the generated run (`inductive.rs:838-853`, `.Generated`): a run on a legal cursor is
+the source call for the same result and input (so it changes only the string-package flag,
+`check_block_literals_spk`), and an accepting run keeps the literal admission of its input. The physical facts of the
+input (name tables, unpacked terms) give the exact spelling lookups on a false-to-true flag change; the split of the
+recorded prefix supplies them at S0 (`PackageStoreSplit.core`). The row T transfer of `check_string_literals` is the
+route to its proof. -/
 theorem check_block_literals_runP {s s' : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {rows : U32 → Option env.Decl} {o : Option InputId} {q : Cursor pureSignature}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hp : RepPhysFailed s rows) (hadm : Layered.Session.LiteralAdmission s)
     (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block_literals s inds ctors .Generated) q = .ok (r, s')) :
-    SPKept s s' ∧ (r = .Ok () → Layered.Session.LiteralAdmission s') := by
+    inductive.check_block_literals s inds ctors .Generated = .ok (r, s') ∧
+      (r = .Ok () → Layered.Session.LiteralAdmission s') := by
   sorry
 
 /-- §2.2, §2.9 and §1.7: the route of a safe block accepted by the generated `check_block` run on a legal cursor,
