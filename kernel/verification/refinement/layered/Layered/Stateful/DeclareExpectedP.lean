@@ -1,5 +1,6 @@
 import Layered.Stateful.DeclareNodeP
 import LeapRefinement.Transfer.Twin.TermLevels
+import LeapRefinement.Transfer.Twin.ProjectionReplay
 
 /-! Keep the term-store facts needed for source replay while building canonical signatures. -/
 
@@ -241,22 +242,6 @@ theorem TermReplayOK.consecutive_src {ck : check.Checker} {vars : Slice U32}
   · rw [ite_eq_right inRange]
     exact (MBody.evalWith_lift_ok ((evalWith_dite_neg inRange).symm.trans run)).1
 
-private theorem scope_backend.Storage.free_from_packed_src {s : scope_backend.Storage}
-    {e : U32} {p : scope_backend.PackedNode} {out : U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : ArenaWF s.free_bounds) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.free_from_packed s e p).eval
-      (Twin.Body.Kernel.scope_backend.Storage.free_from_packed s e p).entry q = Result.ok (out, rest)) :
-    s.free_from_packed e p = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.free_from_packed.eq_body] at run
-  rw [scope_backend.Storage.free_from_packed.eq_def]
-  obtain ⟨f, inlineRead, run⟩ := body_bind_lift_ok run
-  rw [inlineRead, bind_ok]
-  by_cases small : f < scope_backend.FREE_SAT
-  · rw [ite_eq_left small]
-    exact (body_lift_ok ((body_dite_pos small).symm.trans run)).1
-  · rw [ite_eq_right small]
-    exact scope_backend.Storage.free_slow_src wf legal ((body_dite_neg small).symm.trans run)
-
 private theorem scope_backend.Storage.free_at_src {s : scope_backend.Storage}
     {e out : U32} {o : Option InputId} {q rest : Cursor pureSignature}
     (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -270,7 +255,7 @@ private theorem scope_backend.Storage.free_at_src {s : scope_backend.Storage}
   obtain ⟨_, _, read, run⟩ := body_bind_ok run
   erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ read
-  exact scope_backend.Storage.free_from_packed_src wf.free_bounds (allReplies_suffix (pre ▸ legal)) run
+  exact scope_backend.Storage.free_from_packed_src wf.free_bounds.base (allReplies_suffix (pre ▸ legal)) run
 
 private abbrev RangeMemo :=
   std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global
@@ -795,80 +780,6 @@ theorem TermReplayOK.abstract_free_of_close_src {t : term.Terms} {e var depth : 
     ⟨store, levels.symm ▸ pre.phys.levels, pre.phys.inst.scope_grow scope arenas⟩
   exact ⟨source, pre.transport phys (terms_abstract_free_backing source)⟩
 
-
-set_option maxHeartbeats 1000000 in
-theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape_src
-    {s : scope_backend.Storage} {e : U32} {shape : scope_store.Shape}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (packed : ArenaWF s.packed) (extra : ArenaWF s.extra)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape s e).eval
-      (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape s e).entry q =
-        Result.ok (shape, rest)) :
-    scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape s e = Result.ok shape := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape.eq_body] at run
-  rw [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape.eq_def]
-  obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
-  rw [cast, bind_ok]
-  obtain ⟨_, _, read, run⟩ := body_bind_ok run
-  erw [arena_index_transfer .PackedNode packed.base legal read, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ read
-  obtain ⟨_, _, decode, run⟩ := body_bind_ok run
-  rw [scope_backend.Storage.view_packed_src extra (allReplies_suffix (pre ▸ legal)) decode, bind_ok]
-  exact (body_lift_ok run).1
-
-theorem scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom_src
-    {s : scope_backend.Storage} {e target : U32} {r : Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature}
-    (packed : ArenaWF s.packed) (bounds : ArenaWF s.free_bounds)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom s e target).eval
-      (Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom s e target).entry q =
-        Result.ok (r, rest)) :
-    scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom s e target = Result.ok r := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom.eq_body] at run
-  rw [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom.eq_def]
-  obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
-  rw [cast, bind_ok]
-  obtain ⟨answer, _, read, run⟩ := body_bind_ok run
-  erw [arena_try_get_transfer .PackedNode packed.base legal read, bind_ok]
-  cases answer with
-  | none => exact (body_lift_ok run).1
-  | some node =>
-    dsimp only at run ⊢
-    obtain ⟨free, check, run⟩ := body_bind_lift_ok run
-    rw [check, bind_ok]
-    by_cases isFree : free = true
-    · rw [ite_eq_left isFree]
-      replace run := (body_dite_pos isFree).symm.trans run
-      obtain ⟨_, pre⟩ := body_prefix _ _ read
-      replace legal := allReplies_suffix (pre ▸ legal)
-      obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
-      rw [cast, bind_ok]
-      obtain ⟨_, _, read, run⟩ := body_bind_ok run
-      erw [arena_index_transfer .PackedNode packed.base legal read, bind_ok]
-      obtain ⟨flag, inlineRead, run⟩ := body_bind_lift_ok run
-      rw [inlineRead, bind_ok]
-      by_cases small : flag < scope_backend.FREE_SAT
-      · rw [ite_eq_left small]
-        exact (body_lift_ok ((body_dite_pos small).symm.trans run)).1
-      rw [ite_eq_right small]
-      replace run := (body_dite_neg small).symm.trans run
-      obtain ⟨sat, castSmall, run⟩ := body_bind_lift_ok run
-      rw [castSmall, bind_ok]
-      by_cases smallTarget : node.a < sat
-      · rw [ite_eq_left smallTarget]
-        exact (body_lift_ok ((body_dite_pos smallTarget).symm.trans run)).1
-      rw [ite_eq_right smallTarget]
-      replace run := (body_dite_neg smallTarget).symm.trans run
-      obtain ⟨_, pre⟩ := body_prefix _ _ read
-      obtain ⟨_, _, bound, run⟩ := body_bind_ok run
-      rw [scope_backend.Storage.free_slow_src bounds (allReplies_suffix (pre ▸ legal)) bound, bind_ok]
-      exact (body_lift_ok run).1
-    · rw [ite_eq_right isFree]
-      exact (body_lift_ok ((body_dite_neg isFree).symm.trans run)).1
-
-
 private abbrev CloseOut := Option U32 × scope_backend.Storage
 private abbrev CloseRoute := Sum (scope_backend.Storage × scope_store.Shape) CloseOut
 
@@ -935,7 +846,7 @@ theorem close_atom_of_intern_src {store : scope_backend.Storage} {e target depth
     have facts := reads store pre
     change (Aeneas.Std.bind (scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom store e target) _) = _ ∧ _
     erw [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom_src
-      facts.1 facts.2.2 legal test, bind_ok]
+      facts.1.base facts.2.2.base legal test, bind_ok]
     by_cases keep : yes = true
     · rw [ite_eq_left keep]
       replace run := (evalWith_dite_pos keep).symm.trans run
@@ -948,7 +859,8 @@ theorem close_atom_of_intern_src {store : scope_backend.Storage} {e target depth
       | none =>
         dsimp only at run ⊢
         obtain ⟨shape, _, inspect, run⟩ := bind_body_ok run
-        erw [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape_src facts.1 facts.2.1 legal inspect, bind_ok]
+        erw [scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape_src
+          facts.1.base facts.2.1.base legal inspect, bind_ok]
         obtain ⟨_, before⟩ := body_prefix _ _ inspect
         replace legal := allReplies_suffix (before ▸ legal)
         obtain ⟨route, _, rebuild, run⟩ := MBody.evalWith_bind_ok run
