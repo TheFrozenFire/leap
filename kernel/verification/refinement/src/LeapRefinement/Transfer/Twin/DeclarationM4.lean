@@ -338,7 +338,7 @@ theorem env.Environment.has_root_src {s : env.Environment} {n : U32} {root : Str
       (Twin.Body.Kernel.env.Environment.has_root s n root).entry q = ok (out, rest)) :
     s.has_root n root = ok out := by
   rw [Twin.Body.Kernel.env.Environment.has_root.eq_body] at run
-  exact has_root_loop_src keys legal run
+  exact Leap.Host.Transfer.has_root_loop_src keys legal run
 
 theorem scope_backend.Storage.polymorphic_at_src {s : scope_backend.Storage} {root : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
