@@ -20053,6 +20053,136 @@ private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm displa
         rw [Leap.Refinement.Levels.slice_contains_u32_spec] at has
         simpa only [Layered.Check.vec_deref_val] using of_decide_eq_true (Result.ok_injective has)
 
+private theorem restoreBootstrapCopyRepeatedSpec {s out : parse.Input} {nm display : U32} {seen : Bool}
+    (call : parse.views.bootstrap.Input.restore_bootstrap_copy s nm display seen = .ok out)
+    (wf : BaseLenWF s.views.repeated) :
+    BaseLenWF out.views.repeated ∧
+    BaseExtends s.views.repeated out.views.repeated ∧
+    (s.views.repeated.flat = none → out.views.repeated.flat = none) ∧
+    (FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord s.views.repeated →
+      FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord out.views.repeated) ∧
+    (∀ d cs, lookupCopiesMap out.views.copies d = .ok (some cs) →
+      lookupCopiesMap s.views.copies d = .ok (some cs) ∨
+      (d = display ∧
+        ((∃ cs0, lookupCopiesMap s.views.copies display = .ok (some cs0) ∧
+            ∀ c ∈ cs0.val, c ∈ cs.val) ∨
+         (nm ≠ display ∧ nm ∈ cs.val ∧
+           ∃ idx : Nat, idx < out.views.repeated.len.val ∧
+             storage.Base.get U32.Insts.Leap_kernelStoragePageRecord out.views.repeated
+               ⟨BitVec.ofNat System.Platform.numBits idx⟩ = .ok (some display))))) := by
+  have pushFlatNone : ∀ {b b' : storage.Base U32} {x : U32},
+      b.flat = none → storage.Base.push b x = .ok b' → b'.flat = none := by
+    intro b b' x hf hp
+    unfold storage.Base.push at hp
+    obtain ⟨_, -, hp⟩ := bind_eq_ok hp
+    obtain ⟨_, -, hp⟩ := bind_eq_ok hp
+    rw [hf] at hp
+    obtain ⟨_, -, hp⟩ := bind_eq_ok hp
+    cases Result.ok_injective hp
+    rfl
+  unfold parse.views.bootstrap.Input.restore_bootstrap_copy at call
+  by_cases distinct : nm ≠ display
+  · have cmp : (nm != display) = true := by simpa using distinct
+    simp only [cmp, ↓reduceIte] at call
+    obtain ⟨old, found, call⟩ := bind_eq_ok call
+    cases old with
+    | none =>
+      dsimp only at call
+      obtain ⟨rep', hpush, call⟩ := bind_eq_ok call
+      have ⟨ext, hidx⟩ := base_push_extends_and_index (r := U32.Insts.Leap_kernelStoragePageRecord) wf hpush
+      have hlenSucc : rep'.len.val = s.views.repeated.len.val + 1 := base_push_len_succ hpush
+      have hgetNew : storage.Base.get U32.Insts.Leap_kernelStoragePageRecord rep'
+          ⟨BitVec.ofNat System.Platform.numBits s.views.repeated.len.val⟩ = .ok (some display) := by
+        have hbv : (⟨BitVec.ofNat System.Platform.numBits s.views.repeated.len.val⟩ : Usize) =
+            s.views.repeated.len := by
+          cases s.views.repeated.len with
+          | mk bv => exact congrArg UScalar.mk ((BitVec.ofNat_toNat _ bv).trans (BitVec.setWidth_eq bv))
+        rw [hbv]
+        unfold storage.Base.Insts.CoreOpsIndexIndexUsizeT.index at hidx
+        obtain ⟨o, ho, hexp⟩ := bind_eq_ok hidx
+        cases o with
+        | none => simp [core.option.Option.expect, ofOption] at hexp
+        | some x => cases Result.ok_injective hexp; exact ho
+      cases seen <;> simp only [↓reduceIte, lift, Std.bind_ok] at call
+      all_goals
+        obtain ⟨bucket, hp, call⟩ := bind_eq_ok call
+        obtain ⟨_, wrote, call⟩ := bind_eq_ok call
+        obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        have read (d : U32) : lookupCopiesMap out.views.copies d =
+            if d = display then .ok (some bucket) else lookupCopiesMap s.views.copies d :=
+          map_get_insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+            U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+            PairU32VecU32.Insts.Leap_kernelStoragePageRecord core.clone.CloneU32 lawfulEq_u32
+            (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 wrote d
+        refine ⟨ext.2.1, ext, fun hf => pushFlatNone hf hpush,
+          fun hf => EnterViewProof.flatBaseOK_push hf hpush, fun d cs hget => ?_⟩
+        by_cases hdd : d = display
+        · subst d
+          rw [read, ite_eq_left rfl] at hget
+          cases Option.some.inj (Result.ok_injective hget)
+          exact .inr ⟨rfl, .inr ⟨distinct, by rw [Layered.Check.vec_push_val hp]; simp,
+            s.views.repeated.len.val, by dsimp only; omega, hgetNew⟩⟩
+        · exact .inl (by rwa [read, ite_eq_right hdd] at hget)
+    | some old =>
+      dsimp only at call
+      obtain ⟨seed, cloned, call⟩ := bind_eq_ok call
+      obtain ⟨bucket, hp, call⟩ := bind_eq_ok call
+      obtain ⟨_, wrote, call⟩ := bind_eq_ok call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      have clone := vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl) old
+      have same := Result.ok_injective (clone.symm.trans cloned)
+      have read (d : U32) : lookupCopiesMap out.views.copies d =
+          if d = display then .ok (some bucket) else lookupCopiesMap s.views.copies d :=
+        map_get_insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          PairU32VecU32.Insts.Leap_kernelStoragePageRecord core.clone.CloneU32 lawfulEq_u32
+          (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 wrote d
+      refine ⟨wf, BaseExtends.refl wf, id, id, fun d cs hget => ?_⟩
+      by_cases hdd : d = display
+      · subst d
+        rw [read, ite_eq_left rfl] at hget
+        cases Option.some.inj (Result.ok_injective hget)
+        exact .inr ⟨rfl, .inl ⟨old, found, fun c hc => by
+          rw [Layered.Check.vec_push_val hp, ← same]; exact List.mem_append_left _ hc⟩⟩
+      · exact .inl (by rwa [read, ite_eq_right hdd] at hget)
+  · have cmp : (nm != display) = false := by simp [not_not.mp distinct]
+    simp only [cmp, Bool.false_eq_true, ↓reduceIte] at call
+    obtain ⟨old, found, call⟩ := bind_eq_ok call
+    cases old with
+    | none =>
+      cases Result.ok_injective call
+      exact ⟨wf, BaseExtends.refl wf, id, id, fun _ _ h => .inl h⟩
+    | some old =>
+      dsimp only at call
+      obtain ⟨seed, cloned, call⟩ := bind_eq_ok call
+      obtain ⟨b, has, call⟩ := bind_eq_ok call
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at call
+        obtain ⟨bucket, hp, call⟩ := bind_eq_ok call
+        obtain ⟨_, wrote, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        have clone := vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl) old
+        have same := Result.ok_injective (clone.symm.trans cloned)
+        have read (d : U32) : lookupCopiesMap out.views.copies d =
+            if d = display then .ok (some bucket) else lookupCopiesMap s.views.copies d :=
+          map_get_insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+            U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+            PairU32VecU32.Insts.Leap_kernelStoragePageRecord core.clone.CloneU32 lawfulEq_u32
+            (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 wrote d
+        refine ⟨wf, BaseExtends.refl wf, id, id, fun d cs hget => ?_⟩
+        by_cases hdd : d = display
+        · subst d
+          rw [read, ite_eq_left rfl] at hget
+          cases Option.some.inj (Result.ok_injective hget)
+          exact .inr ⟨rfl, .inl ⟨old, found, fun c hc => by
+            rw [Layered.Check.vec_push_val hp, ← same]; exact List.mem_append_left _ hc⟩⟩
+        · exact .inl (by rwa [read, ite_eq_right hdd] at hget)
+      · simp only [↓reduceIte] at call
+        cases Result.ok_injective call
+        exact ⟨wf, BaseExtends.refl wf, id, id, fun _ _ h => .inl h⟩
+
 /-- Registration includes the new key and retains the old candidates that are installed. -/
 private theorem register_quotient_candidates {s out : parse.Input}
     {after : parse.views.ModuleViews} {key display ord : U32} {changed : Bool}
@@ -42803,13 +42933,183 @@ private def readBootstrapRows (bound : Nat) : Nat → Cursor (List BootRow)
     let rows ← readBootstrapRows bound n
     pure (row :: rows)
 
-private inductive BootstrapCopyTrace : List BootRow → parse.Input → parse.Input → Prop
-  | nil (s : parse.Input) : BootstrapCopyTrace [] s s
-  | push {r : BootRow} {rs : List BootRow} {s mid out : parse.Input} {nm disp : U32} {seen : Bool}
+private theorem is_seen_update_mono {seen seen1 : Slice U64} {record1 i9 i11 : Usize}
+    {i10 i12 i13 : U64}
+    (hidx : Slice.index_usize seen i11 = .ok i12)
+    (hor : lift (i12 ||| i10) = .ok i13)
+    (hupd : Slice.update seen i11 i13 = .ok seen1)
+    {r : Usize} (hr : parse.artifact.io.bootstrap.is_seen seen r = .ok true) :
+    parse.artifact.io.bootstrap.is_seen seen1 r = .ok true := by
+  have hi13 : i13 = i12 ||| i10 := (Result.ok_injective hor).symm
+  subst hi13
+  have hlt11 : i11.val < seen.val.length := by
+    unfold Slice.index_usize at hidx
+    rw [Slice.getElem?_Usize_eq] at hidx
+    cases h : seen.val[i11.val]? with
+    | none => simp [h] at hidx
+    | some _ => exact (List.getElem?_eq_some_iff.mp h).1
+  have hget11 : seen.val[i11.val]? = some i12 := by
+    unfold Slice.index_usize at hidx
+    rw [Slice.getElem?_Usize_eq] at hidx
+    cases h : seen.val[i11.val]? with
+    | none => simp [h] at hidx
+    | some v => simp [h] at hidx; exact hidx ▸ rfl
+  have hset : seen1.val = seen.val.set i11.val (i12 ||| i10) := by
+    unfold Slice.update at hupd
+    simp only [hlt11, ↓reduceIte] at hupd
+    cases Result.ok_injective hupd
+    rfl
+  unfold parse.artifact.io.bootstrap.is_seen at hr ⊢
+  obtain ⟨ri, hri, hr⟩ := bind_eq_ok hr
+  rw [hri, bind_ok]
+  obtain ⟨o, ho, hr⟩ := bind_eq_ok hr
+  have ho' : o = seen.val[ri.val]? := by
+    simp only [core.slice.Slice.get, core.slice.index.Usize.get, Slice.getElem?_Usize_eq] at ho
+    exact (Result.ok_injective ho).symm
+  cases hord : o with
+  | none =>
+    simp [hord, core.option.Option.is_some_and] at hr
+  | some w =>
+    subst hord
+    have hget1 : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice U64) seen1 ri =
+        .ok (seen1.val[ri.val]?) := by
+      simp [core.slice.Slice.get, core.slice.index.Usize.get, Slice.getElem?_Usize_eq]
+    rw [hget1, bind_ok, hset]
+    by_cases heq : ri.val = i11.val
+    · rw [heq, List.getElem?_set_self hlt11]
+      rw [heq, hget11] at ho'
+      have hweq : w = i12 := Option.some.inj ho'
+      subst hweq
+      simp only [core.option.Option.is_some_and,
+        parse.artifact.io.bootstrap.is_seen.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once] at hr ⊢
+      obtain ⟨rm, hrm, hr⟩ := bind_eq_ok hr
+      rw [hrm, bind_ok]
+      simp only [lift, bind_ok] at hr ⊢
+      have hne0 : (i12 &&& Std.UScalar.wrapping_shl_UScalar 1#u64 rm) ≠ 0#u64 :=
+        bne_iff_ne.mp (Result.ok_injective hr)
+      apply congrArg Result.ok
+      apply bne_iff_ne.mpr
+      intro hzero
+      apply hne0
+      apply UScalar.eq_of_val_eq
+      have hz := congrArg UScalar.bv hzero
+      have hbv : (i12.bv ||| i10.bv) &&& (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv = 0#64 := hz
+      have hbv2 : i12.bv &&& (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv = 0#64 := by
+        revert hbv; generalize i12.bv = a; generalize i10.bv = b; generalize (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv = c; bv_decide
+      exact congrArg BitVec.toNat hbv2
+    · rw [List.getElem?_set_ne (Ne.symm heq), ← ho']
+      exact hr
+
+private theorem is_seen_update_self {seen seen1 : Slice U64} {record1 i9 i11 : Usize}
+    {i10 i12 i13 : U64}
+    (hmod : record1 % 64#usize = .ok i9)
+    (hshl : lift (Std.UScalar.wrapping_shl_UScalar 1#u64 i9) = .ok i10)
+    (hdiv : record1 / 64#usize = .ok i11)
+    (hidx : Slice.index_usize seen i11 = .ok i12)
+    (hor : lift (i12 ||| i10) = .ok i13)
+    (hupd : Slice.update seen i11 i13 = .ok seen1) :
+    parse.artifact.io.bootstrap.is_seen seen1 record1 = .ok true := by
+  have hi10 : i10 = Std.UScalar.wrapping_shl_UScalar 1#u64 i9 := (Result.ok_injective hshl).symm
+  have hi13 : i13 = i12 ||| i10 := (Result.ok_injective hor).symm
+  subst hi10; subst hi13
+  have hlt11 : i11.val < seen.val.length := by
+    unfold Slice.index_usize at hidx
+    rw [Slice.getElem?_Usize_eq] at hidx
+    cases h : seen.val[i11.val]? with
+    | none => simp [h] at hidx
+    | some _ => exact (List.getElem?_eq_some_iff.mp h).1
+  have hset : seen1.val = seen.val.set i11.val (i12 ||| Std.UScalar.wrapping_shl_UScalar 1#u64 i9) := by
+    unfold Slice.update at hupd
+    simp only [hlt11, ↓reduceIte] at hupd
+    cases Result.ok_injective hupd
+    rfl
+  unfold parse.artifact.io.bootstrap.is_seen
+  rw [hdiv, bind_ok]
+  have hget1 : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice U64) seen1 i11 =
+      .ok (some (i12 ||| Std.UScalar.wrapping_shl_UScalar 1#u64 i9)) := by
+    simp [core.slice.Slice.get, core.slice.index.Usize.get, Slice.getElem?_Usize_eq, hset,
+      List.getElem?_set_self hlt11]
+  rw [hget1, bind_ok]
+  simp only [core.option.Option.is_some_and,
+    parse.artifact.io.bootstrap.is_seen.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once,
+    hmod, lift, bind_ok]
+  apply congrArg Result.ok
+  apply bne_iff_ne.mpr
+  intro hzero
+  have hz : (i12.bv ||| (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv) &&&
+      (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = 0#64 := congrArg UScalar.bv hzero
+  have hbit : (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = 0#64 := by
+    revert hz; generalize i12.bv = a; generalize (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = c; bv_decide
+  have hshVal : (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = (1#64) <<< (i9.val % 64) := rfl
+  rw [hshVal] at hbit
+  have hmodLt : i9.val % 64 < 64 := Nat.mod_lt _ (by decide)
+  have hpos : ((1#64 : BitVec 64) <<< (i9.val % 64)).toNat = 2 ^ (i9.val % 64) := by
+    rw [BitVec.toNat_shiftLeft, BitVec.toNat_ofNat]
+    simp only [Nat.one_mod, Nat.one_shiftLeft]
+    exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) hmodLt)
+  have h0 : (2 ^ (i9.val % 64)) = 0 := hpos.symm.trans (congrArg BitVec.toNat hbit)
+  exact absurd h0 (Nat.ne_of_gt (Nat.pow_pos (by decide)))
+
+private theorem seen_display_true_of_is_seen {decls : Slice U32} {seen1 : Slice U64}
+    {disp slot rec : U32} {o2 o3 o4 : Option U32} {seen_display : Bool}
+    (hget : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice U32) decls (UScalar.cast .Usize disp) = .ok o2)
+    (hcop : core.option.OptionShared0T.copied core.marker.CopyU32 o2 = .ok o3)
+    (hand : core.option.Option.and_then
+      parse.artifact.io.bootstrap.read_module.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionU32 o3 () = .ok o4)
+    (hsome : core.option.Option.is_some_and
+      parse.artifact.io.bootstrap.read_module.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool o4 seen1 = .ok seen_display)
+    (hidx : Slice.index_usize decls (UScalar.cast .Usize disp) = .ok slot)
+    (hsub : slot.checked_sub 1#u32 = some rec)
+    (hseen : parse.artifact.io.bootstrap.is_seen seen1 (UScalar.cast .Usize rec) = .ok true) :
+    seen_display = true := by
+  have ho2 : o2 = some slot := by
+    unfold Slice.index_usize at hidx
+    rw [Slice.getElem?_Usize_eq] at hidx
+    simp only [core.slice.Slice.get, core.slice.index.Usize.get, Slice.getElem?_Usize_eq] at hget
+    cases h : decls.val[(UScalar.cast .Usize disp : Usize).val]? with
+    | none => simp [h] at hidx
+    | some v =>
+      simp [h] at hidx
+      rw [h, hidx] at hget
+      exact (Result.ok_injective hget).symm
+  subst ho2
+  have ho3 : o3 = some slot := by
+    simp [core.option.OptionShared0T.copied] at hcop
+    exact hcop.symm
+  subst ho3
+  have ho4 : o4 = some rec := by
+    simp only [core.option.Option.and_then,
+      parse.artifact.io.bootstrap.read_module.closure.Insts.CoreOpsFunctionFnOnceTupleU32OptionU32.call_once,
+      lift, hsub] at hand
+    exact (Result.ok_injective hand).symm
+  subst ho4
+  simp only [core.option.Option.is_some_and,
+    parse.artifact.io.bootstrap.read_module.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once,
+    lift, bind_ok, hseen] at hsome
+  exact (Result.ok_injective hsome).symm
+
+private inductive BootstrapCopyTrace (image : flat.Image) :
+    List BootRow → Slice U64 → Slice U64 → parse.Input → parse.Input → Prop
+  | nil (seen : Slice U64) (s : parse.Input) : BootstrapCopyTrace image [] seen seen s s
+  | push {r : BootRow} {rs : List BootRow} {seenIn seenMid seenOut : Slice U64}
+      {s mid out : parse.Input} {nm disp : U32} {seen : Bool}
       (nameAt : r.name = nm.val) (displayAt : r.display = disp.val)
+      (seenMono : ∀ rec, parse.artifact.io.bootstrap.is_seen seenIn rec = .ok true →
+        parse.artifact.io.bootstrap.is_seen seenMid rec = .ok true)
+      (seenHit : ∃ (decls : Slice U32) (slot rec : U32),
+        image.u32s flat.DECL_INDEX = .ok decls ∧
+        Slice.index_usize decls (UScalar.cast .Usize nm) = .ok slot ∧
+        slot.checked_sub 1#u32 = some rec ∧
+        parse.artifact.io.bootstrap.is_seen seenMid (UScalar.cast .Usize rec) = .ok true)
+      (seenDisp : ∀ (decls : Slice U32) (slot rec : U32),
+        image.u32s flat.DECL_INDEX = .ok decls →
+        Slice.index_usize decls (UScalar.cast .Usize disp) = .ok slot →
+        slot.checked_sub 1#u32 = some rec →
+        parse.artifact.io.bootstrap.is_seen seenMid (UScalar.cast .Usize rec) = .ok true →
+        seen = true)
       (restored : parse.views.bootstrap.Input.restore_bootstrap_copy s nm disp seen = .ok mid)
-      (rest : BootstrapCopyTrace rs mid out) :
-      BootstrapCopyTrace (r :: rs) s out
+      (rest : BootstrapCopyTrace image rs seenMid seenOut mid out) :
+      BootstrapCopyTrace image (r :: rs) seenIn seenOut s out
 
 private abbrev BootstrapReadStep :=
   parse.artifact.Installed × parse.Input × parse.artifact.wire.Reader × Slice U64 × Usize
@@ -42860,10 +43160,12 @@ private theorem bootstrapReadRowsOwned (owners : Slice U32) :
       parse.artifact.io.bootstrap.read_module_loop0_loop0 owners iter input image reader seen seenCount
         module hash toolchain provenance nm count direct ordinal length names levels terms nameBound
         rowCount start decls i i₁ s s₁ s₂ s₃ s₄ s₅ = .ok reply →
+      image.u32s flat.DECL_INDEX = .ok decls →
       match reply with
-      | .inl (art, out, tail, _, _) =>
+      | .inl (art, out, tail, seen', _) =>
         ∃ rows, readBootstrapRows nameBound.val (iter.end.val - iter.start.val) (ModuleCodec.remainingBytes reader) =
-          some (rows, ModuleCodec.remainingBytes tail) ∧ BootstrapOwnersForRows decls owners ordinal iter.start rows ∧ BootstrapCopyTrace rows input out ∧
+          some (rows, ModuleCodec.remainingBytes tail) ∧ BootstrapOwnersForRows decls owners ordinal iter.start rows ∧
+          BootstrapCopyTrace image rows seen seen' input out ∧
           art.name = nm ∧ art.hash = hash ∧ art.toolchain = toolchain ∧ art.provenance = provenance ∧
           art.direct = direct ∧
           flat.Image.section image flat.BOOTSTRAP = .ok art.rows.data ∧
@@ -42874,7 +43176,7 @@ private theorem bootstrapReadRowsOwned (owners : Slice U32) :
       | .inr _ => True := by
   partial_induct parse.artifact.io.bootstrap.read_module_loop0_loop0
   intro loop ih iter input image reader seen seenCount module hash tc provenance nm count direct
-    ordinal length names levels terms nameBound rowCount start decls i i₁ s s₁ s₂ s₃ s₄ s₅ reply call
+    ordinal length names levels terms nameBound rowCount start decls i i₁ s s₁ s₂ s₃ s₄ s₅ reply call hdecls
   cases reply with
   | inr bad => trivial
   | inl good =>
@@ -42886,20 +43188,27 @@ private theorem bootstrapReadRowsOwned (owners : Slice U32) :
       unwind call
       cases Result.ok_injective call
       have empty : iter.end.val - iter.start.val = 0 := by omega
-      exact ⟨[], by rw [empty]; rfl, (by simp [BootstrapOwnersForRows]), .nil _, rfl, rfl, rfl, rfl, rfl, by assumption,
+      exact ⟨[], by rw [empty]; rfl, (by simp [BootstrapOwnersForRows]), .nil _ _, rfl, rfl, rfl, rfl, rfl, by assumption,
         rfl, rfl, rfl, rfl, rfl, by assumption⟩
     · simp only [lift, Std.bind_ok] at call
       unwind call
       all_goals first | (cases Result.ok_injective call <;> done) | skip
       all_goals
-        have rest := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ call
+        have rest := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ call hdecls
         obtain ⟨rows, parsed, readOwners, copies, fields⟩ := rest
         obtain ⟨row, nmEq, dispEq, head⟩ := bootstrapRowRead (r := reader) (nb := nameBound)
           (by assumption) (by assumption) (by assumption)
         have stepLeft : iter.end.val - iter.start.val = (it.end.val - it.start.val) + 1 := by
           rw [nextEnd, nextStart]
           omega
-        refine ⟨row :: rows, ?_, ?_, .push nmEq dispEq (by assumption) copies, fields⟩
+        refine ⟨row :: rows, ?_, ?_, .push nmEq dispEq
+          (fun _ hr => is_seen_update_mono (by assumption) (by assumption) (by assumption) hr)
+          ⟨decls, _, _, hdecls, by assumption, by assumption,
+            is_seen_update_self (by assumption) (by assumption) (by assumption) (by assumption) (by assumption) (by assumption)⟩
+          (fun d' slot' rec' hd' hidx' hsub' hseen' => by
+            cases Result.ok_injective (hd'.symm.trans hdecls)
+            exact seen_display_true_of_is_seen (by assumption) (by assumption) (by assumption) (by assumption) hidx' hsub' hseen')
+          (by assumption) copies, fields⟩
         · rw [stepLeft, readBootstrapRows, cursor_bind_some head, cursor_bind_some parsed]
           rfl
         · intro i inRange
@@ -42955,7 +43264,7 @@ private def BootstrapImageOwnerReads (image : flat.Image) (owners : Slice U32)
     BootstrapOwnersForRows indices owners ordinal 0#usize rows
 
 /-- The module table reads fill ranges into the common image and restore the row display routing. -/
-private def BootstrapReadTables (image : flat.Image) (input out : parse.Input) (module : U32) (owners : Slice U32)
+private def BootstrapReadTables (image : flat.Image) (seenIn seenOut : Slice U64) (input out : parse.Input) (module : U32) (owners : Slice U32)
     (nm : Str) (direct : Slice U32) (rowInput tail : parse.artifact.wire.Reader)
     (art : parse.artifact.Installed) : Prop :=
   ∃ (named : parse.Input) (ordinal : U32) (boot : Slice U8)
@@ -42970,7 +43279,7 @@ private def BootstrapReadTables (image : flat.Image) (input out : parse.Input) (
     flat.Image.records image flat.NAMES = .ok nameBound ∧
     readBootstrapRows nameBound.val rowCount.val (ModuleCodec.remainingBytes decls) =
       some (rows, ModuleCodec.remainingBytes tail) ∧
-    BootstrapCopyTrace rows named out ∧ BootstrapImageOwnerReads image owners ordinal rows ∧
+    BootstrapCopyTrace image rows seenIn seenOut named out ∧ BootstrapImageOwnerReads image owners ordinal rows ∧
     flat.Image.section image flat.BOOTSTRAP = .ok art.rows.data ∧
     art.rows.declarations.start = (Slice.len boot).wrapping_sub (Slice.len decls.remaining) ∧
     art.rows.declarations.end = (Slice.len boot).wrapping_sub (Slice.len tail.remaining) ∧
@@ -42987,13 +43296,13 @@ private theorem bootstrapReadDirectSpec (owners : Slice U32) :
       parse.artifact.io.bootstrap.read_module_loop0 owners input image reader seen seenCount module
         hash toolchain provenance nm count direct iter s = .ok reply →
       match reply with
-      | .inr (art, out, tail, _, _) =>
+      | .inr (art, out, tail, seen', _) =>
         ∃ newDirect afterDirect,
           readBootstrapDirect (iter.end.val - iter.start.val) (ModuleCodec.remainingBytes reader) =
             some (newDirect, ModuleCodec.remainingBytes afterDirect) ∧
           art.direct.val.map (·.val) = direct.val.map (·.val) ++ newDirect ∧
           art.name = nm ∧ art.hash = hash ∧ art.toolchain = toolchain ∧ art.provenance = provenance ∧
-          BootstrapReadTables image input out module owners nm art.direct.deref afterDirect tail art
+          BootstrapReadTables image seen seen' input out module owners nm art.direct.deref afterDirect tail art
       | .inl _ => True := by
   partial_induct parse.artifact.io.bootstrap.read_module_loop0
   intro loop ih input image reader seen seenCount module hash tc provenance nm count direct iter s reply call
@@ -43012,7 +43321,7 @@ private theorem bootstrapReadDirectSpec (owners : Slice U32) :
         subst_vars
         have empty : iter.end.val - iter.start.val = 0 := by omega
         have rowSpec := bootstrapReadRowsOwned (owners := owners) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-          _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption)
+          _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption) (by assumption)
         obtain ⟨rows, parses, ownerReads, copies, nameEq, hashEq, tcEq, provEq, directEq, bytesEq,
           namesEq, levelsEq, termsEq, declEq, nameBoundEq, levelRead⟩ := rowSpec
         refine ⟨[], reader, by rw [empty]; rfl, by rw [directEq, List.append_nil],
@@ -43094,7 +43403,7 @@ private theorem bootstrapReadModuleSpec {input out : parse.Input} {image : flat.
       afterText.count 4#usize = .ok (.Ok directCount, startDirect) ∧
       readBootstrapDirect directCount.val (ModuleCodec.remainingBytes startDirect) =
         some (art.direct.val.map (·.val), ModuleCodec.remainingBytes startTables) ∧
-      BootstrapReadTables image input out module owners nm art.direct.deref startTables tail art := by
+      BootstrapReadTables image seen seen' input out module owners nm art.direct.deref startTables tail art := by
   unfold parse.artifact.io.bootstrap.read_module at call
   obtain ⟨⟨nameResult, afterName⟩, gotName, call⟩ := bind_eq_ok call
   cases nameResult with
@@ -43384,11 +43693,12 @@ private theorem readBootstrapRows_length {bound n : Nat} {xs ys : List UInt8} {r
     cases Option.some.inj read
     exact congrArg Nat.succ (ih hrest)
 
-private theorem bootstrapTablesMatch {image : flat.Image} {input out : parse.Input} {module : U32}
+private theorem bootstrapTablesMatch {image : flat.Image} {seenIn seenOut : Slice U64}
+    {input out : parse.Input} {module : U32}
     {nm : Str} {direct : Slice U32} {rowInput tail : parse.artifact.wire.Reader}
     {art : parse.artifact.Installed} {owners : Slice U32} {encoded suffix : List UInt8}
     {bound : Nat} {contents : List Nat × List (Nat × Nat) × List Nat × List BootRow}
-    (read : BootstrapReadTables image input out module owners nm direct rowInput tail art)
+    (read : BootstrapReadTables image seenIn seenOut input out module owners nm direct rowInput tail art)
     (anchored : ∀ data, flat.Image.bootstrap image = .ok data →
       ModuleCodec.remainingBytes rowInput = (bytesOfU8List data.val).drop
         (data.val.length - rowInput.remaining.val.length))
@@ -43397,7 +43707,7 @@ private theorem bootstrapTablesMatch {image : flat.Image} {input out : parse.Inp
     (decoded : decodeArtifactTables bound encoded = some contents) :
     ∃ (named : parse.Input) (ord : U32),
         parse.views.bootstrap.Input.restore_bootstrap_module input module nm direct = .ok (.Ok ord, named) ∧
-        BootstrapCopyTrace contents.2.2.2 named out ∧ BootstrapImageOwnerReads image owners ord contents.2.2.2 ∧
+        BootstrapCopyTrace image contents.2.2.2 seenIn seenOut named out ∧ BootstrapImageOwnerReads image owners ord contents.2.2.2 ∧
           ModuleCodec.remainingBytes tail = suffix ∧
           BootstrapTablesLayout image bound art.rows encoded contents.2.1 contents.2.2.2 := by
   obtain ⟨named, ord, boot, names, levels, terms, decls, nameBound, rowCount, rows, registered, bootRead,
@@ -43772,8 +44082,8 @@ private theorem BootstrapCoreKept.packed {seed out : parse.Input} {rows : U32 �
 private inductive BootstrapRestoreTrace (img : flat.Image) (toolchain : Array U8 32#usize)
     (mapping : Slice U32) (range : core.ops.range.Range Usize) (count : Usize)
     (sections : Slice (U32 × Array U8 32#usize)) :
-    List (U32 × Array U8 32#usize) → List Nat → parse.Input → parse.artifact.wire.Reader → parse.Input → Prop
-  | finish {input out : parse.Input} {reader : parse.artifact.wire.Reader}
+    List (U32 × Array U8 32#usize) → List Nat → Slice U64 → parse.Input → parse.artifact.wire.Reader → parse.Input → Prop
+  | finish {seen : Slice U64} {input out : parse.Input} {reader : parse.artifact.wire.Reader}
       {idx : storage.packed.DenseIndex} {data : flat.Data} {owners : storage.packed.OwnerMap}
       (index : storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok idx)
       (bytes : flat.Image.section img flat.BOOTSTRAP = .ok data)
@@ -43781,7 +44091,7 @@ private inductive BootstrapRestoreTrace (img : flat.Image) (toolchain : Array U8
       (finalize : parse.views.bootstrap.Input.finish_bootstrap_declarations input owners = .ok out)
       (layout : parse.views.bootstrap.Input.bootstrap_layout_matches out sections = .ok true)
       (endOfBytes : reader.end = .ok (.Ok ())) :
-      BootstrapRestoreTrace img toolchain mapping range count sections (List.nil : List (U32 × Array U8 32#usize)) ([] : List Nat) input reader out
+      BootstrapRestoreTrace img toolchain mapping range count sections (List.nil : List (U32 × Array U8 32#usize)) ([] : List Nat) seen input reader out
   | next {items : List (U32 × Array U8 32#usize)} {tags : List Nat} {idx : U32} {digest : Array U8 32#usize}
       {input afterRows out : parse.Input} {reader rest : parse.artifact.wire.Reader}
       {seen seen' : Slice U64} {size size' : Usize} {provenance : parse.artifact.manifest.Provenance}
@@ -43791,15 +44101,15 @@ private inductive BootstrapRestoreTrace (img : flat.Image) (toolchain : Array U8
       (stored : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
         U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
         PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord afterRows.views.artifacts idx actual = .ok arts)
-      (next : BootstrapRestoreTrace img toolchain mapping range count sections items tags
+      (next : BootstrapRestoreTrace img toolchain mapping range count sections items tags seen'
         { afterRows with views := { afterRows.views with artifacts := arts } } rest out) :
-      BootstrapRestoreTrace img toolchain mapping range count sections ((idx, digest) :: items) (provenanceByte provenance :: tags) input reader out
+      BootstrapRestoreTrace img toolchain mapping range count sections ((idx, digest) :: items) (provenanceByte provenance :: tags) seen input reader out
 
 private theorem BootstrapRestoreTrace.core {img : flat.Image} {tc : Array U8 32#usize}
     {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
     {sections : Slice (U32 × Array U8 32#usize)}
-    {items : List (U32 × Array U8 32#usize)} {tags : List Nat} {input out : parse.Input} {reader : parse.artifact.wire.Reader}
-    (trace : BootstrapRestoreTrace img tc mapping range count sections items tags input reader out) :
+    {items : List (U32 × Array U8 32#usize)} {tags : List Nat} {seen : Slice U64} {input out : parse.Input} {reader : parse.artifact.wire.Reader}
+    (trace : BootstrapRestoreTrace img tc mapping range count sections items tags seen input reader out) :
     BootstrapCoreKept input out := by
   induction trace with
   | finish _ _ _ finalize _ => exact .finish finalize
@@ -43920,7 +44230,7 @@ private theorem bootstrapSectionLoop (sections : Slice (U32 × Array U8 32#usize
         some (ids, rest) ∧ ids.map bootIdentityBytes =
           (iter.slice.val.drop iter.i).map sectionIdentity ∧
         BootstrapRestoreTrace image toolchain mappedOwners ownerRange count sections
-          (iter.slice.val.drop iter.i) (ids.map BootIdentity.provenance) input reader out := by
+          (iter.slice.val.drop iter.i) (ids.map BootIdentity.provenance) seen input reader out := by
   generalize counter : iter.slice.val.length - iter.i = fuel
   induction fuel using Nat.strong_induction_on generalizing iter input reader identities seen seenCount with
   | h fuel ih =>
@@ -44004,7 +44314,7 @@ private theorem bootstrapIndexLoop (sections : Slice (U32 × Array U8 32#usize))
     ∃ ids rest,
       readBootstrapIdentities sections.val.length (ModuleCodec.remainingBytes identities) =
         some (ids, rest) ∧ ids.map bootIdentityBytes = sections.val.map sectionIdentity ∧
-      BootstrapRestoreTrace image toolchain mappedOwners ownerRange count sections sections.val (ids.map BootIdentity.provenance) input reader out := by
+      ∃ seenInit, BootstrapRestoreTrace image toolchain mappedOwners ownerRange count sections sections.val (ids.map BootIdentity.provenance) seenInit input reader out := by
   generalize counter : iter.iter.slice.val.length - iter.iter.i = fuel
   induction fuel using Nat.strong_induction_on generalizing iter records with
   | h fuel ih =>
@@ -44057,10 +44367,12 @@ private theorem bootstrapIndexLoop (sections : Slice (U32 × Array U8 32#usize))
             | exact ⟨Sum.inl _, _, sectionAcceptsOfIndex true _ _ accepted, by assumption⟩
             | exact ⟨Sum.inr (Sum.inl _), _, sectionAcceptsOfIndex false _ _ accepted, by assumption⟩
           obtain ⟨r, seen, rOK, run⟩ := evidence
-          simpa only [Nat.sub_zero, List.drop_zero] using
+          obtain ⟨ids, rest, hread, hagree, htr⟩ :=
             bootstrapSectionLoop sections ⟨sections, 0⟩ input image toolchain bootstrap length reader value
               identities pad count ownersStart ownerBytes ownerRange mappedOwners afterRecords seen 0#usize
               s s₁ i i₁ i₂ i₃ i₄ s₂ s₃ s₄ s₅ s₆ val₃ identities.remaining s₇ s₈ s₉ reader.remaining out rOK run
+          exact ⟨ids, rest, by simpa only [Nat.sub_zero] using hread, by simpa only [List.drop_zero] using hagree,
+            seen, by simpa only [List.drop_zero] using htr⟩
 
 private theorem bootstrapIdentityWidth :
     parse.artifact.io.bootstrap.IDENTITY_WIDTH = .ok 37#usize := by
@@ -44253,8 +44565,8 @@ private theorem loadedIdentitiesAndPayload (w64 : System.Platform.numBits = 64)
         (((bytesOfU8List boot.val).drop (bootMagic.length + 32 + 4)).take (sections.val.length * 37)) =
         some (ids, rest) ∧ ids.map bootIdentityBytes = sections.val.map sectionIdentity ∧
       ∃ (owners : Slice U32) (rg : core.ops.range.Range Usize) (count : Usize)
-        (modules : parse.artifact.wire.Reader),
-        BootstrapRestoreTrace img toolchain owners rg count sections sections.val (ids.map BootIdentity.provenance) s modules s' ∧
+        (modules : parse.artifact.wire.Reader) (seenInit : Slice U64),
+        BootstrapRestoreTrace img toolchain owners rg count sections sections.val (ids.map BootIdentity.provenance) seenInit s modules s' ∧
           ∃ ownerRaw : Slice U8, count.val = ownersList.length ∧
             bytesOfU8List ownerRaw.val = ownersList.flatMap (fun p => le32 p.1 ++ le32 p.2) ∧
             ModuleCodec.remainingBytes modules = tail ∧ modules.remaining.val.length ≤ boot.val.length ∧
@@ -44346,7 +44658,7 @@ private theorem loadedIdentitiesAndPayload (w64 : System.Platform.numBits = 64)
           all_goals cases Result.ok_injective call
           all_goals
             rename_i run
-            obtain ⟨rows, rest, read, agrees, trace⟩ :=
+            obtain ⟨rows, rest, read, agrees, seenInit, trace⟩ :=
               bootstrapIndexLoop _ _ _ _ _ _ _ _ _ reader _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ s' (by exact ⟨rfl, rfl⟩) run
             refine ⟨rows, rest, read, agrees, _, _, _, _, trace, ?_⟩
             have payload := bootstrapSectionPayload wire afterAnchor (by assumption) (by assumption) (by assumption)
@@ -44747,7 +45059,7 @@ private theorem bootstrapModuleMatchesWriter {input out : parse.Input} {image : 
     art.hash = hash ∧ art.toolchain = toolchain ∧ art.provenance = provenance ∧
     ∃ (named : parse.Input) (ord : U32),
       parse.views.bootstrap.Input.restore_bootstrap_module input module art.name art.direct.deref = .ok (.Ok ord, named) ∧
-      BootstrapCopyTrace contents.2.2.2 named out ∧ BootstrapImageOwnerReads image owners ord contents.2.2.2 ∧
+      BootstrapCopyTrace image contents.2.2.2 seen seen' named out ∧ BootstrapImageOwnerReads image owners ord contents.2.2.2 ∧
         ModuleCodec.remainingBytes tail = suffix ∧
         BootstrapTablesLayout image bound art.rows encoded contents.2.1 contents.2.2.2 := by
   obtain ⟨nm, text, count, afterText, startDirect, startTables, parsedText, parsedWireText,
@@ -44796,7 +45108,7 @@ private structure BootstrapExpected (input : parse.Input) (idx : U32) (code : Na
   importsBound : original.direct.val.length < 2 ^ 32
 
 private structure BootstrapReplayedArtifact (image : flat.Image) (mapping : Slice U32) (old : parse.Input) (idx : U32)
-    (hash tc : Array U8 32#usize) (before after : parse.Input) (actual : parse.artifact.Installed) : Type where
+    (hash tc : Array U8 32#usize) (seenIn seenOut : Slice U64) (before after : parse.Input) (actual : parse.artifact.Installed) : Type where
   original : parse.artifact.Installed
   oldLookup : lookupArtifactMap old.views.artifacts idx = .ok (some original)
   spelling : strToUTF8? actual.name = strToUTF8? original.name
@@ -44812,39 +45124,39 @@ private structure BootstrapReplayedArtifact (image : flat.Image) (mapping : Slic
   named : parse.Input
   ordinal : U32
   register : parse.views.bootstrap.Input.restore_bootstrap_module before idx actual.name actual.direct.deref = .ok (.Ok ordinal, named)
-  copied : BootstrapCopyTrace contents.2.2.2 named after
+  copied : BootstrapCopyTrace image contents.2.2.2 seenIn seenOut named after
   ownerReads : BootstrapImageOwnerReads image mapping ordinal contents.2.2.2
 
 private inductive BootstrapRegistryReplay (old : parse.Input) (image : flat.Image) (tc : Array U8 32#usize)
     (mapping : Slice U32) (range : core.ops.range.Range Usize) (count : Usize)
     (sections : Slice (U32 × Array U8 32#usize)) :
-    List (U32 × Array U8 32#usize) → parse.Input → parse.Input → Prop
-  | done {input out : parse.Input} {idx : storage.packed.DenseIndex} {data : flat.Data}
+    List (U32 × Array U8 32#usize) → Slice U64 → Slice U64 → parse.Input → parse.Input → Prop
+  | done {seen : Slice U64} {input out : parse.Input} {idx : storage.packed.DenseIndex} {data : flat.Data}
       {owners : storage.packed.OwnerMap}
       (index : storage.packed.DenseIndex.new image flat.DECL_INDEX = .ok idx)
       (bytes : flat.Image.section image flat.BOOTSTRAP = .ok data)
       (made : storage.packed.OwnerMap.from_mapped idx data range count = .ok owners)
       (finalize : parse.views.bootstrap.Input.finish_bootstrap_declarations input owners = .ok out)
       (layout : parse.views.bootstrap.Input.bootstrap_layout_matches out sections = .ok true) :
-      BootstrapRegistryReplay old image tc mapping range count sections (List.nil : List (U32 × Array U8 32#usize)) input out
+      BootstrapRegistryReplay old image tc mapping range count sections (List.nil : List (U32 × Array U8 32#usize)) seen seen input out
   | next {items : List (U32 × Array U8 32#usize)} {idx : U32} {hash : Array U8 32#usize}
-      {input afterRows out : parse.Input} {actual : parse.artifact.Installed}
+      {seenIn seenMid seenOut : Slice U64} {input afterRows out : parse.Input} {actual : parse.artifact.Installed}
       {arts : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)}
-      (artifact : BootstrapReplayedArtifact image mapping old idx hash tc input afterRows actual)
+      (artifact : BootstrapReplayedArtifact image mapping old idx hash tc seenIn seenMid input afterRows actual)
       (stored : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
         U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
         PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord afterRows.views.artifacts idx actual = .ok arts)
-      (next : BootstrapRegistryReplay old image tc mapping range count sections items
+      (next : BootstrapRegistryReplay old image tc mapping range count sections items seenMid seenOut
         { afterRows with views := { afterRows.views with artifacts := arts } } out) :
-      BootstrapRegistryReplay old image tc mapping range count sections ((idx, hash) :: items) input out
+      BootstrapRegistryReplay old image tc mapping range count sections ((idx, hash) :: items) seenIn seenOut input out
 
 set_option maxHeartbeats 2000000 in
 private theorem bootstrapReplayOfTrace {old : parse.Input} {image : flat.Image} {tc : Array U8 32#usize}
     {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
     {sections : Slice (U32 × Array U8 32#usize)}
     {items : List (U32 × Array U8 32#usize)} {tags : List Nat}
-    {input out : parse.Input} {reader : parse.artifact.wire.Reader} {blocks : List (List UInt8)}
-    (trace : BootstrapRestoreTrace image tc mapping range count sections items tags input reader out)
+    {seenIn : Slice U64} {input out : parse.Input} {reader : parse.artifact.wire.Reader} {blocks : List (List UInt8)}
+    (trace : BootstrapRestoreTrace image tc mapping range count sections items tags seenIn input reader out)
     (sameLength : blocks.length = items.length)
     (corresponds : ∀ (i : Nat) (idx : U32) (hash : Array U8 32#usize) (code : Nat) (wire : List UInt8),
         items[i]? = some (idx, hash) → tags[i]? = some code → blocks[i]? = some wire →
@@ -44853,9 +45165,9 @@ private theorem bootstrapReplayOfTrace {old : parse.Input} {image : flat.Image} 
       ModuleCodec.remainingBytes reader = (bytesOfU8List data.val).drop (data.val.length - reader.remaining.val.length))
     (bytes : ModuleCodec.remainingBytes reader = blocks.flatten)
     (nameBound : ∀ n : Usize, flat.Image.records image flat.NAMES = .ok n → n.val = arenaLen old.env.names) :
-    BootstrapRegistryReplay old image tc mapping range count sections items input out := by
+    ∃ seenOut, BootstrapRegistryReplay old image tc mapping range count sections items seenIn seenOut input out := by
   induction trace generalizing blocks with
-  | finish index data made finalize layout ended => exact .done index data made finalize layout
+  | finish index data made finalize layout ended => exact ⟨_, .done index data made finalize layout⟩
   | @next rest tags idx digest input afterRows out reader tail seen seen' size size' provenance actual arts
       read stored more ih =>
     cases blocks with
@@ -44893,15 +45205,17 @@ private theorem bootstrapReplayOfTrace {old : parse.Input} {image : flat.Image} 
             encModule expected.text.toUTF8.toList (expected.original.direct.val.map (·.val))
               (bytesOfU8List expected.tbl.val) ++ ModuleCodec.remainingBytes tail := by rw [suffix]; exact inputBytes
         simpa only [bytesOfU8List, List.length_map, remainingLength] using bootstrapSuffixOfSuffix initial' same
-      refine .next (⟨expected.original, expected.read, text.trans expected.textEq.symm, importEq, hashEq, tcEq,
+      obtain ⟨seenOut, hrest⟩ := ih (by simpa only [List.length_cons, Nat.succ.injEq] using sameLength)
+        (fun i idx hash tag block left mid right =>
+          corresponds (i + 1) idx hash tag block (by simpa using left) (by simpa using mid) (by simpa using right))
+        anchorTail suffix
+      exact ⟨seenOut, .next (⟨expected.original, expected.read, text.trans expected.textEq.symm, importEq, hashEq, tcEq,
         provEq, expected.tbl, expected.contents, expected.tblRead, expected.parsed, tbl, named, ordinal, register, copied, ownerReads⟩)
-        stored (ih (by simpa only [List.length_cons, Nat.succ.injEq] using sameLength) ?_ anchorTail suffix)
-      intro i idx hash tag block left mid right
-      exact corresponds (i + 1) idx hash tag block (by simpa using left) (by simpa using mid) (by simpa using right)
+        stored hrest⟩
 
 private theorem bootstrapArtifactMatches {image : flat.Image} {old out before after : parse.Input} {mapping : Slice U32}
-    {idx : U32} {hash tc : Array U8 32#usize} {actual : parse.artifact.Installed} {art : Model.Installed}
-    (restored : BootstrapReplayedArtifact image mapping old idx hash tc before after actual)
+    {idx : U32} {hash tc : Array U8 32#usize} {seenIn seenOut : Slice U64} {actual : parse.artifact.Installed} {art : Model.Installed}
+    (restored : BootstrapReplayedArtifact image mapping old idx hash tc seenIn seenOut before after actual)
     (prior : InstalledArtifactMatches old restored.original art)
     (oldHash : restored.original.hash = hash) (tcEq : digestOfArray tc = digestOfArray restored.original.toolchain)
     (grow : ArenasExtend old out) (names : arenaLen out.env.names = arenaLen old.env.names)
@@ -45002,13 +45316,13 @@ private theorem restoreBootstrapCopyFields {s out : parse.Input} {nm display : U
     | exact ⟨cleared, rfl⟩
     | exact map_insert_undo_none _ _ _ _ cleared (by assumption)
 
-private theorem BootstrapCopyTrace.fields {s out : parse.Input} {rows : List BootRow}
-    (trace : BootstrapCopyTrace rows s out) :
+private theorem BootstrapCopyTrace.fields {image : flat.Image} {seenIn seenOut : Slice U64} {s out : parse.Input} {rows : List BootRow}
+    (trace : BootstrapCopyTrace image rows seenIn seenOut s out) :
     out = { s with views := { s.views with
       copies := out.views.copies, copy_of := out.views.copy_of, repeated := out.views.repeated } } := by
   induction trace with
   | nil => rfl
-  | push _ _ call rest ih =>
+  | push _ _ _ _ _ call rest ih =>
     have first := (restoreBootstrapCopyFields call).1
     rw [ih]
     conv_lhs => rw [first]
@@ -45157,7 +45471,8 @@ private theorem bootstrapRestoredArtifactsKept {before after : parse.Input} {idx
 private theorem BootstrapRegistryReplay.layout {old input out : parse.Input} {image : flat.Image} {tc : Array U8 32#usize}
     {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
     {sections : Slice (U32 × Array U8 32#usize)} {items : List (U32 × Array U8 32#usize)}
-    (replay : BootstrapRegistryReplay old image tc mapping range count sections items input out) :
+    {seenIn seenOut : Slice U64}
+    (replay : BootstrapRegistryReplay old image tc mapping range count sections items seenIn seenOut input out) :
     parse.views.bootstrap.Input.bootstrap_layout_matches out sections = .ok true := by
   induction replay with
   | done _ _ _ _ accepted => exact accepted
@@ -45178,12 +45493,13 @@ private abbrev BootstrapDigest := Array U8 32#usize
 private theorem BootstrapRegistryReplay.artifactReads {old input out : parse.Input} {image : flat.Image}
     {tc : BootstrapDigest} {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
     {sections : Slice (U32 × BootstrapDigest)} {items : List (U32 × BootstrapDigest)}
-    (replay : BootstrapRegistryReplay old image tc mapping range count sections items input out) :
+    {seenIn seenOut : Slice U64}
+    (replay : BootstrapRegistryReplay old image tc mapping range count sections items seenIn seenOut input out) :
     (∀ idx, idx ∉ items.map Prod.fst → lookupArtifactMap out.views.artifacts idx = lookupArtifactMap input.views.artifacts idx) ∧
     (∀ idx, idx ∈ items.map Prod.fst →
-      ∃ (hash : BootstrapDigest) (before after : parse.Input) (actual : parse.artifact.Installed),
+      ∃ (hash : BootstrapDigest) (sIn sOut : Slice U64) (before after : parse.Input) (actual : parse.artifact.Installed),
         (idx, hash) ∈ items ∧ lookupArtifactMap out.views.artifacts idx = .ok (some actual) ∧
-          Nonempty (BootstrapReplayedArtifact image mapping old idx hash tc before after actual)) ∧
+          Nonempty (BootstrapReplayedArtifact image mapping old idx hash tc sIn sOut before after actual)) ∧
     (input.views.artifacts.undo = none → out.views.artifacts.undo = none) := by
   induction replay with
   | done _ _ _ final _ =>
@@ -45194,7 +45510,7 @@ private theorem BootstrapRegistryReplay.artifactReads {old input out : parse.Inp
     · exact fun q mem => False.elim (List.not_mem_nil mem)
     · intro undo
       exact kept.symm ▸ undo
-  | @next rest idx digest input afterRows out actual written replayed stored next ih =>
+  | @next rest idx digest sIn sMid sOut input afterRows out actual written replayed stored next ih =>
     have oldTable : afterRows.views.artifacts = input.views.artifacts :=
       (congrArg (·.views.artifacts) replayed.copied.fields).trans (bootstrapRestoredArtifactsKept replayed.register)
     obtain ⟨untouched, located, clear⟩ := ih
@@ -45212,11 +45528,11 @@ private theorem BootstrapRegistryReplay.artifactReads {old input out : parse.Inp
       exact (untouched q later).trans ((routed q).trans (ite_eq_right ne))
     · intro q inside
       by_cases last : q ∈ rest.map Prod.fst
-      · obtain ⟨hash, b, a, art, key, read, proof⟩ := located q last
-        exact ⟨hash, b, a, art, List.mem_cons_of_mem _ key, read, proof⟩
+      · obtain ⟨hash, sA, sB, b, a, art, key, read, proof⟩ := located q last
+        exact ⟨hash, sA, sB, b, a, art, List.mem_cons_of_mem _ key, read, proof⟩
       · rw [List.map_cons, List.mem_cons, or_iff_left last] at inside
         subst q
-        exact ⟨digest, input, afterRows, actual, List.mem_cons_self,
+        exact ⟨digest, sIn, sMid, input, afterRows, actual, List.mem_cons_self,
           (untouched idx last).trans ((routed idx).trans (ite_eq_left rfl)), ⟨replayed⟩⟩
     · intro before
       apply clear
@@ -45787,7 +46103,8 @@ private theorem BootstrapRegistryView.register {k : Model.KM} {keys : List U32} 
 private theorem BootstrapRegistryReplay.views {old input out : parse.Input} {image : flat.Image} {k : Model.KM}
     {tc : BootstrapDigest} {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
     {sections : Slice (U32 × BootstrapDigest)} {items : List (U32 × BootstrapDigest)} {keys : List U32}
-    (replay : BootstrapRegistryReplay old image tc mapping range count sections items input out)
+    {seenIn seenOut : Slice U64}
+    (replay : BootstrapRegistryReplay old image tc mapping range count sections items seenIn seenOut input out)
     (model : ∀ idx actual, lookupArtifactMap old.views.artifacts idx = .ok (some actual) →
       ∃ art, k.artifactOf (UInt32.ofNat idx.val) = some art ∧ InstalledArtifactMatches old actual art)
     (inv : Model.KM.Inv k) (start : BootstrapRegistryView k input keys) :
@@ -45797,7 +46114,7 @@ private theorem BootstrapRegistryReplay.views {old input out : parse.Input} {ima
     have frame := finishBootstrapFrame finalized
     exact start.transfer (by rw [frame]) (by rw [frame]) (by rw [frame]) (by rw [frame]) (by rw [frame])
       (by rw [frame]) (by rw [frame]) (by rw [frame])
-  | @next rest idx digest input afterRows out actual written replayed stored next ih =>
+  | @next rest idx digest sIn sMid sOut input afterRows out actual written replayed stored next ih =>
     obtain ⟨art, found, fits⟩ := model idx replayed.original replayed.oldLookup
     have first := start.register inv replayed.register found
       (replayed.spelling.trans fits.1) (by rw [alloc.vec.Vec.deref, Slice.from_val, replayed.imports]; exact fits.2.2.2.2.1)
@@ -45852,7 +46169,7 @@ private theorem restoreBootstrapCopyBucket {s out : parse.Input} {nm display : U
     rw [Layered.Check.vec_push_val (by assumption)]
     exact List.mem_append_right _ List.mem_cons_self
 
-private structure BootstrapCopyInv (s : parse.Input) (rows : List BootRow) : Prop where
+private structure BootstrapCopyInv (image : flat.Image) (seen : Slice U64) (s : parse.Input) (rows : List BootRow) : Prop where
   total : ∀ h : U32, ∃ d, lookupModU32 s.views.copy_of h = .ok d
   route : ∀ h d : U32, lookupModU32 s.views.copy_of h = .ok (some d) →
     h ≠ d ∧ ∃ r ∈ rows, r.name = h.val ∧ r.display = d.val
@@ -45863,13 +46180,29 @@ private structure BootstrapCopyInv (s : parse.Input) (rows : List BootRow) : Pro
   copiesUndo : s.views.copies.undo = none
   routesUndo : s.views.copy_of.undo = none
   repeatedWF : BaseLenWF s.views.repeated
+  repeatedFlat : s.views.repeated.flat = none
   routesFlat : s.views.copy_of.flat = none
+  seenRow : ∀ r ∈ rows, ∀ h : U32, r.name = h.val →
+    ∃ (decls : Slice U32) (slot rec : U32),
+      image.u32s flat.DECL_INDEX = .ok decls ∧
+      Slice.index_usize decls (UScalar.cast .Usize h) = .ok slot ∧
+      slot.checked_sub 1#u32 = some rec ∧
+      parse.artifact.io.bootstrap.is_seen seen (UScalar.cast .Usize rec) = .ok true
+  candidate : ∀ r ∈ rows, ∀ h d : U32, r.name = h.val → r.display = d.val →
+    QuotientCandidate s d h
+  nonempty : ∀ d cs, lookupCopiesMap s.views.copies d = .ok (some cs) →
+    ∃ c ∈ cs.val, lookupModU32 s.views.copy_of c = .ok (some d)
+  repeatedMem : ∀ d cs, lookupCopiesMap s.views.copies d = .ok (some cs) →
+    ∃ idx : Nat, idx < s.views.repeated.len.val ∧
+      storage.Base.get U32.Insts.Leap_kernelStoragePageRecord s.views.repeated
+        ⟨BitVec.ofNat System.Platform.numBits idx⟩ = .ok (some d)
 
-private theorem BootstrapCopyInv.congr {s out : parse.Input} {rows : List BootRow}
-    (prior : BootstrapCopyInv s rows) (bucket : out.views.copies = s.views.copies)
+private theorem BootstrapCopyInv.congr {image : flat.Image} {seen : Slice U64} {s out : parse.Input} {rows : List BootRow}
+    (prior : BootstrapCopyInv image seen s rows) (bucket : out.views.copies = s.views.copies)
     (routes : out.views.copy_of = s.views.copy_of)
-    (repeated : out.views.repeated = s.views.repeated) : BootstrapCopyInv out rows := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, repeated.symm ▸ prior.repeatedWF, ?_⟩
+    (repeated : out.views.repeated = s.views.repeated) : BootstrapCopyInv image seen out rows := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, repeated.symm ▸ prior.repeatedWF,
+    repeated.symm ▸ prior.repeatedFlat, ?_, prior.seenRow, ?_, ?_, ?_⟩
   · simpa only [routes] using prior.total
   · simpa only [routes] using prior.route
   · simpa only [BootstrapBucketMember, routes, bucket] using prior.forced
@@ -45877,20 +46210,38 @@ private theorem BootstrapCopyInv.congr {s out : parse.Input} {rows : List BootRo
   · simpa only [bucket] using prior.copiesUndo
   · simpa only [routes] using prior.routesUndo
   · simpa only [routes] using prior.routesFlat
+  · simpa only [QuotientCandidate, BootstrapBucketMember, bucket] using prior.candidate
+  · simpa only [bucket, routes] using prior.nonempty
+  · simpa only [bucket, repeated] using prior.repeatedMem
 
-private theorem BootstrapCopyInv.push {s out : parse.Input} {rows : List BootRow} {r : BootRow}
-    {nm display : U32} {seen : Bool} (prior : BootstrapCopyInv s rows)
+private theorem BootstrapCopyInv.push {image : flat.Image} {seenIn seenMid : Slice U64}
+    {s out : parse.Input} {rows : List BootRow} {r : BootRow}
+    {nm display : U32} {seen : Bool} (prior : BootstrapCopyInv image seenIn s rows)
+    (seenMono : ∀ rec, parse.artifact.io.bootstrap.is_seen seenIn rec = .ok true →
+      parse.artifact.io.bootstrap.is_seen seenMid rec = .ok true)
+    (seenHit : ∃ (decls : Slice U32) (slot rec : U32),
+      image.u32s flat.DECL_INDEX = .ok decls ∧
+      Slice.index_usize decls (UScalar.cast .Usize nm) = .ok slot ∧
+      slot.checked_sub 1#u32 = some rec ∧
+      parse.artifact.io.bootstrap.is_seen seenMid (UScalar.cast .Usize rec) = .ok true)
+    (seenDisp : ∀ (decls : Slice U32) (slot rec : U32),
+      image.u32s flat.DECL_INDEX = .ok decls →
+      Slice.index_usize decls (UScalar.cast .Usize display) = .ok slot →
+      slot.checked_sub 1#u32 = some rec →
+      parse.artifact.io.bootstrap.is_seen seenMid (UScalar.cast .Usize rec) = .ok true →
+      seen = true)
     (call : parse.views.bootstrap.Input.restore_bootstrap_copy s nm display seen = .ok out)
     (fresh : r.name ∉ rows.map BootRow.name) (atName : r.name = nm.val) (atDisplay : r.display = display.val) :
-    BootstrapCopyInv out (r :: rows) := by
+    BootstrapCopyInv image seenMid out (r :: rows) := by
   have rule := restoreBootstrapCopyRoute call
-  obtain ⟨bucketGrow, bucketRead, noUndo, _, _⟩ := restoreBootstrapCopyBucketFrame call
+  obtain ⟨bucketGrow, bucketRead, noUndo, candNew, candOld, _⟩ := restoreBootstrapCopyBucketFrame call
+  obtain ⟨repWF', repExt, repFlatNone, _, repCopies⟩ := restoreBootstrapCopyRepeatedSpec call prior.repeatedWF
   have oldOther {p : BootRow} (hp : p ∈ rows) {h : U32} (hh : p.name = h.val) : h ≠ nm := by
     rintro rfl
     exact fresh (List.mem_map.mpr ⟨p, hp, hh.trans atName.symm⟩)
   have ⟨routesUndo', routesFlat'⟩ := (restoreBootstrapCopyFields call).2 prior.routesUndo
   refine ⟨?_, ?_, ?_, ?_, noUndo prior.copiesUndo, routesUndo',
-    restoreBootstrapCopyRepeated call prior.repeatedWF, routesFlat'.trans prior.routesFlat⟩
+    repWF', repFlatNone prior.repeatedFlat, routesFlat'.trans prior.routesFlat, ?_, ?_, ?_, ?_⟩
   · intro h
     rw [rule]
     split
@@ -45932,22 +46283,58 @@ private theorem BootstrapCopyInv.push {s out : parse.Input} {rows : List BootRow
         · exact .inl eq
         · exact .inr (by rw [rule, ite_eq_left ⟨eq, rfl⟩])
       · exact .inl hd
+  · intro p present h hpName
+    rcases List.mem_cons.mp present with rfl | earlier
+    · have hEq : h = nm := UScalar.eq_of_val_eq (hpName.symm.trans atName)
+      subst h
+      exact seenHit
+    · obtain ⟨decls, slot, rec, hd, hi, hs, hseen⟩ := prior.seenRow p earlier h hpName
+      exact ⟨decls, slot, rec, hd, hi, hs, seenMono _ hseen⟩
+  · intro p present h d named shown
+    rcases List.mem_cons.mp present with rfl | earlier
+    · have hEq : h = nm := UScalar.eq_of_val_eq (named.symm.trans atName)
+      have dEq : d = display := UScalar.eq_of_val_eq (shown.symm.trans atDisplay)
+      subst h
+      subst d
+      exact candNew
+    · refine candOld d h (prior.candidate p earlier h d named shown) ?_
+      rintro rfl rfl
+      obtain ⟨decls, slot, rec, hd, hi, hs, hseen⟩ := prior.seenRow p earlier d named
+      exact .inl (seenDisp decls slot rec hd hi hs (seenMono _ hseen))
+  · intro d cs hget
+    rcases repCopies d cs hget with hOld | ⟨rfl, ⟨cs0, hOld0, hsub⟩ | ⟨hne, hnmMem, _⟩⟩
+    · obtain ⟨c, hcMem, hcRoute⟩ := prior.nonempty d cs hOld
+      obtain ⟨_, u, huMem, huName, _⟩ := prior.route c d hcRoute
+      exact ⟨c, hcMem, by rw [rule, ite_eq_right (fun test => oldOther huMem huName test.2)]; exact hcRoute⟩
+    · obtain ⟨c, hc0, hcRoute⟩ := prior.nonempty display cs0 hOld0
+      obtain ⟨_, u, huMem, huName, _⟩ := prior.route c display hcRoute
+      exact ⟨c, hsub c hc0, by rw [rule, ite_eq_right (fun test => oldOther huMem huName test.2)]; exact hcRoute⟩
+    · exact ⟨nm, hnmMem, by rw [rule, ite_eq_left ⟨hne, rfl⟩]⟩
+  · intro d cs hget
+    rcases repCopies d cs hget with hOld | ⟨rfl, ⟨cs0, hOld0, _⟩ | ⟨_, _, hrepNew⟩⟩
+    · obtain ⟨idx, hlt, hgetR⟩ := prior.repeatedMem d cs hOld
+      exact ⟨idx, Nat.lt_of_lt_of_le hlt repExt.2.2.1, repExt.get_some hgetR⟩
+    · obtain ⟨idx, hlt, hgetR⟩ := prior.repeatedMem display cs0 hOld0
+      exact ⟨idx, Nat.lt_of_lt_of_le hlt repExt.2.2.1, repExt.get_some hgetR⟩
+    · exact hrepNew
 
-private theorem BootstrapCopyTrace.replay {s out : parse.Input} {now done : List BootRow}
-    (trace : BootstrapCopyTrace now s out) (prior : BootstrapCopyInv s done)
+private theorem BootstrapCopyTrace.replay {image : flat.Image} {seenIn seenOut : Slice U64}
+    {s out : parse.Input} {now done : List BootRow}
+    (trace : BootstrapCopyTrace image now seenIn seenOut s out) (prior : BootstrapCopyInv image seenIn s done)
     (fresh : ((now.reverse ++ done).map BootRow.name).Nodup) :
-    BootstrapCopyInv out (now.reverse ++ done) := by
+    BootstrapCopyInv image seenOut out (now.reverse ++ done) := by
   induction trace generalizing done with
   | nil => exact prior
-  | @push r rs s mid out nm disp seen atName atDisplay call rest ih =>
+  | @push r rs sIn sMid sOut s mid out nm disp seen atName atDisplay seenMono seenHit seenDisp call rest ih =>
     rw [List.reverse_cons, List.append_assoc, List.singleton_append] at fresh ⊢
     have noRepeat : r.name ∉ done.map BootRow.name := by
       have nd : ((r :: done).map BootRow.name).Nodup := by
         exact List.Nodup.of_append_right (by simpa only [List.map_append] using fresh)
       exact (List.nodup_cons.mp nd).1
-    exact ih (prior.push call noRepeat atName atDisplay) fresh
+    exact ih (prior.push seenMono seenHit seenDisp call noRepeat atName atDisplay) fresh
 
-private theorem BootstrapCopyInv.committed {s : parse.Input} {rows : List BootRow} (replayed : BootstrapCopyInv s rows)
+private theorem BootstrapCopyInv.committed {image : flat.Image} {seen : Slice U64}
+    {s : parse.Input} {rows : List BootRow} (replayed : BootstrapCopyInv image seen s rows)
     (unique : (rows.map BootRow.name).Nodup) {r : BootRow} (mem : r ∈ rows)
     {h d : U32} (hname : r.name = h.val) (hdisp : r.display = d.val) :
     ∃ o, lookupModU32 s.views.copy_of h = .ok o ∧ o.getD h = d := by
@@ -46015,8 +46402,8 @@ private theorem bootstrapSourceNodup {old : parse.Input} {sections : Slice (U32 
   exact Fin.ext (bootstrapSourceNamesUnique source idxMem idxMem read read _ _ hi hj equal).2
 
 private theorem BootstrapReplayedArtifact.sourceRows {image : flat.Image} {mapping : Slice U32} {old before after : parse.Input}
-    {idx : U32} {hash tc : BootstrapDigest} {actual : parse.artifact.Installed}
-    (seen : BootstrapReplayedArtifact image mapping old idx hash tc before after actual) :
+    {idx : U32} {hash tc : BootstrapDigest} {seenIn seenOut : Slice U64} {actual : parse.artifact.Installed}
+    (seen : BootstrapReplayedArtifact image mapping old idx hash tc seenIn seenOut before after actual) :
     BootstrapSourceRows old idx seen.contents.2.2.2 :=
   ⟨seen.original, seen.tbl, seen.contents.1, seen.contents.2.1, seen.contents.2.2.1,
     seen.oldLookup, seen.oldTbl, seen.parsed⟩
@@ -46027,20 +46414,20 @@ private def BootstrapRowsAcross (old : parse.Input) (keys : List U32) (rows : Li
 private theorem BootstrapRegistryReplay.copies {old input out : parse.Input} {image : flat.Image}
     {tc : BootstrapDigest} {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
     {sections : Slice (U32 × BootstrapDigest)} {items : List (U32 × BootstrapDigest)}
-    {keys : List U32} {rows : List BootRow}
-    (replay : BootstrapRegistryReplay old image tc mapping range count sections items input out)
+    {seenIn seenOut : Slice U64} {keys : List U32} {rows : List BootRow}
+    (replay : BootstrapRegistryReplay old image tc mapping range count sections items seenIn seenOut input out)
     (source : BootstrapViewsOK old sections)
     (uniqueKeys : (items.map Prod.fst ++ keys).Nodup)
     (inside : items.map Prod.fst ++ keys ⊆ sections.val.map Prod.fst)
-    (prior : BootstrapCopyInv input rows) (norepeat : (rows.map BootRow.name).Nodup)
+    (prior : BootstrapCopyInv image seenIn input rows) (norepeat : (rows.map BootRow.name).Nodup)
     (across : BootstrapRowsAcross old keys rows) :
-    ∃ all, BootstrapCopyInv out all ∧ (all.map BootRow.name).Nodup ∧
+    ∃ all, BootstrapCopyInv image seenOut out all ∧ (all.map BootRow.name).Nodup ∧
       BootstrapRowsAcross old ((items.map Prod.fst).reverse ++ keys) all := by
   induction replay generalizing keys rows with
   | done _ _ _ final _ =>
     have frame := finishBootstrapFrame final
     exact ⟨rows, prior.congr (by rw [frame]) (by rw [frame]) (by rw [frame]), norepeat, across⟩
-  | @next rest idx digest input afterRows out actual written replayed stored next ih =>
+  | @next rest idx digest sIn sMid sOut input afterRows out actual written replayed stored next ih =>
     let now := replayed.contents.2.2.2
     have readNow : BootstrapSourceRows old idx now := replayed.sourceRows
     have origin : idx ∈ sections.val.map Prod.fst := inside (List.mem_cons_self (a := idx))
@@ -46062,12 +46449,12 @@ private theorem BootstrapRegistryReplay.copies {old input out : parse.Input} {im
     obtain ⟨named, nameRead, add, shape⟩ := restoreBootstrapRegistration replayed.register
     have ⟨_, _, _, _, rename⟩ := bootstrapNativeCalls nameRead
     have reg := bootstrapAddModuleFrame add
-    have beginning : BootstrapCopyInv replayed.named rows := prior.congr
+    have beginning : BootstrapCopyInv image sIn replayed.named rows := prior.congr
       ((congrArg (·.copies) reg).trans (congrArg (·.views.copies) rename))
       ((congrArg (·.copy_of) reg).trans (congrArg (·.views.copy_of) rename))
       ((congrArg (·.repeated) reg).trans (congrArg (·.views.repeated) rename))
     have extended := replayed.copied.replay beginning nd
-    have outInv : BootstrapCopyInv { afterRows with views := {afterRows.views with artifacts := written} } (now.reverse ++ rows) :=
+    have outInv : BootstrapCopyInv image sMid { afterRows with views := {afterRows.views with artifacts := written} } (now.reverse ++ rows) :=
       extended.congr rfl rfl rfl
     have nextNd : (rest.map Prod.fst ++ idx :: keys).Nodup :=
       (List.perm_middle (a := idx) (l₁ := rest.map Prod.fst) (l₂ := keys)).nodup_iff.mpr uniqueKeys
@@ -46132,9 +46519,10 @@ private theorem bootstrapAllRowsCover {old : parse.Input} {sections : Slice (U32
   exact (rowSource _).mpr ⟨(sections.val[ord]'bound).1, List.mem_map_of_mem (List.getElem_mem bound),
     rows, ⟨art, tbl, ns, ls, ts, artRead, rawRead, decoded⟩, List.getElem_mem hi⟩
 
-private theorem bootstrapDisplayReplay {old out : parse.Input} {k : Model.KM} {g : RepGhost}
+private theorem bootstrapDisplayReplay {image : flat.Image} {seen : Slice U64}
+    {old out : parse.Input} {k : Model.KM} {g : RepGhost}
     {keys : List U32} {all : List BootRow} (oldViews : RepViews old k g.rows)
-    (routing : BootstrapCopyInv out all) (rowSource : BootstrapRowsAcross old keys all)
+    (routing : BootstrapCopyInv image seen out all) (rowSource : BootstrapRowsAcross old keys all)
     (grow : ArenasExtend old out) (sameNames : arenaLen out.env.names = arenaLen old.env.names) :
     (∀ c disp, lookupModU32 out.views.copy_of c = .ok (some disp) →
       c.val < arenaLen out.env.names ∧ disp.val < arenaLen out.env.names ∧
@@ -46180,9 +46568,27 @@ private theorem bootstrapDisplayReplay {old out : parse.Input} {k : Model.KM} {g
     obtain ⟨_, _, _, nm, _, denOld, _⟩ := oldViews.displayRouting.1 c disp old
     exact oldViews.eqCopyInstalled c disp old ((denOld.mono grow).functional den ▸ denOld)
 
-private theorem bootstrapQuotientDisplay {old out : parse.Input} {k : Model.KM} {g : RepGhost}
+private def nameHasNoNum : Model.Name → Prop
+  | .anonymous => True
+  | .str p _ => nameHasNoNum p
+  | .num _ _ => False
+
+private theorem viewNamePlacement_eq_of_noNum {d a : Model.Name}
+    (hp : ViewNamePlacement d a) (hno : nameHasNoNum a) : d = a := by
+  induction hp with
+  | same _ => rfl
+  | copy _ _ => cases hno
+  | str p s ih => exact congrArg (fun x => Model.Name.str x s) (ih hno)
+  | num _ _ => cases hno
+
+private theorem quotName_noNum (qk : Model.QuotKind) : nameHasNoNum (Model.quotName qk) := by
+  cases qk <;> trivial
+
+private theorem bootstrapQuotientDisplay {image : flat.Image} {seen : Slice U64}
+    {old out : parse.Input} {k : Model.KM} {g : RepGhost}
     {keys : List U32} {all : List BootRow} (oldViews : RepViews old k g.rows)
-    (routing : BootstrapCopyInv out all) (rowSource : BootstrapRowsAcross old keys all)
+    (oldKeys : NameKeysOK old.env)
+    (routing : BootstrapCopyInv image seen out all) (rowSource : BootstrapRowsAcross old keys all)
     (grow : ArenasExtend old out) (back : ArenasExtend out old)
     (covers : ∀ n d, g.rows n = some d → ∃ r ∈ all, r.name = n.val) :
     ∀ h raw r qk fam eqName, g.rows h = some raw → DenotesRow out raw r →
@@ -46191,11 +46597,33 @@ private theorem bootstrapQuotientDisplay {old out : parse.Input} {k : Model.KM} 
         ∃ disp cs, DenotesName out disp (Model.quotName qk) ∧
           lookupCopiesMap out.views.copies disp = .ok (some cs) ∧ h ∈ cs.val := by
   intro h raw model qk fam eqName atRow denotes qkind other
+  have exactCase (observed : DenotesName old h (Model.quotName qk)) :
+      (DenotesName out h (Model.quotName qk) ∧ ∀ cs, lookupCopiesMap out.views.copies h ≠ .ok (some cs)) ∨
+        ∃ disp cs, DenotesName out disp (Model.quotName qk) ∧
+          lookupCopiesMap out.views.copies disp = .ok (some cs) ∧ h ∈ cs.val := by
+    obtain ⟨b, found, bh⟩ := covers h raw atRow
+    obtain ⟨idx, _, group, src, rowMem⟩ := (rowSource b).mp found
+    obtain ⟨h', d', atName, atDisplay, _, givesRoute⟩ := bootstrapSourceDisplay oldViews src rowMem
+    have keyEq : h' = h := UScalar.eq_of_val_eq (atName.symm.trans bh)
+    subst h'
+    have hdEq : d' = h := by
+      by_contra hne
+      have hcoOld := bootstrapNontrivialRoute givesRoute (Ne.symm hne)
+      obtain ⟨_, _, cn, dn, hcn, hdn, hvp⟩ := oldViews.displayRouting.1 h d' hcoOld
+      have hcnEq : cn = Model.quotName qk := hcn.functional observed
+      subst hcnEq
+      have hdnEq : dn = Model.quotName qk := viewNamePlacement_eq_of_noNum hvp (quotName_noNum qk)
+      subst hdnEq
+      exact hne (DenotesName.inj oldKeys hdn observed)
+    subst hdEq
+    rcases routing.candidate b found h h bh atDisplay with ⟨_, hnone⟩ | ⟨cs, hget, hmem⟩
+    · exact .inl ⟨observed.mono grow, hnone⟩
+    · exact .inr ⟨h, cs, observed.mono grow, hget, hmem⟩
   rcases oldViews.quotientDisplay h raw model qk fam eqName atRow (denotes.mono back) qkind other with
     ⟨observed, _⟩ | ⟨disp, cs, display, bucket, member⟩
-  · exact .inl ⟨observed.mono grow, by sorry⟩
+  · exact exactCase observed
   · by_cases eq : h = disp
-    · exact .inl ⟨eq.symm ▸ display.mono grow, by sorry⟩
+    · exact exactCase (eq.symm ▸ display)
     · have route := (oldViews.displayRouting.2.2.2 disp cs bucket h member).2.resolve_left eq
       obtain ⟨b, found, bh⟩ := covers h raw atRow
       obtain ⟨idx, _, group, src, rowMem⟩ := (rowSource b).mp found
@@ -46271,14 +46699,15 @@ private theorem BootstrapInactive.kept {s out : parse.Input} (prior : BootstrapI
 private theorem BootstrapRegistryReplay.inactive {old input out : parse.Input} {image : flat.Image}
     {tc : BootstrapDigest} {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
     {sections : Slice (U32 × BootstrapDigest)} {items : List (U32 × BootstrapDigest)}
-    (replay : BootstrapRegistryReplay old image tc mapping range count sections items input out)
+    {seenIn seenOut : Slice U64}
+    (replay : BootstrapRegistryReplay old image tc mapping range count sections items seenIn seenOut input out)
     (initial : BootstrapInactive input) : BootstrapInactive out := by
   induction replay with
   | done _ _ _ final _ =>
     have frame := finishBootstrapFrame final
     exact initial.kept (by rw [frame]) (by rw [frame]) (by rw [frame])
       (by rw [frame]) (by rw [frame]) (by rw [frame])
-  | @next rest idx digest input afterRows out actual written replayed stored next ih =>
+  | @next rest idx digest sIn sMid sOut input afterRows out actual written replayed stored next ih =>
     obtain ⟨named, namedCall, added, shape⟩ := restoreBootstrapRegistration replayed.register
     have ⟨_, _, _, _, rename⟩ := bootstrapNativeCalls namedCall
     have frame := bootstrapAddModuleFrame added
@@ -46311,16 +46740,16 @@ private theorem bootstrapStrMapEmpty {K V : Type} [DecidableEq K]
   rw [hashmap_get _ _ _ (B := borrow) (f := f) borrowOk _ law]
   simp [empty.1, empty.2, core.option.Option.is_none, KernelModel.FiniteMap.search]
 
-private structure BootstrapSeedRegistry (k : Model.KM) (s : parse.Input) : Prop where
+private structure BootstrapSeedRegistry (image : flat.Image) (seen : Slice U64) (k : Model.KM) (s : parse.Input) : Prop where
   registry : BootstrapRegistryView k s (List.nil : List U32)
-  copies : BootstrapCopyInv s (List.nil : List BootRow)
+  copies : BootstrapCopyInv image seen s (List.nil : List BootRow)
   inactive : BootstrapInactive s
   blank : ∀ idx, lookupArtifactMap s.views.artifacts idx = .ok none
   artifactUndo : s.views.artifacts.undo = none
 
-private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
+private theorem bootstrapSeedRegistry {image : flat.Image} {seen : Slice U64} {k : Model.KM} {s : parse.Input}
     (fresh : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok s.views) :
-    BootstrapSeedRegistry k s := by
+    BootstrapSeedRegistry image seen k s := by
   have mask := Layered.Session.views_default_partial fresh
   obtain ⟨current, localEmpty, mintedEmpty, copy, copyUndo, route, routeUndo, _⟩ := Layered.Session.views_default_idle fresh
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at fresh
@@ -46412,14 +46841,30 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
   have repeatedWF : BaseLenWF s.views.repeated := by
     rw [shape]
     exact BaseLenWF.default repeatedMade
-  have copyState : BootstrapCopyInv s (List.nil : List BootRow) := by
-    refine ⟨fun h => ⟨none, route.get h⟩, ?_, by simp, ?_, copyUndo, routeUndo, repeatedWF, route.1⟩
+  have repeatedFlat : s.views.repeated.flat = none := by
+    rw [shape]
+    unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at repeatedMade
+    cases Result.ok_injective repeatedMade
+    rfl
+  have copyState : BootstrapCopyInv image seen s (List.nil : List BootRow) := by
+    refine ⟨fun h => ⟨none, route.get h⟩, ?_, by simp, ?_, copyUndo, routeUndo, repeatedWF, repeatedFlat, route.1,
+      by simp, by simp, ?_, ?_⟩
     · intro h d hd
       have empty := route.get h
       change lookupModU32 s.views.copy_of h = _ at empty
       rw [empty] at hd
       cases Result.ok_injective hd
     · rintro d h ⟨b, found, _⟩
+      have empty := copy.get d
+      change lookupCopiesMap s.views.copies d = _ at empty
+      rw [empty] at found
+      cases Result.ok_injective found
+    · intro d cs found
+      have empty := copy.get d
+      change lookupCopiesMap s.views.copies d = _ at empty
+      rw [empty] at found
+      cases Result.ok_injective found
+    · intro d cs found
       have empty := copy.get d
       change lookupCopiesMap s.views.copies d = _ at empty
       rw [empty] at found
@@ -46712,8 +47157,8 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
     (image : ImageEncodesInput img s₀ (bytesOfU8List reg.val))
     (dec : parse.artifact.io.bootstrap.decode_bootstrap_registry s img secsL tcL = .ok (.Ok (), s')) :
     secsL = secsW ∧ digestOfArray tcL = digestOfArray tcW ∧ BootstrapCoreKept s s' ∧
-      ∃ (owners : Slice U32) (rg : core.ops.range.Range Usize) (count : Usize),
-        BootstrapRegistryReplay s₀ img tcL owners rg count secsL secsL.val s s' ∧
+      ∃ (owners : Slice U32) (rg : core.ops.range.Range Usize) (count : Usize) (seenInit seenOut : Slice U64),
+        BootstrapRegistryReplay s₀ img tcL owners rg count secsL secsL.val seenInit seenOut s s' ∧
         ∃ (boot rawOwners : Slice U8), flat.Image.bootstrap img = .ok boot ∧
           core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice U8) boot rg = .ok rawOwners ∧
           bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket U8.Insts.BytemuckPodPod)
@@ -46752,7 +47197,7 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
     rw [wire]
     exact layout
   have pairBound : pairs.length < 2 ^ 32 := by simpa only [pairs, List.length_map] using ownerFits
-  obtain ⟨loaderIds, rest, idsRead, idsAgree, owners, rg, ownerCount, reader, trace,
+  obtain ⟨loaderIds, rest, idsRead, idsAgree, owners, rg, ownerCount, reader, seenInit, trace,
     rawOwners, ownerLen, rawBytes, modulesRead, modulesFits, ownerSlice, ownerCast⟩ :=
     loadedIdentitiesAndPayload w64 bootRead (count ▸ fits) format prefixLen pairBound dec
   have idBytes : (((bytesOfU8List boot.val).drop (bootMagic.length + 32 + 4)).take (secsL.val.length * 37)) =
@@ -46793,7 +47238,7 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
     rw [seen, WP.spec_ok] at nameCount
     rwa [show flat.NAMES.val = NAMES from by simp [flat.NAMES, NAMES], sectionAgree.countNames] at nameCount
   have sameModules : modules.length = secsL.val.length := moduleLen.trans sectionsCount.symm
-  have replay : BootstrapRegistryReplay s₀ img tcL owners rg ownerCount secsL secsL.val s s' := by
+  have replayEx : ∃ seenOut, BootstrapRegistryReplay s₀ img tcL owners rg ownerCount secsL secsL.val seenInit seenOut s s' := by
     apply bootstrapReplayOfTrace trace sameModules _ anchor modulesRead bound
     intro i idx hash code item atSection tag atItem
     rw [sameSections] at atSection
@@ -46810,7 +47255,8 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
       Option.some.inj (atItem.symm.trans atModule)
     exact ⟨⟨inst, text, tbl, (ns, ls, ts, rs), by change lookupArtifactInMap s₀.views.artifacts _ = _; simpa only [atKey] using read,
       by simpa only [displayView, strToUTF8?, List.map_toArray] using rawText, oldTbl, decode, tagEq, wireEq, textBound, importsBound⟩⟩
-  refine ⟨sameSections, sameToolchain, trace.core, owners, rg, ownerCount, replay,
+  obtain ⟨seenOut, replay⟩ := replayEx
+  refine ⟨sameSections, sameToolchain, trace.core, owners, rg, ownerCount, seenInit, seenOut, replay,
     boot, rawOwners, bootRead, ownerSlice, ownerCast, ?_⟩
   have length := congrArg List.length rawBytes
   rw [flatMap_pair_length, ← ownerLen] at length
@@ -47337,7 +47783,8 @@ private theorem BootstrapRegistryReplay.ownerTable
     {old input out : parse.Input} {image : flat.Image} {tc : BootstrapDigest}
     {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
     {sections : Slice (U32 × BootstrapDigest)} {items : List (U32 × BootstrapDigest)}
-    (replay : BootstrapRegistryReplay old image tc mapping range count sections items input out) :
+    {seenIn seenOut : Slice U64}
+    (replay : BootstrapRegistryReplay old image tc mapping range count sections items seenIn seenOut input out) :
     ∃ (di : storage.packed.DenseIndex) (data : flat.Data),
       storage.packed.DenseIndex.new image flat.DECL_INDEX = .ok di ∧
       flat.Image.section image flat.BOOTSTRAP = .ok data ∧
@@ -47350,8 +47797,8 @@ private theorem BootstrapRegistryReplay.ownerTable
 
 private theorem BootstrapReplayedArtifact.moduleRead
     {image : flat.Image} {mapping : Slice U32} {old before after : parse.Input}
-    {idx : U32} {hash tc : BootstrapDigest} {actual : parse.artifact.Installed}
-    (entry : BootstrapReplayedArtifact image mapping old idx hash tc before after actual) :
+    {idx : U32} {hash tc : BootstrapDigest} {seenIn seenOut : Slice U64} {actual : parse.artifact.Installed}
+    (entry : BootstrapReplayedArtifact image mapping old idx hash tc seenIn seenOut before after actual) :
     ∀ q, lookupModU32 after.views.modules q =
       if q = idx then .ok (some entry.ordinal) else lookupModU32 before.views.modules q := by
   obtain ⟨named, call, added, _⟩ := restoreBootstrapRegistration entry.register
@@ -47369,19 +47816,20 @@ private theorem BootstrapRegistryReplay.moduleReads
     {old input out : parse.Input} {image : flat.Image} {tc : BootstrapDigest}
     {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
     {sections : Slice (U32 × BootstrapDigest)} {items : List (U32 × BootstrapDigest)}
-    (replay : BootstrapRegistryReplay old image tc mapping range count sections items input out) :
+    {seenIn seenOut : Slice U64}
+    (replay : BootstrapRegistryReplay old image tc mapping range count sections items seenIn seenOut input out) :
     (∀ i, i ∉ items.map Prod.fst →
       lookupModU32 out.views.modules i = lookupModU32 input.views.modules i) ∧
     (∀ i, i ∈ items.map Prod.fst →
-      ∃ (digest : BootstrapDigest) (b a : parse.Input) (art : parse.artifact.Installed)
-        (step : BootstrapReplayedArtifact image mapping old i digest tc b a art),
+      ∃ (digest : BootstrapDigest) (sA sB : Slice U64) (b a : parse.Input) (art : parse.artifact.Installed)
+        (step : BootstrapReplayedArtifact image mapping old i digest tc sA sB b a art),
         lookupModU32 out.views.modules i = .ok (some step.ordinal)) := by
   induction replay with
   | done _ _ _ finish _ =>
     refine ⟨?_, fun _ mem => (List.not_mem_nil mem).elim⟩
     intro i _
     rw [finishBootstrapFrame finish]
-  | @next rest idx digest input afterRows out actual written replayed stored next ih =>
+  | @next rest idx digest sIn sMid sOut input afterRows out actual written replayed stored next ih =>
     obtain ⟨miss, hit⟩ := ih
     refine ⟨?_, ?_⟩
     · intro i absent
@@ -47394,15 +47842,15 @@ private theorem BootstrapRegistryReplay.moduleReads
       · exact hit i later
       · rw [List.map_cons, List.mem_cons, or_iff_left later] at present
         subst i
-        refine ⟨_, _, _, _, replayed, ?_⟩
+        refine ⟨_, _, _, _, _, _, replayed, ?_⟩
         rw [miss idx later]
         exact (replayed.moduleRead idx).trans (ite_eq_left rfl)
 
 private theorem BootstrapRegistryReplay.ownerRead
     {old input out : parse.Input} {image : flat.Image} {tc : BootstrapDigest}
     {mapping : Slice U32} {range : core.ops.range.Range Usize} {count : Usize}
-    {sections : Slice (U32 × BootstrapDigest)} {k : Model.KM} {g : RepGhost}
-    (replay : BootstrapRegistryReplay old image tc mapping range count sections sections.val input out)
+    {sections : Slice (U32 × BootstrapDigest)} {seenIn seenOut : Slice U64} {k : Model.KM} {g : RepGhost}
+    (replay : BootstrapRegistryReplay old image tc mapping range count sections sections.val seenIn seenOut input out)
     (source : BootstrapViewsOK old sections) (rep : RepViews old k g.rows) (envRows : EnvRows old.env g.rows)
     (inv : Model.KM.Inv k) (back : ArenasExtend out old)
     (readOwner : ∀ (ord : U32) (rows : List BootRow), BootstrapImageOwnerReads image mapping ord rows →
@@ -47417,7 +47865,7 @@ private theorem BootstrapRegistryReplay.ownerRead
     source.ownersComplete h raw ((envRows.map h).trans (congrArg Result.ok row))
   let idx := (sections.val[i]'hi).1
   have inside : idx ∈ sections.val.map Prod.fst := List.mem_map.mpr ⟨_, List.getElem_mem hi, rfl⟩
-  obtain ⟨_, _, _, _, step, ord⟩ := replay.moduleReads.2 idx inside
+  obtain ⟨_, _, _, _, _, _, step, ord⟩ := replay.moduleReads.2 idx inside
   change lookupArtifactMap old.views.artifacts idx = _ at oldRead
   cases Option.some.inj (Result.ok_injective (step.oldLookup.symm.trans oldRead))
   cases Result.ok_injective (step.oldTbl.symm.trans oldBytes)
@@ -47475,12 +47923,13 @@ set_option maxHeartbeats 1500000 in
 private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64) {old out : parse.Input} {k : Model.KM} {g : RepGhost}
     {image : flat.Image} {tc : BootstrapDigest} {mapping : Slice U32}
     {range : core.ops.range.Range Usize} {count : Usize} {bootInput : parse.Input}
-    {secs : Slice (U32 × BootstrapDigest)} {all : List BootRow} {root : Bool}
-    (replay : BootstrapRegistryReplay old image tc mapping range count secs secs.val bootInput out)
+    {secs : Slice (U32 × BootstrapDigest)} {seenIn seenOut : Slice U64} {all : List BootRow} {root : Bool}
+    (replay : BootstrapRegistryReplay old image tc mapping range count secs secs.val seenIn seenOut bootInput out)
     (registry : BootstrapRegistryView k out ((secs.val.map Prod.fst).reverse))
-    (copies : BootstrapCopyInv out all) (unique : (all.map BootRow.name).Nodup)
+    (copies : BootstrapCopyInv image seenOut out all) (unique : (all.map BootRow.name).Nodup)
     (across : BootstrapRowsAcross old (secs.val.map Prod.fst) all)
-    (inactive : BootstrapInactive out) (rep : RepViews old k g.rows) (inv : Model.KM.Inv k) (quiet : k.Quiescent)
+    (inactive : BootstrapInactive out) (rep : RepViews old k g.rows) (oldKeys : NameKeysOK old.env)
+    (inv : Model.KM.Inv k) (quiet : k.Quiescent)
     (source : BootstrapViewsOK old secs) (envRows : EnvRows old.env g.rows) (noExtra : ∀ idx : U32, idx ∈ secs.val.map Prod.fst ↔
       (k.artifactOf (UInt32.ofNat idx.val)).isSome)
     (hashes : ∀ p ∈ secs.val, ∀ art, lookupArtifactMap old.views.artifacts p.1 = .ok (some art) →
@@ -47532,9 +47981,22 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     ownersMatch := ?_
     viewMatch := ?_
     displayRouting := ⟨displays.1, ?_, ?_, displays.2.1⟩
-    quotientDisplay := bootstrapQuotientDisplay rep copies across grow back allDecls
+    quotientDisplay := bootstrapQuotientDisplay rep oldKeys copies across grow back allDecls
     inactiveQuotCopiesNone := ⟨
-      by sorry,
+      fun key cs hget => by
+        obtain ⟨actual, _, hco⟩ := copies.nonempty key cs hget
+        obtain ⟨_, hb, _, dn, _, hdn, _⟩ := displays.1 actual key hco
+        refine ⟨hb, dn, hdn, fun _ qk hq => ?_⟩
+        obtain ⟨neq, r, here, rowName, display⟩ := copies.route actual key hco
+        obtain ⟨idx, _, group, src, mem⟩ := (across r).mp here
+        obtain ⟨h', d', hn, hd', _, route0⟩ := bootstrapSourceDisplay rep src mem
+        have eh : h' = actual := UScalar.eq_of_val_eq (hn.symm.trans rowName)
+        have ed : d' = key := UScalar.eq_of_val_eq (hd'.symm.trans display)
+        subst h'; subst d'
+        have hcoOld := bootstrapNontrivialRoute route0 neq
+        have hrfOld : old.root = false := rep.rootEq.trans quiet.2.1
+        simpa only [Model.KM.loadBootstrap, Model.KM.ownerOf] using
+          rep.inactiveQuotCopiesNone.2 hrfOld key actual qk (.inr (.inr hcoOld)) neq.symm ((hq ▸ hdn).mono back),
       fun hr disp actual qk hrt hne hden => by
         rcases hrt with hloc | hmi | hco
         · rw [inactive.localEmpty] at hloc; cases Result.ok_injective hloc
@@ -47653,7 +48115,7 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     change ∃ o, lookupArtifactMap out.views.artifacts idx = .ok o ∧
       (o.isSome ↔ (k.artifactOf (UInt32.ofNat idx.val)).isSome) ∧ _
     by_cases inSecs : idx ∈ secs.val.map Prod.fst
-    · obtain ⟨hash, b, a, actual, occurrence, look, ⟨step⟩⟩ := replayed idx inSecs
+    · obtain ⟨hash, _, _, b, a, actual, occurrence, look, ⟨step⟩⟩ := replayed idx inSecs
       have artifacts := (noExtra idx).mp inSecs
       refine ⟨some actual, look, ⟨fun _ => artifacts, fun _ => rfl⟩, ?_⟩
       intro actual' art same modeled
@@ -47873,11 +48335,11 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
   have encoded := snapshot_encode_sim w64 hkey hsort hrep₀ hinv₀ hq₀ hregEnc himgEnc backing img hback imageCall
   have loaded := fromImageRepOfRead w64 hsize hsizeUsize hrep₀ hq₀ encoded fromImage
   obtain ⟨init, made, inputViews, plainSeed, freshSeed, journal, written⟩ := fromImageBootstrapSeed fromImage
-  have start := bootstrapSeedRegistry (k := k₀)
-    (inputViews.symm ▸ bootstrapDefaultViews made)
-  obtain ⟨sectionsEq, toolchainEq, core, mapping, range, count, replay,
+  obtain ⟨sectionsEq, toolchainEq, core, mapping, range, count, seenInit, seenOut, replay,
     boot, rawOwners, bootRead, ownerSlice, ownerCast, ownerLength⟩ :=
     bootstrapReplayOfWriter w64 hkey hrep₀ hinv₀ hq₀ hregEnc encoded registryCall
+  have start := bootstrapSeedRegistry (image := img) (seen := seenInit) (k := k₀)
+    (inputViews.symm ▸ bootstrapDefaultViews made)
   subst rawSecsL
   have source := repM_bootstrap_views hrep₀ hinv₀ hq₀ hregEnc
   obtain ⟨keyNodup, keyCount, allOwned, coverage⟩ := bootstrapSectionKeys hrep₀ hinv₀ hregEnc
@@ -47966,7 +48428,7 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
   have declCount : declLen.val = (k₀.loadBootstrap isRoot).effectiveRows.length := by
     simpa [Model.KM.effectiveRows, Model.KM.loadBootstrap, Model.allRows_toK] using physicalKeyCount.trans actualCount
   have views := bootstrapRepViewsFromReplay w64 replay registry copies unique coverageAcross (replay.inactive start.inactive)
-    hrep₀.views hinv₀ hq₀ source hrep₀.packed.envRows coverage hashes
+    hrep₀.views hrep₀.packed.keys.keys hinv₀ hq₀ source hrep₀.packed.envRows coverage hashes
     grow back (rootKeep.trans plainSeed) namesLen levelCells
     (fun n read => (levelsFromFile n read).trans levelLen.symm) start.blank keyCount
       ⟨declLen, declLen, declRead, owningLen, declCount, Nat.le_refl _⟩ supported allOwned ownerReads
