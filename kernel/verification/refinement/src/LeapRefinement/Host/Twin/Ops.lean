@@ -46,6 +46,9 @@ def fineOp : (k : cutSignature.Site) → cutSignature.Arg k → Body Generated.s
   | .fileSyncAll, f => Leap.Host.Generated.Body.TwinLower.fileSyncAll f
   | .fsRename, (a, b) => Leap.Host.Generated.Body.TwinLower.fsRename a b
   | .fsRemoveFile, p => Leap.Host.Generated.Body.TwinLower.fsRemoveFile p
+  | .stagingLockNew, () => Leap.Host.Generated.Body.TwinLower.stagingLockNew
+  | .stagingLock, m => Leap.Host.Generated.Body.TwinLower.stagingLock m
+  | .stagingUnlock, g => Leap.Host.Generated.Body.TwinLower.stagingUnlock g
   | .mappedAligned, s => Leap.Host.Generated.Body.TwinLower.mappedAligned s
   | .arcGetMut .levelInterner, a => Leap.Host.Generated.Body.TwinLower.arcGetMut_levelInterner a
   | .arcGetMut .levelBase, a => Leap.Host.Generated.Body.TwinLower.arcGetMut_levelBase a
@@ -263,6 +266,9 @@ theorem fineOp.recovers : (k : cutSignature.Site) → (a : cutSignature.Arg k) �
   | .fileSyncAll, f => Leap.Host.Generated.Body.TwinLower.fileSyncAll.recovers f
   | .fsRename, (a, b) => Leap.Host.Generated.Body.TwinLower.fsRename.recovers a b
   | .fsRemoveFile, p => Leap.Host.Generated.Body.TwinLower.fsRemoveFile.recovers p
+  | .stagingLockNew, () => Leap.Host.Generated.Body.TwinLower.stagingLockNew.recovers
+  | .stagingLock, m => Leap.Host.Generated.Body.TwinLower.stagingLock.recovers m
+  | .stagingUnlock, g => Leap.Host.Generated.Body.TwinLower.stagingUnlock.recovers g
   | .mappedAligned, s => Leap.Host.Generated.Body.TwinLower.mappedAligned.recovers s
   | .arcGetMut .levelInterner, a => Leap.Host.Generated.Body.TwinLower.arcGetMut_levelInterner.recovers a
   | .arcGetMut .levelBase, a => Leap.Host.Generated.Body.TwinLower.arcGetMut_levelBase.recovers a

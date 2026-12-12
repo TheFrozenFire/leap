@@ -76,7 +76,7 @@ private theorem num_probe_backing (put : Option env.CompactNameIntern → Option
   | (cases Result.ok_injective h; exact record_new_name_backing (by assumption))
   | exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h rfl
 
-private theorem str_name_backing {before after : env.Environment} {pre r : U32} {part : Str}
+theorem str_name_backing {before after : env.Environment} {pre r : U32} {part : Str}
     (h : env.Environment.str_name before pre part = ok (r, after)) :
     nameBacking after = nameBacking before := by
   unfold env.Environment.str_name at h

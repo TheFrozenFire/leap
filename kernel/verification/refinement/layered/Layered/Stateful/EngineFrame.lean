@@ -3861,40 +3861,6 @@ theorem error_import_phys_frame {t t' : term.Terms}
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       exact ⟨hfinished.target, hfinished.targetNames, hfinished.grows⟩
 
-/-! ### Step 6: `native::authorized` physical frame (preserves `arenaVals` via rewind) -/
-
-/-- `native::authorized` builds schema terms on a temporary checkpoint of `t` and rewinds back to
-the exact pre-call arena lengths, preserving `TermsPhysOK`, `TermNamesIn`, and exact `arenaVals`
-(so caller `StoreTermsIn` survives intact). The premises are what `Check.authorized_frame`, the
-verifier's term frame through the rewind, takes.
-`Check.authorized_frame (ArcGetMutLaw.base arcGetMutLaw)` with `holds_refusal_frame`, applied to
-`FrameIn` built from `ht`'s fields
-and `henv`, gives `StoreOK`, `LevelArenaWF`, `InstOK` of `t'` (so `TermsPhysOK t'`),
-`TermArenasEq t'.scope t.scope` and equal level values; `TermNamesIn t' ev.names` from `hn` because
-the cells are equal (`TermArenasEq.cells_eq`, `arenaCell_eq_vals`, as in `terms_rewind_phys_frame`). -/
-theorem native_authorized_phys_frame {rows : U32 → Option env.Decl}
-    {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known}
-    {vs vs' : NativeVerdicts} {n : U32} {b : Bool}
-    (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names)
-    (henv : EnvOK t ev ctx rows) (hkn : nbe.Known.new ev ctx = .ok kn)
-    (hres : KnownResolutions ev ctx kn)
-    (hcall : native.authorized t ev ctx vs n = .ok (b, t', vs')) :
-    TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧
-    TermArenasEq t'.scope t.scope ∧
-    arenaVals t'.u.levels = arenaVals t.u.levels := by
-  have refusal : HoldsRefusalFrame rows := by
-    intro _ _ _ _ _ _ _ _ state hs hl he hc call
-    exact holds_refusal_frame state hs hl he hc call
-  obtain ⟨store, levels, inst, scope, levelVals, _, _⟩ :=
-    authorized_frame arcGetMutLaw.base refusal hkn hres t vs n b t' vs' hcall
-      ⟨ht.store, ht.levels, ht.inst, henv⟩
-  have nodes := scope.cells_eq store.terms.store ht.store.terms.store
-  have lev : ∀ i, arenaCell t'.u.levels i = arenaCell t.u.levels i := fun i => by
-    rw [arenaCell_eq_vals store.terms.levelsWF, arenaCell_eq_vals ht.store.terms.levelsWF, levelVals]
-  exact ⟨⟨store, levels, inst⟩,
-    ⟨fun i u hu => hn.levels i u (lev i ▸ hu),
-      fun i x hx => hn.nodes i x (nodes ▸ hx)⟩, scope, levelVals⟩
-
 /-! ### Step 7: `StorePhysOK` / `StoreTermsIn` lifecycle and `Engine::new` establishment -/
 
 section StoreLifecycle

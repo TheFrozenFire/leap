@@ -477,7 +477,7 @@ def collidingSites (inst : Name) : MetaM (Option (Expr × Expr)) := do
 
 /-- Every site a rule of the host instance `I` reads has a `sourceCall` that reduces to an axiom, an opaque constant or
 a sealed stand-in, except the listed sites, whose functions are confined. A site no rule reads is read by no core. -/
-elab "check_site_heads " inst:ident " except " "[" confined:ident,* "]" : command => liftTermElabM do
+elab "check_site_heads " inst:ident &"except" "[" confined:ident,* "]" : command => liftTermElabM do
   let inst := inst.getId
   requireModule inst `Rules
   if (← ruleSites inst).isEmpty then throwError "the module declares no rule of {inst}"

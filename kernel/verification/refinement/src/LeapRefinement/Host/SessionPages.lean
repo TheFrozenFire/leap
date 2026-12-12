@@ -131,7 +131,7 @@ def Run.NoSuperAlloc (r : Run b H) : Prop :=
 theorem Run.noSuperAlloc (r : Run b H) : r.NoSuperAlloc := by
   intro j hj owner k a v t hl
   exact r.returnSite_readsWithin sessionEntry_noSuperAlloc threadEntry_noSuperAlloc
-    siteEntry_noSuperAlloc hj hl k rfl
+    siteEntry_noSuperAlloc stagedDropEntry_noSuperAlloc hj hl k rfl
 
 /-- No super `OnceLock` entry exists at any state of a session run. -/
 theorem Run.superEntries_none (hH : WellBehavedHost H) (r : Run b H) :

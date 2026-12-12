@@ -36,6 +36,7 @@ public import LeapRefinement.Host.SessionPoolCells
 public import LeapRefinement.Host.SessionPoolBody
 public import LeapRefinement.Host.SessionPoolHandles
 public import LeapRefinement.Host.SessionRefinement
+public import LeapRefinement.Host.UnwindWitnesses
 public import LeapRefinement.Host.Twin.FineProgram
 public import LeapRefinement.Host.Twin.RecoversAliases
 public import LeapRefinement.Host.Generated.RecoversAliases

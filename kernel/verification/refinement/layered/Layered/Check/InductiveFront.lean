@@ -47,7 +47,7 @@ private theorem generation_heads_kept {inp out : parse.Input} {rows rows' : U32 
   exact ((cacheTrackedAt_trackPred inp.env).tracked final).cached.2.2.2 text fixed _ readOut
 
 /-- **Generation from the block front (`generate_inner` → `recursor_declarations_ok`):**
-on the flat route of `check_block_generated_ok`, the generation `generate_inner` runs four stages, each at the
+on the flat route of the generated block check, the generation `generate_inner` runs four stages, each at the
 store `stage_store` selects (`generate_inner_calls`), with every certificate `generate_inner_ok` and
 `recursor_declarations_ok` give, and the caller's tail `Tail` of the run's output, which the caller derives
 from the generation output's physical invariants and its frame (`GenFrame`). -/

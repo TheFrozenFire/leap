@@ -62,6 +62,39 @@ theorem siteEntry_noSuperAlloc (k : Generated.Site) (a : Generated.Arg k) :
   | onceLockGetOrInit rk lv => cases rk <;> cases lv <;> reads_within
   | _ => reads_within
 
+/-- The pinned `Staged::drop` body reads only `.removeFile`. -/
+theorem stagedDropEntry_readsWithin {A : ABI} (path : std.path.PathBuf) :
+    (stagedDropEntryCode (A := A) path).body.ReadsWithin (fun (s : Generated.Site) => s = .removeFile) := by
+  reads_within
+
+/-- `Staged::drop` reads no super `OnceLock` allocation. -/
+theorem stagedDropEntry_noSuperAlloc (path : std.path.PathBuf) :
+    (stagedDropEntryCode (A := sessionABI) path).body.ReadsWithin
+      (fun (s : Generated.Site) => ∀ k', s ≠ .onceLockNew k' .super) :=
+  (stagedDropEntry_readsWithin path).mono fun _ h k' => by subst h; simp
+
+/-- `Staged::drop` reads no `.atomicUpdate`. -/
+theorem stagedDropEntry_noAtomicUpdate (path : std.path.PathBuf) :
+    (stagedDropEntryCode (A := sessionABI) path).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .atomicUpdate) :=
+  (stagedDropEntry_readsWithin path).mono fun _ h => by subst h; simp
+
+/-- `Staged::drop` reads no handle mutex lock/unlock and no result-sender clone. -/
+theorem stagedDropEntry_noHandleOrResultClone (path : std.path.PathBuf) :
+    (stagedDropEntryCode (A := sessionABI) path).body.ReadsWithin
+      (fun (s : Generated.Site) => s ≠ .mutexLock .handle ∧ s ≠ .mutexUnlock .handle ∧ s ≠ .senderClone .result) :=
+  (stagedDropEntry_readsWithin path).mono fun _ h => by subst h; simp
+
+/-- `Staged::drop` reads no pool creation or `.send .task`. -/
+theorem stagedDropEntry_noPoolCreateOrSendTask (path : std.path.PathBuf) :
+    (stagedDropEntryCode (A := sessionABI) path).body.ReadsWithin
+      (fun (s : Generated.Site) => s ≠ .channelNew .task ∧ s ≠ .channelNew .result ∧ s ≠ .send .task) :=
+  (stagedDropEntry_readsWithin path).mono fun _ h => by subst h; simp
+
+/-- `Staged::drop` reads no `.send .result`. -/
+theorem stagedDropEntry_noSendResult (path : std.path.PathBuf) :
+    (stagedDropEntryCode (A := sessionABI) path).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .send .result) :=
+  (stagedDropEntry_readsWithin path).mono fun _ h => by subst h; simp
+
 /-! ### `nextCheckpoint` (`atomicUpdate` exclusions on `Generated`) -/
 
 /-- No session entry body other than `Call.checkpoint` reads `.atomicUpdate`. -/
@@ -190,7 +223,8 @@ def sessionCoarseSite : PureSite → Bool
   | .limitsDeclaring | .cancelNever | .cancelPoll
   | .nextCheckpoint | .checkersRun | .handleWait | .catchWorker _ | .pagesGet _ => true
   | .stagedCreate | .bufWriteAll | .bufStreamPosition | .bufSeek | .bufFlush | .bufIntoInner
-  | .fileSyncAll | .fsRename | .fsRemoveFile | .arcStrongCount _ | .arcPtrEqImage => false
+  | .fileSyncAll | .fsRename | .fsRemoveFile | .stagingLockNew | .stagingLock | .stagingUnlock
+  | .arcStrongCount _ | .arcPtrEqImage => false
 
 /-- Exact coarse keys `Twin.Body.Kernel.parse.Work.run` can read: the two worker `catchWorker` arms plus the
 level-interner `arcGetMut` and `Univ`/`PairUnivU32` `pagesGet` used by `worker_entry` outside the catch. -/
@@ -203,7 +237,8 @@ def workRunCoarseSite : PureSite → Bool
   | .limitsDeclaring | .cancelNever | .cancelPoll
   | .nextCheckpoint | .checkersRun | .handleWait
   | .stagedCreate | .bufWriteAll | .bufStreamPosition | .bufSeek | .bufFlush | .bufIntoInner
-  | .fileSyncAll | .fsRename | .fsRemoveFile | .arcStrongCount _ | .arcPtrEqImage => false
+  | .fileSyncAll | .fsRename | .fsRemoveFile | .stagingLockNew | .stagingLock | .stagingUnlock
+  | .arcStrongCount _ | .arcPtrEqImage => false
 
 /-- Coarse keys a `pureCatchRun` body can read: the stateless keys (`keepsReplyState = true`) together with `.pagesGet _`. -/
 def catchCoarseSite : PureSite → Bool
@@ -212,7 +247,8 @@ def catchCoarseSite : PureSite → Bool
   | .limitsDeclaring | .cancelNever | .cancelPoll | .pagesGet _ => true
   | .nextCheckpoint | .checkersRun | .handleWait | .catchWorker _
   | .stagedCreate | .bufWriteAll | .bufStreamPosition | .bufSeek | .bufFlush | .bufIntoInner
-  | .fileSyncAll | .fsRename | .fsRemoveFile | .arcStrongCount _ | .arcPtrEqImage => false
+  | .fileSyncAll | .fsRename | .fsRemoveFile | .stagingLockNew | .stagingLock | .stagingUnlock
+  | .arcStrongCount _ | .arcPtrEqImage => false
 
 /-- Every coarse session entry reads only `sessionCoarseSite` keys. -/
 theorem coarseEntry_sessionSites (c : Call) (args : SessionArgs c) :

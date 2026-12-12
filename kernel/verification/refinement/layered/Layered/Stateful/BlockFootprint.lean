@@ -65,7 +65,8 @@ private def BlockInstalledSyntaxSafeRefs : Prop :=
   ∀ {reply : env.Environment → DeclMapReply} {s s' : parse.Input}
     {k : Model.K} {g g' : RepGhost} {ctr : Nat}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
-    {header : inductive.BlockHeader} {b : Model.BlockDecl} {rs : List Model.Row},
+    {header : inductive.BlockHeader} {b : Model.BlockDecl} {rs : List Model.Row}
+    {rows : U32 → Option env.Decl} {taken checked : parse.Input} {checks checks' : nbe.Store},
     Rep s k g ctr →
     Model.Inv k →
     BlockInputsWF s inds.val ctors.val →
@@ -74,8 +75,10 @@ private def BlockInstalledSyntaxSafeRefs : Prop :=
     CtorsFamilyMajor inds.val ctors.val →
     DenotesBlockInputs s inds.val ctors.val header b →
     (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+    PackageStoreSplit s k g ctr rows s taken checks →
     (∀ ev, ArcReplyOK ev.decls (reply ev)) →
-    checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s') →
+    checkBlockWithStoreReply reply taken checks inds ctors header .Generated = .ok (.Ok (), checked, checks') →
+    parse.Input.return_package_verdicts checked checks' = .ok s' →
     InstalledBlockRows s' k rs g g' →
     ∀ r ∈ rs, ∀ e ∈ r.type :: (match r.kind with
       | .recursor _ _ _ _ rules _ _ => rules.map (·.rhs)
@@ -122,7 +125,8 @@ private def BlockInstalledRefsInCone : Prop :=
   ∀ {reply : env.Environment → DeclMapReply} {s s' : parse.Input}
     {k : Model.K} {g g' : RepGhost} {ctr : Nat}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
-    {header : inductive.BlockHeader} {b : Model.BlockDecl} {rs : List Model.Row},
+    {header : inductive.BlockHeader} {b : Model.BlockDecl} {rs : List Model.Row}
+    {rows : U32 → Option env.Decl} {taken checked : parse.Input} {checks checks' : nbe.Store},
     Rep s k g ctr →
     Model.Inv k →
     BlockInputsWF s inds.val ctors.val →
@@ -131,8 +135,10 @@ private def BlockInstalledRefsInCone : Prop :=
     CtorsFamilyMajor inds.val ctors.val →
     DenotesBlockInputs s inds.val ctors.val header b →
     (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+    PackageStoreSplit s k g ctr rows s taken checks →
     (∀ ev, ArcReplyOK ev.decls (reply ev)) →
-    checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s') →
+    checkBlockWithStoreReply reply taken checks inds ctors header .Generated = .ok (.Ok (), checked, checks') →
+    parse.Input.return_package_verdicts checked checks' = .ok s' →
     InstalledBlockRows s' k rs g g' →
     let d := Model.Decl.inductive b.params b.types
     let sp := blockEntrySpellings k
@@ -430,10 +436,11 @@ theorem row_handles_denote {s : parse.Input} {raw : env.Decl} {r : Model.Row} (h
     | _ => rw [hrr] at he; simp at he
 
 theorem block_installed_syntax_safe_refs : BlockInstalledSyntaxSafeRefs := by
-  intro reply s s' k g g' ctr inds ctors header b rs hrep hinv hwf hhdr hidC hord hden hsafe hreply hrun hinst
+  intro reply s s' k g g' ctr inds ctors header b rs rows taken checked checks checks' hrep hinv hwf hhdr hidC hord hden
+    hsafe hsplit hreply hcheck hreturn hinst
   obtain ⟨first, recStage, recursive, reflexive, nested, result, idx, generated, cur, cur', out, store, rsR,
     hindsSafe, hidx, hres, hmid, hrowsR, hrefs, hrecRefs, hinstall, ⟨used', hvalid⟩, rfl⟩ :=
-    check_block_reply_safe_route hrep hinv hwf hhdr hden hidC hord hsafe hreply hrun
+    check_block_split_safe_route hrep hinv hwf hhdr hden hidC hord hsafe hsplit hreply hcheck hreturn
   obtain ⟨publicRows, hpub, hnodup, hfreshG, -, hEnvG', hg'⟩ := hinst
   -- The rows at the route's output and after S7.
   let R := rowsAfter g.rows (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
@@ -527,5 +534,53 @@ theorem block_installed_syntax_safe_refs : BlockInstalledSyntaxSafeRefs := by
 
 theorem block_installed_refs_in_cone : BlockInstalledRefsInCone := by
   sorry
+
+section RunForms
+
+open Leap.Host.PureRun Leap.Statement
+
+/-- m3-inductive §1.7, part A on the generated run: the generated `check_block` run on a legal cursor in place of
+the split and the continuation's equation. It is composed from `package_store_split_runP`, the continuation bridge
+from the actual `check_block_with_store` run at the recorded store to the continuation's equation, and
+`block_installed_syntax_safe_refs`; the bridge is stated against the locked false-poll simulation header. -/
+theorem block_installed_syntax_safe_refs_runP {s s' : parse.Input} {k : Model.K} {g g' : RepGhost} {ctr : Nat}
+    {o : Option InputId} {q : Cursor pureSignature}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {b : Model.BlockDecl} {rs : List Model.Row}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
+    (hord : CtorsFamilyMajor inds.val ctors.val)
+    (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q = .ok (.Ok (), s'))
+    (hinst : InstalledBlockRows s' k rs g g') :
+    ∀ r ∈ rs, ∀ e ∈ r.type :: (match r.kind with
+      | .recursor _ _ _ _ rules _ _ => rules.map (·.rhs)
+      | _ => List.nil),
+      ∀ n ∈ e.mentions, ∃ h raw, g'.rows h = some raw ∧ DenotesName s' h n ∧
+        raw.unsafe_ = false ∧ raw.«partial» = false := by
+  sorry
+
+/-- m3-inductive §1.7, part B on the generated run, composed from `package_store_split_runP`, the continuation
+bridge and `block_installed_refs_in_cone`. -/
+theorem block_installed_refs_in_cone_runP {s s' : parse.Input} {k : Model.K} {g g' : RepGhost} {ctr : Nat}
+    {o : Option InputId} {q : Cursor pureSignature}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {b : Model.BlockDecl} {rs : List Model.Row}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
+    (hord : CtorsFamilyMajor inds.val ctors.val)
+    (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q = .ok (.Ok (), s'))
+    (hinst : InstalledBlockRows s' k rs g g') :
+    Model.RefsInCone (blockEntrySpellings k) k.entries (Model.Decl.inductive b.params b.types) rs := by
+  sorry
+
+end RunForms
 
 end Layered.Stateful
