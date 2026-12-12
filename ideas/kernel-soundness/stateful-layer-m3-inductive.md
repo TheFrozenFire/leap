@@ -225,7 +225,7 @@ Because `RepFailed` asks nothing of `EnvOK`, `StoreInv`, `CachedContextOK`, `Dep
 | Literal check & final dependency/builtin validation (`check_block_literals`, `validate_all`) | `inductive.rs:838-853, 1038-1055`, `parse.rs:2359-2376, 2437-2488` (at `335557a6e2`) | `check_string_literals` mutates only `string_package` (absent from `RepFailed`); `check_dependencies` (with `recording_deps = false` from `RepCachesFailed.constant`) extends `dependencies` to the current node count and marks nodes in it, reuses the `dep_todo` work list, may set `string_package` through `string_literal_support`, and logs each new mark in `dependency_undo` only while a transaction is active. `dep_todo` and `string_package` are absent from `RepFailed`, and `DepUndoOK` is preserved on both `Ok` and `Err`; `builtins::validate` allocates only in-range terms via `&mut input.t`. |
 | Package store (`take_package_store`, `stage_store`, `return_package_verdicts`) | `inductive.rs:769-771`, `parse.rs:2684-2710` | §1.4: `native::record` preserves `TermsPhysOK`/`TermNamesIn` and rewinds `t`; `package_verdicts` is absent from `RepFailed`. |
 | Error builders (`generation_error`, `package_error`, `source_error`) | `inductive.rs:1170, 1192, 2893` | Take `&Input` immutably; zero state mutation. |
-| Untouched fields (`base_verdicts`, `views`, `names`/`levels`/`exprs`, `jobs`, `transaction`, `marks`, `recording_deps`, `env.written`) | — | Never written anywhere inside `add_typed`, so `baseHolder`, `ViewsIdle`, `IndexIdle`, `RepMarks`, and `RepCachesFailed.constant` carry straight through. |
+| Untouched fields (`base_verdicts`, `views`, `root`, `root_view`, `names`/`levels`/`exprs`, `jobs`, `transaction`, `recording_deps`, `env.written`) | — | Never written anywhere inside `add_typed`, so `baseHolder`, `ViewsIdle`, `IndexIdle` and `RepCachesFailed.constant` carry through. `RepMarks` is about the ghost marks; it is rebuilt from these fields together with the journal of the declaration map and the growth of the arenas. |
 
 Chaining these local preservation facts along `add_typed` → `check_block` → `check_block_with_store` → `generate_nested` / `generate` gives the refusal half of `inductive_add_typed_runP`, with no `GenerateNestedFrame` obligation on any `Err` branch and no `EnvOK` at the refused output; `EnvOK` at the represented input is still taken where the package store is split (§1.4).
 
@@ -278,41 +278,59 @@ The propagation is proved separately from the returned engine frame and from the
 
 `inductive::add_typed` writes none of the `Input` fields `views`, `root`, `root_view` and `transaction` (§1.6, last row). The block does read them. 33 reachable functions read `s.views`, among them dependency visibility (`get_dependency`, `ModuleViews.visible`, `includes`, `check_dependency_visibility`), spelling and copy-name screening (`spelling`, `visible_constant`, `reject_copy_name`, `screen_copy_name`, `has_copy_component`), and `refresh_context`, which every `insert_decl_arc` calls and which re-resolves the spellings in the current view. `is_root` reads `root`; `mark_dependency` and `check_dependencies_loop_loop` read `transaction`. The checker proof is therefore stated once, over the generated run of `add_typed`. It is parametric in the views, takes the reads it makes of them as explicit premises, and admits both storage representations. The statements of §1.1 are its specialization under `Rep`. Milestone 6 applies the same statement under `RepM` (`L/Stateful/Module.lean`), whose active views and root cannot give the idle `Rep`; its generated-run form of `declare_repM_body_sim` consumes it directly, with no reply producer.
 
-**The storage.** `Rep` keeps unpacked bases (`RepPhys.core`: `InputUnpacked`, no packed hints, zero base length; `L/Stateful/Phys.lean`). `RepM` admits the flat and packed bases of a bootstrap or a thaw (`RepPacked`: `PackedNameKeysOK`, `PackedTermsPhysOK`, `FlatMapOK`, the base coherence and the hint indices and chains). The shared input takes the packed-admitting core `RepPackedCore`, which is `RepPacked` without `ownerMapOK`, the one field on `s.views`. It lives in a new module `L/Stateful/PackedPhys.lean` below `InductiveRunP`. Its constituents already sit upstream of `Module.lean`, except `HintIndexOK` and `SingleBaseImage`, which move there from `FlushP`. `RepPhys` implies it, and `RepPacked` is `RepPackedCore` together with `ownerMapOK`. The stage statements S0–S7 and their suppliers, `PackageStoreSplit.core` and the during-save variant of §1.5 included, are re-anchored on this core. Preservation is proved for both representations on both exits, during the save included. The present proofs over `RepPhysFailed` cover only the unpacked case. The row T transfers of the literal check and the dependency walks are already general in the views (`check_string_literals_src`, `check_dependencies_src`). The run proofs of S0 (`check_block_literals_runP`) and of the insertions through `refresh_context` still take `ViewsIdle`, and are restated with the view-read premises below.
+**The storage.** `Rep` keeps unpacked bases (`RepPhys`: `InputUnpacked`, no packed hints, zero base length; `L/Stateful/Phys.lean`). `RepM` admits the flat and packed bases of a bootstrap or a thaw (`RepPacked`, `L/Stateful/Module.lean`). Neither implies the other: `RepPacked` adds the UTF-8 facts of the strings and displays, `HintChainsOK`, `OwnerMapOK` and the arena bounds, and `RepPhys` adds unpackedness. The shared input takes their common projections. `RepStoreCore`, in a new module `L/Stateful/PackedPhys.lean` below `InductiveRunP`, has the following parts:
 
-**The input.** `BlockInputNeutral s k g rows`, with `rows` the row set the caller tracks, collects what the route reads:
+- `EnvRows`, the name keys (`NameKeysOK`, the `keys` projection of `PackedNameKeysOK`) and the physical terms (`TermsPhysOK`, the `terms` projection of `PackedTermsPhysOK`);
+- `TermNamesIn`, `EnvNamesIn`, `EnvHandlesIn`, `QuotKindValid`, `Unleased`, `compact_name_intern = none`, `MemoTailClear` on the dependencies and `HintBasesUnpacked`;
+- the backing of every base and map read, conditional on the base being flat: `FlatBaseOK` and `FlatMapOK` where flat, vacuous where unpacked.
 
-- `RepPackedCore s g.rows`, `PartialShape s.env`, `EnvOK s.t s.env synthetic.Context.LIVE g.rows`, `DeclIdentityOK s k.entries g.rows` and `s.transaction_failed = false`;
-- `RepCaches s g` and `RepJobs s k g`. `RepCaches.stringPackageSafe` reads the spelling in the current view, so it is view-sensitive. Both callers supply it, and its preservation goes through the frame on the views and the growth of the names;
-- the reads of the marks that the block makes: `s.env.decls_ledger.holders = []`, `s.env.saved_decls_undo = 0`, `EnvJournaled s.env (g.marks.reverse.map (·.e0))`, and `IndexIdle` on the names, levels and terms;
-- `ContextWellFormed s` and `SpellingNames s s.context.names`;
-- the reads of the views. These are the flat base of `s.views.local` when it is nonempty, and `FlatBaseOK` on `s.views.closures` when a view is current; the literal transfers of S0 take exactly these (`parse.Input.check_string_literals_src`). The same reads, together with the declaration and name maps, serve the dependency walks of S7 (`parse.Input.check_dependencies_src`). The copy-name screening takes the unpacked copy maps (`ViewsIdle.copyMapsUnpacked` under `Rep`). Under `ViewsIdle` the first two are vacuous. Under `RepM` they come from `RepViews.localFlatNone`, `viewsBases.2` and `copyMapsUnpacked`;
-- `EnvOK` at the context the checkers use, `s.context`, as well as at `synthetic.Context.LIVE` for the installation. Each caller supplies both; the step from the cached context to the live one is not derived from `ViewsIdle`;
-- the backward row relation on the safe rows the checker reads. Under `Rep` this is the backward half of `RepRows`; under `RepM` it is `RepViews.effectiveBackward`, since the masked rows are unsafe axioms;
-- the literal-support premises of the stage interface (`strSafe`, `hNatC`, `hBoolC`, `hNatL`, `hStrL`).
+`HintIndexOK` and `SingleBaseImage` move there from `FlushP` where the core needs them. The statement also concludes, on both exits, the preservation of each caller's own facts: `RepPhys` at the output table when `RepPhys` held at entry, and `RepPacked` when `RepPacked` held. The stage statements S0–S7 and their suppliers, `PackageStoreSplit.core` and the during-save variant of §1.5 included, are re-anchored on `RepStoreCore`. Preservation is proved on both exits, during the save included. The present proofs over `RepPhysFailed` cover only the unpacked case. The row T transfers of the literal check and the dependency walks are already general in the views (`check_string_literals_src`, `check_dependencies_src`). The run proofs of S0 (`check_block_literals_runP`) and of the insertions through `refresh_context` still take `ViewsIdle`, and are restated with the view-read premises below.
+
+**The input.** `BlockInputNeutral s k g rows`, with `rows` the model rows the caller tracks, collects what the route reads:
+
+- `RepStoreCore s g.rows`, `PartialShape s.env`, `DeclIdentityOK s k.entries g.rows` and `s.transaction_failed = false`;
+- `EnvOK` at the context the checkers use, `s.context`, and at `synthetic.Context.LIVE` for the installation. Each caller supplies both; the step from the cached context to the live one is not derived from `ViewsIdle`;
+- the rows in both directions:
+  - forward, every `r ∈ rows` has a raw row `raw` with `g.rows h = some raw` and `DenotesRow s raw r` (the forward half of `RepRows` under `Rep`, `RepViews.effectiveForward` under `RepM`);
+  - backward, on the safe rows the checker reads (the backward half of `RepRows`, `RepViews.effectiveBackward`; the masked rows are unsafe axioms);
+- `Model.Inv k`, supplied as `hinv` under `Rep` and from `Model.KM.Inv` under `RepM`;
+- `RepCaches s g` and `RepJobs s k g`. These carry `CachedContextOK`, from which `ContextWellFormed.of_cached` gives the context the checkers build from, and the literal facts `LiteralAdmission` and `StringPackageOK`;
+- the reads of the marks: `s.env.decls_ledger.holders = []`, `s.env.saved_decls_undo = 0`, `EnvJournaled s.env (g.marks.reverse.map (·.e0))`, and `IndexIdle` on the names, levels and terms;
+- the reads of the views:
+  - the flat base of `s.views.local` when it is nonempty, and `FlatBaseOK` on `s.views.closures` when a view is current. The literal transfers of S0 take exactly these (`parse.Input.check_string_literals_src`);
+  - the same reads with the declaration and name maps, which serve the dependency walks of S7 (`parse.Input.check_dependencies_src`);
+  - the unpacked copy maps, which the copy-name screening takes (`ViewsIdle.copyMapsUnpacked` under `Rep`).
+
+  Under `ViewsIdle` the first two are vacuous. Under `RepM` they come from `RepViews.localFlatNone`, `viewsBases.2` and `copyMapsUnpacked`.
+
+The spelling facts are the actual reads of the stages, not a blanket `SpellingNames`. `CachedContextOK` only relates a successful spelling lookup to `resolve`. The literal check and the dependency walks need the current spellings, the safe rows they name and the literal support when a flag changes, and the old view equality with the growth of the names does not give a successful safe lookup at a newly set flag. These are obligations at the stages that read them (§1.7, S0 and S7).
 
 **Acceptance.** On `Ok`, `inductive_checked_block_runP` gives:
 
+- `DenotesInductiveBlock s block b`, the spelled list with `sp ⊆ Model.spelledNames`, and `out.transaction_failed = false`;
 - raw rows `raws` and model rows `rs` with `List.Forall₂ (DenotesRow out) raws rs` (the pairing of `block_flat_reference_post` and `register_checked_block`);
 - fresh names (`∀ d ∈ raws, g.rows d.name = none`), the new table `rows'` with `rows' h = some d ↔ g.rows h = some d ∨ (d ∈ raws ∧ d.name = h)`, the installed names in order, `Nodup`, and the primary type names;
 - `RowsOf`, `Checks` and, on a safe block, `RefsInCone`, as in §1.1;
-- the physical core at `rows'`, `PartialShape out.env` and `EnvOK` at `out`. With `k'` the model extended by the block's entry, it also gives `RepCaches out { g with rows := rows' }`, `RepJobs out k' { g with rows := rows' }`, `DeclIdentityOK out k'.entries rows'`, `StringPackageOK out` and `ArenasExtend s out`;
+- `RepStoreCore out rows'`, `PartialShape out.env` and `EnvOK` at `out`. With `k'` the model extended by the block's entry, it also gives `RepCaches out { g with rows := rows' }`, `RepJobs out k' { g with rows := rows' }`, `DeclIdentityOK out k'.entries rows'`, `StringPackageOK out` and `ArenasExtend s out`;
 - the frame `out.views = s.views`, `out.root = s.root`, `out.root_view = s.root_view` and `out.transaction = s.transaction`;
-- the refreshed context. `refresh_context` rewrites `context` and `generations`; at `out`, `ContextWellFormed out` and `SpellingNames out out.context.names` hold for the context re-resolved in the unchanged current view.
+- the refreshed context. `refresh_context` rewrites `context` and `generations`; at `out`, `CachedContextOK out` holds for the context re-resolved in the unchanged current view;
+- the reads of the marks at `out` (the holders, `saved_decls_undo`, `EnvJournaled out.env` with the same snapshots, `IndexIdle`). For every mark of `g.marks`, the prefix of its saved terms and names and its dependency-undo bound are kept.
 
-The ghost keeps `g.marks`. Each caller transports the fields of its marks invariant that depend on the input from the frame and the arena and journal facts: `RepMarks` under `Rep`, and `RepMarksM` under `RepM` (`DepUndoAt`, the journal, the prefixes, the saved base image, length and hints, and the constants).
+The ghost keeps `g.marks`. From these conclusions and the frame, each caller rebuilds the rest of its marks invariant: `RepMarks` under `Rep`, and `RepMarksM` under `RepM` (`DepUndoAt`, the journal, the prefixes, the saved base image, length and hints, and the constants).
 
 **Refusal.** On `Err`, cancellation included, it gives a failed core without the views:
 
 - `s'.transaction_failed = false` and `ArenasExtend s s'`;
-- the physical core at some table `rows'`;
-- the witnesses of the caller's old rows: every row of `rows` is still present in `rows'` and still denotes, so the old effective rows are kept under masking;
+- `RepStoreCore s' rows'` at some table `rows'`, and each caller's own storage facts as on acceptance;
+- the witnesses of the caller's rows: every row of `rows` is still present in `rows'` and still denotes, so the old effective rows are kept under masking;
 - `RepCachesFailed s'`;
+- the reads of the marks at `s'`, as on acceptance;
 - the same frame on `views`, `root`, `root_view` and `transaction`.
 
 It has no `MarkOK` and no forward relation over the unmasked `allRows`. Under `Rep` the caller rebuilds `IndFailCore` from it and the entry's `RepMarks`, with `rows = allRows`. Under `RepM` the caller rebuilds `RepMFailed` after poisoning, with `rows = effectiveRows`, keeping the routing bounds and `RepCachesFailed`.
 
-**Specializations.** `inductive_add_typed_runP` and `declare_inductive_armP` follow from `inductive_checked_block_runP` once `Rep` is shown to give `BlockInputNeutral` and `ViewsIdle` is transported along the frame. Milestone 6 supplies `BlockInputNeutral` from `RepM` and `Model.KM.Inv`. `BlockFrontOut`, `BlockStageInv` and `block_stage_finish` are re-anchored on the neutral input.
+**Specializations.** `inductive_add_typed_runP` and `declare_inductive_armP` follow from `inductive_checked_block_runP` once `Rep` is shown to give `BlockInputNeutral` and `ViewsIdle` is transported along the frame. Milestone 6 supplies `BlockInputNeutral` from `RepM` and `Model.KM.Inv`; its generated-run form of `declare_repM_body_sim` is a prerequisite for that arm. `BlockFrontOut`, `BlockStageInv` and `block_stage_finish` are re-anchored on the neutral input.
+
 ## 2. Inductive block simulation (`inductive.rs`)
 
 Kernel lines are at `fd7185ea7f`. *Read* in full for this section: `inductive.rs:205-272, 337-676, 677-1055, 1197-1475, 1488-1768, 2265-2288, 2366-2461, 2488-2516, 3570-3613, 3648-3898`; `check.rs:165-222, 243-262, 318-470`. The bodies of `group_order`, `check_zero_rank_inner`, `restore_recursors`, `add_auxiliary`, `check_occurrences`, `check_original_ctors` and of the recursor generator below `recursor_declarations` are cited by line range and described from [stateful-layer-m1c.md](stateful-layer-m1c.md) §2 and §2.1.
