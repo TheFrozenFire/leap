@@ -1680,9 +1680,6 @@ pub struct Meta {
     ctx_remap_locals: Vec<FxHashMap<u32, u32>>,
     /// Per-context cached `(fvar_alias_ver, remap_key_id, lower_bound)` for `fvars_in_context`; `remap_key_id == 0` means no aliased roots in `ctx`.
     ctx_remap_ids: FxHashMap<u32, (u64, u32, u32)>,
-    /// Lower bound on `Expr.0` of any non-root alias of `root`, synced against `st.fvar_alias_ver`.
-    alias_lo: FxHashMap<u32, u32>,
-    alias_lo_ver: u64,
     ctx_names: FxHashMap<u32, im::HashMap<Name, u32>>,
     /// Binder infos a context node gives its variable other than its declaration's (Lean's `LocalDecl.binderInfo`,
     /// which Lean code changes per context, `setBinderInfosD`), by node.
@@ -2024,8 +2021,6 @@ impl Meta {
             ctx_remap_keys: FxHashMap::default(),
             ctx_remap_locals: Vec::new(),
             ctx_remap_ids: FxHashMap::default(),
-            alias_lo: FxHashMap::default(),
-            alias_lo_ver: u64::MAX,
             ctx_names: Default::default(),
             ctx_bis: Default::default(),
             lctx: Ctx(0),
@@ -2715,8 +2710,6 @@ impl Meta {
         crate::shared::clear_map(&mut self.ctx_remap_keys);
         self.ctx_remap_locals.clear();
         crate::shared::clear_map(&mut self.ctx_remap_ids);
-        crate::shared::clear_map(&mut self.alias_lo);
-        self.alias_lo_ver = u64::MAX;
     }
 
     fn ctx_contains_uncached(&self, c: Ctx, x: u32) -> bool {
@@ -2775,16 +2768,6 @@ impl Meta {
         let (key_id, lower_bound) = if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&ctx.0) && ver == alias_ver {
             (kid, lo)
         } else {
-            if self.alias_lo_ver != alias_ver {
-                let next = self.st.ex.next_local_id();
-                self.alias_lo.clear();
-                for (&alias, &raw_root) in &self.st.fvar_alias {
-                    let root = self.st.fvar_root(raw_root);
-                    let e_alias = self.st.ex.find_fvar(alias).map_or(next, |e| e.0);
-                    self.alias_lo.entry(root).and_modify(|m| *m = (*m).min(e_alias)).or_insert(e_alias);
-                }
-                self.alias_lo_ver = alias_ver;
-            }
             let mut locals = FxHashMap::default();
             let mut c = ctx;
             while c.0 != 0 {
@@ -2801,16 +2784,9 @@ impl Meta {
             }
             let mut pairs: Vec<(u32, u32)> = locals.iter().map(|(&r, &f)| (r, f)).collect();
             pairs.sort_unstable_by_key(|&(r, _)| r);
-            // When `ctx` holds the root itself (`target == r`), only non-root aliases of `r` can be rewritten.
             let lo = pairs
                 .iter()
-                .filter_map(|&(r, target)| {
-                    if target == r {
-                        self.alias_lo.get(&r).copied()
-                    } else {
-                        self.st.aliased_roots.get(&r).copied()
-                    }
-                })
+                .filter_map(|&(r, _)| self.st.aliased_roots.get(&r).copied())
                 .min()
                 .unwrap_or(u32::MAX);
             let kid = if let Some(&existing) = self.ctx_remap_keys.get(&pairs) {
