@@ -185,10 +185,11 @@ theorem get_plain {T : Type} (inst : storage.PageRecord T) {b : storage.Base T} 
 /-- `seal` moves the materialized values, or a flat part's tail, into a chunk at the sealed length:
 it keeps the layout and every read, and leaves a flat part with no values and an empty tail whose
 cache is the input's. -/
-theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T} (hl : BaseLayout b)
+theorem seal_get_with_prefix {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T} (hl : BaseLayout b)
     (h : storage.Base.seal b = Result.ok b') :
-    BaseLayout b' ∧ b'.values.val = [] ∧
-      (∃ f', b'.flat = some f' ∧ f'.tail.val = [] ∧ f'.pages = b.flat.bind (·.pages)) ∧
+    BaseLayout b' ∧ b'.values.val = [] ∧ b'.len = b.len ∧
+      (∃ f', b'.flat = some f' ∧ f'.tail.val = [] ∧ f'.pages = b.flat.bind (·.pages) ∧
+        f'.prefix_len = (b.flat.map (·.prefix_len)).getD 0#usize) ∧
       ∀ i, storage.Base.get inst b' i = storage.Base.get inst b i := by
   have hlen := hl.len
   have hnew : ∀ (U : Type), (alloc.vec.Vec.new U).val = [] := fun _ => rfl
@@ -209,7 +210,7 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
           (some (storage.Flat.mk 0#usize (alloc.vec.Vec.new _) 0#usize (alloc.vec.Vec.new T) none))) :=
         ⟨⟨hve, by simp [hlen, hve, hnew]⟩, fun f hf' => by
           cases hf'; exact ⟨Nat.le_refl _, rfl⟩⟩
-      refine ⟨hl', hve, ⟨_, rfl, hnew T, by simp⟩, fun i => ?_⟩
+      refine ⟨hl', hve, rfl, ⟨_, rfl, hnew T, rfl, rfl⟩, fun i => ?_⟩
       rw [get_flat inst hl' rfl, get_plain inst hf, hve]
       simp [hnew]
     · have hne : b.values.val.isEmpty = false := by simpa using hve
@@ -233,7 +234,7 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
         refine ⟨Nat.zero_le _, ?_⟩
         simp only [hc2', ChunksTile, hw]
         exact ⟨trivial, by simp⟩
-      refine ⟨hl', hnew T, ⟨_, rfl, hnew T, by simp⟩, fun i => ?_⟩
+      refine ⟨hl', hnew T, rfl, ⟨_, rfl, hnew T, rfl, rfl⟩, fun i => ?_⟩
       rw [get_flat inst hl' rfl, get_plain inst hf]
       simp only [hw, hnew]
       by_cases hi : b.values.val.length ≤ i.val
@@ -250,7 +251,7 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
       cases Result.ok_injective h
       have hb : storage.Base.mk b.values b.len (some f) = b := by rw [← hf]
       rw [hb]
-      exact ⟨hl, hlen.1, ⟨f, hf, ht, by simp⟩, fun _ => rfl⟩
+      exact ⟨hl, hlen.1, rfl, ⟨f, hf, ht, by simp, by simp⟩, fun _ => rfl⟩
     · have hne : f.tail.val.isEmpty = false := by simpa using ht
       simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
       obtain ⟨c2, hc2, h⟩ := bind_eq_ok h
@@ -267,7 +268,7 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
         refine ⟨by simp only [hw]; omega, ?_⟩
         simp only [hc2', hw]
         exact htile.append ⟨f.sealed_len, f.tail⟩ rfl
-      refine ⟨hl', hlen.1, ⟨_, rfl, hnew T, by simp⟩, fun i => ?_⟩
+      refine ⟨hl', hlen.1, rfl, ⟨_, rfl, hnew T, by simp, by simp⟩, fun i => ?_⟩
       rw [get_flat inst hl' rfl, get_flat inst hl hf]
       simp only [hw, hnew, hc2']
       by_cases h1 : f.sealed_len.val + f.tail.val.length ≤ i.val
@@ -280,6 +281,15 @@ theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T
           rw [tileGet_append_new _ htile rfl h2]
         · simp only [h1, h2, ↓reduceIte]
           rw [tileGet_append_old _ htile rfl (by omega)]
+
+/-- Sealing preserves the base's layout and its reads. -/
+theorem seal_get {T : Type} (inst : storage.PageRecord T) {b b' : storage.Base T} (hl : BaseLayout b)
+    (h : storage.Base.seal b = Result.ok b') :
+    BaseLayout b' ∧ b'.values.val = [] ∧
+      (∃ f', b'.flat = some f' ∧ f'.tail.val = [] ∧ f'.pages = b.flat.bind (·.pages)) ∧
+      ∀ i, storage.Base.get inst b' i = storage.Base.get inst b i := by
+  obtain ⟨layout, values, _, ⟨flat, backed, empty, pages, _⟩, reads⟩ := seal_get_with_prefix inst hl h
+  exact ⟨layout, values, ⟨flat, backed, empty, pages⟩, reads⟩
 
 /-- A base's image cache, if any, is a handle of some page family whose two rules hold and whose
 records end, with a page, within `usize`. -/

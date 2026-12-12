@@ -40,7 +40,7 @@ theorem InputCore.ofTerms {inp : parse.Input} {t' : term.Terms} {rows : U32 → 
         by rw [hgrow.scope.wide_masks.base]; exact u4,
         by rw [hgrow.scope.nats.base]; exact u5,
         by rw [hgrow.scope.strs.base]; exact u6,
-        by rw [hgrow.scope.free_bounds.base]; exact u7,
+        by rw [hgrow.scope.freeBounds]; exact u7,
         by rw [hgrow.levels.base]; exact u8, hmap, u10, u11, u12, u13, u14⟩
       views := hc.views.congr rfl rfl
       fingerprints := hc.fingerprintsTo hcl rfl (hc.views.congr rfl rfl) hok hlw hc.keys.tables.2.1 }

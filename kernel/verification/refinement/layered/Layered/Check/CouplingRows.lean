@@ -68,15 +68,9 @@ theorem staticWorld_natOp_back {t t' : term.Terms} {ev ev' : env.Environment} {c
 theorem view_class_rows_congr {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
     {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows) {vw : nbe.View}
     (hvw : vw.env = ev') (n : U32) : nbe.View.class vw n = nbe.View.class { vw with env := ev } n := by
-  unfold nbe.View.class
-  simp only [core.slice.Slice.is_empty, Slice.length, List.length_eq_zero_iff, bind_ok, decide_eq_true_eq]
   by_cases empty : vw.decl_meta.val = []
-  · have old := hE.table.map n
-    have current := hE'.table.map n
-    unfold Leap.EndStatement.lookupDeclInMap at old current
-    simp only [empty, ↓reduceIte, env.Environment.impl.decls, hvw, bind_ok, alloc.sync.Arc.deref,
-      old, current]
-  · simp only [empty, ↓reduceIte]
+  · exact class_emptyMeta_agrees hE'.table hE.table hvw rfl empty empty rfl
+  · simp [nbe.View.class, core.slice.Slice.is_empty, Slice.length, empty, bind_ok]
 
 theorem contains_decl_rows_congr {ev ev' : env.Environment} {rows : U32 → Option env.Decl} (hr : EnvRows ev rows)
     (hr' : EnvRows ev' rows) (n : U32) : ev'.contains_decl n = ev.contains_decl n := by
