@@ -1523,6 +1523,9 @@ theorem workerDeclarationLoop_certP
     {o : Option InputId} {q rest : Cursor pureSignature} {rows : U32 → Option env.Decl} {G : Ghost}
     (dead : ctx.live = false) (phys : TermsPhysOK t) (flat : LevelMapBaseOK t)
     (envOK : EnvOK t ev ctx rows) (knownRes : KnownResolutions ev ctx ctx.known)
+    (safeNat : ∀ (t' : term.Terms), TermsPhysOK t' → TermsPrefix t t' → EnvOK t' ev ctx rows →
+      ∀ n, (staticWorld t' ev ctx ctx.known).authorized n →
+        NatReservedOK (staticWorld t' ev ctx ctx.known))
     (storeInv : StoreInv (staticWorld t ev ctx ctx.known) G s ev)
     (empty : ∀ lid, G.locals s.context.val lid = none)
     (key : s.verdict_known = ctx.known) (generation : s.generation = some ctx.generation)
@@ -1543,6 +1546,9 @@ theorem workerDeclarationLoop_certP
       let (t, ev, ctx, s, d, value, isThm, _) := p
       ctx.live = false → TermsPhysOK t → LevelMapBaseOK t →
       EnvOK t ev ctx rows → KnownResolutions ev ctx ctx.known →
+      (∀ (t' : term.Terms), TermsPhysOK t' → TermsPrefix t t' → EnvOK t' ev ctx rows →
+        ∀ n, (staticWorld t' ev ctx ctx.known).authorized n →
+          NatReservedOK (staticWorld t' ev ctx ctx.known)) →
       (∃ G, StoreInv (staticWorld t ev ctx ctx.known) G s ev ∧
         ∀ lid, G.locals s.context.val lid = none) →
       s.verdict_known = ctx.known → s.generation = some ctx.generation →
@@ -1554,12 +1560,12 @@ theorem workerDeclarationLoop_certP
       res.2.2 = .Ok () →
       Layered.Check.DeclDerivesCert (staticWorld t ev ctx ctx.known) d value isThm)
     _ ?_ () _ q (out, store, .Ok ()) rest run
-    dead phys flat envOK knownRes ⟨G, storeInv, empty⟩ key generation closed holder names
+    dead phys flat envOK knownRes safeNat ⟨G, storeInv, empty⟩ key generation closed holder names
     hsafe dTyBound dValBound legal rfl
   intro _ ⟨t, ev, ctx, store, d, value, isThm, lim⟩ calls ih q res rest run
-    dead phys flat envOK knownRes ⟨G, storeInv, empty⟩ key generation closed holder names
+    dead phys flat envOK knownRes safeNat ⟨G, storeInv, empty⟩ key generation closed holder names
     hsafe dTyBound dValBound legal okRes
-  dsimp only at run dead phys flat envOK knownRes key generation closed holder names hsafe dTyBound dValBound okRes ⊢
+  dsimp only at run dead phys flat envOK knownRes safeNat key generation closed holder names hsafe dTyBound dValBound okRes ⊢
   obtain ⟨frozen, frozenRun, run⟩ := bind_lift_ok run
   obtain ⟨params, paramsRun, run⟩ := bind_lift_ok run
   obtain ⟨en, _, newRun, run⟩ := bind_body_ok run
@@ -1582,12 +1588,12 @@ theorem workerDeclarationLoop_certP
   obtain ⟨parts, partsEq, run⟩ := bind_lift_ok run
   unfold nbe.Engine.into_parts at partsEq
   cases Result.ok_injective partsEq
-  have safeNat : ∀ n, (staticWorld t ev ctx ctx.known).authorized n →
+  have safeNat0 : ∀ n, (staticWorld t ev ctx ctx.known).authorized n →
       NatReservedOK (staticWorld t ev ctx ctx.known) :=
-    fun _ auth => auth.2.natReservedOK envOK knownRes.knownOK
+    safeNat t phys (Layered.Check.TermsPrefix.refl t) envOK
   obtain ⟨outer, ⟨G', Δ, inv, hΔparams, hΔuns, _⟩, sameT, sameEnv, sameCtx, knownEq,
     keyOut, nativeEq, genOut, noLocals⟩ :=
-    workerEngine_seedP dead frozenRun phys envOK knownRes.knownOK safeNat storeInv empty key newRun
+    workerEngine_seedP dead frozenRun phys envOK knownRes.knownOK safeNat0 storeInv empty key newRun
   obtain ⟨invConfigured, outerConfigured⟩ := workerEngine_config_inv inv outer depth budget
   let start := { en with native := nbe.Native.OnDemand, depth_limit := depth, budget }
   change Inv (engineWorld start) G' Δ start at invConfigured
@@ -1639,7 +1645,9 @@ theorem workerDeclarationLoop_certP
     have lenLe2 : termLen checked.t.scope ≤ termLen terms.scope :=
       termLen_le_of_prefix checkedPhys.store.terms.store termsPhys.store.terms.store termsPre
     have nextCert := ih () _ mid res rest (MBody.evalWith_call_ok run)
-      dead termsPhys termsFlat termsEnvOK knownRes ⟨G₂, termsInv, checkedEmpty⟩
+      dead termsPhys termsFlat termsEnvOK knownRes
+      (fun t' ht' hpre' => safeNat t' ht' ((checkedPre.trans termsPre).trans hpre'))
+      ⟨G₂, termsInv, checkedEmpty⟩
       checkedKey checkedGen termsClosed (checkedKey.symm ▸ termsHolder) termsBounds
       hsafe (lt_of_lt_of_le dTyBound (Nat.le_trans lenLe1 lenLe2))
       (fun v hv => lt_of_lt_of_le (dValBound v hv) (Nat.le_trans lenLe1 lenLe2))
@@ -1741,6 +1749,9 @@ private theorem workerDeclarationLoop_full_postP
     (flat : LevelMapBaseOK t) (hhint : HintIndexOK t.scope.hints t.scope ev.names)
     (storePhys : StorePhysOK s t.scope ev.names)
     (envOK : EnvOK t ev ctx rows) (knownRes : KnownResolutions ev ctx ctx.known)
+    (safeNat : ∀ (t' : term.Terms), TermsPhysOK t' → TermsPrefix t t' → EnvOK t' ev ctx rows →
+      ∀ n, (staticWorld t' ev ctx ctx.known).authorized n →
+        NatReservedOK (staticWorld t' ev ctx ctx.known))
     (storeInv : StoreInv (staticWorld t ev ctx ctx.known) G s ev)
     (empty : ∀ lid, G.locals s.context.val lid = none)
     (key : s.verdict_known = ctx.known) (generation : s.generation = some ctx.generation)
@@ -1770,6 +1781,9 @@ private theorem workerDeclarationLoop_full_postP
       LevelMapBaseOK t → HintIndexOK t.scope.hints t.scope ev.names →
       StorePhysOK s t.scope ev.names →
       EnvOK t ev ctx rows → KnownResolutions ev ctx ctx.known →
+      (∀ (t' : term.Terms), TermsPhysOK t' → TermsPrefix t t' → EnvOK t' ev ctx rows →
+        ∀ n, (staticWorld t' ev ctx ctx.known).authorized n →
+          NatReservedOK (staticWorld t' ev ctx ctx.known)) →
       (∃ G, StoreInv (staticWorld t ev ctx ctx.known) G s ev ∧
         ∀ lid, G.locals s.context.val lid = none) →
       s.verdict_known = ctx.known → s.generation = some ctx.generation →
@@ -1786,12 +1800,12 @@ private theorem workerDeclarationLoop_full_postP
           (TermStringsUtf8 t → ∀ storage, errorStorage err = some storage →
             TermStringsUtf8 storage.terms)))
     _ ?_ () _ q (out, store, verdict) rest run
-    step dead phys tNames flat hhint storePhys envOK knownRes ⟨G, storeInv, empty⟩
+    step dead phys tNames flat hhint storePhys envOK knownRes safeNat ⟨G, storeInv, empty⟩
     key generation closed holder names dTyBound dValBound legal
   intro _ ⟨t, ev, ctx, store, d, value, isThm, lim⟩ calls ih q res rest run
-    step dead phys tNames flat hhint storePhys envOK knownRes ⟨G, storeInv, empty⟩
+    step dead phys tNames flat hhint storePhys envOK knownRes safeNat ⟨G, storeInv, empty⟩
     key generation closed holder names dTyBound dValBound legal
-  dsimp only at run dead phys tNames flat hhint storePhys envOK knownRes key generation closed holder names dTyBound dValBound ⊢
+  dsimp only at run dead phys tNames flat hhint storePhys envOK knownRes safeNat key generation closed holder names dTyBound dValBound ⊢
   obtain ⟨frozen, frozenRun, run⟩ := bind_lift_ok run
   obtain ⟨params, _, run⟩ := bind_lift_ok run
   obtain ⟨en, _, newRun, run⟩ := bind_body_ok run
@@ -1814,12 +1828,12 @@ private theorem workerDeclarationLoop_full_postP
   obtain ⟨parts, partsEq, run⟩ := bind_lift_ok run
   unfold nbe.Engine.into_parts at partsEq
   cases Result.ok_injective partsEq
-  have safeNat : ∀ n, (staticWorld t ev ctx ctx.known).authorized n →
+  have safeNat0 : ∀ n, (staticWorld t ev ctx ctx.known).authorized n →
       NatReservedOK (staticWorld t ev ctx ctx.known) :=
-    fun _ auth => auth.2.natReservedOK envOK knownRes.knownOK
+    safeNat t phys (Layered.Check.TermsPrefix.refl t) envOK
   obtain ⟨outer, ⟨G', Δ, inv, -, -, -⟩, sameT, sameEnv, sameCtx, knownEq,
     keyOut, nativeEq, genOut, noLocals⟩ :=
-    workerEngine_seedP dead frozenRun phys envOK knownRes.knownOK safeNat storeInv empty key newRun
+    workerEngine_seedP dead frozenRun phys envOK knownRes.knownOK safeNat0 storeInv empty key newRun
   obtain ⟨invConfigured, outerConfigured⟩ := workerEngine_config_inv inv outer depth budget
   let start := { en with native := nbe.Native.OnDemand, depth_limit := depth, budget }
   change Inv (engineWorld start) G' Δ start at invConfigured
@@ -1890,7 +1904,9 @@ private theorem workerDeclarationLoop_full_postP
       outStorePhys, outChecked, outStrings, outErr⟩ :=
       ih () _ mid res rest (MBody.evalWith_call_ok run)
         step dead termsPhys termsNames termsFlat termsHints termsStorePhys
-        termsEnvOK knownRes ⟨G₂, termsInv, checkedEmpty⟩
+        termsEnvOK knownRes
+        (fun t' ht' hpre' => safeNat t' ht' ((checkedPre.trans termsPre).trans hpre'))
+        ⟨G₂, termsInv, checkedEmpty⟩
         checkedKey checkedGen termsClosed (checkedKey.symm ▸ termsHolder) termsBounds
         (lt_of_lt_of_le dTyBound (Nat.le_trans lenLe1 lenLe2))
         (fun v hv => lt_of_lt_of_le (dValBound v hv) (Nat.le_trans lenLe1 lenLe2))
@@ -1969,16 +1985,21 @@ theorem check_job_phys_frameP
   obtain ⟨_, _, _, run⟩ := body_bind_ok run
   obtain ⟨ret, _⟩ := body_lift_ok run
   cases Result.ok_injective ret
+  have safeNat : ∀ (t' : term.Terms), TermsPhysOK t' → TermsPrefix t t' →
+      EnvOK t' ev job.context g.rows →
+      ∀ n, (staticWorld t' ev job.context job.context.known).authorized n →
+        NatReservedOK (staticWorld t' ev job.context job.context.known) :=
+    fun _ _ _ env' _ auth => auth.2.natReservedOK env' knownRes.knownOK
   obtain ⟨outPhys, outNames, outPre, outBack, outMap, outFlat, outHints,
     outStorePhys, outChecked, outStrings, _⟩ :=
     workerDeclarationLoop_full_postP step dead ht hn flat hhint selectedPhys
-      envOK knownRes inv empty selectedKey generation closed holder bounds
+      envOK knownRes safeNat inv empty selectedKey generation closed holder bounds
       hjobDecl.2 hjobVal legal check
   have errPost := check_declaration_error_postP
     (fun legalLoop loopRun => by
       obtain ⟨p1, p2, _, _, _, _, _, _, _, _, pErr⟩ :=
         workerDeclarationLoop_full_postP step dead ht hn flat hhint selectedPhys
-          envOK knownRes inv empty selectedKey generation closed holder bounds
+          envOK knownRes safeNat inv empty selectedKey generation closed holder bounds
           hjobDecl.2 hjobVal legalLoop loopRun
       exact ⟨p1, p2, pErr⟩)
     legal declRun

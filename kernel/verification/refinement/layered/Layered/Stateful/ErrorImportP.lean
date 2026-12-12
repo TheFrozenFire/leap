@@ -1084,8 +1084,11 @@ private theorem declarationError_storageP {t : term.Terms} {d : env.Decl} {value
     exact .inl (Result.ok_injective (body_lift_ok run).1).symm
 
 /-- A declaration's error postcondition follows from its loop's diagnostic and the subsequent
-generated formatting and attachment. The loop's final terms are the source for any new attachment,
-and its string validity is carried forward from the entry term store `t`. -/
+generated formatting and attachment. The error-string clause is conditioned on `TermStringsUtf8 t`
+directly (and never needs `TermStringsUtf8 t → TermStringsUtf8 out`): a new attachment's strings
+are valid unconditionally because its fresh target starts from `termsNewStringsUtf8` and the import
+preserves validity regardless of the source `out`, while a retained storage carries whatever premise
+`loopPost` provides. -/
 theorem check_declaration_error_postP
     {t out : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {s st : nbe.Store}
     {d : env.Decl} {value : Option U32} {isThm : Bool} {limits : limits.Limits}
