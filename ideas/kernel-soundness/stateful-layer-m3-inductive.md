@@ -282,9 +282,9 @@ The propagation is proved separately from the returned engine frame and from the
 
 - `EnvRows`, the name keys (`NameKeysOK`, the `keys` projection of `PackedNameKeysOK`) and the physical terms (`TermsPhysOK`, the `phys` projection of `PackedTermsPhysOK`);
 - `TermNamesIn`, `EnvNamesIn`, `EnvHandlesIn`, `QuotKindValid`, `Unleased`, `compact_name_intern = none`, `MemoTailClear` on the dependencies and `HintBasesUnpacked`;
-- the backing of every base and map read, conditional on the base being flat: `FlatBaseOK` and `FlatMapOK` where flat, vacuous where unpacked.
+- the backing of every base and map read: `FlatBaseOK` where the base is flat and vacuous where it is unpacked, and `FlatMapOK`, whose totality holds unconditionally and whose flat backing clause is vacuous on an unpacked map.
 
-`HintIndexOK` and `SingleBaseImage` move there from `FlushP` where the core needs them. The statement also concludes, on both exits, the preservation of each caller's own facts: `RepPhys` at the output table when `RepPhys` held at entry, and `RepPacked` when `RepPacked` held. The stage statements S0–S7 and their suppliers, `PackageStoreSplit.core` and the during-save variant of §1.5 included, are re-anchored on `RepStoreCore`. Preservation is proved on both exits, during the save included. The present proofs over `RepPhysFailed` cover only the unpacked case. The row T transfers of the literal check and the dependency walks are already general in the views (`check_string_literals_src`, `check_dependencies_src`). The run proofs of S0 (`check_block_literals_runP`) and of the insertions through `refresh_context` still take `ViewsIdle`, and are restated with the view-read premises below.
+`HintIndexOK` and `SingleBaseImage` move there from `FlushP` where the core needs them. The statement also concludes the preservation of each caller's own facts: `RepPhys` at the output table on acceptance and `RepPhysFailed` on refusal when `RepPhys` held at entry, and the corresponding parts of `RepPacked` and `RepMFailed` when `RepPacked` held. The stage statements S0–S7 and their suppliers, `PackageStoreSplit.core` and the during-save variant of §1.5 included, are re-anchored on `RepStoreCore`. Preservation is proved on both exits, during the save included. The present proofs over `RepPhysFailed` cover only the unpacked case. In particular the packed case of `install_inductive_metadata_src` is open, since that transfer takes `decls.flat = none` (`src/LeapRefinement/Transfer/Twin/InductiveInstall.lean`). The row T transfers of the literal check and the dependency walks are already general in the views (`check_string_literals_src`, `check_dependencies_src`). The run proofs of S0 (`check_block_literals_runP`) and of the insertions through `refresh_context` still take `ViewsIdle`, and are restated with the view-read premises below.
 
 **The input.** `BlockInputNeutral s k g rows`, with `rows` the model rows the caller tracks, collects what the route reads:
 
@@ -300,8 +300,7 @@ The propagation is proved separately from the returned engine frame and from the
 - `RepCaches s g` and `RepJobs s k g`. These carry `CachedContextOK`, from which `ContextWellFormed.of_cached` gives the context the checkers build from, and the literal facts `LiteralAdmission` and `StringPackageOK`;
 - the reads of the marks: `s.env.decls_ledger.holders = []`, `s.env.saved_decls_undo = 0`, `EnvJournaled s.env (g.marks.reverse.map (·.e0))`, and `IndexIdle` on the names, levels and terms;
 - the reads of the views:
-  - the flat base of `s.views.local` when it is nonempty, and `FlatBaseOK` on `s.views.closures` when a view is current. The literal transfers of S0 take exactly these (`parse.Input.check_string_literals_src`);
-  - the same reads with the declaration and name maps, which serve the dependency walks of S7 (`parse.Input.check_dependencies_src`);
+  - the flat base of `s.views.local` when it is nonempty, `FlatBaseOK` on `s.views.closures` when a view is current, and the backing of the declaration and name maps where they are flat. The literal transfers of S0 (`parse.Input.check_string_literals_src`) and the dependency walks of S7 (`parse.Input.check_dependencies_src`) both take these;
   - the unpacked copy maps, which the copy-name screening takes (`ViewsIdle.copyMapsUnpacked` under `Rep`).
 
   Under `ViewsIdle` the first two are vacuous. Under `RepM` they come from `RepViews.localFlatNone`, `viewsBases.2` and `copyMapsUnpacked`.
@@ -320,7 +319,7 @@ The spelling facts are the actual reads of the stages, not a blanket `SpellingNa
 - the refreshed context. `refresh_context` rewrites `context` and `generations`; at `out`, `CachedContextOK out` holds for the context re-resolved in the unchanged current view;
 - the reads of the marks at `out`: the holders, `saved_decls_undo`, `EnvJournaled out.env` with the same snapshots, and `IndexIdle`;
 - for every mark of `g.marks`: `DepUndoAt`, which is the bound on the undo length and the restoration of every memo flag, and the prefixes of its saved terms and names;
-- the empty outermost undo;
+- the empty outermost undo when `g.marks = []` (`RepMarks.outermost`);
 - relative to the entry, the saved base image, length and hints, `base_verdicts` and `threads`.
 
 The ghost keeps `g.marks`. From these conclusions and the frame, each caller rebuilds the rest of its marks invariant: `RepMarks` under `Rep`, and `RepMarksM` under `RepM` (`DepUndoAt`, the journal, the prefixes, the saved base image, length and hints, and the constants).
