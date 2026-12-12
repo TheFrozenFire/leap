@@ -247,6 +247,66 @@ theorem check_uninterpreted_expr_sp {self self' : parse.Input}
 #print axioms check_uninterpreted_expr_sp
 
 
+/-- `builtins::validate` (`builtins.rs:68-137`) on a definition row returns the terms unchanged: a reserved shape
+expects an inductive, constructor or axiom row and a reserved quotient name a quotient row, so a definition is
+accepted as is or refused before the checker runs. -/
+theorem validate_definition_terms {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {v : U32} {hints : env.Hints}
+    (hk : d.kind = .Definition v hints) (h : builtins.validate t ev ctx d = Result.ok (r, t')) : t' = t := by
+  unfold builtins.validate at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨quotient1, _, h⟩ := bind_eq_ok h
+  obtain ⟨shape, _, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr p =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    cases quotient1 with
+    | true => simp only [↓reduceIte] at hs; cases Result.ok_injective hs
+    | false =>
+      cases shape with
+      | none =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hs
+        cases Sum.inr.inj (Result.ok_injective hs); rfl
+      | some sh =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hs
+        cases Result.ok_injective hs
+  | inl shape1 =>
+    cases hdu : d.unsafe_ with
+    | true =>
+      simp only [hdu, ↓reduceIte] at h
+      iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | false =>
+      cases hdp : d.«partial» with
+      | true =>
+        simp only [hdu, hdp, Bool.false_eq_true, ↓reduceIte] at h
+        iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+        exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+      | false =>
+        simp only [hdu, hdp, Bool.false_eq_true, ↓reduceIte] at h
+        cases shape1 with
+        | none =>
+          simp only [hk, bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+        | some p =>
+          obtain ⟨arity, shape2⟩ := p
+          simp only [Aeneas.Std.uncurry_apply_pair] at h
+          split at h
+          · iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+            exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+          · obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+            have hs1' : ∃ e, s1 = Sum.inr (core.result.Result.Err e, t) := by
+              cases shape2 <;> simp only [hk] at hs1 <;>
+                (iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1) <;>
+                exact ⟨_, (Result.ok_injective hs1).symm⟩
+            obtain ⟨e, rfl⟩ := hs1'
+            exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+
 /-- `mutual_definitions` checking loop (`parse.rs:1291-1305`): every member, a definition of its value
 with an interned name, is checked closed and validated against the input's term store and environment,
 which the checks keep; the members are then inserted. -/
