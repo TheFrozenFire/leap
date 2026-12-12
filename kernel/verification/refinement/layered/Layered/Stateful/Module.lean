@@ -13974,10 +13974,10 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                 cases hdu with
                 | @str _ pre0 part _ _ hcell _ hpreDen =>
                   cases hmpu with
-                  | direct hsn hloc hcurr =>
+                  | @direct _ _ found hsn hloc hcurr =>
                     rcases hsn with ⟨_, hc⟩ | ⟨_, hc⟩
                     · rw [hcell] at hc; cases Option.some.inj hc
-                      have hneP : _ ≠ pre0 := by
+                      have hneP : found ≠ pre0 := by
                         intro heq
                         rw [heq] at hcurr
                         rcases is_current_view_copy_true hcurr with ⟨d, hd⟩ | ⟨d, hd⟩
@@ -13989,7 +13989,7 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                           have hce : cn = .anonymous := hcn.functional hpreDen
                           have hde : dn = .anonymous := viewNamePlacement_eq_of_noCopy (by simp [NameHasCopyComponent]) (hce ▸ hpl)
                           exact prior.copyRoutesDistinct.1 pre0 d hd (DenotesName.inj hp.keys.keys hpreDen (hde ▸ hdn'))
-                      exact ((prior.fixedSupportLocal pre0 _ .anonymous (Or.inl hloc) hneP hpreDen (by simp)).2.2 hrf).1 rfl
+                      exact ((prior.fixedSupportLocal pre0 found .anonymous (Or.inl hloc) hneP hpreDen (by simp)).2.2 hrf).1 rfl
                     · rw [hcell] at hc; cases hc
                   | step hsn hmpPre =>
                     rcases hsn with ⟨_, hc⟩ | ⟨_, hc⟩
@@ -24002,7 +24002,6 @@ private theorem subsumes_false_left_of_nonAxiom_nonOpaque {t : term.Terms} {ev :
       | false => cases Result.ok_injective hcall
       | true =>
         rw [subsumes_closure_false_of_ne_opaque hnoOp, bind_ok] at hcall
-        dsimp only at hcall
         cases hk : da.kind with
         | Axiom => exact (hnoAx hk).elim
         | Opaque => exact (hnoOp hk).elim
@@ -24032,14 +24031,12 @@ private theorem subsumes_false_right_of_nonAxiom_nonOpaque {t : term.Terms} {ev 
         cases b4 with
         | true =>
           rw [subsumes_closure_false_of_ne_opaque hnoOp, bind_ok] at hcall
-          dsimp only at hcall
           cases hk : db.kind with
           | Axiom => exact (hnoAx hk).elim
           | Opaque => exact (hnoOp hk).elim
           | Definition _ _ | Inductive _ _ _ _ _ _ _ _ | Constructor _ _ _ | Recursor _ _ _ _ _ _ _ | Quot _ =>
             simp [hk] at hcall
         | false =>
-          dsimp only at hcall
           cases ha : a1.kind with
           | Axiom =>
             cases hb : db.kind with
@@ -24107,7 +24104,7 @@ private theorem selectLoopUniqueNonAxiomNonOpaque {mv : parse.views.ModuleViews}
             cases b2 with
             | true => exact .inr hb2
             | false =>
-              iterate 9 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+              iterate 8 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
               have hres := (Prod.mk.inj (Result.ok_injective hcall)).1
               cases hres
         refine ⟨fun hprev => ?_, fun ⟨j, hge, hj⟩ => ?_⟩
@@ -24139,7 +24136,7 @@ private theorem selectLoopUniqueNonAxiomNonOpaque {mv : parse.views.ModuleViews}
               cases b2 with
               | true => exact absurd ((ih ranks (some prev) i2 out ranks' hcall).2 ⟨j, htail⟩).1 (by simp)
               | false =>
-                iterate 9 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+                iterate 8 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
                 cases (Prod.mk.inj (Result.ok_injective hcall)).1
   next hnot =>
     obtain ⟨hres, _⟩ := Prod.mk.inj (Result.ok_injective hcall)
@@ -24221,9 +24218,11 @@ private theorem selectAllLoopPicksUnique {views : parse.views.ModuleViews} {term
         | some copy =>
           dsimp only at nextAt
           split at nextAt
-          · have hlk := map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
-              (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 nextAt disp
-            simpa only [id_eq, lookupModU32, ite_eq_right hne.symm] using hlk
+          · have hlk : lookupModU32 next disp =
+                if disp = display then .ok (some copy) else lookupModU32 loc disp :=
+              map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+                (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 nextAt disp
+            simpa only [ite_eq_right hne.symm] using hlk
           · cases Result.ok_injective nextAt; rfl
       refine ⟨fun heq hlocNone => ?_, fun hne hsrc => ?_⟩
       · apply ihEq heq
@@ -24241,9 +24240,11 @@ private theorem selectAllLoopPicksUnique {views : parse.views.ModuleViews} {term
           rw [hv, hdd] at nextAt
           have hcmp : (key != disp) = true := bne_iff_ne.mpr hne
           simp only [hcmp, ↓reduceIte] at nextAt
-          have hlk := map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
-            (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 nextAt disp
-          simpa only [id_eq, lookupModU32, ↓reduceIte] using hlk
+          have hlk : lookupModU32 next disp =
+              if disp = disp then .ok (some key) else lookupModU32 loc disp :=
+            map_get_insert _ _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32
+              (B := core.borrow.Borrow.Blanket U32) (f := id) (fun _ => rfl) lawfulEq_u32 nextAt disp
+          simpa only [↓reduceIte] using hlk
         · rcases hsrc with hlocSome | ⟨idx, hge, hltR, hgetIdx⟩
           · exact .inl ((hnextDisp hdd).trans hlocSome)
           · by_cases hidxEq : idx = i.val
@@ -24256,9 +24257,8 @@ private theorem selectAllLoopPicksUnique {views : parse.views.ModuleViews} {term
                 | none => simp [core.option.Option.expect] at hexp
                 | some x => cases Result.ok_injective hexp; exact ho
               have hiBv : (⟨BitVec.ofNat System.Platform.numBits i.val⟩ : Usize) = i := by
-                apply UScalar.eq_of_val_eq
-                change (BitVec.ofNat System.Platform.numBits i.val).toNat = i.val
-                exact BitVec.toNat_ofNat_lt i.hBounds
+                cases i with
+                | mk bv => exact congrArg UScalar.mk (BitVec.ofNat_toNat)
               rw [hiBv] at hgetIdx
               have hdispEq : display = disp := Option.some.inj (Result.ok_injective (hgetI.symm.trans hgetIdx))
               exact (hdd hdispEq).elim
@@ -46847,9 +46847,9 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
         obtain ⟨e0, he0, hpred⟩ := hex
         exact absurd (List.find?_eq_none.mp hfind e0 he0) (by simp [hpred])
       | some e0 =>
-        rw [hfind] at hownK
+        rw [hfind, Option.bind_some] at hownK
         have hsome := noUnowned e0 (List.mem_of_find?_eq_some hfind)
-        simp [hownK] at hsome
+        rw [hownK] at hsome; cases hsome
     effectiveForward := ?_
     effectiveBackward := ?_
     maskedExact := by rw [inactive.masked]; exact List.Forall₂.nil
