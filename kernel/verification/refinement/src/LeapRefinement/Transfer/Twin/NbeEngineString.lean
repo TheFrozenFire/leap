@@ -736,7 +736,7 @@ private theorem option_is_some_and_body_src {T F : Type}
   | none => intro h; exact (body_lift_ok h).1
   | some val => intro h; exact hf val q rest r hq h
 
-theorem nbe.string_schema.matches_schema_src {t : term.Terms}
+private theorem string_schema_matches_schema_src {t : term.Terms}
     {bindings : Array (Option env.Decl) 10#usize} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : Bool}
     (hp : ArenaWF t.scope.packed) (he : ArenaWF t.scope.extra)
@@ -942,7 +942,7 @@ private theorem supported_closure_call_mut_src
   cases Result.ok_injective hok
   rfl
 
-theorem nbe.string_schema.supported_src {t : term.Terms} {env1 : env.Environment} {known : nbe.Known}
+private theorem string_schema_supported_src {t : term.Terms} {env1 : env.Environment} {known : nbe.Known}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
     (hfmD : ∀ fm, (alloc.sync.Arc.deref env1.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
@@ -1048,7 +1048,7 @@ theorem nbe.string_schema.supported_src {t : term.Terms} {env1 : env.Environment
   obtain ⟨decls, hdecls, h⟩ := body_bind_lift_ok h
   refine (congrArg (fun x => Aeneas.Std.bind x _) hdecls).trans ?_; rw [bind_ok]
   obtain ⟨b, midB, hms, h⟩ := body_bind_ok h
-  have hms' := nbe.string_schema.matches_schema_src hp he ha hl hq0 hms
+  have hms' := string_schema_matches_schema_src hp he ha hl hq0 hms
   obtain ⟨uB, huB⟩ := body_prefix _ _ hms
   have hqB := allReplies_suffix (huB ▸ hq0)
   refine (congrArg (fun x => Aeneas.Std.bind x _) hms').trans ?_; rw [bind_ok]
@@ -1086,7 +1086,7 @@ theorem nbe.Engine.impl.string_expansion_supported_src {self : nbe.Engine}
     rw [hses] at h
     dsimp only at h ⊢
     obtain ⟨sup, mid, hsup, h⟩ := body_bind_ok h
-    have hsup' := nbe.string_schema.supported_src hfmD hp he ha hl hq hsup
+    have hsup' := string_schema_supported_src hfmD hp he ha hl hq hsup
     rw [hsup', bind_ok]
     exact (body_lift_ok h).1
 
