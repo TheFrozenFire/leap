@@ -110,12 +110,12 @@ without requiring `LevelMapBaseOK`. -/
 theorem levelInterner_insert_frameP {self out : LevelInterner} {key : level_ast.Univ} {value : U32}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_11
+    (run : (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12
         self key value).eval
-      (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_11
+      (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12
         self key value).entry q = .ok (out, rest)) :
     out.base.flat = self.base.flat ∧ out.leases = self.leases ∧ out.private = self.private := by
-  unfold Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_11 at run
+  unfold Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12 at run
   by_cases hp : self.private = true
   · replace run := (body_dite_pos hp).symm.trans run
     obtain ⟨fin, _⟩ := body_lift_ok run
@@ -238,7 +238,7 @@ theorem verified_level_store_intern_frameP {source source' : verified_arena.Aren
         if len > a_4 then Body.lift (Result.ok (none, source, hints))
         else Body.bind (Body.lift (lift (UScalar.cast UScalarTy.U32 len))) fun a_5 =>
           Body.bind (Body.lift (verified_arena.Arena.push source node)) fun a_6 =>
-            Body.bind (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_11
+            Body.bind (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12
               hints node a_5) fun a_7 =>
               Body.lift (Result.ok (some a_5, a_6, a_7))
     have pushBranch : ∀ {q₁ : Cursor pureSignature}
