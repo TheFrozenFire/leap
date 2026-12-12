@@ -2011,7 +2011,7 @@ private theorem install_immediate_error {s s' : parse.Input} {k : Model.K} {g : 
          | (apply closeErr; assumption)
          | (apply validate; assumption))
 
-private theorem flagged_validation_name {t t' : term.Terms} {ev : env.Environment}
+theorem flagged_validation_name {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} (flag : d.unsafe_ = true ∨ d.«partial» = true)
     (call : builtins.validate t ev ctx d = .ok (.Ok (), t')) :
     ∃ text, arenaCell ev.names d.name.val = some text ∧
@@ -4571,7 +4571,7 @@ theorem mutual_build_decls {s s' : parse.Input}
       peel call as ⟨outcome, run⟩
       exact finish (.inr rfl) rfl rfl intoIter nonempty run (by cases outcome <;> exact call)
 
-private def MutualMemberChecked (base : parse.Input) (p : env.Decl × U32) : Prop :=
+def MutualMemberChecked (base : parse.Input) (p : env.Decl × U32) : Prop :=
   TermClosed base.t p.1.ty ∧ TermClosed base.t p.2 ∧
   ∃ ctx, builtins.validate base.t base.env ctx p.1 = .ok (.Ok (), base.t)
 
@@ -4700,7 +4700,7 @@ private theorem mutual_scan {base : parse.Input} (terms : TermsPhysOK base.t)
           · exact ready
           · exact done _ (by rw [tail, old, List.tail_cons]; exact later)
 
-private def SingletonDefs (extra : List Model.Entry) : Prop :=
+def SingletonDefs (extra : List Model.Entry) : Prop :=
   ∀ e ∈ extra, ∃ sig val hints sf, e.decl = .definition sig val hints sf ∧ e.checked = true
 
 private theorem regroup_identity {s : parse.Input} {before extra : List Model.Entry} {entry : Model.Entry}
@@ -4762,7 +4762,7 @@ private theorem deferredIndices_mem_lt {es : List Model.Entry} {idx : Nat}
   · cases Option.some.inj eq
     exact i.isLt
 
-private theorem regroup_jobs {s : parse.Input} {k : Model.K} {g : RepGhost}
+theorem regroup_jobs {s : parse.Input} {k : Model.K} {g : RepGhost}
     {extra : List Model.Entry} {entry : Model.Entry} (defs : SingletonDefs extra)
     (checked : entry.checked = true) (h : RepJobs s { k with entries := k.entries ++ extra } g) :
     RepJobs s { k with entries := k.entries ++ [entry] } g := by
@@ -4902,10 +4902,10 @@ private theorem mutual_fail_of_partial {base s : parse.Input} {k : Model.K} {g g
 private def mutualModelRow (u p : Bool) (value : Model.MutualDef) : Model.Row :=
   ⟨value.sig.name, value.sig.params, value.sig.type, .definition value.value value.hints, u, p⟩
 
-private def mutualSingleton (sf : Model.Safety) (u p : Bool) (value : Model.MutualDef) : Model.Entry :=
+def mutualSingleton (sf : Model.Safety) (u p : Bool) (value : Model.MutualDef) : Model.Entry :=
   ⟨.definition value.sig value.value value.hints sf, [mutualModelRow u p value], true, []⟩
 
-private def ReadyMutualRow (base : parse.Input) (u p : Bool) (q : env.Decl × U32)
+def ReadyMutualRow (base : parse.Input) (u p : Bool) (q : env.Decl × U32)
     (value : Model.MutualDef) : Prop :=
   (∃ raw, MutualRow base u p raw q value) ∧ MutualMemberChecked base q
 
@@ -5013,7 +5013,7 @@ private theorem mutual_insert_loop {base : parse.Input} {k : Model.K} {g : RepGh
           · exact ⟨params, fresh, reserved⟩
           · exact restFacts _ other
 
-private theorem mutual_alignment {base : parse.Input} {u p : Bool} :
+theorem mutual_alignment {base : parse.Input} {u p : Bool} :
     ∀ {raw : List declaration.MutualDefinition} {rs : List (env.Decl × U32)} {values : List Model.MutualDef},
       rs.length = values.length →
       List.Forall₂ (fun m (pair : (env.Decl × U32) × Model.MutualDef) => MutualRow base u p m pair.1 pair.2)
@@ -5050,9 +5050,9 @@ private theorem mutual_alignment {base : parse.Input} {u p : Bool} :
           exact ⟨.cons here.1 den, .cons ⟨⟨m, here⟩, checked q (List.mem_cons_self ..)⟩ ready,
             .cons here.2.1.name names⟩
 
-private theorem mutual_scan_start {base : parse.Input} {table : U32 → Option env.Decl} {rs : alloc.vec.Vec (env.Decl × U32)}
+theorem mutual_scan_start {base : parse.Input} {rs : alloc.vec.Vec (env.Decl × U32)}
     {r : DeclareVerdict} {out : parse.Input}
-    (phys : RepPhysFailed base table)
+    (terms : TermsPhysOK base.t) (keys : NameTablesOK base.env)
     (flaggedRows : ∀ q ∈ rs.val, q.1.unsafe_ = true ∨ q.1.«partial» = true)
     (call : parse.Input.mutual_definitions base rs = .ok (r, out)) :
     (∃ err, r = .Err err ∧ RepStep base out) ∨
@@ -5095,7 +5095,7 @@ private theorem mutual_scan_start {base : parse.Input} {table : U32 → Option e
       cases Result.ok_injective start
       simp only [sliceRest, List.drop_zero]
       rfl
-    rcases mutual_scan phys.terms phys.keys.tables rs names scope flaggedRows base iter res scan (RepStep.refl _)
+    rcases mutual_scan terms keys rs names scope flaggedRows base iter res scan (RepStep.refl _)
       (fun q mem => by rwa [elems] at mem) with ⟨err, failed, rfl, st⟩ | ⟨checked, mid, endIter, ins, st, intoIter, insert, rfl⟩
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
       exact .inl ⟨err, rfl, st⟩
@@ -5107,7 +5107,134 @@ private theorem mutual_scan_start {base : parse.Input} {table : U32 → Option e
       · simpa only [elems] using checked
       · cases ins <;> exact (Result.ok_injective call).symm
 
-private theorem mutual_aligned_flags {base : parse.Input} {u p : Bool} (flag : u = true ∨ p = true) :
+private theorem mutual_insert_cache_fold {names : alloc.vec.Vec U32}
+    {scope : alloc.vec.Vec (U32 × Usize)} :
+    ∀ (iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)) (s : parse.Input)
+      (answer : Sum parse.Input (DeclareVerdict × parse.Input)) (k : Model.K) (g : RepGhost)
+      (entries : List Model.Entry),
+      EnvOK s.t s.env synthetic.Context.LIVE g.rows →
+      NameTablesOK s.env →
+      StoreOK s.t.u.levels s.t.scope →
+      SpellingRouteTotal s →
+      NameMapTotal s.env →
+      RepCachesOpen s g →
+      RepJobs s k g →
+      List.Forall₂ (fun q e => RowOK s.t s.env q.1 ∧ e.checked = true) iter.val entries →
+      parse.Input.mutual_definitions_loop0_loop0 iter s names scope = .ok answer →
+      ∀ out, answer = .inl out →
+        let rows := iter.val.foldl (fun (rows : U32 → Option env.Decl) q => Function.update rows q.1.name (some q.1)) g.rows
+        let g' : RepGhost := { g with rows }
+        RepCachesOpen out g' ∧ RepJobs out { k with entries := k.entries ++ entries } g' := by
+  partial_induct parse.Input.mutual_definitions_loop0_loop0
+  intro loop ih iter s answer k g entries live keys terms route namesTotal caches jobs rowsOK call out finished
+  obtain ⟨⟨item, rest⟩, nextAt, call⟩ := bind_eq_ok call
+  rcases intoIter_next nextAt with ⟨rfl, empty⟩ | ⟨⟨row, value⟩, rfl, order⟩
+  · cases Result.ok_injective call
+    cases finished
+    rw [empty] at rowsOK ⊢
+    cases rowsOK
+    exact ⟨caches, by simpa using jobs⟩
+  · rw [order] at rowsOK
+    cases rowsOK with
+    | @cons _ e _ es rowOK restOK =>
+      obtain ⟨⟨status, next⟩, inserted, call⟩ := bind_eq_ok call
+      cases status with
+      | Err _ =>
+        cases Result.ok_injective call
+        cases finished
+      | Ok admitted =>
+        cases admitted
+        simp only [lift, bind_ok] at call
+        let post : parse.Input := { next with count := next.count.wrapping_add 1#usize }
+        let g' : RepGhost := { g with rows := Function.update g.rows row.name (some row) }
+        let k' : Model.K := { k with entries := k.entries ++ [e] }
+        have envCall := insert_decl_env inserted
+        obtain ⟨vacant, table, namesKept, map, keysKept, intern⟩ := env_insert_rows live.table envCall
+        have th := congrArg (·.t) (insert_decl_frame inserted).1
+        have views := congrArg (·.views) (insert_decl_frame inserted).1
+        have grow : ArenasExtend s next := by
+          simpa only [ArenasExtend, NamesPrefix, th, namesKept, keysKept] using ArenasExtend.refl s
+        have liveNext : EnvOK next.t next.env synthetic.Context.LIVE g'.rows := by
+          rw [th]
+          exact live.insert envCall rowOK.1
+        have jobsKeep := congrArg (·.jobs) (insert_decl_frame inserted).1
+        have cachesNext : RepCachesOpen next g' :=
+          install_caches_jobs_frame_open_of_routes live.table keys terms route namesTotal
+            caches liveNext grow inserted next.jobs (fun _ mem => .inl (jobsKeep ▸ mem))
+        have poolPost : ∀ st ∈ post.stores.val, StorePoolEntryOK post g'.rows st := by
+          intro store mem
+          rcases (RepCachesOpen.pool cachesNext) store mem with fresh | ⟨tag, gen, dead, bounded, hold, named, atReader⟩
+          · exact .inl fresh
+          · refine .inr ⟨tag, gen, dead, bounded, hold, named, fun reader ctx eligible num => ?_⟩
+            cases eligible with
+            | captured => exact atReader _ _ .captured num
+            | queued job => exact atReader _ _ (.queued job) num
+        have cachesPost : RepCachesOpen post g' :=
+          RepCachesOpen.mk (by have prior := RepCachesOpen.cached cachesNext; exact prior) (by have prior := RepCachesOpen.packageHolder cachesNext; exact prior) (by have prior := RepCachesOpen.baseHolder cachesNext; exact prior)
+            poolPost (by have prior := RepCachesOpen.poolPhys cachesNext; exact prior) (by have prior := RepCachesOpen.entry cachesNext; exact prior) ⟨(RepCachesOpen.literals cachesNext).cached, (RepCachesOpen.literals cachesNext).memo⟩
+            ((RepCachesOpen.fingerprints cachesNext).mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩) (by have prior := RepCachesOpen.constant cachesNext; exact prior)
+        have jobsNext := insert_decl_keeps_jobs_of_rows live.table jobs rowOK.2 rowOK.1 grow inserted
+        have jobsPost : RepJobs post k' g' := jobsNext.of_repFields (RepFieldsEq.of_count _)
+        have routePost : SpellingRouteTotal post := route.of_frame views (by intro text key; simp only [post, nameGet, map])
+        have totals : NameMapTotal post.env := by
+          intro text
+          simpa only [post, nameGet, map] using namesTotal text
+        have afterKeys : NameTablesOK next.env := keys.congr namesKept map keysKept intern
+        have restWF : List.Forall₂ (fun q e => RowOK post.t post.env q.1 ∧ e.checked = true) rest.val es := by
+          apply restOK.imp
+          intro q e h
+          obtain ⟨ht, hv, hctor, hmeta, hres, safe, present, valid⟩ := h.1
+          refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, valid⟩, h.2⟩
+          · simpa only [post, th] using ht
+          · simpa only [post, th] using hv
+          · simpa only [post, th] using hctor
+          · simpa only [post, th] using hmeta
+          · simpa only [post, th] using hres
+          · simpa only [post, namesKept] using safe
+          · simpa only [post, namesKept] using present
+        have tail := ih rest post answer k' g' es liveNext afterKeys
+          (by simpa only [post, th] using terms) routePost totals cachesPost jobsPost restWF call out finished
+        simpa only [g', k', order, List.foldl_cons, List.append_assoc, List.singleton_append] using tail
+
+theorem mutual_definitions_caches_jobs {s out : parse.Input} {k : Model.K} {g : RepGhost}
+    {built : alloc.vec.Vec (env.Decl × U32)} {entries : List Model.Entry}
+    (live : EnvOK s.t s.env synthetic.Context.LIVE g.rows)
+    (terms : TermsPhysOK s.t) (keys : NameTablesOK s.env)
+    (route : SpellingRouteTotal s) (nameMapTotal : NameMapTotal s.env)
+    (caches : RepCaches s g) (jobs : RepJobs s k g)
+    (flags : ∀ q ∈ built.val, q.1.unsafe_ = true ∨ q.1.«partial» = true)
+    (admissible : List.Forall₂ (fun q e => RowOK s.t s.env q.1 ∧ e.checked = true) built.val entries)
+    (call : parse.Input.mutual_definitions s built = .ok (.Ok (), out))
+    (closed : DeclsClosed out.t out.env) :
+    let rows := built.val.foldl (fun (rows : U32 → Option env.Decl) q => Function.update rows q.1.name (some q.1)) g.rows
+    let g' : RepGhost := { g with rows }
+    RepCaches out g' ∧ RepJobs out { k with entries := k.entries ++ entries } g' := by
+  rcases mutual_scan_start terms keys flags call with ⟨_, impossible, _⟩ |
+    ⟨_, _, mid, iter, outcome, _, _, step, members, insert, final⟩
+  · cases impossible
+  · rcases outcome with ⟨ready⟩ | ⟨⟨res, refused⟩⟩
+    · have outEq := congrArg Prod.snd final
+      change out = ready at outEq
+      subst ready
+      have liveMid : EnvOK mid.t mid.env synthetic.Context.LIVE g.rows := by
+        rwa [step.fields.t, step.fields.env]
+      have routeMid : SpellingRouteTotal mid := route.of_frame step.fields.views (fun _ _ => by rw [step.fields.env])
+      have cache := caches.of_repStep step
+      have midJobs := jobs.of_repFields step.fields
+      have insertRows : List.Forall₂ (fun q e => RowOK mid.t mid.env q.1 ∧ e.checked = true) iter.val entries := by
+        rwa [step.fields.t, step.fields.env, members]
+      have folded := mutual_insert_cache_fold iter mid (.inl out) k g entries liveMid
+        (step.fields.env.symm ▸ keys) (step.fields.t.symm ▸ terms.store) routeMid
+        (step.fields.env.symm ▸ nameMapTotal) (RepCaches.toOpen cache) midJobs insertRows insert out rfl
+      obtain ⟨cacheOut, jobsOut⟩ := folded
+      have assembled := RepCachesOpen.toRepCaches cacheOut closed
+      simpa only [members] using And.intro assembled jobsOut
+    · have status := congrArg Prod.fst final
+      change .Ok () = res at status
+      subst res
+      exact (mutual_insert_loop_err _ _ _ _ _ insert _ rfl).elim
+
+theorem mutual_aligned_flags {base : parse.Input} {u p : Bool} (flag : u = true ∨ p = true) :
     ∀ {raw : List declaration.MutualDefinition} {rs : List (env.Decl × U32)} {values : List Model.MutualDef},
       rs.length = values.length →
       List.Forall₂ (fun m (pair : (env.Decl × U32) × Model.MutualDef) => MutualRow base u p m pair.1 pair.2)
@@ -5167,7 +5294,7 @@ theorem mutual_definition_block_sim_marks {s s' : parse.Input} {k : Model.K} {g 
   rcases mutual_build_decls phys.denotationArenas hcall with ⟨rfl, rejected⟩ | ⟨built, vals, u, p, flags, uEq, pEq, filled, size, read, passed⟩
   · exact ⟨ArenasExtend.refl _, fun h => (rejected h).elim, fun _ _ => failure (RepStep.refl _)⟩
   have allFlags := mutual_aligned_flags flags size read
-  rcases mutual_scan_start phys allFlags passed with ⟨err, rfl, step⟩ |
+  rcases mutual_scan_start phys.terms phys.keys.tables allFlags passed with ⟨err, rfl, step⟩ |
     ⟨names, scope, mid, iter, ins, unique, checked, midStep, iterVal, insRun, finish⟩
   · have fail := failure step
     exact ⟨fail.2.1, (fun h => by cases h), fun _ _ => fail⟩

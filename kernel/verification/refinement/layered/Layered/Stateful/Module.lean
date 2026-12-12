@@ -15190,7 +15190,7 @@ theorem install_fresh_name_repM {s s' : parse.Input} {k : Model.KM} {g : RepGhos
     obtain ⟨recRow, recMem, recName⟩ := Model.rowsOf_former_recRows (inv.base.rows i e index) row kind generated
     exact missing (List.mem_map.mpr ⟨recRow, List.mem_flatMap.mpr ⟨e, inEntries, recMem⟩, recName⟩)
 
-private theorem RepViews.visibleModelRow {s : parse.Input} {k : Model.KM}
+theorem RepViews.visibleModelRow {s : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} {key : U32} {nm : Model.Name}
     (views : RepViews s k rows) (table : EnvRows s.env rows)
     (denotes : DenotesName s key nm) (declared : Declared s key) :
@@ -15213,27 +15213,34 @@ private theorem plainKind_not_quotient {s : parse.Input} {kind : env.Kind}
     (plain : plainKind kind) (denoted : DenotesKind s kind (.quotient q fam eq)) : False := by
   cases kind <;> simp [plainKind, DenotesKind] at plain denoted
 
-theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
-    {rows : U32 → Option env.Decl} {raw : env.Decl} {row : Model.Row} {entry : Model.MEntry}
-    (prior : RepViews s k rows) (beforeRows : EnvRows s.env rows) (nameKeys : NameKeysOK s.env) (inv : Model.KM.Inv k)
-    (inactive : k.view = none)
+theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
+    {rows afterRows : U32 → Option env.Decl} {raws : List env.Decl} {entry : Model.MEntry}
+    (prior : RepViews s k rows) (beforeRows : EnvRows s.env rows) (nameKeys : NameKeysOK s.env)
+    (inv : Model.KM.Inv k) (inactive : k.view = none)
     (kept : out.views = s.views) (root : out.root = s.root)
     (terms : out.t = s.t) (names : out.env.names = s.env.names) (keys : out.env.name_keys = s.env.name_keys)
-    (fresh : rows raw.name = none) (denotes : DenotesRow out raw row) (noMember :
-      ∀ q fam eq, DenotesKind out raw.kind (.quotient q fam eq) → q = .type)
-    (single : entry.rows = [row]) (unowned : entry.owner = none)
+    (vacant : ∀ raw ∈ raws, rows raw.name = none)
+    (ordered : List.Forall₂ (DenotesRow out) raws entry.rows)
+    (newKind : ∀ raw ∈ raws, ∀ q fam eq, DenotesKind out raw.kind (.quotient q fam eq) → q = .type)
+    (lookup : ∀ h d, afterRows h = some d ↔ rows h = some d ∨ (d ∈ raws ∧ d.name = h))
+    (unowned : entry.owner = none)
     (counts : ∃ nd no,
       Layered.Session.mapLen out.env.decls = .ok nd ∧
       storage.packed.OwnerMap.impl.len out.views.owners = .ok no ∧
-      nd.val = k.effectiveRows.length + 1 ∧ no.val < nd.val) :
-    RepViews out { k with entries := k.entries ++ [entry] }
-      (Function.update rows raw.name (some raw)) := by
+      nd.val = k.effectiveRows.length + entry.rows.length ∧ no.val < nd.val) :
+    RepViews out { k with entries := k.entries ++ [entry] } afterRows := by
   let k' : Model.KM := { k with entries := k.entries ++ [entry] }
-  let rows' := Function.update rows raw.name (some raw)
   have current := prior.viewMatch.1.mpr inactive
   have masked : k.masked = [] := by simpa [Model.ViewOK, inactive] using inv.viewOK
-  have effective : k'.effectiveRows = k.effectiveRows ++ [row] := by
-    simp only [Model.KM.effectiveRows, Model.allRows_toK, k', List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.map_append, single, List.map_cons, List.map_nil, masked, Model.maskRow, List.any_nil, Bool.false_eq_true, ↓reduceIte]
+  have noMask (row : Model.Row) : Model.maskRow k.masked row = row := by
+    simp [Model.maskRow, masked]
+  have effective : k'.effectiveRows = k.effectiveRows ++ entry.rows := by
+    simp only [Model.KM.effectiveRows, Model.allRows_toK, k', List.flatMap_append, List.flatMap_cons,
+      List.flatMap_nil, List.append_nil, List.map_append]
+    congr 1
+    calc
+      _ = entry.rows.map id := List.map_congr_left fun r _ => noMask r
+      _ = _ := List.map_id _
   have modelKeys : (k.effectiveRows.map Model.Row.name) = (Model.allRows k.toK.entries).map Model.Row.name := by
     simp [Model.KM.effectiveRows, Model.maskRow, masked]
   have grow : ArenasExtend s out := by
@@ -15246,16 +15253,11 @@ theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     exact ArenasExtend.refl s
   have denName {h nm} : DenotesName out h nm ↔ DenotesName s h nm :=
     ⟨DenotesName.mono back, DenotesName.mono grow⟩
-  have keeps (h : U32) (d : env.Decl) (found : rows h = some d) : rows' h = some d := by
-    have ne : h ≠ raw.name := by intro eq; rw [eq, fresh] at found; cases found
-    simpa only [rows', Function.update_of_ne ne] using found
-  have fromOld {h d} (found : rows' h = some d) :
-      (h = raw.name ∧ d = raw) ∨ rows h = some d := by
-    by_cases atNew : h = raw.name
-    · subst h
-      rw [show rows' raw.name = some raw from Function.update_self ..] at found
-      exact .inl ⟨rfl, (Option.some.inj found).symm⟩
-    · exact .inr (by simpa only [rows', Function.update_of_ne atNew] using found)
+  have keeps (h : U32) (d : env.Decl) (found : rows h = some d) : afterRows h = some d :=
+    (lookup h d).mpr (.inl found)
+  have fromOld {h d} (found : afterRows h = some d) :
+      (d ∈ raws ∧ d.name = h) ∨ rows h = some d :=
+    ((lookup h d).mp found).symm
   have newOwner (n : Model.Name) : k'.ownerOf n = k.ownerOf n := by
     by_cases mem : n ∈ (Model.allRows k.toK.entries).map Model.Row.name
     · exact Model.KM.ownerOf_append_of_mem rfl mem
@@ -15264,13 +15266,14 @@ theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
       rw [h]
       simp only [List.find?_nil, Option.bind_none, List.find?_cons]
       split <;> simp [unowned]
-  have ownRead {h d r} (found : rows' h = some d) (den : DenotesRow out d r) :
+  have ownRead {h d r} (found : afterRows h = some d) (den : DenotesRow out d r) :
       ∃ o, s.views.owners.owner h = .ok o ∧ (o = none ↔ k'.ownerOf r.name = none) ∧
         ∀ ord, o = some ord → ∃ idx : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
           k'.ownerOf r.name = some (UInt32.ofNat idx.val) := by
     rw [newOwner]
-    rcases fromOld found with ⟨rfl, rfl⟩ | old
-    · have readNone := prior.ownerSupport _ fresh
+    rcases fromOld found with ⟨member, rfl⟩ | old
+    · have missing := vacant d member
+      have readNone := prior.ownerSupport _ missing
       have modelAbsent : r.name ∉ (Model.allRows k.toK.entries).map Model.Row.name := by
         rw [← modelKeys]
         intro member
@@ -15279,7 +15282,7 @@ theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
         have atKey : DenotesName s key r.name :=
           sameName ▸ (beforeRows.names key old found ▸ read.name)
         have eq := DenotesName.inj nameKeys atKey (den.name.mono back)
-        rw [eq, fresh] at found
+        rw [eq, missing] at found
         cases found
       have ownerNone : k.ownerOf r.name = none := by
         simpa using Model.KM.ownerOf_append_of_not_mem (k' := k) (new := []) (by simp) modelAbsent
@@ -15290,7 +15293,7 @@ theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     rw [kept]
     simp [parse.views.ModuleViews.visible, current]
   obtain ⟨nd, no, declLen, ownerLen, ndCount, bound⟩ := counts
-  change RepViews out k' rows'
+  change RepViews out k' afterRows
   refine {
     rootEq := root.trans prior.rootEq
     nativesByIdx := by simpa only [parse.views.Input.native_module_name, kept, k', Model.KM.nativeNameOf] using prior.nativesByIdx
@@ -15366,22 +15369,23 @@ theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     · simpa only [kept, names, denName] using prior.displayRouting.2.2.1
     · simpa only [kept, names] using prior.displayRouting.2.2.2
   · intro h d r q fam eq atRow den someQuot other
-    rcases fromOld atRow with ⟨rfl, rfl⟩ | old
+    rcases fromOld atRow with ⟨member, rfl⟩ | old
     · have x := den.kind
       rw [someQuot] at x
-      exact (other (noMember q fam eq x)).elim
+      exact (other (newKind d member q fam eq x)).elim
     · simpa only [kept, denName] using prior.quotientDisplay h d r q fam eq old (den.mono back) someQuot other
   · intro r mem
     rw [effective] at mem
     rcases List.mem_append.mp mem with old | new
     · obtain ⟨h, d, found, den⟩ := prior.effectiveForward r old
       exact ⟨h, d, keeps h d found, den.mono grow⟩
-    · cases List.mem_singleton.mp new
-      exact ⟨raw.name, raw, Function.update_self .., denotes⟩
+    · obtain ⟨d, member, den⟩ := Model.forall₂_mem_right ordered new
+      exact ⟨d.name, d, (lookup _ _).mpr (.inr ⟨member, rfl⟩), den⟩
   · intro h d atRow
     rw [effective]
-    rcases fromOld atRow with ⟨rfl, rfl⟩ | old
-    · exact ⟨row, by simp, denotes⟩
+    rcases fromOld atRow with ⟨member, rfl⟩ | old
+    · obtain ⟨r, mem, den⟩ := Model.forall₂_mem_left ordered member
+      exact ⟨r, List.mem_append_right _ mem, den⟩
     · obtain ⟨r, mem, den⟩ := prior.effectiveBackward h d old
       exact ⟨r, List.mem_append_left _ mem, den.mono grow⟩
   · have noMasked : s.views.partial_definitions.val = [] := by
@@ -15405,10 +15409,53 @@ theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
   · intro h absent
     rw [kept]
     apply prior.ownerSupport
+    cases hit : rows h with
+    | none => rfl
+    | some row =>
+      have present := keeps h row hit
+      rw [absent] at present
+      cases present
+
+theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
+    {rows : U32 → Option env.Decl} {raw : env.Decl} {row : Model.Row} {entry : Model.MEntry}
+    (prior : RepViews s k rows) (beforeRows : EnvRows s.env rows) (nameKeys : NameKeysOK s.env) (inv : Model.KM.Inv k)
+    (inactive : k.view = none)
+    (kept : out.views = s.views) (root : out.root = s.root)
+    (terms : out.t = s.t) (names : out.env.names = s.env.names) (keys : out.env.name_keys = s.env.name_keys)
+    (fresh : rows raw.name = none) (denotes : DenotesRow out raw row) (noMember :
+      ∀ q fam eq, DenotesKind out raw.kind (.quotient q fam eq) → q = .type)
+    (single : entry.rows = [row]) (unowned : entry.owner = none)
+    (counts : ∃ nd no,
+      Layered.Session.mapLen out.env.decls = .ok nd ∧
+      storage.packed.OwnerMap.impl.len out.views.owners = .ok no ∧
+      nd.val = k.effectiveRows.length + 1 ∧ no.val < nd.val) :
+    RepViews out { k with entries := k.entries ++ [entry] }
+      (Function.update rows raw.name (some raw)) := by
+  refine append_inactive_block_views prior beforeRows nameKeys inv inactive kept root terms names keys
+    (fun d mem => by cases List.mem_singleton.mp mem; exact fresh) ?_ ?_ ?_ unowned ?_
+  · rw [single]
+    exact .cons denotes .nil
+  · intro d mem q fam eq tagged
+    cases List.mem_singleton.mp mem
+    exact noMember q fam eq tagged
+  · intro h d
     by_cases same : h = raw.name
     · subst h
-      simp [rows'] at absent
-    · simpa only [rows', Function.update_of_ne same] using absent
+      rw [Function.update_self, fresh]
+      simp only [Option.some.injEq, reduceCtorEq, false_or, List.mem_singleton]
+      constructor
+      · intro same
+        subst d
+        exact ⟨rfl, rfl⟩
+      · exact fun both => both.1.symm
+    · rw [Function.update_of_ne same]
+      constructor
+      · exact Or.inl
+      · rintro (old | ⟨mem, key⟩)
+        · exact old
+        · cases List.mem_singleton.mp mem
+          exact (same key.symm).elim
+  · simpa only [single, List.length_singleton] using counts
 
 private theorem append_insert_marks {s checked inserted out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : env.Decl} (entry : Model.MEntry)
@@ -15483,12 +15530,13 @@ private theorem append_quot_eq_name {k : Model.KM} {entry : Model.MEntry} {row :
     cases List.mem_singleton.mp included
     exact (ordinary _ _ _ shape).elim
 
-/-- A fresh in-bounds handle leaves one slot beyond the distinct installed rows. -/
-theorem effectiveRows_room_at_fresh_key {s : parse.Input} {k : Model.KM}
-    {g : RepGhost} {ctr : Nat} {key : U32}
+theorem effectiveRows_room_at_fresh_keys {s : parse.Input} {k : Model.KM}
+    {g : RepGhost} {ctr : Nat} {keys : List U32}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k)
-    (fresh : g.rows key = none) (bound : key.val < arenaLen s.env.names) :
-    k.effectiveRows.length < Usize.max := by
+    (distinct : keys.Nodup)
+    (vacant : ∀ key ∈ keys, g.rows key = none)
+    (bound : ∀ key ∈ keys, key.val < arenaLen s.env.names) :
+    k.effectiveRows.length + keys.length ≤ Usize.max := by
   classical
   let names := k.effectiveRows.map Model.Row.name
   have maskName (r : Model.Row) : (Model.maskRow k.masked r).name = r.name := by
@@ -15520,26 +15568,43 @@ theorem effectiveRows_room_at_fresh_key {s : parse.Input} {k : Model.KM}
     obtain ⟨_, _, denX, _⟩ := handles x hx
     obtain ⟨_, _, denY, _⟩ := handles y hy
     exact denX.functional (keyEq.symm ▸ denY)
-  have different : key.val ∉ used := by
-    intro mem
-    obtain ⟨nm, mem, same⟩ := List.mem_map.mp mem
+  let new := keys.map (·.val)
+  have different : ∀ a ∈ used, ∀ b ∈ new, a ≠ b := by
+    intro n old _ more eq
+    subst eq
+    obtain ⟨nm, mem, named⟩ := List.mem_map.mp old
+    obtain ⟨key, newer, same⟩ := List.mem_map.mp more
     obtain ⟨raw, atKey, _, _⟩ := handles nm mem
-    have eq := UScalar.eq_of_val_eq same
-    rw [eq, fresh] at atKey
+    have eq := UScalar.eq_of_val_eq (named.trans same.symm)
+    rw [eq, vacant _ newer] at atKey
     cases atKey
-  have counted : (key.val :: used).toFinset ⊆ Finset.range (arenaLen s.env.names) := by
-    intro i member
-    rw [List.mem_toFinset, List.mem_cons] at member
+  have counting : (used ++ new).toFinset ⊆ Finset.range (arenaLen s.env.names) := by
+    intro n member
+    rw [List.mem_toFinset, List.mem_append] at member
     rw [Finset.mem_range]
-    rcases member with rfl | old
-    · exact bound
+    rcases member with old | more
     · obtain ⟨nm, mem, rfl⟩ := List.mem_map.mp old
       exact (handles nm mem).choose_spec.2.2
-  have lengths := Finset.card_le_card counted
-  rw [List.toFinset_card_of_nodup (List.nodup_cons.mpr ⟨different, usedNodup⟩), Finset.card_range,
-    List.length_cons] at lengths
-  simpa only [used, names, List.length_map] using
-    (Nat.lt_of_lt_of_le (Nat.lt_of_succ_le lengths) rep.packed.bounded.names)
+    · obtain ⟨key, newer, rfl⟩ := List.mem_map.mp more
+      exact bound _ newer
+  have pairwise : (used ++ new).Nodup :=
+    List.nodup_append.mpr ⟨usedNodup, distinct.map_on (fun _ _ _ _ h => UScalar.eq_of_val_eq h), different⟩
+  have lengths := Finset.card_le_card counting
+  rw [List.toFinset_card_of_nodup pairwise, Finset.card_range] at lengths
+  simpa only [used, new, names, List.length_append, List.length_map] using
+    lengths.trans rep.packed.bounded.names
+
+/-- A fresh in-bounds handle leaves one slot beyond the distinct installed rows. -/
+theorem effectiveRows_room_at_fresh_key {s : parse.Input} {k : Model.KM}
+    {g : RepGhost} {ctr : Nat} {key : U32}
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k)
+    (fresh : g.rows key = none) (bound : key.val < arenaLen s.env.names) :
+    k.effectiveRows.length < Usize.max := by
+  have fits := effectiveRows_room_at_fresh_keys rep inv (keys := List.singleton key)
+    (by simp [List.singleton]) (fun i mem => by cases List.mem_singleton.mp mem; exact fresh)
+    (fun i mem => by cases List.mem_singleton.mp mem; exact bound)
+  change k.effectiveRows.length + 1 ≤ Usize.max at fits
+  omega
 
 open Layered.Check.ModuleCodec
 open Leap.Refinement.Models (vec_index_val slice_index_val usize_wrapping_succ_val)

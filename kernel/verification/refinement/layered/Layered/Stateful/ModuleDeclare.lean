@@ -937,6 +937,397 @@ private theorem quotient_type_nonroot_reply_success {blake3 : List UInt8 → Mod
     exact route (viewsEq.symm ▸ activeView) viewsKeep display dest (namedEq.mono grows) beforeRoute present
       (viewsEq.symm ▸ visible)
 
+private theorem mutual_insert_members_vacant {names : alloc.vec.Vec U32}
+    {scope : alloc.vec.Vec (U32 × Usize)} :
+    ∀ iter input result (rows : U32 → Option env.Decl),
+      EnvRows input.env rows →
+      parse.Input.mutual_definitions_loop0_loop0 iter input names scope = .ok result →
+      match result with
+      | .inl _ => ∀ pair ∈ iter.val, rows pair.1.name = none ∧ pair.1.name ≠ 0#u32
+      | .inr _ => True := by
+  partial_induct parse.Input.mutual_definitions_loop0_loop0
+  intro loop ih iter input result rows table call
+  obtain ⟨⟨item, rest⟩, nextAt, call⟩ := bind_eq_ok call
+  rcases intoIter_next nextAt with ⟨rfl, empty⟩ | ⟨⟨row, value⟩, rfl, order⟩
+  · cases Result.ok_injective call
+    simp [empty]
+  · obtain ⟨⟨status, next⟩, inserted, call⟩ := bind_eq_ok call
+    cases status with
+    | Err _ =>
+      cases Result.ok_injective call
+      trivial
+    | Ok admitted =>
+      cases admitted
+      simp only [lift, bind_ok] at call
+      have envCall := insert_decl_env inserted
+      obtain ⟨vacant, table', _⟩ := env_insert_rows table envCall
+      have named : row.name ≠ 0#u32 := by
+        intro anon
+        unfold env.Environment.insert env.Environment.insert_arc at envCall
+        simp only [lift, alloc.sync.Arc.new, alloc.sync.Arc.deref, bind_ok, anon, ↓reduceIte] at envCall
+        obtain ⟨_, _, envCall⟩ := bind_eq_ok envCall
+        cases (Prod.mk.inj (Result.ok_injective envCall)).1
+      have newer := ih rest { next with count := next.count.wrapping_add 1#usize } result _ table' call
+      cases result with
+      | inr _ => trivial
+      | inl _ =>
+        intro pair mem
+        rw [order] at mem
+        rcases List.mem_cons.mp mem with rfl | inRest
+        · exact ⟨vacant, named⟩
+        obtain ⟨empty, named⟩ := newer pair inRest
+        refine ⟨?_, named⟩
+        by_cases hit : pair.1.name = row.name
+        · rw [hit, Function.update_self] at empty
+          cases empty
+        · rwa [Function.update_of_ne hit] at empty
+
+private theorem mutual_definitions_validation {base out : parse.Input} {rs : alloc.vec.Vec (env.Decl × U32)}
+    {rows : U32 → Option env.Decl} (table : EnvRows base.env rows)
+    (terms : TermsPhysOK base.t) (keys : NameTablesOK base.env)
+    (flaggedRows : ∀ q ∈ rs.val, q.1.unsafe_ = true ∨ q.1.«partial» = true)
+    (call : parse.Input.mutual_definitions base rs = .ok (.Ok (), out)) :
+    (rs.val.map fun q => q.1.name).Nodup ∧
+    ∀ q ∈ rs.val, rows q.1.name = none ∧ q.1.name ≠ 0#u32 ∧ MutualMemberChecked base q := by
+  rcases mutual_scan_start terms keys flaggedRows call with ⟨_, impossible, _⟩ |
+    ⟨_, _, mid, iter, outcome, unique, checked, frame, members, insert, final⟩
+  · cases impossible
+  · rcases outcome with ⟨ready⟩ | ⟨⟨res, refused⟩⟩
+    · have vacant := mutual_insert_members_vacant _ _ _ rows (frame.fields.env.symm ▸ table) insert
+      exact ⟨unique, fun q mem => ⟨(vacant q (members.symm ▸ mem)).1, (vacant q (members.symm ▸ mem)).2, checked q mem⟩⟩
+    · have status := congrArg Prod.fst final
+      change .Ok () = res at status
+      subst res
+      exact (mutual_insert_loop_err _ _ _ _ _ insert _ rfl).elim
+
+private theorem fresh_name_from_vacant {s : parse.Input} {k : Model.KM}
+    {rows : U32 → Option env.Decl} {key : U32} {n : Model.Name}
+    (views : RepViews s k rows) (keys : NameKeysOK s.env) (table : EnvRows s.env rows)
+    (inv : Model.KM.Inv k) (den : DenotesName s key n) (named : key ≠ 0#u32) (fresh : rows key = none) :
+    Model.FreshName k.toK.entries n := by
+  have missing : n ∉ (Model.allRows k.toK.entries).map (·.name) := by
+    intro present
+    obtain ⟨row, member, nameEq⟩ := List.mem_map.mp present
+    have effective : Model.maskRow k.masked row ∈ k.effectiveRows :=
+      List.mem_map_of_mem member
+    have oldName : (Model.maskRow k.masked row).name = row.name := by
+      unfold Model.maskRow
+      split <;> rfl
+    obtain ⟨key, raw, found, read⟩ := views.effectiveForward _ effective
+    have rowKey := table.names key raw found
+    have same := DenotesName.inj keys den ((oldName.trans nameEq) ▸ (rowKey ▸ read.name))
+    rw [← same, fresh] at found
+    cases found
+  refine ⟨?_, missing, ?_⟩
+  · intro anon
+    have root : DenotesName s 0#u32 .anonymous := .root keys.tables.2.2.2.1
+    exact named (DenotesName.inj keys (anon ▸ den) root)
+  · rintro ⟨former, member, np, ni, ctor, rec, refl, nst, all, res, idx, kind, generated⟩
+    obtain ⟨e, inEntries, row⟩ := List.mem_flatMap.mp member
+    obtain ⟨i, index⟩ := List.mem_iff_getElem?.mp inEntries
+    obtain ⟨recRow, recMem, recName⟩ := Model.rowsOf_former_recRows (inv.base.rows i e index) row kind generated
+    exact missing (List.mem_map.mpr ⟨recRow, List.mem_flatMap.mpr ⟨e, inEntries, recMem⟩, recName⟩)
+
+private theorem mutual_definitions_model_rows {s out : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {defs : List declaration.MutualDefinition} {built : alloc.vec.Vec (env.Decl × U32)}
+    {values : List Model.MutualDef} {u p : Bool} {sf : Model.Safety}
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k)
+    (flags : u = true ∨ p = true)
+    (uf : u = (sf == .unsafe)) (pf : p = (sf == .partial))
+    (nonempty : defs ≠ [])
+    (len : built.val.length = values.length)
+    (lowered : List.Forall₂ (fun d q => MutualRow s u p d q.1 q.2) defs (built.val.zip values))
+    (installed : s.mutual_definitions built = .ok (.Ok (), out)) :
+    ∃ model : List Model.Row, List.Forall₂ (DenotesMutualDef s) defs values ∧
+      List.Forall₂ (fun q r => DenotesRow s q.1 r) built.val model ∧
+      Model.RowsOf k.toK.entries (.mutualDefs values sf) model := by
+  have flagged (q) (mem : q ∈ built.val) : q.1.unsafe_ = true ∨ q.1.«partial» = true :=
+    mutual_aligned_flags flags len lowered q mem
+  obtain ⟨unique, valid⟩ := mutual_definitions_validation rep.packed.envRows rep.packed.terms.phys
+    rep.packed.keys.keys.tables flagged installed
+  obtain ⟨denoted, ready, names⟩ := mutual_alignment len lowered (fun q mem => (valid q mem).2.2)
+  have bi : Relator.BiUnique (DenotesName s) :=
+    ⟨fun _ _ _ a b => DenotesName.inj rep.packed.keys.keys a b, fun _ _ _ a b => DenotesName.functional a b⟩
+  have uniqueNames := (List.rel_nodup bi names).mp unique
+  have modelNonempty : values ≠ [] := by
+    intro empty
+    have eq := denoted.length_eq
+    rw [empty, List.length_nil] at eq
+    exact nonempty (List.length_eq_zero_iff.mp eq)
+  have sfOk : sf = .unsafe ∨ sf = .partial := by
+    cases sf with
+    | safe => rw [uf, pf] at flags; cases flags <;> contradiction
+    | «unsafe» => exact .inl rfl
+    | «partial» => exact .inr rfl
+  let row (v : Model.MutualDef) : Model.Row :=
+    ⟨v.sig.name, v.sig.params, v.sig.type, .definition v.value v.hints, u, p⟩
+  have relation : List.Forall₂ (fun q r => DenotesRow s q.1 r) built.val (values.map row) := by
+    rw [List.forall₂_map_right_iff]
+    exact ready.imp fun _ _ h => by
+      obtain ⟨⟨_, _, den, _, _, _, _, _⟩, _⟩ := h
+      exact den
+  refine ⟨values.map row, denoted, relation, modelNonempty, sfOk, uniqueNames, ?_, ?_⟩
+  · intro v mem
+    obtain ⟨q, inBuilt, paired⟩ := Model.forall₂_mem_right ready mem
+    obtain ⟨⟨_, _, den, _, _, _, _, nodup⟩, checked⟩ := paired
+    obtain ⟨vacant, named, _⟩ := valid q inBuilt
+    have fresh := fresh_name_from_vacant rep.views rep.packed.keys.keys rep.packed.envRows inv den.name named vacant
+    obtain ⟨ctx, checkedBuiltin⟩ := checked.2.2
+    have reserved := flagged_model_reserved (before := Model.allRows k.toK.entries)
+      rep.packed.keys.keys.tables den.name (flagged q inBuilt) checkedBuiltin
+    have params := (List.rel_nodup bi den.params).mp nodup
+    simpa only [row, ← uf, ← pf] using And.intro params (And.intro fresh reserved)
+  · simp only [row, uf, pf]
+
+private theorem mutual_member_model_refs {s : parse.Input} {k : Model.KM}
+    {g : RepGhost} {ctr : Nat} {raw : List (env.Decl × U32)} {values : List Model.MutualDef}
+    (rep : RepM s k g ctr)
+    (aligned : List.Forall₂ (fun q v => DenotesSig s q.1 v.sig ∧ DenotesTerm s q.2 v.value) raw values)
+    (roots : ∀ q ∈ raw, MemberRoots s (raw.map fun q => (q.1.name, alloc.vec.Vec.len q.1.params)) q) :
+    ∀ v ∈ values, ∀ n ∈ v.sig.type.mentions ++ v.value.mentions,
+      (n ∈ (Model.allRows k.toK.entries).map Model.Row.name ∧ Model.Visible k n) ∨
+      n ∈ values.map (·.sig.name) := by
+  intro v mem n mentions
+  obtain ⟨q, rawMem, den, val⟩ := Model.forall₂_mem_right aligned mem
+  obtain ⟨tyRoots, valRoots, _, _⟩ := roots q rawMem
+  rcases List.mem_append.mp mentions with ty | value
+  · obtain ⟨key, named, read⟩ := denotes_mentions_reach den.2.2 ty
+    exact .inl (RepViews.visibleModelRow rep.views rep.packed.envRows named (tyRoots key read))
+  · obtain ⟨key, named, read⟩ := denotes_mentions_reach val value
+    rcases valRoots key read with declared | ⟨pair, inScope, keyEq⟩
+    · exact .inl (RepViews.visibleModelRow rep.views rep.packed.envRows named declared)
+    · obtain ⟨other, inRaw, pairEq⟩ := List.mem_map.mp inScope
+      have actual : other.1.name = key := (congrArg Prod.fst pairEq).trans keyEq
+      obtain ⟨peer, inValues, peerDen, _⟩ := Model.forall₂_mem_left aligned inRaw
+      have same := (actual ▸ peerDen.1 : DenotesName s key peer.sig.name).functional named
+      exact .inr (List.mem_map.mpr ⟨peer, inValues, same⟩)
+
+private theorem mutual_declare_view_ok {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {raw : List (env.Decl × U32)} {values : List Model.MutualDef} {safety : Model.Safety}
+    {rs : List Model.Row}
+    (rep : RepM s k g ctr) (rootView : k.isRoot = true → k.view.isSome)
+    (layout : Model.RowsOf k.toK.entries (.mutualDefs values safety) rs)
+    (aligned : List.Forall₂ (fun q v => DenotesSig s q.1 v.sig ∧ DenotesTerm s q.2 v.value) raw values)
+    (roots : ∀ q ∈ raw, MemberRoots s (raw.map fun q => (q.1.name, alloc.vec.Vec.len q.1.params)) q) :
+    Model.DeclareViewOK k (.mutualDefs values safety) (List.nil : List Model.Name) rs := by
+  change Model.RowsOfMutualFlagged k.toK.entries values safety rs at layout
+  obtain ⟨_, _, _, _, shape⟩ := layout
+  subst rs
+  refine ⟨rootView, by simp, ?_, ?_⟩
+  · intro n refs
+    simp only [Model.Decl.mentions, List.flatMap_map, Function.comp_def, Model.Row.refs, Model.Kind.refs,
+      List.mem_append, or_self, List.mem_flatMap, List.map_map] at refs ⊢
+    obtain ⟨v, atValue, referred⟩ := refs
+    exact mutual_member_model_refs rep aligned roots v atValue n (List.mem_append.mpr referred)
+  · intro r found _ _ _ kind _
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp found
+    cases kind
+
+private theorem mutual_insert_decl_count {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
+    ∀ iter inp answer,
+      parse.Input.mutual_definitions_loop0_loop0 iter inp names scope = .ok answer →
+      ∀ rows, EnvRows inp.env rows →
+      ∀ size, mapLen inp.env.decls = .ok size →
+      size.val + iter.val.length ≤ Usize.max →
+      ∀ out, answer = .inl out →
+        ∃ sz, mapLen out.env.decls = .ok sz ∧ sz.val = size.val + iter.val.length := by
+  partial_induct parse.Input.mutual_definitions_loop0_loop0
+  intro loop ih iter inp answer call rows tables size counted room out done
+  obtain ⟨⟨item, rest⟩, nextAt, call⟩ := bind_eq_ok call
+  rcases intoIter_next nextAt with ⟨rfl, empty⟩ | ⟨⟨row, value⟩, rfl, order⟩
+  · cases Result.ok_injective call
+    cases done
+    exact ⟨size, counted, by simp [empty]⟩
+  · obtain ⟨⟨status, next⟩, inserted, call⟩ := bind_eq_ok call
+    cases status with
+    | Err _ =>
+      cases Result.ok_injective call
+      cases done
+    | Ok admitted =>
+      cases admitted
+      simp only [lift, bind_ok] at call
+      have envCall := insert_decl_env inserted
+      obtain ⟨absent, table, _⟩ := env_insert_rows tables envCall
+      have fresh : lookupDeclInMap inp.env.decls row.name = .ok none := by rw [tables.map, absent]
+      have less : size.val < Usize.max := by rw [order, List.length_cons] at room; omega
+      obtain ⟨middle, nextCount, one⟩ := env_insert_count counted fresh less envCall
+      obtain ⟨final, finalCount, count⟩ := ih rest _ answer call _ table middle nextCount
+        (by rw [one]; rw [order, List.length_cons] at room; omega) out done
+      exact ⟨final, finalCount, by rw [count, one, order, List.length_cons]; omega⟩
+
+private theorem mutual_declaration_inactive_success {blake3 : List UInt8 → Model.Digest}
+    {reply : env.Environment → DeclMapReply} {s out : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {raw : alloc.vec.Vec declaration.MutualDefinition} {safety : declaration.Safety}
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
+    (inactive : k.view = none)
+    (fresh : declaration.identical.Input.identical_redeclaration s (.MutualDefinitions raw safety) = .ok (.Ok false))
+    (call : declareReply reply s (.MutualDefinitions raw safety) = .ok (.Ok (), out)) :
+    ∃ k' g' d, DenotesDeclaration s (.MutualDefinitions raw safety) d ∧
+      Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧ ArenasExtend s out ∧
+      QuotEqNameM6 k' ∧ EqRoutePreserved s out g.rows ∧ RepM out k' g' ctr := by
+  rcases declareReplyStages call with ⟨_, impossible, _⟩ | ⟨names, types, flag, screen, verdict, body,
+    published, named, vacancy, rootActive, screened, dispatched, registered, finish⟩
+  · cases impossible
+  obtain ⟨verdictEq, returned⟩ := transaction_result_eq finish
+  subst verdict
+  rcases declare_and_then_reply_cases dispatched with ⟨_, impossible, _⟩ | inner
+  · cases impossible
+  simp only [declareInnerReply, fresh, bind_ok, Bool.false_eq_true, ↓reduceIte] at inner
+  let before := body.2.2.1
+  let arenas : DenotationArenasOK s :=
+    ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
+  rcases mutual_build_decls arenas inner with ⟨_, impossible⟩ |
+    ⟨built, values, u, p, flags, uf, pf, nonempty, lengths, lowered, inserted⟩
+  · exact (impossible rfl).elim
+  have flagged (q) (mem : q ∈ built.val) : q.1.unsafe_ = true ∨ q.1.«partial» = true :=
+    mutual_aligned_flags flags lengths lowered q mem
+  obtain ⟨unique, valid⟩ := mutual_definitions_validation rep.packed.envRows arenas.terms arenas.keys.tables flagged inserted
+  obtain ⟨decoded, ready, keyNames⟩ := mutual_alignment lengths lowered
+    (fun q mem => (valid q mem).2.2)
+  obtain ⟨modelRows, _, denotedRows, layout⟩ := mutual_definitions_model_rows rep inv flags uf pf nonempty lengths lowered inserted
+  let d : Model.Decl := .mutualDefs values (safetyOfRaw safety)
+  let entry : Model.MEntry := ⟨⟨d, modelRows, true, []⟩, k.view.map (·.module), false⟩
+  let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+  let rows := built.val.foldl (fun (rows : U32 → Option env.Decl) q => Function.update rows q.1.name (some q.1)) g.rows
+  let g' : RepGhost := { g with rows }
+  have aligned : List.Forall₂ (fun q v => DenotesSig s q.1 v.sig ∧ DenotesTerm s q.2 v.value) built.val values := by
+    apply ready.imp
+    intro q v h
+    obtain ⟨⟨_, _, den, kind, _, _, _, _⟩, _⟩ := h
+    refine ⟨⟨den.name, den.params, den.type⟩, ?_⟩
+    have rhs := den.kind
+    rw [kind] at rhs
+    exact rhs.1
+  have roots := (mutual_definitions_roots arenas.keys.tables arenas.terms.store.terms.store
+    rep.caches.literals.cached flagged inserted).1
+  have rootView : k.isRoot = true → k.view.isSome := by
+    intro root
+    have active := rootActive (rep.views.rootEq.trans root)
+    rw [rep.views.viewMatch.1.mpr inactive] at active
+    cases active
+  have viewOK := mutual_declare_view_ok rep rootView layout aligned roots
+  have checks : Model.Checks (List.nil : List Model.Name) k.toK.entries d modelRows :=
+    fun _ _ _ _ _ => ⟨⟨⟩⟩
+  have step : Model.KM.Step blake3 k (.session (.declare d)) .ok k' := by
+    apply Model.KM.Step.declareNow rep.notFailed.2 (by trivial) layout checks
+    · intro _ _ impossible
+      cases impossible
+    · exact viewOK
+  have members := lowered_mutual_members arenas.keys arenas.terms lengths lowered
+  have identity (q) (mem : q ∈ built.val) : q.1.identity = none := by
+    obtain ⟨_, _, rel⟩ := Model.forall₂_mem_left ready mem
+    obtain ⟨⟨_, _, _, _, _, _, none, _⟩, _⟩ := rel
+    exact none
+  obtain ⟨growth, healthy, viewsEq, rootEq, termEq, namesEq, keysEq, packed, live, marks, identities, lookups⟩ :=
+    mutual_definitions_packed_frame entry rep (fun q mem => (members q mem).1) (fun q mem => (members q mem).2)
+      identity inserted
+  have closed := (mutual_definition_block_facts arenas.keys.tables arenas.terms.store rep.live
+    rep.caches.declsClosed rep.caches.literals inner).1
+  let extra := values.map (fun v => mutualSingleton (safetyOfRaw safety) u p v)
+  have extras : List.Forall₂ (fun q e => RowOK s.t s.env q.1 ∧ e.checked = true) built.val extra := by
+    change List.Forall₂ _ _ (values.map _)
+    rw [List.forall₂_map_right_iff]
+    apply ready.imp
+    intro q v related
+    obtain ⟨⟨_, _, den, kind, unsafeEq, partialEq, _, _⟩, ty, value, ctx, validated⟩ := related
+    have ordinary : plainKind q.1.kind := by rw [kind]; trivial
+    have valueClosed (val : U32) (hints : env.Hints) (eq : q.1.kind = .Definition val hints) : TermClosed s.t val := by
+      rw [kind] at eq
+      cases eq
+      exact value
+    have safe (text : Str) (named : arenaCell s.env.names q.1.name.val = some text) (mem : text ∈ reservedTexts) :
+        q.1.unsafe_ = false ∧ q.1.«partial» = false := by
+      have rowFlag : q.1.unsafe_ = true ∨ q.1.«partial» = true := by rw [unsafeEq, partialEq]; exact flags
+      obtain ⟨spelling, shown, _, ordinaryShape⟩ := flagged_validation_name rowFlag validated
+      cases Option.some.inj (named.symm.trans shown)
+      obtain ⟨_, reservedShape⟩ := reserved_shape_reserved mem
+      cases Result.ok_injective (ordinaryShape.symm.trans reservedShape)
+    exact ⟨(plain_row_admissible_of_arenas arenas.keys arenas.terms den ordinary ty valueClosed safe).2.2, rfl⟩
+  have totals : NameMapTotal s.env := fun text => rep.packed.nameMapFlat.total text trivial
+  obtain ⟨caches, jobs⟩ := mutual_definitions_caches_jobs rep.live arenas.terms arenas.keys.tables
+    (repM_active_route_total rep inv) totals rep.caches rep.jobs flagged extras inserted closed
+  have allChecked : SingletonDefs extra := by
+    intro e mem
+    obtain ⟨v, _, rfl⟩ := List.mem_map.mp mem
+    exact ⟨_, _, _, _, rfl, rfl⟩
+  have jobs' : RepJobs before k'.toK g' := by
+    have shape : k'.toK = { k.toK with entries := k.toK.entries ++ [entry.toEntry] } := by simp [k', Model.KM.toK]
+    rw [shape]
+    exact regroup_jobs allChecked rfl jobs
+  have idle := rep.views.viewMatch.1.mpr inactive
+  have noCurrent : body.2.2.1.views.current = none := by
+    change before.views.current = none
+    rwa [viewsEq]
+  change out = published at returned
+  have final : out = before := by
+    simpa [declareSucceeded, noCurrent, ← returned] using registered
+  have modelLayout : Model.RowsOfMutualFlagged k.toK.entries values (safetyOfRaw safety) modelRows := layout
+  have postQuot : QuotEqNameM6 k' := by
+    intro e mem r atRow q fam equality kind
+    rcases List.mem_append.mp mem with old | new
+    · exact quot e old r atRow q fam equality kind
+    · cases List.mem_singleton.mp new
+      change r ∈ modelRows at atRow
+      rw [modelLayout.2.2.2.2] at atRow
+      obtain ⟨value, atValue, rfl⟩ := List.mem_map.mp atRow
+      cases kind
+  have postViews : RepViews before k' rows := by
+    have ord : List.Forall₂ (DenotesRow before) (built.val.map Prod.fst) entry.rows := by
+      rw [List.forall₂_map_left_iff]
+      exact denotedRows.imp fun _ _ den => den.mono growth
+    refine append_inactive_block_views rep.views rep.packed.envRows arenas.keys inv inactive
+      viewsEq rootEq termEq namesEq keysEq ?_ ord ?_ ?_ (by simp [entry, inactive]) ?_
+    · intro row member
+      obtain ⟨q, mem, rfl⟩ := List.mem_map.mp member
+      exact (valid q mem).1
+    · intro row mem q fam eq den
+      obtain ⟨pair, member, rfl⟩ := List.mem_map.mp mem
+      obtain ⟨tag, kind⟩ := (members pair member).2
+      rw [kind] at den
+      exact den.elim
+    · intro key row
+      rw [lookups key row]
+      constructor
+      · rintro (old | ⟨q, mem, named, keyEq⟩)
+        · exact .inl old
+        · exact .inr ⟨List.mem_map.mpr ⟨q, mem, named⟩, keyEq⟩
+      · rintro (old | ⟨member, keyEq⟩)
+        · exact .inl old
+        · obtain ⟨q, mem, named⟩ := List.mem_map.mp member
+          exact .inr ⟨q, mem, named, keyEq⟩
+    · obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
+      have fits := effectiveRows_room_at_fresh_keys rep inv unique
+        (fun key mem => by obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem; exact (valid q found).1)
+        (fun key mem => by obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem; exact (members q found).1.names.1)
+      rcases mutual_scan_start arenas.terms arenas.keys.tables flagged inserted with ⟨_, impossible, _⟩ |
+        ⟨names, scope, mid, iter, outcome, _, _, frame, atMembers, insertion, returned⟩
+      · cases impossible
+      · rcases outcome with ⟨ready⟩ | ⟨⟨res, refused⟩⟩
+        · have same := congrArg Prod.snd returned
+          change before = ready at same
+          subst ready
+          obtain ⟨next, nextCount, length⟩ := mutual_insert_decl_count iter mid _ insertion _
+            (frame.fields.env.symm ▸ rep.packed.envRows) nd (frame.fields.env.symm ▸ rd)
+            (by rwa [count, atMembers, ← List.length_map (f := fun q : env.Decl × U32 => q.1.name)]) before rfl
+          have rowLength := denotedRows.length_eq
+          rw [atMembers, rowLength] at length
+          have positive : 0 < modelRows.length := by
+            have len := decoded.length_eq
+            have fromValues := keyNames.length_eq
+            simp only [List.length_map] at fromValues
+            have n : 0 < raw.val.length := List.length_pos_iff.mpr nonempty
+            omega
+          exact ⟨next, no, nextCount, viewsEq.symm ▸ ro, by rw [length, count], by omega⟩
+        · have impossible := congrArg Prod.fst returned
+          change .Ok () = res at impossible
+          subst res
+          exact (mutual_insert_loop_err _ _ _ _ _ insertion _ rfl).elim
+  rw [final]
+  exact ⟨k', g', d, ⟨decoded, rfl⟩, step, growth, postQuot, (fun active => by simp [idle] at active),
+    ⟨⟨healthy, rep.notFailed.2⟩, packed, closed.partialShape, live, postViews, marks, caches, jobs', identities⟩⟩
+
 /-- Lifted body-level `declareReply` simulation under `RepM`:
 - on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
   `Model.DeclareViewOK` against `k.view` and recording `owner := k.view.map (·.module)` in
@@ -999,7 +1390,13 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
           | Safe =>
             obtain ⟨_, impossible, _⟩ := safe_mutual_declaration_reply_refusal fresh hcall
             cases impossible
-          | Unsafe | Partial => sorry
+          | Unsafe | Partial =>
+            by_cases inactive : k.view = none
+            · obtain ⟨k', g', d, denotes, step, growth, quot, routes, post⟩ :=
+                mutual_declaration_inactive_success hrep hinv hquot inactive fresh hcall
+              exact ⟨k', g', growth, fun _ => ⟨d, denotes, quot, routes, step, post⟩,
+                fun _ impossible => by cases impossible⟩
+            · sorry
       · by_cases quotDecl : ∃ sig kind, raw = .Quotient sig kind
         · obtain ⟨sig, kind, rfl⟩ := quotDecl
           cases r with
