@@ -1,5 +1,6 @@
 import Layered.Check.EnvOKSteps
 import Layered.Check.QuotientCalls
+import Layered.Check.CheckEq
 import Layered.Check.Unwind
 
 set_option autoImplicit false
@@ -38,14 +39,27 @@ private theorem quotient_eq_terms {t t' start : term.Terms} {e : env.Environment
     (returned : check.Checker.into_parts checked = Result.ok (t', rest)) :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
       TermArenasExtend t.scope t'.scope ∧ ArenaExtends t.u.levels t'.u.levels := by
-  sorry
+  obtain ⟨step, store', wf', inst', levels', paramCell⟩ := terms_level_ok store levels inst level
+  have scope : start.scope = t.scope := congrArg (·.scope) step
+  have terms := quotient_checker_terms fresh
+  obtain ⟨_, familyTy⟩ := read a former family
+  obtain ⟨_, ctorTy⟩ := read b ctor constructor
+  have eval : LvlEval (arenaCell ck.en.t.u.levels) eu (.param param) := by
+    rw [terms]
+    exact .param paramCell
+  have keys : ck.en.t.scope = t.scope := (congrArg (·.scope) terms).trans scope
+  obtain ⟨_, _, _, growNodes, growLevels, checkedStore, checkedWF, checkedInst⟩ :=
+    check_eq_sound (terms ▸ store') (terms ▸ wf') (terms ▸ inst') (keys ▸ familyTy) (keys ▸ ctorTy) eval accepted
+  rw [quotient_checker_result_terms returned]
+  exact ⟨checkedStore, checkedWF, checkedInst, keys ▸ growNodes,
+    levels'.trans (terms ▸ growLevels)⟩
 
 open Lean.Parser.Tactic in
 local macro "accept_quotient_guard " h:ident r:ident " unless " p:term : tactic => `(tactic|
   (by_cases wrong : $p = true
    · rw [ite_eq_left_of_eq_true _ _ (eq_true wrong)] at $h:ident
      obtain ⟨_, _, rejected⟩ := bind_eq_ok $h
-     exact ($r _ _ (Result.ok_injective rejected).symm).elim
+     exact ($r (Result.ok_injective rejected).symm).elim
    rw [ite_eq_right_of_eq_false _ _ (eq_false wrong)] at $h:ident))
 
 set_option maxHeartbeats 2500000 in
@@ -69,7 +83,165 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
       ArenaExtends input.t.u.levels stage.en.t.u.levels ∧
       RawTermDenotes (termCell stage.en.t.scope) d.ty T ∧
       check.Checker.infer_sort stage d.ty true = Result.ok (.Ok l, checked) ∧ output.t = checked.en.t := by
-  sorry
+  unfold quotient.check_primitive at run
+  obtain ⟨_, _, prim⟩ := bind_eq_ok run
+  obtain ⟨count, _, prim⟩ := bind_eq_ok prim
+  by_cases wrong : (alloc.vec.Vec.len d.params != count) = true
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true wrong)] at prim
+    obtain ⟨_, _, prim⟩ := bind_eq_ok prim
+    cases (Prod.mk.inj (Result.ok_injective prim)).1
+  rw [ite_eq_right_of_eq_false _ _ (eq_false wrong)] at prim
+  obtain ⟨p, _, prim⟩ := bind_eq_ok prim
+  obtain ⟨⟨u, t₀⟩, levelP, prim⟩ := bind_eq_ok prim
+  obtain ⟨⟨t₁, v⟩, rest, prim⟩ := bind_eq_ok prim
+  obtain ⟨terms₀, store₀, wf₀, inst₀, levels₀, _⟩ := terms_level_ok store levels inst levelP
+  obtain ⟨scope₁, store₁, wf₁, inst₁, levels₁⟩ :
+      t₁.scope = input.t.scope ∧ StoreOK t₁.u.levels t₁.scope ∧ LevelArenaWF t₁.u.levels ∧
+        InstOK t₁ ∧ ArenaExtends input.t.u.levels t₁.u.levels := by
+    split at rest
+    · obtain ⟨p, _, rest⟩ := bind_eq_ok rest
+      obtain ⟨⟨lv, next⟩, levelV, rest⟩ := bind_eq_ok rest
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective rest)
+      obtain ⟨shape, storeV, wfV, instV, levelsV, _⟩ := terms_level_ok store₀ wf₀ inst₀ levelV
+      exact ⟨by rw [shape, terms₀], storeV, wfV, instV, levels₀.trans levelsV⟩
+    · obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective rest)
+      exact ⟨by rw [terms₀], store₀, wf₀, inst₀, levels₀⟩
+  obtain ⟨_, _, prim⟩ := bind_eq_ok prim
+  obtain ⟨familyGate, familyRun, prim⟩ := bind_eq_ok prim
+  cases familyGate with
+  | inr rejected =>
+    cases Result.ok_injective prim
+    unwind familyRun
+    all_goals cases Result.ok_injective familyRun
+  | inl _ =>
+  iterate 2 obtain ⟨_, _, prim⟩ := bind_eq_ok prim
+  obtain ⟨mkGate, mkRun, prim⟩ := bind_eq_ok prim
+  cases mkGate with
+  | inr rejected =>
+    cases Result.ok_injective prim
+    unwind mkRun
+    all_goals cases Result.ok_injective mkRun
+  | inl _ =>
+  obtain ⟨eqGate, eqRun, cont⟩ := bind_eq_ok prim
+  clear prim
+  have finish (start : term.Terms) (selected : Option U32)
+      (startStore : StoreOK start.u.levels start.scope) (startWF : LevelArenaWF start.u.levels)
+      (startInst : InstOK start)
+      (nodes : TermArenasExtend input.t.scope start.scope)
+      (levels : ArenaExtends input.t.u.levels start.u.levels)
+      (ran : (do
+        let (taken, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault start
+        let st ← nbe.Store.Insts.CoreDefaultDefault.default
+        let ps ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
+        let ck ← check.Checker.new taken input.env synthetic.Context.LIVE st ps
+        let key ← lift (core.option.Option.unwrap_or selected 0#u32)
+        let (verdict, checked) ← quotient.check_quotient_type ck d kind quot mk key u v
+        let (returned, _) ← check.Checker.into_parts checked
+        Result.ok (verdict, { input with t := returned })) = .ok (.Ok (), output)) :
+      ∃ start s ps base stage checked l,
+        nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s ∧
+        check.Checker.new start input.env synthetic.Context.LIVE s ps = Result.ok base ∧
+        Grown base stage ∧ ScopeOnly base.en.t stage.en.t ∧ stage.en.locals.val ≠ [] ∧
+        StoreOK stage.en.t.u.levels stage.en.t.scope ∧ LevelArenaWF stage.en.t.u.levels ∧ InstOK stage.en.t ∧
+        TermArenasExtend input.t.scope stage.en.t.scope ∧
+        ArenaExtends input.t.u.levels stage.en.t.u.levels ∧
+        RawTermDenotes (termCell stage.en.t.scope) d.ty T ∧
+        check.Checker.infer_sort stage d.ty true = Result.ok (.Ok l, checked) ∧ output.t = checked.en.t := by
+    obtain ⟨⟨taken, _⟩, take, ran⟩ := bind_eq_ok ran
+    obtain ⟨st, defaulted, ran⟩ := bind_eq_ok ran
+    obtain ⟨ps, _, ran⟩ := bind_eq_ok ran
+    obtain ⟨base, opened, ran⟩ := bind_eq_ok ran
+    obtain ⟨key, _, ran⟩ := bind_eq_ok ran
+    obtain ⟨⟨verdict, checked⟩, compared, ran⟩ := bind_eq_ok ran
+    obtain ⟨⟨returned, _⟩, parts, ran⟩ := bind_eq_ok ran
+    obtain ⟨rfl, state⟩ := Prod.mk.inj (Result.ok_injective ran)
+    have takenEq := take_terms take
+    subst taken
+    have baseTerms := quotient_checker_terms opened
+    obtain ⟨_, stage, l, grew, localNonempty, nodeGrowth, scopeOnly, storeAt, typeAt, accepted⟩ :=
+      check_quotient_type_sig (baseTerms ▸ startStore)
+        (baseTerms ▸ type.mono nodes.cells) compared
+    have universesKept : stage.en.t.u = start.u := scopeOnly.u.trans (congrArg (·.u) baseTerms)
+    refine ⟨start, st, ps, base, stage, checked, l, defaulted, opened, grew, scopeOnly, localNonempty,
+      storeAt, universesKept.symm ▸ startWF, (baseTerms ▸ startInst).scope_grow scopeOnly nodeGrowth,
+      nodes.trans (baseTerms ▸ nodeGrowth), ?_, typeAt, accepted, ?_⟩
+    · rw [universesKept]
+      exact levels
+    · rw [← state]
+      exact quotient_checker_result_terms parts
+  have rejects {err : error_ast.Error error.Diagnostic} {state : parse.Input}
+      (bad : eqGate = .inr (.Err err, state)) : False := by
+    rw [bad] at cont
+    cases (Prod.mk.inj (Result.ok_injective cont)).1
+  cases eq with
+  | none =>
+    have gate : eqGate = .inl (t₁, none) := (Result.ok_injective eqRun).symm
+    rw [gate] at cont
+    exact finish t₁ none store₁ wf₁ inst₁ (scope₁.symm ▸ TermArenasExtend.refl _) levels₁ cont
+  | some eq =>
+    obtain ⟨rEq, eqGet, eqRun⟩ := bind_eq_ok eqRun
+    cases rEq with
+    | Err err => exact (rejects (Result.ok_injective eqRun).symm).elim
+    | Ok info =>
+    cases infoKind : info.kind <;> simp only [infoKind] at eqRun
+    all_goals try (obtain ⟨_, _, fail⟩ := bind_eq_ok eqRun; exact (rejects (Result.ok_injective fail).symm).elim)
+    rename_i np ni ctors recursive reflexive nst all res idx
+    split at eqRun
+    case h_2 => obtain ⟨_, _, fail⟩ := bind_eq_ok eqRun; exact (rejects (Result.ok_injective fail).symm).elim
+    rename_i nParams
+    split at eqRun
+    case h_2 => obtain ⟨_, _, fail⟩ := bind_eq_ok eqRun; exact (rejects (Result.ok_injective fail).symm).elim
+    rename_i nIndices
+    obtain ⟨_, _, eqRun⟩ := bind_eq_ok eqRun
+    obtain ⟨wrongFamily, _, eqRun⟩ := bind_eq_ok eqRun
+    accept_quotient_guard eqRun rejects unless wrongFamily
+    accept_quotient_guard eqRun rejects unless (nst != 0#usize)
+    accept_quotient_guard eqRun rejects unless (alloc.vec.Vec.len info.params != 1#usize)
+    accept_quotient_guard eqRun rejects unless (alloc.vec.Vec.len ctors != 1#usize)
+    obtain ⟨ctorKey, _, eqRun⟩ := bind_eq_ok eqRun
+    obtain ⟨rCtor, ctorGet, eqRun⟩ := bind_eq_ok eqRun
+    cases rCtor with
+    | Err err => exact (rejects (Result.ok_injective eqRun).symm).elim
+    | Ok constructor =>
+    obtain ⟨⟨copy, good⟩, shape, next⟩ := bind_eq_ok eqRun
+    change (if good then (if info.unsafe_ then _ else _) else _) = _ at next
+    have copyEq : copy = constructor := by
+      cases constructor.kind <;> simp only at shape
+      unwind shape
+      all_goals cases Result.ok_injective shape; rfl
+    rw [copyEq] at next
+    cases good with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at next
+      obtain ⟨_, _, fail⟩ := bind_eq_ok next
+      exact (rejects (Result.ok_injective fail).symm).elim
+    | true =>
+    simp only [↓reduceIte] at next
+    accept_quotient_guard next rejects unless info.unsafe_
+    accept_quotient_guard next rejects unless info.«partial»
+    accept_quotient_guard next rejects unless constructor.unsafe_
+    accept_quotient_guard next rejects unless constructor.«partial»
+    obtain ⟨ep, _, next⟩ := bind_eq_ok next
+    obtain ⟨⟨eu, t₂⟩, levelEq, next⟩ := bind_eq_ok next
+    obtain ⟨⟨tArg, _⟩, takeEq, next⟩ := bind_eq_ok next
+    obtain ⟨stEq, _, next⟩ := bind_eq_ok next
+    obtain ⟨psEq, _, next⟩ := bind_eq_ok next
+    obtain ⟨eqck, openEq, next⟩ := bind_eq_ok next
+    obtain ⟨⟨verdictEq, eqDone⟩, eqCheck, next⟩ := bind_eq_ok next
+    obtain ⟨⟨t₄, _⟩, eqParts, next⟩ := bind_eq_ok next
+    cases verdictEq with
+    | Err err => exact (rejects (Result.ok_injective next).symm).elim
+    | Ok good =>
+    cases good
+    have eqGrowth := quotient_eq_terms store₁ wf₁ inst₁
+      (fun key row hit => by
+        obtain ⟨tm, read⟩ := rows key row hit
+        exact ⟨tm, scope₁.symm ▸ read⟩)
+      eqGet ctorGet levelEq ((take_terms takeEq) ▸ openEq) eqCheck eqParts
+    obtain ⟨store₄, wf₄, inst₄, scope₄, levels₄⟩ := eqGrowth
+    have gate : eqGate = .inl (t₄, some eq) := (Result.ok_injective next).symm
+    rw [gate] at cont
+    exact finish t₄ (.some eq) store₄ wf₄ inst₄ (scope₁.symm ▸ scope₄) (levels₁.trans levels₄) cont
 
 /-- The replay wrapper can intern a spelling before checking an eliminator.
 That step keeps the declaration reads and the same term operands. -/
