@@ -1,5 +1,7 @@
 import Layered.Stateful.InductiveRunP
 import Layered.Stateful.PackedPhys
+import Layered.Stateful.FlushP
+import Layered.Check.WriterDecodes
 
 /-!
 # The checked inductive block without the idle views (m3-inductive §1.8)
@@ -49,6 +51,43 @@ def BlockMarksKept (s s' : parse.Input) (g : RepGhost) : Prop :=
   (g.marks = [] → s'.dependency_undo.val = []) ∧
   s'.base_verdicts = s.base_verdicts ∧ s'.threads = s.threads
 
+/-- m3-inductive §1.8: UTF-8 validity of every string literal cell, as in `PackedTermsPhysOK.strsUtf8`. -/
+def StrsUtf8 (t : term.Terms) : Prop :=
+  ∀ (i : Nat) (str : alloc.sync.Arc String), arenaCell t.scope.strs i = some str →
+    ∃ bs v, alloc.string.String.as_bytes str = .ok bs ∧
+      alloc.slice.Slice.to_vec core.clone.CloneU8 bs = .ok v ∧
+      alloc.string.String.from_utf8 v = .ok (.Ok str)
+
+/-- m3-inductive §1.8: UTF-8 validity of every display cell, as in `PackedNameKeysOK.displayUtf8`. -/
+def DisplaysUtf8 (ev : env.Environment) : Prop :=
+  ∀ (i : Nat) (nm : alloc.sync.Arc Str), arenaCell ev.names i = some nm → (strToUTF8? nm).isSome
+
+/-- m3-inductive §1.8: what the block keeps of packed storage from the entry `s` to `s'`, on both exits. The flat
+bases and maps are unchanged, the term store keeps its representation, and the packed-only facts of `RepPacked` carry
+over, so the module caller rebuilds `RepPacked` and `RepMarksM` without a second walk over the run. -/
+structure BlockPackedFrame (s s' : parse.Input) : Prop where
+  terms : TermsBackingKept s.t s'.t
+  termBases : s'.t.scope.packed.base.flat = s.t.scope.packed.base.flat ∧
+    s'.t.scope.extra.base.flat = s.t.scope.extra.base.flat ∧
+    s'.t.scope.level_args.base.flat = s.t.scope.level_args.base.flat ∧
+    s'.t.scope.wide_masks.base.flat = s.t.scope.wide_masks.base.flat ∧
+    s'.t.scope.nats.base.flat = s.t.scope.nats.base.flat ∧
+    s'.t.scope.strs.base.flat = s.t.scope.strs.base.flat ∧
+    s'.t.scope.free_bounds.base.flat = s.t.scope.free_bounds.base.flat ∧
+    s'.t.u.levels.base.flat = s.t.u.levels.base.flat ∧
+    s'.t.u.map.base.flat = s.t.u.map.base.flat
+  envBases : s'.env.names.base.flat = s.env.names.base.flat ∧
+    s'.env.name_keys.base.flat = s.env.name_keys.base.flat ∧
+    s'.env.name_map.flat = s.env.name_map.flat ∧
+    s'.env.name_intern.flat = s.env.name_intern.flat ∧
+    s'.env.decls.flat = s.env.decls.flat
+  strsUtf8 : StrsUtf8 s.t → StrsUtf8 s'.t
+  displayUtf8 : DisplaysUtf8 s.env → DisplaysUtf8 s'.env
+  hintIndex : HintIndexOK s.t.scope.hints s.t.scope s.env.names →
+    HintIndexOK s'.t.scope.hints s'.t.scope s'.env.names
+  hintChains : Layered.Check.HintChainsOK s.t.scope → Layered.Check.HintChainsOK s'.t.scope
+  extending : ∀ img, Layered.Check.ExtendingBaseOK s img → Layered.Check.ExtendingBaseOK s' img
+
 /-- m3-inductive §1.8: the resolutions and dependency witnesses of an accepted block at its output `out`, for the
 module caller's view obligations. Rows at the entry `s` are told apart from the installed block rows. -/
 structure BlockResolutionWitness (s out : parse.Input) (rows : U32 → Option env.Decl) (b : Model.BlockDecl)
@@ -94,7 +133,8 @@ structure NeutralFailCore (s s' : parse.Input) (g : RepGhost) (rows : List Model
 
 /-- m3-inductive §1.8: a generated `add_typed` run on a legal cursor, from the neutral input, accepts with the checked
 block or refuses with the failed core without the views, cancellation included. On a session input (`RepPhys`) the
-output keeps `RepPhys` on acceptance and `RepPhysFailed` on refusal. -/
+output keeps `RepPhys` on acceptance and `RepPhysFailed` on refusal. On both exits `BlockPackedFrame` gives what
+the module caller needs to keep `RepPacked`. -/
 theorem inductive_checked_block_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {o : Option InputId} {q : Cursor pureSignature} {block : declaration.InductiveBlock}
     {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -124,9 +164,10 @@ theorem inductive_checked_block_runP {s s' : parse.Input} {k : Model.K} {g : Rep
         DeclIdentityOK s' (k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩]) rows' ∧
         StringPackageOK s' ∧ CachedContextOK s' ∧
         ArenasExtend s s' ∧ BlockFrame s s' ∧ BlockMarksReads s' g ∧ BlockMarksKept s s' g ∧
+        BlockPackedFrame s s' ∧
         (RepPhys s g.rows → RepPhys s' rows')) ∧
     (∀ err, result = .Err err →
-      NeutralFailCore s s' g rows ∧
+      NeutralFailCore s s' g rows ∧ BlockPackedFrame s s' ∧
       (RepPhys s g.rows → ∃ rows', RepPhysFailed s' rows' ∧
         ∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r)) := by
   sorry
