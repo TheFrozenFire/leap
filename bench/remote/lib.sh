@@ -363,7 +363,7 @@ native_tar() {
 # exists; ERR goes.
 native_vanished() {
   local status=$2
-  if grep -E -v -e "^find: (‘|')\./[0-9a-f]+\.o(’|'): No such file or directory$" \
+  if grep -E -v -e "^([^ :]*/)?find: (‘|')\./[0-9a-f]+\.o(’|'): No such file or directory$" \
       -e '^tar: [0-9a-f]+\.o: Warning: Cannot (stat|open): No such file or directory$' "$1" >&2; then
     [ "$status" != 0 ] || status=1
   elif [ -s "$1" ]; then
