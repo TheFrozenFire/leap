@@ -120,7 +120,7 @@ def CommitSimPost (s : parse.Input) (k : Model.K) (m : SavedMark) (rest : List S
       Model.Step { k with marks := cut :: krest } .commit .err k' ∧
       k'.failed = true ∧ g'.marks = m :: rest ∧ RepFailed s' k' g' ctr)
 
-/-- `DeclareSimPost` is the conclusion of the source `declare_body_sim` with the marks of the witness ghost fixed. -/
+/-- Forget the marks of the witness ghost in `DeclareSimPost`. -/
 theorem DeclareSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {s' : parse.Input}
     (h : DeclareSimPost s k g ctr raw r s') :
@@ -205,8 +205,8 @@ theorem SimpleReplies.draws_sub {c : PureClosures} {o : Option InputId} {σ σ' 
 
 /-! ### Milestone 3 and 4 simulations over pure runs -/
 
-/-- m1a §6, m3-inductive §1, end §1.3 (A): `declare_body_sim` for the public declare's body run on the generated
-program's replies. Declare reaches no pool, catch or draw site, so each reply is legal on its own. -/
+/-- m1a §6, m3-inductive §1, end §1.3 (A): the declaration simulation for the public declare's body run on the
+generated program's replies. Declare reaches no pool, catch or draw site, so each reply is legal on its own. -/
 theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration}

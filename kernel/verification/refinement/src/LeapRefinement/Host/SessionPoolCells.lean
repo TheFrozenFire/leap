@@ -382,6 +382,7 @@ theorem cellEffect_heap_fresh {A : ABI} {p : Nat} {pos : Nat} {s t : CellState p
   all_goals
     first
     | (obtain ⟨_, _, _, _, ht, -⟩ := heff; have hhe : th = s.heap := congrArg CellState.heap ht; rw [hhe]; exact ⟨hf, fun _ => Nat.le_refl _⟩)
+    | (obtain ⟨_, _, _, ht, -⟩ := heff; have hhe : th = s.heap := congrArg CellState.heap ht; rw [hhe]; exact ⟨hf, fun _ => Nat.le_refl _⟩)
     | (obtain ⟨_, ht, -⟩ := heff; have hhe : th = s.heap := congrArg CellState.heap ht; rw [hhe]; exact ⟨hf, fun _ => Nat.le_refl _⟩)
     | (obtain ⟨ht, -⟩ := heff; have hhe : th = s.heap := congrArg CellState.heap ht; rw [hhe]; exact ⟨hf, fun _ => Nat.le_refl _⟩)
 
@@ -464,7 +465,7 @@ theorem Run.noHandleMutexLock (r : Run b H) {j : Nat} (hj : j < r.log.length)
     (hl : r.log[j] = ⟨act, .returnSite rep⟩) :
     rep.site ≠ .mutexLock .handle ∧ rep.site ≠ .mutexUnlock .handle :=
   have h := r.returnSite_readsWithin sessionEntry_noHandleOrResultClone threadEntry_noHandleOrResultClone
-    siteEntry_noHandleOrResultClone hj hl
+    siteEntry_noHandleOrResultClone stagedDropEntry_noHandleOrResultClone hj hl
   ⟨h.1, h.2.1⟩
 
 /-- No `.senderClone .result` occurs in a session run. -/
@@ -472,7 +473,7 @@ theorem Run.noResultSenderClone (r : Run b H) {j : Nat} (hj : j < r.log.length)
     {act : Activation r.p} {rep : ReplyAt Generated.signature}
     (hl : r.log[j] = ⟨act, .returnSite rep⟩) : rep.site ≠ .senderClone .result :=
   (r.returnSite_readsWithin sessionEntry_noHandleOrResultClone threadEntry_noHandleOrResultClone
-    siteEntry_noHandleOrResultClone hj hl).2.2
+    siteEntry_noHandleOrResultClone stagedDropEntry_noHandleOrResultClone hj hl).2.2
 
 /-- Handle mutex stability: while a handle mutex is never locked, every live `.handle` mutex entry has `holder = none`,
 and if `tracked = some (cellId, rx)` (with `cellId < nextId`), entry `cellId` keeps `value = rx`. -/
@@ -547,7 +548,7 @@ theorem cellEffect_handleMutex_step {A : ABI} {p : Nat} {pos : Nat} {s t : CellS
           have hne : cid ≠ s.stdMutexes.nextId := Nat.ne_of_lt (hlt cid rx htr)
           simp only [hne, ite_false] at h
           exact hval cid rx htr cell h
-      | idle =>
+      | idle | staging =>
         obtain ⟨-, ht, -⟩ := heff
         have hm : tm = _ := congrArg CellState.stdMutexes ht
         rw [HandleMutexInv, hm]
@@ -1076,6 +1077,7 @@ theorem cellEffect_endpointsBelow {A : ABI} {p : Nat} {pos : Nat} {s t : CellSta
   all_goals
     first
     | (obtain ⟨_, _, _, _, ht, -⟩ := heff; have hhe : th = s.heap := congrArg CellState.heap ht; rw [hhe]; exact hb)
+    | (obtain ⟨_, _, _, ht, -⟩ := heff; have hhe : th = s.heap := congrArg CellState.heap ht; rw [hhe]; exact hb)
     | (obtain ⟨_, ht, -⟩ := heff; have hhe : th = s.heap := congrArg CellState.heap ht; rw [hhe]; exact hb)
     | (obtain ⟨ht, -⟩ := heff; have hhe : th = s.heap := congrArg CellState.heap ht; rw [hhe]; exact hb)
 
@@ -1396,6 +1398,7 @@ theorem Run.channel_queue_origin (hH : WellBehavedHost H) (r : Run b H) :
       all_goals
         first
         | (obtain ⟨_, _, _, _, ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
+        | (obtain ⟨_, _, _, ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
         | (obtain ⟨_, ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
         | (obtain ⟨ht, -⟩ := heff; exact hsame_heap (by rw [ht]))
 
@@ -1639,6 +1642,7 @@ theorem Run.resultChannel_inv (hH : WellBehavedHost H) (r : Run b H)
       all_goals
         first
         | (obtain ⟨_, _, _, _, ht, -⟩ := heff; exact hsame (by rw [ht]))
+        | (obtain ⟨_, _, _, ht, -⟩ := heff; exact hsame (by rw [ht]))
         | (obtain ⟨_, ht, -⟩ := heff; exact hsame (by rw [ht]))
         | (obtain ⟨ht, -⟩ := heff; exact hsame (by rw [ht]))
 

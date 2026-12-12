@@ -970,6 +970,21 @@ theorem declare_opaque_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
   declare_constant_armP hrep hinv trivial hid hq hrun
 
 
+/-- m3-inductive §1.1–1.2 step 7 and §1.7: the quotient arm of `declare_inner` on the generated run. The
+source simulation `quotient_declare_sim` is not a producer for it: `quotient::declare` reaches `cancelNever` and
+`cancelPoll`, which no transfer covers, and its successful ghost does not keep the marks. -/
+theorem declare_quotient_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {o : Option InputId} {q : Cursor pureSignature} {result : DeclareResult}
+    {sig : declaration.Signature} {qk : declaration.QuotientKind}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hstdQuot : Leap.Statement.StandardQuots k.entries)
+    (hid : declaration.identical.Input.identical_redeclaration s (.Quotient sig qk) = .ok (.Ok false))
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.declaration.Input.declare_inner s (.Quotient sig qk)) q =
+      .ok (result, s')) :
+    DeclareInnerPost s k g ctr (.Quotient sig qk) result s' := by
+  sorry
+
 end Layered.Stateful
 
 namespace Leap.Host.Transfer

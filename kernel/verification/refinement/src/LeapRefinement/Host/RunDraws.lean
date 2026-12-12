@@ -112,13 +112,30 @@ theorem _root_.Leap.Host.Occurrence.ActivationStep.ticketsBelow {A : ABI} {p : N
     generalize t.nextTicket = m at step mono old ⊢
     generalize l.bracket = br at step
     cases step with
-    | other => exact old sv hsv
-    | callerDrop => cases hsv
-    | enter fresh =>
+    | other | pushScope => exact old sv hsv
+    | callerDrop | leave | leaveUnwoundABI | leaveThread | leaveUnwoundThread => cases hsv
+    | enter fresh | enterThread fresh =>
       simp only [List.mem_singleton] at hsv
       subst hsv
       exact ⟨by simp [Saved.start]; omega, by simp [Saved.start]⟩
-    | leave => cases hsv
+    | dropBuffer | unwindMutex =>
+      rcases List.mem_cons.mp hsv with rfl | hsv
+      · have h := old _ (List.mem_cons_self ..); exact h
+      · exact old sv (List.mem_cons_of_mem _ hsv)
+    | beginStagedDrop _ fresh =>
+      rcases List.mem_cons.mp hsv with rfl | hsv
+      · refine ⟨by simp [Saved.start]; omega, ?_⟩
+        intro par hp
+        simp only [Saved.start, Option.some.injEq] at hp
+        subst hp
+        exact (old _ (List.mem_cons_self ..)).1
+      · rcases List.mem_cons.mp hsv with rfl | hsv
+        · have h := old _ (List.mem_cons_self ..); exact h
+        · exact old sv (List.mem_cons_of_mem _ hsv)
+    | endStagedDrop | leaveUnwoundSite =>
+      rcases List.mem_cons.mp hsv with rfl | hsv
+      · have h := old _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)); exact h
+      · exact old sv (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hsv))
     | beginSite _ fresh _ =>
       rcases List.mem_cons.mp hsv with rfl | hsv
       · refine ⟨by simp [Saved.start]; omega, ?_⟩
@@ -151,11 +168,7 @@ theorem _root_.Leap.Host.Occurrence.ActivationStep.ticketsBelow {A : ABI} {p : N
         exact h
       · exact old sv (List.mem_cons_of_mem _ hsv)
     | onceLockInit => exact old sv hsv
-    | enterThread fresh =>
-      simp only [List.mem_singleton] at hsv
-      subst hsv
-      exact ⟨by simp [Saved.start]; omega, by simp [Saved.start]⟩
-    | leaveThread => cases hsv
+
   · rw [h.otherLanes lane hl] at hsv
     exact ⟨Nat.lt_of_lt_of_le (hs _ sv hsv).1 mono, fun par hp => Nat.lt_of_lt_of_le ((hs _ sv hsv).2 par hp) mono⟩
 
@@ -214,7 +227,7 @@ theorem Run.linearize_after_enter (r : Run b H) {e L : Nat} {owner : Activation 
     obtain ⟨act, obs⟩ := l
     simp only at hobs
     subst hobs
-    obtain ⟨f, stack, hs⟩ := step.draw_is_live
+    obtain ⟨f, _, stack, hs⟩ := step.draw_is_live
     have below := r.ticketsBelow L (by omega) act.lane _ (by rw [hs]; exact List.mem_cons_self ..)
     exact ⟨by rw [hs]; simp, below.2 act rfl⟩
   -- the call's ticket equals the counter at its entry

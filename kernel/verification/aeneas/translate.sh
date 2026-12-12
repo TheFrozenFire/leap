@@ -151,6 +151,8 @@ if [[ "$mode" == "whole" ]]; then
   python3 "$here/check-guard-drops.py" "$llbc.elaborated"
   python3 "$here/check-staged-drops-control.py"
   python3 "$here/check-staged-drops.py" "$llbc.elaborated"
+  python3 "$here/check-staging-lock-control.py"
+  python3 "$here/check-staging-lock.py" "$llbc.elaborated"
   "$here/check-opaque-mapped-control.sh" "$kernel"
   python3 "$here/check-opaque-sources-control.py"
   python3 "$here/check-opaque-sources.py" "$llbc"

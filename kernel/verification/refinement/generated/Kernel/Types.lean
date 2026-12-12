@@ -4505,7 +4505,7 @@ structure snapshot.thaw.Frozen where
 def storage.Map.shared_page_bytes.closure (K : Type _) (V : Type _) := Unit
 
 /-- [leap_kernel::snapshot::Staged]
-    Source: 'src/snapshot.rs', lines 67:0-71:1 -/
+    Source: 'src/snapshot.rs', lines 69:0-73:1 -/
 structure snapshot.Staged where
   path : std.path.PathBuf
   settled : Bool

@@ -49,9 +49,9 @@ lemmas for non-inductive declarations matching `stateful-layer-plan.md` §3.4 an
 - `declaration.Input.mutual_definition_block` (`mutual_definition_block_sim`);
 - `quotient.{check_eq, check_quotient_type, check_primitive, declare}` (`quotient_declare_sim`).
 
-The top-level body-level `save_decls` chain (`addTypedReply` → `declareInnerReply` → `declareReply`,
-`inductive_add_typed_body_{Result.ok,err}`, `declare_body_sim`, and their source corollaries at
-`deviceReply`) lives at the end of `Layered/Stateful/Inductive.lean` after `checkBlockReply`.
+The Reply functions of the body-level `save_decls` chain (`addTypedReply` → `declareInnerReply` → `declareReply`)
+and their `deviceReply` pins live at the end of `Layered/Stateful/Inductive.lean` after `checkBlockReply`; the module
+declare consumes them. The inductive arm on the generated run is in `Layered.Stateful.InductiveRunP`.
 The pure-session flush, checkpoint, and commit simulations are in
 `Layered.Stateful.FlushP` and `Layered.Stateful.PureSim`.
 -/

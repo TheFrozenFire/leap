@@ -277,7 +277,7 @@ include hn hl
 
 theorem c5_ok {e u : U32}
     (h : closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call (t, t) (e, u) = Result.ok true) : DomRaw t e u := by
-  unfold closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call at h
+  delta closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call at h
   obtain ⟨l, hle, h⟩ := syn_sort hn h
   simp only [closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
   obtain ⟨a, hla, h⟩ := syn_succ hl h
@@ -296,7 +296,7 @@ theorem c5_ok {e u : U32}
 theorem c3_ok {d : env.Decl} {e u i : U32}
     (h : closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call (t, d, t) (e, u, i) = Result.ok true) :
     ListTyRaw t d.name e u i := by
-  unfold closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call at h
+  delta closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call at h
   obtain ⟨f, a, he, hf, ha⟩ := syn_app hn h
   simp only [closure_3.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hf
   simp only [closure_3.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
@@ -336,7 +336,7 @@ theorem c_mono {d : env.Decl} (h : closure_1.Insts.CoreOpsFunctionFnTupleShared0
 theorem c_poly {d : env.Decl} {u : U32}
     (h : closure_4.Insts.CoreOpsFunctionFnTupleShared0DeclOptionU32.call () d = Result.ok (some u)) :
     d.params.val = [u] := by
-  unfold closure_4.Insts.CoreOpsFunctionFnTupleShared0DeclOptionU32.call at h
+  delta closure_4.Insts.CoreOpsFunctionFnTupleShared0DeclOptionU32.call at h
   have hd : (alloc.vec.Vec.deref d.params).val = d.params.val := by
     simp [alloc.vec.Vec.deref, Slice.from_val]
   simp only [core.slice.Slice.first, core.option.OptionShared0T.copied, bind_ok, hd] at h
@@ -383,7 +383,7 @@ theorem c_typeOne {d : env.Decl}
     (h : closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call ((), t) d = Result.ok true) :
     d.params.val = [] ∧ ∃ l a, termCell t.scope d.ty.val = some (.«Sort» l) ∧
       arenaCell t.u.levels l.val = some (.Succ a) ∧ arenaCell t.u.levels a.val = some .Zero := by
-  unfold closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call at h
+  delta closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call at h
   obtain ⟨b, hb, h⟩ := bind_eq_ok h
   cases b
   · simp at h
@@ -399,7 +399,7 @@ theorem c_ofListDom {d d1 : env.Decl} {e : U32}
     ∃ f ch ls l0, termCell t.scope e.val = some (.App f ch) ∧
       termCell t.scope f.val = some (.Const d.name ls) ∧ UniverseArgs.toList ls = [l0] ∧
       arenaCell t.u.levels l0.val = some .Zero ∧ ConstMonoRaw t d1.name ch := by
-  unfold closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
+  delta closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨f, ch, he, hf, hc⟩ := syn_app hn h
   simp only [closure_6.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hf
   simp only [closure_6.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hc
@@ -417,7 +417,7 @@ omit hl in
 theorem c_constMono7 {d : env.Decl} {e : U32}
     (h : closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = Result.ok true) :
     ConstMonoRaw t d.name e := by
-  unfold closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
+  delta closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨ls, sl, hc, hsl, h⟩ := syn_constant hn h
   exact ⟨ls, hc, c_empty hsl h⟩
 
@@ -425,7 +425,7 @@ omit hl in
 theorem c_constMono8 {d : env.Decl} {e : U32}
     (h : closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = Result.ok true) :
     ConstMonoRaw t d.name e := by
-  unfold closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
+  delta closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨ls, sl, hc, hsl, h⟩ := syn_constant hn h
   exact ⟨ls, hc, c_empty hsl h⟩
 
@@ -433,14 +433,14 @@ omit hl in
 theorem c_constMono9 {d : env.Decl} {e : U32}
     (h : closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d) e = Result.ok true) :
     ConstMonoRaw t d.name e := by
-  unfold closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
+  delta closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨ls, sl, hc, hsl, h⟩ := syn_constant hn h
   exact ⟨ls, hc, c_empty hsl h⟩
 
 theorem c_listSig {d : env.Decl} {u : U32}
     (h : closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t)) u = Result.ok true) :
     ∃ a b, termCell t.scope d.ty.val = some (.Pi a b) ∧ DomRaw t a u ∧ DomRaw t b u := by
-  unfold closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
+  delta closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨a, b, hd, ha, hb⟩ := syn_pi hn h
   simp only [closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
   simp only [closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb
@@ -449,7 +449,7 @@ theorem c_listSig {d : env.Decl} {u : U32}
 theorem c_nilSig {d d1 : env.Decl} {u : U32}
     (h : closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = Result.ok true) :
     ∃ a b, termCell t.scope d.ty.val = some (.Pi a b) ∧ DomRaw t a u ∧ ListTyRaw t d1.name b u 0#u32 := by
-  unfold closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
+  delta closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨a, b, hd, ha, hb⟩ := syn_pi hn h
   simp only [closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
   simp only [closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb
@@ -461,7 +461,7 @@ theorem c_consSig {d d1 : env.Decl} {u : U32}
       termCell t.scope b1.val = some (.Pi a2 b2) ∧ termCell t.scope a2.val = some (.Bound 0#u32) ∧
       termCell t.scope b2.val = some (.Pi a3 b3) ∧ ListTyRaw t d1.name a3 u 1#u32 ∧
       ListTyRaw t d1.name b3 u 2#u32 := by
-  unfold closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
+  delta closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
   obtain ⟨a1, b1, hd, ha1, hb1⟩ := syn_pi hn h
   simp only [closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha1
   simp only [closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb1

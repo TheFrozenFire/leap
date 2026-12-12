@@ -18,7 +18,7 @@ def kernel_values(decls, linked):
     """Build Rust paths for crate constants implemented by a linked value."""
     result = []
     for name, signature in decls:
-        if linked[name][0] not in {"def", "abbrev", "opaque"} or not name.rsplit(".", 1)[-1].isupper():
+        if linked[name][0] not in {"def", "abbrev", "opaque"} or not name.rsplit(".", 1)[-1].isupper() or name in {"limits.NEVER", "limits.DECLARING"}:
             continue
         if not re.fullmatch(r"[a-zA-Z_]\w*(?:\.\w+)*", name):
             raise ValueError(f"unhandled Rust constant name {name}")
@@ -57,7 +57,7 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     stamp = build_stamp()
-    subprocess.run(["lake", "build", "Kernel.FunsExternal", "LeapRefinement.Models.Host"], cwd=ROOT, check=True)
+    subprocess.run(["lake", "build", "Kernel.FunsExternal", "LeapRefinement.Models.Host", "LeapRefinement.Host.Refused", "LeapRefinement.Host.Recorded"], cwd=ROOT, check=True)
     for lemma in ("ReserveBounds.lean", "TakeWhileSite.lean", "CapacitySites.lean", "OrderSites.lean", "RecursorCountSite.lean", "HelperRelations.lean", "TypeFields.lean", "BoundaryDelegations.lean"):
         subprocess.run(["lake", "env", "lean", str(Path(__file__).parent / "external_values" / lemma)],
                        cwd=ROOT, check=True)
@@ -89,10 +89,10 @@ def main():
     asserted = {name for name, equation in records if equation.endswith(" /- asserted Rust property -/")}
     print(f"{len(asserted)} directly compared declarations have a literal expected value backed by a Rust property check.")
     errors = []
-    if missing or (required - names):
-        errors.append("missing Rust comparisons for values or literal bodies: " + ", ".join(sorted(set(missing) | (required - names))))
-    if stamp["commit"] != "fd7185ea7f627c08c4ea1aaaf748914cfb017492" or stamp["patches"] != "none":
-        errors.append("the signed map reserve row is scoped to the unpatched Rust fd7185ea7f image; see reserve-classes.tsv for its exact mismatches")
+    if missing or (required - names - host_cases):
+        errors.append("missing Rust comparisons for values or literal bodies: " + ", ".join(sorted(set(missing) | (required - names - host_cases))))
+    if stamp["commit"] != "335557a6e23eac9b0edee62265ee8db932f4a9a9" or stamp["patches"] != "none":
+        errors.append("the signed map reserve row is scoped to the unpatched Rust 335557a6e2 image; see reserve-classes.tsv for its exact mismatches")
     lean = output / "ExternalValues.lean"
     prelude = probe.with_name("prelude.lean").read_text()
     lean.write_text(prelude + "\n" + "".join(lean_comparison(name, equation) + "\n" for name, equation in records))

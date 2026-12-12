@@ -292,7 +292,7 @@ theorem VisibleOK.with_t {inp : parse.Input} {t' : term.Terms} (hV : VisibleOK i
 
 /-- `inductive::add` (`inductive.rs:474-482`) on an input satisfying the invariants: the block is
 `check_block`'s run with the supplied recursors on the input with the header's universe levels interned,
-which satisfies every invariant `check_block_front` reads; the safe records it reads have the facts that
+which satisfies the invariants required by the block front; the safe records it reads have the facts that
 make them admissible, and every supplied recursor is total with distinct universe parameters. -/
 theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
     {input out : parse.Input} {v : json.Value} {kn : nbe.Known}
