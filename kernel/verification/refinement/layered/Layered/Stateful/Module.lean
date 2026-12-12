@@ -881,6 +881,7 @@ structure RepM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) : Pro
   marks : RepMarksM s k g ctr
   caches : RepCaches s g
   jobs : RepJobs s k.toK g
+  identityOK : DeclIdentityOK s k.toK.entries g.rows
 
 /-- Module-layer simulation relation for a poisoned input (`KM`, Flag 2a-4 forward `effectiveRows`,
 preserving current routing bounds through failure so `visible_constant` stays in-bounds). -/
@@ -1980,7 +1981,7 @@ theorem new_root_sim {threads : NonZeroUsize} {s : parse.Input}
   have live : EnvOK init.t init.env synthetic.Context.LIVE (fun _ => none) :=
     initLiveEnv he hnt (initEnvMaps he).1
   exact ⟨⟨notFailed, rfl⟩, repPacked_new hnew, shape, live, repViews_new hnew, repMarksM_new hnew,
-    repCaches_new hnew, repJobs_new hnew⟩
+    repCaches_new hnew, repJobs_new hnew, fun _ _ absent => by cases absent⟩
 end
 
 namespace NameNativeModuleProof
@@ -2964,7 +2965,8 @@ theorem name_native_module_sim {blake3 : List UInt8 → Model.Digest}
           (k' := { k with natives := (UInt32.ofNat modIdx.val, modStr) :: k.natives })
           hrep.marks hmarks rfl
         caches := repCaches_native_frame (modules := modules) (names := names) hrep.caches
-        jobs := repJobs_native_frame (modules := modules) (names := names) hrep.jobs }
+        jobs := repJobs_native_frame (modules := modules) (names := names) hrep.jobs
+        identityOK := DeclIdentityOK.of_arenasExtend arenas_extend_of_views hrep.identityOK }
 end
 
 /-- View helper V1 (`ModuleViews.add_module`): validates module/name freshness and imported
@@ -5215,13 +5217,12 @@ private theorem identityOK_effectiveEntries {s : parse.Input} {k : Model.KM}
 /-- Duplicate checking needs installed row denotations, physical arena reads, and declaration identities. -/
 theorem identical_redeclaration_repM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration} (rep : RepM s k g ctr)
-    (identity : DeclIdentityOK s k.toK.entries g.rows)
     (call : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
     ∃ d, DenotesDeclaration s raw d ∧ Model.Identical (k.effectiveEntries) d := by
   let effective : Model.K := { k.toK with entries := k.effectiveEntries }
   have physical : DenotationArenasOK s := ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
   have correspondence : RedeclarationRows s effective g := by
-    refine ⟨rep.packed.envRows, ?_, ?_, identityOK_effectiveEntries identity⟩
+    refine ⟨rep.packed.envRows, ?_, ?_, identityOK_effectiveEntries rep.identityOK⟩
     · change ∀ r ∈ Model.allRows (k.effectiveEntries), _
       rw [Model.KM.allRows_effectiveEntries]
       exact rep.views.effectiveForward
@@ -5234,16 +5235,76 @@ theorem identical_redeclaration_repM {s : parse.Input} {k : Model.KM} {g : RepGh
 theorem declare_identical_repM_sim {blake3 : List UInt8 → Model.Digest}
     {reply : env.Environment → DeclMapReply} {s s' : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
-    (rep : RepM s k g ctr) (identity : DeclIdentityOK s k.toK.entries g.rows)
+    (rep : RepM s k g ctr)
     (call : declareReply reply s raw = .ok (.Ok (), s'))
     (identical : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
     ∃ d, DenotesDeclaration s raw d ∧ Model.KM.Step blake3 k (.session (.declare d)) .ok k ∧
       ArenasExtend s s' ∧ EqRoutePreserved s s' g.rows ∧ RepM s' k g ctr := by
-  obtain ⟨d, denotes, same⟩ := identical_redeclaration_repM rep identity identical
+  obtain ⟨d, denotes, same⟩ := identical_redeclaration_repM rep identical
   have kept := declareReplyRepeated call identical
   subst s'
   exact ⟨d, denotes, .declareIdentical rep.notFailed.2 same, ArenasExtend.refl s,
     fun _ _ _ _ _ hit _ _ => hit, rep⟩
+
+private theorem poisonRepM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (rep : RepM s k g ctr) :
+    RepMFailed { s with transaction_failed := true } { k with failed := true } g ctr := by
+  refine ⟨⟨rfl, rfl⟩, ?_, ?_, ?_, ?_, ⟨rep.caches.baseHolder, rep.caches.constant⟩⟩
+  · have packed := rep.packed
+    refine { packed with
+      bounded := { packed.bounded with }
+      baseCoherence := ?_ }
+    obtain ⟨img, paired, base⟩ := packed.baseCoherence
+    refine ⟨img, paired, fun image equal => ?_⟩
+    obtain ⟨witness⟩ := base image equal
+    exact ⟨{ witness with }⟩
+  · intro r hr
+    obtain ⟨h, raw, found, den⟩ := rep.views.effectiveForward r hr
+    exact ⟨h, raw, found, den.mono (show ArenasExtend s { s with transaction_failed := true } from ArenasExtend.refl s)⟩
+  · exact ⟨fun d h atLocal => (rep.views.displayRouting.2.1 d h atLocal).1,
+      fun d cs got h found => (rep.views.displayRouting.2.2.2 d cs got h found).1⟩
+  · have marks := rep.marks
+    refine { marks with model := { marks.model with }, markViews := ?_ }
+    intro i m mk hi hm
+    obtain ⟨someView, view⟩ := marks.markViews i m mk hi hm
+    exact ⟨someView, { view with }⟩
+
+private theorem unchangedDeclareRefusal {blake3 : List UInt8 → Model.Digest}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (rep : RepM s k g ctr)
+    (refused : s' = s ∨ s' = { s with transaction_failed := true }) :
+    ∃ k' g', ArenasExtend s s' ∧
+      (∃ d, Model.KM.Step blake3 k (.session (.declare d)) .err k') ∧
+      (k'.failed = false → k' = k ∧ RepM s' k' g' ctr) ∧
+      (k'.failed = true → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr) := by
+  let d : Model.Decl := .axiom ⟨.anonymous, [], .sort .zero⟩ false
+  rcases refused with equal | equal
+  · subst s'
+    exact ⟨k, g, ArenasExtend.refl s,
+      ⟨d, .sessionRefusedBefore (.inl ⟨d, rfl⟩)⟩, fun _ => ⟨rfl, rep⟩,
+      fun failed => Bool.noConfusion (rep.notFailed.2.symm.trans failed)⟩
+  · subst s'
+    exact ⟨{ k with failed := true }, g, ArenasExtend.refl s, ⟨d, .declareRefused⟩,
+      fun impossible => Bool.noConfusion impossible, fun _ => ⟨rfl, poisonRepM rep⟩⟩
+
+open Aeneas.Std.Result in
+private theorem declareReplyRepeatedError {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {raw : declaration.Declaration} {err : error_ast.Error error.Diagnostic}
+    (call : declareReply reply s raw = .ok (.Err err, s'))
+    (identical : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
+    s' = s ∨ s' = { s with transaction_failed := true } := by
+  rcases declareReplyStages call with ⟨_, _, out⟩ | ⟨_, _, _, _, res, body,
+    published, _, _, _, dispatched, registered, finish⟩
+  · exact .inl out
+  obtain ⟨verdict, returned⟩ := transaction_result_eq finish
+  subst res
+  have publishedEq : published = body.2.2.1 := by
+    simpa only [declareSucceeded, Bool.false_eq_true, false_and, ↓reduceIte] using registered
+  rcases declare_and_then_reply_cases dispatched with ⟨_, _, same⟩ | inner
+  · exact .inr (by rw [returned, publishedEq, same]; rfl)
+  · unfold declareInnerReply at inner
+    simp only [identical, bind_ok, ↓reduceIte] at inner
+    cases (Prod.mk.inj (Result.ok_injective inner)).1
 
 /-- Lifted body-level `declareReply` simulation under `RepM`:
 - on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
@@ -5275,7 +5336,17 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
         (∃ d, Model.KM.Step blake3 k (.session (.declare d)) .err k') ∧
         (k'.failed = false → k' = k ∧ RepM s' k' g' ctr) ∧
         (k'.failed = true → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr)) := by
-  sorry
+  by_cases identical : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)
+  · cases r with
+    | Ok value =>
+      cases value
+      obtain ⟨d, decoded, stepped, growth, route, post⟩ := declare_identical_repM_sim hrep hcall identical
+      exact ⟨k, g, growth, fun _ => ⟨d, decoded, hquot, route, stepped, post⟩, fun _ impossible => by cases impossible⟩
+    | Err err =>
+      have refused := declareReplyRepeatedError hcall identical
+      obtain ⟨k', g', growth, stepped, live, failed⟩ := unchangedDeclareRefusal (blake3 := blake3) hrep refused
+      exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
+  · sorry
 
 /-- Source-level corollary of `declare_repM_body_sim` at `deviceReply`. -/
 theorem declare_repM_sim {blake3 : List UInt8 → Model.Digest}
@@ -6129,6 +6200,7 @@ structure RepMPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleArg)
   marks : RepMarksM s k g ctr
   caches : RepCaches s g
   jobs : RepJobs s k.toK g
+  identityOK : DeclIdentityOK s k.toK.entries g.rows
 
 /-- Taking the writer's blocks and committing its inner checkpoint preserves artifact lookups and
 the captured block rows. Masked rows are restored to their saved declarations. On success the
@@ -13500,7 +13572,8 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
     obtain ⟨m, hm, rfl⟩ := List.mem_map.mp mem
     exact quiet.2.2.2.2 m hm
   exact ⟨⟨⟨by rw [frame.shape]; exact rep.notFailed.1, quiet.1⟩, hPacked, shape,
-    envOK _ _ rep.live, hViews, hmarks, hCaches, hJobs⟩, grow, back⟩
+    envOK _ _ rep.live, hViews, hmarks, hCaches, hJobs,
+    DeclIdentityOK.of_arenasExtend grow rep.identityOK⟩, grow, back⟩
 
 /-- Freeze helper F1 (`snapshot.thaw.freeze_within`): checks `ensure_quiescent`, `in_module`,
 and lease absence before sealing; records visible native verdicts via `native_record_phys_frame`;
@@ -14037,6 +14110,9 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
     marks := marks
     caches := caches
     jobs := jobs
+    identityOK := by
+      rw [hfrThaw]
+      exact DeclIdentityOK.of_arenasExtend (show ArenasExtend s₀ out from grow) oldRep.identityOK
   }
 
 end
@@ -24662,6 +24738,7 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
     (packed : RepPacked out rows) (live : EnvOK out.t out.env synthetic.Context.LIVE rows)
     (partialShape : PartialShape out.env) (declsClosed : DeclsClosed out.t out.env)
     (views : RepViews out (k.loadBootstrap root) rows)
+    (identity : DeclIdentityOK out k.toK.entries rows)
     (cached : CachedContextOK out) (fp : FingerprintsValidFor out out.fingerprints)
     (journal : EnvJournaled out.env (List.nil : List env.Environment)) (undo : BootstrapViewUndoClear out)
     (repeatedWF : BaseLenWF out.views.repeated)
@@ -24783,7 +24860,8 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
     views := views
     marks := marks
     caches := caches
-    jobs := jobs }
+    jobs := jobs
+    identityOK := identity }
 
 
 private theorem mappedBootstrapCalls {backing : Backing}
@@ -25349,7 +25427,8 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
   · rw [rootShape]; cases isRoot <;> exact namesEq
   · rw [rootShape]
     cases isRoot
-    · exact bootstrapRepAfterViews made fresh hq₀ packed live partialShape declsClosedPlain views cached
+    · exact bootstrapRepAfterViews made fresh hq₀ packed live partialShape declsClosedPlain views
+        (DeclIdentityOK.of_arenasExtend grow hrep₀.identityOK) cached
         (FingerprintsValidFor.empty fps) journalPlain undo copies.repeatedWF
         registry.names.parentsIdentitiesWF writtenPlain
     · have freshRoot : FreshLoadedFields init { plain with root := true } := by
@@ -25357,7 +25436,8 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
       have rootUndo : BootstrapViewUndoClear {plain with root := true} :=
         ⟨undo.modules, undo.ordinals, undo.artifacts, undo.copies, undo.copyOf, undo.owners⟩
       exact bootstrapRepAfterViews made freshRoot hq₀ (bootstrapRootPacked packed) live partialShape declsClosedPlain
-        (bootstrapRootViews views) cached (FingerprintsValidFor.empty fps) journalPlain rootUndo
+        (bootstrapRootViews views)
+        (DeclIdentityOK.of_arenasExtend grow hrep₀.identityOK) cached (FingerprintsValidFor.empty fps) journalPlain rootUndo
         copies.repeatedWF registry.names.parentsIdentitiesWF writtenPlain
 
 end
