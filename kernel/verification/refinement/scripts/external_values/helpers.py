@@ -36,6 +36,7 @@ EXCEPTIONS = {
     "std.collections.hash.map.HashMap.capacity.sealed": ("contract row", "CapacitySites: sealed carrier of HashMap.capacity"),
     "std.collections.hash.map.HashMap.capacity.source": ("contract row", "CapacitySites: source value of HashMap.capacity"),
     "limits.DECLARING.limitsCopy": ("boundary delegation", "BoundaryDelegations.declaring_limits_copy: Copy dictionary for limits.Limits.declaring"),
+    "core.sync.atomic.AtomicBoolAlign1U8.load": ("proof device", "Refused.refusedClosure: sealed non-template proof device"),
     **{f"{n}.{s}": ("proof device", "Refused.refusedClosure: sealed helper of proof device") for n in PROOF_DEVICES for s in ("sealed", "source")},
 }
 # Removing this direct case must leave this helper uncovered: the recursion through an intermediate is load-bearing.
