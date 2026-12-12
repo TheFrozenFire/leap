@@ -268,11 +268,17 @@ def TermStringsUtf8 (t : term.Terms) : Prop :=
       alloc.slice.Slice.to_vec core.clone.CloneU8 bs = .ok v ∧
       alloc.string.String.from_utf8 v = .ok (.Ok str)
 
-/-- `BatchActive` with the leased input's node arenas raw-equal to the pre-dispatch input's, as the freeze in
-`dispatch_batch` leaves them; settlement needs it for the two-way `ArenasExtend`. -/
-def BatchActiveP (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
-    (batch : parse.Batch) (s : parse.Input) (nTermLeases : Nat) : Prop :=
-  BatchActive s₀ k g ctr batch s nTermLeases ∧ TermArenasEq s.t.scope s₀.t.scope
+/-- A worker diagnostic is well formed in the batch's names. If the entry strings are valid,
+its attached term store also has valid strings. -/
+def SettlementErrorOK (entry : term.Terms) (names : verified_arena.Arena (alloc.sync.Arc Str))
+    (err : error_ast.Error error.Diagnostic) : Prop :=
+  ErrorPhysOK err names ∧
+  (TermStringsUtf8 entry → ∀ storage, errorStorage err = some storage → TermStringsUtf8 storage.terms)
+
+private theorem SettlementErrorOK.without_storage {entry : term.Terms}
+    {names : verified_arena.Arena (alloc.sync.Arc Str)} {err : error_ast.Error error.Diagnostic}
+    (plain : errorStorage err = none) : SettlementErrorOK entry names err := by
+  simp [SettlementErrorOK, ErrorPhysOK, plain]
 
 /-! ### Checked jobs and worker outcomes over pure runs -/
 
@@ -2474,30 +2480,40 @@ private theorem terms_retire_after_fork {t child owner out : term.Terms}
   cases Result.ok_injective retire
   rw [scope_retire_after_fork hScope hrScope, universes_retire_after_fork hUniverses hrUniverses]
 
+private theorem ActiveBatch.withPool
+    {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {batch : parse.Batch} {n : Nat}
+    {stores : alloc.vec.Vec nbe.Store} {large : Bool}
+    (active : ActiveBatch s₀ k g batch s n)
+    (pool : ∀ st ∈ stores.val, StorePoolEntryOK s₀ g.rows st ∧ StorePhysOK st s₀.t.scope s₀.env.names) :
+    ActiveBatch s₀ k g batch { s with stores := stores, large_checking_release := large } n := by
+  refine { active with pool := pool, extendsImage := ?_ }
+  intro img same prior
+  obtain ⟨witness⟩ := active.extendsImage img same prior
+  exact ⟨{ witness with all := witness.all }⟩
+
 /-- frame §4, plan §4 row 5: A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
 theorem recheck_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
     {k : Model.K}
     {g : RepGhost}
-    {ctr : Nat}
     {batch : parse.Batch}
     {seen : Slice Bool}
     {before : Usize}
     {oerr : Option (error_ast.Error error.Diagnostic)}
-    (hact : BatchActiveP s₀ k g ctr batch s 0)
+    (hact : ActiveBatch s₀ k g batch s 0)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.recheck s batch seen before) used rest (oerr, s')) :
-    BatchActiveP s₀ k g ctr batch s' 0 ∧
-    (∀ err, oerr = some err → ErrorPhysOK err batch.env.names) := by
+    ActiveBatch s₀ k g batch s' 0 ∧
+    (∀ err, oerr = some err → SettlementErrorOK s₀.t batch.env.names err) := by
   rw [Twin.Body.Kernel.parse.Input.recheck.eq_body] at hrun
   obtain ⟨⟨⟨child, lease⟩, owner⟩, fork, run⟩ := hrun.lift_bind
   obtain ⟨base, checkpoint, run⟩ := run.lift_bind
   obtain ⟨⟨store, mid⟩, qpool, qcatch, rfl, poolRun, run⟩ := run.bind
   obtain ⟨_, poolReplies, catchReplies⟩ := SimpleReplies.split hq
   have source := pooled_store_src (Leap.Host.PureRun.SimpleReplies.allLegal poolReplies) poolRun.truncate
-  have act := hact.1
-  have core := act.preRep.2.2.1.core
+  have act := hact
+  have core := act.entry.phys
   obtain ⟨⟨_, rfl, remaining⟩, poolPhys, storePool⟩ :=
     pooled_store_ok (s := { s with t := owner }) core.terms core.termNames
       act.pool act.baseHolder act.baseSame source
@@ -2511,9 +2527,8 @@ theorem recheck_phys_frameP
     | @catchOk _ _ _ result progress qr _ _ caught caughtRun =>
       obtain ⟨childPhys, childNames, sameNodes, sameLevels, _, _, _, _, _, _⟩ :=
         terms_fork_leased_phys_frame act.termsPhys act.termNames act.freeTailEmpty fork
-      have mapFlat := act.unpacked.2.2.2.2.2.2.2.2.1.trans core.unpacked.2.2.2.2.2.2.2.2.1.symm
       have childFork := (forkTerms_cells act.termsPhys childPhys sameNodes sameLevels fork).trans
-        ⟨act.termsEq, hact.2, mapFlat⟩
+        ⟨act.termsEq, act.nodeArenas, act.levelMap⟩
       have envLen : arenaLen batch.env.names = arenaLen s₀.env.names := by
         rw [← arenaVals_length act.batchEnvKeys.tables.1, ← arenaVals_length core.keys.tables.1,
           act.batchEnvSnap.2.2.1]
@@ -2536,8 +2551,8 @@ theorem recheck_phys_frameP
           ∀ v, j.value = some v → v.val < termLen child.scope := by
         intro j hj
         have member := jobsSub j hj
-        have job := act.preRep.2.2.2.2.2.2.jobs j member
-        have ctx := queued_context_names_in act.preRep.2.2.2.2.2.2 member
+        have job := act.entry.jobs.jobs j member
+        have ctx := queued_context_names_in act.entry.jobs member
         rcases ctx with ⟨slots, known⟩
         refine ⟨⟨fun o ho n hn => by rw [envLen]; exact slots o ho n hn, ?_⟩,
           envBatchNames _ _ job.row, ?_, ?_⟩
@@ -2550,26 +2565,23 @@ theorem recheck_phys_frameP
           obtain ⟨_, den, _⟩ := job.closed.2 v (by simp [hv])
           rw [childFork.1.2.2.1]
           exact rawTermDenotes_lt core.terms.store.terms.store den
-      have activeHints : HintIndexOK s.t.scope.hints s.t.scope s.env.names := by
-        intro hi hit
-        rw [act.freshBase.1] at hit
-        cases hit
-      have childHints := forkHintIndexOK activeHints fork
+      have childHints := forkHintIndexOK act.hintIndex fork
         (forkTerms_cells act.termsPhys childPhys sameNodes sameLevels fork) (envLen.trans curLen.symm)
-      have replay := recheck_run_phys_frameP (hrep := (session_supplier act.preRep).1)
+      have replay := recheck_run_phys_frameP (hrep := act.entry)
         (hjobsSub := jobsSub) (ht := childPhys)
         childBatchNames childFork childHints act.batchEnvRows envBatchNames act.batchEnvKeys act.batchEnvSnap
         physInBatch storePool checkpoint jobChecks (Leap.Host.PureRun.SimpleReplies.allLegal caught)
         (bodyAt_of caughtRun)
-      obtain ⟨physical, pooled, diagnostics, _⟩ := replay
+      obtain ⟨physical, pooled, diagnostics, strings⟩ := replay
       obtain ⟨stores, push, tail⟩ := bind_eq_ok tail
       obtain ⟨err, map, tail⟩ := bind_eq_ok tail
       obtain ⟨terms, retire, tail⟩ := bind_eq_ok tail
       have restored := terms_retire_after_fork fork retire
       subst terms
       cases Result.ok_injective tail
-      refine ⟨⟨{ act with pool := ?_ }, hact.2⟩, ?_⟩
-      · intro st mem
+      have poolOK : ∀ st ∈ stores.val, StorePoolEntryOK s₀ g.rows st ∧
+          StorePhysOK st s₀.t.scope s₀.env.names := by
+        intro st mem
         rw [Layered.Check.vec_push_val push, List.mem_append] at mem
         rcases mem with mem | mem
         · exact remaining st mem
@@ -2578,6 +2590,7 @@ theorem recheck_phys_frameP
           refine ⟨pooled, storePhysOK_mono core.terms.store.terms.store core.terms.store.terms.store
             act.batchEnvKeys.tables.1 core.keys.tables.1 physical (Layered.Check.TermsPrefix.refl _) ?_⟩
           exact ⟨by rw [act.batchEnvSnap.2.2.1], by rw [act.batchEnvSnap.2.2.2]⟩
+      refine ⟨act.withPool poolOK, ?_⟩
       · intro e he
         cases found : result.1 with
         | none =>
@@ -2593,18 +2606,18 @@ theorem recheck_phys_frameP
           rw [bind_ok] at map
           have eq := Option.some.inj ((Result.ok_injective map).trans he)
           subst e
-          exact diagnostics idx diag found
+          exact ⟨diagnostics idx diag found, fun utf8 => strings utf8 idx diag found⟩
     | catchErr =>
       obtain ⟨err, plain, tail⟩ := bind_eq_ok tail
       obtain ⟨terms, retire, tail⟩ := bind_eq_ok tail
       have restored := terms_retire_after_fork fork retire
       subst terms
       cases Result.ok_injective tail
-      refine ⟨⟨{ act with pool := remaining }, hact.2⟩, ?_⟩
+      refine ⟨act.withPool remaining, ?_⟩
       intro e he
       cases Option.some.inj he
       have storage : errorStorage err = none := error_str_fact s₀.t plain
-      simp [ErrorPhysOK, storage]
+      exact SettlementErrorOK.without_storage storage
 
 /-- rep §4, frame §4: Dispatch records the live owner and the work of each registered handle. -/
 theorem dispatch_batch_phys_frameP
@@ -2624,16 +2637,66 @@ theorem dispatch_batch_phys_frameP
     (∀ err, r = .Err err → FlushFrame s₀ s' g) := by
   sorry
 
-private theorem BatchActiveP.retire_store
-    {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr n : Nat} {batch : parse.Batch}
+private theorem internerEntriesLoop0_tail
+    {K V : Type} (hash : core.hash.Hash K) (eq : core.cmp.Eq K) :
+    ∀ (iter : alloc.vec.into_iter.IntoIter (K × V)) (i : verified_interner.Interner K V)
+      (acc out : alloc.vec.Vec (K × V)),
+      verified_interner.Interner.entries_loop0 hash eq iter i acc = .ok out →
+      ∀ j : verified_interner.Interner K V, j.tail = i.tail →
+        verified_interner.Interner.entries_loop0 hash eq iter j acc = .ok out := by
+  intro iter i acc out run
+  let Post (f : alloc.vec.into_iter.IntoIter (K × V) →
+      alloc.vec.Vec (K × V) → Result (alloc.vec.Vec (K × V))) :=
+    ∀ step collected result, f step collected = .ok result →
+      ∀ j : verified_interner.Interner K V, j.tail = i.tail →
+        verified_interner.Interner.entries_loop0 hash eq step j collected = .ok result
+  have replay : Post (fun step collected => verified_interner.Interner.entries_loop0 hash eq step i collected) := by
+    refine verified_interner.Interner.entries_loop0.fixpoint_induct (motive := Post) _ _ _ ?_ ?_
+    · unfold Post
+      admissible_ok_imp
+    · intro _ ih step collected result run j tail
+      obtain ⟨⟨item, next⟩, iterRun, run⟩ := bind_eq_ok run
+      rw [verified_interner.Interner.entries_loop0.eq_def, iterRun, bind_ok]
+      cases item with
+      | none => exact run
+      | some entry =>
+        rcases entry with ⟨key, value⟩
+        obtain ⟨present, read, run⟩ := bind_eq_ok run
+        obtain ⟨entries, pushed, run⟩ := bind_eq_ok run
+        change Std.bind (std.collections.hash.map.HashMap.contains_key eq hash
+          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+          (core.borrow.Borrow.Blanket K) hash eq j.tail key) _ = _
+        rw [tail, read, bind_ok, pushed, bind_ok]
+        exact ih _ _ _ run j tail
+  exact replay iter acc out run
+
+private theorem hintEntries_before_retire {i : verified_interner.Interner U32 U32}
+    {leases : Usize} {v : alloc.vec.Vec (U32 × U32)}
+    (run : verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord { i with leases := leases } = .ok v) :
+    verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
+      PairU32U32.Insts.Leap_kernelStoragePageRecord i = .ok v := by
+  unfold verified_interner.Interner.entries at run ⊢
+  simp only [lift, bind_ok] at run ⊢
+  obtain ⟨_, values, run⟩ := bind_eq_ok run
+  obtain ⟨_, iter, run⟩ := bind_eq_ok run
+  obtain ⟨_, accum, run⟩ := bind_eq_ok run
+  have same := internerEntriesLoop0_tail _ _ _ _ _ _ accum i rfl
+  rw [values, bind_ok, iter, bind_ok, same, bind_ok]
+  exact run
+
+private theorem ActiveBatch.retire_store
+    {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {n : Nat} {batch : parse.Batch}
     {t' : term.Terms} {lease : term.TermsLease} {stores : alloc.vec.Vec nbe.Store}
     {large : Bool}
-    (h : BatchActiveP s₀ k g ctr batch s (n + 1))
+    (h : ActiveBatch s₀ k g batch s (n + 1))
     (hretire : term.Terms.retire s.t lease = .ok t')
     (hpool : ∀ st ∈ stores.val, StorePoolEntryOK s₀ g.rows st ∧ StorePhysOK st s₀.t.scope s₀.env.names) :
-    BatchActiveP s₀ k g ctr batch
+    ActiveBatch s₀ k g batch
       { s with t := t', stores := stores, large_checking_release := s.large_checking_release || large } n := by
-  obtain ⟨ht, hn, hscope, _, _⟩ := terms_retire_phys_frame h.1.termsPhys h.1.termNames hretire
+  obtain ⟨ht, hn, hscope, _, _⟩ := terms_retire_phys_frame h.termsPhys h.termNames hretire
   unfold term.Terms.retire at hretire
   obtain ⟨scope', hscope', hretire⟩ := bind_eq_ok hretire
   obtain ⟨u', hu', hretire⟩ := bind_eq_ok hretire
@@ -2677,22 +2740,29 @@ private theorem BatchActiveP.retire_store
     have eq := Leap.Refinement.Models.uscalar_wrapping_sub_val u (1#usize) le
     rw [hu] at eq
     exact eq
-  have leases := h.1.termLeases
+  have leases := h.termLeases
   obtain ⟨np, ne, na, nw, nn, ns, nf, nh, nprev, nl, nm⟩ := leases
-  refine ⟨?_, hscope.trans h.2⟩
-  exact { h.1 with
+  exact { h with
     termsPhys := ht
     termNames := hn
-    termsEq := h.1.termsEq
-    envHandles := h.1.envHandles
-    unpacked := h.1.unpacked
+    nodeArenas := hscope.trans h.nodeArenas
+    termsEq := h.termsEq
+    envHandles := h.envHandles
     termLeases := ⟨decrement _ np, decrement _ ne, decrement _ na, decrement _ nw,
       decrement _ nn, decrement _ ns, decrement _ nf, decrement _ nh, decrement _ nprev,
       decrement _ nl, decrement _ nm⟩
-    freshBase := h.1.freshBase
-    freeTailEmpty := h.1.freeTailEmpty
+    freeTailEmpty := h.freeTailEmpty
     pool := hpool
-    untouched := h.1.untouched }
+    untouched := h.untouched
+    hintChains := fun prior => by
+      have old := h.hintChains prior
+      refine ⟨old.headsIn, old.prevDown, old.prevKeysIn, old.prevInj, old.headNotPrev,
+        old.headsInj, ?_⟩
+      intro entries run
+      exact old.headsListed entries (hintEntries_before_retire run)
+    extendsImage := fun img same prior => by
+      obtain ⟨witness⟩ := h.extendsImage img same prior
+      exact ⟨{ witness with all := witness.all }⟩ }
 
 private theorem settle_worker_outcomeP {o : Option InputId} {s₀ : parse.Input} {rows : U32 → Option env.Decl}
     {batch : parse.Batch}
@@ -2772,9 +2842,9 @@ private def settledPool (s : parse.Input) : Option nbe.Store → Result (alloc.v
   | some st => s.stores.push st
 
 private theorem pool_settle_push {s₀ s : parse.Input} {batch : parse.Batch} {k : Model.K}
-    {g : RepGhost} {ctr leases : Nat} {mstore : Option nbe.Store}
+    {g : RepGhost} {leases : Nat} {mstore : Option nbe.Store}
     {stores : alloc.vec.Vec nbe.Store}
-    (hact : BatchActive s₀ k g ctr batch s leases)
+    (hact : ActiveBatch s₀ k g batch s leases)
     (hmstore : ∀ st, mstore = some st → StorePhysOK st s₀.t.scope batch.env.names ∧
       StorePoolEntryOK s₀ g.rows st)
     (hrun : settledPool s mstore = Result.ok stores) :
@@ -2791,18 +2861,18 @@ private theorem pool_settle_push {s₀ s : parse.Input} {batch : parse.Batch} {k
     · exact hact.pool v hmem
     · obtain rfl := List.mem_singleton.mp hmem
       obtain ⟨hphys, hpool⟩ := hmstore v rfl
-      have h₀ := hact.preRep.2.2.1.core
+      have h₀ := hact.entry.phys
       exact ⟨hpool, storePhysOK_mono h₀.terms.store.terms.store h₀.terms.store.terms.store
         hact.batchEnvKeys.tables.1 h₀.keys.tables.1 hphys (Layered.Check.TermsPrefix.refl _)
         ⟨by rw [hact.batchEnvSnap.2.2.1], by rw [hact.batchEnvSnap.2.2.2]⟩⟩
 
-private theorem keep_earliest_phys {old new : Option (Usize × error_ast.Error error.Diagnostic)}
+private theorem keep_earliest_ok {old new : Option (Usize × error_ast.Error error.Diagnostic)}
     {ix : Usize} {err : error_ast.Error error.Diagnostic}
-    {names : verified_arena.Arena (alloc.sync.Arc Str)}
-    (hOld : ∀ i e, old = some (i, e) → ErrorPhysOK e names)
-    (hNew : ErrorPhysOK err names)
+    {valid : error_ast.Error error.Diagnostic → Prop}
+    (hOld : ∀ i e, old = some (i, e) → valid e)
+    (hNew : valid err)
     (hrun : parse.keep_earliest old (ix, err) = .ok new) :
-    ∀ i e, new = some (i, e) → ErrorPhysOK e names := by
+    ∀ i e, new = some (i, e) → valid e := by
   unfold parse.keep_earliest at hrun
   cases old with
   | none =>
@@ -2853,13 +2923,13 @@ private theorem coverage_or_prior {o : Option InputId} {s₀ : parse.Input} {row
 
 private abbrev FailureSlot := Option (Usize × error_ast.Error error.Diagnostic)
 
-private def FailureSlotOK (names : verified_arena.Arena (alloc.sync.Arc Str)) (x : FailureSlot) : Prop :=
-  ∀ idx err, x = some (idx, err) → ErrorPhysOK err names
+private def FailureSlotOK (entry : term.Terms) (names : verified_arena.Arena (alloc.sync.Arc Str)) (x : FailureSlot) : Prop :=
+  ∀ idx err, x = some (idx, err) → SettlementErrorOK entry names err
 
-private theorem settleErrors_phys {names : verified_arena.Arena (alloc.sync.Arc Str)}
+private theorem settleErrors_phys {entry : term.Terms} {names : verified_arena.Arena (alloc.sync.Arc Str)}
     {failure earliest panic earliest' panic' : FailureSlot} {lost : Bool}
-    (hf : FailureSlotOK names failure) (he : FailureSlotOK names earliest)
-    (hp : FailureSlotOK names panic)
+    (hf : FailureSlotOK entry names failure) (he : FailureSlotOK entry names earliest)
+    (hp : FailureSlotOK entry names panic)
     (hrun : (match failure with
       | none => Result.ok (earliest, panic)
       | some found => do
@@ -2868,7 +2938,7 @@ private theorem settleErrors_phys {names : verified_arena.Arena (alloc.sync.Arc 
           else Result.ok (earliest, fun slot => (slot, panic))
         let new ← parse.keep_earliest old found
         Result.ok (back new)) = .ok (earliest', panic')) :
-    FailureSlotOK names earliest' ∧ FailureSlotOK names panic' := by
+    FailureSlotOK entry names earliest' ∧ FailureSlotOK entry names panic' := by
   cases failure with
   | none =>
     cases Result.ok_injective hrun
@@ -2880,12 +2950,12 @@ private theorem settleErrors_phys {names : verified_arena.Arena (alloc.sync.Arc 
       rw [bind_ok] at hrun
       obtain ⟨new, hnew, hout⟩ := bind_eq_ok hrun
       cases Result.ok_injective hout
-      exact ⟨keep_earliest_phys he (hf idx err rfl) hnew, hp⟩
+      exact ⟨keep_earliest_ok he (hf idx err rfl) hnew, hp⟩
     · change Std.bind (Result.ok (panic, fun slot : FailureSlot => (earliest, slot))) _ = _ at hrun
       rw [bind_ok] at hrun
       obtain ⟨new, hnew, hout⟩ := bind_eq_ok hrun
       cases Result.ok_injective hout
-      exact ⟨he, keep_earliest_phys hp (hf idx err rfl) hnew⟩
+      exact ⟨he, keep_earliest_ok hp (hf idx err rfl) hnew⟩
 
 /-- frame §4, plan §4 row 5: Joining abandoned work preserves the frame using the outcomes of its recorded handles. -/
 theorem join_abandoned_frameP
@@ -2893,14 +2963,13 @@ theorem join_abandoned_frameP
     {s₀ s s' : parse.Input}
     {k : Model.K}
     {g : RepGhost}
-    {ctr : Nat}
     {batch : parse.Batch}
     {dispatched : alloc.vec.Vec parse.Dispatched}
-    (hact : BatchActiveP s₀ k g ctr batch s dispatched.val.length)
+    (hact : ActiveBatch s₀ k g batch s dispatched.val.length)
     (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.join_abandoned s dispatched) used rest s') :
-    BatchActiveP s₀ k g ctr batch s' 0 := by
+    ActiveBatch s₀ k g batch s' 0 := by
   rw [Leap.Host.Twin.Body.Kernel.parse.Input.join_abandoned.eq_body] at hrun
   obtain ⟨iter, hiter, hrun⟩ := BodyRun.lift_bind hrun
   have heq : iter = dispatched := (Result.ok_injective hiter).symm
@@ -2909,9 +2978,9 @@ theorem join_abandoned_frameP
       (cursor : Cursor pureSignature) (out : parse.Input) (tail : Cursor pureSignature) =>
     ∃ consumed, cursor = consumed ++ tail ∧
       ∀ σ σ', SimpleReplies pureSessionProgram.closures o σ consumed σ' →
-        BatchActiveP s₀ k g ctr batch args.2 args.1.val.length →
+        ActiveBatch s₀ k g batch args.2 args.1.val.length →
         (∀ d ∈ args.1.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work) →
-        BatchActiveP s₀ k g ctr batch out 0
+        ActiveBatch s₀ k g batch out 0
   suffices known : spec () (dispatched, s) (used ++ rest) s' rest by
     obtain ⟨consumed, hcur, post⟩ := known
     have hu := List.append_cancel_right hcur
@@ -2951,8 +3020,8 @@ theorem join_abandoned_frameP
       | cons hreply htail =>
         have hd : d ∈ it.val := hcons ▸ List.mem_cons_self
         obtain ⟨_, hsub⟩ := waitOutcomeP hreply (hreg d hd) hrecv
-        have hact' := BatchActiveP.retire_store (large := large)
-          (hnextLen.symm ▸ hact) hretire hact.1.pool
+        have hact' := ActiveBatch.retire_store (large := large)
+          (hnextLen.symm ▸ hact) hretire hact.pool
         apply next _ _ htail hact'
         intro worker hw work hwork
         exact hreg worker (hcons ▸ List.mem_cons_of_mem _ hw) work (hsub _ hwork)
@@ -2968,42 +3037,41 @@ theorem join_abandoned_frameP
         have hd : d ∈ it.val := hcons ▸ List.mem_cons_self
         obtain ⟨hrecd, hsub⟩ := waitOutcomeP hreply (hreg d hd) hrecv
         obtain ⟨hstore, _, _⟩ := settle_worker_outcomeP hrecd houtcome
-        have hpool' := pool_settle_push (mstore := some store) hact.1 hstore hpool
-        have hact' := BatchActiveP.retire_store (large := large)
+        have hpool' := pool_settle_push (mstore := some store) hact hstore hpool
+        have hact' := ActiveBatch.retire_store (large := large)
           (hnextLen.symm ▸ hact) hretire hpool'
         apply next _ _ htail hact'
         intro worker hw work hwork
         exact hreg worker (hcons ▸ List.mem_cons_of_mem _ hw) work (hsub _ hwork)
 /-- rep §4, frame §4, plan §4 row 5: The settlement loop preserves the physical frame and coverage as `ReplyOK.waitOk` supplies recorded worker outcomes. -/
-theorem settle_batch_loop_phys_and_coverageP
+theorem settle_batch_loop_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
     {k : Model.K}
     {g : RepGhost}
-    {ctr : Nat}
     {iter : alloc.vec.into_iter.IntoIter parse.Dispatched}
     {batch : parse.Batch}
     {seen seen' : alloc.vec.Vec Bool}
     {covCount covCount' : Usize}
     {covOk covOk' : Bool}
     {earliest earliest' panic1 panic1' : Option (Usize × error_ast.Error error.Diagnostic)}
-    (hact : BatchActiveP s₀ k g ctr batch s iter.val.length)
+    (hact : ActiveBatch s₀ k g batch s iter.val.length)
     (hseenLen : seen.val.length = batch.jobs.val.length)
     (hseen : ∀ (j : Nat) (job : parse.Job),
       seen.val[j]? = some true → batch.jobs.val[j]? = some job →
       JobCheckedOKP o s₀ g.rows batch.env job)
-    (hfailErr : (∀ idx err, earliest = some (idx, err) → ErrorPhysOK err batch.env.names) ∧
-      (∀ idx err, panic1 = some (idx, err) → ErrorPhysOK err batch.env.names))
+    (hfailErr : (∀ idx err, earliest = some (idx, err) → SettlementErrorOK s₀.t batch.env.names err) ∧
+      (∀ idx err, panic1 = some (idx, err) → SettlementErrorOK s₀.t batch.env.names err))
     (hreg : ∀ d ∈ iter.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch_loop iter s batch seen covCount covOk earliest panic1) used rest (s', seen', covCount', covOk', earliest', panic1')) :
-    BatchActiveP s₀ k g ctr batch s' 0 ∧
+    ActiveBatch s₀ k g batch s' 0 ∧
     seen'.val.length = batch.jobs.val.length ∧
     (∀ (j : Nat) (job : parse.Job),
       seen'.val[j]? = some true → batch.jobs.val[j]? = some job →
       JobCheckedOKP o s₀ g.rows batch.env job) ∧
-    (∀ idx err, earliest' = some (idx, err) → ErrorPhysOK err batch.env.names) ∧
-    (∀ idx err, panic1' = some (idx, err) → ErrorPhysOK err batch.env.names) := by
+    (∀ idx err, earliest' = some (idx, err) → SettlementErrorOK s₀.t batch.env.names err) ∧
+    (∀ idx err, panic1' = some (idx, err) → SettlementErrorOK s₀.t batch.env.names err) := by
   let spec := fun (_ : Unit)
     (args : alloc.vec.into_iter.IntoIter parse.Dispatched × parse.Input × parse.Batch ×
       alloc.vec.Vec Bool × Usize × Bool × FailureSlot × FailureSlot)
@@ -3012,19 +3080,19 @@ theorem settle_batch_loop_phys_and_coverageP
     (tail : Cursor pureSignature) =>
     ∃ consumed, cursor = consumed ++ tail ∧
       ∀ σ σ', SimpleReplies pureSessionProgram.closures o σ consumed σ' →
-        BatchActiveP s₀ k g ctr args.2.2.1 args.2.1 args.1.val.length →
+        ActiveBatch s₀ k g args.2.2.1 args.2.1 args.1.val.length →
         args.2.2.2.1.val.length = args.2.2.1.jobs.val.length →
         (∀ (i : Nat) job, args.2.2.2.1.val[i]? = some true → args.2.2.1.jobs.val[i]? = some job →
           JobCheckedOKP o s₀ g.rows args.2.2.1.env job) →
-        FailureSlotOK args.2.2.1.env.names args.2.2.2.2.2.2.1 →
-        FailureSlotOK args.2.2.1.env.names args.2.2.2.2.2.2.2 →
+        FailureSlotOK s₀.t args.2.2.1.env.names args.2.2.2.2.2.2.1 →
+        FailureSlotOK s₀.t args.2.2.1.env.names args.2.2.2.2.2.2.2 →
         (∀ d ∈ args.1.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows args.2.2.1 work) →
-        BatchActiveP s₀ k g ctr args.2.2.1 out.1 0 ∧
+        ActiveBatch s₀ k g args.2.2.1 out.1 0 ∧
           out.2.1.val.length = args.2.2.1.jobs.val.length ∧
           (∀ (i : Nat) job, out.2.1.val[i]? = some true → args.2.2.1.jobs.val[i]? = some job →
             JobCheckedOKP o s₀ g.rows args.2.2.1.env job) ∧
-          FailureSlotOK args.2.2.1.env.names out.2.2.2.2.1 ∧
-          FailureSlotOK args.2.2.1.env.names out.2.2.2.2.2
+          FailureSlotOK s₀.t args.2.2.1.env.names out.2.2.2.2.1 ∧
+          FailureSlotOK s₀.t args.2.2.1.env.names out.2.2.2.2.2
   suffices known : spec () (iter, s, batch, seen, covCount, covOk, earliest, panic1)
       (used ++ rest) (s', seen', covCount', covOk', earliest', panic1') rest by
     obtain ⟨consumed, hcur, post⟩ := known
@@ -3075,15 +3143,17 @@ theorem settle_batch_loop_phys_and_coverageP
       | cons hreply htail =>
         have hd : d ∈ it.val := hcons ▸ List.mem_cons_self
         obtain ⟨hrecd, hsub⟩ := waitOutcomeP hreply (hreg d hd) hrecv
-        obtain ⟨hstore, hchecked, hfailed, _⟩ := settle_worker_outcomeP hrecd houtcome
-        have hpool' := pool_settle_push (mstore := mstore) hact.1 hstore hpool
-        have hact' := BatchActiveP.retire_store (large := large)
+        obtain ⟨hstore, hchecked, hfailed, strings⟩ := settle_worker_outcomeP hrecd houtcome
+        have hpool' := pool_settle_push (mstore := mstore) hact hstore hpool
+        have hact' := ActiveBatch.retire_store (large := large)
           (hnextLen.symm ▸ hact) hretire hpool'
         have hsegments : CoveredJobsCheckedP o s₀ g.rows b.env b.jobs.val b.order.val segments.deref.val := by
           rw [Layered.Check.vec_deref_val]
           exact hchecked
         obtain ⟨hnscan, hcheck⟩ := coverage_or_prior hseen hsegments hscan
-        obtain ⟨he', hp'⟩ := settleErrors_phys hfailed he hp herrors
+        have errorOK : FailureSlotOK s₀.t b.env.names failure :=
+          fun idx err hit => ⟨hfailed idx err hit, fun utf8 => strings utf8 idx err hit⟩
+        obtain ⟨he', hp'⟩ := settleErrors_phys errorOK he hp herrors
         apply next _ _ htail hact' (hnscan.trans hseenLen) hcheck he' hp'
         intro worker hw work hwork
         apply hreg worker (hcons ▸ List.mem_cons_of_mem _ hw) work
@@ -3091,59 +3161,76 @@ theorem settle_batch_loop_phys_and_coverageP
 local notation "settleMapError" =>
   Leap.Host.Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0
 
-private theorem settleMapError_err {err : error_ast.Error error.Diagnostic}
-    {t t' : term.Terms} {used rest : Cursor pureSignature}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrun : BodyRun (settleMapError (.Err err) t) used rest (r, t')) :
-    ∃ e, r = .Err e := by
-  rw [Leap.Host.Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0.eq_body] at hrun
-  obtain ⟨⟨mid, b, t1⟩, hfirst, hout⟩ := BodyRun.bind_lift hrun
-  obtain ⟨⟨err', t2⟩, _, hret⟩ := BodyRun.bind_lift hfirst
-  change Result.ok (core.result.Result.Err err', false, t2) = _ at hret
-  cases Result.ok_injective hret
-  change Result.ok (core.result.Result.Err err', t1) = _ at hout
-  exact ⟨err', (Prod.mk.inj (Result.ok_injective hout)).1.symm⟩
-
-private theorem settle_abort {err : error_ast.Error error.Diagnostic}
-    {s out : parse.Input} {batch : parse.Batch}
-    {used rest : Cursor pureSignature}
-    (hrun : BodyRun ((Body.lift (parse.Input.release_batch s batch)).bind fun released =>
-      (settleMapError (.Err err) released.t).bind fun a =>
-        Body.lift (Result.ok (a.1, { released with t := a.2 }))) used rest (.Ok (), out)) :
-    False := by
-  obtain ⟨released, _, hrun⟩ := BodyRun.lift_bind hrun
-  obtain ⟨⟨r, t⟩, hmap, hout⟩ := BodyRun.bind_lift hrun
-  obtain ⟨e, rfl⟩ := settleMapError_err hmap
-  have he : (core.result.Result.Err e : core.result.Result Unit (error_ast.Error error.Diagnostic)) =
-      core.result.Result.Ok () := (Prod.mk.inj (Result.ok_injective hout)).1
-  cases he
-
-private theorem settle_batch_successP
+private theorem settle_batch_exitP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
     {k : Model.K}
     {g : RepGhost}
-    {ctr : Nat}
     {dispatched : alloc.vec.Vec parse.Dispatched}
     {batch : parse.Batch}
-    (hact : BatchActiveP s₀ k g ctr batch s dispatched.val.length)
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hact : ActiveBatch s₀ k g batch s dispatched.val.length)
     (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (.Ok (), s')) :
-    (∀ (j : Nat) (job : parse.Job), batch.jobs.val[j]? = some job →
-      JobCheckedOKP o s₀ g.rows batch.env job) ∧
-    ∃ mid, BatchActiveP s₀ k g ctr batch mid 0 ∧ parse.Input.release_batch mid batch = .ok s' := by
-  rw [Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch.eq_body] at hrun
-  obtain ⟨jobs, hjobs, hrun⟩ := BodyRun.lift_bind hrun
-  obtain ⟨seen, hseen, hrun⟩ := BodyRun.lift_bind hrun
-  obtain ⟨iter, hiter, hrun⟩ := BodyRun.lift_bind hrun
-  obtain ⟨⟨mid, seen', count, cov, earliest, panic⟩, first, last, rfl, hloop, htail⟩ :=
-    BodyRun.bind hrun
-  obtain ⟨_, hqFirst, _⟩ := SimpleReplies.split hq
+    (hrun : BodyRun (Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (r, s')) :
+    ∃ (mid released : parse.Input) (verdict : core.result.Result Unit (error_ast.Error error.Diagnostic))
+      (post : term.Terms) (q : Cursor pureSignature),
+      ActiveBatch s₀ k g batch mid 0 ∧ parse.Input.release_batch mid batch = .ok released ∧
+      s' = { released with t := post } ∧
+      (verdict = .Ok () → ∀ (j : Nat) (job : parse.Job), batch.jobs.val[j]? = some job →
+        JobCheckedOKP o s₀ g.rows batch.env job) ∧
+      (∀ err, verdict = .Err err → SettlementErrorOK s₀.t batch.env.names err) ∧
+      AllReplies (LegalReply pureSessionProgram.closures o) q ∧
+      bodyAt (settleMapError verdict released.t) q = .ok (r, post) := by
+  let goal :=
+    ∃ (mid released : parse.Input) (verdict : core.result.Result Unit (error_ast.Error error.Diagnostic))
+      (post : term.Terms) (q : Cursor pureSignature),
+      ActiveBatch s₀ k g batch mid 0 ∧ parse.Input.release_batch mid batch = .ok released ∧
+      s' = { released with t := post } ∧
+      (verdict = .Ok () → ∀ (j : Nat) (job : parse.Job), batch.jobs.val[j]? = some job →
+        JobCheckedOKP o s₀ g.rows batch.env job) ∧
+      (∀ err, verdict = .Err err → SettlementErrorOK s₀.t batch.env.names err) ∧
+      AllReplies (LegalReply pureSessionProgram.closures o) q ∧
+      bodyAt (settleMapError verdict released.t) q = .ok (r, post)
+  change goal
+  have finish {mid : parse.Input} {q : Cursor pureSignature}
+      {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+      (active : ActiveBatch s₀ k g batch mid 0)
+      (coverage : (verdict = .Ok () → ∀ (j : Nat) (job : parse.Job), batch.jobs.val[j]? = some job →
+        JobCheckedOKP o s₀ g.rows batch.env job))
+      (errOK : ∀ err, verdict = .Err err → SettlementErrorOK s₀.t batch.env.names err)
+      (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+      (run : BodyRun ((Body.lift (parse.Input.release_batch mid batch)).bind fun released =>
+        (settleMapError verdict released.t).bind fun result =>
+          Body.lift (Result.ok (result.1, { released with t := result.2 }))) q rest (r, s')) : goal := by
+    obtain ⟨released, release, run⟩ := run.lift_bind
+    obtain ⟨⟨result, post⟩, map, output⟩ := run.bind_lift
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective output)
+    exact ⟨mid, released, verdict, post, q, active, release, rfl, coverage, errOK, legal, map.bodyAt⟩
+  have finishErr {mid : parse.Input} {q : Cursor pureSignature}
+      {err : error_ast.Error error.Diagnostic}
+      (active : ActiveBatch s₀ k g batch mid 0)
+      (errOK : SettlementErrorOK s₀.t batch.env.names err)
+      (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+      (run : BodyRun ((Body.lift (parse.Input.release_batch mid batch)).bind fun released =>
+        (settleMapError (.Err err) released.t).bind fun result =>
+          Body.lift (Result.ok (result.1, { released with t := result.2 }))) q rest (r, s')) : goal := by
+    refine finish (verdict := .Err err) active (fun impossible => nomatch impossible) ?_ legal run
+    intro e eq
+    exact core.result.Result.Err.inj eq ▸ errOK
+  have noStorage (err : error_ast.Error error.Diagnostic)
+      (eq : errorStorage err = none) : SettlementErrorOK s₀.t batch.env.names err :=
+    SettlementErrorOK.without_storage eq
+  rw [Twin.Body.Kernel.parse.Input.settle_batch.eq_body] at hrun
+  obtain ⟨jobs, hjobs, hrun⟩ := hrun.lift_bind
+  obtain ⟨seen, hseen, hrun⟩ := hrun.lift_bind
+  obtain ⟨iter, hiter, hrun⟩ := hrun.lift_bind
+  obtain ⟨⟨mid, seen', count, cov, earliest, panic⟩, first, last, rfl, hloop, htail⟩ := hrun.bind
+  obtain ⟨_, hqFirst, hqLast⟩ := SimpleReplies.split hq
+  have legal := Leap.Host.PureRun.SimpleReplies.allLegal hqLast
   have hj : jobs = batch.jobs := (Result.ok_injective hjobs).symm
   have hi : iter = dispatched := (Result.ok_injective hiter).symm
-  subst jobs
-  subst iter
+  subst jobs iter
   have hinit := alloc.vec.from_elem_spec core.clone.CloneBool false
     (alloc.vec.Vec.len (alloc.sync.Arc.deref batch.jobs)) rfl
   erw [hseen] at hinit
@@ -3151,190 +3238,70 @@ private theorem settle_batch_successP
   have hlen₀ : seen.val.length = batch.jobs.val.length := by
     change seen.val.length = (alloc.sync.Arc.deref batch.jobs).val.length
     simp [hvalues]
-  obtain ⟨hmid, hlen, hcovered, _, _⟩ := settle_batch_loop_phys_and_coverageP
+  obtain ⟨active, flagsLen, covered, earliestOK, panicOK⟩ := settle_batch_loop_frameP
     hact hlen₀ (by simp [hvalues, List.getElem?_replicate])
       ⟨by simp, by simp⟩ hreg hqFirst hloop
-  have haveSeen : ∀ i job, batch.jobs.val[i]? = some job → seen'.val[i]? = some true →
-      JobCheckedOKP o s₀ g.rows batch.env job :=
-    fun i job hj hs => hcovered i job hs hj
   cases panic with
   | some panic =>
-    exact (settle_abort htail).elim
+    exact finishErr active (panicOK panic.1 panic.2 rfl) legal htail
   | none =>
     cases earliest with
     | some failure =>
       rcases failure with ⟨idx, err⟩
+      have errOK := earliestOK idx err rfl
       change BodyRun (if _ : batch.reordered = true then
         if _ : idx > 0#usize then _ else _ else _) _ _ _ at htail
       split at htail
       · split at htail
-        · obtain ⟨⟨_, _⟩, _, _, _, _, htail⟩ := BodyRun.bind htail
-          obtain ⟨_, _, htail⟩ := BodyRun.lift_bind htail
-          exact (settle_abort htail).elim
-        · exact (settle_abort htail).elim
-      · exact (settle_abort htail).elim
+        · obtain ⟨⟨error, after⟩, _, _, rfl, recheck, htail⟩ := htail.bind
+          obtain ⟨_, qrecheck, qfinish⟩ := SimpleReplies.split hqLast
+          obtain ⟨kept, checked⟩ := recheck_phys_frameP active qrecheck recheck
+          obtain ⟨diagnostic, selected, htail⟩ := htail.lift_bind
+          have selectedOK : SettlementErrorOK s₀.t batch.env.names diagnostic := by
+            change Result.ok (core.option.Option.unwrap_or error err) = .ok diagnostic at selected
+            cases hError : error with
+            | none =>
+              have same : err = diagnostic := Result.ok_injective (by simpa only [hError, core.option.Option.unwrap_or] using selected)
+              exact same ▸ errOK
+            | some new =>
+              have same : new = diagnostic := Result.ok_injective (by simpa only [hError, core.option.Option.unwrap_or] using selected)
+              exact same ▸ checked new hError
+          exact finishErr kept selectedOK (Leap.Host.PureRun.SimpleReplies.allLegal qfinish) htail
+        · exact finishErr active errOK legal htail
+      · exact finishErr active errOK legal htail
     | none =>
       change BodyRun (if _ : cov = true then
         if _ : count = alloc.vec.Vec.len (alloc.sync.Arc.deref batch.jobs) then _ else _ else _) _ _ _ at htail
       split at htail
       · split at htail
-        · obtain ⟨scan, hscan, htail⟩ := BodyRun.lift_bind htail
-          obtain ⟨⟨all, final⟩, hall, htail⟩ := BodyRun.lift_bind htail
+        · obtain ⟨scan, scanRun, htail⟩ := htail.lift_bind
+          obtain ⟨⟨all, final⟩, allRun, htail⟩ := htail.lift_bind
           change BodyRun (if _ : all = true then _ else _) _ _ _ at htail
           split at htail
-          next tall =>
+          next allOK =>
             subst all
-            have htrue : ∀ flag ∈ seen'.val, flag = true := by
-              rw [← slice_iter_rest hscan]
+            have seenTrue : ∀ flag ∈ seen'.val, flag = true := by
+              rw [← slice_iter_rest scanRun]
               apply all_true (p0 := ()) (Q := fun flag : Bool => flag = true) slice_pops
                 (pred := parse.Input.settle_batch.closure.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool)
-                (self := scan) (p := ()) (r := final) _ hall rfl
+                (self := scan) (p := ()) (r := final) _ allRun rfl
               intro flag b p hp
               obtain ⟨he, h⟩ := Prod.mk.inj (Result.ok_injective hp)
               exact ⟨h.symm, fun h => he.trans h⟩
-            constructor
-            · intro idx job hj
-              have hin : idx < seen'.val.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.mp hj).1
-              exact haveSeen idx job hj (by
-                rw [List.getElem?_eq_getElem hin]
-                exact congrArg some (htrue _ (List.getElem_mem hin)))
-            · obtain ⟨released, release, tail⟩ := BodyRun.lift_bind htail
-              obtain ⟨⟨r, t⟩, map, output⟩ := BodyRun.bind_lift tail
-              change BodyRun (settleMapError (.Ok ()) released.t) _ _ (r, t) at map
-              rw [Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0.eq_body] at map
-              dsimp only at map
-              obtain ⟨_, eq, map⟩ := BodyRun.lift_bind map
-              cases Result.ok_injective eq
-              have result := (BodyRun.lift map).1
-              change Result.ok (core.result.Result.Ok (), released.t) = _ at result
-              cases Result.ok_injective result
-              cases Result.ok_injective output
-              exact ⟨mid, hmid, release⟩
-          · obtain ⟨_, _, htail⟩ := BodyRun.lift_bind htail
-            exact (settle_abort htail).elim
-        · obtain ⟨_, _, htail⟩ := BodyRun.lift_bind htail
-          exact (settle_abort htail).elim
-      · obtain ⟨_, _, htail⟩ := BodyRun.lift_bind htail
-        exact (settle_abort htail).elim
-
-/-- rep §4, plan §4 row 5: Successful settlement verifies coverage of every queued job. -/
-theorem settle_batch_coverage_okP
-    {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
-    {s₀ s s' : parse.Input}
-    {k : Model.K}
-    {g : RepGhost}
-    {ctr : Nat}
-    {dispatched : alloc.vec.Vec parse.Dispatched}
-    {batch : parse.Batch}
-    (hact : BatchActiveP s₀ k g ctr batch s dispatched.val.length)
-    (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
-    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (.Ok (), s')) :
-    ∀ (j : Nat) (job : parse.Job), batch.jobs.val[j]? = some job →
-      JobCheckedOKP o s₀ g.rows batch.env job := by
-  exact (settle_batch_successP hact hreg hq hrun).1
-
-
-private theorem releasedBatch_phys {s₀ s out : parse.Input} {k : Model.K}
-    {g : RepGhost} {ctr : Nat} {batch : parse.Batch}
-    (active : BatchActiveP s₀ k g ctr batch s 0)
-    (release : parse.Input.release_batch s batch = .ok out) :
-    ArenasExtend s₀ out ∧ ArenasExtend out s₀ ∧ out.transaction_failed = true ∧
-    RepPhysFailed { out with transaction_failed := false } g.rows ∧
-    RepMarks { out with transaction_failed := false } k g ctr ∧
-    RepCachesFailed { out with transaction_failed := false } := by
-  have act := active.1
-  obtain ⟨_, _, prePhys, _, preMarks, preCaches, _⟩ := act.preRep
-  obtain ⟨termsEq, envValues, envAgree, rows, keys, journal, unpacked, unleased,
-    _, _, _, written, _, _, compact, freshHint, baseLen, guarded, _, _, _,
-    views, transaction, names, levels, exprs, _, _, deps, undo, _, _, _, _, _, _, _,
-    _, base, _, root, _, threads, recording⟩ := release_batch_frame act release
-  obtain ⟨_, oldViews, oldTransaction, oldNames, oldLevels, oldExprs, _, _, oldDeps, oldUndo,
-    _, _, _, _, _, _, _, _, _, oldRoot, _, oldThreads, oldRecording, oldWritten, _, _, _⟩ :=
-    act.untouched
-  have physical : TermsPhysOK out.t := termsEq.symm ▸ act.termsPhys
-  have fork : TermsForkEq out.t s₀.t := by
-    rw [termsEq]
-    exact ⟨act.termsEq, active.2,
-      act.unpacked.2.2.2.2.2.2.2.2.1.trans prePhys.core.unpacked.2.2.2.2.2.2.2.2.1.symm⟩
-  have forkBack : TermsForkEq s₀.t out.t :=
-    ⟨⟨fork.1.2.1, fork.1.1, fork.1.2.2.1.symm, fork.1.2.2.2.symm⟩, fork.2.1.symm, fork.2.2.symm⟩
-  have namesVals : arenaVals out.env.names = arenaVals s₀.env.names := envValues.1.trans act.namesEq.1
-  have keyVals : arenaVals out.env.name_keys = arenaVals s₀.env.name_keys := envValues.2.trans act.namesEq.2
-  have cellsN := arenaCell_agree prePhys.core.keys.tables.1 keys.tables.1 namesVals
-  have cellsK := arenaCell_agree prePhys.core.keys.tables.2.1 keys.tables.2.1 keyVals
-  have cellsL := arenaCell_agree prePhys.core.terms.levels.mem physical.levels.mem fork.1.2.2.2
-  have forward : ArenasExtend s₀ out :=
-    ⟨fork.reverse_prefix, ⟨by rw [namesVals], by rw [keyVals]⟩,
-      forkBack.2.1.extends prePhys.core.terms.store.terms.store physical.store.terms.store,
-      fun i v h => by rw [cellsL]; exact h, fun i v h => by rw [cellsN]; exact h,
-      fun i v h => by rw [cellsK]; exact h⟩
-  have backward : ArenasExtend out s₀ :=
-    ⟨forkBack.reverse_prefix, ⟨by rw [namesVals], by rw [keyVals]⟩,
-      fork.2.1.extends physical.store.terms.store prePhys.core.terms.store.terms.store,
-      fun i v h => by rw [cellsL] at h; exact h, fun i v h => by rw [cellsN] at h; exact h, fun i v h => by rw [cellsK] at h; exact h⟩
-  have nLen := arenaLen_agree act.keys.tables.1 keys.tables.1 envValues.1
-  have termNames : TermNamesIn out.t out.env.names := by
-    rw [termsEq]
-    exact ⟨fun i u hu => by rw [nLen]; exact act.termNames.levels i u hu,
-      fun i n hn => by rw [nLen]; exact act.termNames.nodes i n hn⟩
-  have rowNames : EnvNamesIn g.rows (arenaLen out.env.names) := nLen.symm ▸ act.envNames
-  have rowTerms : EnvHandlesIn out.t g.rows := termsEq.symm ▸ act.envHandles
-  have hintBacking : HintBasesUnpacked out.t.scope.hints :=
-    termsEq.symm ▸ act.termsPhys.store.hints.hintBasesUnpacked
-  have depTail : MemoTailClear out.dependencies := (deps.trans oldDeps).symm ▸ prePhys.core.depsTail
-  refine ⟨forward, backward, guarded.trans act.guarded,
-    ?_, ?_, ?_⟩
-  · have fresh := And.intro freshHint baseLen
-    have valid := act.quotValid
-    constructor <;> assumption
-  · have readers : IndexIdle out.names ([0#u32]) g.marks.length ∧
-        IndexIdle out.levels ([0#u32]) g.marks.length ∧ IndexIdle out.exprs ([]) g.marks.length := by
-      rw [names.trans oldNames, levels.trans oldLevels, exprs.trans oldExprs]
-      exact preMarks.readers
-    refine ⟨preMarks.mark, preMarks.views.congr (views.trans oldViews) (root.trans oldRoot), readers,
-      (transaction.trans oldTransaction).trans preMarks.transaction, preMarks.parents, preMarks.owners,
-      journal, ?_, ?_, ?_, ?_, preMarks.depUndoDesc, preMarks.outermostUndo, ?_, preMarks.model⟩
-    · obtain ⟨marks, _, last⟩ := List.pairwise_append.mp preMarks.chain
-      refine List.pairwise_append.mpr ⟨marks, by simp, ?_⟩
-      intro earlier hEarlier cur hCur
-      obtain rfl := List.mem_singleton.mp hCur
-      exact (last earlier hEarlier _ (List.mem_singleton_self _)).trans forward.1
-    · obtain ⟨marks, _, last⟩ := List.pairwise_append.mp preMarks.nameChain
-      refine List.pairwise_append.mpr ⟨marks, by simp, ?_⟩
-      intro earlier hEarlier cur hCur
-      obtain rfl := List.mem_singleton.mp hCur
-      have ⟨n, k⟩ := last earlier hEarlier _ (List.mem_singleton_self _)
-      exact ⟨n.trans forward.2.1.1, k.trans forward.2.1.2⟩
-    · intro mark mem
-      change DepUndoAt out mark
-      unfold DepUndoAt
-      rw [undo.trans oldUndo, deps.trans oldDeps]
-      exact preMarks.depUndo mark mem
-    · intro empty
-      change out.dependency_undo.val = []
-      rw [undo.trans oldUndo]
-      exact preMarks.outermost empty
-    · intro mark mem
-      change mark.inpC.base_verdicts = out.base_verdicts ∧ mark.inpC.root = out.root ∧
-        mark.inpC.threads = out.threads
-      rw [base.trans act.baseSame, root.trans oldRoot, threads.trans oldThreads]
-      exact preMarks.constant mark mem
-  · have agree := envAgree.trans act.envAgrees
-    have oldHolder : HolderOK s₀.t s₀.env out.base_verdicts.1 out.base_verdicts.2 := by
-      rw [base]
-      exact act.baseHolder
-    exact ⟨Layered.Session.HolderOK.agree oldHolder forward.2.2.1 forward.2.2.2.1 agree
-        prePhys.core.keys.tables.1 keys.tables.1 prePhys.core.keys.tables.2.1 keys.tables.2.1,
-      (recording.trans oldRecording).trans preCaches.constant.1,
-      (written.trans oldWritten).trans preCaches.constant.2⟩
-
-
-private theorem released_declared_iff_get {inp : parse.Input} (hc : inp.views.current = none) (n : U32) :
-    Layered.Check.Declared inp n ↔ ∃ d, env.Environment.get inp.env n = Result.ok (.Ok d) := by
-  unfold Layered.Check.Declared parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility
-    parse.views.ModuleViews.visible
-  simp only [hc, bind_ok, ↓reduceIte]
+            apply finish active ?_ (by simp) legal htail
+            intro _ idx job hit
+            have inside : idx < seen'.val.length := by
+              rw [flagsLen]
+              exact (List.getElem?_eq_some_iff.mp hit).1
+            exact covered idx job (by
+              rw [List.getElem?_eq_getElem inside]
+              exact congrArg some (seenTrue _ (List.getElem_mem inside))) hit
+          · obtain ⟨_, text, htail⟩ := htail.lift_bind
+            exact finishErr active (noStorage _ (error_str_fact s₀.t text)) legal htail
+        · obtain ⟨_, text, htail⟩ := htail.lift_bind
+          exact finishErr active (noStorage _ (error_str_fact s₀.t text)) legal htail
+      · obtain ⟨_, text, htail⟩ := htail.lift_bind
+        exact finishErr active (noStorage _ (error_str_fact s₀.t text)) legal htail
 
 private theorem released_spelling_agree {a b : parse.Input} (hE : EnvAgrees b.env a.env)
     (hloc : b.views.local = a.views.local) (hcur : b.views.current = a.views.current)
@@ -3355,56 +3322,124 @@ private theorem released_spelling_agree {a b : parse.Input} (hE : EnvAgrees b.en
     storage.Map.contains_key
   simp only [bind_ok, h1, h2, hloc, hcur, hcl, how]
 
-private theorem releasedBatch_rep {s₀ s out : parse.Input} {k : Model.K}
-    {g : RepGhost} {ctr : Nat} {batch : parse.Batch}
-    (active : BatchActiveP s₀ k g ctr batch s 0)
+/-- Releasing the last snapshot returns a quiescent input, with both directions of arena
+extension and the same declaration identities. The outer guard is still set. -/
+private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
+    {g : RepGhost} {batch : parse.Batch}
+    (act : ActiveBatch s₀ k g batch s 0)
     (release : parse.Input.release_batch s batch = .ok out) :
-    ArenasExtend s₀ out ∧ ArenasExtend out s₀ ∧ out.jobs.val = [] ∧
-      Rep { out with transaction_failed := false } k.flushed g ctr := by
-  obtain ⟨forward, backward, _, physical, marks, failedCaches⟩ :=
-    releasedBatch_phys active release
+    FlushFrame s₀ out g ∧ ArenasExtend out s₀ ∧ out.transaction_failed = true ∧ out.jobs.val = [] ∧
+      FlushInput { out with transaction_failed := false } k.flushed g := by
+  have maps := act.releaseOwnerMaps release
+  obtain ⟨declsLedger, namesLedger, rfl, envRows, keys, journals, unleased⟩ :=
+    release_batch_frame act.envLeased act.termLeases act.envRows act.keys act.journaled release
+  let out : parse.Input := { s with env := { s.env with
+    names := { s.env.names with leases := 0#usize }
+    name_keys := { s.env.name_keys with leases := 0#usize }
+    decls_ledger := declsLedger
+    names_ledger := namesLedger } }
   let cleared := { out with transaction_failed := false }
-  have act := active.1
-  obtain ⟨_, modelReady, prePhys, preRows, preMarks, preCaches, _⟩ := act.preRep
-  obtain ⟨termsEq, envValues, envAgree, _, _, _, _, _, _, _, _, _, cache, _, _, _, _, _,
-    stores, jobs, _, views, _, names, levels, exprs, context, gen, deps, _, _, _, _, _, _,
-    string, fingerprints, package, _, clique, _, _, _, recording⟩ := release_batch_frame act release
-  obtain ⟨_, oldViews, _, oldNames, oldLevels, oldExprs, oldContext, oldGen, oldDeps, _,
-    _, _, _, _, _, oldString, oldFingerprints, oldPackage, oldClique, _, _, _, oldRecording, _, oldCache, _, _⟩ :=
-    act.untouched
-  have empty : out.jobs.val = [] := by rw [jobs]; exact act.jobsEmpty
-  have envAgrees := envAgree.trans act.envAgrees
-  have hc : cleared.env.checking_cache = s₀.env.checking_cache := cache.trans oldCache
-  have sameCtx : cleared.context = s₀.context := context.trans oldContext
-  have sameGen : cleared.generations = s₀.generations := gen.trans oldGen
-  have sameView : cleared.views = s₀.views := views.trans oldViews
-  have sameRecording : cleared.recording_deps = s₀.recording_deps := recording.trans oldRecording
-  have sameDeps : cleared.dependencies = s₀.dependencies := deps.trans oldDeps
-  have sameString : cleared.string_package = s₀.string_package := string.trans oldString
-  have sameTermArenas : TermArenasEq cleared.t.scope s₀.t.scope := by
-    change TermArenasEq out.t.scope s₀.t.scope
-    rw [termsEq]
-    exact active.2
-  have sameTermCells : termCell cleared.t.scope = termCell s₀.t.scope := by
-    change termCell out.t.scope = termCell s₀.t.scope
-    rw [termsEq]
-    exact active.2.cells_eq act.termsPhys.store.terms.store prePhys.core.terms.store.terms.store
-  have levelValues : arenaVals cleared.t.u.levels = arenaVals s₀.t.u.levels := by
-    change arenaVals out.t.u.levels = arenaVals s₀.t.u.levels
-    rw [termsEq]
-    exact act.termsEq.2.2.2
-  have levelLen := arenaLen_agree prePhys.core.terms.levels.mem physical.terms.levels.mem levelValues
-  have levelCells := arenaCell_agree prePhys.core.terms.levels.mem physical.terms.levels.mem levelValues
-  have keysEq := arenaCell_agree prePhys.core.keys.tables.2.1 physical.keys.tables.2.1
-    (envValues.2.trans act.namesEq.2)
-  have nameLen := arenaLen_agree prePhys.core.keys.tables.1 physical.keys.tables.1
-    (envValues.1.trans act.namesEq.1)
-  have envOK := prePhys.live.agree sameTermCells levelLen envAgrees (.inr hc) physical.keys.tables.1
+  change FlushFrame s₀ out g ∧ ArenasExtend out s₀ ∧ out.transaction_failed = true ∧
+    out.jobs.val = [] ∧ FlushInput cleared k.flushed g
+  let pre := act.entry.phys
+  let preCaches := act.entry.caches
+  obtain ⟨_, sameView, sameTransaction, sameNames, sameLevelsMap, sameExprs, sameCtx, sameGen,
+    sameDeps, sameUndo, _, _, _, _, _, sameString, sameFingerprints, samePackage, sameClique,
+    sameRoot, _, sameThreads, sameRecording, sameWritten, hc, sameIntern, compact⟩ := act.untouched
+  have fork : TermsForkEq out.t s₀.t := ⟨act.termsEq, act.nodeArenas, act.levelMap⟩
+  have forkBack : TermsForkEq s₀.t out.t :=
+    ⟨⟨fork.1.2.1, fork.1.1, fork.1.2.2.1.symm, fork.1.2.2.2.symm⟩, fork.2.1.symm, fork.2.2.symm⟩
+  have namesVals : arenaVals out.env.names = arenaVals s₀.env.names := act.namesEq.1
+  have keyVals : arenaVals out.env.name_keys = arenaVals s₀.env.name_keys := act.namesEq.2
+  have cellsN := arenaCell_agree pre.keys.tables.1 keys.tables.1 namesVals
+  have keysEq := arenaCell_agree pre.keys.tables.2.1 keys.tables.2.1 keyVals
+  have levelCells := arenaCell_agree pre.terms.levels.mem act.termsPhys.levels.mem fork.1.2.2.2
+  have forward : ArenasExtend s₀ out :=
+    ⟨fork.reverse_prefix, ⟨by rw [namesVals], by rw [keyVals]⟩,
+      forkBack.2.1.extends pre.terms.store.terms.store act.termsPhys.store.terms.store,
+      fun i v h => by rw [levelCells]; exact h, fun i v h => by rw [cellsN]; exact h,
+      fun i v h => by rw [keysEq]; exact h⟩
+  have backward : ArenasExtend out s₀ :=
+    ⟨forkBack.reverse_prefix, ⟨by rw [namesVals], by rw [keyVals]⟩,
+      fork.2.1.extends act.termsPhys.store.terms.store pre.terms.store.terms.store,
+      fun i v h => by rw [levelCells] at h; exact h, fun i v h => by rw [cellsN] at h; exact h,
+      fun i v h => by rw [keysEq] at h; exact h⟩
+  have agree : EnvAgrees out.env s₀.env := act.envAgrees
+  have nameLen := arenaLen_agree pre.keys.tables.1 keys.tables.1 namesVals
+  have releasedNameLen : arenaLen out.env.names = arenaLen s.env.names :=
+    arenaLen_agree act.keys.tables.1 keys.tables.1 rfl
+  have termNames : TermNamesIn out.t out.env.names :=
+    ⟨fun i u hu => by rw [releasedNameLen]; exact act.termNames.levels i u hu,
+      fun i n hn => by rw [releasedNameLen]; exact act.termNames.nodes i n hn⟩
+  have hints : HintIndexOK out.t.scope.hints out.t.scope out.env.names := by
+    intro hi hit
+    rw [releasedNameLen]
+    exact act.hintIndex hi hit
+  have physical : FlushPhysical out g.rows :=
+    ⟨act.termsPhys, termNames, envRows, keys, releasedNameLen.symm ▸ act.envNames, act.envHandles,
+      act.quotValid, unleased, compact, pre.levelMapBase.of_mapKeep act.levelMap,
+      hints, sameDeps.symm ▸ pre.depsTail⟩
+  have moveHolder {key vs} (holder : HolderOK s₀.t s₀.env key vs) :
+      HolderOK out.t out.env key vs :=
+    Layered.Session.HolderOK.agree holder forward.2.2.1 forward.2.2.2.1 agree
+      pre.keys.tables.1 keys.tables.1 pre.keys.tables.2.1 keys.tables.2.1
+  have holder : HolderOK out.t out.env out.base_verdicts.1 out.base_verdicts.2 :=
+    moveHolder act.baseHolder
+  have backing : Layered.Stateful.TermsBackingKept s₀.t out.t := by
+    obtain ⟨_, _, _, _, p₀, e₀, a₀, w₀, n₀, s₀', f₀, h₀, prev₀, l₀, m₀, _⟩ := pre.unleased
+    obtain ⟨_, _, _, _, p, e, a, w, n, s, f, h, prev, l, m, _⟩ := unleased
+    obtain ⟨mp, me, ma, mw, mn, ms, mf, ml, _, _⟩ := act.arenaMappedness
+    exact ⟨p.trans p₀.symm, e.trans e₀.symm, a.trans a₀.symm, w.trans w₀.symm, n.trans n₀.symm,
+      s.trans s₀'.symm, f.trans f₀.symm, mp, me, ma, mw, mn, ms, mf, h.trans h₀.symm,
+      prev.trans prev₀.symm, act.packedHints, act.baseLen, l.trans l₀.symm, ml,
+      m.trans m₀.symm, congrArg Option.isNone act.levelMap, fun _ => act.termsPhys.store.hints.hintBasesUnpacked⟩
+  have envBacking : EnvBackingKept s₀.env out.env := by
+    obtain ⟨dl₀, nl₀, n₀, k₀, _, _, _, _, _, _, _, _, _, _, _, undo₀⟩ := pre.unleased
+    obtain ⟨dl, nl, n, k, _, _, _, _, _, _, _, _, _, _, _, undo⟩ := unleased
+    obtain ⟨_, _, _, _, _, _, _, _, mn, mk⟩ := act.arenaMappedness
+    exact ⟨alloc.vec.Vec.ext _ _ (dl.trans dl₀.symm), alloc.vec.Vec.ext _ _ (nl.trans nl₀.symm),
+      n.trans n₀.symm, k.trans k₀.symm, mn, mk,
+      congrArg (fun m => m.flat.isNone) maps.2, congrArg (fun m => m.flat.isNone) sameIntern,
+      congrArg (fun m => m.flat.isNone) maps.1, compact.trans pre.compactNone.symm,
+      undo.trans undo₀.symm, sameWritten⟩
+  have frame : FlushFrame s₀ out g := {
+    growth := forward
+    physical := physical
+    termsBacking := backing
+    envBacking := envBacking
+    mapKeep := act.levelMap
+    env := agree
+    decls := maps.1
+    nameMap := maps.2
+    nameIntern := sameIntern
+    views := sameView
+    journals := journals
+    transaction := sameTransaction
+    readers := ⟨sameNames, sameLevelsMap, sameExprs⟩
+    dependencyUndo := sameUndo
+    dependencies := sameDeps
+    root := sameRoot
+    threads := sameThreads
+    baseVerdicts := act.baseSame
+    recordingDeps := sameRecording
+    written := sameWritten
+    baseHolder := holder
+    hintChains := act.hintChains
+    image := act.image
+    extendsImage := fun img same prior => by
+      obtain ⟨witness⟩ := act.extendsImage img same prior
+      exact ⟨{ witness with all := witness.all }⟩
+    strings := TermStringsUtf8.of_arenas pre.terms act.termsPhys act.nodeArenas }
+  have empty : out.jobs.val = [] := act.jobsEmpty
+  have envAgrees : EnvAgrees cleared.env s₀.env := agree
+  have sameTermArenas : TermArenasEq cleared.t.scope s₀.t.scope := act.nodeArenas
+  have sameTermCells : termCell cleared.t.scope = termCell s₀.t.scope :=
+    act.nodeArenas.cells_eq act.termsPhys.store.terms.store pre.terms.store.terms.store
+  have levelLen := arenaLen_agree pre.terms.levels.mem act.termsPhys.levels.mem fork.1.2.2.2
+  have envOK := act.entry.live.agree sameTermCells levelLen envAgrees (.inr hc) keys.tables.1
   have shape : PartialShape cleared.env := by
     intro n raw decl flagged
-    exact prePhys.partialShape n raw (by rwa [lookupDeclInMap_agree envAgrees] at decl) flagged
-  have rows := (preRows.of_arenasExtend (show ArenasExtend s₀ cleared from forward) physical.envRows).of_flushed
-  have settledMarks : RepMarks cleared k.flushed g ctr := { marks with model := marks.model.of_flushed }
+    exact act.entry.partialShape n raw (by rwa [lookupDeclInMap_agree envAgrees] at decl) flagged
   have keptSpelling text : parse.views.Input.spelling cleared text = parse.views.Input.spelling s₀ text :=
     released_spelling_agree envAgrees (by rw [sameView]) (by rw [sameView]) (by rw [sameView])
       (fun _ => by rw [sameView]) text
@@ -3412,19 +3447,8 @@ private theorem releasedBatch_rep {s₀ s out : parse.Input} {k : Model.K}
     intro nm ⟨key, raw, hn, hk, hr⟩
     exact ⟨key, raw, by rwa [nameGet_agree envAgrees], by rwa [keysEq],
       by rwa [lookupDeclInMap_agree envAgrees]⟩
-  have declares : Layered.Check.Declared cleared = Layered.Check.Declared s₀ := by
-    funext n
-    apply propext
-    have old := released_declared_iff_get preMarks.views.current n
-    have now := released_declared_iff_get marks.views.current n
-    rw [old, now]
-    constructor
-    · rintro ⟨d, hd⟩
-      exact ⟨d, (env_get_rows prePhys.core.envRows n d).mpr
-        ((env_get_rows physical.envRows n d).mp hd)⟩
-    · rintro ⟨d, hd⟩
-      exact ⟨d, (env_get_rows physical.envRows n d).mpr
-        ((env_get_rows prePhys.core.envRows n d).mp hd)⟩
+  have declares : Layered.Check.Declared cleared = Layered.Check.Declared s₀ :=
+    funext fun n => propext (declared_agrees pre.envRows envRows sameView n)
   have cached : CachedContextOK cleared := by
     change KnownResolutions cleared.env cleared.context cleared.context.known ∧
       cleared.context.live = false ∧ cleared.context.generation.val ≤ cleared.generations.val ∧ _
@@ -3439,15 +3463,14 @@ private theorem releasedBatch_rep {s₀ s out : parse.Input} {k : Model.K}
   have moveHolder {key vs} (holder : HolderOK s₀.t s₀.env key vs) :
       HolderOK cleared.t cleared.env key vs :=
     Layered.Session.HolderOK.agree holder forward.2.2.1 forward.2.2.2.1 envAgrees
-      prePhys.core.keys.tables.1 physical.keys.tables.1 prePhys.core.keys.tables.2.1 physical.keys.tables.2.1
+      pre.keys.tables.1 keys.tables.1 pre.keys.tables.2.1 keys.tables.2.1
   have packageHolder : HolderOK cleared.t cleared.env cleared.package_verdicts.1 cleared.package_verdicts.2 := by
     change HolderOK cleared.t cleared.env out.package_verdicts.1 out.package_verdicts.2
-    rw [package.trans oldPackage]
+    rw [samePackage]
     exact moveHolder preCaches.packageHolder
   have pool : ∀ st ∈ cleared.stores.val, StorePoolEntryOK cleared g.rows st := by
     intro st mem
     change st ∈ out.stores.val at mem
-    rw [stores] at mem
     rcases (act.pool st mem).1 with ⟨gen, holder, values⟩ | ⟨tag, gen, dead, bound, holder, named, read⟩
     · exact .inl ⟨gen, moveHolder holder, values⟩
     · refine .inr ⟨tag, gen, dead, by rwa [sameGen], moveHolder holder, ?_, ?_⟩
@@ -3467,24 +3490,23 @@ private theorem releasedBatch_rep {s₀ s out : parse.Input} {k : Model.K}
           · rw [sameCtx]
             exact fun slot text mem => by rw [resolve_agree envAgrees]; exact known slot text mem
           · rw [sameCtx]
-            exact env.agree sameTermCells levelLen envAgrees (.inr hc) physical.keys.tables.1
+            exact env.agree sameTermCells levelLen envAgrees (.inr hc) keys.tables.1
           · rw [sameCtx]
-            exact storeInv_staticWorld_agree prePhys.core.terms.store physical.terms.store
-              prePhys.core.terms.levels physical.terms.levels sameTermArenas levelCells
-              envAgrees (.inr hc) prePhys.core.envRows prePhys.core.keys.tables.1 physical.keys.tables.1
-              prePhys.core.keys.tables.2.1 physical.keys.tables.2.1 inv
+            exact storeInv_staticWorld_agree pre.terms.store act.termsPhys.store
+              pre.terms.levels act.termsPhys.levels sameTermArenas levelCells
+              envAgrees (.inr hc) pre.envRows pre.keys.tables.1 keys.tables.1
+              pre.keys.tables.2.1 keys.tables.2.1 inv
   have poolPhys : ∀ st ∈ cleared.stores.val, StorePhysOK st cleared.t.scope cleared.env.names := by
     intro st mem
     change st ∈ out.stores.val at mem
-    rw [stores] at mem
-    exact storePhysOK_mono prePhys.core.terms.store.terms.store physical.terms.store.terms.store
-      prePhys.core.keys.tables.1 physical.keys.tables.1 (act.pool st mem).2 forward.1 forward.2.1
+    exact storePhysOK_mono pre.terms.store.terms.store act.termsPhys.store.terms.store
+      pre.keys.tables.1 keys.tables.1 (act.pool st mem).2 forward.1 forward.2.1
   have entry : EntryPhys cleared := by
     obtain ⟨⟨⟨namesOK, levelsOK, exprsOK⟩, off, closed⟩, idle⟩ := preCaches.entry
-    have namesMap : cleared.names = s₀.names := names.trans oldNames
-    have levelsMap : cleared.levels = s₀.levels := levels.trans oldLevels
-    have exprsMap : cleared.exprs = s₀.exprs := exprs.trans oldExprs
-    refine ⟨⟨⟨?_, ?_, ?_⟩, sameRecording.trans off, ?_⟩, (clique.trans oldClique).trans idle⟩
+    have namesMap : cleared.names = s₀.names := sameNames
+    have levelsMap : cleared.levels = s₀.levels := sameLevelsMap
+    have exprsMap : cleared.exprs = s₀.exprs := sameExprs
+    refine ⟨⟨⟨?_, ?_, ?_⟩, sameRecording.trans off, ?_⟩, sameClique.trans idle⟩
     · rw [namesMap]
       exact namesOK.mono fun _ h => NameOK.mono forward.2.2.2.2.2 h
     · rw [levelsMap, levelCells]
@@ -3502,50 +3524,97 @@ private theorem releasedBatch_rep {s₀ s out : parse.Input} {k : Model.K}
       rw [sameRecording, sameDeps, preCaches.constant.1] at marked
       simpa only [preCaches.constant.1, Bool.false_eq_true, ↓reduceIte] using marked
     · rwa [sameTermCells] at node
-  have oldCore : InputCore s₀ g.rows g.marks.length :=
-    ⟨prePhys.core.envRows, prePhys.partialShape, prePhys.core.keys, prePhys.core.compactNone,
-      prePhys.core.terms.store, prePhys.core.terms.levels, prePhys.core.terms.inst, prePhys.core.unpacked,
-      preMarks.views, preCaches.fingerprints⟩
-  have fp : FingerprintsValidFor cleared cleared.fingerprints :=
-    oldCore.fingerprintsTo ⟨forward.2.2.1.cells, forward.2.2.2.1, forward.2.2.2.2.2,
-      fun n d h => ⟨d, by rwa [lookupDeclInMap_agree envAgrees]⟩⟩ (fingerprints.trans oldFingerprints) marks.views
-      physical.terms.store physical.terms.levels physical.keys.tables.2.1
-  refine ⟨forward, backward, empty, rfl, modelReady, ⟨physical, shape, envOK⟩, rows, settledMarks,
-    ?_, RepJobs.of_empty empty (RepJobsModel.of_flushed empty)⟩
-  exact ⟨cached, packageHolder, failedCaches.baseHolder, pool, poolPhys, entry, literals,
+  have fingerprints : FingerprintsValidFor cleared cleared.fingerprints := by
+    rw [sameFingerprints]
+    refine preCaches.fingerprints.mono (FingerprintsAgree.of_arenaExtends
+      forward.2.2.1 forward.2.2.2.1 forward.2.2.2.2.2
+      pre.terms.store.terms.store act.termsPhys.store.terms.store
+      pre.terms.levels.mem act.termsPhys.levels.mem pre.keys.tables.2.1 keys.tables.2.1 ?_)
+    intro n d hit
+    rwa [declaration_identity_congr (a := cleared) (b := s₀) n maps.1
+      (congrArg (·.owners) sameView) (congrArg (·.base) sameView) (congrArg (·.identities) sameView)]
+  have clearedPhysical : FlushPhysical cleared g.rows := by
+    cases physical
+    constructor <;> assumption
+  refine ⟨frame, backward, act.guarded, empty, ⟨⟨rfl, act.entry.notFailed.2⟩,
+    clearedPhysical, shape, envOK, journals, ?_, RepJobs.of_empty empty (RepJobsModel.of_flushed empty)⟩⟩
+  exact ⟨cached, packageHolder, holder, pool, poolPhys, entry, literals,
     declsClosed_of_agree preCaches.declsClosed sameTermCells (lookupDeclInMap_agree envAgrees) spelling shape,
-    fp, failedCaches.constant⟩
+    fingerprints, sameRecording.trans preCaches.constant.1, sameWritten.trans preCaches.constant.2⟩
 
-/-- rep §4, plan §4 row 5: Successful settlement gives the model checks for the covered jobs. -/
-theorem settle_batch_soundP
-    {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
-    {s₀ s s' : parse.Input}
-    {k : Model.K}
-    {g : RepGhost}
-    {ctr : Nat}
-    {dispatched : alloc.vec.Vec parse.Dispatched}
-    {batch : parse.Batch}
-    (hinv : Model.Inv k)
-    (hact : BatchActiveP s₀ k g ctr batch s dispatched.val.length)
-    (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
-    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (.Ok (), s')) :
-    k.FlushOK ∧ ArenasExtend s₀ s' ∧ ArenasExtend s' s₀ ∧
-    s'.jobs.val = [] ∧
-    Rep { s' with transaction_failed := false } k.flushed g ctr := by
-  obtain ⟨covered, mid, active, rel⟩ := settle_batch_successP hact hreg hq hrun
-  refine ⟨flushOK_of_deferred_checks ?_, releasedBatch_rep active rel⟩
-  intro j idx e hidx he
-  have rep := hact.1.preRep
-  have inJobs : j < s₀.jobs.val.length := by
-    rw [rep.2.2.2.2.2.2.model.lenEq]
-    exact (List.getElem?_eq_some_iff.mp hidx).1
-  let job := s₀.jobs.val[j]
-  have atJob : s₀.jobs.val[j]? = some job := List.getElem?_eq_getElem inJobs
-  have inBatch : batch.jobs.val[j]? = some job := by rw [hact.1.batchJobs]; exact atJob
-  obtain ⟨entry, rows⟩ := session_supplier rep
-  exact check_job_sound_of_checkedOKP entry rows hinv atJob hidx he
-    ⟨hact.1.batchEnvRows, hact.1.batchEnvSnap, hact.1.batchEnvKeys⟩ (covered j job inBatch)
+/-- Mapped diagnostic import extends the released term store, retaining the shared frame and
+the input image. The attached store supplies the string evidence used when importing literals. -/
+private theorem settlement_import_attachedP
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    {s₀ released : parse.Input} {g : RepGhost} {post : term.Terms}
+    {err err' : error_ast.Error error.Diagnostic}
+    (frame : FlushFrame s₀ released g)
+    (errOK : SettlementErrorOK s₀.t released.env.names err)
+    (attached : (errorStorage err).isSome)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.error.ErrorDiagnostic.import err released.t
+      b.eval b.entry q = .ok ((err', post), rest)) :
+    FlushFrame s₀ { released with t := post } g := by
+  sorry
+
+private theorem settlement_import_frameP
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    {s₀ released : parse.Input} {g : RepGhost} {post : term.Terms}
+    {err err' : error_ast.Error error.Diagnostic}
+    (frame : FlushFrame s₀ released g)
+    (errOK : SettlementErrorOK s₀.t released.env.names err)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.error.ErrorDiagnostic.import err released.t
+      b.eval b.entry q = .ok ((err', post), rest)) :
+    FlushFrame s₀ { released with t := post } g := by
+  cases storage : errorStorage err with
+  | some _ =>
+    exact settlement_import_attachedP frame errOK (by rw [storage]; rfl) legal run
+  | none =>
+    dsimp only at run
+    rw [Twin.Body.Kernel.error.ErrorDiagnostic.import.eq_body] at run
+    obtain ⟨⟨diagnostic, back⟩, dEq, run⟩ := body_bind_lift_ok run
+    have same : diagnostic.storage = errorStorage err := by
+      cases err <;> simp only [error.ErrorDiagnostic.diagnostic_mut] at dEq <;>
+        (cases Result.ok_injective dEq; rfl)
+    rw [same.trans storage] at run
+    obtain ⟨done, _⟩ := body_lift_ok run
+    cases (Prod.mk.inj (Result.ok_injective done)).2
+    exact frame
+
+private theorem settleMapError_frameP
+    {o : Option InputId} {q : Cursor pureSignature}
+    {s₀ released : parse.Input} {g : RepGhost} {post : term.Terms}
+    {verdict r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (frame : FlushFrame s₀ released g)
+    (errors : ∀ err, verdict = .Err err → SettlementErrorOK s₀.t released.env.names err)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : bodyAt (settleMapError verdict released.t) q = .ok (r, post)) :
+    FlushFrame s₀ { released with t := post } g ∧
+      (r = .Ok () → verdict = .Ok () ∧ post = released.t) := by
+  obtain ⟨rest, run⟩ := of_bodyAt run
+  rw [Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0.eq_body] at run
+  cases verdict with
+  | Ok u =>
+    obtain ⟨out, ret, run⟩ := body_bind_lift_ok run
+    cases Result.ok_injective ret
+    obtain ⟨ret, _⟩ := body_lift_ok run
+    cases Result.ok_injective ret
+    cases u
+    exact ⟨frame, fun _ => ⟨rfl, rfl⟩⟩
+  | Err err =>
+    obtain ⟨_, _, run, ret⟩ := body_bind_ok run
+    obtain ⟨⟨err', t'⟩, _, importRun, outRun⟩ := body_bind_ok run
+    obtain ⟨out, _⟩ := body_lift_ok outRun
+    cases Result.ok_injective out
+    obtain ⟨ret, _⟩ := body_lift_ok ret
+    cases Result.ok_injective ret
+    rw [Twin.Body.Kernel.parse.Input.settle_batch.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once.eq_body]
+      at importRun
+    obtain ⟨⟨_, _⟩, _, importRun, outRun⟩ := body_bind_ok importRun
+    obtain ⟨out, _⟩ := body_lift_ok outRun
+    cases Result.ok_injective out
+    exact ⟨settlement_import_frameP frame (errors err rfl) legal importRun, fun impossible => nomatch impossible⟩
 
 /-- rep §4: Settlement consumes the registered workers while the outer guard remains active. -/
 theorem settle_batchP
@@ -3559,239 +3628,34 @@ theorem settle_batchP
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (r, out)) :
     BatchSettlementPost s₀ out k g r := by
-  sorry
-
-private theorem settle_batch_exitP
-    {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
-    {s₀ s s' : parse.Input}
-    {k : Model.K}
-    {g : RepGhost}
-    {ctr : Nat}
-    {dispatched : alloc.vec.Vec parse.Dispatched}
-    {batch : parse.Batch}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hact : BatchActiveP s₀ k g ctr batch s dispatched.val.length)
-    (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
-    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (r, s')) :
-    ∃ (mid released : parse.Input) (verdict : core.result.Result Unit (error_ast.Error error.Diagnostic))
-      (post : term.Terms) (q : Cursor pureSignature),
-      BatchActiveP s₀ k g ctr batch mid 0 ∧ parse.Input.release_batch mid batch = .ok released ∧
-      s' = { released with t := post } ∧
-      (∀ err, verdict = .Err err → ErrorPhysOK err batch.env.names) ∧
-      AllReplies (LegalReply pureSessionProgram.closures o) q ∧
-      bodyAt (settleMapError verdict released.t) q = .ok (r, post) := by
-  let goal :=
-    ∃ (mid released : parse.Input) (verdict : core.result.Result Unit (error_ast.Error error.Diagnostic))
-      (post : term.Terms) (q : Cursor pureSignature),
-      BatchActiveP s₀ k g ctr batch mid 0 ∧ parse.Input.release_batch mid batch = .ok released ∧
-      s' = { released with t := post } ∧
-      (∀ err, verdict = .Err err → ErrorPhysOK err batch.env.names) ∧
-      AllReplies (LegalReply pureSessionProgram.closures o) q ∧
-      bodyAt (settleMapError verdict released.t) q = .ok (r, post)
-  change goal
-  have finish {mid : parse.Input} {q : Cursor pureSignature}
-      {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-      (active : BatchActiveP s₀ k g ctr batch mid 0)
-      (errOK : ∀ err, verdict = .Err err → ErrorPhysOK err batch.env.names)
-      (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-      (run : BodyRun ((Body.lift (parse.Input.release_batch mid batch)).bind fun released =>
-        (settleMapError verdict released.t).bind fun result =>
-          Body.lift (Result.ok (result.1, { released with t := result.2 }))) q rest (r, s')) : goal := by
-    obtain ⟨released, release, run⟩ := run.lift_bind
-    obtain ⟨⟨result, post⟩, map, output⟩ := run.bind_lift
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective output)
-    exact ⟨mid, released, verdict, post, q, active, release, rfl, errOK, legal, map.bodyAt⟩
-  have finishErr {mid : parse.Input} {q : Cursor pureSignature}
-      {err : error_ast.Error error.Diagnostic}
-      (active : BatchActiveP s₀ k g ctr batch mid 0)
-      (errOK : ErrorPhysOK err batch.env.names)
-      (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-      (run : BodyRun ((Body.lift (parse.Input.release_batch mid batch)).bind fun released =>
-        (settleMapError (.Err err) released.t).bind fun result =>
-          Body.lift (Result.ok (result.1, { released with t := result.2 }))) q rest (r, s')) : goal := by
-    exact finish active (fun _ eq => core.result.Result.Err.inj eq ▸ errOK) legal run
-  have noStorage (err : error_ast.Error error.Diagnostic)
-      (eq : errorStorage err = none) : ErrorPhysOK err batch.env.names := by simp [ErrorPhysOK, eq]
-  rw [Twin.Body.Kernel.parse.Input.settle_batch.eq_body] at hrun
-  obtain ⟨jobs, hjobs, hrun⟩ := hrun.lift_bind
-  obtain ⟨seen, hseen, hrun⟩ := hrun.lift_bind
-  obtain ⟨iter, hiter, hrun⟩ := hrun.lift_bind
-  obtain ⟨⟨mid, seen', count, cov, earliest, panic⟩, first, last, rfl, hloop, htail⟩ := hrun.bind
-  obtain ⟨_, hqFirst, hqLast⟩ := SimpleReplies.split hq
-  have legal := Leap.Host.PureRun.SimpleReplies.allLegal hqLast
-  have hj : jobs = batch.jobs := (Result.ok_injective hjobs).symm
-  have hi : iter = dispatched := (Result.ok_injective hiter).symm
-  subst jobs iter
-  have hinit := alloc.vec.from_elem_spec core.clone.CloneBool false
-    (alloc.vec.Vec.len (alloc.sync.Arc.deref batch.jobs)) rfl
-  erw [hseen] at hinit
-  obtain ⟨hvalues, _⟩ := (Aeneas.Std.WP.spec_ok seen).mp hinit
-  have hlen₀ : seen.val.length = batch.jobs.val.length := by
-    change seen.val.length = (alloc.sync.Arc.deref batch.jobs).val.length
-    simp [hvalues]
-  obtain ⟨active, _, _, earliestOK, panicOK⟩ := settle_batch_loop_phys_and_coverageP
-    hact hlen₀ (by simp [hvalues, List.getElem?_replicate])
-      ⟨by simp, by simp⟩ hreg hqFirst hloop
-  cases panic with
-  | some panic =>
-    exact finishErr active (panicOK panic.1 panic.2 rfl) legal htail
-  | none =>
-    cases earliest with
-    | some failure =>
-      rcases failure with ⟨idx, err⟩
-      have errOK := earliestOK idx err rfl
-      change BodyRun (if _ : batch.reordered = true then
-        if _ : idx > 0#usize then _ else _ else _) _ _ _ at htail
-      split at htail
-      · split at htail
-        · obtain ⟨⟨error, after⟩, _, _, rfl, recheck, htail⟩ := htail.bind
-          obtain ⟨_, qrecheck, qfinish⟩ := SimpleReplies.split hqLast
-          obtain ⟨kept, checked⟩ := recheck_phys_frameP active qrecheck recheck
-          obtain ⟨diagnostic, selected, htail⟩ := htail.lift_bind
-          have selectedOK : ErrorPhysOK diagnostic batch.env.names := by
-            change Result.ok (core.option.Option.unwrap_or error err) = .ok diagnostic at selected
-            cases hError : error with
-            | none =>
-              have same : err = diagnostic := Result.ok_injective (by simpa only [hError, core.option.Option.unwrap_or] using selected)
-              exact same ▸ errOK
-            | some new =>
-              have same : new = diagnostic := Result.ok_injective (by simpa only [hError, core.option.Option.unwrap_or] using selected)
-              exact same ▸ checked new hError
-          exact finishErr kept selectedOK (Leap.Host.PureRun.SimpleReplies.allLegal qfinish) htail
-        · exact finishErr active errOK legal htail
-      · exact finishErr active errOK legal htail
-    | none =>
-      change BodyRun (if _ : cov = true then
-        if _ : count = alloc.vec.Vec.len (alloc.sync.Arc.deref batch.jobs) then _ else _ else _) _ _ _ at htail
-      split at htail
-      · split at htail
-        · obtain ⟨_, _, htail⟩ := htail.lift_bind
-          obtain ⟨⟨all, _⟩, _, htail⟩ := htail.lift_bind
-          change BodyRun (if _ : all = true then _ else _) _ _ _ at htail
-          split at htail
-          · exact finish active (by simp) legal htail
-          · obtain ⟨_, text, htail⟩ := htail.lift_bind
-            exact finishErr active (noStorage _ (error_str_fact s₀.t text)) legal htail
-        · obtain ⟨_, text, htail⟩ := htail.lift_bind
-          exact finishErr active (noStorage _ (error_str_fact s₀.t text)) legal htail
-      · obtain ⟨_, text, htail⟩ := htail.lift_bind
-        exact finishErr active (noStorage _ (error_str_fact s₀.t text)) legal htail
-
-private theorem settle_grow_failure {s₀ s : parse.Input} {k : Model.K}
-    {g : RepGhost} {ctr : Nat} {t : term.Terms}
-    (failure : IndFailCore s₀ k g ctr s)
-    (physical : TermsPhysOK t) (names : TermNamesIn t s.env.names)
-    (growth : TermsPrefix s.t t) (backing : TermsBackingKept s.t t) :
-    IndFailCore s₀ k g ctr { s with t := t } := by
-  obtain ⟨ready, extend, rows, hp, hr, hm, hc⟩ := failure
-  let out := { s with t := t }
-  have unpacked : InputUnpacked out :=
-    InputUnpacked.of_backing hp.unpacked (by simp [EnvBackingKept, out]) backing
-  have ⟨p, e, a, w, n, str, f, _, _, _, _, _, _, _, h, prev, packed, len, lev, _, lm, _, _⟩ :=
-    backing
-  have fresh : t.scope.hints.packed = none ∧ t.scope.base_len = 0#usize :=
-    ⟨packed.trans hp.freshBase.1, len.trans hp.freshBase.2⟩
-  have unleased : Unleased out := by
-    simpa only [out, Unleased, p, e, a, w, n, str, f, h, prev, lev, lm] using hp.unleased
-  have input : RepPhysFailed out rows :=
-    ⟨hp.envRows, hp.keys, physical, names, hp.envNames,
-      envHandlesIn_mono_terms hp.terms.store.terms.store physical.store.terms.store
-        hp.terms.store.terms.levelsWF physical.store.terms.levelsWF hp.envHandles growth,
-      hp.quotValid, unpacked, fresh, hp.compactNone, unleased, hp.depsTail,
-      physical.store.hints.hintBasesUnpacked⟩
-  have grow : ArenasExtend s out := arenasExtend_of_prefix_wf hp input growth
-    ⟨List.prefix_refl _, List.prefix_refl _⟩
-  have chain : ((g.marks.reverse.map (·.inpC.t)) ++ [t]).Pairwise TermsPrefix := by
-    refine List.pairwise_append.mpr ⟨(List.pairwise_append.mp hm.chain).1,
-      List.pairwise_singleton _ _, ?_⟩
-    intro before mem after afterMem
-    obtain rfl := List.mem_singleton.mp afterMem
-    exact ((List.pairwise_append.mp hm.chain).2.2 before mem s.t
-      (List.mem_singleton_self _)).trans growth
-  refine ⟨ready, extend.trans grow, rows, input, ?_, { hm with views := hm.views.congr rfl rfl, chain := chain }, ?_⟩
-  · intro r mem
-    obtain ⟨key, raw, found, den⟩ := hr r mem
-    exact ⟨key, raw, found, den.mono grow⟩
-  · exact ⟨HolderOK.grow hc.baseHolder grow.2.2.1 grow.2.2.2.1 (IndexExtends.refl _)
-      (IndexExtends.refl _) (fun _ d h => ⟨d, h, RowKept.refl d⟩), hc.constant⟩
-
-private theorem settleMapError_termsP
-    {o : Option InputId} {q : Cursor pureSignature}
-    {t post : term.Terms} {ns : verified_arena.Arena (alloc.sync.Arc Str)}
-    {verdict r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (ht : TermsPhysOK t) (hn : TermNamesIn t ns)
-    (he : ∀ err, verdict = .Err err → ErrorPhysOK err ns)
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (flat : t.u.map.base.flat = none) (packed : t.scope.hints.packed = none)
-    (run : bodyAt (settleMapError verdict t) q = .ok (r, post)) :
-    TermsPhysOK post ∧ TermNamesIn post ns ∧ TermsPrefix t post ∧ TermsBackingKept t post := by
-  obtain ⟨rest, run⟩ := of_bodyAt run
-  rw [Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0.eq_body] at run
-  cases verdict with
-  | Ok u =>
-    obtain ⟨out, ret, run⟩ := body_bind_lift_ok run
-    cases Result.ok_injective ret
-    obtain ⟨ret, _⟩ := body_lift_ok run
-    cases Result.ok_injective ret
-    exact ⟨ht, hn, Layered.Check.TermsPrefix.refl _, by simp [TermsBackingKept]⟩
-  | Err err =>
-    obtain ⟨_, _, run, ret⟩ := body_bind_ok run
-    obtain ⟨⟨err', t'⟩, _, importRun, outRun⟩ := body_bind_ok run
-    obtain ⟨out, _⟩ := body_lift_ok outRun
-    cases Result.ok_injective out
-    obtain ⟨ret, _⟩ := body_lift_ok ret
-    cases Result.ok_injective ret
-    rw [Twin.Body.Kernel.parse.Input.settle_batch.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once.eq_body]
-      at importRun
-    obtain ⟨⟨_, _⟩, _, importRun, outRun⟩ := body_bind_ok importRun
-    obtain ⟨out, _⟩ := body_lift_ok outRun
-    cases Result.ok_injective out
-    exact error_import_phys_frameP ht hn flat packed (he err rfl) hq importRun
-
-/-- frame §4, plan §4 row 5: Settle the batch while preserving the physical frame under connected replies. -/
-theorem settle_batch_phys_frameP
-    {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
-    {s₀ s s' : parse.Input}
-    {k : Model.K}
-    {g : RepGhost}
-    {ctr : Nat}
-    {dispatched : alloc.vec.Vec parse.Dispatched}
-    {batch : parse.Batch}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hact : BatchActiveP s₀ k g ctr batch s dispatched.val.length)
-    (hreg : ∀ d ∈ dispatched.val, ∀ work, (d.handle, work) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch work)
-    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.settle_batch s dispatched batch) used rest (r, s')) :
-    ArenasExtend s₀ s' ∧
-    s'.transaction_failed = true ∧
-    IndFailCore s₀ k g ctr { s' with transaction_failed := false } := by
-  obtain ⟨mid, released, verdict, post, q, act, release, rfl, errors, legal, mapped⟩ :=
+  obtain ⟨mid, released, verdict, post, q, active, release, rfl, coverage, errors, legal, mapped⟩ :=
     settle_batch_exitP hact hreg hq hrun
-  obtain ⟨forward, _, failed, phys, marks, caches⟩ := releasedBatch_phys act release
-  have failure : IndFailCore s₀ k g ctr { released with transaction_failed := false } := by
-    refine ⟨rfl, forward, g.rows, phys, ?_, marks, caches⟩
-    intro row mem
-    obtain ⟨key, raw, found, den⟩ := act.1.preRep.2.2.2.1.complete row mem
-    exact ⟨key, raw, found, den.mono (show ArenasExtend s₀
-      { released with transaction_failed := false } from forward)⟩
+  obtain ⟨frame, backward, guarded, jobsEmpty, ready⟩ := releasedBatch_post active release
   have sameNames : arenaLen released.env.names = arenaLen batch.env.names := by
-    have := (release_batch_frame act.1 release).2.1.1
-    have eq := this.trans (act.1.namesEq.1.trans act.1.batchEnvSnap.2.2.1.symm)
-    exact arenaLen_agree act.1.batchEnvKeys.tables.1 phys.keys.tables.1 eq
-  have errOK : ∀ err, verdict = .Err err → ErrorPhysOK err released.env.names := by
-    intro err h st hst
-    obtain ⟨terms, names⟩ := errors err h st hst
+    have eq := frame.env.2.2.2.2.2.2.1.trans active.batchEnvSnap.2.2.1.symm
+    exact arenaLen_agree active.batchEnvKeys.tables.1 frame.physical.keys.tables.1 eq
+  have importErrors : ∀ err, verdict = .Err err → SettlementErrorOK s₀.t released.env.names err := by
+    intro err hit
+    obtain ⟨error, strings⟩ := errors err hit
+    refine ⟨?_, strings⟩
+    intro st saved
+    obtain ⟨terms, names⟩ := error st saved
     exact ⟨terms, ⟨fun i u hu => by
       unfold UnivNamesIn
       cases u <;> first | trivial | simpa only [UnivNamesIn, sameNames] using names.levels i _ hu,
       fun i node found => by
         unfold NodeNamesIn
         cases node <;> first | trivial | simpa only [NodeNamesIn, sameNames] using names.nodes i _ found⟩⟩
-  obtain ⟨ht, hn, hp, hb⟩ := settleMapError_termsP phys.terms phys.termNames errOK legal
-    phys.unpacked.2.2.2.2.2.2.2.2.1 phys.freshBase.1 mapped
-  have result := settle_grow_failure failure ht hn hp hb
-  exact ⟨result.2.1, failed, result⟩
+  obtain ⟨output, success⟩ := settleMapError_frameP frame importErrors legal mapped
+  refine ⟨output, guarded, ?_⟩
+  intro returnedOK
+  obtain ⟨verdictOK, rfl⟩ := success returnedOK
+  refine ⟨covered_jobs_flushOK (o := o) (ev := batch.env) active.entry.jobs ?_ ?_, backward, jobsEmpty, ready⟩
+  · intro j job mem
+    exact coverage verdictOK j job (active.batchJobs.symm ▸ mem)
+  · intro j idx job e atJob atIndex atEntry checked
+    exact check_job_sound_of_checkedOKP active.entry hsafe hinv atJob atIndex atEntry
+      ⟨active.batchEnvRows, active.batchEnvSnap, active.batchEnvKeys⟩ checked
 
 /-! ### The flush -/
 
