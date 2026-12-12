@@ -13547,9 +13547,8 @@ private theorem rollbackPackedInvariant {s out : parse.Input} {k : Model.KM} {ct
   have core := packedRollbackCore packed marks (marks.savedBaseLen m top) call
   obtain ⟨⟨frozen, freeze, rewind⟩, envAt, _⟩ := rollback_fields call
   have frozenKept := terms_freeze_backing freeze
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, headLease, prevLease, frozenHints, _⟩ := terms_freeze_backing freeze
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, heads, previous, _, _, _⟩ := packed.unleased
-  have rewoundKept := terms_rewind_backing_kept (headLease.trans heads) (prevLease.trans previous) rewind
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, frozenHints, _⟩ := terms_freeze_backing freeze
+  have rewoundKept := terms_rewind_backing_kept rewind
   have kept := frozenKept.trans rewoundKept
   have hintsAt := (terms_rewind_backing rewind).2.1.trans frozenHints
   have envKept := env_rollback_backing envAt
