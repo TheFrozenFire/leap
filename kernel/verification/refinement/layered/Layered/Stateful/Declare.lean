@@ -996,7 +996,8 @@ theorem insert_decl_arc_idle_src {s out : parse.Input} {rows : U32 → Option en
   subst row
   rw [rowRun, bind_ok]
   obtain ⟨⟨answer, ev⟩, mid, insert, run⟩ := body_bind_ok run
-  have inserted := Leap.Host.Transfer.env.Environment.insert_arc_unpacked_src noFlat names legal insert
+  have inserted := Leap.Host.Transfer.env.Environment.insert_arc_src
+    (fun _ flat => Option.noConfusion (noFlat.symm.trans flat)) names legal insert
   rw [inserted, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
   cases answer with

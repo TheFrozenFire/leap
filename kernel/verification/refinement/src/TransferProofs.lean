@@ -50,3 +50,4 @@ import LeapRefinement.Transfer.Twin.FixedInputReplay
 import LeapRefinement.Transfer.Twin.NestedKeyReplay
 
 import LeapRefinement.Transfer.Twin.InductiveHeader
+import LeapRefinement.Transfer.Twin.InductiveDeclare
