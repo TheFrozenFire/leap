@@ -1822,25 +1822,6 @@ pub fn prewarm_startup_pack_from_set(set: &crate::build::deps::DependencySet) {
     let _ = write_startup_pack_if_missing(raw, 4);
 }
 
-/// Read `file`'s first `len` bytes into the page cache, in 8 MiB pieces on parallel threads: a cold disk serves
-/// concurrent large reads many times faster than a scan's page faults, which come one page at a time.
-fn prefetch_file(file: &std::fs::File, len: usize) {
-    use std::os::unix::fs::FileExt;
-    const PIECE: usize = 8 << 20;
-    let pieces: Vec<usize> = (0..len).step_by(PIECE).collect();
-    crate::build::par::map(&pieces, |&start| {
-        let mut buf = vec![0u8; 1 << 20];
-        let end = (start + PIECE).min(len);
-        let mut at = start;
-        while at < end {
-            match file.read_at(&mut buf[..(end - at).min(buf.len())], at as u64) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => at += n,
-            }
-        }
-    });
-}
-
 fn prepare_startup_pack(roots: &[String]) -> bool {
     if std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return false; }
     // Only pack when building enough modules that lane forking amortizes the pack (skip native.sh, lakefile, 1-2 file builds).
@@ -1921,7 +1902,6 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
         let file = std::fs::File::open(&pack_path).ok()?;
         if file.metadata().ok()?.len() as usize != pack_len { return None; }
         let base = lean_rt::region::map_pack_readonly(&file, STARTUP_PACK_BASE, pack_len).ok()?;
-        prefetch_file(&file, pack_len);
         let _ = file.set_modified(std::time::SystemTime::now());
         Some(StartupPack { key, base, entries: entries.into_iter().collect() })
     };
