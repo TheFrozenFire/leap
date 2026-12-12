@@ -11157,6 +11157,8 @@ private theorem marks_append_checked_entry {s : parse.Input} {k : Model.KM} {g :
     lenEq := prior.model.lenEq
     markBounds := fun mk mem => (prior.model.markBounds mk mem).trans (by simp [k'])
     markDesc := prior.model.markDesc
+    markArtBounds := prior.model.markArtBounds
+    markArtDesc := prior.model.markArtDesc
     markChecked := fun i hi => by
       have hi' : i < k.marks.length := prior.model.lenEq ▸ hi
       have bound := prior.model.markBounds (k.marks[i]'hi') (List.getElem_mem hi')
@@ -11171,7 +11173,7 @@ private theorem marks_append_checked_entry {s : parse.Input} {k : Model.KM} {g :
   refine { prior with model := model, markViews := ?_ }
   intro i m mk atMark saved
   have bound := prior.model.markBounds mk (List.mem_of_getElem? saved)
-  simpa only [k', List.take_append_of_le_length bound] using prior.markViews i m mk atMark saved
+  simpa only [k', Model.KM.artifactsAt, List.take_append_of_le_length bound] using prior.markViews i m mk atMark saved
 
 theorem mutual_definitions_packed_frame {s s' : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {defs : alloc.vec.Vec (env.Decl × U32)}
