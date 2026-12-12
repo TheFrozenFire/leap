@@ -201,7 +201,7 @@ vm_up() {
   # by REMOTE_VM stays the pool's, whose setup trims its disk.
   if [ -n "${REMOTE_VM:-}" ] && ! awk -v id="$id" '$1 == id {f = 1} END {exit !f}' "$R/pool.tsv"; then
     vm_prune_synced "$id" || return 1
-    vm_ssh "$id" "OWN=1 LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+    vm_ssh "$id" "OWN=1 LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < <(cat "$REMOTE_DIR/vm-perf.sh" "$REMOTE_DIR/vm-setup.sh") >&2 ||
       { say "$id: vm-setup.sh failed"; return 1; }
   else
     (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
@@ -319,7 +319,7 @@ vm_setup() {
   # On a VM of several slots, another slot's job may be running: the trim then leaves what its lease uses (vm-setup.sh,
   # from the slots' lease marks).
   ! vm_busy "$id" || busy=1
-  vm_ssh "$id" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(shared_roots "$id" | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  vm_ssh "$id" "LEAN_TOOLCHAIN=$LEAN_TOOLCHAIN LEAN_ELAN=$LEAN_ELAN LEAN_TOOLCHAINS='$LEAN_TOOLCHAINS' BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(shared_roots "$id" | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < <(cat "$REMOTE_DIR/vm-perf.sh" "$REMOTE_DIR/vm-setup.sh") >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   vm_disk_has_room "$id"
 }
@@ -721,6 +721,18 @@ writer_waiting() {
     priority_waiting "writer-$role" && return 0
   done
   return 1
+}
+
+# vm_perf: vm-perf.sh on every running leap VM (the pool's, the workers' own, the kernel team's), so that one resumed
+# onto a newer kernel has perf for it within minutes.
+vm_perf() {
+  local running id
+  running=$(bo list | jq -r '.sandboxes[] | select(.state == "idle" or .state == "ready" or .state == "running") | .id') || return 0
+  for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; awk -F'\t' '{print $1}' "$VMS"; cat "$IDLE_STOP"; } | sort -u); do
+    grep -qx "$id" <<< "$running" || continue
+    { [ -s "$R/ssh/$id" ] || vm_ssh_config "$id" > /dev/null; } && vm_ssh_for 600 "$id" bash -s < "$REMOTE_DIR/vm-perf.sh" &
+  done
+  wait
 }
 
 # stateless_reap: delete each ephemeral VM of the CI and the nightlies (stateless-run.sh's, named leap-ci-…-PID and
