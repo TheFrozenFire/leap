@@ -1140,6 +1140,189 @@ structure AcceptedSyncM6 (k : Model.KM) (st : AcceptedStateM6) : Prop where
     (∀ p ∈ sv.2, p.2 = true) ∧
     mk.len ≤ (Model.checkedPrefix k.toK.entries).length
 
+section
+
+open Model
+
+private theorem allPresent_of_identical_lookup {observed installed : List Entry} {d : Decl}
+    (found : ∀ n r, Model.findRow observed n = some r →
+      (∀ p i m mi rules kk T, r.kind ≠ .recursor p i m mi rules kk T) →
+      n ∈ installed.flatMap (fun e => Decl.primaryNames e.decl))
+    (hid : Identical observed d) :
+    (Decl.primaryNames d).all (· ∈ installed.flatMap (fun e => Decl.primaryNames e.decl)) = true := by
+  rw [List.all_eq_true]
+  intro n hn
+  apply decide_eq_true
+  unfold Decl.primaryNames at hn
+  cases d with
+  | mutualDefs defs sf =>
+    obtain ⟨-, -, hall⟩ := hid
+    simp only [Decl.sigs, List.map_map, List.mem_map] at hn
+    obtain ⟨m, hm, rfl⟩ := hn
+    obtain ⟨r, hf, hsi⟩ := hall m hm
+    obtain ⟨-, hk, -⟩ := hsi
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | «inductive» np types =>
+    obtain ⟨-, -, hall⟩ := hid
+    simp only [Decl.sigs, List.map_flatMap, List.mem_flatMap, List.map_cons, List.mem_cons,
+      List.map_map] at hn
+    obtain ⟨t, ht, hn⟩ := hn
+    obtain ⟨r, hf, -, -, -, ⟨rec, refl, nst, res, idx, hk⟩, hctors⟩ := hall t ht
+    rcases hn with rfl | hn
+    · exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
+      obtain ⟨rc, hfc, -, -, -, hkc⟩ := hctors c hc
+      exact found _ rc hfc fun _ _ _ _ _ _ _ h => by rw [hkc] at h; cases h
+  | «axiom» sig u =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | definition sig v hs sf =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | «theorem» sig v =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | «opaque» sig v u =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | quotient sig qk =>
+    obtain ⟨n', r, hn', hf, -, ⟨fam, eqName, hk⟩, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+
+private theorem nonpartial_of_recursor {before : List Entry} {d : Decl} {rs : List Row}
+    {r : Row} (layout : RowsOf before d rs) (mem : r ∈ rs)
+    {p i m mi : Nat} {rules : List Rule} {kk : Bool} {T : Name}
+    (kind : r.kind = .recursor p i m mi rules kk T) : r.partialFlag = false := by
+  cases d with
+  | «inductive» np types =>
+    change BlockRows _ _ ⟨np, types⟩ rs at layout
+    have flags := layout.2.2
+    split at flags
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, safe, _⟩ := flags
+      exact (safe r mem).2
+    · obtain ⟨_, _, _, _, _, _, _, _, _, safe, _⟩ := flags
+      exact (safe r mem).2
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, rfl⟩ := layout
+    obtain ⟨defn, _, rfl⟩ := List.mem_map.mp mem
+    cases kind
+  | «axiom» sig u | «opaque» sig v u => cases u <;>
+      first
+        | (obtain ⟨_, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
+        | (obtain ⟨_, _, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
+  | definition sig v h sf => cases sf <;>
+      first
+        | (obtain ⟨_, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
+        | (obtain ⟨_, _, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
+  | «theorem» =>
+    obtain ⟨_, _, _, rfl⟩ := layout
+    cases List.mem_singleton.mp mem
+    cases kind
+  | quotient =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := layout
+    cases List.mem_singleton.mp mem
+    cases kind
+
+private theorem mask_targets_partial {k : KM} (inv : KM.Inv k) {r : Row}
+    (mem : r ∈ allRows k.toK.entries) {m : MaskedDef} (inMasks : m ∈ k.masked)
+    (same : m.actualName = r.name) : r.partialFlag = true := by
+  have v := inv.viewOK
+  cases hv : k.view with
+  | none =>
+    rw [hv] at v
+    change k.masked = [] at v
+    rw [v] at inMasks
+    cases inMasks
+  | some view =>
+    rw [hv] at v
+    obtain ⟨_, _, _, _, masks⟩ := v
+    obtain ⟨masked, found, _, isPartial, _⟩ := masks m inMasks
+    rw [List.take_length] at found
+    have foundMem : masked ∈ allRows k.toK.entries := List.mem_of_find?_eq_some found
+    have named : masked.name = m.actualName := by simpa using List.find?_some found
+    have equal := List.inj_on_of_nodup_map (KM.allRows_names_nodup inv) foundMem mem (named.trans same)
+    exact equal ▸ isPartial
+
+private theorem allPresent_of_effectiveIdentical {k : KM} (inv : KM.Inv k) {d : Decl}
+    (identical : Identical k.effectiveEntries d) :
+    (Decl.primaryNames d).all
+      (· ∈ k.toK.entries.flatMap (fun e => Decl.primaryNames e.decl)) = true := by
+  apply allPresent_of_identical_lookup _ identical
+  intro n actual found nonRec
+  have actualMem : actual ∈ allRows k.effectiveEntries := List.mem_of_find?_eq_some found
+  rw [KM.allRows_effectiveEntries] at actualMem
+  obtain ⟨r, mem, rfl⟩ := List.mem_map.mp actualMem
+  have nameEq : (maskRow k.masked r).name = n := by simpa using List.find?_some found
+  have rName : r.name = n := by
+    unfold maskRow at nameEq
+    split at nameEq <;> exact nameEq
+  obtain ⟨e, he, inRows⟩ := List.mem_flatMap.mp mem
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he
+  have layout := inv.base.rows j _ (List.getElem?_eq_getElem hj)
+  have oldNonRec : ∀ p i m mi rules kk T, r.kind ≠ .recursor p i m mi rules kk T := by
+    intro p i m mi rules kk T kRec
+    unfold maskRow at nonRec
+    split at nonRec
+    · rename_i selected
+      obtain ⟨m, hm, equal⟩ := List.any_eq_true.mp selected
+      have pf := mask_targets_partial inv mem hm (beq_iff_eq.mp equal)
+      exact Bool.noConfusion (pf.symm.trans (nonpartial_of_recursor layout inRows kRec))
+    · exact nonRec p i m mi rules kk T kRec
+  exact List.mem_flatMap.mpr ⟨_, he, rName ▸ rowsOf_nonRec_primary layout inRows oldNonRec⟩
+
+private theorem AcceptedSyncM6.appendPending {k : KM} {st : AcceptedStateM6}
+    (hs : AcceptedSyncM6 k st) (e : MEntry) :
+    AcceptedSyncM6 { k with entries := k.entries ++ [e] }
+      { st with decls := st.decls ++ [(e.decl, false)] } := by
+  have count : ∀ l : List (Decl × Bool), settledCount (l ++ [(e.decl, false)]) = settledCount l := by
+    intro l
+    induction l with
+    | nil => simp [settledCount]
+    | cons h t ih => cases hsettled : h.2 <;> simp_all [settledCount]
+  have lengthBound := settledCount_le_length st.decls
+  have checked :
+      (checkedPrefix k.toK.entries).length ≤ (checkedPrefix (k.toK.entries ++ [e.toEntry])).length := by
+    rw [checkedPrefix_append_length]
+    split
+    · exact Nat.le_succ_of_le (checkedPrefix_length_le _)
+    · exact le_rfl
+  have entries : ({ k with entries := k.entries ++ [e] } : KM).toK.entries =
+      k.toK.entries ++ [e.toEntry] := by simp [KM.toK]
+  refine ⟨?_, ?_, ?_, hs.savedLen, ?_⟩
+  · simp only [entries, List.map_append, List.map_cons, List.map_nil, hs.declsEq]
+  · intro j p atPair
+    rw [count]
+    rcases Model.getElem?_append_singleton atPair with ⟨_, previous⟩ | ⟨rfl, rfl⟩
+    · exact hs.settledPrefix j p previous
+    · simp only [Bool.false_eq_true, false_iff]
+      omega
+  · simpa only [entries, count] using hs.settledLeChecked.trans checked
+  · intro r hr
+    obtain ⟨tag, decls, settled, beforeCut⟩ := hs.savedAt r hr
+    have lengthCut := beforeCut.trans (checkedPrefix_length_le k.toK.entries)
+    refine ⟨tag, ?_, settled, ?_⟩
+    · rw [entries, List.take_append_of_le_length lengthCut]
+      exact decls
+    · rw [entries]
+      exact beforeCut.trans checked
+
+end
+
 /-- Per-event simulation agreement for `EventM6` at site `⟨runIdx, i⟩` on input `iid`
 (extending `TraceSim.ModelEventSim` to M6 module, bootstrap, and freeze/thaw events, keeping
 existing rows and sticky failure across every non-rollback, non-allocating step). -/
@@ -1150,6 +1333,9 @@ def ModelEventSimM6 (tr : TranscriptM6) (ms : Nat → Nat → InputId → Meanin
   if ev.input? ≠ some iid then
     k' = k
   else match ev.call, ev.ret with
+  | .session (.declare _ raw), .Ok () =>
+      ∃ d, (ms runIdx i iid).readDecl raw = some d ∧
+        Model.KM.Step blake3M6 k (.session (.declare d)) .ok k'
   | .session (.declare _ _), .Err _ =>
       k' = k ∨ k' = { k with failed := true }
   | .session (.inspect _ (.getDecl rawName)), .Ok rawRow =>
@@ -1203,6 +1389,30 @@ def ModelEventSimM6 (tr : TranscriptM6) (ms : Nat → Nat → InputId → Meanin
       (k.failed = true → k'.failed = true ∧ k'.toK.entries = k.toK.entries)
   | .loadBootstrapMapped .., .Err _ | .loadBootstrapMappedRoot .., .Err _ =>
       k' = k
+
+/-- The accepted-declaration fold tracks both successful installs and effective-row redeclarations. -/
+theorem acceptedSyncM6_declare_ok {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
+    {importRen : Model.DagSite → Model.Renaming} {runIdx i : Nat} {iid : InputId}
+    {raw : declaration.Declaration} {k k' : Model.KM} {st : AcceptedStateM6}
+    (inv : Model.KM.Inv k) (sync : AcceptedSyncM6 k st)
+    (event : ModelEventSimM6 tr ms importRen runIdx i iid ⟨.session (.declare iid raw), .Ok ()⟩ k k') :
+    AcceptedSyncM6 k' (stepOwn (ms runIdx i iid) ⟨.session (.declare iid raw), .Ok ()⟩ st) := by
+  simp only [ModelEventSimM6, EventM6.input?, CallM6.targetInput, Call.targetInput,
+    ne_eq, not_true_eq_false, ↓reduceIte] at event
+  obtain ⟨d, decoded, stepped⟩ := event
+  have names : (st.decls.flatMap fun p => Decl.primaryNames p.1) =
+      k.toK.entries.flatMap (fun e => Decl.primaryNames e.decl) := by
+    simpa [List.flatMap_map] using congrArg (List.flatMap Decl.primaryNames) sync.declsEq
+  cases stepped with
+  | declareIdentical _ identical =>
+    have present := allPresent_of_effectiveIdentical inv identical
+    simpa only [stepOwn, decoded, names, present, ↓reduceIte] using sync
+  | declareNow _ _ rows _ _ _ =>
+    have absent := not_allPresent_of_rowsOf (inv_entries inv.base) rows
+    simpa only [stepOwn, decoded, names, absent, Bool.false_eq_true, ↓reduceIte] using sync.appendPending _
+  | declareDeferred _ _ rows _ =>
+    have absent := not_allPresent_of_rowsOf (inv_entries inv.base) rows
+    simpa only [stepOwn, decoded, names, absent, Bool.false_eq_true, ↓reduceIte] using sync.appendPending _
 
 /-- Certified artifact section emitted by producer site `t`'s `kW` and `acceptedDagState` `stW`. -/
 structure CertSection (emitted : List (List UInt8)) (kW : Model.KM) (stW : AcceptedStateM6)
@@ -3856,8 +4066,17 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
     | .session (.declare iid' d), .Err e =>
       rcases hsim with rfl | rfl <;> exact fun _ h => h
     | .session (.declare iid' d), .Ok u =>
-      obtain ⟨tids, tids', hs⟩ := hsim
-      exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
+      cases u
+      obtain ⟨_, _, stepped⟩ := hsim
+      cases stepped with
+      | declareIdentical => exact fun _ mem => mem
+      | declareNow | declareDeferred =>
+        intro r mem
+        exact List.mem_flatMap.mpr (by
+          obtain ⟨e, inEntries, inRows⟩ := List.mem_flatMap.mp mem
+          refine ⟨e, ?_, inRows⟩
+          simp only [Model.KM.toK, List.map_append] at inEntries ⊢
+          exact List.mem_append_left _ inEntries)
     | .session (.newInput _), _ =>
       exact absurd trivial hna
     | .session (.rollbackCp iid' tid), .Err _ =>
@@ -3946,9 +4165,11 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
     match c, ret with
     | .session (.declare iid' d), .Err _ =>
       rcases hsim with rfl | rfl <;> exact ⟨by simp [hf], rfl⟩
-    | .session (.declare iid' d), .Ok _ =>
-      obtain ⟨tids, tids', hs⟩ := hsim
-      exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
+    | .session (.declare iid' d), .Ok () =>
+      obtain ⟨_, _, stepped⟩ := hsim
+      cases stepped with
+      | declareIdentical live | declareNow live | declareDeferred live =>
+        cases hf.symm.trans live
     | .session (.newInput _), _ =>
       exact absurd trivial hna
     | .session (.rollbackCp iid' tid), .Err _ =>
