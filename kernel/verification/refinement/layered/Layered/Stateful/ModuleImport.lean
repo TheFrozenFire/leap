@@ -4596,6 +4596,157 @@ private theorem payloadReferenceAsOperand {arows : parse.artifact.arena.Rows}
   obtain ⟨ref, eq, selected⟩ := h
   exact ⟨ref, eq.symm, selected⟩
 
+/-- The concrete identity captured at one artifact row, with its operands resolved in the recipient. -/
+def DenotesArtifactIdentity (s : parse.Input) (own : Nat → Model.Name)
+    (deps : Nat → Nat → Model.Name) : Model.SIdentity → Option (alloc.sync.Arc env.Identity) → Prop
+  | .absent, none => True
+  | .opaqueBody value, some id =>
+      ∃ body, alloc.sync.Arc.deref id = .Body body false ∧ DenotesTerm s body (value.inst own deps)
+  | .theoremFingerprint value, some id =>
+      ∃ fp, alloc.sync.Arc.deref id = .Theorem fp ∧ value = fp.val
+  | .former np ni ctors all nested rec refl unsafeFlag, some id =>
+      ∃ params indices cs family n r f u,
+        alloc.sync.Arc.deref id = .Inductive params indices cs family n r f u ∧
+        np = params.val ∧ ni = indices.val ∧ nested = n.val ∧ rec = r ∧ refl = f ∧ unsafeFlag = u ∧
+        List.Forall₂ (DenotesName s) cs.val (ctors.map (·.inst own deps)) ∧
+        List.Forall₂ (DenotesName s) family.val (all.map (·.inst own deps))
+  | .ctor parent np nf unsafeFlag, some id =>
+      ∃ induct params fields u,
+        alloc.sync.Arc.deref id = .Constructor induct params fields u ∧
+        np = params.val ∧ nf = fields.val ∧ unsafeFlag = u ∧ DenotesName s induct (parent.inst own deps)
+  | _, _ => False
+
+private theorem artifactIdentityNameList_inj {s : parse.Input} (keys : NameKeysOK s.env)
+    {xs ys : List U32} {names : List Model.Name}
+    (xsDen : List.Forall₂ (DenotesName s) xs names) (ysDen : List.Forall₂ (DenotesName s) ys names) :
+    xs = ys := by
+  induction xsDen generalizing ys with
+  | nil => cases ysDen; rfl
+  | cons hx _ ih =>
+    cases ysDen with
+    | cons hy hys => rw [DenotesName.inj keys hx hy, ih hys]
+
+private theorem artifactIdentityVec_inj {s : parse.Input} (keys : NameKeysOK s.env)
+    {xs ys : alloc.vec.Vec U32} {names : List Model.Name}
+    (xsDen : List.Forall₂ (DenotesName s) xs.val names)
+    (ysDen : List.Forall₂ (DenotesName s) ys.val names) : xs = ys := by
+  have h := artifactIdentityNameList_inj keys xsDen ysDen
+  rw [← alloc.vec.Vec.val_from xs xs.property, ← alloc.vec.Vec.val_from ys ys.property]
+  congr 1
+
+/-- After writer certification, an imported declaration satisfies the identity invariant. -/
+theorem DenotesArtifactIdentity.declIdentityAt {s : parse.Input} {raw : env.Decl} {wire : Model.SRow}
+    {own : Nat → Model.Name} {deps : Nat → Nat → Model.Name} {i : Nat}
+    {es : List Model.Entry} {e : Model.Entry}
+    (keys : NameKeysOK s.env) (entry : e ∈ es)
+    (row : DenotesRow s raw (wire.inst own deps i))
+    (certificate : wire.IdentityAgrees own deps i e.decl)
+    (identity : DenotesArtifactIdentity s own deps wire.identity raw.identity) :
+    DeclIdentityOK s es (fun h => if h = raw.name then some raw else none) := by
+  intro key row' get
+  have same : raw = row' := by
+    change (if key = raw.name then some raw else none) = some row' at get
+    by_cases sameKey : key = raw.name
+    · simpa only [ite_eq_left sameKey, Option.some.injEq] using get
+    · simp [sameKey] at get
+  subst row'
+  let installed := wire.inst own deps i
+  let sig : Model.Signature := ⟨installed.name, installed.params, installed.type⟩
+  have sigDen : DenotesSig s raw sig := ⟨row.name, row.params, row.type⟩
+  unfold Model.SRow.IdentityAgrees at certificate
+  cases wireId : wire.identity <;> cases rawId : raw.identity <;>
+    simp only [wireId, rawId, DenotesArtifactIdentity] at identity certificate ⊢
+  case opaqueBody.some value id =>
+    obtain ⟨body, shape, denotes⟩ := identity
+    rw [show id = .Body body false from shape]
+    exact ⟨e, entry, sig, value.inst own deps, installed.unsafeFlag, certificate, sigDen, denotes, row.unsafeEq⟩
+  case theoremFingerprint.some tag id =>
+    obtain ⟨fp, shape, _⟩ := identity
+    rw [show id = .Theorem fp from shape]
+    obtain ⟨body, decl⟩ := certificate
+    exact ⟨e, entry, sig, body, decl, sigDen⟩
+  case former.some np ni ctors family nested rec refl uf id =>
+    obtain ⟨p, n, cs, all, nest, recId, reflId, u, shape, hnp, hni, _, _, _, hu, hctors, hall⟩ := identity
+    rw [show id = .Inductive p n cs all nest recId reflId u from shape]
+    obtain ⟨flag, recur, reflex, nested, res, idx, kind⟩ := certificate
+    have dKind := row.kind
+    rw [kind] at dKind
+    cases actual : raw.kind <;> rw [actual] at dKind <;> try exact dKind.elim
+    case Inductive params indices ctors rec' refl' nest' family res' idx' =>
+      obtain ⟨hp, hi, hcs, _, _, _, hfam, _, _⟩ := dKind
+      have ep : params = p := UScalar.eq_of_val_eq (hp.trans hnp)
+      have ei : indices = n := UScalar.eq_of_val_eq (hi.trans hni)
+      have ec := artifactIdentityVec_inj keys hcs hctors
+      have ea := artifactIdentityVec_inj keys hfam hall
+      exact ⟨rec', refl', nest', res', idx', by rw [ep, ei, ec, ea],
+        row.unsafeEq.trans (flag.trans hu)⟩
+  case ctor.some par np nf uf id =>
+    obtain ⟨parent, p, f, u, shape, hp, hf, hu, parentDen⟩ := identity
+    rw [show id = .Constructor parent p f u from shape]
+    obtain ⟨flag, kind⟩ := certificate
+    have dKind := row.kind
+    rw [kind] at dKind
+    cases actual : raw.kind <;> rw [actual] at dKind <;> try exact dKind.elim
+    case Constructor ind params fields =>
+      obtain ⟨indDen, pVal, fVal⟩ := dKind
+      have ep : params = p := UScalar.eq_of_val_eq (pVal.trans hp)
+      have ef : fields = f := UScalar.eq_of_val_eq (fVal.trans hf)
+      exact ⟨by rw [DenotesName.inj keys indDen parentDen, ep, ef],
+        row.unsafeEq.trans (flag.trans hu)⟩
+
+/-- Decoded declaration rows retain the on-wire identity after relocation and installation. -/
+def ReplayIdentityMatches (s : parse.Input) (rows : U32 → Option env.Decl)
+    (decls : List U32) (σ : Model.ASection) (ν : Nat → Model.Name)
+    (deps : Nat → Nat → Model.Name) : Prop :=
+  ∀ i (inside : i < σ.rowCount), ∃ h d, decls[i]? = some h ∧ rows h = some d ∧
+    DenotesRow s d ((σ.flatRows[i]'inside).inst ν deps i) ∧
+    DenotesArtifactIdentity s ν deps (σ.flatRows[i]'inside).identity d.identity
+
+private theorem DeclIdentityOK.appendEntries {s : parse.Input} {es more : List Model.Entry}
+    {rows : U32 → Option env.Decl} (prior : DeclIdentityOK s es rows) :
+    DeclIdentityOK s (es ++ more) rows := by
+  intro h d hit
+  have known := prior h d hit
+  revert known
+  split <;> intro known
+  all_goals first
+    | exact known
+    | exact ⟨_, List.mem_append_left _ known.choose_spec.1, known.choose_spec.2⟩
+
+/-- The replayed identity is justified by the corresponding certified writer entry. -/
+theorem ReplayIdentityMatches.declIdentityOK {before after : parse.Input}
+    {previous rows : U32 → Option env.Decl} {decls : List U32} {oldEntries : List Model.Entry}
+    {newEntries : List Model.MEntry} {σ : Model.ASection} {ν : Nat → Model.Name}
+    {deps : Nat → Nat → Model.Name} (read : ReplayIdentityMatches after rows decls σ ν deps)
+    (keys : NameKeysOK after.env) (growth : ArenasExtend before after)
+    (prior : DeclIdentityOK before oldEntries previous)
+    (origin : ∀ h d, rows h = some d → previous h = some d ∨ h ∈ decls)
+    (count : decls.length = σ.rowCount)
+    (layout : σ.blocks.map List.length = newEntries.map (·.rows.length))
+    (certificate : σ.IdentitiesAgree ν deps newEntries) :
+    DeclIdentityOK after (oldEntries ++ newEntries.map (·.toEntry)) rows := by
+  intro h d hit
+  rcases origin h d hit with old | new
+  · exact (DeclIdentityOK.appendEntries (DeclIdentityOK.of_arenasExtend growth prior)) h d old
+  obtain ⟨i, atKey⟩ := List.mem_iff_getElem?.mp new
+  have inside := count ▸ (List.getElem?_eq_some_iff.mp atKey).1
+  obtain ⟨key, raw, found, installed, row, identity⟩ := read i inside
+  cases Option.some.inj (atKey.symm.trans found)
+  cases Option.some.inj (hit.symm.trans installed)
+  obtain ⟨b, block, j, atBlock, atRow, offset⟩ := Model.flatten_getElem_split σ.blocks i inside
+  have blocksLength : σ.blocks.length = newEntries.length := by
+    simpa only [List.length_map] using congrArg List.length layout
+  have blockInside : b < newEntries.length := blocksLength ▸ (List.getElem?_eq_some_iff.mp atBlock).1
+  let e := newEntries[b]'blockInside
+  have atEntry : newEntries[b]? = some e := List.getElem?_eq_getElem blockInside
+  have agreement := certificate b block e atBlock atEntry j _ atRow
+  change σ.blockOffset b + j = i at offset
+  rw [offset] at agreement
+  have member : e.toEntry ∈ oldEntries ++ newEntries.map (·.toEntry) :=
+    List.mem_append_right _ (List.mem_map_of_mem (List.mem_of_getElem? atEntry))
+  exact (identity.declIdentityAt keys member row agreement) d.name d
+    (by change (if d.name = d.name then some d else none) = some d; rw [ite_eq_left rfl])
+
 private structure PayloadDenotation (s : parse.Input) (rows : parse.artifact.arena.Rows)
     (imports : Slice parse.artifact.InstalledRows) (names : Array Model.Name)
     (levels : Array Model.ULevel) (terms : Array Model.STerm)
@@ -4695,6 +4846,49 @@ private theorem PayloadDenotation.kind (ctx : PayloadDenotation s arows imports 
   case quotient.Quot q s =>
     cases Option.some.inj decode
     cases q <;> cases read <;> rfl
+
+private theorem PayloadDenotation.identity (ctx : PayloadDenotation s arows imports names levels terms ν deps)
+    {wire : ModuleWire.IdentityRec} {raw : Option (alloc.sync.Arc env.Identity)} {identity : Model.SIdentity}
+    (read : PayloadIdentityRead arows imports wire raw)
+    (decode : Model.decodeIdentity terms wire = some identity) :
+    DenotesArtifactIdentity s ν deps identity raw := by
+  cases wire <;> cases raw <;> try exact read.elim
+  case absent.none =>
+    cases Option.some.inj decode
+    exact trivial
+  case opaqueBody.some =>
+    obtain ⟨body, bodyAt, eq⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj eq
+    obtain ⟨key, tag, routed⟩ := read
+    exact ⟨key, tag, ctx.termOperand routed bodyAt⟩
+  case theoremFingerprint.some =>
+    cases Option.some.inj decode
+    exact read
+  case former.some =>
+    cases Option.some.inj decode
+    obtain ⟨p, i, cs, a, n, rec, refl, u, tag, pp, pi, pn, pr, pf, pu, ctors, all⟩ := read
+    refine ⟨p, i, cs, a, n, rec, refl, u, tag, pp, pi, pn, pr, pf, pu, ?_, ?_⟩
+    · rw [List.map_map, List.forall₂_map_right_iff]
+      exact ctors.flip.imp (fun _ _ h => ctx.declOperand h)
+    · rw [List.map_map, List.forall₂_map_right_iff]
+      exact all.flip.imp (fun _ _ h => ctx.declOperand h)
+  case ctor.some =>
+    cases Option.some.inj decode
+    obtain ⟨parent, p, f, u, tag, resolved, par, fields, safety⟩ := read
+    exact ⟨parent, p, f, u, tag, par, fields, safety, ctx.declOperand resolved⟩
+
+private theorem PayloadDenotation.rowIdentity (ctx : PayloadDenotation s arows imports names levels terms ν deps)
+    {wire : ModuleWire.PayloadRec} {member : ModuleWire.DirMember} {raw : env.Decl} {sr : Model.SRow}
+    (read : PayloadFieldsRead arows imports wire raw)
+    (decode : Model.decodeRow names levels terms member wire = some sr) :
+    DenotesArtifactIdentity s ν deps sr.identity raw.identity := by
+  obtain ⟨_, _, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, _, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, _, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, _, decode⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨identity, atIdentity, equal⟩ := Option.bind_eq_some_iff.mp decode
+  cases Option.some.inj equal
+  exact ctx.identity read.2.2.2.2.2 atIdentity
 
 private theorem PayloadDenotation.row (ctx : PayloadDenotation s arows imports names levels terms ν deps)
     {wire : ModuleWire.PayloadRec} {member : ModuleWire.DirMember} {raw : env.Decl} {sr : Model.SRow}
@@ -8755,6 +8949,48 @@ private theorem payloadKindRefsBound {rows : parse.artifact.arena.Rows}
       · exact declRef _ _ field.1
       · exact termRef rhsAt r below
 
+private theorem payloadIdentityRefsBound {rows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {terms : _root_.Array Model.STerm}
+    {wire : ModuleWire.IdentityRec} {raw : Option (alloc.sync.Arc env.Identity)}
+    {identity : Model.SIdentity} {P : Model.DRef → Prop}
+    (declRef : ∀ wire key, WireRefResolves rows imports .Declarations wire key → P (Model.decodeDRef wire))
+    (termsRefs : ∀ t ∈ terms.toList, ∀ r ∈ t.refs, P r)
+    (read : PayloadIdentityRead rows imports wire raw)
+    (decode : Model.decodeIdentity terms wire = some identity) :
+    ∀ r ∈ identity.refs, P r := by
+  have refs {w : List ModuleWire.WireRow} {keys : List U32}
+      (known : List.Forall₂ (WireRefResolves rows imports .Declarations) w keys) :
+      ∀ r ∈ w.map Model.decodeDRef, P r := by
+    induction known with
+    | nil => simp
+    | cons h _ ih =>
+      intro r mem
+      simp only [List.map_cons, List.mem_cons] at mem
+      rcases mem with rfl | earlier
+      · exact declRef _ _ h
+      · exact ih r earlier
+  cases wire <;> cases raw <;> try contradiction
+  case absent.none | theoremFingerprint.some =>
+    cases Option.some.inj decode
+    simp [Model.SIdentity.refs]
+  case opaqueBody.some =>
+    obtain ⟨value, atTerm, eq⟩ := Option.bind_eq_some_iff.mp decode
+    cases Option.some.inj eq
+    exact termsRefs _ (lookupSelf_mem atTerm)
+  case former.some =>
+    cases Option.some.inj decode
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ctors, all⟩ := read
+    intro r mem
+    rcases List.mem_append.mp mem with left | right
+    · exact refs ctors r left
+    · exact refs all r right
+  case ctor.some =>
+    cases Option.some.inj decode
+    obtain ⟨_, _, _, _, _, resolved, _⟩ := read
+    intro r mem
+    have same := List.mem_singleton.mp mem
+    exact same.symm ▸ declRef _ _ resolved
+
 private theorem payloadRowRefsBound {rows : parse.artifact.arena.Rows}
     {imports : Slice parse.artifact.InstalledRows} {names : _root_.Array Model.Name}
     {levels : _root_.Array Model.ULevel} {terms : _root_.Array Model.STerm}
@@ -8769,12 +9005,14 @@ private theorem payloadRowRefsBound {rows : parse.artifact.arena.Rows}
   obtain ⟨_, _, decode⟩ := Option.bind_eq_some_iff.mp decode
   obtain ⟨_, type, decode⟩ := Option.bind_eq_some_iff.mp decode
   obtain ⟨_, kind, decode⟩ := Option.bind_eq_some_iff.mp decode
-  obtain ⟨_, _, done⟩ := Option.bind_eq_some_iff.mp decode
+  obtain ⟨_, identity, done⟩ := Option.bind_eq_some_iff.mp decode
   cases Option.some.inj done
   intro r mem
-  rcases List.mem_append.mp mem with typeRefs | kindRefs
-  · exact termsRefs _ (lookupSelf_mem type) _ typeRefs
-  · exact payloadKindRefsBound declRef termsRefs read.2.2.2.2.1 kind _ kindRefs
+  rcases List.mem_append.mp mem with bodyRefs | identityRefs
+  · rcases List.mem_append.mp bodyRefs with typeRefs | kindRefs
+    · exact termsRefs _ (lookupSelf_mem type) _ typeRefs
+    · exact payloadKindRefsBound declRef termsRefs read.2.2.2.2.1 kind _ kindRefs
+  · exact payloadIdentityRefsBound declRef termsRefs read.2.2.2.2.2 identity _ identityRefs
 
 private theorem replayPayloadFields {imports : Slice parse.artifact.InstalledRows}
     {needs : Slice parse.artifact.arena.Needs} {rows : parse.artifact.arena.Rows}
@@ -9538,7 +9776,8 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
           BlockAddressesAt addrs.val ((recs.directory.take b).map (·.members.length)).sum blk) ∧
       addrs.val.length = arows.declarations.val.length ∧
       (∀ i h, arows.declarations.val[i]? = some h →
-        DenotesName s' h (ν i) ∧ (rows' h).isSome) := by
+        DenotesName s' h (ν i) ∧ (rows' h).isSome) ∧
+      ReplayIdentityMatches s' rows' arows.declarations.val σ ν (Model.depRowOf k σ) := by
   obtain ⟨call⟩ := replay_binds hcall
   obtain ⟨manifest, parsedManifest, sameName, _, direct⟩ := hpre
   obtain ⟨records, decodedRecords, decodedSection⟩ := Option.bind_eq_some_iff.mp henc
@@ -9790,10 +10029,12 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
     funext key
     exact Result.ok_injective ((hpAudit.envRows.map key).symm.trans (hpFinish.envRows.map key))
   subst audited
-  have quad : ∀ (i : Nat) (inside : i < σ.rowCount) (q : Model.QuotKind),
-      (σ.flatRows[i]'inside).kind = .quotient q → ν i = Model.quotName q ∧
-      (q ≠ .type → ∃ (j : Nat) (bound : j < σ.rowCount), (σ.flatRows[j]'bound).kind = .quotient .type) := by
-    intro i inside q quotientKind
+  have installedWireRow : ∀ i (inside : i < σ.rowCount),
+      ∃ (h : U32) (rawInside : i < rawBlocks.flatten.length),
+        arows.declarations.val[i]? = some h ∧ post h = some (rawBlocks.flatten[i]'rawInside) ∧
+        DenotesRow s' (rawBlocks.flatten[i]'rawInside)
+          ((σ.flatRows[i]'inside).inst ν (Model.depRowOf k σ) i) := by
+    intro i inside
     obtain ⟨h, d, named, read, denoted⟩ := rowAtIndex i inside
     have hphys : i < arows.declarations.val.length := by rwa [rowsLength]
     have rawInside : i < rawBlocks.flatten.length := by
@@ -9812,6 +10053,15 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
     rw [← sameKey] at rawInstalled
     have rawEq := Option.some.inj (read.symm.trans rawInstalled)
     subst d
+    exact ⟨h, rawInside, named, read, denoted⟩
+  have quad : ∀ (i : Nat) (inside : i < σ.rowCount) (q : Model.QuotKind),
+      (σ.flatRows[i]'inside).kind = .quotient q → ν i = Model.quotName q ∧
+      (q ≠ .type → ∃ (j : Nat) (bound : j < σ.rowCount), (σ.flatRows[j]'bound).kind = .quotient .type) := by
+    intro i inside q quotientKind
+    obtain ⟨h, rawInside, named, read, denoted⟩ := installedWireRow i inside
+    let raw := rawBlocks.flatten[i]'rawInside
+    have rawAt : rawBlocks.flatten[i]? = some raw := List.getElem?_eq_getElem rawInside
+    have sameKey : h = raw.name := (hpFinish.envRows.names h raw read).symm
     obtain ⟨tag, tagEq, qcode⟩ := denotedReplayQuotKind denoted (show ((σ.flatRows[i]'inside).inst ν (Model.depRowOf k σ) i).kind =
         .quotient q `Quot `Eq by simp [Model.SRow.inst, quotientKind, Model.SKind.inst])
     obtain ⟨slot, shown, slotAt, displayAt, displayName, owns⟩ :=
@@ -9872,7 +10122,7 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
   refine ⟨growToTerms.trans finishGrow, ν, new, post, hpFinish, oldRows, freshRows, installed,
     ⟨refBounds, ?_, fresh, fixed, suffix, layout, ?_, fun _ h => replayWireEntries_flags h,
       replayQuotientsUnique hinv layout layoutRows uniqueNames fresh canonical owned⟩,
-    ?_, ?_, by rw [layout, rowsLength]; simp [Model.ASection.inst], ?_, ?_, ?_⟩
+    ?_, ?_, by rw [layout, rowsLength]; simp [Model.ASection.inst], ?_, ?_, ?_, ?_⟩
   · intro i j ib jb same
     exact injective i j (by rwa [← rowsLength, declsTerms] at ib) (by rwa [← rowsLength, declsTerms] at jb) same
   · have eq := congrArg (List.map List.length) groupLayout
@@ -9897,6 +10147,19 @@ theorem import_replay_sim {s s' : parse.Input} {k₀ k : Model.KM} {g : RepGhost
   · rwa [call.memberAddresses, declsTerms]
   · intro i h key
     exact ⟨(declsDenote i h key).mono finishGrow, keysInstalled h (List.mem_of_getElem? key)⟩
+  · intro i inside
+    obtain ⟨h, rawInside, named, read, row⟩ := installedWireRow i inside
+    obtain ⟨_, _, _, dm, pl, _, _, _, plAt, decoded⟩ := decodeAtIndex i inside
+    have payloadInside := (List.getElem?_eq_some_iff.mp plAt).1
+    have fields := (List.forall₂_iff_get.mp payloadFields).2 i payloadInside rawInside
+    change PayloadFieldsRead arows call.imported.deref
+      (records.payload[i]'payloadInside) (rawBlocks.flatten[i]'rawInside) at fields
+    rw [(List.getElem?_eq_some_iff.mp plAt).2] at fields
+    have ctx : PayloadDenotation call.afterTerms arows call.imported.deref nms lvs tms ν (Model.depRowOf k σ) :=
+      ⟨namesDenote, levelsDenote, denTerms, declsDenote,
+        fun slot ir i h found read => (depNames slot ir i h found read).mono growTerms⟩
+    exact ⟨h, _, named, read, row, (ctx.mono finishGrow).rowIdentity fields decoded⟩
+
 
 end
 
