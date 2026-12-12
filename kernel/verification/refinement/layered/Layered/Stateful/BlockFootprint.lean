@@ -5,6 +5,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel
 open Leap.Host Leap.Host.Transfer
 open Layered.Check Layered.Sim
+open Leap.EndStatement Leap.Refinement.Terms
 
 namespace Layered.Stateful
 
@@ -178,8 +179,351 @@ theorem cone_member_has_block_path : ConeMemberHasBlockPath := by
     obtain ⟨installed, safe, total⟩ := logicalRowFacts rowLogical
     exact .seed installed safe total present) r inLogical (by simpa using reached)
 
+/-! ### Rows, names and mentions at the installed block -/
+
+theorem EnvRows.unique {ev : env.Environment} {r₁ r₂ : U32 → Option env.Decl}
+    (h₁ : EnvRows ev r₁) (h₂ : EnvRows ev r₂) : r₁ = r₂ :=
+  funext fun n => Result.ok_injective ((h₁.map n).symm.trans (h₂.map n))
+
+theorem rowsAfter_some {rows : U32 → Option env.Decl} :
+    ∀ (L : List env.Decl) {n : U32} {d : env.Decl}, rowsAfter rows L n = some d →
+      rows n = some d ∨ (d ∈ L ∧ d.«name» = n) := by
+  intro L
+  induction L generalizing rows with
+  | nil => intro n d h; exact .inl h
+  | cons x L ih =>
+    intro n d h
+    rcases ih (rows := Function.update rows x.«name» (some x)) h with h | ⟨hm, hn⟩
+    · by_cases hx : n = x.«name»
+      · subst hx
+        have same : x = d := by simpa using h
+        subst same
+        exact .inr ⟨List.mem_cons_self, rfl⟩
+      · rw [Function.update_of_ne hx] at h
+        exact .inl h
+    · exact .inr ⟨List.mem_cons_of_mem _ hm, hn⟩
+
+theorem rowsAfter_not_mem {rows : U32 → Option env.Decl} :
+    ∀ (L : List env.Decl) {n : U32}, n ∉ L.map (·.«name») → rowsAfter rows L n = rows n := by
+  intro L
+  induction L generalizing rows with
+  | nil => intro n _; rfl
+  | cons x L ih =>
+    intro n hn
+    simp only [List.map_cons, List.mem_cons, not_or] at hn
+    exact (ih (rows := Function.update rows x.«name» (some x)) hn.2).trans
+      (Function.update_of_ne hn.1 _ _)
+
+theorem rowsAfter_of_mem {rows : U32 → Option env.Decl} :
+    ∀ (L : List env.Decl), (L.map (·.«name»)).Nodup → ∀ d ∈ L, rowsAfter rows L d.«name» = some d := by
+  intro L
+  induction L generalizing rows with
+  | nil => intro _ d hd; cases hd
+  | cons x L ih =>
+    intro hnd d hd
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    rcases List.mem_cons.mp hd with rfl | hd
+    · exact (rowsAfter_not_mem (rows := Function.update rows d.«name» (some d)) L hnd.1).trans (by simp)
+    · exact ih (rows := Function.update rows x.«name» (some x)) hnd.2 d hd
+
+/-- Each name a denoted model term mentions is denoted by a name handle mentioned below the handle. -/
+theorem denotesTerm_mentions_handle {s : parse.Input} {e : U32} {tm : Model.Term} (hden : DenotesTerm s e tm) :
+    ∀ nm ∈ tm.mentions, ∃ h, MentionsName s.t e h ∧ DenotesName s h nm := by
+  induction hden with
+  | bound _ | free _ | sort _ _ | natLit _ | strLit _ =>
+    intro nm hm; simp [Model.Term.mentions] at hm
+  | const cell named _ =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_singleton] at hm
+    subst hm
+    exact ⟨_, .const cell, named⟩
+  | app cell _ _ ihf iha =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := ihf nm hm; exact ⟨h, .appL cell m, d⟩
+    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .appR cell m, d⟩
+  | lam cell _ _ iht ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .lamT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .lamB cell m, d⟩
+  | pi cell _ _ iht ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with hm | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .piT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .piB cell m, d⟩
+  | letE cell _ _ _ iht ihv ihb =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_append] at hm
+    rcases hm with (hm | hm) | hm
+    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .letT cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihv nm hm; exact ⟨h, .letV cell m, d⟩
+    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .letB cell m, d⟩
+  | proj cell named _ iha =>
+    intro nm hm
+    simp only [Model.Term.mentions, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact ⟨_, .projOwner cell, named⟩
+    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .projArg cell m, d⟩
+
+/-- A name mentioned below a handle in a grown term store is mentioned there in the store the handle
+already decodes in. -/
+theorem mentionsName_shrink {t t' : term.Terms}
+    (hx : ∀ i x, termCell t.scope i = some x → termCell t'.scope i = some x) {e m : U32}
+    (hm : MentionsName t' e m) : ∀ {raw : RawTerm}, RawTermDenotes (termCell t.scope) e raw → MentionsName t e m := by
+  induction hm with
+  | const hcell =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .const ‹_›
+  | projOwner hcell =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .projOwner ‹_›
+  | projArg hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .projArg ‹_› (ih (by assumption))
+  | appL hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .appL ‹_› (ih (by assumption))
+  | appR hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .appR ‹_› (ih (by assumption))
+  | lamT hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .lamT ‹_› (ih (by assumption))
+  | lamB hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .lamB ‹_› (ih (by assumption))
+  | piT hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .piT ‹_› (ih (by assumption))
+  | piB hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .piB ‹_› (ih (by assumption))
+  | letT hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letT ‹_› (ih (by assumption))
+  | letV hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letV ‹_› (ih (by assumption))
+  | letB hcell _ ih =>
+    intro raw hd
+    cases hd <;> (have h2 := hx _ _ ‹termCell t.scope _ = some _›; rw [h2] at hcell; cases hcell)
+    exact .letB ‹_› (ih (by assumption))
+
+theorem forall₂_exists_left {α β : Type} {R : α → β → Prop} :
+    ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → ∀ b ∈ l₂, ∃ a ∈ l₁, R a b
+  | _, _, .nil, _, h => by cases h
+  | _, _, .cons hab rest, b, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact ⟨_, List.mem_cons_self, hab⟩
+    · obtain ⟨a, ha, r⟩ := forall₂_exists_left rest b h
+      exact ⟨a, List.mem_cons_of_mem _ ha, r⟩
+
+theorem forall₂_exists_right {α β : Type} {R : α → β → Prop} :
+    ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → ∀ a ∈ l₁, ∃ b ∈ l₂, R a b
+  | _, _, .nil, _, h => by cases h
+  | _, _, .cons hab rest, a, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact ⟨_, List.mem_cons_self, hab⟩
+    · obtain ⟨b, hb, r⟩ := forall₂_exists_right rest a h
+      exact ⟨b, List.mem_cons_of_mem _ hb, r⟩
+
+theorem zip_mem_of_mem_left {α β : Type} {l₁ : List α} {l₂ : List β} (hlen : l₂.length = l₁.length)
+    {a : α} (ha : a ∈ l₁) : ∃ b, (a, b) ∈ l₁.zip l₂ := by
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem ha
+  have hz : j < (l₁.zip l₂).length := by simp; omega
+  exact ⟨l₂[j]'(by omega), by simpa [List.getElem_zip] using List.getElem_mem hz⟩
+
+theorem rowsAfter_isSome {rows : U32 → Option env.Decl} :
+    ∀ (L : List env.Decl) {n : U32}, (rows n).isSome → (rowsAfter rows L n).isSome := by
+  intro L
+  induction L generalizing rows with
+  | nil => intro n h; exact h
+  | cons x L ih =>
+    intro n h
+    refine ih (rows := Function.update rows x.«name» (some x)) ?_
+    by_cases hx : n = x.«name»
+    · subst hx; simp
+    · rw [Function.update_of_ne hx]; exact h
+
+theorem denotesTerm_raw {s : parse.Input} {e : U32} {tm : Model.Term} (h : DenotesTerm s e tm) :
+    ∃ raw, RawTermDenotes (termCell s.t.scope) e raw := by
+  induction h with
+  | bound c => exact ⟨_, .bound c⟩
+  | free c => exact ⟨_, .free c⟩
+  | sort c _ => exact ⟨_, .sort c⟩
+  | const c _ _ => exact ⟨_, .const c⟩
+  | app c _ _ ihf iha =>
+    obtain ⟨_, f⟩ := ihf; obtain ⟨_, a⟩ := iha; exact ⟨_, .app c f a⟩
+  | lam c _ _ iht ihb =>
+    obtain ⟨_, t⟩ := iht; obtain ⟨_, b⟩ := ihb; exact ⟨_, .lam c t b⟩
+  | pi c _ _ iht ihb =>
+    obtain ⟨_, t⟩ := iht; obtain ⟨_, b⟩ := ihb; exact ⟨_, .pi c t b⟩
+  | letE c _ _ _ iht ihv ihb =>
+    obtain ⟨_, t⟩ := iht; obtain ⟨_, v⟩ := ihv; obtain ⟨_, b⟩ := ihb; exact ⟨_, .letE c t v b⟩
+  | proj c _ _ iha =>
+    obtain ⟨_, a⟩ := iha; exact ⟨_, .proj c a⟩
+  | natLit c => exact ⟨_, .natLit c⟩
+  | strLit c => exact ⟨_, .strLit c⟩
+
+/-- The handles of a raw row's type and rule right-hand sides. -/
+def rowTermHandles (raw : env.Decl) : List U32 :=
+  raw.ty :: (match raw.kind with
+    | .Recursor _ _ _ _ rules _ _ => rules.val.map (·.rhs)
+    | _ => List.nil)
+
+/-- A model row's type or rule right-hand side is denoted by one of the raw row's handles. -/
+theorem row_term_handles {s : parse.Input} {raw : env.Decl} {r : Model.Row} (h : DenotesRow s raw r)
+    {e : Model.Term} (he : e ∈ r.type :: (match r.kind with
+      | .recursor _ _ _ _ rules _ _ => rules.map (·.rhs)
+      | _ => List.nil)) :
+    ∃ eh ∈ rowTermHandles raw, DenotesTerm s eh e := by
+  rcases List.mem_cons.mp he with rfl | he
+  · exact ⟨raw.ty, List.mem_cons_self, h.type⟩
+  · have hk := h.kind
+    cases hrk : r.kind with
+    | recursor np ni nm nmin rules kf ind =>
+      rw [hrk] at hk he
+      obtain ⟨rl, hrl, rfl⟩ := List.mem_map.mp he
+      unfold rowTermHandles
+      cases hrr : raw.kind with
+      | Recursor np' ni' nm' nmin' rules' kf' ind' =>
+        rw [hrr] at hk
+        obtain ⟨-, -, -, -, hrules, -, -⟩ := hk
+        obtain ⟨rlRaw, hmem, hden⟩ := forall₂_exists_left hrules rl hrl
+        exact ⟨rlRaw.rhs, List.mem_cons_of_mem _ (List.mem_map.mpr ⟨rlRaw, hmem, rfl⟩), hden.2.2⟩
+      | _ => rw [hrr] at hk; simp [DenotesKind] at hk
+    | _ => rw [hrk] at he; simp at he
+
+/-- Each handle of a denoted raw row's type and rule right-hand sides denotes a term. -/
+theorem row_handles_denote {s : parse.Input} {raw : env.Decl} {r : Model.Row} (h : DenotesRow s raw r)
+    {eh : U32} (he : eh ∈ rowTermHandles raw) : ∃ tm, DenotesTerm s eh tm := by
+  unfold rowTermHandles at he
+  rcases List.mem_cons.mp he with rfl | he
+  · exact ⟨_, h.type⟩
+  · have hk := h.kind
+    cases hrr : raw.kind with
+    | Recursor np ni nm nmin rules kf ind =>
+      rw [hrr] at he hk
+      obtain ⟨rlRaw, hmem, rfl⟩ := List.mem_map.mp he
+      cases hrk : r.kind with
+      | recursor np' ni' nm' nmin' rules' kf' ind' =>
+        rw [hrk] at hk
+        obtain ⟨-, -, -, -, hrules, -, -⟩ := hk
+        obtain ⟨rl, -, hden⟩ := forall₂_exists_right hrules rlRaw hmem
+        exact ⟨_, hden.2.2⟩
+      | _ => rw [hrk] at hk; simp [DenotesKind] at hk
+    | _ => rw [hrr] at he; simp at he
+
 theorem block_installed_syntax_safe_refs : BlockInstalledSyntaxSafeRefs := by
-  sorry
+  intro reply s s' k g g' ctr inds ctors header b rs hrep hinv hwf hhdr hidC hord hden hsafe hreply hrun hinst
+  obtain ⟨first, recStage, recursive, reflexive, nested, result, idx, generated, cur, cur', out, store, rsR,
+    hindsSafe, hidx, hres, hmid, hrowsR, hrefs, hrecRefs, hinstall, ⟨used', hvalid⟩, rfl⟩ :=
+    check_block_reply_safe_route hrep hinv hwf hhdr hden hidC hord hsafe hreply hrun
+  obtain ⟨publicRows, hpub, hnodup, hfreshG, -, hEnvG', hg'⟩ := hinst
+  -- The rows at the route's output and after S7.
+  let R := rowsAfter g.rows (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+    blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val)
+  have formerMem : ∀ i ∈ (alloc.vec.Vec.deref inds).val, ∀ index, (i, index) ∈ (alloc.vec.Vec.deref inds).val.zip idx.val →
+      blockFormerRow first i header.names recStage result index ∈
+        blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx := by
+    intro i _ index hz
+    exact List.mem_map.mpr ⟨(i, index), hz, rfl⟩
+  have hfs : ∀ i ∈ (alloc.vec.Vec.deref inds).val, DeclFacts cur.t cur.env i.d := by
+    intro i hi
+    obtain ⟨index, hz⟩ := zip_mem_of_mem_left (by simpa only [vec_deref_val] using hidx) hi
+    have facts := hmid.stageFacts (blockFormerRow first i header.names recStage result index)
+      (List.mem_append_left _ (List.mem_append_left _ (formerMem i hi index hz)))
+    exact facts
+  obtain ⟨hcur', hnames', -, -, -, ds, hds, hEnv'⟩ :=
+    install_inductive_metadata_ok hinstall hmid.stageLive hres hfs
+  have hEnvCur' : EnvRows cur'.env (rowsAfter R ds) := hEnv'.table
+  have hwfNames : ArenaWF cur'.env.names := by rw [hnames']; exact hmid.phys.keys.tables.1
+  obtain ⟨hout, -, hchain, -, -⟩ := validate_all_safe hvalid hEnvCur' hwfNames
+  have hEnvOut : EnvRows out.env (rowsAfter R ds) := by rw [hout]; exact hEnvCur'
+  have hrowsEq : g'.rows = rowsAfter R ds := EnvRows.unique hEnvG' hEnvOut
+  have hcurT : cur'.t = cur.t := by rw [hcur']
+  have hgrow := ValidateChain.grow builtinsValidateFrame hchain
+  rw [hcurT] at hgrow
+  obtain ⟨-, -, -, hxN, -⟩ := hgrow hmid.phys.terms.store hmid.phys.terms.levels hmid.phys.terms.inst
+  -- The flags of a row after S7 at a name the route reads as a safe row.
+  have finalSafe : ∀ h d', R h = some d' → d'.unsafe_ = false → d'.«partial» = false →
+      ∃ x, g'.rows h = some x ∧ x.unsafe_ = false ∧ x.«partial» = false := by
+    intro h d' hd' hu hp
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (rowsAfter_isSome ds (by rw [hd']; rfl) : (rowsAfter R ds h).isSome)
+    refine ⟨x, by rw [hrowsEq]; exact hx, ?_⟩
+    rcases rowsAfter_some ds hx with hR | ⟨hxds, -⟩
+    · rw [hd'] at hR; cases hR; exact ⟨hu, hp⟩
+    · obtain ⟨⟨i, index⟩, hz, ident, rfl⟩ := forall₂_exists_left hds x hxds
+      exact hindsSafe i (by simpa only [vec_deref_val] using (List.of_mem_zip hz).1)
+  -- The safe rows the route gives for a final former's type.
+  have formerRefs : ∀ i index, (i, index) ∈ (alloc.vec.Vec.deref inds).val.zip (alloc.vec.Vec.deref idx).val →
+      (∀ m, MentionsName cur.t i.d.ty m → ∃ d', R m = some d' ∧ d'.unsafe_ = false ∧ d'.«partial» = false) ∧
+        ∃ tm, DenotesTerm cur i.d.ty tm := by
+    intro i index hz
+    have hF : blockFinalFormerRow i recursive reflexive nested result index ∈
+        blockFinalFormerRows inds.val recursive reflexive nested result idx.val :=
+      List.mem_map.mpr ⟨(i, index), by simpa only [vec_deref_val] using hz, rfl⟩
+    have hF' := List.mem_append_left (blockCtorRows first (alloc.vec.Vec.deref ctors)) hF
+    obtain ⟨rR, -, hrow⟩ := forall₂_exists_right hrowsR _ (List.mem_append_left _ hF')
+    exact ⟨fun m hm => hrefs _ hF' m hm, _, hrow.type⟩
+  intro r hr e he n hn
+  obtain ⟨raw, hrawMem, hrawDen⟩ := forall₂_exists_left hpub r hr
+  obtain ⟨eh, hehMem, hehDen⟩ := row_term_handles hrawDen he
+  obtain ⟨h, hmen, hdn⟩ := denotesTerm_mentions_handle hehDen n hn
+  have hrawRow : rowsAfter R ds raw.«name» = some raw := by
+    rw [← hrowsEq, hg']; exact rowsAfter_of_mem publicRows hnodup raw hrawMem
+  -- The route's safe row for the mentioned name.
+  have hroute : ∃ d', R h = some d' ∧ d'.unsafe_ = false ∧ d'.«partial» = false := by
+    have viaCur : (∃ tm, DenotesTerm cur eh tm) →
+        (MentionsName cur.t eh h → ∃ d', R h = some d' ∧ d'.unsafe_ = false ∧ d'.«partial» = false) →
+        ∃ d', R h = some d' ∧ d'.unsafe_ = false ∧ d'.«partial» = false := by
+      intro ⟨tm, htm⟩ refs
+      obtain ⟨rawT, hrawT⟩ := denotesTerm_raw htm
+      exact refs (mentionsName_shrink hxN.cells hmen hrawT)
+    have formerCase : ∀ i index, (i, index) ∈ (alloc.vec.Vec.deref inds).val.zip (alloc.vec.Vec.deref idx).val →
+        eh = i.d.ty → ∃ d', R h = some d' ∧ d'.unsafe_ = false ∧ d'.«partial» = false := by
+      intro i index hz rfl
+      obtain ⟨refs, den⟩ := formerRefs i index hz
+      exact viaCur den (refs h)
+    rcases rowsAfter_some ds hrawRow with hR | ⟨hds', -⟩
+    · rcases rowsAfter_some _ hR with hG | ⟨hstage, -⟩
+      · rw [hfreshG raw hrawMem] at hG; cases hG
+      · rcases List.mem_append.mp hstage with hstage | hgen
+        · rcases List.mem_append.mp hstage with hformer | hctor
+          · obtain ⟨⟨i, index⟩, hz, rfl⟩ := List.mem_map.mp hformer
+            refine formerCase i index (by simpa only [vec_deref_val] using hz) ?_
+            simpa [rowTermHandles, blockFormerRow] using hehMem
+          · have hF' : raw ∈ blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+                blockCtorRows first (alloc.vec.Vec.deref ctors) := List.mem_append_right _ hctor
+            obtain ⟨rR, -, hrow⟩ := forall₂_exists_right hrowsR _ (List.mem_append_left _ hF')
+            obtain ⟨c, -, rfl⟩ := List.mem_map.mp hctor
+            have heq : eh = (blockCtorRow first.params c).ty := by
+              simpa [rowTermHandles, blockCtorRow] using hehMem
+            subst heq
+            exact viaCur ⟨_, hrow.type⟩ (hrefs _ hF' h)
+        · obtain ⟨rR, -, hrow⟩ := forall₂_exists_right hrowsR _ (List.mem_append_right _ hgen)
+          exact viaCur (row_handles_denote hrow hehMem) (hrecRefs raw hgen eh hehMem h)
+    · obtain ⟨⟨i, index⟩, hz, ident, rfl⟩ := forall₂_exists_left hds raw hds'
+      refine formerCase i index hz ?_
+      simpa [rowTermHandles] using hehMem
+  obtain ⟨d', hd', hu, hp⟩ := hroute
+  obtain ⟨x, hx, hxu, hxp⟩ := finalSafe h d' hd' hu hp
+  exact ⟨h, x, hx, hdn, hxu, hxp⟩
 
 theorem block_installed_refs_in_cone : BlockInstalledRefsInCone := by
   sorry
