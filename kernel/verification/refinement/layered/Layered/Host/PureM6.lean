@@ -1,7 +1,6 @@
 import LeapRefinement.Statement.PureHost
 import Layered.Stateful.DagTypes
 import Layered.Stateful.DagHost
-import Layered.Stateful.DagSim
 
 /-!
 # Multi-process simple host (`Layered/Host/PureM6.lean`)
