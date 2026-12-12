@@ -356,6 +356,13 @@ theorem env.Environment.impl.names_base {ev : env.Environment}
   cases Result.ok_injective h
   rfl
 
+/-- Reading the display-name map exposes the input environment's map. -/
+theorem env.Environment.impl.name_map_eq {ev : env.Environment}
+    {names : storage.Map (alloc.sync.Arc Str) U32}
+    (h : env.Environment.impl.name_map ev = ok names) : names = ev.name_map := by
+  change ok ev.name_map = ok names at h
+  exact (Result.ok_injective h).symm
+
 end Leap.Host.Transfer
 
 end

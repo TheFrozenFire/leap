@@ -94,22 +94,12 @@ private partial def exposeFacts (proof : Expr) : TacticM Unit := withMainContext
     let (_, next) ← goal.intro1P
     setGoals [next]
 
-private partial def solveInvariant : TacticM Unit := withMainContext do
-  let goal ← whnfR (← getMainTarget)
-  if goal.isAppOf ``And then
-    evalTactic (← `(tactic| apply And.intro))
-    for goal in ← getGoals do
-      setGoals [goal]
-      solveInvariant
-  else
-    evalTactic (← `(tactic| first | assumption | exact True.intro | rfl))
-
 elab "transfer_input_base" : tactic => withMainContext do
   let goal ← getMainGoal
   let target ← goal.getType
   for candidate in ← getLCtx do
     if candidate.isImplementationDetail then continue
-    let type ← whnfR candidate.type
+    let type := candidate.type.consumeMData.headBeta
     if !type.isAppOf ``FlatBaseOK then continue
     let state ← saveState
     if ← withTransparency .default (isDefEq type target) then
@@ -118,6 +108,18 @@ elab "transfer_input_base" : tactic => withMainContext do
       return
     state.restore
   throwError "expected the input flat-base premise for {target}"
+
+private partial def solveInvariant : TacticM Unit := withMainContext do
+  let goal ← whnfR (← getMainTarget)
+  if goal.isAppOf ``And then
+    evalTactic (← `(tactic| apply And.intro))
+    for goal in ← getGoals do
+      setGoals [goal]
+      solveInvariant
+  else if goal.isAppOf ``FlatBaseOK then
+    evalTactic (← `(tactic| transfer_input_base))
+  else
+    evalTactic (← `(tactic| first | assumption | exact True.intro | rfl))
 
 private def changeBody (goal core newBody : Expr) (localBody : Bool) : TacticM Unit := do
   let pos := if localBody then 6 else 2
