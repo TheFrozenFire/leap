@@ -25,8 +25,8 @@ import Layered.Stateful.Declare
 /-!
 # Milestone 6 artifact reader simulation statements (`Layered.Stateful.ModuleImport`)
 
-Artifact reader lemmas R2–R9, `import_open_module_artifact_sim`, `import_hashed_artifact_sim`,
-`import_realizes`, and `import_module_artifact_sim` (`stateful-layer-m6.md` §5.2 R), complementing
+Artifact reader lemmas R2–R9, `import_open_module_artifact_sim`, `import_realizes`, and
+`import_module_artifact_sim` (`stateful-layer-m6.md` §5.2 R), complementing
 the four signed reader leaves (`import_manifest_read_sim`, `import_check_relocation_sim`,
 `import_read_level_sim`, `import_read_child_sim`) in `Layered.Stateful.Module`.
 -/

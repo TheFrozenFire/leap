@@ -195,9 +195,8 @@ def DrawOwner (c : U64) (ans : Option U64) (c' : U64) : Prop :=
 
 /-- Host draw-contract bridge for paired artifact checkpoint draws (`beginModuleArtifactDraw` /
 `importModuleArtifactDraw`): two consecutive `DrawOwner` steps from `c` with `ctr ≤ c.val`
-supply the exact strict-ordering premise `hdraws` of `begin_module_artifact_sim`,
-`import_open_module_artifact_sim`, `import_hashed_artifact_sim`, `import_realizes`, and
-`import_module_artifact_sim`. -/
+supply strict owner ordering (`ctr < o₁.val` and `o₁.val < o₂.val`) for serial draw-explicit
+artifact steps. -/
 theorem drawOwner_pair_strict {c mid c' : U64} {draw₁ draw₂ : Option U64} {ctr : Nat}
     (hctr : ctr ≤ c.val)
     (hd₁ : DrawOwner c draw₁ mid) (hd₂ : DrawOwner mid draw₂ c') :

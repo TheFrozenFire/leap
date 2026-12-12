@@ -71,8 +71,8 @@ in `Kernel.Funs`:
      their five source pins, `begin_module_artifact_sim`, `rollback_module_artifact_sim`, W1–W6
      (`EncoderStateOK`, `EncoderResolvesDecl`, `encoder_declaration_exact`,
      `encoder_{name,level,term}_self_only`, `encoder_{tables,terms}_self_only`,
-     `write_decl_encodes`, `manifest_write_encodes`, `write_block_encodes`, `artifact_encode_sim`,
-     `commit_hashed_artifact_sim`) → `commit_encodes`, plus signed R leaves
+     `write_decl_encodes`, `manifest_write_encodes`, `write_block_encodes`,
+     `artifact_encode_sim`) → `commit_encodes`, plus signed R leaves
      (`import_manifest_read_sim`, `import_check_relocation_sim`, `import_read_level_sim`,
      `import_read_child_sim`). Remaining R2–R9 and `import_module_artifact_sim` live in
      `Layered.Stateful.ModuleImport`.
