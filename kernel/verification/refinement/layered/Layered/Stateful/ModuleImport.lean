@@ -888,6 +888,18 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
           have h1 := (hdn0.mono grow).functional hdisp
           have h2 := (hcn0.mono grow).functional hc
           exact h.eqCopyIsEqName c disp cn (.inr (.inl hmin)) (h1 ▸ hdn0) (h2 ▸ hcn0)
+    anonNotCopied := fun disp actual hrt hne hden => by
+      rw [views] at hrt
+      have hdispOld : ∃ dn, DenotesName s disp dn := by
+        rcases hrt with h1 | h2 | h3
+        · rcases (h.displayRouting.2.1 disp actual h1).2.1 with rfl | hc | hm
+          · exact (hne rfl).elim
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp hc; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp hm; exact ⟨dn, hdn⟩
+        · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp h2; exact ⟨dn, hdn⟩
+        · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp h3; exact ⟨dn, hdn⟩
+      obtain ⟨dn, hdn⟩ := hdispOld
+      exact h.anonNotCopied disp actual hrt hne ((hdn.mono grow).functional hden ▸ hdn)
     rootQuotEqTether := fun hr fam eqName hlog hown => by
       obtain ⟨disp, key, hdisp, hkey, hvc, hrow, hvis⟩ := h.rootQuotEqTether (root.symm.trans hr) fam eqName hlog hown
       refine ⟨disp, key, hdisp.mono grow, hkey.mono grow, ?_, hrow, by rw [views]; exact hvis⟩
