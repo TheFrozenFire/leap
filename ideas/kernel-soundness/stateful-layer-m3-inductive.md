@@ -280,7 +280,7 @@ The propagation is proved separately from the returned engine frame and from the
 
 **The input.** `BlockInputNeutral s k g` collects what the route reads:
 
-- `RepPacked s g.rows` (`L/Stateful/Module.lean`), `PartialShape s.env`, `EnvOK s.t s.env synthetic.Context.LIVE g.rows`, `DeclIdentityOK s k.entries g.rows` and `s.transaction_failed = false`.
+- `RepPhys s g.rows`, `PartialShape s.env`, `EnvOK s.t s.env synthetic.Context.LIVE g.rows`, `DeclIdentityOK s k.entries g.rows` and `s.transaction_failed = false`.
 - `RepCaches s g`, which carries the entry physical facts, `LiteralAdmission`, `StringPackageOK`, `DeclsClosed` and the holders, and `RepJobs s k g`. Neither depends on the views.
 - The part of the marks the block reads: `s.env.decls_ledger.holders = []`, `s.env.saved_decls_undo = 0`, `EnvJournaled s.env (g.marks.reverse.map (·.e0))`, and `IndexIdle` on the names, levels and terms.
 - `ContextWellFormed s` and `SpellingNames s s.context.names`.
@@ -292,12 +292,12 @@ The propagation is proved separately from the returned engine frame and from the
 - raw rows `raws` and model rows `rs` with `List.Forall₂ (DenotesRow out) raws rs` (the pairing of `block_flat_reference_post` and `register_checked_block`);
 - fresh names (`∀ d ∈ raws, g.rows d.name = none`), the new table `rows'` with `rows' h = some d ↔ g.rows h = some d ∨ (d ∈ raws ∧ d.name = h)`, the installed names in order, `Nodup`, and the primary type names;
 - `RowsOf`, `Checks` and, on a safe block, `RefsInCone`, as in §1.1;
-- `RepPacked out rows'`, `PartialShape out.env`, `EnvOK` at `out`, `RepCaches` and `RepJobs` at the extended ghost, `DeclIdentityOK`, `StringPackageOK out` and `ArenasExtend s out`;
+- `RepPhys out rows'`, `PartialShape out.env`, `EnvOK` at `out`, and, with `k'` the model extended by the block's entry, `RepCaches out { g with rows := rows' }`, `RepJobs out k' { g with rows := rows' }`, `DeclIdentityOK out k'.entries rows'`, `StringPackageOK out` and `ArenasExtend s out`;
 - the frame `out.views = s.views`, `out.root = s.root`, `out.root_view = s.root_view`, `out.transaction = s.transaction` and `out.marks = s.marks`.
 
 **Refusal.** On `Err`, cancellation included, it gives the failed core without the views: `IndFailCore` with `RepMarks.views` replaced by the same whole frame on `views`, `root`, `root_view`, `transaction` and `marks`. `IndFailCore` follows from it together with the entry's `RepMarks`. The saved-map frames of §1.5 already name no view field and stay as they are.
 
-**Specializations.** `inductive_add_typed_runP` and `declare_inductive_armP` follow from `inductive_checked_block_runP` once `Rep` is shown to give `BlockInputNeutral` and `ViewsIdle` is transported along the frame. Milestone 6 supplies `BlockInputNeutral` from `RepM` and `Model.KM.Inv` and restores its view and owner bookkeeping from the frame. `BlockFrontOut`, `BlockStageInv` and `block_stage_finish` are re-anchored on the neutral input; the S0–S7 stage statements and their open proofs do not move.
+**Specializations.** `inductive_add_typed_runP` and `declare_inductive_armP` follow from `inductive_checked_block_runP` once `Rep` is shown to give `BlockInputNeutral` and `ViewsIdle` is transported along the frame. Milestone 6 supplies `BlockInputNeutral` from `RepM` and `Model.KM.Inv`; `RepPacked` (`L/Stateful/Module.lean`) adds to `RepPhys` only `OwnerMapOK` on `s.views.owners` and the journaling of the views, which the frame keeps, so `RepPacked out rows'` follows from `RepPhys out rows'` and the frame. `BlockFrontOut`, `BlockStageInv` and `block_stage_finish` are re-anchored on the neutral input; the S0–S7 stage statements and their open proofs do not move.
 
 ## 2. Inductive block simulation (`inductive.rs`)
 
