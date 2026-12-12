@@ -650,6 +650,75 @@ private theorem workerEnvOK {a : term.Terms} {ev source : env.Environment}
     rw [arenaLen_agree h.namesWF names snapshot.2.2.1]
     exact h.rowsNamed n d row
 
+private theorem worker_staticWorld_snapshot {t : term.Terms} {ev ev' : env.Environment}
+    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
+    (source : EnvRows ev rows) (snapshot : EnvRows ev' rows) (snap : EnvSnapshotOf ev' ev)
+    (names : arenaCell ev'.names = arenaCell ev.names)
+    (keys : arenaCell ev'.name_keys = arenaCell ev.name_keys) :
+    staticWorld t ev' ctx kn = staticWorld t ev ctx kn := by
+  classical
+  have decls (n : U32) : ev'.get_opt n = ev.get_opt n :=
+    (env_get_opt_rows snapshot n).trans (env_get_opt_rows source n).symm
+  have resolves (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text :=
+    resolve_name_map snap.2.1 ctx text
+  have keyReads : IndexExtends ev'.name_keys ev.name_keys :=
+    fun i x h => index_cell_iff.mpr (keys ▸ index_cell_iff.mp h)
+  have nameReads : IndexExtends ev'.names ev.names :=
+    fun i x h => index_cell_iff.mpr (names ▸ index_cell_iff.mp h)
+  have backKeys : IndexExtends ev.name_keys ev'.name_keys :=
+    fun i x h => index_cell_iff.mpr (keys.symm ▸ index_cell_iff.mp h)
+  have backNames : IndexExtends ev.names ev'.names :=
+    fun i x h => index_cell_iff.mpr (names.symm ▸ index_cell_iff.mp h)
+  have receipt (n : U32) : NativeMatch t ev' ctx n ↔ NativeMatch t ev ctx n := by
+    constructor
+    · exact NativeMatch.mono (.refl _) (.refl _) keyReads nameReads
+        (fun text _ h => resolves text ▸ h) (fun n _ h => by rwa [← snap.1])
+    · exact NativeMatch.mono (.refl _) (.refl _) backKeys backNames
+        (fun text _ h => (resolves text).symm ▸ h) (fun n _ h => by rwa [snap.1])
+  let nameAt (e : env.Environment) (n : U32) : Result Str := do
+    let a ← env.Environment.impl.names e
+    let i ← lift (UScalar.cast .Usize n)
+    let arc ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i
+    Result.ok (alloc.sync.Arc.deref arc)
+  have nameAgrees (n : U32) (s : Str) : nameAt ev' n = .ok s ↔ nameAt ev n = .ok s := by
+    unfold nameAt env.Environment.impl.names
+    simp only [lift, alloc.sync.Arc.deref, bind_ok]
+    constructor
+    · intro h
+      obtain ⟨x, read, tail⟩ := bind_eq_ok h
+      exact (bind_of_ok (nameReads _ _ read)).trans tail
+    · intro h
+      obtain ⟨x, read, tail⟩ := bind_eq_ok h
+      exact (bind_of_ok (backNames _ _ read)).trans tail
+  have ops (n : U32) (op : native.Op) :
+      (∃ s, nameAt ev' n = .ok s ∧ native.Op.of s = .ok (some op)) ↔
+      (∃ s, nameAt ev n = .ok s ∧ native.Op.of s = .ok (some op)) := by
+    simp only [nameAgrees]
+  unfold staticWorld
+  congr 1
+  · funext n
+    rw [decls n]
+  · funext n
+    change (if h : ∃ op s, nameAt ev' n = .ok s ∧ native.Op.of s = .ok (some op)
+      then some h.choose else none) =
+      (if h : ∃ op s, nameAt ev n = .ok s ∧ native.Op.of s = .ok (some op)
+        then some h.choose else none)
+    have agree := exists_congr fun op => ops n op
+    by_cases found : ∃ op s, nameAt ev' n = .ok s ∧ native.Op.of s = .ok (some op)
+    · have found' := agree.mp found
+      rw [dite_eq_left found, dite_eq_left found']
+      obtain ⟨left, hleft, opleft⟩ := found.choose_spec
+      obtain ⟨right, hright, opright⟩ := found'.choose_spec
+      have textEq := Result.ok_injective (((nameAgrees n left).mp hleft).symm.trans hright)
+      subst right
+      exact Result.ok_injective (opleft.symm.trans opright)
+    · rw [dite_eq_right found, dite_eq_right (fun h => found (agree.mpr h))]
+  · funext n
+    change ((∃ op s, nameAt ev' n = .ok s ∧ native.Op.of s = .ok (some op)) ∧ _) =
+      ((∃ op s, nameAt ev n = .ok s ∧ native.Op.of s = .ok (some op)) ∧ _)
+    exact propext (and_congr (exists_congr fun op => ops n op) (receipt n))
+
 private theorem workerCheckedPool {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {t child : term.Terms} {ev : env.Environment} {job : parse.Job} {st out : nbe.Store}
     (hrep : Rep s₀ k g ctr) (jobMem : job ∈ s₀.jobs.val)
@@ -658,8 +727,8 @@ private theorem workerCheckedPool {s₀ : parse.Input} {k : Model.K} {g : RepGho
     (rows : EnvRows ev g.rows) (names : FlushNameKeysOK ev) (snap : EnvSnapshotOf ev s₀.env)
     (checked : CheckedStoreOK child ev job.context st)
     (key : st.verdict_known = job.context.known)
-    (finish : (out = st ∧ (∀ i, termCell child.scope i = termCell t.scope i) ∧
-        ∀ i, arenaCell child.u.levels i = arenaCell t.u.levels i) ∨
+    (finish : (out = st ∧ TermArenasEq child.scope t.scope ∧
+        arenaCell child.u.levels = arenaCell t.u.levels) ∨
       st.release_values = .ok out ∨ st.clear = .ok out) :
     StorePoolEntryOK s₀ g.rows out := by
   let jobs := hrep.2.2.2.2.2.2
@@ -673,17 +742,15 @@ private theorem workerCheckedPool {s₀ : parse.Input} {k : Model.K} {g : RepGho
   obtain ⟨nodes, levels⟩ := workerPrefixExtends ht hchild pre
   have forkNodes := fork.2.1.symm.extends src.store.terms.store ht.store.terms.store
   have forkLevel := arenaCell_agree src.levels.mem ht.levels.mem fork.1.2.2.2
-  have forkCell := fork.2.1.cells_eq ht.store.terms.store src.store.terms.store
   obtain ⟨generation, receipts, _, G, inv, empty⟩ := checked
-  have finish' : (out = st ∧ (∀ i, termCell child.scope i = termCell s₀.t.scope i) ∧
-        ∀ i, arenaCell child.u.levels i = arenaCell s₀.t.u.levels i) ∨
+  have finish' : (out = st ∧ TermStoreWF child.scope ∧ TermArenasEq child.scope s₀.t.scope ∧
+        arenaCell child.u.levels = arenaCell s₀.t.u.levels) ∨
       st.release_values = .ok out ∨ st.clear = .ok out := by
     rcases finish with ⟨eq, termEq, levelEq⟩ | trim
-    · exact .inl ⟨eq, fun i => (termEq i).trans (congrFun forkCell i),
-        fun i => (levelEq i).trans (congrFun forkLevel i)⟩
+    · exact .inl ⟨eq, hchild.store.terms.store, termEq.trans fork.2.1, levelEq.trans forkLevel⟩
     · exact .inr trim
   obtain ⟨outGen, outKey, hold, G', outInv, outEmpty⟩ :=
-    worker_store_at_base src.store src.levels reader valid.dead.1 hchild.levels
+    worker_store_at_base src.store src.levels reader
       (forkNodes.trans nodes) (fun i x cell => levels i x (by rw [forkLevel]; exact cell))
       generation key known receipts inv empty finish'
   have nameEq := arenaCell_agree valid.env.namesWF names.tables.1 snap.2.2.1
@@ -707,8 +774,8 @@ private theorem workerCheckedPool {s₀ : parse.Input} {k : Model.K} {g : RepGho
       | captured => exact ⟨rfl, (jobs.gensCached job jobMem gen).symm⟩
       | queued other => exact ⟨rfl, (jobs.gens job jobMem _ other gen).symm⟩
     obtain ⟨rfl, rfl⟩ := same
-    have world := staticWorld_congr_env_cells (kn := job.context.known) valid.dead.1 valid.env reader
-      (fun _ => rfl) (fun _ => rfl) (congrFun nameEq) (congrFun keysEq)
+    have world := worker_staticWorld_snapshot (t := s₀.t) (ctx := job.context)
+      (kn := job.context.known) valid.env.table reader.table snap nameEq keysEq
     exact ⟨rfl, g.rows, G', fun _ => rfl, valid.known.knownOK, valid.env,
       world ▸ Layered.Check.StoreInv.env_congr_rows outInv reader valid.env, outEmpty⟩
 
@@ -879,11 +946,10 @@ theorem check_one_phys_frameP
         cases Result.ok_injective endEq
         obtain ⟨eq, levels⟩ := terms_same_checkpoint_arenas ht childOK pre hcp checkedCp
         have fork := workerForkEq childOK ht eq levels (childFlat.trans beforeFlat.symm)
-        have childCell := eq.cells_eq childOK.store.terms.store ht.store.terms.store
         have levelCell := arenaCell_agree ht.levels.mem childOK.levels.mem levels
         refine ⟨childOK, childNames, pre, ⟨checkedPhys.termsIn.mono ?_, checkedPhys.names⟩,
           workerCheckedPool hrep hjobMem ht childOK htEq pre hrows hkeys hsnap checkedOK key
-            (.inl ⟨rfl, congrFun childCell, congrFun levelCell⟩),
+            (.inl ⟨rfl, eq, levelCell⟩),
           fun _ => ⟨fork, checkedCp, verified⟩, fun _ e => nomatch e⟩
         exact Nat.le_of_eq (fork.1.2.2.1.trans htEq.1.2.2.1)
 
