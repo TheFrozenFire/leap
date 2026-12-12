@@ -25,6 +25,37 @@ private structure DepsReads (s : parse.Input) : Prop where
   unpackedNames : s.env.name_map.flat = none
   unpackedDecls : s.env.decls.flat = none
 
+private theorem DepsReads.nameMap {s : parse.Input} (wf : DepsReads s) :
+    ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+  intro fm hf
+  change s.env.name_map.flat = some fm at hf
+  rw [wf.unpackedNames] at hf
+  cases hf
+
+private theorem DepsReads.declMap {s : parse.Input} (wf : DepsReads s) :
+    ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+  intro fm hf
+  change s.env.decls.flat = some fm at hf
+  rw [wf.unpackedDecls] at hf
+  cases hf
+
+private theorem DepsReads.localMap {s : parse.Input} (wf : DepsReads s) :
+    ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+  intro len hlen nonzero
+  exact False.elim (nonzero (Result.ok_injective (hlen.symm.trans wf.empty)))
+
+private theorem DepsReads.closures {s : parse.Input} (wf : DepsReads s) :
+    ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures := by
+  intro current hc
+  rw [wf.idle] at hc
+  cases hc
+
 private theorem DepsReads.congr {s t : parse.Input} (wf : DepsReads s)
     (terms : t.t = s.t) (env : t.env = s.env) (views : t.views = s.views) :
     DepsReads t := by
@@ -127,7 +158,7 @@ private theorem check_dependencies_loop_idle_src {s : parse.Input} {todo : DepsT
     case Const n _ =>
       obtain ⟨first, afterAction, actionRun, run⟩ := MBody.evalWith_bind_ok run
       obtain ⟨res, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.views.Input.get_dependency_idle_src wf.idle wf.unpackedDecls wf.names legal inspect
+      have source := parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal inspect
       rw [source, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ inspect
       replace legal := allReplies_suffix (pre ▸ legal)
@@ -137,8 +168,7 @@ private theorem check_dependencies_loop_idle_src {s : parse.Input} {todo : DepsT
       obtain ⟨_, spellings, actionRun⟩ := bind_lift_ok actionRun
       rw [spellings, bind_ok]
       obtain ⟨res, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.Input.literal_dependencies_idle_src wf.idle wf.empty
-        wf.unpackedNames wf.unpackedDecls wf.names legal inspect
+      have source := parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal inspect
       rw [source, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ inspect
       replace legal := allReplies_suffix (pre ▸ legal)
@@ -146,8 +176,8 @@ private theorem check_dependencies_loop_idle_src {s : parse.Input} {todo : DepsT
     case Str =>
       obtain ⟨first, afterAction, actionRun, run⟩ := MBody.evalWith_bind_ok run
       obtain ⟨⟨res, next⟩, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.Input.string_literal_support_idle_src wf.idle wf.empty wf.terms wf.levels
-        wf.names wf.unpackedNames wf.unpackedDecls legal inspect
+      have source := parse.Input.string_literal_support_src wf.terms.packed wf.terms.extra wf.terms.level_args wf.levels
+        wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal inspect
       have after := string_support_reads wf source
       rw [source, bind_ok]
       simp only [Aeneas.Std.uncurry_apply_pair]
@@ -167,9 +197,9 @@ private theorem check_dependencies_loop_idle_src {s : parse.Input} {todo : DepsT
       erw [update, bind_ok]
       simp only [Aeneas.Std.uncurry_apply_pair]
       obtain ⟨res, mid, inspect, actionRun⟩ := bind_body_ok actionRun
-      have source := parse.views.Input.get_dependency_idle_src
+      have source := parse.views.Input.get_dependency_src
         (s := { s with dependencies := deps, dependency_undo := undo })
-        wf.idle wf.unpackedDecls wf.names legal inspect
+        wf.declMap wf.closures wf.names legal inspect
       rw [source, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ inspect
       replace legal := allReplies_suffix (pre ▸ legal)
@@ -488,15 +518,14 @@ private theorem uninterpreted_loop_src {params : Slice U32} {scope : ScopeMap} {
         obtain ⟨_, spellings, stepRun⟩ := bind_lift_ok stepRun
         rw [spellings, bind_ok]
         obtain ⟨r, mid, lookup, stepRun⟩ := bind_body_ok stepRun
-        rw [parse.Input.literal_dependencies_idle_src wf.idle wf.empty
-          wf.unpackedNames wf.unpackedDecls wf.names legal lookup, bind_ok]
+        rw [parse.Input.literal_dependencies_src wf.nameMap wf.declMap wf.localMap wf.closures wf.names legal lookup, bind_ok]
         obtain ⟨_, pre⟩ := body_prefix _ _ lookup
         replace legal := allReplies_suffix (pre ▸ legal)
         cases r <;> uninterpreted_tail stepRun tailRun wf
       case Str =>
         obtain ⟨⟨r, next⟩, mid, lookup, stepRun⟩ := bind_body_ok stepRun
-        have source := parse.Input.string_literal_support_idle_src wf.idle wf.empty wf.terms wf.levels
-          wf.names wf.unpackedNames wf.unpackedDecls legal lookup
+        have source := parse.Input.string_literal_support_src wf.terms.packed wf.terms.extra wf.terms.level_args wf.levels
+          wf.names wf.nameMap wf.declMap wf.localMap wf.closures legal lookup
         have after := string_support_reads wf source
         rw [source, bind_ok]
         simp only [Aeneas.Std.uncurry_apply_pair]
@@ -513,7 +542,7 @@ private theorem uninterpreted_loop_src {params : Slice U32} {scope : ScopeMap} {
         replace namedRun := (evalWith_dite_neg missing).symm.trans namedRun
         obtain ⟨res, mid, dep, stepRun⟩ := bind_body_ok namedRun
         obtain ⟨checked, midCheck, checkRun, projFinish⟩ := MBody.evalWith_bind_ok stepRun
-        rw [parse.views.Input.get_dependency_idle_src wf.idle wf.unpackedDecls wf.names legal dep, bind_ok]
+        rw [parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal dep, bind_ok]
         obtain ⟨_, pre⟩ := body_prefix _ _ dep
         replace legal := allReplies_suffix (pre ▸ legal)
         cases res with
@@ -561,7 +590,7 @@ private theorem uninterpreted_loop_src {params : Slice U32} {scope : ScopeMap} {
         case' none =>
           uninterpreted_matches
           obtain ⟨res, mid, lookup, choiceRun⟩ := bind_body_ok choiceRun
-          rw [parse.views.Input.get_dependency_idle_src wf.idle wf.unpackedDecls wf.names legal lookup, bind_ok]
+          rw [parse.views.Input.get_dependency_src wf.declMap wf.closures wf.names legal lookup, bind_ok]
           obtain ⟨_, pre⟩ := body_prefix _ _ lookup
           replace legal := allReplies_suffix (pre ▸ legal)
           obtain ⟨checked, midCheck, checkRun, choiceFinish⟩ := MBody.evalWith_bind_ok choiceRun
