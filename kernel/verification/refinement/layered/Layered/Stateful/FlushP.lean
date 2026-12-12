@@ -120,7 +120,8 @@ theorem BodyRun.bind_lift {α β : Type} {b : Body pureSignature α} {f : α →
 node arenas (`TermArenasEq`): what a fork (`terms_fork_leased_phys_frame`), a freeze and a rewind to a checkpoint
 (`terms_rewind_phys_frame`) keep. -/
 def TermsForkEq (t₁ t₂ : term.Terms) : Prop :=
-  TermsCellsEq t₁ t₂ ∧ TermArenasEq t₁.scope t₂.scope
+  TermsCellsEq t₁ t₂ ∧ TermArenasEq t₁.scope t₂.scope ∧
+    t₁.u.map.base.flat = t₂.u.map.base.flat
 
 /-- `BatchActive` with the leased input's node arenas raw-equal to the pre-dispatch input's, as the freeze in
 `dispatch_batch` leaves them; settlement needs it for the two-way `ArenasExtend`. -/
@@ -394,7 +395,7 @@ theorem check_job_phys_frameP
     (hjobVal : ∀ v, job.value = some v → v.val < termLen t.scope)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.check_job t ev st job) q = .ok (t', st', r)) :
-    TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧
+    TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧ TermsBackingKept t t' ∧
     StorePhysOK st' t'.scope ev.names ∧ CheckedStoreOK t' ev job.context st' ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
@@ -440,7 +441,7 @@ private theorem TermsForkEq.trans {a b c : term.Terms}
   ⟨⟨fun i x hh => h'.1.1 i x (h.1.1 i x hh),
     fun i x hh => h.1.2.1 i x (h'.1.2.1 i x hh),
     h.1.2.2.1.trans h'.1.2.2.1, h.1.2.2.2.trans h'.1.2.2.2⟩,
-    h.2.trans h'.2⟩
+    h.2.1.trans h'.2.1, h.2.2.trans h'.2.2⟩
 
 private theorem termsIn_at_fork {t a : term.Terms} {st : nbe.Store}
     (h : StoreTermsIn st t.scope) (hfork : TermsForkEq t a) : StoreTermsIn st a.scope :=
@@ -458,17 +459,17 @@ private theorem storePhys_at_fork {t a : term.Terms} {st : nbe.Store}
 
 
 private theorem TermsForkEq.refl (t : term.Terms) : TermsForkEq t t :=
-  ⟨⟨fun _ _ h => h, fun _ _ h => h, rfl, rfl⟩, TermArenasEq.refl _⟩
+  ⟨⟨fun _ _ h => h, fun _ _ h => h, rfl, rfl⟩, TermArenasEq.refl _, rfl⟩
 
 private theorem TermsForkEq.reverse_prefix {a b : term.Terms}
     (h : TermsForkEq a b) : TermsPrefix b a := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [h.2.packed]
-  · rw [h.2.extra]
-  · rw [h.2.level_args]
-  · rw [h.2.wide_masks]
-  · rw [h.2.nats]
-  · rw [h.2.strs]
+  · rw [h.2.1.packed]
+  · rw [h.2.1.extra]
+  · rw [h.2.1.level_args]
+  · rw [h.2.1.wide_masks]
+  · rw [h.2.1.nats]
+  · rw [h.2.1.strs]
   · rw [h.1.2.2.2]
 
 private theorem index_slice {α : Type} {s : Slice α} {i : Usize} {x : α}
@@ -1183,16 +1184,19 @@ private theorem queued_context_names_in {s : parse.Input} {k : Model.K} {g : Rep
   obtain ⟨_, _, atName, _⟩ := (resolved text spelling n).mp h
   exact valid.env.namesWF.some_lt atName
 
-private theorem forkTerms_cells {t child : term.Terms}
+private theorem forkTerms_cells {t child owner : term.Terms} {lease : term.TermsLease}
     (ht : TermsPhysOK t) (hc : TermsPhysOK child)
-    (same : TermArenasEq child.scope t.scope) (levels : arenaVals child.u.levels = arenaVals t.u.levels) :
+    (same : TermArenasEq child.scope t.scope) (levels : arenaVals child.u.levels = arenaVals t.u.levels)
+    (fork : term.Terms.fork_leased t = .ok ((child, lease), owner)) :
     TermsForkEq child t := by
   have fromChild := same.extends hc.store.terms.store ht.store.terms.store
   have toChild := same.symm.extends ht.store.terms.store hc.store.terms.store
   have childLength : termLen child.scope = termLen t.scope := by
     change arenaLen child.scope.packed = arenaLen t.scope.packed
     rw [← arenaVals_length hc.store.terms.store.packed, ← arenaVals_length ht.store.terms.store.packed, same.packed]
-  exact ⟨⟨fromChild.cells, toChild.cells, childLength, levels⟩, same⟩
+  exact ⟨⟨fromChild.cells, toChild.cells, childLength, levels⟩, same,
+    congrArg (fun base : alloc.sync.Arc (storage.Map level_ast.Univ U32) => base.flat)
+      (terms_fork_leased_child_map_base fork)⟩
 
 
 private theorem retireArena_fields {α : Type} {a a' : verified_arena.Arena α}
@@ -1369,7 +1373,9 @@ theorem recheck_phys_frameP
     | @catchOk _ _ _ result progress qr _ _ caught caughtRun =>
       obtain ⟨childPhys, childNames, sameNodes, sameLevels, _, _, _, _, _, _⟩ :=
         terms_fork_leased_phys_frame act.termsPhys act.termNames act.freeTailEmpty fork
-      have childFork := (forkTerms_cells act.termsPhys childPhys sameNodes sameLevels).trans ⟨act.termsEq, hact.2⟩
+      have mapFlat := act.unpacked.2.2.2.2.2.2.2.2.1.trans core.unpacked.2.2.2.2.2.2.2.2.1.symm
+      have childFork := (forkTerms_cells act.termsPhys childPhys sameNodes sameLevels fork).trans
+        ⟨act.termsEq, hact.2, mapFlat⟩
       have envLen : arenaLen batch.env.names = arenaLen s₀.env.names := by
         rw [← arenaVals_length act.batchEnvKeys.tables.1, ← arenaVals_length core.keys.tables.1,
           act.batchEnvSnap.2.2.1]
@@ -2102,9 +2108,10 @@ private theorem releasedBatch_phys {s₀ s out : parse.Input} {k : Model.K}
   have physical : TermsPhysOK out.t := termsEq.symm ▸ act.termsPhys
   have fork : TermsForkEq out.t s₀.t := by
     rw [termsEq]
-    exact ⟨act.termsEq, active.2⟩
+    exact ⟨act.termsEq, active.2,
+      act.unpacked.2.2.2.2.2.2.2.2.1.trans prePhys.core.unpacked.2.2.2.2.2.2.2.2.1.symm⟩
   have forkBack : TermsForkEq s₀.t out.t :=
-    ⟨⟨fork.1.2.1, fork.1.1, fork.1.2.2.1.symm, fork.1.2.2.2.symm⟩, fork.2.symm⟩
+    ⟨⟨fork.1.2.1, fork.1.1, fork.1.2.2.1.symm, fork.1.2.2.2.symm⟩, fork.2.1.symm, fork.2.2.symm⟩
   have namesVals : arenaVals out.env.names = arenaVals s₀.env.names := envValues.1.trans act.namesEq.1
   have keyVals : arenaVals out.env.name_keys = arenaVals s₀.env.name_keys := envValues.2.trans act.namesEq.2
   have cellsN := arenaCell_agree prePhys.core.keys.tables.1 keys.tables.1 namesVals
@@ -2112,12 +2119,12 @@ private theorem releasedBatch_phys {s₀ s out : parse.Input} {k : Model.K}
   have cellsL := arenaCell_agree prePhys.core.terms.levels.mem physical.levels.mem fork.1.2.2.2
   have forward : ArenasExtend s₀ out :=
     ⟨fork.reverse_prefix, ⟨by rw [namesVals], by rw [keyVals]⟩,
-      forkBack.2.extends prePhys.core.terms.store.terms.store physical.store.terms.store,
+      forkBack.2.1.extends prePhys.core.terms.store.terms.store physical.store.terms.store,
       fun i v h => by rw [cellsL]; exact h, fun i v h => by rw [cellsN]; exact h,
       fun i v h => by rw [cellsK]; exact h⟩
   have backward : ArenasExtend out s₀ :=
     ⟨forkBack.reverse_prefix, ⟨by rw [namesVals], by rw [keyVals]⟩,
-      fork.2.extends physical.store.terms.store prePhys.core.terms.store.terms.store,
+      fork.2.1.extends physical.store.terms.store prePhys.core.terms.store.terms.store,
       fun i v h => by rw [cellsL] at h; exact h, fun i v h => by rw [cellsN] at h; exact h, fun i v h => by rw [cellsK] at h; exact h⟩
   have nLen := arenaLen_agree act.keys.tables.1 keys.tables.1 envValues.1
   have termNames : TermNamesIn out.t out.env.names := by
