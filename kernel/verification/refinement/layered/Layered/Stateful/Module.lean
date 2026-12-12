@@ -1467,7 +1467,7 @@ theorem PrefixSafeRowRefs.append_non_former_ctor {es : List Model.Entry} {eNew :
       cases hi
 
 private theorem toClosedDExpr_constNames_mem_mentions :
-    ∀ {t : Model.Term} {e : Model.DExpr Model.SessionHead},
+    ∀ {t : Model.Term} {e : Metalean.DExpr Model.SessionHead},
       Model.OpenTerm.toClosedDExpr t.toOpen = some e →
       ∀ n ∈ Model.DExpr.constNames e, n ∈ t.mentions
   | .bound _, _, h, n, hn => by
@@ -1558,11 +1558,21 @@ theorem RepM.safeRowRefs_logical {s : parse.Input} {k : Model.KM} {g : RepGhost}
       | false => exact (hUnch ⟨e₀, he₀, hc⟩).elim
     have hlt : i < k.toK.entries.length := (List.getElem?_eq_some_iff.mp hi).1
     have hInvPref : Model.Inv { entries := k.toK.entries.take (i + 1), marks := [], failed := false } :=
-      Model.inv_take_marks hinv.base (Nat.succ_le_of_lt hlt) false ⟨List.Pairwise.nil, fun _ h => by cases h⟩
+      Model.inv_take_marks hinv.base (Nat.succ_le_of_lt hlt) false List.Pairwise.nil (fun _ h => by cases h)
     obtain ⟨P, hP⟩ := Model.sound_of_inv hInvPref
     have hcpEq : Model.checkedPrefix (k.toK.entries.take (i + 1)) = k.toK.entries.take (i + 1) := by
       unfold Model.checkedPrefix
-      exact List.takeWhile_eq_self_iff.mpr hAllCh
+      have htw : ∀ (xs : List Model.Entry), (∀ e₀ ∈ xs, e₀.checked = true) →
+          xs.takeWhile (·.checked) = xs := by
+        intro xs
+        induction xs with
+        | nil => intro _; rfl
+        | cons x tl ih =>
+          intro hxs
+          have hx : x.checked = true := hxs x List.mem_cons_self
+          simp only [List.takeWhile_cons, hx, ↓reduceIte]
+          exact congrArg (x :: ·) (ih fun y hy => hxs y (List.mem_cons_of_mem _ hy))
+      exact htw _ hAllCh
     rw [hcpEq] at hP
     have hclosed := Model.rowRefsClosed_of_pred P hP hInvPref.rows
     have heInPref : e ∈ k.toK.entries.take (i + 1) := by
@@ -2455,7 +2465,7 @@ theorem repViews_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inpu
         U32.Insts.Leap_kernelStorageStableHash init.env.decls = .ok 0#usize from
         MapEmpty.len declsEmpty, viewsIdle.ownerLen]
     simp
-  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro idx
     refine ⟨none, ?_, ?_⟩
     · have hraw : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
@@ -2760,7 +2770,7 @@ theorem new_sim {threads : NonZeroUsize} {s : parse.Input}
     initLiveEnv he hnt (initEnvMaps he).1
   exact ⟨⟨notFailed, rfl⟩, repPacked_new false hcall, shape, live, repViews_new false hcall,
     repMarksM_new false hcall, repCaches_new false hcall, repJobs_new false hcall,
-    fun _ _ h => by cases h, PrefixSafeRowRefs.nil⟩
+    (fun _ _ h => by cases h), PrefixSafeRowRefs.nil⟩
 
 /-- `Input::new_root` establishes `RepM` at `KM.init true` with empty ghost marks. -/
 theorem new_root_sim {threads : NonZeroUsize} {s : parse.Input}
@@ -2778,7 +2788,7 @@ theorem new_root_sim {threads : NonZeroUsize} {s : parse.Input}
     initLiveEnv he hnt (initEnvMaps he).1
   exact ⟨⟨notFailed, rfl⟩, repPacked_new true hnew, shape, live, repViews_new true hnew,
     repMarksM_new true hnew, repCaches_new true hnew, repJobs_new true hnew,
-    fun _ _ absent => by cases absent, PrefixSafeRowRefs.nil⟩
+    (fun _ _ absent => by cases absent), PrefixSafeRowRefs.nil⟩
 end
 
 namespace NameNativeModuleProof
@@ -9246,10 +9256,13 @@ theorem enter_module_view_ok_repM
               have hr' : ∃ r' ∈ k.toK.entries[idx].rows, r'.name = sig.name ∧ r'.partialFlag = false := by
                 rcases hdecl with ⟨v, hdec⟩ | ⟨v, u, hdec⟩
                 · rw [hdec] at hrowsE
-                  exact ⟨_, by rw [hrowsE.2.2.2]; simp, rfl, rfl⟩
+                  exact ⟨⟨sig.name, sig.params, sig.type, .opaque, false, false⟩,
+                    by rw [hrowsE.2.2.2]; exact List.mem_singleton_self _, rfl, rfl⟩
                 · cases u <;> rw [hdec] at hrowsE
-                  · exact ⟨_, by rw [hrowsE.2.2.2]; simp, rfl, rfl⟩
-                  · exact ⟨_, by rw [hrowsE.2.2.2.2]; simp, rfl, rfl⟩
+                  · exact ⟨⟨sig.name, sig.params, sig.type, .opaque, false, false⟩,
+                      by rw [hrowsE.2.2.2]; exact List.mem_singleton_self _, rfl, rfl⟩
+                  · exact ⟨⟨sig.name, sig.params, sig.type, .opaque, true, false⟩,
+                      by rw [hrowsE.2.2.2.2]; exact List.mem_singleton_self _, rfl, rfl⟩
               obtain ⟨r', hr'In, hr'Nm, hr'Par⟩ := hr'
               obtain ⟨r, hrEff, hdenR⟩ := hrep.views.effectiveBackward d.«name» d hgrD
               have hrAll : r ∈ Model.allRows k.toK.entries := by
@@ -9265,10 +9278,10 @@ theorem enter_module_view_ok_repM
               rw [hpartD, hrEq, hr'Par] at hpar
               cases hpar
             cases idv with
-            | Inductive .. =>
+            | Inductive _ _ _ _ _ _ _ _ =>
               obtain ⟨_, _, _, _, _, hkind, _⟩ := hid
               rw [hkind] at hplain; cases hplain
-            | Constructor .. =>
+            | Constructor _ _ _ _ =>
               rw [hid.1] at hplain; cases hplain
             | Theorem _ =>
               obtain ⟨e, he, sig, v, hdec, hsig⟩ := hid
@@ -9912,7 +9925,7 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
             obtain ⟨o0, ho0, hbind⟩ := hrep.views.nativesByIdx modIdx
             have hoEq : o0 = oNat := Result.ok_injective (ho0.symm.trans hoNat)
             subst hoEq
-            cases oNat with
+            cases o0 with
             | none => rw [hnat] at hbind; cases hbind
             | some rawNat =>
               simp only [Option.bind_some] at hbind
@@ -47087,7 +47100,7 @@ private theorem BootstrapNativeInv.register {k : Model.KM} {s out : parse.Input}
         exact (rawEq (Layered.Sim.strToUTF8?_inj (same ▸ htext) parsed)).elim
       · exact ⟨before, h⟩
   · obtain ⟨_, _, _, wroteIdx, _⟩ := bootstrapNativeCalls registered
-    exact (map_insert_flat wroteIdx).trans prior.indicesFlat
+    exact (Layered.Check.map_insert_flat wroteIdx).trans prior.indicesFlat
 
 private theorem BootstrapNativeInv.to_rep {k : Model.KM} {s : parse.Input} {keys : List U32} {root : Bool}
     (prior : BootstrapNativeInv k s keys) (inv : Model.KM.Inv k)
