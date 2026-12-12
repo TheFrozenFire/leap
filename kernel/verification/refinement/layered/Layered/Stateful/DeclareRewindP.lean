@@ -459,7 +459,7 @@ theorem scope_backend.Storage.rewind_hints_unpacked_src
 theorem scope_backend.Storage.rewind_unpacked_src
     {s : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint} {out : Bool × scope_backend.Storage}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF s) (_baseLen : s.base_len = 0#usize) (hints : HintBasesUnpacked s.hints)
+    (wf : TermStoreWF s) (hints : HintBasesUnpacked s.hints)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.rewind s cp).eval
       (Twin.Body.Kernel.scope_backend.Storage.rewind s cp).entry q = Result.ok (out, rest)) :
