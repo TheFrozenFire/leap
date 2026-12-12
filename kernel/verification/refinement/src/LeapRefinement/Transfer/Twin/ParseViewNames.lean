@@ -953,7 +953,7 @@ theorem parse.views.Input.view_declaration_name_src {self : parse.Input} {n : U3
         · rw [dite_eq_left present] at visibleRun
           rw [ite_eq_left present]
           obtain ⟨b, _, seenRun, visibleRun⟩ := body_bind_ok visibleRun
-          have seenEq := parse.views.ModuleViews.visible_src hclosure legalTaken seenRun
+          have seenEq := parse.views.ModuleViews.visible_src (fun _ _ => hclosure) legalTaken seenRun
           rw [seenEq, bind_ok]
           exact (body_lift_ok visibleRun).1
         · rw [dite_eq_right present] at visibleRun

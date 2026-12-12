@@ -1,7 +1,7 @@
 import Layered.Check.UniverseScopeFrame
 import Layered.Check.Unwind
 import LeapRefinement.Transfer.Twin.DeclarationM4
-import LeapRefinement.Transfer.Twin.ProjectionReplay
+import LeapRefinement.Transfer.Twin.ReadOnlyLoopReplay
 import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 import LeapRefinement.Transfer.Twin.ScopeBackend
 
@@ -122,256 +122,6 @@ theorem parse.Input.params_within_fast_of_loop_src
     exact (body_lift_ok run).1
   · rw [ite_eq_right polymorphic]
     exact (body_lift_ok ((body_dite_neg polymorphic).symm.trans run)).1
-
-private abbrev Seen := std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
-private abbrev Todo := alloc.vec.Vec U32
-
-private abbrev ParamsConstSrc (o : Option InputId) :=
-  ∀ {s : scope_backend.Storage} {t : term.Terms} {ps : Slice U32} {e : U32}
-    {out : Bool} {q rest : Cursor pureSignature},
-    TermStoreWF s → ArenaWF t.u.levels → AllReplies (LegalReply pureSessionProgram.closures o) q →
-    (Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args.i1914011973.LeapRefinement.Host.Twin.Bodies.L005_1
-      s e (t, ps)).eval
-      (Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args.i1914011973.LeapRefinement.Host.Twin.Bodies.L005_1
-        s e (t, ps)).entry q = Result.ok (out, rest) →
-    scope_backend.Storage.with_const_universe_args
-      inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool s e (t, ps) = Result.ok out
-
-private abbrev ParamsCheck := inductive.params_within.closure.closure
-private abbrev ParamIter := core.slice.iter.Iter U32
-
-private theorem params_check_src {t : term.Terms} {params : Slice U32} {u : U32}
-    {out : Bool × ParamsCheck} {o : Option InputId} {q rest : Cursor pureSignature}
-    (levels : ArenaWF t.u.levels) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut (t, params) u).eval
-      (Twin.Body.Kernel.inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut (t, params) u).entry q =
-        Result.ok (out, rest)) :
-    inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut (t, params) u =
-      Result.ok out ∧ out.2 = (t, params) := by
-  erw [Twin.Body.Kernel.inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut.eq_body] at run
-  erw [inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut.eq_def]
-  obtain ⟨_, _, allowed, run⟩ := body_bind_ok run
-  change (Aeneas.Std.bind (t.u.level_allowed u params) _) = _ ∧ _
-  erw [term.Universes.level_allowed_src levels legal allowed, bind_ok]
-  have finish := (body_lift_ok run).1
-  cases Result.ok_injective finish
-  exact ⟨rfl, rfl⟩
-
-private noncomputable abbrev ParamsAny (it : ParamIter) (c : ParamsCheck) :=
-  StdModel.any (core.iter.traits.iterator.IteratorSliceIter U32)
-    inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool it c
-
-set_option maxHeartbeats 1200000 in
-private theorem params_any_src {c : ParamsCheck} {it : ParamIter}
-    {out : Bool × ParamIter} {o : Option InputId} {q rest : Cursor pureSignature}
-    (levels : ArenaWF c.1.u.levels) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.StdModel.any.i1532174455.LeapRefinement.Host.Twin.Bodies.L004_1 it c).eval
-      (Twin.Body.StdModel.any.i1532174455.LeapRefinement.Host.Twin.Bodies.L004_1 it c).entry q = Result.ok (out, rest)) :
-    ParamsAny it c = Result.ok out := by
-  erw [Twin.Body.StdModel.any.i1532174455.LeapRefinement.Host.Twin.Bodies.L004_1.eq_body] at run
-  let spec (_ : Unit) (p : ParamIter × ParamsCheck)
-      (q : Cursor pureSignature) (out : Bool × ParamIter) (_ : Cursor pureSignature) :=
-    ArenaWF p.2.1.u.levels → AllReplies (LegalReply pureSessionProgram.closures o) q →
-      ParamsAny p.1 p.2 = Result.ok out
-  refine Body.mutual_spec (spec := spec) _ ?_ () (it, c) q out rest run levels legal
-  intro _ ⟨it, t, params⟩ cc ih cursor out tail run levels legal
-  unfold ParamsAny
-  erw [StdModel.any.eq_def]
-  obtain ⟨⟨entry, it'⟩, next, run⟩ := bind_lift_ok run
-  erw [next, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  cases entry with
-  | none => exact (MBody.evalWith_lift_ok run).1
-  | some u =>
-    dsimp only at run ⊢
-    obtain ⟨⟨rejected, c'⟩, _, check, run⟩ := bind_body_ok run
-    obtain ⟨checkEq, rfl⟩ := params_check_src levels legal check
-    erw [checkEq, bind_ok]
-    change (if rejected = true then Result.ok (true, it') else ParamsAny it' (t, params)) = _
-    by_cases bad : rejected = true
-    · rw [ite_eq_left bad]
-      exact (MBody.evalWith_lift_ok ((evalWith_dite_pos bad).symm.trans run)).1
-    · rw [ite_eq_right bad]
-      obtain ⟨_, pre⟩ := body_prefix _ _ check
-      exact ih () (it', t, params) _ _ _ (MBody.evalWith_call_ok ((evalWith_dite_neg bad).symm.trans run))
-        levels (allReplies_suffix (pre ▸ legal))
-
-private theorem params_once_src {c : inductive.params_within.closure} {us : Slice U32}
-    {out : Bool} {o : Option InputId} {q rest : Cursor pureSignature}
-    (levels : ArenaWF c.1.u.levels) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c us).eval
-      (Twin.Body.Kernel.inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c us).entry q =
-        Result.ok (out, rest)) :
-    inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once c us =
-      Result.ok out := by
-  erw [Twin.Body.Kernel.inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once.eq_body] at run
-  erw [inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once.eq_def]
-  rcases c with ⟨t, ps⟩
-  dsimp only at run ⊢
-  obtain ⟨it, iter, run⟩ := body_bind_lift_ok run
-  change (Aeneas.Std.bind (core.slice.Slice.iter us) _) = _
-  erw [iter, bind_ok]
-  obtain ⟨_, _, scan, run⟩ := body_bind_ok run
-  change (Aeneas.Std.bind (ParamsAny it (t, ps)) _) = _
-  erw [params_any_src levels legal scan, bind_ok]
-  exact (body_lift_ok run).1
-
-private theorem params_const_src {o : Option InputId} : ParamsConstSrc o := by
-  intro s t ps e out q rest wf levels legal run
-  erw [Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args.i1914011973.LeapRefinement.Host.Twin.Bodies.L005_1.eq_body] at run
-  erw [scope_backend.Storage.with_const_universe_args.eq_def]
-  obtain ⟨_, cast, run⟩ := body_bind_lift_ok run
-  erw [cast, bind_ok]
-  obtain ⟨_, _, read, run⟩ := body_bind_ok run
-  erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ read
-  replace legal := allReplies_suffix (pre ▸ legal)
-  erw [Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args_from_packed.i3651017524.LeapRefinement.Host.Twin.Bodies.L005_1.eq_body] at run
-  erw [scope_backend.Storage.with_const_universe_args_from_packed.eq_def]
-  obtain ⟨tag, decode, run⟩ := body_bind_lift_ok run
-  erw [decode, bind_ok]
-  cases tag <;> dsimp only at run ⊢
-  case' Pooled =>
-    obtain ⟨_, _, read, run⟩ := body_bind_ok run
-    erw [scope_backend.Storage.level_args_at_src wf.level_args legal read, bind_ok]
-    obtain ⟨_, pre⟩ := body_prefix _ _ read
-    replace legal := allReplies_suffix (pre ▸ legal)
-  all_goals
-    obtain ⟨_, slice, run⟩ := body_bind_lift_ok run
-    erw [slice, bind_ok]
-    exact params_once_src levels legal run
-
-set_option hygiene false in
-local macro "params_tail" : tactic => `(tactic| (
-  obtain ⟨stepEq, rfl⟩ := MBody.evalWith_lift_ok stepRun
-  first
-  | (have e : Result.ok _ = Result.ok branch := stepEq
-     change Aeneas.Std.bind (Result.ok _) _ = _
-     rw [e, bind_ok])
-  | erw [stepEq, bind_ok]
-  obtain ⟨action, finish, tailRun⟩ := bind_lift_ok tailRun
-  first
-  | (have e : Result.ok _ = Result.ok action := finish
-     change Aeneas.Std.bind (Result.ok _) _ = _
-     rw [e, bind_ok])
-  | erw [finish, bind_ok]
-  cases action with
-  | inl triple =>
-    obtain ⟨terms, todo', seen'⟩ := triple
-    have e : terms = t := by
-      unwind stepEq
-      all_goals
-        cases Result.ok_injective stepEq
-        first
-        | (cases Result.ok_injective finish <;> rfl)
-        | (unwind finish; all_goals (cases Result.ok_injective finish <;> rfl))
-    subst terms
-    exact ih () (ps, todo', t, seen') _ _ _ (MBody.evalWith_call_ok tailRun) wf levels legal
-  | inr b =>
-    exact (MBody.evalWith_lift_ok tailRun).1
-))
-
-set_option maxHeartbeats 2500000 in
-private theorem params_within_loop_src {ps : Slice U32} {t : term.Terms}
-    {todo : Todo} {seen : Seen} {out : Bool} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.inductive.params_within_loop ps todo t seen).eval
-      (Twin.Body.Kernel.inductive.params_within_loop ps todo t seen).entry q = Result.ok (out, rest)) :
-    inductive.params_within_loop ps todo t seen = Result.ok out := by
-  erw [Twin.Body.Kernel.inductive.params_within_loop.eq_body] at run
-  let spec (_ : Unit) (p : Slice U32 × Todo × term.Terms × Seen)
-      (q : Cursor pureSignature) (out : Bool) (_ : Cursor pureSignature) :=
-    let (ps, todo, t, seen) := p
-    TermStoreWF t.scope → ArenaWF t.u.levels → AllReplies (LegalReply pureSessionProgram.closures o) q →
-      inductive.params_within_loop ps todo t seen = Result.ok out
-  refine Body.mutual_spec (spec := spec) _ ?_ () (ps, todo, t, seen) q out rest run wf levels legal
-  intro _ ⟨ps, todo, t, seen⟩ cc ih cursor out tail run wf levels legal
-  erw [inductive.params_within_loop.eq_def]
-  obtain ⟨⟨entry, todo⟩, pop, run⟩ := bind_lift_ok run
-  erw [pop, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  cases entry with
-  | none => exact (MBody.evalWith_lift_ok run).1
-  | some e =>
-    dsimp only at run ⊢
-    obtain ⟨store, derefRun, run⟩ := bind_lift_ok run
-    have eq : store = t.scope := (Result.ok_injective derefRun).symm
-    subst store
-    erw [derefRun, bind_ok]
-    obtain ⟨poly, _, inspect, run⟩ := bind_body_ok run
-    erw [scope_backend.Storage.polymorphic_at_src wf.packed legal inspect, bind_ok]
-    obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-    replace legal := allReplies_suffix (pre ▸ legal)
-    by_cases polymorphic : poly = true
-    · rw [ite_eq_left polymorphic]
-      replace run := (evalWith_dite_pos polymorphic).symm.trans run
-      obtain ⟨⟨fresh, seen'⟩, inserted, run⟩ := bind_lift_ok run
-      erw [inserted, bind_ok]
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      by_cases isFresh : fresh = true
-      · rw [ite_eq_left isFresh]
-        replace run := (evalWith_dite_pos isFresh).symm.trans run
-        obtain ⟨store, derefRun, run⟩ := bind_lift_ok run
-        have eq : store = t.scope := (Result.ok_injective derefRun).symm
-        subst store
-        simp only [bind_ok]
-        obtain ⟨node, _, view, run⟩ := bind_body_ok run
-        erw [scope_backend.Storage.view_node_src wf.packed wf.extra legal view, bind_ok]
-        obtain ⟨_, pre⟩ := body_prefix _ _ view
-        replace legal := allReplies_suffix (pre ▸ legal)
-        cases node
-        all_goals dsimp only at run ⊢
-        all_goals obtain ⟨branch, _, stepRun, tailRun⟩ := MBody.evalWith_bind_ok run
-        case «Sort» l =>
-          obtain ⟨allowed, _, check, stepRun⟩ := bind_body_ok stepRun
-          rw [term.Universes.level_allowed_src levels legal check, bind_ok]
-          obtain ⟨_, pre⟩ := body_prefix _ _ check
-          replace legal := allReplies_suffix (pre ▸ legal)
-          cases allowed
-          all_goals params_tail
-        case Const n empty _ =>
-          by_cases isEmpty : empty = true
-          · rw [ite_eq_left isEmpty]
-            replace stepRun := (evalWith_dite_pos isEmpty).symm.trans stepRun
-            params_tail
-          · rw [ite_eq_right isEmpty]
-            replace stepRun := (evalWith_dite_neg isEmpty).symm.trans stepRun
-            obtain ⟨store, derefRun, stepRun⟩ := bind_lift_ok stepRun
-            have eq : store = t.scope := (Result.ok_injective derefRun).symm
-            subst store
-            change (Aeneas.Std.bind (Aeneas.Std.bind
-              (scope_backend.Storage.with_const_universe_args
-                inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool
-                t.scope e (t, ps)) _) _) = _
-            obtain ⟨bad, _, inspect, stepRun⟩ := bind_body_ok stepRun
-            erw [params_const_src wf levels legal inspect, bind_ok]
-            obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-            replace legal := allReplies_suffix (pre ▸ legal)
-            params_tail
-        all_goals params_tail
-      · rw [ite_eq_right isFresh]
-        exact ih () (ps, todo, t, seen') _ _ _
-          (MBody.evalWith_call_ok ((evalWith_dite_neg isFresh).symm.trans run)) wf levels legal
-    · rw [ite_eq_right polymorphic]
-      exact ih () (ps, todo, t, seen) _ _ _
-        (MBody.evalWith_call_ok ((evalWith_dite_neg polymorphic).symm.trans run)) wf levels legal
-
-/-- Replay the structural parameter check used when the mask cache cannot encode all parameters. -/
-theorem inductive.params_within_src {t : term.Terms} {e : U32} {ps : Slice U32}
-    {out : Bool} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF t.scope) (levels : ArenaWF t.u.levels)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.inductive.params_within t e ps).eval
-      (Twin.Body.Kernel.inductive.params_within t e ps).entry q = Result.ok (out, rest)) :
-    inductive.params_within t e ps = Result.ok out := by
-  erw [Twin.Body.Kernel.inductive.params_within.eq_body] at run
-  erw [inductive.params_within.eq_def]
-  obtain ⟨_, slice, run⟩ := body_bind_lift_ok run
-  erw [slice, bind_ok]
-  obtain ⟨_, empty, run⟩ := body_bind_lift_ok run
-  erw [empty, bind_ok]
-  exact params_within_loop_src wf levels legal run
 
 private abbrev FastLoopArgs :=
   parse.Input × U32 × U128 × U16 × Bool × Usize × scope_backend.StorageView × U16 × U16 × U128 × U16 × scope_backend.Storage
@@ -635,7 +385,8 @@ private theorem params_outer_idle_src
         rw [ite_eq_right fits]
         replace work := (evalWith_dite_neg fits).symm.trans work
         obtain ⟨_, _, slow, work⟩ := bind_body_ok work
-        rw [inductive.params_within_src wf levels legal slow, bind_ok]
+        rw [inductive.params_within_src wf.packed.base wf.extra.base
+          wf.level_args.base levels.base legal slow, bind_ok]
         obtain ⟨_, pre⟩ := body_prefix _ _ slow
         replace legal := allReplies_suffix (pre ▸ legal)
     all_goals
@@ -719,8 +470,9 @@ private theorem params_outer_idle_src
               obtain ⟨_, _, slow, scan⟩ := bind_body_ok scan
               have sameTerms : scanned.t = s.t :=
                 Layered.Check.params_within_fast_scan_terms replay
-              have sourceSlow := inductive.params_within_src (sameTerms.symm ▸ wf)
-                (sameTerms.symm ▸ levels) legal slow
+              have sourceSlow := inductive.params_within_src
+                (sameTerms.symm ▸ wf.packed.base) (sameTerms.symm ▸ wf.extra.base)
+                (sameTerms.symm ▸ wf.level_args.base) (sameTerms.symm ▸ levels.base) legal slow
               refine (bind_nested4_ok sourceSlow).trans ?_
               obtain ⟨answer, rfl⟩ := MBody.evalWith_lift_ok scan
               refine (bind_nested3_ok answer).trans ?_
@@ -767,7 +519,8 @@ private theorem params_outer_idle_src
     | none =>
       dsimp only at work ⊢
       obtain ⟨_, _, slow, work⟩ := bind_body_ok work
-      rw [inductive.params_within_src (sameTerms.symm ▸ wf) (sameTerms.symm ▸ levels) legal slow, bind_ok]
+      rw [inductive.params_within_src (sameTerms.symm ▸ wf.packed.base) (sameTerms.symm ▸ wf.extra.base)
+        (sameTerms.symm ▸ wf.level_args.base) (sameTerms.symm ▸ levels.base) legal slow, bind_ok]
       obtain ⟨phaseEq, rfl⟩ := MBody.evalWith_lift_ok work
       refine (bind_ok_of phaseEq).trans ?_
       cases Result.ok_injective phaseEq
