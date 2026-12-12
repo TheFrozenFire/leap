@@ -797,7 +797,7 @@ private theorem scope_intern_replay {s : scope_backend.Storage} {shape : scope_s
   have source := scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern_src
     pre.1 pre.2.2 legal run
   obtain ⟨index, next⟩ := out
-  obtain ⟨packed, keep⟩ := storage_intern_hint_backing source
+  obtain ⟨packed, keep⟩ := Layered.Check.HintUnpacked.storage_intern_hint_backing source
   exact ⟨source, scope_intern_storeWF pre.1 source, packed.trans pre.2.1, keep pre.2.2⟩
 
 private theorem scope_save_abstract_replay {s s' : scope_backend.Storage} {e target depth x : U32}

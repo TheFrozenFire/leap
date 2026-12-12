@@ -25,7 +25,7 @@ private theorem arc_exclusive_mut_eq {T : Type} {a : alloc.sync.Arc T} {t : T} {
   exact ⟨rfl, fun _ => rfl⟩
 
 /-- Inserting into an interner keeps its leases and whether its base map is mapped. -/
-private theorem interner_insert_backing {K V : Type} {hH : core.hash.Hash K} {hE : core.cmp.Eq K}
+theorem interner_insert_backing {K V : Type} {hH : core.hash.Hash K} {hE : core.cmp.Eq K}
     {hS : storage.StableHash K} {hC : core.clone.Clone K} {P : storage.PageRecord (K × V)}
     {m m' : verified_interner.Interner K V} {k : K} {v : V}
     (h : verified_interner.Interner.insert hH hE hS hC P m k v = Result.ok m') :
@@ -61,7 +61,7 @@ private theorem interner_insert_backing {K V : Type} {hH : core.hash.Hash K} {hE
       exact ⟨rfl, rfl⟩
 
 /-- The parts of an expression storage kept by node pushes and interning. -/
-private def scopeKey (s : scope_backend.Storage) :=
+def scopeKey (s : scope_backend.Storage) :=
   ((s.packed.leases, s.packed.base), (s.extra.leases, s.extra.base),
     (s.level_args.leases, s.level_args.base), (s.wide_masks.leases, s.wide_masks.base),
     (s.nats.leases, s.nats.base), (s.strs.leases, s.strs.base),
@@ -77,7 +77,7 @@ macro "key_close " h:ident : tactic => `(tactic| (
   cases Result.ok_injective $h:ident
   (simp only [scopeKey, Prod.mk.injEq] at *) <;> simp only [*, and_self]))
 
-private theorem termHints_insert_key {th th' : scope_backend.TermHints} {tag id : U32}
+theorem termHints_insert_key {th th' : scope_backend.TermHints} {tag id : U32}
     (h : scope_backend.TermHints.insert th tag id = Result.ok th') :
     (th'.heads.leases = th.heads.leases ∧ th'.heads.base.flat.isNone = th.heads.base.flat.isNone) ∧
       (th'.previous.leases = th.previous.leases ∧ th'.previous.base.flat.isNone = th.previous.base.flat.isNone) ∧
@@ -99,7 +99,7 @@ theorem termHints_insert_unpacked {th th' : scope_backend.TermHints} {tag id : U
     HintBasesUnpacked th → HintBasesUnpacked th' :=
   HintBasesUnpacked.of_isNone (termHints_insert_key h).1.2 (termHints_insert_key h).2.1.2
 
-private theorem record_free_bound_key {s s' : scope_backend.Storage} {index free : U32}
+theorem record_free_bound_key {s s' : scope_backend.Storage} {index free : U32}
     (h : scope_backend.Storage.record_free_bound s index free = Result.ok s') : scopeKey s' = scopeKey s := by
   unfold scope_backend.Storage.record_free_bound at h
   unwind h
@@ -109,14 +109,14 @@ private theorem record_free_bound_key {s s' : scope_backend.Storage} {index free
        unwind h
        all_goals (cases Result.ok_injective h; rfl))
 
-private theorem storage_free_variable_key {s s' : scope_backend.Storage} {var : U32}
+theorem storage_free_variable_key {s s' : scope_backend.Storage} {var : U32}
     {o : Option U32} (h : scope_backend.Storage.free_variable s var = Result.ok (o, s')) :
     scopeKey s' = scopeKey s := by
   unfold scope_backend.Storage.free_variable at h
   unwind h using [arena_push_backing, record_free_bound_key]
   all_goals key_close h
 
-private theorem pack_and_push_loop_key {mt : scope_backend.Meta} {index : U32}
+theorem pack_and_push_loop_key {mt : scope_backend.Meta} {index : U32}
     {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
     {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
     {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
@@ -144,7 +144,7 @@ private theorem pack_and_push_loop_key {mt : scope_backend.Meta} {index : U32}
     rw [g]
     simp only [scopeKey, hl, hb]
 
-private theorem pack_and_push_loop_key' {s : scope_backend.Storage} {mt : scope_backend.Meta}
+theorem pack_and_push_loop_key' {s : scope_backend.Storage} {mt : scope_backend.Meta}
     {index : U32} {kind : scope_backend.PackedKind} {a b : U32} {pe : Option (Array U32 2#usize)}
     {pnat : Option (alloc.sync.Arc num_bigint.biguint.BigUint)} {pstr : Option (alloc.sync.Arc String)}
     {rng : U16} {u : U32} {pw : Option U64} {us : expr_ast.universe_args.UniverseArgs}
@@ -155,7 +155,7 @@ private theorem pack_and_push_loop_key' {s : scope_backend.Storage} {mt : scope_
 
 set_option maxHeartbeats 4000000 in
 -- Unwinding storage push/node branches for scopeKey preservation.
-private theorem push_binary_inline_key {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+theorem push_binary_inline_key {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
     (h : scope_backend.Storage.push_binary_inline s kind binder a b = Result.ok r) :
     scopeKey r.2 = scopeKey s := by
@@ -165,7 +165,7 @@ private theorem push_binary_inline_key {s : scope_backend.Storage} {kind : scope
 
 set_option maxHeartbeats 4000000 in
 -- Unwinding storage push/node branches for scopeKey preservation.
-private theorem try_push_inline_key {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+theorem try_push_inline_key {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option (Option U32) × scope_backend.Storage}
     (h : scope_backend.Storage.try_push_inline s node leaf = Result.ok r) : scopeKey r.2 = scopeKey s := by
   unfold scope_backend.Storage.try_push_inline at h
@@ -174,21 +174,21 @@ private theorem try_push_inline_key {s : scope_backend.Storage} {node : expr_ast
 
 set_option maxHeartbeats 4000000 in
 -- Unwinding storage push/node branches for scopeKey preservation.
-private theorem pack_and_push_key {s : scope_backend.Storage} {node : expr_ast.Node}
+theorem pack_and_push_key {s : scope_backend.Storage} {node : expr_ast.Node}
     {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
     (h : scope_backend.Storage.pack_and_push s node mt = Result.ok r) : scopeKey r.2 = scopeKey s := by
   unfold scope_backend.Storage.pack_and_push at h
   wind_using h [arena_push_backing, record_free_bound_key, pack_and_push_loop_key', termHints_insert_key]
   all_goals key_close h
 
-private theorem push_node_slow_key {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+theorem push_node_slow_key {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option U32 × scope_backend.Storage}
     (h : scope_backend.Storage.push_node_slow s node leaf = Result.ok r) : scopeKey r.2 = scopeKey s := by
   unfold scope_backend.Storage.push_node_slow at h
   wind_using h [pack_and_push_key]
   all_goals first | exact pack_and_push_key h | key_close h
 
-private theorem scope_key_hints_unpacked {s s' : scope_backend.Storage} (key : scopeKey s' = scopeKey s) :
+theorem scope_key_hints_unpacked {s s' : scope_backend.Storage} (key : scopeKey s' = scopeKey s) :
     HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints := by
   simp only [scopeKey, Prod.mk.injEq] at key
   obtain ⟨-, -, -, -, -, -, -, ⟨-, heads⟩, ⟨-, previous⟩, -, -⟩ := key
@@ -208,7 +208,7 @@ theorem storage_push_node_slow_unpacked {s : scope_backend.Storage} {node : expr
 
 set_option maxHeartbeats 4000000 in
 -- Unwinding storage push/node branches for scopeKey preservation.
-private theorem storage_node_key {s s' : scope_backend.Storage} {nd : expr_ast.Node}
+theorem storage_node_key {s s' : scope_backend.Storage} {nd : expr_ast.Node}
     {leaf useHints : Bool} {o : Option U32}
     (h : scope_backend.Storage.node s nd leaf useHints = Result.ok (o, s')) :
     scopeKey s' = scopeKey s := by
@@ -308,21 +308,21 @@ private theorem intern_binary_loop0_key' {s : scope_backend.Storage} {kind : sco
       Result.ok out) : scopeKey (stepStore out) = scopeKey s :=
   intern_binary_loop0_key s kind binder tw a b len hash tag ib next out h
 
-private theorem intern_bound_key {s : scope_backend.Storage} {i : U32}
+theorem intern_bound_key {s : scope_backend.Storage} {i : U32}
     {r : Option U32 × scope_backend.Storage}
     (h : scope_backend.Storage.intern_bound s i = Result.ok r) : scopeKey r.2 = scopeKey s := by
   unfold scope_backend.Storage.intern_bound at h
   wind_using h []
   all_goals exact intern_bound_loop0_key _ _ _ _ _ _ h
 
-private theorem intern_binary_key {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+theorem intern_binary_key {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {tw : U64} {a b : U32} {r : Option U32 × scope_backend.Storage}
     (h : scope_backend.Storage.intern_binary s kind binder tw a b = Result.ok r) : scopeKey r.2 = scopeKey s := by
   unfold scope_backend.Storage.intern_binary at h
   wind_using h [intern_binary_loop0_key']
   all_goals scope_key_return h
 
-private theorem storage_intern_key {s s' : scope_backend.Storage} {sh : scope_store.Shape}
+theorem storage_intern_key {s s' : scope_backend.Storage} {sh : scope_store.Shape}
     {o : Option U32}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = Result.ok (o, s')) :
     scopeKey s' = scopeKey s := by
