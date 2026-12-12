@@ -415,6 +415,10 @@ Checked against the layout (read): the constructor telescope is syntactic (`Chec
 
 **Name frames on a returning source run.** For `Checker.infer_sort`, thread the name frame through `infer_term`, `level_of_sort` and `export_level`. The `engine_sort_level_names_frame` contract takes `EngineTermsPhysOK en`, `NamesKeyOK rows en.t (NamesKey.of en)`, `EngineNamesCore (NamesKey.of en) en` and a successful outer `sort_level` equation. It preserves the same names key even on an inner refusal. Row 5 replays the body induction for cores that read a limit.
 
+**Literal support through S7.** `BlockInputFrame` allows the string flag and dependency memo to change. To rebuild `RepCaches`, carry `StringPackageOK` alongside `LiteralAdmission` from `BlockFrontOut` through both routes to `block_stage_finish`. The spelling evidence of `LiteralAdmission` alone permits an installed support declaration with a flag set. Use the actual `check_block_literals` run for admission on submitted types, preserve admitted rows and their exact resolutions across the stage frames, and use the dependency walks of `validate_all` on the installed types and recursor right-hand sides. The marked-string implication must hold even when the new block contains no strings.
+
+For `RepRows.strLitSafe`, account for all ten support names of every safe row containing a string, including a generated recursor. The module step additionally needs safe and visible support in the prefix *before* this block for both natural and string literals. `validate_all` runs after installation. Trace a generated literal to supported inputs or prior rows and establish that the required support rows precede the block. This is a separate obligation from §2.9 because the syntax of a literal has no constant or projection edge. [Block validation](../../kernel/src/inductive.rs) · [Worker requirements](stateful-layer-rep.md#4-part-4-pending-jobs)
+
 ### 2.3 Routing
 
 ```lean
@@ -486,7 +490,7 @@ theorem stage_world_agrees (hmid : Mid s stage cur checks) (hhost : Hosts P ν (
     WorldAgreesC (stageWorld cur) g (footprintOf stage) (logicalOf P ν fe stage priv)
 ```
 
-`sp` is the spelled names resolved in the context at entry, fixed before any row of the block is installed.
+For the session block proof, `sp` contains the spellings with logical rows at S0 (§2.9). Fix it before installing any row of the block.
 
 ### 2.6 Unsafe blocks
 
