@@ -55,7 +55,6 @@ def libraryAxioms : Array Name := #[
   `core.slice.Slice.sort_unstable_by,
   `core.slice.Slice.sort_unstable_by_key,
   `core.str.error.Utf8Error.Insts.CoreFmtDebug.fmt,
-  `core.sync.atomic.AtomicBoolAlign1U8.load,
   `core.sync.atomic.AtomicU64Align8U64.fetch_update,
   `core.sync.atomic.private.Align1,
   `core.sync.atomic.private.Align8,
