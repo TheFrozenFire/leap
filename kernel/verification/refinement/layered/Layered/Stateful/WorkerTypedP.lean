@@ -20,22 +20,6 @@ open Leap.Host Leap.Host.PureRun Leap.Statement Leap.EndStatement
 
 namespace Layered.Stateful
 
-private theorem workerBudget_finish_storage {budget : limits.Budget}
-    {r r' : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (call : budget.finish r = .ok r') :
-    r' = r ∨ ∃ e, r' = .Err e ∧ errorStorage e = none := by
-  unfold limits.Budget.finish at call
-  split at call
-  · exact .inl (Result.ok_injective call).symm
-  · obtain ⟨diagnostic, exceeded, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call
-    refine .inr ⟨diagnostic, rfl, ?_⟩
-    unfold limits.exceeded at exceeded
-    split at exceeded <;>
-      unfold error.Diagnostic.resource error.Diagnostic.new at exceeded <;>
-      unwind exceeded <;>
-      (cases Result.ok_injective exceeded; rfl)
-
 private theorem workerEngine_is_level_zero_postP
     {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en out : nbe.Engine} {n : U32}
     {level : Lvl} {b : Bool} {o : Option InputId} {q rest : Cursor pureSignature}
