@@ -145,6 +145,24 @@ theorem import_entry_rows_eq {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASection
   · rw [← List.flatMap_def, ← List.flatMap_def]
     rw [← hflat, List.map_flatMap]
 
+/-- The writer certificate transfers the duplicate-check identities to the imported entries.
+The section's reference bounds include identity-only operands. -/
+theorem import_identities_agree {secOfHash : Digest → Option ASection} {kW kR : KM}
+    {M_W M_R : ModuleArg} {σ : ASection} {ν : Nat → Name} {φ : Renaming}
+    (hW : KM.Inv kW) (hR : KM.Inv kR)
+    (hCertW : ArtifactsCertified secOfHash kW) (hCertR : ArtifactsCertified secOfHash kR)
+    (hSec : SectionOf kW M_W σ) (hRefs : RefsInstalled kR M_R σ)
+    (hφ : ∀ p ∈ correspPairs kW kR M_W σ ν, φ.f p.1 = p.2) :
+    σ.IdentitiesAgree ν (depRowOf kR σ)
+      ((kW.entries.filter (·.owner == some M_W.index)).map (MEntry.renameForImport φ M_R.index)) := by
+  have own i hi := hφ _ (mem_correspPairs_own (kR := kR) hSec (i := i) hi)
+  refine hSec.identities_agree.rename φ (fun _ => rfl) own
+    (fun i used => own i (hSec.2.1.1 i used)) ?_
+  refine deps_transport hW hR hCertW hCertR hSec.1 hRefs φ hφ hSec.2.1 ?_
+  refine closure_ref_mem hW (seeds := M_W.imports.map Prod.fst) (fun x hx => hx) (fun p hp => ?_)
+  obtain ⟨idx, art, h1, h2, h3, _⟩ := hSec.1.2.2.2.2.2 p hp
+  exact ⟨idx, art, h1, h2, h3⟩
+
 /-- `Realized` transfers from `new_R` to `new := ownEntriesW.map (MEntry.renameForImport φ M_R.index)`
 because every entry of `new` has the same `rows` as `new_R` and satisfies
 `checked = true ∧ owner = some M_R.index ∧ imported = true`.

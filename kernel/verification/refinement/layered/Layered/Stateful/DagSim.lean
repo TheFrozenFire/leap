@@ -3707,6 +3707,7 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
       QuotEqNameM6 k' ∧
       Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
       ArenasExtend s s' ∧
+      g'.marks = g.marks.map EnterViewProof.clearMarkDeps ∧
       RepM s' k' g' ctr := by
   sorry
 
@@ -4181,6 +4182,7 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
     {kAt : Nat → Nat → InputId → Model.KM}
     {k i : Nat} {tr : TranscriptM6} {ev : EventM6}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
+    (laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ev)
     (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre ev post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
@@ -4226,6 +4228,7 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
     {kAt : Nat → Nat → InputId → Model.KM}
     {k i : Nat} {tr : TranscriptM6} {ev : EventM6}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
+    (laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ev)
     (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre ev post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
@@ -4283,6 +4286,7 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
     {kAt : Nat → Nat → InputId → Model.KM}
     {k i : Nat} {tr : TranscriptM6} {ev : EventM6}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
+    (laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ev)
     (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre ev post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
@@ -4329,7 +4333,7 @@ theorem dag_step_simple {F : List TranscriptM6} {W : DagWiring F}
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
   by_cases himp : ∃ j arg bs h p, ev = ⟨.importModuleArtifact j arg bs h, .Ok p⟩
   · obtain ⟨j, arg, bs, h, p, hev⟩ := himp
-    exact dag_step_import_simple hFk hevAt hstep hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
+    exact dag_step_import_simple laws hFk hevAt hstep hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
   by_cases hlb : ∃ bs secs tc th j,
       ev = ⟨.loadBootstrapMapped bs secs tc th, .Ok j⟩ ∨
       ev = ⟨.loadBootstrapMappedRoot bs secs tc th, .Ok j⟩
@@ -4337,8 +4341,8 @@ theorem dag_step_simple {F : List TranscriptM6} {W : DagWiring F}
     exact dag_step_loadBootstrap_simple laws hFk hevAt hstep hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
   by_cases hth : ∃ fid th j, ev = ⟨.thaw fid th, j⟩
   · obtain ⟨fid, th, j, hev⟩ := hth
-    exact dag_step_thaw_simple hFk hevAt hstep hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
-  exact dag_step_local_simple hFk hevAt hstep hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg
+    exact dag_step_thaw_simple laws hFk hevAt hstep hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
+  exact dag_step_local_simple laws hFk hevAt hstep hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg
     ⟨fun j arg bs h p hev => himp ⟨j, arg, bs, h, p, hev⟩,
      fun bs secs tc th j hev => hlb ⟨bs, secs, tc, th, j, .inl hev⟩,
      fun bs secs tc th j hev => hlb ⟨bs, secs, tc, th, j, .inr hev⟩,

@@ -231,9 +231,8 @@ private theorem nameKeyDenotes_of_tables {ev : env.Environment} (hk : NameKeysOK
       obtain ⟨nm, hnm⟩ := ih p.val hp p k' rfl hcell'
       exact ⟨.num nm kk.val, .num hcell hnm⟩
 
-/-- `declaration.Input.valid_name` succeeds only on handles denoting a name in `s.env.names`. -/
-theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {nm : U32}
-    (hp : RepPhysFailed s rows)
+private theorem valid_name_denotes_of_keys {s : parse.Input} {nm : U32}
+    (keys : NameKeysOK s.env)
     (hcall : declaration.Input.valid_name s nm = .ok (.Ok ())) :
     ∃ n, DenotesName s nm n := by
   unfold declaration.Input.valid_name at hcall
@@ -249,8 +248,15 @@ theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {n
       rw [← arenaCell_of_try_get ho]
       simp [U32.cast_Usize_val_eq]
     have hlenN : nm.val < Leap.EndStatement.arenaLen s.env.names :=
-      lt_arenaLen_of_cell hp.keys.tables.1 hcell
-    exact denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hlenN)
+      lt_arenaLen_of_cell keys.tables.1 hcell
+    exact denotesName_total_of_wf keys (by rw [← keys.tables.2.2.1]; exact hlenN)
+
+/-- `declaration.Input.valid_name` succeeds only on handles denoting a name in `s.env.names`. -/
+theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {nm : U32}
+    (hp : RepPhysFailed s rows)
+    (hcall : declaration.Input.valid_name s nm = .ok (.Ok ())) :
+    ∃ n, DenotesName s nm n :=
+  valid_name_denotes_of_keys hp.keys hcall
 
 /-- `declaration.Input.valid_expr` succeeds only on handles denoting a term in `s.t`. -/
 theorem valid_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {e : U32}
@@ -295,9 +301,9 @@ private theorem exists_forall₂ {α β : Type} {P : α → β → Prop} :
 /-- `declaration.Signature.into_decl` validates the declaration name, every universe parameter name
 (requiring no duplicates), and the type expression handle, producing a `Model.Signature` denoted by
 both `raw` and the resulting `env.Decl`. -/
-theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
+theorem into_decl_denotes_of_arenas {s : parse.Input}
     {raw : declaration.Signature} {kind : env.Kind} {u p : Bool} {d : env.Decl}
-    (hp : RepPhysFailed s rows)
+    (hp : DenotationArenasOK s)
     (hcall : declaration.Signature.into_decl raw s kind u p = .ok (.Ok d)) :
     ∃ sig,
       DenotesDeclSig s raw sig ∧ DenotesSig s d sig ∧
@@ -324,7 +330,7 @@ theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
       cases Result.ok_injective h3
       obtain ⟨hall, hnd, hty, rfl, rfl, rfl, rfl⟩ :=
         Layered.Check.into_decl_loop_ok raw s u p _ _ _ _ _ hs
-      obtain ⟨nm, hnm⟩ := valid_name_denotes hp hr
+      obtain ⟨nm, hnm⟩ := valid_name_denotes_of_keys hp.keys hr
       have hpar : ∀ q ∈ raw.params.val, ∃ n, DenotesName s q n := by
         intro q hq
         obtain ⟨x, hx⟩ := hall q (by simpa [Layered.Check.sliceRest, alloc.vec.Vec.val] using hq)
@@ -333,10 +339,20 @@ theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
         exact denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hlen)
       obtain ⟨names, hnames⟩ := exists_forall₂ raw.params.val hpar
       obtain ⟨x, hx⟩ := hty
-      obtain ⟨tm, htm⟩ := denotesTerm_total_of_wf hp
+      obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas hp
         (lt_arenaLen_of_cell hp.terms.store.terms.store.packed hx)
       exact ⟨⟨nm, names, tm⟩, ⟨hnm, hnames, htm⟩, ⟨hnm, hnames, htm⟩, hnd,
         rfl, rfl, rfl, rfl⟩
+
+theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
+    {raw : declaration.Signature} {kind : env.Kind} {u p : Bool} {d : env.Decl}
+    (hp : RepPhysFailed s rows)
+    (hcall : declaration.Signature.into_decl raw s kind u p = .ok (.Ok d)) :
+    ∃ sig,
+      DenotesDeclSig s raw sig ∧ DenotesSig s d sig ∧
+      d.params.val.Nodup ∧ d.kind = kind ∧ d.unsafe_ = u ∧ d.«partial» = p ∧
+      d.identity = none :=
+  into_decl_denotes_of_arenas hp.denotationArenas hcall
 
 /-! ### Shared failed-core invariant (`IndFailCore`, `stateful-layer-m3-inductive.md` §1.1) -/
 
@@ -356,7 +372,7 @@ def IndFailCore (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
 /-! ### Identical redeclaration (`declaration/identical.rs`) -/
 
 private theorem redeclRow {s : parse.Input} {k : Model.K} {g : RepGhost}
-    (hr : RepRows s k g) (keys : NameKeysOK s.env) {n : U32} {d : env.Decl}
+    (hr : RedeclarationRows s k g) (keys : NameKeysOK s.env) {n : U32} {d : env.Decl}
     (read : lookupDeclInMap s.env.decls n = .ok (some d)) :
     g.rows n = some d ∧ ∃ r, Model.findRow k.entries r.name = some r ∧ DenotesRow s d r := by
   have actual := hr.envRows.map n
@@ -396,17 +412,17 @@ private theorem redeclSigFunctional {s : parse.Input} {d : env.Decl} {a b : Mode
   cases DenotesTerm.functional wa.2.2 wb.2.2
   rfl
 
-private theorem redeclSignature {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {raw : declaration.Signature} {d : env.Decl} {r : Model.Row}
+private theorem redeclSignature {s : parse.Input}
+    (hp : DenotationArenasOK s) {raw : declaration.Signature} {d : env.Decl} {r : Model.Row}
     {eq eq' : declaration.identical.Equal} (den : DenotesRow s d r)
     (default : declaration.identical.Equal.Insts.CoreDefaultDefault.default = .ok eq)
     (run : declaration.identical.Equal.signature eq s raw d = .ok (true, eq')) :
     EqualInv s.t eq' ∧ DenotesDeclSig s raw ⟨r.name, r.params, r.type⟩ := by
-  obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound hp (equal_default_inv default) run
+  obtain ⟨valid, _, _, transfer⟩ := equal_signature_sound_of_arenas hp (equal_default_inv default) run
   exact ⟨valid, transfer _ ⟨den.name, den.params, den.type⟩⟩
 
-private theorem redeclBody {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {eq eq' : declaration.identical.Equal} {v old : U32} {tm : Model.Term}
+private theorem redeclBody {s : parse.Input}
+    (hp : DenotationArenasOK s) {eq eq' : declaration.identical.Equal} {v old : U32} {tm : Model.Term}
     (hi : EqualInv s.t eq) (den : DenotesTerm s old tm)
     (run : declaration.identical.Equal.expr eq s.t v old = .ok (true, eq')) : DenotesTerm s v tm := by
   obtain ⟨inv, _, _, pair⟩ := equal_expr_sound hp.terms.levels.mem hp.terms.store.terms.store hi run
@@ -425,10 +441,10 @@ private theorem redeclAxiom {s : parse.Input} {es : List Model.Entry} {old : env
   exact ⟨.axiom (redeclSig r) flag, ⟨sig, rfl⟩, r.name, r, rfl, found,
     ⟨rfl, rfl, rfl⟩, rowKind, den.unsafeEq.symm.trans safety, den.partialEq.symm.trans total⟩
 
-private theorem redeclDefinition {s : parse.Input} {es : List Model.Entry} {rows : U32 → Option env.Decl}
+private theorem redeclDefinition {s : parse.Input} {es : List Model.Entry}
     {old : env.Decl} {r : Model.Row} {raw : declaration.Signature} {v oldV : U32}
     {hints oldHints : env.Hints} {sf : declaration.Safety} {eq eq' : declaration.identical.Equal}
-    (hp : RepPhysFailed s rows) (hi : EqualInv s.t eq) (den : DenotesRow s old r)
+    (hp : DenotationArenasOK s) (hi : EqualInv s.t eq) (den : DenotesRow s old r)
     (sig : DenotesDeclSig s raw (redeclSig r)) (found : Model.findRow es r.name = some r)
     (shape : old.kind = .Definition oldV oldHints)
     (safety : old.unsafe_ = (safetyOfRaw sf == .unsafe)) (total : old.partial = (safetyOfRaw sf == .partial))
@@ -463,9 +479,9 @@ private theorem redeclTheorem {s : parse.Input} {es : List Model.Entry} {old : e
     ⟨rfl, rfl, rfl⟩, redeclOpaqueKind den shape, den.unsafeEq.symm.trans safety,
     den.partialEq.symm.trans total, e, mem, tm0, eq ▸ ed⟩
 
-private theorem redeclOpaque {s : parse.Input} {es : List Model.Entry} {rows : U32 → Option env.Decl}
+private theorem redeclOpaque {s : parse.Input} {es : List Model.Entry}
     {old : env.Decl} {r : Model.Row} {raw : declaration.Signature} {v oldV : U32} {flag : Bool}
-    {eq eq' : declaration.identical.Equal} (hp : RepPhysFailed s rows) (hi : EqualInv s.t eq)
+    {eq eq' : declaration.identical.Equal} (hp : DenotationArenasOK s) (hi : EqualInv s.t eq)
     (den : DenotesRow s old r) (sig : DenotesDeclSig s raw (redeclSig r))
     (found : Model.findRow es r.name = some r) (shape : old.kind = .Opaque)
     (safety : old.unsafe_ = flag) (total : old.partial = false)
@@ -512,9 +528,9 @@ private theorem fingerprints_accepted_value {T E F : Type} {fn : core.ops.functi
   | Ok x => exact ⟨x, rfl⟩
   | Err _ => cases Result.ok_injective h
 
-private theorem redeclTheoremBody {s : parse.Input} {es : List Model.Entry} {rows : U32 → Option env.Decl}
+private theorem redeclTheoremBody {s : parse.Input} {es : List Model.Entry}
     {old : env.Decl} {r : Model.Row} {raw : declaration.Signature} {v oldV : U32}
-    {eq eq' : declaration.identical.Equal} (hp : RepPhysFailed s rows) (hi : EqualInv s.t eq)
+    {eq eq' : declaration.identical.Equal} (hp : DenotationArenasOK s) (hi : EqualInv s.t eq)
     (den : DenotesRow s old r) (sig : DenotesDeclSig s raw (redeclSig r))
     (found : Model.findRow es r.name = some r) (shape : old.kind = .Opaque)
     (safety : old.unsafe_ = false) (total : old.partial = false)
@@ -525,11 +541,11 @@ private theorem redeclTheoremBody {s : parse.Input} {es : List Model.Entry} {row
   exact redeclTheorem den sig found shape safety total (redeclBody hp hi body compared)
     ⟨entry, mem, named, tm, declared, valid⟩
 
-private theorem redeclTheoremFingerprint {s : parse.Input} {es : List Model.Entry} {rows : U32 → Option env.Decl}
+private theorem redeclTheoremFingerprint {s : parse.Input} {es : List Model.Entry}
     {old : env.Decl} {r : Model.Row} {raw : declaration.Signature} {v : U32}
     {fp fp' : declaration.identical.Fingerprints} {rFP : core.result.Result U128 (error_ast.Error error.Diagnostic)}
     {functor : Type} {fn : core.ops.function.FnOnce functor U128 Bool} {arg : functor}
-    (hp : RepPhysFailed s rows) (den : DenotesRow s old r) (sig : DenotesDeclSig s raw (redeclSig r))
+    (hp : DenotationArenasOK s) (den : DenotesRow s old r) (sig : DenotesDeclSig s raw (redeclSig r))
     (found : Model.findRow es r.name = some r) (shape : old.kind = .Opaque)
     (safety : old.unsafe_ = false) (total : old.partial = false)
     (member : ∃ e ∈ es, ∃ sig tm, e.decl = .theorem sig tm ∧ DenotesSig s old sig)
@@ -538,7 +554,7 @@ private theorem redeclTheoremFingerprint {s : parse.Input} {es : List Model.Entr
     (accept : core.result.Result.is_ok_and fn rFP arg = .ok true) :
     ∃ d, DenotesDeclaration s (.Theorem raw v) d ∧ Model.Identical es d := by
   obtain ⟨value, rfl⟩ := fingerprints_accepted_value accept
-  obtain ⟨tm, body⟩ := fingerprints_expr_denotes hp fresh read
+  obtain ⟨tm, body⟩ := fingerprints_expr_denotes_of_arenas hp fresh read
   exact redeclTheorem den sig found shape safety total body member
 
 private theorem redecl_unsafe_flag {sf : declaration.Safety} {flag : Bool}
@@ -555,25 +571,26 @@ set_option maxHeartbeats 1500000 in
 that `raw` denotes a `Model.Decl` (every compared handle is verified in `s.t` / `s.env` by
 `Equal::expr` or `Fingerprints::expr`) and `Model.Identical k.entries d` via `RepRows` +
 `DeclIdentityOK` + `FingerprintsValidFor`. -/
-theorem identical_redeclaration_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem identical_redeclaration_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
     {raw : declaration.Declaration}
-    (hrep : Rep s k g ctr)
+    (hrep : RedeclarationFacts s k g)
     (hcall : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
     ∃ d, DenotesDeclaration s raw d ∧ Model.Identical k.entries d := by
   have h := hcall
   have rep := hrep
-  have ⟨_, _, hp, hr, _⟩ := rep
+  have hp := rep.arenas
+  have hr := rep.rows
   rw [declaration.identical.Input.identical_redeclaration.eq_def] at h
   cases raw
   case Inductive block =>
-    obtain ⟨types, den, identical⟩ := identical_block_sound rep h
+    obtain ⟨types, den, identical⟩ := identical_block_sound_of_facts rep h
     refine ⟨.inductive block.params.val types, ⟨rfl, ?_⟩, identical⟩
     apply den.imp
     intro raw model den
     refine ⟨⟨den.1, den.2.1, den.2.2.1⟩, den.2.2.2.1, ?_, den.2.2.2.2.2⟩
     exact den.2.2.2.2.1.imp fun _ _ c => ⟨⟨c.1, c.2.1, c.2.2.1⟩, c.2.2.2⟩
   case MutualDefinitions defs sf =>
-    obtain ⟨model, den, identical⟩ := identical_mutual_definitions_sound rep h
+    obtain ⟨model, den, identical⟩ := identical_mutual_definitions_sound_of_facts rep h
     cases sf <;> refine ⟨.mutualDefs model (safetyOfRaw _), ⟨?_, rfl⟩, identical⟩
     all_goals
       simpa only [alloc.vec.Vec.deref, Slice.from_val] using
@@ -584,7 +601,7 @@ theorem identical_redeclaration_sound {s : parse.Input} {k : Model.K} {g : RepGh
     cases entry with
     | none => cases Result.ok_injective h
     | some old =>
-      have data_ := redeclRow hr hp.core.keys looked
+      have data_ := redeclRow hr hp.keys looked
       obtain ⟨row, r, found, den⟩ := data_
       peel h as ⟨eq, created⟩
       peel h as ⟨pair, compared⟩
@@ -597,7 +614,7 @@ theorem identical_redeclaration_sound {s : parse.Input} {k : Model.K} {g : RepGh
         unwind h
         cases Result.ok_injective h
       subst sameSig
-      obtain ⟨inv, submitted⟩ := redeclSignature hp.core den created compared
+      obtain ⟨inv, submitted⟩ := redeclSignature hp den created compared
       simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte, core.option.Option.as_deref,
         core.ops.deref.DerefArc, core.option.Option.map, bind_ok] at h
       obtain ⟨step, check, h⟩ := bind_eq_ok h
@@ -623,20 +640,27 @@ theorem identical_redeclaration_sound {s : parse.Input} {k : Model.K} {g : RepGh
       all_goals first
       | exact redeclAxiom den submitted found (by assumption) (by first | rfl | assumption)
           (Bool.eq_false_of_not_eq_true (by assumption))
-      | exact redeclDefinition hp.core inv den submitted found (by assumption)
+      | exact redeclDefinition hp inv den submitted found (by assumption)
           (by first | assumption | exact redecl_unsafe_flag (by assumption) (by assumption))
           (by first | assumption | exact redecl_partial_flag (by assumption) (by assumption))
           (by assumption) (by assumption)
-      | exact redeclOpaque hp.core inv den submitted found (by assumption) (by first | rfl | assumption)
+      | exact redeclOpaque hp inv den submitted found (by assumption) (by first | rfl | assumption)
           (Bool.eq_false_of_not_eq_true (by assumption)) identity (by assumption)
-      | exact redeclTheoremBody hp.core inv den submitted found (by assumption)
+      | exact redeclTheoremBody hp inv den submitted found (by assumption)
           (Bool.eq_false_of_not_eq_true (by assumption)) (Bool.eq_false_of_not_eq_true (by assumption))
           identity (by assumption)
-      | exact redeclTheoremFingerprint hp.core den submitted found (by assumption)
+      | exact redeclTheoremFingerprint hp den submitted found (by assumption)
           (Bool.eq_false_of_not_eq_true (by assumption)) (Bool.eq_false_of_not_eq_true (by assumption))
           identity (by assumption) (by assumption) check
       | exact redeclQuotient den submitted found (by assumption) (Bool.eq_false_of_not_eq_true (by assumption))
           (Bool.eq_false_of_not_eq_true (by assumption)) (by assumption) (by assumption)
+
+theorem identical_redeclaration_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {raw : declaration.Declaration}
+    (hrep : Rep s k g ctr)
+    (hcall : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
+    ∃ d, DenotesDeclaration s raw d ∧ Model.Identical k.entries d :=
+  identical_redeclaration_sound_of_facts (RedeclarationFacts.of_rep hrep) hcall
 
 /-! ### Constant, flagged, and mutual declarations (`parse.Input.install`, `mutual_definition_block`) -/
 
@@ -650,7 +674,7 @@ theorem check_closed_sound {s : parse.Input} {rows : U32 → Option env.Decl}
   have hclosed := check_closed_ok hp.terms.store hcall
   exact ⟨hclosed, TermClosed.lt hclosed (TermArenasExtend.refl s.t.scope) hp.terms.store.terms.store⟩
 
-private theorem denotes_mentions_reach {s : parse.Input} {root : U32} {tm : Model.Term}
+theorem denotes_mentions_reach {s : parse.Input} {root : U32} {tm : Model.Term}
     (den : DenotesTerm s root tm) {nm : Model.Name} (member : nm ∈ tm.mentions) :
     ∃ n, DenotesName s n nm ∧ ConstReach (termCell s.t.scope) root n := by
   have below {u r : U32} {nd : expr_ast.Node}
@@ -1124,19 +1148,16 @@ private theorem install_marks_frame {s s' : parse.Input} {k : Model.K} {g : RepG
   · rw [record]
     exact hm.constant m mem
 
-private theorem install_context_frame {s s' : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
-    (phys : RepPhysFailed s rows) (cache : CachedContextOK s) {marks : Nat} (views : ViewsIdle s marks)
+private theorem install_context_frame_of_routes {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {d : env.Decl} (table : EnvRows s.env rows) (keys : NameTablesOK s.env)
+    (cache : CachedContextOK s) (route : SpellingRouteTotal s) (names : NameMapTotal s.env)
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) : CachedContextOK s' := by
-  have localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.local = Result.ok 0#usize := views.localMap.1
-  have track := CacheTrack.start cache (SpellingRouteTotal.idle views.current localLen)
-    (NameMapTotal.of_unpacked phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1) phys.envRows phys.keys.tables
+  have track := CacheTrack.start cache route names table keys
   have arcCall : parse.Input.insert_decl_arc s (alloc.sync.Arc.new d) = .ok (.Ok (), s') := by
     unfold parse.Input.insert_decl at call
     simpa only [lift, bind_ok] using call
   obtain ⟨_, tracked, _⟩ := track.insert_decl_arc arcCall
   exact tracked.cached
-
 
 private theorem declaration_identity_insert
     {s s' : parse.Input} {rows rows' : U32 → Option env.Decl} (views : s'.views = s.views)
@@ -1280,9 +1301,12 @@ private theorem RepOpen.toRep {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1.toRepCaches hdc, h.2.2.2.2.2.2⟩
 
 set_option maxHeartbeats 1500000 in
-private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhost} {marks : Nat} {d : env.Decl}
-    (phys : RepPhys s g.rows) (views : ViewsIdle s marks) (hc : RepCachesOpen s g)
-    (out : RepPhys s' (Function.update g.rows d.name (some d))) (grow : ArenasExtend s s')
+private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g : RepGhost} {d : env.Decl}
+    (inputRows : EnvRows s.env g.rows) (inputKeys : NameTablesOK s.env)
+    (inputStore : StoreOK s.t.u.levels s.t.scope)
+    (route : SpellingRouteTotal s) (nameMapTotal : NameMapTotal s.env) (hc : RepCachesOpen s g)
+    (live : EnvOK s'.t s'.env synthetic.Context.LIVE (Function.update g.rows d.name (some d)))
+    (grow : ArenasExtend s s')
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s'))
     (jobs' : alloc.vec.Vec parse.Job)
     (covered : ∀ job ∈ jobs'.val, job ∈ s.jobs.val ∨ job.context = s.context) :
@@ -1290,7 +1314,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
   let rows' := Function.update g.rows d.name (some d)
   have ins := insert_decl_env call
   obtain ⟨record, progress⟩ := insert_decl_frame call
-  obtain ⟨fresh, table, names, nameMap, keys, _⟩ := env_insert_rows phys.core.envRows ins
+  obtain ⟨fresh, table, names, nameMap, keys, _⟩ := env_insert_rows inputRows ins
   have written := (env_insert_backing ins).2.2.2.2.2 hc.constant.2
   have terms : s'.t = s.t := by rw [record]
   have hv : s'.views = s.views := by rw [record]
@@ -1306,7 +1330,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
     rwa [Function.update_of_ne ne]
   have rowsKept : RowsKept s.env s'.env := by
     intro n old read
-    have found := Result.ok_injective ((phys.core.envRows.map n).symm.trans read)
+    have found := Result.ok_injective ((inputRows.map n).symm.trans read)
     exact ⟨old, by rw [table.map]; exact congrArg Result.ok (keep n old found), RowKept.refl _⟩
   have transportHolder {kn : nbe.Known} {native : NativeVerdicts} :
       HolderOK s.t s.env kn native → HolderOK s'.t s'.env kn native :=
@@ -1315,7 +1339,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
   have declaredKeep (n : U32) : Declared s n → Declared s' n := by
     rintro ⟨row, run⟩
     obtain ⟨visible, declared⟩ := get_dependency_fields run
-    have found := (env_get_rows phys.core.envRows n row).mp declared
+    have found := (env_get_rows inputRows n row).mp declared
     have declared' := (env_get_rows table n row).mpr (keep n row found)
     refine ⟨row, ?_⟩
     unfold parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility
@@ -1324,13 +1348,13 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
   have lits : LiteralAdmission { s' with jobs := jobs' } := by
     refine ⟨fun flag nm mem => ?_, fun root nm marked lit => ?_⟩
     · have hflag : s.string_package = true := by rw [record] at flag; exact flag
-      exact spelled_insert phys.core.envRows ins (hc.literals.cached hflag nm mem)
-    · apply spelled_insert phys.core.envRows ins
+      exact spelled_insert inputRows ins (hc.literals.cached hflag nm mem)
+    · apply spelled_insert inputRows ins
       rw [terms] at lit
       unfold DepMarked at marked
       rw [recEq, stream, deps] at marked
       exact hc.literals.memo root nm marked lit
-  have caches := install_context_frame phys.core hc.cached views call
+  have caches := install_context_frame_of_routes inputRows inputKeys hc.cached route nameMapTotal call
   refine ⟨caches, ?_, ?_, ?_, ?_, ?_, lits, ?_, ⟨recEq.trans hc.constant.1, written⟩⟩
   · rw [show s'.package_verdicts = s.package_verdicts by rw [record]]
     exact transportHolder hc.packageHolder
@@ -1363,7 +1387,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
       subst oldRows
       have readerEq : reader = s'.env := by cases eligible <;> rfl
       subst reader
-      have after := EnvOK.nonlive_grow dead envOK out.live grow.2.2.2.2.1
+      have after := EnvOK.nonlive_grow dead envOK live grow.2.2.2.2.1
       have afterSame : EnvOK s.t s'.env tag rows' := terms ▸ after
       have world := staticWorld_extends_grow (kn := tag.known) dead envOK afterSame
         (TermArenasExtend.refl _) (ArenaExtends.refl _) grow.2.2.2.2.1 grow.2.2.2.2.2 keep
@@ -1387,7 +1411,7 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
     rw [terms, names]
     exact hc.poolPhys store mem
   · refine ⟨⟨?_, recEq.trans hc.constant.1,
-      hc.entry.1.2.2.grow phys.core.terms.store grow.2.2.1 declaredKeep recEq stream deps⟩, ?_⟩
+      hc.entry.1.2.2.grow inputStore grow.2.2.1 declaredKeep recEq stream deps⟩, ?_⟩
     · have hIngest := hc.entry.1.1
       unfold IngestTablesOK at hIngest ⊢
       have nameOK : NameOK s'.env = NameOK s.env := by funext n; unfold NameOK; rw [keys]
@@ -1399,7 +1423,34 @@ private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhos
     exact hc.fingerprints.mono ⟨fun e node h => grow.2.2.1.cells e.val node h,
       fun l u h => by rw [terms]; exact h,
       fun n key h => by unfold env.Environment.name_key at h ⊢; rw [keys]; exact h,
-      fun _ _ h => declaration_identity_insert hv phys.core.envRows table keep h⟩
+      fun _ _ h => declaration_identity_insert hv inputRows table keep h⟩
+
+private theorem install_caches_jobs_frame_open {s s' : parse.Input} {g : RepGhost} {marks : Nat} {d : env.Decl}
+    (phys : RepPhys s g.rows) (views : ViewsIdle s marks) (hc : RepCachesOpen s g)
+    (out : RepPhys s' (Function.update g.rows d.name (some d))) (grow : ArenasExtend s s')
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s'))
+    (jobs' : alloc.vec.Vec parse.Job)
+    (covered : ∀ job ∈ jobs'.val, job ∈ s.jobs.val ∨ job.context = s.context) :
+    RepCachesOpen { s' with jobs := jobs' } { g with rows := Function.update g.rows d.name (some d) } := by
+  have localLen : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.local = Result.ok 0#usize := views.localMap.1
+  exact install_caches_jobs_frame_open_of_routes phys.core.envRows phys.core.keys.tables phys.core.terms.store
+    (SpellingRouteTotal.idle views.current localLen)
+    (NameMapTotal.of_unpacked phys.core.unpacked.2.2.2.2.2.2.2.2.2.2.2.1)
+    hc out.live grow call jobs' covered
+
+/-- Inserting a row preserves the caches using the actual name and spelling routes. -/
+theorem insert_decl_caches_of_routes {s s' : parse.Input} {g : RepGhost} {d : env.Decl}
+    (inputRows : EnvRows s.env g.rows) (inputKeys : NameTablesOK s.env)
+    (inputStore : StoreOK s.t.u.levels s.t.scope)
+    (route : SpellingRouteTotal s) (nameMapTotal : NameMapTotal s.env) (hc : RepCaches s g)
+    (live : EnvOK s'.t s'.env synthetic.Context.LIVE (Function.update g.rows d.name (some d)))
+    (grow : ArenasExtend s s')
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) (closed : DeclsClosed s'.t s'.env) :
+    RepCaches s' { g with rows := Function.update g.rows d.name (some d) } := by
+  have kept : s'.jobs = s.jobs := congrArg (·.jobs) (insert_decl_frame call).1
+  exact (install_caches_jobs_frame_open_of_routes inputRows inputKeys inputStore route nameMapTotal
+    hc.toOpen live grow call s'.jobs (fun _ mem => .inl (kept ▸ mem))).toRepCaches closed
 
 private theorem install_caches_jobs_frame {s s' : parse.Input} {g : RepGhost} {marks : Nat} {d : env.Decl}
     (phys : RepPhys s g.rows) (views : ViewsIdle s marks) (hc : RepCaches s g)
@@ -1565,9 +1616,9 @@ private theorem deferred_indices_snoc (es : List Model.Entry) (e : Model.Entry) 
   rw [List.getElem?_append_right (Nat.le_refl es.length), Nat.sub_self]
   cases h : e.checked <;> simp [h, Option.any]
 
-private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGhost}
+theorem insert_decl_keeps_jobs_of_rows {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {d : env.Decl} {e : Model.Entry}
-    (phys : RepPhys s g.rows) (jobs : RepJobs s k g)
+    (inputRows : EnvRows s.env g.rows) (jobs : RepJobs s k g)
     (ready : e.checked = true) (admissible : RowOK s.t s.env d)
     (grow : ArenasExtend s s')
     (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
@@ -1577,7 +1628,7 @@ private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGh
   let k' := { k with entries := k.entries ++ [e] }
   have ins := insert_decl_env call
   obtain ⟨record, progress⟩ := insert_decl_frame call
-  obtain ⟨absent, table, names, _, keys, _⟩ := env_insert_rows phys.core.envRows ins
+  obtain ⟨absent, table, names, _, keys, _⟩ := env_insert_rows inputRows ins
   have th : s'.t = s.t := by rw [record]
   have jh : s'.jobs = s.jobs := by rw [record]
   have back : ArenasExtend s' s := by
@@ -1655,6 +1706,16 @@ private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGh
         ⟨text, h, read, (resolve_nonlive_env dead text).trans slot, den.mono grow⟩,
         fun ⟨text, h, read, slot, den⟩ =>
           ⟨text, h, read, (resolve_nonlive_env dead text).symm.trans slot, den.mono back⟩⟩
+
+private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    {d : env.Decl} {e : Model.Entry}
+    (phys : RepPhys s g.rows) (jobs : RepJobs s k g)
+    (ready : e.checked = true) (admissible : RowOK s.t s.env d)
+    (grow : ArenasExtend s s')
+    (call : parse.Input.insert_decl s d = .ok (.Ok (), s')) :
+    RepJobs s' { k with entries := k.entries ++ [e] }
+      { g with rows := Function.update g.rows d.name (some d) } :=
+  insert_decl_keeps_jobs_of_rows phys.core.envRows jobs ready admissible grow call
 
 private def immediateRow (d : env.Decl) (val : Option U32) (isThm : Bool) : env.Decl :=
   { d with identity :=
@@ -2088,7 +2149,7 @@ private theorem fixed_reserved_name {nm : Model.Name} (member : Model.isReserved
     simp (disch := (rw [U32.max_eq]; decide)) [builtins.reserved_shape,
       Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff]
 
-private theorem flagged_model_reserved {t t' : term.Terms} {ev : env.Environment}
+theorem flagged_model_reserved {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} {before : List Model.Row} {row : Model.Row}
     (namesOK : NameTablesOK ev) (den : NameKeyDenotes (arenaCell ev.name_keys) d.name row.name)
     (flagged : d.unsafe_ = true ∨ d.«partial» = true)
