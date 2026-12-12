@@ -6,6 +6,7 @@ import Layered.Check.BaseTransport
 import Layered.Stateful.Inductive
 import LeapRefinement.Terms.ArenaWF
 import Layered.Stateful.Flush
+import Layered.Stateful.NativeBackingP
 import Layered.Check.WriterDecodes
 import Layered.Check.WriterExtendingSections
 import LeapRefinement.Image.Total
@@ -29236,16 +29237,6 @@ theorem native_record_phys_frameP {rows : U32 → Option env.Decl}
   · intro i node read
     exact cells.symm ▸ read
 
-private theorem nativeVerify_backingP {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {vs vs' : NativeVerdicts} {n : U32} {accepted : Bool}
-    {owner : Option InputId} {q rest : Cursor pureSignature}
-    (hints : t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize)
-    (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : let body := Leap.Host.Twin.Body.Kernel.native.verify t ev ctx vs n
-      body.eval body.entry q = .ok ((accepted, t', vs'), rest)) :
-    TermsBackingKept t t' := by
-  sorry
-
 /-- The generated native record run retains the lease and backing fields of the input term store. -/
 theorem native_record_backingP {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {vs vs' : NativeVerdicts} {ops : Slice U32} {owner : Option InputId} {q rest : Cursor pureSignature}
@@ -29254,13 +29245,12 @@ theorem native_record_backingP {t t' : term.Terms} {ev : env.Environment} {ctx :
     (run : let body := Leap.Host.Twin.Body.Kernel.native.record t ev ctx vs ops
       body.eval body.entry q = .ok ((t', vs'), rest)) :
     TermsBackingKept t t' := by
+  let _ := hints
   refine nativeRecord_frameP (P := fun next _ => TermsBackingKept t next)
     (fun first legal call => ?_) (by simp [TermsBackingKept]) legal run
   rcases nativeAuthorized_callsP call with ⟨_, rfl, _, _⟩ | ⟨_, _, _, verify, _⟩
   · exact first
-  · have kept := first
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, heads, previous, _⟩ := kept
-    exact first.trans (nativeVerify_backingP ⟨heads.trans hints.1, previous.trans hints.2⟩ legal verify)
+  · exact first.trans (native_verify_backingP legal verify).1
 
 section
 

@@ -270,6 +270,9 @@ import Layered.Check.VerifierOpMethodsP
 import Layered.Check.VerifierOpLoopsP
 import Layered.Check.VerifierOpFrameP
 import Layered.Check.HintUnpacked
+import Layered.Stateful.TermsBackingP
+import Layered.Stateful.EngineBackingKeyP
+import Layered.Stateful.NativeBackingP
 
 /-!
 # Layered Verification Root Target
