@@ -119,7 +119,7 @@ theorem moduleViews_flushed {s : parse.Input} {k : Model.KM} {rows : U32 → Opt
 
 theorem FlushFrame.moduleMarks {s out : parse.Input} {k k' : Model.KM} {g : RepGhost}
     {ctr : Nat} (h : FlushFrame s out g) (old : RepMarksM s k g ctr)
-    (model : RepMarksModel k'.toK g)
+    (model : RepMarksModelM k' g)
     (savedViews : ∀ (i : Nat) (m : SavedMark) (mk : Model.Mark), g.marks[i]? = some m → k'.marks[i]? = some mk →
       m.cp.views.current.isSome = mk.view.isSome ∧
       RepViews m.inpC
@@ -174,20 +174,15 @@ private theorem alreadyCheckedModulePrefix {s : parse.Input} {k : Model.KM} {g :
     (hm : g.marks[i]? = some m) (hmk : k.marks[i]? = some mk) :
     k.flushed.entries.take mk.len = k.entries.take mk.len := by
   have hi := (List.getElem?_eq_some_iff.mp hm).1
-  have hi' : i < k.toK.marks.length := old.model.lenEq ▸ hi
-  have value : k.toK.marks[i]? = some mk.len := by simp [Model.KM.toK, hmk]
-  have cut : k.toK.marks[i] = mk.len :=
-    Option.some.inj ((List.getElem?_eq_getElem hi').symm.trans value)
+  have hi' : i < k.marks.length := old.model.lenEq ▸ hi
+  have cut : k.marks[i]'hi' = mk :=
+    Option.some.inj ((List.getElem?_eq_getElem hi').symm.trans hmk)
   have oldChecked := old.model.markChecked i hi
-  change ∀ e ∈ k.toK.entries.take k.toK.marks[i], e.checked = true at oldChecked
   rw [cut] at oldChecked
   simp only [Model.KM.flushed, ← List.map_take]
   conv_rhs => rw [← List.map_id (k.entries.take mk.len)]
   refine List.map_congr_left fun e mem => ?_
-  have hentry : e.toEntry ∈ k.toK.entries.take mk.len := by
-    simp only [Model.KM.toK, ← List.map_take]
-    exact List.mem_map.mpr ⟨e, mem, rfl⟩
-  have checked : e.checked = true := oldChecked e.toEntry hentry
+  have checked : e.checked = true := oldChecked e mem
   cases e with
   | mk e owner =>
     cases e
@@ -196,9 +191,7 @@ private theorem alreadyCheckedModulePrefix {s : parse.Input} {k : Model.KM} {g :
 theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (h : FlushFrame s out g) (old : RepM s k g ctr)
     (ready : FlushInput out k.toK.flushed g) : RepM out k.flushed g ctr := by
-  have mkModel : RepMarksModel k.flushed.toK g := by
-    rw [Model.KM.toK_flushed]
-    exact old.marks.model.of_flushed
+  have mkModel : RepMarksModelM k.flushed g := old.marks.model.of_flushed
   have mkOut := h.moduleMarks old.marks mkModel
   refine ⟨ready.notFailed, h.modulePhysical old.packed, ready.partialShape, ready.live,
     moduleViews_flushed (h.moduleViews old), mkOut ?_, ready.caches, ?_⟩
@@ -219,8 +212,8 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
 theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (h : FlushFrame s out g) (old : RepM s k g ctr)
     (poison : out.transaction_failed = true) : RepMFailed out { k with failed := true } g ctr := by
-  have mkModel : RepMarksModel ({ k with failed := true } : Model.KM).toK g :=
-    { old.marks.model with lenEq := old.marks.model.lenEq }
+  have mkModel : RepMarksModelM { k with failed := true } g :=
+    old.marks.model.of_same_entries_marks rfl rfl
   have view := h.moduleViews old
   refine ⟨⟨poison, rfl⟩, h.modulePhysical old.packed, view.effectiveForward, ?_,
     h.moduleMarks old.marks mkModel ?_, h.failedCaches old.caches.constant, view.localFlatNone⟩
