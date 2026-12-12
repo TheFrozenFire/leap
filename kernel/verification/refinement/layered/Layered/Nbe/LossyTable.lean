@@ -48,7 +48,13 @@ theorem word_epoch (e v : U32) :
     core.convert.num.FromU64U32.from, UScalar.bv_or, UScalarTy.numBits]
   have shift : (32#i32 : I32).bv.toNat % 64 = 32 := by decide
   rw [shift]
-  bv_decide
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  have h1 : decide (32 + i < 64) = true := by simp; omega
+  have h2 : ¬ (32 + i < 32) := by omega
+  have h3 : 32 + i - 32 = i := by omega
+  have h4 : i < 64 := by omega
+  simp [BitVec.getLsbD_setWidth, hi, h1, h2, h3, h4]
 
 /-- The value half of a packed word. -/
 theorem word_value (e v : U32) :
@@ -59,7 +65,9 @@ theorem word_value (e v : U32) :
     UScalarTy.numBits]
   have shift : (32#i32 : I32).bv.toNat % 64 = 32 := by decide
   rw [shift]
-  bv_decide
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp [hi]
 
 /-- A word with its epoch half masked off is at epoch zero. -/
 theorem word_mask (p : U64) :
@@ -70,7 +78,15 @@ theorem word_mask (p : U64) :
     core.num.U32.MAX, UScalarTy.numBits, U32.rMax, UScalar.ofNatCore]
   have shift : (32#i32 : I32).bv.toNat % 64 = 32 := by decide
   rw [shift]
-  bv_decide
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp [hi]
+  intro _
+  rw [BitVec.getLsbD_ofNat]
+  have hpow : 4294967295 < 2 ^ (32 + i) := by
+    have hle : 2 ^ 32 ≤ 2 ^ (32 + i) := Nat.pow_le_pow_right (by omega) (by omega)
+    omega
+  simp [Nat.testBit_eq_false_of_lt hpow]
 
 /-- The slot `insert` writes reads back its key, its epoch and its value. -/
 theorem slot_pack (key : U64) (e v : U32) :
