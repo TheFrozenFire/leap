@@ -80,7 +80,7 @@ theorem add_typed_err
     IndFailCore s k g ctr s₁
 ```
 
-*Lean names and the count.* The two signatures are the source-level `inductive_add_typed_ok` and `inductive_add_typed_err`; the body-level `inductive_add_typed_body_ok` and `inductive_add_typed_body_err` take a reply function with `ArcReplyOK` in place of the source call. The cone clause holds for a block whose types and constructors are all safe (§2.9). `add_typed` is followed by `finish_package`, which on success adds one to `s.count` with wrapping and changes nothing else (`finish_package_frame`, `parse.rs:1629`); `Rep` constrains only the saved checkpoints' `MarkOK.count` (`stateful-layer-rep.md:64`) and not the live `s.count`, so `finish_package_frame` carries `Rep` across.
+*Lean names and the count.* The two signatures are the source-level `inductive_add_typed_ok` and `inductive_add_typed_err`; the body-level `inductive_add_typed_body_ok` and `inductive_add_typed_body_err` take a reply function with `ArcReplyOK` in place of the source call, and the source-level pair is the body-level pair at the device reply of `Arc::get_mut`, where the reply body `addTypedReply` is the generated function (`inductive_add_typed_eq_deviceReply`). The cone clause holds for a block whose types and constructors are all safe (§2.9). `add_typed` is followed by `finish_package`, which on success adds one to `s.count` with wrapping and changes nothing else (`finish_package_frame`, `parse.rs:1629`); `Rep` constrains only the saved checkpoints' `MarkOK.count` (`stateful-layer-rep.md:64`) and not the live `s.count`, so `finish_package_frame` carries `Rep` across.
 
 ### 1.2 Wrapper dispatch (`Input::declare`, `declare_inner`, `finish_package`, `transaction_result`)
 
