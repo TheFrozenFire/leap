@@ -63,14 +63,10 @@ theorems = [{ theorem = "Layered.Stateful.recheck_phys_frameP" }]
 theorems = [{ theorem = "Layered.Stateful.rep_release_checking_memoryP" }]
 
 [contracts."Kernel.parse.Input.settle_batch"]
-theorems = [
-  { theorem = "Layered.Stateful.settle_batch_coverage_okP" },
-  { theorem = "Layered.Stateful.settle_batch_phys_frameP" },
-  { theorem = "Layered.Stateful.settle_batch_soundP" },
-]
+theorems = [{ theorem = "Layered.Stateful.settle_batchP" }]
 
 [contracts."Kernel.parse.Input.settle_batch_loop"]
-theorems = [{ theorem = "Layered.Stateful.settle_batch_loop_phys_and_coverageP" }]
+theorems = [{ theorem = "Layered.Stateful.settle_batch_loop_frameP" }]
 
 [contracts."Kernel.parse.check_job"]
 theorems = [

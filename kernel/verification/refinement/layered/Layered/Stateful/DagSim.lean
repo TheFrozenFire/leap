@@ -1741,7 +1741,7 @@ def DagStepPost (F : List TranscriptM6) (W : DagWiring F)
         (acceptedDagState F W ms ren k i iidJ) bytes secs tc)
 
 /-- Concurrent single-step leaf for local (non-import, non-bootstrap-load, non-thaw) M6 calls
-directly over `ExecToConcurrentM6` (no universal `FlushWorkerContracts` or `StepGraphM6`). -/
+directly over `ExecToConcurrentM6` (no universal `StepGraphM6`). -/
 theorem dag_step_local_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
