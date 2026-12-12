@@ -36,9 +36,13 @@ def summary(ratios):
 
 def score(state):
     a, b = state['arms']
+    width = int(state.get('width', 8))
+    cpus = state.get('cpus', f'0-{width - 1}')
+    suite_only = bool(state.get('suiteOnly'))
     threshold, rounds = (5.0 if a == 'stock' else 1.0), ROUNDS
+    unit_list = [(p, c) for p in PROJECTS for c in ('cold', 'warm')] + ([] if suite_only else [('mathlib', 'cold')])
     units = []
-    for unit, cache in [(p, c) for p in PROJECTS for c in ('cold', 'warm')] + [('mathlib', 'cold')]:
+    for unit, cache in unit_list:
         builds = [x for x in state['builds'] if x['unit'] == unit and x['cache'] == cache]
         ok = [x for x in builds if x.get('ok') and x.get('window')]
         pairs = []
@@ -65,14 +69,17 @@ def score(state):
         geomeans = [x['geomean'] for x in per_round]
         suite[cache] = {'rounds': per_round, **(summary(geomeans) or {}), 'complete': len(per_round) == rounds,
                         'verdict': verdict(geomeans, threshold, rounds)}
-    return {'arms': [a, b], 'threshold': threshold, 'rounds': rounds, 'units': units, 'suite': suite}
+    return {'arms': [a, b], 'width': width, 'cpus': cpus, 'suiteOnly': suite_only,
+            'threshold': threshold, 'rounds': rounds, 'units': units, 'suite': suite}
 
 
 def markdown(s):
     a, b = s['arms']
+    width = int(s.get('width', 8))
+    cpus = s.get('cpus', f'0-{width - 1}')
     f = lambda x: f'{x:.2f}' if x else '–'
     rng = lambda x: f'{f(x["median"])} ({f(x["min"])}–{f(x["max"])})' if x.get('median') else '–'
-    lines = [f'# Qualified session: {a} ÷ {b}, {s["rounds"]} rounds, threshold {s["threshold"]:g}×', '']
+    lines = [f'# Qualified session ({width} cores, CPUs {cpus}): {a} ÷ {b}, {s["rounds"]} rounds, threshold {s["threshold"]:g}×', '']
     for cache in ('cold', 'warm'):
         x = s['suite'][cache]
         per = ', '.join(f'{r["geomean"]:.2f}' for r in x['rounds'])

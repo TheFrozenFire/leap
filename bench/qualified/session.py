@@ -1,20 +1,38 @@
 #!/usr/bin/env python3
-"""session.py OUT A B: a qualified speed session (plan §9.1) on this VM, which is exclusive to it: arms A and B, each
-`stock` or a leap checkout whose measured build (elab/target/measure) is made, compared in balanced rounds (AB, BA, ...)
-on both yardsticks: the verification suite's five full builds (validation's files-P build for a leap arm, stock-wall.py's
-build of the same modules for stock), from cold and then from warm page cache, and the Mathlib user path (a cold build of
-all of Mathlib as a fresh project's dependency, memory-milestone/run.sh user). Each build gets fresh outputs and its
-cache state, and its window (bench/window.py: wall time from exec to exit, user and kernel instructions and cycles of
-its processes, CPU busy and idle time, disk reads). Four rounds, AB BA AB BA: two balanced blocks (score.ROUNDS).
-OUT/session.json: the machine (topology, CPU),
-the inputs (revisions, toolchains, shared generation, project manifests and module lists) and every build, kept whether
-it succeeded or not; OUT/score.json and OUT/score.md (score.py) at the end."""
+"""session.py [--width 8|16] [--suite-only] OUT A B: a qualified speed session (plan §9.1) on this VM, which is
+exclusive to it: arms A and B, each `stock` or a leap checkout whose measured build (elab/target/measure) is made,
+compared in balanced rounds (AB, BA, ...) on both yardsticks at width W (8 or 16 cores, equal CPU affinity 0-(W-1) and
+concurrency W for both arms): the verification suite's five full builds (validation's files-P build for a leap arm,
+stock-wall.py's build of the same modules for stock), from cold and then from warm page cache, and the Mathlib user
+path (a cold build of all of Mathlib as a fresh project's dependency, memory-milestone/run.sh user; omitted with
+--suite-only). Each build gets fresh outputs and its cache state, and its window (bench/window.py: wall time from exec
+to exit, user and kernel instructions and cycles of its processes, CPU busy and idle time over the selected CPUs, disk
+reads). Four rounds, AB BA AB BA: two balanced blocks (score.ROUNDS).
+OUT/session.json: width, cpus, the machine (topology, CPU, Boat agent affinity), the inputs (revisions, toolchains,
+shared generation, project manifests and module lists) and every build, kept whether it succeeded or not;
+OUT/score.json and OUT/score.md (score.py) at the end."""
 import hashlib, json, os, platform, shutil, subprocess, sys, time
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
 repo = here.parent.parent
-out, arms = Path(sys.argv[1]), sys.argv[2:4]
+args = sys.argv[1:]
+width = int(os.environ.get('BENCH_WIDTH', '8'))
+suite_only = False
+while args and args[0].startswith('--'):
+    if args[0] == '--width' and len(args) >= 2:
+        width, args = int(args[1]), args[2:]
+    elif args[0] == '--suite-only':
+        suite_only, args = True, args[1:]
+    else:
+        sys.exit(f'session.py: unknown option {args[0]}')
+if width not in (8, 16):
+    sys.exit(f'session.py: unsupported width {width} (expected 8 or 16)')
+avail = os.cpu_count() or 0
+if avail < width:
+    sys.exit(f'session.py: requested {width} cores, machine has only {avail}')
+cpus = f'0-{width - 1}'
+out, arms = Path(args[0]), args[1:3]
 S = Path.home() / 'code/leap-scratch'
 PROJECTS = ['aeneas', 'comppoly', 'compstark', 'strata', 'veil']
 out.mkdir(parents=True, exist_ok=True)
@@ -61,24 +79,31 @@ def manifest():
     }
 
 
+def boat_agents_cpus():
+    out_s = text('systemctl', 'show', '-p', 'AllowedCPUs', '--value', 'ariana-fswatch.service')
+    return out_s or None
+
+
 def machine():
     return {'cpu': text(repo / 'bench/cpu-id.sh'), 'kernel': platform.release(), 'nproc': os.cpu_count(),
             'lscpu': json.loads(text('lscpu', '-J') or '{}'),
-            'topology': text('lscpu', '-p=CPU,CORE,SOCKET,NODE,CACHE')}
+            'topology': text('lscpu', '-p=CPU,CORE,SOCKET,NODE,CACHE'),
+            'boatAgentsCpus': boat_agents_cpus()}
 
 
 def suite(arm, p, d):
-    """One arm's cold and then warm build of project P into D: [(cache, record)]."""
+    """One arm's cold and then warm build of project P into D at width W: [(cache, record)]."""
     d.mkdir(parents=True)
     if arm == 'stock':
-        r = run('python3', '-B', repo / 'bench/stock-wall.py', p, d / 'stock-wall.json',
+        r = run('python3', '-B', repo / 'bench/stock-wall.py', '--width', str(width), p, d / 'stock-wall.json',
                 stdout=open(d / 'stock.log', 'w'), stderr=subprocess.STDOUT)
         if r.returncode != 0 or not (d / 'stock-wall.json').exists():
             return [(c, {'ok': False, 'why': f'stock-wall.py exited {r.returncode}'}) for c in ('cold', 'warm')]
         w = json.loads((d / 'stock-wall.json').read_text())
         return [('cold', {'ok': w['windows'][0]['exit'] == 0, 'window': w['windows'][0]}),
                 ('warm', {'ok': w['warmWindow']['exit'] == 0, 'window': w['warmWindow']})]
-    r = run(Path(arm) / 'bench/validate-part.sh', arm, d, f'files-{p}', env=dict(os.environ, LEAP_BUILD_LANES='8'),
+    r = run(Path(arm) / 'bench/validate-part.sh', arm, d, f'files-{p}',
+            env=dict(os.environ, LEAP_BUILD_LANES=str(width), BENCH_WIDTH=str(width), BENCH_CPUS=cpus),
             stdout=open(d / 'part.log', 'w'), stderr=subprocess.STDOUT)
     wall = d / f'files/{p}/wall.json'
     if not wall.exists():
@@ -97,10 +122,12 @@ def suite(arm, p, d):
 
 
 def mathlib(arm, d):
-    """One arm's cold build of all of Mathlib as a fresh project's dependency into D."""
+    """One arm's cold build of all of Mathlib as a fresh project's dependency into D at width W."""
     tree = Path(next(a for a in arms if a != 'stock') if arm == 'stock' else arm)
     side = 'stock' if arm == 'stock' else 'leap'
-    r = run(tree / 'bench/memory-milestone/run.sh', side, 'user', d, cwd=tree, stdout=open(f'{d}.log', 'w'), stderr=subprocess.STDOUT)
+    r = run(tree / 'bench/memory-milestone/run.sh', side, 'user', d, cwd=tree,
+            env=dict(os.environ, BENCH_WIDTH=str(width), BENCH_CPUS=cpus),
+            stdout=open(f'{d}.log', 'w'), stderr=subprocess.STDOUT)
     res = d / 'result.json'
     if not res.exists():
         return {'ok': False, 'why': f'run.sh exited {r.returncode}'}
@@ -132,8 +159,9 @@ def main():
             build_leap(a)
     for p in ('strata', 'veil'):
         run('bash', repo / 'bench/stock-deps.sh', p, stdout=open(out / f'stock-deps-{p}.log', 'w'), stderr=subprocess.STDOUT, check=True)
-    state = {'arms': arms, 'machine': machine(), 'inputs': manifest(), 'started': time.time(), 'builds': []}
-    units = [('suite', p) for p in PROJECTS] + [('mathlib', 'mathlib')]
+    state = {'arms': arms, 'width': width, 'cpus': cpus, 'suiteOnly': suite_only,
+             'machine': machine(), 'inputs': manifest(), 'started': time.time(), 'builds': []}
+    units = [('suite', p) for p in PROJECTS] + ([] if suite_only else [('mathlib', 'mathlib')])
     for rounds in range(1, ROUNDS + 1):
         order = arms if rounds % 2 else arms[::-1]
         for kind, p in units:

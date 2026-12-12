@@ -1,0 +1,136 @@
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+QUALIFIED = Path(__file__).resolve().parent
+BENCH = QUALIFIED.parent
+sys.path.insert(0, str(BENCH))
+sys.path.insert(0, str(QUALIFIED))
+sys.path.insert(0, str(BENCH / 'dashboard'))
+
+import window
+import score as qscore
+import collect
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+bscore = load_module('breadth_score', BENCH / 'breadth/score.py')
+
+
+class DualWidthTest(unittest.TestCase):
+    def test_window_parse_cpus(self):
+        self.assertEqual(window.parse_cpus('0-7'), set(range(8)))
+        self.assertEqual(window.parse_cpus('0-15'), set(range(16)))
+        self.assertEqual(window.parse_cpus('0-3,8-11'), {0, 1, 2, 3, 8, 9, 10, 11})
+        with self.assertRaises(ValueError):
+            window.parse_cpus('7-0')
+        with self.assertRaises(ValueError):
+            window.parse_cpus('')
+
+    def test_qualified_score_isolates_widths_and_suite_only(self):
+        builds = []
+        for r in range(1, 5):
+            for p in qscore.PROJECTS:
+                for cache in ('cold', 'warm'):
+                    builds.append({'round': r, 'unit': p, 'cache': cache, 'arm': 'stock', 'ok': True,
+                                   'window': {'wallSeconds': 100.0, 'counters': {'instructions:u': {'count': 1000}}}})
+                    builds.append({'round': r, 'unit': p, 'cache': cache, 'arm': 'leap', 'ok': True,
+                                   'window': {'wallSeconds': 19.0, 'counters': {'instructions:u': {'count': 500}}}})
+        s16 = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True, 'builds': builds})
+        self.assertEqual(s16['width'], 16)
+        self.assertEqual(s16['cpus'], '0-15')
+        self.assertTrue(s16['suiteOnly'])
+        self.assertTrue(s16['suite']['cold']['complete'])
+        self.assertEqual(s16['suite']['cold']['verdict'], 'met')
+        self.assertFalse(any(u['unit'] == 'mathlib' for u in s16['units']))
+        md = qscore.markdown(s16)
+        self.assertIn('(16 cores, CPUs 0-15)', md)
+
+        # Legacy session without width defaults to 8 cores
+        s8 = qscore.score({'arms': ['stock', 'leap'], 'builds': builds})
+        self.assertEqual(s8['width'], 8)
+        self.assertEqual(s8['cpus'], '0-7')
+        self.assertIn('(8 cores, CPUs 0-7)', qscore.markdown(s8))
+
+    def test_breadth_score_isolates_stock_by_width_and_rejects_zero_modules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / 'screen'
+            sdir = root / 'stock'
+            out.mkdir()
+            sdir.mkdir()
+            pin = 'fc4f59e577fe1234567890'
+            (out / 'arms.txt').write_text('A aaa B bbb width 16 cpus 0-15 generation 53\n')
+            # Stock baselines: legacy (8c), explicit w8, explicit w16
+            (sdir / f'duper-{pin[:12]}.json').write_text(json.dumps({'wall': 90.0}))
+            (sdir / f'duper-{pin[:12]}-w16.json').write_text(json.dumps({'wall': 55.0, 'width': 16}))
+            (sdir / f'clean-{pin[:12]}.json').write_text(json.dumps({'wall': 70.0}))  # 8c only; must NOT appear in 16c!
+
+            for proj, built, walls in [('duper', 78, {'a': (40.0, 42.0), 'b': (30.0, 31.0)}),
+                                       ('clean', 0, {'a': (20.0, 21.0), 'b': (19.0, 19.5)})]:
+                for arm in ('a', 'b'):
+                    d = out / f'{arm}-{proj}'
+                    d.mkdir()
+                    (d / 'inputs.txt').write_text(f'Mathlib {pin}\n')
+                    for n, w in enumerate(walls[arm], 1):
+                        (d / f'built-{n}').write_text(f'{built}\n')
+                        (d / f'window-{n}.json').write_text(json.dumps({
+                            'exit': 0, 'wallSeconds': w,
+                            'counters': {'instructions:u': {'count': 10_000_000_000}, 'cycles:u': {'count': 12_000_000_000}},
+                        }))
+
+            r16 = bscore.score_screen(out, ['duper', 'clean'], width=16, stock_dir=sdir)
+            self.assertEqual(r16['width'], 16)
+            self.assertEqual(r16['cpus'], '0-15')
+            by_p = {r['project']: r for r in r16['rows']}
+            self.assertEqual(by_p['duper']['verdict'], 'faster')
+            self.assertEqual(by_p['duper']['stock'], 55.0)
+            # Zero modules rebuilt is invalid, and 8c stock must not leak into 16c
+            self.assertEqual(by_p['clean']['verdict'], 'invalid')
+            self.assertIsNone(by_p['clean']['stock'])
+
+            # Width 8 uses legacy 8c stock and never reads w16 stock
+            r8 = bscore.score_screen(out, ['duper', 'clean'], width=8, stock_dir=sdir)
+            by_p8 = {r['project']: r for r in r8['rows']}
+            self.assertEqual(by_p8['duper']['stock'], 90.0)
+            self.assertEqual(by_p8['clean']['stock'], 70.0)
+
+    def test_dashboard_collect_qualified_preserves_width_separately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_scratch = collect.SCRATCH
+            try:
+                collect.SCRATCH = Path(tmp)
+                qroot = Path(tmp) / 'qualified'
+                for name, w in [('headline-1211-0216-aaa', None), ('headline-w16-1212-0300-bbb', 16)]:
+                    d = qroot / name
+                    d.mkdir(parents=True)
+                    host = {'mode': 'headline', 'main': 'abc123456', 'candidate': '', 'started': '2026-12-12T00:00:00Z'}
+                    sc = {'rounds': 4, 'threshold': 5.0, 'units': [],
+                          'suite': {'cold': {'complete': True, 'verdict': 'below', 'median': 2.0, 'min': 1.9, 'max': 2.1},
+                                    'warm': {'complete': True, 'verdict': 'below', 'median': 2.5, 'min': 2.4, 'max': 2.6}}}
+                    if w is not None:
+                        host['width'] = w
+                        sc['width'] = w
+                        sc['cpus'] = f'0-{w - 1}'
+                    (d / 'host.json').write_text(json.dumps(host))
+                    (d / 'score.json').write_text(json.dumps(sc))
+                rows = {r['run']: r for r in collect.qualified()}
+                self.assertEqual(rows['headline-1211-0216-aaa']['width'], 8)
+                self.assertEqual(rows['headline-1211-0216-aaa']['cpus'], '0-7')
+                self.assertEqual(rows['headline-w16-1212-0300-bbb']['width'], 16)
+                self.assertEqual(rows['headline-w16-1212-0300-bbb']['cpus'], '0-15')
+            finally:
+                collect.SCRATCH = old_scratch
+
+
+if __name__ == '__main__':
+    unittest.main()
