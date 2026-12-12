@@ -5234,8 +5234,9 @@ private theorem simpleTrace_freeze_unique {relied : Nat → Prop} {tr : Transcri
     obtain ⟨hfB, _⟩ := simpleStepM6_freeze_ok hstepB
     have hmono := (simpleTrace_counters_mono hstepAt (a := a + 1) (c := b) hab (by omega)).2.2
     rw [hnextA, ← hdropsB.2.2.2.1] at hmono
-    have hEqF : preA.nextFrozen = preB.nextFrozen := hfA.symm.trans hfB
-    omega
+    have hEqF : preA.nextFrozenId = preB.nextFrozenId := hfA.symm.trans hfB
+    rw [hEqF] at hmono
+    exact Nat.not_succ_le_self _ hmono
   have hj : j₁ = j₂ := by
     rcases Nat.lt_trichotomy j₁ j₂ with hlt | heq | hgt
     · exact absurd (hlt_absurd hlt h₁ h₂) id
@@ -5303,7 +5304,8 @@ private theorem simpleTrace_rollback_unique {relied : Nat → Prop} {tr : Transc
         have hmono := (simpleTrace_counters_mono hstepAt (a := a + 1) (c := b) hab (by omega)).2.1
         rw [hnextA, ← hdropsB.2.2.1] at hmono
         have hEqM : preA.nextModToken = preB.nextModToken := hcA.symm.trans hcB
-        omega
+        rw [hEqM] at hmono
+        exact Nat.not_succ_le_self _ hmono
       rcases Nat.lt_trichotomy j₁ j₂ with hlt | heq | hgt
       · exact absurd (hlt_absurd hlt hbeg₁ hbeg₂) id
       · exact heq
@@ -5382,8 +5384,8 @@ private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : Transc
         | Ok cp =>
           simp only [List.mem_cons] at hoc
           rcases hoc with rfl | rfl | htail
-          · obtain ⟨hcp, hnext⟩ := simpleStepM6_beginMod_ok hstepEv; omega
-          · obtain ⟨hcp, hnext⟩ := simpleStepM6_beginMod_ok hstepEv; omega
+          · obtain ⟨hcp, hnext⟩ := simpleStepM6_beginMod_ok hstepEv; rw [hcp, hnext]; exact Nat.lt_succ_self _
+          · obtain ⟨hcp, hnext⟩ := simpleStepM6_beginMod_ok hstepEv; rw [hcp, hnext]; exact Nat.lt_succ_self _
           · exact hltOfPrev iid oc htail
         | Err _ => exact hltOfPrev iid oc hoc
       | commitModuleArtifact _ cp _ _ =>
