@@ -12267,7 +12267,9 @@ private theorem restoredMember_close_independent
   exact ⟨rfl, (genTerm_close_map_toTerm p htm).trans (genTerm_close_map_toTerm q htm).symm⟩
 
 /-- m3-inductive §2.2 S6. The generator starts with with_safety, which opens a fresh local context.
-The side checks install the generated package, and install_rules resets the checking store. -/
+The side checks install the generated package, and install_rules resets the checking store. The accepted
+`check_computation_rules` gives the safe-row references of the generated recursors' types and rule right-hand
+sides (§2.9). -/
 private theorem block_stage_generate {mode : BlockStageMode} {s cur declared checked out : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat}
     {checks store spare checkedStore outStore : nbe.Store} {ck ck' : check.Checker}
@@ -12318,6 +12320,12 @@ private theorem block_stage_generate {mode : BlockStageMode} {s cur declared che
     BlockStageAt mode s k g ctr
       (blockFormerRows first inds names recursive res idx ++ blockCtorRows first ctors ++ generated.val)
       out outStore ∧
+    (∀ d ∈ generated.val, ∀ e ∈ d.ty :: (match d.kind with
+        | .Recursor _ _ _ _ rules _ _ => rules.val.map (·.rhs)
+        | _ => List.nil), ∀ m, MentionsName out.t e m →
+      ∃ d', rowsAfter g.rows (blockFormerRows first inds names recursive res idx ++ blockCtorRows first ctors ++
+        generated.val) m = some d' ∧
+        d'.unsafe_ = false ∧ d'.«partial» = false) ∧
     ∃ genP sorts,
       let generatedViews := GenerateViewsT genP sorts (ps.map ULevel.param) (recUniverses.map ULevel.param)
         recUniverses elimLevel kFlag
@@ -13039,7 +13047,8 @@ rows (S3's or N5's), the constructor rows and the generated rows; the denotation
 `syn` with the returned flags; the literal admission and dependency-table facts of `RepCaches` at `out`, carried
 from S0 through generation; the layout; the freshness of the generated rows' names; the stage rows' names are not
 the anonymous handle (their insertions succeeded, `insert_arc` refuses handle 0); the safe-row references of the new
-former and constructor types (`SafeBlockRefs`, from S2's and S4's acceptance); the `BlockEv` fields at every
+former and constructor types (`SafeBlockRefs`, from S2's and S4's acceptance) and of the generated recursors' types
+and rule right-hand sides (from the accepted `check_computation_rules` on either route); the `BlockEv` fields at every
 host of a reference-closed cone (§2.5); and the cone property of the rows (§2.9). -/
 def BlockRouteOk (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (sp : List Model.Name)
     (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader)
@@ -13063,6 +13072,12 @@ def BlockRouteOk (s₁ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (
         blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val, d.«name».val ≠ 0) ∧
     (∀ d ∈ blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
         blockCtorRows first (alloc.vec.Vec.deref ctors), ∀ m, MentionsName out.t d.ty m →
+      ∃ d', rowsAfter g.rows (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+        blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) m = some d' ∧
+        d'.unsafe_ = false ∧ d'.«partial» = false) ∧
+    (∀ d ∈ generated.val, ∀ e ∈ d.ty :: (match d.kind with
+        | .Recursor _ _ _ _ rules _ _ => rules.val.map (·.rhs)
+        | _ => List.nil), ∀ m, MentionsName out.t e m →
       ∃ d', rowsAfter g.rows (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
         blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) m = some d' ∧
         d'.unsafe_ = false ∧ d'.«partial» = false) ∧
@@ -15128,7 +15143,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
     refine ⟨fun _ => rfl, fun _ => rfl, fun j => ?_⟩
     obtain ⟨n, hn, hd⟩ := hfront.recnames.2 j
     exact ⟨n, by simpa only [vec_deref_val] using hn, hd.mono hExt2345⟩
-  obtain ⟨hS6, genP, sorts, hGenerator, hGenerated, hPackage, hReads6⟩ :=
+  obtain ⟨hS6, hRecRefs, genP, sorts, hGenerator, hGenerated, hPackage, hReads6⟩ :=
     block_stage_generate (mode := .outer) (rs := rs) (recnames := alloc.vec.Vec.deref recnames)
       (resolve := GenHead.close (fun _ => .anonymous)) (result := res)
       hfront.universes hsp hS5 hTag5 hInputs5 hRoots5 hTrees (hShapes.mono hExt5) hLv5 hGad5 hRecPs hElim
@@ -15273,7 +15288,7 @@ private theorem block_route_flat {s₁ cur out : parse.Input} {k : Model.K} {g :
   refine ⟨recursive, syn, rs, hS6, block_flat_input_frame hfront.frame hmay hgen, hLit, hEntry,
     (by simpa only [vec_deref_val] using hIdxLen), hResBound.trans_le hLevelGrow,
     (fun lv hlv => (hIdxBound lv hlv).trans_le hLevelGrow), hRow.denotes,
-    rfl, rfl, rfl, hLayout, hFresh, hNamesIn, hRef.1, ?_, hRef.2⟩
+    rfl, rfl, rfl, hLayout, hFresh, hNamesIn, hRef.1, hRecRefs, ?_, hRef.2⟩
   intro closed host ν hHost hStable hFreshHost
   let synHost := ((syn.keep fun n => (coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν)
   have hTransport : BlockLayoutPos host.rows (b.rename ν) synHost (rs.map (·.rename ν)) :=
@@ -16485,7 +16500,7 @@ private theorem check_block_reply_safe_assembly {reply : env.Environment → Dec
   obtain ⟨ps, hfront⟩ := block_stage_front hrep hinv htake hwf hhdr hden hidC hord hsafe hfirst hrecs hclosed hlit
     hreserve hmeta hctorp hnested hrecn hcheckrec
   obtain ⟨recStage, syn, rs, hmid, hframe, hlitR, hentryR, hidx, hres, hidxIn, hrows, -, -, -, hpos, hgenFresh, hnamed, hrefs,
-    hhosts, hcone⟩ :=
+    -, hhosts, hcone⟩ :=
     block_route_ok (sp := sp) hfront hrep hinv hsp hreply hgen
   obtain ⟨hfresh, hreserved, hext, hholder, g', pv, hrep'⟩ :=
     block_stage_finish (sp := sp) hrep hinv hfront hmid hframe hlitR hentryR hidx hres hidxIn hrows hgenFresh hnamed
