@@ -329,7 +329,7 @@ giving closure and topological acyclicity simultaneously. -/
 inductive ArtifactsClosed : List (ModIdx × Nat × Installed) → Prop where
   | nil : ArtifactsClosed []
   | cons {idx : ModIdx} {ts : Nat} {art : Installed} {rest : List (ModIdx × Nat × Installed)} :
-      (∀ d ∈ art.direct, ∃ p ∈ rest, p.1 = d) →
+      (∀ d ∈ art.direct, ∃ p ∈ rest, p.1 = d ∧ p.2.2.toolchain = art.toolchain) →
       ArtifactsClosed rest →
       ArtifactsClosed ((idx, ts, art) :: rest)
 
@@ -477,10 +477,43 @@ theorem ArtifactsClosed.direct_mem {arts : List (ModIdx × Nat × Installed)}
   | nil => cases hp
   | @cons idx ts art rest hdir _ ih =>
     rcases List.mem_cons.mp hp with rfl | hp
-    · obtain ⟨q, hq, hqd⟩ := hdir d hd
+    · obtain ⟨q, hq, hqd, _⟩ := hdir d hd
       exact ⟨q, List.mem_cons_of_mem _ hq, hqd⟩
     · obtain ⟨q, hq, hqd⟩ := ih hp
       exact ⟨q, List.mem_cons_of_mem _ hq, hqd⟩
+
+theorem ArtifactsClosed.direct_toolchain {arts : List (ModIdx × Nat × Installed)}
+    (hcl : ArtifactsClosed arts) (hnd : (arts.map Prod.fst).Nodup)
+    {p q : ModIdx × Nat × Installed} (hp : p ∈ arts) (hq : q ∈ arts)
+    (hd : q.1 ∈ p.2.2.direct) : q.2.2.toolchain = p.2.2.toolchain := by
+  induction hcl with
+  | nil => cases hp
+  | @cons idx ts art rest hdir hrest ih =>
+    have hnd0 := hnd
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    rcases List.mem_cons.mp hp with rfl | hp'
+    · obtain ⟨q', hq', hq'1, hq'tc⟩ := hdir q.1 hd
+      have hsame : q = q' := List.inj_on_of_nodup_map hnd0 hq
+        (List.mem_cons_of_mem _ hq') hq'1.symm
+      exact hsame ▸ hq'tc
+    · rcases List.mem_cons.mp hq with rfl | hq'
+      · obtain ⟨q', hq'', hq'1⟩ := hrest.direct_mem hp' hd
+        exact absurd (List.mem_map.mpr ⟨q', hq'', hq'1⟩) hnd.1
+      · exact ih hnd.2 hp' hq'
+
+theorem closureReach_toolchain {arts : List (ModIdx × Nat × Installed)}
+    (hcl : ArtifactsClosed arts) (hnd : (arts.map Prod.fst).Nodup)
+    {seeds : List ModIdx} {tc : Digest}
+    (hseeds : ∀ s ∈ seeds, ∀ p ∈ arts, p.1 = s → p.2.2.toolchain = tc)
+    {m : ModIdx} (hm : m ∈ closureReach arts seeds) :
+    ∀ p ∈ arts, p.1 = m → p.2.2.toolchain = tc :=
+  closureReach_ind (P := fun x => ∀ p ∈ arts, p.1 = x → p.2.2.toolchain = tc)
+    (fun s hs => hseeds s hs)
+    (fun x ts art d hart hx hd p hp hpd => by
+      have hxtc := hx (x, ts, art) hart rfl
+      have hdtc := hcl.direct_toolchain hnd hart hp (hpd.symm ▸ hd)
+      exact hdtc.trans hxtc)
+    m hm
 
 theorem mem_closureReach_single {arts : List (ModIdx × Nat × Installed)}
     (hcl : ArtifactsClosed arts) {o m : ModIdx} (hm : m ∈ closureReach arts ([o])) :
@@ -1892,10 +1925,17 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
         · exact h.artifactsNodup.2.2 p hp⟩
     artifactsClosed := .cons (fun d hd => by
         obtain ⟨imp, himp, rfl⟩ := List.mem_map.mp hd
-        obtain ⟨dir, art, hart, _⟩ := forall₂_exists_left hrefs.2.2.2.1 imp himp
-        exact KM.artifactOf_isSome_iff.mp (by
-          change (k.flushed.artifactOf imp.1).isSome
-          rw [hart]; rfl)) h.artifactsClosed
+        obtain ⟨dir, art, hart, _, _, _, htc⟩ := forall₂_exists_left hrefs.2.2.2.1 imp himp
+        unfold KM.artifactOf at hart
+        cases hf : k.flushed.artifacts.find? (fun p => p.1 == imp.1) with
+        | none => rw [hf] at hart; cases hart
+        | some p =>
+          rw [hf] at hart
+          have hpArt : p.2.2 = art := Option.some.inj hart
+          exact ⟨p, List.mem_of_find?_eq_some hf,
+            beq_iff_eq.mp (by simpa using List.find?_some hf),
+            (congrArg Installed.toolchain hpArt).trans htc⟩)
+      h.artifactsClosed
     artifactRows := fun p hp => by
       rcases List.mem_cons.mp hp with rfl | hp
       · refine ⟨?_, fun i e hle hi => ?_⟩
@@ -2164,10 +2204,17 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
         · exact h.artifactsNodup.2.2 p hp⟩
     artifactsClosed := .cons (fun d hd => by
         obtain ⟨imp, himp, rfl⟩ := List.mem_map.mp hd
-        obtain ⟨dir, art, hart, _⟩ := forall₂_exists_left hrefs.2.2.2.1 imp himp
-        exact KM.artifactOf_isSome_iff.mp (by
-          change (k.flushed.artifactOf imp.1).isSome
-          rw [hart]; rfl)) h.artifactsClosed
+        obtain ⟨dir, art, hart, _, _, _, htc⟩ := forall₂_exists_left hrefs.2.2.2.1 imp himp
+        unfold KM.artifactOf at hart
+        cases hf : k.flushed.artifacts.find? (fun p => p.1 == imp.1) with
+        | none => rw [hf] at hart; cases hart
+        | some p =>
+          rw [hf] at hart
+          have hpArt : p.2.2 = art := Option.some.inj hart
+          exact ⟨p, List.mem_of_find?_eq_some hf,
+            beq_iff_eq.mp (by simpa using List.find?_some hf),
+            (congrArg Installed.toolchain hpArt).trans htc⟩)
+      h.artifactsClosed
     artifactRows := fun p hp => by
       rcases List.mem_cons.mp hp with rfl | hp
       · refine ⟨?_, fun i e hle hi => ?_⟩
