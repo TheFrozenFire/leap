@@ -31,6 +31,7 @@ LeapRefinement.Statement.Host	constructor	Leap.Statement.Use.moved	public
 LeapRefinement.Statement.Host	constructor	Leap.Statement.Use.shared	public
 LeapRefinement.Statement.Host	def	Leap.Statement.Borrowing	public
 LeapRefinement.Statement.Host	def	Leap.Statement.Live	public
+LeapRefinement.Statement.Host	def	Leap.Statement.NoReuseAfterUnwind	public
 LeapRefinement.Statement.Host	def	Leap.Statement.OpenCalls	public
 LeapRefinement.Statement.Host	def	Leap.Statement.ReturnPairing	public
 LeapRefinement.Statement.Host	def	Leap.Statement.WellBehavedCaller	public

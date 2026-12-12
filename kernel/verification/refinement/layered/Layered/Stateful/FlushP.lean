@@ -5954,6 +5954,9 @@ private theorem replyOK_noPool_handles
   | removeFileErr hf =>
     obtain ⟨hf', hh⟩ := fileStep_handles_replace hf
     exact ⟨.removeFileErr hf', hh⟩
+  | stagingLockNew => exact ⟨.stagingLockNew, rfl⟩
+  | stagingLock => exact ⟨.stagingLock, rfl⟩
+  | stagingUnlock => exact ⟨.stagingUnlock, rfl⟩
   | mappedAligned => exact ⟨.mappedAligned, rfl⟩
   | arcGetMut h1 h2 => exact ⟨.arcGetMut h1 h2, rfl⟩
   | arcStrongCount h => exact ⟨.arcStrongCount h, rfl⟩
