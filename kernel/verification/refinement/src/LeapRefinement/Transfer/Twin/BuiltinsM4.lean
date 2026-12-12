@@ -33,7 +33,9 @@ local macro "nodes_cast_read " v:ident kind:term:max wf:term : tactic => `(tacti
 /-- Compare the two nodes using the occupied cells of the packed term arenas. -/
 theorem scope_backend.Storage.nodes_equal_src {s : scope_backend.Storage} {a b : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (packed : ArenaWF s.packed) (extra : ArenaWF s.extra)
+    (levelArgs : ArenaWF s.level_args) (nats : ArenaWF s.nats) (strs : ArenaWF s.strs)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.scope_backend.Storage.nodes_equal s a b).eval
       (Twin.Body.Kernel.scope_backend.Storage.nodes_equal s a b).entry q = ok (out, rest)) :
     s.nodes_equal a b = ok out := by
@@ -44,8 +46,8 @@ theorem scope_backend.Storage.nodes_equal_src {s : scope_backend.Storage} {a b :
     exact (body_lift_ok ((body_dite_pos same).symm.trans run)).1
   rw [ite_eq_right same]
   replace run := (body_dite_neg same).symm.trans run
-  nodes_cast_read pa .PackedNode wf.packed
-  nodes_cast_read pb .PackedNode wf.packed
+  nodes_cast_read pa .PackedNode packed
+  nodes_cast_read pb .PackedNode packed
   obtain ⟨different, compareRun, run⟩ := body_bind_lift_ok run
   rw [compareRun, bind_ok]
   by_cases kinds : different = true
@@ -69,10 +71,10 @@ theorem scope_backend.Storage.nodes_equal_src {s : scope_backend.Storage} {a b :
     cases lhs <;> cases rhs
     all_goals try dsimp only at run ⊢
     all_goals try exact (body_lift_ok run).1
-    nodes_read leftSize .U32 wf.level_args
+    nodes_read leftSize .U32 levelArgs
     obtain ⟨la, castL, run⟩ := body_bind_lift_ok run
     rw [castL, bind_ok]
-    nodes_read rightSize .U32 wf.level_args
+    nodes_read rightSize .U32 levelArgs
     obtain ⟨lb, castR, run⟩ := body_bind_lift_ok run
     rw [castR, bind_ok]
     by_cases diff : (la != lb) = true
@@ -81,24 +83,24 @@ theorem scope_backend.Storage.nodes_equal_src {s : scope_backend.Storage} {a b :
     rw [ite_eq_right diff]
     replace run := (body_dite_neg diff).symm.trans run
     obtain ⟨step, _, loop, run⟩ := body_bind_ok run
-    rw [scope_backend.Storage.nodes_equal_loop_src wf.level_args legal loop, bind_ok]
+    rw [scope_backend.Storage.nodes_equal_loop_src levelArgs legal loop, bind_ok]
     cases step <;> exact (body_lift_ok run).1
   case Let | Proj =>
     by_cases samePair : pa.a = pb.a
     · rw [ite_eq_left samePair]
       replace run := (body_dite_pos samePair).symm.trans run
-      nodes_cast_read left .ArrayU322 wf.extra
-      nodes_cast_read right .ArrayU322 wf.extra
+      nodes_cast_read left .ArrayU322 extra
+      nodes_cast_read right .ArrayU322 extra
       exact (body_lift_ok run).1
     · rw [ite_eq_right samePair]
       exact (body_lift_ok ((body_dite_neg samePair).symm.trans run)).1
   case Nat =>
-    nodes_cast_read left .ArcBigUint wf.nats
-    nodes_cast_read right .ArcBigUint wf.nats
+    nodes_cast_read left .ArcBigUint nats
+    nodes_cast_read right .ArcBigUint nats
     exact (body_lift_ok run).1
   case Str =>
-    nodes_cast_read left .ArcString wf.strs
-    nodes_cast_read right .ArcString wf.strs
+    nodes_cast_read left .ArcString strs
+    nodes_cast_read right .ArcString strs
     exact (body_lift_ok run).1
 
 
@@ -107,7 +109,7 @@ local macro "nodes_recursive " value:ident : tactic => `(tactic| (
   obtain ⟨$value, midCall, call, stepRun⟩ := bind_call_ok stepRun
   have ⟨⟨_, before⟩, source⟩ := ih () _ _ _ _ call
   dsimp only at source
-  rw [source wf legalStep, bind_ok]
+  rw [source packed extra levelArgs nats strs legalStep, bind_ok]
   replace legalStep := allReplies_suffix (before ▸ legalStep)
 ))
 
@@ -115,7 +117,9 @@ set_option maxHeartbeats 5000000 in
 -- Unfolding the node-view dispatch checks each pair of head constructors.
 theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (packed : ArenaWF s.packed) (extra : ArenaWF s.extra)
+    (levelArgs : ArenaWF s.level_args) (nats : ArenaWF s.nats) (strs : ArenaWF s.strs)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.verified_structural.same s a b).eval
       (Twin.Body.Kernel.verified_structural.same s a b).entry q = ok (out, rest)) :
     verified_structural.same s a b = ok out := by
@@ -123,12 +127,13 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
   let spec (_ : Unit) (p : scope_backend.Storage × U32 × U32)
       (cursor : Cursor pureSignature) (out : Bool) (tail : Cursor pureSignature) :=
     (∃ pre, cursor = pre ++ tail) ∧
-      (TermStoreWF p.1 → AllReplies (LegalReply pureSessionProgram.closures o) cursor →
+      (ArenaWF p.1.packed → ArenaWF p.1.extra → ArenaWF p.1.level_args →
+        ArenaWF p.1.nats → ArenaWF p.1.strs → AllReplies (LegalReply pureSessionProgram.closures o) cursor →
         verified_structural.same p.1 p.2.1 p.2.2 = ok out)
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (s, a, b) q out rest run).2 wf legal
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (s, a, b) q out rest run).2 packed extra levelArgs nats strs legal
   intro _ ⟨s, a, b⟩ cc ih cursor out tail run
   refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
-  intro wf legal
+  intro packed extra levelArgs nats strs legal
   rw [verified_structural.same.eq_def]
   by_cases same : a = b
   · rw [ite_eq_left same]
@@ -136,12 +141,12 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
   rw [ite_eq_right same]
   replace run := (evalWith_dite_neg same).symm.trans run
   obtain ⟨lhs, midL, viewL, run⟩ := bind_body_ok run
-  have left : s.view_node a = ok lhs := scope_backend.Storage.view_node_src wf.packed wf.extra legal viewL
+  have left : s.view_node a = ok lhs := scope_backend.Storage.view_node_src packed extra legal viewL
   rw [left, bind_ok]
   obtain ⟨_, preL⟩ := body_prefix _ _ viewL
   have legalL := allReplies_suffix (preL ▸ legal)
   obtain ⟨rhs, midR, viewR, run⟩ := bind_body_ok run
-  have right : s.view_node b = ok rhs := scope_backend.Storage.view_node_src wf.packed wf.extra legalL viewR
+  have right : s.view_node b = ok rhs := scope_backend.Storage.view_node_src packed extra legalL viewR
   rw [right, bind_ok]
   obtain ⟨_, preR⟩ := body_prefix _ _ viewR
   have legalR := allReplies_suffix (preR ▸ legalL)
@@ -155,7 +160,7 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
   all_goals first
     | (
       obtain ⟨b, _, cmp, stepRun⟩ := bind_body_ok stepRun
-      have source := scope_backend.Storage.nodes_equal_src wf legalR cmp
+      have source := scope_backend.Storage.nodes_equal_src packed extra levelArgs nats strs legalR cmp
       rw [source, bind_ok, bind_ok]
       have eq := Result.ok_injective (MBody.evalWith_lift_ok stepRun).1
       subst step
@@ -168,12 +173,12 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
     obtain ⟨sameFirst, midFirst, firstCall, dispatch⟩ := bind_call_ok dispatch
     obtain ⟨⟨_, pre⟩, firstSource⟩ := ih () _ _ _ _ firstCall
     dsimp only at firstSource
-    rw [firstSource wf legalDispatch, bind_ok]
+    rw [firstSource packed extra levelArgs nats strs legalDispatch, bind_ok]
     by_cases first : sameFirst = true
     · rw [ite_eq_left first]
       replace dispatch := (evalWith_dite_pos first).symm.trans dispatch
       exact (ih () _ _ _ _ (MBody.evalWith_call_ok dispatch)).2
-        wf (allReplies_suffix (pre ▸ legalDispatch))
+        packed extra levelArgs nats strs (allReplies_suffix (pre ▸ legalDispatch))
     · rw [ite_eq_right first]
       exact (MBody.evalWith_lift_ok ((evalWith_dite_neg first).symm.trans dispatch)).1
   case Let.Let =>
@@ -223,13 +228,15 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
 
 theorem term.Terms.same_structure_src {t : term.Terms} {a b : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (wf : TermStoreWF t.scope) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
+    (levelArgs : ArenaWF t.scope.level_args) (nats : ArenaWF t.scope.nats) (strs : ArenaWF t.scope.strs)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.same_structure t a b).eval
       (Twin.Body.Kernel.term.Terms.same_structure t a b).entry q = ok (out, rest)) :
     t.same_structure a b = ok out := by
   rw [Twin.Body.Kernel.term.Terms.same_structure.eq_body] at run
   rw [term.Terms.same_structure.eq_def]
-  exact verified_structural.same_src wf legal run
+  exact verified_structural.same_src packed extra levelArgs nats strs legal run
 
 private theorem builtins.ctors_match_loop_src {ev : env.Environment} {ctors : Slice U32}
     {expected : builtins.Ctors} {i : Usize} {o : Option InputId}
