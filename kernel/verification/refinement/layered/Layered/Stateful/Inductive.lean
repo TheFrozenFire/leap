@@ -9865,7 +9865,7 @@ section
 open Leap.Refinement.Fixpoint
 
 /-- Term-only growth preserves the forward rows and extends the saved mark chain. -/
-private theorem IndFailCore.of_terms_growth {s₀ s s' : parse.Input}
+theorem IndFailCore.of_terms_growth {s₀ s s' : parse.Input}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {rows : U32 → Option env.Decl}
     (hcore : IndFailCore s₀ k g ctr s)
     (phys : RepPhysFailed s' rows) (sameEnv : s'.env = s.env)
