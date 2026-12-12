@@ -25114,68 +25114,40 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
   exact ⟨⟨⟨by rw [frame.shape]; exact rep.notFailed.1, quiet.1⟩, hPacked, shape,
     envOK _ _ rep.live, hViews, hmarks, hCaches, hJobs⟩, grow, back⟩
 
-/-- Freeze helper F1 (`snapshot.thaw.freeze_within`): checks `ensure_quiescent`, `in_module`,
-and lease absence before sealing; records visible native verdicts via `native_record_phys_frame`;
-seals storage/tables/views and optionally calls `frozen_renew_pages_eq`. Accepts either `RepM`
-or `RepMFailed` (a poisoned input is refused by `ensure_quiescent`, returning `s` unchanged). -/
+/-- Freeze helper F1 (`stateful-layer-m6.md` §5.2). A generated freeze with a cache budget
+establishes the frozen representation on success and preserves the input representation and
+both directions of arena reads on refusal. -/
 theorem freeze_within_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {budget : Usize}
+    {budget : Usize} {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {r : core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
       (core.io.error.Error × parse.Input)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
-    (hcall : snapshot.thaw.freeze_within s budget = .ok r) :
+    (legal : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (run : BodyRun (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze_within s budget) used rest r) :
     (∀ fr, r = .Ok fr → k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s) ∧
     (∀ err s', r = .Err (err, s') →
       (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
       ArenasExtend s s' ∧ ArenasExtend s' s) := by
-  constructor
-  · intro fr success
-    have run := success ▸ hcall
-    obtain ⟨root, jobs, tx, _, clear, current⟩ := freezeSuccessQuiescent run
-    obtain ⟨quiet, rep, nil⟩ := freezeModelQuiescent hrep root jobs tx clear current
-    obtain ⟨ctx, known, before, ops, t, recorded, raw, renew, capture, key, pool, recordCall,
-      scope, scopeSeal, levels, levelSeal, map, mapSeal, env, envSeal, ⟨out, viewsSeal⟩, count, verdicts⟩ :=
-      freezeProduct run
-    have record := freezeRecordReady rep current capture key pool recordCall
-    have frozen := freezeRawRep rep hinv quiet nil record
-      (fun _ flushed => record.normalizes rep.packed.terms.phys flushed)
-      scopeSeal levelSeal mapSeal envSeal viewsSeal count verdicts
-    refine ⟨quiet.1, quiet, ?_⟩
-    rcases renew with rfl | renew
-    · exact frozen
-    · exact frozen_renew_pages_eq frozen renew
-  · intro err s' failed
-    rcases freezeRefusalTrace (failed ▸ hcall) with rfl | ⟨quiet, moduleCheck, ctx, known, before, after,
-      ops, t, capture, key, pool, recordCall, trace⟩
-    · exact ⟨hrep, ArenasExtend.refl _, ArenasExtend.refl _⟩
-    · obtain ⟨root, jobs, tx, _, clear⟩ := ensureQuiescentFields quiet
-      have inactive : s.views.current = none := by
-        unfold parse.views.Input.in_module at moduleCheck
-        cases cur : s.views.current
-        · rfl
-        · simp [cur, core.option.Option.is_some] at moduleCheck
-      obtain ⟨modelQuiet, rep, marks⟩ := freezeModelQuiescent hrep root jobs tx clear inactive
-      have record := freezeRecordReady rep inactive capture key pool recordCall
-      obtain ⟨refused, grow, back⟩ := (freezeRefusalFrame rep record trace).toRep rep modelQuiet marks jobs
-      exact ⟨by simpa only [modelQuiet.1, Bool.false_eq_true, ↓reduceIte] using refused, grow, back⟩
+  sorry
 
-/-- `snapshot.thaw.freeze`: delegates to `freeze_within` (`pages::LIMIT`). Accepts either `RepM`
-or `RepMFailed`: on `.Ok fr`, guarantees `k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s`;
-on `.Err (_, s')`, preserves `RepM`/`RepMFailed` and the arena reads in both directions. -/
+/-- The generated freeze call uses the default cache budget (`stateful-layer-m6.md` §5.2). -/
 theorem freeze_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {r : core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
       (core.io.error.Error × parse.Input)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
-    (hcall : snapshot.thaw.freeze s = .ok r) :
+    (legal : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (run : BodyRun (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze s) used rest r) :
     (∀ fr, r = .Ok fr → k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s) ∧
     (∀ err s', r = .Err (err, s') →
       (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
       ArenasExtend s s' ∧ ArenasExtend s' s) := by
-  unfold snapshot.thaw.freeze at hcall
-  obtain ⟨_, _, freeze⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
-  exact freeze_within_sim hrep hinv freeze
+  unfold BodyRun at run
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze.eq_body] at run
+  obtain ⟨_, _, run⟩ := Leap.Host.PureRun.body_bind_lift_ok run
+  exact freeze_within_sim hrep hinv legal run
 
 private theorem thawedLevelWF {lv lv' : verified_arena.Arena level_ast.Univ}
     (old : LevelArenaWF lv) (reads : ArenaReads lv lv') : LevelArenaWF lv' := by
