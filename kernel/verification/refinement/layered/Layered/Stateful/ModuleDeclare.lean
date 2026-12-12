@@ -1156,12 +1156,85 @@ private theorem mutual_insert_decl_count {names : alloc.vec.Vec U32} {scope : al
         (by rw [one]; rw [order, List.length_cons] at room; omega) out done
       exact ⟨final, finalCount, by rw [count, one, order, List.length_cons]; omega⟩
 
-private theorem mutual_declaration_inactive_success {blake3 : List UInt8 → Model.Digest}
+private theorem mutual_declaration_names {defs : alloc.vec.Vec declaration.MutualDefinition}
+    {sf : declaration.Safety} {names types : alloc.vec.Vec U32}
+    (call : declaration.Declaration.names (.MutualDefinitions defs sf) = .ok (names, types)) :
+    names.val = defs.val.map (·.signature.name) ∧ types.val = [] := by
+  unfold declaration.Declaration.names at call
+  dsimp only at call
+  obtain ⟨it, start, call⟩ := bind_eq_ok call
+  obtain ⟨ns, listed, finish⟩ := bind_eq_ok call
+  have keys := mutual_names_list it _ ns listed
+  unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+    core.slice.Slice.iter at start
+  cases Result.ok_injective start
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+  exact ⟨by simpa only [sliceRest, List.drop_zero, show (alloc.vec.Vec.new U32).slice.val = [] from rfl,
+    List.nil_append, alloc.vec.Vec.val] using keys, rfl⟩
+
+private theorem mutual_lowered_names {s : parse.Input} {u p : Bool}
+    (keys : NameKeysOK s.env) {defs : List declaration.MutualDefinition}
+    {built : List (env.Decl × U32)} {values : List Model.MutualDef}
+    (len : built.length = values.length)
+    (lowered : List.Forall₂ (fun d q => MutualRow s u p d q.1 q.2) defs (built.zip values)) :
+    defs.map (·.signature.name) = built.map (·.1.name) := by
+  induction defs generalizing built values with
+  | nil =>
+    cases built with
+    | nil => rfl
+    | cons h t =>
+      cases values with
+      | nil => simp at len
+      | cons h t => cases lowered
+  | cons d defs ih =>
+    cases built with
+    | nil => cases lowered
+    | cons row built =>
+      cases values with
+      | nil => cases lowered
+      | cons value values =>
+        cases lowered with
+        | cons here rest =>
+          exact congrArg₂ List.cons (DenotesName.inj keys here.1.1.1 here.2.1.name)
+            (ih (by simpa using len) rest)
+
+private theorem screen_copy_members {s : parse.Input} {names : Slice U32}
+    (call : parse.views.Input.screen_copy_names s names = .ok (.Ok ())) :
+    ∀ h ∈ names.val, parse.views.Input.screen_copy_name s h = .ok (.Ok ()) := by
+  have loop : ∀ i, parse.views.Input.screen_copy_names_loop names s i = .ok (.Ok ()) →
+      ∀ h ∈ names.val.drop i.val, parse.views.Input.screen_copy_name s h = .ok (.Ok ()) := by
+    partial_induct parse.views.Input.screen_copy_names_loop
+    intro loop ih i call
+    dsimp only at call
+    by_cases more : i < Slice.len names
+    · simp only [more, ↓reduceIte] at call
+      obtain ⟨key, index, call⟩ := bind_eq_ok call
+      obtain ⟨within, lookup⟩ := Leap.Refinement.Models.slice_index_val index
+      obtain ⟨status, checked, call⟩ := bind_eq_ok call
+      cases status with
+      | Err => cases Result.ok_injective call
+      | Ok u =>
+        cases u
+        simp only [lift, bind_ok] at call
+        have advance := Leap.Refinement.Models.usize_wrapping_succ_val i within (Slice.length_ineq names)
+        rw [List.drop_eq_getElem_cons within, ← lookup, ← advance]
+        intro h mem
+        rcases List.mem_cons.mp mem with rfl | tail
+        · exact checked
+        · exact ih _ call h tail
+    · have stopped : names.val.length ≤ i.val := by
+        have tested : ¬ i.val < (Slice.len names).val := more
+        simpa only [Slice.len_val, Nat.not_lt] using tested
+      rw [List.drop_eq_nil_of_le stopped]
+      intro h mem
+      cases mem
+  simpa only [show (0#usize).val = 0 from rfl, List.drop_zero] using loop _ call
+
+private theorem mutual_declaration_success {blake3 : List UInt8 → Model.Digest}
     {reply : env.Environment → DeclMapReply} {s out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {raw : alloc.vec.Vec declaration.MutualDefinition} {safety : declaration.Safety}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
-    (inactive : k.view = none)
     (fresh : declaration.identical.Input.identical_redeclaration s (.MutualDefinitions raw safety) = .ok (.Ok false))
     (call : declareReply reply s (.MutualDefinitions raw safety) = .ok (.Ok (), out)) :
     ∃ k' g' d, DenotesDeclaration s (.MutualDefinitions raw safety) d ∧
@@ -1205,8 +1278,9 @@ private theorem mutual_declaration_inactive_success {blake3 : List UInt8 → Mod
   have rootView : k.isRoot = true → k.view.isSome := by
     intro root
     have active := rootActive (rep.views.rootEq.trans root)
-    rw [rep.views.viewMatch.1.mpr inactive] at active
-    cases active
+    cases view : k.view with
+    | none => rw [rep.views.viewMatch.1.mpr view] at active; cases active
+    | some => rfl
   have viewOK := mutual_declare_view_ok rep rootView layout aligned roots
   have checks : Model.Checks (List.nil : List Model.Name) k.toK.entries d modelRows :=
     fun _ _ _ _ _ => ⟨⟨⟩⟩
@@ -1256,13 +1330,6 @@ private theorem mutual_declaration_inactive_success {blake3 : List UInt8 → Mod
     have shape : k'.toK = { k.toK with entries := k.toK.entries ++ [entry.toEntry] } := by simp [k', Model.KM.toK]
     rw [shape]
     exact regroup_jobs allChecked rfl jobs
-  have idle := rep.views.viewMatch.1.mpr inactive
-  have noCurrent : body.2.2.1.views.current = none := by
-    change before.views.current = none
-    rwa [viewsEq]
-  change out = published at returned
-  have final : out = before := by
-    simpa [declareSucceeded, noCurrent, ← returned] using registered
   have modelLayout : Model.RowsOfMutualFlagged k.toK.entries values (safetyOfRaw safety) modelRows := layout
   have postQuot : QuotEqNameM6 k' := by
     intro e mem r atRow q fam equality kind
@@ -1273,60 +1340,151 @@ private theorem mutual_declaration_inactive_success {blake3 : List UInt8 → Mod
       rw [modelLayout.2.2.2.2] at atRow
       obtain ⟨value, atValue, rfl⟩ := List.mem_map.mp atRow
       cases kind
-  have postViews : RepViews before k' rows := by
-    have ord : List.Forall₂ (DenotesRow before) (built.val.map Prod.fst) entry.rows := by
-      rw [List.forall₂_map_left_iff]
-      exact denotedRows.imp fun _ _ den => den.mono growth
-    refine append_inactive_block_views rep.views rep.packed.envRows arenas.keys inv inactive
-      viewsEq rootEq termEq namesEq keysEq ?_ ord ?_ ?_ (by simp [entry, inactive]) ?_
-    · intro row member
-      obtain ⟨q, mem, rfl⟩ := List.mem_map.mp member
-      exact (valid q mem).1
-    · intro row mem q fam eq den
-      obtain ⟨pair, member, rfl⟩ := List.mem_map.mp mem
-      obtain ⟨tag, kind⟩ := (members pair member).2
-      rw [kind] at den
-      exact den.elim
-    · intro key row
-      rw [lookups key row]
-      constructor
-      · rintro (old | ⟨q, mem, named, keyEq⟩)
-        · exact .inl old
-        · exact .inr ⟨List.mem_map.mpr ⟨q, mem, named⟩, keyEq⟩
-      · rintro (old | ⟨member, keyEq⟩)
-        · exact .inl old
-        · obtain ⟨q, mem, named⟩ := List.mem_map.mp member
-          exact .inr ⟨q, mem, named, keyEq⟩
-    · obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
-      have fits := effectiveRows_room_at_fresh_keys rep inv unique
-        (fun key mem => by obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem; exact (valid q found).1)
-        (fun key mem => by obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem; exact (members q found).1.names.1)
-      rcases mutual_scan_start arenas.terms arenas.keys.tables flagged inserted with ⟨_, impossible, _⟩ |
-        ⟨names, scope, mid, iter, outcome, _, _, frame, atMembers, insertion, returned⟩
-      · cases impossible
-      · rcases outcome with ⟨ready⟩ | ⟨⟨res, refused⟩⟩
-        · have same := congrArg Prod.snd returned
-          change before = ready at same
-          subst ready
-          obtain ⟨next, nextCount, length⟩ := mutual_insert_decl_count iter mid _ insertion _
-            (frame.fields.env.symm ▸ rep.packed.envRows) nd (frame.fields.env.symm ▸ rd)
-            (by rwa [count, atMembers, ← List.length_map (f := fun q : env.Decl × U32 => q.1.name)]) before rfl
-          have rowLength := denotedRows.length_eq
-          rw [atMembers, rowLength] at length
-          have positive : 0 < modelRows.length := by
-            have len := decoded.length_eq
-            have fromValues := keyNames.length_eq
-            simp only [List.length_map] at fromValues
-            have n : 0 < raw.val.length := List.length_pos_iff.mpr nonempty
-            omega
-          exact ⟨next, no, nextCount, viewsEq.symm ▸ ro, by rw [length, count], by omega⟩
-        · have impossible := congrArg Prod.fst returned
-          change .Ok () = res at impossible
-          subst res
-          exact (mutual_insert_loop_err _ _ _ _ _ insertion _ rfl).elim
-  rw [final]
-  exact ⟨k', g', d, ⟨decoded, rfl⟩, step, growth, postQuot, (fun active => by simp [idle] at active),
-    ⟨⟨healthy, rep.notFailed.2⟩, packed, closed.partialShape, live, postViews, marks, caches, jobs', identities⟩⟩
+  let raws := built.val.map Prod.fst
+  have rowOrder : List.Forall₂ (DenotesRow s) raws entry.rows := by
+    rw [List.forall₂_map_left_iff]
+    exact denotedRows
+  have rowFresh (d : env.Decl) (mem : d ∈ raws) : g.rows d.name = none := by
+    obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem
+    exact (valid q found).1
+  have definitions (d : env.Decl) (mem : d ∈ raws) : ∃ v hints, d.kind = .Definition v hints := by
+    obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem
+    obtain ⟨hint, kind⟩ := (members q found).2
+    exact ⟨q.2, hint, kind⟩
+  have noMember (d : env.Decl) (mem : d ∈ raws) (input : parse.Input) (q : Model.QuotKind) (fam eq : Model.Name)
+      (den : DenotesKind input d.kind (.quotient q fam eq)) : q = .type := by
+    obtain ⟨_, _, kind⟩ := definitions d mem
+    rw [kind] at den
+    exact den.elim
+  have rowLookup (key : U32) (row : env.Decl) :
+      rows key = some row ↔ g.rows key = some row ∨ (row ∈ raws ∧ row.name = key) := by
+    rw [lookups key row]
+    constructor
+    · rintro (old | ⟨q, mem, named, keyEq⟩)
+      · exact .inl old
+      · exact .inr ⟨List.mem_map.mpr ⟨q, mem, named⟩, keyEq⟩
+    · rintro (old | ⟨member, keyEq⟩)
+      · exact .inl old
+      · obtain ⟨q, mem, named⟩ := List.mem_map.mp member
+        exact .inr ⟨q, mem, named, keyEq⟩
+  obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
+  obtain ⟨next, nextCount, length⟩ : ∃ next, mapLen before.env.decls = .ok next ∧
+        next.val = k.effectiveRows.length + modelRows.length := by
+    have fits := effectiveRows_room_at_fresh_keys rep inv unique
+      (fun key mem => by obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem; exact (valid q found).1)
+      (fun key mem => by obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem; exact (members q found).1.names.1)
+    rcases mutual_scan_start arenas.terms arenas.keys.tables flagged inserted with ⟨_, impossible, _⟩ |
+      ⟨names, scope, mid, iter, outcome, _, _, frame, atMembers, insertion, returned⟩
+    · cases impossible
+    · rcases outcome with ⟨ready⟩ | ⟨⟨res, refused⟩⟩
+      · have same := congrArg Prod.snd returned
+        change before = ready at same
+        subst ready
+        obtain ⟨next, nextCount, length⟩ := mutual_insert_decl_count iter mid _ insertion _
+          (frame.fields.env.symm ▸ rep.packed.envRows) nd (frame.fields.env.symm ▸ rd)
+          (by rwa [count, atMembers, ← List.length_map (f := fun q : env.Decl × U32 => q.1.name)]) before rfl
+        have rowLength := denotedRows.length_eq
+        rw [atMembers, rowLength] at length
+        exact ⟨next, nextCount, by rw [length, count]⟩
+      · have impossible := congrArg Prod.fst returned
+        change .Ok () = res at impossible
+        subst res
+        exact (mutual_insert_loop_err _ _ _ _ _ insertion _ rfl).elim
+
+  change out = published at returned
+  cases view : k.view with
+  | none =>
+    have idle := rep.views.viewMatch.1.mpr view
+    have noCurrent : body.2.2.1.views.current = none := by
+      change before.views.current = none
+      rwa [viewsEq]
+    have final : out = before := by
+      simpa [declareSucceeded, noCurrent, ← returned] using registered
+    have positive : 0 < modelRows.length := by
+      have len := decoded.length_eq
+      have fromValues := keyNames.length_eq
+      simp only [List.length_map] at fromValues
+      have n : 0 < raw.val.length := List.length_pos_iff.mpr nonempty
+      have builtLength := denotedRows.length_eq
+      omega
+    have views : RepViews before k' rows :=
+      append_inactive_block_views rep.views rep.packed.envRows arenas.keys inv view
+        viewsEq rootEq termEq namesEq keysEq rowFresh
+        (rowOrder.imp (fun _ _ den => den.mono growth)) (fun d mem => noMember d mem before)
+        rowLookup (by simp [entry, view]) ⟨next, no, nextCount, viewsEq.symm ▸ ro, length, by omega⟩
+    rw [final]
+    exact ⟨k', g', d, ⟨decoded, rfl⟩, step, growth, postQuot, (fun active => by simp [idle] at active),
+      ⟨⟨healthy, rep.notFailed.2⟩, packed, closed.partialShape, live, views, marks, caches, jobs', identities⟩⟩
+  | some v =>
+    obtain ⟨ordinal, _, active, _⟩ := rep.views.viewMatch.2.2.1 v view
+    obtain ⟨declNames, noTypes⟩ := mutual_declaration_names named
+    have registeredNames : (alloc.vec.Vec.deref names).val = raws.map env.Decl.name := by
+      rw [vec_deref_val, declNames, mutual_lowered_names arenas.keys lengths lowered, List.map_map]
+      rfl
+    have freshFlag : flag = true := vacancy.mpr (fun key mem => by
+      have hit : key ∈ raws.map env.Decl.name := registeredNames ▸ (vec_deref_val names).symm ▸ mem
+      obtain ⟨rawRow, found, rfl⟩ := List.mem_map.mp hit
+      rw [rep.packed.envRows.map, rowFresh rawRow found])
+    have register : parse.views.Input.register_installed before (alloc.vec.Vec.deref names)
+        (alloc.vec.Vec.deref types) = .ok out := by
+      have beforeActive : body.2.2.1.views.current = some ordinal := viewsEq.symm ▸ active
+      simpa only [declareSucceeded, freshFlag, beforeActive, Option.isSome_some, Bool.true_eq,
+        true_and, ↓reduceIte, ← returned] using registered
+    have screenedOK : screen = .Ok () := by
+      cases screen with
+      | Ok u => cases u; rfl
+      | Err e =>
+        simp [declareAndThenReply] at dispatched
+        cases dispatched
+    have maskFree (r : Model.Row) (fresh : r.name ∉ (Model.allRows k.toK.entries).map Model.Row.name) :
+        Model.maskRow k.masked r = r := by
+      unfold Model.maskRow
+      split
+      · rename_i someMask
+        obtain ⟨mask, member, same⟩ := List.any_eq_true.mp someMask
+        have viewOK := inv.viewOK
+        rw [Model.ViewOK.eq_def, view] at viewOK
+        obtain ⟨former, found, _, _, _⟩ := viewOK.2.2.2.2 mask member
+        rw [List.take_length] at found
+        change Model.findRow k.toK.entries mask.actualName = some former at found
+        unfold Model.findRow at found
+        have formerMem := List.mem_of_find?_eq_some found
+        have formerName := beq_iff_eq.mp (List.find?_some (p := fun r : Model.Row => r.name == mask.actualName) found)
+        exact (fresh (List.mem_map.mpr ⟨former, formerMem, formerName.trans (beq_iff_eq.mp same)⟩)).elim
+      · rfl
+    have modelFresh (r : Model.Row) (mem : r ∈ entry.rows) :
+        r.name ∉ (Model.allRows k.toK.entries).map Model.Row.name := by
+      change r ∈ modelRows at mem
+      rw [modelLayout.2.2.2.2] at mem
+      obtain ⟨value, atValue, rfl⟩ := List.mem_map.mp mem
+      exact (modelLayout.2.2.2.1 value atValue).2.1.2.1
+    have noRecursor (row : env.Decl) (mem : row ∈ raws) :
+        ∀ np ni nm nmin rules kf ind, row.kind ≠ .Recursor np ni nm nmin rules kf ind := by
+      obtain ⟨value, hint, kind⟩ := definitions row mem
+      intro _ _ _ _ _ _ _ impossible
+      rw [kind] at impossible
+      cases impossible
+    obtain ⟨middle, capture, beforeShape, _, _, _, nameMap, _, _, _⟩ := mutual_definitions_ok
+      arenas.terms.store rep.live (fun q mem => ⟨(members q mem).2, (members q mem).1.names.1⟩) inserted
+    obtain ⟨sp, cx, gen, captured⟩ := capture
+    have rootViewEq : before.root_view = s.root_view := by
+      change body.2.2.1.root_view = s.root_view
+      rw [beforeShape, captured]
+    have fpEq : before.fingerprints = s.fingerprints := by
+      change body.2.2.1.fingerprints = s.fingerprints
+      rw [beforeShape, captured]
+    have distinct : (alloc.vec.Vec.deref names).val.Nodup := by
+      rw [registeredNames]
+      simpa only [raws, List.map_map, Function.comp_def] using unique
+    have typesEq : (alloc.vec.Vec.deref types).val = [] := (vec_deref_val types).trans noTypes
+    have owned : entry.owner = some v.module := by simp [entry, view]
+    have screenFact := screen_copy_members (screenedOK ▸ screened)
+    obtain ⟨growth, eqRoute, post⟩ :=
+      register_checked_block entry rep inv view viewsEq rootEq rootViewEq termEq namesEq keysEq nameMap fpEq
+        rowFresh rowOrder rowLookup noMember noRecursor (fun r mem => maskFree r (modelFresh r mem))
+        modelFresh rfl owned registeredNames typesEq distinct screenFact nextCount length register
+        ⟨healthy, packed, closed.partialShape, live, marks, caches, jobs', identities⟩
+    exact ⟨k', g', d, ⟨decoded, rfl⟩, step, growth, postQuot, eqRoute, post⟩
 
 /-- Lifted body-level `declareReply` simulation under `RepM`:
 - on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
@@ -1391,12 +1549,10 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
             obtain ⟨_, impossible, _⟩ := safe_mutual_declaration_reply_refusal fresh hcall
             cases impossible
           | Unsafe | Partial =>
-            by_cases inactive : k.view = none
-            · obtain ⟨k', g', d, denotes, step, growth, quot, routes, post⟩ :=
-                mutual_declaration_inactive_success hrep hinv hquot inactive fresh hcall
-              exact ⟨k', g', growth, fun _ => ⟨d, denotes, quot, routes, step, post⟩,
-                fun _ impossible => by cases impossible⟩
-            · sorry
+            obtain ⟨k', g', d, denotes, step, growth, quot, routes, post⟩ :=
+              mutual_declaration_success hrep hinv hquot fresh hcall
+            exact ⟨k', g', growth, fun _ => ⟨d, denotes, quot, routes, step, post⟩,
+              fun _ impossible => by cases impossible⟩
       · by_cases quotDecl : ∃ sig kind, raw = .Quotient sig kind
         · obtain ⟨sig, kind, rfl⟩ := quotDecl
           cases r with
