@@ -742,7 +742,7 @@ theorem term.Terms.rewind_src {t out : term.Terms} {cp : term.TermsCheckpoint}
 /-- Replay validation's rewind of the node and universe stores. -/
 theorem term.Terms.rewind_unpacked_src {t out : term.Terms} {cp : term.TermsCheckpoint}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : TermStoreWF t.scope) (_baseLen : t.scope.base_len = 0#usize) (hints : HintBasesUnpacked t.scope.hints)
+    (wf : TermStoreWF t.scope) (hints : HintBasesUnpacked t.scope.hints)
     (levels : t.u.map.base.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.term.Terms.rewind t cp).eval
       (Twin.Body.Kernel.term.Terms.rewind t cp).entry q = Result.ok (out, rest)) :

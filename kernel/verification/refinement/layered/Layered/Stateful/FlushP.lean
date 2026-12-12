@@ -117,7 +117,8 @@ theorem BodyRun.bind_lift {α β : Type} {b : Body pureSignature α} {f : α →
 /-! ### Raw arena equality across the batch -/
 
 /-- Two term stores hold the same decoded cells and level values (`TermsCellsEq`) and the same raw values in the six
-node arenas (`TermArenasEq`): what a fork (`terms_fork_leased_phys_frame`), a freeze and a rewind to a checkpoint
+node arenas (`TermArenasEq`), with the same flat backing on the universe map. The cells and raw values
+are what a fork (`terms_fork_leased_phys_frame`), a freeze and a rewind to a checkpoint
 (`terms_rewind_phys_frame`) keep. -/
 def TermsForkEq (t₁ t₂ : term.Terms) : Prop :=
   TermsCellsEq t₁ t₂ ∧ TermArenasEq t₁.scope t₂.scope ∧
@@ -3927,12 +3928,10 @@ theorem rep_rollback_ownedP
     have frozenBacking := terms_freeze_backing frozenSource
     have frozenUnpacked : InputUnpacked { s with t := frozen } :=
       InputUnpacked.of_backing hp.unpacked (by simp [EnvBackingKept]) frozenBacking
-    have ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, baseLen, _, _, _, _, _⟩ :=
-      frozenBacking
     have legal := cursor_after hq freeze
     obtain ⟨rewound, _, rewind, run⟩ := body_bind_ok run
     have rewindSource := Leap.Host.Transfer.term.Terms.rewind_unpacked_src
-      frozenPhysical.store.terms.store (baseLen.trans hp.freshBase.2)
+      frozenPhysical.store.terms.store
       frozenPhysical.store.hints.hintBasesUnpacked
       frozenUnpacked.2.2.2.2.2.2.2.2.1 legal rewind
     have legal := cursor_after legal rewind

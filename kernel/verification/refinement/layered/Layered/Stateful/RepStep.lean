@@ -638,10 +638,7 @@ theorem validate_signature_rep_frame {s : parse.Input} {k : Model.K} {g : RepGho
     · obtain ⟨eq, lev⟩ := validation_same_checkpoint orig ht pre baseCall markCall
       exact ⟨ht, eq, lev, keep⟩
     · obtain ⟨store, eq, lev⟩ := terms_rewind_store_frame orig ht pre baseLen baseCall rewind
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hd, pv, _⟩ := keep
-      have hd0 := hd.trans hp.core.unleased.2.2.2.2.2.2.2.2.2.2.2.1
-      have pv0 := pv.trans hp.core.unleased.2.2.2.2.2.2.2.2.2.2.2.2.1
-      exact ⟨store, eq, lev, (builtins_validate_backing validate).trans (terms_rewind_backing_kept hd0 pv0 rewind)⟩
+      exact ⟨store, eq, lev, keep.trans (terms_rewind_backing_kept rewind)⟩
   obtain ⟨ht', eq, levels, kept⟩ := result
   have sameNodes := eq.cells_eq ht'.store.terms.store w
   have sameLevels : ∀ i, arenaCell t'.u.levels i = arenaCell s.t.u.levels i := fun i => by

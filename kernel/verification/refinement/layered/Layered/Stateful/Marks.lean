@@ -2288,10 +2288,7 @@ theorem rollback_terms_frame {s s' : parse.Input} {k : Model.K} {m : SavedMark}
 Route: from `rollback_fields hcall` take only its first two conjuncts,
 `obtain ⟨⟨t, hfz, hrw⟩, henv, -⟩ := rollback_fields hcall`.
 - `hT1 : TermsBackingKept s.t t := terms_freeze_backing hfz`.
-- `hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept hh hp hrw`, where `hh`/`hp` say `t`'s hint `heads`/
-  `previous` leases are `0`. Get them by rewriting with `hT1`'s 15th and 16th fields
-  (`t.scope.hints.heads.leases = s.t.scope.hints.heads.leases` and the same for `previous`) into the 12th and 13th
-  fields of `hl : Unleased s` (`s.t.scope.hints.heads.leases = 0#usize`, `… previous … = 0#usize`).
+- `hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept hrw`.
 - `hT := hT1.trans hT2 : TermsBackingKept s.t s'.t`, and `hE := env_rollback_backing henv : EnvBackingKept s.env s'.env`.
 - Then: `InputUnpacked.of_backing hu hE hT`; `Unleased.of_backing hl hE hT`; the hints `packed` and `base_len` from
   `hT`'s 17th and 18th fields (`s'.… = s.…`) rewritten into `hf`; `compact_name_intern` from `hE`'s 10th field
@@ -2305,11 +2302,7 @@ theorem rollback_backing {s s' : parse.Input} {cp : parse.transaction.Checkpoint
       s'.env.compact_name_intern = none ∧ (HintBasesUnpacked s.t.scope.hints → HintBasesUnpacked s'.t.scope.hints) := by
   obtain ⟨⟨t, hfz, hrw⟩, henv, -⟩ := rollback_fields hcall
   have hT1 : TermsBackingKept s.t t := terms_freeze_backing hfz
-  have hT1c := hT1
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, h15, h16, -, -, -, -, -, -, -⟩ := hT1c
-  have hlc := hl
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hh, hp, -, -, -⟩ := hlc
-  have hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept (h15.trans hh) (h16.trans hp) hrw
+  have hT2 : TermsBackingKept t s'.t := terms_rewind_backing_kept hrw
   have hT := hT1.trans hT2
   have hTc := hT
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h17, h18, -, -, -, -, -⟩ := hTc

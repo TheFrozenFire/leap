@@ -221,7 +221,22 @@ theorem terms_checkpoint_spec {t : term.Terms} {cp : term.TermsCheckpoint}
       cp.storage.level_args.val = arenaLen t.scope.level_args ∧
       cp.storage.wide_masks.val = arenaLen t.scope.wide_masks ∧ cp.storage.nats.val = arenaLen t.scope.nats ∧
       cp.storage.strs.val = arenaLen t.scope.strs ∧ cp.levels.val = arenaLen t.u.levels := by
-  sorry
+  unfold term.Terms.checkpoint at h
+  obtain ⟨sc, hs, h⟩ := bind_eq_ok h
+  obtain ⟨levelCount, levels, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold scope_backend.Storage.checkpoint at hs
+  obtain ⟨_, packed, hs⟩ := bind_eq_ok hs
+  obtain ⟨_, extra, hs⟩ := bind_eq_ok hs
+  obtain ⟨_, levelArgs, hs⟩ := bind_eq_ok hs
+  obtain ⟨_, wideMasks, hs⟩ := bind_eq_ok hs
+  obtain ⟨_, nats, hs⟩ := bind_eq_ok hs
+  obtain ⟨_, strs, hs⟩ := bind_eq_ok hs
+  cases Result.ok_injective hs
+  exact ⟨arena_len_of_bounded hn.packed.bounded packed, arena_len_of_bounded hn.extra.bounded extra,
+    arena_len_of_bounded hn.level_args.bounded levelArgs, arena_len_of_bounded hn.wide_masks.bounded wideMasks,
+    arena_len_of_bounded hn.nats.bounded nats, arena_len_of_bounded hn.strs.bounded strs,
+    arena_len_of_bounded hl.bounded levels⟩
 
 /-! ### Module views across transactions -/
 

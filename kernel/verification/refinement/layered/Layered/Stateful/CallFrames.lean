@@ -1488,12 +1488,17 @@ theorem termHints_pop_unpacked {th th' : scope_backend.TermHints} {tag id : U32}
 
 theorem termHints_clear_backing {th th' : scope_backend.TermHints} {n : Usize} {b : Bool}
     (h : scope_backend.TermHints.clear_all_if_above th n = Result.ok (b, th')) :
-    th'.packed = th.packed ∧ (th.heads.leases = 0#usize → th'.heads.leases = 0#usize) ∧
-      (th.previous.leases = 0#usize → th'.previous.leases = 0#usize) ∧
+    th'.packed = th.packed ∧ th'.heads.leases = th.heads.leases ∧
+      th'.previous.leases = th.previous.leases ∧
       (HintBasesUnpacked th → HintBasesUnpacked th') := by
   unfold scope_backend.TermHints.clear_all_if_above at h
+  simp only [verified_interner.Interner.leased, bind_ok] at h
   unwind h using [interner_default_leases, interner_default_flat]
-  all_goals (cases Result.ok_injective h <;> simp_all [HintBasesUnpacked])
+  all_goals
+    cases Result.ok_injective h
+    simp_all [HintBasesUnpacked]
+  all_goals
+    constructor <;> apply UScalar.eq_of_val_eq <;> change 0 = _ <;> symm <;> assumption
 
 theorem termHints_clear_unpacked {th th' : scope_backend.TermHints} {n : Usize} {b : Bool}
     (h : scope_backend.TermHints.clear_all_if_above th n = Result.ok (b, th')) :
@@ -1567,8 +1572,8 @@ theorem storage_rewind_loop_backing (sc : scope_backend.StorageCheckpoint) (k : 
 theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backend.StorageCheckpoint}
     (h : scope_backend.Storage.rewind s cp = Result.ok (true, s')) :
     s'.base_len = s.base_len ∧ s'.hints.packed = s.hints.packed ∧
-      (s.hints.heads.leases = 0#usize → s'.hints.heads.leases = 0#usize) ∧
-      (s.hints.previous.leases = 0#usize → s'.hints.previous.leases = 0#usize) ∧
+      s'.hints.heads.leases = s.hints.heads.leases ∧
+      s'.hints.previous.leases = s.hints.previous.leases ∧
       s'.packed.leases = s.packed.leases ∧ s'.packed.base.flat.isNone = s.packed.base.flat.isNone ∧
       s'.extra.leases = s.extra.leases ∧ s'.extra.base.flat.isNone = s.extra.base.flat.isNone ∧
       s'.level_args.leases = s.level_args.leases ∧ s'.level_args.base.flat.isNone = s.level_args.base.flat.isNone ∧
@@ -1633,8 +1638,8 @@ theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backen
     obtain ⟨s1r, hs1r, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
     rcases s1r with th1 | p
     · try dsimp only at h
-      have hth1 : th1.packed = s.hints.packed ∧ (s.hints.heads.leases = 0#usize → th1.heads.leases = 0#usize) ∧
-          (s.hints.previous.leases = 0#usize → th1.previous.leases = 0#usize) ∧
+      have hth1 : th1.packed = s.hints.packed ∧ th1.heads.leases = s.hints.heads.leases ∧
+          th1.previous.leases = s.hints.previous.leases ∧
           (HintBasesUnpacked s.hints → HintBasesUnpacked th1) := by
         obtain ⟨c1', c2', c3', c4'⟩ := termHints_clear_backing hclr
         split at hs1r
@@ -1645,7 +1650,7 @@ theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backen
           · cases Result.ok_injective hs1r
           · cases Result.ok_injective hs1r
             obtain ⟨d1, d2, d3, d4⟩ := storage_rewind_loop_backing _ _ _ _ _ hs2 s3 rfl
-            exact ⟨d1.trans c1', fun z => d2.trans (c2' z), fun z => d3.trans (c3' z), fun keep => d4 (c4' keep)⟩
+            exact ⟨d1.trans c1', d2.trans c2', d3.trans c3', fun keep => d4 (c4' keep)⟩
       obtain ⟨⟨v1, ib⟩, htl, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨⟨b8, a⟩, ha, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       obtain ⟨⟨a1, a2, a3, a4, a5, a6, ok1⟩, hif, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
@@ -1773,7 +1778,7 @@ theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backen
             obtain ⟨z1, z2⟩ := arena_truncate_backing hy5
             obtain ⟨headLeases, headBase⟩ := interner_clear_local_frame hi1
             obtain ⟨previousLeases, previousBase⟩ := interner_clear_local_frame hi2
-            exact ⟨rfl, rfl, fun z => headLeases.trans z, fun z => previousLeases.trans z,
+            exact ⟨rfl, rfl, headLeases, previousLeases,
               p1, p2, q1, q2, r1, r2, u1, u2, w1, w2, x1, x2, z1, z2,
               HintBasesUnpacked.of_isNone (by rw [headBase]) (by rw [previousBase])⟩
           · cases Result.ok_injective hs1x
@@ -1781,12 +1786,12 @@ theorem storage_rewind_backing {s s' : scope_backend.Storage} {cp : scope_backen
     · cases Result.ok_injective hsres
 
 /-- `Terms::rewind` keeps the term store's backing: every arena's leases and flat part, the packed hints and
-the base length, and unleased hint interners. -/
+the base length and the hint-interner leases. -/
 theorem terms_rewind_backing {t t' : term.Terms} {cp : term.TermsCheckpoint}
     (h : term.Terms.rewind t cp = Result.ok t') :
     t'.scope.base_len = t.scope.base_len ∧ t'.scope.hints.packed = t.scope.hints.packed ∧
-      (t.scope.hints.heads.leases = 0#usize → t'.scope.hints.heads.leases = 0#usize) ∧
-      (t.scope.hints.previous.leases = 0#usize → t'.scope.hints.previous.leases = 0#usize) ∧
+      t'.scope.hints.heads.leases = t.scope.hints.heads.leases ∧
+      t'.scope.hints.previous.leases = t.scope.hints.previous.leases ∧
       t'.scope.packed.leases = t.scope.packed.leases ∧ t'.scope.packed.base.flat.isNone = t.scope.packed.base.flat.isNone ∧
       t'.scope.extra.leases = t.scope.extra.leases ∧ t'.scope.extra.base.flat.isNone = t.scope.extra.base.flat.isNone ∧
       t'.scope.level_args.leases = t.scope.level_args.leases ∧
@@ -1829,14 +1834,12 @@ theorem terms_rewind_unpacked {t t' : term.Terms} {cp : term.TermsCheckpoint}
     terms_rewind_backing h
   exact keep
 
-/-- `Terms::rewind` keeps the term store's backing when the hint interners are unleased. -/
+/-- `Terms::rewind` keeps the term store's backing. -/
 theorem terms_rewind_backing_kept {t t' : term.Terms} {cp : term.TermsCheckpoint}
-    (hh : t.scope.hints.heads.leases = 0#usize) (hp : t.scope.hints.previous.leases = 0#usize)
     (h : term.Terms.rewind t cp = Result.ok t') : TermsBackingKept t t' := by
   obtain ⟨bl, pk, hd, pv, pL, pF, eL, eF, aL, aF, wL, wF, nL, nF, sL, sF, fL, fF, vL, vF, mL, mF, keep⟩ :=
     terms_rewind_backing h
-  exact ⟨pL, eL, aL, wL, nL, sL, fL, pF, eF, aF, wF, nF, sF, fF, (hd hh).trans hh.symm,
-    (pv hp).trans hp.symm, pk, bl, vL, vF, mL, mF, keep⟩
+  exact ⟨pL, eL, aL, wL, nL, sL, fL, pF, eF, aF, wF, nF, sF, fF, hd, pv, pk, bl, vL, vF, mL, mF, keep⟩
 
 /-- `TermsBackingKept` composes along two steps. -/
 theorem TermsBackingKept.trans {t₁ t₂ t₃ : term.Terms} (h₁ : TermsBackingKept t₁ t₂) (h₂ : TermsBackingKept t₂ t₃) :

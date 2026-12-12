@@ -5253,7 +5253,6 @@ private def QueryVerifyLoopBacking (f : term.Terms → NativeVerdicts → U32 �
 private theorem queryVerifierRunBacking {t out : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {vs after : NativeVerdicts} {n : U32} {op : native.Op} {closure : native.Closure}
     {deps : Slice native.Op} {i : Usize} {answer : Bool}
-    (hints : t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize)
     (done_ : ¬ i < Slice.len deps)
     (call : native.verify_loop t ev ctx vs n op closure deps i = .ok (.inr (answer, out, after))) :
     TermsBackingKept t out := by
@@ -5264,8 +5263,7 @@ private theorem queryVerifierRunBacking {t out : term.Terms} {ev : env.Environme
   have keepOp := verifier_op_backing opRun
   have beforeRewind : TermsBackingKept t v.en.t :=
     (queryBackingOfEqual keepStart).trans (keepSucc.trans keepOp)
-  have h := queryHintLeases beforeRewind hints
-  exact beforeRewind.trans (terms_rewind_backing_kept h.1 h.2 rewindRun)
+  exact beforeRewind.trans (terms_rewind_backing_kept rewindRun)
 
 private theorem queryAuthorizedBacking (ev : env.Environment) (ctx : synthetic.Context) :
     QueryAuthorizationBacking (fun t vs n => native.authorized t ev ctx vs n) := by
@@ -5327,7 +5325,7 @@ private theorem queryAuthorizedBacking (ev : env.Environment) (ctx : synthetic.C
       | inr out =>
         obtain ⟨answer, t', after⟩ := out
         change TermsBackingKept t t'
-        apply queryVerifierRunBacking hints inRange
+        apply queryVerifierRunBacking inRange
         rw [native.verify_loop.eq_def]
         simpa only [inRange, ↓reduceIte] using h
 
