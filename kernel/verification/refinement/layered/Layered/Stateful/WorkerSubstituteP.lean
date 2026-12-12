@@ -9,7 +9,7 @@ namespace Leap.Host.Transfer
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
-open Leap.Refinement.Terms Layered.Session Layered.Stateful
+open Leap.Refinement.Terms Layered.Stateful
 
 private abbrev LevelHintsOK (t : term.Terms) : Prop :=
   ∀ fm, t.u.map.base.deref.flat = some fm →
@@ -115,10 +115,50 @@ private theorem InstantiationWF.of_scope_eq {t t' : term.Terms} (wf : Instantiat
     (scope : t'.scope = t.scope) (levels : UniverseReplayOK t') : InstantiationWF t' :=
   ⟨scope.symm ▸ wf.1, scope.symm ▸ wf.2.1, levels⟩
 
+private theorem storage_node_unpacked_local {s s' : scope_backend.Storage} {nd : expr_ast.Node}
+    {leaf useHints : Bool} {o : Option U32}
+    (h : scope_backend.Storage.node s nd leaf useHints = Result.ok (o, s')) :
+    HintBasesUnpacked s.hints → HintBasesUnpacked s'.hints := by
+  intro hb
+  unfold scope_backend.Storage.node at h
+  split at h
+  · unfold scope_backend.Storage.free_variable at h
+    unfold scope_backend.Storage.record_free_bound scope_backend.Storage.record_free_bound_grow at h
+    wind_using h []
+    all_goals (subst_pairs; cases Result.ok_injective h; exact hb)
+  · wind_using h []
+    all_goals
+      subst_pairs
+      cases Result.ok_injective h
+      try dsimp only at *
+      try (refine Layered.Check.HintUnpacked.termHints_insert_unpacked (by assumption) ?_)
+      try (refine Layered.Check.HintUnpacked.storage_push_node_slow_unpacked (out := (_, _)) (by assumption) ?_)
+      try (refine Layered.Check.HintUnpacked.storage_try_push_inline_unpacked (out := (_, _)) (by assumption) ?_)
+      exact hb
+
+private theorem terms_node_unpacked {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
+    (run : t.node node = Result.ok (out, t')) :
+    HintBasesUnpacked t.scope.hints → HintBasesUnpacked t'.scope.hints := by
+  intro hb
+  unfold term.Terms.node scope_backend.Storage.construct at run
+  obtain ⟨⟨o, sc⟩, hc, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hc
+  obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hc
+  have hsc : HintBasesUnpacked sc.hints := by
+    split at hc
+    · obtain ⟨_, _, hc⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hc
+      exact storage_node_unpacked_local hc hb
+    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
+      exact hb
+  simp only [Aeneas.Std.uncurry_apply_pair] at run
+  obtain ⟨id, -, run⟩ := Leap.Refinement.Fixpoint.bind_eq_ok run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact hsc
+
 private theorem InstantiationWF.node {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
     (wf : InstantiationWF t) (run : t.node node = Result.ok (out, t')) : InstantiationWF t' := by
   obtain ⟨u, post⟩ := Layered.Terms.terms_node_spec wf.1 run
-  exact ⟨post.1, (terms_node_backing run).2.hintBasesUnpacked wf.2.1, by simpa [UniverseReplayOK, LevelHintsOK, u] using wf.2.2⟩
+  exact ⟨post.1, terms_node_unpacked run wf.2.1, by simpa [UniverseReplayOK, LevelHintsOK, u] using wf.2.2⟩
 
 set_option hygiene false in
 local macro "instantiate_child " value:ident : tactic => `(tactic| (
@@ -407,7 +447,7 @@ private theorem scope_intern_wf {s s' : scope_backend.Storage} {shape : scope_st
     {out : Option U32} (wf : ScopeReplayOK s)
     (source : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = Result.ok (out, s')) :
     ScopeReplayOK s' :=
-  ⟨scope_intern_storeWF wf.1 source, (storage_intern_hint_backing source).2 wf.2⟩
+  ⟨scope_intern_storeWF wf.1 source, Layered.Check.HintUnpacked.storage_intern_unpacked source wf.2⟩
 
 set_option hygiene false in
 local macro "scope_return " step:ident : tactic => `(tactic| (

@@ -1,7 +1,7 @@
 import Layered.Check.MapFlat
 import LeapRefinement.Transfer.Twin.ProjectionReplay
 import LeapRefinement.Transfer.Twin.ScopeBackend
-import Layered.Stateful.CallFrames
+import Layered.Check.HintUnpacked
 import Layered.Check.Unwind
 
 /-! Source replay for term-store rewind in validation and worker checking. -/
@@ -218,7 +218,7 @@ theorem scope_backend.Storage.rewind_loop_unpacked_src
       replace run := (evalWith_dite_pos removed).symm.trans run
       obtain ⟨_, before⟩ := body_prefix _ _ pop
       exact ih () ({ s with hints := hints' }, sc, keep, next) _ _ _ (MBody.evalWith_call_ok run)
-        (by exact { wf with }) (Layered.Stateful.termHints_pop_unpacked popped hints) (allReplies_suffix (before ▸ legal))
+        (by exact { wf with }) (Layered.Check.HintUnpacked.termHints_pop_unpacked popped hints) (allReplies_suffix (before ▸ legal))
     · rw [ite_eq_right removed]
       exact (MBody.evalWith_lift_ok ((evalWith_dite_neg removed).symm.trans run)).1
   · rw [ite_eq_right removing]
@@ -433,7 +433,7 @@ theorem scope_backend.Storage.rewind_hints_unpacked_src
     | exact truncateNats_src legal run
     | exact truncateStrs_src legal run
     | exact scope_backend.Storage.rewind_loop_unpacked_src (by exact { wf with })
-        (Layered.Stateful.termHints_clear_unpacked (by assumption) hints) legal run
+        (Layered.Check.HintUnpacked.termHints_clear_unpacked (by assumption) hints) legal run
     | (obtain ⟨pair, lifted, next⟩ := body_bind_lift_ok run
        guard_hyp pair : Bool × scope_backend.TermHints
        obtain ⟨_, _⟩ := pair

@@ -34,6 +34,22 @@ namespace Layered.Stateful
 
 /-! ### Part 2: transactions and checkpoint tokens (`stateful-layer-rep.md` §2) -/
 
+/-- All ten `Model.strLitNames` resolve by spelling in `s`'s current view to safe declarations
+(`parse.rs:2509-2520`, `nbe/string_schema.rs:141-145`), certified when `s.string_package = true`. -/
+def StringPackageAdmitted (s : parse.Input) : Prop :=
+  ∀ nm ∈ Model.strLitNames, ∃ text h d,
+    SpellingText text ∧ arenaCell s.env.names h.val = some text ∧
+    parse.views.Input.spelling s text = Result.ok (some h) ∧
+    lookupDeclInMap s.env.decls h = Result.ok (some d) ∧
+    d.unsafe_ = false ∧ d.«partial» = false ∧
+    DenotesName s h nm
+
+/-- Cache invariant for `s.string_package`: when set, all ten `Model.strLitNames` are admitted safe
+in `s`'s current view; and any `.Str` node marked in `s`'s dependency memo implies `s.string_package = true`. -/
+def StringPackageOK (s : parse.Input) : Prop :=
+  (s.string_package = true → StringPackageAdmitted s) ∧
+  (∀ e x, DepMarked s e → termCell s.t.scope e.val = some (.Str x) → s.string_package = true)
+
 /-- What holds of the input a checkpoint returned, with `below` older marks beneath it. -/
 structure MarkOK (below : Nat) (m : SavedMark) : Prop where
   phys : RepPhys m.inpC m.rowsC
@@ -43,6 +59,7 @@ structure MarkOK (below : Nat) (m : SavedMark) : Prop where
     m.inpC.transaction_failed = false ∧ m.inpC.env.checking_cache = none
   entry : EntryPhys m.inpC
   literals : LiteralAdmission m.inpC
+  stringPackageSafe : StringPackageOK m.inpC
   declsClosed : DeclsClosed m.inpC.t m.inpC.env
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   owner : m.inpC.transaction = some m.cp.owner
@@ -117,6 +134,7 @@ structure RepCaches (s : parse.Input) (g : RepGhost) : Prop where
   poolPhys : ∀ st ∈ s.stores.val, StorePhysOK st s.t.scope s.env.names
   entry : EntryPhys s
   literals : LiteralAdmission s
+  stringPackageSafe : StringPackageOK s
   declsClosed : DeclsClosed s.t s.env
   fingerprints : FingerprintsValidFor s s.fingerprints
   constant : s.recording_deps = false ∧ s.env.written = none

@@ -57,8 +57,8 @@ def OpenImportInv (k₀ k : Model.KM) (M : Model.ModuleArg) : Prop :=
     view := some ⟨M.index, Model.closureOf k₀ M, false⟩
     masked := Model.maskOf k₀.flushed M.partialAxioms
     marks :=
-      { len := k₀.entries.length, kind := .modInner, view := k₀.view, masked := k₀.masked } ::
-      { len := k₀.entries.length, kind := .modOuter, view := k₀.view, masked := k₀.masked } ::
+      { len := k₀.entries.length, artLen := k₀.artifacts.length, kind := .modInner, view := k₀.view, masked := k₀.masked } ::
+      { len := k₀.entries.length, artLen := k₀.artifacts.length, kind := .modOuter, view := k₀.view, masked := k₀.masked } ::
       k₀.marks }
 
 namespace ImportManifestRefsProof
@@ -891,6 +891,30 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       unfold parse.views.Input.native_module_name at hraw
       rw [views] at hraw
       exact h.nativesValid idx raw hraw
+    fixedSupportLocal := fun disp actual nm hroute hne hden hmem => by
+      rw [views] at hroute ⊢
+      have hdenOld : DenotesName s disp nm := by
+        have hdispOld : ∃ dn, DenotesName s disp dn := by
+          rcases hroute with h1 | h2 | ⟨h3, _⟩
+          · rcases (h.displayRouting.2.1 disp actual h1).2.1 with rfl | hc | hm
+            · exact (hne rfl).elim
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp hc
+              exact ⟨dn, hdn⟩
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp hm
+              exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp h2
+            exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp h3
+            exact ⟨dn, hdn⟩
+        obtain ⟨dn, hdn⟩ := hdispOld
+        exact (hdn.mono grow).functional hden ▸ hdn
+      obtain ⟨hcs, hrt, hnr⟩ := h.fixedSupportLocal disp actual nm hroute hne hdenOld hmem
+      refine ⟨hcs, fun hr => hrt (root.symm.trans hr), fun hr => ?_⟩
+      obtain ⟨hneA, hnr'⟩ := hnr (root.symm.trans hr)
+      refine ⟨hneA, ?_⟩
+      rcases hnr' with h1 | ⟨par, suf, hPar, heq, hparNe, hdp, h1, h2⟩
+      · exact Or.inl h1
+      · exact Or.inr ⟨par, suf, hPar, heq, hparNe, hdp.mono grow, h1, h2⟩
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
@@ -11544,8 +11568,10 @@ theorem import_open_module_artifact_sim
 /-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): simulates the generated
 `import_module_artifact` body over `BodyRun` and `SimpleReplies` (BLAKE3 hash check, manifest read,
 `open_module_artifact`, `replay`, and inner/outer `commit_artifact_checkpoint`), establishing
-`RefsInstalled` and `Realized` at the post-import state. The decoded identities establish
-`RepM` when the realized entries carry the writer's declaration certificate. -/
+`RefsInstalled` and `Realized` at the post-import state. Artifact replay performs no
+`builtins::validate` check except on the partial-block recheck (`artifact/decls.rs:704-718, 742`),
+so reserved-name safety (`Model.isReservedName`) for the realized entries is supplied by the
+producer's `SectionOf` and `KM.Inv` alongside the decoded declaration identities. -/
 theorem import_realizes
     {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -11571,6 +11597,8 @@ theorem import_realizes
       (∀ installed : List Model.MEntry,
         Model.Realized k.flushed M σ ν installed →
         σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed →
+        (∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
+          r.unsafeFlag = false ∧ r.partialFlag = false) →
         RepM s'
           { k.flushed with
             entries := k.flushed.entries ++ installed

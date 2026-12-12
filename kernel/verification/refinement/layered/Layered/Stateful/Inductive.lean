@@ -779,7 +779,7 @@ theorem return_package_verdicts_rep {s s' : parse.Input} {k : Model.K} {g : RepG
   · exact ⟨RepPhysFailed.of_packageVerdicts (s := { s with package_verdicts := oldVerdicts }) phys.core,
       phys.partialShape, phys.live⟩
   · refine ⟨caches.cached, hhold, caches.baseHolder, ?_, caches.poolPhys, caches.entry,
-      ⟨caches.literals.cached, caches.literals.memo⟩, caches.declsClosed, ?_, caches.constant⟩
+      ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe, caches.declsClosed, ?_, caches.constant⟩
     swap
     · exact caches.fingerprints.mono
         ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
@@ -14247,7 +14247,7 @@ private theorem block_flat_entry_post {s₁ cur out : parse.Input} {k : Model.K}
     exact ⟨names.symm ▸ tables.1.mono (fun _ hn => hn.mono hext.2.2.2.2.2),
       levels.symm ▸ tables.2.1.mono (fun l ⟨u, hu⟩ => ⟨u, hext.2.2.2.1 _ _ hu⟩),
       exprs.symm ▸ tables.2.2.mono (fun _ ⟨raw, hraw, closed⟩ => ⟨raw, hraw.mono termGrow.cells, closed⟩)⟩
-  have spelled : ∀ nm ∈ strLitNames, Spelled cur.env nm → Spelled out.env nm := by
+  have spelled : ∀ nm ∈ Layered.Check.strLitNames, Spelled cur.env nm → Spelled out.env nm := by
     intro nm mem sp
     obtain ⟨n, d, hget, hkey, hrow⟩ := sp
     have hden : DenotesName cur n nm := hkey
