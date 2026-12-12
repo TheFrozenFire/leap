@@ -525,13 +525,13 @@ private theorem dispatch_batch_views_tx {a b : parse.Input} {budgets : Usize × 
     split at hdisp
     · obtain ⟨⟨_, _⟩, hd, hdisp⟩ := bind_eq_ok hdisp
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdisp)
-      unfold parse.Input.dispatch at hd
+      delta parse.Input.dispatch at hd
       have h := dispatch_loop_views_tx _ _ _ _ _ _ _ hd
       exact h
     · iterate 3 obtain ⟨_, -, hdisp⟩ := bind_eq_ok hdisp
       obtain ⟨⟨_, _⟩, hd, hdisp⟩ := bind_eq_ok hdisp
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hdisp)
-      unfold parse.Input.dispatch at hd
+      delta parse.Input.dispatch at hd
       have h := dispatch_loop_views_tx _ _ _ _ _ _ _ hd
       exact h
 

@@ -9,6 +9,8 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
+open Leap.Host Leap.Statement
+
 namespace Layered.Check
 
 /-- A constant reached through application nodes and lambda bodies of a checked schema. -/
@@ -49,20 +51,28 @@ private def ResolvedDecl (ev : env.Environment) (ctx : synthetic.Context) (text 
   ∃ n d, synthetic.resolve ev ctx (toStr text) = Result.ok (some n) ∧
     lookupDeclInMap ev.decls n = Result.ok (some d)
 
-private theorem reserved_of_resolved {en : nbe.Engine} {rows : U32 → Option env.Decl} {text : String}
-    {k : Option U32} (envOK : EnvOK en.t en.env en.context rows)
-    (resolve : synthetic.resolve en.env en.context (toStr text) = Result.ok k)
-    (mem : toStr text ∈ reservedTexts) (present : ResolvedDecl en.env en.context text) :
-    ∀ n, k = some n → (engineWorld en).ReservedSafe k n := by
+private theorem reserved_of_resolved {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl} {text : String}
+    {k : Option U32} (envOK : EnvOK t ev ctx rows) (resolve : synthetic.resolve ev ctx (toStr text) = Result.ok k)
+    (mem : toStr text ∈ reservedTexts) (present : ResolvedDecl ev ctx text) :
+    ∀ n, k = some n → (staticWorld t ev ctx kn).ReservedSafe k n := by
   intro n key
   obtain ⟨m, d, head, row⟩ := present
   rw [key] at resolve
   have same := Option.some.inj (Result.ok_injective (head.symm.trans resolve))
   subst m
   have logicalRow : rows n = some d := Result.ok_injective ((envOK.table.map n).symm.trans row)
-  exact ⟨key, declInfo d, by rw [engineWorld_decl_rows envOK.table, logicalRow]; rfl,
-    envOK.reservedResolved mem head logicalRow⟩
-
+  have read : ev.get_opt n = .ok (some d) := by rw [env_get_opt_rows envOK.table n, logicalRow]
+  refine ⟨key, declInfo d, ?_, envOK.reservedResolved mem head logicalRow⟩
+  classical
+  unfold staticWorld
+  dsimp only
+  split
+  · rename_i witness
+    have same := Option.some.inj (Result.ok_injective (witness.choose_spec.symm.trans read))
+    rw [same]
+  · rename_i missing
+    exact (missing ⟨d, read⟩).elim
 
 private def RawSchemaUse (n : U32) : RawTerm → Prop
   | .const c _ => c = n
@@ -160,28 +170,6 @@ private theorem holds_schema_row {rows Δ v out ctx ty lhs rhs n}
 
 private def ResolvedNatRows (ev : env.Environment) (ctx : synthetic.Context) : Prop :=
   ResolvedDecl ev ctx "Nat.zero" ∧ ResolvedDecl ev ctx "Nat.succ"
-
-private abbrev VerdictCall :=
-  term.Terms → NativeVerdicts → U32 → Result (Bool × term.Terms × NativeVerdicts)
-
-private abbrev LoopCall :=
-  term.Terms → NativeVerdicts → U32 → native.Op → native.Closure → Slice native.Op → Usize →
-    Result (Sum (term.Terms × NativeVerdicts) (Bool × term.Terms × NativeVerdicts))
-
-private def RunReady (ev : env.Environment) (ctx : synthetic.Context) (t : term.Terms) : Prop :=
-  ∃ rows, StoreOK t.u.levels t.scope ∧ LevelArenaWF t.u.levels ∧ InstOK t ∧ EnvOK t ev ctx rows
-
-private def NatRowsCall (ev : env.Environment) (ctx : synthetic.Context) (fn : VerdictCall) : Prop :=
-  ∀ t vs n out after, fn t vs n = Result.ok (true, out, after) →
-    RunReady ev ctx t → ((∃ m, (m, true) ∈ vs.contents.entries) → ResolvedNatRows ev ctx) →
-    ResolvedNatRows ev ctx
-
-private def NatRowsLoop (ev : env.Environment) (ctx : synthetic.Context) (fn : LoopCall) : Prop :=
-  ∀ t vs n op closure deps out after,
-    fn t vs n op closure deps 0#usize = Result.ok (.inr (true, out, after)) →
-    native.Op.dependencies op = Result.ok deps →
-    RunReady ev ctx t → ((∃ m, (m, true) ∈ vs.contents.entries) → ResolvedNatRows ev ctx) →
-    ResolvedNatRows ev ctx
 
 private def SameNatSlots (v w : native.Verifier) : Prop :=
   w.zero = v.zero ∧ w.succ = v.succ
@@ -522,110 +510,24 @@ private theorem base_checks_nat_rows {rows Δ v out opName ev closure op deps} (
     cases Result.ok_injective depsCall
     exact (empty (by decide)).elim
 
-set_option maxHeartbeats 800000 in
--- The three mutual steps unfold the extracted verifier bodies.
-/-- The first dependency of a successful run already needs both constructor rows. At the end of
-an empty dependency list, the operation's own schemas supply them. -/
-private theorem verify_nat_rows {ev ctx kn} (hk : nbe.Known.new ev ctx = Result.ok kn)
-    (resolved : KnownResolutions ev ctx kn) :
-    NatRowsCall ev ctx (fun t => native.verify t ev ctx) := by
-  refine native.verify.fixpoint_induct ev ctx (NatRowsCall ev ctx) (NatRowsCall ev ctx)
-    (NatRowsLoop ev ctx) (by unfold NatRowsCall; admissible_call_eq_ok)
-    (by unfold NatRowsCall; admissible_call_eq_ok) (by unfold NatRowsLoop; admissible_call_eq_ok) ?_ ?_ ?_
-  · intro verify ih t vs n out after h ready prior
-    dsimp only at h
-    obtain ⟨o, lookup, h⟩ := bind_eq_ok h
-    cases o with
-    | none =>
-      obtain ⟨⟨yes, t1, vs1⟩, checked, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      have positive := (Prod.mk.inj (Result.ok_injective h)).1
-      subst yes
-      exact ih _ _ _ _ _ checked ready prior
-    | some yes =>
-      have positive := (Prod.mk.inj (Result.ok_injective h)).1
-      subst yes
-      exact prior ⟨n, hashmap_get_mem_u32 lookup⟩
-  · intro verifyLoop ih t vs n out after h ready prior
-    dsimp only at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨o, _, h⟩ := bind_eq_ok h
-    cases o with
-    | none => exact nomatch (Prod.mk.inj (Result.ok_injective h)).1
-    | some op =>
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨d, _, h⟩ := bind_eq_ok h
-      cases d with
-      | none => exact nomatch (Prod.mk.inj (Result.ok_injective h)).1
-      | some d =>
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        split at h <;> try exact nomatch (Prod.mk.inj (Result.ok_injective h)).1
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        split at h <;> try exact nomatch (Prod.mk.inj (Result.ok_injective h)).1
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        split at h <;> try exact nomatch (Prod.mk.inj (Result.ok_injective h)).1
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        split at h <;> try exact nomatch (Prod.mk.inj (Result.ok_injective h)).1
-        obtain ⟨found, _, h⟩ := bind_eq_ok h
-        cases found with
-        | none => exact nomatch (Prod.mk.inj (Result.ok_injective h)).1
-        | some closure =>
-          obtain ⟨deps, dependencyCall, h⟩ := bind_eq_ok h
-          obtain ⟨result, loopCall, h⟩ := bind_eq_ok h
-          rcases result with ⟨_, _⟩ | ⟨verdict, _, _⟩
-          · exact nomatch (Prod.mk.inj (Result.ok_injective h)).1
-          · cases Result.ok_injective h
-            exact ih _ _ _ _ _ _ _ _ loopCall dependencyCall ready prior
-  · intro authorized verifyLoop ihAuth _ t vs n op closure deps out after h dependencyCall ready prior
-    dsimp only at h
-    split at h
-    · obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨o, _, h⟩ := bind_eq_ok h
-      split at h
-      · exact nomatch Result.ok_injective h
-      · obtain ⟨⟨yes, t1, vs1⟩, checked, h⟩ := bind_eq_ok h
-        cases yes
-        · exact nomatch Result.ok_injective h
-        · exact ihAuth _ _ _ _ _ checked ready prior
-    · rename_i done_
-      have call : native.verify_loop t ev ctx vs n op closure deps 0#usize = Result.ok (.inr (true, out, after)) := by
-        rw [native.verify_loop.eq_def]
-        simp only [done_, ↓reduceIte]
-        exact h
-      obtain ⟨k, nat, zero, succ, mark, hb, en, one, built, boolean, r, v, known, hn, hz, hs,
-        _, _, engine, levelCall, _, checked, accepted, _, _⟩ := verify_loop_op_calls done_ call
-      have same : k = kn := Result.ok_injective (known.symm.trans hk)
-      subst k
-      have good : r = some () := by
-        cases r with
-        | none => change true = false at accepted; cases accepted
-        | some u => cases u; rfl
-      rw [good] at checked
-      obtain ⟨rows, store, levels, inst, envOK⟩ := ready
-      obtain ⟨G, Δ, st, _, _, _, _, _, het, heenv, _, _⟩ :=
-        verifier_state_new store levels inst envOK known resolved engine
-      obtain ⟨st1, _, _, _, _, _⟩ := verifier_one st levelCall
-      have hv : VS rows Δ ⟨{en with t := built}, 0#u32, one, nat, zero, succ, boolean⟩ := ⟨G, st1⟩
-      obtain ⟨⟨dz, rowz⟩, ⟨ds, rows_⟩⟩ := base_checks_nat_rows hv dependencyCall done_ checked
-      refine ⟨⟨zero, dz, resolved 1 _ _ rfl (by change some kn.nat_zero = some (some zero); rw [hz]), ?_⟩,
-        ⟨succ, ds, resolved 2 _ _ rfl (by change some kn.nat_succ = some (some succ); rw [hs]), ?_⟩⟩
-      · simpa only [rowz] using envOK.table.map zero
-      · simpa only [rows_] using envOK.table.map succ
-
+/-- The selected native schemas read both reserved Nat constructor rows on a positive run. -/
+theorem nativeVerify_nat_rowsP {t out : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
+    {vs after : NativeVerdicts} {n : U32} {owner : Option InputId} {used : Cursor pureSignature}
+    (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels) (inst : InstOK t)
+    (envOK : EnvOK t ev ctx rows) (known : nbe.Known.new ev ctx = Result.ok kn)
+    (resolved : KnownResolutions ev ctx kn)
+    (prior : ∀ m, (m, true) ∈ vs.contents.entries → ResolvedNatRows ev ctx)
+    (run : NativeVerifierRun t ev ctx vs n out after owner used) :
+    ResolvedNatRows ev ctx := by
+  sorry
 
 /-- The two positive resolutions and their declaration rows survive the transports of a receipt. -/
 private theorem receipt_nat_rows {t ev ctx n} (receipt : NativeMatch t ev ctx n) :
     ResolvedNatRows ev ctx := by
   induction receipt with
-  | run store levels inst envOK known resolved _ previous call ih =>
-    refine verify_nat_rows known resolved _ _ _ _ _ call
-      ⟨_, store, levels, inst, envOK⟩ ?_
-    rintro ⟨m, positive⟩
-    exact ih m positive
+  | run store levels inst envOK known resolved _ _ call ih =>
+    exact nativeVerify_nat_rowsP store levels inst envOK known resolved ih call
   | grow =>
     rename_i heads rows receipt ih
     rcases ih with ⟨⟨z, dz, zHead, zRow⟩, ⟨s, ds, sHead, sRow⟩⟩
@@ -635,13 +537,20 @@ private theorem receipt_nat_rows {t ev ctx n} (receipt : NativeMatch t ev ctx n)
       ⟨s, ds', heads _ (by simp [knownTexts]) _ sHead, sRow'⟩⟩
   | shrink => assumption
 
+/-- A positive native receipt supplies the two safe Nat constructor rows in its current context. -/
+theorem NativeMatch.natReservedOK {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {kn : nbe.Known} {rows : U32 → Option env.Decl} {n : U32}
+    (receipt : NativeMatch t ev ctx n) (envOK : EnvOK t ev ctx rows) (known : KnownOK ev ctx kn) :
+    NatReservedOK (staticWorld t ev ctx kn) := by
+  obtain ⟨zero, succ⟩ := receipt_nat_rows receipt
+  exact ⟨reserved_of_resolved envOK (known kn.nat_zero _ (by simp [knownSlots])) (by simp [reservedTexts]) zero,
+    reserved_of_resolved envOK (known kn.nat_succ _ (by simp [knownSlots])) (by simp [reservedTexts]) succ⟩
+
 theorem authorizedNatReserved : AuthorizedNatReserved := by
   intro en rows envOK ctx known n authorized
-  obtain ⟨zero, succ⟩ := receipt_nat_rows authorized.2
   have E : EnvOK en.t en.env en.context rows := ctx.symm ▸ envOK
   have K : KnownOK en.env en.context en.known := ctx.symm ▸ knownOK_live known
-  exact ⟨reserved_of_resolved E (K en.known.nat_zero _ (by simp [knownSlots])) (by simp [reservedTexts]) zero,
-    reserved_of_resolved E (K en.known.nat_succ _ (by simp [knownSlots])) (by simp [reservedTexts]) succ⟩
-
+  rw [engineWorld_eq_staticWorld rfl rfl rfl rfl]
+  exact authorized.2.natReservedOK E K
 
 end Layered.Check

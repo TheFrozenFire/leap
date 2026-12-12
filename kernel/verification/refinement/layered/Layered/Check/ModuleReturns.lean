@@ -830,7 +830,7 @@ theorem WriterEntryReady.check_queued {before after : parse.Input} {budgets : Us
     exact ⟨ready, rfl, fun _ _ => Iff.rfl, fun _ _ h => h, .refl _⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at call
-    unfold parse.Input.guarded at call
+    delta parse.Input.guarded at call
     simp only [core.mem.replace,
       parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic,
       parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once] at call

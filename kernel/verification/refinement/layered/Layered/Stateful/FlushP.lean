@@ -465,45 +465,6 @@ theorem check_declaration_soundP
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.check.check_declaration t ev job.context st job.decl job.value job.theorem job.limits) q = .ok (t', st', .Ok ())) :
     Model.Checks e.spelled (k.entries.take idx) e.decl e.rows := by
   sorry
-private theorem store_default_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {st : nbe.Store}
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default
-      b.eval b.entry q = .ok (st, rest)) :
-    nbe.Store.Insts.CoreDefaultDefault.default = .ok st := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.eq_body] at run
-  obtain ⟨_, _, universeRun, tailRun⟩ := body_bind_ok run
-  have source := Leap.Host.Transfer.universes_default_src legal universeRun
-  obtain ⟨tail, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
-  unfold nbe.Store.Insts.CoreDefaultDefault.default
-  rw [source, bind_ok]
-  exact tail
-
-private theorem store_for_context_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {st selected : nbe.Store} {ctx : synthetic.Context}
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.nbe.Store.for_context st ctx
-      b.eval b.entry q = .ok (selected, rest)) :
-    nbe.Store.for_context st ctx = .ok selected := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.nbe.Store.for_context.eq_body] at run
-  obtain ⟨reset, check, run⟩ := body_bind_lift_ok run
-  unfold nbe.Store.for_context
-  rw [check, bind_ok]
-  cases reset with
-  | false =>
-    replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
-    exact (Leap.Host.PureRun.body_lift_ok run).1
-  | true =>
-    replace run := (body_dite_pos rfl).symm.trans run
-    obtain ⟨⟨native, _⟩, take, run⟩ := body_bind_lift_ok run
-    obtain ⟨fresh, _, defaultRun, tailRun⟩ := body_bind_ok run
-    have defaultSrc := store_default_src legal defaultRun
-    obtain ⟨tail, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
-    simp only [↓reduceIte, take, defaultSrc, bind_ok]
-    exact tail
-
 private theorem pool_for_job {s : parse.Input} {k : Model.K} {g : RepGhost}
     {job : parse.Job} {st selected : nbe.Store}
     (jobs : RepJobs s k g) (mem : job ∈ s.jobs.val)
@@ -571,7 +532,7 @@ theorem check_job_soundP
   have actualCtx : job.context = ctx := Result.ok_injective hctx
   subst ctx
   obtain ⟨selected, after, select, run⟩ := body_bind_ok run
-  have selectedSrc := store_for_context_src hq select
+  have selectedSrc := Leap.Host.Transfer.nbe.Store.for_context_src hq select
   obtain ⟨_, cut⟩ := body_prefix _ _ select
   have legal : AllReplies (LegalReply pureSessionProgram.closures o) after := allReplies_suffix (cut ▸ hq)
   obtain ⟨ctx, hctx, run⟩ := body_bind_lift_ok run
@@ -623,7 +584,7 @@ private theorem release_values_src {o : Option InputId} {q rest : Cursor pureSig
   obtain ⟨⟨native, _⟩, hn, afterNative⟩ := body_bind_lift_ok hrun
   obtain ⟨⟨signatures, _⟩, hs, afterSigs⟩ := body_bind_lift_ok afterNative
   obtain ⟨clean, mid, cleanRun, tailRun⟩ := body_bind_ok afterSigs
-  have cleanSource := store_default_src hq cleanRun
+  have cleanSource := Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src hq cleanRun
   obtain ⟨endEq, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
   unfold nbe.Store.release_values
   simp only [hn, hs, cleanSource, bind_ok]
@@ -799,7 +760,7 @@ theorem check_job_verdict_knownP
   cases Result.ok_injective ctxEq
   obtain ⟨selected, _, select, run⟩ := body_bind_ok run
   obtain ⟨known, _, _, knownRun, _, _, _, _, selectedFields⟩ :=
-    store_for_context_spec (store_for_context_src legal select)
+    store_for_context_spec (Leap.Host.Transfer.nbe.Store.for_context_src legal select)
   unfold synthetic.Context.impl.known at knownRun
   obtain ⟨_, _, knownRun⟩ := bind_eq_ok knownRun
   cases Result.ok_injective knownRun
@@ -1110,7 +1071,7 @@ theorem check_one_phys_frameP
   cases verdict with
   | Err err =>
     obtain ⟨fresh, _, freshRun, run⟩ := body_bind_ok run
-    have defaulted := store_default_src afterLegal freshRun
+    have defaulted := Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src afterLegal freshRun
     iterate 3 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
     obtain ⟨_, _, _, run⟩ := body_bind_ok run
     obtain ⟨done, _⟩ := body_lift_ok run
@@ -1729,7 +1690,7 @@ theorem work_run_soundP {o : Option InputId} {s₀ : parse.Input} {k : Model.K} 
         obtain ⟨st, _, defaultRun, tail⟩ := body_bind_ok tail
         obtain ⟨hout, _⟩ := Leap.Host.PureRun.body_lift_ok tail
         cases Result.ok_injective hout
-        exact worker_panic_outcome (store_default_src (Leap.Host.PureRun.SimpleReplies.allLegal hrest) defaultRun)
+        exact worker_panic_outcome (Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src (Leap.Host.PureRun.SimpleReplies.allLegal hrest) defaultRun)
           (error_str_fact s₀.t errSrc)
 
 /-- Physical growth and field transport shared by the session and module wrappers. -/
@@ -2268,7 +2229,7 @@ private theorem pooled_store_src {o : Option InputId} {q rest : Cursor pureSigna
     obtain ⟨st', _, storeRun, tailRun⟩ := body_bind_ok run
     rw [Twin.Body.Kernel.nbe.Store.with_verdicts.eq_body] at storeRun
     obtain ⟨_, _, defaultRun, storeTail⟩ := body_bind_ok storeRun
-    have defaultSrc := store_default_src legal defaultRun
+    have defaultSrc := Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src legal defaultRun
     obtain ⟨storeOut, _⟩ := Leap.Host.PureRun.body_lift_ok storeTail
     obtain ⟨out, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
     have created : nbe.Store.with_verdicts s.base_verdicts.1 copy = .ok st' := by
@@ -5772,7 +5733,7 @@ theorem queryLoopRecordUpdate {s out : parse.Input} {params : alloc.vec.Vec U32}
 
 /-! ### The queries -/
 
-/-- m1a §6.5, plan §4 row 5: `query_loop_sim` for the query loop's body run on a legal cursor. -/
+/-- m1a §6.5, plan §4 row 5: the query loop's body run on a legal cursor. -/
 theorem query_loop_simP
     {o : Option InputId} {qc : Cursor pureSignature}
     {s s' : parse.Input}

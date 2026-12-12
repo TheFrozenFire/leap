@@ -4132,6 +4132,49 @@ def DagStepPost (F : List TranscriptM6) (W : DagWiring F)
       CertSnapshot (emittedSectionsM6 F) (kPre iidJ) (ms k i iidJ)
         (acceptedDagState F W ms ren k i iidJ) bytes secs tc)
 
+open Layered.Host in
+/-- The simple-host freeze step gives the generated run and the corresponding handle update. -/
+private theorem freeze_step_run {relied : Prop} {iid : InputId} {pre post : SimpleStateM6}
+    {ret : CallReturnM6 (.freeze iid)} {draws draws' : Draws}
+    (step : SimpleStepM6 pureM6Program relied draws pre ⟨.freeze iid, ret⟩ post draws') :
+    ∃ s raw used rs',
+      pre.inputs iid = some s ∧
+      SimpleReplies pureClosures (some iid) ⟨draws, [], none, none⟩ used rs' ∧
+      rs'.draws = draws' ∧
+      BodyRun (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze s) used List.nil raw ∧
+      (match raw with
+        | .Ok fr => ret = .Ok pre.nextFrozenId ∧ post = (pre.dropInput iid).allocFrozen fr
+        | .Err (err, s') => ret = .Err err ∧ post = pre.updateInput iid s') := by
+  classical
+  cases step with
+  | intro args used out staged published input run replies _ leave =>
+    change core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
+      (core.io.error.Error × parse.Input) at out
+    have body : BodyRun (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze args.down) used List.nil out := by
+      change (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze args.down).eval
+        (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze args.down).entry (used ++ []) = .ok (out, [])
+      rw [List.append_nil]
+      exact run
+    refine ⟨args.down, out, used, ⟨draws', [], staged, published⟩, input, replies, rfl, body, ?_⟩
+    cases ret with
+    | Ok fid =>
+      cases out with
+      | Err refusal => simp [simpleLeaveStateM6] at leave
+      | Ok fr =>
+        simp only [simpleLeaveStateM6] at leave
+        split at leave
+        · exact ⟨congrArg core.result.Result.Ok (by assumption), (Option.some.inj leave).symm⟩
+        · cases leave
+    | Err err =>
+      cases out with
+      | Ok fr => simp [simpleLeaveStateM6] at leave
+      | Err refusal =>
+        rcases refusal with ⟨err', s'⟩
+        simp only [simpleLeaveStateM6] at leave
+        split at leave
+        · exact ⟨congrArg core.result.Result.Err (by assumption), (Option.some.inj leave).symm⟩
+        · cases leave
+
 /-- Simple-host single-step leaf for local (non-import, non-bootstrap-load, non-thaw) M6 calls
 over `SimpleStepM6 pureM6Program (ReliedWrite W k i)`. -/
 theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
@@ -4161,7 +4204,22 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
       (∀ bs secs tc th j, ev ≠ ⟨.loadBootstrapMappedRoot bs secs tc th, .Ok j⟩) ∧
       (∀ fid th j, ev ≠ ⟨.thaw fid th, j⟩)) :
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
-  sorry
+  classical
+  by_cases isFreeze : ∃ (iid : InputId) (ret : CallReturnM6 (.freeze iid)), ev = ⟨.freeze iid, ret⟩
+  · obtain ⟨iid, ret, rfl⟩ := isFreeze
+    obtain ⟨inp, raw, _, _, live, replies, postDraws, run, leave⟩ := freeze_step_run hstep
+    have result := freeze_sim (hsim.liveInv iid inp live) (hsim.allModelInv iid).1 replies run
+    cases raw with
+    | Ok frozen =>
+      obtain ⟨ready, quiet, physical⟩ := result.1 frozen rfl
+      obtain ⟨rfl, rfl⟩ := leave
+      sorry
+    | Err refusal =>
+      rcases refusal with ⟨err, returned⟩
+      obtain ⟨physical, grows, readsBack⟩ := result.2 err returned rfl
+      obtain ⟨rfl, rfl⟩ := leave
+      sorry
+  · sorry
 
 /-- Simple-host single-step leaf for an `Ok` `importModuleArtifact` event (wrapping `dag_step_import`
 and `W.importMatch` on `SimpleStepM6 pureM6Program`). -/

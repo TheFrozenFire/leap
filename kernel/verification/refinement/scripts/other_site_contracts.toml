@@ -1,5 +1,11 @@
 # Review each theorem against the instantiated run, including any bridge.
 modules = [
+  "Layered.Check.NativeVerdicts",
+  "Layered.Check.PackageVerdicts",
+  "Layered.Check.VerifierEngineP",
+  "Layered.Check.VerifierNatRows",
+  "Layered.Check.VerifierSchemaP",
+  "Layered.Stateful.Native.Sound",
   "Layered.Stateful.DeclareInstallP",
   "Layered.Stateful.DeclareMutualP",
   "Layered.Stateful.DeclareP",
@@ -41,6 +47,37 @@ theorems = [
   { theorem = "Layered.Stateful.declare_theorem_armP" },
 ]
 
+[contracts."Kernel.inductive.check_block"]
+theorems = [{ theorem = "Layered.Check.check_block_recorded_holderP" }]
+
+[contracts."Kernel.native.Verifier.holds"]
+theorems = [{ theorem = "Layered.Check.nativeHolds_positive_callsP" }]
+
+[contracts."Kernel.native.authorized"]
+theorems = [{ theorem = "Layered.Check.authorized_verdictsP" }]
+
+[contracts."Kernel.native.record"]
+theorems = [{ theorem = "Layered.Check.record_frame_verdictsP" }]
+
+[contracts."Kernel.native.record_loop"]
+theorems = [{ theorem = "Layered.Check.nativeRecord_loopP" }]
+
+[contracts."Kernel.native.verify"]
+theorems = [
+  { theorem = "Layered.Check.native_verify_frameP" },
+  { theorem = "Layered.Check.nativeVerify_nat_rowsP", bridge = "Layered.Check.NativeVerifierRun.of_run" },
+  { theorem = "Layered.Stateful.Native.native_verify_verifiedClosed", bridge = "Layered.Check.NativeVerifierRun.of_run" },
+]
+
+[contracts."Kernel.native.verify_loop"]
+theorems = [
+  { theorem = "Layered.Check.nativeVerifyLoop_dependenciesP" },
+  { theorem = "Layered.Check.nativeVerifyLoop_tailP" },
+]
+
+[contracts."Kernel.nbe.Engine.without_native"]
+theorems = [{ theorem = "Layered.Check.verifier_engine_invP" }]
+
 [contracts."Kernel.parse.Input.check_queued_with_order"]
 theorems = [{ theorem = "Layered.Stateful.check_queued_with_order_simP" }]
 
@@ -67,6 +104,9 @@ theorems = [{ theorem = "Layered.Stateful.settle_batchP" }]
 
 [contracts."Kernel.parse.Input.settle_batch_loop"]
 theorems = [{ theorem = "Layered.Stateful.settle_batch_loop_frameP" }]
+
+[contracts."Kernel.parse.Input.take_package_store"]
+theorems = [{ theorem = "Layered.Check.take_package_store_frameP" }]
 
 [contracts."Kernel.parse.check_job"]
 theorems = [
