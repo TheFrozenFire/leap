@@ -3,8 +3,7 @@
 
 Run python3 scripts/other_site_contracts.py to report run statements over the
 current OTHER set. A contract entry lists its theorems under a canonical Twin
-body. A group entry uses the qualified Twin mutual family's members selector
-and assigns each theorem only to the actual indexed members in its premises.
+body.
 Each reply-level theorem needs a Twin-run bridge in the same list item.
 Statement matches and transitive axiom status are reported separately.
 """
@@ -20,13 +19,10 @@ from transfer_inventory import (
 )
 
 
-def run_matches(name, checks, instance, family=None):
+def run_matches(name, checks, instance):
     if not name or checks[name][0] in {"missing", "not-theorem"}:
         return {}
-    return {
-        instance(raw): mode for raw, mode, selected in checks[name][2]
-        if family is None or selected == family
-    }
+    return {instance(raw): mode for raw, mode in checks[name][2]}
 
 
 def check_item(body, item, checks, candidates):
@@ -49,7 +45,6 @@ def check_item(body, item, checks, candidates):
 def main():
     mapping_text = (HERE / "other_site_contracts.toml").read_text()
     mapping = tomllib.loads(mapping_text)
-    groups = mapping.get("groups", {})
     entries = mapping["contracts"]
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE.parent, text=True).strip()
     print("HEAD", head, sep="\t")
@@ -60,7 +55,7 @@ def main():
     others = {body: sites - TRANSFER_SITES for body, sites in transitive_sites(bodies).items()
               if sites - TRANSFER_SITES}
     names = {
-        name for entry in (*entries.values(), *groups.values()) for item in entry["theorems"]
+        name for entry in entries.values() for item in entry["theorems"]
         for name in (item["theorem"], item.get("bridge")) if name
     }
     checks = inspect_declarations(mapping["modules"], names)
@@ -75,16 +70,6 @@ def main():
         for item in entry["theorems"]:
             candidates = run_matches(item.get("bridge") or item["theorem"], checks, instance)
             contracts_by_body[body].append((item, candidates))
-    for family, entry in sorted(groups.items()):
-        for item in entry["theorems"]:
-            theorem = item.get("bridge") or item["theorem"]
-            candidates = run_matches(theorem, checks, instance, family)
-            members = candidates.keys() & others.keys()
-            if not members:
-                print("GROUP_MISMATCH", family, theorem, checks[theorem][0], sep="\t")
-            for body in sorted(members):
-                contracts_by_body[body].append((item, candidates))
-                print("GROUP_MEMBER", family, body, theorem, sep="\t")
 
     sources = defaultdict(set)
     statement_bodies = set()

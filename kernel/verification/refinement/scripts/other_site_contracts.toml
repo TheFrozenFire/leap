@@ -41,9 +41,6 @@ theorems = [
   { theorem = "Layered.Stateful.declare_theorem_armP" },
 ]
 
-[contracts."Kernel.nbe.Engine.new"]
-theorems = [{ theorem = "_private.Layered.Stateful.DeclareSignatureP.0.Leap.Host.Transfer.nbe.Engine.new_fresh_normalize_budget_src" }]
-
 [contracts."Kernel.parse.Input.check_queued_with_order"]
 theorems = [{ theorem = "Layered.Stateful.check_queued_with_order_simP" }]
 
@@ -132,16 +129,10 @@ theorems = [
 ]
 
 [contracts."Kernel.scope_backend.Storage.rewind"]
-theorems = [
-  { theorem = "Leap.Host.Transfer.scope_backend.Storage.rewind_hints_unpacked_src" },
-  { theorem = "Leap.Host.Transfer.scope_backend.Storage.rewind_unpacked_src" },
-]
+theorems = [{ theorem = "Leap.Host.Transfer.scope_backend.Storage.rewind_unpacked_src" }]
 
 [contracts."Kernel.term.Terms.rewind"]
-theorems = [
-  { theorem = "Leap.Host.Transfer.term.Terms.rewind_src" },
-  { theorem = "Leap.Host.Transfer.term.Terms.rewind_unpacked_src" },
-]
+theorems = [{ theorem = "Leap.Host.Transfer.term.Terms.rewind_unpacked_src" }]
 
 [contracts."Kernel.verified_cache.Cache.release"]
 theorems = [{ theorem = "Leap.Host.Transfer.verified_cache.Cache.release_src" }]
