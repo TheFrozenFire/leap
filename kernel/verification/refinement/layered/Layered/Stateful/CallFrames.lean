@@ -2295,4 +2295,28 @@ theorem terms_abstract_range_backing {t t' : term.Terms} {e lo hi r : U32}
   cases Result.ok_injective run
   exact terms_backing_of_scope_key (abstract_range_scope_key _ _ _ _ _ _ step) u.u
 
+/-- Equal checkpoints on a term prefix give exact cell and level arena values. -/
+theorem terms_same_checkpoint_arenas {t t' : term.Terms} {cp : term.TermsCheckpoint}
+    (ht : TermsPhysOK t) (ht' : TermsPhysOK t') (pre : TermsPrefix t t')
+    (ha : term.Terms.checkpoint t = .ok cp) (hb : term.Terms.checkpoint t' = .ok cp) :
+    TermArenasEq t'.scope t.scope ∧ arenaVals t'.u.levels = arenaVals t.u.levels := by
+  have restore {T : Type} [ArenaRecord T] {a b : verified_arena.Arena T}
+      (wa : ArenaWF a) (wb : ArenaWF b) (p : arenaVals a <+: arenaVals b)
+      (len : arenaLen a = arenaLen b) : arenaVals b = arenaVals a := by
+    obtain ⟨extra, parts⟩ := p
+    have hl := congrArg List.length parts
+    rw [List.length_append, arenaVals_length wa, arenaVals_length wb, len] at hl
+    have nil : extra = [] := List.length_eq_zero_iff.mp (by omega)
+    simpa only [nil, List.append_nil] using parts.symm
+  obtain ⟨ap, ae, aa, aw, an, astr, al⟩ := terms_checkpoint_spec ht.store.terms.store ht.levels.mem ha
+  obtain ⟨bp, be, ba, bw, bn, bs, bl⟩ := terms_checkpoint_spec ht'.store.terms.store ht'.levels.mem hb
+  let w := ht.store.terms.store
+  let w' := ht'.store.terms.store
+  exact ⟨⟨restore w.packed w'.packed pre.packed (ap.symm.trans bp),
+    restore w.extra w'.extra pre.extra (ae.symm.trans be),
+    restore w.level_args w'.level_args pre.level_args (aa.symm.trans ba),
+    restore w.wide_masks w'.wide_masks pre.wide_masks (aw.symm.trans bw),
+    restore w.nats w'.nats pre.nats (an.symm.trans bn), restore w.strs w'.strs pre.strs (astr.symm.trans bs)⟩,
+    restore ht.levels.mem ht'.levels.mem pre.levels (al.symm.trans bl)⟩
+
 end Layered.Stateful
