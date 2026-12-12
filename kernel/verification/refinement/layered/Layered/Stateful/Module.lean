@@ -5922,7 +5922,11 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
       lookupModU32 s.views.modules idx₁ = .ok (some ord₁) →
       parse.views.ModuleViews.includes s.views ord₁ ord₂ = .ok true →
       ∃ idx₂ : U32, lookupModU32 s.views.modules idx₂ = .ok (some ord₂) ∧
-        UInt32.ofNat idx₂.val ∈ Model.closureOfAt k (UInt32.ofNat idx₁.val)
+        if UInt32.ofNat idx₁.val = M.index then
+          UInt32.ofNat idx₂.val = M.index ∨
+            UInt32.ofNat idx₂.val ∈ Model.closureOf' k (M.imports.map Prod.fst)
+        else
+          UInt32.ofNat idx₂.val ∈ Model.closureOfAt k (UInt32.ofNat idx₁.val)
 
 /-- Model-level pre-publication state relation: `k` is the post-inner-commit state obtained from a
 valid (`KM.Inv`) pre-commit state `kPre` whose active view is `M` and whose top two marks are
