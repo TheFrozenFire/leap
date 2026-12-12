@@ -11420,11 +11420,11 @@ private def BlockStageAt (mode : BlockStageMode) (s : parse.Input) (k : Model.K)
   | .outer => BlockStageInv s k g ctr ds cur checks
   | .saved before entry save => BlockStageInvDuringSave s before save k g ctr entry ds cur checks
 
-private def blockFormerRows (first : inductive.Ind) (inds : Slice inductive.Ind)
+def blockFormerRows (first : inductive.Ind) (inds : Slice inductive.Ind)
     (names : alloc.vec.Vec U32) (rec : Bool) (res : U32) (idx : alloc.vec.Vec U32) : List env.Decl :=
   (inds.val.zip idx.val).map fun (ind, index) => blockFormerRow first ind names rec res index
 
-private def blockCtorRows (first : inductive.Ind) (ctors : Slice inductive.Ctor) : List env.Decl :=
+def blockCtorRows (first : inductive.Ind) (ctors : Slice inductive.Ctor) : List env.Decl :=
   ctors.val.map (blockCtorRow first.params)
 
 /-- The host assumptions of §2.5, indexed by the final row list and the spells from S0. -/
@@ -16529,6 +16529,8 @@ theorem check_block_reply_safe_route {reply : env.Environment → DeclMapReply}
     ∃ (first : inductive.Ind) (recStage recursive reflexive : Bool) (nested : Usize) (result : U32)
       (idx : alloc.vec.Vec U32) (generated : alloc.vec.Vec env.Decl) (cur cur' out : parse.Input)
       (store : nbe.Store) (rsR : List Model.Row),
+      (∀ i ∈ inds.val, i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
+      idx.val.length = inds.val.length ∧ result.val < arenaLen cur.t.u.levels ∧
       BlockStageInv s k g ctr
         (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
           blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) cur store ∧
@@ -16565,9 +16567,10 @@ theorem check_block_reply_safe_route {reply : env.Environment → DeclMapReply}
     hgen, hused, hinstall, hvalid⟩ := check_block_with_store_reply_accepted hcheck
   obtain ⟨ps, hfront⟩ := block_stage_front hrep hinv htake hwf hhdr hden hidC hord hsafe hfirst hrecs hclosed hlit
     hreserve hmeta hctorp hnested hrecn hcheckrec
-  obtain ⟨recStage, syn, rs, hmid, -, -, -, -, -, -, hrows, -, -, -, -, -, -, hrefs, hrecRefs, -, -⟩ :=
+  obtain ⟨recStage, syn, rs, hmid, -, -, -, hidx, hres, -, hrows, -, -, -, -, -, -, hrefs, hrecRefs, -, -⟩ :=
     block_route_ok (sp := sp) hfront hrep hinv hsp hreply hgen
   exact ⟨first, recStage, recursive, reflexive, nested, resLevel, idx, generated, input4, input5, checked, checks', rs,
+    fun i hi => hfront.inputs.2.2.1 i (by simpa only [vec_deref_val] using hi), hidx, hres,
     hmid, hrows, hrefs, hrecRefs, hinstall, ⟨used', hvalid⟩, return_package_verdicts_eq hreturn⟩
 
 end BlockAssembly
