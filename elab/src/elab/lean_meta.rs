@@ -1661,7 +1661,7 @@ struct PackedSection {
 
 struct StartupPack {
     key: [u8; 32],
-    base: usize,
+    range: lean_rt::region::RegionRange,
     entries: FxHashMap<[u8; 32], PackedSection>,
 }
 
@@ -1674,7 +1674,7 @@ fn lookup_startup_pack(hash: &[u8; 32]) -> Option<(lean_rt::region::Region, [usi
         let guard = cell.borrow();
         let pack = guard.as_ref()?;
         let entry = pack.entries.get(hash)?;
-        let reg = lean_rt::region::packed_region(pack.base + entry.offset, entry.size, entry.root_rel, hash)?;
+        let reg = lean_rt::region::packed_region(pack.range.begin() + entry.offset, entry.size, entry.root_rel, hash)?;
         Some((reg, entry.parts_rel))
     })
 }
@@ -1747,7 +1747,10 @@ fn write_startup_pack_if_missing(raw: Vec<([u8; 32], std::path::PathBuf, usize, 
     let pack_tmp = dir.join(format!("{stem}.pack.tmp.{}", std::process::id()));
     let idx_tmp = dir.join(format!("{stem}.idx.tmp.{}", std::process::id()));
     let out_file = std::fs::File::create(&pack_tmp).ok()?;
-    let mut writer = std::io::BufWriter::with_capacity(4 << 20, out_file);
+    // Cap individual write(2) calls at 64 KiB so filesystems with large folios (e.g. ext4 on Linux 7.0)
+    // do not allocate 1-2 MiB folios in the page cache that inflate subsequent `MADV_RANDOM` mmap PSS.
+    const WRITE_CHUNK: usize = 64 << 10;
+    let mut writer = std::io::BufWriter::with_capacity(WRITE_CHUNK, out_file);
     let mut entries: Vec<([u8; 32], PackedSection)> = Vec::with_capacity(planned.len());
     let mut written = 0usize;
     let zeros = [0u8; 4096];
@@ -1771,7 +1774,10 @@ fn write_startup_pack_if_missing(raw: Vec<([u8; 32], std::path::PathBuf, usize, 
                 }
                 written = pack_off;
             }
-            if writer.write_all(&buf).is_err() { let _ = std::fs::remove_file(&pack_tmp); return None; }
+            // Chunk writes so `BufWriter::write_all` never bypasses the 64 KiB buffer on large sections.
+            for part in buf.chunks(WRITE_CHUNK) {
+                if writer.write_all(part).is_err() { let _ = std::fs::remove_file(&pack_tmp); return None; }
+            }
             written += buf.len();
             let aligned = buf.len().next_multiple_of(4096);
             if aligned > buf.len() {
@@ -1902,9 +1908,9 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
         if stored_key != key || pack_len == 0 { return None; }
         let file = std::fs::File::open(&pack_path).ok()?;
         if file.metadata().ok()?.len() as usize != pack_len { return None; }
-        let base = lean_rt::region::map_pack_readonly(&file, STARTUP_PACK_BASE, pack_len).ok()?;
+        let range = lean_rt::region::map_pack_readonly(&file, STARTUP_PACK_BASE, pack_len).ok()?;
         let _ = file.set_modified(std::time::SystemTime::now());
-        Some(StartupPack { key, base, entries: entries.into_iter().collect() })
+        Some(StartupPack { key, range, entries: entries.into_iter().collect() })
     };
     if let Some(pack) = try_load() {
         STARTUP_PACK.with(|cell| *cell.borrow_mut() = Some(pack));
@@ -3104,6 +3110,11 @@ pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
     if let Some(range) = env::zygote_pack_used_range() {
         range.release_pages();
     }
+    STARTUP_PACK.with(|cell| {
+        if let Some(pack) = cell.borrow().as_ref() {
+            pack.range.release_pages();
+        }
+    });
 }
 
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).

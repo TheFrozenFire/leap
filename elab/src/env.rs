@@ -581,6 +581,8 @@ pub(crate) struct Walk {
 const ZYGOTE_CONST_BASE: usize = 0x5c00_0000_0000;
 const ZYGOTE_CONST_CAP: usize = 16 << 30;
 
+static ZYGOTE_CONST_ARENA: OnceLock<std::sync::Mutex<Result<lean_rt::region::RegionArena, ()>>> = OnceLock::new();
+
 fn zygote_const_append(file: &std::fs::File, offset: usize, len: usize) -> Option<&'static [u8]> {
     if crate::build::recovery::in_lane()
         || !crate::elab::lean_meta::is_multi_module_build()
@@ -588,8 +590,7 @@ fn zygote_const_append(file: &std::fs::File, offset: usize, len: usize) -> Optio
     {
         return None;
     }
-    static ARENA: OnceLock<std::sync::Mutex<Result<lean_rt::region::RegionArena, ()>>> = OnceLock::new();
-    let mu = ARENA.get_or_init(|| {
+    let mu = ZYGOTE_CONST_ARENA.get_or_init(|| {
         let dir = crate::elab::lean_meta::cache_dir().join("region-packs");
         std::sync::Mutex::new(lean_rt::region::RegionArena::open_bytes(&dir, ZYGOTE_CONST_BASE, ZYGOTE_CONST_CAP)
             .map_err(|e| eprintln!("zygote constant pack: not opened, each process maps the build's constants itself: {e}")))
@@ -600,6 +601,13 @@ fn zygote_const_append(file: &std::fs::File, offset: usize, len: usize) -> Optio
         eprintln!("zygote constant pack: a section not appended, each process maps it itself: {e}");
         None
     })
+}
+
+fn zygote_const_used_range() -> Option<lean_rt::region::RegionRange> {
+    let mu = ZYGOTE_CONST_ARENA.get()?;
+    let guard = mu.lock().ok()?;
+    let Ok(arena) = guard.as_ref() else { return None };
+    arena.used_range()
 }
 
 enum MappedSlice {
@@ -724,11 +732,18 @@ impl MappedModule {
 
     /// Release clean mapped `Section::Constants` pages from this process's page tables (`MADV_DONTNEED`).
     pub(crate) fn release_pages(&self) {
+        self.release_pages_filtered(false);
+    }
+
+    fn release_pages_filtered(&self, skip_arena: bool) {
         let slice = match &self.backing {
             MappedBacking::Eager(s) => Some(s),
             MappedBacking::Deferred { slice, .. } => slice.get(),
         };
         if let Some(s) = slice {
+            if skip_arena && matches!(s, MappedSlice::Arena(_)) {
+                return;
+            }
             s.release_pages();
         }
     }
@@ -1638,8 +1653,14 @@ impl Env {
     }
     /// Release clean file-backed `Section::Constants` pages across all mapped modules from this process's page tables.
     pub(crate) fn release_mapped_pages(&self) {
+        let swept_arena = if let Some(range) = zygote_const_used_range() {
+            range.release_pages();
+            true
+        } else {
+            false
+        };
         for m in &self.mapped {
-            m.release_pages();
+            m.release_pages_filtered(swept_arena);
         }
     }
     /// The constant at mapped `(module, row)` without its type or value, with its value's node, decoded for one read and

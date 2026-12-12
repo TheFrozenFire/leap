@@ -579,7 +579,8 @@ function render() {
     const tr = el('tr', {}, qb);
     const read = x => x && x.median ? `${times(x.median)} (${fmt(x.min, 2)}–${fmt(x.max, 2)}) ${x.verdict}` : `– ${x ? x.verdict : ''}`;
     el('td', {}, tr, fmtTime(Date.parse(r.time)));
-    el('td', {}, tr, `${r.width || 8}c`);
+    const leapLanes = [...new Set(Object.entries(r.lanes || {}).filter(([arm]) => arm !== 'stock').flatMap(([, ls]) => ls))].sort((x, y) => x - y);
+    el('td', {}, tr, `${r.width || 8}c, ${r.legacyForced ? `leap forced to ${r.width || 8} lanes` : `leap ${leapLanes.join('–') || '?'} lanes`}`);
     el('td', {}, tr, r.mode === 'headline' ? `stock ÷ ${r.main.slice(0, 9)}` : `${r.main.slice(0, 9)} ÷ ${r.candidate.slice(0, 9)}`);
     el('td', {}, tr, read(r.suite.cold)); el('td', {}, tr, read(r.suite.warm)); el('td', {}, tr, r.suiteOnly ? '– (suite-only)' : read(r.mathlib));
     el('td', {}, tr, r.dollars == null ? '–' : `$${fmt(r.dollars, 2)}`);
