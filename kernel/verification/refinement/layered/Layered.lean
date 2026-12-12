@@ -218,6 +218,8 @@ import Layered.Stateful.UnwindWitnessesM6
 import Layered.Stateful.DeclareInstallP
 import Layered.Stateful.DeclareMutualP
 import Layered.Stateful.InductiveRunP
+import Layered.Stateful.PackedPhys
+import Layered.Stateful.CheckedBlock
 import Layered.Stateful.EvalPollSim
 import Layered.Stateful.PureSim
 import Layered.Stateful.ModuleFlush
