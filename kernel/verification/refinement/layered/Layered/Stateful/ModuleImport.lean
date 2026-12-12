@@ -11453,7 +11453,9 @@ bytes, both session and root importers): anchored directly to a represented pre-
 `RepM s₀ k₀ g₀ ctr` with `Model.KM.Inv k₀`, opening the paired `(publication, module)` checkpoints
 via `openModuleArtifactDraw`, failing in `parse.artifact.replay` on arbitrary wire bytes, and
 invoking `rollback_module_artifact` always succeeds (`r = .Ok ()`), preserves all arenas of `s₀`
-(`ArenasExtend s₀ s'`), and restores unpoisoned `RepM s' k₀.flushed g₀ ctr'` (with `ctr ≤ ctr'`). -/
+(`ArenasExtend s₀ s'`), and restores unpoisoned
+`RepM s' k₀.flushed { g₀ with marks := g₀.marks.map EnterViewProof.clearMarkDeps } ctr'`
+(with `ctr ≤ ctr'`). -/
 theorem import_open_replay_err_rollback_sim
     {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s₀ sOpen sErr s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost} {ctr : Nat}
