@@ -513,6 +513,24 @@ pub(in crate::elab::lean_meta) fn lookup_ir_decl_in_env<C: Core>(
     }
 }
 
+/// Read only `decl.params.size` from `Lean.IR.declMapExt` without running a `Shape` walk over `IrDecl`.
+/// Returns `Ok(None)` if native extension lookup cannot answer, `Ok(Some(None))` if missing, `Ok(Some(Some(arity)))` if present.
+pub(in crate::elab::lean_meta) fn lookup_ir_decl_arity_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Option<usize>>> {
+    let ext = cached_ext(rt, |e| &mut e.ir_decl_map_ext, "Lean.IR.declMapExt")?;
+    let Some(opt) = lookup_ext(rt, env, ext, name.erase(), true, true)? else {
+        return Ok(None);
+    };
+    let opt_ref = opt.borrow();
+    if opt_ref.is_scalar() {
+        return Ok(Some(None));
+    }
+    Ok(Some(Some(opt_ref.field(0).field(1).array_size())))
+}
+
 pub(in crate::elab::lean_meta) fn lookup_spec_entry_in_env<C: Core>(
     rt: &mut Rt<H<C>>,
     env: Ref<'_>,

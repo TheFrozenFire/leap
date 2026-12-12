@@ -2286,7 +2286,576 @@ fn lcnf_infer_borrow<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     Ok(Obj::ctor(0, [param_map], 0).into_raw() as u64)
 }
 
+// ===========================================================================
+// Part 3: Native `Lean.IR.checkDecls` (`Lean/Compiler/IR/Checker.lean`)
+// ===========================================================================
+
+const IR_MAX_CTOR_TAG: u64 = 243;
+const IR_MAX_CTOR_NUM_OBJS: u64 = 255;
+const IR_MAX_CTOR_SCALARS_SIZE: u64 = 1023;
+const IR_FAST_IDX_LIMIT: usize = 65_536;
+
+#[inline]
+fn ir_type_tag(ty: Ref<'_>) -> usize {
+    if ty.is_scalar() {
+        ty.unbox()
+    } else {
+        ty.tag() as usize
+    }
+}
+
+#[inline]
+fn ir_type_is_obj(ty: Ref<'_>) -> bool {
+    matches!(ir_type_tag(ty), 7 | 8 | 12 | 13)
+}
+
+#[inline]
+fn ir_type_is_scalar(ty: Ref<'_>) -> bool {
+    matches!(ir_type_tag(ty), 0..=5 | 9)
+}
+
+fn ir_type_eq(a: Ref<'_>, b: Ref<'_>) -> bool {
+    if a.same(b) {
+        return true;
+    }
+    if a.is_scalar() || b.is_scalar() {
+        return a.is_scalar() && b.is_scalar() && a.unbox() == b.unbox();
+    }
+    let ta = a.tag();
+    if ta != b.tag() {
+        return false;
+    }
+    match ta {
+        10 => {
+            let na = a.field(0);
+            let nb = b.field(0);
+            let names_eq = if na.is_scalar() && nb.is_scalar() {
+                true
+            } else if !na.is_scalar() && !nb.is_scalar() {
+                match (na.field(0).downcast::<Name>(), nb.field(0).downcast::<Name>()) {
+                    (Ok(x), Ok(y)) => x.same(y) || lean_rt::name::eq(x, y),
+                    _ => false,
+                }
+            } else {
+                false
+            };
+            if !names_eq {
+                return false;
+            }
+            let tsa = a.field(1);
+            let tsb = b.field(1);
+            let len = tsa.array_size();
+            if len != tsb.array_size() {
+                return false;
+            }
+            (0..len).all(|i| ir_type_eq(tsa.array_get(i), tsb.array_get(i)))
+        }
+        11 => {
+            let names_eq = match (a.field(0).downcast::<Name>(), b.field(0).downcast::<Name>()) {
+                (Ok(x), Ok(y)) => x.same(y) || lean_rt::name::eq(x, y),
+                _ => false,
+            };
+            if !names_eq {
+                return false;
+            }
+            let tsa = a.field(1);
+            let tsb = b.field(1);
+            let len = tsa.array_size();
+            if len != tsb.array_size() {
+                return false;
+            }
+            (0..len).all(|i| ir_type_eq(tsa.array_get(i), tsb.array_get(i)))
+        }
+        _ => false,
+    }
+}
+
+struct IrChecker<'a> {
+    env_obj: Ref<'a>,
+    local_decls: FxHashMap<u64, SmallVec<[(Ref<'a, Name>, usize); 1]>>,
+    env_arity_cache: FxHashMap<u64, SmallVec<[(Obj<Name>, Option<usize>); 1]>>,
+    found_vars_fast: Vec<bool>,
+    found_vars_slow: FxHashSet<u64>,
+    found_jps_fast: Vec<bool>,
+    found_jps_slow: FxHashSet<u64>,
+    local_vars_fast: Vec<Option<Ref<'a>>>,
+    local_vars_slow: FxHashMap<u64, Ref<'a>>,
+    local_jps_fast: Vec<bool>,
+    local_jps_slow: FxHashSet<u64>,
+    var_trail: Vec<(u64, Option<Ref<'a>>)>,
+    jp_trail: Vec<(u64, bool)>,
+}
+
+impl<'a> IrChecker<'a> {
+    fn new(env_obj: Ref<'a>, decls: Ref<'a>) -> R<Self> {
+        let n = decls.array_size();
+        let mut local_decls: FxHashMap<u64, SmallVec<[(Ref<'a, Name>, usize); 1]>> = FxHashMap::default();
+        for i in 0..n {
+            let d = decls.array_get(i);
+            let nm = as_name(d.field(0))?;
+            let arity = d.field(1).array_size();
+            let h = lean_rt::name::hash(nm);
+            let bucket = local_decls.entry(h).or_default();
+            if !bucket.iter().any(|(k, _)| k.same(nm) || lean_rt::name::eq(*k, nm)) {
+                bucket.push((nm, arity));
+            }
+        }
+        Ok(Self {
+            env_obj,
+            local_decls,
+            env_arity_cache: FxHashMap::default(),
+            found_vars_fast: Vec::new(),
+            found_vars_slow: FxHashSet::default(),
+            found_jps_fast: Vec::new(),
+            found_jps_slow: FxHashSet::default(),
+            local_vars_fast: Vec::new(),
+            local_vars_slow: FxHashMap::default(),
+            local_jps_fast: Vec::new(),
+            local_jps_slow: FxHashSet::default(),
+            var_trail: Vec::new(),
+            jp_trail: Vec::new(),
+        })
+    }
+
+    fn reset_for_decl(&mut self) {
+        self.found_vars_fast.fill(false);
+        self.found_vars_slow.clear();
+        self.found_jps_fast.fill(false);
+        self.found_jps_slow.clear();
+        self.local_vars_fast.fill(None);
+        self.local_vars_slow.clear();
+        self.local_jps_fast.fill(false);
+        self.local_jps_slow.clear();
+        self.var_trail.clear();
+        self.jp_trail.clear();
+    }
+
+    #[inline]
+    fn mark_var(&mut self, id: u64) -> bool {
+        let idx = id as usize;
+        if idx < IR_FAST_IDX_LIMIT {
+            if idx >= self.found_vars_fast.len() {
+                self.found_vars_fast.resize((idx + 1).next_power_of_two().min(IR_FAST_IDX_LIMIT), false);
+            }
+            if self.found_vars_fast[idx] {
+                return false;
+            }
+            self.found_vars_fast[idx] = true;
+            true
+        } else {
+            self.found_vars_slow.insert(id)
+        }
+    }
+
+    #[inline]
+    fn mark_jp(&mut self, id: u64) -> bool {
+        let idx = id as usize;
+        if idx < IR_FAST_IDX_LIMIT {
+            if idx >= self.found_jps_fast.len() {
+                self.found_jps_fast.resize((idx + 1).next_power_of_two().min(IR_FAST_IDX_LIMIT), false);
+            }
+            if self.found_jps_fast[idx] {
+                return false;
+            }
+            self.found_jps_fast[idx] = true;
+            true
+        } else {
+            self.found_jps_slow.insert(id)
+        }
+    }
+
+    #[inline]
+    fn add_local_var(&mut self, id: u64, ty: Ref<'a>) {
+        let idx = id as usize;
+        if idx < IR_FAST_IDX_LIMIT {
+            if idx >= self.local_vars_fast.len() {
+                self.local_vars_fast.resize((idx + 1).next_power_of_two().min(IR_FAST_IDX_LIMIT), None);
+            }
+            let prev = self.local_vars_fast[idx].replace(ty);
+            self.var_trail.push((id, prev));
+        } else {
+            let prev = self.local_vars_slow.insert(id, ty);
+            self.var_trail.push((id, prev));
+        }
+    }
+
+    #[inline]
+    fn add_local_jp(&mut self, id: u64) {
+        let idx = id as usize;
+        if idx < IR_FAST_IDX_LIMIT {
+            if idx >= self.local_jps_fast.len() {
+                self.local_jps_fast.resize((idx + 1).next_power_of_two().min(IR_FAST_IDX_LIMIT), false);
+            }
+            let prev = self.local_jps_fast[idx];
+            self.local_jps_fast[idx] = true;
+            self.jp_trail.push((id, prev));
+        } else {
+            let prev = !self.local_jps_slow.insert(id);
+            self.jp_trail.push((id, prev));
+        }
+    }
+
+    #[inline]
+    fn unwind(&mut self, var_mark: usize, jp_mark: usize) {
+        while self.var_trail.len() > var_mark {
+            let (id, prev) = self.var_trail.pop().unwrap();
+            let idx = id as usize;
+            if idx < IR_FAST_IDX_LIMIT {
+                self.local_vars_fast[idx] = prev;
+            } else if let Some(p) = prev {
+                self.local_vars_slow.insert(id, p);
+            } else {
+                self.local_vars_slow.remove(&id);
+            }
+        }
+        while self.jp_trail.len() > jp_mark {
+            let (id, prev) = self.jp_trail.pop().unwrap();
+            let idx = id as usize;
+            if idx < IR_FAST_IDX_LIMIT {
+                self.local_jps_fast[idx] = prev;
+            } else if prev {
+                self.local_jps_slow.insert(id);
+            } else {
+                self.local_jps_slow.remove(&id);
+            }
+        }
+    }
+
+    #[inline]
+    fn get_var_type(&self, id: u64) -> Option<Ref<'a>> {
+        let idx = id as usize;
+        if idx < IR_FAST_IDX_LIMIT {
+            self.local_vars_fast.get(idx).copied().flatten()
+        } else {
+            self.local_vars_slow.get(&id).copied()
+        }
+    }
+
+    #[inline]
+    fn has_jp(&self, id: u64) -> bool {
+        let idx = id as usize;
+        if idx < IR_FAST_IDX_LIMIT {
+            self.local_jps_fast.get(idx).copied().unwrap_or(false)
+        } else {
+            self.local_jps_slow.contains(&id)
+        }
+    }
+
+    #[inline]
+    fn check_var(&self, x: Ref<'_>) -> bool {
+        raw_nat_u64(x).is_some_and(|id| self.get_var_type(id).is_some())
+    }
+
+    #[inline]
+    fn check_obj_var(&self, x: Ref<'_>) -> bool {
+        raw_nat_u64(x).and_then(|id| self.get_var_type(id)).is_some_and(ir_type_is_obj)
+    }
+
+    #[inline]
+    fn check_arg(&self, a: Ref<'_>) -> bool {
+        if a.is_scalar() {
+            true
+        } else if a.tag() == 0 {
+            self.check_var(a.field(0))
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    fn check_args(&self, ys: Ref<'_>) -> bool {
+        for i in 0..ys.array_size() {
+            if !self.check_arg(ys.array_get(i)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn get_decl_arity<C: Core>(&mut self, rt: &mut Rt<H<C>>, name: Ref<'_, Name>) -> R<Option<usize>> {
+        let h = lean_rt::name::hash(name);
+        if let Some(bucket) = self.local_decls.get(&h) {
+            for &(k, arity) in bucket {
+                if k.same(name) || lean_rt::name::eq(k, name) {
+                    return Ok(Some(arity));
+                }
+            }
+        }
+        if let Some(bucket) = self.env_arity_cache.get(&h) {
+            for (k, arity) in bucket {
+                if k.borrow().same(name) || lean_rt::name::eq(k.borrow(), name) {
+                    return Ok(*arity);
+                }
+            }
+        }
+        let Some(opt_arity) = env::compiler::lookup_ir_decl_arity_in_env(rt, self.env_obj, name)? else {
+            return Ok(None);
+        };
+        self.env_arity_cache.entry(h).or_default().push((name.to_owned(), opt_arity));
+        Ok(opt_arity)
+    }
+
+    fn check_expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, ty: Ref<'a>, e: Ref<'a>) -> R<bool> {
+        if e.is_scalar() {
+            return Ok(false);
+        }
+        match e.tag() {
+            0 => {
+                let c = e.field(0);
+                let ys = e.field(1);
+                let (Some(cidx), Some(size), Some(usize_), Some(ssize)) = (
+                    raw_nat_u64(c.field(1)),
+                    raw_nat_u64(c.field(2)),
+                    raw_nat_u64(c.field(3)),
+                    raw_nat_u64(c.field(4)),
+                ) else {
+                    return Ok(false);
+                };
+                let is_ref = size > 0 || usize_ > 0 || ssize > 0;
+                if cidx > IR_MAX_CTOR_TAG && is_ref {
+                    return Ok(false);
+                }
+                if size > IR_MAX_CTOR_NUM_OBJS {
+                    return Ok(false);
+                }
+                if ssize.saturating_add(usize_.saturating_mul(8)) > IR_MAX_CTOR_SCALARS_SIZE
+                    || (usize_ > 0 && ssize.saturating_add(usize_.saturating_mul(64)) > IR_MAX_CTOR_SCALARS_SIZE)
+                {
+                    return Ok(false);
+                }
+                if is_ref {
+                    return Ok(ir_type_is_obj(ty) && self.check_args(ys));
+                }
+                Ok(true)
+            }
+            1 => Ok(self.check_obj_var(e.field(1)) && ir_type_is_obj(ty)),
+            2 => Ok(self.check_obj_var(e.field(0)) && self.check_args(e.field(2)) && ir_type_is_obj(ty)),
+            3 => {
+                let Some(idx) = raw_nat_u64(e.field(0)) else { return Ok(false); };
+                let Some(x_id) = raw_nat_u64(e.field(1)) else { return Ok(false); };
+                let Some(x_ty) = self.get_var_type(x_id) else { return Ok(false); };
+                match ir_type_tag(x_ty) {
+                    7 | 8 => Ok(ir_type_is_obj(ty)),
+                    10 | 11 => {
+                        let tys = x_ty.field(1);
+                        let i = idx as usize;
+                        Ok(i < tys.array_size() && ir_type_eq(tys.array_get(i), ty))
+                    }
+                    12 => Ok(true),
+                    _ => Ok(false),
+                }
+            }
+            4 => Ok(self.check_obj_var(e.field(1)) && ir_type_tag(ty) == 5),
+            5 => Ok(self.check_obj_var(e.field(2)) && ir_type_is_scalar(ty)),
+            6 => {
+                let f = as_name(e.field(0))?;
+                let ys = e.field(1);
+                let Some(arity) = self.get_decl_arity(rt, f)? else { return Ok(false); };
+                Ok(ys.array_size() == arity && self.check_args(ys))
+            }
+            7 => {
+                let f = as_name(e.field(0))?;
+                let ys = e.field(1);
+                let Some(arity) = self.get_decl_arity(rt, f)? else { return Ok(false); };
+                Ok(ys.array_size() < arity && self.check_args(ys) && ir_type_is_obj(ty))
+            }
+            8 => Ok(self.check_obj_var(e.field(0)) && self.check_args(e.field(1)) && ir_type_is_obj(ty)),
+            9 => {
+                if !ir_type_is_obj(ty) {
+                    return Ok(false);
+                }
+                let Some(x_id) = raw_nat_u64(e.field(1)) else { return Ok(false); };
+                let Some(x_ty) = self.get_var_type(x_id) else { return Ok(false); };
+                Ok(ir_type_is_scalar(x_ty) && ir_type_eq(x_ty, e.field(0)))
+            }
+            10 => Ok(ir_type_is_scalar(ty) && self.check_obj_var(e.field(0))),
+            11 => {
+                let v = e.field(0);
+                if !v.is_scalar() && v.tag() == 1 {
+                    Ok(ir_type_is_obj(ty))
+                } else {
+                    Ok(true)
+                }
+            }
+            12 => Ok(self.check_obj_var(e.field(0)) && ir_type_tag(ty) == 1),
+            _ => Ok(false),
+        }
+    }
+
+    fn bind_params(&mut self, ps: Ref<'a>) -> bool {
+        for i in 0..ps.array_size() {
+            let p = ps.array_get(i);
+            let Some(id) = raw_nat_u64(p.field(0)) else { return false; };
+            if !self.mark_var(id) {
+                return false;
+            }
+            self.add_local_var(id, p.field(1));
+        }
+        true
+    }
+
+    fn check_fn_body<C: Core>(&mut self, rt: &mut Rt<H<C>>, mut body: Ref<'a>) -> R<bool> {
+        let var_mark = self.var_trail.len();
+        let jp_mark = self.jp_trail.len();
+        let ok = loop {
+            if body.is_scalar() {
+                break body.unbox() == 12;
+            }
+            match body.tag() {
+                0 => {
+                    let Some(x_id) = raw_nat_u64(body.field(0)) else { break false; };
+                    let t = body.field(1);
+                    let v = body.field(2);
+                    if !self.check_expr(rt, t, v)? {
+                        break false;
+                    }
+                    if !self.mark_var(x_id) {
+                        break false;
+                    }
+                    self.add_local_var(x_id, t);
+                    body = body.field(3);
+                }
+                1 => {
+                    let Some(j_id) = raw_nat_u64(body.field(0)) else { break false; };
+                    if !self.mark_jp(j_id) {
+                        break false;
+                    }
+                    let v_var_mark = self.var_trail.len();
+                    let v_jp_mark = self.jp_trail.len();
+                    let v_ok = self.bind_params(body.field(1)) && self.check_fn_body(rt, body.field(2))?;
+                    self.unwind(v_var_mark, v_jp_mark);
+                    if !v_ok {
+                        break false;
+                    }
+                    self.add_local_jp(j_id);
+                    body = body.field(3);
+                }
+                2 => {
+                    if !self.check_var(body.field(0)) || !self.check_arg(body.field(2)) {
+                        break false;
+                    }
+                    body = body.field(3);
+                }
+                3 => {
+                    if !self.check_var(body.field(0)) {
+                        break false;
+                    }
+                    body = body.field(2);
+                }
+                4 => {
+                    if !self.check_var(body.field(0)) || !self.check_var(body.field(2)) {
+                        break false;
+                    }
+                    body = body.field(3);
+                }
+                5 => {
+                    if !self.check_var(body.field(0)) || !self.check_var(body.field(3)) {
+                        break false;
+                    }
+                    body = body.field(5);
+                }
+                6 | 7 => {
+                    if !self.check_var(body.field(0)) {
+                        break false;
+                    }
+                    body = body.field(2);
+                }
+                8 => {
+                    if !self.check_var(body.field(0)) {
+                        break false;
+                    }
+                    body = body.field(1);
+                }
+                9 => {
+                    if !self.check_var(body.field(1)) {
+                        break false;
+                    }
+                    let alts = body.field(3);
+                    let mut all_ok = true;
+                    for i in 0..alts.array_size() {
+                        let alt = alts.array_get(i);
+                        let alt_body = if alt.tag() == 0 { alt.field(1) } else { alt.field(0) };
+                        if !self.check_fn_body(rt, alt_body)? {
+                            all_ok = false;
+                            break;
+                        }
+                    }
+                    break all_ok;
+                }
+                10 => break self.check_arg(body.field(0)),
+                11 => {
+                    let Some(j_id) = raw_nat_u64(body.field(0)) else { break false; };
+                    break self.has_jp(j_id) && self.check_args(body.field(1));
+                }
+                _ => break false,
+            }
+        };
+        self.unwind(var_mark, jp_mark);
+        Ok(ok)
+    }
+
+    fn check_decl<C: Core>(&mut self, rt: &mut Rt<H<C>>, decl: Ref<'a>) -> R<bool> {
+        self.reset_for_decl();
+        let var_mark = self.var_trail.len();
+        let jp_mark = self.jp_trail.len();
+        let ok = if !self.bind_params(decl.field(1)) {
+            false
+        } else if decl.tag() == 0 {
+            self.check_fn_body(rt, decl.field(3))?
+        } else {
+            true
+        };
+        self.unwind(var_mark, jp_mark);
+        Ok(ok)
+    }
+}
+
+fn ir_check_decl<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
+    if args.len() != 5 {
+        return rt.fallback(args);
+    }
+    let Some(decls_raw) = rt.object_arg(args, 0) else { return rt.fallback(args); };
+    let Some(decl_raw) = rt.object_arg(args, 1) else { return rt.fallback(args); };
+    let Some(core_st_raw) = rt.object_arg(args, 3) else { return rt.fallback(args); };
+    let env_obj = raw_st_ref_field0_owned(core_st_raw);
+    let Ok(checked_env) = env::Env::of(env_obj.borrow()) else {
+        return rt.fallback(args);
+    };
+    if !env::elaborates_natively(rt, checked_env) {
+        return rt.fallback(args);
+    }
+    let mut checker = IrChecker::new(env_obj.borrow(), decls_raw)?;
+    if !checker.check_decl(rt, decl_raw)? {
+        return rt.fallback(args);
+    }
+    Ok(Obj::ctor(0, [Obj::scalar(0)], 0).into_raw() as u64)
+}
+
+fn ir_check_decls<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
+    if args.len() != 4 {
+        return rt.fallback(args);
+    }
+    let Some(decls_raw) = rt.object_arg(args, 0) else { return rt.fallback(args); };
+    let Some(core_st_raw) = rt.object_arg(args, 2) else { return rt.fallback(args); };
+    let env_obj = raw_st_ref_field0_owned(core_st_raw);
+    let Ok(checked_env) = env::Env::of(env_obj.borrow()) else {
+        return rt.fallback(args);
+    };
+    if !env::elaborates_natively(rt, checked_env) {
+        return rt.fallback(args);
+    }
+    let mut checker = IrChecker::new(env_obj.borrow(), decls_raw)?;
+    for i in 0..decls_raw.array_size() {
+        if !checker.check_decl(rt, decls_raw.array_get(i))? {
+            return rt.fallback(args);
+        }
+    }
+    Ok(Obj::ctor(0, [Obj::scalar(0)], 0).into_raw() as u64)
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Compiler.LCNF.Decl.elimDeadBranches", lcnf_decl_elim_dead_branches::<C>, Own::Borrow);
     rt.over("_private.Lean.Compiler.LCNF.InferBorrow.0.Lean.Compiler.LCNF.infer", lcnf_infer_borrow::<C>, Own::Borrow);
+    rt.over("Lean.IR.checkDecls", ir_check_decls::<C>, Own::Borrow);
+    rt.over("Lean.IR.checkDecl", ir_check_decl::<C>, Own::Borrow);
 }
