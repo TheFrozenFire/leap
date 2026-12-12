@@ -108,10 +108,10 @@ structure MaskedDef where
 (`ModuleCheckpoint.publication` and `.module`, `artifact/mod.rs:222-223`). -/
 inductive MarkKind | session | modOuter | modInner
 
-/-- An open checkpoint: the entry length, and the view and masks to restore
-(`Checkpoint.views`, taken by `views.begin`, `parse/transaction.rs:520`). -/
+/-- The two saved lengths delimit the entry prefix and the artifact suffix. -/
 structure Mark where
   len    : Nat
+  artLen : Nat
   kind   : MarkKind
   view   : Option View
   masked : List MaskedDef
@@ -151,7 +151,9 @@ def Visible (k : KM) (n : Name) : Prop :=
 def KM.effectiveRows (k : KM) : List Row
 ```
 
-`KM.init root` has empty `entries`, `marks`, `natives`, `artifacts`, `masked`, `failed := false`, `view := none`, `isRoot := root`. Putting `owner` on `MEntry`, tagging each artifact record with the `entries.length` at which it was installed, and keeping the view and masks on each mark means both ordinary `rollback` (even across nested checkpoints containing imports or committed modules, `parse/transaction.rs:520, 606`) and `rollbackModule` restore `ownerOf`, `artifacts`, `view`, and `masked` cleanly by truncation.
+`KM.init root` has empty `entries`, `marks`, `natives`, `artifacts`, `masked`, `failed := false`, `view := none`, `isRoot := root`. Entries grow at the end and artifacts at the front. A mark saves both lengths. The entry prefix determines `ownerOf`, and the oldest `artLen` artifacts determine the saved artifact map. An artifact’s entry stamp identifies the prefix used by `KM.Inv.artifactRows` to recover its rows. Two empty modules can have the same stamp, even if a checkpoint separates their installations.
+
+Rust journals the artifact map independently of declarations. A checkpoint calls `views.begin`, and commit and rollback call the corresponding view operations (`parse/transaction.rs:520, 560, 606`, `parse/views.rs:118–156`). Both the writer and the importer insert the artifact after closing the module checkpoint and before committing the publication checkpoint, even for zero rows (`artifact/mod.rs:276–302, 331–357`). If an enclosing checkpoint remains, the nested commit keeps the undo entries for that enclosing rollback (`storage.rs:646–664, 710–740`). For example, install empty module A, take a checkpoint, then install empty module B. Both stamps equal the saved entry count. Rollback keeps A and removes B. The model can use the saved artifact count because each installation adds a fresh key. Rust keeps the undo information in the map itself.
 
 ### 2.2 Why views, copies, masks, and multi-`Quot` do not complicate `Sound`
 
@@ -168,9 +170,9 @@ def KM.effectiveRows (k : KM) : List Row
 `Step` is parameterized by `blake3 : List UInt8 → Digest` (instantiated at `Leap.Statement.blake3` in `kernel_sound_dag`). The 1a steps lift to `KM`:
 - `declareIdentical`: checks `Identical k.effectiveEntries d` (`k.failed = false`), where `k.effectiveEntries` applies `maskRow k.masked` to each entry's rows while retaining `Entry.decl` (`allRows k.effectiveEntries = k.effectiveRows`), leaving `k` unchanged. This matches `identical_redeclaration` reading the effective declaration map when an active partial-axiom mask replaces a partial definition with an unsafe axiom. In `Stateful/DagSim.lean`, `ModelEventSimM6` matches a successful `.session (.declare _ raw)` directly via `(ms runIdx i iid).readDecl raw = some d ∧ KM.Step blake3M6 k (.session (.declare d)) .ok k'` rather than falling through to base `ModelEventSim` on `k.toK`; `acceptedSyncM6_declare_ok` proves the `stepOwn` accepted-declaration fold leaves effective duplicates unchanged (every primary name is already installed because `maskRow` preserves names and `RowsOf` makes recursors non-partial) and appends one pending entry on fresh installs.
 - `declareNow` / `declareDeferred`: require `sp ⊆ fixedNames ∩ spelledNames` with `∀ n ∈ sp, Visible k n`, every mentioned name and literal/quotient prerequisite `Visible k`, `k.isRoot = true → k.view.isSome` (a root declares only in its view: `root_declaration`, `declaration.rs:248-251`), `check_quotient_member`, and on `declareNow` the safe-inductive `RefsInCone sp k.toK.entries d rs` premise of 1a §5 (`declareDeferred` has `¬ Immediate d`, so never `.inductive`), and append `MEntry` with `owner := k.view.map (·.module)` and `imported := false`.
-- `checkpoint`: requires `k.FlushOK`, pushes `⟨k.entries.length, .session, k.view, k.masked⟩` to `marks`.
+- `checkpoint`: requires `k.FlushOK`, pushes `⟨k.entries.length, k.artifacts.length, .session, k.view, k.masked⟩` to `marks`.
 - `commit`: requires `k.FlushOK`, `k.marks = m :: ms` with `m.kind = .session`, and `m.view = none → k.view = none`; sets `marks := ms`. The last premise is the kernel's refusal to commit the checkpoint that entered an import root's view (`commit_checkpoint`, `parse/transaction.rs:546-551`: `closes_module && in_root_view()` returns `Err` before the flush); that refusal is the step that leaves `k`. A session mark with view `none` under an open module view cannot be on top, since the module's two marks are above it.
-- `rollback`: when `k.marks = ⟨m, .session, v, mask⟩ :: ms`, sets `entries := k.entries.take m`, `marks := ms`, `artifacts := k.artifacts.filter (·.2.1 ≤ m)`, `view := v`, `masked := mask`, `failed := false`.
+- On `rollback` with `k.marks = m :: ms` and `m.kind = .session`, restore `entries := k.entries.take m.len` and `artifacts := k.artifacts.drop (k.artifacts.length - m.artLen)`. Set `marks := ms`, `view := m.view`, `masked := m.masked` and `failed := false`.
 - `declare` refused: `declareRefused` sets `failed := true`, as in 1a. An import root's `declare` that `root_declaration` refuses (outside the root's view, or a fresh protected spelling at its exact name; `declaration.rs:228-230, 248-256`) returns before `transaction_result` and leaves the input unfailed: it is the `sessionRefusedBefore` step, whose calls include `declare`, and it leaves `k`.
 
 New steps. The calls not listed with a refused step of their own refuse as 1a's `refusedBefore` does, leaving `k`:
@@ -179,14 +181,17 @@ New steps. The calls not listed with a refused step of their own refuse as 1a's 
 -- Parameterized by `(blake3 : List UInt8 → Digest)`:
 | nameNative : k.failed = false → k.marks = [] → freshNative i s k →
     Step blake3 k (.nameNative i s) .ok { k with natives := (i, s) :: k.natives }
-| beginModule : k.failed = false → k.isRoot = false → k.view = none →
-    NoUnowned k → ImportsInstalled k M → ValidMask k M.partialAxioms → k.toK.FlushOK →
-    let v := some ⟨M.index, closureOf k M, false⟩
-    let mask := maskOf k M.partialAxioms
+| beginModule {k M} :
+    k.failed = false → k.isRoot = false → k.view = none →
+    NoUnowned k → ImportsInstalled k M →
+    ValidMask k.flushed (closureOf' k (M.imports.map Prod.fst)) M.partialAxioms →
+    k.toK.FlushOK →
     Step blake3 k (.beginModule M) .ok
-      { k.flushed with marks := ⟨k.entries.length, .modInner, k.view, k.masked⟩ ::
-                                ⟨k.entries.length, .modOuter, k.view, k.masked⟩ :: k.marks,
-                       view := v, masked := mask }
+      { k.flushed with
+        marks := ⟨k.entries.length, k.artifacts.length, .modInner, k.view, k.masked⟩ ::
+                 ⟨k.entries.length, k.artifacts.length, .modOuter, k.view, k.masked⟩ :: k.marks
+        view := some ⟨M.index, closureOf k M, false⟩
+        masked := maskOf k.flushed M.partialAxioms }
 -- A begin refuses in one of three ways (`open_module_artifact`, `artifact/mod.rs:207-240`): before
 -- its flush, leaving `k`; in its flush, which poisons; or after a clean flush, when the second
 -- checkpoint or `enter_module_view` fails and the call rolls back what it opened.
@@ -194,28 +199,49 @@ New steps. The calls not listed with a refused step of their own refuse as 1a's 
 | beginModuleRefusedInFlush : Step blake3 k (.beginModule M) .err { k with failed := true }
 | beginModuleRefusedAfter : k.failed = false → k.toK.FlushOK →
     Step blake3 k (.beginModule M) .err k.flushed
-| commitModule : k.view = some v → v.module = M.index → k.toK.FlushOK →
-    k.marks = ⟨_, .modInner, _, _⟩ :: ⟨_, .modOuter, v₂, mask₂⟩ :: ms →
-    SectionOf k M σ → Encodes σ bytes → blake3 bytes = h →
+| commitModule {k M prov v mIn mOut ms σ bytes h} :
+    k.failed = false → k.view = some v → v.module = M.index →
+    (∀ o, o ∈ v.closure ↔ o ∈ closureOf k M) →
+    k.toK.FlushOK →
+    k.marks = mIn :: mOut :: ms → mIn.kind = .modInner → mOut.kind = .modOuter →
+    (∀ e ∈ k.entries, e.owner = some M.index →
+      ∀ r ∈ e.rows, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name) →
+    SectionOf k.flushed M σ → Encodes σ bytes → blake3 bytes = h →
     Step blake3 k (.commitModule M prov) (.section bytes h)
-      { k.flushed with marks := ms, view := v₂, masked := mask₂,
-                       artifacts := (M.index, k.entries.length,
-                         ⟨M.name, h, M.toolchain, prov, M.imports, σ.rowNames⟩) :: k.artifacts }
-| importModule : k.failed = false → k.view = none → NoUnowned k → k.toK.FlushOK →
-    blake3 bytes = h → Encodes σ bytes → RefsInstalled k M σ →
-    Realized k M σ ν new → (∀ e ∈ new, e.checked = true ∧ e.owner = some M.index ∧ e.imported = true) →
+      { k.flushed with
+        marks := ms
+        view := mOut.view
+        masked := mOut.masked
+        artifacts := (M.index, k.entries.length,
+          ⟨M.name, h, M.toolchain, prov, M.imports.map Prod.fst,
+            rowNamesOf (k.flushed.entries.filter (·.owner == some M.index))⟩) :: k.artifacts }
+| importModule {k M bytes h σ ν new} :
+    k.failed = false → k.view = none → NoUnowned k → k.toK.FlushOK →
+    blake3 bytes = h → Encodes σ bytes → RefsInstalled k.flushed M σ →
+    Realized k.flushed M σ ν new →
+    (∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ fixedNames, ¬ IsCopyOf fn r.name) →
     (∀ i (hi : i < new.length),
+      let e := new[i]'hi
       let pre := (k.flushed.entries ++ new.take i).map (·.toEntry)
-      RowsOf pre new[i].decl new[i].rows ∧
-      Checks new[i].spelled pre new[i].decl new[i].rows ∧
-      (∀ np types, new[i].decl = .inductive np types → new[i].decl.safe = true →
-        RefsInCone new[i].spelled pre new[i].decl new[i].rows) ∧
-      new[i].spelled ⊆ fixedNames ∩ spelledNames ∧
-      ∀ n ∈ new[i].spelled, VisibleInClosure k M n) →
+      let kExt := { k.flushed with entries := k.flushed.entries ++ new }
+      RowsOf pre e.decl e.rows ∧
+      Checks e.spelled pre e.decl e.rows ∧
+      (∀ n ∈ e.spelled, n ∈ fixedNames ∧ n ∈ spelledNames ∧
+        n ∈ (allRows pre).map (·.name) ∧ VisibleInClosure kExt M n) ∧
+      (∀ n ∈ e.decl.mentions ++ e.rows.flatMap Row.refs,
+        (n ∈ (allRows pre).map (·.name) ∧ VisibleInClosure kExt M n) ∨ n ∈ e.rows.map (·.name)) ∧
+      (∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → qk ≠ .type →
+        ∃ j < i, ∃ eQ, new[j]? = some eQ ∧
+          ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName) ∧
+      (∀ np types, e.decl = .inductive np types →
+        (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+        RefsInCone e.spelled pre e.decl e.rows)) →
     Step blake3 k (.importModule M bytes h) .ok
-      { k.flushed with entries := k.flushed.entries ++ new,
-                       artifacts := (M.index, k.flushed.entries.length + new.length,
-                         ⟨M.name, h, M.toolchain, σ.provenance, M.imports, rowNamesOf new⟩) :: k.artifacts }
+      { k.flushed with
+        entries := k.flushed.entries ++ new
+        artifacts := (M.index, k.flushed.entries.length + new.length,
+          ⟨M.name, h, M.toolchain, σ.provenance, M.imports.map Prod.fst, rowNamesOf new⟩) ::
+          k.artifacts }
 -- An import refuses like a begin: before its flush (hash, imports, manifest, or the refusals of
 -- `open_module_artifact`), in the flush, or after it, when the replay or one of the two commits
 -- fails and the call rolls back to its outer checkpoint (`artifact/mod.rs:318-357`).
@@ -223,21 +249,31 @@ New steps. The calls not listed with a refused step of their own refuse as 1a's 
 | importModuleRefusedInFlush : Step blake3 k (.importModule M bytes h) .err { k with failed := true }
 | importModuleRefusedAfter : k.failed = false → k.toK.FlushOK →
     Step blake3 k (.importModule M bytes h) .err k.flushed
-| rollbackModule : k.marks = ⟨_, .modInner, _, _⟩ :: ⟨m₂, .modOuter, v₂, mask₂⟩ :: ms →
+| rollbackModule {k mIn mOut ms} :
+    k.marks = mIn :: mOut :: ms → mIn.kind = .modInner → mOut.kind = .modOuter →
     Step blake3 k .rollbackModule .ok
-      { k with entries := k.entries.take m₂, marks := ms,
-               artifacts := k.artifacts.filter (·.2.1 ≤ m₂),
-               failed := false, view := v₂, masked := mask₂ }
+      { k with
+        entries := k.entries.take mOut.len
+        marks := ms
+        artifacts := k.artifacts.drop (k.artifacts.length - mOut.artLen)
+        failed := false
+        view := mOut.view
+        masked := mOut.masked }
 -- A refused commit of the innermost open module is a rollback to the module's begin, and the
 -- input is usable again whatever `failed` was (`commit_hashed_artifact`, `artifact/mod.rs:265-301`;
 -- `rollback` clears the flag, `parse/transaction.rs:611`). A commit refused because the input is a
 -- root's or the checkpoint is not the innermost open one changes nothing (`artifact/io.rs:29`,
 -- `artifact/mod.rs:263`).
-| commitModuleRefused : k.marks = ⟨_, .modInner, _, _⟩ :: ⟨m₂, .modOuter, v₂, mask₂⟩ :: ms →
+| commitModuleRefused {k M prov mIn mOut ms} :
+    k.marks = mIn :: mOut :: ms → mIn.kind = .modInner → mOut.kind = .modOuter →
     Step blake3 k (.commitModule M prov) .err
-      { k with entries := k.entries.take m₂, marks := ms,
-               artifacts := k.artifacts.filter (·.2.1 ≤ m₂),
-               failed := false, view := v₂, masked := mask₂ }
+      { k with
+        entries := k.entries.take mOut.len
+        marks := ms
+        artifacts := k.artifacts.drop (k.artifacts.length - mOut.artLen)
+        failed := false
+        view := mOut.view
+        masked := mOut.masked }
 | commitModuleUnowned : Step blake3 k (.commitModule M prov) .err k
 | enterRootView : k.failed = false → k.isRoot = true → k.marks ≠ [] → k.view = none →
     ImportsEntered k imports → ValidMask k axioms →
@@ -255,7 +291,9 @@ New steps. The calls not listed with a refused step of their own refuse as 1a's 
 
 The model's call does not carry the checkpoint, so both refused commits are steps wherever their premises hold; the simulation takes `commitModuleRefused` exactly when the kernel's `owns_checkpoint` succeeds.
 
-`KM.Inv` extends 1a's `Inv k.toK` with: a `modInner` mark sits directly on a `modOuter` mark of the same length, view and masks, and a `modOuter` mark directly under a `modInner` one; a root has no module marks; `artifacts` timestamps monotone and `≤ k.entries.length`; every installed artifact's `rows` are installed rows owned by its module in order; `ArtifactsClosed` (every import named by an installed artifact is installed earlier with matching `toolchain`, giving transitive toolchain agreement across `closureReach` via `closureReach_toolchain` for `RefsInstalled`); `FixedNamesUnrelocated` (in native modules, every `fixedNames` row keeps its exact name); `QuotUnique` (per-family uniqueness and same-module ownership); `spelledVisible` (`∀ e ∈ k.entries, e.spelled ⊆ fixedNames ∩ spelledNames ∧ ∀ n ∈ e.spelled, VisibleAt e.owner n`); and `masked` contains only installed partial rows. Two clauses tie the views saved on marks to the current view, and without them the invariant is not kept by rollback, which installs the popped mark's view: `marksView : ∀ i mk, k.marks[i]? = some mk → mk.view.isSome → mk.view = k.view ∧ ∀ m' ∈ k.marks.take i, m'.kind = .session ∧ m'.view = mk.view` (a mark with a saved view was pushed by a session checkpoint inside the view that is still open, and every mark above it is such a mark), and `viewNeedsMark : k.view.isSome → ∃ mk ∈ k.marks, mk.view = none` (an open view has below it the mark it was entered on). `checkpoint` pushes the current view; `beginModule` and `enterRootView` require `k.view = none`, so every mark they find has view `none`; every pop removes a prefix of `marks`. Three clauses say where unowned entries can be, and Lemma M1 rests on the third: `rootOwned : k.isRoot = true → NoUnowned k`, `viewOwned : k.view.isSome → NoUnowned k`, and `ownedPrefix : ∀ i e, k.entries[i]? = some e → e.owner.isSome → ∀ j < i, ∀ e', k.entries[j]? = some e' → e'.owner.isSome`. A root's entries are imported, loaded from a writer that had none unowned (`writeBootstrap` requires `NoUnowned`, and the step that loads a bootstrap carries it over), or declared in its view; `beginModule` requires `NoUnowned` and `enterRootView` has it from `rootOwned`; an owned entry is appended only by a declare in a view or by `importModule`, both under `NoUnowned`; truncation keeps a prefix.
+`KM.Inv` extends 1a's `Inv k.toK` with: module marks occur in adjacent pairs, `modInner` above `modOuter`, with the same saved lengths, view and masks; a root has no module marks; `artifacts` timestamps monotone and `≤ k.entries.length`; every installed artifact's `rows` are installed rows owned by its module in order; `ArtifactsClosed` (every import named by an installed artifact is installed earlier with matching `toolchain`, giving transitive toolchain agreement across `closureReach` via `closureReach_toolchain` for `RefsInstalled`); `FixedNamesUnrelocated` (in native modules, every `fixedNames` row keeps its exact name); `QuotUnique` (per-family uniqueness and same-module ownership); `spelledVisible` (`∀ e ∈ k.entries, e.spelled ⊆ fixedNames ∩ spelledNames ∧ ∀ n ∈ e.spelled, VisibleAt e.owner n`); and `masked` contains only installed partial rows. Two clauses tie the views saved on marks to the current view, and without them the invariant is not kept by rollback, which installs the popped mark's view: `marksView : ∀ i mk, k.marks[i]? = some mk → mk.view.isSome → mk.view = k.view ∧ ∀ m' ∈ k.marks.take i, m'.kind = .session ∧ m'.view = mk.view` (a mark with a saved view was pushed by a session checkpoint inside the view that is still open, and every mark above it is such a mark), and `viewNeedsMark : k.view.isSome → ∃ mk ∈ k.marks, mk.view = none` (an open view has below it the mark it was entered on). `checkpoint` pushes the current view; `beginModule` and `enterRootView` require `k.view = none`, so every mark they find has view `none`; every pop removes a prefix of `marks`. Three clauses say where unowned entries can be, and Lemma M1 rests on the third: `rootOwned : k.isRoot = true → NoUnowned k`, `viewOwned : k.view.isSome → NoUnowned k`, and `ownedPrefix : ∀ i e, k.entries[i]? = some e → e.owner.isSome → ∀ j < i, ∀ e', k.entries[j]? = some e' → e'.owner.isSome`. A root's entries are imported, loaded from a writer that had none unowned (`writeBootstrap` requires `NoUnowned`, and the step that loads a bootstrap carries it over), or declared in its view; `beginModule` requires `NoUnowned` and `enterRootView` has it from `rootOwned`; an owned entry is appended only by a declare in a view or by `importModule`, both under `NoUnowned`; truncation keeps a prefix.
+
+For each open mark, the artifact suffix must still contain the dependencies of its saved view and the owners of its entry prefix, apart from the module of the view itself. The saved lengths are bounded by the current lengths and decrease weakly down the mark stack. Consequently a rollback to an inner mark leaves the cuts of every enclosing mark unchanged. For example, adding one artifact increases both the list length and the number dropped at an older mark by one. This is the equality needed for `RepMarksM.markViews` even when the new module adds no entries.
 
 ### 2.4 Host-parametric `Checks`, Lemmas M2 and M3, and per-judgment store invariant
 
@@ -300,7 +338,7 @@ def Encodes (σ : ASection) (bytes : List UInt8) : Prop :=
 
 def ASection.inst (σ : ASection) (own : Nat → Name) (deps : Nat → Nat → Name) : List Row
 def SectionOf (k : KM) (M : ModuleArg) (σ : ASection) : Prop
-def Realized (k : KM) (M : ModuleArg) (σ : ASection) (ν : Nat → Name) (new : List Entry) : Prop
+def Realized (k : KM) (M : ModuleArg) (σ : ASection) (ν : Nat → Name) (new : List MEntry) : Prop
 def RefsInstalled (k : KM) (M : ModuleArg) (σ : ASection) : Prop
 ```
 
@@ -379,12 +417,12 @@ By excluded middle on `HasBlake3CollisionM6 F`: if a collision exists, the left 
 
 Under no collision, proceed by strong induction on `W.rank ⟨k, i⟩` (well-founded via `InvImage (· < ·) W.rank`, increasing along each run by `W.rankStep` and along cross-run edges by `W.acyclic`), carrying a certified product registry `CertReg` over all sites `t` with `W.rank t < W.rank ⟨k, i⟩` (`CertSection` with writer's `k_W`, `KM.Inv k_W`, `SectionOf`, `Encodes`; `CertSnapshot` with quiescent `k_W`, `KM.Inv k_W`, `Rep`; `CertFrozen` with `k_F`, `KM.Inv k_F`, `RepFrozen`) and per-input `Rep`/`RepFailed` + `KM.Inv`:
 
-- **Commit (`W`):** Flushes, applies `commit_encodes` to get `σ` with `SectionOf k M σ`, `Encodes σ bytes`, `blake3 bytes = h`, records `CertSection ⟨k, i⟩ bytes` in `CertReg`, steps `KM.Inv`.
-- **What the registry certifies of a state (`ArtifactsCertified`).** Lemma D is stated for two states in which every installed artifact has a section, the same for equal hashes, such that: the artifact's name, direct imports and referenced modules are the section's; the rows of the entries its module owns are the section instantiated at the artifact's row names; those entries have the section's block lengths, in order; and the naming keeps the fixed names (`FixedPreserving`). The block lengths are what make an entry of the writer and the entry of the receiver that holds its renamed rows the same block, so that a block's siblings map into the receiver's cone. A committed artifact has all of this from `SectionOf`, an imported one from `RefsInstalled` and `Realized`, and a loaded bootstrap from its writer; the induction of `dag_trace_sim` carries it for every state it applies Lemma D to.
-- **Import (`R` + Lemma D + Lemma D′ + M1–M3):** Look up `t = W.importSrc ⟨k, i⟩` (`W.rank t < W.rank ⟨k, i⟩`) in `CertReg` to get writer `k_W`, `KM.Inv k_W`, and writer-shaped `σ` with `SectionOf k_W M_W σ` and `Encodes σ bytes`. Apply `import_realizes` (`R`) to get `RefsInstalled k M σ` and `Realized k M σ ν new` with injective, fresh `ν` fixing `fixedNames` and keeping each recursor row's last component.
+- **Commit (`W`).** On success `commit_encodes` gives `SectionOf k.flushed M σ`, `Encodes σ bytes`, the hash equation and the commit step. Record the certificate for this writer site in `CertReg`. The step preserves `KM.Inv`.
+- **What the registry certifies of a state (`ArtifactsCertified`).** Lemma D is stated for two states in which every installed artifact has a section, the same for equal hashes, such that: the artifact's name, direct imports and referenced modules are the section's; the rows of the entries its module owns are the section instantiated at the artifact's row names; those entries have the section's block lengths, in order; and the naming keeps the fixed names (`FixedPreserving`). The block lengths are what make an entry of the writer and the entry of the receiver that holds its renamed rows the same block, so that a block's siblings map into the receiver's cone. A committed artifact has all of this from `SectionOf`, an imported one from `RefsInstalled` and `Realized`, and a loaded bootstrap from its writer; the induction of `dag_trace_sim` carries it for every state it applies Lemma D to. On rollback, `ArtifactsCertified.of_truncate` keeps the certificates for the saved artifact suffix. Each retained artifact’s direct imports lie farther down the list by `ArtifactsClosed`, so all its dependencies remain. Its entry stamp lies within the saved prefix, which preserves its rows. Rolling back a local installation leaves the earlier writer event in `CertReg`.
+- **Import (`R` + Lemma D + Lemma D′ + M1–M3).** At a successful import, `W.importSrc cur = some t` identifies an earlier commit of the same bytes and hash. Apply `CertReg.sections` at `W.lt t cur`. For the writer state `w` at that site, `CertSection.invW` and `flushOK` give `KM.Inv k_W` by `KM.inv_flushed`, where `k_W := w.flushed`. The certificate’s `witness` gives `SectionOf k_W M_W σ` and `Encodes σ bytes`. Apply `import_realizes` to the reader’s successful run to obtain `RefsInstalled k.flushed M σ` and `Realized k.flushed M σ ν new_R` with fresh, injective `ν` preserving fixed names and recursor suffixes.
   - **Lemma D (`deps_correspond`):** For each section `σ` references, the receiver's and writer's installed artifacts have equal BLAKE3 hashes (`RefsInstalled` + `manifest_written`), hence equal bytes (by `¬ HasBlake3CollisionM6 F`), hence equal `ASection` (by `Encodes`). By induction on the reference graph depth, their rows correspond under a single injective finite partial map `φ_part` (consistent across overlapping closures because each mapping is determined by the two inputs' namings of the same abstract rows), extended on `M`'s own rows by `ν ∘ ν_W⁻¹`, fixing every name in `dom(φ_part) ∩ fixedNames`, and mapping no non-fixed name into `fixedNames` (since `FixedNamesUnrelocated` holds on both sides and relocated copies carry the `_leap_copy` component, which no name in `fixedNames` has).
   - **Lemma D′ (`renaming_of_partial`):** Because `Name \ fixedNames` is countably infinite and `dom(φ_part) \ fixedNames` and `ran(φ_part) \ fixedNames` are finite of equal cardinality, `φ_part` extends to a total injective `φ : Renaming` fixing `fixedNames`, with `RecStable φ e.rows` for every entry `e` of `M`: each recursor row of `M` and the type it is named from are rows of `M`, so both are in `dom(φ_part)`, and the reader keeps the recursor's last component under the relocated type (`decls.rs:338`). No condition is put on names of the shape `T.rec_k` that are not rows.
-  - Set `importRen ⟨k, i⟩ := φ` and set `new` to the writer's entries of `M` renamed by `φ` (preserving theorem proof terms, with `spelled := e.spelled` unchanged since `e.spelled ⊆ fixedNames`, `owner := some M.index`, `checked := true`, `imported := true`). By `SectionOf` and `Realized` at the same `σ`, their rows equal the rows `R` installed. By M1 (`cone_in_closure`), each entry's `cone e.spelled` lies in `M`'s closure, so the cone condition of M2 (`checks_rename`) and M3 (`rowsOf_rename`) holds; `RowsOf` and `Checks` follow from the writer's `KM.Inv k_W`, and `RefsInCone` for safe inductives transports from `k_W`'s `Inv.refsInCone` via `cone_rename_subset` instantiated at `rs := []` (since `cone e.spelled _ _ [] ⊆ cone e.spelled _ _ e.rows` and `e.spelled ⊆ fixedNames`). Step `importModule` preserves `KM.Inv` and `Rep`.
+  - Set `importRen ⟨k, i⟩ := φ` and set `new` to the entries of `k_W` owned by `M_W.index` renamed by `φ` (preserving theorem proof terms, with `spelled := e.spelled` unchanged since `e.spelled ⊆ fixedNames`, `owner := some M.index`, `checked := true`, `imported := true`). By `SectionOf` and `Realized` at the same `σ`, their rows in wire order equal those of `new_R`. By M1 (`cone_in_closure`), each entry's `cone e.spelled` lies in `M`'s closure, so the cone condition of M2 (`checks_rename`) and M3 (`rowsOf_rename`) holds; `RowsOf` and `Checks` follow from the writer's `KM.Inv k_W`, and `RefsInCone` for safe inductives transports from `k_W`'s `Inv.refsInCone` via `cone_rename_subset` instantiated at `rs := []` (since `cone e.spelled _ _ [] ⊆ cone e.spelled _ _ e.rows` and `e.spelled ⊆ fixedNames`). The model step preserves `KM.Inv`. Apply the conditional result of `import_realizes` to these renamed entries to recover `RepM`.
 - **Snapshot write / load (`I`) and `freeze` / `thaw` (`F`):** `writeBootstrap` records `CertSnapshot`; `loadBootstrapMapped{,Root}` looks up `W.snapshotSrc ⟨k, i⟩` and establishes `Rep s' k_W'` directly (carrying `KM.Inv k_W'`); `freeze`/`thaw` do the same in-process via `CertFrozen`.
 - **Projection to §1.6:** Identical to milestone 5 ([stateful-layer-end.md](stateful-layer-end.md) §§2.2–2.5), using `extendPred` at every settled entry (live or imported) and instantiating 1a's host-parametric `Checks` at `ν = Renaming.id` for clause 4 (note `e.spelled ⊆ spelledNames`, covered by `DepClosed`).
 
@@ -412,7 +450,7 @@ Under no collision, proceed by strong induction on `W.rank ⟨k, i⟩` (well-fou
 
 **View-closure support and poisoned local routing (`RepViews`, `RepViewsPrePublish`, `RepMFailed`).** `RepViews.closureSupport` records that every bit `ord₂` set in a registered module's closure bitset (`ModuleViews.includes s.views ord₁ ord₂ = ok true`) maps to a registered module `idx₂` in `Model.closureOfAt k idx₁`; `RepViewsPrePublish.closureSupport` uses the same pending-module branch as `RepViewsPrePublish.registryMatch` (`idx₂ = M.index ∨ idx₂ ∈ Model.closureOf' k (M.imports.map Prod.fst)` for the unpublished `M.index`, and `Model.closureOfAt k idx₁` for already-installed modules). This prevents unconstrained bits at unmapped or out-of-range ordinals from leaking into `registryMatch` or `viewMatch` when `add_module` appends a new module ordinal and unions parent closures, and holds inductively from empty defaults, `add_module` (setting only the new ordinal's bit and unioning already-registered parents' closures), freeze/thaw, and bootstrap reconstruction. `RepMFailed.localFlatNone` records `s.views.local.flat = none` alongside `RepViews.localFlatNone` so `visible_constant` reads the live overlay length rather than a stale cached `flat` length when `view_declaration_name` / `declaration_name` updates `views.local` on a poisoned input; `views.local` is never flat-backed (`ModuleViews.default`, `select_all`, and `rollback` construct it with `flat = none`, `Input::freeze_views` seals then shares via `ModuleViews::share` which requires `current.is_none()` and initializes `local` from `ModuleViews::default`, and `Map::insert` preserves `flat`).
 
-**Declaration identities across artifacts (`DeclIdentityOK`, `IdentitiesAgree`).** `RepM` and `RepMPrePublish` carry `identityOK : DeclIdentityOK s k.toK.entries g.rows` (carried across thaw and mapped bootstrap via `DeclIdentityOK.of_arenasExtend`, and across flush via `FlushFrame.moduleReady`; for saved marks, `checkpoint` at `parse/transaction.rs:508-533` does not refuse under a partial-axiom mask, so `RepMarksM.model` uses `RepMarksModelM k g` rather than unmasked `RepMarksModel k.toK g`: `RepMarksM.markViews` carries per-mark effective rows under each mark's saved cut (`entries.take mk.len`, `artifacts.filter (· ≤ mk.len)`, `mk.view`, `mk.masked`), while `RepMarksModelM` retains `lenEq`, `markBounds`, `markDesc`, `markChecked`, and `markIdentity : DeclIdentityOK m.inpC (k.toK.entries.take mk.len) m.rowsC` against the original entry declarations, which survives masking because `select_partial_axioms` sets `identity := none` at `parse/views.rs:250-253`; `rollback_repM_sim` and `rollback_module_artifact_sim` recover `RepM.identityOK` from `markIdentity`). This supplies the theorem, opaque, inductive, and constructor identity witnesses for `identical_redeclaration_repM`, closing an accepted identical declaration in `declare_repM_body_sim` via `declare_identical_repM_sim` and early error refusals via `declareReplyDispatch` and `unchangedDeclareRefusal`, alongside fresh unsafe axioms (`unsafe_axiom_reply_success` / `unsafe_axiom_reply_refusal`, leaving the remaining non-identical declaration constructors in `declare_repM_body_sim` open). Because `artifact/decls.rs:561-564` accepts `Group::BootstrapInductive` unsafe `Kind::Axiom` rows carrying `Identity::Inductive` or `Identity::Constructor` under `Provenance::StockBootstrap` on arbitrary uncertified bytes (where literal `DeclIdentityOK` fails), whereas outside the artifact and snapshot decoders an inductive or constructor identity is only set together with an inductive or constructor kind (`inductive.rs:1453, 3835, 3859`) and `write_block` emits `Group::BootstrapInductive` only when its first row already is such an axiom (`artifact/decls.rs:52-56`), no kernel call produces a certified section with such a row. Accordingly, `SRow.refs` includes `SIdentity.refs`, `SectionOf` carries `ASection.IdentitiesAgree`, and `Model.import_identities_agree` transfers `IdentitiesAgree` across the import renaming from `SectionOf`, writer/reader invariants and certification, and `RefsInstalled`; `import_replay_sim` keeps `Realized` as the uncertified layout witness while returning `ReplayIdentityMatches` (`ReplayIdentityMatches.declIdentityOK`), and `import_realizes` (open) states post-import `RepM` conditionally for any `installed` satisfying `Model.Realized k.flushed M σ ν installed` and `σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed` (to be supplied by the open `import_module_artifact_sim` wrapper from `Model.import_identities_agree` at the renamed writer entries). Open obligation on the writer side (`artifact_encode_sim` / `commit_encodes`): prove `ASection.IdentitiesAgree` for each emitted block entry, including identifying its own theorem or opaque entry from `RepMPrePublish.identityOK`'s existential witness using the model row/entry invariant.
+**Declaration identities across artifacts (`DeclIdentityOK`, `IdentitiesAgree`).** `RepM` and `RepMPrePublish` carry `identityOK : DeclIdentityOK s k.toK.entries g.rows` (carried across thaw and mapped bootstrap via `DeclIdentityOK.of_arenasExtend`, and across flush via `FlushFrame.moduleReady`; for saved marks, `checkpoint` at `parse/transaction.rs:508-533` does not refuse under a partial-axiom mask, so `RepMarksM.model` uses `RepMarksModelM k g` rather than unmasked `RepMarksModel k.toK g`: `RepMarksM.markViews` carries per-mark effective rows under each mark's saved cut (`entries.take mk.len`, `artifacts.drop (artifacts.length - mk.artLen)`, `mk.view`, `mk.masked`), while `RepMarksModelM` retains `lenEq`, `markBounds`, `markDesc`, `markChecked`, and `markIdentity : DeclIdentityOK m.inpC (k.toK.entries.take mk.len) m.rowsC` against the original entry declarations, which survives masking because `select_partial_axioms` sets `identity := none` at `parse/views.rs:250-253`; `rollback_repM_sim` and `rollback_module_artifact_sim` recover `RepM.identityOK` from `markIdentity`). This supplies the theorem, opaque, inductive, and constructor identity witnesses for `identical_redeclaration_repM`, closing an accepted identical declaration in `declare_repM_body_sim` via `declare_identical_repM_sim` and early error refusals via `declareReplyDispatch` and `unchangedDeclareRefusal`, alongside fresh unsafe axioms (`unsafe_axiom_reply_success` / `unsafe_axiom_reply_refusal`, leaving the remaining non-identical declaration constructors in `declare_repM_body_sim` open). Because `artifact/decls.rs:561-564` accepts `Group::BootstrapInductive` unsafe `Kind::Axiom` rows carrying `Identity::Inductive` or `Identity::Constructor` under `Provenance::StockBootstrap` on arbitrary uncertified bytes (where literal `DeclIdentityOK` fails), whereas outside the artifact and snapshot decoders an inductive or constructor identity is only set together with an inductive or constructor kind (`inductive.rs:1453, 3835, 3859`) and `write_block` emits `Group::BootstrapInductive` only when its first row already is such an axiom (`artifact/decls.rs:52-56`), no kernel call produces a certified section with such a row. Accordingly, `SRow.refs` includes `SIdentity.refs`, `SectionOf` carries `ASection.IdentitiesAgree`, and `Model.import_identities_agree` transfers `IdentitiesAgree` across the import renaming from `SectionOf`, writer/reader invariants and certification, and `RefsInstalled`; `import_replay_sim` keeps `Realized` as the uncertified layout witness while returning `ReplayIdentityMatches` (`ReplayIdentityMatches.declIdentityOK`), and the conditional `RepM` result of `import_realizes` requires `Model.Realized k.flushed M σ ν installed`, `σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed` and safety of the five reserved spellings on those same entries (§5.2, R). The wrapper applies `Model.import_identities_agree` at the renamed writer entries for the identity condition. Open obligation on the writer side (`artifact_encode_sim` / `commit_encodes`): prove `ASection.IdentitiesAgree` for each emitted block entry, including identifying its own theorem or opaque entry from `RepMPrePublish.identityOK`'s existential witness using the model row/entry invariant.
 
 **Root-view commit guard (`KM.Inv`, `RepViews`, `RepMarksM`, `ModuleFlush`).** `Model.KM.Inv.nonRootViewModMark` (`theory/Model/Module/Step.lean`) records that any non-root input with an active view carries an open `.modInner` mark (proved for every `KM.Step` constructor), so committing a session mark cannot close a non-root module view. `RepViews.rootViewMatch` records forward-only that an active root view (`k.view = some v ∧ v.root = true`) has `s.root_view = some idx`, `s.views.current = some curOrd`, and `s.views.modules.local.get idx = .ok (some curOrd)` (so `Input::in_root_view` at `parse.rs:661`, checked by `commit_checkpoint` at `parse/transaction.rs:549`, returns `true` directly from the local map without reading flat storage; forward-only because `rollback` at `parse/transaction.rs:579-613` leaves `root_view` unchanged), and `RepMarksM.rootView` records `mk.view.isSome → s.root_view = m.inpC.root_view` (vacuous for pre-view marks by `KM.Inv.marksView`, supplying `root_view` equality when rolling back to an in-view mark); `ModuleFlush.lean` proves `out.root_view = s.root_view` for flush and query calls directly from their generated bodies without extending `FlushFrame`.
 
