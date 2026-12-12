@@ -38,14 +38,8 @@ open Leap.Statement Leap.EndStatement Layered.Sim Layered.Session Layered.Check
 /-- §1.4 S0 on the generated run: the store `take_package_store` records is selected at the context's generation
 (`stage_store` runs `nbe.Store.for_context`, and `native::record` changes only the native verdicts), and the
 recorded input keeps the context. -/
-theorem package_store_tagP {s₀ s₁ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {checks : nbe.Store} {rows : U32 → Option env.Decl} {o : Option InputId} {q rest : Cursor pureSignature}
-    (hs : Layered.Terms.StoreOK s₁.t.u.levels s₁.t.scope) (hl : Leap.Refinement.Levels.LevelArenaWF s₁.t.u.levels) (hi : InstOK s₁.t)
-    (envOK : EnvOK s₁.t s₁.env s₁.context rows) (cached : CachedContextOK s₁)
-    (closed : DeclsClosed s₁.t s₁.env)
-    (package : HolderOK s₁.t s₁.env s₁.package_verdicts.1 s₁.package_verdicts.2)
-    (base : HolderOK s₁.t s₁.env s₁.base_verdicts.1 s₁.base_verdicts.2)
-    (hext₀ : ArenasExtend s₀ s₁) (hrep : Rep s₁ k g ctr)
+theorem package_store_tagP {s₁ s : parse.Input} {checks : nbe.Store} {o : Option InputId}
+    {q rest : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : let body := Twin.Body.Kernel.parse.Input.take_package_store s₁
       body.eval body.entry q = .ok ((checks, s), rest)) :
@@ -53,9 +47,9 @@ theorem package_store_tagP {s₀ s₁ s : parse.Input} {k : Model.K} {g : RepGho
   sorry
 
 /-- §1.4 S0 on the generated run, the physical backing of the recorded prefix: the recording rewinds the terms
-(`native_record_phys_rewind` on the source), so the arenas extend both ways, the recorded store is physically
-backed, carries the `StoreInv` witness `BlockStageInv.storeInv` takes, and the failed core from the entry `s₀`
-holds at the recorded input. -/
+around every operation it replays, so the arenas extend both ways, the recorded store is physically backed, carries
+the `StoreInv` witness `BlockStageInv.storeInv` takes, and the failed core from the entry `s₀` holds at the recorded
+input. -/
 theorem package_store_backingP {s₀ s₁ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {checks : nbe.Store} {rows : U32 → Option env.Decl} {o : Option InputId} {q rest : Cursor pureSignature}
     (hs : Layered.Terms.StoreOK s₁.t.u.levels s₁.t.scope) (hl : Leap.Refinement.Levels.LevelArenaWF s₁.t.u.levels) (hi : InstOK s₁.t)
@@ -98,7 +92,7 @@ theorem package_store_split_runP {s₀ s₁ s : parse.Input} {k : Model.K} {g : 
   obtain ⟨grow, rewind, store, storeInv, core⟩ :=
     package_store_backingP hs hl hi envOK cached closed package base hext₀ hrep legal run
   exact ⟨⟨empty, shape⟩, known, record, holder,
-    package_store_tagP hs hl hi envOK cached closed package base hext₀ hrep legal run,
+    package_store_tagP legal run,
     grow, rewind, store, storeInv, core⟩
 
 /-- §1.7: a generated `add_typed` run on a legal cursor either accepts with the checked inductive entry or refuses
@@ -119,6 +113,7 @@ theorem inductive_add_typed_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
         ((b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
           Model.RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
         ArenasExtend s s' ∧
+        g'.marks = g.marks ∧
         Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s') := by
   sorry
@@ -152,6 +147,7 @@ theorem check_block_safe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} 
           ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν))) ∧
       Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
+      g'.marks = g.marks ∧
       Rep s' { k with entries := k.entries ++ [⟨(.inductive b.params b.types), rs, true, sp⟩] } g' ctr := by
   sorry
 
@@ -174,6 +170,7 @@ theorem check_block_unsafe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost
       Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
       Model.Checks sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
+      g'.marks = g.marks ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
   sorry
 
