@@ -13233,11 +13233,12 @@ private theorem is_protected_anonymous_false {s : parse.Input} {n : U32}
     have hsw : core.slice.Slice.starts_with core.cmp.PartialEqU8 (toStr "")
         (Array.to_slice (Array.make 4#usize ([78#u8, 97#u8, 116#u8, 46#u8]))) = .ok false := by
       have hlen : (toStr "").val.length = 0 := by
-        rw [toStr_ascii (s := "") (lit_fits "" (by decide)) (by simp)]
-        rfl
+        have h := congrArg List.length (toStr_ascii (s := "") (lit_fits "" (by decide)) (by simp))
+        simpa using h
       simp [core.slice.Slice.starts_with, to_slice_make_val, hlen]
     rw [lift, bind_ok, hsw, bind_ok]
     simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, core.option.Option.is_some]
+    rfl
   have hpos : synthetic.position (toStr "") = .ok none := by
     obtain ⟨o, ho, _⟩ := synthetic_position_total_framing (toStr "")
     cases o with
@@ -43637,13 +43638,20 @@ private theorem is_seen_update_mono {seen seen1 : Slice U64} {i11 : Usize}
       apply hne0
       apply UScalar.eq_of_val_eq
       have hz := congrArg UScalar.bv hzero
-      have hbv2 : i12.bv &&& (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv = (0#u64).bv := by
+      have hbv2 : (i12 &&& Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv = (0#u64).bv := by
         apply BitVec.eq_of_getLsbD_eq
         intro k
         have hk := congrArg (fun v => v.getLsbD k) hz
         simp only [UScalar.bv_and, UScalar.bv_or, BitVec.getLsbD_and, BitVec.getLsbD_or] at hk ⊢
-        cases i12.bv.getLsbD k <;> cases i10.bv.getLsbD k <;>
-          cases (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv.getLsbD k <;> simp_all
+        have h0 : (0#u64).bv.getLsbD k = false := by
+          change (0#64 : BitVec 64).getLsbD k = false
+          simp
+        rw [h0] at hk ⊢
+        revert hk
+        generalize i12.bv.getLsbD k = b1
+        generalize i10.bv.getLsbD k = b2
+        generalize (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv.getLsbD k = b3
+        cases b1 <;> cases b2 <;> cases b3 <;> decide
       exact congrArg BitVec.toNat hbv2
     · rw [List.getElem?_set_ne (Ne.symm heq), ← ho']
       exact hr
@@ -43686,8 +43694,14 @@ private theorem is_seen_update_self {seen seen1 : Slice U64} {record1 i9 i11 : U
     intro k
     have hk := congrArg (fun v => v.getLsbD k) hz
     simp only [UScalar.bv_and, UScalar.bv_or, BitVec.getLsbD_and, BitVec.getLsbD_or] at hk ⊢
-    cases i12.bv.getLsbD k <;>
-      cases (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv.getLsbD k <;> simp_all
+    have h0 : (0#u64).bv.getLsbD k = false := by
+      change (0#64 : BitVec 64).getLsbD k = false
+      simp
+    rw [h0] at hk ⊢
+    revert hk
+    generalize i12.bv.getLsbD k = b1
+    generalize (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv.getLsbD k = b2
+    cases b1 <;> cases b2 <;> decide
   have hshVal : (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = (1#64) <<< (i9.val % 64) := rfl
   rw [hshVal] at hbit
   have hmodLt : i9.val % 64 < 64 := Nat.mod_lt _ (by decide)
@@ -46948,8 +46962,9 @@ private theorem BootstrapCopyInv.push {image : flat.Image} {seenIn seenMid : Sli
       subst d
       exact candNew
     · refine candOld d h (prior.candidate p earlier h d named shown) ?_
-      rintro rfl rfl
-      obtain ⟨decls, slot, rec, hd, hi, hs, hseen⟩ := prior.seenRow p earlier d named
+      intro hdEq hhEq
+      obtain ⟨decls, slot, rec, hd, hi, hs, hseen⟩ := prior.seenRow p earlier h named
+      rw [hhEq, hdEq] at hi
       exact .inl (seenDisp decls slot rec hd hi hs (seenMono _ hseen))
   · intro d cs hget
     rcases repCopies d cs hget with hOld | ⟨rfl, ⟨cs0, hOld0, hsub⟩ | ⟨hne, hnmMem, _⟩⟩
