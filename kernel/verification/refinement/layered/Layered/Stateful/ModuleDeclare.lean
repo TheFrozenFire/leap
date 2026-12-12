@@ -852,7 +852,8 @@ private theorem quotient_type_nonroot_reply_success {blake3 : List UInt8 → Mod
         viewBefore (by rw [counted, (insert_decl_frame installed).1])
         (by rw [counted, (insert_decl_frame installed).1])
         (by rw [counted]; exact namesKept) (by rw [counted]; exact keysKept) vacant
-        (modelRow.mono nextGrow) (noMember before) (entry := entry) rfl (by simp [entry, inactive])
+        (modelRow.mono nextGrow) (fun _ _ _ kind other => (other (noMember before _ _ _ kind)).elim)
+        (entry := entry) rfl (by simp [entry, inactive])
       obtain ⟨nd, no, rd, ro, count, bound⟩ := checkedRep.views.declarationCounts
       have lookupVacant : lookupDeclInMap checked.env.decls row.name = .ok none := by
         rw [checkedRep.packed.envRows.map, vacant]
@@ -927,7 +928,8 @@ private theorem quotient_type_nonroot_reply_success {blake3 : List UInt8 → Mod
         exact (actualFresh.2.1 (List.mem_map.mpr ⟨former, formerMem, formerName.trans (beq_iff_eq.mp same)⟩)).elim
       · rfl
     have owned : entry.owner = some v.module := by simp [entry, view]
-    obtain ⟨afterGrow, route, post⟩ := register_checked_single entry checkedRep inv view modelRow noMember noRec noMask
+    obtain ⟨afterGrow, route, post⟩ := register_checked_single entry checkedRep inv view modelRow
+      (fun _ _ _ _ _ kind other => (other (noMember out _ _ _ kind)).elim) noRec noMask
       rfl rfl owned (SPOnly.refl checked) installed counted screenAt namesEq typesEq register installFactsFull
     refine ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans afterGrow, postQuot, ?_, post⟩
     intro activeView kept display dest namedEq resolved present visible
@@ -1410,7 +1412,8 @@ private theorem mutual_declaration_success {blake3 : List UInt8 → Model.Digest
     have views : RepViews before k' rows :=
       append_inactive_block_views rep.views rep.packed.envRows arenas.keys inv view
         viewsEq rootEq termEq namesEq keysEq rowFresh
-        (rowOrder.imp (fun _ _ den => den.mono growth)) (fun d mem => noMember d mem before)
+        (rowOrder.imp (fun _ _ den => den.mono growth))
+        (fun d mem _ _ _ kind other => (other (noMember d mem before _ _ _ kind)).elim)
         rowLookup (by simp [entry, view]) ⟨next, no, nextCount, viewsEq.symm ▸ ro, length, by omega⟩
     rw [final]
     exact ⟨k', g', d, ⟨decoded, rfl⟩, step, growth, postQuot, (fun active => by simp [idle] at active),
