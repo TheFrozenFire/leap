@@ -305,7 +305,7 @@ theorem termArenaGrowth_backing {t t' : term.Terms} (hg : TermArenaGrowth t t') 
     TermsBackingKept t t' :=
   ⟨by rw [hg.scope.packed.base], by rw [hg.scope.extra.base], by rw [hg.scope.level_args.base],
    by rw [hg.scope.wide_masks.base], by rw [hg.scope.nats.base], by rw [hg.scope.strs.base],
-   by rw [hg.scope.free_bounds.base], by rw [hg.levels.base], hm⟩
+   by rw [hg.scope.freeBounds], by rw [hg.levels.base], hm⟩
 
 /-- `builtins.validate` is a checker run on every verdict. -/
 theorem TermsRun.validate (hArc : ArcGetMutLaw) {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
