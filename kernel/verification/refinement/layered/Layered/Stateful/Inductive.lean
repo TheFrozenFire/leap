@@ -16510,6 +16510,66 @@ private theorem check_block_reply_safe_assembly {reply : env.Environment → Dec
     exact Layered.Sim.ArenasExtend.trans hext arenasExtend_of_packageVerdicts
   · exact return_package_verdicts_rep (oldVerdicts := pv) hrep' hholder hreturn
 
+/-- m3-inductive §2.2 and §2.9: an accepted `check_block` on a safe block runs a route to S7. The route's output
+`cur` carries the stage invariant over the provisional rows, the denotation `rsR` of the final rows, and the safe-row
+references of the final former and constructor types and of the generated recursors' types and rule right-hand
+sides; S7 installs the metadata rows, validates, and returns the checker store's verdicts. -/
+theorem check_block_reply_safe_route {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {b : Model.BlockDecl}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
+    (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
+    (hord : CtorsFamilyMajor inds.val ctors.val)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
+    (hrun : checkBlockReply reply s inds ctors header .Generated = .ok (.Ok (), s')) :
+    ∃ (first : inductive.Ind) (recStage recursive reflexive : Bool) (nested : Usize) (result : U32)
+      (idx : alloc.vec.Vec U32) (generated : alloc.vec.Vec env.Decl) (cur cur' out : parse.Input)
+      (store : nbe.Store) (rsR : List Model.Row),
+      BlockStageInv s k g ctr
+        (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) cur store ∧
+      List.Forall₂ (DenotesRow cur)
+        (blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) rsR ∧
+      (∀ d ∈ blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors), ∀ m, MentionsName cur.t d.ty m →
+        ∃ d', rowsAfter g.rows (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) m = some d' ∧
+          d'.unsafe_ = false ∧ d'.«partial» = false) ∧
+      (∀ d ∈ generated.val, ∀ e ∈ d.ty :: (match d.kind with
+          | .Recursor _ _ _ _ rules _ _ => rules.val.map (·.rhs)
+          | _ => List.nil), ∀ m, MentionsName cur.t e m →
+        ∃ d', rowsAfter g.rows (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) m = some d' ∧
+          d'.unsafe_ = false ∧ d'.«partial» = false) ∧
+      inductive.install_inductive_metadata cur (alloc.vec.Vec.deref inds) recursive reflexive nested result
+        (alloc.vec.Vec.deref idx) = .ok cur' ∧
+      (∃ used', inductive.validate_all cur' used' = .ok (.Ok (), out)) ∧
+      s' = { out with package_verdicts := (store.verdict_known, store.native) } := by
+  classical
+  let sp := Model.spelledNames.filter fun nm => decide (∃ r ∈ Model.logical k.entries, r.name = nm)
+  have hsp : BlockStageSpells k sp :=
+    ⟨fun nm hm => (List.mem_filter.mp hm).1,
+     fun nm hm hr => List.mem_filter.mpr ⟨hm, decide_eq_true hr⟩⟩
+  unfold checkBlockReply at hrun
+  obtain ⟨⟨checks, taken⟩, htake, hrun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrun
+  obtain ⟨⟨result, checked, checks'⟩, hcheck, hrun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrun
+  obtain ⟨returned, hreturn, hrun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hrun
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hrun)
+  obtain ⟨first, recs, input1, input3, input4, input5, used, used', recnames, generated, recursive, reflexive,
+    nested, resLevel, idx, hfirst, hrecs, hclosed, hlit, hreserve, hmeta, hctorp, hnested, hrecn, hcheckrec,
+    hgen, hused, hinstall, hvalid⟩ := check_block_with_store_reply_accepted hcheck
+  obtain ⟨ps, hfront⟩ := block_stage_front hrep hinv htake hwf hhdr hden hidC hord hsafe hfirst hrecs hclosed hlit
+    hreserve hmeta hctorp hnested hrecn hcheckrec
+  obtain ⟨recStage, syn, rs, hmid, -, -, -, -, -, -, hrows, -, -, -, -, -, -, hrefs, hrecRefs, -, -⟩ :=
+    block_route_ok (sp := sp) hfront hrep hinv hsp hreply hgen
+  exact ⟨first, recStage, recursive, reflexive, nested, resLevel, idx, generated, input4, input5, checked, checks', rs,
+    hmid, hrows, hrefs, hrecRefs, hinstall, ⟨used', hvalid⟩, return_package_verdicts_eq hreturn⟩
+
 end BlockAssembly
 
 /-! ### `add_typed`, top down (`stateful-layer-m3-inductive.md` §1.1, §1.6, §2, paper-repin) -/
