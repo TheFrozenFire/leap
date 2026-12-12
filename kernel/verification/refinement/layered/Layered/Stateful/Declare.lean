@@ -259,8 +259,8 @@ theorem valid_name_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {n
   valid_name_denotes_of_keys hp.keys hcall
 
 /-- `declaration.Input.valid_expr` succeeds only on handles denoting a term in `s.t`. -/
-theorem valid_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {e : U32}
-    (hp : RepPhysFailed s rows)
+theorem valid_expr_denotes_of_arenas {s : parse.Input} {e : U32}
+    (hp : DenotationArenasOK s)
     (hcall : declaration.Input.valid_expr s e = .ok (.Ok ())) :
     ∃ tm, DenotesTerm s e tm := by
   unfold declaration.Input.valid_expr at hcall
@@ -283,8 +283,14 @@ theorem valid_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {e
       have hcell : Leap.EndStatement.arenaCell s.t.scope.packed e.val = some pn := by
         rw [← arenaCell_of_try_get hp0]
         simp [U32.cast_Usize_val_eq]
-      exact denotesTerm_total_of_wf hp
+      exact denotesTerm_total_of_arenas hp
         (lt_arenaLen_of_cell hp.terms.store.terms.store.packed hcell)
+
+theorem valid_expr_denotes {s : parse.Input} {rows : U32 → Option env.Decl} {e : U32}
+    (hp : RepPhysFailed s rows)
+    (hcall : declaration.Input.valid_expr s e = .ok (.Ok ())) :
+    ∃ tm, DenotesTerm s e tm :=
+  valid_expr_denotes_of_arenas hp.denotationArenas hcall
 
 /-- A list each of whose members has a `P`-related witness has a `Forall₂`-related list. -/
 private theorem exists_forall₂ {α β : Type} {P : α → β → Prop} :
@@ -1717,7 +1723,7 @@ private theorem install_keeps_jobs {s s' : parse.Input} {k : Model.K} {g : RepGh
       { g with rows := Function.update g.rows d.name (some d) } :=
   insert_decl_keeps_jobs_of_rows phys.core.envRows jobs ready admissible grow call
 
-private def immediateRow (d : env.Decl) (val : Option U32) (isThm : Bool) : env.Decl :=
+def immediateRow (d : env.Decl) (val : Option U32) (isThm : Bool) : env.Decl :=
   { d with identity :=
     match d.kind, val with
     | .Opaque, some v => some (alloc.sync.Arc.new (.Body v isThm))
@@ -2217,7 +2223,7 @@ private theorem install_checked_single {s s' : parse.Input} {k : Model.K} {g : R
     noBlock admissible
     denotes one done identity hdc'
 
-private theorem immediate_install_model {s : parse.Input} {raw : env.Decl} {value : Option U32}
+theorem immediate_install_model {s : parse.Input} {raw : env.Decl} {value : Option U32}
     {isThm : Bool} {d : Model.Decl} (keys : NameKeysOK s.env)
     (den : DenotesInstallInput s raw value isThm d) (immediate : Model.Immediate d) :
     raw.identity = none ∧ (raw.unsafe_ = true ∨ raw.«partial» = true) ∧ isThm = false ∧
@@ -2314,16 +2320,16 @@ private theorem immediate_install_model {s : parse.Input} {raw : env.Decl} {valu
   | «theorem» _ _ => exact immediate.elim
   | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact den.elim
 
-private theorem plain_row_admissible {s : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl} {row : Model.Row}
-    (phys : RepPhysFailed s rows) (den : DenotesRow s d row) (ordinary : plainKind d.kind)
+theorem plain_row_admissible_of_arenas {s : parse.Input} {d : env.Decl} {row : Model.Row}
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t) (den : DenotesRow s d row) (ordinary : plainKind d.kind)
     (typeClosed : TermClosed s.t d.ty)
     (valueClosed : ∀ v hints, d.kind = .Definition v hints → TermClosed s.t v)
     (safe : ∀ text, arenaCell s.env.names d.name.val = some text → text ∈ reservedTexts →
       d.unsafe_ = false ∧ d.«partial» = false) :
     DeclNamesIn (arenaLen s.env.names) d ∧ DeclHandlesIn s.t d ∧ RowOK s.t s.env d := by
   have nameBound {n : U32} {nm : Model.Name} (atName : DenotesName s n nm) : n.val < arenaLen s.env.names := by
-    rw [phys.keys.tables.2.2.1]
-    cases atName <;> exact phys.keys.tables.2.1.some_lt ‹_›
+    rw [keys.tables.2.2.1]
+    cases atName <;> exact keys.tables.2.1.some_lt ‹_›
   have bounds {ps : List U32} {ns : List Model.Name} (read : List.Forall₂ (DenotesName s) ps ns) :
       ∀ p ∈ ps, p.val < arenaLen s.env.names := by
     induction read with
@@ -2335,7 +2341,7 @@ private theorem plain_row_admissible {s : parse.Input} {rows : U32 → Option en
       · exact ih p old
   have params := bounds den.params
   have bound {v : U32} (closed : TermClosed s.t v) : v.val < termLen s.t.scope :=
-    closed.lt (TermArenasExtend.refl _) phys.terms.store.terms.store
+    closed.lt (TermArenasExtend.refl _) terms.store.terms.store
   refine ⟨⟨nameBound den.name, params, ?_⟩, ⟨bound typeClosed, ?_⟩,
     typeClosed, valueClosed, ?_, ?_, ?_, safe, nameBound den.name, ?_⟩
   · cases kind : d.kind <;> simp [kind, plainKind] at ordinary ⊢
@@ -2343,6 +2349,15 @@ private theorem plain_row_admissible {s : parse.Input} {rows : U32 → Option en
     exact bound (valueClosed _ _ kind)
   all_goals
     cases kind : d.kind <;> simp [kind, plainKind] at ordinary ⊢
+
+private theorem plain_row_admissible {s : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl} {row : Model.Row}
+    (phys : RepPhysFailed s rows) (den : DenotesRow s d row) (ordinary : plainKind d.kind)
+    (typeClosed : TermClosed s.t d.ty)
+    (valueClosed : ∀ v hints, d.kind = .Definition v hints → TermClosed s.t v)
+    (safe : ∀ text, arenaCell s.env.names d.name.val = some text → text ∈ reservedTexts →
+      d.unsafe_ = false ∧ d.«partial» = false) :
+    DeclNamesIn (arenaLen s.env.names) d ∧ DeclHandlesIn s.t d ∧ RowOK s.t s.env d :=
+  plain_row_admissible_of_arenas phys.keys phys.terms den ordinary typeClosed valueClosed safe
 
 /-- Fingerprinting preserves the representation while updating its fingerprint cache. -/
 theorem fingerprint_of_rep {a b : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}

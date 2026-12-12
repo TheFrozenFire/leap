@@ -14703,124 +14703,107 @@ private theorem validate_signature_flagged_terms {t out : term.Terms}
   · exact same
   · exact (distinct (Result.ok_injective (markCall.symm.trans baseCall))).elim
 
-/-- Unsafe axiom installation writes the exact row on success and at most the string-package flag on refusal. -/
-private theorem unsafe_axiom_install_outcome {s out : parse.Input} {row : env.Decl}
-    (flagged : row.unsafe_ = true) (axiomKind : row.kind = .Axiom)
-    {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (call : parse.Input.install s row none false false = .ok (verdict, out)) :
-    match verdict with
-    | .Err _ => SPOnly out s
-    | .Ok () =>
-      parse.Input.check_closed s row.name row.ty = .ok (.Ok ()) ∧
-        ∃ checked inserted : parse.Input,
-          parse.Input.check_uninterpreted_expr s row.ty (alloc.vec.Vec.deref row.params)
-            (Array.to_slice (Std.Array.empty (U32 × Usize))) false = .ok (.Ok (), checked) ∧
-          (∃ ctx, builtins.validate checked.t checked.env ctx row = .ok (.Ok (), checked.t)) ∧
-          parse.Input.insert_decl checked row = .ok (.Ok (), inserted) ∧
-          out = { inserted with count := out.count } := by
+/-- A flagged install can only change the string-package flag before refusing a row. -/
+private theorem flagged_install_refusal {s out : parse.Input} {raw : env.Decl} {val : Option U32}
+    {isThm : Bool} {err : error_ast.Error error.Diagnostic}
+    (flagged : raw.unsafe_ = true ∨ raw.«partial» = true)
+    (call : parse.Input.install s raw val isThm false = .ok (.Err err, out)) :
+    SPOnly out s := by
+  have walk {a b : parse.Input} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
+      {rejects : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+      (call : parse.Input.check_uninterpreted_expr a e params scope rejects = .ok (r, b)) :
+      SPOnly a s → SPOnly b s := by
+    rintro ⟨_, aShape⟩
+    obtain ⟨sp, bShape⟩ := check_uninterpreted_expr_sp call
+    exact ⟨sp, by rw [bShape, aShape]⟩
+  have validate {a : parse.Input} {t : term.Terms} {ctx : synthetic.Context} {row : env.Decl}
+      {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+      (call : parse.validate_signature a.t a.env ctx row = .ok (r, t))
+      (sameFlags : row.unsafe_ = raw.unsafe_ ∧ row.«partial» = raw.«partial») :
+      SPOnly a s → SPOnly { a with t } s := by
+    have rowFlag : row.unsafe_ = true ∨ row.«partial» = true := by
+      rwa [sameFlags.1, sameFlags.2]
+    rw [validate_signature_flagged_terms rowFlag call]
+    exact id
+  have refused {a b : parse.Input} {row : env.Decl} {e : error_ast.Error error.Diagnostic}
+      (call : parse.Input.insert_decl a row = .ok (.Err e, b)) :
+      SPOnly a s → SPOnly b s :=
+    fun h => (insert_decl_refused call).symm ▸ h
+  have flag : (if raw.unsafe_ = true then .ok true else .ok raw.«partial» : Result Bool) = .ok true := by
+    rcases flagged with h | h <;> simp [h]
   unfold parse.Input.install at call
-  obtain ⟨screen, _, call⟩ := bind_eq_ok call
-  cases screen with
-  | Err _ =>
-    cases Result.ok_injective call
-    exact SPOnly.refl _
-  | Ok _ =>
-    obtain ⟨nested, _, call⟩ := bind_eq_ok call
-    cases nested with
-    | true =>
-      simp only [↓reduceIte, lift, bind_ok] at call
-      unwind call
+  rw [flag] at call
+  simp only [lift, bind_ok, Bool.false_eq_true, ↓reduceIte] at call
+  unwind call
+  all_goals
+    first
+    | (have e := (Prod.mk.inj (Result.ok_injective call)).1
+       change core.result.Result.Ok () = core.result.Result.Err err at e
+       cases e)
+    | (have eq := (Prod.mk.inj (Result.ok_injective call)).2
+       subst out
+       repeat first
+         | exact SPOnly.refl _
+         | (apply walk; assumption)
+         | (apply refused; assumption)
+         | (apply validate; assumption)
+         | exact ⟨rfl, rfl⟩)
+
+private def FlaggedSingle : declaration.Declaration → Prop
+  | .Axiom _ true | .Definition _ _ _ .Unsafe | .Definition _ _ _ .Partial | .Opaque _ _ true => True
+  | _ => False
+
+private theorem flagged_declaration_inner_refusal {reply : env.Environment → DeclMapReply}
+    {s out : parse.Input} {raw : declaration.Declaration} {err : error_ast.Error error.Diagnostic}
+    (arenas : DenotationArenasOK s) (flagged : FlaggedSingle raw)
+    (fresh : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false))
+    (call : declareInnerReply reply s raw = .ok (.Err err, out)) :
+    SPOnly out s := by
+  have lowerRefusal {sig : declaration.Signature} {kind : env.Kind} {u p : Bool}
+      {value : Option U32} (flags : u = true ∨ p = true)
+      (call : (do
+        let r ← sig.into_decl s kind u p
+        match r with
+        | .Ok d => parse.Input.declaration s d value false
+        | .Err e => .ok (.Err e, s)) = .ok (.Err err, out)) : SPOnly out s := by
+    obtain ⟨lowered, lower, call⟩ := bind_eq_ok call
+    cases lowered with
+    | Err _ =>
       cases Result.ok_injective call
       exact SPOnly.refl _
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at call
-      obtain ⟨occupied, _, call⟩ := bind_eq_ok call
-      cases occupied with
-      | true =>
-        simp only [↓reduceIte, lift, bind_ok] at call
-        unwind call
-        cases Result.ok_injective call
-        exact SPOnly.refl _
-      | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte] at call
-        obtain ⟨closed, closedRun, call⟩ := bind_eq_ok call
-        cases closed with
-        | Err _ =>
-          cases Result.ok_injective call
-          exact SPOnly.refl _
-        | Ok u =>
-          cases u
-          simp only [flagged, lift, bind_ok, ↓reduceIte, axiomKind] at call
-          obtain ⟨scopedPack, scopeCheck, call⟩ := bind_eq_ok call
-          obtain ⟨⟨scopedVerdict, checked⟩, scopedRun, scopeCheck⟩ := bind_eq_ok scopeCheck
-          obtain ⟨mapped, mappedRun, scopeCheck⟩ := bind_eq_ok scopeCheck
-          cases mapped with
-          | Err _ =>
-            cases Result.ok_injective scopeCheck
-            cases Result.ok_injective call
-            exact check_uninterpreted_expr_sp scopedRun
-          | Ok u =>
-            cases u
-            cases Result.ok_injective scopeCheck
-            have scopedOK := map_err_ok_inv mappedRun
-            obtain ⟨opaqueFlag, isOpaque, call⟩ := bind_eq_ok call
-            have noOpaque : opaqueFlag = false := (Result.ok_injective isOpaque).symm
-            subst opaqueFlag
-            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at call
-            obtain ⟨capture, _, call⟩ := bind_eq_ok call
-            obtain ⟨⟨validated, terms⟩, validation, call⟩ := bind_eq_ok call
-            have rowShape :
-                { row with kind := .Axiom, unsafe_ := true, identity := row.identity } = row := by
-              cases row
-              simp_all
-            rw [rowShape] at validation call
-            have termsKept := validate_signature_flagged_terms (.inl flagged) validation
-            subst terms
-            cases validated with
-            | Err _ =>
-              cases Result.ok_injective call
-              exact check_uninterpreted_expr_sp scopedRun
-            | Ok u =>
-              cases u
-              obtain ⟨_, validatedTerms, _, _, builtinsCall, _, _⟩ := validate_signature_calls validation
-              have validated := (builtins_validate_flagged_terms (.inl flagged) builtinsCall).1
-              have admissible : ∃ ctx, builtins.validate checked.t checked.env ctx row =
-                  .ok (.Ok (), checked.t) :=
-                ⟨capture.deref, validated ▸ builtinsCall⟩
-              obtain ⟨⟨verdict, inserted⟩, insert, call⟩ := bind_eq_ok call
-              cases verdict with
-              | Err _ =>
-                cases Result.ok_injective call
-                exact (insert_decl_refused insert).symm ▸ check_uninterpreted_expr_sp scopedRun
-              | Ok u =>
-                cases u
-                cases Result.ok_injective call
-                exact ⟨closedRun, checked, inserted, scopedOK ▸ scopedRun, admissible, insert, rfl⟩
-
-private theorem unsafe_axiom_inner_refusal {reply : env.Environment → DeclMapReply}
-    {s out : parse.Input} {raw : declaration.Signature} {err : error_ast.Error error.Diagnostic}
-    (arenas : DenotationArenasOK s)
-    (fresh : declaration.identical.Input.identical_redeclaration s (.Axiom raw true) = .ok (.Ok false))
-    (call : declareInnerReply reply s (.Axiom raw true) = .ok (.Err err, out)) :
-    SPOnly out s := by
+    | Ok d =>
+      obtain ⟨_, _, _, _, _, unsafeFlag, partialFlag, _⟩ :=
+        into_decl_denotes_of_arenas arenas lower
+      exact flagged_install_refusal (by rwa [unsafeFlag, partialFlag]) call
   unfold declareInnerReply at call
   simp only [fresh, bind_ok, Bool.false_eq_true, ↓reduceIte] at call
-  obtain ⟨lowered, lower, call⟩ := bind_eq_ok call
-  cases lowered with
-  | Err _ =>
-    cases Result.ok_injective call
-    exact SPOnly.refl _
-  | Ok d =>
-    obtain ⟨_, _, _, _, kind, unsafeFlag, _, _⟩ := into_decl_denotes_of_arenas arenas lower
-    exact unsafe_axiom_install_outcome unsafeFlag kind call
+  cases raw
+  case' Axiom sig unsafeFlag => cases unsafeFlag
+  case' Definition sig value hints safety => cases safety
+  case' Opaque sig value unsafeFlag => cases unsafeFlag
+  all_goals (simp only [FlaggedSingle] at flagged) <;> (dsimp only at call)
+  case' Axiom.true => exact lowerRefusal (.inl rfl) call
+  all_goals
+    obtain ⟨valid, _, call⟩ := bind_eq_ok call
+    cases valid with
+    | Err _ =>
+      cases Result.ok_injective call
+      exact SPOnly.refl _
+    | Ok u =>
+      cases u
+      dsimp only at call
+      try simp only [bind_ok] at call
+      first
+      | exact lowerRefusal (.inl rfl) call
+      | exact lowerRefusal (.inr rfl) call
 
-private theorem unsafe_axiom_reply_refusal {blake3 : List UInt8 → Model.Digest}
+private theorem flagged_declaration_reply_refusal {blake3 : List UInt8 → Model.Digest}
     {reply : env.Environment → DeclMapReply} {s out : parse.Input}
-    {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Signature}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
     {err : error_ast.Error error.Diagnostic}
-    (rep : RepM s k g ctr)
-    (fresh : declaration.identical.Input.identical_redeclaration s (.Axiom raw true) = .ok (.Ok false))
-    (call : declareReply reply s (.Axiom raw true) = .ok (.Err err, out)) :
+    (rep : RepM s k g ctr) (flagged : FlaggedSingle raw)
+    (fresh : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false))
+    (call : declareReply reply s raw = .ok (.Err err, out)) :
     ∃ k' g', ArenasExtend s out ∧
       (∃ d, Model.KM.Step blake3 k (.session (.declare d)) .err k') ∧
       (k'.failed = false → k' = k ∧ RepM out k' g' ctr) ∧
@@ -14835,8 +14818,8 @@ private theorem unsafe_axiom_reply_refusal {blake3 : List UInt8 → Model.Digest
   have unchanged : SPOnly body.2.2.1 s := by
     rcases declare_and_then_reply_cases dispatched with ⟨_, _, kept⟩ | inner
     · exact kept.symm ▸ SPOnly.refl _
-    · exact unsafe_axiom_inner_refusal
-        ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩ fresh inner
+    · exact flagged_declaration_inner_refusal
+        ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩ flagged fresh inner
   obtain ⟨sp, shape⟩ := unchanged
   have outShape : out = { s with transaction_failed := true, string_package := sp } := by
     rw [returned, publishEq, shape]
@@ -14853,68 +14836,6 @@ section
 open Aeneas.Std.Result KernelModel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical
-
-private theorem unsafe_axiom_fresh_names {s : parse.Input} {raw : declaration.Signature}
-    {names types : alloc.vec.Vec U32}
-    (fresh : declaration.identical.Input.identical_redeclaration s (.Axiom raw true) = .ok (.Ok false))
-    (named : declaration.Declaration.names (.Axiom raw true) = .ok (names, types)) :
-    names.val = [raw.name] ∧ Leap.EndStatement.lookupDeclInMap s.env.decls raw.name = .ok none := by
-  unfold declaration.Declaration.names at named
-  obtain ⟨ns, pushed, named⟩ := bind_eq_ok named
-  have keysEq := congrArg (fun p : alloc.vec.Vec U32 × alloc.vec.Vec U32 => p.1.val)
-    (Result.ok_injective named)
-  refine ⟨?_, ?_⟩
-  · rw [← keysEq, Layered.Check.vec_push_val pushed]
-    rfl
-  rw [declaration.identical.Input.identical_redeclaration.eq_def] at fresh
-  dsimp only at fresh
-  simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at fresh
-  obtain ⟨value, read, fresh⟩ := bind_eq_ok fresh
-  change Leap.EndStatement.lookupDeclInMap _ _ = Result.ok _ at read
-  cases value
-  · exact read
-  · unwind fresh
-    all_goals cases Result.ok_injective fresh
-
-private theorem unsafe_axiom_reply_checked {reply : env.Environment → DeclMapReply}
-    {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Signature}
-    (rep : RepM s k g ctr)
-    (fresh : declaration.identical.Input.identical_redeclaration s (.Axiom raw true) = .ok (.Ok false))
-    (call : declareReply reply s (.Axiom raw true) = .ok (.Ok (), out)) :
-    ∃ (checked : parse.Input) (names types : alloc.vec.Vec U32),
-      (k.isRoot = true → k.view.isSome) ∧ names.val = [raw.name] ∧
-      declaration.Declaration.names (.Axiom raw true) = .ok (names, types) ∧
-      parse.views.Input.screen_copy_names s (alloc.vec.Vec.deref names) = .ok (.Ok ()) ∧
-      declareInnerReply reply s (.Axiom raw true) = .ok (.Ok (), checked) ∧
-      (if checked.views.current.isSome then
-        parse.views.Input.register_installed checked (alloc.vec.Vec.deref names)
-          (alloc.vec.Vec.deref types) = .ok out
-      else out = checked) := by
-  rcases declareReplyStages call with ⟨_, impossible, _⟩ | ⟨names, types, flag, screen, verdict, body,
-    published, named, vacancy, rootActive, screened, dispatched, registered, finish⟩
-  · cases impossible
-  obtain ⟨verdictEq, returned⟩ := transaction_result_eq finish
-  subst verdict
-  rcases declare_and_then_reply_cases dispatched with ⟨_, impossible, _⟩ | inner
-  · cases impossible
-  have screenOK : screen = .Ok () := by
-    cases screen with
-    | Ok value => cases value; rfl
-    | Err error =>
-      simp only [declareAndThenReply, bind_ok] at dispatched
-      cases (Prod.mk.inj (Result.ok_injective dispatched)).1
-  have ⟨list, absent⟩ := unsafe_axiom_fresh_names fresh named
-  have flagTrue := vacancy.mpr (by simp [list, absent])
-  refine ⟨body.2.2.1, names, types, ?_, list, named, by simpa only [screenOK] using screened, inner, ?_⟩
-  · intro root
-    have current := rootActive (rep.views.rootEq.trans root)
-    cases view : k.view with
-    | some _ => rfl
-    | none =>
-      rw [rep.views.viewMatch.1.mpr view] at current
-      cases current
-  · change out = published at returned
-    simpa only [declareSucceeded, flagTrue, Bool.true_eq, true_and, returned] using registered
 
 private theorem finiteMap_put_absent_length {K V : Type} {m : FiniteMap K V} {key : K} (value : V)
     (absent : m.lookup key = none) :
@@ -15243,53 +15164,10 @@ private theorem RepViews.visibleModelRow {s : parse.Input} {k : Model.KM}
     split <;> rfl
   exact List.mem_map.mpr ⟨underlying, inModel, preserved.symm.trans same⟩
 
-private theorem unsafe_axiom_model_step {blake3 : List UInt8 → Model.Digest}
-    {s checked : parse.Input} {env' : env.Environment} {k : Model.KM} {g : RepGhost}
-    {ctr : Nat} {raw : env.Decl} {sig : Model.Signature}
-    (rep : RepM s k g ctr) (inv : Model.KM.Inv k)
-    (rootView : k.isRoot = true → k.view.isSome)
-    (denotes : DenotesSig s raw sig) (distinct : raw.params.val.Nodup)
-    (checkedType : parse.Input.check_uninterpreted_expr s raw.ty (alloc.vec.Vec.deref raw.params)
-      (Array.to_slice (Std.Array.empty (U32 × Usize))) false = .ok (.Ok (), checked))
-    (installed : env.Environment.insert s.env raw = .ok (.Ok (), env'))
-    (reserved : Model.ReservedOK (Model.allRows k.toK.entries) ⟨sig.name, sig.params, sig.type, .axiom, true, false⟩) :
-    Model.KM.Step blake3 k (.session (.declare (.axiom sig true))) .ok
-      { k with entries := k.entries ++
-        [⟨⟨.axiom sig true, [⟨sig.name, sig.params, sig.type, .axiom, true, false⟩], true, []⟩,
-          k.view.map (·.module), false⟩] } := by
-  let row : Model.Row := ⟨sig.name, sig.params, sig.type, .axiom, true, false⟩
-  have refs : ∀ nm ∈ sig.type.mentions,
-      nm ∈ (Model.allRows k.toK.entries).map (·.name) ∧ Model.Visible k nm := by
-    intro nm member
-    obtain ⟨key, read, reach⟩ := denotes_mentions_reach denotes.2.2 member
-    have parts := uninterp_ok rep.packed.keys.keys.tables rep.packed.terms.phys.store.terms.store
-      rep.caches.literals.cached checkedType
-    rcases parts.2.2.1 key reach with declared | ⟨param, chosen, _⟩
-    · exact rep.views.visibleModelRow rep.packed.envRows read declared
-    · simp [Array.to_slice, Std.Array.empty] at chosen
-  have keyDistinct : Relator.BiUnique (DenotesName s) :=
-    ⟨fun _ _ _ a b => DenotesName.inj rep.packed.keys.keys a b, fun _ _ _ a b => a.functional b⟩
-  have paramDistinct := (List.rel_nodup keyDistinct denotes.2.1).mp distinct
-  have fresh := install_fresh_name_repM rep.views rep.packed.keys.keys rep.packed.envRows inv
-    denotes.1 (s' := { s with env := env' }) installed
-  refine Model.KM.Step.declareNow (k := k) (d := .axiom sig true) (sp := []) (rs := List.singleton row)
-    rep.notFailed.2 trivial
-    (show Model.RowsOf k.toK.entries (.axiom sig true) (List.singleton row) from
-      ⟨.inl rfl, paramDistinct, fresh, reserved, rfl⟩)
-    (fun _ _ _ _ _ => ⟨⟨⟩⟩) (fun _ _ h => nomatch h) ?_
-  refine ⟨rootView, by simp, ?_, ?_⟩
-  · intro nm member
-    apply Or.inl
-    apply refs
-    change nm ∈ sig.type.mentions ++ (row.refs ++ []) at member
-    have rowRefs : row.refs = sig.type.mentions := by simp [row, Model.Row.refs, Model.Kind.refs]
-    simpa only [List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_append,
-      rowRefs, or_self] using member
-  · intro r found qk family eqName shape _
-    have same : r = row := List.mem_singleton.mp found
-    subst r
-    cases shape
-
+private theorem plainKind_not_quotient {s : parse.Input} {kind : env.Kind}
+    {q : Model.QuotKind} {fam eq : Model.Name}
+    (plain : plainKind kind) (denoted : DenotesKind s kind (.quotient q fam eq)) : False := by
+  cases kind <;> simp [plainKind, DenotesKind] at plain denoted
 
 private theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} {raw : env.Decl} {row : Model.Row} {entry : Model.MEntry}
@@ -15297,7 +15175,7 @@ private theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     (inactive : k.view = none)
     (kept : out.views = s.views) (root : out.root = s.root)
     (terms : out.t = s.t) (names : out.env.names = s.env.names) (keys : out.env.name_keys = s.env.name_keys)
-    (fresh : rows raw.name = none) (denotes : DenotesRow out raw row) (kind : raw.kind = .Axiom)
+    (fresh : rows raw.name = none) (denotes : DenotesRow out raw row) (ordinaryKind : plainKind raw.kind)
     (single : entry.rows = [row]) (unowned : entry.owner = none)
     (counts : ∃ nd no,
       Layered.Session.mapLen out.env.decls = .ok nd ∧
@@ -15445,8 +15323,8 @@ private theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
   · intro h d r q fam eq atRow den someQuot other
     rcases fromOld atRow with ⟨rfl, rfl⟩ | old
     · have x := den.kind
-      rw [kind, someQuot] at x
-      exact x.elim
+      rw [someQuot] at x
+      exact (plainKind_not_quotient ordinaryKind x).elim
     · simpa only [kept, denName] using prior.quotientDisplay h d r q fam eq old (den.mono back) someQuot other
   · intro r mem
     rw [effective] at mem
@@ -15617,226 +15495,6 @@ private theorem effectiveRows_room_at_fresh_key {s : parse.Input} {k : Model.KM}
     List.length_cons] at lengths
   simpa only [used, names, List.length_map] using
     (Nat.lt_of_lt_of_le (Nat.lt_of_succ_le lengths) rep.packed.bounded.names)
-
-private theorem unsafe_axiom_install_frame {blake3 : List UInt8 → Model.Digest}
-    {s checked inserted out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {d : env.Decl} {sig : Model.Signature}
-    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (route : SpellingRouteTotal s) (quot : QuotEqNameM6 k)
-    (rootView : k.isRoot = true → k.view.isSome)
-    (signature : DenotesSig s d sig) (distinct : d.params.val.Nodup)
-    (kind : d.kind = .Axiom) (unsafeFlag : d.unsafe_ = true) (partialFlag : d.«partial» = false)
-    (noId : d.identity = none)
-    (closedCheck : parse.Input.check_closed s d.name d.ty = .ok (.Ok ()))
-    (scopeCheck : parse.Input.check_uninterpreted_expr s d.ty (alloc.vec.Vec.deref d.params)
-      (Array.to_slice (Std.Array.empty (U32 × Usize))) false = .ok (.Ok (), checked))
-    (validated : ∃ context, builtins.validate checked.t checked.env context d = .ok (.Ok (), checked.t))
-    (put : parse.Input.insert_decl checked d = .ok (.Ok (), inserted))
-    (outShape : out = { inserted with count := out.count }) :
-    let row : Model.Row := ⟨sig.name, sig.params, sig.type, .axiom, true, false⟩
-    let entry : Model.MEntry := ⟨⟨.axiom sig true, [row], true, []⟩, k.view.map (·.module), false⟩
-    let k' : Model.KM := { k with entries := k.entries ++ [entry] }
-    let g' : RepGhost := { g with rows := Function.update g.rows d.name (some d) }
-    Model.KM.Step blake3 k (.session (.declare (.axiom sig true))) .ok k' ∧
-    ArenasExtend s out ∧ QuotEqNameM6 k' ∧ DenotesRow out d row ∧
-    out.transaction_failed = false ∧ RepPacked out g'.rows ∧ PartialShape out.env ∧
-    EnvOK out.t out.env synthetic.Context.LIVE g'.rows ∧
-    RepMarksM out k' g' ctr ∧ RepCaches out g' ∧ RepJobs out k'.toK g' ∧
-    DeclIdentityOK out k'.toK.entries g'.rows := by
-  let row : Model.Row := ⟨sig.name, sig.params, sig.type, .axiom, true, false⟩
-  let entry : Model.MEntry := ⟨⟨.axiom sig true, [row], true, []⟩, k.view.map (·.module), false⟩
-  let k' : Model.KM := { k with entries := k.entries ++ [entry] }
-  let g' : RepGhost := { g with rows := Function.update g.rows d.name (some d) }
-  have scopeFacts := uninterp_ok rep.packed.keys.keys.tables rep.packed.terms.phys.store.terms.store
-    rep.caches.literals.cached scopeCheck
-  obtain ⟨stringFlag, checkedShape⟩ := scopeFacts.1
-  have ct : checked.t = s.t := congrArg (·.t) checkedShape
-  have ce : checked.env = s.env := congrArg (·.env) checkedShape
-  have envInsert : s.env.insert d = .ok (.Ok (), inserted.env) := by
-    simpa only [ce] using insert_decl_env put
-  obtain ⟨context, validated⟩ := validated
-  have validatedAt : builtins.validate s.t s.env context d = .ok (.Ok (), s.t) := by
-    simpa only [ct, ce] using validated
-  have closed := check_closed_ok rep.packed.terms.phys.store closedCheck
-  have bounded : d.ty.val < termLen s.t.scope :=
-    closed.lt (TermArenasExtend.refl _) rep.packed.terms.phys.store.terms.store
-  have nameBound {key nm} (den : DenotesName s key nm) : key.val < arenaLen s.env.names := by
-    rw [rep.packed.keys.keys.tables.2.2.1]
-    cases den <;> exact rep.packed.keys.keys.tables.2.1.some_lt ‹_›
-  have named := nameBound signature.1
-  have params : ∀ p ∈ d.params.val, p.val < arenaLen s.env.names := by
-    intro p member
-    obtain ⟨nm, den⟩ := Layered.Check.forall₂_mem_left signature.2.1 member
-    exact nameBound den
-  have safe : ∀ text, arenaCell s.env.names d.name.val = some text → text ∈ reservedTexts →
-      d.unsafe_ = false ∧ d.«partial» = false := by
-    intro text atName reserved
-    obtain ⟨seen, atSeen, noneShape⟩ := (builtins_validate_flagged_terms (.inl unsafeFlag) validatedAt).2 rfl
-    cases Option.some.inj (atSeen.symm.trans atName)
-    obtain ⟨_, shape⟩ := reserved_shape_reserved reserved
-    cases Result.ok_injective (noneShape.symm.trans shape)
-  have rowOK : RowOK s.t s.env d := by
-    refine ⟨closed, ?_, ?_, ?_, ?_, safe, named, ?_⟩ <;> simp [kind]
-  have rowPacked : PackedDeclOK checked d := by
-    refine ⟨⟨by rwa [ce], fun p mem => by rw [ce]; exact params p mem, ?_⟩,
-      ⟨by rwa [ct], ?_⟩, ?_⟩
-    all_goals simp [kind]
-  have packedChecked : RepPacked checked g.rows := by
-    rw [checkedShape]
-    refine { rep.packed with bounded := { rep.packed.bounded with }, baseCoherence := ?_ }
-    obtain ⟨img, paired, base⟩ := rep.packed.baseCoherence
-    refine ⟨img, paired, fun image equal => ?_⟩
-    obtain ⟨witness⟩ := base image equal
-    exact ⟨{ witness with }⟩
-  obtain ⟨_, packed⟩ := insertDeclPacked packedChecked rowPacked put
-  obtain ⟨vacant, table, names, nameMap, keys, _⟩ := env_insert_rows rep.packed.envRows envInsert
-  have insertShape := (insert_decl_frame put).1
-  have termsInserted : inserted.t = s.t := by rw [insertShape]; exact ct
-  have terms : out.t = s.t := by rw [outShape]; exact termsInserted
-  have env : out.env = inserted.env := congrArg (·.env) outShape
-  have keep : ArenasExtend s out :=
-    ⟨by rw [terms]; exact Layered.Check.TermsPrefix.refl _,
-      ⟨by rw [env, names], by rw [env, keys]⟩,
-      by rw [terms]; exact TermArenasExtend.refl _, by rw [terms]; exact ArenaExtends.refl _,
-      by rw [env, names]; exact ArenaExtends.refl _, by rw [env, keys]; exact ArenaExtends.refl _⟩
-  have updatedPacked : RepPacked out g'.rows := by
-    rw [outShape]
-    refine { packed with bounded := { packed.bounded with }, baseCoherence := ?_ }
-    obtain ⟨img, paired, base⟩ := packed.baseCoherence
-    refine ⟨img, paired, fun image equal => ?_⟩
-    obtain ⟨witness⟩ := base image equal
-    exact ⟨{ witness with }⟩
-  have decls : DeclsClosed s.t inserted.env := by
-    have rootEq : ∀ root ∈ declRoots d, root = d.ty := by simp [declRoots, kind]
-    refine rep.caches.declsClosed.insert_row rep.packed.envRows table vacant nameMap keys
-      (by simp [kind, plainKind]) (by simp [kind, declMeta]) ?_ ?_
-    · intro root member n reaches
-      have known := scopeFacts.2.2.1 n (rootEq root member ▸ reaches)
-      rcases known with earlier | ⟨p, inScope, _⟩
-      · exact .inl (declared_rows rep.packed.envRows earlier)
-      · simp [Array.to_slice, Std.Array.empty] at inScope
-    · intro root member nm literal
-      exact scopeFacts.2.2.2 nm (rootEq root member ▸ literal)
-  have reserved := flagged_model_reserved (before := Model.allRows k.toK.entries)
-    rep.packed.keys.keys.tables (show DenotesName s d.name row.name from signature.1)
-    (.inl unsafeFlag) validatedAt
-  have step : Model.KM.Step blake3 k (.session (.declare (.axiom sig true))) .ok k' := by
-    simpa only [k', entry, row] using
-      unsafe_axiom_model_step (blake3 := blake3) rep inv rootView signature distinct scopeCheck envInsert reserved
-  have den : DenotesRow out d row :=
-    (show DenotesRow s d row from
-      ⟨signature.1, signature.2.1, signature.2.2, by simp [DenotesKind, kind, row], unsafeFlag, partialFlag⟩).mono keep
-  have liveIns : EnvOK inserted.t inserted.env synthetic.Context.LIVE g'.rows := by
-    rw [termsInserted]
-    exact rep.live.insert envInsert rowOK
-  have fields : RepFieldsEq s checked := by
-    rw [checkedShape]
-    constructor <;> rfl
-  have checkedRepStep : RepStep s checked := by
-    refine ⟨fields, fun _ prior => ⟨?_, ?_⟩⟩
-    · rw [ce]
-      exact scopeFacts.2.1
-    · rw [checkedShape]
-      exact prior.memo
-  have counted : RepFieldsEq inserted out := outShape.symm ▸ RepFieldsEq.of_count out.count
-  have insertGrow : ArenasExtend checked inserted := by
-    have checkedBack : ArenasExtend checked s := by rw [checkedShape]; exact ArenasExtend.refl s
-    have countedBack : ArenasExtend out inserted := by rw [outShape]; exact ArenasExtend.refl inserted
-    exact checkedBack.trans (keep.trans countedBack)
-  have checkedRoute : SpellingRouteTotal checked :=
-    route.of_frame (congrArg (·.views) checkedShape) (fun _ _ => by rw [ce])
-  have namesTotal : NameMapTotal checked.env :=
-    ce.symm ▸ (fun text => rep.packed.nameMapFlat.total text trivial)
-  have caches := insert_decl_caches_of_routes
-    (ce.symm ▸ rep.packed.envRows) (ce.symm ▸ rep.packed.keys.keys.tables)
-    (ct.symm ▸ rep.packed.terms.phys.store) checkedRoute namesTotal
-    (rep.caches.of_repStep checkedRepStep) liveIns insertGrow put (termsInserted.symm ▸ decls)
-  have jobShape : k'.toK = { k.toK with entries := k.toK.entries ++ [entry.toEntry] } := by
-    simp [k', Model.KM.toK]
-  have jobs := insert_decl_keeps_jobs_of_rows (ce.symm ▸ rep.packed.envRows)
-    (rep.jobs.of_repFields fields) (show entry.toEntry.checked = true from rfl)
-    (ct.symm ▸ ce.symm ▸ rowOK) insertGrow put
-  have jobsOut : RepJobs out k'.toK g' := jobShape.symm ▸ jobs.of_repFields counted
-  have identity : DeclIdentityOK out k'.toK.entries g'.rows := by
-    have old := rep.identityOK.of_arenasExtend keep
-    rw [jobShape]
-    intro n raw hit
-    change Function.update g.rows d.name (some d) n = some raw at hit
-    by_cases same : n = d.name
-    · subst n
-      simp only [Function.update_self, Option.some.injEq] at hit
-      subst raw
-      simp [noId]
-    · have before := old n raw (by simpa only [Function.update_of_ne same] using hit)
-      revert before
-      split <;> intro found
-      all_goals first
-        | exact found
-        | obtain ⟨e, mem, rest⟩ := found
-          exact ⟨e, List.mem_append_left _ mem, rest⟩
-  have noFail : out.transaction_failed = false := by
-    rw [outShape, insertShape, checkedShape]
-    exact rep.notFailed.1
-  have live : EnvOK out.t out.env synthetic.Context.LIVE g'.rows := by
-    rw [counted.t, counted.env]
-    exact liveIns
-  exact ⟨step, keep, append_quot_eq_name quot (entry := entry) (row := row) rfl
-    (fun _ _ _ h => by cases h), den, noFail, updatedPacked, env.symm ▸ decls.partialShape, live,
-    append_insert_marks entry rep.marks rep.packed.envRows scopeFacts.1 put outShape,
-    caches.of_repStep (outShape.symm ▸ RepStep.of_count out.count), jobsOut, identity⟩
-
-private theorem unsafe_axiom_inactive_install {blake3 : List UInt8 → Model.Digest}
-    {s checked inserted out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {d : env.Decl} {sig : Model.Signature}
-    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (inactive : k.view = none) (quot : QuotEqNameM6 k)
-    (rootView : k.isRoot = true → k.view.isSome)
-    (signature : DenotesSig s d sig) (distinct : d.params.val.Nodup)
-    (kind : d.kind = .Axiom) (unsafeFlag : d.unsafe_ = true) (partialFlag : d.«partial» = false)
-    (noId : d.identity = none)
-    (closedCheck : parse.Input.check_closed s d.name d.ty = .ok (.Ok ()))
-    (scopeCheck : parse.Input.check_uninterpreted_expr s d.ty (alloc.vec.Vec.deref d.params)
-      (Array.to_slice (Std.Array.empty (U32 × Usize))) false = .ok (.Ok (), checked))
-    (validated : ∃ context, builtins.validate checked.t checked.env context d = .ok (.Ok (), checked.t))
-    (put : parse.Input.insert_decl checked d = .ok (.Ok (), inserted))
-    (outShape : out = { inserted with count := out.count })
-    (countGrew : ∀ nd, Layered.Session.mapLen s.env.decls = .ok nd → nd.val < Usize.max →
-        ∃ next, Layered.Session.mapLen out.env.decls = .ok next ∧ next.val = nd.val + 1) :
-    ∃ k' g', Model.KM.Step blake3 k (.session (.declare (.axiom sig true))) .ok k' ∧
-      ArenasExtend s out ∧ QuotEqNameM6 k' ∧ RepM out k' g' ctr := by
-  let row : Model.Row := ⟨sig.name, sig.params, sig.type, .axiom, true, false⟩
-  let entry : Model.MEntry := ⟨⟨.axiom sig true, [row], true, []⟩, k.view.map (·.module), false⟩
-  let k' : Model.KM := { k with entries := k.entries ++ [entry] }
-  let g' : RepGhost := { g with rows := Function.update g.rows d.name (some d) }
-  have route : SpellingRouteTotal s := by
-    intro _ _ key _
-    obtain ⟨dst, read⟩ := visible_constant_total rep.views.localFlatNone key
-    exact ⟨dst, read, fun _ => ⟨true, by
-      simp [parse.views.ModuleViews.visible, rep.views.viewMatch.1.mpr inactive]⟩⟩
-  obtain ⟨step, grow, newQuot, rowDenotes, healthy, packed, partialShape, live, marks, caches, jobs, identity⟩ :=
-    unsafe_axiom_install_frame (blake3 := blake3) rep inv route quot rootView signature distinct kind unsafeFlag
-      partialFlag noId closedCheck scopeCheck validated put outShape
-  obtain ⟨_, checkedShape⟩ := check_uninterpreted_expr_sp scopeCheck
-  have ce : checked.env = s.env := congrArg (·.env) checkedShape
-  have envInsert : s.env.insert d = .ok (.Ok (), inserted.env) := by
-    simpa only [ce] using insert_decl_env put
-  obtain ⟨vacant, _, names, _, keys, _⟩ := env_insert_rows rep.packed.envRows envInsert
-  have outViews : out.views = s.views := by rw [outShape, (insert_decl_frame put).1, checkedShape]
-  have outTerms : out.t = s.t := by rw [outShape, (insert_decl_frame put).1, checkedShape]
-  have outRoot : out.root = s.root := by rw [outShape, (insert_decl_frame put).1, checkedShape]
-  have outNames : out.env.names = s.env.names := by rw [outShape]; exact names
-  have outKeys : out.env.name_keys = s.env.name_keys := by rw [outShape]; exact keys
-  have nameBound {key nm} (den : DenotesName s key nm) : key.val < arenaLen s.env.names := by
-    rw [rep.packed.keys.keys.tables.2.2.1]
-    cases den <;> exact rep.packed.keys.keys.tables.2.1.some_lt ‹_›
-  have views : RepViews out k' g'.rows := by
-    apply append_inactive_views rep.views rep.packed.envRows rep.packed.keys.keys inv inactive
-      outViews outRoot outTerms outNames outKeys vacant rowDenotes kind
-      (entry := entry) rfl (by simp [entry, inactive])
-    obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
-    obtain ⟨next, nextRead, nextCount⟩ :=
-      countGrew nd rd (count.symm ▸ effectiveRows_room_at_fresh_key rep inv vacant (nameBound signature.1))
-    exact ⟨next, no, nextRead, outViews.symm ▸ ro, nextCount.trans (congrArg (· + 1) count), by omega⟩
-  exact ⟨k', g', step, grow, newQuot, ⟨⟨healthy, rep.notFailed.2⟩, packed, partialShape, live,
-    views, marks, caches, jobs, identity⟩⟩
 
 open Layered.Check.ModuleCodec
 open Leap.Refinement.Models (vec_index_val slice_index_val usize_wrapping_succ_val)
@@ -17183,7 +16841,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     (declsKeep : ∀ i d0, lookupDeclInMap s.env.decls i = .ok (some d0) →
       lookupDeclInMap out.env.decls i = .ok (some d0))
     (grow : ArenasExtend s out) (back : ArenasExtend out s)
-    (fresh : g.rows d.name = none) (denotes : DenotesRow out d r) (kind : d.kind = .Axiom)
+    (fresh : g.rows d.name = none) (denotes : DenotesRow out d r) (ordinaryKind : plainKind d.kind)
     (ordinary : Model.maskRow k.masked r = r)
     (modelFresh : Model.FreshName k.toK.entries r.name)
     (single : entry.rows = [r]) (wire : entry.wireRows = [r])
@@ -17391,8 +17049,8 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
   · intro h raw model q fam eq atRow meaning quotient neither
     rcases fromOld atRow with ⟨rfl, rfl⟩ | old
     · have h := meaning.kind
-      rw [kind, quotient] at h
-      exact h.elim
+      rw [quotient] at h
+      exact (plainKind_not_quotient ordinaryKind h).elim
     · obtain direct | ⟨disp, cs, shown, got, member⟩ :=
         prior.views.quotientDisplay h raw model q fam eq old (meaning.mono back) quotient neither
       · exact .inl (direct.mono grow)
@@ -17486,7 +17144,8 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
       rw [show rows' d.name = some d from Function.update_self ..] at hx
       cases Option.some.inj hx
       obtain ⟨_, _, _, _, _, _, _, hk⟩ := hrec
-      rw [kind] at hk; cases hk
+      rw [hk] at ordinaryKind
+      exact ordinaryKind
     have hxOld : g.rows x = some dx := by simpa only [rows', Function.update_of_ne hxNe] using hx
     have hmemOld : x ∈ s.views.installed_blocks.val.flatMap (·.val) := by
       obtain ⟨installed, _, record, _, _, _, hblks, _, _, _, hinstEq⟩ := register_installed_blocks call
@@ -18061,7 +17720,7 @@ private theorem register_preserves_rep_views {s before out : parse.Input}
       lookupDeclInMap before.env.decls i = .ok (some d0))
     (terms : before.t = s.t) (root : before.root = s.root) (rootView : before.root_view = s.root_view)
     (cache : CachedContextOK before)
-    (fresh : g.rows d.name = none) (denotes : DenotesRow s d r) (kind : d.kind = .Axiom)
+    (fresh : g.rows d.name = none) (denotes : DenotesRow s d r) (ordinaryKind : plainKind d.kind)
     (ordinary : Model.maskRow k.masked r = r) (modelFresh : Model.FreshName k.toK.entries r.name)
     (single : entry.rows = [r]) (wire : entry.wireRows = [r]) (owned : entry.owner = some v.module)
     (screen : parse.views.Input.screen_copy_name s d.name = .ok (.Ok ()))
@@ -18107,7 +17766,7 @@ private theorem register_preserves_rep_views {s before out : parse.Input}
     exact (prior.views.eqMintedLocal c disp read earlier).2
   have postViews := append_active_views prior inv view views selected wrote outViews visible outRoot outRootView
     outTerms outNames outNameMap outDeclsKeep
-    grow back fresh (denotes.mono grow) kind ordinary modelFresh single wire owned namesEq noTypes decls
+    grow back fresh (denotes.mono grow) ordinaryKind ordinary modelFresh single wire owned namesEq noTypes decls
     declCount call (fun disp cs h read mem => buckets disp h ⟨cs, read, mem⟩) newFixed eqMinted routing
   exact ⟨postViews, eq_route_preserved_by_registration prior.views.localFlatNone postViews.localFlatNone eqLocal⟩
 
@@ -18395,34 +18054,437 @@ private theorem screen_copy_singleton {s : parse.Input} {names : Slice U32} {key
     cases value
     exact checked
 
-private theorem unsafe_axiom_active_install {blake3 : List UInt8 → Model.Digest}
-    {s checked inserted before out : parse.Input} {k : Model.KM} {g : RepGhost}
-    {ctr : Nat} {d : env.Decl} {sig : Model.Signature}
-    {v : Model.View} {names types : Slice U32}
-    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
-    (view : k.view = some v) (signature : DenotesSig s d sig) (distinct : d.params.val.Nodup)
-    (kind : d.kind = .Axiom) (unsafeFlag : d.unsafe_ = true) (partialFlag : d.«partial» = false)
-    (noId : d.identity = none)
-    (closedCheck : parse.Input.check_closed s d.name d.ty = .ok (.Ok ()))
-    (scopeCheck : parse.Input.check_uninterpreted_expr s d.ty (alloc.vec.Vec.deref d.params)
-      (Array.to_slice (Std.Array.empty (U32 × Usize))) false = .ok (.Ok (), checked))
-    (validated : ∃ context, builtins.validate checked.t checked.env context d = .ok (.Ok (), checked.t))
+set_option maxHeartbeats 1500000 in
+private theorem flagged_install_success {s s' : parse.Input}
+    {d : env.Decl} {val : Option U32} {isThm : Bool}
+    (names : NameTablesOK s.env) (store : TermStoreWF s.t.scope)
+    (mode : s.recording_deps = false) (literals : LiteralAdmission s)
+    (flagged : d.unsafe_ = true ∨ d.«partial» = true)
+    (identity : d.identity = none) (ordinary : plainKind d.kind)
+    (opaqueValue : d.kind = .Opaque → ∃ v, val = some v)
+    (call : parse.Input.install s d val isThm false = .ok (.Ok (), s')) :
+    let row := immediateRow d val isThm
+    parse.Input.check_closed s d.name d.ty = .ok (.Ok ()) ∧
+    (∀ v, val = some v → parse.Input.check_closed s d.name v = .ok (.Ok ())) ∧
+    RootOK s d.name d.ty ∧
+    (∀ v, val = some v → RootOK s d.name v) ∧
+    ∃ checked out, SPOnly checked s ∧ LiteralAdmission checked ∧
+      (∃ ctx, builtins.validate checked.t checked.env ctx row = .ok (.Ok (), checked.t)) ∧
+      parse.Input.insert_decl checked row = .ok (.Ok (), out) ∧
+      s' = { out with count := s'.count } := by
+  dsimp only
+  let Good (x : parse.Input) := SPOnly x s ∧ LiteralAdmission x
+  have here : Good s := ⟨SPOnly.refl _, literals⟩
+  have walk {a b : parse.Input} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
+      {rejects : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+      (call : parse.Input.check_uninterpreted_expr a e params scope rejects = .ok (r, b)) :
+      Good a → Good b := by
+    intro prior
+    obtain ⟨_, aShape⟩ := prior.1
+    have step := check_uninterpreted_expr_repStep (show NameTablesOK a.env by rwa [aShape]) call
+    exact ⟨(check_uninterpreted_expr_sp call).trans prior.1,
+      step.lit (by rwa [aShape]) prior.2⟩
+  have uninterpRoot {a b : parse.Input} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
+      {rejects : Bool} (prior : Good a)
+      (scopeNames : ∀ p ∈ scope.val, p.1 = d.name)
+      (call : parse.Input.check_uninterpreted_expr a e params scope rejects = .ok (.Ok (), b)) :
+      RootOK s d.name e := by
+    obtain ⟨_, shape⟩ := prior.1
+    have terms : a.t = s.t := congrArg (·.t) shape
+    have env : a.env = s.env := congrArg (·.env) shape
+    have views : a.views = s.views := congrArg (·.views) shape
+    obtain ⟨_, _, reaches, literal⟩ := uninterp_ok (env.symm ▸ names) (terms.symm ▸ store) prior.2.cached call
+    refine ⟨fun n reach => ?_, fun nm appears => env ▸ literal nm (terms.symm ▸ appears)⟩
+    rcases reaches n (terms.symm ▸ reach) with declared | ⟨p, mem, named⟩
+    · exact .inl ((declared_congr (inp := s) (inp' := a) views env).mp declared)
+    · exact .inr (named.symm.trans (scopeNames p mem))
+  have noTermGrowth {a out : parse.Input} {row : env.Decl} {ctx : synthetic.Context} {terms : term.Terms}
+      (isFlagged : row.unsafe_ = true ∨ row.«partial» = true)
+      (valid : parse.validate_signature a.t a.env ctx row = .ok (.Ok (), terms))
+      (ins : parse.Input.insert_decl { a with t := terms } row = .ok (.Ok (), out)) :
+      parse.Input.insert_decl a row = .ok (.Ok (), out) ∧
+        ∃ ctx, builtins.validate a.t a.env ctx row = .ok (.Ok (), a.t) := by
+    have kept := validate_signature_flagged_terms isFlagged valid
+    subst terms
+    obtain ⟨_, terms, _, _, checked, _, _⟩ := validate_signature_calls valid
+    exact ⟨ins, ctx, (builtins_validate_flagged_terms isFlagged checked).1 ▸ checked⟩
+  have flag : (if d.unsafe_ = true then .ok true else .ok d.«partial» : Result Bool) = .ok true := by
+    rcases flagged with h | h <;> simp [h]
+  unfold parse.Input.install at call
+  rw [flag] at call
+  simp only [lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at call
+  peel call as ⟨reject, hreject⟩
+  cases reject
+  case Err => cases (Prod.mk.inj (Result.ok_injective call)).1
+  peel call as ⟨nested, hnested⟩
+  cases nested
+  case true =>
+    simp only [↓reduceIte] at call
+    unwind call
+    cases (Prod.mk.inj (Result.ok_injective call)).1
+  simp only [Bool.false_eq_true, ↓reduceIte] at call
+  peel call as ⟨taken, htaken⟩
+  cases taken
+  case true =>
+    simp only [↓reduceIte] at call
+    unwind call
+    cases (Prod.mk.inj (Result.ok_injective call)).1
+  simp only [Bool.false_eq_true, ↓reduceIte] at call
+  peel call as ⟨closed, hclosed⟩
+  cases closed
+  case Err => cases (Prod.mk.inj (Result.ok_injective call)).1
+  rename_i unit
+  cases unit
+  cases value : val
+  all_goals try simp only [value, bind_ok, ↓reduceIte] at call
+  case' some v =>
+    peel call as ⟨valueVerdict, valueRun⟩
+    cases valueVerdict
+    case Err =>
+      simp only [bind_ok] at call
+      cases (Prod.mk.inj (Result.ok_injective call)).1
+    rename_i unit
+    cases unit
+  all_goals
+    peel call as ⟨tyOut, tyRun⟩
+    obtain ⟨tyVerdict, afterTy⟩ := tyOut
+    have goodTy := walk tyRun here
+    peel call as ⟨mapped, _mappedRun⟩
+    cases mapped
+    case Err =>
+      simp only [bind_ok] at call
+      cases (Prod.mk.inj (Result.ok_injective call)).1
+    have tyOk : tyVerdict = .Ok () := map_err_ok_inv _mappedRun
+    have tyRoot : RootOK s d.name d.ty :=
+      uninterpRoot here (by intro p hp; simp [Std.Array.to_slice, Std.Array.empty] at hp) (tyOk ▸ tyRun)
+    cases kd : d.kind <;> simp only [kd, plainKind] at ordinary
+    all_goals try exact ordinary.elim
+  all_goals
+    try
+      guard_hyp kd : d.kind = .Opaque
+      guard_hyp value : val = none
+      obtain ⟨_, contra⟩ := opaqueValue kd
+      rw [value] at contra
+      cases contra
+  all_goals
+    simp only [kd, identity, core.option.Option.is_none, core.option.Option.expect,
+      Option.isNone, ofOption, lift, bind_ok, ↓reduceIte, Bool.false_eq_true] at call
+  all_goals
+    repeat' first
+    | dsimp only at call
+    | simp only [core.option.Option.is_none, core.option.Option.expect, Option.isNone, ofOption,
+        lift, bind_ok, Aeneas.Std.bind_assoc, bind_assoc_eq, Std.uncurry_apply_pair,
+        ↓reduceIte, Bool.false_eq_true] at call
+  all_goals
+    first
+    | guard_hyp value : val = none
+    | peel call as ⟨bodyOut, bodyRun⟩
+      obtain ⟨bodyVerdict, afterBody⟩ := bodyOut
+      have goodBody := walk bodyRun goodTy
+      peel call as ⟨mappedBody, _mappedBodyRun⟩
+      cases mappedBody
+      case Err =>
+        simp only [bind_ok] at call
+        cases (Prod.mk.inj (Result.ok_injective call)).1
+      have bodyOk : bodyVerdict = .Ok () := map_err_ok_inv _mappedBodyRun
+      have bodyRoot : RootOK s d.name v :=
+        uninterpRoot goodTy (by intro p hp; simp [Std.Array.to_slice, Std.Array.empty] at hp; try rw [hp]) (bodyOk ▸ bodyRun)
+  all_goals
+    repeat' first
+    | dsimp only at call
+    | simp only [core.option.Option.is_none, core.option.Option.expect, Option.isNone, ofOption,
+        lift, bind_ok, Aeneas.Std.bind_assoc, bind_assoc_eq, Std.uncurry_apply_pair,
+        ↓reduceIte, Bool.false_eq_true] at call
+    peel call as ⟨ctx, _ctxRun⟩
+    peel call as ⟨validated, validRun⟩
+    obtain ⟨vr, ts⟩ := validated
+    cases vr
+    case Err => cases (Prod.mk.inj (Result.ok_injective call)).1
+    case' Ok u => cases u
+    peel call as ⟨inserted, insRun⟩
+    obtain ⟨ir, out⟩ := inserted
+    cases ir
+    case Err => cases (Prod.mk.inj (Result.ok_injective call)).1
+    case' Ok u => cases u
+    have result := (Prod.mk.inj (Result.ok_injective call)).2.symm
+    have count : s' = { out with count := s'.count } := by rw [result]
+    refine ⟨hclosed, ?_, tyRoot, ?_, ?_⟩
+    · intro v hv
+      cases hv <;> assumption
+    · intro vv hv
+      cases hv <;> assumption
+    · simp only [immediateRow, kd, identity]
+      first
+      | guard_hyp value : val = none
+        obtain ⟨insert, semantic⟩ := noTermGrowth (a := afterTy) (by exact flagged) validRun insRun
+        exact ⟨afterTy, out, goodTy.1, goodTy.2, semantic, insert, count⟩
+      | obtain ⟨insert, semantic⟩ := noTermGrowth (a := afterBody) (by exact flagged) validRun insRun
+        exact ⟨afterBody, out, goodBody.1, goodBody.2, semantic, insert, count⟩
+
+/-- The immediate single-row constructors use the same validated lowering and name list. -/
+private theorem flagged_declaration_inner_success {reply : env.Environment → DeclMapReply}
+    {s out : parse.Input} {raw : declaration.Declaration} {names types : alloc.vec.Vec U32}
+    (arenas : DenotationArenasOK s) (flagged : FlaggedSingle raw)
+    (fresh : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false))
+    (named : declaration.Declaration.names raw = .ok (names, types))
+    (call : declareInnerReply reply s raw = .ok (.Ok (), out)) :
+    ∃ (d : Model.Decl) (row : env.Decl) (val : Option U32),
+      DenotesDeclaration s raw d ∧ DenotesInstallInput s row val false d ∧ Model.Immediate d ∧
+      names.val = [row.name] ∧ types.val = [] ∧
+      parse.Input.install s row val false false = .ok (.Ok (), out) := by
+  have lower {sig : declaration.Signature} {kind : env.Kind} {u p : Bool}
+      {val : Option U32}
+      (call : (do
+        let r ← sig.into_decl s kind u p
+        match r with
+        | .Ok row => parse.Input.declaration s row val false
+        | .Err e => .ok (.Err e, s)) = .ok (.Ok (), out)) :
+      ∃ (msig : Model.Signature) (row : env.Decl),
+        DenotesDeclSig s sig msig ∧ DenotesSig s row msig ∧ row.params.val.Nodup ∧
+        row.kind = kind ∧ row.unsafe_ = u ∧ row.«partial» = p ∧ row.identity = none ∧
+        row.name = sig.name ∧ parse.Input.install s row val false false = .ok (.Ok (), out) := by
+    obtain ⟨result, lowered, call⟩ := bind_eq_ok call
+    cases result with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+    | Ok row =>
+      obtain ⟨msig, rawSig, rowSig, distinct, kind, u, p, id⟩ :=
+        into_decl_denotes_of_arenas arenas lowered
+      exact ⟨msig, row, rawSig, rowSig, distinct, kind, u, p, id,
+        DenotesName.inj arenas.keys rowSig.1 rawSig.1, call⟩
+  have listed {key : U32}
+      (call : (do
+        let ns ← alloc.vec.Vec.push (alloc.vec.Vec.new U32) key
+        Result.ok (ns, alloc.vec.Vec.new U32)) = .ok (names, types)) :
+      names.val = [key] ∧ types.val = [] := by
+    obtain ⟨ns, pushed, call⟩ := bind_eq_ok call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact ⟨by rw [Leap.Refinement.Models.vec_push_val pushed]; rfl, rfl⟩
+  unfold declareInnerReply at call
+  simp only [fresh, bind_ok, Bool.false_eq_true, ↓reduceIte] at call
+  cases raw
+  case' Axiom sig unsafeFlag => cases unsafeFlag
+  case' Definition sig value hints safety => cases safety
+  case' Opaque sig value unsafeFlag => cases unsafeFlag
+  all_goals (simp only [FlaggedSingle] at flagged) <;> (dsimp only at call)
+  case' Axiom.true =>
+    obtain ⟨msig, row, rawSig, rowSig, distinct, kind, u, p, id, key, install⟩ := lower call
+    obtain ⟨namesAt, typesAt⟩ := listed named
+    exact ⟨.axiom msig true, row, none, ⟨rawSig, rfl⟩,
+      ⟨rowSig, distinct, kind, u, p, id, rfl, rfl⟩, trivial, by rwa [key], typesAt, install⟩
+  all_goals
+    obtain ⟨valid, ran, call⟩ := bind_eq_ok call
+    cases valid with
+    | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
+    | Ok u =>
+      cases u
+      obtain ⟨tm, valueDen⟩ := valid_expr_denotes_of_arenas arenas ran
+      dsimp only at call
+      try simp only [bind_ok] at call
+      obtain ⟨msig, row, rawSig, rowSig, distinct, kind, u, p, id, key, install⟩ := lower call
+      obtain ⟨namesAt, typesAt⟩ := listed named
+      first
+      | exact ⟨.definition msig tm _ .unsafe, row, _, ⟨rawSig, valueDen, rfl, rfl⟩,
+          ⟨_, _, rowSig, distinct, valueDen, rfl, kind, u, p, id, rfl, rfl⟩,
+          trivial, by rwa [key], typesAt, install⟩
+      | exact ⟨.definition msig tm _ .partial, row, _, ⟨rawSig, valueDen, rfl, rfl⟩,
+          ⟨_, _, rowSig, distinct, valueDen, rfl, kind, u, p, id, rfl, rfl⟩,
+          trivial, by rwa [key], typesAt, install⟩
+      | exact ⟨.opaque msig tm true, row, _, ⟨rawSig, valueDen, rfl⟩,
+          ⟨_, rowSig, distinct, valueDen, kind, u, p, id, rfl, rfl⟩,
+          trivial, by rwa [key], typesAt, install⟩
+
+private theorem plain_row_installed_refs {s : parse.Input} {k : Model.KM} {g : RepGhost}
+    {ctr : Nat} {raw : env.Decl} {val : Option U32} {d : Model.Decl} {r : Model.Row}
+    (rep : RepM s k g ctr) (den : DenotesInstallInput s raw val false d)
+    (meaning : DenotesRow s (immediateRow raw val false) r) (ordinary : plainKind raw.kind)
+    (valueOfDef : ∀ v h, raw.kind = .Definition v h → val = some v)
+    (tyRoot : RootOK s raw.name raw.ty) (valRoot : ∀ v, val = some v → RootOK s raw.name v) :
+    ∀ n ∈ d.mentions ++ r.refs,
+      (n ∈ (Model.allRows k.toK.entries).map (·.name) ∧ Model.Visible k n) ∨ n = r.name := by
+  intro n mem
+  have reached {h : U32} {tm : Model.Term} (decoded : DenotesTerm s h tm)
+      (root : RootOK s raw.name h) (mention : n ∈ tm.mentions) :
+      (n ∈ (Model.allRows k.toK.entries).map (·.name) ∧ Model.Visible k n) ∨ n = r.name := by
+    obtain ⟨key, named, read⟩ := denotes_mentions_reach decoded mention
+    rcases root.1 key read with declared | same
+    · exact .inl (rep.views.visibleModelRow rep.packed.envRows named declared)
+    · exact .inr ((same ▸ named).functional meaning.name)
+  rcases List.mem_append.mp mem with declared | rowRef
+  · cases d with
+    | «axiom» sig _ => exact reached den.1.2.2 tyRoot declared
+    | definition sig value hint safety =>
+      obtain ⟨v, _, sigDen, _, valueDen, _, _, _, _, _, atVal, _⟩ := den
+      exact (List.mem_append.mp declared).elim (reached sigDen.2.2 tyRoot)
+        (reached valueDen (valRoot v atVal))
+    | «theorem» sig value =>
+      obtain ⟨v, sigDen, _, valueDen, _, _, _, _, atVal, _⟩ := den
+      exact (List.mem_append.mp declared).elim (reached sigDen.2.2 tyRoot)
+        (reached valueDen (valRoot v atVal))
+    | «opaque» sig value _ =>
+      obtain ⟨v, sigDen, _, valueDen, _, _, _, _, atVal, _⟩ := den
+      exact (List.mem_append.mp declared).elim (reached sigDen.2.2 tyRoot)
+        (reached valueDen (valRoot v atVal))
+    | «inductive» _ _ | quotient _ _ | mutualDefs _ _ => exact den.elim
+  · obtain tyMem | kindMem := List.mem_append.mp rowRef
+    · exact reached meaning.type tyRoot tyMem
+    have kindDen : DenotesKind s raw.kind r.kind := meaning.kind
+    cases kind : raw.kind <;> simp only [kind, plainKind] at ordinary
+    all_goals try exact ordinary.elim
+    all_goals cases rkind : r.kind <;> simp only [kind, rkind, DenotesKind] at kindDen
+    all_goals try exact kindDen.elim
+    all_goals simp only [rkind, Model.Kind.refs] at kindMem
+    all_goals try simp at kindMem
+    exact reached kindDen.1 (valRoot _ (valueOfDef _ _ kind)) kindMem
+
+
+/-- Frame of a checked plain row insertion before optional module-view registration. -/
+private theorem checked_single_install_frame {s checked inserted out : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} (entry : Model.MEntry)
+    (rep : RepM s k g ctr) (route : SpellingRouteTotal s)
+    (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
+    (ordinary : plainKind d.kind) (rowOK : RowOK s.t s.env d)
+    (roots : ∀ root ∈ declRoots d, RootOK s d.name root)
+    (ready : entry.toEntry.checked = true)
+    (newId : DeclIdentityOK s (k.toK.entries ++ [entry.toEntry])
+      (Function.update (fun _ => none) d.name (some d)))
+    (scope : SPOnly checked s) (lit : LiteralAdmission checked)
+    (put : parse.Input.insert_decl checked d = .ok (.Ok (), inserted))
+    (outShape : out = { inserted with count := out.count }) :
+    let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+    let g' : RepGhost := { g with rows := Function.update g.rows d.name (some d) }
+    ArenasExtend s out ∧ out.transaction_failed = false ∧ RepPacked out g'.rows ∧ PartialShape out.env ∧
+    EnvOK out.t out.env synthetic.Context.LIVE g'.rows ∧
+    RepMarksM out k' g' ctr ∧ RepCaches out g' ∧ RepJobs out k'.toK g' ∧
+    DeclIdentityOK out k'.toK.entries g'.rows := by
+  let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+  let g' : RepGhost := { g with rows := Function.update g.rows d.name (some d) }
+  have ⟨_, checkedShape⟩ := scope
+  have ct : checked.t = s.t := congrArg (·.t) checkedShape
+  have ce : checked.env = s.env := congrArg (·.env) checkedShape
+  have envInsert : s.env.insert d = .ok (.Ok (), inserted.env) := by
+    simpa only [ce] using insert_decl_env put
+  have rowPacked : PackedDeclOK checked d := by
+    refine ⟨by rwa [ce], by rwa [ct], ?_⟩
+    intro tag eq
+    rw [eq] at ordinary
+    exact ordinary.elim
+  have packedChecked : RepPacked checked g.rows := by
+    rw [checkedShape]
+    refine { rep.packed with bounded := { rep.packed.bounded with }, baseCoherence := ?_ }
+    obtain ⟨img, paired, base⟩ := rep.packed.baseCoherence
+    refine ⟨img, paired, fun image equal => ?_⟩
+    obtain ⟨witness⟩ := base image equal
+    exact ⟨{ witness with }⟩
+  obtain ⟨_, packed⟩ := insertDeclPacked packedChecked rowPacked put
+  obtain ⟨vacant, table, names, nameMap, keys, _⟩ := env_insert_rows rep.packed.envRows envInsert
+  have insertShape := (insert_decl_frame put).1
+  have termsInserted : inserted.t = s.t := by rw [insertShape]; exact ct
+  have terms : out.t = s.t := by rw [outShape]; exact termsInserted
+  have env : out.env = inserted.env := congrArg (·.env) outShape
+  have keep : ArenasExtend s out :=
+    ⟨by rw [terms]; exact Layered.Check.TermsPrefix.refl _,
+      ⟨by rw [env, names], by rw [env, keys]⟩,
+      by rw [terms]; exact TermArenasExtend.refl _, by rw [terms]; exact ArenaExtends.refl _,
+      by rw [env, names]; exact ArenaExtends.refl _, by rw [env, keys]; exact ArenaExtends.refl _⟩
+  have updatedPacked : RepPacked out g'.rows := by
+    rw [outShape]
+    refine { packed with bounded := { packed.bounded with }, baseCoherence := ?_ }
+    obtain ⟨img, paired, base⟩ := packed.baseCoherence
+    refine ⟨img, paired, fun image equal => ?_⟩
+    obtain ⟨witness⟩ := base image equal
+    exact ⟨{ witness with }⟩
+  have decls : DeclsClosed s.t inserted.env := by
+    refine rep.caches.declsClosed.insert_row rep.packed.envRows table vacant nameMap keys
+      (fun _ => ordinary) (by cases hk : d.kind <;> simp [hk, plainKind, declMeta] at ordinary ⊢) ?_ ?_
+    · intro root member n reaches
+      rcases (roots root member).1 n reaches with earlier | same
+      · exact .inl (declared_rows rep.packed.envRows earlier)
+      · exact .inr same
+    · intro root member nm literal
+      exact (roots root member).2 nm literal
+  have liveIns : EnvOK inserted.t inserted.env synthetic.Context.LIVE g'.rows := by
+    rw [termsInserted]
+    exact rep.live.insert envInsert rowOK
+  have fields : RepFieldsEq s checked := by
+    rw [checkedShape]
+    constructor <;> rfl
+  have checkedRepStep : RepStep s checked := ⟨fields, fun _ _ => lit⟩
+  have counted : RepFieldsEq inserted out := outShape.symm ▸ RepFieldsEq.of_count out.count
+  have insertGrow : ArenasExtend checked inserted := by
+    have checkedBack : ArenasExtend checked s := by rw [checkedShape]; exact ArenasExtend.refl s
+    have countedBack : ArenasExtend out inserted := by rw [outShape]; exact ArenasExtend.refl inserted
+    exact checkedBack.trans (keep.trans countedBack)
+  have checkedRoute : SpellingRouteTotal checked :=
+    route.of_frame (congrArg (·.views) checkedShape) (fun _ _ => by rw [ce])
+  have namesTotal : NameMapTotal checked.env :=
+    ce.symm ▸ (fun text => rep.packed.nameMapFlat.total text trivial)
+  have caches := insert_decl_caches_of_routes
+    (ce.symm ▸ rep.packed.envRows) (ce.symm ▸ rep.packed.keys.keys.tables)
+    (ct.symm ▸ rep.packed.terms.phys.store) checkedRoute namesTotal
+    (rep.caches.of_repStep checkedRepStep) liveIns insertGrow put (termsInserted.symm ▸ decls)
+  have jobShape : k'.toK = { k.toK with entries := k.toK.entries ++ [entry.toEntry] } := by
+    simp [k', Model.KM.toK]
+  have jobs := insert_decl_keeps_jobs_of_rows (ce.symm ▸ rep.packed.envRows)
+    (rep.jobs.of_repFields fields) ready
+    (ct.symm ▸ ce.symm ▸ rowOK) insertGrow put
+  have jobsOut : RepJobs out k'.toK g' := jobShape.symm ▸ jobs.of_repFields counted
+  have identity : DeclIdentityOK out k'.toK.entries g'.rows := by
+    have old := rep.identityOK.of_arenasExtend keep
+    rw [jobShape]
+    intro n raw hit
+    change Function.update g.rows d.name (some d) n = some raw at hit
+    by_cases same : n = d.name
+    · subst n
+      simp only [Function.update_self, Option.some.injEq] at hit
+      subst raw
+      have idPost := newId.of_arenasExtend keep
+      exact idPost d.name d (Function.update_self _ _ _)
+    · have before := old n raw (by simpa only [Function.update_of_ne same] using hit)
+      revert before
+      split <;> intro found
+      all_goals first
+        | exact found
+        | obtain ⟨e, mem, rest⟩ := found
+          exact ⟨e, List.mem_append_left _ mem, rest⟩
+  have noFail : out.transaction_failed = false := by
+    rw [outShape, insertShape, checkedShape]
+    exact rep.notFailed.1
+  have live : EnvOK out.t out.env synthetic.Context.LIVE g'.rows := by
+    rw [counted.t, counted.env]
+    exact liveIns
+  exact ⟨keep, noFail, updatedPacked, env.symm ▸ decls.partialShape, live,
+    append_insert_marks entry rep.marks rep.packed.envRows scope put outShape,
+    caches.of_repStep (outShape.symm ▸ RepStep.of_count out.count), jobsOut, identity⟩
+
+
+
+private theorem register_checked_single {s checked inserted before out : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} {row : Model.Row}
+    {v : Model.View} {names types : Slice U32} (entry : Model.MEntry)
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (view : k.view = some v)
+    (denoted : DenotesRow s d row) (ordinary : plainKind d.kind)
+    (rowMask : Model.maskRow k.masked row = row)
+    (single : entry.rows = [row]) (wire : entry.wireRows = [row]) (owner : entry.owner = some v.module)
+    (scope : SPOnly checked s)
     (put : parse.Input.insert_decl checked d = .ok (.Ok (), inserted))
     (counted : before = { inserted with count := before.count })
     (screen : parse.views.Input.screen_copy_name s d.name = .ok (.Ok ()))
     (namesEq : names.val = [d.name]) (noTypes : types.val = [])
-    (register : parse.views.Input.register_installed before names types = .ok out) :
-    ∃ k' g', Model.KM.Step blake3 k (.session (.declare (.axiom sig true))) .ok k' ∧
-      ArenasExtend s out ∧ QuotEqNameM6 k' ∧ EqRoutePreserved s out g.rows ∧ RepM out k' g' ctr := by
-  let row : Model.Row := ⟨sig.name, sig.params, sig.type, .axiom, true, false⟩
-  let entry : Model.MEntry := ⟨⟨.axiom sig true, [row], true, []⟩, k.view.map (·.module), false⟩
+    (register : parse.views.Input.register_installed before names types = .ok out)
+    (frame :
+      let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+      let g' : RepGhost := { g with rows := Function.update g.rows d.name (some d) }
+      ArenasExtend s before ∧ before.transaction_failed = false ∧ RepPacked before g'.rows ∧
+      PartialShape before.env ∧ EnvOK before.t before.env synthetic.Context.LIVE g'.rows ∧
+      RepMarksM before k' g' ctr ∧ RepCaches before g' ∧ RepJobs before k'.toK g' ∧
+      DeclIdentityOK before k'.toK.entries g'.rows) :
+    ArenasExtend s out ∧ EqRoutePreserved s out g.rows ∧
+      RepM out { k with entries := k.entries ++ [entry] }
+        { g with rows := Function.update g.rows d.name (some d) } ctr := by
   let k' : Model.KM := { k with entries := k.entries ++ [entry] }
   let g' : RepGhost := { g with rows := Function.update g.rows d.name (some d) }
-  obtain ⟨step, beforeGrowth, newQuot, rowDenotes, healthy, packed, partialShape, live, marks, caches, jobs, identity⟩ :=
-    unsafe_axiom_install_frame (blake3 := blake3) rep inv (repM_active_route_total rep inv) quot
-      (fun _ => by simp [view]) signature distinct kind unsafeFlag partialFlag noId closedCheck
-      scopeCheck validated put counted
-  obtain ⟨_, checkedShape⟩ := check_uninterpreted_expr_sp scopeCheck
+  obtain ⟨beforeGrowth, healthy, packed, partialShape, live, marks, caches, jobs, identity⟩ := frame
+  obtain ⟨_, checkedShape⟩ := scope
   have ce : checked.env = s.env := congrArg (·.env) checkedShape
   have insertedEnv : s.env.insert d = .ok (.Ok (), inserted.env) := by
     simpa only [ce] using insert_decl_env put
@@ -18449,23 +18511,17 @@ private theorem unsafe_axiom_active_install {blake3 : List UInt8 → Model.Diges
     cases den <;> exact rep.packed.keys.keys.tables.2.1.some_lt ‹_›
   obtain ⟨n, _, nLen, _, nVal, _⟩ := rep.views.declarationCounts
   obtain ⟨nd, decls, count⟩ := env_insert_count nLen absent
-    (nVal.symm ▸ effectiveRows_room_at_fresh_key rep inv fresh (nameBound signature.1)) insertedEnv
+    (nVal.symm ▸ effectiveRows_room_at_fresh_key rep inv fresh (nameBound denoted.name)) insertedEnv
   rw [← envBefore] at decls
   have modelFresh := install_fresh_name_repM rep.views rep.packed.keys.keys rep.packed.envRows inv
-    signature.1 (s' := { s with env := inserted.env }) insertedEnv
-  have ordinary : Model.maskRow k.masked row = row := by
-    unfold Model.maskRow
-    split <;> rfl
-  have wire : entry.wireRows = [row] := by
-    simp [entry, Model.MEntry.wireRows, Model.wireRows]
-  have owner : entry.owner = some v.module := by simp [entry, view]
+    denoted.name (s' := { s with env := inserted.env }) insertedEnv
   obtain ⟨views, eqRoute⟩ :=
     register_preserves_rep_views (entry := entry) (r := row) rep inv view viewsBefore keysBefore namesBefore
       nameMapBefore declsKeepBefore termBefore rootBefore rootViewBefore caches.cached fresh
-      ⟨signature.1, signature.2.1, signature.2.2, by simp [DenotesKind, kind, row], unsafeFlag, partialFlag⟩ kind ordinary modelFresh rfl wire owner screen namesEq noTypes decls
+      denoted ordinary rowMask modelFresh single wire owner screen namesEq noTypes decls
       (count.trans (congrArg (· + 1) nVal)) register
   obtain ⟨display, written, changed, _, wrote, published, shape, cached, visible, newer, ctx⟩ :=
-    register_successful_singleton_frame rep inv view viewsBefore keysBefore caches.cached fresh signature.1
+    register_successful_singleton_frame rep inv view viewsBefore keysBefore caches.cached fresh denoted.name
       screen namesEq noTypes register
   have envOut : out.env = before.env := congrArg (·.env) shape
   have termsOut : out.t = before.t := congrArg (·.t) shape
@@ -18552,75 +18608,185 @@ private theorem unsafe_axiom_active_install {blake3 : List UInt8 → Model.Diges
     have kept := register_keeps_mark_views marks marksNonempty current wrote extendsBlocks
     rw [shape, published]
     exact { kept with }
-  exact ⟨k', g', step, beforeGrowth.trans growth, newQuot, eqRoute,
+  exact ⟨beforeGrowth.trans growth, eqRoute,
     ⟨⟨(congrArg (·.transaction_failed) shape).trans healthy, rep.notFailed.2⟩, packedOut,
       envOut.symm ▸ partialShape, by rw [termsOut, envOut]; exact live, views, marksOut, cachesOut,
       registration_keeps_jobs jobs envOut termsOut jobsOut growth newer ctx, identity.of_arenasExtend growth⟩⟩
 
-private theorem unsafe_axiom_reply_success {blake3 : List UInt8 → Model.Digest}
+private theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
     {reply : env.Environment → DeclMapReply} {s out : parse.Input}
-    {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Signature}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
-    (fresh : declaration.identical.Input.identical_redeclaration s (.Axiom raw true) = .ok (.Ok false))
-    (call : declareReply reply s (.Axiom raw true) = .ok (.Ok (), out)) :
-    ∃ k' g' sig, DenotesDeclSig s raw sig ∧
-      Model.KM.Step blake3 k (.session (.declare (.axiom sig true))) .ok k' ∧
+    (flagged : FlaggedSingle raw)
+    (fresh : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false))
+    (call : declareReply reply s raw = .ok (.Ok (), out)) :
+    ∃ k' g' d, DenotesDeclaration s raw d ∧ Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧
       ArenasExtend s out ∧ QuotEqNameM6 k' ∧ EqRoutePreserved s out g.rows ∧ RepM out k' g' ctr := by
-  obtain ⟨accepted, names, types, rootView, namesAt, named, screen, inner, register⟩ :=
-    unsafe_axiom_reply_checked rep fresh call
-  unfold declareInnerReply at inner
-  simp only [fresh, bind_ok, Bool.false_eq_true, ↓reduceIte] at inner
-  obtain ⟨lowered, lower, inner⟩ := bind_eq_ok inner
-  cases lowered with
-  | Err _ => cases (Prod.mk.inj (Result.ok_injective inner)).1
-  | Ok d =>
-    have arenas : DenotationArenasOK s :=
-      ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
-    obtain ⟨sig, den, rowSig, distinct, kind, unsafeFlag, partialFlag, noId⟩ :=
-      into_decl_denotes_of_arenas arenas lower
-    obtain ⟨closed, prepared, inserted, scope, validated, put, acceptedShape⟩ :=
-      unsafe_axiom_install_outcome unsafeFlag kind inner
-    obtain ⟨_, preparedShape⟩ := check_uninterpreted_expr_sp scope
+  rcases declareReplyStages call with ⟨_, impossible, _⟩ | ⟨names, types, flag, screen, verdict, body,
+    published, named, vacancy, rootActive, screened, dispatched, registered, finish⟩
+  · cases impossible
+  obtain ⟨verdictEq, returned⟩ := transaction_result_eq finish
+  subst verdict
+  rcases declare_and_then_reply_cases dispatched with ⟨_, impossible, _⟩ | inner
+  · cases impossible
+  have screenOK : screen = .Ok () := by
+    cases screen with
+    | Ok value => cases value; rfl
+    | Err error =>
+      simp only [declareAndThenReply, bind_ok] at dispatched
+      cases (Prod.mk.inj (Result.ok_injective dispatched)).1
+  let before := body.2.2.1
+  let arenas : DenotationArenasOK s :=
+    ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
+  obtain ⟨d, lowered, val, denotes, installDen, immediate, namesAt, typesAt, install⟩ :=
+    flagged_declaration_inner_success arenas flagged fresh named inner
+  obtain ⟨identity, flags, _, ordinary, defValue, opaqueValue, row, rowDen, layout, checks, newIdentity⟩ :=
+    immediate_install_model rep.packed.keys.keys installDen immediate
+  let rawRow := immediateRow lowered val false
+  let entry : Model.MEntry := ⟨⟨d, [row], true, []⟩, k.view.map (·.module), false⟩
+  let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+  let g' : RepGhost := { g with rows := Function.update g.rows rawRow.name (some rawRow) }
+  obtain ⟨typeClosed, valueClosed, tyRoot, valRoot, checked, inserted, scope, lit, validated, put, counted⟩ :=
+    flagged_install_success rep.packed.keys.keys.tables rep.packed.terms.phys.store.terms.store
+      rep.caches.constant.1 rep.caches.literals flags identity ordinary opaqueValue install
+  have kindPlain : plainKind rawRow.kind := ordinary
+  have rowFlags : rawRow.unsafe_ = true ∨ rawRow.«partial» = true := flags
+  have ⟨_, checkedShape⟩ := scope
+  have insertedEnv : s.env.insert rawRow = .ok (.Ok (), inserted.env) := by
+    have eq := congrArg (·.env) checkedShape
+    simpa only [eq] using insert_decl_env put
+  obtain ⟨vacant, _, namesKept, _, keysKept, _⟩ := env_insert_rows rep.packed.envRows insertedEnv
+  have notDeclared : lookupDeclInMap s.env.decls rawRow.name = .ok none := by
+    rw [rep.packed.envRows.map, vacant]
+  have flagTrue : flag = true := vacancy.mpr (by
+    intro key atName
+    rw [namesAt, List.mem_singleton] at atName
+    exact atName.symm ▸ notDeclared)
+  have registered' :
+      if before.views.current.isSome then
+        parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out
+      else out = before := by
+    change out = published at returned
+    simpa only [declareSucceeded, flagTrue, Bool.true_eq, true_and, returned] using registered
+  have counted' : before = { inserted with count := before.count } := counted
+  have constructionView : before.views = s.views := by
+    rw [counted', (insert_decl_frame put).1, checkedShape]
+  obtain ⟨context, checkedValid⟩ := validated
+  have validAt : builtins.validate s.t s.env context rawRow = .ok (.Ok (), s.t) := by
+    rw [checkedShape] at checkedValid
+    exact checkedValid
+  have safe (text : Str) (named : arenaCell s.env.names rawRow.name.val = some text)
+      (reserved : text ∈ reservedTexts) : rawRow.unsafe_ = false ∧ rawRow.«partial» = false := by
+    obtain ⟨seen, atSeen, shape⟩ := (builtins_validate_flagged_terms rowFlags validAt).2 rfl
+    cases Option.some.inj (atSeen.symm.trans named)
+    obtain ⟨_, reservedShape⟩ := reserved_shape_reserved reserved
+    cases Result.ok_injective (shape.symm.trans reservedShape)
+  have terms := rep.packed.terms.phys
+  have bodyClosed : ∀ v hints, rawRow.kind = .Definition v hints → TermClosed s.t v :=
+    fun v h found => check_closed_ok terms.store (valueClosed v (defValue v h found))
+  obtain ⟨namesOK, handlesOK, rowOK⟩ := plain_row_admissible_of_arenas rep.packed.keys.keys terms
+    rowDen kindPlain (check_closed_ok terms.store typeClosed) bodyClosed safe
+  have roots : ∀ e ∈ declRoots rawRow, RootOK s rawRow.name e := by
+    intro e mem
+    cases kind : rawRow.kind <;> simp only [kind, plainKind] at kindPlain
+    all_goals try exact kindPlain.elim
+    all_goals simp only [kind, declRoots, List.mem_cons, List.not_mem_nil, or_false] at mem
+    · exact mem.symm ▸ tyRoot
+    · rcases mem with rfl | rfl
+      · exact tyRoot
+      · exact valRoot _ (defValue _ _ kind)
+    · exact mem.symm ▸ tyRoot
+  have modelFresh := install_fresh_name_repM rep.views rep.packed.keys.keys rep.packed.envRows inv
+    rowDen.name (s' := { s with env := inserted.env }) insertedEnv
+  have reserved := flagged_model_reserved (before := Model.allRows k.toK.entries)
+    rep.packed.keys.keys.tables rowDen.name rowFlags validAt
+  have rootView : k.isRoot = true → k.view.isSome := by
+    intro root
+    have someView := rootActive (rep.views.rootEq.trans root)
     cases view : k.view with
+    | some _ => rfl
     | none =>
-      have idle := rep.views.viewMatch.1.mpr view
-      have acceptedIdle : accepted.views.current = none := by
-        rw [acceptedShape, (insert_decl_frame put).1, preparedShape]
-        exact idle
-      have outEq : out = accepted := by
-        simpa only [acceptedIdle, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] using register
-      subst out
-      have envInsert : s.env.insert d = .ok (.Ok (), inserted.env) := by
-        have eq := congrArg (·.env) preparedShape
-        simpa only [eq] using insert_decl_env put
-      have freshRow := (env_insert_rows rep.packed.envRows envInsert).1
-      have freshRaw : lookupDeclInMap s.env.decls d.name = .ok none := by
-        rw [rep.packed.envRows.map, freshRow]
-      obtain ⟨k', g', step, grow, preservedQuot, representation⟩ :=
-        unsafe_axiom_inactive_install rep inv view quot rootView rowSig distinct kind unsafeFlag partialFlag
-          noId closed scope validated put acceptedShape (fun n before room => by
-            rw [congrArg (·.env) acceptedShape]
-            exact env_insert_count before freshRaw room envInsert)
-      exact ⟨k', g', sig, den, step, grow, preservedQuot, fun active => by simp [idle] at active, representation⟩
-    | some v =>
-      obtain ⟨ordinal, _, active, _⟩ := rep.views.viewMatch.2.2.1 v view
-      have acceptedActive : accepted.views.current = some ordinal := by
-        rw [acceptedShape, (insert_decl_frame put).1, preparedShape]
-        exact active
-      simp only [acceptedActive, Option.isSome_some, ↓reduceIte] at register
-      have rawKey : d.name = raw.name := DenotesName.inj rep.packed.keys.keys rowSig.1 den.1
-      have listed : (alloc.vec.Vec.deref names).val = [d.name] := by
-        rw [Layered.Check.vec_deref_val, rawKey]
-        exact namesAt
-      have noTypes : (alloc.vec.Vec.deref types).val = [] := by
-        unfold declaration.Declaration.names at named
-        obtain ⟨_, _, named⟩ := bind_eq_ok named
-        cases Result.ok_injective named
-        rfl
-      obtain ⟨k', g', stepped, growth, nextQuot, routes, post⟩ :=
-        unsafe_axiom_active_install rep inv quot view rowSig distinct kind unsafeFlag partialFlag noId
-          closed scope validated put acceptedShape (screen_copy_singleton listed screen) listed noTypes register
-      exact ⟨k', g', sig, den, stepped, growth, nextQuot, routes, post⟩
+      rw [rep.views.viewMatch.1.mpr view] at someView
+      cases someView
+  have notInductive : ∀ np types, d ≠ .inductive np types := by
+    intro np ts eq
+    rw [eq] at installDen
+    exact installDen.elim
+  have rowNotQuot : ∀ q fam eq, row.kind ≠ .quotient q fam eq := by
+    intro q fam eq kind
+    have meaning := rowDen.kind
+    rw [kind] at meaning
+    exact plainKind_not_quotient kindPlain meaning
+  have step : Model.KM.Step blake3 k (.session (.declare d)) .ok k' := by
+    apply Model.KM.Step.declareNow rep.notFailed.2 immediate (layout _ modelFresh reserved) (checks _)
+    · intro np ts shape _
+      exact (notInductive np ts shape).elim
+    · refine ⟨rootView, by simp, ?_, ?_⟩
+      · intro n mem
+        have mentioned : n ∈ d.mentions ++ row.refs := by simpa [List.singleton] using mem
+        rcases plain_row_installed_refs rep installDen rowDen ordinary defValue tyRoot valRoot n mentioned with seen | self
+        · exact .inl seen
+        · exact .inr (List.mem_singleton.mpr self)
+      · intro r found q fam eq shape _
+        cases List.mem_singleton.mp found
+        exact (rowNotQuot q fam eq shape).elim
+  have newQuot : QuotEqNameM6 k' :=
+    append_quot_eq_name quot (entry := entry) (row := row) rfl rowNotQuot
+  have insertFrame := checked_single_install_frame entry rep (repM_active_route_total rep inv)
+    namesOK handlesOK kindPlain rowOK roots rfl (newIdentity _) scope lit put counted'
+  cases view : k.view with
+  | none =>
+    have idle := rep.views.viewMatch.1.mpr view
+    have outEq : out = before := by
+      simpa only [constructionView, idle, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] using registered'
+    rw [outEq]
+    obtain ⟨growth, healthy, packed, partialShape, live, marks, caches, jobs, identity⟩ := insertFrame
+    have views : RepViews before k' g'.rows := by
+      apply append_inactive_views rep.views rep.packed.envRows rep.packed.keys.keys inv view
+        constructionView (by rw [counted', (insert_decl_frame put).1, checkedShape])
+        (by rw [counted', (insert_decl_frame put).1, checkedShape])
+        (by rw [counted']; exact namesKept) (by rw [counted']; exact keysKept) vacant
+        (rowDen.mono growth) kindPlain (entry := entry) rfl (by simp [entry, view])
+      obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
+      obtain ⟨next, nextRead, nextCount⟩ := env_insert_count rd notDeclared
+        (count.symm ▸ effectiveRows_room_at_fresh_key rep inv vacant namesOK.1) insertedEnv
+      exact ⟨next, no, by rwa [counted'], constructionView.symm ▸ ro,
+        nextCount.trans (congrArg (· + 1) count), by omega⟩
+    exact ⟨k', g', d, denotes, step, growth, newQuot, (fun active => by simp [idle] at active),
+      ⟨⟨healthy, rep.notFailed.2⟩, packed, partialShape, live, views, marks, caches, jobs, identity⟩⟩
+  | some v =>
+    obtain ⟨ordinal, _, active, _⟩ := rep.views.viewMatch.2.2.1 v view
+    have register :
+        parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out := by
+      simpa only [constructionView, active, Option.isSome_some, ↓reduceIte] using registered'
+    have namesEq : (alloc.vec.Vec.deref names).val = [rawRow.name] := by
+      rw [Layered.Check.vec_deref_val]
+      exact namesAt
+    have typesEq : (alloc.vec.Vec.deref types).val = [] := by rwa [Layered.Check.vec_deref_val]
+    have noMask : Model.maskRow k.masked row = row := by
+      unfold Model.maskRow
+      split
+      · rename_i someMask
+        obtain ⟨mask, member, same⟩ := List.any_eq_true.mp someMask
+        have viewOK := inv.viewOK
+        rw [Model.ViewOK.eq_def, view] at viewOK
+        obtain ⟨former, found, _, _, _⟩ := viewOK.2.2.2.2 mask member
+        rw [List.take_length] at found
+        change Model.findRow k.toK.entries mask.actualName = some former at found
+        unfold Model.findRow at found
+        have formerMem := List.mem_of_find?_eq_some found
+        have formerName := beq_iff_eq.mp
+          (List.find?_some (p := fun r : Model.Row => r.name == mask.actualName) found)
+        exact (modelFresh.2.1 (List.mem_map.mpr ⟨former, formerMem, formerName.trans (beq_iff_eq.mp same)⟩)).elim
+      · rfl
+    have wire : entry.wireRows = [row] := by
+      change Model.wireRows d (List.singleton row) = List.singleton row
+      cases d <;> first | rfl | exact installDen.elim
+    have owned : entry.owner = some v.module := by simp [entry, view]
+    obtain ⟨growth, eqRoute, post⟩ := register_checked_single entry rep inv view rowDen kindPlain noMask rfl
+      wire owned scope put counted' (screen_copy_singleton namesEq (by simpa only [screenOK] using screened))
+      namesEq typesEq register insertFrame
+    exact ⟨k', g', d, denotes, step, growth, newQuot, eqRoute, post⟩
 
 end
 
@@ -18659,18 +18825,17 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
     exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
   · obtain ⟨d, decoded, stepped, growth, route, post⟩ := declare_identical_repM_sim hrep hcall identical
     exact ⟨k, g, growth, fun _ => ⟨d, decoded, hquot, route, stepped, post⟩, fun _ impossible => by cases impossible⟩
-  · by_cases unsafeAxiom : ∃ sig, raw = .Axiom sig true
-    · obtain ⟨sig, rfl⟩ := unsafeAxiom
-      cases r with
+  · by_cases flagged : FlaggedSingle raw
+    · cases r with
       | Err err =>
         obtain ⟨k', g', growth, stepped, live, failed⟩ :=
-          unsafe_axiom_reply_refusal (blake3 := blake3) hrep fresh hcall
+          flagged_declaration_reply_refusal (blake3 := blake3) hrep flagged fresh hcall
         exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
-      | Ok unit =>
-        cases unit
-        obtain ⟨k', g', denoted, decoded, stepped, growth, quot, routes, post⟩ :=
-          unsafe_axiom_reply_success hrep hinv hquot fresh hcall
-        exact ⟨k', g', growth, fun _ => ⟨.axiom denoted true, ⟨decoded, rfl⟩, quot, routes, stepped, post⟩,
+      | Ok answer =>
+        cases answer
+        obtain ⟨k', g', d, denotes, stepped, growth, quot, routes, post⟩ :=
+          flagged_declaration_reply_success hrep hinv hquot flagged fresh hcall
+        exact ⟨k', g', growth, fun _ => ⟨d, denotes, quot, routes, stepped, post⟩,
           fun _ impossible => by cases impossible⟩
     · sorry
 
