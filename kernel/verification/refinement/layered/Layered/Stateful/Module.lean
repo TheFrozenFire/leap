@@ -23935,57 +23935,6 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
 
 end
 
-/-- Lifted `checkpoint` simulation under `RepM` over `BodyRun` and `SimpleReplies`: flushes,
-draws a fresh checkpoint owner, pushes a session mark recording `k.view` and `k.masked`
-(`KM.Step.checkpoint`), and preserves `RepM` on `.Ok cp` or `RepM`/`RepMFailed` on `.Err`. -/
-theorem checkpoint_repM_sim {blake3 : List UInt8 → Model.Digest}
-    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
-    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint s) used rest (r, s')) :
-    ∃ k' g' ctr',
-      ctr ≤ ctr' ∧ ArenasExtend s s' ∧
-      (∀ cp, r = .Ok cp →
-        FreshDraw rs.draws iid cp.owner ∧ (iid, cp.owner) ∈ rs'.draws ∧ ctr' = cp.owner.val ∧
-        Model.KM.Step blake3 k (.session .checkpoint) .ok k' ∧
-        RepM s' k' g' ctr') ∧
-      (∀ err, r = .Err err →
-        ctr' = ctr ∧
-        Model.KM.Step blake3 k (.session .checkpoint) .err k' ∧
-        (k'.failed = false → RepM s' k' g' ctr') ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr')) := by
-  sorry
-
-/-- Lifted `commit_checkpoint` simulation under `RepM` over `BodyRun` and `SimpleReplies`:
-flushes, verifies session mark ownership and the `m.view = none → k.view = none` guard
-(`KM.Step.commit`), and preserves `RepM` on `.Ok ()` or `RepM`/`RepMFailed` on `.Err`. `hkind`
-captures Rust's type-level separation between session `Checkpoint` handles and opaque
-`ModuleCheckpoint` wrappers (provided at the call site by `HostTokensM6OK`). -/
-theorem commit_checkpoint_repM_sim {blake3 : List UInt8 → Model.Digest}
-    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {cp : parse.transaction.Checkpoint}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
-    (hkind : s.transaction = some cp.owner →
-      ∃ m ms sm srest, k.marks = m :: ms ∧ g.marks = sm :: srest ∧
-        m.kind = .session ∧ sm.cp = cp)
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s cp) used rest (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (r = .Ok () →
-        Model.KM.Step blake3 k (.session .commit) .ok k' ∧
-        RepM s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        Model.KM.Step blake3 k (.session .commit) .err k' ∧
-        (k'.failed = false → RepM s' k' g' ctr) ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr)) := by
-  sorry
-
 /-! ### Packed checkpoint restoration -/
 
 section
@@ -26858,24 +26807,6 @@ theorem rollback_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
     subst r
     exact ⟨rollbackModel k mOut ms, ⟨smOut.rowsC, srest⟩, fun _ =>
       ⟨.rollbackModule stack inKind outKind, second⟩, by simp⟩
-
-/-- Commit-side helper: `commit_artifact_checkpoint` on the active owned checkpoint `cp` over
-`BodyRun` and `SimpleReplies` flushes and commits `cp`, or on error rolls back `cp` cleanly without
-leaving the input poisoned. -/
-theorem commit_artifact_checkpoint_sim
-    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
-    {ctr : Nat} {cp : parse.transaction.Checkpoint}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
-    (hinv : Model.KM.Inv k)
-    (hown : ∃ m, g.marks.head? = some m ∧ m.cp = cp)
-    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint s cp)
-      used rest (r, s')) :
-    (r = .Ok () → ArenasExtend s s' ∧ k.toK.FlushOK) ∧
-    (∀ err, r = .Err err → s'.transaction_failed = false) := by
-  sorry
 
 private theorem option_shared_eq_true {o : Option U32} {x : U32}
     (h : core.option.Option.Insts.CoreCmpPartialEqOption.eq
@@ -30571,61 +30502,6 @@ theorem manifest_write_encodes {w w' : parse.artifact.wire.Writer} {nm : Str} {n
   · exact hname
   · exact forall₂_translate hdirect
   · exact forall₂_translate hsparse
-
-/-- Writer helper W5 (`parse.artifact.encode`): assembles `manifest_write_encodes`,
-`encoder_tables_self_only`, `write_block_encodes`, and `encoder_terms_self_only` into a
-writer-shaped `ASection` satisfying `SectionOf k M σ`, `Encodes σ bytes`, and `blake3 bytes = h`.
-Invoked by `commit_hashed_artifact` on the post-inner-commit state (`k.view = none`) with the
-`imports` and `blocks` captured before committing the inner module checkpoint. -/
-theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
-    {blake3 : List UInt8 → Model.Digest}
-    {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {rawProv : parse.artifact.manifest.Provenance}
-    {imports : parse.artifact.ResolvedImports}
-    {blocks : Slice (alloc.vec.Vec U32)} {hasher : H}
-    {sec : parse.artifact.Section} {rows : parse.artifact.arena.Rows}
-    {addrs : alloc.vec.Vec (Array Std.U8 32#usize × U32)}
-    (hrep : RepMPrePublish s k M g ctr) (hinv : PrePublishInv k M) (hquot : QuotEqNameM6 k)
-    (hidx : UInt32.ofNat rawMod.index.val = M.index)
-    (hname : strToUTF8? rawMod.«name» = some M.name)
-    (htool : digestOfArray rawMod.toolchain = M.toolchain)
-    (hnat : k.nativeNameOf M.index = some M.name ∧ k.artifactOf M.index = none)
-    (hview : k.view = none)
-    (himps : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
-      List.Forall₂
-        (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
-          ∃ (idx32 : U32) (mArt : Model.Installed),
-            UInt32.ofNat idx32.val = imp.1 ∧
-            lookupArtifactMap s.views.artifacts idx32 = .ok (some art) ∧
-            k.artifactOf imp.1 = some mArt ∧
-            strToUTF8? art.«name» = some mArt.name ∧
-            digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
-            digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
-        imports.modules.val M.imports)
-    (hblks : List.Forall₂
-      (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.wireRows)
-      blocks.val (k.entries.filter (·.owner == some M.index)))
-    (hrecSuf : RecDisplaySuffixAt s g.rows (blocks.val.flatMap (·.val)))
-    (hboot : rawProv ≠ .StockBootstrap →
-      ∀ blk ∈ blocks.val, ∀ h ∈ blk.val, ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
-    (hhash : ∀ bs h, inst.hash hasher bs = .ok h →
-      digestOfArray h = blake3 (bytesOfU8List bs.val))
-    (hcall : parse.artifact.encode inst s rawMod rawProv imports blocks hasher =
-      .ok (.Ok (sec, rows, addrs))) :
-    ∃ σ : Model.ASection,
-      Model.SectionOf k M σ ∧
-      Model.Encodes σ (bytesOfU8List sec.bytes.val) ∧
-      blake3 (bytesOfU8List sec.bytes.val) = digestOfArray sec.hash ∧
-      (∀ e ∈ k.entries, e.owner = some M.index →
-        ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
-      List.Forall₂ (fun h r => DenotesName s h r.name) rows.declarations.val
-        ((k.entries.filter (·.owner == some M.index)).flatMap (·.wireRows)) ∧
-      addrs.val.length = rows.declarations.val.length ∧
-      (∀ h ∈ rows.declarations.val, h.val < arenaLen s.env.names) ∧
-      (∀ h ∈ rows.names.val, h.val < arenaLen s.env.names) ∧
-      (∀ h ∈ rows.levels.val, h.val < arenaLen s.t.u.levels) := by
-  sorry
 
 /-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2): simulates the generated
 `commit_module_artifact` body over `BodyRun` and `SimpleReplies` (`ensure_publishes`, owns-check,
