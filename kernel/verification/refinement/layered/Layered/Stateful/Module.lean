@@ -1419,8 +1419,8 @@ structure RepMarksM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) 
 /-- Conditional safe former/constructor reference closure across unchecked prefixes
 (`stateful-layer-m6.md` §5.2): at every entry index `i` whose prefix `es.take (i + 1)` contains
 at least one unchecked entry, every safe (non-unsafe, non-partial) former or constructor row of
-`es[i]` mentions only safe rows of `Model.logical es` in its converted closed type. Checked
-prefixes need no stored evidence and are derived from `Model.KM.Inv.base` on demand
+`es[i]` mentions only safe rows of `Model.logical (es.take (i + 1))` in its converted closed type.
+Checked prefixes need no stored evidence and are derived from `Model.KM.Inv.base` on demand
 (`RepM.safeRowRefs_logical`). -/
 def PrefixSafeRowRefs (es : List Model.Entry) : Prop :=
   ∀ (i : Nat) (e : Model.Entry), es[i]? = some e →
@@ -1429,7 +1429,8 @@ def PrefixSafeRowRefs (es : List Model.Entry) : Prop :=
       (r.kind.isFormer = true ∨ ∃ ind np nf, r.kind = .ctor ind np nf) →
       ∀ ex, Model.OpenTerm.toClosedDExpr r.type.toOpen = some ex →
         ∀ n ∈ Model.DExpr.constNames ex,
-          ∃ r' ∈ Model.logical es, r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false
+          ∃ r' ∈ Model.logical (es.take (i + 1)),
+            r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false
 
 theorem PrefixSafeRowRefs.nil : PrefixSafeRowRefs [] := by
   intro _ _ hi; cases hi
@@ -1451,13 +1452,8 @@ theorem PrefixSafeRowRefs.append_non_former_ctor {es : List Model.Entry} {eNew :
   · rw [List.getElem?_append_left hlt] at hi
     have htake : (es ++ [eNew]).take (i + 1) = es.take (i + 1) :=
       List.take_append_of_le_length (Nat.succ_le_of_lt hlt)
-    rw [htake] at he₀
-    obtain ⟨r', hr', hnm, hu, hp⟩ := hprev i e hi ⟨e₀, he₀, hfalse⟩ r hr huns hpar hkind ex hex n hn
-    have hr'App : r' ∈ Model.logical (es ++ [eNew]) := by
-      unfold Model.logical at hr' ⊢
-      rw [List.flatMap_append, List.filter_append]
-      exact List.mem_append_left _ hr'
-    exact ⟨r', hr'App, hnm, hu, hp⟩
+    rw [htake] at he₀ ⊢
+    exact hprev i e hi ⟨e₀, he₀, hfalse⟩ r hr huns hpar hkind ex hex n hn
   · have hge : es.length ≤ i := Nat.le_of_not_lt hlt
     rw [List.getElem?_append_right hge] at hi
     cases hsub : i - es.length with
@@ -1553,7 +1549,12 @@ theorem RepM.safeRowRefs_logical {s : parse.Input} {k : Model.KM} {g : RepGhost}
   obtain ⟨e, heMem, hrIn⟩ := List.mem_flatMap.mp hrAll
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp heMem
   by_cases hUnch : ∃ e₀ ∈ k.toK.entries.take (i + 1), e₀.checked = false
-  · exact hrep.prefixSafeRowRefs i e hi hUnch r hrIn huns hpar hkind ex hex n hn
+  · obtain ⟨r', hr'Pref, hnm, hu, hp⟩ :=
+      hrep.prefixSafeRowRefs i e hi hUnch r hrIn huns hpar hkind ex hex n hn
+    obtain ⟨hr'AllPref, hr'Safe⟩ := List.mem_filter.mp hr'Pref
+    obtain ⟨e', he'Pref, hr'In⟩ := List.mem_flatMap.mp hr'AllPref
+    exact ⟨r', List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e', List.mem_of_mem_take he'Pref, hr'In⟩, hr'Safe⟩,
+      hnm, hu, hp⟩
   · have hAllCh : ∀ e₀ ∈ k.toK.entries.take (i + 1), e₀.checked = true := by
       intro e₀ he₀
       cases hc : e₀.checked with
