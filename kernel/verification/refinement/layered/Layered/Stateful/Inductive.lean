@@ -10909,6 +10909,7 @@ theorem check_block_split_unsafe {reply : env.Environment → DeclMapReply}
       Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
       Model.Checks sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
+      g'.marks = g.marks ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
   sorry
 
@@ -16597,8 +16598,8 @@ rows by the final ones at the same names, and `validate_all` accepts every row t
 entry `Rep` for the positive clauses of `Rep` that read the fields `BlockInputFrame` keeps (the jobs, the pool, the
 fingerprints, …) and the stage invariant's frame for the rest, this gives freshness and
 `ReservedOK` of the installed rows `rs`, arena growth from the represented input, the checker store's holder at the
-output, and `Rep` of the model state extended by the checked entry up to the package verdicts that
-`return_package_verdicts` writes next. -/
+output, and `Rep` of the model state extended by the checked entry, at a ghost with the entry's marks, up to the
+package verdicts that `return_package_verdicts` writes next. -/
 private theorem block_stage_finish {s₁ cur cur' out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {checks : nbe.Store} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader} {b : BlockDecl} {first : inductive.Ind} {ps sp : List Model.Name}
@@ -16635,7 +16636,7 @@ private theorem block_stage_finish {s₁ cur cur' out : parse.Input} {k : Model.
     (∀ r ∈ rs, ReservedOK (logical k.entries) r) ∧
     ArenasExtend s₁ out ∧
     HolderOK out.t out.env checks.verdict_known checks.native ∧
-    ∃ g' oldVerdicts,
+    ∃ g' oldVerdicts, g'.marks = g.marks ∧
       Rep { out with package_verdicts := oldVerdicts }
         { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
   sorry
@@ -16683,6 +16684,7 @@ theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
           ((syn.keep fun n => (coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν))) ∧
       Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
+      g'.marks = g.marks ∧
       Rep s' { k with entries := k.entries ++ [⟨(.inductive b.params b.types), rs, true, sp⟩] } g' ctr := by
   classical
   let sp := Model.spelledNames.filter fun nm => decide (∃ r ∈ Model.logical k.entries, r.name = nm)
@@ -16697,10 +16699,10 @@ theorem check_block_split_safe {reply : env.Environment → DeclMapReply}
   obtain ⟨recStage, syn, rs, hmid, hframe, hlitR, hentryR, hidx, hres, hidxIn, hrows, -, -, -, hpos, hgenFresh, hnamed, hrefs,
     -, hhosts, hcone⟩ :=
     block_route_ok (sp := sp) hfront hrep hinv hsp hreply hgen
-  obtain ⟨hfresh, hreserved, hext, hholder, g', pv, hrep'⟩ :=
+  obtain ⟨hfresh, hreserved, hext, hholder, g', pv, hmarks, hrep'⟩ :=
     block_stage_finish (sp := sp) hrep hinv hfront hmid hframe hlitR hentryR hidx hres hidxIn hrows hgenFresh hnamed
       hpos.2.2.2.2.2.2.2.1 hrefs hused hinstall hvalid
-  refine ⟨rs, sp, syn, g', hsp.1, hsp.2, hfresh, hreserved, hpos, hhosts, hcone, ?_, ?_⟩
+  refine ⟨rs, sp, syn, g', hsp.1, hsp.2, hfresh, hreserved, hpos, hhosts, hcone, ?_, hmarks, ?_⟩
   · rw [return_package_verdicts_eq hreturn]
     exact Layered.Sim.ArenasExtend.trans hext arenasExtend_of_packageVerdicts
   · exact return_package_verdicts_rep (oldVerdicts := pv) hrep' hholder hreturn

@@ -119,6 +119,7 @@ theorem inductive_add_typed_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
         ((b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
           Model.RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
         ArenasExtend s s' ∧
+        g'.marks = g.marks ∧
         Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s') := by
   sorry
@@ -152,6 +153,7 @@ theorem check_block_safe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} 
           ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν))) ∧
       Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
+      g'.marks = g.marks ∧
       Rep s' { k with entries := k.entries ++ [⟨(.inductive b.params b.types), rs, true, sp⟩] } g' ctr := by
   sorry
 
@@ -174,6 +176,7 @@ theorem check_block_unsafe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost
       Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
       Model.Checks sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
+      g'.marks = g.marks ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
   sorry
 
