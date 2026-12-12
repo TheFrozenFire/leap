@@ -231,10 +231,11 @@ def main(llbc):
         def check_ty(ty):
             ty = resolve(ty)
             key = id(ty)
-            if key in memo:
-                return memo[key]
+            entry = memo.get(key)
+            if entry is not None and entry[0] is ty:
+                return entry[1]
             res = ty_hit(ty)
-            memo[key] = res
+            memo[key] = (ty, res)
             return res
         return check_ty
 

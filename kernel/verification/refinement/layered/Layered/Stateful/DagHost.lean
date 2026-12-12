@@ -278,9 +278,12 @@ def retiredOnUnwindM6 (c : CallM6) : List DropM6 :=
   | .shared iid | .exclusive iid => [.input iid]
 
 /-- An `Input` receiver of an M6 call that left unwound is not passed to any later M6 public call
-(`kernel-end-statement.md:589, 703`; `kernel-end-statement-leap.md` Part 2 row 11). Dropping live
-borrowed handles (including the retired `Input` or a live shared token) remains admitted, and moved
-handles keep their move discipline. -/
+(`kernel-end-statement.md:589, 703`; `kernel-end-statement-leap.md` Part 2 row 11). This predicate
+scopes only `Input` retirement (leaving `dropPublic` of live handles admitted); `ConcurrentRuntimeM6`
+enforces `Input` disjointness (`DisjointLivePublicM6`) and `Input` retirement (`NoReuseAfterUnwindM6`)
+without adding a separate M6 `Borrowing` move-discipline predicate (`m6PublicOps.enter` leaves the
+public table unchanged, whereas moved-handle consumption on unwind is enforced on the session surface
+by `Borrowing` in `WellBehavedCaller`). -/
 def NoReuseAfterUnwindM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
   ∀ pre l post, log = pre ++ l :: post →
     ∀ c args, l.observation = .leaveUnwoundABI c args →

@@ -243,6 +243,10 @@ def main():
     _staged_first.rename(destination)
 }"""
 
+
+        mixed_inst_extra = '\n    pub struct GenericInner<T>(pub T);\n    pub struct GenericOuter<A, B> {\n        pub first: GenericInner<A>,\n        pub second: GenericInner<B>,\n    }\n    pub struct Other(pub u32);\n'
+        mixed_inst_ws = '    pub(crate) fn write_staged(destination: &Path) -> io::Result<Staged> {\n        let (staged, file) = Staged::create(destination)?;\n        let writer = BufWriter::with_capacity(1 << 22, file);\n        let o0 = GenericOuter { first: GenericInner(Other(0)), second: GenericInner(Other(0)) };\n        let o1 = GenericOuter { first: GenericInner(Other(1)), second: GenericInner(Other(1)) };\n        let o2 = GenericOuter { first: GenericInner(Other(2)), second: GenericInner(Other(2)) };\n        let o3 = GenericOuter { first: GenericInner(Other(3)), second: GenericInner(Other(3)) };\n        let o4 = GenericOuter { first: GenericInner(Other(4)), second: GenericInner(Other(4)) };\n        let o5 = GenericOuter { first: GenericInner(Other(5)), second: GenericInner(Other(5)) };\n        let o6 = GenericOuter { first: GenericInner(Other(6)), second: GenericInner(Other(6)) };\n        let o7 = GenericOuter { first: GenericInner(Other(7)), second: GenericInner(Other(7)) };\n        let o8 = GenericOuter { first: GenericInner(Other(8)), second: GenericInner(Other(8)) };\n        let o9 = GenericOuter { first: GenericInner(Other(9)), second: GenericInner(Other(9)) };\n        drop(o0); drop(o1); drop(o2); drop(o3); drop(o4);\n        drop(o5); drop(o6); drop(o7); drop(o8); drop(o9);\n        let bad = GenericOuter { first: GenericInner(staged), second: GenericInner(writer) };\n        panic!("boom: {:?}", core::mem::size_of_val(&bad));\n    }'
+
         changes = [
             ("a second Mutex::new(())", crate(extra="pub fn rogue() -> Mutex<()> { Mutex::new(()) }"),
              "mentions Mutex<()> or Mutex<TypeVar>"),
@@ -274,6 +278,9 @@ def main():
              "compound drop drops Staged before BufWriter"),
             ("generic struct GenericPair<Staged, BufWriter<File>> dropped on panic!",
              crate(write_staged=generic_struct_drop_ws, extra="pub struct GenericPair<A, B> { pub a: A, pub b: B }"),
+             "compound drop drops Staged before BufWriter"),
+            ("same-process mixed generic instantiations (10x GenericOuter<Other,Other> then GenericOuter<Staged,BufWriter>)",
+             crate(extra=mixed_inst_extra, write_staged=mixed_inst_ws),
              "compound drop drops Staged before BufWriter"),
             ("generic enum GenericEnum::Both(Staged, BufWriter<File>) dropped on panic!",
              crate(write_staged=generic_enum_drop_ws, extra="pub enum GenericEnum<A, B> { Empty, Both(A, B) }"),
