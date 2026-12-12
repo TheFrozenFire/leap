@@ -13,6 +13,18 @@ open Leap.Refinement.Terms Leap.Host.Accessors
 
 namespace Leap.Host.Transfer
 
+private def addAgreementRule (rules : NameMap (Array Name)) (entry : Name × Name) :
+    NameMap (Array Name) :=
+  let (body, agreement) := entry
+  rules.insert body ((rules.find? body).getD #[] |>.push agreement)
+
+private initialize agreementRules : SimplePersistentEnvExtension (Name × Name) (NameMap (Array Name)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := addAgreementRule
+    addImportedFn := fun modules =>
+      modules.foldl (fun rules entries => entries.foldl addAgreementRule rules) {}
+  }
+
 private def attempt (action : TacticM Unit) : TacticM Bool := do
   let before ← saveState
   try
@@ -136,6 +148,18 @@ private def changeBody (goal core newBody : Expr) (localBody : Bool) : TacticM U
   let newGoal := mkAppN goal.getAppFn (goal.getAppArgs.set! 4 newCore)
   setGoals [← (← getMainGoal).change newGoal]
 
+private def reuseAgreement (body : Name) : TacticM Bool := do
+  let some rules := (agreementRules.getState (← getEnv)).find? body | return false
+  for rule in rules do
+    if ← attempt do
+      let theoremTerm ← mkConstWithFreshMVarLevels rule
+      let premises ← (← getMainGoal).apply theoremTerm
+      for premise in premises do
+        setGoals [premise]
+        evalTactic (← `(tactic| transfer_input_base))
+      then return true
+  return false
+
 private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContext do
   if fuel == 0 then throwError "agreement recursion limit"
   let goal ← whnfR (← getMainTarget).consumeMData.headBeta
@@ -152,6 +176,7 @@ private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContex
   if code != reduced then changeBody goal core reduced localBody
   let code := reduced
   let head := code.getAppFn.constName?.getD .anonymous
+  if ← reuseAgreement head then return
   if head.toString.contains "storage.Base.get_packed" then
     let .inductInfo kind ← getConstInfo `Leap.Host.Generated.PageRecordKind
       | throwError "page record kinds"
@@ -288,6 +313,14 @@ private def proveOne (output bodyName : Name) (paths : Array (Nat × Array Nat))
         let openGoals ← Tactic.run proof.mvarId! (Tactic.withoutRecover (solveAgreement 70))
         unless openGoals.isEmpty do throwError "open agreement goals"
         let agreementProof ← instantiateMVars proof
+        let inputs := params.push own
+        let locals := inputs.foldl (fun locals var => locals.setBinderInfo var.fvarId! .implicit) (← getLCtx)
+        let agreementValue ← withLCtx locals (← getLocalInstances) do
+          mkLambdaFVars (inputs ++ assumptions) agreementProof
+        let agreementName := output ++ `agreement
+        let agreementType ← inferType agreementValue
+        addDecl (.thmDecl (TheoremVal.mk ⟨agreementName, [], agreementType⟩ agreementValue [agreementName]))
+        let agreementProof := mkAppN (mkConst agreementName) (inputs ++ assumptions)
         let cursorTy ← mkAppM ``Cursor #[args[0]!]
         withLocalDeclD `q cursorTy fun q => withLocalDeclD `rest cursorTy fun rest =>
         withLocalDeclD `r args[1]! fun r => do
@@ -305,6 +338,7 @@ private def proveOne (output bodyName : Name) (paths : Array (Nat × Array Nat))
             addDecl (.thmDecl (TheoremVal.mk ⟨output, [], type⟩ value [output]))
             let axioms ← collectAxioms output
             if axioms.contains `sorryAx then throwError "generated equation depends on sorryAx"
+            modifyEnv (agreementRules.addEntry · (bodyName, agreementName))
 
 
 /-- Derive a source equation from the generated recovery and checked page-reply agreement.
