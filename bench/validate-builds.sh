@@ -39,10 +39,14 @@ file_build() {
   [ -n "${WARM:-}" ] || { sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null; } ||
     { echo "build failed: the page cache could not be dropped" > "$d.log"; return 0; }
   # The build's window alone ($d.window.json, bench/window.py: its wall time, counters, CPU time and disk reads): from
-  # here, as stock-wall.py's starts after its cache drop.
+  # here, as stock-wall.py's starts after its cache drop. BENCH_WIDTH selects 8 (default, CPUs 0-7) or 16 (CPUs 0-15).
+  local width=${BENCH_WIDTH:-8} cpus
+  case $width in 8|16) ;; *) echo "build failed: unsupported BENCH_WIDTH=$width" > "$d.log"; return 1 ;; esac
+  [ "$(nproc)" -ge "$width" ] || { echo "build failed: requested $width cores, VM has $(nproc)" > "$d.log"; return 1; }
+  cpus="0-$((width - 1))"
   PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
-    LEAP_TOOLCHAIN=$s/deps/leap/$name LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
-    python3 -B "$(dirname "$0")/window.py" "$d.window.json" taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
+    BENCH_CPUS=$cpus LEAP_TOOLCHAIN=$s/deps/leap/$name LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
+    python3 -B "$(dirname "$0")/window.py" --cpus "$cpus" "$d.window.json" taskset -c "$cpus" /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
     "$bin" build "${checkout[$p]}" "$deps" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
@@ -75,13 +79,14 @@ files_part() {
   WARM=1 file_build "$bin" "$p" "$warm/$p-warm" "$@"
   if [ -d "$dest" ]; then
     python3 - "$dest/wall.json" "$dest.window.json" "$warm/$p-warm.window.json" \
-      "$(find "$dest/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)" "$("$(dirname "$0")/cpu-id.sh")" <<'PY'
+      "$(find "$dest/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)" "$("$(dirname "$0")/cpu-id.sh")" "${BENCH_WIDTH:-8}" <<'PY'
 import json, os, sys
-path, cold, warm, lanes, cpu = sys.argv[1:]
+path, cold, warm, lanes, cpu, width = sys.argv[1:]
+width = int(width)
 cold = json.load(open(cold))
 warm = json.load(open(warm)) if os.path.exists(warm) else None
-json.dump({'wall': cold['wallSeconds'], 'warm': warm and warm['wallSeconds'], 'lanes': int(lanes), 'cpu': cpu,
-           'window': cold, 'warmWindow': warm}, open(path, 'w'))
+json.dump({'wall': cold['wallSeconds'], 'warm': warm and warm['wallSeconds'], 'lanes': int(lanes), 'width': width,
+           'cpus': f'0-{width - 1}', 'cpu': cpu, 'window': cold, 'warmWindow': warm}, open(path, 'w'))
 PY
   fi
   rm -f "$dest.window.json"

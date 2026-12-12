@@ -537,7 +537,11 @@ def qualified():
         s, h = json.loads(score), json.loads(host)
         usage = json.loads(text(d / 'usage.json') or '{}')
         units = {(u['unit'], u['cache']): {k: u.get(k) for k in ('median', 'min', 'max', 'verdict')} for u in s['units']}
-        yield {'run': d.name, 'time': h['started'], 'mode': h['mode'], 'main': h['main'], 'candidate': h['candidate'],
+        width = int(s.get('width', h.get('width', 8)))
+        cpus = s.get('cpus', h.get('cpus', f'0-{width - 1}'))
+        yield {'run': d.name, 'time': h['started'], 'mode': h['mode'], 'width': width, 'cpus': cpus,
+               'suiteOnly': bool(s.get('suiteOnly', h.get('suiteOnly', False))),
+               'main': h['main'], 'candidate': h['candidate'],
                'rounds': s['rounds'], 'threshold': s['threshold'], 'mathlib': units.get(('mathlib', 'cold')),
                'suite': {c: {k: s['suite'][c].get(k) for k in ('median', 'min', 'max', 'verdict', 'complete')} for c in ('cold', 'warm')},
                'projects': {u: {c: units[(u, c)] for c in ('cold', 'warm')} for u, c in units if u != 'mathlib'},

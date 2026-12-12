@@ -466,11 +466,17 @@ function render() {
   // The qualified headline (four balanced rounds on one exclusive VM, raw walls): each session's median over its
   // rounds, the suite's only from sessions with all five projects in every round; validation's single builds are
   // indicative.
-  const QH = (DATA.qualified || []).filter(r => r.mode === 'headline');
-  const qPoints = get => QH.map(r => ({ t: Date.parse(r.time), v: get(r) })).filter(p => p.v != null);
-  ratioKpi('Verification suite from cold, qualified median, stock ÷ leap', qPoints(r => r.suite.cold.complete ? r.suite.cold.median : null), '#qualified');
-  ratioKpi('Verification suite warm, qualified median, stock ÷ leap', qPoints(r => r.suite.warm.complete ? r.suite.warm.median : null), '#qualified');
-  ratioKpi('Mathlib as a project\'s dependency, wall time, qualified median, stock ÷ leap', qPoints(r => r.mathlib && r.mathlib.median), '#qualified');
+  const QH8 = (DATA.qualified || []).filter(r => r.mode === 'headline' && (r.width || 8) === 8);
+  const QH16 = (DATA.qualified || []).filter(r => r.mode === 'headline' && r.width === 16);
+  const qPoints = (rows, get) => rows.map(r => ({ t: Date.parse(r.time), v: get(r) })).filter(p => p.v != null);
+  ratioKpi('Verification suite from cold (8c), qualified median, stock ÷ leap', qPoints(QH8, r => r.suite.cold.complete ? r.suite.cold.median : null), '#qualified');
+  ratioKpi('Verification suite warm (8c), qualified median, stock ÷ leap', qPoints(QH8, r => r.suite.warm.complete ? r.suite.warm.median : null), '#qualified');
+  ratioKpi('Mathlib as a project\'s dependency (8c), wall time, qualified median, stock ÷ leap', qPoints(QH8, r => r.mathlib && r.mathlib.median), '#qualified');
+  if (QH16.length) {
+    ratioKpi('Verification suite from cold (16c), qualified median, stock ÷ leap', qPoints(QH16, r => r.suite.cold.complete ? r.suite.cold.median : null), '#qualified');
+    ratioKpi('Verification suite warm (16c), qualified median, stock ÷ leap', qPoints(QH16, r => r.suite.warm.complete ? r.suite.warm.median : null), '#qualified');
+    ratioKpi('Mathlib as a project\'s dependency (16c), wall time, qualified median, stock ÷ leap', qPoints(QH16, r => r.mathlib && r.mathlib.median), '#qualified');
+  }
   ratioKpi('Verification suite from cold, indicative (validation, single build), stock ÷ leap', S.suite, '#speed');
   ratioKpi('Verification suite warm, indicative (validation, single build), stock ÷ leap', S.suiteWarm, '#speed');
   ratioKpi('Projects, peak RAM, leap ÷ stock', S.memory, '#memory');
@@ -567,14 +573,15 @@ function render() {
   c = card(sp, 'Qualified sessions: stock ÷ leap and milestone A/Bs', 'Four balanced rounds (AB, BA, AB, BA) of the suite (cold and warm) and of Mathlib as a project\'s dependency on one exclusive VM, raw wall seconds (bench/qualified): the median of the four paired ratios and their min–max. The suite\'s ratio is the five projects\' geometric mean inside each round; a round without all five leaves it incomplete. Against the claim\'s threshold (5× for the headline, 1× for a milestone): met when all four rounds meet it, below when all four are under it, inconclusive otherwise. This measures repeatability on the sampled machines.', true);
   c.id = 'qualified';
   const qt = el('table', { class: 'table' }, c), qh = el('tr', {}, el('thead', {}, qt));
-  for (const h of ['session', 'arms', 'suite cold', 'suite warm', 'Mathlib', 'cost']) el('th', {}, qh, h);
+  for (const h of ['session', 'width', 'arms', 'suite cold', 'suite warm', 'Mathlib', 'cost']) el('th', {}, qh, h);
   const qb = el('tbody', {}, qt);
   for (const r of [...(DATA.qualified || [])].reverse()) {
     const tr = el('tr', {}, qb);
     const read = x => x && x.median ? `${times(x.median)} (${fmt(x.min, 2)}–${fmt(x.max, 2)}) ${x.verdict}` : `– ${x ? x.verdict : ''}`;
     el('td', {}, tr, fmtTime(Date.parse(r.time)));
+    el('td', {}, tr, `${r.width || 8}c`);
     el('td', {}, tr, r.mode === 'headline' ? `stock ÷ ${r.main.slice(0, 9)}` : `${r.main.slice(0, 9)} ÷ ${r.candidate.slice(0, 9)}`);
-    el('td', {}, tr, read(r.suite.cold)); el('td', {}, tr, read(r.suite.warm)); el('td', {}, tr, read(r.mathlib));
+    el('td', {}, tr, read(r.suite.cold)); el('td', {}, tr, read(r.suite.warm)); el('td', {}, tr, r.suiteOnly ? '– (suite-only)' : read(r.mathlib));
     el('td', {}, tr, r.dollars == null ? '–' : `$${fmt(r.dollars, 2)}`);
   }
   c = card(sp, 'Verification suite, wall time from cold on 8 CPUs, stock ÷ leap: indicative', 'Validation\'s single builds of each main head: each project\'s own modules built over their built dependencies, from a dropped page cache, the build alone timed, against stock\'s cached time on the same CPU and VM type; higher is faster. Indicative only: single builds on a VM can be off by a third (the qualified sessions above are the measure).');
