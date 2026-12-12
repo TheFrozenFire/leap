@@ -785,6 +785,11 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
     DenotesName s disp `Eq → (rows c).isSome
   eqMintedLocal : ∀ c disp, lookupModU32 s.views.minted c = .ok (some disp) →
     DenotesName s disp `Eq → s.views.current.isSome ∧ lookupModU32 s.views.«local» disp = .ok (some c)
+  declarationCounts : ∃ nd no,
+    Layered.Session.mapLen s.env.decls = .ok nd ∧
+    storage.packed.OwnerMap.impl.len s.views.owners = .ok no ∧
+    nd.val = k.effectiveRows.length ∧ no.val ≤ nd.val
+  ownerSupport : ∀ h, rows h = none → s.views.owners.lookup_entry h = .ok none
 
 /-- Checkpoint mark invariant for module-layer inputs. Saves the checked environment and
 entry invariants along with the packed storage and the view cursors needed to restore an
@@ -1783,7 +1788,7 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
         U32.Insts.Leap_kernelStorageStableHash init.env.decls = .ok 0#usize from
         MapEmpty.len declsEmpty, viewsIdle.ownerLen]
     simp
-  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro idx
     refine ⟨none, ?_, ?_⟩
     · have hraw : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
@@ -1877,6 +1882,9 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
   · intro c disp route _
     rw [hminted c] at route
     cases Result.ok_injective route
+  · exact ⟨0#usize, 0#usize, MapEmpty.len declsEmpty, viewsIdle.ownerLen, rfl, Nat.le_refl _⟩
+  · intro h _
+    exact Layered.Session.owner_idle_get hd.ownersBase hd.ownersEntries h
 
 /-! ### 5. Entry-point physical invariant of a fresh input -/
 
@@ -2722,6 +2730,8 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
       exact prior.activeIdentity v ord hv active
     eqCopyInstalled := prior.eqCopyInstalled
     eqMintedLocal := prior.eqMintedLocal
+    declarationCounts := prior.declarationCounts
+    ownerSupport := prior.ownerSupport
   }
 
 
@@ -11965,6 +11975,8 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
         intro c disp route den
         exact rep.eqCopyInstalled c disp (by simpa only [copyOfEq] using route)
           ((nameEq _ _).mp den)
+      declarationCounts := by simpa only [ownerEq] using rep.declarationCounts
+      ownerSupport := by simpa only [ownerEq] using rep.ownerSupport
       eqMintedLocal := by
         intro c disp route _
         simp only [sharedEq] at route
@@ -13766,8 +13778,7 @@ private theorem artifactMatchesOfReads {s s' : parse.Input} {raw : parse.artifac
 private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
     (h : RepViews s k rows) (quiet : k.Quiescent)
     (views : s'.views = s.views) (root : s'.root = s.root)
-    (ownerCount : parse.views.Input.has_unowned_declarations s' =
-      parse.views.Input.has_unowned_declarations s)
+    (declCount : Layered.Session.mapLen s'.env.decls = Layered.Session.mapLen s.env.decls)
     (names : arenaLen s'.env.names = arenaLen s.env.names)
     (levels : arenaLen s'.t.u.levels = arenaLen s.t.u.levels)
     (grow : ArenasExtend s s') (back : ArenasExtend s' s) :
@@ -13796,6 +13807,8 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     eqCopyInstalled := by
       intro c disp route den
       exact h.eqCopyInstalled c disp (by simpa only [views] using route) (den.mono back)
+    declarationCounts := by simpa only [declCount, views] using h.declarationCounts
+    ownerSupport := by simpa only [views] using h.ownerSupport
     eqMintedLocal := by
       intro c disp route den
       rw [views]
@@ -13812,7 +13825,9 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     exact artifactMatchesOfReads (matchesArt raw art got matched) grow views names levels
   · rw [views]
     exact h.registryMatch
-  · refine ⟨by rw [ownerCount]; exact h.ownersMatch.1, ?_⟩
+  · refine ⟨?_, ?_⟩
+    · simpa only [parse.views.Input.has_unowned_declarations, env.Environment.impl.decls,
+        alloc.sync.Arc.deref, bind_ok, declCount, views] using h.ownersMatch.1
     intro hd raw r row dr
     rw [views]
     exact h.ownersMatch.2 _ _ _ row (dr.mono back)
@@ -14009,7 +14024,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
       exact ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj, h.headsListed⟩
   have hViews := thawedViewsOfReads rep.views quiet viewsEq
     (by rw [frame.shape])
-    (by unfold parse.views.Input.has_unowned_declarations env.Environment.impl.decls; rw [viewsEq, decls])
+    (by rw [decls])
     frame.names.reads.len frame.levels.reads.len grow back
   have inactive : s.views.current = none := rep.views.viewMatch.1.mpr quiet.2.2.2.1
   have outInactive : out.views.current = none := by rwa [viewsEq]
@@ -14477,12 +14492,8 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
     have nonroot := hfr.quiescent.2.1
     cases k
     simpa [Model.KM.thaw] using nonroot
-  have owned : parse.views.Input.has_unowned_declarations out =
-      parse.views.Input.has_unowned_declarations {s₀ with views := fr.views} := by
-    unfold parse.views.Input.has_unowned_declarations
-    simp only [env.Environment.impl.decls, bind_ok, vShape, eShape, evDecls]
-    change (Layered.Session.mapLen fr.decls >>= _) = (Layered.Session.mapLen s₀.env.decls >>= _)
-    rw [declLen]
+  have owned : Layered.Session.mapLen out.env.decls = Layered.Session.mapLen s₀.env.decls := by
+    rw [eShape, evDecls, declLen]
   obtain ⟨grow, back⟩ := arenasExtendFromReads (s := {s₀ with views := fr.views}) (s' := out)
     pRead eRead aRead wRead nRead sRead lRead nameRead keyRead oldStore oldL.mem oldN oldK
   have root := (input_new_fresh_facts hi).2.2.2.2.2.2.1
@@ -19033,6 +19044,92 @@ private def ImageDenseMap (img : flat.Image) (m : storage.Map U32 (alloc.sync.Ar
     storage.Map.from_mapped_dense U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash b slots = .ok m
 
+/-- A distinct list of installed handles counts the model's effective rows. -/
+private theorem effectiveRows_length_of_keys {s : parse.Input} {k : Model.KM}
+    {rows : U32 → Option env.Decl} {keys : List U32}
+    (packed : RepPacked s rows) (views : RepViews s k rows) (inv : Model.KM.Inv k)
+    (distinct : keys.Nodup) (domain : ∀ h, h ∈ keys ↔ (rows h).isSome) :
+    keys.length = k.effectiveRows.length := by
+  classical
+  let names := k.effectiveRows.map Model.Row.name
+  have maskName (r : Model.Row) : (Model.maskRow k.masked r).name = r.name := by
+    unfold Model.maskRow
+    split <;> rfl
+  have namesNodup : names.Nodup := by
+    dsimp only [names, Model.KM.effectiveRows]
+    rw [List.map_map]
+    simpa only [Function.comp_def, maskName] using Model.KM.allRows_names_nodup inv
+  have actual : ∀ nm ∈ names, ∃ h raw, rows h = some raw ∧ DenotesName s h nm := by
+    intro nm mem
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp mem
+    obtain ⟨h, raw, got, denotes⟩ := views.effectiveForward r hr
+    exact ⟨h, raw, got, packed.envRows.names h raw got ▸ denotes.name⟩
+  let handle (nm : Model.Name) : U32 :=
+    if h : nm ∈ names then Classical.choose (actual nm h) else 0#u32
+  have handles (nm : Model.Name) (mem : nm ∈ names) :
+      ∃ raw, rows (handle nm) = some raw ∧ DenotesName s (handle nm) nm := by
+    simpa only [handle, dite_eq_left mem] using Classical.choose_spec (actual nm mem)
+  have handNodup : (names.map handle).Nodup := by
+    refine namesNodup.map_on ?_
+    intro x hx y hy same
+    obtain ⟨_, _, denX⟩ := handles x hx
+    obtain ⟨_, _, denY⟩ := handles y hy
+    exact denX.functional (same.symm ▸ denY)
+  have state : keys.toFinset = (names.map handle).toFinset := by
+    ext h
+    simp only [List.mem_toFinset, List.mem_map]
+    constructor
+    · intro mem
+      obtain ⟨raw, atKey⟩ := Option.isSome_iff_exists.mp ((domain h).mp mem)
+      obtain ⟨row, found, denotes⟩ := views.effectiveBackward h raw atKey
+      have use : row.name ∈ names := List.mem_map_of_mem found
+      have readName : DenotesName s h row.name := packed.envRows.names h raw atKey ▸ denotes.name
+      refine ⟨_, use, ?_⟩
+      exact DenotesName.inj packed.keys.keys (handles _ use).choose_spec.2 readName
+    · rintro ⟨nm, mem, rfl⟩
+      obtain ⟨raw, atKey, _⟩ := handles nm mem
+      exact (domain _).mpr (Option.isSome_iff_exists.mpr ⟨raw, atKey⟩)
+  have counts := congrArg Finset.card state
+  simpa only [List.toFinset_card_of_nodup distinct, List.toFinset_card_of_nodup handNodup,
+    List.length_map, names] using counts
+
+/-- A flat declaration map with no overlay obtains its length from its exact key domain. -/
+private theorem flatOnly_decl_keys {fa : storage.FlatMap U32 (alloc.sync.Arc env.Decl)}
+    {rows : U32 → Option env.Decl}
+    (packed : FlatMapOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
+      lookupDeclInMap (flatOnlyMap fa) true (fun _ => True))
+    (lookup : ∀ h, lookupDeclInMap (flatOnlyMap fa) h = .ok (rows h)) :
+    ∃ (keys : List U32) (len : Usize), keys.Nodup ∧
+      (∀ h, h ∈ keys ↔ (rows h).isSome) ∧
+      Layered.Session.mapLen (flatOnlyMap fa) = .ok len ∧ len.val = keys.length := by
+  obtain ⟨_, entries, size, _, distinct, pos, neg⟩ := packed.flatOK fa rfl
+  refine ⟨entries.map Prod.fst, fa.entries.len, distinct, ?_, ?_, by simpa using size.symm⟩
+  · intro h
+    constructor
+    · intro present
+      obtain ⟨p, mem, named⟩ := List.mem_map.mp present
+      obtain ⟨i, within, found⟩ := List.mem_iff_getElem.mp mem
+      have first (j : Nat) (hj : j < i) : (entries[j]'(by omega)).1 ≠ (entries[i]'within).1 := by
+        intro same
+        have keys := List.pairwise_iff_getElem.mp (List.nodup_iff_pairwise_ne.mp distinct)
+          j i (by simp; omega) (by simpa using within) hj
+        have eqKeys : (entries.map Prod.fst)[j]'(by simp; omega) =
+            (entries.map Prod.fst)[i]'(by simpa using within) := by simpa using same
+        exact keys eqKeys
+      have get := pos i within first
+      rw [found, named] at get
+      rw [lookup h] at get
+      rw [Result.ok_injective get]
+      rfl
+    · intro present
+      by_contra absent
+      have get := neg h trivial (fun v mem =>
+        absent (List.mem_map.mpr ⟨(h,v), mem, rfl⟩))
+      rw [lookup h] at get
+      rw [Result.ok_injective get] at present
+      cases present
+  · rfl
+
 private theorem loadedDenseMapOfImage (w64 : System.Platform.numBits = 64)
     (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = .ok n)
     (hsizeUsize : _root_.core.mem.size_of Usize = .ok 8#usize)
@@ -19051,7 +19148,11 @@ private theorem loadedDenseMapOfImage (w64 : System.Platform.numBits = 64)
     (∃ fa, m.flat = some fa ∧ fa.entries.len.val = d.countOf DECLS ∧
       ∀ i : Usize, ∀ h : i.val < v.decls.size,
         ∃ k x, k.val = (v.decls[i.val]'h).name ∧ declK (v.decls[i.val]'h) = some x ∧
-          BaseUncached DeclInst fa.entries i (k, x)) := by
+          BaseUncached DeclInst fa.entries i (k, x)) ∧
+    (∃ fa, m = flatOnlyMap fa) ∧
+    (∀ di, storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di →
+      ∀ words, storage.packed.DenseIndex.as_slice di = .ok words →
+      ∀ h, rows h = none → words.val[h.val]?.getD 0#u32 = 0#u32) := by
   classical
   obtain ⟨d', pairs, hd', decoded, project⟩ := DeclsExtendingProof.decodeProjection_decls projection
   cases Except.ok.inj (hd'.symm.trans directory)
@@ -19104,7 +19205,7 @@ private theorem loadedDenseMapOfImage (w64 : System.Platform.numBits = 64)
       change observe (Result.ok (rows k)) =
         (match declK row with | some v => Readback.present v | none => Readback.nonreturn) at w
       cases hk : declK row <;> cases hs : rows k <;> simp_all [observe]
-  refine ⟨⟨?_, fun k _ => ⟨rows k, agrees k⟩⟩, agrees, ?_, ?_⟩
+  refine ⟨⟨?_, fun k _ => ⟨rows k, agrees k⟩⟩, agrees, ?_, ?_, ⟨frame, mapEq⟩, ?_⟩
   · intro fa hfa
     rw [frameEq] at hfa
     cases Option.some.inj hfa
@@ -19176,6 +19277,45 @@ private theorem loadedDenseMapOfImage (w64 : System.Platform.numBits = 64)
     intro i hi
     obtain ⟨k, row, run, hit, decl⟩ := raw i (len ▸ hi)
     exact ⟨k, row, hit, decl, (getBase i (len ▸ hi) (k, row) run).2⟩
+
+  · intro di made words read h absent
+    have same := Result.ok_injective (makeSlots.symm.trans made)
+    subst di
+    obtain ⟨mapping, f, backing, directory', imageRead⟩ := image
+    obtain ⟨idx, indexRead, spec⟩ := spec_eq_ok (denseIndex_spec mapping all backing directory' imageRead)
+    cases Result.ok_injective (indexRead.symm.trans makeSlots)
+    obtain ⟨slotsWords, actual, slotLen, slotWords⟩ := spec_eq_ok spec
+    have wordsEq := Result.ok_injective (actual.symm.trans read)
+    subst words
+    have indexLen : (d.hi DECL_INDEX - d.lo DECL_INDEX) / 4 = d.countOf DECL_INDEX := by
+      simp only [Directory.lo, Directory.hi, Directory.rangeOf, Nat.add_sub_cancel_left]
+      rw [show widths.getD (DECL_INDEX - 1) 0 = 4 from rfl]
+      omega
+    rw [indexLen] at slotLen
+    have zero : declIndexWord v.decls h.val = 0 := by
+      unfold declIndexWord
+      cases chosen : v.decls.findIdx? (fun row => decide (row.name = h.val)) with
+      | none => rfl
+      | some j =>
+        obtain ⟨inside, _, _⟩ := _root_.Array.findIdx?_eq_some_iff_getElem.mp chosen
+        let hj : Usize := Usize.ofNatCore j (Nat.lt_trans (len ▸ inside) n.hBounds)
+        obtain ⟨_, row, _, _, interpreted⟩ := get hj inside
+        have lookup := (look h).symm.trans (agrees h)
+        rw [absent] at lookup
+        rw [_root_.Array.find?_eq_bind_findIdx?_getElem?, chosen] at lookup
+        simp only [Option.bind_some, _root_.Array.getElem?_eq_getElem inside] at lookup
+        change declK (v.decls[j]'inside) = some row at interpreted
+        rw [interpreted] at lookup
+        cases Result.ok_injective lookup
+    by_cases inside : h.val < slotsWords.val.length
+    · have value := slotWords h.val inside
+      rw [getElem!_pos slotsWords.val h.val inside, dense h.val (by rwa [← slotLen])] at value
+      have slot : slotsWords.val[h.val] = 0#u32 :=
+        UScalar.eq_of_val_eq ((Option.some.inj value).symm.trans zero)
+      rw [List.getElem?_eq_getElem inside, slot]
+      rfl
+    · rw [List.getElem?_eq_none (Nat.le_of_not_lt inside)]
+      rfl
 
 private theorem loadedBaseImage {T : Type} {R : storage.PageRecord T}
     {img : flat.Image} {n : Usize} {b : storage.Base T}
@@ -20408,7 +20548,7 @@ private theorem fromImageCalls {img : flat.Image} {s : parse.Input} {threads : N
 
 /-- Successful flat loading retains the producer's declaration and arena relations.
 The bootstrap registry is restored on top of these physical tables. -/
-private structure FromImageRep (s₀ s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
+private structure FromImageRep (img : flat.Image) (s₀ s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
   packed : RepPacked s rows
   terms : TermsCellsEq s.t s₀.t
   names : NamesCellsEq s.env s₀.env
@@ -20420,6 +20560,11 @@ private structure FromImageRep (s₀ s : parse.Input) (rows : U32 → Option env
   extend : ArenasExtend s₀ s
   reverse : ArenasExtend s s₀
   initialContext : ContextBuilt s
+  declarationKeys : ∃ (keys : List U32) (len : Usize), keys.Nodup ∧
+    (∀ h, h ∈ keys ↔ (rows h).isSome) ∧ Layered.Session.mapLen s.env.decls = .ok len ∧ len.val = keys.length
+  absentSlot : ∀ di, storage.packed.DenseIndex.new img flat.DECL_INDEX = .ok di →
+    ∀ words, storage.packed.DenseIndex.as_slice di = .ok words →
+    ∀ h, rows h = none → words.val[h.val]?.getD 0#u32 = 0#u32
 
 private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
     (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
@@ -20430,7 +20575,7 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
     (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hq₀ : k₀.Quiescent)
     (henc : ImageEncodesInput img s₀ bootstrap)
     (hcall : snapshot.thaw.from_image img threads = .ok (.Ok s')) :
-    FromImageRep s₀ s' g₀.rows := by
+    FromImageRep img s₀ s' g₀.rows := by
   obtain ⟨all, fmt, d, v, image, projected, derived, tables, written, sections⟩ := henc.certified
   have checked := image
   obtain ⟨_, _, _, decodedDir, _⟩ := checked
@@ -20502,7 +20647,7 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
   obtain ⟨internMapOK, internSound, internComplete⟩ :=
     loadedNameMapOfImage w64 hsizeUsize image directory projected written sections derived
       tables.2.1 old.keys hnameTable
-  obtain ⟨declMapOK, declSound, declImage, declRecords⟩ :=
+  obtain ⟨declMapOK, declSound, declImage, declRecords, mapShape, absentSlot⟩ :=
     loadedDenseMapOfImage w64 hsize hsizeUsize image directory projected written derived old.envRows hdecls
   obtain ⟨evRows, _, _⟩ := env_from_loaded_ok declSound old.envRows.names hev
   obtain ⟨evNames, evKeys, evDisplay, evIntern, evDecls, compact, _, _, undo, declLeases, nameLeases⟩ :=
@@ -20648,7 +20793,10 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
       t := out.t
       env := out.env
       count := out.count }) built refresh).2.2.1
-  exact ⟨hPacked, cells, nameCells, failed, noTx, noJobs, live, partialShape, grow, back, initialContext⟩
+  refine ⟨hPacked, cells, nameCells, failed, noTx, noJobs, live, partialShape, grow, back, initialContext, ?_, absentSlot⟩
+  obtain ⟨fa, onlyFlat⟩ := mapShape
+  rw [eShape, evDecls, onlyFlat]
+  exact flatOnly_decl_keys (onlyFlat ▸ declMapOK) (onlyFlat ▸ declSound)
 
 /-- Bootstrap image helper (`snapshot.thaw.from_image`): decodes a flat image satisfying
 certified `ImageEncodesInput img s₀ bootstrap` (from a quiescent `RepM s₀ k₀ g₀ ctr₀` producer)
@@ -25649,6 +25797,11 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     (levelBound : ∀ n, flat.Image.records image flat.LEVELS = .ok n → n.val = arenaLen out.t.u.levels)
     (blank : ∀ idx, lookupArtifactMap bootInput.views.artifacts idx = .ok none)
     (countArtifacts : secs.val.length = k.artifacts.length)
+    (declarationCounts : ∃ nd no,
+      Layered.Session.mapLen out.env.decls = .ok nd ∧
+      storage.packed.OwnerMap.impl.len out.views.owners = .ok no ∧
+      nd.val = (k.loadBootstrap root).effectiveRows.length ∧ no.val ≤ nd.val)
+    (ownerSupport : ∀ h, g.rows h = none → out.views.owners.lookup_entry h = .ok none)
     (noUnowned : Model.NoUnowned k)
     (ownerRead : ∀ h raw r, g.rows h = some raw → DenotesRow out raw r →
       ∃ (ord idx : U32), storage.packed.OwnerMap.owner out.views.owners h = .ok (some ord) ∧
@@ -25698,6 +25851,8 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     copyMapsUnpacked := ⟨inactive.mintedFlat, copies.routesFlat⟩
     activeIdentity := by intro v ord view; cases view
     eqCopyInstalled := displays.2.2
+    declarationCounts := declarationCounts
+    ownerSupport := ownerSupport
     eqMintedLocal := by
       intro c disp route _
       rw [inactive.mintedEmpty] at route
@@ -25935,7 +26090,7 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
   obtain ⟨mapped, _, backingRead, verified, returned⟩ := loadedImage
   obtain ⟨newIndex, created, indexSpec⟩ := spec_eq_ok (denseIndex_spec mapped bytes backingRead verified returned)
   cases Result.ok_injective (created.symm.trans index)
-  obtain ⟨_, indexWords, _, _⟩ := spec_eq_ok indexSpec
+  obtain ⟨indexSlots, indexWords, _, _⟩ := spec_eq_ok indexSpec
   have ⟨ownerOK, ownerUndo⟩ := loadedOwnerFromMapped indexWords ownerTable
   have namesEq : NamesCellsEq plain.env s₀.env := envKeep.symm ▸ loaded.names
   have termsEq : TermsCellsEq plain.t s₀.t := termKeep.symm ▸ loaded.terms
@@ -25956,10 +26111,36 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     obtain ⟨a, aRead, aHash, aTC⟩ := bootstrapSectionArtifacts hregEnc p mem
     have eq := Option.some.inj (Result.ok_injective (aRead.symm.trans read))
     exact eq ▸ ⟨aHash, (congrArg digestOfArray aTC).trans toolchainEq.symm⟩
+  obtain ⟨keys, declLen, distinctKeys, keyDomain, keyRead, physicalKeyCount⟩ := loaded.declarationKeys
+  have declRead : Layered.Session.mapLen plain.env.decls = .ok declLen := envKeep.symm ▸ keyRead
+  have actualCount := effectiveRows_length_of_keys hrep₀.packed hrep₀.views hinv₀ distinctKeys keyDomain
+  have owningLen : storage.packed.OwnerMap.impl.len plain.views.owners = .ok declLen := by
+    have allRegistered := (bootstrapWritableShape (bootstrapLayoutWritable replay.layout)).2.2
+    unfold parse.views.Input.has_unowned_declarations env.Environment.impl.decls at allRegistered
+    simp only [alloc.sync.Arc.deref, Std.bind_ok, show storage.Map.impl.len U32.Insts.CoreHashHash Std.core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash plain.env.decls = .ok declLen from declRead] at allRegistered
+    obtain ⟨ownerLen, read, equality⟩ := bind_eq_ok allRegistered
+    have same : declLen = ownerLen := bne_eq_false_iff_eq.mp (Result.ok_injective equality)
+    simpa only [same] using read
+  have supported : ∀ h, g₀.rows h = none → plain.views.owners.lookup_entry h = .ok none := by
+    intro h absent
+    have slot := loaded.absentSlot di index indexSlots indexWords h absent
+    rw [bootstrapOwnerMapReads ownerTable h]
+    unfold storage.packed.MappedOwnerBase.get
+    simp only [indexWords, lift, Std.bind_ok, Std.core.slice.Slice.get, Std.core.slice.index.Usize.get,
+      Slice.getElem?_Usize_eq, u32_usize_cast_val w64]
+    cases word : indexSlots.val[h.val]? with
+    | none => rfl
+    | some w =>
+      have zero : w = 0#u32 := by simpa only [word, Option.getD_some] using slot
+      simp [zero]
+  have declCount : declLen.val = (k₀.loadBootstrap isRoot).effectiveRows.length := by
+    simpa [Model.KM.effectiveRows, Model.KM.loadBootstrap, Model.allRows_toK] using physicalKeyCount.trans actualCount
   have views := bootstrapRepViewsFromReplay w64 replay registry copies unique coverageAcross (replay.inactive start.inactive)
     hrep₀.views hinv₀ hq₀ source hrep₀.packed.envRows coverage hashes
     grow back (rootKeep.trans plainSeed) namesLen levelCells
-    (fun n read => (levelsFromFile n read).trans levelLen.symm) start.blank keyCount allOwned ownerReads
+    (fun n read => (levelsFromFile n read).trans levelLen.symm) start.blank keyCount
+      ⟨declLen, declLen, declRead, owningLen, declCount, Nat.le_refl _⟩ supported allOwned ownerReads
   have fresh : FreshLoadedFields init plain := by
     unfold FreshLoadedFields at freshSeed ⊢
     conv_lhs => rw [core.shape, freshSeed]

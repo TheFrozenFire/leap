@@ -862,6 +862,8 @@ private theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       rw [views] at route
       obtain ⟨_, _, _, nm, _, denOld, _⟩ := h.displayRouting.1 c disp route
       exact h.eqCopyInstalled c disp route ((denOld.mono grow).functional den ▸ denOld)
+    declarationCounts := by simpa only [views, decls] using h.declarationCounts
+    ownerSupport := by simpa only [views] using h.ownerSupport
     eqMintedLocal := by
       intro c disp route den
       rw [views] at route ⊢
