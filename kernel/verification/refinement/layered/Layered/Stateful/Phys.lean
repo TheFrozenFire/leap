@@ -119,6 +119,12 @@ def Unleased (s : parse.Input) : Prop :=
   s.t.u.map.leases = 0#usize ∧
   s.env.saved_decls_undo = 0#usize
 
+/-- Physical arena facts needed to denote terms and levels in either storage representation. -/
+structure DenotationArenasOK (s : parse.Input) : Prop where
+  keys : NameKeysOK s.env
+  terms : TermsPhysOK s.t
+  termNames : TermNamesIn s.t s.env.names
+
 /-- Part 1 (physical half) for a failed input (`RepFailed`, `stateful-layer-rep.md` §1).
 No `EnvOK` and no semantic invariant on rows or caches; suffices for `rollback`, builders,
 inspections (`get_decl`), and `Engine`/`Error::import` physical frames. -/
@@ -139,6 +145,10 @@ structure RepPhysFailed (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
   hintBasesUnpacked :
     (alloc.sync.Arc.deref s.t.scope.hints.heads.base).flat = none ∧
     (alloc.sync.Arc.deref s.t.scope.hints.previous.base).flat = none
+
+theorem RepPhysFailed.denotationArenas {s : parse.Input} {rows : U32 → Option env.Decl}
+    (h : RepPhysFailed s rows) : DenotationArenasOK s :=
+  ⟨h.keys, h.terms, h.termNames⟩
 
 /-- Part 1 (physical half) for an unpoisoned input (`Rep`, `stateful-layer-rep.md` §1). -/
 structure RepPhys (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
@@ -306,8 +316,8 @@ theorem denotesName_total_of_wf {s : parse.Input} (hk : NameKeysOK s.env)
 /-- Every in-range level handle denotes a `Model.ULevel`.
 Proof idea: strong induction on `l.val < arenaLen s.t.u.levels` via `LevelArenaWF.earlier`,
 `TermNamesIn.levels`, and `denotesName_total_of_wf`. -/
-theorem denotesLevel_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {l : U32} (hl : l.val < arenaLen s.t.u.levels) :
+theorem denotesLevel_total_of_arenas {s : parse.Input}
+    (hp : DenotationArenasOK s) {l : U32} (hl : l.val < arenaLen s.t.u.levels) :
     ∃ u, DenotesLevel s l u := by
   have hw := hp.terms.levels
   suffices h : ∀ m (l : U32), l.val = m → m < arenaLen s.t.u.levels → ∃ u, DenotesLevel s l u from
@@ -340,11 +350,16 @@ theorem denotesLevel_total_of_wf {s : parse.Input} {rows : U32 → Option env.De
       obtain ⟨ub, hub⟩ := ih b.val hb b rfl (by omega)
       exact ⟨_, .imax huc hua hub⟩
 
+theorem denotesLevel_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl}
+    (hp : RepPhysFailed s rows) {l : U32} (hl : l.val < arenaLen s.t.u.levels) :
+    ∃ u, DenotesLevel s l u :=
+  denotesLevel_total_of_arenas hp.denotationArenas hl
+
 /-- Every in-range expression handle denotes a `Model.Term`.
 Proof idea: obtain `RawTermDenotes` from `StoreOK.terms.decodes`; induct on `RawTermDenotes` using
 `ArenasOK.levelsIn`, `TermNamesIn.nodes`, `denotesName_total_of_wf`, and `denotesLevel_total_of_wf`. -/
-theorem denotesTerm_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {e : U32} (he : e.val < termLen s.t.scope) :
+theorem denotesTerm_total_of_arenas {s : parse.Input}
+    (hp : DenotationArenasOK s) {e : U32} (he : e.val < termLen s.t.scope) :
     ∃ t, DenotesTerm s e t := by
   have hst := hp.terms.store.terms
   have hnameK : ∀ n : U32, n.val < arenaLen s.env.names → ∃ nm, DenotesName s n nm := fun n hn =>
@@ -356,12 +371,12 @@ theorem denotesTerm_total_of_wf {s : parse.Input} {rows : U32 → Option env.Dec
   | free hc => exact ⟨_, .free hc⟩
   | sort hc =>
     have hl := hst.levelsIn _ _ hc
-    obtain ⟨u, hu⟩ := denotesLevel_total_of_wf hp hl
+    obtain ⟨u, hu⟩ := denotesLevel_total_of_arenas hp hl
     exact ⟨_, .sort hc hu⟩
   | const hc =>
     have hl := hst.levelsIn _ _ hc
     obtain ⟨nm, hnm⟩ := hnameK _ (hp.termNames.nodes _ _ hc)
-    obtain ⟨ls, hls⟩ := forall₂_of_forall_ph _ (fun x hx => denotesLevel_total_of_wf hp (hl x hx))
+    obtain ⟨ls, hls⟩ := forall₂_of_forall_ph _ (fun x hx => denotesLevel_total_of_arenas hp (hl x hx))
     exact ⟨_, .const hc hnm hls⟩
   | app hc _ _ ih1 ih2 =>
     obtain ⟨t1, h1⟩ := ih1; obtain ⟨t2, h2⟩ := ih2
@@ -381,6 +396,11 @@ theorem denotesTerm_total_of_wf {s : parse.Input} {rows : U32 → Option env.Dec
     exact ⟨_, .proj hc hnm h1⟩
   | natLit hc => exact ⟨_, .natLit hc⟩
   | strLit hc => exact ⟨_, .strLit hc⟩
+
+theorem denotesTerm_total_of_wf {s : parse.Input} {rows : U32 → Option env.Decl}
+    (hp : RepPhysFailed s rows) {e : U32} (he : e.val < termLen s.t.scope) :
+    ∃ t, DenotesTerm s e t :=
+  denotesTerm_total_of_arenas hp.denotationArenas he
 
 /-- Every installed row in a physically well-formed input (even failed) denotes some `Model.Row`.
 Proof idea: `DeclNamesIn`, `DeclHandlesIn`, `QuotKindValid`, and `denotes{Name,Level,Term}_total_of_wf`. -/

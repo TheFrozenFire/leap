@@ -11,6 +11,7 @@ import LeapRefinement.Image.Writer
 import LeapRefinement.Image.VisitAgree
 import LeapRefinement.Image.MappedLookup
 import Layered.Check.Iter
+import Layered.Check.DeclareFrames
 import Layered.Check.ParseSoundness
 import LeapRefinement.Image.FreezeThaw
 import LeapRefinement.Host.Transfer.Exclusive
@@ -5053,6 +5054,196 @@ theorem checkpoint_eq_checkpointWithDraw
     parse.transaction.Input.checkpoint s = checkpointWithDraw o s := by
   simp only [parse.transaction.Input.checkpoint, checkpointWithDraw, hC, hN, bind_ok]
   exact rfl
+
+open Aeneas.Std.Result in
+private abbrev DeclareVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
+
+open Aeneas.Std.Result in
+private def declareSucceeded : DeclareVerdict → Bool
+  | .Ok _ => true
+  | .Err _ => false
+
+open Aeneas.Std.Result Leap.Refinement.Fixpoint in
+private theorem declareReplyStages {reply : env.Environment → DeclMapReply}
+    {s out : parse.Input} {raw : declaration.Declaration} {r : DeclareVerdict}
+    (call : declareReply reply s raw = .ok (r, out)) :
+    (∃ err, r = .Err err ∧ out = s) ∨
+    ∃ (names types : alloc.vec.Vec U32) (fresh : Bool) (screen result : DeclareVerdict)
+      (body : declaration.Input.declare.closure_1) (published : parse.Input),
+      declaration.Declaration.names raw = .ok (names, types) ∧
+      (fresh = true → ∀ key ∈ names.val, Leap.EndStatement.lookupDeclInMap s.env.decls key = .ok none) ∧
+      parse.views.Input.screen_copy_names s (alloc.vec.Vec.deref names) = .ok screen ∧
+      declareAndThenReply reply screen (fresh, names, s, raw) = .ok (result, body) ∧
+      (if declareSucceeded result ∧ fresh ∧ body.2.2.1.views.current.isSome then
+        parse.views.Input.register_installed body.2.2.1 (alloc.vec.Vec.deref names)
+          (alloc.vec.Vec.deref types) = .ok published
+      else published = body.2.2.1) ∧
+      parse.transaction.Input.transaction_result published result = .ok (r, out) := by
+  unfold declareReply at call
+  obtain ⟨ready, _, call⟩ := bind_eq_ok call
+  cases ready with
+  | Err err =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact .inl ⟨err, rfl, rfl⟩
+  | Ok _ =>
+    obtain ⟨⟨names, types⟩, signature, call⟩ := bind_eq_ok call
+    obtain ⟨it, iterator, call⟩ := bind_eq_ok call
+    obtain ⟨⟨replaced, rest⟩, found, call⟩ := bind_eq_ok call
+    have absent (empty : replaced = false) : ∀ key ∈ names.val,
+        Leap.EndStatement.lookupDeclInMap s.env.decls key = Result.ok none := by
+      have restAt := slice_iter_rest iterator
+      unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any at found
+      rw [empty] at found
+      have all := any_false
+        (pred := declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool)
+        (Q := fun key => Leap.EndStatement.lookupDeclInMap s.env.decls key = Result.ok none)
+        (p0 := (s.env : declaration.Input.declare.closure)) slice_pops
+        (fun key value state call => by
+          unfold declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool at call
+          unfold declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+            env.Environment.impl.decls at call
+          simp only [alloc.sync.Arc.deref, bind_ok] at call
+          obtain ⟨present, tested, call⟩ := bind_eq_ok call
+          obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+          refine ⟨rfl, ?_⟩
+          intro noKey
+          have absent := same.trans noKey
+          unfold storage.Map.contains_key at tested
+          obtain ⟨row, lookup, verdict⟩ := bind_eq_ok tested
+          rw [absent] at verdict
+          cases row with
+          | none => exact lookup
+          | some _ => cases Result.ok_injective verdict)
+        _ _ rest found rfl
+      intro key member
+      apply all
+      simpa only [restAt] using member
+    have noLookups (fresh : !replaced = true) : ∀ key ∈ names.val,
+        Leap.EndStatement.lookupDeclInMap s.env.decls key = .ok none :=
+      absent (by cases replaced <;> first | rfl | cases fresh)
+    obtain ⟨root, _, call⟩ := bind_eq_ok call
+    obtain ⟨gate, rootCheck, call⟩ := bind_eq_ok call
+    have rootRefused : ∀ stopped, gate = .inr stopped → ∃ err, stopped = (.Err err, s) := by
+      intro stopped equal
+      subst gate
+      split at rootCheck
+      · obtain ⟨result, _, rootCheck⟩ := bind_eq_ok rootCheck
+        cases result with
+        | Err err =>
+          cases Result.ok_injective rootCheck
+          exact ⟨err, rfl⟩
+        | Ok _ => cases Result.ok_injective rootCheck
+      · cases Result.ok_injective rootCheck
+    cases gate with
+    | inr stopped =>
+      obtain ⟨err, rfl⟩ := rootRefused stopped rfl
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+      exact .inl ⟨err, rfl, rfl⟩
+    | inl entered =>
+      cases entered
+      obtain ⟨screen, screened, call⟩ := bind_eq_ok call
+      obtain ⟨⟨result, body⟩, checked, call⟩ := bind_eq_ok call
+      obtain ⟨isOK, test, call⟩ := bind_eq_ok call
+      have success : isOK = declareSucceeded result := by
+        cases result <;> exact (Result.ok_injective test).symm
+      subst isOK
+      refine .inr ⟨names, types, !replaced, screen, result, body, ?_⟩
+      cases result with
+      | Err _ =>
+        exact ⟨body.2.2.1, signature, noLookups, screened, checked, by simp only [declareSucceeded,
+          Bool.false_eq_true, false_and, ↓reduceIte], call⟩
+      | Ok done =>
+        cases done
+        cases replaced
+        · simp only [declareSucceeded, ↓reduceIte] at call
+          obtain ⟨active, view, call⟩ := bind_eq_ok call
+          have ht : active = body.2.2.1.views.current.isSome := (Result.ok_injective view).symm
+          subst active
+          split at call
+          · rename_i h
+            obtain ⟨published, registered, call⟩ := bind_eq_ok call
+            exact ⟨published, signature, noLookups, screened, checked, by simpa [declareSucceeded, h] using registered, call⟩
+          · rename_i h
+            exact ⟨body.2.2.1, signature, noLookups, screened, checked, by simp [declareSucceeded, h], call⟩
+        · exact ⟨body.2.2.1, signature, noLookups, screened, checked, by simp [declareSucceeded], call⟩
+
+open Aeneas.Std.Result in
+private theorem declareReplyRepeated {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {raw : declaration.Declaration}
+    (call : declareReply reply s raw = .ok (.Ok (), s'))
+    (identical : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
+    s' = s := by
+  rcases declareReplyStages call with ⟨_, err, _⟩ | ⟨names, types, fresh, screen, res, body,
+    published, named, vacant, _, dispatched, registered, finish⟩
+  · cases err
+  have ⟨verdict, returned⟩ := transaction_result_eq finish
+  subst res
+  obtain ⟨key, listed, present⟩ := identical_redeclaration_taken identical named
+  have notFresh : fresh = false := by
+    cases fresh
+    · rfl
+    · exact (present (vacant rfl key listed)).elim
+  have publishedEq : published = body.2.2.1 := by simpa [notFresh] using registered
+  rw [returned, publishedEq]
+  rcases declare_and_then_reply_cases dispatched with ⟨err, errEq, _⟩ | inner
+  · cases errEq
+  unfold declareInnerReply at inner
+  simp only [identical, bind_ok, ↓reduceIte] at inner
+  exact (Prod.mk.inj (Result.ok_injective inner)).2.symm
+
+private theorem identityOK_effectiveEntries {s : parse.Input} {k : Model.KM}
+    {rows : U32 → Option env.Decl} (identity : DeclIdentityOK s k.toK.entries rows) :
+    DeclIdentityOK s (k.effectiveEntries) rows := by
+  intro key row lookup
+  have check := identity key row lookup
+  cases h : row.identity with
+  | none => exact trivial
+  | some id =>
+    rw [h] at check
+    cases id with
+    | Body value theoremFlag =>
+      cases theoremFlag
+      · obtain ⟨entry, mem, isOpaque⟩ := check
+        exact ⟨_, List.mem_map_of_mem mem, isOpaque⟩
+      · obtain ⟨entry, mem, isTheorem⟩ := check
+        exact ⟨_, List.mem_map_of_mem mem, isTheorem⟩
+    | Theorem fp =>
+      obtain ⟨entry, mem, isTheorem⟩ := check
+      exact ⟨_, List.mem_map_of_mem mem, isTheorem⟩
+    | Inductive | Constructor => exact check
+
+/-- Duplicate checking needs installed row denotations, physical arena reads, and declaration identities. -/
+theorem identical_redeclaration_repM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {raw : declaration.Declaration} (rep : RepM s k g ctr)
+    (identity : DeclIdentityOK s k.toK.entries g.rows)
+    (call : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
+    ∃ d, DenotesDeclaration s raw d ∧ Model.Identical (k.effectiveEntries) d := by
+  let effective : Model.K := { k.toK with entries := k.effectiveEntries }
+  have physical : DenotationArenasOK s := ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
+  have correspondence : RedeclarationRows s effective g := by
+    refine ⟨rep.packed.envRows, ?_, ?_, identityOK_effectiveEntries identity⟩
+    · change ∀ r ∈ Model.allRows (k.effectiveEntries), _
+      rw [Model.KM.allRows_effectiveEntries]
+      exact rep.views.effectiveForward
+    · change ∀ h d, g.rows h = some d → ∃ r ∈ Model.allRows (k.effectiveEntries), _
+      rw [Model.KM.allRows_effectiveEntries]
+      exact rep.views.effectiveBackward
+  exact identical_redeclaration_sound_of_facts ⟨physical, correspondence⟩ call
+
+/-- A successful identical redeclaration keeps the module-layer input and model unchanged. -/
+theorem declare_identical_repM_sim {blake3 : List UInt8 → Model.Digest}
+    {reply : env.Environment → DeclMapReply} {s s' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
+    (rep : RepM s k g ctr) (identity : DeclIdentityOK s k.toK.entries g.rows)
+    (call : declareReply reply s raw = .ok (.Ok (), s'))
+    (identical : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
+    ∃ d, DenotesDeclaration s raw d ∧ Model.KM.Step blake3 k (.session (.declare d)) .ok k ∧
+      ArenasExtend s s' ∧ EqRoutePreserved s s' g.rows ∧ RepM s' k g ctr := by
+  obtain ⟨d, denotes, same⟩ := identical_redeclaration_repM rep identity identical
+  have kept := declareReplyRepeated call identical
+  subst s'
+  exact ⟨d, denotes, .declareIdentical rep.notFailed.2 same, ArenasExtend.refl s,
+    fun _ _ _ _ _ hit _ _ => hit, rep⟩
 
 /-- Lifted body-level `declareReply` simulation under `RepM`:
 - on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
