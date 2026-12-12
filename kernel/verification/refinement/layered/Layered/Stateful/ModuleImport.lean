@@ -849,6 +849,82 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     viewMatch := ?_
     displayRouting := ?_
     quotientDisplay := ?_
+    quotientCopyOwners := ⟨
+      fun key cs hget => by
+        rw [views] at hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := h.quotientCopyOwners.1 key cs hget
+        exact ⟨Nat.lt_of_lt_of_le hb names, dn, hdn.mono grow, fun hr qk hq heq => hnr (root.symm.trans hr) qk hq heq⟩,
+      fun hr disp actual qk hrt hne hden => by
+        rw [views] at hrt
+        have hdispOld : ∃ dn, DenotesName s disp dn := by
+          rcases hrt with h1 | h2 | h3
+          · rcases (h.displayRouting.2.1 disp actual h1).2.1 with rfl | hc | hm
+            · exact (hne rfl).elim
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp hc; exact ⟨dn, hdn⟩
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp hm; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp h2; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp h3; exact ⟨dn, hdn⟩
+        obtain ⟨dn, hdn⟩ := hdispOld
+        exact h.quotientCopyOwners.2 (root.symm.trans hr) disp actual qk hrt hne
+          ((hdn.mono grow).functional hden ▸ hdn)⟩
+    eqCopyIsEqName := fun c disp cn hrt hdisp hc => by
+      rw [views] at hrt
+      rcases hrt with hcof | hmin | hloc
+      · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := h.displayRouting.1 c disp hcof
+        have h1 := (hdn0.mono grow).functional hdisp
+        have h2 := (hcn0.mono grow).functional hc
+        exact h.eqCopyIsEqName c disp cn (.inl hcof) (h1 ▸ hdn0) (h2 ▸ hcn0)
+      · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := h.displayRouting.2.2.1 c disp hmin
+        have h1 := (hdn0.mono grow).functional hdisp
+        have h2 := (hcn0.mono grow).functional hc
+        exact h.eqCopyIsEqName c disp cn (.inr (.inl hmin)) (h1 ▸ hdn0) (h2 ▸ hcn0)
+      · rcases (h.displayRouting.2.1 disp c hloc).2.1 with rfl | hcof | hmin
+        · exact .inl (hc.functional hdisp)
+        · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := h.displayRouting.1 c disp hcof
+          have h1 := (hdn0.mono grow).functional hdisp
+          have h2 := (hcn0.mono grow).functional hc
+          exact h.eqCopyIsEqName c disp cn (.inl hcof) (h1 ▸ hdn0) (h2 ▸ hcn0)
+        · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := h.displayRouting.2.2.1 c disp hmin
+          have h1 := (hdn0.mono grow).functional hdisp
+          have h2 := (hcn0.mono grow).functional hc
+          exact h.eqCopyIsEqName c disp cn (.inr (.inl hmin)) (h1 ▸ hdn0) (h2 ▸ hcn0)
+    anonNotCopied := fun disp actual hrt hne hden => by
+      rw [views] at hrt
+      have hdispOld : ∃ dn, DenotesName s disp dn := by
+        rcases hrt with h1 | h2 | h3
+        · rcases (h.displayRouting.2.1 disp actual h1).2.1 with rfl | hc | hm
+          · exact (hne rfl).elim
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp hc; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp hm; exact ⟨dn, hdn⟩
+        · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp h2; exact ⟨dn, hdn⟩
+        · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp h3; exact ⟨dn, hdn⟩
+      obtain ⟨dn, hdn⟩ := hdispOld
+      exact h.anonNotCopied disp actual hrt hne ((hdn.mono grow).functional hden ▸ hdn)
+    rootQuotEqTether := fun hr fam eqName hlog hown => by
+      obtain ⟨disp, key, dEq, hdisp, hkey, hvc, hrow, hnoAx, hnoOp, hvis, hco⟩ :=
+        h.rootQuotEqTether (root.symm.trans hr) fam eqName hlog hown
+      refine ⟨disp, key, dEq, hdisp.mono grow, hkey.mono grow, ?_, hrow, hnoAx, hnoOp,
+        by rw [views]; exact hvis, fun hne => by rw [views]; exact hco hne⟩
+      unfold parse.views.Input.visible_constant at hvc ⊢
+      rw [views]; exact hvc
+    eqMintedInstalledCopyOf := fun c disp hmi hdisp hrow => by
+      rw [views] at hmi ⊢
+      obtain ⟨_, _, _, nm, _, denOld, _⟩ := h.displayRouting.2.2.1 c disp hmi
+      exact h.eqMintedInstalledCopyOf c disp hmi ((denOld.mono grow).functional hdisp ▸ denOld) hrow
+    repeatedFlatOK := by rw [views]; exact h.repeatedFlatOK
+    copiesRepeated := by rw [views]; exact h.copiesRepeated
+    inactiveLocalEmpty := by rw [views]; exact h.inactiveLocalEmpty
+    rootEqCandidates := fun hr disp key hdisp hrow hrt => by
+      rw [views] at hrt ⊢
+      have hdispOld : DenotesName s disp `Eq := by
+        rcases hrt with rfl | hco
+        · obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hrow
+          obtain ⟨r, _, hdr⟩ := h.effectiveBackward key d hd
+          have hdn : DenotesName s key r.name := rowNames key d hd ▸ hdr.name
+          exact (hdn.mono grow).functional hdisp ▸ hdn
+        · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 key disp hco
+          exact (hdn.mono grow).functional hdisp ▸ hdn
+      exact h.rootEqCandidates (root.symm.trans hr) disp key hdispOld hrow hrt
     effectiveForward := ?_
     effectiveBackward := ?_
     maskedExact := ?_
@@ -977,8 +1053,8 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       exact ⟨_, _, rfl⟩
     obtain ⟨fam', eq', k₀⟩ := oldQuot
     rw [views]
-    rcases h.quotientDisplay x raw r₀ q fam' eq' row d₀ k₀ notType with dn | ⟨disp, cs, dn, got, member⟩
-    · exact .inl (dn.mono grow)
+    rcases h.quotientDisplay x raw r₀ q fam' eq' row d₀ k₀ notType with ⟨dn, hnone⟩ | ⟨disp, cs, dn, got, member⟩
+    · exact .inl ⟨dn.mono grow, hnone⟩
     · exact .inr ⟨disp, cs, dn.mono grow, got, member⟩
   · intro r hr
     obtain ⟨n, raw, hn, dr⟩ := h.effectiveForward r hr
@@ -11010,6 +11086,193 @@ private theorem replayMutualRollback {s s' : parse.Input} {k : Model.KM} {g : Re
     rows', phys, { marks' with model := { marks'.model with } }, replayCaches_kept caches checked.grows verdicts recording
       (replayRowsKept packed phys keep) written⟩
 
+
+private theorem poisonAfterDeclaration {s s' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {rows : U32 → Option env.Decl}
+    (rep : RepM s k g ctr) (grow : ArenasExtend s s') (packed : RepPacked s' rows)
+    (keep : ∀ key row, g.rows key = some row → rows key = some row)
+    (views : s'.views = s.views) (marks : RepMarksM s' k g ctr) (caches : RepCachesFailed s') :
+    RepMFailed { s' with transaction_failed := true } { k with failed := true } { g with rows } ctr := by
+  have names := grow.2.1.1.length_le
+  rw [arenaVals_length rep.packed.keys.keys.tables.1, arenaVals_length packed.keys.keys.tables.1] at names
+  refine ⟨⟨rfl, rfl⟩, packed.store_congr rfl rfl rfl rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩, ?_⟩
+  · intro r hr
+    obtain ⟨key, row, found, denoted⟩ := rep.views.effectiveForward r hr
+    exact ⟨key, row, keep key row found,
+      denoted.mono (show ArenasExtend s { s' with transaction_failed := true } from grow)⟩
+  · change (∀ n h, lookupModU32 s'.views.local n = .ok (some h) → h.val < arenaLen s'.env.names) ∧ _
+    rw [views]
+    exact ⟨fun n h read => (rep.views.displayRouting.2.1 n h read).1.trans_le names,
+      fun d cs read h mem => (rep.views.displayRouting.2.2.2 d cs read h mem).1.trans_le names⟩
+  · refine { marks with model := { marks.model with }, markViews := ?_ }
+    intro i m mk hi hm
+    obtain ⟨active, saved⟩ := marks.markViews i m mk hi hm
+    exact ⟨active, { saved with }⟩
+  · simpa only [views] using rep.views.localFlatNone
+
+/-- A quotient checker that grew a packed input preserves the representation used on refusal. -/
+theorem quotient_primitive_poisoned_repM {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {raw : env.Decl} {kind : Str} {quot mk eq : U32}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (rep : RepM s k g ctr) (wellFormed : PackedDeclOK s raw)
+    (quotBound : quot.val < arenaLen s.env.names) (mkBound : mk.val < arenaLen s.env.names)
+    (eqBound : eq.val < arenaLen s.env.names)
+    (call : quotient.check_primitive s raw kind quot mk (some eq) = .ok (status, s')) :
+    ArenasExtend s s' ∧ RepMFailed { s' with transaction_failed := true } { k with failed := true } g ctr := by
+  obtain ⟨grow, packed, backing⟩ :=
+    replayQuotientPrimitivePacked rep.packed wellFormed quotBound mkBound (by rintro _ ⟨⟩; exact eqBound) call
+  have shape := quotient_primitive_frame call
+  have sameEnv : s'.env = s.env := congrArg (·.env) shape
+  have views : s'.views = s.views := congrArg (·.views) shape
+  have marks := replayMarks_store rep.marks grow
+    (by simpa only [sameEnv] using shape) backing (sameEnv.symm ▸ .refl _)
+    (sameEnv.symm ▸ rep.marks.journaled)
+  have caches := replayCaches_store ⟨rep.caches.baseHolder, rep.caches.constant⟩ grow
+    (by simpa only [sameEnv] using shape) (replayRowsKept rep.packed packed fun _ _ h => h)
+    (congrArg (·.written) sameEnv)
+  have rewrap : { g with rows := g.rows } = g := by cases g; rfl
+  exact ⟨grow, rewrap ▸ poisonAfterDeclaration rep grow packed (fun _ _ h => h) views marks caches⟩
+
+theorem quotient_primitive_live_repM {s s' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {raw : env.Decl} {kind : Str} {quot mk eq : U32}
+    (rep : RepM s k g ctr) (wellFormed : PackedDeclOK s raw)
+    (quotBound : quot.val < arenaLen s.env.names) (mkBound : mk.val < arenaLen s.env.names)
+    (eqBound : eq.val < arenaLen s.env.names)
+    (call : quotient.check_primitive s raw kind quot mk (some eq) = .ok (.Ok (), s')) :
+    ArenasExtend s s' ∧ RepM s' k g ctr := by
+  obtain ⟨grow, packed, backing⟩ :=
+    replayQuotientPrimitivePacked rep.packed wellFormed quotBound mkBound
+      (by rintro _ ⟨⟩; exact eqBound) call
+  have shape := quotient_primitive_frame call
+  rw [shape] at grow packed backing ⊢
+  let checked : parse.Input := { s with t := s'.t }
+  change ArenasExtend s checked at grow
+  change RepPacked checked g.rows at packed
+  have marks :=
+    replayMarks_store rep.marks grow rfl backing (ReplayEnvBacking.refl _)
+      rep.marks.journaled
+  have ⟨caches, jobs⟩ :=
+    term_growth_caches_jobs rep.live rep.packed.keys.keys.tables.2.1 rep.packed.terms.phys packed.terms.phys rep.caches rep.jobs grow
+  have oldLevels := rep.packed.terms.phys.store.terms.levelsWF
+  have newLevels := packed.terms.phys.store.terms.levelsWF
+  have levels := arenaLen_le_of_extends oldLevels newLevels grow.2.2.2.1
+  refine ⟨grow, rep.notFailed, packed, rep.partialShape,
+    rep.live.grow grow.2.2.1 oldLevels newLevels grow.2.2.2.1, ?_, marks, caches, jobs, ?_⟩
+  · exact rep.views.tables_grow grow rfl rfl rfl rfl (fun _ _ h => h) rep.packed.envRows.names le_rfl levels
+  · exact DeclIdentityOK.of_arenasExtend grow rep.identityOK
+
+/-- A refused mutual definition can leave an installed prefix. Its rows remain available to rollback. -/
+theorem mutual_definitions_refused_repM {s s' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {defs : alloc.vec.Vec (env.Decl × U32)} {err : error_ast.Error error.Diagnostic}
+    (rep : RepM s k g ctr)
+    (wellFormed : ∀ pair ∈ defs.val, PackedDeclOK s pair.1)
+    (definitions : ∀ pair ∈ defs.val, ∃ hints, pair.1.kind = .Definition pair.2 hints)
+    (call : s.mutual_definitions defs = .ok (.Err err, s')) :
+    ∃ g', ArenasExtend s s' ∧ RepMFailed { s' with transaction_failed := true }
+      { k with failed := true } g' ctr := by
+  have checked := recheckRowsPacked rep.packed wellFormed definitions call
+  obtain ⟨rows, packed, keep, _, _⟩ := checked.packed
+  obtain ⟨marks, _, written, views, recording, verdicts⟩ :=
+    replayRecheckMarks rep.marks rep.packed.keys.keys.tables rep.caches.constant.2 definitions call
+  have caches := replayCaches_kept ⟨rep.caches.baseHolder, rep.caches.constant⟩ checked.grows verdicts recording
+    (replayRowsKept rep.packed packed keep) written
+  exact ⟨{ g with rows }, checked.grows, poisonAfterDeclaration rep checked.grows packed keep views marks caches⟩
+
+private theorem marks_append_checked_entry {s : parse.Input} {k : Model.KM} {g : RepGhost}
+    {ctr : Nat} {rows : U32 → Option env.Decl} {entry : Model.MEntry}
+    (prior : RepMarksM s k g ctr) :
+    RepMarksM s { k with entries := k.entries ++ [entry] } { g with rows } ctr := by
+  let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+  have model : RepMarksModelM k' { g with rows } := {
+    lenEq := prior.model.lenEq
+    markBounds := fun mk mem => (prior.model.markBounds mk mem).trans (by simp [k'])
+    markDesc := prior.model.markDesc
+    markArtBounds := prior.model.markArtBounds
+    markArtDesc := prior.model.markArtDesc
+    markChecked := fun i hi => by
+      have hi' : i < k.marks.length := prior.model.lenEq ▸ hi
+      have bound := prior.model.markBounds (k.marks[i]'hi') (List.getElem_mem hi')
+      simpa only [k', List.take_append_of_le_length bound] using prior.model.markChecked i hi
+    markIdentity := fun i hi => by
+      have hi' : i < k.marks.length := prior.model.lenEq ▸ hi
+      have bound := prior.model.markBounds (k.marks[i]'hi') (List.getElem_mem hi')
+      have takes : k'.toK.entries.take (k.marks[i]'hi').len = k.toK.entries.take (k.marks[i]'hi').len := by
+        simp only [k', Model.KM.toK, List.map_append, List.map_singleton]
+        exact List.take_append_of_le_length (by simpa [Model.KM.toK] using bound)
+      simpa only [k', takes] using prior.model.markIdentity i hi }
+  refine { prior with model := model, markViews := ?_ }
+  intro i m mk atMark saved
+  have bound := prior.model.markBounds mk (List.mem_of_getElem? saved)
+  simpa only [k', Model.KM.artifactsAt, List.take_append_of_le_length bound] using prior.markViews i m mk atMark saved
+
+theorem mutual_definitions_packed_frame {s s' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {defs : alloc.vec.Vec (env.Decl × U32)}
+    (entry : Model.MEntry) (rep : RepM s k g ctr)
+    (wellFormed : ∀ q ∈ defs.val, PackedDeclOK s q.1)
+    (definitions : ∀ q ∈ defs.val, ∃ hints, q.1.kind = .Definition q.2 hints)
+    (newId : ∀ q ∈ defs.val, q.1.identity = none)
+    (call : s.mutual_definitions defs = .ok (.Ok (), s')) :
+    let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+    let rows := defs.val.foldl (fun (rows : U32 → Option env.Decl) q => Function.update rows q.1.name (some q.1)) g.rows
+    let g' : RepGhost := { g with rows }
+    ArenasExtend s s' ∧ s'.transaction_failed = false ∧ s'.views = s.views ∧ s'.root = s.root ∧ s'.t = s.t ∧
+    s'.env.names = s.env.names ∧ s'.env.name_keys = s.env.name_keys ∧
+    RepPacked s' g'.rows ∧ EnvOK s'.t s'.env synthetic.Context.LIVE g'.rows ∧ RepMarksM s' k' g' ctr ∧
+    DeclIdentityOK s' k'.toK.entries g'.rows ∧
+    (∀ key d, g'.rows key = some d ↔ g.rows key = some d ∨ (∃ q ∈ defs.val, q.1 = d ∧ d.name = key)) := by
+  intro k' rows g'
+  have checked := recheckRowsPacked rep.packed wellFormed definitions call
+  obtain ⟨after, packed, keep, origin, present⟩ := RecheckedRows.packed checked
+  have grow := RecheckedRows.grows checked
+  have sameT := RecheckedRows.terms checked
+  obtain ⟨middle, capture, shape, live, _, names, _, keys, _, _⟩ :=
+    mutual_definitions_ok rep.packed.terms.phys.store rep.live
+      (fun q mem => ⟨definitions q mem, (wellFormed q mem).names.1⟩) call
+  have rowsEq : after = rows := by
+    funext h
+    exact Result.ok_injective ((packed.envRows.map h).symm.trans (live.table.map h))
+  subst after
+  obtain ⟨priorMarks, _, _, views, _, _⟩ := replayRecheckMarks
+    rep.marks rep.packed.keys.keys.tables rep.caches.constant.2 definitions call
+  have healthy : s'.transaction_failed = false := by
+    obtain ⟨sp, cx, gen, captured⟩ := capture
+    rw [shape, captured]
+    exact rep.notFailed.1
+  have root : s'.root = s.root := by
+    obtain ⟨sp, cx, gen, captured⟩ := capture
+    rw [shape, captured]
+  refine ⟨grow, healthy, views, root, sameT, names, keys, packed,
+    sameT.symm ▸ live, marks_append_checked_entry priorMarks, ?_, ?_⟩
+  swap
+  · intro key d
+    refine ⟨origin key d, ?_⟩
+    rintro (old | ⟨q, mem, isRow, nameEq⟩)
+    · exact keep key d old
+    · rw [← nameEq, ← isRow]
+      exact present rfl q mem
+  have toK : k'.toK.entries = k.toK.entries ++ [entry.toEntry] := by simp [k', Model.KM.toK]
+  rw [toK]
+  have old := rep.identityOK.of_arenasExtend grow
+  intro h raw hit
+  change rows h = some raw at hit
+  rcases origin h raw hit with before | ⟨q, mem, isRow, _⟩
+  · have identity := old h raw before
+    revert identity
+    cases raw.identity with
+    | none => intro; trivial
+    | some ident =>
+      cases ident
+      case' Body _ theoremFlag => cases theoremFlag
+      all_goals
+        intro read
+        first
+        | exact read
+        | obtain ⟨e, inModel, rest⟩ := read
+          exact ⟨e, List.mem_append_left _ inModel, rest⟩
+  · rw [← isRow, newId q mem]
+    trivial
 
 private theorem finishBlockRollback {br : parse.artifact.decls.BlockReader}
     {input output : parse.Input} {before : U32 → Option env.Decl} {grp : parse.artifact.decls.Group}
