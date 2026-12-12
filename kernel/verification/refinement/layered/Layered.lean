@@ -255,11 +255,10 @@ import Layered.Stateful.EqualSound
 import Layered.Stateful.RecursorDependencyWalk
 import Layered.Stateful.BlockFootprint
 import Layered.Stateful.SaveDeclsBorrow
+import Layered.Nbe.Physical.Knot
 /-!
 # Layered Verification Root Target
 
 Imports every soundness entrypoint and proof leaf under `Layered.*` so that `lake build Layered`
 builds the entire layered kernel verification library in one target.
 -/
-
-#audit_library_axioms

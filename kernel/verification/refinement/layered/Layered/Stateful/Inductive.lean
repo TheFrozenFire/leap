@@ -7395,7 +7395,9 @@ private theorem BlockStageInv.open_save {s₀ s : parse.Input} {k : Model.K}
   have live : EnvOK entry.t entry.env synthetic.Context.LIVE (rowsAfter g.rows ds) := by
     change EnvOK s.t ev synthetic.Context.LIVE (rowsAfter g.rows ds)
     refine ⟨rows, h.stageLive.tyClosed, h.stageLive.valueClosed, h.stageLive.rhsClosed,
-      h.stageLive.resLevel, h.stageLive.ctorFields, ?_, ?_, ?_, ?_, h.stageLive.quotKind⟩
+      h.stageLive.resLevel, h.stageLive.ctorFields, ?_, ?_, ?_, ?_,
+      (by intro fm hfm; rw [heq] at hfm; exact h.stageLive.declsFlat fm hfm),
+      hm ▸ h.stageLive.nameMapFlat, h.stageLive.quotKind⟩
     · intro n d text hd cell reserved
       exact h.stageLive.reservedSafe n d text hd (by simpa only [hn] using cell) reserved
     · intro text n reserved resolves

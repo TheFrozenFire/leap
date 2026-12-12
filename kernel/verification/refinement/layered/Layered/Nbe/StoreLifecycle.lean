@@ -2,6 +2,7 @@ import Layered.Nbe.TableClearable
 import Layered.Nbe.IdIndex
 import Layered.Nbe.LossyTable
 import Layered.Nbe.Reads
+import LeapRefinement.Terms.ArenaWF
 
 /-!
 # NBE Store Lifecycle: `StoreClearable`, `init`, `default`, `clear`, `for_context`, `new_local_context`
@@ -60,6 +61,189 @@ structure StoreClearable (s : nbe.Store) : Prop where
   listsBound : s.lists.val.length ≤ U32.max
   substsBound : s.substs.val.length ≤ U32.max
   initialized : s.spines.val ≠ [] → s.vals.val ≠ [] ∧ s.envs.val ≠ []
+  uFlat : ∀ fm, (alloc.sync.Arc.deref s.u.map.base).flat = some fm →
+    Leap.Refinement.Terms.FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
+      (alloc.sync.Arc.deref fm).entries
+
+/-- Flat-base well-formedness of a `term.Universes` interner base map. -/
+abbrev LevelMapFlatOK (u : term.Universes) : Prop :=
+  ∀ fm, (alloc.sync.Arc.deref u.map.base).flat = some fm →
+    Leap.Refinement.Terms.FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
+      (alloc.sync.Arc.deref fm).entries
+
+private theorem map_insert_flat_eq {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
+    {sh : storage.StableHash K} {cl : core.clone.Clone K} {rec : storage.PageRecord (K × V)}
+    {m m' : storage.Map K V} {k : K} {v : V}
+    (h : storage.Map.insert hash eq sh cl rec m k v = ok m') : m'.flat = m.flat := by
+  unfold storage.Map.insert at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr mm =>
+    cases Result.ok_injective h
+    split at hs
+    · dsimp only at hs
+      split at hs
+      · obtain ⟨⟨_, hm⟩, -, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs; rfl
+      · simp at hs
+    · simp at hs
+  | inl u =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨uk, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+    cases uk with
+    | none => cases Result.ok_injective h; rfl
+    | some _ =>
+      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; rfl
+
+private theorem interner_insert_flat_eq {K V : Type} {hash : core.hash.Hash K} {eq : core.cmp.Eq K}
+    {sh : storage.StableHash K} {cl : core.clone.Clone K} {rec : storage.PageRecord (K × V)}
+    {hints hints' : verified_interner.Interner K V} {k : K} {v : V}
+    (hins : verified_interner.Interner.insert hash eq sh cl rec hints k v = ok hints') :
+    (alloc.sync.Arc.deref hints'.base).flat = (alloc.sync.Arc.deref hints.base).flat := by
+  unfold verified_interner.Interner.insert at hins
+  by_cases hp : hints.private = true
+  · simp only [hp, ↓reduceIte] at hins
+    obtain ⟨_, _, hins⟩ := bind_eq_ok hins
+    cases Result.ok_injective hins; rfl
+  · have hpf : hints.private = false := Bool.eq_false_iff.mpr hp
+    simp only [hpf, Bool.false_eq_true, ↓reduceIte] at hins
+    obtain ⟨e, _, hins⟩ := bind_eq_ok hins
+    by_cases hb2 : e = true
+    · simp only [hb2, ↓reduceIte] at hins
+      by_cases hl2 : hints.leases > 0#usize
+      · simp only [hl2, ↓reduceIte] at hins
+        obtain ⟨_, _, hins⟩ := bind_eq_ok hins
+        cases Result.ok_injective hins; rfl
+      · simp only [hl2, ↓reduceIte] at hins
+        obtain ⟨ex, hex, hins⟩ := bind_eq_ok hins
+        obtain ⟨m1, hmi, hins⟩ := bind_eq_ok hins
+        cases Result.ok_injective hins
+        unfold verified_exclusive.arc_exclusive_mut at hex
+        rw [alloc.sync.Arc.get_mut.eq_source] at hex
+        simp [alloc.sync.Arc.get_mut.source, core.option.Option.expect0Mut1T0,
+          core.option.Option.unwrapMut0T0] at hex
+        subst hex
+        exact map_insert_flat_eq hmi
+    · simp only [hb2, ↓reduceIte, Bool.false_eq_true] at hins
+      obtain ⟨_, _, hins⟩ := bind_eq_ok hins
+      cases Result.ok_injective hins; rfl
+
+theorem intern_uFlat {source source' : verified_arena.Arena level_ast.Univ}
+    {hints hints' : verified_interner.Interner level_ast.Univ U32} {node : level_ast.Univ} {r : Option U32}
+    (hf : ∀ fm, (alloc.sync.Arc.deref hints.base).flat = some fm →
+      Leap.Refinement.Terms.FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries)
+    (h : verified_level_store.intern source hints node = ok (r, source', hints')) :
+    ∀ fm, (alloc.sync.Arc.deref hints'.base).flat = some fm →
+      Leap.Refinement.Terms.FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
+        (alloc.sync.Arc.deref fm).entries := by
+  unfold verified_level_store.intern at h
+  obtain ⟨length, _, h⟩ := bind_eq_ok h
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  by_cases hc : b = true
+  · simp only [hc, ↓reduceIte] at h
+    obtain ⟨o, _, h⟩ := bind_eq_ok h
+    have hpush : ∀ {s : Sum Unit (Option U32 × verified_arena.Arena level_ast.Univ ×
+          verified_interner.Interner level_ast.Univ U32)},
+        (match s with
+          | Sum.inl _ =>
+            if length = core.num.Usize.MAX then ok (none, source, hints)
+            else do
+              let i ← lift (UScalar.cast .Usize core.num.U32.MAX)
+              if length > i then ok (none, source, hints)
+              else do
+                let index ← lift (UScalar.cast .U32 length)
+                let source1 ← verified_arena.Arena.push source node
+                let hints1 ← verified_interner.Interner.insert level_ast.Univ.Insts.CoreHashHash
+                  level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash
+                  level_ast.Univ.Insts.CoreCloneClone PairUnivU32.Insts.Leap_kernelStoragePageRecord hints node index
+                ok (some index, source1, hints1)
+          | Sum.inr v => ok v) = ok (r, source', hints') →
+        (s = Sum.inr (r, source', hints') → hints' = hints) →
+        ∀ fm, (alloc.sync.Arc.deref hints'.base).flat = some fm →
+          Leap.Refinement.Terms.FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord
+            (alloc.sync.Arc.deref fm).entries := by
+      intro s hbody hinr
+      cases s with
+      | inr v =>
+        cases Result.ok_injective hbody
+        rw [hinr rfl]; exact hf
+      | inl _ =>
+        dsimp only at hbody
+        by_cases hm : length = core.num.Usize.MAX
+        · rw [ite_eq_left hm] at hbody; cases Result.ok_injective hbody; exact hf
+        · rw [ite_eq_right hm] at hbody
+          obtain ⟨i, _, hbody⟩ := bind_eq_ok hbody
+          by_cases hg : length > i
+          · rw [ite_eq_left hg] at hbody; cases Result.ok_injective hbody; exact hf
+          · rw [ite_eq_right hg] at hbody
+            obtain ⟨_, _, hbody⟩ := bind_eq_ok hbody
+            obtain ⟨_, _, hbody⟩ := bind_eq_ok hbody
+            obtain ⟨hints1, hins, hbody⟩ := bind_eq_ok hbody
+            cases Result.ok_injective hbody
+            intro fm hfm; rw [interner_insert_flat_eq hins] at hfm; exact hf fm hfm
+    cases o with
+    | none =>
+      dsimp only at h
+      obtain ⟨s, hs, h⟩ := bind_eq_ok h
+      exact hpush h (fun hsr => by rw [hsr] at hs; simp at hs)
+    | some index =>
+      dsimp only at h
+      obtain ⟨s, hs, h⟩ := bind_eq_ok h
+      refine hpush h (fun hsr => ?_)
+      rw [hsr] at hs
+      simp only [lift, bind_ok] at hs
+      obtain ⟨o1, -, hs⟩ := bind_eq_ok hs
+      cases o1 with
+      | none => simp at hs
+      | some old =>
+        simp only [Aeneas.Std.bind_assoc] at hs
+        obtain ⟨b1, -, hs⟩ := bind_eq_ok hs
+        by_cases hb1 : b1 = true
+        · simp only [hb1, ↓reduceIte, bind_ok] at hs
+          cases Result.ok_injective hs; rfl
+        · simp [hb1] at hs
+  · have hbf : b = false := Bool.eq_false_iff.mpr hc
+    simp only [hbf, Bool.false_eq_true, ↓reduceIte] at h
+    cases Result.ok_injective h; exact hf
+
+theorem universes_level_uFlat {u0 u1 : term.Universes} {node : level_ast.Univ} {r : U32}
+    (hf : LevelMapFlatOK u0)
+    (h : term.Universes.level u0 node = ok (r, u1)) : LevelMapFlatOK u1 := by
+  unfold term.Universes.level at h
+  obtain ⟨⟨o, a', m'⟩, hint, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact intern_uFlat hf hint
+
+theorem universes_default_uFlat {u : term.Universes}
+    (h : term.Universes.Insts.CoreDefaultDefault.default = ok u) : LevelMapFlatOK u := by
+  unfold term.Universes.Insts.CoreDefaultDefault.default at h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, u'⟩, hlv, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hfi : LevelMapFlatOK { levels := a, map := i } := by
+    unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at hi
+    obtain ⟨m, hm, hi⟩ := bind_eq_ok hi
+    obtain ⟨arc, harc, hi⟩ := bind_eq_ok hi
+    obtain ⟨_, _, hi⟩ := bind_eq_ok hi
+    cases Result.ok_injective hi
+    unfold storage.Map.Insts.CoreDefaultDefault.default at hm
+    obtain ⟨_, _, hm⟩ := bind_eq_ok hm
+    obtain ⟨_, _, hm⟩ := bind_eq_ok hm
+    cases Result.ok_injective hm
+    simp only [lift, alloc.sync.Arc.new] at harc
+    cases Result.ok_injective harc
+    intro fm hfm
+    simp [alloc.sync.Arc.deref] at hfm
+  exact universes_level_uFlat hfi hlv
 
 theorem StoreClearable.set_val {s : nbe.Store} {i : Usize} {slot : nbe.Slot}
     (h : StoreClearable s) : StoreClearable { s with vals := s.vals.set i slot } :=
@@ -274,7 +458,7 @@ theorem store_default_spec {s : nbe.Store}
     StorePostInit s ∧
     s.signatures.contents.entries = [] ∧ s.native.contents.entries = [] ∧ s.generation = none := by
   unfold nbe.Store.Insts.CoreDefaultDefault.default at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨u, hU, h⟩ := bind_eq_ok h
   obtain ⟨_, hLevelEqs, h⟩ := bind_eq_ok h
   obtain ⟨_, hImported, h⟩ := bind_eq_ok h
   obtain ⟨_, hVals, h⟩ := bind_eq_ok h
@@ -359,7 +543,7 @@ theorem store_default_spec {s : nbe.Store}
      TableClearable.default hInfer, TableClearable.default hChecked, hEqual0Ready, hEqual1Ready,
      hUnequal0Ready, hUnequal1Ready, hIncongruent0Ready, hIncongruent1Ready, by simp [hdefVec hVals],
      by simp [hdefVec hEnvs], by simp [hdefVec hLists], by simp [hdefVec hSubsts],
-     fun hs => (hs (hdefVec hSpines)).elim⟩
+     fun hs => (hs (hdefVec hSpines)).elim, universes_default_uFlat hU⟩
     ⟨hdefHm hLevelEqs, table_default_empty hImported, hFrameIdsEmpty, hdefHm hExactVars,
      hdefHm hSparseEnvs, table_default_empty hSparseKeys, table_default_empty hCompleteEnvs, rfl,
      table_default_empty hList1, table_default_empty hList2, hdefHm hNatIds, hNeusEmpty, table_default_empty hHeads,
@@ -382,7 +566,7 @@ theorem store_clear_spec {s s' : nbe.Store} (hcl : StoreClearable s)
     StorePostInit s' ∧
     s'.signatures = s.signatures ∧ s'.native = s.native ∧ s'.generation = s.generation := by
   unfold nbe.Store.clear at h
-  obtain ⟨u, _, h⟩ := bind_eq_ok h
+  obtain ⟨u, hU, h⟩ := bind_eq_ok h
   obtain ⟨level_eqs, hlevel_eqs, h⟩ := bind_eq_ok h
   obtain ⟨imported, himported, h⟩ := bind_eq_ok h
   obtain ⟨vals, hvals, h⟩ := bind_eq_ok h
@@ -477,7 +661,7 @@ theorem store_clear_spec {s s' : nbe.Store} (hcl : StoreClearable s)
      hcl.infer.clear hinfer, hcl.checked.clear hchecked,
      he0R, he1R, hu0R, hu1R, hi0R, hi1R,
      by simp [hclVec hvals], by simp [hclVec henvs], by simp [hclVec hlists],
-     by simp [hclVec hsubsts], fun h => (h (hclVec hspines)).elim⟩
+     by simp [hclVec hsubsts], fun h => (h (hclVec hspines)).elim, universes_default_uFlat hU⟩
     ⟨hclHm hlevel_eqs, table_clear_empty hcl.imported himported, hfiE,
      hclHm hexact_vars, hclHm hsparse_envs,
      table_clear_empty hcl.sparse_keys hsparse_keys,

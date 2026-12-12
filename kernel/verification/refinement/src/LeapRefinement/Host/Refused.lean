@@ -284,7 +284,7 @@ def checkSites (inst : Name) (allowed : NameSet) (roots : Array Name) : MetaM Un
 
 /-- The cores and every other constant this module declares name only the sites in the image of `emb`, and no core,
 recovery or rule of another host instance: the cores of the host instance `I` read only its sites. -/
-elab "check_core_sites " inst:ident " within " emb:term : command => do
+elab "check_core_sites " inst:ident &"within" emb:term : command => do
   let inst := inst.getId
   let m := (← getEnv).mainModule
   unless (`LeapRefinement.Host ++ inst ++ `Bodies).isPrefixOf m do
@@ -300,7 +300,7 @@ elab "check_core_sites " inst:ident " within " emb:term : command => do
 
 /-- The named constants name only the sites in the image of `emb` and no constant of a host instance other than `I`
 (the controls). -/
-elab "check_sites_of " inst:ident " within " emb:term " at " "[" roots:ident,* "]" : command => liftTermElabM do
+elab "check_sites_of " inst:ident &"within" emb:term " at " "[" roots:ident,* "]" : command => liftTermElabM do
   let roots ← roots.getElems.mapM fun id => realizeGlobalConstNoOverload id
   checkSites inst.getId (← siteImage inst.getId (← instantiateMVars (← Term.elabTermAndSynthesize emb none))) roots
   logInfo m!"the constants read only sites of {inst.getId}"

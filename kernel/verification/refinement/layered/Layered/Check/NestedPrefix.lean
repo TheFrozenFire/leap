@@ -335,17 +335,18 @@ structure NestedNameFrame (before after : env.Environment) : Prop where
   total : NameMapTotal before → NameMapTotal after
   journaled : ∀ snaps, EnvJournaled before snaps → EnvJournaled after snaps
   written : after.written = before.written
+  nameMapFlat : after.name_map.flat = before.name_map.flat
 
 private theorem NestedNameFrame.refl {e : env.Environment}
     (ht : NameTablesOK e) (hc : e.compact_name_intern = none) : NestedNameFrame e e :=
-  ⟨ht, hc, .refl _, .refl _, .refl _, .refl _, (fun _ _ => rfl), id, (fun _ => id), rfl⟩
+  ⟨ht, hc, .refl _, .refl _, .refl _, .refl _, (fun _ _ => rfl), id, (fun _ => id), rfl, rfl⟩
 
 private theorem NestedNameFrame.trans {a b c : env.Environment}
     (ab : NestedNameFrame a b) (bc : NestedNameFrame b c) : NestedNameFrame a c :=
   ⟨bc.tables, bc.compact, ab.declarations.trans bc.declarations, ab.growth.trans bc.growth,
     ab.names.trans bc.names, ab.keys.trans bc.keys, (fun t ht => (bc.spelling t ht).trans (ab.spelling t ht)),
     bc.total ∘ ab.total, (fun snaps hj => bc.journaled snaps (ab.journaled snaps hj)),
-    bc.written.trans ab.written⟩
+    bc.written.trans ab.written, bc.nameMapFlat.trans ab.nameMapFlat⟩
 
 private theorem nestedInternFrame {ev ev' : env.Environment} {key : env.NameKey} {n : U32}
     {buf buf' : String} (tables : NameTablesOK ev) (nonroot : key ≠ .Root)
@@ -355,7 +356,7 @@ private theorem nestedInternFrame {ev ev' : env.Environment} {key : env.NameKey}
     NestedNameFrame ev ev' ∧ arenaCell ev'.name_keys n.val = some key := by
   obtain ⟨final, lookup, keyAt, keys⟩ := intern_name_tables tables call
   refine ⟨⟨final, compact, intern_name_kept call, intern_name_grow call,
-    (intern_name_keep call tables.1).2, keys, ?_, ?_, ?_, ?_⟩, keyAt⟩
+    (intern_name_keep call tables.1).2, keys, ?_, ?_, ?_, ?_, intern_name_map_flat call⟩, keyAt⟩
   · intro text fixed
     rcases lookup text with equal | ⟨new, hdisplay, rfl, _⟩
     · exact equal
@@ -1767,7 +1768,7 @@ private theorem NestedInputNames.envOK {inp out : parse.Input} {rows : U32 → O
   have ctx : out.context = inp.context := by rw [pass.fields]
   rw [ctx]
   exact env.intern pass.env.declarations pass.env.growth (fun _ => ⟨pass.env.tables.1, pass.env.names⟩)
-    (fun _ text n lookup _ => pass.env.tables.2.2.2.2.2.1 text n lookup)
+    (fun _ text n lookup _ => pass.env.tables.2.2.2.2.2.1 text n lookup) pass.env.nameMapFlat
 
 theorem NestedInputNames.rowsKept {inp out : parse.Input}
     (pass : NestedInputNames inp out) : RowsKept inp.env out.env := by

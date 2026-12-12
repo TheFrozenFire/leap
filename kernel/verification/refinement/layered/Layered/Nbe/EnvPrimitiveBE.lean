@@ -2,6 +2,8 @@ import Layered.Nbe.IdIndex
 import Layered.Nbe.SpineNeutralBE
 import Layered.Nbe.LevelPrimitiveBE
 import Layered.Nbe.Judgments
+import LeapRefinement.Host.Twin.Aliases
+import LeapRefinement.Host.PureRun
 
 /-!
 # Environment Extension, View Helpers, and Control Primitives (`EnvPrimitiveBE`)
@@ -17,6 +19,8 @@ physical-gate evaluator functions (`eval_leaf`, `eval_memo`, `apply`, `project`,
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Models
+open Leap.Host Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+open Leap.Host.PureRun
 
 namespace Layered.Nbe
 
@@ -1918,6 +1922,26 @@ theorem engine_fail_spec {T1 : Type} (inst : core.convert.Into T1 nbe.Failure)
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   rfl
 
+theorem heartbeat_specP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+    {e e' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
+    (hq : AllReplies (LegalReply c o) q)
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat e) q = ok (r, e')) :
+    e' = { e with budget := e'.budget, failure := e'.failure } ∧
+    (r = .Ok () → e' = { e with budget := e'.budget }) := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat at h
+  obtain ⟨⟨rb, b⟩, q1, hbeatT, h⟩ := body_bind_ok h
+  obtain ⟨hv, -⟩ := body_lift_ok h
+  cases rb with
+  | Ok val =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hv)
+    exact ⟨rfl, fun _ => rfl⟩
+  | Err err =>
+    obtain ⟨⟨_, e1⟩, hfail, hv⟩ := bind_eq_ok hv
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hv)
+    have hf := engine_fail_spec _ hfail
+    exact ⟨by rw [hf], fun h0 => by cases h0⟩
+
 theorem heartbeat_spec {e e' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
     (h : nbe.Engine.heartbeat e = ok (r, e')) :
     e' = { e with budget := e'.budget, failure := e'.failure } ∧
@@ -1940,6 +1964,40 @@ theorem charge_probe_spec {e e' : nbe.Engine} {r : core.result.Result Unit nbe.F
   unfold nbe.Engine.charge_probe at h
   obtain ⟨⟨r1, e1⟩, hhb, h⟩ := bind_eq_ok h
   have he1 := (heartbeat_spec hhb).1
+  cases r1 with
+  | Err _ =>
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    rw [he1]
+  | Ok _ =>
+    cases hp : e1.probe with
+    | none =>
+      simp [hp] at h
+      obtain ⟨_, rfl⟩ := h
+      rw [he1]
+    | some left =>
+      simp [hp] at h
+      split at h
+      · obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨_, e2⟩, hfail, h⟩ := bind_eq_ok h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        have hf := engine_fail_spec _ hfail
+        rw [hf, he1]
+      · simp only [lift, bind_ok] at h
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        rw [he1]
+
+/-- `charge_probe_spec` over the twin's pure core: its heartbeat (a poll site) enters through
+`heartbeat_specP`, and the engine moves only in budget, probe, aborted and failure. -/
+theorem charge_probe_specP {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+    {e e' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
+    (hq : AllReplies (LegalReply c o) q)
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe e) q = ok (r, e')) :
+    e' = { e with budget := e'.budget, probe := e'.probe, aborted := e'.aborted, failure := e'.failure } := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
+  obtain ⟨⟨r1, e1⟩, q1, hhbT, h⟩ := body_bind_ok h
+  have he1 := (heartbeat_specP hq (bodyAt_of hhbT)).1
+  obtain ⟨h, -⟩ := body_lift_ok h
   cases r1 with
   | Err _ =>
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
