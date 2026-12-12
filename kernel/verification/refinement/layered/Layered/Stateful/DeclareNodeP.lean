@@ -373,6 +373,7 @@ local macro "with_bound_slot " body:tacticSeq : tactic => `(tactic| (
 ))
 
 set_option maxHeartbeats 3200000 in
+-- Replay covers candidate scans and all three bound-node write paths.
 private theorem intern_bound_loop_src {s : scope_backend.Storage} {next : Option U32}
     {i tag : U32} {hash : U64} {out : Option U32 × scope_backend.Storage}
     {o : Option InputId} {q rest : Cursor pureSignature}
@@ -591,6 +592,7 @@ private noncomputable def binaryPush (kind : scope_backend.PackedKind) (a b : U3
     | none => Result.ok (.inr (none, store))
 
 set_option maxHeartbeats 3300000 in
+-- Replay covers the packed candidate scan and the inline and slow write paths.
 private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {word hash : U64} {a b tag : U32} {len : Usize} {inc : Bool} {next : Option U32}
     {out : BinaryScanOut} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -699,11 +701,16 @@ private theorem intern_binary_loop_src {s : scope_backend.Storage} {kind : scope
             | none =>
               obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
               obtain rfl := Result.ok_injective source
-              exact ⟨source, fun _ _ h => by cases h, legal⟩
+              refine ⟨source, ?_, legal⟩
+              intro _ _ hit
+              cases hit
             | some index =>
               obtain ⟨source, rfl⟩ := MBody.evalWith_lift_ok choose
               obtain rfl := Result.ok_injective source
-              exact ⟨source, fun _ _ h => by cases h; exact keepHint.symm ▸ bases, legal⟩
+              refine ⟨source, ?_, legal⟩
+              intro _ _ hit
+              cases hit
+              exact keepHint.symm ▸ bases
           | none =>
             have sameStorage : sc = s := same rfl
             subst sc
