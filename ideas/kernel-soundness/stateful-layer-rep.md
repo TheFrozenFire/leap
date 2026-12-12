@@ -234,18 +234,17 @@ A batch exists only inside a flush, and what a flush needs of it is local to the
 
 **Refusals of a query.** `QueryRefusal` has three cases, each with its model step: before the flush the input is unchanged (`refusedBefore`, `sessionRefusedBefore`); a refused flush returns the frame and the poison (`refusedInFlush`, `sessionRefusedInFlush`); a refusal after a successful flush returns the frame, `FlushOK` and `FlushInput` of the output at the flushed model (`refusedAfter`, `sessionRefusedAfter`). The loop changes only the term store (`queryLoopRecordUpdate`), so `QueryLoopPost.toFlushFrame` gives its frame and `FlushFrame.trans` composes it with the flush's. The physical frame of a returned error is kept where the settlement imports it (`CheckJobPost`, `CheckOnePost`, `WorkerOutcomeOKP`), not in the results of flush and query.
 
-**Unpacked storage in the session proofs, and what the shared proof uses.**
+**Where the shared proof must not assume unpacked storage.**
 
-| Session proof | Shared proof |
+| Step | What the proof uses, on either storage |
 | --- | --- |
-| `check_one_phys_frameP` takes the unmapped universe map from `InputUnpacked` | `checkedChildLevelMapBase` from the entry's `LevelMapBaseOK`, the fork relation `TermsForkEq` and the check's `MapKeep`; the rewind under that read law and the fork's `HintIndexOK` (`forkHintIndexOK`) |
-| `recheck_phys_frameP` equates two unmapped universe maps | `MapKeep` carried through freeze, fork and retire |
-| `BatchActiveP.retire_store` carries the input's unpackedness | `ActiveBatch`'s mapped-ness, map equation, packed index, base length and image facts |
-| `releasedBatch_phys`, `releasedBatch_rep` rebuild the session relation | the released input gives `FlushFrame`; each wrapper derives its own storage clauses; the declared set transports by `declared_agrees` |
-| `settle_grow_failure` rebuilds a failed session input after the error import | the import under the target's read laws, with the backing, hint chains and image carried through the growth |
-| `settle_batch_phys_frameP` gives the import an unmapped level map and no packed index | the level replay under `LevelMapBaseOK`; node and constant construction through the mapped hint readers under `HintIndexOK` |
-| the query rebuild applies `InputUnpacked.of_backing` | the loop's record update and term frame, composed by `toFlushFrame`; only the session wrapper concludes unpackedness |
-| `terms_freeze_src` assumes `InputUnpacked` | a frame of the freeze over its actual return, both branches of `Base::append` |
+| the worker's rewind after a check (`check_one_phys_frameP`) | `checkedChildLevelMapBase` from the entry's `LevelMapBaseOK`, the fork relation `TermsForkEq` and the check's `MapKeep` |
+| the recheck (`recheck_phys_frameP`) | the fork's `HintIndexOK` (`forkHintIndexOK`) and `ActiveBatch` in and out |
+| retiring a worker's lease (`ActiveBatch.retire_store`) | `ActiveBatch` keeps the mapped-ness of the arenas, the map equation, the packed index, the base length and the image facts |
+| releasing the batch (`releasedBatch_post`) | `release_batch_frame` gives the released input as an update of the leases and ledgers; the frame holds of that input, whose outer guard is still set, and `FlushInput` holds of it with the guard cleared; both follow from `ActiveBatch`, with `ActiveBatch.releaseOwnerMaps` for the owner's maps and `declared_agrees` for the declared set |
+| the error import of a refused batch (`settlement_import_frameP`) | `error_import_terms_frameP` (`L/Stateful/ErrorImportP.lean`) gives the import's frame on the term store from `LevelMapBaseOK` of the target (`DiagnosticTermsFrame`: growth, kept backing, the exact backing of the universe map, the strings); `settlement_import_attachedP` lifts it to `FlushFrame`, with `HintIndexOK` of the result from the kept packed index |
+| the query loop | the loop's record update and term frame, composed by `QueryLoopPost.toFlushFrame`; only the session wrapper concludes unpackedness |
+| the freeze in `dispatch_batch` | a frame of the freeze over its actual return, for both branches of `Base::append` (open, under `dispatch_batch_phys_frameP`) |
 
 **The page trim.** `release_checking_memory` is a call of its own; flush, settlement and the queries do not call it. On mapped storage it changes a map's backing through its page cache, so the equalities of backing in `EnvAgrees` and `EnvJournaled` do not hold across it. Its rows are to be stated over a relation between environments that the trim preserves by its form (the same image, entries and lookups, with the map snapshots and undo logs), with the saved marks kept as they are; `EnvAgrees` and `EnvJournaled` both take that relation. The test of the relation is `env_rollback_journaled` after a trim under nested marks: rolling back the inner mark recovers the saved lookups and name arenas and leaves the outer journal usable. `SamePages` gives the facts about the page cache; the transport of reads and lookups for the enclosing flat map is open.
 
