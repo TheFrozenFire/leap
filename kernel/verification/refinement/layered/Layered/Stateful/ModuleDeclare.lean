@@ -1612,7 +1612,7 @@ private theorem mutual_declaration_success {blake3 : List UInt8 → Model.Digest
         obtain ⟨_, _, hk⟩ := definitions rawRow rawMem
         have hdk := den.kind; rw [hk] at hdk
         rcases hkind with hf | ⟨_, _, _, hc⟩
-        · cases hdk; simp [Model.Kind.isFormer] at hf
+        · cases rk : r.kind <;> rw [rk] at hdk hf <;> simp [DenotesKind, Model.Kind.isFormer] at hdk hf
         · rw [hc] at hdk; cases hdk
     rw [final]
     exact ⟨k', g', d, ⟨decoded, rfl⟩, step, growth, postQuot, (fun active => by simp [idle] at active),
@@ -1671,7 +1671,7 @@ private theorem mutual_declaration_success {blake3 : List UInt8 → Model.Digest
         obtain ⟨_, _, hk⟩ := definitions rawRow rawMem
         have hdk := den.kind; rw [hk] at hdk
         rcases hkind with hf | ⟨_, _, _, hc⟩
-        · cases hdk; simp [Model.Kind.isFormer] at hf
+        · cases rk : r.kind <;> rw [rk] at hdk hf <;> simp [DenotesKind, Model.Kind.isFormer] at hdk hf
         · rw [hc] at hdk; cases hdk
     obtain ⟨growth, eqRoute, post⟩ :=
       register_checked_block entry rep inv view viewsEq rootEq rootViewEq termEq namesEq keysEq nameMap fpEq
