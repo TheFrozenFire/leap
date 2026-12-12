@@ -12,15 +12,12 @@ import LeapRefinement.Host.Twin.Bodies.L025_0
 import LeapRefinement.Host.Twin.Bodies.L027_0
 
 /-!
-# Shared Evaluator False-Poll Simulation, Cancellation, and Name Preservation Interface (`EvalPollSim`)
+# Shared Evaluator False-Poll Simulation, Cancellation, Physical Frame, and Name Preservation Interface (`EvalPollSim`)
 
-Sorry-free specification and helper module (placed strictly below `Layered.Stateful.Inductive`)
-for the shared `Body.mutual_spec` run induction over the 147-member evaluator mutual group
-(`Leap.Host.Twin.Body.Kernel.nbe.*`, `L014_0`) and the `check.Checker` wrappers above it.
-
-**Policy note (Option 2):** The `...Spec` definitions in Sections 5–7 are the statement surface
-for reviewer sign-off only. No theorem or bridge may take a `...Spec` definition as a hypothesis;
-each will be replaced by an actual proved, zero-`sorry` theorem mapped in `other_site_contracts.toml`.
+Specification and helper module (placed strictly below `Layered.Stateful.Inductive`) for the
+shared `Body.mutual_spec` run induction over the 147-member evaluator mutual group
+(`Leap.Host.Twin.Body.Kernel.nbe.*`, `L014_0`), the `check.Checker` wrappers above it, and the
+four polling `check.Checker.telescope` instantiations.
 
 1. **Whole-cursor prefix cutting:** Callers holding a §1.7 run `body.eval body.entry q = .ok (out, rest)`
    cut to its consumed prefix via `Body.eval_truncate` (`Host/SessionPoolBody.lean:286`, re-exported as
@@ -28,34 +25,62 @@ each will be replaced by an actual proved, zero-`sorry` theorem mapped in `other
 2. **False-poll simulation (`AllFalsePolls used`):** Relates a whole-cursor returning run on a legal
    pure-host cursor whose cancellation polls all answered `false` to the extracted source function
    (with `AtomicBoolAlign1U8.load` sealed to `ok false`), equal modulo `budget.cancel`
-   (`EngineEqModToken` / `CheckerEqModToken`), preserving `EvalTransferWF`, `TermsPrefix`, `env`,
-   `context`, and `RecordedModeOK`. No entry restriction on `probe`/`aborted`/`wanted`/`native`.
-3. **Cancellation half (`HasTruePoll used`, under `en.aborted = false`):**
+   (`EngineEqModToken` / `CheckerEqModToken` / `InEqModToken` / `OutEqModToken`), preserving
+   `EvalTransferWF`, `TermsPrefix`, `env`, `context`, and `RecordedModeOK`. No entry restriction on
+   `probe`/`aborted`/`wanted`/`native`.
+3. **Token comparison across the 147-member group (`InEqModToken` / `OutEqModToken`):**
+   - `limits.CancelToken` sits only at `budget.cancel` within `nbe.Engine` / `check.Checker`, and
+     inside the two `def` closure aliases `conv_pis.closure` and `conv_lambdas.closure`
+     (`Types.lean:1774-1778`). Explicit `EqModToken` instances on both closure aliases cover all
+     147 member inputs (`InEqModToken`).
+   - For 145 of the 147 member outputs, `OutEqModToken` is structural `EqModToken.rel` synthesized
+     at each concrete member type, matching `Result`, `Option`, and all 20 `Sum` outputs tagwise
+     (including `probe_spines_loop`'s `.inl` engine and `.inr` flattened `limits.Budget`, and the
+     6 range-loop identity writebacks).
+   - For the 2 `call_mut` exceptions (`i = 65` `conv_lambdas.closure...call_mut`, `i = 94`
+     `conv_pis.closure...call_mut`, `Funs.lean:46146-46169, 46309-46332`), `OutEqModToken`
+     compares the verdicts `Result Bool Fail` by equality and applies each side's third writeback
+     `back2` to its own returned closure `c`, comparing `back2 c` and `back2₀ c₀` on all four
+     closure fields while discarding `back` and `back1`.
+4. **Cancellation half (`HasTruePoll used`, under `en.aborted = false`):**
    - `Budget::beat` (`limits.rs:114-130`) never consults `reached`: a later heartbeat with a false
      poll and remaining budget succeeds, and one with zero budget overwrites `reached` with
-     `Heartbeats`. Both refusal and `reached = some .Cancelled` therefore hold because no further
-     heartbeat runs after the cancelled heartbeat: under `aborted = false`, `charge_probe` returns
-     at `self.heartbeat()?` before testing the probe (`nbe.rs:4119-4129`), so a cancelled heartbeat
-     never sets `aborted`, and the two recoveries act only on `aborted` (`nbe.rs:4275-4284, 6112-6118`).
+     `Heartbeats`. `reached = some .Cancelled` at exit alone does not prove no resumption; the
+     no-resumption / handler-propagation argument is a separate obligation over every catch site
+     in `nbe.rs`, `nbe/*.rs`, and `check.rs`:
+     - `exceeded` builds `Error::Unsupported` (`limits.rs:147-153`), which `check_telescope`
+       passes through (`nbe.rs:6713-6718`);
+     - `signature` returns when `budget.spent()` (`nbe.rs:6304`);
+     - `value_sort_level` and `source_sort_level` act only on "type expected";
+     - under `aborted = false`, `charge_probe` returns at `self.heartbeat()?` before testing the
+       probe (`nbe.rs:4119-4129`), so a cancelled heartbeat never sets `aborted`, and the two
+       probe recoveries act only on `aborted` (`nbe.rs:4275-4284, 6112-6118`);
+     - `under`, `binder_failure`, `source_binder`, and `replace_invalid_proj` only edit a pending
+       diagnostic; `exception` returns a plain error at once (`nbe/diagnostic.rs:298-347`); and
+       `type_expected` passes other errors.
    - Exact `en'.failure` is not fixed universally because `check_telescope` (`nbe.rs:6713-6725`) can
      restore a saved non-Unsupported failure on retry; exact `Err` diagnostic is not promised at
      `verdict`-ending wrappers because `diagnostic::verdict` (`nbe/diagnostic.rs:349-367`) substitutes
      `Unsupported("stopped for a native verdict")` when `wanted.is_some()`.
-   - Engine theorems preserve `EvalTransferWF`, `TermsPrefix`, `env`, `context`, and `RecordedModeOK`,
-     giving callers the returned engine frame without directly claiming `IndFailCore` (which the outer
-     stage continuation re-establishes).
-4. **Sites reached:** `Kernel.nbe.*` and polling `check.Checker.*` bodies reach only `cancelPoll`
-   plus transfer sites (`pagesGet`, `arcGetMut`, discharged under `EvalTransferWF`);
-   `Checker.{with_safety, new, continuing}` additionally read `cancelNever` (and `env.name_map`
-   when `ctx.live = true`); `Checker.local` (calling `nbe.Engine.push_local`) and `Checker.bind`
-   are row-T transfer-only with no `cancelPoll`.
-5. **Names half (`*NamesRunSpec`):** Strengthened *locally* with `EngineTermsPhysOK` (supplying
-   `TermsPhysOK`, `StoreTermsIn`, `LocalsIn`, and `frozen` prefix agreement for `en.packed` and
-   `en.extra`), `EnvHandlesIn en.t rows`, and input expression bounds, leaving `EvalTransferWF`
-   minimal on the false-poll/cancellation half so zero-rank private heads remain possible.
-6. **Token coverage (`Types.lean`):** `limits.CancelToken` sits only at `budget.cancel` within
-   `nbe.Engine` / `check.Checker`, and no member's return payload contains an `Engine`, `Budget`,
-   or `CancelToken` outside the returned engine/checker.
+5. **Separate both-exit physical frame (§6b):** `EngineStepFrame` alone does not supply
+   `TermsPhysOK`, `TermNamesIn`, `StoreTermsIn`, `LocalsIn`, `EngineNamesOK`, `CkStep`, `StoreInv`,
+   or re-entry names backing. Section 6b states the separate both-exit run-form physical frame
+   surfaces (`EnginePhysRunPost`: name-blind `EngineTermsPhysOK` + `TermsPrefix` + `env`/`context`
+   preservation, plus `EngineNamesOK` and `ErrorPhysOK` where held at entry, plus returned handle
+   bounds on `.Ok`), supplying what callers need to re-establish `RepPhysFailed` / `IndFailCore` on
+   a cancelled exit where no source equation exists.
+6. **Sites reached:** `Kernel.nbe.*`, polling `check.Checker.*`, and the four polling
+   `check.Checker.telescope` bodies reach only `cancelPoll` plus transfer sites (`pagesGet`,
+   `arcGetMut`, discharged under `EvalTransferWF`); `Checker.{with_safety, new, continuing}`
+   additionally read `cancelNever` (and `env.name_map` when `ctx.live = true`); `Checker.local`
+   (calling `nbe.Engine.push_local`) and `Checker.bind` are row-T transfer-only with no
+   `cancelPoll` (and their source physical frames are proved in `EngineFrame.lean:3484-3633`).
+7. **Self-chaining names half (`*NamesRunSpec`, §7):** Strengthened locally with
+   `EngineNamesBacking` (`EvalTransferWF`, `EngineTermsPhysOK`, `EnvRows`, `EnvHandlesIn`),
+   leaving `EvalTransferWF` minimal on the false-poll/cancellation half so zero-rank private heads
+   remain possible. Every `*NamesRunSpec` concludes `EngineNamesRunPost` (`EngineNamesBacking`,
+   `EngineNamesPred`, `StoreNamesPred`, `TermsPrefix`, `env`/`context` preservation) on both exits,
+   plus returned-expression bounds and `TermNamesPred` on `.Ok`, so consecutive calls chain directly.
 -/
 
 set_option autoImplicit false
@@ -160,8 +185,9 @@ theorem CheckerEqModToken.trans {ck₁ ck₂ ck₃ : check.Checker}
     CheckerEqModToken ck₁ ck₃ :=
   ⟨h₁₂.1.trans h₂₃.1, h₁₂.2.trans h₂₃.2⟩
 
-/-- Typeclass lifting equality modulo `budget.cancel` uniformly across the 147-member evaluator
-mutual group (`L014_0`) for the shared `Body.mutual_spec` induction. -/
+/-- Structural typeclass lifting equality modulo `budget.cancel` across engines, budgets,
+checkers, the two conversion closures (`conv_pis.closure`, `conv_lambdas.closure`), products,
+`Result`, `Option`, and tagwise `Sum`. -/
 class EqModToken (α : Type) where
   rel : α → α → Prop
   refl : ∀ x, rel x x
@@ -192,6 +218,26 @@ instance : EqModToken check.Checker where
   symm := CheckerEqModToken.symm
   trans := CheckerEqModToken.trans
 
+/-- Explicit `EqModToken` on the `def` closure alias `nbe.Engine.conv_pis.closure`
+(`Types.lean:1778`, `nbe.V × nbe.V × nbe.Engine × U32`). -/
+instance : EqModToken nbe.Engine.conv_pis.closure where
+  rel := fun c₁ c₂ =>
+    c₁.1 = c₂.1 ∧ c₁.2.1 = c₂.2.1 ∧ EngineEqModToken c₁.2.2.1 c₂.2.2.1 ∧ c₁.2.2.2 = c₂.2.2.2
+  refl := fun _ => ⟨rfl, rfl, EngineEqModToken.refl _, rfl⟩
+  symm := fun h => ⟨h.1.symm, h.2.1.symm, h.2.2.1.symm, h.2.2.2.symm⟩
+  trans := fun h₁ h₂ =>
+    ⟨h₁.1.trans h₂.1, h₁.2.1.trans h₂.2.1, h₁.2.2.1.trans h₂.2.2.1, h₁.2.2.2.trans h₂.2.2.2⟩
+
+/-- Explicit `EqModToken` on the `def` closure alias `nbe.Engine.conv_lambdas.closure`
+(`Types.lean:1774`, `nbe.V × nbe.V × nbe.Engine × U32`). -/
+instance : EqModToken nbe.Engine.conv_lambdas.closure where
+  rel := fun c₁ c₂ =>
+    c₁.1 = c₂.1 ∧ c₁.2.1 = c₂.2.1 ∧ EngineEqModToken c₁.2.2.1 c₂.2.2.1 ∧ c₁.2.2.2 = c₂.2.2.2
+  refl := fun _ => ⟨rfl, rfl, EngineEqModToken.refl _, rfl⟩
+  symm := fun h => ⟨h.1.symm, h.2.1.symm, h.2.2.1.symm, h.2.2.2.symm⟩
+  trans := fun h₁ h₂ =>
+    ⟨h₁.1.trans h₂.1, h₁.2.1.trans h₂.2.1, h₁.2.2.1.trans h₂.2.2.1, h₁.2.2.2.trans h₂.2.2.2⟩
+
 instance {α β : Type} [EqModToken α] [EqModToken β] : EqModToken (α × β) where
   rel := fun a b => EqModToken.rel a.1 b.1 ∧ EqModToken.rel a.2 b.2
   refl := fun a => ⟨EqModToken.refl a.1, EqModToken.refl a.2⟩
@@ -218,6 +264,151 @@ instance {α : Type} [EqModToken α] : EqModToken (Option α) where
   trans := fun {x y z} h₁ h₂ => by
     cases x <;> cases y <;> cases z <;> first | exact EqModToken.trans h₁ h₂ | exact False.elim h₁ | exact False.elim h₂ | trivial
 
+/-- Tagwise `Sum` lifting, covering all 20 `Sum`-returning members of `L014_0` (including
+`probe_spines_loop`'s `.inl (decided, e)` and `.inr` tuple carrying a bare `limits.Budget`). -/
+instance {α β : Type} [EqModToken α] [EqModToken β] : EqModToken (_root_.Sum α β) where
+  rel
+    | .inl a, .inl b => EqModToken.rel a b
+    | .inr a, .inr b => EqModToken.rel a b
+    | _, _ => False
+  refl := fun x => by cases x <;> exact EqModToken.refl _
+  symm := fun {x y} h => by cases x <;> cases y <;> first | exact EqModToken.symm h | cases h
+  trans := fun {x y z} h₁ h₂ => by
+    cases x <;> cases y <;> cases z <;> first | exact EqModToken.trans h₁ h₂ | cases h₁ | cases h₂
+
+/-- Per-member output relation for member 65 (`nbe.Engine.conv_lambdas.closure...call_mut`,
+`Funs.lean:46309-46332`): equal verdict and `EqModToken` on all four fields of `back2 c`,
+discarding `back` and `back1`. -/
+def ConvLambdasCallMutOutRel
+    (w₁ w₂ : core.result.Result Bool nbe.Fail × nbe.Engine.conv_lambdas.closure ×
+      (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure) ×
+      (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure) ×
+      (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure)) : Prop :=
+  let (r₁, c₁, _, _, back2₁) := w₁
+  let (r₂, c₂, _, _, back2₂) := w₂
+  r₁ = r₂ ∧ EqModToken.rel (back2₁ c₁) (back2₂ c₂)
+
+/-- Per-member output relation for member 94 (`nbe.Engine.conv_pis.closure...call_mut`,
+`Funs.lean:46146-46169`): equal verdict and `EqModToken` on all four fields of `back2 c`,
+discarding `back` and `back1`. -/
+def ConvPisCallMutOutRel
+    (w₁ w₂ : core.result.Result Bool nbe.Fail × nbe.Engine.conv_pis.closure ×
+      (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure) ×
+      (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure) ×
+      (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure)) : Prop :=
+  let (r₁, c₁, _, _, back2₁) := w₁
+  let (r₂, c₂, _, _, back2₂) := w₂
+  r₁ = r₂ ∧ EqModToken.rel (back2₁ c₁) (back2₂ c₂)
+
+private abbrev finStep {n : Nat} {T : Type} {Ts : Fin n → Type}
+    (r : T → T → Prop) (rs : ∀ i : Fin n, Ts i → Ts i → Prop) :
+    ∀ i : Fin (n + 1), Fin.cases T Ts i → Fin.cases T Ts i → Prop :=
+  Fin.cases r rs
+
+local macro "finStepEq" rest:term : term =>
+  `(finStep (by exact EqModToken.rel) $rest)
+local macro "finStepEq5" rest:term : term =>
+  `(finStepEq (finStepEq (finStepEq (finStepEq (finStepEq $rest)))))
+local macro "finStepEq10" rest:term : term =>
+  `(finStepEq5 (finStepEq5 $rest))
+
+set_option maxRecDepth 2000 in
+/-- Concrete per-index `EqModToken` on all 147 `L014_0` input types, synthesized at each concrete
+branch of `Fin.cases` after expected-type propagation unfolds `In`, preventing the low-priority
+`Eq` fallback from firing on an abstract index. -/
+def InEqModToken : (i : Fin 147) →
+    Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
+    Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i → Prop :=
+  finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (
+  finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (
+  finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (
+  finStepEq5 (finStepEq (finStepEq (fun i => i.elim0)))))))))))))))))
+
+set_option maxRecDepth 2000 in
+/-- Concrete per-index output relation across all 147 `L014_0` members:
+- member 65 (`conv_lambdas.closure...call_mut`): `ConvLambdasCallMutOutRel`;
+- member 94 (`conv_pis.closure...call_mut`): `ConvPisCallMutOutRel`;
+- all other 145 members: concrete structural `EqModToken.rel` (including all 20 tagwise `Sum`
+  outputs, `probe_spines_loop`'s bare `limits.Budget`, and the 6 identity range writebacks). -/
+def OutEqModToken : (i : Fin 147) →
+    Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i →
+    Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i → Prop :=
+  -- 0..59 (60)
+  finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (
+  -- 60..64 (5), then 65 (conv_lambdas.call_mut), then 66..69 (4)
+  finStepEq5 (finStep ConvLambdasCallMutOutRel (
+  finStepEq (finStepEq (finStepEq (finStepEq (
+  -- 70..89 (20)
+  finStepEq10 (finStepEq10 (
+  -- 90..93 (4), then 94 (conv_pis.call_mut), then 95..99 (5)
+  finStepEq (finStepEq (finStepEq (finStepEq (
+  finStep ConvPisCallMutOutRel (finStepEq5 (
+  -- 100..146 (47)
+  finStepEq10 (finStepEq10 (finStepEq10 (finStepEq10 (
+  finStepEq5 (finStepEq (finStepEq (fun i => i.elim0)))))))))))))))))))))))))))
+
+/-! Definitional sanity checks verifying that concrete-index synthesis picks the intended
+non-`Eq` relations on `Sum` outputs, flattened `Budget`, and both conversion closures. -/
+
+set_option maxRecDepth 2000 in
+theorem inEqModToken_65_eq
+    (c₁ c₂ : nbe.Engine.conv_lambdas.closure) (u₁ u₂ : Unit) :
+    InEqModToken (65 : Fin 147) (c₁, u₁) (c₂, u₂) =
+      ((c₁.1 = c₂.1 ∧ c₁.2.1 = c₂.2.1 ∧ EngineEqModToken c₁.2.2.1 c₂.2.2.1 ∧ c₁.2.2.2 = c₂.2.2.2) ∧
+        u₁ = u₂) := rfl
+
+set_option maxRecDepth 2000 in
+theorem inEqModToken_94_eq
+    (c₁ c₂ : nbe.Engine.conv_pis.closure) (u₁ u₂ : Unit) :
+    InEqModToken (94 : Fin 147) (c₁, u₁) (c₂, u₂) =
+      ((c₁.1 = c₂.1 ∧ c₁.2.1 = c₂.2.1 ∧ EngineEqModToken c₁.2.2.1 c₂.2.2.1 ∧ c₁.2.2.2 = c₂.2.2.2) ∧
+        u₁ = u₂) := rfl
+
+set_option maxRecDepth 2000 in
+theorem outEqModToken_65_eq
+    (w₁ w₂ : Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out (65 : Fin 147)) :
+    OutEqModToken (65 : Fin 147) w₁ w₂ = ConvLambdasCallMutOutRel w₁ w₂ := rfl
+
+set_option maxRecDepth 2000 in
+theorem outEqModToken_94_eq
+    (w₁ w₂ : Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out (94 : Fin 147)) :
+    OutEqModToken (94 : Fin 147) w₁ w₂ = ConvPisCallMutOutRel w₁ w₂ := rfl
+
+theorem outEqModToken_2_inl_eq
+    (e₁ e₂ : nbe.Engine) (v₁ v₂ : nbe.V)
+    (sv₁ sv₂ : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) (d₁ d₂ : U32) :
+    OutEqModToken (2 : Fin 147) (.inl (e₁, v₁, sv₁, d₁)) (.inl (e₂, v₂, sv₂, d₂)) =
+      (EngineEqModToken e₁ e₂ ∧ v₁ = v₂ ∧ sv₁ = sv₂ ∧ d₁ = d₂) := rfl
+
+set_option maxRecDepth 2000 in
+theorem outEqModToken_86_inl_eq (b₁ b₂ : Bool) (e₁ e₂ : nbe.Engine) :
+    OutEqModToken (86 : Fin 147) (.inl (b₁, e₁)) (.inl (b₂, e₂)) =
+      (b₁ = b₂ ∧ EngineEqModToken e₁ e₂) := rfl
+
+set_option maxRecDepth 2000 in
+theorem outEqModToken_86_inr_budget
+    {r₁ r₂ : core.result.Result Bool nbe.Fail} {t₁ t₂ : term.Terms}
+    {pk₁ pk₂ : Slice scope_backend.PackedNode} {ex₁ ex₂ : Slice (Array U32 2#usize)}
+    {dm₁ dm₂ : Slice env.DeclMeta} {ev₁ ev₂ : env.Environment}
+    {cx₁ cx₂ : synthetic.Context} {st₁ st₂ : nbe.Store}
+    {ps₁ ps₂ : alloc.vec.Vec U32} {lc₁ lc₂ : alloc.vec.Vec (U32 × Option U32)}
+    {lb₁ lb₂ : alloc.vec.Vec (U32 × U32)} {li₁ li₂ le₁ le₂ : table.Table nbe.V}
+    {lv₁ lv₂ : alloc.vec.Vec (Option nbe.V)} {sc₁ sc₂ : U32} {us₁ us₂ : Bool}
+    {kn₁ kn₂ : nbe.Known} {se₁ se₂ : Option Bool} {eg₁ eg₂ : Bool}
+    {nv₁ nv₂ : nbe.Native} {wn₁ wn₂ : Option U32} {d₁ d₂ dp₁ dp₂ dl₁ dl₂ : U32}
+    {bg₁ bg₂ : limits.Budget} {ad₁ ad₂ : nbe.reduction.Admission} {iw₁ iw₂ : Bool}
+    {ft₁ ft₂ : U32} {te₁ te₂ : alloc.vec.Vec nbe.reduction.Evaluation}
+    {ab₁ ab₂ : Bool} {fl₁ fl₂ : Option nbe.Failure}
+    {it₁ it₂ : core.ops.range.Range Usize}
+    {bk₁ bk₂ : core.ops.range.Range Usize → core.ops.range.Range Usize}
+    (h : OutEqModToken (86 : Fin 147)
+      (.inr (r₁, t₁, pk₁, ex₁, dm₁, ev₁, cx₁, st₁, ps₁, lc₁, lb₁, li₁, le₁, lv₁, sc₁, us₁,
+             kn₁, se₁, eg₁, nv₁, wn₁, d₁, dp₁, dl₁, bg₁, ad₁, iw₁, ft₁, te₁, ab₁, fl₁, it₁, bk₁))
+      (.inr (r₂, t₂, pk₂, ex₂, dm₂, ev₂, cx₂, st₂, ps₂, lc₂, lb₂, li₂, le₂, lv₂, sc₂, us₂,
+             kn₂, se₂, eg₂, nv₂, wn₂, d₂, dp₂, dl₂, bg₂, ad₂, iw₂, ft₂, te₂, ab₂, fl₂, it₂, bk₂))) :
+    BudgetEqModToken bg₁ bg₂ :=
+  h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+
 /-- Chained recorded-mode invariant for M3 / non-`OnDemand` checker invocations:
 established by `Checker.{with_safety, new, continuing}` (`nbe.rs:1941-1952`) and preserved
 across consecutive calls so `aborted = false` holds at every step. Separate from `OnDemand`
@@ -225,10 +416,28 @@ worker retries. -/
 def RecordedModeOK (en : nbe.Engine) : Prop :=
   en.aborted = false ∧ en.native = .Recorded ∧ en.wanted = none ∧ en.probe = none
 
-/-- Basic physical step frame preserved on both acceptance and cancellation (distinct from the
-outer stage continuation's `IndFailCore`). -/
+/-- Basic step frame preserved on both acceptance and cancellation. Distinct from
+`EnginePhysRunPost`, `CkStep`, `StoreInv`, re-entry names backing, and the outer stage
+continuation's `IndFailCore`. -/
 def EngineStepFrame (en en' : nbe.Engine) : Prop :=
   en'.env = en.env ∧ en'.context = en.context ∧ TermsPrefix en.t en'.t
+
+/-- Both-exit run-form physical frame postcondition (separate from `EngineStepFrame`):
+name-blind `EngineTermsPhysOK` + `TermsPrefix` + `env`/`context` preservation, plus the
+name-bounded companion `EngineNamesOK rows` whenever held at entry. Supplies the physical
+invariants (`TermsPhysOK`, `TermNamesIn`, `StoreTermsIn`, `LocalsIn`) needed to re-establish
+`RepPhysFailed` / `IndFailCore` on a cancelled exit where no source equation exists. -/
+def EnginePhysRunPost (rows : U32 → Option env.Decl) (en en' : nbe.Engine) : Prop :=
+  EngineTermsPhysOK en' ∧ TermsPrefix en.t en'.t ∧
+  en'.env = en.env ∧ en'.context = en.context ∧
+  (EngineNamesOK rows en → EngineNamesOK rows en')
+
+/-- Both-exit run-form physical frame postcondition for `Checker` methods, adding `ErrorPhysOK`
+on `.Err` when `EngineNamesOK` is held at entry. -/
+def CheckerPhysRunPost {α : Type} (rows : U32 → Option env.Decl) (ck ck' : check.Checker)
+    (res : core.result.Result α (error_ast.Error error.Diagnostic)) : Prop :=
+  EnginePhysRunPost rows ck.en ck'.en ∧
+  (EngineNamesOK rows ck.en → ∀ err, res = .Err err → ErrorPhysOK err ck'.en.env.names)
 
 /-! ### 3. Minimal physical transfer well-formedness (`EvalTransferWF`) -/
 
@@ -361,7 +570,39 @@ mismatch while keeping `EvalTransferWF` minimal on the false-poll/cancellation h
 def EngineNamesBacking (rows : U32 → Option env.Decl) (en : nbe.Engine) : Prop :=
   EvalTransferWF en ∧ EngineTermsPhysOK en ∧ EnvRows en.env rows ∧ EnvHandlesIn en.t rows
 
-/-! ### 5. Entry-producer & row-T transfer specifications (statement surface only) -/
+/-- Self-chaining postcondition for every `*NamesRunSpec`: preserves `EngineNamesBacking`,
+`EngineNamesPred`, `StoreNamesPred`, `TermsPrefix`, `env`, and `context` on both exits so
+consecutive calls re-enter without external frame suppliers. -/
+def EngineNamesRunPost (rows : U32 → Option env.Decl) (P : U32 → Prop)
+    (en en' : nbe.Engine) : Prop :=
+  EngineNamesBacking rows en' ∧ EngineNamesPred rows P en' ∧
+  StoreNamesPred en'.t P en'.s ∧ TermsPrefix en.t en'.t ∧
+  en'.env = en.env ∧ en'.context = en.context
+
+/-- Term-bound invariant on the captured fields of `inductive.check_ctor.closure`
+(`inductive.rs:1547`: `params`, `ctor.d.ty`, `opened`, `inds` types, `rec_fields`, `shapes`). -/
+def CheckCtorClosureTermsIn (t : term.Terms) (cl : inductive.check_ctor.closure) : Prop :=
+  let (_, params, ctor, opened, _, _, inds, _, rec_fields, _, _, shapes) := cl
+  (∀ p ∈ params.val, p.val < termLen t.scope) ∧
+  ctor.d.ty.val < termLen t.scope ∧
+  (∀ x ∈ opened.val, x.val < termLen t.scope) ∧
+  (∀ ind ∈ inds.val, ind.d.ty.val < termLen t.scope) ∧
+  (∀ x ∈ rec_fields.val, x.val < termLen t.scope) ∧
+  (∀ sh ∈ shapes.val, ∀ a n, sh = some (a, n) → a.val < termLen t.scope)
+
+/-- Name-closure invariant on the captured fields of `inductive.check_ctor.closure`
+(`inductive.rs:1547`: `params`, `ctor.d.ty`, `opened`, `inds` types, `rec_fields`, `shapes`). -/
+def CheckCtorClosureNamesPred (t : term.Terms) (P : U32 → Prop)
+    (cl : inductive.check_ctor.closure) : Prop :=
+  let (_, params, ctor, opened, _, _, inds, _, rec_fields, _, _, shapes) := cl
+  (∀ p ∈ params.val, TermNamesPred t P p) ∧
+  TermNamesPred t P ctor.d.ty ∧
+  (∀ x ∈ opened.val, TermNamesPred t P x) ∧
+  (∀ ind ∈ inds.val, TermNamesPred t P ind.d.ty) ∧
+  (∀ x ∈ rec_fields.val, TermNamesPred t P x) ∧
+  (∀ sh ∈ shapes.val, ∀ a n, sh = some (a, n) → TermNamesPred t P a)
+
+/-! ### 5. Entry-producer & row-T transfer specifications -/
 
 /-- Statement surface for `check.Checker.with_safety`: reads `cancelNever` (and `env1.name_map`
 only when `ctx.live = true`), establishing `CheckerEqModToken`, `RecordedModeOK`, and `t`/`env`
@@ -406,8 +647,10 @@ def CheckerContinuingSimSpec : Prop :=
     ∃ ck₀, check.Checker.continuing t env1 ctx store params unsafe_ locals local_binders = .ok ck₀ ∧
       CheckerEqModToken ck ck₀ ∧ RecordedModeOK ck.en ∧ ck.en.t = t ∧ ck.en.env = env1
 
-/-- Row-T transfer statement surface for `check.Checker.local` (calls `nbe.Engine.push_local` +
-`term.Terms.node`; reaches no `cancelPoll`). -/
+/-- Row-T transfer specification for `check.Checker.local` (`Funs.lean:50535`, calls
+`nbe.Engine.push_local` + `term.Terms.node`; reaches no `cancelPoll`). Physical and name
+preservation are supplied by pairing this transfer with `EngineFrame.checker_local_terms_phys_frame`
+(`EngineFrame.lean:3602`), restated in run form by `CheckerLocalNamesRunSpec` below. -/
 def CheckerLocalTransferSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {ck ck' : check.Checker} {ty : U32} {val binder : Option U32} {out : U32},
@@ -418,7 +661,10 @@ def CheckerLocalTransferSpec : Prop :=
     check.Checker.local ck ty val binder = .ok (out, ck') ∧
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en
 
-/-- Row-T transfer statement surface for `check.Checker.bind` (reaches no `cancelPoll`). -/
+/-- Row-T transfer specification for `check.Checker.bind` (`Funs.lean:50452`; reaches no
+`cancelPoll`). Physical and name preservation are supplied by pairing this transfer with
+`EngineFrame.checker_bind_frame` / `checker_bind_phys_frame` (`EngineFrame.lean:3484-3551`),
+restated in run form by `CheckerBindNamesRunSpec` below. -/
 def CheckerBindTransferSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {ck ck' : check.Checker} {vars : Slice U32} {body : U32} {lam : Bool} {out : U32},
@@ -696,10 +942,18 @@ def CheckerCheckedLocalTruePollRefusalSpec : Prop :=
       (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).entry used = .ok ((res, ck'), []) →
     HasTruePoll used → CheckerTruePollPost ck ck' res
 
-/-- Statement surface for `check.Checker.telescope01check_ctorclosure` (`inductive.rs:1547`);
-the three polling generic `Checker.telescope` instances (`ctor_fields:672`,
-`check_ctor_param_domains:1373`, `recursive_argument:1801` — `i2108726125`, `i317632985`,
-`i345717661`) share the same loop contract and will be mapped under their exact monomorphized keys. -/
+/-! #### 6.3 All four polling `check.Checker.telescope` instantiations
+
+The four polling `Checker.telescope` bodies in the Twin inventory are:
+1. `telescope01check_ctorclosure` (`L027_0`, `inductive.rs:1547`, `inductive.check_ctor.closure`);
+2. `telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0` (`inductive.rs:672`,
+   `inductive.ctor_fields.closure_1`);
+3. `telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0` (`inductive.rs:1373`,
+   `inductive.check_ctor_param_domains.closure`);
+4. `telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0` (`inductive.rs:1801`,
+   `inductive.minor_premise.closure`, `Funs.lean:71484-71486`). -/
+
+/-- Polling telescope 1 (`inductive.rs:1547`, `check_ctor`): false-poll simulation. -/
 def CheckerTelescopeCheckCtorFalsePollSimSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {ck ck₀ ck' : check.Checker} {e : U32} {cl cl1 cl2 cl3 cl4 : inductive.check_ctor.closure}
@@ -715,6 +969,7 @@ def CheckerTelescopeCheckCtorFalsePollSimSpec : Prop :=
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧
       (RecordedModeOK ck.en → RecordedModeOK ck'.en)
 
+/-- Polling telescope 1 (`inductive.rs:1547`, `check_ctor`): true-poll cancellation refusal. -/
 def CheckerTelescopeCheckCtorTruePollRefusalSpec : Prop :=
   ∀ {own : Option InputId} {used : Cursor pureSignature}
     {ck ck' : check.Checker} {e : U32} {cl cl1 cl2 cl3 cl4 : inductive.check_ctor.closure}
@@ -726,7 +981,296 @@ def CheckerTelescopeCheckCtorTruePollRefusalSpec : Prop :=
       .ok ((res, ck', cl1, cl2, cl3, cl4), []) →
     HasTruePoll used → CheckerTruePollPost ck ck' res
 
-/-! ### 7. Run-form `EngineNamePred` statement surfaces (locally strengthened with `EngineNamesBacking`) -/
+/-- Polling telescope 2 (`inductive.rs:672`, `ctor_fields` `closure_1`): false-poll simulation. -/
+def CheckerTelescopeCtorFieldsFalsePollSimSpec : Prop :=
+  ∀ {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {e : U32} {cl : inductive.ctor_fields.closure_1}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → CheckerEqModToken ck ck₀ →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+      .ok ((res, ck'), []) →
+    AllFalsePolls used →
+    CheckerFalsePollPost ck ck' res
+      (check.Checker.telescope
+        inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+        ck₀ e cl)
+
+/-- Polling telescope 2 (`inductive.rs:672`, `ctor_fields` `closure_1`): true-poll cancellation refusal. -/
+def CheckerTelescopeCtorFieldsTruePollRefusalSpec : Prop :=
+  ∀ {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {cl : inductive.ctor_fields.closure_1}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → ck.en.aborted = false →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+      .ok ((res, ck'), []) →
+    HasTruePoll used → CheckerTruePollPost ck ck' res
+
+/-- Polling telescope 3 (`inductive.rs:1373`, `check_ctor_param_domains`): false-poll simulation. -/
+def CheckerTelescopeParamDomainsFalsePollSimSpec : Prop :=
+  ∀ {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {e : U32} {cl : inductive.check_ctor_param_domains.closure}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → CheckerEqModToken ck ck₀ →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+      .ok ((res, ck'), []) →
+    AllFalsePolls used →
+    CheckerFalsePollPost ck ck' res
+      (check.Checker.telescope
+        inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+        ck₀ e cl)
+
+/-- Polling telescope 3 (`inductive.rs:1373`, `check_ctor_param_domains`): true-poll cancellation refusal. -/
+def CheckerTelescopeParamDomainsTruePollRefusalSpec : Prop :=
+  ∀ {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {cl : inductive.check_ctor_param_domains.closure}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → ck.en.aborted = false →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+      .ok ((res, ck'), []) →
+    HasTruePoll used → CheckerTruePollPost ck ck' res
+
+/-- Polling telescope 4 (`inductive.rs:1801`, `minor_premise`): false-poll simulation. -/
+def CheckerTelescopeMinorPremiseFalsePollSimSpec : Prop :=
+  ∀ {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck₀ ck' : check.Checker} {e : U32} {opened : inductive.minor_premise.closure}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → CheckerEqModToken ck ck₀ →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry used =
+      .ok ((res, ck'), []) →
+    AllFalsePolls used →
+    CheckerFalsePollPost ck ck' res
+      (check.Checker.telescope
+        inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
+        ck₀ e opened)
+
+/-- Polling telescope 4 (`inductive.rs:1801`, `minor_premise`): true-poll cancellation refusal. -/
+def CheckerTelescopeMinorPremiseTruePollRefusalSpec : Prop :=
+  ∀ {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {opened : inductive.minor_premise.closure}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → ck.en.aborted = false →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry used =
+      .ok ((res, ck'), []) →
+    HasTruePoll used → CheckerTruePollPost ck ck' res
+
+/-! ### 6b. Both-exit run-form physical frame specifications
+
+Separate from `EngineStepFrame` and from the false-poll simulation: these run contracts preserve
+`EngineTermsPhysOK` (name-blind) and `EngineNamesOK` / `ErrorPhysOK` (where held at entry) on
+every returning run (whether polls answered `false` or `true`), supplying the physical invariants
+(`TermsPhysOK`, `TermNamesIn`, `StoreTermsIn`, `LocalsIn`) needed to re-establish `RepPhysFailed` /
+`IndFailCore` on a cancelled exit where no source equation exists. -/
+
+def EngineEvalPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32}
+    {res : core.result.Result nbe.V nbe.Fail},
+    EvalTransferWF en → EngineTermsPhysOK en → e.val < termLen en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.nbe.Engine.eval en env1 e).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.eval en env1 e).entry used = .ok ((res, en'), []) →
+    EnginePhysRunPost rows en en'
+
+def EngineWhnfPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {en en' : nbe.Engine} {v : nbe.V}
+    {res : core.result.Result nbe.V nbe.Fail},
+    EvalTransferWF en → EngineTermsPhysOK en →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf en v).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf en v).entry used = .ok ((res, en'), []) →
+    EnginePhysRunPost rows en en'
+
+def EngineQuotePhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {en en' : nbe.Engine} {v : nbe.V}
+    {res : core.result.Result U32 nbe.Fail},
+    EvalTransferWF en → EngineTermsPhysOK en →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.nbe.Engine.quote en v).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.quote en v).entry used = .ok ((res, en'), []) →
+    EnginePhysRunPost rows en en' ∧ (∀ out, res = .Ok out → out.val < termLen en'.t.scope)
+
+def CheckerWhnfPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en → e.val < termLen ck.en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.whnf ck e).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.whnf ck e).entry used = .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res ∧
+      (∀ out, res = .Ok out → out.val < termLen ck'.en.t.scope)
+
+def CheckerInferPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {check1 : Bool}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en → e.val < termLen ck.en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.infer ck e check1).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.infer ck e check1).entry used = .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res ∧
+      (∀ out, res = .Ok out → out.val < termLen ck'.en.t.scope)
+
+def CheckerInferSortPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {check1 : Bool}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en → e.val < termLen ck.en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).entry used = .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res
+
+def CheckerDefeqPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {a b : U32}
+    {res : core.result.Result Bool (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en →
+    a.val < termLen ck.en.t.scope → b.val < termLen ck.en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.defeq ck a b).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.defeq ck a b).entry used = .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res
+
+def CheckerIsPropPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32}
+    {res : core.result.Result Bool (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en → e.val < termLen ck.en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.is_prop ck e).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.is_prop ck e).entry used = .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res
+
+def CheckerEnsureSortPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en → e.val < termLen ck.en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).entry used = .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res
+
+def CheckerPiPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32}
+    {res : core.result.Result (U32 × U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en → e.val < termLen ck.en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.pi ck e).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.pi ck e).entry used = .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res ∧
+      (∀ w a b, res = .Ok (w, a, b) →
+        w.val < termLen ck'.en.t.scope ∧
+        a.val < termLen ck'.en.t.scope ∧
+        b.val < termLen ck'.en.t.scope)
+
+def CheckerCertifyPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e w : U32}
+    {res : core.result.Result Unit (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en →
+    e.val < termLen ck.en.t.scope → w.val < termLen ck.en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.certify ck e w).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.certify ck e w).entry used = .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res
+
+def CheckerCheckedLocalPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {ty : U32} {binder : Option U32}
+    {res : core.result.Result U32 (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en → ty.val < termLen ck.en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).entry used = .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res ∧
+      (∀ out, res = .Ok out → out.val < termLen ck'.en.t.scope)
+
+def CheckerTelescopeCheckCtorPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {cl cl1 cl2 cl3 cl4 : inductive.check_ctor.closure}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en →
+    e.val < termLen ck.en.t.scope → CheckCtorClosureTermsIn ck.en.t cl →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope01check_ctorclosure ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope01check_ctorclosure ck e cl).entry used =
+      .ok ((res, ck', cl1, cl2, cl3, cl4), []) →
+    CheckerPhysRunPost rows ck ck' res ∧
+      CheckCtorClosureTermsIn ck'.en.t cl1 ∧ CheckCtorClosureTermsIn ck'.en.t cl2 ∧
+      CheckCtorClosureTermsIn ck'.en.t cl4 ∧
+      (∀ values rest, res = .Ok (values, rest) →
+        (∀ v ∈ values.val, v.val < termLen ck'.en.t.scope) ∧
+        rest.val < termLen ck'.en.t.scope)
+
+def CheckerTelescopeCtorFieldsPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {cl : inductive.ctor_fields.closure_1}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en → e.val < termLen ck.en.t.scope →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+      .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res ∧
+      (∀ values rest, res = .Ok (values, rest) →
+        (∀ v ∈ values.val, v.val < termLen ck'.en.t.scope) ∧
+        rest.val < termLen ck'.en.t.scope)
+
+def CheckerTelescopeParamDomainsPhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {cl : inductive.check_ctor_param_domains.closure}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en →
+    e.val < termLen ck.en.t.scope →
+    (∀ p ∈ cl.2.1.val, p.val < termLen ck.en.t.scope) →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+      .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res ∧
+      (∀ values rest, res = .Ok (values, rest) →
+        (∀ v ∈ values.val, v.val < termLen ck'.en.t.scope) ∧
+        rest.val < termLen ck'.en.t.scope)
+
+def CheckerTelescopeMinorPremisePhysRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {opened : inductive.minor_premise.closure}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EvalTransferWF ck.en → EngineTermsPhysOK ck.en →
+    e.val < termLen ck.en.t.scope →
+    (∀ x ∈ opened.val, x.val < termLen ck.en.t.scope) →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry used =
+      .ok ((res, ck'), []) →
+    CheckerPhysRunPost rows ck ck' res ∧
+      (∀ values rest, res = .Ok (values, rest) →
+        (∀ v ∈ values.val, v.val < termLen ck'.en.t.scope) ∧
+        rest.val < termLen ck'.en.t.scope)
+
+/-! ### 7. Self-chaining run-form `EngineNamePred` specifications
+
+Every specification below concludes `EngineNamesRunPost` (`EngineNamesBacking`, `EngineNamesPred`,
+`StoreNamesPred`, `TermsPrefix`, `env`, `context`) on both exits, plus returned-expression bounds
+and `TermNamesPred` on `.Ok`, so consecutive calls and the internal mutual-group induction chain
+directly. -/
 
 def EngineEvalNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -737,7 +1281,7 @@ def EngineEvalNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.nbe.Engine.eval en env1 e).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.eval en env1 e).entry used = .ok ((res, en'), []) →
-    StoreNamesPred en'.t P en'.s
+    EngineNamesRunPost rows P en en'
 
 def EngineWhnfNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -748,7 +1292,7 @@ def EngineWhnfNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf en v).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf en v).entry used = .ok ((res, en'), []) →
-    StoreNamesPred en'.t P en'.s
+    EngineNamesRunPost rows P en en'
 
 def EngineQuoteNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -759,7 +1303,8 @@ def EngineQuoteNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.nbe.Engine.quote en v).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.quote en v).entry used = .ok ((res, en'), []) →
-    StoreNamesPred en'.t P en'.s ∧ (∀ out, res = .Ok out → TermNamesPred en'.t P out)
+    EngineNamesRunPost rows P en en' ∧
+      (∀ out, res = .Ok out → out.val < termLen en'.t.scope ∧ TermNamesPred en'.t P out)
 
 def CheckerWhnfNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -771,7 +1316,8 @@ def CheckerWhnfNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.check.Checker.whnf ck e).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.whnf ck e).entry used = .ok ((res, ck'), []) →
-    StoreNamesPred ck'.en.t P ck'.en.s ∧ (∀ out, res = .Ok out → TermNamesPred ck'.en.t P out)
+    EngineNamesRunPost rows P ck.en ck'.en ∧
+      (∀ out, res = .Ok out → out.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P out)
 
 def CheckerInferNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -783,7 +1329,8 @@ def CheckerInferNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.check.Checker.infer ck e check1).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.infer ck e check1).entry used = .ok ((res, ck'), []) →
-    StoreNamesPred ck'.en.t P ck'.en.s ∧ (∀ out, res = .Ok out → TermNamesPred ck'.en.t P out)
+    EngineNamesRunPost rows P ck.en ck'.en ∧
+      (∀ out, res = .Ok out → out.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P out)
 
 def CheckerInferSortNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -795,7 +1342,7 @@ def CheckerInferSortNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.infer_sort ck e check1).entry used = .ok ((res, ck'), []) →
-    StoreNamesPred ck'.en.t P ck'.en.s
+    EngineNamesRunPost rows P ck.en ck'.en
 
 def CheckerDefeqNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -808,7 +1355,7 @@ def CheckerDefeqNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.check.Checker.defeq ck a b).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.defeq ck a b).entry used = .ok ((res, ck'), []) →
-    StoreNamesPred ck'.en.t P ck'.en.s
+    EngineNamesRunPost rows P ck.en ck'.en
 
 def CheckerIsPropNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -820,7 +1367,7 @@ def CheckerIsPropNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.check.Checker.is_prop ck e).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.is_prop ck e).entry used = .ok ((res, ck'), []) →
-    StoreNamesPred ck'.en.t P ck'.en.s
+    EngineNamesRunPost rows P ck.en ck'.en
 
 def CheckerEnsureSortNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -832,10 +1379,10 @@ def CheckerEnsureSortNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.ensure_sort ck e).entry used = .ok ((res, ck'), []) →
-    StoreNamesPred ck'.en.t P ck'.en.s
+    EngineNamesRunPost rows P ck.en ck'.en
 
 /-- `Checker.pi` returns `(w, a, b)` = `(whnf Pi, domain, body)` (`check.rs:368-371`, `Funs.lean:68556`);
-on `.Ok (w, a, b)`, all three expressions are closed under `P`. -/
+on `.Ok (w, a, b)`, all three expressions are in bounds and closed under `P`. -/
 def CheckerPiNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
     {own : Option InputId} {used : Cursor pureSignature}
@@ -846,9 +1393,11 @@ def CheckerPiNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.check.Checker.pi ck e).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.pi ck e).entry used = .ok ((res, ck'), []) →
-    StoreNamesPred ck'.en.t P ck'.en.s ∧
+    EngineNamesRunPost rows P ck.en ck'.en ∧
       (∀ w a b, res = .Ok (w, a, b) →
-        TermNamesPred ck'.en.t P w ∧ TermNamesPred ck'.en.t P a ∧ TermNamesPred ck'.en.t P b)
+        w.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P w ∧
+        a.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P a ∧
+        b.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P b)
 
 def CheckerCertifyNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -861,7 +1410,7 @@ def CheckerCertifyNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.check.Checker.certify ck e w).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.certify ck e w).entry used = .ok ((res, ck'), []) →
-    StoreNamesPred ck'.en.t P ck'.en.s
+    EngineNamesRunPost rows P ck.en ck'.en
 
 def CheckerCheckedLocalNamesRunSpec : Prop :=
   ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
@@ -873,7 +1422,125 @@ def CheckerCheckedLocalNamesRunSpec : Prop :=
     AllReplies (LegalReply pureClosures own) used →
     (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).eval
       (Leap.Host.Twin.Body.Kernel.check.Checker.checked_local ck ty binder).entry used = .ok ((res, ck'), []) →
-    StoreNamesPred ck'.en.t P ck'.en.s ∧ EngineNamesPred rows P ck'.en ∧
-      (∀ out, res = .Ok out → TermNamesPred ck'.en.t P out)
+    EngineNamesRunPost rows P ck.en ck'.en ∧
+      (∀ out, res = .Ok out → out.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P out)
+
+/-- Names specification for row-T `check.Checker.local` (supplied by pairing
+`CheckerLocalTransferSpec` with `EngineFrame.checker_local_terms_phys_frame`, since `push_local`
+and `Terms::node(Free)` allocate no `Node::Const`). -/
+def CheckerLocalNamesRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {ty res : U32} {val binder : Option U32},
+    EngineNamesBacking rows ck.en →
+    ty.val < termLen ck.en.t.scope →
+    (∀ v, val = some v → v.val < termLen ck.en.t.scope ∧ TermNamesPred ck.en.t P v) →
+    EngineNamesPred rows P ck.en → StoreNamesPred ck.en.t P ck.en.s → TermNamesPred ck.en.t P ty →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.local ck ty val binder).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.local ck ty val binder).entry used = .ok ((res, ck'), []) →
+    EngineNamesRunPost rows P ck.en ck'.en ∧
+      res.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P res
+
+/-- Names specification for row-T `check.Checker.bind` (supplied by pairing
+`CheckerBindTransferSpec` with `EngineFrame.checker_bind_frame`, since `abstract_range` /
+`abstract_free` / `Terms::node(Lam/Pi)` introduce no new constant names). -/
+def CheckerBindNamesRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {vars : Slice U32} {body res : U32} {lambda : Bool},
+    EngineNamesBacking rows ck.en →
+    (∀ v ∈ vars.val, v.val < termLen ck.en.t.scope ∧ TermNamesPred ck.en.t P v) →
+    body.val < termLen ck.en.t.scope → TermNamesPred ck.en.t P body →
+    EngineNamesPred rows P ck.en → StoreNamesPred ck.en.t P ck.en.s →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.bind ck vars body lambda).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.bind ck vars body lambda).entry used = .ok ((res, ck'), []) →
+    EngineNamesRunPost rows P ck.en ck'.en ∧
+      res.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P res
+
+/-- Polling telescope 1 (`inductive.rs:1547`, `check_ctor`): self-chaining names specification
+over captured `params`, `ctor.d.ty`, `opened`, `inds`, `rec_fields`, `shapes`, and the returned
+`values`, `rest`, surviving `ck'.en.locals`, and updated closure vectors (`cl1`, `cl2`, `cl4`). -/
+def CheckerTelescopeCheckCtorNamesRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {cl cl1 cl2 cl3 cl4 : inductive.check_ctor.closure}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EngineNamesBacking rows ck.en →
+    e.val < termLen ck.en.t.scope → TermNamesPred ck.en.t P e →
+    CheckCtorClosureTermsIn ck.en.t cl → CheckCtorClosureNamesPred ck.en.t P cl →
+    EngineNamesPred rows P ck.en → StoreNamesPred ck.en.t P ck.en.s →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope01check_ctorclosure ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope01check_ctorclosure ck e cl).entry used =
+      .ok ((res, ck', cl1, cl2, cl3, cl4), []) →
+    EngineNamesRunPost rows P ck.en ck'.en ∧
+      CheckCtorClosureTermsIn ck'.en.t cl1 ∧ CheckCtorClosureNamesPred ck'.en.t P cl1 ∧
+      CheckCtorClosureTermsIn ck'.en.t cl2 ∧ CheckCtorClosureNamesPred ck'.en.t P cl2 ∧
+      CheckCtorClosureTermsIn ck'.en.t cl4 ∧ CheckCtorClosureNamesPred ck'.en.t P cl4 ∧
+      (∀ values rest, res = .Ok (values, rest) →
+        (∀ v ∈ values.val, v.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P v) ∧
+        rest.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P rest)
+
+/-- Polling telescope 2 (`inductive.rs:672`, `ctor_fields` `closure_1`): self-chaining names
+specification, exporting bounds and `P`-closure on `values`, `rest`, and surviving locals. -/
+def CheckerTelescopeCtorFieldsNamesRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {cl : inductive.ctor_fields.closure_1}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EngineNamesBacking rows ck.en →
+    e.val < termLen ck.en.t.scope → TermNamesPred ck.en.t P e →
+    EngineNamesPred rows P ck.en → StoreNamesPred ck.en.t P ck.en.s →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+      .ok ((res, ck'), []) →
+    EngineNamesRunPost rows P ck.en ck'.en ∧
+      (∀ values rest, res = .Ok (values, rest) →
+        (∀ v ∈ values.val, v.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P v) ∧
+        rest.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P rest)
+
+/-- Polling telescope 3 (`inductive.rs:1373`, `check_ctor_param_domains`): self-chaining names
+specification over captured `params` (`cl.2.1`), exporting bounds and `P`-closure on `values`,
+`rest`, and surviving locals. -/
+def CheckerTelescopeParamDomainsNamesRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {cl : inductive.check_ctor_param_domains.closure}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EngineNamesBacking rows ck.en →
+    e.val < termLen ck.en.t.scope → TermNamesPred ck.en.t P e →
+    (∀ p ∈ cl.2.1.val, p.val < termLen ck.en.t.scope ∧ TermNamesPred ck.en.t P p) →
+    EngineNamesPred rows P ck.en → StoreNamesPred ck.en.t P ck.en.s →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+      .ok ((res, ck'), []) →
+    EngineNamesRunPost rows P ck.en ck'.en ∧
+      (∀ values rest, res = .Ok (values, rest) →
+        (∀ v ∈ values.val, v.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P v) ∧
+        rest.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P rest)
+
+/-- Polling telescope 4 (`inductive.rs:1801`, `minor_premise`): self-chaining names specification
+over captured `opened`, exporting bounds and `P`-closure on `values`, `rest`, and surviving locals. -/
+def CheckerTelescopeMinorPremiseNamesRunSpec : Prop :=
+  ∀ {rows : U32 → Option env.Decl} {P : U32 → Prop}
+    {own : Option InputId} {used : Cursor pureSignature}
+    {ck ck' : check.Checker} {e : U32} {opened : inductive.minor_premise.closure}
+    {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
+    EngineNamesBacking rows ck.en →
+    e.val < termLen ck.en.t.scope → TermNamesPred ck.en.t P e →
+    (∀ x ∈ opened.val, x.val < termLen ck.en.t.scope ∧ TermNamesPred ck.en.t P x) →
+    EngineNamesPred rows P ck.en → StoreNamesPred ck.en.t P ck.en.s →
+    AllReplies (LegalReply pureClosures own) used →
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry used =
+      .ok ((res, ck'), []) →
+    EngineNamesRunPost rows P ck.en ck'.en ∧
+      (∀ values rest, res = .Ok (values, rest) →
+        (∀ v ∈ values.val, v.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P v) ∧
+        rest.val < termLen ck'.en.t.scope ∧ TermNamesPred ck'.en.t P rest)
 
 end Layered.Stateful.EvalPollSim
