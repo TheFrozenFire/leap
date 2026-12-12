@@ -13213,13 +13213,14 @@ private theorem is_protected_anonymous_false {s : parse.Input} {n : U32}
   have hcell : arenaCell s.env.names 0 = some (toStr "") := hkeys.tables.2.2.2.2.1
   have htry : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
       s.env.names (UScalar.cast .Usize 0#u32) = .ok (some (toStr "")) :=
-    tryGet_of_arenaCell hkeys.tables.1 (by change arenaCell s.env.names 0 = _; exact hcell)
+    tryGet_of_arenaCell hkeys.tables.1 (by
+      have h0 : (UScalar.cast .Usize 0#u32 : Usize).val = 0 := by scalar_tac
+      rw [h0]; exact hcell)
   have hstrNe : ∀ (a : String), a ≠ "" → a.toByteArray.size ≤ U32.max →
       Str.Insts.CoreCmpPartialEqStr.eq (toStr "") (toStr a) = .ok false := by
     intro a hne hfit
-    simp only [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff (lit_fits "" (by decide)) hfit,
-      decide_eq_false_iff_not]
-    exact fun (h : "" = a) => hne h.symm
+    simp only [Str.Insts.CoreCmpPartialEqStr.eq, toStr_eq_iff (lit_fits "" (by decide)) hfit]
+    exact congrArg Result.ok (decide_eq_false (fun h => hne h.symm))
   have hfixed : builtins.fixed_artifact_name (toStr "") = .ok false := by
     unfold builtins.fixed_artifact_name builtins.reserved_shape builtins.quotient_name
       term.literal_support_name nbe.named_reduction nbe.EAGER_REDUCE_NAME
@@ -13231,11 +13232,12 @@ private theorem is_protected_anonymous_false {s : parse.Input} {n : U32}
     erw [bind_ok]
     have hsw : core.slice.Slice.starts_with core.cmp.PartialEqU8 (toStr "")
         (Array.to_slice (Array.make 4#usize ([78#u8, 97#u8, 116#u8, 46#u8]))) = .ok false := by
-      simp only [core.slice.Slice.starts_with, to_slice_make_val,
-        toStr_ascii (s := "") (lit_fits "" (by decide)) (by simp)]
-      simp
+      have hlen : (toStr "").val.length = 0 := by
+        rw [toStr_ascii (s := "") (lit_fits "" (by decide)) (by simp)]
+        rfl
+      simp [core.slice.Slice.starts_with, to_slice_make_val, hlen]
     rw [lift, bind_ok, hsw, bind_ok]
-    rfl
+    simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, core.option.Option.is_some]
   have hpos : synthetic.position (toStr "") = .ok none := by
     obtain ⟨o, ho, _⟩ := synthetic_position_total_framing (toStr "")
     cases o with
@@ -24762,10 +24764,8 @@ private theorem restorePackedViews {s out : parse.Input} {k : Model.KM} {ctr : N
         exact visible_constant_reads_local localFlat (localEmpty hcur key)
       | some curOrd =>
         have hgetOut : env.Environment.get out.env key = .ok (.Ok dEq) := by
-          unfold env.Environment.get env.Environment.get_opt
-          simp only [core.option.Option.ok_or_else, alloc.sync.Arc.deref, bind_ok]
-          change Aeneas.Std.bind (lookupDeclInMap out.env.decls key) _ = _
-          rw [core.live.table.map key, hrow, bind_ok]
+          unfold env.Environment.get
+          rw [env_get_opt_rows core.live.table key, hrow, bind_ok]
           rfl
         have hrtOld : key = disp ∨ lookupModU32 m.inpC.views.copy_of key = .ok (some disp) := by
           by_cases hkd : key = disp
@@ -34527,11 +34527,9 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
       copiesRepeated := fun d0 cs hcs => by
         rw [copiesEq] at hcs
         obtain ⟨idx, hlt, hgetR⟩ := rep.copiesRepeated d0 cs hcs
-        dsimp only
-        rw [sharedEq]
-        dsimp only
-        rw [repeatedFrame.2.1, repeatedFrame.2.2.2]
-        exact ⟨idx, hlt, hgetR⟩
+        refine ⟨idx, ?_, ?_⟩
+        · dsimp only; rw [sharedEq]; dsimp only; rw [repeatedFrame.2.1]; exact hlt
+        · dsimp only; rw [sharedEq]; dsimp only; rw [repeatedFrame.2.2.2]; exact hgetR
       inactiveLocalEmpty := fun _ d0 => by
         simp only [sharedEq]
         exact localEmpty.get d0
@@ -43582,15 +43580,12 @@ private def readBootstrapRows (bound : Nat) : Nat → Cursor (List BootRow)
     let rows ← readBootstrapRows bound n
     pure (row :: rows)
 
-private theorem is_seen_update_mono {seen seen1 : Slice U64} {record1 i9 i11 : Usize}
-    {i10 i12 i13 : U64}
+private theorem is_seen_update_mono {seen seen1 : Slice U64} {i11 : Usize}
+    {i10 i12 : U64}
     (hidx : Slice.index_usize seen i11 = .ok i12)
-    (hor : lift (i12 ||| i10) = .ok i13)
-    (hupd : Slice.update seen i11 i13 = .ok seen1)
+    (hupd : Slice.update seen i11 (i12 ||| i10) = .ok seen1)
     {r : Usize} (hr : parse.artifact.io.bootstrap.is_seen seen r = .ok true) :
     parse.artifact.io.bootstrap.is_seen seen1 r = .ok true := by
-  have hi13 : i13 = i12 ||| i10 := (Result.ok_injective hor).symm
-  subst hi13
   have hlt11 : i11.val < seen.val.length := by
     unfold Slice.index_usize at hidx
     rw [Slice.getElem?_Usize_eq] at hidx
@@ -43628,7 +43623,7 @@ private theorem is_seen_update_mono {seen seen1 : Slice U64} {record1 i9 i11 : U
     · rw [heq, List.getElem?_set_self hlt11]
       rw [heq, hget11] at ho'
       have hweq : w = i12 := Option.some.inj ho'
-      subst hweq
+      subst w
       simp only [core.option.Option.is_some_and,
         parse.artifact.io.bootstrap.is_seen.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once] at hr ⊢
       obtain ⟨rm, hrm, hr⟩ := bind_eq_ok hr
@@ -43642,25 +43637,24 @@ private theorem is_seen_update_mono {seen seen1 : Slice U64} {record1 i9 i11 : U
       apply hne0
       apply UScalar.eq_of_val_eq
       have hz := congrArg UScalar.bv hzero
-      have hbv : (i12.bv ||| i10.bv) &&& (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv = 0#64 := hz
-      have hbv2 : i12.bv &&& (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv = 0#64 := by
-        revert hbv; generalize i12.bv = a; generalize i10.bv = b; generalize (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv = c; bv_decide
+      have hbv2 : i12.bv &&& (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv = (0#u64).bv := by
+        apply BitVec.eq_of_getLsbD_eq
+        intro k
+        have hk := congrArg (fun v => v.getLsbD k) hz
+        simp only [UScalar.bv_and, UScalar.bv_or, BitVec.getLsbD_and, BitVec.getLsbD_or] at hk ⊢
+        cases i12.bv.getLsbD k <;> cases i10.bv.getLsbD k <;>
+          cases (Std.UScalar.wrapping_shl_UScalar 1#u64 rm).bv.getLsbD k <;> simp_all
       exact congrArg BitVec.toNat hbv2
     · rw [List.getElem?_set_ne (Ne.symm heq), ← ho']
       exact hr
 
 private theorem is_seen_update_self {seen seen1 : Slice U64} {record1 i9 i11 : Usize}
-    {i10 i12 i13 : U64}
+    {i12 : U64}
     (hmod : record1 % 64#usize = Result.ok i9)
-    (hshl : lift (Std.UScalar.wrapping_shl_UScalar 1#u64 i9) = Result.ok i10)
     (hdiv : record1 / 64#usize = Result.ok i11)
     (hidx : Slice.index_usize seen i11 = Result.ok i12)
-    (hor : lift (i12 ||| i10) = Result.ok i13)
-    (hupd : Slice.update seen i11 i13 = Result.ok seen1) :
+    (hupd : Slice.update seen i11 (i12 ||| Std.UScalar.wrapping_shl_UScalar 1#u64 i9) = Result.ok seen1) :
     parse.artifact.io.bootstrap.is_seen seen1 record1 = Result.ok true := by
-  have hi10 : i10 = Std.UScalar.wrapping_shl_UScalar 1#u64 i9 := (Result.ok_injective hshl).symm
-  have hi13 : i13 = i12 ||| i10 := (Result.ok_injective hor).symm
-  subst hi10; subst hi13
   have hget11 : seen.val[i11.val]? = some i12 := by
     unfold Slice.index_usize at hidx
     rw [Slice.getElem?_Usize_eq] at hidx
@@ -43686,10 +43680,14 @@ private theorem is_seen_update_self {seen seen1 : Slice U64} {record1 i9 i11 : U
   apply congrArg Result.ok
   apply bne_iff_ne.mpr
   intro hzero
-  have hz : (i12.bv ||| (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv) &&&
-      (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = 0#64 := congrArg UScalar.bv hzero
-  have hbit : (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = 0#64 := by
-    revert hz; generalize i12.bv = a; generalize (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = c; bv_decide
+  have hz := congrArg UScalar.bv hzero
+  have hbit : (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = (0#u64).bv := by
+    apply BitVec.eq_of_getLsbD_eq
+    intro k
+    have hk := congrArg (fun v => v.getLsbD k) hz
+    simp only [UScalar.bv_and, UScalar.bv_or, BitVec.getLsbD_and, BitVec.getLsbD_or] at hk ⊢
+    cases i12.bv.getLsbD k <;>
+      cases (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv.getLsbD k <;> simp_all
   have hshVal : (Std.UScalar.wrapping_shl_UScalar 1#u64 i9).bv = (1#64) <<< (i9.val % 64) := rfl
   rw [hshVal] at hbit
   have hmodLt : i9.val % 64 < 64 := Nat.mod_lt _ (by decide)
@@ -43718,14 +43716,10 @@ private theorem seen_display_true_of_is_seen {decls : Slice U32} {seen1 : Slice 
     simp only [core.slice.Slice.get, core.slice.index.Usize.get, Slice.getElem?_Usize_eq] at hget
     cases h : decls.val[(UScalar.cast .Usize disp : Usize).val]? with
     | none =>
-      have hcast : (UScalar.cast .Usize disp : Usize).val = disp.val := by scalar_tac
-      rw [hcast] at h
-      simp [h] at hidx
+      rw [h] at hidx
+      simp at hidx
     | some v =>
-      have hcast : (UScalar.cast .Usize disp : Usize).val = disp.val := by scalar_tac
-      rw [hcast] at h
-      simp only [h] at hidx
-      rw [hcast, h] at hget
+      rw [h] at hidx hget
       cases Result.ok_injective hidx
       exact (Result.ok_injective hget).symm
   subst ho2
@@ -43858,9 +43852,9 @@ private theorem bootstrapReadRowsOwned (owners : Slice U32) :
           rw [nextEnd, nextStart]
           omega
         refine ⟨row :: rows, ?_, ?_, .push nmEq dispEq
-          (fun _ hr => is_seen_update_mono (by assumption) (by assumption) (by assumption) hr)
+          (fun _ hr => is_seen_update_mono (by assumption) (by assumption) hr)
           ⟨decls, _, _, hdecls, by assumption, by assumption,
-            is_seen_update_self (by assumption) (by assumption) (by assumption) (by assumption) (by assumption) (by assumption)⟩
+            is_seen_update_self (by assumption) (by assumption) (by assumption) (by assumption)⟩
           (fun d' slot' rec' hd' hidx' hsub' hseen' => by
             cases Result.ok_injective (hd'.symm.trans hdecls)
             exact seen_display_true_of_is_seen (by assumption) (by assumption) (by assumption) (by assumption) hidx' hsub' hseen')
@@ -44886,7 +44880,7 @@ private theorem bootstrapSectionLoop (sections : Slice (U32 × Array U8 32#usize
         some (ids, rest) ∧ ids.map bootIdentityBytes =
           (iter.slice.val.drop iter.i).map sectionIdentity ∧
         BootstrapRestoreTrace image toolchain mappedOwners ownerRange count sections
-          (iter.slice.val.drop iter.i) (ids.map BootIdentity.provenance) seen.deref input reader out := by
+          (iter.slice.val.drop iter.i) (ids.map BootIdentity.provenance) seen.slice input reader out := by
   generalize counter : iter.slice.val.length - iter.i = fuel
   induction fuel using Nat.strong_induction_on generalizing iter input reader identities seen seenCount with
   | h fuel ih =>
@@ -44898,7 +44892,7 @@ private theorem bootstrapSectionLoop (sections : Slice (U32 × Array U8 32#usize
       dsimp only at call
       generalize found : iter.slice[iter.i] = pair at call
       obtain ⟨idx, digest⟩ := pair
-      simp only [lift, alloc.sync.Arc.new, Std.bind_ok] at call
+      simp only [lift, alloc.sync.Arc.new, alloc.vec.Vec.deref_mut, Std.bind_ok] at call
       unwind call
       all_goals first | (cases Result.ok_injective call; simp [BootstrapSectionReply.accepts] at accepted) | skip
       all_goals
@@ -45028,7 +45022,7 @@ private theorem bootstrapIndexLoop (sections : Slice (U32 × Array U8 32#usize))
               identities pad count ownersStart ownerBytes ownerRange mappedOwners afterRecords seen 0#usize
               s s₁ i i₁ i₂ i₃ i₄ s₂ s₃ s₄ s₅ s₆ val₃ identities.remaining s₇ s₈ s₉ reader.remaining out rOK run
           exact ⟨ids, rest, by simpa only [Nat.sub_zero] using hread, by simpa only [List.drop_zero] using hagree,
-            seen.deref, by simpa only [List.drop_zero] using htr⟩
+            seen.slice, by simpa only [List.drop_zero] using htr⟩
 
 private theorem bootstrapIdentityWidth :
     parse.artifact.io.bootstrap.IDENTITY_WIDTH = .ok 37#usize := by
@@ -46955,7 +46949,7 @@ private theorem BootstrapCopyInv.push {image : flat.Image} {seenIn seenMid : Sli
       exact candNew
     · refine candOld d h (prior.candidate p earlier h d named shown) ?_
       rintro rfl rfl
-      obtain ⟨decls, slot, rec, hd, hi, hs, hseen⟩ := prior.seenRow p earlier display named
+      obtain ⟨decls, slot, rec, hd, hi, hs, hseen⟩ := prior.seenRow p earlier d named
       exact .inl (seenDisp decls slot rec hd hi hs (seenMono _ hseen))
   · intro d cs hget
     rcases repCopies d cs hget with hOld | ⟨rfl, ⟨cs0, hOld0, hsub⟩ | ⟨hne, hnmMem, _⟩⟩
