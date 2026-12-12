@@ -257,7 +257,7 @@ theorem blockLayoutPos_shape {rows₀ : List Row} {b : BlockDecl} {syn : BlockSy
 theorem blockUnsafeLayout_shape {b : BlockDecl} {rs : List Row} (hu : BlockUnsafeLayout b rs) :
     ∃ nst, BlockShape b rs nst := by
   obtain ⟨ps, nst, rec, refl, res, idxLs, hne, _, _, _, _, _, hlen, hform, hctor, hprimRec,
-    hauxRec⟩ := hu
+    hauxRec, -⟩ := hu
   have hbtPos : 0 < b.types.length := List.length_pos_of_ne_nil hne
   have hhead : b.types.head? = some (b.types[0]'hbtPos) := by
     rw [List.head?_eq_getElem?, List.getElem?_eq_getElem]
