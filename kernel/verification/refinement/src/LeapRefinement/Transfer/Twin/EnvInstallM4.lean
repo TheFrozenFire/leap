@@ -223,7 +223,8 @@ private theorem decls_mut_map {s : env.Environment} {m : DeclMap}
   simp only [Aeneas.Std.uncurry_apply_pair, alloc.sync.Arc.make_mut, bind_ok] at call
   exact (Prod.mk.inj (Result.ok_injective call)).1.symm
 
-private theorem put_unpacked_src {s out : env.Environment} {d : alloc.sync.Arc env.Decl}
+/-- `Environment::put` (`env.rs:829-834`): on an unpacked declaration map a twin run is the source's result. -/
+theorem env.Environment.put_src {s out : env.Environment} {d : alloc.sync.Arc env.Decl}
     {q rest : Cursor pureSignature}
     (unpacked : s.decls.flat = none)
     (run : (Twin.Body.Kernel.env.Environment.put s d).eval
@@ -499,7 +500,7 @@ theorem env.Environment.insert_arc_unpacked_src {s out : env.Environment} {d : a
     · rw [ite_eq_right existsAlready]
       replace run := (body_dite_neg existsAlready).symm.trans run
       obtain ⟨_, _, put, run⟩ := body_bind_ok run
-      rw [put_unpacked_src (s := { s with checking_cache := none }) unpacked put, bind_ok]
+      rw [env.Environment.put_src (s := { s with checking_cache := none }) unpacked put, bind_ok]
       exact (body_lift_ok run).1
   · subst phase
     rw [source]
