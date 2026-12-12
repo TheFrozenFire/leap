@@ -830,44 +830,26 @@ theorem rep_take_large_checking_release {s s' : parse.Input} {k : Model.K} {g : 
     · reframe_rep h5 with [ArenasExtend.refl s, hFpa]
     · reframe_rep h6 with [ArenasExtend.refl s, hFpa]
 
-/-- Non-poisoning refused query physical frame (`stateful-layer-frame.md` §3.2 payoff 1):
-updating `s.t` to `t'` satisfying `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'`
-(and unpacked/unleased/freshBase) preserves `RepPhys`, `RepMarks`, `RepCaches`, and `RepJobs`
-without rewinding. -/
-theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
-    {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (hp : RepPhys s g.rows) (hm : RepMarks s k g ctr) (hc : RepCaches s g) (hj : RepJobs s k g)
-    (ht' : TermsPhysOK t') (hn' : TermNamesIn t' s.env.names) (hpre : TermsPrefix s.t t')
-    (hunp : InputUnpacked { s with t := t' })
-    (hfb : t'.scope.hints.packed = none ∧ t'.scope.base_len = 0#usize)
-    (hunl : Unleased { s with t := t' })
-    (hintBases : HintBasesUnpacked t'.scope.hints) :
-    let s' := { s with t := t' }
-    RepPhys s' g.rows ∧ RepMarks s' k g ctr ∧ RepCaches s' g ∧ RepJobs s' k g := by
-  intro s'
-  have hwS := hp.core.terms.store.terms
-  have hwT := ht'.store.terms
-  have hpf : RepPhysFailed s' g.rows :=
-    ⟨hp.core.envRows, hp.core.keys, ht', hn', hp.core.envNames,
-      envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpre,
-      hp.core.quotValid, hunp, hfb, hp.core.compactNone, hunl, hp.core.depsTail, hintBases⟩
-  have hext : ArenasExtend s s' := arenasExtend_of_prefix_wf hp.core hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
-  have hlen : termLen s.t.scope ≤ termLen t'.scope := termLen_le_of_prefix hwS.store hwT.store hpre
+/-- Extending the term arenas keeps the caller's caches and pending jobs valid. -/
+theorem term_growth_caches_jobs {s : parse.Input} {t' : term.Terms}
+    {k : Model.K} {g : RepGhost}
+    (live : EnvOK s.t s.env synthetic.Context.LIVE g.rows)
+    (keysWF : ArenaWF s.env.name_keys) (old : TermsPhysOK s.t) (new : TermsPhysOK t')
+    (hc : RepCaches s g) (hj : RepJobs s k g)
+    (hext : ArenasExtend s { s with t := t' }) :
+    RepCaches { s with t := t' } g ∧ RepJobs { s with t := t' } k g := by
+  let s' : parse.Input := { s with t := t' }
+  have hwS := old.store.terms
+  have hwT := new.store.terms
+  have hlen : termLen s.t.scope ≤ termLen t'.scope := termLen_le_of_prefix hwS.store hwT.store hext.1
   have hcells : ∀ i x, termCell s.t.scope i = some x → termCell t'.scope i = some x := hext.2.2.1.cells
   have hFpa : FingerprintsAgree s s' :=
     FingerprintsAgree.of_arenaExtends hext.2.2.1 hext.2.2.2.1 hext.2.2.2.2.2 hwS.store hwT.store hwS.levelsWF
-      hwT.levelsWF hp.core.keys.tables.2.1 hp.core.keys.tables.2.1
+      hwT.levelsWF keysWF keysWF
       (fun n d hd => by rw [declaration_identity_congr (a := s') (b := s) n rfl rfl rfl rfl]; exact hd)
-  have hchain : ((g.marks.reverse.map (·.inpC.t)) ++ [t']).Pairwise TermsPrefix := by
-    have h := hm.chain
-    rw [List.pairwise_append] at h ⊢
-    exact ⟨h.1, List.pairwise_singleton _ _, fun x hx y hy => by
-      rw [List.mem_singleton] at hy
-      subst hy
-      exact (h.2.2 x hx s.t (List.mem_singleton_self _)).trans hpre⟩
   have hcells' : ∀ i x, termCell s.t.scope i = some x → termCell s'.t.scope i = some x := hcells
   have hlenL : arenaLen s.t.u.levels ≤ arenaLen t'.u.levels := by
-    rw [← arenaVals_length hwS.levelsWF, ← arenaVals_length hwT.levelsWF]; exact hpre.levels.length_le
+    rw [← arenaVals_length hwS.levelsWF, ← arenaVals_length hwT.levelsWF]; exact hext.1.levels.length_le
   have hLv : ∀ {r : Nat}, r < arenaLen s.t.u.levels → r < arenaLen s'.t.u.levels :=
     fun h => Nat.lt_of_lt_of_le h hlenL
   have hLt : ∀ {r : Nat}, r < termLen s.t.scope → r < termLen s'.t.scope :=
@@ -876,9 +858,7 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
   have hNM : ∀ {ctx : synthetic.Context} {m : U32}, NativeMatch s.t s.env ctx m → NativeMatch s'.t s'.env ctx m :=
     fun h => NativeMatch.mono_ctx hext.2.2.1 hext.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
       (fun _ _ h => h) (fun _ _ h => h) h
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · reframe hp using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono, @hLv] with [hpf, hlen, hcells, hcells']
-  · reframe hm using [] with [hchain]
+  constructor
   · have hpe : ∀ reader ctx, PoolEligible s' reader ctx → PoolEligible s reader ctx := by
       intro reader ctx hpl
       cases hpl with
@@ -947,12 +927,54 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
       rw [hcells' _ _ hy] at hlitE
       rw [hy]
       exact hlitE
-    · exact dc.grow hp.live hext.2.2.1
+    · exact dc.grow live hext.2.2.1
     · exact fps.mono hFpa
     · reframe cst using [@RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
   · reframe hj using [@DenotesRow.mono, @DenotesSig.mono, @DenotesRule.mono, @DenotesKind.mono,
       @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp,
       @RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
+
+/-- Non-poisoning refused query physical frame (`stateful-layer-frame.md` §3.2 payoff 1):
+updating `s.t` to `t'` satisfying `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'`
+(and unpacked/unleased/freshBase) preserves `RepPhys`, `RepMarks`, `RepCaches`, and `RepJobs`
+without rewinding. -/
+theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
+    {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (hp : RepPhys s g.rows) (hm : RepMarks s k g ctr) (hc : RepCaches s g) (hj : RepJobs s k g)
+    (ht' : TermsPhysOK t') (hn' : TermNamesIn t' s.env.names) (hpre : TermsPrefix s.t t')
+    (hunp : InputUnpacked { s with t := t' })
+    (hfb : t'.scope.hints.packed = none ∧ t'.scope.base_len = 0#usize)
+    (hunl : Unleased { s with t := t' })
+    (hintBases : HintBasesUnpacked t'.scope.hints) :
+    let s' := { s with t := t' }
+    RepPhys s' g.rows ∧ RepMarks s' k g ctr ∧ RepCaches s' g ∧ RepJobs s' k g := by
+  intro s'
+  have hwS := hp.core.terms.store.terms
+  have hwT := ht'.store.terms
+  have hpf : RepPhysFailed s' g.rows :=
+    ⟨hp.core.envRows, hp.core.keys, ht', hn', hp.core.envNames,
+      envHandlesIn_mono_terms hwS.store hwT.store hwS.levelsWF hwT.levelsWF hp.core.envHandles hpre,
+      hp.core.quotValid, hunp, hfb, hp.core.compactNone, hunl, hp.core.depsTail, hintBases⟩
+  have hext : ArenasExtend s s' := arenasExtend_of_prefix_wf hp.core hpf hpre ⟨List.prefix_refl _, List.prefix_refl _⟩
+  have hlen : termLen s.t.scope ≤ termLen t'.scope := termLen_le_of_prefix hwS.store hwT.store hpre
+  have hcells : ∀ i x, termCell s.t.scope i = some x → termCell t'.scope i = some x := hext.2.2.1.cells
+  have hchain : ((g.marks.reverse.map (·.inpC.t)) ++ [t']).Pairwise TermsPrefix := by
+    have h := hm.chain
+    rw [List.pairwise_append] at h ⊢
+    exact ⟨h.1, List.pairwise_singleton _ _, fun x hx y hy => by
+      rw [List.mem_singleton] at hy
+      subst hy
+      exact (h.2.2 x hx s.t (List.mem_singleton_self _)).trans hpre⟩
+  have hcells' : ∀ i x, termCell s.t.scope i = some x → termCell s'.t.scope i = some x := hcells
+  have hlenL : arenaLen s.t.u.levels ≤ arenaLen t'.u.levels := by
+    rw [← arenaVals_length hwS.levelsWF, ← arenaVals_length hwT.levelsWF]; exact hpre.levels.length_le
+  have hLv : ∀ {r : Nat}, r < arenaLen s.t.u.levels → r < arenaLen s'.t.u.levels :=
+    fun h => Nat.lt_of_lt_of_le h hlenL
+  obtain ⟨caches, jobs⟩ :=
+    term_growth_caches_jobs hp.live hp.core.keys.tables.2.1 hp.core.terms ht' hc hj hext
+  refine ⟨?_, ?_, caches, jobs⟩
+  · reframe hp using [@Nat.lt_of_lt_of_le, @RawTermDenotes.mono, @hLv] with [hpf, hlen, hcells, hcells']
+  · reframe hm using [] with [hchain]
 
 theorem rep_after_term_builder {s : parse.Input} {t' : term.Terms}
     {k : Model.K} {g : RepGhost} {ctr : Nat}

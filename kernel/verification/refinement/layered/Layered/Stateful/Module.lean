@@ -15086,7 +15086,7 @@ private theorem env_put_count {ev ev' : env.Environment} {d : env.Decl} {size : 
     cases Result.ok_injective put
     exact decls_mut_count (ev := { ev with written := some log' }) before fresh room opened written
 
-private theorem env_insert_count {ev ev' : env.Environment} {d : env.Decl}
+theorem env_insert_count {ev ev' : env.Environment} {d : env.Decl}
     {size : Usize} (before : Layered.Session.mapLen ev.decls = .ok size)
     (fresh : lookupDeclInMap ev.decls d.name = .ok none) (room : size.val < Usize.max)
     (call : ev.insert d = .ok (.Ok (), ev')) :
@@ -15154,7 +15154,7 @@ private theorem env_insert_count {ev ev' : env.Environment} {d : env.Decl}
     cases Result.ok_injective call
     exact keep rfl
 
-private theorem install_fresh_name_repM {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
+theorem install_fresh_name_repM {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     {d : env.Decl} {n : Model.Name}
     (views : RepViews s k g.rows) (keys : NameKeysOK s.env) (table : EnvRows s.env g.rows)
     (inv : Model.KM.Inv k)
@@ -15213,13 +15213,14 @@ private theorem plainKind_not_quotient {s : parse.Input} {kind : env.Kind}
     (plain : plainKind kind) (denoted : DenotesKind s kind (.quotient q fam eq)) : False := by
   cases kind <;> simp [plainKind, DenotesKind] at plain denoted
 
-private theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
+theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} {raw : env.Decl} {row : Model.Row} {entry : Model.MEntry}
     (prior : RepViews s k rows) (beforeRows : EnvRows s.env rows) (nameKeys : NameKeysOK s.env) (inv : Model.KM.Inv k)
     (inactive : k.view = none)
     (kept : out.views = s.views) (root : out.root = s.root)
     (terms : out.t = s.t) (names : out.env.names = s.env.names) (keys : out.env.name_keys = s.env.name_keys)
-    (fresh : rows raw.name = none) (denotes : DenotesRow out raw row) (ordinaryKind : plainKind raw.kind)
+    (fresh : rows raw.name = none) (denotes : DenotesRow out raw row) (noMember :
+      ∀ q fam eq, DenotesKind out raw.kind (.quotient q fam eq) → q = .type)
     (single : entry.rows = [row]) (unowned : entry.owner = none)
     (counts : ∃ nd no,
       Layered.Session.mapLen out.env.decls = .ok nd ∧
@@ -15368,7 +15369,7 @@ private theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     rcases fromOld atRow with ⟨rfl, rfl⟩ | old
     · have x := den.kind
       rw [someQuot] at x
-      exact (plainKind_not_quotient ordinaryKind x).elim
+      exact (other (noMember q fam eq x)).elim
     · simpa only [kept, denName] using prior.quotientDisplay h d r q fam eq old (den.mono back) someQuot other
   · intro r mem
     rw [effective] at mem
@@ -15483,7 +15484,7 @@ private theorem append_quot_eq_name {k : Model.KM} {entry : Model.MEntry} {row :
     exact (ordinary _ _ _ shape).elim
 
 /-- A fresh in-bounds handle leaves one slot beyond the distinct installed rows. -/
-private theorem effectiveRows_room_at_fresh_key {s : parse.Input} {k : Model.KM}
+theorem effectiveRows_room_at_fresh_key {s : parse.Input} {k : Model.KM}
     {g : RepGhost} {ctr : Nat} {key : U32}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k)
     (fresh : g.rows key = none) (bound : key.val < arenaLen s.env.names) :
@@ -15545,7 +15546,7 @@ open Leap.Refinement.Models (vec_index_val slice_index_val usize_wrapping_succ_v
 
 /-! #### Registration in an open module view -/
 
-private theorem name_key_of_cell {s : parse.Input} {key : U32} {shape : env.NameKey}
+theorem name_key_of_cell {s : parse.Input} {key : U32} {shape : env.NameKey}
     (cell : arenaCell s.env.name_keys key.val = some shape) :
     s.env.name_key key = .ok shape := by
   unfold env.Environment.name_key
@@ -15745,7 +15746,7 @@ private theorem display_name_of_copy_route {s before out : parse.Input} {k : Mod
   · exact direct call
 
 /-- A screened fixed copy takes its proper route and publishes the fixed spelling. -/
-private theorem has_copy_component_of_denotes {s : parse.Input} {key : U32}
+theorem has_copy_component_of_denotes {s : parse.Input} {key : U32}
     {actual : Model.Name} (denotes : DenotesName s key actual) :
     parse.views.has_copy_component s.env key = .ok (copyMarked actual) := by
   have marker : strToUTF8? parse.views.COPY = some "_leap_copy" := by
@@ -16885,7 +16886,9 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     (declsKeep : ∀ i d0, lookupDeclInMap s.env.decls i = .ok (some d0) →
       lookupDeclInMap out.env.decls i = .ok (some d0))
     (grow : ArenasExtend s out) (back : ArenasExtend out s)
-    (fresh : g.rows d.name = none) (denotes : DenotesRow out d r) (ordinaryKind : plainKind d.kind)
+    (fresh : g.rows d.name = none) (denotes : DenotesRow out d r) (noMember :
+      ∀ input q fam eq, DenotesKind input d.kind (.quotient q fam eq) → q = .type)
+    (noRecursor : ∀ np ni nm nmin rules kf ind, d.kind ≠ .Recursor np ni nm nmin rules kf ind)
     (ordinary : Model.maskRow k.masked r = r)
     (modelFresh : Model.FreshName k.toK.entries r.name)
     (single : entry.rows = [r]) (wire : entry.wireRows = [r])
@@ -17094,7 +17097,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     rcases fromOld atRow with ⟨rfl, rfl⟩ | old
     · have h := meaning.kind
       rw [quotient] at h
-      exact (plainKind_not_quotient ordinaryKind h).elim
+      exact (neither (noMember _ _ _ _ h)).elim
     · obtain direct | ⟨disp, cs, shown, got, member⟩ :=
         prior.views.quotientDisplay h raw model q fam eq old (meaning.mono back) quotient neither
       · exact .inl (direct.mono grow)
@@ -17188,8 +17191,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
       rw [show rows' d.name = some d from Function.update_self ..] at hx
       cases Option.some.inj hx
       obtain ⟨_, _, _, _, _, _, _, hk⟩ := hrec
-      rw [hk] at ordinaryKind
-      exact ordinaryKind
+      exact noRecursor _ _ _ _ _ _ _ hk
     have hxOld : g.rows x = some dx := by simpa only [rows', Function.update_of_ne hxNe] using hx
     have hmemOld : x ∈ s.views.installed_blocks.val.flatMap (·.val) := by
       obtain ⟨installed, _, record, _, _, _, hblks, _, _, _, hinstEq⟩ := register_installed_blocks call
@@ -17764,7 +17766,9 @@ private theorem register_preserves_rep_views {s before out : parse.Input}
       lookupDeclInMap before.env.decls i = .ok (some d0))
     (terms : before.t = s.t) (root : before.root = s.root) (rootView : before.root_view = s.root_view)
     (cache : CachedContextOK before)
-    (fresh : g.rows d.name = none) (denotes : DenotesRow s d r) (ordinaryKind : plainKind d.kind)
+    (fresh : g.rows d.name = none) (denotes : DenotesRow s d r) (noMember :
+      ∀ input q fam eq, DenotesKind input d.kind (.quotient q fam eq) → q = .type)
+    (noRecursor : ∀ np ni nm nmin rules kf ind, d.kind ≠ .Recursor np ni nm nmin rules kf ind)
     (ordinary : Model.maskRow k.masked r = r) (modelFresh : Model.FreshName k.toK.entries r.name)
     (single : entry.rows = [r]) (wire : entry.wireRows = [r]) (owned : entry.owner = some v.module)
     (screen : parse.views.Input.screen_copy_name s d.name = .ok (.Ok ()))
@@ -17810,7 +17814,7 @@ private theorem register_preserves_rep_views {s before out : parse.Input}
     exact (prior.views.eqMintedLocal c disp read earlier).2
   have postViews := append_active_views prior inv view views selected wrote outViews visible outRoot outRootView
     outTerms outNames outNameMap outDeclsKeep
-    grow back fresh (denotes.mono grow) ordinaryKind ordinary modelFresh single wire owned namesEq noTypes decls
+    grow back fresh (denotes.mono grow) noMember noRecursor ordinary modelFresh single wire owned namesEq noTypes decls
     declCount call (fun disp cs h read mem => buckets disp h ⟨cs, read, mem⟩) newFixed eqMinted routing
   exact ⟨postViews, eq_route_preserved_by_registration prior.views.localFlatNone postViews.localFlatNone eqLocal⟩
 
@@ -18041,7 +18045,7 @@ private theorem registration_keeps_caches {s : parse.Input} {g : RepGhost}
     fun st mem => pool_entry_after_registration (prior.pool st mem) rfl rfl rfl newer context,
     prior.poolPhys, entry, ⟨prior.literals.cached, prior.literals.memo⟩, prior.declsClosed, fingerprints, prior.constant⟩
 
-private theorem repM_active_route_total {s : parse.Input} {k : Model.KM} {g : RepGhost}
+theorem repM_active_route_total {s : parse.Input} {k : Model.KM} {g : RepGhost}
     {ctr : Nat} (rep : RepM s k g ctr) (inv : Model.KM.Inv k) : SpellingRouteTotal s := by
   apply SpellingRouteTotal.of_owner_lookup rep.views.localFlatNone
   · intro _ _ key _
@@ -18381,12 +18385,12 @@ private theorem plain_row_installed_refs {s : parse.Input} {k : Model.KM} {g : R
     exact reached kindDen.1 (valRoot _ (valueOfDef _ _ kind)) kindMem
 
 
-/-- Frame of a checked plain row insertion before optional module-view registration. -/
-private theorem checked_single_install_frame {s checked inserted out : parse.Input}
+/-- Frame of a checked single-row insertion before optional module-view registration. -/
+theorem checked_single_install_frame {s checked inserted out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} (entry : Model.MEntry)
     (rep : RepM s k g ctr) (route : SpellingRouteTotal s)
-    (namesOK : DeclNamesIn (arenaLen s.env.names) d) (handlesOK : DeclHandlesIn s.t d)
-    (ordinary : plainKind d.kind) (rowOK : RowOK s.t s.env d)
+    (wellFormed : PackedDeclOK s d) (rowOK : RowOK s.t s.env d)
+    (partialKind : d.«partial» = true → plainKind d.kind) (emptyMeta : declMeta d = [])
     (roots : ∀ root ∈ declRoots d, RootOK s d.name root)
     (ready : entry.toEntry.checked = true)
     (newId : DeclIdentityOK s (k.toK.entries ++ [entry.toEntry])
@@ -18408,10 +18412,7 @@ private theorem checked_single_install_frame {s checked inserted out : parse.Inp
   have envInsert : s.env.insert d = .ok (.Ok (), inserted.env) := by
     simpa only [ce] using insert_decl_env put
   have rowPacked : PackedDeclOK checked d := by
-    refine ⟨by rwa [ce], by rwa [ct], ?_⟩
-    intro tag eq
-    rw [eq] at ordinary
-    exact ordinary.elim
+    exact ⟨ce.symm ▸ wellFormed.names, ct.symm ▸ wellFormed.handles, wellFormed.quotTag⟩
   have packedChecked : RepPacked checked g.rows := by
     rw [checkedShape]
     refine { rep.packed with bounded := { rep.packed.bounded with }, baseCoherence := ?_ }
@@ -18439,7 +18440,7 @@ private theorem checked_single_install_frame {s checked inserted out : parse.Inp
     exact ⟨{ witness with }⟩
   have decls : DeclsClosed s.t inserted.env := by
     refine rep.caches.declsClosed.insert_row rep.packed.envRows table vacant nameMap keys
-      (fun _ => ordinary) (by cases hk : d.kind <;> simp [hk, plainKind, declMeta] at ordinary ⊢) ?_ ?_
+      partialKind emptyMeta ?_ ?_
     · intro root member n reaches
       rcases (roots root member).1 n reaches with earlier | same
       · exact .inl (declared_rows rep.packed.envRows earlier)
@@ -18500,13 +18501,13 @@ private theorem checked_single_install_frame {s checked inserted out : parse.Inp
     append_insert_marks entry rep.marks rep.packed.envRows scope put outShape,
     caches.of_repStep (outShape.symm ▸ RepStep.of_count out.count), jobsOut, identity⟩
 
-
-
-private theorem register_checked_single {s checked inserted before out : parse.Input}
+theorem register_checked_single {s checked inserted before out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} {row : Model.Row}
     {v : Model.View} {names types : Slice U32} (entry : Model.MEntry)
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (view : k.view = some v)
-    (denoted : DenotesRow s d row) (ordinary : plainKind d.kind)
+    (denoted : DenotesRow s d row) (noMember :
+      ∀ input q fam eq, DenotesKind input d.kind (.quotient q fam eq) → q = .type)
+    (noRecursor : ∀ np ni nm nmin rules kf ind, d.kind ≠ .Recursor np ni nm nmin rules kf ind)
     (rowMask : Model.maskRow k.masked row = row)
     (single : entry.rows = [row]) (wire : entry.wireRows = [row]) (owner : entry.owner = some v.module)
     (scope : SPOnly checked s)
@@ -18558,11 +18559,11 @@ private theorem register_checked_single {s checked inserted before out : parse.I
     (nVal.symm ▸ effectiveRows_room_at_fresh_key rep inv fresh (nameBound denoted.name)) insertedEnv
   rw [← envBefore] at decls
   have modelFresh := install_fresh_name_repM rep.views rep.packed.keys.keys rep.packed.envRows inv
-    denoted.name (s' := { s with env := inserted.env }) insertedEnv
+    denoted.name insertedEnv
   obtain ⟨views, eqRoute⟩ :=
     register_preserves_rep_views (entry := entry) (r := row) rep inv view viewsBefore keysBefore namesBefore
       nameMapBefore declsKeepBefore termBefore rootBefore rootViewBefore caches.cached fresh
-      denoted ordinary rowMask modelFresh single wire owner screen namesEq noTypes decls
+      denoted noMember noRecursor rowMask modelFresh single wire owner screen namesEq noTypes decls
       (count.trans (congrArg (· + 1) nVal)) register
   obtain ⟨display, written, changed, _, wrote, published, shape, cached, visible, newer, ctx⟩ :=
     register_successful_singleton_frame rep inv view viewsBefore keysBefore caches.cached fresh denoted.name
@@ -18776,8 +18777,18 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
         exact (rowNotQuot q fam eq shape).elim
   have newQuot : QuotEqNameM6 k' :=
     append_quot_eq_name quot (entry := entry) (row := row) rfl rowNotQuot
+  have wellFormed : PackedDeclOK s rawRow :=
+    ⟨namesOK, handlesOK, fun _ kind => by rw [kind] at kindPlain; exact kindPlain.elim⟩
+  have noMember : ∀ input q fam eq, DenotesKind input rawRow.kind (.quotient q fam eq) → q = .type :=
+    fun _ _ _ _ den => (plainKind_not_quotient kindPlain den).elim
+  have noRecursor : ∀ np ni nm nmin rules kf ind, rawRow.kind ≠ .Recursor np ni nm nmin rules kf ind := by
+    intro _ _ _ _ _ _ _ kind
+    rw [kind] at kindPlain
+    exact kindPlain
   have insertFrame := checked_single_install_frame entry rep (repM_active_route_total rep inv)
-    namesOK handlesOK kindPlain rowOK roots rfl (newIdentity _) scope lit put counted'
+    wellFormed rowOK (fun _ => kindPlain)
+    (by cases hk : rawRow.kind <;> simp [hk, plainKind, declMeta] at kindPlain ⊢)
+    roots rfl (newIdentity _) scope lit put counted'
   cases view : k.view with
   | none =>
     have idle := rep.views.viewMatch.1.mpr view
@@ -18790,7 +18801,7 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
         constructionView (by rw [counted', (insert_decl_frame put).1, checkedShape])
         (by rw [counted', (insert_decl_frame put).1, checkedShape])
         (by rw [counted']; exact namesKept) (by rw [counted']; exact keysKept) vacant
-        (rowDen.mono growth) kindPlain (entry := entry) rfl (by simp [entry, view])
+        (rowDen.mono growth) (noMember before) (entry := entry) rfl (by simp [entry, view])
       obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
       obtain ⟨next, nextRead, nextCount⟩ := env_insert_count rd notDeclared
         (count.symm ▸ effectiveRows_room_at_fresh_key rep inv vacant namesOK.1) insertedEnv
@@ -18827,7 +18838,7 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
       change Model.wireRows d (List.singleton row) = List.singleton row
       cases d <;> first | rfl | exact installDen.elim
     have owned : entry.owner = some v.module := by simp [entry, view]
-    obtain ⟨growth, eqRoute, post⟩ := register_checked_single entry rep inv view rowDen kindPlain noMask rfl
+    obtain ⟨growth, eqRoute, post⟩ := register_checked_single entry rep inv view rowDen noMember noRecursor noMask rfl
       wire owned scope put counted' (screen_copy_singleton namesEq (by simpa only [screenOK] using screened))
       namesEq typesEq register insertFrame
     exact ⟨k', g', d, denotes, step, growth, newQuot, eqRoute, post⟩

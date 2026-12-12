@@ -11033,6 +11033,35 @@ theorem quotient_primitive_poisoned_repM {s s' : parse.Input} {k : Model.KM} {g 
   have rewrap : { g with rows := g.rows } = g := by cases g; rfl
   exact ⟨grow, rewrap ▸ poisonAfterDeclaration rep grow packed (fun _ _ h => h) views marks caches⟩
 
+theorem quotient_primitive_live_repM {s s' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {raw : env.Decl} {kind : Str} {quot mk eq : U32}
+    (rep : RepM s k g ctr) (wellFormed : PackedDeclOK s raw)
+    (quotBound : quot.val < arenaLen s.env.names) (mkBound : mk.val < arenaLen s.env.names)
+    (eqBound : eq.val < arenaLen s.env.names)
+    (call : quotient.check_primitive s raw kind quot mk (some eq) = .ok (.Ok (), s')) :
+    ArenasExtend s s' ∧ RepM s' k g ctr := by
+  obtain ⟨grow, packed, backing⟩ :=
+    replayQuotientPrimitivePacked rep.packed wellFormed quotBound mkBound
+      (by rintro _ ⟨⟩; exact eqBound) call
+  have shape := quotient_primitive_frame call
+  rw [shape] at grow packed backing ⊢
+  let checked : parse.Input := { s with t := s'.t }
+  change ArenasExtend s checked at grow
+  change RepPacked checked g.rows at packed
+  have marks :=
+    replayMarks_store rep.marks grow rfl backing (ReplayEnvBacking.refl _)
+      rep.marks.journaled
+  have ⟨caches, jobs⟩ :=
+    term_growth_caches_jobs rep.live rep.packed.keys.keys.tables.2.1 rep.packed.terms.phys packed.terms.phys rep.caches rep.jobs grow
+  have oldLevels := rep.packed.terms.phys.store.terms.levelsWF
+  have newLevels := packed.terms.phys.store.terms.levelsWF
+  have levels := arenaLen_le_of_extends oldLevels newLevels grow.2.2.2.1
+  refine ⟨grow, rep.notFailed, packed, rep.partialShape,
+    rep.live.grow grow.2.2.1 oldLevels newLevels grow.2.2.2.1, ?_, marks, caches, jobs, ?_⟩
+  · exact rep.views.tables_grow grow rfl rfl rfl rfl (fun _ _ h => h) rep.packed.envRows.names le_rfl levels
+  · exact DeclIdentityOK.of_arenasExtend grow rep.identityOK
+
 /-- A refused mutual definition can leave an installed prefix. Its rows remain available to rollback. -/
 theorem mutual_definitions_refused_repM {s s' : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}

@@ -471,6 +471,472 @@ private theorem quotient_declaration_reply_refusal {blake3 : List UInt8 → Mode
       ⟨.quotient sig (quotKindOfRaw qk), .declareRefused⟩,
       fun impossible => Bool.noConfusion impossible, fun _ => ⟨rfl, failed⟩⟩
 
+private theorem quotient_prerequisite_exact {s s' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {text : String} {nm : Model.Name} {key : U32}
+    (rep : RepM s k g ctr) (root : s.root = false)
+    (literal : (text = "Eq" ∧ nm = `Eq) ∨ (text = "Quot" ∧ nm = `Quot) ∨
+      (text = "Quot.mk" ∧ nm = `Quot.mk))
+    (call : quotient.prerequisite s (toStr text) = .ok (key, s')) :
+    RepM s' k g ctr ∧ ArenasExtend s s' ∧ DenotesName s' key nm ∧
+      s' = { s with env := s'.env } ∧ DeclsKept s.env s'.env := by
+  obtain ⟨env', named, rfl⟩ := quotient_prerequisite_nonroot root call
+  obtain ⟨steps, meaning⟩ := quotient_builtin_name rep.packed literal named
+  have mode : if k.failed then RepMFailed s k g ctr else RepM s k g ctr := by
+    simpa only [rep.notFailed.2, Bool.false_eq_true, ↓reduceIte] using rep
+  obtain ⟨next, grow⟩ :=
+    DisplayNameProof.repM_decoder_names_step (s' := { s with env := env' }) mode rfl steps (name_kept named)
+  simp only [rep.notFailed.2, Bool.false_eq_true, ↓reduceIte] at next
+  exact ⟨next, grow, meaning, rfl, name_kept named⟩
+
+private theorem type_name_from_display {s : parse.Input} {d : env.Decl} {sig : Model.Signature}
+    {spelling : Str}
+    (keys : NameKeysOK s.env) (denoted : DenotesSig s d sig)
+    (prim : quotient.primitive_name (toStr "type") = .ok (.Ok spelling))
+    (read : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord s.env.names (UScalar.cast .Usize d.name) = .ok spelling) :
+    sig.name = `Quot := by
+  have text : spelling = toStr "Quot" := by
+    unfold quotient.primitive_name at prim
+    simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok, decide_true, ↓reduceIte] at prim
+    exact (core.result.Result.Ok.inj (Result.ok_injective prim)).symm
+  have atCell := arenaCell_of_index read
+  rw [cast_usize_val, text] at atCell
+  have spelled : DenotesName s d.name `Quot :=
+    quotient_display_denotes keys.tables .type atCell
+  exact denoted.1.functional spelled
+
+/-- A non-root quotient type uses the exact builtin names. The primitive check establishes its schema
+and adds only term cells before the final declaration-table insertion. -/
+private theorem quotient_type_checked_nonroot {s out : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} {sig : Model.Signature}
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (root : s.root = false)
+    (denoted : DenotesSig s d sig) (kind : d.kind = .Quot "type")
+    (call : quotient.declare s d (toStr "type") = .ok (.Ok (), out)) :
+    ∃ checked, RepM checked k g ctr ∧ ArenasExtend s checked ∧ checked.views = s.views ∧
+      checked.env.decls = s.env.decls ∧ DenotesSig checked d sig ∧ sig.name = `Quot ∧
+      TermClosed checked.t d.ty ∧ sig.params.length = 1 ∧
+      Model.HasCanonicalEqAt `Eq (Model.logical k.toK.entries) ∧ Model.Visible k `Eq ∧
+      sig.type = Model.canonicalQuotTypeAt .type `Quot `Quot.mk `Eq sig.params ∧
+      checked.insert_decl d = .ok (.Ok (), out) := by
+  obtain ⟨spelling, shown, first, quot, selected, mk, atMk, eq, atEq, ctor, checked, t,
+    closed, primName, displayed, text, family, nameMk, _, _, nameEq, visibleEq, _, _, primitive,
+    _, validate, insert⟩ := quotient_declare_calls call
+  obtain ⟨firstEq, shownEq⟩ : first = s ∧ shown = d.name := by
+    rcases displayed with ⟨_, same, named⟩ | ⟨isRoot, _⟩
+    · exact ⟨same, named⟩
+    · rw [root] at isRoot
+      cases isRoot
+  subst first
+  subst shown
+  obtain ⟨quotEq, selectedEq⟩ : quot = d.name ∧ selected = s := by
+    rcases family with ⟨_, q, sel⟩ | ⟨contradiction, _⟩
+    · exact ⟨q, sel⟩
+    · exact (contradiction rfl).elim
+  subst quot
+  subst selected
+  have canonicalName := type_name_from_display rep.packed.keys.keys denoted primName text
+  obtain ⟨mkRep, mkGrow, mkDen, mkShape, keptMk⟩ := quotient_prerequisite_exact rep root
+    (nm := `Quot.mk) (.inr (.inr ⟨rfl, rfl⟩)) nameMk
+  obtain ⟨eqRep, eqGrow, eqDen, eqShape, keptEq⟩ := quotient_prerequisite_exact mkRep
+    (by rw [mkShape]; exact root) (nm := `Eq) (.inl ⟨rfl, rfl⟩) nameEq
+  have namesGrow := mkGrow.trans eqGrow
+  have sigAt := denoted.mono namesGrow
+  have quotDen : DenotesName atEq d.name `Quot := canonicalName ▸ sigAt.1
+  have mkDen' := mkDen.mono eqGrow
+  have wellFormed := packed_quotient_row
+    ⟨eqRep.packed.keys.keys, eqRep.packed.terms.phys, eqRep.packed.termNames⟩ sigAt kind (by decide)
+  have bound {key nm} (den : DenotesName atEq key nm) : key.val < arenaLen atEq.env.names := by
+    rw [eqRep.packed.keys.keys.tables.2.2.1]
+    cases den <;> exact eqRep.packed.keys.keys.tables.2.1.some_lt ‹_›
+  have sound : ∀ key row, g.rows key = some row → row.unsafe_ = false →
+      ∃ r ∈ Model.allRows k.toK.entries, DenotesRow atEq row r := by
+    intro key row found safe
+    obtain ⟨r, mem, den⟩ := eqRep.views.effectiveBackward key row found
+    obtain ⟨old, oldMem, rfl⟩ := List.mem_map.mp mem
+    unfold Model.maskRow at den
+    split at den
+    · have impossible := den.unsafeEq
+      simp [safe] at impossible
+    · exact ⟨old, oldMem, den⟩
+  have facts := quotient_check_primitive_facts (qk := .type) eqRep.packed.terms.phys eqRep.packed.termNames
+    eqRep.packed.keys.keys eqRep.packed.envRows eqRep.packed.envNames eqRep.packed.envHandles
+    sound inv.base sigAt ⟨wellFormed.handles, wellFormed.names⟩ quotDen mkDen'
+    (by rintro _ ⟨⟩; exact bound eqDen) (by exact quotient_ascii_decode (by decide) (by decide)) primitive
+  obtain ⟨arity, all⟩ := facts.2.2 rfl
+  obtain ⟨canonicalEq, schema⟩ := all eq `Eq rfl eqDen
+  obtain ⟨checkGrow, checkedRep⟩ := quotient_primitive_live_repM eqRep wellFormed
+    (bound quotDen) (bound mkDen') (bound eqDen) primitive
+  have eqInstalled : (g.rows eq).isSome := by
+    obtain ⟨rEq, _, mem, _, same, _⟩ := canonicalEq
+    have effective : Model.maskRow k.masked rEq ∈ k.effectiveRows :=
+      List.mem_map_of_mem (List.mem_filter.mp mem).1
+    obtain ⟨key, raw, found, den⟩ := eqRep.views.effectiveForward _ effective
+    have namePreserved : (Model.maskRow k.masked rEq).name = rEq.name := by
+      unfold Model.maskRow
+      split <;> rfl
+    have id := DenotesName.inj eqRep.packed.keys.keys eqDen
+      ((namePreserved.trans same) ▸ (eqRep.packed.envRows.names key raw found ▸ den.name))
+    rw [id, found]
+    rfl
+  have visible : parse.views.ModuleViews.visible atEq.views eq = .ok true := by
+    unfold parse.views.Input.check_dependency_visibility at visibleEq
+    obtain ⟨b, seen, outcome⟩ := bind_eq_ok visibleEq
+    cases b
+    · simp only [Bool.false_eq_true, ↓reduceIte] at outcome
+      obtain ⟨_, _, outcome⟩ := bind_eq_ok outcome
+      cases Result.ok_injective outcome
+    · exact seen
+  have modelVisibility := (eqRep.views.viewMatch.2.2.2 _ _ eqInstalled eqDen).mp visible
+  have grown := namesGrow.trans checkGrow
+  have same := quotient_primitive_frame primitive
+  have viewEq : checked.views = s.views := by rw [same, eqShape, mkShape]
+  have declsEq : checked.env.decls = s.env.decls := (congrArg (·.env.decls) same).trans (keptEq.1.trans keptMk.1)
+  have validation := builtins_validate_quotient_terms kind validate
+  have final : checked.insert_decl d = .ok (.Ok (), out) := by
+    rw [validation] at insert
+    unfold parse.Input.insert_decl
+    simpa only [lift, bind_ok, alloc.sync.Arc.new] using insert
+  have tyClosed := check_closed_ok rep.packed.terms.phys.store closed
+  exact ⟨checked, checkedRep, grown, viewEq, declsEq, denoted.mono grown, canonicalName,
+    termClosed_mono tyClosed grown.2.2.1, arity, canonicalEq, modelVisibility, schema, final⟩
+
+private theorem quotient_type_model_step {blake3 : List UInt8 → Model.Digest}
+    {k : Model.KM} {sig : Model.Signature} {eq : Model.Name}
+    (healthy : k.failed = false) (rootView : k.isRoot = true → k.view.isSome)
+    (arity : sig.params.length = 1) (distinct : sig.params.Nodup)
+    (fresh : Model.FreshName k.toK.entries sig.name)
+    (canonicalEq : Model.HasCanonicalEqAt eq (Model.logical k.toK.entries))
+    (eqVisible : Model.Visible k eq)
+    (reserved : Model.ReservedOK (Model.allRows k.toK.entries)
+      ⟨sig.name, sig.params, sig.type, .quotient .type sig.name eq, false, false⟩)
+    (exactName : (sig.name = `Quot ∨ sig.name = `Quot.mk ∨ sig.name = `Quot.lift ∨ sig.name = `Quot.ind) →
+      sig.name = `Quot ∧ eq = `Eq)
+    (schema : sig.type = Model.canonicalQuotTypeAt .type sig.name `Quot.mk eq sig.params) :
+    let row : Model.Row := ⟨sig.name, sig.params, sig.type, .quotient .type sig.name eq, false, false⟩
+    let entry : Model.MEntry := ⟨⟨.quotient sig .type, [row], true, []⟩, k.view.map (·.module), false⟩
+    Model.KM.Step blake3 k (.session (.declare (.quotient sig .type))) .ok
+      { k with entries := k.entries ++ [entry] } := by
+  intro row entry
+  have standard : (sig.name = `Quot ∨ sig.name = `Quot.mk ∨ sig.name = `Quot.lift ∨ sig.name = `Quot.ind) →
+      sig.name = Model.quotName .type ∧ sig.name = `Quot ∧ eq = `Eq := by
+    intro fixed
+    obtain ⟨named, eqName⟩ := exactName fixed
+    exact ⟨named, named, eqName⟩
+  have layout : Model.RowsOf k.toK.entries (.quotient sig .type) (List.singleton row) := by
+    change Model.RowsOfQuot k.toK.entries sig .type (List.singleton row)
+    refine ⟨sig.name, `Quot.mk, eq, arity, distinct, fresh, reserved, canonicalEq, standard,
+      fun _ => rfl, fun no => (no rfl).elim, ?_, schema, rfl⟩
+    intro no
+    cases no
+  have noRefs : sig.type.mentions = [] := by
+    rw [schema]
+    cases params : sig.params with
+    | nil => simp [params] at arity
+    | cons u rest =>
+      have empty : rest = [] := List.length_eq_zero_iff.mp (by simpa [params] using arity)
+      subst rest
+      rfl
+  obtain ⟨eqRow, _, member, _, named, _⟩ := canonicalEq
+  have eqInstalled : eq ∈ (Model.allRows k.toK.entries).map Model.Row.name :=
+    List.mem_map.mpr ⟨eqRow, (List.mem_filter.mp member).1, named⟩
+  have checks := quotient_rows_checks (sp := []) (show Model.RowsOfQuot k.toK.entries sig .type (List.singleton row) from layout)
+  apply Model.KM.Step.declareNow healthy (by trivial) layout checks
+  · intro _ _ impossible
+    cases impossible
+  · refine ⟨rootView, by simp, ?_, ?_⟩
+    · intro n mem
+      change n ∈ sig.type.mentions ++ (row.refs ++ []) at mem
+      simp only [row, Model.Row.refs, Model.Kind.refs, noRefs, List.nil_append,
+        List.append_nil, List.mem_cons, List.not_mem_nil, or_false] at mem
+      rcases mem with rfl | rfl
+      · exact .inr (List.mem_singleton_self _)
+      · exact .inl ⟨eqInstalled, eqVisible⟩
+    · intro r hr q fam eqName kind other
+      cases List.mem_singleton.mp hr
+      have tag : Model.QuotKind.type = q := (Model.Kind.quotient.inj kind).1
+      exact (other tag.symm).elim
+
+private def QuotientTypeFragment : Model.Term → Prop
+  | .bound _ | .sort _ => True
+  | .pi a b => QuotientTypeFragment a ∧ QuotientTypeFragment b
+  | _ => False
+
+private theorem quotient_type_root_ok {s : parse.Input} {root self : U32}
+    {sig : Model.Signature}
+    (denotes : DenotesTerm s root sig.type)
+    (schema : sig.type = Model.canonicalQuotTypeAt .type `Quot `Quot.mk `Eq sig.params) :
+    RootOK s self root := by
+  have fragment : QuotientTypeFragment sig.type := by
+    rw [schema]
+    cases params : sig.params with
+    | nil => trivial
+    | cons u rest =>
+      cases rest <;> trivial
+  have child {key c : U32} {tm : Model.Term} {node : expr_ast.Node}
+      (den : DenotesTerm s key tm) (form : QuotientTypeFragment tm)
+      (read : termCell s.t.scope key.val = some node) (mem : c ∈ nodeChildren node) :
+      ∃ sub, DenotesTerm s c sub ∧ QuotientTypeFragment sub := by
+    cases den <;> simp only [QuotientTypeFragment] at form
+    all_goals try exact form.elim
+    case bound found =>
+      rw [read] at found
+      cases found
+      simp [nodeChildren] at mem
+    case sort level found =>
+      rw [read] at found
+      cases found
+      simp [nodeChildren] at mem
+    case pi domain body found =>
+      rw [read] at found
+      cases found
+      simp only [nodeChildren, List.mem_cons, List.not_mem_nil, or_false] at mem
+      rcases mem with rfl | rfl
+      · exact ⟨_, domain, form.1⟩
+      · exact ⟨_, body, form.2⟩
+  have constAbsent {key n : U32} (reaches : ConstReach (termCell s.t.scope) key n) :
+      ∀ tm, DenotesTerm s key tm → QuotientTypeFragment tm → False := by
+    induction reaches with
+    | here cell mem =>
+      intro tm den good
+      cases den <;> simp only [QuotientTypeFragment] at good
+      all_goals try exact good.elim
+      all_goals
+        rename_i found
+        first
+        | rw [cell] at found; cases found; simp [nodeConsts] at mem
+        | rename_i atNode _; rw [cell] at atNode; cases atNode; simp [nodeConsts] at mem
+        | rename_i atNode _ _; rw [cell] at atNode; cases atNode; simp [nodeConsts] at mem
+    | child cell mem _ ih =>
+      intro tm den good
+      obtain ⟨sub, subDen, subGood⟩ := child den good cell mem
+      exact ih sub subDen subGood
+  have subterm {key} (below : NodeBelow (termCell s.t.scope) root key) :
+      ∃ tm, DenotesTerm s key tm ∧ QuotientTypeFragment tm := by
+    induction below with
+    | root => exact ⟨_, denotes, fragment⟩
+    | child _ cell mem ih =>
+      obtain ⟨tm, den, good⟩ := ih
+      exact child den good cell mem
+  refine ⟨fun _ h => (constAbsent h _ denotes fragment).elim, ?_⟩
+  rintro nm ⟨key, below, ⟨⟨n, cell⟩, _⟩ | ⟨⟨str, cell⟩, _⟩⟩
+  all_goals
+    obtain ⟨tm, den, good⟩ := subterm below
+    cases den <;> simp only [QuotientTypeFragment] at good
+    all_goals try exact good.elim
+    all_goals
+      first
+      | rename_i found; rw [cell] at found; cases found
+      | rename_i found _; rw [cell] at found; cases found
+      | rename_i found _ _; rw [cell] at found; cases found
+
+private theorem quotient_type_nonroot_reply_success {blake3 : List UInt8 → Model.Digest}
+    {reply : env.Environment → DeclMapReply} {s out : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Signature}
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
+    (nonRoot : s.root = false)
+    (fresh : declaration.identical.Input.identical_redeclaration s (.Quotient raw .«Type») = .ok (.Ok false))
+    (call : declareReply reply s (.Quotient raw .«Type») = .ok (.Ok (), out)) :
+    ∃ k' g' d, DenotesDeclaration s (.Quotient raw .«Type») d ∧
+      Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧ ArenasExtend s out ∧
+      QuotEqNameM6 k' ∧ EqRoutePreserved s out g.rows ∧ RepM out k' g' ctr := by
+  rcases declareReplyStages call with ⟨_, impossible, _⟩ | ⟨names, types, flag, screen, verdict, body,
+    published, named, vacancy, rootActive, screened, dispatched, registered, finish⟩
+  · cases impossible
+  obtain ⟨verdictEq, returned⟩ := transaction_result_eq finish
+  subst verdict
+  rcases declare_and_then_reply_cases dispatched with ⟨_, impossible, _⟩ | inner
+  · cases impossible
+  let before := body.2.2.1
+  let arenas : DenotationArenasOK s :=
+    ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
+  rcases quotient_declaration_inner_stages arenas fresh inner with ⟨_, impossible, _⟩ |
+    ⟨row, sig, spelling, tag, inserted, rawSig, sigAt, nodup, rawName, rawKind, safe, total, noId, spelled,
+      converted, ran, counted⟩
+  · cases impossible
+  change before = { inserted with count := before.count } at counted
+  have spellingEq : toStr "type" = spelling := Result.ok_injective spelled
+  subst spelling
+  have tagEq := lowered_quotient_tag spelled converted
+  have tagIsType : tag = "type" := stringOfStr_toStr (lit_fits _ (by decide)) converted
+  subst tag
+  obtain ⟨checked, checkedRep, grows, viewsEq, declsEq, checkedSig, canonicalName,
+    closed, arity, eq, eqVisible, schema, installed⟩ :=
+    quotient_type_checked_nonroot rep inv nonRoot sigAt rawKind ran
+  have envCall := insert_decl_env installed
+  obtain ⟨vacant, table, namesKept, _, keysKept, _⟩ := env_insert_rows checkedRep.packed.envRows envCall
+  have actualFresh := install_fresh_name_repM checkedRep.views checkedRep.packed.keys.keys
+    checkedRep.packed.envRows inv checkedSig.1 envCall
+  let model : Model.Row := ⟨sig.name, sig.params, sig.type, .quotient .type sig.name `Eq, false, false⟩
+  let d : Model.Decl := .quotient sig .type
+  let entry : Model.MEntry := ⟨⟨d, [model], true, []⟩, k.view.map (·.module), false⟩
+  let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+  let g' : RepGhost := { g with rows := Function.update g.rows row.name (some row) }
+  have modelRow : DenotesRow checked row model := by
+    refine ⟨checkedSig.1, checkedSig.2.1, checkedSig.2.2, ?_, safe, total⟩
+    rw [rawKind]
+    rfl
+  have paramsDistinct : sig.params.Nodup := by
+    have bi : Relator.BiUnique (DenotesName checked) :=
+      ⟨fun _ _ _ a b => DenotesName.inj checkedRep.packed.keys.keys a b,
+        fun _ _ _ a b => DenotesName.functional a b⟩
+    exact (List.rel_nodup bi checkedSig.2.1).mp nodup
+  have reserved : Model.ReservedOK (Model.allRows k.toK.entries) model := by
+    simp [model, canonicalName, Model.ReservedOK]
+  have step : Model.KM.Step blake3 k (.session (.declare d)) .ok k' :=
+    quotient_type_model_step rep.notFailed.2 (fun r => by rw [← rep.views.rootEq, nonRoot] at r; cases r)
+      arity paramsDistinct actualFresh eq eqVisible reserved (fun _ => ⟨canonicalName, rfl⟩)
+      (by simpa only [canonicalName] using schema)
+  have noMember : ∀ (input : parse.Input) q fam eq', DenotesKind input row.kind (.quotient q fam eq') → q = .type := by
+    intro input q fam eq' den
+    rw [rawKind] at den
+    cases Option.some.inj den
+    rfl
+  have packedRow := packed_quotient_row
+    ⟨checkedRep.packed.keys.keys, checkedRep.packed.terms.phys, checkedRep.packed.termNames⟩ checkedSig rawKind (by decide)
+  have canEncode : StdModel.strOfString "type" = .ok (toStr "type") := strOfString_toStr (lit_fits _ (by decide))
+  have accepted : RowOK checked.t checked.env row := by
+    refine ⟨closed, ?_, ?_, ?_, ?_, (fun _ _ _ => ⟨safe, total⟩), packedRow.names.1, ?_⟩
+    · simp [rawKind]
+    · simp [rawKind]
+    · simp [rawKind]
+    · simp [rawKind]
+    · intro q hq
+      rw [rawKind] at hq
+      cases hq
+      exact ⟨toStr "type", canEncode⟩
+  have identity : DeclIdentityOK checked (k.toK.entries ++ [entry.toEntry])
+      (Function.update (fun _ => none) row.name (some row)) := by
+    intro h d hd
+    by_cases same : h = row.name
+    · subst h
+      rw [Function.update_self] at hd
+      cases Option.some.inj hd
+      simp [noId]
+    · rw [Function.update_of_ne same] at hd
+      cases hd
+  have typeRoot := quotient_type_root_ok (self := row.name) checkedSig.2.2 schema
+  have rootOK : ∀ e ∈ declRoots row, RootOK checked row.name e := by
+    intro e mem
+    have same : e = row.ty := by simpa [declRoots, rawKind] using mem
+    subst e
+    exact typeRoot
+  have installFacts := checked_single_install_frame entry checkedRep
+    (repM_active_route_total checkedRep inv) packedRow accepted
+    (by intro impossible; rw [total] at impossible; cases impossible)
+    (by simp [declMeta, rawKind]) rootOK rfl identity
+    (SPOnly.refl checked) checkedRep.caches.literals installed counted
+  have installFactsFull := installFacts
+  obtain ⟨nextGrow, healthy, packed, partialShape, live, marks, caches, jobs, identityPost⟩ := installFacts
+  have viewBefore : before.views = checked.views := by
+    rw [counted, (insert_decl_frame installed).1]
+  have postQuot : QuotEqNameM6 k' := by
+    intro e mem r atRow q fam equality kind
+    rcases List.mem_append.mp mem with prior | this
+    · exact quot e prior r atRow q fam equality kind
+    · cases List.mem_singleton.mp this
+      cases List.mem_singleton.mp atRow
+      obtain ⟨rfl, rfl, rfl⟩ := Model.Kind.quotient.inj kind
+      have modelNonRoot : k.isRoot = false := rep.views.rootEq.symm.trans nonRoot
+      simp only [k', modelNonRoot, Bool.false_eq_true, ↓reduceIte, canonicalName, and_self]
+  change out = published at returned
+  cases view : k.view with
+  | none =>
+    have inactive : k.view = none := view
+    have idle := rep.views.viewMatch.1.mpr inactive
+    have inactiveHere : before.views.current = none := by rw [viewBefore, viewsEq]; exact idle
+    have final : out = before := by
+      change body.2.2.1.views.current = none at inactiveHere
+      simpa [declareSucceeded, inactiveHere, ← returned] using registered
+    have views : RepViews before k' g'.rows := by
+      apply append_inactive_views checkedRep.views checkedRep.packed.envRows checkedRep.packed.keys.keys inv inactive
+        viewBefore (by rw [counted, (insert_decl_frame installed).1])
+        (by rw [counted, (insert_decl_frame installed).1])
+        (by rw [counted]; exact namesKept) (by rw [counted]; exact keysKept) vacant
+        (modelRow.mono nextGrow) (noMember before) (entry := entry) rfl (by simp [entry, inactive])
+      obtain ⟨nd, no, rd, ro, count, bound⟩ := checkedRep.views.declarationCounts
+      have lookupVacant : lookupDeclInMap checked.env.decls row.name = .ok none := by
+        rw [checkedRep.packed.envRows.map, vacant]
+      obtain ⟨next, nextRead, nextCount⟩ := env_insert_count rd lookupVacant
+        (count.symm ▸ effectiveRows_room_at_fresh_key checkedRep inv vacant packedRow.names.1) envCall
+      exact ⟨next, no, by rwa [counted], viewBefore.symm ▸ ro,
+        nextCount.trans (congrArg (· + 1) count), by omega⟩
+    rw [final]
+    exact ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans nextGrow, postQuot,
+      (fun active => by simp [idle] at active),
+      ⟨⟨healthy, rep.notFailed.2⟩, packed, partialShape, live, views, marks, caches, jobs, identityPost⟩⟩
+  | some v =>
+    obtain ⟨ord, _, active, _⟩ := checkedRep.views.viewMatch.2.2.1 v view
+    have current : body.2.2.1.views.current = some ord := viewBefore.symm ▸ active
+    have listNames : names.val = List.singleton row.name ∧ types.val = [] := by
+      unfold declaration.Declaration.names at named
+      obtain ⟨ns, pushed, result⟩ := bind_eq_ok named
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective result)
+      exact ⟨by rw [Layered.Check.vec_push_val pushed, rawName]; rfl, rfl⟩
+    have flagTrue : flag = true := vacancy.mpr (by
+      intro key member
+      have same : key = row.name := by
+        change key ∈ names.val at member
+        rw [listNames.1] at member
+        exact List.mem_singleton.mp member
+      subst key
+      rw [← declsEq, checkedRep.packed.envRows.map, vacant])
+    have register : parse.views.Input.register_installed before names.deref types.deref = .ok out := by
+      simpa only [declareSucceeded, flagTrue, Bool.true_eq, true_and, current, Option.isSome_some,
+        ↓reduceIte, ← returned] using registered
+    have namesEq : names.deref.val = [row.name] := by
+      rw [Layered.Check.vec_deref_val]
+      exact listNames.1
+    have typesEq : types.deref.val = [] := by
+      simpa only [Layered.Check.vec_deref_val] using listNames.2
+    have screenAt : parse.views.Input.screen_copy_name checked row.name = .ok (.Ok ()) := by
+      have named : DenotesName checked row.name `Quot := canonicalName ▸ checkedSig.1
+      have unmarked := has_copy_component_of_denotes named
+      change parse.views.has_copy_component checked.env row.name = .ok false at unmarked
+      obtain ⟨node, atNode⟩ : ∃ node, arenaCell checked.env.name_keys row.name.val = some node := by
+        cases named <;> exact ⟨_, ‹_›⟩
+      have indexed : checked.env.name_key row.name = .ok node := name_key_of_cell atNode
+      unfold env.Environment.name_key verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        verified_arena.Arena.get at indexed
+      simp only [lift, bind_ok] at indexed
+      obtain ⟨result, read, indexed⟩ := bind_eq_ok indexed
+      cases result with
+      | none => exact (vis_not_ok indexed).elim
+      | some found =>
+        have get : verified_arena.Arena.try_get env.NameKey.Insts.Leap_kernelStoragePageRecord
+            checked.env.name_keys (UScalar.cast .Usize row.name) = .ok (some found) := by
+          simpa only [verified_arena.Arena.try_get, lift, bind_ok] using read
+        simp only [parse.views.Input.screen_copy_name, env.Environment.impl.name_keys, lift, bind_ok,
+          get, core.option.Option.is_none, Option.isNone, Bool.false_eq_true, ↓reduceIte, unmarked]
+    have noRec : ∀ np ni nm nmin rules kf ind, row.kind ≠ .Recursor np ni nm nmin rules kf ind := by
+      intro _ _ _ _ _ _ _ shape
+      rw [rawKind] at shape
+      cases shape
+    have noMask : Model.maskRow k.masked model = model := by
+      unfold Model.maskRow
+      split
+      · rename_i someMask
+        obtain ⟨mask, member, same⟩ := List.any_eq_true.mp someMask
+        have viewOK := inv.viewOK
+        rw [Model.ViewOK.eq_def, view] at viewOK
+        obtain ⟨former, found, _, _, _⟩ := viewOK.2.2.2.2 mask member
+        rw [List.take_length] at found
+        change Model.findRow k.toK.entries mask.actualName = some former at found
+        unfold Model.findRow at found
+        have formerMem := List.mem_of_find?_eq_some found
+        have formerName := beq_iff_eq.mp (List.find?_some (p := fun r : Model.Row => r.name == mask.actualName) found)
+        exact (actualFresh.2.1 (List.mem_map.mpr ⟨former, formerMem, formerName.trans (beq_iff_eq.mp same)⟩)).elim
+      · rfl
+    have owned : entry.owner = some v.module := by simp [entry, view]
+    obtain ⟨afterGrow, route, post⟩ := register_checked_single entry checkedRep inv view modelRow noMember noRec noMask
+      rfl rfl owned (SPOnly.refl checked) installed counted screenAt namesEq typesEq register installFactsFull
+    refine ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans afterGrow, postQuot, ?_, post⟩
+    intro activeView kept display dest namedEq resolved present visible
+    have viewsKeep : out.views.current = checked.views.current := by rw [viewsEq]; exact kept
+    have beforeRoute : parse.views.Input.visible_constant checked display = .ok dest := by
+      simpa only [parse.views.Input.visible_constant, viewsEq] using resolved
+    exact route (viewsEq.symm ▸ activeView) viewsKeep display dest (namedEq.mono grows) beforeRoute present
+      (viewsEq.symm ▸ visible)
+
 /-- Lifted body-level `declareReply` simulation under `RepM`:
 - on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
   `Model.DeclareViewOK` against `k.view` and recording `owner := k.view.map (·.module)` in
@@ -541,7 +1007,17 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
             obtain ⟨k', g', growth, stepped, live, failed⟩ :=
               quotient_declaration_reply_refusal (blake3 := blake3) hrep hinv fresh hcall
             exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
-          | Ok _ => sorry
+          | Ok answer =>
+            cases answer
+            cases kind with
+            | «Type» =>
+              by_cases nonRoot : s.root = false
+              · obtain ⟨k', g', d, denotes, step, growth, quot, routes, post⟩ :=
+                  quotient_type_nonroot_reply_success hrep hinv hquot nonRoot fresh hcall
+                exact ⟨k', g', growth, fun _ => ⟨d, denotes, quot, routes, step, post⟩,
+                  fun _ impossible => by cases impossible⟩
+              · sorry
+            | Constructor | Lift | Induction => sorry
         · sorry
 
 
