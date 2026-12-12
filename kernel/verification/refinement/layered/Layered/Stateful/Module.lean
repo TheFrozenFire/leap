@@ -9946,8 +9946,11 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
                 core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default,
                 Str.Insts.CoreCmpPartialEqStr.eq, Std.bind_ok] at hb3
               have hrawEq : rawNat = modName := by
-                have hb := Result.ok_injective hb3
-                simpa using hb
+                obtain ⟨b, hb1, hb2⟩ := bind_eq_ok hb3
+                have hb1' := Result.ok_injective hb1
+                have hb2' := Result.ok_injective hb2
+                rw [← hb1'] at hb2'
+                simpa using hb2'
               rw [hrawEq, hstr, hnat] at hbind
               exact Option.some.inj hbind.symm
           simp only [Bool.false_eq_true, ↓reduceIte] at hcall
