@@ -1,4 +1,5 @@
 import Layered.Stateful.ErrorImportP
+import Layered.Stateful.WorkerTypedP
 import Layered.Check.DeclsFrame
 import Layered.Check.WriterDecodes
 import LeapRefinement.Host.SessionPoolHandles
