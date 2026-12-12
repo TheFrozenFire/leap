@@ -2,6 +2,7 @@ import LeapRefinement.Host.Twin.Program
 import Layered.Stateful.EnginePhysFrame
 import Layered.Stateful.DeclareNodeP
 import Layered.Stateful.ErrorImport
+import Layered.Check.ModuleTermReads
 import LeapRefinement.Transfer.Twin.Error
 
 /-!
@@ -22,17 +23,75 @@ open Layered.Terms Layered.Check Layered.Session Layered.Sim
 open Leap.Host Leap.Host.PureRun Leap.Statement Leap.Refinement.Fixpoint
 open Leap.Host.Occurrence (Body MBody)
 
-private theorem importer_level_loop_backing :
+def LevelMapBaseOK (t : term.Terms) : Prop :=
+  ∀ fm, t.u.map.base.flat = some fm →
+    FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+
+theorem LevelMapBaseOK.of_mapKeep {t t' : term.Terms}
+    (h : LevelMapBaseOK t) (keep : Layered.Session.MapKeep t t') : LevelMapBaseOK t' :=
+  fun fm some => h fm (keep.symm.trans some)
+
+def TermStringsUtf8 (t : term.Terms) : Prop :=
+  ∀ (i : Nat) (str : alloc.sync.Arc String), arenaCell t.scope.strs i = some str →
+    ∃ bs v, alloc.string.String.as_bytes str = .ok bs ∧
+      alloc.slice.Slice.to_vec core.clone.CloneU8 bs = .ok v ∧
+      alloc.string.String.from_utf8 v = .ok (.Ok str)
+
+/-- Term writes during diagnostic import keep the arena bases and exact level map backing. -/
+structure DiagnosticTermsFrame (t t' : term.Terms) : Prop where
+  growth : TermArenaGrowth t t'
+  backing : TermsBackingKept t t'
+  mapKeep : Layered.Session.MapKeep t t'
+  strings : TermStringsUtf8 t → TermStringsUtf8 t'
+
+private theorem DiagnosticTermsFrame.refl (t : term.Terms) : DiagnosticTermsFrame t t :=
+  ⟨.refl _, by simp [TermsBackingKept], rfl, id⟩
+
+private theorem DiagnosticTermsFrame.trans {a b c : term.Terms}
+    (first : DiagnosticTermsFrame a b) (last : DiagnosticTermsFrame b c) :
+    DiagnosticTermsFrame a c :=
+  ⟨first.growth.trans last.growth, first.backing.trans last.backing,
+    first.mapKeep.trans last.mapKeep, last.strings ∘ first.strings⟩
+
+private theorem DiagnosticTermsFrame.level {t t' : term.Terms} {node : level_ast.Univ}
+    {out : U32} (run : t.level node = .ok (out, t')) : DiagnosticTermsFrame t t' := by
+  obtain ⟨scope, backing⟩ := terms_level_backing run
+  exact ⟨term_level_arena_growth run, backing, terms_level_mapKeep arcGetMutLaw run,
+    fun valid => by simpa only [TermStringsUtf8, scope] using valid⟩
+
+private theorem DiagnosticTermsFrame.node {t t' : term.Terms} {node : expr_ast.Node}
+    {out : U32} (wf : TermStoreWF t.scope) (run : t.node node = .ok (out, t')) :
+    DiagnosticTermsFrame t t' := by
+  have strings : TermStringsUtf8 t → TermStringsUtf8 t' := by
+    intro valid
+    unfold term.Terms.node at run
+    obtain ⟨⟨key, scope⟩, construct, run⟩ := bind_eq_ok run
+    obtain ⟨_, expect, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    cases key with
+    | none => simp [core.option.Option.expect] at expect
+    | some key =>
+      unfold scope_backend.Storage.construct at construct
+      obtain ⟨_, _, construct⟩ := bind_eq_ok construct
+      obtain ⟨_, _, construct⟩ := bind_eq_ok construct
+      split at construct
+      · obtain ⟨_, _, construct⟩ := bind_eq_ok construct
+        exact Layered.Check.ModuleCodec.storage_node_strs_utf8 wf valid construct
+      · cases Result.ok_injective construct
+  exact ⟨term_node_arena_growth run, (terms_node_backing run).2,
+    terms_node_mapKeep run, strings⟩
+
+private theorem importer_level_loop_frame :
     ∀ (todo : alloc.vec.Vec (U32 × Bool)) (i out : error.Importer),
       error.Importer.level_loop todo i = .ok out →
-        out.source = i.source ∧ TermsBackingKept i.target out.target := by
+        out.source = i.source ∧ DiagnosticTermsFrame i.target out.target := by
   partial_induct error.Importer.level_loop
   intro recur ih todo importer out run
   obtain ⟨⟨entry, todoNext⟩, _, run⟩ := bind_eq_ok run
   cases entry with
   | none =>
     cases Result.ok_injective run
-    exact ⟨rfl, by simp [TermsBackingKept]⟩
+    exact ⟨rfl, .refl _⟩
   | some entry =>
     rcases entry with ⟨level, ready⟩
     obtain ⟨seen, _, run⟩ := bind_eq_ok run
@@ -50,21 +109,21 @@ private theorem importer_level_loop_backing :
           rfl
         obtain ⟨source, backing⟩ := ih todoNext
           { importer with target := { importer.target with u := universes }, levels := map } out run
-        exact ⟨source, (terms_level_backing call).2.trans backing⟩
+        exact ⟨source, (DiagnosticTermsFrame.level call).trans backing⟩
       · obtain ⟨_, _, run⟩ := bind_eq_ok run
         obtain ⟨_, _, run⟩ := bind_eq_ok run
         obtain ⟨todo, _, run⟩ := bind_eq_ok run
         exact ih todo importer out run
 
-private theorem importer_level_backing {i out : error.Importer} {root level : U32}
+private theorem importer_level_frame {i out : error.Importer} {root level : U32}
     (run : error.Importer.level i root = .ok (level, out)) :
-    out.source = i.source ∧ TermsBackingKept i.target out.target := by
+    out.source = i.source ∧ DiagnosticTermsFrame i.target out.target := by
   unfold error.Importer.level at run
   simp only [lift, bind_ok] at run
   obtain ⟨_, loop, run⟩ := bind_eq_ok run
   obtain ⟨_, _, run⟩ := bind_eq_ok run
   cases Result.ok_injective run
-  exact importer_level_loop_backing _ i out loop
+  exact importer_level_loop_frame _ i out loop
 
 
 private def ImporterPagesKept (initial current : error.Importer) : Prop :=
@@ -198,32 +257,22 @@ theorem importer_expr_loop_page_frame {todo : alloc.vec.Vec (U32 × Bool)} {i ou
 
 private def DiagnosticImportOK (names : verified_arena.Arena (alloc.sync.Arc Str))
     (src base : term.Terms) (i : error.Importer) : Prop :=
-  ImporterOK names src base i ∧ TermsBackingKept base i.target
-
-private theorem DiagnosticImportOK.packed
-    {names : verified_arena.Arena (alloc.sync.Arc Str)} {src base : term.Terms} {i : error.Importer}
-    (hi : DiagnosticImportOK names src base i) (h : base.scope.hints.packed = none) :
-    i.target.scope.hints.packed = none := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, packed, _⟩ := hi.2
-  exact packed.trans h
+  ImporterOK names src base i ∧ DiagnosticTermsFrame base i.target
 
 private theorem importLevel_frame
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {src base : term.Terms}
     {i i' : error.Importer} {root level : U32}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (srcOK : TermsPhysOK src) (srcNames : TermNamesIn src names)
-    (flat : base.u.map.base.flat = none) (hi : DiagnosticImportOK names src base i)
+    (flat : LevelMapBaseOK base) (hi : DiagnosticImportOK names src base i)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.Importer.level i root
       b.eval b.entry q = .ok ((level, i'), rest)) :
     DiagnosticImportOK names src base i' := by
   have sourceWF : ArenaWF i.source.u.levels := by rw [hi.1.source]; exact srcOK.levels.mem
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, mapFlat, _⟩ := hi.2
-  have unpacked : i.target.u.map.base.flat = none :=
-    Option.isNone_iff_eq_none.mp (by simpa only [flat, Option.isNone] using mapFlat)
   have call := Leap.Host.Transfer.error.Importer.level_src sourceWF hi.1.target.levels.mem
-    (fun fm h => by change i.target.u.map.base.flat = some fm at h; rw [unpacked] at h; cases h) legal run
-  exact ⟨importer_level_ok srcNames call hi.1, hi.2.trans (importer_level_backing call).2⟩
+    (flat.of_mapKeep hi.2.mapKeep) legal run
+  exact ⟨importer_level_ok srcNames call hi.1, hi.2.trans (importer_level_frame call).2⟩
 
 private abbrev ImportLevelsArgs := core.slice.iter.Iter U32 × error.Importer × U32 ×
   alloc.vec.Vec (U32 × Bool) × U32 × Bool × U32 × Bool × U32 × U32 ×
@@ -236,7 +285,7 @@ private theorem importLevels_frame
     {us : expr_ast.universe_args.UniverseArgs} {imported : alloc.vec.Vec U32} {s : Slice U32}
     {t t' : term.Terms} {out : error.Importer × alloc.vec.Vec U32}
     (srcOK : TermsPhysOK src) (srcNames : TermNamesIn src names)
-    (flat : base.u.map.base.flat = none) (hi : DiagnosticImportOK names src base i)
+    (flat : LevelMapBaseOK base) (hi : DiagnosticImportOK names src base i)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.Importer.expr_loop0_loop0 iter i root todo e ready e' ready' n n' us imported s t t'
       b.eval b.entry q = .ok (out, rest)) :
@@ -273,7 +322,7 @@ private theorem importExpressionLoop_frame
     {o : Option InputId} {q rest : Cursor pureSignature}
     {todo : alloc.vec.Vec (U32 × Bool)} {i out : error.Importer} {root : U32} {t : term.Terms}
     (srcOK : TermsPhysOK src) (srcNames : TermNamesIn src names)
-    (flat : base.u.map.base.flat = none) (packed : base.scope.hints.packed = none)
+    (flat : LevelMapBaseOK base)
     (hi : DiagnosticImportOK names src base i)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.Importer.expr_loop0 todo i root t
@@ -350,18 +399,18 @@ private theorem importExpressionLoop_frame
               obtain ⟨pref, cut⟩ := body_prefix _ _ levelsRun
               have legalArgs := allReplies_suffix (cut ▸ legal)
               obtain ⟨⟨id, terms⟩, termTail, constRun, done⟩ := bind_body_ok rebuild
-              have constEq := Leap.Host.Transfer.term.Terms.constant_unpacked_src
+              have constEq := Leap.Host.Transfer.term.Terms.constant_src
                 readyFrame.1.target.store.terms.store readyFrame.1.target.levels.mem
-                (readyFrame.packed packed) readyFrame.1.target.store.hints.hintBasesUnpacked legalArgs constRun
+                readyFrame.1.target.store.hints.hintBasesUnpacked legalArgs constRun
               obtain ⟨pref, cut⟩ := body_prefix _ _ constRun
               obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
               obtain ⟨⟨_, memo⟩, _, out⟩ := bind_eq_ok out
               cases Result.ok_injective out
-              have kept : TermsBackingKept i'.target terms := by
+              have writeFrame : DiagnosticTermsFrame i'.target terms := by
                 unfold term.Terms.constant at constEq
                 obtain ⟨_, _, write⟩ := bind_eq_ok constEq
-                exact (terms_node_backing write).2
-              exact ⟨⟨importer_write_constant_ok readyFrame.1 cell constEq memo, readyFrame.2.trans kept⟩,
+                exact .node readyFrame.1.target.store.terms.store write
+              exact ⟨⟨importer_write_constant_ok readyFrame.1 cell constEq memo, readyFrame.2.trans writeFrame⟩,
                 allReplies_suffix (cut ▸ legalArgs)⟩
             all_goals
               obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok rebuild
@@ -374,15 +423,15 @@ private theorem importExpressionLoop_frame
             obtain ⟨i', todo', nd⟩ := payload
             have frame := rebuilt.1.1
             obtain ⟨⟨id, terms⟩, outTail, nodeRun, done⟩ := bind_body_ok write
-            have nodeEq := Leap.Host.Transfer.term.Terms.node_unpacked_src
-              frame.1.target.store.terms.store frame.1.target.levels.mem (frame.packed packed)
+            have nodeEq := Leap.Host.Transfer.term.Terms.node_src
+              frame.1.target.store.terms.store frame.1.target.levels.mem
               frame.1.target.store.hints.hintBasesUnpacked rebuilt.2 nodeRun
             obtain ⟨pref, cut⟩ := body_prefix _ _ nodeRun
             obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
             obtain ⟨⟨_, memo⟩, _, out⟩ := bind_eq_ok out
             cases Result.ok_injective out
             exact ⟨⟨importer_write_node_ok frame.1 rebuilt.1.2 nodeEq memo,
-                frame.2.trans (terms_node_backing nodeEq).2⟩,
+                frame.2.trans (.node frame.1.target.store.terms.store nodeEq)⟩,
               allReplies_suffix (cut ▸ rebuilt.2)⟩
           | inr payload =>
             obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok write
@@ -409,7 +458,7 @@ private theorem importExpression_frame
     {o : Option InputId} {q rest : Cursor pureSignature}
     {i out : error.Importer} {root id : U32}
     (srcOK : TermsPhysOK src) (srcNames : TermNamesIn src names)
-    (flat : base.u.map.base.flat = none) (packed : base.scope.hints.packed = none)
+    (flat : LevelMapBaseOK base)
     (hi : DiagnosticImportOK names src base i)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.Importer.expr i root
@@ -422,14 +471,14 @@ private theorem importExpression_frame
   obtain ⟨ret, _⟩ := body_lift_ok run
   obtain ⟨_, _, ret⟩ := bind_eq_ok ret
   cases Result.ok_injective ret
-  exact importExpressionLoop_frame srcOK srcNames flat packed hi legal loop
+  exact importExpressionLoop_frame srcOK srcNames flat hi legal loop
 
 private theorem importLocal_frame
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {src base : term.Terms}
     {o : Option InputId} {q rest : Cursor pureSignature}
     {i out : error.Importer} {decl decl' : error.LocalDeclaration}
     (srcOK : TermsPhysOK src) (srcNames : TermNamesIn src names)
-    (flat : base.u.map.base.flat = none) (packed : base.scope.hints.packed = none)
+    (flat : LevelMapBaseOK base)
     (hi : DiagnosticImportOK names src base i)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.LocalDeclaration.import_exprs decl i
@@ -438,7 +487,7 @@ private theorem importLocal_frame
   dsimp only at run
   rw [Twin.Body.Kernel.error.LocalDeclaration.import_exprs.eq_body] at run
   obtain ⟨⟨ty, typed⟩, mid, tyRun, run⟩ := body_bind_ok run
-  have typedOK := importExpression_frame srcOK srcNames flat packed hi legal tyRun
+  have typedOK := importExpression_frame srcOK srcNames flat hi legal tyRun
   obtain ⟨pref, cut⟩ := body_prefix _ _ tyRun
   have legal := allReplies_suffix (cut ▸ legal)
   obtain ⟨⟨valued, value⟩, mid', valRun, run⟩ := body_bind_ok run
@@ -457,7 +506,7 @@ private theorem importLocal_frame
       obtain ⟨done, rfl⟩ := body_lift_ok valRun
       cases Result.ok_injective done
       obtain ⟨pref, cut⟩ := body_prefix _ _ expr
-      exact ⟨importExpression_frame srcOK srcNames flat packed typedOK legal expr,
+      exact ⟨importExpression_frame srcOK srcNames flat typedOK legal expr,
         allReplies_suffix (cut ▸ legal)⟩
   generalize h : decl.binder = binder at run
   cases binder with
@@ -471,7 +520,7 @@ private theorem importLocal_frame
     obtain ⟨⟨_, _⟩, _, expr, run⟩ := body_bind_ok run
     obtain ⟨done, _⟩ := body_lift_ok run
     cases Result.ok_injective done
-    exact importExpression_frame srcOK srcNames flat packed valueOK.1 valueOK.2 expr
+    exact importExpression_frame srcOK srcNames flat valueOK.1 valueOK.2 expr
 
 private theorem importLocals_frame
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {src base : term.Terms}
@@ -479,7 +528,7 @@ private theorem importLocals_frame
     {i out : error.Importer} {locals locals' : alloc.vec.Vec error.LocalDeclaration}
     {iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration}
     (srcOK : TermsPhysOK src) (srcNames : TermNamesIn src names)
-    (flat : base.u.map.base.flat = none) (packed : base.scope.hints.packed = none)
+    (flat : LevelMapBaseOK base)
     (hi : DiagnosticImportOK names src base i)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.LocalContext.import_exprs_loop0 iter i locals
@@ -505,7 +554,7 @@ private theorem importLocals_frame
     exact frame
   | some decl =>
     obtain ⟨⟨_, imp'⟩, mid, localRun, run⟩ := bind_body_ok run
-    have post := importLocal_frame srcOK srcNames flat packed frame legal localRun
+    have post := importLocal_frame srcOK srcNames flat frame legal localRun
     obtain ⟨pref, cut⟩ := body_prefix _ _ localRun
     obtain ⟨next, _, run⟩ := bind_lift_ok run
     exact ih () (iter, imp', next) mid result tail (MBody.evalWith_call_ok run)
@@ -516,7 +565,7 @@ private theorem importLocalContext_frame
     {o : Option InputId} {q rest : Cursor pureSignature}
     {i out : error.Importer} {ctx ctx' : error.LocalContext}
     (srcOK : TermsPhysOK src) (srcNames : TermNamesIn src names)
-    (flat : base.u.map.base.flat = none) (packed : base.scope.hints.packed = none)
+    (flat : LevelMapBaseOK base)
     (hi : DiagnosticImportOK names src base i)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.LocalContext.import_exprs ctx i
@@ -526,19 +575,19 @@ private theorem importLocalContext_frame
   rw [Twin.Body.Kernel.error.LocalContext.import_exprs.eq_body] at run
   obtain ⟨_, _, run⟩ := body_bind_lift_ok run
   obtain ⟨⟨_, _⟩, _, locals, run⟩ := body_bind_ok run
-  have hi := importLocals_frame srcOK srcNames flat packed hi legal locals
+  have hi := importLocals_frame srcOK srcNames flat hi legal locals
   obtain ⟨pref, cut⟩ := body_prefix _ _ locals
   have legal := allReplies_suffix (cut ▸ legal)
   obtain ⟨_, _, run⟩ := body_bind_lift_ok run
   obtain ⟨⟨_, _⟩, _, bound, run⟩ := body_bind_ok run
   obtain ⟨done, _⟩ := body_lift_ok run
   cases Result.ok_injective done
-  exact importLocals_frame srcOK srcNames flat packed hi legal bound
+  exact importLocals_frame srcOK srcNames flat hi legal bound
 
 set_option hygiene false in
 local macro "import_diagnostic_child" transfer:term : tactic => `(tactic| (
   obtain ⟨⟨_, _⟩, _, subrun, run⟩ := body_bind_ok run
-  have frame := $transfer srcOK srcNames flat packed frame legal subrun
+  have frame := $transfer srcOK srcNames flat frame legal subrun
   obtain ⟨pref, cut⟩ := body_prefix _ _ subrun
   have legal := allReplies_suffix (cut ▸ legal)))
 
@@ -547,7 +596,7 @@ private theorem importException_frame
     {o : Option InputId} {q rest : Cursor pureSignature}
     {i out : error.Importer} {err err' : error.KernelException}
     (srcOK : TermsPhysOK src) (srcNames : TermNamesIn src names)
-    (flat : base.u.map.base.flat = none) (packed : base.scope.hints.packed = none)
+    (flat : LevelMapBaseOK base)
     (frame : DiagnosticImportOK names src base i)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.KernelException.import_exprs err i
@@ -569,7 +618,7 @@ private theorem importProvisionals_frame
     {o : Option InputId} {q rest : Cursor pureSignature}
     {i out : error.Importer} {decls decls' : alloc.vec.Vec declaration.Signature} {idx : Usize}
     (srcOK : TermsPhysOK src) (srcNames : TermNamesIn src names)
-    (flat : base.u.map.base.flat = none) (packed : base.scope.hints.packed = none)
+    (flat : LevelMapBaseOK base)
     (hi : DiagnosticImportOK names src base i)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.ErrorDiagnostic.import_loop decls i idx
@@ -590,7 +639,7 @@ private theorem importProvisionals_frame
   · replace run := (evalWith_dite_pos inRange).symm.trans run
     obtain ⟨_, _, run⟩ := bind_lift_ok run
     obtain ⟨⟨_, imp'⟩, mid, expr, run⟩ := bind_body_ok run
-    have frame := importExpression_frame srcOK srcNames flat packed frame legal expr
+    have frame := importExpression_frame srcOK srcNames flat frame legal expr
     obtain ⟨pref, cut⟩ := body_prefix _ _ expr
     obtain ⟨_, _, run⟩ := bind_lift_ok run
     obtain ⟨_, _, run⟩ := bind_lift_ok run
@@ -601,17 +650,17 @@ private theorem importProvisionals_frame
     exact frame
 
 /-- Importing a diagnostic preserves the caller’s term-store frame and backing. -/
-theorem error_import_phys_frameP
+theorem error_import_terms_frameP
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {base out : term.Terms}
     {o : Option InputId} {q rest : Cursor pureSignature}
     {err err' : error_ast.Error error.Diagnostic}
     (baseOK : TermsPhysOK base) (baseNames : TermNamesIn base names)
-    (flat : base.u.map.base.flat = none) (packed : base.scope.hints.packed = none)
+    (flat : LevelMapBaseOK base)
     (errOK : ErrorPhysOK err names)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let b := Twin.Body.Kernel.error.ErrorDiagnostic.import err base
       b.eval b.entry q = .ok ((err', out), rest)) :
-    TermsPhysOK out ∧ TermNamesIn out names ∧ TermsPrefix base out ∧ TermsBackingKept base out := by
+    TermsPhysOK out ∧ TermNamesIn out names ∧ TermsPrefix base out ∧ DiagnosticTermsFrame base out := by
   dsimp only at run
   rw [Twin.Body.Kernel.error.ErrorDiagnostic.import.eq_body] at run
   obtain ⟨⟨d, back⟩, dEq, run⟩ := body_bind_lift_ok run
@@ -624,7 +673,7 @@ theorem error_import_phys_frameP
     dsimp only at run
     obtain ⟨done, _⟩ := body_lift_ok run
     cases (Prod.mk.inj (Result.ok_injective done)).2
-    exact ⟨baseOK, baseNames, Layered.Check.TermsPrefix.refl _, by simp [TermsBackingKept]⟩
+    exact ⟨baseOK, baseNames, Layered.Check.TermsPrefix.refl _, .refl _⟩
   | some st =>
     dsimp only at run
     obtain ⟨srcOK, srcNames⟩ := errOK st (storage.symm.trans h)
@@ -641,14 +690,35 @@ theorem error_import_phys_frameP
     obtain ⟨⟨_, imp⟩, _, importErr, run⟩ := body_bind_ok run
     have frame : DiagnosticImportOK names st.terms base
         { source := st.terms, target := base, exprs := exprs, levels := levels } :=
-      ⟨⟨rfl, baseOK, baseNames, Layered.Check.TermsPrefix.refl _⟩, by simp [TermsBackingKept]⟩
-    have frame := importException_frame srcOK srcNames flat packed frame legal importErr
+      ⟨⟨rfl, baseOK, baseNames, Layered.Check.TermsPrefix.refl _⟩, .refl _⟩
+    have frame := importException_frame srcOK srcNames flat frame legal importErr
     obtain ⟨pref, cut⟩ := body_prefix _ _ importErr
     have legal := allReplies_suffix (cut ▸ legal)
     obtain ⟨_, _, run⟩ := body_bind_lift_ok run
     obtain ⟨⟨_, imp'⟩, _, prov, run⟩ := body_bind_ok run
-    have frame := importProvisionals_frame srcOK srcNames flat packed frame legal prov
+    have frame := importProvisionals_frame srcOK srcNames flat frame legal prov
     obtain ⟨done, _⟩ := body_lift_ok run
     cases (Prod.mk.inj (Result.ok_injective done)).2
     exact ⟨frame.1.target, frame.1.targetNames, frame.1.grows, frame.2⟩
+/-- Importing a diagnostic preserves the caller’s physical frame and backing. -/
+set_option linter.unusedVariables false in
+theorem error_import_phys_frameP
+    {names : verified_arena.Arena (alloc.sync.Arc Str)} {base out : term.Terms}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    {err err' : error_ast.Error error.Diagnostic}
+    (baseOK : TermsPhysOK base) (baseNames : TermNamesIn base names)
+    (flat : base.u.map.base.flat = none) (packed : base.scope.hints.packed = none)
+    (errOK : ErrorPhysOK err names)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.error.ErrorDiagnostic.import err base
+      b.eval b.entry q = .ok ((err', out), rest)) :
+    TermsPhysOK out ∧ TermNamesIn out names ∧ TermsPrefix base out ∧ TermsBackingKept base out := by
+  have baseMap : LevelMapBaseOK base := by
+    intro fm h
+    rw [flat] at h
+    cases h
+  obtain ⟨phys, names, pre, frame⟩ :=
+    error_import_terms_frameP baseOK baseNames baseMap errOK legal run
+  exact ⟨phys, names, pre, frame.backing⟩
+
 end Layered.Stateful
