@@ -166,8 +166,8 @@ theorem SPCapture.of_sp {a b : parse.Input} (h : SPOnly a b) : SPCapture a b := 
   exact ⟨sp, b.context, b.generations, rfl⟩
 
 theorem SPCapture.of_refresh {a b : parse.Input} {force : Bool}
-    (h : parse.views.Input.refresh_context b force = Result.ok a) : SPCapture a b := by
-  sorry
+    (h : parse.views.Input.refresh_context b force = Result.ok a) : SPCapture a b :=
+  ⟨_, _, _, (refresh_context_progress h).1⟩
 
 theorem string_literal_support_sp {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
