@@ -1687,7 +1687,8 @@ open Layered.Terms Layered.Check.ModuleCodec
 
 private theorem RepPacked.store_congr {s s' : parse.Input} {rows : U32 → Option env.Decl}
     (prior : RepPacked s rows) (env : s'.env = s.env) (terms : s'.t = s.t)
-    (owners : s'.views.owners = s.views.owners) : RepPacked s' rows := by
+    (owners : s'.views.owners = s.views.owners) (deps : s'.dependencies = s.dependencies) :
+    RepPacked s' rows := by
   obtain ⟨img, paired, base⟩ := prior.baseCoherence
   have grow : ArenasExtend s s' := by
     simpa only [ArenasExtend, env, terms] using ArenasExtend.refl s
@@ -1723,6 +1724,7 @@ private theorem RepPacked.store_congr {s s' : parse.Input} {rows : U32 → Optio
     hintsOK := by simpa only [terms, env] using prior.hintsOK
     hintChains := by simpa only [terms] using prior.hintChains
     hintBasesUnpacked := by simpa only [terms] using prior.hintBasesUnpacked
+    depsTail := deps.symm ▸ prior.depsTail
   }
   exact ⟨by rw [terms]; exact prior.bounded.packed, by rw [terms]; exact prior.bounded.extra,
     by rw [terms]; exact prior.bounded.levelArgs, by rw [terms]; exact prior.bounded.wideMasks,
@@ -2063,7 +2065,7 @@ private theorem recordNamePlacement {s out : parse.Input} {rows : U32 → Option
   have envEq : out.env = s.env := congrArg (·.env) shape
   have termsEq : out.t = s.t := congrArg (·.t) shape
   have ownersEq : out.views.owners = s.views.owners := congrArg (·.views.owners) shape
-  have packed := prior.store_congr envEq termsEq ownersEq
+  have packed := prior.store_congr envEq termsEq ownersEq (congrArg (·.dependencies) shape)
   have grow : ArenasExtend s out := by
     simpa only [ArenasExtend, envEq, termsEq] using (ArenasExtend.refl s)
   have localMapEq : out.views.«local» = localMap := congrArg (·.views.«local») shape
@@ -4999,7 +5001,8 @@ private theorem insertDeclPacked {s s' : parse.Input} {rows : U32 → Option env
     ownerMapOK := by simpa only [views] using prior.ownerMapOK
     hintsOK := by simpa only [terms, names] using prior.hintsOK
     hintChains := by simpa only [terms] using prior.hintChains
-    hintBasesUnpacked := by simpa only [terms] using prior.hintBasesUnpacked }⟩
+    hintBasesUnpacked := by simpa only [terms] using prior.hintBasesUnpacked
+    depsTail := (congrArg (·.dependencies) shape).symm ▸ prior.depsTail }⟩
   · exact ⟨by rw [terms]; exact prior.bounded.packed, by rw [terms]; exact prior.bounded.extra,
       by rw [terms]; exact prior.bounded.levelArgs, by rw [terms]; exact prior.bounded.wideMasks,
       by rw [terms]; exact prior.bounded.nats, by rw [terms]; exact prior.bounded.strs,
@@ -5281,7 +5284,7 @@ private theorem insertBlockRowsPacked {directory : parse.artifact.decls.Director
         by rw [unchanged.1]
       have grow : ArenasExtend input insertedInput := by
         simpa only [ArenasExtend, env, terms] using ArenasExtend.refl input
-      exact ⟨(by intro bad; cases bad), prior, terms, grow, before.store_congr env terms owners,
+      exact ⟨(by intro bad; cases bad), prior, terms, grow, before.store_congr env terms owners (congrArg (·.dependencies) unchanged.1),
         fun _ _ h => h, fun _ _ h => .inl h⟩
     | Ok admitted =>
       cases admitted
@@ -5364,10 +5367,11 @@ private structure RecheckedRows (input output : parse.Input)
 private theorem RecheckedRows.unchanged {input output : parse.Input} {before : U32 → Option env.Decl}
     {members : List (env.Decl × U32)} {status : BlockVerdict}
     (env : output.env = input.env) (terms : output.t = input.t)
-    (owners : output.views.owners = input.views.owners) (hp : RepPacked input before)
+    (owners : output.views.owners = input.views.owners) (deps : output.dependencies = input.dependencies)
+    (hp : RepPacked input before)
     (none : status = .Ok () → members = []) :
     RecheckedRows input output before members status := by
-  refine ⟨terms, by rw [env], ?_, ⟨before, hp.store_congr env terms owners,
+  refine ⟨terms, by rw [env], ?_, ⟨before, hp.store_congr env terms owners deps,
     fun _ _ h => h, fun _ _ h => .inl h, ?_⟩⟩
   · simpa only [ArenasExtend, env, terms] using ArenasExtend.refl input
   · intro success pair mem
@@ -5377,9 +5381,9 @@ private theorem RecheckedRows.unchanged {input output : parse.Input} {before : U
 private theorem RecheckedRows.refusedCore {input output : parse.Input}
     {before : U32 → Option env.Decl} {members : List (env.Decl × U32)}
     {err : error_ast.Error error.Diagnostic}
-    (hp : RepPacked input before) (frame : InputInstallCoreEq output input) :
+    (hp : RepPacked input before) (frame : RepFieldsEq input output) :
     RecheckedRows input output before members (.Err err) :=
-  .unchanged frame.2.1 frame.1 (congrArg (·.owners) frame.2.2.2.2.2.2.2.1)
+  .unchanged frame.env frame.t (congrArg (·.owners) frame.views) frame.dependencies
     hp (by intro bad; cases bad)
 
 private theorem RecheckedRows.input_congr {input middle output : parse.Input} {before : U32 → Option env.Decl}
@@ -5403,7 +5407,7 @@ private theorem insertRecheckedRows {names : alloc.vec.Vec U32} {scope : alloc.v
   obtain ⟨⟨item, rest⟩, nextAt, call⟩ := bind_eq_ok call
   rcases intoIter_next nextAt with ⟨rfl, empty⟩ | ⟨⟨row, value⟩, rfl, order⟩
   · cases Result.ok_injective call
-    exact .unchanged rfl rfl rfl hp (fun _ => empty)
+    exact .unchanged rfl rfl rfl rfl hp (fun _ => empty)
   · obtain ⟨⟨status, next⟩, inserted, call⟩ := bind_eq_ok call
     cases status with
     | Err err =>
@@ -5411,8 +5415,8 @@ private theorem insertRecheckedRows {names : alloc.vec.Vec U32} {scope : alloc.v
       have env := env_insert_err (insert_decl_env_err inserted)
       have unchanged := insert_decl_frame inserted
       exact ⟨(by intro bad; cases bad), .unchanged env
-        (congrArg (·.t) unchanged.1) (by rw [unchanged.1])
-        hp (by intro bad; cases bad)⟩
+        (congrArg (·.t) unchanged.1) (congrArg (·.views.owners) unchanged.1)
+        (congrArg (·.dependencies) unchanged.1) hp (by intro bad; cases bad)⟩
     | Ok admitted =>
       cases admitted
       simp only [lift, bind_ok] at call
@@ -5426,7 +5430,7 @@ private theorem insertRecheckedRows {names : alloc.vec.Vec U32} {scope : alloc.v
       have nextGrow : ArenasExtend input next := by
         simpa only [ArenasExtend, NamesPrefix, terms, nameArena, keys] using ArenasExtend.refl input
       have step := ih rest { next with count := next.count.wrapping_add 1#usize } result _
-        (put.store_congr rfl rfl rfl)
+        (put.store_congr rfl rfl rfl rfl)
         (fun pair mem => packedDeclOfUnchanged nameArena terms (rowOK _ (fromRest mem))) call
       have compose (out : parse.Input) (res : BlockVerdict)
           (rec : RecheckedRows
@@ -5513,17 +5517,22 @@ private theorem validateRecheckedRows
     | inl rejected =>
       simp only at call
       cases Result.ok_injective call
-      unwind checked using [check_uninterpreted_expr_install_core]
+      unwind checked
       all_goals try (cases Result.ok_injective checked)
       all_goals
         refine ⟨(by intro bad; cases bad), ?_⟩
         first
-        | exact .unchanged rfl rfl rfl hp (by intro bad; cases bad)
-        | (apply RecheckedRows.refusedCore hp
-           first | assumption | exact InputInstallCoreEq.trans ‹_› ‹_›)
-        | (have frame : InputInstallCoreEq _ input := InputInstallCoreEq.trans ‹_› ‹_›
-           exact .unchanged frame.2.1 ((validateDefinitionTerms defKind ‹_›).trans frame.1)
-             (congrArg (·.owners) frame.2.2.2.2.2.2.2.1) hp (by intro bad; cases bad))
+        | exact .unchanged rfl rfl rfl rfl hp (by intro bad; cases bad)
+        | (have first := check_uninterpreted_expr_repStep hp.keys.keys.tables (by assumption)
+           first
+           | exact RecheckedRows.refusedCore hp first.fields
+           | (have next := check_uninterpreted_expr_repStep
+                (by rw [first.fields.env]; exact hp.keys.keys.tables) (by assumption)
+              have frame := first.fields.trans next.fields
+              first
+              | exact RecheckedRows.refusedCore hp frame
+              | exact .unchanged frame.env ((validateDefinitionTerms defKind ‹_›).trans frame.t)
+                  (congrArg (·.owners) frame.views) frame.dependencies hp (by intro bad; cases bad)))
     | inr success =>
       cases success with
       | inr _ =>
@@ -5532,17 +5541,21 @@ private theorem validateRecheckedRows
       | inl state =>
         obtain ⟨next, nextDecls, nextNames, nextScope, nextIter⟩ := state
         have same : next.env = input.env ∧ next.views = input.views ∧ next.t = input.t ∧
+            next.dependencies = input.dependencies ∧
             nextDecls = defs ∧ nextNames = names ∧ nextScope = scope ∧ nextIter = rest := by
-          unwind checked using [check_uninterpreted_expr_install_core]
+          unwind checked
           all_goals try (cases Result.ok_injective checked)
-          have frame : InputInstallCoreEq _ input := InputInstallCoreEq.trans ‹_› ‹_›
-          exact ⟨frame.2.1, frame.2.2.2.2.2.2.2.1,
-            (validateDefinitionTerms defKind ‹_›).trans frame.1, rfl, rfl, rfl, rfl⟩
-        obtain ⟨env, views, terms, defsEq, namesEq, scopeEq, iterEq⟩ := same
+          have first := check_uninterpreted_expr_repStep hp.keys.keys.tables (by assumption)
+          have next := check_uninterpreted_expr_repStep
+            (by rw [first.fields.env]; exact hp.keys.keys.tables) (by assumption)
+          have frame := first.fields.trans next.fields
+          exact ⟨frame.env, frame.views, (validateDefinitionTerms defKind ‹_›).trans frame.t,
+            frame.dependencies, rfl, rfl, rfl, rfl⟩
+        obtain ⟨env, views, terms, deps, defsEq, namesEq, scopeEq, iterEq⟩ := same
         simp only [defsEq, namesEq, scopeEq, iterEq] at call
         have transported : ∀ (pair : Kernel.env.Decl × U32), pair ∈ defs.val → PackedDeclOK next pair.1 :=
           fun pair h => packedDeclOfUnchanged (congrArg (·.names) env) terms (wellFormed pair h)
-        have tail := ih next rest result before (hp.store_congr env terms (congrArg (·.owners) views))
+        have tail := ih next rest result before (hp.store_congr env terms (congrArg (·.owners) views) deps)
           transported restDefs call
         cases result with
         | inr out => exact tail.input_congr env terms
@@ -5561,7 +5574,7 @@ private theorem recheckRowsPacked {s s' : parse.Input} {rows : U32 → Option en
   split at call
   · obtain ⟨_, _, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
-    exact .unchanged rfl rfl rfl hp (by intro bad; cases bad)
+    exact .unchanged rfl rfl rfl rfl hp (by intro bad; cases bad)
   · iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨it, started, call⟩ := bind_eq_ok call
     obtain ⟨returned, validated, call⟩ := bind_eq_ok call
@@ -5839,7 +5852,7 @@ private theorem finishBlockPacked {br : parse.artifact.decls.BlockReader}
                   (core.slice.Slice.reverse (alloc.vec.Vec.deref_mut declarations).1)).val =
                   declarations.val.reverse := by
               simp [alloc.vec.Vec.deref_mut, alloc.vec.Vec.val, core.slice.Slice.reverse, Slice.from_val]
-            have physicalCount : RepPacked { checked with count } before := physical.store_congr rfl rfl rfl
+            have physicalCount : RepPacked { checked with count } before := physical.store_congr rfl rfl rfl rfl
             have installedRows := insertBlockRowsPacked _ { checked with count } 0#usize installed _ physicalCount
               (fun d mem => packedDeclOfUnchanged (a := checked) (b := { checked with count }) rfl rfl (rowOK d (by simpa only [order, List.mem_reverse] using mem))) registered
             cases installed with
@@ -7218,7 +7231,7 @@ private theorem ReplayTermLayout.of_growth {a b : term.Terms} (grow : TermArenaG
     (levelMap : ReplayLevelMapFrame a.u.map b.u.map) : ReplayTermLayout a b :=
   ⟨by simp only [replayArenaBases, grow.scope.packed.base, grow.scope.extra.base,
     grow.scope.level_args.base, grow.scope.wide_masks.base, grow.scope.nats.base,
-    grow.scope.strs.base, grow.scope.free_bounds.base, grow.levels.base], levelMap⟩
+    grow.scope.strs.base, grow.scope.freeBounds, grow.levels.base], levelMap⟩
 
 private theorem replayLevelMap {a : term.Terms} {node : level_ast.Univ} {out : U32 × term.Terms}
     (call : term.Terms.level a node = Result.ok out) : ReplayLevelMapFrame a.u.map out.2.u.map := by
@@ -7705,7 +7718,7 @@ private theorem replayQuotMkNamePacked {s : parse.Input} {ev : env.Environment} 
   cases hit with
   | some _ =>
     cases Result.ok_injective call
-    exact ⟨ArenasExtend.refl _, hp.store_congr rfl rfl rfl⟩
+    exact ⟨ArenasExtend.refl _, hp.store_congr rfl rfl rfl rfl⟩
   | none =>
     obtain ⟨bytes, asBytes, call⟩ := bind_eq_ok call
     simp only [core.str.Str.as_bytes] at asBytes
@@ -7787,7 +7800,7 @@ private theorem replayQuotientPacked {s s' : parse.Input} {rows : U32 → Option
                 rfl
               exact ⟨growth, packed, quotientMemberPackedBound packed (present ▸ memberAt)⟩
           · cases Result.ok_injective namedAt
-            exact ⟨ArenasExtend.refl _, hp.store_congr rfl rfl rfl,
+            exact ⟨ArenasExtend.refl _, hp.store_congr rfl rfl rfl rfl,
               hp.keys.keys.tables.1.some_lt hp.keys.keys.tables.2.2.2.2.1⟩
         clear * - call nameFrame hp wellFormed qBound primitive
         cases named with
@@ -9917,6 +9930,8 @@ private theorem replayMarks_store {s s' : parse.Input} {k : Model.KM} {g : RepGh
     copyOf := views ▸ prior.copyOf
     ownerUndo := by rw [views]; exact prior.ownerUndo
     repeatedWF := by rw [views]; exact prior.repeatedWF
+    parentsIdentitiesWF := by rw [views]; exact prior.parentsIdentitiesWF
+    natives := by rw [views]; exact prior.natives
     viewChain := by rw [views]; exact prior.viewChain
     chain := extendCheckpointChain prior.chain (fun _ frame => frame.trans grow.1)
     nameChain := extendCheckpointChain prior.nameChain (fun _ frame => ⟨frame.1.trans grow.2.1.1, frame.2.trans grow.2.1.2⟩)
@@ -10120,6 +10135,12 @@ private theorem replayMarks_names {s s' : parse.Input} {k : Model.KM} {g : RepGh
     copyOf := by simpa only [ViewMapJournaled, copyOf] using prior.copyOf
     ownerUndo := by rw [owners]; exact prior.ownerUndo
     repeatedWF := by rw [congrArg (·.views.repeated) preserve]; exact prior.repeatedWF
+    parentsIdentitiesWF := by
+      rw [congrArg (·.views.parents) preserve, congrArg (·.views.identities) preserve]
+      exact prior.parentsIdentitiesWF
+    natives := by
+      rw [congrArg (·.views.native_modules) preserve, congrArg (·.views.native_indices) preserve]
+      exact prior.natives
     viewChain := extendCheckpointChain prior.viewChain (fun _ savedPrefix => shape.viewPrefixes savedPrefix)
     chain := extendCheckpointChain prior.chain (fun _ frame => frame.trans grow.1)
     nameChain := extendCheckpointChain prior.nameChain (fun _ frame => ⟨frame.1.trans grow.2.1.1, frame.2.trans grow.2.1.2⟩)
@@ -10303,9 +10324,7 @@ private theorem replayRegistration_marks {s s' : parse.Input} {k : Model.KM} {g 
   obtain ⟨owners, ownerBase⟩ := ownerJournal _ prior.ownerUndo.1
   have savedPrefix (saved : parse.views.ModuleViews) (old : ViewPrefixes saved s.views) :
       ViewPrefixes saved views := by
-    have read : ViewArrayPrefix U32.Insts.Leap_kernelStoragePageRecord saved.repeated views.repeated :=
-      ⟨old.repeated.1.trans repeated.2.2.1, fun _ inBounds =>
-        (repeated.get_prefix (inBounds.trans_le old.repeated.1)).trans (old.repeated.2 _ inBounds)⟩
+    have read := old.repeated.trans repeated
     rw [viewShape] at read ⊢
     exact ⟨old.lengths, old.closures, old.names, old.parents, old.identities,
       read, old.blocks, old.active⟩
@@ -10323,6 +10342,13 @@ private theorem replayRegistration_marks {s s' : parse.Input} {k : Model.KM} {g 
       ownerUndo := ⟨owners, fun m mem => ownerBase.trans (prior.ownerUndo.2.1 m mem),
         fun closed => (active closed).elim⟩
       repeatedWF := repeated.2.1
+      parentsIdentitiesWF := by
+        change BaseLenWF views.parents ∧ BaseLenWF views.identities
+        rw [viewShape]
+        exact prior.parentsIdentitiesWF
+      natives := by
+        rw [congrArg (·.native_modules) viewShape, congrArg (·.native_indices) viewShape]
+        exact prior.natives
       viewChain := chain }
     · change ViewMapJournaled (·.modules) views g.marks
       have same := congrArg (·.modules) viewShape
@@ -10378,6 +10404,8 @@ private theorem replayMarks_fields {s s' : parse.Input} {k : Model.KM} {g : RepG
     copyOf := kept.views.symm ▸ prior.copyOf
     ownerUndo := by rw [kept.views]; exact prior.ownerUndo
     repeatedWF := by rw [kept.views]; exact prior.repeatedWF
+    parentsIdentitiesWF := by rw [kept.views]; exact prior.parentsIdentitiesWF
+    natives := by rw [kept.views]; exact prior.natives
     viewChain := by rw [kept.views]; exact prior.viewChain
     chain := by rw [kept.t]; exact prior.chain
     nameChain := by rw [kept.env]; exact prior.nameChain
@@ -10666,7 +10694,7 @@ private theorem replayInsertBlock {directory : parse.artifact.decls.Directory}
       have env := env_insert_err (insert_decl_env_err inserted)
       have grow : ArenasExtend input ins := by
         simpa only [ArenasExtend, env, terms] using ArenasExtend.refl input
-      have packed := before.store_congr env terms owners
+      have packed := before.store_congr env terms owners (congrArg (·.dependencies) unchanged)
       obtain ⟨tx, mn, ni, latter, check⟩ :=
         replayInsert_marks marks caches before packed grow (fun _ _ h => h) inserted
       exact ⟨grow, tx, mn, ni, prior, packed, { latter with model := { latter.model with } }, check⟩
@@ -10865,7 +10893,7 @@ private theorem finishBlockRollback {br : parse.artifact.decls.BlockReader}
                   (core.slice.Slice.reverse (alloc.vec.Vec.deref_mut declarations).1)).val =
                   declarations.val.reverse := by
               simp [alloc.vec.Vec.deref_mut, alloc.vec.Vec.val, core.slice.Slice.reverse, Slice.from_val]
-            have physicalCount : RepPacked { checked with count } rows := physical.store_congr rfl rfl rfl
+            have physicalCount : RepPacked { checked with count } rows := physical.store_congr rfl rfl rfl rfl
             have countFrame : RepFieldsEq checked { checked with count } := .of_count count
             have marked := replayMarks_fields (g := g) { checkedMarks with model := { checkedMarks.model with } } countFrame
             have cached := replayCaches_fields checkedCaches countFrame
