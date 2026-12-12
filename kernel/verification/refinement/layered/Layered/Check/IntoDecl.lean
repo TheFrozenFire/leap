@@ -13,18 +13,6 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-theorem intoIter_next {T : Type} {it it' : alloc.vec.into_iter.IntoIter T} {o : Option T}
-    (h : alloc.vec.into_iter.IteratorIntoIter.next it = Result.ok (o, it')) :
-    (o = none ∧ it.val = []) ∨ ∃ x, o = some x ∧ it.val = x :: it'.val := by
-  unfold alloc.vec.into_iter.IteratorIntoIter.next at h
-  split at h
-  · rename_i he
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact .inl ⟨rfl, he⟩
-  · rename_i hd tl he
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact .inr ⟨hd, rfl, he.trans (by simp [alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val])⟩
-
 theorem enumIntoIter_next {T : Type}
     {e e' : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter T)} {o : Option (Usize × T)}
     (h : core.iter.adapters.enumerate.IteratorEnumerate.next (core.iter.traits.iterator.IteratorVecIntoIter T) e =

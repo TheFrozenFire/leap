@@ -265,3 +265,12 @@ import Layered.Nbe.Physical.Knot
 Imports every soundness entrypoint and proof leaf under `Layered.*` so that `lake build Layered`
 builds the entire layered kernel verification library in one target.
 -/
+import Layered.Check.TermArenasEq
+import Layered.Check.VerifierLevelP
+import Layered.Check.VerifierInstP
+import Layered.Check.VerifierHoldsP
+import Layered.Check.VerifierOpPrimP
+import Layered.Check.VerifierOpMethodsP
+import Layered.Check.VerifierOpLoopsP
+import Layered.Check.VerifierOpFrameP
+import Layered.Check.HintUnpacked
