@@ -11338,26 +11338,6 @@ section
 
 open Layered.Nbe
 
-theorem full_infer_head_rows {W : Layered.Nbe.World} {Δ : Ctx} {σ : CEnv} {e : U32} {τ : CVal}
-    (proof : Derives W Δ (.infer .full σ e τ)) {n : U32} (occurrence : CTermNames W.node e n) :
-    ∃ d, W.decl n = some d ∧ (Δ.unsafe_ = false → d.Safe) := by
-  suffices general : ∀ {Δ f}, Derives W Δ f → ∀ σ e τ, f = .infer .full σ e τ →
-      ∀ n, CTermNames W.node e n → ∃ d, W.decl n = some d ∧ (Δ.unsafe_ = false → d.Safe) from
-    general proof σ e τ rfl n occurrence
-  intro Δ f checked
-  induction checked <;> intro σ e τ eq n occurrence <;> cases eq
-  all_goals first
-    | solve_by_elim
-    | (cases occurrence <;> simp_all)
-  case appFullLamClosed.refl.appL =>
-    rename_i sub
-    cases sub <;> simp_all
-  case inferProj.refl.projOwner =>
-    rename_i project _ _
-    cases project
-    rename_i safe present _ _ _ _ _
-    exact ⟨_, present, safe rfl⟩
-
 private theorem mentions_in_engine_world {en : nbe.Engine} {e n : U32}
     (h : MentionsName en.t e n) : CTermNames (engineWorld en).node e n := by
   induction h with
