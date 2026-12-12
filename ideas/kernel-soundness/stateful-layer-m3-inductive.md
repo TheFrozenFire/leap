@@ -274,6 +274,31 @@ The propagation is proved separately from the returned engine frame and from the
 
 **The Reply functions.** The outer chain `declareReply`, `declareInnerReply`, `declareClosure1Reply`, `declareAndThenReply`, `addTypedReply` and `checkBlockReply`, with its `deviceReply` pins (`declare_eq_deviceReply`, `declare_and_then_reply_cases`, `deviceReply_arcReplyOK` and the `*_eq_deviceReply` equations under them), remains in `L/Stateful/Inductive.lean` frozen, because the module declare (`L/Stateful/Module.lean`) consumes it. It has no producer on the generated route, and no theorem over it is kept as a producer for the run statements; it is deleted when the module declare uses the run forms. The inner helpers are not part of it: `saveDeclsReply`, `withSavedDeclsGenAuxReply`, `generateNestedReply` and `checkBlockWithStoreReply` are the continuation the split forms take, `save_decls_reply_of_twin` (`L/Stateful/SaveDeclsBorrow.lean`) relates the save to its twin, and `ContextWellFormed.of_cached` is a context lemma the stage invariant uses; these stay with the split forms.
 
+### 1.8 The checked block without the idle views
+
+`inductive::add_typed` writes none of `views`, `root`, `root_view`, `transaction` and `marks` (§1.6, last row). The checker proof is therefore stated once, over an input that says nothing about the views. The statements of §1.1 are its specialization at `ViewsIdle`. Milestone 6 applies the same statement under `RepM` (`L/Stateful/Module.lean`), whose active views and root cannot give the idle `Rep`. The inductive arm of `declare_repM_body_sim` then needs no second checker proof.
+
+**The input.** `BlockInputNeutral s k g` collects what the route reads:
+
+- `RepPacked s g.rows` (`L/Stateful/Module.lean`), `PartialShape s.env`, `EnvOK s.t s.env synthetic.Context.LIVE g.rows`, `DeclIdentityOK s k.entries g.rows` and `s.transaction_failed = false`.
+- `RepCaches s g`, which carries the entry physical facts, `LiteralAdmission`, `StringPackageOK`, `DeclsClosed` and the holders, and `RepJobs s k g`. Neither depends on the views.
+- The part of the marks the block reads: `s.env.decls_ledger.holders = []`, `s.env.saved_decls_undo = 0`, `EnvJournaled s.env (g.marks.reverse.map (·.e0))`, and `IndexIdle` on the names, levels and terms.
+- `ContextWellFormed s` and `SpellingNames s s.context.names`.
+- The backward row relation on the safe rows the checker reads. Under `Rep` this is the backward half of `RepRows`; under `RepM` it is `RepViews.effectiveBackward`, since the masked rows are unsafe axioms.
+- The literal-support premises of the stage interface (`strSafe`, `hNatC`, `hBoolC`, `hNatL`, `hStrL`).
+
+**Acceptance.** On `Ok`, `inductive_checked_block_runP` gives:
+
+- raw rows `raws` and model rows `rs` with `List.Forall₂ (DenotesRow out) raws rs` (the pairing of `block_flat_reference_post` and `register_checked_block`);
+- fresh names (`∀ d ∈ raws, g.rows d.name = none`), the new table `rows'` with `rows' h = some d ↔ g.rows h = some d ∨ (d ∈ raws ∧ d.name = h)`, the installed names in order, `Nodup`, and the primary type names;
+- `RowsOf`, `Checks` and, on a safe block, `RefsInCone`, as in §1.1;
+- `RepPacked out rows'`, `PartialShape out.env`, `EnvOK` at `out`, `RepCaches` and `RepJobs` at the extended ghost, `DeclIdentityOK`, `StringPackageOK out` and `ArenasExtend s out`;
+- the frame `out.views = s.views`, `out.root = s.root`, `out.root_view = s.root_view`, `out.transaction = s.transaction` and `out.marks = s.marks`.
+
+**Refusal.** On `Err`, cancellation included, it gives the failed core without the views: `IndFailCore` with `RepMarks.views` replaced by the same whole frame on `views`, `root`, `root_view`, `transaction` and `marks`. `IndFailCore` follows from it together with the entry's `RepMarks`. The saved-map frames of §1.5 already name no view field and stay as they are.
+
+**Specializations.** `inductive_add_typed_runP` and `declare_inductive_armP` follow from `inductive_checked_block_runP` once `Rep` is shown to give `BlockInputNeutral` and `ViewsIdle` is transported along the frame. Milestone 6 supplies `BlockInputNeutral` from `RepM` and `Model.KM.Inv` and restores its view and owner bookkeeping from the frame. `BlockFrontOut`, `BlockStageInv` and `block_stage_finish` are re-anchored on the neutral input; the S0–S7 stage statements and their open proofs do not move.
+
 ## 2. Inductive block simulation (`inductive.rs`)
 
 Kernel lines are at `fd7185ea7f`. *Read* in full for this section: `inductive.rs:205-272, 337-676, 677-1055, 1197-1475, 1488-1768, 2265-2288, 2366-2461, 2488-2516, 3570-3613, 3648-3898`; `check.rs:165-222, 243-262, 318-470`. The bodies of `group_order`, `check_zero_rank_inner`, `restore_recursors`, `add_auxiliary`, `check_occurrences`, `check_original_ctors` and of the recursor generator below `recursor_declarations` are cited by line range and described from [stateful-layer-m1c.md](stateful-layer-m1c.md) §2 and §2.1.
