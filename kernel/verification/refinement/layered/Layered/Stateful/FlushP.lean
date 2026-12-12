@@ -2231,9 +2231,10 @@ private theorem releasedBatch_rep {s₀ s out : parse.Input} {k : Model.K}
     change TermArenasEq out.t.scope s₀.t.scope
     rw [termsEq]
     exact active.2
-  have sameTermCells : termCell cleared.t.scope = termCell s₀.t.scope :=
-    sameTermArenas.cells_eq (by change StoreWF out.t.scope; rw [termsEq]; exact act.termsPhys.store.terms.store)
-      prePhys.core.terms.store.terms.store
+  have sameTermCells : termCell cleared.t.scope = termCell s₀.t.scope := by
+    change termCell out.t.scope = termCell s₀.t.scope
+    rw [termsEq]
+    exact active.2.cells_eq act.termsPhys.store.terms.store prePhys.core.terms.store.terms.store
   have levelValues : arenaVals cleared.t.u.levels = arenaVals s₀.t.u.levels := by
     change arenaVals out.t.u.levels = arenaVals s₀.t.u.levels
     rw [termsEq]
