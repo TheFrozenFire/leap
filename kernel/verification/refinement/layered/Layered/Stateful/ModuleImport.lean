@@ -901,10 +901,30 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       obtain ⟨dn, hdn⟩ := hdispOld
       exact h.anonNotCopied disp actual hrt hne ((hdn.mono grow).functional hden ▸ hdn)
     rootQuotEqTether := fun hr fam eqName hlog hown => by
-      obtain ⟨disp, key, hdisp, hkey, hvc, hrow, hvis⟩ := h.rootQuotEqTether (root.symm.trans hr) fam eqName hlog hown
-      refine ⟨disp, key, hdisp.mono grow, hkey.mono grow, ?_, hrow, by rw [views]; exact hvis⟩
+      obtain ⟨disp, key, dEq, hdisp, hkey, hvc, hrow, hnoAx, hnoOp, hvis, hco⟩ :=
+        h.rootQuotEqTether (root.symm.trans hr) fam eqName hlog hown
+      refine ⟨disp, key, dEq, hdisp.mono grow, hkey.mono grow, ?_, hrow, hnoAx, hnoOp,
+        by rw [views]; exact hvis, fun hne => by rw [views]; exact hco hne⟩
       unfold parse.views.Input.visible_constant at hvc ⊢
       rw [views]; exact hvc
+    eqMintedInstalledCopyOf := fun c disp hmi hdisp hrow => by
+      rw [views] at hmi ⊢
+      obtain ⟨_, _, _, nm, _, denOld, _⟩ := h.displayRouting.2.2.1 c disp hmi
+      exact h.eqMintedInstalledCopyOf c disp hmi ((denOld.mono grow).functional hdisp ▸ denOld) hrow
+    repeatedFlatOK := by rw [views]; exact h.repeatedFlatOK
+    copiesRepeated := by rw [views]; exact h.copiesRepeated
+    inactiveLocalEmpty := by rw [views]; exact h.inactiveLocalEmpty
+    rootEqCandidates := fun hr disp key hdisp hrow hrt => by
+      rw [views] at hrt ⊢
+      have hdispOld : DenotesName s disp `Eq := by
+        rcases hrt with rfl | hco
+        · obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hrow
+          obtain ⟨r, _, hdr⟩ := h.effectiveBackward key d hd
+          have hdn : DenotesName s key r.name := rowNames key d hd ▸ hdr.name
+          exact (hdn.mono grow).functional hdisp ▸ hdn
+        · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 key disp hco
+          exact (hdn.mono grow).functional hdisp ▸ hdn
+      exact h.rootEqCandidates (root.symm.trans hr) disp key hdispOld hrow hrt
     effectiveForward := ?_
     effectiveBackward := ?_
     maskedExact := ?_
