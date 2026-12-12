@@ -2768,37 +2768,64 @@ impl Meta {
         let (key_id, lower_bound) = if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&ctx.0) && ver == alias_ver {
             (kid, lo)
         } else {
-            let mut locals = FxHashMap::default();
+            let mut suffix_nodes: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::new();
+            let mut suffix_aliased: smallvec::SmallVec<[(u32, u32); 4]> = smallvec::SmallVec::new();
+            let mut first_aliased_idx: Option<usize> = None;
             let mut c = ctx;
-            while c.0 != 0 {
+            let (base_kid, base_lo) = loop {
+                if c.0 == 0 {
+                    break (0u32, u32::MAX);
+                }
+                if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&c.0) && ver == alias_ver {
+                    break (kid, lo);
+                }
                 let node = self.ctx_nodes[c.0 as usize];
                 let root = self.st.fvar_root(node.fvar);
                 if self.st.aliased_roots.contains_key(&root) {
-                    locals.entry(root).or_insert(node.fvar);
+                    if first_aliased_idx.is_none() {
+                        first_aliased_idx = Some(suffix_nodes.len());
+                    }
+                    suffix_aliased.push((root, node.fvar));
                 }
+                suffix_nodes.push(c.0);
                 c = node.prev;
-            }
-            if locals.is_empty() {
-                self.ctx_remap_ids.insert(ctx.0, (alias_ver, 0, u32::MAX));
-                return e;
-            }
-            let mut pairs: Vec<(u32, u32)> = locals.iter().map(|(&r, &f)| (r, f)).collect();
-            pairs.sort_unstable_by_key(|&(r, _)| r);
-            let lo = pairs
-                .iter()
-                .filter_map(|&(r, _)| self.st.aliased_roots.get(&r).copied())
-                .min()
-                .unwrap_or(u32::MAX);
-            let kid = if let Some(&existing) = self.ctx_remap_keys.get(&pairs) {
-                existing
-            } else {
-                let next_id = self.ctx_remap_locals.len() as u32 + 1;
-                self.ctx_remap_locals.push(locals);
-                self.ctx_remap_keys.insert(pairs, next_id);
-                next_id
             };
-            self.ctx_remap_ids.insert(ctx.0, (alias_ver, kid, lo));
-            (kid, lo)
+            if suffix_aliased.is_empty() {
+                for cid in suffix_nodes {
+                    self.ctx_remap_ids.insert(cid, (alias_ver, base_kid, base_lo));
+                }
+                (base_kid, base_lo)
+            } else {
+                let mut locals = if base_kid != 0 {
+                    self.ctx_remap_locals[(base_kid - 1) as usize].clone()
+                } else {
+                    FxHashMap::default()
+                };
+                for &(root, fvar) in suffix_aliased.iter().rev() {
+                    locals.insert(root, fvar);
+                }
+                let mut lo = base_lo;
+                for &(root, _) in &suffix_aliased {
+                    if let Some(&rlo) = self.st.aliased_roots.get(&root) {
+                        lo = lo.min(rlo);
+                    }
+                }
+                let mut pairs: Vec<(u32, u32)> = locals.iter().map(|(&r, &f)| (r, f)).collect();
+                pairs.sort_unstable_by_key(|&(r, _)| r);
+                let kid = if let Some(&existing) = self.ctx_remap_keys.get(&pairs) {
+                    existing
+                } else {
+                    let next_id = self.ctx_remap_locals.len() as u32 + 1;
+                    self.ctx_remap_locals.push(locals);
+                    self.ctx_remap_keys.insert(pairs, next_id);
+                    next_id
+                };
+                let cache_upto = first_aliased_idx.unwrap_or(0);
+                for &cid in &suffix_nodes[..=cache_upto] {
+                    self.ctx_remap_ids.insert(cid, (alias_ver, kid, lo));
+                }
+                (kid, lo)
+            }
         };
         if key_id == 0 || e.0 < lower_bound {
             return e;

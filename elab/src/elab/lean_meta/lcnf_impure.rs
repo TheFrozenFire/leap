@@ -871,21 +871,19 @@ impl<'a, 'e> ToImpureCtx<'a, 'e> {
                 let name = c.decl_name();
                 let args = c.args();
                 let ir_args = self.args_to_impure(args);
-                if let Some(sig_opt) =
-                    env::compiler::lookup_impure_sig_in_env(rt, self.env_obj.borrow(), name)?
+                if let Some(arity_opt) =
+                    env::compiler::lookup_impure_sig_arity_in_env(rt, self.env_obj.borrow(), name)?
                 {
-                    if let Some(sig) = sig_opt.borrow().get() {
-                        let nparams = sig.params().len();
+                    if let Some(nparams) = arity_opt {
                         return self.mk_application(rt, decl, name, nparams, ir_args, k);
                     }
                 } else {
                     return Err(ImpErr::Bail);
                 }
-                if let Some(mono_opt) =
-                    env::compiler::lookup_mono_decl_in_env(rt, self.env_obj.borrow(), name)?
+                if let Some(meta_opt) =
+                    env::compiler::lookup_decl_meta_in_env(rt, self.env_obj.borrow(), name, 1)?
                 {
-                    if let Some(mdecl) = mono_opt.borrow().get() {
-                        let nparams = mdecl.to_signature().params().len();
+                    if let Some((nparams, _, _)) = meta_opt {
                         return self.mk_application(rt, decl, name, nparams, ir_args, k);
                     }
                 } else {
@@ -1987,15 +1985,15 @@ impl<'a> ExplicitBoxingCtx<'a> {
     ) -> ImpR<Obj<Expr>> {
         match val.view() {
             LcnfLetValueView::Fap(f) => {
-                let Some(sig_opt) =
-                    env::compiler::lookup_impure_sig_in_env(rt, self.env_obj.borrow(), f.fn_())?
+                let Some(ty_opt) =
+                    env::compiler::lookup_impure_sig_type_in_env(rt, self.env_obj.borrow(), f.fn_())?
                 else {
                     return Err(ImpErr::Bail);
                 };
-                let Some(sig) = sig_opt.borrow().get() else {
+                let Some(ty) = ty_opt else {
                     return Err(ImpErr::Bail);
                 };
-                Ok(sig.type_().to_owned())
+                Ok(ty)
             }
             LcnfLetValueView::Pap(_) => Ok(self.consts.object(rt)?),
             LcnfLetValueView::Uproj(_) => Ok(self.consts.usize_(rt)?),

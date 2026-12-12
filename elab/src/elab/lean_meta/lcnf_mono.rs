@@ -660,17 +660,13 @@ impl<'e> ToMonoCtx<'e> {
                 triv_field,
             }
         } else {
-            let Some(mono_opt) = env::compiler::lookup_mono_decl_in_env(
+            let Some(ty_opt) = env::compiler::lookup_mono_decl_type_in_env(
                 rt,
                 self.env_obj.borrow(),
                 decl_name,
             )? else {
                 return Err(MonoErr::Bail);
             };
-            let ty_opt = mono_opt
-                .borrow()
-                .get()
-                .map(|d| d.to_signature().type_().to_owned());
             ConstMonoInfo::MonoFn(ty_opt)
         };
         self.const_cache.insert(native_name, entry.clone());
@@ -1804,13 +1800,13 @@ impl<'a> ExtractClosedCtx<'a> {
         if !const_ok {
             return Ok(false);
         }
-        let Some(mono_opt) =
-            env::compiler::lookup_mono_decl_in_env(rt, self.env_obj.borrow(), name)?
+        let Some(meta_opt) =
+            env::compiler::lookup_decl_meta_in_env(rt, self.env_obj.borrow(), name, 1)?
         else {
             return Err(MonoErr::Bail);
         };
-        if let Some(mono_decl) = mono_opt.borrow().get() {
-            if mono_decl.to_signature().params().is_empty() {
+        if let Some((arity, _, _)) = meta_opt {
+            if arity == 0 {
                 return Ok(false);
             }
         }

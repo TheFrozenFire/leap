@@ -532,6 +532,247 @@ pub(in crate::elab::lean_meta) fn lookup_impure_sig_raw_in_env<C: Core>(
     lookup_ext(rt, env, ext, name.erase(), true, false)
 }
 
+/// Read `params.len()` from `impureSigExt` without running a `Shape` walk over `LcnfSignature`.
+pub(in crate::elab::lean_meta) fn lookup_impure_sig_arity_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Option<usize>>> {
+    let Some(opt) = lookup_impure_sig_raw_in_env(rt, env, name)? else {
+        return Ok(None);
+    };
+    let opt_ref = opt.borrow();
+    if opt_ref.is_scalar() {
+        return Ok(Some(None));
+    }
+    Ok(Some(Some(opt_ref.field(0).field(3).array_size())))
+}
+
+/// Read only `params[i].borrow` flags from `impureSigExt` without running a `Shape` walk over `Expr`s.
+pub(in crate::elab::lean_meta) fn lookup_impure_sig_borrows_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Option<smallvec::SmallVec<[bool; 8]>>>> {
+    let Some(opt) = lookup_impure_sig_raw_in_env(rt, env, name)? else {
+        return Ok(None);
+    };
+    let opt_ref = opt.borrow();
+    if opt_ref.is_scalar() {
+        return Ok(Some(None));
+    }
+    let params = opt_ref.field(0).field(3);
+    let n = params.array_size();
+    let mut borrows = smallvec::SmallVec::with_capacity(n);
+    for i in 0..n {
+        borrows.push(params.array_get(i).scalar_field::<bool>(3, 0));
+    }
+    Ok(Some(Some(borrows)))
+}
+
+/// Read only `sig.type_` from `impureSigExt` without walking `params` `Expr`s.
+pub(in crate::elab::lean_meta) fn lookup_impure_sig_type_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Option<Obj<lean::Expr>>>> {
+    let Some(opt) = lookup_impure_sig_raw_in_env(rt, env, name)? else {
+        return Ok(None);
+    };
+    let opt_ref = opt.borrow();
+    if opt_ref.is_scalar() {
+        return Ok(Some(None));
+    }
+    let ty = opt_ref.field(0).field(2).to_owned().downcast().map_err(Trap)?;
+    Ok(Some(Some(ty)))
+}
+
+/// Read only `decl.to_signature().type_()` from `monoExt` without walking the `LcnfCode` body.
+pub(in crate::elab::lean_meta) fn lookup_mono_decl_type_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<Option<Obj<lean::Expr>>>> {
+    let ext = cached_ext(rt, |e| &mut e.mono_ext, "Lean.Compiler.LCNF.monoExt")?;
+    let Some(opt) = lookup_ext(rt, env, ext, name.erase(), false, false)? else {
+        return Ok(None);
+    };
+    let opt_ref = opt.borrow();
+    if opt_ref.is_scalar() {
+        return Ok(Some(None));
+    }
+    let ty = opt_ref.field(0).field(0).field(2).to_owned().downcast().map_err(Trap)?;
+    Ok(Some(Some(ty)))
+}
+
+/// Check whether `name` is present in `baseExt` (phase 0) or `monoExt` (phase 1) without `Shape` walk.
+pub(in crate::elab::lean_meta) fn lookup_decl_exists_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+    phase: u8,
+) -> R<Option<bool>> {
+    let ext = if phase == 0 {
+        cached_ext(rt, |e| &mut e.base_ext, "Lean.Compiler.LCNF.baseExt")?
+    } else {
+        cached_ext(rt, |e| &mut e.mono_ext, "Lean.Compiler.LCNF.monoExt")?
+    };
+    let Some(opt) = lookup_ext(rt, env, ext, name.erase(), false, false)? else {
+        return Ok(None);
+    };
+    Ok(Some(!opt.borrow().is_scalar()))
+}
+
+/// Check whether `name` has an entry in `specExtension` without running a `Shape` walk over `SpecEntry`.
+pub(in crate::elab::lean_meta) fn has_spec_entry_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<bool>> {
+    let ext = cached_ext(rt, |e| &mut e.spec_ext, "Lean.Compiler.LCNF.specExtension")?;
+    let Some(opt) = lookup_ext(rt, env, ext, name.erase(), true, true)? else {
+        return Ok(None);
+    };
+    Ok(Some(!opt.borrow().is_scalar()))
+}
+
+/// Raw `Code.sizeLe` on an untyped `LcnfCode` object (matching `lcnf::code_size_le`), avoiding `Shape` walk.
+fn code_size_le_raw(root: Ref<'_>, max: u64) -> bool {
+    let mut n: u64 = 0;
+    let mut stack: smallvec::SmallVec<[Ref<'_>; 16]> = smallvec::SmallVec::new();
+    let mut cur = root;
+    loop {
+        match cur.tag() {
+            // Let(decl, k), Oset(.., k), Uset(.., k), Sset(.., k), SetTag(.., k), Inc(.., k), Dec(.., k), Del(.., k)
+            0 => {
+                n += 1;
+                if n > max { return false; }
+                cur = cur.field(1);
+                continue;
+            }
+            // Fun(decl, k) | Jp(decl, k): `decl.value` is field 4 of LcnfFunDecl
+            1 | 2 => {
+                n += 1;
+                if n > max { return false; }
+                stack.push(cur.field(1));
+                cur = cur.field(0).field(4);
+                continue;
+            }
+            // Jmp(fv, args)
+            3 => {
+                n += 1;
+                if n > max { return false; }
+            }
+            // Cases(cases): `cases.alts` is field 3 of LcnfCases
+            4 => {
+                n += 1;
+                if n > max { return false; }
+                let alts = cur.field(0).field(3);
+                for i in 0..alts.array_size() {
+                    let alt = alts.array_get(i);
+                    let k = match alt.tag() {
+                        0 => alt.field(2), // Alt.alt(ctor, params, code)
+                        1 => alt.field(1), // Alt.ctorAlt(info, code)
+                        _ => alt.field(0), // Alt.default(code)
+                    };
+                    stack.push(k);
+                }
+            }
+            // Return | Unreach
+            5 | 6 => {}
+            // Impure Oset(3)/Uset(3)/Sset(5)/SetTag(2)/Inc(2)/Dec(3)/Del(1)
+            7 | 8 => {
+                n += 1;
+                if n > max { return false; }
+                cur = cur.field(3);
+                continue;
+            }
+            9 => {
+                n += 1;
+                if n > max { return false; }
+                cur = cur.field(5);
+                continue;
+            }
+            10 | 11 => {
+                n += 1;
+                if n > max { return false; }
+                cur = cur.field(2);
+                continue;
+            }
+            12 => {
+                n += 1;
+                if n > max { return false; }
+                cur = cur.field(3);
+                continue;
+            }
+            13 => {
+                n += 1;
+                if n > max { return false; }
+                cur = cur.field(1);
+                continue;
+            }
+            _ => return false,
+        }
+        let Some(next) = stack.pop() else { return true; };
+        cur = next;
+    }
+}
+
+/// Raw pre-filter for `inline_candidate`: returns `Ok(None)` if extension lookup cannot answer,
+/// `Ok(Some(None))` if the decl is missing, extern, or rejected as non-inlinable when `!must_inline`
+/// (avoiding a full `LcnfDecl` `Shape` walk on large non-inlinable callees), or `Ok(Some(Some(decl)))`.
+pub(in crate::elab::lean_meta) fn lookup_decl_for_inline_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+    phase: u8,
+    small_threshold: u64,
+    must_inline: bool,
+) -> R<Option<Option<Obj<lean::LcnfDecl>>>> {
+    let ext = if phase == 0 {
+        cached_ext(rt, |e| &mut e.base_ext, "Lean.Compiler.LCNF.baseExt")?
+    } else {
+        cached_ext(rt, |e| &mut e.mono_ext, "Lean.Compiler.LCNF.monoExt")?
+    };
+    let Some(opt) = lookup_ext(rt, env, ext, name.erase(), false, false)? else {
+        return Ok(None);
+    };
+    let opt_ref = opt.borrow();
+    if opt_ref.is_scalar() {
+        return Ok(Some(None));
+    }
+    let decl = opt_ref.field(0);
+    let val = decl.field(1);
+    if val.is_scalar() || val.tag() != 0 {
+        return Ok(Some(None));
+    }
+    let inline_attr = decl.field(2);
+    let attr_tag = if inline_attr.is_scalar() {
+        None
+    } else if inline_attr.field(0).is_scalar() {
+        Some(inline_attr.field(0).unbox())
+    } else {
+        None
+    };
+    let is_if_reduce = attr_tag == Some(3);
+    let recursive = decl.scalar_field::<bool>(3, 0);
+    if !is_if_reduce && recursive {
+        return Ok(Some(None));
+    }
+    if !must_inline {
+        let attr_or_small = match attr_tag {
+            Some(0 | 3 | 4) => true,
+            Some(1) => false,
+            _ => code_size_le_raw(val.field(0), small_threshold),
+        };
+        if !attr_or_small {
+            return Ok(Some(None));
+        }
+    }
+    let typed = decl.to_owned().downcast::<lean::LcnfDecl>().map_err(Trap)?;
+    Ok(Some(Some(typed)))
+}
+
 pub(in crate::elab::lean_meta) fn lookup_ir_decl_in_env<C: Core>(
     rt: &mut Rt<H<C>>,
     env: Ref<'_>,

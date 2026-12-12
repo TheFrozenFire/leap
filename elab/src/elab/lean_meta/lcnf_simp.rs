@@ -101,6 +101,28 @@ impl<V> FVarMap<V> {
         }
     }
 
+    #[inline]
+    fn erase_overlay(&mut self, k: Ref<'_, FVarId>)
+    where
+        V: OverlayErase,
+    {
+        let h = lean_rt::name::hash(k);
+        match self.table.find_entry(h, |e| {
+            e.0 == h && (e.1.borrow().same(k) || lean_rt::name::eq(e.1.borrow(), k))
+        }) {
+            Ok(mut occ) => {
+                if occ.get().2.is_fresh() {
+                    occ.remove();
+                } else {
+                    occ.get_mut().2 = V::erased();
+                }
+            }
+            Err(_) => {
+                self.table.insert_unique(h, (h, k.to_owned(), V::erased()), |e| e.0);
+            }
+        }
+    }
+
     pub(super) fn drain(&mut self) -> impl Iterator<Item = (Obj<FVarId>, V)> + '_ {
         self.table.drain().map(|(_, k, v)| (k, v))
     }
@@ -147,10 +169,26 @@ impl FVarSet {
 // Write-back overlay for CompilerM.State.lctx, nextIdx, and Core.State.ngen
 // ---------------------------------------------------------------------------
 
+trait OverlayErase: Sized {
+    fn is_fresh(&self) -> bool;
+    fn erased() -> Self;
+}
+
 enum OverlayEntry<T> {
     Fresh(Obj<T>),
     Updated(Obj<T>),
     Erased,
+}
+
+impl<T> OverlayErase for OverlayEntry<T> {
+    #[inline(always)]
+    fn is_fresh(&self) -> bool {
+        matches!(self, OverlayEntry::Fresh(_))
+    }
+    #[inline(always)]
+    fn erased() -> Self {
+        OverlayEntry::Erased
+    }
 }
 
 fn assoc_upsert_fvar<V>(
@@ -597,41 +635,93 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
 
     #[inline]
     pub(super) fn find_param(&self, fv: Ref<'_, FVarId>) -> Option<Ref<'_, LcnfParam>> {
-        if let Some(e) = self.params.get(fv) {
+        if !self.params.is_empty()
+            && let Some(e) = self.params.get(fv)
+        {
             return match e {
                 OverlayEntry::Fresh(p) | OverlayEntry::Updated(p) => Some(p.borrow()),
                 OverlayEntry::Erased => None,
             };
         }
         let lctx = self.base();
-        fvar_hashmap_find(if IMPURE { lctx.params_impure() } else { lctx.params_pure() }, fv)
+        let map = if IMPURE { lctx.params_impure() } else { lctx.params_pure() };
+        if map.size().small() == Some(0) {
+            return None;
+        }
+        fvar_hashmap_find(map, fv)
     }
 
     #[inline]
     pub(super) fn find_let(&self, fv: Ref<'_, FVarId>) -> Option<Ref<'_, LcnfLetDecl>> {
-        if let Some(e) = self.lets.get(fv) {
+        if !self.lets.is_empty()
+            && let Some(e) = self.lets.get(fv)
+        {
             return match e {
                 OverlayEntry::Fresh(d) | OverlayEntry::Updated(d) => Some(d.borrow()),
                 OverlayEntry::Erased => None,
             };
         }
         let lctx = self.base();
-        fvar_hashmap_find(if IMPURE { lctx.let_decls_impure() } else { lctx.let_decls_pure() }, fv)
+        let map = if IMPURE { lctx.let_decls_impure() } else { lctx.let_decls_pure() };
+        if map.size().small() == Some(0) {
+            return None;
+        }
+        fvar_hashmap_find(map, fv)
     }
 
     #[inline]
     pub(super) fn find_fun(&self, fv: Ref<'_, FVarId>) -> Option<Ref<'_, LcnfFunDecl>> {
-        if let Some(e) = self.funs.get(fv) {
+        if !self.funs.is_empty()
+            && let Some(e) = self.funs.get(fv)
+        {
             return match e {
                 OverlayEntry::Fresh(d) | OverlayEntry::Updated(d) => Some(d.borrow()),
                 OverlayEntry::Erased => None,
             };
         }
         let lctx = self.base();
-        fvar_hashmap_find(if IMPURE { lctx.fun_decls_impure() } else { lctx.fun_decls_pure() }, fv)
+        let map = if IMPURE { lctx.fun_decls_impure() } else { lctx.fun_decls_pure() };
+        if map.size().small() == Some(0) {
+            return None;
+        }
+        fvar_hashmap_find(map, fv)
+    }
+
+    #[inline]
+    fn has_any_fun(&self) -> bool {
+        if !self.funs.is_empty() {
+            return true;
+        }
+        let lctx = self.base();
+        let map = if IMPURE { lctx.fun_decls_impure() } else { lctx.fun_decls_pure() };
+        map.size().small() != Some(0)
+    }
+
+    #[inline]
+    fn find_fun_decl_prime_id<'s>(&'s self, mut fv: Ref<'s, FVarId>) -> Option<Ref<'s, FVarId>> {
+        if !self.has_any_fun() {
+            return None;
+        }
+        loop {
+            if let Some(fd) = self.find_fun(fv) {
+                return Some(fd.fvar_id());
+            }
+            if let Some(ld) = self.find_let(fv) {
+                if let LcnfLetValueView::Fvar(f) = ld.value().view()
+                    && f.args().len() == 0
+                {
+                    fv = f.fvar_id();
+                    continue;
+                }
+            }
+            return None;
+        }
     }
 
     fn find_fun_decl_prime<'s>(&'s self, mut fv: Ref<'s, FVarId>) -> Option<Obj<LcnfFunDecl>> {
+        if !self.has_any_fun() {
+            return None;
+        }
         loop {
             if let Some(fd) = self.find_fun(fv) {
                 return Some(fd.to_owned());
@@ -735,29 +825,17 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
 
     #[inline]
     pub(super) fn erase_param_id(&mut self, fv: Ref<'_, FVarId>) {
-        if let Some(OverlayEntry::Fresh(_)) = self.params.get(fv) {
-            self.params.remove(fv);
-            return;
-        }
-        self.params.insert(fv.to_owned(), OverlayEntry::Erased);
+        self.params.erase_overlay(fv);
     }
 
     #[inline]
     pub(super) fn erase_let_id(&mut self, fv: Ref<'_, FVarId>) {
-        if let Some(OverlayEntry::Fresh(_)) = self.lets.get(fv) {
-            self.lets.remove(fv);
-            return;
-        }
-        self.lets.insert(fv.to_owned(), OverlayEntry::Erased);
+        self.lets.erase_overlay(fv);
     }
 
     #[inline]
     fn erase_fun_id(&mut self, fv: Ref<'_, FVarId>) {
-        if let Some(OverlayEntry::Fresh(_)) = self.funs.get(fv) {
-            self.funs.remove(fv);
-            return;
-        }
-        self.funs.insert(fv.to_owned(), OverlayEntry::Erased);
+        self.funs.erase_overlay(fv);
     }
 
     fn erase_params(&mut self, ps: Ref<'_, Array<LcnfParam>>) {
@@ -1718,10 +1796,11 @@ impl<'a> SimpRunner<'a> {
         }
     }
 
+    #[inline]
     fn add_arg_occ(&mut self, arg: Ref<'_, LcnfArg>) {
         if let LcnfArgView::Fvar(f) = arg.view() {
-            if let Some(fd) = self.overlay.find_fun_decl_prime(f.fvar_id()) {
-                self.add_fun_ho_occ(fd.borrow().fvar_id());
+            if let Some(fv) = self.overlay.find_fun_decl_prime_id(f.fvar_id()).map(|x| x.to_owned()) {
+                self.add_fun_ho_occ(fv.borrow());
             }
         }
     }
@@ -1739,8 +1818,8 @@ impl<'a> SimpRunner<'a> {
                             }
                         }
                         LcnfLetValueView::Fvar(x) => {
-                            if let Some(fd) = self.overlay.find_fun_decl_prime(x.fvar_id()) {
-                                self.add_fun_occ(fd.borrow().fvar_id());
+                            if let Some(fv) = self.overlay.find_fun_decl_prime_id(x.fvar_id()).map(|y| y.to_owned()) {
+                                self.add_fun_occ(fv.borrow());
                                 for a in x.args().iter() {
                                     self.add_arg_occ(a);
                                 }
@@ -2040,23 +2119,68 @@ impl<'a> SimpRunner<'a> {
         }
     }
 
+    fn norm_arg_if_changed<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, arg: Ref<'_, LcnfArg>) -> R<Option<Obj<LcnfArg>>> {
+        match arg.view() {
+            LcnfArgView::Erased => Ok(None),
+            LcnfArgView::Fvar(f) => {
+                let Some(first) = self.subst.get(f.fvar_id()) else {
+                    return Ok(None);
+                };
+                if first.borrow().same(arg) {
+                    return Ok(None);
+                }
+                let mut cur = first.clone();
+                loop {
+                    let next = match cur.borrow().view() {
+                        LcnfArgView::Fvar(ff) => self.subst.get(ff.fvar_id()).cloned(),
+                        _ => return Ok(Some(cur)),
+                    };
+                    match next {
+                        None => return Ok(Some(cur)),
+                        Some(n) => {
+                            if n.borrow().same(cur.borrow()) {
+                                return Ok(Some(cur));
+                            }
+                            cur = n;
+                        }
+                    }
+                }
+            }
+            LcnfArgView::Type(t) => {
+                let ne = self.norm_expr(rt, t.expr())?;
+                if ne.borrow().same(t.expr()) {
+                    Ok(None)
+                } else {
+                    Ok(Some(Obj::<LcnfArg>::type_(ne)))
+                }
+            }
+        }
+    }
+
     fn norm_args<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, args: Ref<'_, Array<LcnfArg>>) -> R<Obj<Array<LcnfArg>>> {
-        if self.subst.is_empty() || args.len() == 0 {
+        let len = args.len();
+        if self.subst.is_empty() || len == 0 {
             return Ok(args.to_owned());
         }
-        let mut out: SmallVec<[Obj<LcnfArg>; 8]> = SmallVec::with_capacity(args.len());
-        let mut changed = false;
-        for a in args.iter() {
-            let na = self.norm_arg(rt, a)?;
-            if !na.borrow().same(a) {
-                changed = true;
+        let mut out: Option<SmallVec<[Obj<LcnfArg>; 8]>> = None;
+        for i in 0..len {
+            let a = args.get(i).unwrap();
+            if let Some(na) = self.norm_arg_if_changed(rt, a)? {
+                let vec = out.get_or_insert_with(|| {
+                    let mut v = SmallVec::with_capacity(len);
+                    for j in 0..i {
+                        v.push(args.get(j).unwrap().to_owned());
+                    }
+                    v
+                });
+                vec.push(na);
+            } else if let Some(vec) = out.as_mut() {
+                vec.push(a.to_owned());
             }
-            out.push(na);
         }
-        if !changed {
-            Ok(args.to_owned())
-        } else {
-            Ok(Obj::array_of(out.into_iter()))
+        match out {
+            None => Ok(args.to_owned()),
+            Some(vec) => Ok(Obj::array_of(vec.into_iter())),
         }
     }
 
@@ -3111,15 +3235,24 @@ impl<'a> SimpRunner<'a> {
                 let cached = if let Some(entry) = env::simp_decl_cache_get(rt, decl_name) {
                     entry
                 } else {
-                    let decl_opt = if self.phase == 0 {
-                        env::compiler::lookup_base_decl_in_env(rt, self.env.borrow(), decl_name)?
-                    } else {
-                        env::compiler::lookup_mono_decl_in_env(rt, self.env.borrow(), decl_name)?
-                    };
-                    let Some(decl_opt) = decl_opt else {
+                    let Some(decl_opt) = env::compiler::lookup_decl_for_inline_in_env(
+                        rt,
+                        self.env.borrow(),
+                        decl_name,
+                        self.phase,
+                        self.small_threshold,
+                        must_inline,
+                    )? else {
                         return Err(SimpErr::BailToLean);
                     };
-                    let entry = match decl_opt.borrow().get() {
+                    if decl_opt.is_none() {
+                        if !must_inline {
+                            return Ok(None);
+                        }
+                        env::simp_decl_cache_insert(rt, decl_name.to_owned(), env::SimpDeclCacheEntry::None);
+                        return Ok(None);
+                    }
+                    let entry = match decl_opt.as_ref().map(|d| d.borrow()) {
                         Some(decl) => match decl.value().view() {
                             LcnfDeclValueView::Code(code_wrap) => {
                                 let code = code_wrap.code();
@@ -4813,9 +4946,12 @@ lean_rt::prim! {
         let builtin_only_folders = match rt.find_str("Lean.Compiler.LCNF.Simp.ConstantFold.builtinFolders") {
             Some(f) => {
                 let bf = rt.call_values(f, Vec::new())?;
-                bf.borrow().downcast::<SMap<Name, Any>>().is_ok_and(|b| {
-                    folders.borrow().field1().same(b.field1()) && folders.borrow().field2().same(b.field2())
-                })
+                let b = bf.borrow();
+                !b.is_scalar()
+                    && b.tag() == 0
+                    && b.num_objs() >= 2
+                    && folders.borrow().field1().erase().same(b.field(0))
+                    && folders.borrow().field2().erase().same(b.field(1))
             }
             _ => false,
         };
