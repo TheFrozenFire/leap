@@ -1228,4 +1228,115 @@ theorem is_def_eq_under_repM_sim {blake3 : List UInt8 → Model.Digest}
       cases hr
       exact herr _ rfl
 
+section M6ArtifactBalanced
+
+open Leap.Host.Twin.Body
+
+/-- Generated `commit_artifact_checkpoint` body balances its worker-pool handles. -/
+theorem commit_artifact_checkpoint_balanced
+    (self : parse.Input) (checkpoint : parse.transaction.Checkpoint) :
+    HandlesBalanced (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint self checkpoint) := by
+  unfold Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint
+  refine HandlesBalanced.bind (commit_checkpoint_balanced self checkpoint) fun _ =>
+    HandlesBalanced.result_cases
+      (fun _ => HandlesBalanced.lift _)
+      (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
+
+/-- Generated `open_module_artifact` body balances its worker-pool handles. -/
+theorem open_module_artifact_balanced
+    (self : parse.Input) (module : parse.artifact.Module) (imports : parse.artifact.ResolvedImports) :
+    HandlesBalanced (Twin.Body.Kernel.parse.artifact.Input.open_module_artifact self module imports) := by
+  unfold Twin.Body.Kernel.parse.artifact.Input.open_module_artifact
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.dite (fun _ => HandlesBalanced.lift _) (fun _ => ?_)
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.dite (fun _ => HandlesBalanced.lift _) (fun _ => ?_)
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.dite (fun _ => HandlesBalanced.lift _) (fun _ => ?_)
+  refine HandlesBalanced.bind (checkpoint_balanced _) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
+  refine HandlesBalanced.bind (checkpoint_balanced _) fun _ =>
+    HandlesBalanced.result_cases
+      (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
+      (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
+
+/-- Generated `begin_module_artifact` body balances its worker-pool handles. -/
+theorem begin_module_artifact_balanced
+    (self : parse.Input) (module : parse.artifact.Module) :
+    HandlesBalanced (Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact self module) := by
+  unfold Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact
+  refine HandlesBalanced.bind (HandlesBalanced.lift _) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.result_cases
+      (fun val => open_module_artifact_balanced self module val)
+      (fun _ => HandlesBalanced.lift _)
+
+/-- Generated `commit_module_artifact` body balances its worker-pool handles. -/
+theorem commit_module_artifact_balanced
+    (self : parse.Input) (checkpoint : parse.artifact.ModuleCheckpoint)
+    (module : parse.artifact.Module) (provenance : parse.artifact.manifest.Provenance) :
+    HandlesBalanced (Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
+      self checkpoint module provenance) := by
+  unfold Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.dite
+      (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
+      (fun _ => ?_)
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_)
+      (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (commit_artifact_checkpoint_balanced _ _) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_)
+      (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_)
+      (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (commit_artifact_checkpoint_balanced _ _) fun _ =>
+    HandlesBalanced.lift _
+
+/-- Generated `import_module_artifact` body balances its worker-pool handles. -/
+theorem import_module_artifact_balanced
+    (self : parse.Input) (module : parse.artifact.Module)
+    (bytes : Slice U8) (expected_hash : Aeneas.Std.Array U8 32#usize) :
+    HandlesBalanced (Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      self module bytes expected_hash) := by
+  unfold Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.dite (fun _ => HandlesBalanced.lift _) (fun _ => ?_)
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
+  refine HandlesBalanced.bind (open_module_artifact_balanced _ _ _) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_)
+      (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
+  refine HandlesBalanced.bind (commit_artifact_checkpoint_balanced _ _) fun _ =>
+    HandlesBalanced.result_cases (fun _ => ?_)
+      (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
+  refine HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ =>
+    HandlesBalanced.bind (commit_artifact_checkpoint_balanced _ _) fun _ =>
+    HandlesBalanced.lift _
+
+end M6ArtifactBalanced
+
 end Layered.Stateful

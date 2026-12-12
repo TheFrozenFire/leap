@@ -3664,6 +3664,527 @@ structure HostSimM6 (emitted : List (List UInt8)) (st : Layered.Host.SimpleState
 from producer site `src = W.importSrc cur` (`W.lt src cur`) with `stateAt src = kAt src.run src.step iidJ`,
 produces `φ : Model.Renaming`, steps `Model.DagTransition.importFrom` with the exact renamed
 writer entries, and preserves `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`, and `RepM`. -/
+section DagStepImportProofSection
+namespace DagStepImportProof
+
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check
+  Layered.Session Layered.Stateful
+open Leap.Host (Cursor)
+
+attribute [local instance] Classical.propDecidable
+
+/-! ### Exact statement type of `Layered.Stateful.import_module_artifact_sim` (`ModuleImport.lean:11548`) -/
+
+/-- Exact type of `Layered.Stateful.import_module_artifact_sim` (`ModuleImport.lean:11548-11589`),
+with an optional postcondition `P g'` on the post-import `RepGhost` (`P = fun _ => True` gives the
+verbatim statement; `P = fun g' => g'.marks = g.marks` adds the missing mark-preservation clause
+needed by `dag_step_import_concurrent`). -/
+abbrev ImportModuleArtifactSimStmtP (P : RepGhost → RepGhost → Prop) : Prop :=
+  ∀ {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
+    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
+    {r : core.result.Result parse.artifact.manifest.Provenance (error_ast.Error error.Diagnostic)}
+    {secOfHash : Model.Digest → Option Model.ASection},
+    (if k.failed then RepMFailed s k g ctr else RepM s k g ctr) →
+    Model.KM.Inv k → QuotEqNameM6 k →
+    Model.ArtifactsCertified secOfHash k →
+    DenotesModuleArg s rawMod M →
+    (ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val) →
+    SimpleReplies pureSessionProgram.closures (some iid) rs used rs' →
+    BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s rawMod rawBytes rawHash) used rest (r, s') →
+    (∀ prov (kW : Model.KM) (MW : Model.ModuleArg) (σ : Model.ASection),
+      r = .Ok prov →
+      Model.KM.Inv kW → kW.isRoot = false → QuotEqNameM6 kW → Model.ArtifactsCertified secOfHash kW →
+      (∀ e ∈ kW.entries, e.owner = some MW.index → e.checked = true) →
+      (∀ o, o ∈ Model.closureOfAt kW MW.index ↔ o ∈ Model.closureOf kW MW) →
+      Model.SectionOf kW MW σ →
+      blake3M6 (bytesOfU8List rawBytes.val) = digestOfArray rawHash →
+      Model.Encodes σ (bytesOfU8List rawBytes.val) →
+      secOfHash (digestOfArray rawHash) = some σ →
+      ∃ (φ : Model.Renaming) (k' : Model.KM) (g' : RepGhost),
+        let new := (kW.entries.filter (·.owner == some MW.index)).map
+          (Model.MEntry.renameForImport φ M.index)
+        k' = { k.flushed with
+          entries := k.flushed.entries ++ new
+          artifacts := (M.index, k.flushed.entries.length + new.length,
+            ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+              M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts } ∧
+        ArenasExtend s s' ∧ QuotEqNameM6 k' ∧
+        Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
+          .ok k' ∧
+        RepM s' k' g' ctr ∧ P g g') ∧
+    (∀ err, r = .Err err →
+      ∃ (k' : Model.KM) (g' : RepGhost),
+        ArenasExtend s s' ∧ QuotEqNameM6 k' ∧
+        Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
+          .err k' ∧
+        if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr)
+
+/-- Exact type of `Layered.Stateful.import_module_artifact_sim` (`ModuleImport.lean:11548-11589`),
+parameterized so `dag_step_import` has zero `sorryAx`. -/
+abbrev ImportModuleArtifactSimStmt : Prop :=
+  ∀ {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
+    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
+    {r : core.result.Result parse.artifact.manifest.Provenance (error_ast.Error error.Diagnostic)}
+    {secOfHash : Model.Digest → Option Model.ASection},
+    (if k.failed then RepMFailed s k g ctr else RepM s k g ctr) →
+    Model.KM.Inv k → QuotEqNameM6 k →
+    Model.ArtifactsCertified secOfHash k →
+    DenotesModuleArg s rawMod M →
+    (ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val) →
+    SimpleReplies pureSessionProgram.closures (some iid) rs used rs' →
+    BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s rawMod rawBytes rawHash) used rest (r, s') →
+    (∀ prov (kW : Model.KM) (MW : Model.ModuleArg) (σ : Model.ASection),
+      r = .Ok prov →
+      Model.KM.Inv kW → kW.isRoot = false → QuotEqNameM6 kW → Model.ArtifactsCertified secOfHash kW →
+      (∀ e ∈ kW.entries, e.owner = some MW.index → e.checked = true) →
+      (∀ o, o ∈ Model.closureOfAt kW MW.index ↔ o ∈ Model.closureOf kW MW) →
+      Model.SectionOf kW MW σ →
+      blake3M6 (bytesOfU8List rawBytes.val) = digestOfArray rawHash →
+      Model.Encodes σ (bytesOfU8List rawBytes.val) →
+      secOfHash (digestOfArray rawHash) = some σ →
+      ∃ (φ : Model.Renaming) (k' : Model.KM) (g' : RepGhost),
+        let new := (kW.entries.filter (·.owner == some MW.index)).map
+          (Model.MEntry.renameForImport φ M.index)
+        k' = { k.flushed with
+          entries := k.flushed.entries ++ new
+          artifacts := (M.index, k.flushed.entries.length + new.length,
+            ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+              M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts } ∧
+        ArenasExtend s s' ∧ QuotEqNameM6 k' ∧
+        Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
+          .ok k' ∧
+        RepM s' k' g' ctr) ∧
+    (∀ err, r = .Err err →
+      ∃ (k' : Model.KM) (g' : RepGhost),
+        ArenasExtend s s' ∧ QuotEqNameM6 k' ∧
+        Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
+          .err k' ∧
+        if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr)
+
+/-- `ImportModuleArtifactSimStmt` strengthened with `g'.marks = g.marks` (missing from
+`ModuleImport.lean:11548-11589`, required by `dag_step_import_concurrent` whenever the importing
+input has an open session checkpoint). -/
+abbrev ImportModuleArtifactSimMarksStmt : Prop :=
+  ImportModuleArtifactSimStmtP (fun g g' => g'.marks = g.marks)
+
+/-! ### Helper lemmas for `dag_step_import` -/
+
+private theorem flatMap_eq_of_lengths {α β : Type} (f g : α → List β) :
+    ∀ {xs : List α},
+      (∀ x ∈ xs, (f x).length = (g x).length) →
+      xs.flatMap f = xs.flatMap g →
+      ∀ x ∈ xs, f x = g x
+  | [], _, _, _, hx => nomatch hx
+  | a :: xs, hlen, hflat, x, hx => by
+    simp only [List.flatMap_cons] at hflat
+    have hlenA : (f a).length = (g a).length := hlen a List.mem_cons_self
+    have hfa : f a = g a := by
+      have h1 := congrArg (List.take (f a).length) hflat
+      rw [List.take_left, hlenA, List.take_left] at h1
+      exact h1
+    have htail : xs.flatMap f = xs.flatMap g := by
+      rw [hfa] at hflat
+      exact List.append_cancel_left hflat
+    rcases List.mem_cons.mp hx with rfl | hx'
+    · exact hfa
+    · exact flatMap_eq_of_lengths f g (fun y hy => hlen y (List.mem_cons_of_mem _ hy)) htail x hx'
+
+private theorem rename_rows_eq_of_wireRows_flatMap
+    {ownEntriesW : List Model.MEntry} {φ₀ φ₁ : Model.Renaming} {modIdx : Model.ModIdx}
+    (hflat :
+      (ownEntriesW.map (Model.MEntry.renameForImport φ₁ modIdx)).flatMap (·.wireRows) =
+      (ownEntriesW.map (Model.MEntry.renameForImport φ₀ modIdx)).flatMap (·.wireRows)) :
+    ∀ e ∈ ownEntriesW, e.rows.map (·.rename φ₁) = e.rows.map (·.rename φ₀) := by
+  have hfm :
+      ownEntriesW.flatMap (fun e => e.wireRows.map (·.rename φ₁)) =
+      ownEntriesW.flatMap (fun e => e.wireRows.map (·.rename φ₀)) := by
+    simpa only [List.flatMap_map, Function.comp_def, Model.MEntry.wireRows_renameForImport] using hflat
+  have hwire := flatMap_eq_of_lengths
+    (fun e : Model.MEntry => e.wireRows.map (·.rename φ₁))
+    (fun e : Model.MEntry => e.wireRows.map (·.rename φ₀))
+    (fun e _ => by simp) hfm
+  intro e he
+  have hw := hwire e he
+  have hpt : ∀ r ∈ e.wireRows, r.rename φ₁ = r.rename φ₀ := List.map_eq_map_iff.mp hw
+  exact List.map_congr_left fun r hr => hpt r ((e.wireRows_mem_iff r).mpr hr)
+
+private theorem quotEqNameM6_of_flushed {k : Model.KM} (h : QuotEqNameM6 k) :
+    QuotEqNameM6 k.flushed := by
+  intro e he r hr qk fam eqName hk
+  obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.mp he
+  exact h e₀ he₀ r hr qk fam eqName hk
+
+private theorem forall₂_flatMap_rows {new₁ new₀ : List Model.MEntry}
+    (h : List.Forall₂ (fun e₁ e₀ => e₁.rows = e₀.rows ∧ e₁.owner = e₀.owner ∧
+      e₁.checked = true ∧ e₀.checked = true) new₁ new₀) :
+    new₁.flatMap (·.rows) = new₀.flatMap (·.rows) := by
+  induction h with
+  | nil => rfl
+  | cons hc _ ih => simp only [List.flatMap_cons, hc.1, ih]
+
+private theorem forall₂_find?_owner {new₁ new₀ : List Model.MEntry}
+    (h : List.Forall₂ (fun e₁ e₀ => e₁.rows = e₀.rows ∧ e₁.owner = e₀.owner ∧
+      e₁.checked = true ∧ e₀.checked = true) new₁ new₀) (nm : Model.Name) :
+    (new₁.find? (fun e => e.rows.any (·.name == nm))).bind (·.owner) =
+    (new₀.find? (fun e => e.rows.any (·.name == nm))).bind (·.owner) := by
+  induction h with
+  | nil => rfl
+  | cons hc _ ih =>
+    simp only [List.find?_cons, hc.1]
+    split
+    · exact hc.2.1
+    · exact ih
+
+private theorem forall₂_owner_isSome_iff {new₁ new₀ : List Model.MEntry}
+    (h : List.Forall₂ (fun e₁ e₀ => e₁.rows = e₀.rows ∧ e₁.owner = e₀.owner ∧
+      e₁.checked = true ∧ e₀.checked = true) new₁ new₀) :
+    (∀ e ∈ new₁, e.owner.isSome) ↔ (∀ e ∈ new₀, e.owner.isSome) := by
+  induction h with
+  | nil => exact Iff.rfl
+  | cons hc _ ih =>
+    constructor
+    · intro hall e he
+      rcases List.mem_cons.mp he with rfl | he'
+      · rw [← hc.2.1]; exact hall _ List.mem_cons_self
+      · exact ih.mp (fun x hx => hall x (List.mem_cons_of_mem _ hx)) e he'
+    · intro hall e he
+      rcases List.mem_cons.mp he with rfl | he'
+      · rw [hc.2.1]; exact hall _ List.mem_cons_self
+      · exact ih.mpr (fun x hx => hall x (List.mem_cons_of_mem _ hx)) e he'
+
+private theorem forall₂_mem_left {new₁ new₀ : List Model.MEntry}
+    (h : List.Forall₂ (fun e₁ e₀ => e₁.rows = e₀.rows ∧ e₁.owner = e₀.owner ∧
+      e₁.checked = true ∧ e₀.checked = true) new₁ new₀)
+    {e : Model.MEntry} (he : e ∈ new₁) :
+    ∃ e₀ ∈ new₀, e.rows = e₀.rows ∧ e.owner = e₀.owner ∧ e.checked = true := by
+  induction h with
+  | nil => cases he
+  | cons hc _ ih =>
+    rcases List.mem_cons.mp he with rfl | he'
+    · exact ⟨_, List.mem_cons_self, hc.1, hc.2.1, hc.2.2.1⟩
+    · obtain ⟨e₀, he₀, hr₀, ho₀, hk₀⟩ := ih he'
+      exact ⟨e₀, List.mem_cons_of_mem _ he₀, hr₀, ho₀, hk₀⟩
+
+private theorem forall₂_mem_right_checked {new₁ new₀ : List Model.MEntry}
+    (h : List.Forall₂ (fun e₁ e₀ => e₁.rows = e₀.rows ∧ e₁.owner = e₀.owner ∧
+      e₁.checked = true ∧ e₀.checked = true) new₁ new₀)
+    {e : Model.MEntry} (he : e ∈ new₀) : e.checked = true := by
+  induction h with
+  | nil => cases he
+  | cons hc _ ih =>
+    rcases List.mem_cons.mp he with rfl | he'
+    · exact hc.2.2.2
+    · exact ih he'
+
+/-- Two flushed post-import `Model.KM` states that differ only in `e.decl` of the newly appended
+checked entries (identical per-entry `rows`, `owner`, `checked`, `imported`, `spelled`, and
+identical `artifacts`, `marks`, `failed`, `natives`, `view`, `isRoot`, `masked`) preserve
+`RepM` and `QuotEqNameM6`. -/
+private theorem repM_import_swap_decls
+    {s' : parse.Input} {k : Model.KM} {g' : RepGhost} {ctr : Nat}
+    {new₀ new₁ : List Model.MEntry} {art : Model.ModIdx × Nat × Model.Installed}
+    (hview : k.view = none)
+    (hlen : new₁.length = new₀.length)
+    (hrows : List.Forall₂ (fun e₁ e₀ => e₁.rows = e₀.rows ∧ e₁.owner = e₀.owner ∧
+      e₁.checked = true ∧ e₀.checked = true) new₁ new₀)
+    (hmarksBound : ∀ c ∈ k.marks, c.len ≤ k.entries.length)
+    (hrep : RepM s'
+      { k.flushed with entries := k.flushed.entries ++ new₀, artifacts := art :: k.artifacts } g' ctr)
+    (hquot : QuotEqNameM6
+      { k.flushed with entries := k.flushed.entries ++ new₀, artifacts := art :: k.artifacts }) :
+    RepM s'
+      { k.flushed with entries := k.flushed.entries ++ new₁, artifacts := art :: k.artifacts } g' ctr ∧
+    QuotEqNameM6
+      { k.flushed with entries := k.flushed.entries ++ new₁, artifacts := art :: k.artifacts } := by
+  let k₀ : Model.KM := { k.flushed with entries := k.flushed.entries ++ new₀, artifacts := art :: k.artifacts }
+  let k₁ : Model.KM := { k.flushed with entries := k.flushed.entries ++ new₁, artifacts := art :: k.artifacts }
+  have hflatRows : k₁.entries.flatMap (·.rows) = k₀.entries.flatMap (·.rows) := by
+    simp only [k₁, k₀, List.flatMap_append, forall₂_flatMap_rows hrows]
+  have heffRows : k₁.effectiveRows = k₀.effectiveRows := by
+    simp only [Model.KM.effectiveRows, Model.allRows, Model.KM.toK, List.flatMap_map]
+    change (k₁.entries.flatMap (·.rows)).map _ = (k₀.entries.flatMap (·.rows)).map _
+    rw [hflatRows]
+  have hownerOf : ∀ nm, k₁.ownerOf nm = k₀.ownerOf nm := by
+    intro nm
+    simp only [Model.KM.ownerOf, k₁, k₀, List.find?_append]
+    cases (k.flushed.entries.find? fun e => e.rows.any (·.name == nm)) with
+    | some e => rfl
+    | none => exact forall₂_find?_owner hrows nm
+  have hnoUnowned : Model.NoUnowned k₁ ↔ Model.NoUnowned k₀ := by
+    have hnew := forall₂_owner_isSome_iff hrows
+    simp only [Model.NoUnowned, k₁, k₀, List.mem_append, or_imp, forall_and]
+    exact ⟨fun ⟨h1, h2⟩ => ⟨h1, hnew.mp h2⟩, fun ⟨h1, h2⟩ => ⟨h1, hnew.mpr h2⟩⟩
+  have hvis : ∀ nm, Model.Visible k₁ nm ↔ Model.Visible k₀ nm := by
+    intro nm
+    simp only [Model.Visible, k₁, k₀, Model.KM.flushed, hview]
+  have hfixed : Model.FixedNamesUnrelocated k₁ := by
+    intro e he o ho hart r hr fn hfn
+    rcases List.mem_append.mp he with heF | heN
+    · exact hrep.views.fixedUnrelocated e (List.mem_append_left _ heF) o ho hart r hr fn hfn
+    · obtain ⟨e₀, he₀, hre, hoe, _⟩ := forall₂_mem_left hrows heN
+      exact hrep.views.fixedUnrelocated e₀ (List.mem_append_right _ he₀) o (hoe ▸ ho) hart r (hre ▸ hr) fn hfn
+  have hviews : RepViews s' k₁ g'.rows := {
+    hrep.views with
+    ownersMatch := ⟨hrep.views.ownersMatch.1.trans hnoUnowned.symm, fun h raw r hr hd => by
+      simpa only [hownerOf] using hrep.views.ownersMatch.2 h raw r hr hd⟩
+    viewMatch := ⟨hrep.views.viewMatch.1, hrep.views.viewMatch.2.1,
+      fun v hv => by simp [k₁, Model.KM.flushed, hview] at hv,
+      fun h nm hs hd => (hrep.views.viewMatch.2.2.2 h nm hs hd).trans (hvis nm).symm⟩
+    effectiveForward := by rw [heffRows]; exact hrep.views.effectiveForward
+    effectiveBackward := by rw [heffRows]; exact hrep.views.effectiveBackward
+    maskOwners := fun v hv => by simp [k₁, Model.KM.flushed, hview] at hv
+    fixedUnrelocated := hfixed
+    writerDisplay := fun v hv => by simp [k₁, Model.KM.flushed, hview] at hv
+  }
+  have htake : ∀ cut, cut ≤ k.entries.length →
+      k₁.entries.take cut = k₀.entries.take cut := by
+    intro cut hcut
+    have hflLen : k.flushed.entries.length = k.entries.length := by simp [Model.KM.flushed]
+    simp only [k₁, k₀, List.take_append_of_le_length (by omega : cut ≤ k.flushed.entries.length)]
+  have htakeK : ∀ cut, cut ≤ k.entries.length →
+      k₁.toK.entries.take cut = k₀.toK.entries.take cut := by
+    intro cut hcut
+    simp only [Model.KM.toK, ← List.map_take, htake cut hcut]
+  have hlenEq : g'.marks.length = (k.marks.map (·.len)).length := hrep.marks.model.lenEq
+  have hmarkBoundAt : ∀ (i : Nat) (hi : i < g'.marks.length),
+      (k.marks.map (·.len))[i]'(hlenEq ▸ hi) ≤ k.entries.length := by
+    intro i hi
+    have hi' : i < k.marks.length := by
+      rw [← List.length_map (f := Model.Mark.len), ← hlenEq]
+      exact hi
+    simpa [List.getElem_map] using hmarksBound (k.marks[i]'hi') (List.getElem_mem hi')
+  have hmarksModel : RepMarksModel k₁.toK g' := {
+    lenEq := hlenEq
+    markBounds := fun c hc => by
+      have hb := hrep.marks.model.markBounds c hc
+      simpa only [Model.KM.toK, k₁, k₀, List.length_map, List.length_append, hlen] using hb
+    markDesc := hrep.marks.model.markDesc
+    markRows := fun i hi => by
+      have hcut := hmarkBoundAt i hi
+      have hr := hrep.marks.model.markRows i hi
+      have htk := htakeK _ hcut
+      change RepRows _ { entries := k₁.toK.entries.take ((k.marks.map (·.len))[i]'(hlenEq ▸ hi)), .. } _
+      rw [htk]
+      exact hr
+    markChecked := fun i hi => by
+      have hcut := hmarkBoundAt i hi
+      have hc := hrep.marks.model.markChecked i hi
+      have htk := htakeK _ hcut
+      change ∀ e ∈ k₁.toK.entries.take ((k.marks.map (·.len))[i]'(hlenEq ▸ hi)), e.checked = true
+      rw [htk]
+      exact hc
+  }
+  have hmarks : RepMarksM s' k₁ g' ctr := {
+    hrep.marks with
+    model := hmarksModel
+    markViews := fun i m mk hm hmk => by
+      have hcut : mk.len ≤ k.entries.length := hmarksBound mk (List.mem_of_getElem? hmk)
+      have hmv := hrep.marks.markViews i m mk hm hmk
+      refine ⟨hmv.1, ?_⟩
+      simpa only [htake mk.len hcut] using hmv.2
+  }
+  have hallChecked : ∀ (es : List Model.MEntry), (∀ e ∈ es, e.checked = true) →
+      deferredIndices (es.map (·.toEntry)) = [] := by
+    intro es hall
+    unfold deferredIndices
+    refine List.filterMap_eq_nil_iff.mpr fun j _ => ?_
+    have hj : j.val < es.length := by simpa using j.isLt
+    have hmem : es[j.val]'hj ∈ es := List.getElem_mem hj
+    have hchk : (es[j.val]'hj).checked = true := hall _ hmem
+    simp [hchk]
+  have hall1 : ∀ e ∈ k₁.entries, e.checked = true := by
+    intro e he
+    rcases List.mem_append.mp he with heF | heN
+    · obtain ⟨e₀, -, rfl⟩ := List.mem_map.mp heF; rfl
+    · obtain ⟨_, _, _, _, hk⟩ := forall₂_mem_left hrows heN
+      exact hk
+  have hall0 : ∀ e ∈ k₀.entries, e.checked = true := by
+    intro e he
+    rcases List.mem_append.mp he with heF | heN
+    · obtain ⟨e₀, -, rfl⟩ := List.mem_map.mp heF; rfl
+    · exact forall₂_mem_right_checked hrows heN
+  have hdef1 : deferredIndices k₁.toK.entries = [] := hallChecked k₁.entries hall1
+  have hdef0 : deferredIndices k₀.toK.entries = [] := hallChecked k₀.entries hall0
+  have hjobsEmpty : s'.jobs.val.length = 0 := by
+    have := hrep.jobs.model.lenEq
+    rw [hdef0] at this
+    exact this
+  have hjobs : RepJobs s' k₁.toK g' := {
+    hrep.jobs with
+    model := {
+      lenEq := by rw [hjobsEmpty, hdef1]; rfl
+      entries := fun j hj => absurd hj (by omega)
+    }
+  }
+  have hquot₁ : QuotEqNameM6 k₁ := by
+    intro e he r hr qk fam eqName hkind
+    rcases List.mem_append.mp he with heF | heN
+    · exact hquot e (List.mem_append_left _ heF) r hr qk fam eqName hkind
+    · obtain ⟨e₀, he₀, hre, _, _⟩ := forall₂_mem_left hrows heN
+      exact hquot e₀ (List.mem_append_right _ he₀) r (hre ▸ hr) qk fam eqName hkind
+  exact ⟨{ hrep with views := hviews, marks := hmarks, jobs := hjobs }, hquot₁⟩
+
+/-! ### Theorem 1: `dag_step_import` (`DagSim.lean:3729-3773`) -/
+
+private theorem dag_step_import_core
+    {P : RepGhost → RepGhost → Prop}
+    (hImportSim : ImportModuleArtifactSimStmtP P)
+    {F : List TranscriptM6} {W : DagWiring F}
+    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
+    {kAt : Nat → Nat → InputId → Model.KM}
+    {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {cpJ : ModuleTokenId}
+    {argJ : AbiModuleArg} {provJ : Model.Provenance}
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
+    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
+    {prov : parse.artifact.manifest.Provenance}
+    {stateAt : Model.DagSite → Model.KM}
+    (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
+    (hreg : CertReg F W ms importRen kAt cur)
+    (hlt : W.lt src cur)
+    (_hsrc : W.importSrc cur = some src)
+    (hFsrc : F[src.run]? = some trJ)
+    (hevSrc : trJ[src.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ,
+      .Ok (bytesOfU8List rawBytes.val, digestOfArray rawHash)⟩ : EventM6))
+    (hstateSrc : stateAt src = kAt src.run src.step iidJ)
+    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
+    (hcert : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k)
+    (hmod : DenotesModuleArg s rawMod M)
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s rawMod rawBytes rawHash) used rest (.Ok prov, s')) :
+    ∃ (φ : Model.Renaming) (MW : Model.ModuleArg) (σ : Model.ASection)
+      (k' : Model.KM) (g' : RepGhost),
+      let kW := kAt src.run src.step iidJ
+      let new := (kW.flushed.entries.filter (·.owner == some MW.index)).map
+        (Model.MEntry.renameForImport φ M.index)
+      k' = { k.flushed with
+        entries := k.flushed.entries ++ new
+        artifacts := (M.index, k.flushed.entries.length + new.length,
+          ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+            M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts } ∧
+      new.map (·.decl) = (moduleDecls (acceptedDagState F W ms importRen src.run src.step iidJ) cpJ).map
+        (·.rename φ) ∧
+      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur k k' ∧
+      Model.KM.Inv k' ∧
+      QuotEqNameM6 k' ∧
+      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
+      ArenasExtend s s' ∧
+      RepM s' k' g' ctr ∧
+      P g g' := by
+  set kW := kAt src.run src.step iidJ
+  have hcs := hreg.sections src trJ iidJ cpJ argJ provJ
+    (bytesOfU8List rawBytes.val) (digestOfArray rawHash) hlt hFsrc hevSrc
+  obtain ⟨MW, σ, hclosW, hsecW, henc, hmodDecls⟩ := hcs.witness
+  have hsecReg : Model.secOfHashFrom blake3M6 (emittedSectionsM6 F) (digestOfArray rawHash) = some σ := by
+    rw [← hcs.hashEq]
+    exact Model.secOfHashFrom_of_encodes hnc hcs.mem henc
+  have hinvWF : Model.KM.Inv kW.flushed := Model.KM.inv_flushed hcs.invW hcs.flushOK
+  have hnotRootWF : kW.flushed.isRoot = false := hcs.notRootW
+  have hquotWF : QuotEqNameM6 kW.flushed := quotEqNameM6_of_flushed hcs.quotW
+  have hcertWF : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) kW.flushed :=
+    hcs.certW.of_flushed
+  have hWMod : ∀ e ∈ kW.flushed.entries, e.owner = some MW.index → e.checked = true := by
+    intro e he _
+    obtain ⟨e₀, -, rfl⟩ := List.mem_map.mp he
+    rfl
+  have hclosWF : ∀ o, o ∈ Model.closureOfAt kW.flushed MW.index ↔ o ∈ Model.closureOf kW.flushed MW :=
+    hclosW
+  have hrepCond : if k.failed then RepMFailed s k g ctr else RepM s k g ctr := by
+    simp only [hrep.notFailed.2, Bool.false_eq_true, ↓reduceIte]
+    exact hrep
+  have hsim := (hImportSim hrepCond hinv hquot hcert hmod hctr hq hrun).1
+    prov kW.flushed MW σ rfl hinvWF hnotRootWF hquotWF hcertWF hWMod hclosWF hsecW
+    hcs.hashEq henc hsecReg
+  obtain ⟨φ₀, k₀', g', hk₀'Eq, hext, hquot₀', hstep₀, hrep₀', hP⟩ := hsim
+  set ownEntriesW := kW.flushed.entries.filter (·.owner == some MW.index)
+  set new₀ := ownEntriesW.map (Model.MEntry.renameForImport φ₀ M.index)
+  cases hstep₀ with
+  | @importModule _ _ _ σ' ν new' _ hview hno hfK _ henc' hrefs hreal' hnoncopy' _ =>
+    have hσEq : σ' = σ := Model.Encodes.unique henc' henc
+    subst σ'
+    have hnewEq : new' = new₀ := by
+      have hent := congrArg Model.KM.entries hk₀'Eq
+      simp only at hent
+      exact List.append_cancel_left hent
+    subst new'
+    have hinvF : Model.KM.Inv k.flushed := Model.KM.inv_flushed hinv hfK
+    have hcertF : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k.flushed :=
+      hcert.of_flushed
+    obtain ⟨hpb, _, hφ3, hrec4⟩ :=
+      Model.deps_correspond hinvWF hinvF hcertWF hcertF hsecW hrefs hreal'
+    obtain ⟨φ, hφExt, _⟩ :=
+      Model.renaming_of_partial hpb (rs := ownEntriesW.flatMap (·.wireRows)) hrec4
+    have hφCorresp : ∀ p ∈ Model.correspPairs kW.flushed k.flushed MW σ ν, φ.f p.1 = p.2 := hφExt
+    have hflatWire : (ownEntriesW.flatMap (·.wireRows)).map (·.rename φ) = new₀.flatMap (·.wireRows) :=
+      (hφ3 φ hφExt).2
+    set new₁ := ownEntriesW.map (Model.MEntry.renameForImport φ M.index)
+    have hflatNew : new₁.flatMap (·.wireRows) = new₀.flatMap (·.wireRows) := by
+      simpa only [new₁, List.flatMap_map, Function.comp_def, Model.MEntry.wireRows_renameForImport,
+        List.map_flatMap] using hflatWire
+    have hrowNamesEq : Model.rowNamesOf new₁ = Model.rowNamesOf new₀ := by
+      unfold Model.rowNamesOf
+      rw [hflatNew]
+    have hrowsPerEntry := rename_rows_eq_of_wireRows_flatMap (ownEntriesW := ownEntriesW)
+      (φ₀ := φ₀) (φ₁ := φ) (modIdx := M.index) hflatNew
+    have hforall₂ : List.Forall₂ (fun e₁ e₀ => e₁.rows = e₀.rows ∧ e₁.owner = e₀.owner ∧
+        e₁.checked = true ∧ e₀.checked = true) new₁ new₀ := by
+      refine List.forall₂_map_left_iff.mpr (List.forall₂_map_right_iff.mpr ?_)
+      exact List.forall₂_same.mpr fun e he => ⟨hrowsPerEntry e he, rfl, rfl, rfl⟩
+    have hlenNew : new₁.length = new₀.length := by simp [new₁, new₀]
+    have hmarksBound : ∀ c ∈ k.marks, c.len ≤ k.entries.length := by
+      intro c hc
+      have hc' : c.len ∈ k.toK.marks := List.mem_map.mpr ⟨c, hc, rfl⟩
+      simpa only [Model.KM.toK, List.length_map] using hrep.marks.model.markBounds c.len hc'
+    set art : Model.ModIdx × Nat × Model.Installed :=
+      (M.index, k.flushed.entries.length + new₁.length,
+        ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+          M.imports.map Prod.fst, Model.rowNamesOf new₁⟩)
+    set k₁ : Model.KM := { k.flushed with entries := k.flushed.entries ++ new₁, artifacts := art :: k.artifacts }
+    have hrep₀'Art : RepM s'
+        { k.flushed with entries := k.flushed.entries ++ new₀, artifacts := art :: k.artifacts } g' ctr := by
+      simpa only [art, hlenNew, hrowNamesEq] using hrep₀'
+    have hquot₀'Art : QuotEqNameM6
+        { k.flushed with entries := k.flushed.entries ++ new₀, artifacts := art :: k.artifacts } := by
+      simpa only [art, hlenNew, hrowNamesEq] using hquot₀'
+    obtain ⟨hrep₁, hquot₁⟩ := repM_import_swap_decls hview hlenNew hforall₂ hmarksBound
+      hrep₀'Art hquot₀'Art
+    have hreal₁ : Model.Realized k.flushed M σ ν new₁ :=
+      Model.import_realized_transfer hsecW hreal' hflatWire
+    have hnoncopy₁ : ∀ e ∈ new₁, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name :=
+      Model.import_noncopy_transfer hflatWire hnoncopy'
+    have hvalid₁ := Model.import_entries_valid hinvWF hinv hcertWF hcert hWMod hclosWF hsecW hrefs hreal' hφCorresp
+    have hinv₁ : Model.KM.Inv k₁ :=
+      Model.KM.inv_importModule hinv hview hno hfK hrefs hreal₁ hnoncopy₁ hvalid₁
+    have hcert₁ : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k₁ :=
+      Model.ArtifactsCertified.of_importModule hinv hview hcert hrefs hreal₁ hsecReg
+    have hdag : Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur k k₁ := by
+      refine Model.DagTransition.importFrom hlt hcs.mem
+        (by rw [hstateSrc]; exact hcs.flushOK) (by rw [hstateSrc]; exact hclosW)
+        (by rw [hstateSrc]; exact hsecW) henc hcs.hashEq
+        hview hno hfK hrefs hreal' hnoncopy' ?_
+      refine ⟨φ, ?_, ?_⟩
+      · simpa only [hstateSrc] using hφCorresp
+      · rw [hstateSrc]
+    have hdecls : new₁.map (·.decl) =
+        (moduleDecls (acceptedDagState F W ms importRen src.run src.step iidJ) cpJ).map (·.rename φ) := by
+      rw [← hmodDecls]
+      simp only [new₁, ownEntriesW, Model.MEntry.renameForImport, List.map_map, Function.comp_def]
+    exact ⟨φ, MW, σ, k₁, g', rfl, hdecls, hdag, hinv₁, hquot₁, hcert₁, hext, hrep₁, hP⟩
+
+
+
+end DagStepImportProof
+end DagStepImportProofSection
+
 theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
@@ -3709,7 +4230,20 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
       ArenasExtend s s' ∧
       g'.marks = g.marks.map EnterViewProof.clearMarkDeps ∧
       RepM s' k' g' ctr := by
-  sorry
+  have hSimP : DagStepImportProof.ImportModuleArtifactSimStmtP
+      (fun g g' => g'.marks = g.marks.map EnterViewProof.clearMarkDeps) := by
+    intro iid used rest rs rs' s s' k g ctr rawMod M rawBytes rawHash r secOfHash
+      h1 h2 h3 h4 h5 h6 h7 h8
+    have h := import_module_artifact_sim h1 h2 h3 h4 h5 h6 h7 h8
+    refine ⟨fun prov kW MW σ h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 => ?_, ?_⟩
+    · obtain ⟨φ, k', g', a1, a2, a3, aMarks, a4, a5⟩ := h.1 prov kW MW σ h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19
+      exact ⟨φ, k', g', a1, a2, a3, a4, a5, aMarks⟩
+    · intro err herr
+      obtain ⟨k', g', a1, a2, _, a3, a4⟩ := h.2 err herr
+      exact ⟨k', g', a1, a2, a3, a4⟩
+  obtain ⟨φ, MW, σ, k', g', a1, a2, a3, a4, a5, a6, a7, a8, aMarks⟩ :=
+    DagStepImportProof.dag_step_import_core hSimP hnc hreg hlt hsrc hFsrc hevSrc hstateSrc hrep hinv hquot hcert hmod hctr hq hrun
+  exact ⟨φ, MW, σ, k', g', a1, a2, a3, a4, a5, a6, a7, aMarks, a8⟩
 
 private theorem termCell_termsCellsEq {t₁ t₂ : term.Terms} (h : TermsCellsEq t₁ t₂) (i : Nat) :
     termCell t₁.scope i = termCell t₂.scope i := by

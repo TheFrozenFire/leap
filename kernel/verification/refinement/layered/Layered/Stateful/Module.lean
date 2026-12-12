@@ -8476,7 +8476,9 @@ theorem enter_module_view_ok_repM
             PairU32ArcStr.Insts.Leap_kernelStoragePageRecord s.views.native_modules modIdx =
             Result.ok reg.nativeIdentity := reg.nativeLookup
         rw [hlk, bind_ok]
-        cases reg.nativeIdentity <;> simp [core.option.Option.map]
+        cases reg.nativeIdentity <;>
+          simp [core.option.Option.map, alloc.sync.AsRefArcT.as_ref,
+            alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T.call_once]
       have hoEq : o = reg.nativeIdentity := Result.ok_injective (ho.symm.trans hnatName)
       subst hoEq
       have hnatK' : k'.nativeNameOf (UInt32.ofNat modIdx.val) = k.nativeNameOf (UInt32.ofNat modIdx.val) := rfl
@@ -12451,8 +12453,8 @@ private theorem relocatedFrom_not_denotes {s : parse.Input} {h : U32} {nm : Mode
   | str hs _ _ _ ih =>
     cases hd with
     | str hc _ hpar => rw [hs] at hc; cases Option.some.inj hc; exact ih hpar
-  | num hn _ ih =>
-    generalize hk0 : _ = k0 at hd
+  | @num h par idx dnPar hn _ ih =>
+    generalize hk0 : idx.val = k0 at hd
     cases hd with
     | num hc hpar => rw [hn] at hc; cases Option.some.inj hc; exact ih hpar
 
@@ -17128,23 +17130,25 @@ private theorem recursor_parent_mem_allRows {k : Model.KM} {r : Model.Row} {parN
   cases hd : (k.toK.entries[i]'hi).decl with
   | «axiom» sig u =>
     rw [hd] at hrowsOf; cases u
-    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
-    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, _, _, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, _, _, _, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
   | definition sig v h sf =>
     rw [hd] at hrowsOf; cases sf
-    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
-    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
-    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, _, _, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, _, _, _, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, _, _, _, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
   | «theorem» sig v =>
-    rw [hd] at hrowsOf; obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    rw [hd] at hrowsOf; obtain ⟨_, _, _, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
   | «opaque» sig v u =>
     rw [hd] at hrowsOf; cases u
-    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
-    · obtain ⟨_, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, _, _, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    · obtain ⟨_, _, _, _, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
   | quotient sig qk =>
-    rw [hd] at hrowsOf; obtain ⟨_, _, _, hre⟩ := hrowsOf; rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
+    rw [hd] at hrowsOf
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hre⟩ := hrowsOf
+    rw [hre] at hr0InE; simp at hr0InE; subst hr0InE; obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
   | mutualDefs defs sf =>
-    rw [hd] at hrowsOf; obtain ⟨_, _, hre⟩ := hrowsOf
+    rw [hd] at hrowsOf; obtain ⟨_, _, _, _, hre⟩ := hrowsOf
     rw [hre] at hr0InE; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hr0InE
     obtain ⟨_, _, _, _, _, _, _, hk⟩ := hr0Rec; cases hk
   | «inductive» np types =>
@@ -17518,7 +17522,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
         have hparMem := recursor_parent_mem_allRows inv hrxMem hrxRec hrn
         have hsame := hparDen.functional (denotes.name.mono back)
         rw [hsame] at hparMem
-        exact modelFresh hparMem
+        exact modelFresh.2.1 hparMem
     have hparOld : ∃ dPar, g.rows par = some dPar := by
       obtain ⟨dPar, hdPar⟩ := hpar
       exact ⟨dPar, by simpa only [rows', Function.update_of_ne hparNe] using hdPar⟩
