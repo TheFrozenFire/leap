@@ -12,8 +12,8 @@ saved token and environment in the reply model. -/
 theorem save_decls_reply_of_twin {ev ev' : env.Environment} {saved : env.SavedDecls}
     {own : Option InputId} {q : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : bodyAt (Twin.Body.Kernel.env.Environment.save_decls ev) q = ok (saved, ev')) :
-    ∃ reply, ArcReplyOK ev.decls reply ∧ saveDeclsReply ev reply = ok (saved, ev') := by
+    (run : bodyAt (Twin.Body.Kernel.env.Environment.save_decls ev) q = .ok (saved, ev')) :
+    ∃ reply, ArcReplyOK ev.decls reply ∧ saveDeclsReply ev reply = .ok (saved, ev') := by
   obtain ⟨_, run⟩ := of_bodyAt run
   rw [Twin.Body.Kernel.env.Environment.save_decls.eq_body] at run
   obtain ⟨reply, _, read, tail⟩ := body_bind_ok run
