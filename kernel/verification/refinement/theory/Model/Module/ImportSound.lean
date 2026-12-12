@@ -1084,6 +1084,30 @@ theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : K
     · right; right; right
       exact ⟨row.rename φ, hconeNil row hrow, rfl⟩
 
+/-- Every reserved-name row (`isReservedName r.name = true`) in the renamed imported entries
+`new := (kW.entries.filter (·.owner == some M_W.index)).map (MEntry.renameForImport φ M_R.index)` is
+safe (`r.unsafeFlag = false ∧ r.partialFlag = false`).
+Proof idea: every reserved name lies in `fixedNames` (`isReservedName_mem_fixedNames`), so `φ.fixed`
+and `φ.inj` force `rW.name = r.name`; `hW.base.rows` and `rowsOf_reservedOK` give `ReservedOK` on
+`rW`, and `ReservedOK.safe_of_isReservedName` yields safety, which `Row.rename` preserves. -/
+theorem import_reserved_safe {kW : KM} {M_W M_R : ModuleArg} {φ : Renaming}
+    (hW : KM.Inv kW) :
+    let ownEntriesW := kW.entries.filter (·.owner == some M_W.index)
+    let new := ownEntriesW.map (MEntry.renameForImport φ M_R.index)
+    ∀ e ∈ new, ∀ r ∈ e.rows, isReservedName r.name = true →
+      r.unsafeFlag = false ∧ r.partialFlag = false := by
+  intro ownEntriesW new e he r hr hres
+  obtain ⟨eW, heW, rfl⟩ := List.mem_map.mp he
+  obtain ⟨rW, hrW, rfl⟩ := List.mem_map.mp hr
+  have hmemW : eW ∈ kW.entries := (List.mem_filter.mp heW).1
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hmemW
+  have hnameEq : rW.name = φ.f rW.name := by
+    have hfix : φ.f (φ.f rW.name) = φ.f rW.name := φ.fixed _ (isReservedName_mem_fixedNames hres)
+    exact (φ.inj hfix).symm
+  have hresW : isReservedName rW.name = true := by rw [hnameEq]; exact hres
+  obtain ⟨_, hok⟩ := rowsOf_reservedOK (hW.base.rows i _ (KM.toK_getElem? hi)) rW hrW
+  exact hok.safe_of_isReservedName hresW
+
 /-- End-to-end certified module import theorem (`stateful-layer-m6.md` §4.2):
 from a certified writer `kW` and receiver `kR` realizing the same `ASection`, produces the total
 injective renaming `φ : Renaming` and imported entries `new` whose rows match `new_R` and whose
