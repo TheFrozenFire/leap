@@ -40,15 +40,16 @@ structure BlockMarksReads (s : parse.Input) (g : RepGhost) : Prop where
   readers : IndexIdle s.names ([0#u32]) g.marks.length ∧
     IndexIdle s.levels ([0#u32]) g.marks.length ∧
     IndexIdle s.exprs ([]) g.marks.length
+  transaction : s.transaction = g.marks.head?.map (·.cp.owner)
+  depUndo : ∀ m ∈ g.marks, DepUndoAt s m
+  outermost : g.marks = [] → s.dependency_undo.val = []
 
 /-- m3-inductive §1.8: the input fields the block does not write. -/
 def BlockFrame (s s' : parse.Input) : Prop :=
   s'.views = s.views ∧ s'.root = s.root ∧ s'.root_view = s.root_view ∧ s'.transaction = s.transaction
 
-/-- m3-inductive §1.8: the dependent mark facts carried from the entry `s` to `s'`. -/
-def BlockMarksKept (s s' : parse.Input) (g : RepGhost) : Prop :=
-  (∀ m ∈ g.marks, DepUndoAt s' m) ∧
-  (g.marks = [] → s'.dependency_undo.val = []) ∧
+/-- m3-inductive §1.8: the mark constants kept from the entry `s` to `s'`. -/
+def BlockMarksKept (s s' : parse.Input) : Prop :=
   s'.base_verdicts = s.base_verdicts ∧ s'.threads = s.threads
 
 /-- m3-inductive §1.8: UTF-8 validity of every string literal cell, as in `PackedTermsPhysOK.strsUtf8`. -/
@@ -114,6 +115,8 @@ structure BlockInputNeutral (s : parse.Input) (k : Model.K) (g : RepGhost) (rows
   forward : ∀ r ∈ rows, ∃ h raw, g.rows h = some raw ∧ DenotesRow s raw r
   backward : ∀ h raw, g.rows h = some raw → ∃ r ∈ rows, DenotesRow s raw r
   safeRefs : SafeRowRefs (Model.logical k.entries)
+  strLitSafe : ∀ r ∈ Model.logical k.entries, Model.RowHasStrTree r →
+    ∀ nm ∈ Model.strLitNames, nm ∈ (Model.logical k.entries).map (·.name)
   caches : RepCaches s g
   jobs : RepJobs s k g
   marks : BlockMarksReads s g
@@ -128,7 +131,7 @@ structure NeutralFailCore (s s' : parse.Input) (g : RepGhost) (rows : List Model
   table : ∃ rows', RepStoreCore s' rows' ∧ (∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r)
   caches : RepCachesFailed s'
   marks : BlockMarksReads s' g
-  kept : BlockMarksKept s s' g
+  kept : BlockMarksKept s s'
   frame : BlockFrame s s'
 
 /-- m3-inductive §1.8: a generated `add_typed` run on a legal cursor, from the neutral input, accepts with the checked
@@ -163,7 +166,7 @@ theorem inductive_checked_block_runP {s s' : parse.Input} {k : Model.K} {g : Rep
           { g with rows := rows' } ∧
         DeclIdentityOK s' (k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩]) rows' ∧
         StringPackageOK s' ∧ CachedContextOK s' ∧
-        ArenasExtend s s' ∧ BlockFrame s s' ∧ BlockMarksReads s' g ∧ BlockMarksKept s s' g ∧
+        ArenasExtend s s' ∧ BlockFrame s s' ∧ BlockMarksReads s' g ∧ BlockMarksKept s s' ∧
         BlockPackedFrame s s' ∧
         (RepPhys s g.rows → RepPhys s' rows')) ∧
     (∀ err, result = .Err err →
