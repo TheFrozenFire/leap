@@ -3638,8 +3638,21 @@ structure HostTokensM6OK (st : Layered.Host.SimpleStateM6) (draws : Draws)
     ((cpStack iid)[pos]? ≠ some (.modInner mId) → mcp.module.owner ≠ m.cp.owner) ∧
     ((cpStack iid)[pos]? ≠ some (.modOuter mId) → mcp.publication.owner ≠ m.cp.owner)
 
+/-- Every installed artifact predates any open outer module mark (module imports require `k.view = none`,
+so no artifact can be installed while a `.modOuter` mark is live). -/
+def ModOuterBoundsArtifacts (k : Model.KM) : Prop :=
+  ∀ m ∈ k.marks, m.kind = .modOuter → ∀ p ∈ k.artifacts, p.2.1 ≤ m.len
+
+/-- Every checkpoint or module token recorded on `cpStack` lies strictly below the host's
+monotonic allocator counters `nextTokenEvent` / `nextModToken`, even after caller drops. -/
+def CpStackTokensLt (st : Layered.Host.SimpleStateM6) (cpStack : InputId → List OpenCp) : Prop :=
+  ∀ iid oc, oc ∈ cpStack iid →
+    match oc with
+    | .session tid => ∃ oid, oid < st.nextTokenEvent ∧ tid = (oid, 0)
+    | .modOuter m | .modInner m => m < st.nextModToken
+
 /-- Process-wide M6 simple-host simulation invariant (`RepM` / `RepMFailed` + `KM.Inv` + `QuotEqNameM6` +
-`ArtifactsCertified` + `HostTokensM6OK` + site-linked certified `frozens`). -/
+`ArtifactsCertified` + `ModOuterBoundsArtifacts` + `HostTokensM6OK` + site-linked certified `frozens`). -/
 structure HostSimM6 (emitted : List (List UInt8)) (st : Layered.Host.SimpleStateM6) (draws : Draws)
     (k : InputId → Model.KM) (g : InputId → RepGhost)
     (cpStack : InputId → List OpenCp) (ctr : InputId → Nat)
@@ -3654,6 +3667,7 @@ structure HostSimM6 (emitted : List (List UInt8)) (st : Layered.Host.SimpleState
     Model.KM.Inv (k iid) ∧
     QuotEqNameM6 (k iid) ∧
     Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) (k iid)
+  modOuterBound : ∀ iid, ModOuterBoundsArtifacts (k iid)
   frozenCert : ∀ fid fr, st.frozens fid = some fr →
     fid < st.nextFrozenId ∧ CertFrozen emitted (frozenModel fid) (frozenMeaning fid) fr
   tokens : HostTokensM6OK st draws g cpStack ctr
@@ -4203,7 +4217,10 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
       (∀ j arg bs h p, ev ≠ ⟨.importModuleArtifact j arg bs h, .Ok p⟩) ∧
       (∀ bs secs tc th j, ev ≠ ⟨.loadBootstrapMapped bs secs tc th, .Ok j⟩) ∧
       (∀ bs secs tc th j, ev ≠ ⟨.loadBootstrapMappedRoot bs secs tc th, .Ok j⟩) ∧
-      (∀ fid th j, ev ≠ ⟨.thaw fid th, j⟩)) :
+      (∀ fid th j, ev ≠ ⟨.thaw fid th, j⟩))
+    (huniqRoll : ∀ j₁ j₂ iid, ev.input? = some iid →
+      RollsBackToM6 tr i j₁ → RollsBackToM6 tr i j₂ → j₁ = j₂)
+    (hlt : CpStackTokensLt pre cpStackPre) :
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
   classical
   by_cases isFreeze : ∃ (iid : InputId) (ret : CallReturnM6 (.freeze iid)), ev = ⟨.freeze iid, ret⟩
@@ -4304,7 +4321,10 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (hreg : CertReg F W ms ren kAt ⟨k, i⟩)
     {fid : FrozenId} {th : NonZeroUsize} {j : InputId}
-    (hev : ev = ⟨.thaw fid th, j⟩) :
+    (hev : ev = ⟨.thaw fid th, j⟩)
+    (huniqF : ∀ j₁ j₂ iidF₁ iidF₂, j₁ < i → j₂ < i →
+      tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : EventM6) →
+      tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : EventM6) → j₁ = j₂ ∧ iidF₁ = iidF₂) :
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
   sorry
 
@@ -4330,7 +4350,13 @@ theorem dag_step_simple {F : List TranscriptM6} {W : DagWiring F}
     (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
-    (hreg : CertReg F W ms ren kAt ⟨k, i⟩) :
+    (hreg : CertReg F W ms ren kAt ⟨k, i⟩)
+    (huniqF : ∀ fid j₁ j₂ iidF₁ iidF₂, j₁ < i → j₂ < i →
+      tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : EventM6) →
+      tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : EventM6) → j₁ = j₂ ∧ iidF₁ = iidF₂)
+    (huniqRoll : ∀ j₁ j₂ iid, ev.input? = some iid →
+      RollsBackToM6 tr i j₁ → RollsBackToM6 tr i j₂ → j₁ = j₂)
+    (hlt : CpStackTokensLt pre cpStackPre) :
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
   by_cases himp : ∃ j arg bs h p, ev = ⟨.importModuleArtifact j arg bs h, .Ok p⟩
   · obtain ⟨j, arg, bs, h, p, hev⟩ := himp
@@ -4343,11 +4369,13 @@ theorem dag_step_simple {F : List TranscriptM6} {W : DagWiring F}
   by_cases hth : ∃ fid th j, ev = ⟨.thaw fid th, j⟩
   · obtain ⟨fid, th, j, hev⟩ := hth
     exact dag_step_thaw_simple laws hFk hevAt hstep hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
+      (huniqF fid)
   exact dag_step_local_simple laws hFk hevAt hstep hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg
     ⟨fun j arg bs h p hev => himp ⟨j, arg, bs, h, p, hev⟩,
      fun bs secs tc th j hev => hlb ⟨bs, secs, tc, th, j, .inl hev⟩,
      fun bs secs tc th j hev => hlb ⟨bs, secs, tc, th, j, .inr hev⟩,
      fun fid th j hev => hth ⟨fid, th, j, hev⟩⟩
+    huniqRoll hlt
 
 private theorem acceptedDagState_succ_of_lt {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {ren₁ ren₂ : Model.DagSite → Model.Renaming}
@@ -4555,6 +4583,7 @@ private theorem hostSimM6_empty (emitted : List (List UInt8)) :
   allModelInv := fun _ =>
     ⟨Model.KM.inv_init false, QuotEqNameM6.init false,
      Model.ArtifactsCertified.of_init (Model.secOfHashFrom blake3M6 emitted) false⟩
+  modOuterBound := fun _ _ hm => by simp [Model.KM.init] at hm
   frozenCert := fun _ _ h => by simp [Layered.Host.SimpleStateM6.empty] at h
   tokens :=
     { tokenOwnerInj := fun _ _ _ _ h => by simp [Layered.Host.SimpleStateM6.empty] at h
@@ -4589,6 +4618,7 @@ private theorem hostSimM6_afterCallerOps {emitted : List (List UInt8)}
         | some inp => exact absurd (hIn iid inp hp) (by rw [hf.1]; exact fun h => nomatch h)
       liveInv := fun iid inp h => hsim.liveInv iid inp (hIn iid inp h)
       allModelInv := hsim.allModelInv
+      modOuterBound := hsim.modOuterBound
       frozenCert := fun fid fr h => by
         rw [hnF]; exact hsim.frozenCert fid fr (hFr fid fr h)
       tokens :=
@@ -5050,6 +5080,354 @@ private theorem simpleTrace_no_alloc_after_use {relied : Nat → Prop} {tr : Tra
   have hEq : iid = pre₂.nextInputId := Option.some.inj (hinp₂.symm.trans hallocInp)
   exact Nat.lt_irrefl _ (hEq ▸ Nat.lt_of_lt_of_le hlt1 (hdrops₂.1.symm ▸ hmono))
 
+private theorem simpleStepM6_counters_le {relied : Prop} {draws draws' : Draws}
+    {pre post : Layered.Host.SimpleStateM6} {ev : EventM6}
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre ev post draws') :
+    pre.nextTokenEvent ≤ post.nextTokenEvent ∧
+    pre.nextModToken ≤ post.nextModToken ∧
+    pre.nextFrozenId ≤ post.nextFrozenId := by
+  rcases hstep with ⟨args, q, out, staged', published, _, _, _, _, hleave⟩ | ⟨_, _, _, _, _, _, _, _, rfl, _⟩
+  swap; · exact ⟨le_rfl, le_rfl, le_rfl⟩
+  rcases ev with ⟨c, ret⟩
+  cases c with
+  | session sc =>
+    simp only [Layered.Host.simpleLeaveStateM6, Option.map_eq_some_iff] at hleave
+    obtain ⟨s', hs', rfl⟩ := hleave
+    cases sc with
+    | newInput _ =>
+      simp only [simpleLeaveState] at hs'
+      by_cases hr : ret = pre.toSession.nextInputId <;> simp [hr] at hs'
+      rw [← hs']; exact ⟨le_rfl, le_rfl, le_rfl⟩
+    | checkpoint _ =>
+      simp only [simpleLeaveState] at hs'
+      rcases out with ⟨inp', raw⟩
+      cases raw <;> cases ret <;> simp at hs'
+      · rw [← hs'.2]; exact ⟨Nat.le_succ _, le_rfl, le_rfl⟩
+      · rw [← hs'.2]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+    | _ =>
+      simp only [simpleLeaveState] at hs'
+      rw [← Option.some.inj hs']; exact ⟨le_rfl, le_rfl, le_rfl⟩
+  | newRoot _ | thaw _ _ =>
+    simp only [Layered.Host.simpleLeaveStateM6] at hleave
+    by_cases hr : ret = pre.nextInputId <;> simp [hr] at hleave
+    rw [← hleave]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+  | nameNativeModule _ _ _ | enterRootView _ _ _ _ _ | rollbackModuleArtifact _ _ =>
+    simp only [Layered.Host.simpleLeaveStateM6] at hleave
+    rw [← Option.some.inj hleave]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+  | beginModuleArtifact _ _ =>
+    simp only [Layered.Host.simpleLeaveStateM6] at hleave
+    rcases out with ⟨inp', raw⟩
+    cases ret <;> cases raw <;> simp at hleave
+    · rw [← hleave.2]; exact ⟨le_rfl, Nat.le_succ _, le_rfl⟩
+    · rw [← hleave.2]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+  | commitModuleArtifact _ _ _ _ =>
+    simp only [Layered.Host.simpleLeaveStateM6] at hleave
+    rcases out with ⟨inp', raw⟩
+    cases ret <;> cases raw <;> simp at hleave
+    · rw [← hleave.2.2]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+    · rw [← hleave.2]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+  | importModuleArtifact _ _ _ _ =>
+    simp only [Layered.Host.simpleLeaveStateM6] at hleave
+    rcases out with ⟨inp', raw⟩
+    cases ret <;> cases raw <;> simp at hleave
+    · rw [← hleave.2]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+    · rw [← hleave.2]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+  | writeBootstrap _ _ _ _ =>
+    simp only [Layered.Host.simpleLeaveStateM6] at hleave
+    cases ret <;> cases out <;> simp at hleave
+    · rw [← hleave]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+    · rw [← hleave.2]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+  | loadBootstrapMapped _ _ _ _ | loadBootstrapMappedRoot _ _ _ _ =>
+    simp only [Layered.Host.simpleLeaveStateM6, Layered.Host.simpleLoadLeaveState] at hleave
+    cases ret <;> cases out <;> simp at hleave
+    · rw [← hleave.2]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+    · rw [← hleave.2]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+  | freeze _ =>
+    simp only [Layered.Host.simpleLeaveStateM6] at hleave
+    cases ret <;> cases out <;> simp at hleave
+    · rw [← hleave.2]; exact ⟨le_rfl, le_rfl, Nat.le_succ _⟩
+    · rw [← hleave.2]; exact ⟨le_rfl, le_rfl, le_rfl⟩
+
+private theorem simpleTrace_counters_mono {relied : Nat → Prop} {tr : TranscriptM6}
+    {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
+    (hstepAt : ∀ t (ht : t < tr.length),
+      ∃ pre, (st t).AfterCallerOps pre ∧
+        Layered.Host.SimpleStepM6 pureM6Program (relied t) (dr t) pre (tr[t]'ht)
+          (st (t + 1)) (dr (t + 1)))
+    {a c : Nat} (hac : a ≤ c) (hc : c ≤ tr.length) :
+    (st a).nextTokenEvent ≤ (st c).nextTokenEvent ∧
+    (st a).nextModToken ≤ (st c).nextModToken ∧
+    (st a).nextFrozenId ≤ (st c).nextFrozenId := by
+  induction c, hac using Nat.le_induction with
+  | base => exact ⟨le_rfl, le_rfl, le_rfl⟩
+  | succ c hac ih =>
+    have hk : c < tr.length := by omega
+    obtain ⟨pre, hdrops, hstep⟩ := hstepAt c hk
+    obtain ⟨h1, h2, h3⟩ := ih (by omega)
+    obtain ⟨s1, s2, s3⟩ := simpleStepM6_counters_le hstep
+    exact ⟨h1.trans (hdrops.2.1 ▸ s1), h2.trans (hdrops.2.2.1 ▸ s2), h3.trans (hdrops.2.2.2.1 ▸ s3)⟩
+
+private theorem simpleStepM6_freeze_ok {relied : Prop} {draws draws' : Draws}
+    {pre post : Layered.Host.SimpleStateM6} {iid : InputId} {fid : FrozenId}
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre ⟨.freeze iid, .Ok fid⟩ post draws') :
+    fid = pre.nextFrozenId ∧ post.nextFrozenId = pre.nextFrozenId + 1 := by
+  rcases hstep with ⟨args, q, out, staged', published, _, _, _, _, hleave⟩ | ⟨_, _, _, _, hcall, _, _, _, _, _⟩
+  swap; · cases hcall
+  simp only [Layered.Host.simpleLeaveStateM6] at hleave
+  cases out with
+  | Ok fr =>
+    simp only [Option.ite_none_right_eq_some, Option.some.injEq] at hleave
+    exact ⟨hleave.1, by rw [← hleave.2]; rfl⟩
+  | Err _ => cases hleave
+
+private theorem simpleStepM6_checkpoint_ok {relied : Prop} {draws draws' : Draws}
+    {pre post : Layered.Host.SimpleStateM6} {iid : InputId} {tid : TokenId}
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre
+      ⟨.session (.checkpoint iid), .Ok tid⟩ post draws') :
+    tid = (pre.nextTokenEvent, 0) ∧ post.nextTokenEvent = pre.nextTokenEvent + 1 := by
+  rcases hstep with ⟨args, q, out, staged', published, _, _, _, _, hleave⟩ | ⟨_, _, _, _, hcall, _, _, _, _, _⟩
+  swap; · cases hcall
+  simp only [Layered.Host.simpleLeaveStateM6, Option.map_eq_some_iff] at hleave
+  obtain ⟨s', hs', rfl⟩ := hleave
+  rcases out with ⟨inp', raw⟩
+  cases raw with
+  | Ok cp =>
+    simp only [simpleLeaveState, Option.ite_none_right_eq_some, Option.some.injEq] at hs'
+    exact ⟨hs'.1, by rw [← hs'.2]; rfl⟩
+  | Err _ => simp [simpleLeaveState] at hs'
+
+private theorem simpleStepM6_beginMod_ok {relied : Prop} {draws draws' : Draws}
+    {pre post : Layered.Host.SimpleStateM6} {iid : InputId} {arg : AbiModuleArg} {cp : ModuleTokenId}
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre
+      ⟨.beginModuleArtifact iid arg, .Ok cp⟩ post draws') :
+    cp = pre.nextModToken ∧ post.nextModToken = pre.nextModToken + 1 := by
+  rcases hstep with ⟨args, q, out, staged', published, _, _, _, _, hleave⟩ | ⟨_, _, _, _, hcall, _, _, _, _, _⟩
+  swap; · cases hcall
+  simp only [Layered.Host.simpleLeaveStateM6] at hleave
+  rcases out with ⟨inp', raw⟩
+  cases raw with
+  | Ok mcp =>
+    simp only [Option.ite_none_right_eq_some, Option.some.injEq] at hleave
+    exact ⟨hleave.1, by rw [← hleave.2]; rfl⟩
+  | Err _ => cases hleave
+
+private theorem simpleTrace_freeze_unique {relied : Nat → Prop} {tr : TranscriptM6}
+    {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
+    (hstepAt : ∀ t (ht : t < tr.length),
+      ∃ pre, (st t).AfterCallerOps pre ∧
+        Layered.Host.SimpleStepM6 pureM6Program (relied t) (dr t) pre (tr[t]'ht)
+          (st (t + 1)) (dr (t + 1)))
+    {fid : FrozenId} {j₁ j₂ : Nat} {iid₁ iid₂ : InputId}
+    (h₁ : tr[j₁]? = some (⟨.freeze iid₁, .Ok fid⟩ : EventM6))
+    (h₂ : tr[j₂]? = some (⟨.freeze iid₂, .Ok fid⟩ : EventM6)) :
+    j₁ = j₂ ∧ iid₁ = iid₂ := by
+  have hlt_absurd : ∀ {a b : Nat} {ia ib : InputId}, a < b →
+      tr[a]? = some (⟨.freeze ia, .Ok fid⟩ : EventM6) →
+      tr[b]? = some (⟨.freeze ib, .Ok fid⟩ : EventM6) → False := by
+    intro a b ia ib hab ha hb
+    obtain ⟨haLen, haEq⟩ := List.getElem?_eq_some_iff.mp ha
+    obtain ⟨hbLen, hbEq⟩ := List.getElem?_eq_some_iff.mp hb
+    obtain ⟨preA, hdropsA, hstepA⟩ := hstepAt a haLen
+    obtain ⟨preB, hdropsB, hstepB⟩ := hstepAt b hbLen
+    rw [haEq] at hstepA; rw [hbEq] at hstepB
+    obtain ⟨hfA, hnextA⟩ := simpleStepM6_freeze_ok hstepA
+    obtain ⟨hfB, _⟩ := simpleStepM6_freeze_ok hstepB
+    have hmono := (simpleTrace_counters_mono hstepAt (a := a + 1) (c := b) hab (by omega)).2.2
+    rw [hnextA, ← hdropsB.2.2.2.1] at hmono
+    omega
+  have hj : j₁ = j₂ := by
+    rcases Nat.lt_trichotomy j₁ j₂ with hlt | heq | hgt
+    · exact absurd (hlt_absurd hlt h₁ h₂) id
+    · exact heq
+    · exact absurd (hlt_absurd hgt h₂ h₁) id
+  subst hj
+  have hev := Option.some.inj (h₁.symm.trans h₂)
+  have hcall : (⟨.freeze iid₁, .Ok fid⟩ : EventM6).call = (⟨.freeze iid₂, .Ok fid⟩ : EventM6).call :=
+    congrArg EventM6.call hev
+  exact ⟨rfl, by cases hcall; rfl⟩
+
+private theorem simpleTrace_rollback_unique {relied : Nat → Prop} {tr : TranscriptM6}
+    {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
+    (hstepAt : ∀ t (ht : t < tr.length),
+      ∃ pre, (st t).AfterCallerOps pre ∧
+        Layered.Host.SimpleStepM6 pureM6Program (relied t) (dr t) pre (tr[t]'ht)
+          (st (t + 1)) (dr (t + 1)))
+    {i j₁ j₂ : Nat}
+    (h₁ : RollsBackToM6 tr i j₁) (h₂ : RollsBackToM6 tr i j₂) : j₁ = j₂ := by
+  obtain ⟨ev₁, hev₁, hbody₁⟩ := h₁
+  obtain ⟨ev₂, hev₂, hbody₂⟩ := h₂
+  obtain rfl : ev₁ = ev₂ := Option.some.inj (hev₁.symm.trans hev₂)
+  rcases hbody₁ with ⟨iid₁, tid₁, rfl, hcp₁⟩ | ⟨iid₁, cp₁, M₁, hmod₁, hbeg₁⟩
+  · rcases hbody₂ with ⟨iid₂, tid₂, heq, hcp₂⟩ | ⟨iid₂, cp₂, M₂, hmod₂, _⟩
+    · have hcall := congrArg EventM6.call heq
+      cases hcall
+      have hlt_absurd : ∀ {a b : Nat}, a < b →
+          tr[a]? = some (⟨.session (.checkpoint iid₁), .Ok tid₁⟩ : EventM6) →
+          tr[b]? = some (⟨.session (.checkpoint iid₁), .Ok tid₁⟩ : EventM6) → False := by
+        intro a b hab ha hb
+        obtain ⟨haLen, haEq⟩ := List.getElem?_eq_some_iff.mp ha
+        obtain ⟨hbLen, hbEq⟩ := List.getElem?_eq_some_iff.mp hb
+        obtain ⟨preA, _, hstepA⟩ := hstepAt a haLen
+        obtain ⟨preB, hdropsB, hstepB⟩ := hstepAt b hbLen
+        rw [haEq] at hstepA; rw [hbEq] at hstepB
+        obtain ⟨htA, hnextA⟩ := simpleStepM6_checkpoint_ok hstepA
+        obtain ⟨htB, _⟩ := simpleStepM6_checkpoint_ok hstepB
+        have hmono := (simpleTrace_counters_mono hstepAt (a := a + 1) (c := b) hab (by omega)).1
+        rw [hnextA, ← hdropsB.2.1] at hmono
+        have hEqT : preA.nextTokenEvent = preB.nextTokenEvent :=
+          congrArg Prod.fst (htA.symm.trans htB)
+        omega
+      rcases Nat.lt_trichotomy j₁ j₂ with hlt | heq | hgt
+      · exact absurd (hlt_absurd hlt hcp₁ hcp₂) id
+      · exact heq
+      · exact absurd (hlt_absurd hgt hcp₂ hcp₁) id
+    · rcases hmod₂ with h | ⟨_, _, _, h, _⟩ <;> cases congrArg EventM6.call h
+  · rcases hbody₂ with ⟨_, _, heq, _⟩ | ⟨iid₂, cp₂, M₂, hmod₂, hbeg₂⟩
+    · rcases hmod₁ with h | ⟨_, _, _, h, _⟩ <;> cases congrArg EventM6.call (h.symm.trans heq)
+    · have hcpEq : cp₁ = cp₂ := by
+        rcases hmod₁ with h1 | ⟨_, _, _, h1, _⟩ <;> rcases hmod₂ with h2 | ⟨_, _, _, h2, _⟩ <;>
+          have hc := congrArg EventM6.call (h1.symm.trans h2) <;> cases hc <;> rfl
+      subst hcpEq
+      have hlt_absurd : ∀ {a b : Nat} {ia ib : InputId} {Ma Mb : AbiModuleArg}, a < b →
+          tr[a]? = some (⟨.beginModuleArtifact ia Ma, .Ok cp₁⟩ : EventM6) →
+          tr[b]? = some (⟨.beginModuleArtifact ib Mb, .Ok cp₁⟩ : EventM6) → False := by
+        intro a b ia ib Ma Mb hab ha hb
+        obtain ⟨haLen, haEq⟩ := List.getElem?_eq_some_iff.mp ha
+        obtain ⟨hbLen, hbEq⟩ := List.getElem?_eq_some_iff.mp hb
+        obtain ⟨preA, _, hstepA⟩ := hstepAt a haLen
+        obtain ⟨preB, hdropsB, hstepB⟩ := hstepAt b hbLen
+        rw [haEq] at hstepA; rw [hbEq] at hstepB
+        obtain ⟨hcA, hnextA⟩ := simpleStepM6_beginMod_ok hstepA
+        obtain ⟨hcB, _⟩ := simpleStepM6_beginMod_ok hstepB
+        have hmono := (simpleTrace_counters_mono hstepAt (a := a + 1) (c := b) hab (by omega)).2.1
+        rw [hnextA, ← hdropsB.2.2.1] at hmono
+        omega
+      rcases Nat.lt_trichotomy j₁ j₂ with hlt | heq | hgt
+      · exact absurd (hlt_absurd hlt hbeg₁ hbeg₂) id
+      · exact heq
+      · exact absurd (hlt_absurd hgt hbeg₂ hbeg₁) id
+
+private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : TranscriptM6}
+    {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
+    (hstepAt : ∀ t (ht : t < tr.length),
+      ∃ pre, (st t).AfterCallerOps pre ∧
+        Layered.Host.SimpleStepM6 pureM6Program (relied t) (dr t) pre (tr[t]'ht)
+          (st (t + 1)) (dr (t + 1)))
+    (n : Nat) (hn : n ≤ tr.length) :
+    CpStackTokensLt (st n) (cpStackAt tr n) := by
+  induction n with
+  | zero =>
+    intro iid oc hoc
+    simp [cpStackAt] at hoc
+  | succ n ih =>
+    have hn' : n < tr.length := by omega
+    obtain ⟨pre, hdrops, hstep⟩ := hstepAt n hn'
+    obtain ⟨hleT, hleM, _⟩ := simpleStepM6_counters_le hstep
+    have hprev := ih (by omega)
+    have hltOfPrev : ∀ iid oc, oc ∈ cpStackAt tr n iid →
+        match oc with
+        | .session tid => ∃ oid, oid < (st (n + 1)).nextTokenEvent ∧ tid = (oid, 0)
+        | .modOuter m | .modInner m => m < (st (n + 1)).nextModToken := by
+      intro iid oc hoc
+      have h0 := hprev iid oc hoc
+      cases oc with
+      | session tid =>
+        obtain ⟨oid, hlt, rfl⟩ := h0
+        exact ⟨oid, Nat.lt_of_lt_of_le hlt (hdrops.2.1 ▸ hleT), rfl⟩
+      | modOuter m => exact Nat.lt_of_lt_of_le h0 (hdrops.2.2.1 ▸ hleM)
+      | modInner m => exact Nat.lt_of_lt_of_le h0 (hdrops.2.2.1 ▸ hleM)
+    intro iid oc hoc
+    rw [cpStackAt_succ, List.getElem?_eq_getElem hn'] at hoc
+    have hstepEv : Layered.Host.SimpleStepM6 pureM6Program (relied n) (dr n) pre (tr[n]'hn')
+        (st (n + 1)) (dr (n + 1)) := hstep
+    generalize hev : tr[n]'hn' = ev at hoc hstepEv
+    unfold cpStep at hoc
+    split at hoc
+    · exact hltOfPrev iid oc hoc
+    · rcases ev with ⟨c, ret⟩
+      cases c with
+      | session sc =>
+        cases sc with
+        | checkpoint j =>
+          cases ret with
+          | Ok tid =>
+            simp only [List.mem_cons] at hoc
+            rcases hoc with rfl | htail
+            · obtain ⟨htid, hnext⟩ := simpleStepM6_checkpoint_ok hstepEv
+              exact ⟨pre.nextTokenEvent, by omega, htid⟩
+            · exact hltOfPrev iid oc htail
+          | Err _ => exact hltOfPrev iid oc hoc
+        | commitCp _ tid | rollbackCp _ tid =>
+          cases ret with
+          | Ok _ =>
+            cases hst : cpStackAt tr n iid with
+            | nil => simp [hst] at hoc
+            | cons hd tl =>
+              rw [hst] at hoc
+              cases hd with
+              | session t =>
+                dsimp only at hoc
+                split at hoc
+                · exact hltOfPrev iid oc (by rw [hst]; exact List.mem_cons_of_mem _ hoc)
+                · exact hltOfPrev iid oc (by rw [hst]; exact hoc)
+              | _ => exact hltOfPrev iid oc (by rw [hst]; exact hoc)
+          | Err _ => exact hltOfPrev iid oc hoc
+        | _ => exact hltOfPrev iid oc hoc
+      | beginModuleArtifact j arg =>
+        cases ret with
+        | Ok cp =>
+          simp only [List.mem_cons] at hoc
+          rcases hoc with rfl | rfl | htail
+          · obtain ⟨hcp, hnext⟩ := simpleStepM6_beginMod_ok hstepEv; omega
+          · obtain ⟨hcp, hnext⟩ := simpleStepM6_beginMod_ok hstepEv; omega
+          · exact hltOfPrev iid oc htail
+        | Err _ => exact hltOfPrev iid oc hoc
+      | commitModuleArtifact _ cp _ _ =>
+        cases hst : cpStackAt tr n iid with
+        | nil => simp [hst] at hoc
+        | cons hd tl =>
+          rw [hst] at hoc
+          cases hd with
+          | modInner a =>
+            cases tl with
+            | nil => exact hltOfPrev iid oc (by rw [hst]; exact hoc)
+            | cons hd2 tl2 =>
+              cases hd2 with
+              | modOuter b =>
+                dsimp only at hoc
+                split at hoc
+                · exact hltOfPrev iid oc (by rw [hst]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hoc))
+                · exact hltOfPrev iid oc (by rw [hst]; exact hoc)
+              | _ => exact hltOfPrev iid oc (by rw [hst]; exact hoc)
+          | _ => exact hltOfPrev iid oc (by rw [hst]; exact hoc)
+      | rollbackModuleArtifact _ cp =>
+        cases ret with
+        | Ok _ =>
+          cases hst : cpStackAt tr n iid with
+          | nil => simp [hst] at hoc
+          | cons hd tl =>
+            rw [hst] at hoc
+            cases hd with
+            | modInner a =>
+              cases tl with
+              | nil => exact hltOfPrev iid oc (by rw [hst]; exact hoc)
+              | cons hd2 tl2 =>
+                cases hd2 with
+                | modOuter b =>
+                  dsimp only at hoc
+                  split at hoc
+                  · exact hltOfPrev iid oc (by rw [hst]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hoc))
+                  · exact hltOfPrev iid oc (by rw [hst]; exact hoc)
+                | _ => exact hltOfPrev iid oc (by rw [hst]; exact hoc)
+            | _ => exact hltOfPrev iid oc (by rw [hst]; exact hoc)
+        | Err _ => exact hltOfPrev iid oc hoc
+      | thaw _ _ => simp at hoc
+      | loadBootstrapMapped .. | loadBootstrapMappedRoot .. =>
+        cases ret with
+        | Ok _ => simp at hoc
+        | Err _ => exact hltOfPrev iid oc hoc
+      | _ => exact hltOfPrev iid oc hoc
+
 private theorem meaningOfInput_base_packed {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPacked s rows) :
     (meaningOfInput s).name 0#u32 = some .anonymous ∧
@@ -5358,10 +5736,27 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
                 have hsimPre := hostSimM6_afterCallerOps hdrops hsimSt
                 have hmsPre := meaningMatchesStateM6_afterCallerOps hdrops hmsSt
                 have hfrPre := frozensMatchTranscriptM6_afterCallerOps hdrops hfrSt
+                have huniqF : ∀ fid j₁ j₂ iidF₁ iidF₂, j₁ < s.step → j₂ < s.step →
+                    tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : EventM6) →
+                    tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : EventM6) → j₁ = j₂ ∧ iidF₁ = iidF₂ :=
+                  fun _ _ _ _ _ _ _ h₁ h₂ => simpleTrace_freeze_unique hstepS h₁ h₂
+                have huniqRoll : ∀ j₁ j₂ iid, (tr[s.step]'hi).input? = some iid →
+                    RollsBackToM6 tr s.step j₁ → RollsBackToM6 tr s.step j₂ → j₁ = j₂ :=
+                  fun _ _ _ _ h₁ h₂ => simpleTrace_rollback_unique hstepS h₁ h₂
+                have hltPre : CpStackTokensLt pre cpPre := by
+                  intro iid oc hoc
+                  rw [hcpPre iid] at hoc
+                  have h0 := simpleTrace_cpStackTokensLt hstepS s.step (Nat.le_of_lt hi) iid oc hoc
+                  cases oc with
+                  | session tid =>
+                    obtain ⟨oid, hlt, rfl⟩ := h0
+                    exact ⟨oid, hdrops.2.1 ▸ hlt, rfl⟩
+                  | modOuter m => exact hdrops.2.2.1 ▸ h0
+                  | modInner m => exact hdrops.2.2.1 ▸ h0
                 obtain ⟨renAt, kP, gP, cpP, ctrP, fmP, fmsP,
                     hsimP, hcpP, hsyncP, hmesP, hreadP, hmkP, hfrP, hsettleP, hsecP, hsnapP⟩ :=
                   dag_step_simple laws hFk (List.getElem?_eq_getElem hi) hstep hnc hsimPre hmsPre
-                    (hmsStepEq s.run s.step) hsyncPre hcpPre hmkPre hfrPre hreg
+                    (hmsStepEq s.run s.step) hsyncPre hcpPre hmkPre hfrPre hreg huniqF huniqRoll hltPre
                 have hnextLe : pre.nextInputId ≤ (stOf s.run (s.step + 1)).nextInputId :=
                   simpleStepM6_nextInputId_le hstep
                 have hmsP : MeaningMatchesStateM6 (stOf s.run (s.step + 1)) (ms s.run (s.step + 1)) := by
