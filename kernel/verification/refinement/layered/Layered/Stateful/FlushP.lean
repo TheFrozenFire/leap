@@ -292,7 +292,8 @@ def JobCheckedOKP (o : Option InputId) (s₀ : parse.Input) (rows : U32 → Opti
     AllReplies (LegalReply pureSessionProgram.closures o) q ∧
     bodyAt (Leap.Host.Twin.Body.Kernel.parse.check_job t ev st job) q = .ok (t', st', .Ok ())
 
-/-- `CoveredJobsChecked` over `JobCheckedOKP`. -/
+/-- Every schedule position covered by `covered` maps under `order` to an in-range job index whose
+job satisfies `JobCheckedOKP o s₀ rows ev job`. -/
 def CoveredJobsCheckedP (o : Option InputId) (s₀ : parse.Input) (rows : U32 → Option env.Decl)
     (ev : env.Environment) (jobs : List parse.Job)
     (order : List Usize) (covered : List (Usize × Usize)) : Prop :=
