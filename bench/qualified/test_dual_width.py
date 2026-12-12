@@ -59,17 +59,18 @@ class DualWidthTest(unittest.TestCase):
         self.assertIn('(16 cores, CPUs 0-15, plain Leap)', md)
         self.assertIn('| 16/16 |', md)
 
-        # Forced-width diagnostic session is explicitly tagged
+        # A forced-width session is tagged
         s16f = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True,
                              'forcedLanes': True, 'builds': builds})
         self.assertTrue(s16f['forcedLanes'])
-        self.assertIn('forced 16 lanes — diagnostic', qscore.markdown(s16f))
+        self.assertIn('(16 cores, CPUs 0-15, forced 16 lanes)', qscore.markdown(s16f))
 
-        # Legacy session without width defaults to 8 cores, plain Leap
+        # A session from before plain measurement (no width, no forcedLanes) ran forced 8 lanes on 8 cores
         s8 = qscore.score({'arms': ['stock', 'leap'], 'builds': builds})
         self.assertEqual(s8['width'], 8)
         self.assertEqual(s8['cpus'], '0-7')
-        self.assertIn('(8 cores, CPUs 0-7, plain Leap)', qscore.markdown(s8))
+        self.assertTrue(s8['forcedLanes'])
+        self.assertIn('(8 cores, CPUs 0-7, forced 8 lanes)', qscore.markdown(s8))
 
     def test_breadth_score_isolates_stock_by_width_and_rejects_zero_modules(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -135,9 +136,10 @@ class DualWidthTest(unittest.TestCase):
                         host['width'] = w
                         sc['width'] = w
                         sc['cpus'] = f'0-{w - 1}'
-                    if forced:
-                        host['forcedLanes'] = True
-                        sc['forcedLanes'] = True
+                    if w is not None:
+                        # A session since plain measurement records forcedLanes and its builds' lanes.
+                        host['forcedLanes'] = sc['forcedLanes'] = forced
+                        sc['lanes'] = {'stock': [w], '/tmp/leap': [w if forced else 8]}
                     (d / 'host.json').write_text(json.dumps(host))
                     (d / 'score.json').write_text(json.dumps(sc))
                 rows = {r['run']: r for r in collect.qualified()}
@@ -146,6 +148,9 @@ class DualWidthTest(unittest.TestCase):
                 self.assertEqual(rows['headline-w16-1212-0300-bbb']['width'], 16)
                 self.assertEqual(rows['headline-w16-1212-0300-bbb']['cpus'], '0-15')
                 self.assertNotIn('headline-w16-forced-1212-0310-ccc', rows)
+                self.assertTrue(rows['headline-1211-0216-aaa']['legacyForced'])
+                self.assertFalse(rows['headline-w16-1212-0300-bbb']['legacyForced'])
+                self.assertEqual(rows['headline-w16-1212-0300-bbb']['lanes']['/tmp/leap'], [8])
             finally:
                 collect.SCRATCH = old_scratch
 

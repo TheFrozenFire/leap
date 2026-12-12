@@ -50,7 +50,8 @@ def score(state):
     width = int(state.get('width', 8))
     cpus = state.get('cpus', f'0-{width - 1}')
     suite_only = bool(state.get('suiteOnly'))
-    forced_lanes = bool(state.get('forcedLanes', False))
+    # A session from before plain measurement has no forcedLanes: its leap arms ran LEAP_BUILD_LANES at the width.
+    forced_lanes = bool(state.get('forcedLanes', True))
     threshold, rounds = (5.0 if a == 'stock' else 1.0), ROUNDS
     unit_list = [(p, c) for p in PROJECTS for c in ('cold', 'warm')] + ([] if suite_only else [('mathlib', 'cold')])
     units = []
@@ -103,8 +104,8 @@ def markdown(s):
     a, b = s['arms']
     width = int(s.get('width', 8))
     cpus = s.get('cpus', f'0-{width - 1}')
-    forced = bool(s.get('forcedLanes', False))
-    mode_tag = f'forced {width} lanes — diagnostic' if forced else 'plain Leap'
+    forced = bool(s.get('forcedLanes', True))
+    mode_tag = f'forced {width} lanes' if forced else 'plain Leap'
     f = lambda x: f'{x:.2f}' if x else '–'
     rng = lambda x: f'{f(x["median"])} ({f(x["min"])}–{f(x["max"])})' if x.get('median') else '–'
     lines = [f'# Qualified session ({width} cores, CPUs {cpus}, {mode_tag}): {a} ÷ {b}, {s["rounds"]} rounds, threshold {s["threshold"]:g}×', '']
