@@ -148,7 +148,7 @@ private theorem current_history {A p} {code : CodeTable A} {history n stack op n
       · unfold SuspendedAt at *
         rw [Entry.events_append, singletonEvents, br]
         simpa [bracketInputs] using previous
-  | endStagedDrop _ =>
+  | endStagedDrop _ | leaveUnwoundSite _ =>
     cases frames with
     | cons _ childIssued _ parents =>
       cases parents with

@@ -147,6 +147,13 @@ inductive BracketStep {A p} (code : CodeTable A) (owner : Activation p) :
       BracketStep code owner n (⟨owner, ancestor, e, f, u, drops⟩ :: stack)
         (some (.unwindMutex m cellId))
         n (⟨owner, ancestor, e, f, true, drops'⟩ :: stack)
+  | leaveUnwoundSite {n ancestor e f t k a child uChild pdrops stack}
+      (notLeaf : isResourceSite k = false) :
+      BracketStep code owner n
+        (⟨⟨owner.lane, t⟩, some owner, .site k a, child, uChild, []⟩ ::
+          ⟨owner, ancestor, e, .waiting f t.serial, false, pdrops⟩ :: stack)
+        (some (.leaveUnwoundSite t k a))
+        n (⟨owner, ancestor, e, .waiting f t.serial, true, pdrops⟩ :: stack)
   | enterThread {n start} (fresh : owner.ticket.serial = n) :
       BracketStep code owner n [] (some (.enterThread start)) (n+1)
         [Saved.start code owner none (.thread start)]

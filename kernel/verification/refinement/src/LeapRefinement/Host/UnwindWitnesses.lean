@@ -195,16 +195,17 @@ theorem moved_handle_stays_consumed_after_unwind {A : ABI} {p : Nat} (D : Handle
         · cases hobs
         · exact hnoNew l (List.mem_append_right _ h3) c' args' ret' out' hobs hret
 
-/-- Under `WellBehavedCaller`, any handle used (shared, exclusive, or moved) by an activation that
-leaves via `leaveUnwoundABI` cannot be passed to any later call or dropped. -/
+/-- Under `WellBehavedCaller`, any handle in `D.retiredOnUnwind c` (the affected receiver `Input`)
+of an activation that leaves via `leaveUnwoundABI` cannot be passed to any later `enterABI` call;
+dropping live borrowed handles (such as a shared `Checkpoint` token or the retired `Input` itself)
+remains admitted. -/
 theorem unwound_handle_banned_by_caller {A : ABI} {p : Nat} {D : HandleDiscipline A}
     {pre post : List (Label A p)} {act : Activation p} {c : A.Call} {args : A.Args c}
     (hc : WellBehavedCaller D (pre ++ ⟨act, .leaveUnwoundABI c args⟩ :: post))
-    {h : A.Drop} {u : Use} (hu : (h, u) ∈ D.uses c) :
+    {h : A.Drop} (hu : h ∈ D.retiredOnUnwind c) :
     ∀ l' ∈ post,
-      l'.observation ≠ .dropPublic h ∧
       ∀ c' args', l'.observation = .enterABI c' args' → ∀ u', (h, u') ∉ D.uses c' :=
-  hc.2.2 pre ⟨act, .leaveUnwoundABI c args⟩ post rfl c args rfl h u hu
+  hc.2.2 pre ⟨act, .leaveUnwoundABI c args⟩ post rfl c args rfl h hu
 
 /-- `stagedDrop`-in-parent-span invariant: along any `Run`, whenever a pinned `Staged::drop` child
 activation finishes (`endStagedDrop t path`) at log position `e`, it was opened by its parent
@@ -342,7 +343,10 @@ theorem stagedDropEntryCode_steps {A : ABI} (path : std.path.PathBuf) (t : Nat) 
     (v := (.Ok () : Generated.Reply .removeFile))
     (liftOk_finished (⟨path, false⟩ : snapshot.Staged))
 
-/-- A minimal witness ABI for `write_bootstrap`'s staging-lock region. -/
+/-- A minimal **protocol-level** witness ABI for the staging-lock and buffer-drop protocol
+mechanics (distinct from the pinned `sessionEntryCode` / `stagedDropEntryCode` witnesses below and
+from the direct production `m6EntryCode (.writeBootstrap ...)` witnesses in
+`Layered/Stateful/UnwindWitnessesM6.lean`). -/
 inductive WitnessCall where
   | newObj (id : Nat)
   | writeEncodeErr (iid : Nat) (src : std.path.PathBuf) (data : Slice U8)
@@ -373,6 +377,12 @@ def witnessDiscipline : HandleDiscipline witnessABI where
   returned
     | .newObj _, iid => [iid]
     | _, _ => []
+  retiredOnUnwind
+    | .newObj _ => []
+    | .writeEncodeErr iid _ _ => [iid]
+    | .writeIntoInnerErr iid _ => [iid]
+    | .writeUnwind iid _ => [iid]
+    | .resumedWrite iid => [iid]
 
 def witnessPublicOps (p : Nat) : PublicOps witnessABI p where
   enter _ _ _ c _ (st : Nat) :=
@@ -785,7 +795,7 @@ theorem witness_empty_drops_unwind_then_resumed_call_session (threads : NonZeroU
       · cases hobs
       · cases hobs
         exact ⟨by simp [OpenCalls, l0, l1, l2, l3], [l0, l1], [], rfl, fun _ h => nomatch h⟩
-    · intro pre l post heq c args hobs h u hu
+    · intro pre l post heq c args hobs h hu
       have hp : pre ++ [l] <+: log := ⟨post, by simpa [List.append_assoc] using heq.symm⟩
       rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
       · cases hobs
@@ -1019,7 +1029,7 @@ private theorem caller_append_normal {D : HandleDiscipline witnessABI}
     (hinner : InnerOnly inner)
     (huses : ∀ h u, (h, u) ∈ D.uses c → Live D pre h)
     (hnoUnw : ∀ pre₁ l₁ post₁, pre = pre₁ ++ l₁ :: post₁ → ∀ c₁ a₁, l₁.observation = .leaveUnwoundABI c₁ a₁ →
-      ∀ h u, (h, u) ∈ D.uses c₁ → ∀ u', (h, u') ∉ D.uses c) :
+      ∀ h, h ∈ D.retiredOnUnwind c₁ → ∀ u', (h, u') ∉ D.uses c) :
     WellBehavedCaller D (pre ++ (⟨act, .enterABI c ()⟩ :: inner ++ [⟨act, .leaveABI c () ret ()⟩])) := by
   let seg := ⟨act, .enterABI c ()⟩ :: inner ++ [⟨act, .leaveABI c () ret ()⟩]
   have hprefix_split : ∀ p l, p ++ [l] <+: pre ++ seg →
@@ -1116,7 +1126,7 @@ private theorem caller_append_normal {D : HandleDiscipline witnessABI}
     have hm1 : l ∈ pre ++ seg := by obtain ⟨s, hs⟩ := hp; rw [← hs]; simp
     have hm2 : l' ∈ pre ++ seg := by
       have ht := List.IsPrefix.trans hp' (List.IsPrefix.trans ⟨[l], rfl⟩ hp)
-      obtain ⟨s, hs⟩ := ht; rw [← hs]; simp
+      exact ht.subset (by simp)
     rw [hallLane l hm1, hallLane l' hm2]
   · intro p l hp c' args' hobs
     rcases hprefix_split p l hp with h1 | ⟨rfl, rfl⟩ | ⟨i₁, i₂, hi, rfl⟩ | ⟨rfl, rfl⟩
@@ -1125,7 +1135,7 @@ private theorem caller_append_normal {D : HandleDiscipline witnessABI}
     · have habi := (hinner l (hi ▸ List.mem_append_right _ List.mem_cons_self)).2.1
       rw [Label.isABI, hobs] at habi; cases habi
     · cases hobs
-  · intro p l post heq c' args' hobs h u hu l' hl'
+  · intro p l post heq c' args' hobs h hu l' hl'
     have hp : p ++ [l] <+: pre ++ seg := ⟨post, by simpa [seg, List.append_assoc] using heq.symm⟩
     rcases hprefix_split p l hp with h1 | ⟨rfl, rfl⟩ | ⟨i₁, i₂, hi, rfl⟩ | ⟨rfl, rfl⟩
     · obtain ⟨postPre, hpp⟩ := h1
@@ -1136,14 +1146,13 @@ private theorem caller_append_normal {D : HandleDiscipline witnessABI}
         exact List.cons.inj (List.append_cancel_left h2) |>.2
       rw [hpost_eq] at hl'
       rcases List.mem_append.mp hl' with hInPre | hInSeg
-      · exact hpre.2.2 p l postPre hpre_eq c' args' hobs h u hu l' hInPre
+      · exact hpre.2.2 p l postPre hpre_eq c' args' hobs h hu l' hInPre
       · rcases List.mem_cons.mp hInSeg with rfl | hrest
-        · exact ⟨by simp, fun c'' a'' ho u' => by cases ho; exact hnoUnw p l postPre hpre_eq c' args' hobs h u hu u'⟩
+        · intro c'' a'' ho u'; cases ho; exact hnoUnw p l postPre hpre_eq c' args' hobs h hu u'
         · rcases List.mem_append.mp hrest with hIn | hLast
-          · obtain ⟨-, habi, hnd⟩ := hinner l' hIn
-            exact ⟨hnd h, fun c'' a'' ho => by rw [Label.isABI, ho] at habi; cases habi⟩
+          · intro c'' a'' ho; have habi := (hinner l' hIn).2.1; rw [Label.isABI, ho] at habi; cases habi
           · rcases List.mem_singleton.mp hLast with rfl
-            exact ⟨by simp, fun _ _ ho => by cases ho⟩
+            intro _ _ ho; cases ho
     · cases hobs
     · have habi := (hinner l (hi ▸ List.mem_append_right _ List.mem_cons_self)).2.1
       rw [Label.isABI, hobs] at habi; cases habi
@@ -1158,7 +1167,7 @@ private theorem caller_append_unwound {D : HandleDiscipline witnessABI}
     (hinner : InnerOnly inner)
     (huses : ∀ h u, (h, u) ∈ D.uses c → Live D pre h)
     (hnoUnw : ∀ pre₁ l₁ post₁, pre = pre₁ ++ l₁ :: post₁ → ∀ c₁ a₁, l₁.observation = .leaveUnwoundABI c₁ a₁ →
-      ∀ h u, (h, u) ∈ D.uses c₁ → ∀ u', (h, u') ∉ D.uses c) :
+      ∀ h, h ∈ D.retiredOnUnwind c₁ → ∀ u', (h, u') ∉ D.uses c) :
     WellBehavedCaller D (pre ++ (⟨act, .enterABI c ()⟩ :: inner ++ [⟨act, .leaveUnwoundABI c ()⟩])) := by
   let seg := ⟨act, .enterABI c ()⟩ :: inner ++ [⟨act, .leaveUnwoundABI c ()⟩]
   have hprefix_split : ∀ p l, p ++ [l] <+: pre ++ seg →
@@ -1250,7 +1259,7 @@ private theorem caller_append_unwound {D : HandleDiscipline witnessABI}
     have hm1 : l ∈ pre ++ seg := by obtain ⟨s, hs⟩ := hp; rw [← hs]; simp
     have hm2 : l' ∈ pre ++ seg := by
       have ht := List.IsPrefix.trans hp' (List.IsPrefix.trans ⟨[l], rfl⟩ hp)
-      obtain ⟨s, hs⟩ := ht; rw [← hs]; simp
+      exact ht.subset (by simp)
     rw [hallLane l hm1, hallLane l' hm2]
   · intro p l hp c' args' hobs
     rcases hprefix_split p l hp with h1 | ⟨rfl, rfl⟩ | ⟨i₁, i₂, hi, rfl⟩ | ⟨rfl, rfl⟩
@@ -1263,7 +1272,7 @@ private theorem caller_append_unwound {D : HandleDiscipline witnessABI}
       rw [show pre ++ ⟨act, .enterABI c ()⟩ :: inner = (pre ++ [⟨act, .enterABI c ()⟩]) ++ inner by simp,
           openCalls_append_inner hinner]
       unfold OpenCalls; rw [List.foldl_append]; simp
-  · intro p l post heq c' args' hobs h u hu l' hl'
+  · intro p l post heq c' args' hobs h hu l' hl'
     have hp : p ++ [l] <+: pre ++ seg := ⟨post, by simpa [seg, List.append_assoc] using heq.symm⟩
     rcases hprefix_split p l hp with h1 | ⟨rfl, rfl⟩ | ⟨i₁, i₂, hi, rfl⟩ | ⟨rfl, rfl⟩
     · obtain ⟨postPre, hpp⟩ := h1
@@ -1274,14 +1283,13 @@ private theorem caller_append_unwound {D : HandleDiscipline witnessABI}
         exact List.cons.inj (List.append_cancel_left h2) |>.2
       rw [hpost_eq] at hl'
       rcases List.mem_append.mp hl' with hInPre | hInSeg
-      · exact hpre.2.2 p l postPre hpre_eq c' args' hobs h u hu l' hInPre
+      · exact hpre.2.2 p l postPre hpre_eq c' args' hobs h hu l' hInPre
       · rcases List.mem_cons.mp hInSeg with rfl | hrest
-        · exact ⟨by simp, fun c'' a'' ho u' => by cases ho; exact hnoUnw p l postPre hpre_eq c' args' hobs h u hu u'⟩
+        · intro c'' a'' ho u'; cases ho; exact hnoUnw p l postPre hpre_eq c' args' hobs h hu u'
         · rcases List.mem_append.mp hrest with hIn | hLast
-          · obtain ⟨-, habi, hnd⟩ := hinner l' hIn
-            exact ⟨hnd h, fun c'' a'' ho => by rw [Label.isABI, ho] at habi; cases habi⟩
+          · intro c'' a'' ho; have habi := (hinner l' hIn).2.1; rw [Label.isABI, ho] at habi; cases habi
           · rcases List.mem_singleton.mp hLast with rfl
-            exact ⟨by simp, fun _ _ ho => by cases ho⟩
+            intro _ _ ho; cases ho
     · cases hobs
     · have habi := (hinner l (hi ▸ List.mem_append_right _ List.mem_cons_self)).2.1
       rw [Label.isABI, hobs] at habi; cases habi
@@ -2370,7 +2378,7 @@ theorem witness_unwind_write_staged_then_resumed_call (src : std.path.PathBuf) :
           exact ⟨hnd 1, fun _ _ ho => by rw [Label.isABI, ho] at habi; cases habi⟩
         · rcases List.mem_singleton.mp hLast with rfl
           exact ⟨by simp, fun _ _ ho => by cases ho⟩
-    · intro p l post heq c₁ a₁ hobs h u hu u' hu'
+    · intro p l post heq c₁ a₁ hobs h hu u' hu'
       have hm : l ∈ (lNew0 ++ lNew1) ++ (⟨wAct 2, .enterABI cU ()⟩ :: innerU ++ [⟨wAct 2, .leaveUnwoundABI cU ()⟩]) := by
         have h1 : lNew0 ++ lNew1 ++ stagingPrefixLabels cU src 2 ++ lUnwTail =
             (lNew0 ++ lNew1) ++ (⟨wAct 2, .enterABI cU ()⟩ :: innerU ++ [⟨wAct 2, .leaveUnwoundABI cU ()⟩]) := by
@@ -2620,7 +2628,7 @@ theorem witness_empty_drops_unwind_write_bootstrap (src : std.path.PathBuf) :
           by simp [hPreR, lNew0, lNew1, lUnw, List.append_assoc],
           ⟨.newObj 1, (), 1, (), rfl, by simp [witnessDiscipline]⟩,
           fun l' hl' => by simp [lUnw] at hl'; rcases hl' with rfl | rfl <;> exact ⟨by simp, fun _ _ ho => by cases ho <;> simp [witnessDiscipline, cU]⟩⟩)
-      (fun p l post heq c₁ a₁ hobs h u hu u' hu' => by
+      (fun p l post heq c₁ a₁ hobs h hu u' hu' => by
         have hm : l ∈ hPreR := heq ▸ List.mem_append_right _ List.mem_cons_self
         simp [hPreR, lNew0, lNew1, lUnw] at hm
         rcases hm with rfl | rfl | rfl | rfl | rfl | rfl <;> try cases hobs
@@ -2630,6 +2638,510 @@ theorem witness_empty_drops_unwind_write_bootstrap (src : std.path.PathBuf) :
   · simp [cells3, smReleased, StdMutexState.set]
 
 end WriteBootstrapWitnesses
+
+
+/-! ### Witness A: Refined `NoReuseAfterUnwind` on `sessionDiscipline` (Astra #1 / Fable)
+
+After an unwound `commitCp 0 (0, 0)`:
+1. Dropping the live shared `Checkpoint` token (`dropPublic (.token (0, 0))`) — and dropping the
+   retired `Input` (`dropPublic (.input 0)`) — is **admitted** by `WellBehavedCaller sessionDiscipline`.
+2. Passing `.input 0` to any later `enterABI` call is **forbidden** by `NoReuseAfterUnwind sessionDiscipline`.
+3. After an unwound `rollbackCp 0 (0, 0)` (which **moves** `.token (0, 0)`), `.token (0, 0)` is no
+   longer `Live`, so both `dropPublic (.token (0, 0))` and any later use remain **forbidden** by
+   `Borrowing`. -/
+
+section SessionDisciplineCallerWitnesses
+
+/-- Concrete `sessionABI` witness showing that after `commitCp 0 (0, 0)` leaves via
+`leaveUnwoundABI`, dropping the live shared `Checkpoint` token (and the retired `Input`) is
+admitted by `WellBehavedCaller sessionDiscipline`, whereas any later `enterABI` on `.input 0`
+violates `NoReuseAfterUnwind sessionDiscipline`. -/
+theorem commitCp_unwind_admits_token_drop_and_bans_input_reuse
+    (threads : NonZeroUsize) (inp0 inp1 : parse.Input) (cp : parse.transaction.Checkpoint) :
+    let l0 : Label sessionABI 0 := ⟨wAct 0, .enterABI (.newInput threads) ()⟩
+    let l1 : Label sessionABI 0 := ⟨wAct 0, .leaveABI (.newInput threads) () (0 : InputId) inp0⟩
+    let l2 : Label sessionABI 0 := ⟨wAct 1, .enterABI (.checkpoint 0) inp0⟩
+    let l3 : Label sessionABI 0 := ⟨wAct 1, .leaveABI (.checkpoint 0) inp0 (.Ok (0, 0)) (inp1, .Ok cp)⟩
+    let l4 : Label sessionABI 0 := ⟨wAct 2, .enterABI (.commitCp 0 (0, 0)) (inp1, cp)⟩
+    let l5 : Label sessionABI 0 := ⟨wAct 2, .leaveUnwoundABI (.commitCp 0 (0, 0)) (inp1, cp)⟩
+    let l6 : Label sessionABI 0 := ⟨wAct 3, .dropPublic (.token (0, 0))⟩
+    let l7 : Label sessionABI 0 := ⟨wAct 4, .dropPublic (.input 0)⟩
+    WellBehavedCaller sessionDiscipline [l0, l1, l2, l3, l4, l5, l6, l7] ∧
+    ¬ NoReuseAfterUnwind sessionDiscipline
+        [l0, l1, l2, l3, l4, l5, l6, ⟨wAct 5, .enterABI (.flush 0) inp1⟩] := by
+  intro l0 l1 l2 l3 l4 l5 l6 l7
+  let log := [l0, l1, l2, l3, l4, l5, l6, l7]
+  have hsplit : ∀ p l, p ++ [l] <+: log →
+      (p = [] ∧ l = l0) ∨
+      (p = [l0] ∧ l = l1) ∨
+      (p = [l0, l1] ∧ l = l2) ∨
+      (p = [l0, l1, l2] ∧ l = l3) ∨
+      (p = [l0, l1, l2, l3] ∧ l = l4) ∨
+      (p = [l0, l1, l2, l3, l4] ∧ l = l5) ∨
+      (p = [l0, l1, l2, l3, l4, l5] ∧ l = l6) ∨
+      (p = [l0, l1, l2, l3, l4, l5, l6] ∧ l = l7) := by
+    intro p l ⟨suf, hs⟩
+    match p with
+    | [] => simp [log] at hs; exact .inl ⟨rfl, hs.1⟩
+    | [_] => simp [log] at hs; rcases hs with ⟨rfl, rfl, _⟩; exact .inr (.inl ⟨rfl, rfl⟩)
+    | [_, _] => simp [log] at hs; rcases hs with ⟨rfl, rfl, rfl, _⟩; exact .inr (.inr (.inl ⟨rfl, rfl⟩))
+    | [_, _, _] => simp [log] at hs; rcases hs with ⟨rfl, rfl, rfl, rfl, _⟩; exact .inr (.inr (.inr (.inl ⟨rfl, rfl⟩)))
+    | [_, _, _, _] => simp [log] at hs; rcases hs with ⟨rfl, rfl, rfl, rfl, rfl, _⟩; exact .inr (.inr (.inr (.inr (.inl ⟨rfl, rfl⟩))))
+    | [_, _, _, _, _] => simp [log] at hs; rcases hs with ⟨rfl, rfl, rfl, rfl, rfl, rfl, _⟩; exact .inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, rfl⟩)))))
+    | [_, _, _, _, _, _] => simp [log] at hs; rcases hs with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, _⟩; exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, rfl⟩))))))
+    | [_, _, _, _, _, _, _] => simp [log] at hs; rcases hs with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, _⟩; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, rfl⟩))))))
+    | _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ => simp [log] at hs
+  have hopen01 : OpenCalls [l0, l1] = [] := by simp [OpenCalls, l0, l1]
+  have hopen03 : OpenCalls [l0, l1, l2, l3] = [] := by simp [OpenCalls, l0, l1, l2, l3]
+  have hopen05 : OpenCalls [l0, l1, l2, l3, l4, l5] = [] := by simp [OpenCalls, l0, l1, l2, l3, l4, l5]
+  have hopen06 : OpenCalls [l0, l1, l2, l3, l4, l5, l6] = [] := by simp [OpenCalls, l0, l1, l2, l3, l4, l5, l6]
+  constructor
+  · refine ⟨⟨?_, ?_⟩, ⟨?_, ?_, ?_⟩, ?_⟩
+    · intro p l hp c args hobs
+      rcases hsplit p l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · cases hobs
+        exact ⟨fun _ _ h => by simp [OpenCalls] at h, fun _ _ hu => nomatch hu⟩
+      · cases hobs
+      · cases hobs
+        refine ⟨fun _ _ h => (by rw [hopen01] at h; cases h), fun h u hu => ?_⟩
+        change (h, u) ∈ [(.input 0, .exclusive)] at hu
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp hu)
+        refine ⟨⟨[l0], l1, [], rfl, ⟨.newInput threads, (), (0 : InputId), inp0, rfl, List.mem_singleton.mpr rfl⟩,
+            fun _ h => nomatch h⟩,
+          fun _ _ ho _ _ => by rw [hopen01] at ho; cases ho⟩
+      · cases hobs
+      · cases hobs
+        refine ⟨fun _ _ h => (by rw [hopen03] at h; cases h), fun h u hu => ?_⟩
+        change (h, u) ∈ [(.input 0, .exclusive), (.token (0, 0), .shared)] at hu
+        rcases List.mem_cons.mp hu with h1 | h2
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1
+          refine ⟨⟨[l0], l1, [l2, l3], rfl,
+              ⟨.newInput threads, (), (0 : InputId), inp0, rfl, List.mem_singleton.mpr rfl⟩,
+              fun l' hl' => by
+                rcases List.mem_cons.mp hl' with rfl | hl'
+                · exact ⟨by simp [l2], fun _ _ ho => by cases ho; intro hm; dsimp only [sessionDiscipline, sessionUses] at hm; cases List.mem_singleton.mp hm⟩
+                · rcases List.mem_singleton.mp hl' with rfl
+                  exact ⟨by simp [l3], fun _ _ ho => by cases ho⟩⟩,
+            fun _ _ ho _ _ => by rw [hopen03] at ho; cases ho⟩
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp h2)
+          refine ⟨⟨[l0, l1, l2], l3, [], rfl,
+              ⟨.checkpoint 0, inp0, .Ok (0, 0), (inp1, .Ok cp), rfl, List.mem_singleton.mpr rfl⟩,
+              fun _ h => nomatch h⟩,
+            fun _ _ ho _ _ => by rw [hopen03] at ho; cases ho⟩
+      · cases hobs
+      · cases hobs
+      · cases hobs
+    · intro p l hp h hobs
+      rcases hsplit p l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+        try cases hobs
+      · -- dropPublic (.token (0, 0)) after unwound commitCp: Live and not open!
+        refine ⟨⟨[l0, l1, l2], l3, [l4, l5], rfl,
+            ⟨.checkpoint 0, inp0, .Ok (0, 0), (inp1, .Ok cp), rfl, List.mem_singleton.mpr rfl⟩,
+            fun l' hl' => by
+              rcases List.mem_cons.mp hl' with rfl | hl'
+              · exact ⟨by simp [l4], fun _ _ ho => by cases ho; intro hm; dsimp only [sessionDiscipline, sessionUses] at hm; exact (List.mem_cons.mp hm).elim (fun h => by cases h) (fun h => by cases List.mem_singleton.mp h)⟩
+              · rcases List.mem_singleton.mp hl' with rfl
+                exact ⟨by simp [l5], fun _ _ ho => by cases ho⟩⟩,
+          fun _ _ ho _ _ => by rw [hopen05] at ho; cases ho⟩
+      · -- dropPublic (.input 0) after unwound commitCp and token drop: Live and not open!
+        refine ⟨⟨[l0], l1, [l2, l3, l4, l5, l6], rfl,
+            ⟨.newInput threads, (), (0 : InputId), inp0, rfl, List.mem_singleton.mpr rfl⟩,
+            fun l' hl' => by
+              rcases List.mem_cons.mp hl' with rfl | hl'
+              · exact ⟨by simp [l2], fun _ _ ho => by cases ho; intro hm; dsimp only [sessionDiscipline, sessionUses] at hm; cases List.mem_singleton.mp hm⟩
+              · rcases List.mem_cons.mp hl' with rfl | hl'
+                · exact ⟨by simp [l3], fun _ _ ho => by cases ho⟩
+                · rcases List.mem_cons.mp hl' with rfl | hl'
+                  · exact ⟨by simp [l4], fun _ _ ho => by cases ho; intro hm; dsimp only [sessionDiscipline, sessionUses] at hm; exact (List.mem_cons.mp hm).elim (fun h => by cases h) (fun h => by cases List.mem_singleton.mp h)⟩
+                  · rcases List.mem_cons.mp hl' with rfl | hl'
+                    · exact ⟨by simp [l5], fun _ _ ho => by cases ho⟩
+                    · rcases List.mem_singleton.mp hl' with rfl
+                      exact ⟨(by intro heq; simp only [l6] at heq; cases heq), fun _ _ ho => by cases ho⟩⟩,
+          fun _ _ ho _ _ => by rw [hopen06] at ho; cases ho⟩
+    · intro p l hp c args ret out hobs
+      rcases hsplit p l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+        try cases hobs
+      · exact ⟨by simp [OpenCalls, l0, l1], [], [], rfl, fun _ h => nomatch h⟩
+      · exact ⟨by simp [OpenCalls, l0, l1, l2, l3], [l0, l1], [], rfl, fun _ h => nomatch h⟩
+    · intro p l hp _ p' l' hp' _
+      have hm1 : l ∈ log := hp.subset (by simp)
+      have hm2 : l' ∈ log := by
+        have ht := List.IsPrefix.trans hp' (List.IsPrefix.trans ⟨[l], rfl⟩ hp)
+        exact ht.subset (by simp)
+      have hln : ∀ x ∈ log, x.activation.lane = wLane := by
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx; · rfl
+        rcases List.mem_cons.mp hx with rfl | hx; · rfl
+        rcases List.mem_cons.mp hx with rfl | hx; · rfl
+        rcases List.mem_cons.mp hx with rfl | hx; · rfl
+        rcases List.mem_cons.mp hx with rfl | hx; · rfl
+        rcases List.mem_cons.mp hx with rfl | hx; · rfl
+        rcases List.mem_cons.mp hx with rfl | hx; · rfl
+        rcases List.mem_singleton.mp hx with rfl; rfl
+      rw [hln l hm1, hln l' hm2]
+    · intro p l hp c args hobs
+      rcases hsplit p l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+        try cases hobs
+      exact ⟨by simp [OpenCalls, l0, l1, l2, l3, l4, l5], [l0, l1, l2, l3], [], rfl, fun _ h => nomatch h⟩
+    · intro p l post heq c args hobs h hu l' hl'
+      have hp : p ++ [l] <+: log := ⟨post, by simpa [List.append_assoc] using heq.symm⟩
+      rcases hsplit p l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+        try cases hobs
+      have hpost : post = [l6, l7] := by
+        have h1 : [l0, l1, l2, l3, l4] ++ l5 :: post = [l0, l1, l2, l3, l4] ++ l5 :: [l6, l7] := heq.symm
+        exact (List.cons.inj (List.append_cancel_left h1)).2
+      rw [hpost] at hl'
+      rcases List.mem_cons.mp hl' with rfl | hl'
+      · intro _ _ ho; cases ho
+      · rcases List.mem_singleton.mp hl' with rfl; intro _ _ ho; cases ho
+  · intro hno
+    have hforbid := hno [l0, l1, l2, l3, l4] l5 [l6, ⟨wAct 5, .enterABI (.flush 0) inp1⟩] rfl
+      (.commitCp 0 (0, 0)) (inp1, cp) rfl (.input 0)
+      (List.mem_singleton.mpr rfl)
+      ⟨wAct 5, .enterABI (.flush 0) inp1⟩ (List.mem_cons_of_mem _ (List.mem_singleton.mpr rfl))
+      (.flush 0) inp1 rfl .exclusive
+    exact hforbid (List.mem_singleton.mpr rfl)
+
+/-- Move discipline is retained after an escaping unwind: after `rollbackCp 0 (0, 0)` (which moves
+`.token (0, 0)`) leaves via `leaveUnwoundABI`, dropping `.token (0, 0)` violates `Borrowing`. -/
+theorem rollbackCp_unwind_keeps_moved_token_unusable
+    (threads : NonZeroUsize) (inp0 inp1 : parse.Input) (cp : parse.transaction.Checkpoint) :
+    let l0 : Label sessionABI 0 := ⟨wAct 0, .enterABI (.newInput threads) ()⟩
+    let l1 : Label sessionABI 0 := ⟨wAct 0, .leaveABI (.newInput threads) () (0 : InputId) inp0⟩
+    let l2 : Label sessionABI 0 := ⟨wAct 1, .enterABI (.checkpoint 0) inp0⟩
+    let l3 : Label sessionABI 0 := ⟨wAct 1, .leaveABI (.checkpoint 0) inp0 (.Ok (0, 0)) (inp1, .Ok cp)⟩
+    let l4 : Label sessionABI 0 := ⟨wAct 2, .enterABI (.rollbackCp 0 (0, 0)) (inp1, cp)⟩
+    let l5 : Label sessionABI 0 := ⟨wAct 2, .leaveUnwoundABI (.rollbackCp 0 (0, 0)) (inp1, cp)⟩
+    let l6 : Label sessionABI 0 := ⟨wAct 3, .dropPublic (.token (0, 0))⟩
+    ¬ Borrowing sessionDiscipline [l0, l1, l2, l3, l4, l5, l6] := by
+  intro l0 l1 l2 l3 l4 l5 l6 hbor
+  have hlive : Live sessionDiscipline [l0, l1, l2, l3, l4, l5] (.token (0, 0)) :=
+    (hbor.2 [l0, l1, l2, l3, l4, l5] l6 ⟨[], rfl⟩ (.token (0, 0)) rfl).1
+  exact moved_handle_stays_consumed_after_unwind sessionDiscipline
+    (pre := [l0, l1, l2, l3]) (mid := []) (post := []) (act := wAct 2)
+    (c := .rollbackCp 0 (0, 0)) (args := (inp1, cp))
+    (h := .token (0, 0)) (List.mem_cons_of_mem _ List.mem_cons_self)
+    (fun _ h => nomatch h) hlive
+
+end SessionDisciplineCallerWitnesses
+
+/-! ### Witness B: Nested `.onceLockGetOrInit` unwind via `leaveUnwoundSite` (Astra #2 / Fable)
+
+1. `nested_site_unwind_after_guard_pop`: inside a nested `.site (.onceLockGetOrInit ...)` frame
+   holding a mutex guard, `unwindMutex` sets `uChild = true` and pops the guard, and then
+   `leaveUnwoundSite` pops the `.site` frame (`uChild = true`, `drops = []`) and sets the waiting
+   parent `unwinding := true` — chaining cleanly into either `returnCatchErr` (parent is a
+   `catchWorker` frame) or `leaveUnwoundABI` (parent is an `.abi` root).
+2. `witness_nested_onceLock_unwind_caught_by_catchWorker`: end-to-end `BoundaryReplay` from
+   `ProcessStart` where an outer ABI call enters a `catchWorker` frame, which enters a nested
+   `.onceLockGetOrInit .U32 .page` initializer; the initializer unwinds via `leaveUnwoundSite`
+   (leaving the `OnceLock` uninitialized = `none`), the `catchWorker` frame catches it via
+   `returnCatchErr`, and the outer ABI call completes normally (`leaveABI`).
+3. `witness_nested_onceLock_unwind_escapes_to_abi`: end-to-end `BoundaryReplay` from
+   `ProcessStart` where an ABI root enters `.onceLockGetOrInit .U32 .page`, unwinds via
+   `leaveUnwoundSite` (leaving the `OnceLock` uninitialized = `none`), and unwinds out of the ABI
+   root via `leaveUnwoundABI` with `OpenCalls log = []`. -/
+
+section NestedOnceLockUnwindWitnesses
+
+/-- Inside a nested `.onceLockGetOrInit` frame holding a `.claimQueue` mutex guard, `unwindMutex`
+pops the guard and sets `uChild = true`, after which `leaveUnwoundSite` pops the `.site` frame and
+marks its waiting parent `unwinding := true` (ready for `returnCatchErr` or `leaveUnwoundABI`). -/
+theorem nested_site_unwind_after_guard_pop {A : ABI} {p : Nat} {code : CodeTable A}
+    {owner : Activation p} {ancestor : Option (Activation p)} {e : Entry A}
+    {f : (code e).body.Frame} {t : ResourceId p .invocation}
+    {k : Generated.PageRecordKind} {lv : Generated.OnceLockLevel}
+    {cell : std.sync.once_lock.OnceLock (lv.Value k)} {fn : lv.Closure k}
+    {child : CursorState (code (.site (.onceLockGetOrInit k lv) (cell, fn))).body.Frame}
+    {pdrops : List DropItem} {rest : List (Saved code p)} {n cellId : Nat} :
+    let initFrame0 : Saved code p :=
+      ⟨⟨owner.lane, t⟩, some owner, .site (.onceLockGetOrInit k lv) (cell, fn), child, false, [.guard .claimQueue cellId]⟩
+    let initFrame1 : Saved code p :=
+      ⟨⟨owner.lane, t⟩, some owner, .site (.onceLockGetOrInit k lv) (cell, fn), child, true, []⟩
+    let parent0 : Saved code p := ⟨owner, ancestor, e, .waiting f t.serial, false, pdrops⟩
+    let parent1 : Saved code p := ⟨owner, ancestor, e, .waiting f t.serial, true, pdrops⟩
+    BracketStep code ⟨owner.lane, t⟩ n (initFrame0 :: parent0 :: rest)
+      (some (.unwindMutex .claimQueue cellId)) n (initFrame1 :: parent0 :: rest) ∧
+    BracketStep code owner n (initFrame1 :: parent0 :: rest)
+      (some (.leaveUnwoundSite t (.onceLockGetOrInit k lv) (cell, fn))) n (parent1 :: rest) := by
+  refine ⟨?_, ?_⟩
+  · exact .unwindMutex ⟨[], [], rfl, rfl⟩ (fun h => by cases h)
+  · exact .leaveUnwoundSite rfl
+
+inductive NestedABI_Call where
+  | caughtInit (ws : parse.WorkerState parse.Cursor) (prog : parse.Progress) (fn : Generated.OnceLockLevel.Closure .U32 .page)
+  | escapingInit (fn : Generated.OnceLockLevel.Closure .U32 .page)
+
+abbrev nestedABI : ABI where
+  State := Unit
+  Drop := Unit
+  Call := NestedABI_Call
+  Args _ := Unit
+  Return _ := Unit
+  Writeback _ _ _ := Unit
+
+def nestedPublicOps (p : Nat) : PublicOps nestedABI p where
+  enter _ _ _ _ _ st := some st
+  leave _ _ _ _ _ _ st := some st
+  drop _ _ _ st := some st
+
+def caughtOuterBody (ws : parse.WorkerState parse.Cursor) (prog : parse.Progress) :
+    Body Generated.signature (Unit × Unit) :=
+  Body.bind (gRead (.onceLockNew .U32 .page) ()) fun _ =>
+    Body.bind (gRead .catchWorker_parse_worker_entry_0 (ws, prog, ())) fun _ =>
+      Body.lift (ok ((), ()))
+
+def escapingOuterBody (fn : Generated.OnceLockLevel.Closure .U32 .page) :
+    Body Generated.signature (Unit × Unit) :=
+  Body.bind (gRead (.onceLockNew .U32 .page) ()) fun cell =>
+    Body.bind (gRead (.onceLockGetOrInit .U32 .page) (cell, fn)) fun _ =>
+      Body.lift (ok ((), ()))
+
+def catchInnerBody (fn : Generated.OnceLockLevel.Closure .U32 .page) :
+    Body Generated.signature (Generated.Reply .catchWorker_parse_worker_entry_0) :=
+  Body.bind (gRead (.onceLockGetOrInit .U32 .page) (⟨0⟩, fn)) fun _ =>
+    Body.lift (Aeneas.Std.Result.fail .panic)
+
+/-- End-to-end witness of a nested `.onceLockGetOrInit` unwind inside a `catchWorker` frame:
+`onceLockNew` allocates cell 0 (`none`), `catchWorker` enters `.onceLockGetOrInit .U32 .page`,
+the initializer unwinds via `leaveUnwoundSite` (leaving cell 0 `none` and marking `catchWorker`
+`unwinding = true`), `catchWorker` catches it via `returnCatchErr`, and the enclosing ABI call
+returns normally (`leaveABI`). -/
+theorem witness_nested_onceLock_unwind_caught_by_catchWorker
+    (ws : parse.WorkerState parse.Cursor) (prog : parse.Progress)
+    (fn : Generated.OnceLockLevel.Closure .U32 .page) :
+    let code : CodeTable nestedABI := fun
+      | .abi (.caughtInit w pr _) _ => ⟨Unit × Unit, caughtOuterBody w pr, fun p => (p.1, p.2)⟩
+      | .abi (.escapingInit f) _ => ⟨Unit × Unit, escapingOuterBody f, fun p => (p.1, p.2)⟩
+      | .site .catchWorker_parse_worker_entry_0 _ => ⟨_, catchInnerBody fn, id⟩
+      | .site k a => siteEntryCode k a
+      | .thread s => threadEntryCode s
+      | .stagedDrop path => stagedDropEntryCode path
+    ∃ (log : List (Label nestedABI 0)) (now : Resources code 0),
+      ProcessStart (wBase code ()) () ∧
+      BoundaryReplay (nestedPublicOps 0) (witnessAtom log) [] (wBase code ()) log now ∧
+      OpenCalls log = [] ∧
+      now.cells.onceLocks.entries .U32 .page 0 = some ⟨none, none⟩ := by
+  intro code
+  let c : NestedABI_Call := .caughtInit ws prog fn
+  let aCatch : Generated.Arg .catchWorker_parse_worker_entry_0 := (ws, prog, ())
+  let aInit : Generated.Arg (.onceLockGetOrInit .U32 .page) := (⟨0⟩, fn)
+  let rCatchErr : Generated.Reply .catchWorker_parse_worker_entry_0 := (.Err (), prog)
+  let l0 : Label nestedABI 0 := ⟨wAct 0, .enterABI c ()⟩
+  let l1 : Label nestedABI 0 := ⟨wAct 0, .beginSite ⟨1⟩ (.onceLockNew .U32 .page) ()⟩
+  let l2 : Label nestedABI 0 := ⟨wAct 0, .returnSite ⟨.onceLockNew .U32 .page, (), ⟨0⟩, 1⟩⟩
+  let l3 : Label nestedABI 0 := ⟨wAct 0, .beginSite ⟨2⟩ .catchWorker_parse_worker_entry_0 aCatch⟩
+  let l4 : Label nestedABI 0 := ⟨wAct 2, .beginSite ⟨3⟩ (.onceLockGetOrInit .U32 .page) aInit⟩
+  let l5 : Label nestedABI 0 := ⟨wAct 2, .leaveUnwoundSite ⟨3⟩ (.onceLockGetOrInit .U32 .page) aInit⟩
+  let l6 : Label nestedABI 0 := ⟨wAct 0, .returnSite ⟨.catchWorker_parse_worker_entry_0, aCatch, rCatchErr, 2⟩⟩
+  let l7 : Label nestedABI 0 := ⟨wAct 0, .leaveABI c () () ()⟩
+  let log : List (Label nestedABI 0) := [l0, l1, l2, l3, l4, l5, l6, l7]
+  let atom := witnessAtom log
+  have hatom : ∀ i (hi : i < log.length), atom.event i = some ⟨wLane, [], (log[i]'hi).action⟩ := by
+    intro i hi
+    simp only [atom, witnessAtom, List.getElem?_eq_getElem hi, Option.map_some]
+    have hln : (log[i]'hi).activation.lane = wLane := by
+      have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 := by simp [log] at hi; omega
+      rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+    congr 2
+  let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
+  let cells1 : CellState 0 := { cells0 with onceLocks := cells0.onceLocks.alloc .U32 .page }
+  have hreg0 : cells0.heap.read ⟨.lane, wLane, .threadLocal⟩ = some (ThreadLocal.initial 0) := wHeap_read
+  have hreg1 : cells1.heap.read ⟨.lane, wLane, .threadLocal⟩ = some (ThreadLocal.initial 0) := wHeap_read
+  let f1 : CursorState (caughtOuterBody ws prog).Frame :=
+    .running (Sum.inr ⟨⟨0⟩, (Body.bind (gRead .catchWorker_parse_worker_entry_0 aCatch) (fun _ => Body.lift (ok ((), ())))).entry⟩)
+  let f2 : CursorState (caughtOuterBody ws prog).Frame :=
+    .running (Sum.inr ⟨⟨0⟩, Sum.inr ⟨rCatchErr, ()⟩⟩)
+  let s0 : Resources code 0 := wBase code ()
+  let s1 : Resources code 0 := ⟨(), cells0, laneStack [Saved.start code (wAct 0) none (.abi c ())], 1⟩
+  let s2 : Resources code 0 := ⟨(), cells0, laneStack [
+    Saved.start code (wAct 1) (some (wAct 0)) (.site (.onceLockNew .U32 .page) ()),
+    ⟨wAct 0, none, .abi c (), .waiting (Sum.inl none) 1, false, []⟩], 2⟩
+  let s3 : Resources code 0 := ⟨(), cells1, laneStack [⟨wAct 0, none, .abi c (), f1, false, []⟩], 2⟩
+  let s4 : Resources code 0 := ⟨(), cells1, laneStack [
+    Saved.start code (wAct 2) (some (wAct 0)) (.site .catchWorker_parse_worker_entry_0 aCatch),
+    ⟨wAct 0, none, .abi c (), .waiting (Sum.inr ⟨⟨0⟩, Sum.inl none⟩) 2, false, []⟩], 3⟩
+  let s5 : Resources code 0 := ⟨(), cells1, laneStack [
+    Saved.start code (wAct 3) (some (wAct 2)) (.site (.onceLockGetOrInit .U32 .page) aInit),
+    ⟨wAct 2, some (wAct 0), .site .catchWorker_parse_worker_entry_0 aCatch, .waiting (Sum.inl none) 3, false, []⟩,
+    ⟨wAct 0, none, .abi c (), .waiting (Sum.inr ⟨⟨0⟩, Sum.inl none⟩) 2, false, []⟩], 4⟩
+  let s6 : Resources code 0 := ⟨(), cells1, laneStack [
+    ⟨wAct 2, some (wAct 0), .site .catchWorker_parse_worker_entry_0 aCatch, .waiting (Sum.inl none) 3, true, []⟩,
+    ⟨wAct 0, none, .abi c (), .waiting (Sum.inr ⟨⟨0⟩, Sum.inl none⟩) 2, false, []⟩], 4⟩
+  let s7 : Resources code 0 := ⟨(), cells1, laneStack [⟨wAct 0, none, .abi c (), f2, false, []⟩], 4⟩
+  let s8 : Resources code 0 := ⟨(), cells1, laneStack [], 4⟩
+  have hst0 : BoundaryStep (nestedPublicOps 0) atom [] s0 l0 s1 :=
+    { publicEffect := ⟨_, wHeap_declaring, rfl⟩
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg0, rfl, rfl⟩, hatom 0 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by simp only [Resources.activations, s0, s1, wBase, wAct, l0, laneStack_self, Label.bracket]; exact .enter rfl
+                 otherLanes := fun l hl => by simp only [Resources.activations, s0, s1, wBase, laneStack, wAct, l0] at *; simp [hl] } }
+  have hst1 : BoundaryStep (nestedPublicOps 0) atom [l0] s1 l1 s2 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg0, rfl, rfl⟩, hatom 1 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s1, s2, wAct, l1, laneStack_self, Label.bracket, Saved.start]
+                   exact .beginSite rfl rfl (readBind_enter _ 1)
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  have hst2 : BoundaryStep (nestedPublicOps 0) atom [l0, l1] s2 l2 s3 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg0, ⟨rfl, rfl, rfl⟩⟩, hatom 2 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s2, s3, wAct, l2, laneStack_self, Label.bracket, Saved.start]
+                   exact .returnSite rfl rfl ⟨(), .stop _, rfl⟩ (readBind_leave (k := .onceLockNew .U32 .page) _ ⟨0⟩ 1) rfl
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  have hst3 : BoundaryStep (nestedPublicOps 0) atom [l0, l1, l2] s3 l3 s4 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg1, rfl, rfl⟩, hatom 3 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s3, s4, wAct, l3, laneStack_self, Label.bracket]
+                   exact .beginSite rfl rfl (BodyPrefix.inr_enter (readBind_enter _ 2))
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  have hst4 : BoundaryStep (nestedPublicOps 0) atom [l0, l1, l2, l3] s4 l4 s5 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg1, rfl, rfl⟩, hatom 4 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s4, s5, wAct, l4, laneStack_self, Label.bracket, Saved.start]
+                   exact .beginSite rfl rfl (readBind_enter _ 3)
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  have hst5 : BoundaryStep (nestedPublicOps 0) atom [l0, l1, l2, l3, l4] s5 l5 s6 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg1, rfl, rfl⟩, hatom 5 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s5, s6, wAct, l5, laneStack_self, Label.bracket, Saved.start]
+                   exact .leaveUnwoundSite rfl
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  have hst6 : BoundaryStep (nestedPublicOps 0) atom [l0, l1, l2, l3, l4, l5] s6 l6 s7 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg1, ⟨rfl, rfl⟩⟩, hatom 6 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s6, s7, wAct, l6, laneStack_self, Label.bracket]
+                   exact .returnCatchErr rfl (BodyPrefix.inr_leave (readBind_leave _ rCatchErr 2))
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  have hst7 : BoundaryStep (nestedPublicOps 0) atom [l0, l1, l2, l3, l4, l5, l6] s7 l7 s8 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg1, rfl, rfl⟩, hatom 7 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s7, s8, wAct, l7, laneStack_self, Label.bracket]
+                   exact .leave (FinishedFrom.inr (FinishedFrom.inr (liftOk_finished ((), ()))))
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  refine ⟨log, s8, wBase_start code (),
+    .cons hst0 (.cons hst1 (.cons hst2 (.cons hst3 (.cons hst4 (.cons hst5 (.cons hst6 (.cons hst7 (.nil _ _)))))))),
+    by simp [log, l0, l1, l2, l3, l4, l5, l6, l7, OpenCalls], ?_⟩
+  simp [s8, cells1, cells0, OnceLockState.alloc, OnceLockState.set, OnceLockState.empty, CellState.empty]
+
+/-- End-to-end witness of a nested `.onceLockGetOrInit` unwind escaping out of an ABI root:
+`onceLockNew` allocates cell 0 (`none`), the ABI root enters `.onceLockGetOrInit .U32 .page`,
+the initializer unwinds via `leaveUnwoundSite` (leaving cell 0 `none` and marking the ABI root
+`unwinding = true`), and the ABI root leaves via `leaveUnwoundABI` with `OpenCalls log = []`. -/
+theorem witness_nested_onceLock_unwind_escapes_to_abi
+    (fn : Generated.OnceLockLevel.Closure .U32 .page) :
+    let code : CodeTable nestedABI := fun
+      | .abi (.caughtInit w pr _) _ => ⟨Unit × Unit, caughtOuterBody w pr, fun p => (p.1, p.2)⟩
+      | .abi (.escapingInit f) _ => ⟨Unit × Unit, escapingOuterBody f, fun p => (p.1, p.2)⟩
+      | .site k a => siteEntryCode k a
+      | .thread s => threadEntryCode s
+      | .stagedDrop path => stagedDropEntryCode path
+    ∃ (log : List (Label nestedABI 0)) (now : Resources code 0),
+      ProcessStart (wBase code ()) () ∧
+      BoundaryReplay (nestedPublicOps 0) (witnessAtom log) [] (wBase code ()) log now ∧
+      OpenCalls log = [] ∧
+      now.cells.onceLocks.entries .U32 .page 0 = some ⟨none, none⟩ := by
+  intro code
+  let c : NestedABI_Call := .escapingInit fn
+  let aInit : Generated.Arg (.onceLockGetOrInit .U32 .page) := (⟨0⟩, fn)
+  let l0 : Label nestedABI 0 := ⟨wAct 0, .enterABI c ()⟩
+  let l1 : Label nestedABI 0 := ⟨wAct 0, .beginSite ⟨1⟩ (.onceLockNew .U32 .page) ()⟩
+  let l2 : Label nestedABI 0 := ⟨wAct 0, .returnSite ⟨.onceLockNew .U32 .page, (), ⟨0⟩, 1⟩⟩
+  let l3 : Label nestedABI 0 := ⟨wAct 0, .beginSite ⟨2⟩ (.onceLockGetOrInit .U32 .page) aInit⟩
+  let l4 : Label nestedABI 0 := ⟨wAct 0, .leaveUnwoundSite ⟨2⟩ (.onceLockGetOrInit .U32 .page) aInit⟩
+  let l5 : Label nestedABI 0 := ⟨wAct 0, .leaveUnwoundABI c ()⟩
+  let log : List (Label nestedABI 0) := [l0, l1, l2, l3, l4, l5]
+  let atom := witnessAtom log
+  have hatom : ∀ i (hi : i < log.length), atom.event i = some ⟨wLane, [], (log[i]'hi).action⟩ := by
+    intro i hi
+    simp only [atom, witnessAtom, List.getElem?_eq_getElem hi, Option.map_some]
+    have hln : (log[i]'hi).activation.lane = wLane := by
+      have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 := by simp [log] at hi; omega
+      rcases this with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+    congr 2
+  let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
+  let cells1 : CellState 0 := { cells0 with onceLocks := cells0.onceLocks.alloc .U32 .page }
+  have hreg0 : cells0.heap.read ⟨.lane, wLane, .threadLocal⟩ = some (ThreadLocal.initial 0) := wHeap_read
+  have hreg1 : cells1.heap.read ⟨.lane, wLane, .threadLocal⟩ = some (ThreadLocal.initial 0) := wHeap_read
+  let f1 : CursorState (escapingOuterBody fn).Frame :=
+    .running (Sum.inr ⟨⟨0⟩, (Body.bind (gRead (.onceLockGetOrInit .U32 .page) aInit) (fun _ => Body.lift (ok ((), ())))).entry⟩)
+  let s0 : Resources code 0 := wBase code ()
+  let s1 : Resources code 0 := ⟨(), cells0, laneStack [Saved.start code (wAct 0) none (.abi c ())], 1⟩
+  let s2 : Resources code 0 := ⟨(), cells0, laneStack [
+    Saved.start code (wAct 1) (some (wAct 0)) (.site (.onceLockNew .U32 .page) ()),
+    ⟨wAct 0, none, .abi c (), .waiting (Sum.inl none) 1, false, []⟩], 2⟩
+  let s3 : Resources code 0 := ⟨(), cells1, laneStack [⟨wAct 0, none, .abi c (), f1, false, []⟩], 2⟩
+  let s4 : Resources code 0 := ⟨(), cells1, laneStack [
+    Saved.start code (wAct 2) (some (wAct 0)) (.site (.onceLockGetOrInit .U32 .page) aInit),
+    ⟨wAct 0, none, .abi c (), .waiting (Sum.inr ⟨⟨0⟩, Sum.inl none⟩) 2, false, []⟩], 3⟩
+  let s5 : Resources code 0 := ⟨(), cells1, laneStack [
+    ⟨wAct 0, none, .abi c (), .waiting (Sum.inr ⟨⟨0⟩, Sum.inl none⟩) 2, true, []⟩], 3⟩
+  let s6 : Resources code 0 := ⟨(), cells1, laneStack [], 3⟩
+  have hst0 : BoundaryStep (nestedPublicOps 0) atom [] s0 l0 s1 :=
+    { publicEffect := ⟨_, wHeap_declaring, rfl⟩
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg0, rfl, rfl⟩, hatom 0 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by simp only [Resources.activations, s0, s1, wBase, wAct, l0, laneStack_self, Label.bracket]; exact .enter rfl
+                 otherLanes := fun l hl => by simp only [Resources.activations, s0, s1, wBase, laneStack, wAct, l0] at *; simp [hl] } }
+  have hst1 : BoundaryStep (nestedPublicOps 0) atom [l0] s1 l1 s2 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg0, rfl, rfl⟩, hatom 1 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s1, s2, wAct, l1, laneStack_self, Label.bracket, Saved.start]
+                   exact .beginSite rfl rfl (readBind_enter _ 1)
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  have hst2 : BoundaryStep (nestedPublicOps 0) atom [l0, l1] s2 l2 s3 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg0, ⟨rfl, rfl, rfl⟩⟩, hatom 2 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s2, s3, wAct, l2, laneStack_self, Label.bracket, Saved.start]
+                   exact .returnSite rfl rfl ⟨(), .stop _, rfl⟩ (readBind_leave (k := .onceLockNew .U32 .page) _ ⟨0⟩ 1) rfl
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  have hst3 : BoundaryStep (nestedPublicOps 0) atom [l0, l1, l2] s3 l3 s4 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg1, rfl, rfl⟩, hatom 3 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s3, s4, wAct, l3, laneStack_self, Label.bracket]
+                   exact .beginSite rfl rfl (BodyPrefix.inr_enter (readBind_enter _ 2))
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  have hst4 : BoundaryStep (nestedPublicOps 0) atom [l0, l1, l2, l3] s4 l4 s5 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg1, rfl, rfl⟩, hatom 4 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s4, s5, wAct, l4, laneStack_self, Label.bracket, Saved.start]
+                   exact .leaveUnwoundSite rfl
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  have hst5 : BoundaryStep (nestedPublicOps 0) atom [l0, l1, l2, l3, l4] s5 l5 s6 :=
+    { publicEffect := rfl
+      cells := { draw := rfl, heapAndAtomic := ⟨[], ⟨_, hreg1, rfl, rfl⟩, hatom 5 (by simp [log])⟩,
+                 readSource := fun _ _ _ h => by cases h }
+      stack := { current := by
+                   simp only [Resources.activations, s5, s6, wAct, l5, laneStack_self, Label.bracket]
+                   exact .leaveUnwoundABI
+                 otherLanes := fun l hl => laneStack_other _ _ l hl } }
+  refine ⟨log, s6, wBase_start code (),
+    .cons hst0 (.cons hst1 (.cons hst2 (.cons hst3 (.cons hst4 (.cons hst5 (.nil _ _)))))),
+    by simp [log, l0, l1, l2, l3, l4, l5, OpenCalls], ?_⟩
+  simp [s6, cells1, cells0, OnceLockState.alloc, OnceLockState.set, OnceLockState.empty, CellState.empty]
+
+end NestedOnceLockUnwindWitnesses
 
 end ConcreteWitnesses
 

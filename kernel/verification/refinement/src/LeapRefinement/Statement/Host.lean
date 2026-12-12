@@ -28,6 +28,9 @@ inductive Use where
 structure HandleDiscipline (A : ABI) where
   uses : A.Call → List (A.Drop × Use)
   returned : (c : A.Call) → A.Return c → List A.Drop
+  /-- Handles whose state is invalidated for subsequent public calls if `c` exits by unwinding
+  (for Leap's session ABI: the call's receiver `Input`, never a borrowed `Checkpoint` token). -/
+  retiredOnUnwind : A.Call → List A.Drop
 
 variable {A : ABI} {p : Nat}
 
@@ -73,20 +76,24 @@ def ReturnPairing (log : List (Label A p)) : Prop :=
     ∃ prior inner, pre = prior ++ ⟨l.activation, .enterABI c args⟩ :: inner ∧
       ∀ l' ∈ inner, l'.activation = l.activation → l'.isABI = false)
 
-/-- A handle passed to a call that left unwound is not passed to any later call or caller drop
-(`kernel-end-statement-leap.md` Part 2 row 11; `kernel-end-statement.md` §1). -/
+/-- A receiver handle (`D.retiredOnUnwind c`, i.e. the affected `Input`) of a call that left
+unwound is not passed to any later public call (`kernel-end-statement.md:589, 703`;
+`kernel-end-statement-leap.md` Part 2 row 11). Other handles (such as a shared `Checkpoint` token
+on `commitCp`) keep their normal discipline, caller `dropPublic` of any live handle (including the
+retired `Input` or a live shared token) remains admitted, and moved handles remain non-`Live` under
+`Borrowing` (so neither a later call nor `dropPublic` can use them). -/
 def NoReuseAfterUnwind (D : HandleDiscipline A) (log : List (Label A p)) : Prop :=
   ∀ pre l post, log = pre ++ l :: post →
     ∀ c args, l.observation = .leaveUnwoundABI c args →
-      ∀ h u, (h, u) ∈ D.uses c →
+      ∀ h ∈ D.retiredOnUnwind c,
         ∀ l' ∈ post,
-          l'.observation ≠ .dropPublic h ∧
           ∀ c' args', l'.observation = .enterABI c' args' → ∀ u', (h, u') ∉ D.uses c'
 
 /-- The caller respects Rust's ownership discipline on its handles, enters and leaves each call as a matched pair
-on one lane (whether returning normally or leaving unwound), and never reuses a handle after a call on it left
-unwound. A call may still be open at the end of the log; it then keeps what it uses, so a call that never leaves
-holds its `exclusive` and `moved` handles for good. -/
+on one lane (whether returning normally or leaving unwound), and never passes a retired receiver handle
+(`D.retiredOnUnwind c`) to a later public call after `c` left unwound. A call may still be open at the end of
+the log; it then keeps what it uses, so a call that never leaves holds its `exclusive` and `moved` handles for
+good. -/
 def WellBehavedCaller (D : HandleDiscipline A) (log : List (Label A p)) : Prop :=
   Borrowing D log ∧ ReturnPairing log ∧ NoReuseAfterUnwind D log
 

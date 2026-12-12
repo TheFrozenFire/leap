@@ -43,7 +43,7 @@ private theorem bracketStep_tail_not_resourceLeaf {A p} {code : CodeTable A} {ow
     rcases List.mem_cons.mp hfr with rfl | hmem
     · exact hgen
     · exact hprev _ _ rfl fr hmem
-  | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ _ =>
+  | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ _ | leaveUnwoundSite _ =>
     intro top rest h fr hfr
     cases h
     exact hprev _ _ rfl fr (List.mem_cons_of_mem _ hfr)
@@ -318,6 +318,27 @@ private theorem bracketStep_abi_span {p : Nat} {code : CodeTable sessionABI} {ow
         simp only [List.cons_append, List.cons.injEq] at hstack
         obtain ⟨_, hfr, rfl⟩ := hstack
         refine ⟨⟨act, ancestor, e, f0, true, pd'⟩ :: ss', f, u, drops, rfl, ?_⟩
+        intro fr hmem
+        rcases List.mem_cons.mp hmem with rfl | hmem
+        · have : e = s2.entry := congrArg Saved.entry hfr
+          rcases hsites s2 (List.mem_cons_of_mem _ List.mem_cons_self) with ⟨k', arg', hse⟩ | ⟨path', hse⟩
+          · exact .inl ⟨k', arg', this.trans hse⟩
+          · exact .inr ⟨path', this.trans hse⟩
+        · exact hsites fr (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hmem))
+  | @leaveUnwoundSite ancestor e f0 t k arg child uChild pd rest _ =>
+    cases sites with
+    | nil => simp at hstack
+    | cons s1 ss =>
+      cases ss with
+      | nil =>
+        simp only [List.cons_append, List.nil_append, List.cons.injEq] at hstack
+        obtain ⟨_, hfr, rfl⟩ := hstack
+        cases hfr
+        exact ⟨[], .waiting f0 t.serial, true, drops, rfl, fun _ h => nomatch h⟩
+      | cons s2 ss' =>
+        simp only [List.cons_append, List.cons.injEq] at hstack
+        obtain ⟨_, hfr, rfl⟩ := hstack
+        refine ⟨⟨act, ancestor, e, .waiting f0 t.serial, true, pd⟩ :: ss', f, u, drops, rfl, ?_⟩
         intro fr hmem
         rcases List.mem_cons.mp hmem with rfl | hmem
         · have : e = s2.entry := congrArg Saved.entry hfr

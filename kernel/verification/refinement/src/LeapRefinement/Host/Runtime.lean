@@ -76,6 +76,7 @@ inductive Bracket (A : ABI) (p : Nat) where
   | beginStagedDrop (ticket : ResourceId p .invocation) (path : std.path.PathBuf)
   | endStagedDrop (ticket : ResourceId p .invocation) (path : std.path.PathBuf)
   | unwindMutex (m : Generated.MutexKind) (cellId : Nat)
+  | leaveUnwoundSite (ticket : ResourceId p .invocation) (site : Generated.Site) (arg : Generated.Arg site)
   | leaveUnwoundABI (call : A.Call) (args : A.Args call)
   | leaveUnwoundThread (start : ThreadStart)
 
@@ -95,6 +96,7 @@ def Label.bracket {A p} (l : Label A p) : Option (Bracket A p) :=
   | .beginStagedDrop t path => some (.beginStagedDrop t path)
   | .endStagedDrop t path => some (.endStagedDrop t path)
   | .unwindMutex m cid _ => some (.unwindMutex m cid)
+  | .leaveUnwoundSite t k a => some (.leaveUnwoundSite t k a)
   | .leaveUnwoundABI c a => some (.leaveUnwoundABI c a)
   | .leaveUnwoundThread start => some (.leaveUnwoundThread start)
   -- `worker` (`dropEnd`) and `popScope` (`Restore::drop`) are destructors allowed on both normal and unwinding

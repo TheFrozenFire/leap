@@ -56,7 +56,14 @@ inductive Observation (A : ABI) (p : Nat) where
   | beginStagedDrop (ticket : ResourceId p .invocation) (path : std.path.PathBuf)
   /-- Return of the pinned `Staged::drop` unwinding child activation, resuming its still-unwinding parent. -/
   | endStagedDrop (ticket : ResourceId p .invocation) (path : std.path.PathBuf)
-  /-- A root public ABI activation leaves by unwinding (empty drop stack); no return or writeback is emitted. -/
+  /-- A nested site activation (such as a `OnceLock::get_or_init` initializer whose body panics
+  inside `decode_page`) leaves by unwinding with an empty drop stack, leaving its target cell
+  unupdated and propagating unwinding (`unwinding := true`) to its waiting parent frame. -/
+  | leaveUnwoundSite (ticket : ResourceId p .invocation) (site : Generated.Site) (arg : Generated.Arg site)
+  /-- A root public ABI activation leaves by unwinding (empty drop stack); no return or writeback is emitted.
+  Note on build strategy: `Run b H` does not restrict on `b.panicAbort`; for `panic = "abort"` builds,
+  every real execution has no unwinding labels, so `Run b H` is an intentional sound over-approximation
+  of abort builds while also modeling `panic = "unwind"` library callers. -/
   | leaveUnwoundABI (call : A.Call) (args : A.Args call)
   /-- A root worker-thread activation leaves by unwinding (empty drop stack). -/
   | leaveUnwoundThread (start : ThreadStart)

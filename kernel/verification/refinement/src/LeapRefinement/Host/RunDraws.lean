@@ -132,7 +132,7 @@ theorem _root_.Leap.Host.Occurrence.ActivationStep.ticketsBelow {A : ABI} {p : N
       · rcases List.mem_cons.mp hsv with rfl | hsv
         · have h := old _ (List.mem_cons_self ..); exact h
         · exact old sv (List.mem_cons_of_mem _ hsv)
-    | endStagedDrop =>
+    | endStagedDrop | leaveUnwoundSite =>
       rcases List.mem_cons.mp hsv with rfl | hsv
       · have h := old _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)); exact h
       · exact old sv (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hsv))

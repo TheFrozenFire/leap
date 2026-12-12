@@ -49,6 +49,7 @@ theorem ActivationStep.drawLeaf_top {A : ABI} {p : Nat} {code : CodeTable A} {s 
     | returnCatchErr catchErr _ =>
       simp [isCatchErr] at catchErr
     | draw _ => exact .inl ⟨_, rfl⟩
+    | leaveUnwoundSite notLeaf => simp [isResourceSite, DrawSite] at notLeaf
   · exact .inl ⟨f, by rw [step.otherLanes lane (Ne.symm hl), htop]⟩
 
 variable {b : BuildIdentity} {H : Host sessionABI}
@@ -207,7 +208,7 @@ theorem ActivationStep.frame_origin {A : ABI} {p : Nat} {code : CodeTable A} {s 
       · rcases List.mem_cons.1 hsv with rfl | hsv
         · exact .inr (.inl ⟨_, List.mem_cons_self, rfl⟩)
         · exact .inr (.inl ⟨sv, List.mem_cons_of_mem _ hsv, rfl⟩)
-    | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ =>
+    | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ | leaveUnwoundSite _ =>
       rcases List.mem_cons.1 hsv with rfl | hsv
       · exact .inr (.inl ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, rfl⟩)
       · exact .inr (.inl ⟨sv, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hsv), rfl⟩)

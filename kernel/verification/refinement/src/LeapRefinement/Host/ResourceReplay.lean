@@ -375,7 +375,7 @@ def CellEffect {A p} (s : CellState p) (l : Label A p) (pos : Nat)
     | .dropBuffer buf handle =>
         ∃ fs', FileState.dropBuffer s.files fs' buf handle ∧ fs'.Fresh ∧
           t = { s with draws := t.draws, files := fs' } ∧ preds = []
-    | .beginStagedDrop _ _ | .endStagedDrop _ _ | .leaveUnwoundABI _ _ | .leaveUnwoundThread _ =>
+    | .beginStagedDrop _ _ | .endStagedDrop _ _ | .leaveUnwoundSite _ _ _ | .leaveUnwoundABI _ _ | .leaveUnwoundThread _ =>
         t = { s with draws := t.draws } ∧ preds = []
     -- Matched above, before the lane's cell is read.
     | .envFile _ => False

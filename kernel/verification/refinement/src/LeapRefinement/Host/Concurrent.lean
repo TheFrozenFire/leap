@@ -62,7 +62,18 @@ def sessionReturned : (c : Call) → CallReturn c → List SessionDrop
   | .checkpoint _, .Ok tid => [.token tid]
   | _, _ => []
 
-def sessionDiscipline : Leap.Statement.HandleDiscipline sessionABI := ⟨sessionUses, sessionReturned⟩
+/-- The receiver handle invalidated for later public calls if a session call leaves unwound:
+the call's receiver `Input` (never a borrowed `Checkpoint` token, and empty for `newInput`). -/
+def sessionRetiredOnUnwind : Call → List SessionDrop
+  | .newInput _ => []
+  | .inspect iid _ | .commitCp iid _ | .rollbackCp iid _
+  | .strName iid _ _ | .numName iid _ _ | .level iid _ | .node iid _
+  | .declare iid _ | .flush iid | .checkpoint iid
+  | .whnfUnder iid _ _ _ | .inferUnder iid _ _ _ | .defEqUnder iid _ _ _ _
+  | .viewOp iid _ | .releaseMem iid | .takeRelease iid => [.input iid]
+
+def sessionDiscipline : Leap.Statement.HandleDiscipline sessionABI :=
+  ⟨sessionUses, sessionReturned, sessionRetiredOnUnwind⟩
 
 /-- Update the list of open public activations on one log label. -/
 def openPublicStep {p : Nat} (openActs : List (Activation p × ReceiverAccess))

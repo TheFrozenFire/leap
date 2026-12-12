@@ -1505,7 +1505,7 @@ private theorem bracketStep_abi_mem {code : CodeTable sessionABI} {p : Nat} {act
         cases hact; cases hent
         exact .inr ⟨_, _, _, _, List.mem_cons_self⟩
       · exact .inr ⟨anc, f, u, drops, List.mem_cons_of_mem _ hmem⟩
-  | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ =>
+  | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ | leaveUnwoundSite _ =>
     rcases List.mem_cons.mp hmem with h | hmem
     · have hact : owner = act := congrArg Saved.activation h
       have hent := congrArg Saved.entry h

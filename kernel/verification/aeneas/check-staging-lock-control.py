@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Negative controls for check-staging-lock.py: confirm real Charon-elaborated MIR mutations are refused.
+"""Negative controls for check-staging-lock.py: confirm real Charon-elaborated MIR and synthetic LLBC mutations are refused.
 
 Usage: CHARON=... check-staging-lock-control.py
 """
+import copy
 import importlib.util
 import json
 import os
@@ -130,7 +131,8 @@ def main():
         (work / "src").mkdir()
         (work / "Cargo.toml").write_text(CARGO)
         base = compile_(work, crate())
-        translated = json.load(open(base))["translated"]
+        base_doc = json.load(open(base))
+        translated = base_doc["translated"]
         files = {f["id"]: f for f in translated["files"]}
         pins = []
         for kind, decls in (("global", translated["global_decls"]), ("fun", translated["fun_decls"])):
@@ -150,6 +152,32 @@ def main():
     let _holder = (staged, writer);
     let _ = destination.exists();
     panic!("force unwind drop of tuple with Staged before BufWriter")
+}"""
+        generic_struct_drop_ws = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
+    let (staged, file) = Staged::create(destination)?;
+    let writer = BufWriter::with_capacity(1 << 22, file);
+    let _holder = GenericPair { a: staged, b: writer };
+    let _ = destination.exists();
+    panic!("force unwind drop of GenericPair<Staged, BufWriter<File>>")
+}"""
+        generic_enum_drop_ws = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
+    let (staged, file) = Staged::create(destination)?;
+    let writer = BufWriter::with_capacity(1 << 22, file);
+    let _holder = GenericEnum::Both(staged, writer);
+    let _ = destination.exists();
+    panic!("force unwind drop of GenericEnum::Both(Staged, BufWriter<File>)")
+}"""
+        move_mixed_call_ws = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
+    let (staged, file) = Staged::create(destination)?;
+    let writer = BufWriter::with_capacity(1 << 22, file);
+    consume_two(staged, writer);
+    Err(io::Error::other("unreachable"))
+}"""
+        move_compound_call_ws = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
+    let (staged, file) = Staged::create(destination)?;
+    let writer = BufWriter::with_capacity(1 << 22, file);
+    consume_one((staged, writer));
+    Err(io::Error::other("unreachable"))
 }"""
         projected_drop_ws = """pub fn write_staged(destination: &Path) -> io::Result<Staged> {
     let mut pair = Staged::create(destination)?;
@@ -232,8 +260,29 @@ def main():
             ("a rogue std::fs::read outside ALLOWED_STD_FS",
              crate(extra="pub fn rogue_read(p: &Path) -> io::Result<Vec<u8>> { fs::read(p) }"),
              "outside ALLOWED_STD_FS"),
+            ("rogue caller of write_staged outside write_bootstrap",
+             crate(extra="pub fn rogue_ws(p: &Path) -> io::Result<()> { let _ = write_staged(p)?; Ok(()) }"),
+             "outside ALLOWED_STAGING_HELPERS"),
+            ("rogue caller of Staged::create outside write_staged",
+             crate(extra="pub fn rogue_create(p: &Path) -> io::Result<()> { let _ = Staged::create(p)?; Ok(()) }"),
+             "outside ALLOWED_STAGING_HELPERS"),
+            ("indirect function-pointer call in leap_kernel",
+             crate(extra="pub fn rogue_indirect(f: fn()) { f(); }"),
+             "non-Regular / indirect call"),
             ("compound tuple (staged, writer) dropped on panic!",
              crate(write_staged=swapped_tuple_panic),
+             "compound drop drops Staged before BufWriter"),
+            ("generic struct GenericPair<Staged, BufWriter<File>> dropped on panic!",
+             crate(write_staged=generic_struct_drop_ws, extra="pub struct GenericPair<A, B> { pub a: A, pub b: B }"),
+             "compound drop drops Staged before BufWriter"),
+            ("generic enum GenericEnum::Both(Staged, BufWriter<File>) dropped on panic!",
+             crate(write_staged=generic_enum_drop_ws, extra="pub enum GenericEnum<A, B> { Empty, Both(A, B) }"),
+             "compound drop drops Staged before BufWriter"),
+            ("single call consuming both Staged and BufWriter",
+             crate(write_staged=move_mixed_call_ws, extra="pub fn consume_two<A, B>(_a: A, _b: B) {}"),
+             "single call consumes both Staged and BufWriter"),
+            ("call taking mixed compound (Staged, BufWriter<File>)",
+             crate(write_staged=move_compound_call_ws, extra="pub fn consume_one<T>(_x: T) {}"),
              "compound drop drops Staged before BufWriter"),
             ("projected-place drop of Staged before BufWriter",
              crate(write_staged=projected_drop_ws),
@@ -265,7 +314,41 @@ def main():
             if refusal is None or reason not in refusal:
                 raise SystemExit(f"check-staging-lock did not refuse {what} with '{reason}': {refusal}")
             print(f"refused ({what}): {next(l for l in refusal.splitlines() if reason in l)}")
-    print(f"check-staging-lock-control: base crate OK and {len(changes)} controls refused")
+
+        # Synthetic LLBC JSON controls for Charon translation Error and malformed Switch without branches.
+        synthetic_cases = [
+            ("synthetic Error statement in write_staged",
+             staging_lock.WRITE_STAGED,
+             {"span": {}, "kind": {"Error": "synthetic"}},
+             "unhandled dict statement kind 'Error'"),
+            ("synthetic Switch without branches in write_staged",
+             staging_lock.WRITE_STAGED,
+             {"span": {}, "kind": {"Switch": {"data": "synthetic"}}},
+             "malformed Switch without 'branches' list"),
+            ("synthetic Switch without branches in write_bootstrap",
+             staging_lock.WRITE_BOOTSTRAP,
+             {"span": {}, "kind": {"Switch": {"data": "synthetic"}}},
+             "malformed Switch without 'branches' list"),
+        ]
+        for what, target_fun, bad_stmt, reason in synthetic_cases:
+            doc = copy.deepcopy(base_doc)
+            injected = False
+            for d in doc["translated"]["fun_decls"]:
+                if d and staging_lock.guards.path(d["item_meta"]) == target_fun:
+                    d["body"]["Structured"]["body"]["statements"].insert(0, bad_stmt)
+                    injected = True
+                    break
+            if not injected:
+                raise SystemExit(f"could not locate {target_fun} for {what}")
+            syn = work / "synthetic.llbc"
+            syn.write_text(json.dumps(doc))
+            refusal = check(syn)
+            if refusal is None or reason not in refusal:
+                raise SystemExit(f"check-staging-lock did not refuse {what} with '{reason}': {refusal}")
+            print(f"refused ({what}): {next(l for l in refusal.splitlines() if reason in l)}")
+
+    total = len(changes) + len(synthetic_cases)
+    print(f"check-staging-lock-control: base crate OK and {total} controls refused ({len(changes)} Charon + {len(synthetic_cases)} synthetic)")
 
 
 if __name__ == "__main__":

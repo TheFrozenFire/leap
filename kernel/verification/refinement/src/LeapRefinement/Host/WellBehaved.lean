@@ -71,7 +71,7 @@ def _root_.Leap.Host.Occurrence.Label.group {A : ABI} {p : Nat} (l : Label A p) 
   | .pushScope .. | .popScope _ | .flagWrite .. | .poll .. => .limits
   | .enterThread _ | .leaveThread _ => .threads
   | .unwindMutex .. | .beginStagedDrop .. | .endStagedDrop ..
-  | .leaveUnwoundABI .. | .leaveUnwoundThread .. => .unwinding
+  | .leaveUnwoundSite .. | .leaveUnwoundABI .. | .leaveUnwoundThread .. => .unwinding
   | .dropBuffer .. | .envFile _ => .files
 
 /-! ### The reference rows -/

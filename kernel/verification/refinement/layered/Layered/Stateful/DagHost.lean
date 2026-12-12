@@ -269,6 +269,25 @@ def PublicWellBracketedM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
 
 /-! ### The runtime and the execution predicate -/
 
+/-- The receiver handle invalidated for later public calls if an M6 call leaves unwound: its
+receiver `Input` (empty for calls with no `Input` receiver such as `newRoot`, `loadBootstrapMapped`,
+`loadBootstrapMappedRoot`, `thaw`, and `session (.newInput _)`). -/
+def retiredOnUnwindM6 (c : CallM6) : List DropM6 :=
+  match receiverAccessM6 c with
+  | .none => []
+  | .shared iid | .exclusive iid => [.input iid]
+
+/-- An `Input` receiver of an M6 call that left unwound is not passed to any later M6 public call
+(`kernel-end-statement.md:589, 703`; `kernel-end-statement-leap.md` Part 2 row 11). Dropping live
+borrowed handles (including the retired `Input` or a live shared token) remains admitted, and moved
+handles keep their move discipline. -/
+def NoReuseAfterUnwindM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
+  ∀ pre l post, log = pre ++ l :: post →
+    ∀ c args, l.observation = .leaveUnwoundABI c args →
+      ∀ h ∈ retiredOnUnwindM6 c,
+        ∀ l' ∈ post,
+          ∀ c' args', l'.observation = .enterABI c' args' → h ∉ retiredOnUnwindM6 c'
+
 /-- One process's replayed log over the M6 ABI, from a process start, running the extracted code. -/
 structure ConcurrentRuntimeM6 where
   p : Nat
@@ -282,6 +301,7 @@ structure ConcurrentRuntimeM6 where
   pinned : CodePinned code m6EntryCode
   disjoint : DisjointLivePublicM6 log
   bracketed : PublicWellBracketedM6 log
+  noReuse : NoReuseAfterUnwindM6 log
 
 /-- The `(call, return)` pairs of `log`'s returns, in order. -/
 def projectLeaveReturnsM6 {p : Nat} (log : List (Label m6ABI p)) : List ((c : CallM6) × CallReturnM6 c) :=
