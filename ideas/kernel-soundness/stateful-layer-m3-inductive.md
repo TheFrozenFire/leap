@@ -211,9 +211,9 @@ theorem with_saved_decls_err {α : Type}
 
 At entry to the auxiliary closure, `with_saved_decls_auxiliary` uses `∀ n, lookupDeclInMap inp0.env.decls n = lookupDeclInMap inp.env.decls n`. Opening the inner journal changes the map record while preserving all these observations. On a successful return the same lookup equation holds for the restored environment. Use the pointwise premise of `AuthorizedEnvCongr` with the name-table frame to transport native authorization. Equality to the saved map itself follows on the shared branch from `saved.map = some map`.
 
-### 1.6 Uniform `RepFailed` preservation across `add_typed` (`add_typed_err`)
+### 1.6 Uniform `RepFailed` preservation across `add_typed` (the refusal half of `inductive_add_typed_runP`)
 
-Because `RepFailed` asks nothing of `EnvOK`, `StoreInv`, `CachedContextOK`, `DepClosed`, `LiteralAdmission`, `FingerprintsValidFor`, or `HolderOK` on `package_verdicts`, proving `add_typed_err` reduces to checking that each primitive mutator reachable inside `add_typed` preserves `IndFailCore`:
+Because `RepFailed` asks nothing of `EnvOK`, `StoreInv`, `CachedContextOK`, `DepClosed`, `LiteralAdmission`, `FingerprintsValidFor`, or `HolderOK` on `package_verdicts`, the refused output needs none of these, and proving the refusal half of `inductive_add_typed_runP` reduces to checking that each primitive mutator reachable inside `add_typed` preserves `IndFailCore`. The input is another matter: the split of the recorded prefix is supplied at a represented input, so `package_store_split_runP` takes `EnvOK` and the other `take_package_store_frameP` premises there, together with `hext₀` and `hrep` beyond the §1.4 display, even on a run that is refused later.
 
 | Mutator class inside `add_typed` | Rust sites (`fd7185ea7f`) | Why `IndFailCore` is preserved (on `Ok` and `Err`) |
 |---|---|---|
@@ -227,7 +227,7 @@ Because `RepFailed` asks nothing of `EnvOK`, `StoreInv`, `CachedContextOK`, `Dep
 | Error builders (`generation_error`, `package_error`, `source_error`) | `inductive.rs:1170, 1192, 2893` | Take `&Input` immutably; zero state mutation. |
 | Untouched fields (`base_verdicts`, `views`, `names`/`levels`/`exprs`, `jobs`, `transaction`, `marks`, `recording_deps`, `env.written`) | — | Never written anywhere inside `add_typed`, so `baseHolder`, `ViewsIdle`, `IndexIdle`, `RepMarks`, and `RepCachesFailed.constant` carry straight through. |
 
-Chaining these local preservation facts along `add_typed` → `check_block` → `check_block_with_store` → `generate_nested` / `generate` establishes `add_typed_err` in full, with no `GenerateNestedFrame` or `EnvOK` obligation on any `Err` branch.
+Chaining these local preservation facts along `add_typed` → `check_block` → `check_block_with_store` → `generate_nested` / `generate` gives the refusal half of `inductive_add_typed_runP`, with no `GenerateNestedFrame` obligation on any `Err` branch and no `EnvOK` at the refused output; `EnvOK` at the represented input is still taken where the package store is split (§1.4).
 
 ---
 
