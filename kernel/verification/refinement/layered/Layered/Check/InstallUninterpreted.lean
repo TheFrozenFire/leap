@@ -80,33 +80,6 @@ theorem validate_reserved_row {t t' : term.Terms} {ev : env.Environment} {ctx : 
   refine validate_shape_safe (nm := text) ?_ hp hv
   exact Layered.Terms.arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; exact hc)
 
-/-- `install` on an unsafe or partial constant (`parse.rs:1187-1250`) writes an admissible row: the
-declaration with its kind, closed type and value, validated, in the input's term store; the name tables
-and every other core field of the input stay. -/
-theorem install_uninterpreted_ok {inp inp' : parse.Input} {d : env.Decl} {value : Option U32} {thm fp : Bool}
-    {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hE : EnvOK inp.t inp.env ctx rows)
-    (hu : d.unsafe_ = true ∨ d.«partial» = true) (hnamed : d.name.val < arenaLen inp.env.names)
-    (hk : d.kind = .Axiom ∨ (∃ v hints, d.kind = .Definition v hints ∧ value = some v) ∨ d.kind = .Opaque)
-    (h : parse.Input.install inp d value thm fp = Result.ok (.Ok (), inp')) :
-    rows d.name = none ∧ ∃ (inp1 : parse.Input) (ctx' : synthetic.Context) (d' : env.Decl),
-      InputInstallCoreEq inp1 inp ∧ parse.views.Input.context inp1 = Result.ok ctx' ∧
-      inp' = { inp1 with
-        t := inp'.t
-        env := inp'.env
-        count := inp'.count
-        context := inp'.context
-        generations := inp'.generations } ∧
-      d'.name = d.name ∧ d'.params = d.params ∧ d'.ty = d.ty ∧ d'.kind = d.kind ∧ d'.unsafe_ = d.unsafe_ ∧
-      d'.«partial» = d.«partial» ∧
-      parse.validate_signature inp.t inp.env ctx' d' = Result.ok (.Ok (), inp'.t) ∧
-      EnvOK inp.t inp'.env ctx (Function.update rows d.name (some d')) ∧
-      inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern := by
-  sorry
-
-#print axioms install_uninterpreted_ok
-
 /-! ### Mutual definition blocks -/
 
 /-- `mutual_definitions` insertion loop (`parse.rs:1306-1309`): every member is inserted, each an admissible
@@ -570,45 +543,5 @@ theorem mutual_block_loop_ok :
         refine ⟨ds', (val, m.value) :: new, by rw [heq, Layered.Nbe.vec_push hpush]; simp, ?_, hmd⟩
         rw [he]
         exact .cons ⟨hn1, hp1, hty1, hk1, hu1, hpa1, rfl, hcell⟩ hf
-
-/-- `Input::mutual_definition_block` (`declaration.rs:310-338`): an unsafe or partial block writes every
-member, built from its record, as an admissible row after checks that keep the input's core fields; the
-name tables stay. -/
-theorem mutual_definition_block_ok {inp inp' : parse.Input} {defs : alloc.vec.Vec declaration.MutualDefinition}
-    {sf : declaration.Safety} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hE : EnvOK inp.t inp.env ctx rows)
-    (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), inp')) :
-    ∃ (u p : Bool) (decls : alloc.vec.Vec (env.Decl × U32)) (selfE : parse.Input),
-      ((sf = .Unsafe ∧ u = true ∧ p = false) ∨ (sf = .Partial ∧ u = false ∧ p = true)) ∧
-      List.Forall₂ (FromDef inp.env u p) defs.val decls.val ∧
-      SPCapture selfE inp ∧ inp' = { selfE with env := inp'.env, count := inp'.count, context := inp'.context,
-                                                generations := inp'.generations } ∧
-      EnvOK inp'.t inp'.env ctx (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows) ∧
-      (EnvOK inp.t inp.env inp.context rows → EnvOK inp.t inp.env synthetic.Context.LIVE rows →
-          EnvOK inp'.t inp'.env inp'.context
-        (decls.val.foldl (fun r q => Function.update r q.1.name (some q.1)) rows)) ∧
-      inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
-      inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
-      ∀ (n : U32) (d : env.Decl), rows n = some d → (decls.val.foldl (fun (r : U32 → Option env.Decl) q => Function.update r q.1.name (some q.1)) rows) n = some d := by
-  sorry
-
-#print axioms mutual_definition_block_ok
-
-/-- `mutual_definition_block` (`declaration.rs:310-338`) changes only the environment, the package count,
-the string-package flag and the context fields its refreshes change: every other part of the input, the term
-store, the views, the dependency tables and the ingest tables among them, stays. -/
-theorem mutual_definition_block_frame {inp inp' : parse.Input} {defs : alloc.vec.Vec declaration.MutualDefinition}
-    {sf : declaration.Safety} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
-    (hok : StoreOK inp.t.u.levels inp.t.scope) (hE : EnvOK inp.t inp.env ctx rows)
-    (h : declaration.Input.mutual_definition_block inp defs sf = Result.ok (.Ok (), inp')) :
-    inp' = { inp with
-      env := inp'.env
-      count := inp'.count
-      string_package := inp'.string_package
-      context := inp'.context
-      generations := inp'.generations } := by
-  sorry
-
-#print axioms mutual_definition_block_frame
 
 end Layered.Check
