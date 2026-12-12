@@ -397,6 +397,7 @@ structure KM.Inv (k : KM) : Prop where
   modMarksNeedView : k.view = none → ∀ m ∈ k.marks, m.kind = .session
   sessionNoneNoMod : ∀ (i : Nat) (mk : Mark), k.marks[i]? = some mk →
     mk.kind = .session → mk.view = none → ∀ m' ∈ k.marks.drop (i + 1), m'.kind = .session
+  nonRootViewModMark : k.isRoot = false → k.view.isSome → ∃ mk ∈ k.marks, mk.kind = .modInner
   marksViewOK :
     ∀ mk ∈ k.marks,
       ViewOK k mk.len mk.view mk.masked ∧
@@ -1191,6 +1192,7 @@ theorem KM.inv_flushed {k : KM} (h : KM.Inv k) (hf : k.toK.FlushOK) :
       exact h.ownedPrefix i e₀ he₀ ho j hj e₁ he₁
     modMarksNeedView := h.modMarksNeedView
     sessionNoneNoMod := h.sessionNoneNoMod
+    nonRootViewModMark := h.nonRootViewModMark
     marksViewOK := fun mk hmk => ⟨(hview _ _ _).mpr (h.marksViewOK mk hmk).1,
       fun e he o ho => by
         obtain ⟨e₀, h₀, rfl⟩ := hmemTake _ e he
@@ -1377,6 +1379,7 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
         exact h.viewOwned hv e' (List.mem_of_getElem? hj'')
     modMarksNeedView := h.modMarksNeedView
     sessionNoneNoMod := h.sessionNoneNoMod
+    nonRootViewModMark := h.nonRootViewModMark
     marksViewOK := fun mk hmk => by
       have hle := KM.marks_len_le h mk hmk
       obtain ⟨h1, h2⟩ := h.marksViewOK mk hmk
@@ -1466,7 +1469,8 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
     (hvm : mk.view.isSome → ∃ m' ∈ ms, m'.view = none)
     (hnone : mk.view = none → ∀ m ∈ ms, m.kind = .session)
     (hsess : ∀ (i : Nat) (m : Mark), ms[i]? = some m →
-      m.kind = .session → m.view = none → ∀ m' ∈ ms.drop (i + 1), m'.kind = .session) :
+      m.kind = .session → m.view = none → ∀ m' ∈ ms.drop (i + 1), m'.kind = .session)
+    (hnrm : k.isRoot = false → mk.view.isSome → ∃ m' ∈ ms, m'.kind = .modInner) :
     KM.Inv { k with
       entries := k.entries.take mk.len
       marks := ms
@@ -1623,6 +1627,7 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
       exact h.ownedPrefix i e hi' ho j hj e' hj''
     modMarksNeedView := hnone
     sessionNoneNoMod := hsess
+    nonRootViewModMark := hnrm
     marksViewOK := fun m hm => by
       have hle := hmsLe m hm
       obtain ⟨h1, h2⟩ := h.marksViewOK m (hms m hm)
@@ -1802,6 +1807,7 @@ theorem KM.inv_beginModule {k : KM} {M : ModuleArg}
       | j + 2, _ =>
         simp only [List.drop_succ_cons] at hm'
         exact hallSess m' (List.mem_of_mem_drop hm')
+    nonRootViewModMark := fun _ _ => ⟨⟨k.entries.length, .modInner, k.view, k.masked⟩, List.mem_cons_self .., rfl⟩
     marksViewOK := fun mk hmk => by
       simp only [List.mem_cons] at hmk
       rcases hmk with rfl | rfl | hmk
@@ -1979,6 +1985,10 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
     sessionNoneNoMod := fun i mk hi hk hvn m' hm' => by
       have hi' : k.marks[i + 2]? = some mk := by rw [hm]; simpa using hi
       exact h.sessionNoneNoMod (i + 2) mk hi' hk hvn m' (by rw [hm]; simpa using hm')
+    nonRootViewModMark := fun _ hs => by
+      change mOut.view.isSome = true at hs
+      rw [hOv] at hs
+      cases hs
     marksViewOK := fun m hm' => by
       obtain ⟨h1, h2⟩ := hfl.marksViewOK m (hmsMem m hm')
       have hmn := hmsNone m hm'
@@ -2271,6 +2281,7 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
     ownedPrefix := fun _ _ _ _ j _ e' hj' => hnoUnAll e' (List.mem_of_getElem? hj')
     modMarksNeedView := h.modMarksNeedView
     sessionNoneNoMod := h.sessionNoneNoMod
+    nonRootViewModMark := h.nonRootViewModMark
     marksViewOK := fun m hm => by
       obtain ⟨h1, h2⟩ := hfl.marksViewOK m hm
       have hmn := hallNone m hm
@@ -2426,6 +2437,9 @@ theorem KM.inv_checkpoint {k : KM} (h : KM.Inv k) (hf : k.toK.FlushOK) :
         simp only [List.getElem?_cons_succ] at hi
         simp only [List.drop_succ_cons] at hm'
         exact h.sessionNoneNoMod j mk hi hk hv m' hm'
+    nonRootViewModMark := fun hr hv => by
+      obtain ⟨mk, hmk, hkind⟩ := h.nonRootViewModMark hr hv
+      exact ⟨mk, List.mem_cons_of_mem _ hmk, hkind⟩
     marksViewOK := fun mk hmk => by
       rcases List.mem_cons.mp hmk with rfl | hmk
       · refine ⟨?_, fun e he o ho => ?_⟩
@@ -2497,6 +2511,12 @@ theorem KM.inv_commitSession {k : KM} {m : Mark} {ms : List Mark} (h : KM.Inv k)
     sessionNoneNoMod := fun i mk hi hk' hv m' hm' => by
       have hi' : k.marks[i + 1]? = some mk := by rw [hm]; simpa using hi
       exact h.sessionNoneNoMod (i + 1) mk hi' hk' hv m' (by rw [hm]; simpa using hm')
+    nonRootViewModMark := fun hr hv => by
+      obtain ⟨mk, hmk, hkind⟩ := h.nonRootViewModMark hr hv
+      rw [hm] at hmk
+      rcases List.mem_cons.mp hmk with rfl | hmk
+      · rw [hk] at hkind; cases hkind
+      · exact ⟨mk, hmk, hkind⟩
     marksViewOK := fun mk hmk => hfl.marksViewOK mk (hmsMem mk hmk)
     fixedUnrelocated := hfl.fixedUnrelocated
     quotUnique := hfl.quotUnique
@@ -2600,6 +2620,10 @@ theorem KM.inv_enterRootView {k : KM} {i : ModIdx} {s : String} {imports : List 
       cases hs
     viewOwned := fun _ => h.rootOwned hroot
     modMarksNeedView := fun hv => by cases hv
+    nonRootViewModMark := fun hr _ => by
+      change k.isRoot = false at hr
+      rw [hroot] at hr
+      cases hr
     marksViewOK := fun mk hmk => by
       obtain ⟨h1, h2⟩ := h.marksViewOK mk hmk
       have hmn := hallNone mk hmk
@@ -2636,7 +2660,7 @@ theorem KM.inv_truncateModule {k : KM} {mIn mOut : Mark} {ms : List Mark} (h : K
     | session hk _ => rw [hIn] at hk; cases hk
     | modPair _ _ _ _ h5 _ _ h8 h9 => exact ⟨h5, h8, h9⟩
   refine KM.inv_truncate h ⟨[mIn], by rw [hm]; rfl⟩ hmsP (fun hs => by rw [hOv] at hs; cases hs)
-    (fun _ => hmsSess) ?_
+    (fun _ => hmsSess) ?_ (fun _ hs => by rw [hOv] at hs; cases hs)
   intro i m hi hk hv m' hm'
   have hi' : k.marks[i + 2]? = some m := by rw [hm]; simpa using hi
   exact h.sessionNoneNoMod (i + 2) m hi' hk hv m' (by rw [hm]; simpa using hm')
@@ -2658,7 +2682,7 @@ theorem KM.inv_truncateSession {k : KM} {m : Mark} {ms : List Mark} (h : KM.Inv 
     | session _ hp => exact hp
     | modPair h1 _ _ _ _ _ _ _ _ => rw [hk] at h1; cases h1
   have hidx : k.marks[0]? = some m := by rw [hm]; rfl
-  refine KM.inv_truncate h ⟨[], by rw [hm]; rfl⟩ hmsP ?_ ?_ ?_
+  refine KM.inv_truncate h ⟨[], by rw [hm]; rfl⟩ hmsP ?_ ?_ ?_ ?_
   · intro hs
     have hkv := (h.marksView 0 m hidx hs).1
     obtain ⟨mk, hmk, hv⟩ := h.viewNeedsMark (by rw [← hkv]; exact hs)
@@ -2671,6 +2695,13 @@ theorem KM.inv_truncateSession {k : KM} {m : Mark} {ms : List Mark} (h : KM.Inv 
   · intro i m' hi hk' hv m'' hm''
     have hi' : k.marks[i + 1]? = some m' := by rw [hm]; simpa using hi
     exact h.sessionNoneNoMod (i + 1) m' hi' hk' hv m'' (by rw [hm]; simpa using hm'')
+  · intro hr hs
+    have hkv := (h.marksView 0 m hidx hs).1
+    obtain ⟨mk, hmk, hkind⟩ := h.nonRootViewModMark hr (by rw [← hkv]; exact hs)
+    rw [hm] at hmk
+    rcases List.mem_cons.mp hmk with rfl | hmk
+    · rw [hk] at hkind; cases hkind
+    · exact ⟨mk, hmk, hkind⟩
 
 /-- Every `KM.Step` preserves `KM.Inv`.
 Proof idea: case split on `hs`, delegating each non-trivial arm to the corresponding helper above. -/
@@ -2751,7 +2782,8 @@ theorem KM.inv_loadBootstrap {k_W : KM} (h : KM.Inv k_W) (hq : k_W.Quiescent)
     viewOK := rfl
     marksViewOK := fun _ hm => by cases hm
     viewNeedsMark := fun hv => by cases hv
-    marksView := fun i mk hmk => by simp [KM.loadBootstrap] at hmk }
+    marksView := fun i mk hmk => by simp [KM.loadBootstrap] at hmk
+    nonRootViewModMark := fun _ hv => by cases hv }
 
 /-- Thawing a frozen quiescent state preserves `KM.Inv`.
 Proof idea: `fr.isRoot = false` already holds by `hq`, so `fr.thaw = fr`. -/

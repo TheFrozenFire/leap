@@ -825,7 +825,9 @@ private theorem artifactMatches_grow {s s' : parse.Input} {raw : parse.artifact.
 
 theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} (h : RepViews s k rows) (grow : ArenasExtend s s')
-    (views : s'.views = s.views) (root : s'.root = s.root) (decls : s'.env.decls = s.env.decls)
+    (views : s'.views = s.views) (root : s'.root = s.root) (rootView : s'.root_view = s.root_view)
+    (decls : s'.env.decls = s.env.decls)
+    (nameKeep : ∀ q n, nameGet s.env q = .ok (some n) → nameGet s'.env q = .ok (some n))
     (rowNames : ∀ h raw, rows h = some raw → raw.«name» = h)
     (names : arenaLen s.env.names ≤ arenaLen s'.env.names)
     (levels : arenaLen s.t.u.levels ≤ arenaLen s'.t.u.levels) :
@@ -877,6 +879,18 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       rw [views] at route ⊢
       obtain ⟨_, _, _, nm, _, denOld, _⟩ := h.displayRouting.2.2.1 c disp route
       exact h.eqMintedLocal c disp route ((denOld.mono grow).functional den ▸ denOld)
+    rootViewMatch := fun v hv hrt => by
+      obtain ⟨idx, curOrd, h1, h2, h3, h4⟩ := h.rootViewMatch v hv hrt
+      exact ⟨idx, curOrd, h1, rootView.trans h2, by rw [views]; exact h3, by rw [views]; exact h4⟩
+    maskedNodup := by rw [views]; exact h.maskedNodup
+    maskedDeclOK := fun d hd => by
+      rw [views] at hd
+      refine (h.maskedDeclOK d hd).mono grow (fun _ x => x) (fun nm ⟨i, d0, hng, hnk, hld⟩ => ?_)
+      exact ⟨i, d0, nameKeep _ i hng, NameKeyDenotes.mono grow.2.2.2.2.2 hnk, by rw [decls]; exact hld⟩
+    nativesValid := fun idx raw hraw => by
+      unfold parse.views.Input.native_module_name at hraw
+      rw [views] at hraw
+      exact h.nativesValid idx raw hraw
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
@@ -1165,27 +1179,28 @@ private theorem nameRecord_consistent {s s' : parse.Input} {rows : parse.artifac
     (hrec : NameRecordAt rows imports s s' key rec)
     (decoded : decodeNameRecord prior rec = some nm) :
     NameKeysOK s'.env ∧ s'.env.compact_name_intern = none ∧
-    ArenasExtend s s' ∧ DenotesName s' key nm := by
+    ArenasExtend s s' ∧ DenotesName s' key nm ∧
+    (∀ q n, nameGet s.env q = .ok (some n) → nameGet s'.env q = .ok (some n)) := by
   cases rec with
   | root =>
     obtain ⟨rfl, rfl⟩ := hrec
     cases Option.some.inj decoded
-    exact ⟨keys, compact, .refl _, .root keys.tables.2.2.2.1⟩
+    exact ⟨keys, compact, .refl _, .root keys.tables.2.2.2.1, fun _ _ h => h⟩
   | str parent suffix =>
     obtain ⟨ref, pre, raw, ev, rfl, selected, utf8, call, rfl⟩ := hrec
     obtain ⟨p, read, eq⟩ := Option.bind_eq_some_iff.mp decoded
     cases Option.some.inj eq
     have den := localNameDenotes hnames selected read
-    obtain ⟨keys', names, structural, cell, _, _⟩ :=
+    obtain ⟨keys', names, structural, cell, _, keepGet⟩ :=
       str_name_keys keys compact (denotedNameIn keys den) ⟨_, utf8⟩ call
     have grow := namesArenaStep keys keys' names structural
-    exact ⟨keys', str_name_compact compact call, grow, .str cell utf8 (den.mono grow)⟩
+    exact ⟨keys', str_name_compact compact call, grow, .str cell utf8 (den.mono grow), keepGet⟩
   | num parent words =>
     obtain ⟨ref, pre, limbs, num, ev, rfl, selected, rfl, made, call, rfl⟩ := hrec
     obtain ⟨p, read, eq⟩ := Option.bind_eq_some_iff.mp decoded
     cases Option.some.inj eq
     have den := localNameDenotes hnames selected read
-    obtain ⟨keys', names, structural, cell, _, _⟩ :=
+    obtain ⟨keys', names, structural, cell, _, keepGet⟩ :=
       num_name_keys keys compact (denotedNameIn keys den) call
     have grow := namesArenaStep keys keys' names structural
     have value : num.val = Model.bigUintVal (limbs.val.map UScalar.val) := by
@@ -1202,7 +1217,7 @@ private theorem nameRecord_consistent {s s' : parse.Input} {rows : parse.artifac
           List.foldr_cons]
         exact congrArg (fun x => digit.val + 4294967296 * x) ih
     rw [← value]
-    exact ⟨keys', num_name_compact compact call, grow, .num cell (den.mono grow)⟩
+    exact ⟨keys', num_name_compact compact call, grow, .num cell (den.mono grow), keepGet⟩
 
 private def decodeNamesFrom (prior : Array Model.Name) (recs : List ModuleWire.NameRec) :
     Option (Array Model.Name) :=
@@ -1261,12 +1276,13 @@ private theorem NameRowReads.denotes {imports input reader rows keys output tail
     (hnames : List.Forall₂ (DenotesName input) rows.names.val acc.toList)
     {decls : U32 → Option env.Decl} (rep : RepPacked input decls) :
     output.env.decls = input.env.decls ∧ RepPacked output decls ∧
-    ArenasExtend input output ∧ List.Forall₂ (DenotesName output) result.names.val final.toList := by
+    ArenasExtend input output ∧ List.Forall₂ (DenotesName output) result.names.val final.toList ∧
+    (∀ q n, nameGet input.env q = .ok (some n) → nameGet output.env q = .ok (some n)) := by
   induction trace generalizing acc final recs with
   | nil =>
     obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj wire)
     cases Option.some.inj decoded
-    exact ⟨rfl, rep, .refl _, hnames⟩
+    exact ⟨rfl, rep, .refl _, hnames, fun _ _ h => h⟩
   | @cons input reader rows entries output tail result tag start appended id after nameRows
       tagAt fields pushed trace ih =>
     obtain ⟨record, hrecord, readRecord⟩ := fields.decoded tagAt
@@ -1278,14 +1294,14 @@ private theorem NameRowReads.denotes {imports input reader rows keys output tail
     simp only [decodeNamesFrom, List.foldlM_cons, Bind.bind, Option.bind_assoc] at decoded
     obtain ⟨nm, hdecode, decoded⟩ := Option.bind_eq_some_iff.mp decoded
     simp only [Option.bind_some] at decoded
-    obtain ⟨keys', _, grow, new⟩ :=
+    obtain ⟨keys', _, grow, new, keep1⟩ :=
       nameRecord_consistent hnames rep.keys.keys rep.compactNone hrecord hdecode
     obtain ⟨declsKept, rep'⟩ := nameRecord_packed rep keys' grow hrecord
     have hnext : List.Forall₂ (DenotesName appended) nameRows.val (acc.push nm).toList := by
       rw [Leap.Refinement.Models.vec_push_val pushed, Array.toList_push]
       exact Layered.Check.forall₂_snoc_intro new (hnames.imp (fun _ _ h => h.mono grow))
-    obtain ⟨laterKept, repOut, full, den⟩ := ih readTail decoded hnext rep'
-    exact ⟨laterKept.trans declsKept, repOut, grow.trans full, den⟩
+    obtain ⟨laterKept, repOut, full, den, keep2⟩ := ih readTail decoded hnext rep'
+    exact ⟨laterKept.trans declsKept, repOut, grow.trans full, den, fun q n h => keep2 q n (keep1 q n h)⟩
 
 
 private theorem LevelRowReads.denotes {imports input reader rows entries output tail result}
@@ -1352,18 +1368,18 @@ private theorem LevelRowReads.denotes {imports input reader rows entries output 
 
 private theorem NameRowReads.tableFrame {imports input reader rows keys output tail result}
     (walk : NameRowReads imports input reader rows keys output tail result) :
-    output.views = input.views ∧ output.root = input.root ∧
+    output.views = input.views ∧ output.root = input.root ∧ output.root_view = input.root_view ∧
     result.declarations = rows.declarations ∧ result.terms = rows.terms := by
   induction walk with
-  | nil => exact ⟨rfl, rfl, rfl, rfl⟩
+  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl⟩
   | cons _ fields _ _ ih => cases fields <;> exact ih
 
 private theorem LevelRowReads.tableFrame {imports input reader rows keys output tail result}
     (walk : LevelRowReads imports input reader rows keys output tail result) :
-    output.env = input.env ∧ output.views = input.views ∧ output.root = input.root ∧
+    output.env = input.env ∧ output.views = input.views ∧ output.root = input.root ∧ output.root_view = input.root_view ∧
     result.names = rows.names ∧ result.declarations = rows.declarations ∧ result.terms = rows.terms := by
   induction walk with
-  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | nil => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | cons _ _ _ _ _ _ ih => exact ih
 
 
@@ -1653,7 +1669,7 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
   have preNames : List.Forall₂ (DenotesName s) arows.names.val (#[] : Array Model.Name).toList := by
     rw [hempty.1]
     exact .nil
-  obtain ⟨kept, hpNamed, growNames, denNames⟩ := NameRowReads.denotes nameRead
+  obtain ⟨kept, hpNamed, growNames, denNames, nameKeep⟩ := NameRowReads.denotes nameRead
     (by simpa only [lenN] using nameWire) (by rwa [decodeNamesFrom_empty]) preNames hp
   obtain ⟨_, levelsSame, flagsSame⟩ := nameRead.level_frame
   have emptyLevels : namedRows.levels.val = [] := by simpa only [levelsSame] using hempty.2.1
@@ -1668,8 +1684,8 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
   obtain ⟨hp', growLevels, denLevels, flags⟩ := LevelRowReads.denotes levelRead
     (by simpa only [lenL] using levelWire) hdecL' denNames
     (by simp [emptyLevels]) hpNamed nilFlags
-  obtain ⟨nameView, nameRoot, nameDecls, nameTerms⟩ := NameRowReads.tableFrame nameRead
-  obtain ⟨levelEnv, levelView, levelRoot, levelNames, levelDecls, levelTerms⟩ := LevelRowReads.tableFrame levelRead
+  obtain ⟨nameView, nameRoot, nameRootView, nameDecls, nameTerms⟩ := NameRowReads.tableFrame nameRead
+  obtain ⟨levelEnv, levelView, levelRoot, levelRootView, levelNames, levelDecls, levelTerms⟩ := LevelRowReads.tableFrame levelRead
   have grow := growNames.trans growLevels
   have sameViews := levelView.trans nameView
   have outNames : List.Forall₂ (DenotesName s') arows'.names.val decNames.toList := by
@@ -1679,7 +1695,8 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
     tail, outNames, denLevels, forall₂_left (fun _ _ h => denotedNameIn hp'.keys.keys h) outNames,
     forall₂_left ?_ denLevels, flags⟩
   · intro k hv
-    exact hv.tables_grow grow sameViews (levelRoot.trans nameRoot) (by rw [levelEnv, kept])
+    exact hv.tables_grow grow sameViews (levelRoot.trans nameRoot) (levelRootView.trans nameRootView)
+      (by rw [levelEnv, kept]) (fun q n hg => by rw [levelEnv]; exact nameKeep q n hg)
       hp.envRows.names
       (arenaLen_le_of_extends hp.keys.keys.tables.1 hp'.keys.keys.tables.1 grow.2.2.2.2.1)
       (arenaLen_le_of_extends hp.terms.phys.levels.mem hp'.terms.phys.levels.mem grow.2.2.2.1)
@@ -9995,8 +10012,10 @@ private theorem replayMarks_store {s s' : parse.Input} {k : Model.KM} {g : RepGh
   have undo : s'.dependency_undo = s.dependency_undo := congrArg (·.dependency_undo) shape
   have base : s'.base_verdicts = s.base_verdicts := congrArg (·.base_verdicts) shape
   have root : s'.root = s.root := congrArg (·.root) shape
+  have rootView : s'.root_view = s.root_view := congrArg (·.root_view) shape
   have threads : s'.threads = s.threads := congrArg (·.threads) shape
   refine { prior with
+    rootView := fun i m mk hm hmk hv => rootView.trans (prior.rootView i m mk hm hmk hv)
     readers := by rw [names, levels, exprs]; exact prior.readers
     transaction := transaction.trans prior.transaction
     journaled := journal
@@ -10198,6 +10217,7 @@ private theorem replayMarks_names {s s' : parse.Input} {k : Model.KM} {g : RepGh
   have undo : s'.dependency_undo = s.dependency_undo := congrArg (·.dependency_undo) preserve
   have base : s'.base_verdicts = s.base_verdicts := congrArg (·.base_verdicts) preserve
   have root : s'.root = s.root := congrArg (·.root) preserve
+  have rootView : s'.root_view = s.root_view := congrArg (·.root_view) preserve
   have threads : s'.threads = s.threads := congrArg (·.threads) preserve
   have modules : s'.views.modules = s.views.modules := congrArg (·.views.modules) preserve
   have ordinals : s'.views.ordinals_by_name = s.views.ordinals_by_name := congrArg (·.views.ordinals_by_name) preserve
@@ -10208,6 +10228,7 @@ private theorem replayMarks_names {s s' : parse.Input} {k : Model.KM} {g : RepGh
   have transaction : s'.transaction = s.transaction := congrArg (·.transaction) preserve
   have termBacking := ReplayTermBacking.of_eq (congrArg (·.t) preserve)
   refine { prior with
+    rootView := fun i m mk hm hmk hv => rootView.trans (prior.rootView i m mk hm hmk hv)
     readers := by rw [names, levels, exprs]; exact prior.readers
     transaction := transaction.trans prior.transaction
     journaled := journal
@@ -10532,10 +10553,56 @@ private theorem ReplayEnvBacking.of_insert {ev ev' : env.Environment} {d : env.D
     cases Result.ok_injective call
     exact kept
 
+private theorem string_literal_support_rootView {s s' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hcall : parse.Input.string_literal_support s = .ok (r, s')) :
+    s'.root_view = s.root_view := by
+  unfold parse.Input.string_literal_support at hcall
+  unwind hcall
+  all_goals cases Result.ok_injective hcall; rfl
+
+private def rootViewOut (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)) : Option U32 :=
+  match res with | .inl out => out.root_view | .inr (_, out) => out.root_view
+
+private theorem check_uninterpreted_expr_loop0_rootView (params : Slice U32)
+    (scope : Slice (U32 × Usize)) (root : U32) (rejects_unsafe : Bool) (m : scope_backend.Meta) :
+    ∀ (todo : alloc.vec.Vec U32) (self : parse.Input)
+      (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
+      (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
+      parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rejects_unsafe m seen = .ok res →
+      rootViewOut res = self.root_view := by
+  partial_induct parse.Input.check_uninterpreted_expr_loop0
+  intro loop ih todo self seen res h
+  unwind h using [check_uninterpreted_expr_loop0_loop0_eq']
+  all_goals first
+    | (cases Result.ok_injective h
+       first
+       | exact string_literal_support_rootView ‹_›
+       | (clear_steps; simp_all only [rootViewOut, ueOut]))
+    | exact ih _ _ _ _ h
+    | exact (ih _ _ _ _ h).trans (string_literal_support_rootView ‹_›)
+    | (have hEq := ‹ueOut _ = self›
+       simp only [ueOut] at hEq
+       have h1 := ih _ _ _ _ h
+       rwa [hEq] at h1)
+
+private theorem check_uninterpreted_expr_rootView {s s' : parse.Input}
+    {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)} {rejects_unsafe : Bool}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hcall : parse.Input.check_uninterpreted_expr s root params scope rejects_unsafe = .ok (r, s')) :
+    s'.root_view = s.root_view := by
+  unfold parse.Input.check_uninterpreted_expr at hcall
+  unwind hcall
+  all_goals first
+    | (cases Result.ok_injective hcall; rfl)
+    | (cases Result.ok_injective hcall
+       exact check_uninterpreted_expr_loop0_rootView params scope root rejects_unsafe _ _ _ _ _ ‹_›)
+
 private theorem replayMarks_fields {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (prior : RepMarksM s k g ctr) (kept : RepFieldsEq s s') :
+    (prior : RepMarksM s k g ctr) (kept : RepFieldsEq s s') (hrootView : s'.root_view = s.root_view) :
     RepMarksM s' k g ctr := by
   refine { prior with
+    rootView := fun i m mk hm hmk hv => hrootView.trans (prior.rootView i m mk hm hmk hv)
     readers := by rw [kept.names, kept.levels, kept.exprs]; exact prior.readers
     transaction := kept.transaction.trans prior.transaction
     journaled := kept.env.symm ▸ prior.journaled
@@ -10612,10 +10679,11 @@ private def ReplayMutualInvariant (start live : parse.Input) (k : Model.KM) (g :
 
 private theorem ReplayMutualInvariant.of_fields {start input output : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (prior : ReplayMutualInvariant start input k g ctr) (fields : RepFieldsEq input output) :
+    (prior : ReplayMutualInvariant start input k g ctr) (fields : RepFieldsEq input output)
+    (hrootView : output.root_view = input.root_view) :
     ReplayMutualInvariant start output k g ctr := by
   obtain ⟨marks, tables, written, views, rec, verdicts⟩ := prior
-  exact ⟨replayMarks_fields marks fields, fields.env.symm ▸ tables, (congrArg (·.written) fields.env).trans written,
+  exact ⟨replayMarks_fields marks fields hrootView, fields.env.symm ▸ tables, (congrArg (·.written) fields.env).trans written,
     fields.views.trans views, fields.recording_deps.trans rec, fields.base_verdicts.trans verdicts⟩
 
 private theorem ReplayMutualInvariant.insert {start input output : parse.Input}
@@ -10661,7 +10729,7 @@ private theorem replayMutualInsert {start : parse.Input} {k : Model.KM} {g : Rep
     | Ok done =>
       cases done
       simp only [lift, bind_ok] at call
-      exact ih rest _ result (kept.of_fields (.of_count _)) call
+      exact ih rest _ result (kept.of_fields (.of_count (next.count.wrapping_add 1#usize)) rfl) call
 
 private theorem ReplayMutualInvariant.checkExpr {start input output : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {root : U32}
@@ -10669,7 +10737,7 @@ private theorem ReplayMutualInvariant.checkExpr {start input output : parse.Inpu
     (prior : ReplayMutualInvariant start input k g ctr)
     (call : input.check_uninterpreted_expr root params scope rejectsUnsafe = .ok (status, output)) :
     ReplayMutualInvariant start output k g ctr :=
-  prior.of_fields (check_uninterpreted_expr_repStep prior.2.1 call).fields
+  prior.of_fields (check_uninterpreted_expr_repStep prior.2.1 call).fields (check_uninterpreted_expr_rootView call)
 
 private theorem replayMutualCheck {start : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {defs : alloc.vec.Vec (env.Decl × U32)} {names : alloc.vec.Vec U32} {scope : alloc.vec.Vec (U32 × Usize)} :
@@ -11043,7 +11111,7 @@ private theorem finishBlockRollback {br : parse.artifact.decls.BlockReader}
               simp [alloc.vec.Vec.deref_mut, alloc.vec.Vec.val, core.slice.Slice.reverse, Slice.from_val]
             have physicalCount : RepPacked { checked with count } rows := physical.store_congr rfl rfl rfl rfl
             have countFrame : RepFieldsEq checked { checked with count } := .of_count count
-            have marked := replayMarks_fields (g := g) { checkedMarks with model := { checkedMarks.model with } } countFrame
+            have marked := replayMarks_fields (g := g) { checkedMarks with model := { checkedMarks.model with } } countFrame rfl
             have cached := replayCaches_fields checkedCaches countFrame
             have installedRows := replayInsertBlock active _ { checked with count } 0#usize installed
               _ physicalCount marked cached
@@ -11422,7 +11490,7 @@ theorem import_open_replay_err_rollback_sim
       k₀.toK.FlushOK ∧
       r = .Ok () ∧
       ArenasExtend s₀ s' ∧
-      RepM s' k₀.flushed g₀ ctr' := by
+      RepM s' k₀.flushed { g₀ with marks := g₀.marks.map EnterViewProof.clearMarkDeps } ctr' := by
   sorry
 
 /-- Reader helper R9a (`open_module_artifact`) over `BodyRun` and `SimpleReplies`: flushes pending
@@ -11460,12 +11528,13 @@ theorem import_open_module_artifact_sim
         (iid, mcp.module.owner) ∈ rs'.draws ∧
         ctr' = mcp.module.owner.val ∧
         OpenImportInv k k' M ∧
-        (∃ smIn smOut, g'.marks = smIn :: smOut :: g.marks ∧
+        (∃ smIn smOut, g'.marks = smIn :: smOut :: g.marks.map EnterViewProof.clearMarkDeps ∧
           smIn.cp = mcp.module ∧ smOut.cp = mcp.publication ∧
           ArenasExtend s smOut.inpC ∧ smOut.rowsC = g.rows) ∧
         RepM s' k' g' ctr') ∧
       (∀ err, r = .Err err →
         ctr' = ctr ∧
+        (g'.marks = g.marks ∨ g'.marks = g.marks.map EnterViewProof.clearMarkDeps) ∧
         (k' = k ∨ k' = { k with failed := true } ∨ (k.toK.FlushOK ∧ k' = k.flushed)) ∧
         if k'.failed then RepMFailed s' k' g' ctr' else RepM s' k' g' ctr') := by
   sorry
@@ -11496,6 +11565,7 @@ theorem import_realizes
       Model.Realized k.flushed M σ ν new ∧
       (∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
       ArenasExtend s s' ∧
+      g'.marks = g.marks.map EnterViewProof.clearMarkDeps ∧
       (∀ installed : List Model.MEntry,
         Model.Realized k.flushed M σ ν installed →
         σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed →
@@ -11547,12 +11617,14 @@ theorem import_module_artifact_sim
             ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
               M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts } ∧
         ArenasExtend s s' ∧ QuotEqNameM6 k' ∧
+        g'.marks = g.marks.map EnterViewProof.clearMarkDeps ∧
         Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
           .ok k' ∧
         RepM s' k' g' ctr) ∧
     (∀ err, r = .Err err →
       ∃ (k' : Model.KM) (g' : RepGhost),
         ArenasExtend s s' ∧ QuotEqNameM6 k' ∧
+        (g'.marks = g.marks ∨ g'.marks = g.marks.map EnterViewProof.clearMarkDeps) ∧
         Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
           .err k' ∧
         if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr) := by
