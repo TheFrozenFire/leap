@@ -215,9 +215,43 @@ theorem error.undefined_universe_src {env1 : env.Environment} {levels : verified
   rw [seenEq, bind_ok]
   exact error.undefined_universe_loop_src namesWF levelsWF hq h
 
-private abbrev ImporterTargetFlat (i : error.Importer) :=
+abbrev ImporterTargetFlat (i : error.Importer) :=
   ∀ fm, (alloc.sync.Arc.deref i.target.u.map.base).flat = some fm →
     FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+
+/-- The universe importer keeps its source and target expression storage,
+and preserves the target universe arena and its flat map reads. -/
+theorem error.Importer.level_loop_frame :
+    ∀ (todo : alloc.vec.Vec (U32 × Bool)) (importer out : error.Importer),
+      error.Importer.level_loop todo importer = ok out →
+      ArenaWF importer.target.u.levels → ImporterTargetFlat importer →
+      out.source = importer.source ∧ out.target.scope = importer.target.scope ∧
+        ArenaWF out.target.u.levels ∧ ImporterTargetFlat out := by
+  partial_induct error.Importer.level_loop
+  intro loop ih todo importer out run levels flat
+  obtain ⟨⟨entry, todoNext⟩, _, run⟩ := bind_eq_ok run
+  cases entry with
+  | none =>
+    cases Result.ok_injective run
+    exact ⟨rfl, rfl, levels, flat⟩
+  | some entry =>
+    rcases entry with ⟨level, ready⟩
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    split at run
+    · exact ih _ _ _ run levels flat
+    · obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      split at run
+      · obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, universes⟩, levelRun, run⟩ := bind_eq_ok run
+        obtain ⟨⟨_, map⟩, _, run⟩ := bind_eq_ok run
+        obtain ⟨levelsNext, flatNext⟩ := term.Universes.level_wf levels flat levelRun
+        exact ih todoNext { importer with target := { importer.target with u := universes }, levels := map }
+          out run levelsNext flatNext
+      · obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨_, _, run⟩ := bind_eq_ok run
+        exact ih _ _ _ run levels flat
 
 /-- Replay the work-list traversal that imports universe handles into the destination store. -/
 theorem error.Importer.level_loop_src {todo : alloc.vec.Vec (U32 × Bool)} {i : error.Importer}

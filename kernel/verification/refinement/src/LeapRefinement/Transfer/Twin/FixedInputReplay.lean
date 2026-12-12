@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Transfer.ClosureFrames
 public import LeapRefinement.Transfer.ReplyAgreement
 meta import LeapRefinement.Transfer.Derive
 
@@ -98,3 +99,15 @@ derive_transfer_source Leap.Host.Transfer.inductive.zero_rank_scan_family_loop0_
 derive_transfer_source Leap.Host.Transfer.inductive.zero_rank_scan_family_src
   from Leap.Host.Twin.Body.Kernel.inductive.zero_rank_scan_family
   with "0.0.0.0" "0.0.1.0"
+
+derive_transfer_source Leap.Host.Transfer.inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once_src
+  from Leap.Host.Twin.Body.Kernel.inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once
+  with "0.0.1.0.0"
+
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.with_const_universe_args_from_packed.i3651017524_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args_from_packed.i3651017524.LeapRefinement.Host.Twin.Bodies.L005_1
+  with "0.2.0" "2.0.1.0.0"
+
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.with_const_universe_args.i1914011973_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args.i1914011973.LeapRefinement.Host.Twin.Bodies.L005_1
+  with "0.0.0" "0.2.0" "2.0.1.0.0"

@@ -106,11 +106,11 @@ private partial def exposeFacts (proof : Expr) : TacticM Unit := withMainContext
     let (_, next) ← goal.intro1P
     setGoals [next]
 
-elab "transfer_input_base" : tactic => withMainContext do
+private def solveFlatBaseAssumption : TacticM Bool := withMainContext do
   let goal ← getMainGoal
   let target ← whnfR (← goal.getType)
   unless target.isAppOfArity ``FlatBaseOK 3 do
-    throwError "expected a flat-base goal"
+    return false
   let targetArgs := target.getAppArgs
   for candidate in ← getLCtx do
     if candidate.isImplementationDetail then continue
@@ -124,9 +124,20 @@ elab "transfer_input_base" : tactic => withMainContext do
       isDefEq typeArgs[2]! targetArgs[2]!) then
       goal.assign candidate.toExpr
       replaceMainGoal []
-      return
+      return true
     state.restore
-  throwError "expected the input flat-base premise for {target}"
+  return false
+
+elab "transfer_input_base" : tactic => withMainContext do
+  if ← solveFlatBaseAssumption then return
+  for decl in ← getLCtx do
+    if decl.userName.eraseMacroScopes != `captureEq then continue
+    let eq := ← Term.exprToSyntax decl.toExpr
+    if ← attempt do
+      evalTactic (← `(tactic| rw [$eq:term]))
+      unless ← solveFlatBaseAssumption do throwError "expected a capture premise"
+      then return
+  throwError "expected the input flat-base premise for {← getMainTarget}"
 
 private partial def solveInvariant : TacticM Unit := withMainContext do
   let goal ← whnfR (← getMainTarget)
@@ -159,6 +170,28 @@ private def reuseAgreement (body : Name) : TacticM Bool := do
         evalTactic (← `(tactic| transfer_input_base))
       then return true
   return false
+
+/-- Expose the returned capture of a call once its prefix agreement has been proved. -/
+private def exposeCaptureEq (firstCode firstAgreement : Expr) : TacticM Unit := withMainContext do
+  let firstCode := firstCode.consumeMData.headBeta
+  unless firstCode.isAppOf ``MBody.ofBody do return
+  let body := firstCode.appArg!.consumeMData.headBeta
+  let some head := body.getAppFn.constName? | return
+  let recoveryName := head ++ `recovers
+  unless (← getEnv).contains recoveryName do return
+  let recovery := mkAppN (← mkConstWithFreshMVarLevels recoveryName) body.getAppArgs
+  let recoveryType ← inferType recovery
+  let some source := recoveryType.getAppArgs[3]!.getAppFn.constName? | return
+  unless source.getRoot == `Kernel do return
+  let frameName := (`Leap.Host.Transfer ++ source.replacePrefix `Kernel .anonymous).appendAfter "_capture_eq"
+  unless (← getEnv).contains frameName do return
+  let run ← namedLocal `firstRun
+  let legal ← namedLocal `firstLegal
+  let sourceRun ← mkAppM ``PrefixAgreement.msource_eq #[recovery, firstAgreement, run, legal]
+  let frame ← mkAppM frameName #[sourceRun]
+  let goal ← (← getMainGoal).assert `captureEq (← inferType frame) frame
+  let (_, next) ← goal.intro1P
+  setGoals [next]
 
 private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContext do
   if fuel == 0 then throwError "agreement recursion limit"
@@ -194,6 +227,8 @@ private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContex
     setGoals [next]
     evalTactic (← `(tactic| intro value cursor rest firstRun))
     if localBody then
+      evalTactic (← `(tactic| intro firstLegal))
+      exposeCaptureEq code.getAppArgs[6]! (← instantiateMVars (.mvar first))
       evalTactic (← `(tactic| try (have hval := (MBody.evalWith_lift_ok firstRun).1
                                    simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
                                      Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
