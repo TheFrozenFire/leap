@@ -7,6 +7,7 @@ import Layered.Stateful.Inductive
 import LeapRefinement.Terms.ArenaWF
 import Layered.Stateful.Flush
 import Layered.Stateful.NativeBackingP
+import Layered.Stateful.CheckedBlock
 import Layered.Check.WriterDecodes
 import Layered.Check.WriterExtendingSections
 import LeapRefinement.Image.Total
@@ -23997,6 +23998,225 @@ theorem levelMapOfSameFlat {m m' : storage.Map level_ast.Univ U32}
         simp only [flatOnlyMap, fmLook, KernelModel.FiniteMap.empty, List.find?_nil, Option.map_none,
           Option.isNone_some, setMem, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at call
         exact ⟨o, (get_base_flat _ _ _ _ _ _ _ _ (flat.trans backed) key).trans call⟩
+
+/-- Same-flat preservation of `FlatMapOK` for `env.name_map` (`lookupStrU32`): a local hit or
+tombstone answers directly; a flat lookup uses the first matching entry or absence rule. -/
+theorem nameMapOfSameFlat {m m' : storage.Map (alloc.sync.Arc Str) U32}
+    (prior : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+      (fun m k => lookupStrU32 m k) m false (fun _ => True))
+    (flat : m'.flat = m.flat) :
+    FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+      (fun m k => lookupStrU32 m k) m' false (fun _ => True) := by
+  classical
+  have overlay : ∀ (mp : storage.Map (alloc.sync.Arc Str) U32) (key : Str),
+      lookupStrU32 mp key =
+        match fmLook mp.«local».contents key with
+        | some v => Result.ok (some v)
+        | none => if mp.flat.isNone then Result.ok none
+          else if setMem mp.removed key then Result.ok none
+          else storage.Map.get_base
+            (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+            (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+            alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+            Str.Insts.CoreHashHash Str.Insts.CoreCmpEq Str.Insts.Leap_kernelStorageStableHash
+            (core.borrow.BorrowArc Str) PairArcStrU32.Insts.Leap_kernelStoragePageRecord mp key := by
+    intro mp key
+    unfold lookupStrU32 storage.Map.get
+    rw [hashmap_get _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
+    simp only [alloc.sync.Arc.as_ref, find_eq_fmLook, Option.map_map]
+    cases fmLook mp.«local».contents key with
+    | some v => rfl
+    | none =>
+      simp only [Option.map_none, core.option.Option.is_none]
+      by_cases hfl : mp.flat.isNone = true
+      · simp only [hfl, ↓reduceIte]
+      · simp only [Bool.not_eq_true] at hfl
+        simp only [hfl, Bool.false_eq_true, ↓reduceIte]
+        rw [hashset_contains _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+          (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+          (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
+        simp only [alloc.sync.Arc.as_ref, find_eq_fmLook, setMem, Option.isSome_map]
+        by_cases hc : (fmLook mp.removed.map.contents key).isSome = true <;> simp only [hc, ↓reduceIte]
+  refine prior.of_flat_eq flat ?_
+  intro key _
+  rw [overlay]
+  cases localHit : fmLook m'.«local».contents key with
+  | some value => exact ⟨some value, rfl⟩
+  | none =>
+    cases backed : m.flat with
+    | none => exact ⟨none, by simp only [flat, backed, Option.isNone_none, ↓reduceIte]⟩
+    | some fa =>
+      cases removed : setMem m'.removed key with
+      | true => exact ⟨none, by simp only [flat, backed, Option.isNone_some, removed, Bool.false_eq_true, ↓reduceIte]⟩
+      | false =>
+        simp only [flat, backed, Option.isNone_some, removed, Bool.false_eq_true, ↓reduceIte]
+        obtain ⟨_, entries, _, _, _, hit, absent⟩ := prior.flatOK fa backed
+        have read : ∃ o, lookupStrU32 (flatOnlyMap fa) key = .ok o := by
+          cases find : entries.toArray.findIdx? (fun p => decide (p.1 = key)) with
+          | none =>
+            refine ⟨none, absent key trivial ?_⟩
+            intro value mem
+            have miss := _root_.Array.findIdx?_eq_none_iff.mp find (key, value) (by simpa using mem)
+            have : (decide (key = key)) = false := miss
+            simp at this
+          | some idx =>
+            obtain ⟨bounded, found, first⟩ := _root_.Array.findIdx?_eq_some_iff_getElem.mp find
+            have hi : idx < entries.length := by simpa using bounded
+            have keyEq : (entries[idx]'hi).1 = key := of_decide_eq_true (by simpa using found)
+            have earliest (j : Nat) (hj : j < idx) : (entries[j]'(by omega)).1 ≠ (entries[idx]'hi).1 := by
+              rw [keyEq]
+              intro same
+              have miss := first j hj
+              simpa [same] using miss
+            exact ⟨some (entries[idx]'hi).2, by rw [← keyEq]; exact hit idx hi earliest⟩
+        obtain ⟨o, call⟩ := read
+        rw [overlay] at call
+        simp only [flatOnlyMap, fmLook, KernelModel.FiniteMap.empty, List.find?_nil, Option.map_none,
+          Option.isNone_some, setMem, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at call
+        exact ⟨o, (get_base_flat _ _ _ _ _ _ _ _ (flat.trans backed) key).trans call⟩
+
+/-- Same-flat preservation of `FlatMapOK` for `env.name_intern` (`lookupNameKeyMap`) on
+`NameKeyHashable` keys. -/
+theorem nameInternOfSameFlat {m m' : storage.Map env.NameKey U32}
+    (prior : FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord
+      lookupNameKeyMap m true NameKeyHashable)
+    (flat : m'.flat = m.flat) :
+    FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord
+      lookupNameKeyMap m' true NameKeyHashable := by
+  classical
+  refine prior.of_flat_eq flat ?_
+  intro key hkey
+  unfold lookupNameKeyMap
+  rw [map_get_overlay _ _ _ lawfulEq_nameKey]
+  cases localHit : fmLook m'.«local».contents key with
+  | some value => exact ⟨some value, rfl⟩
+  | none =>
+    cases backed : m.flat with
+    | none => exact ⟨none, by simp only [flat, backed, Option.isNone_none, ↓reduceIte]⟩
+    | some fa =>
+      cases removed : setMem m'.removed key with
+      | true => exact ⟨none, by simp only [flat, backed, Option.isNone_some, removed, Bool.false_eq_true, ↓reduceIte]⟩
+      | false =>
+        simp only [flat, backed, Option.isNone_some, removed, Bool.false_eq_true, ↓reduceIte]
+        obtain ⟨_, entries, _, _, _, hit, absent⟩ := prior.flatOK fa backed
+        have read : ∃ o, lookupNameKeyMap (flatOnlyMap fa) key = .ok o := by
+          cases find : entries.toArray.findIdx? (fun p => decide (p.1 = key)) with
+          | none =>
+            refine ⟨none, absent key hkey ?_⟩
+            intro value mem
+            have miss := _root_.Array.findIdx?_eq_none_iff.mp find (key, value) (by simpa using mem)
+            have : (decide (key = key)) = false := miss
+            simp at this
+          | some idx =>
+            obtain ⟨bounded, found, first⟩ := _root_.Array.findIdx?_eq_some_iff_getElem.mp find
+            have hi : idx < entries.length := by simpa using bounded
+            have keyEq : (entries[idx]'hi).1 = key := of_decide_eq_true (by simpa using found)
+            have earliest (j : Nat) (hj : j < idx) : (entries[j]'(by omega)).1 ≠ (entries[idx]'hi).1 := by
+              rw [keyEq]
+              intro same
+              have miss := first j hj
+              simpa [same] using miss
+            exact ⟨some (entries[idx]'hi).2, by rw [← keyEq]; exact hit idx hi earliest⟩
+        obtain ⟨o, call⟩ := read
+        unfold lookupNameKeyMap at call
+        rw [map_get_overlay _ _ _ lawfulEq_nameKey] at call
+        simp only [flatOnlyMap, fmLook, KernelModel.FiniteMap.empty, List.find?_nil, Option.map_none,
+          Option.isNone_some, setMem, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at call
+        exact ⟨o, (get_base_flat _ _ _ _ _ _ _ _ (flat.trans backed) key).trans call⟩
+
+/-- A packed module input supplies the view-neutral checked-block storage core (`m6 §5.2`). -/
+theorem RepPacked.storeCore {s : parse.Input} {rows : U32 → Option env.Decl}
+    (h : RepPacked s rows) : RepStoreCore s rows where
+  envRows := h.envRows
+  keys := h.keys.keys
+  terms := h.terms.phys
+  termNames := h.termNames
+  envNames := h.envNames
+  envHandles := h.envHandles
+  quotValid := h.quotValid
+  unleased := h.unleased
+  compactNone := h.compactNone
+  depsTail := h.depsTail
+  hintBasesUnpacked := h.hintBasesUnpacked
+  declMap := fun fm hfm => (h.declsFlat.flatOK fm hfm).1
+  nameMap := fun fm hfm => (h.nameMapFlat.flatOK fm hfm).1
+  nameIntern := fun fm hfm => (h.nameInternFlat.flatOK fm hfm).1
+  levelMap := fun fm hfm => (h.levelMapFlat.flatOK fm hfm).1
+
+/-- Transport `SingleBaseImage` across `BlockPackedFrame` (ten arena and four map flat equalities
+plus packed hints equality). -/
+theorem SingleBaseImage.of_blockPackedFrame {s s' : parse.Input}
+    {baseImg : Option (alloc.sync.Arc flat.Image)}
+    (h : SingleBaseImage s baseImg) (hf : BlockPackedFrame s s') :
+    SingleBaseImage s' baseImg := by
+  obtain ⟨hP, hE, hLA, hWM, hN, hS, hFB, hLv, hNm, hNK, hLM, hNM, hNI, hD, hHi⟩ := h
+  obtain ⟨fP, fE, fLA, fWM, fN, fS, fFB, fLv, fLM⟩ := hf.termBases
+  obtain ⟨fNm, fNK, fNM, fNI, fD⟩ := hf.envBases
+  have fHi : s'.t.scope.hints.packed = s.t.scope.hints.packed :=
+    hf.terms.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  exact ⟨fun fl hfl => hP fl (fP ▸ hfl),
+    fun fl hfl => hE fl (fE ▸ hfl),
+    fun fl hfl => hLA fl (fLA ▸ hfl),
+    fun fl hfl => hWM fl (fWM ▸ hfl),
+    fun fl hfl => hN fl (fN ▸ hfl),
+    fun fl hfl => hS fl (fS ▸ hfl),
+    fun fl hfl => hFB fl (fFB ▸ hfl),
+    fun fl hfl => hLv fl (fLv ▸ hfl),
+    fun fl hfl => hNm fl (fNm ▸ hfl),
+    fun fl hfl => hNK fl (fNK ▸ hfl),
+    fun fa hfa => hLM fa (fLM ▸ hfa),
+    fun fa hfa => hNM fa (fNM ▸ hfa),
+    fun fa hfa => hNI fa (fNI ▸ hfa),
+    fun fa hfa => hD fa (fD ▸ hfa),
+    fun hi hhi => hHi hi (fHi ▸ hhi)⟩
+
+/-- Rebuild `RepPacked` on either exit of `inductive_checked_block_runP` from the entry invariant,
+the output `RepStoreCore`, `BlockPackedFrame`, and `BlockFrame` (`stateful-layer-m6.md` §5.2). -/
+theorem RepPacked.of_blockPackedFrame {s s' : parse.Input} {rows rows' : U32 → Option env.Decl}
+    (prior : RepPacked s rows) (core : RepStoreCore s' rows')
+    (pf : BlockPackedFrame s s') (bf : BlockFrame s s') :
+    RepPacked s' rows' := by
+  have st := core.terms.store.terms.store
+  have lv := core.terms.levels.mem
+  have nm := core.keys.tables.1
+  have nk := core.keys.tables.2.1
+  obtain ⟨_, _, _, _, _, _, _, _, fLM⟩ := pf.termBases
+  obtain ⟨_, _, fNM, fNI, fD⟩ := pf.envBases
+  obtain ⟨baseImg, hsb, hext⟩ := prior.baseCoherence
+  exact {
+    envRows := core.envRows
+    keys := ⟨core.keys, pf.displayUtf8 prior.keys.displayUtf8⟩
+    bounded := ⟨st.packed.bounded, st.extra.bounded, st.level_args.bounded, st.wide_masks.bounded,
+      st.nats.bounded, st.strs.bounded, st.free_bounds.bounded, lv.bounded, nm.bounded, nk.bounded⟩
+    terms := ⟨core.terms, pf.strsUtf8 prior.terms.strsUtf8⟩
+    termNames := core.termNames
+    envNames := core.envNames
+    envHandles := core.envHandles
+    quotValid := core.quotValid
+    unleased := core.unleased
+    compactNone := core.compactNone
+    packedNodesBase := st.packed.base
+    extraBase := st.extra.base
+    levelArgsBase := st.level_args.base
+    wideMasksBase := st.wide_masks.base
+    natsBase := st.nats.base
+    strsBase := st.strs.base
+    freeBoundsBase := st.free_bounds.base
+    levelsBase := lv.base
+    namesBase := nm.base
+    nameKeysBase := nk.base
+    levelMapFlat := levelMapOfSameFlat prior.levelMapFlat fLM
+    nameMapFlat := nameMapOfSameFlat prior.nameMapFlat fNM
+    nameInternFlat := nameInternOfSameFlat prior.nameInternFlat fNI
+    declsFlat := prior.declsFlat.of_flat_eq fD (fun n _ => ⟨rows' n, core.envRows.map n⟩)
+    baseCoherence := ⟨baseImg, hsb.of_blockPackedFrame pf, fun img himg => pf.extending img (hext img himg)⟩
+    ownerMapOK := by rw [bf.1]; exact prior.ownerMapOK
+    hintsOK := pf.hintIndex prior.hintsOK
+    hintChains := pf.hintChains prior.hintChains
+    hintBasesUnpacked := core.hintBasesUnpacked
+    depsTail := core.depsTail }
 
 private theorem arenaReadsOfValues {T : Type} [ArenaRecord T] {a b : verified_arena.Arena T}
     (wa : ArenaWF a) (wb : ArenaWF b) (h : arenaVals b = arenaVals a) : ArenaReads a b := by
