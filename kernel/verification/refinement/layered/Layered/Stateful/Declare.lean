@@ -714,6 +714,73 @@ private theorem fields_reverse {s s' : parse.Input} (h : RepFieldsEq s s') : Rep
 (recording `dependency_undo`), verifying every mentioned constant is installed and visible in
 `s.env`, while preserving `Rep` on `Ok`, `IndFailCore` on `Err`, and exact arenas
 (`s'.t = s.t ∧ s'.env = s.env`). -/
+private theorem nodeBelow_cons {cell : Nat → Option expr_ast.Node} {u c w : U32} {nd : expr_ast.Node}
+    (hcu : cell u.val = some nd) (hmem : c ∈ nodeChildren nd) (hnb : NodeBelow cell c w) :
+    NodeBelow cell u w := by
+  induction hnb with
+  | root => exact .child .root hcu hmem
+  | child _ hc hm ih => exact .child ih hc hm
+
+private theorem denotesTerm_hasNat_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
+    (hden : DenotesTerm s e tm) (hnat : Model.TermHasNatTree tm) :
+    ∃ u k, NodeBelow (termCell s.t.scope) e u ∧ termCell s.t.scope u.val = some (.Nat k) := by
+  induction hden with
+  | natLit hc => exact ⟨_, _, .root, hc⟩
+  | app hc hf ha ihf iha =>
+    rcases hnat with h1 | h2
+    · obtain ⟨u, k, hnb, hu⟩ := ihf h1
+      exact ⟨u, k, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, k, hnb, hu⟩ := iha h2
+      exact ⟨u, k, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+  | lam hc hf ha ihf iha | pi hc hf ha ihf iha =>
+    rcases hnat with h1 | h2
+    · obtain ⟨u, k, hnb, hu⟩ := ihf h1
+      exact ⟨u, k, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, k, hnb, hu⟩ := iha h2
+      exact ⟨u, k, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+  | letE hc ht hv hb iht ihv ihb =>
+    rcases hnat with h1 | h2 | h3
+    · obtain ⟨u, k, hnb, hu⟩ := iht h1
+      exact ⟨u, k, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, k, hnb, hu⟩ := ihv h2
+      exact ⟨u, k, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, k, hnb, hu⟩ := ihb h3
+      exact ⟨u, k, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+  | proj hc _ hs ihs =>
+    obtain ⟨u, k, hnb, hu⟩ := ihs hnat
+    exact ⟨u, k, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+  | bound _ | free _ | sort _ _ | const _ _ _ | strLit _ => cases hnat
+
+private theorem denotesTerm_hasStr_nodeBelow {s : parse.Input} {e : U32} {tm : Model.Term}
+    (hden : DenotesTerm s e tm) (hstr : Model.TermHasStrTree tm) :
+    ∃ u x, NodeBelow (termCell s.t.scope) e u ∧ termCell s.t.scope u.val = some (.Str x) := by
+  induction hden with
+  | strLit hc => exact ⟨_, _, .root, hc⟩
+  | app hc hf ha ihf iha =>
+    rcases hstr with h1 | h2
+    · obtain ⟨u, x, hnb, hu⟩ := ihf h1
+      exact ⟨u, x, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, x, hnb, hu⟩ := iha h2
+      exact ⟨u, x, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+  | lam hc hf ha ihf iha | pi hc hf ha ihf iha =>
+    rcases hstr with h1 | h2
+    · obtain ⟨u, x, hnb, hu⟩ := ihf h1
+      exact ⟨u, x, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, x, hnb, hu⟩ := iha h2
+      exact ⟨u, x, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+  | letE hc ht hv hb iht ihv ihb =>
+    rcases hstr with h1 | h2 | h3
+    · obtain ⟨u, x, hnb, hu⟩ := iht h1
+      exact ⟨u, x, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, x, hnb, hu⟩ := ihv h2
+      exact ⟨u, x, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+    · obtain ⟨u, x, hnb, hu⟩ := ihb h3
+      exact ⟨u, x, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+  | proj hc _ hs ihs =>
+    obtain ⟨u, x, hnb, hu⟩ := ihs hstr
+    exact ⟨u, x, nodeBelow_cons hc (by simp [nodeChildren]) hnb, hu⟩
+  | bound _ | free _ | sort _ _ | const _ _ _ | natLit _ => cases hstr
+
 theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {e : U32} {tm : Model.Term}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -771,9 +838,19 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
       · exact .inl pending
       · exact .inr ⟨fun n hn => (declared_congr (inp := mid) views he).mp (found n hn), child⟩
     have lit := (RepStep.of_fields_string (fields_reverse fields) rfl).lit plain' literals
+    have spOK' := (check_dependencies_stringPackageOK plain hp.core.keys.tables hp.core.terms.store.terms.store
+      hp.core.terms.store.cellsDecode hc.entry.1.2.2 hc.stringPackageSafe success).1
+    have midSpOK : StringPackageOK mid := by
+      refine ⟨fun h => StringPackageAdmitted.of_repFields (fields_reverse fields) (spOK'.1 h),
+        fun u x hm hc' => ?_⟩
+      apply spOK'.2 u x _ (ht.symm ▸ hc')
+      unfold DepMarked at hm ⊢
+      simp only [show mid.recording_deps = false from plain, plain', Bool.false_eq_true, ↓reduceIte,
+        show mid.dependencies = s'.dependencies from rfl] at hm ⊢
+      exact hm
     have caches : RepCaches mid g := by
       refine ⟨hc.cached, hc.packageHolder, hc.baseHolder, ?_, hc.poolPhys,
-        ⟨⟨hc.entry.1.1, plain, midClosed⟩, hc.entry.2⟩, lit, hc.declsClosed, ?_, hc.constant⟩
+        ⟨⟨hc.entry.1.1, plain, midClosed⟩, hc.entry.2⟩, lit, midSpOK, hc.declsClosed, ?_, hc.constant⟩
       · intro st mem
         rcases hc.pool st mem with pool | ⟨tag, gen, hlive, le, hold, dom, all⟩
         · exact .inl pool
@@ -787,8 +864,8 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
       · have checked := hj.jobs job mem
         exact ⟨checked.row, checked.safe, checked.params, checked.dead, checked.known, checked.env, checked.closed⟩
       · intro i bounded
-        obtain ⟨ent, index, checked, ⟨row, mem, slot, den⟩, body, mentions, spec, spelled⟩ := hj.model.2 i bounded
-        refine ⟨ent, index, checked, ⟨row, mem, slot, den.mono grow⟩, ?_, mentions, ?_, ?_⟩
+        obtain ⟨ent, index, checked, ⟨row, mem, slot, den⟩, body, mentions, spec, spelled, hnatC, hboolC, hnatL, hstrL⟩ := hj.model.2 i bounded
+        refine ⟨ent, index, checked, ⟨row, mem, slot, den.mono grow⟩, ?_, mentions, ?_, ?_, hnatC, hboolC, hnatL, hstrL⟩
         · cases decl : ent.decl
           all_goals rw [decl] at body
           case' «axiom» _ u => cases u
@@ -799,11 +876,11 @@ theorem check_dependencies_rep_frame {s s' : parse.Input} {k : Model.K} {g : Rep
             first
             | exact body
             | obtain ⟨e, he, read, kind⟩ := body; exact ⟨e, he, read.mono grow, kind⟩
-        · intro text mem has
-          exact (spec text mem has).trans ⟨fun ⟨nm, den, rest⟩ => ⟨nm, den.mono grow, rest⟩,
-            fun ⟨nm, den, rest⟩ => ⟨nm, den.mono (show ArenasExtend mid s from ArenasExtend.refl s), rest⟩⟩
-        · intro nm
-          exact (spelled nm).trans ⟨fun ⟨text, h, read, slot, den⟩ => ⟨text, h, read, slot, den.mono grow⟩,
+        · intro text mem has hr
+          obtain ⟨nm, den, rest⟩ := spec text mem has hr
+          exact ⟨nm, den.mono grow, rest⟩
+        · intro nm hfix
+          exact (spelled nm hfix).trans ⟨fun ⟨text, h, read, slot, den⟩ => ⟨text, h, read, slot, den.mono grow⟩,
             fun ⟨text, h, read, slot, den⟩ =>
               ⟨text, h, read, slot, den.mono (show ArenasExtend mid s from ArenasExtend.refl s)⟩⟩
     refine ⟨?_, (show Rep mid k g ctr from ⟨failed, kf, live, rows, marks, caches, j⟩).of_repStep reframe⟩
@@ -1273,15 +1350,16 @@ private structure RepCachesOpen (s : parse.Input) (g : RepGhost) : Prop where
   poolPhys : ∀ st ∈ s.stores.val, StorePhysOK st s.t.scope s.env.names
   entry : EntryPhys s
   literals : LiteralAdmission s
+  stringPackageSafe : StringPackageOK s
   fingerprints : FingerprintsValidFor s s.fingerprints
   constant : s.recording_deps = false ∧ s.env.written = none
 
 private def RepCaches.toOpen {s : parse.Input} {g : RepGhost} (h : RepCaches s g) : RepCachesOpen s g :=
-  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.fingerprints, h.constant⟩
+  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.stringPackageSafe, h.fingerprints, h.constant⟩
 
 private def RepCachesOpen.toRepCaches {s : parse.Input} {g : RepGhost} (h : RepCachesOpen s g)
     (hdc : DeclsClosed s.t s.env) : RepCaches s g :=
-  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, hdc, h.fingerprints, h.constant⟩
+  ⟨h.cached, h.packageHolder, h.baseHolder, h.pool, h.poolPhys, h.entry, h.literals, h.stringPackageSafe, hdc, h.fingerprints, h.constant⟩
 
 private def RepOpen (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop :=
   s.transaction_failed = false ∧
@@ -1354,8 +1432,63 @@ private theorem install_caches_jobs_frame_open_of_routes {s s' : parse.Input} {g
       unfold DepMarked at marked
       rw [recEq, stream, deps] at marked
       exact hc.literals.memo root nm marked lit
+  have spOK : StringPackageOK { s' with jobs := jobs' } := by
+    refine ⟨fun flag nm hnm => ?_, fun e x marked cell => ?_⟩
+    · have hflag : s.string_package = true := by rw [record] at flag; exact flag
+      obtain ⟨text, h, d0, hsp, hcell, hspell, hdecl, hu, hp0, hden⟩ := hc.stringPackageSafe.1 hflag nm hnm
+      have hrow0 : g.rows h = some d0 := Result.ok_injective ((inputRows.map h).symm.trans hdecl)
+      have hrow' : lookupDeclInMap s'.env.decls h = Result.ok (some d0) :=
+        (table.map h).trans (congrArg Result.ok (keep h d0 hrow0))
+      refine ⟨text, h, d0, hsp, by show arenaCell s'.env.names h.val = some text; rw [names]; exact hcell,
+        ?_, hrow', hu, hp0, hden.mono grow⟩
+      unfold parse.views.Input.spelling at hspell ⊢
+      simp only [env.Environment.impl.name_map, bind_ok] at hspell ⊢
+      obtain ⟨o0, ho0, hspell1⟩ := bind_eq_ok hspell
+      cases o0 with
+      | none => cases Result.ok_injective hspell1
+      | some m =>
+        obtain ⟨vis, hvis, hspell2⟩ := bind_eq_ok hspell1
+        by_cases heq : vis = m
+        · simp only [heq, ↓reduceIte, env.Environment.impl.decls, bind_ok] at hspell2
+          obtain ⟨b1, hb1, hspell3⟩ := bind_eq_ok hspell2
+          by_cases hb1t : b1 = true
+          · simp only [hb1t, ↓reduceIte] at hspell3
+            obtain ⟨b2, hb2, hspell4⟩ := bind_eq_ok hspell3
+            cases b2
+            · simp [core.bool.Bool.then_some] at hspell4
+            · simp only [core.bool.Bool.then_some, ↓reduceIte] at hspell4
+              have hm : m = h := Option.some.inj (Result.ok_injective hspell4)
+              subst hm
+              have hnm' : nameGet s'.env text = Result.ok (some m) := by
+                unfold nameGet; rw [nameMap]; exact ho0
+              change (do let o1 ← nameGet s'.env text; _) = Result.ok (some m)
+              rw [hnm', bind_ok]
+              dsimp only
+              have hvce : parse.views.Input.visible_constant { s' with jobs := jobs' } m = Result.ok vis := by
+                unfold parse.views.Input.visible_constant at hvis ⊢; rw [hv]; exact hvis
+              rw [hvce, bind_ok, if_pos heq, env.Environment.impl.decls, bind_ok]
+              have hck : storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+                  U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+                  U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+                  PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
+                  (alloc.sync.Arc.deref s'.env.decls) m = Result.ok true := by
+                unfold storage.Map.contains_key
+                simp only [alloc.sync.Arc.deref]
+                have hrow'' : lookupDeclInMap s'.env.decls m = Result.ok (some d0) := hrow'
+                unfold lookupDeclInMap at hrow''
+                rw [hrow'']
+                simp [bind_ok]
+              rw [hck, bind_ok, if_pos rfl]
+              have hvis' : parse.views.ModuleViews.visible s'.views m = Result.ok true := by rw [hv]; exact hb2
+              rw [hvis', bind_ok]; rfl
+          · simp [hb1t, core.bool.Bool.then_some] at hspell3
+        · simp [heq, core.bool.Bool.then_some] at hspell2
+    · rw [show ({ s' with jobs := jobs' } : parse.Input).string_package = s.string_package by rw [record]]
+      apply hc.stringPackageSafe.2 e x _ (terms ▸ cell)
+      unfold DepMarked at marked ⊢
+      simpa only [recEq, stream, deps] using marked
   have caches := install_context_frame_of_routes inputRows inputKeys hc.cached route nameMapTotal call
-  refine ⟨caches, ?_, ?_, ?_, ?_, ?_, lits, ?_, ⟨recEq.trans hc.constant.1, written⟩⟩
+  refine ⟨caches, ?_, ?_, ?_, ?_, ?_, lits, spOK, ?_, ⟨recEq.trans hc.constant.1, written⟩⟩
   · rw [show s'.package_verdicts = s.package_verdicts by rw [record]]
     exact transportHolder hc.packageHolder
   · rw [show s'.base_verdicts = s.base_verdicts by rw [record]]
@@ -1496,7 +1629,9 @@ private theorem rep_rows_insert_single {s s' : parse.Input} {k : Model.K} {g : R
     (table : EnvRows s'.env (Function.update g.rows d.name (some d)))
     (fresh : g.rows d.name = none) (den : DenotesRow s' d r) (single : entry.rows = [r])
     (ordinary : ¬ (isInductiveKind d.kind ∨ isConstructorKind d.kind))
-    (identity : DeclIdentityOK s' (k.entries ++ [entry]) (Function.update (fun _ => none) d.name (some d))) :
+    (identity : DeclIdentityOK s' (k.entries ++ [entry]) (Function.update (fun _ => none) d.name (some d)))
+    (strSafe : r.safe = true → Model.RowHasStrTree r →
+      ∀ nm ∈ Model.strLitNames, nm ∈ (Model.logical k.entries).map (·.name)) :
     RepRows s' { k with entries := k.entries ++ [entry] }
       { g with rows := Function.update g.rows d.name (some d) } := by
   have memRows (row : Model.Row) :
@@ -1515,7 +1650,7 @@ private theorem rep_rows_insert_single {s s' : parse.Input} {k : Model.K} {g : R
     intro n oldD present
     obtain ⟨_, _, h⟩ := old.sound n oldD present
     exact ⟨_, h.type⟩)
-  refine ⟨table, ?_, ?_, ?_, ?_⟩
+  refine ⟨table, ?_, ?_, ?_, ?_, ?_⟩
   · intro row member
     rcases (memRows row).mp member with back | rfl
     · obtain ⟨n, raw, found, read⟩ := old.complete row back
@@ -1551,6 +1686,20 @@ private theorem rep_rows_insert_single {s s' : parse.Input} {k : Model.K} {g : R
     · rw [Function.update_of_ne same] at found
       obtain ⟨prior, named, flag, partial_⟩ := oldSafe n raw found safe kind head reach
       exact ⟨prior, keep named, flag, partial_⟩
+  · intro row hmem hstr nm hnm
+    have hlog : Model.logical (k.entries ++ [entry]) = Model.logical k.entries ++ (if r.safe then [r] else []) := by
+      cases hu : r.unsafeFlag <;> cases hp : r.partialFlag <;>
+        simp [Model.logical, Model.Row.safe, single, List.filter_append, hu, hp]
+    rw [hlog] at hmem ⊢
+    rcases List.mem_append.mp hmem with hold | hnew
+    · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp (old.strLitSafe row hold hstr nm hnm)
+      exact List.mem_map.mpr ⟨x, List.mem_append_left _ hx, rfl⟩
+    · split at hnew
+      · rename_i hsafe
+        cases List.mem_singleton.mp hnew
+        obtain ⟨x, hx, rfl⟩ := List.mem_map.mp (strSafe hsafe hstr nm hnm)
+        exact List.mem_map.mpr ⟨x, List.mem_append_left _ hx, rfl⟩
+      · cases hnew
 
 private theorem install_fresh_name {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {d : env.Decl} {n : Model.Name}
@@ -1678,7 +1827,7 @@ theorem insert_decl_keeps_jobs_of_rows {s s' : parse.Input} {k : Model.K} {g : R
         (deferredIndices k.entries)[j]'(jobs.model.lenEq ▸ inside) := by simp [ix]
     have mem : jOld ∈ s.jobs.val := List.getElem_mem inside
     have dead := (jobs.jobs jOld mem).dead.1
-    obtain ⟨entry, index, checked, ⟨row, one, hit, read⟩, body, mentions, spec, spelled⟩ :=
+    obtain ⟨entry, index, checked, ⟨row, one, hit, read⟩, body, mentions, spec, spelled, hnatC, hboolC, hnatL, hstrL⟩ :=
       jobs.model.entries j inside
     rw [jEq, idxEq]
     have oldIndex : j < (deferredIndices k.entries).length := jobs.model.lenEq ▸ inside
@@ -1686,7 +1835,8 @@ theorem insert_decl_keeps_jobs_of_rows {s s' : parse.Input} {k : Model.K} {g : R
     have take : k'.entries.take (deferredIndices k.entries)[j] =
         k.entries.take (deferredIndices k.entries)[j] :=
       List.take_append_of_le_length (Nat.le_of_lt room)
-    refine ⟨entry, ?_, checked, ⟨row, one, keep _ _ hit, read.mono grow⟩, ?_, ?_, ?_, ?_⟩
+    refine ⟨entry, ?_, checked, ⟨row, one, keep _ _ hit, read.mono grow⟩, ?_, ?_, ?_, ?_,
+      take.symm ▸ hnatC, take.symm ▸ hboolC, take.symm ▸ hnatL, take.symm ▸ hstrL⟩
     · exact (List.getElem?_append_left room).trans index
     · cases decl : entry.decl <;> rw [decl] at body
       case' «axiom» _ flag => cases flag
@@ -1697,12 +1847,12 @@ theorem insert_decl_keeps_jobs_of_rows {s s' : parse.Input} {k : Model.K} {g : R
         | exact body
         | obtain ⟨v, atValue, den, isThm⟩ := body; exact ⟨v, atValue, den.mono grow, isThm⟩
     · rw [take]; exact mentions
-    · intro text fixed h
-      rw [take, resolve_nonlive_env dead text (ev := s.env), names]
-      exact (spec text fixed h).trans ⟨fun ⟨nm, den, rest⟩ => ⟨nm, den.mono grow, rest⟩,
-        fun ⟨nm, den, rest⟩ => ⟨nm, den.mono back, rest⟩⟩
-    · intro nm
-      exact (spelled nm).trans ⟨fun ⟨text, h, read, slot, den⟩ =>
+    · intro text fixed h hr
+      rw [resolve_nonlive_env dead text (ev := s.env)] at hr
+      obtain ⟨nm, den, rest⟩ := spec text fixed h hr
+      exact ⟨nm, den.mono grow, by rw [names, take]; exact rest⟩
+    · intro nm hfix
+      exact (spelled nm hfix).trans ⟨fun ⟨text, h, read, slot, den⟩ =>
         ⟨text, h, read, (resolve_nonlive_env dead text).trans slot, den.mono grow⟩,
         fun ⟨text, h, read, slot, den⟩ =>
           ⟨text, h, read, (resolve_nonlive_env dead text).symm.trans slot, den.mono back⟩⟩
@@ -2183,6 +2333,8 @@ private theorem install_checked_row {s s' : parse.Input} {k : Model.K} {g : RepG
     (denotes : DenotesRow s d row) (one : entry.rows = [row]) (done : entry.checked = true)
     (identity : DeclIdentityOK s (k.entries ++ [entry])
       (Function.update (fun _ => none) d.name (some d)))
+    (strSafe : row.safe = true → Model.RowHasStrTree row →
+      ∀ nm ∈ Model.strLitNames, nm ∈ (Model.logical k.entries).map (·.name))
     (hdc' : DeclsClosed s'.t s'.env) :
     ArenasExtend s s' ∧ Rep s' { k with entries := k.entries ++ [entry] }
       { g with rows := Function.update g.rows d.name (some d) } ctr := by
@@ -2193,7 +2345,7 @@ private theorem install_checked_row {s s' : parse.Input} {k : Model.K} {g : RepG
   have failed' : s'.transaction_failed = false := by rw [record]; exact failed
   exact ⟨grow, failed', ready, newPhys,
     rep_rows_insert_single oldRows grow newPhys.core.envRows fresh (denotes.mono grow) one noBlock
-      (identity.of_arenasExtend grow),
+      (identity.of_arenasExtend grow) strSafe,
     install_marks_frame marks oldPhys.core.envRows call entry,
     install_caches_frame oldPhys marks.views caches newPhys grow call hdc',
     install_keeps_jobs oldPhys jobs done admissible grow call⟩
@@ -2206,6 +2358,8 @@ private theorem install_checked_single {s s' : parse.Input} {k : Model.K} {g : R
     (denotes : DenotesRow s d row) (one : entry.rows = [row]) (done : entry.checked = true)
     (identity : DeclIdentityOK s (k.entries ++ [entry])
       (Function.update (fun _ => none) d.name (some d)))
+    (strSafe : row.safe = true → Model.RowHasStrTree row →
+      ∀ nm ∈ Model.strLitNames, nm ∈ (Model.logical k.entries).map (·.name))
     (hdc' : DeclsClosed s'.t s'.env) :
     ArenasExtend s s' ∧ Rep s' { k with entries := k.entries ++ [entry] }
       { g with rows := Function.update g.rows d.name (some d) } ctr := by
@@ -2215,7 +2369,7 @@ private theorem install_checked_single {s s' : parse.Input} {k : Model.K} {g : R
     all_goals exact ordinary.elim
   exact install_checked_row hrep call namesOK handlesOK (fun _ => ordinary) (fun q eq => by rw [eq] at ordinary; exact ordinary.elim)
     noBlock admissible
-    denotes one done identity hdc'
+    denotes one done identity strSafe hdc'
 
 private theorem immediate_install_model {s : parse.Input} {raw : env.Decl} {value : Option U32}
     {isThm : Bool} {d : Model.Decl} (keys : NameKeysOK s.env)
@@ -2361,7 +2515,8 @@ theorem fingerprint_of_rep {a b : parse.Input} {k : Model.K} {g : RepGhost} {ctr
       marks.parents, marks.owners, marks.journaled, marks.chain, marks.nameChain,
       marks.depUndo, marks.outermost, marks.depUndoDesc, marks.outermostUndo, marks.constant, marks.model⟩
   · refine ⟨caches.cached, caches.packageHolder, caches.baseHolder, ?_, caches.poolPhys,
-      caches.entry, ⟨caches.literals.cached, caches.literals.memo⟩, caches.declsClosed, hfp, caches.constant⟩
+      caches.entry, ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe,
+      caches.declsClosed, hfp, caches.constant⟩
     intro store mem
     rcases caches.pool store mem with fresh | ⟨tag, gen, hlive, bounded, hold, names, atReader⟩
     · exact .inl fresh
@@ -2372,9 +2527,9 @@ theorem fingerprint_of_rep {a b : parse.Input} {k : Model.K} {g : RepGhost} {ctr
   · refine ⟨fun job mem => ?_, jobs.gens, jobs.gensCached, jobs.model.lenEq, fun i bounded => ?_⟩
     · have h := jobs.jobs job mem
       exact ⟨h.row, h.safe, h.params, h.dead, h.known, h.env, h.closed⟩
-    · obtain ⟨entry, index, checked, ⟨row, one, hit, read⟩, body, mentions, spec, spelled⟩ :=
+    · obtain ⟨entry, index, checked, ⟨row, one, hit, read⟩, body, mentions, spec, spelled, hnatC, hboolC, hnatL, hstrL⟩ :=
         jobs.model.entries i bounded
-      refine ⟨entry, index, checked, ⟨row, one, hit, read.mono grow⟩, ?_, mentions, ?_, ?_⟩
+      refine ⟨entry, index, checked, ⟨row, one, hit, read.mono grow⟩, ?_, mentions, ?_, ?_, hnatC, hboolC, hnatL, hstrL⟩
       · cases decl : entry.decl <;> rw [decl] at body
         case' «axiom» _ flag => cases flag
         case' definition _ _ _ safety => cases safety
@@ -2383,11 +2538,11 @@ theorem fingerprint_of_rep {a b : parse.Input} {k : Model.K} {g : RepGhost} {ctr
           first
             | exact body
             | obtain ⟨e, he, den, thm⟩ := body; exact ⟨e, he, den.mono grow, thm⟩
-      · intro text mem has
-        exact (spec text mem has).trans ⟨fun ⟨nm, den, rest⟩ => ⟨nm, den.mono grow, rest⟩,
-          fun ⟨nm, den, rest⟩ => ⟨nm, den.mono (show ArenasExtend mid a from ArenasExtend.refl a), rest⟩⟩
-      · intro nm
-        exact (spelled nm).trans ⟨fun ⟨text, h, read, slot, den⟩ => ⟨text, h, read, slot, den.mono grow⟩,
+      · intro text mem has hr
+        obtain ⟨nm, den, rest⟩ := spec text mem has hr
+        exact ⟨nm, den.mono grow, rest⟩
+      · intro nm hfix
+        exact (spelled nm hfix).trans ⟨fun ⟨text, h, read, slot, den⟩ => ⟨text, h, read, slot, den.mono grow⟩,
           fun ⟨text, h, read, slot, den⟩ =>
             ⟨text, h, read, slot, den.mono (show ArenasExtend mid a from ArenasExtend.refl a)⟩⟩
 
@@ -2395,10 +2550,12 @@ abbrev DeferredInstallPass {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ct
     (rawRow : env.Decl) (val : Option U32) (isThm fp : Bool) : Prop :=
   parse.Input.check_closed s rawRow.name rawRow.ty = .ok (.Ok ()) ∧
   (∀ v, val = some v → parse.Input.check_closed s rawRow.name v = .ok (.Ok ())) ∧
-  (∀ tm, DenotesTerm s rawRow.ty tm → ∀ nm ∈ tm.mentions,
-    ∃ row ∈ Model.allRows k.entries, row.name = nm) ∧
-  (∀ v, val = some v → ∀ tm, DenotesTerm s v tm → ∀ nm ∈ tm.mentions,
-    ∃ row ∈ Model.allRows k.entries, row.name = nm) ∧
+  (∀ tm, DenotesTerm s rawRow.ty tm →
+    (∀ nm ∈ tm.mentions, ∃ row ∈ Model.allRows k.entries, row.name = nm) ∧
+    (Model.TermHasStrTree tm → StringPackageAdmitted s)) ∧
+  (∀ v, val = some v → ∀ tm, DenotesTerm s v tm →
+    (∀ nm ∈ tm.mentions, ∃ row ∈ Model.allRows k.entries, row.name = nm) ∧
+    (Model.TermHasStrTree tm → StringPackageAdmitted s)) ∧
   RootOK s rawRow.name rawRow.ty ∧
   (∀ v, val = some v → RootOK s rawRow.name v) ∧
   ∃ a t out lim o,
@@ -2444,8 +2601,9 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
     have hs := check_universe_scope_repStep h.2.1.2.2.1.core.keys.tables call
     exact ⟨h.1.trans (ArenasExtend.of_repFields hs.fields), h.2.1.of_repStep hs,
       hs.fields.t.trans h.2.2.1, hs.fields.env.trans h.2.2.2.1, hs.fields.views.trans h.2.2.2.2⟩
-  let RefOK (root : U32) := ∀ tm, DenotesTerm s root tm → ∀ nm ∈ tm.mentions,
-    ∃ row ∈ Model.allRows k.entries, row.name = nm
+  let RefOK (root : U32) := ∀ tm, DenotesTerm s root tm →
+    (∀ nm ∈ tm.mentions, ∃ row ∈ Model.allRows k.entries, row.name = nm) ∧
+    (Model.TermHasStrTree tm → StringPackageAdmitted s)
   have depGood {a b : parse.Input} {root : U32}
       (call : parse.Input.check_dependencies a root = .ok (.Ok (), b))
       (operand : root = rawRow.ty ∨ val = some root) (pre : Good a) :
@@ -2458,6 +2616,10 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
       check_dependencies_rep_frame pre.2.1 (den.mono pre.1) call
     have dep := dep_ok pre.2.1.2.2.1.core.terms.store.terms.store pre.2.1.2.2.1.core.terms.store.cellsDecode
       pre.2.1.2.2.2.2.2.1.entry.1.2.2 call
+    have hsp := (check_dependencies_stringPackageOK pre.2.1.2.2.2.2.2.1.constant.1
+      pre.2.1.2.2.1.core.keys.tables pre.2.1.2.2.1.core.terms.store.terms.store
+      pre.2.1.2.2.1.core.terms.store.cellsDecode pre.2.1.2.2.2.2.2.1.entry.1.2.2
+      pre.2.1.2.2.2.2.2.1.stringPackageSafe call).2
     have hlits := (plain_dependencies_literals pre.2.1.2.2.2.2.2.1.constant.1
       pre.2.1.2.2.1.core.keys.tables pre.2.1.2.2.1.core.terms.store.terms.store
       pre.2.1.2.2.1.core.terms.store.cellsDecode pre.2.1.2.2.2.2.2.1.entry.1.2.2 pre.2.1.2.2.2.2.2.1.literals call).2.2
@@ -2471,7 +2633,11 @@ private theorem install_deferred_pass {s s' : parse.Input} {k : Model.K} {g : Re
         fun nm hl => pre.2.2.2.1 ▸ hlits nm (pre.2.2.1.symm ▸ hl)⟩
     refine ⟨⟨pre.1.trans grow, (success rfl).2,
         stableT.trans pre.2.2.1, stableE.trans pre.2.2.2.1, dep.2.2.1.trans pre.2.2.2.2⟩,
-      fun tm denote nm mem => (success rfl).1 nm ((DenotesTerm.functional den denote).symm ▸ mem), rootOK⟩
+      fun tm denote => ⟨fun nm mem => (success rfl).1 nm ((DenotesTerm.functional den denote).symm ▸ mem),
+        fun hstr => by
+          obtain ⟨eStr, xStr, hnb, hcell⟩ := denotesTerm_hasStr_nodeBelow (denote.mono pre.1) hstr
+          exact StringPackageAdmitted.congr (stableE.trans pre.2.2.2.1).symm
+            (dep.2.2.1.trans pre.2.2.2.2).symm (hsp eStr xStr hnb hcell)⟩, rootOK⟩
   have flag : (if rawRow.unsafe_ = true then .ok true else .ok rawRow.«partial» : Result Bool) = .ok false := by
     rw [safe.1, safe.2, ite_eq_right Bool.false_ne_true]
   unfold parse.Input.install at hcall
@@ -2963,12 +3129,24 @@ private theorem deferred_jobs_append {out : parse.Input} {jobs : alloc.vec.Vec p
     (body : JobBodyMatches out job e.decl)
     (mentions : ∀ n ∈ e.decl.mentions, n ∈ (Model.allRows k.entries).map (·.name))
     (spec : ∀ text, SpellingText text → ∀ h,
-      synthetic.resolve out.env job.context text = Result.ok (some h) ↔
+      synthetic.resolve out.env job.context text = Result.ok (some h) →
         ∃ nm, DenotesName out h nm ∧ arenaCell out.env.names h.val = some text ∧
           nm ∈ (Model.allRows k.entries).map (·.name))
-    (spelled : ∀ nm, nm ∈ e.spelled ↔
+    (spelled : ∀ nm, nm ∈ Model.fixedNames → (nm ∈ e.spelled ↔
       ∃ text h, SpellingText text ∧ synthetic.resolve out.env job.context text = Result.ok (some h) ∧
-        DenotesName out h nm) :
+        DenotesName out h nm))
+    (hNatC : (`Nat ∈ e.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat) →
+      (`Nat.zero ∈ e.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat.zero) ∧
+      (`Nat.succ ∈ e.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat.succ))
+    (hBoolC : (`Bool ∈ e.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool) →
+      (`Bool.true ∈ e.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool.true) ∧
+      (`Bool.false ∈ e.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool.false))
+    (hNatL : ((∃ r ∈ Model.cone e.spelled k.entries e.decl e.rows, Model.RowHasNatTree r) ∨
+        Model.DeclHasNatTree e.decl) →
+      ∀ sp ∈ Model.natLitNames, sp ∈ e.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = sp)
+    (hStrL : ((∃ r ∈ Model.cone e.spelled k.entries e.decl e.rows, Model.RowHasStrTree r) ∨
+        Model.DeclHasStrTree e.decl) →
+      ∀ sp ∈ Model.strLitNames, sp ∈ e.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = sp) :
     RepJobs { out with jobs := jobs } { k with entries := k.entries ++ [e] } g := by
   let prev := k.entries ++ [{ e with checked := true }]
   let next := k.entries ++ [e]
@@ -3032,7 +3210,8 @@ private theorem deferred_jobs_append {out : parse.Input} {jobs : alloc.vec.Vec p
         simp only [append, List.getElem_append_left h]
       have prevEq : (deferredIndices prev)[i]'(old.model.lenEq ▸ h) = index := by simp [index, ixPrev]
       have nextEq : (deferredIndices next)[i]'(lengthEq ▸ hi) = index := by simp [index, ixNext, List.getElem_append_left hOld]
-      obtain ⟨entry, atEntry, checked, den, oldBody, oldMentions, oldSpec, oldSpelled⟩ := old.model.entries i h
+      obtain ⟨entry, atEntry, checked, den, oldBody, oldMentions, oldSpec, oldSpelled,
+        oldNatC, oldBoolC, oldNatL, oldStrL⟩ := old.model.entries i h
       change prev[(deferredIndices prev)[i]'(old.model.lenEq ▸ h)]? = some entry at atEntry
       rw [prevEq, List.getElem?_append_left idxRoom] at atEntry
       have prefixP : prev.take index = k.entries.take index :=
@@ -3040,11 +3219,12 @@ private theorem deferred_jobs_append {out : parse.Input} {jobs : alloc.vec.Vec p
       have prefixN : next.take index = k.entries.take index :=
         List.take_append_of_le_length (Nat.le_of_lt idxRoom)
       have oldEq : (deferredIndices prev)[i]'(old.model.lenEq ▸ h) = index := prevEq
-      change _ at oldMentions oldSpec
-      rw [oldEq, prefixP] at oldMentions oldSpec
+      change _ at oldMentions oldSpec oldNatC oldBoolC oldNatL oldStrL
+      rw [oldEq, prefixP] at oldMentions oldSpec oldNatC oldBoolC oldNatL oldStrL
       change ∃ ent, next[(deferredIndices next)[i]'(lengthEq ▸ hi)]? = some ent ∧ _
       rw [nextEq, List.getElem?_append_left idxRoom]
-      refine ⟨entry, atEntry, checked, ?_, ?_, ?_, ?_, ?_⟩
+      refine ⟨entry, atEntry, checked, ?_, ?_, ?_, ?_, ?_,
+        prefixN.symm ▸ oldNatC, prefixN.symm ▸ oldBoolC, prefixN.symm ▸ oldNatL, prefixN.symm ▸ oldStrL⟩
       · rw [jobEq]
         exact keepRow _ _ den
       · rw [jobEq]
@@ -3067,7 +3247,8 @@ private theorem deferred_jobs_append {out : parse.Input} {jobs : alloc.vec.Vec p
       rw [nextEq]
       have takeBefore : next.take k.entries.length = k.entries :=
         (List.take_append_of_le_length (Nat.le_refl _)).trans List.take_length
-      refine ⟨e, ?_, unchecked, ?_, ?_, ?_, ?_, ?_⟩
+      refine ⟨e, ?_, unchecked, ?_, ?_, ?_, ?_, ?_,
+        takeBefore.symm ▸ hNatC, takeBefore.symm ▸ hBoolC, takeBefore.symm ▸ hNatL, takeBefore.symm ▸ hStrL⟩
       · simp [next]
       · rw [jobEq]
         exact keepRow _ _ jobRow
@@ -3089,6 +3270,8 @@ private theorem install_deferred_single {s out : parse.Input} {jobs : alloc.vec.
     (denotes : DenotesRow s d row) (one : entry.rows = [row]) (waiting : entry.checked = false)
     (identity : DeclIdentityOK s (k.entries ++ [entry])
       (Function.update (fun _ => none) d.name (some d)))
+    (strSafe : row.safe = true → Model.RowHasStrTree row →
+      ∀ nm ∈ Model.strLitNames, nm ∈ (Model.logical k.entries).map (·.name))
     (append : jobs.val = out.jobs.val ++ [job])
     (isDecl : job.decl = d) (context : job.context = s.context)
     (safe : d.unsafe_ = false ∧ d.«partial» = false) (params : d.params.val.Nodup)
@@ -3096,12 +3279,24 @@ private theorem install_deferred_single {s out : parse.Input} {jobs : alloc.vec.
     (jobBody : JobBodyMatches s job entry.decl)
     (mentions : ∀ n ∈ entry.decl.mentions, n ∈ (Model.allRows k.entries).map (·.name))
     (spec : ∀ text, SpellingText text → ∀ h,
-      synthetic.resolve s.env job.context text = Result.ok (some h) ↔
+      synthetic.resolve s.env job.context text = Result.ok (some h) →
         ∃ nm, DenotesName s h nm ∧ arenaCell s.env.names h.val = some text ∧
           nm ∈ (Model.allRows k.entries).map (·.name))
-    (spelled : ∀ nm, nm ∈ entry.spelled ↔
+    (spelled : ∀ nm, nm ∈ Model.fixedNames → (nm ∈ entry.spelled ↔
       ∃ text h, SpellingText text ∧ synthetic.resolve s.env job.context text = Result.ok (some h) ∧
-        DenotesName s h nm)
+        DenotesName s h nm))
+    (hNatC : (`Nat ∈ entry.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat) →
+      (`Nat.zero ∈ entry.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat.zero) ∧
+      (`Nat.succ ∈ entry.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat.succ))
+    (hBoolC : (`Bool ∈ entry.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool) →
+      (`Bool.true ∈ entry.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool.true) ∧
+      (`Bool.false ∈ entry.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool.false))
+    (hNatL : ((∃ r ∈ Model.cone entry.spelled k.entries entry.decl entry.rows, Model.RowHasNatTree r) ∨
+        Model.DeclHasNatTree entry.decl) →
+      ∀ sp ∈ Model.natLitNames, sp ∈ entry.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = sp)
+    (hStrL : ((∃ r ∈ Model.cone entry.spelled k.entries entry.decl entry.rows, Model.RowHasStrTree r) ∨
+        Model.DeclHasStrTree entry.decl) →
+      ∀ sp ∈ Model.strLitNames, sp ∈ entry.spelled ∧ ∃ r ∈ Model.logical k.entries, r.name = sp)
     (captured : EnvOK s.t s.env job.context g.rows)
     (hdc' : DeclsClosed out.t out.env) :
     ArenasExtend s { out with jobs := jobs } ∧
@@ -3127,7 +3322,7 @@ private theorem install_deferred_single {s out : parse.Input} {jobs : alloc.vec.
     cases kind : d.kind <;> simp only [kind, plainKind, isInductiveKind, isConstructorKind, or_false,
       not_false_eq_true] at ordinary ⊢
   have nextRows := rep_rows_insert_single oldRows grow newPhys.core.envRows fresh (denotes.mono grow) one
-    noBlock (identity.of_arenasExtend grow)
+    noBlock (identity.of_arenasExtend grow) strSafe
   have nextMarks := install_marks_frame marks oldPhys.core.envRows call entry
   have nextCaches := install_caches_jobs_frame oldPhys marks.views caches newPhys grow call jobs covered hdc'
   have prefixJobs := install_keeps_jobs (e := { entry with checked := true })
@@ -3165,17 +3360,17 @@ private theorem install_deferred_single {s out : parse.Input} {jobs : alloc.vec.
       | exact jobBody
       | obtain ⟨root, eq, body, flag⟩ := jobBody
         exact ⟨root, eq, body.mono grow, flag⟩
-  have spec' (text : Str) (fixed : SpellingText text) (h : U32) :
-      synthetic.resolve out.env job.context text = Result.ok (some h) ↔
-        ∃ nm, DenotesName out h nm ∧ arenaCell out.env.names h.val = some text ∧
-          nm ∈ (Model.allRows k.entries).map (·.name) := by
-    rw [resolve_nonlive_env dead text (ev := s.env), names]
-    exact (spec text fixed h).trans ⟨fun ⟨nm, den, rest⟩ => ⟨nm, den.mono grow, rest⟩,
-      fun ⟨nm, den, rest⟩ => ⟨nm, den.mono back, rest⟩⟩
-  have spelled' (nm : Model.Name) : nm ∈ entry.spelled ↔
+  have spec' (text : Str) (fixed : SpellingText text) (h : U32)
+      (hr : synthetic.resolve out.env job.context text = Result.ok (some h)) :
+      ∃ nm, DenotesName out h nm ∧ arenaCell out.env.names h.val = some text ∧
+        nm ∈ (Model.allRows k.entries).map (·.name) := by
+    rw [resolve_nonlive_env dead text (ev := s.env)] at hr
+    obtain ⟨nm, den, atCell, mem⟩ := spec text fixed h hr
+    exact ⟨nm, den.mono grow, names ▸ atCell, mem⟩
+  have spelled' (nm : Model.Name) (hfix : nm ∈ Model.fixedNames) : nm ∈ entry.spelled ↔
       ∃ text h, SpellingText text ∧ synthetic.resolve out.env job.context text = Result.ok (some h) ∧
         DenotesName out h nm :=
-    (spelled nm).trans ⟨fun ⟨text, h, read, slot, den⟩ =>
+    (spelled nm hfix).trans ⟨fun ⟨text, h, read, slot, den⟩ =>
       ⟨text, h, read, (resolve_nonlive_env dead text).trans slot, den.mono grow⟩,
       fun ⟨text, h, read, slot, den⟩ =>
         ⟨text, h, read, (resolve_nonlive_env dead text).symm.trans slot, den.mono back⟩⟩
@@ -3192,7 +3387,7 @@ private theorem install_deferred_single {s out : parse.Input} {jobs : alloc.vec.
       rw [same] at bound
       exact (not_lt_of_ge bound freshContext).elim
   have nextJobs := deferred_jobs_append prefixJobs waiting append sameOld sameCached
-    jobGood jobRows body' mentions spec' spelled'
+    jobGood jobRows body' mentions spec' spelled' hNatC hBoolC hNatL hStrL
   have jobsGrow : ArenasExtend out final := ArenasExtend.refl out
   have finalPhys : RepPhys final rows'.rows := by
     obtain ⟨core, partialShape, live⟩ := newPhys
@@ -3740,6 +3935,30 @@ private theorem fixed_text_name {text : Str} (fixed : SpellingText text) :
   rw [bv, toStr_ascii (lit_fits _ (short nm fixedName)), text nm fixedName]
   simpa only [List.all_eq_true, decide_eq_true_eq] using ascii nm fixedName
 
+/-- Every spelling name in `Model.spelledNames` denoted by `h` has its exact spelling text stored
+in `s.env.names` at `h`, and that text satisfies `SpellingText`. -/
+theorem spelledName_cell {s : parse.Input} {h : U32} {nm : Model.Name}
+    (namesOK : NameTablesOK s.env) (hsp : nm ∈ Model.spelledNames) (den : DenotesName s h nm) :
+    let text := toStr (nm.toStringWithSep "." false)
+    SpellingText text ∧ arenaCell s.env.names h.val = some text := by
+  have hfs : nm ∈ fixedSpellings := (HostBridge.fixedSpellings_iff_spelledNames nm).mpr hsp
+  have hmem : toStr (nm.toStringWithSep "." false) ∈ synthetic.SPELLINGS.val :=
+    fixedSpellings_registry.mem_iff.mp (List.mem_map_of_mem hfs)
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hmem
+  have short : ∀ n ∈ fixedSpellings, (n.toStringWithSep "." false).length ≤ 1000 := by decide
+  have ascii : ∀ n ∈ fixedSpellings,
+      (n.toStringWithSep "." false).toList.all (fun c => decide (c.toNat < 128)) = true := by decide
+  have bytes : ∀ n ∈ fixedSpellings,
+      (n.toStringWithSep "." false).toList.map Char.toNat = joinBytes n := by decide
+  obtain ⟨pl, nz⟩ := fixed_plain nm hfs
+  obtain ⟨str, atName, display⟩ := denotes_display namesOK den pl nz
+  have eq : str = toStr (nm.toStringWithSep "." false) := by
+    have eqBytes : bv str = bv (toStr (nm.toStringWithSep "." false)) := by
+      rw [display, ← bytes nm hfs, bv, toStr_ascii (lit_fits _ (short nm hfs))]
+      simpa only [List.all_eq_true, decide_eq_true_eq] using ascii nm hfs
+    exact Slice.ext _ _ (List.map_injective_iff.mpr (fun x y h => UScalar.eq_of_val_eq h) eqBytes)
+  exact ⟨⟨i, hi⟩, eq ▸ atName⟩
+
 private theorem cached_context_rows {s : parse.Input} {k : Model.K} {g : RepGhost}
     (rows : RepRows s k g) (keys : NameKeysOK s.env) (cache : CachedContextOK s)
     (names : NameMapTotal s.env) (idle : ViewsIdle s g.marks.length) :
@@ -4186,11 +4405,11 @@ theorem install_deferred_sim_of_pass {s s' : parse.Input} {k : Model.K} {g : Rep
     intro nm mem
     have ty {q : Model.Term} (hn : DenotesTerm s rawRow.ty q) (hit : nm ∈ q.mentions) :
         nm ∈ (Model.allRows k.entries).map (·.name) := by
-      obtain ⟨r, hr, atName⟩ := typeDeps q hn nm hit
+      obtain ⟨r, hr, atName⟩ := (typeDeps q hn).1 nm hit
       exact List.mem_map.mpr ⟨r, hr, atName⟩
     have value {v : U32} {q : Model.Term} (hv : val = some v) (hn : DenotesTerm s v q) (hit : nm ∈ q.mentions) :
         nm ∈ (Model.allRows k.entries).map (·.name) := by
-      obtain ⟨r, hr, atName⟩ := valueDeps v hv q hn nm hit
+      obtain ⟨r, hr, atName⟩ := (valueDeps v hv q hn).1 nm hit
       exact List.mem_map.mpr ⟨r, hr, atName⟩
     cases d with
     | «axiom» sig _ => exact ty hden.1.2.2 mem
@@ -4210,6 +4429,214 @@ theorem install_deferred_sim_of_pass {s s' : parse.Input} {k : Model.K} {g : Rep
   have namesTotal := NameMapTotal.of_unpacked phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
   obtain ⟨sp, subset, spelled⟩ := cached_context_spelled readyRows phys.keys caches.cached namesTotal marks.views
   have spec := cached_context_rows readyRows phys.keys caches.cached namesTotal marks.views
+  have strAdmOfDecl : Model.DeclHasStrTree d → StringPackageAdmitted s := by
+    intro hstr
+    cases d with
+    | «axiom» sig _ => exact (typeDeps sig.type hden.1.2.2).2 hstr
+    | definition sig v h sf =>
+      obtain ⟨root, _, ds, _, den, _, _, _, _, _, atVal, _⟩ := hden
+      exact hstr.elim (typeDeps sig.type ds.2.2).2 (valueDeps root atVal v den).2
+    | «theorem» sig v =>
+      obtain ⟨root, ds, _, den, _, _, _, _, atVal, _⟩ := hden
+      exact hstr.elim (typeDeps sig.type ds.2.2).2 (valueDeps root atVal v den).2
+    | «opaque» sig v _ =>
+      obtain ⟨root, ds, _, den, _, _, _, _, atVal, _⟩ := hden
+      exact hstr.elim (typeDeps sig.type ds.2.2).2 (valueDeps root atVal v den).2
+    | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact hden.elim
+  have strAdmLogical : StringPackageAdmitted s →
+      ∀ nm ∈ Model.strLitNames, ∃ r ∈ Model.logical k.entries, r.name = nm := by
+    intro hadm nm hnm
+    have hadmP := StringPackageAdmitted.congr aE aV hadm
+    obtain ⟨_, n, rawD, _, _, _, hdecl, hu, hp, hdenN⟩ := hadmP nm hnm
+    have hrow : g.rows n = some rawD := Result.ok_injective ((readyRows.envRows.map n).symm.trans hdecl)
+    obtain ⟨r, hrAll, hrDen⟩ := readyRows.sound n rawD hrow
+    have hrNm : r.name = nm :=
+      DenotesName.functional (readyRows.envRows.names n rawD hrow ▸ hrDen.name) hdenN
+    have hrSafe : r.safe = true := by
+      simp [Model.Row.safe, ← hrDen.unsafeEq, ← hrDen.partialEq, hu, hp]
+    exact ⟨r, List.mem_filter.mpr ⟨hrAll, hrSafe⟩, hrNm⟩
+  have strSafeRow : row.safe = true → Model.RowHasStrTree row →
+      ∀ nm ∈ Model.strLitNames, nm ∈ (Model.logical k.entries).map (·.name) := by
+    intro _ hstr nm hnm
+    have hdeclStr : Model.DeclHasStrTree d := by
+      have htyEq : row.type = sig.type := DenotesTerm.functional (rowDen o).type denSig.2.2
+      cases d with
+      | «axiom» sig0 flag =>
+        cases flag
+        · obtain ⟨ds, _, kd, _, _, _, _, _⟩ := hden
+          have hkd := (rowDen o).kind; rw [kd] at hkd
+          cases hrk : row.kind <;> rw [hrk] at hkd <;> simp [DenotesKind] at hkd
+          rcases hstr with h1 | h2
+          · have hte := DenotesTerm.functional (rowDen o).type ds.2.2
+            dsimp only [Model.DeclHasStrTree]; rwa [← hte]
+          · simp [hrk] at h2
+        · exact (hnotImm trivial).elim
+      | definition sig0 v0 h0 sf0 =>
+        cases sf0
+        · obtain ⟨root0, _, ds, _, den0, _, kd, _, _, _, _, _⟩ := hden
+          have hkd := (rowDen o).kind; rw [kd] at hkd
+          cases hrk : row.kind <;> rw [hrk] at hkd <;> simp [DenotesKind] at hkd
+          rcases hstr with h1 | h2
+          · have hte := DenotesTerm.functional (rowDen o).type ds.2.2
+            exact Or.inl (by rwa [← hte])
+          · simp only [hrk] at h2
+            have hve := DenotesTerm.functional hkd.1 den0
+            exact Or.inr (by rwa [← hve])
+        all_goals exact (hnotImm trivial).elim
+      | «theorem» sig0 v0 =>
+        obtain ⟨_, ds, _, _, kd, _, _, _, _, _⟩ := hden
+        have hkd := (rowDen o).kind; rw [kd] at hkd
+        cases hrk : row.kind <;> rw [hrk] at hkd <;> simp [DenotesKind] at hkd
+        rcases hstr with h1 | h2
+        · have hte := DenotesTerm.functional (rowDen o).type ds.2.2
+          exact Or.inl (by rwa [← hte])
+        · simp [hrk] at h2
+      | «opaque» sig0 v0 flag =>
+        cases flag
+        · obtain ⟨_, ds, _, _, kd, _, _, _, _, _⟩ := hden
+          have hkd := (rowDen o).kind; rw [kd] at hkd
+          cases hrk : row.kind <;> rw [hrk] at hkd <;> simp [DenotesKind] at hkd
+          rcases hstr with h1 | h2
+          · have hte := DenotesTerm.functional (rowDen o).type ds.2.2
+            exact Or.inl (by rwa [← hte])
+          · simp [hrk] at h2
+        · exact (hnotImm trivial).elim
+      | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact hden.elim
+    obtain ⟨r, hrLog, rfl⟩ := strAdmLogical (strAdmOfDecl hdeclStr) nm hnm
+    exact List.mem_map_of_mem hrLog
+  have readyOfLog : ∀ nm ∈ Model.spelledNames,
+      (∃ r ∈ Model.logical k.entries, r.name = nm) →
+      nm ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = nm := by
+    intro nm hspMem hlog
+    obtain ⟨r, hrLog, rfl⟩ := hlog
+    have hrAll := (List.mem_filter.mp hrLog).1
+    obtain ⟨h, raw, hrow, hdenR⟩ := readyRows.complete r hrAll
+    have hdenN : DenotesName prepared h r.name :=
+      readyRows.envRows.names h raw hrow ▸ hdenR.name
+    obtain ⟨hfixed, hcell⟩ := spelledName_cell phys.keys.tables hspMem hdenN
+    have hres := (spec _ hfixed h).mpr ⟨r.name, hdenN, hcell, List.mem_map.mpr ⟨r, hrAll, rfl⟩⟩
+    exact ⟨(spelled r.name).mpr ⟨_, h, hfixed, hres, hdenN⟩, r, hrLog, rfl⟩
+  have hNatC : (`Nat ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat) →
+      (`Nat.zero ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat.zero) ∧
+      (`Nat.succ ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Nat.succ) := by
+    rintro ⟨_, r, hrLog, hrNm⟩
+    have hrAll := (List.mem_filter.mp hrLog).1
+    obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hrAll
+    obtain ⟨i, hi, heq⟩ := List.mem_iff_getElem.mp he
+    obtain ⟨⟨rz, hrz, hzn, hzu, hzp⟩, ⟨rs, hrs, hsn, hsu, hsp'⟩⟩ :=
+      hinv.nat_ctors_same_entry (by rw [List.getElem?_eq_getElem hi, heq]) hre hrNm
+    exact ⟨readyOfLog `Nat.zero (by decide) ⟨rz, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrz⟩, by simp [hzu, hzp]⟩, hzn⟩,
+      readyOfLog `Nat.succ (by decide) ⟨rs, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrs⟩, by simp [hsu, hsp']⟩, hsn⟩⟩
+  have hBoolC : (`Bool ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool) →
+      (`Bool.true ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool.true) ∧
+      (`Bool.false ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = `Bool.false) := by
+    rintro ⟨_, r, hrLog, hrNm⟩
+    have hrAll := (List.mem_filter.mp hrLog).1
+    obtain ⟨e, he, hre⟩ := List.mem_flatMap.mp hrAll
+    obtain ⟨i, hi, heq⟩ := List.mem_iff_getElem.mp he
+    obtain ⟨⟨rt, hrt, htn, htu, htp⟩, ⟨rf, hrf, hfn, hfu, hfp⟩⟩ :=
+      hinv.bool_ctors_same_entry (by rw [List.getElem?_eq_getElem hi, heq]) hre hrNm
+    exact ⟨readyOfLog `Bool.true (by decide) ⟨rt, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrt⟩, by simp [htu, htp]⟩, htn⟩,
+      readyOfLog `Bool.false (by decide) ⟨rf, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, he, hrf⟩, by simp [hfu, hfp]⟩, hfn⟩⟩
+  have natLogOfSpelled : ∀ nm ∈ Model.natLitNames, Spelled prepared.env nm →
+      ∃ r ∈ Model.logical k.entries, r.name = nm := by
+    intro nm hnm hspE
+    obtain ⟨n, rawD, _, hdenN, hdecl⟩ := hspE
+    have hrow : g.rows n = some rawD := Result.ok_injective ((readyRows.envRows.map n).symm.trans hdecl)
+    obtain ⟨r, hrAll, hrDen⟩ := readyRows.sound n rawD hrow
+    have hrNm : r.name = nm :=
+      DenotesName.functional (readyRows.envRows.names n rawD hrow ▸ hrDen.name) hdenN
+    have ⟨hu, hp⟩ := hinv.safe_of_nat_bool hrAll (by
+      rw [hrNm]
+      simp only [Model.natLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm ⊢
+      rcases hnm with rfl | rfl | rfl <;> simp)
+    exact ⟨r, List.mem_filter.mpr ⟨hrAll, by simp [hu, hp]⟩, hrNm⟩
+  have hNatL : ((∃ r ∈ Model.cone sp k.entries d ([row]), Model.RowHasNatTree r) ∨
+      Model.DeclHasNatTree d) →
+      ∀ nm ∈ Model.natLitNames, nm ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = nm := by
+    intro hnat nm hnm
+    have hnmSp : nm ∈ Model.spelledNames := by
+      simp only [Model.natLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm
+      rcases hnm with rfl | rfl | rfl <;> decide
+    have hspE : Spelled prepared.env nm := by
+      rcases hnat with ⟨r, hrC, hrNat⟩ | hdNat
+      · have hrAll := (List.mem_filter.mp ((Model.cone_sublist sp k.entries d ([row])).subset hrC)).1
+        obtain ⟨h, rawD, hrow, hrDen⟩ := readyRows.complete r hrAll
+        have hdecl := (readyRows.envRows.map h).trans (congrArg Result.ok hrow)
+        rcases hrNat with htyN | hkdN
+        · obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hrDen.type htyN
+          exact caches.declsClosed.nat h rawD hdecl rawD.ty
+            (by cases rawD.kind <;> simp [declRoots]) eN kN hnb hcell nm hnm
+        · cases rmk : r.kind with
+          | definition v h' =>
+            simp only [rmk] at hkdN
+            cases rk : rawD.kind with
+            | Definition vh hints =>
+              have hkd := hrDen.kind
+              rw [rk, rmk] at hkd
+              obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hkd.1 hkdN
+              exact caches.declsClosed.nat h rawD hdecl vh
+                (by simp [declRoots, rk]) eN kN hnb hcell nm hnm
+            | _ => have hkd := hrDen.kind; rw [rk, rmk] at hkd; exact hkd.elim
+          | recursor _ _ _ _ rules _ _ =>
+            simp only [rmk] at hkdN
+            cases rk : rawD.kind with
+            | Recursor _ _ _ _ rawRules _ _ =>
+              have hkd := hrDen.kind
+              rw [rk, rmk] at hkd
+              obtain ⟨rl, hrl, hrlN⟩ := hkdN
+              have hmemRight : ∀ {α β : Type _} {R : α → β → Prop} {xs : List α} {ys : List β} {y : β},
+                  List.Forall₂ R xs ys → y ∈ ys → ∃ x ∈ xs, R x y := by
+                intro α β R xs ys y hfa hmem
+                induction hfa with
+                | nil => cases hmem
+                | cons hab _ ih =>
+                  rcases List.mem_cons.mp hmem with rfl | htl
+                  · exact ⟨_, List.mem_cons_self .., hab⟩
+                  · obtain ⟨x, hx, hd⟩ := ih htl
+                    exact ⟨x, List.mem_cons_of_mem _ hx, hd⟩
+              obtain ⟨rawRl, hrawRl, hdenRl⟩ := hmemRight hkd.2.2.2.2.1 hrl
+              obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hdenRl.2.2 hrlN
+              exact caches.declsClosed.nat h rawD hdecl rawRl.rhs
+                (by simp only [declRoots, rk, List.mem_cons]; exact Or.inr (List.mem_map_of_mem hrawRl))
+                eN kN hnb hcell nm hnm
+            | _ => have hkd := hrDen.kind; rw [rk, rmk] at hkd; exact hkd.elim
+          | _ => simp only [rmk] at hkdN
+      · have tyLit {q : Model.Term} (hn : DenotesTerm s rawRow.ty q) (hq : Model.TermHasNatTree q) :
+            Spelled prepared.env nm := by
+          obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hn hq
+          exact aE.symm ▸ tyRoot.2 nm ⟨eN, hnb, Or.inl ⟨⟨kN, hcell⟩, hnm⟩⟩
+        have valLit {v : U32} {q : Model.Term} (hv : val = some v) (hn : DenotesTerm s v q)
+            (hq : Model.TermHasNatTree q) : Spelled prepared.env nm := by
+          obtain ⟨eN, kN, hnb, hcell⟩ := denotesTerm_hasNat_nodeBelow hn hq
+          exact aE.symm ▸ (valRoot v hv).2 nm ⟨eN, hnb, Or.inl ⟨⟨kN, hcell⟩, hnm⟩⟩
+        cases d with
+        | «axiom» sig _ => exact tyLit hden.1.2.2 hdNat
+        | definition sig v h sf =>
+          obtain ⟨root, _, ds, _, den, _, _, _, _, _, atVal, _⟩ := hden
+          exact hdNat.elim (tyLit ds.2.2) (valLit atVal den)
+        | «theorem» sig v =>
+          obtain ⟨root, ds, _, den, _, _, _, _, atVal, _⟩ := hden
+          exact hdNat.elim (tyLit ds.2.2) (valLit atVal den)
+        | «opaque» sig v _ =>
+          obtain ⟨root, ds, _, den, _, _, _, _, atVal, _⟩ := hden
+          exact hdNat.elim (tyLit ds.2.2) (valLit atVal den)
+        | «quotient» _ _ | «inductive» _ _ | mutualDefs _ _ => exact hden.elim
+    exact readyOfLog nm hnmSp (natLogOfSpelled nm hnm hspE)
+  have hStrL : ((∃ r ∈ Model.cone sp k.entries d ([row]), Model.RowHasStrTree r) ∨
+      Model.DeclHasStrTree d) →
+      ∀ nm ∈ Model.strLitNames, nm ∈ sp ∧ ∃ r ∈ Model.logical k.entries, r.name = nm := by
+    intro hstr nm hnm
+    have hnmSp : nm ∈ Model.spelledNames := by
+      simp only [Model.strLitNames, List.mem_cons, List.not_mem_nil, or_false] at hnm
+      rcases hnm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+    have hlog : ∃ r ∈ Model.logical k.entries, r.name = nm := by
+      rcases hstr with ⟨r, hrC, hrStr⟩ | hdStr
+      · have hrLog := (Model.cone_sublist sp k.entries d ([row])).subset hrC
+        obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp (readyRows.strLitSafe r hrLog hrStr nm hnm)
+        exact ⟨r0, hr0, rfl⟩
+      · exact strAdmLogical (strAdmOfDecl hdStr) nm hnm
+    exact readyOfLog nm hnmSp hlog
   have closed : TermClosed prepared.t rowRaw.ty ∧ ∀ e ∈ job.value.toList, TermClosed prepared.t e := by
     refine ⟨typeClosed, fun e mem => ?_⟩
     exact termClosed_mono (check_closed_ok hrep.2.2.1.core.terms.store
@@ -4261,7 +4688,9 @@ theorem install_deferred_sim_of_pass {s s' : parse.Input} {k : Model.K} {g : Rep
   let entry : Model.Entry := ⟨d, [row], false, sp⟩
   obtain ⟨growOut, repOut⟩ := install_deferred_single (entry := entry) (job := job)
       repT ins names handles ordinary admitted denPrep rfl rfl ((identityOK o id k.entries sp).of_arenasExtend growPrep)
-      appended rfl rfl flags params closed bodyPrep mentions spec spelled ctx hdcOut
+      strSafeRow appended rfl rfl flags params closed bodyPrep mentions
+      (fun text fixed h hr => (spec text fixed h).mp hr) (fun nm _ => spelled nm)
+      hNatC hBoolC hNatL hStrL ctx hdcOut
   have countStep : RepStep { out with jobs := s'.jobs } s' := result.symm ▸ RepStep.of_count s'.count
   exact ⟨growPrep.trans (growOut.trans (ArenasExtend.of_repFields countStep.fields)),
     ⟨sp, [row], { g with rows := Function.update g.rows rowRaw.name (some rowRaw) }, subset,
@@ -4383,7 +4812,14 @@ theorem install_immediate_sim_of_pass {s s' : parse.Input} {k : Model.K} {g : Re
   let entry : Model.Entry := ⟨d, [row], true, []⟩
   obtain ⟨growOut, repOut⟩ :=
     install_checked_single (entry := entry) repT ins names handles ordinary admitted denPrep rfl rfl
-      ((identityOK k.entries).of_arenasExtend growPrep) hdcOut
+      ((identityOK k.entries).of_arenasExtend growPrep)
+      (fun hsafe => by
+        unfold Model.Row.safe at hsafe
+        rcases flag with hu | hp
+        · have : row.unsafeFlag = true := by rw [← den.unsafeEq]; exact hu
+          simp [this] at hsafe
+        · have : row.partialFlag = true := by rw [← den.partialEq]; exact hp
+          simp [this] at hsafe) hdcOut
   have countStep : RepStep out s' := result.symm ▸ RepStep.of_count s'.count
   exact ⟨growPrep.trans (growOut.trans (ArenasExtend.of_repFields countStep.fields)),
     ⟨[], [row], { g with rows := Function.update g.rows rowRaw.name (some rowRaw) },
@@ -4728,7 +5164,10 @@ private theorem regroup_rows {s : parse.Input} {k : Model.K} {g : RepGhost}
   have eq : Model.allRows (k.entries ++ extra) = Model.allRows (k.entries ++ [entry]) := by
     simp only [Model.allRows, List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil]
     exact congrArg (Model.allRows k.entries ++ ·) all
-  exact ⟨h.envRows, eq ▸ h.complete, eq ▸ h.sound, regroup_identity defs h.identityOK, h.safeBlockRefs⟩
+  have hlogEq : Model.logical (k.entries ++ extra) = Model.logical (k.entries ++ [entry]) :=
+    congrArg (List.filter Model.Row.safe) eq
+  exact ⟨h.envRows, eq ▸ h.complete, eq ▸ h.sound, regroup_identity defs h.identityOK, h.safeBlockRefs,
+    fun row hmem hstr nm hnm => hlogEq ▸ h.strLitSafe row (hlogEq ▸ hmem) hstr nm hnm⟩
 
 private theorem deferredIndices_of_all_checked (es extra : List Model.Entry)
     (checks : ∀ e ∈ extra, e.checked = true) : deferredIndices (es ++ extra) = deferredIndices es := by
@@ -4767,14 +5206,15 @@ private theorem regroup_jobs {s : parse.Input} {k : Model.K} {g : RepGhost}
     rw [← a]
     exact List.getElem_mem (h.model.lenEq ▸ hi)
   have lt := deferredIndices_mem_lt present
-  obtain ⟨e, lookup, waiting, rows, body, mentions, spec, spelled⟩ := h.model.entries i hi
+  obtain ⟨e, lookup, waiting, rows, body, mentions, spec, spelled, hnatC, hboolC, hnatL, hstrL⟩ := h.model.entries i hi
   have eRead : (k.entries ++ [entry])[idx]? = some e := by
     rw [List.getElem?_append_left lt]
     rw [← List.getElem?_append_left (l₂ := extra) lt]
     exact lookup
   have takeEq : (k.entries ++ [entry]).take idx = (k.entries ++ extra).take idx := by
     rw [List.take_append_of_le_length lt.le, List.take_append_of_le_length lt.le]
-  exact ⟨e, eRead, waiting, rows, body, takeEq.symm ▸ mentions, takeEq.symm ▸ spec, spelled⟩
+  exact ⟨e, eRead, waiting, rows, body, takeEq.symm ▸ mentions, takeEq.symm ▸ spec, spelled,
+    takeEq.symm ▸ hnatC, takeEq.symm ▸ hboolC, takeEq.symm ▸ hnatL, takeEq.symm ▸ hstrL⟩
 
 private theorem install_checked_single_open {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {row : Model.Row} {entry : Model.Entry}
@@ -4783,7 +5223,9 @@ private theorem install_checked_single_open {s s' : parse.Input} {k : Model.K} {
     (ordinary : plainKind d.kind) (admissible : RowOK s.t s.env d)
     (denotes : DenotesRow s d row) (one : entry.rows = [row]) (done : entry.checked = true)
     (identity : DeclIdentityOK s (k.entries ++ [entry])
-      (Function.update (fun _ => none) d.name (some d))) :
+      (Function.update (fun _ => none) d.name (some d)))
+    (strSafe : row.safe = true → Model.RowHasStrTree row →
+      ∀ nm ∈ Model.strLitNames, nm ∈ (Model.logical k.entries).map (·.name)) :
     ArenasExtend s s' ∧ RepOpen s' { k with entries := k.entries ++ [entry] }
       { g with rows := Function.update g.rows d.name (some d) } ctr := by
   have noBlock : ¬ (isInductiveKind d.kind ∨ isConstructorKind d.kind) := by
@@ -4798,7 +5240,7 @@ private theorem install_checked_single_open {s s' : parse.Input} {k : Model.K} {
   have failed' : s'.transaction_failed = false := by rw [record]; exact failed
   exact ⟨grow, failed', ready, newPhys,
     rep_rows_insert_single oldRows grow newPhys.core.envRows fresh (denotes.mono grow) one noBlock
-      (identity.of_arenasExtend grow),
+      (identity.of_arenasExtend grow) strSafe,
     install_marks_frame marks oldPhys.core.envRows call entry,
     install_caches_frame_open oldPhys marks.views caches newPhys grow call,
     install_keeps_jobs oldPhys jobs done admissible grow call⟩
@@ -4813,7 +5255,7 @@ private theorem RepOpen.of_count {s : parse.Input} {k : Model.K} {g : RepGhost} 
       marks.owners, marks.journaled, marks.chain, marks.nameChain, marks.depUndo, marks.outermost,
       marks.depUndoDesc, marks.outermostUndo, marks.constant, marks.model⟩,
     ⟨caches.cached, caches.packageHolder, caches.baseHolder, ?_, caches.poolPhys,
-      caches.entry, ⟨caches.literals.cached, caches.literals.memo⟩,
+      caches.entry, ⟨caches.literals.cached, caches.literals.memo⟩, caches.stringPackageSafe,
       caches.fingerprints.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, caches.constant⟩,
     ⟨fun job mem => ?_, jobs.gens, jobs.gensCached, jobs.model.lenEq, fun i bounded => ?_⟩⟩
   · intro store mem
@@ -4825,9 +5267,9 @@ private theorem RepOpen.of_count {s : parse.Input} {k : Model.K} {g : RepGhost} 
       | queued hj => exact atReader _ _ (.queued hj) num
   · have hj := jobs.jobs job mem
     exact ⟨hj.row, hj.safe, hj.params, hj.dead, hj.known, hj.env, hj.closed⟩
-  · obtain ⟨entry, index, checked, ⟨row, one, hit, read⟩, body, mentions, spec, spelled⟩ :=
+  · obtain ⟨entry, index, checked, ⟨row, one, hit, read⟩, body, mentions, spec, spelled, hnatC, hboolC, hnatL, hstrL⟩ :=
       jobs.model.entries i bounded
-    refine ⟨entry, index, checked, ⟨row, one, hit, read.mono ext⟩, ?_, mentions, spec, spelled⟩
+    refine ⟨entry, index, checked, ⟨row, one, hit, read.mono ext⟩, ?_, mentions, spec, spelled, hnatC, hboolC, hnatL, hstrL⟩
     cases decl : entry.decl <;> rw [decl] at body
     case' «axiom» _ flag => cases flag
     case' definition _ _ _ sf => cases sf
@@ -4945,7 +5387,11 @@ private theorem install_mutual_member {base self out : parse.Input} {k : Model.K
     · rw [Function.update_of_ne atNew] at lookup
       cases lookup
   obtain ⟨ext, result⟩ := install_checked_single_open (entry := entry) rep run names handles ordinary admitted
-    currentDen rfl rfl identity
+    currentDen rfl rfl identity (fun hsafe => by
+      unfold Model.Row.safe at hsafe
+      rcases flags with hu | hp
+      · simp [mutualModelRow, hu] at hsafe
+      · simp [mutualModelRow, hp] at hsafe)
   have nd : value.sig.params.Nodup := install_params_nodup phys.keys ⟨currentDen.name, currentDen.params, currentDen.type⟩ nodup
   exact ⟨grow.trans ext, by simpa only [List.append_assoc] using result, nd, fresh, reserved⟩
 
@@ -7559,7 +8005,17 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     obtain ⟨outGrow, post⟩ := install_checked_row (entry := entry) checkedRep hcall goodNames goodHandles
       (fun impossible => by rw [hrowSafe.2] at impossible; cases impossible)
       (fun q knd => Option.isSome_iff_exists.mpr ⟨qk, code q knd⟩)
-      noBlock acceptedRow rowDen rfl rfl identity hdcOut
+      noBlock acceptedRow rowDen rfl rfl identity
+      (fun _ hstr => by
+        rcases hstr with htyStr | hkdStr
+        · simp only [row, schema] at htyStr
+          cases qk <;> cases ps : sig.params with
+          | nil => simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
+          | cons u tl =>
+            cases tl with
+            | nil => simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
+            | cons v tl2 => cases tl2 <;> simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
+        · simp [row] at hkdStr) hdcOut
     exact ⟨growth.trans outGrow, fun _ => ⟨canonicalName, _, _, _, fun _ a => a, layout, checks, post⟩,
       fun _ impossible => by cases impossible⟩
 

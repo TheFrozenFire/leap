@@ -509,8 +509,8 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
       input_new_depsTail hcall, hintBases⟩, shape, live⟩
     all_goals simp [EnvNamesIn, EnvHandlesIn, QuotKindValid]
   have rows : RepRows s Model.K.init ⟨fun _ => none, []⟩ := by
-    refine ⟨live.table, ?_, ?_, ?_, ?_⟩
-    all_goals simp [Model.K.init, Model.allRows, DeclIdentityOK, SafeBlockRefs]
+    refine ⟨live.table, ?_, ?_, ?_, ?_, ?_⟩
+    all_goals simp [Model.K.init, Model.allRows, Model.logical, DeclIdentityOK, SafeBlockRefs]
   have marks : RepMarks s Model.K.init ⟨fun _ => none, []⟩ ctr := by
     refine ⟨?_, views, ⟨nameMap, levelMap, exprMap⟩, noTx, ?_, ?_, env_new_journaled env,
       ?_, ?_, ?_, fun _ => noUndo, ?_, ?_, ?_, ?_⟩
@@ -522,8 +522,15 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
     have dc : DeclsClosed s.t s.env := by
       refine ⟨shape, ?_, ?_, ?_, ?_⟩ <;> intro m d hd <;>
         exact absurd (Result.ok_injective ((decls m).symm.trans hd)) (by simp)
-    refine ⟨cached, packageHolder, baseHolder, ?_, ?_, input_new_entryPhys hcall, literals, dc, fingerprints,
-      ⟨notRecording, notWriting⟩⟩
+    refine ⟨cached, packageHolder, baseHolder, ?_, ?_, input_new_entryPhys hcall, literals,
+      ⟨fun h => by
+        obtain ⟨k, d, -, -, hd⟩ := literals.cached h `Nat (by decide)
+        exact absurd (Result.ok_injective ((decls k).symm.trans hd)) (by simp),
+       fun e x hm hc => by
+        have hsp := literals.memo e `Nat hm ⟨e, .root, .inr ⟨⟨x, hc⟩, by decide⟩⟩
+        obtain ⟨k, d, -, -, hd⟩ := hsp
+        exact absurd (Result.ok_injective ((decls k).symm.trans hd)) (by simp)⟩,
+      dc, fingerprints, ⟨notRecording, notWriting⟩⟩
     all_goals simp [noStores]
   have jobs : RepJobs s Model.K.init ⟨fun _ => none, []⟩ := by
     apply RepJobs.of_empty noJobs
@@ -729,9 +736,9 @@ theorem rep_caches_forget_fingerprints {s s' : parse.Input} {g : RepGhost}
   unfold declaration.identical.Input.forget_fingerprints at hcall
   obtain ⟨f, hf, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
   cases Result.ok_injective hcall
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, hdc, h8, h9⟩ := hc
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, hsp, hdc, h8, h9⟩ := hc
   exact ⟨⟨h1, h2, h3, fun st hst => poolEntry_of_same (s := s) rfl rfl rfl rfl rfl (h4 st hst), h5, h6,
-    ⟨h7.cached, h7.memo⟩, hdc, FingerprintsValidFor.empty hf, h9⟩, rfl, rfl⟩
+    ⟨h7.cached, h7.memo⟩, hsp, hdc, FingerprintsValidFor.empty hf, h9⟩, rfl, rfl⟩
 
 /-- `clear_checking_stores` empties `s.stores` and resets `s.package_verdicts`, preserving
 `RepCaches` (and `RepCachesFailed`). -/
@@ -748,10 +755,10 @@ theorem rep_caches_clear_checking_stores {s s' : parse.Input} {g : RepGhost}
   unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
   obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
   cases Result.ok_injective hhm
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, hdc, h8, h9⟩ := hc
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, hsp, hdc, h8, h9⟩ := hc
   refine ⟨⟨h1, fun _ _ m hmem => by simp [KernelModel.FiniteMap.empty] at hmem, h3,
     fun st hst => by simp [alloc.vec.Vec.new] at hst, fun st hst => by simp [alloc.vec.Vec.new] at hst, h6,
-    ⟨h7.cached, h7.memo⟩, hdc, h8.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, h9⟩,
+    ⟨h7.cached, h7.memo⟩, hsp, hdc, h8.mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, h9⟩,
     rfl, rfl, rfl⟩
 
 /-- `release_checking_memory` preserves `RepPhys`, `RepCaches`, and leaves `t`/`env` unchanged
@@ -782,8 +789,8 @@ theorem rep_phys_releaseMem {s s' : parse.Input} {g : RepGhost}
         ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
          fun n d hd => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact hd⟩
       have hrel := release_loop_pool hi
-      obtain ⟨cached, pkg, base, pool, -, entry, lit, dc, fps, cst⟩ := hc0
-      refine ⟨?_, ⟨?_, ?_, ?_, fun st hst => ?_, fun st hst => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+      obtain ⟨cached, pkg, base, pool, -, entry, lit, spSafe, dc, fps, cst⟩ := hc0
+      refine ⟨?_, ⟨?_, ?_, ?_, fun st hst => ?_, fun st hst => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
       · reframe_rep hp0 with [ArenasExtend.refl i, hFpa]
       · reframe_rep cached with [ArenasExtend.refl i, hFpa]
       · reframe_rep pkg with [ArenasExtend.refl i, hFpa]
@@ -795,6 +802,7 @@ theorem rep_phys_releaseMem {s s' : parse.Input} {g : RepGhost}
         exact storePhysOK_release_values run
       · reframe_rep entry with [ArenasExtend.refl i, hFpa]
       · reframe_rep lit with [ArenasExtend.refl i, hFpa]
+      · exact spSafe
       · exact dc
       · reframe_rep fps with [ArenasExtend.refl i, hFpa]
       · reframe_rep cst with [ArenasExtend.refl i, hFpa]
@@ -887,7 +895,7 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
     have hgrow : ∀ {key : nbe.Known} {vs : NativeVerdicts}, HolderOK s.t s.env key vs → HolderOK s'.t s'.env key vs :=
       fun h => HolderOK.grow h hext.2.2.1 hext.2.2.2.1 (IndexExtends.refl _) (IndexExtends.refl _)
         (fun _ d h => ⟨d, h, RowKept.refl d⟩)
-    obtain ⟨cached, pkg, base, pool, pphys, entry, lit, dc, fps, cst⟩ := hc
+    obtain ⟨cached, pkg, base, pool, pphys, entry, lit, spSafe, dc, fps, cst⟩ := hc
     have hrec : s.recording_deps = false := entry.1.2.1
     have hrec' : s'.recording_deps = false := hrec
     have hcl : ClosedB (Declared s) (termCell s.t.scope) s.dependencies ([] : List U32) := by
@@ -895,7 +903,7 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
       unfold DepClosed at h
       rw [hrec] at h
       exact h
-    refine ⟨?_, hgrow pkg, hgrow base, fun st hst => ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, hgrow pkg, hgrow base, fun st hst => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · reframe cached using [@RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
     · rcases pool st hst with ⟨hgen, hhold, hvals⟩ | ⟨tag, hsgen, hdead, hle, hhold, hnamed, hreaders⟩
       · exact .inl ⟨hgen, hgrow hhold, hvals⟩
@@ -947,6 +955,14 @@ theorem rep_phys_after_refused_query {s : parse.Input} {t' : term.Terms}
       rw [hcells' _ _ hy] at hlitE
       rw [hy]
       exact hlitE
+    · refine ⟨fun hflag nm hnm => ?_, fun e x hdep hcell => ?_⟩
+      · obtain ⟨text, h, d, hsp', hcell, hspell, hdecl, hu, hp', hden⟩ := spSafe.1 hflag nm hnm
+        exact ⟨text, h, d, hsp', hcell, hspell, hdecl, hu, hp', hden⟩
+      · have hm0 : MarkedB s.dependencies e := by
+          unfold DepMarked at hdep; rw [hrec'] at hdep; exact hdep
+        obtain ⟨y, hy⟩ := (hcl.present _ hm0).resolve_left (by simp)
+        rw [hcells' _ _ hy] at hcell; cases hcell
+        exact spSafe.2 e x (by unfold DepMarked; rw [hrec]; exact hm0) hy
     · exact dc.grow hp.live hext.2.2.1
     · exact fps.mono hFpa
     · reframe cst using [@RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
@@ -1255,7 +1271,7 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
   obtain ⟨htP, -, hTE, hLV, -⟩ := terms_freeze_phys_frame hp.core.terms hp.core.termNames hfz
   obtain ⟨-, hcache, -, hrF, -, -⟩ := env_begin_frame (rows := g.rows) hbeg
   obtain ⟨hag, hwN, hwK, -, -, -⟩ := env_begin_agrees hbeg hp.core.keys.tables.1 hp.core.keys.tables.2.1
-  obtain ⟨-, hcur, -, -, -⟩ := views_begin_fields hvb
+  obtain ⟨hloc, hcur, hcl, -, -⟩ := views_begin_fields hvb
   have hwS := hp.core.terms.store.terms
   have hwT := htP.store.terms
   have hxN : TermArenasExtend s.t.scope t.scope := hTE.symm.extends hwS.store hwT.store
@@ -1273,6 +1289,28 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
   have hEnvT : ∀ ctx rows, EnvOK s.t s.env ctx rows → EnvOK t e ctx rows := fun ctx rows h =>
     (env_begin_frame (rows := rows) hbeg).2.2.2.2.2 t ctx (h.grow hxN hwS.levelsWF hwT.levelsWF hxL)
   have hT := hc.entry.1.1
+  have hspSafe : StringPackageOK ({ s with t := t, env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := some o } : parse.Input) := by
+    refine ⟨fun enabled nm hnm => ?_, fun u x hm hc' => ?_⟩
+    · obtain ⟨text, h, d, hsp, hcell, hspell, hdecl, hu, hp', hden⟩ := hc.stringPackageSafe.1 enabled nm hnm
+      have hnameCells := arenaCell_agree hp.core.keys.tables.1 hwN hag.2.2.2.2.2.2.1
+      have hspellEq : parse.views.Input.spelling
+          ({ s with t := t, env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := some o } : parse.Input) text =
+          parse.views.Input.spelling s text := by
+        unfold parse.views.Input.spelling parse.views.Input.visible_constant parse.views.ModuleViews.visible
+          env.Environment.impl.name_map env.Environment.impl.decls
+        have hng := nameGet_agree hag text
+        unfold nameGet at hng
+        simp only [hng, bind_ok]
+        congr 1; funext res
+        cases res with
+        | none => rfl
+        | some n =>
+          have hd := lookupDeclInMap_agree hag n
+          unfold lookupDeclInMap at hd
+          simp only [hloc, hcur, hv.current, storage.Map.contains_key, alloc.sync.Arc.deref, hd]
+      exact ⟨text, h, d, hsp, by rw [hnameCells]; exact hcell, hspellEq.trans hspell,
+        (lookupDeclInMap_agree hag h).trans hdecl, hu, hp', nameKeyDenotes_mono (fun i x hx => by rw [hkeys]; exact hx) hden⟩
+    · exact hc.stringPackageSafe.2 u x hm (hcells ▸ hc')
   refine ⟨hcc, hph, hbh, fun st hst => ?_, hpp, ⟨⟨⟨(indexMap_begin_ok hbn hT.1).mono fun _ h => NameOK.mono hxK h,
       (indexMap_begin_ok hbl hT.2.1).mono fun _ ⟨u, hcu⟩ => ⟨u, hxL _ _ hcu⟩,
       (indexMap_begin_ok hbx hT.2.2).mono fun _ ⟨raw, hraw, h0⟩ => ⟨raw, hraw.mono hxN.cells, h0⟩⟩,
@@ -1280,7 +1318,7 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
       (declared_iff_get (hcur.trans hv.current) m).mpr
         (let ⟨d, hd⟩ := (declared_iff_get hv.current m).mp hm
         ⟨d, (env_get_rows hrowsE m d).mpr ((env_get_rows hp.core.envRows m d).mp hd)⟩)) rfl rfl rfl⟩,
-    hc.entry.2⟩, hlit, ?_, ?_, hcon⟩
+    hc.entry.2⟩, hlit, hspSafe, ?_, ?_, hcon⟩
   · rcases hc.pool st hst with ⟨hgen, hh, hall⟩ | ⟨tag, hgen, hlive, hle, hh, hnames, hread⟩
     · exact .inl ⟨hgen, Layered.Session.HolderOK.agree hh hxN hxL hag hp.core.keys.tables.1 hwN
         hp.core.keys.tables.2.1 hwK, hall⟩
@@ -1335,7 +1373,7 @@ theorem markOK_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {owner :
   cases Result.ok_injective hdeps
   exact ⟨hp', (hv.begin hvb).congr rfl rfl,
     heF t _ (hp.live.grow (hTE.symm.extends hwS.store hwT.store) hwS.levelsWF hwT.levelsWF hxL),
-    ⟨hquiesc, htf, hcache⟩, hcaches.entry, hcaches.literals, hcaches.declsClosed, hcaches.baseHolder, rfl, htc,
+    ⟨hquiesc, htf, hcache⟩, hcaches.entry, hcaches.literals, hcaches.stringPackageSafe, hcaches.declsClosed, hcaches.baseHolder, rfl, htc,
     hkn.trans hlenN.symm, rfl, rfl, rfl, hmark.trans hv.current, hag⟩
 
 /-- `checkpoint_after_flush` keeps the rows and what they denote. -/
@@ -1489,7 +1527,7 @@ theorem repMarks_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
     ⟨indexIdle_begin (by simp) hm.readers.1 hbn, indexIdle_begin (by simp) hm.readers.2.1 hbl,
       indexIdle_begin (by simp) hm.readers.2.2 hbx⟩, rfl, fun i m' hi => ?_, ⟨?_, ?_⟩, ?_, ?_, ?_,
     fun m' hm' => ?_, fun h => (by cases h), ?_, ?_, fun m' hm' => ?_,
-    RepMarksModel.cons hm.model (let ⟨a, b, c, d, e⟩ := hrows; ⟨a, b, c, d, e⟩) (checked_of_deferred_nil hdefer)⟩
+    RepMarksModel.cons hm.model (let ⟨a, b, c, d, e, f⟩ := hrows; ⟨a, b, c, d, e, f⟩) (checked_of_deferred_nil hdefer)⟩
   · cases i with
     | zero =>
       cases hi
@@ -1693,6 +1731,12 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
     hc.entry.2⟩,
     ⟨fun hpk nm hm' => hspelled nm (hc.literals.cached hpk nm hm'),
       fun root nm hd hl => hspelled nm (hc.literals.memo root nm hd hl)⟩,
+    ⟨fun enabled nm hnm => by
+      obtain ⟨text, h, d, hsp', hcell, hspell0, hdecl, hu, hp', hden⟩ := hc.stringPackageSafe.1 enabled nm hnm
+      exact ⟨text, h, d, hsp', by show arenaCell e.names h.val = some text; rw [hnames]; exact hcell,
+        (hspell text).trans hspell0, (lookupDeclInMap_agree hag h).trans hdecl, hu, hp',
+        nameKeyDenotes_mono (fun i x hx => by show arenaCell e.name_keys i = some x; rw [hkeys]; exact hx) hden⟩,
+     fun u x hm hc' => hc.stringPackageSafe.2 u x hm hc'⟩,
     declsClosed_of_agree hc.declsClosed rfl (lookupDeclInMap_agree hag) hspelled
       ((env_commit_frame (rows := rows) hcom).2.2.2.2.1 hp.partialShape), ?_,
     hc.constant.1, (hbk.2.2.2.2.2.2.2.2.2.2.2).trans hc.constant.2⟩
@@ -1754,10 +1798,10 @@ theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr
   have hr' := repRows_checkpoint (k := k) (g := g) hp hr hcall
   have hc' := rep_caches_checkpoint (g := g) hp hc hm.views hquiesc hcall
   exact ⟨⟨htf, hkf, hphys,
-      ⟨hr'.envRows, hr'.complete, hr'.sound, hr'.identityOK, hr'.safeBlockRefs⟩,
+      ⟨hr'.envRows, hr'.complete, hr'.sound, hr'.identityOK, hr'.safeBlockRefs, hr'.strLitSafe⟩,
       repMarks_checkpoint ⟨htf, hkf, hp, hr, hm, hc, hj⟩ hquiesc hown hcall,
       ⟨hc'.cached, hc'.packageHolder, hc'.baseHolder, hc'.pool, hc'.poolPhys, hc'.entry,
-        hc'.literals, hc'.declsClosed, hc'.fingerprints, hc'.constant⟩,
+        hc'.literals, hc'.stringPackageSafe, hc'.declsClosed, hc'.fingerprints, hc'.constant⟩,
       RepJobs.of_empty hjobs' (RepJobsModel.of_all_checked hjobs' hchk)⟩,
     hext, hext'⟩
 
@@ -2650,10 +2694,57 @@ theorem rep_caches_rollback {s s' : parse.Input} {k : Model.K} {m : SavedMark}
         (lookupDeclInMap_agree envAgrees _).trans row⟩
     exact declsClosed_of_agree mark.declsClosed cells (lookupDeclInMap_agree envAgrees) transport
       (rep_phys_rollback hp hm hcall).1.partialShape
+  have hspSafe : StringPackageOK s' := by
+    have mark := hm.mark 0 m rfl
+    obtain ⟨-, henv, ⟨iter, memo, drain, replay, truncate⟩, -, -, -, -, -, recording, stringFlag, -, -, hroot, -, -, -, -, viewCall, -, -, -⟩ :=
+      rollback_fields hcall
+    obtain ⟨envAgrees, -, namesWF, keysWF⟩ := rollback_env_agrees hp hm henv
+    refine ⟨fun flag nm hnm => ?_, fun u x marked cell => ?_⟩
+    · have savedFlag : m.inpC.string_package = true := (stringFlag.trans mark.stringFlag).symm.trans flag
+      obtain ⟨text, h, d, hsp', hcell, hspell0, hdecl, hu, hp', hden⟩ := mark.stringPackageSafe.1 savedFlag nm hnm
+      have hnameCells := arenaCell_agree mark.phys.core.keys.tables.1 namesWF envAgrees.2.2.2.2.2.2.1
+      have hkeys : arenaCell s'.env.name_keys = arenaCell m.inpC.env.name_keys := by
+        funext j
+        rw [arenaCell_eq_vals keysWF, arenaCell_eq_vals mark.phys.core.keys.tables.2.1, envAgrees.2.2.2.2.2.2.2]
+      have hv' : ViewsIdle s' rest.length :=
+        (Layered.Session.ViewsIdle.rollback hm.views mark.viewsMark viewCall).congr rfl hroot
+      have hspellEq : parse.views.Input.spelling s' text = parse.views.Input.spelling m.inpC text := by
+        unfold parse.views.Input.spelling parse.views.Input.visible_constant parse.views.ModuleViews.visible
+          env.Environment.impl.name_map env.Environment.impl.decls
+        have hng := nameGet_agree envAgrees text
+        unfold nameGet at hng
+        simp only [hng, bind_ok]
+        congr 1; funext res
+        cases res with
+        | none => rfl
+        | some n =>
+          have hl1 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash s'.views.«local» = .ok 0#usize := hv'.localMap.1
+          have hl2 : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash m.inpC.views.«local» = .ok 0#usize := mark.views.localMap.1
+          have hd := lookupDeclInMap_agree envAgrees n
+          unfold lookupDeclInMap at hd
+          simp only [hl1, hl2, ↓reduceIte, bind_ok, storage.Map.contains_key, alloc.sync.Arc.deref, hd, hv'.current, mark.views.current]
+      exact ⟨text, h, d, hsp', by rw [hnameCells]; exact hcell, hspellEq.trans hspell0,
+        (lookupDeclInMap_agree envAgrees h).trans hdecl, hu, hp',
+        nameKeyDenotes_mono (fun i x hx => by rw [hkeys]; exact hx) hden⟩
+    · obtain ⟨terms, -, arenas, -⟩ := rollback_terms_frame hp hm hcall
+      have cells := arenas.cells_eq terms.store.terms.store mark.phys.core.terms.store.terms.store
+      have undo := rollback_deps_restores_undo hm hp.depsTail drain replay truncate
+      have drop : s'.dependency_undo.val.drop m.cp.dependency_undo.val = [] := by
+        rw [(vec_drain_from_spec drain).2, List.drop_take_self]
+      have memoEq (j : Nat) : memoFlag m.inpC.dependencies j = memoFlag s'.dependencies j := by
+        simpa only [drop, List.any_nil, Bool.not_false, Bool.and_true] using undo.2 j
+      have markedAtSave : DepMarked m.inpC u := by
+        have savedRecording := mark.entry.1.2.1
+        simp only [DepMarked, savedRecording, recording, Bool.false_eq_true, ↓reduceIte, MarkedB] at marked ⊢
+        exact (memoEq u.val).trans marked
+      rw [stringFlag, mark.stringFlag]
+      exact mark.stringPackageSafe.2 u x markedAtSave (cells ▸ cell)
   exact ⟨rollback_cached hcall, rollback_packageHolder hcall, rollback_baseHolder hp hm hcall,
     fun st hst => by rw [hstores] at hst; simp at hst,
     fun st hst => by rw [hstores] at hst; simp at hst, rollback_entry hp hm hcall,
-    rollback_literals hp hm hcall, hdc, FingerprintsValidFor.empty hfp, rollback_constant hc hcall⟩
+    rollback_literals hp hm hcall, hspSafe, hdc, FingerprintsValidFor.empty hfp, rollback_constant hc hcall⟩
 
 /-- `rollback` to the innermost mark `m` gives `m.inpC`'s rows over the entries before its cut.
 

@@ -891,6 +891,30 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       unfold parse.views.Input.native_module_name at hraw
       rw [views] at hraw
       exact h.nativesValid idx raw hraw
+    fixedSupportLocal := fun disp actual nm hroute hne hden hmem => by
+      rw [views] at hroute ⊢
+      have hdenOld : DenotesName s disp nm := by
+        have hdispOld : ∃ dn, DenotesName s disp dn := by
+          rcases hroute with h1 | h2 | ⟨h3, _⟩
+          · rcases (h.displayRouting.2.1 disp actual h1).2.1 with rfl | hc | hm
+            · exact (hne rfl).elim
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp hc
+              exact ⟨dn, hdn⟩
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp hm
+              exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp h2
+            exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp h3
+            exact ⟨dn, hdn⟩
+        obtain ⟨dn, hdn⟩ := hdispOld
+        exact (hdn.mono grow).functional hden ▸ hdn
+      obtain ⟨hcs, hrt, hnr⟩ := h.fixedSupportLocal disp actual nm hroute hne hdenOld hmem
+      refine ⟨hcs, fun hr => hrt (root.symm.trans hr), fun hr => ?_⟩
+      obtain ⟨hneA, hnr'⟩ := hnr (root.symm.trans hr)
+      refine ⟨hneA, ?_⟩
+      rcases hnr' with h1 | ⟨par, suf, hPar, heq, hparNe, hdp, h1, h2⟩
+      · exact Or.inl h1
+      · exact Or.inr ⟨par, suf, hPar, heq, hparNe, hdp.mono grow, h1, h2⟩
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx

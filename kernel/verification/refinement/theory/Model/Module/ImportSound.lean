@@ -685,7 +685,11 @@ theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : K
           ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName) ∧
       (∀ np types, e.decl = .inductive np types →
         (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
-        RefsInCone e.spelled pre e.decl e.rows) := by
+        RefsInCone e.spelled pre e.decl e.rows) ∧
+      ((∃ r ∈ e.rows, r.safe = true ∧ RowHasNatTree r) →
+        ∀ nm ∈ natLitNames, nm ∈ (logical pre).map (·.name) ∧ VisibleInClosure kExt M_R nm) ∧
+      ((∃ r ∈ e.rows, r.safe = true ∧ RowHasStrTree r) →
+        ∀ nm ∈ strLitNames, nm ∈ (logical pre).map (·.name) ∧ VisibleInClosure kExt M_R nm) := by
   intro ownEntriesW new i hi e pre kExt
   have hiW : i < ownEntriesW.length := by simpa [new] using hi
   obtain ⟨idxW, hidx, heq, hpre⟩ :=
@@ -950,7 +954,66 @@ theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : K
     · cases hn'
   have hvis := import_spelled_and_deps_visible hW hR hCertW hCertR hclosW hSec hRefs hReal hφ i hi
   have hqp := import_quot_prereq (M_R := M_R) (φ := φ) hW i hi
-  refine ⟨?_, ?_, hvis.1, hvis.2, hqp, ?_⟩
+  have hlitTransfer : ∀ (nm : Name), nm ∈ fixedNames →
+      nm ∈ (logical (kW.toK.entries.take idxW)).map (·.name) →
+      VisibleAt kW (some M_W.index) nm →
+      nm ∈ (logical pre).map (·.name) ∧ VisibleInClosure kExt M_R nm := by
+    intro nm hnmFix hmemLog hvW
+    obtain ⟨r, hrLog, hrNm⟩ := List.mem_map.mp hmemLog
+    have hrAll := (List.mem_filter.mp hrLog).1
+    have hrSafe := (List.mem_filter.mp hrLog).2
+    have hru : r.unsafeFlag = false := by
+      simp [Row.safe] at hrSafe; exact hrSafe.1
+    have hrp : r.partialFlag = false := by
+      simp [Row.safe] at hrSafe; exact hrSafe.2
+    obtain ⟨e', he', hre'⟩ := List.mem_flatMap.mp hrAll
+    obtain ⟨me, hme, j, hj, hji, rfl⟩ := mem_toK_take he'
+    obtain ⟨ow, how⟩ := Option.isSome_iff_exists.mp
+      (hW.ownedPrefix idxW _ he (by rw [hown]; rfl) j hji me hj)
+    have hownR := KM.ownerOf_of_mem hW hme hre'
+    rw [how] at hownR
+    have hcl := VisibleAt_some_iff.mp hvW ow (hrNm ▸ hownR)
+    rw [hclosW] at hcl
+    have hfix : φ.f nm = nm := φ.fixed nm hnmFix
+    have hpreLog : logical pre = logical kR.flushed.toK.entries ++
+        logical ((new.take i).map (·.toEntry)) := by
+      simp [pre, logical, allRows, List.flatMap_append, List.filter_append, KM.toK]
+    have hnewOwn : ∀ e' ∈ new, e'.owner = some M_R.index := by
+      intro e' he'
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp he'
+      rfl
+    rcases List.mem_cons.mp hcl with rfl | hcl'
+    · have hmeT : me ∈ (kW.entries.take idxW).filter (·.owner == some M_W.index) :=
+        List.mem_filter.mpr ⟨List.mem_iff_getElem?.mpr
+          ⟨j, by rw [List.getElem?_take_of_lt hji]; exact hj⟩, by simp [how]⟩
+      rw [hpre] at hmeT
+      have hnewT : me.renameForImport φ M_R.index ∈ new.take i := by
+        rw [show new.take i = (ownEntriesW.take i).map (MEntry.renameForImport φ M_R.index) by
+          simp [new, List.map_take]]
+        exact List.mem_map_of_mem hmeT
+      have hrowLog : r.rename φ ∈ logical ((new.take i).map (·.toEntry)) :=
+        List.mem_filter.mpr ⟨List.mem_flatMap.mpr
+          ⟨_, List.mem_map_of_mem hnewT, List.mem_map_of_mem hre'⟩, hrSafe⟩
+      have hnameEq : (r.rename φ).name = nm := by
+        simp [Row.rename, hrNm, hfix]
+      refine ⟨?_, ?_⟩
+      · rw [hpreLog]
+        exact List.mem_map.mpr ⟨r.rename φ, List.mem_append_right _ hrowLog, hnameEq⟩
+      · have hrOwn : r ∈ ownEntriesW.flatMap (·.rows) :=
+          List.mem_flatMap.mpr ⟨me, List.mem_filter.mpr ⟨hme, by simp [how]⟩, hre'⟩
+        have hv1 := visibleInClosure_of_new (kR := kR.flushed) hnewOwn
+          (own_row_fresh hSec hReal hφ' r hrOwn) ⟨me.renameForImport φ M_R.index,
+            List.mem_of_mem_take hnewT, r.rename φ, List.mem_map_of_mem hre', rfl⟩
+        simpa [hrNm, hfix] using hv1
+    · obtain ⟨_, hLogR, hvic⟩ := import_strict_closure_visible hW hR hCertW hCertR hSec hRefs hReal
+        hφ me hme ow how hcl' r hre'
+      have hrowLogR := hLogR hru hrp
+      have hnameEq : (r.rename φ).name = nm := by
+        simp [Row.rename, hrNm, hfix]
+      refine ⟨?_, by simpa [hrNm, hfix] using hvic⟩
+      rw [hpreLog]
+      exact List.mem_map.mpr ⟨r.rename φ, List.mem_append_left _ hrowLogR, hnameEq⟩
+  refine ⟨?_, ?_, hvis.1, hvis.2, hqp, ?_, ?_, ?_⟩
   · rw [he_def]
     exact rowsOf_rename (sp := (ownEntriesW[i]'hiW).spelled) hrowsW hcone hrecE hfresh hSafeRes hquot
   · rw [he_def]
@@ -1083,6 +1146,24 @@ theorem import_entries_valid {secOfHash : Digest → Option ASection} {kW kR : K
       exact h3
     · right; right; right
       exact ⟨row.rename φ, hconeNil row hrow, rfl⟩
+  · intro hnat nm hnm
+    have hnatW : ∃ r ∈ (ownEntriesW[i]'hiW).rows, r.safe = true ∧ RowHasNatTree r := by
+      rw [he_def] at hnat
+      obtain ⟨r', hr', hsafe', h2⟩ := hnat
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+      exact ⟨r, hr, hsafe', (RowHasNatTree_rename φ r).mp h2⟩
+    have hst := hW.natLitSafe idxW _ he hnatW nm hnm
+    rw [hown] at hst
+    exact hlitTransfer nm (natLitNames_subset_fixedNames nm hnm) hst.1 hst.2
+  · intro hstr nm hnm
+    have hstrW : ∃ r ∈ (ownEntriesW[i]'hiW).rows, r.safe = true ∧ RowHasStrTree r := by
+      rw [he_def] at hstr
+      obtain ⟨r', hr', hsafe', h2⟩ := hstr
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+      exact ⟨r, hr, hsafe', (RowHasStrTree_rename φ r).mp h2⟩
+    have hst := hW.strLitSafe idxW _ he hstrW nm hnm
+    rw [hown] at hst
+    exact hlitTransfer nm (strLitNames_subset_fixedNames nm hnm) hst.1 hst.2
 
 /-- End-to-end certified module import theorem (`stateful-layer-m6.md` §4.2):
 from a certified writer `kW` and receiver `kR` realizing the same `ASection`, produces the total

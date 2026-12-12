@@ -87,7 +87,11 @@ def DeclareViewOK (k : KM) (d : Decl) (sp : List Name) (rs : List Row) : Prop :=
     (n ∈ (allRows k.toK.entries).map (·.name) ∧ Visible k n) ∨ n ∈ rs.map (·.name)) ∧
   (∀ r ∈ rs, ∀ qk fam eqName,
     r.kind = .quotient qk fam eqName → qk ≠ .type →
-    k.ownerOf fam = k.view.map (·.module))
+    k.ownerOf fam = k.view.map (·.module)) ∧
+  ((∃ r ∈ rs, r.safe = true ∧ RowHasNatTree r) →
+    ∀ nm ∈ natLitNames, nm ∈ (logical k.toK.entries).map (·.name) ∧ Visible k nm) ∧
+  ((∃ r ∈ rs, r.safe = true ∧ RowHasStrTree r) →
+    ∀ nm ∈ strLitNames, nm ∈ (logical k.toK.entries).map (·.name) ∧ Visible k nm)
 
 /-! ### Module calls, outcomes, and `KM.Step` -/
 
@@ -243,7 +247,11 @@ inductive KM.Step (blake3 : List UInt8 → Digest) : KM → MCall → MOutcome �
             ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName) ∧
         (∀ np types, e.decl = .inductive np types →
           (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
-          RefsInCone e.spelled pre e.decl e.rows)) →
+          RefsInCone e.spelled pre e.decl e.rows) ∧
+        ((∃ r ∈ e.rows, r.safe = true ∧ RowHasNatTree r) →
+          ∀ nm ∈ natLitNames, nm ∈ (logical pre).map (·.name) ∧ VisibleInClosure kExt M nm) ∧
+        ((∃ r ∈ e.rows, r.safe = true ∧ RowHasStrTree r) →
+          ∀ nm ∈ strLitNames, nm ∈ (logical pre).map (·.name) ∧ VisibleInClosure kExt M nm)) →
       KM.Step blake3 k (.importModule M bytes h) .ok
         { k.flushed with
           entries := k.flushed.entries ++ new
@@ -414,6 +422,16 @@ structure KM.Inv (k : KM) : Prop where
       ∀ n ∈ e.decl.mentions ++ e.rows.flatMap Row.refs,
         (n ∈ (allRows (k.toK.entries.take i)).map (·.name) ∨ n ∈ e.rows.map (·.name)) ∧
         VisibleAt k e.owner n
+  natLitSafe :
+    ∀ (i : Nat) (e : MEntry), k.entries[i]? = some e →
+      (∃ r ∈ e.rows, r.safe = true ∧ RowHasNatTree r) →
+      ∀ nm ∈ natLitNames,
+        nm ∈ (logical (k.toK.entries.take i)).map (·.name) ∧ VisibleAt k e.owner nm
+  strLitSafe :
+    ∀ (i : Nat) (e : MEntry), k.entries[i]? = some e →
+      (∃ r ∈ e.rows, r.safe = true ∧ RowHasStrTree r) →
+      ∀ nm ∈ strLitNames,
+        nm ∈ (logical (k.toK.entries.take i)).map (·.name) ∧ VisibleAt k e.owner nm
 
 /-! ### Proof helpers -/
 
@@ -1219,7 +1237,19 @@ theorem KM.inv_flushed {k : KM} (h : KM.Inv k) (hf : k.toK.FlushOK) :
       obtain ⟨e₀, he₀, rfl⟩ := hent i e hi
       intro n hn
       obtain ⟨a, d⟩ := h.depsVisible i e₀ he₀ n hn
-      exact ⟨by rw [htoKtake]; exact a, (KM.VisibleAt_flushed k _ n).mpr d⟩ }
+      exact ⟨by rw [htoKtake]; exact a, (KM.VisibleAt_flushed k _ n).mpr d⟩
+    natLitSafe := fun i e hi hnat nm hnm => by
+      obtain ⟨e₀, he₀, rfl⟩ := hent i e hi
+      obtain ⟨a, d⟩ := h.natLitSafe i e₀ he₀ hnat nm hnm
+      refine ⟨?_, (KM.VisibleAt_flushed k _ nm).mpr d⟩
+      change nm ∈ ((allRows (k.flushed.toK.entries.take i)).filter _).map (·.name)
+      rw [htoKtake]; exact a
+    strLitSafe := fun i e hi hstr nm hnm => by
+      obtain ⟨e₀, he₀, rfl⟩ := hent i e hi
+      obtain ⟨a, d⟩ := h.strLitSafe i e₀ he₀ hstr nm hnm
+      refine ⟨?_, (KM.VisibleAt_flushed k _ nm).mpr d⟩
+      change nm ∈ ((allRows (k.flushed.toK.entries.take i)).filter _).map (·.name)
+      rw [htoKtake]; exact a }
 
 /-- `KM.Inv` is preserved by `declareNow` / `declareDeferred`.
 Proof idea: lift 1a's `inv_step` for `base`; new entry has `owner := k.view.map (·.module)` so
@@ -1234,7 +1264,7 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
       RefsInCone sp k.toK.entries d rs)
     (hview : DeclareViewOK k d sp rs) :
     KM.Inv { k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] } := by
-  obtain ⟨hroot, hspv, hdeps, hquotv⟩ := hview
+  obtain ⟨hroot, hspv, hdeps, hquotv, hnatv, hstrv⟩ := hview
   obtain ⟨_, hfresh⟩ := rowsOf_names hrows
   have he : ({ k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] }
       : KM).entries = k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] := rfl
@@ -1456,7 +1486,41 @@ theorem KM.inv_declare {k : KM} {d : Decl} {sp : List Name} {rs : List Row} {ck 
         · exact ⟨Or.inl (by simpa [List.take_of_length_le, KM.toK] using a), hvisNew n a dv⟩
         · exact ⟨Or.inr a, hvisOwnGen
             { k with entries := k.entries ++ [⟨⟨d, rs, ck, sp⟩, k.view.map (·.module), false⟩] }
-            rfl rfl n a⟩ }
+            rfl rfl n a⟩
+    natLitSafe := fun i e hi hnat nm hnm => by
+      rcases getElem?_append_singleton hi with ⟨hlt, hi'⟩ | ⟨rfl, rfl⟩
+      · obtain ⟨a, dv⟩ := h.natLitSafe i e hi' hnat nm hnm
+        have aAll : nm ∈ (allRows (k.toK.entries.take i)).map (·.name) := by
+          obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
+          exact List.mem_map_of_mem (List.mem_filter.mp hr).1
+        refine ⟨?_, (hvis (hallSub i nm aAll)).mpr dv⟩
+        change nm ∈ ((allRows _).filter _).map (·.name)
+        rw [htoKtake i (Nat.le_of_lt hlt)]; exact a
+      · obtain ⟨a, dv⟩ := hnatv hnat nm hnm
+        have aAll : nm ∈ (allRows k.toK.entries).map (·.name) := by
+          obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
+          exact List.mem_map_of_mem (List.mem_filter.mp hr).1
+        refine ⟨?_, hvisNew nm aAll dv⟩
+        change nm ∈ ((allRows _).filter _).map (·.name)
+        rw [htoKtake _ (Nat.le_refl _)]
+        simpa [allRows, logical, List.take_of_length_le, KM.toK] using a
+    strLitSafe := fun i e hi hstr nm hnm => by
+      rcases getElem?_append_singleton hi with ⟨hlt, hi'⟩ | ⟨rfl, rfl⟩
+      · obtain ⟨a, dv⟩ := h.strLitSafe i e hi' hstr nm hnm
+        have aAll : nm ∈ (allRows (k.toK.entries.take i)).map (·.name) := by
+          obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
+          exact List.mem_map_of_mem (List.mem_filter.mp hr).1
+        refine ⟨?_, (hvis (hallSub i nm aAll)).mpr dv⟩
+        change nm ∈ ((allRows _).filter _).map (·.name)
+        rw [htoKtake i (Nat.le_of_lt hlt)]; exact a
+      · obtain ⟨a, dv⟩ := hstrv hstr nm hnm
+        have aAll : nm ∈ (allRows k.toK.entries).map (·.name) := by
+          obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
+          exact List.mem_map_of_mem (List.mem_filter.mp hr).1
+        refine ⟨?_, hvisNew nm aAll dv⟩
+        change nm ∈ ((allRows _).filter _).map (·.name)
+        rw [htoKtake _ (Nat.le_refl _)]
+        simpa [allRows, logical, List.take_of_length_le, KM.toK] using a }
 
 /-- `KM.Inv` is preserved by truncating to an open mark `mk` (shared by `rollback`,
 `rollbackModule`, and `commitModuleRefused`).
@@ -1664,7 +1728,23 @@ theorem KM.inv_truncate {k : KM} {mk : Mark} {ms : List Mark}
       obtain ⟨hiL, hi'⟩ := getElem?_take_some (n := mk.len) (L := k.entries) hi
       intro n hn
       obtain ⟨a, dv⟩ := h.depsVisible i e hi' n hn
-      exact ⟨by rw [htoK i (Nat.le_of_lt hiL)]; exact a, hvisT i e hi' hiL n a dv⟩ }
+      exact ⟨by rw [htoK i (Nat.le_of_lt hiL)]; exact a, hvisT i e hi' hiL n a dv⟩
+    natLitSafe := fun i e hi hnat nm hnm => by
+      obtain ⟨hiL, hi'⟩ := getElem?_take_some (n := mk.len) (L := k.entries) hi
+      obtain ⟨a, dv⟩ := h.natLitSafe i e hi' hnat nm hnm
+      have aAll : nm ∈ (allRows (k.toK.entries.take i)).map (·.name) := by
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
+        exact List.mem_map_of_mem (List.mem_filter.mp hr).1
+      exact ⟨by simp only [logical, htoK i (Nat.le_of_lt hiL)]; exact a,
+        hvisT i e hi' hiL nm (Or.inl aAll) dv⟩
+    strLitSafe := fun i e hi hstr nm hnm => by
+      obtain ⟨hiL, hi'⟩ := getElem?_take_some (n := mk.len) (L := k.entries) hi
+      obtain ⟨a, dv⟩ := h.strLitSafe i e hi' hstr nm hnm
+      have aAll : nm ∈ (allRows (k.toK.entries.take i)).map (·.name) := by
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
+        exact List.mem_map_of_mem (List.mem_filter.mp hr).1
+      exact ⟨by simp only [logical, htoK i (Nat.le_of_lt hiL)]; exact a,
+        hvisT i e hi' hiL nm (Or.inl aAll) dv⟩ }
 
 /-- `KM.Inv` is preserved by `beginModule`.
 Proof idea: `inv_flushed` first; `MarksPaired.modPair` (all existing marks are `.session` since
@@ -1825,7 +1905,13 @@ theorem KM.inv_beginModule {k : KM} {M : ModuleArg}
       exact ⟨a, b, c, hvis e (List.mem_of_getElem? hi) n dv⟩
     depsVisible := fun i e hi n hn => by
       obtain ⟨a, dv⟩ := hfl.depsVisible i e hi n hn
-      exact ⟨a, hvis e (List.mem_of_getElem? hi) n dv⟩ }
+      exact ⟨a, hvis e (List.mem_of_getElem? hi) n dv⟩
+    natLitSafe := fun i e hi hnat nm hnm => by
+      obtain ⟨a, dv⟩ := hfl.natLitSafe i e hi hnat nm hnm
+      exact ⟨a, hvis e (List.mem_of_getElem? hi) nm dv⟩
+    strLitSafe := fun i e hi hstr nm hnm => by
+      obtain ⟨a, dv⟩ := hfl.strLitSafe i e hi hstr nm hnm
+      exact ⟨a, hvis e (List.mem_of_getElem? hi) nm dv⟩ }
 
 /-- `KM.Inv` is preserved by `commitModule`.
 Proof idea: `inv_flushed` first; `h.marksPaired` gives `mOut.view = none`, `mOut.masked = []`, and
@@ -2013,7 +2099,13 @@ theorem KM.inv_commitModule {k : KM} {M : ModuleArg} {prov : Provenance} {v : Vi
       exact ⟨a, b, c, hvis e (List.mem_of_getElem? hi) n dv⟩
     depsVisible := fun i e hi n hn => by
       obtain ⟨a, dv⟩ := hfl.depsVisible i e hi n hn
-      exact ⟨a, hvis e (List.mem_of_getElem? hi) n dv⟩ }
+      exact ⟨a, hvis e (List.mem_of_getElem? hi) n dv⟩
+    natLitSafe := fun i e hi hnat nm hnm => by
+      obtain ⟨a, dv⟩ := hfl.natLitSafe i e hi hnat nm hnm
+      exact ⟨a, hvis e (List.mem_of_getElem? hi) nm dv⟩
+    strLitSafe := fun i e hi hstr nm hnm => by
+      obtain ⟨a, dv⟩ := hfl.strLitSafe i e hi hstr nm hnm
+      exact ⟨a, hvis e (List.mem_of_getElem? hi) nm dv⟩ }
 
 /-- `KM.Inv` is preserved by `importModule`.
 Proof idea: `inv_flushed` first; induct along `new` for `base.rows`/`base.checks`; `RefsInstalled`
@@ -2040,7 +2132,11 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
           ∃ rQ ∈ eQ.rows, rQ.name = fam ∧ rQ.kind = .quotient .type fam eqName) ∧
       (∀ np types, e.decl = .inductive np types →
         (types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
-        RefsInCone e.spelled pre e.decl e.rows)) :
+        RefsInCone e.spelled pre e.decl e.rows) ∧
+      ((∃ r ∈ e.rows, r.safe = true ∧ RowHasNatTree r) →
+        ∀ nm ∈ natLitNames, nm ∈ (logical pre).map (·.name) ∧ VisibleInClosure kExt M nm) ∧
+      ((∃ r ∈ e.rows, r.safe = true ∧ RowHasStrTree r) →
+        ∀ nm ∈ strLitNames, nm ∈ (logical pre).map (·.name) ∧ VisibleInClosure kExt M nm)) :
     KM.Inv { k.flushed with
       entries := k.flushed.entries ++ new
       artifacts := (M.index, k.flushed.entries.length + new.length,
@@ -2178,7 +2274,7 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
         simp only [List.getElem?_map, Option.map_eq_some_iff] at he
         obtain ⟨me, hme, rfl⟩ := he
         obtain ⟨hj, rfl⟩ := hnewAt j me hme
-        obtain ⟨h1, h2, h3, _, _, h6⟩ := hnew j hj
+        obtain ⟨h1, h2, h3, _, _, h6, _, _⟩ := hnew j hj
         rw [hpre] at h1 h2 h3 h6
         exact ⟨h1, fun _ => h2, fun n hn => (h3 n hn).2.1, h6⟩)
       simpa [KM.toK] using this
@@ -2365,7 +2461,33 @@ theorem KM.inv_importModule {k : KM} {M : ModuleArg} {hhash : Digest} {σ : ASec
         rw [htoKtake j, hnewOwner _ (List.getElem_mem _)]
         rcases h4 n hn with ⟨a, dv⟩ | a
         · exact ⟨Or.inl a, hvic n dv⟩
-        · exact ⟨Or.inr a, hvisOwnNew j _ hj n a⟩ }
+        · exact ⟨Or.inr a, hvisOwnNew j _ hj n a⟩
+    natLitSafe := fun i e hi hnat nm hnm => by
+      rcases getElem?_append_cases hi with ⟨hlt, hi'⟩ | ⟨j, rfl, hj⟩
+      · obtain ⟨a, dv⟩ := hfl.natLitSafe i e hi' hnat nm hnm
+        have aAll : nm ∈ (allRows (k.flushed.toK.entries.take i)).map (·.name) := by
+          obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
+          exact List.mem_map_of_mem (List.mem_filter.mp hr).1
+        exact ⟨by rw [htoKtakeOld i (Nat.le_of_lt hlt)]; exact a,
+          hvisOld _ nm (hallSubF i nm aAll) dv⟩
+      · obtain ⟨hjl, rfl⟩ := hnewAt j e hj
+        obtain ⟨_, _, _, _, _, _, h7, _⟩ := hnew j hjl
+        obtain ⟨a, dv⟩ := h7 hnat nm hnm
+        rw [htoKtake j, hnewOwner _ (List.getElem_mem _)]
+        exact ⟨a, hvic nm dv⟩
+    strLitSafe := fun i e hi hstr nm hnm => by
+      rcases getElem?_append_cases hi with ⟨hlt, hi'⟩ | ⟨j, rfl, hj⟩
+      · obtain ⟨a, dv⟩ := hfl.strLitSafe i e hi' hstr nm hnm
+        have aAll : nm ∈ (allRows (k.flushed.toK.entries.take i)).map (·.name) := by
+          obtain ⟨r, hr, rfl⟩ := List.mem_map.mp a
+          exact List.mem_map_of_mem (List.mem_filter.mp hr).1
+        exact ⟨by rw [htoKtakeOld i (Nat.le_of_lt hlt)]; exact a,
+          hvisOld _ nm (hallSubF i nm aAll) dv⟩
+      · obtain ⟨hjl, rfl⟩ := hnewAt j e hj
+        obtain ⟨_, _, _, _, _, _, _, h8⟩ := hnew j hjl
+        obtain ⟨a, dv⟩ := h8 hstr nm hnm
+        rw [htoKtake j, hnewOwner _ (List.getElem_mem _)]
+        exact ⟨a, hvic nm dv⟩ }
 
 /-! ### Preservation for the remaining step arms -/
 
@@ -2454,7 +2576,9 @@ theorem KM.inv_checkpoint {k : KM} (h : KM.Inv k) (hf : k.toK.FlushOK) :
     fixedUnrelocated := hfl.fixedUnrelocated
     quotUnique := hfl.quotUnique
     spelledVisible := hfl.spelledVisible
-    depsVisible := hfl.depsVisible }
+    depsVisible := hfl.depsVisible
+    natLitSafe := hfl.natLitSafe
+    strLitSafe := hfl.strLitSafe }
 
 theorem KM.inv_commitSession {k : KM} {m : Mark} {ms : List Mark} (h : KM.Inv k)
     (hf : k.toK.FlushOK) (hm : k.marks = m :: ms) (hk : m.kind = .session)
@@ -2521,7 +2645,9 @@ theorem KM.inv_commitSession {k : KM} {m : Mark} {ms : List Mark} (h : KM.Inv k)
     fixedUnrelocated := hfl.fixedUnrelocated
     quotUnique := hfl.quotUnique
     spelledVisible := hfl.spelledVisible
-    depsVisible := hfl.depsVisible }
+    depsVisible := hfl.depsVisible
+    natLitSafe := hfl.natLitSafe
+    strLitSafe := hfl.strLitSafe }
 
 theorem KM.nativeNameOf_cons_ne {k : KM} {i j : ModIdx} {s : String} (hne : j ≠ i) :
     ({ k with natives := (i, s) :: k.natives } : KM).nativeNameOf j = k.nativeNameOf j := by
@@ -2640,7 +2766,13 @@ theorem KM.inv_enterRootView {k : KM} {i : ModIdx} {s : String} {imports : List 
       exact ⟨a, b, c, hvis e (List.mem_of_getElem? hj) n dv⟩
     depsVisible := fun j e hj n hn => by
       obtain ⟨a, dv⟩ := h.depsVisible j e hj n hn
-      exact ⟨a, hvis e (List.mem_of_getElem? hj) n dv⟩ }
+      exact ⟨a, hvis e (List.mem_of_getElem? hj) n dv⟩
+    natLitSafe := fun j e hj hnat nm hnm => by
+      obtain ⟨a, dv⟩ := h.natLitSafe j e hj hnat nm hnm
+      exact ⟨a, hvis e (List.mem_of_getElem? hj) nm dv⟩
+    strLitSafe := fun j e hj hstr nm hnm => by
+      obtain ⟨a, dv⟩ := h.strLitSafe j e hj hstr nm hnm
+      exact ⟨a, hvis e (List.mem_of_getElem? hj) nm dv⟩ }
 
 /-- Truncation to the outer mark of a module pair (`rollbackModule`, refused `commitModule`). -/
 theorem KM.inv_truncateModule {k : KM} {mIn mOut : Mark} {ms : List Mark} (h : KM.Inv k)

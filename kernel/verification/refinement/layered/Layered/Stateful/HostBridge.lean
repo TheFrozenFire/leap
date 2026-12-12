@@ -685,36 +685,16 @@ structure PhysRowCoupled (nodes : Nat → Option expr_ast.Node)
       (q = "lift" ↔ qk = .lift) ∧ (q = "ind" ↔ qk = .ind)
 
 /-- Whether `t : Model.Term` contains any `.natLit` leaf. -/
-def TermHasNatTree : Model.Term → Prop
-  | .natLit _ => True
-  | .app f a | .lam f a | .pi f a => TermHasNatTree f ∨ TermHasNatTree a
-  | .letE t v b => TermHasNatTree t ∨ TermHasNatTree v ∨ TermHasNatTree b
-  | .proj _ _ s => TermHasNatTree s
-  | _ => False
+abbrev TermHasNatTree : Model.Term → Prop := Model.TermHasNatTree
 
 /-- Whether `t : Model.Term` contains any `.strLit` leaf. -/
-def TermHasStrTree : Model.Term → Prop
-  | .strLit _ => True
-  | .app f a | .lam f a | .pi f a => TermHasStrTree f ∨ TermHasStrTree a
-  | .letE t v b => TermHasStrTree t ∨ TermHasStrTree v ∨ TermHasStrTree b
-  | .proj _ _ s => TermHasStrTree s
-  | _ => False
+abbrev TermHasStrTree : Model.Term → Prop := Model.TermHasStrTree
 
 /-- Whether any term stored in `r : Model.Row` contains a `.natLit` leaf. -/
-def RowHasNatTree (r : Model.Row) : Prop :=
-  TermHasNatTree r.type ∨
-  match r.kind with
-  | .definition v _ => TermHasNatTree v
-  | .recursor _ _ _ _ rules _ _ => ∃ rl ∈ rules, TermHasNatTree rl.rhs
-  | _ => False
+abbrev RowHasNatTree : Model.Row → Prop := Model.RowHasNatTree
 
 /-- Whether any term stored in `r : Model.Row` contains a `.strLit` leaf. -/
-def RowHasStrTree (r : Model.Row) : Prop :=
-  TermHasStrTree r.type ∨
-  match r.kind with
-  | .definition v _ => TermHasStrTree v
-  | .recursor _ _ _ _ rules _ _ => ∃ rl ∈ rules, TermHasStrTree rl.rhs
-  | _ => False
+abbrev RowHasStrTree : Model.Row → Prop := Model.RowHasStrTree
 
 /-- Keep predicate selecting exactly the physical declaration handles belonging to cone `C`. -/
 noncomputable def keepOfCone (C : List Model.Row) (decodeName : U32 → Option Model.Name)
@@ -954,7 +934,7 @@ structure PhysWorldCoupled (W : Layered.Nbe.World) (g : GenContextC)
       r' ∈ rules.val → NoFree W.node r'.rhs)
   knownMatch : GenKnownMatch W g
   spellingsDecode : ∀ sp ∈ fixedSpellings, ∀ h, g.resolve sp = some h → decodeName h = some sp
-  spellingsInCone : ∀ sp ∈ fixedSpellings, ∀ h d, g.resolve sp = some h →
+  spellingsInCone : ∀ sp ∈ fixedSpellings, sp ∈ Model.fixedNames → ∀ h d, g.resolve sp = some h →
     W.decl h = some d → d.Safe → ∃ r ∈ C, r.name = sp
   levelsAgree : ∀ l u, W.level l = some u → RawUnivEval (srcLevelsOfWorld W) l u
   /-- R2: `Nat`/`Bool` builtins that are both resolved in `W.known` and declared in `W.decl` are
@@ -1086,22 +1066,22 @@ theorem knownKept_of_coupled {W : Layered.Nbe.World} {g : GenContextC}
     {decodeName : U32 → Option Model.Name} {C : List Model.Row}
     (hc : PhysWorldCoupled W g decodeName C) :
     KnownKept W (fun n => keepOfCone C decodeName n || (W.decl n).isNone) := by
-  have helper : ∀ sp ∈ fixedSpellings, ∀ n, g.resolve sp = some n →
+  have helper : ∀ sp ∈ fixedSpellings, sp ∈ Model.fixedNames → ∀ n, g.resolve sp = some n →
       (∀ d, W.decl n = some d → d.Safe) →
       (keepOfCone C decodeName n || (W.decl n).isNone) = true := by
-    intro sp hsp n hres hsafe
+    intro sp hsp hfix n hres hsafe
     cases hd : W.decl n with
     | none => simp
     | some d =>
       simp only [Option.isNone_some, Bool.or_false, keepOfCone_eq_true_iff]
-      obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp n d hres hd (hsafe d hd)
+      obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp hfix n d hres hd (hsafe d hd)
       exact ⟨r, hrC, hrn ▸ hc.spellingsDecode sp hsp n hres⟩
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · intro n hn; exact helper `Nat (by decide) n (hc.knownMatch.nat ▸ hn) (fun d hd => hc.knownReservedSafe.1 n d hn hd)
-  · intro n hn; exact helper `Nat.zero (by decide) n (hc.knownMatch.nat_zero ▸ hn) (fun d hd => hc.knownReservedSafe.2.1 n d hn hd)
-  · intro n hn; exact helper `Nat.succ (by decide) n (hc.knownMatch.nat_succ ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.1 n d hn hd)
-  · intro n hn; exact helper `Bool.true (by decide) n (hc.knownMatch.bool_true ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.1 n d hn hd)
-  · intro n hn; exact helper `Bool.false (by decide) n (hc.knownMatch.bool_false ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.2 n d hn hd)
+  · intro n hn; exact helper `Nat (by decide) (by decide) n (hc.knownMatch.nat ▸ hn) (fun d hd => hc.knownReservedSafe.1 n d hn hd)
+  · intro n hn; exact helper `Nat.zero (by decide) (by decide) n (hc.knownMatch.nat_zero ▸ hn) (fun d hd => hc.knownReservedSafe.2.1 n d hn hd)
+  · intro n hn; exact helper `Nat.succ (by decide) (by decide) n (hc.knownMatch.nat_succ ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.1 n d hn hd)
+  · intro n hn; exact helper `Bool.true (by decide) (by decide) n (hc.knownMatch.bool_true ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.1 n d hn hd)
+  · intro n hn; exact helper `Bool.false (by decide) (by decide) n (hc.knownMatch.bool_false ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.2 n d hn hd)
 
 private theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} :
     ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {a}, a ∈ l1 → ∃ b ∈ l2, R a b
@@ -1334,7 +1314,7 @@ theorem predBindingTable_litC_eq {P : Model.Pred} {ν : Model.Renaming} {W : Lay
     {h : U32} {d : DeclInfo} (hres : g.resolve sp = some h)
     (hdecl : W.decl h = some d) (hsafe : d.Safe) {ℓ : Nat} (us : List (Level ℓ)) :
     litC P.E (predBindingTable P ν g decodeName C hc.decodeInj) sp us = P.ρ.head sp us := by
-  obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp h d hres hdecl hsafe
+  obtain ⟨r, hrC, hrn⟩ := hc.spellingsInCone sp hsp hfix h d hres hdecl hsafe
   have hdec : decodeName h = some r.name := hrn ▸ hc.spellingsDecode sp hsp h hres
   have hkeep : keepOfCone C decodeName h = true := keepOfCone_eq_true_iff.mpr ⟨r, hrC, hdec⟩
   have hsup : (predBindingTable P ν g decodeName C hc.decodeInj).support sp = some (handleOcc h) := by
@@ -3285,7 +3265,7 @@ private theorem tree_hasNat {W : Layered.Nbe.World} {decodeName : U32 → Option
   | proj h _ _ ihs =>
     intro hn; rw [nodesOfWorld_u32] at h; simp only [TermHasNatTree] at hn
     exact .projRecv h (ihs hn)
-  | _ => intro hn; simp [TermHasNatTree] at hn
+  | _ => intro hn; simp [TermHasNatTree, Model.TermHasNatTree] at hn
 
 /-- A decoded model term with a `String` literal comes from a physical term with one. -/
 private theorem tree_hasStr {W : Layered.Nbe.World} {decodeName : U32 → Option Model.Name}
@@ -3317,7 +3297,7 @@ private theorem tree_hasStr {W : Layered.Nbe.World} {decodeName : U32 → Option
   | proj h _ _ ihs =>
     intro hn; rw [nodesOfWorld_u32] at h; simp only [TermHasStrTree] at hn
     exact .projRecv h (ihs hn)
-  | _ => intro hn; simp [TermHasStrTree] at hn
+  | _ => intro hn; simp [TermHasStrTree, Model.TermHasStrTree] at hn
 
 /-- Decoding along an injective `decodeName` keeps distinct parameters distinct. -/
 private theorem nodup_decoded {decodeName : U32 → Option Model.Name}
