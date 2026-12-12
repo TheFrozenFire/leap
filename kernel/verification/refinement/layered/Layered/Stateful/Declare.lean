@@ -5616,9 +5616,10 @@ private theorem mutual_insert_cache_fold {names : alloc.vec.Vec U32}
             | captured => exact atReader _ _ .captured num
             | queued job => exact atReader _ _ (.queued job) num
         have cachesPost : RepCachesOpen post g' :=
-          RepCachesOpen.mk (by have prior := RepCachesOpen.cached cachesNext; exact prior) (by have prior := RepCachesOpen.packageHolder cachesNext; exact prior) (by have prior := RepCachesOpen.baseHolder cachesNext; exact prior)
-            poolPost (by have prior := RepCachesOpen.poolPhys cachesNext; exact prior) (by have prior := RepCachesOpen.entry cachesNext; exact prior) ⟨(RepCachesOpen.literals cachesNext).cached, (RepCachesOpen.literals cachesNext).memo⟩
-            ((RepCachesOpen.fingerprints cachesNext).mono ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩) (by have prior := RepCachesOpen.constant cachesNext; exact prior)
+          { cachesNext with pool := poolPost
+                            literals := ⟨cachesNext.literals.cached, cachesNext.literals.memo⟩
+                            fingerprints := cachesNext.fingerprints.mono
+                              ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩ }
         have jobsNext := insert_decl_keeps_jobs_of_rows live.table jobs rowOK.2 rowOK.1 grow inserted
         have jobsPost : RepJobs post k' g' := jobsNext.of_repFields (RepFieldsEq.of_count _)
         have routePost : SpellingRouteTotal post := route.of_frame views (by intro text key; simp only [post, nameGet, map])

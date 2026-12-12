@@ -829,6 +829,10 @@ def fixedSupportNames : List Model.Name :=
   [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.false, `Bool.true,
    `String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons]
 
+/-- `Eq`, or a copy of it (`parse/views.rs:28, 744-747`). -/
+def IsEqName (n : Model.Name) : Prop :=
+  n = `Eq ∨ ∃ k : Nat, n = .num (.str `Eq "_leap_copy") k
+
 /-- Full view-layer simulation invariant replacing `ViewsIdle` (`stateful-layer-m6.md` §5.1):
 ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
 module registry, `native_modules`/`native_indices`, `artifacts`, `owners`, active view & closures,
@@ -1334,10 +1338,6 @@ structure RepMFailed (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat)
   marks : RepMarksM s k g ctr
   caches : RepCachesFailed s
   localFlatNone : s.views.«local».flat = none
-
-/-- `Eq`, or a copy of it (`parse/views.rs:28, 744-747`). -/
-def IsEqName (n : Model.Name) : Prop :=
-  n = `Eq ∨ ∃ k : Nat, n = .num (.str `Eq "_leap_copy") k
 
 /-- Every quotient row in `es` resolves its equality to `Eq` or a copy of `Eq`
 (`views.rs:745-748`, `stateful-layer-m6.md` §0.2 item 4). -/
@@ -16396,7 +16396,7 @@ private def BootstrapBucketMember (s : parse.Input) (display nm : U32) : Prop :=
 
 /-- The declarations inspected by the quotient lookup at a display name. -/
 def QuotientCandidate (s : parse.Input) (display key : U32) : Prop :=
-  (key = display ∧ lookupCopiesMap s.views.copies display = .ok none) ∨
+  (key = display ∧ ∀ cs, lookupCopiesMap s.views.copies display ≠ .ok (some cs)) ∨
     BootstrapBucketMember s display key
 
 theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
@@ -16411,6 +16411,7 @@ theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
       DenotesName out raw.name (Model.quotName q) ∧ QuotientCandidate out raw.name raw.name)
     (lookup : ∀ h d, afterRows h = some d ↔ rows h = some d ∨ (d ∈ raws ∧ d.name = h))
     (unowned : entry.owner = none)
+    (nonRoot : s.root = false)
     (counts : ∃ nd no,
       Layered.Session.mapLen out.env.decls = .ok nd ∧
       storage.packed.OwnerMap.impl.len out.views.owners = .ok no ∧
@@ -16493,6 +16494,23 @@ theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
     viewMatch := ?_
     displayRouting := ?_
     quotientDisplay := ?_
+    inactiveQuotCopiesNone := by
+      have present {key} (h : (rows key).isSome) : (afterRows key).isSome := by
+        obtain ⟨raw, atRow⟩ := Option.isSome_iff_exists.mp h
+        exact Option.isSome_iff_exists.mpr ⟨raw, keeps key raw atRow⟩
+      constructor
+      · intro key cs found
+        rw [kept] at found
+        obtain ⟨bound, dn, denoted, supported⟩ := prior.inactiveQuotCopiesNone.1 key cs found
+        exact ⟨names.symm ▸ bound, dn, denoted.mono grow, fun hr qk other same =>
+          (supported (root.symm.trans hr) qk other same).imp present
+            (fun owned => by rwa [newOwner])⟩
+      · intro hr disp actual qk route distinct den
+        rw [kept] at route
+        exact (prior.inactiveQuotCopiesNone.2 (root.symm.trans hr) disp actual qk route distinct
+          (den.mono back)).imp present (fun ⟨other, owned⟩ => ⟨other, by rwa [newOwner]⟩)
+    eqCopyIsEqName := by simpa only [kept, denName] using prior.eqCopyIsEqName
+    rootQuotEqTether := fun hr => by rw [root, nonRoot] at hr; cases hr
     effectiveForward := ?_
     effectiveBackward := ?_
     maskedExact := ?_
@@ -16565,8 +16583,8 @@ theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
     · have x := den.kind
       rw [someQuot] at x
       obtain ⟨shown, candidate⟩ := newMember d member q fam eq x other
-      rcases candidate with ⟨_, _⟩ | ⟨cs, table, atKey⟩
-      · exact .inl shown
+      rcases candidate with ⟨_, empty⟩ | ⟨cs, table, atKey⟩
+      · exact .inl ⟨shown, empty⟩
       · exact .inr ⟨d.name, cs, shown, table, atKey⟩
     · simpa only [kept, denName] using prior.quotientDisplay h d r q fam eq old (den.mono back) someQuot other
   · intro r mem
@@ -16620,6 +16638,7 @@ theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     (fresh : rows raw.name = none) (denotes : DenotesRow out raw row) (newMember : ∀ q fam eq, DenotesKind out raw.kind (.quotient q fam eq) → q ≠ .type →
       DenotesName out raw.name (Model.quotName q) ∧ QuotientCandidate out raw.name raw.name)
     (single : entry.rows = [row]) (unowned : entry.owner = none)
+    (nonRoot : s.root = false)
     (counts : ∃ nd no,
       Layered.Session.mapLen out.env.decls = .ok nd ∧
       storage.packed.OwnerMap.impl.len out.views.owners = .ok no ∧
@@ -16627,7 +16646,7 @@ theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     RepViews out { k with entries := k.entries ++ [entry] }
       (Function.update rows raw.name (some raw)) := by
   refine append_inactive_block_views prior beforeRows nameKeys inv inactive kept root terms names keys
-    (fun d mem => by cases List.mem_singleton.mp mem; exact fresh) ?_ ?_ ?_ unowned ?_
+    (fun d mem => by cases List.mem_singleton.mp mem; exact fresh) ?_ ?_ ?_ unowned nonRoot ?_
   · rw [single]
     exact .cons denotes .nil
   · intro d mem q fam eq tagged other
@@ -18591,39 +18610,63 @@ private theorem fixedSupport_protected {s : parse.Input} {h : U32} {nm : Model.N
     synthetic.is_protected.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcStrBool.call_once,
     hfan, ↓reduceIte]
 
-private theorem root_declaration_singleton_unprotected {s : parse.Input} {names : Slice U32} {key : U32}
-    (namesEq : names.val = [key])
-    (hcall : declaration.Input.root_declaration s names true = .ok (.Ok ())) :
-    synthetic.is_protected s.env key = .ok false := by
-  unfold declaration.Input.root_declaration at hcall
-  obtain ⟨inMod, _, hcall⟩ := bind_eq_ok hcall
-  cases inMod
-  · simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-    obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    cases Result.ok_injective hcall
-  · simp only [↓reduceIte] at hcall
-    obtain ⟨it, hit, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨⟨found, _⟩, hfind, hcall⟩ := bind_eq_ok hcall
+theorem root_declaration_unprotected {s : parse.Input} {names : Slice U32}
+    (call : declaration.Input.root_declaration s names true = .ok (.Ok ())) :
+    ∀ key ∈ names.val, synthetic.is_protected s.env key = .ok false := by
+  have scanned : ∀ (it tail : core.slice.iter.Iter U32),
+      core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
+        declaration.Input.root_declaration.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0U32Bool
+        it s = .ok (none, tail) →
+      ∀ key ∈ sliceRest it, synthetic.is_protected s.env key = .ok false := by
+    intro it tail run
+    unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find at run
+    revert run
+    revert it tail
+    partial_induct StdModel.find
+    intro loop ih it tail run
+    dsimp only at run
+    obtain ⟨⟨next, step⟩, pop, run⟩ := bind_eq_ok run
+    obtain ⟨head, rest⟩ := slice_next_rest pop
+    cases keys : sliceRest it with
+    | nil => simp
+    | cons h hs =>
+      rw [keys] at head rest
+      cases head
+      obtain ⟨⟨flag, same⟩, ran, run⟩ := bind_eq_ok run
+      unfold declaration.Input.root_declaration.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0U32Bool.call_mut at ran
+      obtain ⟨tested, isProtected, finish⟩ := bind_eq_ok ran
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+      cases tested with
+      | true =>
+        cases Result.ok_injective run
+      | false =>
+        intro key mem
+        rcases List.mem_cons.mp mem with rfl | other
+        · exact isProtected
+        · exact ih _ _ run _ (rest.symm ▸ other)
+  unfold declaration.Input.root_declaration at call
+  obtain ⟨active, _, call⟩ := bind_eq_ok call
+  cases active
+  · simp only [Bool.false_eq_true, ↓reduceIte] at call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+  · simp only [↓reduceIte] at call
+    obtain ⟨it, started, call⟩ := bind_eq_ok call
+    obtain ⟨⟨found, tail⟩, searched, call⟩ := bind_eq_ok call
     cases found with
     | some _ =>
-      iterate 8 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-      cases Result.ok_injective hcall
+      iterate 8 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
     | none =>
-      unfold core.slice.Slice.iter at hit
-      cases Result.ok_injective hit
-      unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find at hfind
-      rw [StdModel.find.eq_1] at hfind
-      obtain ⟨⟨next, step⟩, pop, hfind⟩ := bind_eq_ok hfind
-      obtain ⟨head, _⟩ := slice_next_rest pop
-      simp only [sliceRest, namesEq, List.drop_zero] at head
-      cases head
-      obtain ⟨⟨b, _⟩, hb, hfind⟩ := bind_eq_ok hfind
-      unfold declaration.Input.root_declaration.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0U32Bool.call_mut at hb
-      obtain ⟨b', hb', hbr⟩ := bind_eq_ok hb
-      obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective hbr)
-      cases b'
-      · exact hb'
-      · simp at hfind
+      unfold core.slice.Slice.iter at started
+      cases Result.ok_injective started
+      simpa [sliceRest] using scanned _ tail searched
+
+private theorem root_declaration_singleton_unprotected {s : parse.Input} {names : Slice U32} {key : U32}
+    (namesEq : names.val = [key])
+    (call : declaration.Input.root_declaration s names true = .ok (.Ok ())) :
+    synthetic.is_protected s.env key = .ok false :=
+  root_declaration_unprotected call key (namesEq.symm ▸ List.mem_singleton_self key)
 
 private theorem spelling_some_parts {s : parse.Input} {text : Str} {h : U32}
     (hsp : parse.views.Input.spelling s text = .ok (some h)) :
@@ -18739,6 +18782,15 @@ private theorem strLit_admitted_of_visible {s : parse.Input} {k : Model.KM} {row
     rfl
   exact ⟨text, h, d, hspText, hcell, hspell, hdecl, hu, hp, hden⟩
 
+private theorem ownerOf_append_ne_none {k k' : Model.KM} {new : List Model.MEntry}
+    (entries : k'.entries = k.entries ++ new) {nameKey : Model.Name}
+    (owned : k.ownerOf nameKey ≠ none) : k'.ownerOf nameKey ≠ none := by
+  unfold Model.KM.ownerOf at owned ⊢
+  rw [entries, List.find?_append]
+  cases found : k.entries.find? (fun entry => entry.rows.any (·.name == nameKey)) with
+  | none => simp [found] at owned
+  | some entry => simpa [found] using owned
+
 private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     {g : RepGhost} {ctr : Nat} {v : Model.View} {d : env.Decl} {r : Model.Row}
     {entry : Model.MEntry} {names types : Slice U32}
@@ -18774,8 +18826,11 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     (namesEq : names.val = [d.name]) (noTypes : types.val = [])
     (decls : mapLen before.env.decls = .ok nd) (declCount : nd.val = k.effectiveRows.length + 1)
     (call : parse.views.Input.register_installed before names types = .ok out)
-    (bucketGrowth : ∀ disp cs h, lookupCopiesMap s.views.copies disp = .ok (some cs) →
-      h ∈ cs.val → ∃ next, lookupCopiesMap out.views.copies disp = .ok (some next) ∧ h ∈ next.val)
+    (oldCandidate : ∀ disp h raw, g.rows h = some raw →
+      QuotientCandidate s disp h → QuotientCandidate out disp h)
+    (eqPres : EqRoutePreserved s out g.rows)
+    (bucketKey : ∀ key cs, lookupCopiesMap out.views.copies key = .ok (some cs) →
+      lookupCopiesMap s.views.copies key = .ok (some cs) ∨ key = display)
     (newFixed : ∀ fn ∈ Model.fixedNames, Model.IsCopyOf fn r.name →
       ∃ disp, lookupModU32 out.views.copy_of d.name = .ok (some disp) ∧ DenotesName out disp fn)
     (eqRoute : ∀ c disp, lookupModU32 s.views.minted c = .ok (some disp) →
@@ -18820,6 +18875,15 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     simp [other]
   have mintedCol : out.views.minted = s.views.minted :=
     afterFields _ _ (congrArg (·.minted) outViews) minted
+  have copySource {c disp : U32} (hit : lookupModU32 out.views.copy_of c = .ok (some disp)) :
+      lookupModU32 s.views.copy_of c = .ok (some disp) ∨ lookupModU32 s.views.minted c = .ok (some disp) := by
+    rw [copyLookup] at hit
+    split at hit
+    · rename_i wrote
+      obtain ⟨rfl, other⟩ := wrote
+      have same := Option.some.inj (Result.ok_injective hit)
+      exact .inr (same ▸ hmintedIfChanged other.symm)
+    · exact .inl hit
   have localFlat : out.views.«local».flat = none := by
     have read : out.views.«local» = written.«local» := congrArg (·.«local») outViews
     rw [read, (register_local_lookup active write).1, beforeViews]
@@ -18897,6 +18961,24 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     obtain ⟨_, _, _, _, _, _, _, kept, _⟩ := register_installed_blocks call
     rw [kept.1]
     exact decls
+  have keepPresent {key} (h : (g.rows key).isSome) : (rows' key).isSome := by
+    obtain ⟨raw, atRow⟩ := Option.isSome_iff_exists.mp h
+    exact Option.isSome_iff_exists.mpr ⟨raw, keeps key raw atRow⟩
+  have keepSupport {key : U32}
+      (h : (g.rows key).isSome ∨ k.ownerOf `Quot ≠ none) :
+      (rows' key).isSome ∨ k'.ownerOf `Quot ≠ none :=
+    h.imp keepPresent (ownerOf_append_ne_none (new := [entry]) rfl)
+  have displayName : ∃ dn, DenotesName s display dn ∧ display.val < arenaLen s.env.names := by
+    by_cases same : display = d.name
+    · subst display
+      have meaning := denotes.name.mono back
+      refine ⟨r.name, meaning, ?_⟩
+      rw [prior.packed.keys.keys.tables.2.2.1]
+      generalize r.name = nm at meaning
+      cases meaning <;> exact prior.packed.keys.keys.tables.2.1.some_lt ‹_›
+    · obtain ⟨_, bound, _, dn, _, meaning, _⟩ :=
+        prior.views.displayRouting.2.2.1 d.name display (hmintedIfChanged same)
+      exact ⟨dn, meaning, bound⟩
   change RepViews out k' rows'
   refine {
     rootEq := root.trans prior.views.rootEq
@@ -18908,6 +18990,43 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     viewMatch := ?_
     displayRouting
     quotientDisplay := ?_
+    inactiveQuotCopiesNone := by
+      constructor
+      · intro key cs found
+        rcases bucketKey key cs found with old | keyEq
+        · obtain ⟨bound, dn, denoted, support⟩ := prior.views.inactiveQuotCopiesNone.1 key cs old
+          exact ⟨nameArenas.symm ▸ bound, dn, denoted.mono grow,
+            fun hr qk other same => keepSupport (support (root.symm.trans hr) qk other same)⟩
+        · subst key
+          obtain ⟨dn, denoted, bound⟩ := displayName
+          refine ⟨nameArenas.symm ▸ bound, dn, denoted.mono grow, ?_⟩
+          intro hr qk _ named
+          by_cases same : display = d.name
+          · exact .inl (by simp [rows', same])
+          · obtain present | ⟨_, owned⟩ := prior.views.inactiveQuotCopiesNone.2
+              (root.symm.trans hr) display d.name qk (.inr (.inl (hmintedIfChanged same)))
+              (fun eq => same eq.symm) (named ▸ denoted)
+            · exact .inl (keepPresent present)
+            · exact .inr (ownerOf_append_ne_none (new := [entry]) rfl owned)
+      · intro hr disp actual qk route distinct den
+        have source : lookupModU32 s.views.copy_of actual = .ok (some disp) ∨
+            lookupModU32 s.views.minted actual = .ok (some disp) := by
+          rcases route with localRoute | mint | copy
+          · rcases (displayRouting.2.1 disp actual localRoute).2.1 with same | copy | mint
+            · exact (distinct same).elim
+            · exact copySource copy
+            · exact .inr (by rwa [mintedCol] at mint)
+          · exact .inr (by rwa [mintedCol] at mint)
+          · exact copySource copy
+        have original : lookupModU32 s.views.«local» disp = .ok (some actual) ∨
+            lookupModU32 s.views.minted actual = .ok (some disp) ∨
+            lookupModU32 s.views.copy_of actual = .ok (some disp) :=
+          source.elim (fun h => .inr (.inr h)) (fun h => .inr (.inl h))
+        exact (prior.views.inactiveQuotCopiesNone.2 (root.symm.trans hr) disp actual qk
+          original distinct (den.mono back)).imp keepPresent
+          (fun ⟨other, owned⟩ => ⟨other, ownerOf_append_ne_none (new := [entry]) rfl owned⟩)
+    eqCopyIsEqName := ?_
+    rootQuotEqTether := ?_
     effectiveForward := ?_
     effectiveBackward := ?_
     maskedExact := ?_
@@ -18977,14 +19096,49 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     · have h := meaning.kind
       rw [quotient] at h
       have shown := memberDisplay _ _ _ h neither
-      rcases candidate with ⟨exactName, _⟩ | ⟨cs, table, atKey⟩
-      · exact .inl (exactName.symm ▸ shown)
+      rcases candidate with ⟨exactName, empty⟩ | ⟨cs, table, atKey⟩
+      · exact .inl ⟨exactName.symm ▸ shown, exactName.symm ▸ empty⟩
       · exact .inr ⟨display, cs, shown, table, atKey⟩
-    · obtain direct | ⟨disp, cs, shown, got, member⟩ :=
-        prior.views.quotientDisplay h raw model q fam eq old (meaning.mono back) quotient neither
-      · exact .inl (direct.mono grow)
-      · obtain ⟨after, read, mem⟩ := bucketGrowth disp cs h got member
-        exact .inr ⟨disp, after, shown.mono grow, read, mem⟩
+    · have keptCandidate (disp : U32) (shown : DenotesName s disp (Model.quotName q))
+          (beforeCandidate : QuotientCandidate s disp h) :
+          (DenotesName out h (Model.quotName q) ∧ ∀ cs, lookupCopiesMap out.views.copies h ≠ .ok (some cs)) ∨
+            ∃ disp cs, DenotesName out disp (Model.quotName q) ∧
+              lookupCopiesMap out.views.copies disp = .ok (some cs) ∧ h ∈ cs.val := by
+        rcases oldCandidate disp h raw old beforeCandidate with ⟨rfl, empty⟩ | ⟨cs, read, member⟩
+        · exact .inl ⟨shown.mono grow, empty⟩
+        · exact .inr ⟨disp, cs, shown.mono grow, read, member⟩
+      rcases prior.views.quotientDisplay h raw model q fam eq old (meaning.mono back) quotient neither with
+        ⟨shown, empty⟩ | ⟨disp, cs, shown, got, member⟩
+      · exact keptCandidate h shown (.inl ⟨rfl, empty⟩)
+      · exact keptCandidate disp shown (.inr ⟨cs, got, member⟩)
+  · intro c disp cn route dispName actualName
+    have inferName (source : lookupModU32 s.views.copy_of c = .ok (some disp) ∨
+        lookupModU32 s.views.minted c = .ok (some disp)) : IsEqName cn :=
+      prior.views.eqCopyIsEqName c disp cn (source.imp id Or.inl) (dispName.mono back) (actualName.mono back)
+    rcases route with copy | mint | localRoute
+    · exact inferName (copySource copy)
+    · exact inferName (.inr (by rwa [mintedCol] at mint))
+    · rcases (displayRouting.2.1 disp c localRoute).2.1 with rfl | copy | mint
+      · exact .inl (actualName.functional dispName)
+      · exact inferName (copySource copy)
+      · exact inferName (.inr (by rwa [mintedCol] at mint))
+  · intro hr fam eqName ⟨model, mem, named, kind⟩ owner
+    simp only [k', Model.KM.toK, List.map_append, List.map_cons, List.map_nil, Model.logical,
+      List.flatMap_append, List.filter_append, List.mem_append] at mem
+    rcases mem with old | new
+    · have present : fam ∈ (Model.allRows k.toK.entries).map Model.Row.name :=
+        List.mem_map.mpr ⟨model, (List.mem_filter.mp old).1, named⟩
+      rw [Model.KM.ownerOf_append_of_mem (new := [entry]) rfl present] at owner
+      obtain ⟨disp, key, shown, actual, route, installed, seen⟩ :=
+        prior.views.rootQuotEqTether (root.symm.trans hr) fam eqName ⟨model, old, named, kind⟩ owner
+      obtain ⟨raw, atRow⟩ := Option.isSome_iff_exists.mp installed
+      exact ⟨disp, key, shown.mono grow, actual.mono grow,
+        eqPres (by simp [current]) current' disp key shown route installed seen,
+        Option.isSome_iff_exists.mpr ⟨raw, keeps key raw atRow⟩, (visible key).trans seen⟩
+    · have member : model ∈ entry.rows := by simpa using (List.mem_filter.mp new).1
+      rw [single] at member
+      cases List.mem_singleton.mp member
+      exact freshTether fam eqName kind hr
   · intro row member
     rw [effective] at member
     rcases List.mem_append.mp member with earlier | appended
@@ -19309,7 +19463,7 @@ private theorem register_restores_copy_columns {s : parse.Input}
       parse.views.bootstrap.Input.restore_bootstrap_copy s key display seen = .ok restored ∧
       restored.views.copies = after.copies ∧ restored.views.copy_of = after.copy_of ∧
       restored.views.repeated = after.repeated ∧
-      (key ≠ display → lookupCopiesMap s.views.copies display = .ok none →
+      (key ≠ display → (∀ cs, lookupCopiesMap s.views.copies display ≠ .ok (some cs)) →
         ∀ raw, lookupDeclInMap s.env.decls display = .ok (some raw) → seen = true) := by
   let restore := { s with views := { s.views with
     copies := after.copies
@@ -19376,8 +19530,7 @@ private theorem register_restores_copy_columns {s : parse.Input}
       refine ⟨false, restore, ?_, rfl, rfl, rfl, ?_⟩
       swap
       · intro _ empty
-        rw [bucketPresent] at empty
-        cases Result.ok_injective empty
+        exact (empty existing bucketPresent).elim
       unfold parse.views.bootstrap.Input.restore_bootstrap_copy
       simp only [different, ↓reduceIte, read, bind_ok, cloned, pushed, wroteCopies, wroteRoute,
         restore, effects.1, effects.2.1, effects.2.2]
@@ -19407,6 +19560,8 @@ private theorem register_restores_copy_columns {s : parse.Input}
         simp only [pushed, wroteCopies, wroteRoute, bind_ok, restore, effects.1, effects.2.1, effects.2.2]
 
 
+set_option maxHeartbeats 1500000 in
+-- Symbolic execution of both bucket construction paths uses the generated map and vector bodies.
 private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm display : U32} {seen : Bool}
     (call : parse.views.bootstrap.Input.restore_bootstrap_copy s nm display seen = .ok out) :
     (∀ d c, BootstrapBucketMember s d c → BootstrapBucketMember out d c) ∧
@@ -19415,7 +19570,9 @@ private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm displa
     (s.views.copies.undo = none → out.views.copies.undo = none) ∧
     QuotientCandidate out display nm ∧
     (∀ d c, QuotientCandidate s d c →
-      (d = display → c = d → seen = true ∨ nm = display) → QuotientCandidate out d c) := by
+      (d = display → c = d → seen = true ∨ nm = display) → QuotientCandidate out d c) ∧
+    (∀ key cs, lookupCopiesMap out.views.copies key = .ok (some cs) →
+      lookupCopiesMap s.views.copies key = .ok (some cs) ∨ key = display) := by
   let insert := fun (bucket : alloc.vec.Vec U32) (outMap : storage.Map U32 (alloc.vec.Vec U32)) =>
     storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
       core.clone.CloneU32 PairU32VecU32.Insts.Leap_kernelStoragePageRecord
@@ -19427,7 +19584,7 @@ private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm displa
       (after : ∀ c ∈ bucket.val,
         BootstrapBucketMember s display c ∨ c = nm ∨ c = display)
       (added : nm ∈ bucket.val)
-      (seeded : lookupCopiesMap s.views.copies display = .ok none →
+      (seeded : (∀ cs, lookupCopiesMap s.views.copies display ≠ .ok (some cs)) →
         seen = true ∨ nm = display → display ∈ bucket.val) :
       (∀ d c, BootstrapBucketMember s d c → BootstrapBucketMember out d c) ∧
       (∀ d c, BootstrapBucketMember out d c →
@@ -19435,7 +19592,9 @@ private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm displa
       (s.views.copies.undo = none → out.views.copies.undo = none) ∧
       QuotientCandidate out display nm ∧
       (∀ d c, QuotientCandidate s d c →
-        (d = display → c = d → seen = true ∨ nm = display) → QuotientCandidate out d c) := by
+        (d = display → c = d → seen = true ∨ nm = display) → QuotientCandidate out d c) ∧
+    (∀ key cs, lookupCopiesMap out.views.copies key = .ok (some cs) →
+      lookupCopiesMap s.views.copies key = .ok (some cs) ∨ key = display) := by
     have read (d : U32) : lookupCopiesMap out.views.copies d =
         if d = display then .ok (some bucket) else lookupCopiesMap s.views.copies d := by
       exact map_get_insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
@@ -19449,7 +19608,7 @@ private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm displa
       · subst d
         exact ⟨bucket, by simp only [read, ↓reduceIte], before xs got c member⟩
       · exact ⟨xs, by rwa [read, ite_eq_right same], member⟩
-    refine ⟨grows, ?_, (fun h => (map_insert_undo_none _ _ _ _ h stored).1), ?_, ?_⟩
+    refine ⟨grows, ?_, (fun h => (map_insert_undo_none _ _ _ _ h stored).1), ?_, ?_, ?_⟩
     · rintro d c ⟨xs, got, member⟩
       by_cases same : d = display
       · subst d
@@ -19465,8 +19624,12 @@ private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm displa
       · by_cases eq : c = display
         · subst c
           exact .inr ⟨bucket, by rw [read, ite_eq_left rfl], seeded none (allowed rfl rfl)⟩
-        · exact .inl ⟨rfl, by rwa [read, ite_eq_right eq]⟩
+        · exact .inl ⟨rfl, fun cs => by rw [read, ite_eq_right eq]; exact none cs⟩
       · exact .inr (grows d c inBucket)
+    · intro key cs got
+      by_cases same : key = display
+      · exact .inr same
+      · exact .inl (by rwa [read, ite_eq_right same] at got)
   have afterPush {state : parse.Input} {old : Option (alloc.vec.Vec U32)} {seed bucket : alloc.vec.Vec U32}
       {extra : List U32} (found : lookupCopiesMap s.views.copies display = .ok old)
       (seedVal : seed.val = (old.map (·.val)).getD [] ++ extra)
@@ -19480,7 +19643,9 @@ private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm displa
       (s.views.copies.undo = none → state.views.copies.undo = none) ∧
       QuotientCandidate state display nm ∧
       (∀ d c, QuotientCandidate s d c →
-        (d = display → c = d → seen = true ∨ nm = display) → QuotientCandidate state d c) := by
+        (d = display → c = d → seen = true ∨ nm = display) → QuotientCandidate state d c) ∧
+      (∀ key cs, lookupCopiesMap state.views.copies key = .ok (some cs) →
+        lookupCopiesMap s.views.copies key = .ok (some cs) ∨ key = display) := by
     have bucketVal := (Layered.Check.vec_push_val pushed).trans (congrArg (· ++ [nm]) seedVal)
     refine inserted wrote ?_ ?_ ?_ ?_
     · intro cs was c here
@@ -19501,7 +19666,10 @@ private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm displa
     · intro empty why
       rw [bucketVal]
       rcases why with wasSeen | rfl
-      · have absent : old = none := Result.ok_injective (found.symm.trans empty)
+      · have absent : old = none := by
+          cases old with
+          | none => rfl
+          | some cs => exact (empty cs found).elim
         exact List.mem_append_left _ (List.mem_append_right _ (seedDisplay absent wasSeen))
       · exact List.mem_append_right _ (List.mem_singleton_self _)
   unfold parse.views.bootstrap.Input.restore_bootstrap_copy at call
@@ -19540,7 +19708,10 @@ private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm displa
     | none =>
       cases Result.ok_injective call
       exact ⟨(fun _ _ h => h), (fun _ _ h => .inl h), id,
-        .inl ⟨not_not.mp distinct, found⟩, (fun _ _ h _ => h)⟩
+        .inl ⟨not_not.mp distinct, fun _ h => by
+          have absent : lookupCopiesMap s.views.copies display = .ok none := found
+          rw [absent] at h; cases Result.ok_injective h⟩,
+        (fun _ _ h _ => h), (fun _ _ h => .inl h)⟩
     | some old =>
       dsimp only at call
       obtain ⟨seed, cloned, call⟩ := bind_eq_ok call
@@ -19557,7 +19728,7 @@ private theorem restoreBootstrapCopyBucketFrame {s out : parse.Input} {nm displa
       · simp only [↓reduceIte] at call
         cases Result.ok_injective call
         refine ⟨(fun _ _ h => h), (fun _ _ h => .inl h), id, .inr ⟨old, found, ?_⟩,
-          (fun _ _ h _ => h)⟩
+          (fun _ _ h _ => h), (fun _ _ h => .inl h)⟩
         have clone := vec_clone_ok (inst := core.clone.CloneU32) (fun _ => rfl) old
         cases Result.ok_injective (clone.symm.trans cloned)
         rw [Leap.Refinement.Levels.slice_contains_u32_spec] at has
@@ -19570,12 +19741,15 @@ private theorem register_quotient_candidates {s out : parse.Input}
     (call : s.views.register key display s.env = .ok (changed, after))
     (columns : out.views.copies = after.copies) :
     QuotientCandidate out display key ∧
-      ∀ d c raw, QuotientCandidate s d c →
-        lookupDeclInMap s.env.decls c = .ok (some raw) → QuotientCandidate out d c := by
+      (∀ d c raw, QuotientCandidate s d c →
+        lookupDeclInMap s.env.decls c = .ok (some raw) → QuotientCandidate out d c) ∧
+      (∀ d cs, lookupCopiesMap out.views.copies d = .ok (some cs) →
+        lookupCopiesMap s.views.copies d = .ok (some cs) ∨ d = display) := by
   obtain ⟨seen, restored, restores, buckets, _, _, seeded⟩ := register_restores_copy_columns active call
-  obtain ⟨growth, _, _, added, kept⟩ := restoreBootstrapCopyBucketFrame restores
+  obtain ⟨growth, _, _, added, kept, bucketKey⟩ := restoreBootstrapCopyBucketFrame restores
   have copies : out.views.copies = restored.views.copies := columns.trans buckets.symm
-  refine ⟨by simpa only [QuotientCandidate, BootstrapBucketMember, copies] using added, ?_⟩
+  refine ⟨by simpa only [QuotientCandidate, BootstrapBucketMember, copies] using added, ?_,
+    fun d cs read => bucketKey d cs (by rwa [copies] at read)⟩
   intro d c raw candidate installed
   rw [QuotientCandidate, BootstrapBucketMember, copies]
   change QuotientCandidate restored d c
@@ -19792,7 +19966,6 @@ private theorem register_preserves_rep_views {s before out : parse.Input}
         (g.rows key).isSome ∧ s.views.visible key = .ok true)
     (single : entry.rows = [r]) (wire : entry.wireRows = [r]) (owned : entry.owner = some v.module)
     (screen : parse.views.Input.screen_copy_name s d.name = .ok (.Ok ()))
-    (hrootDecl : s.root = true → declaration.Input.root_declaration s names true = .ok (.Ok ()))
     (namesEq : names.val = [d.name]) (noTypes : types.val = [])
     (decls : mapLen before.env.decls = .ok nd) (declCount : nd.val = k.effectiveRows.length + 1)
     (call : parse.views.Input.register_installed before names types = .ok out) :
@@ -19820,7 +19993,7 @@ private theorem register_preserves_rep_views {s before out : parse.Input}
     exact ArenasExtend.refl s
   obtain ⟨cur, _, current, _⟩ := prior.views.viewMatch.2.2.1 v view
   have active : before.views.current = some cur := views.symm ▸ current
-  obtain ⟨buckets, newFixed, routing⟩ :=
+  obtain ⟨_, newFixed, routing⟩ :=
     registered_display_routing prior views keys outViews outNames grow visible active denotes.name fresh
       screen selected wrote
   have eqLocal (disp : U32) (shown : DenotesName s disp `Eq) :
@@ -19852,9 +20025,18 @@ private theorem register_preserves_rep_views {s before out : parse.Input}
           have his := prior.views.copyOfInstalled d.name display hco
           rw [fresh] at his; cases his
         · rw [views] at hmi'; exact hmi'
-  have eqPres := eq_route_preserved_by_registration prior.views.localFlatNone (by
-    change written.«local».flat = none; sorry) eqLocal
-  have candidate := (register_quotient_candidates active wrote (congrArg (·.copies) outViews)).1
+  have postFlat : out.views.«local».flat = none := by
+    rw [congrArg (·.«local») outViews, (register_local_lookup active wrote).1, views]
+    exact prior.views.localFlatNone
+  have postCurrent : out.views.current = s.views.current := by
+    rw [congrArg (·.current) outViews, (register_active_owner_insert active wrote).1, current]
+  have eqPres : EqRoutePreserved s out g.rows :=
+    eq_route_preserved_by_registration prior.views.localFlatNone postFlat eqLocal
+  obtain ⟨candidate, oldCandidate, bucketKey⟩ := register_quotient_candidates active wrote (congrArg (·.copies) outViews)
+  have oldCandidate' (disp key : U32) (raw : env.Decl) (found : g.rows key = some raw)
+      (candidate : QuotientCandidate s disp key) : QuotientCandidate out disp key := by
+    exact oldCandidate disp key raw (by simpa only [QuotientCandidate, BootstrapBucketMember, views] using candidate)
+      (declsKeep key raw (by rw [prior.packed.envRows.map, found]))
   have postViews := append_active_views prior inv view views selected wrote outViews visible outRoot outRootView
     outTerms outNames outNameMap outDeclsKeep
     grow back fresh (denotes.mono grow) (memberDisplay display selected) candidate noRecursor ordinary modelFresh
@@ -19863,14 +20045,14 @@ private theorem register_preserves_rep_views {s before out : parse.Input}
     (fun fam eqName hkind hr => by
       obtain ⟨disp, key, hdisp, hkey, hvc, hrow, hvis⟩ := freshTether fam eqName hkind (outRoot.symm.trans hr)
       refine ⟨disp, key, hdisp.mono grow, hkey.mono grow, ?_, ?_, (visible key).trans hvis⟩
-      · exact eqPres (by simp [prior.views.viewMatch.2.2.1 v view |>.2.2.1])
-          (by rw [congrArg (·.current) outViews]; sorry) disp key hdisp hvc hrow hvis
+      · exact eqPres (by simp [current]) postCurrent disp key hdisp hvc hrow hvis
       · by_cases hk : key = d.name
         · subst hk; simp [Function.update_self]
         · simpa only [Function.update_of_ne hk] using hrow)
     single wire owned namesEq noTypes decls
-    declCount call (fun disp cs h read mem => buckets disp h ⟨cs, read, mem⟩) newFixed eqMinted routing
-  exact ⟨postViews, eq_route_preserved_by_registration prior.views.localFlatNone postViews.localFlatNone eqLocal⟩
+    declCount call oldCandidate' eqPres (fun d cs read => (bucketKey d cs read).imp
+      (fun h => by simpa only [views] using h) id) newFixed eqMinted routing
+  exact ⟨postViews, eqPres⟩
 
 private theorem register_keeps_mark_views {s : parse.Input} {k : Model.KM} {g : RepGhost}
     {ctr : Nat} {ev : env.Environment} {written : parse.views.ModuleViews} {blocksOut : alloc.vec.Vec (alloc.vec.Vec U32)} {key display ord : U32}
@@ -20204,13 +20386,13 @@ private theorem flagged_install_success {s s' : parse.Input}
     (∀ v, val = some v → parse.Input.check_closed s d.name v = .ok (.Ok ())) ∧
     RootOK s d.name d.ty ∧
     (∀ v, val = some v → RootOK s d.name v) ∧
-    ∃ checked out, SPOnly checked s ∧ LiteralAdmission checked ∧
+    ∃ checked out, SPOnly checked s ∧ RepStep s checked ∧
       (∃ ctx, builtins.validate checked.t checked.env ctx row = .ok (.Ok (), checked.t)) ∧
       parse.Input.insert_decl checked row = .ok (.Ok (), out) ∧
       s' = { out with count := s'.count } := by
   dsimp only
-  let Good (x : parse.Input) := SPOnly x s ∧ LiteralAdmission x
-  have here : Good s := ⟨SPOnly.refl _, literals⟩
+  let Good (x : parse.Input) := SPOnly x s ∧ RepStep s x
+  have here : Good s := ⟨SPOnly.refl _, RepStep.refl _⟩
   have walk {a b : parse.Input} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
       {rejects : Bool} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
       (call : parse.Input.check_uninterpreted_expr a e params scope rejects = .ok (r, b)) :
@@ -20218,8 +20400,7 @@ private theorem flagged_install_success {s s' : parse.Input}
     intro prior
     obtain ⟨_, aShape⟩ := prior.1
     have step := check_uninterpreted_expr_repStep (show NameTablesOK a.env by rwa [aShape]) call
-    exact ⟨(check_uninterpreted_expr_sp call).trans prior.1,
-      step.lit (by rwa [aShape]) prior.2⟩
+    exact ⟨(check_uninterpreted_expr_sp call).trans prior.1, prior.2.trans step⟩
   have uninterpRoot {a b : parse.Input} {e : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
       {rejects : Bool} (prior : Good a)
       (scopeNames : ∀ p ∈ scope.val, p.1 = d.name)
@@ -20229,7 +20410,7 @@ private theorem flagged_install_success {s s' : parse.Input}
     have terms : a.t = s.t := congrArg (·.t) shape
     have env : a.env = s.env := congrArg (·.env) shape
     have views : a.views = s.views := congrArg (·.views) shape
-    obtain ⟨_, _, reaches, literal⟩ := uninterp_ok (env.symm ▸ names) (terms.symm ▸ store) prior.2.cached call
+    obtain ⟨_, _, reaches, literal⟩ := uninterp_ok (env.symm ▸ names) (terms.symm ▸ store) (prior.2.lit mode literals).cached call
     refine ⟨fun n reach => ?_, fun nm appears => env ▸ literal nm (terms.symm ▸ appears)⟩
     rcases reaches n (terms.symm ▸ reach) with declared | ⟨p, mem, named⟩
     · exact .inl ((declared_congr (inp := s) (inp' := a) views env).mp declared)
@@ -20483,7 +20664,7 @@ theorem checked_single_install_frame {s checked inserted out : parse.Input}
     (ready : entry.toEntry.checked = true)
     (newId : DeclIdentityOK s (k.toK.entries ++ [entry.toEntry])
       (Function.update (fun _ => none) d.name (some d)))
-    (scope : SPOnly checked s) (lit : LiteralAdmission checked)
+    (scope : SPOnly checked s) (checkedRepStep : RepStep s checked)
     (put : parse.Input.insert_decl checked d = .ok (.Ok (), inserted))
     (outShape : out = { inserted with count := out.count }) :
     let k' : Model.KM := { k with entries := k.entries ++ [entry] }
@@ -20541,7 +20722,6 @@ theorem checked_single_install_frame {s checked inserted out : parse.Input}
   have fields : RepFieldsEq s checked := by
     rw [checkedShape]
     constructor <;> rfl
-  have checkedRepStep : RepStep s checked := ⟨fields, fun _ _ => lit⟩
   have counted : RepFieldsEq inserted out := outShape.symm ▸ RepFieldsEq.of_count out.count
   have insertGrow : ArenasExtend checked inserted := by
     have checkedBack : ArenasExtend checked s := by rw [checkedShape]; exact ArenasExtend.refl s
@@ -20604,7 +20784,7 @@ theorem register_checked_single {s checked inserted before out : parse.Input}
     (put : parse.Input.insert_decl checked d = .ok (.Ok (), inserted))
     (counted : before = { inserted with count := before.count })
     (screen : parse.views.Input.screen_copy_name s d.name = .ok (.Ok ()))
-    (hrootDecl : s.root = true → declaration.Input.root_declaration s names true = .ok (.Ok ()))
+    (hrootUnprotected : s.root = true → synthetic.is_protected s.env d.name = .ok false)
     (freshTether : ∀ fam eqName, row.kind = .quotient .type fam eqName → s.root = true →
       ∃ disp key, DenotesName s disp `Eq ∧ DenotesName s key eqName ∧
         parse.views.Input.visible_constant s disp = .ok key ∧
@@ -20660,13 +20840,13 @@ theorem register_checked_single {s checked inserted before out : parse.Input}
     intro hr nm hden hmem
     rcases List.mem_cons.mp hmem with rfl | hfix
     · exact modelFresh.1 (denoted.name.functional hden)
-    · have hfalse := root_declaration_singleton_unprotected namesEq (hrootDecl hr)
+    · have hfalse := hrootUnprotected hr
       have htrue := fixedSupport_protected rep.packed.keys.keys.tables hden hfix
       cases Result.ok_injective (hfalse.symm.trans htrue)
   obtain ⟨views, eqRoute⟩ :=
     register_preserves_rep_views (entry := entry) (r := row) rep inv view viewsBefore keysBefore namesBefore
       nameMapBefore declsKeepBefore termBefore rootBefore rootViewBefore caches.cached fresh
-      denoted memberDisplay noRecursor rowMask modelFresh hrootNotFixed freshTether single wire owner screen hrootDecl namesEq noTypes decls
+      denoted memberDisplay noRecursor rowMask modelFresh hrootNotFixed freshTether single wire owner screen namesEq noTypes decls
       (count.trans (congrArg (· + 1) nVal)) register
   obtain ⟨display, written, changed, _, wrote, published, shape, cached, visible, newer, ctx⟩ :=
     register_successful_singleton_frame rep inv view viewsBefore keysBefore caches.cached fresh denoted.name
@@ -20910,6 +21090,20 @@ private theorem RegisterScreenedRows.input {s before after : parse.Input} {keys 
   | nil => rfl
   | cons _ _ _ _ _ ih => rw [ih]
 
+private theorem RegisterScreenedRows.keepsCandidate {s before after : parse.Input}
+    {keys : List U32} {ord disp key : U32} {raw : env.Decl}
+    (trace : RegisterScreenedRows s keys before after)
+    (active : before.views.current = some ord)
+    (candidate : QuotientCandidate before disp key)
+    (installed : lookupDeclInMap before.env.decls key = .ok (some raw)) :
+    QuotientCandidate after disp key := by
+  induction trace with
+  | nil => exact candidate
+  | @cons next disp' rest before after changed written _ _ _ write _ ih =>
+    have step := (register_quotient_candidates (out := { before with views := written })
+      active write rfl).2.1 disp key raw candidate installed
+    exact ih (register_active_owner_insert active write).1 step installed
+
 private theorem register_screened_block_trace {s before after : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {keys : List U32} {ord : U32}
     (rep : RepM s k g ctr)
@@ -21023,6 +21217,10 @@ private structure ScreenedRouteFrame (s : parse.Input) (views : parse.views.Modu
       ((h = d ∧ (d ∈ keys ∨ ∃ c ∈ keys, lookupModU32 views.copy_of c = .ok (some d))) ∨
         (h ∈ keys ∧ lookupModU32 views.copy_of h = .ok (some d)))
 
+  bucketKey : ∀ d cs, lookupCopiesMap views.copies d = .ok (some cs) →
+    (∃ old, lookupCopiesMap s.views.copies d = .ok (some old)) ∨
+      d ∈ keys ∨ ∃ h ∈ keys, lookupModU32 views.copy_of h = .ok (some d)
+
 private theorem screened_block_routes {s before after : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {ord : U32} {keys : List U32}
     (prior : RepM s k g ctr)
@@ -21071,11 +21269,11 @@ private theorem screened_block_routes {s before after : parse.Input}
       have stays (h : U32) (mem : h ∈ done) : h ∈ done ++ [key] := List.mem_append_left _ mem
       have keyMem : key ∈ done ++ [key] := List.mem_append_right _ (List.mem_singleton_self _)
       obtain ⟨_, restored, call, copyBuckets, _, _, _⟩ := register_restores_copy_columns active write
-      obtain ⟨grows, new, _⟩ := restoreBootstrapCopyBucketFrame call
+      obtain ⟨grows, new, _, _, _, keyRead⟩ := restoreBootstrapCopyBucketFrame call
       rw [advance]
       apply ih nextActive (advance ▸ unique) (advance ▸ fresh)
       change ScreenedRouteFrame s written (done ++ [key])
-      refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
       · intro h outside
         have ne : h ≠ key := fun eq => outside (eq ▸ keyMem)
         rw [copied, ite_eq_right (fun test => ne test.1)]
@@ -21146,11 +21344,21 @@ private theorem screened_block_routes {s before after : parse.Input}
           · rcases wrote with rfl | rfl
             · exact .inr (.inr ⟨keyMem, atKey ne⟩)
             · exact .inr (.inl ⟨rfl, .inr ⟨key, keyMem, atKey ne⟩⟩)
+      · intro d cs found
+        rcases keyRead d cs (copyBuckets.symm ▸ found) with earlier | keyEq
+        · rcases old.bucketKey d cs earlier with present | direct | ⟨h, mem, copy⟩
+          · exact .inl present
+          · exact .inr (.inl (stays d direct))
+          · exact .inr (.inr ⟨h, stays h mem, keepCopy h d copy⟩)
+        · subst d
+          by_cases same : key = dst
+          · exact .inr (.inl (same ▸ keyMem))
+          · exact .inr (.inr ⟨key, keyMem, atKey same⟩)
   have initial : ScreenedRouteFrame s before.views ([] : List U32) := by
     rw [views]
     refine ⟨fun _ _ => rfl, fun _ _ h => .inl h, ?_, fun _ _ => rfl,
       fun _ _ h => .inl h, fun _ _ cs read mem => ⟨cs, read, mem⟩,
-      fun _ _ cs read mem => .inl ⟨cs, read, mem⟩⟩
+      fun _ _ cs read mem => .inl ⟨cs, read, mem⟩, fun _ cs read => .inl ⟨cs, read⟩⟩
     intro h impossible
     cases impossible
   exact loop trace active (by simpa) (by simpa) initial
@@ -21194,7 +21402,11 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
     (fresh : ∀ d ∈ raws, g.rows d.name = none)
     (ordered : List.Forall₂ (DenotesRow out) raws entry.rows)
     (lookup : ∀ h d, rows' h = some d ↔ g.rows h = some d ∨ (d ∈ raws ∧ d.name = h))
-    (noMember : ∀ d ∈ raws, ∀ q fam eq, DenotesKind out d.kind (.quotient q fam eq) → q = .type)
+    (noQuotient : ∀ d ∈ raws, ∀ q fam eq, DenotesKind out d.kind (.quotient q fam eq) → False)
+    (rootNotFixed : out.root = true → ∀ key ∈ names.val, ∀ nm, DenotesName out key nm →
+      nm ∈ Lean.Name.anonymous :: fixedSupportNames → False)
+    (oldCandidate : ∀ disp key raw, g.rows key = some raw →
+      QuotientCandidate s disp key → QuotientCandidate out disp key)
     (noRecursor : ∀ d ∈ raws, ∀ np ni nm nmin rules kf ind, d.kind ≠ .Recursor np ni nm nmin rules kf ind)
     (ordinary : ∀ r ∈ entry.rows, Model.maskRow k.masked r = r)
     (modelFresh : ∀ r ∈ entry.rows, r.name ∉ (Model.allRows k.toK.entries).map Model.Row.name)
@@ -21316,7 +21528,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
   have activeNotArtifact : ¬ (k.artifactOf v.module).isSome := by
     intro found
     obtain ⟨p, mem, named⟩ := Model.KM.artifactOf_isSome_iff.mp found
-    exact (viewOK.2.2.1 p mem (inv.artifactsMono.2 p mem)) named
+    exact (viewOK.2.2.1 p (by simpa [Model.KM.artifactsAt_self] using mem)) named
 
   have outDecls : mapLen out.env.decls = .ok nd := by
     obtain ⟨_, _, _, _, _, _, _, kept, _⟩ := register_installed_blocks call
@@ -21325,6 +21537,35 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
   have owners := append_active_block_owners prior.views view (namesEq ▸ ownerTrace) outViews grow
     (namesEq ▸ distinct) fresh ordered modelFresh lookup owned outDecls declCount
   obtain ⟨owners, ⟨no, ownerLen, bound⟩, support⟩ := owners
+  have eqPres : EqRoutePreserved s out g.rows := by
+    apply eq_route_preserved_by_registration prior.views.localFlatNone localFlat
+    intro disp den
+    rw [localCol]
+    exact routes.eqLocal disp den
+  have keepPresent {key} (h : (g.rows key).isSome) : (rows' key).isSome := by
+    obtain ⟨raw, atRow⟩ := Option.isSome_iff_exists.mp h
+    exact Option.isSome_iff_exists.mpr ⟨raw, keeps key raw atRow⟩
+  have newPresent {key} (mem : key ∈ names.val) : (rows' key).isSome := by
+    obtain ⟨raw, atRow, rfl⟩ := someNew key mem
+    exact Option.isSome_iff_exists.mpr ⟨raw, (lookup _ _).mpr (.inr ⟨atRow, rfl⟩)⟩
+  have copySource {actual disp}
+      (copy : lookupModU32 out.views.copy_of actual = .ok (some disp)) :
+      lookupModU32 s.views.copy_of actual = .ok (some disp) ∨ lookupModU32 s.views.minted actual = .ok (some disp) :=
+    (routes.copyNew actual disp (copyCol ▸ copy)).imp id And.right
+  have oldRoute {disp actual}
+      (route : lookupModU32 out.views.«local» disp = .ok (some actual) ∨
+        lookupModU32 out.views.minted actual = .ok (some disp) ∨
+        lookupModU32 out.views.copy_of actual = .ok (some disp)) (distinct : actual ≠ disp) :
+      lookupModU32 s.views.«local» disp = .ok (some actual) ∨
+        lookupModU32 s.views.minted actual = .ok (some disp) ∨
+        lookupModU32 s.views.copy_of actual = .ok (some disp) := by
+    rcases route with localRoute | mint | copy
+    · rcases routes.localRead disp actual (localCol ▸ localRoute) with old | ⟨_, same | copy⟩
+      · exact .inl old
+      · exact (distinct same).elim
+      · exact (copySource (copyCol.symm ▸ copy)).elim (fun h => .inr (.inr h)) (fun h => .inr (.inl h))
+    · exact .inr (.inl (by rwa [mintedCol] at mint))
+    · exact (copySource copy).elim (fun h => .inr (.inr h)) (fun h => .inr (.inl h))
   change RepViews out k' rows'
   refine {
     rootEq := root.trans prior.views.rootEq
@@ -21336,6 +21577,9 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
     viewMatch := ?_
     displayRouting := ?_
     quotientDisplay := ?_
+    inactiveQuotCopiesNone := ?_
+    eqCopyIsEqName := ?_
+    rootQuotEqTether := ?_
     effectiveForward := ?_
     effectiveBackward := ?_
     maskedExact := ?_
@@ -21372,7 +21616,8 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
     nativesValid := fun idx raw hraw => by
       unfold parse.views.Input.native_module_name at hraw
       rw [native] at hraw
-      exact prior.views.nativesValid idx raw hraw }
+      exact prior.views.nativesValid idx raw hraw
+    fixedSupportLocal := ?_ }
   · intro idx
     obtain ⟨o, lookup, presence, relation⟩ := prior.views.artifactsMatch idx
     refine ⟨o, artifacts.symm ▸ lookup, presence, ?_⟩
@@ -21435,14 +21680,74 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
       · exact ⟨newBound h mem, .inr (copyCol.symm ▸ copy)⟩
   · intro h raw model q fam eq atRow meaning quotient neither
     rcases fromOld atRow with ⟨freshRow, atKey⟩ | old
-    · have h := meaning.kind
-      rw [quotient] at h
-      exact (neither (noMember raw freshRow _ _ _ h)).elim
-    · obtain direct | ⟨disp, cs, shown, got, member⟩ :=
-        prior.views.quotientDisplay h raw model q fam eq old (meaning.mono back) quotient neither
-      · exact .inl (direct.mono grow)
-      · obtain ⟨after, read, mem⟩ := routes.bucketKeep disp h cs got member
-        exact .inr ⟨disp, after, shown.mono grow, copiesCol.symm ▸ read, mem⟩
+    · exact (noQuotient raw freshRow q fam eq (quotient ▸ meaning.kind)).elim
+    · have keptCandidate (disp : U32) (shown : DenotesName s disp (Model.quotName q))
+          (beforeCandidate : QuotientCandidate s disp h) :
+          (DenotesName out h (Model.quotName q) ∧ ∀ cs, lookupCopiesMap out.views.copies h ≠ .ok (some cs)) ∨
+            ∃ disp cs, DenotesName out disp (Model.quotName q) ∧
+              lookupCopiesMap out.views.copies disp = .ok (some cs) ∧ h ∈ cs.val := by
+        rcases oldCandidate disp h raw old beforeCandidate with ⟨rfl, empty⟩ | ⟨cs, read, member⟩
+        · exact .inl ⟨shown.mono grow, empty⟩
+        · exact .inr ⟨disp, cs, shown.mono grow, read, member⟩
+      rcases prior.views.quotientDisplay h raw model q fam eq old (meaning.mono back) quotient neither with
+        ⟨shown, empty⟩ | ⟨disp, cs, shown, got, member⟩
+      · exact keptCandidate h shown (.inl ⟨rfl, empty⟩)
+      · exact keptCandidate disp shown (.inr ⟨cs, got, member⟩)
+  · constructor
+    · intro key cs found
+      rcases routes.bucketKey key cs (copiesCol ▸ found) with ⟨old, read⟩ | direct | ⟨actual, mem, copy⟩
+      · obtain ⟨bound, dn, denoted, support⟩ := prior.views.inactiveQuotCopiesNone.1 key old read
+        exact ⟨nameArenas.symm ▸ bound, dn, denoted.mono grow, fun hr qk other same =>
+          (support (root.symm.trans hr) qk other same).imp keepPresent
+            (ownerOf_append_ne_none (new := [entry]) rfl)⟩
+      · obtain ⟨raw, mem, rfl⟩ := someNew key direct
+        obtain ⟨model, _, denoted⟩ := Model.forall₂_mem_left ordered mem
+        exact ⟨newBound raw.name direct, model.name, denoted.name, fun _ _ _ _ => .inl (newPresent direct)⟩
+      · have outCopy := copyCol.symm ▸ copy
+        obtain ⟨_, bound, _, dn, _, denoted, _⟩ := copyRouting actual key outCopy
+        refine ⟨nameArenas.symm ▸ bound, dn, denoted.mono grow, ?_⟩
+        intro hr qk _ named
+        have src := copySource outCopy
+        have other := src.elim (prior.views.copyRoutesDistinct.1 actual key)
+          (prior.views.copyRoutesDistinct.2 actual key)
+        obtain present | ⟨_, owned⟩ := prior.views.inactiveQuotCopiesNone.2
+          (root.symm.trans hr) key actual qk (src.elim (fun h => .inr (.inr h)) (fun h => .inr (.inl h)))
+          other (named ▸ denoted)
+        · exact .inl (keepPresent present)
+        · exact .inr (ownerOf_append_ne_none (new := [entry]) rfl owned)
+    · intro hr disp actual qk route distinct den
+      exact (prior.views.inactiveQuotCopiesNone.2 (root.symm.trans hr) disp actual qk
+        (oldRoute route distinct) distinct (den.mono back)).imp keepPresent
+        (fun ⟨other, owned⟩ => ⟨other, ownerOf_append_ne_none (new := [entry]) rfl owned⟩)
+  · intro actual disp nm route den actualDen
+    by_cases same : actual = disp
+    · subst actual
+      exact .inl (actualDen.functional den)
+    · have source := oldRoute (disp := disp) (actual := actual) (by
+        rcases route with co | mi | lo
+        · exact .inr (.inr co)
+        · exact .inr (.inl mi)
+        · exact .inl lo) same
+      apply prior.views.eqCopyIsEqName actual disp nm _ (den.mono back) (actualDen.mono back)
+      rcases source with lo | mi | co
+      · exact .inr (.inr lo)
+      · exact .inr (.inl mi)
+      · exact .inl co
+  · intro hr fam eqName ⟨model, mem, named, kind⟩ owner
+    simp only [k', Model.KM.toK, List.map_append, List.map_cons, List.map_nil, Model.logical,
+      List.flatMap_append, List.filter_append, List.mem_append] at mem
+    rcases mem with old | new
+    · have present : fam ∈ (Model.allRows k.toK.entries).map Model.Row.name :=
+        List.mem_map.mpr ⟨model, (List.mem_filter.mp old).1, named⟩
+      rw [Model.KM.ownerOf_append_of_mem (new := [entry]) rfl present] at owner
+      obtain ⟨disp, key, shown, actual, route, installed, seen⟩ :=
+        prior.views.rootQuotEqTether (root.symm.trans hr) fam eqName ⟨model, old, named, kind⟩ owner
+      exact ⟨disp, key, shown.mono grow, actual.mono grow,
+        eqPres (by simp [current]) current' disp key shown route installed seen,
+        keepPresent installed, (visible key).trans seen⟩
+    · have member : model ∈ entry.rows := by simpa using (List.mem_filter.mp new).1
+      obtain ⟨raw, atRaw, denoted⟩ := Model.forall₂_mem_right ordered member
+      exact (noQuotient raw atRaw .type fam eqName (kind ▸ denoted.kind)).elim
   · intro row member
     rw [effective] at member
     rcases List.mem_append.mp member with earlier | appended
@@ -21573,6 +21878,39 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
       exact (routes.copyNew c disp route).elim (prior.views.copyRoutesDistinct.1 c disp)
         (fun src => prior.views.copyRoutesDistinct.2 c disp src.2)
     · simpa only [mintedCol] using prior.views.copyRoutesDistinct.2
+  · intro disp actual nm route distinct den hmem
+    have oldCopy (copy : lookupModU32 out.views.copy_of actual = .ok (some disp))
+        (seen : out.views.current = none ∨ out.views.visible actual = .ok true) :
+        lookupModU32 s.views.minted actual = .ok (some disp) ∨
+          (lookupModU32 s.views.copy_of actual = .ok (some disp) ∧
+            (s.views.current = none ∨ s.views.visible actual = .ok true)) := by
+      exact (copySource copy).elim
+        (fun read => .inr ⟨read, seen.imp (current'.symm.trans) ((visible actual).symm.trans)⟩) .inl
+    have source : lookupModU32 s.views.«local» disp = .ok (some actual) ∨
+        lookupModU32 s.views.minted actual = .ok (some disp) ∨
+        (lookupModU32 s.views.copy_of actual = .ok (some disp) ∧
+          (s.views.current = none ∨ s.views.visible actual = .ok true)) := by
+      rcases route with localRoute | mint | ⟨copy, seen⟩
+      · rcases routes.localRead disp actual (localCol ▸ localRoute) with old | ⟨mem, same | copy⟩
+        · exact .inl old
+        · exact (distinct same).elim
+        · exact .inr (oldCopy (copyCol.symm ▸ copy) (.inr (newVisible actual mem)))
+      · exact .inr (.inl (by rwa [mintedCol] at mint))
+      · exact .inr (oldCopy copy seen)
+    obtain ⟨active, rootDenied, member⟩ :=
+      prior.views.fixedSupportLocal disp actual nm source distinct (den.mono back) hmem
+    refine ⟨current'.symm ▸ active, ?_, ?_⟩
+    · rintro hr ⟨present, seen⟩
+      obtain ⟨raw, atRow⟩ := Option.isSome_iff_exists.mp present
+      rcases fromOld atRow with ⟨mem, atKey⟩ | old
+      · exact rootNotFixed hr disp (namesEq.symm ▸ List.mem_map.mpr ⟨raw, mem, atKey⟩) nm den hmem
+      · exact rootDenied (root.symm.trans hr)
+          ⟨Option.isSome_iff_exists.mpr ⟨raw, old⟩, (visible disp).symm.trans seen⟩
+    · intro hr
+      obtain ⟨notAnon, old⟩ := member (root.symm.trans hr)
+      refine ⟨notAnon, old.imp (fun ⟨present, seen⟩ => ⟨keepPresent present, (visible disp).trans seen⟩) ?_⟩
+      rintro ⟨par, suf, hPar, nameEq, nonempty, named, present, seen⟩
+      exact ⟨par, suf, hPar, nameEq, nonempty, named.mono grow, keepPresent present, (visible hPar).trans seen⟩
 
 private theorem register_loop_keeps_local_of_unchanged
     (installed : alloc.vec.Vec U32) (ord : U32) :
@@ -21816,14 +22154,15 @@ theorem register_checked_block {s before out : parse.Input}
     (fresh : ∀ d ∈ raws, g.rows d.name = none)
     (ordered : List.Forall₂ (DenotesRow s) raws entry.rows)
     (lookup : ∀ h d, rows' h = some d ↔ g.rows h = some d ∨ (d ∈ raws ∧ d.name = h))
-    (noMember : ∀ d ∈ raws, ∀ input q fam eq, DenotesKind input d.kind (.quotient q fam eq) → q = .type)
+    (noQuotient : ∀ d ∈ raws, ∀ input q fam eq, DenotesKind input d.kind (.quotient q fam eq) → False)
     (noRecursor : ∀ d ∈ raws, ∀ np ni nm nmin rules kf ind, d.kind ≠ .Recursor np ni nm nmin rules kf ind)
     (ordinary : ∀ row ∈ entry.rows, Model.maskRow k.masked row = row)
-    (modelFresh : ∀ r ∈ entry.rows, r.name ∉ (Model.allRows k.toK.entries).map Model.Row.name)
+    (modelFresh : ∀ r ∈ entry.rows, Model.FreshName k.toK.entries r.name)
     (wire : entry.wireRows = entry.rows) (owner : entry.owner = some v.module)
     (namesEq : names.val = raws.map env.Decl.name) (noTypes : types.val = [])
     (distinct : names.val.Nodup)
     (screen : ∀ key ∈ names.val, parse.views.Input.screen_copy_name s key = .ok (.Ok ()))
+    (hrootDecl : s.root = true → declaration.Input.root_declaration s names true = .ok (.Ok ()))
     (decls : mapLen before.env.decls = .ok nd) (declCount : nd.val = k.effectiveRows.length + entry.rows.length)
     (register : parse.views.Input.register_installed before names types = .ok out)
     (frame :
@@ -21885,10 +22224,27 @@ theorem register_checked_block {s before out : parse.Input}
     rw [rep.packed.envRows.map] at found
     have old := Result.ok_injective found
     rw [envOut, packed.envRows.map, (lookup h d).mpr (.inl old)]
+  have oldCandidate (disp key : U32) (raw : env.Decl) (found : g.rows key = some raw)
+      (was : QuotientCandidate s disp key) : QuotientCandidate out disp key := by
+    have installed : lookupDeclInMap before.env.decls key = .ok (some raw) := by
+      rw [packed.envRows.map, (lookup key raw).mpr (.inl found)]
+    have kept := (traced _ trace).keepsCandidate beforeActive
+      (by simpa only [QuotientCandidate, BootstrapBucketMember, sameViews] using was) installed
+    simpa only [QuotientCandidate, BootstrapBucketMember, congrArg (·.copies) published] using kept
+  have rootNotFixed (hr : out.root = true) (key : U32) (mem : key ∈ names.val) (nm : Model.Name)
+      (den : DenotesName out key nm) (fixed : nm ∈ Lean.Name.anonymous :: fixedSupportNames) : False := by
+    rcases List.mem_cons.mp fixed with rfl | support
+    · obtain ⟨raw, rawMem, rfl⟩ := rawMember key mem
+      obtain ⟨row, rowMem, meaning⟩ := Model.forall₂_mem_left ordered rawMem
+      exact (modelFresh row rowMem).1 (meaning.name.functional (den.mono back))
+    · have protect := fixedSupport_protected rep.packed.keys.keys.tables (den.mono back) support
+      have checked := root_declaration_unprotected (hrootDecl (rootOut.symm.trans hr)) key mem
+      cases Result.ok_injective (checked.symm.trans protect)
   have views := append_active_block_views rep inv view sameViews originalOwners published route visible
     rootOut rootViewOut (termsOut.trans sameTerms) nameOut mapOut declsKept growth back fresh
-    (ordered.imp (fun _ _ den => den.mono growth)) lookup (fun d mem => noMember d mem out)
-    noRecursor ordinary modelFresh wire owner namesEq noTypes distinct decls declCount register
+    (ordered.imp (fun _ _ den => den.mono growth)) lookup (fun d mem => noQuotient d mem out) rootNotFixed oldCandidate
+    noRecursor ordinary (fun r mem => (modelFresh r mem).2.1) wire owner namesEq noTypes
+    distinct decls declCount register
   have eqRoute : EqRoutePreserved s out g.rows := by
     apply eq_route_preserved_by_registration rep.views.localFlatNone views.localFlatNone
     intro d den
@@ -21931,7 +22287,8 @@ theorem register_checked_block {s before out : parse.Input}
     change out.fingerprints = before.fingerprints at same
     rw [same] at fingerprints
     rw [shape]
-    exact registration_keeps_caches caches (fun h => (visible h).trans (by rw [sameViews])) newer ctx
+    exact registration_keeps_caches caches (shape ▸ views) packed.keys.keys packed.envRows
+      (fun h => (visible h).trans (by rw [sameViews])) newer ctx
       (shape ▸ cached) (shape ▸ fingerprints)
   have marksNonempty : g'.marks ≠ [] := by
     intro empty
@@ -21989,11 +22346,15 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
   let entry : Model.MEntry := ⟨⟨d, [row], true, []⟩, k.view.map (·.module), false⟩
   let k' : Model.KM := { k with entries := k.entries ++ [entry] }
   let g' : RepGhost := { g with rows := Function.update g.rows rawRow.name (some rawRow) }
-  obtain ⟨typeClosed, valueClosed, tyRoot, valRoot, checked, inserted, scope, lit, validated, put, counted⟩ :=
+  obtain ⟨typeClosed, valueClosed, tyRoot, valRoot, checked, inserted, scope, checkedStep, validated, put, counted⟩ :=
     flagged_install_success rep.packed.keys.keys.tables rep.packed.terms.phys.store.terms.store
       rep.caches.constant.1 rep.caches.literals flags identity ordinary opaqueValue install
   have kindPlain : plainKind rawRow.kind := ordinary
   have rowFlags : rawRow.unsafe_ = true ∨ rawRow.«partial» = true := flags
+  have neverSafe : row.safe = false := by
+    unfold Model.Row.safe
+    rw [← rowDen.unsafeEq, ← rowDen.partialEq]
+    rcases rowFlags with h | h <;> simp [h]
   have ⟨_, checkedShape⟩ := scope
   have insertedEnv : s.env.insert rawRow = .ok (.Ok (), inserted.env) := by
     have eq := congrArg (·.env) checkedShape
@@ -22074,11 +22435,11 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
         cases List.mem_singleton.mp found
         exact (rowNotQuot q fam eq shape).elim
       · rintro ⟨r, hr, hsafe, _⟩
-        cases List.mem_singleton.mp hr
-        rcases rowFlags with h | h <;> simp [Model.Row.safe, h] at hsafe
+        rw [List.mem_singleton.mp hr, neverSafe] at hsafe
+        cases hsafe
       · rintro ⟨r, hr, hsafe, _⟩
-        cases List.mem_singleton.mp hr
-        rcases rowFlags with h | h <;> simp [Model.Row.safe, h] at hsafe
+        rw [List.mem_singleton.mp hr, neverSafe] at hsafe
+        cases hsafe
   have newQuot : QuotEqNameM6 k' :=
     append_quot_eq_name quot (entry := entry) (row := row) rfl rowNotQuot
   have wellFormed : PackedDeclOK s rawRow :=
@@ -22092,7 +22453,7 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
   have insertFrame := checked_single_install_frame entry rep (repM_active_route_total rep inv)
     wellFormed rowOK (fun _ => kindPlain)
     (by cases hk : rawRow.kind <;> simp [hk, plainKind, declMeta] at kindPlain ⊢)
-    roots rfl (newIdentity _) scope lit put counted'
+    roots rfl (newIdentity _) scope checkedStep put counted'
   cases view : k.view with
   | none =>
     have idle := rep.views.viewMatch.1.mpr view
@@ -22107,6 +22468,12 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
         (by rw [counted']; exact namesKept) (by rw [counted']; exact keysKept) vacant
         (rowDen.mono growth) (fun _ _ _ kind other => (other (noMember before _ _ _ kind)).elim)
         (entry := entry) rfl (by simp [entry, view])
+        (by
+          cases hr : s.root
+          · rfl
+          · have active := (rootActive hr).1
+            rw [idle] at active
+            cases active)
       obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
       obtain ⟨next, nextRead, nextCount⟩ := env_insert_count rd notDeclared
         (count.symm ▸ effectiveRows_room_at_fresh_key rep inv vacant namesOK.1) insertedEnv
@@ -22146,7 +22513,8 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
     obtain ⟨growth, eqRoute, post⟩ := register_checked_single entry rep inv view rowDen
       (fun _ _ _ _ _ kind other => (other (noMember out _ _ _ kind)).elim) noRecursor noMask rfl
       wire owned scope put counted' (screen_copy_singleton namesEq (by simpa only [screenOK] using screened))
-      (fun hr => flagTrue ▸ (rootActive hr).2) (fun _ _ hk => (rowNotQuot _ _ _ hk).elim)
+      (fun hr => root_declaration_singleton_unprotected namesEq (flagTrue ▸ (rootActive hr).2))
+      (fun _ _ hk => (rowNotQuot _ _ _ hk).elim)
       namesEq typesEq register insertFrame
     exact ⟨k', g', d, denotes, step, growth, newQuot, eqRoute, post⟩
 
