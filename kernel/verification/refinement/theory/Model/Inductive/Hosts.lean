@@ -788,13 +788,68 @@ theorem totalCtorsT_rename (ν : Renaming) (b : BlockDecl) :
       exact ih _
   exact hgo b.types 0
 
+theorem Term.rename_lams (ν : Renaming) (doms : List Term) (body : Term) :
+    (Term.lams doms body).rename ν = Term.lams (doms.map (·.rename ν)) (body.rename ν) := by
+  induction doms with
+  | nil => rfl
+  | cons d ds ih => simp only [Term.lams, List.foldr_cons, List.map_cons, Term.rename] at ih ⊢; rw [ih]
+
+theorem Term.rename_apps (ν : Renaming) (f : Term) (xs : List Term) :
+    (f.apps xs).rename ν = (f.rename ν).apps (xs.map (·.rename ν)) := by
+  induction xs generalizing f with
+  | nil => rfl
+  | cons x xs ih => simp only [Term.apps, List.foldl_cons, List.map_cons] at ih ⊢; rw [ih]; rfl
+
+theorem outerVars_rename (ν : Renaming) (lift total m : Nat) :
+    (outerVars lift total m).map (·.rename ν) = outerVars lift total m := by
+  simp [outerVars, List.map_map, Function.comp_def, Term.rename]
+
+theorem boundVars_rename (ν : Renaming) (l : List Nat) :
+    (l.map Term.bound).map (·.rename ν) = l.map Term.bound := by
+  simp [List.map_map, Function.comp_def, Term.rename]
+
+theorem IHShaped.rename {rs : List Row} {np nm nmin nf : Nat} {t : Term} (ν : Renaming)
+    (h : IHShaped rs np nm nmin nf t) : IHShaped (rs.map (·.rename ν)) np nm nmin nf (t.rename ν) := by
+  obtain ⟨xdoms, target, us, indices, field, htarget, ⟨rules, k, ind, hk⟩, hf, rfl⟩ := h
+  refine ⟨xdoms.map (·.rename ν), target.rename ν, us, indices.map (·.rename ν), field,
+    List.mem_map_of_mem htarget, ⟨rules.map (·.rename ν), k, ν.f ind, ?_⟩, hf, ?_⟩
+  · simp only [Row.rename, hk, Kind.rename, List.length_map]
+  · rw [Term.rename_lams, Term.rename_apps, List.map_append, List.map_append, outerVars_rename,
+      List.length_map]
+    congr 2
+    simp only [List.map_cons, List.map_nil, Term.rename_apps, boundVars_rename,
+      List.map_reverse]
+    rfl
+
+theorem RuleShaped.rename {rs : List Row} {np nm nmin : Nat} {ru : Rule} (ν : Renaming)
+    (h : RuleShaped rs np nm nmin ru) : RuleShaped (rs.map (·.rename ν)) np nm nmin (ru.rename ν) := by
+  obtain ⟨doms, body, hlen, hrhs, minor, fields, ihs, h1, h2, h3, hbody, hihs⟩ := h
+  refine ⟨doms.map (·.rename ν), body.rename ν, by simpa [Rule.rename] using hlen,
+    by simp only [Rule.rename]; rw [hrhs, Term.rename_lams], minor, fields, ihs.map (·.rename ν),
+    h1, h2, h3, ?_, fun ih hih => ?_⟩
+  · rw [hbody, Term.rename_apps, List.map_append, boundVars_rename]; rfl
+  · obtain ⟨ih0, hih0, rfl⟩ := List.mem_map.mp hih
+    exact (hihs ih0 hih0).rename ν
+
+theorem UnsafeRulesShaped.rename {rs : List Row} (ν : Renaming) (h : UnsafeRulesShaped rs) :
+    UnsafeRulesShaped (rs.map (·.rename ν)) := by
+  intro r hr np ni nm nmin rules k ind hk ru hru
+  obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hr
+  cases hk0 : r0.kind with
+  | recursor np0 ni0 nm0 nmin0 rules0 k0 ind0 =>
+    simp only [Row.rename, hk0, Kind.rename, Kind.recursor.injEq] at hk
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hk
+    obtain ⟨ru0, hru0, rfl⟩ := List.mem_map.mp hru
+    exact (h r0 hr0 _ _ _ _ _ _ _ hk0 ru0 hru0).rename ν
+  | _ => simp [Row.rename, hk0, Kind.rename] at hk
+
 /-- Unsafe block layout transports under any recursor-stable renaming (zero predecessor lookups). -/
 theorem blockUnsafeLayout_hosts {b : BlockDecl} {rs : List Row}
     (hu : BlockUnsafeLayout b rs) (ν : Renaming) (hrec : RecStable ν rs) :
     BlockUnsafeLayout (b.rename ν) (rs.map (·.rename ν)) := by
   obtain ⟨ps, nst, rec, refl, res, idxLs, hne, hndPs, hidxLen, hall, hndRs, hflags, hlen,
-    hform, hctor, hprimRec, hauxRec⟩ := hu
-  refine ⟨ps, nst, rec, refl, res, idxLs, ?_, hndPs, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    hform, hctor, hprimRec, hauxRec, hshape⟩ := hu
+  refine ⟨ps, nst, rec, refl, res, idxLs, ?_, hndPs, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hshape.rename ν⟩
   · simp [BlockDecl.rename, hne]
   · simp [BlockDecl.rename, hidxLen]
   · intro i hi
