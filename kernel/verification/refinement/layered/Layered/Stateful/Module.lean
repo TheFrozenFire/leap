@@ -53,7 +53,7 @@ in `Kernel.Funs`:
    `MappedArtifactRows` to `KM`, with step-level `EqRoutePreserved`), `MarkOKM` / `RepMarksM`,
    `RepM` / `RepMFailed`, `IsEqName` / `QuotEqName` / `QuotEqNameM6`, and structural `RepFrozen`.
 3. Named simulation lemmas (§5.2):
-   - **V (Views & naming):** `new_root_sim`, `name_native_module_sim`, `add_module_sim`,
+   - **V (Views & naming):** `new_sim`, `new_root_sim`, `name_native_module_sim`, `add_module_sim`,
      `select_partial_axioms_sim`, `restore_partial_definitions_sim`, `select_all_sim`,
      `enter_module_view_sim`, `enter_root_view_sim`, `view_declaration_name_sim`,
      `replay_declaration_name_sim`, `check_quotient_member_sim`,
@@ -1546,9 +1546,9 @@ theorem inputNewMemoTailClear {threads : NonZeroUsize} {init : parse.Input}
   · exact fun j _ => closed.2 j
   · exact closed.tail
 
-theorem repPacked_new {threads : NonZeroUsize} {init : parse.Input}
+theorem repPacked_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Input}
     (hnew : parse.Input.new threads = .ok init) :
-    RepPacked { init with root := true } (fun _ => none) := by
+    RepPacked { init with root := isRoot } (fun _ => none) := by
   obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
     baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
   obtain ⟨keys, shape, compact, notWriting, noDeclsLedger, noNamesLedger, nameLease, keyLease,
@@ -1707,9 +1707,9 @@ theorem mvDefault {mv : parse.views.ModuleViews}
 
 /-! ### 4. `RepViews` at the root input -/
 
-theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
+theorem repViews_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Input}
     (hnew : parse.Input.new threads = .ok init) :
-    RepViews { init with root := true } (Model.KM.init true) (fun _ => none) := by
+    RepViews { init with root := isRoot } (Model.KM.init isRoot) (fun _ => none) := by
   obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
     baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
   have hmv : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views :=
@@ -1744,8 +1744,8 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
     MapEmpty.len hd.modulesEmpty
   have hlenArt : Layered.Session.mapLen init.views.artifacts = .ok 0#usize :=
     MapEmpty.len hd.artifactsEmpty
-  have hno : Model.NoUnowned (Model.KM.init true) := fun e he => by simp [Model.KM.init] at he
-  have hun : parse.views.Input.has_unowned_declarations { init with root := true } = .ok false := by
+  have hno : Model.NoUnowned (Model.KM.init isRoot) := fun e he => by simp [Model.KM.init] at he
+  have hun : parse.views.Input.has_unowned_declarations { init with root := isRoot } = .ok false := by
     unfold parse.views.Input.has_unowned_declarations env.Environment.impl.decls
     simp only [bind_ok, alloc.sync.Arc.deref]
     rw [show storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
@@ -1841,7 +1841,7 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
 
 /-! ### 5. Entry-point physical invariant of a fresh input -/
 
-theorem repMarksModel_init : RepMarksModel (Model.KM.init true).toK ⟨fun _ => none, []⟩ := by
+theorem repMarksModel_init (isRoot : Bool) : RepMarksModel (Model.KM.init isRoot).toK ⟨fun _ => none, []⟩ := by
   refine ⟨rfl, ?_, ?_, ?_, ?_⟩
   · intro c hc
     cases hc
@@ -1851,8 +1851,8 @@ theorem repMarksModel_init : RepMarksModel (Model.KM.init true).toK ⟨fun _ => 
   · intro i hi
     simp at hi
 
-theorem repJobsModel_init {s : parse.Input} (hjobs : s.jobs.val = []) :
-    RepJobsModel s (Model.KM.init true).toK ⟨fun _ => none, []⟩ := by
+theorem repJobsModel_init (isRoot : Bool) {s : parse.Input} (hjobs : s.jobs.val = []) :
+    RepJobsModel s (Model.KM.init isRoot).toK ⟨fun _ => none, []⟩ := by
   refine ⟨?_, ?_⟩
   · rw [hjobs]
     simp [Model.KM.toK, Model.KM.init, deferredIndices]
@@ -1862,9 +1862,9 @@ theorem repJobsModel_init {s : parse.Input} (hjobs : s.jobs.val = []) :
 
 /-! ### 6. `RepMarksM`, `RepCaches`, `RepJobs` and the assembly -/
 
-theorem repMarksM_new {threads : NonZeroUsize} {init : parse.Input}
+theorem repMarksM_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Input}
     (hnew : parse.Input.new threads = .ok init) :
-    RepMarksM { init with root := true } (Model.KM.init true) ⟨fun _ => none, []⟩ 0 := by
+    RepMarksM { init with root := isRoot } (Model.KM.init isRoot) ⟨fun _ => none, []⟩ 0 := by
   obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
     baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
   have hmv : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = .ok init.views :=
@@ -1875,7 +1875,7 @@ theorem repMarksM_new {threads : NonZeroUsize} {init : parse.Input}
     cases hm
   refine ⟨?_, ⟨hnIdx, hlIdx, heIdx⟩, ?_, ?_, ?_, env_new_journaled he, ?_, ?_, ?_, ?_, ?_,
     by simp [ModuleCodec.OwnerJournaled, hd.ownersUndo], hd.repeatedWF, hd.parentsIdentitiesWF,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by simp, by simp, repMarksModel_init, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by simp, by simp, repMarksModel_init isRoot, ?_⟩
   · intro i m hm
     simp at hm
   · rw [noTx]
@@ -1903,9 +1903,9 @@ theorem repMarksM_new {threads : NonZeroUsize} {init : parse.Input}
   · intro i m mk hm _
     simp at hm
 
-theorem repCaches_new {threads : NonZeroUsize} {init : parse.Input}
+theorem repCaches_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Input}
     (hnew : parse.Input.new threads = .ok init) :
-    RepCaches { init with root := true } ⟨fun _ => none, []⟩ := by
+    RepCaches { init with root := isRoot } ⟨fun _ => none, []⟩ := by
   obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
     baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
   obtain ⟨decls, nameMapFlat, internFlat, declsFlat, declsEmpty⟩ := initEnvMaps he
@@ -1927,12 +1927,12 @@ theorem repCaches_new {threads : NonZeroUsize} {init : parse.Input}
     simp at hst
   · exact ⟨literals.1, literals.2⟩
 
-theorem repJobs_new {threads : NonZeroUsize} {init : parse.Input}
+theorem repJobs_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Input}
     (hnew : parse.Input.new threads = .ok init) :
-    RepJobs { init with root := true } (Model.KM.init true).toK ⟨fun _ => none, []⟩ := by
+    RepJobs { init with root := isRoot } (Model.KM.init isRoot).toK ⟨fun _ => none, []⟩ := by
   obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
     baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
-  exact RepJobs.of_empty noJobs (repJobsModel_init (s := { init with root := true }) noJobs)
+  exact RepJobs.of_empty noJobs (repJobsModel_init isRoot (s := { init with root := isRoot }) noJobs)
 end M6DSBatch14
 end NewRootSimProof
 
@@ -1944,6 +1944,25 @@ open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
 open Leap.Refinement.Fixpoint
 attribute [local instance] Classical.propDecidable
+
+/-- `Input::new` establishes `RepM` at `KM.init false` with empty ghost marks
+(supplying the `.session (.newInput _)` arm of `dag_step_local_concurrent`). -/
+theorem new_sim {threads : NonZeroUsize} {s : parse.Input}
+    (hcall : parse.Input.new threads = .ok s) :
+    RepM s (Model.KM.init false) ⟨fun _ => none, []⟩ 0 := by
+  have hroot : s.root = false := (input_new_fresh_facts hcall).2.2.2.2.2.2.1
+  have hs : s = { s with root := false } := by
+    cases s
+    simp only at hroot
+    simp [hroot]
+  rw [hs]
+  obtain ⟨ht, he, notFailed, -⟩ := input_new_rep hcall
+  obtain ⟨hnt, -⟩ := env_new_tables he
+  have shape : PartialShape s.env := (env_new_rep he).2.1
+  have live : EnvOK s.t s.env synthetic.Context.LIVE (fun _ => none) :=
+    initLiveEnv he hnt (initEnvMaps he).1
+  exact ⟨⟨notFailed, rfl⟩, repPacked_new false hcall, shape, live, repViews_new false hcall,
+    repMarksM_new false hcall, repCaches_new false hcall, repJobs_new false hcall⟩
 
 /-- `Input::new_root` establishes `RepM` at `KM.init true` with empty ghost marks. -/
 theorem new_root_sim {threads : NonZeroUsize} {s : parse.Input}
@@ -1959,8 +1978,8 @@ theorem new_root_sim {threads : NonZeroUsize} {s : parse.Input}
   have shape : PartialShape init.env := (env_new_rep he).2.1
   have live : EnvOK init.t init.env synthetic.Context.LIVE (fun _ => none) :=
     initLiveEnv he hnt (initEnvMaps he).1
-  exact ⟨⟨notFailed, rfl⟩, repPacked_new hnew, shape, live, repViews_new hnew, repMarksM_new hnew,
-    repCaches_new hnew, repJobs_new hnew⟩
+  exact ⟨⟨notFailed, rfl⟩, repPacked_new true hnew, shape, live, repViews_new true hnew,
+    repMarksM_new true hnew, repCaches_new true hnew, repJobs_new true hnew⟩
 end
 
 namespace NameNativeModuleProof
