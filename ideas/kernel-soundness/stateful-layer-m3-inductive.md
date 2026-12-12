@@ -13,25 +13,32 @@ State and Lean location: [stateful-layer-plan.md](stateful-layer-plan.md) §4.
 A session inductive declaration is an immediate, poisoning-mutating call (`stateful-layer-plan.md` §3.4). In addition to `Step`, `Rep`, and `RepFailed`, the simulation states `ArenasExtend s s'` so Milestone 5's `Readable` transports every prior handle denotation across the call.
 
 ```lean
-/-- Uniform 3.4 simulation theorem for `Input::declare(Declaration::Inductive block)`. -/
-theorem declare_inductive_sim
+/-- What a run of the public declare's body from `s` to `s'` with result `r` establishes (`L/Stateful/PureSim.lean`). -/
+def DeclareSimPost (s : parse.Input) (k : K) (g : RepGhost) (ctr : Nat) (raw : declaration.Declaration)
+    (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
+  ∃ k' g',
+    g'.marks = g.marks ∧ ArenasExtend s s' ∧
+    (r = .Ok () →
+      ∃ d, DenotesDeclaration s raw d ∧
+        (∀ sig qk, d = .quotient sig qk → sig.name = quotName qk) ∧
+        Step k (.declare d) .ok k' ∧ Rep s' k' g' ctr) ∧
+    (∀ err, r = .Err err →
+      (∃ d, Step k (.declare d) .err k') ∧
+      k' = { k with failed := true } ∧ RepFailed s' k' g' ctr)
+
+/-- Uniform 3.4 simulation theorem for `Input::declare`, on the generated run of its body. -/
+theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
     {s s' : parse.Input} {k : K} {g : RepGhost} {ctr : Nat}
-    {block : declaration.InductiveBlock}
-    {r : core.result.Result Unit error.Error}
-    (hrep : Rep s k g ctr)
-    (hinv : Inv k)
-    (hstd : StandardQuots k.entries)
-    (hrun : declaration.Input.declare s (.Inductive block) = Result.ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (r = .Ok () →
-        ∃ b, DenotesInductiveBlock s block b ∧
-          Step k (.declare (.inductive b.params b.types)) .ok k' ∧ Rep s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ d, Step k (.declare d) .err k') ∧ k' = { k with failed := true } ∧ RepFailed s' k' g' ctr)
+    {raw : declaration.Declaration}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Inv k)
+    (hstdQuot : StandardQuots k.entries)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.declaration.Input.declare s raw) q = .ok (r, s')) :
+    DeclareSimPost s k g ctr raw r s'
 ```
 
-The denotation of the block is a conclusion on acceptance, not a premise: the kernel validates the submitted block, and a refused argument need not denote anything, so a refusal is `Step.declareRefused` at an arbitrary declaration. In Lean this is the inductive case of `declare_sim` (`L/Stateful/Inductive.lean`), which covers all seven kinds of declaration. `declare_sim` is about the source call and is `declare_body_sim` at the device reply of `Arc::get_mut`; `declare_body_sim` is stated for every reply that satisfies `ArcReplyOK`. `StandardQuots k.entries` (`src/LeapRefinement/Statement/ConsistencyBridge.lean`) says that every quotient entry carries its standard name. It holds on a single-process input, where the kernel accepts a quotient only under its primitive name, and the accepting conclusion of `declare_sim` gives it for the new entry.
+The denotation of the block is a conclusion on acceptance, not a premise: the kernel validates the submitted block, and a refused argument need not denote anything, so a refusal is `Step.declareRefused` at an arbitrary declaration. In Lean this is the inductive case of `declare_body_simP` (`L/Stateful/PureSim.lean`), stated over the generated run of the public declare's body, which covers all seven kinds of declaration. Its arms are the runs of `declare_inner`: `declare_axiom_armP`, `declare_definition_armP`, `declare_theorem_armP`, `declare_opaque_armP` (`L/Stateful/DeclareInstallP.lean`), `declare_mutual_armP` (`L/Stateful/DeclareMutualP.lean`), `declare_quotient_armP` (`L/Stateful/DeclareInstallP.lean`, open) and `declare_inductive_armP` (`L/Stateful/InductiveRunP.lean`, open), each concluding `DeclareInnerPost`, which keeps the marks on success. The source `quotient_declare_sim` does not supply the quotient arm as stated: `quotient::declare` reaches `cancelNever` and `cancelPoll`, so on the generated run its accepting half applies only through the false-poll simulation of §1.7, the refusal and cancellation frame is on the run, and its conclusion does not state the marks equality, although its witness keeps the marks by construction (`L/Stateful/Declare.lean:2187-2188, 7559-7564`). `StandardQuots k.entries` (`src/LeapRefinement/Statement/ConsistencyBridge.lean`) says that every quotient entry carries its standard name. It holds on a single-process input, where the kernel accepts a quotient only under its primitive name, and the accepting conclusion of `declare_body_simP` gives it for the new entry.
 
 At `fd7185ea7f`, `struct Input` (`parse.rs:349-411`) has S1, S2, and S3 in place: there is no `pending`, `pending_batch`, `defer_submit`, `dep_graph`, `context_source`, `context_reset`, or `checks` field; `package_verdicts : (Known, FxHashMap<Name, bool>)` replaces `checks` (`:370`); and `rollback` calls `refresh_context(true)` (`parse/transaction.rs:607`) and `clear_checking_stores()` (`:582, 617-620`). Consequently, `RepCaches` replaces `checksShape`/`checksHolder` by `packageHolder : HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2`, `RepCachesFailed` drops `contextShape` (keeping `baseHolder` and the constant-field clause `recording_deps = false ∧ env.written = none`), and `Unleased s` (`stateful-layer-frame.md:106-116`) includes `s.env.saved_decls_undo = 0#usize` (`env.rs:872, 891, 907`).
 
@@ -50,43 +57,40 @@ def IndFailCore (s₀ : parse.Input) (k : K) (g : RepGhost) (ctr : Nat) (s : par
     RepCachesFailed s
 ```
 
-The §1 ↔ §2 interface consists of two theorems for `inductive::add_typed` (`inductive.rs:721-761`), stated under `Rep s k g ctr` (after `identical_redeclaration` returned `Ok(false)`); the accepting one concludes the block's denotation:
+The §1 ↔ §2 interface is one statement over the generated run of `inductive::add_typed` (`inductive.rs:721-761`) on a legal cursor, stated under `Rep s k g ctr` (after `identical_redeclaration` returned `Ok(false)`); the accepting half concludes the block's denotation:
 
 ```lean
-/-- §2 contract on acceptance: `add_typed` installs `rs`, establishes `RowsOf` and host-parametric
-`Checks` at a spelled list `sp ⊆ spelledNames`, and restores every clause of `Rep` on the new state. -/
-theorem add_typed_ok
-    {s s₁ : parse.Input} {k : K} {g : RepGhost} {ctr : Nat}
-    {block : declaration.InductiveBlock}
-    (hrep : Rep s k g ctr) (hinv : Inv k)
-    (hrun : inductive.add_typed s block = Result.ok (.Ok (), s₁)) :
-    ∃ (b : BlockDecl) (sp : List Name) (rs : List Row) (g' : RepGhost),
-      DenotesInductiveBlock s block b ∧
-      sp ⊆ spelledNames ∧
-      RowsOf k.entries (.inductive b.params b.types) rs ∧
-      Checks sp k.entries (.inductive b.params b.types) rs ∧
-      ((b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
-        RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
-      ArenasExtend s s₁ ∧
-      Rep s₁ { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr
-
-/-- §2 contract on refusal: `add_typed` preserves `IndFailCore` without needing `EnvOK`, `StoreInv`,
+/-- §2 contract: on acceptance `add_typed` installs `rs`, establishes `RowsOf` and host-parametric `Checks` at a
+spelled list `sp ⊆ spelledNames`, and restores every clause of `Rep` on the new state at a ghost with the entry's
+marks; on refusal, cancellation included, it preserves `IndFailCore` without needing `EnvOK`, `StoreInv`,
 `DepClosed`, `LiteralAdmission`, or `HolderOK` on `package_verdicts`. -/
-theorem add_typed_err
-    {s s₁ : parse.Input} {k : K} {g : RepGhost} {ctr : Nat}
-    {block : declaration.InductiveBlock} {err : error.Error}
+theorem inductive_add_typed_runP {s s' : parse.Input} {k : K} {g : RepGhost} {ctr : Nat}
+    {o : Option InputId} {q : Cursor pureSignature} {block : declaration.InductiveBlock}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Inv k)
-    (hrun : inductive.add_typed s block = Result.ok (.Err err, s₁)) :
-    IndFailCore s k g ctr s₁
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.inductive.add_typed s block) q = .ok (result, s')) :
+    (result = .Ok () →
+      ∃ b sp rs g',
+        DenotesInductiveBlock s block b ∧
+        sp ⊆ spelledNames ∧
+        RowsOf k.entries (.inductive b.params b.types) rs ∧
+        Checks sp k.entries (.inductive b.params b.types) rs ∧
+        ((b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
+          RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
+        ArenasExtend s s' ∧
+        g'.marks = g.marks ∧
+        Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr) ∧
+    (∀ err, result = .Err err → IndFailCore s k g ctr s')
 ```
 
-*Lean names and the count.* The two signatures are the source-level `inductive_add_typed_ok` and `inductive_add_typed_err`; the body-level `inductive_add_typed_body_ok` and `inductive_add_typed_body_err` take a reply function with `ArcReplyOK` in place of the source call, and the source-level pair is the body-level pair at the device reply of `Arc::get_mut`, where the reply body `addTypedReply` is the generated function (`inductive_add_typed_eq_deviceReply`). The cone clause holds for a block whose types and constructors are all safe (§2.9). `add_typed` is followed by `finish_package`, which on success adds one to `s.count` with wrapping and changes nothing else (`finish_package_frame`, `parse.rs:1629`); `Rep` constrains only the saved checkpoints' `MarkOK.count` (`stateful-layer-rep.md:64`) and not the live `s.count`, so `finish_package_frame` carries `Rep` across.
+*Lean names and the count.* Both statements are open: `declare_body_simP` in `L/Stateful/PureSim.lean`, `inductive_add_typed_runP` in `L/Stateful/InductiveRunP.lean`; both are over the generated run on a legal cursor (§1.7), and the `Arc::get_mut` reply of `save_decls` is the cursor's reply. The refusal half keeps the marks through `IndFailCore`. The cone clause holds for a block whose types and constructors are all safe (§2.9). `add_typed` is followed by `finish_package`, which on success adds one to `s.count` with wrapping and changes nothing else (`finish_package_frame`, `parse.rs:1634-1638` at `335557a6e2`); `Rep` constrains only the saved checkpoints' `MarkOK.count` (`stateful-layer-rep.md:64`) and not the live `s.count`, so `finish_package_frame` carries `Rep` across.
 
 ### 1.2 Wrapper dispatch (`Input::declare`, `declare_inner`, `finish_package`, `transaction_result`)
 
-*Code:* `declaration.rs:223-296`, `parse.rs:1627-1631`, `parse/transaction.rs:492-505`, `parse/views.rs:897-904, 1010-1015`.
+*Code:* `declaration.rs:223-296`, `parse.rs:1634-1638` (at `335557a6e2`), `parse/transaction.rs:492-505`, `parse/views.rs:897-904, 1010-1015`.
 
-*Proof sketch of `declare_inductive_sim` from §1.3 and §2 (`add_typed_ok`, `add_typed_err`):*
+*Proof sketch of the inductive case of `declare_body_simP`, through its arm `declare_inductive_armP` (`L/Stateful/InductiveRunP.lean`, open), from §1.3 and §2 (`inductive_add_typed_runP`):*
 
 1. `transaction_ready` (`parse/transaction.rs:492-498`) reads `s.transaction_failed`, which is `false` from `Rep s k g ctr`, and returns `Ok(())` without mutating `s`.
 2. `declaration.names()` (`declaration.rs:138-163`) and `fresh` (`:227`) are pure reads on `&self`.
@@ -94,7 +98,7 @@ theorem add_typed_err
 4. `screen_copy_names(&names)` (`:231`, `parse/views.rs:897-904`) is read-only. If it returns `Err`, `s` is unchanged (`IndFailCore s k g ctr s` holds trivially from `Rep s k g ctr`), and `transaction_result` (`:244`) sets `transaction_failed = true`, yielding `Step.declareRefused` and `RepFailed`.
 5. When `!fresh`, `check_dependency_visibility` (`:232-238`, `parse/views.rs:1010-1015`) is read-only and returns `Ok(())` unconditionally under `ViewsIdle` (`views.visible` is `true` when `views.current = none`).
 6. `declare_inner` (`:257-296`) first runs `identical_redeclaration(&declaration)` (§1.3). On `Ok(true)`, `declare_inner` returns `Ok(())` with `s' = s`, `transaction_result` returns `Ok(())` unchanged, and `Step.declareIdentical` closes the goal with `k' = k` and `Rep s k g ctr`. On `Err`, `s` is unchanged and `transaction_result` poisons to `RepFailed` (`Step.declareRefused`).
-7. Otherwise (`Ok(false)`), `declare_inner` calls `inductive::add_typed(self, block)` (`:294`) followed by `finish_package(result)` (`:295`, `parse.rs:1627-1631`). On `Ok(())` from `add_typed`, `finish_package` increments `s₁.count += 1` (leaving all `Rep` fields unaffected), `transaction_result` returns `Ok(())`, and `add_typed_ok` gives `Step.declareNow` (with `Immediate (.inductive …) = true`, its cone premise supplied by the cone clause of `add_typed_ok`, installing `⟨.inductive b.params b.types, rs, true, sp⟩` checked) and `Rep s' k' g' ctr`. On `Err` from `add_typed`, `finish_package` propagates `Err` without mutating `s₁`, and `transaction_result` sets `s₁.transaction_failed = true`, turning `add_typed_err`'s `IndFailCore` directly into `RepFailed s' { k with failed := true } g' ctr` and `Step.declareRefused`.
+7. Otherwise (`Ok(false)`), `declare_inner` calls `inductive::add_typed(self, block)` (`:294`) followed by `finish_package(result)` (`:295`, `parse.rs:1634-1638` at `335557a6e2`). On `Ok(())` from `add_typed`, `finish_package` increments `s₁.count += 1` (leaving all `Rep` fields unaffected), `transaction_result` returns `Ok(())`, and the accepting half of `inductive_add_typed_runP` gives `Step.declareNow` (with `Immediate (.inductive …) = true`, its cone premise supplied by the cone clause, installing `⟨.inductive b.params b.types, rs, true, sp⟩` checked) and `Rep s' k' g' ctr` at a ghost with the entry's marks, as `DeclareInnerPost` and `DeclareSimPost` require. On `Err` from `add_typed`, `finish_package` propagates `Err` without mutating `s₁`, and `transaction_result` sets `s₁.transaction_failed = true`, turning the refusal half's `IndFailCore` directly into `RepFailed s' { k with failed := true } g' ctr` and `Step.declareRefused`.
 
 ### 1.3 Identical redeclaration (`identical_redeclaration` for `Declaration::Inductive`)
 
@@ -159,7 +163,7 @@ theorem stage_store_spec
     st'.verdict_known = ctx.known
 ```
 
-**Open: S0 on the generated run.** A positive native verdict is witnessed by a generated verifier run (`NativeMatch.run`, [host-native-refinement.md](host-native-refinement.md)), so a source equation for `take_package_store` cannot supply the `HolderOK` of `BlockFrontOut`. `block_stage_front` and its callers take the source equation and must take the generated `check_block` run from the real caller instead. Split that run once with `body_bind_ok`, keeping both sides: apply `take_package_store_frameP` to the first, as `check_block_recorded_holderP` does, and continue the block with the second, the `check_block_with_store` run at the recorded store and the remaining cursor. The source equation is not kept beside it as an independent assumption. The remaining physical frame of the package store is a separate obligation.
+**S0 on the generated run.** A positive native verdict is witnessed by a generated verifier run (`NativeMatch.run`, [host-native-refinement.md](host-native-refinement.md)), so a source equation for `take_package_store` cannot supply the `HolderOK` of `BlockFrontOut`. The generated `check_block` run is split once at `take_package_store` with `body_bind_ok`, keeping both sides. The prefix is handed on as one cursor-free record, `PackageStoreSplit` (`L/Stateful/Inductive.lean`), indexed by the entry of the failed core, the row table, the called input, the recorded input and the recorded store: the output shape of `take_package_store_fieldsP` (only the terms and the package verdicts change), the facts of `take_package_store_frameP` (`NativeRecordPost`, the holder and the known slots at the recorded store), the generation tag of `stage_store`, the arenas extended both ways, `StorePhysOK` of the store, the `StoreInv` witness `BlockStageInv.storeInv` takes, and the failed core at the recorded input. `package_store_split_runP` (`L/Stateful/InductiveRunP.lean`) supplies it from the prefix's run: the shape and the frame facts are proved; open: the tag (`package_store_tagP`) and the physical backing (`package_store_backingP`). `block_stage_front`, `check_block_with_store_body_frame` and the split forms of §1.7 take the record and no source equation for `take_package_store`. The continuation, the `check_block_with_store` run at the recorded store and the remaining cursor, is not part of the record.
 
 *Proof sketch:* `take_package_store` (`parse.rs:2702-2717`) moves `s.package_verdicts` into `Store::with_verdicts` (which has empty value/env/memo tables, hence `StorePhysOK` trivially, and `HolderOK` from `RepCaches.packageHolder`), runs `stage_store` at `s.context()`, and runs `native::record` (`:2711`) over `visible_operations()`. Its postcondition is `NativeRecordPost` with the holder at the recorded store (`check_block_recorded_holderP`; the verifier steps are in [host-native-refinement.md](host-native-refinement.md)). Inside `check_block_with_store`, no `Checker` method writes `store.native` or `store.verdict_known` (confirmed by exhaustive grep across `kernel/src` at `fd7185ea7f`), so `HolderOK` is preserved monotonically under arena growth and environment extension across every stage, and reset to empty whenever `context.known()` changes (`nbe.rs:849-851`). At exit of `check_block` (`inductive.rs:771`), `return_package_verdicts` (`parse.rs:2715-2717`) stores `checks.into_verdicts()` into `s.package_verdicts`, directly re-establishing `RepCaches.packageHolder` on `Ok` (and needing no invariant on `Err`, since `package_verdicts` is absent from `RepFailed`).
 
@@ -207,9 +211,9 @@ theorem with_saved_decls_err {α : Type}
 
 At entry to the auxiliary closure, `with_saved_decls_auxiliary` uses `∀ n, lookupDeclInMap inp0.env.decls n = lookupDeclInMap inp.env.decls n`. Opening the inner journal changes the map record while preserving all these observations. On a successful return the same lookup equation holds for the restored environment. Use the pointwise premise of `AuthorizedEnvCongr` with the name-table frame to transport native authorization. Equality to the saved map itself follows on the shared branch from `saved.map = some map`.
 
-### 1.6 Uniform `RepFailed` preservation across `add_typed` (`add_typed_err`)
+### 1.6 Uniform `RepFailed` preservation across `add_typed` (the refusal half of `inductive_add_typed_runP`)
 
-Because `RepFailed` asks nothing of `EnvOK`, `StoreInv`, `CachedContextOK`, `DepClosed`, `LiteralAdmission`, `FingerprintsValidFor`, or `HolderOK` on `package_verdicts`, proving `add_typed_err` reduces to checking that each primitive mutator reachable inside `add_typed` preserves `IndFailCore`:
+Because `RepFailed` asks nothing of `EnvOK`, `StoreInv`, `CachedContextOK`, `DepClosed`, `LiteralAdmission`, `FingerprintsValidFor`, or `HolderOK` on `package_verdicts`, the refused output needs none of these, and proving the refusal half of `inductive_add_typed_runP` reduces to checking that each primitive mutator reachable inside `add_typed` preserves `IndFailCore`. The input is another matter: the split of the recorded prefix is supplied at a represented input, so `package_store_split_runP` takes `EnvOK` and the other `take_package_store_frameP` premises there, together with `hext₀` and `hrep` beyond the §1.4 display, even on a run that is refused later.
 
 | Mutator class inside `add_typed` | Rust sites (`fd7185ea7f`) | Why `IndFailCore` is preserved (on `Ok` and `Err`) |
 |---|---|---|
@@ -223,7 +227,7 @@ Because `RepFailed` asks nothing of `EnvOK`, `StoreInv`, `CachedContextOK`, `Dep
 | Error builders (`generation_error`, `package_error`, `source_error`) | `inductive.rs:1170, 1192, 2893` | Take `&Input` immutably; zero state mutation. |
 | Untouched fields (`base_verdicts`, `views`, `names`/`levels`/`exprs`, `jobs`, `transaction`, `marks`, `recording_deps`, `env.written`) | — | Never written anywhere inside `add_typed`, so `baseHolder`, `ViewsIdle`, `IndexIdle`, `RepMarks`, and `RepCachesFailed.constant` carry straight through. |
 
-Chaining these local preservation facts along `add_typed` → `check_block` → `check_block_with_store` → `generate_nested` / `generate` establishes `add_typed_err` in full, with no `GenerateNestedFrame` or `EnvOK` obligation on any `Err` branch.
+Chaining these local preservation facts along `add_typed` → `check_block` → `check_block_with_store` → `generate_nested` / `generate` gives the refusal half of `inductive_add_typed_runP`, with no `GenerateNestedFrame` obligation on any `Err` branch and no `EnvOK` at the refused output; `EnvOK` at the represented input is still taken where the package store is split (§1.4).
 
 ---
 
@@ -244,7 +248,7 @@ Two inventories record what a body's generated run can be related to. The transf
 | Entry | `declare`, `declare_inner` | poll, `cancelNever`, `limitsDeclaring`, capacity | run |
 | Entry | `add_typed`, `add_typed_loop0` | poll, `cancelNever`, capacity | run; split at `block_header`, `ordered_ctors` and `check_block` |
 | Entry | `block_header`, `ordered_ctors` | no other site | `block_header`: row T transfer (missing) or run; `ordered_ctors` is in neither list: a proved empty consumed prefix where established |
-| Block | `check_block` | poll, `cancelNever`, capacity | run; one split at `take_package_store` (`take_package_store_frameP`, §1.4), the continuation is `check_block_with_store` then `return_package_verdicts` |
+| Block | `check_block` | poll, `cancelNever`, capacity | run; one split at `take_package_store` (`PackageStoreSplit` from `package_store_split_runP`, §1.4), the continuation is `check_block_with_store` then `return_package_verdicts` |
 | S0 | `check_block_closed`, `check_block_literals`, `reserve_names`, `check_ind_metadata`, `check_ctor_params`, `reject_block_nested_names`, `reserved_recursor_names`, `check_recursor_names` | no other site | row T transfer (missing) or run; `check_ind_metadata` is in neither list: a proved empty consumed prefix where established |
 | S1 | `may_have_nested` | no other site | row T transfer (missing) or run |
 | Flat S2–S6 | `generate_inner`, `generate`, `check_recursor_rules`, `check_computation_rules` | poll, `cancelNever` | run, by the polling-body argument |
@@ -256,6 +260,10 @@ Two inventories record what a body's generated run can be related to. The transf
 | Saved declarations | `with_saved_decls` (`generate_nested`'s closure) | poll, `cancelNever` | run; the `Arc::get_mut` reply and writeback of `save_decls` stay in the continuation, and the restore on acceptance and the discard on refusal are split off it (§1.5) |
 | S7 | `install_inductive_metadata` | no other site | row T transfer (missing) or run |
 | S7 | `validate_all`: the whole loop, `check_dependencies` on the type and every rule right-hand side, then `builtins.validate` | `cancelNever` | run over the whole loop, both Rust verdicts, unless a `validate_all_src` covering every branch is proved; `check_dependencies` needs a row T transfer (missing) or its run; the plain and axiom replays of `builtins.validate` cover specific branches, and the remaining reserved signatures need the frame on the run or an extended budget normalization under the layout premises |
+
+**The split forms and the continuation bridge.** The internal statements of the block take the split of the recorded prefix, the continuation's equation at the recorded store and the `return_package_verdicts` equation: `check_block_split_safe` (S0, the routes and S7), `check_block_split_safe_route`, `check_block_split_unsafe`, `check_block_split_frame` and parts A and B of §2.9 (`block_installed_syntax_safe_refs`, `block_installed_refs_in_cone`). The caller-facing statements take a legal cursor and the generated run, with no reply function, and no source equation is assumed for a polling body or for the continuation; the one source fact among their premises, `hid : identical_redeclaration s (.Inductive block) = .ok (.Ok false)` of `declare_inductive_armP`, has its producer at fresh dispatch in `identical_redeclaration_src` (`L/Stateful/IdenticalP.lean:578`), applied to the first bind of the run as `L/Stateful/DeclareInstallP.lean:56-61` does. The statements are: `inductive_add_typed_runP`, `check_block_safe_runP`, `check_block_unsafe_runP`, `check_block_frame_runP`, `check_block_route_runP`, `declare_inductive_armP` and the run forms of parts A and B (`block_installed_syntax_safe_refs_runP`, `block_installed_refs_in_cone_runP`). Each is composed from `package_store_split_runP`, the continuation bridge and its split form. The bridge applies to the eligible accepting subruns, those whose polls lie in segments where the false-poll simulation is proved and whose other sites have proved transfers. For such a subrun it goes from the actual `check_block_with_store` run at the recorded store, its legal suffix and the input invariants to the internal reply witness and the continuation's equation for the same result, state and store. The save reply and writeback where reached, the all-false polls of the eligible subsegments and the other transfers are discharged inside it or by proved suppliers at its call, never as premises of the run statements. A flat route reaches no save. The bridge is stated against the locked false-poll simulation header, so it has no Lean statement yet and the caller-facing statements are open. A run outside the eligible subruns, cancellation included, gets no source equation: its frame is composed from the split, the run frame of the continuation and the `return_package_verdicts` frame, which hold on both exits.
+
+**The Reply functions.** The outer chain `declareReply`, `declareInnerReply`, `declareClosure1Reply`, `declareAndThenReply`, `addTypedReply` and `checkBlockReply`, with its `deviceReply` pins (`declare_eq_deviceReply`, `declare_and_then_reply_cases`, `deviceReply_arcReplyOK` and the `*_eq_deviceReply` equations under them), remains in `L/Stateful/Inductive.lean` frozen, because the module declare (`L/Stateful/Module.lean`) consumes it. It has no producer on the generated route, and no theorem over it is kept as a producer for the run statements; it is deleted when the module declare uses the run forms. The inner helpers are not part of it: `saveDeclsReply`, `withSavedDeclsGenAuxReply`, `generateNestedReply` and `checkBlockWithStoreReply` are the continuation the split forms take, `save_decls_reply_of_twin` (`L/Stateful/SaveDeclsBorrow.lean`) relates the save to its twin, and `ContextWellFormed.of_cached` is a context lemma the stage invariant uses; these stay with the split forms.
 
 ## 2. Inductive block simulation (`inductive.rs`)
 
@@ -489,7 +497,7 @@ During generation, `ConeReachable` admits a further list `privHeads` of private 
 
 For each contributing edge, justify expansion in `Model.cone` through a predecessor with both flags clear or give an independent path to the target. Pending rows with those flags belong to `logical k.entries` regardless of `Entry.checked`. The final flag walk checks surviving syntax and cannot establish this earlier fact about the reads. For stage rows use the heads and fields established at their installation. [Logical rows](../../kernel/verification/refinement/theory/Model/Syntax.lean) · [Model cone](../../kernel/verification/refinement/theory/Model/Host.lean)
 
-With a captured context, successful `synthetic::resolve` and `require` read the slots. The `name_map` lookup in `require` only constructs an error. The generic induction therefore needs only the captured bindings for these reads. At S0, `check_block_reply_safe_assembly` fixes `sp` by filtering `Model.spelledNames` to `Model.logical k.entries`. `BlockStageSpells` covers these logical spellings. An unrelated flagged `And` can be installed yet absent from both `sp` and the public and private stage heads.
+With a captured context, successful `synthetic::resolve` and `require` read the slots. The `name_map` lookup in `require` only constructs an error. The generic induction therefore needs only the captured bindings for these reads. At S0, `check_block_split_safe` fixes `sp` by filtering `Model.spelledNames` to `Model.logical k.entries`. `BlockStageSpells` covers these logical spellings. An unrelated flagged `And` can be installed yet absent from both `sp` and the public and private stage heads.
 
 Keep `sp` fixed. The blanket installed-spelling clause of `EngineConeClosed` and `hsp` of `generate_inner_cone_reachable` require restatement. Restrict the corresponding `KnownConeClosed` and `ContextConeClosed` obligations to slots that can supply names, proving that the remaining uses introduce none. For instance, `known.and` compares an inductive head already read and `eager_reduce` tests the head of an existing term. At each refresh account for names emitted via captured bindings by the S0 spellings or the public and private stage heads.
 
@@ -505,7 +513,7 @@ At N2, supply `p.1.val ≠ 0` for each `nst.mapping` key and `p.2.2.val ≠ 0` f
 
 Successful enclosing restoration refreshes the context before the subsequent dependency and inference checks. A refusal discards the saved token and goes to the refusal frame.
 
-**Handoff to the safe wrapper.** In `block_flat_reference_post` use the `BlockFrontOut` and successful `inductive.generate` equation of this run, its post-stage invariant and `List.Forall₂ (DenotesRow out) (blockFlatFinalRaw …) rs`. In `block_route_nested` use the corresponding denotations after restoration. Combine the former, constructor and recursor fields for every `r.refs` above. `generate_restore_cone_reachable` eliminates the empty private case and gives the `RefsInCone` conjunct of `BlockRouteOk`. `check_block_reply_safe_assembly` takes that conjunct from `block_route_ok` and carries the same `sp` and `rs` through S7 metadata installation and validation to `check_block_reply_safe_run` and `inductive_add_typed_body_ok`. The separate `add_typed_refs_in_cone` statement takes `Model.RowsOf` and `Model.Checks` as premises. The route must supply its cone conjunct directly. [Block simulation](../../kernel/verification/refinement/layered/Layered/Stateful/Inductive.lean) · [Declare step](../../kernel/verification/refinement/theory/Model/Step.lean)
+**Handoff to the safe wrapper.** In `block_flat_reference_post` use the `BlockFrontOut` and successful `inductive.generate` equation of this run, its post-stage invariant and `List.Forall₂ (DenotesRow out) (blockFlatFinalRaw …) rs`. In `block_route_nested` use the corresponding denotations after restoration. Combine the former, constructor and recursor fields for every `r.refs` above. `generate_restore_cone_reachable` eliminates the empty private case and gives the `RefsInCone` conjunct of `BlockRouteOk`. `check_block_split_safe` takes that conjunct from `block_route_ok` and carries the same `sp` and `rs` through S7 metadata installation and validation; `check_block_safe_runP` and `inductive_add_typed_runP` take it from there. The route supplies its cone conjunct directly. [Block simulation](../../kernel/verification/refinement/layered/Layered/Stateful/Inductive.lean) · [Declare step](../../kernel/verification/refinement/theory/Model/Step.lean)
 
 `BlockFootprint.lean` states `block_installed_syntax_safe_refs` and `block_installed_refs_in_cone` for `InstalledBlockRows` in the final table. For the latter, specialize to the canonical `blockEntrySpellings k` and identify the fresh public rows with the route's rows through S7 using `EnvRows.unique`, `rowsAfter`, freshness and functionality of denotation for the non-quotient rows (formers, constructors and recursors). `DenotesKind` leaves quotient ghost metadata free. Transfer each reference to a route row and each public head used by the cone proof back to the installed list. This needs both inclusions of the relevant names, independently of row order.
 
