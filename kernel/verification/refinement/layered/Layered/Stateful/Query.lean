@@ -5384,6 +5384,8 @@ theorem native_record_backing {ev : env.Environment} {ctx : synthetic.Context}
   · cases Result.ok_injective call
     exact queryBackingRefl _
 
+end QueryBacking
+
 /-- `get_decl` on an unpoisoned input (`Rep`) returns an installed row whose handle `n` denotes
 `nm` and which denotes an entry in `allRows k.entries` matching `nm`. -/
 theorem get_decl_rep_sim {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
