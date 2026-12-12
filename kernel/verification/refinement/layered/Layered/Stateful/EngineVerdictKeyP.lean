@@ -431,36 +431,25 @@ elab "derive_source_key " fn:ident : command => do
         unfold $fn at run
         keep_key_source run))
 
-derive_source_key Kernel.nbe.Engine.check_telescope_inner_loop0_loop0
-derive_source_key Kernel.nbe.Engine.import_level
-derive_source_key Kernel.nbe.Engine.const_levels_loop
-derive_source_key Kernel.nbe.Engine.subst_list_loop
 derive_source_key Kernel.nbe.Engine.extend_loop
 derive_source_key Kernel.nbe.Engine.eval_under_args_mut_loop
 derive_source_key Kernel.nbe.Engine.eval_lam_args_loop0_loop0
 derive_source_key Kernel.nbe.Engine.complete_env_loop0
 derive_source_key Kernel.nbe.Engine.complete_env_loop1
-derive_source_key Kernel.nbe.Engine.exact_vars_loop0
 derive_source_key Kernel.nbe.Engine.prune_sparse_loop0_loop0
 derive_source_key Kernel.nbe.Engine.prune_sparse_loop0_loop1
 derive_source_key Kernel.nbe.Engine.prune_sparse_loop0
 derive_source_key Kernel.nbe.Engine.sparse_key_loop1_loop0
 derive_source_key Kernel.nbe.Engine.sparse_key_loop1
 derive_source_key Kernel.nbe.Engine.closed_loop_loop
-derive_source_key Kernel.nbe.Engine.apply_many_loop0_loop0
-derive_source_key Kernel.nbe.Engine.levels_eq_loop
 derive_source_key Kernel.nbe.Engine.finish_increment_pending_loop
 derive_source_key Kernel.nbe.Engine.whnf_walk_loop1
 derive_source_key Kernel.nbe.reduction.Engine.scoped_whnf_loop
-derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop0
 derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop1_loop0
 derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop1_loop1
 derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop2_loop0
 derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop2_loop1
 derive_source_key Kernel.nbe.Engine.conv_loop1
-derive_source_key Kernel.nbe.Engine.export_level
-derive_source_key Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
-derive_source_key Kernel.nbe.diagnostic.diagnostic_expr_loop0_loop0
 
 elab "split_key_mbody" run:ident : tactic => withMainContext do
   let lhs ← getRunLhs run
