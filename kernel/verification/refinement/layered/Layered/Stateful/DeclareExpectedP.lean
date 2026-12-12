@@ -242,22 +242,6 @@ theorem TermReplayOK.consecutive_src {ck : check.Checker} {vars : Slice U32}
   · rw [ite_eq_right inRange]
     exact (MBody.evalWith_lift_ok ((evalWith_dite_neg inRange).symm.trans run)).1
 
-private theorem scope_backend.Storage.free_from_packed_src {s : scope_backend.Storage}
-    {e : U32} {p : scope_backend.PackedNode} {out : U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (wf : ArenaWF s.free_bounds) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.free_from_packed s e p).eval
-      (Twin.Body.Kernel.scope_backend.Storage.free_from_packed s e p).entry q = Result.ok (out, rest)) :
-    s.free_from_packed e p = Result.ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.free_from_packed.eq_body] at run
-  rw [scope_backend.Storage.free_from_packed.eq_def]
-  obtain ⟨f, inlineRead, run⟩ := body_bind_lift_ok run
-  rw [inlineRead, bind_ok]
-  by_cases small : f < scope_backend.FREE_SAT
-  · rw [ite_eq_left small]
-    exact (body_lift_ok ((body_dite_pos small).symm.trans run)).1
-  · rw [ite_eq_right small]
-    exact scope_backend.Storage.free_slow_src wf legal ((body_dite_neg small).symm.trans run)
-
 private theorem scope_backend.Storage.free_at_src {s : scope_backend.Storage}
     {e out : U32} {o : Option InputId} {q rest : Cursor pureSignature}
     (wf : TermStoreWF s) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -271,7 +255,7 @@ private theorem scope_backend.Storage.free_at_src {s : scope_backend.Storage}
   obtain ⟨_, _, read, run⟩ := body_bind_ok run
   erw [arena_index_transfer .PackedNode wf.packed.base legal read, bind_ok]
   obtain ⟨_, pre⟩ := body_prefix _ _ read
-  exact scope_backend.Storage.free_from_packed_src wf.free_bounds (allReplies_suffix (pre ▸ legal)) run
+  exact scope_backend.Storage.free_from_packed_src wf.free_bounds.base (allReplies_suffix (pre ▸ legal)) run
 
 private abbrev RangeMemo :=
   std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher alloc.alloc.Global
