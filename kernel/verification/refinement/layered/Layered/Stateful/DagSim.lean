@@ -5234,6 +5234,7 @@ private theorem simpleTrace_freeze_unique {relied : Nat → Prop} {tr : Transcri
     obtain ⟨hfB, _⟩ := simpleStepM6_freeze_ok hstepB
     have hmono := (simpleTrace_counters_mono hstepAt (a := a + 1) (c := b) hab (by omega)).2.2
     rw [hnextA, ← hdropsB.2.2.2.1] at hmono
+    have hEqF : preA.nextFrozen = preB.nextFrozen := hfA.symm.trans hfB
     omega
   have hj : j₁ = j₂ := by
     rcases Nat.lt_trichotomy j₁ j₂ with hlt | heq | hgt
@@ -5301,6 +5302,7 @@ private theorem simpleTrace_rollback_unique {relied : Nat → Prop} {tr : Transc
         obtain ⟨hcB, _⟩ := simpleStepM6_beginMod_ok hstepB
         have hmono := (simpleTrace_counters_mono hstepAt (a := a + 1) (c := b) hab (by omega)).2.1
         rw [hnextA, ← hdropsB.2.2.1] at hmono
+        have hEqM : preA.nextModToken = preB.nextModToken := hcA.symm.trans hcB
         omega
       rcases Nat.lt_trichotomy j₁ j₂ with hlt | heq | hgt
       · exact absurd (hlt_absurd hlt hbeg₁ hbeg₂) id
@@ -5338,6 +5340,7 @@ private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : Transc
       | modInner m => exact Nat.lt_of_lt_of_le h0 (hdrops.2.2.1 ▸ hleM)
     intro iid oc hoc
     rw [cpStackAt_succ, List.getElem?_eq_getElem hn'] at hoc
+    dsimp only at hoc
     have hstepEv : Layered.Host.SimpleStepM6 pureM6Program (relied n) (dr n) pre (tr[n]'hn')
         (st (n + 1)) (dr (n + 1)) := hstep
     generalize hev : tr[n]'hn' = ev at hoc hstepEv
@@ -5345,6 +5348,7 @@ private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : Transc
     split at hoc
     · exact hltOfPrev iid oc hoc
     · rcases ev with ⟨c, ret⟩
+      dsimp only at hoc
       cases c with
       | session sc =>
         cases sc with
@@ -5422,7 +5426,7 @@ private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : Transc
             | _ => exact hltOfPrev iid oc (by rw [hst]; exact hoc)
         | Err _ => exact hltOfPrev iid oc hoc
       | thaw _ _ => simp at hoc
-      | loadBootstrapMapped .. | loadBootstrapMappedRoot .. =>
+      | loadBootstrapMapped _ _ _ _ | loadBootstrapMappedRoot _ _ _ _ =>
         cases ret with
         | Ok _ => simp at hoc
         | Err _ => exact hltOfPrev iid oc hoc
