@@ -639,18 +639,22 @@ pub struct EtaSaved {
 /// metavariable" error, until the declaration comes (`declare_fvar`, `redeclare_mvar`).
 pub const UNDECLARED: Ctx = Ctx(u32::MAX);
 
-#[inline]
-pub(super) fn ctx_root_bit(root: u32) -> u64 {
-    let h = root.wrapping_mul(0x9e37_79b9);
-    (1u64 << (h & 63)) | (1u64 << ((h >> 6) & 63))
-}
-
 #[derive(Clone, Copy, Debug)]
 struct RemapNode {
     parent: u32,
     root: u32,
     fvar: u32,
     depth: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum AliasEvent {
+    /// Existing aliased root got another alias without lowering its bound: no earlier context changes.
+    Noop,
+    /// `root` was newly added to `aliased_roots`: only contexts containing `root` itself change.
+    NewRoot(u32),
+    /// Existing aliased root's lower bound decreased: invalidate conservatively.
+    InvalidateAll,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -667,8 +671,6 @@ pub struct CtxNode {
     pub run: Ctx,
     /// An ancestor link for logarithmic searches within increasing runs.
     pub jump: Ctx,
-    /// Monotonic 2-bit Bloom filter of `fvar_root(fvar)` across this node and all ancestors.
-    pub root_bloom: u64,
 }
 
 impl CtxNode {
@@ -1700,7 +1702,7 @@ pub struct Meta {
     active_remap_undo: Vec<(u32, Option<u32>)>,
     /// Per-context cached `(fvar_alias_ver, remap_key_id, lower_bound)` for `fvars_in_context`; `remap_key_id == 0` means no aliased roots in `ctx`.
     ctx_remap_ids: FxHashMap<u32, (u64, u32, u32)>,
-    alias_events: Vec<(u64, u64)>,
+    alias_events: Vec<(u64, AliasEvent)>,
     ctx_names: FxHashMap<u32, im::HashMap<Name, u32>>,
     /// Binder infos a context node gives its variable other than its declaration's (Lean's `LocalDecl.binderInfo`,
     /// which Lean code changes per context, `setBinderInfosD`), by node.
@@ -2036,7 +2038,7 @@ impl Meta {
                 inst: false,
                 kind: LocalKind::Default,
             }],
-            ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0), root_bloom: 0 }],
+            ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
             ctx_membership: Default::default(),
             ctx_remaps: None,
             ctx_remap_nodes: vec![RemapNode { parent: 0, root: 0, fvar: 0, depth: 0 }],
@@ -2596,8 +2598,7 @@ impl Meta {
         let p = self.ctx_nodes[prev.0 as usize];
         let id = Ctx(self.ctx_nodes.len() as u32);
         let last_inst = if self.fvars[fvar as usize].inst { id } else { p.last_inst };
-        let root_bloom = p.root_bloom | ctx_root_bit(self.st.fvar_root(fvar));
-        let mut node = CtxNode { fvar, name, prev, len: p.len + 1, last_inst, run: id, jump: Ctx(0), root_bloom };
+        let mut node = CtxNode { fvar, name, prev, len: p.len + 1, last_inst, run: id, jump: Ctx(0) };
         node.index(&self.ctx_nodes, id);
         self.ctx_nodes.push(node);
         id
@@ -2616,7 +2617,6 @@ impl Meta {
         let root = self.st.fvar_root(x);
         let id = self.fvar_id(alias);
         self.record_fvar_alias(id, root);
-        self.ctx_nodes[self.lctx.0 as usize].root_bloom |= ctx_root_bit(root);
         alias
     }
     /// A term binder's local kind comes from the first name component, including for macro-scoped names.
@@ -2720,10 +2720,6 @@ impl Meta {
         if c.0 <= home.0 {
             return c == home;
         }
-        let b = ctx_root_bit(self.st.fvar_root(x));
-        if (self.ctx_nodes[c.0 as usize].root_bloom & b) != b {
-            return false;
-        }
         if let Some(value) = self.ctx_membership.get(c, x) {
             return value;
         }
@@ -2797,28 +2793,46 @@ impl Meta {
     /// declarations for the same Lean free variables. Unrelated variables stay free.
     #[inline]
     fn record_fvar_alias(&mut self, alias: u32, root: u32) {
+        let prev_lo = self.st.aliased_roots.get(&root).copied();
         self.st.add_fvar_alias(alias, root);
+        let new_lo = self.st.aliased_roots.get(&root).copied();
         let ver = self.st.fvar_alias_ver;
         if self.alias_events.last().is_some_and(|&(v, _)| v.wrapping_add(1) != ver) {
             self.alias_events.clear();
         }
-        self.alias_events.push((ver, ctx_root_bit(root)));
+        let ev = match prev_lo {
+            None => AliasEvent::NewRoot(root),
+            Some(old) if new_lo == Some(old) => AliasEvent::Noop,
+            Some(_) => AliasEvent::InvalidateAll,
+        };
+        self.alias_events.push((ver, ev));
     }
 
     #[inline]
-    fn ctx_remap_still_valid(&self, ver: u64, alias_ver: u64, c_bloom: u64) -> bool {
+    fn ctx_remap_still_valid(&self, c: Ctx, ver: u64, alias_ver: u64) -> bool {
         if ver == alias_ver {
             return true;
         }
         let diff = alias_ver.wrapping_sub(ver) as usize;
-        if diff == 0 || diff > 128 || self.alias_events.len() < diff {
+        if diff == 0 || diff > 256 || self.alias_events.len() < diff {
             return false;
         }
         let tail = &self.alias_events[self.alias_events.len() - diff..];
         if tail[0].0 != ver.wrapping_add(1) || tail[diff - 1].0 != alias_ver {
             return false;
         }
-        tail.iter().all(|&(_, bit)| (c_bloom & bit) != bit)
+        for &(_, ev) in tail {
+            match ev {
+                AliasEvent::Noop => {}
+                AliasEvent::InvalidateAll => return false,
+                AliasEvent::NewRoot(root) => {
+                    if self.ctx_contains(c, root) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     #[inline]
@@ -2891,7 +2905,7 @@ impl Meta {
         }
         let alias_ver = self.st.fvar_alias_ver;
         let (key_id, lower_bound) = if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&ctx.0)
-            && self.ctx_remap_still_valid(ver, alias_ver, self.ctx_nodes[ctx.0 as usize].root_bloom)
+            && self.ctx_remap_still_valid(ctx, ver, alias_ver)
         {
             if ver != alias_ver {
                 self.ctx_remap_ids.insert(ctx.0, (alias_ver, kid, lo));
@@ -2905,7 +2919,7 @@ impl Meta {
                     break (0u32, u32::MAX);
                 }
                 if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&c.0)
-                    && self.ctx_remap_still_valid(ver, alias_ver, self.ctx_nodes[c.0 as usize].root_bloom)
+                    && self.ctx_remap_still_valid(c, ver, alias_ver)
                 {
                     if ver != alias_ver {
                         self.ctx_remap_ids.insert(c.0, (alias_ver, kid, lo));

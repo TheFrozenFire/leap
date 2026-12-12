@@ -238,7 +238,6 @@ impl BranchContext {
                 last_inst,
                 run,
                 jump,
-                root_bloom: 0,
             })
             .collect();
         m.ctx_names = self
@@ -302,11 +301,6 @@ impl BranchContext {
             m.st.fvar_alias_ver = m.st.fvar_alias_ver.wrapping_add(1);
         }
         m.st.fvar_alias = self.fvar_alias;
-        for i in 1..m.ctx_nodes.len() {
-            let prev = m.ctx_nodes[i].prev.0 as usize;
-            let root = m.st.fvar_root(m.ctx_nodes[i].fvar);
-            m.ctx_nodes[i].root_bloom = m.ctx_nodes[prev].root_bloom | super::ctx_root_bit(root);
-        }
         m.st.aliased_roots = self.aliased_roots;
         m.clear_ctx_membership();
         TermRoots {
