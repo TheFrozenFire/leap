@@ -67,6 +67,135 @@ private theorem importer_level_backing {i out : error.Importer} {root level : U3
   exact importer_level_loop_backing _ i out loop
 
 
+private def ImporterPagesKept (initial current : error.Importer) : Prop :=
+  current.source = initial.source ∧ ScopePageBasesKept initial.target.scope current.target.scope ∧
+    ArenaWF current.target.u.levels ∧ Leap.Host.Transfer.ImporterTargetFlat current
+
+private theorem scopeBasesRefl (s : scope_backend.Storage) : ScopePageBasesKept s s :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+private theorem scopeBasesTrans {a b c : scope_backend.Storage}
+    (ab : ScopePageBasesKept a b) (bc : ScopePageBasesKept b c) : ScopePageBasesKept a c :=
+  ⟨bc.packed.trans ab.packed, bc.extra.trans ab.extra, bc.levelArgs.trans ab.levelArgs,
+    bc.wideMasks.trans ab.wideMasks, bc.nats.trans ab.nats, bc.strs.trans ab.strs,
+    bc.freeBounds.trans ab.freeBounds, bc.packedHints.trans ab.packedHints⟩
+
+private theorem ImporterPagesKept.of_levels {initial i out : error.Importer}
+    (pre : ImporterPagesKept initial i)
+    (source : out.source = i.source) (scope : out.target.scope = i.target.scope)
+    (levels : ArenaWF out.target.u.levels) (flat : Leap.Host.Transfer.ImporterTargetFlat out) :
+    ImporterPagesKept initial out :=
+  ⟨source.trans pre.1, scope ▸ pre.2.1, levels, flat⟩
+
+private theorem ImporterPagesKept.node {initial i : error.Importer} {out : term.Terms}
+    {nd : expr_ast.Node} {index : U32}
+    (pre : ImporterPagesKept initial i) (run : term.Terms.node i.target nd = .ok (index, out)) :
+    ImporterPagesKept initial { i with target := out } := by
+  obtain ⟨universes, backing⟩ := terms_node_backing run
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hints, _⟩ := backing
+  have scope := (term_node_arena_growth run).scope
+  refine ⟨pre.1, scopeBasesTrans pre.2.1
+    ⟨scope.packed.base, scope.extra.base, scope.level_args.base, scope.wide_masks.base,
+      scope.nats.base, scope.strs.base, congrArg verified_arena.Arena.base scope.freeBounds, hints⟩, ?_, ?_⟩
+  · change ArenaWF out.u.levels
+    rw [universes]
+    exact pre.2.2.1
+  · unfold Leap.Host.Transfer.ImporterTargetFlat
+    dsimp only
+    rw [universes]
+    exact pre.2.2.2
+
+private theorem importer_expr_loop_pages_kept (initial : error.Importer) :
+    ∀ (todo : alloc.vec.Vec (U32 × Bool)) (i : error.Importer) (root : U32) (t : term.Terms)
+      (out : error.Importer),
+      error.Importer.expr_loop0 todo i root t = .ok out →
+        ImporterPagesKept initial i → ImporterPagesKept initial out := by
+  partial_induct error.Importer.expr_loop0
+  intro loop ih pending i root t out run pre
+  obtain ⟨⟨entry, todo⟩, _, run⟩ := bind_eq_ok run
+  cases entry with
+  | none =>
+    cases Result.ok_injective run
+    exact pre
+  | some entry =>
+    obtain ⟨e, ready⟩ := entry
+    obtain ⟨cached, _, run⟩ := bind_eq_ok run
+    obtain ⟨next, choose, run⟩ := bind_eq_ok run
+    have post : match next with
+        | .inl (imp, _) => ImporterPagesKept initial imp
+        | .inr (imp, _, _, _) => ImporterPagesKept initial imp := by
+      by_cases hit : cached = true
+      · rw [ite_eq_left hit] at choose
+        cases Result.ok_injective choose
+        exact pre
+      · rw [ite_eq_right hit] at choose
+        unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at choose
+        simp only [bind_ok] at choose
+        obtain ⟨nd, _, choose⟩ := bind_eq_ok choose
+        obtain ⟨step, take, choose⟩ := bind_eq_ok choose
+        have taken : match step with
+            | .inl (imp, _) => ImporterPagesKept initial imp
+            | .inr (imp, _, _, _) => ImporterPagesKept initial imp := by
+          by_cases readyNow : ready = true
+          · rw [ite_eq_left readyNow] at take
+            obtain ⟨selected, select, take⟩ := bind_eq_ok take
+            have selectedFrame : match selected with
+                | .inl (imp, _, _) => ImporterPagesKept initial imp
+                | .inr (imp, _) => ImporterPagesKept initial imp := by
+              cases nd
+              case «Sort» =>
+                obtain ⟨⟨_, imp⟩, level, select⟩ := bind_eq_ok select
+                cases Result.ok_injective select
+                obtain ⟨source, scope, levels, flat⟩ :=
+                  Leap.Host.Transfer.error.Importer.level_frame level pre.2.2.1 pre.2.2.2
+                exact pre.of_levels source scope levels flat
+              case Const =>
+                iterate 3 obtain ⟨_, _, select⟩ := bind_eq_ok select
+                obtain ⟨⟨imp, _⟩, levelsRun, select⟩ := bind_eq_ok select
+                obtain ⟨⟨_, _⟩, constant, select⟩ := bind_eq_ok select
+                obtain ⟨_, _, select⟩ := bind_eq_ok select
+                cases Result.ok_injective select
+                unfold term.Terms.constant at constant
+                obtain ⟨_, _, constant⟩ := bind_eq_ok constant
+                obtain ⟨source, scope, levels, flat⟩ :=
+                  Leap.Host.Transfer.error.Importer.expr_loop0_loop0_frame _ _ _ _ levelsRun pre.2.2.1 pre.2.2.2
+                exact (pre.of_levels source scope levels flat).node constant
+              all_goals
+                unwind select
+                cases Result.ok_injective select
+                exact pre
+            cases selected with
+            | inl pair =>
+              obtain ⟨imp, _, node⟩ := pair
+              obtain ⟨⟨_, _⟩, nodeRun, take⟩ := bind_eq_ok take
+              obtain ⟨_, _, take⟩ := bind_eq_ok take
+              cases Result.ok_injective take
+              exact selectedFrame.node nodeRun
+            | inr pair =>
+              cases Result.ok_injective take
+              exact selectedFrame
+          · rw [ite_eq_right readyNow] at take
+            iterate 3 obtain ⟨_, _, take⟩ := bind_eq_ok take
+            cases Result.ok_injective take
+            exact pre
+        cases step <;> (cases Result.ok_injective choose; exact taken)
+    cases next with
+    | inl pair =>
+      obtain ⟨imp, nextTodo⟩ := pair
+      exact ih nextTodo imp root t out run post
+    | inr pair =>
+      obtain ⟨imp, nextRoot, nextTodo, nextTerms⟩ := pair
+      exact ih nextTodo imp nextRoot nextTerms out run post
+
+/-- All returning branches of expression import preserve the source and page-read premises. -/
+theorem importer_expr_loop_page_frame {todo : alloc.vec.Vec (U32 × Bool)} {i out : error.Importer}
+    {root : U32} {t : term.Terms}
+    (run : error.Importer.expr_loop0 todo i root t = .ok out)
+    (levels : ArenaWF i.target.u.levels) (flat : Leap.Host.Transfer.ImporterTargetFlat i) :
+    out.source = i.source ∧ ScopePageBasesKept i.target.scope out.target.scope ∧
+      ArenaWF out.target.u.levels ∧ Leap.Host.Transfer.ImporterTargetFlat out :=
+  importer_expr_loop_pages_kept i todo i root t out run ⟨rfl, scopeBasesRefl _, levels, flat⟩
+
 private def DiagnosticImportOK (names : verified_arena.Arena (alloc.sync.Arc Str))
     (src base : term.Terms) (i : error.Importer) : Prop :=
   ImporterOK names src base i ∧ TermsBackingKept base i.target
