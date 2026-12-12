@@ -98,11 +98,7 @@ theorem siteEffect_fineRowOK {p : Nat} {owner : Activation p} {tls : ThreadLocal
   case hintTailCapacity => exact h.1
   case cacheCapacity => exact h.1
   case mutexNew m =>
-    cases m
-    · obtain ⟨rfl, -⟩ := h; rfl
-    · obtain ⟨rfl, -⟩ := h; rfl
-    · obtain ⟨rfl, -⟩ := h; rfl
-    · obtain ⟨rfl, -⟩ := h; rfl
+    cases m <;> (obtain ⟨rfl, -⟩ := h; rfl)
   all_goals trivial
 
 theorem FineRowOK.exclusiveOK {r : ReplyAt Generated.signature} (h : FineRowOK r) : FinePages.ExclusiveOK r := by
@@ -158,6 +154,7 @@ def keepsReplyState : PureSite → Bool
   | .limitsDeclaring | .cancelNever | .cancelPoll => true
   | .nextCheckpoint | .checkersRun | .handleWait | .catchWorker _ | .stagedCreate | .bufWriteAll
   | .bufStreamPosition | .bufSeek | .bufFlush | .bufIntoInner | .fileSyncAll | .fsRename | .fsRemoveFile
+  | .stagingLockNew | .stagingLock | .stagingUnlock
   | .arcStrongCount _ | .arcPtrEqImage | .pagesGet _ => false
 
 /-- Obligation 3 at the keys that keep the reply state: a returning fine run on replies obeying their rows replies

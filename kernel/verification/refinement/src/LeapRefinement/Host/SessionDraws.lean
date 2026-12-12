@@ -21,8 +21,8 @@ theorem ActivationStep.drawLeaf_top {A : ABI} {p : Nat} {code : CodeTable A} {s 
     {l : Label A p} (step : ActivationStep s l t) {lane : ResourceId p .lane} {tk : ResourceId p .invocation}
     {P : Activation p} {a : Generated.Arg DrawSite} {f : CursorState (code (.site DrawSite a)).body.Frame}
     {rest : List (Saved code p)}
-    (htop : s.stack lane = ⟨⟨lane, tk⟩, some P, .site DrawSite a, f⟩ :: rest) :
-    (∃ g, t.stack lane = ⟨⟨lane, tk⟩, some P, .site DrawSite a, g⟩ :: rest) ∨
+    (htop : s.stack lane = ⟨⟨lane, tk⟩, some P, .site DrawSite a, f, false, []⟩ :: rest) :
+    (∃ g, t.stack lane = ⟨⟨lane, tk⟩, some P, .site DrawSite a, g, false, []⟩ :: rest) ∨
       (l.activation = P ∧ ∃ v, l.observation = .returnSite ⟨DrawSite, a, v, tk.serial⟩) := by
   obtain ⟨⟨L, T⟩, obs⟩ := l
   by_cases hl : L = lane
@@ -36,10 +36,13 @@ theorem ActivationStep.drawLeaf_top {A : ABI} {p : Nat} {code : CodeTable A} {s 
     generalize hb : Label.bracket ⟨⟨L, T⟩, obs⟩ = br at one
     generalize t.stack L = after at one ⊢
     cases one with
-    | other => exact .inl ⟨f, rfl⟩
+    | other | pushScope => exact .inl ⟨f, rfl⟩
     | beginSite generated _ _ =>
       simp [Entry.resourceLeaf, isResourceSite] at generated
-    | returnSite _ _ _ _ =>
+    | dropBuffer hrem => obtain ⟨pre, post, h, -⟩ := hrem; cases pre <;> simp at h
+    | unwindMutex hrem _ => obtain ⟨pre, post, h, -⟩ := hrem; cases pre <;> simp at h
+    | beginStagedDrop generated _ _ _ => simp [Entry.resourceLeaf, isResourceSite] at generated
+    | returnSite _ _ _ _ _ =>
       refine .inr ⟨rfl, ?_⟩
       cases obs <;> simp [Label.bracket] at hb
       all_goals (subst hb; exact ⟨_, rfl⟩)
@@ -87,7 +90,7 @@ theorem Run.unissued (hH : WellBehavedHost H) (r : Run b H) : ∀ x, x ≤ r.log
         obtain ⟨act, obs⟩ := l
         simp only at hobs
         subst hobs
-        obtain ⟨_, _, head⟩ := hstack.draw_is_live
+        obtain ⟨_, _, _, head⟩ := hstack.draw_is_live
         have frames := prev.frames act.lane
         rw [head] at frames
         have issued : ticket.serial < (r.states x).activations.nextTicket := by
@@ -161,7 +164,9 @@ theorem ActivationStep.frame_origin {A : ABI} {p : Nat} {code : CodeTable A} {s 
     (hsv : sv ∈ t.stack lane) :
     sv.parent = none ∨ (∃ sv' ∈ s.stack lane, savedIdent sv' = savedIdent sv) ∨
       (∃ k a, sv.parent = some l.activation ∧ sv.entry = .site k a ∧
-        l.observation = .beginSite sv.activation.ticket k a ∧ sv.activation.lane = l.activation.lane) := by
+        l.observation = .beginSite sv.activation.ticket k a ∧ sv.activation.lane = l.activation.lane) ∨
+      (∃ path, sv.parent = some l.activation ∧ sv.entry = .stagedDrop path ∧
+        l.observation = .beginStagedDrop sv.activation.ticket path ∧ sv.activation.lane = l.activation.lane) := by
   by_cases hl : l.activation.lane = lane
   · subst hl
     obtain ⟨⟨L, T⟩, obs⟩ := l
@@ -174,50 +179,46 @@ theorem ActivationStep.frame_origin {A : ABI} {p : Nat} {code : CodeTable A} {s 
     generalize hold : s.stack L = old at one
     generalize hnew : t.stack L = new at one hsv
     cases one with
-    | other => exact .inr (.inl ⟨sv, hsv, rfl⟩)
-    | callerDrop => cases hsv
-    | enter _ =>
+    | other | pushScope | onceLockInit _ => exact .inr (.inl ⟨sv, hsv, rfl⟩)
+    | callerDrop | leave _ | leaveUnwoundABI | leaveThread _ | leaveUnwoundThread => cases hsv
+    | enter _ | enterThread _ =>
       simp only [List.mem_singleton] at hsv
       subst hsv
       exact .inl rfl
-    | leave _ => cases hsv
+    | dropBuffer _ | unwindMutex _ _ | draw _ =>
+      rcases List.mem_cons.1 hsv with rfl | hsv
+      · exact .inr (.inl ⟨_, List.mem_cons_self, rfl⟩)
+      · exact .inr (.inl ⟨sv, List.mem_cons_of_mem _ hsv, rfl⟩)
     | beginSite _ _ _ =>
       rcases List.mem_cons.1 hsv with rfl | hsv
-      · refine .inr (.inr ⟨_, _, rfl, rfl, ?_, rfl⟩)
+      · refine .inr (.inr (.inl ⟨_, _, rfl, rfl, ?_, rfl⟩))
         cases obs <;> simp [Label.bracket] at hb
         obtain ⟨rfl, rfl, rfl⟩ := hb
         rfl
       · rcases List.mem_cons.1 hsv with rfl | hsv
         · exact .inr (.inl ⟨_, List.mem_cons_self, rfl⟩)
         · exact .inr (.inl ⟨sv, List.mem_cons_of_mem _ hsv, rfl⟩)
-    | returnSite _ _ _ _ =>
+    | beginStagedDrop _ _ _ _ =>
+      rcases List.mem_cons.1 hsv with rfl | hsv
+      · refine .inr (.inr (.inr ⟨_, rfl, rfl, ?_, rfl⟩))
+        cases obs <;> simp [Label.bracket] at hb
+        obtain ⟨rfl, rfl⟩ := hb
+        rfl
+      · rcases List.mem_cons.1 hsv with rfl | hsv
+        · exact .inr (.inl ⟨_, List.mem_cons_self, rfl⟩)
+        · exact .inr (.inl ⟨sv, List.mem_cons_of_mem _ hsv, rfl⟩)
+    | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ =>
       rcases List.mem_cons.1 hsv with rfl | hsv
       · exact .inr (.inl ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, rfl⟩)
       · exact .inr (.inl ⟨sv, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hsv), rfl⟩)
-    | returnCatchErr _ _ =>
-      rcases List.mem_cons.1 hsv with rfl | hsv
-      · exact .inr (.inl ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, rfl⟩)
-      · exact .inr (.inl ⟨sv, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hsv), rfl⟩)
-    | returnOnceLockGetOrInit _ _ =>
-      rcases List.mem_cons.1 hsv with rfl | hsv
-      · exact .inr (.inl ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, rfl⟩)
-      · exact .inr (.inl ⟨sv, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hsv), rfl⟩)
-    | draw _ =>
-      rcases List.mem_cons.1 hsv with rfl | hsv
-      · exact .inr (.inl ⟨_, List.mem_cons_self, rfl⟩)
-      · exact .inr (.inl ⟨sv, List.mem_cons_of_mem _ hsv, rfl⟩)
-    | onceLockInit _ => exact .inr (.inl ⟨sv, hsv, rfl⟩)
-    | enterThread _ =>
-      simp only [List.mem_singleton] at hsv
-      subst hsv
-      exact .inl rfl
-    | leaveThread _ => cases hsv
   · exact .inr (.inl ⟨sv, by rw [← step.otherLanes lane (Ne.symm hl)]; exact hsv, rfl⟩)
 
 /-- Every frame with a parent on a run's stacks was pushed by a `beginSite` of that parent at an earlier position. -/
 theorem Run.siteFrame_begun (r : Run b H) : ∀ x, x ≤ r.log.length → ∀ lane (sv : Saved r.code r.p),
     sv ∈ (r.states x).activations.stack lane → ∀ par, sv.parent = some par →
-      ∃ b' < x, ∃ k a, sv.entry = .site k a ∧ r.log[b']? = some ⟨par, .beginSite sv.activation.ticket k a⟩ := by
+      ∃ b' < x,
+        (∃ k a, sv.entry = .site k a ∧ r.log[b']? = some ⟨par, .beginSite sv.activation.ticket k a⟩) ∨
+        (∃ path, sv.entry = .stagedDrop path ∧ r.log[b']? = some ⟨par, .beginStagedDrop sv.activation.ticket path⟩) := by
   intro x
   induction x with
   | zero =>
@@ -228,15 +229,26 @@ theorem Run.siteFrame_begun (r : Run b H) : ∀ x, x ≤ r.log.length → ∀ la
     intro hx lane sv hsv par hpar
     have hxl : x < r.log.length := by omega
     rcases ActivationStep.frame_origin (r.step x hxl).stack lane sv hsv with hnone | ⟨sv', hmem, hid⟩ |
-      ⟨k, a, hp, he, hobs, -⟩
+      ⟨k, a, hp, he, hobs, -⟩ | ⟨path, hp, he, hobs, -⟩
     · rw [hnone] at hpar; cases hpar
     · simp only [savedIdent, Prod.mk.injEq] at hid
       obtain ⟨hact, hp', he'⟩ := hid
-      obtain ⟨b', hb', k, a, hent, hlog⟩ := ih (Nat.le_of_lt hxl) lane sv' hmem par (hp'.trans hpar)
-      exact ⟨b', by omega, k, a, he' ▸ hent, by rw [← hact]; exact hlog⟩
+      obtain ⟨b', hb', hcase⟩ := ih (Nat.le_of_lt hxl) lane sv' hmem par (hp'.trans hpar)
+      rcases hcase with ⟨k, a, hent, hlog⟩ | ⟨path, hent, hlog⟩
+      · exact ⟨b', by omega, .inl ⟨k, a, he' ▸ hent, by rw [← hact]; exact hlog⟩⟩
+      · exact ⟨b', by omega, .inr ⟨path, he' ▸ hent, by rw [← hact]; exact hlog⟩⟩
     · rw [hp] at hpar
       cases hpar
-      refine ⟨x, by omega, k, a, he, ?_⟩
+      refine ⟨x, by omega, .inl ⟨k, a, he, ?_⟩⟩
+      rw [List.getElem?_eq_getElem hxl]
+      congr 1
+      generalize r.log[x] = l at hobs ⊢
+      obtain ⟨act, obs⟩ := l
+      simp only at hobs ⊢
+      rw [hobs]
+    · rw [hp] at hpar
+      cases hpar
+      refine ⟨x, by omega, .inr ⟨path, he, ?_⟩⟩
       rw [List.getElem?_eq_getElem hxl]
       congr 1
       generalize r.log[x] = l at hobs ⊢
@@ -249,7 +261,7 @@ theorem ActivationStep.no_begin_under_drawLeaf {A : ABI} {p : Nat} {code : CodeT
     {s t : Activations code p} {l : Label A p} (step : ActivationStep s l t) {lane : ResourceId p .lane}
     {tk : ResourceId p .invocation} {P : Activation p} {a : Generated.Arg DrawSite}
     {f : CursorState (code (.site DrawSite a)).body.Frame} {rest : List (Saved code p)}
-    (htop : s.stack lane = ⟨⟨lane, tk⟩, some P, .site DrawSite a, f⟩ :: rest) (hl : l.activation.lane = lane)
+    (htop : s.stack lane = ⟨⟨lane, tk⟩, some P, .site DrawSite a, f, false, []⟩ :: rest) (hl : l.activation.lane = lane)
     (t' : ResourceId p .invocation) (k : Generated.Site) (a' : Generated.Arg k) :
     l.observation ≠ .beginSite t' k a' := by
   intro hobs
@@ -272,7 +284,7 @@ theorem Run.drawLeaf_top (r : Run b H) {b' : Nat} (hbl : b' < r.log.length) {P :
     (hlb : r.log[b'] = ⟨P, .beginSite tk DrawSite a⟩) :
     ∀ x, b' < x → x ≤ r.log.length →
       (∀ y, b' < y → y < x → ∀ (hy : y < r.log.length) v, r.log[y] ≠ ⟨P, .returnSite ⟨DrawSite, a, v, tk.serial⟩⟩) →
-      ∃ f rest, (r.states x).activations.stack P.lane = ⟨⟨P.lane, tk⟩, some P, .site DrawSite a, f⟩ :: rest := by
+      ∃ f rest, (r.states x).activations.stack P.lane = ⟨⟨P.lane, tk⟩, some P, .site DrawSite a, f, false, []⟩ :: rest := by
   intro x hbx
   induction x with
   | zero => omega
@@ -341,9 +353,12 @@ theorem Run.returnedDraw_begun (r : Run b H) {d : Nat} (hd : d < r.log.length) {
   generalize hold : (r.states d).activations.stack rec.call.lane = old at one
   generalize (r.states (d + 1)).activations.stack rec.call.lane = new at one
   cases one with
-  | returnSite _ _ _ _ =>
-    obtain ⟨b', hb', k', a', hent, hlog⟩ :=
+  | returnSite _ _ _ _ _ =>
+    obtain ⟨b', hb', hcase⟩ :=
       r.siteFrame_begun d (Nat.le_of_lt hd) rec.call.lane _ (by rw [hold]; exact List.mem_cons_self) _ rfl
+    rcases hcase with ⟨k', a', hent, hlog⟩ | ⟨path, hent, -⟩
+    swap
+    · cases hent
     simp only [Entry.site.injEq] at hent
     obtain ⟨rfl, hheq⟩ := hent
     cases hheq
@@ -731,22 +746,25 @@ theorem Run.drawsByCaller (r : Run b H) (hc : r.WellBehavedCaller) : r.DrawsByCa
   have hd : d < r.log.length := by omega
   rw [List.getElem?_map, List.getElem?_eq_getElem hd, Option.map_some] at hd_ret
   obtain ⟨v, hld⟩ := drawEvent_returned_label (Option.some.inj hd_ret)
-  obtain ⟨ancestor, e, f, g, hleaf, hmem, hpref⟩ := r.returnSite_prefix hd hld
+  obtain ⟨ancestor, e, f, g, u, drops, hleaf, hmem, hpref⟩ := r.returnSite_prefix hd hld
   have hleave_mem : .leave ⟨.atomicUpdate, rec.call.arg, v, rec.call.ticket.serial⟩ ∈
       e.events ⟨rec.call.lane, rec.call.parent⟩ (r.log.take d) ++
         [.leave ⟨.atomicUpdate, rec.call.arg, v, rec.call.ticket.serial⟩] :=
     List.mem_append_right _ List.mem_cons_self
-  obtain ⟨sites, f0, hstack, hsites⟩ := r.stack_abi_span hc hj hl d hed (Nat.le_of_lt hdj)
+  obtain ⟨sites, f0, u0, drops0, hstack, hsites⟩ := r.stack_abi_span hc hj hl d hed (Nat.le_of_lt hdj)
   rw [hlane, hstack] at hmem
   rcases List.mem_append.mp hmem with hsite_mem | hbot_mem
-  · obtain ⟨k', arg', he_eq⟩ := hsites _ hsite_mem
-    subst he_eq
-    have hne : k' ≠ .atomicUpdate := by
-      intro hk
-      subst hk
-      simp [Entry.resourceLeaf, isResourceSite] at hleaf
-    exact absurd rfl (readsWithin_of_eq_entry_draw (r.pinned.site k' arg') hpref
-      (siteEntry_noAtomicUpdate k' arg' hne) hleave_mem)
+  · rcases hsites _ hsite_mem with ⟨k', arg', he_eq⟩ | ⟨path, he_eq⟩
+    · subst he_eq
+      have hne : k' ≠ .atomicUpdate := by
+        intro hk
+        subst hk
+        simp [Entry.resourceLeaf, isResourceSite] at hleaf
+      exact absurd rfl (readsWithin_of_eq_entry_draw (r.pinned.site k' arg') hpref
+        (siteEntry_noAtomicUpdate k' arg' hne) hleave_mem)
+    · subst he_eq
+      exact absurd rfl (readsWithin_of_eq_entry_draw (r.pinned.stagedDrop path) hpref
+        (stagedDropEntry_noAtomicUpdate path) hleave_mem)
   · have hfr := List.mem_singleton.mp hbot_mem
     have hact_eq : (⟨owner.lane, rec.call.parent⟩ : Activation r.p) = owner := congrArg Saved.activation hfr
     have hpar : rec.call.parent = owner.ticket := congrArg Activation.ticket hact_eq

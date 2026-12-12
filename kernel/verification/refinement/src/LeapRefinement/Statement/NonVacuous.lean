@@ -137,6 +137,7 @@ theorem callerSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     | .abi c args => sessionEntryCode c args
     | .site k a => siteEntryCode k a
     | .thread start => threadEntryCode start
+    | .stagedDrop path => stagedDropEntryCode path
   let tls₀ : ThreadLocal 0 := ThreadLocal.initial 0
   let atom : AtomicExecution 0 :=
     { event := fun _ => none, initial := fun _ => none,
@@ -154,9 +155,11 @@ theorem callerSerial_nil {b : BuildIdentity} (hb : b.kernel = extractedImage) :
     { p := 0, code := code, atom := atom, base := r, now := r, log := [],
       replay := .nil _ _,
       start := ⟨rfl, rfl, (HeapAtStart.empty.createLane : HeapAtStart callerHeap), rfl, rfl, rfl, rfl, FileState.empty_fresh⟩,
-      pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl⟩,
+      pinned := ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩,
       caller := ⟨⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩,
-        ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l)⟩⟩ }
+        ⟨fun pre l h => absurd h (hnil pre l), fun pre l h => absurd h (hnil pre l),
+          fun pre l h => absurd h (hnil pre l)⟩,
+        fun pre l post h => by simp at h⟩ }
   refine ⟨σ, ⟨⟨⟨hb, rfl, fun k hk => absurd hk (Nat.not_lt_zero _)⟩,
       fun pre l h => absurd h (hnil pre l)⟩,
       callerLane, tls₀, rfl, ?_, rfl, rfl,
@@ -288,11 +291,11 @@ theorem quiet_pairs_replay {p : Nat} {code : CodeTable sessionABI}
       BodyPrefix (code e).body s' List.nil s_end ∧
       BoundaryReplay (sessionPublicOps p) atom hist
         { R with
-          stack := Function.update R.stack lane (⟨owner, parent, e, s⟩ :: restStack)
+          stack := Function.update R.stack lane (⟨owner, parent, e, s, false, []⟩ :: restStack)
           nextTicket := j }
         labels
         { R with
-          stack := Function.update R.stack lane (⟨owner, parent, e, s'⟩ :: restStack)
+          stack := Function.update R.stack lane (⟨owner, parent, e, s', false, []⟩ :: restStack)
           nextTicket := j + q.length } := by
   sorry
 

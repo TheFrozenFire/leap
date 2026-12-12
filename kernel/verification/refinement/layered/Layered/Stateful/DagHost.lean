@@ -228,7 +228,7 @@ def openPublicStepM6 {p : Nat} (openActs : List (Activation p × ReceiverAccess)
     List (Activation p × ReceiverAccess) :=
   match l.observation with
   | .enterABI c _ => (l.activation, receiverAccessM6 c) :: openActs
-  | .leaveABI _ _ _ _ => openActs.filter fun x => decide (x.1 ≠ l.activation)
+  | .leaveABI _ _ _ _ | .leaveUnwoundABI _ _ => openActs.filter fun x => decide (x.1 ≠ l.activation)
   | _ => openActs
 
 /-- The public activations entered in `log` and not yet left, with the receiver each borrows. -/
@@ -260,7 +260,12 @@ def PublicWellBracketedM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
         ∀ l' ∈ inner, l'.activation = l.activation → l'.isABI = false) ∧
   (∀ pre l, pre ++ [l] <+: log → l.isABI = true →
     ∀ pre' l', pre' ++ [l'] <+: pre → l'.activation.ticket = l.activation.ticket →
-      l'.activation.lane = l.activation.lane)
+      l'.activation.lane = l.activation.lane) ∧
+  (∀ pre l, pre ++ [l] <+: log →
+    ∀ c args, l.observation = .leaveUnwoundABI c args →
+      (l.activation, receiverAccessM6 c) ∈ OpenPublicM6 pre ∧
+      ∃ prior inner, pre = prior ++ ⟨l.activation, .enterABI c args⟩ :: inner ∧
+        ∀ l' ∈ inner, l'.activation = l.activation → l'.isABI = false)
 
 /-! ### The runtime and the execution predicate -/
 

@@ -130,7 +130,7 @@ theorem Run.transcript_getElem_eq (r : Run b H) {k : Nat} (hk : k < r.transcript
 private theorem Run.abi_mem_at_leave (r : Run b H) {j : Nat} (hj : j < r.log.length)
     {owner : Activation r.p} {c : Call} {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
     (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
-    ∃ anc f, ⟨owner, anc, .abi c a, f⟩ ∈ (r.states j).activations.stack owner.lane := by
+    ∃ anc f u drops, ⟨owner, anc, .abi c a, f, u, drops⟩ ∈ (r.states j).activations.stack owner.lane := by
   have hstep := (r.step j hj).stack
   rw [hl] at hstep
   have hcur := hstep.current
@@ -142,7 +142,7 @@ private theorem Run.abi_mem_at_leave (r : Run b H) {j : Nat} (hj : j < r.log.len
   cases hcur with
   | leave _ =>
     cases hop
-    exact ⟨none, _, List.mem_singleton_self _⟩
+    exact ⟨none, _, _, _, List.mem_singleton_self _⟩
   | _ => cases hop
 
 /-! ### 2. Stepping a coarse `Body` and its `Body.expand Twin.fineOp` lockstep across one reply -/
@@ -281,7 +281,7 @@ private theorem sessionCoarseSite_cases {s : PureSite}
 private theorem Run.nonDraw_step (hH : WellBehavedHost H) (r : Run b H)
     {j p_cur : Nat} (hpj : p_cur ≤ j) (hj : j ≤ r.log.length)
     {owner : Activation r.p} {c0 : Call} {a0 : SessionArgs c0}
-    (habi_owner : ∃ anc f, ⟨owner, anc, .abi c0 a0, f⟩ ∈ (r.states j).activations.stack owner.lane)
+    (habi_owner : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (r.states j).activations.stack owner.lane)
     {key : PureSite} {arg : PureSite.Arg key} {val : PureSite.Reply key} {tk : Nat}
     (hkey_nd : key ≠ .nextCheckpoint)
     (hkey_sess : sessionCoarseSite key = true)
@@ -381,7 +381,7 @@ private theorem Run.nonDraw_step (hH : WellBehavedHost H) (r : Run b H)
 private theorem Run.simpleReplies_of_noTarget (hH : WellBehavedHost H) (r : Run b H)
     {j : Nat} (hj : j ≤ r.log.length)
     {owner : Activation r.p} {c0 : Call} {a0 : SessionArgs c0}
-    (habi_owner : ∃ anc f, ⟨owner, anc, .abi c0 a0, f⟩ ∈ (r.states j).activations.stack owner.lane)
+    (habi_owner : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (r.states j).activations.stack owner.lane)
     {q : Cursor Generated.signature} {cs : Cursor pureSignature}
     (hreal : RealizedBy Twin.fineOp q cs [])
     (hnodraw : ∀ x ∈ q, ∀ arg ans t, x = ⟨.atomicUpdate, arg, ans, t⟩ → replyDraw ans = none)
@@ -453,7 +453,7 @@ private theorem Run.simpleReplies_of_noTarget (hH : WellBehavedHost H) (r : Run 
 private theorem Run.simpleReplies_of_draws (hH : WellBehavedHost H) (r : Run b H)
     {j : Nat} (hj : j ≤ r.log.length)
     {owner : Activation r.p} {c0 : Call} {a0 : SessionArgs c0}
-    (habi_owner : ∃ anc f, ⟨owner, anc, .abi c0 a0, f⟩ ∈ (r.states j).activations.stack owner.lane)
+    (habi_owner : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (r.states j).activations.stack owner.lane)
     {iid : InputId} {q : Cursor Generated.signature} {cs : Cursor pureSignature}
     (hreal : RealizedBy Twin.fineOp q cs [])
     (hsites : AllReplies (fun x => sessionCoarseSite x.site = true) cs)

@@ -26,24 +26,24 @@ private theorem bracketStep_tail_not_resourceLeaf {A p} {code : CodeTable A} {ow
     (hprev : ∀ top rest, stack = top :: rest → ∀ fr ∈ rest, fr.entry.resourceLeaf = false) :
     ∀ top rest, after = top :: rest → ∀ fr ∈ rest, fr.entry.resourceLeaf = false := by
   cases step with
-  | other | draw _ | onceLockInit _ =>
+  | other | pushScope | dropBuffer _ | unwindMutex _ _ | draw _ | onceLockInit _ =>
     intro top rest h fr hfr
     cases h
     exact hprev _ _ rfl fr hfr
-  | callerDrop | leave _ | leaveThread _ =>
+  | callerDrop | leave _ | leaveUnwoundABI | leaveThread _ | leaveUnwoundThread =>
     intro top rest h
     cases h
   | enter _ | enterThread _ =>
     intro top rest h fr hfr
     cases h
     cases hfr
-  | beginSite hgen _ _ =>
+  | beginSite hgen _ _ | beginStagedDrop hgen _ _ _ =>
     intro top rest h fr hfr
     cases h
     rcases List.mem_cons.mp hfr with rfl | hmem
     · exact hgen
     · exact hprev _ _ rfl fr hmem
-  | returnSite _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ =>
+  | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ _ =>
     intro top rest h fr hfr
     cases h
     exact hprev _ _ rfl fr (List.mem_cons_of_mem _ hfr)
@@ -83,9 +83,9 @@ theorem Run.returnSite_prefix (r : Run b H) {j : Nat} (hj : j < r.log.length)
     {owner : Activation r.p} {rep : ReplyAt Generated.signature}
     (hl : r.log[j] = ⟨owner, .returnSite rep⟩) :
     ∃ (ancestor : Option (Activation r.p)) (e : Entry sessionABI) (f : (r.code e).body.Frame)
-      (g : CursorState (r.code e).body.Frame),
+      (g : CursorState (r.code e).body.Frame) (u : Bool) (drops : List DropItem),
       e.resourceLeaf = false ∧
-      ⟨owner, ancestor, e, .waiting f rep.ticket⟩ ∈ (r.states j).activations.stack owner.lane ∧
+      ⟨owner, ancestor, e, .waiting f rep.ticket, u, drops⟩ ∈ (r.states j).activations.stack owner.lane ∧
       BodyPrefix (r.code e).body (.running (r.code e).body.entry)
         (e.events owner (r.log.take j) ++ [.leave rep]) g := by
   have hstep := (r.step j hj).stack
@@ -99,18 +99,18 @@ theorem Run.returnSite_prefix (r : Run b H) {j : Nat} (hj : j < r.log.length)
   generalize (r.states (j + 1)).activations.nextTicket = next at hcur
   generalize (r.states (j + 1)).activations.stack owner.lane = after at hcur
   cases hcur with
-  | returnSite _ _ _ resume =>
+  | returnSite _ _ _ resume _ =>
     have hleaf := htail _ _ rfl _ List.mem_cons_self
     have hsusp := stackHistory_second hhist
-    exact ⟨_, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
+    exact ⟨_, _, _, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
   | returnCatchErr _ resume =>
     have hleaf := htail _ _ rfl _ List.mem_cons_self
     have hsusp := stackHistory_second hhist
-    exact ⟨_, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
+    exact ⟨_, _, _, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
   | returnOnceLockGetOrInit _ resume =>
     have hleaf := htail _ _ rfl _ List.mem_cons_self
     have hsusp := stackHistory_second hhist
-    exact ⟨_, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
+    exact ⟨_, _, _, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
 
 private theorem readsWithin_of_eq_entry {A : ABI} {e : Entry A} {c₁ c₂ : EntryCode e}
     {P : Generated.Site → Prop} {evs : List BindEvent} {g : CursorState c₁.body.Frame}
@@ -126,29 +126,34 @@ theorem Run.returnSite_readsWithin (r : Run b H) {P : Generated.Site → Prop}
     (habi : ∀ c a, (sessionEntryCode c a).body.ReadsWithin P)
     (hthr : ∀ start, (threadEntryCode (A := sessionABI) start).body.ReadsWithin P)
     (hsite : ∀ k a, (siteEntryCode (A := sessionABI) k a).body.ReadsWithin P)
+    (hstaged : ∀ path, (stagedDropEntryCode (A := sessionABI) path).body.ReadsWithin P)
     {j : Nat} (hj : j < r.log.length) {owner : Activation r.p} {rep : ReplyAt Generated.signature}
     (hl : r.log[j] = ⟨owner, .returnSite rep⟩) : P rep.site := by
-  obtain ⟨_, e, _, _, _, _, hpref⟩ := r.returnSite_prefix hj hl
+  obtain ⟨_, e, _, _, _, _, _, _, hpref⟩ := r.returnSite_prefix hj hl
   have hmem : .leave rep ∈ e.events owner (r.log.take j) ++ [.leave rep] :=
     List.mem_append_right _ List.mem_cons_self
   cases e with
   | abi c a => exact readsWithin_of_eq_entry (r.pinned.abi c a) hpref (habi c a) hmem
   | thread start => exact readsWithin_of_eq_entry (r.pinned.thread start) hpref (hthr start) hmem
   | site k a => exact readsWithin_of_eq_entry (r.pinned.site k a) hpref (hsite k a) hmem
+  | stagedDrop path => exact readsWithin_of_eq_entry (r.pinned.stagedDrop path) hpref (hstaged path) hmem
 
 private theorem bracketStep_abi_span {p : Nat} {code : CodeTable sessionABI} {owner act : Activation p}
     {c : Call} {a : SessionArgs c} {n next : Nat} {stack after : List (Saved code p)}
     {op : Option (Bracket sessionABI p)}
     (step : BracketStep code act n stack op next after)
-    (hnoLeave : ∀ c' a' ret' out', op = some (.leave c' a' ret' out') → act ≠ owner)
+    (hnoLeave : (∀ c' a' ret' out', op = some (.leave c' a' ret' out') → act ≠ owner) ∧
+      (∀ c' a', op = some (.leaveUnwoundABI c' a') → act ≠ owner))
     {sites : List (Saved code p)} {f : CursorState (code (.abi c a)).body.Frame}
-    (hstack : stack = sites ++ [⟨owner, none, .abi c a, f⟩])
-    (hsites : ∀ fr ∈ sites, ∃ k arg, fr.entry = .site k arg) :
-    ∃ (sites' : List (Saved code p)) (f' : CursorState (code (.abi c a)).body.Frame),
-      after = sites' ++ [⟨owner, none, .abi c a, f'⟩] ∧
-      ∀ fr ∈ sites', ∃ k arg, fr.entry = .site k arg := by
+    {u : Bool} {drops : List DropItem}
+    (hstack : stack = sites ++ [⟨owner, none, .abi c a, f, u, drops⟩])
+    (hsites : ∀ fr ∈ sites, (∃ k arg, fr.entry = .site k arg) ∨ (∃ path, fr.entry = .stagedDrop path)) :
+    ∃ (sites' : List (Saved code p)) (f' : CursorState (code (.abi c a)).body.Frame)
+      (u' : Bool) (drops' : List DropItem),
+      after = sites' ++ [⟨owner, none, .abi c a, f', u', drops'⟩] ∧
+      ∀ fr ∈ sites', (∃ k arg, fr.entry = .site k arg) ∨ (∃ path, fr.entry = .stagedDrop path) := by
   cases step with
-  | other => exact ⟨sites, f, hstack, hsites⟩
+  | other | pushScope _ | onceLockInit _ => exact ⟨sites, f, u, drops, hstack, hsites⟩
   | callerDrop | enter _ | enterThread _ =>
     cases sites <;> simp at hstack
   | leave _ =>
@@ -156,41 +161,107 @@ private theorem bracketStep_abi_span {p : Nat} {code : CodeTable sessionABI} {ow
     | nil =>
       simp only [List.nil_append, List.cons.injEq, and_true] at hstack
       have hact : act = owner := congrArg Saved.activation hstack
-      exact absurd hact (hnoLeave _ _ _ _ rfl)
+      exact absurd hact (hnoLeave.1 _ _ _ _ rfl)
     | cons _ _ => simp at hstack
-  | leaveThread _ =>
+  | leaveUnwoundABI =>
+    cases sites with
+    | nil =>
+      simp only [List.nil_append, List.cons.injEq, and_true] at hstack
+      have hact : act = owner := congrArg Saved.activation hstack
+      exact absurd hact (hnoLeave.2 _ _ rfl)
+    | cons _ _ => simp at hstack
+  | leaveThread _ | leaveUnwoundThread =>
     cases sites with
     | nil =>
       simp only [List.nil_append, List.cons.injEq, and_true] at hstack
       have hent := congrArg Saved.entry hstack
       cases hent
     | cons _ _ => simp at hstack
-  | @beginSite ancestor e f0 g t k arg rest _ _ _ =>
+  | @dropBuffer ancestor e f0 u0 b0 h0 d0 d0' rest _ =>
     cases sites with
     | nil =>
       simp only [List.nil_append, List.cons.injEq] at hstack
       obtain ⟨hfr, rfl⟩ := hstack
       cases hfr
-      refine ⟨[Saved.start code ⟨owner.lane, t⟩ (some owner) (.site k arg)], .waiting g t.serial, rfl, ?_⟩
-      intro fr hmem
-      rcases List.mem_singleton.mp hmem with rfl
-      exact ⟨k, arg, rfl⟩
+      exact ⟨[], f, u, d0', rfl, fun _ h => nomatch h⟩
     | cons s ss =>
       simp only [List.cons_append, List.cons.injEq] at hstack
       obtain ⟨hfr, rfl⟩ := hstack
-      refine ⟨Saved.start code ⟨act.lane, t⟩ (some act) (.site k arg) :: ⟨act, ancestor, e, .waiting g t.serial⟩ :: ss,
-        f, rfl, ?_⟩
+      refine ⟨⟨act, ancestor, e, f0, u0, d0'⟩ :: ss, f, u, drops, rfl, ?_⟩
       intro fr hmem
       rcases List.mem_cons.mp hmem with rfl | hmem
-      · exact ⟨k, arg, rfl⟩
+      · have : e = s.entry := congrArg Saved.entry hfr
+        rcases hsites s List.mem_cons_self with ⟨k', arg', hse⟩ | ⟨path, hse⟩
+        · exact .inl ⟨k', arg', this.trans hse⟩
+        · exact .inr ⟨path, this.trans hse⟩
+      · exact hsites fr (List.mem_cons_of_mem _ hmem)
+  | @unwindMutex ancestor e f0 u0 m0 cid0 d0 d0' rest _ _ =>
+    cases sites with
+    | nil =>
+      simp only [List.nil_append, List.cons.injEq] at hstack
+      obtain ⟨hfr, rfl⟩ := hstack
+      cases hfr
+      exact ⟨[], f, true, d0', rfl, fun _ h => nomatch h⟩
+    | cons s ss =>
+      simp only [List.cons_append, List.cons.injEq] at hstack
+      obtain ⟨hfr, rfl⟩ := hstack
+      refine ⟨⟨act, ancestor, e, f0, true, d0'⟩ :: ss, f, u, drops, rfl, ?_⟩
+      intro fr hmem
+      rcases List.mem_cons.mp hmem with rfl | hmem
+      · have : e = s.entry := congrArg Saved.entry hfr
+        rcases hsites s List.mem_cons_self with ⟨k', arg', hse⟩ | ⟨path, hse⟩
+        · exact .inl ⟨k', arg', this.trans hse⟩
+        · exact .inr ⟨path, this.trans hse⟩
+      · exact hsites fr (List.mem_cons_of_mem _ hmem)
+  | @beginSite ancestor e f0 g t k arg d0 rest _ _ _ =>
+    cases sites with
+    | nil =>
+      simp only [List.nil_append, List.cons.injEq] at hstack
+      obtain ⟨hfr, rfl⟩ := hstack
+      cases hfr
+      refine ⟨[Saved.start code ⟨owner.lane, t⟩ (some owner) (.site k arg)], .waiting g t.serial, false, drops, rfl, ?_⟩
+      intro fr hmem
+      rcases List.mem_singleton.mp hmem with rfl
+      exact .inl ⟨k, arg, rfl⟩
+    | cons s ss =>
+      simp only [List.cons_append, List.cons.injEq] at hstack
+      obtain ⟨hfr, rfl⟩ := hstack
+      refine ⟨Saved.start code ⟨act.lane, t⟩ (some act) (.site k arg) ::
+        ⟨act, ancestor, e, .waiting g t.serial, false, d0⟩ :: ss, f, u, drops, rfl, ?_⟩
+      intro fr hmem
+      rcases List.mem_cons.mp hmem with rfl | hmem
+      · exact .inl ⟨k, arg, rfl⟩
       · rcases List.mem_cons.mp hmem with rfl | hmem
-        · obtain ⟨k', arg', hse⟩ := hsites s List.mem_cons_self
-          have : e = s.entry := congrArg Saved.entry hfr
-          exact ⟨k', arg', this.trans hse⟩
+        · have : e = s.entry := congrArg Saved.entry hfr
+          rcases hsites s List.mem_cons_self with ⟨k', arg', hse⟩ | ⟨path, hse⟩
+          · exact .inl ⟨k', arg', this.trans hse⟩
+          · exact .inr ⟨path, this.trans hse⟩
         · exact hsites fr (List.mem_cons_of_mem _ hmem)
-  | @returnSite ancestor e f0 g t k arg v child rest _ _ _ _
-  | @returnCatchErr ancestor e f0 g t k arg v child rest _ _
-  | @returnOnceLockGetOrInit ancestor e f0 g t k l c0 fn v child rest _ _ =>
+  | @beginStagedDrop ancestor e f0 u0 t path d0 rest _ _ _ _ =>
+    cases sites with
+    | nil =>
+      simp only [List.nil_append, List.cons.injEq] at hstack
+      obtain ⟨hfr, rfl⟩ := hstack
+      cases hfr
+      refine ⟨[Saved.start code ⟨owner.lane, t⟩ (some owner) (.stagedDrop path)], f, true, drops, rfl, ?_⟩
+      intro fr hmem
+      rcases List.mem_singleton.mp hmem with rfl
+      exact .inr ⟨path, rfl⟩
+    | cons s ss =>
+      simp only [List.cons_append, List.cons.injEq] at hstack
+      obtain ⟨hfr, rfl⟩ := hstack
+      refine ⟨Saved.start code ⟨act.lane, t⟩ (some act) (.stagedDrop path) ::
+        ⟨act, ancestor, e, f0, true, d0⟩ :: ss, f, u, drops, rfl, ?_⟩
+      intro fr hmem
+      rcases List.mem_cons.mp hmem with rfl | hmem
+      · exact .inr ⟨path, rfl⟩
+      · rcases List.mem_cons.mp hmem with rfl | hmem
+        · have : e = s.entry := congrArg Saved.entry hfr
+          rcases hsites s List.mem_cons_self with ⟨k', arg', hse⟩ | ⟨path', hse⟩
+          · exact .inl ⟨k', arg', this.trans hse⟩
+          · exact .inr ⟨path', this.trans hse⟩
+        · exact hsites fr (List.mem_cons_of_mem _ hmem)
+  | @returnSite ancestor e f0 g t k arg v child pd pd' rest _ _ _ _ _ =>
     cases sites with
     | nil => simp at hstack
     | cons s1 ss =>
@@ -199,18 +270,62 @@ private theorem bracketStep_abi_span {p : Nat} {code : CodeTable sessionABI} {ow
         simp only [List.cons_append, List.nil_append, List.cons.injEq] at hstack
         obtain ⟨_, hfr, rfl⟩ := hstack
         cases hfr
-        exact ⟨[], g, rfl, fun _ h => nomatch h⟩
+        exact ⟨[], g, false, pd', rfl, fun _ h => nomatch h⟩
       | cons s2 ss' =>
         simp only [List.cons_append, List.cons.injEq] at hstack
         obtain ⟨_, hfr, rfl⟩ := hstack
-        refine ⟨⟨act, ancestor, e, g⟩ :: ss', f, rfl, ?_⟩
+        refine ⟨⟨act, ancestor, e, g, false, pd'⟩ :: ss', f, u, drops, rfl, ?_⟩
         intro fr hmem
         rcases List.mem_cons.mp hmem with rfl | hmem
-        · obtain ⟨k', arg', hse⟩ := hsites s2 (List.mem_cons_of_mem _ List.mem_cons_self)
-          have : e = s2.entry := congrArg Saved.entry hfr
-          exact ⟨k', arg', this.trans hse⟩
+        · have : e = s2.entry := congrArg Saved.entry hfr
+          rcases hsites s2 (List.mem_cons_of_mem _ List.mem_cons_self) with ⟨k', arg', hse⟩ | ⟨path, hse⟩
+          · exact .inl ⟨k', arg', this.trans hse⟩
+          · exact .inr ⟨path, this.trans hse⟩
         · exact hsites fr (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hmem))
-  | @draw t arg ans f0 g rest _ =>
+  | @returnCatchErr ancestor e f0 g t k arg v child cu pd rest _ _
+  | @returnOnceLockGetOrInit ancestor e f0 g t k l c0 fn v child pd rest _ _ =>
+    cases sites with
+    | nil => simp at hstack
+    | cons s1 ss =>
+      cases ss with
+      | nil =>
+        simp only [List.cons_append, List.nil_append, List.cons.injEq] at hstack
+        obtain ⟨_, hfr, rfl⟩ := hstack
+        cases hfr
+        exact ⟨[], g, false, drops, rfl, fun _ h => nomatch h⟩
+      | cons s2 ss' =>
+        simp only [List.cons_append, List.cons.injEq] at hstack
+        obtain ⟨_, hfr, rfl⟩ := hstack
+        refine ⟨⟨act, ancestor, e, g, false, pd⟩ :: ss', f, u, drops, rfl, ?_⟩
+        intro fr hmem
+        rcases List.mem_cons.mp hmem with rfl | hmem
+        · have : e = s2.entry := congrArg Saved.entry hfr
+          rcases hsites s2 (List.mem_cons_of_mem _ List.mem_cons_self) with ⟨k', arg', hse⟩ | ⟨path, hse⟩
+          · exact .inl ⟨k', arg', this.trans hse⟩
+          · exact .inr ⟨path, this.trans hse⟩
+        · exact hsites fr (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hmem))
+  | @endStagedDrop ancestor e f0 t path child pd pd' rest _ _ =>
+    cases sites with
+    | nil => simp at hstack
+    | cons s1 ss =>
+      cases ss with
+      | nil =>
+        simp only [List.cons_append, List.nil_append, List.cons.injEq] at hstack
+        obtain ⟨_, hfr, rfl⟩ := hstack
+        cases hfr
+        exact ⟨[], f, true, pd', rfl, fun _ h => nomatch h⟩
+      | cons s2 ss' =>
+        simp only [List.cons_append, List.cons.injEq] at hstack
+        obtain ⟨_, hfr, rfl⟩ := hstack
+        refine ⟨⟨act, ancestor, e, f0, true, pd'⟩ :: ss', f, u, drops, rfl, ?_⟩
+        intro fr hmem
+        rcases List.mem_cons.mp hmem with rfl | hmem
+        · have : e = s2.entry := congrArg Saved.entry hfr
+          rcases hsites s2 (List.mem_cons_of_mem _ List.mem_cons_self) with ⟨k', arg', hse⟩ | ⟨path', hse⟩
+          · exact .inl ⟨k', arg', this.trans hse⟩
+          · exact .inr ⟨path', this.trans hse⟩
+        · exact hsites fr (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hmem))
+  | @draw t arg ans f0 g d0 rest _ =>
     cases sites with
     | nil =>
       simp only [List.nil_append, List.cons.injEq] at hstack
@@ -219,30 +334,30 @@ private theorem bracketStep_abi_span {p : Nat} {code : CodeTable sessionABI} {ow
     | cons s ss =>
       simp only [List.cons_append, List.cons.injEq] at hstack
       obtain ⟨_, rfl⟩ := hstack
-      refine ⟨⟨⟨act.lane, t⟩, some act, .site DrawSite arg, g⟩ :: ss, f, rfl, ?_⟩
+      refine ⟨⟨⟨act.lane, t⟩, some act, .site DrawSite arg, g, false, d0⟩ :: ss, f, u, drops, rfl, ?_⟩
       intro fr hmem
       rcases List.mem_cons.mp hmem with rfl | hmem
-      · exact ⟨DrawSite, arg, rfl⟩
+      · exact .inl ⟨DrawSite, arg, rfl⟩
       · exact hsites fr (List.mem_cons_of_mem _ hmem)
-  | onceLockInit _ =>
-    exact ⟨sites, f, hstack, hsites⟩
 
 /-- Throughout a returned public call's span `(enterPos j, j]`, the calling lane's stack has the public entry
-`⟨owner, none, .abi c a, f⟩` at its bottom and only `.site` frames above it. -/
+`⟨owner, none, .abi c a, f, u, drops⟩` at its bottom and only `.site` or `.stagedDrop` frames above it. -/
 theorem Run.stack_abi_span (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} (hj : j < r.log.length)
     {owner : Activation r.p} {c : Call} {a : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c a ret}
     (hl : r.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
     ∀ d, r.enterPos j < d → d ≤ j →
-      ∃ (sites : List (Saved r.code r.p)) (f : CursorState (r.code (.abi c a)).body.Frame),
-        (r.states d).activations.stack owner.lane = sites ++ [⟨owner, none, .abi c a, f⟩] ∧
-        ∀ fr ∈ sites, ∃ k arg, fr.entry = .site k arg := by
+      ∃ (sites : List (Saved r.code r.p)) (f : CursorState (r.code (.abi c a)).body.Frame)
+        (u : Bool) (drops : List DropItem),
+        (r.states d).activations.stack owner.lane = sites ++ [⟨owner, none, .abi c a, f, u, drops⟩] ∧
+        ∀ fr ∈ sites, (∃ k arg, fr.entry = .site k arg) ∨ (∃ path, fr.entry = .stagedDrop path) := by
   obtain ⟨hej, hen, hbet⟩ := r.enterPos_matches hc hj hl
   have he : r.enterPos j < r.log.length := by omega
   have hle : r.log[r.enterPos j] = ⟨owner, .enterABI c a⟩ := by
     rw [List.getElem?_eq_getElem he] at hen; exact Option.some.inj hen
-  have hbase : ∃ (sites : List (Saved r.code r.p)) (f : CursorState (r.code (.abi c a)).body.Frame),
-      (r.states (r.enterPos j + 1)).activations.stack owner.lane = sites ++ [⟨owner, none, .abi c a, f⟩] ∧
-      ∀ fr ∈ sites, ∃ k arg, fr.entry = .site k arg := by
+  have hbase : ∃ (sites : List (Saved r.code r.p)) (f : CursorState (r.code (.abi c a)).body.Frame)
+      (u : Bool) (drops : List DropItem),
+      (r.states (r.enterPos j + 1)).activations.stack owner.lane = sites ++ [⟨owner, none, .abi c a, f, u, drops⟩] ∧
+      ∀ fr ∈ sites, (∃ k arg, fr.entry = .site k arg) ∨ (∃ path, fr.entry = .stagedDrop path) := by
     have hstep := (r.step (r.enterPos j) he).stack
     rw [hle] at hstep
     have hcur := hstep.current
@@ -252,27 +367,35 @@ theorem Run.stack_abi_span (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} (h
     generalize hst : (r.states (r.enterPos j + 1)).activations.stack owner.lane = af at hcur
     cases hcur with
     | enter _ =>
-      exact ⟨[], .running (r.code (.abi c a)).body.entry, rfl, fun _ h => nomatch h⟩
+      exact ⟨[], .running (r.code (.abi c a)).body.entry, false, [], rfl, fun _ h => nomatch h⟩
   intro d hed hdj
   obtain ⟨m, rfl⟩ := Nat.exists_eq_add_of_le (show r.enterPos j + 1 ≤ d by omega)
   induction m with
   | zero => exact hbase
   | succ m ih =>
-    obtain ⟨sites, f, hstack, hsites⟩ := ih (by omega) (by omega)
+    obtain ⟨sites, f, u, drops, hstack, hsites⟩ := ih (by omega) (by omega)
     set t := r.enterPos j + 1 + m
     have ht_lt : t < r.log.length := by omega
     have hstep := (r.step t ht_lt).stack
     by_cases hlane : owner.lane = r.log[t].activation.lane
-    · have hnoLeave : ∀ c' a' ret' out', r.log[t].bracket = some (.leave c' a' ret' out') →
-          r.log[t].activation ≠ owner := by
-        intro c' a' ret' out' hbr hact
-        have habi := hbet t (by omega) (by omega) r.log[t] (List.getElem?_eq_getElem ht_lt) hact
-        generalize r.log[t] = lab at hbr habi
-        cases lab with
-        | mk act' obs' => cases obs' <;> simp [Label.bracket, Label.isABI] at hbr habi
+    · have hnoLeave : (∀ c' a' ret' out', r.log[t].bracket = some (.leave c' a' ret' out') →
+          r.log[t].activation ≠ owner) ∧
+        (∀ c' a', r.log[t].bracket = some (.leaveUnwoundABI c' a') →
+          r.log[t].activation ≠ owner) := by
+        constructor
+        · intro c' a' ret' out' hbr hact
+          have habi := hbet t (by omega) (by omega) r.log[t] (List.getElem?_eq_getElem ht_lt) hact
+          generalize r.log[t] = lab at hbr habi
+          cases lab with
+          | mk act' obs' => cases obs' <;> simp [Label.bracket, Label.isABI] at hbr habi
+        · intro c' a' hbr hact
+          have habi := hbet t (by omega) (by omega) r.log[t] (List.getElem?_eq_getElem ht_lt) hact
+          generalize r.log[t] = lab at hbr habi
+          cases lab with
+          | mk act' obs' => cases obs' <;> simp [Label.bracket, Label.isABI] at hbr habi
       rw [show r.enterPos j + 1 + (m + 1) = t + 1 by omega, hlane]
       exact bracketStep_abi_span hstep.current hnoLeave (hlane ▸ hstack) hsites
     · rw [show r.enterPos j + 1 + (m + 1) = t + 1 by omega, hstep.otherLanes owner.lane hlane]
-      exact ⟨sites, f, hstack, hsites⟩
+      exact ⟨sites, f, u, drops, hstack, hsites⟩
 
 end Leap.EndStatement

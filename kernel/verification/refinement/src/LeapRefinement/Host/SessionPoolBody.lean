@@ -1472,13 +1472,13 @@ private theorem bracketStep_abi_mem {code : CodeTable sessionABI} {p : Nat} {act
     {n next : Nat} {stack after : List (Saved code p)} {op : Option (Bracket sessionABI p)}
     (step : BracketStep code act n stack op next after)
     {owner : Activation p} {anc : Option (Activation p)} {c : Call} {a : SessionArgs c}
-    {f : CursorState (code (.abi c a)).body.Frame}
-    (hmem : ⟨owner, anc, .abi c a, f⟩ ∈ after) :
+    {f : CursorState (code (.abi c a)).body.Frame} {u : Bool} {drops : List DropItem}
+    (hmem : ⟨owner, anc, .abi c a, f, u, drops⟩ ∈ after) :
     (owner = act ∧ op = some (.enter c a)) ∨
-    ∃ anc' f', ⟨owner, anc', .abi c a, f'⟩ ∈ stack := by
+    ∃ anc' f' u' drops', ⟨owner, anc', .abi c a, f', u', drops'⟩ ∈ stack := by
   cases step with
-  | other | onceLockInit _ => exact .inr ⟨anc, f, hmem⟩
-  | callerDrop | leave _ | leaveThread _ => cases hmem
+  | other | pushScope | onceLockInit _ => exact .inr ⟨anc, f, u, drops, hmem⟩
+  | callerDrop | leave _ | leaveUnwoundABI | leaveThread _ | leaveUnwoundThread => cases hmem
   | enter _ =>
     rcases List.mem_singleton.mp hmem with h
     have hact : owner = act := congrArg Saved.activation h
@@ -1489,48 +1489,55 @@ private theorem bracketStep_abi_mem {code : CodeTable sessionABI} {p : Nat} {act
     rcases List.mem_singleton.mp hmem with h
     have hent := congrArg Saved.entry h
     cases hent
-  | beginSite _ _ _ =>
+  | dropBuffer _ | unwindMutex _ _ =>
+    rcases List.mem_cons.mp hmem with h | hmem
+    · have hact : owner = act := congrArg Saved.activation h
+      have hent := congrArg Saved.entry h
+      cases hact; cases hent
+      exact .inr ⟨_, _, _, _, List.mem_cons_self⟩
+    · exact .inr ⟨anc, f, u, drops, List.mem_cons_of_mem _ hmem⟩
+  | beginSite _ _ _ | beginStagedDrop _ _ _ _ =>
     rcases List.mem_cons.mp hmem with h | hmem
     · have hent := congrArg Saved.entry h; cases hent
     · rcases List.mem_cons.mp hmem with h | hmem
       · have hact : owner = act := congrArg Saved.activation h
         have hent := congrArg Saved.entry h
         cases hact; cases hent
-        exact .inr ⟨_, _, List.mem_cons_self⟩
-      · exact .inr ⟨anc, f, List.mem_cons_of_mem _ hmem⟩
-  | returnSite _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ =>
+        exact .inr ⟨_, _, _, _, List.mem_cons_self⟩
+      · exact .inr ⟨anc, f, u, drops, List.mem_cons_of_mem _ hmem⟩
+  | returnSite _ _ _ _ _ | returnCatchErr _ _ | returnOnceLockGetOrInit _ _ | endStagedDrop _ =>
     rcases List.mem_cons.mp hmem with h | hmem
     · have hact : owner = act := congrArg Saved.activation h
       have hent := congrArg Saved.entry h
       cases hact; cases hent
-      exact .inr ⟨_, _, List.mem_cons_of_mem _ List.mem_cons_self⟩
-    · exact .inr ⟨anc, f, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hmem)⟩
+      exact .inr ⟨_, _, _, _, List.mem_cons_of_mem _ List.mem_cons_self⟩
+    · exact .inr ⟨anc, f, u, drops, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hmem)⟩
   | draw _ =>
     rcases List.mem_cons.mp hmem with h | hmem
     · have hent := congrArg Saved.entry h; cases hent
-    · exact .inr ⟨anc, f, List.mem_cons_of_mem _ hmem⟩
+    · exact .inr ⟨anc, f, u, drops, List.mem_cons_of_mem _ hmem⟩
 
 /-- Any `.abi c a` frame on `owner.lane`'s stack at state `i` was pushed by an earlier `enterABI c a` label for
 `owner`. -/
 theorem Run.abi_entry_at_enter (r : Run b H) :
     ∀ (i : Nat) (hi : i ≤ r.log.length),
       ∀ {owner : Activation r.p} {anc : Option (Activation r.p)} {c : Call} {a : SessionArgs c}
-        {f : CursorState (r.code (.abi c a)).body.Frame},
-        ⟨owner, anc, .abi c a, f⟩ ∈ (r.states i).activations.stack owner.lane →
+        {f : CursorState (r.code (.abi c a)).body.Frame} {u : Bool} {drops : List DropItem},
+        ⟨owner, anc, .abi c a, f, u, drops⟩ ∈ (r.states i).activations.stack owner.lane →
         ∃ (e : Nat) (he : e < i), r.log[e]'(Nat.lt_of_lt_of_le he hi) = ⟨owner, .enterABI c a⟩ := by
   intro i
   induction i with
   | zero =>
-    intro _ owner anc c a f hmem
+    intro _ owner anc c a f u drops hmem
     rw [r.start.act] at hmem
     cases hmem
   | succ i ih =>
-    intro hi owner anc c a f hmem
+    intro hi owner anc c a f u drops hmem
     have hstep := (r.step i (by omega)).stack
     by_cases hlane : owner.lane = r.log[i].activation.lane
-    · have hmem' : ⟨owner, anc, .abi c a, f⟩ ∈ (r.states (i + 1)).activations.stack r.log[i].activation.lane :=
+    · have hmem' : ⟨owner, anc, .abi c a, f, u, drops⟩ ∈ (r.states (i + 1)).activations.stack r.log[i].activation.lane :=
         hlane ▸ hmem
-      rcases bracketStep_abi_mem hstep.current hmem' with ⟨hact, hbr⟩ | ⟨anc', f', hprev⟩
+      rcases bracketStep_abi_mem hstep.current hmem' with ⟨hact, hbr⟩ | ⟨anc', f', u', drops', hprev⟩
       · refine ⟨i, Nat.lt_succ_self i, ?_⟩
         generalize hli : r.log[i] = lab at hact hbr
         obtain ⟨act', obs'⟩ := lab
@@ -1573,8 +1580,9 @@ theorem Run.abi_entry_unique (r : Run b H) {i₁ i₂ : Nat} (hi₁ : i₁ ≤ r
     {owner : Activation r.p} {anc₁ anc₂ : Option (Activation r.p)} {c₁ c₂ : Call}
     {a₁ : SessionArgs c₁} {a₂ : SessionArgs c₂}
     {f₁ : CursorState (r.code (.abi c₁ a₁)).body.Frame} {f₂ : CursorState (r.code (.abi c₂ a₂)).body.Frame}
-    (hm₁ : ⟨owner, anc₁, .abi c₁ a₁, f₁⟩ ∈ (r.states i₁).activations.stack owner.lane)
-    (hm₂ : ⟨owner, anc₂, .abi c₂ a₂, f₂⟩ ∈ (r.states i₂).activations.stack owner.lane) :
+    {u₁ u₂ : Bool} {d₁ d₂ : List DropItem}
+    (hm₁ : ⟨owner, anc₁, .abi c₁ a₁, f₁, u₁, d₁⟩ ∈ (r.states i₁).activations.stack owner.lane)
+    (hm₂ : ⟨owner, anc₂, .abi c₂ a₂, f₂, u₂, d₂⟩ ∈ (r.states i₂).activations.stack owner.lane) :
     c₁ = c₂ ∧ HEq a₁ a₂ := by
   obtain ⟨e₁, he₁, hle₁⟩ := r.abi_entry_at_enter i₁ hi₁ hm₁
   obtain ⟨e₂, he₂, hle₂⟩ := r.abi_entry_at_enter i₂ hi₂ hm₂
@@ -1596,9 +1604,10 @@ private theorem Run.returnSite_shows_read (r : Run b H) {j : Nat} (hj : j < r.lo
     {owner : Activation r.p} {rep : ReplyAt Generated.signature}
     (hl : r.log[j] = ⟨owner, .returnSite rep⟩) :
     ∃ (ancestor : Option (Activation r.p)) (e : Entry sessionABI) (evs0 : List BindEvent)
-      (f : (r.code e).body.Frame) (res : Generated.Reply rep.site → (r.code e).body.Frame),
+      (f : (r.code e).body.Frame) (res : Generated.Reply rep.site → (r.code e).body.Frame)
+      (u : Bool) (drops : List DropItem),
       e.resourceLeaf = false ∧
-      ⟨owner, ancestor, e, .waiting f rep.ticket⟩ ∈ (r.states j).activations.stack owner.lane ∧
+      ⟨owner, ancestor, e, .waiting f rep.ticket, u, drops⟩ ∈ (r.states j).activations.stack owner.lane ∧
       evs0.filterMap BindEvent.reply = cursorFor owner (r.log.take j) ∧
       BodyPrefix (r.code e).body (.running (r.code e).body.entry) evs0 (.running f) ∧
       (r.code e).body.next f = .read rep.site rep.arg res := by
@@ -1612,15 +1621,15 @@ private theorem Run.returnSite_shows_read (r : Run b H) {j : Nat} (hj : j < r.lo
   generalize hst : (r.states j).activations.stack owner.lane = stack at hcur hhist htail
   generalize (r.states (j + 1)).activations.nextTicket = next at hcur
   generalize (r.states (j + 1)).activations.stack owner.lane = after at hcur
-  have unpack : ∀ {ancestor e f g} (hleaf : e.resourceLeaf = false)
-      (hmem : ⟨owner, ancestor, e, .waiting f t⟩ ∈ stack)
-      (hsusp : SuspendedAt (Saved.mk (code := r.code) owner ancestor e (.waiting f t)) (r.log.take j))
+  have unpack : ∀ {ancestor e f g u drops} (hleaf : e.resourceLeaf = false)
+      (hmem : ⟨owner, ancestor, e, .waiting f t, u, drops⟩ ∈ stack)
+      (hsusp : SuspendedAt (Saved.mk (code := r.code) owner ancestor e (.waiting f t) u drops) (r.log.take j))
       (resume : BodyPrefix (r.code e).body (.waiting f t) [.leave ⟨k, a, v, t⟩] g),
       ∃ evs0 res,
         evs0.filterMap BindEvent.reply = cursorFor owner (r.log.take j) ∧
         BodyPrefix (r.code e).body (.running (r.code e).body.entry) evs0 (.running f) ∧
         (r.code e).body.next f = .read k a res := by
-    intro ancestor e f g hleaf hmem hsusp resume
+    intro ancestor e f g u drops hleaf hmem hsusp resume
     have hev_eq : e.events owner (r.log.take j) = bindEvents owner (r.log.take j) := by
       simp [Entry.events, hleaf]
     unfold SuspendedAt at hsusp
@@ -1641,23 +1650,23 @@ private theorem Run.returnSite_shows_read (r : Run b H) {j : Nat} (hj : j < r.lo
       simpa [BindEvent.reply] using this.symm
     exact ⟨evs0, res', hrep, hpref, hread⟩
   cases hcur with
-  | returnSite _ _ _ resume =>
+  | returnSite _ _ _ resume _ =>
     cases hhist with | cons _ _ _ parents => cases parents with | cons _ _ hsusp _ =>
     obtain ⟨evs0, res, hrep, hpref, hread⟩ := unpack (htail _ _ rfl _ List.mem_cons_self)
       (List.mem_cons_of_mem _ List.mem_cons_self) hsusp resume
-    exact ⟨_, _, evs0, _, res, htail _ _ rfl _ List.mem_cons_self, List.mem_cons_of_mem _ List.mem_cons_self,
+    exact ⟨_, _, evs0, _, res, _, _, htail _ _ rfl _ List.mem_cons_self, List.mem_cons_of_mem _ List.mem_cons_self,
       hrep, hpref, hread⟩
   | returnCatchErr _ resume =>
     cases hhist with | cons _ _ _ parents => cases parents with | cons _ _ hsusp _ =>
     obtain ⟨evs0, res, hrep, hpref, hread⟩ := unpack (htail _ _ rfl _ List.mem_cons_self)
       (List.mem_cons_of_mem _ List.mem_cons_self) hsusp resume
-    exact ⟨_, _, evs0, _, res, htail _ _ rfl _ List.mem_cons_self, List.mem_cons_of_mem _ List.mem_cons_self,
+    exact ⟨_, _, evs0, _, res, _, _, htail _ _ rfl _ List.mem_cons_self, List.mem_cons_of_mem _ List.mem_cons_self,
       hrep, hpref, hread⟩
   | returnOnceLockGetOrInit _ resume =>
     cases hhist with | cons _ _ _ parents => cases parents with | cons _ _ hsusp _ =>
     obtain ⟨evs0, res, hrep, hpref, hread⟩ := unpack (htail _ _ rfl _ List.mem_cons_self)
       (List.mem_cons_of_mem _ List.mem_cons_self) hsusp resume
-    exact ⟨_, _, evs0, _, res, htail _ _ rfl _ List.mem_cons_self, List.mem_cons_of_mem _ List.mem_cons_self,
+    exact ⟨_, _, evs0, _, res, _, _, htail _ _ rfl _ List.mem_cons_self, List.mem_cons_of_mem _ List.mem_cons_self,
       hrep, hpref, hread⟩
 
 /-- Provenance witness for a live worker handle `(h, work)` created by `owner`'s `.checkersRun` inside
@@ -1712,13 +1721,13 @@ private theorem abi_sendTask_origin (hH : WellBehavedHost H) (r : Run b H)
       (p_ch' : Nat) (_ : p_ch' < p_tsend)
       (rx' : std.sync.mpsc.Receiver WorkerValue) (t_ch' : Nat)
       (c' : parse.checkers.Checkers) (res' : PureSite.Reply .checkersRun → (coarseEntry c1 a1).body.Frame),
-      ⟨act, anc1, .abi c1 a1, f1⟩ ∈ (r.states p_tsend).activations.stack act.lane ∧
+      ∃ u1 drops1, ⟨act, anc1, .abi c1 a1, f1, u1, drops1⟩ ∈ (r.states p_tsend).activations.stack act.lane ∧
       r.log[p_ch']'(by omega) = ⟨act, .returnSite ⟨.channelNew .result, (), (tx, rx'), t_ch'⟩⟩ ∧
       StepsTo ((coarseEntry c1 a1).body.expand Twin.fineOp).step
         (.caller (coarseEntry c1 a1).body.entry)
         (cursorFor act (r.log.take p_ch'))
         (.inOp .checkersRun (c', work') res' (Twin.fineOp .checkersRun (c', work')).entry) [] := by
-  obtain ⟨anc, e, evs0, f, res, _, hmem, hrep, hpref, hread⟩ := r.returnSite_shows_read hp hl
+  obtain ⟨anc, e, evs0, f, res, u, drops, _, hmem, hrep, hpref, hread⟩ := r.returnSite_shows_read hp hl
   cases e with
   | thread start =>
     obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (r.pinned.thread start) hpref hread
@@ -1728,6 +1737,10 @@ private theorem abi_sendTask_origin (hH : WellBehavedHost H) (r : Run b H)
     obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (r.pinned.site k a) hpref hread
     have hst := BodyPrefix.to_stepsTo hpref' []
     exact absurd rfl ((hst.readsWithin (siteEntry_noPoolCreateOrSendTask k a) hread').2.2)
+  | stagedDrop path =>
+    obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (r.pinned.stagedDrop path) hpref hread
+    have hst := BodyPrefix.to_stepsTo hpref' []
+    exact absurd rfl ((hst.readsWithin (stagedDropEntry_noPoolCreateOrSendTask path) hread').2.2)
   | abi c1 a1 =>
     obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (r.pinned.abi c1 a1) hpref hread
     have hshows : (sessionEntryCode c1 a1).body.Shows evs0 (.read (.send .task) (th, .Check work' tx)) :=
@@ -1785,7 +1798,7 @@ private theorem abi_sendTask_origin (hH : WellBehavedHost H) (r : Run b H)
         obtain ⟨p_ch', -, hp_ch_lt, hlog_ch', hcur_ch', -⟩ := cursorFor_split_head act r.log hp_mid_le (Nat.le_of_lt hp) hrem_mid
         have hpre_eq : cursorFor act (r.log.take p_ch') = pre_ch := by
           simpa [cursorFor] using hcur_ch'.trans hcur_mid
-        refine ⟨c1, a1, anc, _, p_ch', hp_ch_lt, rx', t_ch', c', res_k, hmem, hlog_ch', ?_⟩
+        refine ⟨c1, a1, anc, _, p_ch', hp_ch_lt, rx', t_ch', c', res_k, u, drops, hmem, hlog_ch', ?_⟩
         rw [hpre_eq]
         exact hpre_steps
     · cases hc
@@ -1804,7 +1817,7 @@ the worker thread ran `pureSessionProgram.closures.workRun work` on some coarse 
 theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
     {j p_cur : Nat} (hpj : p_cur ≤ j) (hj : j ≤ r.log.length)
     {owner : Activation r.p} {c0 : Call} {a0 : SessionArgs c0}
-    (habi_owner : ∃ anc f, ⟨owner, anc, .abi c0 a0, f⟩ ∈ (r.states j).activations.stack owner.lane)
+    (habi_owner : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (r.states j).activations.stack owner.lane)
     {h : WorkHandle} {work : parse.Work}
     (lh : LiveHandle r owner c0 a0 h work) (hlh_lt : lh.mutexPos < p_cur)
     {q mid : Cursor Generated.signature} {res : WorkerValue}
@@ -1825,7 +1838,7 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
   obtain ⟨p_send, hch_lt_send, hsend_lt_rv, thr, tk_s, hlog_send⟩ :=
     r.resultChannel_origin hH (show lh.channelPos < p_rv by omega) (by omega) lh.log_channelNew hlog_rv
   have hp_send_lt : p_send < r.log.length := by omega
-  obtain ⟨_, e_thr, evs_thr, f_thr, res_thr, _, _, hrep_thr, hpref_thr, hread_thr⟩ :=
+  obtain ⟨_, e_thr, evs_thr, f_thr, res_thr, _, _, _, _, hrep_thr, hpref_thr, hread_thr⟩ :=
     r.returnSite_shows_read hp_send_lt hlog_send
   cases e_thr with
   | abi c_t a_t =>
@@ -1834,6 +1847,9 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
   | site k_t a_t =>
     obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (r.pinned.site k_t a_t) hpref_thr hread_thr
     exact absurd rfl ((BodyPrefix.to_stepsTo hpref' []).readsWithin (siteEntry_noSendResult k_t a_t) hread')
+  | stagedDrop path =>
+    obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (r.pinned.stagedDrop path) hpref_thr hread_thr
+    exact absurd rfl ((BodyPrefix.to_stepsTo hpref' []).readsWithin (stagedDropEntry_noSendResult path) hread')
   | thread start =>
     obtain ⟨f', res_f, hpref', hread'⟩ := stepsTo_of_eq_entry (r.pinned.thread start) hpref_thr hread_thr
     have hst_thr : StepsTo (threadEntryCode (A := sessionABI) start).body.step
@@ -1858,7 +1874,7 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
         · cases hdr_tr
     obtain ⟨p_tsend, htsend_lt, act, th, tk_ts, hlog_tsend⟩ :=
       r.taskChannel_origin hH (by omega) hlog_trecv
-    obtain ⟨c1, a1, anc1, f1, p_ch', hp_ch'_lt, rx'', t_ch', c', res_cr, hmem1, hlog_ch', hsteps'⟩ :=
+    obtain ⟨c1, a1, anc1, f1, p_ch', hp_ch'_lt, rx'', t_ch', c', res_cr, u1, drops1, hmem1, hlog_ch', hsteps'⟩ :=
       abi_sendTask_origin hH r (by omega) hlog_tsend
     have hp_ch_eq : p_ch' = lh.channelPos :=
       r.channelNew_tx_unique hH (by omega) (by omega) hlog_ch' lh.log_channelNew rfl
@@ -1867,7 +1883,7 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
       have := hlog_ch'.symm.trans lh.log_channelNew
       exact congrArg Label.activation this
     subst act
-    obtain ⟨anc0, f0, hmem0⟩ := habi_owner
+    obtain ⟨anc0, f0, u0, drops0, hmem0⟩ := habi_owner
     obtain ⟨rfl, ha1⟩ := r.abi_entry_unique (by omega) hj hmem1 hmem0
     cases eq_of_heq ha1
     -- Both `lh.stepsTo_checkersRun` and `hsteps'` reach the first read (`.channelNew .result`) on `cursorFor owner (r.log.take lh.channelPos)`
@@ -1947,7 +1963,7 @@ theorem Run.waitOk_workRun (hH : WellBehavedHost H) (r : Run b H)
 theorem Run.handleWait_replyOK (hH : WellBehavedHost H) (r : Run b H)
     {j p_cur : Nat} (hpj : p_cur ≤ j) (hj : j ≤ r.log.length)
     {owner : Activation r.p} {c0 : Call} {a0 : SessionArgs c0}
-    (habi_owner : ∃ anc f, ⟨owner, anc, .abi c0 a0, f⟩ ∈ (r.states j).activations.stack owner.lane)
+    (habi_owner : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (r.states j).activations.stack owner.lane)
     {h : WorkHandle} {work : parse.Work}
     (lh : LiveHandle r owner c0 a0 h work) (hlh_lt : lh.mutexPos < p_cur)
     {q mid : Cursor Generated.signature} {ret : PureSite.Reply .handleWait}

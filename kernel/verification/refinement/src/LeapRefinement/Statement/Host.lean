@@ -35,7 +35,7 @@ variable {A : ABI} {p : Nat}
 def OpenCalls (log : List (Label A p)) : List (Activation p × A.Call) :=
   log.foldl (fun acc l => match l.observation with
     | .enterABI c _ => (l.activation, c) :: acc
-    | .leaveABI .. => acc.filter fun x => decide (x.1 ≠ l.activation)
+    | .leaveABI .. | .leaveUnwoundABI .. => acc.filter fun x => decide (x.1 ≠ l.activation)
     | _ => acc) []
 
 /-- Handle `h` is live after `log`: a return in `log` made it live, and no later caller drop of `h` and no later entry
@@ -67,12 +67,27 @@ def ReturnPairing (log : List (Label A p)) : Prop :=
       ∀ l' ∈ inner, l'.activation = l.activation → l'.isABI = false) ∧
   (∀ pre l, pre ++ [l] <+: log → l.isABI = true →
     ∀ pre' l', pre' ++ [l'] <+: pre → l'.activation.ticket = l.activation.ticket →
-      l'.activation.lane = l.activation.lane)
+      l'.activation.lane = l.activation.lane) ∧
+  (∀ pre l, pre ++ [l] <+: log → ∀ c args, l.observation = .leaveUnwoundABI c args →
+    (l.activation, c) ∈ OpenCalls pre ∧
+    ∃ prior inner, pre = prior ++ ⟨l.activation, .enterABI c args⟩ :: inner ∧
+      ∀ l' ∈ inner, l'.activation = l.activation → l'.isABI = false)
 
-/-- The caller respects Rust's ownership discipline on its handles and enters and leaves each call as a matched pair
-on one lane: every return has a matching entry. A call may still be open at the end of the log; it then keeps what it
-uses, so a call that never returns holds its `exclusive` and `moved` handles for good. -/
+/-- A handle passed to a call that left unwound is not passed to any later call or caller drop
+(`kernel-end-statement-leap.md` Part 2 row 11; `kernel-end-statement.md` §1). -/
+def NoReuseAfterUnwind (D : HandleDiscipline A) (log : List (Label A p)) : Prop :=
+  ∀ pre l post, log = pre ++ l :: post →
+    ∀ c args, l.observation = .leaveUnwoundABI c args →
+      ∀ h u, (h, u) ∈ D.uses c →
+        ∀ l' ∈ post,
+          l'.observation ≠ .dropPublic h ∧
+          ∀ c' args', l'.observation = .enterABI c' args' → ∀ u', (h, u') ∉ D.uses c'
+
+/-- The caller respects Rust's ownership discipline on its handles, enters and leaves each call as a matched pair
+on one lane (whether returning normally or leaving unwound), and never reuses a handle after a call on it left
+unwound. A call may still be open at the end of the log; it then keeps what it uses, so a call that never leaves
+holds its `exclusive` and `moved` handles for good. -/
 def WellBehavedCaller (D : HandleDiscipline A) (log : List (Label A p)) : Prop :=
-  Borrowing D log ∧ ReturnPairing log
+  Borrowing D log ∧ ReturnPairing log ∧ NoReuseAfterUnwind D log
 
 end Leap.Statement

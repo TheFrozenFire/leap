@@ -70,8 +70,9 @@ def _root_.Leap.Host.Occurrence.Label.group {A : ABI} {p : Nat} (l : Label A p) 
   | .draw .. | .worker .. | .onceLockInit .. => .sync
   | .pushScope .. | .popScope _ | .flagWrite .. | .poll .. => .limits
   | .enterThread _ | .leaveThread _ => .threads
-  | .unwindMutex .. => .unwinding
-  | .envFile _ => .files
+  | .unwindMutex .. | .beginStagedDrop .. | .endStagedDrop ..
+  | .leaveUnwoundABI .. | .leaveUnwoundThread .. => .unwinding
+  | .dropBuffer .. | .envFile _ => .files
 
 /-! ### The reference rows -/
 

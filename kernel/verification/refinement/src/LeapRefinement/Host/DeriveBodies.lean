@@ -150,7 +150,7 @@ partial def enumerate (type : Expr) : MetaM (Option (Array Expr)) := do
   let type ← whnf type
   let some n := type.constName? | return none
   let some (.inductInfo info) := (← getEnv).find? n | return none
-  unless info.numParams == 0 && info.numIndices == 0 && !info.isRec do return none
+  unless info.levelParams.isEmpty && info.numParams == 0 && info.numIndices == 0 && !info.isRec do return none
   let mut out := #[]
   for ctor in info.ctors do
     let some values ← forallTelescope (← inferType (.const ctor [])) fun xs _ => do

@@ -227,17 +227,26 @@ def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat
   | ⟨.mutexNew .handle, arg, reply, _⟩ =>
       reply = ⟨s.stdMutexes.nextId, arg⟩ ∧
         t = { s with draws := t.draws, stdMutexes := s.stdMutexes.alloc .handle arg } ∧ preds = []
+  | ⟨.mutexNew .staging, arg, reply, _⟩ =>
+      -- The process-wide `STAGING_LOCK` static (`snapshot.rs:119`), unique `Mutex<()>` by `check-staging-lock.py`:
+      -- one cell (id 0), initialized on first evaluation and preserved on every repeated evaluation.
+      reply = ⟨0, arg⟩ ∧
+        t = { s with
+          draws := t.draws
+          stdMutexes := if (s.stdMutexes.entries .staging 0).isSome then s.stdMutexes
+            else s.stdMutexes.set .staging 0 (some ⟨arg, none, false, none⟩) } ∧
+        preds = []
   | ⟨.mutexLock m, arg, reply, _⟩ =>
       ∃ cell poisoned val cell',
         s.stdMutexes.entries m arg.cell = some cell ∧
-        cell.acquire owner.lane false = some ((poisoned, val), cell') ∧
+        cell.acquire (owner.lane, owner.ticket) false = some ((poisoned, val), cell') ∧
         reply = (if poisoned then .Err ⟨⟨arg.cell, val⟩⟩ else .Ok ⟨arg.cell, val⟩) ∧
         t = { s with draws := t.draws, stdMutexes := s.stdMutexes.set m arg.cell (some cell') } ∧
         preds = cell.lastRelease.toList
   | ⟨.mutexUnlock m, arg, _, _⟩ =>
       ∃ cell cell',
         s.stdMutexes.entries m arg.cell = some cell ∧
-        cell.release owner.lane pos false arg.val = some cell' ∧
+        cell.release (owner.lane, owner.ticket) pos false arg.val = some cell' ∧
         t = { s with
           draws := t.draws
           stdMutexes := s.stdMutexes.set m arg.cell (some cell') } ∧
@@ -362,11 +371,16 @@ def CellEffect {A p} (s : CellState p) (l : Label A p) (pos : Nat)
     | .unwindMutex m cellId val =>
         ∃ cell cell',
           s.stdMutexes.entries m cellId = some cell ∧
-          cell.release l.activation.lane pos true val = some cell' ∧
+          cell.release (l.activation.lane, l.activation.ticket) pos true val = some cell' ∧
           t = { s with
             draws := t.draws
             stdMutexes := s.stdMutexes.set m cellId (some cell') } ∧
           preds = []
+    | .dropBuffer buf handle =>
+        ∃ fs', FileState.dropBuffer s.files fs' buf handle ∧ fs'.Fresh ∧
+          t = { s with draws := t.draws, files := fs' } ∧ preds = []
+    | .beginStagedDrop _ _ | .endStagedDrop _ _ | .leaveUnwoundABI _ _ | .leaveUnwoundThread _ =>
+        t = { s with draws := t.draws } ∧ preds = []
     -- Matched above, before the lane's cell is read.
     | .envFile _ => False
 
