@@ -639,8 +639,14 @@ private theorem workerEnvOK {a : term.Terms} {ev source : env.Environment}
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (h : EnvOK a source ctx rows) (snapshot : EnvSnapshotOf ev source)
     (rowTable : EnvRows ev rows) (names : ArenaWF ev.names) : EnvOK a ev ctx rows := by
-  refine { h with table := rowTable, namesWF := names, reservedSafe := ?_, reservedNamed := ?_, rowsNamed := ?_,
-    declsFlat := ?_, nameMapFlat := ?_ }
+  refine { h with
+    table := rowTable
+    namesWF := names
+    reservedSafe := ?_
+    reservedNamed := ?_
+    rowsNamed := ?_
+    declsFlat := ?_
+    nameMapFlat := ?_ }
   · intro n d txt row cell reserved
     rw [arenaCell_agree h.namesWF names snapshot.2.2.1] at cell
     exact h.reservedSafe n d txt row cell reserved
