@@ -2205,8 +2205,8 @@ private theorem terms_backing_of_scope_key {t t' : term.Terms}
     by rw [b4], by rw [b5], by rw [b6], hh, hp, hpk, hbl, by rw [u], by rw [u], by rw [u], by rw [u],
     HintBasesUnpacked.of_isNone hf hpf⟩
 
-theorem terms_subst_many_backing {t t' : term.Terms} {e r : U32} {vs : Slice U32}
-    (run : term.Terms.subst_many t e vs = .ok (r, t')) : TermsBackingKept t t' := by
+private theorem terms_subst_many_key {t t' : term.Terms} {e r : U32} {vs : Slice U32}
+    (run : term.Terms.subst_many t e vs = .ok (r, t')) : scopeKey t'.scope = scopeKey t.scope ∧ t'.u = t.u := by
   unfold term.Terms.subst_many term.scope_adapter.many at run
   dsimp only at run
   split at run
@@ -2216,13 +2216,30 @@ theorem terms_subst_many_backing {t t' : term.Terms} {e r : U32} {vs : Slice U32
     obtain ⟨o, sc⟩ := out
     peel run as ⟨i, _ignored⟩
     cases Result.ok_injective run
-    exact terms_backing_of_scope_key (scope_single_key step) rfl
+    exact ⟨scope_single_key step, rfl⟩
   · peel run as ⟨v, _ignored⟩
     peel run as ⟨out, step⟩
     obtain ⟨o, sc⟩ := out
     peel run as ⟨i, _ignored⟩
     cases Result.ok_injective run
-    exact terms_backing_of_scope_key (scope_many_key step) rfl
+    exact ⟨scope_many_key step, rfl⟩
+
+theorem terms_subst_many_backing {t t' : term.Terms} {e r : U32} {vs : Slice U32}
+    (run : term.Terms.subst_many t e vs = .ok (r, t')) : TermsBackingKept t t' :=
+  let keys := terms_subst_many_key run
+  terms_backing_of_scope_key keys.1 keys.2
+
+/-- Substitution preserves the complete base records of the expression arenas. -/
+theorem terms_subst_many_bases {t t' : term.Terms} {e r : U32} {vs : Slice U32}
+    (run : term.Terms.subst_many t e vs = .ok (r, t')) :
+    t'.scope.packed.base = t.scope.packed.base ∧ t'.scope.extra.base = t.scope.extra.base ∧
+    t'.scope.level_args.base = t.scope.level_args.base ∧ t'.scope.wide_masks.base = t.scope.wide_masks.base ∧
+    t'.scope.nats.base = t.scope.nats.base ∧ t'.scope.strs.base = t.scope.strs.base ∧
+    t'.scope.free_bounds.base = t.scope.free_bounds.base ∧ t'.u = t.u := by
+  obtain ⟨key, levels⟩ := terms_subst_many_key run
+  simp only [scopeKey, Prod.mk.injEq] at key
+  obtain ⟨⟨_, packed⟩, ⟨_, extra⟩, ⟨_, args⟩, ⟨_, masks⟩, ⟨_, nats⟩, ⟨_, strs⟩, ⟨_, bounds⟩, _⟩ := key
+  exact ⟨packed, extra, args, masks, nats, strs, bounds, levels⟩
 
 private theorem save_abstract_key {s s' : scope_backend.Storage} {e target depth v : U32}
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target depth v = .ok s') :

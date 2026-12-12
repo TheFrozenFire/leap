@@ -31,7 +31,7 @@ theorem worldOf_static (t : term.Terms) (ev : env.Environment) (ctx : synthetic.
 theorem fresh_engine_outer {rows : U32 → Option env.Decl} {en : nbe.Engine} {t : term.Terms}
     {ev : env.Environment} {ctx : synthetic.Context} {kn : nbe.Known} {W : World}
     (ht : en.t = t) (hev : en.env = ev) (hctx : en.context = ctx) (hkn : en.known = kn)
-    (hn : en.packed.val = []) (hx : en.extra.val = []) (hdm : DeclMetaClassAgrees en.decl_meta ev)
+    (hn : en.packed.val = []) (hx : en.extra.val = []) (hdm : DeclMetaAgrees en.decl_meta ev)
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
     (hE : EnvOK t ev ctx rows) (hKO : KnownOK ev ctx kn)
     (hW : WorldOf t ev ctx kn W) (hNat : ∀ n, W.authorized n → NatReservedOK W) :
@@ -61,7 +61,7 @@ theorem checker_with_safety_ok {rows : U32 → Option env.Decl} {t : term.Terms}
   cases Result.ok_injective run
   obtain ⟨ht, hev, hctx, hk, hp, hx, hl, _⟩ := engine_new_fields new
   have hkn := Result.ok_injective (hk.symm.trans hK)
-  have agrees := engine_new_declMetaClass hE.table hE.quotKind new
+  have agrees := engine_new_declMetaAgrees hE.table hE.quotKind new
   obtain ⟨outer, world⟩ := fresh_engine_outer ht hev hctx hkn hp hx (hev ▸ agrees) hok hlw hinst hE hKO hW hNat
   have worldMatches : WorldMatches W en := world ▸ outer.world
   obtain ⟨G', Δ, inv, store, _, _, hparams, hsafety, hpartial, _, gadgets⟩ :=
@@ -98,9 +98,9 @@ theorem checker_continuing_ok {rows : U32 → Option env.Decl} {t : term.Terms} 
   cases Result.ok_injective hil
   obtain ⟨ht, hev, hctx, hknew, hn, hm, -⟩ := engine_new_fields hnew
   have hkn : e.known = kn := Result.ok_injective (hknew.symm.trans hK)
-  have hdm : DeclMetaClassAgrees e.decl_meta ev := by
+  have hdm : DeclMetaAgrees e.decl_meta ev := by
     rw [← hev]
-    exact engine_new_declMetaClass hE.table hE.quotKind hnew
+    exact engine_new_declMetaAgrees hE.table hE.quotKind hnew
   obtain ⟨ho, hWe⟩ := fresh_engine_outer (rows := rows) (ev := ev)
     (en := { { e with locals := locals } with local_binders := lbs }) ht hev hctx hkn hn hm hdm hok hlw hinst hE
     hKO hW hNat

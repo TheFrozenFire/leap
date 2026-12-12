@@ -2227,6 +2227,10 @@ private theorem releasedBatch_rep {s₀ s out : parse.Input} {k : Model.K}
   have sameRecording : cleared.recording_deps = s₀.recording_deps := recording.trans oldRecording
   have sameDeps : cleared.dependencies = s₀.dependencies := deps.trans oldDeps
   have sameString : cleared.string_package = s₀.string_package := string.trans oldString
+  have sameTermArenas : TermArenasEq cleared.t.scope s₀.t.scope := by
+    change TermArenasEq out.t.scope s₀.t.scope
+    rw [termsEq]
+    exact active.2
   have sameTermCells : termCell cleared.t.scope = termCell s₀.t.scope := by
     change termCell out.t.scope = termCell s₀.t.scope
     rw [termsEq]
@@ -2312,7 +2316,7 @@ private theorem releasedBatch_rep {s₀ s out : parse.Input} {k : Model.K}
             exact env.agree sameTermCells levelLen envAgrees (.inr hc) physical.keys.tables.1
           · rw [sameCtx]
             exact storeInv_staticWorld_agree prePhys.core.terms.store physical.terms.store
-              prePhys.core.terms.levels physical.terms.levels sameTermCells levelCells
+              prePhys.core.terms.levels physical.terms.levels sameTermArenas levelCells
               envAgrees (.inr hc) prePhys.core.envRows prePhys.core.keys.tables.1 physical.keys.tables.1
               prePhys.core.keys.tables.2.1 physical.keys.tables.2.1 inv
   have poolPhys : ∀ st ∈ cleared.stores.val, StorePhysOK st cleared.t.scope cleared.env.names := by

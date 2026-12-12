@@ -248,9 +248,10 @@ inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
   | snoc {p : List CallEventM6} {ev : CallEventM6} :
       ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
 
-/-- The transcripts of one process's runs of build `b`: the returns of a concurrent host run. -/
-def RunsM6 (b : BuildIdentity) (tr : TranscriptM6) : Prop :=
-  ∃ pref, (∃ σ, ExecToConcurrentM6 b pref σ) ∧ tr = pref.map fun ev => ⟨ev.call, ev.ret⟩
+/-- The transcripts of one process's runs of build `b`: the returns of a concurrent host run whose relied
+bootstrap writes satisfy `StagingUnmodifiedM6`. -/
+def RunsM6 (b : BuildIdentity) (relied : Nat → Prop) (tr : TranscriptM6) : Prop :=
+  ∃ pref, (∃ σ, ExecToConcurrentM6 b relied pref σ) ∧ tr = pref.map fun ev => ⟨ev.call, ev.ret⟩
 
 /-- The owners of checkpoints the caller currently holds in `st`. -/
 def heldOwners (st : HostStateM6) (o : U64) : Prop :=
@@ -403,8 +404,9 @@ private theorem frozenInv_empty (pref : List CallEventM6) : FrozenInv pref 0 := 
   · intro j hj
     exact absurd hj (Nat.not_lt_zero j)
 
-private theorem frozenInv_succ {b : BuildIdentity} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
-    (hexec : ExecToConcurrentM6 b pref σ) {k : Nat} (hk : k < pref.length)
+private theorem frozenInv_succ {b : BuildIdentity} {relied : Nat → Prop} {pref : List CallEventM6}
+    {σ : ConcurrentRuntimeM6}
+    (hexec : ExecToConcurrentM6 b relied pref σ) {k : Nat} (hk : k < pref.length)
     (ih : FrozenInv pref k) : FrozenInv pref (k + 1) := by
   have hev : pref[k]? = some (pref[k]'hk) := List.getElem?_eq_getElem hk
   have htake : pref.take (k + 1) = pref.take k ++ [pref[k]'hk] := by
@@ -461,8 +463,9 @@ private theorem frozenInv_succ {b : BuildIdentity} {pref : List CallEventM6} {σ
       rw [heq, hpost, ← hpreNext]
       exact (hid fid hf0).1
 
-private theorem frozenInv_of_exec {b : BuildIdentity} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
-    (hexec : ExecToConcurrentM6 b pref σ) :
+private theorem frozenInv_of_exec {b : BuildIdentity} {relied : Nat → Prop} {pref : List CallEventM6}
+    {σ : ConcurrentRuntimeM6}
+    (hexec : ExecToConcurrentM6 b relied pref σ) :
     ∀ k, k ≤ pref.length → FrozenInv pref k := by
   intro k
   induction k with
@@ -478,7 +481,7 @@ private theorem m6ArgsAt_thaw {st : HostStateM6} {c : CallM6} {args : ArgsM6 c} 
   exact ⟨args.down, h⟩
 
 /-- Every `thaw` in a run cites a unique earlier `Ok` `freeze` in the same run. -/
-theorem thaw_in_run {b tr i fid threads iid'} (hrun : RunsM6 b tr)
+theorem thaw_in_run {b relied tr i fid threads iid'} (hrun : RunsM6 b relied tr)
     (hi : tr[i]? = some (⟨.thaw fid threads, iid'⟩ : EventM6)) :
     ∃ (j : Nat) (iidF : InputId), j < i ∧ tr[j]? = some (⟨.freeze iidF, .Ok fid⟩ : EventM6) ∧
       ∀ (j' : Nat) (iidF' : InputId), tr[j']? = some (⟨.freeze iidF', .Ok fid⟩ : EventM6) → j' = j ∧ iidF' = iidF := by
@@ -1744,7 +1747,7 @@ theorem dag_step_local_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W
     {kAt : Nat → Nat → InputId → Model.KM}
     {k i : Nat} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
-    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b pref σ)
+    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b (ReliedWrite W k) pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
     {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
     {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
@@ -1775,9 +1778,9 @@ and `W.importMatch` on `ExecToConcurrentM6`). -/
 theorem dag_step_import_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {k i : Nat} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    {k i : Nat} {relied : Nat → Prop} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
-    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b pref σ)
+    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b relied pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
     {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
     {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
@@ -1802,9 +1805,9 @@ theorem dag_step_import_concurrent {b : BuildIdentity} {F : List TranscriptM6} {
 theorem dag_step_loadBootstrap_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {k i : Nat} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    {k i : Nat} {relied : Nat → Prop} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
-    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b pref σ)
+    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b relied pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
     {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
     {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
@@ -1831,9 +1834,9 @@ theorem dag_step_loadBootstrap_concurrent {b : BuildIdentity} {F : List Transcri
 theorem dag_step_thaw_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {k i : Nat} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    {k i : Nat} {relied : Nat → Prop} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
-    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b pref σ)
+    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b relied pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
     {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
     {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
@@ -1860,7 +1863,7 @@ theorem dag_step_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : Dag
     {kAt : Nat → Nat → InputId → Model.KM}
     {k i : Nat} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
-    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b pref σ)
+    (hi : i < pref.length) (hconc : ExecToConcurrentM6 b (ReliedWrite W k) pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
     {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
     {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
@@ -2522,8 +2525,9 @@ private theorem retainedFrameM6_inputs_lt_post {ev : CallEventM6} {args : ArgsM6
       · rw [ite_eq_right_iff.mpr (fun h => absurd h hij)] at hj; exact hpreLt j inp hj
     · exact hupdLive i _ args.down hargs (by rw [← hleave.2]; rfl)
 
-private theorem execToConcurrentM6_nextInputId_mono {b : BuildIdentity} {pref : List CallEventM6}
-    {σ : ConcurrentRuntimeM6} (hconc : ExecToConcurrentM6 b pref σ) {a c : Nat}
+private theorem execToConcurrentM6_nextInputId_mono {b : BuildIdentity} {relied : Nat → Prop}
+    {pref : List CallEventM6}
+    {σ : ConcurrentRuntimeM6} (hconc : ExecToConcurrentM6 b relied pref σ) {a c : Nat}
     (hac : a ≤ c) (hc : c ≤ pref.length) :
     (endStateM6 (pref.take a)).nextInputId ≤ (endStateM6 (pref.take c)).nextInputId := by
   induction c, hac using Nat.le_induction with
@@ -2537,8 +2541,9 @@ private theorem execToConcurrentM6_nextInputId_mono {b : BuildIdentity} {pref : 
       rw [hpre]; rfl
     exact (ih (by omega)).trans (hpreN ▸ hstep)
 
-private theorem execToConcurrentM6_inputs_lt {b : BuildIdentity} {pref : List CallEventM6}
-    {σ : ConcurrentRuntimeM6} (hconc : ExecToConcurrentM6 b pref σ) (n : Nat) (hn : n ≤ pref.length) :
+private theorem execToConcurrentM6_inputs_lt {b : BuildIdentity} {relied : Nat → Prop}
+    {pref : List CallEventM6}
+    {σ : ConcurrentRuntimeM6} (hconc : ExecToConcurrentM6 b relied pref σ) (n : Nat) (hn : n ≤ pref.length) :
     ∀ j inp, (endStateM6 (pref.take n)).inputs j = some inp →
       j < (endStateM6 (pref.take n)).nextInputId := by
   induction n with
@@ -2554,8 +2559,9 @@ private theorem execToConcurrentM6_inputs_lt {b : BuildIdentity} {pref : List Ca
     · cases hj
     · exact ih (by omega) j inp hj
 
-private theorem execToConcurrentM6_no_alloc_after_use {b : BuildIdentity} {pref : List CallEventM6}
-    {σ : ConcurrentRuntimeM6} (hconc : ExecToConcurrentM6 b pref σ) :
+private theorem execToConcurrentM6_no_alloc_after_use {b : BuildIdentity} {relied : Nat → Prop}
+    {pref : List CallEventM6}
+    {σ : ConcurrentRuntimeM6} (hconc : ExecToConcurrentM6 b relied pref σ) :
     let tr : TranscriptM6 := pref.map fun ev => ⟨ev.call, ev.ret⟩
     ∀ (iid : InputId) (j₁ j₂ : Nat) (ev₁ ev₂ : EventM6), j₁ < j₂ →
       tr[j₁]? = some ev₁ → tr[j₂]? = some ev₂ →
@@ -2744,7 +2750,7 @@ exhibits an explicit BLAKE3 collision, or there exist handle meanings `ms`, impo
 process in `F`. -/
 theorem dag_trace_sim {b : BuildIdentity}
     {F : List TranscriptM6} (W : DagWiring F)
-    (hruns : ∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b tr) :
+    (hruns : ∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b (ReliedWrite W k) tr) :
     HasBlake3CollisionM6 F ∨
     ∃ (ms : Nat → Nat → InputId → Meaning)
       (importRen : Model.DagSite → Model.Renaming)
@@ -2755,7 +2761,7 @@ theorem dag_trace_sim {b : BuildIdentity}
   · right
     have hrunOpt : ∀ k : Nat, ∃ o : Option (List CallEventM6 × ConcurrentRuntimeM6),
         ∀ tr, F[k]? = some tr → ∃ pref σ, o = some (pref, σ) ∧
-          ExecToConcurrentM6 b pref σ ∧ tr = pref.map fun ev => ⟨ev.call, ev.ret⟩ := by
+          ExecToConcurrentM6 b (ReliedWrite W k) pref σ ∧ tr = pref.map fun ev => ⟨ev.call, ev.ret⟩ := by
       intro k
       cases hFk : F[k]? with
       | none => exact ⟨none, fun _ h => by cases h⟩
@@ -2771,7 +2777,7 @@ theorem dag_trace_sim {b : BuildIdentity}
       | some (pref, _) => pref
       | none => []
     have hrunSpec : ∀ k tr, F[k]? = some tr →
-        ∃ σ, ExecToConcurrentM6 b (prefOf k) σ ∧
+        ∃ σ, ExecToConcurrentM6 b (ReliedWrite W k) (prefOf k) σ ∧
           tr = (prefOf k).map fun ev => ⟨ev.call, ev.ret⟩ := by
       intro k tr hFk
       obtain ⟨pref, σ, hEq, hconc, htr⟩ := Classical.choose_spec (hrunOpt k) tr hFk
@@ -4091,7 +4097,7 @@ def SoundDagTranscript (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → N
 def KernelSoundDagConclusion (b : BuildIdentity) : Prop :=
   NonVacuous (Runs b) ∧
   ∀ (F : List TranscriptM6) (W : DagWiring F),
-    (∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b tr) →
+    (∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b (ReliedWrite W k) tr) →
     HasBlake3CollisionM6 F ∨
     ∃ (ms : Nat → Nat → InputId → Meaning)
       (importRen : Model.DagSite → Model.Renaming),

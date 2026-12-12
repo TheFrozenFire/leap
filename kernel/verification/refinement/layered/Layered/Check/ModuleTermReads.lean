@@ -1,6 +1,7 @@
 import Layered.Check.ModuleDirectory
 import Layered.Terms.Abstract
 import LeapRefinement.Image.DecodeAgrees
+import LeapRefinement.Image.DeclRecord
 
 /-! # Ordered term reads and their physical operands -/
 
@@ -95,7 +96,7 @@ private def TermFieldResult (input : parse.Input) (reader : Reader) (rows : Rows
   | .inl (selected, tail, _, _, poly, node) =>
     selected = input ∧ ∃ record, TermLeafOnWire rows imports poly record node ∧
       reads readTerm (remainingBytes reader) record (remainingBytes tail) ∧ TermNodeAt rows imports record node
-  | .inr (.Err _, _, _) => True
+  | .inr (.Err _, stopped, _) => stopped = input
   | .inr (.Ok _, _, _) => False
 
 /-- Term records retain the cursor, term-node operands and actual interner
@@ -143,15 +144,33 @@ private theorem term_binary_tags :
     UInt8.ofNat ((3#8#uscalar : U8).val) = 3 ∧ UInt8.ofNat ((4#8#uscalar : U8).val) = 4 ∧
     UInt8.ofNat ((5#8#uscalar : U8).val) = 5 := by decide
 
-set_option maxHeartbeats 2000000 in
--- Each generated term branch preserves its own nested error sums.
-private theorem read_terms_loop_rows (imports : Imports)
+/-- A terminal term-reader operation either keeps the store or returns an interner refusal.
+The refusal's store equality follows from the node specification once the input store is valid. -/
+def TermReaderStop (before after : parse.Input) : Prop :=
+  after = before ∨ ∃ node poly scope,
+    before.t.scope.construct_artifact node poly = Result.ok (none, scope) ∧
+    after = { before with t := { before.t with scope } }
+
+theorem TermReaderStop.eq_of_wf {before after : parse.Input} (stop : TermReaderStop before after)
+    (wf : TermStoreWF before.t.scope) : after = before := by
+  rcases stop with same | ⟨node, poly, scope, call, rfl⟩
+  · exact same
+  have same := storage_node_spec wf
+    (show before.t.scope.node node poly true = Result.ok (none, scope) from call)
+  change scope = before.t.scope at same
+  rw [same]
+
+set_option maxHeartbeats 2600000 in
+private theorem read_terms_loop_prefix (imports : Imports)
     (blocks : Slice U32) (arities : Slice Usize) (count : Usize) :
     ∀ input reader rows needs literals i result,
       parse.artifact.arena.read_terms_loop imports blocks arities input reader rows
         needs literals count i = Result.ok result →
       match result with
-      | .inl (.Err _, _, _, _) => True
+      | .inl (.Err _, output, _, outRows) =>
+        ∃ records processed cursor outNeeds outLiterals,
+          TermRowsRead imports input reader rows needs literals records processed cursor outRows outNeeds outLiterals ∧
+          TermReaderStop processed output
       | .inl (.Ok _, _, _, _) => False
       | .inr (outNeeds, outLiterals, out, tail, outRows) =>
         ∃ records, records.length = count.val - i.val ∧
@@ -170,7 +189,7 @@ private theorem read_terms_loop_rows (imports : Imports)
         dsimp! only at call
         simp only [bind_ok] at call
         cases Result.ok_injective call
-        trivial
+        exact ⟨[], input, reader, needs, literals, .nil, .inl rfl⟩
       | Ok tag =>
         dsimp! only at call
         simp only [Aeneas.Std.bind_assoc] at call
@@ -215,7 +234,14 @@ private theorem read_terms_loop_rows (imports : Imports)
                 | inr stopped =>
                   rcases stopped with ⟨reason, _, _⟩
                   cases reason with
-                  | Err _ => term_rejected decoded
+                  | Err _ =>
+                    split at routed
+                    · obtain ⟨_, _, routed⟩ := bind_eq_ok routed
+                      obtain ⟨_, _, routed⟩ := bind_eq_ok routed
+                      cases Result.ok_injective routed
+                    · obtain ⟨lookup, _, routed⟩ := bind_eq_ok routed
+                      cases lookup <;> cases Result.ok_injective routed
+                      term_rejected decoded
                   | Ok _ =>
                     split at routed
                     · obtain ⟨_, _, routed⟩ := bind_eq_ok routed
@@ -412,7 +438,7 @@ private theorem read_terms_loop_rows (imports : Imports)
             term_reduce call
             obtain ⟨_, _, call⟩ := bind_eq_ok call
             cases Result.ok_injective call
-            trivial
+            exact ⟨[], input, reader, needs, literals, .nil, .inr ⟨node, poly, scope, intern, rfl⟩⟩
           | some key =>
             simp only [core.option.Option.ok_or] at call
             term_reduce call
@@ -424,7 +450,14 @@ private theorem read_terms_loop_rows (imports : Imports)
             have shorter : count.val - next.val < remaining := by omega
             have following := ih _ shorter _ _ _ _ _ next result rfl call
             cases result with
-            | inl bad => rcases bad with ⟨bad, _, _, _⟩; cases bad <;> exact following
+            | inl bad =>
+              rcases bad with ⟨reason, output, cursor, table⟩
+              cases reason with
+              | Ok _ => exact following
+              | Err _ =>
+                obtain ⟨rest, processed, prefixEnd, outNeeds, outLiterals, readRest, stop⟩ := following
+                exact ⟨(record, key) :: rest, processed, prefixEnd, outNeeds, outLiterals,
+                  .cons wire operands leaf intern assign needAt readRest, stop⟩
             | inr out =>
               rcases out with ⟨outNeeds, outLiterals, out, tail, outRows⟩
               obtain ⟨rest, len, readRest⟩ := following
@@ -433,11 +466,70 @@ private theorem read_terms_loop_rows (imports : Imports)
         · dsimp! only at call
           simp only [bind_ok] at call
           cases Result.ok_injective call
-          cases reason <;> exact fields
+          cases reason with
+          | Ok _ => exact fields
+          | Err _ => exact ⟨[], input, reader, needs, literals, .nil, .inl fields⟩
     · rename_i done
       cases Result.ok_injective call
       have past : count.val ≤ i.val := le_of_not_gt done
       exact ⟨[], (Nat.sub_eq_zero_of_le past).symm.trans measured, .nil⟩
+
+private theorem read_terms_loop_rows (imports : Imports)
+    (blocks : Slice U32) (arities : Slice Usize) (count : Usize) :
+    ∀ input reader rows needs literals i result,
+      parse.artifact.arena.read_terms_loop imports blocks arities input reader rows
+        needs literals count i = Result.ok result →
+      match result with
+      | .inl (.Err _, _, _, _) => True
+      | .inl (.Ok _, _, _, _) => False
+      | .inr (outNeeds, outLiterals, out, tail, outRows) =>
+        ∃ records, records.length = count.val - i.val ∧
+          TermRowsRead imports input reader rows needs literals records out tail outRows outNeeds outLiterals := by
+  intro input reader rows needs literals i result call
+  have trace := read_terms_loop_prefix imports blocks arities count input reader rows needs literals i result call
+  cases result with
+  | inl bad =>
+    obtain ⟨status, _, _, _⟩ := bad
+    cases status
+    · exact trace
+    · trivial
+  | inr out =>
+    obtain ⟨_, _, _, _, _⟩ := out
+    exact trace
+
+/-- The term reader's accepted prefix and its final interner outcome are available
+independently of the remaining wire bytes. -/
+theorem read_terms_prefix {imports : Imports} {blocks : Slice U32} {arities : Slice Usize}
+    {input output : parse.Input} {reader tail : Reader} {rows outRows : Rows} {status : TermStatus}
+    (call : parse.artifact.arena.read_terms input reader imports rows blocks arities =
+      Result.ok (status, output, tail, outRows)) :
+    ∃ records base start processed cursor needs literals,
+      TermRowsRead imports input start rows (alloc.vec.Vec.new Needs) base records
+        processed cursor outRows needs literals ∧ TermReaderStop processed output := by
+  unfold parse.artifact.arena.read_terms at call
+  obtain ⟨base, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨size, start⟩, _, call⟩ := bind_eq_ok call
+  cases size with
+  | Err err =>
+    cases Result.ok_injective call
+    exact ⟨[], base, reader, input, reader, _, _, .nil, .inl rfl⟩
+  | Ok count =>
+    obtain ⟨returned, loop, call⟩ := bind_eq_ok call
+    have trace := read_terms_loop_prefix imports blocks arities count _ _ _ _ _ _ _ loop
+    cases returned with
+    | inl bad =>
+      obtain ⟨status, out, cursor, outRows⟩ := bad
+      cases Result.ok_injective call
+      cases status with
+      | Ok _ => exact trace.elim
+      | Err _ =>
+        obtain ⟨records, processed, tail, needs, literals, read, stop⟩ := trace
+        exact ⟨records, base, start, processed, tail, needs, literals, read, stop⟩
+    | inr out =>
+      obtain ⟨needs, literals, output, cursor, outRows⟩ := out
+      cases Result.ok_injective call
+      obtain ⟨records, _, trace⟩ := trace
+      exact ⟨records, base, start, output, tail, needs, literals, trace, .inl rfl⟩
 
 theorem TermRowsRead.term_handles {imports input reader rows needs literals records
     out tail outRows outNeeds outLiterals}
@@ -593,6 +685,14 @@ private theorem TermLeafOperands.checked {rows : Rows} {imports : Imports} {poly
         Bool.eq_false_iff.mpr (List.any_eq_false.mp (params.symm.trans noParams) operand selected)
       exact (columns operand.1 operand.2.1 operand.2.2 (found operand selected)).2 closed
 
+/-- The levels admitted by the wire operands are live, and a monomorphic flag certifies closedness. -/
+theorem termLeafWireChecked {rows : Rows} {imports : Imports} {poly : Bool} {node : expr_ast.Node}
+    {rec : TermRec} {levels : verified_arena.Arena level_ast.Univ}
+    (leaf : TermLeafOnWire rows imports poly rec node) (columns : UniverseOperandsOK levels rows imports) :
+    NodeLevelsOK (fun l => l.val < arenaLen levels) node ∧
+    (poly = false → NodeLevelsOK (LevelClosedA (arenaCell levels)) node) :=
+  leaf.operands.checked columns
+
 /-- Artifact term interning extends the same store as the ordinary node builder.
 The name, universe and declaration columns are read-only during this phase. -/
 theorem TermRowsRead.store_ok {imports input reader rows needs literals records
@@ -624,7 +724,7 @@ private theorem recordFree_strs {s s' : scope_backend.Storage} {index free : U32
   (record_free_bound_arenas call).2.2.2.2.2.1
 
 set_option maxHeartbeats 4000000 in
-private theorem binaryInline_strs {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
+theorem storage_push_binary_inline_strs {s : scope_backend.Storage} {kind : scope_backend.PackedKind}
     {binder : Bool} {a b : U32} {r : Option (Option U32) × scope_backend.Storage}
     (call : s.push_binary_inline kind binder a b = .ok r) : r.2.strs = s.strs := by
   unfold scope_backend.Storage.push_binary_inline at call
@@ -644,7 +744,7 @@ private theorem tryPushInline_strs {s : scope_backend.Storage} {node : expr_ast.
   cases node <;> unfold scope_backend.Storage.try_push_inline at call
   all_goals
     simp only [alloc.sync.Arc.clone, lift, bind_ok] at call
-    wind_using call [recordFree_strs, binaryInline_strs]
+    wind_using call [recordFree_strs, storage_push_binary_inline_strs]
   all_goals
     cases Result.ok_injective call
     first | exact .inl rfl | exact .inl (by assumption) | exact .inr ⟨_, rfl, by assumption⟩
@@ -678,6 +778,15 @@ private theorem pushSlow_strs {s : scope_backend.Storage} {node : expr_ast.Node}
   cases metadata with
   | none => cases Result.ok_injective call; exact .inl rfl
   | some => exact packPush_strs call
+
+/-- Pushing any node other than a string literal leaves the string arena intact. -/
+theorem storage_push_node_slow_strs {s : scope_backend.Storage} {node : expr_ast.Node}
+    {poly : Bool} {out : Option U32 × scope_backend.Storage}
+    (other : ∀ str, node ≠ .Str str)
+    (call : s.push_node_slow node poly = .ok out) : out.2.strs = s.strs := by
+  rcases pushSlow_strs call with same | ⟨str, kind, _⟩
+  · exact same
+  · exact (other str kind).elim
 
 private theorem freeVariable_strs {s : scope_backend.Storage} {var : U32}
     {r : Option U32 × scope_backend.Storage}
@@ -772,18 +881,42 @@ private theorem strBytesOK_of_owned {str : alloc.sync.Arc String} {field : Str}
   unfold alloc.string.String.from_utf8 core.str.converts.from_utf8
   simp only [same, valid, bind_ok, asStr]
 
-/-- The term reader's node construction preserves the UTF-8 round trip of every
-string-arena entry. A new string comes from the decoded byte slice of its wire record. -/
-theorem TermNodeAt.construct_strs_utf8 {s sc : scope_backend.Storage}
-    {a : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
-    {rec : ModuleWire.TermRec} {node : expr_ast.Node} {poly : Bool} {key : U32}
-    (operand : TermNodeAt a imports rec node) (store : TermStoreWF s)
+private theorem nodeStringBytesOK {s sc : scope_backend.Storage} {str : alloc.sync.Arc String}
+    {poly : Bool} {key : U32}
+    (call : s.node (.Str str) poly true = .ok (some key, sc)) : StringBytesOK str := by
+  unfold scope_backend.Storage.node at call
+  simp only [↓reduceIte] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨ready, _, call⟩ := bind_eq_ok call
+  cases ready with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at call
+    cases Result.ok_injective call
+  | true =>
+    simp only [↓reduceIte] at call
+    obtain ⟨hash, hashAt, _⟩ := bind_eq_ok call
+    unfold verified_node_eq.fingerprint at hashAt
+    simp only [lift, bind_ok] at hashAt
+    obtain ⟨bytes, encoded, _⟩ := bind_eq_ok hashAt
+    change StdModel.strOfString str = .ok bytes at encoded
+    have roundtrip := Leap.Image.utf8_strOfString encoded
+    have owned : StdModel.stringOfStr bytes = .ok str := by
+      unfold StdModel.stringOfStr
+      change (match Leap.Image.utf8 (Leap.Image.bytesN bytes.val) with
+        | some text => Result.ok text
+        | none => Result.fail _) = .ok str
+      rw [roundtrip]
+    exact strBytesOK_of_owned owned
+
+private theorem preserveNodeStrs {s sc : scope_backend.Storage} {node : expr_ast.Node}
+    {poly : Bool} {key : U32} (store : TermStoreWF s)
+    (stringBytes : ∀ str, node = .Str str → StringBytesOK str)
     (prior : ∀ i str, arenaCell s.strs i = some str → StringBytesOK str)
-    (call : s.construct_artifact node poly = .ok (some key, sc)) :
+    (call : s.node node poly true = .ok (some key, sc)) :
     ∀ i str, arenaCell sc.strs i = some str → StringBytesOK str := by
-  have spec := storage_node_spec store (show s.node node poly true = _ from call)
+  have spec := storage_node_spec store call
   intro i str cell
-  rcases constructArtifact_strs store call with same | ⟨added, rfl, push⟩
+  rcases constructArtifact_strs store (show s.construct_artifact node poly = _ from call) with same | ⟨added, rfl, push⟩
   · exact prior i str (by rwa [← same])
   · have room : arenaLen s.strs < Usize.max := by
       have addedCall := push
@@ -801,10 +934,36 @@ theorem TermNodeAt.construct_strs_utf8 {s sc : scope_backend.Storage}
     by_cases new : i = arenaLen s.strs
     · rw [new, latest] at cell
       cases Option.some.inj cell
-      cases rec <;> try exact operand.elim
-      obtain ⟨field, _, made⟩ := operand
-      exact strBytesOK_of_owned made
+      exact stringBytes _ rfl
     · exact prior i str (by rwa [others i new] at cell)
+
+/-- String arena entries remain UTF-8 during hinted node construction. The
+fingerprint of a newly interned string reads its UTF-8 bytes first. -/
+theorem storage_node_strs_utf8 {s sc : scope_backend.Storage} {node : expr_ast.Node}
+    {poly : Bool} {key : U32} (store : TermStoreWF s)
+    (prior : ∀ i str, arenaCell s.strs i = some str → StringBytesOK str)
+    (call : s.node node poly true = .ok (some key, sc)) :
+    ∀ i str, arenaCell sc.strs i = some str → StringBytesOK str := by
+  apply preserveNodeStrs store _ prior call
+  intro str isString
+  subst node
+  exact nodeStringBytesOK call
+
+/-- The term reader's node construction preserves the UTF-8 round trip of every
+string-arena entry. A new string comes from the decoded byte slice of its wire record. -/
+theorem TermNodeAt.construct_strs_utf8 {s sc : scope_backend.Storage}
+    {a : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
+    {rec : ModuleWire.TermRec} {node : expr_ast.Node} {poly : Bool} {key : U32}
+    (operand : TermNodeAt a imports rec node) (store : TermStoreWF s)
+    (prior : ∀ i str, arenaCell s.strs i = some str → StringBytesOK str)
+    (call : s.construct_artifact node poly = .ok (some key, sc)) :
+    ∀ i str, arenaCell sc.strs i = some str → StringBytesOK str := by
+  apply preserveNodeStrs store _ prior call
+  intro str isString
+  subst node
+  cases rec <;> try exact operand.elim
+  obtain ⟨field, _, made⟩ := operand
+  exact strBytesOK_of_owned made
 
 private theorem TermRowsRead.level_frame {imports input reader rows needs literals records
     out tail outRows outNeeds outLiterals}
