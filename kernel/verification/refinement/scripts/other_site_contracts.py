@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Run on Boat after building TransferProofs and the mapping's modules.
 
-Run python3 scripts/other_site_contracts.py to report proof-statement coverage
-over the current OTHER set. The reviewed mapping is keyed by canonical Twin
-body. A reply-level theorem needs a Twin-run bridge in the same entry.
-Statement status records a matching run premise. The AXIOMS rows list
-transitive dependencies for both the theorem and any bridge.
+Run python3 scripts/other_site_contracts.py to report run statements over the
+current OTHER set. A contract entry lists its theorems under a canonical Twin
+body. A group entry uses the qualified Twin mutual family's members selector
+and assigns each theorem only to the actual indexed members in its premises.
+Each reply-level theorem needs a Twin-run bridge in the same list item.
+Statement matches and transitive axiom status are reported separately.
 """
 
 from collections import defaultdict
@@ -13,17 +14,24 @@ import hashlib
 import subprocess
 import tomllib
 
+from run_contracts import inspect_declarations, run_lean
 from transfer_inventory import (
     HERE, TRANSFER_SITES, identify_instances, read_inventory, source_name, transitive_sites,
 )
 
 
-from run_contracts import inspect_declarations, run_lean
+def run_matches(name, checks, instance, family=None):
+    if not name or checks[name][0] in {"missing", "not-theorem"}:
+        return {}
+    return {
+        instance(raw): mode for raw, mode, selected in checks[name][2]
+        if family is None or selected == family
+    }
 
 
-def check_entry(body, entry, checks, instance):
-    contract = entry["theorem"]
-    bridge = entry.get("bridge")
+def check_item(body, item, checks, candidates):
+    contract = item["theorem"]
+    bridge = item.get("bridge")
     for role, name in (("contract", contract), ("bridge", bridge)):
         if name and checks[name][0] in {"missing", "not-theorem"}:
             print("BAD_DECLARATION", body, role, name, checks[name][0], sep="\t")
@@ -31,7 +39,6 @@ def check_entry(body, entry, checks, instance):
         return "missing-declaration"
 
     run_theorem = bridge or contract
-    candidates = {instance(raw): mode for raw, mode in checks[run_theorem][2]}
     if body not in candidates:
         print("RUN_MISMATCH", body, run_theorem, *sorted(candidates), sep="\t")
         return "run-mismatch"
@@ -42,6 +49,7 @@ def check_entry(body, entry, checks, instance):
 def main():
     mapping_text = (HERE / "other_site_contracts.toml").read_text()
     mapping = tomllib.loads(mapping_text)
+    groups = mapping.get("groups", {})
     entries = mapping["contracts"]
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE.parent, text=True).strip()
     print("HEAD", head, sep="\t")
@@ -52,28 +60,51 @@ def main():
     others = {body: sites - TRANSFER_SITES for body, sites in transitive_sites(bodies).items()
               if sites - TRANSFER_SITES}
     names = {
-        name for entry in entries.values()
-        for name in (entry["theorem"], entry.get("bridge")) if name
+        name for entry in (*entries.values(), *groups.values()) for item in entry["theorems"]
+        for name in (item["theorem"], item.get("bridge")) if name
     }
     checks = inspect_declarations(mapping["modules"], names)
     for name, (status, axioms, _) in sorted(checks.items()):
         print("AXIOMS", name, status, *sorted(set(axioms)), sep="\t")
-    for body in sorted(entries.keys() - others.keys()):
-        print("STALE_KEY", body, entries[body]["theorem"], sep="\t")
+
+    contracts_by_body = defaultdict(list)
+    for body, entry in sorted(entries.items()):
+        if body not in others:
+            print("STALE_KEY", body, *(item["theorem"] for item in entry["theorems"]), sep="\t")
+            continue
+        for item in entry["theorems"]:
+            candidates = run_matches(item.get("bridge") or item["theorem"], checks, instance)
+            contracts_by_body[body].append((item, candidates))
+    for family, entry in sorted(groups.items()):
+        for item in entry["theorems"]:
+            theorem = item.get("bridge") or item["theorem"]
+            candidates = run_matches(theorem, checks, instance, family)
+            members = candidates.keys() & others.keys()
+            if not members:
+                print("GROUP_MISMATCH", family, theorem, checks[theorem][0], sep="\t")
+            for body in sorted(members):
+                contracts_by_body[body].append((item, candidates))
+                print("GROUP_MEMBER", family, body, theorem, sep="\t")
 
     sources = defaultdict(set)
     statement_bodies = set()
     for body, sites in sorted(others.items()):
         source = source_name(body)
         sources[source].add(body)
-        entry = entries.get(body)
-        statement = check_entry(body, entry, checks, instance) if entry else "unmapped"
-        if statement == "statement-present":
+        matches = []
+        for item, candidates in contracts_by_body[body]:
+            status = check_item(body, item, checks, candidates)
+            contract, bridge = item["theorem"], item.get("bridge", "")
+            matches.append(status)
+            print("STATEMENT", body, status, contract, checks[contract][0], bridge,
+                  checks[bridge][0] if bridge else "", sep="\t")
+        if "statement-present" in matches:
+            status = "statement-present"
             statement_bodies.add(body)
-        contract, bridge = (entry["theorem"], entry.get("bridge", "")) if entry else ("", "")
+        else:
+            status = "mapped-without-match" if matches else "unmapped"
         for site in sorted(sites):
-            print("OTHER", site, source, body, statement, contract, checks[contract][0] if contract else "",
-                  bridge, checks[bridge][0] if bridge else "", sep="\t")
+            print("OTHER", site, source, body, status, sep="\t")
 
     print("SUMMARY", "statements_by_instance", len(statement_bodies), len(others), sep="\t")
     print("SUMMARY", "statements_by_source",

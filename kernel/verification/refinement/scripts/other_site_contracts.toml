@@ -1,29 +1,147 @@
-# Review each entry against the instantiated run, including any bridge.
-modules = ["Layered.Stateful.FlushP", "Layered.Stateful.PureSim"]
+# Review each theorem against the instantiated run, including any bridge.
+modules = [
+  "Layered.Stateful.DeclareInstallP",
+  "Layered.Stateful.DeclareMutualP",
+  "Layered.Stateful.DeclareP",
+  "Layered.Stateful.DeclareRewindP",
+  "Layered.Stateful.DeclareSignatureP",
+  "Layered.Stateful.DeclareValidationP",
+  "Layered.Stateful.FlushP",
+  "Layered.Stateful.PureSim",
+]
+
+[contracts."Kernel.builtins.validate"]
+theorems = [
+  { theorem = "Leap.Host.Transfer.builtins.validate_axiom_of_signature_src" },
+  { theorem = "Leap.Host.Transfer.builtins.validate_axiom_unpacked_src" },
+  { theorem = "Leap.Host.Transfer.builtins.validate_plain_src" },
+]
+
+[contracts."Kernel.check.Checker.new"]
+theorems = [{ theorem = "Leap.Host.Transfer.check.Checker.new_fresh_normalize_budget_src" }]
+
+[contracts."Kernel.check.check_declaration"]
+theorems = [{ theorem = "Layered.Stateful.check_declaration_soundP" }]
+
+[contracts."Kernel.check.check_typed"]
+theorems = [{ theorem = "Layered.Stateful.check_typed_soundP" }]
 
 [contracts."Kernel.declaration.Input.declare"]
-theorem = "Layered.Stateful.declare_body_simP"
+theorems = [
+  { theorem = "Layered.Stateful.declare_body_simP" },
+  { theorem = "Layered.Stateful.declare_wrapperP" },
+]
+
+[contracts."Kernel.declaration.Input.declare_inner"]
+theorems = [
+  { theorem = "Layered.Stateful.declare_axiom_armP" },
+  { theorem = "Layered.Stateful.declare_definition_armP" },
+  { theorem = "Layered.Stateful.declare_mutual_armP" },
+  { theorem = "Layered.Stateful.declare_opaque_armP" },
+  { theorem = "Layered.Stateful.declare_theorem_armP" },
+]
+
+[contracts."Kernel.nbe.Engine.new"]
+theorems = [{ theorem = "_private.Layered.Stateful.DeclareSignatureP.0.Leap.Host.Transfer.nbe.Engine.new_fresh_normalize_budget_src" }]
 
 [contracts."Kernel.parse.Input.check_queued_with_order"]
-theorem = "Layered.Stateful.check_queued_with_order_simP"
+theorems = [{ theorem = "Layered.Stateful.check_queued_with_order_simP" }]
+
+[contracts."Kernel.parse.Input.dispatch_batch"]
+theorems = [{ theorem = "Layered.Stateful.dispatch_batch_phys_frameP" }]
 
 [contracts."Kernel.parse.Input.flush"]
-theorem = "Layered.Stateful.flush_simP"
+theorems = [{ theorem = "Layered.Stateful.flush_simP" }]
 
 [contracts."Kernel.parse.Input.flush_with_order"]
-theorem = "Layered.Stateful.flush_with_order_simP"
+theorems = [{ theorem = "Layered.Stateful.flush_with_order_simP" }]
+
+[contracts."Kernel.parse.Input.join_abandoned"]
+theorems = [{ theorem = "Layered.Stateful.join_abandoned_frameP" }]
+
+[contracts."Kernel.parse.Input.recheck"]
+theorems = [{ theorem = "Layered.Stateful.recheck_phys_frameP" }]
 
 [contracts."Kernel.parse.Input.release_checking_memory"]
-theorem = "Layered.Stateful.rep_release_checking_memoryP"
+theorems = [{ theorem = "Layered.Stateful.rep_release_checking_memoryP" }]
+
+[contracts."Kernel.parse.Input.settle_batch"]
+theorems = [
+  { theorem = "Layered.Stateful.settle_batch_coverage_okP" },
+  { theorem = "Layered.Stateful.settle_batch_phys_frameP" },
+  { theorem = "Layered.Stateful.settle_batch_soundP" },
+]
+
+[contracts."Kernel.parse.Input.settle_batch_loop"]
+theorems = [{ theorem = "Layered.Stateful.settle_batch_loop_phys_and_coverageP" }]
+
+[contracts."Kernel.parse.check_job"]
+theorems = [
+  { theorem = "Layered.Stateful.check_job_phys_frameP" },
+  { theorem = "Layered.Stateful.check_job_soundP" },
+]
+
+[contracts."Kernel.parse.check_one"]
+theorems = [{ theorem = "Layered.Stateful.check_one_phys_frameP" }]
+
+[contracts."Kernel.parse.check_positions"]
+theorems = [{ theorem = "Layered.Stateful.check_positions_phys_soundP" }]
+
+[contracts."Kernel.parse.query.Input.infer_under"]
+theorems = [{ theorem = "Layered.Stateful.infer_under_simP" }]
+
+[contracts."Kernel.parse.query.Input.is_def_eq_under"]
+theorems = [{ theorem = "Layered.Stateful.is_def_eq_under_simP" }]
 
 [contracts."Kernel.parse.query.Input.query"]
-theorem = "Layered.Stateful.query_simP"
+theorems = [{ theorem = "Layered.Stateful.query_simP" }]
 
 [contracts."Kernel.parse.query.Input.query_loop0_loop0"]
-theorem = "Layered.Stateful.query_loop_simP"
+theorems = [{ theorem = "Layered.Stateful.query_loop_simP" }]
+
+[contracts."Kernel.parse.query.Input.whnf_under"]
+theorems = [{ theorem = "Layered.Stateful.whnf_under_simP" }]
+
+[contracts."Kernel.parse.recheck_run"]
+theorems = [{ theorem = "Layered.Stateful.recheck_run_phys_frameP" }]
 
 [contracts."Kernel.parse.transaction.Input.checkpoint"]
-theorem = "Layered.Stateful.checkpoint_simP"
+theorems = [{ theorem = "Layered.Stateful.checkpoint_simP" }]
+
+[contracts."Kernel.parse.transaction.Input.checkpoint_after_flush"]
+theorems = [
+  { theorem = "Layered.Stateful.checkpoint_after_flush_owner" },
+  { theorem = "Layered.Stateful.rep_checkpoint_after_flush_errP" },
+  { theorem = "Layered.Stateful.rep_checkpoint_okP" },
+]
 
 [contracts."Kernel.parse.transaction.Input.commit_checkpoint"]
-theorem = "Layered.Stateful.commit_checkpoint_owned_simP"
+theorems = [{ theorem = "Layered.Stateful.commit_checkpoint_owned_simP" }]
+
+[contracts."Kernel.parse.transaction.Input.rollback"]
+theorems = [
+  { theorem = "Layered.Stateful.rep_rollback_ownedP" },
+  { theorem = "Layered.Stateful.rep_rollback_wrong_ownerP" },
+]
+
+[contracts."Kernel.parse.validate_signature"]
+theorems = [
+  { theorem = "Leap.Host.Transfer.parse.validate_signature_constant_src" },
+  { theorem = "Leap.Host.Transfer.parse.validate_signature_noncomputing_src" },
+  { theorem = "Leap.Host.Transfer.parse.validate_signature_of_src" },
+]
+
+[contracts."Kernel.scope_backend.Storage.rewind"]
+theorems = [
+  { theorem = "Leap.Host.Transfer.scope_backend.Storage.rewind_hints_unpacked_src" },
+  { theorem = "Leap.Host.Transfer.scope_backend.Storage.rewind_unpacked_src" },
+]
+
+[contracts."Kernel.term.Terms.rewind"]
+theorems = [
+  { theorem = "Leap.Host.Transfer.term.Terms.rewind_src" },
+  { theorem = "Leap.Host.Transfer.term.Terms.rewind_unpacked_src" },
+]
+
+[contracts."Kernel.verified_cache.Cache.release"]
+theorems = [{ theorem = "Leap.Host.Transfer.verified_cache.Cache.release_src" }]

@@ -28,16 +28,16 @@ private def indexedMembers (family index : Expr) : MetaM (Array Name) := do
   if index.isFVar then return members
   return #[]
 
-private partial def bodiesOf (fuel : Nat) (body : Expr) : MetaM (Array (Name × String)) := do
+private partial def bodiesOf (fuel : Nat) (body : Expr) : MetaM (Array (Name × String × Option Name)) := do
   if fuel == 0 then return #[]
   let body := body.consumeMData.headBeta
   if let .letE _ _ value body _ := body then
     return ← bodiesOf (fuel - 1) (body.instantiate1 value)
   let head := body.getAppFn.constName?.getD .anonymous
   let args := body.getAppArgs
-  if head.toString.startsWith twinPrefix then return #[(head, "direct")]
+  if head.toString.startsWith twinPrefix then return #[(head, "direct", none)]
   if head == `Leap.Host.Occurrence.Body.mutual && args.size == 7 then
-    return (← indexedMembers args[4]! args[5]!).map (·, "indexed")
+    return (← indexedMembers args[4]! args[5]!).map (·, "indexed", args[4]!.constName?)
   if head == `Leap.Host.Occurrence.MBody.ofBody then
     return ← bodiesOf (fuel - 1) body.appArg!
   if head == `Leap.Host.Occurrence.Body.bind || head == `Leap.Host.Occurrence.MBody.bind then
@@ -46,7 +46,7 @@ private partial def bodiesOf (fuel : Nat) (body : Expr) : MetaM (Array (Name × 
     return ← bodiesOf (fuel - 1) next
   return #[]
 
-private partial def returningBody (fuel : Nat) (run : Expr) : MetaM (Array (Name × String)) := do
+private partial def returningBody (fuel : Nat) (run : Expr) : MetaM (Array (Name × String × Option Name)) := do
   if fuel == 0 then return #[]
   let run := run.consumeMData.headBeta
   if let .letE _ _ value body _ := run then
@@ -66,7 +66,7 @@ private partial def returningBody (fuel : Nat) (run : Expr) : MetaM (Array (Name
     return ← returningBody (fuel - 1) next
   return #[]
 
-private partial def fromPremise (fuel : Nat) (premise : Expr) : MetaM (Array (Name × String)) := do
+private partial def fromPremise (fuel : Nat) (premise : Expr) : MetaM (Array (Name × String × Option Name)) := do
   if fuel == 0 then return #[]
   let premise := premise.consumeMData.headBeta
   if let .letE _ _ value body _ := premise then
@@ -97,7 +97,8 @@ private def emitDeclaration (env : Environment) (declName : Name) : MetaM Unit :
   let runs ← forallTelescope thm.type fun premises _ => do
     let runs ← premises.mapM fun premise => do fromPremise 12 (← inferType premise)
     return runs.flatten
-  let runs := runs.map fun (body, mode) => Json.arr #[.str body.toString, .str mode]
+  let runs := runs.map fun (body, mode, family) =>
+    Json.arr #[.str body.toString, .str mode, .str ((family.map Name.toString).getD "")]
   let status := if axioms.contains `sorryAx then "open" else "checked"
   logInfo m!"CONTRACT\t{(Json.arr #[.str declName.toString, .str status, toJson (axioms.map Name.toString), .arr runs]).compress}"
 

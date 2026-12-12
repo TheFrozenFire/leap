@@ -48,7 +48,7 @@ def check_borrow_mapping(roots, bodies, sites, candidates, proved, canonical):
     status_by_body = {}
 
     def has_run(name, body):
-        return body in {canonical(raw) for raw, _ in checks[name][2]}
+        return body in {canonical(raw) for raw, _, _ in checks[name][2]}
 
     for body, entry in sorted(entries.items()):
         row = entry["row"]
