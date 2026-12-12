@@ -32,7 +32,7 @@ private theorem simpleReplies_draws_sub {c : PureClosures} {o : Option InputId} 
     | rwa [‹FileStep _ _ _ _›.1]
     | solve_by_elim
 
-private theorem ensure_publishes_root {s : parse.Input}
+theorem ensure_publishes_root {s : parse.Input}
     (h : parse.Input.ensure_publishes s = .ok (.Ok ())) : s.root = false := by
   unfold parse.Input.ensure_publishes at h
   cases hr : s.root with
@@ -764,7 +764,7 @@ private theorem mapContainsKey_panic_PairU32ArcInstalled {own : Option InputId}
   rw [hg', bind_ok]
   exact (body_lift_ok h).1
 
-private theorem mapInsert_panic_PairU32ArcInstalled {own : Option InputId}
+theorem mapInsert_panic_PairU32ArcInstalled {own : Option InputId}
     {m m' : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {key : U32}
     {val : alloc.sync.Arc parse.artifact.Installed} {q rest : Cursor pureSignature}
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -957,7 +957,7 @@ private theorem current_module_is_twin_src {own : Option InputId}
     rw [hg', bind_ok]
     exact (body_lift_ok h).1
 
-private theorem artifact_commit_imports_twin_src {own : Option InputId}
+theorem artifact_commit_imports_twin_src {own : Option InputId}
     {s : parse.Input} {rawMod : parse.artifact.Module} {q rest : Cursor pureSignature}
     {r : core.result.Result parse.artifact.ResolvedImports (error_ast.Error error.Diagnostic)}
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1907,7 +1907,7 @@ private theorem refresh_context_loop_packed_src {self : parse.Input}
     exact (hcc () (it', s0, hs') mid out rest (MBody.evalWith_call_ok run)).2 rfl
       (allReplies_suffix (hpre ▸ hq))
 
-private theorem refresh_context_packed_src {self out : parse.Input} {force : Bool}
+theorem refresh_context_packed_src {self out : parse.Input} {force : Bool}
     {own : Option InputId} {q rest : Cursor pureSignature}
     (hfmN : ∀ m, env.Environment.impl.name_map self.env = .ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
@@ -1981,7 +1981,7 @@ private theorem views_rollback_idle_closures_local
 
 /-- Packed Twin-to-source transfer for `parse.transaction.Input.rollback` on an idle saved mark
 (`m.cp.views.current = none`). -/
-private theorem rollback_body_packed_src {o : Option InputId} {used rest : Cursor pureSignature}
+theorem rollback_body_packed_src {o : Option InputId} {used rest : Cursor pureSignature}
     {s s' : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl} {ctr : Nat}
     {m : SavedMark} {srest : List SavedMark} {mk : Model.Mark} {ms : List Model.Mark}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -2285,7 +2285,7 @@ private theorem rollback_body_packed_src_raw {o : Option InputId} {used rest : C
       exprParams, streamParams, streamDeps, levelMasks, viewsSource, refreshedSource, bind_ok]
     exact (body_lift_ok hrun).1
 
-private theorem rollback_body_packed_src_after_one {o : Option InputId} {used rest : Cursor pureSignature}
+theorem rollback_body_packed_src_after_one {o : Option InputId} {used rest : Cursor pureSignature}
     {s s1 s2 : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl} {ctr : Nat}
     {smIn smOut : SavedMark} {srest : List SavedMark}
     {mIn mOut : Model.Mark} {ms : List Model.Mark}
@@ -2368,7 +2368,7 @@ private theorem rollback_body_packed_src_after_one {o : Option InputId} {used re
     (fun fm hfm => (hp.nameMapFlat.flatOK fm (hNameMapFlat1 ▸ hfm)).1)
     hjOut hmkOut hCloExtOut hCloOKOut hIdleOut hlocFlat1 hq hrun2
 
-private def rollbackModelLocal (k : Model.KM) (mk : Model.Mark) (ms : List Model.Mark) : Model.KM :=
+def rollbackModelLocal (k : Model.KM) (mk : Model.Mark) (ms : List Model.Mark) : Model.KM :=
   { k with
     entries := k.entries.take mk.len
     marks := ms
@@ -2465,10 +2465,10 @@ private theorem repMFailed_rekind_marks {s : parse.Input} {k : Model.KM} {g : Re
   exact ⟨hrep.failed, hrep.packed, hrep.effectiveForward, hrep.routingBounds, hmarks, hrep.caches,
     hrep.localFlatNone⟩
 
-private def basePagesLocal {T : Type} (b : storage.Base T) : Option (storage.page_cache.Pages T) :=
+def basePagesLocal {T : Type} (b : storage.Base T) : Option (storage.page_cache.Pages T) :=
   b.flat.bind (·.pages)
 
-private theorem basePagesMatch_congr {T : Type} {b b' : storage.Base T}
+theorem basePagesMatch_congr {T : Type} {b b' : storage.Base T}
     {img : Option (alloc.sync.Arc flat.Image)} (pages : basePagesLocal b' = basePagesLocal b)
     (prior : ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → img = some pg.cache.image) :
     ∀ fl, b'.flat = some fl → ∀ pg, fl.pages = some pg → img = some pg.cache.image := by
@@ -2495,7 +2495,7 @@ private theorem splitBasePages_local {T : Type} {b b' : storage.Base T} {v : all
     obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
     cases Result.ok_injective call; simp [basePagesLocal, h]
 
-private theorem arenaFreezePages_local {T : Type} [ArenaRecord T] {a a' : verified_arena.Arena T}
+theorem arenaFreezePages_local {T : Type} [ArenaRecord T] {a a' : verified_arena.Arena T}
     (wf : ArenaWF a) {flag : Bool} (call : a.freeze = .ok (flag, a')) :
     basePagesLocal a'.base = basePagesLocal a.base := by
   unfold verified_arena.Arena.freeze at call
@@ -2517,7 +2517,7 @@ private theorem arenaFreezePages_local {T : Type} [ArenaRecord T] {a a' : verifi
   · rename_i h; simp [basePagesLocal, h, shape.1]
   · rename_i h; obtain ⟨_, _, made, _⟩ := shape; simp [basePagesLocal, h, made]
 
-private theorem arenaTruncatePages_local {T : Type} {a a' : verified_arena.Arena T} {n : Usize}
+theorem arenaTruncatePages_local {T : Type} {a a' : verified_arena.Arena T} {n : Usize}
     {flag : Bool} (call : a.truncate n = .ok (flag, a')) : basePagesLocal a'.base = basePagesLocal a.base := by
   unfold verified_arena.Arena.truncate at call
   simp only [lift, alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len] at call
@@ -2539,7 +2539,7 @@ private theorem arenaTruncatePages_local {T : Type} {a a' : verified_arena.Arena
     · cases (Prod.mk.inj (Result.ok_injective call)).2; dsimp only; rw [restore]
   · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
 
-private theorem arenaDrainPages_local {T : Type} {a a' : verified_arena.Arena T} {n : Usize}
+theorem arenaDrainPages_local {T : Type} {a a' : verified_arena.Arena T} {n : Usize}
     {removed : Option (alloc.vec.Vec T)} (call : a.drain_from n = .ok (removed, a')) :
     basePagesLocal a'.base = basePagesLocal a.base := by
   unfold verified_arena.Arena.drain_from at call
@@ -2749,7 +2749,7 @@ private theorem rollback_root_view_local {s out : parse.Input} {cp : parse.trans
       cases Result.ok_injective hs3; rfl
     rw [← hOut]; exact hr3.trans (hr2.trans hr1)
 
-private theorem rollback_arenas_extend {s out : parse.Input} {k : Model.KM} {ctr : Nat}
+theorem rollback_arenas_extend {s out : parse.Input} {k : Model.KM} {ctr : Nat}
     {sm : SavedMark} {srest : List SavedMark} {rows : U32 → Option env.Decl}
     (hp : RepPacked s rows) (hm : RepMarksM s k ⟨rows, sm :: srest⟩ ctr)
     (hcall : parse.transaction.Input.rollback s sm.cp = .ok (.Ok (), out)) :
@@ -2810,7 +2810,7 @@ private theorem rollback_arenas_extend {s out : parse.Input} {k : Model.KM} {ctr
      fun i _ h => by rw [arenaCell_eq_vals hOutKWF, hnkEq] at h; rw [arenaCell_eq_vals hst.2.1]; exact h⟩
   exact ⟨hExtF, hExtB, rollback_root_view_local hcall⟩
 
-private theorem rollback_views_maps_journaled {views out : parse.views.ModuleViews}
+theorem rollback_views_maps_journaled {views out : parse.views.ModuleViews}
     {t : term.Terms} {ev : env.Environment} {mark : parse.views.ViewsMark}
     {sm : SavedMark} {srest : List SavedMark} {k : Model.KM} {rows : U32 → Option env.Decl} {ctr : Nat}
     {s : parse.Input}
@@ -2934,7 +2934,7 @@ private theorem rollback_views_maps_journaled {views out : parse.views.ModuleVie
 /-- Exact rollback simulation for a `.session` mark on packed `RepM`/`RepMFailed`, restoring
 exact `srest` at any `ctrNew` bounding `srest`'s owners, plus `ArenasExtend sm.inpC out`,
 `ArenasExtend out sm.inpC`, and `out.root_view = s.root_view`. -/
-private theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
+theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
     {s out : parse.Input} {k : Model.KM} {ctr ctrNew : Nat}
     {sm : SavedMark} {srest : List SavedMark} {rows : U32 → Option env.Decl}
     {mk : Model.Mark} {ms : List Model.Mark}
@@ -4815,7 +4815,7 @@ private theorem restore_partial_definitions_loop_packed_src
     rw [hrepD', bind_ok]
     exact (hcall () (it1, ev2) mid1 w0 mid0 (MBody.evalWith_call_ok hrun)).2 hfmD2 hq1
 
-private theorem restore_partial_definitions_packed_src
+theorem restore_partial_definitions_packed_src
     {mv mv' : parse.views.ModuleViews} {ev ev' : env.Environment}
     {own : Option InputId} {q rest : Cursor pureSignature}
     (hfmD : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
@@ -7496,7 +7496,7 @@ private theorem enter_module_view_twin_sim
                       fun maskPairs hfp => hmaskEq maskPairs hfp, hrepReal⟩,
                       fun _ h => by cases h⟩
 
-private theorem rollback_returns_ok_of_tx {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+theorem rollback_returns_ok_of_tx {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (htx : s.transaction = some cp.owner)
     (h : parse.transaction.Input.rollback s cp = .ok (r, s')) :
