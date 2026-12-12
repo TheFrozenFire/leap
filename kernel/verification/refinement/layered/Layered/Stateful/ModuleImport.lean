@@ -57,8 +57,8 @@ def OpenImportInv (k₀ k : Model.KM) (M : Model.ModuleArg) : Prop :=
     view := some ⟨M.index, Model.closureOf k₀ M, false⟩
     masked := Model.maskOf k₀.flushed M.partialAxioms
     marks :=
-      { len := k₀.entries.length, kind := .modInner, view := k₀.view, masked := k₀.masked } ::
-      { len := k₀.entries.length, kind := .modOuter, view := k₀.view, masked := k₀.masked } ::
+      { len := k₀.entries.length, artLen := k₀.artifacts.length, kind := .modInner, view := k₀.view, masked := k₀.masked } ::
+      { len := k₀.entries.length, artLen := k₀.artifacts.length, kind := .modOuter, view := k₀.view, masked := k₀.masked } ::
       k₀.marks }
 
 namespace ImportManifestRefsProof
@@ -11568,8 +11568,10 @@ theorem import_open_module_artifact_sim
 /-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): simulates the generated
 `import_module_artifact` body over `BodyRun` and `SimpleReplies` (BLAKE3 hash check, manifest read,
 `open_module_artifact`, `replay`, and inner/outer `commit_artifact_checkpoint`), establishing
-`RefsInstalled` and `Realized` at the post-import state. The decoded identities establish
-`RepM` when the realized entries carry the writer's declaration certificate. -/
+`RefsInstalled` and `Realized` at the post-import state. Artifact replay performs no
+`builtins::validate` check except on the partial-block recheck (`artifact/decls.rs:704-718, 742`),
+so reserved-name safety (`Model.isReservedName`) for the realized entries is supplied by the
+producer's `SectionOf` and `KM.Inv` alongside the decoded declaration identities. -/
 theorem import_realizes
     {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -11595,6 +11597,8 @@ theorem import_realizes
       (∀ installed : List Model.MEntry,
         Model.Realized k.flushed M σ ν installed →
         σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed →
+        (∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
+          r.unsafeFlag = false ∧ r.partialFlag = false) →
         RepM s'
           { k.flushed with
             entries := k.flushed.entries ++ installed

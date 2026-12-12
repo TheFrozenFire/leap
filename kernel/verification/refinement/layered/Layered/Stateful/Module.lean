@@ -1166,6 +1166,8 @@ structure RepMarksModelM (k : Model.KM) (g : RepGhost) : Prop where
   lenEq : g.marks.length = k.marks.length
   markBounds : ∀ mk ∈ k.marks, mk.len ≤ k.entries.length
   markDesc : (k.marks.map (·.len)).Pairwise (· ≥ ·)
+  markArtBounds : ∀ mk ∈ k.marks, mk.artLen ≤ k.artifacts.length
+  markArtDesc : (k.marks.map (·.artLen)).Pairwise (· ≥ ·)
   markIdentity : ∀ (i : Nat) (hi : i < g.marks.length),
     let m := g.marks[i]'hi
     let mk := k.marks[i]'(lenEq ▸ hi)
@@ -1175,11 +1177,14 @@ structure RepMarksModelM (k : Model.KM) (g : RepGhost) : Prop where
     ∀ e ∈ k.entries.take mk.len, e.checked = true
 
 theorem RepMarksModelM.of_same_entries_marks {k k' : Model.KM} {g : RepGhost}
-    (h : RepMarksModelM k g) (he : k'.entries = k.entries) (hm : k'.marks = k.marks) :
+    (h : RepMarksModelM k g) (he : k'.entries = k.entries) (hm : k'.marks = k.marks)
+    (ha : k'.artifacts = k.artifacts) :
     RepMarksModelM k' g where
   lenEq := hm ▸ h.lenEq
   markBounds := fun mk mem => he ▸ h.markBounds mk (hm ▸ mem)
   markDesc := hm ▸ h.markDesc
+  markArtBounds := fun mk mem => ha ▸ h.markArtBounds mk (hm ▸ mem)
+  markArtDesc := hm ▸ h.markArtDesc
   markIdentity := fun i hi => by
     have hi' : i < k.marks.length := h.lenEq ▸ hi
     have hget : k'.marks[i]'(hm ▸ h.lenEq ▸ hi) = k.marks[i]'hi' := by
@@ -1198,6 +1203,8 @@ theorem RepMarksModelM.of_flushed {k : Model.KM} {g : RepGhost}
   markBounds := fun mk mem => by
     simpa only [Model.KM.flushed, List.length_map] using h.markBounds mk mem
   markDesc := h.markDesc
+  markArtBounds := h.markArtBounds
+  markArtDesc := h.markArtDesc
   markIdentity := fun i hi => by
     have hchecked := h.markChecked i hi
     have htake : k.flushed.toK.entries.take (k.marks[i]'(h.lenEq ▸ hi)).len =
@@ -1221,6 +1228,8 @@ theorem RepMarksModelM.of_nil {k : Model.KM} {rows : U32 → Option env.Decl}
   lenEq := by simp [h]
   markBounds := by simp [h]
   markDesc := by simp [h]
+  markArtBounds := by simp [h]
+  markArtDesc := by simp [h]
   markIdentity := fun i hi => by simp at hi
   markChecked := fun i hi => by simp at hi
 
@@ -1268,7 +1277,7 @@ structure RepMarksM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) 
     RepViews m.inpC
       { k with
         entries := k.entries.take mk.len
-        artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len)
+        artifacts := k.artifactsAt mk.artLen
         view := mk.view
         masked := mk.masked }
       m.rowsC
@@ -3371,6 +3380,8 @@ theorem repMarksM_native_frame {s : parse.Input}
       lenEq := by simp [hmarks, hkmarks]
       markBounds := by simp [hkmarks]
       markDesc := by simp [hkmarks]
+      markArtBounds := by simp [hkmarks]
+      markArtDesc := by simp [hkmarks]
       markIdentity := fun i hi => by simp [hmarks] at hi
       markChecked := fun i hi => by simp [hmarks] at hi }
   · intro i m mk hi
@@ -8866,6 +8877,8 @@ theorem enter_module_view_ok_repM
       lenEq := by dsimp only [g']; rw [List.length_map]; exact hrep.marks.model.lenEq
       markBounds := hrep.marks.model.markBounds
       markDesc := hrep.marks.model.markDesc
+      markArtBounds := hrep.marks.model.markArtBounds
+      markArtDesc := hrep.marks.model.markArtDesc
       markIdentity := fun i hi => by
         have hi0 : i < g.marks.length := by simpa [g'] using hi
         have h0 := hrep.marks.model.markIdentity i hi0
@@ -9673,21 +9686,21 @@ theorem repM_root_view_transport {s : parse.Input} {k1 k' : Model.KM} {g : RepGh
     savedBaseLen := hrep.marks.savedBaseLen
     savedPackedHints := hrep.marks.savedPackedHints
     savedBaseImage := hrep.marks.savedBaseImage
-    model := hrep.marks.model.of_same_entries_marks he hm
+    model := hrep.marks.model.of_same_entries_marks he hm ha
     markViews := fun i m mk hmi hmki => by
       have hkEq : { k' with
           entries := k'.entries.take mk.len
-          artifacts := k'.artifacts.filter (fun p => p.2.1 ≤ mk.len)
+          artifacts := k'.artifactsAt mk.artLen
           view := mk.view
           masked := mk.masked } =
         { k1 with
           entries := k1.entries.take mk.len
-          artifacts := k1.artifacts.filter (fun p => p.2.1 ≤ mk.len)
+          artifacts := k1.artifactsAt mk.artLen
           view := mk.view
           masked := mk.masked } := by
         cases k'; cases k1
         dsimp only at he ha hn hr hm hf hmk ⊢
-        simp only [he, ha, hn, hr, hm, hf, hmk]
+        simp only [Model.KM.artifactsAt, he, ha, hn, hr, hm, hf, hmk]
       rw [hkEq]
       exact hrep.marks.markViews i m mk hmi (hm ▸ hmki)
     rootView := fun i m mk _ hmki hv => by
@@ -16213,6 +16226,8 @@ private theorem append_insert_marks {s checked inserted out : parse.Input}
       have hb := prior.model.markBounds mk hmk
       simp only [k', List.length_append, List.length_singleton]; omega
     markDesc := prior.model.markDesc
+    markArtBounds := prior.model.markArtBounds
+    markArtDesc := prior.model.markArtDesc
     markChecked := fun i hi => by
       have hi0 : i < k.marks.length := by simpa [g', prior.model.lenEq] using hi
       have hb := prior.model.markBounds (k.marks[i]'hi0) (List.getElem_mem hi0)
@@ -16251,7 +16266,7 @@ private theorem append_insert_marks {s checked inserted out : parse.Input}
     exact newest.2 env mem s.env (List.mem_singleton_self _)
   · intro i m mk atMark saved
     have bound : mk.len ≤ k.entries.length := prior.model.markBounds mk (List.mem_of_getElem? saved)
-    simpa only [k', List.take_append_of_le_length bound] using prior.markViews i m mk atMark saved
+    simpa only [k', Model.KM.artifactsAt, List.take_append_of_le_length bound] using prior.markViews i m mk atMark saved
 
 private theorem append_quot_eq_name {k : Model.KM} {entry : Model.MEntry} {row : Model.Row}
     (prior : QuotEqNameM6 k) (single : entry.rows = [row])
@@ -18358,7 +18373,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
   have activeNotArtifact : ¬ (k.artifactOf v.module).isSome := by
     intro found
     obtain ⟨p, mem, named⟩ := Model.KM.artifactOf_isSome_iff.mp found
-    exact (viewOK.2.2.1 p mem (inv.artifactsMono.2 p mem)) named
+    exact (viewOK.2.2.1 p (by simpa [Model.KM.artifactsAt_self] using mem)) named
   have installedFields := register_installed_singleton_owners prior inv view beforeViews grow namesEq
     noTypes fresh denotes modelFresh single owned decls declCount call
   obtain ⟨owners, ⟨no, ownerLen, bound⟩, support, _⟩ := installedFields
@@ -21307,7 +21322,7 @@ private def rollbackModel (k : Model.KM) (mk : Model.Mark) (ms : List Model.Mark
   { k with
     entries := k.entries.take mk.len
     marks := ms
-    artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len)
+    artifacts := k.artifactsAt mk.artLen
     view := mk.view
     masked := mk.masked
     failed := false }
@@ -21318,15 +21333,11 @@ private theorem viewsModelAdministration {s : parse.Input} {k : Model.KM} {rows 
   { prior with rootEq := prior.rootEq }
 
 private theorem rollbackModel_twice {k : Model.KM} {m n : Model.Mark} {mid rest : List Model.Mark}
-    (order : n.len ≤ m.len) :
+    (order : n.len ≤ m.len) (hmkArt : m.artLen ≤ k.artifacts.length) (orderArt : n.artLen ≤ m.artLen) :
     rollbackModel (rollbackModel k m mid) n rest = rollbackModel k n rest := by
-  simp only [rollbackModel, List.take_take, Nat.min_eq_left order, List.filter_filter]
+  simp only [rollbackModel, List.take_take, Nat.min_eq_left order]
   congr 1
-  apply congrArg (fun f => k.artifacts.filter f)
-  funext p
-  apply Bool.eq_iff_iff.mpr
-  simp only [Bool.and_eq_true, decide_eq_true_eq]
-  exact ⟨fun h => h.1, fun h => ⟨h, h.trans order⟩⟩
+  exact Model.KM.artifactsAt_drop_of_le hmkArt orderArt
 
 private theorem restorePackedMarks {s out : parse.Input} {k : Model.KM} {ctr : Nat}
     {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
@@ -21358,6 +21369,12 @@ private theorem restorePackedMarks {s out : parse.Input} {k : Model.KM} {ctr : N
     have desc := marks.model.markDesc
     simp only [stack, List.map_cons] at desc
     exact (List.pairwise_cons.mp desc).1 _ (List.mem_map_of_mem mem)
+  have hmkArt : mk.artLen ≤ k.artifacts.length :=
+    marks.model.markArtBounds mk (by rw [stack]; exact List.mem_cons_self)
+  have orderArt (n : Model.Mark) (mem : n ∈ ms) : n.artLen ≤ mk.artLen := by
+    have desc := marks.model.markArtDesc
+    simp only [stack, List.map_cons] at desc
+    exact (List.pairwise_cons.mp desc).1 _ (List.mem_map_of_mem mem)
   have declaredTail (n : SavedMark) (mem : n ∈ rest) :
       n.cp.dependency_undo.val ≤ m.cp.dependency_undo.val :=
     (List.pairwise_cons.mp marks.depUndoDesc).1 _ (List.mem_map_of_mem mem)
@@ -21375,6 +21392,14 @@ private theorem restorePackedMarks {s out : parse.Input} {k : Model.KM} {ctr : N
         omega
       markDesc := by
         have desc := marks.model.markDesc
+        simp only [stack, List.map_cons] at desc
+        exact (List.pairwise_cons.mp desc).2
+      markArtBounds := fun n mem => by
+        have hle := orderArt n mem
+        simp only [rollbackModel, Model.KM.artifactsAt_length hmkArt]
+        exact hle
+      markArtDesc := by
+        have desc := marks.model.markArtDesc
         simp only [stack, List.map_cons] at desc
         exact (List.pairwise_cons.mp desc).2
       markIdentity := fun i hi => by
@@ -21491,9 +21516,10 @@ private theorem restorePackedMarks {s out : parse.Input} {k : Model.KM} {ctr : N
     obtain ⟨isSome, views⟩ := marks.markViews (i + 1) n nMark physAt atOriginal
     refine ⟨isSome, ?_⟩
     have le := order nMark (List.mem_of_getElem? atTail)
+    have leArt := orderArt nMark (List.mem_of_getElem? atTail)
     have frame := viewsModelAdministration views ms false
     change RepViews n.inpC (rollbackModel (rollbackModel k mk ms) nMark ms) n.rowsC
-    rw [rollbackModel_twice le]
+    rw [rollbackModel_twice le hmkArt leArt]
     exact frame
 
 private theorem selectLoopVisibleCopy (mv : parse.views.ModuleViews) (t : term.Terms) (env1 : env.Environment)
@@ -21893,7 +21919,7 @@ end ModuleRollbackProof
 
 open ModuleRollbackProof in
 /-- Lifted `rollback` simulation under `RepM` / `RepMFailed`: rolls back an owned innermost
-session mark (`KM.Step.rollback`), restoring `m.view`, `m.masked`, and `k.artifacts.filter`,
+session mark (`KM.Step.rollback`), restoring `m.view`, `m.masked`, and `k.artifactsAt m.artLen`,
 producing unpoisoned `RepM` on `.Ok ()` and leaving `s` untouched on `.Err`. -/
 theorem rollback_repM_sim {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -22260,7 +22286,13 @@ theorem rollback_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
       have desc := marks.model.markDesc
       simp only [stack, List.map_cons] at desc
       exact (List.pairwise_cons.mp desc).1 _ List.mem_cons_self
-    rw [rollbackModel_twice order] at second
+    have hmkArt : mIn.artLen ≤ k.artifacts.length :=
+      marks.model.markArtBounds mIn (by rw [stack]; exact List.mem_cons_self)
+    have orderArt : mOut.artLen ≤ mIn.artLen := by
+      have desc := marks.model.markArtDesc
+      simp only [stack, List.map_cons] at desc
+      exact (List.pairwise_cons.mp desc).1 _ List.mem_cons_self
+    rw [rollbackModel_twice order hmkArt orderArt] at second
     have accepted : r = .Ok () := by
       unfold parse.artifact.Input.rollback_module_artifact at hcall
       rw [inner, bind_ok] at hcall
@@ -22696,7 +22728,7 @@ theorem commit_module_inner_for_encode_sim
               { k with
                 entries := k.entries.take mOut.len
                 marks := ms
-                artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mOut.len)
+                artifacts := k.artifactsAt mOut.artLen
                 failed := false
                 view := mOut.view
                 masked := mOut.masked } gf ctr)) ∧
@@ -22710,7 +22742,7 @@ theorem commit_module_inner_for_encode_sim
             { k with
               entries := k.entries.take mOut.len
               marks := ms
-              artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mOut.len)
+              artifacts := k.artifactsAt mOut.artLen
               failed := false
               view := mOut.view
               masked := mOut.masked } gf ctr) := by
@@ -44081,7 +44113,7 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
   have active := bootstrapLayoutWritable replay.layout
   have masked : k.masked = [] := by
     have view := inv.viewOK
-    change Model.ViewOK k k.entries.length k.view k.masked at view
+    change Model.ViewOK k k.entries.length k.artifacts.length k.view k.masked at view
     rw [quiet.2.2.2.1] at view
     exact view
   have loadedRows : (k.loadBootstrap root).effectiveRows = k.effectiveRows := by

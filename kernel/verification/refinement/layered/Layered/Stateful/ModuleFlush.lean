@@ -131,7 +131,7 @@ theorem FlushFrame.moduleMarks {s out : parse.Input} {k k' : Model.KM} {g : RepG
       RepViews m.inpC
         { k' with
           entries := k'.entries.take mk.len
-          artifacts := k'.artifacts.filter (fun p => p.2.1 ≤ mk.len)
+          artifacts := k'.artifactsAt mk.artLen
           view := mk.view
           masked := mk.masked } m.rowsC) : RepMarksM out k' g ctr := by
   refine {
@@ -211,7 +211,7 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
     have cut := alreadyCheckedModulePrefix old.marks hm oldMk
     change RepViews m.inpC { k with
       entries := k.flushed.entries.take mk.len
-      artifacts := k.artifacts.filter (fun p => p.2.1 ≤ mk.len)
+      artifacts := k.artifactsAt mk.artLen
       view := mk.view
       masked := mk.masked } m.rowsC
     rwa [cut]
@@ -242,7 +242,7 @@ theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepG
     (hrootView : out.root_view = s.root_view)
     (poison : out.transaction_failed = true) : RepMFailed out { k with failed := true } g ctr := by
   have mkModel : RepMarksModelM { k with failed := true } g :=
-    old.marks.model.of_same_entries_marks rfl rfl
+    old.marks.model.of_same_entries_marks rfl rfl rfl
   have view := h.moduleViews old hrootView
   refine ⟨⟨poison, rfl⟩, h.modulePhysical old.packed, view.effectiveForward, ?_,
     h.moduleMarks old.marks hrootView rfl mkModel ?_, h.failedCaches old.caches.constant, view.localFlatNone⟩
