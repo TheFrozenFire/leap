@@ -123,7 +123,45 @@ theorem mutual_insert_loop_ok {t : term.Terms} {ctx : synthetic.Context} (names 
         inp'.env.names = self.env.names ∧ inp'.env.name_map = self.env.name_map ∧
         inp'.env.name_keys = self.env.name_keys ∧ inp'.env.name_intern = self.env.name_intern ∧
         ∀ (n : U32) (d : env.Decl), rows n = some d → (iter.val.foldl (fun (r : U32 → Option env.Decl) p => Function.update r p.1.name (some p.1)) rows) n = some d := by
-  sorry
+  partial_induct parse.Input.mutual_definitions_loop0_loop0
+  intro loop ih iter self out h rows hE hrows inp' hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases intoIter_next hnext with ⟨rfl, hnil⟩ | ⟨p, rfl, hcons⟩
+  · cases Result.ok_injective h
+    cases hout
+    rw [hnil]
+    exact ⟨rfl, hE, fun hc _ => hc, rfl, rfl, rfl, rfl, fun _ _ hn => hn⟩
+  · obtain ⟨d, v⟩ := p
+    obtain ⟨⟨r, self1⟩, hins, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective h
+      cases hout
+    | Ok u =>
+      cases u
+      obtain ⟨i, -, h⟩ := bind_eq_ok h
+      have row := hrows (d, v) (hcons ▸ List.mem_cons_self)
+      have henv := insert_decl_env hins
+      obtain ⟨hnone, -, hn, hm, hk, hi⟩ := env_insert_rows hE.table henv
+      have frame := (insert_decl_frame hins).1
+      have hrows1 : ∀ p ∈ iter1.val, RowOK t self1.env p.1 := by
+        intro p hp
+        obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hrows p (hcons ▸ List.mem_cons_of_mem _ hp)
+        exact ⟨h1, h2, h3, h4, h5, fun text ht hmem => h6 text (by rw [← hn]; exact ht) hmem,
+          by rw [hn]; exact h7, h8⟩
+      obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8⟩ :=
+        ih iter1 { self1 with count := i } out h _ (hE.insert henv row) hrows1 inp' hout
+      have ctxStep : EnvOK t self.env self.context rows → EnvOK t self.env synthetic.Context.LIVE rows →
+          EnvOK t self1.env self1.context (Function.update rows d.«name» (some d)) :=
+        fun hc hl => insert_decl_envOK_context hins row hc hl
+      rw [hcons, List.foldl_cons]
+      refine ⟨e1.trans (by rw [frame]), e2, fun hc hl => e3 (ctxStep hc hl) (hl.insert henv row),
+        e4.trans hn, e5.trans hm, e6.trans hk, e7.trans hi, fun n d0 hd0 => e8 n d0 ?_⟩
+      have hne : n ≠ d.«name» := by
+        rintro rfl
+        rw [hnone] at hd0
+        cases hd0
+      exact (Function.update_of_ne hne _ rows).trans hd0
 
 theorem mutual_insert_loop_err (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)) (self : parse.Input) out,
