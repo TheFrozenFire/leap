@@ -854,6 +854,8 @@ structure RepMarksM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) 
   natives : ∀ m ∈ g.marks, s.views.native_modules = m.inpC.views.native_modules ∧
     s.views.native_indices = m.inpC.views.native_indices
   savedBaseLen : ∀ m ∈ g.marks, s.t.scope.base_len = m.inpC.t.scope.base_len
+  savedPackedHints : ∀ m ∈ g.marks, s.t.scope.hints.packed = m.inpC.t.scope.hints.packed
+  savedBaseImage : ∀ m ∈ g.marks, ∀ img, SingleBaseImage m.inpC img → SingleBaseImage s img
   model : RepMarksModel k.toK g
   markViews : ∀ (i : Nat) (m : SavedMark) (mk : Model.Mark), g.marks[i]? = some m → k.marks[i]? = some mk →
     m.cp.views.current.isSome = mk.view.isSome ∧
@@ -1882,7 +1884,7 @@ theorem repMarksM_new {threads : NonZeroUsize} {init : parse.Input}
     cases hm
   refine ⟨?_, ⟨hnIdx, hlIdx, heIdx⟩, ?_, ?_, ?_, env_new_journaled he, ?_, ?_, ?_, ?_, ?_,
     by simp [ModuleCodec.OwnerJournaled, hd.ownersUndo], hd.repeatedWF, hd.parentsIdentitiesWF,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by simp, by simp, repMarksModel_init, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by simp, by simp, by simp, by simp, repMarksModel_init, ?_⟩
   · intro i m hm
     simp at hm
   · rw [noTx]
@@ -2839,9 +2841,9 @@ theorem repMarksM_native_frame {s : parse.Input}
     (hmarks : g.marks = []) (hk : k'.toK = k.toK) :
     RepMarksM ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) k' g ctr := by
   obtain ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, parentsIdentitiesWF, _, N1, O1, P1, Q1, R1,
-    S1, T1, _, savedBaseLen, U1, _⟩ := prior
+    S1, T1, _, savedBaseLen, savedPackedHints, savedBaseImage, U1, _⟩ := prior
   refine ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, parentsIdentitiesWF, ?_, N1, O1, P1, Q1, R1,
-    S1, T1, by simp [hmarks], savedBaseLen, ?_, ?_⟩
+    S1, T1, by simp [hmarks], savedBaseLen, savedPackedHints, savedBaseImage, ?_, ?_⟩
   · rw [hmarks]
     simp
   · rw [hk]
@@ -12399,6 +12401,8 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
       viewChain := viewsEq.symm ▸ rep.marks.viewChain
       natives := viewsEq.symm ▸ rep.marks.natives
       savedBaseLen := by simp [marks]
+      savedPackedHints := by simp [marks]
+      savedBaseImage := by simp [marks]
       chain := by simp [marks]
       nameChain := by simp [marks]
       depUndo := by simp [marks]
@@ -12971,6 +12975,8 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       parentsIdentitiesWF := vShape.symm ▸ hfr.parentsIdentitiesWF
       natives := by simp
       savedBaseLen := by simp
+      savedPackedHints := by simp
+      savedBaseImage := by simp
       viewChain := ?_
       chain := ?_
       nameChain := ?_
@@ -23728,6 +23734,8 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
       parentsIdentitiesWF := parentsIdentitiesWF
       natives := by simp
       savedBaseLen := by simp
+      savedPackedHints := by simp
+      savedBaseImage := by simp
       viewChain := ?_
       chain := ?_
       nameChain := ?_
