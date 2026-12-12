@@ -4094,6 +4094,796 @@ theorem check_quotient_members_sim {s : parse.Input} {k : Model.KM} {g : RepGhos
     Model.QuotUnique k := by
   sorry
 
+namespace RegisterInstalledProof
+
+open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check Layered.Session
+open Leap.Refinement.Terms (FlatBaseOK termLen ArenaWF arenaCell_eq_vals arenaVals_length ArenaExtends)
+open Leap.Refinement.Terms Leap.Refinement.Levels
+open Leap.Image (FileSink SinkFollows)
+open Leap.Host.Transfer (ArcReplyOK)
+open Leap.Refinement.Fixpoint
+
+attribute [local instance] Classical.propDecidable
+
+private theorem formatStrDisplay_utf8 {ev : env.Environment} {pre : U32}
+    {part : alloc.sync.Arc Str} {out : alloc.sync.Arc Str} {buf buf' : String}
+    (utf : (strToUTF8? part).isSome)
+    (call : env.format_str_display ev.names pre part buf = .ok (out, buf')) :
+    (strToUTF8? out).isSome := by
+  unfold env.format_str_display at call
+  simp only [lift, bind_ok, alloc.sync.Arc.deref, alloc.sync.Arc.clone,
+    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at call
+  split at call
+  · peel call as ⟨escaped, escapedCall⟩
+    split at call
+    · iterate 4 obtain ⟨_, -, call⟩ := bind_eq_ok call
+      peel call as ⟨display, converted⟩
+      cases Result.ok_injective call
+      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
+    · cases Result.ok_injective call
+      exact utf
+  · iterate 5 obtain ⟨_, -, call⟩ := bind_eq_ok call
+    split at call
+    · iterate 3 obtain ⟨_, -, call⟩ := bind_eq_ok call
+      peel call as ⟨display, converted⟩
+      cases Result.ok_injective call
+      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
+    · peel call as ⟨suffix, suffixCall⟩
+      peel call as ⟨display, converted⟩
+      cases Result.ok_injective call
+      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
+
+private theorem formatNumDisplay_utf8 {ev : env.Environment} {pre : U32}
+    {part : num_bigint.biguint.BigUint} {out : alloc.sync.Arc Str} {buf buf' : String}
+    (call : env.format_num_display ev.names pre part buf = .ok (out, buf')) :
+    (strToUTF8? out).isSome := by
+  unfold env.format_num_display at call
+  simp only [lift, bind_ok, alloc.sync.Arc.deref,
+    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at call
+  peel call as ⟨scratch, scratchCall⟩
+  split at call
+  · iterate 5 obtain ⟨_, -, call⟩ := bind_eq_ok call
+    peel call as ⟨display, converted⟩
+    cases Result.ok_injective call
+    exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
+  · iterate 2 obtain ⟨_, -, call⟩ := bind_eq_ok call
+    peel call as ⟨display, converted⟩
+    cases Result.ok_injective call
+    exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
+
+/-- Consistent structural/display name tables contain only UTF-8 display cells. -/
+theorem displayUtf8_of_keys {ev : env.Environment} (keys : NameKeysOK ev) :
+    ∀ (i : Nat) (nm : alloc.sync.Arc Str),
+      arenaCell ev.names i = some nm → (strToUTF8? nm).isSome := by
+  intro i display cell
+  by_cases root : i = 0
+  · subst i
+    rw [keys.tables.2.2.2.2.1] at cell
+    cases Option.some.inj cell
+    exact Option.isSome_iff_exists.mpr ⟨"", strToUTF8_of_bytes (by rw [bv, toStr_ascii (lit_fits _ (by decide)) (by simp), sbv_empty]; rfl)⟩
+  · have inside := keys.tables.1.some_lt cell
+    obtain ⟨key, atKey⟩ := keys.tables.2.1.cells i (keys.tables.2.2.1 ▸ inside)
+    obtain ⟨expect, built, eq⟩ := keys.tables.2.2.2.2.2.2.2.2 i key (Nat.pos_of_ne_zero root) atKey
+    rw [cell] at eq
+    cases Option.some.inj eq
+    cases key with
+    | Root => cases Result.ok_injective built
+    | Str pre part =>
+      obtain ⟨⟨text, _⟩, formatted, rest⟩ := bind_eq_ok built
+      cases Option.some.inj (Result.ok_injective rest)
+      exact formatStrDisplay_utf8 (Option.isSome_iff_exists.mpr (keys.utf8 _ _ _ atKey)) formatted
+    | Num pre part =>
+      obtain ⟨⟨text, _⟩, formatted, rest⟩ := bind_eq_ok built
+      cases Option.some.inj (Result.ok_injective rest)
+      exact formatNumDisplay_utf8 formatted
+
+private theorem cell_lt_len {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (hwf : ArenaWF a) {i : Nat} {x : α} (h : arenaCell a i = some x) : i < arenaLen a := by
+  rw [arenaCell_eq_vals hwf] at h
+  rw [← arenaVals_length hwf]
+  exact (List.getElem?_eq_some_iff.mp h).1
+
+private theorem format_str_parent_live {environment : env.Environment} {parent : U32}
+    {part text : alloc.sync.Arc Str} {buf buf' : String} (tables : NameTablesOK environment)
+    (read : env.format_str_display environment.names parent part buf = Result.ok (text, buf')) :
+    parent.val < arenaLen environment.name_keys := by
+  unfold env.format_str_display at read
+  split at read
+  · next h0 =>
+    subst h0
+    exact cell_lt_len tables.2.1 tables.2.2.2.1
+  · simp only [lift, bind_ok] at read
+    obtain ⟨_, indexed, _⟩ := bind_eq_ok read
+    have cell := Layered.Check.index_cell_iff.mp indexed
+    have index : (UScalar.cast .Usize parent).val = parent.val := by scalar_tac
+    rw [index] at cell
+    rw [← tables.2.2.1]
+    exact cell_lt_len tables.1 cell
+
+private theorem format_num_parent_live {environment : env.Environment} {parent : U32}
+    {part : num_bigint.biguint.BigUint} {text : alloc.sync.Arc Str} {buf buf' : String}
+    (tables : NameTablesOK environment)
+    (read : env.format_num_display environment.names parent part buf = Result.ok (text, buf')) :
+    parent.val < arenaLen environment.name_keys := by
+  unfold env.format_num_display at read
+  obtain ⟨_, -, read⟩ := bind_eq_ok read
+  split at read
+  · simp only [lift, bind_ok] at read
+    obtain ⟨_, indexed, _⟩ := bind_eq_ok read
+    have cell := Layered.Check.index_cell_iff.mp indexed
+    have index : (UScalar.cast .Usize parent).val = parent.val := by scalar_tac
+    rw [index] at cell
+    rw [← tables.2.2.1]
+    exact cell_lt_len tables.1 cell
+  · next hne =>
+    have h0 : parent = 0#u32 := by
+      by_contra hne'
+      exact hne (bne_iff_ne.mpr hne')
+    subst h0
+    exact cell_lt_len tables.2.1 tables.2.2.2.1
+
+private theorem numNameInternLocal {ev ev' : env.Environment} {pre n : U32}
+    {part : num_bigint.biguint.BigUint} (hc : ev.compact_name_intern = none)
+    (call : env.Environment.num_name ev pre part = .ok (n, ev')) :
+    ∃ buf buf', ev.intern_name_in (.Num pre part) buf true = .ok (n, ev', buf') := by
+  unfold env.Environment.num_name env.Environment.num_name_in at call
+  obtain ⟨buf, -, call⟩ := bind_eq_ok call
+  cases ev with
+  | mk f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 =>
+    dsimp only at hc
+    subst hc
+    simp only [core.option.Option.as_mut, bind_ok] at call
+    obtain ⟨⟨n1, e1, b1⟩, hint, call⟩ := bind_eq_ok call
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact ⟨buf, b1, hint⟩
+
+private theorem flatMapOKInsert {K V : Type} [DecidableEq K] {P : storage.PageRecord (K × V)}
+    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
+    {C : core.clone.Clone K} {Hq : core.hash.Hash K} {Eq : core.cmp.Eq K}
+    {Sq : storage.StableHash K} {B : core.borrow.Borrow K K}
+    (law : LawfulEq E) (lawQ : LawfulEq Eq) (borrow : ∀ k, B.borrow k = .ok k)
+    {before after : storage.Map K V} {key : K} {value : V} {unique : Bool} {keyOK : K → Prop}
+    (prior : FlatMapOK P (storage.Map.get H E S Hq Eq Sq B P) before unique keyOK)
+    (call : storage.Map.insert H E S C P before key value = .ok after) :
+    FlatMapOK P (storage.Map.get H E S Hq Eq Sq B P) after unique keyOK := by
+  have lookup := map_get_insert H E S Hq Eq Sq P C law
+    (B := B) (f := id) borrow lawQ call
+  refine prior.of_flat_eq (map_insert_flat call) ?_
+  intro q good
+  by_cases same : q = key
+  · exact ⟨some value, by simpa only [id_eq, same, ↓reduceIte] using lookup q⟩
+  · rw [show storage.Map.get H E S Hq Eq Sq B P after q =
+        storage.Map.get H E S Hq Eq Sq B P before q from by
+          simpa only [id_eq, same, ↓reduceIte] using lookup q]
+    exact prior.total q good
+
+private theorem flatMapOKUnmapped {K V : Type} [DecidableEq K] {P : storage.PageRecord (K × V)}
+    {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
+    {Hq : core.hash.Hash K} {Eq : core.cmp.Eq K} {Sq : storage.StableHash K}
+    {B : core.borrow.Borrow K K}
+    (lawQ : LawfulEq Eq) (borrow : ∀ k, B.borrow k = .ok k)
+    {m : storage.Map K V} {unique : Bool} {keyOK : K → Prop} (flat : m.flat = none) :
+    FlatMapOK P (storage.Map.get H E S Hq Eq Sq B P) m unique keyOK := by
+  refine ⟨?_, ?_⟩
+  · intro fa hfa
+    rw [flat] at hfa
+    cases hfa
+  · intro key _
+    unfold storage.Map.get
+    rw [hashmap_get _ E H (B := B) (f := fun k => k) borrow Hq lawQ, bind_ok]
+    split
+    · rw [flat]
+      exact ⟨_, rfl⟩
+    · exact ⟨_, rfl⟩
+
+private theorem internEntryOccupied {before : storage.Map env.NameKey U32}
+    {key : env.NameKey} {found : U32} {back : storage.Entry env.NameKey U32 → storage.Map env.NameKey U32}
+    {fa : alloc.sync.Arc (storage.FlatMap env.NameKey U32)} (flat : before.flat = some fa)
+    (entry : storage.Map.entry env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone core.clone.CloneU32
+      PairNameKeyU32.Insts.Leap_kernelStoragePageRecord before key = .ok (.Occupied found, back)) :
+    back (.Occupied found) = before := by
+  unfold storage.Map.entry at entry
+  simp only [flat, core.option.Option.is_none] at entry
+  unfold storage.Map.overlay_entry at entry
+  obtain ⟨hit, _, entry⟩ := bind_eq_ok entry
+  cases hit with
+  | none => cases (Prod.mk.inj (Result.ok_injective entry)).1
+  | some _ =>
+    obtain ⟨_, _, entry⟩ := bind_eq_ok entry
+    cases (Prod.mk.inj (Result.ok_injective entry)).2
+    rfl
+
+private theorem internEntryVacant {before : storage.Map env.NameKey U32}
+    {key key' : env.NameKey} {n : U32}
+    {ve ve' ve'' : storage.VacantEntry env.NameKey U32}
+    {back : storage.Entry env.NameKey U32 → storage.Map env.NameKey U32}
+    {backKey : storage.VacantEntry env.NameKey U32 → storage.VacantEntry env.NameKey U32}
+    {fa : alloc.sync.Arc (storage.FlatMap env.NameKey U32)} (flat : before.flat = some fa)
+    (entry : storage.Map.entry env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone core.clone.CloneU32
+      PairNameKeyU32.Insts.Leap_kernelStoragePageRecord before key = .ok (.Vacant ve, back))
+    (withKey : storage.VacantEntry.with_key env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone ve =
+        .ok ((key', ve'), backKey))
+    (put : storage.VacantEntry.insert env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone
+      PairNameKeyU32.Insts.Leap_kernelStoragePageRecord ve' n = .ok ve'') :
+    storage.Map.insert env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreCloneClone
+      PairNameKeyU32.Insts.Leap_kernelStoragePageRecord before key n =
+        .ok (back (.Vacant (backKey ve''))) := by
+  unfold storage.Map.entry at entry
+  simp only [flat, core.option.Option.is_none] at entry
+  unfold storage.Map.overlay_entry at entry
+  obtain ⟨hit, _, entry⟩ := bind_eq_ok entry
+  cases hit with
+  | some _ =>
+    obtain ⟨_, _, entry⟩ := bind_eq_ok entry
+    cases (Prod.mk.inj (Result.ok_injective entry)).1
+  | none =>
+    obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective entry)
+    cases same
+    unfold storage.VacantEntry.with_key at withKey
+    obtain ⟨_, _, withKey⟩ := bind_eq_ok withKey
+    obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective withKey)
+    cases same
+    unfold storage.VacantEntry.insert at put
+    obtain ⟨_, inserted, put⟩ := bind_eq_ok put
+    cases Result.ok_injective put
+    exact inserted
+
+/-- The two map-backed name tables remain total after structural name interning. -/
+theorem internNameFlatMaps {ev ev' : env.Environment} {key : env.NameKey}
+    {n : U32} {buf buf' : String} (nonroot : key ≠ .Root) (tables : NameTablesOK ev)
+    (display : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord lookupStrU32 ev.name_map false (fun _ => True))
+    (structural : FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord lookupNameKeyMap
+      ev.name_intern true NameKeyHashable)
+    (call : env.Environment.intern_name_in ev key buf true = .ok (n, ev', buf')) :
+    FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord lookupStrU32 ev'.name_map false (fun _ => True) ∧
+    FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord lookupNameKeyMap ev'.name_intern true NameKeyHashable := by
+  have displayPost : FlatMapOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord
+      lookupStrU32 ev'.name_map false (fun _ => True) := by
+    have outTables := intern_name_tables tables call
+    have outShape := intern_name_shape tables call
+    refine display.of_flat_eq outShape.2.2 ?_
+    intro q _
+    rcases outTables.2.1 q with same | ⟨d, _, rfl, found⟩
+    · obtain ⟨o, ho⟩ := display.total q trivial
+      refine ⟨o, ?_⟩
+      change nameGet ev' q = Result.ok o
+      rw [same]
+      exact ho
+    · exact ⟨some n, found⟩
+  have structuralPost (x : env.Environment) {map : storage.Map env.NameKey U32}
+      (same : x.name_intern = map) (stable : map.flat = ev.name_intern.flat)
+      (written : ∀ fa, ev.name_intern.flat = some fa →
+        FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord lookupNameKeyMap map true NameKeyHashable) :
+      FlatMapOK PairNameKeyU32.Insts.Leap_kernelStoragePageRecord lookupNameKeyMap x.name_intern true NameKeyHashable := by
+    rw [same]
+    cases flat : ev.name_intern.flat with
+    | none => exact flatMapOKUnmapped lawfulEq_nameKey (fun _ => rfl) (stable.trans flat)
+    | some fa => exact written fa flat
+  unfold env.Environment.intern_name_in at call
+  iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨entry, back⟩, probe, call⟩ := bind_eq_ok call
+  cases entry with
+  | Occupied found =>
+    cases Result.ok_injective call
+    exact ⟨displayPost, structuralPost _ rfl (map_entry_occupied_flat probe)
+      (fun _ flat => by rwa [internEntryOccupied flat probe])⟩
+  | Vacant vacancy =>
+    obtain ⟨⟨⟨actualKey, opened⟩, backKey⟩, destruct, call⟩ := bind_eq_ok call
+    have same := map_entry_with_key (hC := nameKey_clone) (he := probe) (hwk := destruct)
+    obtain ⟨branch, formatted, call⟩ := bind_eq_ok call
+    cases branch with
+    | inr impossible =>
+      exfalso
+      cases actualKey
+      · exact nonroot same.symm
+      · obtain ⟨_, _, formatted⟩ := bind_eq_ok formatted
+        cases Result.ok_injective formatted
+      · obtain ⟨_, _, formatted⟩ := bind_eq_ok formatted
+        cases Result.ok_injective formatted
+    | inl fields =>
+      obtain ⟨_, _, pretty⟩ := fields
+      simp only [lift, bind_ok] at call
+      obtain ⟨_, _, call⟩ := bind_eq_ok call
+      obtain ⟨_, inserted, call⟩ := bind_eq_ok call
+      obtain ⟨⟨_, _⟩, recorded, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      obtain ⟨_, _, _, _, _, shape, _, _, _, _, _, _⟩ := record_new_name_frame recorded
+      exact ⟨displayPost, structuralPost _ (by rw [shape])
+        (map_entry_vacant_flat probe destruct inserted) (fun fa flat =>
+          flatMapOKInsert lawfulEq_nameKey lawfulEq_nameKey (fun _ => rfl) structural
+            (internEntryVacant flat probe destruct inserted))⟩
+
+private theorem baseCoherence_nameStep {s s' : parse.Input} {img : Option (alloc.sync.Arc flat.Image)}
+    (prior : SingleBaseImage s img) (witness : ∀ i, img = some i → ExtendingBaseOK s i)
+    (scope : s'.t.scope = s.t.scope) (decls : s'.env.decls = s.env.decls)
+    (nameBase : s'.env.names.base = s.env.names.base)
+    (keyBase : s'.env.name_keys.base = s.env.name_keys.base)
+    (levelBase : s'.t.u.levels.base = s.t.u.levels.base)
+    (display : s'.env.name_map.flat = s.env.name_map.flat)
+    (keyMap : s'.env.name_intern.flat = s.env.name_intern.flat)
+    (levelMap : s'.t.u.map.base.flat = s.t.u.map.base.flat)
+    (grow : ArenasExtend s s')
+    (namesLe : arenaLen s.env.names ≤ arenaLen s'.env.names)
+    (levelsLe : arenaLen s.t.u.levels ≤ arenaLen s'.t.u.levels) :
+    SingleBaseImage s' img ∧ ∀ i, img = some i → ExtendingBaseOK s' i := by
+  refine ⟨?_, ?_⟩
+  · simpa only [SingleBaseImage, scope, decls, nameBase, keyBase, levelBase, display, keyMap,
+      levelMap] using prior
+  · intro i eq
+    obtain ⟨w⟩ := witness i eq
+    refine ⟨{
+      all := w.all
+      baseFmt := w.baseFmt
+      baseDir := w.baseDir
+      baseV := w.baseV
+      loaded := w.loaded
+      decoded := w.decoded
+      derived := w.derived
+      tables := w.tables
+      packedLe := by rw [scope]; exact w.packedLe
+      extraLe := by rw [scope]; exact w.extraLe
+      levelArgsLe := by rw [scope]; exact w.levelArgsLe
+      wideMasksLe := by rw [scope]; exact w.wideMasksLe
+      natsLe := by rw [scope]; exact w.natsLe
+      strsLe := by rw [scope]; exact w.strsLe
+      namesLe := w.namesLe.trans namesLe
+      levelsLe := w.levelsLe.trans levelsLe
+      prefixKeys := ?_
+      prefixDisplay := ?_
+      prefixLevels := ?_
+      prefixNodes := by rw [scope]; exact w.prefixNodes
+      prefixPacked := by rw [scope]; exact w.prefixPacked
+      prefixExtra := by rw [scope]; exact w.prefixExtra
+      prefixLevelArgs := by rw [scope]; exact w.prefixLevelArgs
+      prefixWideMasks := by rw [scope]; exact w.prefixWideMasks
+      prefixNats := by rw [scope]; exact w.prefixNats
+      prefixStrs := by rw [scope]; exact w.prefixStrs
+      declsFlat := by rw [decls]; exact w.declsFlat }⟩
+    · intro j hj
+      obtain ⟨key, read, dec⟩ := Option.bind_eq_some_iff.mp (w.prefixKeys j hj)
+      rw [grow.2.2.2.2.2 _ _ read]
+      exact dec
+    · intro j hj
+      obtain ⟨key, read, dec⟩ := Option.bind_eq_some_iff.mp (w.prefixDisplay j hj)
+      rw [grow.2.2.2.2.1 _ _ read]
+      exact dec
+    · intro j hj
+      obtain ⟨key, read, dec⟩ := Option.map_eq_some_iff.mp (w.prefixLevels j hj)
+      rw [grow.2.2.2.1 _ _ read, Option.map_some, dec]
+
+private theorem namesArenaStep {s : parse.Input} {ev : env.Environment}
+    (keys : NameKeysOK s.env) (keys' : NameKeysOK ev)
+    (names : ArenaExtends s.env.names ev.names)
+    (structural : ArenaExtends s.env.name_keys ev.name_keys) :
+    ArenasExtend s { s with env := ev } :=
+  ⟨Layered.Check.TermsPrefix.refl _,
+    ⟨arenaVals_prefix_of_extends keys.tables.1 keys'.tables.1 names,
+      arenaVals_prefix_of_extends keys.tables.2.1 keys'.tables.2.1 structural⟩,
+    TermArenasExtend.refl _, ArenaExtends.refl _, names, structural⟩
+
+/-- One structural intern call transports the full packed representation. -/
+theorem intern_name_packed {s : parse.Input} {ev : env.Environment}
+    {rows : U32 → Option env.Decl} {key : env.NameKey} {used : U32} {buf buf' : String}
+    (prior : RepPacked s rows) (keys : NameKeysOK ev)
+    (grow : ArenasExtend s { s with env := ev }) (nonroot : key ≠ .Root)
+    (call : env.Environment.intern_name_in s.env key buf true = .ok (used, ev, buf')) :
+    ev.decls = s.env.decls ∧ RepPacked { s with env := ev } rows := by
+  obtain ⟨_, _, _, _, _, _, _, rfl, cache, nameLease, nameBase, keyLease, keyBase,
+    nameFlat, keyFlat, holders⟩ := intern_name_in_frame nonroot call
+  obtain ⟨displayMap, keyMap⟩ := internNameFlatMaps nonroot prior.keys.keys.tables
+    prior.nameMapFlat prior.nameInternFlat call
+  have namesLe := arenaLen_le_of_extends prior.keys.keys.tables.1 keys.tables.1 grow.2.2.2.2.1
+  obtain ⟨img, paired, base⟩ := prior.baseCoherence
+  refine ⟨rfl, { prior with
+    envRows := prior.envRows.of_declsKept ⟨rfl, cache⟩
+    keys := ⟨keys, displayUtf8_of_keys keys⟩
+    bounded := { prior.bounded with names := keys.tables.1.bounded, nameKeys := keys.tables.2.1.bounded }
+    termNames := termNamesIn_mono_names prior.keys.keys.tables.1 keys.tables.1 prior.termNames grow.2.1
+    envNames := envNamesIn_mono_names prior.keys.keys.tables.1 keys.tables.1 prior.envNames grow.2.1
+    unleased := prior.unleased.of_backing
+      ⟨rfl, holders, nameLease, keyLease, congrArg (fun b => b.flat.isNone) nameBase,
+        congrArg (fun b => b.flat.isNone) keyBase, congrArg Option.isNone nameFlat,
+        congrArg Option.isNone keyFlat, rfl, rfl, rfl, rfl⟩
+      (by unfold TermsBackingKept; repeat' (first | exact fun h => h | apply And.intro | rfl))
+    compactNone := prior.compactNone
+    namesBase := nameBase.symm ▸ prior.namesBase
+    nameKeysBase := keyBase.symm ▸ prior.nameKeysBase
+    nameMapFlat := displayMap
+    nameInternFlat := keyMap
+    baseCoherence := ⟨img, baseCoherence_nameStep paired base rfl rfl nameBase keyBase rfl nameFlat
+      keyFlat rfl grow namesLe le_rfl⟩
+    hintsOK := fun hi has => by
+      obtain ⟨n, names, count⟩ := prior.hintsOK hi has
+      exact ⟨n, names.trans namesLe, count⟩ }⟩
+
+/-- String-component interning preserves packed tables and extends both name arenas. -/
+theorem str_name_packed {s : parse.Input} {ev : env.Environment} {rows : U32 → Option env.Decl}
+    {pre n : U32} {part : Str} (prior : RepPacked s rows)
+    (hutf : ∃ str, strToUTF8? part = some str)
+    (run : env.Environment.str_name s.env pre part = Result.ok (n, ev)) :
+    ArenasExtend s { s with env := ev } ∧ RepPacked { s with env := ev } rows := by
+  obtain ⟨buf, buf', hin⟩ := str_name_intern_local prior.compactNone run
+  have hpre : pre.val < arenaLen s.env.name_keys := by
+    rcases intern_name_old_or_display prior.keys.keys.tables hin with old | ⟨_, read⟩
+    · exact (prior.keys.keys.strParent _ _ _ old).trans (cell_lt_len prior.keys.keys.tables.2.1 old)
+    · unfold keyDisplay at read
+      obtain ⟨⟨_, _⟩, formatted, _⟩ := bind_eq_ok read
+      exact format_str_parent_live prior.keys.keys.tables formatted
+  have preNames : pre.val < arenaLen s.env.names := by
+    rwa [prior.keys.keys.tables.2.2.1]
+  obtain ⟨keys', names', structural', _, _, _⟩ :=
+    str_name_keys prior.keys.keys prior.compactNone preNames hutf run
+  have grow := namesArenaStep prior.keys.keys keys' names' structural'
+  exact ⟨grow, (intern_name_packed prior keys' grow (by intro eq; cases eq) hin).2⟩
+
+/-- Numeric-component interning preserves packed tables and extends both name arenas. -/
+theorem num_name_packed {s : parse.Input} {ev : env.Environment} {rows : U32 → Option env.Decl}
+    {pre n : U32} {part : num_bigint.biguint.BigUint} (prior : RepPacked s rows)
+    (run : env.Environment.num_name s.env pre part = Result.ok (n, ev)) :
+    ArenasExtend s { s with env := ev } ∧ RepPacked { s with env := ev } rows := by
+  obtain ⟨buf, buf', hin⟩ := numNameInternLocal prior.compactNone run
+  have hpre : pre.val < arenaLen s.env.name_keys := by
+    rcases intern_name_old_or_display prior.keys.keys.tables hin with old | ⟨_, read⟩
+    · exact (prior.keys.keys.numParent _ _ _ old).trans (cell_lt_len prior.keys.keys.tables.2.1 old)
+    · unfold keyDisplay at read
+      obtain ⟨⟨_, _⟩, formatted, _⟩ := bind_eq_ok read
+      exact format_num_parent_live prior.keys.keys.tables formatted
+  have preNames : pre.val < arenaLen s.env.names := by
+    rwa [prior.keys.keys.tables.2.2.1]
+  obtain ⟨keys', names', structural', _, _, _⟩ :=
+    num_name_keys prior.keys.keys prior.compactNone preNames run
+  have grow := namesArenaStep prior.keys.keys keys' names' structural'
+  exact ⟨grow, (intern_name_packed prior keys' grow (by intro eq; cases eq) hin).2⟩
+
+private theorem decoderTextUtf8 {ev : env.Environment} {part : Str}
+    (read : Layered.Check.ModuleCodec.DecoderNameText ev part) (keys : NameKeysOK ev) :
+    ∃ spelling, strToUTF8? part = some spelling := by
+  cases read with
+  | decoded utf8 => exact ⟨_, utf8⟩
+  | suffix read =>
+    unfold env.Environment.name_key at read
+    simp only [lift, bind_ok] at read
+    have cell := Layered.Check.index_cell_iff.mp read
+    rw [Layered.Terms.cast_usize_val] at cell
+    exact keys.utf8 _ _ _ cell
+  | copyMarker =>
+    refine ⟨"_leap_copy", ?_⟩
+    apply Layered.Session.strToUTF8_of_bytes
+    have checked : "_leap_copy".toList.all (fun c => decide (c.toNat < 128)) = true := by decide
+    have ascii c (member : c ∈ "_leap_copy".toList) : c.toNat < 128 :=
+      of_decide_eq_true (List.all_eq_true.mp checked c member)
+    rw [parse.views.COPY, Layered.Session.bv, toStr_ascii (lit_fits _ (by decide)) ascii,
+      Layered.Session.sbv_ascii ascii]
+
+/-- Decoder name steps preserve the packed representation while growing the name arenas. -/
+theorem decoderNameSteps_packed {entry after : env.Environment}
+    (steps : Layered.Check.ModuleCodec.DecoderNameSteps entry after) :
+    ∀ {s : parse.Input} {rows : U32 → Option env.Decl}, s.env = entry → RepPacked s rows →
+      ArenasExtend s { s with env := after } ∧ RepPacked { s with env := after } rows := by
+  induction steps with
+  | refl =>
+    intro s rows hs prior
+    cases hs
+    exact ⟨ArenasExtend.refl _, prior⟩
+  | num call =>
+    intro s rows hs prior
+    cases hs
+    exact num_name_packed prior call
+  | trans first second ih₁ ih₂ =>
+    intro s rows hs prior
+    obtain ⟨grow₁, packed₁⟩ := ih₁ hs prior
+    obtain ⟨grow₂, packed₂⟩ := ih₂ rfl packed₁
+    exact ⟨grow₁.trans grow₂, packed₂⟩
+  | str previous read call ih =>
+    intro s rows hs prior
+    obtain ⟨grow₁, packed₁⟩ := ih hs prior
+    obtain ⟨grow₂, packed₂⟩ :=
+      str_name_packed packed₁ (decoderTextUtf8 read (hs ▸ prior.keys.keys)) call
+    exact ⟨grow₁.trans grow₂, packed₂⟩
+
+private theorem owner_exists_lookup_entry {om : storage.packed.OwnerMap} {n : U32} {o : Option U32}
+    (h : storage.packed.OwnerMap.owner om n = .ok o) :
+    ∃ r, storage.packed.OwnerMap.lookup_entry om n = .ok r := by
+  unfold storage.packed.OwnerMap.owner at h
+  obtain ⟨r, hr, -⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  exact ⟨r, hr⟩
+
+private theorem owner_ok_of_lookup_entry {om : storage.packed.OwnerMap} {n : U32}
+    {r : Option (U32 × U32)} (h : storage.packed.OwnerMap.lookup_entry om n = .ok r) :
+    ∃ o, storage.packed.OwnerMap.owner om n = .ok o := by
+  unfold storage.packed.OwnerMap.owner
+  rw [h]
+  simp only [bind_ok]
+  cases r with
+  | none => exact ⟨none, by simp [Aeneas.Std.core.option.Option.map, core.option.Option.map]⟩
+  | some p =>
+    obtain ⟨a, b⟩ := p
+    exact ⟨some a, by
+      simp [Aeneas.Std.core.option.Option.map, core.option.Option.map,
+        storage.packed.OwnerMap.owner.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32U32.call_once]⟩
+
+private theorem declaration_row_closure_some (a b : U32) :
+    ∃ o,
+      storage.packed.OwnerMap.declaration_row.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32OptionPairU32U32.call_once
+        () (a, b) = .ok o := by
+  refine ⟨if (b != storage.packed.NO_DECLARATION_ROW) = true then some (a, b) else none, ?_⟩
+  unfold
+    storage.packed.OwnerMap.declaration_row.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32U32OptionPairU32U32.call_once
+    core.bool.Bool.then_some
+  split <;> simp_all
+
+private theorem declaration_row_ok_of_lookup_entry {om : storage.packed.OwnerMap} {n : U32}
+    {r : Option (U32 × U32)} (h : storage.packed.OwnerMap.lookup_entry om n = .ok r) :
+    ∃ o, storage.packed.OwnerMap.declaration_row om n = .ok o := by
+  unfold storage.packed.OwnerMap.declaration_row
+  rw [h]
+  simp only [bind_ok]
+  cases r with
+  | none => exact ⟨none, by simp [core.option.Option.and_then]⟩
+  | some p =>
+    obtain ⟨a, b⟩ := p
+    obtain ⟨m, hm⟩ := declaration_row_closure_some a b
+    exact ⟨m, by simp [core.option.Option.and_then, hm]⟩
+
+private theorem ownerMapOK_insert {before after : storage.packed.OwnerMap} {key : U32} {value : U32 × U32}
+    (hok : OwnerMapOK before)
+    (h : storage.packed.OwnerMap.insert before key value = .ok after) :
+    OwnerMapOK after := by
+  intro n
+  have hkey := ModuleCodec.owner_entry_insert h n
+  by_cases hn : n = key
+  · rw [if_pos hn] at hkey
+    exact ⟨owner_ok_of_lookup_entry hkey, declaration_row_ok_of_lookup_entry hkey⟩
+  · rw [if_neg hn] at hkey
+    obtain ⟨⟨o, ho⟩, _⟩ := hok n
+    obtain ⟨r, hr⟩ := owner_exists_lookup_entry ho
+    rw [hr] at hkey
+    exact ⟨owner_ok_of_lookup_entry hkey, declaration_row_ok_of_lookup_entry hkey⟩
+
+private theorem ownerMapOK_register_views {views mv : parse.views.ModuleViews} {nm disp : U32}
+    {env1 : env.Environment} {flag : Bool}
+    (hok : OwnerMapOK views.owners)
+    (h : parse.views.ModuleViews.register views nm disp env1 = .ok (flag, mv)) :
+    OwnerMapOK mv.owners := by
+  unfold parse.views.ModuleViews.register at h
+  split at h
+  · cases Result.ok_injective h
+    exact hok
+  · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    obtain ⟨om, hom, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+    have hok' : OwnerMapOK om := ownerMapOK_insert hok hom
+    split at h
+    · obtain ⟨o1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases o1 with
+      | none => cases Result.ok_injective h; exact hok'
+      | some copies =>
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        split at h
+        · cases Result.ok_injective h; exact hok'
+        · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+          cases Result.ok_injective h; exact hok'
+    · obtain ⟨o1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨_, _⟩, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      split at h
+      · obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        cases Result.ok_injective h; exact hok'
+      · cases Result.ok_injective h; exact hok'
+
+private theorem display_onlyEnv (input : parse.Input) :
+    ∀ (key : U32) (out : U32 × parse.Input),
+      parse.views.Input.display input key = Result.ok out →
+        out.2 = { input with env := out.2.env } := by
+  partial_induct parse.views.Input.display
+  intro loop ih key out call
+  dsimp only at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  obtain ⟨copy, _, call⟩ := bind_eq_ok call
+  cases copy with
+  | some _ =>
+    cases Result.ok_injective call
+    rfl
+  | none =>
+    obtain ⟨keyData, read, call⟩ := bind_eq_ok call
+    rw [nameKey_clone keyData, bind_ok] at call
+    cases keyData with
+    | Root =>
+      cases Result.ok_injective call
+      rfl
+    | Str parent suffix | Num parent suffix =>
+      obtain ⟨⟨display, next⟩, step, call⟩ := bind_eq_ok call
+      have shape := ih parent (display, next) step
+      change next = { input with env := next.env } at shape
+      simp only [Aeneas.Std.uncurry_apply_pair] at call
+      split at call
+      · cases Result.ok_injective call
+        exact shape
+      · try simp only [lift, bind_ok] at call
+        obtain ⟨⟨_, _⟩, interned, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call
+        dsimp only
+        rw [shape]
+
+private theorem display_name_onlyEnv {input output : parse.Input} {requested key : U32}
+    (call : parse.views.Input.display_name input requested = Result.ok (key, output)) :
+    output = { input with env := output.env } := by
+  unfold parse.views.Input.display_name at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := bind_eq_ok call
+    split at call
+    · cases Result.ok_injective call
+      rfl
+    · exact display_onlyEnv _ _ _ call
+  · exact display_onlyEnv _ _ _ call
+
+private theorem repPacked_change_views {s : parse.Input} {v : parse.views.ModuleViews}
+    {rows : U32 → Option env.Decl} (prior : RepPacked s rows) (owners : OwnerMapOK v.owners) :
+    RepPacked { s with views := v } rows := by
+  refine { prior with
+    bounded := ⟨prior.bounded.packed, prior.bounded.extra, prior.bounded.levelArgs,
+      prior.bounded.wideMasks, prior.bounded.nats, prior.bounded.strs, prior.bounded.freeBounds,
+      prior.bounded.levels, prior.bounded.names, prior.bounded.nameKeys⟩
+    baseCoherence := by
+      obtain ⟨img, shared, extending⟩ := prior.baseCoherence
+      refine ⟨img, shared, ?_⟩
+      intro image same
+      obtain ⟨witness⟩ := extending image same
+      exact ⟨{ witness with }⟩
+    ownerMapOK := owners }
+
+/-- A display/read/owner registration block extends names and retains packed totality. -/
+theorem registerBlockRows_packed {keys : List U32} {s s' : parse.Input}
+    (trace : Layered.Check.RegisterBlockRows keys s s') :
+    ∀ {rows : U32 → Option env.Decl}, RepPacked s rows →
+      ArenasExtend s s' ∧ RepPacked s' rows := by
+  induction trace with
+  | nil => intro rows prior; exact ⟨ArenasExtend.refl _, prior⟩
+  | @cons key display rest input named changed views after displayed written following ih =>
+    intro rows prior
+    have frame := ModuleCodec.display_name_frame displayed
+    have shape := display_name_onlyEnv displayed
+    obtain ⟨growNamed, packedNamedEnv⟩ := decoderNameSteps_packed frame.1.2.2.2.2 rfl prior
+    have packedNamed : RepPacked named rows := by rw [shape]; exact packedNamedEnv
+    have growNamed' : ArenasExtend input named := by rw [shape]; exact growNamed
+    have packedViews : RepPacked { named with views } rows :=
+      repPacked_change_views packedNamed (ownerMapOK_register_views packedNamed.ownerMapOK written)
+    obtain ⟨growAfter, packedAfter⟩ := ih packedViews
+    exact ⟨growNamed'.trans growAfter, packedAfter⟩
+
+private theorem registration_text {s : String} {text : Str}
+    (read : StdModel.strOfString s = Result.ok text) : strToUTF8? text = some s := by
+  unfold StdModel.strOfString at read
+  dsimp only at read
+  split at read
+  · cases Result.ok_injective read
+    unfold strToUTF8?
+    have bytes : ByteArray.mk ((Slice.from _ (by assumption) : Slice U8).val.toArray.map
+        (fun b => b.val.toUInt8)) = s.toByteArray := by
+      apply ByteArray.ext
+      apply Array.ext'
+      simp only [Slice.from_val, Array.toList_map, List.toList_toArray, List.map_map]
+      rw [Leap.Refinement.Terms.byteArray_toList_eq_data_toList]
+      simp [Function.comp_def]
+    rw [bytes]
+    simp [String.fromUTF8?, s.isValidUTF8]
+  · exact (vis_not_ok read).elim
+
+private theorem rec_text_utf8 : strToUTF8? (toStr "rec") = some "rec" := by
+  exact registration_text (Layered.Check.strOfString_toStr (by rw [U32.max_eq]; decide +kernel))
+
+/-- Primary recursor spelling allocation preserves packed tables. -/
+theorem primaryRecursorNames_packed {parents keys : List U32} {s after : parse.Input}
+    (trace : Layered.Check.PrimaryRecursorNames parents s keys after) :
+    ∀ {rows : U32 → Option env.Decl}, RepPacked s rows →
+      ArenasExtend s after ∧ RepPacked after rows := by
+  induction trace with
+  | nil => intro rows prior; exact ⟨ArenasExtend.refl _, prior⟩
+  | cons allocated rest ih =>
+    intro rows prior
+    obtain ⟨grow₁, packed₁⟩ := str_name_packed prior ⟨"rec", rec_text_utf8⟩ allocated
+    obtain ⟨grow₂, packed₂⟩ := ih packed₁
+    exact ⟨grow₁.trans grow₂, packed₂⟩
+
+/-- Auxiliary recursor spelling allocation preserves packed tables. -/
+theorem auxiliaryRecursorNames_packed {parent : U32} {start : Nat} {keys : List U32}
+    {s after : parse.Input} (trace : Layered.Check.AuxiliaryRecursorNames parent start s keys after) :
+    ∀ {rows : U32 → Option env.Decl}, RepPacked s rows →
+      ArenasExtend s after ∧ RepPacked after rows := by
+  induction trace with
+  | nil => intro rows prior; exact ⟨ArenasExtend.refl _, prior⟩
+  | cons _ _ _ deref allocated rest ih =>
+    intro rows prior
+    obtain ⟨grow₁, packed₁⟩ := str_name_packed prior ⟨_, registration_text deref⟩ allocated
+    obtain ⟨grow₂, packed₂⟩ := ih packed₁
+    exact ⟨grow₁.trans grow₂, packed₂⟩
+
+/-- View helper V7a (`Input.register_installed`): records newly installed declarations and
+generated recursors in `views.{owners, copies, copy_of, local}` while preserving `ArenasExtend`
+and `RepPacked`. -/
+
+theorem register_installed_sim_impl {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {names types : Slice U32}
+    (hp : RepPacked s rows)
+    (hcall : parse.views.Input.register_installed s names types = .ok s') :
+    ArenasExtend s s' ∧ RepPacked s' rows := by
+  unfold parse.views.Input.register_installed at hcall
+  obtain ⟨initial, copied, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨primary, primaryKeys, endIdx⟩, primaries, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨first, firstAt, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨prepared, installed⟩, auxiliaries, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨registered, changed⟩, writes, hcall⟩ := bind_eq_ok hcall
+  try simp only [Aeneas.Std.uncurry_apply_pair] at hcall
+  obtain ⟨self4, refreshed, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨generated, primaryVector, _, primaryTrace⟩ :=
+    Layered.Check.register_primary_recursors _ _ _ _ _ _ _ primaries
+  have primaryAt := primaryRecursorNames_packed primaryTrace hp
+  have preparedAt : ArenasExtend primary prepared ∧ RepPacked prepared rows := by
+    split at auxiliaries
+    · cases Result.ok_injective auxiliaries
+      exact ⟨ArenasExtend.refl _, primaryAt.2⟩
+    · rename_i first
+      obtain ⟨found, _, auxiliaries⟩ := bind_eq_ok auxiliaries
+      cases found with
+      | Err _ => exact (vis_not_ok (show Result.fail .panic = _ from auxiliaries)).elim
+      | Ok row =>
+        cases kind : row.kind <;> simp only [kind] at auxiliaries <;>
+          try exact (vis_not_ok auxiliaries).elim
+        case Inductive =>
+          obtain ⟨_, _, _, auxTrace⟩ := Layered.Check.register_auxiliary_recursors
+            _ _ _ _ _ _ _ _ _ auxiliaries
+          have auxAt := auxiliaryRecursorNames_packed auxTrace primaryAt.2
+          exact auxAt
+  have blockTrace := Layered.Check.register_installed_rows installed _ _ _ _ _ writes
+  obtain ⟨growRegistered, packedRegistered⟩ := registerBlockRows_packed blockTrace preparedAt.2
+  have self4At : ArenasExtend registered self4 ∧ RepPacked self4 rows := by
+    split at refreshed
+    · rw [(refresh_context_progress refreshed).1]
+      refine ⟨ArenasExtend.refl _, { packedRegistered with
+        bounded := ⟨packedRegistered.bounded.packed, packedRegistered.bounded.extra,
+          packedRegistered.bounded.levelArgs, packedRegistered.bounded.wideMasks,
+          packedRegistered.bounded.nats, packedRegistered.bounded.strs,
+          packedRegistered.bounded.freeBounds, packedRegistered.bounded.levels,
+          packedRegistered.bounded.names, packedRegistered.bounded.nameKeys⟩
+        baseCoherence := by
+          obtain ⟨img, shared, extending⟩ := packedRegistered.baseCoherence
+          refine ⟨img, shared, ?_⟩
+          intro image same
+          obtain ⟨witness⟩ := extending image same
+          exact ⟨{ witness with }⟩ }⟩
+    · cases Result.ok_injective refreshed
+      exact ⟨ArenasExtend.refl _, packedRegistered⟩
+  obtain ⟨reported, test, hcall⟩ := bind_eq_ok hcall
+  cases reported with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+    cases Result.ok_injective hcall
+    exact ⟨primaryAt.1.trans (preparedAt.1.trans (growRegistered.trans self4At.1)), self4At.2⟩
+  | true =>
+    simp only [↓reduceIte] at hcall
+    obtain ⟨blocks, appended, hcall⟩ := bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    exact ⟨primaryAt.1.trans (preparedAt.1.trans (growRegistered.trans self4At.1)),
+      repPacked_change_views self4At.2 self4At.2.ownerMapOK⟩
+
+end RegisterInstalledProof
+
 /-- View helper V7a (`Input.register_installed`): records newly installed declarations and
 generated recursors in `views.{owners, copies, copy_of, local}` while preserving `ArenasExtend`
 and `RepPacked`. -/
@@ -4101,8 +4891,8 @@ theorem register_installed_sim {s s' : parse.Input} {rows : U32 → Option env.D
     {names types : Slice U32}
     (hp : RepPacked s rows)
     (hcall : parse.views.Input.register_installed s names types = .ok s') :
-    ArenasExtend s s' ∧ RepPacked s' rows := by
-  sorry
+    ArenasExtend s s' ∧ RepPacked s' rows :=
+  RegisterInstalledProof.register_installed_sim_impl hp hcall
 
 private theorem rad_exists_lookup_entry_of_owner {om : storage.packed.OwnerMap} {n : U32} {o : Option U32}
     (h : storage.packed.OwnerMap.owner om n = .ok o) :
