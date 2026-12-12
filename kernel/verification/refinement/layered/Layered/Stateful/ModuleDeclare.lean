@@ -2844,7 +2844,7 @@ private theorem quotient_member_nonroot_reply_success {blake3 : List UInt8 → M
           by
             rw [viewBefore]
             intro cs found
-            obtain ⟨_, dn, nameAt, needed⟩ := checkedRep.views.inactiveQuotCopiesNone.1 row.name cs found
+            obtain ⟨_, dn, nameAt, needed⟩ := checkedRep.views.quotientCopyOwners.1 row.name cs found
             have checkedNonRoot := checkedRep.views.rootEq.trans (rep.views.rootEq.symm.trans nonRoot)
             have ownerNone : k.ownerOf `Quot = none := by simpa only [inactive, Option.map_none] using familyOwner
             rcases needed checkedNonRoot q isMember (nameAt.functional shown) with present | owned

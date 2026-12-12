@@ -849,10 +849,10 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     viewMatch := ?_
     displayRouting := ?_
     quotientDisplay := ?_
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
         rw [views] at hget
-        obtain ⟨hb, dn, hdn, hnr⟩ := h.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := h.quotientCopyOwners.1 key cs hget
         exact ⟨Nat.lt_of_lt_of_le hb names, dn, hdn.mono grow, fun hr qk hq heq => hnr (root.symm.trans hr) qk hq heq⟩,
       fun hr disp actual qk hrt hne hden => by
         rw [views] at hrt
@@ -865,7 +865,7 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
           · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp h2; exact ⟨dn, hdn⟩
           · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp h3; exact ⟨dn, hdn⟩
         obtain ⟨dn, hdn⟩ := hdispOld
-        exact h.inactiveQuotCopiesNone.2 (root.symm.trans hr) disp actual qk hrt hne
+        exact h.quotientCopyOwners.2 (root.symm.trans hr) disp actual qk hrt hne
           ((hdn.mono grow).functional hden ▸ hdn)⟩
     eqCopyIsEqName := fun c disp cn hrt hdisp hc => by
       rw [views] at hrt

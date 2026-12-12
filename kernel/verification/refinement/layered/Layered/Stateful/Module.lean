@@ -948,12 +948,20 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
     (∀ disp cs, lookupCopiesMap s.views.copies disp = .ok (some cs) →
       ∀ c ∈ cs.val, c.val < arenaLen s.env.names ∧
         (c = disp ∨ lookupModU32 s.views.copy_of c = .ok (some disp)))
+  /-- Every installed non-type quotient member either keeps its canonical display name with no
+  `copies` bucket at that handle, or belongs to the `copies` bucket of a display handle denoting
+  its canonical quotient name. -/
   quotientDisplay : ∀ h raw r qk fam eqName,
     rows h = some raw → DenotesRow s raw r → r.kind = .quotient qk fam eqName → qk ≠ .type →
     (DenotesName s h (Model.quotName qk) ∧ ∀ cs, lookupCopiesMap s.views.copies h ≠ .ok (some cs)) ∨
       ∃ disp cs, DenotesName s disp (Model.quotName qk) ∧
         lookupCopiesMap s.views.copies disp = .ok (some cs) ∧ h ∈ cs.val
-  inactiveQuotCopiesNone :
+  /-- Ownership and support invariant on quotient-name buckets and routes:
+  (1) every `copies` bucket key is a valid name handle, and on non-root inputs a bucket at a
+  non-type quotient display exists only when that handle is installed or `` `Quot `` is owned;
+  (2) on non-root inputs, a non-trivial `local`/`minted`/`copy_of` route for a quotient display
+  exists only when the display handle is installed or (for non-type members) `` `Quot `` is owned. -/
+  quotientCopyOwners :
     (∀ key cs, lookupCopiesMap s.views.copies key = .ok (some cs) →
       key.val < arenaLen s.env.names ∧
       ∃ dn, DenotesName s key dn ∧
@@ -965,6 +973,8 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
        lookupModU32 s.views.copy_of actual = .ok (some disp)) →
       actual ≠ disp → DenotesName s disp (Model.quotName qk) →
       (rows disp).isSome ∨ (qk ≠ .type ∧ k.ownerOf `Quot ≠ none))
+  /-- Every handle routed from display `` `Eq `` via `copy_of`, `minted`, or `local` denotes a
+  valid equality name (`IsEqName`). -/
   eqCopyIsEqName :
     ∀ c disp cn,
       (lookupModU32 s.views.copy_of c = .ok (some disp) ∨
@@ -978,6 +988,11 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
      lookupModU32 s.views.minted actual = .ok (some disp) ∨
      lookupModU32 s.views.copy_of actual = .ok (some disp)) →
     actual ≠ disp → ¬ DenotesName s disp .anonymous
+  /-- On a root input, every logical quotient family owned by the current view (or unowned when
+  inactive; vacuous on a loaded bootstrap where `CertSnapshot.noUnowned` owns every declaration)
+  has a live, visible equality declaration at `visible_constant s disp` whose kind is neither
+  `.Axiom` nor `.Opaque` (so `subsumes` returns false in both directions) and whose reverse route
+  is recorded in `copy_of` whenever `key ≠ disp`. -/
   rootQuotEqTether :
     s.root = true → ∀ fam eqName,
       (∃ r ∈ Model.logical k.toK.entries, r.name = fam ∧ r.kind = .quotient .type fam eqName) →
@@ -987,17 +1002,25 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
         rows key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
         s.views.visible key = .ok true ∧
         (key ≠ disp → lookupModU32 s.views.copy_of key = .ok (some disp))
+  /-- Every installed handle minted for display `` `Eq `` also records its reverse route in
+  `copy_of`. -/
   eqMintedInstalledCopyOf : ∀ c disp,
     lookupModU32 s.views.minted c = .ok (some disp) →
     DenotesName s disp `Eq →
     (rows c).isSome →
     lookupModU32 s.views.copy_of c = .ok (some disp)
+  /-- Backing well-formedness for the `views.repeated` display list. -/
   repeatedFlatOK : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord s.views.repeated
+  /-- Every display key with a `copies` bucket appears in `views.repeated`. -/
   copiesRepeated : ∀ d cs, lookupCopiesMap s.views.copies d = .ok (some cs) →
     ∃ idx : Nat, idx < s.views.repeated.len.val ∧
       storage.Base.get U32.Insts.Leap_kernelStoragePageRecord s.views.repeated
         ⟨BitVec.ofNat System.Platform.numBits idx⟩ = .ok (some d)
+  /-- When no view is active (`views.current = none`), the per-view `views.local` map is empty. -/
   inactiveLocalEmpty : s.views.current = none → ∀ d, lookupModU32 s.views.«local» d = .ok none
+  /-- On a root input, every installed equality handle (either the exact display handle or a
+  `copy_of`-routed copy) is either the exact display with no `copies` bucket or a member of the
+  `copies` bucket at `disp`. -/
   rootEqCandidates :
     s.root = true → ∀ disp key,
       DenotesName s disp `Eq →
@@ -1085,12 +1108,6 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
       (((rows disp).isSome ∧ parse.views.ModuleViews.visible s.views disp = .ok false) ∨
        (∃ par suf hPar, nm = .str par suf ∧ par ≠ .anonymous ∧ DenotesName s hPar par ∧
          (rows hPar).isSome ∧ parse.views.ModuleViews.visible s.views hPar = .ok false)))
-
-/-- Compatibility projection of `RepViews.copyOfInstalled` specialized to `` `Eq `` displays. -/
-theorem RepViews.eqCopyInstalled {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
-    (h : RepViews s k rows) (c disp : U32) (route : lookupModU32 s.views.copy_of c = .ok (some disp))
-    (_ : DenotesName s disp `Eq) : (rows c).isSome :=
-  h.copyOfInstalled c disp route
 
 /-- Transport `RepViews.mintedStrRelocated` across `ArenasExtend` with agreeing `copy_of`/`minted`. -/
 theorem RepViews.mintedStrRelocated_transport {s s' : parse.Input} {k : Model.KM}
@@ -3266,12 +3283,12 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
         (DenotesRow.mono hgrow' hd) hk hne with ⟨hA, hnone⟩ | ⟨disp, cs, h1, h2, h3⟩
       · exact Or.inl ⟨DenotesName.mono hgrow hA, hnone⟩
       · exact Or.inr ⟨disp, cs, DenotesName.mono hgrow h1, h2, h3⟩
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
-        obtain ⟨hb, dn, hdn, hnr⟩ := prior.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := prior.quotientCopyOwners.1 key cs hget
         exact ⟨hb, dn, hdn.mono hgrow, hnr⟩,
       fun hr disp actual qk hrt hne hden =>
-        prior.inactiveQuotCopiesNone.2 hr disp actual qk hrt hne (hden.mono hgrow')⟩
+        prior.quotientCopyOwners.2 hr disp actual qk hrt hne (hden.mono hgrow')⟩
     eqCopyIsEqName := fun c disp cn hrt hdisp hc =>
       prior.eqCopyIsEqName c disp cn hrt (hdisp.mono hgrow') (hc.mono hgrow')
     anonNotCopied := fun disp actual hrt hne hden =>
@@ -6665,14 +6682,14 @@ theorem repM_error_rollback {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
         ⟨h1, hnone⟩ | ⟨disp, cs, hd, hc, hmem⟩
       · exact Or.inl ⟨h1.mono hextF, fun cs hcs => hnone cs (by dsimp only [s'] at hcs; rwa [hvCop] at hcs)⟩
       · exact Or.inr ⟨disp, cs, hd.mono hextF, by dsimp only [s']; rw [hvCop]; exact hc, hmem⟩
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
         dsimp only [s'] at hget ⊢; rw [hvCop] at hget; rw [hnd1.1]
-        obtain ⟨hb, dn, hdn, hnr⟩ := hrep.views.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := hrep.views.quotientCopyOwners.1 key cs hget
         exact ⟨hb, dn, hdn.mono hextF, hnr⟩,
       fun hr disp actual qk hrt hne hden => by
         dsimp only [s'] at hrt; rw [hvLoc, hvMint, hvCopOf] at hrt
-        exact hrep.views.inactiveQuotCopiesNone.2 hr disp actual qk hrt hne (hden.mono hextB)⟩
+        exact hrep.views.quotientCopyOwners.2 hr disp actual qk hrt hne (hden.mono hextB)⟩
     eqCopyIsEqName := fun c disp cn hrt hdisp hc => by
       dsimp only [s'] at hrt; rw [hvCopOf, hvMint, hvLoc] at hrt
       exact hrep.views.eqCopyIsEqName c disp cn hrt (hdisp.mono hextB) (hc.mono hextB)
@@ -7528,12 +7545,12 @@ theorem repViews_clearMarkDeps {m : SavedMark} {k : Model.KM}
       rcases h.quotientDisplay hd raw r qk fam eqName hr (hden.mono hextB) hkind hne with ⟨h1, hnone⟩ | ⟨disp, cs, h1, h2, h3⟩
       · exact Or.inl ⟨h1.mono hextF, hnone⟩
       · exact Or.inr ⟨disp, cs, h1.mono hextF, h2, h3⟩
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
-        obtain ⟨hb, dn, hdn, hnr⟩ := h.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := h.quotientCopyOwners.1 key cs hget
         exact ⟨hb, dn, hdn.mono hextF, hnr⟩,
       fun hr disp actual qk hrt hne hden =>
-        h.inactiveQuotCopiesNone.2 hr disp actual qk hrt hne (hden.mono hextB)⟩
+        h.quotientCopyOwners.2 hr disp actual qk hrt hne (hden.mono hextB)⟩
     eqCopyIsEqName := fun c disp cn hrt hdisp hc =>
       h.eqCopyIsEqName c disp cn hrt (hdisp.mono hextB) (hc.mono hextB)
     anonNotCopied := fun disp actual hrt hne hden =>
@@ -8534,10 +8551,10 @@ theorem enter_module_view_ok_repM
           exact hnone cs hcs⟩
       · exact Or.inr ⟨disp, cs, hd.mono hextF,
           by rw [hs'Views]; dsimp only; rw [hmv2Rest.2.2.2.2.2.2.2.2.1, hmvCop]; exact hc, hmem⟩
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
         rw [hs'Views] at hget; dsimp only at hget; rw [hmv2Rest.2.2.2.2.2.2.2.2.1, hmvCop] at hget
-        obtain ⟨hb, dn, hdn, hnr⟩ := hrep.views.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := hrep.views.quotientCopyOwners.1 key cs hget
         refine ⟨by rw [hs'Env, hnd'.1]; exact hb, dn, hdn.mono hextF, fun hr qk hq heq => ?_⟩
         rcases hnr (hs'Root.symm.trans hr) qk hq heq with hsome | hown
         · left
@@ -8562,7 +8579,7 @@ theorem enter_module_view_ok_repM
             · exact Or.inr hco
           · exact Or.inl hmi
           · exact Or.inr hco
-        rcases hrep.views.inactiveQuotCopiesNone.2 (hs'Root.symm.trans hr) disp actual qk
+        rcases hrep.views.quotientCopyOwners.2 (hs'Root.symm.trans hr) disp actual qk
             (Or.inr hrtS) hne (hden.mono hextB) with hsome | hown
         · left
           obtain ⟨d0, hd0⟩ := Option.isSome_iff_exists.mp hsome
@@ -9882,14 +9899,14 @@ theorem repM_root_view_transport {s : parse.Input} {k1 k' : Model.KM} {g : RepGh
         ⟨h1, hnone⟩ | ⟨disp, cs, hd, hc, hmem⟩
       · exact Or.inl ⟨h1.mono hextF, hnone⟩
       · exact Or.inr ⟨disp, cs, hd.mono hextF, hc, hmem⟩
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
-        obtain ⟨hb, dn, hdn, hnr⟩ := hrep.views.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := hrep.views.quotientCopyOwners.1 key cs hget
         exact ⟨hb, dn, hdn.mono hextF, fun hrt qk hq heq => by
           rw [hkOwn]; exact hnr hrt qk hq heq⟩,
       fun hrt disp actual qk hrt' hne hden => by
         rw [hkOwn]
-        exact hrep.views.inactiveQuotCopiesNone.2 hrt disp actual qk hrt' hne (hden.mono hextB)⟩
+        exact hrep.views.quotientCopyOwners.2 hrt disp actual qk hrt' hne (hden.mono hextB)⟩
     eqCopyIsEqName := fun c disp cn hrt' hdisp hc =>
       hrep.views.eqCopyIsEqName c disp cn hrt' (hdisp.mono hextB) (hc.mono hextB)
     anonNotCopied := fun disp actual hrt' hne hden =>
@@ -11549,10 +11566,10 @@ private theorem repViews_nameStep {s s' : parse.Input} {k : Model.KM}
     viewMatch := ?_
     displayRouting := ?_
     quotientDisplay := ?_
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
         rw [views] at hget
-        obtain ⟨hb, dn, hdn, hnr⟩ := h.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := h.quotientCopyOwners.1 key cs hget
         exact ⟨Nat.lt_of_lt_of_le hb names, dn, hdn.mono grow, fun hr qk hq heq => hnr (root.symm.trans hr) qk hq heq⟩,
       fun hr disp actual qk hrt hne hden => by
         rw [views] at hrt
@@ -11565,7 +11582,7 @@ private theorem repViews_nameStep {s s' : parse.Input} {k : Model.KM}
           · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp h2; exact ⟨dn, hdn⟩
           · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp h3; exact ⟨dn, hdn⟩
         obtain ⟨dn, hdn⟩ := hdispOld
-        exact h.inactiveQuotCopiesNone.2 (root.symm.trans hr) disp actual qk hrt hne
+        exact h.quotientCopyOwners.2 (root.symm.trans hr) disp actual qk hrt hne
           ((hdn.mono grow).functional hden ▸ hdn)⟩
     eqCopyIsEqName := fun c disp cn hrt hdisp hc => by
       rw [views] at hrt
@@ -14175,10 +14192,10 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
       rcases prior.quotientDisplay x raw r0 q fam' eq' hrow dr0 k0 hnotType with ⟨dn, hnone⟩ | ⟨disp, cs, dn, got, mem⟩
       · exact .inl ⟨dn.mono grow, hnone⟩
       · exact .inr ⟨disp, cs, dn.mono grow, got, mem⟩
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
         rw [hcopies] at hget
-        obtain ⟨hb, dn, hdn, hnr⟩ := prior.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := prior.quotientCopyOwners.1 key cs hget
         exact ⟨Nat.lt_of_lt_of_le hb hle, dn, hdn.mono grow, fun hr qk hq heq => hnr (hroot.symm.trans hr) qk hq heq⟩,
       fun hr disp actual qk hrt hne hden => by
         have hrf : s.root = false := hroot.symm.trans hr
@@ -14197,7 +14214,7 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
             · exact (prior.displayRouting.1 actual disp h3).2.1
           obtain ⟨nm0, hdn0⟩ := denotesName_total_of_wf (s := s) hp.keys.keys
             (by rw [← hp.keys.keys.tables.2.2.1]; exact hlt)
-          exact prior.inactiveQuotCopiesNone.2 hrf disp actual qk hr0 hne
+          exact prior.quotientCopyOwners.2 hrf disp actual qk hr0 hne
             ((hdn0.mono grow).functional hden ▸ hdn0)
         rcases hbranch with ⟨hveq, -, -⟩ | hmut
         · rw [hveq] at hrt; exact hold hrt
@@ -14320,7 +14337,7 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                           have hde : dn = `Quot := viewNamePlacement_eq_of_noCopy (by simp [NameHasCopyComponent]) (hce ▸ hpl)
                           have hdnQ : DenotesName s d `Quot := by simpa only [hde] using hdn'
                           exact prior.copyRoutesDistinct.1 pre0 d hd (DenotesName.inj hp.keys.keys hpreDen hdnQ)
-                      have hparSome := (prior.inactiveQuotCopiesNone.2 hrf pre0 found .type (.inl hloc) hneP hpreDen).resolve_right (fun h => h.1 rfl)
+                      have hparSome := (prior.quotientCopyOwners.2 hrf pre0 found .type (.inl hloc) hneP hpreDen).resolve_right (fun h => h.1 rfl)
                       obtain ⟨raw0, hraw0⟩ := Option.isSome_iff_exists.mp hparSome
                       obtain ⟨rEff, hrEffMem, hrEffDen⟩ := prior.effectiveBackward pre0 raw0 hraw0
                       have hnmEq : rEff.name = `Quot := (hp.envRows.names pre0 raw0 hraw0 ▸ hrEffDen.name).functional hpreDen
@@ -16974,20 +16991,20 @@ theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
     viewMatch := ?_
     displayRouting := ?_
     quotientDisplay := ?_
-    inactiveQuotCopiesNone := by
+    quotientCopyOwners := by
       have present {key} (h : (rows key).isSome) : (afterRows key).isSome := by
         obtain ⟨raw, atRow⟩ := Option.isSome_iff_exists.mp h
         exact Option.isSome_iff_exists.mpr ⟨raw, keeps key raw atRow⟩
       constructor
       · intro key cs found
         rw [kept] at found
-        obtain ⟨bound, dn, denoted, supported⟩ := prior.inactiveQuotCopiesNone.1 key cs found
+        obtain ⟨bound, dn, denoted, supported⟩ := prior.quotientCopyOwners.1 key cs found
         exact ⟨names.symm ▸ bound, dn, denoted.mono grow, fun hr qk other same =>
           (supported (root.symm.trans hr) qk other same).imp present
             (fun owned => by rwa [newOwner])⟩
       · intro hr disp actual qk route distinct den
         rw [kept] at route
-        exact (prior.inactiveQuotCopiesNone.2 (root.symm.trans hr) disp actual qk route distinct
+        exact (prior.quotientCopyOwners.2 (root.symm.trans hr) disp actual qk route distinct
           (den.mono back)).imp present (fun ⟨other, owned⟩ => ⟨other, by rwa [newOwner]⟩)
     eqCopyIsEqName := by simpa only [kept, denName] using prior.eqCopyIsEqName
     anonNotCopied := fun disp actual hrt hne hden =>
@@ -19479,11 +19496,11 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
     viewMatch := ?_
     displayRouting
     quotientDisplay := ?_
-    inactiveQuotCopiesNone := by
+    quotientCopyOwners := by
       constructor
       · intro key cs found
         rcases bucketKey key cs found with old | keyEq
-        · obtain ⟨bound, dn, denoted, support⟩ := prior.views.inactiveQuotCopiesNone.1 key cs old
+        · obtain ⟨bound, dn, denoted, support⟩ := prior.views.quotientCopyOwners.1 key cs old
           exact ⟨nameArenas.symm ▸ bound, dn, denoted.mono grow,
             fun hr qk other same => keepSupport (support (root.symm.trans hr) qk other same)⟩
         · subst key
@@ -19492,7 +19509,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
           intro hr qk _ named
           by_cases same : display = d.name
           · exact .inl (by simp [rows', same])
-          · obtain present | ⟨_, owned⟩ := prior.views.inactiveQuotCopiesNone.2
+          · obtain present | ⟨_, owned⟩ := prior.views.quotientCopyOwners.2
               (root.symm.trans hr) display d.name qk (.inr (.inl (hmintedIfChanged same)))
               (fun eq => same eq.symm) (named ▸ denoted)
             · exact .inl (keepPresent present)
@@ -19511,7 +19528,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
             lookupModU32 s.views.minted actual = .ok (some disp) ∨
             lookupModU32 s.views.copy_of actual = .ok (some disp) :=
           source.elim (fun h => .inr (.inr h)) (fun h => .inr (.inl h))
-        exact (prior.views.inactiveQuotCopiesNone.2 (root.symm.trans hr) disp actual qk
+        exact (prior.views.quotientCopyOwners.2 (root.symm.trans hr) disp actual qk
           original distinct (den.mono back)).imp keepPresent
           (fun ⟨other, owned⟩ => ⟨other, ownerOf_append_ne_none (new := [entry]) rfl owned⟩)
     eqCopyIsEqName := ?_
@@ -19957,7 +19974,7 @@ private theorem register_keeps_eq_local {s before : parse.Input} {after : parse.
       · subst disp
         rcases screened_copy_display_route prior.packed prior.views views keys denotes screen selected
           (Ne.symm exactName) with committed | ⟨_, minted⟩
-        · have installed := prior.views.eqCopyInstalled key display committed eqName
+        · have installed := prior.views.copyOfInstalled key display committed
           simp [fresh] at installed
         · exact .inr (.inr (views.symm ▸ (prior.views.eqMintedLocal key display minted eqName).2))
       · exact .inr (.inl eqDisplay)
@@ -22428,7 +22445,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
     viewMatch := ?_
     displayRouting := ?_
     quotientDisplay := ?_
-    inactiveQuotCopiesNone := ?_
+    quotientCopyOwners := ?_
     eqCopyIsEqName := ?_
     anonNotCopied := fun disp actual route distinct den =>
       prior.views.anonNotCopied disp actual (oldRoute route distinct) distinct (den.mono back)
@@ -22554,7 +22571,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
   · constructor
     · intro key cs found
       rcases routes.bucketKey key cs (copiesCol ▸ found) with ⟨old, read⟩ | direct | ⟨actual, mem, copy⟩
-      · obtain ⟨bound, dn, denoted, support⟩ := prior.views.inactiveQuotCopiesNone.1 key old read
+      · obtain ⟨bound, dn, denoted, support⟩ := prior.views.quotientCopyOwners.1 key old read
         exact ⟨nameArenas.symm ▸ bound, dn, denoted.mono grow, fun hr qk other same =>
           (support (root.symm.trans hr) qk other same).imp keepPresent
             (ownerOf_append_ne_none (new := [entry]) rfl)⟩
@@ -22568,13 +22585,13 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
         have src := copySource outCopy
         have other := src.elim (prior.views.copyRoutesDistinct.1 actual key)
           (prior.views.copyRoutesDistinct.2 actual key)
-        obtain present | ⟨_, owned⟩ := prior.views.inactiveQuotCopiesNone.2
+        obtain present | ⟨_, owned⟩ := prior.views.quotientCopyOwners.2
           (root.symm.trans hr) key actual qk (src.elim (fun h => .inr (.inr h)) (fun h => .inr (.inl h)))
           other (named ▸ denoted)
         · exact .inl (keepPresent present)
         · exact .inr (ownerOf_append_ne_none (new := [entry]) rfl owned)
     · intro hr disp actual qk route distinct den
-      exact (prior.views.inactiveQuotCopiesNone.2 (root.symm.trans hr) disp actual qk
+      exact (prior.views.quotientCopyOwners.2 (root.symm.trans hr) disp actual qk
         (oldRoute route distinct) distinct (den.mono back)).imp keepPresent
         (fun ⟨other, owned⟩ => ⟨other, ownerOf_append_ne_none (new := [entry]) rfl owned⟩)
   · intro actual disp nm route den actualDen
@@ -24708,10 +24725,10 @@ private theorem restorePackedViews {s out : parse.Input} {k : Model.KM} {ctr : N
     viewMatch := ?_
     displayRouting := ?_
     quotientDisplay := ?_
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
         rw [copies key] at hget
-        obtain ⟨hb, dn, hdn, hnr⟩ := prior.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := prior.quotientCopyOwners.1 key cs hget
         exact ⟨namesLen.symm ▸ hb, dn, hdn.mono forward, fun hr qk hq heq =>
           hnr ((root.trans (marks.constant m top).2.1.symm).symm.trans hr) qk hq heq⟩,
       fun hr disp actual qk hrt hne hden => by
@@ -24721,11 +24738,11 @@ private theorem restorePackedViews {s out : parse.Input} {k : Model.KM} {ctr : N
           rw [copies disp] at hcs
           rcases (prior.displayRouting.2.2.2 disp cs hcs actual hactMem).2 with rfl | hco
           · exact (hne rfl).elim
-          · exact prior.inactiveQuotCopiesNone.2 hrf disp actual qk (.inr (.inr hco)) hne (hden.mono backward)
+          · exact prior.quotientCopyOwners.2 hrf disp actual qk (.inr (.inr hco)) hne (hden.mono backward)
         · rw [show lookupModU32 out.views.minted actual = .ok none from mintedEmpty.get actual] at hmi
           cases Result.ok_injective hmi
         · rw [copyOf actual] at hco
-          exact prior.inactiveQuotCopiesNone.2 hrf disp actual qk (.inr (.inr hco)) hne (hden.mono backward)⟩
+          exact prior.quotientCopyOwners.2 hrf disp actual qk (.inr (.inr hco)) hne (hden.mono backward)⟩
     eqCopyIsEqName := fun c disp cn hrt hdisp hc => by
       rcases hrt with hco | hmi | hloc
       · rw [copyOf c] at hco
@@ -34464,10 +34481,10 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
       viewMatch := ?_
       displayRouting := ?_
       quotientDisplay := ?_
-      inactiveQuotCopiesNone := ⟨
+      quotientCopyOwners := ⟨
         fun key cs hget => by
           rw [copiesEq] at hget
-          obtain ⟨hb, dn, hdn, hnr⟩ := rep.inactiveQuotCopiesNone.1 key cs hget
+          obtain ⟨hb, dn, hdn, hnr⟩ := rep.quotientCopyOwners.1 key cs hget
           exact ⟨hb, dn, (nameEq key dn).mpr hdn, hnr⟩,
         fun hr disp actual qk hrt hne hden => by
           rcases hrt with hloc | hmi | hco
@@ -34478,7 +34495,7 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
             change lookupU32Key d.minted actual = .ok (some disp) at hmi
             rw [mintedEmpty.get] at hmi; cases Result.ok_injective hmi
           · rw [copyOfEq] at hco
-            exact rep.inactiveQuotCopiesNone.2 hr disp actual qk (.inr (.inr hco)) hne ((nameEq disp _).mp hden)⟩
+            exact rep.quotientCopyOwners.2 hr disp actual qk (.inr (.inr hco)) hne ((nameEq disp _).mp hden)⟩
       eqCopyIsEqName := fun c disp cn hrt hdisp hc => by
         rcases hrt with hco | hmi | hloc
         · rw [copyOfEq] at hco
@@ -36081,14 +36098,14 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     viewMatch := ?_
     displayRouting := ?_
     quotientDisplay := ?_
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
         rw [views] at hget
-        obtain ⟨hb, dn, hdn, hnr⟩ := h.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := h.quotientCopyOwners.1 key cs hget
         exact ⟨names.symm ▸ hb, dn, hdn.mono grow, fun hr qk hq heq => hnr (root.symm.trans hr) qk hq heq⟩,
       fun hr disp actual qk hrt hne hden => by
         rw [views] at hrt
-        exact h.inactiveQuotCopiesNone.2 (root.symm.trans hr) disp actual qk hrt hne (hden.mono back)⟩
+        exact h.quotientCopyOwners.2 (root.symm.trans hr) disp actual qk hrt hne (hden.mono back)⟩
     eqCopyIsEqName := fun c disp cn hrt hdisp hc => by
       rw [views] at hrt
       exact h.eqCopyIsEqName c disp cn hrt (hdisp.mono back) (hc.mono back)
@@ -47228,10 +47245,8 @@ private theorem bootstrapDisplayReplay {image : flat.Image} {seen : Slice U64}
       · exact self ▸ hBound
       · exact (oldViews.displayRouting.1 h' d (bootstrapNontrivialRoute route self)).2.1
     · exact ⟨(first c d rd).1, .inr rd⟩
-  · intro c disp route den
-    have old := oldRoute c disp route
-    obtain ⟨_, _, _, nm, _, denOld, _⟩ := oldViews.displayRouting.1 c disp old
-    exact oldViews.eqCopyInstalled c disp old ((denOld.mono grow).functional den ▸ denOld)
+  · intro c disp route _
+    exact oldViews.copyOfInstalled c disp (oldRoute c disp route)
 
 private theorem bootstrapEqCandidates {image : flat.Image} {seen : Slice U64}
     {old out : parse.Input} {k : Model.KM} {g : RepGhost}
@@ -48671,7 +48686,7 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     viewMatch := ?_
     displayRouting := ⟨displays.1, ?_, ?_, displays.2.1⟩
     quotientDisplay := bootstrapQuotientDisplay rep oldKeys copies across grow back allDecls
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
         obtain ⟨actual, _, hco⟩ := copies.nonempty key cs hget
         obtain ⟨_, hb, _, dn, _, hdn, _⟩ := displays.1 actual key hco
@@ -48684,7 +48699,7 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
         subst h'; subst d'
         have hcoOld := bootstrapNontrivialRoute route0 neq
         have hrfOld : old.root = false := rep.rootEq.trans quiet.2.1
-        rcases rep.inactiveQuotCopiesNone.2 hrfOld key actual qk (.inr (.inr hcoOld)) neq ((hq ▸ hdn).mono back) with
+        rcases rep.quotientCopyOwners.2 hrfOld key actual qk (.inr (.inr hcoOld)) neq ((hq ▸ hdn).mono back) with
           hrow | ⟨_, hown⟩
         · exact .inl hrow
         · exact .inr (by simpa only [Model.KM.loadBootstrap, Model.KM.ownerOf] using hown),
@@ -48701,7 +48716,7 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
           have hcoOld := bootstrapNontrivialRoute route0 neq
           have hrfOld : old.root = false := rep.rootEq.trans quiet.2.1
           simpa only [Model.KM.loadBootstrap, Model.KM.ownerOf] using
-            rep.inactiveQuotCopiesNone.2 hrfOld disp actual qk (.inr (.inr hcoOld)) hne (hden.mono back)⟩
+            rep.quotientCopyOwners.2 hrfOld disp actual qk (.inr (.inr hcoOld)) hne (hden.mono back)⟩
     eqCopyIsEqName := fun c disp cn hrt hdisp hc => by
       rcases hrt with hco | hmi | hloc
       · obtain ⟨neq, r, here, rowName, display⟩ := copies.route c disp hco
@@ -48941,9 +48956,9 @@ private theorem bootstrapRootViews {s : parse.Input} {k : Model.KM} {rows : U32 
     rootEq := rfl
     ownersMatch := ?_
     quotientDisplay := ?_
-    inactiveQuotCopiesNone := ⟨
+    quotientCopyOwners := ⟨
       fun key cs hget => by
-        obtain ⟨hb, dn, hdn, _⟩ := views.inactiveQuotCopiesNone.1 key cs hget
+        obtain ⟨hb, dn, hdn, _⟩ := views.quotientCopyOwners.1 key cs hget
         exact ⟨hb, dn, hdn.mono forward, fun hr => by cases hr⟩,
       fun hr => by cases hr⟩
     eqCopyIsEqName := fun c disp cn hrt hdisp hc =>
