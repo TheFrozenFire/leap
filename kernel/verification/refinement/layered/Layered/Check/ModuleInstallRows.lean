@@ -884,7 +884,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
           | Ok owner =>
             obtain ⟨⟨masked, maskedViews, environment⟩, maskAt, call⟩ := bind_eq_ok call
             obtain ⟨selection, selectionAt, call⟩ := bind_eq_ok call
-            unfold core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1 at selectionAt
+            delta core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1 at selectionAt
             cases masked with
             | Err error =>
               dsimp only at selectionAt
@@ -897,7 +897,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
             | Ok _ =>
               obtain ⟨dispatch, dispatched, selectionAt⟩ := bind_eq_ok selectionAt
               obtain ⟨callback, routed, dispatched⟩ := bind_eq_ok dispatched
-              unfold parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at routed
+              delta parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once at routed
               obtain ⟨⟨selected, selectedViews⟩, routedAt, routed⟩ := bind_eq_ok routed
               have callbackEq : callback = (selected, before.t, environment, selectedViews) :=
                 (Result.ok_injective routed).symm
