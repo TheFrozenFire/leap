@@ -196,6 +196,190 @@ theorem importer_expr_loop_page_frame {todo : alloc.vec.Vec (U32 × Bool)} {i ou
       ArenaWF out.target.u.levels ∧ Leap.Host.Transfer.ImporterTargetFlat out :=
   importer_expr_loop_pages_kept i todo i root t out run ⟨rfl, scopeBasesRefl _, levels, flat⟩
 
+private theorem ImporterPagesKept.expr {initial i out : error.Importer} {root index : U32}
+    (pre : ImporterPagesKept initial i) (run : error.Importer.expr i root = .ok (index, out)) :
+    ImporterPagesKept initial out := by
+  unfold error.Importer.expr at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, loop, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  cases Result.ok_injective run
+  exact importer_expr_loop_pages_kept _ _ _ _ _ _ loop pre
+
+private theorem ImporterPagesKept.localDecl {initial i out : error.Importer}
+    {decl declOut : error.LocalDeclaration} (pre : ImporterPagesKept initial i)
+    (run : error.LocalDeclaration.import_exprs decl i = .ok (declOut, out)) :
+    ImporterPagesKept initial out := by
+  unfold error.LocalDeclaration.import_exprs at run
+  obtain ⟨⟨_, imp⟩, typeRun, run⟩ := bind_eq_ok run
+  obtain ⟨⟨imp', value⟩, valueRun, run⟩ := bind_eq_ok run
+  have post : ImporterPagesKept initial imp' := by
+    cases valueEq : decl.value <;> simp only [valueEq] at valueRun
+    · cases Result.ok_injective valueRun
+      exact pre.expr typeRun
+    · obtain ⟨⟨_, _⟩, imported, valueRun⟩ := bind_eq_ok valueRun
+      cases Result.ok_injective valueRun
+      exact (pre.expr typeRun).expr imported
+  cases binderEq : decl.binder <;> simp only [binderEq] at run
+  · cases Result.ok_injective run
+    exact post
+  · obtain ⟨⟨_, _⟩, imported, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    exact post.expr imported
+
+private theorem local_import_loops_pages_kept (initial : error.Importer) :
+  (∀ (iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration) (i : error.Importer)
+      (locals : alloc.vec.Vec error.LocalDeclaration)
+      (out : error.Importer × alloc.vec.Vec error.LocalDeclaration),
+      error.LocalContext.import_exprs_loop0 iter i locals = .ok out →
+        ImporterPagesKept initial i → ImporterPagesKept initial out.1) ∧
+  (∀ (iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration) (i : error.Importer)
+      (locals : alloc.vec.Vec error.LocalDeclaration)
+      (out : error.Importer × alloc.vec.Vec error.LocalDeclaration),
+      error.LocalContext.import_exprs_loop1 iter i locals = .ok out →
+        ImporterPagesKept initial i → ImporterPagesKept initial out.1) := by
+  constructor <;> first
+    | partial_induct error.LocalContext.import_exprs_loop0
+    | partial_induct error.LocalContext.import_exprs_loop1
+  all_goals
+    intro loop ih iter i locals out run pre
+    obtain ⟨⟨entry, iterNext⟩, _, run⟩ := bind_eq_ok run
+    cases entry with
+    | none =>
+      cases Result.ok_injective run
+      exact pre
+    | some decl =>
+      obtain ⟨⟨_, imp⟩, importDecl, run⟩ := bind_eq_ok run
+      obtain ⟨next, _, run⟩ := bind_eq_ok run
+      exact ih iterNext imp next out run (pre.localDecl importDecl)
+
+/-- Importing local declarations preserves the source and page-read premises. -/
+theorem local_import_loop0_page_frame {iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration}
+    {i : error.Importer} {locals : alloc.vec.Vec error.LocalDeclaration}
+    {out : error.Importer × alloc.vec.Vec error.LocalDeclaration}
+    (run : error.LocalContext.import_exprs_loop0 iter i locals = .ok out)
+    (levels : ArenaWF i.target.u.levels) (flat : Leap.Host.Transfer.ImporterTargetFlat i) :
+    out.1.source = i.source ∧ ScopePageBasesKept i.target.scope out.1.target.scope ∧
+      ArenaWF out.1.target.u.levels ∧ Leap.Host.Transfer.ImporterTargetFlat out.1 :=
+  (local_import_loops_pages_kept i).1 iter i locals out run ⟨rfl, scopeBasesRefl _, levels, flat⟩
+
+/-- Importing bound declarations preserves the source and page-read premises. -/
+theorem local_import_loop1_page_frame {iter : alloc.vec.into_iter.IntoIter error.LocalDeclaration}
+    {i : error.Importer} {bound : alloc.vec.Vec error.LocalDeclaration}
+    {out : error.Importer × alloc.vec.Vec error.LocalDeclaration}
+    (run : error.LocalContext.import_exprs_loop1 iter i bound = .ok out)
+    (levels : ArenaWF i.target.u.levels) (flat : Leap.Host.Transfer.ImporterTargetFlat i) :
+    out.1.source = i.source ∧ ScopePageBasesKept i.target.scope out.1.target.scope ∧
+      ArenaWF out.1.target.u.levels ∧ Leap.Host.Transfer.ImporterTargetFlat out.1 :=
+  (local_import_loops_pages_kept i).2 iter i bound out run ⟨rfl, scopeBasesRefl _, levels, flat⟩
+
+private theorem ImporterPagesKept.localContext {initial i out : error.Importer}
+    {ctx ctxOut : error.LocalContext} (pre : ImporterPagesKept initial i)
+    (run : error.LocalContext.import_exprs ctx i = .ok (ctxOut, out)) :
+    ImporterPagesKept initial out := by
+  unfold error.LocalContext.import_exprs at run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, locals, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, bound, run⟩ := bind_eq_ok run
+  cases Result.ok_injective run
+  have post := (local_import_loops_pages_kept initial).1 _ _ _ _ locals pre
+  exact (local_import_loops_pages_kept initial).2 _ _ _ _ bound post
+
+private theorem importExprStep {initial i out : error.Importer} {root index : U32}
+    (run : error.Importer.expr i root = .ok (index, out)) (pre : ImporterPagesKept initial i) :
+    ImporterPagesKept initial out :=
+  pre.expr run
+
+private theorem importContextStep {initial i out : error.Importer} {ctx ctxOut : error.LocalContext}
+    (run : error.LocalContext.import_exprs ctx i = .ok (ctxOut, out))
+    (pre : ImporterPagesKept initial i) : ImporterPagesKept initial out :=
+  pre.localContext run
+
+open Lean Elab Tactic Meta in
+/-- Reduce a returned importer frame to the source state of an observed import call. -/
+elab "importer_page_step" : tactic => withMainContext do
+  let original := (← getMainTarget).getAppArgs[0]!
+  for decl in ← getLCtx do
+    let some (_, lhs, _) := decl.type.eq? | continue
+    let rule ← match lhs.consumeMData.getAppFn.constName? with
+      | some ``error.Importer.expr => pure ``importExprStep
+      | some ``error.LocalContext.import_exprs => pure ``importContextStep
+      | _ => continue
+    let saved ← saveState
+    try
+      let proof ← mkAppOptM rule #[some original, none, none, none, none, some decl.toExpr]
+      let [prior] ← (← getMainGoal).apply proof | throwError "expected one importer frame"
+      replaceMainGoal [prior]
+      return
+    catch _ =>
+      saved.restore
+  throwError "no source run returning the importer"
+
+private theorem ImporterPagesKept.exception {initial i out : error.Importer}
+    {ke keOut : error.KernelException} (pre : ImporterPagesKept initial i)
+    (run : error.KernelException.import_exprs ke i = .ok (keOut, out)) :
+    ImporterPagesKept initial out := by
+  unfold error.KernelException.import_exprs at run
+  unwind run
+  all_goals first
+    | (obtain ⟨_, same⟩ := Prod.mk.inj (Result.ok_injective run)
+       subst out
+       repeat' (first | assumption | importer_page_step))
+    | simp at run
+
+private theorem diagnostic_import_loop_pages (initial : error.Importer) :
+    ∀ (decls : alloc.vec.Vec declaration.Signature) (i : error.Importer) (index : Usize)
+      (out : alloc.vec.Vec declaration.Signature × error.Importer),
+      error.ErrorDiagnostic.import_loop decls i index = .ok out →
+        ImporterPagesKept initial i → ImporterPagesKept initial out.2 := by
+  partial_induct error.ErrorDiagnostic.import_loop
+  intro loop ih decls i index out run pre
+  dsimp only at run
+  split at run
+  · obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨⟨_, imp⟩, imported, run⟩ := bind_eq_ok run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    exact ih _ imp _ out run (pre.expr imported)
+  · cases Result.ok_injective run
+    exact pre
+
+/-- Diagnostic import preserves the target's expression bases and universe page-read premises. -/
+theorem diagnostic_import_page_frame {self : error_ast.Error error.Diagnostic}
+    {t out : term.Terms} {diagnostic : error_ast.Error error.Diagnostic}
+    (run : error.ErrorDiagnostic.import self t = .ok (diagnostic, out))
+    (levels : ArenaWF t.u.levels)
+    (flat : ∀ fm, (alloc.sync.Arc.deref t.u.map.base).flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) :
+    ScopePageBasesKept t.scope out.scope ∧ ArenaWF out.u.levels ∧
+      (∀ fm, (alloc.sync.Arc.deref out.u.map.base).flat = some fm →
+        FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) := by
+  unfold error.ErrorDiagnostic.import at run
+  obtain ⟨⟨diag, _⟩, _, run⟩ := bind_eq_ok run
+  obtain ⟨_, _, _, stored, _⟩ := diag
+  cases stored with
+  | none =>
+    cases Result.ok_injective run
+    exact ⟨scopeBasesRefl _, levels, flat⟩
+  | some storage =>
+    obtain ⟨⟨old, _⟩, take, run⟩ := bind_eq_ok run
+    unfold core.mem.take at take
+    obtain ⟨_, _, take⟩ := bind_eq_ok take
+    cases Result.ok_injective take
+    obtain ⟨exprs, _, run⟩ := bind_eq_ok run
+    obtain ⟨table, _, run⟩ := bind_eq_ok run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨⟨_, imp⟩, exception, run⟩ := bind_eq_ok run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
+    obtain ⟨⟨_, _⟩, loop, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    let initial : error.Importer :=
+      { source := storage.terms, target := t, exprs := exprs, levels := table }
+    have pre : ImporterPagesKept initial initial := ⟨rfl, scopeBasesRefl _, levels, flat⟩
+    exact (diagnostic_import_loop_pages initial _ imp _ _ loop (pre.exception exception)).2
+
 private def DiagnosticImportOK (names : verified_arena.Arena (alloc.sync.Arc Str))
     (src base : term.Terms) (i : error.Importer) : Prop :=
   ImporterOK names src base i ∧ TermsBackingKept base i.target
