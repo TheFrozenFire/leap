@@ -75,7 +75,10 @@ theorem validate_reserved_row {t t' : term.Terms} {ev : env.Environment} {ctx : 
     (hw : ArenaWF ev.names) (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     ∀ text, arenaCell ev.names d.name.val = some text → text ∈ reservedTexts →
       d.unsafe_ = false ∧ d.«partial» = false := by
-  sorry
+  intro text hc ht
+  obtain ⟨p, hp⟩ := reserved_shape_reserved ht
+  refine validate_shape_safe (nm := text) ?_ hp hv
+  exact Layered.Terms.arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; exact hc)
 
 /-- `install` on an unsafe or partial constant (`parse.rs:1187-1250`) writes an admissible row: the
 declaration with its kind, closed type and value, validated, in the input's term store; the name tables
