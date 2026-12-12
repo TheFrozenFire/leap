@@ -774,6 +774,12 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
     FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
   localFlatNone : s.views.«local».flat = none
   copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
+  closureSupport :
+    ∀ idx₁ ord₁ ord₂ : U32,
+      lookupModU32 s.views.modules idx₁ = .ok (some ord₁) →
+      parse.views.ModuleViews.includes s.views ord₁ ord₂ = .ok true →
+      ∃ idx₂ : U32, lookupModU32 s.views.modules idx₂ = .ok (some ord₂) ∧
+        UInt32.ofNat idx₂.val ∈ Model.closureOfAt k (UInt32.ofNat idx₁.val)
 
 /-- Checkpoint mark invariant for module-layer inputs. Saves the checked environment and
 entry invariants along with the packed storage and the view cursors needed to restore an
@@ -892,6 +898,7 @@ structure RepMFailed (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat)
     (∀ d cs, lookupCopiesMap s.views.copies d = .ok (some cs) → ∀ h ∈ cs.val, h.val < arenaLen s.env.names)
   marks : RepMarksM s k g ctr
   caches : RepCachesFailed s
+  localFlatNone : s.views.«local».flat = none
 
 /-- `Eq`, or a copy of it (`parse/views.rs:28, 744-747`). -/
 def IsEqName (n : Model.Name) : Prop :=
@@ -1771,7 +1778,7 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
         U32.Insts.Leap_kernelStorageStableHash init.env.decls = .ok 0#usize from
         MapEmpty.len declsEmpty, viewsIdle.ownerLen]
     simp
-  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro idx
     refine ⟨none, ?_, ?_⟩
     · have hraw : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
@@ -1857,6 +1864,9 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
   · exact ⟨hd.namesOK, hd.closuresOK⟩
   · exact hd.localEmpty.1
   · exact ⟨hd.mintedEmpty.1, hd.copyOfEmpty.1⟩
+  · intro idx₁ _ _ h _
+    rw [hmod idx₁] at h
+    cases Result.ok_injective h
 
 /-! ### 5. Entry-point physical invariant of a fresh input -/
 
@@ -2622,6 +2632,7 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
     nativesByName := nativesByName_insert (s := s) (k := k) hstr copied wrote2 prior.nativesByName
     artifactsMatch := prior.artifactsMatch
     registryMatch := prior.registryMatch
+    closureSupport := prior.closureSupport
     ownersMatch := by
       obtain ⟨A, B⟩ := prior.ownersMatch
       refine ⟨?_, ?_⟩
@@ -5906,6 +5917,12 @@ structure RepViewsPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
     FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
   localFlatNone : s.views.«local».flat = none
   copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
+  closureSupport :
+    ∀ idx₁ ord₁ ord₂ : U32,
+      lookupModU32 s.views.modules idx₁ = .ok (some ord₁) →
+      parse.views.ModuleViews.includes s.views ord₁ ord₂ = .ok true →
+      ∃ idx₂ : U32, lookupModU32 s.views.modules idx₂ = .ok (some ord₂) ∧
+        UInt32.ofNat idx₂.val ∈ Model.closureOfAt k (UInt32.ofNat idx₁.val)
 
 /-- Model-level pre-publication state relation: `k` is the post-inner-commit state obtained from a
 valid (`KM.Inv`) pre-commit state `kPre` whose active view is `M` and whose top two marks are
@@ -11131,7 +11148,8 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
       writerDisplay := ?_
       viewsBases := ⟨by rw [sharedEq]; exact namesWF, by rw [sharedEq]; exact closuresWF⟩
       localFlatNone := by rw [sharedEq]; exact localEmpty.1
-      copyMapsUnpacked := ⟨by rw [sharedEq]; exact mintedEmpty.1, by rw [copyOfEq]; exact rep.copyMapsUnpacked.2⟩ }
+      copyMapsUnpacked := ⟨by rw [sharedEq]; exact mintedEmpty.1, by rw [copyOfEq]; exact rep.copyMapsUnpacked.2⟩
+      closureSupport := by simpa only [includes, modulesEq] using rep.closureSupport }
   · simpa only [parse.views.Input.native_module_name, nativeEq] using rep.nativesByIdx
   · simpa only [parse.views.Input.native_module_index, nativeIdxEq] using rep.nativesByName
   · simpa only [InstalledArtifactMatches, artifactEq, copyOfEq, nameEq] using rep.artifactsMatch
@@ -12953,6 +12971,7 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     viewsBases := by simpa only [views] using h.viewsBases
     localFlatNone := by simpa only [views] using h.localFlatNone
     copyMapsUnpacked := by simpa only [views] using h.copyMapsUnpacked
+    closureSupport := by rw [views]; exact h.closureSupport
   }
   · intro idx
     simpa only [parse.views.Input.native_module_name, views] using h.nativesByIdx idx
@@ -22537,6 +22556,11 @@ private structure BootstrapClosureInv (k : Model.KM) (views : parse.views.Module
     lookupModU32 views.modules other = .ok (some target) →
     (parse.views.ModuleViews.includes views cur target = .ok true ↔
       UInt32.ofNat other.val ∈ Model.closureReach k.artifacts ([UInt32.ofNat idx.val]))
+  support : ∀ idx cur target,
+    lookupModU32 views.modules idx = .ok (some cur) →
+    parse.views.ModuleViews.includes views cur target = .ok true →
+    ∃ other, lookupModU32 views.modules other = .ok (some target) ∧
+      UInt32.ofNat other.val ∈ Model.closureReach k.artifacts ([UInt32.ofNat idx.val])
 
 private theorem BootstrapClosureInv.of_registration {k : Model.KM} {before after : parse.views.ModuleViews}
     {keys : List U32} {idx ord : U32} {nm : Str} {imports : Slice U32} {art : Model.Installed}
@@ -22570,7 +22594,7 @@ private theorem BootstrapClosureInv.of_registration {k : Model.KM} {before after
     obtain ⟨key, present, rfl⟩ := List.mem_map.mp contains
     obtain ⟨p, _, hp⟩ := leftParent key present
     exact List.mem_map_of_mem (beforeRead hp.1)
-  refine ⟨afterOrder, afterOrd, ?_, ?_, ?_⟩
+  refine ⟨afterOrder, afterOrd, ?_, ?_, ?_, ?_⟩
   · intro j
     by_cases same : j = idx
     · subst j
@@ -22650,6 +22674,32 @@ private theorem BootstrapClosureInv.of_registration {k : Model.KM} {before after
       rw [lookup, ite_eq_right jNew] at gotJ
       rw [bootstrapClosureKept added prior.order (prior.ordinals.1 i oi gotI)]
       exact prior.includes _ _ _ _ gotI gotJ
+  · intro i oi target gotI hinc
+    have lifted : ∀ {q o : U32}, lookupModU32 before.modules q = .ok (some o) →
+        lookupModU32 after.modules q = .ok (some o) := by
+      intro q o hq
+      have hne : q ≠ idx := by
+        intro heq
+        rw [heq] at hq
+        change moduleMapGet before.modules idx = _ at hq
+        rw [added.indexFresh] at hq
+        cases Result.ok_injective hq
+      rwa [lookup, ite_eq_right hne]
+    by_cases iNew : i = idx
+    · subst i
+      cases Option.some.inj (Result.ok_injective (gotI.symm.trans atIdx))
+      rw [added.includes_iff prior.order.length] at hinc
+      rcases hinc with rfl | ⟨p, mp, hbits⟩
+      · exact ⟨idx, atIdx, Model.closureReach_self _ _ (List.mem_singleton_self _)⟩
+      · obtain ⟨q, hq, hp⟩ := rightParent p mp
+        obtain ⟨other, hother, hreach⟩ := prior.support q p.1 target hp.1 ((includes_iff_closureHas hp.2).mpr hbits)
+        refine ⟨other, lifted hother, ?_⟩
+        rw [bootstrapClosureSingleton inv oldArt]
+        exact .inr ⟨UInt32.ofNat q.val, by rw [← deps]; exact List.mem_map_of_mem hq, hreach⟩
+    · rw [lookup, ite_eq_right iNew] at gotI
+      rw [bootstrapClosureKept added prior.order (prior.ordinals.1 i oi gotI)] at hinc
+      obtain ⟨other, hother, hreach⟩ := prior.support i oi target gotI hinc
+      exact ⟨other, lifted hother, hreach⟩
 
 private theorem bootstrapAddedNameFresh {s out : parse.views.ModuleViews} {idx ord : U32}
     {nm : Str} {imports : Slice U32} (added : s.add_module idx nm imports = .ok (.Ok ord, out)) :
@@ -22890,12 +22940,16 @@ private theorem BootstrapClosureInv.transfer {k : Model.KM} {keys : List U32} {b
       parse.views.ModuleViews.includes before a b := by
     unfold parse.views.ModuleViews.includes
     rw [closure]
-  refine ⟨prior.order.of_closures_eq closure, prior.ordinals.congr (congrArg (·.len) closure) (by intro; change lookupModU32 after.modules _ = lookupModU32 before.modules _; rw [mods]), ?_, prior.closed, ?_⟩
+  refine ⟨prior.order.of_closures_eq closure, prior.ordinals.congr (congrArg (·.len) closure) (by intro; change lookupModU32 after.modules _ = lookupModU32 before.modules _; rw [mods]), ?_, prior.closed, ?_, ?_⟩
   · simpa only [mods] using prior.read
   · intro idx other cur target left right
     rw [mods] at left right
     rw [includes]
     exact prior.includes _ _ _ _ left right
+  · intro idx cur target left hinc
+    rw [mods] at left
+    rw [includes] at hinc
+    simpa only [mods] using prior.support idx cur target left hinc
 
 private theorem BootstrapNameSlots.transfer {k : Model.KM} {before after : parse.views.ModuleViews}
     (prior : BootstrapNameSlots k before) (mods : after.modules = before.modules)
@@ -23698,10 +23752,13 @@ private theorem bootstrapSeedRegistry {k : Model.KM} {s : parse.Input}
       cases Result.ok_injective call
     exact ⟨fun i o call => (no i o call).elim, fun {a b o} call _ => (no a o call).elim⟩
   have observed : BootstrapClosureInv k s.views (List.nil : List U32) := by
-    refine ⟨order, ordinals, fun idx => ⟨none, initModule idx, by simp⟩, ?_, ?_⟩
+    refine ⟨order, ordinals, fun idx => ⟨none, initModule idx, by simp⟩, ?_, ?_, ?_⟩
     · intro _ _ _ _ inEmpty
       cases inEmpty
     · intro idx _ _ _ found _
+      rw [initModule] at found
+      cases Result.ok_injective found
+    · intro idx _ _ found _
       rw [initModule] at found
       cases Result.ok_injective found
   have slots : BootstrapNameSlots k s.views := by
@@ -24837,6 +24894,10 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
       flatBaseOK_of_flat_none _ registry.closuresFlat registry.closures.order.length⟩
     localFlatNone := inactive.localFlat
     copyMapsUnpacked := ⟨inactive.mintedFlat, copies.routesFlat⟩
+    closureSupport := by
+      intro idx₁ ord₁ ord₂ h₁ hinc
+      simpa only [Model.closureOfAt, Model.KM.loadBootstrap] using
+        registry.closures.support idx₁ ord₁ ord₂ h₁ hinc
   }
   · intro idx
     change ∃ o, lookupArtifactMap out.views.artifacts idx = .ok o ∧
