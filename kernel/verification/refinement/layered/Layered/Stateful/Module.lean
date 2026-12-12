@@ -13941,8 +13941,8 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                         simp [Layered.Session.bv, List.getElem?_map, hb0]
                       rw [hbv] at hget0
                       have hne114 : (Layered.Session.sbv suf)[0]? ≠ some 114 := by
-                        cases qk <;> simp [Model.quotName] at hqn <;> cases hqn
-                        all_goals (rw [Layered.Session.sbv_ascii (by simp)]; decide)
+                        cases qk <;> simp only [Model.quotName, Lean.Name.str.injEq] at hqn <;>
+                          (obtain ⟨_, rfl⟩ := hqn; rw [Layered.Session.sbv_ascii (by simp)]; decide)
                       intro heq; rw [heq] at hget0; exact hne114 hget0
                     by_cases hltB : Slice.len bytes < 3#usize
                     · simp [hltB]
@@ -13977,8 +13977,9 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                   | direct hsn hloc hcurr =>
                     rcases hsn with ⟨_, hc⟩ | ⟨_, hc⟩
                     · rw [hcell] at hc; cases Option.some.inj hc
-                      have hneP : found ≠ pre0 := by
-                        intro heq; subst heq
+                      have hneP : _ ≠ pre0 := by
+                        intro heq
+                        rw [heq] at hcurr
                         rcases is_current_view_copy_true hcurr with ⟨d, hd⟩ | ⟨d, hd⟩
                         · obtain ⟨_, _, cn, dn, hcn, hdn', hpl⟩ := prior.displayRouting.2.2.1 pre0 d hd
                           have hce : cn = .anonymous := hcn.functional hpreDen
@@ -24365,12 +24366,10 @@ private theorem subsumes_false_left_of_nonAxiom_nonOpaque {t : term.Terms} {ev :
     cases b2 with
     | true => cases Result.ok_injective hcall
     | false =>
-      dsimp only at hcall
       obtain ⟨b3, -, hcall⟩ := bind_eq_ok hcall
       cases b3 with
       | false => cases Result.ok_injective hcall
       | true =>
-        dsimp only at hcall
         rw [subsumes_closure_false_of_ne_opaque hnoOp, bind_ok] at hcall
         dsimp only at hcall
         cases hk : da.kind with
@@ -24394,16 +24393,13 @@ private theorem subsumes_false_right_of_nonAxiom_nonOpaque {t : term.Terms} {ev 
     cases b2 with
     | true => cases Result.ok_injective hcall
     | false =>
-      dsimp only at hcall
       obtain ⟨b3, -, hcall⟩ := bind_eq_ok hcall
       cases b3 with
       | false => cases Result.ok_injective hcall
       | true =>
-        dsimp only at hcall
         obtain ⟨b4, -, hcall⟩ := bind_eq_ok hcall
         cases b4 with
         | true =>
-          dsimp only at hcall
           rw [subsumes_closure_false_of_ne_opaque hnoOp, bind_ok] at hcall
           dsimp only at hcall
           cases hk : db.kind with
@@ -24466,7 +24462,7 @@ private theorem selectLoopUniqueNonAxiomNonOpaque {mv : parse.views.ModuleViews}
       cases chosen with
       | none =>
         obtain ⟨ihKeep, ihFound⟩ := ih ranks (some c) i2 out ranks' hcall
-        refine ⟨fun h => by cases h, fun ⟨j, hge, hj⟩ => ?_⟩
+        refine ⟨fun h => (by cases h), fun ⟨j, hge, hj⟩ => ?_⟩
         rcases hmemTail j hge hj with ⟨_, rfl⟩ | htail
         · exact ⟨rfl, ihKeep rfl⟩
         · exact absurd (ihFound ⟨j, htail⟩).1 (by simp)
@@ -24476,12 +24472,10 @@ private theorem selectLoopUniqueNonAxiomNonOpaque {mv : parse.views.ModuleViews}
           cases b1 with
           | true => exact .inl rfl
           | false =>
-            dsimp only at hcall
             obtain ⟨b2, hb2, hcall⟩ := bind_eq_ok hcall
             cases b2 with
             | true => exact .inr hb2
             | false =>
-              dsimp only at hcall
               iterate 9 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
               have hres := (Prod.mk.inj (Result.ok_injective hcall)).1
               cases hres
@@ -24497,12 +24491,10 @@ private theorem selectLoopUniqueNonAxiomNonOpaque {mv : parse.views.ModuleViews}
             · exact subsumes_false_right_of_nonAxiom_nonOpaque hget hnoAx hnoOp hb2
           · cases b1 with
             | true =>
-              dsimp only at hcall
               obtain ⟨b2, -, hcall⟩ := bind_eq_ok hcall
               cases b2 with
               | false => exact absurd ((ih ranks (some c) i2 out ranks' hcall).2 ⟨j, htail⟩).1 (by simp)
               | true =>
-                dsimp only at hcall
                 obtain ⟨ranks1, -, hcall⟩ := bind_eq_ok hcall
                 obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
                 obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
@@ -24512,12 +24504,10 @@ private theorem selectLoopUniqueNonAxiomNonOpaque {mv : parse.views.ModuleViews}
                 · exact absurd ((ih ranks1 (some c) i2 out ranks' hcall).2 ⟨j, htail⟩).1 (by simp)
                 · exact absurd ((ih ranks1 (some prev) i2 out ranks' hcall).2 ⟨j, htail⟩).1 (by simp)
             | false =>
-              dsimp only at hcall
               obtain ⟨b2, -, hcall⟩ := bind_eq_ok hcall
               cases b2 with
               | true => exact absurd ((ih ranks (some prev) i2 out ranks' hcall).2 ⟨j, htail⟩).1 (by simp)
               | false =>
-                dsimp only at hcall
                 iterate 9 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
                 cases (Prod.mk.inj (Result.ok_injective hcall)).1
   next hnot =>
@@ -24580,7 +24570,9 @@ private theorem selectAllLoopPicksUnique {views : parse.views.ModuleViews} {term
       let i2 : Usize := Std.Usize.wrapping_add i 1#usize
       have hi2Val : i2.val = i.val + 1 := by
         have hltNat : i.val < views.repeated.len.val := hlt
-        have hmax : i.val + 1 ≤ Usize.max := by have := views.repeated.len.hBounds; omega
+        have hmax : i.val + 1 ≤ Usize.max := by
+          have : views.repeated.len.val ≤ Usize.max := by scalar_tac
+          omega
         exact Leap.Refinement.Models.usize_wrapping_add_val i 1#usize (by simpa using hmax)
       have hselDisp : display = disp → value = some key := by
         rintro rfl
@@ -33416,6 +33408,7 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
           exact absurd (List.find?_eq_none.mp hfind e0 he0) (by simp [hpred])
         | some e0 =>
           rw [hfind] at hown
+          simp only [Option.bind_some] at hown
           have he0Mem := List.mem_of_find?_eq_some hfind
           have hsome := hnoUnowned e0 he0Mem
           rw [hown] at hsome; cases hsome
@@ -47428,8 +47421,7 @@ private theorem bootstrapRootViews {s : parse.Input} {k : Model.KM} {rows : U32 
       obtain ⟨eM, heM, rfl⟩ := List.mem_map.mp he
       have hex : ∃ e0 ∈ k.entries, e0.rows.any (fun r0 => r0.name == fam) = true :=
         ⟨eM, heM, List.any_eq_true.mpr ⟨r, hrIn, beq_iff_eq.mpr hrName⟩⟩
-      have hownK : k.ownerOf fam = none := by
-        simpa [Model.KM.loadBootstrap, Model.KM.ownerOf] using hown
+      have hownK : k.ownerOf fam = none := hown
       unfold Model.KM.ownerOf at hownK
       cases hfind : k.entries.find? (fun e0 => e0.rows.any (fun r0 => r0.name == fam)) with
       | none =>
@@ -47437,6 +47429,7 @@ private theorem bootstrapRootViews {s : parse.Input} {k : Model.KM} {rows : U32 
         exact absurd (List.find?_eq_none.mp hfind e0 he0) (by simp [hpred])
       | some e0 =>
         rw [hfind] at hownK
+        simp only [Option.bind_some] at hownK
         have he0Mem := List.mem_of_find?_eq_some hfind
         have hsome := noUnowned e0 he0Mem
         rw [hownK] at hsome; cases hsome
