@@ -430,7 +430,6 @@ theorem check_typed_soundP
     (henE : EnvRows en.env g.rows ∧ EnvSnapshotOf en.env s.env ∧ FlushNameKeysOK en.env)
     (henCtx : en.context = job.context)
     (henKnown : en.known = job.context.known ∧ KnownOK en.env en.context en.known)
-    (hhint : HintIndexOK en.t.scope.hints en.t.scope en.env.names)
     (henEnvOK : EnvOK en.t en.env en.context g.rows)
     (henInv : Inv (staticWorld en.t en.env en.context en.known) G
       { depth := 0
