@@ -128,34 +128,40 @@ Every installation site of `Identity::Inductive` (`inductive.rs:1453, 3832, 3856
 /-- At the front of a returning generated block check, the package-store subrun supplies its
 recorder's postcondition and the holder at the exact store passed to the block checker. -/
 theorem check_block_recorded_holderP
+    (hs : StoreOK inp.t.u.levels inp.t.scope) (hl : LevelArenaWF inp.t.u.levels) (hi : InstOK inp.t)
+    (envOK : EnvOK inp.t inp.env inp.context rows) (cached : CachedContextOK inp)
+    (closed : DeclsClosed inp.t inp.env)
+    (package : HolderOK inp.t inp.env inp.package_verdicts.1 inp.package_verdicts.2)
+    (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.inductive.check_block inp inds ctors header recursors).eval _ q =
-      .ok ((result, out), rest)) :
+    (run : let body := Twin.Body.Kernel.inductive.check_block inp inds ctors header recursors
+      body.eval body.entry q = .ok ((result, out), rest)) :
     ∃ store recorded cursor,
-      (Twin.Body.Kernel.parse.Input.take_package_store inp).eval _ q = .ok ((store, recorded), cursor) ∧
+      (let body := Twin.Body.Kernel.parse.Input.take_package_store inp
+       body.eval body.entry q = .ok ((store, recorded), cursor)) ∧
       AllReplies (LegalReply pureClosures owner) cursor ∧
       recorded.env = inp.env ∧ recorded.context = inp.context ∧ recorded.generations = inp.generations ∧
       store.verdict_known = inp.context.known ∧
       NativeRecordPost inp.t recorded.t inp.env inp.context rows store.native ∧
       HolderOK recorded.t inp.env store.verdict_known store.native
 
-/-- `stage_store` preserves `StorePhysOK` and `HolderOK` across every intra-block checker stage,
-resetting values/verdicts whenever `context.known()` changes and merging `base_verdicts` when
-`known` matches. -/
+/-- `stage_store` preserves `StorePhysOK` and `HolderOK` across every intra-block checker stage.
+A generation change clears the cached values and keeps the native verdicts; a known-key mismatch
+then clears the native verdicts; when the key matches `base_verdicts`, its entries are merged. -/
 theorem stage_store_spec
-    {s : parse.Input} {st st' : nbe.Store} {ctx : synthetic.Context}
-    (hphys : StorePhysOK st s.t.scope.nodes s.env.names)
+    {s : parse.Input} {st st' stRem : nbe.Store} {ctx : synthetic.Context}
+    (hphys : StorePhysOK st s.t.scope s.env.names)
     (hhold : HolderOK s.t s.env st.verdict_known st.native)
     (hbase : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2)
-    (hrun : parse.Input.stage_store s st ctx = Result.ok (st', _)) :
-    StorePhysOK st' s.t.scope.nodes s.env.names ∧
+    (hcall : parse.Input.stage_store s st ctx = .ok (st', stRem)) :
+    StorePhysOK st' s.t.scope s.env.names ∧
     HolderOK s.t s.env st'.verdict_known st'.native ∧
     st'.verdict_known = ctx.known
 ```
 
-**Open: S0 on the generated run.** A positive native verdict is witnessed by a generated verifier run (`NativeMatch.run`, [host-native-refinement.md](host-native-refinement.md)), so a source equation for `take_package_store` cannot supply the `HolderOK` of `BlockFrontOut`. `block_stage_front` and its callers take the source equation and must take the generated `check_block` run from the real caller instead. Split that run once with `check_block_recorded_holderP`, so the rest of the block uses exactly the recorded store and the remaining cursor; the source equation is not kept beside it as an independent assumption. The remaining physical frame of the package store is a separate obligation.
+**Open: S0 on the generated run.** A positive native verdict is witnessed by a generated verifier run (`NativeMatch.run`, [host-native-refinement.md](host-native-refinement.md)), so a source equation for `take_package_store` cannot supply the `HolderOK` of `BlockFrontOut`. `block_stage_front` and its callers take the source equation and must take the generated `check_block` run from the real caller instead. Split that run once with `body_bind_ok`, keeping both sides: apply `take_package_store_frameP` to the first, as `check_block_recorded_holderP` does, and continue the block with the second, the `check_block_with_store` run at the recorded store and the remaining cursor. The source equation is not kept beside it as an independent assumption. The remaining physical frame of the package store is a separate obligation.
 
-*Proof sketch:* `take_package_store` (`parse.rs:2695-2706`) moves `s.package_verdicts` into `Store::with_verdicts` (which has empty value/env/memo tables, hence `StorePhysOK` trivially, and `HolderOK` from `RepCaches.packageHolder`), runs `stage_store` at `s.context()`, and runs `native::record` (`:2704`) over `visible_operations()`. Its postcondition is `NativeRecordPost` with the holder at the recorded store (`check_block_recorded_holderP`; the verifier steps are in [host-native-refinement.md](host-native-refinement.md)). Inside `check_block_with_store`, no `Checker` method writes `store.native` or `store.verdict_known` (confirmed by exhaustive grep across `kernel/src` at `fd7185ea7f`), so `HolderOK` is preserved monotonically under arena growth and environment extension across every stage, and reset to empty whenever `context.known()` changes (`nbe.rs:849-851`). At exit of `check_block` (`inductive.rs:771`), `return_package_verdicts` (`parse.rs:2708-2710`) stores `checks.into_verdicts()` into `s.package_verdicts`, directly re-establishing `RepCaches.packageHolder` on `Ok` (and needing no invariant on `Err`, since `package_verdicts` is absent from `RepFailed`).
+*Proof sketch:* `take_package_store` (`parse.rs:2702-2717`) moves `s.package_verdicts` into `Store::with_verdicts` (which has empty value/env/memo tables, hence `StorePhysOK` trivially, and `HolderOK` from `RepCaches.packageHolder`), runs `stage_store` at `s.context()`, and runs `native::record` (`:2711`) over `visible_operations()`. Its postcondition is `NativeRecordPost` with the holder at the recorded store (`check_block_recorded_holderP`; the verifier steps are in [host-native-refinement.md](host-native-refinement.md)). Inside `check_block_with_store`, no `Checker` method writes `store.native` or `store.verdict_known` (confirmed by exhaustive grep across `kernel/src` at `fd7185ea7f`), so `HolderOK` is preserved monotonically under arena growth and environment extension across every stage, and reset to empty whenever `context.known()` changes (`nbe.rs:849-851`). At exit of `check_block` (`inductive.rs:771`), `return_package_verdicts` (`parse.rs:2708-2710`) stores `checks.into_verdicts()` into `s.package_verdicts`, directly re-establishing `RepCaches.packageHolder` on `Ok` (and needing no invariant on `Err`, since `package_verdicts` is absent from `RepFailed`).
 
 *Consequence for `check_all_restored` and `check_computation_rules`:* Because `Checker` never writes native verdicts and `BlockEv` does not read their outputs (§2), both `check_all_restored` (`inductive.rs:3893`) and `check_computation_rules` (`:1978`) need **only** M2's pure physical `Engine`/`Checker` frame lemma (preserving `TermsPhysOK`, `TermNamesIn`, `ArenasExtend`, `StorePhysOK`, and leaving `env` and `store.native`/`verdict_known` unchanged) on both `Ok` and `Err`.
 
