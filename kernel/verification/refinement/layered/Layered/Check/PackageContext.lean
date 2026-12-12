@@ -527,7 +527,17 @@ theorem refresh_context_envOK {t : term.Terms} {rows : U32 → Option env.Decl} 
     {force : Bool} (h : parse.views.Input.refresh_context inp force = Result.ok out)
     (hE : EnvOK t inp.env inp.context rows) (hL : EnvOK t inp.env synthetic.Context.LIVE rows) :
     EnvOK t out.env out.context rows := by
-  sorry
+  obtain ⟨names, slots, ⟨-, rfl, -⟩ | ⟨gen, ctx, hc, rfl⟩⟩ := refresh_context_capture h
+  · exact hE
+  · have cache := (fresh_cached slots hc).2
+    refine { hE with reservedNamed := ?_ }
+    intro text n member resolves
+    obtain ⟨i, pos⟩ := reserved_spelling member
+    obtain ⟨o, -, spelled⟩ := slots i text pos
+    have same := Result.ok_injective ((cache.2.2.2 text (reserved_spelling member) o spelled).symm.trans resolves)
+    have read := (spelling_positive hL.table (same ▸ spelled)).1
+    apply hL.reservedNamed text n member
+    rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), read, Std.bind_ok]
 
 /-- One accepted `Input::insert_decl` of an admissible row keeps the environment invariant at the input's own
 context, given it at that context and at `LIVE`. Route: `insert_decl_env h` for the `Environment.insert`; without a
@@ -537,7 +547,25 @@ theorem insert_decl_envOK_context {t : term.Terms} {rows : U32 → Option env.De
     {d : env.Decl} (h : parse.Input.insert_decl inp d = Result.ok (.Ok (), out)) (hrow : RowOK t inp.env d)
     (hE : EnvOK t inp.env inp.context rows) (hL : EnvOK t inp.env synthetic.Context.LIVE rows) :
     EnvOK t out.env out.context (Function.update rows d.name (some d)) := by
-  sorry
+  have henv := insert_decl_env h
+  unfold parse.Input.insert_decl at h
+  simp only [lift, bind_ok] at h
+  unfold parse.Input.insert_decl_arc at h
+  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
+  obtain ⟨⟨r, e⟩, -, h⟩ := bind_eq_ok h
+  cases r with
+  | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok u =>
+    obtain ⟨b, -, h⟩ := bind_eq_ok h
+    cases b
+    · cases (Prod.mk.inj (Result.ok_injective h)).2
+      exact hE.insert henv hrow
+    · simp only [↓reduceIte] at h
+      obtain ⟨self1, hr, h⟩ := bind_eq_ok h
+      cases (Prod.mk.inj (Result.ok_injective h)).2
+      have he : out.env = e := by rw [(refresh_context_progress hr).1]
+      rw [he] at henv
+      exact refresh_context_envOK hr (hE.insert henv hrow) (hL.insert henv hrow)
 
 /-- At the input's context, positive reserved slots have the same names as in the live environment. -/
 theorem input_context_envOK {inp : parse.Input} {ctx : synthetic.Context} {t : term.Terms} {rows}
