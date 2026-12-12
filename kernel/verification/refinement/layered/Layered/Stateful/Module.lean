@@ -63,9 +63,9 @@ in `Kernel.Funs`:
      `view_generation`, valid on both `RepM` and `RepMFailed`).
    - **3b (Lifted session calls):** `declare_repM_body_sim` / `declare_repM_sim` (over
      `QuotEqNameM6`, covering both normal `transaction_result` refusal and import-root early
-     refusal), `flush_repM_sim`, `whnf_under_repM_sim`, `infer_under_repM_sim`,
-     `is_def_eq_under_repM_sim`, `checkpoint_repM_sim` (draw-explicit),
-     `commit_checkpoint_repM_sim`, `rollback_repM_sim`.
+     refusal), `checkpoint_repM_sim` (draw-explicit), `commit_checkpoint_repM_sim`,
+     `rollback_repM_sim`. The flush and query simulations are in
+     `Layered.Stateful.ModuleFlush`.
    - **A (Artifacts — W + signed R leaves):** draw-explicit `openModuleArtifactDraw` /
      `beginModuleArtifactDraw` / `importHashedArtifactDraw` / `importModuleArtifactDraw` and
      their five source pins, `begin_module_artifact_sim`, `rollback_module_artifact_sim`, W1–W6
@@ -368,15 +368,6 @@ def OwnerMapOK (om : storage.packed.OwnerMap) : Prop :=
     (∃ o, storage.packed.OwnerMap.owner om n = .ok o) ∧
     (∃ d, storage.packed.OwnerMap.declaration_row om n = .ok d)
 
-/-- Packed `TermHints` well-formedness (`hint_index.rs`): when `packed = some hi`, its node and
-name bounds fit inside `sc` and `names`, and its backing image has all 20 format-v10 sections. -/
-def HintIndexOK (h : scope_backend.TermHints) (sc : scope_backend.Storage)
-    (names : verified_arena.Arena (alloc.sync.Arc Str)) : Prop :=
-  ∀ hi, h.packed = some hi →
-    hi.nodes.val ≤ termLen sc ∧
-    hi.names.val ≤ arenaLen names ∧
-    hi.image.sections.val.length = 20
-
 /-- Flat-aware name-table invariant of `RepPacked`: carries the shared two-way
 `Layered.Check.NameKeysOK` invariant (`Check/NameTables.lean` — already flat-aware through
 `ArenaWF`, giving `name_intern ↔ name_keys` in both directions, `name_keys ↔ keyDisplay/names`
@@ -451,32 +442,6 @@ theorem PackedTermsPhysOK.termsOK {t : term.Terms} (h : PackedTermsPhysOK t) :
   obtain ⟨raw, hraw⟩ := h.phys.store.terms.decodes e (by simpa [e] using hi)
   obtain ⟨node, hnode⟩ := Layered.Terms.rawTermDenotes_cell hraw
   exact Option.isSome_iff_exists.mpr ⟨node, by simpa [e] using hnode⟩
-
-/-- Single-base-image coherence (`snapshot/encode.rs:40-59`, `storage.rs:106-127`): every
-image-backed page cache and packed hint index in `s` comes from the unique backing `flat.Image`
-`baseImg` (so `baseImg = none` allows both unsealed in-memory bases and sealed chunked bases with
-`pages = none` produced by `freeze`/`thaw`, and `shared_base_image` never copies from a mismatched
-image regardless of `Arc::ptr_eq`). -/
-def SingleBaseImage (s : parse.Input) (baseImg : Option (alloc.sync.Arc flat.Image)) : Prop :=
-  let baseMatches {T : Type} (b : storage.Base T) : Prop :=
-    ∀ fl, b.flat = some fl → ∀ pg, fl.pages = some pg → baseImg = some pg.cache.image
-  let mapMatches {K V : Type} (m : storage.Map K V) : Prop :=
-    ∀ fa, m.flat = some fa → baseMatches fa.entries
-  baseMatches s.t.scope.packed.base ∧
-  baseMatches s.t.scope.extra.base ∧
-  baseMatches s.t.scope.level_args.base ∧
-  baseMatches s.t.scope.wide_masks.base ∧
-  baseMatches s.t.scope.nats.base ∧
-  baseMatches s.t.scope.strs.base ∧
-  baseMatches s.t.scope.free_bounds.base ∧
-  baseMatches s.t.u.levels.base ∧
-  baseMatches s.env.names.base ∧
-  baseMatches s.env.name_keys.base ∧
-  mapMatches s.t.u.map.base ∧
-  mapMatches s.env.name_map ∧
-  mapMatches s.env.name_intern ∧
-  mapMatches s.env.decls ∧
-  ∀ hi, s.t.scope.hints.packed = some hi → baseImg = some hi.image
 
 /-- The arenas of a packed input have representable lengths: a loaded image's counts fit, and every
 push checks its room. -/
@@ -5111,92 +5076,6 @@ theorem declare_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr)) :=
   declare_repM_body_sim hrep hinv hquot deviceReply_arcReplyOK
     (by rw [declare_eq_deviceReply]; exact hcall)
-
-/-- Lifted `parse.Input.flush` simulation under `RepM` over `BodyRun` and `SimpleReplies`: steps
-`KM.Step.flush` / `flushRefused`, preserving `RepViews` and `RepMarksM`. -/
-theorem flush_repM_sim {blake3 : List UInt8 → Model.Digest}
-    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.flush s) used rest (r, s')) :
-    ∃ k' g',
-      Model.KM.Step blake3 k (.session .flush) (match r with | .Ok _ => .ok | .Err _ => .err) k' ∧
-      ArenasExtend s s' ∧
-      (r = .Ok () → k' = k.flushed ∧ ArenasExtend s' s ∧
-        s'.jobs.val = [] ∧ RepM s' k' g' ctr) ∧
-      (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr) := by
-  sorry
-
-/-- Lifted `whnf_under` simulation under `RepM` over `BodyRun` and `SimpleReplies`. -/
-theorem whnf_under_repM_sim {blake3 : List UInt8 → Model.Digest}
-    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under s params e n) used rest (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ res, r = .Ok res →
-        ∃ ps tm resTm,
-          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
-          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
-          Model.KM.Step blake3 k (.session (.query (.whnf ps tm n.val))) (.answer (.term resTm)) k' ∧
-          RepM s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ q, Model.KM.Step blake3 k (.session (.query q)) .err k') ∧
-        (k'.failed = false → RepM s' k' g' ctr) ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr)) := by
-  sorry
-
-/-- Lifted `infer_under` simulation under `RepM` over `BodyRun` and `SimpleReplies`. -/
-theorem infer_under_repM_sim {blake3 : List UInt8 → Model.Digest}
-    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under s params e n) used rest (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ res, r = .Ok res →
-        ∃ ps tm resTm,
-          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
-          DenotesTerm s' e tm ∧ DenotesTerm s' res resTm ∧
-          Model.KM.Step blake3 k (.session (.query (.infer ps tm n.val))) (.answer (.term resTm)) k' ∧
-          RepM s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ q, Model.KM.Step blake3 k (.session (.query q)) .err k') ∧
-        (k'.failed = false → RepM s' k' g' ctr) ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr)) := by
-  sorry
-
-/-- Lifted `is_def_eq_under` simulation under `RepM` over `BodyRun` and `SimpleReplies`. -/
-theorem is_def_eq_under_repM_sim {blake3 : List UInt8 → Model.Digest}
-    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
-    {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under s params a b n) used rest (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (∀ eq, r = .Ok eq →
-        ∃ ps ta tb,
-          List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
-          DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧
-          Model.KM.Step blake3 k (.session (.query (.defEq ps ta tb n.val))) (.answer (.flag eq)) k' ∧
-          RepM s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ q, Model.KM.Step blake3 k (.session (.query q)) .err k') ∧
-        (k'.failed = false → RepM s' k' g' ctr) ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr)) := by
-  sorry
 
 /-- Lifted `checkpoint` simulation under `RepM` over `BodyRun` and `SimpleReplies`: flushes,
 draws a fresh checkpoint owner, pushes a session mark recording `k.view` and `k.masked`
@@ -11763,7 +11642,7 @@ private theorem levelMapInsertPreserves {m m' : FrozenLevelMap} {u : level_ast.U
   · exact prior.total key good
 
 /-- A level-map overlay can change without altering the map's backing contract. -/
-private theorem levelMapOfSameFlat {m m' : storage.Map level_ast.Univ U32}
+theorem levelMapOfSameFlat {m m' : storage.Map level_ast.Univ U32}
     (prior : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m false (fun _ => True))
     (flat : m'.flat = m.flat) :
     FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m' false (fun _ => True) := by
