@@ -256,6 +256,7 @@ import Layered.Stateful.EqualSound
 import Layered.Stateful.RecursorDependencyWalk
 import Layered.Stateful.BlockFootprint
 import Layered.Stateful.SaveDeclsBorrow
+import Layered.Stateful.WorkerSubstituteP
 import Layered.Nbe.Physical.Knot
 /-!
 # Layered Verification Root Target
