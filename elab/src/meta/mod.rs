@@ -4807,3 +4807,58 @@ mod depth_scope_tests {
         assert!(m.native_mctx_scopes.is_empty());
     }
 }
+
+
+#[cfg(test)]
+mod fvars_in_context_incremental_tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::expr::BI;
+
+    #[test]
+    fn incremental_fvars_in_context_handles_new_and_older_root_aliases() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let ty = m.st.sort(m.st.lv.zero());
+        let a_n = m.n("a");
+        let b_n = m.n("b");
+        let c_n = m.n("c");
+        let x1 = m.push_local(a_n, ty, None, BI::Default, false);
+        let id1 = m.fvar_id(x1);
+        let ctx1 = m.lctx;
+        let x2 = m.push_local(b_n, ty, None, BI::Default, false);
+        let id2 = m.fvar_id(x2);
+        let ctx2 = m.lctx;
+        let x3 = m.push_local(c_n, ty, None, BI::Default, false);
+        let id3 = m.fvar_id(x3);
+        let ctx3 = m.lctx;
+
+        // Alias id3 (newer than ctx1 & ctx2): ctx1/ctx2 max_root < id3!
+        let m_saved = m.lctx;
+        m.lctx = ctx2;
+        let x3_alt = m.push_local_alias(ctx3, id3, ty, None, false);
+        let ctx3_alt = m.lctx;
+        let term = m.st.apps(x1, &[x2, x3]);
+        assert_eq!(m.fvars_in_context(ctx3_alt, term), m.st.apps(x1, &[x2, x3_alt]));
+        // ctx1 and ctx2 cached before/after:
+        assert_eq!(m.fvars_in_context(ctx2, m.st.app(x1, x2)), m.st.app(x1, x2));
+        assert_eq!(m.fvars_in_context(ctx1, x1), x1);
+
+        // Now alias id1 (OLDER than ctx2 & ctx3_alt!): must invalidate ctx2/ctx3_alt cleanly!
+        m.lctx = Ctx(0);
+        let x1_alt = m.push_local_alias(ctx1, id1, ty, None, false);
+        let ctx1_alt = m.lctx;
+        let term2 = m.st.app(x1_alt, x3_alt);
+        // Reading term2 in ctx3 must map x1_alt -> x1 and x3_alt -> x3!
+        assert_eq!(m.fvars_in_context(ctx3, term2), m.st.app(x1, x3));
+        // Reading x1 in ctx1_alt must map x1 -> x1_alt!
+        assert_eq!(m.fvars_in_context(ctx1_alt, x1), x1_alt);
+
+        // Repeated alias of already-aliased id1 must still remap correctly:
+        m.lctx = Ctx(0);
+        let x1_alt2 = m.push_local_alias(ctx1, id1, ty, None, false);
+        let ctx1_alt2 = m.lctx;
+        assert_eq!(m.fvars_in_context(ctx1_alt2, x1_alt), x1_alt2);
+        assert_eq!(m.fvars_in_context(ctx3, x1_alt2), x1);
+        m.lctx = m_saved;
+    }
+}
