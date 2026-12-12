@@ -23,7 +23,7 @@ import tempfile
 
 from transfer_inventory import (
     HERE, TRANSFER_SITES, equation_index, identify_instances, read_inventory,
-    source_name, transitive_sites,
+    source_name, transfer_candidates, transitive_sites,
 )
 
 
