@@ -129,6 +129,8 @@ private def solveFlatBaseAssumption : TacticM Bool := withMainContext do
     state.restore
   return false
 
+mutual
+
 /-- Follow the returning branch and unfold its result until the original base
 premise applies to the returned projection. -/
 private partial def baseFromRun (run : Ident) (fuel : Nat) : TacticM Unit := withMainContext do
@@ -163,7 +165,7 @@ private partial def baseFromRun (run : Ident) (fuel : Nat) : TacticM Unit := wit
     evalTactic (← `(tactic| unwind returned; all_goals cases Result.ok_injective returned))
     for goal in ← getGoals do
       setGoals [goal]
-      unless ← solveFlatBaseAssumption do throwError "returned base is changed"
+      solveInputBase (fuel - 1)
     return
   if head == ``dite || head == ``ite then
     let condition ← Term.exprToSyntax code.getAppArgs[1]!
@@ -204,8 +206,11 @@ private partial def baseFromRun (run : Ident) (fuel : Nat) : TacticM Unit := wit
     setGoals [goal]
     baseFromRun run (fuel - 1)
 
-elab "transfer_input_base" : tactic => withMainContext do
+/-- Find a preceding run that returned the projected value. After opening a constructor,
+its field can be the result of an earlier bind, so follow that run as well. -/
+private partial def solveInputBase (fuel : Nat) : TacticM Unit := withMainContext do
   if ← solveFlatBaseAssumption then return
+  if fuel == 0 then throwError "returned projection recursion limit"
   for decl in ← getLCtx do
     if decl.userName.eraseMacroScopes != `captureEq then continue
     let eq := ← Term.exprToSyntax decl.toExpr
@@ -226,8 +231,12 @@ elab "transfer_input_base" : tactic => withMainContext do
       | .fvar fid => target.containsFVar fid
       | _ => false
     if relevant.isNone then continue
-    if ← attempt (baseFromRun (mkIdent decl.userName) 22) then return
+    if ← attempt (baseFromRun (mkIdent decl.userName) fuel) then return
   throwError "expected the input flat-base premise for {target}"
+
+end
+
+elab "transfer_input_base" : tactic => solveInputBase 22
 
 private partial def solveInvariant : TacticM Unit := withMainContext do
   let goal ← whnfR (← getMainTarget)
@@ -262,7 +271,7 @@ private def reuseAgreement (body : Name) : TacticM Bool := do
   return false
 
 /-- Expose the returned capture of a call once its prefix agreement has been proved. -/
-private def exposeCaptureEq (firstCode firstAgreement : Expr) : TacticM Unit := withMainContext do
+private def exposeCaptureEq (firstRun : Ident) (firstCode firstAgreement : Expr) : TacticM Unit := withMainContext do
   let firstCode := firstCode.consumeMData.headBeta
   unless firstCode.isAppOf ``MBody.ofBody do return
   let body := firstCode.appArg!.consumeMData.headBeta
@@ -275,7 +284,7 @@ private def exposeCaptureEq (firstCode firstAgreement : Expr) : TacticM Unit := 
   unless source.getRoot == `Kernel do return
   let frameName := (`Leap.Host.Transfer ++ source.replacePrefix `Kernel .anonymous).appendAfter "_capture_eq"
   unless (← getEnv).contains frameName do return
-  let run ← namedLocal `firstRun
+  let run := (← getLocalDeclFromUserName firstRun.getId).toExpr
   let legal ← namedLocal `firstLegal
   let sourceRun ← mkAppM ``PrefixAgreement.msource_eq #[recovery, firstAgreement, run, legal]
   let frame ← mkAppM frameName #[sourceRun]
@@ -315,16 +324,17 @@ private partial def solveAgreement (fuel : Nat) : TacticM Unit := withMainContex
     setGoals [first]
     action
     setGoals [next]
-    evalTactic (← `(tactic| intro value cursor rest firstRun))
+    let firstRun := mkIdent (← mkFreshUserName `firstRun)
+    evalTactic (← `(tactic| intro value cursor rest $firstRun:ident))
     if localBody then
       evalTactic (← `(tactic| intro firstLegal))
-      exposeCaptureEq code.getAppArgs[6]! (← instantiateMVars (.mvar first))
-      evalTactic (← `(tactic| try (have hval := (MBody.evalWith_lift_ok firstRun).1
+      exposeCaptureEq firstRun code.getAppArgs[6]! (← instantiateMVars (.mvar first))
+      evalTactic (← `(tactic| try (have hval := (MBody.evalWith_lift_ok $firstRun:ident).1
                                    simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
                                      Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
                                    cases Result.ok_injective hval)))
     else
-      evalTactic (← `(tactic| try (have hval := (body_lift_ok firstRun).1
+      evalTactic (← `(tactic| try (have hval := (body_lift_ok $firstRun:ident).1
                                    simp only [lift, Kernel.term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
                                      Kernel.nbe.Engine.view, Kernel.env.Environment.impl.decls] at hval
                                    cases Result.ok_injective hval)))
