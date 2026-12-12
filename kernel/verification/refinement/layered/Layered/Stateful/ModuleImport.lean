@@ -10987,6 +10987,40 @@ private theorem replayMutualRollback {s s' : parse.Input} {k : Model.KM} {g : Re
       (replayRowsKept packed phys keep) written⟩
 
 
+/-- A refused mutual definition can leave an installed prefix. Its rows remain available to rollback. -/
+theorem mutual_definitions_refused_repM {s s' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {defs : alloc.vec.Vec (env.Decl × U32)} {err : error_ast.Error error.Diagnostic}
+    (rep : RepM s k g ctr)
+    (wellFormed : ∀ pair ∈ defs.val, PackedDeclOK s pair.1)
+    (definitions : ∀ pair ∈ defs.val, ∃ hints, pair.1.kind = .Definition pair.2 hints)
+    (call : s.mutual_definitions defs = .ok (.Err err, s')) :
+    ∃ g', ArenasExtend s s' ∧ RepMFailed { s' with transaction_failed := true }
+      { k with failed := true } g' ctr := by
+  have checked := recheckRowsPacked rep.packed wellFormed definitions call
+  obtain ⟨rows, packed, keep, _, _⟩ := checked.packed
+  obtain ⟨marks, _, written, views, recording, verdicts⟩ :=
+    replayRecheckMarks rep.marks rep.packed.keys.keys.tables rep.caches.constant.2 definitions call
+  have caches := replayCaches_kept ⟨rep.caches.baseHolder, rep.caches.constant⟩ checked.grows verdicts recording
+    (replayRowsKept rep.packed packed keep) written
+  refine ⟨{ g with rows }, checked.grows,
+    ⟨⟨rfl, rfl⟩, packed.store_congr rfl rfl rfl rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩, ?_⟩⟩
+  · intro r hr
+    obtain ⟨key, row, found, denoted⟩ := rep.views.effectiveForward r hr
+    exact ⟨key, row, keep key row found,
+      denoted.mono (show ArenasExtend s { s' with transaction_failed := true } from checked.grows)⟩
+  · simpa only [views, checked.names] using
+      (show (∀ n h, lookupModU32 s.views.local n = .ok (some h) → h.val < arenaLen s.env.names) ∧
+        (∀ d cs, lookupCopiesMap s.views.copies d = .ok (some cs) →
+          ∀ h ∈ cs.val, h.val < arenaLen s.env.names) from
+        ⟨fun n h read => (rep.views.displayRouting.2.1 n h read).1,
+          fun d cs read h mem => (rep.views.displayRouting.2.2.2 d cs read h mem).1⟩)
+  · refine { marks with model := { marks.model with }, markViews := ?_ }
+    intro i m mk hi hm
+    obtain ⟨active, saved⟩ := marks.markViews i m mk hi hm
+    exact ⟨active, { saved with }⟩
+  · simpa only [views] using rep.views.localFlatNone
+
 private theorem finishBlockRollback {br : parse.artifact.decls.BlockReader}
     {input output : parse.Input} {before : U32 → Option env.Decl} {grp : parse.artifact.decls.Group}
     {reader tail : parse.artifact.wire.Reader} {size start : Usize}

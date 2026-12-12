@@ -66,10 +66,9 @@ in `Kernel.Funs`:
      `register_installed_sim`, `register_artifact_declaration_sim`, and the six view/naming
      operations (`visible_constant`, `declaration_name`, `declared`, `display_name`, `repeated`,
      `view_generation`, valid on both `RepM` and `RepMFailed`).
-   - **3b (Lifted session calls):** `declare_repM_body_sim` / `declare_repM_sim` (over
-     `QuotEqNameM6`, covering both normal `transaction_result` refusal and import-root early
-     refusal), `checkpoint_repM_sim` (draw-explicit), `commit_checkpoint_repM_sim`,
-     `rollback_repM_sim`. The flush and query simulations are in
+   - **3b (Lifted session calls):** `checkpoint_repM_sim` (draw-explicit),
+     `commit_checkpoint_repM_sim`, and `rollback_repM_sim`. The declaration simulations are in
+     `Layered.Stateful.ModuleDeclare`. The flush and query simulations are in
      `Layered.Stateful.ModuleFlush`.
    - **A (Artifacts — W + signed R leaves):** draw-explicit `openModuleArtifactDraw` /
      `beginModuleArtifactDraw` / `importHashedArtifactDraw` / `importModuleArtifactDraw` and
@@ -14356,15 +14355,15 @@ theorem checkpoint_eq_checkpointWithDraw
   exact rfl
 
 open Aeneas.Std.Result in
-private abbrev DeclareVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
+abbrev DeclareVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
 
 open Aeneas.Std.Result in
-private def declareSucceeded : DeclareVerdict → Bool
+def declareSucceeded : DeclareVerdict → Bool
   | .Ok _ => true
   | .Err _ => false
 
 open Aeneas.Std.Result Leap.Refinement.Fixpoint in
-private theorem declareReplyStages {reply : env.Environment → DeclMapReply}
+theorem declareReplyStages {reply : env.Environment → DeclMapReply}
     {s out : parse.Input} {raw : declaration.Declaration} {r : DeclareVerdict}
     (call : declareReply reply s raw = .ok (r, out)) :
     (∃ err, r = .Err err ∧ out = s) ∨
@@ -14598,7 +14597,7 @@ private theorem poisonRepM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr 
     obtain ⟨someView, view⟩ := marks.markViews i m mk hi hm
     exact ⟨someView, { view with }⟩
 
-private theorem unchangedDeclareRefusal {blake3 : List UInt8 → Model.Digest}
+theorem unchangedDeclareRefusal {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (rep : RepM s k g ctr)
     (refused : s' = s ∨ s' = { s with transaction_failed := true }) :
@@ -14617,7 +14616,7 @@ private theorem unchangedDeclareRefusal {blake3 : List UInt8 → Model.Digest}
       fun impossible => Bool.noConfusion impossible, fun _ => ⟨rfl, poisonRepM rep s.string_package⟩⟩
 
 open Aeneas.Std.Result Leap.Refinement.Fixpoint in
-private theorem declareReplyDispatch {reply : env.Environment → DeclMapReply}
+theorem declareReplyDispatch {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {raw : declaration.Declaration} {r : DeclareVerdict}
     (call : declareReply reply s raw = .ok (r, s')) :
     (∃ err, r = .Err err ∧ (s' = s ∨ s' = { s with transaction_failed := true })) ∨
@@ -14749,11 +14748,11 @@ private theorem flagged_install_refusal {s out : parse.Input} {raw : env.Decl} {
          | (apply validate; assumption)
          | exact ⟨rfl, rfl⟩)
 
-private def FlaggedSingle : declaration.Declaration → Prop
+def FlaggedSingle : declaration.Declaration → Prop
   | .Axiom _ true | .Definition _ _ _ .Unsafe | .Definition _ _ _ .Partial | .Opaque _ _ true => True
   | _ => False
 
-private theorem flagged_declaration_inner_refusal {reply : env.Environment → DeclMapReply}
+theorem flagged_declaration_inner_refusal {reply : env.Environment → DeclMapReply}
     {s out : parse.Input} {raw : declaration.Declaration} {err : error_ast.Error error.Diagnostic}
     (arenas : DenotationArenasOK s) (flagged : FlaggedSingle raw)
     (fresh : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false))
@@ -14797,7 +14796,7 @@ private theorem flagged_declaration_inner_refusal {reply : env.Environment → D
       | exact lowerRefusal (.inl rfl) call
       | exact lowerRefusal (.inr rfl) call
 
-private theorem declare_reply_refusal_of_spOnly {blake3 : List UInt8 → Model.Digest}
+theorem declare_reply_refusal_of_spOnly {blake3 : List UInt8 → Model.Digest}
     {reply : env.Environment → DeclMapReply} {s out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
     {err : error_ast.Error error.Diagnostic}
@@ -14843,7 +14842,7 @@ private theorem safe_mutual_declaration_inner_refusal
     cases Result.ok_injective call
     exact ⟨rfl, fun no => by cases no⟩
 
-private theorem safe_mutual_declaration_reply_refusal
+theorem safe_mutual_declaration_reply_refusal
     {reply : env.Environment → DeclMapReply} {s out : parse.Input}
     {defs : alloc.vec.Vec declaration.MutualDefinition} {r : DeclareVerdict}
     (fresh : declaration.identical.Input.identical_redeclaration s (.MutualDefinitions defs .Safe) =
@@ -18651,7 +18650,7 @@ private theorem register_checked_single {s checked inserted before out : parse.I
       envOut.symm ▸ partialShape, by rw [termsOut, envOut]; exact live, views, marksOut, cachesOut,
       registration_keeps_jobs jobs envOut termsOut jobsOut growth newer ctx, identity.of_arenasExtend growth⟩⟩
 
-private theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
+theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
     {reply : env.Environment → DeclMapReply} {s out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
@@ -18827,87 +18826,6 @@ private theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model
     exact ⟨k', g', d, denotes, step, growth, newQuot, eqRoute, post⟩
 
 end
-
-/-- Lifted body-level `declareReply` simulation under `RepM`:
-- on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
-  `Model.DeclareViewOK` against `k.view` and recording `owner := k.view.map (·.module)` in
-  `views.owners` and `views.installed_blocks`), preserving `RepM` and `QuotEqNameM6` (which allows
-  copy-named quotients and `IsEqName` equality resolution on an import root, while keeping exact
-  `` `Eq `` on non-root inputs);
-- on `.Err _`, handles both normal `transaction_result` refusal (`KM.Step.declareRefused` →
-  `RepMFailed`) and import-root `root_declaration` early refusal (`KM.Step.sessionRefusedBefore`
-  leaving `s'` unpoisoned and `RepM s' k g ctr` intact). -/
-theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
-    {reply : env.Environment → DeclMapReply}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {raw : declaration.Declaration}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hquot : QuotEqNameM6 k)
-    (hreply : ∀ ev, ArcReplyOK ev.decls (reply ev))
-    (hcall : declareReply reply s raw = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (r = .Ok () →
-        ∃ d, DenotesDeclaration s raw d ∧
-          QuotEqNameM6 k' ∧
-          EqRoutePreserved s s' g.rows ∧
-          Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧
-          RepM s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ d, Model.KM.Step blake3 k (.session (.declare d)) .err k') ∧
-        (k'.failed = false → k' = k ∧ RepM s' k' g' ctr) ∧
-        (k'.failed = true → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr)) := by
-  rcases declareReplyDispatch hcall with ⟨_, rfl, refused⟩ | ⟨rfl, identical⟩ | fresh
-  · obtain ⟨k', g', growth, stepped, live, failed⟩ := unchangedDeclareRefusal (blake3 := blake3) hrep refused
-    exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
-  · obtain ⟨d, decoded, stepped, growth, route, post⟩ := declare_identical_repM_sim hrep hcall identical
-    exact ⟨k, g, growth, fun _ => ⟨d, decoded, hquot, route, stepped, post⟩, fun _ impossible => by cases impossible⟩
-  · by_cases flagged : FlaggedSingle raw
-    · cases r with
-      | Err err =>
-        obtain ⟨k', g', growth, stepped, live, failed⟩ :=
-          declare_reply_refusal_of_spOnly (blake3 := blake3) hrep
-            (fun _ => flagged_declaration_inner_refusal
-              ⟨hrep.packed.keys.keys, hrep.packed.terms.phys, hrep.packed.termNames⟩ flagged fresh) hcall
-        exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
-      | Ok answer =>
-        cases answer
-        obtain ⟨k', g', d, denotes, stepped, growth, quot, routes, post⟩ :=
-          flagged_declaration_reply_success hrep hinv hquot flagged fresh hcall
-        exact ⟨k', g', growth, fun _ => ⟨d, denotes, quot, routes, stepped, post⟩,
-          fun _ impossible => by cases impossible⟩
-    · by_cases safeMutual : ∃ defs, raw = .MutualDefinitions defs .Safe
-      · obtain ⟨defs, rfl⟩ := safeMutual
-        obtain ⟨_, rfl, refused⟩ := safe_mutual_declaration_reply_refusal fresh hcall
-        obtain ⟨k', g', growth, stepped, live, failed⟩ :=
-          unchangedDeclareRefusal (blake3 := blake3) hrep refused
-        exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
-      · sorry
-
-
-/-- Source-level corollary of `declare_repM_body_sim` at `deviceReply`. -/
-theorem declare_repM_sim {blake3 : List UInt8 → Model.Digest}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {raw : declaration.Declaration}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hquot : QuotEqNameM6 k)
-    (hcall : declaration.Input.declare s raw = .ok (r, s')) :
-    ∃ k' g',
-      ArenasExtend s s' ∧
-      (r = .Ok () →
-        ∃ d, DenotesDeclaration s raw d ∧
-          QuotEqNameM6 k' ∧
-          EqRoutePreserved s s' g.rows ∧
-          Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧
-          RepM s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        (∃ d, Model.KM.Step blake3 k (.session (.declare d)) .err k') ∧
-        (k'.failed = false → k' = k ∧ RepM s' k' g' ctr) ∧
-        (k'.failed = true → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr)) :=
-  declare_repM_body_sim hrep hinv hquot deviceReply_arcReplyOK
-    (by rw [declare_eq_deviceReply]; exact hcall)
 
 /-- Lifted `checkpoint` simulation under `RepM` over `BodyRun` and `SimpleReplies`: flushes,
 draws a fresh checkpoint owner, pushes a session mark recording `k.view` and `k.masked`
