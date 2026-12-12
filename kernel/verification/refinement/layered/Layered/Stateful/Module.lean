@@ -790,6 +790,9 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
     storage.packed.OwnerMap.impl.len s.views.owners = .ok no ∧
     nd.val = k.effectiveRows.length ∧ no.val ≤ nd.val
   ownerSupport : ∀ h, rows h = none → s.views.owners.lookup_entry h = .ok none
+  copyRoutesDistinct :
+    (∀ c disp, lookupModU32 s.views.copy_of c = .ok (some disp) → c ≠ disp) ∧
+    (∀ c disp, lookupModU32 s.views.minted c = .ok (some disp) → c ≠ disp)
 
 /-- Checkpoint mark invariant for module-layer inputs. Saves the checked environment and
 entry invariants along with the packed storage and the view cursors needed to restore an
@@ -1788,7 +1791,7 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
         U32.Insts.Leap_kernelStorageStableHash init.env.decls = .ok 0#usize from
         MapEmpty.len declsEmpty, viewsIdle.ownerLen]
     simp
-  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro idx
     refine ⟨none, ?_, ?_⟩
     · have hraw : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
@@ -1885,6 +1888,13 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
   · exact ⟨0#usize, 0#usize, MapEmpty.len declsEmpty, viewsIdle.ownerLen, rfl, Nat.le_refl _⟩
   · intro h _
     exact Layered.Session.owner_idle_get hd.ownersBase hd.ownersEntries h
+  · constructor
+    · intro c disp route
+      rw [hcopyOf c] at route
+      cases Result.ok_injective route
+    · intro c disp route
+      rw [hminted c] at route
+      cases Result.ok_injective route
 
 /-! ### 5. Entry-point physical invariant of a fresh input -/
 
@@ -2724,6 +2734,7 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
     viewsBases := prior.viewsBases
     localFlatNone := prior.localFlatNone
     copyMapsUnpacked := prior.copyMapsUnpacked
+    copyRoutesDistinct := prior.copyRoutesDistinct
     activeIdentity := by
       intro v ord hv active
       rw [nativeNameOf_ne (hfresh v hv)]
@@ -12995,6 +13006,12 @@ private theorem freezeViewsRep {s out : parse.Input} {v : parse.FrozenViews}
       viewsBases := ⟨by rw [sharedEq]; exact namesWF, by rw [sharedEq]; exact closuresWF⟩
       localFlatNone := by rw [sharedEq]; exact localEmpty.1
       copyMapsUnpacked := ⟨by rw [sharedEq]; exact mintedEmpty.1, by rw [copyOfEq]; exact rep.copyMapsUnpacked.2⟩
+      copyRoutesDistinct := ⟨by simpa only [copyOfEq] using rep.copyRoutesDistinct.1, by
+        intro c disp route
+        simp only [sharedEq] at route
+        change lookupU32Key d.minted c = .ok (some disp) at route
+        rw [mintedEmpty.get] at route
+        cases Result.ok_injective route⟩
       activeIdentity := by intro v ord view; rw [inactive] at view; cases view
       eqCopyInstalled := by
         intro c disp route den
@@ -14828,6 +14845,7 @@ private theorem thawedViewsOfReads {s s' : parse.Input} {k : Model.KM} {rows : U
     viewsBases := by simpa only [views] using h.viewsBases
     localFlatNone := by simpa only [views] using h.localFlatNone
     copyMapsUnpacked := by simpa only [views] using h.copyMapsUnpacked
+    copyRoutesDistinct := by simpa only [views] using h.copyRoutesDistinct
     activeIdentity := by intro v ord view; rw [noView] at view; cases view
     eqCopyInstalled := by
       intro c disp route den
@@ -26874,6 +26892,10 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
       flatBaseOK_of_flat_none _ registry.closuresFlat registry.closures.order.length⟩
     localFlatNone := inactive.localFlat
     copyMapsUnpacked := ⟨inactive.mintedFlat, copies.routesFlat⟩
+    copyRoutesDistinct := ⟨fun c disp route => (copies.route c disp route).1, by
+      intro c disp route
+      rw [inactive.mintedEmpty] at route
+      cases Result.ok_injective route⟩
     activeIdentity := by intro v ord view; cases view
     eqCopyInstalled := displays.2.2
     declarationCounts := declarationCounts
