@@ -41,25 +41,35 @@ class DualWidthTest(unittest.TestCase):
         for r in range(1, 5):
             for p in qscore.PROJECTS:
                 for cache in ('cold', 'warm'):
-                    builds.append({'round': r, 'unit': p, 'cache': cache, 'arm': 'stock', 'ok': True,
+                    builds.append({'round': r, 'unit': p, 'cache': cache, 'arm': 'stock', 'ok': True, 'lanes': 16,
                                    'window': {'wallSeconds': 100.0, 'counters': {'instructions:u': {'count': 1000}}}})
-                    builds.append({'round': r, 'unit': p, 'cache': cache, 'arm': 'leap', 'ok': True,
+                    builds.append({'round': r, 'unit': p, 'cache': cache, 'arm': 'leap', 'ok': True, 'lanes': 16,
                                    'window': {'wallSeconds': 19.0, 'counters': {'instructions:u': {'count': 500}}}})
-        s16 = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True, 'builds': builds})
+        s16 = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True,
+                            'forcedLanes': False, 'builds': builds})
         self.assertEqual(s16['width'], 16)
         self.assertEqual(s16['cpus'], '0-15')
         self.assertTrue(s16['suiteOnly'])
+        self.assertFalse(s16['forcedLanes'])
+        self.assertEqual(s16['lanes'], {'stock': [16], 'leap': [16]})
         self.assertTrue(s16['suite']['cold']['complete'])
         self.assertEqual(s16['suite']['cold']['verdict'], 'met')
         self.assertFalse(any(u['unit'] == 'mathlib' for u in s16['units']))
         md = qscore.markdown(s16)
-        self.assertIn('(16 cores, CPUs 0-15)', md)
+        self.assertIn('(16 cores, CPUs 0-15, plain Leap)', md)
+        self.assertIn('| 16/16 |', md)
 
-        # Legacy session without width defaults to 8 cores
+        # Forced-width diagnostic session is explicitly tagged
+        s16f = qscore.score({'arms': ['stock', 'leap'], 'width': 16, 'cpus': '0-15', 'suiteOnly': True,
+                             'forcedLanes': True, 'builds': builds})
+        self.assertTrue(s16f['forcedLanes'])
+        self.assertIn('forced 16 lanes — diagnostic', qscore.markdown(s16f))
+
+        # Legacy session without width defaults to 8 cores, plain Leap
         s8 = qscore.score({'arms': ['stock', 'leap'], 'builds': builds})
         self.assertEqual(s8['width'], 8)
         self.assertEqual(s8['cpus'], '0-7')
-        self.assertIn('(8 cores, CPUs 0-7)', qscore.markdown(s8))
+        self.assertIn('(8 cores, CPUs 0-7, plain Leap)', qscore.markdown(s8))
 
     def test_breadth_score_isolates_stock_by_width_and_rejects_zero_modules(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,7 +120,11 @@ class DualWidthTest(unittest.TestCase):
             try:
                 collect.SCRATCH = Path(tmp)
                 qroot = Path(tmp) / 'qualified'
-                for name, w in [('headline-1211-0216-aaa', None), ('headline-w16-1212-0300-bbb', 16)]:
+                for name, w, forced in [
+                    ('headline-1211-0216-aaa', None, False),
+                    ('headline-w16-1212-0300-bbb', 16, False),
+                    ('headline-w16-forced-1212-0310-ccc', 16, True),
+                ]:
                     d = qroot / name
                     d.mkdir(parents=True)
                     host = {'mode': 'headline', 'main': 'abc123456', 'candidate': '', 'started': '2026-12-12T00:00:00Z'}
@@ -121,6 +135,9 @@ class DualWidthTest(unittest.TestCase):
                         host['width'] = w
                         sc['width'] = w
                         sc['cpus'] = f'0-{w - 1}'
+                    if forced:
+                        host['forcedLanes'] = True
+                        sc['forcedLanes'] = True
                     (d / 'host.json').write_text(json.dumps(host))
                     (d / 'score.json').write_text(json.dumps(sc))
                 rows = {r['run']: r for r in collect.qualified()}
@@ -128,6 +145,7 @@ class DualWidthTest(unittest.TestCase):
                 self.assertEqual(rows['headline-1211-0216-aaa']['cpus'], '0-7')
                 self.assertEqual(rows['headline-w16-1212-0300-bbb']['width'], 16)
                 self.assertEqual(rows['headline-w16-1212-0300-bbb']['cpus'], '0-15')
+                self.assertNotIn('headline-w16-forced-1212-0310-ccc', rows)
             finally:
                 collect.SCRATCH = old_scratch
 
