@@ -14021,11 +14021,13 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                         · obtain ⟨_, _, cn, dn, hcn, hdn', hpl⟩ := prior.displayRouting.2.2.1 pre0 d hd
                           have hce : cn = `Quot := hcn.functional hpreDen
                           have hde : dn = `Quot := viewNamePlacement_eq_of_noCopy (by simp [NameHasCopyComponent]) (hce ▸ hpl)
-                          exact prior.copyRoutesDistinct.2 pre0 d hd (DenotesName.inj hp.keys.keys hpreDen (hde ▸ hdn'))
+                          have hdnQ : DenotesName s d `Quot := by simpa only [hde] using hdn'
+                          exact prior.copyRoutesDistinct.2 pre0 d hd (DenotesName.inj hp.keys.keys hpreDen hdnQ)
                         · obtain ⟨_, _, cn, dn, hcn, hdn', hpl⟩ := prior.displayRouting.1 pre0 d hd
                           have hce : cn = `Quot := hcn.functional hpreDen
                           have hde : dn = `Quot := viewNamePlacement_eq_of_noCopy (by simp [NameHasCopyComponent]) (hce ▸ hpl)
-                          exact prior.copyRoutesDistinct.1 pre0 d hd (DenotesName.inj hp.keys.keys hpreDen (hde ▸ hdn'))
+                          have hdnQ : DenotesName s d `Quot := by simpa only [hde] using hdn'
+                          exact prior.copyRoutesDistinct.1 pre0 d hd (DenotesName.inj hp.keys.keys hpreDen hdnQ)
                       have hparSome := (prior.inactiveQuotCopiesNone.2 hrf pre0 found .type (.inl hloc) hneP hpreDen).resolve_right (fun h => h.1 rfl)
                       obtain ⟨raw0, hraw0⟩ := Option.isSome_iff_exists.mp hparSome
                       obtain ⟨rEff, hrEffMem, hrEffDen⟩ := prior.effectiveBackward pre0 raw0 hraw0
