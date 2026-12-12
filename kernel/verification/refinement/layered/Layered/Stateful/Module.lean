@@ -11558,17 +11558,14 @@ private theorem repCaches_jobs_nameStep {s s' : parse.Input} {k : Model.KM} {g :
 
 /-! ### 5. Target theorem: `display_name_repM_sim` -/
 
-theorem display_name_repM_sim_impl {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {n ret : U32}
+/-- Interning names while keeping the view and declaration table preserves the M6 relation. -/
+theorem repM_decoder_names_step {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
-    (hinv : Model.KM.Inv k)
-    (hcall : parse.views.Input.display_name s n = .ok (ret, s')) :
+    (hshape : s' = { s with env := s'.env })
+    (hsteps : DecoderNameSteps s.env s'.env) (hdeclsKept : DeclsKept s.env s'.env) :
     (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧ ArenasExtend s s' := by
-  have _ := hinv
-  obtain ⟨frame, hviews, ht⟩ := Layered.Check.ModuleCodec.display_name_frame hcall
-  have hshape : s' = { s with env := s'.env } := display_name_shape hcall
-  have hdeclsKept : DeclsKept s.env s'.env := frame.1
-  have hsteps : DecoderNameSteps s.env s'.env := frame.2.2.2.2
+  have hviews := congrArg (·.views) hshape
+  have ht := congrArg (·.t) hshape
   cases hfk : k.failed with
   | true =>
     simp only [hfk, ↓reduceIte] at hrep ⊢
@@ -11620,6 +11617,16 @@ theorem display_name_repM_sim_impl {s s' : parse.Input} {k : Model.KM} {g : RepG
       jobs := hcachesJobs.2
       identityOK := DeclIdentityOK.of_arenasExtend grow hrep.identityOK
     }, grow⟩
+
+theorem display_name_repM_sim_impl {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {n ret : U32}
+    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (hinv : Model.KM.Inv k)
+    (hcall : parse.views.Input.display_name s n = .ok (ret, s')) :
+    (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧ ArenasExtend s s' := by
+  have _ := hinv
+  have frame := Layered.Check.ModuleCodec.display_name_frame hcall
+  exact repM_decoder_names_step hrep (display_name_shape hcall) frame.1.2.2.2.2 frame.1.1
 
 end DisplayNameProof
 end DisplayNameSection

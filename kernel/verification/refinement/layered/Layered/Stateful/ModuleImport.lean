@@ -10987,6 +10987,52 @@ private theorem replayMutualRollback {s s' : parse.Input} {k : Model.KM} {g : Re
       (replayRowsKept packed phys keep) written⟩
 
 
+private theorem poisonAfterDeclaration {s s' : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {rows : U32 → Option env.Decl}
+    (rep : RepM s k g ctr) (grow : ArenasExtend s s') (packed : RepPacked s' rows)
+    (keep : ∀ key row, g.rows key = some row → rows key = some row)
+    (views : s'.views = s.views) (marks : RepMarksM s' k g ctr) (caches : RepCachesFailed s') :
+    RepMFailed { s' with transaction_failed := true } { k with failed := true } { g with rows } ctr := by
+  have names := grow.2.1.1.length_le
+  rw [arenaVals_length rep.packed.keys.keys.tables.1, arenaVals_length packed.keys.keys.tables.1] at names
+  refine ⟨⟨rfl, rfl⟩, packed.store_congr rfl rfl rfl rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩, ?_⟩
+  · intro r hr
+    obtain ⟨key, row, found, denoted⟩ := rep.views.effectiveForward r hr
+    exact ⟨key, row, keep key row found,
+      denoted.mono (show ArenasExtend s { s' with transaction_failed := true } from grow)⟩
+  · change (∀ n h, lookupModU32 s'.views.local n = .ok (some h) → h.val < arenaLen s'.env.names) ∧ _
+    rw [views]
+    exact ⟨fun n h read => (rep.views.displayRouting.2.1 n h read).1.trans_le names,
+      fun d cs read h mem => (rep.views.displayRouting.2.2.2 d cs read h mem).1.trans_le names⟩
+  · refine { marks with model := { marks.model with }, markViews := ?_ }
+    intro i m mk hi hm
+    obtain ⟨active, saved⟩ := marks.markViews i m mk hi hm
+    exact ⟨active, { saved with }⟩
+  · simpa only [views] using rep.views.localFlatNone
+
+/-- A quotient checker that grew a packed input preserves the representation used on refusal. -/
+theorem quotient_primitive_poisoned_repM {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {raw : env.Decl} {kind : Str} {quot mk eq : U32}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (rep : RepM s k g ctr) (wellFormed : PackedDeclOK s raw)
+    (quotBound : quot.val < arenaLen s.env.names) (mkBound : mk.val < arenaLen s.env.names)
+    (eqBound : eq.val < arenaLen s.env.names)
+    (call : quotient.check_primitive s raw kind quot mk (some eq) = .ok (status, s')) :
+    ArenasExtend s s' ∧ RepMFailed { s' with transaction_failed := true } { k with failed := true } g ctr := by
+  obtain ⟨grow, packed, backing⟩ :=
+    replayQuotientPrimitivePacked rep.packed wellFormed quotBound mkBound (by rintro _ ⟨⟩; exact eqBound) call
+  have shape := quotient_primitive_frame call
+  have sameEnv : s'.env = s.env := congrArg (·.env) shape
+  have views : s'.views = s.views := congrArg (·.views) shape
+  have marks := replayMarks_store rep.marks grow
+    (by simpa only [sameEnv] using shape) backing (sameEnv.symm ▸ .refl _)
+    (sameEnv.symm ▸ rep.marks.journaled)
+  have caches := replayCaches_store ⟨rep.caches.baseHolder, rep.caches.constant⟩ grow
+    (by simpa only [sameEnv] using shape) (replayRowsKept rep.packed packed fun _ _ h => h)
+    (congrArg (·.written) sameEnv)
+  have rewrap : { g with rows := g.rows } = g := by cases g; rfl
+  exact ⟨grow, rewrap ▸ poisonAfterDeclaration rep grow packed (fun _ _ h => h) views marks caches⟩
+
 /-- A refused mutual definition can leave an installed prefix. Its rows remain available to rollback. -/
 theorem mutual_definitions_refused_repM {s s' : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -11003,23 +11049,7 @@ theorem mutual_definitions_refused_repM {s s' : parse.Input}
     replayRecheckMarks rep.marks rep.packed.keys.keys.tables rep.caches.constant.2 definitions call
   have caches := replayCaches_kept ⟨rep.caches.baseHolder, rep.caches.constant⟩ checked.grows verdicts recording
     (replayRowsKept rep.packed packed keep) written
-  refine ⟨{ g with rows }, checked.grows,
-    ⟨⟨rfl, rfl⟩, packed.store_congr rfl rfl rfl rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩, ?_⟩⟩
-  · intro r hr
-    obtain ⟨key, row, found, denoted⟩ := rep.views.effectiveForward r hr
-    exact ⟨key, row, keep key row found,
-      denoted.mono (show ArenasExtend s { s' with transaction_failed := true } from checked.grows)⟩
-  · simpa only [views, checked.names] using
-      (show (∀ n h, lookupModU32 s.views.local n = .ok (some h) → h.val < arenaLen s.env.names) ∧
-        (∀ d cs, lookupCopiesMap s.views.copies d = .ok (some cs) →
-          ∀ h ∈ cs.val, h.val < arenaLen s.env.names) from
-        ⟨fun n h read => (rep.views.displayRouting.2.1 n h read).1,
-          fun d cs read h mem => (rep.views.displayRouting.2.2.2 d cs read h mem).1⟩)
-  · refine { marks with model := { marks.model with }, markViews := ?_ }
-    intro i m mk hi hm
-    obtain ⟨active, saved⟩ := marks.markViews i m mk hi hm
-    exact ⟨active, { saved with }⟩
-  · simpa only [views] using rep.views.localFlatNone
+  exact ⟨{ g with rows }, checked.grows, poisonAfterDeclaration rep checked.grows packed keep views marks caches⟩
 
 private theorem finishBlockRollback {br : parse.artifact.decls.BlockReader}
     {input output : parse.Input} {before : U32 → Option env.Decl} {grp : parse.artifact.decls.Group}

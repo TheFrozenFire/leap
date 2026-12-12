@@ -6808,7 +6808,7 @@ theorem quotient_mk_name_loop {ev ev' : env.Environment} {n : U32}
   cases Result.ok_injective h
   exact ⟨pre, mid, firstName, secondName⟩
 
-private theorem quotient_ascii_decode {s : String} (short : s.length ≤ 1000)
+theorem quotient_ascii_decode {s : String} (short : s.length ≤ 1000)
     (ascii : s.toList.all (fun c => decide (c.toNat < 128)) = true) : strToUTF8? (toStr s) = some s := by
   have each : ∀ c ∈ s.toList, c.toNat < 128 := by
     simpa only [List.all_eq_true, decide_eq_true_eq] using ascii
@@ -6827,7 +6827,7 @@ private theorem quotient_name_hit {s : parse.Input} {text : String} {nm : Model.
     simpa only [List.all_eq_true, decide_eq_true_eq] using ascii
   exact display_denotes keys.tables plain nonempty display ((toStr_ascii (lit_fits _ short) each).trans chars)
 
-private theorem quotient_plain_name_loop {s : parse.Input} {ev : env.Environment} {key : U32} {text : String}
+theorem quotient_plain_name_loop {s : parse.Input} {ev : env.Environment} {key : U32} {text : String}
     (short : text.length ≤ 1000)
     (ascii : text.toList.all (fun c => decide (c.toNat < 128)) = true)
     (chars : (text.toList.map Char.toNat).all (fun n => decide (n ≠ 46)) = true)
