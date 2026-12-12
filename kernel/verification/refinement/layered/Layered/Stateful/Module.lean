@@ -36,6 +36,8 @@ import Layered.Check.ModuleEncoder
 import Layered.Check.ModuleTableWrites
 import Layered.Check.ModuleNameWrites
 import Layered.Check.ModuleLevelWrites
+import Layered.Stateful.FlushP
+import LeapRefinement.Host.Twin.Bodies.L046_0
 
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
@@ -69,8 +71,8 @@ in `Kernel.Funs`:
      their five source pins, `begin_module_artifact_sim`, `rollback_module_artifact_sim`, W1–W6
      (`EncoderStateOK`, `EncoderResolvesDecl`, `encoder_declaration_exact`,
      `encoder_{name,level,term}_self_only`, `encoder_{tables,terms}_self_only`,
-     `write_decl_encodes`, `manifest_write_encodes`, `write_block_encodes`, `artifact_encode_sim`,
-     `commit_hashed_artifact_sim`) → `commit_encodes`, plus signed R leaves
+     `write_decl_encodes`, `manifest_write_encodes`, `write_block_encodes`,
+     `artifact_encode_sim`) → `commit_encodes`, plus signed R leaves
      (`import_manifest_read_sim`, `import_check_relocation_sim`, `import_read_level_sim`,
      `import_read_child_sim`). Remaining R2–R9 and `import_module_artifact_sim` live in
      `Layered.Stateful.ModuleImport`.
@@ -87,6 +89,8 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check Layere
 open Leap.Refinement.Terms (FlatBaseOK termLen)
 open Leap.Image (FileSink SinkFollows)
 open Leap.Host.Transfer (ArcReplyOK)
+open Leap.Host (Cursor)
+open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram FreshDraw)
 
 /-! ### 1. M6 ABI decoding helpers -/
 
@@ -4315,14 +4319,15 @@ theorem declare_repM_sim {blake3 : List UInt8 → Model.Digest}
   declare_repM_body_sim hrep hinv hquot deviceReply_arcReplyOK
     (by rw [declare_eq_deviceReply]; exact hcall)
 
-/-- Lifted `parse.Input.flush` simulation under `RepM` (with `FlushWorkerContracts`): steps
+/-- Lifted `parse.Input.flush` simulation under `RepM` over `BodyRun` and `SimpleReplies`: steps
 `KM.Step.flush` / `flushRefused`, preserving `RepViews` and `RepMarksM`. -/
 theorem flush_repM_sim {blake3 : List UInt8 → Model.Digest}
+    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hcall : parse.Input.flush s = .ok (r, s')) :
+    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.flush s) used rest (r, s')) :
     ∃ k' g',
       Model.KM.Step blake3 k (.session .flush) (match r with | .Ok _ => .ok | .Err _ => .err) k' ∧
       ArenasExtend s s' ∧
@@ -4331,14 +4336,15 @@ theorem flush_repM_sim {blake3 : List UInt8 → Model.Digest}
       (∀ err, r = .Err err → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr) := by
   sorry
 
-/-- Lifted `whnf_under` simulation under `RepM` (with `FlushWorkerContracts`). -/
+/-- Lifted `whnf_under` simulation under `RepM` over `BodyRun` and `SimpleReplies`. -/
 theorem whnf_under_repM_sim {blake3 : List UInt8 → Model.Digest}
+    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hcall : parse.query.Input.whnf_under s params e n = .ok (r, s')) :
+    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under s params e n) used rest (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
       (∀ res, r = .Ok res →
@@ -4353,14 +4359,15 @@ theorem whnf_under_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   sorry
 
-/-- Lifted `infer_under` simulation under `RepM` (with `FlushWorkerContracts`). -/
+/-- Lifted `infer_under` simulation under `RepM` over `BodyRun` and `SimpleReplies`. -/
 theorem infer_under_repM_sim {blake3 : List UInt8 → Model.Digest}
+    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hcall : parse.query.Input.infer_under s params e n = .ok (r, s')) :
+    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under s params e n) used rest (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
       (∀ res, r = .Ok res →
@@ -4375,14 +4382,15 @@ theorem infer_under_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   sorry
 
-/-- Lifted `is_def_eq_under` simulation under `RepM` (with `FlushWorkerContracts`). -/
+/-- Lifted `is_def_eq_under` simulation under `RepM` over `BodyRun` and `SimpleReplies`. -/
 theorem is_def_eq_under_repM_sim {blake3 : List UInt8 → Model.Digest}
+    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
     {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hcall : parse.query.Input.is_def_eq_under s params a b n = .ok (r, s')) :
+    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under s params a b n) used rest (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
       (∀ eq, r = .Ok eq →
@@ -4397,21 +4405,21 @@ theorem is_def_eq_under_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr)) := by
   sorry
 
-/-- Lifted draw-explicit `checkpoint` simulation under `RepM`: flushes (via `hwork`), pushes a
-session mark recording `k.view` and `k.masked` (`KM.Step.checkpoint`), and preserves `RepM` on
-`.Ok cp` or `RepM`/`RepMFailed` on `.Err`. -/
+/-- Lifted `checkpoint` simulation under `RepM` over `BodyRun` and `SimpleReplies`: flushes,
+draws a fresh checkpoint owner, pushes a session mark recording `k.view` and `k.masked`
+(`KM.Step.checkpoint`), and preserves `RepM` on `.Ok cp` or `RepM`/`RepMFailed` on `.Err`. -/
 theorem checkpoint_repM_sim {blake3 : List UInt8 → Model.Digest}
-    {drawAns : Option U64}
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hdraw : ∀ o, drawAns = some o → ctr < o.val)
-    (hcall : checkpointWithDraw drawAns s = .ok (r, s')) :
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint s) used rest (r, s')) :
     ∃ k' g' ctr',
       ctr ≤ ctr' ∧ ArenasExtend s s' ∧
       (∀ cp, r = .Ok cp →
-        drawAns = some cp.owner ∧ ctr' = cp.owner.val ∧
+        FreshDraw rs.draws iid cp.owner ∧ (iid, cp.owner) ∈ rs'.draws ∧ ctr' = cp.owner.val ∧
         Model.KM.Step blake3 k (.session .checkpoint) .ok k' ∧
         RepM s' k' g' ctr') ∧
       (∀ err, r = .Err err →
@@ -4421,21 +4429,22 @@ theorem checkpoint_repM_sim {blake3 : List UInt8 → Model.Digest}
         (k'.failed = true → RepMFailed s' k' g' ctr')) := by
   sorry
 
-/-- Lifted `commit_checkpoint` simulation under `RepM`: flushes (via `hwork`), verifies session
-mark ownership and the `m.view = none → k.view = none` guard (`KM.Step.commit`), and preserves
-`RepM` on `.Ok ()` or `RepM`/`RepMFailed` on `.Err`. `hkind` captures Rust's type-level separation
-between session `Checkpoint` handles and opaque `ModuleCheckpoint` wrappers (provided at the call
-site by `HostTokensM6OK`). -/
+/-- Lifted `commit_checkpoint` simulation under `RepM` over `BodyRun` and `SimpleReplies`:
+flushes, verifies session mark ownership and the `m.view = none → k.view = none` guard
+(`KM.Step.commit`), and preserves `RepM` on `.Ok ()` or `RepM`/`RepMFailed` on `.Err`. `hkind`
+captures Rust's type-level separation between session `Checkpoint` handles and opaque
+`ModuleCheckpoint` wrappers (provided at the call site by `HostTokensM6OK`). -/
 theorem commit_checkpoint_repM_sim {blake3 : List UInt8 → Model.Digest}
+    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {cp : parse.transaction.Checkpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
+    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
     (hkind : s.transaction = some cp.owner →
       ∃ m ms sm srest, k.marks = m :: ms ∧ g.marks = sm :: srest ∧
         m.kind = .session ∧ sm.cp = cp)
-    (hcall : parse.transaction.Input.commit_checkpoint s cp = .ok (r, s')) :
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint s cp) used rest (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧
       (r = .Ok () →
@@ -4728,24 +4737,28 @@ def NotBootstrapInductiveDecl (d : env.Decl) : Prop :=
   ¬ (d.kind = .Axiom ∧
     ∃ np ni cs all nst rec refl, d.identity = some (.Inductive np ni cs all nst rec refl true))
 
-/-- Draw-explicit `begin_module_artifact` flushes pending jobs (via `hwork`), opens the paired
-`(modOuter, modInner)` checkpoints (`publication` at `draw₁`, `module` at `draw₂`), enters `M`'s
-view, and simulates `KM.Step.beginModule` / `beginModuleRefused*`. -/
+/-- `begin_module_artifact` over `BodyRun` and `SimpleReplies`: flushes pending jobs, opens the
+paired `(modOuter, modInner)` checkpoints with fresh drawn owners (`publication` then `module`),
+enters `M`'s view, and simulates `KM.Step.beginModule` / `beginModuleRefused*`. -/
 theorem begin_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
-    {draw₁ draw₂ : Option U64}
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {r : core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
     (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hcall : beginModuleArtifactDraw draw₁ draw₂ s rawMod = .ok (r, s')) :
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact s rawMod)
+      used rest (r, s')) :
     ∃ k' g' ctr',
       ctr ≤ ctr' ∧ ArenasExtend s s' ∧
       (∀ mcp, r = .Ok mcp →
-        draw₁ = some mcp.publication.owner ∧ draw₂ = some mcp.module.owner ∧
+        FreshDraw rs.draws iid mcp.publication.owner ∧
+        FreshDraw rs.draws iid mcp.module.owner ∧
+        mcp.publication.owner.val < mcp.module.owner.val ∧
+        (iid, mcp.publication.owner) ∈ rs'.draws ∧
+        (iid, mcp.module.owner) ∈ rs'.draws ∧
         ctr' = mcp.module.owner.val ∧
         Model.KM.Step blake3 k (.beginModule M) .ok k' ∧
         RepM s' k' g' ctr') ∧
@@ -4779,17 +4792,20 @@ theorem rollback_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
         Model.KM.Step blake3 k .rollbackModule .err k' ∧ s' = s) := by
   sorry
 
-/-- Commit-side helper: `commit_artifact_checkpoint` on the active owned checkpoint `cp` flushes
-(via `hwork`) and commits `cp`, or on error rolls back `cp` cleanly without leaving the input
-poisoned. -/
-theorem commit_artifact_checkpoint_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
+/-- Commit-side helper: `commit_artifact_checkpoint` on the active owned checkpoint `cp` over
+`BodyRun` and `SimpleReplies` flushes and commits `cp`, or on error rolls back `cp` cleanly without
+leaving the input poisoned. -/
+theorem commit_artifact_checkpoint_sim
+    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     {ctr : Nat} {cp : parse.transaction.Checkpoint}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
     (hown : ∃ m, g.marks.head? = some m ∧ m.cp = cp)
-    (hwork : k.failed = false → FlushWorkerContracts s k.toK g)
-    (hcall : parse.artifact.Input.commit_artifact_checkpoint s cp = .ok (r, s')) :
+    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint s cp)
+      used rest (r, s')) :
     (r = .Ok () → ArenasExtend s s' ∧ k.toK.FlushOK) ∧
     (∀ err, r = .Err err → s'.transaction_failed = false) := by
   sorry
@@ -5137,13 +5153,15 @@ structure RepMPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleArg)
 the captured block rows. Masked rows are restored to their saved declarations. On success the
 encoder receives the pre-publication representation. On either result, rolling back the outer
 publication checkpoint restores the represented input. -/
-theorem commit_module_inner_for_encode_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
+theorem commit_module_inner_for_encode_sim
+    {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     {ctr : Nat} {M : Model.ModuleArg} {mcp : parse.artifact.ModuleCheckpoint}
     {mIn mOut : Model.Mark} {ms : List Model.Mark}
     {smIn smOut : SavedMark} {srest : List SavedMark}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
+    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
     (hnative : k.nativeNameOf M.index = some M.name)
     (hview : ∃ v, k.view = some v ∧ v.module = M.index ∧ v.root = false ∧
       (∀ o, o ∈ v.closure ↔ o ∈ Model.closureOf k M))
@@ -5151,9 +5169,9 @@ theorem commit_module_inner_for_encode_sim {s s' : parse.Input} {k : Model.KM} {
       mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
       mIn.view = none ∧ mIn.masked = [] ∧
       smIn.cp = mcp.module ∧ smOut.cp = mcp.publication)
-    (hcall : parse.artifact.Input.commit_artifact_checkpoint
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint
       { s with views := { s.views with installed_blocks := alloc.vec.Vec.new _ } }
-      mcp.module = .ok (r, s')) :
+      mcp.module) used rest (r, s')) :
     (r = .Ok () →
       let k' : Model.KM := { k.flushed with view := none, masked := [], marks := mOut :: ms }
       ∃ g',
@@ -8591,48 +8609,14 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
       (∀ h ∈ rows.levels.val, h.val < arenaLen s.t.u.levels) := by
   sorry
 
-/-- Writer helper W6 (`Input.commit_hashed_artifact`): owns-check, `commit_artifact_checkpoint`
-(using `hwork`), `artifact_commit_imports`, `artifact_encode_sim`, and outer `publication`
-commit/rollback, parameterized by `SectionHasher H`. -/
-theorem commit_hashed_artifact_sim {H : Type} {inst : parse.artifact.SectionHasher H}
-    {blake3 : List UInt8 → Model.Digest}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {mcp : parse.artifact.ModuleCheckpoint}
-    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {rawProv : parse.artifact.manifest.Provenance} {hasher : H}
-    {r : core.result.Result parse.artifact.Section (error_ast.Error error.Diagnostic)}
-    (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
-    (hinv : Model.KM.Inv k)
-    (hwork : k.failed = false → FlushWorkerContracts s k.toK g)
-    (hmod : DenotesModuleArg s rawMod M)
-    (hkind : s.transaction = some mcp.module.owner →
-      ∃ mIn mOut ms smIn smOut srest,
-        k.marks = mIn :: mOut :: ms ∧ g.marks = smIn :: smOut :: srest ∧
-        mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
-        smIn.cp = mcp.module ∧ smOut.cp = mcp.publication)
-    (hboot : rawProv ≠ .StockBootstrap →
-      ∀ h ∈ s.views.installed_blocks.val.flatMap (·.val),
-        ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
-    (hhash : ∀ bs h, inst.hash hasher bs = .ok h →
-      digestOfArray h = blake3 (bytesOfU8List bs.val))
-    (hcall : parse.artifact.Input.commit_hashed_artifact inst s mcp rawMod rawProv hasher =
-      .ok (r, s')) :
-    ∃ k' g',
-      (∀ sec, r = .Ok sec →
-        let bytes := bytesOfU8List sec.bytes.val
-        let h := digestOfArray sec.hash
-        ∃ σ : Model.ASection,
-          Model.SectionOf k.flushed M σ ∧ Model.Encodes σ bytes ∧ blake3 bytes = h ∧
-          Model.KM.Step blake3 k (.commitModule M (provenanceOfRaw rawProv)) (.section bytes h) k' ∧
-          ArenasExtend s s' ∧ RepM s' k' g' ctr) ∧
-      (∀ err, r = .Err err →
-        Model.KM.Step blake3 k (.commitModule M (provenanceOfRaw rawProv)) .err k' ∧
-        (if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr)) := by
-  sorry
-
-/-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2): instantiates
-`commit_hashed_artifact_sim` with the extracted BLAKE3 section hasher `blake3M6`. -/
+/-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2): simulates the generated
+`commit_module_artifact` body over `BodyRun` and `SimpleReplies` (`ensure_publishes`, owns-check,
+inner `commit_artifact_checkpoint`, `artifact_commit_imports`, `artifact_encode_sim`, and outer
+`publication` commit/rollback with BLAKE3 `blake3M6`). -/
 theorem commit_encodes
+    {o : Option Leap.EndStatement.InputId}
+    {used rest : Leap.Host.Cursor Leap.Statement.pureSignature}
+    {rs rs' : Leap.Statement.ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
@@ -8640,7 +8624,7 @@ theorem commit_encodes
     {r : core.result.Result parse.artifact.Section (error_ast.Error error.Diagnostic)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
-    (hwork : k.failed = false → FlushWorkerContracts s k.toK g)
+    (hq : Leap.Statement.SimpleReplies Leap.Statement.pureSessionProgram.closures o rs used rs')
     (hmod : DenotesModuleArg s rawMod M)
     (hkind : s.transaction = some mcp.module.owner →
       ∃ mIn mOut ms smIn smOut srest,
@@ -8650,7 +8634,8 @@ theorem commit_encodes
     (hboot : rawProv ≠ .StockBootstrap →
       ∀ h ∈ s.views.installed_blocks.val.flatMap (·.val),
         ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
-    (hcall : parse.artifact.io.Input.commit_module_artifact s mcp rawMod rawProv = .ok (r, s')) :
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
+      s mcp rawMod rawProv) used rest (r, s')) :
     ∃ k' g',
       (∀ sec, r = .Ok sec →
         let bytes := bytesOfU8List sec.bytes.val
