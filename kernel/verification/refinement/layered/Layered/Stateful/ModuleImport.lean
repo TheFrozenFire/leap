@@ -849,6 +849,50 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     viewMatch := ?_
     displayRouting := ?_
     quotientDisplay := ?_
+    inactiveQuotCopiesNone := ⟨
+      fun key cs hget => by
+        rw [views] at hget
+        obtain ⟨hb, dn, hdn, hnr⟩ := h.inactiveQuotCopiesNone.1 key cs hget
+        exact ⟨Nat.lt_of_lt_of_le hb names, dn, hdn.mono grow, fun hr qk hq heq => hnr (root.symm.trans hr) qk hq heq⟩,
+      fun hr disp actual qk hrt hne hden => by
+        rw [views] at hrt
+        have hdispOld : ∃ dn, DenotesName s disp dn := by
+          rcases hrt with h1 | h2 | h3
+          · rcases (h.displayRouting.2.1 disp actual h1).2.1 with rfl | hc | hm
+            · exact (hne rfl).elim
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp hc; exact ⟨dn, hdn⟩
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp hm; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.2.2.1 actual disp h2; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := h.displayRouting.1 actual disp h3; exact ⟨dn, hdn⟩
+        obtain ⟨dn, hdn⟩ := hdispOld
+        exact h.inactiveQuotCopiesNone.2 (root.symm.trans hr) disp actual qk hrt hne
+          ((hdn.mono grow).functional hden ▸ hdn)⟩
+    eqCopyIsEqName := fun c disp cn hrt hdisp hc => by
+      rw [views] at hrt
+      rcases hrt with hcof | hmin | hloc
+      · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := h.displayRouting.1 c disp hcof
+        have h1 := (hdn0.mono grow).functional hdisp
+        have h2 := (hcn0.mono grow).functional hc
+        exact h.eqCopyIsEqName c disp cn (.inl hcof) (h1 ▸ hdn0) (h2 ▸ hcn0)
+      · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := h.displayRouting.2.2.1 c disp hmin
+        have h1 := (hdn0.mono grow).functional hdisp
+        have h2 := (hcn0.mono grow).functional hc
+        exact h.eqCopyIsEqName c disp cn (.inr (.inl hmin)) (h1 ▸ hdn0) (h2 ▸ hcn0)
+      · rcases (h.displayRouting.2.1 disp c hloc).2.1 with rfl | hcof | hmin
+        · exact .inl (hc.functional hdisp)
+        · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := h.displayRouting.1 c disp hcof
+          have h1 := (hdn0.mono grow).functional hdisp
+          have h2 := (hcn0.mono grow).functional hc
+          exact h.eqCopyIsEqName c disp cn (.inl hcof) (h1 ▸ hdn0) (h2 ▸ hcn0)
+        · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := h.displayRouting.2.2.1 c disp hmin
+          have h1 := (hdn0.mono grow).functional hdisp
+          have h2 := (hcn0.mono grow).functional hc
+          exact h.eqCopyIsEqName c disp cn (.inr (.inl hmin)) (h1 ▸ hdn0) (h2 ▸ hcn0)
+    rootQuotEqTether := fun hr fam eqName hlog hown => by
+      obtain ⟨disp, key, hdisp, hkey, hvc, hrow, hvis⟩ := h.rootQuotEqTether (root.symm.trans hr) fam eqName hlog hown
+      refine ⟨disp, key, hdisp.mono grow, hkey.mono grow, ?_, hrow, by rw [views]; exact hvis⟩
+      unfold parse.views.Input.visible_constant at hvc ⊢
+      rw [views]; exact hvc
     effectiveForward := ?_
     effectiveBackward := ?_
     maskedExact := ?_
@@ -977,8 +1021,8 @@ theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
       exact ⟨_, _, rfl⟩
     obtain ⟨fam', eq', k₀⟩ := oldQuot
     rw [views]
-    rcases h.quotientDisplay x raw r₀ q fam' eq' row d₀ k₀ notType with dn | ⟨disp, cs, dn, got, member⟩
-    · exact .inl (dn.mono grow)
+    rcases h.quotientDisplay x raw r₀ q fam' eq' row d₀ k₀ notType with ⟨dn, hnone⟩ | ⟨disp, cs, dn, got, member⟩
+    · exact .inl ⟨dn.mono grow, hnone⟩
     · exact .inr ⟨disp, cs, dn.mono grow, got, member⟩
   · intro r hr
     obtain ⟨n, raw, hn, dr⟩ := h.effectiveForward r hr
