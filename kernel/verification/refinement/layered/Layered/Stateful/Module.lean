@@ -12017,6 +12017,14 @@ theorem display_name_repM_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
   DisplayNameProof.display_name_repM_sim_impl hrep hinv hcall
 
 section ViewDeclarationNameSection
+private theorem map_empty_of_unpacked_zero {m : storage.Map U32 U32}
+    (flat : m.flat = none) (len : mapLen m = .ok 0#usize) : MapEmpty m := by
+  unfold mapLen storage.Map.impl.len at len
+  simp only [flat, core.option.Option.is_none, Option.isNone, ↓reduceIte,
+    std.collections.hash.map.HashMap.len] at len
+  have count := congrArg (·.val) (Result.ok_injective len)
+  exact ⟨flat, List.length_eq_zero_iff.mp count⟩
+
 namespace ViewDeclarationNameProof
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
@@ -13774,14 +13782,6 @@ private theorem artifactMatches_viewNameState {s s' : parse.Input}
     rw [ht]
     exact hlvls e he hzero
 
-private theorem map_empty_of_unpacked_zero {m : storage.Map U32 U32}
-    (flat : m.flat = none) (len : mapLen m = .ok 0#usize) : MapEmpty m := by
-  unfold mapLen storage.Map.impl.len at len
-  simp only [flat, core.option.Option.is_none, Option.isNone, ↓reduceIte,
-    std.collections.hash.map.HashMap.len] at len
-  have count := congrArg (·.val) (Result.ok_injective len)
-  exact ⟨flat, List.length_eq_zero_iff.mp count⟩
-
 private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} {n ret : U32}
     (prior : RepViews s k rows) (hinv : Model.KM.Inv k) (hp : RepPacked s rows) (hp' : RepPacked s' rows)
@@ -14016,7 +14016,7 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                     rcases hsn with ⟨_, hc⟩ | ⟨_, hc⟩
                     · rw [hcell] at hc; cases Option.some.inj hc
                       have hneP : found ≠ pre0 := by
-                        intro heq; subst heq
+                        intro heq; subst found
                         rcases is_current_view_copy_true hcurr with ⟨d, hd⟩ | ⟨d, hd⟩
                         · obtain ⟨_, _, cn, dn, hcn, hdn', hpl⟩ := prior.displayRouting.2.2.1 pre0 d hd
                           have hce : cn = `Quot := hcn.functional hpreDen
@@ -14035,7 +14035,8 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                         | some _ => rfl
                         | none =>
                           have hc := prior.viewMatch.1.mpr hv
-                          rw [hc] at hmut; exact absurd hmut.currentSome (by simp)
+                          have hs := hmut.currentSome
+                          rw [hc] at hs; cases hs
                       have hnoUnowned := hinv.viewOwned hviewSome
                       intro hownNone
                       obtain ⟨r0, hr0All, hr0Eq⟩ := List.mem_map.mp hrEffMem
@@ -14049,9 +14050,9 @@ private theorem viewNameState_repViews {s s' : parse.Input} {k : Model.KM}
                         exact absurd (List.find?_eq_none.mp hfind eM heM)
                           (by simp [List.any_eq_true]; exact ⟨r0, hr0In, hr0Nm⟩)
                       | some e0 =>
-                        rw [hfind] at hownNone
+                        rw [hfind, Option.bind_some] at hownNone
                         have hsome := hnoUnowned e0 (List.mem_of_find?_eq_some hfind)
-                        simp [hownNone] at hsome
+                        rw [hownNone] at hsome; cases hsome
                     · rw [hcell] at hc; cases hc
                   | step hsn hmpPre =>
                     rcases hsn with ⟨_, hc⟩ | ⟨_, hc⟩
