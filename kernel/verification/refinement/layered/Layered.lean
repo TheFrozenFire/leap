@@ -185,7 +185,6 @@ import Layered.Session.DeclsCut
 import Layered.Session.ReadyRows
 import Layered.Session.TermsGrow
 import Layered.Session.ValidateMap
-
 import Layered.Check.ModuleBinds
 import Layered.Check.ModuleClosure
 import Layered.Check.ModuleCodec
@@ -261,12 +260,6 @@ import Layered.Stateful.BlockFootprint
 import Layered.Stateful.SaveDeclsBorrow
 import Layered.Stateful.WorkerSubstituteP
 import Layered.Nbe.Physical.Knot
-/-!
-# Layered Verification Root Target
-
-Imports every soundness entrypoint and proof leaf under `Layered.*` so that `lake build Layered`
-builds the entire layered kernel verification library in one target.
--/
 import Layered.Check.TermArenasEq
 import Layered.Check.VerifierLevelP
 import Layered.Check.VerifierInstP
@@ -276,3 +269,10 @@ import Layered.Check.VerifierOpMethodsP
 import Layered.Check.VerifierOpLoopsP
 import Layered.Check.VerifierOpFrameP
 import Layered.Check.HintUnpacked
+
+/-!
+# Layered Verification Root Target
+
+Imports every soundness entrypoint and proof leaf under `Layered.*` so that `lake build Layered`
+builds the entire layered kernel verification library in one target.
+-/
