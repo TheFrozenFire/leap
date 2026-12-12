@@ -55,6 +55,7 @@ structure MarkOK (below : Nat) (m : SavedMark) : Prop where
                m.inpC.env.checking_cache = none
   entry      : EntryPhys m.inpC                                           -- Check/EntryPhysCore.lean:24
   literals   : LiteralAdmission m.inpC                                    -- Check/NdjsonDeps.lean:1423
+  stringPackageSafe : StringPackageOK m.inpC
   declsClosed : DeclsClosed m.inpC.t m.inpC.env                           -- Check/EnvInvariant.lean:206
   baseHolder : HolderOK m.inpC.t m.inpC.env m.inpC.base_verdicts.1 m.inpC.base_verdicts.2
   -- the token's fields, one clause each (field table 7)
@@ -153,6 +154,7 @@ structure RepCaches (s : parse.Input) (g : RepGhost) : Prop where
   entry        : EntryPhys s                                              -- Check/EntryPhysCore.lean:24
   -- the string-package flag and the literals of marked roots: `string_package`
   literals     : LiteralAdmission s                                       -- Check/NdjsonDeps.lean:1423
+  stringPackageSafe : StringPackageOK s
   -- every installed row's constants, block metadata, and literal support are declared/spelled
   declsClosed  : DeclsClosed s.t s.env                                    -- Check/EnvInvariant.lean:206
   -- theorem fingerprints: `fingerprints`
@@ -189,10 +191,12 @@ def CachedContextOK (s : parse.Input) : Prop :=
 | `packageHolder` | an inductive block (`take_package_store`, `parse.rs:2695-2707`). |
 | `baseHolder` | an inductive block (`stage_store`, `:2684-2694`), a flush (`pooled_store`, `:2641-2646`), a query (`pooled_verdicts`, `:2648-2663`). |
 | `pool`, `poolPhys` | a flush, for the stores handed to workers; a query, for their verdicts only. |
-| `entry`, `literals` | every declare that marks dependencies; a block at its final validation. |
+| `entry`, `literals`, `stringPackageSafe` | Declarations that mark dependencies, final block validation and the literal checks on query operands. |
 | `fingerprints` | a declare of a theorem. |
 
 **The store of a worker.** `StorePoolEntryOK` (`Check/StorePool.lean:28`) keeps both of its branches: `Store::for_context` resets a store only when it has a generation and that generation differs from the context's (`nbe.rs:878-885`), so a store of no generation is used as it is and the third conjunct of its branch, that its values hold in every world, is needed. `PoolEligible.batch` (`Check/StorePool.lean:20-21`) has no instance at a call boundary, since a batch lives inside one flush (`check_queued_with_order`, `parse.rs:2739-2747`).
+
+**String admission.** `StringPackageOK s` relates the dependency memo to the current view. A marked `.Str` cell implies `s.string_package = true`. A true flag implies `StringPackageAdmitted s`. Every name in `Model.strLitNames` then resolves through `Input::spelling` at its exact text to a declaration with both flags clear. On a cache miss, `string_literal_support` checks the ten spellings and `canonical_string_package` checks their declarations before setting the flag. On a memo hit use the marked-cell implication and the cached admission. `clear_dependencies` clears the marks and flag together. Rollback restores the flag with the saved environment, view and dependency state. [Dependency walk](../../kernel/src/parse.rs) · [String schema](../../kernel/src/nbe/string_schema.rs) · [Rollback](../../kernel/src/parse/transaction.rs)
 
 ## 4. Part 4: pending jobs
 
@@ -215,16 +219,28 @@ structure RepJobs (s : parse.Input) (k : K) (g : RepGhost) : Prop where
   gens       : ∀ j ∈ s.jobs.val, ∀ j' ∈ s.jobs.val,
                  j.context.generation = j'.context.generation → j.context = j'.context
   gensCached : ∀ j ∈ s.jobs.val, j.context.generation = s.context.generation → j.context = s.context
-  -- the queue is the model's unchecked deferred entries, each job with the value and theorem flag
-  -- of its declaration, with every constant of its terms among the entries before it, and with a
-  -- context that resolves each spelling to the row of that name among the entries before it
-  -- (section 6)
+  -- ordered queue, declaration and body, earlier rows, captured spellings and demanded support
   model      : RepJobsModel s k g
 ```
 
 A queued job's name denotes none of the eleven reserved constant names (`constReservedNames`), the fact the constant arms take as `ConstNameOK`. It needs no field: `RepJobsModel` gives the job's entry and row `r` with `DenotesRow s job.decl r`, so the job's name denotes `r.name`; its `JobBodyMatches` holds only for the four safe constant declarations (`.axiom _ false`, `.definition _ _ _ .safe`, `.theorem`, `.opaque _ _ false`), on which `Inv.rows` gives the entry's layout as `RowsOfSafeConst`, which contains `ReservedOK` of `r`; and `ReservedOK.const_not_reserved_ind_or_quot` excludes the eleven names for a constant row. `validate_signature` establishes it at declare (`parse.rs:1817-1827`), before the row enters the model.
 
-`JobOK` is the part of `JobOf` (`Session/Reach.lean:189-219`) that does not speak of the journal: its fields `row`, `safe`, `params`, `dead`, `known`, `env` and `closed`. The fields of `JobOf` that speak of the journal (`slot`, `isJob`, `body`, `dependencies`, `spell`) are `RepJobsModel`. Its field `tree`, which said that a job's terms lie in the arenas captured before its submission, has no counterpart: the job's terms denote trees by part 1's denotation at the current arenas, and that denotation is kept by growth.
+`JobOK` records the job's physical row, safety, parameters, captured context, known names, environment and closed terms. `RepJobsModel` (§6) relates its position, declaration, dependencies and captured resolutions to the model. The job's terms denote trees in the current arenas, and growth preserves those denotations.
+
+**Support at submission.** For a job at entry `e` with index `idx`, put `before := k.entries.take idx` and `C := Model.cone e.spelled before e.decl e.rows`. A spelling is ready when it is a seed and has a safe earlier row.
+
+```lean
+let Ready (sp : Name) : Prop := sp ∈ e.spelled ∧ ∃ r ∈ logical before, r.name = sp
+```
+
+`RepJobsModel.entries` requires the following implications at this prefix.
+
+- A ready `Nat` requires ready `Nat.zero` and `Nat.succ`. A ready `Bool` requires ready `Bool.true` and `Bool.false`.
+- A natural literal in the submitted declaration or a row of `C` requires all three `natLitNames`. A string literal in either requires all ten `strLitNames`, including the three natural names. Inspect declaration types and values, including theorem and opaque bodies. For a row inspect its type, definition body and recursor rule right-hand sides.
+
+For a session, use the reserved inductive layouts for the constructor pairs, declared literal dependencies and reserved safety for naturals, and string admission for new strings. For a string in an earlier cone row use `RepRows.strLitSafe` on the pre-submission state. For a module use the support visible through the owner and the exact routing of the current view, including for imported rows ([M6 §§2.3, 4.2 and 5.1](stateful-layer-m6.md)).
+
+**Use by the worker.** In `check_typed_soundP`, the worker reads the captured context against a snapshot that can contain later rows. Each demanded name is fixed, so agreement on fixed names recovers its captured handle. Use `SafeRowsFor` and row uniqueness for its safe declaration and `mem_cone_of_seed` for membership in `C`. This supplies the constructor and literal clauses of `PhysWorldCoupled`. The ten string bindings also give the seven slots of `StringKnownKept` for the worker's restricted world and the three natural slots. `GenKnownMatch` and `spellingsDecode` cover the full registry (`fixedSpellings` in the host, `Model.spelledNames` in the model). `spellingsInCone` requires membership in `Model.fixedNames` as well. [Worker](../../kernel/verification/refinement/layered/Layered/Stateful/FlushP.lean) · [Host bridge](../../kernel/verification/refinement/layered/Layered/Stateful/HostBridge.lean)
 
 A batch exists only inside a flush, and what a flush needs of it is local to the flush's simulation proof; `install` only appends to the queue (`parse.rs:1820`).
 
@@ -279,8 +295,8 @@ structure RepCachesFailed (s : parse.Input) : Prop where
 
 ## 6. Model correspondence
 
-`RepRows` ties `g.rows` to the input’s physical environment. Every row of `Model.allRows k.entries` has a denoting physical row, and every physical row denotes a model row. `DeclIdentityOK` relates declaration identities to their kinds and earlier theorem or opaque entries. `SafeBlockRefs` restricts the dependencies of safe formers and constructors. A failed input keeps the model-to-physical direction through `RepRowsForward`. A refusal can leave additional physical rows behind.
+`RepRows` ties `g.rows` to the input’s physical environment. Every row of `Model.allRows k.entries` has a denoting physical row, and every physical row denotes a model row. `DeclIdentityOK` relates declaration identities to their kinds and earlier theorem or opaque entries. `SafeBlockRefs` restricts the dependencies of safe formers and constructors. For every row in `logical k.entries` containing a string literal, `RepRows.strLitSafe` puts all ten support names in that same logical list. A failed input keeps the model-to-physical direction through `RepRowsForward`. A refusal can leave additional physical rows behind.
 
 `RepMarksModel` equates the two stack lengths. Its cuts are bounded by the current entry count and are nonincreasing from the innermost mark out. At each cut, the saved input and rows satisfy `RepRows` for exactly the saved prefix. Every entry of that prefix was checked by the flush before the mark.
 
-`RepJobsModel` pairs the physical queue with `deferredIndices k.entries` in order. Each unchecked entry has one row denoted by the job’s declaration and a matching body. The names its declaration mentions occur in earlier rows. Resolution in the captured context agrees with the earlier rows and the entry’s recorded spellings.
+`RepJobsModel` pairs the physical queue with `deferredIndices k.entries` in order. Each unchecked entry has one row denoted by the job’s declaration and a matching body. The names its declaration mentions occur in earlier rows. Each successful resolution in the captured context denotes an earlier row at the exact text. For each `nm ∈ Model.fixedNames`, membership in `e.spelled` is equivalent to a captured spelling resolving to a handle denoting `nm`. Apply the support implications of §4 before appending the job. At flush, use the same prefix and captured slots even if later insertions have refreshed the input's context. [Queue correspondence](../../kernel/verification/refinement/layered/Layered/Sim/RepModel.lean)
