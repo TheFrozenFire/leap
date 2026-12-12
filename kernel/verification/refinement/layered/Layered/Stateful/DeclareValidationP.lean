@@ -178,12 +178,11 @@ theorem parse.validate_signature_constant_src {s : parse.Input} {row : env.Decl}
     obtain ⟨verdict, validation⟩ := validation
     have grow := Layered.Check.builtins_validate_priv_ext phys.terms.store phys.terms.levels phys.terms.inst validation
     have kept := Layered.Stateful.builtins_validate_backing validation
-    have base := grow.2.2.2.2.2.2.2.trans phys.freshBase.2
     have hints := kept.hintBasesUnpacked phys.hintBasesUnpacked
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, map, _⟩ := kept
     have levels : checked.u.map.base.flat = none :=
       Option.isNone_iff_eq_none.mp (map.trans (Option.isNone_iff_eq_none.mpr (TermReplayOK.fromPhys phys).universeMap))
-    exact term.Terms.rewind_unpacked_src grow.1.terms.store base hints levels legal rewind
+    exact term.Terms.rewind_unpacked_src grow.1.terms.store hints levels legal rewind
   · exact parse.validate_signature_noncomputing_src (.inr plain) phys.keys.tables.1 legal run
 
 end Leap.Host.Transfer

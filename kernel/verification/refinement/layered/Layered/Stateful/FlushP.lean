@@ -1,7 +1,10 @@
 import Layered.Stateful.ErrorImportP
 import LeapRefinement.Transfer.Twin.ParseInstallM4
+import LeapRefinement.Transfer.Twin.NbeStore
 import Layered.Stateful.DeclareRewindP
+import Layered.Stateful.EngineVerdictKeyP
 import Layered.Check.SavedBatch
+import Layered.Check.CouplingRows
 import Layered.Stateful.Flush
 import Layered.Stateful.Query
 import Layered.Stateful.Marks
@@ -117,10 +120,12 @@ theorem BodyRun.bind_lift {α β : Type} {b : Body pureSignature α} {f : α →
 /-! ### Raw arena equality across the batch -/
 
 /-- Two term stores hold the same decoded cells and level values (`TermsCellsEq`) and the same raw values in the six
-node arenas (`TermArenasEq`): what a fork (`terms_fork_leased_phys_frame`), a freeze and a rewind to a checkpoint
+node arenas (`TermArenasEq`), with the same flat backing on the universe map. The cells and raw values
+are what a fork (`terms_fork_leased_phys_frame`), a freeze and a rewind to a checkpoint
 (`terms_rewind_phys_frame`) keep. -/
 def TermsForkEq (t₁ t₂ : term.Terms) : Prop :=
-  TermsCellsEq t₁ t₂ ∧ TermArenasEq t₁.scope t₂.scope
+  TermsCellsEq t₁ t₂ ∧ TermArenasEq t₁.scope t₂.scope ∧
+    t₁.u.map.base.flat = t₂.u.map.base.flat
 
 /-- `BatchActive` with the leased input's node arenas raw-equal to the pre-dispatch input's, as the freeze in
 `dispatch_batch` leaves them; settlement needs it for the two-way `ArenasExtend`. -/
@@ -394,10 +399,408 @@ theorem check_job_phys_frameP
     (hjobVal : ∀ v, job.value = some v → v.val < termLen t.scope)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.check_job t ev st job) q = .ok (t', st', r)) :
-    TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧
+    TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧ TermsBackingKept t t' ∧
     StorePhysOK st' t'.scope ev.names ∧ CheckedStoreOK t' ev job.context st' ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
   sorry
+private theorem release_values_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {st out : nbe.Store}
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : (Twin.Body.Kernel.nbe.Store.release_values st).eval
+      (Twin.Body.Kernel.nbe.Store.release_values st).entry q = .ok (out, rest)) :
+    nbe.Store.release_values st = .ok out := by
+  unfold Twin.Body.Kernel.nbe.Store.release_values at hrun
+  obtain ⟨⟨native, _⟩, hn, afterNative⟩ := body_bind_lift_ok hrun
+  obtain ⟨⟨signatures, _⟩, hs, afterSigs⟩ := body_bind_lift_ok afterNative
+  obtain ⟨clean, mid, cleanRun, tailRun⟩ := body_bind_ok afterSigs
+  have cleanSource := store_default_src hq cleanRun
+  obtain ⟨endEq, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
+  unfold nbe.Store.release_values
+  simp only [hn, hs, cleanSource, bind_ok]
+  exact endEq
+
+private theorem workerEngine_new_key {t : term.Terms} {frozen : Option term.Frozen}
+    {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
+    {params : alloc.vec.Vec U32} {unsafeFlag partialFlag : Bool} {en : nbe.Engine}
+    {q rest : Cursor pureSignature}
+    (dead : ctx.live = false)
+    (run : let b := Twin.Body.Kernel.nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag
+      b.eval b.entry q = .ok (en, rest)) :
+    en.s.verdict_known = ctx.known := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.nbe.Engine.new.eq_body] at run
+  obtain ⟨pick, picked, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨F,V,C,S,id⟩, selected, run⟩ := body_bind_lift_ok run
+  have ctxSame : C = ctx := by
+    cases pick with
+    | inl _ =>
+      dsimp only at selected
+      iterate 8 obtain ⟨_, _, selected⟩ := bind_eq_ok selected
+      cases Result.ok_injective selected
+      rfl
+    | inr saved =>
+      cases Result.ok_injective selected
+      split at picked
+      · obtain ⟨stage, hstage, picked⟩ := bind_eq_ok picked
+        cases stage <;> dsimp only at picked
+        · cases Result.ok_injective picked
+        · cases Result.ok_injective picked
+          split at hstage
+          · obtain ⟨next, hnext, hstage⟩ := bind_eq_ok hstage
+            cases next <;> dsimp only at hstage
+            · cases Result.ok_injective hstage
+            · cases Result.ok_injective hstage
+              split at hnext
+              · obtain ⟨same, _, hnext⟩ := bind_eq_ok hnext
+                split at hnext
+                · cases Result.ok_injective hnext
+                  rfl
+                · cases Result.ok_injective hnext
+              · cases Result.ok_injective hnext
+          · cases Result.ok_injective hstage
+      · cases Result.ok_injective picked
+  subst C
+  obtain ⟨known, _, knownRun, run⟩ := body_bind_ok run
+  rw [Twin.Body.Kernel.nbe.Known.new.eq_body, Twin.Body.Kernel.synthetic.known.eq_body] at knownRun
+  have knownEq := (body_lift_ok ((body_dite_neg (by simp [dead])).symm.trans knownRun)).1
+  change Result.ok ctx.known = .ok known at knownEq
+  cases Result.ok_injective knownEq
+  obtain ⟨store, kept, run⟩ := body_bind_lift_ok run
+  have key : store.verdict_known = ctx.known := by
+    rw [keep_verdicts_for_spec] at kept
+    split at kept
+    · rename_i same
+      cases Result.ok_injective kept
+      exact same
+    · obtain ⟨_, _, kept⟩ := bind_eq_ok kept
+      cases Result.ok_injective kept
+      rfl
+  iterate 11 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  obtain ⟨done, _⟩ := body_lift_ok run
+  cases Result.ok_injective done
+  exact key
+
+private theorem workerDeclarationLoop_key
+    {t out : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {s store : nbe.Store} {decl : env.Decl} {value : Option U32}
+    {isTheorem : Bool} {limits : limits.Limits}
+    {verdict : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (dead : ctx.live = false)
+    (inputKey : s.verdict_known = ctx.known)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : let b := Twin.Body.Kernel.check.check_declaration_loop t ev ctx s decl value isTheorem limits
+      b.eval b.entry q = .ok ((out, store, verdict), rest)) :
+    store.verdict_known = s.verdict_known := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.check.check_declaration_loop.eq_body] at run
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : term.Terms × env.Environment × synthetic.Context × nbe.Store ×
+      env.Decl × Option U32 × Bool × Kernel.limits.Limits) qc
+      (out : term.Terms × nbe.Store × core.result.Result Unit (error_ast.Error error.Diagnostic)) _ =>
+      p.2.2.1.live = false →
+      AllReplies (LegalReply pureSessionProgram.closures o) qc →
+      p.2.2.2.1.verdict_known = p.2.2.1.known →
+      out.2.1.verdict_known = p.2.2.2.1.verdict_known)
+    _ ?_ () _ q (out, store, verdict) rest run dead legal inputKey
+  intro _ ⟨t, ev, ctx, store, d, value, isThm, limits⟩ calls ih q out rest run dead legal inputKey
+  dsimp only at run dead inputKey ⊢
+  iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨en, _, newRun, run⟩ := bind_body_ok run
+  have key := workerEngine_new_key dead newRun
+  obtain ⟨_, cut⟩ := body_prefix _ _ newRun
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨en₁, mode, run⟩ := bind_lift_ok run
+  unfold nbe.Engine.native_on_demand at mode
+  cases Result.ok_injective mode
+  obtain ⟨depth, _, run⟩ := bind_lift_ok run
+  obtain ⟨en₂, limited, run⟩ := bind_lift_ok run
+  unfold nbe.Engine.limit_recursion at limited
+  obtain ⟨_, _, limited⟩ := bind_eq_ok limited
+  cases Result.ok_injective limited
+  obtain ⟨b, _, run⟩ := bind_lift_ok run
+  obtain ⟨⟨r, checked⟩, _, typed, run⟩ := bind_body_ok run
+  have checkedKey := (check_typed_verdict_knownP legal typed).trans key
+  obtain ⟨_, cut⟩ := body_prefix _ _ typed
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨r', _, run⟩ := bind_lift_ok run
+  obtain ⟨pending, _, run⟩ := bind_lift_ok run
+  obtain ⟨parts, partsEq, run⟩ := bind_lift_ok run
+  unfold nbe.Engine.into_parts at partsEq
+  cases Result.ok_injective partsEq
+  cases pending with
+  | none =>
+    have done := (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective done
+    exact checkedKey.trans inputKey.symm
+  | some op =>
+    obtain ⟨⟨verdicts, writeBack⟩, writeBackRun, run⟩ := bind_lift_ok run
+    unfold nbe.Store.verdicts at writeBackRun
+    cases Result.ok_injective writeBackRun
+    obtain ⟨⟨accepted, terms, native⟩, mid, authorized, run⟩ := bind_body_ok run
+    obtain ⟨_, cut⟩ := body_prefix _ _ authorized
+    exact (ih () _ mid out rest (MBody.evalWith_call_ok run) dead
+      (allReplies_suffix (cut ▸ legal)) checkedKey).trans (checkedKey.trans inputKey.symm)
+
+/-- The returning checker store keeps the queued context’s native verdict key. -/
+theorem check_job_verdict_knownP
+    {t out : term.Terms} {ev : env.Environment} {s store : nbe.Store} {job : parse.Job}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {o : Option InputId} {q : Cursor pureSignature}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : bodyAt (Twin.Body.Kernel.parse.check_job t ev s job) q = .ok (out, store, r)) :
+    store.verdict_known = job.context.known := by
+  obtain ⟨tail, run⟩ := of_bodyAt run
+  rw [Twin.Body.Kernel.parse.check_job.eq_body] at run
+  obtain ⟨ctx, ctxEq, run⟩ := body_bind_lift_ok run
+  change Result.ok job.context = .ok ctx at ctxEq
+  cases Result.ok_injective ctxEq
+  obtain ⟨selected, _, select, run⟩ := body_bind_ok run
+  obtain ⟨known, _, _, knownRun, _, _, _, _, selectedFields⟩ :=
+    store_for_context_spec (store_for_context_src legal select)
+  unfold synthetic.Context.impl.known at knownRun
+  obtain ⟨_, _, knownRun⟩ := bind_eq_ok knownRun
+  cases Result.ok_injective knownRun
+  have selectedKey : selected.verdict_known = job.context.known := by
+    rw [selectedFields]
+  obtain ⟨_, cut⟩ := body_prefix _ _ select
+  have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨ctx, ctxEq, run⟩ := body_bind_lift_ok run
+  change Result.ok job.context = .ok ctx at ctxEq
+  cases Result.ok_injective ctxEq
+  obtain ⟨d, _, run⟩ := body_bind_lift_ok run
+  rw [Twin.Body.Kernel.check.check_declaration.eq_body] at run
+  obtain ⟨live, liveEq, run⟩ := body_bind_lift_ok run
+  change Result.ok job.context.live = .ok live at liveEq
+  cases Result.ok_injective liveEq
+  obtain ⟨_, asserted, run⟩ := body_bind_lift_ok run
+  have dead : job.context.live = false := Bool.eq_false_iff.mpr (massert_ok asserted)
+  obtain ⟨⟨mid, checked, verdict⟩, _, check, run⟩ := body_bind_ok run
+  have key := (workerDeclarationLoop_key dead selectedKey legal check).trans selectedKey
+  obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  obtain ⟨ret, _⟩ := body_lift_ok run
+  cases Result.ok_injective ret
+  exact key
+
+
+private theorem workerArenaExtends {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+    (wa : ArenaWF a) (wb : ArenaWF b) (p : arenaVals a <+: arenaVals b) : ArenaExtends a b := by
+  intro i x h
+  rw [arenaCell_eq_vals wa] at h
+  obtain ⟨suffix, eq⟩ := p
+  rw [arenaCell_eq_vals wb, ← eq, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h).1]
+  exact h
+
+private theorem workerPrefixExtends {a b : term.Terms}
+    (ha : TermsPhysOK a) (hb : TermsPhysOK b) (pre : TermsPrefix a b) :
+    TermArenasExtend a.scope b.scope ∧ ArenaExtends a.u.levels b.u.levels := by
+  let wa := ha.store.terms.store
+  let wb := hb.store.terms.store
+  exact ⟨⟨workerArenaExtends wa.packed wb.packed pre.packed,
+    workerArenaExtends wa.extra wb.extra pre.extra,
+    workerArenaExtends wa.level_args wb.level_args pre.level_args,
+    workerArenaExtends wa.wide_masks wb.wide_masks pre.wide_masks,
+    workerArenaExtends wa.nats wb.nats pre.nats,
+    workerArenaExtends wa.strs wb.strs pre.strs⟩,
+    workerArenaExtends ha.levels.mem hb.levels.mem pre.levels⟩
+
+private theorem workerCheckpointEqual {a b : term.Terms} {cp : term.TermsCheckpoint}
+    (ha : TermsPhysOK a) (hb : TermsPhysOK b) (eq : TermArenasEq b.scope a.scope)
+    (levels : arenaVals b.u.levels = arenaVals a.u.levels) (run : a.checkpoint = .ok cp) :
+    b.checkpoint = .ok cp := by
+  have lens {α : Type} [ArenaRecord α] {a b : verified_arena.Arena α}
+      (wa : ArenaWF a) (wb : ArenaWF b) (eq : arenaVals b = arenaVals a) : b.len = a.len := by
+    have same := arenaLen_agree wa wb eq
+    unfold verified_arena.Arena.len
+    simp only [alloc.sync.Arc.deref, storage.Base.impl.len, lift, bind_ok]
+    congr 1
+    apply UScalar.eq_of_val_eq
+    exact (arena_len_of_bounded (n := b.base.len.wrapping_add b.tail.len) wb.bounded (by simp [verified_arena.Arena.len, storage.Base.impl.len, alloc.sync.Arc.deref, lift, bind_ok])).trans
+      (same.trans (arena_len_of_bounded (n := a.base.len.wrapping_add a.tail.len) wa.bounded (by simp [verified_arena.Arena.len, storage.Base.impl.len, alloc.sync.Arc.deref, lift, bind_ok])).symm)
+  let wa := ha.store.terms.store
+  let wb := hb.store.terms.store
+  unfold term.Terms.checkpoint scope_backend.Storage.checkpoint at run ⊢
+  rw [lens wa.packed wb.packed eq.packed, lens wa.extra wb.extra eq.extra,
+    lens wa.level_args wb.level_args eq.level_args, lens wa.wide_masks wb.wide_masks eq.wide_masks,
+    lens wa.nats wb.nats eq.nats, lens wa.strs wb.strs eq.strs, lens ha.levels.mem hb.levels.mem levels]
+  exact run
+
+private theorem workerForkEq {a b : term.Terms}
+    (ha : TermsPhysOK a) (hb : TermsPhysOK b) (eq : TermArenasEq a.scope b.scope)
+    (levels : arenaVals a.u.levels = arenaVals b.u.levels)
+    (backing : a.u.map.base.flat = b.u.map.base.flat) : TermsForkEq a b := by
+  let wa := ha.store.terms.store
+  let wb := hb.store.terms.store
+  exact ⟨⟨(eq.extends wa wb).cells, (eq.symm.extends wb wa).cells,
+    arenaLen_agree wb.packed wa.packed eq.packed, levels⟩, eq, backing⟩
+
+private theorem workerEnvOK {a : term.Terms} {ev source : env.Environment}
+    {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
+    (h : EnvOK a source ctx rows) (snapshot : EnvSnapshotOf ev source)
+    (rowTable : EnvRows ev rows) (names : ArenaWF ev.names) : EnvOK a ev ctx rows := by
+  refine { h with
+    table := rowTable
+    namesWF := names
+    reservedSafe := ?_
+    reservedNamed := ?_
+    rowsNamed := ?_
+    declsFlat := ?_
+    nameMapFlat := ?_ }
+  · intro n d txt row cell reserved
+    rw [arenaCell_agree h.namesWF names snapshot.2.2.1] at cell
+    exact h.reservedSafe n d txt row cell reserved
+  · intro txt n reserved resolved
+    rw [arenaCell_agree h.namesWF names snapshot.2.2.1]
+    exact h.reservedNamed txt n reserved (by simpa only [resolve_name_map snapshot.2.1] using resolved)
+  · intro n d row
+    rw [arenaLen_agree h.namesWF names snapshot.2.2.1]
+    exact h.rowsNamed n d row
+  · rw [snapshot.1]
+    exact h.declsFlat
+  · rw [snapshot.2.1]
+    exact h.nameMapFlat
+
+private theorem worker_staticWorld_snapshot {t : term.Terms} {ev ev' : env.Environment}
+    {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
+    (source : EnvRows ev rows) (snapshot : EnvRows ev' rows) (snap : EnvSnapshotOf ev' ev)
+    (names : arenaCell ev'.names = arenaCell ev.names)
+    (keys : arenaCell ev'.name_keys = arenaCell ev.name_keys) :
+    staticWorld t ev' ctx kn = staticWorld t ev ctx kn := by
+  classical
+  have decls (n : U32) : ev'.get_opt n = ev.get_opt n :=
+    (env_get_opt_rows snapshot n).trans (env_get_opt_rows source n).symm
+  have resolves (text : Str) : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text :=
+    resolve_name_map snap.2.1 ctx text
+  have keyReads : IndexExtends ev'.name_keys ev.name_keys :=
+    fun i x h => index_cell_iff.mpr (keys ▸ index_cell_iff.mp h)
+  have nameReads : IndexExtends ev'.names ev.names :=
+    fun i x h => index_cell_iff.mpr (names ▸ index_cell_iff.mp h)
+  have backKeys : IndexExtends ev.name_keys ev'.name_keys :=
+    fun i x h => index_cell_iff.mpr (keys.symm ▸ index_cell_iff.mp h)
+  have backNames : IndexExtends ev.names ev'.names :=
+    fun i x h => index_cell_iff.mpr (names.symm ▸ index_cell_iff.mp h)
+  have receipt (n : U32) : NativeMatch t ev' ctx n ↔ NativeMatch t ev ctx n := by
+    constructor
+    · exact NativeMatch.mono (.refl _) (.refl _) keyReads nameReads
+        (fun text _ h => resolves text ▸ h) (fun n _ h => by rwa [← snap.1])
+    · exact NativeMatch.mono (.refl _) (.refl _) backKeys backNames
+        (fun text _ h => (resolves text).symm ▸ h) (fun n _ h => by rwa [snap.1])
+  let nameAt (e : env.Environment) (n : U32) : Result Str := do
+    let a ← env.Environment.impl.names e
+    let i ← lift (UScalar.cast .Usize n)
+    let arc ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i
+    Result.ok (alloc.sync.Arc.deref arc)
+  have nameAgrees (n : U32) (s : Str) : nameAt ev' n = .ok s ↔ nameAt ev n = .ok s := by
+    unfold nameAt env.Environment.impl.names
+    simp only [lift, alloc.sync.Arc.deref, bind_ok]
+    constructor
+    · intro h
+      obtain ⟨x, read, tail⟩ := bind_eq_ok h
+      exact (bind_of_ok (nameReads _ _ read)).trans tail
+    · intro h
+      obtain ⟨x, read, tail⟩ := bind_eq_ok h
+      exact (bind_of_ok (backNames _ _ read)).trans tail
+  have ops (n : U32) (op : native.Op) :
+      (∃ s, nameAt ev' n = .ok s ∧ native.Op.of s = .ok (some op)) ↔
+      (∃ s, nameAt ev n = .ok s ∧ native.Op.of s = .ok (some op)) := by
+    simp only [nameAgrees]
+  unfold staticWorld
+  congr 1
+  · funext n
+    rw [decls n]
+  · funext n
+    change (if h : ∃ op s, nameAt ev' n = .ok s ∧ native.Op.of s = .ok (some op)
+      then some h.choose else none) =
+      (if h : ∃ op s, nameAt ev n = .ok s ∧ native.Op.of s = .ok (some op)
+        then some h.choose else none)
+    have agree := exists_congr fun op => ops n op
+    by_cases found : ∃ op s, nameAt ev' n = .ok s ∧ native.Op.of s = .ok (some op)
+    · have found' := agree.mp found
+      rw [dite_eq_left found, dite_eq_left found']
+      obtain ⟨left, hleft, opleft⟩ := found.choose_spec
+      obtain ⟨right, hright, opright⟩ := found'.choose_spec
+      have textEq := Result.ok_injective (((nameAgrees n left).mp hleft).symm.trans hright)
+      subst right
+      exact Result.ok_injective (opleft.symm.trans opright)
+    · rw [dite_eq_right found, dite_eq_right (fun h => found (agree.mpr h))]
+  · funext n
+    change ((∃ op s, nameAt ev' n = .ok s ∧ native.Op.of s = .ok (some op)) ∧ _) =
+      ((∃ op s, nameAt ev n = .ok s ∧ native.Op.of s = .ok (some op)) ∧ _)
+    exact propext (and_congr (exists_congr fun op => ops n op) (receipt n))
+
+private theorem workerCheckedPool {s₀ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {t child : term.Terms} {ev : env.Environment} {job : parse.Job} {st out : nbe.Store}
+    (hrep : Rep s₀ k g ctr) (jobMem : job ∈ s₀.jobs.val)
+    (ht : TermsPhysOK t) (hchild : TermsPhysOK child)
+    (fork : TermsForkEq t s₀.t) (pre : TermsPrefix t child)
+    (rows : EnvRows ev g.rows) (names : FlushNameKeysOK ev) (snap : EnvSnapshotOf ev s₀.env)
+    (checked : CheckedStoreOK child ev job.context st)
+    (key : st.verdict_known = job.context.known)
+    (finish : (out = st ∧ TermArenasEq child.scope t.scope ∧
+        arenaCell child.u.levels = arenaCell t.u.levels) ∨
+      st.release_values = .ok out ∨ st.clear = .ok out) :
+    StorePoolEntryOK s₀ g.rows out := by
+  let jobs := hrep.2.2.2.2.2.2
+  let valid := jobs.jobs job jobMem
+  let src := hrep.2.2.1.core.terms
+  have known : KnownResolutions ev job.context job.context.known := by
+    intro i txt m atText atSlot
+    rw [resolve_name_map snap.2.1]
+    exact valid.known i txt m atText atSlot
+  have reader := workerEnvOK valid.env snap rows names.tables.1
+  obtain ⟨nodes, levels⟩ := workerPrefixExtends ht hchild pre
+  have forkNodes := fork.2.1.symm.extends src.store.terms.store ht.store.terms.store
+  have forkLevel := arenaCell_agree src.levels.mem ht.levels.mem fork.1.2.2.2
+  obtain ⟨generation, receipts, _, G, inv, empty⟩ := checked
+  have finish' : (out = st ∧ TermStoreWF child.scope ∧ TermArenasEq child.scope s₀.t.scope ∧
+        arenaCell child.u.levels = arenaCell s₀.t.u.levels) ∨
+      st.release_values = .ok out ∨ st.clear = .ok out := by
+    rcases finish with ⟨eq, termEq, levelEq⟩ | trim
+    · exact .inl ⟨eq, hchild.store.terms.store, termEq.trans fork.2.1, levelEq.trans forkLevel⟩
+    · exact .inr trim
+  obtain ⟨outGen, outKey, hold, G', outInv, outEmpty⟩ :=
+    worker_store_at_base src.store src.levels reader
+      (forkNodes.trans nodes) (fun i x cell => levels i x (by rw [forkLevel]; exact cell))
+      generation key known receipts inv empty finish'
+  have nameEq := arenaCell_agree valid.env.namesWF names.tables.1 snap.2.2.1
+  have keysEq := arenaCell_agree hrep.2.2.1.core.keys.tables.flush.2.1 names.tables.2.1 snap.2.2.2
+  have keepRows : RowsKept ev s₀.env := fun n d h =>
+    ⟨d, by rw [← snap.1]; exact h, RowKept.refl d⟩
+  have hold' : HolderOK s₀.t s₀.env out.verdict_known out.native := by
+    rw [outKey] at hold ⊢
+    intro ctx agrees
+    exact (hold job.context known.headsAt).grow (.refl _) (.refl _)
+      (fun i x h => index_cell_iff.mpr (by rw [← keysEq]; exact index_cell_iff.mp h))
+      (fun i x h => index_cell_iff.mpr (by rw [← nameEq]; exact index_cell_iff.mp h))
+      (known.headsKept agrees) keepRows
+  refine .inr ⟨job.context, outGen, valid.dead.1, valid.dead.2, hold', ?_, ?_⟩
+  · intro n hit
+    obtain ⟨d, found⟩ := hold'.has_decl hit
+    exact valid.env.rowsNamed n d (Result.ok_injective ((valid.env.table.map n).symm.trans found))
+  · intro target ctx eligible gen
+    have same : target = s₀.env ∧ ctx = job.context := by
+      cases eligible with
+      | captured => exact ⟨rfl, (jobs.gensCached job jobMem gen).symm⟩
+      | queued other => exact ⟨rfl, (jobs.gens job jobMem _ other gen).symm⟩
+    obtain ⟨rfl, rfl⟩ := same
+    have world := worker_staticWorld_snapshot (t := s₀.t) (ctx := job.context)
+      (kn := job.context.known) valid.env.table reader.table snap nameEq keysEq
+    exact ⟨rfl, g.rows, G', fun _ => rfl, valid.known.knownOK, valid.env,
+      world ▸ Layered.Check.StoreInv.env_congr_rows outInv reader valid.env, outEmpty⟩
+
+private theorem workerError_context {old out : error_ast.Error error.Diagnostic}
+    {text : Str} (run : error.ErrorDiagnostic.context old text = .ok out) :
+    errorStorage out = errorStorage old := by
+  unfold error.ErrorDiagnostic.context at run
+  cases old <;> simp only [error.ErrorDiagnostic.diagnostic_mut, bind_ok] at run
+  all_goals
+    iterate 2 obtain ⟨_, _, run⟩ := bind_eq_ok run
+    cases Result.ok_injective run
+    rfl
+
+
 /-- frame §4, plan §4 row 5: Physical invariants for a single worker check, with `JobCheckedOKP` on success. -/
 theorem check_one_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
@@ -434,13 +837,140 @@ theorem check_one_phys_frameP
     (r = .Ok () → TermsForkEq t' t ∧ term.Terms.checkpoint t' = .ok base ∧
       JobCheckedOKP o s₀ g.rows ev job) ∧
     (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
-  sorry
+  obtain ⟨rest, run⟩ := of_bodyAt hrun
+  rw [Twin.Body.Kernel.parse.check_one.eq_body] at run
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨child, checked, verdict⟩, after, jobRun, run⟩ := body_bind_ok run
+  obtain ⟨used, cut⟩ := body_prefix _ _ jobRun
+  have jobLegal : AllReplies (LegalReply pureSessionProgram.closures o) used :=
+    fun reply mem => (cut ▸ hq) reply (List.mem_append_left _ mem)
+  have afterLegal : AllReplies (LegalReply pureSessionProgram.closures o) after :=
+    allReplies_suffix (cut ▸ hq)
+  have didCheck := bodyAt_truncate (cut ▸ jobRun)
+  have key := check_job_verdict_knownP jobLegal didCheck
+  obtain ⟨childOK, childNames, pre, backing, checkedPhys, checkedOK, errorOK⟩ :=
+    check_job_phys_frameP hrep hjobMem ht hn htEq hrows hen hkeys hsnap hst hpool hctx hjobDecl hjobVal jobLegal didCheck
+  obtain ⟨_, afterRead, read, run⟩ := body_bind_ok run
+  obtain ⟨_, readCut⟩ := body_prefix _ _ read
+  have afterLegal := allReplies_suffix (readCut ▸ afterLegal)
+  obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨action, budgetDone⟩, _, run⟩ := body_bind_lift_ok run
+  dsimp only at run
+  cases verdict with
+  | Err err =>
+    obtain ⟨fresh, _, freshRun, run⟩ := body_bind_ok run
+    have defaulted := store_default_src afterLegal freshRun
+    iterate 3 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, _, _, run⟩ := body_bind_ok run
+    obtain ⟨done, _⟩ := body_lift_ok run
+    obtain ⟨_, _, done⟩ := bind_eq_ok done
+    obtain ⟨decorated, contextRun, done⟩ := bind_eq_ok done
+    cases Result.ok_injective done
+    obtain ⟨_, _, empty, untagged⟩ := store_default_spec defaulted
+    refine ⟨childOK, childNames, pre, storePhysOK_default defaulted,
+      .inl ⟨untagged, (fun _ _ _ mem => by simp [empty] at mem), ?_⟩, ?_, ?_⟩
+    · intro W reader
+      exact ⟨_, (store_default_inv defaulted).1⟩
+    · intro never
+      cases never
+    · intro e eq storage found
+      cases eq
+      rw [workerError_context contextRun] at found
+      exact errorOK err rfl storage found
+  | Ok u =>
+    cases u
+    have verified : JobCheckedOKP o s₀ g.rows ev job :=
+      ⟨t, child, st, checked, used, ht, hn, htEq, hst, hpool, jobLegal, didCheck⟩
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, baseLen, -, -, -, keepFlat, -⟩ := backing
+    have baseBound : child.scope.base_len.val ≤ termLen t.scope := by
+      rw [baseLen]
+      exact ht.store.terms.freeBounds.baseLen
+    obtain ⟨-, -, -, -, -, -, -, -, inputFlat, -⟩ := hrep.2.2.1.core.unpacked
+    have beforeFlat := htEq.2.2.trans inputFlat
+    have childFlat : child.u.map.base.flat = none := by
+      apply Option.isNone_iff_eq_none.mp
+      rw [keepFlat, beforeFlat]
+      rfl
+    have trimFrame {terms : term.Terms} {store : nbe.Store}
+        (rewind : child.rewind base = .ok terms)
+        (trim : checked.release_values = .ok store ∨ checked.clear = .ok store) :
+        TermsPhysOK terms ∧ TermNamesIn terms ev.names ∧ TermsPrefix t terms ∧
+        StorePhysOK store s₀.t.scope ev.names ∧ StorePoolEntryOK s₀ g.rows store ∧
+        TermsForkEq terms t ∧ terms.checkpoint = .ok base := by
+      obtain ⟨termsOK, termsNames, eq, levels⟩ := terms_rewind_phys_frame ht hn childOK pre baseBound hcp rewind
+      have flat := (terms_rewind_map_flat arcGetMutLaw rewind).trans childFlat
+      have storePhys : StorePhysOK store s₀.t.scope ev.names := by
+        rcases trim with release | clear
+        · exact storePhysOK_release_values release
+        · exact storePhysOK_clear clear
+      exact ⟨termsOK, termsNames, TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl t) eq levels, storePhys,
+        workerCheckedPool hrep hjobMem ht childOK htEq pre hrows hkeys hsnap checkedOK key (.inr trim),
+        workerForkEq termsOK ht eq levels (flat.trans beforeFlat.symm), workerCheckpointEqual ht termsOK eq levels hcp⟩
+    have replayRewind {p tail : Cursor pureSignature} {out : term.Terms}
+        (legal : AllReplies (LegalReply pureSessionProgram.closures o) p)
+        (run : let b := Twin.Body.Kernel.term.Terms.rewind child base
+          b.eval b.entry p = .ok (out, tail)) : child.rewind base = .ok out := by
+      apply Leap.Host.Transfer.term.Terms.rewind_src childOK.store.terms.store
+        childOK.store.hints.hintBasesUnpacked _ legal run
+      intro fm found
+      rw [childFlat] at found
+      cases found
+    have clearFrame (run : let b := (Twin.Body.Kernel.nbe.Store.clear checked).bind (fun store =>
+            (Twin.Body.Kernel.term.Terms.rewind child base).bind (fun terms =>
+              Body.lift (Result.ok ((terms, store, core.result.Result.Ok ()), budgetDone))))
+        b.eval b.entry afterRead = .ok (((t', st', r), budget'), rest)) :
+        TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧ TermsPrefix t t' ∧
+        StorePhysOK st' s₀.t.scope ev.names ∧ StorePoolEntryOK s₀ g.rows st' ∧
+        (r = .Ok () → TermsForkEq t' t ∧ t'.checkpoint = .ok base ∧ JobCheckedOKP o s₀ g.rows ev job) ∧
+        (∀ err, r = .Err err → ErrorPhysOK err ev.names) := by
+      dsimp only at run
+      obtain ⟨store, _, clear, run⟩ := body_bind_ok run
+      obtain ⟨_, clearCut⟩ := body_prefix _ _ clear
+      obtain ⟨terms, _, rewind, run⟩ := body_bind_ok run
+      have cleared := Leap.Host.Transfer.nbe.Store.clear_src afterLegal clear
+      have rewound := replayRewind (allReplies_suffix (clearCut ▸ afterLegal)) rewind
+      obtain ⟨endEq, _⟩ := body_lift_ok run
+      cases Result.ok_injective endEq
+      obtain ⟨phys, names, termsPre, store, pool, fork, cp⟩ := trimFrame rewound (.inr cleared)
+      exact ⟨phys, names, termsPre, store, pool, fun _ => ⟨fork, cp, verified⟩, fun _ e => nomatch e⟩
+    cases action with
+    | Clear => exact clearFrame run
+    | Release =>
+      obtain ⟨store, _, release, run⟩ := body_bind_ok run
+      obtain ⟨_, releaseCut⟩ := body_prefix _ _ release
+      obtain ⟨terms, _, rewind, run⟩ := body_bind_ok run
+      have released := release_values_src afterLegal release
+      have rewound := replayRewind (allReplies_suffix (releaseCut ▸ afterLegal)) rewind
+      obtain ⟨endEq, _⟩ := body_lift_ok run
+      cases Result.ok_injective endEq
+      obtain ⟨phys, names, termsPre, store, pool, fork, cp⟩ := trimFrame rewound (.inl released)
+      exact ⟨phys, names, termsPre, store, pool, fun _ => ⟨fork, cp, verified⟩, fun _ e => nomatch e⟩
+    | Keep =>
+      obtain ⟨actual, cpRun, run⟩ := body_bind_lift_ok run
+      obtain ⟨ne, cmpRun, run⟩ := body_bind_lift_ok run
+      by_cases moved : ne = true
+      · exact clearFrame ((body_dite_pos moved).symm.trans run)
+      · replace run := (body_dite_neg moved).symm.trans run
+        have same : actual = base := Classical.byContradiction fun diff => moved ((terms_checkpoint_ne cmpRun).2 diff)
+        have checkedCp := same ▸ cpRun
+        obtain ⟨endEq, _⟩ := body_lift_ok run
+        cases Result.ok_injective endEq
+        obtain ⟨eq, levels⟩ := terms_same_checkpoint_arenas ht childOK pre hcp checkedCp
+        have fork := workerForkEq childOK ht eq levels (childFlat.trans beforeFlat.symm)
+        have levelCell := arenaCell_agree ht.levels.mem childOK.levels.mem levels
+        refine ⟨childOK, childNames, pre, ⟨checkedPhys.termsIn.mono ?_, checkedPhys.names⟩,
+          workerCheckedPool hrep hjobMem ht childOK htEq pre hrows hkeys hsnap checkedOK key
+            (.inl ⟨rfl, eq, levelCell⟩),
+          fun _ => ⟨fork, checkedCp, verified⟩, fun _ e => nomatch e⟩
+        exact Nat.le_of_eq (fork.1.2.2.1.trans htEq.1.2.2.1)
+
+
 private theorem TermsForkEq.trans {a b c : term.Terms}
     (h : TermsForkEq a b) (h' : TermsForkEq b c) : TermsForkEq a c :=
   ⟨⟨fun i x hh => h'.1.1 i x (h.1.1 i x hh),
     fun i x hh => h.1.2.1 i x (h'.1.2.1 i x hh),
     h.1.2.2.1.trans h'.1.2.2.1, h.1.2.2.2.trans h'.1.2.2.2⟩,
-    h.2.trans h'.2⟩
+    h.2.1.trans h'.2.1, h.2.2.trans h'.2.2⟩
 
 private theorem termsIn_at_fork {t a : term.Terms} {st : nbe.Store}
     (h : StoreTermsIn st t.scope) (hfork : TermsForkEq t a) : StoreTermsIn st a.scope :=
@@ -458,17 +988,17 @@ private theorem storePhys_at_fork {t a : term.Terms} {st : nbe.Store}
 
 
 private theorem TermsForkEq.refl (t : term.Terms) : TermsForkEq t t :=
-  ⟨⟨fun _ _ h => h, fun _ _ h => h, rfl, rfl⟩, TermArenasEq.refl _⟩
+  ⟨⟨fun _ _ h => h, fun _ _ h => h, rfl, rfl⟩, TermArenasEq.refl _, rfl⟩
 
 private theorem TermsForkEq.reverse_prefix {a b : term.Terms}
     (h : TermsForkEq a b) : TermsPrefix b a := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [h.2.packed]
-  · rw [h.2.extra]
-  · rw [h.2.level_args]
-  · rw [h.2.wide_masks]
-  · rw [h.2.nats]
-  · rw [h.2.strs]
+  · rw [h.2.1.packed]
+  · rw [h.2.1.extra]
+  · rw [h.2.1.level_args]
+  · rw [h.2.1.wide_masks]
+  · rw [h.2.1.nats]
+  · rw [h.2.1.strs]
   · rw [h.1.2.2.2]
 
 private theorem index_slice {α : Type} {s : Slice α} {i : Usize} {x : α}
@@ -1183,16 +1713,19 @@ private theorem queued_context_names_in {s : parse.Input} {k : Model.K} {g : Rep
   obtain ⟨_, _, atName, _⟩ := (resolved text spelling n).mp h
   exact valid.env.namesWF.some_lt atName
 
-private theorem forkTerms_cells {t child : term.Terms}
+private theorem forkTerms_cells {t child owner : term.Terms} {lease : term.TermsLease}
     (ht : TermsPhysOK t) (hc : TermsPhysOK child)
-    (same : TermArenasEq child.scope t.scope) (levels : arenaVals child.u.levels = arenaVals t.u.levels) :
+    (same : TermArenasEq child.scope t.scope) (levels : arenaVals child.u.levels = arenaVals t.u.levels)
+    (fork : term.Terms.fork_leased t = .ok ((child, lease), owner)) :
     TermsForkEq child t := by
   have fromChild := same.extends hc.store.terms.store ht.store.terms.store
   have toChild := same.symm.extends ht.store.terms.store hc.store.terms.store
   have childLength : termLen child.scope = termLen t.scope := by
     change arenaLen child.scope.packed = arenaLen t.scope.packed
     rw [← arenaVals_length hc.store.terms.store.packed, ← arenaVals_length ht.store.terms.store.packed, same.packed]
-  exact ⟨⟨fromChild.cells, toChild.cells, childLength, levels⟩, same⟩
+  exact ⟨⟨fromChild.cells, toChild.cells, childLength, levels⟩, same,
+    congrArg (fun base : alloc.sync.Arc (storage.Map level_ast.Univ U32) => base.flat)
+      (terms_fork_leased_child_map_base fork)⟩
 
 
 private theorem retireArena_fields {α : Type} {a a' : verified_arena.Arena α}
@@ -1369,7 +1902,9 @@ theorem recheck_phys_frameP
     | @catchOk _ _ _ result progress qr _ _ caught caughtRun =>
       obtain ⟨childPhys, childNames, sameNodes, sameLevels, _, _, _, _, _, _⟩ :=
         terms_fork_leased_phys_frame act.termsPhys act.termNames act.freeTailEmpty fork
-      have childFork := (forkTerms_cells act.termsPhys childPhys sameNodes sameLevels).trans ⟨act.termsEq, hact.2⟩
+      have mapFlat := act.unpacked.2.2.2.2.2.2.2.2.1.trans core.unpacked.2.2.2.2.2.2.2.2.1.symm
+      have childFork := (forkTerms_cells act.termsPhys childPhys sameNodes sameLevels fork).trans
+        ⟨act.termsEq, hact.2, mapFlat⟩
       have envLen : arenaLen batch.env.names = arenaLen s₀.env.names := by
         rw [← arenaVals_length act.batchEnvKeys.tables.1, ← arenaVals_length core.keys.tables.1,
           act.batchEnvSnap.2.2.1]
@@ -2102,9 +2637,10 @@ private theorem releasedBatch_phys {s₀ s out : parse.Input} {k : Model.K}
   have physical : TermsPhysOK out.t := termsEq.symm ▸ act.termsPhys
   have fork : TermsForkEq out.t s₀.t := by
     rw [termsEq]
-    exact ⟨act.termsEq, active.2⟩
+    exact ⟨act.termsEq, active.2,
+      act.unpacked.2.2.2.2.2.2.2.2.1.trans prePhys.core.unpacked.2.2.2.2.2.2.2.2.1.symm⟩
   have forkBack : TermsForkEq s₀.t out.t :=
-    ⟨⟨fork.1.2.1, fork.1.1, fork.1.2.2.1.symm, fork.1.2.2.2.symm⟩, fork.2.symm⟩
+    ⟨⟨fork.1.2.1, fork.1.1, fork.1.2.2.1.symm, fork.1.2.2.2.symm⟩, fork.2.1.symm, fork.2.2.symm⟩
   have namesVals : arenaVals out.env.names = arenaVals s₀.env.names := envValues.1.trans act.namesEq.1
   have keyVals : arenaVals out.env.name_keys = arenaVals s₀.env.name_keys := envValues.2.trans act.namesEq.2
   have cellsN := arenaCell_agree prePhys.core.keys.tables.1 keys.tables.1 namesVals
@@ -2112,12 +2648,12 @@ private theorem releasedBatch_phys {s₀ s out : parse.Input} {k : Model.K}
   have cellsL := arenaCell_agree prePhys.core.terms.levels.mem physical.levels.mem fork.1.2.2.2
   have forward : ArenasExtend s₀ out :=
     ⟨fork.reverse_prefix, ⟨by rw [namesVals], by rw [keyVals]⟩,
-      forkBack.2.extends prePhys.core.terms.store.terms.store physical.store.terms.store,
+      forkBack.2.1.extends prePhys.core.terms.store.terms.store physical.store.terms.store,
       fun i v h => by rw [cellsL]; exact h, fun i v h => by rw [cellsN]; exact h,
       fun i v h => by rw [cellsK]; exact h⟩
   have backward : ArenasExtend out s₀ :=
     ⟨forkBack.reverse_prefix, ⟨by rw [namesVals], by rw [keyVals]⟩,
-      fork.2.extends physical.store.terms.store prePhys.core.terms.store.terms.store,
+      fork.2.1.extends physical.store.terms.store prePhys.core.terms.store.terms.store,
       fun i v h => by rw [cellsL] at h; exact h, fun i v h => by rw [cellsN] at h; exact h, fun i v h => by rw [cellsK] at h; exact h⟩
   have nLen := arenaLen_agree act.keys.tables.1 keys.tables.1 envValues.1
   have termNames : TermNamesIn out.t out.env.names := by
@@ -3924,12 +4460,10 @@ theorem rep_rollback_ownedP
     have frozenBacking := terms_freeze_backing frozenSource
     have frozenUnpacked : InputUnpacked { s with t := frozen } :=
       InputUnpacked.of_backing hp.unpacked (by simp [EnvBackingKept]) frozenBacking
-    have ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, baseLen, _, _, _, _, _⟩ :=
-      frozenBacking
     have legal := cursor_after hq freeze
     obtain ⟨rewound, _, rewind, run⟩ := body_bind_ok run
     have rewindSource := Leap.Host.Transfer.term.Terms.rewind_unpacked_src
-      frozenPhysical.store.terms.store (baseLen.trans hp.freshBase.2)
+      frozenPhysical.store.terms.store
       frozenPhysical.store.hints.hintBasesUnpacked
       frozenUnpacked.2.2.2.2.2.2.2.2.1 legal rewind
     have legal := cursor_after legal rewind
@@ -4029,22 +4563,6 @@ theorem rep_rollback_wrong_ownerP
 section ReleaseMemory
 
 open Leap.Host.Occurrence (MBody)
-
-private theorem release_values_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {st out : nbe.Store}
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (hrun : (Twin.Body.Kernel.nbe.Store.release_values st).eval
-      (Twin.Body.Kernel.nbe.Store.release_values st).entry q = .ok (out, rest)) :
-    nbe.Store.release_values st = .ok out := by
-  unfold Twin.Body.Kernel.nbe.Store.release_values at hrun
-  obtain ⟨⟨native, _⟩, hn, afterNative⟩ := body_bind_lift_ok hrun
-  obtain ⟨⟨signatures, _⟩, hs, afterSigs⟩ := body_bind_lift_ok afterNative
-  obtain ⟨clean, mid, cleanRun, tailRun⟩ := body_bind_ok afterSigs
-  have cleanSource := store_default_src hq cleanRun
-  obtain ⟨endEq, _⟩ := Leap.Host.PureRun.body_lift_ok tailRun
-  unfold nbe.Store.release_values
-  simp only [hn, hs, cleanSource, bind_ok]
-  exact endEq
 
 private theorem release_loop_src {o : Option InputId} {q rest : Cursor pureSignature}
     {s out : parse.Input} {i : Usize}
