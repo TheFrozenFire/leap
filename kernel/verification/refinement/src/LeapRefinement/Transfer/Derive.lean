@@ -96,13 +96,20 @@ private partial def exposeFacts (proof : Expr) : TacticM Unit := withMainContext
 
 elab "transfer_input_base" : tactic => withMainContext do
   let goal ← getMainGoal
-  let target ← goal.getType
+  let target ← whnfR (← goal.getType)
+  unless target.isAppOfArity ``FlatBaseOK 3 do
+    throwError "expected a flat-base goal"
+  let targetArgs := target.getAppArgs
   for candidate in ← getLCtx do
     if candidate.isImplementationDetail then continue
     let type := candidate.type.consumeMData.headBeta
-    if !type.isAppOf ``FlatBaseOK then continue
+    if !type.isAppOfArity ``FlatBaseOK 3 then continue
+    let typeArgs := type.getAppArgs
     let state ← saveState
-    if ← withTransparency .default (isDefEq type target) then
+    if ← withTransparency .default (do
+      unless ← isDefEq typeArgs[0]! targetArgs[0]! do return false
+      unless ← isDefEq typeArgs[1]! targetArgs[1]! do return false
+      isDefEq typeArgs[2]! targetArgs[2]!) then
       goal.assign candidate.toExpr
       replaceMainGoal []
       return
