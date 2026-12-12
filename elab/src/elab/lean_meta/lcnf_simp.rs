@@ -3014,18 +3014,13 @@ impl<'a> SimpRunner<'a> {
         };
         let decl_name = c.decl_name();
         let args = c.args();
-        let target_opt = if self.phase == 0 {
-            env::compiler::lookup_base_decl_in_env(rt, self.env.borrow(), decl_name)?
-        } else {
-            env::compiler::lookup_mono_decl_in_env(rt, self.env.borrow(), decl_name)?
-        };
-        let Some(target_opt) = target_opt else {
+        let Some(meta_opt) = env::compiler::lookup_decl_meta_in_env(rt, self.env.borrow(), decl_name, self.phase)? else {
             return Err(SimpErr::BailToLean);
         };
-        let Some(target_decl) = target_opt.borrow().get() else {
+        let Some((target_arity, _, _)) = meta_opt else {
             return Ok(None);
         };
-        if target_decl.to_signature().params().len() <= args.len() {
+        if target_arity <= args.len() {
             return Ok(None);
         }
         let Some(const_ty_opt) = env::const_type_in_env(rt, self.env.borrow(), decl_name)? else {
@@ -3824,19 +3819,9 @@ impl<'a> SimpRunner<'a> {
                 let prev = self.inline_stack_occs.get(dn).copied();
                 let num_occs = prev.unwrap_or(0) + 1;
                 if info.recursive {
-                    let decl_opt = if self.phase == 0 {
-                        env::compiler::lookup_base_decl_in_env(rt, self.env.borrow(), dn)?
-                    } else {
-                        env::compiler::lookup_mono_decl_in_env(rt, self.env.borrow(), dn)?
-                    };
-                    let is_if_reduce = decl_opt
-                        .and_then(|o| {
-                            o.borrow().get().and_then(|d| {
-                                d.inline_attr()
-                                    .get()
-                                    .map(|k| matches!(k.view(), LcnfInlineAttributeKindView::InlineIfReduce))
-                            })
-                        })
+                    let is_if_reduce = env::compiler::lookup_decl_meta_in_env(rt, self.env.borrow(), dn, self.phase)?
+                        .flatten()
+                        .map(|(_, _, is_ifr)| is_ifr)
                         .unwrap_or(false);
                     if is_if_reduce && num_occs > self.max_rec_inline_if_reduce {
                         return Err(SimpErr::BailToLean);

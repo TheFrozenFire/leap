@@ -468,6 +468,37 @@ pub(in crate::elab::lean_meta) fn lookup_impure_sig_in_env<C: Core>(
     }
 }
 
+/// Read `(params.len(), has_code, is_inline_if_reduce)` from `baseExt` (phase 0) or `monoExt` (phase 1)
+/// without running a recursive `Shape` walk over `LcnfDecl` and its `Expr` types.
+/// Returns `Ok(None)` if native extension lookup cannot answer, `Ok(Some(None))` if missing.
+pub(in crate::elab::lean_meta) fn lookup_decl_meta_in_env<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+    phase: u8,
+) -> R<Option<Option<(usize, bool, bool)>>> {
+    let ext = if phase == 0 {
+        cached_ext(rt, |e| &mut e.base_ext, "Lean.Compiler.LCNF.baseExt")?
+    } else {
+        cached_ext(rt, |e| &mut e.mono_ext, "Lean.Compiler.LCNF.monoExt")?
+    };
+    let Some(opt) = lookup_ext(rt, env, ext, name.erase(), false, false)? else {
+        return Ok(None);
+    };
+    let opt_ref = opt.borrow();
+    if opt_ref.is_scalar() {
+        return Ok(Some(None));
+    }
+    let decl = opt_ref.field(0);
+    let arity = decl.field(0).field(3).array_size();
+    let val = decl.field(1);
+    let has_code = !val.is_scalar() && val.tag() == 0;
+    let inline_attr = decl.field(2);
+    // InlineAttributeKind.inlineIfReduce has constructor tag 3 (scalar 3).
+    let is_if_reduce = !inline_attr.is_scalar() && inline_attr.field(0).is_scalar() && inline_attr.field(0).unbox() == 3;
+    Ok(Some(Some((arity, has_code, is_if_reduce))))
+}
+
 /// Read only `decl.to_signature().params().len()` from `baseExt` (phase 0) or `monoExt` (phase 1),
 /// avoiding a full recursive `Shape` walk over the callee `LcnfDecl` and its `Expr` types.
 pub(in crate::elab::lean_meta) fn lookup_decl_arity_in_env<C: Core>(

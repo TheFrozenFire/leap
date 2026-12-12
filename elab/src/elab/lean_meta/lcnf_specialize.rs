@@ -401,14 +401,12 @@ impl<'a> SpecializeCheckCtx<'a> {
         if !self.should_specialize(rt, entry, args)? {
             return Ok(SpecScan::NoSpec);
         }
-        let Some(base_opt) = env::compiler::lookup_base_decl_in_env(rt, self.env_obj.borrow(), dn)?
+        let Some(meta_opt) = env::compiler::lookup_decl_meta_in_env(rt, self.env_obj.borrow(), dn, 0)?
         else {
             return Ok(SpecScan::NeedsLean);
         };
-        if let Some(base_decl) = base_opt.borrow().get() {
-            if matches!(base_decl.value().view(), LcnfDeclValueView::Code(_)) {
-                return Ok(SpecScan::NeedsLean);
-            }
+        if meta_opt.is_some_and(|(_, has_code, _)| has_code) {
+            return Ok(SpecScan::NeedsLean);
         }
         Ok(SpecScan::NoSpec)
     }
