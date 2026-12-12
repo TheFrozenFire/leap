@@ -73,7 +73,7 @@ theorem view_class_rows_congr {t t' : term.Terms} {ev ev' : env.Environment} {ct
   by_cases empty : vw.decl_meta.val = []
   · have old := hE.table.map n
     have current := hE'.table.map n
-    unfold lookupDeclInMap at old current
+    unfold Leap.EndStatement.lookupDeclInMap at old current
     simp only [empty, ↓reduceIte, env.Environment.impl.decls, hvw, bind_ok, alloc.sync.Arc.deref,
       old, current]
   · simp only [empty, ↓reduceIte]
