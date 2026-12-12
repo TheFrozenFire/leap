@@ -4,7 +4,7 @@ public import LeapRefinement.Transfer.Twin.DeclarationM4
 public import LeapRefinement.Transfer.Twin.FixedInputReplay
 public import LeapRefinement.Transfer.Twin.ParseInstallM4
 public import LeapRefinement.Transfer.Twin.ParseViewNames
-meta import LeapRefinement.Transfer.Derive
+public import LeapRefinement.Transfer.Twin.ProjectionReplay
 
 /-! Source equations for the front checks of an inductive block (m3-inductive §1.7, S0). -/
 
@@ -13,15 +13,6 @@ meta import LeapRefinement.Transfer.Derive
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.EndStatement Leap.Statement Leap.Host Leap.Host.Accessors Leap.Host.Occurrence Leap.Host.PureRun
 open Leap.Refinement.Terms
-
-
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.with_const_universe_args_from_packed.i34551488_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args_from_packed.i34551488.LeapRefinement.Host.Twin.Bodies.L006_2
-  with "0.2.0"
-
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.with_const_universe_args.i3737062785_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.with_const_universe_args.i3737062785.LeapRefinement.Host.Twin.Bodies.L006_2
-  with "0.0.0" "0.2.0"
 
 namespace Leap.Host.Transfer
 
