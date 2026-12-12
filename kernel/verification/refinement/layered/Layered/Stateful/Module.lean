@@ -26721,38 +26721,6 @@ def NotBootstrapInductiveDecl (d : env.Decl) : Prop :=
   ¬ (d.kind = .Axiom ∧
     ∃ np ni cs all nst rec refl, d.identity = some (.Inductive np ni cs all nst rec refl true))
 
-/-- `begin_module_artifact` over `BodyRun` and `SimpleReplies`: flushes pending jobs, opens the
-paired `(modOuter, modInner)` checkpoints with fresh drawn owners (`publication` then `module`),
-enters `M`'s view, and simulates `KM.Step.beginModule` / `beginModuleRefused*`. -/
-theorem begin_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
-    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {r : core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error error.Diagnostic)}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hmod : DenotesModuleArg s rawMod M)
-    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
-    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact s rawMod)
-      used rest (r, s')) :
-    ∃ k' g' ctr',
-      ctr ≤ ctr' ∧ ArenasExtend s s' ∧
-      (∀ mcp, r = .Ok mcp →
-        FreshDraw rs.draws iid mcp.publication.owner ∧
-        FreshDraw rs.draws iid mcp.module.owner ∧
-        mcp.publication.owner.val < mcp.module.owner.val ∧
-        (iid, mcp.publication.owner) ∈ rs'.draws ∧
-        (iid, mcp.module.owner) ∈ rs'.draws ∧
-        ctr' = mcp.module.owner.val ∧
-        Model.KM.Step blake3 k (.beginModule M) .ok k' ∧
-        RepM s' k' g' ctr') ∧
-      (∀ err, r = .Err err →
-        ctr' = ctr ∧
-        Model.KM.Step blake3 k (.beginModule M) .err k' ∧
-        (k'.failed = false → RepM s' k' g' ctr') ∧
-        (k'.failed = true → RepMFailed s' k' g' ctr')) := by
-  sorry
-
 open ModuleRollbackProof in
 /-- `rollback_module_artifact` rolls back both `modInner` and `modOuter` checkpoints, restoring
 unpoisoned `RepM` at `mOut.len` (from either `RepM` or `RepMFailed`) and simulating

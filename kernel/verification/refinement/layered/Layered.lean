@@ -277,6 +277,7 @@ import Layered.Stateful.EngineBackingKeyP
 import Layered.Stateful.NativeBackingP
 import Layered.Stateful.ModuleCheckpoint
 import Layered.Stateful.ModuleEncode
+import Layered.Stateful.ModuleBegin
 
 /-!
 # Layered Verification Root Target
