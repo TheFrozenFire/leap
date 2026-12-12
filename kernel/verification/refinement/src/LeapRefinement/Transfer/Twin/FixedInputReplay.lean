@@ -126,6 +126,6 @@ derive_transfer_source Leap.Host.Transfer.parse.views.ModuleViews.canonical_rank
 
 set_option maxHeartbeats 1800000 in
 -- Schema matching replays the nested scans of the fixed declaration array.
-derive_transfer_source Leap.Host.Transfer.nbe.string_schema.matches_schema_src
+derive_transfer_source Leap.Host.Transfer.nbe.string_schema.matches_schema_flat_src
   from Leap.Host.Twin.Body.Kernel.nbe.string_schema.matches_schema
   with "0.0.0.0" "0.0.1.0" "0.0.2.0" "0.1.0.0"
