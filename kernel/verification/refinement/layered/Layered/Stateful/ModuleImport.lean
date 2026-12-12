@@ -890,7 +890,7 @@ private theorem artifactMatches_grow {s s' : parse.Input} {raw : parse.artifact.
     obtain ⟨l, hl, hclosed⟩ := closed e mem zero
     exact ⟨l, hl, hclosed.mono grow.2.2.2.1⟩
 
-private theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
+theorem RepViews.tables_grow {s s' : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} (h : RepViews s k rows) (grow : ArenasExtend s s')
     (views : s'.views = s.views) (root : s'.root = s.root) (decls : s'.env.decls = s.env.decls)
     (rowNames : ∀ h raw, rows h = some raw → raw.«name» = h)
