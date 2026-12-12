@@ -88,8 +88,9 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check Layere
 open Leap.Refinement.Terms (FlatBaseOK termLen)
 open Leap.Image (FileSink SinkFollows)
 open Leap.Host.Transfer (ArcReplyOK)
-open Leap.Host (Cursor)
-open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram FreshDraw)
+open Leap.Host (Cursor AllReplies)
+open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram pureClosures FreshDraw)
+open Leap.Host.PureRun
 
 /-! ### 1. M6 ABI decoding helpers -/
 
@@ -21917,20 +21918,22 @@ theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
 /-- Freeze helper F1a (`native.record`): calls `native.authorized` for each visible native
 operation, preserving `TermsPhysOK`, `TermNamesIn`, `TermsCellsEq` (covering packed nodes,
 metadata, and levels via rewind), the materialized free-bound arena, and `HolderOK`. -/
-theorem native_record_phys_frame {rows : U32 → Option env.Decl}
+theorem native_record_phys_frameP {rows : U32 → Option env.Decl}
     {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {vs vs' : NativeVerdicts} {ops : Slice U32}
+    {owner : Option InputId} {q rest : Cursor pureSignature}
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names)
     (henv : EnvOK t ev ctx rows) (hknown : nbe.Known.new ev ctx = .ok ctx.known)
     (hres : KnownResolutions ev ctx ctx.known) (hclosed : DeclsClosed t ev)
     (hhold : HolderOK t ev ctx.known vs)
-    (hcall : native.record t ev ctx vs ops = .ok (t', vs')) :
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : let body := Leap.Host.Twin.Body.Kernel.native.record t ev ctx vs ops
+      body.eval body.entry q = .ok ((t', vs'), rest)) :
     TermsPhysOK t' ∧ TermNamesIn t' ev.names ∧
     TermsCellsEq t' t ∧ HolderOK t' ev ctx.known vs' ∧
     TermArenasEq t'.scope t.scope ∧ PackingKeep t t' ∧ t'.scope.free_bounds = t.scope.free_bounds := by
-  obtain ⟨store, levels, inst, _, cells, levelCells, verdicts, arenas, packing, bounds⟩ :=
-    record_frame_verdicts_bounds (verifierFrame_of_base arcGetMutLaw.base)
-      ht.store ht.levels ht.inst henv hknown hres hclosed (hhold ctx hres.headsAt) hcall
+  obtain ⟨store, levels, inst, _, _, cells, levelCells, arenas, packing, bounds, verdicts⟩ :=
+    record_frame_verdictsP ht.store ht.levels ht.inst henv hknown hres hclosed (hhold ctx hres.headsAt) legal run
   have termLength := congrArg List.length arenas.packed
   rw [Leap.Refinement.Terms.arenaVals_length store.terms.store.packed,
     Leap.Refinement.Terms.arenaVals_length ht.store.terms.store.packed] at termLength
@@ -21945,6 +21948,32 @@ theorem native_record_phys_frame {rows : U32 → Option env.Decl}
     exact cells ▸ read
   · intro i node read
     exact cells.symm ▸ read
+
+private theorem nativeVerify_backingP {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {vs vs' : NativeVerdicts} {n : U32} {accepted : Bool}
+    {owner : Option InputId} {q rest : Cursor pureSignature}
+    (hints : t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize)
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : let body := Leap.Host.Twin.Body.Kernel.native.verify t ev ctx vs n
+      body.eval body.entry q = .ok ((accepted, t', vs'), rest)) :
+    TermsBackingKept t t' := by
+  sorry
+
+/-- The generated native record run retains the lease and backing fields of the input term store. -/
+theorem native_record_backingP {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {vs vs' : NativeVerdicts} {ops : Slice U32} {owner : Option InputId} {q rest : Cursor pureSignature}
+    (hints : t.scope.hints.heads.leases = 0#usize ∧ t.scope.hints.previous.leases = 0#usize)
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : let body := Leap.Host.Twin.Body.Kernel.native.record t ev ctx vs ops
+      body.eval body.entry q = .ok ((t', vs'), rest)) :
+    TermsBackingKept t t' := by
+  refine nativeRecord_frameP (P := fun next _ => TermsBackingKept t next)
+    (fun first legal call => ?_) (by simp [TermsBackingKept]) legal run
+  rcases nativeAuthorized_callsP call with ⟨_, rfl, _, _⟩ | ⟨_, _, _, verify, _⟩
+  · exact first
+  · have kept := first
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, heads, previous, _⟩ := kept
+    exact first.trans (nativeVerify_backingP ⟨heads.trans hints.1, previous.trans hints.2⟩ legal verify)
 
 section
 
@@ -22779,13 +22808,16 @@ private structure FreezeRecordFrame (s : parse.Input) (t : term.Terms) (known : 
   bounds : t.scope.free_bounds = s.t.scope.free_bounds
   holder : HolderOK s.t s.env known verdicts
 
-private theorem freezeRecordReady {s : parse.Input} {t : term.Terms} {k : Model.KM}
+private theorem freezeRecordReadyP {s : parse.Input} {t : term.Terms} {k : Model.KM}
     {g : RepGhost} {ctr : Nat} {ctx : synthetic.Context} {known : nbe.Known}
     {before after : NativeVerdicts} {ops : Slice U32}
+    {owner : Option InputId} {q rest : Cursor pureSignature}
     (rep : RepM s k g ctr) (inactive : s.views.current = none)
     (capture : parse.views.Input.context s = .ok ctx) (key : synthetic.Context.impl.known ctx = .ok known)
     (pool : parse.Input.pooled_verdicts s known = .ok before)
-    (record : native.record s.t s.env ctx before ops = .ok (t, after)) :
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (record : let b := Leap.Host.Twin.Body.Kernel.native.record s.t s.env ctx before ops
+      b.eval b.entry q = .ok ((t, after), rest)) :
     FreezeRecordFrame s t known after := by
   have ctxEq := input_context_eq capture
   subst ctx
@@ -22802,9 +22834,10 @@ private theorem freezeRecordReady {s : parse.Input} {t : term.Terms} {k : Model.
     (fun st mem => (rep.caches.pool st mem).holder) pool
   let old := rep.packed.terms.phys
   obtain ⟨phys, names, cells, holder, arenas, packing, bounds⟩ :=
-    native_record_phys_frame old rep.packed.termNames checkedEnv hkey res rep.caches.declsClosed (hvs.holder res) record
+    native_record_phys_frameP old rep.packed.termNames checkedEnv hkey res rep.caches.declsClosed
+      (hvs.holder res) legal record
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, heads, previous, -, -, -⟩ := rep.packed.unleased
-  have backing := native_record_backing ⟨heads, previous⟩ record
+  have backing := native_record_backingP ⟨heads, previous⟩ legal record
   have levelCells : ∀ i, arenaCell t.u.levels i = arenaCell s.t.u.levels i := fun i => by
     rw [arenaCell_eq_vals phys.levels.mem, arenaCell_eq_vals old.levels.mem, cells.2.2.2]
   exact ⟨phys, names, cells, arenas, packing, backing, bounds,
@@ -23159,50 +23192,6 @@ private theorem ensureQuiescentFields {s : parse.Input}
         | exact ⟨root, emptyQueue, rfl, rfl, rfl⟩
         | (obtain ⟨_, _, call⟩ := bind_eq_ok call; cases Result.ok_injective call)
 
-private theorem freezeSuccessQuiescent {s : parse.Input} {budget : Usize} {fr : snapshot.thaw.Frozen}
-    (call : snapshot.thaw.freeze_within s budget = .ok (.Ok fr)) :
-    s.root = false ∧ s.jobs.val = [] ∧ s.transaction = none ∧
-      s.clique = none ∧ s.transaction_failed = false ∧ s.views.current = none := by
-  unfold snapshot.thaw.freeze_within at call
-  obtain ⟨quiet, checked, call⟩ := bind_eq_ok call
-  cases quiet with
-  | Err err => cases Result.ok_injective call
-  | Ok _ =>
-    obtain ⟨inModule, moduleRead, call⟩ := bind_eq_ok call
-    have hc : s.views.current = none := by
-      cases active : s.views.current with
-      | none => rfl
-      | some o =>
-        unfold parse.views.Input.in_module at moduleRead
-        simp only [active, core.option.Option.is_some, Result.ok.injEq] at moduleRead
-        cases moduleRead
-        simp only [↓reduceIte] at call
-        obtain ⟨_, _, call⟩ := bind_eq_ok call
-        cases Result.ok_injective call
-    obtain ⟨root, jobs, tx, clique, clear⟩ := ensureQuiescentFields checked
-    exact ⟨root, jobs, tx, clique, clear, hc⟩
-
-private theorem noUncheckedWhenJobsEmpty {s : parse.Input} {k : Model.K}
-    {g : RepGhost} (rep : RepJobsModel s k g) (jobs : s.jobs.val = []) :
-    ∀ e ∈ k.entries, e.checked = true := by
-  have empty : Layered.Sim.deferredIndices k.entries = [] := by
-    apply List.eq_nil_of_length_eq_zero
-    rw [← rep.lenEq, jobs]
-    rfl
-  intro e stored
-  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem stored
-  cases checked : (k.entries[i]'hi).checked with
-  | true => rfl
-  | false =>
-    have mis : i ∈ Layered.Sim.deferredIndices k.entries := by
-      unfold Layered.Sim.deferredIndices
-      apply List.mem_filterMap.mpr
-      refine ⟨⟨i, hi⟩, by simp, ?_⟩
-      change (if (k.entries[i]'hi).checked = true then none else some i) = some i
-      simp only [checked, Bool.false_eq_true, ↓reduceIte]
-    rw [empty] at mis
-    cases mis
-
 private theorem freezeModelQuiescent {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (rep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (root : s.root = false) (jobs : s.jobs.val = []) (tx : s.transaction = none)
@@ -23228,116 +23217,6 @@ private theorem freezeModelQuiescent {s : parse.Input} {k : Model.KM} {g : RepGh
       intro e mem
       exact noUncheckedWhenJobsEmpty live.jobs.model jobs _ (List.mem_map.mpr ⟨e, mem, rfl⟩)
     exact ⟨⟨failed, live.views.rootEq ▸ root, modelMarks, live.views.viewMatch.1.mp current, checked⟩, live, marks⟩
-
-private theorem freezeViewsCount {input output : parse.Input} {views : parse.FrozenViews}
-    (call : parse.Input.freeze_views input = .ok (views, output)) :
-    output.count = input.count := by
-  unfold parse.Input.freeze_views at call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
-  have keep := congrArg parse.Input.count (Prod.mk.inj (Result.ok_injective call)).2.symm
-  exact keep
-
-local macro "close_freeze_refusal" h:ident : tactic =>
-  `(tactic| first
-    | (simp at $h:ident; done)
-    | (obtain ⟨_, -, hh⟩ := Leap.Refinement.Fixpoint.bind_eq_ok $h; simp at hh))
-
-private theorem freezeProduct {input : parse.Input} {budget : Usize} {fr : snapshot.thaw.Frozen}
-    (h : snapshot.thaw.freeze_within input budget = .ok (.Ok fr)) :
-    ∃ (ctx : synthetic.Context) (known : nbe.Known) (verdicts : NativeVerdicts)
-      (ops : Slice U32) (t : term.Terms) (recorded : NativeVerdicts) (raw : snapshot.thaw.Frozen),
-      (fr = raw ∨ snapshot.thaw.Frozen.renew_pages raw = .ok fr) ∧
-      parse.views.Input.context input = .ok ctx ∧ synthetic.Context.impl.known ctx = .ok known ∧
-      parse.Input.pooled_verdicts input known = .ok verdicts ∧
-      native.record input.t input.env ctx verdicts ops = .ok (t, recorded) ∧
-      ∃ (scope : scope_backend.Storage),
-      scope_backend.Storage.seal_shared t.scope = .ok (some raw.storage, scope) ∧
-      ∃ (levels : verified_arena.Arena level_ast.Univ),
-      verified_arena.Arena.seal_shared t.u.levels = .ok (some raw.levels, levels) ∧
-      ∃ (map : verified_interner.Interner level_ast.Univ U32),
-      verified_interner.Interner.frozen_map level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
-        level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreMarkerCopy core.clone.CloneU32
-        PairUnivU32.Insts.Leap_kernelStoragePageRecord t.u.map = .ok (some raw.level_map, map) ∧
-      ∃ (sealedEnv : env.Environment), env.Environment.freeze_tables input.env =
-        .ok (some (raw.names, raw.name_keys, raw.name_map, raw.name_intern, raw.decls), sealedEnv) ∧
-      (∃ extra, parse.Input.freeze_views { input with
-          t := { t with scope := scope, u := { levels, map } }
-          env := sealedEnv } = .ok (raw.views, extra)) ∧
-      raw.count = input.count ∧ raw.verdicts = (known, recorded) := by
-  unfold snapshot.thaw.freeze_within at h
-  obtain ⟨r, -, h0⟩ := bind_eq_ok h
-  split at h0
-  swap
-  · simp at h0
-  obtain ⟨_, -, h1⟩ := bind_eq_ok h0
-  split at h1
-  · close_freeze_refusal h1
-  obtain ⟨_, -, h2⟩ := bind_eq_ok h1
-  split at h2
-  · close_freeze_refusal h2
-  obtain ⟨_, -, h3⟩ := bind_eq_ok h2
-  split at h3
-  · close_freeze_refusal h3
-  obtain ⟨_, -, h4⟩ := bind_eq_ok h3
-  split at h4
-  · close_freeze_refusal h4
-  obtain ⟨_, -, h5⟩ := bind_eq_ok h4
-  split at h5
-  · close_freeze_refusal h5
-  obtain ⟨context, hctx, h7⟩ := bind_eq_ok h5
-  obtain ⟨c0, hc0, h8⟩ := bind_eq_ok h7
-  simp only [lift, alloc.sync.Arc.deref] at hc0
-  cases Result.ok_injective hc0
-  obtain ⟨known, hknown, h9⟩ := bind_eq_ok h8
-  obtain ⟨verdicts, hpool, h10⟩ := bind_eq_ok h9
-  obtain ⟨operations, -, h11⟩ := bind_eq_ok h10
-  obtain ⟨c1, hc1, h12⟩ := bind_eq_ok h11
-  simp only [lift, alloc.sync.Arc.deref] at hc1
-  cases Result.ok_injective hc1
-  try dsimp only at h12
-  obtain ⟨⟨t, verdicts1⟩, hrec, h13⟩ := bind_eq_ok h12
-  try simp only [uncurry_apply_pair] at h13
-  obtain ⟨⟨o, s1⟩, hno, h14⟩ := bind_eq_ok h13
-  try simp only [uncurry_apply_pair] at h14
-  split at h14
-  · close_freeze_refusal h14
-  obtain ⟨⟨o1, a⟩, hlv, h15⟩ := bind_eq_ok h14
-  try simp only [uncurry_apply_pair] at h15
-  split at h15
-  · close_freeze_refusal h15
-  obtain ⟨⟨o2, i⟩, hlm, h16⟩ := bind_eq_ok h15
-  try simp only [uncurry_apply_pair] at h16
-  split at h16
-  · close_freeze_refusal h16
-  obtain ⟨⟨o3, e⟩, hft, h17⟩ := bind_eq_ok h16
-  try simp only [uncurry_apply_pair] at h17
-  split at h17
-  · close_freeze_refusal h17
-  rename_i t1
-  obtain ⟨names, keys, nm, ni, decls⟩ := t1
-  try simp only [uncurry_apply_pair] at h17
-  obtain ⟨⟨views, input2⟩, hv, h18⟩ := bind_eq_ok h17
-  have count := freezeViewsCount hv
-  try simp only [uncurry_apply_pair] at h18
-  obtain ⟨_, -, h19⟩ := bind_eq_ok h18
-  obtain ⟨_, -, h20⟩ := bind_eq_ok h19
-  split at h20
-  · obtain ⟨frozen, hren, h21⟩ := bind_eq_ok h20
-    obtain ⟨a3, ha3, h22⟩ := bind_eq_ok h21
-    have h23 := Result.ok_injective h22
-    simp only [core.result.Result.Ok.injEq] at h23
-    subst h23
-    cases Result.ok_injective ha3
-    exact ⟨context, known, verdicts, _, t, verdicts1, _, .inr hren, hctx, hknown, hpool, hrec,
-      s1, hno, a, hlv, i, hlm, e, hft, ⟨input2, hv⟩, count, rfl⟩
-  · obtain ⟨a3, ha3, h21⟩ := bind_eq_ok h20
-    have h22 := Result.ok_injective h21
-    simp only [core.result.Result.Ok.injEq] at h22
-    subst h22
-    cases Result.ok_injective ha3
-    exact ⟨context, known, verdicts, _, t, verdicts1, _, .inl rfl, hctx, hknown, hpool, hrec,
-      s1, hno, a, hlv, i, hlm, e, hft, ⟨input2, hv⟩, count, rfl⟩
 
 private abbrev FrozenLevelMap := storage.Map level_ast.Univ U32
 
@@ -23371,77 +23250,6 @@ private inductive FreezeSealRefusal (input : parse.Input) (t : term.Terms) : par
       FreezeSealRefusal input t { input with
         t := { t with scope := s, u := { levels := a, map := m } }
         env := ev }
-
-local macro "freeze_refused_unchanged" h:ident : tactic =>
-  `(tactic| (obtain ⟨_, _, he⟩ := bind_eq_ok $h:ident; cases Result.ok_injective he; exact .inl rfl))
-
-private theorem freezeRefusalTrace {input out : parse.Input} {budget : Usize} {err : core.io.error.Error}
-    (h : snapshot.thaw.freeze_within input budget = .ok (.Err (err, out))) :
-    out = input ∨
-      parse.Input.ensure_quiescent input = .ok (.Ok ()) ∧ parse.views.Input.in_module input = .ok false ∧
-      ∃ (ctx : synthetic.Context) (known : nbe.Known) (before after : NativeVerdicts)
-        (ops : Slice U32) (t : term.Terms),
-        parse.views.Input.context input = .ok ctx ∧ synthetic.Context.impl.known ctx = .ok known ∧
-        parse.Input.pooled_verdicts input known = .ok before ∧
-        native.record input.t input.env ctx before ops = .ok (t, after) ∧ FreezeSealRefusal input t out := by
-  unfold snapshot.thaw.freeze_within at h
-  obtain ⟨r, checked, h⟩ := bind_eq_ok h
-  cases r with
-  | Err e =>
-    cases Result.ok_injective h
-    exact .inl rfl
-  | Ok _ =>
-    obtain ⟨b, moduleCheck, h⟩ := bind_eq_ok h
-    cases b with
-    | true =>
-      simp only [↓reduceIte] at h
-      freeze_refused_unchanged h
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at h
-      iterate 4
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        split at h
-        · freeze_refused_unchanged h
-      simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at h
-      obtain ⟨ctx, context, h⟩ := bind_eq_ok h
-      obtain ⟨known, key, h⟩ := bind_eq_ok h
-      obtain ⟨before, pool, h⟩ := bind_eq_ok h
-      obtain ⟨operations, _, h⟩ := bind_eq_ok h
-      obtain ⟨⟨t, after⟩, record, h⟩ := bind_eq_ok h
-      obtain ⟨⟨scopeResult, s⟩, scope, h⟩ := bind_eq_ok h
-      cases scopeResult with
-      | none =>
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        exact .inr ⟨checked, moduleCheck, ctx, known, before, after, _, _, context, key, pool, record, .scope scope⟩
-      | some sealed =>
-        obtain ⟨⟨levelResult, a⟩, levels, h⟩ := bind_eq_ok h
-        cases levelResult with
-        | none =>
-          obtain ⟨_, _, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          exact .inr ⟨checked, moduleCheck, ctx, known, before, after, _, _, context, key, pool,
-            record, .levels scope levels⟩
-        | some levelBase =>
-          obtain ⟨⟨mapResult, m⟩, levelMap, h⟩ := bind_eq_ok h
-          cases mapResult with
-          | none =>
-            obtain ⟨_, _, h⟩ := bind_eq_ok h
-            cases Result.ok_injective h
-            exact .inr ⟨checked, moduleCheck, ctx, known, before, after, _, _, context, key, pool,
-              record, .levelMap scope levels levelMap⟩
-          | some mapBase =>
-            obtain ⟨⟨envResult, e⟩, frozenEnv, h⟩ := bind_eq_ok h
-            cases envResult with
-            | none =>
-              obtain ⟨_, _, h⟩ := bind_eq_ok h
-              cases Result.ok_injective h
-              exact .inr ⟨checked, moduleCheck, ctx, known, before, after, _, _, context, key, pool,
-                record, .env scope levels levelMap frozenEnv⟩
-            | some tables =>
-              obtain ⟨_, _, _, _, _⟩ := tables
-              unwind h
-              all_goals cases Result.ok_injective h
 
 private theorem freezeStorageParts {s s' : scope_backend.Storage} {f : scope_backend.FrozenStorage}
     (call : scope_backend.Storage.seal_shared s = .ok (some f, s')) :
@@ -25114,6 +24922,228 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
   exact ⟨⟨⟨by rw [frame.shape]; exact rep.notFailed.1, quiet.1⟩, hPacked, shape,
     envOK _ _ rep.live, hViews, hmarks, hCaches, hJobs⟩, grow, back⟩
 
+private abbrev FreezeResult :=
+  core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen) (core.io.error.Error × parse.Input)
+
+private abbrev FreezeCall {α : Type} (body : Leap.Host.Occurrence.Body pureSignature α)
+    (q : Cursor pureSignature) (value : α) (rest : Cursor pureSignature) : Prop :=
+  body.eval body.entry q = .ok (value, rest)
+
+private noncomputable abbrev freezeLevelsBody :=
+  Leap.Host.Twin.Body.Kernel.verified_arena.Arena.seal_shared.i1507860775.LeapRefinement.Host.Twin.Bodies.L033_0
+
+private noncomputable abbrev freezeLevelMapBody :=
+  Leap.Host.Twin.Body.Kernel.verified_interner.Interner.frozen_map.i1590978430.LeapRefinement.Host.Twin.Bodies.L033_0
+
+/-- Each seal uses the reply cursor returned by the preceding step. The first refusal determines
+which updated storage is returned. -/
+private inductive FreezeSealsRun (s : parse.Input) (t : term.Terms) (known : nbe.Known)
+    (verdicts : NativeVerdicts) (start rest : Cursor pureSignature) : FreezeResult → Prop
+  | scope {scope err}
+      (sealScope : FreezeCall (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.seal_shared t.scope)
+        start (none, scope) rest) :
+      FreezeSealsRun s t known verdicts start rest (.Err (err, {s with t := {t with scope}}))
+  | levels {scope storage levels next err}
+      (sealScope : FreezeCall (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.seal_shared t.scope)
+        start (some storage, scope) next)
+      (sealLevels : FreezeCall (freezeLevelsBody t.u.levels) next (none, levels) rest) :
+      FreezeSealsRun s t known verdicts start rest
+        (.Err (err, {s with t := {t with scope, u := {t.u with levels}}}))
+  | levelMap {scope storage levels sealedLevels map next afterLevels err}
+      (sealScope : FreezeCall (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.seal_shared t.scope)
+        start (some storage, scope) next)
+      (sealLevels : FreezeCall (freezeLevelsBody t.u.levels) next (some sealedLevels, levels) afterLevels)
+      (sealMap : FreezeCall (freezeLevelMapBody t.u.map) afterLevels (none, map) rest) :
+      FreezeSealsRun s t known verdicts start rest
+        (.Err (err, {s with t := {t with scope, u := {levels, map}}}))
+  | env {scope storage levels sealedLevels map sealedMap ev next afterLevels afterMap err}
+      (sealScope : FreezeCall (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.seal_shared t.scope)
+        start (some storage, scope) next)
+      (sealLevels : FreezeCall (freezeLevelsBody t.u.levels) next (some sealedLevels, levels) afterLevels)
+      (sealMap : FreezeCall (freezeLevelMapBody t.u.map) afterLevels (some sealedMap, map) afterMap)
+      (sealEnv : FreezeCall (Leap.Host.Twin.Body.Kernel.env.Environment.freeze_tables s.env)
+        afterMap (none, ev) rest) :
+      FreezeSealsRun s t known verdicts start rest
+        (.Err (err, {s with t := {t with scope, u := {levels, map}}, env := ev}))
+  | frozen {scope levels map ev raw fr viewOut next afterLevels afterMap afterEnv afterViews afterSize bytes}
+      (sealScope : FreezeCall (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.seal_shared t.scope)
+        start (some raw.storage, scope) next)
+      (sealLevels : FreezeCall (freezeLevelsBody t.u.levels) next (some raw.levels, levels) afterLevels)
+      (sealMap : FreezeCall (freezeLevelMapBody t.u.map) afterLevels (some raw.level_map, map) afterMap)
+      (sealEnv : FreezeCall (Leap.Host.Twin.Body.Kernel.env.Environment.freeze_tables s.env)
+        afterMap (some (raw.names, raw.name_keys, raw.name_map, raw.name_intern, raw.decls), ev) afterEnv)
+      (views : FreezeCall (Leap.Host.Twin.Body.Kernel.parse.Input.freeze_views
+        {s with t := {t with scope, u := {levels, map}}, env := ev})
+        afterEnv (raw.views, viewOut) afterViews)
+      (count : raw.count = viewOut.count) (key : raw.verdicts = (known, verdicts))
+      (size : FreezeCall (Leap.Host.Twin.Body.Kernel.snapshot.thaw.Frozen.shared_page_bytes raw)
+        afterViews bytes afterSize)
+      (renew : (fr = raw ∧ afterSize = rest) ∨
+        FreezeCall (Leap.Host.Twin.Body.Kernel.snapshot.thaw.Frozen.renew_pages raw) afterSize fr rest) :
+      FreezeSealsRun s t known verdicts start rest (.Ok fr)
+
+/-- Cache renewal copies the frozen verdict key and map through every generated return. -/
+private theorem freezeRenew_verdictsP {before after : snapshot.thaw.Frozen}
+    {q rest : Cursor pureSignature}
+    (run : FreezeCall (Leap.Host.Twin.Body.Kernel.snapshot.thaw.Frozen.renew_pages before)
+      q after rest) : after.verdicts = before.verdicts := by
+  unfold FreezeCall at run
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.Frozen.renew_pages.eq_body] at run
+  iterate 8 obtain ⟨_, _, _, run⟩ := body_bind_ok run
+  cases Result.ok_injective (body_lift_ok run).1
+  rfl
+
+private theorem FreezeSealsRun.successVerdicts {s : parse.Input} {t : term.Terms}
+    {known : nbe.Known} {recorded : NativeVerdicts} {q rest : Cursor pureSignature}
+    {fr : alloc.sync.Arc snapshot.thaw.Frozen}
+    (run : FreezeSealsRun s t known recorded q rest (.Ok fr)) :
+    fr.verdicts = (known, recorded) := by
+  cases run with
+  | frozen _ _ _ _ _ _ key _ renew =>
+    rcases renew with ⟨rfl, _⟩ | renewed
+    · exact key
+    · exact (freezeRenew_verdictsP renewed).trans key
+
+private abbrev FreezeRecordRun (s : parse.Input) (owner : Option InputId) (result : FreezeResult)
+    (rest : Cursor pureSignature) : Prop :=
+  ∃ (captured : alloc.sync.Arc synthetic.Context) (known : nbe.Known) (initial : NativeVerdicts)
+    (ops : Slice U32) (out : term.Terms) (after : NativeVerdicts)
+    (q afterRecord : Cursor pureSignature),
+    parse.Input.ensure_quiescent s = .ok (.Ok ()) ∧
+    parse.views.Input.in_module s = .ok false ∧
+    parse.views.Input.context s = .ok captured ∧
+    synthetic.Context.impl.known captured.deref = .ok known ∧
+    s.pooled_verdicts known = .ok initial ∧
+    AllReplies (LegalReply pureClosures owner) q ∧
+    FreezeCall (Leap.Host.Twin.Body.Kernel.native.record s.t s.env captured.deref initial ops)
+      q (out, after) afterRecord ∧
+    AllReplies (LegalReply pureClosures owner) afterRecord ∧
+    FreezeSealsRun s out known after afterRecord rest result
+
+set_option maxHeartbeats 2000000 in
+/-- A returning freeze either refused before recording or contains the generated native record run. -/
+private theorem freezeWithin_record_run {s : parse.Input} {budget : Usize} {r : FreezeResult}
+    {owner : Option InputId} {q rest : Cursor pureSignature}
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : let body := Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze_within s budget
+      body.eval body.entry q = .ok (r, rest)) :
+    (∃ err, r = .Err (err, s)) ∨ FreezeRecordRun s owner r rest := by
+  dsimp only at run
+  rw [Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze_within.eq_body] at run
+  have refuse {refusal : Result core.io.error.Error}
+      (early : Aeneas.Std.bind refusal (fun err => Result.ok (.Err (err, s) : FreezeResult)) =
+        Result.ok r) : (∃ err, r = .Err (err, s)) ∨ FreezeRecordRun s owner r rest := by
+    obtain ⟨err, _, result⟩ := bind_eq_ok early
+    exact .inl ⟨err, (Result.ok_injective result).symm⟩
+  obtain ⟨ready, quiet, run⟩ := body_bind_lift_ok run
+  cases ready with
+  | Err err =>
+    exact .inl ⟨err, (Result.ok_injective (body_lift_ok run).1).symm⟩
+  | Ok u =>
+    cases u
+    obtain ⟨inModule, moduleRead, run⟩ := body_bind_lift_ok run
+    by_cases active : inModule = true
+    · exact refuse (body_lift_ok ((body_dite_pos active).symm.trans run)).1
+    replace run := (body_dite_neg active).symm.trans run
+    have inactive : parse.views.Input.in_module s = .ok false := by
+      rw [moduleRead, Bool.eq_false_iff.mpr active]
+    iterate 4
+      (obtain ⟨flag, _, run⟩ := body_bind_lift_ok run
+       by_cases marked : flag = true <;>
+         first
+         | exact refuse (body_lift_ok ((body_dite_pos marked).symm.trans run)).1
+         | replace run := (body_dite_neg marked).symm.trans run)
+    obtain ⟨captured, ctxRun, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, deref, run⟩ := body_bind_lift_ok run
+    obtain rfl := Result.ok_injective deref
+    obtain ⟨known, foundKnown, run⟩ := body_bind_lift_ok run
+    obtain ⟨pool, pooled, run⟩ := body_bind_lift_ok run
+    obtain ⟨operations, afterOps, visible, run⟩ := body_bind_ok run
+    obtain ⟨_, cut⟩ := body_prefix _ _ visible
+    obtain ⟨_, deref, run⟩ := body_bind_lift_ok run
+    obtain rfl := Result.ok_injective deref
+    obtain ⟨⟨out, after⟩, afterRecord, record, run⟩ := body_bind_ok run
+    have recordLegal := allReplies_suffix (cut ▸ legal)
+    obtain ⟨_, recordCut⟩ := body_prefix _ _ record
+    refine .inr ⟨captured, known, pool, operations.deref, out, after, afterOps, afterRecord,
+      quiet, inactive, ctxRun, foundKnown, pooled, recordLegal, record,
+      allReplies_suffix (recordCut ▸ recordLegal), ?_⟩
+    obtain ⟨⟨storage, scope⟩, afterScope, sealScope, run⟩ := body_bind_ok run
+    cases storage with
+    | none =>
+      obtain ⟨returned, same⟩ := body_lift_ok run
+      obtain ⟨err, _, result⟩ := bind_eq_ok returned
+      cases Result.ok_injective result
+      subst rest
+      exact .scope sealScope
+    | some storage =>
+      obtain ⟨⟨sealedLevels, levels⟩, afterLevels, sealLevels, run⟩ := body_bind_ok run
+      cases sealedLevels with
+      | none =>
+        obtain ⟨returned, same⟩ := body_lift_ok run
+        obtain ⟨err, _, result⟩ := bind_eq_ok returned
+        cases Result.ok_injective result
+        subst rest
+        exact .levels sealScope sealLevels
+      | some sealedLevels =>
+        obtain ⟨⟨sealedMap, map⟩, afterMap, sealMap, run⟩ := body_bind_ok run
+        cases sealedMap with
+        | none =>
+          obtain ⟨returned, same⟩ := body_lift_ok run
+          obtain ⟨err, _, result⟩ := bind_eq_ok returned
+          cases Result.ok_injective result
+          subst rest
+          exact .levelMap sealScope sealLevels sealMap
+        | some sealedMap =>
+          obtain ⟨⟨tables, ev⟩, afterEnv, sealEnv, run⟩ := body_bind_ok run
+          cases tables with
+          | none =>
+            obtain ⟨returned, same⟩ := body_lift_ok run
+            obtain ⟨err, _, result⟩ := bind_eq_ok returned
+            cases Result.ok_injective result
+            subst rest
+            exact .env sealScope sealLevels sealMap sealEnv
+          | some tables =>
+            obtain ⟨names, keys, nm, ni, decls⟩ := tables
+            obtain ⟨⟨views, viewOut⟩, afterViews, freezeViews, run⟩ := body_bind_ok run
+            obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+            obtain ⟨bytes, afterSize, size, run⟩ := body_bind_ok run
+            by_cases over : budget < bytes
+            · replace run := (body_dite_pos over).symm.trans run
+              obtain ⟨fr, _, renew, finish⟩ := body_bind_ok run
+              obtain ⟨returned, same⟩ := body_lift_ok finish
+              simp only [lift, alloc.sync.Arc.new, bind_ok] at returned
+              cases Result.ok_injective returned
+              subst rest
+              exact .frozen sealScope sealLevels sealMap sealEnv freezeViews rfl rfl size (.inr renew)
+            · replace run := (body_dite_neg over).symm.trans run
+              obtain ⟨returned, same⟩ := body_lift_ok run
+              simp only [lift, alloc.sync.Arc.new, bind_ok] at returned
+              cases Result.ok_injective returned
+              exact .frozen sealScope sealLevels sealMap sealEnv freezeViews rfl rfl size (.inl ⟨rfl, same.symm⟩)
+
+/-- Sealing and optional renewal establish the frozen state, or restore a ready input with the
+same visible arena cells on a seal refusal. -/
+private theorem freezeSeals_post {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {t : term.Terms} {known : nbe.Known} {recorded : NativeVerdicts} {r : FreezeResult}
+    {owner : Option InputId} {q rest : Cursor pureSignature}
+    (ready : RepM s k g ctr) (inv : Model.KM.Inv k) (quiet : k.Quiescent) (marks : g.marks = [])
+    (jobs : s.jobs.val = []) (record : FreezeRecordFrame s t known recorded)
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : FreezeSealsRun s t known recorded q rest r) :
+    (∀ fr, r = .Ok fr → RepFrozen fr k s) ∧
+    (∀ err out, r = .Err (err, out) → RepM out k g ctr ∧ ArenasExtend s out ∧ ArenasExtend out s) := by
+  constructor
+  · intro fr success
+    cases success
+    have holder : HolderOK s.t s.env fr.verdicts.1 fr.verdicts.2 := by
+      rw [run.successVerdicts]
+      exact record.holder
+    sorry
+  · intro err out refusal
+    cases refusal
+    sorry
+
 /-- Freeze helper F1 (`stateful-layer-m6.md` §5.2). A generated freeze with a cache budget
 establishes the frozen representation on success and preserves the input representation and
 both directions of arena reads on refusal. -/
@@ -25123,13 +25153,32 @@ theorem freeze_within_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr :
       (core.io.error.Error × parse.Input)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
-    (legal : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (legal : SimpleReplies pureClosures o rs used rs')
     (run : BodyRun (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze_within s budget) used rest r) :
     (∀ fr, r = .Ok fr → k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s) ∧
     (∀ err s', r = .Err (err, s') →
       (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) ∧
       ArenasExtend s s' ∧ ArenasExtend s' s) := by
-  sorry
+  rcases freezeWithin_record_run legal.allLegal run.truncate with ⟨err, rfl⟩ | recordRun
+  · constructor
+    · intro fr success
+      cases success
+    · intro refusal returned same
+      cases same
+      exact ⟨hrep, ArenasExtend.refl _, ArenasExtend.refl _⟩
+  · obtain ⟨ctx, known, before, ops, t, recorded, _, _, checked, moduleRead, capture, key, pool,
+      recordLegal, record, sealsLegal, seals⟩ := recordRun
+    obtain ⟨root, jobs, tx, _, clear⟩ := ensureQuiescentFields checked
+    have inactive : s.views.current = none := by
+      unfold parse.views.Input.in_module at moduleRead
+      cases current : s.views.current with
+      | none => rfl
+      | some token => simp [current, core.option.Option.is_some] at moduleRead
+    obtain ⟨quiet, ready, marks⟩ := freezeModelQuiescent hrep root jobs tx clear inactive
+    have prepared := freezeRecordReadyP ready inactive capture key pool recordLegal record
+    have post := freezeSeals_post ready hinv quiet marks jobs prepared sealsLegal seals
+    refine ⟨fun fr yes => ⟨quiet.1, quiet, post.1 fr yes⟩, fun err out no => ?_⟩
+    simpa only [quiet.1, Bool.false_eq_true, ↓reduceIte] using post.2 err out no
 
 /-- The generated freeze call uses the default cache budget (`stateful-layer-m6.md` §5.2). -/
 theorem freeze_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -25138,7 +25187,7 @@ theorem freeze_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
       (core.io.error.Error × parse.Input)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
-    (legal : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (legal : SimpleReplies pureClosures o rs used rs')
     (run : BodyRun (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze s) used rest r) :
     (∀ fr, r = .Ok fr → k.failed = false ∧ k.Quiescent ∧ RepFrozen fr k s) ∧
     (∀ err s', r = .Err (err, s') →

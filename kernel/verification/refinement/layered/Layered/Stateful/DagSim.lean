@@ -4138,7 +4138,8 @@ private theorem freeze_step_run {relied : Prop} {iid : InputId} {pre post : Simp
     (step : SimpleStepM6 pureM6Program relied draws pre ⟨.freeze iid, ret⟩ post draws') :
     ∃ s raw used rs',
       pre.inputs iid = some s ∧
-      SimpleReplies pureM6Program.closures (some iid) ⟨draws, [], none, none⟩ used rs' ∧
+      SimpleReplies pureClosures (some iid) ⟨draws, [], none, none⟩ used rs' ∧
+      rs'.draws = draws' ∧
       BodyRun (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze s) used List.nil raw ∧
       (match raw with
         | .Ok fr => ret = .Ok pre.nextFrozenId ∧ post = (pre.dropInput iid).allocFrozen fr
@@ -4153,7 +4154,7 @@ private theorem freeze_step_run {relied : Prop} {iid : InputId} {pre post : Simp
         (Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze args.down).entry (used ++ []) = .ok (out, [])
       rw [List.append_nil]
       exact run
-    refine ⟨args.down, out, used, ⟨draws', [], staged, published⟩, input, replies, body, ?_⟩
+    refine ⟨args.down, out, used, ⟨draws', [], staged, published⟩, input, replies, rfl, body, ?_⟩
     cases ret with
     | Ok fid =>
       cases out with
@@ -4201,7 +4202,22 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
       (∀ bs secs tc th j, ev ≠ ⟨.loadBootstrapMappedRoot bs secs tc th, .Ok j⟩) ∧
       (∀ fid th j, ev ≠ ⟨.thaw fid th, j⟩)) :
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
-  sorry
+  classical
+  by_cases isFreeze : ∃ (iid : InputId) (ret : CallReturnM6 (.freeze iid)), ev = ⟨.freeze iid, ret⟩
+  · obtain ⟨iid, ret, rfl⟩ := isFreeze
+    obtain ⟨inp, raw, _, _, live, replies, postDraws, run, leave⟩ := freeze_step_run hstep
+    have result := freeze_sim (hsim.liveInv iid inp live) (hsim.allModelInv iid).1 replies run
+    cases raw with
+    | Ok frozen =>
+      obtain ⟨ready, quiet, physical⟩ := result.1 frozen rfl
+      obtain ⟨rfl, rfl⟩ := leave
+      sorry
+    | Err refusal =>
+      rcases refusal with ⟨err, returned⟩
+      obtain ⟨physical, grows, readsBack⟩ := result.2 err returned rfl
+      obtain ⟨rfl, rfl⟩ := leave
+      sorry
+  · sorry
 
 /-- Simple-host single-step leaf for an `Ok` `importModuleArtifact` event (wrapping `dag_step_import`
 and `W.importMatch` on `SimpleStepM6 pureM6Program`). -/

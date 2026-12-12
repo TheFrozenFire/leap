@@ -1,3 +1,4 @@
+import Layered.Check.VerifierEngineP
 import Layered.Stateful.Native.FixOps
 import Layered.Check.VerdictProvenance
 
@@ -314,10 +315,13 @@ theorem verifier_init_state_world {t built : term.Terms} {ev : env.Environment}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {hb : U64} {en : nbe.Engine} {one nat zero succ : U32}
     {boolean : Option (U32 × U32 × U32)}
+    {owner : Option Leap.EndStatement.InputId} {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
     (hphys : VerifyPhysOK t ev ctx kn)
     (hkn : nbe.Known.new ev ctx = Result.ok kn)
     (hnat : kn.nat = some nat) (hzero : kn.nat_zero = some zero) (hsucc : kn.nat_succ = some succ)
-    (hen : nbe.Engine.without_native t ev ctx hb native.DEPTH = Result.ok en)
+    (legal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures owner) q)
+    (hen : let body := Leap.Host.Twin.Body.Kernel.nbe.Engine.without_native t ev ctx hb native.DEPTH
+      body.eval body.entry q = .ok (en, rest))
     (hone : term.Terms.succ en.t 0#u32 = Result.ok (one, built))
     (hbool : native.boolean ev kn = Result.ok boolean)
     (hLps : L.ps = List.nil) (hLsafe : L.unsafe_ = false)
@@ -332,11 +336,14 @@ theorem verifier_init_state_world {t built : term.Terms} {ev : env.Environment}
     ∃ G Δ,
       let v : native.Verifier := ⟨{ en with t := built }, 0#u32, one, nat, zero, succ, boolean⟩
       VState G Δ v ∧ VWorld v g K₀ (withTermsLevels L built) P Bl := by
+  obtain ⟨rows, envOK⟩ := hphys.envOK
+  have initialized := Layered.Check.verifier_engine_invP hphys.storeOK hphys.levelsWF hphys.instOK
+    envOK hkn hphys.knownRes legal hen
   sorry
 
-/-- Single-call soundness of `native.verify` (`native.rs:165-225`): by strong induction on
+/-- Single-call soundness of the generated `native.verify` (`native.rs:165-225`): by strong induction on
 `(opToNatBinOp op).rank` (with cached verdicts already satisfying `VerifiedClosed`), any
-returning `native.verify t ev ctx vs n = Result.ok (true, t', vs')` on a safe root `n`
+positive verifier receipt on a safe root `n`
 establishes `Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`, preserves `hvs` on `vs'`,
 and preserves `VerifyPhysOK`, `termCell` equality (via `t.rewind`), and `ArenaExtends` on levels
 for the multi-dependency loop and `native.authorized`/`native.record` callers. -/
@@ -345,6 +352,7 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {vs vs' : std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global}
     {n : U32} {op : native.Op} {hOp : Expr L.ζ 0 0}
+    {owner : Option Leap.EndStatement.InputId} {used : Leap.Host.Cursor Leap.Statement.pureSignature}
     (hphys : VerifyPhysOK t ev ctx kn)
     (hkn : nbe.Known.new ev ctx = Result.ok kn)
     (hLps : L.ps = List.nil) (hLsafe : L.unsafe_ = false)
@@ -372,7 +380,7 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
       opOfSpelling ev m opM →
       (∃ d, (natFreeWorld t ev kn).decl m = some d ∧ d.Safe) →
       ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM)
-    (hcall : native.verify t ev ctx vs n = Result.ok (true, t', vs')) :
+    (hcall : Layered.Check.NativeVerifierRun t ev ctx vs n t' vs' owner used) :
     VerifiedClosed P Bl (opToNatBinOp op) hOp ∧
     (∀ m opM, (m, true) ∈ vs'.contents.entries →
       CFootprint (natFreeWorld t' ev kn) g K₀ m →
@@ -382,6 +390,12 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
     VerifyPhysOK t' ev ctx kn ∧
     (∀ i, termCell t'.scope i = termCell t.scope i) ∧
     ArenaExtends t.u.levels t'.u.levels := by
+  obtain ⟨spelling, text, readOp, closure, deps, _, _, start, spellRun, deref, recognized,
+    closureRun, opDeps, legal, loop⟩ := Layered.Check.nativeVerify_dependencies_startP hcall.legal hcall.returns
+  obtain ⟨last, entry, verdicts, cursor, done, dependencies, terminal⟩ :=
+    Layered.Check.nativeVerifyLoop_dependenciesP 0#usize t vs start loop
+  have terminalLegal := dependencies.legal legal
+  obtain ⟨cache, checked⟩ := Layered.Check.nativeVerifyLoop_tailP done terminal
   sorry
 
 /-- End-to-end induction over `Layered.Check.NativeMatch` (`.run`, `.grow`, `.shrink`):

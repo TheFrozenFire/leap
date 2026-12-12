@@ -3867,8 +3867,8 @@ theorem error_import_phys_frame {t t' : term.Terms}
 the exact pre-call arena lengths, preserving `TermsPhysOK`, `TermNamesIn`, and exact `arenaVals`
 (so caller `StoreTermsIn` survives intact). The premises are what `Check.authorized_frame`, the
 verifier's term frame through the rewind, takes.
-Route: `Check.authorized_frame (ArcGetMutLaw.base arcGetMutLaw)` with the refusal frame as in
-`Check.verifierFrame_of_base` (`holds_refusal_frame`), applied to `FrameIn` built from `ht`'s fields
+`Check.authorized_frame (ArcGetMutLaw.base arcGetMutLaw)` with `holds_refusal_frame`, applied to
+`FrameIn` built from `ht`'s fields
 and `henv`, gives `StoreOK`, `LevelArenaWF`, `InstOK` of `t'` (so `TermsPhysOK t'`),
 `TermArenasEq t'.scope t.scope` and equal level values; `TermNamesIn t' ev.names` from `hn` because
 the cells are equal (`TermArenasEq.cells_eq`, `arenaCell_eq_vals`, as in `terms_rewind_phys_frame`). -/

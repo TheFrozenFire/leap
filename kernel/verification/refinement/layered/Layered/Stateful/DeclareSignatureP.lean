@@ -2,6 +2,7 @@ import LeapRefinement.Transfer.Twin.BuiltinsM4
 import LeapRefinement.Transfer.Twin.NbeStore
 import Layered.Stateful.DeclareExpectedP
 import Layered.Check.Unwind
+import Layered.Check.VerifierEngineP
 import Layered.Check.InstallFrame
 import LeapRefinement.Transfer.Twin.Synthetic
 import LeapRefinement.Transfer.Twin.Env
@@ -144,58 +145,6 @@ theorem nbe.Known.new_unpacked_src {ev : env.Environment} {ctx : synthetic.Conte
 private def sourceBudget : limits.Budget :=
   { left := core.num.U64.MAX, cancel := ⟨⟨1, false⟩⟩, reached := none }
 
-private theorem sourceBudget_eq : limits.Budget.unlimited = Result.ok sourceBudget := by
-  unfold limits.Budget.unlimited limits.CancelToken.never limits.NEVER sourceBudget
-  simp only [bind_ok]
-
-set_option maxHeartbeats 1500000 in
-private theorem nbe.Engine.new_fresh_normalize_budget_src {t : term.Terms} {ev : env.Environment}
-    {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
-    {out : nbe.Engine} {o : Option InputId} {q rest : Cursor pureSignature}
-    (fresh : store.last_scope.2.2.2 = 0#u32) (unpacked : ev.name_map.flat = none)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.Engine.new t none ev ctx store params false false).eval
-      (Twin.Body.Kernel.nbe.Engine.new t none ev ctx store params false false).entry q =
-        Result.ok (out, rest)) :
-    nbe.Engine.new t none ev ctx store params false false =
-      Result.ok { out with budget := sourceBudget } ∧ out.t = t ∧ out.env = ev := by
-  rw [Twin.Body.Kernel.nbe.Engine.new.eq_body] at run
-  rw [nbe.Engine.new.eq_def]
-  obtain ⟨choice, choose, afterChoice⟩ := body_bind_lift_ok run
-  have empty : choice = Sum.inl () := by
-    simp only [fresh, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at choose
-    exact (Result.ok_injective choose).symm
-  subst choice
-  obtain ⟨⟨frozen, env', ctx', store', scope⟩, create, afterScope⟩ := body_bind_lift_ok afterChoice
-  have same : frozen = none ∧ env' = ev ∧ ctx' = ctx := by
-    dsimp only at create
-    unwind create
-    cases Result.ok_injective create
-    exact ⟨rfl, rfl, rfl⟩
-  obtain ⟨rfl, rfl, rfl⟩ := same
-  change (Aeneas.Std.bind
-    (if (store.last_scope.2.2.2 != 0#u32) = true then _ else Result.ok (Sum.inl ())) _) = _ ∧ _
-  have zeroTest : ¬ (store.last_scope.2.2.2 != 0#u32) = true := by rw [fresh]; decide
-  erw [ite_eq_right zeroTest, bind_ok]
-  erw [create, bind_ok]
-  simp only [Aeneas.Std.uncurry_apply_pair]
-  obtain ⟨_, _, known, run⟩ := body_bind_ok afterScope
-  rw [nbe.Known.new_unpacked_src unpacked legal known, bind_ok]
-  iterate 10
-    obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run
-    rw [lifted, bind_ok]
-  obtain ⟨infer, mkInfer, run⟩ := body_bind_lift_ok run
-  obtain ⟨eval, mkEval, run⟩ := body_bind_lift_ok run
-  have sameTable : eval = infer := Result.ok_injective (mkEval.symm.trans mkInfer)
-  subst eval
-  rw [mkInfer, bind_ok]
-  obtain ⟨_, _, _, run⟩ := body_bind_ok run
-  erw [sourceBudget_eq]
-  have finish := (body_lift_ok run).1
-  cases Result.ok_injective finish
-  refine ⟨?_, rfl, rfl⟩
-  erw [bind_ok, bind_ok]
-
 /-- Replay fresh checker construction with the source budget while preserving the host run’s terms and environment. -/
 theorem check.Checker.new_fresh_normalize_budget_src {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
@@ -218,7 +167,14 @@ theorem check.Checker.new_fresh_normalize_budget_src {t : term.Terms} {ev : env.
     exact fresh
   rw [create, bind_ok]
   obtain ⟨engine, _, engineRun, run⟩ := body_bind_ok run
-  obtain ⟨source, terms, environment⟩ := nbe.Engine.new_fresh_normalize_budget_src fresh' unpacked legal engineRun
+  have flat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    intro fm mapped
+    change ev.name_map.flat = some fm at mapped
+    rw [unpacked] at mapped
+    cases mapped
+  obtain ⟨source, terms, environment⟩ :=
+    Layered.Check.engine_new_fresh_budget_normalizedP fresh' flat legal engineRun
   rw [source, bind_ok]
   cases Result.ok_injective (body_lift_ok run).1
   exact ⟨rfl, terms, environment⟩

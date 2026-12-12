@@ -2,7 +2,6 @@ import Layered.Check.BaseTransport
 import Layered.Check.HolderTransport
 import Layered.Check.NativeVerdicts
 import Layered.Check.PooledVerdicts
-import Layered.Check.VerifierFrameTheorem
 import LeapRefinement.Image.FreezeThaw
 
 /-!
@@ -217,83 +216,5 @@ theorem BaseKeeps.frozen {T : Type} [ArenaRecord T] {a : verified_arena.Arena T}
   rcases hr with rfl | hr
   · exact h
   · exact h.renew hr
-
-/-- The base verdicts of a thawed input hold. `freeze_within` pools the verdicts under the view
-context's key, records them over the context's terms, and freezes the recorded pair; `thaw` installs
-it over tables that extend the recorded terms' and the context's environment's, so the holder the
-record gives grows to the thawed input.
-
-Its premises:
-- host assumption: the `Arc::get_mut` contract at `storage.Base` (`arc`);
-- session facts at the view context the freeze takes (`hctx`), among them the in-memory term, level,
-  name and name-key arenas whose layouts the transport reads, and a declaration map without a flat
-  part. -/
-theorem freeze_thaw_base_holder (arc : ArcBaseGetMutLaw) {input : parse.Input} {budget : Usize}
-    {fr : alloc.sync.Arc snapshot.thaw.Frozen}
-    {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner} {inp : parse.Input}
-    (hctx : ∀ c, parse.views.Input.context input = Result.ok c →
-      ∃ rows, StoreOK input.t.u.levels input.t.scope ∧ LevelArenaWF input.t.u.levels ∧ InstOK input.t ∧
-        EnvOK input.t input.env c rows ∧ nbe.Known.new input.env c = Result.ok c.known ∧
-        KnownResolutions input.env c c.known ∧ DeclsClosed input.t input.env ∧
-        HolderOK input.t input.env input.base_verdicts.1 input.base_verdicts.2 ∧
-        (∀ s ∈ input.stores.val, HolderOK input.t input.env s.verdict_known s.native) ∧
-        ArenaWF input.env.name_keys ∧ input.env.decls.flat = none)
-    (hf : snapshot.thaw.freeze_within input budget = Result.ok (.Ok fr))
-    (ht : snapshot.thaw.thaw fr threads = Result.ok inp) :
-    HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2 := by
-  obtain ⟨c, known, verdicts, ops, t, verdicts1, fr0, hfr, hc, hk, hp, hrec, ⟨s1, hno⟩, ⟨a2, hlv⟩,
-    ⟨an, hnm⟩, ⟨ak, hky⟩, hver⟩ := freeze_within_parts hf
-  obtain ⟨rows, hs, hl, hi, he, hkn, hr, hcl, hbase, hpool, hkw, hdf⟩ := hctx c hc
-  cases known_of_impl hk
-  have hv := pooled_verdicts_ok hr.headsAt hbase hpool hp
-  obtain ⟨hs', hl', -, -, -, -, hv', -, -⟩ :=
-    record_frame_verdicts (verifierFrame_of_base arc) hs hl hi he hkn hr hcl hv hrec
-  have hold : HolderOK t input.env c.known verdicts1 := hv'.holder hr
-  have hsel : ∀ {T : Type} (sel : snapshot.thaw.Frozen → storage.Base T), (∀ x y,
-      snapshot.thaw.Frozen.renew_pages x = Result.ok y → storage.Base.renew_pages (sel x) = Result.ok (sel y)) →
-      sel fr = sel fr0 ∨ storage.Base.renew_pages (sel fr0) = Result.ok (sel fr) := by
-    intro T sel hs0
-    rcases hfr with rfl | hren
-    · exact .inl rfl
-    · exact .inr (hs0 _ _ hren)
-  have wfT := hs'.terms.store
-  have kn0 := FrozenKeeps.seal_shared arc ⟨ArenaWF.layout wfT.packed, ArenaWF.layout wfT.extra,
-    ArenaWF.layout wfT.level_args, ArenaWF.layout wfT.wide_masks, ArenaWF.layout wfT.nats,
-    ArenaWF.layout wfT.strs⟩ hno
-  have kn : FrozenKeeps t.scope fr.storage := by
-    rcases hfr with rfl | hren
-    · exact kn0
-    · exact kn0.renew (frozen_renew_bases hren).1
-  have kl := (BaseKeeps.seal_shared arc (ArenaWF.layout hl'.mem).1 (ArenaWF.layout hl'.mem).2 hlv).frozen
-    (hsel (·.levels) fun _ _ h => (frozen_renew_bases h).2.1)
-  have kN := (BaseKeeps.seal_shared arc (ArenaWF.layout he.namesWF).1 (ArenaWF.layout he.namesWF).2 hnm).frozen
-    (hsel (·.names) fun _ _ h => (frozen_renew_bases h).2.2.1)
-  have kK := (BaseKeeps.seal_shared arc (ArenaWF.layout hkw).1 (ArenaWF.layout hkw).2 hky).frozen
-    (hsel (·.name_keys) fun _ _ h => (frozen_renew_bases h).2.2.2.1)
-  obtain ⟨hfs, ⟨bl, hbl, hal⟩, ⟨bN, hbN, haN⟩, ⟨bK, hbK, haK⟩, hbv⟩ := thaw_parts ht
-  have enodes := kn.from_frozen hfs
-  have elevels := ((kl.share hbl).from_base hal).1
-  have enames := ((kN.share hbN).from_base haN).2
-  have ekeys := ((kK.share hbK).from_base haK).2
-  have hfd : fr.decls = input.env.decls := by
-    rcases Leap.Image.freeze_decls hf with h | h
-    · exact h
-    · unfold Leap.Image.renewDecls storage.Map.renew_pages at h
-      rw [hdf] at h
-      exact (Result.ok_injective h).symm
-  have hrows : RowsKept input.env inp.env := by
-    intro m d hd
-    refine ⟨d, ?_, RowKept.refl d⟩
-    rw [Leap.Image.thaw_decls ht, hfd]
-    exact hd
-  have hverd : inp.base_verdicts = (c.known, verdicts1) := by
-    rw [hbv, ← hver]
-    rcases hfr with rfl | hren
-    · rfl
-    · exact (frozen_renew_bases hren).2.2.2.2
-  rw [hverd]
-  exact hold.grow enodes elevels ekeys enames hrows
-
-#print axioms freeze_thaw_base_holder
 
 end Layered.Check

@@ -1,5 +1,6 @@
 import Layered.Check.VerifierFrameOperations
-import Layered.Check.VerifierCalls
+import Layered.Check.VerifierStart
+import Layered.Check.VerdictProvenance
 import Layered.Check.VerifierRewind
 import Layered.Check.HoldsRefusal
 
@@ -8,7 +9,7 @@ import Layered.Check.HoldsRefusal
 
 A returning native authorization returns a valid store (`StoreOK`, `LevelArenaWF`, `InstOK`) whose
 node, metadata and level arenas have the input's values, and whose arenas stay private with the same
-base wherever the input's are private (`TermsFrame`, the conclusion of `VerifierFrame`). The proof is an induction over the mutual fixed point of
+base wherever the input's are private (`TermsFrame`). The proof is an induction over the mutual fixed point of
 `authorized`, `verify` and `verify_loop`: dependency authorizations chain the frame, and the
 operation's verifier runs over a checkpoint that `rewind` restores. The verifier's methods keep the
 verifier state by `VF.op`, given the frame of a refused schema check (`HoldsRefusalFrame`).
@@ -21,7 +22,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-/-- What a returning authorization keeps: the conclusion of `VerifierFrame`. -/
+/-- The term-store frame of a returning authorization. -/
 def TermsFrame (t t' : term.Terms) : Prop :=
   StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
     TermArenasEq t'.scope t.scope ∧ arenaVals t'.u.levels = arenaVals t.u.levels ∧
@@ -199,18 +200,4 @@ theorem authorized_frame (arc : ArcBaseGetMutLaw) {rows : U32 → Option env.Dec
           exact h
         exact op_step_frame arc hF hkn0 hres hin done_ call
 
-/-- `VerifierFrame`, given the frame of a refused schema check. -/
-theorem verifierFrame (arc : ArcBaseGetMutLaw) (hF : ∀ rows, HoldsRefusalFrame rows) : VerifierFrame := by
-  intro t ev ctx rows kn vs n b t' vs' hok hlw hinst hE hkn hres _ _ h
-  exact authorized_frame arc (hF rows) hkn hres t vs n b t' vs' h ⟨hok, hlw, hinst, hE⟩
-
-/-- The verifier frame from the `Arc::get_mut` contract at `storage.Base` alone: a refusing schema check
-keeps the frame (`holds_refusal_frame`). -/
-theorem verifierFrame_of_base (arc : ArcBaseGetMutLaw) : VerifierFrame :=
-  verifierFrame arc fun _ => by
-    intro _ _ _ _ _ _ _ _ state ht hl hr hctx call
-    exact holds_refusal_frame state ht hl hr hctx call
-
 end Layered.Check
-
-#print axioms Layered.Check.verifierFrame_of_base

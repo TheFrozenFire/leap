@@ -17,7 +17,7 @@ Complete stage-by-stage statement decomposition of `inductive.add_typed` (`Decla
 Row N4 `check_zero_rank` / `check_zero_rank_inner` lives in `Layered.Stateful.InductiveZeroRank`):
 - §1.3: `identical_inductive_sim` (`declaration/identical.rs`);
 - §1.4: `finish_package_frame`, `stage_store_spec`, `take_package_store_frame`,
-  `take_package_store_spec`, `return_package_verdicts_frame`, `return_package_verdicts_rep`;
+  `return_package_verdicts_frame`, `return_package_verdicts_rep`;
 - §1.5 (body-level `save_decls` chain, `host-interface.md:225`): `DeclMapReply`, `saveDeclsReply`,
   `save_decls_reply_spec` (exercising both `Arc::get_mut` branches under `ArcReplyOK` with explicit
   empty-holders precondition), pure source `restore_decls_ok` / `discard_decls_err`, dual-path
@@ -668,19 +668,6 @@ theorem native_record_phys_rewind {s : parse.Input} {t' : term.Terms} {ctx : syn
     ArenasExtend s { s with t := t' } ∧
     ArenasExtend { s with t := t' } s ∧
     TermsOnlyPhys { s with t := t' } := by
-  sorry
-
-/-- `parse.Input.take_package_store` full `Rep` spec (`stateful-layer-m3-inductive.md` §1.4):
-establishes `StorePhysOK` and `HolderOK` on `checks` while preserving `Rep` apart from temporarily
-moving out `package_verdicts`. -/
-theorem take_package_store_spec {s s' : parse.Input} {checks : nbe.Store}
-    {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (hrep : Rep s k g ctr)
-    (hcall : parse.Input.take_package_store s = .ok (checks, s')) :
-    ArenasExtend s s' ∧ ArenasExtend s' s ∧ s'.env = s.env ∧
-    StorePhysOK checks s'.t.scope s'.env.names ∧
-    HolderOK s'.t s'.env checks.verdict_known checks.native ∧
-    Rep { s' with package_verdicts := s.package_verdicts } k g ctr := by
   sorry
 
 /-! ### Replacing `package_verdicts`
@@ -17578,9 +17565,7 @@ theorem check_block_reply_safe_ok {reply : env.Environment → DeclMapReply}
 `addTypedReply` validates all type and constructor handles via `into_decl`, installs `rs`,
 establishes `DenotesInductiveBlock`, `RowsOf`, `Checks` at `sp ⊆ spelledNames`, and `RefsInCone` on
 safe blocks, preserves `ArenasExtend`, and restores `Rep` for `k` extended by the checked inductive
-entry. Proof route: `Check.inductive_declare_entry_sound` (`Check/InductiveDeclareEntry`), with
-`Check.check_block_nested_ok` (`Check/CheckBlockNested`) and `Check.check_container_levels_cert`
-(`Check/NestedSetSupported`) for nested blocks. -/
+entry. The safe arm uses the accepted block route and the unsafe arm uses the unsafe block simulation. -/
 theorem inductive_add_typed_body_ok {reply : env.Environment → DeclMapReply}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {block : declaration.InductiveBlock}
