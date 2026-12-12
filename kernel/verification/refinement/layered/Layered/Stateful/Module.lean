@@ -8477,7 +8477,7 @@ theorem enter_module_view_ok_repM
             Result.ok reg.nativeIdentity := reg.nativeLookup
         rw [hlk, bind_ok]
         cases reg.nativeIdentity <;>
-          simp [core.option.Option.map, alloc.sync.AsRefArcT.as_ref,
+          simp [core.option.Option.map,
             alloc.sync.AsRefArcT.as_ref.Insts.CoreOpsFunctionFnOnceTupleShared0ArcShared0T.call_once]
       have hoEq : o = reg.nativeIdentity := Result.ok_injective (ho.symm.trans hnatName)
       subst hoEq
