@@ -165,17 +165,24 @@ impl Published {
     #[inline(always)]
     fn child_needs_visit(&self, field: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
         if field.is_scalar() { return false; }
-        let fa = field.addr();
-        if images.contains(fa) { return false; }
-        let frc = field.ref_count();
-        if frc == 0 && persistent.contains(fa) { return false; }
-        if frc != 1 && self.contains_id(field.id()) { return false; }
         match field.graph_node() {
-            lean_rt::obj::GraphNode::Leaf => false,
-            lean_rt::obj::GraphNode::Compound(fs) => !fs.is_empty(),
+            lean_rt::obj::GraphNode::Leaf => return false,
+            lean_rt::obj::GraphNode::Compound(fs) if fs.is_empty() => return false,
+            _ => {}
+        }
+        let frc = field.ref_count();
+        if frc == 0 {
+            let fa = field.addr();
+            if images.contains(fa) || persistent.contains(fa) { return false; }
+        } else if frc != 1 && self.contains_id(field.id()) {
+            return false;
+        }
+        match field.graph_node() {
+            lean_rt::obj::GraphNode::Compound(_) => true,
             lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => frc > 0,
             lean_rt::obj::GraphNode::External => extensions(field) || local_handle(field),
             lean_rt::obj::GraphNode::Promise | lean_rt::obj::GraphNode::Task => true,
+            lean_rt::obj::GraphNode::Leaf => false,
         }
     }
 
@@ -195,24 +202,31 @@ impl Published {
         persistent: &mut super::persistent::Persistent,
     ) -> Option<bool> {
         if o.is_scalar() { return Some(true); }
+        let fields = match o.graph_node() {
+            lean_rt::obj::GraphNode::Compound(fields) => {
+                if fields.is_empty() { return Some(true); }
+                fields
+            }
+            lean_rt::obj::GraphNode::Leaf => return Some(true),
+            lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => {
+                let rc = o.ref_count();
+                return Some(rc <= 0);
+            }
+            lean_rt::obj::GraphNode::Promise => return Some(false),
+            lean_rt::obj::GraphNode::Task => {
+                let state = o.task_state();
+                return Some(state.completed && state.converted && state.stable);
+            }
+            lean_rt::obj::GraphNode::External => {
+                return Some(!(extensions(o) || local_handle(o)));
+            }
+        };
         let addr = o.addr();
         let rc = o.ref_count();
         if rc != 1 {
             if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
             if self.contains_id(o.id()) { return Some(true); }
         }
-        let fields = match o.graph_node() {
-            lean_rt::obj::GraphNode::Compound(fields) => fields,
-            lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if rc <= 0 => return Some(true),
-            lean_rt::obj::GraphNode::Promise | lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => return Some(false),
-            lean_rt::obj::GraphNode::Task => {
-                let state = o.task_state();
-                return Some(state.completed && state.converted && state.stable);
-            }
-            lean_rt::obj::GraphNode::External if extensions(o) || local_handle(o) => return Some(false),
-            _ => return Some(true),
-        };
-        if fields.is_empty() { return Some(true); }
         if depth >= 256 {
             // Preserve any active ancestor path while completing this deep subtree iteratively.
             return Some(self.immutable_fresh_iter(o, is_root, images, persistent));
@@ -726,8 +740,11 @@ impl Objects {
         if self.stable.len() >= 65536 { self.clear_memo(); }
         rt.host.hs.images.update(&rt.host.im);
         let key = root.addr();
-        if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.contains(root) {
-            return Ok((root.to_owned(), true));
+        let root_rc = root.ref_count();
+        if root_rc != 1 {
+            if (root_rc == 0 && (rt.host.hs.images.contains(key) || self.persistent.contains(key))) || self.published.contains(root) {
+                return Ok((root.to_owned(), true));
+            }
         }
         if let Some((_, output)) = self.stable.get(&key) {
             return Ok((output.clone(), true));
