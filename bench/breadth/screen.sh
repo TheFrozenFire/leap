@@ -79,7 +79,8 @@ for p in "${projects[@]}"; do
   prepare a "$p"
   prepare b "$p"
   timed a "$p" 1; timed b "$p" 1; timed b "$p" 2; timed a "$p" 2
+  # A project's two workspaces and their caches (up to 16 GB each) go before the next project's.
+  rm -rf "$HOME/breadth/work-a-$p" "$HOME/breadth/work-b-$p"
 done
-rm -rf "$HOME"/breadth/work-*
 git -C "$a" worktree remove --force "$b"
 python3 -B "$a/bench/breadth/score.py" "$out" "${projects[@]}"
