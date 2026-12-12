@@ -61,15 +61,15 @@ def BlockCallsWith (S : Cut U32 → RecordView U32 → Prop) (fullInd : Bool) (b
           ((qv q).submittedSafe = true → S old (qv q))
 
 theorem blockCalls_evidence (b : BuildIdentity) (A : Call → Prop)
-    (host : ExtractionAndHostPremises b) (vf : VerifierFrame) (native : NativeChecks) :
+    (host : ExtractionAndHostPremises b) (native : NativeChecks) :
     BlockCallsWith (fun h q => Nonempty (BlockEvidence index h q)) true b A
 
 theorem blockCalls_full (b : BuildIdentity) (A : Call → Prop)
-    (host : ExtractionAndHostPremises b) (vf : VerifierFrame) (native : NativeChecks) :
+    (host : ExtractionAndHostPremises b) (native : NativeChecks) :
     BlockCalls true b A
 ```
 
-The event already supplies the returned extracted declaration equation and the journal observations. Use the host laws at primitive calls, vf at recording and native at the interpretation of a check. `InputReach.core.views` gives the idle-view fact at this call, for any alphabet A satisfying the displayed entry hypotheses. The restriction `∀ c, A c → SessionCall c` and the dispatch, join and checkpoint-owner premises enter the enclosing `session_returns`. There is no dispatch, join or checkpoint close in this block lemma. To prove `blockCalls_full`, specialize `blockCalls_evidence b A host vf native` to the same call and take its rows' witness. On refusal take its error branch. On success take its physical conjunctions and map the last implication through `Nonempty.elim` with `blockArm_of_evidence`.
+The event already supplies the returned extracted declaration equation and the journal observations. Use the host laws at primitive calls, the verifier receipts at recording (`NativeMatch.run`, a generated verifier run), and native at the interpretation of a check. `InputReach.core.views` gives the idle-view fact at this call, for any alphabet A satisfying the displayed entry hypotheses. The restriction `∀ c, A c → SessionCall c` and the dispatch, join and checkpoint-owner premises enter the enclosing `session_returns`. There is no dispatch, join or checkpoint close in this block lemma. To prove `blockCalls_full`, specialize `blockCalls_evidence b A host native` to the same call and take its rows' witness. On refusal take its error branch. On success take its physical conjunctions and map the last implication through `Nonempty.elim` with `blockArm_of_evidence`.
 
 ## The verdicts read by a provisional checker
 
@@ -146,7 +146,7 @@ Write `FormerReads C W h psU resL idxLs tr fe` for the first row of `ChosenReadi
 open Kernel.«inductive»
 
 theorem former_check_fields {b : BuildIdentity} {A : Call → Prop}
-    (host : ExtractionAndHostPremises b) (vf : VerifierFrame) (native : NativeChecks)
+    (host : ExtractionAndHostPremises b) (native : NativeChecks)
     (e : BlockEntry b A) (success : e.res = .Ok ()) (safe : e.q.submittedSafe = true)
     (ck mid out : check.Checker) (inds : Slice Kernel.«inductive».Ind) (ctors : Slice Kernel.«inductive».Ctor)
     (np : Std.Usize) (resL : U32) (idxLs ps : alloc.vec.Vec U32)
