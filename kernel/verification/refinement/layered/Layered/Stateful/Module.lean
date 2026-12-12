@@ -289,7 +289,8 @@ def DenotesPartialAxiom (s : parse.Input) (p : U32 × U32)
     (q : Model.ModIdx × Model.Name) : Prop :=
   UInt32.ofNat p.1.val = q.1 ∧
     ((∃ h, SelectedPartialHandle s.views p h ∧ DenotesName s h q.2) ∨
-     ((¬ ∃ h, SelectedPartialHandle s.views p h) ∧ DenotesName s p.2 q.2))
+     ((¬ ∃ h, SelectedPartialHandle s.views p h) ∧
+       (DenotesName s p.2 q.2 ∨ ((¬ ∃ nm, DenotesName s p.2 nm) ∧ q.2 = .anonymous))))
 
 /-- A raw `parse.artifact.Module` denotes `M : Model.ModuleArg` in input `s`:
 `partial_axioms` entries `(ownerMod, displayName)` resolve in `s`'s view to `(ownerMod, actualName)`
