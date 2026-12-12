@@ -217,6 +217,7 @@ import Layered.Stateful.DagSim
 import Layered.Stateful.DeclareInstallP
 import Layered.Stateful.DeclareMutualP
 import Layered.Stateful.PureSim
+import Layered.Stateful.ModuleFlush
 import Layered.Stateful.M6Unreached
 import Layered.Check.DeclareDecls
 import Layered.Check.JobsReady

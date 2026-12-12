@@ -218,6 +218,22 @@ theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
     DeclareSimPost s k g ctr raw r s' := by
   sorry
 
+theorem session_flush_post {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (entry : Rep s k g ctr) (post : FlushPost s out k g r) :
+    FlushSimPost s k g ctr r out := by
+  cases r with
+  | Ok u =>
+    cases u
+    obtain ⟨checks, back, empty, ready⟩ := post.success rfl
+    exact ⟨k.flushed, g, .flush entry.2.1 checks, post.frame.growth,
+      fun _ => ⟨rfl, rfl, back, empty, post.frame.sessionReady entry ready⟩,
+      fun _ bad => by cases bad⟩
+  | Err err =>
+    exact ⟨{ k with failed := true }, g, .flushRefused, post.frame.growth,
+      (fun bad => by cases bad),
+      fun _ hit => ⟨rfl, rfl, post.frame.sessionPoisoned entry (post.refusal _ hit)⟩⟩
+
 /-- rep §4, frame §4, end §1.3 (A): Simulate the generated flush body on a legal reply derivation
 from a state without outstanding handles. The `waitOk` replies carry the workers' generated `Work.run` executions. -/
 theorem flush_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
@@ -227,8 +243,9 @@ theorem flush_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
     (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.flush s) used rest (r, s')) :
-    FlushSimPost s k g ctr r s' :=
-  flush_with_order_simP hrep hinv hσ hq hrun
+    FlushSimPost s k g ctr r s' := by
+  obtain ⟨entry, rows⟩ := session_supplier hrep
+  exact session_flush_post hrep (flush_with_order_simP entry rows hinv hσ hq hrun)
 
 /-- A successful `checkpoint_after_flush` hands out the identity it was given. -/
 theorem checkpoint_after_flush_owner {s s' : parse.Input} {o : U64} {q rest : Cursor pureSignature}
@@ -649,7 +666,9 @@ theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} 
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under s params e n) used rest (r, s')) :
     WhnfSimPost s k g ctr params e n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
-  obtain ⟨k', g', hm, hext, hok, herr⟩ := query_simP hrep hinv hσ hq hb
+  obtain ⟨entry, rows⟩ := session_supplier hrep
+  obtain ⟨k', g', hm, hext, hok, herr⟩ :=
+    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -689,7 +708,9 @@ theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature}
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under s params e n) used rest (r, s')) :
     InferSimPost s k g ctr params e n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
-  obtain ⟨k', g', hm, hext, hok, herr⟩ := query_simP hrep hinv hσ hq hb
+  obtain ⟨entry, rows⟩ := session_supplier hrep
+  obtain ⟨k', g', hm, hext, hok, herr⟩ :=
+    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -730,7 +751,9 @@ theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignat
       (r, s')) :
     DefEqSimPost s k g ctr params a b n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
-  obtain ⟨k', g', hm, hext, hok, herr⟩ := query_simP hrep hinv hσ hq hb
+  obtain ⟨entry, rows⟩ := session_supplier hrep
+  obtain ⟨k', g', hm, hext, hok, herr⟩ :=
+    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
