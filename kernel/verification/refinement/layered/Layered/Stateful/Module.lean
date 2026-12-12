@@ -12899,7 +12899,7 @@ private theorem lawfulEqLevel [DecidableEq level_ast.Univ] :
   all_goals split <;> simp_all
 
 /-- A level-map overlay can change without altering the map's backing contract. -/
-private theorem levelMapOfSameFlat {m m' : storage.Map level_ast.Univ U32}
+theorem levelMapOfSameFlat {m m' : storage.Map level_ast.Univ U32}
     (prior : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m false (fun _ => True))
     (flat : m'.flat = m.flat) :
     FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m' false (fun _ => True) := by
@@ -23700,53 +23700,6 @@ private theorem levelMapInsertPreserves {m m' : FrozenLevelMap} {u : level_ast.U
   split
   · exact ⟨_, rfl⟩
   · exact prior.total key good
-
-/-- A level-map overlay can change without altering the map's backing contract. -/
-theorem levelMapOfSameFlat {m m' : storage.Map level_ast.Univ U32}
-    (prior : FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m false (fun _ => True))
-    (flat : m'.flat = m.flat) :
-    FlatMapOK PairUnivU32.Insts.Leap_kernelStoragePageRecord lookupLevelMap m' false (fun _ => True) := by
-  classical
-  refine prior.of_flat_eq flat ?_
-  intro key _
-  unfold lookupLevelMap
-  rw [map_get_overlay _ _ _ lawfulEqLevel]
-  cases localHit : fmLook m'.«local».contents key with
-  | some value => exact ⟨some value, rfl⟩
-  | none =>
-    cases backed : m.flat with
-    | none => exact ⟨none, by simp only [flat, backed, Option.isNone_none, ↓reduceIte]⟩
-    | some fa =>
-      cases removed : setMem m'.removed key with
-      | true => exact ⟨none, by simp only [flat, backed, Option.isNone_some, removed, Bool.false_eq_true, ↓reduceIte]⟩
-      | false =>
-        simp only [flat, backed, Option.isNone_some, removed, Bool.false_eq_true, ↓reduceIte]
-        obtain ⟨_, entries, _, _, _, hit, absent⟩ := prior.flatOK fa backed
-        have read :
-            ∃ o, lookupLevelMap (flatOnlyMap fa) key = .ok o := by
-          cases find : entries.toArray.findIdx? (fun p => decide (p.1 = key)) with
-          | none =>
-            refine ⟨none, absent key trivial ?_⟩
-            intro value mem
-            have miss := _root_.Array.findIdx?_eq_none_iff.mp find (key, value) (by simpa using mem)
-            have : (decide (key = key)) = false := miss
-            simp at this
-          | some idx =>
-            obtain ⟨bounded, found, first⟩ := _root_.Array.findIdx?_eq_some_iff_getElem.mp find
-            have hi : idx < entries.length := by simpa using bounded
-            have keyEq : (entries[idx]'hi).1 = key := of_decide_eq_true (by simpa using found)
-            have earliest (j : Nat) (hj : j < idx) : (entries[j]'(by omega)).1 ≠ (entries[idx]'hi).1 := by
-              rw [keyEq]
-              intro same
-              have miss := first j hj
-              simpa [same] using miss
-            exact ⟨some (entries[idx]'hi).2, by rw [← keyEq]; exact hit idx hi earliest⟩
-        obtain ⟨o, call⟩ := read
-        unfold lookupLevelMap at call
-        rw [map_get_overlay _ _ _ lawfulEqLevel] at call
-        simp only [flatOnlyMap, fmLook, KernelModel.FiniteMap.empty, List.find?_nil, Option.map_none,
-          Option.isNone_some, setMem, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at call
-        exact ⟨o, (get_base_flat _ _ _ _ _ _ _ _ (flat.trans backed) key).trans call⟩
 
 private theorem freezeLevelMapLoop :
     ∀ (hm : std.collections.hash.map.HashMap level_ast.Univ U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
