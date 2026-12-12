@@ -5287,24 +5287,38 @@ private theorem unchangedDeclareRefusal {blake3 : List UInt8 → Model.Digest}
     exact ⟨{ k with failed := true }, g, ArenasExtend.refl s, ⟨d, .declareRefused⟩,
       fun impossible => Bool.noConfusion impossible, fun _ => ⟨rfl, poisonRepM rep⟩⟩
 
-open Aeneas.Std.Result in
-private theorem declareReplyRepeatedError {reply : env.Environment → DeclMapReply}
-    {s s' : parse.Input} {raw : declaration.Declaration} {err : error_ast.Error error.Diagnostic}
-    (call : declareReply reply s raw = .ok (.Err err, s'))
-    (identical : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) :
-    s' = s ∨ s' = { s with transaction_failed := true } := by
-  rcases declareReplyStages call with ⟨_, _, out⟩ | ⟨_, _, _, _, res, body,
+open Aeneas.Std.Result Leap.Refinement.Fixpoint in
+private theorem declareReplyDispatch {reply : env.Environment → DeclMapReply}
+    {s s' : parse.Input} {raw : declaration.Declaration} {r : DeclareVerdict}
+    (call : declareReply reply s raw = .ok (r, s')) :
+    (∃ err, r = .Err err ∧ (s' = s ∨ s' = { s with transaction_failed := true })) ∨
+    (r = .Ok () ∧ declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)) ∨
+    declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false) := by
+  rcases declareReplyStages call with ⟨err, verdict, out⟩ | ⟨_, _, _, _, res, body,
     published, _, _, _, dispatched, registered, finish⟩
-  · exact .inl out
+  · exact .inl ⟨err, verdict, .inl out⟩
   obtain ⟨verdict, returned⟩ := transaction_result_eq finish
-  subst res
-  have publishedEq : published = body.2.2.1 := by
-    simpa only [declareSucceeded, Bool.false_eq_true, false_and, ↓reduceIte] using registered
-  rcases declare_and_then_reply_cases dispatched with ⟨_, _, same⟩ | inner
-  · exact .inr (by rw [returned, publishedEq, same]; rfl)
-  · unfold declareInnerReply at inner
-    simp only [identical, bind_ok, ↓reduceIte] at inner
-    cases (Prod.mk.inj (Result.ok_injective inner)).1
+  have refuse (err : error_ast.Error error.Diagnostic) (failure : res = .Err err)
+      (unchanged : body.2.2.1 = s) :
+      ∃ e, r = .Err e ∧ (s' = s ∨ s' = { s with transaction_failed := true }) := by
+    have publishEq : published = body.2.2.1 := by
+      rw [failure] at registered
+      simpa only [declareSucceeded, Bool.false_eq_true, false_and, ↓reduceIte] using registered
+    exact ⟨err, verdict.trans failure, .inr (by rw [returned, publishEq, unchanged, failure]; rfl)⟩
+  rcases declare_and_then_reply_cases dispatched with ⟨err, failure, unchanged⟩ | inner
+  · exact .inl (refuse err failure unchanged)
+  unfold declareInnerReply at inner
+  obtain ⟨answer, check, rest⟩ := bind_eq_ok inner
+  cases answer with
+  | Err err =>
+    obtain ⟨failure, unchanged⟩ := Prod.mk.inj (Result.ok_injective rest)
+    exact .inl (refuse err failure.symm unchanged.symm)
+  | Ok same =>
+    cases same with
+    | false => exact .inr (.inr check)
+    | true =>
+      simp only [↓reduceIte] at rest
+      exact .inr (.inl ⟨verdict.trans (Prod.mk.inj (Result.ok_injective rest)).1.symm, check⟩)
 
 /-- Lifted body-level `declareReply` simulation under `RepM`:
 - on `.Ok ()`, steps `KM.Step.declareIdentical`, `declareNow`, or `declareDeferred` (establishing
@@ -5336,16 +5350,11 @@ theorem declare_repM_body_sim {blake3 : List UInt8 → Model.Digest}
         (∃ d, Model.KM.Step blake3 k (.session (.declare d)) .err k') ∧
         (k'.failed = false → k' = k ∧ RepM s' k' g' ctr) ∧
         (k'.failed = true → k' = { k with failed := true } ∧ RepMFailed s' k' g' ctr)) := by
-  by_cases identical : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok true)
-  · cases r with
-    | Ok value =>
-      cases value
-      obtain ⟨d, decoded, stepped, growth, route, post⟩ := declare_identical_repM_sim hrep hcall identical
-      exact ⟨k, g, growth, fun _ => ⟨d, decoded, hquot, route, stepped, post⟩, fun _ impossible => by cases impossible⟩
-    | Err err =>
-      have refused := declareReplyRepeatedError hcall identical
-      obtain ⟨k', g', growth, stepped, live, failed⟩ := unchangedDeclareRefusal (blake3 := blake3) hrep refused
-      exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
+  rcases declareReplyDispatch hcall with ⟨_, rfl, refused⟩ | ⟨rfl, identical⟩ | fresh
+  · obtain ⟨k', g', growth, stepped, live, failed⟩ := unchangedDeclareRefusal (blake3 := blake3) hrep refused
+    exact ⟨k', g', growth, (fun impossible => by cases impossible), fun _ _ => ⟨stepped, live, failed⟩⟩
+  · obtain ⟨d, decoded, stepped, growth, route, post⟩ := declare_identical_repM_sim hrep hcall identical
+    exact ⟨k, g, growth, fun _ => ⟨d, decoded, hquot, route, stepped, post⟩, fun _ impossible => by cases impossible⟩
   · sorry
 
 /-- Source-level corollary of `declare_repM_body_sim` at `deviceReply`. -/
