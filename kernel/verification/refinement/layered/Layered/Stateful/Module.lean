@@ -89,9 +89,8 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Layered.Sim Layered.Check Layere
 open Leap.Refinement.Terms (FlatBaseOK termLen)
 open Leap.Image (FileSink SinkFollows)
 open Leap.Host.Transfer (ArcReplyOK)
-open Leap.Host.PureRun (BodyRun)
-open Leap.Host.Occurrence (Cursor)
-open Leap.Statement (pureSignature InputId ReplyState SimpleReplies pureSessionProgram FreshDraw)
+open Leap.Host (Cursor)
+open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram FreshDraw)
 
 /-! ### 1. M6 ABI decoding helpers -/
 
@@ -8606,8 +8605,8 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
 inner `commit_artifact_checkpoint`, `artifact_commit_imports`, `artifact_encode_sim`, and outer
 `publication` commit/rollback with BLAKE3 `blake3M6`). -/
 theorem commit_encodes
-    {o : Option Leap.Statement.InputId}
-    {used rest : Leap.Host.Occurrence.Cursor Leap.Statement.pureSignature}
+    {o : Option Leap.EndStatement.InputId}
+    {used rest : Leap.Host.Cursor Leap.Statement.pureSignature}
     {rs rs' : Leap.Statement.ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}
@@ -8626,7 +8625,7 @@ theorem commit_encodes
     (hboot : rawProv ≠ .StockBootstrap →
       ∀ h ∈ s.views.installed_blocks.val.flatMap (·.val),
         ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
-    (hrun : Leap.Host.PureRun.BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
       s mcp rawMod rawProv) used rest (r, s')) :
     ∃ k' g',
       (∀ sec, r = .Ok sec →

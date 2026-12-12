@@ -38,9 +38,8 @@ namespace Layered.Stateful
 open Aeneas Aeneas.Std Result Kernel
 open Leap.EndStatement Leap.SessionTheory Leap.Refinement.Terms
 open Layered.Sim Layered.Check Layered.Session
-open Leap.Host.PureRun (BodyRun)
-open Leap.Host.Occurrence (Cursor)
-open Leap.Statement (pureSignature InputId ReplyState SimpleReplies pureSessionProgram FreshDraw)
+open Leap.Host (Cursor)
+open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram FreshDraw)
 
 /-! ### Reader helpers R2–R8 (`manifest`, `arena`, `decls`) -/
 

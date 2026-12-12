@@ -36,8 +36,7 @@ namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check
   Layered.Session
-open Leap.Host.PureRun (BodyRun)
-open Leap.Host.Occurrence (Cursor)
+open Leap.Host (Cursor)
 
 attribute [local instance] Classical.propDecidable
 
