@@ -1036,7 +1036,9 @@ private theorem quotient_type_nonroot_reply_success {blake3 : List UInt8 → Mod
     have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
       checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
         rcases List.mem_singleton.mp hr with rfl
-        rcases hkind with hf | ⟨_, _, _, hc⟩ <;> simp [model] at hf hc
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc
     rw [final]
     exact ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans nextGrow, postQuot,
       (fun active => by simp [idle] at active),
@@ -1094,7 +1096,9 @@ private theorem quotient_type_nonroot_reply_success {blake3 : List UInt8 → Mod
     have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
       checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
         rcases List.mem_singleton.mp hr with rfl
-        rcases hkind with hf | ⟨_, _, _, hc⟩ <;> simp [model] at hf hc
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc
     obtain ⟨afterGrow, route, post⟩ := register_checked_single entry checkedRep inv view modelRow
       (fun _ _ _ _ _ kind other => (other (noMember out _ _ _ kind)).elim) noRec noMask
       rfl rfl owned (SPOnly.refl checked) installed counted screenAt
@@ -1608,7 +1612,7 @@ private theorem mutual_declaration_success {blake3 : List UInt8 → Model.Digest
         obtain ⟨_, _, hk⟩ := definitions rawRow rawMem
         have hdk := den.kind; rw [hk] at hdk
         rcases hkind with hf | ⟨_, _, _, hc⟩
-        · cases rk : r.kind <;> rw [rk] at hdk hf <;> simp at hdk hf
+        · cases hdk; simp [Model.Kind.isFormer] at hf
         · rw [hc] at hdk; cases hdk
     rw [final]
     exact ⟨k', g', d, ⟨decoded, rfl⟩, step, growth, postQuot, (fun active => by simp [idle] at active),
@@ -1667,7 +1671,7 @@ private theorem mutual_declaration_success {blake3 : List UInt8 → Model.Digest
         obtain ⟨_, _, hk⟩ := definitions rawRow rawMem
         have hdk := den.kind; rw [hk] at hdk
         rcases hkind with hf | ⟨_, _, _, hc⟩
-        · cases rk : r.kind <;> rw [rk] at hdk hf <;> simp at hdk hf
+        · cases hdk; simp [Model.Kind.isFormer] at hf
         · rw [hc] at hdk; cases hdk
     obtain ⟨growth, eqRoute, post⟩ :=
       register_checked_block entry rep inv view viewsEq rootEq rootViewEq termEq namesEq keysEq nameMap fpEq
@@ -2886,7 +2890,9 @@ private theorem quotient_member_nonroot_reply_success {blake3 : List UInt8 → M
     have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
       checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
         rcases List.mem_singleton.mp hr with rfl
-        rcases hkind with hf | ⟨_, _, _, hc⟩ <;> simp [model] at hf hc
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc
     rw [final]
     exact ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans nextGrow, postQuot,
       (fun active => by simp [idle] at active),
@@ -2956,7 +2962,9 @@ private theorem quotient_member_nonroot_reply_success {blake3 : List UInt8 → M
     have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
       checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
         rcases List.mem_singleton.mp hr with rfl
-        rcases hkind with hf | ⟨_, _, _, hc⟩ <;> simp [model] at hf hc
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc
     obtain ⟨afterGrow, route, post⟩ := register_checked_single entry checkedRep inv view modelRow memberDisplay
       noRec noMask rfl rfl owned (SPOnly.refl checked) installed counted screenAt
       (fun hr => by rw [checkedRep.views.rootEq, ← rep.views.rootEq, nonRoot] at hr; cases hr)
@@ -3748,7 +3756,9 @@ private theorem quotient_member_root_reply_success {blake3 : List UInt8 → Mode
     have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
       checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
         rcases List.mem_singleton.mp hr with rfl
-        rcases hkind with hf | ⟨_, _, _, hc⟩ <;> simp [model] at hf hc
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc
     obtain ⟨afterGrow, route, post⟩ := register_checked_single entry checkedRep inv view modelRow memberDisplay
       noRec noMask rfl rfl owned (SPOnly.refl checked) installed counted screenAt (fun _ => allowedChecked)
       (fun _ _ kind _ => (isMember (Model.Kind.quotient.inj kind).1).elim)
@@ -4070,7 +4080,9 @@ private theorem quotient_type_root_reply_success {blake3 : List UInt8 → Model.
       namesEq typesEq register
       (checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
         rcases List.mem_singleton.mp hr with rfl
-        rcases hkind with hf | ⟨_, _, _, hc⟩ <;> simp [model] at hf hc)
+        rcases hkind with hf | ⟨_, _, _, hc⟩
+        · simp [model, Model.Kind.isFormer] at hf
+        · simp [model] at hc)
       installFactsFull
     refine ⟨k', g', d, ⟨rawSig, rfl⟩, step, grows.trans afterGrow, postQuot, ?_, post⟩
     intro activeView kept display dest namedEq resolved present visible
