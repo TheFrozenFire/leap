@@ -1511,6 +1511,55 @@ theorem inputDefaultViews {threads : NonZeroUsize} {init : parse.Input}
 
 /-! ### 2. `RepPacked` at a fresh input -/
 
+theorem inputCliqueAndDeps {threads : NonZeroUsize} {init : parse.Input}
+    (hnew : parse.Input.new threads = .ok init) : init.clique = none ∧ DepClosed init := by
+  unfold parse.Input.new at hnew
+  iterate 10 obtain ⟨_, _, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  obtain ⟨nm, hnm, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  iterate 7 obtain ⟨_, _, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  cases Result.ok_injective hnew
+  refine ⟨rfl, ?_⟩
+  simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default] at hnm
+  cases Result.ok_injective hnm
+  unfold DepClosed
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  exact ⟨fun u x hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm,
+    fun u hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm, fun _ _ => rfl⟩
+
+theorem inputNewEntryPhys {threads : NonZeroUsize} {inp₀ : parse.Input}
+    (hnew : parse.Input.new threads = .ok inp₀) : EntryPhys inp₀ := by
+  obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
+    baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
+  obtain ⟨hnt, -⟩ := env_new_tables he
+  have hlv : arenaCell inp₀.t.u.levels (0#u32).val = some .Zero :=
+    (terms_new_invariants ht).2.2.2.2 0
+  have namesOK : IndexMapOK (NameOK inp₀.env) inp₀.names :=
+    Layered.Stateful.indexMapOK_of_idle hnIdx (by
+      intro v hv
+      simp only [List.mem_singleton] at hv
+      subst hv
+      exact ⟨.Root, hnt.2.2.2.1⟩)
+  have levelsOK : IndexMapOK (fun l => ∃ u, arenaCell inp₀.t.u.levels l.val = some u)
+      inp₀.levels :=
+    Layered.Stateful.indexMapOK_of_idle hlIdx (by
+      intro v hv
+      simp only [List.mem_singleton] at hv
+      subst hv
+      exact ⟨.Zero, hlv⟩)
+  have exprsOK : IndexMapOK (fun e => ∃ raw, RawTermDenotes (termCell inp₀.t.scope) e raw ∧
+      raw.freeBound = 0) inp₀.exprs :=
+    Layered.Stateful.indexMapOK_of_idle heIdx (by intro v hv; simp at hv)
+  obtain ⟨hclique, hdeps⟩ := inputCliqueAndDeps hnew
+  exact ⟨⟨⟨namesOK, levelsOK, exprsOK⟩, notRecording, hdeps⟩, hclique⟩
+
+theorem inputNewMemoTailClear {threads : NonZeroUsize} {init : parse.Input}
+    (hnew : parse.Input.new threads = .ok init) : MemoTailClear init.dependencies := by
+  have closed := (inputNewEntryPhys hnew).1.2.2
+  unfold DepClosed at closed
+  split at closed
+  · exact fun j _ => closed.2 j
+  · exact closed.tail
+
 theorem repPacked_new {threads : NonZeroUsize} {init : parse.Input}
     (hnew : parse.Input.new threads = .ok init) :
     RepPacked { init with root := true } (fun _ => none) := by
@@ -1547,7 +1596,7 @@ theorem repPacked_new {threads : NonZeroUsize} {init : parse.Input}
     ?_, ?_, ?_, ?_,
     ⟨none, M6DSBatch13.singleBaseImage_none unpacked hpackedNone, fun img h => by cases h⟩,
     M6DSBatch13.ownerMapOK_of_defaultViews hmv,
-    M6DSBatch13.hintIndexOK_of_none hints, hchains, ⟨hh1, hh2⟩, input_new_depsTail (s := init) hnew⟩
+    M6DSBatch13.hintIndexOK_of_none hints, hchains, ⟨hh1, hh2⟩, inputNewMemoTailClear (init := init) hnew⟩
   · intro n d hd
     exact absurd hd (by simp)
   · intro n d hd
@@ -1805,47 +1854,6 @@ theorem repViews_new {threads : NonZeroUsize} {init : parse.Input}
   · exact ⟨hd.mintedEmpty.1, hd.copyOfEmpty.1⟩
 
 /-! ### 5. Entry-point physical invariant of a fresh input -/
-
-theorem inputCliqueAndDeps {threads : NonZeroUsize} {init : parse.Input}
-    (hnew : parse.Input.new threads = .ok init) : init.clique = none ∧ DepClosed init := by
-  unfold parse.Input.new at hnew
-  iterate 10 obtain ⟨_, _, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
-  obtain ⟨nm, hnm, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
-  iterate 7 obtain ⟨_, _, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
-  cases Result.ok_injective hnew
-  refine ⟨rfl, ?_⟩
-  simp only [node_memo.NodeMemo.Insts.CoreDefaultDefault.default] at hnm
-  cases Result.ok_injective hnm
-  unfold DepClosed
-  simp only [Bool.false_eq_true, ↓reduceIte]
-  exact ⟨fun u x hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm,
-    fun u hm => by simp [MarkedB, memoFlag, alloc.vec.Vec.new] at hm, fun _ _ => rfl⟩
-
-theorem inputNewEntryPhys {threads : NonZeroUsize} {inp₀ : parse.Input}
-    (hnew : parse.Input.new threads = .ok inp₀) : EntryPhys inp₀ := by
-  obtain ⟨ht, he, notFailed, noTx, noUndo, viewsIdle, hnIdx, hlIdx, heIdx, cached, packageHolder,
-    baseHolder, noStores, noJobs, literals, fingerprints, notRecording⟩ := input_new_rep hnew
-  obtain ⟨hnt, -⟩ := env_new_tables he
-  have hlv : arenaCell inp₀.t.u.levels (0#u32).val = some .Zero :=
-    (terms_new_invariants ht).2.2.2.2 0
-  have namesOK : IndexMapOK (NameOK inp₀.env) inp₀.names :=
-    Layered.Stateful.indexMapOK_of_idle hnIdx (by
-      intro v hv
-      simp only [List.mem_singleton] at hv
-      subst hv
-      exact ⟨.Root, hnt.2.2.2.1⟩)
-  have levelsOK : IndexMapOK (fun l => ∃ u, arenaCell inp₀.t.u.levels l.val = some u)
-      inp₀.levels :=
-    Layered.Stateful.indexMapOK_of_idle hlIdx (by
-      intro v hv
-      simp only [List.mem_singleton] at hv
-      subst hv
-      exact ⟨.Zero, hlv⟩)
-  have exprsOK : IndexMapOK (fun e => ∃ raw, RawTermDenotes (termCell inp₀.t.scope) e raw ∧
-      raw.freeBound = 0) inp₀.exprs :=
-    Layered.Stateful.indexMapOK_of_idle heIdx (by intro v hv; simp at hv)
-  obtain ⟨hclique, hdeps⟩ := inputCliqueAndDeps hnew
-  exact ⟨⟨⟨namesOK, levelsOK, exprsOK⟩, notRecording, hdeps⟩, hclique⟩
 
 theorem repMarksModel_init : RepMarksModel (Model.KM.init true).toK ⟨fun _ => none, []⟩ := by
   refine ⟨rfl, ?_, ?_, ?_, ?_⟩
@@ -12909,7 +12917,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       hintsOK := ?_
       hintChains := ?_
       hintBasesUnpacked := ?_
-      depsTail := input_new_depsTail (s := init) hi
+      depsTail := NewRootSimProof.M6DSBatch14.inputNewMemoTailClear (init := init) hi
     }
     · intro i u cell
       rw [nameRead.len]
@@ -18977,7 +18985,7 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
       hintsOK := ?_
       hintChains := hintChainsOfDefault scFacts.hints_default
       hintBasesUnpacked := hintBasesUnpackedOfDefault scFacts.hints_default
-      depsTail := input_new_depsTail (s := init) hi
+      depsTail := NewRootSimProof.M6DSBatch14.inputNewMemoTailClear (init := init) hi
     }
     · intro i u h
       rw [namesRead.len]
