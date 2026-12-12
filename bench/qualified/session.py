@@ -126,9 +126,9 @@ def suite(arm, p, d):
     memory = d / f'files/{p}/memory.json'
     peak = json.loads(memory.read_text()).get('peakCgroup') if memory.exists() else None
     cold = {'ok': w['window']['exit'] == 0 and len(rows) == expected, 'modules': len(rows), 'expected': expected,
-            'built': built, 'lanes': w['lanes'], 'peakCgroup': peak, 'window': w['window']}
+            'built': built, 'lanes': w['lanes'], 'startupList': w['startupList'], 'peakCgroup': peak, 'window': w['window']}
     warm = {'ok': bool(w['warmWindow']) and w['warmWindow']['exit'] == 0,
-            'lanes': w['warmLanes'], 'window': w['warmWindow']}
+            'lanes': w['warmLanes'], 'startupList': w['warmStartupList'], 'window': w['warmWindow']}
     return [('cold', cold), ('warm', warm)]
 
 
@@ -145,7 +145,7 @@ def mathlib(arm, d):
     if not res.exists():
         return {'ok': False, 'why': f'run.sh exited {r.returncode}'}
     x = json.loads(res.read_text())
-    return {'ok': x['exit'] == 0, 'lanes': x['effectiveLanes'], 'peakCgroup': x['peakCgroup'],
+    return {'ok': x['exit'] == 0, 'lanes': x['effectiveLanes'], 'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'],
             'peakPss': x['peakPss'], 'window': x['window'],
             'calibrationSeconds': x['calibrationSeconds'], 'stealPercent': x['stealPercent']}
 
