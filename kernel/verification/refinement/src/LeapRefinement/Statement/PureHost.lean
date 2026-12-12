@@ -468,9 +468,9 @@ inductive ReplyOK (closures : PureClosures)
       (∀ x, r.1 = some x → x = a ∧ ∀ y, r.2 (some y) = y) →
       (r.1 = none → r.2 none = a) →
       ReplyOK closures owner σ ⟨.arcGetMut k, a, r, t⟩ σ
-  | arcStrongCount {σ k a r t} : 1 ≤ r.val →
+  | arcStrongCount {σ k a r t} :
       ReplyOK closures owner σ ⟨.arcStrongCount k, a, r, t⟩ σ
-  | arcPtrEqImage {σ a r t} : (r = true → a.1 = a.2) →
+  | arcPtrEqImage {σ a r t} :
       ReplyOK closures owner σ ⟨.arcPtrEqImage, a, r, t⟩ σ
   -- 8. Page cache
   | pagesNew {σ k a r t} : r.cache.image = a.1 ∧ r.cache.len = a.2 ∧ Leap.Host.CacheLayoutOK r.cache →

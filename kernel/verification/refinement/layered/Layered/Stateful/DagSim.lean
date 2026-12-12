@@ -4174,6 +4174,7 @@ private theorem freeze_step_run {relied : Prop} {iid : InputId} {pre post : Simp
         split at leave
         · exact ⟨congrArg core.result.Result.Err (by assumption), (Option.some.inj leave).symm⟩
         · cases leave
+  | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
 
 /-- Simple-host single-step leaf for local (non-import, non-bootstrap-load, non-thaw) M6 calls
 over `SimpleStepM6 pureM6Program (ReliedWrite W k i)`. -/
@@ -4646,7 +4647,8 @@ private theorem simpleStepM6_nextInputId_le {relied : Prop} {draws draws' : Draw
     {pre post : Layered.Host.SimpleStateM6} {ev : EventM6}
     (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre ev post draws') :
     pre.nextInputId ≤ post.nextInputId := by
-  obtain ⟨args, q, out, staged', published, _, _, _, _, hleave⟩ := hstep
+  rcases hstep with ⟨args, q, out, staged', published, _, _, _, _, hleave⟩ | ⟨_, _, _, _, _, _, _, _, rfl, _⟩
+  swap; · exact le_rfl
   rcases ev with ⟨c, ret⟩
   cases c with
   | session sc =>
@@ -4721,7 +4723,8 @@ private theorem simpleStepM6_alloc_nextInputId {relied : Prop} {draws draws' : D
     (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre ev post draws')
     (ha : IsAllocEventM6 ev) :
     ev.input? = some pre.nextInputId ∧ post.nextInputId = pre.nextInputId + 1 := by
-  obtain ⟨args, q, out, staged', published, _, _, _, _, hleave⟩ := hstep
+  rcases hstep with ⟨args, q, out, staged', published, _, _, _, _, hleave⟩ | ⟨_, _, _, _, hcall, _, _, _, _, _⟩
+  swap; · rcases ev with ⟨c, ret⟩; dsimp only at hcall; subst hcall; simp [IsAllocEventM6] at ha
   rcases ev with ⟨c, ret⟩
   cases c with
   | session sc =>
@@ -4773,7 +4776,15 @@ private theorem simpleStepM6_input_lt_post {relied : Prop} {draws draws' : Draws
     have hEq : iid = pre.nextInputId := Option.some.inj (hinp.symm.trans h1)
     rw [hEq, h2]; exact Nat.lt_succ_self _
   · have hle := simpleStepM6_nextInputId_le hstep
-    obtain ⟨args, q, out, staged', published, hargs, _, _, _, _⟩ := hstep
+    cases hstep with
+    | writeBootstrapUnrelied iid' _ _ _ hcall _ hne _ hpost _ =>
+      rcases ev with ⟨c, ret⟩; dsimp only at hcall; subst hcall; rw [hpost]
+      have hi : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+      subst hi
+      cases hpi : pre.inputs iid' with
+      | none => exact absurd hpi hne
+      | some inp => exact hpreLt iid' inp hpi
+    | intro args q out staged' published hargs _ _ _ _ =>
     rcases ev with ⟨c, ret⟩
     have hlive : ∃ inp, pre.inputs iid = some inp := by
       cases c with
@@ -4830,7 +4841,8 @@ private theorem simpleStepM6_inputs_lt_post {relied : Prop} {draws draws' : Draw
     (hpreLt : ∀ j inp, pre.inputs j = some inp → j < pre.nextInputId) :
     ∀ j inp, post.inputs j = some inp → j < post.nextInputId := by
   have hle := simpleStepM6_nextInputId_le hstep
-  obtain ⟨args, q, out, staged', published, hargs, _, _, _, hleave⟩ := hstep
+  rcases hstep with ⟨args, q, out, staged', published, hargs, _, _, _, hleave⟩ | ⟨_, _, _, _, _, _, _, _, rfl, _⟩
+  swap; · exact hpreLt
   intro j inp hj
   have hupdLive : ∀ (i : InputId) (x : parse.Input) (old : parse.Input),
       pre.inputs i = some old →

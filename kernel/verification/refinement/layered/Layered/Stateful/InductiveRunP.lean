@@ -13,6 +13,18 @@ simulation of §1.7 to the source function with the sealed load applies to the p
 checking subruns where it is proved, its all-false premise concerns the consumed segment of that
 subrun, and that a true poll there gives a refusal is its own obligation. Refusal and cancellation
 frames are on the run.
+
+The recorded prefix is handed to the continuation as one cursor-free record, `PackageStoreSplit`, supplied by
+`package_store_split_runP`. The split forms in `Layered.Stateful.Inductive` (`check_block_split_safe`,
+`check_block_split_safe_route`, `check_block_split_unsafe`, `check_block_split_frame`) take that record, the
+continuation's equation at the recorded store and `return_package_verdicts`. Each caller-facing statement here is
+composed from the split, the continuation bridge and its split form. The bridge takes the actual
+`check_block_with_store` run at the recorded store, its legal suffix and the input invariants to the internal reply
+witness and the continuation's equation for the same result, state and store, with the save reply and writeback where
+reached, all-false polls on the eligible subsegments and the other transfers discharged inside it or by proved
+suppliers at its call. It is stated against the locked false-poll simulation header, so the caller-facing statements
+here are open until it is. On cancellation the frames hold without a source equation, and the split and the
+`return_package_verdicts` frame hold on both exits.
 -/
 
 set_option autoImplicit false
@@ -23,9 +35,69 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.PureRun Leap.Host.Transfer
 open Leap.Statement Leap.EndStatement Layered.Sim Layered.Session Layered.Check
 
-/-- §1.7, run form of `inductive_add_typed_body_ok` and `inductive_add_typed_body_err`: a generated
-`add_typed` run on a legal cursor either accepts with the checked inductive entry or refuses with the
-failed core, cancellation included. -/
+/-- §1.4 S0 on the generated run: the store `take_package_store` records is selected at the context's generation
+(`stage_store` runs `nbe.Store.for_context`, and `native::record` changes only the native verdicts), and the
+recorded input keeps the context. -/
+theorem package_store_tagP {s₁ s : parse.Input} {checks : nbe.Store} {o : Option InputId}
+    {q rest : Cursor pureSignature}
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : let body := Twin.Body.Kernel.parse.Input.take_package_store s₁
+      body.eval body.entry q = .ok ((checks, s), rest)) :
+    checks.generation = some s.context.generation := by
+  sorry
+
+/-- §1.4 S0 on the generated run, the physical backing of the recorded prefix: the recording rewinds the terms
+around every operation it replays, so the arenas extend both ways, the recorded store is physically backed, carries
+the `StoreInv` witness `BlockStageInv.storeInv` takes, and the failed core from the entry `s₀` holds at the recorded
+input. -/
+theorem package_store_backingP {s₀ s₁ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {checks : nbe.Store} {rows : U32 → Option env.Decl} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hs : Layered.Terms.StoreOK s₁.t.u.levels s₁.t.scope) (hl : Leap.Refinement.Levels.LevelArenaWF s₁.t.u.levels) (hi : InstOK s₁.t)
+    (envOK : EnvOK s₁.t s₁.env s₁.context rows) (cached : CachedContextOK s₁)
+    (closed : DeclsClosed s₁.t s₁.env)
+    (package : HolderOK s₁.t s₁.env s₁.package_verdicts.1 s₁.package_verdicts.2)
+    (base : HolderOK s₁.t s₁.env s₁.base_verdicts.1 s₁.base_verdicts.2)
+    (hext₀ : ArenasExtend s₀ s₁) (hrep : Rep s₁ k g ctr)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : let body := Twin.Body.Kernel.parse.Input.take_package_store s₁
+      body.eval body.entry q = .ok ((checks, s), rest)) :
+    ArenasExtend s₁ s ∧ ArenasExtend s s₁ ∧ StorePhysOK checks s.t.scope s.env.names ∧
+    (∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
+      Layered.Nbe.Physical.StoreInv W G checks s.env ∧
+      ((checks.generation = none ∨ checks.generation = some s.context.generation) →
+        ∀ kn, nbe.Known.new s.env s.context = .ok kn →
+          Layered.Nbe.WorldExtends W (staticWorld s.t s.env s.context kn))) ∧
+    IndFailCore s₀ k g ctr s := by
+  sorry
+
+/-- §1.4 S0 on the generated run, the supplier of `PackageStoreSplit`: the `take_package_store` prefix of a
+`check_block` run on a legal cursor, at a represented input reached from the entry `s₀`, gives the split of the
+recorded prefix. The output shape and the `take_package_store_frameP` facts are proved here; the generation tag is
+`package_store_tagP` and the physical backing is `package_store_backingP`. -/
+theorem package_store_split_runP {s₀ s₁ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {checks : nbe.Store} {rows : U32 → Option env.Decl} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hs : Layered.Terms.StoreOK s₁.t.u.levels s₁.t.scope) (hl : Leap.Refinement.Levels.LevelArenaWF s₁.t.u.levels) (hi : InstOK s₁.t)
+    (envOK : EnvOK s₁.t s₁.env s₁.context rows) (cached : CachedContextOK s₁)
+    (closed : DeclsClosed s₁.t s₁.env)
+    (package : HolderOK s₁.t s₁.env s₁.package_verdicts.1 s₁.package_verdicts.2)
+    (base : HolderOK s₁.t s₁.env s₁.base_verdicts.1 s₁.base_verdicts.2)
+    (hext₀ : ArenasExtend s₀ s₁) (hrep : Rep s₁ k g ctr)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : let body := Twin.Body.Kernel.parse.Input.take_package_store s₁
+      body.eval body.entry q = .ok ((checks, s), rest)) :
+    PackageStoreSplit s₀ k g ctr rows s₁ s checks := by
+  obtain ⟨_, empty, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, shape⟩ := take_package_store_fieldsP legal run
+  obtain ⟨-, -, -, known, record, holder⟩ :=
+    take_package_store_frameP hs hl hi envOK cached closed package base legal run
+  obtain ⟨grow, rewind, store, storeInv, core⟩ :=
+    package_store_backingP hs hl hi envOK cached closed package base hext₀ hrep legal run
+  exact ⟨⟨empty, shape⟩, known, record, holder,
+    package_store_tagP legal run,
+    grow, rewind, store, storeInv, core⟩
+
+/-- §1.7: a generated `add_typed` run on a legal cursor either accepts with the checked inductive entry or refuses
+with the failed core, cancellation included. The lowering is followed by `check_block_safe_runP`,
+`check_block_unsafe_runP` or `check_block_frame_runP`. -/
 theorem inductive_add_typed_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {q : Cursor pureSignature} {block : declaration.InductiveBlock}
     {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -41,12 +113,13 @@ theorem inductive_add_typed_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
         ((b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
           Model.RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
         ArenasExtend s s' ∧
+        g'.marks = g.marks ∧
         Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s') := by
   sorry
 
-/-- §1.4 and §1.7, run form of `check_block_reply_safe_run`: a safe block accepted by the generated
-`check_block` run on a legal cursor. -/
+/-- §1.4 and §1.7: a safe block accepted by the generated `check_block` run on a legal cursor. Composed from
+`package_store_split_runP`, the continuation bridge and `check_block_split_safe`. -/
 theorem check_block_safe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {q : Cursor pureSignature}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
@@ -74,10 +147,12 @@ theorem check_block_safe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} 
           ((syn.keep fun n => (Model.coneClosed sp k.entries (.inductive b.params b.types) rs).contains n).rename ν))) ∧
       Model.RefsInCone sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
+      g'.marks = g.marks ∧
       Rep s' { k with entries := k.entries ++ [⟨(.inductive b.params b.types), rs, true, sp⟩] } g' ctr := by
   sorry
 
-/-- §2.6 and §1.7, run form of `inductive_unsafe_block_body_sim`. -/
+/-- §2.6 and §1.7: an unsafe block accepted by the generated `check_block` run on a legal cursor. Composed from
+`package_store_split_runP`, the continuation bridge and `check_block_split_unsafe`. -/
 theorem check_block_unsafe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {q : Cursor pureSignature}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
@@ -95,12 +170,15 @@ theorem check_block_unsafe_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost
       Model.RowsOf k.entries (.inductive b.params b.types) rs ∧
       Model.Checks sp k.entries (.inductive b.params b.types) rs ∧
       ArenasExtend s s' ∧
+      g'.marks = g.marks ∧
       Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr := by
   sorry
 
-/-- §1.6 and §1.7, run form of `inductive_check_block_body_frame`: on every result of a generated
-`check_block` run on a legal cursor, refusal and cancellation included, the arenas extend and the failed
-core from the entry input holds. -/
+/-- §1.6 and §1.7: on every result of a generated `check_block` run on a legal cursor, refusal and cancellation
+included, the arenas extend and the failed core from the entry input holds. It is composed from
+`package_store_split_runP`, the run frame of the continuation and `return_package_verdicts_frame`, with no source
+equation for a polling body; on an eligible accepting subrun the continuation bridge and `check_block_split_frame`
+give the same. -/
 theorem check_block_frame_runP {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {q : Cursor pureSignature}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
@@ -111,6 +189,99 @@ theorem check_block_frame_runP {s₀ s s' : parse.Input} {k : Model.K} {g : RepG
     (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q = .ok (r, s')) :
     ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' := by
+  sorry
+
+/-- §1.7, S0 literal check on the generated run (`inductive.rs:838-853`, `.Generated`): a run on a legal cursor is
+the source call for the same result and input (so it changes only the string-package flag,
+`check_block_literals_spk`), and an accepting run keeps the literal admission of its input. The physical facts of the
+input (name tables, unpacked terms) and its idle views give the exact spelling lookups on a false-to-true flag
+change; the split of the recorded prefix supplies them at S0 (`PackageStoreSplit.core`, with `RepMarks.views`). The row T transfer of `check_string_literals` is the
+route to its proof. -/
+theorem check_block_literals_runP {s s' : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+    {rows : U32 → Option env.Decl} {k : Nat} {o : Option InputId} {q : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hp : RepPhysFailed s rows) (hviews : Layered.Session.ViewsIdle s k)
+    (hadm : Layered.Session.LiteralAdmission s)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block_literals s inds ctors .Generated) q = .ok (r, s')) :
+    inductive.check_block_literals s inds ctors .Generated = .ok (r, s') ∧
+      (r = .Ok () → Layered.Session.LiteralAdmission s') := by
+  sorry
+
+/-- S7 of m3-inductive §2.2 on the generated run (`validate_all`, `inductive.rs:1038-1055`, called at `:817-818`): the
+whole loop (`check_dependencies` on the type and every rule right-hand side, then `builtins::validate`) on a legal
+cursor, on both Rust verdicts, keeps the environment, extends the arenas and keeps the failed core from the entry:
+`check_dependencies` only marks `dependencies` and logs each flip in `dependency_undo` (with `recording_deps = false`
+from `RepCachesFailed.constant`), and `builtins::validate` allocates only in-range terms. Its entry is the failed core
+and the bound of the used names. -/
+theorem validate_all_frame_runP {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {o : Option InputId} {q : Cursor pureSignature}
+    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hcore : IndFailCore s₀ k g ctr s)
+    (hused : ∀ n, (used.map.contents.lookup n).isSome → n.val < arenaLen s.env.names)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.inductive.validate_all s used) q = .ok (r, s')) :
+    ArenasExtend s s' ∧ s'.env = s.env ∧ IndFailCore s₀ k g ctr s' := by
+  sorry
+
+/-- §2.2, §2.9 and §1.7: the route of a safe block accepted by the generated `check_block` run on a legal cursor,
+the conclusion of `check_block_split_safe_route`. Composed from `package_store_split_runP`, the continuation bridge
+and `check_block_split_safe_route`. -/
+theorem check_block_route_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {o : Option InputId} {q : Cursor pureSignature}
+    {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {header : inductive.BlockHeader} {b : Model.BlockDecl}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hwf : BlockInputsWF s inds.val ctors.val) (hhdr : BlockHeaderWF s header)
+    (hden : DenotesBlockInputs s inds.val ctors.val header b)
+    (hidC : ∀ c ∈ ctors.val, c.d.identity = none)
+    (hord : CtorsFamilyMajor inds.val ctors.val)
+    (hsafe : (b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q =
+      .ok (.Ok (), s')) :
+    ∃ (first : inductive.Ind) (recStage recursive reflexive : Bool) (nested : Usize) (result : U32)
+      (idx : alloc.vec.Vec U32) (generated : alloc.vec.Vec env.Decl) (cur cur' out : parse.Input)
+      (store : nbe.Store) (rsR : List Model.Row),
+      (∀ i ∈ inds.val, i.d.unsafe_ = false ∧ i.d.«partial» = false) ∧
+      idx.val.length = inds.val.length ∧ result.val < arenaLen cur.t.u.levels ∧
+      BlockStageInv s k g ctr
+        (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) cur store ∧
+      List.Forall₂ (DenotesRow cur)
+        (blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) rsR ∧
+      (∀ d ∈ blockFinalFormerRows inds.val recursive reflexive nested result idx.val ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors), ∀ m, MentionsName cur.t d.ty m →
+        ∃ d', rowsAfter g.rows (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) m = some d' ∧
+          d'.unsafe_ = false ∧ d'.«partial» = false) ∧
+      (∀ d ∈ generated.val, ∀ e ∈ d.ty :: (match d.kind with
+          | .Recursor _ _ _ _ rules _ _ => rules.val.map (·.rhs)
+          | _ => List.nil), ∀ m, MentionsName cur.t e m →
+        ∃ d', rowsAfter g.rows (blockFormerRows first (alloc.vec.Vec.deref inds) header.names recStage result idx ++
+          blockCtorRows first (alloc.vec.Vec.deref ctors) ++ generated.val) m = some d' ∧
+          d'.unsafe_ = false ∧ d'.«partial» = false) ∧
+      inductive.install_inductive_metadata cur (alloc.vec.Vec.deref inds) recursive reflexive nested result
+        (alloc.vec.Vec.deref idx) = .ok cur' ∧
+      (∃ used', inductive.validate_all cur' used' = .ok (.Ok (), out)) ∧
+      s' = { out with package_verdicts := (store.verdict_known, store.native) } := by
+  sorry
+
+/-- m3-inductive §1.1–1.2 step 7 and §1.7: the inductive arm of `declare_inner` on the generated run. A new
+inductive block is checked and installed by `add_typed` (`inductive_add_typed_runP`) and closed by
+`finish_package` (`finish_package_frame`). -/
+theorem declare_inductive_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {o : Option InputId} {q : Cursor pureSignature}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {block : declaration.InductiveBlock}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hid : declaration.identical.Input.identical_redeclaration s (.Inductive block) = Result.ok (.Ok false))
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.declaration.Input.declare_inner s (.Inductive block)) q =
+      Result.ok (result, s')) :
+    DeclareInnerPost s k g ctr (.Inductive block) result s' := by
   sorry
 
 end Layered.Stateful

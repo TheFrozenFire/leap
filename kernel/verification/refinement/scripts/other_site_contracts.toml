@@ -5,6 +5,7 @@ modules = [
   "Layered.Check.VerifierEngineP",
   "Layered.Check.VerifierNatRows",
   "Layered.Check.VerifierSchemaP",
+  "Layered.Stateful.BlockFootprint",
   "Layered.Stateful.Native.Sound",
   "Layered.Stateful.DeclareInstallP",
   "Layered.Stateful.DeclareMutualP",
@@ -43,8 +44,10 @@ theorems = [
 theorems = [
   { theorem = "Layered.Stateful.declare_axiom_armP" },
   { theorem = "Layered.Stateful.declare_definition_armP" },
+  { theorem = "Layered.Stateful.declare_inductive_armP" },
   { theorem = "Layered.Stateful.declare_mutual_armP" },
   { theorem = "Layered.Stateful.declare_opaque_armP" },
+  { theorem = "Layered.Stateful.declare_quotient_armP" },
   { theorem = "Layered.Stateful.declare_theorem_armP" },
 ]
 
@@ -54,10 +57,16 @@ theorems = [{ theorem = "Layered.Stateful.inductive_add_typed_runP" }]
 [contracts."Kernel.inductive.check_block"]
 theorems = [
   { theorem = "Layered.Check.check_block_recorded_holderP" },
+  { theorem = "Layered.Stateful.block_installed_refs_in_cone_runP" },
+  { theorem = "Layered.Stateful.block_installed_syntax_safe_refs_runP" },
   { theorem = "Layered.Stateful.check_block_frame_runP" },
+  { theorem = "Layered.Stateful.check_block_route_runP" },
   { theorem = "Layered.Stateful.check_block_safe_runP" },
   { theorem = "Layered.Stateful.check_block_unsafe_runP" },
 ]
+
+[contracts."Kernel.inductive.validate_all"]
+theorems = [{ theorem = "Layered.Stateful.validate_all_frame_runP" }]
 
 [contracts."Kernel.native.Verifier.holds"]
 theorems = [{ theorem = "Layered.Check.nativeHolds_positive_callsP" }]
@@ -115,7 +124,12 @@ theorems = [{ theorem = "Layered.Stateful.settle_batchP" }]
 theorems = [{ theorem = "Layered.Stateful.settle_batch_loop_frameP" }]
 
 [contracts."Kernel.parse.Input.take_package_store"]
-theorems = [{ theorem = "Layered.Check.take_package_store_frameP" }]
+theorems = [
+  { theorem = "Layered.Check.take_package_store_frameP" },
+  { theorem = "Layered.Stateful.package_store_backingP" },
+  { theorem = "Layered.Stateful.package_store_split_runP" },
+  { theorem = "Layered.Stateful.package_store_tagP" },
+]
 
 [contracts."Kernel.parse.check_job"]
 theorems = [
