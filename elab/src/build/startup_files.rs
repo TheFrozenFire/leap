@@ -74,15 +74,15 @@ fn merge(ranges: &mut [(u64, u64)], size: u64) -> Vec<(u64, u64)> {
     merged
 }
 
-/// The runs of `file[off..off + len]` (`off` page-aligned) that are in the page cache, as `(offset, length)`.
+/// The runs of `file[off..off + len]` (`off` on a page boundary) that are in the page cache, as `(offset, length)`.
 fn resident(file: &std::fs::File, off: u64, len: u64) -> Vec<(u64, u64)> {
-    const PAGE: u64 = 4096;
-    let Ok((map, _)) = crate::artifact::map_immutable_range(file, off as usize, len as usize) else { return Vec::new() };
-    let Ok(pages) = leap_sys::mmap::resident_pages(&map, PAGE as usize) else { return Vec::new() };
+    let Ok((map, 0)) = crate::artifact::map_immutable_range(file, off as usize, len as usize) else { return Vec::new() };
+    let Ok((page, pages)) = leap_sys::mmap::resident_pages(&map) else { return Vec::new() };
+    let page = page as u64;
     let mut runs: Vec<(u64, u64)> = Vec::new();
-    for (i, _) in pages.iter().enumerate().filter(|(_, &r)| r) {
-        let at = off + i as u64 * PAGE;
-        let n = PAGE.min(off + len - at);
+    for (i, _) in pages.iter().enumerate().filter(|(_, r)| **r) {
+        let at = off + i as u64 * page;
+        let n = page.min(off + len - at);
         match runs.last_mut() {
             Some(last) if last.0 + last.1 == at => last.1 += n,
             _ => runs.push((at, n)),
