@@ -75,7 +75,10 @@ theorem validate_reserved_row {t t' : term.Terms} {ev : env.Environment} {ctx : 
     (hw : ArenaWF ev.names) (hv : builtins.validate t ev ctx d = Result.ok (.Ok (), t')) :
     ∀ text, arenaCell ev.names d.name.val = some text → text ∈ reservedTexts →
       d.unsafe_ = false ∧ d.«partial» = false := by
-  sorry
+  intro text hc ht
+  obtain ⟨p, hp⟩ := reserved_shape_reserved ht
+  refine validate_shape_safe (nm := text) ?_ hp hv
+  exact Layered.Terms.arena_index_of_cell hw (by rw [Layered.Terms.cast_usize_val]; exact hc)
 
 /-- `install` on an unsafe or partial constant (`parse.rs:1187-1250`) writes an admissible row: the
 declaration with its kind, closed type and value, validated, in the input's term store; the name tables
@@ -123,7 +126,45 @@ theorem mutual_insert_loop_ok {t : term.Terms} {ctx : synthetic.Context} (names 
         inp'.env.names = self.env.names ∧ inp'.env.name_map = self.env.name_map ∧
         inp'.env.name_keys = self.env.name_keys ∧ inp'.env.name_intern = self.env.name_intern ∧
         ∀ (n : U32) (d : env.Decl), rows n = some d → (iter.val.foldl (fun (r : U32 → Option env.Decl) p => Function.update r p.1.name (some p.1)) rows) n = some d := by
-  sorry
+  partial_induct parse.Input.mutual_definitions_loop0_loop0
+  intro loop ih iter self out h rows hE hrows inp' hout
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases intoIter_next hnext with ⟨rfl, hnil⟩ | ⟨p, rfl, hcons⟩
+  · cases Result.ok_injective h
+    cases hout
+    rw [hnil]
+    exact ⟨rfl, hE, fun hc _ => hc, rfl, rfl, rfl, rfl, fun _ _ hn => hn⟩
+  · obtain ⟨d, v⟩ := p
+    obtain ⟨⟨r, self1⟩, hins, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective h
+      cases hout
+    | Ok u =>
+      cases u
+      obtain ⟨i, -, h⟩ := bind_eq_ok h
+      have row := hrows (d, v) (hcons ▸ List.mem_cons_self)
+      have henv := insert_decl_env hins
+      obtain ⟨hnone, -, hn, hm, hk, hi⟩ := env_insert_rows hE.table henv
+      have frame := (insert_decl_frame hins).1
+      have hrows1 : ∀ p ∈ iter1.val, RowOK t self1.env p.1 := by
+        intro p hp
+        obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := hrows p (hcons ▸ List.mem_cons_of_mem _ hp)
+        exact ⟨h1, h2, h3, h4, h5, fun text ht hmem => h6 text (by rw [← hn]; exact ht) hmem,
+          by rw [hn]; exact h7, h8⟩
+      obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8⟩ :=
+        ih iter1 { self1 with count := i } out h _ (hE.insert henv row) hrows1 inp' hout
+      have ctxStep : EnvOK t self.env self.context rows → EnvOK t self.env synthetic.Context.LIVE rows →
+          EnvOK t self1.env self1.context (Function.update rows d.«name» (some d)) :=
+        fun hc hl => insert_decl_envOK_context hins row hc hl
+      rw [hcons, List.foldl_cons]
+      refine ⟨e1.trans (by rw [frame]), e2, fun hc hl => e3 (ctxStep hc hl) (hl.insert henv row),
+        e4.trans hn, e5.trans hm, e6.trans hk, e7.trans hi, fun n d0 hd0 => e8 n d0 ?_⟩
+      have hne : n ≠ d.«name» := by
+        rintro rfl
+        rw [hnone] at hd0
+        cases hd0
+      exact (Function.update_of_ne hne _ rows).trans hd0
 
 theorem mutual_insert_loop_err (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)) (self : parse.Input) out,
@@ -166,8 +207,8 @@ theorem SPCapture.of_sp {a b : parse.Input} (h : SPOnly a b) : SPCapture a b := 
   exact ⟨sp, b.context, b.generations, rfl⟩
 
 theorem SPCapture.of_refresh {a b : parse.Input} {force : Bool}
-    (h : parse.views.Input.refresh_context b force = Result.ok a) : SPCapture a b := by
-  sorry
+    (h : parse.views.Input.refresh_context b force = Result.ok a) : SPCapture a b :=
+  ⟨_, _, _, (refresh_context_progress h).1⟩
 
 theorem string_literal_support_sp {self self' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -209,6 +250,81 @@ theorem check_uninterpreted_expr_sp {self self' : parse.Input}
 #print axioms check_uninterpreted_expr_sp
 
 
+/-- `builtins::validate` (`builtins.rs:68-137`) on a definition row returns the terms unchanged: a reserved shape
+expects an inductive, constructor or axiom row and a reserved quotient name a quotient row, so a definition is
+accepted as is or refused before the checker runs. -/
+theorem validate_definition_terms {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {v : U32} {hints : env.Hints}
+    (hk : d.kind = .Definition v hints) (h : builtins.validate t ev ctx d = Result.ok (r, t')) : t' = t := by
+  unfold builtins.validate at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨quotient1, _, h⟩ := bind_eq_ok h
+  obtain ⟨shape, _, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases s with
+  | inr p =>
+    cases (Prod.mk.inj (Result.ok_injective h)).2
+    cases quotient1 with
+    | true => simp only [↓reduceIte] at hs; cases Result.ok_injective hs
+    | false =>
+      cases shape with
+      | none =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hs
+        cases Sum.inr.inj (Result.ok_injective hs); rfl
+      | some sh =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hs
+        cases Result.ok_injective hs
+  | inl shape1 =>
+    cases hdu : d.unsafe_ with
+    | true =>
+      simp only [hdu, ↓reduceIte] at h
+      iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+      exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+    | false =>
+      cases hdp : d.«partial» with
+      | true =>
+        simp only [hdu, hdp, Bool.false_eq_true, ↓reduceIte] at h
+        iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+        exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+      | false =>
+        simp only [hdu, hdp, Bool.false_eq_true, ↓reduceIte] at h
+        cases shape1 with
+        | none =>
+          simp only [hk, bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+        | some p =>
+          obtain ⟨arity, shape2⟩ := p
+          simp only [Aeneas.Std.uncurry_apply_pair] at h
+          split at h
+          · iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
+            exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+          · obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+            have hs1' : ∃ e, s1 = Sum.inr (core.result.Result.Err e, t) := by
+              cases shape2 <;> simp only [hk] at hs1 <;>
+                (iterate 5 obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1) <;>
+                exact ⟨_, (Result.ok_injective hs1).symm⟩
+            obtain ⟨e, rfl⟩ := hs1'
+            exact (Prod.mk.inj (Result.ok_injective h)).2.symm
+
+/-- An accepted call whose error is mapped to `.Ok v` returned `.Ok v`. -/
+theorem call_of_map_err {T E F O : Type} {inst : core.ops.function.FnOnce O E F}
+    {x : Result (core.result.Result T E × parse.Input)} {r : core.result.Result T E} {s : parse.Input} {f : O} {v : T}
+    (hc : x = Result.ok (r, s)) (hm : core.result.Result.map_err inst r f = Result.ok (.Ok v)) :
+    x = Result.ok (.Ok v, s) := by
+  cases r with
+  | Ok w =>
+    unfold core.result.Result.map_err at hm
+    cases Result.ok_injective hm
+    exact hc
+  | Err e =>
+    unfold core.result.Result.map_err at hm
+    obtain ⟨_, _, hm⟩ := bind_eq_ok hm
+    cases Result.ok_injective hm
+
 /-- `mutual_definitions` checking loop (`parse.rs:1291-1305`): every member, a definition of its value
 with an interned name, is checked closed and validated against the input's term store and environment,
 which the checks keep; the members are then inserted. -/
@@ -222,10 +338,110 @@ theorem mutual_check_loop_ok {t0 : term.Terms} {env0 : env.Environment}
       (∀ p ∈ decls.val, p ∈ sliceRest iter ∨ RowOK t0 env0 p.1) →
       ∀ inp', (res = .inr inp' ∨ res = .inl (.Ok (), inp')) →
       ∃ (selfE : parse.Input) (iter2 : alloc.vec.into_iter.IntoIter (env.Decl × U32)),
-        SPCapture selfE self ∧ (∀ p ∈ decls.val, RowOK t0 env0 p.1) ∧
+        SPOnly selfE self ∧ (∀ p ∈ decls.val, RowOK t0 env0 p.1) ∧
         alloc.vec.IntoIteratorVec.into_iter decls = Result.ok iter2 ∧
         parse.Input.mutual_definitions_loop0_loop0 iter2 selfE names scope = Result.ok (.inl inp') := by
-  sorry
+  partial_induct parse.Input.mutual_definitions_loop0
+  intro loop ih self iter res h ht he hsub hcov inp' hres
+  obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  obtain ⟨ho, hrest⟩ := slice_next_rest hn
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases hsl : sliceRest iter with
+  | nil =>
+    rw [hsl, List.head?_nil] at ho
+    subst ho
+    obtain ⟨iter2, hi2, hs⟩ := bind_eq_ok hs
+    obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+    have rowsOK : ∀ p ∈ decls.val, RowOK t0 env0 p.1 := by
+      intro p hp
+      rcases hcov p hp with hp' | hp'
+      · rw [hsl] at hp'; cases hp'
+      · exact hp'
+    cases s1 with
+    | inr p =>
+      cases Result.ok_injective hs
+      simp only at h
+      cases Result.ok_injective h
+      rcases hres with hres | hres
+      · cases hres
+      · cases hres
+        exact absurd rfl (mutual_insert_loop_err names scope _ _ _ hs1 inp')
+    | inl self1 =>
+      cases Result.ok_injective hs
+      simp only at h
+      cases Result.ok_injective h
+      rcases hres with hres | hres
+      · cases hres
+        exact ⟨self, iter2, SPOnly.refl _, rowsOK, hi2, hs1⟩
+      · cases hres
+  | cons p rest =>
+    rw [hsl, List.head?_cons] at ho
+    subst ho
+    obtain ⟨d, value⟩ := p
+    have hpd : (d, value) ∈ decls.val := hsub _ (by rw [hsl]; exact .head _)
+    have key : ∀ x, s = .inr (.inl x) → ∃ (self1 self2 : parse.Input)
+        (t' : term.Terms) (ps ps' : Slice U32) (sc0 sc1 : Slice (U32 × Usize)) (rej rej' : Bool),
+        x = ({ self2 with t := t' }, decls, names, scope, iter1) ∧
+        parse.Input.check_closed self d.«name» d.ty = Result.ok (.Ok ()) ∧
+        parse.Input.check_closed self d.«name» value = Result.ok (.Ok ()) ∧
+        parse.Input.check_uninterpreted_expr self d.ty ps sc0 rej = Result.ok (.Ok (), self1) ∧
+        parse.Input.check_uninterpreted_expr self1 value ps' sc1 rej' = Result.ok (.Ok (), self2) ∧
+        builtins.validate self2.t self2.env self2.context d = Result.ok (.Ok (), t') := by
+      intro x hx
+      subst hx
+      simp only [lift, alloc.sync.Arc.deref, parse.views.Input.context, alloc.sync.Arc.clone, bind_ok] at hs
+      unwind hs
+      all_goals first
+        | (cases Result.ok_injective hs
+           exact ⟨_, _, _, _, _, _, _, _, _, rfl, ‹_›, ‹_›, call_of_map_err ‹_› ‹_›, call_of_map_err ‹_› ‹_›, ‹_›⟩)
+        | cases Result.ok_injective hs
+    have hinl : ∀ q, s = .inl q → q.1 ≠ .Ok () := by
+      intro q hq
+      subst hq
+      unwind hs
+      all_goals first
+        | (cases Result.ok_injective hs; exact err_ne_ok)
+        | cases Result.ok_injective hs
+    rcases s with q | x | y
+    · simp only at h
+      cases Result.ok_injective h
+      rcases hres with hres | hres
+      · cases hres
+      · cases hres
+        exact absurd rfl (hinl _ rfl)
+    · obtain ⟨self1, self2, t', ps, ps', sc0, sc1, rej, rej', rfl, hc1, hc2, hu1, hu2, hv⟩ := key _ rfl
+      simp only at h
+      obtain ⟨sp1, rfl⟩ := check_uninterpreted_expr_sp hu1
+      obtain ⟨sp2, rfl⟩ := check_uninterpreted_expr_sp hu2
+      obtain ⟨⟨hints, hk⟩, hname⟩ := hdecl _ hpd
+      have ht' := validate_definition_terms hk hv
+      subst ht'
+      have hsok : StoreOK self.t.u.levels self.t.scope := by rw [ht]; exact hok
+      have hw' : ArenaWF self.env.names := by rw [he]; exact hw
+      have row : RowOK t0 env0 d := by
+        refine ⟨ht ▸ check_closed_ok hsok hc1, fun val hints' hk' => ?_, fun _ _ _ _ _ _ _ _ hk' => ?_,
+          fun _ _ _ _ _ _ _ _ _ hk' => ?_, fun _ _ _ hk' => ?_,
+          fun text hc' hr => validate_reserved_row hw' hv text (by rw [he]; exact hc') hr, hname, fun _ hk' => ?_⟩
+        · rw [hk] at hk'
+          cases hk'
+          exact ht ▸ check_closed_ok hsok hc2
+        all_goals (rw [hk] at hk'; cases hk')
+      obtain ⟨selfE, iter2, hscE, hrows, hi2, hl2⟩ := ih _ _ _ h ht he
+        (fun q hq => hsub q (by rw [hsl]; rw [hrest, hsl] at hq; exact .tail _ hq))
+        (fun q hq => by
+          rcases hcov q hq with hq' | hq'
+          · rw [hsl] at hq'
+            rcases List.mem_cons.mp hq' with rfl | hq'
+            · exact .inr row
+            · exact .inl (by rw [hrest, hsl]; exact hq')
+          · exact .inr hq')
+        inp' hres
+      exact ⟨selfE, iter2, hscE.trans ⟨sp2, rfl⟩, hrows, hi2, hl2⟩
+    · simp only at h
+      cases Result.ok_injective h
+      unwind hs
+      all_goals cases Result.ok_injective hs
 
 #print axioms mutual_insert_loop_ok
 
@@ -247,7 +463,43 @@ theorem mutual_definitions_ok {inp inp' : parse.Input} {decls : alloc.vec.Vec (e
       inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       ∀ (n : U32) (d : env.Decl), rows n = some d → (decls.val.foldl (fun (r : U32 → Option env.Decl) p => Function.update r p.1.name (some p.1)) rows) n = some d := by
-  sorry
+  unfold parse.Input.mutual_definitions at h
+  obtain ⟨i, -, h⟩ := bind_eq_ok h
+  obtain ⟨m, -, h⟩ := bind_eq_ok h
+  obtain ⟨names, -, h⟩ := bind_eq_ok h
+  obtain ⟨b, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨e, -, h⟩ := bind_eq_ok h
+    exact absurd (Prod.mk.inj (Result.ok_injective h)).1 err_ne_ok
+  obtain ⟨i1, -, h⟩ := bind_eq_ok h
+  obtain ⟨m1, -, h⟩ := bind_eq_ok h
+  obtain ⟨scope, -, h⟩ := bind_eq_ok h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+  have hsr : sliceRest iter = decls.val := by
+    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter core.slice.Slice.iter at hiter
+    cases Result.ok_injective hiter
+    simp only [sliceRest, List.drop_zero]
+    rfl
+  have hres : s3 = .inr inp' ∨ s3 = .inl (.Ok (), inp') := by
+    rcases s3 with p | self1
+    · simp only at h
+      cases Result.ok_injective h
+      exact .inr rfl
+    · simp only at h
+      obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact .inl rfl
+  obtain ⟨selfE, iter2, ⟨sp, rfl⟩, hrows, hi2, hl2⟩ := mutual_check_loop_ok hok hE.namesWF decls names scope hdecl
+    inp iter s3 hs3 rfl rfl (fun q hq => by rw [hsr] at hq; exact hq) (fun q hq => .inl (by rw [hsr]; exact hq))
+    inp' hres
+  have hiv : iter2.val = decls.val := by
+    unfold alloc.vec.IntoIteratorVec.into_iter at hi2
+    cases Result.ok_injective hi2
+    rfl
+  obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8⟩ :=
+    mutual_insert_loop_ok names scope iter2 _ _ hl2 rows hE (fun p hp => hrows p (hiv ▸ hp)) inp' rfl
+  rw [hiv] at e2 e3 e8
+  exact ⟨_, SPCapture.of_sp ⟨sp, rfl⟩, e1, e2, e3, e4, e5, e6, e7, e8⟩
 
 #print axioms mutual_definitions_ok
 

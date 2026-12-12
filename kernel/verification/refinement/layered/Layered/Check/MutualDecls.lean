@@ -25,13 +25,6 @@ def MemberRoots (inp : parse.Input) (scope : List (U32 × Usize)) (q : env.Decl 
   (∀ nm, LiteralAt (termCell inp.t.scope) q.1.ty nm → Spelled inp.env nm) ∧
   (∀ nm, LiteralAt (termCell inp.t.scope) q.2 nm → Spelled inp.env nm)
 
-private theorem call_of_map_err {T E F O : Type} {inst : core.ops.function.FnOnce O E F}
-    {x : Result (core.result.Result T E × parse.Input)} {r : core.result.Result T E} {s : parse.Input} {f : O} {v : T}
-    (hc : x = Result.ok (r, s)) (hm : core.result.Result.map_err inst r f = Result.ok (.Ok v)) :
-    x = Result.ok (.Ok v, s) := by
-  rw [map_err_ok_inv hm] at hc
-  exact hc
-
 /-- The insertions of `mutual_definitions` keep the string-package flag. -/
 theorem mutual_insert_loop_flag (names : alloc.vec.Vec U32) (scope : alloc.vec.Vec (U32 × Usize)) :
     ∀ (iter : alloc.vec.into_iter.IntoIter (env.Decl × U32)) (self : parse.Input)
