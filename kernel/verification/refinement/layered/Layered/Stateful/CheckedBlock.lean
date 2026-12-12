@@ -114,6 +114,8 @@ structure BlockInputNeutral (s : parse.Input) (k : Model.K) (g : RepGhost) (rows
   unpoisoned : s.transaction_failed = false
   forward : ∀ r ∈ rows, ∃ h raw, g.rows h = some raw ∧ DenotesRow s raw r
   backward : ∀ h raw, g.rows h = some raw → ∃ r ∈ rows, DenotesRow s raw r
+  rowsSafe : rows.filter Model.Row.safe = Model.logical k.entries
+  rowNames : ∀ nm, nm ∈ rows.map (·.name) ↔ nm ∈ (Model.allRows k.entries).map (·.name)
   safeRefs : SafeRowRefs (Model.logical k.entries)
   strLitSafe : ∀ r ∈ Model.logical k.entries, Model.RowHasStrTree r →
     ∀ nm ∈ Model.strLitNames, nm ∈ (Model.logical k.entries).map (·.name)
@@ -159,6 +161,8 @@ theorem inductive_checked_block_runP {s s' : parse.Input} {k : Model.K} {g : Rep
         ((b.types.all fun t => !t.unsafeFlag && t.ctors.all (!·.unsafeFlag)) = true →
           Model.RefsInCone sp k.entries (.inductive b.params b.types) rs) ∧
         SafeRowRefs (Model.logical (k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩])) ∧
+        (∀ d ∈ raws, d.unsafe_ = false → (isInductiveKind d.kind ∨ isConstructorKind d.kind) →
+          ∀ m, MentionsName s'.t d.ty m → ∃ d', rows' m = some d' ∧ d'.unsafe_ = false ∧ d'.«partial» = false) ∧
         BlockResolutionWitness s s' g.rows b sp rs ∧
         RepStoreCore s' rows' ∧ PartialShape s'.env ∧ EnvOK s'.t s'.env synthetic.Context.LIVE rows' ∧
         RepCaches s' { g with rows := rows' } ∧
