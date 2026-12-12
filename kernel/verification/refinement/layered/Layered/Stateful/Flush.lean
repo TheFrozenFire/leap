@@ -3,12 +3,11 @@ import Layered.Stateful.Declare
 /-!
 # Flush invariants and source frames
 
-`BatchActive` tracks term and environment snapshot leases during queued-job checking.
-`FlushWorkerContracts` describes worker delivery for the module flush paths.
-The source lemmas here cover coverage accounting, worker outcomes, pooled stores, and
-batch release. Settlement in `Layered.Stateful.FlushP` tracks coverage with
-`JobCheckedOKP`, which records generated-body runs. `Layered.Stateful.PureSim` composes
-the pure-session flush with checkpoint, commit, and query bodies.
+`TermsLeasesEq` and `EnvSnapshotLeased` track term and environment snapshot leases during queued-job checking.
+The source lemmas here cover coverage accounting, pooled stores, and batch release.
+Settlement in `Layered.Stateful.FlushP` tracks coverage with `JobCheckedOKP`, which records
+generated-body runs. `Layered.Stateful.PureSim` composes the pure-session flush with
+checkpoint, commit, and query bodies.
 -/
 
 set_option autoImplicit false
@@ -83,76 +82,7 @@ def EnvSnapshotLeased (ev : env.Environment) (snap : env.SnapshotLease) : Prop :
   ev.names_ledger.holders.val = [(snap.name_map, 1#usize)] ∧
   ev.saved_decls_undo = 0#usize
 
-/-- Mid-batch invariant between `dispatch_batch` and `release_batch` inside `guarded`:
-`s₀` is the pre-dispatch unpoisoned input (`Rep s₀ k g ctr`), `s` is the currently leased input
-(`s.transaction_failed = true`, `nTermLeases` live worker `TermsLease`s, and `batch.snapshot` live
-on `s.env`), and `batch` holds the frozen snapshot of `s₀.jobs` and `s₀.env` (with
-`FlushNameKeysOK batch.env`, since `snapshot_for_checking` leaves `batch.env.name_intern` empty). -/
-structure BatchActive (s₀ : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
-    (batch : parse.Batch) (s : parse.Input) (nTermLeases : Nat) : Prop where
-  preRep : Rep s₀ k g ctr
-  guarded : s.transaction_failed = true
-  termsPhys : TermsPhysOK s.t
-  termNames : TermNamesIn s.t s.env.names
-  termsEq : TermsCellsEq s.t s₀.t
-  envRows : EnvRows s.env g.rows
-  keys : NameKeysOK s.env
-  namesEq : NamesCellsEq s.env s₀.env
-  envAgrees : EnvAgrees s.env s₀.env
-  envNames : EnvNamesIn g.rows (arenaLen s.env.names)
-  envHandles : EnvHandlesIn s.t g.rows
-  quotValid : QuotKindValid g.rows
-  journaled : EnvJournaled s.env (g.marks.reverse.map (·.e0))
-  unpacked : InputUnpacked s
-  termLeases : TermsLeasesEq s.t nTermLeases
-  envLeased : EnvSnapshotLeased s.env batch.snapshot
-  freshBase : s.t.scope.hints.packed = none ∧ s.t.scope.base_len = 0#usize
-  freeTailEmpty : s.t.scope.free_tail.val = []
-  pool : ∀ st ∈ s.stores.val, StorePoolEntryOK s₀ g.rows st ∧ StorePhysOK st s₀.t.scope s₀.env.names
-  baseHolder : HolderOK s₀.t s₀.env s.base_verdicts.1 s.base_verdicts.2
-  baseSame : s.base_verdicts = s₀.base_verdicts
-  jobsEmpty : s.jobs.val = []
-  batchJobs : batch.jobs.val = s₀.jobs.val
-  batchEnvRows : EnvRows batch.env g.rows
-  batchEnvKeys : FlushNameKeysOK batch.env
-  batchEnvSnap : EnvSnapshotOf batch.env s₀.env
-  untouched :
-    s.count = s₀.count ∧ s.views = s₀.views ∧ s.transaction = s₀.transaction ∧
-    s.names = s₀.names ∧ s.levels = s₀.levels ∧ s.exprs = s₀.exprs ∧
-    s.context = s₀.context ∧ s.generations = s₀.generations ∧
-    s.dependencies = s₀.dependencies ∧ s.dependency_undo = s₀.dependency_undo ∧
-    s.level_param_ids = s₀.level_param_ids ∧ s.level_masks = s₀.level_masks ∧
-    s.param_mask_table = s₀.param_mask_table ∧ s.param_mask_ids = s₀.param_mask_ids ∧
-    s.expr_param_ok = s₀.expr_param_ok ∧
-    s.string_package = s₀.string_package ∧ s.fingerprints = s₀.fingerprints ∧
-    s.package_verdicts = s₀.package_verdicts ∧ s.clique = s₀.clique ∧
-    s.root = s₀.root ∧ s.root_view = s₀.root_view ∧ s.threads = s₀.threads ∧
-    s.recording_deps = s₀.recording_deps ∧
-    s.env.written = s₀.env.written ∧ s.env.checking_cache = s₀.env.checking_cache ∧
-    s.env.name_intern = s₀.env.name_intern ∧ s.env.compact_name_intern = none
-
-/-! ### Verified-job and worker-outcome predicates -/
-
-/-- A single queued `job` has been checked by `parse.check_job` returning `.Ok ()` on a well-formed
-term fork `t` (matching `s₀.t`), environment snapshot `ev`, and pooled store `st` satisfying
-`StorePhysOK` and `StorePoolEntryOK`. -/
-def JobCheckedOK (s₀ : parse.Input) (rows : U32 → Option env.Decl)
-    (ev : env.Environment) (job : parse.Job) : Prop :=
-  ∃ (t t' : term.Terms) (st st' : nbe.Store),
-    TermsPhysOK t ∧ TermNamesIn t ev.names ∧ TermsCellsEq t s₀.t ∧
-    StorePhysOK st t.scope ev.names ∧ StorePoolEntryOK s₀ rows st ∧
-    parse.check_job t ev st job = .ok (t', st', .Ok ())
-
-/-- Every schedule position covered by `covered` maps under `order` to an in-range job index whose
-job satisfies `JobCheckedOK s₀ rows ev job`. -/
-def CoveredJobsChecked (s₀ : parse.Input) (rows : U32 → Option env.Decl)
-    (ev : env.Environment) (jobs : List parse.Job)
-    (order : List Usize) (covered : List (Usize × Usize)) : Prop :=
-  ∀ seg ∈ covered, ∀ (pos : Nat), seg.1.val ≤ pos → pos < seg.2.val →
-    ∃ (origIdx : Usize) (job : parse.Job),
-      order[pos]? = some origIdx ∧
-      jobs[origIdx.val]? = some job ∧
-      JobCheckedOK s₀ rows ev job
+/-! ### Worker outcomes and checked stores -/
 
 /-- Return payload of a single checking worker (`parse.Work.run` / `parse.checkers.Handle.wait`). -/
 abbrev WorkerOutcome :=
@@ -171,52 +101,6 @@ def CheckedStoreOK (t' : term.Terms) (ev : env.Environment) (ctx : synthetic.Con
   (∀ n, (n, true) ∈ st'.native.contents.entries → n.val < arenaLen ev.names) ∧
   ∃ G, StoreInv (staticWorld t' ev ctx ctx.known) G st' ev ∧
     (∀ lid, G.locals st'.context.val lid = none)
-
-/-- The physical store, coverage, and error conditions for a worker outcome delivered by
-`Handle.wait`. -/
-def WorkerOutcomeOK (s₀ : parse.Input) (rows : U32 → Option env.Decl) (batch : parse.Batch)
-    (outcome : WorkerOutcome) : Prop :=
-  let (r, st, _, _, cov) := outcome
-  StorePhysOK st s₀.t.scope batch.env.names ∧
-  StorePoolEntryOK s₀ rows st ∧
-  CoveredJobsChecked s₀ rows batch.env batch.jobs.val batch.order.val cov.val ∧
-  ∀ idx err, r = .Err (idx, err) → ErrorPhysOK err batch.env.names
-
-/-- Source worker-delivery contracts for the module flush paths of `(s₀, k, g)`.
-1. Every handle `Checkers::run` produces during `dispatch_batch` for `batch` delivers only
-   `WorkerOutcomeOK s₀ g.rows batch` outcomes when `Handle.wait` returns `.Ok`.
-2. Every `.Ok res` returned by `catch_worker` on `parse.worker_run` inside `parse.worker_entry`
-   comes from an actual `parse.worker_run` execution.
-3. Every `.Ok (found, st)` returned by `catch_worker` during `recheck` on `(state, prog)` comes
-   from an actual `parse.recheck_run state prog` execution. -/
-structure FlushWorkerContracts (s₀ : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
-  dispatchedWait : ∀ (work : parse.Work) (h : parse.checkers.Handle WorkerOutcome)
-      (outcome : WorkerOutcome),
-      parse.checkers.Checkers.run s₀.checkers work = .ok (.Ok h) →
-      work.jobs.val = s₀.jobs.val →
-      parse.checkers.Handle.wait h = .ok (.Ok outcome) →
-      ∃ clean, parse.Work.run work = .ok (outcome, clean)
-  workerCatchCursor : ∀ (ws : parse.WorkerState parse.Cursor) (p p' : parse.Progress) res,
-      ws.jobs.val = s₀.jobs.val → p.«at» = 0#usize →
-      parse.catch_worker
-        (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize
-          parse.Cursor.Insts.Leap_kernelParseRanges)
-        ws p () = .ok (.Ok res, p') →
-      parse.worker_run parse.Cursor.Insts.Leap_kernelParseRanges ws p = .ok (res, p')
-  workerCatchShared : ∀ (ws : parse.WorkerState parse.Shared) (p p' : parse.Progress) res,
-      ws.jobs.val = s₀.jobs.val → p.«at» = 0#usize →
-      parse.catch_worker
-        (parse.worker_run.Insts.CoreOpsFunctionFnOncePairWorkerStateMut1ProgressTupleResultTuplePairUsizeErrorDiagnosticStoreVecPairUsizeUsize
-          parse.Shared.Insts.Leap_kernelParseRanges)
-        ws p () = .ok (.Ok res, p') →
-      parse.worker_run parse.Shared.Insts.Leap_kernelParseRanges ws p = .ok (res, p')
-  recheckCatch : ∀ (state : parse.RecheckState) (prog prog' : parse.Progress)
-      (found : Option (Usize × error_ast.Error error.Diagnostic)) (st : nbe.Store),
-      state.batch.jobs.val = s₀.jobs.val → prog.«at» = 0#usize →
-      parse.catch_worker
-        parse.recheck_run.Insts.CoreOpsFunctionFnOncePairRecheckStateMut1ProgressPairOptionPairUsizeErrorDiagnosticStore
-        state prog () = .ok (.Ok (found, st), prog') →
-      parse.recheck_run state prog = .ok ((found, st), prog')
 
 private def CoverageFlags (allowed : Nat → Prop) (n : Nat) (flags : Slice Bool) : Prop :=
   flags.val.length = n ∧ ∀ idx, flags.val[idx]? = some true → allowed idx
@@ -381,55 +265,7 @@ theorem covered_indices_sound {order : Slice Usize}
     (fun seg hseg pos u hlo hhi hpos => .inr ⟨seg, hseg, pos, u, hlo, hhi, hpos, rfl⟩)
     ⟨rfl, fun _ h => .inl h⟩ hcall
 
-/-- `parse.settle_worker_outcome`: preserves `StorePhysOK`, `StorePoolEntryOK`,
-`CoveredJobsChecked`, and `ErrorPhysOK` across both normal worker outcomes (`some _`) and
-disconnected-worker outcomes (`none`, which produces a storage-free `"worker panic"` error,
-`none` store, and empty `covered`). -/
-theorem settle_worker_outcome_sound {s₀ : parse.Input} {rows : U32 → Option env.Decl}
-    {batch : parse.Batch}
-    {received : Option ((core.result.Result Unit (Usize × error_ast.Error error.Diagnostic)) ×
-      nbe.Store × Bool × Bool × alloc.vec.Vec (Usize × Usize))}
-    {failure : Option (Usize × error_ast.Error error.Diagnostic)}
-    {mstore : Option nbe.Store} {largeRel lost : Bool}
-    {covered : alloc.vec.Vec (Usize × Usize)}
-    (hrec : ∀ outcome, received = some outcome → WorkerOutcomeOK s₀ rows batch outcome)
-    (hcall : parse.settle_worker_outcome received =
-      .ok (failure, mstore, largeRel, lost, covered)) :
-    (∀ st, mstore = some st → StorePhysOK st s₀.t.scope batch.env.names ∧
-      StorePoolEntryOK s₀ rows st) ∧
-    CoveredJobsChecked s₀ rows batch.env batch.jobs.val batch.order.val covered.val ∧
-    (∀ idx err, failure = some (idx, err) → ErrorPhysOK err batch.env.names) := by
-  unfold parse.settle_worker_outcome at hcall
-  cases received with
-  | none =>
-    obtain ⟨err, herr, hcall⟩ := bind_eq_ok hcall
-    cases Result.ok_injective hcall
-    refine ⟨by simp, by simp [CoveredJobsChecked, alloc.vec.Vec.new], ?_⟩
-    intro idx e hf
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hf)
-    have hnone : errorStorage err = none := error_str_fact s₀.t herr
-    simp [ErrorPhysOK, hnone]
-  | some outcome =>
-    have hok := hrec outcome rfl
-    rcases outcome with ⟨r, st, large, panicked, cov⟩
-    rcases hok with ⟨hphys, hpool, hcov, herr⟩
-    cases r with
-    | Ok value =>
-      change Std.bind (Result.ok (none : Option (Usize × error_ast.Error error.Diagnostic)))
-        (fun o => Result.ok (o, some st, large, panicked, cov)) = _ at hcall
-      simp only [bind_ok] at hcall
-      cases Result.ok_injective hcall
-      exact ⟨fun _ h => Option.some.inj h ▸ ⟨hphys, hpool⟩, hcov, by simp⟩
-    | Err failure =>
-      change Std.bind (Result.ok (some failure))
-        (fun o => Result.ok (o, some st, large, panicked, cov)) = _ at hcall
-      simp only [bind_ok] at hcall
-      cases Result.ok_injective hcall
-      refine ⟨fun _ h => Option.some.inj h ▸ ⟨hphys, hpool⟩, hcov, ?_⟩
-      intro idx err hf
-      exact herr idx err (congrArg core.result.Result.Err (Option.some.inj hf))
-
-/-- `parse.Input.pooled_store` (`parse.rs:2641-2646`, works under both `Rep` and `BatchActive`):
+/-- `parse.Input.pooled_store` (`parse.rs:2641-2646`, works at entry and during an active batch):
 pops a pooled store or constructs `Store::with_verdicts` from `base_verdicts`, producing
 `StorePhysOK ∧ StorePoolEntryOK` while modifying only `s.stores`. -/
 theorem pooled_store_ok {s₀ s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -466,44 +302,20 @@ private theorem arena_retire_last {α : Type} {a a' : verified_arena.Arena α}
   cases Result.ok_injective hsub
   exact (Result.ok_injective hrun).symm
 
-/-- `parse.Input.release_batch` (`parse.rs:2853-2857`): drops `batch.env` and calls
-`env.retire_snapshot`, retiring `batch.snapshot`'s leases (`Unleased` restored when term leases are
-already `0`) while preserving `s.t`, `NamesCellsEq`, `EnvAgrees`, `EnvRows`, `NameKeysOK`,
-`EnvJournaled`, `InputUnpacked`, and every untouched field of `s` and `s.env` needed to
-reconstruct `Rep` / `RepPhysFailed`. -/
-theorem release_batch_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+/-- Releasing the checking snapshot restores zero leases and leaves the arena data and maps intact. -/
+theorem release_batch_frame {s out : parse.Input} {rows : U32 → Option env.Decl} {saved : List env.Environment}
     {batch : parse.Batch}
-    (hact : BatchActive s₀ k g ctr batch s 0)
-    (hcall : parse.Input.release_batch s batch = .ok s') :
-    s'.t = s.t ∧
-    NamesCellsEq s'.env s.env ∧
-    EnvAgrees s'.env s.env ∧
-    EnvRows s'.env g.rows ∧
-    NameKeysOK s'.env ∧
-    EnvJournaled s'.env (g.marks.reverse.map (·.e0)) ∧
-    InputUnpacked s' ∧
-    Unleased s' ∧
-    s'.env.decls_ledger.holders.val = [] ∧
-    s'.env.names_ledger.holders.val = [] ∧
-    s'.env.saved_decls_undo = 0#usize ∧
-    s'.env.written = s.env.written ∧
-    s'.env.checking_cache = s.env.checking_cache ∧
-    s'.env.name_intern = s.env.name_intern ∧
-    s'.env.compact_name_intern = none ∧
-    s'.t.scope.hints.packed = none ∧ s'.t.scope.base_len = 0#usize ∧
-    s'.transaction_failed = s.transaction_failed ∧
-    s'.stores = s.stores ∧ s'.jobs = s.jobs ∧
-    s'.count = s.count ∧ s'.views = s.views ∧ s'.transaction = s.transaction ∧
-    s'.names = s.names ∧ s'.levels = s.levels ∧ s'.exprs = s.exprs ∧
-    s'.context = s.context ∧ s'.generations = s.generations ∧
-    s'.dependencies = s.dependencies ∧ s'.dependency_undo = s.dependency_undo ∧
-    s'.level_param_ids = s.level_param_ids ∧ s'.level_masks = s.level_masks ∧
-    s'.param_mask_table = s.param_mask_table ∧ s'.param_mask_ids = s.param_mask_ids ∧
-    s'.expr_param_ok = s.expr_param_ok ∧
-    s'.string_package = s.string_package ∧ s'.fingerprints = s.fingerprints ∧
-    s'.package_verdicts = s.package_verdicts ∧ s'.base_verdicts = s.base_verdicts ∧
-    s'.clique = s.clique ∧ s'.root = s.root ∧ s'.root_view = s.root_view ∧
-    s'.threads = s.threads ∧ s'.recording_deps = s.recording_deps := by
+    (leased : EnvSnapshotLeased s.env batch.snapshot) (termLeases : TermsLeasesEq s.t 0)
+    (envRows : EnvRows s.env rows) (keysOK : NameKeysOK s.env)
+    (journaled : EnvJournaled s.env saved)
+    (hcall : parse.Input.release_batch s batch = .ok out) :
+    ∃ (declsLedger namesLedger : env.MapLedger),
+      out = { s with env := { s.env with
+        names := { s.env.names with leases := 0#usize }
+        name_keys := { s.env.name_keys with leases := 0#usize }
+        decls_ledger := declsLedger
+        names_ledger := namesLedger } } ∧
+      EnvRows out.env rows ∧ NameKeysOK out.env ∧ EnvJournaled out.env saved ∧ Unleased out := by
   unfold parse.Input.release_batch at hcall
   obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
   obtain ⟨ev, hev, hcall⟩ := bind_eq_ok hcall
@@ -514,7 +326,7 @@ theorem release_batch_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhos
   obtain ⟨declsLedger, hdecls, hev⟩ := bind_eq_ok hev
   obtain ⟨namesLedger, hnamesMap, hev⟩ := bind_eq_ok hev
   cases Result.ok_injective hev
-  obtain ⟨hn, hk, hdl, hnl, hundo⟩ := hact.envLeased
+  obtain ⟨hn, hk, hdl, hnl, hundo⟩ := leased
   have hdl' := mapLedger_release_singleton hdl hdecls
   have hnl' := mapLedger_release_singleton hnl hnamesMap
   have hn' := arena_retire_last hn hnames
@@ -526,37 +338,29 @@ theorem release_batch_frame {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhos
     name_keys := { s.env.name_keys with leases := 0#usize }
     decls_ledger := declsLedger
     names_ledger := namesLedger }
-  have hrows : EnvRows ev' g.rows := by
-    cases hact.envRows
+  have hrows : EnvRows ev' rows := by
+    cases envRows
     constructor <;> assumption
   have hwf {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
       (h : ArenaWF a) : ArenaWF { a with leases := 0#usize } :=
     ⟨h.cells, h.past, h.base, h.bounded⟩
   have ht : NameTablesOK ev' := by
     obtain ⟨hnamesWF, hkeysWF, hlen, hroot, hempty, hname, hintern, hkey, hdisplay⟩ :=
-      hact.keys.tables
+      keysOK.tables
     exact ⟨hwf hnamesWF, hwf hkeysWF, hlen, hroot, hempty, hname, hintern, hkey, hdisplay⟩
   have hkeys' : NameKeysOK ev' :=
-    ⟨ht, hact.keys.strParent, hact.keys.numParent, hact.keys.utf8, hact.keys.spelling⟩
-  have hjour : EnvJournaled ev' (g.marks.reverse.map (·.e0)) := by
-    obtain ⟨hd₁, hd₂, hm₁, hm₂, hi₁, hi₂, hp⟩ := hact.journaled
+    ⟨ht, keysOK.strParent, keysOK.numParent, keysOK.utf8, keysOK.spelling⟩
+  have hjour : EnvJournaled ev' saved := by
+    obtain ⟨hd₁, hd₂, hm₁, hm₂, hi₁, hi₂, hp⟩ := journaled
     exact ⟨hd₁, hd₂, hm₁, hm₂, hi₁, hi₂, pairwise_snoc_replace hp rfl rfl⟩
   have hunleased : Unleased { s with env := ev' } := by
-    obtain ⟨p, x, a, w, n, str, f, h, prev, lv, m⟩ := hact.termLeases
+    obtain ⟨p, x, a, w, n, str, f, h, prev, lv, m⟩ := termLeases
     exact ⟨hdl', hnl', rfl, rfl,
       UScalar.eq_of_val_eq p, UScalar.eq_of_val_eq x, UScalar.eq_of_val_eq a,
       UScalar.eq_of_val_eq w, UScalar.eq_of_val_eq n, UScalar.eq_of_val_eq str,
       UScalar.eq_of_val_eq f, UScalar.eq_of_val_eq h, UScalar.eq_of_val_eq prev,
       UScalar.eq_of_val_eq lv, UScalar.eq_of_val_eq m, hundo⟩
-  have hcompact : s.env.compact_name_intern = none := by
-    rcases hact.untouched with
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩
-    exact h
-  refine ⟨rfl, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    hrows, hkeys', hjour, hact.unpacked, hunleased, hdl', hnl', hundo, rfl, rfl,
-    rfl, hcompact,
-    hact.freshBase.1, hact.freshBase.2, ?_⟩
-  repeat' first | exact rfl | apply And.intro
+  exact ⟨declsLedger, namesLedger, rfl, hrows, hkeys', hjour, hunleased⟩
 
 /-- Assembling `Model.K.FlushOK` from per-deferred-entry `Model.Checks`: if every unchecked entry
 indexed by `deferredIndices k.entries` satisfies `Model.Checks`, then `k.FlushOK` holds. -/

@@ -3,6 +3,7 @@ import Layered.Stateful.DagHost
 import Layered.Stateful.Module
 import Layered.Stateful.ModuleImport
 import Layered.Stateful.StepSim
+import Layered.Check.Unwind
 import LeapRefinement.Statement.Runs
 import LeapRefinement.Statement.Soundness
 import LeapRefinement.EndStatement.Statement
@@ -259,6 +260,2192 @@ def heldOwners (st : HostStateM6) (o : U64) : Prop :=
   (∃ tid cp, st.tokens tid = some cp ∧ cp.owner = o) ∨
   (∃ m mcp, st.modTokens m = some mcp ∧ (mcp.publication.owner = o ∨ mcp.module.owner = o))
 
+section HeldOwnersDistinctSection
+set_option autoImplicit false
+set_option maxRecDepth 20000
+set_option linter.unusedTactic false
+set_option linter.dupNamespace false
+namespace HeldOwnersDistinctProof
+
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check Layered.Session Leap.Refinement.Fixpoint
+open Lean Elab Meta Command Tactic
+
+/-! ### 1. Automated `.transaction` preservation framework (`KeepsTx`) -/
+
+universe u v
+
+class KeepsTx (α : Type u) where
+  keeps : Option U64 → α → Prop
+
+local instance (priority := low) keepsTxUntracked {α : Type u} : KeepsTx α := ⟨fun _ _ => True⟩
+local instance : KeepsTx parse.Input := ⟨fun tx inp => inp.transaction = tx⟩
+local instance {α : Type u} {β : Type v} [KeepsTx α] [KeepsTx β] : KeepsTx (α × β) :=
+  ⟨fun tx p => KeepsTx.keeps tx p.1 ∧ KeepsTx.keeps tx p.2⟩
+local instance {α : Type u} {β : Type v} [KeepsTx α] [KeepsTx β] : KeepsTx (α ⊕ β) :=
+  ⟨fun tx => Sum.elim (KeepsTx.keeps tx) (KeepsTx.keeps tx)⟩
+local instance : KeepsTx (core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
+    (core.io.error.Error × parse.Input)) :=
+  ⟨fun tx r => match r with | .Ok _ => True | .Err p => p.2.transaction = tx⟩
+local instance : KeepsTx declaration.Input.declare.closure_1 :=
+  ⟨fun tx c => c.2.2.1.transaction = tx⟩
+
+private theorem tx_bind_eq_ok {α : Type u} {β : Type v} {a : Result α} {k : α → Result β} {out : β}
+    (call : Aeneas.Std.bind a k = Result.ok out) :
+    ∃ v, a = Result.ok v ∧ k v = Result.ok out := by
+  cases a using Result.cases with
+  | ret v => exact ⟨v, rfl, by simpa using call⟩
+  | vis i k' => exact (vis_not_ok ((bind_vis i k' k).symm.trans call)).elim
+  | div => exact (div_not_ok ((bind_div k).symm.trans call)).elim
+
+private theorem tx_uncurry_projections {α : Type u} {β : Type v} {γ : Sort _}
+    (f : α → β → γ) (p : α × β) :
+    Aeneas.Std.uncurry f p = f p.1 p.2 := by
+  cases p; rfl
+
+private theorem fail_not_ok {α : Type u} {e : Error} {v : α} (h : Result.fail e = Result.ok v) : False :=
+  vis_not_ok h
+
+private def txFramePrefix : Name := `Layered.Stateful.HeldOwnersDistinctProof.TxFrames
+
+private partial def findTxInput (x : Expr) (ty : Expr) : MetaM (Option Expr) := do
+  let ty ← whnf ty
+  if ty.isConstOf ``parse.Input then
+    return some x
+  else if ty.isAppOfArity ``Prod 2 then
+    if let some e ← findTxInput (← mkAppM ``Prod.fst #[x]) ty.appFn!.appArg! then
+      return some e
+    else
+      findTxInput (← mkAppM ``Prod.snd #[x]) ty.appArg!
+  else
+    return none
+
+private def txFrameParameters (fnName : Name) : MetaM (Array Bool) := do
+  let fn ← mkConstWithFreshMVarLevels fnName
+  let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
+  let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) fnName
+    | return Array.replicate arity false
+  if info.declNames.size != 1 then return Array.replicate arity false
+  let fiName := fnName ++ `fixpoint_induct
+  executeReservedNameAction fiName
+  let fi ← mkConstWithFreshMVarLevels fiName
+  let all ← forallTelescope (← inferType fn)
+    fun xs _ => xs.mapM fun x => return (← x.fvarId!.getDecl).userName
+  let fixed ← forallTelescope (← inferType fi) fun xs _ => do
+    (xs.extract 0 (xs.size - 3)).mapM fun x => return (← x.fvarId!.getDecl).userName
+  return all.map (fun x => fixed.contains x)
+
+private def txFrameArgs (args : Array Expr) (parameters : Array Bool) : Array Expr :=
+  let fixed := (args.zip parameters).filterMap fun (x, b) => if b then some x else none
+  let rest := (args.zip parameters).filterMap fun (x, b) => if b then none else some x
+  fixed ++ rest
+
+private def txFrameType (fn : Expr) (parameters : Array Bool) : MetaM Expr := do
+  forallTelescopeReducing (← inferType fn) fun xs result => do
+    let mut foundInput := none
+    for x in xs do
+      if let some found ← findTxInput x (← inferType x) then
+        foundInput := some found
+        break
+    let some inp := foundInput | throwError "parse.Input argument not found for {fn}"
+    let tx ← mkAppM ``parse.Input.transaction #[inp]
+    unless result.isAppOfArity ``Result 1 do
+      throwError "expected Result return for {fn}, got {result}"
+    withLocalDeclD `out result.appArg! fun out => do
+      let eq ← mkEq (mkAppN fn xs) (← mkAppM ``Result.ok #[out])
+      let keeps ← mkAppM ``KeepsTx.keeps #[tx, out]
+      let implication ← mkArrow eq keeps
+      mkForallFVars ((txFrameArgs xs parameters).push out) implication
+
+private def txUnwindStep (h : Ident) : TacticM Unit := withMainContext do
+  let ld ← getLocalDeclFromUserName h.getId
+  let ty ← instantiateMVars ld.type
+  let some (_, lhs, _) := ty.eq? | throwError "tx_unwind: expected equation"
+  let lhs := lhs.consumeMData
+  if lhs.isAppOf ``Aeneas.Std.uncurry then
+    let args := lhs.getAppArgs
+    let step ← mkAppM ``tx_uncurry_projections #[args[3]!, args[4]!]
+    let proof ← mkAppM ``Eq.trans #[← mkAppM ``Eq.symm #[step], ld.toExpr]
+    let goal ← (← getMainGoal).assert h.getId (← inferType proof) proof
+    let (_, goal) ← goal.intro1P
+    replaceMainGoal [← goal.clear ld.fvarId]
+  else
+    let saved ← saveState
+    try
+      Layered.Check.unwindStepCore h #[] ty
+    catch e =>
+      saved.restore
+      unless lhs.isAppOf ``Aeneas.Std.bind || lhs.isAppOf ``Bind.bind do throw e
+      let v := mkIdent (← mkFreshUserName `bound)
+      let eq := mkIdent (← mkFreshUserName `boundRun)
+      evalTactic (← `(tactic|
+        obtain ⟨$v:ident, $eq:ident, $h:ident⟩ := tx_bind_eq_ok $h:ident))
+      Layered.Check.unwindDestruct v
+
+local elab "tx_unwind_step " h:ident : tactic => txUnwindStep h
+local macro "tx_unwind " h:ident : tactic => `(tactic| repeat' tx_unwind_step $h:ident)
+
+local elab "tx_name_last " id:ident : tactic => withMainContext do
+  let some last := (← getLCtx).getFVarIds.back? | throwError "empty local context"
+  let g ← (← getMainGoal).rename last id.getId
+  replaceMainGoal [g]
+
+local elab "tx_intro_fixed " n:ident : tactic => withMainContext do
+  let declName ← realizeGlobalConstNoOverloadWithInfo n
+  let k := (← txFrameParameters declName).count true
+  let (_, g) ← (← getMainGoal).introN k
+  replaceMainGoal [g]
+
+private def applyTxRuleToHyp (hyp : LocalDecl) (localFrames : Array (Name × Name)) :
+    TacticM (Option Ident) := withMainContext do
+  let ty ← instantiateMVars hyp.type
+  let some (_, lhs, rhs) := ty.eq? | return none
+  unless rhs.consumeMData.isAppOf ``Result.ok do return none
+  let lhs := lhs.consumeMData
+  let head := lhs.getAppFn.consumeMData
+  let mut ruleExpr? : Option Expr := none
+  if head.isFVar then
+    let fname := (← head.fvarId!.getDecl).userName
+    for (loopNm, ihNm) in localFrames do
+      if fname == loopNm then
+        if let some ihDecl := (← getLCtx).findFromUserName? ihNm then
+          ruleExpr? := some ihDecl.toExpr
+  else if head.isConst then
+    let cname := head.constName!
+    let thmName := txFramePrefix ++ cname ++ `kept
+    if (← getEnv).contains thmName then
+      ruleExpr? := some (← mkConstWithFreshMVarLevels thmName)
+  let some ruleExpr := ruleExpr? | return none
+  let (mvars, _, _) ← forallMetaTelescopeReducing (← inferType ruleExpr)
+  if mvars.isEmpty then return none
+  let lastMVar := mvars.back!
+  unless ← isDefEq (← inferType lastMVar) ty do return none
+  lastMVar.mvarId!.assign hyp.toExpr
+  let proof ← instantiateMVars (mkAppN ruleExpr mvars)
+  if (← proof.hasExprMVar |> pure) then
+    for mv in mvars do
+      unless ← mv.mvarId!.isAssigned do
+        let mvTy ← instantiateMVars (← inferType mv)
+        if let some inst ← synthInstance? mvTy then
+          mv.mvarId!.assign inst
+  let proof ← instantiateMVars proof
+  let factNm ← mkFreshUserName `txFact
+  let factTy ← instantiateMVars (← inferType proof)
+  let g ← (← getMainGoal).assert factNm factTy proof
+  let (_, g) ← g.intro1P
+  replaceMainGoal [g]
+  return some (mkIdent factNm)
+
+private def finishTxFrame (call : Ident) (localFrames : Array (Name × Name)) : TacticM Unit := do
+  withMainContext do
+    let callDecl ← getLocalDeclFromUserName call.getId
+    let callTy ← instantiateMVars callDecl.type
+    if let some (_, lhs, _) := callTy.eq? then
+      let lhs := lhs.consumeMData
+      if lhs.isAppOf ``Result.fail then
+        evalTactic (← `(tactic| exact (vis_not_ok $call:ident).elim))
+        return
+      if lhs.isAppOf ``Result.div then
+        evalTactic (← `(tactic| exact (div_not_ok $call:ident).elim))
+        return
+      if lhs.isAppOf ``Result.ok then
+        evalTactic (← `(tactic| have hOkEq := Result.ok_injective $call:ident; try cases hOkEq))
+  if (← getGoals).isEmpty then return
+  let mut facts : Array Ident := #[]
+  let decls ← withMainContext do
+    pure ((← getLCtx).decls.toArray.filterMap id)
+  for ld in decls do
+    if ld.isImplementationDetail then continue
+    if let some f ← applyTxRuleToHyp ld localFrames then
+      facts := facts.push f
+  let casesAt ← withMainContext do
+    let mut eqs : Array Ident := #[]
+    for ld in ← getLCtx do
+      if ld.isImplementationDetail then continue
+      let ty ← instantiateMVars ld.type
+      if let some (_, lhs, rhs) := ty.eq? then
+        let lhs := lhs.consumeMData
+        let rhs := rhs.consumeMData
+        let isCtor (e : Expr) :=
+          e.isAppOf ``Sum.inl || e.isAppOf ``Sum.inr || e.isAppOf ``Prod.mk ||
+          e.isAppOf ``Option.some || e.isAppOf ``Option.none ||
+          e.isAppOf ``core.result.Result.Ok || e.isAppOf ``core.result.Result.Err
+        if lhs.isFVar && isCtor rhs then
+          eqs := eqs.push (mkIdent ld.userName)
+        else if rhs.isFVar && isCtor lhs then
+          let rev ← mkAppM ``Eq.symm #[ld.toExpr]
+          let n ← mkFreshUserName `caseEq
+          let g ← (← getMainGoal).assert n (← inferType rev) rev
+          let (_, g) ← g.intro1P
+          replaceMainGoal [g]
+          eqs := eqs.push (mkIdent n)
+    pure eqs
+  evalTactic (← `(tactic|
+    try dsimp only at $[$facts]* ⊢))
+  evalTactic (← `(tactic|
+    try simp only [KeepsTx.keeps, true_and, and_true, Sum.elim_inl, Sum.elim_inr,
+      Prod.fst, Prod.snd, $[$casesAt:ident],*] at $[$facts]* ⊢))
+  unless (← getUnsolvedGoals).isEmpty do
+    -- Extract equality/conjunction facts (excluding `Sum.elim` / `match` facts) to rewrite all facts & goal
+    let (eqFacts, otherFacts) ← withMainContext do
+      let mut eqs : Array Ident := #[]
+      let mut others : Array Ident := #[]
+      for f in facts do
+        let ld ← getLocalDeclFromUserName f.getId
+        let ty ← instantiateMVars ld.type
+        if ty.isEq || ty.isAppOf ``And then
+          eqs := eqs.push f
+        else
+          others := others.push f
+      pure (eqs, others)
+    unless eqFacts.isEmpty do
+      evalTactic (← `(tactic|
+        try simp only [$[$eqFacts:ident],*] at $[$otherFacts]* ⊢))
+    unless (← getUnsolvedGoals).isEmpty do
+      evalTactic (← `(tactic|
+        repeat' first
+          | trivial
+          | rfl
+          | assumption
+          | constructor))
+  unless (← getUnsolvedGoals).isEmpty do
+    withMainContext do
+      let target ← getMainTarget
+      throwError "tx frame goal unsolved: {target}"
+
+local elab "finish_tx_frame " call:ident : tactic => finishTxFrame call #[]
+local elab "finish_tx_loop " call:ident loop:ident ih:ident : tactic =>
+  finishTxFrame call #[(loop.getId, ih.getId)]
+local syntax "finish_tx_mutual " ident "[" (ident ident),* "]" : tactic
+local elab_rules : tactic
+  | `(tactic| finish_tx_mutual $call:ident [ $[$fns:ident $ihs:ident],* ]) =>
+    finishTxFrame call (fns.zip ihs |>.map fun (a, b) => (a.getId, b.getId))
+
+private def elabTxWithHeartbeats (n : Nat) (cmd : Syntax) : CommandElabM Unit :=
+  withScope (fun sc => { sc with opts := maxHeartbeats.set sc.opts n }) (elabCommand cmd)
+
+local elab "derive_tx_frame " fn:ident : command => do
+  let declName ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo fn)
+  let thmName := txFramePrefix ++ declName ++ `kept
+  let thmIdent := mkIdent (`_root_ ++ thmName)
+  let frameName := txFramePrefix ++ declName ++ `Type
+  let frameIdent := mkIdent (`_root_ ++ frameName)
+  let recursive ← liftTermElabM do
+    let some info := PartialFixpoint.eqnInfoExt.find? (← getEnv) declName | return false
+    return info.declNames.size == 1
+  liftTermElabM do
+    let levels := (← getConstInfo declName).levelParams
+    let pred ← txFrameType (mkConst declName (levels.map mkLevelParam)) (← txFrameParameters declName)
+    addDecl (.defnDecl {
+      «name» := frameName
+      levelParams := levels
+      type := mkSort .zero
+      value := pred
+      hints := .regular 0
+      safety := .safe })
+  if recursive then
+    elabTxWithHeartbeats 3000000 (← `(command|
+      theorem $thmIdent:ident : $frameIdent := by
+        unfold $frameIdent
+        tx_intro_fixed $fn
+        partial_induct $fn
+        intro loop ih
+        intros
+        tx_name_last call
+        tx_unwind call
+        all_goals finish_tx_loop call loop ih))
+  else
+    elabTxWithHeartbeats 3000000 (← `(command|
+      theorem $thmIdent:ident : $frameIdent := by
+        unfold $frameIdent
+        intros
+        tx_name_last call
+        unfold $fn at call
+        tx_unwind call
+        all_goals finish_tx_frame call))
+
+/-! ### 2. All non-checkpoint `.transaction` preservation lemmas -/
+
+private theorem guarded_tx_kept {T T1 : Type _}
+    {inst : core.ops.function.FnOnce T1 parse.Input
+      ((core.result.Result T (error_ast.Error error.Diagnostic)) × parse.Input)}
+    {self : parse.Input} {f : T1} {out}
+    (hf : ∀ inp out', inst.call_once f inp = Result.ok out' → out'.2.transaction = inp.transaction)
+    (h : parse.Input.guarded inst self f = Result.ok out) :
+    out.2.transaction = self.transaction := by
+  unfold parse.Input.guarded at h
+  obtain ⟨⟨r, self1⟩, hcall, hok⟩ := tx_bind_eq_ok h
+  have := Result.ok_injective hok
+  subst this
+  exact hf { self with transaction_failed := true } (r, self1) hcall
+
+-- Basic builders, views, memory, freeze, thaw helpers
+derive_tx_frame Kernel.parse.Input.str_name
+derive_tx_frame Kernel.parse.Input.num_name
+derive_tx_frame Kernel.parse.Input.level
+derive_tx_frame Kernel.parse.Input.node
+derive_tx_frame Kernel.parse.Input.into_root
+derive_tx_frame Kernel.parse.Input.take_large_checking_release
+derive_tx_frame Kernel.parse.Input.thaw_views
+derive_tx_frame Kernel.parse.Input.freeze_views
+derive_tx_frame Kernel.parse.transaction.Input.transaction_result
+derive_tx_frame Kernel.declaration.identical.Input.forget_fingerprints
+derive_tx_frame Kernel.parse.views.Input.name_native_module
+derive_tx_frame Kernel.parse.views.Input.refresh_context
+derive_tx_frame Kernel.parse.Input.clear_dependencies
+derive_tx_frame Kernel.parse.transaction.Input.clear_checking_stores
+derive_tx_frame Kernel.parse.transaction.Input.clear_checking_stores_for_mask
+derive_tx_frame Kernel.parse.views.Input.restore_partial_definitions
+derive_tx_frame Kernel.parse.views.Input.enter_module_view
+derive_tx_frame Kernel.parse.views.Input.enter_root_view
+derive_tx_frame Kernel.parse.Input.release_checking_memory_loop
+derive_tx_frame Kernel.parse.pages.Budget.visit_input
+derive_tx_frame Kernel.parse.pages.trim
+derive_tx_frame Kernel.parse.pages.trim_decoded_pages
+derive_tx_frame Kernel.parse.Input.release_checking_memory
+derive_tx_frame Kernel.parse.views.Input.display
+derive_tx_frame Kernel.parse.views.Input.display_name
+derive_tx_frame Kernel.parse.views.Input.relocate_minted_prefix
+derive_tx_frame Kernel.parse.views.Input.minted_prefix
+derive_tx_frame Kernel.parse.views.Input.view_declaration_name_loop
+derive_tx_frame Kernel.parse.views.Input.view_declaration_name
+derive_tx_frame Kernel.parse.views.Input.declaration_name
+derive_tx_frame Kernel.parse.views.Input.replay_declaration_name
+derive_tx_frame Kernel.snapshot.thaw.freeze_within
+derive_tx_frame Kernel.snapshot.thaw.freeze
+
+-- Flush and query
+derive_tx_frame Kernel.parse.Input.join_abandoned_loop
+derive_tx_frame Kernel.parse.Input.join_abandoned
+derive_tx_frame Kernel.parse.Input.pooled_store
+derive_tx_frame Kernel.parse.Input.dispatch_loop
+derive_tx_frame Kernel.parse.Input.dispatch
+derive_tx_frame Kernel.parse.Input.release_batch
+derive_tx_frame Kernel.parse.Input.dispatch_batch
+derive_tx_frame Kernel.parse.Input.recheck
+derive_tx_frame Kernel.parse.Input.settle_batch_loop
+derive_tx_frame Kernel.parse.Input.settle_batch
+derive_tx_frame Kernel.parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once
+
+theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.parse.Input.check_queued_with_order.kept
+    (self : parse.Input) (store_budget : Usize × Usize) (use_ns_lex : Bool) (out)
+    (h : parse.Input.check_queued_with_order self store_budget use_ns_lex = Result.ok out) :
+    KeepsTx.keeps self.transaction out := by
+  unfold parse.Input.check_queued_with_order at h
+  tx_unwind h
+  · have := Result.ok_injective h; subst this; exact ⟨trivial, rfl⟩
+  · refine ⟨trivial, guarded_tx_kept ?_ h⟩
+    intro inp out' hc
+    exact (TxFrames.Kernel.parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once.kept
+      (store_budget, use_ns_lex) inp out' hc).2
+
+derive_tx_frame Kernel.parse.Input.flush_with_order
+derive_tx_frame Kernel.parse.Input.flush
+derive_tx_frame Kernel.parse.Input.string_literal_support
+derive_tx_frame Kernel.parse.Input.check_string_literals_loop
+derive_tx_frame Kernel.parse.Input.check_string_literals
+derive_tx_frame Kernel.parse.query.Input.query_loop0_loop0
+derive_tx_frame Kernel.parse.query.Input.query_loop0
+derive_tx_frame Kernel.parse.query.Input.query
+derive_tx_frame Kernel.parse.query.Input.whnf_under
+derive_tx_frame Kernel.parse.query.Input.infer_under
+derive_tx_frame Kernel.parse.query.Input.is_def_eq_under
+
+-- Bootstrap decode
+derive_tx_frame Kernel.parse.views.bootstrap.Input.restore_bootstrap_copy
+derive_tx_frame Kernel.parse.artifact.io.bootstrap.read_module_loop0_loop0
+derive_tx_frame Kernel.parse.views.bootstrap.Input.restore_bootstrap_module
+derive_tx_frame Kernel.parse.artifact.io.bootstrap.read_module_loop0
+derive_tx_frame Kernel.parse.artifact.io.bootstrap.read_module
+derive_tx_frame Kernel.parse.views.bootstrap.Input.finish_bootstrap_declarations
+derive_tx_frame Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0_loop0
+derive_tx_frame Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0
+derive_tx_frame Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry
+
+-- Shared decl/replay helpers
+derive_tx_frame Kernel.parse.Input.check_uninterpreted_expr_loop0_loop0
+derive_tx_frame Kernel.parse.Input.check_uninterpreted_expr_loop0
+derive_tx_frame Kernel.parse.Input.check_uninterpreted_expr
+derive_tx_frame Kernel.parse.Input.insert_decl_arc
+derive_tx_frame Kernel.parse.Input.insert_decl
+derive_tx_frame Kernel.parse.Input.mutual_definitions_loop0_loop0
+derive_tx_frame Kernel.parse.Input.mutual_definitions_loop0
+derive_tx_frame Kernel.parse.Input.mutual_definitions
+derive_tx_frame Kernel.declaration.Input.mutual_definition_block_loop
+derive_tx_frame Kernel.declaration.Input.mutual_definition_block
+private theorem quotient_check_primitive_tx_core
+    (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk : U32) (eq : Option U32) (out)
+    (h : quotient.check_primitive input d kind quot mk eq = Result.ok out) :
+    out.2.transaction = input.transaction := by
+  unfold quotient.check_primitive at h
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  obtain ⟨count, _, h⟩ := bind_eq_ok h
+  dsimp only at h
+  cases hc : (alloc.vec.Vec.len d.params != count) with
+  | true =>
+    rw [hc] at h; simp only [↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h; rfl
+  | false =>
+    rw [hc] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨i1, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨u, t⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨t1, v⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨b1, _, h⟩ := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    have hs_tx : ∀ p, s = Sum.inr p → p.2.transaction = input.transaction := by
+      intro p hp; subst hp
+      cases b1 with
+      | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs; cases Result.ok_injective hs
+      | true =>
+        simp only [↓reduceIte] at hs
+        obtain ⟨r, _, hs⟩ := bind_eq_ok hs
+        cases r with
+        | Err _ => dsimp only at hs; cases Result.ok_injective hs; rfl
+        | Ok val =>
+          dsimp only at hs
+          obtain ⟨⟨d1, b2⟩, _, hs⟩ := bind_eq_ok hs
+          simp only [Aeneas.Std.uncurry_apply_pair] at hs
+          cases b2 with
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hs
+            obtain ⟨_, _, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hs; rfl
+          | true =>
+            simp only [↓reduceIte] at hs
+            cases hu : d1.unsafe_ with
+            | true =>
+              rw [hu] at hs; simp only [↓reduceIte] at hs
+              obtain ⟨_, _, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hs; rfl
+            | false =>
+              rw [hu] at hs; simp only [Bool.false_eq_true, ↓reduceIte] at hs
+              cases hp' : d1.partial with
+              | true =>
+                rw [hp'] at hs; simp only [↓reduceIte] at hs
+                obtain ⟨_, _, hs⟩ := bind_eq_ok hs; cases Result.ok_injective hs; rfl
+              | false =>
+                rw [hp'] at hs; simp only [Bool.false_eq_true, ↓reduceIte] at hs
+                cases Result.ok_injective hs
+    cases s with
+    | inr p => dsimp only at h; cases Result.ok_injective h; exact hs_tx out rfl
+    | inl _ =>
+      dsimp only at h
+      obtain ⟨b2, _, h⟩ := bind_eq_ok h
+      obtain ⟨b3, _, h⟩ := bind_eq_ok h
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      have hs1_tx : ∀ p, s1 = Sum.inr p → p.2.transaction = input.transaction := by
+        intro p hp; subst hp
+        cases b3 with
+        | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs1; cases Result.ok_injective hs1
+        | true =>
+          simp only [↓reduceIte] at hs1
+          obtain ⟨r, _, hs1⟩ := bind_eq_ok hs1
+          cases r with
+          | Err _ => dsimp only at hs1; cases Result.ok_injective hs1; rfl
+          | Ok val =>
+            dsimp only at hs1
+            obtain ⟨⟨d1, b4⟩, _, hs1⟩ := bind_eq_ok hs1
+            simp only [Aeneas.Std.uncurry_apply_pair] at hs1
+            cases b4 with
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+              obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hs1; rfl
+            | true =>
+              simp only [↓reduceIte] at hs1
+              cases hu : d1.unsafe_ with
+              | true =>
+                rw [hu] at hs1; simp only [↓reduceIte] at hs1
+                obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hs1; rfl
+              | false =>
+                rw [hu] at hs1; simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+                cases hp' : d1.partial with
+                | true =>
+                  rw [hp'] at hs1; simp only [↓reduceIte] at hs1
+                  obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1; cases Result.ok_injective hs1; rfl
+                | false =>
+                  rw [hp'] at hs1; simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+                  cases Result.ok_injective hs1
+      cases s1 with
+      | inr p => dsimp only at h; cases Result.ok_injective h; exact hs1_tx out rfl
+      | inl _ =>
+        dsimp only at h
+        obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+        have hs2_tx : ∀ p, s2 = Sum.inr p → p.2.transaction = input.transaction := by
+          intro p hp; subst hp
+          cases eq with
+          | none => dsimp only at hs2; cases Result.ok_injective hs2
+          | some eq1 =>
+            dsimp only at hs2
+            obtain ⟨r, _, hs2⟩ := bind_eq_ok hs2
+            cases r with
+            | Err _ => dsimp only at hs2; cases Result.ok_injective hs2; rfl
+            | Ok val =>
+              dsimp only at hs2
+              cases hk : val.kind with
+              | Inductive i2 i3 ctors _ _ nested all _ _ =>
+                rw [hk] at hs2; dsimp only at hs2
+                cases hi2 : i2.val with
+                | zero => rw [hi2] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                | succ n =>
+                  cases n with
+                  | zero => rw [hi2] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                  | succ n =>
+                    cases n with
+                    | succ _ => rw [hi2] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                    | zero =>
+                      rw [hi2] at hs2
+                      cases hi3 : i3.val with
+                      | zero => rw [hi3] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                      | succ m =>
+                        cases m with
+                        | succ _ => rw [hi3] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                        | zero =>
+                          rw [hi3] at hs2
+                          obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                          obtain ⟨b4, _, hs2⟩ := bind_eq_ok hs2
+                          cases b4 with
+                          | true => simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                          | false =>
+                            simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+                            cases hn : (nested != 0#usize) with
+                            | true => rw [hn] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                            | false =>
+                              rw [hn] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+                              cases hl1 : (alloc.vec.Vec.len val.params != 1#usize) with
+                              | true => rw [hl1] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                              | false =>
+                                rw [hl1] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+                                cases hl2 : (alloc.vec.Vec.len ctors != 1#usize) with
+                                | true => rw [hl2] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                                | false =>
+                                  rw [hl2] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+                                  obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                                  obtain ⟨r1, _, hs2⟩ := bind_eq_ok hs2
+                                  cases r1 with
+                                  | Err _ => dsimp only at hs2; cases Result.ok_injective hs2; rfl
+                                  | Ok val1 =>
+                                    dsimp only at hs2
+                                    obtain ⟨⟨d1, b5⟩, _, hs2⟩ := bind_eq_ok hs2
+                                    simp only [Aeneas.Std.uncurry_apply_pair] at hs2
+                                    cases b5 with
+                                    | false => simp only [Bool.false_eq_true, ↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                                    | true =>
+                                      simp only [↓reduceIte] at hs2
+                                      cases hu1 : val.unsafe_ with
+                                      | true => rw [hu1] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                                      | false =>
+                                        rw [hu1] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+                                        cases hp1 : val.partial with
+                                        | true => rw [hp1] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                                        | false =>
+                                          rw [hp1] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+                                          cases hu2 : d1.unsafe_ with
+                                          | true => rw [hu2] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                                          | false =>
+                                            rw [hu2] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+                                            cases hp2 : d1.partial with
+                                            | true => rw [hp2] at hs2; simp only [↓reduceIte] at hs2; obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+                                            | false =>
+                                              rw [hp2] at hs2; simp only [Bool.false_eq_true, ↓reduceIte] at hs2
+                                              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                                              obtain ⟨⟨_, _⟩, _, hs2⟩ := bind_eq_ok hs2
+                                              obtain ⟨⟨_, _⟩, _, hs2⟩ := bind_eq_ok hs2
+                                              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                                              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                                              obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+                                              obtain ⟨⟨r2, _⟩, _, hs2⟩ := bind_eq_ok hs2
+                                              obtain ⟨⟨_, _⟩, _, hs2⟩ := bind_eq_ok hs2
+                                              cases r2 with
+                                              | Ok _ => dsimp only at hs2; cases Result.ok_injective hs2
+                                              | Err _ => dsimp only at hs2; cases Result.ok_injective hs2; rfl
+              | _ =>
+                rw [hk] at hs2; dsimp only at hs2
+                obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2; cases Result.ok_injective hs2; rfl
+        cases s2 with
+        | inr p => dsimp only at h; cases Result.ok_injective h; exact hs2_tx out rfl
+        | inl p =>
+          dsimp only at h
+          obtain ⟨t2, eq1⟩ := p
+          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h; rfl
+
+
+theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.quotient.check_primitive.kept
+    (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk : U32) (eq : Option U32) (out)
+    (h : quotient.check_primitive input d kind quot mk eq = Result.ok out) :
+    KeepsTx.keeps input.transaction out :=
+  ⟨trivial, quotient_check_primitive_tx_core input d kind quot mk eq out h⟩
+
+derive_tx_frame Kernel.quotient.check_replayed
+derive_tx_frame Kernel.quotient.prerequisite
+derive_tx_frame Kernel.quotient.declare
+
+-- Artifact replay
+derive_tx_frame Kernel.parse.artifact.arena.read_tables_loop0_loop0
+derive_tx_frame Kernel.parse.artifact.arena.read_tables_loop0
+derive_tx_frame Kernel.parse.artifact.arena.read_tables
+derive_tx_frame Kernel.parse.artifact.arena.read_terms_loop
+derive_tx_frame Kernel.parse.artifact.arena.read_terms
+derive_tx_frame Kernel.parse.views.Input.register_artifact_declaration
+derive_tx_frame Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop0
+derive_tx_frame Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop1
+derive_tx_frame Kernel.parse.artifact.decls.BlockReader.read_block_loop0
+derive_tx_frame Kernel.parse.artifact.decls.BlockReader.read_block
+derive_tx_frame Kernel.parse.artifact.decls.Directory.read_block_loop
+derive_tx_frame Kernel.parse.artifact.decls.Directory.read_block
+derive_tx_frame Kernel.parse.artifact.decls.read_blocks_loop
+derive_tx_frame Kernel.parse.artifact.decls.read_blocks
+derive_tx_frame Kernel.parse.artifact.decls.read_directory_loop
+derive_tx_frame Kernel.parse.artifact.decls.read_directory
+derive_tx_frame Kernel.parse.artifact.replay
+
+-- Inductive & declare
+derive_tx_frame Kernel.inductive.block_header
+derive_tx_frame Kernel.inductive.check_block_literals_loop0
+derive_tx_frame Kernel.inductive.check_block_literals_loop1_loop0
+derive_tx_frame Kernel.inductive.check_block_literals_loop1
+derive_tx_frame Kernel.inductive.check_block_literals
+derive_tx_frame Kernel.inductive.Nested.check_occurrences_loop
+derive_tx_frame Kernel.inductive.Nested.check_occurrences
+derive_tx_frame Kernel.inductive.Nested.check_original_ctors
+derive_tx_frame Kernel.inductive.Nested.new_inner
+derive_tx_frame Kernel.inductive.Nested.new_template
+derive_tx_frame Kernel.inductive.Nested.bind
+derive_tx_frame Kernel.inductive.Nested.instantiate_params_loop
+derive_tx_frame Kernel.inductive.Nested.instantiate_params
+derive_tx_frame Kernel.inductive.Nested.add_auxiliary_ctor
+derive_tx_frame Kernel.inductive.Nested.add_auxiliary_loop
+derive_tx_frame Kernel.inductive.Nested.auxiliary_name_loop
+derive_tx_frame Kernel.inductive.Nested.auxiliary_name
+derive_tx_frame Kernel.inductive.Nested.add_auxiliary
+derive_tx_frame Kernel.inductive.Nested.replace_uncached_loop
+
+-- Mutual block 1: Nested.replace / Nested.replace_uncached
+private abbrev NestedReplaceOut :=
+  core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input
+
+set_option maxHeartbeats 4000000 in
+theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.replace.kept :
+    ∀ self input e (out : NestedReplaceOut),
+      inductive.Nested.replace self input e = Result.ok out → KeepsTx.keeps input.transaction out := by
+  let P := fun (f : inductive.Nested → parse.Input → U32 → Result NestedReplaceOut) =>
+    ∀ self input e out, f self input e = Result.ok out → KeepsTx.keeps input.transaction out
+  refine inductive.Nested.replace.fixpoint_induct P P
+    (by unfold P; admissible_call_eq_ok) (by unfold P; admissible_call_eq_ok) ?_ ?_
+  · intro uncached ihUncached self input e out call
+    tx_unwind call
+    all_goals finish_tx_mutual call [uncached ihUncached]
+  · intro rep ihRep self input e out call
+    tx_unwind call
+    all_goals finish_tx_mutual call [rep ihRep]
+
+derive_tx_frame Kernel.inductive.Nested.replace_ctors_loop
+derive_tx_frame Kernel.inductive.Nested.replace_ctors
+derive_tx_frame Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop0
+derive_tx_frame Kernel.inductive.Nested.zero_rank_nested_family_loop0_loop1
+derive_tx_frame Kernel.inductive.Nested.zero_rank_nested_family_loop0
+derive_tx_frame Kernel.inductive.Nested.zero_rank_nested_family
+derive_tx_frame Kernel.inductive.Nested.check_zero_rank_inner_loop1
+derive_tx_frame Kernel.inductive.Nested.check_zero_rank_inner
+derive_tx_frame Kernel.inductive.Nested.check_zero_rank_loop
+derive_tx_frame Kernel.inductive.Nested.check_zero_rank
+derive_tx_frame Kernel.inductive.Nested.new
+derive_tx_frame Kernel.inductive.Nested.recursor_names_loop
+derive_tx_frame Kernel.inductive.Nested.recursor_names
+derive_tx_frame Kernel.inductive.check_restored
+derive_tx_frame Kernel.inductive.check_all_restored_loop
+derive_tx_frame Kernel.inductive.check_all_restored
+derive_tx_frame Kernel.inductive.check_recursor_rules
+derive_tx_frame Kernel.inductive.check_computation_rules_loop
+derive_tx_frame Kernel.inductive.check_computation_rules
+derive_tx_frame Kernel.inductive.declare_loop
+derive_tx_frame Kernel.inductive.declare
+derive_tx_frame Kernel.inductive.declare_constructors_loop
+derive_tx_frame Kernel.inductive.declare_constructors
+derive_tx_frame Kernel.inductive.declare_inductives_loop
+derive_tx_frame Kernel.inductive.declare_inductives
+derive_tx_frame Kernel.inductive.declare_checked_inductives_loop
+derive_tx_frame Kernel.inductive.declare_checked_inductives
+derive_tx_frame Kernel.inductive.replace
+derive_tx_frame Kernel.inductive.install_rules_loop
+derive_tx_frame Kernel.inductive.install_rules
+derive_tx_frame Kernel.inductive.generate_inner
+derive_tx_frame Kernel.inductive.generate
+derive_tx_frame Kernel.inductive.Nested.check_container_levels_loop0
+derive_tx_frame Kernel.inductive.Nested.check_container_levels
+
+-- Mutual block 2: Nested.restore_all_loop / restore_all / restore_loop / restore
+private abbrev NestedRestoreAllOut :=
+  core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × parse.Input
+private abbrev NestedRestoreOut :=
+  core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input
+
+private abbrev RestoreP1 := fun (fn : core.slice.iter.Iter U32 → inductive.Nested → parse.Input → alloc.vec.Vec U32 → Result NestedRestoreAllOut) =>
+  ∀ iter self input outv out, fn iter self input outv = Result.ok out → KeepsTx.keeps input.transaction out
+private abbrev RestoreP2 := fun (fn : inductive.Nested → parse.Input → U32 → Result NestedRestoreOut) =>
+  ∀ self input e out, fn self input e = Result.ok out → KeepsTx.keeps input.transaction out
+private abbrev RestoreP3 := fun (fn : inductive.Nested → parse.Input → Slice U32 → Result NestedRestoreAllOut) =>
+  ∀ self input es out, fn self input es = Result.ok out → KeepsTx.keeps input.transaction out
+private abbrev RestoreP4 := fun (fn : inductive.Nested → parse.Input → U32 → U32 → small_args.Arguments → U32 → Bool → U32 → Bool → U32 → U32 → U32 → U32 → Slice U32 → Slice U32 → core.slice.iter.Iter U32 → Result NestedRestoreOut) =>
+  ∀ n input e f args n1 empty n2 empty1 aux nf template template1 s s1 iter out,
+    fn n input e f args n1 empty n2 empty1 aux nf template template1 s s1 iter = Result.ok out →
+    KeepsTx.keeps input.transaction out
+
+set_option maxHeartbeats 6000000 in
+theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.restore_all.kept
+    (self : inductive.Nested) (input : parse.Input) (es : Slice U32) (recmap : Slice (U32 × U32))
+    (out : NestedRestoreAllOut)
+    (h : inductive.Nested.restore_all self input es recmap = Result.ok out) :
+    KeepsTx.keeps input.transaction out := by
+  have hAll : RestoreP3 (fun s i e => inductive.Nested.restore_all s i e recmap) := by
+    refine inductive.Nested.restore_all.fixpoint_induct recmap RestoreP1 RestoreP2 RestoreP3 RestoreP4
+      (by unfold RestoreP1; admissible_call_eq_ok) (by unfold RestoreP2; admissible_call_eq_ok)
+      (by unfold RestoreP3; admissible_call_eq_ok) (by unfold RestoreP4; admissible_call_eq_ok)
+      ?_ ?_ ?_ ?_
+    · intro ral r ihRal ihR iter self input outv out call
+      tx_unwind call
+      all_goals finish_tx_mutual call [ral ihRal, r ihR]
+    · intro r ra rl ihR ihRa ihRl self input e out call
+      obtain ⟨⟨f, args⟩, _, call⟩ := tx_bind_eq_ok call
+      simp only [Aeneas.Std.uncurry_apply_pair] at call
+      obtain ⟨s, _, call⟩ := tx_bind_eq_ok call
+      obtain ⟨nv, _, call⟩ := tx_bind_eq_ok call
+      obtain ⟨s1, hs1, call⟩ := tx_bind_eq_ok call
+      have hs1_tx : ∀ p, s1 = Sum.inr p → p.2.transaction = input.transaction := by
+        intro p hp; subst hp
+        cases nv with
+        | Const n empty =>
+          dsimp only at hs1
+          obtain ⟨i, _, hs1⟩ := tx_bind_eq_ok hs1
+          obtain ⟨⟨o, _⟩, _, hs1⟩ := tx_bind_eq_ok hs1
+          simp only [Aeneas.Std.uncurry_apply_pair] at hs1
+          cases o with
+          | some p0 =>
+            tx_unwind hs1
+            all_goals finish_tx_mutual hs1 [r ihR, ra ihRa, rl ihRl]
+          | none =>
+            dsimp only at hs1
+            obtain ⟨i1, _, hs1⟩ := tx_bind_eq_ok hs1
+            obtain ⟨⟨o1, _⟩, _, hs1⟩ := tx_bind_eq_ok hs1
+            simp only [Aeneas.Std.uncurry_apply_pair] at hs1
+            obtain ⟨s3, hs3, hs1⟩ := tx_bind_eq_ok hs1
+            cases s3 with
+            | inr p3 =>
+              dsimp only at hs1
+              have heq := Sum.inr.inj (Result.ok_injective hs1)
+              subst heq
+              cases o1 with
+              | some _ => dsimp only at hs3; cases Result.ok_injective hs3
+              | none =>
+                tx_unwind hs3
+                all_goals first
+                  | (exact (vis_not_ok hs3).elim)
+                  | (cases Result.ok_injective hs3; try rfl)
+            | inl t =>
+              tx_unwind hs1
+              all_goals finish_tx_mutual hs1 [r ihR, ra ihRa, rl ihRl]
+        | _ => dsimp only at hs1; cases Result.ok_injective hs1
+      cases s1 with
+      | inr p =>
+        dsimp only at call
+        cases Result.ok_injective call
+        exact ⟨trivial, hs1_tx out rfl⟩
+      | inl p =>
+        tx_unwind call
+        all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
+    · intro ral ihRal self input es out call
+      tx_unwind call
+      all_goals finish_tx_mutual call [ral ihRal]
+    · intro r ra rl ihR ihRa ihRl n input e f args n1 empty n2 empty1 aux nf template template1 s s1 iter out call
+      tx_unwind call
+      all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
+  exact hAll self input es out h
+
+set_option maxHeartbeats 6000000 in
+theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.inductive.Nested.restore.kept
+    (self : inductive.Nested) (input : parse.Input) (e : U32) (recmap : Slice (U32 × U32))
+    (out : NestedRestoreOut)
+    (h : inductive.Nested.restore self input e recmap = Result.ok out) :
+    KeepsTx.keeps input.transaction out := by
+  have hRest : RestoreP2 (fun s i e => inductive.Nested.restore s i e recmap) := by
+    refine inductive.Nested.restore.fixpoint_induct recmap RestoreP1 RestoreP2 RestoreP3 RestoreP4
+      (by unfold RestoreP1; admissible_call_eq_ok) (by unfold RestoreP2; admissible_call_eq_ok)
+      (by unfold RestoreP3; admissible_call_eq_ok) (by unfold RestoreP4; admissible_call_eq_ok)
+      ?_ ?_ ?_ ?_
+    · intro ral r ihRal ihR iter self input outv out call
+      tx_unwind call
+      all_goals finish_tx_mutual call [ral ihRal, r ihR]
+    · intro r ra rl ihR ihRa ihRl self input e out call
+      obtain ⟨⟨f, args⟩, _, call⟩ := tx_bind_eq_ok call
+      simp only [Aeneas.Std.uncurry_apply_pair] at call
+      obtain ⟨s, _, call⟩ := tx_bind_eq_ok call
+      obtain ⟨nv, _, call⟩ := tx_bind_eq_ok call
+      obtain ⟨s1, hs1, call⟩ := tx_bind_eq_ok call
+      have hs1_tx : ∀ p, s1 = Sum.inr p → p.2.transaction = input.transaction := by
+        intro p hp; subst hp
+        cases nv with
+        | Const n empty =>
+          dsimp only at hs1
+          obtain ⟨i, _, hs1⟩ := tx_bind_eq_ok hs1
+          obtain ⟨⟨o, _⟩, _, hs1⟩ := tx_bind_eq_ok hs1
+          simp only [Aeneas.Std.uncurry_apply_pair] at hs1
+          cases o with
+          | some p0 =>
+            tx_unwind hs1
+            all_goals finish_tx_mutual hs1 [r ihR, ra ihRa, rl ihRl]
+          | none =>
+            dsimp only at hs1
+            obtain ⟨i1, _, hs1⟩ := tx_bind_eq_ok hs1
+            obtain ⟨⟨o1, _⟩, _, hs1⟩ := tx_bind_eq_ok hs1
+            simp only [Aeneas.Std.uncurry_apply_pair] at hs1
+            obtain ⟨s3, hs3, hs1⟩ := tx_bind_eq_ok hs1
+            cases s3 with
+            | inr p3 =>
+              dsimp only at hs1
+              have heq := Sum.inr.inj (Result.ok_injective hs1)
+              subst heq
+              cases o1 with
+              | some _ => dsimp only at hs3; cases Result.ok_injective hs3
+              | none =>
+                tx_unwind hs3
+                all_goals first
+                  | (exact (vis_not_ok hs3).elim)
+                  | (cases Result.ok_injective hs3; try rfl)
+            | inl t =>
+              tx_unwind hs1
+              all_goals finish_tx_mutual hs1 [r ihR, ra ihRa, rl ihRl]
+        | _ => dsimp only at hs1; cases Result.ok_injective hs1
+      cases s1 with
+      | inr p =>
+        dsimp only at call
+        cases Result.ok_injective call
+        exact ⟨trivial, hs1_tx out rfl⟩
+      | inl p =>
+        tx_unwind call
+        all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
+    · intro ral ihRal self input es out call
+      tx_unwind call
+      all_goals finish_tx_mutual call [ral ihRal]
+    · intro r ra rl ihR ihRa ihRl n input e f args n1 empty n2 empty1 aux nf template template1 s s1 iter out call
+      tx_unwind call
+      all_goals finish_tx_mutual call [r ihR, ra ihRa, rl ihRl]
+  exact hRest self input e out h
+
+derive_tx_frame Kernel.inductive.Nested.restore_binders_loop
+derive_tx_frame Kernel.inductive.Nested.restore_binders
+derive_tx_frame Kernel.inductive.Nested.restore_recursor_loop
+derive_tx_frame Kernel.inductive.Nested.restore_recursor
+derive_tx_frame Kernel.inductive.Nested.restore_recursors_loop
+derive_tx_frame Kernel.inductive.Nested.restore_recursors
+derive_tx_frame Kernel.inductive.generate_auxiliary
+derive_tx_frame Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once
+derive_tx_frame Kernel.parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
+derive_tx_frame Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
+derive_tx_frame Kernel.inductive.generate_nested
+derive_tx_frame Kernel.inductive.install_inductive_metadata_loop
+derive_tx_frame Kernel.inductive.install_inductive_metadata
+derive_tx_frame Kernel.inductive.reserved_recursor_names_loop
+derive_tx_frame Kernel.inductive.reserved_recursor_names
+derive_tx_frame Kernel.parse.Input.check_dependencies_loop_loop
+derive_tx_frame Kernel.parse.Input.check_dependencies_loop
+derive_tx_frame Kernel.parse.Input.check_dependencies_monotonic_loop_loop
+derive_tx_frame Kernel.parse.Input.check_dependencies_monotonic_loop
+derive_tx_frame Kernel.parse.Input.check_dependencies_monotonic
+derive_tx_frame Kernel.parse.Input.mark_dependency
+derive_tx_frame Kernel.parse.Input.check_dependencies
+derive_tx_frame Kernel.inductive.validate_all_loop0_loop0
+derive_tx_frame Kernel.inductive.validate_all_loop0
+derive_tx_frame Kernel.inductive.validate_all
+derive_tx_frame Kernel.inductive.declare_supplied_loop
+derive_tx_frame Kernel.inductive.declare_supplied
+derive_tx_frame Kernel.inductive.verify_rec_loop0_loop0
+derive_tx_frame Kernel.inductive.verify_rec_loop0_loop1
+derive_tx_frame Kernel.inductive.verify_rec_loop0
+derive_tx_frame Kernel.inductive.verify_rec
+derive_tx_frame Kernel.inductive.verify_recs_loop0
+derive_tx_frame Kernel.inductive.verify_recs
+derive_tx_frame Kernel.inductive.check_block_with_store
+derive_tx_frame Kernel.parse.Input.return_package_verdicts
+derive_tx_frame Kernel.parse.Input.take_package_store
+derive_tx_frame Kernel.inductive.check_block
+derive_tx_frame Kernel.inductive.add_typed_loop0
+derive_tx_frame Kernel.inductive.add_typed
+derive_tx_frame Kernel.declaration.identical.fingerprint_of
+derive_tx_frame Kernel.parse.Input.level_param_bit
+derive_tx_frame Kernel.parse.Input.params_within_fast_loop0_loop1
+derive_tx_frame Kernel.parse.Input.params_within_fast_loop0
+derive_tx_frame Kernel.parse.Input.params_within_fast
+derive_tx_frame Kernel.parse.Input.check_universe_scope
+derive_tx_frame Kernel.parse.Input.install
+derive_tx_frame Kernel.parse.Input.declaration
+derive_tx_frame Kernel.parse.Input.finish_package
+derive_tx_frame Kernel.parse.Input.typed_theorem
+derive_tx_frame Kernel.declaration.Input.declare_inner
+derive_tx_frame Kernel.declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+derive_tx_frame Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1
+derive_tx_frame Kernel.parse.views.Input.register_installed_loop0
+derive_tx_frame Kernel.parse.views.Input.register_installed_loop1
+derive_tx_frame Kernel.parse.views.Input.register_installed_loop2
+private theorem register_installed_tx_core
+    (h0 : ∀ types self installed i out,
+      parse.views.Input.register_installed_loop0 types self installed i = Result.ok out →
+      out.1.transaction = self.transaction)
+    (h1 : ∀ i1 f f1 n i inst k out,
+      parse.views.Input.register_installed_loop1 i inst i1 f f1 n k = Result.ok out →
+      out.1.transaction = i.transaction)
+    (h2 : ∀ inst self ch i out,
+      parse.views.Input.register_installed_loop2 self inst ch i = Result.ok out →
+      out.1.transaction = self.transaction)
+    (hr : ∀ self force out,
+      parse.views.Input.refresh_context self force = Result.ok out →
+      out.transaction = self.transaction)
+    {self : parse.Input} {names types : Slice U32} {out : parse.Input}
+    (h : parse.views.Input.register_installed self names types = Result.ok out) :
+    out.transaction = self.transaction := by
+  unfold parse.views.Input.register_installed at h
+  obtain ⟨installed, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨self1, installed1, i⟩, hl0, h⟩ := bind_eq_ok h
+  have ht0 := h0 _ _ _ _ _ hl0
+  obtain ⟨o, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨self2, installed2⟩, hm, h⟩ := bind_eq_ok h
+  have ht1 : self2.transaction = self1.transaction := by
+    cases o with
+    | none => cases Result.ok_injective hm; rfl
+    | some first =>
+      obtain ⟨r, _, hm⟩ := bind_eq_ok hm
+      cases r with
+      | Err _ => dsimp only at hm; exact (vis_not_ok hm).elim
+      | Ok d =>
+        dsimp only at hm
+        cases hk : d.kind with
+        | Inductive _ _ _ _ _ nested _ _ _ =>
+          rw [hk] at hm; dsimp only at hm; exact h1 _ _ _ _ _ _ _ _ hm
+        | _ => rw [hk] at hm; dsimp only at hm; exact (vis_not_ok hm).elim
+  obtain ⟨⟨self3, changed⟩, hl2, h⟩ := bind_eq_ok h
+  have ht2 := h2 _ _ _ _ _ hl2
+  obtain ⟨self4, hrf, h⟩ := bind_eq_ok h
+  have ht3 : self4.transaction = self3.transaction := by
+    cases changed with
+    | false => cases Result.ok_injective hrf; rfl
+    | true => exact hr _ _ _ hrf
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  cases b with
+  | false => cases Result.ok_injective h; exact ht3.trans (ht2.trans (ht1.trans ht0))
+  | true =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact ht3.trans (ht2.trans (ht1.trans ht0))
+
+
+theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.parse.views.Input.register_installed.kept
+    (self : parse.Input) (names types : Slice U32) (out : parse.Input)
+    (h : parse.views.Input.register_installed self names types = Result.ok out) :
+    KeepsTx.keeps self.transaction out :=
+  register_installed_tx_core
+    (fun types self installed i out h => (TxFrames.Kernel.parse.views.Input.register_installed_loop0.kept types self installed i out h).1)
+    (fun i1 f f1 n i inst k out h => (TxFrames.Kernel.parse.views.Input.register_installed_loop1.kept i1 f f1 n i inst k out h).1)
+    (fun inst self ch i out h => (TxFrames.Kernel.parse.views.Input.register_installed_loop2.kept inst self ch i out h).1)
+    (fun self force out h => TxFrames.Kernel.parse.views.Input.refresh_context.kept self force out h)
+    h
+
+derive_tx_frame Kernel.declaration.Input.declare
+
+
+/-! ### Part B: Fresh inputs, checkpoints, module artifacts, and `HeldOwnersInv` -/
+
+structure NonCpTxFrames where
+  str_name : ∀ s pfx part out, parse.Input.str_name s pfx part = Result.ok out → out.2.transaction = s.transaction
+  num_name : ∀ s pfx k out, parse.Input.num_name s pfx k = Result.ok out → out.2.transaction = s.transaction
+  level : ∀ s u out, parse.Input.level s u = Result.ok out → out.2.transaction = s.transaction
+  node : ∀ s e out, parse.Input.node s e = Result.ok out → out.2.transaction = s.transaction
+  declare : ∀ s d out, declaration.Input.declare s d = Result.ok out → out.2.transaction = s.transaction
+  flush : ∀ s out, parse.Input.flush s = Result.ok out → out.2.transaction = s.transaction
+  whnf_under : ∀ s ps e n out, parse.query.Input.whnf_under s ps e n = Result.ok out → out.2.transaction = s.transaction
+  infer_under : ∀ s ps e n out, parse.query.Input.infer_under s ps e n = Result.ok out → out.2.transaction = s.transaction
+  is_def_eq_under : ∀ s ps a b n out, parse.query.Input.is_def_eq_under s ps a b n = Result.ok out → out.2.transaction = s.transaction
+  declaration_name : ∀ s n out, parse.views.Input.declaration_name s n = Result.ok out → out.2.transaction = s.transaction
+  display_name : ∀ s n out, parse.views.Input.display_name s n = Result.ok out → out.2.transaction = s.transaction
+  release_checking_memory : ∀ s out, parse.Input.release_checking_memory s = Result.ok out → out.2.transaction = s.transaction
+  take_large_checking_release : ∀ s out, parse.Input.take_large_checking_release s = Result.ok out → out.2.transaction = s.transaction
+  name_native_module : ∀ s idx nm out, parse.views.Input.name_native_module s idx nm = Result.ok out → out.2.transaction = s.transaction
+  enter_root_view : ∀ s idx nm imps mask out, parse.views.Input.enter_root_view s idx nm imps mask = Result.ok out → out.2.transaction = s.transaction
+  enter_module_view : ∀ s idx nm imps mask out, parse.views.Input.enter_module_view s idx nm imps mask = Result.ok out → out.2.transaction = s.transaction
+  replay : ∀ s r m prov out, parse.artifact.replay s r m prov = Result.ok out → out.2.transaction = s.transaction
+  decode_bootstrap : ∀ s img secs tc out, parse.artifact.io.bootstrap.decode_bootstrap_registry s img secs tc = Result.ok out → out.2.transaction = s.transaction
+  freeze : ∀ s e s', snapshot.thaw.freeze s = Result.ok (.Err (e, s')) → s'.transaction = s.transaction
+  refresh_context : ∀ s f out, parse.views.Input.refresh_context s f = Result.ok out → out.transaction = s.transaction
+  thaw_views : ∀ s v out, parse.Input.thaw_views s v = Result.ok out → out.transaction = s.transaction
+  into_root : ∀ s out, parse.Input.into_root s = Result.ok out → out.transaction = s.transaction
+
+private theorem input_new_tx {threads inp'} (h : parse.Input.new threads = Result.ok inp') :
+    inp'.transaction = none := by
+  unfold parse.Input.new at h
+  unwind h
+  cases Result.ok_injective h
+  rfl
+
+private theorem checkpoint_after_flush_tx {inp inp' : parse.Input} {owner : Option U64}
+    {rawRet : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
+    (h : parse.transaction.Input.checkpoint_after_flush inp owner = Result.ok (rawRet, inp')) :
+    (∀ cp, rawRet = .Ok cp →
+      ∃ o, owner = some o ∧ cp.owner = o ∧ cp.parent = inp.transaction ∧ inp'.transaction = some o) ∧
+    (∀ e, rawRet = .Err e → inp'.transaction = inp.transaction) := by
+  unfold parse.transaction.Input.checkpoint_after_flush at h
+  obtain ⟨r, hr, h⟩ := tx_bind_eq_ok h
+  cases owner with
+  | none =>
+    simp only [core.option.Option.ok_or, Result.ok.injEq] at hr
+    subst hr
+    obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+    cases Result.ok_injective h
+    exact ⟨fun _ hc => (nomatch hc), fun _ _ => rfl⟩
+  | some o =>
+    simp only [core.option.Option.ok_or, Result.ok.injEq] at hr
+    subst hr
+    obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+    obtain ⟨⟨r1, e⟩, _, h⟩ := tx_bind_eq_ok h
+    cases r1 with
+    | Err e1 =>
+      cases Result.ok_injective h
+      exact ⟨fun _ hc => (nomatch hc), fun _ _ => rfl⟩
+    | Ok val1 =>
+      obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+      obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+      obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+      obtain ⟨⟨_, _⟩, _, h⟩ := tx_bind_eq_ok h
+      obtain ⟨⟨parent, o'⟩, hrep, h⟩ := tx_bind_eq_ok h
+      simp only [core.option.Option.replace, Result.ok.injEq, Prod.mk.injEq] at hrep
+      obtain ⟨rfl, rfl⟩ := hrep
+      obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+      obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨fun cp hc => by cases hc; exact ⟨o, rfl, rfl, rfl, rfl⟩, fun _ hc => by cases hc⟩
+
+private theorem rollback_tx {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint}
+    {ret : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.transaction.Input.rollback inp cp = Result.ok (ret, inp')) :
+    inp'.transaction = inp.transaction ∨ inp'.transaction = cp.parent := by
+  unfold parse.transaction.Input.rollback at h
+  obtain ⟨r, _, h⟩ := tx_bind_eq_ok h
+  cases r with
+  | Err _ =>
+    cases Result.ok_injective h
+    exact Or.inl rfl
+  | Ok _ =>
+    unwind h
+    cases Result.ok_injective h
+    exact Or.inr rfl
+
+private theorem rollback_module_artifact_tx {inp inp' : parse.Input}
+    {cp : parse.artifact.ModuleCheckpoint} {ret}
+    (h : parse.artifact.Input.rollback_module_artifact inp cp = Result.ok (ret, inp')) :
+    inp'.transaction = inp.transaction ∨
+    inp'.transaction = cp.module.parent ∨
+    inp'.transaction = cp.publication.parent := by
+  unfold parse.artifact.Input.rollback_module_artifact at h
+  obtain ⟨⟨r, self1⟩, hr1, h⟩ := tx_bind_eq_ok h
+  have h1 := rollback_tx hr1
+  cases r with
+  | Err _ =>
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    rcases h1 with h1 | h1
+    · exact Or.inl h1
+    · exact Or.inr (Or.inl h1)
+  | Ok _ =>
+    have h2 := rollback_tx h
+    rcases h2 with h2 | h2
+    · rcases h1 with h1 | h1
+      · exact Or.inl (h2.trans h1)
+      · exact Or.inr (Or.inl (h2.trans h1))
+    · exact Or.inr (Or.inr h2)
+
+section WithFrames
+variable (F : NonCpTxFrames)
+include F
+
+private theorem input_new_root_tx {threads inp'} (h : parse.Input.new_root threads = Result.ok inp') :
+    inp'.transaction = none := by
+  unfold parse.Input.new_root at h
+  obtain ⟨i, hi, h2⟩ := tx_bind_eq_ok h
+  exact (F.into_root i inp' h2).trans (input_new_tx hi)
+
+private theorem from_image_tx {img threads inp'}
+    (h : snapshot.thaw.from_image img threads = Result.ok (.Ok inp')) :
+    inp'.transaction = none := by
+  unfold snapshot.thaw.from_image at h
+  unwind h
+  · cases Result.ok_injective h
+    have hrf := F.refresh_context _ false inp' (by assumption)
+    dsimp only at hrf
+    exact hrf.trans (input_new_tx (by assumption))
+  · cases Result.ok_injective h
+
+private theorem thaw_tx {fr threads inp'}
+    (h : snapshot.thaw.thaw fr threads = Result.ok inp') :
+    inp'.transaction = none := by
+  unfold snapshot.thaw.thaw at h
+  unwind h
+  have h1 := F.refresh_context _ false inp' h
+  dsimp only at h1
+  have h2 := F.thaw_views _ _ _ (by assumption)
+  dsimp only at h2
+  exact h1.trans (h2.trans (input_new_tx (by assumption)))
+
+private theorem commit_checkpoint_tx {inp inp' : parse.Input} {cp : parse.transaction.Checkpoint}
+    {ret : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.transaction.Input.commit_checkpoint inp cp = Result.ok (ret, inp')) :
+    inp'.transaction = inp.transaction ∨ inp'.transaction = cp.parent := by
+  unfold parse.transaction.Input.commit_checkpoint at h
+  obtain ⟨r, _, h⟩ := tx_bind_eq_ok h
+  cases r with
+  | Err _ =>
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact Or.inl rfl
+  | Ok _ =>
+    dsimp only at h
+    obtain ⟨closes, _, h⟩ := tx_bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := tx_bind_eq_ok h
+    cases s with
+    | inr p =>
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases closes with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs
+        cases Result.ok_injective hs
+      | true =>
+        simp only [↓reduceIte] at hs
+        obtain ⟨b1, _, hs⟩ := tx_bind_eq_ok hs
+        cases b1 with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs
+          cases Result.ok_injective hs
+        | true =>
+          simp only [↓reduceIte] at hs
+          obtain ⟨_, _, hs⟩ := tx_bind_eq_ok hs
+          cases Result.ok_injective hs
+          exact Or.inl rfl
+    | inl _ =>
+      obtain ⟨⟨r1, self1⟩, hfl, h⟩ := tx_bind_eq_ok h
+      cases r1 with
+      | Err _ =>
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact Or.inl (F.flush inp _ hfl)
+      | Ok _ =>
+        obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+        obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+        obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+        obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+        obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+        obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+        obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+        split at h
+        · obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+          cases Result.ok_injective h
+          exact Or.inr rfl
+        · cases Result.ok_injective h
+          exact Or.inr rfl
+
+private theorem commit_artifact_checkpoint_tx {inp inp' : parse.Input}
+    {cp : parse.transaction.Checkpoint} {ret}
+    (h : parse.artifact.Input.commit_artifact_checkpoint inp cp = Result.ok (ret, inp')) :
+    inp'.transaction = inp.transaction ∨ inp'.transaction = cp.parent := by
+  unfold parse.artifact.Input.commit_artifact_checkpoint at h
+  obtain ⟨⟨r, self1⟩, hc, h⟩ := tx_bind_eq_ok h
+  have h1 := commit_checkpoint_tx F hc
+  cases r with
+  | Ok _ =>
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact h1
+  | Err _ =>
+    obtain ⟨⟨r1, self2⟩, hr, h⟩ := tx_bind_eq_ok h
+    have h2 := rollback_tx hr
+    cases r1 with
+    | Ok _ =>
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      rcases h2 with h2 | h2
+      · rcases h1 with h1 | h1
+        · exact Or.inl (h2.trans h1)
+        · exact Or.inr (h2.trans h1)
+      · exact Or.inr h2
+    | Err _ =>
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      rcases h2 with h2 | h2
+      · rcases h1 with h1 | h1
+        · exact Or.inl (h2.trans h1)
+        · exact Or.inr (h2.trans h1)
+      · exact Or.inr h2
+
+private theorem commit_module_artifact_tx {inp inp' : parse.Input}
+    {cp : parse.artifact.ModuleCheckpoint} {m : parse.artifact.Module}
+    {prov : parse.artifact.manifest.Provenance} {ret}
+    (h : parse.artifact.io.Input.commit_module_artifact inp cp m prov = Result.ok (ret, inp')) :
+    inp'.transaction = inp.transaction ∨
+    inp'.transaction = cp.module.parent ∨
+    inp'.transaction = cp.publication.parent := by
+  unfold parse.artifact.io.Input.commit_module_artifact at h
+  obtain ⟨r, _, h⟩ := tx_bind_eq_ok h
+  cases r with
+  | Err _ =>
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact Or.inl rfl
+  | Ok _ =>
+    unfold parse.artifact.Input.commit_hashed_artifact at h
+    obtain ⟨r0, _, h⟩ := tx_bind_eq_ok h
+    cases r0 with
+    | Err _ =>
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact Or.inl rfl
+    | Ok _ =>
+      obtain ⟨b, _, h⟩ := tx_bind_eq_ok h
+      cases b with
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨⟨r1, self1⟩, hrb, h⟩ := tx_bind_eq_ok h
+        have h1 := rollback_module_artifact_tx hrb
+        cases r1 with
+        | Ok _ =>
+          obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact h1
+        | Err _ =>
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact h1
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨r1, _, h⟩ := tx_bind_eq_ok h
+        cases r1 with
+        | Err _ =>
+          obtain ⟨⟨r2, self1⟩, hrb, h⟩ := tx_bind_eq_ok h
+          have h1 := rollback_module_artifact_tx hrb
+          cases r2 with
+          | Ok _ =>
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact h1
+          | Err _ =>
+            obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact h1
+        | Ok imports =>
+          obtain ⟨⟨blocks, v⟩, _, h⟩ := tx_bind_eq_ok h
+          obtain ⟨⟨r2, self1⟩, hc1, h⟩ := tx_bind_eq_ok h
+          have h1 := commit_artifact_checkpoint_tx F hc1
+          dsimp only at h1
+          cases r2 with
+          | Err _ =>
+            obtain ⟨⟨r3, self2⟩, hrb, h⟩ := tx_bind_eq_ok h
+            have h2 := rollback_tx hrb
+            have hfin : self2.transaction = inp.transaction ∨
+                self2.transaction = cp.module.parent ∨
+                self2.transaction = cp.publication.parent := by
+              rcases h2 with h2 | h2
+              · rcases h1 with h1 | h1
+                · exact Or.inl (h2.trans h1)
+                · exact Or.inr (Or.inl (h2.trans h1))
+              · exact Or.inr (Or.inr h2)
+            cases r3 with
+            | Ok _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hfin
+            | Err _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hfin
+          | Ok _ =>
+            obtain ⟨r3, _, h⟩ := tx_bind_eq_ok h
+            cases r3 with
+            | Err _ =>
+              obtain ⟨⟨r4, self2⟩, hrb, h⟩ := tx_bind_eq_ok h
+              have h2 := rollback_tx hrb
+              have hfin : self2.transaction = inp.transaction ∨
+                  self2.transaction = cp.module.parent ∨
+                  self2.transaction = cp.publication.parent := by
+                rcases h2 with h2 | h2
+                · rcases h1 with h1 | h1
+                  · exact Or.inl (h2.trans h1)
+                  · exact Or.inr (Or.inl (h2.trans h1))
+                · exact Or.inr (Or.inr h2)
+              cases r4 with
+              | Ok _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hfin
+              | Err _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hfin
+            | Ok encoded =>
+              obtain ⟨sec, rows, addrs⟩ := encoded
+              obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+              obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+              obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+              obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+              obtain ⟨⟨r4, self2⟩, hc2, h⟩ := tx_bind_eq_ok h
+              have h2 := commit_artifact_checkpoint_tx F hc2
+              have hfin : self2.transaction = inp.transaction ∨
+                  self2.transaction = cp.module.parent ∨
+                  self2.transaction = cp.publication.parent := by
+                rcases h2 with h2 | h2
+                · rcases h1 with h1 | h1
+                  · exact Or.inl (h2.trans h1)
+                  · exact Or.inr (Or.inl (h2.trans h1))
+                · exact Or.inr (Or.inr h2)
+              cases r4 with
+              | Ok _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hfin
+              | Err _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hfin
+
+private theorem checkpointWithDraw_tx {draw : Option U64} {inp inp' : parse.Input} {ret}
+    (h : checkpointWithDraw draw inp = Result.ok (ret, inp')) :
+    (∀ cp, ret = .Ok cp →
+      ∃ o, draw = some o ∧ cp.owner = o ∧ cp.parent = inp.transaction ∧ inp'.transaction = some o) ∧
+    (∀ e, ret = .Err e → inp'.transaction = inp.transaction) := by
+  unfold checkpointWithDraw at h
+  obtain ⟨⟨r, self1⟩, hfl, h⟩ := tx_bind_eq_ok h
+  have h1 := F.flush inp _ hfl
+  cases r with
+  | Err _ =>
+    cases Result.ok_injective h
+    exact ⟨fun _ hc => (nomatch hc), fun _ _ => h1⟩
+  | Ok _ =>
+    have ⟨hok, herr⟩ := checkpoint_after_flush_tx h
+    refine ⟨fun cp hc => ?_, fun e hc => (herr e hc).trans h1⟩
+    obtain ⟨o, ho, hown, hpar, htx⟩ := hok cp hc
+    exact ⟨o, ho, hown, hpar.trans h1, htx⟩
+
+private theorem openModuleArtifactDraw_tx {draw₁ draw₂ : Option U64} {inp inp' : parse.Input}
+    {m : parse.artifact.Module} {imps : parse.artifact.ResolvedImports} {ret}
+    (h : openModuleArtifactDraw draw₁ draw₂ inp m imps = Result.ok (ret, inp')) :
+    (∀ rawCp, ret = .Ok rawCp →
+      ∃ o₁ o₂, draw₁ = some o₁ ∧ draw₂ = some o₂ ∧
+        rawCp.publication.owner = o₁ ∧ rawCp.publication.parent = inp.transaction ∧
+        rawCp.module.owner = o₂ ∧ rawCp.module.parent = some o₁ ∧
+        inp'.transaction = some o₂) ∧
+    (∀ e, ret = .Err e →
+      inp'.transaction = inp.transaction ∨
+      (∃ o₁, draw₁ = some o₁ ∧ inp'.transaction = some o₁) ∨
+      (∃ o₂, draw₂ = some o₂ ∧ inp'.transaction = some o₂)) := by
+  unfold openModuleArtifactDraw at h
+  obtain ⟨r, _, h⟩ := tx_bind_eq_ok h
+  cases r with
+  | Err _ =>
+    cases Result.ok_injective h
+    exact ⟨fun _ hc => (nomatch hc), fun _ _ => Or.inl rfl⟩
+  | Ok _ =>
+    obtain ⟨b, _, h⟩ := tx_bind_eq_ok h
+    cases b with
+    | true =>
+      simp only [↓reduceIte] at h
+      obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+      cases Result.ok_injective h
+      exact ⟨fun _ hc => (nomatch hc), fun _ _ => Or.inl rfl⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+      obtain ⟨b1, _, h⟩ := tx_bind_eq_ok h
+      cases b1 with
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+        cases Result.ok_injective h
+        exact ⟨fun _ hc => (nomatch hc), fun _ _ => Or.inl rfl⟩
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨b2, _, h⟩ := tx_bind_eq_ok h
+        cases b2 with
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+          cases Result.ok_injective h
+          exact ⟨fun _ hc => (nomatch hc), fun _ _ => Or.inl rfl⟩
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          obtain ⟨⟨r1, self1⟩, hc1, h⟩ := tx_bind_eq_ok h
+          have ⟨hc1_ok, hc1_err⟩ := checkpointWithDraw_tx F hc1
+          cases r1 with
+          | Err e =>
+            cases Result.ok_injective h
+            exact ⟨fun _ hc => (nomatch hc), fun _ _ => Or.inl (hc1_err e rfl)⟩
+          | Ok val =>
+            obtain ⟨o₁, ho₁, hval_own, hval_par, hs1_tx⟩ := hc1_ok val rfl
+            obtain ⟨⟨r2, self2⟩, hc2, h⟩ := tx_bind_eq_ok h
+            have ⟨hc2_ok, hc2_err⟩ := checkpointWithDraw_tx F hc2
+            cases r2 with
+            | Err e =>
+              have hs2_tx : self2.transaction = some o₁ := (hc2_err e rfl).trans hs1_tx
+              obtain ⟨⟨r3, self3⟩, hrb, h⟩ := tx_bind_eq_ok h
+              have hrb_tx := rollback_tx hrb
+              have hs3_tx : self3.transaction = inp.transaction ∨
+                  (∃ o₁, draw₁ = some o₁ ∧ self3.transaction = some o₁) ∨
+                  (∃ o₂, draw₂ = some o₂ ∧ self3.transaction = some o₂) := by
+                rcases hrb_tx with hrb_tx | hrb_tx
+                · exact Or.inr (Or.inl ⟨o₁, ho₁, hrb_tx.trans hs2_tx⟩)
+                · exact Or.inl (hrb_tx.trans hval_par)
+              cases r3 with
+              | Ok _ =>
+                cases Result.ok_injective h
+                exact ⟨fun _ hc => (nomatch hc), fun _ _ => hs3_tx⟩
+              | Err _ =>
+                cases Result.ok_injective h
+                exact ⟨fun _ hc => (nomatch hc), fun _ _ => hs3_tx⟩
+            | Ok checkpoint =>
+              obtain ⟨o₂, ho₂, hcp_own, hcp_par, hs2_tx⟩ := hc2_ok checkpoint rfl
+              have hcp_par' : checkpoint.parent = some o₁ := hcp_par.trans hs1_tx
+              obtain ⟨⟨r3, self3⟩, hev, h⟩ := tx_bind_eq_ok h
+              have hs3_tx : self3.transaction = some o₂ := (F.enter_module_view _ _ _ _ _ _ hev).trans hs2_tx
+              cases r3 with
+              | Ok _ =>
+                cases Result.ok_injective h
+                refine ⟨fun rawCp hc => ?_, fun _ hc => (nomatch hc)⟩
+                cases hc
+                exact ⟨o₁, o₂, ho₁, ho₂, hval_own, hval_par, hcp_own, hcp_par', hs3_tx⟩
+              | Err _ =>
+                obtain ⟨⟨r4, self4⟩, hrb, h⟩ := tx_bind_eq_ok h
+                have hrb_tx := rollback_module_artifact_tx hrb
+                have hs4_tx : self4.transaction = inp.transaction ∨
+                    (∃ o₁, draw₁ = some o₁ ∧ self4.transaction = some o₁) ∨
+                    (∃ o₂, draw₂ = some o₂ ∧ self4.transaction = some o₂) := by
+                  rcases hrb_tx with hrb_tx | hrb_tx | hrb_tx
+                  · exact Or.inr (Or.inr ⟨o₂, ho₂, hrb_tx.trans hs3_tx⟩)
+                  · exact Or.inr (Or.inl ⟨o₁, ho₁, hrb_tx.trans hcp_par'⟩)
+                  · exact Or.inl (hrb_tx.trans hval_par)
+                cases r4 with
+                | Ok _ =>
+                  cases Result.ok_injective h
+                  exact ⟨fun _ hc => (nomatch hc), fun _ _ => hs4_tx⟩
+                | Err _ =>
+                  cases Result.ok_injective h
+                  exact ⟨fun _ hc => (nomatch hc), fun _ _ => hs4_tx⟩
+
+private theorem beginModuleArtifactDraw_tx {draw₁ draw₂ : Option U64} {inp inp' : parse.Input}
+    {m : parse.artifact.Module} {ret}
+    (h : beginModuleArtifactDraw draw₁ draw₂ inp m = Result.ok (ret, inp')) :
+    (∀ rawCp, ret = .Ok rawCp →
+      ∃ o₁ o₂, draw₁ = some o₁ ∧ draw₂ = some o₂ ∧
+        rawCp.publication.owner = o₁ ∧ rawCp.publication.parent = inp.transaction ∧
+        rawCp.module.owner = o₂ ∧ rawCp.module.parent = some o₁ ∧
+        inp'.transaction = some o₂) ∧
+    (∀ e, ret = .Err e →
+      inp'.transaction = inp.transaction ∨
+      (∃ o₁, draw₁ = some o₁ ∧ inp'.transaction = some o₁) ∨
+      (∃ o₂, draw₂ = some o₂ ∧ inp'.transaction = some o₂)) := by
+  unfold beginModuleArtifactDraw at h
+  obtain ⟨r, _, h⟩ := tx_bind_eq_ok h
+  cases r with
+  | Err _ =>
+    cases Result.ok_injective h
+    exact ⟨fun _ hc => (nomatch hc), fun _ _ => Or.inl rfl⟩
+  | Ok _ =>
+    obtain ⟨r1, _, h⟩ := tx_bind_eq_ok h
+    cases r1 with
+    | Err _ =>
+      cases Result.ok_injective h
+      exact ⟨fun _ hc => (nomatch hc), fun _ _ => Or.inl rfl⟩
+    | Ok val => exact openModuleArtifactDraw_tx F h
+
+private theorem importModuleArtifactDraw_tx {draw₁ draw₂ : Option U64} {inp inp' : parse.Input}
+    {m : parse.artifact.Module} {bytes : Slice Std.U8} {hash : Array Std.U8 32#usize} {ret}
+    (h : importModuleArtifactDraw draw₁ draw₂ inp m bytes hash = Result.ok (ret, inp')) :
+    inp'.transaction = inp.transaction ∨
+    (∃ o₁, draw₁ = some o₁ ∧ inp'.transaction = some o₁) ∨
+    (∃ o₂, draw₂ = some o₂ ∧ inp'.transaction = some o₂) := by
+  unfold importModuleArtifactDraw importHashedArtifactDraw at h
+  obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+  obtain ⟨b, _, h⟩ := tx_bind_eq_ok h
+  cases b with
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact Or.inl rfl
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨r, _, h⟩ := tx_bind_eq_ok h
+    cases r with
+    | Err _ =>
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact Or.inl rfl
+    | Ok val =>
+      obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+      obtain ⟨⟨r1, reader1⟩, _, h⟩ := tx_bind_eq_ok h
+      cases r1 with
+      | Err _ =>
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact Or.inl rfl
+      | Ok val1 =>
+        obtain ⟨⟨r2, self1⟩, hop, h⟩ := tx_bind_eq_ok h
+        have ⟨hop_ok, hop_err⟩ := openModuleArtifactDraw_tx F hop
+        cases r2 with
+        | Err e =>
+          obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact hop_err e rfl
+        | Ok val2 =>
+          obtain ⟨o₁, o₂, ho₁, ho₂, _, hpub_par, _, hmod_par, hs1_tx⟩ := hop_ok val2 rfl
+          obtain ⟨⟨result, self2⟩, hrep, h⟩ := tx_bind_eq_ok h
+          have hs2_tx : self2.transaction = some o₂ := (F.replay _ _ _ _ _ hrep).trans hs1_tx
+          cases result with
+          | Err _ =>
+            obtain ⟨⟨r3, self3⟩, hrb, h⟩ := tx_bind_eq_ok h
+            have hrb_tx := rollback_module_artifact_tx hrb
+            have hs3_tx : self3.transaction = inp.transaction ∨
+                (∃ o₁, draw₁ = some o₁ ∧ self3.transaction = some o₁) ∨
+                (∃ o₂, draw₂ = some o₂ ∧ self3.transaction = some o₂) := by
+              rcases hrb_tx with hrb_tx | hrb_tx | hrb_tx
+              · exact Or.inr (Or.inr ⟨o₂, ho₂, hrb_tx.trans hs2_tx⟩)
+              · exact Or.inr (Or.inl ⟨o₁, ho₁, hrb_tx.trans hmod_par⟩)
+              · exact Or.inl (hrb_tx.trans hpub_par)
+            cases r3 with
+            | Ok _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hs3_tx
+            | Err _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hs3_tx
+          | Ok result1 =>
+            obtain ⟨rows, addresses⟩ := result1
+            obtain ⟨⟨r3, self3⟩, hc1, h⟩ := tx_bind_eq_ok h
+            have hs3_tx : self3.transaction = some o₂ ∨ self3.transaction = some o₁ := by
+              rcases commit_artifact_checkpoint_tx F hc1 with h1 | h1
+              · exact Or.inl (h1.trans hs2_tx)
+              · exact Or.inr (h1.trans hmod_par)
+            cases r3 with
+            | Err _ =>
+              obtain ⟨⟨r4, self4⟩, hrb, h⟩ := tx_bind_eq_ok h
+              have hs4_tx : self4.transaction = inp.transaction ∨
+                  (∃ o₁, draw₁ = some o₁ ∧ self4.transaction = some o₁) ∨
+                  (∃ o₂, draw₂ = some o₂ ∧ self4.transaction = some o₂) := by
+                rcases rollback_tx hrb with hrb | hrb
+                · rcases hs3_tx with h3 | h3
+                  · exact Or.inr (Or.inr ⟨o₂, ho₂, hrb.trans h3⟩)
+                  · exact Or.inr (Or.inl ⟨o₁, ho₁, hrb.trans h3⟩)
+                · exact Or.inl (hrb.trans hpub_par)
+              cases r4 with
+              | Ok _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hs4_tx
+              | Err _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hs4_tx
+            | Ok _ =>
+              obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+              obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+              obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+              obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+              obtain ⟨⟨r4, self4⟩, hc2, h⟩ := tx_bind_eq_ok h
+              have hs4_tx : self4.transaction = inp.transaction ∨
+                  (∃ o₁, draw₁ = some o₁ ∧ self4.transaction = some o₁) ∨
+                  (∃ o₂, draw₂ = some o₂ ∧ self4.transaction = some o₂) := by
+                rcases commit_artifact_checkpoint_tx F hc2 with h2 | h2
+                · rcases hs3_tx with h3 | h3
+                  · exact Or.inr (Or.inr ⟨o₂, ho₂, h2.trans h3⟩)
+                  · exact Or.inr (Or.inl ⟨o₁, ho₁, h2.trans h3⟩)
+                · exact Or.inl (h2.trans hpub_par)
+              cases r4 with
+              | Ok _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hs4_tx
+              | Err _ => obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact hs4_tx
+
+end WithFrames
+
+/-! ### Part C: `DrawOwner` helpers & Strengthened 8-conjunct `HeldOwnersInv` -/
+
+private theorem drawOwner_mono {c c' : U64} {ans : Option U64}
+    (h : DrawOwner c ans c') : c.val ≤ c'.val := by
+  unfold DrawOwner at h
+  split at h
+  · obtain ⟨_, rfl⟩ := h; exact le_refl _
+  · rename_i hne
+    obtain ⟨_, rfl⟩ := h
+    have hmax : U64.max = 2 ^ 64 - 1 := by scalar_tac
+    have hlt : c.val < U64.max := Nat.lt_of_le_of_ne (by scalar_tac) hne
+    have hval : (⟨BitVec.ofNat 64 (c.val + 1)⟩ : U64).val = c.val + 1 := by
+      change (BitVec.ofNat 64 (c.val + 1)).toNat = c.val + 1
+      rw [BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (by omega)
+    omega
+
+private theorem drawOwner_some {c c' o : U64}
+    (h : DrawOwner c (some o) c') : c.val < o.val ∧ c' = o := by
+  unfold DrawOwner at h
+  split at h
+  · obtain ⟨hnone, _⟩ := h; cases hnone
+  · rename_i hne
+    obtain ⟨hsome, rfl⟩ := h
+    cases hsome
+    have hmax : U64.max = 2 ^ 64 - 1 := by scalar_tac
+    have hlt : c.val < U64.max := Nat.lt_of_le_of_ne (by scalar_tac) hne
+    have hval : (⟨BitVec.ofNat 64 (c.val + 1)⟩ : U64).val = c.val + 1 := by
+      change (BitVec.ofNat 64 (c.val + 1)).toNat = c.val + 1
+      rw [BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (by omega)
+    exact ⟨by omega, rfl⟩
+
+/-- Strengthened 8-conjunct invariant on `HostStateM6` (adding parent bounds for session and module
+checkpoints so commit/rollback steps preserve conjunct 6). -/
+private def HeldOwnersInv (st : HostStateM6) : Prop :=
+  (∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ → c₁.owner = c₂.owner → t₁ = t₂) ∧
+  (∀ m₁ m₂ c₁ c₂, st.modTokens m₁ = some c₁ → st.modTokens m₂ = some c₂ →
+     (c₁.publication.owner = c₂.publication.owner ∨ c₁.module.owner = c₂.module.owner ∨
+      c₁.publication.owner = c₂.module.owner) → m₁ = m₂) ∧
+  (∀ m c, st.modTokens m = some c → c.publication.owner ≠ c.module.owner) ∧
+  (∀ t c m mc, st.tokens t = some c → st.modTokens m = some mc →
+     c.owner ≠ mc.publication.owner ∧ c.owner ≠ mc.module.owner) ∧
+  (∀ o, heldOwners st o → o.val ≤ st.nextOwner.val) ∧
+  (∀ iid inp o, st.inputs iid = some inp → inp.transaction = some o → o.val ≤ st.nextOwner.val) ∧
+  (∀ t c o, st.tokens t = some c → c.parent = some o → o.val ≤ st.nextOwner.val) ∧
+  (∀ m mc o, st.modTokens m = some mc → (mc.publication.parent = some o ∨ mc.module.parent = some o) →
+     o.val ≤ st.nextOwner.val)
+
+private theorem HeldOwnersInv.empty : HeldOwnersInv HostStateM6.empty := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro _ _ _ _ h; cases h
+  · intro _ _ _ _ h; cases h
+  · intro _ _ h; cases h
+  · intro _ _ _ _ h; cases h
+  · rintro o (⟨_, _, h, _⟩ | ⟨_, _, h, _⟩) <;> cases h
+  · intro _ _ _ h; cases h
+  · intro _ _ _ h; cases h
+  · intro _ _ _ h; cases h
+
+private theorem HeldOwnersInv.hostObs {st : HostStateM6} (h : HeldOwnersInv st) (obs : HostObsM6) :
+    HeldOwnersInv (obs.apply st) := by
+  have htok : ∀ t c, (obs.apply st).tokens t = some c → st.tokens t = some c := by
+    intro t c ht; unfold HostObsM6.apply at ht; dsimp only at ht
+    split at ht
+    · cases ht
+    · exact ht
+  have hmod : ∀ m mc, (obs.apply st).modTokens m = some mc → st.modTokens m = some mc := by
+    intro m mc hm; unfold HostObsM6.apply at hm; dsimp only at hm
+    split at hm
+    · cases hm
+    · exact hm
+  have hinp : ∀ i inp, (obs.apply st).inputs i = some inp → st.inputs i = some inp := by
+    intro i inp hi; unfold HostObsM6.apply at hi; dsimp only at hi
+    split at hi
+    · cases hi
+    · exact hi
+  have hheld : ∀ o, heldOwners (obs.apply st) o → heldOwners st o := by
+    rintro o (⟨t, c, ht, rfl⟩ | ⟨m, mc, hm, ho⟩)
+    · exact Or.inl ⟨t, c, htok t c ht, rfl⟩
+    · exact Or.inr ⟨m, mc, hmod m mc hm, ho⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro t₁ t₂ c₁ c₂ h₁ h₂ ho; exact h.1 t₁ t₂ c₁ c₂ (htok _ _ h₁) (htok _ _ h₂) ho
+  · intro m₁ m₂ c₁ c₂ h₁ h₂ ho; exact h.2.1 m₁ m₂ c₁ c₂ (hmod _ _ h₁) (hmod _ _ h₂) ho
+  · intro m c hm; exact h.2.2.1 m c (hmod _ _ hm)
+  · intro t c m mc ht hm; exact h.2.2.2.1 t c m mc (htok _ _ ht) (hmod _ _ hm)
+  · intro o ho; exact h.2.2.2.2.1 o (hheld o ho)
+  · intro i inp o hi htx; exact h.2.2.2.2.2.1 i inp o (hinp _ _ hi) htx
+  · intro t c o ht hp; exact h.2.2.2.2.2.2.1 t c o (htok _ _ ht) hp
+  · intro m mc o hm hp; exact h.2.2.2.2.2.2.2 m mc o (hmod _ _ hm) hp
+
+private theorem HeldOwnersInv.bumpNextOwner {st : HostStateM6} {n' : U64}
+    (h : HeldOwnersInv st) (hle : st.nextOwner.val ≤ n'.val) :
+    HeldOwnersInv { st with nextOwner := n' } :=
+  ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1,
+   fun o ho => (h.2.2.2.2.1 o ho).trans hle,
+   fun i inp o hi htx => (h.2.2.2.2.2.1 i inp o hi htx).trans hle,
+   fun t c o ht hp => (h.2.2.2.2.2.2.1 t c o ht hp).trans hle,
+   fun m mc o hm hp => (h.2.2.2.2.2.2.2 m mc o hm hp).trans hle⟩
+
+private theorem HeldOwnersInv.updateInput {st : HostStateM6} (h : HeldOwnersInv st)
+    (iid : InputId) (inp' : parse.Input)
+    (htx : ∀ o, inp'.transaction = some o → o.val ≤ st.nextOwner.val) :
+    HeldOwnersInv (st.updateInput iid inp') := by
+  refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, ?_, h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2⟩
+  intro i inp o hi htr
+  simp only [HostStateM6.updateInput, setFnM6] at hi
+  split at hi
+  · cases hi; exact htx o htr
+  · exact h.2.2.2.2.2.1 i inp o hi htr
+
+private theorem HeldOwnersInv.allocInput {st : HostStateM6} (h : HeldOwnersInv st)
+    (inp' : parse.Input) (hnone : inp'.transaction = none) :
+    HeldOwnersInv (st.allocInput inp') := by
+  refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, ?_, h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2⟩
+  intro i inp o hi htr
+  simp only [HostStateM6.allocInput, setFnM6] at hi
+  split at hi
+  · cases hi; rw [hnone] at htr; cases htr
+  · exact h.2.2.2.2.2.1 i inp o hi htr
+
+private theorem HeldOwnersInv.dropInput {st : HostStateM6} (h : HeldOwnersInv st)
+    (iid : InputId) : HeldOwnersInv (st.dropInput iid) := by
+  refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, ?_, h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2⟩
+  intro i inp o hi htr
+  simp only [HostStateM6.dropInput, setFnM6] at hi
+  split at hi
+  · cases hi
+  · exact h.2.2.2.2.2.1 i inp o hi htr
+
+private theorem HeldOwnersInv.allocFrozen {st : HostStateM6} (h : HeldOwnersInv st)
+    (fr : alloc.sync.Arc snapshot.thaw.Frozen) : HeldOwnersInv (st.allocFrozen fr) := h
+
+private theorem HeldOwnersInv.dropToken {st : HostStateM6} (h : HeldOwnersInv st)
+    (tid : TokenId) : HeldOwnersInv (st.dropToken tid) := by
+  have htok : ∀ t c, (st.dropToken tid).tokens t = some c → st.tokens t = some c := by
+    intro t c ht; simp only [HostStateM6.dropToken, setFnM6] at ht
+    split at ht
+    · cases ht
+    · exact ht
+  refine ⟨fun t₁ t₂ c₁ c₂ h₁ h₂ ho => h.1 t₁ t₂ c₁ c₂ (htok _ _ h₁) (htok _ _ h₂) ho,
+    h.2.1, h.2.2.1,
+    fun t c m mc ht hm => h.2.2.2.1 t c m mc (htok _ _ ht) hm,
+    fun o ho => ?_, h.2.2.2.2.2.1,
+    fun t c o ht hp => h.2.2.2.2.2.2.1 t c o (htok _ _ ht) hp,
+    h.2.2.2.2.2.2.2⟩
+  rcases ho with ⟨t, c, ht, rfl⟩ | ⟨m, mc, hm, ho⟩
+  · exact h.2.2.2.2.1 _ (Or.inl ⟨t, c, htok _ _ ht, rfl⟩)
+  · exact h.2.2.2.2.1 _ (Or.inr ⟨m, mc, hm, ho⟩)
+
+private theorem HeldOwnersInv.dropModToken {st : HostStateM6} (h : HeldOwnersInv st)
+    (mid : ModuleTokenId) : HeldOwnersInv (st.dropModToken mid) := by
+  have hmod : ∀ m mc, (st.dropModToken mid).modTokens m = some mc → st.modTokens m = some mc := by
+    intro m mc hm; simp only [HostStateM6.dropModToken, setFnM6] at hm
+    split at hm
+    · cases hm
+    · exact hm
+  refine ⟨h.1,
+    fun m₁ m₂ c₁ c₂ h₁ h₂ ho => h.2.1 m₁ m₂ c₁ c₂ (hmod _ _ h₁) (hmod _ _ h₂) ho,
+    fun m c hm => h.2.2.1 m c (hmod _ _ hm),
+    fun t c m mc ht hm => h.2.2.2.1 t c m mc ht (hmod _ _ hm),
+    fun o ho => ?_, h.2.2.2.2.2.1, h.2.2.2.2.2.2.1,
+    fun m mc o hm hp => h.2.2.2.2.2.2.2 m mc o (hmod _ _ hm) hp⟩
+  rcases ho with ⟨t, c, ht, rfl⟩ | ⟨m, mc, hm, ho⟩
+  · exact h.2.2.2.2.1 _ (Or.inl ⟨t, c, ht, rfl⟩)
+  · exact h.2.2.2.2.1 _ (Or.inr ⟨m, mc, hmod _ _ hm, ho⟩)
+
+private theorem HeldOwnersInv.allocTokenFresh {st : HostStateM6} (h : HeldOwnersInv st)
+    (cp : parse.transaction.Checkpoint) (n' : U64)
+    (hlt : st.nextOwner.val < cp.owner.val)
+    (hle : cp.owner.val ≤ n'.val)
+    (hpar : ∀ o, cp.parent = some o → o.val ≤ n'.val) :
+    HeldOwnersInv { st.allocToken cp with nextOwner := n' } := by
+  have hn : st.nextOwner.val ≤ n'.val := by omega
+  refine ⟨?_, h.2.1, h.2.2.1, ?_, ?_, ?_, ?_, ?_⟩
+  · intro t₁ t₂ c₁ c₂ h₁ h₂ ho
+    simp only [HostStateM6.allocToken, setFnM6] at h₁ h₂
+    by_cases e₁ : t₁ = (st.nextTokenEvent, 0) <;> by_cases e₂ : t₂ = (st.nextTokenEvent, 0)
+    · exact e₁.trans e₂.symm
+    · simp only [e₁, e₂, ↓reduceIte, Option.some.injEq] at h₁ h₂
+      subst h₁
+      have hle2 := h.2.2.2.2.1 c₂.owner (Or.inl ⟨t₂, c₂, h₂, rfl⟩)
+      rw [← ho] at hle2; omega
+    · simp only [e₁, e₂, ↓reduceIte, Option.some.injEq] at h₁ h₂
+      subst h₂
+      have hle1 := h.2.2.2.2.1 c₁.owner (Or.inl ⟨t₁, c₁, h₁, rfl⟩)
+      rw [ho] at hle1; omega
+    · simp only [e₁, e₂, ↓reduceIte] at h₁ h₂
+      exact h.1 t₁ t₂ c₁ c₂ h₁ h₂ ho
+  · intro t c m mc ht hm
+    simp only [HostStateM6.allocToken, setFnM6] at ht
+    split at ht
+    · cases ht
+      have hp := h.2.2.2.2.1 mc.publication.owner (Or.inr ⟨m, mc, hm, Or.inl rfl⟩)
+      have hmd := h.2.2.2.2.1 mc.module.owner (Or.inr ⟨m, mc, hm, Or.inr rfl⟩)
+      exact ⟨fun he => by rw [he] at hlt; omega, fun he => by rw [he] at hlt; omega⟩
+    · exact h.2.2.2.1 t c m mc ht hm
+  · rintro o (⟨t, c, ht, rfl⟩ | ⟨m, mc, hm, ho⟩)
+    · simp only [HostStateM6.allocToken, setFnM6] at ht
+      split at ht
+      · cases ht; exact hle
+      · exact (h.2.2.2.2.1 c.owner (Or.inl ⟨t, c, ht, rfl⟩)).trans hn
+    · exact (h.2.2.2.2.1 o (Or.inr ⟨m, mc, hm, ho⟩)).trans hn
+  · intro i inp o hi htr; exact (h.2.2.2.2.2.1 i inp o hi htr).trans hn
+  · intro t c o ht hp
+    simp only [HostStateM6.allocToken, setFnM6] at ht
+    split at ht
+    · cases ht; exact hpar o hp
+    · exact (h.2.2.2.2.2.2.1 t c o ht hp).trans hn
+  · intro m mc o hm hp; exact (h.2.2.2.2.2.2.2 m mc o hm hp).trans hn
+
+private theorem HeldOwnersInv.allocModTokenFresh {st : HostStateM6} (h : HeldOwnersInv st)
+    (mc : parse.artifact.ModuleCheckpoint) (n' : U64)
+    (hlt1 : st.nextOwner.val < mc.publication.owner.val)
+    (hlt2 : mc.publication.owner.val < mc.module.owner.val)
+    (hle : mc.module.owner.val ≤ n'.val)
+    (hpar1 : ∀ o, mc.publication.parent = some o → o.val ≤ n'.val)
+    (hpar2 : ∀ o, mc.module.parent = some o → o.val ≤ n'.val) :
+    HeldOwnersInv { st.allocModToken mc with nextOwner := n' } := by
+  have hn : st.nextOwner.val ≤ n'.val := by omega
+  refine ⟨h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro m₁ m₂ c₁ c₂ h₁ h₂ ho
+    simp only [HostStateM6.allocModToken, setFnM6] at h₁ h₂
+    by_cases e₁ : m₁ = st.nextModToken <;> by_cases e₂ : m₂ = st.nextModToken
+    · exact e₁.trans e₂.symm
+    · simp only [e₁, e₂, ↓reduceIte, Option.some.injEq] at h₁ h₂
+      subst h₁
+      have hp2 := h.2.2.2.2.1 c₂.publication.owner (Or.inr ⟨m₂, c₂, h₂, Or.inl rfl⟩)
+      have hm2 := h.2.2.2.2.1 c₂.module.owner (Or.inr ⟨m₂, c₂, h₂, Or.inr rfl⟩)
+      rcases ho with he | he | he
+      · rw [← he] at hp2; omega
+      · rw [← he] at hm2; omega
+      · rw [← he] at hm2; omega
+    · simp only [e₁, e₂, ↓reduceIte, Option.some.injEq] at h₁ h₂
+      subst h₂
+      have hp1 := h.2.2.2.2.1 c₁.publication.owner (Or.inr ⟨m₁, c₁, h₁, Or.inl rfl⟩)
+      have hm1 := h.2.2.2.2.1 c₁.module.owner (Or.inr ⟨m₁, c₁, h₁, Or.inr rfl⟩)
+      rcases ho with he | he | he
+      · rw [he] at hp1; omega
+      · rw [he] at hm1; omega
+      · rw [he] at hp1; omega
+    · simp only [e₁, e₂, ↓reduceIte] at h₁ h₂
+      exact h.2.1 m₁ m₂ c₁ c₂ h₁ h₂ ho
+  · intro m c hm
+    simp only [HostStateM6.allocModToken, setFnM6] at hm
+    split at hm
+    · cases hm; intro he; rw [he] at hlt2; omega
+    · exact h.2.2.1 m c hm
+  · intro t c m mc' ht hm
+    simp only [HostStateM6.allocModToken, setFnM6] at hm
+    split at hm
+    · cases hm
+      have hct := h.2.2.2.2.1 c.owner (Or.inl ⟨t, c, ht, rfl⟩)
+      exact ⟨fun he => by rw [he] at hct; omega, fun he => by rw [he] at hct; omega⟩
+    · exact h.2.2.2.1 t c m mc' ht hm
+  · rintro o (⟨t, c, ht, rfl⟩ | ⟨m, mc', hm, ho⟩)
+    · exact (h.2.2.2.2.1 c.owner (Or.inl ⟨t, c, ht, rfl⟩)).trans hn
+    · simp only [HostStateM6.allocModToken, setFnM6] at hm
+      split at hm
+      · cases hm
+        dsimp only
+        rcases ho with rfl | rfl <;> omega
+      · exact (h.2.2.2.2.1 o (Or.inr ⟨m, mc', hm, ho⟩)).trans hn
+  · intro i inp o hi htr; exact (h.2.2.2.2.2.1 i inp o hi htr).trans hn
+  · intro t c o ht hp; exact (h.2.2.2.2.2.2.1 t c o ht hp).trans hn
+  · intro m mc' o hm hp
+    simp only [HostStateM6.allocModToken, setFnM6] at hm
+    split at hm
+    · cases hm
+      rcases hp with hp | hp
+      · exact hpar1 o hp
+      · exact hpar2 o hp
+    · exact (h.2.2.2.2.2.2.2 m mc' o hm hp).trans hn
+
+private theorem endStateM6_snoc (p : List CallEventM6) (ev : CallEventM6) :
+    endStateM6 (p ++ [ev]) = ev.post := by
+  simp [endStateM6]
+
+section StepAndMain
+variable (F : NonCpTxFrames)
+include F
+
+private theorem held_owners_inv_step
+    {st : HostStateM6} {ev : CallEventM6}
+    (hst : HeldOwnersInv st) (hstep : StepGraphM6 st ev) :
+    HeldOwnersInv ev.post := by
+  obtain ⟨hpreEq, hbody⟩ := hstep
+  have hpre : HeldOwnersInv ev.pre := hpreEq ▸ hst.hostObs ev.hostObs
+  have hload : ∀ (isRoot : Bool) backing secs tc threads inp',
+      LoadBootstrapStep isRoot backing secs tc threads (.Ok inp') → inp'.transaction = none := by
+    intro isRoot backing secs tc threads inp' ⟨hsecs, hcall⟩
+    have hbase : ∀ r, snapshot.load_bootstrap_mapped backing (abiSections secs hsecs) (abiDigest tc) threads = Result.ok (.Ok r) →
+        r.transaction = none := by
+      intro r hl
+      unfold snapshot.load_bootstrap_mapped at hl
+      obtain ⟨r0, _, hl⟩ := tx_bind_eq_ok hl
+      cases r0 with
+      | Err _ => cases Result.ok_injective hl
+      | Ok val =>
+        obtain ⟨_, _, hl⟩ := tx_bind_eq_ok hl
+        obtain ⟨r1, hfi, hl⟩ := tx_bind_eq_ok hl
+        cases r1 with
+        | Err _ => cases Result.ok_injective hl
+        | Ok val1 =>
+          have hv1 := from_image_tx F hfi
+          obtain ⟨_, _, hl⟩ := tx_bind_eq_ok hl
+          obtain ⟨⟨r2, val2⟩, hdec, hl⟩ := tx_bind_eq_ok hl
+          have hv2 : val2.transaction = none := (F.decode_bootstrap _ _ _ _ _ hdec).trans hv1
+          cases r2 with
+          | Err _ =>
+            obtain ⟨_, _, hl⟩ := tx_bind_eq_ok hl
+            obtain ⟨_, _, hl⟩ := tx_bind_eq_ok hl
+            obtain ⟨_, _, hl⟩ := tx_bind_eq_ok hl
+            cases Result.ok_injective hl
+          | Ok _ =>
+            obtain ⟨r3, _, hl⟩ := tx_bind_eq_ok hl
+            cases r3 with
+            | Err _ =>
+              obtain ⟨_, _, hl⟩ := tx_bind_eq_ok hl
+              obtain ⟨_, _, hl⟩ := tx_bind_eq_ok hl
+              obtain ⟨_, _, hl⟩ := tx_bind_eq_ok hl
+              cases Result.ok_injective hl
+            | Ok _ =>
+              cases Result.ok_injective hl
+              exact hv2
+    cases isRoot with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hcall
+      exact hbase inp' hcall
+    | true =>
+      simp only [↓reduceIte] at hcall
+      unfold snapshot.load_bootstrap_mapped_root at hcall
+      obtain ⟨r0, hl, hmap⟩ := tx_bind_eq_ok hcall
+      cases r0 with
+      | Err _ =>
+        simp only [core.result.Result.map] at hmap
+        cases Result.ok_injective hmap
+      | Ok val =>
+        simp only [core.result.Result.map,
+          parse.Input.into_root.Insts.CoreOpsFunctionFnOnceTupleInputInput.call_once] at hmap
+        obtain ⟨y, hy, hok⟩ := tx_bind_eq_ok hmap
+        cases Result.ok_injective hok
+        exact (F.into_root val inp' hy).trans (hbase val hl)
+  rcases ev with ⟨call, pre, ret, post, hostObs⟩
+  dsimp only at hpre hbody ⊢
+  cases call with
+  | session c =>
+    cases c with
+    | newInput threads =>
+      obtain ⟨inp', hnew, _, rfl⟩ := hbody
+      exact hpre.allocInput inp' (input_new_tx hnew)
+    | strName iid pfx s =>
+      obtain ⟨inp, inp', _, hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.str_name _ _ _ _ hc).symm.trans ho))
+    | numName iid pfx k =>
+      obtain ⟨inp, inp', hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.num_name _ _ _ _ hc).symm.trans ho))
+    | level iid u =>
+      obtain ⟨inp, inp', hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.level _ _ _ hc).symm.trans ho))
+    | node iid e =>
+      obtain ⟨inp, inp', hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.node _ _ _ hc).symm.trans ho))
+    | declare iid d =>
+      obtain ⟨inp, inp', hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.declare _ _ _ hc).symm.trans ho))
+    | flush iid =>
+      obtain ⟨inp, inp', hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.flush _ _ hc).symm.trans ho))
+    | whnfUnder iid ps e n =>
+      obtain ⟨inp, inp', _, hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.whnf_under _ _ _ _ _ hc).symm.trans ho))
+    | inferUnder iid ps e n =>
+      obtain ⟨inp, inp', _, hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.infer_under _ _ _ _ _ hc).symm.trans ho))
+    | defEqUnder iid ps a b n =>
+      obtain ⟨inp, inp', _, hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.is_def_eq_under _ _ _ _ _ _ hc).symm.trans ho))
+    | inspect iid op =>
+      obtain ⟨_, _, _, rfl⟩ := hbody; exact hpre
+    | viewOp iid op =>
+      obtain ⟨inp, inp', hi, hc, rfl⟩ := hbody
+      have htx : inp'.transaction = inp.transaction := by
+        cases op with
+        | declarationName n => exact F.declaration_name _ _ _ hc
+        | displayName n => exact F.display_name _ _ _ hc
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi (htx.symm.trans ho))
+    | releaseMem iid =>
+      obtain ⟨inp, inp', hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.release_checking_memory _ _ hc).symm.trans ho))
+    | takeRelease iid =>
+      obtain ⟨inp, inp', hi, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.take_large_checking_release _ _ hc).symm.trans ho))
+    | checkpoint iid =>
+      obtain ⟨inp, inp1, flushRet, hi, hfl, hrest⟩ := hbody
+      have htx1 : inp1.transaction = inp.transaction := F.flush inp _ hfl
+      cases flushRet with
+      | Err e =>
+        obtain ⟨_, rfl⟩ := hrest
+        exact hpre.updateInput iid inp1 (fun o ho =>
+          hpre.2.2.2.2.2.1 iid inp o hi (htx1.symm.trans ho))
+      | Ok u =>
+        obtain ⟨drawAns, nextOwner', inp', rawRet, hdraw, hcaf, hmatch⟩ := hrest
+        have ⟨hcaf_ok, hcaf_err⟩ := checkpoint_after_flush_tx hcaf
+        have hmono := drawOwner_mono hdraw
+        cases rawRet with
+        | Err e =>
+          obtain ⟨_, rfl⟩ := hmatch
+          have htx' : inp'.transaction = inp.transaction := (hcaf_err e rfl).trans htx1
+          exact (hpre.updateInput iid inp' (fun o ho =>
+            hpre.2.2.2.2.2.1 iid inp o hi (htx'.symm.trans ho))).bumpNextOwner hmono
+        | Ok cp =>
+          obtain ⟨_, rfl⟩ := hmatch
+          obtain ⟨o, ho, hown, hpar, htx'⟩ := hcaf_ok cp rfl
+          subst ho
+          obtain ⟨hlt, rfl⟩ := drawOwner_some hdraw
+          have hupd : HeldOwnersInv { pre.updateInput iid inp' with nextOwner := nextOwner' } := by
+            have hb := hpre.bumpNextOwner (le_of_lt hlt)
+            exact hb.updateInput iid inp' (fun o' ho' => by
+              rw [htx'] at ho'; cases ho'; exact le_refl _)
+          have hpre_alloc := hpre.allocTokenFresh cp nextOwner' (hown ▸ hlt) (hown ▸ le_refl _)
+            (fun p hp => by
+              have hp' : inp.transaction = some p := (hpar.trans htx1).symm.trans hp
+              exact (hpre.2.2.2.2.2.1 iid inp p hi hp').trans (le_of_lt hlt))
+          refine ⟨hpre_alloc.1, hpre_alloc.2.1, hpre_alloc.2.2.1, hpre_alloc.2.2.2.1,
+            hpre_alloc.2.2.2.2.1, hupd.2.2.2.2.2.1, hpre_alloc.2.2.2.2.2.2.1, hpre_alloc.2.2.2.2.2.2.2⟩
+    | commitCp iid tid =>
+      obtain ⟨inp, inp', cp, hi, ht, hc, rfl⟩ := hbody
+      exact hpre.updateInput iid inp' (fun o ho => by
+        rcases commit_checkpoint_tx F hc with he | he
+        · exact hpre.2.2.2.2.2.1 iid inp o hi (he.symm.trans ho)
+        · exact hpre.2.2.2.2.2.2.1 tid cp o ht (he.symm.trans ho))
+    | rollbackCp iid tid =>
+      obtain ⟨inp, inp', cp, hi, ht, hr, rfl⟩ := hbody
+      exact (hpre.updateInput iid inp' (fun o ho => by
+        rcases rollback_tx hr with he | he
+        · exact hpre.2.2.2.2.2.1 iid inp o hi (he.symm.trans ho)
+        · exact hpre.2.2.2.2.2.2.1 tid cp o ht (he.symm.trans ho))).dropToken tid
+  | newRoot threads =>
+    obtain ⟨inp', hnew, _, rfl⟩ := hbody
+    exact hpre.allocInput inp' (input_new_root_tx F hnew)
+  | nameNativeModule iid idx nm =>
+    obtain ⟨inp, inp', _, hi, hc, rfl⟩ := hbody
+    exact hpre.updateInput iid inp' (fun o ho =>
+      hpre.2.2.2.2.2.1 iid inp o hi ((F.name_native_module _ _ _ _ hc).symm.trans ho))
+  | enterRootView iid idx nm imports mask =>
+    obtain ⟨inp, inp', _, _, _, hi, hc, rfl⟩ := hbody
+    exact hpre.updateInput iid inp' (fun o ho =>
+      hpre.2.2.2.2.2.1 iid inp o hi ((F.enter_root_view _ _ _ _ _ _ hc).symm.trans ho))
+  | beginModuleArtifact iid arg =>
+    obtain ⟨inp, inp', rawArg, draw₁, draw₂, midOwner, nextOwner', rawRet, hi, _, hd₁, hd₂, hbm, hmatch⟩ := hbody
+    have ⟨hbm_ok, hbm_err⟩ := beginModuleArtifactDraw_tx F hbm
+    have hm1 := drawOwner_mono hd₁
+    have hm2 := drawOwner_mono hd₂
+    have hm12 : pre.nextOwner.val ≤ nextOwner'.val := hm1.trans hm2
+    cases rawRet with
+    | Err e =>
+      obtain ⟨_, rfl⟩ := hmatch
+      have hb := hpre.bumpNextOwner hm12
+      exact hb.updateInput iid inp' (fun o ho => by
+        rcases hbm_err e rfl with he | ⟨o₁, ho₁, he⟩ | ⟨o₂, ho₂, he⟩
+        · exact (hpre.2.2.2.2.2.1 iid inp o hi (he.symm.trans ho)).trans hm12
+        · subst ho₁; obtain ⟨_, rfl⟩ := drawOwner_some hd₁
+          rw [he] at ho; cases ho; exact hm2
+        · subst ho₂; obtain ⟨_, rfl⟩ := drawOwner_some hd₂
+          rw [he] at ho; cases ho; exact le_refl _)
+    | Ok rawCp =>
+      obtain ⟨_, rfl⟩ := hmatch
+      obtain ⟨o₁, o₂, ho₁, ho₂, hpub_own, hpub_par, hmod_own, hmod_par, htx'⟩ := hbm_ok rawCp rfl
+      subst ho₁; subst ho₂
+      obtain ⟨hlt1, rfl⟩ := drawOwner_some hd₁
+      obtain ⟨hlt2, rfl⟩ := drawOwner_some hd₂
+      have hupd : HeldOwnersInv { pre.updateInput iid inp' with nextOwner := nextOwner' } := by
+        have hb := hpre.bumpNextOwner (by omega)
+        exact hb.updateInput iid inp' (fun o' ho' => by
+          rw [htx'] at ho'; cases ho'; exact le_refl _)
+      have hpre_alloc := hpre.allocModTokenFresh rawCp nextOwner' (hpub_own ▸ hlt1) (hpub_own ▸ hmod_own ▸ hlt2)
+        (hmod_own ▸ le_refl _)
+        (fun p hp => (hpre.2.2.2.2.2.1 iid inp p hi (hpub_par.symm.trans hp)).trans (by omega))
+        (fun p hp => by rw [hmod_par] at hp; cases hp; omega)
+      refine ⟨hpre_alloc.1, hpre_alloc.2.1, hpre_alloc.2.2.1, hpre_alloc.2.2.2.1,
+        hpre_alloc.2.2.2.2.1, hupd.2.2.2.2.2.1, hpre_alloc.2.2.2.2.2.2.1, hpre_alloc.2.2.2.2.2.2.2⟩
+  | commitModuleArtifact iid cp arg prov =>
+    obtain ⟨inp, inp', rawCp, rawArg, rawRet, hi, hm, _, hc, rfl, _⟩ := hbody
+    exact (hpre.updateInput iid inp' (fun o ho => by
+      rcases commit_module_artifact_tx F hc with he | he | he
+      · exact hpre.2.2.2.2.2.1 iid inp o hi (he.symm.trans ho)
+      · exact hpre.2.2.2.2.2.2.2 cp rawCp o hm (Or.inr (he.symm.trans ho))
+      · exact hpre.2.2.2.2.2.2.2 cp rawCp o hm (Or.inl (he.symm.trans ho)))).dropModToken cp
+  | rollbackModuleArtifact iid cp =>
+    obtain ⟨inp, inp', rawCp, hi, hm, hr, rfl⟩ := hbody
+    exact (hpre.updateInput iid inp' (fun o ho => by
+      rcases rollback_module_artifact_tx hr with he | he | he
+      · exact hpre.2.2.2.2.2.1 iid inp o hi (he.symm.trans ho)
+      · exact hpre.2.2.2.2.2.2.2 cp rawCp o hm (Or.inr (he.symm.trans ho))
+      · exact hpre.2.2.2.2.2.2.2 cp rawCp o hm (Or.inl (he.symm.trans ho)))).dropModToken cp
+  | importModuleArtifact iid arg bytes hash =>
+    obtain ⟨inp, inp', rawArg, hb, draw₁, draw₂, midOwner, nextOwner', rawRet, hi, _, hd₁, hd₂, himp, rfl, _⟩ := hbody
+    have hm1 := drawOwner_mono hd₁
+    have hm2 := drawOwner_mono hd₂
+    have hm12 : pre.nextOwner.val ≤ nextOwner'.val := hm1.trans hm2
+    have hinv := hpre.bumpNextOwner hm12
+    exact hinv.updateInput iid inp' (fun o ho => by
+      rcases importModuleArtifactDraw_tx F himp with he | ⟨o₁, ho₁, he⟩ | ⟨o₂, ho₂, he⟩
+      · exact (hpre.2.2.2.2.2.1 iid inp o hi (he.symm.trans ho)).trans hm12
+      · subst ho₁; obtain ⟨_, rfl⟩ := drawOwner_some hd₁
+        rw [he] at ho; cases ho; exact hm2
+      · subst ho₂; obtain ⟨_, rfl⟩ := drawOwner_some hd₂
+        rw [he] at ho; cases ho; exact le_refl _)
+  | writeBootstrap iid path secs tc =>
+    obtain ⟨_, _, rfl, _⟩ := hbody; exact hpre
+  | loadBootstrapMapped bytes secs tc threads =>
+    obtain ⟨backing, rawRet, _, hstepB, hmatch⟩ := hbody
+    cases rawRet with
+    | Err _ => obtain ⟨_, rfl⟩ := hmatch; exact hpre
+    | Ok inp' =>
+      obtain ⟨_, rfl⟩ := hmatch
+      exact hpre.allocInput inp' (hload false backing secs tc threads inp' hstepB)
+  | loadBootstrapMappedRoot bytes secs tc threads =>
+    obtain ⟨backing, rawRet, _, hstepB, hmatch⟩ := hbody
+    cases rawRet with
+    | Err _ => obtain ⟨_, rfl⟩ := hmatch; exact hpre
+    | Ok inp' =>
+      obtain ⟨_, rfl⟩ := hmatch
+      exact hpre.allocInput inp' (hload true backing secs tc threads inp' hstepB)
+  | freeze iid =>
+    obtain ⟨inp, rawRet, hi, hfr, hmatch⟩ := hbody
+    cases rawRet with
+    | Ok arcFr =>
+      obtain ⟨_, rfl⟩ := hmatch
+      exact (hpre.dropInput iid).allocFrozen arcFr
+    | Err p =>
+      obtain ⟨e, inp'⟩ := p
+      obtain ⟨_, rfl⟩ := hmatch
+      exact hpre.updateInput iid inp' (fun o ho =>
+        hpre.2.2.2.2.2.1 iid inp o hi ((F.freeze inp e inp' hfr).symm.trans ho))
+  | thaw fid threads =>
+    obtain ⟨arcFr, inp', _, hth, _, rfl⟩ := hbody
+    exact hpre.allocInput inp' (thaw_tx F hth)
+
+private theorem held_owners_inv_of_exec {b p} (hrun : ExecPinnedM6 b p) :
+    HeldOwnersInv (endStateM6 p) := by
+  induction hrun with
+  | nil _ => exact HeldOwnersInv.empty
+  | @snoc p ev _ hstep ih =>
+    rw [endStateM6_snoc]
+    exact held_owners_inv_step F ih hstep
+
+theorem held_owners_distinct_of_frames {b p} (hrun : ExecPinnedM6 b p) :
+    let st := endStateM6 p
+    (∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ → c₁.owner = c₂.owner → t₁ = t₂) ∧
+    (∀ m₁ m₂ c₁ c₂, st.modTokens m₁ = some c₁ → st.modTokens m₂ = some c₂ →
+       (c₁.publication.owner = c₂.publication.owner ∨ c₁.module.owner = c₂.module.owner ∨
+        c₁.publication.owner = c₂.module.owner) → m₁ = m₂) ∧
+    (∀ m c, st.modTokens m = some c → c.publication.owner ≠ c.module.owner) ∧
+    (∀ t c m mc, st.tokens t = some c → st.modTokens m = some mc →
+       c.owner ≠ mc.publication.owner ∧ c.owner ≠ mc.module.owner) ∧
+    (∀ o, heldOwners st o → o.val ≤ st.nextOwner.val) ∧
+    (∀ iid inp o, st.inputs iid = some inp → inp.transaction = some o → o.val ≤ st.nextOwner.val) := by
+  have h := held_owners_inv_of_exec F hrun
+  exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1⟩
+
+end StepAndMain
+
+
+private def nonCpTxFramesInst : NonCpTxFrames where
+  str_name s pfx part out h := (TxFrames.Kernel.parse.Input.str_name.kept s pfx part out h).2
+  num_name s pfx k out h := (TxFrames.Kernel.parse.Input.num_name.kept s pfx k out h).2
+  level s u out h := (TxFrames.Kernel.parse.Input.level.kept s u out h).2
+  node s e out h := (TxFrames.Kernel.parse.Input.node.kept s e out h).2
+  declare s d out h := (TxFrames.Kernel.declaration.Input.declare.kept s d out h).2
+  flush s out h := (TxFrames.Kernel.parse.Input.flush.kept s out h).2
+  whnf_under s ps e n out h := (TxFrames.Kernel.parse.query.Input.whnf_under.kept s ps e n out h).2
+  infer_under s ps e n out h := (TxFrames.Kernel.parse.query.Input.infer_under.kept s ps e n out h).2
+  is_def_eq_under s ps a b n out h := (TxFrames.Kernel.parse.query.Input.is_def_eq_under.kept s ps a b n out h).2
+  declaration_name s n out h := (TxFrames.Kernel.parse.views.Input.declaration_name.kept s n out h).2
+  display_name s n out h := (TxFrames.Kernel.parse.views.Input.display_name.kept s n out h).2
+  release_checking_memory s out h := (TxFrames.Kernel.parse.Input.release_checking_memory.kept s out h).2
+  take_large_checking_release s out h := (TxFrames.Kernel.parse.Input.take_large_checking_release.kept s out h).2
+  name_native_module s idx nm out h := (TxFrames.Kernel.parse.views.Input.name_native_module.kept s idx nm out h).2
+  enter_root_view s idx nm imps mask out h := (TxFrames.Kernel.parse.views.Input.enter_root_view.kept s idx nm imps mask out h).2
+  enter_module_view s idx nm imps mask out h := (TxFrames.Kernel.parse.views.Input.enter_module_view.kept s idx nm imps mask out h).2
+  replay s r m prov out h := (TxFrames.Kernel.parse.artifact.replay.kept s r m prov out h).2
+  decode_bootstrap s img secs tc out h := (TxFrames.Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry.kept s img secs tc out h).2
+  freeze s e s' h := TxFrames.Kernel.snapshot.thaw.freeze.kept s (.Err (e, s')) h
+  refresh_context s f out h := TxFrames.Kernel.parse.views.Input.refresh_context.kept s f out h
+  thaw_views s v out h := TxFrames.Kernel.parse.Input.thaw_views.kept s v out h
+  into_root s out h := TxFrames.Kernel.parse.Input.into_root.kept s out h
+
+/-- Distinctness and `nextOwner` bound of all held checkpoint owners along `ExecPinnedM6`
+(`stateful-layer-m6.md` §4.1). -/
+theorem held_owners_distinct_impl {b p} (hrun : ExecPinnedM6 b p) :
+    let st := endStateM6 p
+    (∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ → c₁.owner = c₂.owner → t₁ = t₂) ∧
+    (∀ m₁ m₂ c₁ c₂, st.modTokens m₁ = some c₁ → st.modTokens m₂ = some c₂ →
+       (c₁.publication.owner = c₂.publication.owner ∨ c₁.module.owner = c₂.module.owner ∨
+        c₁.publication.owner = c₂.module.owner) → m₁ = m₂) ∧
+    (∀ m c, st.modTokens m = some c → c.publication.owner ≠ c.module.owner) ∧
+    (∀ t c m mc, st.tokens t = some c → st.modTokens m = some mc →
+       c.owner ≠ mc.publication.owner ∧ c.owner ≠ mc.module.owner) ∧
+    (∀ o, heldOwners st o → o.val ≤ st.nextOwner.val) ∧
+    (∀ iid inp o, st.inputs iid = some inp → inp.transaction = some o → o.val ≤ st.nextOwner.val) :=
+  held_owners_distinct_of_frames nonCpTxFramesInst hrun
+
+end HeldOwnersDistinctProof
+end HeldOwnersDistinctSection
+
 /-- Distinctness and `nextOwner` bound of all held checkpoint owners along `ExecPinnedM6`
 (`stateful-layer-m6.md` §4.1). -/
 theorem held_owners_distinct {b p} (hrun : ExecPinnedM6 b p) :
@@ -271,8 +2458,8 @@ theorem held_owners_distinct {b p} (hrun : ExecPinnedM6 b p) :
     (∀ t c m mc, st.tokens t = some c → st.modTokens m = some mc →
        c.owner ≠ mc.publication.owner ∧ c.owner ≠ mc.module.owner) ∧
     (∀ o, heldOwners st o → o.val ≤ st.nextOwner.val) ∧
-    (∀ iid inp o, st.inputs iid = some inp → inp.transaction = some o → o.val ≤ st.nextOwner.val) := by
-  sorry
+    (∀ iid inp o, st.inputs iid = some inp → inp.transaction = some o → o.val ≤ st.nextOwner.val) :=
+  HeldOwnersDistinctProof.held_owners_distinct_impl hrun
 
 private def EventM6.frozen? : EventM6 → Option FrozenId
   | ⟨.freeze _, .Ok fid⟩ => some fid
@@ -1140,6 +3327,189 @@ structure AcceptedSyncM6 (k : Model.KM) (st : AcceptedStateM6) : Prop where
     (∀ p ∈ sv.2, p.2 = true) ∧
     mk.len ≤ (Model.checkedPrefix k.toK.entries).length
 
+section
+
+open Model
+
+private theorem allPresent_of_identical_lookup {observed installed : List Entry} {d : Decl}
+    (found : ∀ n r, Model.findRow observed n = some r →
+      (∀ p i m mi rules kk T, r.kind ≠ .recursor p i m mi rules kk T) →
+      n ∈ installed.flatMap (fun e => Decl.primaryNames e.decl))
+    (hid : Identical observed d) :
+    (Decl.primaryNames d).all (· ∈ installed.flatMap (fun e => Decl.primaryNames e.decl)) = true := by
+  rw [List.all_eq_true]
+  intro n hn
+  apply decide_eq_true
+  unfold Decl.primaryNames at hn
+  cases d with
+  | mutualDefs defs sf =>
+    obtain ⟨-, -, hall⟩ := hid
+    simp only [Decl.sigs, List.map_map, List.mem_map] at hn
+    obtain ⟨m, hm, rfl⟩ := hn
+    obtain ⟨r, hf, hsi⟩ := hall m hm
+    obtain ⟨-, hk, -⟩ := hsi
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | «inductive» np types =>
+    obtain ⟨-, -, hall⟩ := hid
+    simp only [Decl.sigs, List.map_flatMap, List.mem_flatMap, List.map_cons, List.mem_cons,
+      List.map_map] at hn
+    obtain ⟨t, ht, hn⟩ := hn
+    obtain ⟨r, hf, -, -, -, ⟨rec, refl, nst, res, idx, hk⟩, hctors⟩ := hall t ht
+    rcases hn with rfl | hn
+    · exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
+      obtain ⟨rc, hfc, -, -, -, hkc⟩ := hctors c hc
+      exact found _ rc hfc fun _ _ _ _ _ _ _ h => by rw [hkc] at h; cases h
+  | «axiom» sig u =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | definition sig v hs sf =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | «theorem» sig v =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | «opaque» sig v u =>
+    obtain ⟨n', r, hn', hf, -, hk, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+  | quotient sig qk =>
+    obtain ⟨n', r, hn', hf, -, ⟨fam, eqName, hk⟩, -⟩ := hid
+    simp only [Decl.sigs, List.map_cons, List.map_nil, List.mem_singleton] at hn
+    simp only [Model.declName, Option.some.injEq] at hn'
+    subst hn hn'
+    exact found _ r hf fun _ _ _ _ _ _ _ h => by rw [hk] at h; cases h
+
+private theorem nonpartial_of_recursor {before : List Entry} {d : Decl} {rs : List Row}
+    {r : Row} (layout : RowsOf before d rs) (mem : r ∈ rs)
+    {p i m mi : Nat} {rules : List Rule} {kk : Bool} {T : Name}
+    (kind : r.kind = .recursor p i m mi rules kk T) : r.partialFlag = false := by
+  cases d with
+  | «inductive» np types =>
+    change BlockRows _ _ ⟨np, types⟩ rs at layout
+    have flags := layout.2.2
+    split at flags
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, safe, _⟩ := flags
+      exact (safe r mem).2
+    · obtain ⟨_, _, _, _, _, _, _, _, _, safe, _⟩ := flags
+      exact (safe r mem).2
+  | mutualDefs defs sf =>
+    obtain ⟨_, _, _, _, rfl⟩ := layout
+    obtain ⟨defn, _, rfl⟩ := List.mem_map.mp mem
+    cases kind
+  | «axiom» sig u | «opaque» sig v u => cases u <;>
+      first
+        | (obtain ⟨_, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
+        | (obtain ⟨_, _, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
+  | definition sig v h sf => cases sf <;>
+      first
+        | (obtain ⟨_, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
+        | (obtain ⟨_, _, _, _, rfl⟩ := layout; cases List.mem_singleton.mp mem; cases kind)
+  | «theorem» =>
+    obtain ⟨_, _, _, rfl⟩ := layout
+    cases List.mem_singleton.mp mem
+    cases kind
+  | quotient =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := layout
+    cases List.mem_singleton.mp mem
+    cases kind
+
+private theorem mask_targets_partial {k : KM} (inv : KM.Inv k) {r : Row}
+    (mem : r ∈ allRows k.toK.entries) {m : MaskedDef} (inMasks : m ∈ k.masked)
+    (same : m.actualName = r.name) : r.partialFlag = true := by
+  have v := inv.viewOK
+  cases hv : k.view with
+  | none =>
+    rw [hv] at v
+    change k.masked = [] at v
+    rw [v] at inMasks
+    cases inMasks
+  | some view =>
+    rw [hv] at v
+    obtain ⟨_, _, _, _, masks⟩ := v
+    obtain ⟨masked, found, _, isPartial, _⟩ := masks m inMasks
+    rw [List.take_length] at found
+    have foundMem : masked ∈ allRows k.toK.entries := List.mem_of_find?_eq_some found
+    have named : masked.name = m.actualName := by simpa using List.find?_some found
+    have equal := List.inj_on_of_nodup_map (KM.allRows_names_nodup inv) foundMem mem (named.trans same)
+    exact equal ▸ isPartial
+
+private theorem allPresent_of_effectiveIdentical {k : KM} (inv : KM.Inv k) {d : Decl}
+    (identical : Identical k.effectiveEntries d) :
+    (Decl.primaryNames d).all
+      (· ∈ k.toK.entries.flatMap (fun e => Decl.primaryNames e.decl)) = true := by
+  apply allPresent_of_identical_lookup _ identical
+  intro n actual found nonRec
+  have actualMem : actual ∈ allRows k.effectiveEntries := List.mem_of_find?_eq_some found
+  rw [KM.allRows_effectiveEntries] at actualMem
+  obtain ⟨r, mem, rfl⟩ := List.mem_map.mp actualMem
+  have nameEq : (maskRow k.masked r).name = n := by simpa using List.find?_some found
+  have rName : r.name = n := by
+    unfold maskRow at nameEq
+    split at nameEq <;> exact nameEq
+  obtain ⟨e, he, inRows⟩ := List.mem_flatMap.mp mem
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he
+  have layout := inv.base.rows j _ (List.getElem?_eq_getElem hj)
+  have oldNonRec : ∀ p i m mi rules kk T, r.kind ≠ .recursor p i m mi rules kk T := by
+    intro p i m mi rules kk T kRec
+    unfold maskRow at nonRec
+    split at nonRec
+    · rename_i selected
+      obtain ⟨m, hm, equal⟩ := List.any_eq_true.mp selected
+      have pf := mask_targets_partial inv mem hm (beq_iff_eq.mp equal)
+      exact Bool.noConfusion (pf.symm.trans (nonpartial_of_recursor layout inRows kRec))
+    · exact nonRec p i m mi rules kk T kRec
+  exact List.mem_flatMap.mpr ⟨_, he, rName ▸ rowsOf_nonRec_primary layout inRows oldNonRec⟩
+
+private theorem AcceptedSyncM6.appendPending {k : KM} {st : AcceptedStateM6}
+    (hs : AcceptedSyncM6 k st) (e : MEntry) :
+    AcceptedSyncM6 { k with entries := k.entries ++ [e] }
+      { st with decls := st.decls ++ [(e.decl, false)] } := by
+  have count : ∀ l : List (Decl × Bool), settledCount (l ++ [(e.decl, false)]) = settledCount l := by
+    intro l
+    induction l with
+    | nil => simp [settledCount]
+    | cons h t ih => cases hsettled : h.2 <;> simp_all [settledCount]
+  have lengthBound := settledCount_le_length st.decls
+  have checked :
+      (checkedPrefix k.toK.entries).length ≤ (checkedPrefix (k.toK.entries ++ [e.toEntry])).length := by
+    rw [checkedPrefix_append_length]
+    split
+    · exact Nat.le_succ_of_le (checkedPrefix_length_le _)
+    · exact le_rfl
+  have entries : ({ k with entries := k.entries ++ [e] } : KM).toK.entries =
+      k.toK.entries ++ [e.toEntry] := by simp [KM.toK]
+  refine ⟨?_, ?_, ?_, hs.savedLen, ?_⟩
+  · simp only [entries, List.map_append, List.map_cons, List.map_nil, hs.declsEq]
+  · intro j p atPair
+    rw [count]
+    rcases Model.getElem?_append_singleton atPair with ⟨_, previous⟩ | ⟨rfl, rfl⟩
+    · exact hs.settledPrefix j p previous
+    · simp only [Bool.false_eq_true, false_iff]
+      omega
+  · simpa only [entries, count] using hs.settledLeChecked.trans checked
+  · intro r hr
+    obtain ⟨tag, decls, settled, beforeCut⟩ := hs.savedAt r hr
+    have lengthCut := beforeCut.trans (checkedPrefix_length_le k.toK.entries)
+    refine ⟨tag, ?_, settled, ?_⟩
+    · rw [entries, List.take_append_of_le_length lengthCut]
+      exact decls
+    · rw [entries]
+      exact beforeCut.trans checked
+
+end
+
 /-- Per-event simulation agreement for `EventM6` at site `⟨runIdx, i⟩` on input `iid`
 (extending `TraceSim.ModelEventSim` to M6 module, bootstrap, and freeze/thaw events, keeping
 existing rows and sticky failure across every non-rollback, non-allocating step). -/
@@ -1150,6 +3520,9 @@ def ModelEventSimM6 (tr : TranscriptM6) (ms : Nat → Nat → InputId → Meanin
   if ev.input? ≠ some iid then
     k' = k
   else match ev.call, ev.ret with
+  | .session (.declare _ raw), .Ok () =>
+      ∃ d, (ms runIdx i iid).readDecl raw = some d ∧
+        Model.KM.Step blake3M6 k (.session (.declare d)) .ok k'
   | .session (.declare _ _), .Err _ =>
       k' = k ∨ k' = { k with failed := true }
   | .session (.inspect _ (.getDecl rawName)), .Ok rawRow =>
@@ -1203,6 +3576,30 @@ def ModelEventSimM6 (tr : TranscriptM6) (ms : Nat → Nat → InputId → Meanin
       (k.failed = true → k'.failed = true ∧ k'.toK.entries = k.toK.entries)
   | .loadBootstrapMapped .., .Err _ | .loadBootstrapMappedRoot .., .Err _ =>
       k' = k
+
+/-- The accepted-declaration fold tracks both successful installs and effective-row redeclarations. -/
+theorem acceptedSyncM6_declare_ok {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
+    {importRen : Model.DagSite → Model.Renaming} {runIdx i : Nat} {iid : InputId}
+    {raw : declaration.Declaration} {k k' : Model.KM} {st : AcceptedStateM6}
+    (inv : Model.KM.Inv k) (sync : AcceptedSyncM6 k st)
+    (event : ModelEventSimM6 tr ms importRen runIdx i iid ⟨.session (.declare iid raw), .Ok ()⟩ k k') :
+    AcceptedSyncM6 k' (stepOwn (ms runIdx i iid) ⟨.session (.declare iid raw), .Ok ()⟩ st) := by
+  simp only [ModelEventSimM6, EventM6.input?, CallM6.targetInput, Call.targetInput,
+    ne_eq, not_true_eq_false, ↓reduceIte] at event
+  obtain ⟨d, decoded, stepped⟩ := event
+  have names : (st.decls.flatMap fun p => Decl.primaryNames p.1) =
+      k.toK.entries.flatMap (fun e => Decl.primaryNames e.decl) := by
+    simpa [List.flatMap_map] using congrArg (List.flatMap Decl.primaryNames) sync.declsEq
+  cases stepped with
+  | declareIdentical _ identical =>
+    have present := allPresent_of_effectiveIdentical inv identical
+    simpa only [stepOwn, decoded, names, present, ↓reduceIte] using sync
+  | declareNow _ _ rows _ _ _ =>
+    have absent := not_allPresent_of_rowsOf (inv_entries inv.base) rows
+    simpa only [stepOwn, decoded, names, absent, Bool.false_eq_true, ↓reduceIte] using sync.appendPending _
+  | declareDeferred _ _ rows _ =>
+    have absent := not_allPresent_of_rowsOf (inv_entries inv.base) rows
+    simpa only [stepOwn, decoded, names, absent, Bool.false_eq_true, ↓reduceIte] using sync.appendPending _
 
 /-- Certified artifact section emitted by producer site `t`'s `kW` and `acceptedDagState` `stW`. -/
 structure CertSection (emitted : List (List UInt8)) (kW : Model.KM) (stW : AcceptedStateM6)
@@ -1375,43 +3772,6 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
       RepM s' k' g' ctr := by
   sorry
 
-/-- Certified bootstrap load step (`CertReg.snapshots` + `Module.load_bootstrap_mapped_sim` +
-`Model.DagTransition.loadBootstrapFrom`): from producer site `src = W.snapshotSrc cur`
-(`W.lt src cur`) with `stateAt src = kAt src.run src.step iidJ`, verifies `load_bootstrap_mapped{,_root}`
-derives `secsL = secsW ∧ tcL = tcW` from `decode_bootstrap_registry` (`snapshot.rs:118-132`) and
-produces a fresh input at `(kAt src.run src.step iidJ).loadBootstrap isRoot` with
-`meaningOfInput s' = ms src.run src.step iidJ` (for `ReadableDag.loadInherits`). -/
-theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
-    {kAt : Nat → Nat → InputId → Model.KM}
-    {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {pathJ : String}
-    {backing : Backing} {bytes : List UInt8}
-    {secsW secsL : List (U32 × Model.Digest)} {tcW tcL : Model.Digest}
-    {threads : NonZeroUsize} {s' : parse.Input}
-    (isRoot : Bool) {stateAt : Model.DagSite → Model.KM}
-    (hreg : CertReg F W ms importRen kAt cur)
-    (hlt : W.lt src cur)
-    (hsrc : W.snapshotSrc cur = some src)
-    (hFsrc : F[src.run]? = some trJ)
-    (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6))
-    (hrel : ReliedWrite W src.run src.step)
-    (hstateSrc : stateAt src = kAt src.run src.step iidJ)
-    (hback : BackingBytes backing bytes)
-    (hload : LoadBootstrapStep isRoot backing secsL tcL threads (.Ok s')) :
-    let kW := kAt src.run src.step iidJ
-    secsL = secsW ∧ tcL = tcW ∧
-    ∃ (g' : RepGhost),
-      kW.Quiescent ∧
-      meaningOfInput s' = ms src.run src.step iidJ ∧
-      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur
-        (Model.KM.init isRoot) (kW.loadBootstrap isRoot) ∧
-      Model.KM.Inv (kW.loadBootstrap isRoot) ∧
-      QuotEqNameM6 (kW.loadBootstrap isRoot) ∧
-      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F))
-        (kW.loadBootstrap isRoot) ∧
-      RepM s' (kW.loadBootstrap isRoot) g' 0 := by
-  sorry
-
 private theorem termCell_termsCellsEq {t₁ t₂ : term.Terms} (h : TermsCellsEq t₁ t₂) (i : Nat) :
     termCell t₁.scope i = termCell t₂.scope i := by
   obtain ⟨h12, h21, -, -⟩ := h
@@ -1575,6 +3935,98 @@ private theorem meaningOfInput_cellsEq {s₁ s₂ : parse.Input}
       rw [h₁] at hname hlev hterm
       simp only at hname hlev hterm
       rw [hname, hlev, hterm]
+
+private theorem digestOfArray_abiDigest (d : Model.Digest) : digestOfArray (abiDigest d) = d := by
+  apply Vector.ext
+  intro i hi
+  simp only [digestOfArray, abiDigest, Array.from_val, List.map_map, Vector.getElem_mk,
+    List.getElem_toArray, List.getElem_map, Function.comp_def, u8OfUInt8, UScalar.ofNatCore_val_eq]
+  exact UInt8.ofNat_toNat
+
+private theorem abiSections_inj {xs ys : List (U32 × Model.Digest)}
+    {hx : xs.length ≤ Usize.max} {hy : ys.length ≤ Usize.max}
+    (h : ((abiSections xs hx).val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) =
+      ((abiSections ys hy).val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2))) :
+    xs = ys := by
+  simp only [abiSections, abiSlice, Slice.from_val, List.map_map, Function.comp_def,
+    digestOfArray_abiDigest] at h
+  have hinj : Function.Injective (fun p : U32 × Model.Digest => (UInt32.ofNat p.1.val, p.2)) := by
+    intro ⟨a₁, d₁⟩ ⟨a₂, d₂⟩ heq
+    obtain ⟨ha, hd⟩ := Prod.mk.inj heq
+    have hval : a₁.val = a₂.val := by
+      have ha' := congrArg UInt32.toNat ha
+      have h1 : a₁.val < 2 ^ 32 := by scalar_tac
+      have h2 : a₂.val < 2 ^ 32 := by scalar_tac
+      simpa [UInt32.toNat_ofNat, Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt h2] using ha'
+    exact Prod.ext (UScalar.eq_of_val_eq hval) hd
+  exact List.map_injective_iff.mpr hinj h
+
+/-- Certified bootstrap load step (`CertReg.snapshots` + `Module.load_bootstrap_mapped_sim` +
+`Model.DagTransition.loadBootstrapFrom`): from producer site `src = W.snapshotSrc cur`
+(`W.lt src cur`) with `stateAt src = kAt src.run src.step iidJ`, verifies `load_bootstrap_mapped{,_root}`
+derives `secsL = secsW ∧ tcL = tcW` from `decode_bootstrap_registry` (`snapshot.rs:118-132`) and
+produces a fresh input at `(kAt src.run src.step iidJ).loadBootstrap isRoot` with
+`meaningOfInput s' = ms src.run src.step iidJ` (for `ReadableDag.loadInherits`). -/
+theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
+    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
+    {kAt : Nat → Nat → InputId → Model.KM}
+    {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {pathJ : String}
+    {backing : Backing} {bytes : List UInt8}
+    {secsW secsL : List (U32 × Model.Digest)} {tcW tcL : Model.Digest}
+    {threads : NonZeroUsize} {s' : parse.Input}
+    (laws : StdLibraryLaws)
+    (isRoot : Bool) {stateAt : Model.DagSite → Model.KM}
+    (hreg : CertReg F W ms importRen kAt cur)
+    (hlt : W.lt src cur)
+    (_hsrc : W.snapshotSrc cur = some src)
+    (hFsrc : F[src.run]? = some trJ)
+    (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6))
+    (hrel : ReliedWrite W src.run src.step)
+    (hstateSrc : stateAt src = kAt src.run src.step iidJ)
+    (hback : BackingBytes backing bytes)
+    (hload : LoadBootstrapStep isRoot backing secsL tcL threads (.Ok s')) :
+    let kW := kAt src.run src.step iidJ
+    secsL = secsW ∧ tcL = tcW ∧
+    ∃ (g' : RepGhost),
+      kW.Quiescent ∧
+      meaningOfInput s' = ms src.run src.step iidJ ∧
+      Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur
+        (Model.KM.init isRoot) (kW.loadBootstrap isRoot) ∧
+      Model.KM.Inv (kW.loadBootstrap isRoot) ∧
+      QuotEqNameM6 (kW.loadBootstrap isRoot) ∧
+      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F))
+        (kW.loadBootstrap isRoot) ∧
+      RepM s' (kW.loadBootstrap isRoot) g' 0 := by
+  have hcert := hreg.snapshots src trJ iidJ pathJ secsW tcW bytes hlt hFsrc hevSrc hrel
+  obtain ⟨sW, gW, ctrW, hrepW, hmeanW, hsecsW, reg, hregLen, r, ioErr, buf, _hqRaw, hregEnc, himgEnc, hbytes⟩ :=
+    hcert.witness
+  obtain ⟨hsecsL, hloadRaw⟩ := hload
+  have hback' : BackingBytes backing buf.bytes := by rwa [← hbytes]
+  have hslice : Slice.from reg.val hregLen = alloc.vec.Vec.deref reg := by
+    simp [alloc.vec.Vec.deref, Slice.from]
+  have hsrc0 : (0#u64, 0#u64) = snapshot.BOOTSTRAP_SOURCE := by
+    unfold snapshot.BOOTSTRAP_SOURCE; rfl
+  rw [hslice, hsrc0] at himgEnc
+  obtain ⟨hsecsEq, htcEq, g', hcells, hnames, hrepM⟩ :=
+    load_bootstrap_mapped_sim laws.platform64 laws.sizeOfTotal laws.sizeOfUsize
+      laws.sortUnstableByKeyLaw laws.sortUnstableByLaw isRoot hrepW hcert.invW hcert.quiescent
+      hregEnc himgEnc hback' hloadRaw
+  have hsecs : secsL = secsW := abiSections_inj hsecsEq
+  have htc : tcL = tcW := by
+    simpa only [digestOfArray_abiDigest] using htcEq
+  have hstep : Model.DagTransition blake3M6 (emittedSectionsM6 F) W.lt stateAt cur
+      (Model.KM.init isRoot) ((stateAt src).loadBootstrap isRoot) :=
+    Model.DagTransition.loadBootstrapFrom isRoot hlt
+      (hstateSrc ▸ hcert.quiescent) (hstateSrc ▸ hcert.noUnowned)
+  rw [hstateSrc] at hstep
+  refine ⟨hsecs, htc, g', hcert.quiescent, ?_, hstep, ?_, ?_, ?_, hrepM⟩
+  · rw [← hmeanW]
+    exact meaningOfInput_cellsEq (fun i => termCell_termsCellsEq hcells i)
+      (fun i => arenaCell_of_arenaVals_eq (m6_levelsWF hrepM) (m6_levelsWF hrepW) hcells.2.2.2 i)
+      (fun i => arenaCell_of_arenaVals_eq (m6_nameKeysWF hrepM) (m6_nameKeysWF hrepW) hnames.2 i)
+  · exact Model.KM.inv_loadBootstrap hcert.invW hcert.quiescent hcert.noUnowned isRoot
+  · exact QuotEqNameM6.of_loadBootstrap hcert.quiescent hcert.quotW isRoot
+  · exact Model.ArtifactsCertified.of_loadBootstrap isRoot hcert.certW
 
 /-- Certified in-run `thaw` step (`thaw_sim` + `W.runMono` + `Model.DagTransition.thawFrom`):
 from an earlier `freeze` at `j < i` in the same run (`W.lt ⟨runIdx, j⟩ ⟨runIdx, i⟩` via `W.runMono`)
@@ -1741,7 +4193,7 @@ def DagStepPost (F : List TranscriptM6) (W : DagWiring F)
         (acceptedDagState F W ms ren k i iidJ) bytes secs tc)
 
 /-- Concurrent single-step leaf for local (non-import, non-bootstrap-load, non-thaw) M6 calls
-directly over `ExecToConcurrentM6` (no universal `FlushWorkerContracts` or `StepGraphM6`). -/
+directly over `ExecToConcurrentM6` (no universal `StepGraphM6`). -/
 theorem dag_step_local_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : DagWiring F}
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
@@ -1806,6 +4258,7 @@ theorem dag_step_loadBootstrap_concurrent {b : BuildIdentity} {F : List Transcri
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
     {k i : Nat} {relied : Nat → Prop} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    (laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
     (hi : i < pref.length) (hconc : ExecToConcurrentM6 b relied pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
@@ -1862,6 +4315,7 @@ theorem dag_step_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : Dag
     {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
     {k i : Nat} {tr : TranscriptM6} {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
+    (laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (htr : tr = pref.map fun ev => ⟨ev.call, ev.ret⟩)
     (hi : i < pref.length) (hconc : ExecToConcurrentM6 b (ReliedWrite W k) pref σ)
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
@@ -1887,7 +4341,7 @@ theorem dag_step_concurrent {b : BuildIdentity} {F : List TranscriptM6} {W : Dag
       (⟨(pref[i]'hi).call, (pref[i]'hi).ret⟩ : EventM6) = ⟨.loadBootstrapMapped bs secs tc th, .Ok j⟩ ∨
       (⟨(pref[i]'hi).call, (pref[i]'hi).ret⟩ : EventM6) = ⟨.loadBootstrapMappedRoot bs secs tc th, .Ok j⟩
   · obtain ⟨bs, secs, tc, th, j, hev⟩ := hlb
-    exact dag_step_loadBootstrap_concurrent hFk htr hi hconc hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
+    exact dag_step_loadBootstrap_concurrent laws hFk htr hi hconc hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
   by_cases hth : ∃ fid th j, (⟨(pref[i]'hi).call, (pref[i]'hi).ret⟩ : EventM6) = ⟨.thaw fid th, j⟩
   · obtain ⟨fid, th, j, hev⟩ := hth
     exact dag_step_thaw_concurrent hFk htr hi hconc hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens hreg hev
@@ -2750,6 +5204,7 @@ exhibits an explicit BLAKE3 collision, or there exist handle meanings `ms`, impo
 process in `F`. -/
 theorem dag_trace_sim {b : BuildIdentity}
     {F : List TranscriptM6} (W : DagWiring F)
+    (laws : StdLibraryLaws)
     (hruns : ∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b (ReliedWrite W k) tr) :
     HasBlake3CollisionM6 F ∨
     ∃ (ms : Nat → Nat → InputId → Meaning)
@@ -2897,7 +5352,7 @@ theorem dag_trace_sim {b : BuildIdentity}
                 obtain ⟨gPre, cpPre, ctrPre, fmPre, fmsPre, hsimPre, hmsPre, hsyncPre, hcpPre, hmkPre, hfrPre⟩ := hpre
                 obtain ⟨renAt, kP, gP, cpP, ctrP, fmP, fmsP,
                     hsimP, hcpP, hsyncP, hmesP, hreadP, hmkP, hfrP, hsettleP, hsecP, hsnapP⟩ :=
-                  dag_step_concurrent hFk htr hi hconc hnc hsimPre hmsPre (hmsStepEq s.run s.step hi)
+                  dag_step_concurrent laws hFk htr hi hconc hnc hsimPre hmsPre (hmsStepEq s.run s.step hi)
                     hsyncPre hcpPre hmkPre hfrPre hreg
                 have hnextLe : (endStateM6 ((prefOf s.run).take s.step)).nextInputId ≤
                     ((prefOf s.run)[s.step]'hi).post.nextInputId := by
@@ -3856,8 +6311,17 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
     | .session (.declare iid' d), .Err e =>
       rcases hsim with rfl | rfl <;> exact fun _ h => h
     | .session (.declare iid' d), .Ok u =>
-      obtain ⟨tids, tids', hs⟩ := hsim
-      exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
+      cases u
+      obtain ⟨_, _, stepped⟩ := hsim
+      cases stepped with
+      | declareIdentical => exact fun _ mem => mem
+      | declareNow | declareDeferred =>
+        intro r mem
+        exact List.mem_flatMap.mpr (by
+          obtain ⟨e, inEntries, inRows⟩ := List.mem_flatMap.mp mem
+          refine ⟨e, ?_, inRows⟩
+          simp only [Model.KM.toK, List.map_append] at inEntries ⊢
+          exact List.mem_append_left _ inEntries)
     | .session (.newInput _), _ =>
       exact absurd trivial hna
     | .session (.rollbackCp iid' tid), .Err _ =>
@@ -3946,9 +6410,11 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
     match c, ret with
     | .session (.declare iid' d), .Err _ =>
       rcases hsim with rfl | rfl <;> exact ⟨by simp [hf], rfl⟩
-    | .session (.declare iid' d), .Ok _ =>
-      obtain ⟨tids, tids', hs⟩ := hsim
-      exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
+    | .session (.declare iid' d), .Ok () =>
+      obtain ⟨_, _, stepped⟩ := hsim
+      cases stepped with
+      | declareIdentical live | declareNow live | declareDeferred live =>
+        cases hf.symm.trans live
     | .session (.newInput _), _ =>
       exact absurd trivial hna
     | .session (.rollbackCp iid' tid), .Err _ =>
@@ -4378,7 +6844,7 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
 theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
     KernelSoundDagConclusion b := by
   refine ⟨non_vacuous_of_host host, fun F W hruns => ?_⟩
-  rcases dag_trace_sim W hruns with hcoll | ⟨ms, importRen, kAt, hread, hsim⟩
+  rcases dag_trace_sim W host.toStdLibraryLaws hruns with hcoll | ⟨ms, importRen, kAt, hread, hsim⟩
   · exact .inl hcoll
   · exact .inr ⟨ms, importRen, hread, fun k tr hk => soundDagTranscript_of_traceSim hk (hsim k tr hk)⟩
 
