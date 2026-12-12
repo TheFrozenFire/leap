@@ -208,6 +208,21 @@ theorem check_block_literals_runP {s s' : parse.Input} {inds : Slice inductive.I
       (r = .Ok () → Layered.Session.LiteralAdmission s') := by
   sorry
 
+/-- S7 of m3-inductive §2.2 on the generated run (`inductive.rs:820-836`): the whole `validate_all` loop
+(`check_dependencies` on the type and every rule right-hand side, then `builtins::validate`) on a legal cursor, on
+both Rust verdicts and on cancellation, keeps the environment and the failed-level physical facts and extends the
+arenas. Its entry is the failed core's `RepPhysFailed` and the bound of the used names. -/
+theorem validate_all_frame_runP {s s' : parse.Input} {rows : U32 → Option env.Decl}
+    {o : Option InputId} {q : Cursor pureSignature}
+    {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hp : RepPhysFailed s rows)
+    (hused : ∀ n, (used.map.contents.lookup n).isSome → n.val < arenaLen s.env.names)
+    (hq : AllReplies (LegalReply pureClosures o) q)
+    (hrun : bodyAt (Twin.Body.Kernel.inductive.validate_all s used) q = .ok (r, s')) :
+    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows := by
+  sorry
+
 /-- §2.2, §2.9 and §1.7: the route of a safe block accepted by the generated `check_block` run on a legal cursor,
 the conclusion of `check_block_split_safe_route`. Composed from `package_store_split_runP`, the continuation bridge
 and `check_block_split_safe_route`. -/
