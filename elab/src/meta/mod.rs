@@ -4818,7 +4818,8 @@ mod fvars_in_context_incremental_tests {
     #[test]
     fn incremental_fvars_in_context_handles_new_and_older_root_aliases() {
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
-        let ty = m.st.sort(m.st.lv.zero());
+        let one = m.st.lv.one();
+        let ty = m.st.sort(one);
         let a_n = m.n("a");
         let b_n = m.n("b");
         let c_n = m.n("c");
@@ -4826,7 +4827,7 @@ mod fvars_in_context_incremental_tests {
         let id1 = m.fvar_id(x1);
         let ctx1 = m.lctx;
         let x2 = m.push_local(b_n, ty, None, BI::Default, false);
-        let id2 = m.fvar_id(x2);
+        let _id2 = m.fvar_id(x2);
         let ctx2 = m.lctx;
         let x3 = m.push_local(c_n, ty, None, BI::Default, false);
         let id3 = m.fvar_id(x3);
@@ -4840,7 +4841,8 @@ mod fvars_in_context_incremental_tests {
         let term = m.st.apps(x1, &[x2, x3]);
         assert_eq!(m.fvars_in_context(ctx3_alt, term), m.st.apps(x1, &[x2, x3_alt]));
         // ctx1 and ctx2 cached before/after:
-        assert_eq!(m.fvars_in_context(ctx2, m.st.app(x1, x2)), m.st.app(x1, x2));
+        let app12 = m.st.app(x1, x2);
+        assert_eq!(m.fvars_in_context(ctx2, app12), app12);
         assert_eq!(m.fvars_in_context(ctx1, x1), x1);
 
         // Now alias id1 (OLDER than ctx2 & ctx3_alt!): must invalidate ctx2/ctx3_alt cleanly!
