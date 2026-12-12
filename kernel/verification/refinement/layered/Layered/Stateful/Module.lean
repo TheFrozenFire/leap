@@ -535,6 +535,7 @@ structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wh
   hintBasesUnpacked :
     (alloc.sync.Arc.deref s.t.scope.hints.heads.base).flat = none ∧
     (alloc.sync.Arc.deref s.t.scope.hints.previous.base).flat = none
+  depsTail : MemoTailClear s.dependencies
 
 /-- Structural copy placement relation (`views.rs:736-797`): relates a display name `d` to an
 installed/minted copy `a` obtained by zero or more `_leap_copy.k` markers and/or preserving string
@@ -770,12 +771,14 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
   localFlatNone : s.views.«local».flat = none
   copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
 
-/-- Checkpoint mark invariant for module-layer inputs (`RepM` / `RepMFailed`): identical to
-`MarkOK` in `Rep.lean` except that it uses `RepPacked` (allowing flat-backed storage) and drops
-`viewsMark : m.cp.views.current = none` (since module views may be active across checkpoints,
-including `begin_module_artifact`'s paired `modOuter`/`modInner` checkpoints). -/
+/-- Checkpoint mark invariant for module-layer inputs. Saves the checked environment and
+entry invariants along with the packed storage and the view cursors needed to restore an
+active module view across a rollback. -/
 structure MarkOKM (depth : Nat) (m : SavedMark) : Prop where
   packed : RepPacked m.inpC m.rowsC
+  live : EnvOK m.inpC.t m.inpC.env synthetic.Context.LIVE m.rowsC
+  entry : EntryPhys m.inpC
+  literals : LiteralAdmission m.inpC
   idle : m.inpC.jobs.val = [] ∧ m.inpC.transaction_failed = false ∧
     m.inpC.env.checking_cache = none
   declsClosed : DeclsClosed m.inpC.t m.inpC.env
@@ -802,22 +805,15 @@ def ViewMapJournaled {K V : Type} [DecidableEq K]
   Journaled (field mv) (marks.reverse.map fun m => mapSnap (field m.inpC.views)) ∧
   ∀ m ∈ marks, (field mv).flat = (field m.inpC.views).flat
 
-/-- Reads in the saved prefix agree for both local and mapped view arrays. -/
-def ViewArrayPrefix {T : Type} (inst : storage.PageRecord T)
-    (saved live : storage.Base T) : Prop :=
-  saved.len.val ≤ live.len.val ∧ ∀ i : Usize, i.val < saved.len.val →
-    storage.Base.get inst live i = storage.Base.get inst saved i
-
 /-- Checkpointed view data used by the truncations and retained fields in ModuleViews.rollback. -/
 structure ViewPrefixes (saved live : parse.views.ModuleViews) : Prop where
   lengths : saved.names.len = saved.closures.len ∧ saved.parents.len = saved.closures.len ∧
     saved.identities.len = saved.closures.len
-  closures : ViewArrayPrefix alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord saved.closures live.closures
-  names : ViewArrayPrefix alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord saved.names live.names
-  parents : ViewArrayPrefix alloc.vec.VecU32.Insts.Leap_kernelStoragePageRecord saved.parents live.parents
-  identities : ViewArrayPrefix core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord
-    saved.identities live.identities
-  repeated : ViewArrayPrefix U32.Insts.Leap_kernelStoragePageRecord saved.repeated live.repeated
+  closures : Layered.Check.BaseExtends saved.closures live.closures
+  names : Layered.Check.BaseExtends saved.names live.names
+  parents : Layered.Check.BaseExtends saved.parents live.parents
+  identities : Layered.Check.BaseExtends saved.identities live.identities
+  repeated : Layered.Check.BaseExtends saved.repeated live.repeated
   blocks : live.installed_blocks.val.take saved.installed_blocks.val.length = saved.installed_blocks.val
   active : saved.current.isSome → live.direct_imports = saved.direct_imports ∧
     live.partial_definitions = saved.partial_definitions
@@ -854,6 +850,8 @@ structure RepMarksM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) 
   outermostUndo : ∀ m, g.marks.getLast? = some m → m.cp.dependency_undo.val = 0
   constant : ∀ m ∈ g.marks, m.inpC.base_verdicts = s.base_verdicts ∧
     m.inpC.root = s.root ∧ m.inpC.threads = s.threads
+  natives : ∀ m ∈ g.marks, s.views.native_modules = m.inpC.views.native_modules ∧
+    s.views.native_indices = m.inpC.views.native_indices
   model : RepMarksModel k.toK g
   markViews : ∀ (i : Nat) (m : SavedMark) (mk : Model.Mark), g.marks[i]? = some m → k.marks[i]? = some mk →
     m.cp.views.current.isSome = mk.view.isSome ∧
@@ -1547,7 +1545,7 @@ theorem repPacked_new {threads : NonZeroUsize} {init : parse.Input}
     ?_, ?_, ?_, ?_,
     ⟨none, M6DSBatch13.singleBaseImage_none unpacked hpackedNone, fun img h => by cases h⟩,
     M6DSBatch13.ownerMapOK_of_defaultViews hmv,
-    M6DSBatch13.hintIndexOK_of_none hints, hchains, ⟨hh1, hh2⟩⟩
+    M6DSBatch13.hintIndexOK_of_none hints, hchains, ⟨hh1, hh2⟩, input_new_depsTail (s := init) hnew⟩
   · intro n d hd
     exact absurd hd (by simp)
   · intro n d hd
@@ -1880,7 +1878,7 @@ theorem repMarksM_new {threads : NonZeroUsize} {init : parse.Input}
     cases hm
   refine ⟨?_, ⟨hnIdx, hlIdx, heIdx⟩, ?_, ?_, ?_, env_new_journaled he, ?_, ?_, ?_, ?_, ?_,
     by simp [ModuleCodec.OwnerJournaled, hd.ownersUndo], hd.repeatedWF,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, repMarksModel_init, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by simp, repMarksModel_init, ?_⟩
   · intro i m hm
     simp at hm
   · rw [noTx]
@@ -2576,6 +2574,7 @@ theorem repPacked_native_frame {s : parse.Input} {rows : U32 → Option env.Decl
     hintsOK := prior.hintsOK
     hintChains := prior.hintChains
     hintBasesUnpacked := prior.hintBasesUnpacked
+    depsTail := prior.depsTail
   }
 
 
@@ -2835,8 +2834,8 @@ theorem repMarksM_native_frame {s : parse.Input}
     {k k' : Model.KM} {g : RepGhost} {ctr : Nat} (prior : RepMarksM s k g ctr)
     (hmarks : g.marks = []) (hk : k'.toK = k.toK) :
     RepMarksM ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) k' g ctr := by
-  obtain ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, M1, N1, O1, P1, Q1, R1, S1, T1, U1, V1⟩ := prior
-  refine ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, ?_, N1, O1, P1, Q1, R1, S1, T1, ?_, ?_⟩
+  obtain ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, M1, N1, O1, P1, Q1, R1, S1, T1, _, U1, V1⟩ := prior
+  refine ⟨A, B, C, D, E, F, G, H, I, J, K1, L1, L2, ?_, N1, O1, P1, Q1, R1, S1, T1, by simp [hmarks], ?_, ?_⟩
   · rw [hmarks]
     simp
   · rw [hk]
@@ -12342,6 +12341,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
       hintsOK := by simpa only [HintIndexOK, termLen, frame.hintsPacked, frame.packed.reads.len, frame.names.reads.len] using packed.hintsOK
       hintChains := ?_
       hintBasesUnpacked := frame.hintBases
+      depsTail := by rw [frame.shape]; exact packed.depsTail
     }
     · constructor
       · intro i u read
@@ -12384,6 +12384,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
       ownerUndo := viewsEq.symm ▸ rep.marks.ownerUndo
       repeatedWF := viewsEq.symm ▸ rep.marks.repeatedWF
       viewChain := viewsEq.symm ▸ rep.marks.viewChain
+      natives := viewsEq.symm ▸ rep.marks.natives
       chain := by simp [marks]
       nameChain := by simp [marks]
       depUndo := by simp [marks]
@@ -12896,6 +12897,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       hintsOK := ?_
       hintChains := ?_
       hintBasesUnpacked := ?_
+      depsTail := input_new_depsTail (s := init) hi
     }
     · intro i u cell
       rw [nameRead.len]
@@ -12952,6 +12954,7 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
       copyOf := by simp [ViewMapJournaled, Journaled, vShape, copyOfUndo]
       ownerUndo := by rw [vShape]; simp [ModuleCodec.OwnerJournaled, ownerUndo]
       repeatedWF := vShape.symm ▸ hfr.repeatedWF
+      natives := by simp
       viewChain := ?_
       chain := ?_
       nameChain := ?_
@@ -18961,6 +18964,7 @@ private theorem fromImageRepOfRead (w64 : System.Platform.numBits = 64)
       hintsOK := ?_
       hintChains := hintChainsOfDefault scFacts.hints_default
       hintBasesUnpacked := hintBasesUnpackedOfDefault scFacts.hints_default
+      depsTail := input_new_depsTail (s := init) hi
     }
     · intro i u h
       rw [namesRead.len]
@@ -23694,6 +23698,7 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
       copyOf := by simp [ViewMapJournaled, Journaled, undo.copyOf]
       ownerUndo := by simp [ModuleCodec.OwnerJournaled, undo.owners]
       repeatedWF := repeatedWF
+      natives := by simp
       viewChain := ?_
       chain := ?_
       nameChain := ?_
