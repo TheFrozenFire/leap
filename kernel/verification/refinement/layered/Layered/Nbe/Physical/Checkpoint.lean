@@ -557,6 +557,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
       equal1 := hcpEq ▸ hinv0.clearable.equal1
       unequal0 := hcpUneq ▸ hinv0.clearable.unequal0
       unequal1 := hcpUneq ▸ hinv0.clearable.unequal1
+      uFlat := hcl1.uFlat
       incongruent0 := hcpIncong ▸ hinv0.clearable.incongruent0
       incongruent1 := hcpIncong ▸ hinv0.clearable.incongruent1
       valsBound := by simpa [alloc.vec.Vec.set_val_eq] using hinv0.clearable.valsBound

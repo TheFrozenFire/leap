@@ -1,4 +1,7 @@
 import Layered.Nbe.Physical.InvBatchB
+import LeapRefinement.Host.PureRun
+import LeapRefinement.Host.Twin.Bodies.L002_1
+import LeapRefinement.Host.Twin.Bodies.L014_0
 
 /-!
 # Batch C1 Store, String, Native-Arithmetic, and Increment-Chain Helpers (`InvBatchC1`)
@@ -1591,6 +1594,62 @@ theorem Inv.of_closed {W G Δ} {en en' : nbe.Engine} {root : nbe.V} {b : Bool}
       have hget : en.s.closed.val[root.val]? = some (some true) := by
         simpa [alloc.vec.Vec.deref, cast_u32_usize_val] using Result.ok_injective ho
       exact hinv.extra.closed root hget
+
+/-! ### Twin replay of `Inv.of_charge_probe` over the pure core -/
+
+open Leap.Host Leap.Host.PureRun Leap.Host.Occurrence Leap.Statement Leap.EndStatement
+
+/-- `Inv.of_heartbeat`'s post for the twin's heartbeat body: the same shape from `heartbeat_specP`
+instead of the source equation (a poll-reaching body has none). -/
+private theorem Inv.of_heartbeatP {W G Δ} {en en' : nbe.Engine}
+    {r : core.result.Result Unit nbe.Fail} {c : PureClosures} {o : Option InputId}
+    {q : Cursor pureSignature}
+    (hq : AllReplies (LegalReply c o) q)
+    (hinv : Inv W G Δ en)
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.heartbeat en) q = ok (r, en')) :
+    EnginePost W G Δ en en' G := by
+  have he := (heartbeat_specP hq h).1
+  exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]; exact hinv.trialEvals)
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+
+set_option maxRecDepth 100000 in
+/-- `Inv.of_charge_probe` over the twin's pure core: the run hypothesis is the body's run at a
+legal cursor (`bodyAt` returns the engine too), and its one embedded body (`nbe.Engine.heartbeat`,
+a poll site) enters through 2b's `heartbeat_specP` rather than a source equation. -/
+theorem Inv.of_charge_probeP {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
+    {c : PureClosures} {o : Option InputId} {q : Cursor pureSignature}
+    (hinv : Inv W G Δ en) (hq : AllReplies (LegalReply c o) q)
+    (h : bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe en) q = ok (r, en')) :
+    EnginePost W G Δ en en' G := by
+  obtain ⟨rest, h⟩ := of_bodyAt h
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.charge_probe at h
+  obtain ⟨⟨r1, self1⟩, q1, hhbT, h⟩ := body_bind_ok h
+  have hq1 : AllReplies (LegalReply c o) q1 := by
+    obtain ⟨u, rfl⟩ := body_prefix _ _ hhbT; exact allReplies_suffix hq
+  have h1 : EnginePost W G Δ en self1 G :=
+    Inv.of_heartbeatP hq hinv (bodyAt_of hhbT)
+  obtain ⟨h, -⟩ := body_lift_ok h
+  cases r1 with
+  | Err e =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact h1
+  | Ok u =>
+    change (match self1.probe with | none => _ | some left => _) = ok (r, en') at h
+    split at h
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact h1
+    · split at h
+      · obtain ⟨d, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨f, self2⟩, hf, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        have h1' : EnginePost W G Δ en { self1 with aborted := true } G :=
+          h1.trans (h1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h1.inv.trialEvals)
+        exact h1'.trans (EnginePost.of_fail h1'.inv hf)
+      · obtain ⟨i, _, h⟩ := bind_eq_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact h1.trans (h1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl h1.inv.trialEvals)
 
 theorem Inv.of_charge_probe {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Fail}
     (hinv : Inv W G Δ en) (h : nbe.Engine.charge_probe en = ok (r, en')) :

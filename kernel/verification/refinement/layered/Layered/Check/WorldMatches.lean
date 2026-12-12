@@ -77,6 +77,10 @@ theorem engineWorld_matches_with_authorization {en : nbe.Engine} {rows : U32 →
     obtain ⟨raw, hraw⟩ := hok.terms.decodes e (termCell_some_lt hok.terms.store.packed hn)
     exact ⟨raw.looseBound, avoids_of_raw (fun _ _ h => h) hraw _
       (fun ho => Nat.lt_irrefl _ (RawTerm.occurs_lt raw _ ho))⟩
+  storeWF := hok.terms.store
+  namesWF := hE.namesWF
+  declsFlat := hE.declsFlat
+  nameMapFlat := hE.nameMapFlat
 
 theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
     (hok : StoreOK en.t.u.levels en.t.scope) (hlw : LevelArenaWF en.t.u.levels)

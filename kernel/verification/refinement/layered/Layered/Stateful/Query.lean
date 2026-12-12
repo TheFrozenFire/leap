@@ -4258,9 +4258,9 @@ theorem checkerVerdictFrame {T : Type} {en : nbe.Engine} {r : core.result.Result
     {out : core.result.Result T (error_ast.Error error.Diagnostic) × nbe.Engine}
     (h : nbe.diagnostic.verdict en r = .ok out) : keeps en.t out.2.t := by
   let take := @queryTakeFailureBacking keeps laws
-  let except := @queryExceptionBacking keeps laws
+  let exc := @queryExceptionBacking keeps laws
   unfold nbe.diagnostic.verdict at h
-  cases r <;> simp only at h <;> unwind h using [take, except]
+  cases r <;> simp only at h <;> unwind h using [take, exc]
   all_goals checker_frame_return h keeps laws
 
 include laws in

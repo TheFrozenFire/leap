@@ -25,8 +25,8 @@ import Layered.Stateful.Declare
 /-!
 # Milestone 6 artifact reader simulation statements (`Layered.Stateful.ModuleImport`)
 
-Artifact reader lemmas R2–R9, `import_open_module_artifact_sim`, `import_hashed_artifact_sim`,
-`import_realizes`, and `import_module_artifact_sim` (`stateful-layer-m6.md` §5.2 R), complementing
+Artifact reader lemmas R2–R9, `import_open_module_artifact_sim`, `import_realizes`, and
+`import_module_artifact_sim` (`stateful-layer-m6.md` §5.2 R), complementing
 the four signed reader leaves (`import_manifest_read_sim`, `import_check_relocation_sim`,
 `import_read_level_sim`, `import_read_child_sim`) in `Layered.Stateful.Module`.
 -/
@@ -38,6 +38,8 @@ namespace Layered.Stateful
 open Aeneas Aeneas.Std Result Kernel
 open Leap.EndStatement Leap.SessionTheory Leap.Refinement.Terms
 open Layered.Sim Layered.Check Layered.Session
+open Leap.Host (Cursor)
+open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram FreshDraw)
 
 /-! ### Reader helpers R2–R8 (`manifest`, `arena`, `decls`) -/
 
@@ -1525,6 +1527,13 @@ private theorem NameRowReads.replayShape {imports input reader arows keys output
   | nil => exact ⟨rfl, rfl, rfl, rfl, rfl⟩
   | cons _ fields _ _ ih => cases fields <;> exact ih
 
+private theorem LevelRowReads.scope_base_len {imports input reader arows keys output tail result}
+    (trace : LevelRowReads imports input reader arows keys output tail result) :
+    output.t.scope.base_len = input.t.scope.base_len := by
+  induction trace with
+  | nil => rfl
+  | cons _ _ _ _ _ _ ih => exact ih
+
 private theorem LevelRowReads.replayShape {imports input reader arows keys output tail result}
     (trace : LevelRowReads imports input reader arows keys output tail result) :
     output = { input with t := output.t } ∧ result.names = arows.names ∧
@@ -1546,7 +1555,7 @@ private theorem replayTablesPacked {s s' : parse.Input} {imported : Slice parse.
       LocalUniversesOK s'.t.u.levels arows' ∧ ImportedUniversesOK s'.t.u.levels imported ∧
       s' = { s with env := s'.env, t := s'.t } ∧
       arows'.declarations = arows.declarations ∧ arows'.terms = arows.terms ∧
-      s'.env.written = s.env.written := by
+      s'.env.written = s.env.written ∧ s'.t.scope.base_len = s.t.scope.base_len := by
   obtain ⟨_, _, namedInput, _, namedRows, _, _, _, nameReads, levelReads⟩ := read_tables_prefix read
   obtain ⟨nameGrow, namePacked, nameJournal, nameBounds, importedBounds, written⟩ :=
     NameRowReads.replayPacked nameReads hp journal names depNames
@@ -1560,7 +1569,8 @@ private theorem replayTablesPacked {s s' : parse.Input} {imported : Slice parse.
     levelAtNames (by simpa only [nameTerms] using depLevels)
   obtain ⟨levelGrow, out⟩ := LevelRowReads.replayPacked levelReads namePacked nameBounds importedBounds
   refine ⟨nameGrow.trans levelGrow, out, envSame ▸ nameJournal, ?_, ?_, localAfter,
-    importedAfter, ?_, declCol'.trans declCol, termCol'.trans termCol, envSame ▸ written⟩
+    importedAfter, ?_, declCol'.trans declCol, termCol'.trans termCol, envSame ▸ written,
+    (LevelRowReads.scope_base_len levelReads).trans (congrArg (·.scope.base_len) nameTerms)⟩
   · simpa only [LocalNameBounds, nameCol, envSame] using nameBounds
   · simpa only [ImportedNameBounds, envSame] using importedBounds
   · conv_lhs => rw [levelShape, nameShape]
@@ -3809,6 +3819,20 @@ private theorem replayTermNames {s : parse.Input} {arows : parse.artifact.arena.
   all_goals try (first | exact operand.elim | exact True.intro)
   all_goals exact replayDeclOperandBound decls imported operand.1
 
+private theorem termsBackingBaseLen {t t' : term.Terms} (kept : TermsBackingKept t t') :
+    t'.scope.base_len = t.scope.base_len := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, baseLen, _, _, _, _, _⟩ := kept
+  exact baseLen
+
+private theorem TermRowsRead.scope_base_len
+    {imports s rd arows needs literals records s' rd' arows' needs' literals'}
+    (trace : TermRowsRead imports s rd arows needs literals records s' rd' arows' needs' literals') :
+    s'.t.scope.base_len = s.t.scope.base_len := by
+  induction trace with
+  | nil => rfl
+  | cons _ _ _ intern _ _ _ ih =>
+    exact ih.trans (termsBackingBaseLen (construct_artifact_backing intern).1)
+
 private theorem TermRowsRead.replayPacked {imports s rd arows needs literals records s' rd' arows' needs' literals'}
     (trace : TermRowsRead imports s rd arows needs literals records s' rd' arows' needs' literals')
     {rows : U32 → Option env.Decl} (hp : RepPacked s rows)
@@ -3859,13 +3883,14 @@ private theorem replayTermsPrefixPacked {s s' : parse.Input} {imported : Slice p
     ArenasExtend s s' ∧ RepPacked s' rows ∧ s' = { s with t := s'.t } ∧
       arows'.names = arows.names ∧ arows'.levels = arows.levels ∧
       arows'.level_parameters = arows.level_parameters ∧ arows'.declarations = arows.declarations ∧
-      (∀ id ∈ arows'.terms.val, id.val < termLen s'.t.scope) := by
+      (∀ id ∈ arows'.terms.val, id.val < termLen s'.t.scope) ∧
+      s'.t.scope.base_len = s.t.scope.base_len := by
   obtain ⟨_, _, _, processed, _, _, _, trace, stop⟩ := read_terms_prefix call
   obtain ⟨grow, packed, shape, nameCol, levelCol, flagCol, declCol, termBound⟩ :=
     TermRowsRead.replayPacked trace hp levels decls deps bounds
   have same := stop.eq_of_wf packed.terms.phys.store.terms.store
   subst s'
-  exact ⟨grow, packed, shape, nameCol, levelCol, flagCol, declCol, termBound⟩
+  exact ⟨grow, packed, shape, nameCol, levelCol, flagCol, declCol, termBound, TermRowsRead.scope_base_len trace⟩
 
 
 private def decodeTermRecord (levels : Array Model.ULevel) (terms : Array Model.STerm) :
@@ -7409,7 +7434,7 @@ private theorem replayLevelPacked {s : parse.Input} {t : term.Terms} {node : lev
     {key : U32} {rows : U32 → Option env.Decl} (hp : RepPacked s rows)
     (names : UnivNamesIn (arenaLen s.env.names) node)
     (call : term.Terms.level s.t node = .ok (key, t)) :
-    ArenasExtend s { s with t } ∧ RepPacked { s with t } rows := by
+    ArenasExtend s { s with t } ∧ RepPacked { s with t } rows ∧ t.scope.base_len = s.t.scope.base_len := by
   unfold term.Terms.level at call
   obtain ⟨⟨level, universes⟩, written, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
@@ -7425,7 +7450,7 @@ private theorem replayLevelPacked {s : parse.Input} {t : term.Terms} {node : lev
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective written)
     have post := tableLevelPacked (u := { levels := levels, map := map }) hp names interned
     have growth := (Leap.Refinement.Levels.intern_spec hp.terms.phys.levels interned).2.1
-    exact ⟨levelArenaStep hp.terms.phys.levels post.terms.phys.levels growth, post⟩
+    exact ⟨levelArenaStep hp.terms.phys.levels post.terms.phys.levels growth, post, rfl⟩
 
 private theorem levelParamsOK {t t' : term.Terms} {ps : alloc.vec.Vec U32} {n : Usize} {v : U32}
     {names : verified_arena.Arena (alloc.sync.Arc Str)}
@@ -7495,7 +7520,8 @@ private theorem replayEqPacked {s : parse.Input} {rows : U32 → Option env.Decl
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 former.params = .ok params)
     (opened : check.Checker.new s.t s.env synthetic.Context.LIVE st params = .ok ck)
     (call : quotient.check_eq ck key eu former ctor = .ok (status, checked)) :
-    ArenasExtend s { s with t := checked.en.t } ∧ RepPacked { s with t := checked.en.t } rows := by
+    ArenasExtend s { s with t := checked.en.t } ∧ RepPacked { s with t := checked.en.t } rows ∧
+    checked.en.t.scope.base_len = s.t.scope.base_len := by
   have formerAt := (env_get_rows hp.envRows _ _).mp formerRead
   have ctorAt := (env_get_rows hp.envRows _ _).mp ctorRead
   have paramsAt : ∀ p ∈ params.val, p.val < arenaLen s.env.names := by
@@ -7511,8 +7537,9 @@ private theorem replayEqPacked {s : parse.Input} {rows : U32 → Option env.Decl
   obtain ⟨phys, pref, keptEnv, backing, _⟩ :=
     quotientEqPhysical pre (envAt.symm ▸ eqBound) (termsAt.symm ▸ ctorBound)
       (termsAt.symm ▸ levelBound) (termsAt.symm ▸ denFormer) (termsAt.symm ▸ denCtor) call
-  exact replayCheckerPacked hp termsAt envAt phys pref keptEnv backing
+  obtain ⟨grow, packed⟩ := replayCheckerPacked hp termsAt envAt phys pref keptEnv backing
     (replayQuotientEqLayout call) (replayQuotientEqSupport call)
+  exact ⟨grow, packed, (termsBackingBaseLen backing).trans (congrArg (·.scope.base_len) termsAt)⟩
 
 private theorem replayTypePacked {s : parse.Input} {rows : U32 → Option env.Decl} {d : env.Decl}
     {quot mk eq u v : U32} {kind : Str} {params : alloc.vec.Vec U32} {st : nbe.Store}
@@ -7524,7 +7551,8 @@ private theorem replayTypePacked {s : parse.Input} {rows : U32 → Option env.De
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = .ok params)
     (opened : check.Checker.new s.t s.env synthetic.Context.LIVE st params = .ok ck)
     (call : quotient.check_quotient_type ck d kind quot mk eq u v = .ok (status, checked)) :
-    ArenasExtend s { s with t := checked.en.t } ∧ RepPacked { s with t := checked.en.t } rows := by
+    ArenasExtend s { s with t := checked.en.t } ∧ RepPacked { s with t := checked.en.t } rows ∧
+    checked.en.t.scope.base_len = s.t.scope.base_len := by
   have paramsAt : ∀ p ∈ params.val, p.val < arenaLen s.env.names := by
     rw [quotientCloneParams cloned]
     exact row.names.2.1
@@ -7534,14 +7562,16 @@ private theorem replayTypePacked {s : parse.Input} {rows : U32 → Option env.De
   obtain ⟨phys, pref, keptEnv, backing⟩ :=
     quotientTypePhysical pre (termsAt.symm ▸ row.handles.1) (envAt.symm ▸ quotBound)
       (envAt.symm ▸ mkBound) (fun _ => envAt.symm ▸ eqBound) call
-  exact replayCheckerPacked hp termsAt envAt phys pref keptEnv backing
+  obtain ⟨grow, packed⟩ := replayCheckerPacked hp termsAt envAt phys pref keptEnv backing
     (replayQuotientTypeLayout call) (replayQuotientTypeSupport call)
+  exact ⟨grow, packed, (termsBackingBaseLen backing).trans (congrArg (·.scope.base_len) termsAt)⟩
 
 private def ReplayEqGate (s : parse.Input) (rows : U32 → Option env.Decl) (eq : Option U32) :
     (term.Terms × Option U32) ⊕ (BlockVerdict × parse.Input) → Prop
   | .inl (terms, chosen) =>
-    ArenasExtend s { s with t := terms } ∧ RepPacked { s with t := terms } rows ∧ chosen = eq
-  | .inr (_, output) => ArenasExtend s output ∧ RepPacked output rows
+    ArenasExtend s { s with t := terms } ∧ RepPacked { s with t := terms } rows ∧
+      terms.scope.base_len = s.t.scope.base_len ∧ chosen = eq
+  | .inr (_, output) => ArenasExtend s output ∧ RepPacked output rows ∧ output.t.scope.base_len = s.t.scope.base_len
 
 set_option maxHeartbeats 2600000 in
 private theorem replayQuotientPrimitivePacked {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -7550,7 +7580,7 @@ private theorem replayQuotientPrimitivePacked {s s' : parse.Input} {rows : U32 �
     (quotBound : quot.val < arenaLen s.env.names) (mkBound : mk.val < arenaLen s.env.names)
     (eqBound : ∀ key, eq = some key → key.val < arenaLen s.env.names)
     (call : quotient.check_primitive s d kind quot mk eq = .ok (status, s')) :
-    ArenasExtend s s' ∧ RepPacked s' rows := by
+    ArenasExtend s s' ∧ RepPacked s' rows ∧ s'.t.scope.base_len = s.t.scope.base_len := by
   unfold quotient.check_primitive at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
   obtain ⟨count, _, call⟩ := bind_eq_ok call
@@ -7558,18 +7588,19 @@ private theorem replayQuotientPrimitivePacked {s s' : parse.Input} {rows : U32 �
   · rw [ite_eq_left_of_eq_true _ _ (eq_true wrong)] at call
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
-    exact ⟨ArenasExtend.refl _, hp⟩
+    exact ⟨ArenasExtend.refl _, hp, rfl⟩
   · rw [ite_eq_right_of_eq_false _ _ (eq_false wrong)] at call
     obtain ⟨p, readP, call⟩ := bind_eq_ok call
     obtain ⟨⟨u, t⟩, levelP, call⟩ := bind_eq_ok call
     obtain ⟨⟨t₁, v⟩, second, call⟩ := bind_eq_ok call
     have paramBound := wellFormed.names.2.1 p (List.mem_of_getElem? (vector_index_at readP))
-    obtain ⟨firstGrow, firstPhys⟩ := replayLevelPacked (node := .Param p) hp paramBound levelP
-    have staged : ArenasExtend s { s with t := t₁ } ∧ RepPacked { s with t := t₁ } rows := by
+    obtain ⟨firstGrow, firstPhys, firstBase⟩ := replayLevelPacked (node := .Param p) hp paramBound levelP
+    have staged : ArenasExtend s { s with t := t₁ } ∧ RepPacked { s with t := t₁ } rows ∧
+        t₁.scope.base_len = s.t.scope.base_len := by
       rcases levelParamsOK wellFormed.names.2.1 second with ⟨rfl, _⟩ | ⟨p', bound, read⟩
-      · exact ⟨firstGrow, firstPhys⟩
-      · obtain ⟨afterFirst, next⟩ := replayLevelPacked (node := .Param p') firstPhys bound read
-        exact ⟨firstGrow.trans afterFirst, next⟩
+      · exact ⟨firstGrow, firstPhys, firstBase⟩
+      · obtain ⟨afterFirst, next, nextBase⟩ := replayLevelPacked (node := .Param p') firstPhys bound read
+        exact ⟨firstGrow.trans afterFirst, next, nextBase.trans firstBase⟩
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨family, familyAt, call⟩ := bind_eq_ok call
     cases family with
@@ -7596,7 +7627,7 @@ private theorem replayQuotientPrimitivePacked {s s' : parse.Input} {rows : U32 �
           cases eq with
           | none =>
             cases Result.ok_injective eqAt
-            exact ⟨staged.1, staged.2, rfl⟩
+            exact ⟨staged.1, staged.2.1, staged.2.2, rfl⟩
           | some eqKey =>
             have selectedBound := eqBound eqKey rfl
             obtain ⟨familyRead, familyAt, eqAt⟩ := bind_eq_ok eqAt
@@ -7659,21 +7690,22 @@ private theorem replayQuotientPrimitivePacked {s s' : parse.Input} {rows : U32 �
                   have found := (env_get_rows hp.envRows _ _).mp familyAt
                   have bounded := (hp.envNames _ _ found).2.1 p'
                     (List.mem_of_getElem? (vector_index_at paramAt))
-                  obtain ⟨grown, before⟩ := replayLevelPacked (node := .Param p') staged.2 bounded level
-                  have lv := (terms_level_phys_frame (u := .Param p') staged.2.terms.phys staged.2.termNames bounded level).2.2.2
+                  obtain ⟨grown, before, levelBase⟩ := replayLevelPacked (node := .Param p') staged.2.1 bounded level
+                  have lv := (terms_level_phys_frame (u := .Param p') staged.2.1.terms.phys staged.2.1.termNames bounded level).2.2.2
                   have exactStart := mem_take_terms taken
                   rw [exactStart] at opened
-                  have ⟨eqGrow, eqPhys⟩ := replayEqPacked before selectedBound lv familyAt ctorAt
+                  have ⟨eqGrow, eqPhys, eqBase⟩ := replayEqPacked before selectedBound lv familyAt ctorAt
                     storeAt cloned opened eqChecked
                   have composed := (staged.1.trans grown).trans eqGrow
+                  have base := eqBase.trans (levelBase.trans staged.2.2)
                   cases into_parts_terms parts
                   cases res with
                   | Err err =>
                     cases Result.ok_injective eqAt
-                    exact ⟨composed, eqPhys⟩
+                    exact ⟨composed, eqPhys, base⟩
                   | Ok _ =>
                     cases Result.ok_injective eqAt
-                    exact ⟨composed, eqPhys, rfl⟩
+                    exact ⟨composed, eqPhys, base, rfl⟩
         clear * - following checked hp wellFormed eqBound quotBound mkBound
         cases eqGate with
         | inr refused =>
@@ -7681,7 +7713,7 @@ private theorem replayQuotientPrimitivePacked {s s' : parse.Input} {rows : U32 �
           exact checked
         | inl accepted =>
           obtain ⟨terms, chosen⟩ := accepted
-          obtain ⟨grow, before, chosenAt⟩ := checked
+          obtain ⟨grow, before, base, chosenAt⟩ := checked
           rw [chosenAt] at following
           obtain ⟨⟨_, _⟩, taken, following⟩ := bind_eq_ok following
           obtain ⟨store, storeAt, following⟩ := bind_eq_ok following
@@ -7696,10 +7728,10 @@ private theorem replayQuotientPrimitivePacked {s s' : parse.Input} {rows : U32 �
             cases eq with
             | none => exact hp.keys.keys.tables.1.some_lt hp.keys.keys.tables.2.2.2.2.1
             | some key => exact eqBound key rfl
-          obtain ⟨further, after⟩ := replayTypePacked before (wellFormed.mono hp before grow)
+          obtain ⟨further, after, finalBase⟩ := replayTypePacked before (wellFormed.mono hp before grow)
             quotBound mkBound selectedBound storeAt cloned opened typeCall
           cases into_parts_terms parts
-          exact ⟨grow.trans further, after⟩
+          exact ⟨grow.trans further, after, finalBase.trans base⟩
 
 private theorem replayQuotText {text : String} (short : text.length ≤ 1000)
     (ascii : text.toList.all (fun c => decide (c.toNat < 128)) = true) :
@@ -7736,7 +7768,8 @@ private def QuotientNameStage (s : parse.Input) (rows : U32 → Option env.Decl)
   | .inl (environment, key) =>
       ArenasExtend s { s with env := environment } ∧ RepPacked { s with env := environment } rows ∧
         key.val < arenaLen environment.names
-  | .inr (_, output) => ArenasExtend s output ∧ RepPacked output rows
+  | .inr (_, output) =>
+    ArenasExtend s output ∧ RepPacked output rows ∧ output.t.scope.base_len = s.t.scope.base_len
 
 private theorem replayQuotientPacked {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {d : env.Decl} {display : U32} {status : BlockVerdict}
@@ -7746,9 +7779,9 @@ private theorem replayQuotientPacked {s s' : parse.Input} {rows : U32 → Option
       quot.val < arenaLen a.env.names → mk.val < arenaLen a.env.names →
       (∀ key, eq = some key → key.val < arenaLen a.env.names) →
       quotient.check_primitive a d kind quot mk eq = .ok (res, b) →
-      ArenasExtend a b ∧ RepPacked b rows)
+      ArenasExtend a b ∧ RepPacked b rows ∧ b.t.scope.base_len = a.t.scope.base_len)
     (call : quotient.check_replayed s d display = .ok (status, s')) :
-    ArenasExtend s s' ∧ RepPacked s' rows := by
+    ArenasExtend s s' ∧ RepPacked s' rows ∧ s'.t.scope.base_len = s.t.scope.base_len := by
   unfold quotient.check_replayed at call
   cases kind : d.kind <;> simp only [kind] at call
   all_goals try (simp at call)
@@ -7758,20 +7791,20 @@ private theorem replayQuotientPacked {s s' : parse.Input} {rows : U32 → Option
   cases spelling with
   | Err err =>
     cases Result.ok_injective call
-    exact ⟨ArenasExtend.refl _, hp⟩
+    exact ⟨ArenasExtend.refl _, hp, rfl⟩
   | Ok primitiveName =>
     obtain ⟨wrong, _, call⟩ := bind_eq_ok call
     ite_split call
     · obtain ⟨_, _, call⟩ := bind_eq_ok call
       cases Result.ok_injective call
-      exact ⟨ArenasExtend.refl _, hp⟩
+      exact ⟨ArenasExtend.refl _, hp, rfl⟩
     · obtain ⟨family, familyAt, call⟩ := bind_eq_ok call
       obtain ⟨selected, found, call⟩ := bind_eq_ok call
       cases selected with
       | Err err =>
         obtain ⟨_, _, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
-        exact ⟨ArenasExtend.refl _, hp⟩
+        exact ⟨ArenasExtend.refl _, hp, rfl⟩
       | Ok q =>
         have actual : family = some q := by
           unfold core.option.Option.ok_or at found
@@ -7791,7 +7824,7 @@ private theorem replayQuotientPacked {s s' : parse.Input} {rows : U32 → Option
             | Err err =>
               obtain ⟨_, _, namedAt⟩ := bind_eq_ok namedAt
               cases Result.ok_injective namedAt
-              exact ⟨growth, packed⟩
+              exact ⟨growth, packed, rfl⟩
             | Ok key =>
               cases Result.ok_injective namedAt
               have present : member = some key := by
@@ -7825,7 +7858,7 @@ private theorem replayQuotientPacked {s s' : parse.Input} {rows : U32 → Option
               | Err _ =>
                 obtain ⟨_, _, eqAt⟩ := bind_eq_ok eqAt
                 cases Result.ok_injective eqAt
-                exact ⟨nameGrow, namePacked⟩
+                exact ⟨nameGrow, namePacked, rfl⟩
               | Ok _ => cases Result.ok_injective eqAt
             · cases Result.ok_injective eqAt
           | inl eq =>
@@ -7854,10 +7887,11 @@ private theorem replayQuotientPacked {s s' : parse.Input} {rows : U32 → Option
             clear * - call nameGrow namePacked qBound mkBound primitive wellFormed hp eqBound
             obtain ⟨tag, _, call⟩ := bind_eq_ok call
             obtain ⟨⟨verdict, checked⟩, checkedAt, call⟩ := bind_eq_ok call
-            obtain ⟨checkedGrow, checkedRep⟩ :=
+            obtain ⟨checkedGrow, checkedRep, base⟩ :=
               primitive namePacked (wellFormed.mono hp namePacked nameGrow) qBound mkBound eqBound checkedAt
-            have frame : ArenasExtend s checked ∧ RepPacked checked rows :=
-              ⟨nameGrow.trans checkedGrow, checkedRep⟩
+            have frame : ArenasExtend s checked ∧ RepPacked checked rows ∧
+                checked.t.scope.base_len = s.t.scope.base_len :=
+              ⟨nameGrow.trans checkedGrow, checkedRep, base⟩
             cases verdict with
             | Err _ =>
               cases Result.ok_injective call
@@ -7922,7 +7956,7 @@ theorem import_read_block_sim {br : parse.artifact.decls.BlockReader}
                 rows' h = some d ∧ DenotesRow s' d (sr.inst ν deps (start.val + j)))) := by
   apply readBlockPackedFromFrames hp hbounds _ hcall
   intro d display status checked wellFormed run
-  obtain ⟨grow, phys⟩ := replayQuotientPacked hp wellFormed replayQuotientPrimitivePacked run
+  obtain ⟨grow, phys, _⟩ := replayQuotientPacked hp wellFormed replayQuotientPrimitivePacked run
   exact ⟨grow, phys, fun _ ready => ready.mono hp phys grow⟩
 
 private theorem BlockHandleBounds.mono {s t : parse.Input} {rows₀ rows₁ : U32 → Option env.Decl}
@@ -9229,7 +9263,7 @@ private theorem replayBlockPublicationPacked {s s' : parse.Input} {rows : U32 �
   have ready : ∀ d ∈ complete.val, PackedDeclOK s d := by rwa [members]
   have frame := finishBlockPacked hp ready
     (fun row _ _ _ mem checked => by
-      obtain ⟨grow, phys⟩ := replayQuotientPacked hp (ready row mem) replayQuotientPrimitivePacked checked
+      obtain ⟨grow, phys, _⟩ := replayQuotientPacked hp (ready row mem) replayQuotientPrimitivePacked checked
       exact ⟨grow, phys, fun d mem => (ready d mem).mono hp phys grow⟩) call
   rwa [members] at frame
 
@@ -9907,6 +9941,7 @@ private theorem extendCheckpointChain {α : Type} {R : α → α → Prop} {save
 private theorem replayMarks_store {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (prior : RepMarksM s k g ctr) (grow : ArenasExtend s s')
     (shape : s' = { s with env := s'.env, t := s'.t })
+    (baseLen : s'.t.scope.base_len = s.t.scope.base_len)
     (journal : EnvJournaled s'.env (g.marks.reverse.map (·.e0))) :
     RepMarksM s' k g ctr := by
   have views : s'.views = s.views := congrArg (·.views) shape
@@ -9932,6 +9967,7 @@ private theorem replayMarks_store {s s' : parse.Input} {k : Model.KM} {g : RepGh
     repeatedWF := by rw [views]; exact prior.repeatedWF
     parentsIdentitiesWF := by rw [views]; exact prior.parentsIdentitiesWF
     natives := by rw [views]; exact prior.natives
+    savedBaseLen := by rw [baseLen]; exact prior.savedBaseLen
     viewChain := by rw [views]; exact prior.viewChain
     chain := extendCheckpointChain prior.chain (fun _ frame => frame.trans grow.1)
     nameChain := extendCheckpointChain prior.nameChain (fun _ frame => ⟨frame.1.trans grow.2.1.1, frame.2.trans grow.2.1.2⟩)
@@ -10141,6 +10177,9 @@ private theorem replayMarks_names {s s' : parse.Input} {k : Model.KM} {g : RepGh
     natives := by
       rw [congrArg (·.views.native_modules) preserve, congrArg (·.views.native_indices) preserve]
       exact prior.natives
+    savedBaseLen := by
+      rw [congrArg (·.t.scope.base_len) preserve]
+      exact prior.savedBaseLen
     viewChain := extendCheckpointChain prior.viewChain (fun _ savedPrefix => shape.viewPrefixes savedPrefix)
     chain := extendCheckpointChain prior.chain (fun _ frame => frame.trans grow.1)
     nameChain := extendCheckpointChain prior.nameChain (fun _ frame => ⟨frame.1.trans grow.2.1.1, frame.2.trans grow.2.1.2⟩)
@@ -10153,6 +10192,7 @@ private theorem replayStorageFailure {s s' : parse.Input} {k : Model.KM} {g : Re
     (packed : RepPacked s g.rows) (marks : RepMarksM s k g ctr) (caches : RepCachesFailed s)
     (grow : ArenasExtend s s') (packed' : RepPacked s' g.rows)
     (shape : s' = { s with env := s'.env, t := s'.t })
+    (baseLen : s'.t.scope.base_len = s.t.scope.base_len)
     (journal : EnvJournaled s'.env (g.marks.reverse.map (·.e0)))
     (written : s'.env.written = s.env.written) :
     ArenasExtend s s' ∧ s'.transaction = s.transaction ∧
@@ -10163,7 +10203,7 @@ private theorem replayStorageFailure {s s' : parse.Input} {k : Model.KM} {g : Re
     have row : g.rows n = some raw := Result.ok_injective ((packed.envRows.map n).symm.trans found)
     exact ⟨raw, (packed'.envRows.map n).trans (congrArg Result.ok row), RowKept.refl raw⟩
   exact ⟨grow, congrArg (·.transaction) shape, congrArg (·.views.native_modules) shape,
-    congrArg (·.views.native_indices) shape, packed', replayMarks_store marks grow shape journal,
+    congrArg (·.views.native_indices) shape, packed', replayMarks_store marks grow shape baseLen journal,
     replayCaches_store caches grow shape kept written⟩
 
 private theorem replayTablesFailure {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -10176,10 +10216,10 @@ private theorem replayTablesFailure {s s' : parse.Input} {k : Model.KM} {g : Rep
     ArenasExtend s s' ∧ s'.transaction = s.transaction ∧
       s'.views.native_modules = s.views.native_modules ∧ s'.views.native_indices = s.views.native_indices ∧
       RepPacked s' g.rows ∧ RepMarksM s' k g ctr ∧ RepCachesFailed s' := by
-  obtain ⟨grow, packed, journal, _, _, _, _, shape, _, _, written⟩ :=
+  obtain ⟨grow, packed, journal, _, _, _, _, shape, _, _, written, baseLen⟩ :=
     replayTablesPacked rep.packed rep.marks.journaled localNames names localLevels levels call
   exact replayStorageFailure rep.packed rep.marks ⟨rep.caches.baseHolder, rep.caches.constant⟩
-    grow packed shape journal written
+    grow packed shape baseLen journal written
 
 
 end
@@ -10349,6 +10389,7 @@ private theorem replayRegistration_marks {s s' : parse.Input} {k : Model.KM} {g 
       natives := by
         rw [congrArg (·.native_modules) viewShape, congrArg (·.native_indices) viewShape]
         exact prior.natives
+      savedBaseLen := prior.savedBaseLen
       viewChain := chain }
     · change ViewMapJournaled (·.modules) views g.marks
       have same := congrArg (·.modules) viewShape
@@ -10406,6 +10447,7 @@ private theorem replayMarks_fields {s s' : parse.Input} {k : Model.KM} {g : RepG
     repeatedWF := by rw [kept.views]; exact prior.repeatedWF
     parentsIdentitiesWF := by rw [kept.views]; exact prior.parentsIdentitiesWF
     natives := by rw [kept.views]; exact prior.natives
+    savedBaseLen := by rw [kept.t]; exact prior.savedBaseLen
     viewChain := by rw [kept.views]; exact prior.viewChain
     chain := by rw [kept.t]; exact prior.chain
     nameChain := by rw [kept.env]; exact prior.nameChain
@@ -10648,12 +10690,12 @@ private theorem replayQuotientMarks {s s' : parse.Input} {k : Model.KM} {g : Rep
     (call : quotient.check_replayed s raw display = .ok (status, s')) :
     ReplayRollbackFrame s s' k g ctr := by
   obtain ⟨shape, route⟩ := replayQuotientState call
-  obtain ⟨grow, phys⟩ := replayQuotientPacked packed row replayQuotientPrimitivePacked call
+  obtain ⟨grow, phys, baseLen⟩ := replayQuotientPacked packed row replayQuotientPrimitivePacked call
   have journals : EnvJournaled s'.env (g.marks.reverse.map (·.e0)) ∧ s'.env.written = s.env.written := by
     rcases route with same | ⟨_, interned⟩
     · exact ⟨same.symm ▸ marks.journaled, congrArg (·.written) same⟩
     · exact decoderNamesJournal (replayQuotNameSteps interned) packed.keys.keys packed.compactNone marks.journaled
-  have marked := replayMarks_store marks grow shape journals.1
+  have marked := replayMarks_store marks grow shape baseLen journals.1
   have cached := replayCaches_store caches grow shape (replayRowsKept packed phys fun _ _ h => h) journals.2
   exact ⟨grow, congrArg (·.transaction) shape, congrArg (·.views.native_modules) shape,
     congrArg (·.views.native_indices) shape, rows, phys, { marked with model := { marked.model with } }, cached⟩
@@ -11095,10 +11137,10 @@ private theorem replayError_fromBlocks {s out : parse.Input} {k : Model.KM} {g :
   have emptyLevels : LocalUniversesOK s.t.u.levels initial := by simp [LocalUniversesOK, initialLevels, initialFlags]
   obtain ⟨tableVerdict, afterTables, tableTail, tablesOut, readTables, tables⟩ := tables
   obtain ⟨growTables, packedTables, journalTables, namesTables, depNameTables, levelsTables, depLevelTables,
-    tablesShape, declsTables, termsTables, written⟩ :=
+    tablesShape, declsTables, termsTables, written, tableBaseLen⟩ :=
     replayTablesPacked rep.packed rep.marks.journaled emptyNames depNames emptyLevels depLevels readTables
   obtain ⟨_, txTables, modulesTables, indicesTables, _, marksTables, cachesTables⟩ :=
-    replayStorageFailure rep.packed rep.marks caches growTables packedTables tablesShape journalTables written
+    replayStorageFailure rep.packed rep.marks caches growTables packedTables tablesShape tableBaseLen journalTables written
   cases tableVerdict with
   | Err err =>
     change out = afterTables at tables
@@ -11159,12 +11201,12 @@ private theorem replayError_fromBlocks {s out : parse.Input} {k : Model.KM} {g :
         exact (depDecls slot layout i h atSlot read).trans_le (lengthTables.trans lengthDir)
       have termsEmpty : ∀ h ∈ dirRows.terms.val, h.val < termLen afterDirectory.t.scope := by
         simp [termCol, termsTables, initialTerms]
-      obtain ⟨growTerms, packedTerms, termShape, termsNames, termsLevels, _, termsDecls, termBound⟩ :=
+      obtain ⟨growTerms, packedTerms, termShape, termsNames, termsLevels, _, termsDecls, termBound, termBaseLen⟩ :=
         replayTermsPrefixPacked packedDirectory (.of_columns localLevelDir importedLevelDir) localKeys depDeclDir termsEmpty readTerms
       have envTerms : afterTerms.env = afterDirectory.env := congrArg (·.env) termShape
       obtain ⟨_, txTerms, modulesTerms, indicesTerms, _, marksTerms, cachesTerms⟩ :=
         replayStorageFailure packedDirectory marksDirectory cachesDirectory growTerms packedTerms (termShape.trans (by rw [envTerms]))
-          (envTerms.symm ▸ directoryJournal) (congrArg (·.written) envTerms)
+          termBaseLen (envTerms.symm ▸ directoryJournal) (congrArg (·.written) envTerms)
       have grow := grow.trans growTerms
       have tx := txTerms.trans tx
       have modules := modulesTerms.trans modules
@@ -11237,7 +11279,8 @@ bytes, both session and root importers): anchored directly to a represented pre-
 via `openModuleArtifactDraw`, failing in `parse.artifact.replay` on arbitrary wire bytes, and
 invoking `rollback_module_artifact` always succeeds (`r = .Ok ()`), preserves all arenas of `s₀`
 (`ArenasExtend s₀ s'`), and restores unpoisoned `RepM s' k₀.flushed g₀ ctr'` (with `ctr ≤ ctr'`). -/
-theorem import_open_replay_err_rollback_sim {draw₁ draw₂ : Option U64}
+theorem import_open_replay_err_rollback_sim
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s₀ sOpen sErr s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {imports : parse.artifact.ResolvedImports}
@@ -11246,7 +11289,6 @@ theorem import_open_replay_err_rollback_sim {draw₁ draw₂ : Option U64}
     {err : error_ast.Error error.Diagnostic}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s₀ k₀ g₀ ctr) (hinv : Model.KM.Inv k₀)
-    (hwork : FlushWorkerContracts s₀ k₀.toK g₀)
     (hmod : DenotesModuleArg s₀ rawMod M)
     (himps : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
       List.Forall₂
@@ -11256,14 +11298,19 @@ theorem import_open_replay_err_rollback_sim {draw₁ draw₂ : Option U64}
             digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
             digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
         imports.modules.val M.imports)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hopen : openModuleArtifactDraw draw₁ draw₂ s₀ rawMod imports = .ok (.Ok mcp, sOpen))
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hopen : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact s₀ rawMod imports)
+      used rest (.Ok mcp, sOpen))
     (hreplay : parse.artifact.replay sOpen rd rawMod prov = .ok (.Err err, sErr))
     (hrb : parse.artifact.Input.rollback_module_artifact sErr mcp = .ok (r, s')) :
     ∃ ctr',
       ctr ≤ ctr' ∧
-      draw₁ = some mcp.publication.owner ∧ draw₂ = some mcp.module.owner ∧
+      FreshDraw rs.draws iid mcp.publication.owner ∧
+      FreshDraw rs.draws iid mcp.module.owner ∧
+      mcp.publication.owner.val < mcp.module.owner.val ∧
+      (iid, mcp.publication.owner) ∈ rs'.draws ∧
+      (iid, mcp.module.owner) ∈ rs'.draws ∧
       ctr' = mcp.module.owner.val ∧
       k₀.toK.FlushOK ∧
       r = .Ok () ∧
@@ -11271,18 +11318,18 @@ theorem import_open_replay_err_rollback_sim {draw₁ draw₂ : Option U64}
       RepM s' k₀.flushed g₀ ctr' := by
   sorry
 
-/-- Reader helper R9a (`openModuleArtifactDraw`): flushes pending jobs (via `hwork`), verifies
-`k.nativeNameOf M.index = some M.name` and `k.artifactOf M.index = none`, opens the paired
-`(publication, module)` checkpoints at `(draw₁, draw₂)`, and enters `M`'s module view
-inside `importHashedArtifactDraw` (for both session and root importers), preserving `ArenasExtend`
+/-- Reader helper R9a (`open_module_artifact`) over `BodyRun` and `SimpleReplies`: flushes pending
+jobs, verifies `k.nativeNameOf M.index = some M.name` and `k.artifactOf M.index = none`, opens the
+paired `(publication, module)` checkpoints with fresh drawn owners, and enters `M`'s module view
+inside `import_module_artifact` (for both session and root importers), preserving `ArenasExtend`
 and establishing `OpenImportInv k k' M` and `RepM` on `.Ok mcp` or `RepM`/`RepMFailed` on `.Err`. -/
-theorem import_open_module_artifact_sim {draw₁ draw₂ : Option U64}
+theorem import_open_module_artifact_sim
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost}
     {ctr : Nat} {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {imports : parse.artifact.ResolvedImports}
     {r : core.result.Result parse.artifact.ModuleCheckpoint (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
     (hmod : DenotesModuleArg s rawMod M)
     (himps : imports.direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst ∧
       List.Forall₂
@@ -11292,13 +11339,18 @@ theorem import_open_module_artifact_sim {draw₁ draw₂ : Option U64}
             digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
             digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
         imports.modules.val M.imports)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hcall : openModuleArtifactDraw draw₁ draw₂ s rawMod imports = .ok (r, s')) :
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact s rawMod imports)
+      used rest (r, s')) :
     ∃ k' g' ctr',
       ctr ≤ ctr' ∧ ArenasExtend s s' ∧
       (∀ mcp, r = .Ok mcp →
-        draw₁ = some mcp.publication.owner ∧ draw₂ = some mcp.module.owner ∧
+        FreshDraw rs.draws iid mcp.publication.owner ∧
+        FreshDraw rs.draws iid mcp.module.owner ∧
+        mcp.publication.owner.val < mcp.module.owner.val ∧
+        (iid, mcp.publication.owner) ∈ rs'.draws ∧
+        (iid, mcp.module.owner) ∈ rs'.draws ∧
         ctr' = mcp.module.owner.val ∧
         OpenImportInv k k' M ∧
         (∃ smIn smOut, g'.marks = smIn :: smOut :: g.marks ∧
@@ -11311,59 +11363,24 @@ theorem import_open_module_artifact_sim {draw₁ draw₂ : Option U64}
         if k'.failed then RepMFailed s' k' g' ctr' else RepM s' k' g' ctr') := by
   sorry
 
-/-- Reader helper R9b (`importHashedArtifactDraw`): verifies the section hash via `hasher`, reads
-the manifest, calls `openModuleArtifactDraw` (using `hwork` and fresh `(draw₁, draw₂)`), `replay`,
-and `commit_artifact_checkpoint` (rolling back cleanly via `rollback_module_artifact` on error),
-establishing `RefsInstalled`, `Realized`, and `RepM` at the post-import state. -/
-theorem import_hashed_artifact_sim {H : Type} {inst : parse.artifact.SectionHasher H}
-    {blake3 : List UInt8 → Model.Digest}
-    {draw₁ draw₂ : Option U64}
-    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
-    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize} {hasher : H}
-    {σ : Model.ASection} {prov : parse.artifact.manifest.Provenance}
-    (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
-    (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hhashFn : ∀ bs h, inst.hash hasher bs = .ok h →
-      digestOfArray h = blake3 (bytesOfU8List bs.val))
-    (hhash : blake3 (bytesOfU8List rawBytes.val) = digestOfArray rawHash)
-    (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
-    (hcall : importHashedArtifactDraw inst draw₁ draw₂ s rawMod rawBytes rawHash hasher =
-      .ok (.Ok prov, s')) :
-    ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (g' : RepGhost),
-      provenanceOfRaw prov = σ.provenance ∧ k.toK.FlushOK ∧
-      Model.RefsInstalled k.flushed M σ ∧ Model.Realized k.flushed M σ ν new ∧
-      (∀ e ∈ new, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
-      ArenasExtend s s' ∧
-      RepM s'
-        { k.flushed with
-          entries := k.flushed.entries ++ new
-          artifacts := (M.index, k.flushed.entries.length + new.length,
-            ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
-              M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts }
-        g' ctr := by
-  sorry
-
-/-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): instantiates
-`import_hashed_artifact_sim` with the extracted BLAKE3 section hasher `blake3M6`. -/
+/-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): simulates the generated
+`import_module_artifact` body over `BodyRun` and `SimpleReplies` (BLAKE3 hash check, manifest read,
+`open_module_artifact`, `replay`, and inner/outer `commit_artifact_checkpoint`), establishing
+`RefsInstalled`, `Realized`, and `RepM` at the post-import state. -/
 theorem import_realizes
-    {draw₁ draw₂ : Option U64}
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
     {σ : Model.ASection} {prov : parse.artifact.manifest.Provenance}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hwork : FlushWorkerContracts s k.toK g)
     (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
     (hhash : blake3M6 (bytesOfU8List rawBytes.val) = digestOfArray rawHash)
     (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
-    (hcall : importModuleArtifactDraw draw₁ draw₂ s rawMod rawBytes rawHash =
-      .ok (.Ok prov, s')) :
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s rawMod rawBytes rawHash) used rest (.Ok prov, s')) :
     ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (g' : RepGhost),
       provenanceOfRaw prov = σ.provenance ∧
       k.toK.FlushOK ∧
@@ -11380,14 +11397,14 @@ theorem import_realizes
         g' ctr := by
   sorry
 
-/-- Full `importModuleArtifactDraw` simulation combining `import_realizes` (R) with the DAG writer's
-certified `SectionOf kW MW σ` and `Model.Module.ImportSound` (`deps_correspond` +
-`renaming_of_partial` + `import_entries_valid`) to step `KM.Step.importModule` on `.Ok` (producing
-the renaming `φ` and preserving `QuotEqNameM6`), while covering `.Err` on arbitrary inputs
-(including poisoned `k.failed = true`, bad bytes, hash mismatches, or uncertified sections) with
-no writer-certification premise. -/
+/-- Full `import_module_artifact` simulation over `BodyRun` and `SimpleReplies`, combining
+`import_realizes` (R) with the DAG writer's certified `SectionOf kW MW σ` and
+`Model.Module.ImportSound` (`deps_correspond` + `renaming_of_partial` + `import_entries_valid`) to
+step `KM.Step.importModule` on `.Ok` (producing the renaming `φ` and preserving `QuotEqNameM6`),
+while covering `.Err` on arbitrary inputs (including poisoned `k.failed = true`, bad bytes, hash
+mismatches, or uncertified sections) with no writer-certification premise. -/
 theorem import_module_artifact_sim
-    {draw₁ draw₂ : Option U64}
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
@@ -11395,12 +11412,12 @@ theorem import_module_artifact_sim
     {secOfHash : Model.Digest → Option Model.ASection}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
-    (hwork : k.failed = false → FlushWorkerContracts s k.toK g)
     (hcertR : Model.ArtifactsCertified secOfHash k)
     (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hcall : importModuleArtifactDraw draw₁ draw₂ s rawMod rawBytes rawHash = .ok (r, s')) :
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s rawMod rawBytes rawHash) used rest (r, s')) :
     (∀ prov (kW : Model.KM) (MW : Model.ModuleArg) (σ : Model.ASection),
       r = .Ok prov →
       Model.KM.Inv kW → kW.isRoot = false → QuotEqNameM6 kW → Model.ArtifactsCertified secOfHash kW →

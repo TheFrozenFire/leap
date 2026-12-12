@@ -34,6 +34,7 @@ theorem DeclFacts.env_congr {t : term.Terms} {ev ev' : env.Environment} {d : env
 private theorem envOKOfLookupAgreement {t : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {rows : U32 → Option env.Decl} (h : EnvOK t ev ctx rows)
     (hd : ∀ n, lookupDeclInMap ev'.decls n = lookupDeclInMap ev.decls n)
+    (hfd : ev'.decls.flat = ev.decls.flat)
     (hc : ev'.checking_cache = ev.checking_cache) (hn : ev'.names = ev.names)
     (hm : ev'.name_map = ev.name_map) : EnvOK t ev' ctx rows := by
   refine { h with
@@ -47,7 +48,9 @@ private theorem envOKOfLookupAgreement {t : term.Terms} {ev ev' : env.Environmen
     reservedSafe := fun n d text hd' cell => h.reservedSafe n d text hd' (hn ▸ cell)
     reservedNamed := fun text n ht hr => hn.symm ▸ h.reservedNamed text n ht (resolve_name_map hm _ _ ▸ hr)
     rowsNamed := fun n d hd' => hn.symm ▸ h.rowsNamed n d hd'
-    namesWF := hn.symm ▸ h.namesWF }
+    namesWF := hn.symm ▸ h.namesWF
+    declsFlat := fun fm hfm => h.declsFlat fm (hfd ▸ hfm)
+    nameMapFlat := hm.symm ▸ h.nameMapFlat }
 
 private theorem spellingOfLookupAgreement {a b : parse.Input}
     (hd : ∀ n, lookupDeclInMap a.env.decls n = lookupDeclInMap b.env.decls n)
@@ -321,7 +324,8 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
       hok hlw hinst hE names route cached holder base hst hnt hc hfs hcfs hsI hsC hlenI hrec
       hnew hrc hmap hset hrecnames
   obtain ⟨inp0, inpC, finalAux, hentry, hd0, hc0, hn0, hm0, hk0, hi0env, haux, hSaved,
-    hRestored, hd4, hc4, hn4, hm4, hk4, hi4, hCompactEntry, hCompactRestored, hCachedRestored⟩ :=
+    hRestored, hd4, hc4, hn4, hm4, hk4, hi4, hCompactEntry, hCompactRestored, hCachedRestored,
+    hFlat0, hFlat4⟩ :=
     with_saved_decls_auxiliary_frame hsaved
   have ht0 : inp0.t = inputR.t := by rw [hentry]
   have hctx0 : inp0.context = inputR.context := by rw [hentry]
@@ -331,7 +335,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
   have hctxR : inputR.context = input.context := by rw [hR]
   have hEnv0 : EnvOK inp0.t inp0.env inp0.context rows := by
     rw [ht0, hctx0]
-    exact envOKOfLookupAgreement hEnvR hd0 hc0 hn0 hm0
+    exact envOKOfLookupAgreement hEnvR hd0 hFlat0 hc0 hn0 hm0
   have hWorld : staticWorld inp0.t inp0.env inp0.context inp0.context.known =
       staticWorld inputR.t inputR.env input.context input.context.known := by
     rw [ht0, hctx0, ← hctxR]
@@ -455,8 +459,17 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
   have tables4 := tablesC.congr hn4 hm4 hk4 hi4
   have growI4 : TermsGrow input.t input4.t := hinpC.symm ▸ growIC
   obtain ⟨hok4, hlw4, hinst4, hxN4, hxL4⟩ := growI4 hok hlw hinst
+  have hFlat4I : input4.env.decls.flat = input.env.decls.flat :=
+    hFlat4.trans (congrArg (fun m => (alloc.sync.Arc.deref m).flat) hDeclR)
+  have hMapFlat4 : ∀ fm, (alloc.sync.Arc.deref input4.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    intro fm hfm
+    have heq : input4.env.name_map = inpA.env.name_map := by rw [hm4, shapeC, shapeB]
+    rw [heq] at hfm
+    exact envA.nameMapFlat fm hfm
   have env4live : EnvOK input4.t input4.env synthetic.Context.LIVE rows :=
     ((hE.live_of_nameTables hnt).grow hxN4 hlw.mem hlw4.mem hxL4).restored oldLookups4 hc4 names4 tables4
+      hFlat4I hMapFlat4
   have env4 := input_context_envOK env4live cache4 total4 route4 (show parse.views.Input.context input4 = .ok input4.context from rfl)
   have baseBefore2 : before2.base_verdicts = inp0.base_verdicts := declare_checked_inductivesBase (inp := { inp0 with t := end1.en.t }) hdecInds
   have baseBefore3 : before3.base_verdicts = before2.base_verdicts := declare_constructorsBase (inp := { before2 with t := end2.en.t }) hdecCtors
@@ -589,7 +602,7 @@ theorem generate_nested_nested_ok (hauth : AuthorizedMono)
   have nat10 := capturedNatReserved env10 cache10 T10.total T10.route
   obtain ⟨dsOut, _, growOut, _, resOut, _, _, _, _, namesOut, tablesOut, storeOut, subOut, _, envOut⟩ :=
     generate_nested_restored_ok hOC hOcc hRS hccr hok hlw hinst hE hnt hi0 hfs hcfs growIC namesIC tablesC resC rowsC
-      oldLookups4 hc4 hn4 hm4 hk4 hi4 hinpC hzr shape5 grow45 hEntry5 ⟨_, hCheck4⟩
+      oldLookups4 hFlat4I hMapFlat4 hc4 hn4 hm4 hk4 hi4 hinpC hzr shape5 grow45 hEntry5 ⟨_, hCheck4⟩
       cache6 cache10 (fun _ => nat6) (fun _ => nat10) ctorSafety hdeclInds horiginal hocc hdeclCtors
       hwithout hdeclare hcheckRestored hcompRules hinstall
   have compact2 := (declare_checked_inductives_compact hdecInds).trans hCompact0

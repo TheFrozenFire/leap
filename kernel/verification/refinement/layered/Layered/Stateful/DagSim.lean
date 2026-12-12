@@ -36,6 +36,7 @@ namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check
   Layered.Session
+open Leap.Host (Cursor)
 
 attribute [local instance] Classical.propDecidable
 
@@ -1333,7 +1334,7 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
     {kAt : Nat → Nat → InputId → Model.KM}
     {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {cpJ : ModuleTokenId}
     {argJ : AbiModuleArg} {provJ : Model.Provenance}
-    {draw₁ draw₂ : Option U64}
+    {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
@@ -1348,13 +1349,12 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
       .Ok (bytesOfU8List rawBytes.val, digestOfArray rawHash)⟩ : EventM6))
     (hstateSrc : stateAt src = kAt src.run src.step iidJ)
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
-    (hwork : FlushWorkerContracts s k.toK g)
     (hcert : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k)
     (hmod : DenotesModuleArg s rawMod M)
-    (hdraws : (∀ o₁, draw₁ = some o₁ → ctr < o₁.val) ∧
-      (∀ o₁ o₂, draw₁ = some o₁ → draw₂ = some o₂ → o₁.val < o₂.val))
-    (hcall : importModuleArtifactDraw draw₁ draw₂ s rawMod rawBytes rawHash =
-      .ok (.Ok prov, s')) :
+    (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
+    (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s rawMod rawBytes rawHash) used rest (.Ok prov, s')) :
     ∃ (φ : Model.Renaming) (MW : Model.ModuleArg) (σ : Model.ASection)
       (k' : Model.KM) (g' : RepGhost),
       let kW := kAt src.run src.step iidJ
