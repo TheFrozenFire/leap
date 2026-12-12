@@ -2,7 +2,7 @@
 # remote-run bench/memory-milestone/run.sh leap|stock root|user|slice OUT: the memory milestone's measurement (WORKER-RULES:
 # peak memory below stock's), on a whole xlarge: a cold build of all of Mathlib at the shared Mathlib pin (ml-check's),
 # from empty caches and a dropped page cache, on 8 cores, by leap (this checkout's measured build, REMOTE_BUILD=measure,
-# in 8 lanes, over the artifact toolchain set its LeapMeta reads, with the helper programs a release bundles) or by stock's `lake build`. Shape root builds Mathlib
+# in as many lanes as it picks itself, or BENCH_LANES=N forced as `-j N` for diagnostics, over the artifact toolchain set its LeapMeta reads, with the helper programs a release bundles) or by stock's `lake build`. Shape root builds Mathlib
 # as the workspace (a fresh checkout of it with its packages); shape user builds it as a user does, as a dependency of a
 # fresh project whose one module imports Mathlib (`lake new NAME math`, Mathlib required at the pin, its manifest as
 # `lake update` writes it); shape slice builds as user does the closure of a few Mathlib modules instead (below). The packages come from the shared pinned checkouts, not the network. Sampled: the build cgroup's anonymous memory (bench/cgroup-anon-peak.py: its peak and that peak's parts),
@@ -17,6 +17,8 @@ side=$1 shape=$2 out=$(realpath -m "$3")
 case $shape in root|user|slice) ;; *) echo "run.sh leap|stock root|user|slice OUT" >&2; exit 2 ;; esac
 width=${BENCH_WIDTH:-8}
 case $width in 8|16) ;; *) echo "run.sh: unsupported BENCH_WIDTH=$width (expected 8 or 16)" >&2; exit 2 ;; esac
+lanes=${BENCH_LANES:-}
+case $lanes in ''|[1-9]|[1-9][0-9]) ;; *) echo "run.sh: unsupported BENCH_LANES=$lanes" >&2; exit 2 ;; esac
 [ "$(nproc)" -ge "$width" ] || { echo "run.sh: requested $width cores, VM has $(nproc)" >&2; exit 1; }
 cpus="0-$((width - 1))"
 repo=$(pwd)
@@ -130,9 +132,10 @@ case $side in
     mkdir -p "$work/bundle-home"
     HOME="$work/bundle-home" LEAP_TOOLCHAIN="$set_dir" "$work/bin/leap-elab" bundle-programs "$work/programs" > "$out/bundle.log" 2>&1
     build=(env -u LEAN_PATH -u LEAP_LEAN_PATH -u LEAN_SRC_PATH -u LEAN_SYSROOT -u LEAP_TOOLCHAIN -u LEAP_BUILD_CACHE
-      -u LAKE_OVERRIDE_LEAN -u LEAP_PROFILE_BUILD HOME="$work/home" RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" ELAN_HOME="$work/elan"
+      -u LEAP_BUILD_LANES -u LAKE_OVERRIDE_LEAN -u LEAP_PROFILE_BUILD HOME="$work/home" RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" ELAN_HOME="$work/elan"
       ELAN= LAKE_NO_CACHE=1 LAKE_ARTIFACT_CACHE=false LAKE_CACHE_DIR= TMPDIR="$work/tmp"
-      PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" "$work/bin/leap" build -j "$width")
+      PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" "$work/bin/leap" build)
+    [ -z "$lanes" ] || build+=(-j "$lanes")
     ;;
   stock)
     revision=$(cat "$project/lean-toolchain")
@@ -177,11 +180,16 @@ wall=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["wallSec
 counters > "$work/after"
 steal > "$work/steal-after"
 calibrated="$calibrated $(calibrate)"
+# Leap's lanes: the most lane directories (lanes/N) any of its builds (the dependencies', the project's) made.
+effective_lanes=$width
+if [ "$side" = leap ]; then
+  effective_lanes=$(for d in "$project"/.lake/leap/*/lanes; do find "$d" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | wc -l; done 2>/dev/null | sort -n | tail -1)
+fi
 python3 - "$out" "$side" "$shape" "$revision" "$mathlib" "$status" "$wall" "$work/before" "$work/after" "$calibrated" \
-  "$work/steal-before" "$work/steal-after" "$("$repo/bench/cpu-id.sh")" "$width" "$cpus" <<'RESULT'
+  "$work/steal-before" "$work/steal-after" "$("$repo/bench/cpu-id.sh")" "$width" "$cpus" "$lanes" "$effective_lanes" <<'RESULT'
 import json, os, sys
 from pathlib import Path
-out, side, shape, revision, mathlib, status, wall, before, after, calibrated, steal_before, steal_after, cpu, width, cpus = sys.argv[1:]
+out, side, shape, revision, mathlib, status, wall, before, after, calibrated, steal_before, steal_after, cpu, width, cpus, lanes, effective_lanes = sys.argv[1:]
 (s0, t0), (s1, t1) = (map(int, Path(p).read_text().split()) for p in (steal_before, steal_after))
 out = Path(out)
 peak = [int(x) for x in (out / 'peak').read_text().split()]
@@ -189,6 +197,7 @@ read = lambda p: {k: int(v) for k, v in (l.split() for l in Path(p).read_text().
 a, b = read(before), read(after)
 (out / 'result.json').write_text(json.dumps({
     'side': side, 'shape': shape, 'width': int(width), 'cpus': cpus,
+    'forcedLanes': int(lanes) if lanes else None, 'effectiveLanes': int(effective_lanes or 0),
     'revision': revision, 'mathlib': mathlib, 'exit': int(status), 'wallSeconds': float(wall), 'window': json.loads((out / 'window.json').read_text()),
     'peakCgroup': peak[0], 'peakCgroupPrivate': peak[6], 'peakCgroupShmem': peak[7], 'peakCgroupMapped': peak[8],
     'peakPss': json.loads((out / 'pss.json').read_text())['peakPss'],
