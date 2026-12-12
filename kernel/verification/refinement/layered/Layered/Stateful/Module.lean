@@ -6634,10 +6634,10 @@ private theorem effectiveRows_room_at_fresh_key {s : parse.Input} {k : Model.KM}
   simpa only [used, names, List.length_map] using
     (Nat.lt_of_lt_of_le (Nat.lt_of_succ_le lengths) rep.packed.bounded.names)
 
-private theorem unsafe_axiom_inactive_install {blake3 : List UInt8 → Model.Digest}
+private theorem unsafe_axiom_install_frame {blake3 : List UInt8 → Model.Digest}
     {s checked inserted out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {sig : Model.Signature}
-    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (inactive : k.view = none) (quot : QuotEqNameM6 k)
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (route : SpellingRouteTotal s) (quot : QuotEqNameM6 k)
     (rootView : k.isRoot = true → k.view.isSome)
     (signature : DenotesSig s d sig) (distinct : d.params.val.Nodup)
     (kind : d.kind = .Axiom) (unsafeFlag : d.unsafe_ = true) (partialFlag : d.«partial» = false)
@@ -6647,13 +6647,19 @@ private theorem unsafe_axiom_inactive_install {blake3 : List UInt8 → Model.Dig
       (Array.to_slice (Std.Array.empty (U32 × Usize))) false = .ok (.Ok (), checked))
     (validated : ∃ context, builtins.validate checked.t checked.env context d = .ok (.Ok (), checked.t))
     (put : parse.Input.insert_decl checked d = .ok (.Ok (), inserted))
-    (outShape : out = { inserted with count := out.count })
-    (countGrew : ∀ nd, Layered.Session.mapLen s.env.decls = .ok nd → nd.val < Usize.max →
-        ∃ next, Layered.Session.mapLen out.env.decls = .ok next ∧ next.val = nd.val + 1) :
-    ∃ k' g', Model.KM.Step blake3 k (.session (.declare (.axiom sig true))) .ok k' ∧
-      ArenasExtend s out ∧ QuotEqNameM6 k' ∧ RepM out k' g' ctr := by
+    (outShape : out = { inserted with count := out.count }) :
+    let row : Model.Row := ⟨sig.name, sig.params, sig.type, .axiom, true, false⟩
+    let entry : Model.MEntry := ⟨⟨.axiom sig true, [row], true, []⟩, k.view.map (·.module), false⟩
+    let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+    let g' : RepGhost := { g with rows := Function.update g.rows d.name (some d) }
+    Model.KM.Step blake3 k (.session (.declare (.axiom sig true))) .ok k' ∧
+    ArenasExtend s out ∧ QuotEqNameM6 k' ∧ DenotesRow out d row ∧
+    out.transaction_failed = false ∧ RepPacked out g'.rows ∧ PartialShape out.env ∧
+    EnvOK out.t out.env synthetic.Context.LIVE g'.rows ∧
+    RepMarksM out k' g' ctr ∧ RepCaches out g' ∧ RepJobs out k'.toK g' ∧
+    DeclIdentityOK out k'.toK.entries g'.rows := by
   let row : Model.Row := ⟨sig.name, sig.params, sig.type, .axiom, true, false⟩
-  let entry : Model.MEntry := ⟨⟨.axiom sig true, [row], true, []⟩, none, false⟩
+  let entry : Model.MEntry := ⟨⟨.axiom sig true, [row], true, []⟩, k.view.map (·.module), false⟩
   let k' : Model.KM := { k with entries := k.entries ++ [entry] }
   let g' : RepGhost := { g with rows := Function.update g.rows d.name (some d) }
   have scopeFacts := uninterp_ok rep.packed.keys.keys.tables rep.packed.terms.phys.store.terms.store
@@ -6702,7 +6708,6 @@ private theorem unsafe_axiom_inactive_install {blake3 : List UInt8 → Model.Dig
   have insertShape := (insert_decl_frame put).1
   have termsInserted : inserted.t = s.t := by rw [insertShape]; exact ct
   have terms : out.t = s.t := by rw [outShape]; exact termsInserted
-  have views : out.views = s.views := by rw [outShape, insertShape, checkedShape]
   have env : out.env = inserted.env := congrArg (·.env) outShape
   have keep : ArenasExtend s out :=
     ⟨by rw [terms]; exact Layered.Check.TermsPrefix.refl _,
@@ -6731,7 +6736,7 @@ private theorem unsafe_axiom_inactive_install {blake3 : List UInt8 → Model.Dig
     rep.packed.keys.keys.tables (show DenotesName s d.name row.name from signature.1)
     (.inl unsafeFlag) validatedAt
   have step : Model.KM.Step blake3 k (.session (.declare (.axiom sig true))) .ok k' := by
-    simpa only [k', entry, row, inactive, Option.map_none] using
+    simpa only [k', entry, row] using
       unsafe_axiom_model_step (blake3 := blake3) rep inv rootView signature distinct scopeCheck envInsert reserved
   have den : DenotesRow out d row :=
     (show DenotesRow s d row from
@@ -6753,18 +6758,13 @@ private theorem unsafe_axiom_inactive_install {blake3 : List UInt8 → Model.Dig
     have checkedBack : ArenasExtend checked s := by rw [checkedShape]; exact ArenasExtend.refl s
     have countedBack : ArenasExtend out inserted := by rw [outShape]; exact ArenasExtend.refl inserted
     exact checkedBack.trans (keep.trans countedBack)
-  have idle : s.views.current = none := rep.views.viewMatch.1.mpr inactive
-  have localFlat : checked.views.local.flat = none := by rw [checkedShape]; exact rep.views.localFlatNone
-  have inactiveChecked : checked.views.current = none := by rw [checkedShape]; exact idle
-  have route : SpellingRouteTotal checked := by
-    intro _ _ key _
-    obtain ⟨dst, read⟩ := visible_constant_total localFlat key
-    exact ⟨dst, read, fun _ => ⟨true, by simp [parse.views.ModuleViews.visible, inactiveChecked]⟩⟩
+  have checkedRoute : SpellingRouteTotal checked :=
+    route.of_frame (congrArg (·.views) checkedShape) (fun _ _ => by rw [ce])
   have namesTotal : NameMapTotal checked.env :=
     ce.symm ▸ (fun text => rep.packed.nameMapFlat.total text trivial)
   have caches := insert_decl_caches_of_routes
     (ce.symm ▸ rep.packed.envRows) (ce.symm ▸ rep.packed.keys.keys.tables)
-    (ct.symm ▸ rep.packed.terms.phys.store) route namesTotal
+    (ct.symm ▸ rep.packed.terms.phys.store) checkedRoute namesTotal
     (rep.caches.of_repStep checkedRepStep) liveIns insertGrow put (termsInserted.symm ▸ decls)
   have jobShape : k'.toK = { k.toK with entries := k.toK.entries ++ [entry.toEntry] } := by
     simp [k', Model.KM.toK]
@@ -6772,14 +6772,6 @@ private theorem unsafe_axiom_inactive_install {blake3 : List UInt8 → Model.Dig
     (rep.jobs.of_repFields fields) (show entry.toEntry.checked = true from rfl)
     (ct.symm ▸ ce.symm ▸ rowOK) insertGrow put
   have jobsOut : RepJobs out k'.toK g' := jobShape.symm ▸ jobs.of_repFields counted
-  have postViews : RepViews out k' g'.rows := by
-    apply append_inactive_views rep.views rep.packed.envRows rep.packed.keys.keys inv inactive views
-      (by rw [outShape, insertShape, checkedShape]) terms ((congrArg (·.names) env).trans names) ((congrArg (·.name_keys) env).trans keys)
-      vacant den kind rfl rfl
-    obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
-    obtain ⟨next, nextRead, nextCount⟩ :=
-      countGrew nd rd (count.symm ▸ effectiveRows_room_at_fresh_key rep inv vacant named)
-    exact ⟨next, no, nextRead, views.symm ▸ ro, nextCount.trans (congrArg (· + 1) count), by omega⟩
   have identity : DeclIdentityOK out k'.toK.entries g'.rows := by
     have old := rep.identityOK.of_arenasExtend keep
     rw [jobShape]
@@ -6797,16 +6789,70 @@ private theorem unsafe_axiom_inactive_install {blake3 : List UInt8 → Model.Dig
         | exact found
         | obtain ⟨e, mem, rest⟩ := found
           exact ⟨e, List.mem_append_left _ mem, rest⟩
-  have repOut : RepM out k' g' ctr := by
-    refine ⟨⟨?_, rep.notFailed.2⟩, updatedPacked, env.symm ▸ decls.partialShape, ?_,
-      postViews, append_insert_marks entry rep.marks rep.packed.envRows scopeFacts.1 put outShape,
-      caches.of_repStep (outShape.symm ▸ RepStep.of_count out.count), jobsOut, identity⟩
-    · rw [outShape, insertShape, checkedShape]
-      exact rep.notFailed.1
-    · rw [counted.t, counted.env]
-      exact liveIns
-  exact ⟨k', g', step, keep, append_quot_eq_name quot (entry := entry) (row := row) rfl
-    (fun _ _ _ h => by cases h), repOut⟩
+  have noFail : out.transaction_failed = false := by
+    rw [outShape, insertShape, checkedShape]
+    exact rep.notFailed.1
+  have live : EnvOK out.t out.env synthetic.Context.LIVE g'.rows := by
+    rw [counted.t, counted.env]
+    exact liveIns
+  exact ⟨step, keep, append_quot_eq_name quot (entry := entry) (row := row) rfl
+    (fun _ _ _ h => by cases h), den, noFail, updatedPacked, env.symm ▸ decls.partialShape, live,
+    append_insert_marks entry rep.marks rep.packed.envRows scopeFacts.1 put outShape,
+    caches.of_repStep (outShape.symm ▸ RepStep.of_count out.count), jobsOut, identity⟩
+
+private theorem unsafe_axiom_inactive_install {blake3 : List UInt8 → Model.Digest}
+    {s checked inserted out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {d : env.Decl} {sig : Model.Signature}
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (inactive : k.view = none) (quot : QuotEqNameM6 k)
+    (rootView : k.isRoot = true → k.view.isSome)
+    (signature : DenotesSig s d sig) (distinct : d.params.val.Nodup)
+    (kind : d.kind = .Axiom) (unsafeFlag : d.unsafe_ = true) (partialFlag : d.«partial» = false)
+    (noId : d.identity = none)
+    (closedCheck : parse.Input.check_closed s d.name d.ty = .ok (.Ok ()))
+    (scopeCheck : parse.Input.check_uninterpreted_expr s d.ty (alloc.vec.Vec.deref d.params)
+      (Array.to_slice (Std.Array.empty (U32 × Usize))) false = .ok (.Ok (), checked))
+    (validated : ∃ context, builtins.validate checked.t checked.env context d = .ok (.Ok (), checked.t))
+    (put : parse.Input.insert_decl checked d = .ok (.Ok (), inserted))
+    (outShape : out = { inserted with count := out.count })
+    (countGrew : ∀ nd, Layered.Session.mapLen s.env.decls = .ok nd → nd.val < Usize.max →
+        ∃ next, Layered.Session.mapLen out.env.decls = .ok next ∧ next.val = nd.val + 1) :
+    ∃ k' g', Model.KM.Step blake3 k (.session (.declare (.axiom sig true))) .ok k' ∧
+      ArenasExtend s out ∧ QuotEqNameM6 k' ∧ RepM out k' g' ctr := by
+  let row : Model.Row := ⟨sig.name, sig.params, sig.type, .axiom, true, false⟩
+  let entry : Model.MEntry := ⟨⟨.axiom sig true, [row], true, []⟩, k.view.map (·.module), false⟩
+  let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+  let g' : RepGhost := { g with rows := Function.update g.rows d.name (some d) }
+  have route : SpellingRouteTotal s := by
+    intro _ _ key _
+    obtain ⟨dst, read⟩ := visible_constant_total rep.views.localFlatNone key
+    exact ⟨dst, read, fun _ => ⟨true, by
+      simp [parse.views.ModuleViews.visible, rep.views.viewMatch.1.mpr inactive]⟩⟩
+  obtain ⟨step, grow, newQuot, rowDenotes, healthy, packed, partialShape, live, marks, caches, jobs, identity⟩ :=
+    unsafe_axiom_install_frame (blake3 := blake3) rep inv route quot rootView signature distinct kind unsafeFlag
+      partialFlag noId closedCheck scopeCheck validated put outShape
+  obtain ⟨_, checkedShape⟩ := check_uninterpreted_expr_sp scopeCheck
+  have ce : checked.env = s.env := congrArg (·.env) checkedShape
+  have envInsert : s.env.insert d = .ok (.Ok (), inserted.env) := by
+    simpa only [ce] using insert_decl_env put
+  obtain ⟨vacant, _, names, _, keys, _⟩ := env_insert_rows rep.packed.envRows envInsert
+  have outViews : out.views = s.views := by rw [outShape, (insert_decl_frame put).1, checkedShape]
+  have outTerms : out.t = s.t := by rw [outShape, (insert_decl_frame put).1, checkedShape]
+  have outRoot : out.root = s.root := by rw [outShape, (insert_decl_frame put).1, checkedShape]
+  have outNames : out.env.names = s.env.names := by rw [outShape]; exact names
+  have outKeys : out.env.name_keys = s.env.name_keys := by rw [outShape]; exact keys
+  have nameBound {key nm} (den : DenotesName s key nm) : key.val < arenaLen s.env.names := by
+    rw [rep.packed.keys.keys.tables.2.2.1]
+    cases den <;> exact rep.packed.keys.keys.tables.2.1.some_lt ‹_›
+  have views : RepViews out k' g'.rows := by
+    apply append_inactive_views rep.views rep.packed.envRows rep.packed.keys.keys inv inactive
+      outViews outRoot outTerms outNames outKeys vacant rowDenotes kind
+      (entry := entry) rfl (by simp [entry, inactive])
+    obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
+    obtain ⟨next, nextRead, nextCount⟩ :=
+      countGrew nd rd (count.symm ▸ effectiveRows_room_at_fresh_key rep inv vacant (nameBound signature.1))
+    exact ⟨next, no, nextRead, outViews.symm ▸ ro, nextCount.trans (congrArg (· + 1) count), by omega⟩
+  exact ⟨k', g', step, grow, newQuot, ⟨⟨healthy, rep.notFailed.2⟩, packed, partialShape, live,
+    views, marks, caches, jobs, identity⟩⟩
 
 private theorem unsafe_axiom_reply_inactive {blake3 : List UInt8 → Model.Digest}
     {reply : env.Environment → DeclMapReply} {s out : parse.Input}
