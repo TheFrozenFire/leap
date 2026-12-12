@@ -381,21 +381,27 @@ MILESTONE = SCRATCH / 'memory-milestone'
 
 
 def stock_milestone(result):
-    """Stock's measurement for a leap result's Mathlib pin, toolchain and shape (root: Mathlib as the workspace; user: a
-    fresh project's dependency) (memory-milestone/stock/PIN-LEAN[-user]/*/result.json, bench/memory-milestone/run.sh
-    stock's, made by the nightly's milestone shards): the median of its runs, each measure over the runs that have it. The
-    wall time only over the runs on the result's chip (cpu-id.sh's CPU, which names its family: VMs of one type run on
-    chips up to 2x apart, all named "AMD EPYC")."""
+    """Stock's measurement for a leap result's Mathlib pin, toolchain, shape (root: Mathlib as the workspace; user: a
+    fresh project's dependency) and running kernel release (memory-milestone/stock/PIN-LEAN[-user]/*/result.json,
+    bench/memory-milestone/run.sh stock's, made by the nightly's milestone shards): the median of its matched runs,
+    each measure over the runs that have it. When RESULT records machine.kernel, cached stock samples with different or
+    unknown kernels are excluded; legacy runs without machine.kernel match only legacy stock runs without machine.kernel
+    so raw history stays unmixed. Wall time compares only on the result's chip (cpu-id.sh's CPU)."""
     shape = result.get('shape', 'root')
+    kernel = (result.get('machine') or {}).get('kernel')
+    kernel = kernel if isinstance(kernel, str) and kernel.strip() else None
     runs = [json.loads(text(f)) for f in sorted(MILESTONE.glob(f"stock/{result['mathlib'][:12]}-*/*/result.json"))]
-    runs = [r for r in runs if r['exit'] == 0 and r.get('shape', 'root') == shape]
+    def run_kernel(r):
+        k = (r.get('machine') or {}).get('kernel')
+        return k if isinstance(k, str) and k.strip() else None
+    runs = [r for r in runs if r['exit'] == 0 and r.get('shape', 'root') == shape and run_kernel(r) == kernel]
     if not runs:
         return None
     median = lambda k, rs: statistics.median(v) if (v := [r[k] for r in rs if k in r]) else None
     cpu = result.get('machine', {}).get('cpu') or ''
     chip = [r for r in runs if ' family ' in cpu and r.get('machine', {}).get('cpu') == cpu]
     return {'peakCgroup': median('peakCgroup', runs), 'peakPss': median('peakPss', runs), 'wallSeconds': median('wallSeconds', chip),
-            'runs': len(runs)}
+            'runs': len(runs), 'kernel': kernel}
 
 
 def milestone(d, run):

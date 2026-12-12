@@ -8,7 +8,7 @@
 # `lake update` writes it); shape slice builds as user does the closure of a few Mathlib modules instead (below). The packages come from the shared pinned checkouts, not the network. Sampled: the build cgroup's anonymous memory (bench/cgroup-anon-peak.py: its peak and that peak's parts),
 # the process tree's total Pss (bench/memory-census/peak.py) and the wall time. OUT/result.json: side, revision (leap's)
 # or Lean version (stock's), Mathlib pin, exit, wallSeconds, peakCgroup, peakCgroupPrivate, peakCgroupShmem,
-# peakCgroupMapped, peakPss (bytes), shape, the machine, the VM's reclaim over the run (vmstat's pgsteal and
+# peakCgroupMapped, peakPss (bytes), shape, the machine (CPU, core count, running kernel release), the VM's reclaim over the run (vmstat's pgsteal and
 # workingset_refault_file, pages: load from outside the build shows there), and its speed: calibrationSeconds (a fixed
 # single-core workload's seconds before the build and after it) and stealPercent (the CPU time the hypervisor gave
 # other guests during the build).
@@ -175,7 +175,7 @@ steal > "$work/steal-after"
 calibrated="$calibrated $(calibrate)"
 python3 - "$out" "$side" "$shape" "$revision" "$mathlib" "$status" "$wall" "$work/before" "$work/after" "$calibrated" \
   "$work/steal-before" "$work/steal-after" "$("$repo/bench/cpu-id.sh")" <<'RESULT'
-import json, sys
+import json, os, sys
 from pathlib import Path
 out, side, shape, revision, mathlib, status, wall, before, after, calibrated, steal_before, steal_after, cpu = sys.argv[1:]
 (s0, t0), (s1, t1) = (map(int, Path(p).read_text().split()) for p in (steal_before, steal_after))
@@ -187,7 +187,11 @@ a, b = read(before), read(after)
     'side': side, 'shape': shape, 'revision': revision, 'mathlib': mathlib, 'exit': int(status), 'wallSeconds': float(wall), 'window': json.loads((out / 'window.json').read_text()),
     'peakCgroup': peak[0], 'peakCgroupPrivate': peak[6], 'peakCgroupShmem': peak[7], 'peakCgroupMapped': peak[8],
     'peakPss': json.loads((out / 'pss.json').read_text())['peakPss'],
-    'machine': {'cpu': cpu, 'cores': len([l for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('processor')])},
+    'machine': {
+        'cpu': cpu,
+        'cores': len([l for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('processor')]),
+        'kernel': os.uname().release,
+    },
     'reclaimPages': {k: b[k] - a[k] for k in a},
     'calibrationSeconds': [float(c) for c in calibrated.split()],
     'stealPercent': round(100 * (s1 - s0) / max(1, t1 - t0), 2),
