@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Transfer.Twin.Env
+public import LeapRefinement.Transfer.Twin.ProjectionReplay
 public import LeapRefinement.Transfer.Twin.ScopeBackend
 public import LeapRefinement.Terms.Store
 
@@ -13,96 +14,6 @@ namespace Leap.Host.Transfer
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms Leap.Host.Accessors
-
-set_option hygiene false in
-local macro "nodes_read " v:ident kind:term:max wf:term : tactic => `(tactic| (
-    obtain ⟨$v, mid, read, run⟩ := body_bind_ok run
-    have readSource := arena_index_transfer $kind ($wf).base legal read
-    erw [readSource, bind_ok]
-    obtain ⟨_, pre⟩ := body_prefix _ _ read
-    replace legal := allReplies_suffix (pre ▸ legal)
-  ))
-
-set_option hygiene false in
-local macro "nodes_cast_read " v:ident kind:term:max wf:term : tactic => `(tactic| (
-    obtain ⟨_, castRun, run⟩ := body_bind_lift_ok run
-    rw [castRun, bind_ok]
-    nodes_read $v $kind ($wf)
-  ))
-
-/-- Compare the two nodes using the occupied cells of the packed term arenas. -/
-theorem scope_backend.Storage.nodes_equal_src {s : scope_backend.Storage} {a b : U32}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
-    (packed : ArenaWF s.packed) (extra : ArenaWF s.extra)
-    (levelArgs : ArenaWF s.level_args) (nats : ArenaWF s.nats) (strs : ArenaWF s.strs)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.scope_backend.Storage.nodes_equal s a b).eval
-      (Twin.Body.Kernel.scope_backend.Storage.nodes_equal s a b).entry q = ok (out, rest)) :
-    s.nodes_equal a b = ok out := by
-  rw [Twin.Body.Kernel.scope_backend.Storage.nodes_equal.eq_body] at run
-  rw [scope_backend.Storage.nodes_equal.eq_def]
-  by_cases same : a = b
-  · rw [ite_eq_left same]
-    exact (body_lift_ok ((body_dite_pos same).symm.trans run)).1
-  rw [ite_eq_right same]
-  replace run := (body_dite_neg same).symm.trans run
-  nodes_cast_read pa .PackedNode packed
-  nodes_cast_read pb .PackedNode packed
-  obtain ⟨different, compareRun, run⟩ := body_bind_lift_ok run
-  rw [compareRun, bind_ok]
-  by_cases kinds : different = true
-  · rw [ite_eq_left kinds]
-    exact (body_lift_ok ((body_dite_pos kinds).symm.trans run)).1
-  rw [ite_eq_right kinds]
-  replace run := (body_dite_neg kinds).symm.trans run
-  cases kind : pa.kind
-  all_goals rw [kind] at run
-  all_goals try dsimp only at run ⊢
-  all_goals try exact (body_lift_ok run).1
-  case Const =>
-    by_cases differentName : (pa.a != pb.a) = true
-    · rw [ite_eq_left differentName]
-      exact (body_lift_ok ((body_dite_pos differentName).symm.trans run)).1
-    rw [ite_eq_right differentName]
-    replace run := (body_dite_neg differentName).symm.trans run
-    obtain ⟨lhs, left, run⟩ := body_bind_lift_ok run
-    obtain ⟨rhs, right, run⟩ := body_bind_lift_ok run
-    rw [left, bind_ok, right, bind_ok]
-    cases lhs <;> cases rhs
-    all_goals try dsimp only at run ⊢
-    all_goals try exact (body_lift_ok run).1
-    nodes_read leftSize .U32 levelArgs
-    obtain ⟨la, castL, run⟩ := body_bind_lift_ok run
-    rw [castL, bind_ok]
-    nodes_read rightSize .U32 levelArgs
-    obtain ⟨lb, castR, run⟩ := body_bind_lift_ok run
-    rw [castR, bind_ok]
-    by_cases diff : (la != lb) = true
-    · rw [ite_eq_left diff]
-      exact (body_lift_ok ((body_dite_pos diff).symm.trans run)).1
-    rw [ite_eq_right diff]
-    replace run := (body_dite_neg diff).symm.trans run
-    obtain ⟨step, _, loop, run⟩ := body_bind_ok run
-    rw [scope_backend.Storage.nodes_equal_loop_src levelArgs legal loop, bind_ok]
-    cases step <;> exact (body_lift_ok run).1
-  case Let | Proj =>
-    by_cases samePair : pa.a = pb.a
-    · rw [ite_eq_left samePair]
-      replace run := (body_dite_pos samePair).symm.trans run
-      nodes_cast_read left .ArrayU322 extra
-      nodes_cast_read right .ArrayU322 extra
-      exact (body_lift_ok run).1
-    · rw [ite_eq_right samePair]
-      exact (body_lift_ok ((body_dite_neg samePair).symm.trans run)).1
-  case Nat =>
-    nodes_cast_read left .ArcBigUint nats
-    nodes_cast_read right .ArcBigUint nats
-    exact (body_lift_ok run).1
-  case Str =>
-    nodes_cast_read left .ArcString strs
-    nodes_cast_read right .ArcString strs
-    exact (body_lift_ok run).1
-
 
 set_option hygiene false in
 local macro "nodes_recursive " value:ident : tactic => `(tactic| (
@@ -160,7 +71,8 @@ theorem verified_structural.same_src {s : scope_backend.Storage} {a b : U32}
   all_goals first
     | (
       obtain ⟨b, _, cmp, stepRun⟩ := bind_body_ok stepRun
-      have source := scope_backend.Storage.nodes_equal_src packed extra levelArgs nats strs legalR cmp
+      have source := scope_backend.Storage.nodes_equal_flat_src
+        packed.base extra.base levelArgs.base nats.base strs.base legalR cmp
       rw [source, bind_ok, bind_ok]
       have eq := Result.ok_injective (MBody.evalWith_lift_ok stepRun).1
       subst step
