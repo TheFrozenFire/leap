@@ -453,6 +453,13 @@ private theorem pack_and_push_growth {s : scope_backend.Storage} {node : expr_as
   wind_using h [arena_push_growth, record_free_bound_growth, pack_and_push_loop_growth']
   all_goals growth_close h
 
+/-- Packing a node preserves the backing of all seven scope storage arenas. -/
+theorem pack_and_push_storage_growth {s : scope_backend.Storage} {node : expr_ast.Node}
+    {mt : scope_backend.Meta} {r : Option U32 × scope_backend.Storage}
+    (h : scope_backend.Storage.pack_and_push s node mt = Result.ok r) :
+    StorageGrowth s r.2 :=
+  (pack_and_push_growth h).growth
+
 private theorem push_node_slow_growth {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {r : Option U32 × scope_backend.Storage}
     (h : scope_backend.Storage.push_node_slow s node leaf = Result.ok r) : GrowthBL s r.2 := by
