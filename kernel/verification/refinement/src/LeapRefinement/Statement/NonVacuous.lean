@@ -30,6 +30,7 @@ whether `str_name`/`level`/`node` use `Body.lift` (`q = []`) or generated cores.
 namespace Leap.Statement
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Host Leap.Host.Generated Leap.Host.Occurrence
+open Leap.Host.Transfer (ArcReplyOK)
 
 /-! ### Serial replay helpers over `ExecToSerial` -/
 
