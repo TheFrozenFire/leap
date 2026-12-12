@@ -4,6 +4,7 @@ modules = [
   "Layered.Check.PackageVerdicts",
   "Layered.Check.VerifierEngineP",
   "Layered.Check.VerifierNatRows",
+  "Layered.Check.VerifierSchemaP",
   "Layered.Stateful.Native.Sound",
   "Layered.Stateful.DeclareInstallP",
   "Layered.Stateful.DeclareMutualP",
@@ -48,6 +49,9 @@ theorems = [
 
 [contracts."Kernel.inductive.check_block"]
 theorems = [{ theorem = "Layered.Check.check_block_recorded_holderP" }]
+
+[contracts."Kernel.native.Verifier.holds"]
+theorems = [{ theorem = "Layered.Check.nativeHolds_positive_callsP" }]
 
 [contracts."Kernel.native.authorized"]
 theorems = [{ theorem = "Layered.Check.authorized_verdictsP" }]
