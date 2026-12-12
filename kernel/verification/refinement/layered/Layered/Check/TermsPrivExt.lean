@@ -266,13 +266,8 @@ private theorem GrowthBL.refl (s : scope_backend.Storage) : GrowthBL s s :=
 private theorem record_free_bound_base_len {s s' : scope_backend.Storage} {index free : U32}
     (h : scope_backend.Storage.record_free_bound s index free = Result.ok s') :
     s'.base_len = s.base_len := by
-  unfold scope_backend.Storage.record_free_bound at h
-  unwind h
-  all_goals first
-    | (cases Result.ok_injective h; rfl)
-    | (unfold scope_backend.Storage.record_free_bound_grow at h
-       unwind h
-       all_goals (cases Result.ok_injective h; rfl))
+  obtain ⟨_, _, rfl⟩ := Leap.Host.Transfer.scope_backend.Storage.record_free_bound_frame h
+  rfl
 
 private theorem storage_free_variable_growth {s s' : scope_backend.Storage} {var : U32}
     {o : Option U32} (h : scope_backend.Storage.free_variable s var = Result.ok (o, s')) :
