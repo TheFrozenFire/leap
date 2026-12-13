@@ -2619,10 +2619,7 @@ private theorem import_replay_close_backing
       have fingerprints : replayed.fingerprints = opened.fingerprints := congrArg (·.2.2.1) data
       rw [fingerprints]
       exact rep.caches.fingerprints.mono
-        (.of_arenaExtends growth.2.2.1 growth.2.2.2.1 growth.2.2.2.2.2
-          rep.packed.terms.phys.store.terms.store packed.terms.phys.store.terms.store
-          rep.packed.terms.phys.levels.mem packed.terms.phys.levels.mem
-          rep.packed.keys.keys.tables.2.1 packed.keys.keys.tables.2.1 identity) }
+        (.of_arenaExtends growth.2.2.1 growth.2.2.2.1 growth.2.2.2.2.2 identity) }
 
 private theorem import_accepted_commit_storage
     {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
