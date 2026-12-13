@@ -6533,7 +6533,7 @@ section
 
 open Leap.Refinement.Fixpoint
 
-private theorem DeclHandlesIn.grow_bounds {s t : term.Terms} {d : env.Decl}
+theorem DeclHandlesIn.grow_bounds {s t : term.Terms} {d : env.Decl}
     (terms : termLen s.scope ≤ termLen t.scope) (levels : arenaLen s.u.levels ≤ arenaLen t.u.levels)
     (h : DeclHandlesIn s d) : DeclHandlesIn t d := by
   refine ⟨h.1.trans_le terms, ?_⟩
@@ -19339,18 +19339,20 @@ private def LoweredFormer (s : parse.Input) (np : U32) (names : List U32)
   group.1.ctors.val = raw.constructors.val.map (·.signature.name) ∧
   List.Forall₂ (LoweredCtor s np raw.signature.name) raw.constructors.val.zipIdx group.2
 
-private theorem lowered_axiom_bounds {s : parse.Input} {rows : U32 → Option env.Decl}
+/-- A signature `Signature::into_decl` accepts as an axiom gives a row whose handles and names lie in the input's
+arenas, named as the signature, with distinct parameters and no identity. -/
+theorem lowered_axiom_bounds {s : parse.Input}
     {raw : declaration.Signature} {u : Bool} {d : env.Decl}
-    (phys : RepPhysFailed s rows)
+    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
     (call : declaration.Signature.into_decl raw s .Axiom u false = .ok (.Ok d)) :
     DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d ∧ d.name = raw.name ∧
       d.params.val.Nodup ∧ d.identity = none := by
   obtain ⟨same, _, _, kind, _, _, hname, hparams, nodup, hty⟩ := into_decl_ok call
   have identity := (signature_into_decl_ok call).2.2.2.2.2.2.1
-  have nameBound := let ⟨_, cell⟩ := hname; phys.keys.tables.1.some_lt cell
+  have nameBound := let ⟨_, cell⟩ := hname; keys.tables.1.some_lt cell
   have paramsBound : ∀ p ∈ d.params.val, p.val < arenaLen s.env.names := fun p hp =>
-    let ⟨_, cell⟩ := hparams p hp; phys.keys.tables.1.some_lt cell
-  have typeBound := let ⟨_, cell⟩ := hty; phys.terms.store.terms.store.packed.some_lt cell
+    let ⟨_, cell⟩ := hparams p hp; keys.tables.1.some_lt cell
+  have typeBound := let ⟨_, cell⟩ := hty; terms.store.terms.store.packed.some_lt cell
   refine ⟨⟨typeBound, ?_⟩, ⟨nameBound, paramsBound, ?_⟩, same, nodup, identity⟩ <;> rw [kind] <;> trivial
 
 private theorem lowered_group_names {s : parse.Input} {np : U32} {names : List U32}
@@ -19566,13 +19568,13 @@ private theorem lowered_groups_wf {s : parse.Input} {rows : U32 → Option env.D
     intro n hn
     obtain ⟨raw, mem, rfl⟩ := List.mem_map.mp hn
     obtain ⟨g, _, h⟩ := forall₂_mem_left' lowered mem
-    obtain ⟨_, bounds, nameEq, _, _⟩ := lowered_axiom_bounds phys h.1
+    obtain ⟨_, bounds, nameEq, _, _⟩ := lowered_axiom_bounds phys.keys phys.terms h.1
     exact nameEq ▸ bounds.1
   have ctorFacts (g : inductive.Ind × List inductive.Ctor) (mem : g ∈ groups) {c}
       (hc : c ∈ g.2) : CtorHandlesIn s.t c ∧ CtorNamesIn (arenaLen s.env.names) c ∧ c.d.identity = none := by
     obtain ⟨raw, hraw, h⟩ := forall₂_mem_right' lowered mem
     obtain ⟨cb, _, step⟩ := forall₂_mem_right' h.2.2.2.2.2 hc
-    obtain ⟨handles, bounds, _, _, identity⟩ := lowered_axiom_bounds phys step.1
+    obtain ⟨handles, bounds, _, _, identity⟩ := lowered_axiom_bounds phys.keys phys.terms step.1
     refine ⟨handles, ⟨bounds, ?_⟩, identity⟩
     rw [step.2.1]
     exact memberNames _ (List.mem_map.mpr ⟨raw, hraw, rfl⟩)
@@ -19580,7 +19582,7 @@ private theorem lowered_groups_wf {s : parse.Input} {rows : U32 → Option env.D
   · intro ind mem
     obtain ⟨g, gmem, rfl⟩ := List.mem_map.mp mem
     obtain ⟨raw, _, lower⟩ := forall₂_mem_right' lowered gmem
-    obtain ⟨handles, bounds, _, _, _⟩ := lowered_axiom_bounds phys lower.1
+    obtain ⟨handles, bounds, _, _, _⟩ := lowered_axiom_bounds phys.keys phys.terms lower.1
     refine ⟨handles, bounds, ?_, ?_⟩
     · intro nm hnm
       rw [lower.2.2.2.2.1] at hnm
@@ -19591,7 +19593,7 @@ private theorem lowered_groups_wf {s : parse.Input} {rows : U32 → Option env.D
         exact ⟨p.2, by simpa using hp⟩
       obtain ⟨pos, hpos⟩ := hzip
       obtain ⟨c, _, step⟩ := forall₂_mem_left' lower.2.2.2.2.2 hpos
-      obtain ⟨_, cNames, nameEq, _, _⟩ := lowered_axiom_bounds phys step.1
+      obtain ⟨_, cNames, nameEq, _, _⟩ := lowered_axiom_bounds phys.keys phys.terms step.1
       exact nameEq ▸ cNames.1
     · rw [lower.2.2.2.1]; exact memberNames
   · intro c hc
