@@ -43,7 +43,7 @@ BOUNDARY='Checked [1-9][0-9]* refinement theorems against the library axiom boun
 EXPORTS='Checked the semantic contracts of [1-9][0-9]* registered exports\.'
 # The modules the build never produces.
 NOT_BUILT="Kernel.FunsExternal_Template Kernel.TypesExternal_Template"
-EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.TransferImports TransferProofs
+EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.DagStatement ReleaseAudit.TransferImports TransferProofs
   Layered.Stateful.DagSim Layered.Stateful.PureSim Layered.Host.PureM6 Layered.Stateful.KernelSound"
 
 clean before
@@ -157,7 +157,7 @@ git diff --name-only "$prev_head" HEAD -- . >"$out/changed.txt" || failed+=(chan
 modules=$(python3 -I -c '
 import posixpath, sys, tomllib
 libs = tomllib.load(open("lakefile.toml", "rb"))["lean_lib"]
-names = {"ReleaseAudit.Statement", "ReleaseAudit.Claims"}
+names = {"ReleaseAudit.Statement", "ReleaseAudit.DagStatement", "ReleaseAudit.Claims"}
 for line in open(sys.argv[1]):
     path = posixpath.relpath(line.strip(), "kernel/verification/refinement")
     for lib in libs:
