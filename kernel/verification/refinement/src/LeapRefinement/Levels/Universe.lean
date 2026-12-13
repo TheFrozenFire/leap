@@ -111,7 +111,7 @@ private theorem compare_split {source a b cs p}
 
 /-- Returning `true` from `verified_universe.compare` is sound at every natural branch valuation. -/
 theorem compare_sound (source : Kernel.verified_arena.Arena Kernel.level_ast.Univ) (a b : U32)
-    (hw : ArenaWF source) :
+    :
     ∀ cs, Kernel.verified_universe.compare source a b cs = ok true →
       CompareValid source a b cs.val := by
   partial_induct Kernel.verified_universe.compare
@@ -158,7 +158,7 @@ theorem less_or_equal_sound {source : Kernel.verified_arena.Arena Kernel.level_a
     (hv : UnivDenotes (arenaCell source) ps hnodup b v)
     (h : Kernel.verified_universe.less_or_equal source a b = ok true) :
     u ≤ v := by
-  have hc := compare_sound source a b hw _ h
+  have hc := compare_sound source a b _ h
   intro ν
   have hempty : assignment [] (paramVal ps ν) = paramVal ps ν := by funext p; rfl
   apply hc (paramVal ps ν) _ _
@@ -460,7 +460,7 @@ theorem SafeScopedUniv.toRawUnivDenotes {levels : Nat → Option Kernel.level_as
 
 /-- `verified_level_scope.allowed` returning `true` under `ps.val.Nodup` yields `UnivDenotes`. -/
 theorem allowed_univ_denotes {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
-    {ps : Slice U32} (hw : ArenaWF source) (hnodup : ps.val.Nodup) {index : U32}
+    {ps : Slice U32} (hnodup : ps.val.Nodup) {index : U32}
     (h : Kernel.verified_level_scope.allowed source index ps = ok true) :
     ∃ u : Level ps.val.length, UnivDenotes (arenaCell source) ps.val hnodup index u := by
   obtain ⟨r, hr⟩ := SafeScopedUniv.toRawUnivDenotes hnodup (allowed_safe_scoped source ps index h)
@@ -590,7 +590,7 @@ theorem identity_loop_spec (params args : Slice U32)
 /-- `verified_level_subst.identity` returning `true` certifies exact length match and that every
 argument handle `args[i]` reads as `RawLevel.param i` (and `Level.param i`). -/
 theorem identity_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
-    {params args : Slice U32} (hw : ArenaWF source)
+    {params args : Slice U32}
     (h : Kernel.verified_level_subst.identity source params args = ok true) :
     ∃ (hlen : params.val.length = args.val.length),
       ∀ (i : Fin params.val.length),
