@@ -46,7 +46,7 @@ theorem RootMarked.literals {b : parse.Input} {r : U32} (hlit : LiteralAdmission
 
 /-- `install_inductive_metadata` and `validate_all` (`inductive.rs:795-797`): every name of `used` with a row has
 its type and its rules' right-hand sides marked or quiet leaves, and every mark stays. -/
-theorem block_tail_marks (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Input}
+theorem block_tail_marks {inX input5 out : parse.Input}
     {inds : alloc.vec.Vec inductive.Ind} {recursive reflexive : Bool} {nested : Usize} {res : U32}
     {ils : alloc.vec.Vec U32} {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (hinst : inductive.install_inductive_metadata inX (alloc.vec.Vec.deref inds) recursive reflexive nested res
@@ -66,10 +66,10 @@ theorem block_tail_marks (hbv : BuiltinsValidateFrame) {inX input5 out : parse.I
   rw [vec_deref_val, vec_deref_val] at hds
   have ht5 : input5.t = inX.t := by rw [hinp5]
   have hdc5 : DepClosed input5 :=
-    DepClosed.grow hdc4 hokR (by rw [ht5]; exact TermArenasExtend.refl _)
+    DepClosed.grow hdc4 (by rw [ht5]; exact TermArenasExtend.refl _)
       (fun n hn => declared_of_rows hE5.table (by rw [hinp5]) hn (foldl_update_isSome _ _ _ (declared_rows hER.table hn)))
       (by rw [hinp5]) (by rw [hinp5]) (by rw [hinp5])
-  obtain ⟨-, -, hall⟩ := validate_all_marks hbv hval hE5.table (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR)
+  obtain ⟨-, -, hall⟩ := validate_all_marks hval hE5.table (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR)
     (by rw [ht5]; exact hinstR) hdc5
   obtain ⟨hev6, -⟩ := validate_all_safe hval hE5.table hE5.namesWF
   exact ⟨ds, hds, hev6 ▸ hE5.table, hall⟩
@@ -171,7 +171,7 @@ theorem foldl_update_keep {α : Type} (key : α → U32) (val : α → env.Decl)
 /-- The tail of `check_block` (`install_inductive_metadata`, `validate_all`) keeps the declarations closed: the earlier
 rows grow with the store; a member's metadata row and every row the block adds is walked by `validate_all`, so its
 constants are declared and its literals spelled through the marks, and its metadata names rows of the block. -/
-theorem block_tail_declsClosed (hbv : BuiltinsValidateFrame) {input out4 input5 out : parse.Input}
+theorem block_tail_declsClosed {input out4 input5 out : parse.Input}
     {ctx : synthetic.Context} {rows R : U32 → Option env.Decl}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {decls : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {nested : Usize} {res : U32} {ils : alloc.vec.Vec U32}
@@ -196,9 +196,9 @@ theorem block_tail_declsClosed (hbv : BuiltinsValidateFrame) {input out4 input5 
     (hx : TermArenasExtend input.t.scope out.t.scope)
     (hspell : ∀ nm ∈ strLitNames, Spelled input.env nm → Spelled out.env nm) :
     DeclsClosed out.t out.env := by
-  obtain ⟨ds, hds, hrowsOut, hmarks⟩ := block_tail_marks hbv hinst hval hokR hlwR hinstR hER hres hfsR hdc4
+  obtain ⟨ds, hds, hrowsOut, hmarks⟩ := block_tail_marks hinst hval hokR hlwR hinstR hER hres hfsR hdc4
   obtain ⟨ds', -, -, -, -, -, -, -, -, -, -, -, -, hE', -, hcov⟩ :=
-    block_tail_ok hbv hinst hval R hokR hlwR hinstR hER hres hfsR
+    block_tail_ok hinst hval R hokR hlwR hinstR hER hres hfsR
   let R' := ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R
   have same : ∀ n, ds'.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R n =
       R' n := fun n => Result.ok_injective ((hE'.table.map n).symm.trans (hrowsOut.map n))
