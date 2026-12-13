@@ -2573,16 +2573,46 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     subst rc
     obtain ⟨hOp, hden, htype⟩ := head (ℓ := 0) List.nil (by simp [declInfo, arity])
     have atHead : DenotesHead N n 0 hOp := ⟨occ, coord, res, co, hden⟩
-    refine ⟨hOp, hden, nativeMatch_verifiedClosed (L := N) (P := Pe) (Bl := Bl)
-      auth.2 vf known rfl rfl rfl agrees (spell n op opRead auth.2) (.ofKey trivial) ?_ atHead ?_ ?_⟩
+    have hsubW : Layered.Check.WorldSubClosed
+        (Layered.Check.maskWorld world (fun _ => false)) world (fun _ => false) := by
+      rw [Layered.Check.maskWorld_false]
+      have hEng := Layered.Check.worldSubClosed_engine envOK
+      have hEq : world = { engineWorld en with authorized := fun _ => False } :=
+        queryNatFreeEq envOK.table envOK.namesWF
+      exact {
+        node_eq := rfl
+        srcLevel_eq := rfl
+        level_eq := rfl
+        known_eq := rfl
+        natOp_eq := rfl
+        authorized_clean := fun _ _ => Iff.rfl
+        decl_clean := fun _ _ => rfl
+        decl_new := fun _ h => by cases h
+        row_closed := fun _ _ _ _ _ => rfl
+        decl_ty_clean := fun m dm hdm => by
+          rw [hEq] at hdm ⊢
+          exact hEng.decl_ty_clean m dm hdm
+        decl_def_clean := fun m dm val hints hdm hsf hkd => by
+          rw [hEq] at hdm ⊢
+          exact hEng.decl_def_clean m dm val hints hdm hsf hkd
+        decl_rec_clean := fun m dm np ni nm nmin rules k ind rl hdm hkd hmem => by
+          rw [hEq] at hdm ⊢
+          exact hEng.decl_rec_clean m dm np ni nm nmin rules k ind rl hdm hkd hmem }
+    refine ⟨hOp, hden, nativeMatch_verifiedClosed (S_drop := fun _ => false) (L := N) (P := Pe) (Bl := Bl)
+      auth.2 vf known rfl rfl rfl hsubW (Layered.Check.knownClean_none _) rfl
+      (by rw [Layered.Check.maskWorld_false]; exact agrees)
+      (spell n op opRead auth.2)
+      (by rw [Layered.Check.maskWorld_false]; exact .ofKey trivial) ?_ atHead ?_ ?_⟩
     · intro d' read'
-      rw [readN] at read'
+      rw [Layered.Check.maskWorld_false, readN] at read'
       cases read'
       exact safe
     · intro na ze su hn hz hs
+      rw [Layered.Check.maskWorld_false]
       exact ⟨.ofKey trivial, .ofKey trivial, .ofKey trivial, natHead na hn, zeroHead ze hz, succHead su hs, literals⟩
     · intro b ff tt run
       obtain ⟨B, eq, hb, hf, ht⟩ := boolHeads b ff tt run
+      rw [Layered.Check.maskWorld_false]
       exact ⟨B, eq, .ofKey trivial, .ofKey trivial, .ofKey trivial, hb, hf, ht⟩
 
 private theorem queryStringOfStr {bytes : Str} {text : String}
