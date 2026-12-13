@@ -24025,11 +24025,14 @@ theorem nameMapOfSameFlat {m m' : storage.Map (alloc.sync.Arc Str) U32}
     rw [hashmap_get _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
       (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
       (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
-    simp only [alloc.sync.Arc.as_ref, find_eq_fmLook, Option.map_map]
+    simp only [alloc.sync.Arc.as_ref]
+    have hloc : Option.map Prod.snd (List.find? (fun x => decide (x.1 = key)) mp.«local».contents.entries) =
+        fmLook mp.«local».contents key := rfl
+    rw [hloc]
     cases fmLook mp.«local».contents key with
     | some v => rfl
     | none =>
-      simp only [Option.map_none, core.option.Option.is_none]
+      simp only [core.option.Option.is_none]
       by_cases hfl : mp.flat.isNone = true
       · simp only [hfl, ↓reduceIte]
       · simp only [Bool.not_eq_true] at hfl
@@ -24037,7 +24040,11 @@ theorem nameMapOfSameFlat {m m' : storage.Map (alloc.sync.Arc Str) U32}
         rw [hashset_contains _ (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
           (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
           (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
-        simp only [alloc.sync.Arc.as_ref, find_eq_fmLook, setMem, Option.isSome_map]
+        simp only [alloc.sync.Arc.as_ref, setMem]
+        have hrem : (List.find? (fun x => decide (x.1 = key)) mp.removed.map.contents.entries).isSome =
+            (fmLook mp.removed.map.contents key).isSome := by
+          unfold fmLook; rw [Option.isSome_map]
+        rw [hrem]
         by_cases hc : (fmLook mp.removed.map.contents key).isSome = true <;> simp only [hc, ↓reduceIte]
   refine prior.of_flat_eq flat ?_
   intro key _
