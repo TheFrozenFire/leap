@@ -1595,59 +1595,10 @@ private theorem check_ctor_cb_false_poll_sim
         obtain ⟨uTail4, preTail4⟩ := body_prefix _ _ run
         have hfalseS5 := allFalsePolls_split_left hfalse3 preTail4
         have hleg4 := allReplies_suffix (pre4 ▸ hleg3)
-        have hs5 : (match f with
-            | inductive.Fields.Positive =>
-              if c1.d.unsafe_ then do
-                let (r2, tupled_args1) ← inductive.recursive_argument (withTokenChecker tok₀ ck1) a s1 s s2
-                match r2 with
-                | core.result.Result.Ok val1 =>
-                  Result.ok (Sum.inl (c1, inductive.Fields.Positive, tupled_args1, val1))
-                | core.result.Result.Err e =>
-                  let back := fun (c3 : inductive.check_ctor.closure) =>
-                    let (_, _, _, v3, _, _, _, _, _, _, _, _) := c3
-                    (i, s, c1, v3, i1, inductive.Fields.Positive, s1, s2, v1, s3, b, v2)
-                  let back1 := fun (c3 : inductive.check_ctor.closure) =>
-                    let (_, _, _, _, _, _, _, _, v3, _, _, _) := c3
-                    (i, s, c1, v, i1, inductive.Fields.Positive, s1, s2, v3, s3, b, v2)
-                  let back2 := fun (c3 : inductive.check_ctor.closure) =>
-                    let (_, _, _, _, _, _, _, _, _, _, b4, _) := c3
-                    (i, s, c1, v, i1, inductive.Fields.Positive, s1, s2, v1, s3, b4, v2)
-                  let back3 := fun (c3 : inductive.check_ctor.closure) =>
-                    let (_, _, _, _, _, _, _, _, _, _, _, v3) := c3
-                    (i, s, c1, v, i1, inductive.Fields.Positive, s1, s2, v1, s3, b, v3)
-                  Result.ok (Sum.inr (core.result.Result.Err e, tupled_args1,
-                    (i, s, c1, v, i1, inductive.Fields.Positive, s1, s2, v1, s3, b, v2),
-                    back, back1, back2, back3))
-              else do
-                let s6 := alloc.vec.Vec.deref v1
-                let (r2, tupled_args1) ←
-                  inductive.positive (withTokenChecker tok₀ ck1) a s1 s s2 s6 (alloc.vec.Vec.new U32) (c1.d.name, count)
-                match r2 with
-                | core.result.Result.Ok val1 =>
-                  Result.ok (Sum.inl (c1, inductive.Fields.Positive, tupled_args1, val1))
-                | core.result.Result.Err e =>
-                  let back := fun (c3 : inductive.check_ctor.closure) =>
-                    let (_, _, _, v3, _, _, _, _, _, _, _, _) := c3
-                    (i, s, c1, v3, i1, inductive.Fields.Positive, s1, s2, v1, s3, b, v2)
-                  let back1 := fun (c3 : inductive.check_ctor.closure) =>
-                    let (_, _, _, _, _, _, _, _, v3, _, _, _) := c3
-                    (i, s, c1, v, i1, inductive.Fields.Positive, s1, s2, v3, s3, b, v2)
-                  let back2 := fun (c3 : inductive.check_ctor.closure) =>
-                    let (_, _, _, _, _, _, _, _, _, _, b4, _) := c3
-                    (i, s, c1, v, i1, inductive.Fields.Positive, s1, s2, v1, s3, b4, v2)
-                  let back3 := fun (c3 : inductive.check_ctor.closure) =>
-                    let (_, _, _, _, _, _, _, _, _, _, _, v3) := c3
-                    (i, s, c1, v, i1, inductive.Fields.Positive, s1, s2, v1, s3, b, v3)
-                  Result.ok (Sum.inr (core.result.Result.Err e, tupled_args1,
-                    (i, s, c1, v, i1, inductive.Fields.Positive, s1, s2, v1, s3, b, v2),
-                    back, back1, back2, back3))
-            | inductive.Fields.Restored =>
-              Result.ok (Sum.inl (c1, inductive.Fields.Restored, withTokenChecker tok₀ ck1, none))) =
-            Result.ok (match s5 with
-              | Sum.inl (c3, f1, ck2, sh) => Sum.inl (c3, f1, withTokenChecker tok₀ ck2, sh)
-              | Sum.inr (r0, ck2, cl0, k0, k1, k2, k3) =>
-                Sum.inr (r0, withTokenChecker tok₀ ck2, cl0, k0, k1, k2, k3)) ∧
-          (match s5 with
+        have key : ∀ {α β : Type} {X : Result α} {K : α → Result β} {w : α},
+            X = Result.ok w → Aeneas.Std.bind X K = K w := by
+          intro α β X K w h; subst h; exact bind_ok _ _
+        have hs5f : (match s5 with
             | Sum.inl (_, _, ck2, _) => EvalTransferWF ck2.en ∧ EngineStepFrame ck1.en ck2.en ∧
                 (RecordedModeOK ck1.en → RecordedModeOK ck2.en)
             | Sum.inr (_, ck2, _, _, _, _, _) => EvalTransferWF ck2.en ∧ EngineStepFrame ck1.en ck2.en ∧
@@ -1656,53 +1607,78 @@ private theorem check_ctor_cb_false_poll_sim
           | Restored =>
             have fin := (body_lift_ok s5Run).1
             cases Result.ok_injective fin
-            exact ⟨rfl, hwf1, EngineStepFrame.refl _, id⟩
+            exact ⟨hwf1, EngineStepFrame.refl _, id⟩
+          | Positive =>
+            by_cases huns : c1.d.unsafe_ = true
+            · replace s5Run := (body_dite_pos huns).symm.trans s5Run
+              obtain ⟨⟨r2, ck2⟩, midA, raRun, s5Run⟩ := body_bind_ok s5Run
+              obtain ⟨_, preA⟩ := body_prefix _ _ s5Run
+              obtain ⟨_, hwf2, hfr2, hrec2⟩ :=
+                inductive_recursive_argument_false_poll_sim_gen tok₀ hwf1 hleg3
+                  (allFalsePolls_split_left hfalseS5 preA) raRun
+              have fin := (body_lift_ok s5Run).1
+              cases r2 with
+              | Ok val1 => cases Result.ok_injective fin; exact ⟨hwf2, hfr2, hrec2⟩
+              | Err e2 => cases Result.ok_injective fin; exact ⟨hwf2, hfr2, hrec2⟩
+            · replace s5Run := (body_dite_neg huns).symm.trans s5Run
+              obtain ⟨⟨r2, ck2⟩, midA, pRun, s5Run⟩ := body_bind_ok s5Run
+              obtain ⟨_, preA⟩ := body_prefix _ _ s5Run
+              obtain ⟨_, hwf2, hfr2, hrec2⟩ :=
+                inductive_positive_false_poll_sim_gen tok₀ hwf1 hleg3
+                  (allFalsePolls_split_left hfalseS5 preA) pRun
+              have fin := (body_lift_ok s5Run).1
+              cases r2 with
+              | Ok val1 => cases Result.ok_injective fin; exact ⟨hwf2, hfr2, hrec2⟩
+              | Err e2 => cases Result.ok_injective fin; exact ⟨hwf2, hfr2, hrec2⟩
+        -- Rewrite the field branch of the goal by its value without restating the branch.
+        refine And.imp_left (fun h => (key (w := (match s5 with
+          | Sum.inl (c3, f1, ck2, sh) => Sum.inl (c3, f1, withTokenChecker tok₀ ck2, sh)
+          | Sum.inr (r0, ck2, cl0, k0, k1, k2, k3) =>
+            Sum.inr (r0, withTokenChecker tok₀ ck2, cl0, k0, k1, k2, k3))) ?hX).trans h) ?_
+        case hX =>
+          cases f with
+          | Restored =>
+            have fin := (body_lift_ok s5Run).1
+            cases Result.ok_injective fin
+            rfl
           | Positive =>
             by_cases huns : c1.d.unsafe_ = true
             · rw [ite_eq_left huns]
               replace s5Run := (body_dite_pos huns).symm.trans s5Run
               obtain ⟨⟨r2, ck2⟩, midA, raRun, s5Run⟩ := body_bind_ok s5Run
               obtain ⟨_, preA⟩ := body_prefix _ _ s5Run
-              obtain ⟨hraSrc, hwf2, hfr2, hrec2⟩ :=
+              obtain ⟨hraSrc, -, -, -⟩ :=
                 inductive_recursive_argument_false_poll_sim_gen tok₀ hwf1 hleg3
                   (allFalsePolls_split_left hfalseS5 preA) raRun
               have fin := (body_lift_ok s5Run).1
               rw [hraSrc, bind_ok]
               simp only [Aeneas.Std.uncurry_apply_pair]
               cases r2 with
-              | Ok val1 =>
-                cases Result.ok_injective fin
-                exact ⟨rfl, hwf2, hfr2, hrec2⟩
-              | Err e2 =>
-                cases Result.ok_injective fin
-                exact ⟨rfl, hwf2, hfr2, hrec2⟩
+              | Ok val1 => cases Result.ok_injective fin; rfl
+              | Err e2 => cases Result.ok_injective fin; rfl
             · rw [ite_eq_right huns]
               replace s5Run := (body_dite_neg huns).symm.trans s5Run
               obtain ⟨⟨r2, ck2⟩, midA, pRun, s5Run⟩ := body_bind_ok s5Run
               obtain ⟨_, preA⟩ := body_prefix _ _ s5Run
-              obtain ⟨hpSrc, hwf2, hfr2, hrec2⟩ :=
+              obtain ⟨hpSrc, -, -, -⟩ :=
                 inductive_positive_false_poll_sim_gen tok₀ hwf1 hleg3
                   (allFalsePolls_split_left hfalseS5 preA) pRun
               have fin := (body_lift_ok s5Run).1
               rw [hpSrc, bind_ok]
               simp only [Aeneas.Std.uncurry_apply_pair]
               cases r2 with
-              | Ok val1 =>
-                cases Result.ok_injective fin
-                exact ⟨rfl, hwf2, hfr2, hrec2⟩
-              | Err e2 =>
-                cases Result.ok_injective fin
-                exact ⟨rfl, hwf2, hfr2, hrec2⟩
-        rw [hs5.1, bind_ok]
+              | Ok val1 => cases Result.ok_injective fin; rfl
+              | Err e2 => cases Result.ok_injective fin; rfl
         cases s5 with
         | inr t0 =>
           rcases t0 with ⟨r0, ck2, cl0, k0, k1, k2, k3⟩
           have fin := (body_lift_ok run).1
           cases Result.ok_injective fin
-          exact ⟨rfl, hs5.2.1, hfr1.trans hs5.2.2.1, fun h => hs5.2.2.2 (hrec1 h)⟩
+          exact ⟨rfl, hs5f.1, hfr1.trans hs5f.2.1, fun h => hs5f.2.2 (hrec1 h)⟩
         | inl t0 =>
           rcases t0 with ⟨c3, f1, ck2, shape⟩
-          obtain ⟨hwf2, hfr2, hrec2⟩ := hs5.2
+          obtain ⟨hwf2, hfr2, hrec2⟩ := hs5f
+          change Aeneas.Std.bind (term.Terms.Insts.CoreOpsDerefDerefStorage.deref ck2.en.t) _ = _ ∧ _
           obtain ⟨sc, hsc, run⟩ := body_bind_lift_ok run
           change Result.ok ck2.en.t.scope = Result.ok sc at hsc; cases Result.ok_injective hsc
           obtain ⟨nv, mid5, vRun, run⟩ := body_bind_ok run
@@ -1756,19 +1732,20 @@ private theorem check_ctor_cb_false_poll_sim
           | some p =>
             rcases p with ⟨family, xs⟩
             dsimp only at run ⊢
-            obtain ⟨bs, hbs, run⟩ := body_bind_lift_ok run
-            obtain ⟨it, hit, run⟩ := body_bind_lift_ok run
-            obtain ⟨bs1, mid9, lpRun, run⟩ := body_bind_ok run
-            obtain ⟨hlpSrc, hmid9⟩ := check_ctor_call_mut_loop_src lpRun
+            obtain ⟨bs, hbs, runA⟩ := body_bind_lift_ok run
+            obtain ⟨it, hit, runB⟩ := body_bind_lift_ok runA
+            obtain ⟨bs1, mid9, lpRun, runC⟩ := body_bind_ok runB
+            obtain ⟨hlpSrc, hmid9⟩ := body_lift_ok lpRun
             subst hmid9
-            obtain ⟨⟨i2, ck5⟩, mid10, bndRun, run⟩ := body_bind_ok run
+            obtain ⟨⟨i2, ck5⟩, mid10, bndRun, runD⟩ := body_bind_ok runC
             obtain ⟨hbndSrc, hwf5, hfr5, hrec5⟩ :=
               checker_bind_flat_sim_gen tok₀ hwf4 hleg8 bndRun
-            have fin := (body_lift_ok run).1
+            have fin := (body_lift_ok runD).1
             obtain ⟨v3, hv3, fin⟩ := bind_eq_ok fin
             obtain ⟨v4, hv4, fin⟩ := bind_eq_ok fin
             obtain ⟨v5, hv5, fin⟩ := bind_eq_ok fin
             cases Result.ok_injective fin
+            change Aeneas.Std.bind _ _ = _ ∧ _
             rw [hbs, bind_ok, hit, bind_ok, hlpSrc, bind_ok]
             rw [hbndSrc, bind_ok]
             simp only [Aeneas.Std.uncurry_apply_pair]
