@@ -47,7 +47,7 @@ theorem register_artifact_keeps_view_fields {before after : parse.Input} {key di
 
 private theorem replayed_quotient_publication_frame {input after : parse.Input} {row : env.Decl} {display : U32}
     (call : quotient.check_replayed input row display = Result.ok (.Ok (), after)) :
-    Layered.Check.DeclsKept input.env after.env ∧ after.views = input.views ∧ queuedWork after = queuedWork input := by
+    Layered.Check.DeclsKept input.env after.env ∧ after.views = input.views ∧ replayControlFields after = replayControlFields input := by
   unfold quotient.check_replayed at call
   cases kind : row.kind <;> simp only [kind] at call
   all_goals try (simp at call)
@@ -164,7 +164,7 @@ private theorem partial_registration_outputs {block : BlockReader} {number : U32
         Result.ok (result, tail) → tail = reader ∧ result.env = input.env ∧
         moduleViewFields result.views = moduleViewFields input.views ∧
         OwnerRegistrations iter.iter.val input.views result.views ∧
-        result.t = input.t ∧ queuedWork result = queuedWork input := by
+        result.t = input.t ∧ replayControlFields result = replayControlFields input := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop0
   intro loop ih iter input result tail call
   dsimp only at call
@@ -195,7 +195,7 @@ private theorem insert_registration_outputs {directory : Directory} {reader : Re
         Result.ok result → insertCursor result = reader ∧
         (∀ out tail, result ≠ .inr (.Ok (), out, tail)) ∧
         (∀ out tail, result = .inl (out, tail) →
-          OwnerRegistrations (declarations.val.reverse.map env.Decl.name) input.views out.views ∧ out.t = input.t ∧ queuedWork out = queuedWork input) := by
+          OwnerRegistrations (declarations.val.reverse.map env.Decl.name) input.views out.views ∧ out.t = input.t ∧ replayControlFields out = replayControlFields input) := by
   partial_induct parse.artifact.decls.BlockReader.read_block_loop0_loop1
   intro loop ih declarations input index result call
   dsimp only at call
@@ -229,15 +229,11 @@ private theorem insert_registration_outputs {directory : Directory} {reader : Re
       have returned := register_artifact_keeps_input registered
       have views : inserted.views = input.views := by rw [insertFrame]
       have insertedT : inserted.t = input.t := by rw [insertFrame]
-      have insertedJobs : queuedWork inserted = queuedWork input := by
-        change inserted.jobs = input.jobs
-        rw [insertFrame]
+      have insertedControl : replayControlFields inserted = replayControlFields input := by rw [insertFrame]
       have nextT : registeredInput.t = inserted.t := by rw [returned]
-      have nextJobs : queuedWork registeredInput = queuedWork inserted := by
-        change _ = inserted.jobs
-        rw [returned]
+      have nextControl : replayControlFields registeredInput = replayControlFields inserted := by rw [returned]
       exact ⟨views ▸ OwnerRegistrations.artifact_cons (before := inserted) registered registrations,
-        terms.trans (nextT.trans insertedT), work.trans (nextJobs.trans insertedJobs)⟩
+        terms.trans (nextT.trans insertedT), work.trans (nextControl.trans insertedControl)⟩
 
 private abbrev PartialNameMap :=
   core.iter.adapters.map.Map (core.slice.iter.Iter env.Decl)
@@ -354,7 +350,7 @@ inductive BlockPublication (input output : parse.Input) (group : Group)
       (saved : moduleViewFields output.views = moduleViewFields checked.views)
       (owners : OwnerRegistrations (declarations.val.map env.Decl.name) checked.views output.views)
       (terms : output.t = checked.t)
-      (work : queuedWork output = queuedWork checked) :
+      (work : replayControlFields output = replayControlFields checked) :
       BlockPublication input output group declarations reader tail start
   | inserted {directory : Directory} {checked : parse.Input} {count : Usize}
       {reversed : alloc.vec.Vec env.Decl}
@@ -364,7 +360,7 @@ inductive BlockPublication (input output : parse.Input) (group : Group)
       (checking : checked = input ∨ ∃ row display, declarations.val[0]? = some row ∧
         quotient.check_replayed input row display = Result.ok (.Ok (), checked))
       (terms : output.t = checked.t)
-      (work : queuedWork output = queuedWork input)
+      (work : replayControlFields output = replayControlFields input)
       (owners : OwnerRegistrations (declarations.val.map env.Decl.name) checked.views output.views)
       (publish : parse.artifact.decls.BlockReader.read_block_loop0_loop1 directory reversed
         { checked with count } reader start 0#usize = Result.ok (.inl (output, tail))) :
@@ -634,7 +630,7 @@ private theorem block_publication_calls_with_registration {block : BlockReader} 
         | inl pair =>
           rcases pair with ⟨directory, checked⟩
           have checkedFrame : Layered.Check.DeclsKept input.env checked.env ∧
-              checked.views = input.views ∧ queuedWork checked = queuedWork input ∧
+              checked.views = input.views ∧ replayControlFields checked = replayControlFields input ∧
               (checked = input ∨ ∃ row display, declarations.val[0]? = some row ∧
                 quotient.check_replayed input row display = Result.ok (.Ok (), checked)) ∧
               directory = block.directory := by

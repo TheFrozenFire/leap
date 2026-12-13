@@ -1574,9 +1574,4 @@ theorem checker_infer_sort_true_poll_refusal : CheckerInferSortTruePollRefusalSp
     checker_infer_sort_cancel_control wf ready legal run used (List.append_nil _).symm polled
   exact ⟨refused, ready', reached, recorded, frame.1, frame.2⟩
 
-/-- Inference preserves the physical frame on every returning verdict. -/
-theorem checker_infer_sort_phys_run : CheckerInferSortPhysRunSpec := by
-  sorry
-
-
 end Layered.Stateful.EvalPollSim

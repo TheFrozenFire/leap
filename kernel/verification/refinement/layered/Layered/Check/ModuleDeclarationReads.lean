@@ -77,7 +77,7 @@ private theorem declaration_loop_not_ok (block : parse.artifact.decls.BlockReade
               exact ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ read
   · cases Result.ok_injective read
 
-private theorem group_eq_single {g : parse.artifact.decls.Group}
+theorem group_eq_single {g : parse.artifact.decls.Group}
     (h : parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq g .Single = Result.ok true) :
     g = .Single := by
   have agrees := Result.ok_injective h

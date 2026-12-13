@@ -177,7 +177,7 @@ private theorem mutual_insert_rows {names : alloc.vec.Vec U32} {scope : alloc.ve
       parse.Input.mutual_definitions_loop0_loop0 iter input names scope = Result.ok (.inl output) →
       EnvRows input.env prior →
       EnvRows output.env (installedByKey (iter.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
-      queuedWork output = queuedWork input ∧ envNameFields output.env = envNameFields input.env := by
+      replayControlFields output = replayControlFields input ∧ envNameFields output.env = envNameFields input.env := by
   partial_induct parse.Input.mutual_definitions_loop0_loop0
   intro loop ih iter input output prior call rows
   obtain ⟨⟨item, rest⟩, nextAt, call⟩ := bind_eq_ok call
@@ -208,7 +208,7 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
       EnvRows input.env prior →
       (∀ pair ∈ sliceRest iter, ∃ hints, pair.1.kind = .Definition pair.2 hints) →
       EnvRows output.env (installedByKey (decls.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
-      queuedWork output = queuedWork input ∧ envNameFields output.env = envNameFields input.env := by
+      replayControlFields output = replayControlFields input ∧ envNameFields output.env = envNameFields input.env := by
   partial_induct parse.Input.mutual_definitions_loop0
   intro loop ih input iter output prior result call success rows definitions
   obtain ⟨⟨item, rest⟩, popped, call⟩ := bind_eq_ok call
@@ -267,7 +267,7 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
       | inl state =>
         obtain ⟨next, nextDecls, nextNames, nextScope, nextIter⟩ := state
         have same : next.env = input.env ∧ next.views = input.views ∧ next.t = input.t ∧
-            queuedWork next = queuedWork input ∧ nextDecls = decls ∧ nextNames = names ∧ nextScope = scope ∧ nextIter = rest := by
+            replayControlFields next = replayControlFields input ∧ nextDecls = decls ∧ nextNames = names ∧ nextScope = scope ∧ nextIter = rest := by
           unwind checked using [check_uninterpreted_expr_sp]
           all_goals try (cases Result.ok_injective checked)
           have frame : SPOnly _ input := SPOnly.trans (by assumption) (by assumption)
@@ -280,7 +280,7 @@ private theorem mutual_check_rows {decls : alloc.vec.Vec (env.Decl × U32)}
             simp only []
             rw [← termFrame]
             exact builtins_validate_definition_eq defKind (by assumption)
-          · simpa only [] using congrArg queuedWork nextAt
+          · simpa only [] using congrArg replayControlFields nextAt
         obtain ⟨sameEnv, sameViews, sameTerms, sameWork, declsEq, namesEq, scopeEq, iterEq⟩ := same
         have nextRows : EnvRows next.env prior := sameEnv.symm ▸ rows
         simp only [declsEq, namesEq, scopeEq, iterEq] at call
@@ -293,7 +293,7 @@ private theorem mutual_definitions_rows {input output : parse.Input} {defs : all
     (definitions : ∀ pair ∈ defs.val, ∃ hints, pair.1.kind = .Definition pair.2 hints)
     (call : parse.Input.mutual_definitions input defs = Result.ok (.Ok (), output)) :
     EnvRows output.env (installedByKey (defs.val.map Prod.fst).reverse prior) ∧ output.views = input.views ∧ output.t = input.t ∧
-      queuedWork output = queuedWork input ∧ envNameFields output.env = envNameFields input.env := by
+      replayControlFields output = replayControlFields input ∧ envNameFields output.env = envNameFields input.env := by
   have atEntry : ∀ it, SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
       alloc.alloc.Global defs = Result.ok it →
       ∀ pair ∈ sliceRest it, ∃ hints, pair.1.kind = .Definition pair.2 hints := by
@@ -323,7 +323,7 @@ theorem rechecked_registration_rows {input checked output : parse.Input}
     (check : parse.Input.mutual_definitions input defs = Result.ok (.Ok (), checked))
     (published : output.env = checked.env) :
     EnvRows output.env (installedByKey declarations.val.reverse prior) ∧
-    checked.views = input.views ∧ checked.t = input.t ∧ queuedWork checked = queuedWork input ∧
+    checked.views = input.views ∧ checked.t = input.t ∧ replayControlFields checked = replayControlFields input ∧
       envNameFields output.env = envNameFields input.env := by
   obtain ⟨keys, definitions⟩ := rechecked_definitions operands
   obtain ⟨rows, views, terms, work, names⟩ := mutual_definitions_rows before definitions check
@@ -331,7 +331,7 @@ theorem rechecked_registration_rows {input checked output : parse.Input}
   exact ⟨rows, views, terms, work, names⟩
 
 /-- Insertion and masked rechecking agree on the decoded rows and preserve
-the saved partial definitions through registration. -/
+the saved partial definitions and replay controls through registration. -/
 theorem BlockPublication.rows_frame {input output : parse.Input}
     {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
@@ -340,16 +340,17 @@ theorem BlockPublication.rows_frame {input output : parse.Input}
     (distinct : (declarations.val.map (·.name)).Nodup) :
     EnvRows output.env (installedByKey declarations.val prior) ∧
     moduleViewFields output.views = moduleViewFields input.views ∧
-      OwnerRegistrations (declarations.val.map env.Decl.name) input.views output.views := by
+      OwnerRegistrations (declarations.val.map env.Decl.name) input.views output.views ∧
+      replayControlFields output = replayControlFields input := by
   cases publication with
-  | @inserted directory checked count reversed order kept saved _ _ _ owners call =>
+  | @inserted directory checked count reversed order kept saved _ _ work owners call =>
     obtain ⟨rows, _, mask, _⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) call
     rw [order, installedByKey_reverse prior distinct] at rows
-    exact ⟨rows, mask.trans (congrArg moduleViewFields saved), saved ▸ owners⟩
-  | rechecked _ _ operands check post saved owners _ _ =>
-    obtain ⟨rows, kept, _⟩ := rechecked_registration_rows before operands check post
+    exact ⟨rows, mask.trans (congrArg moduleViewFields saved), saved ▸ owners, work⟩
+  | rechecked _ _ operands check post saved owners _ work =>
+    obtain ⟨rows, kept, _, controls, _⟩ := rechecked_registration_rows before operands check post
     rw [installedByKey_reverse prior distinct] at rows
-    exact ⟨rows, saved.trans (congrArg moduleViewFields kept), kept ▸ owners⟩
+    exact ⟨rows, saved.trans (congrArg moduleViewFields kept), kept ▸ owners, work.trans controls⟩
 
 /-- The stored terms through a payload block are unchanged unless the actual
 first declaration is checked as a quotient primitive. -/
@@ -389,17 +390,6 @@ theorem BlockPublication.name_fields {input output : parse.Input}
   | rechecked _ _ operands check post _ _ _ _ =>
     exact ⟨input, (rechecked_registration_rows before operands check post).2.2.2.2, .inl rfl⟩
 
-/-- Neither an inserted block nor a masked recheck submits background work. -/
-theorem BlockPublication.queued_work {input output : parse.Input}
-    {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
-    {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
-    (publication : BlockPublication input output group declarations reader tail start)
-    (before : EnvRows input.env prior) : queuedWork output = queuedWork input := by
-  cases publication with
-  | inserted _ _ _ _ _ work _ _ => exact work
-  | rechecked _ _ operands check post _ _ _ work =>
-    exact work.trans (rechecked_registration_rows before operands check post).2.2.2.1
-
 /-- The payload reader publishes blocks in directory order, retaining the
 same mask across the complete sequence. -/
 theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block input reader
@@ -409,7 +399,7 @@ theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block i
     EnvRows output.env (installedByKey declarations.flatten prior) ∧
       moduleViewFields output.views = moduleViewFields input.views ∧
       OwnerRegistrations (declarations.flatten.map env.Decl.name) input.views output.views ∧
-      queuedWork output = queuedWork input := by
+      replayControlFields output = replayControlFields input := by
   induction trace generalizing prior with
   | nil => exact ⟨before, rfl, .nil, rfl⟩
   | @cons _ _ _ _ _ _ _ decoded _ complete _ _ rest _ _ _ _ _ _ _ decodedAt publication _ _ ih =>
@@ -417,11 +407,11 @@ theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block i
       simpa only [List.flatten_cons, List.map_append] using distinct
     obtain ⟨headKeys, restKeys, _⟩ := List.nodup_append.mp parts
     have published := (block_publication_calls publication).2
-    obtain ⟨afterHead, headMask, headOwners⟩ :=
+    obtain ⟨afterHead, headMask, headOwners, headWork⟩ :=
       published.rows_frame before (by simpa only [decodedAt] using headKeys)
     rw [decodedAt] at afterHead headOwners
     obtain ⟨afterRest, restMask, restOwners, restWork⟩ := ih afterHead restKeys
-    refine ⟨?_, restMask.trans headMask, ?_, restWork.trans (published.queued_work before)⟩
+    refine ⟨?_, restMask.trans headMask, ?_, restWork.trans headWork⟩
     · rw [← installedByKey_reverse prior distinct, List.flatten_cons, List.reverse_append,
         installedByKey_append, installedByKey_reverse prior headKeys, installedByKey_reverse _ restKeys]
       exact afterRest
@@ -441,7 +431,7 @@ theorem ReplayBinds.registration_frame
       EnvRows after.env (installedByKey declarations.flatten prior) ∧
       moduleViewFields after.views = moduleViewFields before.views ∧
       OwnerRegistrations rows.declarations.val call.afterTerms.views after.views ∧
-      queuedWork after = queuedWork before := by
+      replayControlFields after = replayControlFields before := by
   obtain ⟨decls, trace, order⟩ := call.payload_order
   obtain ⟨prepared, distinct⟩ := call.payload_prefix_fresh
   obtain ⟨installed, viewFields, registrations, work⟩ :=
@@ -881,7 +871,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
         after.views.current = some owner ∧ after.views.identities = registered.identities ∧
         after.views.next_row = before.views.next_row ∧ after.views.owners = before.views.owners ∧
         after.views.native_modules = before.views.native_modules ∧ after.views.native_indices = before.views.native_indices ∧
-        after.t = before.t ∧ queuedWork after = queuedWork before ∧
+        after.t = before.t ∧ replayControlFields after = replayControlFields before ∧
         envNameFields after.env = envNameFields before.env ∧ after.views.local.flat = none ∧
         after.transaction = before.transaction ∧
         (∀ snaps, EnvJournaled before.env snaps → EnvJournaled after.env snaps) := by
@@ -985,7 +975,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   have hmidE : mid.env = environment := by rw [hmid]
                   obtain ⟨_, hmidV⟩ : ∃ v, mid.views = { selectedViews with direct_imports := v } := ⟨_, by rw [hmid]⟩
                   have hmidT : mid.t = before.t := by rw [hmid]
-                  have hmidJ : mid.jobs = before.jobs := by rw [hmid]
+                  have hmidJ : replayControlFields mid = replayControlFields before := by rw [hmid]
                   have hmidTr : mid.transaction = before.transaction := by rw [hmid]
                   exact ⟨effective, by rw [hmidE]; exact effectiveRows,
                     by rw [hmidV]; rwa [keptMask],
@@ -1015,7 +1005,7 @@ theorem enter_module_mask_frame (arc : ArcGetMutLaw)
                   have hmidE : mid.env = environment := by rw [hmid]
                   obtain ⟨_, hmidV⟩ : ∃ v, mid.views = { selectedViews with direct_imports := v } := ⟨_, by rw [hmid]⟩
                   have hmidT : mid.t = before.t := by rw [hmid]
-                  have hmidJ : mid.jobs = before.jobs := by rw [hmid]
+                  have hmidJ : replayControlFields mid = replayControlFields before := by rw [hmid]
                   have hmidTr : mid.transaction = before.transaction := by rw [hmid]
                   exact ⟨effective, by rw [hmidE]; exact effectiveRows,
                     by rw [hmidV]; rwa [keptMask],

@@ -1587,11 +1587,9 @@ theorem ReaderBinds.replay_idle {H : Type} {inst : parse.artifact.SectionHasher 
     enter_module_mask_frame arc markedRows empty entry.enter
   obtain ⟨_, flush, _, _, _, _, _, _, _, jobsAt⟩ := input_checkpoint_frame entry.moduleMark
   obtain ⟨_, _, idleJobs⟩ := flush_rows_views mapErrOk flush
-  obtain ⟨prepared, distinct⟩ := call.replay.payload_prefix_fresh
-  obtain ⟨_, trace, names, _, _⟩ := call.replayed_rows openedRows
-  obtain ⟨_, _, _, replayedWork⟩ := trace.rows_frame (openedRows.kept prepared.1.1) (names.symm ▸ distinct)
-  have work := (replayedWork.trans prepared.1.2.2.2.1).trans enteredWork
-  change call.replayed.jobs = entry.marked.jobs at work
+  obtain ⟨_, _, _, _, _, _, replayedWork⟩ := call.replay.registration_frame openedRows
+  have work : call.replayed.jobs = entry.marked.jobs :=
+    congrArg Prod.fst (replayedWork.trans enteredWork)
   rw [work, jobsAt, idleJobs]
 
 /-- The outer checkpoint on an inactive, drained input preserves the packed

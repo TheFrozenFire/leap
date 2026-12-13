@@ -350,11 +350,12 @@ private theorem import_replay_close_fields
     {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
     (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
     (call : ModuleCodec.ReplayBinds opened replayed reader arg tag rows addresses) :
-    replayed.jobs.val = [] ∧ replayed.views.installed_blocks = alloc.vec.Vec.new _ ∧
+    replayed.transaction_failed = false ∧ replayed.clique = none ∧ replayed.jobs.val = [] ∧
+      replayed.views.installed_blocks = alloc.vec.Vec.new _ ∧
       ∃ curOrd, replayed.views.current = some curOrd := by
   obtain ⟨_, _, _, _, viewFields, _, work⟩ := call.registration_frame rep.packed.envRows
   have emptyWork : replayed.jobs.val = [] :=
-    (congrArg alloc.vec.Vec.val work).trans (import_open_jobs_empty inv rep)
+    (congrArg (fun fields => fields.1.val) work).trans (import_open_jobs_empty inv rep)
   obtain ⟨baseInv, _, inactive, _, native, unpublished, _, openedModel⟩ := inv
   let view : Model.View := ⟨M.index, Model.closureOf k₀ M, false⟩
   have active : k.view = some view := by rw [openedModel]
@@ -373,7 +374,9 @@ private theorem import_replay_close_fields
     apply alloc.vec.Vec.ext
     apply List.length_eq_zero_iff.mp
     simpa only [List.length_map, List.length_nil] using congrArg List.length lengthColumns
-  exact ⟨emptyWork, (congrArg (fun fields => fields.2.2.2) viewFields).trans noBlocks,
+  exact ⟨(congrArg (fun fields => fields.2.2) work).trans rep.notFailed.1,
+    (congrArg (fun fields => fields.2.1) work).trans rep.caches.entry.2,
+    emptyWork, (congrArg (fun fields => fields.2.2.2) viewFields).trans noBlocks,
     ord, (congrArg (fun fields => fields.2.1) viewFields).trans current⟩
 
 section
@@ -1304,15 +1307,12 @@ private theorem import_replay_fixed_routes_and_eq
     exact oldRoute disp key `Eq named eqFixed route
 
 private theorem import_close_accepted
-    {opened replayed closed : parse.Input} {arg : parse.artifact.Module}
-    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
-    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    {opened replayed closed : parse.Input}
     {k₀ k : Model.KM} {g₀ g : RepGhost} {ctr : Nat}
     {M : Model.ModuleArg} {σ : Model.ASection} {ν : Nat → Model.Name} {installed : List Model.MEntry}
     {mcp : parse.artifact.ModuleCheckpoint} {smIn smOut : SavedMark}
     {after : U32 → Option env.Decl} {o : Option InputId}
     {used rest : Cursor pureSignature} {rs rs' : ReplyState}
-    (call : ReplayBinds opened replayed reader arg tag rows addresses)
     (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
     (valid : Model.ValidMask k₀.flushed (Model.closureOf' k₀ (M.imports.map Prod.fst)) M.partialAxioms)
     (shape : g.marks = smIn :: smOut :: g₀.marks.map EnterViewProof.clearMarkDeps)
@@ -1324,7 +1324,10 @@ private theorem import_close_accepted
     (identity : DeclIdentityOK replayed ({ k with entries := k.entries ++ installed } : Model.KM).toK.entries after)
     (marks : RepMarksM replayed k { g with rows := after } ctr)
     (views : RepViewsCloseInput replayed { k with entries := k.entries ++ installed } M after)
-    (healthy : replayed.transaction_failed = false) (localFlat : replayed.views.«local».flat = none)
+    (healthy : replayed.transaction_failed = false) (empty : replayed.jobs.val = [])
+    (blocks : replayed.views.installed_blocks = alloc.vec.Vec.new _)
+    {ord : U32} (current : replayed.views.current = some ord)
+    (localFlat : replayed.views.«local».flat = none)
     (replies : SimpleReplies pureSessionProgram.closures o rs used rs')
     (run : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint replayed mcp.module)
       used rest (.Ok (), closed)) :
@@ -1391,7 +1394,6 @@ private theorem import_close_accepted
     intro e mem
     obtain ⟨entry, present, rfl⟩ := List.mem_map.mp mem
     exact (import_close_owned_checked inv.2.2.2.1 entryEq realized).2 entry present
-  obtain ⟨empty, blocks, ord, current⟩ := import_replay_close_fields inv rep call
   obtain ⟨closedRep, extra, growth, _, copies, domain⟩ :=
     commit_import_inner_physical (g := gReplay) packed partialShape live caches identity
       (import_replay_marks_append marks) views healthy modelHealthy empty caches.entry.2 deferred
@@ -1734,16 +1736,6 @@ end
 section
 open Layered.Check.ModuleCodec
 
-private theorem import_replay_commit_control
-    {opened replayed : parse.Input} {arg : parse.artifact.Module}
-    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
-    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
-    {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat} {M : Model.ModuleArg}
-    (call : ReplayBinds opened replayed reader arg tag rows addresses)
-    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr) :
-    replayed.transaction_failed = false ∧ replayed.clique = none ∧ replayed.views.«local».flat = none := by
-  sorry
-
 private theorem import_replay_close_backing
     {opened replayed : parse.Input} {arg : parse.artifact.Module}
     {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
@@ -1762,11 +1754,8 @@ private theorem import_replay_close_backing
     (rootKept : replayed.root = opened.root)
     (kept : ∀ h d, g.rows h = some d → after h = some d)
     (origins : ∀ h d, after h = some d → g.rows h = some d ∨ h ∈ rows.declarations.val)
-    (noCopy : ∀ e ∈ installed, ∀ r ∈ e.rows, ∀ fixed ∈ Model.fixedNames, ¬ Model.IsCopyOf fixed r.name)
-    (safe : ∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
-      r.unsafeFlag = false ∧ r.partialFlag = false) :
-    PartialShape replayed.env ∧ EnvOK replayed.t replayed.env synthetic.Context.LIVE after ∧
-      RepCaches replayed { g with rows := after } ∧
+    (noCopy : ∀ e ∈ installed, ∀ r ∈ e.rows, ∀ fixed ∈ Model.fixedNames, ¬ Model.IsCopyOf fixed r.name) :
+    RepCaches replayed { g with rows := after } ∧
       RepViewsCloseInput replayed { k with entries := k.entries ++ installed } M after := by
   sorry
 
@@ -1876,7 +1865,7 @@ theorem import_realizes
   obtain ⟨wirePrefix, bytesEq, provEq, manifest⟩ :=
     replay_manifest_input openedInv henc parsed matchingName matchingToolchain tag direct
   have encoded : Model.Encodes σ (wirePrefix ++ bytesOfU8List run.payload.remaining.val) := bytesEq ▸ henc
-  have replaySource :=
+  obtain ⟨replaySource, localFlat⟩ :=
     import_replay_success_src openedRep _ _ _ _ run.replayLegal run.replay.truncate
   obtain ⟨growReplay, ν, new, replayRows, packed, kept, origins, references, realized, noncopy,
     _, rowCount, addresses, addressCount, handles, identities, nameBounds, declBounds,
@@ -1898,8 +1887,8 @@ theorem import_realizes
     funext h
     exact Result.ok_injective ((rollbackPacked.envRows.map h).symm.trans (packed.envRows.map h))
   subst rollbackRows
-  obtain ⟨safeReplay, noClique, localFlat⟩ := import_replay_commit_control call openedInv openedRep
-  obtain ⟨idle, _, _⟩ := import_replay_close_fields openedInv openedRep call
+  obtain ⟨safeReplay, noClique, idle, blocks, ordinal, current⟩ :=
+    import_replay_close_fields openedInv openedRep call
   obtain ⟨owner, parent, _⟩ :=
     import_open_checkpoint_ready openedInv openedRep rollbackMarks openMarks innerToken publicationToken
   have closed := import_accepted_commit_storage owner safeReplay idle noClique run.closeModule
@@ -1959,8 +1948,10 @@ theorem import_realizes
   have root : run.replayed.root = run.opened.root :=
     (rollbackMarks.constant innerMark (show innerMark ∈ ({ openedGhost with rows := replayRows } : RepGhost).marks
       from headMark)).2.1.symm.trans (openedRep.marks.constant innerMark headMark).2.1
-  obtain ⟨partialShape, live, caches, views⟩ := import_replay_close_backing call openedInv openedRep
-    growReplay packed installedOpen coverage fixedDisplays root kept origins installedNoCopy safe
+  obtain ⟨partialShape, live⟩ :=
+    import_replay_env_invariants call openedRep growReplay packed coverage origins safe
+  obtain ⟨caches, views⟩ := import_replay_close_backing call openedInv openedRep
+    growReplay packed installedOpen coverage fixedDisplays root kept origins installedNoCopy
   obtain ⟨fixedRoutes, eqCandidates⟩ := import_replay_fixed_routes_and_eq call openedRep openedInv
     growReplay root origins fixedDisplays
   let kClosed : Model.KM := { k.flushed with
@@ -1968,8 +1959,9 @@ theorem import_realizes
     marks := importMark k .modOuter :: k.marks }
   let gClosed : RepGhost := ⟨postGhost.rows, (publicationMark :: g.marks).map EnterViewProof.clearMarkDeps⟩
   have ⟨closedRep, extra, growth, copies, domain⟩ :=
-    import_close_accepted call openedInv openedRep validMask openMarks innerToken installedOpen
-      packed partialShape live caches (by simpa only [Model.KM.toK, List.map_append] using identity) rollbackMarks views safeReplay localFlat run.closeLegal run.closeModule
+    import_close_accepted openedInv openedRep validMask openMarks innerToken installedOpen
+      packed partialShape live caches (by simpa only [Model.KM.toK, List.map_append] using identity) rollbackMarks views
+      safeReplay idle blocks current localFlat run.closeLegal run.closeModule
   change RepMPrePublish run.closed kClosed M gClosed openedCtr at closedRep
   have owned := import_close_owned_entries (kClosed := kClosed) hinv openedInv.2.2.1 openedInv.2.2.2.2.2.1
     rfl installedOpen
@@ -2413,13 +2405,12 @@ theorem import_module_artifact_sim
         obtain ⟨hrep, kOpen, gOpen, ctrOpen, openInv,
           ⟨inner, outer, shape, innerToken, outerToken, savedGrow, savedRows⟩, openRep⟩ :=
           import_late_open hrep hinv hmod hctr prep openRun openLegal
-        have replaySource :=
+        obtain ⟨replaySource, localFlat⟩ :=
           import_replay_success_src openRep _ _ _ _ (SimpleReplies.allLegal replayLegal) replayRun.truncate
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
         obtain ⟨_, _, _, _, _, packed, marks, caches⟩ :=
           import_replay_success_frame openRep openInv replaySource
-        obtain ⟨readyReplay, noClique, localFlat⟩ := import_replay_commit_control call openInv openRep
-        obtain ⟨idle, _, _⟩ := import_replay_close_fields openInv openRep call
+        obtain ⟨readyReplay, noClique, idle, _, _⟩ := import_replay_close_fields openInv openRep call
         obtain ⟨_, growth, quot, step, restored⟩ :=
           import_refused_inner_commit hrep hquot openInv openRep shape innerToken outerToken
             savedGrow savedRows packed marks caches localFlat readyReplay idle noClique
@@ -2436,13 +2427,12 @@ theorem import_module_artifact_sim
         obtain ⟨hrep, kOpen, gOpen, ctrOpen, openInv,
           ⟨inner, outer, shape, innerToken, outerToken, _, _⟩, openRep⟩ :=
           import_late_open hrep hinv hmod hctr prep openRun openLegal
-        have replaySource :=
-          import_replay_success_src openRep _ _ _ _ (SimpleReplies.allLegal replayLegal) replayRun.truncate
+        have replaySource := (import_replay_success_src openRep _ _ _ _
+          (SimpleReplies.allLegal replayLegal) replayRun.truncate).1
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
         obtain ⟨_, _, _, _, _, _, marks, _⟩ :=
           import_replay_success_frame openRep openInv replaySource
-        obtain ⟨readyReplay, noClique, _⟩ := import_replay_commit_control call openInv openRep
-        obtain ⟨idle, _, _⟩ := import_replay_close_fields openInv openRep call
+        obtain ⟨readyReplay, noClique, idle, _, _⟩ := import_replay_close_fields openInv openRep call
         obtain ⟨owner, parent, inactiveMark⟩ :=
           import_open_checkpoint_ready openInv openRep marks shape innerToken outerToken
         have closedPost := import_accepted_commit_storage owner readyReplay idle noClique closeRun
