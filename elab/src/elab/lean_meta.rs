@@ -5568,6 +5568,7 @@ impl<C: Core> Elab<C> {
         for r in recs {
             let rec = crate::record::Record::from_json(&mut self.m.st().names, &crate::json::J::parse(&r.record))
                 .map_err(|e| crate::meta::Ex::error(format!("meta layer: a record {}: {e}", r.record)))?;
+            self.take_lean_structural_info(&rec, &r.entries)?;
             match rec {
                 crate::record::Record::Tag(crate::record::Tag::Namespace, n) => self.register_namespace(n)?,
                 rec => {
@@ -5581,6 +5582,37 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// The equation info of a function Lean code defined by structural recursion (`registerEqnsInfo`'s
+    /// `Structural.eqnInfoExt` entry, which record `r` carries in `entries`), registered for the native equation
+    /// generators as the native elaborator registers its own definitions': their equations split the pre-definition
+    /// as Lean's `mkEqns` does.
+    fn take_lean_structural_info(&mut self, r: &crate::record::Record, entries: &Obj<lean_rt::view::Array<Any>>) -> R<()> {
+        use lean_rt::view::Prod;
+        use lean_rt::views as lean;
+        let crate::record::Record::StructuralRec { name, .. } = *r else { return Ok(()) };
+        if self.m.structural_info(name).is_some() {
+            return Ok(());
+        }
+        let bad = |e: String| crate::meta::Ex::error(format!("meta layer: {e}"));
+        let mut meta = Meta::enter(self).ok_or_else(|| bad("equation info without the meta layer".into()))?;
+        let h = &mut meta.rt.host;
+        let mut found = None;
+        for entry in entries.borrow().iter() {
+            if name_string(entry.field(0).downcast::<lean_rt::views::Name>().map_err(bad)?) != "Lean.Elab.Structural.eqnInfoExt" {
+                continue;
+            }
+            let e = entry.field(1).downcast::<Prod<lean::Name, lean::StructuralEqnInfo>>().map_err(bad)?;
+            let (n, info) = stock::structural_eqn_entry(h, e, u32::MAX).map_err(bad)?;
+            if n == name { found = Some(info); }
+        }
+        drop(meta);
+        let Some(info) = found else {
+            return err(format!("meta layer: the record of {} carries no Structural.eqnInfoExt entry", self.m.st_ref().names.display(name)));
+        };
+        self.m.register_structural_eqn(name, info);
         Ok(())
     }
 
