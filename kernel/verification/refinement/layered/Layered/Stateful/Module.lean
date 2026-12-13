@@ -37231,10 +37231,12 @@ private theorem BaseSamePages.trans {T : Type} {a b c : storage.Base T}
   cases ha : a.flat <;> cases hb : b.flat <;> cases hc : c.flat <;>
     simp only [ha, hb, hc] at hf1 hf2 ⊢
   · trivial
-  · cases hf2
-  · cases hf1
-  · cases hf1
-  · cases hf2
+  · exact hf2.elim
+  · exact hf1.elim
+  · exact hf1.elim
+  · exact hf1.elim
+  · exact hf1.elim
+  · exact hf2.elim
   · obtain ⟨hpre1, hch1, hse1, ht1, hpg1⟩ := hf1
     obtain ⟨hpre2, hch2, hse2, ht2, hpg2⟩ := hf2
     refine ⟨hpre2.trans hpre1, hch2.trans hch1, hse2.trans hse1, ht2.trans ht1, ?_⟩
@@ -37242,10 +37244,12 @@ private theorem BaseSamePages.trans {T : Type} {a b c : storage.Base T}
     cases hpa : fa.pages <;> cases hpb : fb.pages <;> cases hpc : fc.pages <;>
       simp only [hpa, hpb, hpc] at hpg1 hpg2 ⊢
     · trivial
-    · cases hpg2
-    · cases hpg1
-    · cases hpg1
-    · cases hpg2
+    · exact hpg2.elim
+    · exact hpg1.elim
+    · exact hpg1.elim
+    · exact hpg1.elim
+    · exact hpg1.elim
+    · exact hpg2.elim
     · exact samePages_trans hpg1 hpg2
 
 private theorem BaseSamePages.flatBaseOK {T : Type} {R : storage.PageRecord T}
@@ -37314,10 +37318,10 @@ private theorem BaseSamePages.baseLenWF {T : Type} {b b' : storage.Base T}
   unfold BaseLenWF at wf ⊢
   cases hb : b.flat <;> cases hb' : b'.flat <;> simp only [hb, hb'] at wf hflat ⊢
   · rw [hvals, hlen]; exact wf
-  · cases hflat
-  · cases hflat
+  · exact hflat.elim
+  · exact hflat.elim
   · obtain ⟨_, _, hse, htail, _⟩ := hflat
-    rw [hvals, hlen, hse, htail]; exact wf
+    exact ⟨hvals.symm ▸ wf.1, by rw [hlen, hse, htail]; exact wf.2⟩
 
 private theorem BaseSamePages.matchesArena {T : Type} [ArenaRecord T] {R : storage.PageRecord T}
     {b b' : storage.Base T} {a : verified_arena.Arena T}
@@ -37462,7 +37466,7 @@ private theorem BaseSamePages.share_self {T : Type} {b b' : storage.Base T}
       cases b'; cases fl'
       simp only at hvals hlen hb' hpre hch hse htail ⊢
       subst hb'
-      simp [hvalEq, hvals, hlen, hpre, hchEq, hch, hse, htailEq, htail]
+      simp only [hvals, hlen, hpre, hch, hse, htail, ← hvalEq, ← htailEq, ← hchEq]
 
 private def MapSamePages {K V : Type} (m m' : storage.Map K V) : Prop :=
   m'.«local» = m.«local» ∧ m'.removed = m.removed ∧ m'.len = m.len ∧ m'.undo = m.undo ∧
@@ -37485,10 +37489,12 @@ private theorem MapSamePages.trans {K V : Type} {a b c : storage.Map K V}
   cases ha : a.flat <;> cases hb : b.flat <;> cases hc : c.flat <;>
     simp only [ha, hb, hc] at hf1 hf2 ⊢
   · trivial
-  · cases hf2
-  · cases hf1
-  · cases hf1
-  · cases hf2
+  · exact hf2.elim
+  · exact hf1.elim
+  · exact hf1.elim
+  · exact hf1.elim
+  · exact hf1.elim
+  · exact hf2.elim
   · exact ⟨hf2.1.trans hf1.1, hf1.2.trans hf2.2⟩
 
 private theorem MapSamePages.mapImage {K V : Type} {m m' : storage.Map K V}
@@ -37533,8 +37539,12 @@ private theorem MapSamePages.flatMapOK {K V : Type} (H : core.hash.Hash K) (E : 
       simp only [hm, hm'] at hf
       obtain ⟨hlook, hent⟩ := hf
       have mEq : m' = { m with flat := some { flat with entries := flat'.entries } } := by
-        have flEq : flat' = { flat with entries := flat'.entries } := by cases flat; cases flat'; simp_all
-        cases m; cases m'; simp_all
+        have flEq : flat' = { flat with entries := flat'.entries } := by
+          cases flat; cases flat'; dsimp only at hlook; subst hlook; rfl
+        cases m; cases m'
+        simp only at hm hm' hloc hrem hlen hundo ⊢
+        subst hm'; subst hloc; subst hrem; subst hlen; subst hundo
+        rw [flEq]
       rw [mEq]
       obtain ⟨base, xs, n, read, uniq, first, absent⟩ := valid.flatOK flat hm
       obtain ⟨base', len, read'⟩ := hent.flatBaseOK base
@@ -37608,26 +37618,50 @@ private theorem ViewsSamePages.share_self {v v' : parse.views.ModuleViews}
   obtain ⟨mv, hmv, hcall⟩ := bind_eq_ok hcall
   have veq := Result.ok_injective hcall
   have hnmSelf : storage.Base.share v.names = .ok v.names := by
-    rw [congrArg parse.views.ModuleViews.names veq] at hnm1; exact hnm1
+    have e : nm = v.names := congrArg parse.views.ModuleViews.names veq
+    rw [← e]; exact hnm1
   have hpaSelf : storage.Base.share v.parents = .ok v.parents := by
-    rw [congrArg parse.views.ModuleViews.parents veq] at hpa1; exact hpa1
+    have e : pa = v.parents := congrArg parse.views.ModuleViews.parents veq
+    rw [← e]; exact hpa1
   have hclSelf : storage.Base.share v.closures = .ok v.closures := by
-    rw [congrArg parse.views.ModuleViews.closures veq] at hcl1; exact hcl1
+    have e : cl = v.closures := congrArg parse.views.ModuleViews.closures veq
+    rw [← e]; exact hcl1
   have hidSelf : storage.Base.share v.identities = .ok v.identities := by
-    rw [congrArg parse.views.ModuleViews.identities veq] at hid1; exact hid1
+    have e : id = v.identities := congrArg parse.views.ModuleViews.identities veq
+    rw [← e]; exact hid1
   have hrpSelf : storage.Base.share v.repeated = .ok v.repeated := by
-    rw [congrArg parse.views.ModuleViews.repeated veq] at hrp1; exact hrp1
+    have e : rp = v.repeated := congrArg parse.views.ModuleViews.repeated veq
+    rw [← e]; exact hrp1
   rw [hcur, hassert, bind_ok, hmod, hm1, bind_ok, hord, hm2, bind_ok,
     same.names.share_self hnmSelf, bind_ok, same.parents.share_self hpaSelf, bind_ok,
     same.closures.share_self hclSelf, bind_ok, hown, how1, bind_ok, hnm, hnmo1, bind_ok,
     hni, hnin1, bind_ok, hart, har1, bind_ok, same.identities.share_self hidSelf, bind_ok,
     hcop, hcp1, bind_ok, hco, hco1, bind_ok, same.repeated.share_self hrpSelf, bind_ok, hmv, bind_ok]
   congr 1
-  rw [same.shape]
   have hrest := veq
   cases v; cases v'
-  simp only at hrest hbase ⊢
-  rw [← hrest, hbase]
+  have hsh := same.shape
+  simp only at hsh hrest hbase ⊢
+  have hEq1 : m1 = _ := congrArg parse.views.ModuleViews.modules hrest
+  have hEq2 : m2 = _ := congrArg parse.views.ModuleViews.ordinals_by_name hrest
+  have hEq3 : ow = _ := congrArg parse.views.ModuleViews.owners hrest
+  have hEq4 : nmo = _ := congrArg parse.views.ModuleViews.native_modules hrest
+  have hEq5 : nin = _ := congrArg parse.views.ModuleViews.native_indices hrest
+  have hEq6 : ar = _ := congrArg parse.views.ModuleViews.artifacts hrest
+  have hEq7 : cp = _ := congrArg parse.views.ModuleViews.copies hrest
+  have hEq8 : co = _ := congrArg parse.views.ModuleViews.copy_of hrest
+  have hEq9 : mv.next_row = _ := congrArg parse.views.ModuleViews.next_row hrest
+  have hEq10 : mv.direct_imports = _ := congrArg parse.views.ModuleViews.direct_imports hrest
+  have hEq11 : mv.installed_blocks = _ := congrArg parse.views.ModuleViews.installed_blocks hrest
+  have hEq12 : mv.current = _ := congrArg parse.views.ModuleViews.current hrest
+  have hEq13 : mv.«local» = _ := congrArg parse.views.ModuleViews.local hrest
+  have hEq14 : mv.minted = _ := congrArg parse.views.ModuleViews.minted hrest
+  have hEq15 : mv.partial_definitions = _ := congrArg parse.views.ModuleViews.partial_definitions hrest
+  have hEq16 : mv.generation = _ := congrArg parse.views.ModuleViews.generation hrest
+  have hEq17 : mv.read_copy_component = _ := congrArg parse.views.ModuleViews.read_copy_component hrest
+  rw [hsh]
+  simp only [hEq1, hEq2, hEq3, hEq4, hEq5, hEq6, hEq7, hEq8, hEq9, hEq10, hEq11, hEq12, hEq13,
+    hEq14, hEq15, hEq16, hEq17]
 
 private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.ModuleViews}
     {k : Model.KM} {rows : U32 → Option env.Decl}
@@ -37642,6 +37676,8 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
     intro a b
     unfold parse.views.ModuleViews.includes storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
     simp only [lift, bind_ok, hclos.2.2]
+  have hExtFwd : ArenasExtend { s with views := v } { s with views := v' } := ArenasExtend.refl _
+  have hExtBwd : ArenasExtend { s with views := v' } { s with views := v } := ArenasExtend.refl _
   have hvis : ∀ h, parse.views.ModuleViews.visible v' h = parse.views.ModuleViews.visible v h := by
     intro h
     unfold parse.views.ModuleViews.visible
@@ -37651,6 +37687,7 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
     cases v.current with
     | none => rfl
     | some cur =>
+      dsimp only
       congr 1; funext o; cases o with
       | none => rfl
       | some ord => exact hinc cur ord
@@ -37677,12 +37714,19 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
       simpa only [parse.views.Input.native_module_index, h] using hv.nativesByName raw nm hnm
     artifactsMatch := fun idx => by
       have ha : v'.artifacts = v.artifacts := by rw [same.shape]
-      have ho : v'.owners = v.owners := by rw [same.shape]
+      have hco : v'.copy_of = v.copy_of := by rw [same.shape]
       obtain ⟨o, get, iff, m⟩ := hv.artifactsMatch idx
       refine ⟨o, by rwa [ha], iff, fun raw art got matched => ?_⟩
-      obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16⟩ :=
-        m raw art got matched
-      exact ⟨c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, by rwa [ho], c16⟩
+      obtain ⟨c1, c2, c3, c4, c5, ⟨cnt, hcnt, n, fwd, bwd, named, leveled⟩,
+        c7, c8, c9, c10, c11, c12, c13, c14, c15, c16⟩ := m raw art got matched
+      refine ⟨c1, c2, c3, c4, c5, ⟨cnt, hcnt, n, ?_, ?_, named, leveled⟩,
+        c7, c8, c9, c10, c11, c12, c13, c14, by simpa only [hco] using c15, c16⟩
+      · intro j nm hi hr
+        obtain ⟨h, hat, hd⟩ := fwd j nm hi hr
+        exact ⟨h, hat, hd.mono hExtFwd⟩
+      · intro j h hat
+        obtain ⟨nm, hr, hd, hi⟩ := bwd j h hat
+        exact ⟨nm, hr, hd.mono hExtFwd, hi⟩
     registryMatch := by
       have h1 := hv.registryMatch
       have hm : v'.modules = v.modules := by rw [same.shape]
@@ -37691,53 +37735,70 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
       have hnm : v'.native_modules = v.native_modules := by rw [same.shape]
       have hni : v'.native_indices = v.native_indices := by rw [same.shape]
       have ha : v'.artifacts = v.artifacts := by rw [same.shape]
-      simp only [hm, ho, hb, hnm, hni, ha, hnames.2.1, same.parents.2.1, hclos.2.1, hids.2.1,
-        hnames.2.2]
-      exact h1
+      simpa only [hm, ho, hb, hnm, hni, ha, hnames.2.1, same.parents.2.1, hclos.2.1, hids.2.1,
+        hnames.2.2] using h1
     ownersMatch := by
       have ho : v'.owners = v.owners := by rw [same.shape]
       have hm : v'.modules = v.modules := by rw [same.shape]
-      refine ⟨hownUnowned.symm ▸ hv.ownersMatch.1, ?_⟩
-      simpa only [ho, hm] using hv.ownersMatch.2
+      refine ⟨hownUnowned.symm ▸ hv.ownersMatch.1, fun h raw r hr hd => ?_⟩
+      simpa only [ho, hm] using hv.ownersMatch.2 h raw r hr (hd.mono hExtBwd)
     viewMatch := by
       have hcur : v'.current = v.current := by rw [same.shape]
       have hdi : v'.direct_imports = v.direct_imports := by rw [same.shape]
       have hib : v'.installed_blocks = v.installed_blocks := by rw [same.shape]
       refine ⟨by rw [hcur]; exact hv.viewMatch.1, by rw [hdi, hib]; exact hv.viewMatch.2.1,
         fun v0 h => by rw [quiet] at h; cases h,
-        fun h nm hr hd => by rw [hvis]; exact hv.viewMatch.2.2.2 h nm hr hd⟩
+        fun h nm hr hd => by rw [hvis]; exact hv.viewMatch.2.2.2 h nm hr (hd.mono hExtBwd)⟩
     displayRouting := by
       have hco : v'.copy_of = v.copy_of := by rw [same.shape]
       have hloc : v'.«local» = v.«local» := by rw [same.shape]
       have hmi : v'.minted = v.minted := by rw [same.shape]
       have hcop : v'.copies = v.copies := by rw [same.shape]
-      simpa only [hco, hloc, hmi, hcop, hvis] using hv.displayRouting
-    quotientDisplay := by
+      refine ⟨fun c disp h => ?_, ?_, fun c disp h => ?_, ?_⟩
+      · obtain ⟨h1, h2, cn, dn, hc, hd, hp⟩ := hv.displayRouting.1 c disp (by simpa only [hco] using h)
+        exact ⟨h1, h2, cn, dn, hc.mono hExtFwd, hd.mono hExtFwd, hp⟩
+      · simpa only [hloc, hco, hmi, hvis] using hv.displayRouting.2.1
+      · obtain ⟨h1, h2, cn, dn, hc, hd, hp⟩ := hv.displayRouting.2.2.1 c disp (by simpa only [hmi] using h)
+        exact ⟨h1, h2, cn, dn, hc.mono hExtFwd, hd.mono hExtFwd, hp⟩
+      · simpa only [hcop, hco] using hv.displayRouting.2.2.2
+    quotientDisplay := fun x raw r q fam eqNm hr hd hk hnt => by
       have hcop : v'.copies = v.copies := by rw [same.shape]
-      simpa only [hcop] using hv.quotientDisplay
+      rcases hv.quotientDisplay x raw r q fam eqNm hr (hd.mono hExtBwd) hk hnt with ⟨dn, hno⟩ | ⟨disp, cs, dn, hval, hmem⟩
+      · exact .inl ⟨dn.mono hExtFwd, by simpa only [hcop] using hno⟩
+      · exact .inr ⟨disp, cs, dn.mono hExtFwd, by simpa only [hcop] using hval, hmem⟩
     quotientCopyOwners := by
       have hco : v'.copy_of = v.copy_of := by rw [same.shape]
       have hloc : v'.«local» = v.«local» := by rw [same.shape]
       have hmi : v'.minted = v.minted := by rw [same.shape]
       have hcop : v'.copies = v.copies := by rw [same.shape]
-      simpa only [hco, hloc, hmi, hcop] using hv.quotientCopyOwners
-    eqCopyIsEqName := by
+      refine ⟨fun key cs h => ?_, fun hr disp actual qk hrt hne hdn => ?_⟩
+      · obtain ⟨hb, dn, hdn, hnr⟩ := hv.quotientCopyOwners.1 key cs (by simpa only [hcop] using h)
+        exact ⟨hb, dn, hdn.mono hExtFwd, hnr⟩
+      · exact hv.quotientCopyOwners.2 hr disp actual qk (by simpa only [hloc, hmi, hco] using hrt)
+          hne (hdn.mono hExtBwd)
+    eqCopyIsEqName := fun c disp cn hrt hd hc => by
       have hco : v'.copy_of = v.copy_of := by rw [same.shape]
       have hloc : v'.«local» = v.«local» := by rw [same.shape]
       have hmi : v'.minted = v.minted := by rw [same.shape]
-      simpa only [hco, hloc, hmi] using hv.eqCopyIsEqName
-    anonNotCopied := by
+      exact hv.eqCopyIsEqName c disp cn (by simpa only [hco, hmi, hloc] using hrt)
+        (hd.mono hExtBwd) (hc.mono hExtBwd)
+    anonNotCopied := fun disp actual hrt hne hdn => by
       have hco : v'.copy_of = v.copy_of := by rw [same.shape]
       have hloc : v'.«local» = v.«local» := by rw [same.shape]
       have hmi : v'.minted = v.minted := by rw [same.shape]
-      simpa only [hco, hloc, hmi] using hv.anonNotCopied
-    rootQuotEqTether := by
+      exact hv.anonNotCopied disp actual (by simpa only [hloc, hmi, hco] using hrt)
+        hne (hdn.mono hExtBwd)
+    rootQuotEqTether := fun hr fam eqName hlog hown => by
       have hco : v'.copy_of = v.copy_of := by rw [same.shape]
-      simpa only [hvc, hvis, hco] using hv.rootQuotEqTether
-    eqMintedInstalledCopyOf := by
+      obtain ⟨disp, key, dEq, hd, hk, hvc0, hrow, hna, hno, hvis0, hco0⟩ :=
+        hv.rootQuotEqTether hr fam eqName hlog hown
+      exact ⟨disp, key, dEq, hd.mono hExtFwd, hk.mono hExtFwd, by rw [hvc]; exact hvc0,
+        hrow, hna, hno, by rw [hvis]; exact hvis0, fun hne => by rw [hco]; exact hco0 hne⟩
+    eqMintedInstalledCopyOf := fun c disp hmi hdn hrow => by
       have hco : v'.copy_of = v.copy_of := by rw [same.shape]
-      have hmi : v'.minted = v.minted := by rw [same.shape]
-      simpa only [hco, hmi] using hv.eqMintedInstalledCopyOf
+      have hmiEq : v'.minted = v.minted := by rw [same.shape]
+      rw [hco]
+      exact hv.eqMintedInstalledCopyOf c disp (by simpa only [hmiEq] using hmi) (hdn.mono hExtBwd) hrow
     repeatedFlatOK := hrep.1
     copiesRepeated := by
       have hcop : v'.copies = v.copies := by rw [same.shape]
@@ -37746,15 +37807,22 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
       have hcur : v'.current = v.current := by rw [same.shape]
       have hloc : v'.«local» = v.«local» := by rw [same.shape]
       simpa only [hcur, hloc] using hv.inactiveLocalEmpty
-    rootEqCandidates := by
+    rootEqCandidates := fun hr disp key hdn hrow hrt => by
       have hco : v'.copy_of = v.copy_of := by rw [same.shape]
       have hcop : v'.copies = v.copies := by rw [same.shape]
-      simpa only [hco, hcop] using hv.rootEqCandidates
-    effectiveForward := hv.effectiveForward
-    effectiveBackward := hv.effectiveBackward
+      simpa only [hcop] using hv.rootEqCandidates hr disp key (hdn.mono hExtBwd) hrow
+        (by simpa only [hco] using hrt)
+    effectiveForward := fun r hr => by
+      obtain ⟨h, raw, hrow, hd⟩ := hv.effectiveForward r hr
+      exact ⟨h, raw, hrow, hd.mono hExtFwd⟩
+    effectiveBackward := fun h raw hrow => by
+      obtain ⟨r, hr, hd⟩ := hv.effectiveBackward h raw hrow
+      exact ⟨r, hr, hd.mono hExtFwd⟩
     maskedExact := by
       have hp : v'.partial_definitions = v.partial_definitions := by rw [same.shape]
-      simpa only [hp] using hv.maskedExact
+      rw [hp]
+      exact hv.maskedExact.imp fun _ _ ⟨dr, d, row, dn, shape, huns, hty⟩ =>
+        ⟨dr.mono hExtFwd, d, row, dn.mono hExtFwd, shape, huns, hty⟩
     maskOwners := hv.maskOwners
     fixedUnrelocated := hv.fixedUnrelocated
     writerDisplay := fun v0 h => by rw [quiet] at h; cases h
@@ -37781,21 +37849,22 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
     mintedStrRelocated := by
       have h1 : v'.copy_of = v.copy_of := by rw [same.shape]
       have h2 : v'.minted = v.minted := by rw [same.shape]
-      exact hv.mintedStrRelocated_transport (ArenasExtend.refl _)
+      exact hv.mintedStrRelocated_transport hExtFwd
         (fun _ _ h => by rwa [h1]) (fun _ _ h => by rwa [h2] at h) (fun _ _ h => by rwa [h2])
     mintedDirtyDirect := by
       have h2 : v'.minted = v.minted := by rw [same.shape]
-      exact hv.mintedDirtyDirect_transport (ArenasExtend.refl _) (fun _ _ h => by rwa [h2] at h)
-    recDisplaySuffix := by
+      exact hv.mintedDirtyDirect_transport hExtFwd (fun _ _ h => by rwa [h2] at h)
+    recDisplaySuffix := fun x d par suf sufStr oh opar dnH dnPar hmem hx hpar hrec hcell hsuf hcoX hcoP hdnH hdnP => by
       have h1 : v'.installed_blocks = v.installed_blocks := by rw [same.shape]
       have h2 : v'.copy_of = v.copy_of := by rw [same.shape]
-      simpa only [RecDisplaySuffixAt, h1, h2] using hv.recDisplaySuffix
+      exact hv.recDisplaySuffix x d par suf sufStr oh opar dnH dnPar (by rwa [h1] at hmem) hx hpar hrec
+        hcell hsuf (by rwa [h2] at hcoX) (by rwa [h2] at hcoP) (hdnH.mono hExtBwd) (hdnP.mono hExtBwd)
     activeIdentity := fun v0 _ h => by rw [quiet] at h; cases h
-    eqMintedLocal := by
+    eqMintedLocal := fun c disp hmi hdn => by
       have h1 : v'.minted = v.minted := by rw [same.shape]
       have h2 : v'.current = v.current := by rw [same.shape]
       have h3 : v'.«local» = v.«local» := by rw [same.shape]
-      simpa only [h1, h2, h3] using hv.eqMintedLocal
+      simpa only [h2, h3] using hv.eqMintedLocal c disp (by simpa only [h1] using hmi) (hdn.mono hExtBwd)
     declarationCounts := by
       have ho : v'.owners = v.owners := by rw [same.shape]
       simpa only [ho] using hv.declarationCounts
@@ -37816,12 +37885,19 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
     nativesValid := by
       have h : v'.native_modules = v.native_modules := by rw [same.shape]
       simpa only [parse.views.Input.native_module_name, h] using hv.nativesValid
-    fixedSupportLocal := by
+    fixedSupportLocal := fun disp actual nm hrt hne hdn hmem => by
       have h1 : v'.«local» = v.«local» := by rw [same.shape]
       have h2 : v'.minted = v.minted := by rw [same.shape]
       have h3 : v'.copy_of = v.copy_of := by rw [same.shape]
       have h4 : v'.current = v.current := by rw [same.shape]
-      simpa only [h1, h2, h3, h4, hvis] using hv.fixedSupportLocal
+      obtain ⟨hcs, hr1, hr0⟩ := hv.fixedSupportLocal disp actual nm
+        (by simpa only [h1, h2, h3, h4, hvis] using hrt) hne (hdn.mono hExtBwd) hmem
+      refine ⟨by rwa [h4], fun hr => by simpa only [hvis] using hr1 hr, fun hr => ?_⟩
+      obtain ⟨hneA, hcases⟩ := hr0 hr
+      refine ⟨hneA, ?_⟩
+      rcases hcases with h1 | ⟨par, suf, hPar, heq, hparNe, hdp, hrowP, hvisP⟩
+      · exact .inl (by simpa only [hvis] using h1)
+      · exact .inr ⟨par, suf, hPar, heq, hparNe, hdp.mono hExtFwd, hrowP, by rwa [hvis]⟩
   }
 
 private structure FrozenStorageSamePages (a b : scope_backend.FrozenStorage) : Prop where
@@ -38031,7 +38107,7 @@ private theorem freeze_base_append_normal {α : Type} (base : storage.Base α) (
 
 set_option hygiene false in
 local macro "freeze_replay_base_append" kind:term " using " equation:ident : tactic => `(tactic| (
-  dsimp only at run
+  dsimp only [FreezeCall] at run
   rw [$equation:ident] at run
   obtain ⟨len, hlen, run⟩ := body_bind_lift_ok run
   have hlen : base.len.wrapping_add tail.len = len := Result.ok_injective hlen
@@ -38057,7 +38133,7 @@ local macro "freeze_replay_base_append" kind:term " using " equation:ident : tac
 set_option hygiene false in
 local macro "freeze_replay_arena_freeze" kind:term " with " appendSource:ident " using " equation:ident : tactic =>
   `(tactic| (
-    dsimp only at run
+    dsimp only [FreezeCall] at run
     rw [$equation:ident] at run
     obtain ⟨empty, hEmpty, run⟩ := body_bind_lift_ok run
     unfold verified_arena.Arena.freeze
@@ -38092,7 +38168,7 @@ local macro "freeze_replay_arena_freeze" kind:term " with " appendSource:ident "
 set_option hygiene false in
 local macro "freeze_replay_base_share" " using " baseEq:ident " and " pagesEq:ident : tactic =>
   `(tactic| (
-    dsimp only at run
+    dsimp only [FreezeCall] at run
     rw [$baseEq:ident] at run
     unfold storage.Base.share
     obtain ⟨a, ha, run⟩ := body_bind_lift_ok run
@@ -38146,7 +38222,7 @@ local macro "freeze_replay_base_share" " using " baseEq:ident " and " pagesEq:id
 set_option hygiene false in
 local macro "freeze_replay_base_renew" " using " renewEq:ident : tactic =>
   `(tactic| (
-    dsimp only at run
+    dsimp only [FreezeCall] at run
     rw [$renewEq:ident] at run
     cases hflat : b.flat with
     | none =>
@@ -38173,7 +38249,7 @@ local macro "freeze_replay_base_renew" " using " renewEq:ident : tactic =>
 set_option hygiene false in
 local macro "freeze_replay_arena_seal" kind:term " with " freezeSrc:ident " and " shareSrc:ident " using " sealEq:ident : tactic =>
   `(tactic| (
-    dsimp only at run
+    dsimp only [FreezeCall, freezeLevelsBody] at run
     rw [$sealEq:ident] at run
     unfold verified_arena.Arena.seal_shared
     by_cases priv : a.private = true
@@ -38217,7 +38293,7 @@ local macro "freeze_replay_arena_seal" kind:term " with " freezeSrc:ident " and 
 set_option hygiene false in
 local macro "freeze_replay_map_renew" " with " shareSrc:ident " and " renewSrc:ident " using " renewEq:ident : tactic =>
   `(tactic| (
-    dsimp only at run
+    dsimp only [FreezeCall] at run
     rw [$renewEq:ident] at run
     cases hflat : m.flat with
     | none =>
@@ -38814,9 +38890,10 @@ private theorem freeze_level_loop_src {o : Option InputId} {q rest : Cursor pure
           FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
         fun fm hfm => hf fm ((Leap.Image.map_insert_flat insertSource).symm.trans hfm)
       have afterInsert := freeze_cursor_after legal insert
-      obtain ⟨stepValue, _⟩ := MBody.evalWith_lift_ok stepRun
+      obtain ⟨stepValue, midEq⟩ := MBody.evalWith_lift_ok stepRun
       obtain ⟨after, arithmetic, stepEq⟩ := bind_eq_ok stepValue
       cases Result.ok_injective stepEq
+      subst mid
       have sameCopy : copy = value := (Result.ok_injective cloneRun).symm
       subst copy
       simp only [Aeneas.Std.uncurry_apply_pair, insertSource, arithmetic, bind_ok]
@@ -38937,11 +39014,11 @@ private theorem freeze_env_tables_twin {o : Option InputId} {ev ev' : env.Enviro
       · cases Result.ok_injective (body_lift_ok run).1; exact ⟨none, rfl, trivial⟩
       · cases hpn
       · cases hpn
-      · obtain ⟨⟨ok, ak⟩, _, hks, run⟩ := body_bind_ok run
-        obtain ⟨okS, hksS, hpk⟩ := freeze_arena_seal_name_key legal hks
+      · obtain ⟨⟨okey, ak⟩, _, hks, run⟩ := body_bind_ok run
+        obtain ⟨okeyS, hksS, hpk⟩ := freeze_arena_seal_name_key legal hks
         rw [hksS, bind_ok]
         have htail := (body_lift_ok run).1
-        cases ok <;> cases okS
+        cases okey <;> cases okeyS
         · cases Result.ok_injective htail; exact ⟨none, rfl, trivial⟩
         · cases hpk
         · cases hpk
