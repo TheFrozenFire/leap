@@ -306,7 +306,7 @@ theorem quotient_declsClosed {inp out : parse.Input} {d : env.Decl} {kind : Str}
 
 /-! ### The unpacked name map -/
 
-theorem env_str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str} (hnt : NameTablesOK ev)
+theorem env_str_name_flat {ev ev' : env.Environment} {pre n : U32} {part : Str}
     (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) : ev'.name_map.flat = ev.name_map.flat := by
   exact (str_name_flat h).2
 
@@ -322,7 +322,7 @@ theorem name_loop_flat (s : Str) (bytes : Slice U8) :
     | exact ih _ _ _ _ _ hnt hc h
     | exact (ih _ _ _ _ _ (NameStep.of_str hnt hc ‹env.Environment.str_name _ _ _ = Result.ok _›).2.2.1
           (str_name_compact hc ‹env.Environment.str_name _ _ _ = Result.ok _›) h).trans
-        (env_str_name_flat hnt ‹env.Environment.str_name _ _ _ = Result.ok _›)
+        (env_str_name_flat ‹env.Environment.str_name _ _ _ = Result.ok _›)
 
 theorem env_name_flat {ev ev' : env.Environment} {s : Str} {n : U32} (hnt : NameTablesOK ev)
     (hc : ev.compact_name_intern = none)
