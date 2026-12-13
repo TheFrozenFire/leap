@@ -4715,11 +4715,11 @@ private theorem restore_partial_loop_body_names
     have h2 := ih () _ _ _ _ (MBody.evalWith_call_ok run)
     exact ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
 
-private theorem refresh_context_body_arenas {s s' : parse.Input} {force : Bool}
+theorem refresh_context_body_storage {s s' : parse.Input} {force : Bool}
     {q rest : Cursor pureSignature}
     (h : (Twin.Body.Kernel.parse.views.Input.refresh_context s force).eval
       (Twin.Body.Kernel.parse.views.Input.refresh_context s force).entry q = .ok (s', rest)) :
-    s'.t = s.t ∧ s'.env = s.env := by
+    s'.t = s.t ∧ s'.env = s.env ∧ s'.jobs = s.jobs ∧ s'.clique = s.clique ∧ s'.views = s.views := by
   rw [Twin.Body.Kernel.parse.views.Input.refresh_context.eq_body] at h
   obtain ⟨_, _, h⟩ := body_bind_lift_ok h
   obtain ⟨_, _, h⟩ := body_bind_lift_ok h
@@ -4732,24 +4732,25 @@ private theorem refresh_context_body_arenas {s s' : parse.Input} {force : Bool}
     obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     cases Result.ok_injective hfin
-    exact ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
   · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     split at hfin
     · cases Result.ok_injective hfin
-      exact ⟨rfl, rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
     · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       cases Result.ok_injective hfin
-      exact ⟨rfl, rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-private theorem restore_partial_input_body_arenas {s s' : parse.Input}
+theorem restore_partial_input_body_storage {s s' : parse.Input}
     {q rest : Cursor pureSignature}
     (h : (Twin.Body.Kernel.parse.views.Input.restore_partial_definitions s).eval
       (Twin.Body.Kernel.parse.views.Input.restore_partial_definitions s).entry q = .ok (s', rest)) :
-    s'.t = s.t ∧ s'.env.names = s.env.names ∧ s'.env.name_keys = s.env.name_keys := by
+    s'.t = s.t ∧ s'.env.names = s.env.names ∧ s'.env.name_keys = s.env.name_keys ∧
+      s'.jobs = s.jobs ∧ s'.clique = s.clique := by
   rw [Twin.Body.Kernel.parse.views.Input.restore_partial_definitions.eq_body] at h
   obtain ⟨b, _, h⟩ := body_bind_lift_ok h
   by_cases hb : b = true
@@ -4762,14 +4763,15 @@ private theorem restore_partial_input_body_arenas {s s' : parse.Input}
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
     have hnames := restore_partial_loop_body_names hloop
     rw [Twin.Body.Kernel.parse.transaction.Input.clear_checking_stores_for_mask.eq_body] at h
-    have hrc := refresh_context_body_arenas h
-    exact ⟨hrc.1, by rw [hrc.2]; exact hnames.1, by rw [hrc.2]; exact hnames.2⟩
+    have hrc := refresh_context_body_storage h
+    exact ⟨hrc.1, by rw [hrc.2.1]; exact hnames.1, by rw [hrc.2.1]; exact hnames.2,
+      hrc.2.2.1, hrc.2.2.2.1⟩
   · rw [dite_eq_right hb] at h
     obtain ⟨hfin, -⟩ := body_lift_ok h
     cases Result.ok_injective hfin
-    exact ⟨rfl, rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-private theorem commit_transaction_body_names {e e' : env.Environment}
+theorem commit_transaction_body_names {e e' : env.Environment}
     {q rest : Cursor pureSignature}
     (h : (Twin.Body.Kernel.env.Environment.commit_transaction e).eval
       (Twin.Body.Kernel.env.Environment.commit_transaction e).entry q = .ok (e', rest)) :
@@ -4789,14 +4791,14 @@ private theorem commit_transaction_body_names {e e' : env.Environment}
   cases Result.ok_injective hfin
   exact ⟨rfl, rfl⟩
 
-private theorem clear_dependencies_arenas {s s' : parse.Input}
+theorem clear_dependencies_storage {s s' : parse.Input}
     (h : parse.Input.clear_dependencies s = .ok s') :
-    s'.t = s.t ∧ s'.env = s.env := by
+    s'.t = s.t ∧ s'.env = s.env ∧ s'.jobs = s.jobs ∧ s'.clique = s.clique ∧ s'.views = s.views := by
   unfold parse.Input.clear_dependencies at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact ⟨rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Commit-side helper: `commit_artifact_checkpoint` on the active owned checkpoint `cp` over
 `BodyRun` and `SimpleReplies` flushes and commits `cp`, or on error rolls back `cp` cleanly
@@ -4910,7 +4912,8 @@ theorem commit_artifact_checkpoint_sim
           cases closes with
           | true =>
             simp only [↓reduceDIte] at hs2Run
-            exact restore_partial_input_body_arenas hs2Run
+            obtain ⟨terms, names, keys, _, _⟩ := restore_partial_input_body_storage hs2Run
+            exact ⟨terms, names, keys⟩
           | false =>
             simp only [Bool.false_eq_true, ↓reduceDIte] at hs2Run
             obtain ⟨hf, -⟩ := BodyRun.lift hs2Run
@@ -4929,9 +4932,9 @@ theorem commit_artifact_checkpoint_sim
           | true =>
             simp only [↓reduceDIte] at hs3Run
             obtain ⟨s4, hs4, hrc⟩ := BodyRun.lift_bind hs3Run
-            have hc4 := clear_dependencies_arenas hs4
-            have hrc' := refresh_context_body_arenas hrc
-            exact ⟨hrc'.1.trans hc4.1, hrc'.2.trans hc4.2⟩
+            have hc4 := clear_dependencies_storage hs4
+            have hrc' := refresh_context_body_storage hrc
+            exact ⟨hrc'.1.trans hc4.1, hrc'.2.1.trans hc4.2.1⟩
           | false =>
             simp only [Bool.false_eq_true, ↓reduceDIte] at hs3Run
             obtain ⟨hf, -⟩ := BodyRun.lift hs3Run
