@@ -177,8 +177,11 @@ mod tests {
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
             let first: Rc<str> = "def f := g".into();
             let second: Rc<str> = "abc d := e".into();
+            let scope = Rc::new(crate::parse::engine::Scope {
+                tokens: Default::default(), cats: Default::default(), scoped: Default::default(), active: Default::default(), kinds: Default::default(),
+            });
             let current = |el: &mut Elab<Native>, file: &str, text: &Rc<str>| {
-                el.set_parser_view(ParserView { scope: Default::default(), aliases: Default::default(), src: text.clone() });
+                el.set_parser_view(ParserView { scope: scope.clone(), aliases: Default::default(), src: text.clone() });
                 super::super::super::diagnostic_file(el, file, text).unwrap();
             };
             current(&mut el, "A.lean", &first);

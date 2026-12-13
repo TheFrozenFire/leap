@@ -348,11 +348,11 @@ fn lowering_inlines_a_matcher_lean_code_registers() {
 }
 
 /// Recursive calls' syntax in expression metadata shares the module's source text across conversions between native
-/// and Lean expressions: a recursive clique in a module of 8 MiB takes far less memory at its build's peak than a copy of
+/// and Lean expressions: a recursive clique in a module of 16 MiB takes far less memory at its build's peak than a copy of
 /// the text per recursive call.
 #[test]
 fn recursive_calls_share_the_module_text() {
-    let source = format!("{}\n/-{}-/\n", include_str!("../fixtures/rec_app_long_source.lean"), " ".repeat(8 << 20));
+    let source = format!("{}\n/-{}-/\n", include_str!("../fixtures/rec_app_long_source.lean"), " ".repeat(16 << 20));
     let project = check_project(&[("CompPoly", &source)]);
     let memory = &rows(&project.0.join("out"))[0]["memory"];
     let peak = memory["peakPrivate"].as_u64().unwrap() - memory["before"]["private"].as_u64().unwrap();
