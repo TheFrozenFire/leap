@@ -782,6 +782,44 @@ theorem declare_inductive_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     (hrun : bodyAt (Twin.Body.Kernel.declaration.Input.declare_inner s (.Inductive block)) q =
       Result.ok (result, s')) :
     DeclareInnerPost s k g ctr (.Inductive block) result s' := by
-  sorry
+  obtain ⟨rest, run⟩ := of_bodyAt hrun
+  rw [Twin.Body.Kernel.declaration.Input.declare_inner.eq_body] at run
+  obtain ⟨answer, mid, duplicate, run⟩ := body_bind_ok run
+  have source := identical_redeclaration_src hrep hq duplicate
+  have newRow : answer = .Ok false := Result.ok_injective (source.symm.trans hid)
+  subst answer
+  replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
+  obtain ⟨pre, hPre⟩ := body_prefix _ _ duplicate
+  have legalMid : AllReplies (LegalReply pureClosures o) mid := allReplies_suffix (hPre ▸ hq)
+  obtain ⟨⟨res, s₁⟩, q₁, addRun, finRun⟩ := body_bind_ok run
+  have post := inductive_add_typed_runP hrep hinv legalMid (bodyAt_of addRun)
+  have fin : parse.Input.finish_package s₁ res = Result.ok (result, s') := (body_lift_ok finRun).1
+  obtain ⟨sameResult, okShape, -, -, -, -, -, failKeep, -⟩ :=
+    finish_package_frame (s₀ := s) (k := k) (g := g) (ctr := ctr) fin
+  subst sameResult
+  cases result with
+  | Err err =>
+    have core := failKeep (post.2 err rfl)
+    refine ⟨core.2.1, ?_, ?_⟩
+    · intro bad
+      cases bad
+    · intro e he
+      cases he
+      exact core
+  | Ok accepted =>
+    cases accepted
+    obtain ⟨b, sp, rs, g', den, spelled, rowsOf, checks, cone, grow, marks, rep⟩ := post.1 rfl
+    have rep' := (finish_package_frame (s₀ := s) fin).2.2.2.2.2.2.2.2 rep
+    have grow' : ArenasExtend s s' := by
+      rw [okShape rfl]
+      exact grow
+    refine ⟨grow', fun _ => ⟨.inductive b.params b.types, _, g', den, ?_, ?_, marks, rep'⟩, ?_⟩
+    · intro sig qk eq
+      cases eq
+    · exact .declareNow hrep.2.1 trivial spelled rowsOf checks (fun np types eq safe => by
+        cases eq
+        exact cone safe)
+    · intro e bad
+      cases bad
 
 end Layered.Stateful
