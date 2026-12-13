@@ -292,4 +292,14 @@ import Layered.Stateful.EvalPollSimChecker
 import Layered.Stateful.EvalPollSimSubst
 import Layered.Stateful.EvalPollSimIndHelpers
 import Layered.Stateful.EvalPollSimTelescope
+import Layered.Stateful.EvalPollSimTermFrame
+import Layered.Stateful.EvalPollSimCancel
+import Layered.Stateful.EvalPollSimRun
 import Layered.Stateful.EvalPollSimArbitrary
+
+/-!
+# Layered Verification Root Target
+
+Imports every soundness entrypoint and proof leaf under `Layered.*` so that `lake build Layered`
+builds the entire layered kernel verification library in one target.
+-/
