@@ -732,21 +732,19 @@ theorem DefEqSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
   obtain ⟨k', g', -, h⟩ := h
   exact ⟨k', g', h⟩
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated weak-head normalization query on a legal reply derivation from a
-state without outstanding handles (the query's flush reaches the pool and a catch site). -/
+/-- m1a §6.5, end §1.3 (A): Simulate the generated weak-head normalization query on a legal reply derivation. -/
 theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under s params e n) used rest (r, s')) :
     WhnfSimPost s k g ctr params e n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -774,21 +772,19 @@ theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} 
       cases hr
       exact herr _ rfl
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated type-inference query on a legal reply derivation from a
-state without outstanding handles. -/
+/-- m1a §6.5, end §1.3 (A): Simulate the generated type-inference query on a legal reply derivation. -/
 theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under s params e n) used rest (r, s')) :
     InferSimPost s k g ctr params e n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -816,14 +812,12 @@ theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature}
       cases hr
       exact herr _ rfl
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated definitional-equality query on a legal reply derivation
-from a state without outstanding handles. -/
+/-- m1a §6.5, end §1.3 (A): Simulate the generated definitional-equality query on a legal reply derivation. -/
 theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
     {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under s params a b n) used rest
       (r, s')) :
@@ -831,7 +825,7 @@ theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignat
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -2174,7 +2168,7 @@ theorem simple_whnf_step_of_P {draws draws' : Draws} {pre post : SimpleState} {e
       subst out
       exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
         fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
-    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 replies hrun
   obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
   cases ret with
   | Err err =>
@@ -2255,7 +2249,7 @@ theorem simple_infer_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
       subst out
       exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
         fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
-    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 replies hrun
   obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
   cases ret with
   | Err err =>
@@ -2336,7 +2330,7 @@ theorem simple_defEq_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
       subst out
       exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
         fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
-    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 replies hrun
   obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
   cases ret with
   | Err err =>
