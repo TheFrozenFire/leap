@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Fail-closed M6 consumer-inventory release checker (stateful-layer-m6.md §1).
 
+Who runs this and on what: this script (and `--self-test`) is a **release check run on a
+compiler-inventory capture** (e.g. `4.36-0.6-compiler-inventory.tar.zst` + `release-record/` +
+unpacked distribution) by the release auditor / Wave 1. It is NOT part of a routine round gate
+(whereas `ReleaseAudit.DagCoverage` and `abi-m6-mapping.tsv` live in the Lean audit root).
+
 Note: `InventoryModeledM6` (`DagSim.lean:2763`) is an applicability check beside
 `Layered.Stateful.kernel_sound_dag` (not consumed by the theorem itself).
 
@@ -611,11 +616,13 @@ def check_archive_and_build_identity(
 # ---------------------------------------------------------------------------
 
 def load_mono_graph(mono_path: Path):
+    """Load mono.tsv preserving all direct edge kinds plus BOTH `indirect` and `virtual` rows
+    with their raw caller instance ID, site, and signature/slot (never dropping `virtual`)."""
     node_def: dict[str, str] = {}
     node_full: dict[str, tuple[str, str, str]] = {}
     fwd: dict[str, list[tuple[str, str, str]]] = collections.defaultdict(list)
     rev: dict[str, list[tuple[str, str, str]]] = collections.defaultdict(list)
-    indirects: list[tuple[str, str, str]] = []
+    indirects: list[tuple[str, str, str, str]] = []  # (tag: "indirect"|"virtual", owner_id, site, sig_or_slot)
     with mono_path.open() as f:
         for line in f:
             p = line.rstrip("\n").split("\t")
@@ -629,8 +636,8 @@ def load_mono_graph(mono_path: Path):
             ) and len(p) >= 4:
                 fwd[p[1]].append((p[2], tag, p[3]))
                 rev[p[2]].append((p[1], tag, p[3]))
-            elif tag == "indirect" and len(p) >= 5:
-                indirects.append((p[1], p[3], p[4]))
+            elif tag in ("indirect", "virtual") and len(p) >= 5:
+                indirects.append((tag, p[1], p[3], p[4]))
     return node_def, node_full, fwd, rev, indirects
 
 
@@ -753,20 +760,42 @@ def verify_inlined_state_reads(
 
 
 def verify_completion_queue_empty(mono_graphs: dict) -> tuple[bool, list[str], int]:
-    """Check ALL compiled mono.tsv instantiations parameterized by `tasks::blocking::Completion`
-    across leap-elab, leap-elab-lib, and lean-rt (queue-type check, NOT a function-name substring)."""
+    """Build-specific DIAGNOSTIC check of ALL compiled mono.tsv instantiations parameterized by
+    `tasks::blocking::Completion` across leap-elab, leap-elab-lib, and lean-rt.
+    Fails closed on zero matching instances and verifies reverse callers of `set_len`,
+    `as_mut_ptr`, `ptr::copy`, and `intrinsics::copy` belong strictly to `Vec::try_remove` /
+    `Vec::drop` / `ptr::copy`."""
     bad: list[str] = []
     total_nodes = 0
+    caller_restricted = {
+        "alloc::vec::{impl#1}::set_len": {"alloc::vec::{impl#1}::try_remove", "alloc::vec::{impl#1}::remove"},
+        "alloc::vec::{impl#1}::as_mut_ptr": {
+            "alloc::vec::{impl#1}::try_remove", "alloc::vec::{impl#1}::remove",
+            "alloc::vec::{impl#27}::drop", "alloc::vec::{impl#28}::drop",
+        },
+        "core::ptr::copy": {"alloc::vec::{impl#1}::try_remove", "alloc::vec::{impl#1}::remove"},
+        "core::intrinsics::copy": {"core::ptr::copy"},
+    }
     for tgt in ("leap-elab", "leap-elab-lib", "lean-rt"):
         if tgt not in mono_graphs:
             return False, [f"missing {tgt}/mono.tsv for Completion queue instantiation audit"], 0
-        _, node_full, _, _, _ = mono_graphs[tgt]
+        nd, node_full, _, rev, _ = mono_graphs[tgt]
         for nid, (def_name, path, inst_str) in node_full.items():
             if "tasks::blocking::Completion" in inst_str or "tasks::blocking::Completion" in path:
                 total_nodes += 1
                 cdef = strip_disambig(def_name)
                 if cdef not in COMPLETION_QUEUE_READONLY_DEFS:
                     bad.append(f"{tgt}[{nid}]: {cdef} ({path})")
+                elif cdef in caller_restricted:
+                    allowed_callers = caller_restricted[cdef]
+                    callers = [strip_disambig(nd.get(cid, cid)) for cid, _, _ in rev.get(nid, [])]
+                    if not callers:
+                        bad.append(f"{tgt}[{nid}]: {cdef} has no traced reverse caller in mono.tsv")
+                    for cl in callers:
+                        if cl not in allowed_callers:
+                            bad.append(f"{tgt}[{nid}]: {cdef} called by unexpected caller {cl} (allowed: {sorted(allowed_callers)})")
+    if total_nodes == 0:
+        return False, ["zero tasks::blocking::Completion instantiations found across mono.tsv (fail-closed)"], 0
     return (len(bad) == 0), bad, total_nodes
 
 
@@ -898,22 +927,23 @@ def verify_indirect_sites(
     capi_indirects: list[dict] = []
     if "lean-rt" in mono_graphs:
         rt_nd, _, _, _, rt_inds = mono_graphs["lean-rt"]
-        for nid, site, sig in rt_inds:
+        for itag, nid, site, sig in rt_inds:
             cdef = rt_nd.get(nid, f"<{nid}>")
             if "capi::call_c" in cdef or "capi::apply" in cdef or "capi::leap_call_export" in cdef:
-                capi_indirects.append({"target": "lean-rt", "instance": nid, "caller": cdef, "site": site})
+                capi_indirects.append({"target": "lean-rt", "tag": itag, "instance": nid, "caller": cdef, "site": site})
         if capi_indirects:
             by_inst = collections.Counter((x["instance"], strip_disambig(x["caller"])) for x in capi_indirects)
             summary_str = ", ".join(f"(lean-rt, {iid}) {name}: {cnt} site(s)" for (iid, name), cnt in sorted(by_inst.items()))
             errs.append(
-                f"BLOCKED Route B/C cross-crate foreign/re-entry indirects in lean-rt/mono.tsv (omitted from summary/*/indirect.jsonl): "
+                f"BLOCKED Route B/C cross-crate foreign/re-entry indirects present in raw capture/lean-rt/mono.tsv "
+                f"(omitted from summary/*/indirect.jsonl): "
                 f"{summary_str}. Lean.Dynlib.load (externs.rs:455->prims/sys.rs:540->capi.rs:290) and "
                 f"foreign_address->dlsym(RTLD_DEFAULT)->call_foreign->capi::call_c are NOT gated by LEAP_NATIVE=off "
                 f"(runAsInit traps separately); per-mode reachability/exclusion and N3/N5 caller-model fit remain open"
             )
     report["lean_rt_capi_indirects"] = capi_indirects
 
-    # N1 second half (Fable): classify every address, const-address, and vtable edge into leap_kernel.
+    # N1 second half (Fable): classify every address, const-address, static-address, and vtable edge into leap_kernel.
     for tgt in ("leap-elab", "leap-elab-lib", "leap-kernel", "lean-rt"):
         if tgt not in mono_graphs:
             continue
@@ -921,7 +951,7 @@ def verify_indirect_sites(
         cnt = 0
         for caller, edges in fwd.items():
             for callee, kind, site in edges:
-                if kind not in ("address", "const-address", "vtable"):
+                if kind not in ("address", "const-address", "static-address", "vtable"):
                     continue
                 tdef = nd.get(callee, "")
                 if not tdef.startswith("leap_kernel["):
@@ -1007,30 +1037,31 @@ def analyze_worker_and_client_processes(
         worker_errs_extra.append("missing leap-elab/mono.tsv for per-process worker/client graph walk")
     else:
         nd, nfull, fwd, _, inds = mono_graphs["leap-elab"]
-        # Positive identification of watched Route A / B / interp targets across leap-elab/mono.tsv
-        # (prevents vacuous 0-hit checks from misnamed substrings; e.g. Dynlib::load is capi::{impl#2}::load).
-        def _is_route_a(nid: str) -> bool:
-            p = nd.get(nid, "")
+        # Individual per-symbol positive identification of EVERY watched function across
+        # leap-elab/mono.tsv (prevents vacuous 0-hit checks from misnamed substrings or grouped counts).
+        WATCHED_FUNCS: dict[str, tuple[str, ...]] = {
+            "route_a.n_apply": ("::native::abi::n_apply",),
+            "route_a.call_native": ("::native::abi::{impl#8}::call_native", "::call_native"),
+            "route_a.load_native": ("::load_native",),
+            "route_b.call_foreign": ("::call_foreign",),
+            "route_b.capi_call_c": ("::capi::call_c",),
+            "route_b.dynlib_load": ("::capi::{impl#2}::load", "Dynlib::load"),
+            "route_b.symbol_address": ("::symbol_address",),
+            "interp.rt_call": ("::interp::{impl#20}::call", "Rt::call"),
+        }
+        watched_ids: dict[str, set[str]] = {k: set() for k in WATCHED_FUNCS}
+        for nid, p in nd.items():
             path = nfull.get(nid, ("", "", ""))[1]
-            return any(k in p or k in path for k in ("load_native", "call_native", "n_apply"))
-
-        def _is_route_b(nid: str) -> bool:
-            p = nd.get(nid, "")
-            path = nfull.get(nid, ("", "", ""))[1]
-            return any(
-                k in p or k in path
-                for k in ("call_foreign", "capi::call_c", "capi::{impl#2}::load", "Dynlib::load", "symbol_address", "load_library")
+            for wk, frags in WATCHED_FUNCS.items():
+                if any(f in p or f in path for f in frags):
+                    watched_ids[wk].add(nid)
+        summary["binary_watched_identifications"] = {k: len(v) for k, v in watched_ids.items()}
+        missing_watched = sorted(k for k, v in watched_ids.items() if len(v) == 0)
+        if missing_watched:
+            worker_errs_extra.append(
+                f"positive identification failed (0 matches in leap-elab/mono.tsv) for watched symbol(s): {missing_watched}"
             )
 
-        def _is_interp(nid: str) -> bool:
-            p = nd.get(nid, "")
-            return "::interp::" in p or (p.startswith("lean_rt[") and "::region::" not in p)
-
-        summary["binary_watched_counts"] = {
-            "route_a": sum(1 for nid in nd if _is_route_a(nid)),
-            "route_b": sum(1 for nid in nd if _is_route_b(nid)),
-            "interp_or_nonregion_rt": sum(1 for nid in nd if _is_interp(nid)),
-        }
         serve_ids = sorted(nid for nid, p in nd.items() if p.endswith("::kernel::worker::serve"))
         if len(serve_ids) != 1:
             worker_errs_extra.append(f"expected exactly 1 kernel::worker::serve root in leap-elab/mono.tsv, found {serve_ids}")
@@ -1046,23 +1077,28 @@ def analyze_worker_and_client_processes(
             elab_ops = set(manifests.get("elaborator-worker", {}).get("operationsWithReferences", {}).keys())
             cli_ops = set(manifests.get("cli", {}).get("operationsWithReferences", {}).keys())
 
+            ra_all = watched_ids["route_a.n_apply"] | watched_ids["route_a.call_native"] | watched_ids["route_a.load_native"]
+            rb_all = (
+                watched_ids["route_b.call_foreign"] | watched_ids["route_b.capi_call_c"]
+                | watched_ids["route_b.dynlib_load"] | watched_ids["route_b.symbol_address"]
+            )
             while q:
                 u = q.popleft()
                 p = nd.get(u, "")
                 if p.startswith("leap_kernel"):
                     w_kops.add(canon_op(p))
-                if _is_route_a(u):
+                if u in ra_all:
                     w_ra.append(f"(leap-elab, {u}) {p}")
-                if _is_route_b(u):
+                if u in rb_all:
                     w_rb.append(f"(leap-elab, {u}) {p}")
-                if _is_interp(u):
+                if u in watched_ids["interp.rt_call"] or "::interp::" in p or (p.startswith("lean_rt[") and "::region::" not in p):
                     w_interp.append(f"(leap-elab, {u}) {p}")
                 elif p.startswith("lean_rt[") and "::region::" in p:
                     w_region.append(f"(leap-elab, {u}) {p}")
                 for v, kind, loc in fwd.get(u, []):
                     vp = nd.get(v, "")
                     if vp.startswith("leap_kernel") and not p.startswith("leap_kernel"):
-                        if kind in ("address", "const-address", "vtable"):
+                        if kind in ("address", "const-address", "static-address", "vtable"):
                             w_n1_edges += 1
                         if elab_ops and vp not in elab_ops:
                             w_n2_missing.append(f"elaborator-worker missing worker edge {p} -> {vp} [{kind}]")
@@ -1072,7 +1108,8 @@ def analyze_worker_and_client_processes(
                         seen_w.add(v)
                         q.append(v)
 
-            w_inds = [r for r in inds if r[0] in seen_w]
+            w_inds = [r for r in inds if r[0] == "indirect" and r[1] in seen_w]
+            w_virts = [r for r in inds if r[0] == "virtual" and r[1] in seen_w]
             summary["worker_reachable_nodes"] = len(seen_w)
             summary["worker_kernel_ops"] = sorted(w_kops)
             summary["worker_route_a_direct_hits"] = w_ra
@@ -1080,6 +1117,8 @@ def analyze_worker_and_client_processes(
             summary["worker_interp_direct_hits"] = w_interp
             summary["worker_lean_rt_region_hits"] = w_region
             summary["worker_indirect_sites_in_leap_elab"] = len(w_inds)
+            summary["worker_virtual_sites_in_leap_elab"] = len(w_virts)
+            summary["worker_virtual_sample_owners"] = sorted({r[1] for r in w_virts})[:10]
             summary["worker_n1_addr_edges_to_kernel"] = w_n1_edges
             summary["worker_n2_missing_direct_edges"] = sorted(set(w_n2_missing))
 
@@ -1104,17 +1143,24 @@ def analyze_worker_and_client_processes(
                     if v not in seen_c:
                         seen_c.add(v)
                         qc.append(v)
+            c_inds = [r for r in inds if r[0] == "indirect" and r[1] in seen_c]
+            c_virts = [r for r in inds if r[0] == "virtual" and r[1] in seen_c]
             summary["client_kernel_ops"] = sorted(c_kops)
+            summary["client_indirect_sites_in_leap_elab"] = len(c_inds)
+            summary["client_virtual_sites_in_leap_elab"] = len(c_virts)
             summary["client_to_worker_dispatch_edges"] = sorted(set(c_to_serve))
 
     # 3. Emit the FIVE blocking worker obligations, each on its own line.
     ob1_reasons = [
-        f"raw leap-elab/mono.tsv BFS from {summary['worker_root']} sees {summary['worker_reachable_nodes']} nodes, "
+        f"DIRECT-EDGES-ONLY DIAGNOSTIC (NOT CLOSURE) on leap-elab/mono.tsv from {summary['worker_root']}: "
+        f"{summary['worker_reachable_nodes']} nodes, "
         f"{len(summary['worker_route_a_direct_hits'])} Route-A hits, {len(summary['worker_route_b_direct_hits'])} Route-B hits, "
         f"{len(summary['worker_interp_direct_hits'])} interpreter hits, {len(summary['worker_lean_rt_region_hits'])} lean_rt::region hits, "
-        f"{summary['worker_indirect_sites_in_leap_elab']} worker-local indirect sites",
-        "UNREACHABILITY CANNOT BE CONCLUDED YET: capture omits cross-crate indirects (lean-rt/mono.tsv capi.rs:254,:265,:388-404) "
-        "and lacks a complete cross-crate indirect inventory with caller & instance identity",
+        f"{summary['worker_indirect_sites_in_leap_elab']} worker indirect sites, "
+        f"{summary.get('worker_virtual_sites_in_leap_elab', 0)} worker virtual sites (slot targets unaudited)",
+        "UNREACHABILITY CANNOT BE CONCLUDED YET: direct-edge walk does not close indirect/virtual/cross-crate edges; "
+        "capture omits cross-crate indirects from summaries (19 raw lean-rt/mono.tsv capi.rs:254,:265,:388-404 sites) "
+        "and awaits LP's corrected instance-preserving cross-crate evidence",
     ]
     if contam:
         ob1_reasons.append(f"REJECTED summarize.py:230-245 cross-process attribution: {'; '.join(contam)}")
@@ -1128,13 +1174,15 @@ def analyze_worker_and_client_processes(
             "Worker Obligation 1 (Worker reach & complete indirects): " + "; ".join(ob1_reasons),
             {
                 "worker_root": summary["worker_root"],
+                "walk_scope": "direct_edges_only_diagnostic_not_closure",
                 "worker_nodes": summary["worker_reachable_nodes"],
                 "worker_kernel_ops": len(summary["worker_kernel_ops"]),
-                "binary_watched_counts": summary.get("binary_watched_counts", {}),
+                "binary_watched_identifications": summary.get("binary_watched_identifications", {}),
                 "route_a_hits": len(summary["worker_route_a_direct_hits"]),
                 "route_b_hits": len(summary["worker_route_b_direct_hits"]),
                 "interp_hits": len(summary["worker_interp_direct_hits"]),
                 "worker_indirects": summary["worker_indirect_sites_in_leap_elab"],
+                "worker_virtuals": summary.get("worker_virtual_sites_in_leap_elab", 0),
                 "worker_n1_addr_edges": summary["worker_n1_addr_edges_to_kernel"],
                 "summarize_py_contaminated": bool(contam),
             },
@@ -1202,6 +1250,9 @@ def validate_and_classify_mode(
         blockers.extend(mode_errs)
         return [], {}, None, False
 
+    if manifest.get("consumer") != mode_name:
+        mode_errs.append(f"{mode_name}: manifest consumer {manifest.get('consumer')!r} != expected {mode_name!r}")
+
     roots = manifest.get("roots")
     if not isinstance(roots, list) or len(roots) == 0:
         mode_errs.append(f"{mode_name}: missing or empty roots list")
@@ -1257,15 +1308,19 @@ def validate_and_classify_mode(
             mapping_complete = False
         else:
             for idx in entry["typedSites"]:
-                if not isinstance(idx, int) or idx < 0 or idx >= len(tsites):
-                    mode_errs.append(f"{mode_name}: out-of-range typedSites index {idx} for {raw_op}")
+                if type(idx) is not int or idx < 0 or idx >= len(tsites):
+                    mode_errs.append(f"{mode_name}: out-of-range or non-int typedSites index {idx!r} for {raw_op}")
+                    mapping_complete = False
                 elif tsites[idx].get("callee") != raw_op:
                     mode_errs.append(f"{mode_name}: typedSites[{idx}] callee {tsites[idx].get('callee')} != {raw_op}")
+                    mapping_complete = False
             for idx in entry["compiledSites"]:
-                if not isinstance(idx, int) or idx < 0 or idx >= len(csites):
-                    mode_errs.append(f"{mode_name}: out-of-range compiledSites index {idx} for {raw_op}")
+                if type(idx) is not int or idx < 0 or idx >= len(csites):
+                    mode_errs.append(f"{mode_name}: out-of-range or non-int compiledSites index {idx!r} for {raw_op}")
+                    mapping_complete = False
                 elif csites[idx].get("callee") != raw_op:
                     mode_errs.append(f"{mode_name}: compiledSites[{idx}] callee {csites[idx].get('callee')} != {raw_op}")
+                    mapping_complete = False
 
         cop = canon_op(raw_op)
         if raw_op in op_to_abi:
@@ -1320,6 +1375,8 @@ def validate_and_classify_mode(
             mode_errs.append(f"{mode_name}: UNKNOWN operation (fail-closed): {cop}")
             mapping_complete = False
 
+    if mode_errs:
+        mapping_complete = False
     components.append({
         "name": f"mode_{mode_name}",
         "status": "FAILED" if mode_errs else "RAN_PASSED",
@@ -1334,9 +1391,58 @@ def validate_and_classify_mode(
 # 5. Concrete Lean BuildIdentity emission
 # ---------------------------------------------------------------------------
 
+def _lean_str(s: str) -> str:
+    return json.dumps(s)
+
+
+def _extract_exec_identity_fields(capture_root: Path, release_record: Path | None) -> tuple[dict, list[str]]:
+    """Read REAL ExecutableIdentity metadata from capture/build.json and release-record/release.json.
+    Never supplies placeholder strings ('captured', '', fixed profile/rustc)."""
+    errs: list[str] = []
+    bpath = capture_root / "capture/build.json"
+    if not bpath.exists():
+        return {}, [f"missing {bpath} for ExecutableIdentity fields"]
+    bdata = json.loads(bpath.read_text())
+    rr = {}
+    if release_record is not None and (release_record / "release.json").exists():
+        rr = json.loads((release_record / "release.json").read_text())
+    repro = rr.get("reproduction", {}) if isinstance(rr.get("reproduction"), dict) else {}
+    prof_map = bdata.get("profile", {}) if isinstance(bdata.get("profile"), dict) else {}
+    active_prof = "measure" if "measure" in prof_map else ("release" if "release" in prof_map else "")
+    prof_cfg = prof_map.get(active_prof, {}) if active_prof else {}
+    base_prof = prof_map.get(prof_cfg.get("inherits", ""), {}) if isinstance(prof_cfg.get("inherits"), str) else {}
+    panic_val = prof_cfg.get("panic", base_prof.get("panic"))
+    lto_val = prof_cfg.get("lto", base_prof.get("lto"))
+    cgu_val = prof_cfg.get("codegen-units", base_prof.get("codegen-units"))
+    rustc_raw = str(bdata.get("rustc", "")).splitlines()[0].strip() if bdata.get("rustc") else ""
+    fields = {
+        "sourceCommit": bdata.get("sourceCommit", ""),
+        "manifestDigest": bdata.get("manifestSha256", ""),
+        "profile": active_prof,
+        "buildCommand": rr.get("buildCommand", ""),
+        "rustc": rustc_raw,
+        "target": repro.get("target", ""),
+        "panicAbort": panic_val == "abort",
+        "overflowChecks": repro.get("overflowChecks"),
+        "debugAssertions": repro.get("debugAssertions"),
+        "fatLto": lto_val == "fat",
+        "codegenUnits": cgu_val,
+        "runtimeLean": repro.get("runtimeLean", ""),
+    }
+    for k in ("sourceCommit", "manifestDigest", "profile", "buildCommand", "rustc", "target", "runtimeLean"):
+        if not isinstance(fields[k], str) or not fields[k]:
+            errs.append(f"missing real ExecutableIdentity.{k} in build.json/release.json")
+    for k in ("overflowChecks", "debugAssertions"):
+        if type(fields[k]) is not bool:
+            errs.append(f"missing boolean ExecutableIdentity.{k} in release.json")
+    if type(fields["codegenUnits"]) is not int or fields["codegenUnits"] <= 0:
+        errs.append(f"missing positive integer ExecutableIdentity.codegenUnits in build.json")
+    return fields, errs
+
+
 def emit_lean_concrete_check(
     out_path: Path,
-    source_commit: str,
+    id_fields: dict,
     elab_sha: str,
     cli_sha: str,
     elab_abi: list[str],
@@ -1345,43 +1451,44 @@ def emit_lean_concrete_check(
 ) -> None:
     elab_list = ", ".join(f".{e}" for e in elab_abi)
     cli_list = ", ".join(f".{e}" for e in cli_abi)
+    src_commit = str(id_fields.get("sourceCommit", ""))
+    exec_block = f"""private def capturedExecutable (sha : String) : ExecutableIdentity where
+  sourceCommit := {_lean_str(src_commit)}
+  sha256 := sha
+  manifestDigest := {_lean_str(str(id_fields.get("manifestDigest", "")))}
+  profile := {_lean_str(str(id_fields.get("profile", "")))}
+  buildCommand := {_lean_str(str(id_fields.get("buildCommand", "")))}
+  rustc := {_lean_str(str(id_fields.get("rustc", "")))}
+  target := {_lean_str(str(id_fields.get("target", "")))}
+  panicAbort := {"true" if id_fields.get("panicAbort") else "false"}
+  overflowChecks := {"true" if id_fields.get("overflowChecks") else "false"}
+  debugAssertions := {"true" if id_fields.get("debugAssertions") else "false"}
+  fatLto := {"true" if id_fields.get("fatLto") else "false"}
+  codegenUnits := {int(id_fields.get("codegenUnits") or 0)}
+  runtimeLean := {_lean_str(str(id_fields.get("runtimeLean", "")))}"""
     if diagnostic_only:
-        # Per Fable §6: partial mapping emits a diagnostic file with NO positive InventoryModeledM6 theorem!
         content = f"""import ReleaseAudit.DagCoverage
 
-/-! DIAGNOSTIC ONLY — INCOMPLETE MAPPED INVENTORY (RELEASE REJECTED).
-Generated by `check-consumer-m6.py` for capture at `{source_commit}`.
-No positive `InventoryModeledM6` theorem is emitted because unmodeled operations are present.
+/-! DIAGNOSTIC ONLY — RELEASE REJECTED (GENERATED OUTPUT, NOT A SOURCE MODULE).
+Generated by `check-consumer-m6.py` for capture at `{src_commit}`.
+No positive `InventoryModeledM6` theorem is emitted because release blockers remain open.
 This file contains only the diagnostic translated lists and the negative `.count` rejection check. -/
 
 namespace ReleaseAudit.DiagnosticCaptureCheck
 
 open Leap.EndStatement Layered.Stateful
 
-private def capturedExecutable (sha : String) : ExecutableIdentity where
-  sourceCommit := "{source_commit}"
-  sha256 := sha
-  manifestDigest := ""
-  profile := "measure"
-  buildCommand := "captured"
-  rustc := "1.100.0"
-  target := "x86_64-unknown-linux-gnu"
-  panicAbort := true
-  overflowChecks := false
-  debugAssertions := false
-  fatLto := true
-  codegenUnits := 1
-  runtimeLean := "leanprover/lean4:v4.36.0"
+{exec_block}
 
 def diagnosticTranslatedBuild : BuildIdentity where
   kernel := extractedImage
   elaborator :=
     {{ mode := "elaborator-worker"
-      executable := capturedExecutable "{elab_sha}"
+      executable := capturedExecutable {_lean_str(elab_sha)}
       inventory := [{elab_list}] }}
   cli :=
     {{ mode := "cli"
-      executable := capturedExecutable "{cli_sha}"
+      executable := capturedExecutable {_lean_str(cli_sha)}
       inventory := [{cli_list}] }}
 
 def diagnosticWithCountBuild : BuildIdentity :=
@@ -1400,38 +1507,25 @@ end ReleaseAudit.DiagnosticCaptureCheck
     else:
         content = f"""import ReleaseAudit.DagCoverage
 
-/-! COMPLETE MAPPED INVENTORY — CONCRETE LEAN `InventoryModeledM6` PROOF.
-Generated by `check-consumer-m6.py` for capture at `{source_commit}`
+/-! COMPLETE VERIFIED CAPTURE — CONCRETE LEAN `InventoryModeledM6` PROOF.
+Generated by `check-consumer-m6.py` for capture at `{src_commit}`
 (`{len(elab_abi)}` elaborator ABI entries, `{len(cli_abi)}` CLI ABI entries). -/
 
 namespace ReleaseAudit.ConcreteCaptureCheck
 
 open Leap.EndStatement Layered.Stateful
 
-private def capturedExecutable (sha : String) : ExecutableIdentity where
-  sourceCommit := "{source_commit}"
-  sha256 := sha
-  manifestDigest := ""
-  profile := "measure"
-  buildCommand := "captured"
-  rustc := "1.100.0"
-  target := "x86_64-unknown-linux-gnu"
-  panicAbort := true
-  overflowChecks := false
-  debugAssertions := false
-  fatLto := true
-  codegenUnits := 1
-  runtimeLean := "leanprover/lean4:v4.36.0"
+{exec_block}
 
 def concreteBuild : BuildIdentity where
   kernel := extractedImage
   elaborator :=
     {{ mode := "elaborator-worker"
-      executable := capturedExecutable "{elab_sha}"
+      executable := capturedExecutable {_lean_str(elab_sha)}
       inventory := [{elab_list}] }}
   cli :=
     {{ mode := "cli"
-      executable := capturedExecutable "{cli_sha}"
+      executable := capturedExecutable {_lean_str(cli_sha)}
       inventory := [{cli_list}] }}
 
 theorem concrete_inventoryModeledM6 : InventoryModeledM6 concreteBuild :=
@@ -1519,34 +1613,7 @@ def evaluate_capture(
     })
     blockers.extend(pc_errs)
 
-    if emit_lean_path is not None:
-        if not mapping_complete and not emit_diagnostic_lean:
-            msg = "refusing --emit-lean on incomplete mapped inventory (pass --emit-diagnostic-lean for diagnostic output)"
-            components.append({"name": "lean_module_emission", "status": "FAILED", "inputs": {}, "errors": [msg]})
-            blockers.append(msg)
-        else:
-            elab_sha = manifests.get("elaborator-worker", {}).get("binary", {}).get("sha256", "")
-            cli_sha = manifests.get("cli", {}).get("binary", {}).get("sha256", "")
-            emit_lean_concrete_check(
-                emit_lean_path, src_commit or "", elab_sha, cli_sha, elab_abi, cli_abi,
-                diagnostic_only=(not mapping_complete),
-            )
-            components.append({
-                "name": "lean_module_emission",
-                "status": "RAN_PASSED",
-                "inputs": {"path": str(emit_lean_path), "diagnostic_only": not mapping_complete},
-                "errors": [],
-                "note": "Emitted file NOT yet compiled by Lean; stock gate build & axiom check required for Lean evidence.",
-            })
-    else:
-        components.append({
-            "name": "lean_module_emission",
-            "status": "NOT_RUN",
-            "inputs": {},
-            "errors": [],
-        })
-
-    # Require ALL four mono.tsv graphs (no skip_mono).
+    # Require ALL four mono.tsv graphs (no skip_mono) BEFORE any Lean module emission.
     mono_graphs = {}
     mono_errs: list[str] = []
     for tgt in ("leap-elab", "leap-elab-lib", "leap-kernel", "lean-rt"):
@@ -1568,6 +1635,45 @@ def evaluate_capture(
     )
     indirect_report = verify_indirect_sites(capture_root, mono_graphs, components, blockers)
     process_report = analyze_worker_and_client_processes(manifests, elab_si, mono_graphs, components, blockers)
+
+    # Lean module emission runs LAST: positive emission is strictly forbidden unless ALL
+    # identities, modes, graphs, indirects, and worker obligations passed with zero blockers.
+    if emit_lean_path is not None:
+        id_fields, id_errs = _extract_exec_identity_fields(capture_root, release_record)
+        elab_sha = manifests.get("elaborator-worker", {}).get("binary", {}).get("sha256", "")
+        cli_sha = manifests.get("cli", {}).get("binary", {}).get("sha256", "")
+        if not elab_sha:
+            id_errs.append("missing elaborator-worker binary.sha256")
+        if not cli_sha:
+            id_errs.append("missing cli binary.sha256")
+        can_emit_positive = mapping_complete and len(blockers) == 0 and len(id_errs) == 0
+        if not can_emit_positive and not emit_diagnostic_lean:
+            msg = (
+                f"refusing positive --emit-lean because release validation has {len(blockers)} blocker(s), "
+                f"mapping_complete={mapping_complete}, identity_errors={id_errs} "
+                f"(pass --emit-diagnostic-lean for diagnostic-only output with no positive theorem)"
+            )
+            components.append({"name": "lean_module_emission", "status": "FAILED", "inputs": {}, "errors": [msg]})
+            blockers.append(msg)
+        else:
+            emit_lean_concrete_check(
+                emit_lean_path, id_fields, elab_sha, cli_sha, elab_abi, cli_abi,
+                diagnostic_only=(not can_emit_positive),
+            )
+            components.append({
+                "name": "lean_module_emission",
+                "status": "RAN_PASSED" if can_emit_positive else "DIAGNOSTIC_ONLY",
+                "inputs": {"path": str(emit_lean_path), "diagnostic_only": not can_emit_positive},
+                "errors": [],
+                "note": "Emitted file NOT yet compiled by Lean; stock Lean build & axiom check required for Lean evidence.",
+            })
+    else:
+        components.append({
+            "name": "lean_module_emission",
+            "status": "NOT_RUN",
+            "inputs": {},
+            "errors": [],
+        })
 
     reviewed_non_abi_section = {
         "audited_for_kernelTree": AUDITED_KERNEL_TREE,
@@ -1663,7 +1769,9 @@ def run_self_test(repo: Path) -> int:
         # 3. Corrupted siteIndex sha256, out-of-range index, wrong callee, .count, unknown op, empty/missing ops, pools
         for name, mut, needle in [
             ("bad_si_sha", lambda m: m["siteIndex"].__setitem__("sha256", "0" * 64), "siteIndex sha256 mismatch"),
-            ("oor_typed", lambda m: m["operationsWithReferences"]["leap_kernel[435e]::parse::{impl#5}::new"].__setitem__("typedSites", [99]), "out-of-range typedSites"),
+            ("consumer_mismatch", lambda m: m.__setitem__("consumer", "elaborator-worker"), "manifest consumer"),
+            ("bool_idx", lambda m: m["operationsWithReferences"]["leap_kernel[435e]::parse::{impl#5}::new"].__setitem__("typedSites", [False]), "out-of-range or non-int typedSites"),
+            ("oor_typed", lambda m: m["operationsWithReferences"]["leap_kernel[435e]::parse::{impl#5}::new"].__setitem__("typedSites", [99]), "out-of-range or non-int typedSites"),
             ("wrong_callee", lambda m: m["operationsWithReferences"]["leap_kernel[435e]::parse::{impl#5}::new"].__setitem__("typedSites", [1]), "callee"),
             ("count", lambda m: m["operationsWithReferences"].__setitem__("leap_kernel[435e]::parse::{impl#5}::count", {"typedSites": [2], "compiledSites": [2]}), "AbiEntry.count"),
             ("unknown", lambda m: m["operationsWithReferences"].__setitem__("leap_kernel[435e]::evil::op", {"typedSites": [], "compiledSites": [0]}), "UNKNOWN"),
@@ -1675,19 +1783,36 @@ def run_self_test(repo: Path) -> int:
             ("pool", lambda m: m["operationsWithReferences"].__setitem__("leap_kernel[435e]::parse::checkers::pool", {"typedSites": [], "compiledSites": [0]}), "checkers::pool"),
         ]:
             mm = copy.deepcopy(base_manifest)
+            mm["consumer"] = "cli"
             mut(mm)
             c, b = [], []
-            validate_and_classify_mode("cli", mm, root, op_to_abi, c, b)
-            assert any(needle in x for x in b), f"3/{name} failed: {b}"
+            _, _, _, comp = validate_and_classify_mode("cli", mm, root, op_to_abi, c, b)
+            assert (not comp) and any(needle in x for x in b), f"3/{name} failed: comp={comp} b={b}"
 
-        # 4. Completion queue check rejects Vec::push::<Completion<...>>
+        # 4. Completion queue check rejects zero instances, Vec::push, and untraced set_len caller
+        empty_mono = {"leap-elab": ({}, {}, {}, {}, []), "leap-elab-lib": ({}, {}, {}, {}, []), "lean-rt": ({}, {}, {}, {}, [])}
+        q_ok, q_bad, _ = verify_completion_queue_empty(empty_mono)
+        assert (not q_ok) and any("zero" in x for x in q_bad), f"4a failed: {q_ok}, {q_bad}"
         fake_push_mono = {
-            "leap-elab": ({}, {"1": ("alloc[2a0a]::vec::{impl#1}::push", "Vec::push", "args: [tasks::blocking::Completion<H>]")}, {}, {}, []),
+            "leap-elab": ({"1": "alloc[2a0a]::vec::{impl#1}::push"}, {"1": ("alloc[2a0a]::vec::{impl#1}::push", "Vec::push", "args: [tasks::blocking::Completion<H>]")}, {}, {}, []),
             "leap-elab-lib": ({}, {}, {}, {}, []),
             "lean-rt": ({}, {}, {}, {}, []),
         }
         q_ok, q_bad, _ = verify_completion_queue_empty(fake_push_mono)
-        assert (not q_ok) and any("vec::{impl#1}::push" in x for x in q_bad), f"4 failed: {q_ok}, {q_bad}"
+        assert (not q_ok) and any("vec::{impl#1}::push" in x for x in q_bad), f"4b failed: {q_ok}, {q_bad}"
+        bad_setlen_mono = {
+            "leap-elab": (
+                {"1": "alloc[2a0a]::vec::{impl#1}::set_len", "2": "evil::push_wrapper"},
+                {"1": ("alloc[2a0a]::vec::{impl#1}::set_len", "Vec::set_len", "args: [tasks::blocking::Completion<H>]")},
+                {},
+                {"1": [("2", "call", "evil.rs:1")]},
+                [],
+            ),
+            "leap-elab-lib": ({}, {}, {}, {}, []),
+            "lean-rt": ({}, {}, {}, {}, []),
+        }
+        q_ok, q_bad, _ = verify_completion_queue_empty(bad_setlen_mono)
+        assert (not q_ok) and any("unexpected caller evil::push_wrapper" in x for x in q_bad), f"4c failed: {q_ok}, {q_bad}"
 
         # 5. Corrupted archive.sha256, tampered files.json, wrong kernelTree, wrong KERNEL_BASE_ABI
         arch = root / "fake.tar.zst"
@@ -1717,17 +1842,25 @@ def run_self_test(repo: Path) -> int:
             + json.dumps(["indirect", "foo::bar", "foo.rs:1", "fn()", [["leap-kernel", 99, "fn"]]]) + "\n"
         )
         fake_mono = {
-            "leap-kernel": ({"99": "leap_kernel[435e]::evil::Sneaky::eq"}, {}, {}, {}, []),
-            "lean-rt": ({"15329": "lean_rt[9321]::capi::call_c"}, {}, {}, {}, [("15329", "lean-rt/src/capi.rs:388:19: 388:56", "extern C fn() -> u64")]),
+            "leap-kernel": (
+                {"99": "leap_kernel[435e]::evil::Sneaky::eq", "100": "leap_kernel[435e]::evil::StaticTarget"},
+                {},
+                {"99": [("100", "static-address", "evil.rs:2")]},
+                {},
+                [],
+            ),
+            "lean-rt": ({"15329": "lean_rt[9321]::capi::call_c"}, {}, {}, {}, [("indirect", "15329", "lean-rt/src/capi.rs:388:19: 388:56", "extern C fn() -> u64")]),
         }
         c, b = [], []
         verify_indirect_sites(root, fake_mono, c, b)
         assert any("BLOCKED Route A" in x for x in b)
         assert any("BLOCKED Route B/C cross-crate" in x for x in b)
         assert any("Sneaky::eq" in x for x in b)
+        assert any("static-address" in x for x in b)
         assert any("leap-elab-lib" in x and "missing" in x for x in b)
 
-        # 7. Per-process worker/client separation & summarize.py contamination rejection
+        # 7. Per-process worker/client separation, virtual & static-address rows, missing watched symbols,
+        #    and summarize.py contamination rejection
         fake_proc_mono = {
             "leap-elab": (
                 {
@@ -1739,26 +1872,36 @@ def run_self_test(repo: Path) -> int:
                 {},
                 {
                     "0": [("1", "call", "src/main.rs:64"), ("3", "call", "src/build/driver.rs:1583")],
-                    "1": [("2", "call", "src/kernel/worker.rs:100")],
+                    "1": [("2", "call", "src/kernel/worker.rs:100"), ("2", "static-address", "src/kernel/worker.rs:101")],
                 },
                 {},
-                [],
+                [("virtual", "1", "src/kernel/worker.rs:102", "slot 0"), ("virtual", "0", "src/main.rs:70", "slot 1")],
             )
         }
         contam_si = {
             "typedKernelSites": [
-                {"callee": "leap_kernel[435e]::snapshot::path", "site": "src/build/driver.rs:1583", "referencedFrom": ["kernel-worker"]},
+                {"callee": "leap_kernel[435e]::snapshot::path", "site": "src/build/driver.rs:1583", "referencedFrom": ['Some("kernel-worker")']},
             ],
             "monoBoundary": [
-                {"callee": "leap_kernel[435e]::snapshot::path", "referencedFrom": ["kernel-worker"]},
+                {"callee": "leap_kernel[435e]::snapshot::path", "referencedFrom": ['Some("kernel-worker")']},
             ],
         }
         c, b = [], []
         prep = analyze_worker_and_client_processes({}, contam_si, fake_proc_mono, c, b)
         assert prep["worker_kernel_ops"] == ["leap_kernel::parse::{impl#5}::new"], f"7a failed: {prep}"
         assert prep["client_kernel_ops"] == ["leap_kernel::snapshot::path"], f"7b failed: {prep}"
+        assert prep["worker_virtual_sites_in_leap_elab"] == 1 and prep["client_virtual_sites_in_leap_elab"] == 1, f"7v failed: {prep}"
+        assert prep["worker_n1_addr_edges_to_kernel"] == 1, f"7s failed: {prep}"
         assert len(prep["worker_obligations"]) == 5, f"7c failed: {prep}"
         assert any("REJECTED summarize.py:230-245" in x for x in b), f"7d failed: {b}"
+        assert any("positive identification failed" in x for x in b), f"7e failed: {b}"
+
+        # 8. Positive --emit-lean MUST be refused (and emit NO file) when capture has ANY blocker
+        #    even if modes themselves pass!
+        bad_emit = root / "must_not_exist.lean"
+        ok_eval, eval_res = evaluate_capture(root, repo, emit_lean_path=bad_emit, emit_diagnostic_lean=False)
+        assert (not ok_eval) and (not bad_emit.exists()), f"8 failed: ok={ok_eval} exists={bad_emit.exists()}"
+        assert any("refusing positive --emit-lean" in x for x in eval_res["blockers"]), f"8b failed: {eval_res['blockers']}"
 
     print("check-consumer-m6.py --self-test: ALL END-TO-END POSITIVE & CORRUPTED-EVIDENCE CHECKS PASSED")
     return 0

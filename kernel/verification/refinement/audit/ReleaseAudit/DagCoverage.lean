@@ -4,68 +4,16 @@ import ReleaseAudit.Coverage
 namespace ReleaseAudit
 open Aeneas Aeneas.Std Leap.EndStatement Leap.Statement Layered.Stateful Layered.Host
 
-private def dummyDigest : Model.Digest := Vector.replicate 32 0
-
-private def dummyAbiModuleArg : AbiModuleArg :=
-  { index := 0#u32, «name» := "", toolchain := dummyDigest, imports := [], partialAxioms := [] }
-
-private def dummyThreads : NonZeroUsize := .mkUsize ⟨1#usize, by decide⟩
-
-/-- One inhabitant of each M6-only call constructor. Only its ABI entry and `m6SourceCall`
-target are used. -/
-private def representativeCallsM6Only : List CallM6 :=
-  [.newRoot dummyThreads,
-   .nameNativeModule 0 0#u32 "",
-   .enterRootView 0 0#u32 "" ([]) ([]),
-   .beginModuleArtifact 0 dummyAbiModuleArg,
-   .commitModuleArtifact 0 0 dummyAbiModuleArg .source,
-   .rollbackModuleArtifact 0 0,
-   .importModuleArtifact 0 dummyAbiModuleArg ([]) dummyDigest,
-   .writeBootstrap 0 "" ([]) dummyDigest,
-   .loadBootstrapMapped ([]) ([]) dummyDigest dummyThreads,
-   .loadBootstrapMappedRoot ([]) ([]) dummyDigest dummyThreads,
-   .freeze 0,
-   .thaw 0 dummyThreads]
-
-/-- One inhabitant of each session call constructor wrapped in `CallM6.session`. -/
-private def representativeSessionCallsM6 : List CallM6 :=
-  [.session (.newInput dummyThreads),
-   .session (.strName 0 0#u32 ""),
-   .session (.numName 0 0#u32 ⟨0⟩),
-   .session (.level 0 .Zero),
-   .session (.node 0 (.Bound 0#u32)),
-   .session (.declare 0 (.Axiom ⟨0#u32, listToVec ([]) (Nat.zero_le _), 0#u32⟩ false)),
-   .session (.flush 0),
-   .session (.checkpoint 0),
-   .session (.commitCp 0 (0, 0)),
-   .session (.rollbackCp 0 (0, 0)),
-   .session (.whnfUnder 0 ([]) 0#u32 0#usize),
-   .session (.inferUnder 0 ([]) 0#u32 0#usize),
-   .session (.defEqUnder 0 ([]) 0#u32 0#u32 0#usize),
-   .session (.inspect 0 (.getDecl 0#u32)),
-   .session (.inspect 0 (.nameKey 0#u32)),
-   .session (.inspect 0 (.nameText 0#u32)),
-   .session (.inspect 0 .nameCount),
-   .session (.inspect 0 (.getLevel 0#u32)),
-   .session (.inspect 0 (.getNode 0#u32)),
-   .session (.inspect 0 .termCounts),
-   .session (.inspect 0 (.visibleConstant 0#u32)),
-   .session (.inspect 0 (.declared 0#u32)),
-   .session (.inspect 0 (.repeated 0#u32)),
-   .session (.inspect 0 .viewGeneration),
-   .session (.viewOp 0 (.declarationName 0#u32)),
-   .session (.viewOp 0 (.displayName 0#u32)),
-   .session (.releaseMem 0),
-   .session (.takeRelease 0)]
-
-/-- Complete list of 40 representative `CallM6` values (28 session + 12 M6-only). -/
-def allRepresentativeCallsM6 : List CallM6 :=
-  representativeSessionCallsM6 ++ representativeCallsM6Only
-
-/-- Every `AbiEntry` permitted by `InventoryModeledM6`: the session entries, the twelve M6
+/-- Every `AbiEntry` permitted by `InventoryModeledM6`: the session entries, the twelve M6-only
 entries, and the stateless exempt entry `.snapshotPath`. -/
 def modeledEntriesM6 : List AbiEntry :=
-  .snapshotPath :: (modeledEntries ++ representativeCallsM6Only.map CallM6.entry)
+  .snapshotPath ::
+    (modeledEntries ++
+      [.inputNewRoot, .nameNativeModule, .enterRootView,
+       .beginModuleArtifact, .commitModuleArtifact, .rollbackModuleArtifact,
+       .importModuleArtifact, .snapshotWriteBootstrap,
+       .snapshotLoadBootstrapMapped, .snapshotLoadBootstrapMappedRoot,
+       .snapshotFreeze, .snapshotThaw])
 
 private theorem callM6_entry_mem (c : CallM6) : c.entry ∈ modeledEntriesM6 := by
   cases c with
@@ -109,8 +57,23 @@ theorem inventoryModeledM6_iff (b : BuildIdentity) :
       obtain ⟨c, rfl⟩ := hses
       exact ⟨.session c, rfl⟩
     · right
-      obtain ⟨c, _, hc⟩ := List.mem_map.mp hmem
-      exact ⟨c, hc⟩
+      cases e <;> simp at hmem
+      · exact ⟨.newRoot (.mkUsize ⟨1#usize, by decide⟩), rfl⟩
+      · exact ⟨.nameNativeModule 0 0#u32 "", rfl⟩
+      · exact ⟨.enterRootView 0 0#u32 "" ([]) ([]), rfl⟩
+      · exact ⟨.beginModuleArtifact 0
+          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [] }, rfl⟩
+      · exact ⟨.commitModuleArtifact 0 0
+          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [] } .source, rfl⟩
+      · exact ⟨.rollbackModuleArtifact 0 0, rfl⟩
+      · exact ⟨.importModuleArtifact 0
+          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [] }
+          ([]) (Vector.replicate 32 0), rfl⟩
+      · exact ⟨.writeBootstrap 0 "" ([]) (Vector.replicate 32 0), rfl⟩
+      · exact ⟨.loadBootstrapMapped ([]) ([]) (Vector.replicate 32 0) (.mkUsize ⟨1#usize, by decide⟩), rfl⟩
+      · exact ⟨.loadBootstrapMappedRoot ([]) ([]) (Vector.replicate 32 0) (.mkUsize ⟨1#usize, by decide⟩), rfl⟩
+      · exact ⟨.freeze 0, rfl⟩
+      · exact ⟨.thaw 0 (.mkUsize ⟨1#usize, by decide⟩), rfl⟩
 
 /-- Negative check: `Input::count` (`.count`) is explicitly rejected by `InventoryModeledM6`. -/
 theorem modeledEntriesM6_rejects_count : modeledEntriesM6.contains .count = false := by
@@ -131,10 +94,11 @@ theorem not_inventoryModeledM6_of_count (b : BuildIdentity)
   cases htrue
 
 open Lean Elab Command Meta in
-/-- Unfold `m6SourceCall` (and `sessionSourceCall` for `.session`) on a concrete `CallM6`
-constructor `c` with a free argument variable `args`, then collect every constant in the
-reduced arm that lives in `Kernel.Funs` or `Kernel.FunsExternal`. Fails closed unless
-exactly one such extracted `Kernel.*` entry constant appears. -/
+/-- Unfold `m6SourceCall` (and `sessionSourceCall` for `.session`) on a symbolic `CallM6`
+constructor term whose parameters are bound as free variables (never concrete dummy values),
+then collect every constant in the resulting branch living in `Kernel.Funs` or `Kernel.FunsExternal`.
+Fails closed unless strictly one such extracted `Kernel.*` entry constant appears, so any
+parameter-dependent dispatch between two kernel functions triggers an ambiguity error. -/
 private partial def extractKernelDecl (e : Expr) : MetaM Name := do
   let env ← getEnv
   let e' ← Meta.whnfCore e
@@ -146,11 +110,9 @@ private partial def extractKernelDecl (e : Expr) : MetaM Name := do
     if n == ``Layered.Host.m6SourceCall || n == ``Leap.Statement.sessionSourceCall then
       let unfolded ← unfoldDefinition e'
       return ← extractKernelDecl unfolded
-    -- Also unfold helper wrappers whose name is a matcher or Body.lift without touching Kernel.*.
     if let some cinfo := env.find? n then
       if cinfo.isDefinition && mod != `Kernel.Funs && mod != `Kernel.FunsExternal then
-        if n == ``Layered.Host.m6SourceCall || n == ``Leap.Statement.sessionSourceCall ||
-           n.toString.endsWith "match_1" || n.toString.endsWith "match_2" then
+        if n.toString.endsWith "match_1" || n.toString.endsWith "match_2" then
           let unfolded ← unfoldDefinition e'
           return ← extractKernelDecl unfolded
   let mut found : Lean.NameSet := {}
@@ -165,27 +127,50 @@ private partial def extractKernelDecl (e : Expr) : MetaM Name := do
   | many => throwError "ambiguous Kernel declarations {many} found in elaborated call {e'}"
 
 open Lean Elab Command Meta in
-private partial def collectExprList (e : Expr) : MetaM (List Expr) := do
-  let e' ← whnf e
-  if e'.isAppOfArity ``List.nil 1 then return []
-  if e'.isAppOfArity ``List.cons 3 then
-    return e'.appFn!.appArg! :: (← collectExprList e'.appArg!)
-  throwError "expected concrete list of CallM6, got {e'}"
+/-- Enumerate every leaf constructor of `indName` with fresh free variables for every non-alphabet
+parameter, recursively expanding only the call-alphabet inductives (`Call`, `InspectOp`, `ViewCallOp`).
+No concrete dummy argument values are ever supplied. -/
+private partial def withSymbolicCtors {α : Type} (indName : Name) (k : Expr → MetaM α) : MetaM (List α) := do
+  let env ← getEnv
+  let some (.inductInfo info) := env.find? indName
+    | throwError "inductive {indName} not found"
+  let mut out : List α := []
+  for ctor in info.ctors do
+    let ctorTy ← inferType (mkConst ctor)
+    let res ← forallTelescope ctorTy fun fvars _ => do
+      let rec expand (idx : Nat) (args : Array Expr) : MetaM (List α) := do
+        if h : idx < fvars.size then
+          let fv := fvars[idx]
+          let fvTy ← inferType fv
+          match fvTy.getAppFn.constName? with
+          | some sub =>
+            if sub == ``Leap.EndStatement.Call ||
+               sub == ``Leap.EndStatement.InspectOp ||
+               sub == ``Leap.EndStatement.ViewCallOp then
+              let nested ← withSymbolicCtors sub fun subExpr =>
+                expand (idx + 1) (args.push subExpr)
+              return nested.flatten
+            else
+              expand (idx + 1) (args.push fv)
+          | none =>
+            expand (idx + 1) (args.push fv)
+        else
+          return [← k (mkAppN (mkConst ctor) args)]
+      expand 0 #[]
+    out := out ++ res
+  return out
 
 open Lean Elab Command Meta in
 /-- Emit and verify the elaborated `(AbiEntry, KernelDecl, status)` table for all 42 `AbiEntry`
-constructors directly from Lean (`CallM6.entry`, `m6SourceCall`, `sessionSourceCall`,
-`snapshot.path`, and `Kernel.parse.Input.impl.count`). -/
+constructors directly from Lean using free-variable symbolic constructors of `CallM6`/`Call`/
+`InspectOp`/`ViewCallOp` (never dummy values), plus `snapshot.path` and
+`Kernel.parse.Input.impl.count`. -/
 elab "#audit_abi_mapping " path:str : command => do
   let rows ← liftTermElabM do
     let env ← getEnv
     let some (.inductInfo abiInfo) := env.find? ``Leap.EndStatement.AbiEntry
       | throwError "AbiEntry inductive not found"
-    let listExpr ← unfoldDefinition (mkConst ``ReleaseAudit.allRepresentativeCallsM6)
-    let calls ← collectExprList listExpr
-    let mut rows : Array String := #[]
-    let mut seenAbi : Lean.NameSet := {}
-    for cExpr in calls do
+    let callRows ← withSymbolicCtors ``Layered.Stateful.CallM6 fun cExpr => do
       let entryVal ← whnf (mkApp (mkConst ``Layered.Stateful.CallM6.entry) cExpr)
       let .const abiCtor _ := entryVal.getAppFn
         | throwError "expected AbiEntry constructor, got {entryVal}"
@@ -193,6 +178,12 @@ elab "#audit_abi_mapping " path:str : command => do
       let kDecl ← withLocalDeclD `args argsTy fun argsFVar => do
         let callApp := mkApp2 (mkConst ``Layered.Host.m6SourceCall) cExpr argsFVar
         extractKernelDecl callApp
+      return (abiCtor, kDecl)
+    let mut rows : Array String := #[]
+    let mut seenAbi : Lean.NameSet := {}
+    for (abiCtor, kDecl) in callRows do
+      if seenAbi.contains abiCtor then
+        throwError "duplicate AbiEntry constructor {abiCtor} in symbolic CallM6 expansion"
       let abiShort := abiCtor.eraseMacroScopes.getString!
       let kShort := (kDecl.replacePrefix `Kernel .anonymous).toString
       seenAbi := seenAbi.insert abiCtor
@@ -223,6 +214,25 @@ elab "#audit_abi_mapping " path:str : command => do
   unless (← IO.FS.readFile expected) == text do
     throwError "ABI mapping changed; compare {expected} and {output}"
   logInfo m!"Checked elaborated ABI mapping for {rows.size} AbiEntry constructors."
+
+-- Negative control: verify at compile time that parameter-dependent dispatch between two
+-- extracted `Kernel.*` functions triggers the ambiguity error under free variables.
+open Lean Elab Command Meta in
+run_cmd liftTermElabM do
+  withLocalDeclD `flag (mkConst ``Bool) fun flagFVar =>
+    withLocalDeclD `inp (mkConst ``Kernel.parse.Input) fun inpFVar => do
+      let call1 := mkApp (mkConst ``Kernel.parse.Input.name_count) inpFVar
+      let call2 := mkApp (mkConst ``Kernel.parse.Input.impl.count) inpFVar
+      let branch ← mkAppM ``ite #[← mkAppM ``Eq #[flagFVar, mkConst ``Bool.true], call1, call2]
+      let failed ← try
+        let _ ← extractKernelDecl branch
+        pure false
+      catch e =>
+        let msg ← e.toMessageData.toString
+        if (msg.splitOn "ambiguous Kernel declarations").length > 1 then pure true
+        else throwError "unexpected error in parameter-dependent ambiguity negative control: {msg}"
+      unless failed do
+        throwError "parameter-dependent ambiguous Kernel dispatch was NOT rejected!"
 
 #audit_abi_mapping "audit/contracts/abi-m6-mapping.tsv"
 
