@@ -283,6 +283,11 @@ import Layered.Stateful.ModuleEncode
 import Layered.Stateful.ModuleBegin
 import Layered.Stateful.ModuleCommit
 import Layered.Stateful.WorkerSoundP
+import Layered.Stateful.EvalPollSimEntry
+import Layered.Stateful.EvalPollSimChecker
+import Layered.Stateful.EvalPollSimSubst
+import Layered.Stateful.EvalPollSimIndHelpers
+import Layered.Stateful.EvalPollSimTelescope
 
 /-!
 # Layered Verification Root Target
