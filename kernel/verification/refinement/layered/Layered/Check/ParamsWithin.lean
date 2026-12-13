@@ -19,7 +19,7 @@ namespace Layered.Check
 
 /-- `verified_level_scope::allowed`: an allowed level reads over the parameters. -/
 theorem level_scope_allowed_denotes {source : verified_arena.Arena level_ast.Univ} {params : Slice U32}
-    (hnd : params.val.Nodup) (hw : ArenaWF source) :
+    (hnd : params.val.Nodup) :
     ∀ {idx : U32}, verified_level_scope.allowed source idx params = Result.ok true →
       ∃ r, RawUnivDenotes (arenaCell source) params.val hnd idx r := by
   partial_induct verified_level_scope.allowed
@@ -189,15 +189,15 @@ theorem scopeClosed_levelsOK {t : term.Terms} {P : U32 → Prop} {F : U32 → Pr
     · rw [hc] at hn; cases hn
       exact ih (hch _ (by simp [nodeChildren]))
 
-theorem allowed_inScope {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hlw : LevelArenaWF t.u.levels)
+theorem allowed_inScope {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup)
     {l : U32} {b : Bool} (h : term.Universes.level_allowed t.u l ps = Result.ok b) (hb : b = true) :
     InScope (arenaCell t.u.levels) ps.val hnd l := by
   subst hb
   unfold term.Universes.level_allowed at h
-  obtain ⟨r, hr⟩ := level_scope_allowed_denotes hnd hlw.mem h
+  obtain ⟨r, hr⟩ := level_scope_allowed_denotes hnd h
   exact ⟨_, r, hr, rfl⟩
 
-theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hlw : LevelArenaWF t.u.levels)
+theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup)
     {ls : Slice U32}
     (h : inductive.params_within.closure.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool.call_once (t, ps) ls =
       Result.ok false) :
@@ -213,7 +213,7 @@ theorem const_allowed {t : term.Terms} {ps : Slice U32} (hnd : ps.val.Nodup) (hl
       simp only [inductive.params_within.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut] at hx
       obtain ⟨b0, hb0, hx⟩ := bind_eq_ok hx
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
-      exact ⟨rfl, fun hb => allowed_inScope hnd hlw hb0 (by simpa using hb)⟩) _ _ _ ha rfl
+      exact ⟨rfl, fun hb => allowed_inScope hnd hb0 (by simpa using hb)⟩) _ _ _ ha rfl
   intro l hl
   exact hall l (by simpa [sliceRest] using hl)
 
@@ -348,7 +348,7 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
         unwind h
         all_goals first
           | (cases Result.ok_injective h; cases hr)
-          | exact key _ ([] : List _) h (by simp) (allowed_inScope hnd hlw (by assumption) (by assumption))
+          | exact key _ ([] : List _) h (by simp) (allowed_inScope hnd (by assumption) (by assumption))
               (by simp [nodeChildren])
       | Const c empty =>
         obtain ⟨p, ls, us, hp, hls, hus, rfl, he⟩ := hView
@@ -367,7 +367,7 @@ theorem params_within_loop_ok (ps : Slice U32) (hnd : ps.val.Nodup) :
             refine key _ [] h (by simp) ?_ (by simp [nodeChildren])
             change ∀ l ∈ UniverseArgs.toList us, InScope (arenaCell t.u.levels) ps.val hnd l
             rw [hLvl, ← hArgsVal]
-            exact const_allowed hnd hlw hAllowed
+            exact const_allowed hnd hAllowed
           · simp only [↓reduceIte, bind_ok] at h
             cases Result.ok_injective h
             cases hr
