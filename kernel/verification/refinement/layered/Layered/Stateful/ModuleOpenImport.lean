@@ -257,7 +257,7 @@ theorem import_open_replay_err_rollback_sim
     ⟨smIn, smOut, structureEq, innerToken, outerToken, savedGrow, savedRows⟩, openRep⟩ :=
       opened mcp rfl
   obtain ⟨_, tx, _, _, rows, packed, marks, caches⟩ :=
-    import_replay_err_frame openRep openInv hmod.indexEq hmod.nameEq hmod.toolchainEq hreplay
+    import_replay_err_frame openRep openInv hreplay
   obtain ⟨undone, grow, rep⟩ :=
     restore_open_import openInv openRep structureEq innerToken outerToken savedGrow savedRows
       tx packed marks caches hrb
@@ -1796,6 +1796,102 @@ private theorem replay_manifest_input {k₀ k : Model.KM} {M : Model.ModuleArg}
 
 end
 
+section
+open Layered.Check.ModuleCodec
+
+private theorem import_replay_commit_control
+    {opened replayed : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat} {M : Model.ModuleArg}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses)
+    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr) :
+    replayed.transaction_failed = false ∧ replayed.clique = none ∧ replayed.views.«local».flat = none := by
+  sorry
+
+private theorem import_replay_close_backing
+    {opened replayed : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat} {M : Model.ModuleArg}
+    {σ : Model.ASection} {ν : Nat → Model.Name} {installed : List Model.MEntry}
+    {after : U32 → Option env.Decl}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses)
+    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
+    (growth : ArenasExtend opened replayed) (packed : RepPacked replayed after)
+    (realized : Model.Realized k M σ ν installed)
+    (kept : ∀ h d, g.rows h = some d → after h = some d)
+    (origins : ∀ h d, after h = some d → g.rows h = some d ∨ h ∈ rows.declarations.val)
+    (denotes : ∀ e ∈ installed, ∀ r ∈ e.rows,
+      ∃ h d, DenotesName replayed h r.name ∧ after h = some d ∧ DenotesRow replayed d r)
+    (safe : ∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
+      r.unsafeFlag = false ∧ r.partialFlag = false) :
+    PartialShape replayed.env ∧ EnvOK replayed.t replayed.env synthetic.Context.LIVE after ∧
+      RepCaches replayed { g with rows := after } ∧
+      RepViewsCloseInput replayed { k with entries := k.entries ++ installed } M after := by
+  sorry
+
+private theorem import_accepted_commit_storage
+    {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    {used rest : Cursor pureSignature}
+    (healthy : s.transaction_failed = false) (empty : s.jobs.val = []) (complete : s.clique = none)
+    (run : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint s cp)
+      used rest (.Ok (), s')) :
+    ArenasExtend s s' ∧ s'.jobs.val = [] ∧ s'.clique = none ∧
+      (cp.views.current = none → s'.views.current = none) := by
+  sorry
+
+private theorem import_accepted_commit_ready
+    {s s' : parse.Input} {cp : parse.transaction.Checkpoint}
+    {used rest : Cursor pureSignature}
+    (owner : s.transaction = some cp.owner)
+    (healthy : s.transaction_failed = false) (empty : s.jobs.val = []) (complete : s.clique = none)
+    (run : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint s cp)
+      used rest (.Ok (), s')) :
+    s'.transaction = cp.parent ∧ s'.transaction_failed = false := by
+  rw [Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint.eq_body] at run
+  obtain ⟨⟨status, middle⟩, _, _, _, commit, finish⟩ := BodyRun.bind run
+  rcases checkpoint_commit_quiet owner healthy empty complete commit with
+    ⟨rfl, tx, ready⟩ | ⟨err, rfl, _, _⟩
+  · have same := (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).2
+    rw [← same]
+    exact ⟨tx, ready⟩
+  · obtain ⟨⟨status, _⟩, _, _, _, _, finish⟩ := BodyRun.bind finish
+    cases status <;> cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift finish).1)).1
+
+private theorem import_open_checkpoint_ready
+    {opened replayed : parse.Input} {k₀ k : Model.KM} {g₀ g : RepGhost}
+    {M : Model.ModuleArg} {ctr : Nat} {mcp : parse.artifact.ModuleCheckpoint}
+    {inner outer : SavedMark} {rows : U32 → Option env.Decl}
+    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
+    (marks : RepMarksM replayed k { g with rows } ctr)
+    (saved : g.marks = inner :: outer :: g₀.marks.map EnterViewProof.clearMarkDeps)
+    (innerToken : inner.cp = mcp.module) (outerToken : outer.cp = mcp.publication) :
+    replayed.transaction = some mcp.module.owner ∧
+      mcp.module.parent = some mcp.publication.owner ∧ mcp.module.views.current = none := by
+  have atInner : g.marks[0]? = some inner := by rw [saved]; rfl
+  have owner : replayed.transaction = some mcp.module.owner := by
+    rw [marks.transaction]
+    change g.marks.head?.map (·.cp.owner) = _
+    rw [saved, ← innerToken]
+    rfl
+  have parent := marks.parents 0 inner (show ({ g with rows } : RepGhost).marks[0]? = some inner from atInner)
+  change inner.cp.parent = (g.marks[1]?).map (·.cp.owner) at parent
+  rw [saved] at parent
+  have inactive := (rep.marks.markViews 0 inner (importMark k₀ .modInner)
+    atInner (by rw [inv.2.2.2.2.2.2.2]; rfl)).1
+  have noView : (importMark k₀ .modInner).view = none := inv.2.2.1
+  rw [noView, innerToken] at inactive
+  have idle : mcp.module.views.current = none := by
+    cases current : mcp.module.views.current
+    · rfl
+    · rw [current] at inactive
+      cases inactive
+  have parentAt : inner.cp.parent = some outer.cp.owner := parent
+  exact ⟨owner, by simpa only [innerToken, outerToken] using parentAt, idle⟩
+
+end
+
 /-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): simulates the generated
 `import_module_artifact` body over `BodyRun` and `SimpleReplies` (BLAKE3 hash check, manifest read,
 `open_module_artifact`, `replay`, and inner/outer `commit_artifact_checkpoint`), establishing
@@ -1868,24 +1964,95 @@ theorem import_realizes
   let postGhost : RepGhost :=
     ⟨unmaskedRows run.replayed.views.partial_definitions.val replayRows,
       g.marks.map EnterViewProof.clearMarkDeps⟩
-  have ⟨_, transaction, _, _, _, rollbackMarks, rollbackCaches⟩ :=
+  obtain ⟨rollbackGrowth, transaction, _, _, rollbackRows, rollbackPacked, rollbackMarks, rollbackCaches⟩ :=
     import_replay_success_frame openedRep openedInv replaySource
-  suffices post : ArenasExtend s s' ∧
-      (∀ installed : List Model.MEntry,
-        Model.Realized k.flushed M σ ν installed →
-        σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed →
-        (∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
-          r.unsafeFlag = false ∧ r.partialFlag = false) →
-        RepM s'
-          { k.flushed with
-            entries := k.flushed.entries ++ installed
-            artifacts := (M.index, k.flushed.entries.length + installed.length,
-              ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
-                M.imports.map Prod.fst, Model.rowNamesOf installed⟩) :: k.artifacts }
-          postGhost ctr) from
-    ⟨ν, new, postGhost, provEq, openedInv.2.2.2.2.2.2.1, refsFlushed, realizedFlushed,
-      noncopy, post.1, rfl, post.2⟩
-  sorry
+  have rollbackRowEq : rollbackRows = replayRows := by
+    funext h
+    exact Result.ok_injective ((rollbackPacked.envRows.map h).symm.trans (packed.envRows.map h))
+  subst rollbackRows
+  obtain ⟨safeReplay, noClique, localFlat⟩ := import_replay_commit_control call openedInv openedRep
+  obtain ⟨idle, _, _⟩ := import_replay_close_fields openedInv openedRep call
+  obtain ⟨owner, _, _⟩ :=
+    import_open_checkpoint_ready openedInv openedRep rollbackMarks openMarks innerToken publicationToken
+  obtain ⟨_, readyClosed⟩ := import_accepted_commit_ready owner safeReplay idle noClique run.closeModule
+  obtain ⟨growClose, idleClosed, completeClosed, _⟩ :=
+    import_accepted_commit_storage safeReplay idle noClique run.closeModule
+  obtain ⟨growPublish, _, _, _⟩ :=
+    import_accepted_commit_storage (s := { run.closed with views := { run.closed.views with artifacts := run.registry } })
+      readyClosed idleClosed completeClosed run.publish
+  have growOutput : ArenasExtend run.replayed s' := growClose.trans growPublish
+  refine ⟨ν, new, postGhost, provEq, openedInv.2.2.2.2.2.2.1, refsFlushed, realizedFlushed,
+    noncopy, growOpen.trans (growReplay.trans growOutput), rfl, ?_⟩
+  intro installed installedFlushed agrees safe
+  have installedOpen : Model.Realized openedModel M σ ν installed := by
+    rw [openedInv.2.2.2.2.2.2.2]
+    exact installedFlushed
+  have agreesOpen : σ.IdentitiesAgree ν (Model.depRowOf openedModel σ) installed := by
+    rw [openedInv.2.2.2.2.2.2.2]
+    exact agrees
+  have sameWireRows : installed.flatMap (·.wireRows) = new.flatMap (·.wireRows) :=
+    installedOpen.2.2.2.2.2.1.trans realized.2.2.2.2.2.1.symm
+  have rowOrigin {e : Model.MEntry} {r : Model.Row}
+      (mem : e ∈ installed) (row : r ∈ e.rows) : ∃ e' ∈ new, r ∈ e'.rows := by
+    have inWire : r ∈ installed.flatMap (·.wireRows) :=
+      List.mem_flatMap.mpr ⟨e, mem, (Model.MEntry.wireRows_mem_iff _ _).mpr row⟩
+    rw [sameWireRows] at inWire
+    obtain ⟨e', mem', row'⟩ := List.mem_flatMap.mp inWire
+    exact ⟨e', mem', (Model.MEntry.wireRows_mem_iff _ _).mp row'⟩
+  have installedDenotes : ∀ e ∈ installed, ∀ r ∈ e.rows,
+      ∃ h d, DenotesName run.replayed h r.name ∧ replayRows h = some d ∧ DenotesRow run.replayed d r := by
+    intro e mem r row
+    obtain ⟨e', mem', row'⟩ := rowOrigin mem row
+    exact denotes e' mem' r row'
+  have installedLength : run.rows.declarations.val.length = (installed.flatMap (·.wireRows)).length :=
+    rowCount.trans (congrArg List.length sameWireRows).symm
+  have wireLength : run.rows.declarations.val.length = σ.rowCount := by
+    rw [installedLength, installedOpen.2.2.2.2.2.1, Model.ASection.inst_length]
+  have identity := identities.declIdentityOK packed.keys.keys growReplay openedRep.identityOK origins
+    wireLength installedOpen.2.2.2.2.2.2.1 agreesOpen
+  obtain ⟨partialShape, live, caches, views⟩ := import_replay_close_backing call openedInv openedRep
+    growReplay packed installedOpen kept origins installedDenotes safe
+  have root : run.replayed.root = run.opened.root :=
+    views.rootEq.trans openedRep.views.rootEq.symm
+  obtain ⟨fixedRoutes, eqCandidates⟩ := import_replay_fixed_routes_and_eq call openedRep openedInv
+    growReplay root origins fixedDisplays
+  let kClosed : Model.KM := { k.flushed with
+    entries := k.flushed.entries ++ installed
+    marks := importMark k .modOuter :: k.marks }
+  let gClosed : RepGhost := ⟨postGhost.rows, (publicationMark :: g.marks).map EnterViewProof.clearMarkDeps⟩
+  have ⟨closedRep, extra, growth, copies, domain⟩ :=
+    import_close_accepted call openedInv openedRep validMask openMarks innerToken installedOpen
+      packed partialShape live caches (by simpa only [Model.KM.toK, List.map_append] using identity) rollbackMarks views safeReplay localFlat run.closeLegal run.closeModule
+  change RepMPrePublish run.closed kClosed M gClosed openedCtr at closedRep
+  have owned := import_close_owned_entries (kClosed := kClosed) hinv openedInv.2.2.1 openedInv.2.2.2.2.2.1
+    rfl installedOpen
+  have ⟨noUnowned, allChecked⟩ :=
+    import_close_owned_checked (kClosed := kClosed) openedInv.2.2.2.1 rfl installedOpen
+  have artifact := import_pack_matches run hmod closedRep packed growth imports.1 owned installedOpen
+    installedLength (fun i h read => (handles i h read).1) declBounds nameBounds levelBounds
+  have relocation : ∀ entry ∈ kClosed.entries, entry.owner = some M.index →
+      ∀ row ∈ entry.rows, ∀ fixed ∈ Model.fixedNames, ¬ Model.IsCopyOf fixed row.name := by
+    intro entry mem owner row inRow fixed inFixed
+    have installedAt : entry ∈ installed := by
+      rw [← owned]
+      exact List.mem_filter.mpr ⟨mem, by simp [owner]⟩
+    obtain ⟨e', mem', row'⟩ := rowOrigin installedAt inRow
+    exact noncopy e' mem' row row' fixed inFixed
+  have clearMask : kClosed.masked = [] := by
+    have viewOK := hinv.viewOK
+    rw [openedInv.2.2.1] at viewOK
+    exact viewOK
+  have closedRoot : run.closed.root = run.replayed.root := by
+    rw [closedRep.views.rootFlag, views.rootEq, openedInv.2.2.2.2.2.2.2]
+  have candidates := transport_import_eq_candidates
+    closedRoot extra.arenasBack domain extra.copyOfAgree copies eqCandidates
+  obtain ⟨_, published⟩ := import_publish_closed run hmod closedRep extra hinv.artifactsClosed allChecked
+    rfl clearMask rfl publicationToken artifact relocation fixedRoutes
+    (fun _ _ found => by
+      obtain ⟨r, mem, rfl, _⟩ := found
+      exact import_close_owner_of_logical noUnowned mem) candidates
+  simpa only [kClosed, gClosed, postGhost, Model.KM.flushed, List.length_append, provEq] using
+    import_retained_counter hrep published rfl
 
 private abbrev ImportError := error_ast.Error error.Diagnostic
 
@@ -2249,11 +2416,12 @@ theorem import_module_artifact_sim
         obtain ⟨kOpen, gOpen, ctrOpen, _, _, accepted, _⟩ :=
           import_open_module_artifact_sim hrep hinv hmod direct safeCounter openLegal openRun
         obtain ⟨_, _, _, _, _, _, openInv,
-          ⟨inner, outer, shape, innerToken, outerToken, _, _⟩, openRep⟩ := accepted mcp rfl
-        rcases replay_prefix_refusal_or_block_run openRep (SimpleReplies.allLegal replayLegal) replayRun.truncate with
-          ⟨replaySource, localFlat⟩ | blockRun
+          ⟨inner, outer, shape, innerToken, outerToken, savedGrow, savedRows⟩, openRep⟩ := accepted mcp rfl
+        rcases import_replay_failed_block_frame_run openInv openRep
+            (SimpleReplies.allLegal replayLegal) replayRun.truncate with
+          ⟨replaySource, localFlat⟩ | ⟨transaction, localFlat, rows, packed, marks, caches⟩
         · obtain ⟨_, _, _, _, _, packed, marks, _⟩ :=
-            import_replay_err_frame openRep openInv hmod.indexEq hmod.nameEq hmod.toolchainEq replaySource
+            import_replay_err_frame openRep openInv replaySource
           rw [Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact.eq_body] at rollback
           obtain ⟨⟨undoStatus, middle⟩, usedIn, usedOut, split, undoIn, undoOut⟩ := BodyRun.bind rollback
           rw [split] at rollbackLegal
@@ -2272,9 +2440,92 @@ theorem import_module_artifact_sim
             exact oldCounter
           exact ⟨k.flushed, _, import_open_refusal_model hquot healthy growth (Or.inr rfl)
             (Or.inr (Or.inr ⟨flushed, rfl⟩)) represented⟩
-        · sorry
-      | closeRefused => sorry
-      | publishRefused => sorry
+        · rw [Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact.eq_body] at rollback
+          obtain ⟨⟨undoStatus, middle⟩, usedIn, usedOut, split, undoIn, undoOut⟩ := BodyRun.bind rollback
+          rw [split] at rollbackLegal
+          obtain ⟨_, repliesIn, repliesOut⟩ := SimpleReplies.split rollbackLegal
+          have undo := import_rollback_pair_source openInv openRep shape innerToken outerToken
+            packed marks localFlat (SimpleReplies.allLegal repliesIn) (SimpleReplies.allLegal repliesOut)
+            undoIn (fun returned => by simpa only [returned] using undoOut)
+          obtain ⟨_, growth, quot, step, restored⟩ :=
+            import_rollback_refused_step hrep hquot openInv openRep shape innerToken outerToken
+              savedGrow savedRows transaction packed marks caches undo
+          have modelReady := restored.notFailed.2
+          exact ⟨k.flushed, _, growth, quot, Or.inr rfl, step, by
+            simp only [modelReady, Bool.false_eq_true, ↓reduceIte]
+            exact restored⟩
+      | closeRefused prep mcp opened replayed failed rows addresses closeError status
+          useOpen tailOpen useReplay tailReplay useClose tailClose useRollback tailRollback openEnd replayEnd closeEnd
+          openRun openLegal replayRun replayLegal closeRun closeLegal rollback rollbackLegal =>
+        have ready := (open_module_artifact_ok_guards openRun).1
+        have healthy : k.failed = false := by
+          cases failedModel : k.failed
+          · rfl
+          · simp only [failedModel, ↓reduceIte] at hrep
+            rw [hrep.failed.1] at ready
+            cases ready
+        simp only [healthy, Bool.false_eq_true, ↓reduceIte] at hrep
+        have resolved := resolve_imports_twin_src (SimpleReplies.allLegal prep.resolveLegal) prep.resolve.truncate
+        have direct := import_resolved_matches hrep.views hmod resolved
+        have safeCounter : ctr = 0 ∨ ∃ v, (iid, v) ∈ prep.openStart.draws ∧ ctr ≤ v.val :=
+          hctr.imp id fun ⟨v, mem, lower⟩ => ⟨v, simpleReplies_draws_sub prep.resolveLegal _ mem, lower⟩
+        obtain ⟨kOpen, gOpen, ctrOpen, _, _, accepted, _⟩ :=
+          import_open_module_artifact_sim hrep hinv hmod direct safeCounter openLegal openRun
+        obtain ⟨_, _, _, _, _, _, openInv,
+          ⟨inner, outer, shape, innerToken, outerToken, savedGrow, savedRows⟩, openRep⟩ := accepted mcp rfl
+        have replaySource :=
+          import_replay_success_src openRep _ _ _ _ (SimpleReplies.allLegal replayLegal) replayRun.truncate
+        obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
+        obtain ⟨_, _, _, _, _, packed, marks, caches⟩ :=
+          import_replay_success_frame openRep openInv replaySource
+        obtain ⟨readyReplay, noClique, localFlat⟩ := import_replay_commit_control call openInv openRep
+        obtain ⟨idle, _, _⟩ := import_replay_close_fields openInv openRep call
+        obtain ⟨_, growth, quot, step, restored⟩ :=
+          import_refused_inner_commit hrep hquot openInv openRep shape innerToken outerToken
+            savedGrow savedRows packed marks caches localFlat readyReplay idle noClique
+            closeRun closeLegal rollback rollbackLegal
+        have modelReady := restored.notFailed.2
+        exact ⟨k.flushed, _, growth, quot, Or.inr rfl, step, by
+          simp only [modelReady, Bool.false_eq_true, ↓reduceIte]
+          exact restored⟩
+      | publishRefused prep mcp opened replayed closed rows addresses encoded rawName registry err
+          useOpen tailOpen useReplay tailReplay useClose tailClose usePack tailPack
+          useInsert tailInsert usePublish tailPublish openEnd replayEnd closeEnd packEnd insertEnd
+          openRun openLegal replayRun replayLegal closeRun closeLegal packRun packLegal ownsName
+          insertRun insertLegal publishRun publishLegal =>
+        have ready := (open_module_artifact_ok_guards openRun).1
+        have healthy : k.failed = false := by
+          cases failedModel : k.failed
+          · rfl
+          · simp only [failedModel, ↓reduceIte] at hrep
+            rw [hrep.failed.1] at ready
+            cases ready
+        simp only [healthy, Bool.false_eq_true, ↓reduceIte] at hrep
+        have resolved := resolve_imports_twin_src (SimpleReplies.allLegal prep.resolveLegal) prep.resolve.truncate
+        have direct := import_resolved_matches hrep.views hmod resolved
+        have safeCounter : ctr = 0 ∨ ∃ v, (iid, v) ∈ prep.openStart.draws ∧ ctr ≤ v.val :=
+          hctr.imp id fun ⟨v, mem, lower⟩ => ⟨v, simpleReplies_draws_sub prep.resolveLegal _ mem, lower⟩
+        obtain ⟨kOpen, gOpen, ctrOpen, _, _, accepted, _⟩ :=
+          import_open_module_artifact_sim hrep hinv hmod direct safeCounter openLegal openRun
+        obtain ⟨_, _, _, _, _, _, openInv,
+          ⟨inner, outer, shape, innerToken, outerToken, _, _⟩, openRep⟩ := accepted mcp rfl
+        have replaySource :=
+          import_replay_success_src openRep _ _ _ _ (SimpleReplies.allLegal replayLegal) replayRun.truncate
+        obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
+        obtain ⟨_, _, _, _, _, _, marks, _⟩ :=
+          import_replay_success_frame openRep openInv replaySource
+        obtain ⟨readyReplay, noClique, _⟩ := import_replay_commit_control call openInv openRep
+        obtain ⟨idle, _, _⟩ := import_replay_close_fields openInv openRep call
+        obtain ⟨owner, parent, inactiveMark⟩ :=
+          import_open_checkpoint_ready openInv openRep marks shape innerToken outerToken
+        obtain ⟨transaction, readyClosed⟩ :=
+          import_accepted_commit_ready owner readyReplay idle noClique closeRun
+        obtain ⟨_, idleClosed, completeClosed, inactiveClosed⟩ :=
+          import_accepted_commit_storage readyReplay idle noClique closeRun
+        have impossible := import_publication_quiet_success
+          (s := { closed with views := { closed.views with artifacts := registry } }) (transaction.trans parent)
+          readyClosed idleClosed completeClosed (inactiveClosed inactiveMark) publishRun
+        cases impossible
 
 
 

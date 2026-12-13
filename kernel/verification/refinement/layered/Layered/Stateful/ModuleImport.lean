@@ -13858,9 +13858,6 @@ theorem import_replay_err_frame {s s' : parse.Input} {k₀ k : Model.KM} {g : Re
     {prov : parse.artifact.manifest.Provenance}
     {err : error_ast.Error error.Diagnostic}
     (hrep : RepM s k g ctr) (hinv : OpenImportInv k₀ k M)
-    (hidx : UInt32.ofNat rawMod.index.val = M.index)
-    (hname : strToUTF8? rawMod.«name» = some M.name)
-    (htool : digestOfArray rawMod.toolchain = M.toolchain)
     (hcall : parse.artifact.replay s rd rawMod prov = .ok (.Err err, s')) :
     ArenasExtend s s' ∧
     s'.transaction = s.transaction ∧
@@ -13921,7 +13918,66 @@ private theorem replay_source_replies {owner : Option InputId} {α : Type}
   obtain ⟨_, split⟩ := body_prefix _ _ run
   exact allReplies_suffix (split ▸ legal)
 
-theorem replay_prefix_refusal_or_block_run {owner : Option InputId}
+private abbrev ArtifactReplayResult :=
+  core.result.Result (parse.artifact.arena.Rows × alloc.vec.Vec (Array U8 32#usize × U32))
+    (error_ast.Error error.Diagnostic) × parse.Input
+
+private noncomputable def replayPostBlockBody (status : BlockVerdict) (after : parse.Input)
+    (tail : parse.artifact.wire.Reader) (rows : parse.artifact.arena.Rows)
+    (addresses : alloc.vec.Vec (Array U8 32#usize × U32)) (literals : parse.artifact.arena.Needs) :
+    Body pureSignature ArtifactReplayResult :=
+  core.result.Result.casesOn status
+    (fun _ =>
+      (Body.lift (parse.artifact.wire.Reader.end tail)).bind fun finished =>
+        core.result.Result.casesOn finished
+          (fun _ =>
+            if _ : literals.string = true then
+              (Body.lift (lift (Array.to_slice term.STRING_LITERAL_NAMES))).bind fun names =>
+                (Twin.Body.Kernel.parse.Input.literal_dependencies after names).bind fun checked =>
+                  Body.lift (match checked with
+                    | .Ok _ => .ok (.Ok (rows, addresses), after)
+                    | .Err err => .ok (.Err err, after))
+            else if _ : literals.nat = true then
+              (Body.lift (lift (Array.to_slice term.NAT_LITERAL_NAMES))).bind fun names =>
+                (Twin.Body.Kernel.parse.Input.literal_dependencies after names).bind fun checked =>
+                  Body.lift (match checked with
+                    | .Ok _ => .ok (.Ok (rows, addresses), after)
+                    | .Err err => .ok (.Err err, after))
+            else Body.lift (.ok (.Ok (rows, addresses), after)))
+          (fun err => Body.lift (.ok (.Err err, after))))
+    (fun err => Body.lift (.ok (.Err err, after)))
+
+private theorem replay_post_block_input
+    {status : BlockVerdict} {after : parse.Input}
+    {tail : parse.artifact.wire.Reader} {rows : parse.artifact.arena.Rows}
+    {addresses : alloc.vec.Vec (Array U8 32#usize × U32)} {literals : parse.artifact.arena.Needs}
+    {q rest : Cursor pureSignature} {out : ArtifactReplayResult}
+    (run : (replayPostBlockBody status after tail rows addresses literals).eval
+      (replayPostBlockBody status after tail rows addresses literals).entry q = .ok (out, rest)) :
+    out.2 = after := by
+  unfold replayPostBlockBody at run
+  cases status with
+  | Err err => exact (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2.symm
+  | Ok _ =>
+    obtain ⟨finished, _, run⟩ := body_bind_lift_ok run
+    cases finished with
+    | Err err => exact (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2.symm
+    | Ok _ =>
+      by_cases string : literals.string = true
+      · replace run := (body_dite_pos string).symm.trans run
+        obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+        obtain ⟨checked, _, _, run⟩ := body_bind_ok run
+        cases checked <;> exact (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2.symm
+      · replace run := (body_dite_neg string).symm.trans run
+        by_cases nat : literals.nat = true
+        · replace run := (body_dite_pos nat).symm.trans run
+          obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+          obtain ⟨checked, _, _, run⟩ := body_bind_ok run
+          cases checked <;> exact (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2.symm
+        · replace run := (body_dite_neg nat).symm.trans run
+          exact (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2.symm
+
+private theorem replay_prefix_refusal_or_block_continuation {owner : Option InputId}
     {input : parse.Input} {reader : parse.artifact.wire.Reader}
     {arg : parse.artifact.Module} {prov : parse.artifact.manifest.Provenance}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} (rep : RepM input k g ctr)
@@ -13935,16 +13991,15 @@ theorem replay_prefix_refusal_or_block_run {owner : Option InputId}
       ∃ (s after : parse.Input) (r tail : parse.artifact.wire.Reader)
         (imported : Slice parse.artifact.InstalledRows) (rows : parse.artifact.arena.Rows)
         (dir : parse.artifact.decls.Directory) (needs : Slice parse.artifact.arena.Needs)
+        (literals : parse.artifact.arena.Needs)
         (bq bEnd : Cursor pureSignature) (status : BlockVerdict),
-        RepPacked s g.rows ∧ BlockHandleBounds s rows imported ∧
-        dir.groups.val.length = dir.sizes.val.length ∧
-        (dir.sizes.val.map (·.val)).sum = rows.declarations.val.length ∧
-        s.views.«local».flat = none ∧ s.views.minted.flat = none ∧ s.views.copy_of.flat = none ∧
-        FlatBaseOK GetKind.VecU64.kind.record s.views.closures ∧
+        RepPacked s g.rows ∧ ReplayRollbackFrame input s k g ctr ∧ ImportAccess.ReplayViewBacking s ∧ BlockHandleBounds s rows imported ∧
         AllReplies (LegalReply pureClosures owner) bq ∧
         (Twin.Body.Kernel.parse.artifact.decls.read_blocks s r imported rows dir needs).eval
           (Twin.Body.Kernel.parse.artifact.decls.read_blocks s r imported rows dir needs).entry bq =
-            .ok ((status, after, tail), bEnd) := by
+            .ok ((status, after, tail), bEnd) ∧
+        (replayPostBlockBody status after tail rows dir.addresses literals).eval
+          (replayPostBlockBody status after tail rows dir.addresses literals).entry bEnd = .ok (out, rest) := by
   rw [Twin.Body.Kernel.parse.artifact.replay.eq_body] at run
   rw [parse.artifact.replay.eq_1]
   obtain ⟨⟨read, afterRefs⟩, _, refsRun, run⟩ := body_bind_ok run
@@ -13972,8 +14027,11 @@ theorem replay_prefix_refusal_or_block_run {owner : Option InputId}
     have legal := replay_source_replies legal tablesRun
     refine replay_prefix_bind tablesAt ?_
     obtain ⟨growTables, packedTables, journalTables, namesTables, depNameTables, levelsTables, depLevelTables,
-      tablesShape, declsTables, termsTables, _, _, _⟩ :=
+      tablesShape, declsTables, termsTables, written, tableTermBacking, tableEnvBacking⟩ :=
       replayTablesPacked rep.packed rep.marks.journaled emptyNames depNames emptyLevels depLevels tablesAt
+    obtain ⟨_, txTables, modulesTables, indicesTables, _, marksTables, cachesTables⟩ :=
+      replayStorageFailure rep.packed rep.marks ⟨rep.caches.baseHolder, rep.caches.constant⟩
+        growTables packedTables tablesShape tableTermBacking tableEnvBacking journalTables written
     have viewTables : afterTables.views = input.views := congrArg (·.views) tablesShape
     have ⟨loc, mint, copies, closures⟩ : afterTables.views.«local».flat = none ∧
         afterTables.views.minted.flat = none ∧ afterTables.views.copy_of.flat = none ∧
@@ -14003,11 +14061,22 @@ theorem replay_prefix_refusal_or_block_run {owner : Option InputId}
           (congrArg (·.minted) viewTables)
         have declsEmpty : tableRows.declarations.val = [] := by rw [declsTables, initialDecls]
         have keysEmpty : LocalDeclBounds afterTables tableRows := by simp [LocalDeclBounds, declsEmpty]
-        obtain ⟨growDir, packedDir, dirShape, _, _, _⟩ :=
+        obtain ⟨growDir, packedDir, dirShape, directoryJournal, directoryWritten, directoryBacking⟩ :=
           DirectoryReadEffects.replayPacked (read_directory_effects dirAt) packedTables
             localRoute mintedRoute journalTables namesTables keysEmpty depNameTables
+        have marksDirectory := replayMarks_names marksTables growDir dirShape directoryBacking directoryJournal
+        have kept : RowsKept afterTables.env afterDir.env := by
+          intro h d found
+          have row := Result.ok_injective ((packedTables.envRows.map h).symm.trans found)
+          exact ⟨d, (packedDir.envRows.map h).trans (congrArg Result.ok row), RowKept.refl d⟩
+        have cachesDirectory : RepCachesFailed afterDir := by
+          refine ⟨?_, (congrArg (·.recording_deps) dirShape).trans cachesTables.constant.1,
+            directoryWritten.trans cachesTables.constant.2⟩
+          rw [congrArg (·.base_verdicts) dirShape]
+          exact cachesTables.baseHolder.grow growDir.2.2.1 growDir.2.2.2.1
+            (.of_extends growDir.2.2.2.2.2) (.of_extends growDir.2.2.2.2.1) kept
         have dirTerms : afterDir.t = afterTables.t := congrArg (·.t) dirShape
-        obtain ⟨nameCol, levelCol, flagCol, termCol, localKeys, directorySizes⟩ :=
+        obtain ⟨nameCol, levelCol, flagCol, termCol, localKeys, _⟩ :=
           replayDirectorySuccessFacts packedTables localRoute mintedRoute declsEmpty dirAt
         have lengthDir := nameArena_le packedTables packedDir growDir
         have localLevelDir : LocalUniversesOK afterDir.t.u.levels dirRows := by
@@ -14023,7 +14092,7 @@ theorem replay_prefix_refusal_or_block_run {owner : Option InputId}
         have termsAt := ImportTransfer.read_terms_src packedDir _ _ _ legal termsRun
         have legal := replay_source_replies legal termsRun
         refine replay_prefix_bind termsAt ?_
-        obtain ⟨growTerms, packedTerms, termShape, termsNames, termsLevels, _, termsDecls, termBound, _⟩ :=
+        obtain ⟨growTerms, packedTerms, termShape, termsNames, termsLevels, _, termsDecls, termBound, termBacking⟩ :=
           replayTermsPrefixPacked packedDir (.of_columns localLevelDir importedLevelDir) localKeys depDeclDir
             termsEmpty termsAt
         have viewTerms : afterTerms.views = afterDir.views := congrArg (·.views) termShape
@@ -14053,11 +14122,29 @@ theorem replay_prefix_refusal_or_block_run {owner : Option InputId}
               exact (depNameTables slot layout i h atSlot read).trans_le lengthDir
             · intro slot layout i h flag atSlot read
               exact (importedLevelDir slot layout i h flag atSlot read).1.trans_le levelLength
+          obtain ⟨_, txTerms, modulesTerms, indicesTerms, _, marksTerms, cachesTerms⟩ :=
+            replayStorageFailure packedDir marksDirectory cachesDirectory growTerms packedTerms
+              (termShape.trans (by rw [envTerms])) termBacking (envTerms.symm ▸ ReplayEnvBacking.refl _)
+              (envTerms.symm ▸ directoryJournal) (congrArg (·.written) envTerms)
+          have initial : ReplayRollbackFrame input afterTerms k g ctr :=
+            ⟨(growTables.trans growDir).trans growTerms,
+              txTerms.trans ((congrArg (·.transaction) dirShape).trans txTables),
+              modulesTerms.trans ((congrArg (·.views.native_modules) dirShape).trans modulesTables),
+              indicesTerms.trans ((congrArg (·.views.native_indices) dirShape).trans indicesTables),
+              g.rows, packedTerms, marksTerms, cachesTerms⟩
+          have dirIdentities : afterDir.views.identities = afterTables.views.identities :=
+            congrArg (·.views.identities) dirShape
+          have identities : FlatBaseOK GetKind.OptionArcStr.kind.record afterTerms.views.identities := by
+            rw [viewTerms, dirIdentities, viewTables]
+            exact rep.views.identitiesFlatOK
+          have backing : ImportAccess.ReplayViewBacking afterTerms :=
+            ⟨identities, viewTerms ▸ closureDir, viewTerms ▸ localDir, viewTerms ▸ copyDir, viewTerms ▸ mintedDir⟩
           obtain ⟨⟨read, afterBlocks, blockTail⟩, _, blocksRun, run⟩ := body_bind_ok run
           exact .inr ⟨afterTerms, afterBlocks, termTail, blockTail, imported.deref, termRows, d,
-            needs.deref, _, _, read, packedTerms, blockBounds, directorySizes.1,
-            by rw [termsDecls]; exact directorySizes.2, viewTerms ▸ localDir, viewTerms ▸ mintedDir,
-            viewTerms ▸ copyDir, viewTerms ▸ closureDir, legal, blocksRun⟩
+            needs.deref, required, _, _, read, packedTerms, initial, backing, blockBounds, legal, blocksRun,
+            run⟩
+
+
 
 end
 
@@ -14676,6 +14763,99 @@ private theorem replay_read_blocks_src {owner : Option InputId}
     parse.artifact.decls.read_blocks s reader imports arows dir needs = .ok out ∧ ReplayBlocksViews out :=
   replay_blocks_loop_src packed views bounds legal run success
 
+/-- A refused block may write checker terms back before the input is rolled back. -/
+private theorem replay_block_refusal_frame_run {owner : Option InputId}
+    {br : parse.artifact.decls.BlockReader} {input output : parse.Input}
+    {reader tail : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group}
+    {size start : Usize} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rows : U32 → Option env.Decl} {q rest : Cursor pureSignature}
+    {err : error_ast.Error error.Diagnostic}
+    (packed : RepPacked input rows) (marks : RepMarksM input k g ctr) (caches : RepCachesFailed input)
+    (views : ImportAccess.ReplayViewBacking input) (bounds : BlockHandleBounds input br.rows br.imported)
+    (active : g.marks ≠ []) (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block br input reader group size start).eval
+      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block br input reader group size start).entry q =
+        .ok ((.Err err, output, tail), rest)) :
+    ReplayRollbackFrame input output k g ctr ∧ output.views.«local».flat = none := by
+  sorry
+
+private def ReplayBlocksRollback (input : parse.Input) (out : ReplayBlockResult) : Prop :=
+  ∀ {k : Model.KM} {g : RepGhost} {ctr : Nat},
+    RepMarksM input k g ctr → RepCachesFailed input → g.marks ≠ [] →
+    ReplayRollbackFrame input out.2.1 k g ctr ∧ out.2.1.views.«local».flat = none
+
+private theorem replay_blocks_loop_run {owner : Option InputId}
+    {imports : Slice parse.artifact.InstalledRows} {needs : Slice parse.artifact.arena.Needs}
+    {input : parse.Input} {reader : parse.artifact.wire.Reader} {arows : parse.artifact.arena.Rows}
+    {dir : parse.artifact.decls.Directory} {index ord : Usize} {rows : U32 → Option env.Decl}
+    {q rest : Cursor pureSignature} {out : ReplayBlockResult}
+    (packed : RepPacked input rows) (views : ImportAccess.ReplayViewBacking input)
+    (bounds : BlockHandleBounds input arows imports)
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : (Twin.Body.Kernel.parse.artifact.decls.read_blocks_loop imports needs input reader
+      arows dir index ord).eval (Twin.Body.Kernel.parse.artifact.decls.read_blocks_loop imports needs
+        input reader arows dir index ord).entry q = .ok (out, rest)) :
+    ReplayBlocksRollback input out := by
+  rw [Twin.Body.Kernel.parse.artifact.decls.read_blocks_loop.eq_body] at run
+  let spec (_ : Unit) (p : Slice parse.artifact.InstalledRows × Slice parse.artifact.arena.Needs × parse.Input ×
+      parse.artifact.wire.Reader × parse.artifact.arena.Rows × parse.artifact.decls.Directory × Usize × Usize)
+      q (out : ReplayBlockResult) (_ : Cursor pureSignature) : Prop :=
+    let (imports, needs, s, reader, arows, dir, index, ord) := p
+    ∀ rows, RepPacked s rows → ImportAccess.ReplayViewBacking s → BlockHandleBounds s arows imports →
+      AllReplies (LegalReply pureClosures owner) q → ReplayBlocksRollback s out
+  intro k g ctr marks caches active
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (imports, needs, input, reader, arows, dir, index, ord)
+    q out rest run rows packed views bounds legal) marks caches active
+  intro _ ⟨imports, needs, s, reader, arows, dir, index, ord⟩ calls ih q out rest run rows packed views bounds legal
+  dsimp only at run
+  by_cases more : ord < dir.groups.len
+  · replace run := (evalWith_dite_pos more).symm.trans run
+    iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨status, _, run⟩ := bind_lift_ok run
+    cases status with
+    | Err _ =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+      exact fun marks caches _ => ⟨.refl packed marks caches, views.localFlat⟩
+    | Ok number =>
+      obtain ⟨⟨read, after, tail⟩, _, block, run⟩ := bind_body_ok run
+      cases read with
+      | Err _ =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+        exact fun marks caches active =>
+          replay_block_refusal_frame_run packed marks caches views bounds active legal block
+      | Ok accepted =>
+        cases accepted
+        have ⟨source, preserved⟩ := replay_block_loop_src packed views bounds
+          (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) legal block rfl
+        have legal := replay_source_replies legal block
+        obtain ⟨table, grow, ready, _⟩ := import_read_block_sim packed bounds source
+        have nextBounds := bounds.mono packed ready grow
+        iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+        intro marks caches active
+        obtain ⟨growth, transaction, modules, indices, _, _, nextMarks, nextCaches⟩ :=
+          replayOneBlockRollback packed marks caches bounds active source
+        obtain ⟨frame, localFlat⟩ := ih () _ _ _ _ (MBody.evalWith_call_ok run)
+          table ready (preserved rfl) nextBounds legal nextMarks nextCaches active
+        exact ⟨frame.prepend growth transaction modules indices, localFlat⟩
+  · have returned := (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)).1
+    cases Result.ok_injective returned
+    exact fun marks caches _ => ⟨.refl packed marks caches, views.localFlat⟩
+
+private theorem replay_read_blocks_run {owner : Option InputId}
+    {s : parse.Input} {reader : parse.artifact.wire.Reader}
+    {imports : Slice parse.artifact.InstalledRows} {arows : parse.artifact.arena.Rows}
+    {dir : parse.artifact.decls.Directory} {needs : Slice parse.artifact.arena.Needs}
+    {rows : U32 → Option env.Decl} {q rest : Cursor pureSignature} {out : ReplayBlockResult}
+    (packed : RepPacked s rows) (views : ImportAccess.ReplayViewBacking s)
+    (bounds : BlockHandleBounds s arows imports)
+    (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : (Twin.Body.Kernel.parse.artifact.decls.read_blocks s reader imports arows dir needs).eval
+      (Twin.Body.Kernel.parse.artifact.decls.read_blocks s reader imports arows dir needs).entry q =
+        .ok (out, rest)) :
+    ReplayBlocksRollback s out :=
+  replay_blocks_loop_run packed views bounds legal run
+
+
 /-- Source execution of an accepting artifact replay. -/
 theorem import_replay_success_src {owner : Option InputId}
     {input : parse.Input} {reader : parse.artifact.wire.Reader}
@@ -14830,6 +15010,42 @@ theorem import_replay_success_src {owner : Option InputId}
                 · replace run := (body_dite_neg isNat).symm.trans run
                   simp only [isNat]
                   exact (body_lift_ok run).1
+
+end
+
+section
+open Leap.Host Leap.Host.PureRun Leap.Statement
+open Leap.Host.Occurrence (Body)
+open Layered.Check.ModuleCodec
+
+/-- A returning replay refusal leaves the actual failed input available for both checkpoint rollbacks. -/
+theorem import_replay_failed_block_frame_run
+    {opened failed : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {error : error_ast.Error error.Diagnostic}
+    {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat} {M : Model.ModuleArg}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (replay : (Twin.Body.Kernel.parse.artifact.replay opened reader arg tag).eval
+      (Twin.Body.Kernel.parse.artifact.replay opened reader arg tag).entry q = .ok ((.Err error, failed), rest)) :
+    (parse.artifact.replay opened reader arg tag = .ok (.Err error, failed) ∧ failed.views.«local».flat = none) ∨
+    (failed.transaction = opened.transaction ∧ failed.views.«local».flat = none ∧
+      ∃ rows, RepPacked failed rows ∧ RepMarksM failed k { g with rows } ctr ∧ RepCachesFailed failed) := by
+  rcases replay_prefix_refusal_or_block_continuation rep legal replay with prelude | blocks
+  · exact .inl prelude
+  · obtain ⟨input, after, r, tail, imports, rows, dir, needs, literals, used, unused, status,
+      packed, initial, views, bounds, blockLegal, block, continuation⟩ := blocks
+    have outputEq : failed = after := replay_post_block_input continuation
+    subst failed
+    have active : g.marks ≠ [] := by
+      intro empty
+      have length := rep.marks.model.lenEq
+      rw [empty, inv.2.2.2.2.2.2.2] at length
+      simp at length
+    obtain ⟨_, tx, _, _, _, _, marks, caches⟩ := initial
+    have post := replay_read_blocks_run packed views bounds blockLegal block marks caches active
+    exact .inr ⟨post.1.2.1.trans tx, post.2, post.1.2.2.2.2⟩
 
 end
 
