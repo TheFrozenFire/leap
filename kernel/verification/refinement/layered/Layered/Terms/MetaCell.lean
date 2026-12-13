@@ -212,7 +212,7 @@ theorem free_bound_lookup_expect {s : scope_backend.Storage} {e : U32} {p : scop
 /-- `Storage::meta_slow` reads exact metadata from a cell whose fields encode it. -/
 theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     {e : U32} {p : scope_backend.PackedNode} {raw : RawTerm} {m : scope_backend.Meta}
-    (hw : ArenaWF s.packed) (hc : arenaCell s.packed e.val = some p)
+    (hc : arenaCell s.packed e.val = some p)
     (hm : CellMetaOK L s e p raw) (h : scope_backend.Storage.meta_slow s e p = ok m) :
     MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
   unfold scope_backend.Storage.meta_slow at h
@@ -283,7 +283,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
 /-- `Storage::meta_at` reads exact metadata from a cell whose fields encode it. -/
 theorem CellMetaOK.meta_at {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     {e : U32} {p : scope_backend.PackedNode} {raw : RawTerm} {m : scope_backend.Meta}
-    (hm : CellMetaOK L s e p raw) (hw : ArenaWF s.packed)
+    (hm : CellMetaOK L s e p raw)
     (hc : arenaCell s.packed e.val = some p) (h : scope_backend.Storage.meta_at s e = ok m) :
     MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
   unfold scope_backend.Storage.meta_at at h
@@ -310,8 +310,8 @@ theorem CellMetaOK.meta_at {L : verified_arena.Arena level_ast.Univ} {s : scope_
         · rw [hu] at hz; exact absurd hz u_all_wide
         · exact hmk'
         · exact absurd hz hnz
-    · exact meta_slow_exact hw hc hm h
-  · exact meta_slow_exact hw hc hm h
+    · exact meta_slow_exact hc hm h
+  · exact meta_slow_exact hc hm h
 
 
 /-! ### The saturated free-bound tail -/
@@ -815,7 +815,7 @@ theorem TermStoreOK.meta {L : verified_arena.Arena level_ast.Univ} {s : scope_ba
     MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
   obtain ⟨x, hx⟩ := rawTermDenotes_cell hr
   obtain ⟨p, hp⟩ := termCell_packed hx
-  exact (h.cells e p raw hp hr).meta_at h.store.packed hp hm
+  exact (h.cells e p raw hp hr).meta_at hp hm
 
 theorem TermStoreOK.exact {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     (h : TermStoreOK L s) {e : U32} {m : scope_backend.Meta} {raw : RawTerm}

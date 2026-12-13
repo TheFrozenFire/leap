@@ -544,10 +544,6 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
           subst hth1
           let sMid : scope_backend.Storage :=
             { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v }
-          have hwMid : TermStoreWF sMid :=
-            ⟨hw.packed, hw.extra, hw.level_args, hw.wide_masks, hw.nats, hw.strs,
-              hw.free_bounds, hw.packedBound, hw.extraLe, hw.natsLe, hw.strsLe,
-              hw.levelArgsBound, hw.wideMasksBound⟩
           have hxSMid : TermArenasExtend s sMid :=
             ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
           have hxMidS : TermArenasExtend sMid s :=
