@@ -6613,17 +6613,17 @@ theorem generate_auxiliary_sim {s₀ s s₁ s₂ : parse.Input} {saved : env.Sav
 /-! ### §2.2 N5–N6 & S7: Public constructors, occurrences, restored checks, metadata, validation -/
 
 /-- N5.1 `Nested.check_original_ctors`: checks the original submitted constructors under
-`Fields.Restored` (`PubCtorEv`), preserving `RepPhysFailed`, `ArenasExtend`, and `StorePhysOK`. -/
+`Fields.Restored` (`PubCtorEv`), preserving `RepStoreCore` with the packed-storage frame, `ArenasExtend`, and `StorePhysOK`. -/
 theorem check_original_ctors_sim {nst : inductive.Nested} {s s' : parse.Input}
     {checks checks' : nbe.Store} {rows : U32 → Option env.Decl}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {result : U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
     (hwf : BlockInputsWF s inds.val ctors.val) (hres : result.val < arenaLen s.t.u.levels)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.Nested.check_original_ctors nst s checks inds ctors result =
       .ok (r, s', checks')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    ArenasExtend s s' ∧ s'.env = s.env ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧
     StorePhysOK checks' s'.t.scope s'.env.names ∧
     (HolderOK s.t s.env checks.verdict_known checks.native →
       HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
@@ -6631,14 +6631,14 @@ theorem check_original_ctors_sim {nst : inductive.Nested} {s s' : parse.Input}
   sorry
 
 /-- N5.2 `Nested.check_occurrences`: infers every nested occurrence in `mapping` at the block's
-parameters (`EntryEv`), preserving `RepPhysFailed`, `ArenasExtend`, and `StorePhysOK`. -/
+parameters (`EntryEv`), preserving `RepStoreCore` with the packed-storage frame, `ArenasExtend`, and `StorePhysOK`. -/
 theorem check_occurrences_sim {nst : inductive.Nested} {s s' : parse.Input}
     {checks checks' : nbe.Store} {rows : U32 → Option env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hnst : NestedWF nst s)
+    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.Nested.check_occurrences nst s checks = .ok (r, s', checks')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    ArenasExtend s s' ∧ s'.env = s.env ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧
     StorePhysOK checks' s'.t.scope s'.env.names ∧
     (HolderOK s.t s.env checks.verdict_known checks.native →
       HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
@@ -6646,17 +6646,17 @@ theorem check_occurrences_sim {nst : inductive.Nested} {s s' : parse.Input}
   sorry
 
 /-- N6 `check_all_restored`: stages `checks` via `stage_store` (`inductive.rs:3572`) and checks
-restored recursor types/rules, preserving `RepPhysFailed`, `ArenasExtend`, `StorePhysOK`, and
+restored recursor types/rules, preserving `RepStoreCore` with the packed-storage frame, `ArenasExtend`, `StorePhysOK`, and
 (when `HolderOK` holds on `checks` and `s.base_verdicts`) `HolderOK` on `checks'`. -/
 theorem check_all_restored_phys_frame {s s' : parse.Input} {checks checks' : nbe.Store}
     {rows : U32 → Option env.Decl}
     {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows)
+    (hp : RepStoreCore s rows)
     (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.check_all_restored s checks recs = .ok (r, s', checks')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧
-    RepPhysFailed s' rows ∧
+    RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧
     StorePhysOK checks' s'.t.scope s'.env.names ∧
     (HolderOK s.t s.env checks.verdict_known checks.native →
       HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
@@ -6790,14 +6790,14 @@ theorem install_inductive_metadata_frame {s s' : parse.Input} {rows : U32 → Op
       (by simpa [sliceRest] using hinds) hres (by simpa [sliceRest] using hidx)
 
 /-- S7.2 `validate_all`: runs dependency marking (`DepUndoOK`) and `builtins::validate`
-(`ReservedOK`), preserving `RepPhysFailed`, `ArenasExtend`, and `s'.env = s.env`. -/
+(`ReservedOK`), preserving `RepStoreCore` with the packed-storage frame, `ArenasExtend`, and `s'.env = s.env`. -/
 theorem validate_all_frame {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows)
+    (hp : RepStoreCore s rows)
     (hused : ∀ n, (used.map.contents.lookup n).isSome → n.val < arenaLen s.env.names)
     (hcall : inductive.validate_all s used = .ok (r, s')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows := by
+    ArenasExtend s s' ∧ s'.env = s.env ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' := by
   sorry
 
 /-! ### §2.3 Fast-path routing (`may_have_nested`) -/
@@ -10518,8 +10518,9 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                     have names46 := arenaLen_le_of_extends stage4.phys.keys.tables.1 phys6.keys.tables.1 grow46.2.2.2.2.1
                     have nst6 := nst4.grow_bounds terms46 levels46 names46
                     obtain ⟨⟨original, input7, store7⟩, originalCtors, hcall⟩ := bind_eq_ok hcall
-                    obtain ⟨grow7, env7, phys7, store7OK, _⟩ := check_original_ctors_sim phys6 nst6
+                    obtain ⟨grow7, env7, sc7, pf7, store7OK, _⟩ := check_original_ctors_sim phys6.storeCore nst6
                       (hwf.extend hinv.phys phys6 growTo6) (res4.trans_le levels46) store6 originalCtors
+                    have phys7 := phys6.of_core_frame sc7 pf7
                     have core7 := core6.of_terms_growth phys7 env7 (check_original_ctors_terms_only originalCtors) grow7
                     have growTo7 := growTo6.trans grow7
                     obtain ⟨mapped, map, hcall⟩ := bind_eq_ok hcall
@@ -10537,7 +10538,8 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                         (arenaLen_le_of_extends phys6.terms.levels.mem phys7.terms.levels.mem grow7.2.2.2.1)
                         (by rw [env7])
                       obtain ⟨⟨occurrence, input8, store8⟩, occurrences, hcall⟩ := bind_eq_ok hcall
-                      obtain ⟨grow8, env8, phys8, store8OK, _⟩ := check_occurrences_sim phys7 nst7 store7OK occurrences
+                      obtain ⟨grow8, env8, sc8, pf8, store8OK, _⟩ := check_occurrences_sim phys7.storeCore nst7 store7OK occurrences
+                      have phys8 := phys7.of_core_frame sc8 pf8
                       have core8 := core7.of_terms_growth phys8 env8 (check_occurrences_terms_only occurrences) grow8
                       have growTo8 := growTo7.trans grow8
                       obtain ⟨mapped, map, hcall⟩ := bind_eq_ok hcall
@@ -10629,9 +10631,10 @@ theorem inductive_generate_nested_body_frame {reply : env.Environment → DeclMa
                               obtain ⟨_, phys10, _, _, _⟩ := core10.2.2
                               have grow410 := grow49.trans grow10
                               obtain ⟨⟨typeChecked, input11, store11⟩, checkTypes, hcall⟩ := bind_eq_ok hcall
-                              obtain ⟨grow11, env11, phys11, store11OK, _⟩ := check_all_restored_phys_frame
-                                phys10 (fun d hd => ⟨(bounds input10 phys10 grow410 d hd).2.1,
+                              obtain ⟨grow11, env11, sc11, pf11, store11OK, _⟩ := check_all_restored_phys_frame
+                                phys10.storeCore (fun d hd => ⟨(bounds input10 phys10 grow410 d hd).2.1,
                                   (bounds input10 phys10 grow410 d hd).1⟩) store10OK checkTypes
+                              have phys11 := phys10.of_core_frame sc11 pf11
                               have shape11 := check_all_restored_terms_only checkTypes
                               have core11 := core10.of_terms_growth phys11 env11 shape11 grow11
                               have growTo11 := growTo10.trans grow11
