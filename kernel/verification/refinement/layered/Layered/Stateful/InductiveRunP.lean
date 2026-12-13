@@ -419,7 +419,50 @@ theorem RepRows.of_checked_block {s s' : parse.Input} {k : Model.K} {g : RepGhos
     (identity : DeclIdentityOK s' (k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩]) rows') :
     RepRows s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] }
       { g with rows := rows' } := by
-  sorry
+  have allEq : Model.allRows (k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩]) =
+      Model.allRows k.entries ++ rs := by
+    simp [Model.allRows]
+  have logicalEq : Model.logical (k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩]) =
+      Model.logical k.entries ++ rs.filter Model.Row.safe := by
+    simp [Model.logical, List.filter_append]
+    rfl
+  have keep : ∀ h d, g.rows h = some d → rows' h = some d := fun h d hd => (table h d).mpr (.inl hd)
+  refine ⟨store.envRows, fun r hr => ?_, fun h raw hraw => ?_, identity, ?_, ?_⟩
+  · change r ∈ Model.allRows (k.entries ++ _) at hr
+    rw [allEq] at hr
+    rcases List.mem_append.mp hr with old | new
+    · obtain ⟨h, raw, row, den⟩ := rows.complete r old
+      exact ⟨h, raw, keep h raw row, den.mono grow⟩
+    · obtain ⟨raw, mem, den⟩ := HostBridge.forall₂_mem_right denote new
+      exact ⟨raw.«name», raw, (table _ _).mpr (.inr ⟨mem, rfl⟩), den⟩
+  · change ∃ r ∈ Model.allRows (k.entries ++ _), _
+    rw [allEq]
+    rcases (table h raw).mp hraw with old | ⟨mem, -⟩
+    · obtain ⟨r, hr, den⟩ := rows.sound h raw old
+      exact ⟨r, List.mem_append_left _ hr, den.mono grow⟩
+    · obtain ⟨r, hr, den⟩ := HostBridge.forall₂_mem_right denote.flip mem
+      exact ⟨r, List.mem_append_right _ hr, den⟩
+  · intro n d hd unsafeD kindD m ment
+    rcases (table n d).mp hd with old | ⟨mem, -⟩
+    · obtain ⟨_, -, den⟩ := rows.sound n d old
+      obtain ⟨d', row', u', p'⟩ :=
+        rows.safeBlockRefs n d old unsafeD kindD m ((MentionsName.iff_of_denotes_mono grow den.type).mp ment)
+      exact ⟨d', keep m d' row', u', p'⟩
+    · exact mentions d mem unsafeD kindD m ment
+  · intro r hr hstr nm hnm
+    change r ∈ Model.logical (k.entries ++ _) at hr
+    change nm ∈ (Model.logical (k.entries ++ _)).map (·.name)
+    rw [logicalEq] at hr ⊢
+    rw [List.map_append]
+    rcases List.mem_append.mp hr with old | new
+    · exact List.mem_append_left _ (rows.strLitSafe r old hstr nm hnm)
+    · obtain ⟨hrs, safeR⟩ := List.mem_filter.mp new
+      obtain ⟨h, d0, named, row0, u0, p0, -⟩ := witness.strLit ⟨r, hrs, safeR, hstr⟩ nm hnm
+      obtain ⟨r0, hr0, den0⟩ := rows.sound h d0 row0
+      have nameEq : r0.name = nm :=
+        DenotesName.functional ((rows.envRows.names h d0 row0 ▸ den0.name).mono grow) named
+      refine List.mem_append_left _ (List.mem_map.mpr ⟨r0, List.mem_filter.mpr ⟨hr0, ?_⟩, nameEq⟩)
+      simp [← den0.unsafeEq, ← den0.partialEq, u0, p0]
 
 /-- §1.7: a generated `add_typed` run on a legal cursor either accepts with the checked inductive entry or refuses
 with the failed core, cancellation included. It specializes `inductive_checked_block_runP` to the session input

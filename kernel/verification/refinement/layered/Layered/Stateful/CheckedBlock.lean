@@ -2,6 +2,8 @@ import Layered.Stateful.DeclareInstallP
 import Layered.Stateful.NativeBackingP
 import Layered.Stateful.PackedPhys
 import Layered.Check.AddTyped
+import Layered.Check.AddTypedRecords
+import LeapRefinement.Transfer.Twin.InductiveHeader
 
 /-!
 # The checked inductive block without the idle views (m3-inductive §1.8)
@@ -15,7 +17,8 @@ The module declaration's generated run is to consume it under `RepM`; that conne
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
-open Leap.Statement Leap.EndStatement Leap.Refinement.Terms Leap.Host Leap.Host.PureRun Leap.Host.Accessors
+open Leap.Statement Leap.EndStatement Leap.Refinement.Terms Leap.Host Leap.Host.Occurrence Leap.Host.PureRun
+open Leap.Host.Accessors
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
@@ -177,6 +180,227 @@ structure LoweredBlock (s : parse.Input) (block : declaration.InductiveBlock) (i
   header : inductive.block_header s (alloc.vec.Vec.deref inds) = .ok (.Ok header, s₁)
   ordered : inductive.ordered_ctors (alloc.vec.Vec.deref inds) ctors0 = .ok (.Ok ctors)
 
+/-- The `Ind` the lowering builds from the type `tyb` at `s`, in a block with `np` parameters whose types are named
+`names`. -/
+private def LoweredInd (s : parse.Input) (np : U32) (names : List U32) (tyb : declaration.Inductive)
+    (ind : inductive.Ind) : Prop :=
+  declaration.Signature.into_decl tyb.signature s .Axiom tyb.unsafe_ false = .ok (.Ok ind.d) ∧
+    ind.params.val = np.val ∧ ind.indices.val = tyb.indices.val ∧
+    ind.ctors.val = tyb.constructors.val.map (·.signature.name) ∧ ind.nested.val = 0 ∧
+    ind.recursive = false ∧ ind.reflexive = false ∧ ind.all.val = names
+
+/-- The `Ctor` the lowering builds at `s` from the constructor `p.2.2` at position `p.2.1` of the type `p.1`. -/
+private def LoweredSubmitted (s : parse.Input) (np : U32)
+    (p : declaration.Inductive × Nat × declaration.Constructor) (c : inductive.Ctor) : Prop :=
+  declaration.Signature.into_decl p.2.2.signature s .Axiom p.2.2.unsafe_ false = .ok (.Ok c.d) ∧
+    c.induct = p.1.signature.name ∧ c.index.val = p.2.1 ∧ c.params.val = np.val ∧ c.fields.val = p.2.2.fields.val
+
+/-- The constructors of `types` in submission order, each with its type and position. -/
+private def submittedOf (types : List declaration.Inductive) :
+    List (declaration.Inductive × Nat × declaration.Constructor) :=
+  types.flatMap fun t => t.constructors.val.zipIdx.map fun (cb, j) => (t, j, cb)
+
+/-- The outcome of the generated type loop of `add_typed` at `s` over the remaining `types`, after the records
+`inds` and `ctors`: a refusal that leaves the input, or the records of the remaining types with the header
+`block_header` gives, and either the refusal of `ordered_ctors` or the generated `check_block` run on a legal suffix
+of the cursor `q`. -/
+private def LoopOutcome (s : parse.Input) (np : U32) (names : List U32) (types : List declaration.Inductive)
+    (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) (o : Option InputId)
+    (q : Cursor pureSignature) (result : core.result.Result Unit (error_ast.Error error.Diagnostic))
+    (s' : parse.Input) : Prop :=
+  (∃ err, result = .Err err ∧ s' = s) ∨
+  ∃ (indsA : List inductive.Ind) (ctorsA : List inductive.Ctor) (inds' : alloc.vec.Vec inductive.Ind)
+    (ctors' : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader) (s₁ : parse.Input),
+    inds'.val = inds.val ++ indsA ∧ ctors'.val = ctors.val ++ ctorsA ∧
+    List.Forall₂ (LoweredInd s np names) types indsA ∧
+    List.Forall₂ (LoweredSubmitted s np) (submittedOf types) ctorsA ∧
+    inductive.block_header s (alloc.vec.Vec.deref inds') = .ok (.Ok header, s₁) ∧
+    ((∃ err, inductive.ordered_ctors (alloc.vec.Vec.deref inds') ctors' = .ok (.Err err) ∧
+        result = .Err err ∧ s' = s₁) ∨
+      ∃ ctorsO q₁, inductive.ordered_ctors (alloc.vec.Vec.deref inds') ctors' = .ok (.Ok ctorsO) ∧
+        (∃ used, q = used ++ q₁) ∧ AllReplies (LegalReply pureClosures o) q₁ ∧
+        bodyAt (Twin.Body.Kernel.inductive.check_block s₁ inds' ctorsO header .Generated) q₁ = .ok (result, s'))
+
+/-- `block_header` returns its input unchanged when it refuses. -/
+private theorem block_header_err_input {s s' : parse.Input} {inds : Slice inductive.Ind}
+    {err : error_ast.Error error.Diagnostic}
+    (call : inductive.block_header s inds = .ok (.Err err, s')) : s' = s := by
+  unfold inductive.block_header at call
+  obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+  split at call
+  · obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    exact (Prod.mk.inj (Result.ok_injective call)).2.symm
+  · iterate 5 obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨_, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    obtain ⟨⟨_, _⟩, _, call⟩ := Leap.Refinement.Fixpoint.bind_eq_ok call
+    cases (Prod.mk.inj (Result.ok_injective call)).1
+
+private abbrev TypeLoopArgs :=
+  alloc.vec.into_iter.IntoIter declaration.Inductive × parse.Input × U32 × alloc.vec.Vec U32 ×
+    alloc.vec.Vec inductive.Ind × alloc.vec.Vec inductive.Ctor
+
+/-- The generated type loop of `add_typed` on a legal cursor: a refusal that leaves the input, or the records of the
+remaining types, the header, and the `ordered_ctors` refusal or the `check_block` run on a legal suffix. -/
+private theorem add_typed_loop_run {rows : U32 → Option env.Decl} {o : Option InputId}
+    {iter : alloc.vec.into_iter.IntoIter declaration.Inductive} {s : parse.Input} {np : U32}
+    {names : alloc.vec.Vec U32} {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor}
+    {q rest : Cursor pureSignature} {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {s' : parse.Input}
+    (store : RepStoreCore s rows) (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.inductive.add_typed_loop0 iter s np names inds ctors).eval
+      (Twin.Body.Kernel.inductive.add_typed_loop0 iter s np names inds ctors).entry q = .ok ((result, s'), rest)) :
+    LoopOutcome s np names.val iter.val inds ctors o q result s' := by
+  rw [Twin.Body.Kernel.inductive.add_typed_loop0.eq_body] at run
+  let spec (_ : Unit) (p : TypeLoopArgs) (cursor : Cursor pureSignature)
+      (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)
+      (_ : Cursor pureSignature) : Prop :=
+    let (iter, s, np, names, inds, ctors) := p
+    RepStoreCore s rows → AllReplies (LegalReply pureClosures o) cursor →
+      LoopOutcome s np names.val iter.val inds ctors o cursor out.1 out.2
+  refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s, np, names, inds, ctors) q (result, s') rest run
+    store legal
+  intro _ ⟨iter, s, np, names, inds, ctors⟩ cc ih cursor out tail run store legal
+  have wf := store.terms.store.terms.store
+  obtain ⟨⟨item, nextIter⟩, iterRun, run⟩ := bind_lift_ok run
+  rcases intoIter_next iterRun with ⟨rfl, empty⟩ | ⟨tyb, rfl, order⟩
+  · obtain ⟨⟨r, s₁⟩, mid, headerRun, run⟩ := bind_body_ok run
+    have header := Leap.Host.Transfer.inductive.block_header_src store.terms.levels.mem store.levelMap legal headerRun
+    obtain ⟨used, rfl⟩ := body_prefix _ _ headerRun
+    cases r with
+    | Err err =>
+      obtain ⟨eq, -⟩ := MBody.evalWith_lift_ok run
+      obtain rfl := Result.ok_injective eq
+      exact .inl ⟨err, rfl, block_header_err_input header⟩
+    | Ok hdr =>
+      obtain ⟨r1, orderRun, run⟩ := bind_lift_ok run
+      cases r1 with
+      | Err err =>
+        obtain ⟨eq, -⟩ := MBody.evalWith_lift_ok run
+        obtain rfl := Result.ok_injective eq
+        exact .inr ⟨[], [], inds, ctors, hdr, s₁, by simp, by simp, by simp [empty],
+          by simp [empty, submittedOf], header, .inl ⟨err, orderRun, rfl, rfl⟩⟩
+      | Ok ctorsO =>
+        exact .inr ⟨[], [], inds, ctors, hdr, s₁, by simp, by simp, by simp [empty],
+          by simp [empty, submittedOf], header,
+          .inr ⟨ctorsO, mid, orderRun, ⟨used, rfl⟩, allReplies_suffix legal,
+            bodyAt_of (MBody.evalWith_ofBody_ok run)⟩⟩
+  · obtain ⟨sl, slRun, run⟩ := bind_lift_ok run
+    obtain ⟨m, mapRun, run⟩ := bind_lift_ok run
+    obtain ⟨ctorNames, collectRun, run⟩ := bind_lift_ok run
+    obtain ⟨decl, mid, declRun, run⟩ := bind_body_ok run
+    have lowered := Leap.Host.Transfer.declaration.Signature.into_decl_flat_src store.keys.tables.1 wf.packed.base wf.extra.base
+      wf.wide_masks.base wf.free_bounds.base legal declRun
+    obtain ⟨used, rfl⟩ := body_prefix _ _ declRun
+    have legalMid := allReplies_suffix legal
+    cases decl with
+    | Err err =>
+      obtain ⟨eq, -⟩ := MBody.evalWith_lift_ok run
+      obtain rfl := Result.ok_injective eq
+      exact .inl ⟨err, rfl, rfl⟩
+    | Ok d =>
+      obtain ⟨i3, cast1, run⟩ := bind_lift_ok run
+      obtain ⟨i4, cast2, run⟩ := bind_lift_ok run
+      obtain ⟨all, cloneRun, run⟩ := bind_lift_ok run
+      obtain ⟨inds1, push, run⟩ := bind_lift_ok run
+      obtain ⟨ii, intoRun, run⟩ := bind_lift_ok run
+      obtain ⟨iter2, enumRun, run⟩ := bind_lift_ok run
+      obtain ⟨branch, mid2, ctorRun, run⟩ := bind_body_ok run
+      obtain ⟨ctorSrc, used2, rfl⟩ := Leap.Host.Transfer.inductive.add_typed_loop0_loop0_src store.keys.tables.1 wf.packed.base
+        wf.extra.base wf.wide_masks.base wf.free_bounds.base legalMid ctorRun
+      have legalMid2 := allReplies_suffix legalMid
+      simp only [lift] at cast1 cast2
+      cases Result.ok_injective cast1
+      cases Result.ok_injective cast2
+      rw [vec_clone_ok (fun _ => rfl)] at cloneRun
+      cases Result.ok_injective cloneRun
+      unfold alloc.vec.IntoIteratorVec.into_iter at intoRun
+      cases Result.ok_injective intoRun
+      simp only [core.iter.traits.iterator.Iterator.enumerate.trait_default,
+        core.iter.traits.iterator.Iterator.enumerate.default] at enumRun
+      cases Result.ok_injective enumRun
+      unfold core.slice.Slice.iter at slRun
+      cases Result.ok_injective slRun
+      simp only [core.iter.traits.iterator.Iterator.map.default] at mapRun
+      cases Result.ok_injective mapRun
+      have namesEq := collect_map_slice (g := fun c : declaration.Constructor => c.signature.name)
+        (fun _ _ => ⟨(), rfl⟩) collectRun
+      cases branch with
+      | inr r =>
+        obtain ⟨err, rfl⟩ := add_typed_ctors_err _ _ _ _ _ _ _ _ _ _ _ ctorSrc
+        obtain ⟨eq, -⟩ := MBody.evalWith_lift_ok run
+        obtain rfl := Result.ok_injective eq
+        exact .inl ⟨err, rfl, rfl⟩
+      | inl v1 =>
+        obtain ⟨added, addedEq, records⟩ := add_typed_ctors_records _ _ _ _ _ _ _ _ _ _ _ ctorSrc
+        have next := ih () (nextIter, s, np, names, inds1, v1) _ _ _ (MBody.evalWith_call_ok run) store legalMid2
+        rcases next with refused | ⟨indsA, ctorsA, inds', ctors', hdr, s₁, indsEq, ctorsEq, indRows, ctorRows,
+          header, finish⟩
+        · exact .inl refused
+        rw [order]
+        let ind : inductive.Ind :=
+          { d := d, params := UScalar.cast .Usize np, indices := UScalar.cast .Usize tyb.indices,
+            ctors := ctorNames, nested := 0#usize, recursive := false, reflexive := false, all := names }
+        refine .inr ⟨ind :: indsA, added ++ ctorsA, inds', ctors', hdr, s₁, ?_, ?_,
+          .cons ⟨lowered, Layered.Terms.cast_usize_val np, Layered.Terms.cast_usize_val tyb.indices,
+            by simpa [sliceRest, vec_deref_val] using namesEq, rfl, rfl, rfl, rfl⟩ indRows, ?_, header, ?_⟩
+        · rw [indsEq, Layered.Nbe.vec_push push, List.append_assoc]
+          rfl
+        · rw [ctorsEq, addedEq, List.append_assoc]
+        · simp only [submittedOf, List.flatMap_cons] at ctorRows ⊢
+          exact List.rel_append (List.forall₂_map_left_iff.mpr (records.imp fun ⟨_, _⟩ _ h => h)) ctorRows
+        · rcases finish with refusal | ⟨ctorsO, q₁, orderRun, ⟨used3, rfl⟩, legal₁, check⟩
+          · exact .inl refusal
+          · exact .inr ⟨ctorsO, q₁, orderRun, ⟨used ++ used2 ++ used3, by simp⟩, legal₁, check⟩
+
+/-- m3-inductive §1.7: interning the header's parameter levels (`block_header`) changes only the terms, and keeps the
+neutral block input, the packed storage and the session's physical facts. -/
+theorem BlockInputNeutral.param_levels {s : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
+    {ps : Slice U32} {levels : alloc.vec.Vec U32} {t : term.Terms}
+    (hin : BlockInputNeutral s k g rows) (names : ∀ p ∈ ps.val, p.val < arenaLen s.env.names)
+    (call : term.Terms.param_levels s.t ps = .ok (levels, t)) :
+    BlockInputNeutral { s with t } k g rows ∧ ArenasExtend s { s with t } ∧ BlockPackedFrame s { s with t } ∧
+      (RepPhys s g.rows → RepPhys { s with t } g.rows) := by
+  obtain ⟨terms, termNames, termPrefix, -⟩ :=
+    terms_param_levels_frame hin.store.terms hin.store.termNames names call
+  obtain ⟨scopeEq, -, -, -, -⟩ := (terms_param_levels_steps call).ok
+    hin.store.terms.store hin.store.terms.levels hin.store.terms.inst
+  have backing := termsParamLevelsBacking call
+  have bases := termsParamLevelsPackedBacking call
+  have utf8 : StrsUtf8 s.t → StrsUtf8 t := by
+    intro valid
+    unfold StrsUtf8 at valid ⊢
+    rw [scopeEq]
+    exact valid
+  have grow : ArenasExtend s { s with t } := arenasExtend_terms_of_prefix hin.store.terms terms termPrefix
+  have store : RepStoreCore { s with t } g.rows :=
+    hin.store.of_terms_growth terms termNames termPrefix backing bases.2.2.2.2.2.2.2.2
+  have frame := BlockPackedFrame.of_terms_growth (s := s) hin.store.terms terms termPrefix backing bases utf8
+  have envGrow : ∀ {ctx : synthetic.Context}, EnvOK s.t s.env ctx g.rows → EnvOK t s.env ctx g.rows :=
+    fun h => h.grow grow.2.2.1 hin.store.terms.store.terms.levelsWF terms.store.terms.levelsWF grow.2.2.2.1
+  obtain ⟨caches, jobs⟩ :=
+    term_growth_caches_jobs hin.live hin.store.keys.tables.2.1 hin.store.terms terms hin.caches hin.jobs grow
+  have live := envGrow hin.live
+  refine ⟨{ hin with
+      store, live, caches, jobs
+      checkers := envGrow hin.checkers
+      marks := ⟨hin.marks.holders, hin.marks.savedUndo, hin.marks.journaled, hin.marks.readers,
+        hin.marks.transaction, hin.marks.depUndo, hin.marks.outermost⟩
+      views := ⟨hin.views.localMap, hin.views.closures, hin.views.copyMapsUnpacked⟩
+      identity := hin.identity.of_arenasExtend grow
+      forward := fun r mem => by
+        obtain ⟨h, raw, row, den⟩ := hin.forward r mem
+        exact ⟨h, raw, row, den.mono grow⟩
+      backward := fun h raw row => by
+        obtain ⟨r, mem, den⟩ := hin.backward h raw row
+        exact ⟨r, mem, den.mono grow⟩ }, grow, frame, fun phys => ⟨phys.core.of_core_frame store frame,
+      phys.partialShape, live⟩⟩
+
+/-- The entry refusing: the input is unchanged and keeps the failed core. -/
+private theorem BlockInputNeutral.failCore {s : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
+    (hin : BlockInputNeutral s k g rows) : NeutralFailCore s s g rows :=
+  ⟨hin.unpoisoned, ArenasExtend.refl _, ⟨g.rows, hin.store, hin.forward⟩,
+    ⟨hin.caches.baseHolder, hin.caches.constant⟩, hin.marks, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
+
 /-- m3-inductive §1.7, §1.8: the lowering of a generated `add_typed` run on a legal cursor. Either it refuses before
 `check_block`, with the failed core, or it reaches `check_block` on a legal suffix of the cursor at the lowered input
 `s₁`, which differs from `s` only in its terms (the header's universe levels), with the source facts of the lowering
@@ -198,7 +422,52 @@ theorem add_typed_lowering_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost
       s₁ = { s with t := s₁.t } ∧ (∀ h, Declared s₁ h ↔ Declared s h) ∧
       BlockInputNeutral s₁ k g rows ∧ ArenasExtend s s₁ ∧ BlockPackedFrame s s₁ ∧
       (RepPhys s g.rows → RepPhys s₁ g.rows) := by
-  sorry
+  obtain ⟨rest, run⟩ := of_bodyAt hrun
+  rw [Twin.Body.Kernel.inductive.add_typed.eq_body] at run
+  obtain ⟨it, itRun, run⟩ := body_bind_lift_ok run
+  obtain ⟨m, mapRun, run⟩ := body_bind_lift_ok run
+  obtain ⟨names, namesRun, run⟩ := body_bind_lift_ok run
+  obtain ⟨iter, iterRun, run⟩ := body_bind_lift_ok run
+  unfold core.slice.Slice.iter at itRun
+  cases Result.ok_injective itRun
+  simp only [core.iter.traits.iterator.Iterator.map.default] at mapRun
+  cases Result.ok_injective mapRun
+  have namesEq : names.val = block.types.val.map (·.signature.name) := by
+    simpa [sliceRest, vec_deref_val] using collect_map_slice (g := fun t : declaration.Inductive => t.signature.name)
+      (fun _ _ => ⟨(), rfl⟩) namesRun
+  unfold alloc.vec.IntoIteratorVec.into_iter at iterRun
+  cases Result.ok_injective iterRun
+  rcases add_typed_loop_run hin.store hq run with ⟨err, rfl, hs⟩ |
+    ⟨indsA, ctorsA, inds, ctors0, header, s₁, indsEq, ctorsEq, indRows, ctorRows, headerRun, finish⟩
+  · subst s'
+    exact .inl ⟨err, rfl, hin.failCore, BlockPackedFrame.refl s, fun phys => ⟨g.rows, phys.core, hin.forward⟩⟩
+  have indsVal : inds.val = indsA := by simpa [alloc.vec.Vec.new] using indsEq
+  have ctorsVal : ctors0.val = ctorsA := by simpa [alloc.vec.Vec.new] using ctorsEq
+  obtain ⟨-, i0, first, -, psEq, levelsRun, shape⟩ := block_header_ok headerRun
+  have i0mem : i0 ∈ indsA := by
+    rw [← indsVal]
+    exact List.mem_of_getElem? (by simpa [vec_deref_val] using first)
+  obtain ⟨tyb, -, lowered, -⟩ := HostBridge.forall₂_mem_right indRows i0mem
+  obtain ⟨-, -, -, -, -, -, -, hparams, -, -⟩ := into_decl_ok lowered
+  have namesBound : ∀ p ∈ (alloc.vec.Vec.deref header.ps).val, p.val < arenaLen s.env.names := by
+    intro p hp
+    rw [psEq, vec_deref_val] at hp
+    obtain ⟨_, cell⟩ := hparams p hp
+    exact hin.store.keys.tables.1.some_lt cell
+  obtain ⟨hin₁, grow, packed, physStep⟩ := BlockInputNeutral.param_levels hin namesBound levelsRun
+  rw [← shape] at hin₁ grow packed physStep
+  rcases finish with ⟨err, -, rfl, hs⟩ | ⟨ctors, q₁, orderRun, used, legal₁, check⟩
+  · subst s'
+    exact .inl ⟨err, rfl, NeutralFailCore.of_lowered shape grow hin₁.failCore, packed,
+      fun phys => ⟨g.rows, (physStep phys).core, hin₁.forward⟩⟩
+  refine .inr ⟨inds, ctors0, ctors, header, s₁, q₁, used, legal₁, check, ⟨?_, ?_, headerRun, orderRun⟩, shape,
+    fun h => ?_, hin₁, grow, packed, physStep⟩
+  · rw [indsVal]
+    exact indRows.imp fun _ _ ⟨a, b, c, d, e, f, g', h'⟩ => ⟨a, b, c, d, e, f, g', h'.trans namesEq⟩
+  · rw [ctorsVal]
+    exact ctorRows
+  · rw [shape]
+    exact Iff.rfl
 
 /-- m3-inductive §1.4, §1.7, §1.8: a generated `check_block` run (`.Generated`) on a legal cursor, from the neutral
 input before and after the lowering, accepts with the checked block or refuses with the failed core without the views,

@@ -224,7 +224,8 @@ structure BlockMarksReads (s : parse.Input) (g : RepGhost) : Prop where
 
 /-- m3-inductive §1.8: the input fields the block does not write. -/
 def BlockFrame (s s' : parse.Input) : Prop :=
-  s'.views = s.views ∧ s'.root = s.root ∧ s'.root_view = s.root_view ∧ s'.transaction = s.transaction
+  s'.views = s.views ∧ s'.root = s.root ∧ s'.root_view = s.root_view ∧ s'.transaction = s.transaction ∧
+    s'.fingerprints = s.fingerprints
 
 /-- m3-inductive §1.8: the mark constants kept from the entry `s` to `s'`. -/
 def BlockMarksKept (s s' : parse.Input) : Prop :=
