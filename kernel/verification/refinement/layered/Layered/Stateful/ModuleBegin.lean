@@ -7620,8 +7620,8 @@ private theorem rollback_module_artifact_body_packed_src
         view := mOut.view
         masked := mOut.masked } := by
     have hdrop := Model.KM.artifactsAt_drop_of_le hmInArtLe hmArtLe
-    simp only [rollbackModelLocal, List.take_take, Nat.min_eq_left hmLe, Model.KM.mk.injEq]
-    exact ⟨rfl, rfl, rfl, rfl, by simpa only [Model.KM.artifactsAt] using hdrop, rfl, rfl, rfl⟩
+    simp only [rollbackModelLocal, List.take_take, Nat.min_eq_left hmLe, Model.KM.mk.injEq, true_and, and_true]
+    simpa only [Model.KM.artifactsAt] using hdrop
   change RepM s' (rollbackModelLocal (rollbackModelLocal k mIn (mOut :: ms)) mOut ms) { rows := rows2, marks := srest } ctr at hrep2
   rw [hkEq] at hrep2
   exact ⟨rfl, hExt2, rows2, hrep2⟩
