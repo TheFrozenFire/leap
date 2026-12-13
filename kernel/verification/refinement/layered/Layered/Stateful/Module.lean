@@ -20996,26 +20996,12 @@ private theorem fresh_block_fingerprints {s out : parse.Input} {keys : List U32}
     (decls : ∀ h, h ∉ keys → lookupDeclInMap out.env.decls h = lookupDeclInMap s.env.decls h)
     (owners : ∀ h, h ∉ keys → out.views.owners.lookup_entry h = s.views.owners.lookup_entry h) :
     FingerprintsAgree s out := by
-  refine ⟨fun _ _ h => terms.symm ▸ h, fun _ _ h => terms.symm ▸ h, ?_, ?_⟩
-  · intro n shape read
-    unfold env.Environment.name_key at read ⊢
-    rw [nameKeys]
-    exact read
-  · intro n id read
-    by_cases atNew : n ∈ keys
-    · have atDecl := absent n atNew
-      unfold parse.views.Input.declaration_identity storage.packed.OwnerMap.declaration_row
-        storage.packed.OwnerMap.owner env.Environment.impl.decls storage.Map.contains_key at read
-      unfold lookupDeclInMap at atDecl
-      simp only [ownerAbsent n atNew, alloc.sync.Arc.deref, atDecl, lift, bind_ok, core.option.Option.and_then, core.option.Option.map,
-        core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceIte] at read
-      cases Result.ok_injective read
-    · unfold parse.views.Input.declaration_identity storage.packed.OwnerMap.declaration_row
-        storage.packed.OwnerMap.owner env.Environment.impl.decls storage.Map.contains_key at read ⊢
-      have atDecl := decls n atNew
-      unfold lookupDeclInMap at atDecl
-      simp only [alloc.sync.Arc.deref, lift, bind_ok, owners n atNew, atDecl, base, identities] at read ⊢
-      exact read
+  refine ⟨fun _ _ h => terms.symm ▸ h, fun _ _ h => terms.symm ▸ h, ?_,
+    declaration_identity_of_fresh_keys base identities absent ownerAbsent decls owners⟩
+  intro n shape read
+  unfold env.Environment.name_key at read ⊢
+  rw [nameKeys]
+  exact read
 
 private theorem fresh_registration_fingerprints {s out : parse.Input} {key : U32}
     (terms : out.t = s.t) (keys : out.env.name_keys = s.env.name_keys)
@@ -21024,27 +21010,12 @@ private theorem fresh_registration_fingerprints {s out : parse.Input} {key : U32
     (ownerAbsent : s.views.owners.lookup_entry key = .ok none)
     (decls : ∀ h, h ≠ key → lookupDeclInMap out.env.decls h = lookupDeclInMap s.env.decls h)
     (owners : ∀ h, h ≠ key → out.views.owners.lookup_entry h = s.views.owners.lookup_entry h) :
-    FingerprintsAgree s out := by
-  refine ⟨fun _ _ h => terms.symm ▸ h, fun _ _ h => terms.symm ▸ h, ?_, ?_⟩
-  · intro n shape read
-    unfold env.Environment.name_key at read ⊢
-    rw [keys]
-    exact read
-  · intro n id read
-    by_cases atNew : n = key
-    · subst n
-      unfold parse.views.Input.declaration_identity storage.packed.OwnerMap.declaration_row
-        storage.packed.OwnerMap.owner env.Environment.impl.decls storage.Map.contains_key at read
-      unfold lookupDeclInMap at absent
-      simp only [ownerAbsent, alloc.sync.Arc.deref, absent, lift, bind_ok, core.option.Option.and_then, core.option.Option.map,
-        core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceIte] at read
-      cases Result.ok_injective read
-    · unfold parse.views.Input.declaration_identity storage.packed.OwnerMap.declaration_row
-        storage.packed.OwnerMap.owner env.Environment.impl.decls storage.Map.contains_key at read ⊢
-      have atDecl := decls n atNew
-      unfold lookupDeclInMap at atDecl
-      simp only [alloc.sync.Arc.deref, lift, bind_ok, owners n atNew, atDecl, base, identities] at read ⊢
-      exact read
+    FingerprintsAgree s out :=
+  fresh_block_fingerprints (keys := [key]) terms keys base identities
+    (fun h mem => (List.mem_singleton.mp mem).symm ▸ absent)
+    (fun h mem => (List.mem_singleton.mp mem).symm ▸ ownerAbsent)
+    (fun h old => decls h (fun same => old (List.mem_singleton.mpr same)))
+    (fun h old => owners h (fun same => old (List.mem_singleton.mpr same)))
 
 private theorem jobs_model_kept {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     (h : RepJobsModel s k g) (jobs : s'.jobs = s.jobs) (env : s'.env = s.env)

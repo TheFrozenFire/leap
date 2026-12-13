@@ -415,25 +415,6 @@ theorem BlockPublication.preserves_terms {input output : parse.Input}
     obtain ⟨_, _, checkedTerms, _⟩ := rechecked_registration_rows before operands check post
     rwa [terms, checkedTerms]
 
-/-- Publication changes the name tables only through the actual quotient
-precheck, when that branch was selected. -/
-theorem BlockPublication.name_fields {input output : parse.Input}
-    {group : parse.artifact.decls.Group} {declarations : alloc.vec.Vec env.Decl}
-    {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
-    (publication : BlockPublication input output group declarations reader tail start)
-    (before : EnvRows input.env prior) :
-    ∃ checked : parse.Input, envNameFields output.env = envNameFields checked.env ∧
-      (checked = input ∨ ∃ row display, quotient.check_replayed input row display = Result.ok (.Ok (), checked)) := by
-  cases publication with
-  | @inserted directory checked count reversed order kept saved checking terms work owners publish =>
-    obtain ⟨_, _, _, names, _⟩ := insert_registration_rows (input := { checked with count }) (before.kept kept) publish
-    refine ⟨checked, names, ?_⟩
-    rcases checking with same | ⟨row, display, _, check⟩
-    · exact .inl same
-    · exact .inr ⟨row, display, check⟩
-  | rechecked _ _ operands check post _ _ _ _ =>
-    exact ⟨input, (rechecked_registration_rows before operands check post).2.2.2.2.1, .inl rfl⟩
-
 /-- The payload reader publishes blocks in directory order, retaining the
 same mask across the complete sequence. -/
 theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block input reader
