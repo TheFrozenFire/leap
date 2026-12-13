@@ -985,8 +985,7 @@ private theorem updateInput_step {draws draws' : Draws} {post : SimpleState} {c 
       by_cases hj : j = iid
       · subst j
         simpa [hms.1 iid inp hin] using
-          meaningOfInput_le_of_arenasExtend (rep_phys_of_live (hsim.liveInv iid inp hin))
-            (rep_phys_of_live hrep) hext
+          meaningOfInput_le_of_arenasExtend hext
       · simpa [Function.update_of_ne hj] using (show ms j ≤ ms j from
           ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩)
     · intro j hj
@@ -1059,7 +1058,7 @@ theorem simple_declare_step_of_P {draws draws' : Draws} {pre post : SimpleState}
     obtain ⟨decl, hden, hquot, hmodel, hrepNext⟩ := hok rfl
     have hread : (msPre iid).readDecl d = some decl := by
       rw [hms.1 iid inp hin]
-      exact (meaningOfInput_readDecl_iff (rep_phys_of_live hrep)).2 hden
+      exact meaningOfInput_readDecl_iff.2 hden
     have hinv : Model.Inv nextK ∧ StandardQuots nextK.entries := by
       refine ⟨Model.inv_step (hsim.allInv iid).1 hmodel, ?_⟩
       apply standardQuots_of_step (hsim.allInv iid).2 hmodel
@@ -1355,8 +1354,7 @@ private theorem checkpoint_success_step {draws draws' : Draws} {post : SimpleSta
       standardQuots_of_step (hsim.allInv iid).2 hstep (by intro d h; cases h)⟩
   have sameMeaning : meaningOfInput out = ms iid := by
     rw [hms.1 iid inp hin]
-    exact meaningOfInput_eq_of_mutual_arenasExtend hrep.2.2.1.core
-      (rep_phys_of_live (hsim.liveInv iid inp hin)) hshrink hgrow
+    exact meaningOfInput_eq_of_mutual_arenasExtend hshrink hgrow
   have msPost : stepMeaningPost ms hpost = ms := by
     change stepMeaningPost ms (updateHostInput hst iid out) = ms
     rw [updateHostInput_meaning hms, sameMeaning]
@@ -1644,7 +1642,7 @@ private theorem commit_success_step {draws draws' : Draws} {post : SimpleState}
       by_cases hj : j = iid
       · subst j
         simpa [hms.1 iid inp hin] using
-          meaningOfInput_le_of_arenasExtend (rep_phys_of_live (hsim.liveInv iid inp hin)) hrep.2.2.1.core hext
+          meaningOfInput_le_of_arenasExtend hext
       · simpa [Function.update_of_ne hj] using (show ms j ≤ ms j from
           ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩)
     · intro j hj
@@ -1980,7 +1978,7 @@ theorem simple_rollback_step {draws draws' : Draws} {pre post : SimpleState} {ev
         (rep_phys_of_live hrep) (by simpa only [kEq, gEq] using hm)
         (rep_failed_caches_of_live hrep) (SimpleReplies.allLegal replies) (hc ▸ bodyAt_of hbody)
     have markOk := hm.mark 0 m (by simp [hmarks])
-    have hrestored := meaningOfInput_eq_of_mutual_arenasExtend hrep'.2.2.1.core markOk.phys.core hshrink hgrow
+    have hrestored := meaningOfInput_eq_of_mutual_arenasExtend hshrink hgrow
     exact rollback_success_step (Option.some.inj hleave) hsim hms hdraw
       (SimpleReplies.draws_sub replies) hin htids (Model.Step.rollback hkMarks)
       hrep' hmarks rfl ht hrestored
@@ -2109,14 +2107,14 @@ private theorem failedQueryEntryRun {α : Type} {s out : parse.Input}
   obtain ⟨hr, ho⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨err, hr.symm, ho.symm⟩
 
-private theorem readQueryParams {inp : parse.Input} {rows : U32 → Option env.Decl}
-    {raw : List U32} {ps : List Model.Name} (hp : RepPhysFailed inp rows)
+private theorem readQueryParams {inp : parse.Input}
+    {raw : List U32} {ps : List Model.Name}
     (h : List.Forall₂ (DenotesName inp) raw ps) :
     raw.mapM (meaningOfInput inp).name = some ps := by
   induction h with
   | nil => rfl
   | cons h _ ih =>
-    simp [List.mapM_cons, (meaningOfInput_name_iff hp).2 h, ih]
+    simp [List.mapM_cons, meaningOfInput_name_iff.2 h, ih]
 
 private theorem modelQueryRefused (k : Model.K) : ∃ q, Model.Step k (.query q) .err k := by
   let q := Model.Query.whnf List.nil (.sort .zero) 0
@@ -2189,7 +2187,6 @@ theorem simple_whnf_step_of_P {draws draws' : Draws} {pre post : SimpleState} {e
     have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
       ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
         standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro d h; cases h)⟩
-    have hp' := hrep'.2.2.1.core
     refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
       hin rfl rfl trivial invNext (by simpa [hrep'.2.1] using hrep') hmarks hext ?_ trivial trivial trivial
     intro i
@@ -2200,8 +2197,8 @@ theorem simple_whnf_step_of_P {draws draws' : Draws} {pre post : SimpleState} {e
       Nat.not_succ_le_self, hmeaning]
     have hparams : (u32Vec ps hps).val = ps := alloc.vec.Vec.from_val _ _
     rw [hparams] at hp
-    exact ⟨params, term, answer, readQueryParams hp' hp,
-      (meaningOfInput_term_iff hp').2 hterm, (meaningOfInput_term_iff hp').2 hans, hmodel, trivial⟩
+    exact ⟨params, term, answer, readQueryParams hp,
+      meaningOfInput_term_iff.2 hterm, meaningOfInput_term_iff.2 hans, hmodel, trivial⟩
 
 /-- end §1.3 (A), m1a §6.5: a `whnfUnder` step of the simple host. -/
 theorem simple_whnf_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
@@ -2270,7 +2267,6 @@ theorem simple_infer_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
     have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
       ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
         standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro d h; cases h)⟩
-    have hp' := hrep'.2.2.1.core
     refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
       hin rfl rfl trivial invNext (by simpa [hrep'.2.1] using hrep') hmarks hext ?_ trivial trivial trivial
     intro i
@@ -2281,8 +2277,8 @@ theorem simple_infer_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
       Nat.not_succ_le_self, hmeaning]
     have hparams : (u32Vec ps hps).val = ps := alloc.vec.Vec.from_val _ _
     rw [hparams] at hp
-    exact ⟨params, term, answer, readQueryParams hp' hp,
-      (meaningOfInput_term_iff hp').2 hterm, (meaningOfInput_term_iff hp').2 hans, hmodel, trivial⟩
+    exact ⟨params, term, answer, readQueryParams hp,
+      meaningOfInput_term_iff.2 hterm, meaningOfInput_term_iff.2 hans, hmodel, trivial⟩
 
 /-- end §1.3 (A), m1a §6.5: a `inferUnder` step of the simple host. -/
 theorem simple_infer_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
@@ -2351,7 +2347,6 @@ theorem simple_defEq_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
     have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
       ⟨Model.inv_step (hsim.allInv iid).1 hmodel,
         standardQuots_of_step (hsim.allInv iid).2 hmodel (by intro d h; cases h)⟩
-    have hp' := hrep'.2.2.1.core
     refine updateInput_step (Option.some.inj hleave) hsim hms hdraw (SimpleReplies.draws_sub replies)
       hin rfl rfl trivial invNext (by simpa [hrep'.2.1] using hrep') hmarks hext ?_ trivial trivial trivial
     intro i
@@ -2362,8 +2357,8 @@ theorem simple_defEq_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
       Nat.not_succ_le_self, hmeaning]
     have hparams : (u32Vec ps hps).val = ps := alloc.vec.Vec.from_val _ _
     rw [hparams] at hp
-    exact ⟨params, lhs, rhs, readQueryParams hp' hp,
-      (meaningOfInput_term_iff hp').2 hleft, (meaningOfInput_term_iff hp').2 hright, hmodel, trivial⟩
+    exact ⟨params, lhs, rhs, readQueryParams hp,
+      meaningOfInput_term_iff.2 hleft, meaningOfInput_term_iff.2 hright, hmodel, trivial⟩
 
 /-- end §1.3 (A), m1a §6.5: a `defEqUnder` step of the simple host. -/
 theorem simple_defEq_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
