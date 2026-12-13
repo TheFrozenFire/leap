@@ -1075,7 +1075,7 @@ private theorem import_replay_root_eq_candidates {before replayed : parse.Input}
     (prior : RepViews before k oldRows) (table : EnvRows before.env oldRows)
     (root : replayed.root = before.root) (growth : ArenasExtend before replayed)
     (origins : ∀ h d, newRows h = some d → oldRows h = some d ∨ h ∈ installed)
-    (kept : ∀ disp key d, oldRows key = some d →
+    (kept : ∀ disp key, DenotesName replayed disp `Eq →
       QuotientCandidate before disp key → QuotientCandidate replayed disp key)
     (fresh : ∀ key ∈ installed, DenotesName replayed key `Eq → QuotientCandidate replayed key key)
     (oldRoute : ∀ disp key, DenotesName replayed disp `Eq →
@@ -1093,14 +1093,14 @@ private theorem import_replay_root_eq_candidates {before replayed : parse.Input}
     · obtain ⟨r, _, denoted⟩ := prior.effectiveBackward key d original
       have beforeName := (table.names key d original) ▸ denoted.name
       have nameEq := DenotesName.functional (beforeName.mono growth) named
-      exact kept key key d original (prior.rootEqCandidates wasRoot key key
+      exact kept key key named (prior.rootEqCandidates wasRoot key key
         (nameEq ▸ beforeName) (by simp [original]) (.inl rfl))
     · exact fresh key added named
   · have route := oldRoute disp key named viaCopy
     obtain ⟨d, original⟩ := Option.isSome_iff_exists.mp (prior.copyOfInstalled key disp route)
     obtain ⟨_, _, _, nm, _, beforeName, _⟩ := prior.displayRouting.1 key disp route
     have nameEq := DenotesName.functional (beforeName.mono growth) named
-    exact kept disp key d original (prior.rootEqCandidates wasRoot disp key
+    exact kept disp key named (prior.rootEqCandidates wasRoot disp key
       (nameEq ▸ beforeName) (by simp [original]) (.inr route))
 
 private theorem transport_import_eq_candidates {replayed closed : parse.Input}
@@ -1269,6 +1269,48 @@ private theorem replay_fixed_registration_frame
   obtain ⟨⟨idx, actual, display⟩, mem, rfl⟩ := List.mem_map.mp found
   exact fresh idx actual display nm mem named fixedName
 
+private theorem import_replay_fixed_routes_and_eq
+    {opened replayed : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    {k₀ k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    {after : U32 → Option env.Decl}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses)
+    (rep : RepM opened k g ctr) (openInv : OpenImportInv k₀ k M)
+    (growth : ArenasExtend opened replayed) (root : replayed.root = opened.root)
+    (origins : ∀ key d, after key = some d → g.rows key = some d ∨ key ∈ rows.declarations.val)
+    (fixed : DirectoryFixedDisplays replayed call.directory rows) :
+    (∀ disp actual nm, lookupModU32 replayed.views.copy_of actual = .ok (some disp) →
+      actual ≠ disp → DenotesName replayed disp nm → nm ∈ fixedSupportNames → False) ∧
+    (replayed.root = true → ∀ disp key, DenotesName replayed disp `Eq →
+      (after key).isSome →
+      (key = disp ∨ lookupModU32 replayed.views.copy_of key = .ok (some disp)) →
+      QuotientCandidate replayed disp key) := by
+  have view : k.view = some ⟨M.index, Model.closureOf k₀ M, false⟩ := by
+    rw [openInv.2.2.2.2.2.2.2]
+  obtain ⟨ordinal, _, openedCurrent, _⟩ := rep.views.viewMatch.2.2.1 _ view
+  obtain ⟨prepared, _⟩ := call.payload_prefix_fresh
+  have current : call.afterTerms.views.current = some ordinal :=
+    (congrArg (fun fields => fields.2.1) prepared.1.views).trans openedCurrent
+  obtain ⟨prefixCopyOf, prefixCopies⟩ := import_replay_prefix_copy_maps rep call
+  obtain ⟨old, keep, fresh⟩ :=
+    replay_fixed_registration_frame call rep.packed.envRows current fixed
+  have oldRoute disp actual nm (named : DenotesName replayed disp nm) (fixedName : nm ∈ Model.fixedNames)
+      (route : lookupModU32 replayed.views.copy_of actual = .ok (some disp)) :
+      lookupModU32 opened.views.copy_of actual = .ok (some disp) := by
+    have read := old disp actual nm named fixedName route
+    rwa [prefixCopyOf] at read
+  have eqFixed : `Eq ∈ Model.fixedNames := by decide
+  refine ⟨import_replay_no_fixed_copy rep.views openInv growth oldRoute, ?_⟩
+  apply import_replay_root_eq_candidates rep.views rep.packed.envRows root growth origins
+  · intro disp key named candidate
+    apply keep disp key `Eq named eqFixed
+    simpa only [QuotientCandidate, BootstrapBucketMember, prefixCopies] using candidate
+  · intro key member named
+    exact fresh key member `Eq named eqFixed
+  · intro disp key named route
+    exact oldRoute disp key `Eq named eqFixed route
+
 private theorem import_pack_matches
     {before output : parse.Input} {arg : parse.artifact.Module} {M : Model.ModuleArg}
     {bytes : Slice U8} {hash : Array U8 32#usize}
@@ -1304,6 +1346,63 @@ private theorem import_pack_matches
     rep moduleArg.nameEq moduleArg.toolchainEq run.ownName direct packed
     (by rwa [moduleEntries]) declBounds nameBounds levelBounds levelClosed
   simpa only [moduleEntries] using checked
+
+private theorem import_publish_closed
+    {before output : parse.Input} {arg : parse.artifact.Module} {M : Model.ModuleArg}
+    {bytes : Slice U8} {hash : Array U8 32#usize}
+    {tag : parse.artifact.manifest.Provenance}
+    {iid : InputId} {rs : ReplyState}
+    {kClosed : Model.KM} {gClosed : RepGhost} {ctr : Nat}
+    {installed : List Model.MEntry} {publication : Model.Mark} {tail : List Model.Mark}
+    {saved : SavedMark} {savedTail : List SavedMark}
+    (run : ImportSuccessRun before output arg bytes hash tag iid rs)
+    (moduleArg : DenotesModuleArg before arg M)
+    (rep : RepMPrePublish run.closed kClosed M gClosed ctr)
+    (extra : InnerCommitPostExtra run.replayed run.closed kClosed gClosed)
+    (complete : Model.ArtifactsClosed kClosed.artifacts)
+    (checked : ∀ entry ∈ kClosed.entries, entry.checked = true)
+    (modelMarks : kClosed.marks = publication :: tail) (clearMask : kClosed.masked = [])
+    (savedMarks : gClosed.marks = (saved :: savedTail).map EnterViewProof.clearMarkDeps)
+    (savedToken : saved.cp = run.checkpoint.publication)
+    (artifact : InstalledArtifactMatches run.closed
+      { «name» := run.ownedName, hash, toolchain := arg.toolchain,
+        provenance := tag, direct := run.imports.direct, rows := run.packed }
+      ⟨M.name, digestOfArray hash, M.toolchain, provenanceOfRaw tag, M.imports.map Prod.fst,
+        Model.rowNamesOf installed⟩)
+    (relocation : ∀ entry ∈ kClosed.entries, entry.owner = some M.index →
+      ∀ row ∈ entry.rows, ∀ fixed ∈ Model.fixedNames, ¬ Model.IsCopyOf fixed row.name)
+    (fixedRoutes : ∀ disp actual nm, lookupModU32 run.replayed.views.copy_of actual = .ok (some disp) →
+      actual ≠ disp → DenotesName run.replayed disp nm → nm ∈ fixedSupportNames → False)
+    (ownedFamilies : ∀ fam eqName, (∃ row ∈ Model.logical kClosed.toK.entries,
+      row.name = fam ∧ row.kind = .quotient .type fam eqName) → kClosed.ownerOf fam ≠ none)
+    (eqCandidates : run.closed.root = true → ∀ disp key,
+      DenotesName run.closed disp `Eq → (gClosed.rows key).isSome →
+      (key = disp ∨ lookupModU32 run.closed.views.copy_of key = .ok (some disp)) →
+      QuotientCandidate run.closed disp key) :
+    let published : Model.Installed :=
+      ⟨M.name, digestOfArray hash, M.toolchain, provenanceOfRaw tag, M.imports.map Prod.fst,
+        Model.rowNamesOf installed⟩
+    let finalModel : Model.KM := { kClosed with marks := tail,
+      artifacts := (M.index, kClosed.entries.length, published) :: kClosed.artifacts }
+    ArenasExtend run.closed output ∧
+      RepM output finalModel ⟨gClosed.rows, savedTail.map EnterViewProof.clearMarkDeps⟩ ctr := by
+  let packed : parse.artifact.Installed := { «name» := run.ownedName, hash, toolchain := arg.toolchain,
+    provenance := tag, direct := run.imports.direct, rows := run.packed }
+  have inserted : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+      PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord run.closed.views.artifacts arg.index
+      (alloc.sync.Arc.new packed) = .ok run.registry :=
+    mapInsert_panic_PairU32ArcInstalled run.insertLegal run.insert.truncate
+  have closedFixed disp actual nm
+      (route : lookupModU32 run.closed.views.copy_of actual = .ok (some disp))
+      (distinct : actual ≠ disp) (named : DenotesName run.closed disp nm)
+      (fixed : nm ∈ fixedSupportNames) : False :=
+    fixedRoutes disp actual nm (extra.copyOfAgree actual ▸ route) distinct (named.mono extra.arenasBack) fixed
+  exact (commit_outer_publication_sim (artEntryLen := kClosed.entries.length)
+    rep extra complete checked moduleArg.indexEq modelMarks clearMask savedMarks savedToken
+    rfl rfl rfl inserted artifact relocation closedFixed
+    (fun _ _ _ family absent => (ownedFamilies _ _ family absent).elim) eqCandidates
+    run.publishLegal run.publish).2
 
 private theorem import_manifest_at_payload
     {s : parse.Input} {arg : parse.artifact.Module} {M : Model.ModuleArg}
