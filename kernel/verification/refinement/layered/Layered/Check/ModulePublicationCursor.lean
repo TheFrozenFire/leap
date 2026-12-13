@@ -169,7 +169,7 @@ private theorem partial_registration_outputs {block : BlockReader} {number : U32
   intro loop ih iter input result tail call
   dsimp only at call
   obtain ⟨⟨entry, remaining⟩, step, call⟩ := bind_eq_ok call
-  rcases Layered.Check.enumIntoIter_next step with ⟨rfl, empty⟩ | ⟨_, key, rfl, order⟩
+  rcases Layered.Check.enumIntoIter_next_count step with ⟨rfl, empty⟩ | ⟨key, rfl, order, -⟩
   · cases Result.ok_injective call
     exact ⟨rfl, rfl, rfl, empty.symm ▸ .nil, rfl, rfl⟩
   · open_publication call
@@ -409,25 +409,6 @@ theorem ArtifactRegistrationTrace.append {dir : parse.artifact.decls.Directory}
   | nil => exact remaining
   | cons display write _ ih => exact .cons display write (ih remaining)
 
-private theorem registration_enumerate_count
-    {iter next : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter U32)}
-    {idx : Usize} {key : U32}
-    (call : core.iter.adapters.enumerate.IteratorEnumerate.next
-      (core.iter.traits.iterator.IteratorVecIntoIter U32) iter = .ok (some (idx, key), next))
-    (fits : iter.count.val + 1 ≤ Usize.max) :
-    idx = iter.count ∧ next.count.val = iter.count.val + 1 := by
-  unfold core.iter.adapters.enumerate.IteratorEnumerate.next at call
-  obtain ⟨⟨item, rest⟩, _, call⟩ := bind_eq_ok call
-  cases item with
-  | none => cases Result.ok_injective call
-  | some _ =>
-    obtain ⟨count, counted, call⟩ := bind_eq_ok call
-    obtain ⟨current, result⟩ := Prod.mk.inj (Result.ok_injective call)
-    have bits : (1#usize : Usize).val = 1 := rfl
-    have value := Usize.add_spec (x := iter.count) (y := 1#usize) (by rwa [bits])
-    rw [counted, WP.spec_ok, bits] at value
-    exact ⟨(Prod.mk.inj (Option.some.inj current)).1.symm, by rw [← result]; exact value⟩
-
 private theorem partial_registration_directory_indices
     {block : parse.artifact.decls.BlockReader} {number : U32}
     {reader : parse.artifact.wire.Reader} {group partialGroup : parse.artifact.decls.Group}
@@ -444,7 +425,7 @@ private theorem partial_registration_directory_indices
   intro loop ih iter input result tail fits call
   dsimp only at call
   obtain ⟨⟨entry, remaining⟩, step, call⟩ := bind_eq_ok call
-  rcases Layered.Check.enumIntoIter_next step with ⟨rfl, empty⟩ | ⟨idx, key, rfl, order⟩
+  rcases Layered.Check.enumIntoIter_next_count step with ⟨rfl, empty⟩ | ⟨key, rfl, order, nextCount⟩
   · cases Result.ok_injective call
     exact ⟨[], empty.symm, .nil, by simp⟩
   · dsimp! only at call
@@ -453,18 +434,17 @@ private theorem partial_registration_directory_indices
     obtain ⟨next, registered, call⟩ := bind_eq_ok call
     have total := congrArg List.length order
     simp only [List.length_cons] at total
-    have ⟨idxAt, nextCount⟩ := registration_enumerate_count step (by omega)
-    have startIndex := Leap.Refinement.Models.usize_wrapping_add_val start idx (by rw [idxAt]; omega)
+    have startIndex := Leap.Refinement.Models.usize_wrapping_add_val start iter.count (by omega)
     have nextFits : start.val + remaining.count.val + remaining.iter.val.length ≤ Usize.max := by omega
     obtain ⟨writes, keys, rest, offsets⟩ := ih _ _ _ _ nextFits call
-    refine ⟨(start.wrapping_add idx, key, display) :: writes, by rw [order, List.map_cons, keys],
+    refine ⟨(start.wrapping_add iter.count, key, display) :: writes, by rw [order, List.map_cons, keys],
       ArtifactRegistrationTrace.artifact_cons displayAt registered rest, ?_⟩
     intro j i k d located
     cases j with
     | zero =>
       have equality := congrArg Prod.fst (Option.some.inj located)
-      change start.wrapping_add idx = i at equality
-      rw [← equality, startIndex, idxAt, Nat.add_zero]
+      change start.wrapping_add iter.count = i at equality
+      rw [← equality, startIndex, Nat.add_zero]
     | succ j =>
       have atTail : writes[j]? = some (i, k, d) := located
       have indexAt := offsets j i k d atTail
