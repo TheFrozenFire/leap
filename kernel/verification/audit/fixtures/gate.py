@@ -10,10 +10,12 @@ path of a fixture file holding that file's source at d2a011119a.
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 audit = Path(__file__).resolve().parents[1]
 top = subprocess.check_output(["git", "-C", str(audit), "rev-parse", "--show-toplevel"], text=True).strip()
@@ -344,6 +346,15 @@ for form in ("have _ := h", "have _ : True := h", "let _ := h"):
     run(f"new discarded binding `{form}`", {}, ["discarded-bindings"],
         tree=write({"GateDiscard.lean": f"theorem gateDiscard (h : True) : True :=\n  {form}\n  trivial\n"}),
         listed=[("discarded-bindings-new.txt", "GateDiscard.lean\tgateDiscard\th\t")])
+# A named `have` under long indentation is no discard, and the discard prefilter passes over it in linear time.
+NAMED_HAVE = "theorem gateHave : True := by\n  have\n" + " " * 64 + "h : True := trivial\n  trivial\n"
+start = time.monotonic()
+runpy.run_path(str(audit / "binder-sites.py"))["DISCARD"].search(NAMED_HAVE * 100)
+elapsed = time.monotonic() - start
+print(f"discard prefilter over 100 named haves under 64 spaces: {elapsed:.4f} s")
+if elapsed > 0.5:
+    sys.exit("the discard prefilter is slow on long indentation")
+run("named `have` under long indentation", {}, None, tree=write({"GateHave.lean": NAMED_HAVE}))
 for form in ("let /- c -/ _ := h", "have /- c -/ _ := h"):
     run(f"new discarded binding `{form}` in a clean file", {}, ["discarded-bindings"],
         tree=write({"GateDiscard.lean": f"theorem gateDiscard (h : True) : True :=\n  {form}\n  trivial\n"}),

@@ -63,8 +63,8 @@ ATOM = r"(?:«[^»]*»|(?![λΠΣ])[^\W\d][\w'!?₀-ₜᵢ-ᵪ]*)"
 # Block comments nest; LEXEME matches them up to four levels deep and an unmatched `/-` fails.
 COMMENT_TEXT = r"(?:[^/-]|/(?!-)|-(?!/))"
 COMMENT = rf"/-(?:{COMMENT_TEXT}|/-(?:{COMMENT_TEXT}|/-(?:{COMMENT_TEXT}|/-{COMMENT_TEXT}*-/)*-/)*-/)*-/"
-# Every file in which the lexer can see `have` or `let` followed by `_` (with whitespace and comments between).
-DISCARD = re.compile(rf"(?:have|let)(?:\s+|--[^\n]*|{COMMENT})*_")
+# A necessary condition for a discarded binding: `have` or `let`, then `_` or a comment; the lexer handles the comments.
+DISCARD = re.compile(r"(?:have|let)\s*(?:_|--|/-)")
 LEXEME = re.compile(rf"""\s+|--[^\n]*|(?P<comment>{COMMENT})|(?P<unmatched>/-)
     |(?P<string>r(?P<hashes>\#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*")|(?P<char>'(?:\\[^']*|[^\\])')
     |(?P<word>\#?{ATOM}(?:\.{ATOM})*)|(?P<symbol>:=|=>|@\[|\#\[|%\[|.)""", re.VERBOSE | re.DOTALL)
