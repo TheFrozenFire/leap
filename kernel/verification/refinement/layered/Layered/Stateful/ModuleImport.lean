@@ -826,7 +826,7 @@ private theorem replay_insert_rows_src {owner : Option InputId}
       (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop1 d decls s reader start index).entry q =
         .ok (out, rest)) :
     parse.artifact.decls.BlockReader.read_block_loop0_loop1 d decls s reader start index = .ok out ∧
-      (∀ next tail, out = .inl (next, tail) → ReplayViewBacking next) := by
+      ReplayViewBacking (Sum.elim Prod.fst (fun stopped => stopped.2.1) out) := by
   rw [Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop1.eq_body] at run
   let spec (_ : Unit) (p : parse.artifact.decls.Directory × alloc.vec.Vec env.Decl × parse.Input ×
       parse.artifact.wire.Reader × Usize × Usize) q
@@ -837,7 +837,7 @@ private theorem replay_insert_rows_src {owner : Option InputId}
     (∀ table, RepPacked s table → ReplayViewBacking s → (∀ row ∈ decls.val, PackedDeclOK s row) →
       AllReplies (LegalReply pureClosures owner) q →
       parse.artifact.decls.BlockReader.read_block_loop0_loop1 d decls s reader start index = .ok out ∧
-        (∀ next tail, out = .inl (next, tail) → ReplayViewBacking next))
+        ReplayViewBacking (Sum.elim Prod.fst (fun stopped => stopped.2.1) out))
   refine Body.mutual_spec (spec := spec) _ ?_ () (d, decls, s, reader, start, index)
     q out rest run table packed views wellFormed legal
   intro _ ⟨d, decls, s, reader, start, index⟩ calls ih q out rest run table packed views wellFormed legal
@@ -849,7 +849,7 @@ private theorem replay_insert_rows_src {owner : Option InputId}
   | none =>
     obtain ⟨returned, _⟩ := MBody.evalWith_lift_ok run
     cases Result.ok_injective returned
-    exact ⟨rfl, fun _ _ h => (Prod.mk.inj (Sum.inl.inj h)).1 ▸ views⟩
+    exact ⟨rfl, views⟩
   | some row =>
     obtain ⟨earlier, order⟩ := List.getLast?_eq_some_iff.mp itemEq.symm
     have tailList : remaining.val = earlier := by simp [restEq, order]
@@ -865,7 +865,7 @@ private theorem replay_insert_rows_src {owner : Option InputId}
     | Err err =>
       obtain ⟨returned, _⟩ := MBody.evalWith_lift_ok run
       cases Result.ok_injective returned
-      exact ⟨rfl, fun _ _ impossible => nomatch impossible⟩
+      exact ⟨rfl, views.congr (congrArg (·.views) (insert_decl_frame inserted).1)⟩
     | Ok unit =>
       cases unit
       obtain ⟨_, off, run⟩ := bind_lift_ok run
@@ -14393,7 +14393,7 @@ private abbrev ReplayBlockResult :=
   BlockVerdict × parse.Input × parse.artifact.wire.Reader
 
 private def ReplayBlockViews (out : ReplayBlockResult) : Prop :=
-  out.1 = .Ok () → ImportAccess.ReplayViewBacking out.2.1
+  ImportAccess.ReplayViewBacking out.2.1
 
 private theorem replay_block_step {α β : Type} {x : Result α} {f : α → Result β}
     {a : α} {b : β} {P : α → Prop} {Q : β → Prop}
@@ -14603,6 +14603,7 @@ private theorem replay_quotient_success_src {owner : Option InputId}
                   exact (body_lift_ok ((body_dite_neg notType).symm.trans run)).1
 
 
+
 set_option maxHeartbeats 3200000 in
 private theorem replay_block_loop_src {owner : Option InputId}
     {br : parse.artifact.decls.BlockReader} {number : U32} {input : parse.Input}
@@ -14617,7 +14618,7 @@ private theorem replay_block_loop_src {owner : Option InputId}
       group size start decls index).eval
       (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block_loop0 br number input reader
         group size start decls index).entry q = .ok (out, rest))
-    (success : out.1 = .Ok ()) :
+    (eligible : out.1 = .Ok () ∨ group ≠ .Single) :
     br.read_block_loop0 number input reader group size start decls index = .ok out ∧ ReplayBlockViews out := by
   rw [Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block_loop0.eq_body] at run
   let spec (_ : Unit) (p : parse.artifact.decls.BlockReader × U32 × parse.Input ×
@@ -14627,14 +14628,14 @@ private theorem replay_block_loop_src {owner : Option InputId}
     (∃ front, q = front ++ rest) ∧
       (RepPacked s rows → ImportAccess.ReplayViewBacking s → BlockHandleBounds s br.rows br.imported →
         (∀ row ∈ decls.val, PackedDeclOK s row) → AllReplies (LegalReply pureClosures owner) q →
-        out.1 = .Ok () →
+        out.1 = .Ok () ∨ group ≠ .Single →
         br.read_block_loop0 number s reader group size start decls index = .ok out ∧ ReplayBlockViews out)
   refine (Body.mutual_spec (spec := spec) _ ?_ () (br, number, input, reader, group, size, start, decls, index)
-    q out rest run).2 packed views bounds wellFormed legal success
+    q out rest run).2 packed views bounds wellFormed legal eligible
   intro _ ⟨br, number, s, reader, group, size, start, decls, index⟩ calls ih q out rest run
   have prefixOf := fun c a q r rest run => (ih c a q r rest run).1
   refine ⟨member_prefix prefixOf _ _ run, ?_⟩
-  intro packed views bounds wellFormed legal success
+  intro packed views bounds wellFormed legal eligible
   rw [parse.artifact.decls.BlockReader.read_block_loop0.eq_def]
   dsimp only at run ⊢
   by_cases more : index < size
@@ -14650,7 +14651,7 @@ private theorem replay_block_loop_src {owner : Option InputId}
     | Err error =>
       have returned := (MBody.evalWith_lift_ok run).1
       cases Result.ok_injective returned
-      exact ⟨rfl, fun impossible => nomatch impossible⟩
+      exact ⟨rfl, views⟩
     | Ok row =>
       obtain ⟨nextDecls, pushed, run⟩ := bind_lift_ok run
       obtain ⟨_, advance, run⟩ := bind_lift_ok run
@@ -14663,7 +14664,7 @@ private theorem replay_block_loop_src {owner : Option InputId}
         · cases List.mem_singleton.mp added
           exact wellFormedRow
       obtain ⟨source, preserved⟩ := (ih () _ _ _ _ (MBody.evalWith_call_ok run)).2
-        packed views bounds nextRows nextLegal success
+        packed views bounds nextRows nextLegal eligible
       exact ⟨replay_source_bind pushed (replay_source_bind advance source), preserved⟩
   · replace run := (evalWith_dite_neg more).symm.trans run
     rw [ite_eq_right more]
@@ -14701,15 +14702,15 @@ private theorem replay_block_loop_src {owner : Option InputId}
             (fun _ _ => views.closures) views.mintedFlat views.copyOfFlat
             (fun d mem => ⟨d.2, (members d mem).2⟩) legal recheck
           apply And.imp (fun h => replay_source_bind defsAt h) id
+          have frame := recheckRowsPacked packed (fun d h => (members d h).1)
+            (fun d h => (members d h).2) defsAt
           cases status with
           | Err _ =>
             have returned := (MBody.evalWith_lift_ok partialRun).1
             cases Result.ok_injective returned
-            exact ⟨rfl, fun _ returned impossible => by cases returned; cases impossible⟩
+            exact ⟨rfl, fun _ returned => by cases returned; exact views.congr frame.views⟩
           | Ok accepted =>
             cases accepted
-            have frame := recheckRowsPacked packed (fun d h => (members d h).1)
-              (fun d h => (members d h).2) defsAt
             obtain ⟨_, ready, _⟩ := frame.packed
             obtain ⟨_, iterator, partialRun⟩ := bind_lift_ok partialRun
             obtain ⟨_, enumerate, partialRun⟩ := bind_lift_ok partialRun
@@ -14719,7 +14720,7 @@ private theorem replay_block_loop_src {owner : Option InputId}
             have returned := (MBody.evalWith_lift_ok partialRun).1
             cases Result.ok_injective returned
             exact ⟨replay_source_bind iterator (replay_source_bind enumerate (replay_source_bind registered rfl)),
-              fun _ equal _ => (congrArg (fun (r : ReplayBlockResult) => r.2.1) (Sum.inr.inj equal)) ▸ kept⟩
+              fun _ equal => by cases equal; exact kept⟩
         · rw [ite_eq_right doRecheck]
           have returned := (MBody.evalWith_lift_ok ((evalWith_dite_neg doRecheck).symm.trans partialRun)).1
           cases Result.ok_injective returned
@@ -14761,13 +14762,13 @@ private theorem replay_block_loop_src {owner : Option InputId}
                 exact ⟨rfl, fun _ impossible => nomatch impossible⟩
               | Err err =>
                 cases Result.ok_injective (MBody.evalWith_lift_ok linkRun).1
-                exact ⟨rfl, fun _ h => by cases h; exact fun bad => nomatch bad⟩
+                exact ⟨rfl, fun _ h => by cases h; exact views⟩
             · rw [ite_eq_right isFormer]
               replace linkRun := (evalWith_dite_neg isFormer).symm.trans linkRun
               have returned := (MBody.evalWith_lift_ok linkRun).1
               obtain ⟨_, _, diagnostic⟩ := bind_eq_ok returned
               cases Result.ok_injective diagnostic
-              exact ⟨returned, fun _ h => by cases h; exact fun bad => nomatch bad⟩
+              exact ⟨returned, fun _ h => by cases h; exact views⟩
           · rw [ite_eq_right isInductive]
             cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg isInductive).symm.trans linkRun)).1
             exact ⟨rfl, fun _ impossible => nomatch impossible⟩
@@ -14795,7 +14796,7 @@ private theorem replay_block_loop_src {owner : Option InputId}
                 · cases Result.ok_injective bootstrapAt
                 · obtain ⟨_, _, bootstrapAt⟩ := bind_eq_ok bootstrapAt
                   cases Result.ok_injective bootstrapAt
-                  exact ⟨rfl, fun impossible => nomatch impossible⟩
+                  exact ⟨rfl, views⟩
               · rw [ite_eq_right isBootstrap] at bootstrapAt
                 cases Result.ok_injective bootstrapAt
             | inl proceed =>
@@ -14808,7 +14809,8 @@ private theorem replay_block_loop_src {owner : Option InputId}
                 | .inl (_, next) => RepPacked next rows ∧ ImportAccess.ReplayViewBacking next ∧
                     ∀ row ∈ decls.val, PackedDeclOK next row) ?_ ?_
               · by_cases isSingle : single = true
-                · rw [ite_eq_left isSingle]
+                · have groupSingle := group_eq_single (isSingle ▸ selectSingle)
+                  rw [ite_eq_left isSingle]
                   replace checkedRun := (evalWith_dite_pos isSingle).symm.trans checkedRun
                   obtain ⟨_, first, checkedRun⟩ := bind_lift_ok checkedRun
                   obtain ⟨isQuotient, tag, checkedRun⟩ := bind_lift_ok checkedRun
@@ -14828,7 +14830,9 @@ private theorem replay_block_loop_src {owner : Option InputId}
                         cases Result.ok_injective (MBody.evalWith_lift_ok memberRun).1
                         all_goals
                           cases Result.ok_injective (MBody.evalWith_lift_ok run).1
-                          cases success
+                          rcases eligible with accepted | ordinary
+                          · cases accepted
+                          · exact (ordinary groupSingle).elim
                       | Ok accepted =>
                         cases accepted
                         have rowOK := wellFormed row (List.mem_of_getElem? (vector_index_at rowAt))
@@ -14868,7 +14872,7 @@ private theorem replay_block_loop_src {owner : Option InputId}
                     have returned := (MBody.evalWith_lift_ok run).1
                     obtain ⟨_, _, diagnostic⟩ := bind_eq_ok returned
                     cases Result.ok_injective diagnostic
-                    exact ⟨returned, fun impossible => nomatch impossible⟩
+                    exact ⟨returned, readyViews⟩
                   | Ok count =>
                     obtain ⟨borrow, borrowed, run⟩ := bind_lift_ok run
                     obtain ⟨rev, reversed, run⟩ := bind_lift_ok run
@@ -14898,14 +14902,11 @@ private theorem replay_block_loop_src {owner : Option InputId}
                     | inr stopped =>
                       obtain ⟨status, after, tail⟩ := stopped
                       cases Result.ok_injective (MBody.evalWith_lift_ok run).1
-                      -- An insertion failure returns the state after the preceding successful rows.
-                      exact ⟨rfl, fun success => by
-                        obtain ⟨noSuccess, _⟩ := insertBlockRowsPacked _ _ _ _ _ counted reversedRows placed
-                        exact (noSuccess success).elim⟩
+                      exact ⟨rfl, kept⟩
                     | inl returned =>
                       obtain ⟨after, tail⟩ := returned
                       cases Result.ok_injective (MBody.evalWith_lift_ok run).1
-                      exact ⟨rfl, fun _ => kept _ _ rfl⟩
+                      exact ⟨rfl, kept⟩
 
 private def ReplayBlocksViews (out : ReplayBlockResult) : Prop :=
   out.1 = .Ok () → ∃ rows, RepPacked out.2.1 rows ∧ ImportAccess.ReplayViewBacking out.2.1
@@ -14959,7 +14960,7 @@ private theorem replay_blocks_loop_src {owner : Option InputId}
       | Ok accepted =>
         cases accepted
         have ⟨source, preserved⟩ := replay_block_loop_src packed views bounds
-          (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) legal block rfl
+          (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) legal block (.inl rfl)
         have legal := replay_source_replies legal block
         apply And.imp (fun tail => replay_source_bind source tail) id
         obtain ⟨table, grow, ready, _⟩ := import_read_block_sim packed bounds source
@@ -14967,7 +14968,7 @@ private theorem replay_blocks_loop_src {owner : Option InputId}
         obtain ⟨_, advance, run⟩ := bind_lift_ok run
         obtain ⟨_, next, run⟩ := bind_lift_ok run
         obtain ⟨call, kept⟩ := ih () _ _ _ _ (MBody.evalWith_call_ok run)
-          table ready (preserved rfl) nextBounds legal success
+          table ready preserved nextBounds legal success
         exact ⟨replay_source_bind advance (replay_source_bind next call), kept⟩
   · rw [ite_eq_right more]
     have returned := (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)).1
@@ -14990,6 +14991,21 @@ private theorem replay_read_blocks_src {owner : Option InputId}
   replay_blocks_loop_src packed views bounds legal run success
 
 /-- A refused block may write checker terms back before the input is rolled back. -/
+private theorem replay_single_block_refusal_frame_run {owner : Option InputId}
+    {br : parse.artifact.decls.BlockReader} {input output : parse.Input}
+    {reader tail : parse.artifact.wire.Reader}
+    {size start : Usize} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {rows : U32 → Option env.Decl} {q rest : Cursor pureSignature}
+    {err : error_ast.Error error.Diagnostic}
+    (packed : RepPacked input rows) (marks : RepMarksM input k g ctr) (caches : RepCachesFailed input)
+    (views : ImportAccess.ReplayViewBacking input) (bounds : BlockHandleBounds input br.rows br.imported)
+    (active : g.marks ≠ []) (legal : AllReplies (LegalReply pureClosures owner) q)
+    (run : (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block br input reader .Single size start).eval
+      (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block br input reader .Single size start).entry q =
+        .ok ((.Err err, output, tail), rest)) :
+    ReplayRollbackFrame input output k g ctr ∧ output.views.«local».flat = none := by
+  sorry
+
 private theorem replay_block_refusal_frame_run {owner : Option InputId}
     {br : parse.artifact.decls.BlockReader} {input output : parse.Input}
     {reader tail : parse.artifact.wire.Reader} {group : parse.artifact.decls.Group}
@@ -15003,7 +15019,12 @@ private theorem replay_block_refusal_frame_run {owner : Option InputId}
       (Twin.Body.Kernel.parse.artifact.decls.BlockReader.read_block br input reader group size start).entry q =
         .ok ((.Err err, output, tail), rest)) :
     ReplayRollbackFrame input output k g ctr ∧ output.views.«local».flat = none := by
-  sorry
+  by_cases single : group = .Single
+  · subst group
+    exact replay_single_block_refusal_frame_run packed marks caches views bounds active legal run
+  · obtain ⟨source, preserved⟩ := replay_block_loop_src packed views bounds
+      (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) legal run (.inr single)
+    exact ⟨replayOneBlockRollback packed marks caches bounds active source, preserved.localFlat⟩
 
 private def ReplayBlocksRollback (input : parse.Input) (out : ReplayBlockResult) : Prop :=
   ∀ {k : Model.KM} {g : RepGhost} {ctr : Nat},
@@ -15052,7 +15073,7 @@ private theorem replay_blocks_loop_run {owner : Option InputId}
       | Ok accepted =>
         cases accepted
         have ⟨source, preserved⟩ := replay_block_loop_src packed views bounds
-          (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) legal block rfl
+          (by simp [alloc.vec.Vec.new, alloc.vec.Vec.from_val]) legal block (.inl rfl)
         have legal := replay_source_replies legal block
         obtain ⟨table, grow, ready, _⟩ := import_read_block_sim packed bounds source
         have nextBounds := bounds.mono packed ready grow
@@ -15061,7 +15082,7 @@ private theorem replay_blocks_loop_run {owner : Option InputId}
         obtain ⟨growth, transaction, modules, indices, _, _, nextMarks, nextCaches⟩ :=
           replayOneBlockRollback packed marks caches bounds active source
         obtain ⟨frame, localFlat⟩ := ih () _ _ _ _ (MBody.evalWith_call_ok run)
-          table ready (preserved rfl) nextBounds legal nextMarks nextCaches active
+          table ready preserved nextBounds legal nextMarks nextCaches active
         exact ⟨frame.prepend growth transaction modules indices, localFlat⟩
   · have returned := (MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans run)).1
     cases Result.ok_injective returned
