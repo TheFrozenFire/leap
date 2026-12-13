@@ -967,6 +967,60 @@ theorem builtins.expected_type_inductive_flat_src {ck : check.Checker} {nm : Str
         | simp only [Aeneas.Std.bind_assoc, bind_ok, Aeneas.Std.uncurry_apply_pair,
             Bool.false_eq_true, ↓reduceIte]
 
+set_option maxHeartbeats 6000000 in
+set_option pp.maxSteps 500 in
+-- Four reserved axioms replayed on a mapped store, separated from the 15 inductive/ctor cases for build time.
+private theorem expected_type_axiom_flat_src {ck : check.Checker} {nm : Str} {u : U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    {o : Option InputId} {q rest : Cursor pureSignature} {budget : limits.Budget}
+    (isAxiom : ∃ arity, builtins.reserved_shape nm = Result.ok (some (arity, .Axiom)))
+    (pre : EvalTransferWF ck.en) (levels : LevelArenaWF ck.en.t.u.levels)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.builtins.expected_type ck nm u).eval
+      (Twin.Body.Kernel.builtins.expected_type ck nm u).entry q = Result.ok (out, rest)) :
+    builtins.expected_type (withBudget ck budget) nm u =
+      Result.ok (out.1, withBudget out.2 budget) ∧ EvalTransferWF out.2.en ∧
+      EngineStepFrame ck.en out.2.en := by
+  obtain ⟨_, hshape⟩ := isAxiom
+  rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
+  rw [builtins.expected_type.eq_def]
+  dsimp only at run ⊢
+  obtain ⟨⟨_, _⟩, _, succ, run⟩ := body_bind_ok run
+  obtain ⟨source, next, frame⟩ := expected_succ_flat_src pre levels legal succ
+  erw [source, bind_ok]
+  try simp only [Aeneas.Std.uncurry_apply_pair]
+  try dsimp only
+  obtain ⟨_, front⟩ := body_prefix _ _ succ
+  replace legal := allReplies_suffix (front ▸ legal)
+  replace pre := next
+  iterate 3 expectMappedTerm term_node_flat_src
+  rcases Layered.Check.reserved_shape_axiom_name hshape with rfl | rfl | rfl | rfl
+  all_goals
+    strictReplay
+      repeat' first
+        | (obtain ⟨finish, _⟩ := body_lift_ok run
+           obtain rfl := Result.ok_injective finish
+           exact ⟨rfl, pre, frame⟩)
+        | expectMappedChecker checker_local_transfer with checker_local_budget
+        | expectMappedChecker checker_bind_transfer with checker_bind_budget
+        | expectMappedTerm terms_apps_flat_src
+        | expectMappedTerm expected_app_flat_src
+        | finishMappedNamed
+        | expectMappedNamed
+        | expectKnownLift
+        | expectLiteralEq
+        | expectLift
+        | expectRepeatedLift
+        | expectAssoc run
+        | replace run := bodyBindFalse run
+        | replace run := bodyBindTrue run
+        | (replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
+           try simp only [Bool.false_eq_true, ↓reduceIte])
+        | (replace run := (body_dite_pos (show true = true from rfl)).symm.trans run
+           try simp only [↓reduceIte])
+        | dsimp only at run ⊢
+        | simp only [Aeneas.Std.bind_assoc, bind_ok, Aeneas.Std.uncurry_apply_pair,
+            Bool.false_eq_true, ↓reduceIte]
 
 private theorem reserved_inductive_name_of_shape {nm : Str} {arity : Usize} {shape : builtins.Shape}
     (call : builtins.reserved_shape nm = Result.ok (some (arity, shape)))
@@ -1051,11 +1105,11 @@ local macro "expectPackageShape" : tactic => `(tactic| (
 
 set_option maxHeartbeats 8000000 in
 set_option pp.maxSteps 500 in
-/-- Replay validation of a non-axiom row with guarded reads of the mapped store. -/
-theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environment}
+-- Case-splits over all builtin shapes and row kinds on a mapped store.
+/-- Replay validation of any row (including reserved axioms) with guarded reads of the mapped store. -/
+theorem builtins.validate_flat_src {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {row : env.Decl} {out : ReservedVerdict × term.Terms}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (kind : row.kind ≠ .Axiom)
     (names : ArenaWF ev.names) (nameMap : NameMapFlatOK ev)
     (declMap : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
@@ -1118,16 +1172,7 @@ theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environm
         cases step with
         | inr _ => exact (body_lift_ok run).1
         | inl _ =>
-          have nonAxiom : shape ≠ .Axiom := by
-            intro h
-            subst shape
-            cases hKind : row.kind
-            all_goals try (exact kind hKind)
-            all_goals
-              unwind shapeSource
-              cases Result.ok_injective shapeSource
-          have shapeMain : builtins.ReservedInductiveName nm := by
-            apply reserved_inductive_name_of_shape (shape := shape) (arity := arity) _ nonAxiom
+          have hshapeEq : builtins.reserved_shape nm = Result.ok (some (arity, shape)) := by
             have eq : shapeFound = some (arity, shape) := by
               unwind fromShape
               all_goals cases Result.ok_injective fromShape <;> rfl
@@ -1195,9 +1240,14 @@ theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environm
               initialUniverses.symm ▸ (Layered.Nbe.store_default_spec store).1.clearable.uFlat⟩
           have signature :=
             check_signature_for_budget_of_expected_src (budget := sourceBudget) (fun legal expected => by
-              obtain ⟨eq, post, _⟩ := builtins.expected_type_inductive_flat_src
-                (budget := sourceBudget) shapeMain wf (initialTerms.symm ▸ nextLevels) legal expected
-              exact ⟨eq, fun _ _ => post.storeWF⟩) legal signatureRun
+              by_cases hax : shape = .Axiom
+              · obtain ⟨eq, post, _⟩ := expected_type_axiom_flat_src
+                  (budget := sourceBudget) ⟨arity, hax ▸ hshapeEq⟩ wf (initialTerms.symm ▸ nextLevels) legal expected
+                exact ⟨eq, fun _ _ => post.storeWF⟩
+              · obtain ⟨eq, post, _⟩ := builtins.expected_type_inductive_flat_src
+                  (budget := sourceBudget) (reserved_inductive_name_of_shape hshapeEq hax)
+                  wf (initialTerms.symm ▸ nextLevels) legal expected
+                exact ⟨eq, fun _ _ => post.storeWF⟩) legal signatureRun
           rw [signature, bind_ok]
           simp only [Aeneas.Std.uncurry_apply_pair, check.Checker.into_parts.eq_def, nbe.Engine.into_parts.eq_def, bind_ok]
           have returned := (body_lift_ok run).1
@@ -1208,7 +1258,7 @@ theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environm
       clear run
       revert shapeMatch
       cases shape <;> cases hKind : row.kind <;> intro run <;> dsimp only at run ⊢
-      all_goals first | exact (kind hKind).elim | exact (kind rfl).elim | expectPackageShape
+      all_goals expectPackageShape
 
 end MappedInductiveSignature
 

@@ -186,11 +186,40 @@ theorem parse.validate_signature_constant_src {s : parse.Input} {row : env.Decl}
     exact term.Terms.rewind_unpacked_src grow.1.terms.store hints levels legal rewind
   · exact parse.validate_signature_noncomputing_src (.inr plain) phys.keys.tables.1 legal run
 
+/-- Replay the signature check and restoration for any row over a packed/flat-backed store. -/
+theorem parse.validate_signature_flat_src {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {row : env.Decl} {out : ValidationResult}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (names : ArenaWF ev.names) (nameMap : Layered.Stateful.EvalPollSim.NameMapFlatOK ev)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (terms : TermsPhysOK t) (levelMap : Layered.Nbe.LevelMapFlatOK t.u)
+    (hintUnpacked : HintBasesUnpacked t.scope.hints)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.validate_signature t ev ctx row).eval
+      (Twin.Body.Kernel.parse.validate_signature t ev ctx row).entry q = Result.ok (out, rest)) :
+    parse.validate_signature t ev ctx row = Result.ok out := by
+  have hints : Layered.Stateful.EvalPollSim.HintBasesFlatOK t.scope.hints :=
+    ⟨fun _ flat => (by rw [hintUnpacked.1] at flat; cases flat),
+     fun _ flat => (by rw [hintUnpacked.2] at flat; cases flat)⟩
+  refine parse.validate_signature_of_src
+    (builtins.validate_flat_src names nameMap declMap terms.store.terms.store terms.levels levelMap hints)
+    ?_ legal run
+  intro checked rewound cp q₁ rest₁ _ validation legal₁ rewind
+  obtain ⟨_, validation⟩ := validation
+  have grow := Layered.Check.builtins_validate_priv_ext terms.store terms.levels terms.inst validation
+  have kept := Layered.Stateful.builtins_validate_backing validation
+  have hints' := kept.hintBasesUnpacked hintUnpacked
+  have levels' : ∀ fm, checked.u.map.base.flat = some fm →
+      FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
+    fun fm hf => levelMap fm ((Layered.Session.validate_mapKeep Layered.Check.arcGetMutLaw validation).symm.trans hf)
+  exact term.Terms.rewind_src grow.1.terms.store hints' levels' legal₁ rewind
+
 /-- The reserved block-row check preserves the neutral term backing on both returned verdicts. -/
 theorem builtins.validate_inductive_core_frameP {s : parse.Input} {rows : U32 → Option env.Decl}
     {ctx : synthetic.Context} {row : env.Decl} {out : ValidationResult}
     {o : Option InputId} {q rest : Cursor pureSignature}
-    (core : RepStoreCore s rows) (kind : row.kind ≠ .Axiom)
+    (core : RepStoreCore s rows) (_kind : row.kind ≠ .Axiom)
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : (Twin.Body.Kernel.builtins.validate s.t s.env ctx row).eval
       (Twin.Body.Kernel.builtins.validate s.t s.env ctx row).entry q = Result.ok (out, rest)) :
@@ -204,7 +233,7 @@ theorem builtins.validate_inductive_core_frameP {s : parse.Input} {rows : U32 �
     · intro _ flat
       rw [core.hintBasesUnpacked.2] at flat
       cases flat
-  have source := builtins.validate_inductive_flat_src kind core.keys.tables.1 core.nameMap core.declMap
+  have source := builtins.validate_flat_src core.keys.tables.1 core.nameMap core.declMap
     core.terms.store.terms.store core.terms.levels core.levelMap hints legal run
   obtain ⟨verdict, checked⟩ := out
   exact ⟨source, builtins_validate_priv_ext core.terms.store core.terms.levels core.terms.inst source,
