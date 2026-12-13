@@ -71,7 +71,7 @@ private theorem contains_empty {s : Slice U32} {x : U32} {b : Bool} (hs : s.val 
 
 /-- `verified_level_scope::allowed` with no parameters accepts only closed levels. -/
 theorem allowed_closed (source : verified_arena.Arena level_ast.Univ) (params : Slice U32)
-    (hw : ArenaWF source) (hp : params.val = []) :
+    (hp : params.val = []) :
     ∀ {idx : U32}, verified_level_scope.allowed source idx params = ok true →
       LevelClosedA (arenaCell source) idx := by
   partial_induct verified_level_scope.allowed
@@ -175,7 +175,7 @@ theorem parameters_loop_closed (source : verified_arena.Arena level_ast.Univ) (p
       rcases List.mem_cons.mp hl with rfl | hl
       · rw [List.getElem?_eq_getElem hlt'] at hget
         cases Option.some.inj hget
-        exact allowed_closed source params hw hp (by rw [← hbt]; exact hb)
+        exact allowed_closed source params hp (by rw [← hbt]; exact hb)
       · exact ih' l (by rw [hv1]; exact hl)
     · cases Result.ok_injective h
   · rename_i hge
@@ -203,7 +203,7 @@ theorem parameters_false {node : expr_ast.Node} {source : verified_arena.Arena l
       have := Result.ok_injective h
       simpa using this
     subst hbT
-    exact allowed_closed source _ hw empty_slice_val hb
+    exact allowed_closed source _ empty_slice_val hb
   | Const n indices =>
     obtain ⟨levels, hl, h⟩ := bind_eq_ok h
     obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
