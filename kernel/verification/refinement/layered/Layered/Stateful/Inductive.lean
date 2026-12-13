@@ -6913,7 +6913,7 @@ theorem nested_replace_uncached_sim {nst nst' : inductive.Nested} {s s' : parse.
     (hcall : inductive.Nested.replace_uncached nst s e = .ok (r, nst', s')) :
     ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' ∧
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
-  exact nestedReplaceUncachedNeutral _ _ _ _ _ _ hcall hp hnst he
+  exact nestedReplaceUncachedNeutral nst s e (r, nst', s') rows hcall hp hnst he
 
 /-- N1.3 `Nested.replace_ctors` (non-template `local_names = none`): top-down discovery loop
 (`ReplaceQueueAt`) replacing nested container applications with auxiliary formers and never
