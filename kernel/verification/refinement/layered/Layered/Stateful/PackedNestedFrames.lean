@@ -634,7 +634,7 @@ private theorem terms_level_store_core {s : parse.Input} {t' : term.Terms}
     unfold term.Terms.level at call
     obtain ⟨⟨_, u'⟩, made, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
-    refine ⟨?_, universes_level_flat arcGetMutLaw made⟩
+    refine ⟨?_, universes_level_flat made⟩
     unfold term.Universes.level at made
     obtain ⟨⟨_, _, _⟩, intern, made⟩ := bind_eq_ok made
     obtain ⟨_, _, made⟩ := bind_eq_ok made
@@ -1331,7 +1331,7 @@ private theorem termLevelExactMap {t t' : term.Terms} {node : level_ast.Univ} {l
   unfold term.Terms.level at call
   obtain ⟨⟨_, _⟩, made, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
-  exact universes_level_flat arcGetMutLaw made
+  exact universes_level_flat made
 
 private theorem checkerPackedBases : CheckerTermFrame Layered.Session.TermsFlatBasesKept where
   sameStores := by
@@ -1342,7 +1342,7 @@ private theorem checkerPackedBases : CheckerTermFrame Layered.Session.TermsFlatB
     (congrArg (fun u : term.Universes => u.map.base.flat) (terms_node_scope run).u)
   level := fun run => exactTermBasesOfGrowth (term_level_arena_growth run) (termLevelExactMap run)
   instantiate := fun run =>
-    exactTermBasesOfGrowth (terms_instantiate_levels_growth run) (instantiate_levels_mapKeep arcGetMutLaw run)
+    exactTermBasesOfGrowth (terms_instantiate_levels_growth run) (instantiate_levels_mapKeep run)
   substMany := by
     intro _ _ _ _ _ run
     obtain ⟨packed, extra, args, masks, nats, strs, bounds, u⟩ := terms_subst_many_bases run
