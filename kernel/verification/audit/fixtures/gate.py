@@ -325,6 +325,10 @@ run("changed release-audit roots replayed once TransferImports accepts with zero
     "extra": (0, build_log([])), "imports": (0, COMPLETE),
     "leanchecker": ["ReleaseAudit", "ReleaseAudit.TransferImports"]},
     ["replay:ReleaseAudit", "replay:ReleaseAudit.TransferImports"], tree=touch_both)
+run("rejection does not exempt a release-audit root with build output",
+    {"imports": (1, IMPORTS.replace("missing build output: ReleaseAudit\n", "")),
+     "leanchecker": ["ReleaseAudit", "ReleaseAudit.TransferImports"]}, ["replay:ReleaseAudit"], tree=touch_both,
+    listed=[("status", "replay-skipped ReleaseAudit.TransferImports: TransferImports rejects\n")])
 run("rejection does not exempt the other release-audit roots", {"leanchecker": ["ReleaseAudit.Claims"]},
     ["replay:ReleaseAudit.Claims"], tree=touch_both)
 run("replay exits 0 without its marker", {"nomarker": ["ReleaseAudit.Claims"]}, ["replay:ReleaseAudit.Claims"])

@@ -50,7 +50,8 @@ EXPORTS="Statement:1 DagStatement:1 Claims:5"
 # The modules the build never produces.
 NOT_BUILT="Kernel.FunsExternal_Template Kernel.TypesExternal_Template"
 # While refinement theorems reach `sorryAx`, TransferImports rejects with a positive count, so neither it nor the root
-# module that imports it has current build output to replay. Only that rejection exempts exactly these two modules.
+# module that imports it has current build output to replay. Only that rejection exempts exactly these two modules,
+# and each only while the import report lists its build output as missing.
 REJECTED="ReleaseAudit.TransferImports ReleaseAudit"
 REJECTION='^error: audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: [1-9][0-9]* refinement theorems reach sorryAx\.$'
 EXTRA="Layered ReleaseAudit.Claims ReleaseAudit.Statement ReleaseAudit.DagStatement ReleaseAudit.TransferImports TransferProofs
@@ -199,7 +200,8 @@ ulimit -s 65536
 echo "replay-stack=64MiB" >>"$out/status"
 for module in $modules; do
   [[ " $NOT_BUILT " == *" $module "* ]] && continue
-  if [[ " $REJECTED " == *" $module "* ]] && grep -Eq "$REJECTION" "$out/default.log"; then
+  if [[ " $REJECTED " == *" $module "* ]] && grep -Eq "$REJECTION" "$out/default.log" &&
+    grep -Fxq "missing build output: $module" "$out/imports.log"; then
     echo "replay-skipped $module: TransferImports rejects" >>"$out/status"
     continue
   fi
