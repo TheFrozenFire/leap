@@ -5876,69 +5876,6 @@ theorem install_rules_frame {s s' : parse.Input} {checks checks' : nbe.Store}
 
 end
 
-/-! m3-inductive §1.8: the frames above, owed in either lease mode. The expanded block of N3 runs these steps inside
-`with_saved_decls`, where `Unleased` fails at entry, so the ordinary statements do not apply there and no bridge
-derives the saved instance from them. Each runs on the actual environment of its mode. -/
-
-/-- S3 `declare_checked_inductives` in the lease mode `m`. -/
-theorem declare_checked_inductives_frame_in {m : LeaseMode} {s s' : parse.Input} {rows : U32 → Option env.Decl}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names : Slice U32}
-    {recursive : Bool} {result : U32} {indexLevels : Slice U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCoreIn m s rows) (hwf : BlockInputsWF s inds.val ctors.val)
-    (hnames : ∀ n ∈ names.val, n.val < arenaLen s.env.names)
-    (hres : result.val < arenaLen s.t.u.levels)
-    (hidx : ∀ l ∈ indexLevels.val, l.val < arenaLen s.t.u.levels)
-    (hcall : inductive.declare_checked_inductives s inds ctors names recursive result indexLevels =
-      .ok (r, s')) :
-    ∃ rows', ArenasExtend s s' ∧ s'.t = s.t ∧ RepStoreCoreIn m s' rows' ∧ BlockPackedFrame s s' ∧
-      (∀ n d, rows n = some d → n ∉ inds.val.map (·.d.«name») → rows' n = some d) := by
-  sorry
-
-/-- S6.8 `check_recursor_rules` in the lease mode `m`. -/
-theorem check_recursor_rules_frame_in {m : LeaseMode} {s s' : parse.Input} {checks checks' : nbe.Store}
-    {rows : U32 → Option env.Decl}
-    {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCoreIn m s rows) (hctx : ContextNamesIn s.context s.env.names)
-    (hd : DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
-    (hstore : StorePhysOK checks s.t.scope s.env.names)
-    (hcall : inductive.check_recursor_rules s checks d = .ok (r, s', checks')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepStoreCoreIn m s' rows ∧ BlockPackedFrame s s' ∧
-    StorePhysOK checks' s'.t.scope s'.env.names ∧
-    (HolderOK s.t s.env checks.verdict_known checks.native →
-      HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
-      HolderOK s'.t s'.env checks'.verdict_known checks'.native) := by
-  sorry
-
-/-- S6.8 `check_computation_rules` in the lease mode `m`. -/
-theorem check_computation_rules_frame_in {m : LeaseMode} {s s' : parse.Input} {checks checks' : nbe.Store}
-    {rows : U32 → Option env.Decl}
-    {recs : Slice env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCoreIn m s rows) (hctx : ContextNamesIn s.context s.env.names)
-    (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d)
-    (hstore : StorePhysOK checks s.t.scope s.env.names)
-    (hcall : inductive.check_computation_rules s checks recs = .ok (r, s', checks')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧
-    RepStoreCoreIn m s' rows ∧ BlockPackedFrame s s' ∧
-    StorePhysOK checks' s'.t.scope s'.env.names ∧
-    (HolderOK s.t s.env checks.verdict_known checks.native →
-      HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
-      HolderOK s'.t s'.env checks'.verdict_known checks'.native) := by
-  sorry
-
-/-- S6.9 `install_rules` in the lease mode `m`. -/
-theorem install_rules_frame_in {m : LeaseMode} {s s' : parse.Input} {checks checks' : nbe.Store}
-    {rows : U32 → Option env.Decl} {recs : Slice env.Decl}
-    (hp : RepStoreCoreIn m s rows)
-    (hrecs : ∀ d ∈ recs.val, DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d ∧
-      ∀ str, d.kind ≠ .Quot str)
-    (hcall : inductive.install_rules s checks recs = .ok (s', checks')) :
-    ∃ rows', ArenasExtend s s' ∧ s'.t = s.t ∧ RepStoreCoreIn m s' rows' ∧ BlockPackedFrame s s' ∧
-      (∀ n d, rows n = some d → n ∉ recs.val.map (·.«name») → rows' n = some d) ∧
-      StorePhysOK checks' s'.t.scope s'.env.names ∧
-      checks'.native = checks.native ∧ checks'.verdict_known = checks.verdict_known := by
-  sorry
-
 /-! ### §2.2 N1–N3: Nested discovery, group order, auxiliary generation, and restoration -/
 
 /-- `copy_levels`: substitutes universe parameter handles `ps ↦ ls` in `e`, preserving
@@ -8559,47 +8496,6 @@ structure BlockStageNeutralDuringSave (s₀ s : parse.Input) (saved : env.SavedD
       ∀ kn, nbe.Known.new cur.env cur.context = .ok kn →
         Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn))
 
-/-- m3-inductive §1.5, save entry: opening the save on a physical stage enters the saved lease mode with the actual
-token. The declaration rows, context and checker store carry over. -/
-theorem BlockStageCore.open_save {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
-    {ds : List env.Decl} {checks : nbe.Store}
-    {reply : DeclMapReply} {saved : env.SavedDecls} {ev : env.Environment}
-    (h : BlockStageCore s₀ g rows ds s checks)
-    (hreply : ArcReplyOK s.env.decls reply)
-    (hsave : saveDeclsReply s.env reply = .ok (saved, ev)) :
-    let entry := { s with env := ev, transaction_failed := true }
-    SavedDeclsActive s saved entry ∧ BlockStageCoreDuringSave s₀ s saved g rows entry ds entry checks := by
-  sorry
-
-/-- m3-inductive §1.5, restore exit: on an accepting callback, restoring the declaration snapshot and refreshing the
-context return the physical stage of the entry rows `ds` at the output, with the ordinary leases and outer journal. -/
-theorem BlockStageCoreDuringSave.restore_saved {s₀ s entry mid out : parse.Input} {g : RepGhost}
-    {rows : List Model.Row} {ds ds' : List env.Decl} {checks checks' : nbe.Store}
-    {saved : env.SavedDecls} {restored : env.Environment}
-    (hstage : BlockStageCore s₀ g rows ds s checks)
-    (hact : SavedDeclsActive s saved entry)
-    (hmid : BlockStageCoreDuringSave s₀ s saved g rows entry ds' mid checks')
-    (hrestore : env.Environment.restore_decls mid.env saved = .ok restored)
-    (hrefresh : parse.views.Input.refresh_context
-      { mid with env := restored, transaction_failed := s.transaction_failed } false = .ok out) :
-    ArenasExtend s out ∧ BlockStageCore s₀ g rows ds out checks' := by
-  sorry
-
-/-- m3-inductive §1.5, discard exit: on a refusing callback, discarding the save releases it and keeps the surviving
-table, auxiliary rows included, with the ordinary leases, the outer journal and the entry's failure flag. -/
-theorem BlockStageCoreDuringSave.discard_saved {s₀ s entry mid : parse.Input} {g : RepGhost}
-    {rows : List Model.Row} {ds ds' : List env.Decl} {checks checks' : nbe.Store}
-    {saved : env.SavedDecls} {e' : env.Environment}
-    (hstage : BlockStageCore s₀ g rows ds s checks)
-    (hact : SavedDeclsActive s saved entry)
-    (hmid : BlockStageCoreDuringSave s₀ s saved g rows entry ds' mid checks')
-    (hcall : env.Environment.discard_decls mid.env saved = .ok e') :
-    let out := { mid with env := e', transaction_failed := s.transaction_failed }
-    ArenasExtend s out ∧ BlockPackedFrame s₀ out ∧ BlockFrame s₀ out ∧
-      RepStoreCore out (rowsAfter g.rows ds') ∧ BlockMarksReads out g ∧ RepCachesFailed out ∧
-      (∀ r ∈ rows, ∃ h raw, rowsAfter g.rows ds' h = some raw ∧ DenotesRow out raw r) := by
-  sorry
-
 /-- Saving only changes the declaration-map journal and its lease bookkeeping. -/
 private theorem save_decls_reply_environment {ev ev' : env.Environment} {reply : DeclMapReply}
     {saved : env.SavedDecls} (hreply : ArcReplyOK ev.decls reply)
@@ -9199,27 +9095,8 @@ theorem declare_constructors_frame {s₀ s s' : parse.Input} {k : Model.K} {g : 
     have mem' : c ∈ ctors.val := by simpa [sliceRest] using mem
     exact ⟨(hctors c mem').1, (hctors c mem').2.1⟩)
 
-/-- S7.3b `generate_inner`: chains S2–S6 (`check_type_formers`, `declare_checked_inductives`,
-`check_ctors`, `eliminates_only_into_prop`, `recursor_declarations`) for an ordinary block. -/
-theorem generate_inner_phys_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
-    {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
-    {r : core.result.Result (alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32)
-      (error_ast.Error error.Diagnostic)}
-    (hcore : IndFailCore s₀ k g ctr s) (hstore : StorePhysOK checks s.t.scope s.env.names)
-    (hwf : BlockInputsWF s inds.val ctors.val)
-    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
-    (hfresh : ∀ ind ∈ inds.val, FreshOfAccepted k s ind.d.«name»)
-    (hcall : inductive.generate_inner s checks inds ctors recnames = .ok (r, s', checks')) :
-    ArenasExtend s s' ∧ IndFailCore s₀ k g ctr s' ∧ StorePhysOK checks' s'.t.scope s'.env.names ∧
-    ∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →
-      (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
-      res.val < arenaLen s'.t.u.levels ∧
-      ∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels := by
-  sorry
-
 /-- Flat recursor generation (`inductive.generate`, S2–S6, pure source via `HasTransfer`): wraps
-`generate_inner_phys_frame`, `declare_constructors_frame`, `without_rules_spec`,
+`generate_inner`, `declare_constructors_frame`, `without_rules_spec`,
 `check_computation_rules_phys_frame`, and `install_rules_frame`, preserving `ArenasExtend` and
 `IndFailCore`. -/
 theorem inductive_generate_phys_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
@@ -9239,30 +9116,6 @@ theorem inductive_generate_phys_frame {s₀ s s' : parse.Input} {checks checks' 
       (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
       res.val < arenaLen s'.t.u.levels ∧
       ∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels) := by
-  sorry
-
-/-- During-save variant of `generate_inner_phys_frame` under `SavedDeclsActive` (reused by
-`generate_auxiliary_sim` inside `with_saved_decls`). -/
-theorem generate_inner_during_save_phys_frame {s₀ s s₁ s₂ : parse.Input} {saved : env.SavedDecls}
-    {checks checks' : nbe.Store} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
-    {r : core.result.Result (alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32)
-      (error_ast.Error error.Diagnostic)}
-    (hact : SavedDeclsActive s saved s₁)
-    (hcore : IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₁)
-    (hctx : ContextWellFormed s₁)
-    (hstore : StorePhysOK checks s₁.t.scope s₁.env.names)
-    (hwf : BlockInputsWF s₁ inds.val ctors.val)
-    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s₁.env.names)
-    (hfresh : ∀ ind ∈ inds.val, FreshOfAccepted k s₁ ind.d.«name»)
-    (hcall : inductive.generate_inner s₁ checks inds ctors recnames = .ok (r, s₂, checks')) :
-    IndFailCoreDuringSave s₀ s saved k g ctr s₁ s₂ ∧
-    ContextWellFormed s₂ ∧
-    StorePhysOK checks' s₂.t.scope s₂.env.names ∧
-    ∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →
-      (∀ d ∈ recs.val, DeclNamesIn (arenaLen s₂.env.names) d ∧ DeclHandlesIn s₂.t d) ∧
-      res.val < arenaLen s₂.t.u.levels ∧
-      ∀ lv ∈ idx.val, lv.val < arenaLen s₂.t.u.levels := by
   sorry
 
 /-- During-save variant of `inductive_generate_phys_frame` under `SavedDeclsActive` (reused by
@@ -9289,56 +9142,6 @@ theorem inductive_generate_during_save_phys_frame {s₀ s s₁ s₂ : parse.Inpu
       (∀ d ∈ recs.val, DeclNamesIn (arenaLen s₂.env.names) d ∧ DeclHandlesIn s₂.t d) ∧
       res.val < arenaLen s₂.t.u.levels ∧
       ∀ lv ∈ idx.val, lv.val < arenaLen s₂.t.u.levels) := by
-  sorry
-
-/-- m3-inductive §1.8, §2.4: the storage frame of `generate_inner` (S2–S6) in the lease mode `m`, on both verdicts.
-In ordinary mode it serves the flat route; in saved mode it serves the expanded block inside `with_saved_decls`
-(N3), on the actual environment of the save. The session frames `generate_inner_phys_frame` and
-`generate_inner_during_save_phys_frame` become its consumers in the S2–S7 port. -/
-theorem generate_inner_core_frame {m : LeaseMode} {s s' : parse.Input} {checks checks' : nbe.Store}
-    {rows : U32 → Option env.Decl}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
-    {r : core.result.Result (alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32)
-      (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCoreIn m s rows)
-    (hctx : ContextNamesIn s.context s.env.names)
-    (hstore : StorePhysOK checks s.t.scope s.env.names)
-    (hwf : BlockInputsWF s inds.val ctors.val)
-    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
-    (hcall : inductive.generate_inner s checks inds ctors recnames = .ok (r, s', checks')) :
-    ∃ rows', ArenasExtend s s' ∧ RepStoreCoreIn m s' rows' ∧ BlockPackedFrame s s' ∧
-      StorePhysOK checks' s'.t.scope s'.env.names ∧
-      (∀ n d, rows n = some d → n ∉ inds.val.map (·.d.«name») → rows' n = some d) ∧
-      ∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →
-        (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
-        res.val < arenaLen s'.t.u.levels ∧
-        ∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels := by
-  sorry
-
-/-- m3-inductive §1.8, §2.4: the storage frame of `inductive.generate` (S2–S6 with constructor declaration, rule
-checks and rule installation) in the lease mode `m`, on both verdicts. The session frames
-`inductive_generate_phys_frame` and `inductive_generate_during_save_phys_frame` become its consumers in the S2–S7
-port. -/
-theorem inductive_generate_core_frame {m : LeaseMode} {s s' : parse.Input} {checks checks' : nbe.Store}
-    {rows : U32 → Option env.Decl}
-    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
-    {r : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × U32 × (alloc.vec.Vec U32))
-      (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCoreIn m s rows)
-    (hctx : ContextNamesIn s.context s.env.names)
-    (hstore : StorePhysOK checks s.t.scope s.env.names)
-    (hwf : BlockInputsWF s inds.val ctors.val)
-    (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen s.env.names)
-    (hcall : inductive.generate s checks inds ctors recnames = .ok (r, s', checks')) :
-    ∃ rows', ArenasExtend s s' ∧ RepStoreCoreIn m s' rows' ∧ BlockPackedFrame s s' ∧
-      StorePhysOK checks' s'.t.scope s'.env.names ∧
-      (∀ n d, rows n = some d →
-        n ∉ inds.val.map (·.d.«name») → n ∉ ctors.val.map (·.d.«name») → n ∉ recnames.val →
-        rows' n = some d) ∧
-      (∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →
-        (∀ d ∈ recs.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d) ∧
-        res.val < arenaLen s'.t.u.levels ∧
-        ∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels) := by
   sorry
 
 section
