@@ -1013,14 +1013,14 @@ private theorem exportLevel_workerPost_src (rows : U32 → Option env.Decl) :
     cases Result.ok_injective h
     obtain ⟨ht', hpre, hb, htn⟩ := terms_level_terms_frame hp.terms hl
     have hsc := (terms_level_backing hl).1
-    exact ⟨WorkerVerdictPost.withTerms hwf hp ht' hpre (terms_level_mapKeep arcGetMutLaw hl)
+    exact ⟨WorkerVerdictPost.withTerms hwf hp ht' hpre (terms_level_mapKeep hl)
       (by rw [hsc]) (fun hW => htn _ hW.tNames trivial), hb, hsc⟩
   | Param p =>
     obtain ⟨⟨i1, t⟩, hl, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     obtain ⟨ht', hpre, hb, htn⟩ := terms_level_terms_frame hp.terms hl
     have hsc := (terms_level_backing hl).1
-    exact ⟨WorkerVerdictPost.withTerms hwf hp ht' hpre (terms_level_mapKeep arcGetMutLaw hl)
+    exact ⟨WorkerVerdictPost.withTerms hwf hp ht' hpre (terms_level_mapKeep hl)
       (by rw [hsc]) (fun hW => htn _ hW.tNames (hW.storeNames.lvlNames _ _ hcell)), hb, hsc⟩
   | Succ a =>
     obtain ⟨⟨i1, en1⟩, h1, h⟩ := bind_eq_ok h
@@ -1030,7 +1030,7 @@ private theorem exportLevel_workerPost_src (rows : U32 → Option env.Decl) :
     obtain ⟨ht', hpre, hb, htn⟩ := terms_level_terms_frame hp1.phys.terms hl
     have hsc := (terms_level_backing hl).1
     exact ⟨hp1.trans (WorkerVerdictPost.withTerms hp1.wf hp1.phys ht' hpre
-      (terms_level_mapKeep arcGetMutLaw hl) (by rw [hsc])
+      (terms_level_mapKeep hl) (by rw [hsc])
       (fun hW => htn _ hW.tNames trivial)), hb, hsc.trans hsc1⟩
   | Max a b =>
     obtain ⟨⟨i1, en1⟩, h1, h⟩ := bind_eq_ok h
@@ -1042,7 +1042,7 @@ private theorem exportLevel_workerPost_src (rows : U32 → Option env.Decl) :
     obtain ⟨ht', hpre, hb, htn⟩ := terms_level_terms_frame hp2.phys.terms hl
     have hsc := (terms_level_backing hl).1
     exact ⟨(hp1.trans hp2).trans (WorkerVerdictPost.withTerms hp2.wf hp2.phys ht' hpre
-      (terms_level_mapKeep arcGetMutLaw hl) (by rw [hsc])
+      (terms_level_mapKeep hl) (by rw [hsc])
       (fun hW => htn _ hW.tNames trivial)), hb, hsc.trans (hsc2.trans hsc1)⟩
   | IMax a b =>
     obtain ⟨⟨i1, en1⟩, h1, h⟩ := bind_eq_ok h
@@ -1054,7 +1054,7 @@ private theorem exportLevel_workerPost_src (rows : U32 → Option env.Decl) :
     obtain ⟨ht', hpre, hb, htn⟩ := terms_level_terms_frame hp2.phys.terms hl
     have hsc := (terms_level_backing hl).1
     exact ⟨(hp1.trans hp2).trans (WorkerVerdictPost.withTerms hp2.wf hp2.phys ht' hpre
-      (terms_level_mapKeep arcGetMutLaw hl) (by rw [hsc])
+      (terms_level_mapKeep hl) (by rw [hsc])
       (fun hW => htn _ hW.tNames trivial)), hb, hsc.trans (hsc2.trans hsc1)⟩
 
 /-- `term.Terms.level` only interns one level, so the level arena stays well formed. -/
@@ -1124,14 +1124,14 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
         | Zero | Param _ =>
           obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          have mk := terms_level_mapKeep arcGetMutLaw hl
+          have mk := terms_level_mapKeep hl
           exact ⟨(termsLevelArenaWF wf0 f0 hl), fun fm hfm => f0 fm (mk.symm.trans hfm)⟩
         | Succ a0 =>
           obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
           obtain ⟨wf1, f1⟩ := ih' e0 a0 _ h1 wf0 f0
           obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          have mk := terms_level_mapKeep arcGetMutLaw hl
+          have mk := terms_level_mapKeep hl
           exact ⟨termsLevelArenaWF wf1 f1 hl, fun fm hfm => f1 fm (mk.symm.trans hfm)⟩
         | Max a0 b0 | IMax a0 b0 =>
           obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
@@ -1140,7 +1140,7 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
           obtain ⟨wf2, f2⟩ := ih' e1 b0 _ h2 wf1 f1
           obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          have mk := terms_level_mapKeep arcGetMutLaw hl
+          have mk := terms_level_mapKeep hl
           exact ⟨termsLevelArenaWF wf2 f2 hl, fun fm hfm => f2 fm (mk.symm.trans hfm)⟩
       exact go engine a (i, mid) stepEq target flat
     obtain ⟨⟨j, t⟩, _, write, run⟩ := bind_body_ok run
@@ -1169,14 +1169,14 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
       | Zero | Param _ =>
         obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have mk := terms_level_mapKeep arcGetMutLaw hl
+        have mk := terms_level_mapKeep hl
         exact ⟨s0, termsLevelArenaWF wf0 f0 hl, fun fm hfm => f0 fm (mk.symm.trans hfm)⟩
       | Succ a0 =>
         obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
         obtain ⟨s1, wf1, f1⟩ := ih' e0 a0 _ h1 s0 wf0 f0
         obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have mk := terms_level_mapKeep arcGetMutLaw hl
+        have mk := terms_level_mapKeep hl
         exact ⟨s1, termsLevelArenaWF wf1 f1 hl, fun fm hfm => f1 fm (mk.symm.trans hfm)⟩
       | Max a0 b0 | IMax a0 b0 =>
         obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
@@ -1185,7 +1185,7 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
         obtain ⟨s2, wf2, f2⟩ := ih' e1 b0 _ h2 s1 wf1 f1
         obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have mk := terms_level_mapKeep arcGetMutLaw hl
+        have mk := terms_level_mapKeep hl
         exact ⟨s2, termsLevelArenaWF wf2 f2 hl, fun fm hfm => f2 fm (mk.symm.trans hfm)⟩
     obtain ⟨s1, wf1, f1⟩ := go engine a (i, mid) stepEq source target flat
     obtain ⟨⟨j, mid2⟩, after2, step2, run⟩ := MBody.evalWith_bind_ok run
@@ -1469,7 +1469,7 @@ private theorem workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U3
         have he2 : e.val < termLen en2.t.scope := Nat.lt_of_lt_of_le he (hp2.termLenLe hp)
         obtain ⟨ht2, hpre2, hb2⟩ := terms_instantiate_levels_terms_frame hp2.phys.terms he2 hlevels' hInstSrc
         have hp3 := WorkerVerdictPost.withTerms (rows := rows) hp2.wf hp2.phys ht2 hpre2
-          (instantiate_levels_mapKeep arcGetMutLaw hInstSrc) (terms_instantiate_levels_strs_eq hInstSrc)
+          (instantiate_levels_mapKeep hInstSrc) (terms_instantiate_levels_strs_eq hInstSrc)
           (fun hW => (terms_instantiate_levels_phys_frame hp2.phys.terms hW.tNames he2 hlevels' hInstSrc).2.1)
         obtain ⟨_, cutI⟩ := body_prefix _ _ instantiateRun
         exact ⟨hp2.trans hp3, hb2, allReplies_suffix (cutI ▸ legalAfterLevels)⟩
