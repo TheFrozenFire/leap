@@ -1,3 +1,4 @@
+import Layered.Check.ValidateFrameProof
 import Layered.Check.RecordedStore
 import Layered.Check.CheckBlockBasics
 import Layered.Check.HolderTransport
@@ -138,7 +139,7 @@ theorem validate_all_context {a b : parse.Input}
 formers' and `validate_all` revisits the names `used`. Once the input satisfies the environment
 invariant over some rows, the metadata rows keep it, and every name of `used` has a row that is safe
 when its text is reserved. -/
-theorem block_tail_ok (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Input}
+theorem block_tail_ok {inX input5 out : parse.Input}
     {inds : alloc.vec.Vec inductive.Ind} {recursive reflexive : Bool} {nested : Usize} {res : U32}
     {ils : alloc.vec.Vec U32} {used : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     (hinst : inductive.install_inductive_metadata inX (alloc.vec.Vec.deref inds) recursive reflexive nested res
@@ -170,7 +171,7 @@ theorem block_tail_ok (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Inpu
   have ht5 : input5.t = inX.t := by rw [hinp5]
   have hc5 : input5.package_verdicts = inX.package_verdicts := by rw [hinp5]
   obtain ⟨hok6, hlw6, hinst6, hxN6, hxL6⟩ :=
-    hch6.grow hbv (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR) (by rw [ht5]; exact hinstR)
+    hch6.grow (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR) (by rw [ht5]; exact hinstR)
   rw [ht5] at hxN6 hxL6
   have hE6 : EnvOK out.t out.env out.context
       (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) R) := by
@@ -181,10 +182,10 @@ theorem block_tail_ok (hbv : BuiltinsValidateFrame) {inX input5 out : parse.Inpu
     by rw [hev6, hi5], fun hnt => hnt.congr (by rw [hev6, hn5]) (by rw [hev6, hm5]) (by rw [hev6, hk5])
       (by rw [hev6, hi5]), hok6, hlw6, hinst6, hxN6, hxL6, hE6, fun hdc4 => ?_, fun n hmem => ?_⟩
   · have hdc5 : DepClosed input5 :=
-      DepClosed.grow hdc4 hokR (by rw [ht5]; exact TermArenasExtend.refl _)
+      DepClosed.grow hdc4 (by rw [ht5]; exact TermArenasExtend.refl _)
         (fun n hn => declared_of_rows hE5.table (by rw [hinp5]) hn (foldl_update_isSome _ _ _ (declared_rows hER.table hn)))
         (by rw [hinp5]) (by rw [hinp5]) (by rw [hinp5])
-    obtain ⟨hdcO, hrO, hgO⟩ := validate_all_frame hbv hval hE5.table (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR)
+    obtain ⟨hdcO, hrO, hgO⟩ := validate_all_frame hval hE5.table (by rw [ht5]; exact hokR) (by rw [ht5]; exact hlwR)
       (by rw [ht5]; exact hinstR) hdc5
     have hr5 : input5.recording_deps = inX.recording_deps := by rw [hinp5]
     have ho5 : input5.stream_memo = inX.stream_memo := by rw [hinp5]
