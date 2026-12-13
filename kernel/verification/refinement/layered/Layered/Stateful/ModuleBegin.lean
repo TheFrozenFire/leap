@@ -185,10 +185,10 @@ private theorem repM_replace_view_closure {s : parse.Input} {k : Model.KM} {g : 
       rootQuotEqTether := fun hrt fam eqN hlog hown =>
         hrep.views.rootQuotEqTether hrt fam eqN hlog (by simpa [k', hv, Model.KM.ownerOf] using hown)
       fixedSupportCopyOwner := fun disp actual nm route distinct known fixed => by
-        obtain ⟨view, name, active, copied, owned⟩ :=
+        obtain ⟨view, copiedName, active, copied, owned⟩ :=
           hrep.views.fixedSupportCopyOwner disp actual nm route distinct known fixed
-        cases Option.some.inj (active.symm.trans hv)
-        exact ⟨{ v with closure := cl' }, name, rfl, copied, owned⟩
+        have sameView := Option.some.inj (active.symm.trans hv)
+        exact ⟨{ v with closure := cl' }, copiedName, rfl, copied, sameView ▸ owned⟩
       registryMatch := by
         obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := hrep.views.registryMatch
         refine ⟨a1, a2, a3, a4, ?_, ?_, ?_, a8, ?_⟩
