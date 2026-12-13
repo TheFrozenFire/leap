@@ -201,7 +201,7 @@ theorem add_typed_lowering_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost
   sorry
 
 /-- m3-inductive §1.4, §1.7, §1.8: a generated `check_block` run (`.Generated`) on a legal cursor, from the neutral
-input at the lowered block, accepts with the checked block or refuses with the failed core without the views,
+input before and after the lowering, accepts with the checked block or refuses with the failed core without the views,
 cancellation included. On acceptance the submitted block denotes the checked model block; a refusal carries no
 denotation. Validation (S7) is part of this run. On acceptance the declaration map grows by the installed rows
 when it has room (the `mapLen` conjunct), which the module route uses for its declaration count. -/
@@ -210,7 +210,7 @@ theorem check_block_neutral_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
     {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {s₀ : parse.Input} {block : declaration.InductiveBlock} {ctors0 : alloc.vec.Vec inductive.Ctor}
-    (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k)
+    (hin₀ : BlockInputNeutral s₀ k g rows) (hin : BlockInputNeutral s k g rows) (hinv : Model.Inv k)
     (lowered : LoweredBlock s₀ block inds ctors0 ctors header s) (shape : s = { s₀ with t := s.t })
     (hq : AllReplies (LegalReply pureClosures o) q)
     (hrun : bodyAt (Twin.Body.Kernel.inductive.check_block s inds ctors header .Generated) q = .ok (result, s')) :
@@ -297,7 +297,7 @@ theorem inductive_checked_block_runP {s s' : parse.Input} {k : Model.K} {g : Rep
   · refine ⟨(fun bad => by cases bad), fun e he => ?_⟩
     cases he
     exact ⟨fail, packed, phys⟩
-  have post := check_block_neutral_runP hin₁ hinv lowered shape hq₁ hrun₁
+  have post := check_block_neutral_runP hin hin₁ hinv lowered shape hq₁ hrun₁
   have env : s₁.env = s.env := by rw [shape]
   refine ⟨fun accepted => ?_, fun err refused => ?_⟩
   · obtain ⟨b, sp, rs, raws, rows', den, spelled, unpoisoned, denote, fresh, table, nodup, rowsOf, checks, cone,
