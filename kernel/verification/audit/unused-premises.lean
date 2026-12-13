@@ -9,8 +9,10 @@ beta reduction and removal of dead `let`/`have` bindings and metadata, against t
 binder is reported when its type is a proposition and its variable occurs neither in the rest of the value, nor in the
 later binder types or the conclusion. That covers a named binder, `_x`, a hypothesis kept only by `have _ := h` or
 `let _ := h`, and an anonymous arrow premise introduced as `_`. Binders nested in the conclusion are out of scope, and
-the walk ends where the value stops being a lambda: binders a proof introduces inside an `induction`'s cases are
-not examined. fixtures/unused-premises.py is its control.
+the walk ends where the type stops being a syntactic `∀` or the value stops being a lambda. A theorem whose type is a
+definition (`kernel_consistent : KernelConsistentStmt`) is not walked at all, since aliases are not unfolded, and
+binders a proof introduces inside an `induction`'s cases are not examined: no row for such a theorem says nothing
+about its premises. fixtures/unused-premises.py is its control.
 
 Run as `SCAN_MODULES='Layered ReleaseAudit.Statement' lake env lean ../audit/unused-premises.lean` from the refinement
 root. Output (TSV on stdout), one row per site keyed by declaration and binder position:
