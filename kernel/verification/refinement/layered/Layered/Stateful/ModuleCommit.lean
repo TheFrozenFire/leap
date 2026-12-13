@@ -1675,8 +1675,6 @@ private theorem repPacked_commit_close
     hintBasesUnpacked := by rw [htOut]; exact p.hintBasesUnpacked
     depsTail := fun j _ => hdepFalse j }
 
-/-- Extra post-inner-commit view facts retained by `commit_module_inner_for_encode_sim_strong` so
-`commit_encodes_guarded` can rebuild full `RepM` on the published state without losing fields that
 /-- Auxiliary post-inner-commit invariants preserved by `commit_module_inner_for_encode_sim_strong`
 and consumed by `commit_outer_publication_sim` to rebuild `RepViews` on the closed view. -/
 structure InnerCommitPostExtra (s s' : parse.Input) (k' : Model.KM) (g' : RepGhost) : Prop where
@@ -1803,7 +1801,7 @@ structure RepViewsCloseInput (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
         d'.kind = .Axiom ∧ d'.unsafe_ = true ∧ raw.ty = d'.ty)
     s.views.partial_definitions.val k.masked
   maskedNodup : (s.views.partial_definitions.val.map (·.«name»)).Nodup
-  maskedDeclOK : ∀ d ∈ s.views.partial_definitions.val, MaskedDeclOK s d
+  maskedDeclOK : ∀ d ∈ s.views.partial_definitions.val, MaskedDeclOK s.t s.env rows d
   maskOwners : ∀ m ∈ k.masked, k.ownerOf m.actualName ≠ some M.index
   fixedUnrelocated : Model.FixedNamesUnrelocated k
   writerDisplay : WriterFixedCopyDisplay s k M.index rows

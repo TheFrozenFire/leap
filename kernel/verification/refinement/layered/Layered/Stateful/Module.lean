@@ -2482,7 +2482,7 @@ theorem repViews_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inpu
         U32.Insts.Leap_kernelStorageStableHash init.env.decls = .ok 0#usize from
         MapEmpty.len declsEmpty, viewsIdle.ownerLen]
     simp
-  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro idx
     refine ⟨none, ?_, ?_⟩
     · have hraw : storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
@@ -2651,6 +2651,10 @@ theorem repViews_new (isRoot : Bool) {threads : NonZeroUsize} {init : parse.Inpu
     · rw [hlocal disp] at h1; cases Result.ok_injective h1
     · rw [hminted actual] at h2; cases Result.ok_injective h2
     · rw [hcopyOf actual] at h3; cases Result.ok_injective h3
+
+  · intro disp actual _ route
+    rw [hcopyOf actual] at route
+    cases Result.ok_injective route
 
 /-! ### 5. Entry-point physical invariant of a fresh input -/
 
@@ -10363,7 +10367,12 @@ theorem repM_root_view_transport {s : parse.Input} {k1 k' : Model.KM} {g : RepGh
     maskedDeclOK := hrep.views.maskedDeclOK
     nativesValid := hrep.views.nativesValid
     fixedSupportLocal := hrep.views.fixedSupportLocal
-    fixedSupportCopyOwner := hrep.views.fixedSupportCopyOwner
+    fixedSupportCopyOwner := fun disp actual nm route distinct known fixed => by
+      obtain ⟨v, cn, active, copied, owned⟩ :=
+        hrep.views.fixedSupportCopyOwner disp actual nm route distinct (known.mono hextB) fixed
+      rw [hv1] at active
+      cases Option.some.inj active
+      exact ⟨v', cn, hv', copied.mono hextF, by rw [hkOwn, hvm]; exact owned⟩
   }
   have hmarks : RepMarksM s' k' g ctr := {
     mark := hrep.marks.mark
@@ -20081,7 +20090,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
           intro e he
           simp only [List.any_eq_true, beq_iff_eq, not_exists, not_and]
           intro r0 hr0 heq
-          exact modelFresh (List.mem_map.mpr ⟨r0, List.mem_flatMap.mpr ⟨e.toEntry,
+          exact modelFresh.2.1 (List.mem_map.mpr ⟨r0, List.mem_flatMap.mpr ⟨e.toEntry,
             List.mem_map.mpr ⟨e, he, rfl⟩, hr0⟩, heq⟩)
         rw [hnone, Option.none_or]
         simp [single, owned]
@@ -20093,7 +20102,9 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
           cases hf : k.entries.find? (fun e => e.rows.any (·.name == cn)) with
           | none => rw [hf] at hown0; cases hown0
           | some e0 =>
-            obtain ⟨r0, hr0, hr0Eq⟩ := List.any_eq_true.mp (List.find?_some hf)
+            have listed : e0.rows.any (fun x => x.name == cn) = true :=
+              List.find?_some (p := fun (e : Model.MEntry) => e.rows.any (fun x => x.name == cn)) hf
+            obtain ⟨r0, hr0, hr0Eq⟩ := List.any_eq_true.mp listed
             exact List.mem_map.mpr ⟨r0, List.mem_flatMap.mpr ⟨e0.toEntry,
               List.mem_map.mpr ⟨e0, List.mem_of_find?_eq_some hf, rfl⟩, hr0⟩, by simpa using hr0Eq⟩
         exact (Model.KM.ownerOf_append_of_mem (new := [entry]) rfl hmemOld).trans hown0 }
@@ -23017,7 +23028,9 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
           cases hf : k.entries.find? (fun e => e.rows.any (·.name == cn)) with
           | none => rw [hf] at hown0; cases hown0
           | some e0 =>
-            obtain ⟨r0, hr0, hr0Eq⟩ := List.any_eq_true.mp (List.find?_some hf)
+            have listed : e0.rows.any (fun x => x.name == cn) = true :=
+              List.find?_some (p := fun (e : Model.MEntry) => e.rows.any (fun x => x.name == cn)) hf
+            obtain ⟨r0, hr0, hr0Eq⟩ := List.any_eq_true.mp listed
             exact List.mem_map.mpr ⟨r0, List.mem_flatMap.mpr ⟨e0.toEntry,
               List.mem_map.mpr ⟨e0, List.mem_of_find?_eq_some hf, rfl⟩, hr0⟩, by simpa using hr0Eq⟩
         exact (Model.KM.ownerOf_append_of_mem (new := [entry]) rfl hmemOld).trans hown0
@@ -37710,11 +37723,10 @@ private theorem ViewsSamePages.share_self {v v' : parse.views.ModuleViews}
   have hEq17 := congrArg parse.views.ModuleViews.read_copy_component veq
   have hsh := same.shape
   cases v; cases v'
-  simp only at hsh hbase hEq1 hEq2 hEq3 hEq4 hEq5 hEq6 hEq7 hEq8 hEq9 hEq10 hEq11 hEq12 hEq13
-    hEq14 hEq15 hEq16 hEq17 ⊢
+  dsimp only at hsh hbase hEq1 hEq2 hEq3 hEq4 hEq5 hEq6 hEq7 hEq8 hEq9 hEq10 hEq11 hEq12 hEq13 hEq14 hEq15 hEq16 hEq17 ⊢
   rw [hsh]
   simp only [hEq1, hEq2, hEq3, hEq4, hEq5, hEq6, hEq7, hEq8, hEq9, hEq10, hEq11, hEq12, hEq13,
-    hEq14, hEq15, hEq16, hEq17]
+    hEq14, hEq15, hEq16, hEq17, ← hbase]
 
 private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.ModuleViews}
     {k : Model.KM} {rows : U32 → Option env.Decl}
@@ -37800,8 +37812,10 @@ private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.Mo
       have hdi : v'.direct_imports = v.direct_imports := by rw [same.shape]
       have hib : v'.installed_blocks = v.installed_blocks := by rw [same.shape]
       refine ⟨by rw [hcur]; exact hv.viewMatch.1, by rw [hdi, hib]; exact hv.viewMatch.2.1,
-        fun v0 h => by rw [quiet] at h; cases h,
-        fun h nm hr hd => by rw [hvis]; exact hv.viewMatch.2.2.2 h nm hr (hd.mono hExtBwd)⟩
+        ?_, fun h nm hr hd => by rw [hvis]; exact hv.viewMatch.2.2.2 h nm hr (hd.mono hExtBwd)⟩
+      intro v0 h
+      rw [quiet] at h
+      cases h
     displayRouting := by
       have hco : v'.copy_of = v.copy_of := by rw [same.shape]
       have hloc : v'.«local» = v.«local» := by rw [same.shape]
@@ -38280,7 +38294,13 @@ local macro "freeze_replay_base_share" " using " baseEq:ident " and " pagesEq:id
           simp [core.option.Option.map,
             storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once,
             storage.page_cache.Pages.share, lift, alloc.sync.Arc.clone]
-        refine ⟨_, by rw [hsrcPg, bind_ok], ⟨rfl, rfl, ⟨rfl, rfl, rfl, rfl, hsame⟩⟩⟩))
+        let source : storage.Base _ :=
+          { values := alloc.vec.Vec.new _
+            len := b.len
+            flat := some { val with chunks := ch, tail := alloc.vec.Vec.new _, pages := some pg } }
+        refine ⟨source, ?_, ?_⟩
+        · rw [hsrcPg, bind_ok]
+        · exact ⟨rfl, rfl, ⟨rfl, rfl, rfl, rfl, hsame⟩⟩))
 
 set_option hygiene false in
 local macro "freeze_replay_base_renew" " using " renewEq:ident : tactic =>
@@ -38349,10 +38369,9 @@ local macro "freeze_replay_arena_seal" kind:term " with " freezeSrc:ident " and 
           obtain ⟨shared, _, hsh, run⟩ := body_bind_ok run
           obtain ⟨sharedSrc, hshSrc, hsame⟩ := $shareSrc:ident legal hsh
           cases Result.ok_injective (body_lift_ok run).1
-          rw [freeze_exclusive_source mid.base, bind_ok]
-          change ((storage.Base.seal mid.base) >>= fun b => (storage.Base.share b) >>= _) = _
-          rw [hsealed, bind_tc_ok, hshSrc, bind_tc_ok]
-          exact ⟨some sharedSrc, rfl, hsame⟩
+          refine ⟨some sharedSrc, ?_, hsame⟩
+          rw [freeze_exclusive_source mid.base]
+          simp only [bind_ok, Aeneas.Std.uncurry_apply_pair, hsealed, hshSrc]
         · rw [ite_eq_right hf]
           have h := (body_lift_ok ((body_dite_neg hf).symm.trans run)).1
           cases Result.ok_injective h
@@ -38672,12 +38691,19 @@ private theorem freeze_base_share_pair_decl {o : Option InputId} {b out : storag
     Leap.Host.Twin.Body.Kernel.storage.Base.share.i2235043018.LeapRefinement.Host.Twin.Bodies.L001_7.eq_body and
     Leap.Host.Twin.Body.Kernel.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once.i1326385674.LeapRefinement.Host.Twin.Bodies.L001_7.eq_body
 
+private def FreezeOptionalBaseSamePages {α : Type} (src out : Option (storage.Base α)) : Prop :=
+  match src, out with
+  | none, none => True
+  | some a, some b => BaseSamePages a b
+  | _, _ => False
+
 private theorem freeze_arena_seal_packed {o : Option InputId} {a : verified_arena.Arena scope_backend.PackedNode}
     {q rest : Cursor pureSignature} {out : Option (storage.Base scope_backend.PackedNode) × verified_arena.Arena scope_backend.PackedNode}
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : FreezeCall (Leap.Host.Twin.Body.Kernel.verified_arena.Arena.seal_shared.i54823647.LeapRefinement.Host.Twin.Bodies.L002_6 a) q out rest) :
-    ∃ oSrc, verified_arena.Arena.seal_shared a = .ok (oSrc, out.2) ∧
-      match oSrc, out.1 with | none, none => True | some b, some b' => BaseSamePages b b' | _, _ => False := by
+    ∃ oSrc : Option (storage.Base scope_backend.PackedNode),
+      verified_arena.Arena.seal_shared a = .ok (oSrc, out.2) ∧
+      FreezeOptionalBaseSamePages oSrc out.1 := by
   freeze_replay_arena_seal .packedBase with freeze_arena_freeze_packed and freeze_base_share_packed using
     Leap.Host.Twin.Body.Kernel.verified_arena.Arena.seal_shared.i54823647.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
 
@@ -38687,7 +38713,7 @@ private theorem freeze_arena_seal_pair {o : Option InputId} {a : verified_arena.
     (run : FreezeCall (Leap.Host.Twin.Body.Kernel.verified_arena.Arena.seal_shared.i1299870773.LeapRefinement.Host.Twin.Bodies.L002_6 a) q out rest) :
     ∃ oSrc : Option (storage.Base (Array U32 2#usize)),
       verified_arena.Arena.seal_shared a = .ok (oSrc, out.2) ∧
-      match oSrc, out.1 with | none, none => True | some b, some b' => BaseSamePages b b' | _, _ => False := by
+      FreezeOptionalBaseSamePages oSrc out.1 := by
   freeze_replay_arena_seal .pairBase with freeze_arena_freeze_pair and freeze_base_share_pair using
     Leap.Host.Twin.Body.Kernel.verified_arena.Arena.seal_shared.i1299870773.LeapRefinement.Host.Twin.Bodies.L002_6.eq_body
 
@@ -38846,7 +38872,7 @@ private theorem freeze_storage_seal_shared {o : Option InputId} {sc outSc : scop
     have legal := freeze_cursor_after legal hfl
     obtain ⟨⟨op, ap⟩, _, h1, run⟩ := body_bind_ok run
     obtain ⟨opS, h1S, hp1⟩ := freeze_arena_seal_packed legal h1
-    rw [h1S, bind_ok]; simp only [Aeneas.Std.uncurry_apply_pair]
+    simp only [h1S, bind_ok, Aeneas.Std.uncurry_apply_pair]
     have legal := freeze_cursor_after legal h1
     cases op <;> cases opS
     · cases Result.ok_injective (body_lift_ok run).1; exact ⟨none, rfl, trivial⟩
@@ -38854,7 +38880,7 @@ private theorem freeze_storage_seal_shared {o : Option InputId} {sc outSc : scop
     · cases hp1
     · obtain ⟨⟨oe, ae⟩, _, h2, run⟩ := body_bind_ok run
       obtain ⟨oeS, h2S, hp2⟩ := freeze_arena_seal_pair legal h2
-      rw [h2S, bind_ok]; simp only [Aeneas.Std.uncurry_apply_pair]
+      simp only [h2S, bind_ok, Aeneas.Std.uncurry_apply_pair]
       have legal := freeze_cursor_after legal h2
       cases oe <;> cases oeS
       · cases Result.ok_injective (body_lift_ok run).1; exact ⟨none, rfl, trivial⟩
@@ -38862,7 +38888,7 @@ private theorem freeze_storage_seal_shared {o : Option InputId} {sc outSc : scop
       · cases hp2
       · obtain ⟨⟨ol, al⟩, _, h3, run⟩ := body_bind_ok run
         obtain ⟨olS, h3S, hp3⟩ := freeze_arena_seal_level_args legal h3
-        rw [h3S, bind_ok]; simp only [Aeneas.Std.uncurry_apply_pair]
+        simp only [h3S, bind_ok, Aeneas.Std.uncurry_apply_pair]
         have legal := freeze_cursor_after legal h3
         cases ol <;> cases olS
         · cases Result.ok_injective (body_lift_ok run).1; exact ⟨none, rfl, trivial⟩
@@ -38870,7 +38896,7 @@ private theorem freeze_storage_seal_shared {o : Option InputId} {sc outSc : scop
         · cases hp3
         · obtain ⟨⟨ow, aw⟩, _, h4, run⟩ := body_bind_ok run
           obtain ⟨owS, h4S, hp4⟩ := freeze_arena_seal_wide_masks legal h4
-          rw [h4S, bind_ok]; simp only [Aeneas.Std.uncurry_apply_pair]
+          simp only [h4S, bind_ok, Aeneas.Std.uncurry_apply_pair]
           have legal := freeze_cursor_after legal h4
           cases ow <;> cases owS
           · cases Result.ok_injective (body_lift_ok run).1; exact ⟨none, rfl, trivial⟩
@@ -38878,7 +38904,7 @@ private theorem freeze_storage_seal_shared {o : Option InputId} {sc outSc : scop
           · cases hp4
           · obtain ⟨⟨on, an⟩, _, h5, run⟩ := body_bind_ok run
             obtain ⟨onS, h5S, hp5⟩ := freeze_arena_seal_nats legal h5
-            rw [h5S, bind_ok]; simp only [Aeneas.Std.uncurry_apply_pair]
+            simp only [h5S, bind_ok, Aeneas.Std.uncurry_apply_pair]
             have legal := freeze_cursor_after legal h5
             cases on <;> cases onS
             · cases Result.ok_injective (body_lift_ok run).1; exact ⟨none, rfl, trivial⟩
@@ -38886,7 +38912,7 @@ private theorem freeze_storage_seal_shared {o : Option InputId} {sc outSc : scop
             · cases hp5
             · obtain ⟨⟨os, as'⟩, _, h6, run⟩ := body_bind_ok run
               obtain ⟨osS, h6S, hp6⟩ := freeze_arena_seal_strs legal h6
-              rw [h6S, bind_ok]; simp only [Aeneas.Std.uncurry_apply_pair]
+              simp only [h6S, bind_ok, Aeneas.Std.uncurry_apply_pair]
               have legal := freeze_cursor_after legal h6
               cases os <;> cases osS
               · cases Result.ok_injective (body_lift_ok run).1; exact ⟨none, rfl, trivial⟩
@@ -38894,7 +38920,7 @@ private theorem freeze_storage_seal_shared {o : Option InputId} {sc outSc : scop
               · cases hp6
               · obtain ⟨⟨ob, ab⟩, _, h7, run⟩ := body_bind_ok run
                 obtain ⟨obS, h7S, hp7⟩ := freeze_arena_seal_pair legal h7
-                rw [h7S, bind_ok]; simp only [Aeneas.Std.uncurry_apply_pair]
+                simp only [h7S, bind_ok, Aeneas.Std.uncurry_apply_pair]
                 have htail := (body_lift_ok run).1
                 cases ob <;> cases obS
                 · cases Result.ok_injective htail; exact ⟨none, rfl, trivial⟩
@@ -39078,7 +39104,7 @@ private theorem freeze_env_tables_twin {o : Option InputId} {ev ev' : env.Enviro
       replace run := (body_dite_neg h2).symm.trans run
       obtain ⟨⟨on, an⟩, _, hns, run⟩ := body_bind_ok run
       obtain ⟨onS, hnsS, hpn⟩ := freeze_arena_seal_name legal hns
-      rw [hnsS, bind_ok]; simp only [Aeneas.Std.uncurry_apply_pair]
+      simp only [hnsS, bind_ok, Aeneas.Std.uncurry_apply_pair]
       have legal := freeze_cursor_after legal hns
       cases on <;> cases onS
       · cases Result.ok_injective (body_lift_ok run).1; exact ⟨none, rfl, trivial⟩
@@ -39086,7 +39112,7 @@ private theorem freeze_env_tables_twin {o : Option InputId} {ev ev' : env.Enviro
       · cases hpn
       · obtain ⟨⟨okey, ak⟩, _, hks, run⟩ := body_bind_ok run
         obtain ⟨okeyS, hksS, hpk⟩ := freeze_arena_seal_name_key legal hks
-        rw [hksS, bind_ok]; simp only [Aeneas.Std.uncurry_apply_pair]
+        simp only [hksS, bind_ok, Aeneas.Std.uncurry_apply_pair]
         have htail := (body_lift_ok run).1
         cases okey <;> cases okeyS
         · cases Result.ok_injective htail; exact ⟨none, rfl, trivial⟩
@@ -39115,6 +39141,7 @@ private theorem freeze_views_twin {o : Option InputId} {inp outInp : parse.Input
   cases Result.ok_injective (body_lift_ok run).1
   rw [Leap.Host.Twin.Body.Kernel.parse.views.ModuleViews.share.eq_body] at hsh
   unfold parse.views.ModuleViews.share
+  dsimp only
   obtain ⟨_, hassert, hsh⟩ := body_bind_lift_ok hsh
   rw [hassert, bind_ok]
   obtain ⟨m1, hm1, hsh⟩ := body_bind_lift_ok hsh
@@ -39156,7 +39183,11 @@ private theorem freeze_views_twin {o : Option InputId} {inp outInp : parse.Input
   obtain ⟨mv, hmv, hret⟩ := bind_eq_ok hret
   cases Result.ok_injective hret
   rw [hmv, bind_ok]
-  exact ⟨_, rfl, ⟨rfl, hpnm, hppa, hpcl, hpid, hprp⟩, rfl⟩
+  let source : parse.FrozenViews := { mv with
+    modules := m1, ordinals_by_name := m2, names := nmS, parents := paS, closures := clS
+    base := sealed.base, owners := ow, native_modules := nmo, native_indices := nin
+    artifacts := ar, identities := idS, copies := cp, copy_of := co, repeated := rpS }
+  exact ⟨source, by simp only [bind_ok, source], ⟨rfl, hpnm, hppa, hpcl, hpid, hprp⟩, rfl⟩
 
 private theorem freeze_base_renew_packed {o : Option InputId} {b out : storage.Base scope_backend.PackedNode}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureClosures o) q)
