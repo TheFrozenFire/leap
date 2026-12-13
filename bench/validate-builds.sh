@@ -44,6 +44,10 @@ file_build() {
   case $width in 8|16) ;; *) echo "build failed: unsupported BENCH_WIDTH=$width" > "$d.log"; return 1 ;; esac
   [ "$(nproc)" -ge "$width" ] || { echo "build failed: requested $width cores, VM has $(nproc)" > "$d.log"; return 1; }
   cpus="0-$((width - 1))"
+  # Whether the build read a learned startup list or recorded one ($d.startup-list, bench/startup-lists.py): a
+  # first-use build's startup faults in what a learned one reads at once.
+  local lists=$HOME/.cache/leap/startup-files
+  python3 -B "$(dirname "$0")/startup-lists.py" snapshot "$lists" > "$d.lists-before"
   PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
     BENCH_CPUS=$cpus LEAP_TOOLCHAIN=$s/deps/leap/$name LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
     python3 -B "$(dirname "$0")/window.py" --cpus "$cpus" "$d.window.json" taskset -c "$cpus" /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
@@ -51,6 +55,9 @@ file_build() {
      "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
     "$bin" build "${checkout[$p]}" "$deps" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
+  python3 -B "$(dirname "$0")/startup-lists.py" snapshot "$lists" > "$d.lists-after"
+  python3 -B "$(dirname "$0")/startup-lists.py" use "$d.lists-before" "$d.lists-after" > "$d.startup-list"
+  rm -f "$d.lists-before" "$d.lists-after"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
     python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"], m["peakMemory"], m["peakMemoryMillis"], m["peakMemoryAnon"], m["peakMemoryFile"], m["peakCgroupPrivate"], m["peakCgroupShmem"], m["peakCgroupMapped"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
       "$d/memory.json" "$d.peak"
@@ -84,18 +91,20 @@ files_part() {
     warm_lanes=$(find "$warm/$p-warm/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)
     [ "$warm_lanes" -gt 0 ] || [ ! -s "$warm/$p-warm/status.jsonl" ] || warm_lanes=1
     python3 - "$dest/wall.json" "$dest.window.json" "$warm/$p-warm.window.json" \
-      "$cold_lanes" "$warm_lanes" "$("$(dirname "$0")/cpu-id.sh")" "${BENCH_WIDTH:-8}" "${LEAP_BUILD_LANES:-}" <<'PY'
+      "$cold_lanes" "$warm_lanes" "$("$(dirname "$0")/cpu-id.sh")" "${BENCH_WIDTH:-8}" "${LEAP_BUILD_LANES:-}" \
+      "$(cat "$dest.startup-list")" "$(cat "$warm/$p-warm.startup-list" 2>/dev/null)" <<'PY'
 import json, os, sys
-path, cold, warm, lanes, warm_lanes, cpu, width, forced = sys.argv[1:]
+path, cold, warm, lanes, warm_lanes, cpu, width, forced, startup_list, warm_startup_list = sys.argv[1:]
 width = int(width)
 cold = json.load(open(cold))
 warm = json.load(open(warm)) if os.path.exists(warm) else None
 json.dump({'wall': cold['wallSeconds'], 'warm': warm and warm['wallSeconds'], 'lanes': int(lanes),
            'warmLanes': int(warm_lanes) if warm else None, 'forcedLanes': bool(forced),
+           'startupList': startup_list, 'warmStartupList': warm_startup_list if warm else None,
            'width': width, 'cpus': f'0-{width - 1}', 'cpu': cpu, 'window': cold, 'warmWindow': warm}, open(path, 'w'))
 PY
   fi
-  rm -f "$dest.window.json"
+  rm -f "$dest.window.json" "$dest.startup-list"
   [ "${STOCK_WALL:-}" != 1 ] || python3 -B "$(dirname "$0")/stock-wall.py" "$p" "$out/files/$p.stock-wall.json" > "$out/files/$p.stock-wall.log" 2>&1 || true
 }
 

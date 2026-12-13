@@ -267,8 +267,12 @@ pub struct Sync<C: Core> {
     ctx_of: FxHashMap<usize, (Obj<lean::LocalContext>, Ctx)>,
     /// The Lean local contexts of `ctx_of` by the address of their last `decls` slot.
     by_last_slot: FxHashMap<usize, Vec<usize>>,
-    /// The variables engine contexts give IDs with several declarations, at a generation of `Handles::fvar_alts`.
-    alternatives: FxHashMap<u32, (u64, Vec<(NameKey, u32)>)>,
+    /// The variables engine contexts give IDs with several declarations: `(reset_gen, log_len, mapped)`.
+    alternatives: FxHashMap<u32, (u64, usize, std::rc::Rc<Vec<(NameKey, u32)>>)>,
+    /// Context whose alternative bindings are currently installed in `Handles::fvar_of`: `(ctx, alts_gen, map_gen)`.
+    active_ctx_alts: Option<(u32, u64, u64)>,
+    /// Alternative mapping currently installed in `Handles::fvar_of`: `(mapped_rc, map_gen)`.
+    active_rc_alts: Option<(std::rc::Rc<Vec<(NameKey, u32)>>, u64)>,
     /// Converted context prefixes, shared by their predecessor and immutable declaration ID.
     converted: Vec<Converted>,
     converted_step: FxHashMap<(Option<usize>, u32, crate::name::Name, crate::expr::BI), usize>,
@@ -577,6 +581,8 @@ impl<C: Core> Sync<C> {
             ctx_of: FxHashMap::default(),
             by_last_slot: FxHashMap::default(),
             alternatives: FxHashMap::default(),
+            active_ctx_alts: None,
+            active_rc_alts: None,
             converted: Vec::new(),
             converted_step: FxHashMap::default(),
             converted_ctx: FxHashMap::default(),
@@ -727,6 +733,8 @@ impl<C: Core> Sync<C> {
         crate::shared::clear_map(&mut self.ctx_of);
         crate::shared::clear_map(&mut self.by_last_slot);
         crate::shared::clear_map(&mut self.alternatives);
+        self.active_ctx_alts = None;
+        self.active_rc_alts = None;
         self.callbacks.entries.clear();
     }
 }
@@ -1195,31 +1203,91 @@ fn name_alternatives<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) {
     if rt.host.hs.fvar_alts().is_empty() {
         return;
     }
-    let generation = rt.host.hs.alts_generation();
-    if rt.host.sync.alternatives.get(&c.0).is_none_or(|(g, _)| *g != generation) {
-        // The IDs to look at are those with several declarations, or those of `c`'s variables, whichever are fewer.
-        let m = &rt.host.elab_ref().m;
-        let alts = rt.host.hs.fvar_alts();
-        let mapped: Vec<(NameKey, u32)> = if alts.len() <= m.ctx_len(c) as usize {
-            alts.iter().filter_map(|(k, xs)| xs.iter().find(|&&x| m.ctx_contains(c, x)).map(|&x| (k.clone(), x))).collect()
-        } else {
-            let have = m.ctx_fvars(c);
-            let here: FxHashSet<u32> = have.iter().copied().collect();
-            let mut ids = NameSet::default();
-            have.iter().filter_map(|x| {
-                let id = rt.host.hs.fvar_name.get(x)?;
-                let y = *alts.get(id)?.iter().find(|y| here.contains(y))?;
-                ids.insert(id.clone()).then(|| (id.clone(), y))
-            }).collect()
-        };
-        rt.host.sync.alternatives.insert(c.0, (generation, mapped));
+    let alts_gen = rt.host.hs.alts_generation();
+    let map_gen = rt.host.hs.fvar_map_gen();
+    if rt.host.sync.active_ctx_alts == Some((c.0, alts_gen, map_gen)) {
+        return;
     }
+    let reset_gen = rt.host.hs.alts_reset_gen();
+    let log_len = rt.host.hs.fvar_alts_log().len();
+    let mapped_rc: std::rc::Rc<Vec<(NameKey, u32)>> = match rt.host.sync.alternatives.get(&c.0) {
+        Some((rg, seen, rc)) if *rg == reset_gen && *seen == log_len => rc.clone(),
+        Some((rg, seen, rc)) if *rg == reset_gen && log_len.saturating_sub(*seen) <= rt.host.hs.fvar_alts().len() => {
+            let seen = *seen;
+            let mut rc = rc.clone();
+            let m = &rt.host.elab_ref().m;
+            let log = rt.host.hs.fvar_alts_log();
+            for (id, x) in &log[seen..log_len] {
+                if m.ctx_contains(c, *x) && !rc.iter().any(|(k, _)| k == id) {
+                    std::rc::Rc::make_mut(&mut rc).push((id.clone(), *x));
+                }
+            }
+            rt.host.sync.alternatives.insert(c.0, (reset_gen, log_len, rc.clone()));
+            rc
+        }
+        _ => {
+            let m = &rt.host.elab_ref().m;
+            let inherited = m.ctx_tail(c).and_then(|(prev, tip_x)| {
+                let (rg, seen, prev_rc) = rt.host.sync.alternatives.get(&prev.0)?;
+                if *rg != reset_gen || *seen != log_len {
+                    return None;
+                }
+                let mut rc = prev_rc.clone();
+                if let Some(id) = rt.host.hs.fvar_name.get(&tip_x)
+                    && let Some(xs) = rt.host.hs.fvar_alts().get(id)
+                {
+                    if let Some((_, existing_x)) = rc.iter().find(|(k, _)| k == id) {
+                        // Keep whichever of existing_x / tip_x appears first in `xs` (oldest first).
+                        let pos_ex = xs.iter().position(|&y| y == *existing_x);
+                        let pos_tip = xs.iter().position(|&y| y == tip_x);
+                        if let (Some(pe), Some(pt)) = (pos_ex, pos_tip) && pt < pe {
+                            let vec = std::rc::Rc::make_mut(&mut rc);
+                            if let Some(entry) = vec.iter_mut().find(|(k, _)| k == id) {
+                                entry.1 = tip_x;
+                            }
+                        }
+                    } else {
+                        std::rc::Rc::make_mut(&mut rc).push((id.clone(), tip_x));
+                    }
+                }
+                Some(rc)
+            });
+            let rc = match inherited {
+                Some(rc) => rc,
+                None => {
+                    let alts = rt.host.hs.fvar_alts();
+                    let mapped: Vec<(NameKey, u32)> = if alts.len() <= m.ctx_len(c) as usize {
+                        alts.iter().filter_map(|(k, xs)| xs.iter().find(|&&x| m.ctx_contains(c, x)).map(|&x| (k.clone(), x))).collect()
+                    } else {
+                        let have = m.ctx_fvars(c);
+                        let here: FxHashSet<u32> = have.iter().copied().collect();
+                        let mut ids = NameSet::default();
+                        have.iter().filter_map(|x| {
+                            let id = rt.host.hs.fvar_name.get(x)?;
+                            let y = *alts.get(id)?.iter().find(|y| here.contains(y))?;
+                            ids.insert(id.clone()).then(|| (id.clone(), y))
+                        }).collect()
+                    };
+                    std::rc::Rc::new(mapped)
+                }
+            };
+            rt.host.sync.alternatives.insert(c.0, (reset_gen, log_len, rc.clone()));
+            rc
+        }
+    };
     let MetaHost { sync, hs, .. } = &mut rt.host;
-    for (id, x) in &sync.alternatives[&c.0].1 {
+    if sync.active_rc_alts.as_ref().is_some_and(|(rc, mg)| *mg == hs.fvar_map_gen() && std::rc::Rc::ptr_eq(rc, &mapped_rc)) {
+        sync.active_ctx_alts = Some((c.0, alts_gen, hs.fvar_map_gen()));
+        return;
+    }
+    for (id, x) in mapped_rc.iter() {
         if hs.fvar_of.get(id) != Some(x) {
             hs.map_fvar(id.clone(), *x);
         }
     }
+    let final_map_gen = hs.fvar_map_gen();
+    sync.active_rc_alts = Some((mapped_rc, final_map_gen));
+    sync.active_ctx_alts = Some((c.0, alts_gen, final_map_gen));
 }
 
 /// The local declarations of `decls` slots, in order.

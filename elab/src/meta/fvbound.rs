@@ -36,8 +36,14 @@ impl FvBound {
 
 impl Meta {
     /// `abstract_fvars`, leaving alone the subterms whose free variables are all older than `xs`.
-    #[inline(never)]
+    #[inline]
     pub(crate) fn abstract_fvars_newer(&mut self, e: Expr, xs: &[u32]) -> Expr {
+        self.abstract_fvars_newer_at(e, 0, xs)
+    }
+
+    /// `abstract_fvars_at`, leaving alone the subterms whose free variables are all older than `xs`.
+    #[inline(never)]
+    pub(crate) fn abstract_fvars_newer_at(&mut self, e: Expr, off: u32, xs: &[u32]) -> Expr {
         if xs.is_empty() || !self.st.ex.has_fvar(e) {
             return e;
         }
@@ -49,7 +55,7 @@ impl Meta {
             return e;
         }
         let mut cache = self.st.pool.take();
-        let r = self.absn_go(e, 0, xs, lower_bound, &mut cache).0;
+        let r = self.absn_go(e, off, xs, lower_bound, &mut cache).0;
         self.st.pool.give(cache);
         r
     }
@@ -69,7 +75,8 @@ impl Meta {
                 None => (e, e.0),
             };
         }
-        if let Some(b) = self.fvbound.get(e) {
+        let cached = self.fvbound.get(e);
+        if let Some(b) = cached {
             if b < lower_bound {
                 return (e, b);
             }
@@ -117,7 +124,9 @@ impl Meta {
             }
             _ => (e, 0),
         };
-        self.fvbound.put(e, b);
+        if cached.is_none_or(|old| b < old) {
+            self.fvbound.put(e, b);
+        }
         if b >= lower_bound {
             cache.put(e, off, r);
         }
