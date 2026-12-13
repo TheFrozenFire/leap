@@ -2,6 +2,7 @@ import Layered.Stateful.Module
 import Layered.Stateful.ModuleFlush
 import Layered.Stateful.ModuleEncode
 import Layered.Stateful.ModuleBegin
+import LeapRefinement.Transfer.Twin.ArtifactEncode
 
 /-!
 # Module inner commit and publication encoding (`commit_module_inner_for_encode_sim`, `commit_encodes`)
@@ -4746,7 +4747,7 @@ theorem commit_module_inner_for_encode_sim
   obtain ⟨g', a1, a2, a3, a4, a5, a6, a7, a8, a9, _, a11, a12, a13⟩ := hOk hr
   exact ⟨g', a1, a2, a3, a4, a5, a6, a7, a8, a9, a11, a12, a13⟩
 
-/-! ### 8. Target 3 (`commit_encodes_guarded`): BLAKE3 hash, `InstalledRows`, outer publish & full simulation -/
+/-! ### 8. Target 3 (`commit_encodes`): BLAKE3 hash, `InstalledRows`, outer publish & full simulation -/
 
 /-! #### 8A. `blake3M6_section_hash`, `InstalledRows.from_owned` Twin transfer, and `InstalledArtifactMatches` -/
 
@@ -7518,7 +7519,7 @@ theorem commit_outer_publication_sim
     ⟨⟨rfl, by rw [hkFinalDef]; exact hrep1.notFailed.2⟩,
       hpackedOut, hps5, hlive5, hviewsOut, hmarksOut, hcachesOut, hjobsOut, hidOut, hprefOut⟩⟩
 
-/-! #### 8C. Target 3 (`commit_encodes_guarded`) -/
+/-! #### 8C. Target 3 (`commit_encodes`) -/
 
 private theorem rollback_empty_blocks_failed_src
     {o : Option InputId} {used rest : Cursor pureSignature}
@@ -7692,30 +7693,36 @@ private theorem commit_checkpoint_failed_twin {s0 sMid : parse.Input}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hfin)
       exact ⟨⟨eFl, rfl⟩, rfl⟩
 
-private abbrev ArtifactEncodeTwinSrcStmt : Prop :=
-  ∀ {o : Option InputId} {used rest : Cursor pureSignature}
-    {s : parse.Input} {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
-    {rawMod : parse.artifact.Module} {rawProv : parse.artifact.manifest.Provenance}
-    {imports : parse.artifact.ResolvedImports} {blocks : Slice (alloc.vec.Vec U32)}
-    {hasher : parse.artifact.io.Blake3}
-    {r : core.result.Result (parse.artifact.Section × parse.artifact.arena.Rows ×
-        alloc.vec.Vec (Array Std.U8 32#usize × U32)) (error_ast.Error error.Diagnostic)},
-    RepMPrePublish s k M g ctr →
-    AllReplies (LegalReply pureSessionProgram.closures o) (used ++ rest) →
-    BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.encode.i3339980759.LeapRefinement.Host.Twin.Bodies.L046_0
-      s rawMod rawProv imports blocks hasher) used rest r →
-    parse.artifact.encode parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
-      s rawMod rawProv imports blocks hasher = .ok r
+private theorem encodeReads_of_prepublish {s : parse.Input} {k : Model.KM}
+    {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    (rep : RepMPrePublish s k M g ctr) : Leap.Host.Transfer.EncodeReads s := by
+  let terms := rep.packed.terms.phys.store.terms.store
+  exact {
+    packed := terms.packed.base
+    extra := terms.extra.base
+    levelArgs := terms.level_args.base
+    wideMasks := terms.wide_masks.base
+    nats := terms.nats.base
+    strs := terms.strs.base
+    levels := rep.packed.terms.phys.levels.mem.base
+    decls := fun fm found => (rep.packed.declsFlat.flatOK fm found).1
+    names := rep.packed.keys.keys.tables.1.base
+    nameMap := fun fm found => (rep.packed.nameMapFlat.flatOK fm found).1
+    nameKeys := rep.packed.keys.keys.tables.2.1.base
+    closures := rep.views.viewsBases.2
+    identities := rep.views.identitiesFlatOK
+    nativeIndicesNone := rep.views.nativeIndicesFlatNone
+    copyOfNone := rep.views.copyMapsUnpacked.2 }
 
 set_option maxHeartbeats 400000 in
-/-- Simulation of `commit_module_artifact` over `BodyRun` and `SimpleReplies`, pending only the
-`parse.artifact.encode` Twin-to-source transfer (`hEncodeTwin`) and `RepViews.fixedSupportCopyOwner`
-(`hNoFixedCopy`, approved by both reviewers for the follow-up `RepViews` head). -/
-theorem commit_encodes_guarded
-    (hEncodeTwin : ArtifactEncodeTwinSrcStmt)
-    {o : Option InputId}
-    {used rest : Cursor pureSignature}
-    {rs rs' : ReplyState}
+/-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2): simulates the generated
+`commit_module_artifact` body over `BodyRun` and `SimpleReplies` (`ensure_publishes`, owns-check,
+inner `commit_artifact_checkpoint`, `artifact_commit_imports`, `artifact_encode_sim`, and outer
+`publication` commit/rollback with BLAKE3 `blake3M6`). -/
+theorem commit_encodes
+    {o : Option Leap.EndStatement.InputId}
+    {used rest : Leap.Host.Cursor Leap.Statement.pureSignature}
+    {rs rs' : Leap.Statement.ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {mcp : parse.artifact.ModuleCheckpoint}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
@@ -7723,7 +7730,7 @@ theorem commit_encodes_guarded
     {r : core.result.Result parse.artifact.Section (error_ast.Error error.Diagnostic)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
-    (hq : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (hq : Leap.Statement.SimpleReplies Leap.Statement.pureSessionProgram.closures o rs used rs')
     (hmod : DenotesModuleArg s rawMod M)
     (hkind : s.transaction = some mcp.module.owner →
       ∃ mIn mOut ms smIn smOut srest,
@@ -7733,9 +7740,6 @@ theorem commit_encodes_guarded
     (hboot : rawProv ≠ .StockBootstrap →
       ∀ h ∈ s.views.installed_blocks.val.flatMap (·.val),
         ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
-    (hNoFixedCopy : ∀ disp actual nm,
-      lookupModU32 s.views.copy_of actual = .ok (some disp) →
-      actual ≠ disp → DenotesName s disp nm → nm ∈ fixedSupportNames → False)
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
       s mcp rawMod rawProv) used rest (r, s')) :
     ∃ k' g',
@@ -7950,14 +7954,8 @@ theorem commit_encodes_guarded
               have hencSrc : parse.artifact.encode
                   parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
                   s1 rawMod rawProv imports (alloc.vec.Vec.deref s.views.installed_blocks) () = .ok rEnc :=
-                hEncodeTwin hrep1 (used := uEnc) (rest := []) (by rw [List.append_nil]; exact SimpleReplies.allLegal hqEnc)
-                  (by
-                    show (Twin.Body.Kernel.parse.artifact.encode.i3339980759.LeapRefinement.Host.Twin.Bodies.L046_0
-                      s1 rawMod rawProv imports (alloc.vec.Vec.deref s.views.installed_blocks) ()).eval
-                      (Twin.Body.Kernel.parse.artifact.encode.i3339980759.LeapRefinement.Host.Twin.Bodies.L046_0
-                      s1 rawMod rawProv imports (alloc.vec.Vec.deref s.views.installed_blocks) ()).entry (uEnc ++ []) =
-                      .ok (rEnc, [])
-                    rw [List.append_nil]; exact BodyRun.truncate hencRun)
+                Leap.Host.Transfer.parse.artifact.encode_src (encodeReads_of_prepublish hrep1)
+                  (SimpleReplies.allLegal hqEnc) (BodyRun.truncate hencRun)
               cases rEnc with
               | Err errEnc =>
                 obtain ⟨⟨rRb, sFinal⟩, hrbRun, hfin⟩ := BodyRun.bind_lift hrun
@@ -8013,7 +8011,7 @@ theorem commit_encodes_guarded
                   rw [hblkSameRow blk hblk' h hh] at hd
                   exact hboot hne h (List.mem_flatMap.mpr ⟨blk, hblk', hh⟩) d hd
                 obtain ⟨σ, hsec1, henc1, hhash1, hnoCopy1, hdeclsDen, haddrsLen,
-                    hdeclBnd, hnameBnd, hlvlBnd, hlvlLen, hlvlClosed, _⟩ :=
+                    hdeclBnd, hnameBnd, hlvlBnd, hlvlLen, hlvlClosed, noFixedRelocation⟩ :=
                   artifact_encode_sim_strong (blake3 := blake3M6) (blocks := alloc.vec.Vec.deref s.views.installed_blocks)
                     hrep1 hpreInv hquot1
                     hmod.indexEq hmod.nameEq hmod.toolchainEq
@@ -8067,8 +8065,29 @@ theorem commit_encodes_guarded
                 have hNoFixedCopy1 : ∀ disp actual nm,
                     lookupModU32 s1.views.copy_of actual = .ok (some disp) →
                     actual ≠ disp → DenotesName s1 disp nm → nm ∈ fixedSupportNames → False :=
-                  fun disp actual nm hco hne hdn hmem =>
-                    hNoFixedCopy disp actual nm (hextra1.copyOfAgree actual ▸ hco) hne (hdn.mono hextra1.arenasBack) hmem
+                  by
+                    intro disp actual nm hco distinctive named fixed
+                    have earlier : lookupModU32 s.views.copy_of actual = .ok (some disp) :=
+                      hextra1.copyOfAgree actual ▸ hco
+                    obtain ⟨ownerView, copiedName, active, copied, owns⟩ :=
+                      hrep.views.fixedSupportCopyOwner disp actual nm earlier distinctive
+                        (named.mono hextra1.arenasBack) fixed
+                    have sameView := Option.some.inj (active.symm.trans hkv)
+                    have owner : k.flushed.ownerOf copiedName = some M.index := by
+                      rw [Model.KM.ownerOf_flushed]
+                      simpa only [sameView, hvMod] using owns
+                    unfold Model.KM.ownerOf at owner
+                    obtain ⟨entry, found, owned⟩ := Option.bind_eq_some_iff.mp owner
+                    have member : entry ∈ k1.entries.filter (·.owner == some M.index) :=
+                      List.mem_filter.mpr ⟨List.mem_of_find?_eq_some found, by simp [owned]⟩
+                    have hasRow : entry.rows.any (fun row => row.name == copiedName) = true := List.find?_some
+                      (p := fun (e : Model.MEntry) => e.rows.any (fun row => row.name == copiedName)) found
+                    obtain ⟨row, inEntry, sameName⟩ := List.any_eq_true.mp hasRow
+                    have inPayload := List.mem_flatMap.mpr ⟨entry, member, (entry.wireRows_mem_iff row).mpr inEntry⟩
+                    obtain ⟨key, keyMem, denotes⟩ := Model.forall₂_mem_right hdeclsDen inPayload
+                    have rowName : row.name = copiedName := by simpa using sameName
+                    have sameKey := DenotesName.inj hrep1.packed.keys.keys (rowName ▸ denotes) (copied.mono hExt1)
+                    exact distinctive (noFixedRelocation actual disp nm (sameKey ▸ keyMem) hco named fixed)
                 obtain ⟨hr4Ok, hExtOut, hrepFinal⟩ :=
                   commit_outer_publication_sim hrep1 hextra1 hinvFl.artifactsClosed
                     (fun e he => by
