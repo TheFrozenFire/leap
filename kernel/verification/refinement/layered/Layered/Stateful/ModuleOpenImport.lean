@@ -10,7 +10,7 @@ namespace Layered.Stateful
 open Aeneas Aeneas.Std Result Kernel
 open Leap.EndStatement Leap.SessionTheory Leap.Refinement.Terms Leap.Refinement.Fixpoint
 open Layered.Sim Layered.Check Layered.Session
-open Leap.Host (Cursor)
+open Leap.Host
 open Leap.Host.PureRun
 open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram FreshDraw)
 
@@ -274,9 +274,9 @@ private theorem import_close_masked_find {k kReplay : Model.KM}
       r = m.original := by
   intro m mem
   rw [masked] at mem
-  obtain ⟨p, _, found, name⟩ := Model.maskOf_mem mem
+  obtain ⟨p, _, found, actualName⟩ := Model.maskOf_mem mem
   refine ⟨m.original, ?_, rfl⟩
-  rw [name, Model.KM.toK, entries, List.map_append]
+  rw [actualName, Model.KM.toK, entries, List.map_append]
   exact Model.findRow_append_of_some found
 
 private theorem import_clear_mark_deps_twice (marks : List SavedMark) :
@@ -415,7 +415,7 @@ private theorem import_replay_close_fields
     (congrArg alloc.vec.Vec.val work).trans (import_open_jobs_empty inv rep)
   obtain ⟨baseInv, _, inactive, _, native, unpublished, _, openedModel⟩ := inv
   let view : Model.View := ⟨M.index, Model.closureOf k₀ M, false⟩
-  have active : k.view = some view := by rw [openedModel]; rfl
+  have active : k.view = some view := by rw [openedModel]
   have nativeHere : (k.nativeNameOf view.module).isSome := by
     change (k.nativeNameOf M.index).isSome
     rw [openedModel]
@@ -430,7 +430,7 @@ private theorem import_replay_close_fields
     rw [noneOwned] at lengthColumns
     apply alloc.vec.Vec.ext
     apply List.length_eq_zero_iff.mp
-    simpa only [List.length_map] using congrArg List.length lengthColumns
+    simpa only [List.length_map, List.length_nil] using congrArg List.length lengthColumns
   exact ⟨emptyWork, (congrArg (fun fields => fields.2.2.2) viewFields).trans noBlocks,
     ord, (congrArg (fun fields => fields.2.1) viewFields).trans current⟩
 
@@ -1118,7 +1118,8 @@ private theorem import_replay_no_fixed_copy {opened after : parse.Input}
   have current : k.view = some ⟨M.index, Model.closureOf k₀ M, false⟩ := by
     rw [openInv.2.2.2.2.2.2.2]
   have viewEq := Option.some.inj (active.symm.trans current)
-  exact openInv.owner_ne copiedName (viewEq ▸ owned)
+  rw [viewEq] at owned
+  exact openInv.owner_ne copiedName owned
 
 private theorem import_replay_root_eq_candidates {before replayed : parse.Input}
     {k : Model.KM} {oldRows newRows : U32 → Option env.Decl} {installed : List U32}
@@ -1355,11 +1356,125 @@ private theorem import_replay_fixed_routes_and_eq
   apply import_replay_root_eq_candidates rep.views rep.packed.envRows root growth origins
   · intro disp key named candidate
     apply keep disp key `Eq named eqFixed
-    simpa only [QuotientCandidate, BootstrapBucketMember, prefixCopies] using candidate
+    change
+      (key = disp ∧ ∀ cs, lookupCopiesMap call.afterTerms.views.copies disp ≠ .ok (some cs)) ∨
+        ∃ cs, lookupCopiesMap call.afterTerms.views.copies disp = .ok (some cs) ∧ key ∈ cs.val
+    rw [prefixCopies]
+    exact candidate
   · intro key member named
     exact fresh key member `Eq named eqFixed
   · intro disp key named route
     exact oldRoute disp key `Eq named eqFixed route
+
+private theorem import_close_accepted
+    {opened replayed closed : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    {k₀ k : Model.KM} {g₀ g : RepGhost} {ctr : Nat}
+    {M : Model.ModuleArg} {σ : Model.ASection} {ν : Nat → Model.Name} {installed : List Model.MEntry}
+    {mcp : parse.artifact.ModuleCheckpoint} {smIn smOut : SavedMark}
+    {after : U32 → Option env.Decl} {o : Option InputId}
+    {used rest : Cursor pureSignature} {rs rs' : ReplyState}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses)
+    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
+    (valid : Model.ValidMask k₀.flushed (Model.closureOf' k₀ (M.imports.map Prod.fst)) M.partialAxioms)
+    (shape : g.marks = smIn :: smOut :: g₀.marks.map EnterViewProof.clearMarkDeps)
+    (innerToken : smIn.cp = mcp.module)
+    (realized : Model.Realized k M σ ν installed)
+    (packed : RepPacked replayed after) (partialShape : PartialShape replayed.env)
+    (live : EnvOK replayed.t replayed.env synthetic.Context.LIVE after)
+    (caches : RepCaches replayed { g with rows := after })
+    (identity : DeclIdentityOK replayed ({ k with entries := k.entries ++ installed } : Model.KM).toK.entries after)
+    (marks : RepMarksM replayed k { g with rows := after } ctr)
+    (views : RepViewsCloseInput replayed { k with entries := k.entries ++ installed } M after)
+    (healthy : replayed.transaction_failed = false) (localFlat : replayed.views.«local».flat = none)
+    (replies : SimpleReplies pureSessionProgram.closures o rs used rs')
+    (run : BodyRun (Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint replayed mcp.module)
+      used rest (.Ok (), closed)) :
+    let kClose : Model.KM := { k₀.flushed with
+      entries := k₀.flushed.entries ++ installed
+      marks := importMark k₀ .modOuter :: k₀.marks }
+    let gClose : RepGhost :=
+      ⟨unmaskedRows replayed.views.partial_definitions.val after,
+        (smOut :: g₀.marks).map EnterViewProof.clearMarkDeps⟩
+    RepMPrePublish closed kClose M gClose ctr ∧
+    InnerCommitPostExtra replayed closed kClose gClose ∧
+    ArenasExtend replayed closed ∧
+    (∀ key, lookupCopiesMap closed.views.copies key = lookupCopiesMap replayed.views.copies key) ∧
+    (∀ key, (gClose.rows key).isSome ↔ (after key).isSome) := by
+  let kReplay : Model.KM := { k with entries := k.entries ++ installed }
+  let gReplay : RepGhost := { g with rows := after }
+  let inMark := importMark k₀ .modInner
+  let outMark := importMark k₀ .modOuter
+  let view : Model.View := ⟨M.index, Model.closureOf k₀ M, false⟩
+  have openedModel := inv.2.2.2.2.2.2.2
+  have openedEntries : k.entries = k₀.flushed.entries := congrArg (·.entries) openedModel
+  have entryEq : kReplay.entries = k₀.flushed.entries ++ installed := by
+    change k.entries ++ installed = _
+    rw [openedEntries]
+  have stack : k.marks = inMark :: outMark :: k₀.marks := congrArg (·.marks) openedModel
+  have native : kReplay.nativeNameOf M.index = some M.name := by
+    change k.nativeNameOf M.index = _
+    rw [openedModel]
+    exact inv.2.2.2.2.1
+  have absent : kReplay.artifactOf M.index = none := by
+    change k.artifactOf M.index = _
+    rw [openedModel]
+    exact inv.2.2.2.2.2.1
+  have modelHealthy : kReplay.failed = false := rep.notFailed.2
+  have active : kReplay.view = some view ∧ view.module = M.index ∧ view.root = false ∧
+      (∀ owner, owner ∈ view.closure ↔ owner ∈ Model.closureOf kReplay M) := by
+    refine ⟨congrArg (·.view) openedModel, rfl, rfl, ?_⟩
+    intro owner
+    unfold view Model.closureOf Model.closureOf'
+    change _ ↔ owner ∈ M.index :: Model.closureReach k.artifacts (M.imports.map Prod.fst)
+    rw [openedModel]
+    rfl
+  have inactiveTail : ∀ m ∈ outMark :: k₀.marks, m.view = none := by
+    intro mark mem
+    rcases List.mem_cons.mp mem with rfl | prior
+    · exact inv.2.2.1
+    · exact (import_saved_marks_inactive inv.1 inv.2.2.1 mark prior).1
+  have savedInactive : smIn.cp.views.current = none := by
+    have saved := (rep.marks.markViews 0 smIn inMark (by rw [shape]; rfl) (by rw [stack]; rfl)).1
+    have noView : inMark.view = none := inv.2.2.1
+    rw [noView] at saved
+    cases current : smIn.cp.views.current
+    · rfl
+    · rw [current] at saved
+      cases saved
+  have masked : kReplay.masked = Model.maskOf k₀.flushed M.partialAxioms :=
+    congrArg (·.masked) openedModel
+  have maskedFind := import_close_masked_find (M := M) entryEq masked
+  have maskedFlags := import_close_masked_flags inv (show kReplay.masked = k.masked from rfl) valid
+  have distinct := import_close_all_rows_nodup inv.1 openedEntries
+    (show kReplay.entries = k.entries ++ installed from rfl) realized
+  have deferred : deferredIndices kReplay.toK.entries = [] := by
+    apply deferredIndices_eq_nil_iff.mpr
+    intro e mem
+    obtain ⟨entry, present, rfl⟩ := List.mem_map.mp mem
+    exact (import_close_owned_checked inv.2.2.2.1 entryEq realized).2 entry present
+  obtain ⟨empty, blocks, ord, current⟩ := import_replay_close_fields inv rep call
+  obtain ⟨closedRep, extra, growth, _, copies, domain⟩ :=
+    commit_import_inner_physical (g := gReplay) packed partialShape live caches identity
+      (import_replay_marks_append marks) views healthy modelHealthy empty caches.entry.2 deferred
+      blocks localFlat absent maskedFind maskedFlags distinct native active stack shape inactiveTail savedInactive
+      current replies (innerToken.symm ▸ run)
+  have closedModel : { kReplay with view := none, masked := [], marks := outMark :: k₀.marks } =
+      { k₀.flushed with entries := k₀.flushed.entries ++ installed, marks := outMark :: k₀.marks } := by
+    have noView : k₀.view = none := inv.2.2.1
+    have noMask : k₀.masked = [] := by
+      have viewOK := inv.1.viewOK
+      rwa [noView] at viewOK
+    dsimp only [kReplay]
+    rw [openedModel]
+    simp only [Model.KM.flushed, noView, noMask]
+  have closedMarks :
+      (smOut :: g₀.marks.map EnterViewProof.clearMarkDeps).map EnterViewProof.clearMarkDeps =
+        (smOut :: g₀.marks).map EnterViewProof.clearMarkDeps := by
+    simp only [List.map_cons, import_clear_mark_deps_twice]
+  rw [closedModel, closedMarks] at closedRep extra
+  exact ⟨closedRep, extra, growth, copies, domain⟩
 
 private theorem import_pack_matches
     {before output : parse.Input} {arg : parse.artifact.Module} {M : Model.ModuleArg}
@@ -1392,7 +1507,7 @@ private theorem import_pack_matches
     import_close_artifact_tables prior rep.packed growth ordered declKeys names levels
   obtain ⟨levelBounds, levelClosed⟩ := import_artifact_level_evidence (s := run.closed) closedLevels
   have packed := installedRows_from_owned_twin_src rep.views.copyMapsUnpacked.2 run.pack
-  have checked := installedRows_from_owned_matches (direct := run.imports.direct) (rawHash := hash)
+  have checked := installedRows_from_owned_matches (rawProv := tag) (direct := run.imports.direct) (rawHash := hash)
     rep moduleArg.nameEq moduleArg.toolchainEq run.ownName direct packed
     (by rwa [moduleEntries]) declBounds nameBounds levelBounds levelClosed
   simpa only [moduleEntries] using checked
@@ -1432,12 +1547,13 @@ private theorem import_publish_closed
     let published : Model.Installed :=
       ⟨M.name, digestOfArray hash, M.toolchain, provenanceOfRaw tag, M.imports.map Prod.fst,
         Model.rowNamesOf installed⟩
-    let finalModel : Model.KM := { kClosed with marks := tail,
+    let finalModel : Model.KM := { kClosed with
+      marks := tail
       artifacts := (M.index, kClosed.entries.length, published) :: kClosed.artifacts }
     ArenasExtend run.closed output ∧
       RepM output finalModel ⟨gClosed.rows, savedTail.map EnterViewProof.clearMarkDeps⟩ ctr := by
-  let packed : parse.artifact.Installed := { «name» := run.ownedName, hash, toolchain := arg.toolchain,
-    provenance := tag, direct := run.imports.direct, rows := run.packed }
+  let packed : parse.artifact.Installed :=
+    ⟨run.ownedName, hash, arg.toolchain, tag, run.imports.direct, run.packed⟩
   have inserted : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
       PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord run.closed.views.artifacts arg.index
