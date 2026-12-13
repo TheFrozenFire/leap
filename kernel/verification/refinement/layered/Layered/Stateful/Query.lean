@@ -582,12 +582,11 @@ unchanged on both `Ok` and `Err`, and on `.Ok ()` ensuring any string literal in
 theorem check_string_literals_rep_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     {ctr : Nat} {e : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hrep : Rep s k g ctr) (he : e.val < termLen s.t.scope)
+    (hrep : Rep s k g ctr)
     (hcall : parse.Input.check_string_literals s e = .ok (r, s')) :
     Rep s' k g ctr ∧ s'.t = s.t ∧ s'.env = s.env ∧
     (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
       s'.string_package = true) := by
-  clear he
   have ⟨_, _, phys, _, _, caches, _⟩ := hrep
   unfold parse.Input.check_string_literals at hcall
   by_cases hs : s.string_package = true
@@ -902,7 +901,7 @@ private theorem query_open_outer_frame {rows : U32 → Option env.Decl} (n : Usi
   intro loop ih iter ck locals bodies out h hp hes hl hb
   peel h as ⟨step, hStep⟩
   obtain ⟨head, next⟩ := step
-  rcases enumerate_next_cases' hStep with ⟨hend, rfl⟩ | ⟨hi, rfl, hslice, hindex, hcount⟩
+  rcases Layered.Nbe.Physical.enumerate_next_cases hStep with ⟨hend, rfl⟩ | ⟨hi, rfl, hslice, hindex, hcount⟩
   · cases Result.ok_injective h
     refine ⟨hp, TermsPrefix.refl _, ?_⟩
     intro vars es heq
@@ -1037,7 +1036,7 @@ term `tm` of `root` belongs to the query's parameter list `ps`. Route: `Check.ch
 `StoreOK`/`LevelArenaWF` premises come from `htp`. -/
 theorem query_check_levels_sound {s : parse.Input} {ck : check.Checker} {root : U32}
     {ps : List Model.Name} {tm : Model.Term}
-    (hckT : ck.en.t = s.t) (hckE : ck.en.env = s.env) (htp : TermsPhysOK s.t)
+    (hckT : ck.en.t = s.t) (htp : TermsPhysOK s.t)
     (hps : List.Forall₂ (DenotesName s) ck.en.params.val ps)
     (hroot : DenotesTerm s root tm)
     (hcall : parse.query.check_levels ck root = .ok (.Ok ())) :
@@ -2952,6 +2951,15 @@ private theorem queryPassNative {s : parse.Input} {k : Model.K} {g : RepGhost}
   exact queryConeNative keys rows envEq ctx known store levels inst envOK closed coupled pred inv
     (fun _ _ read _ => engineWorld_natOp_to_opOfSpelling nameKeys read)
 
+/-- Reserved safety at the world read off a pass's terms. -/
+theorem _root_.Layered.Check.QueryState.nat {rows : U32 → Option env.Decl} {ev : env.Environment} {kn : nbe.Known}
+    {t : term.Terms} {s : nbe.Store} (st : QueryState rows ev kn t s)
+    (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn) :
+    ∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
+      Layered.Nbe.Physical.NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn) := by
+  intro m auth
+  exact auth.2.natReservedOK st.env (knownOK_live hK)
+
 /-- Per-arm soundness of `parse.query.answer` on `.Whnf e`: `open` + `Checker.reduce` + `bind`
 establishes `Model.Answers k.entries (.whnf ps eTm n) (.term ansTm)`. Proof route: `Check.whnf_under_sound`
 (`Check/QueryRead`) in the world `HostBridge.query_worldAgreesC_of_pred` gives. -/
@@ -2959,13 +2967,11 @@ theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
     {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
     {ps : List Model.Name} {eTm ansTm : Model.Term}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
-    (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
-    (hlit : HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true)
     (hpass : QueryPass s.env params (.Whnf e) n t st ck (.Ok (.Term ansE)) ck' none)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
     Model.Answers k.entries (.whnf ps eTm n.val) (.term ansTm) := by
@@ -2977,7 +2983,7 @@ theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
   let eq := aligned.length_eq
   obtain ⟨G, storeInv⟩ := hstate.inv
   have bound := queryOperandBound hstate.store hext.1 hdenE
-  have nat := hstate.nat authorizedNatReserved ck.en hkn
+  have nat := hstate.nat hkn
   by_cases hn : n.val = 0
   · rw [hn]
     unfold Model.Answers
@@ -2988,7 +2994,7 @@ theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj peel)
     cases Ξ
     intro x T read ty
-    obtain ⟨_, sem⟩ := whnf_zero_pass_sound nativeAuthorizedFrame hn hpass
+    obtain ⟨_, sem⟩ := whnf_zero_pass_sound hn hpass
       (g := queryGen s keys) (rows := g.rows) (kn := kn)
     obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ :=
       sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound
@@ -3026,7 +3032,7 @@ theorem query_answer_whnf_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {
     intro bs body peel m Ξ readTele wf x T read ty
     dsimp only [Model.Query.params, Model.Query.n, Model.Query.arg1] at peel Ξ x T read ty ⊢
     obtain ⟨ck1, ck2, ls, rs, r, w0, openRun, bodies, reduceRun, bindRun, sem⟩ :=
-      whnf_pass_sound nativeAuthorizedFrame (Nat.pos_of_ne_zero hn) hpass
+      whnf_pass_sound (Nat.pos_of_ne_zero hn) hpass
         (g := queryGen s keys) (rows := g.rows) (kn := kn)
     obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ :=
       sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound
@@ -3067,13 +3073,12 @@ theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
     {ck ck' : check.Checker} {e ansE : U32} {n : Usize}
     {ps : List Model.Name} {eTm ansTm : Model.Term}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
     (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
-    (hlit : HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true)
     (hpass : QueryPass s.env params (.Infer e) n t st ck (.Ok (.Term ansE)) ck' none)
     (hdenAns : DenotesTerm { s with t := ck'.en.t } ansE ansTm) :
     Model.Answers k.entries (.infer ps eTm n.val) (.term ansTm) := by
@@ -3085,7 +3090,7 @@ theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
   let eq := aligned.length_eq
   obtain ⟨G, storeInv⟩ := hstate.inv
   have bound := queryOperandBound hstate.store hext.1 hdenE
-  have nat := hstate.nat authorizedNatReserved ck.en hkn
+  have nat := hstate.nat hkn
   by_cases hn : n.val = 0
   · rw [hn]
     unfold Model.Answers
@@ -3095,7 +3100,7 @@ theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     intro bs body peel m Ξ readTele wf
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj peel)
     cases Ξ
-    obtain ⟨_, sem⟩ := infer_zero_pass_sound nativeAuthorizedFrame hn hpass
+    obtain ⟨_, sem⟩ := infer_zero_pass_sound hn hpass
       (g := queryGen s keys) (rows := g.rows) (kn := kn)
     obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ :=
       sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound
@@ -3130,7 +3135,7 @@ theorem query_answer_infer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     intro bs body peel m Ξ readTele wf
     dsimp only [Model.Query.params, Model.Query.n, Model.Query.arg1] at peel Ξ ⊢
     obtain ⟨ck1, ck2, ls, rs, r, w0, openRun, bodies, inferRun, bindRun, sem⟩ :=
-      infer_pass_sound nativeAuthorizedFrame (Nat.pos_of_ne_zero hn) hpass
+      infer_pass_sound (Nat.pos_of_ne_zero hn) hpass
         (g := queryGen s keys) (rows := g.rows) (kn := kn)
     obtain ⟨envEq, ctx, known, nodes, levels, store, levelWF, inst, Δ, sound⟩ :=
       sem G hstate.store hstate.levels hstate.inst hstate.env hkn nat storeInv bound
@@ -3177,16 +3182,12 @@ theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     {params : alloc.vec.Vec U32} {t : term.Terms} {st : nbe.Store} {kn : nbe.Known}
     {ck ck' : check.Checker} {a b : U32} {n : Usize} {res : Bool}
     {ps : List Model.Name} {aTm bTm : Model.Term}
-    (hrep : Rep s k g ctr) (hinv : Model.Inv k) (hquiesc : s.jobs.val = [])
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
     (hps : List.Forall₂ (DenotesName s) params.val ps) (hnd : ps.Nodup)
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
     (hdenA : DenotesTerm s a aTm) (hdenB : DenotesTerm s b bTm)
-    (hnoFreeA : scope_backend.Storage.has_free_at s.t.scope a = .ok false)
-    (hnoFreeB : scope_backend.Storage.has_free_at s.t.scope b = .ok false)
-    (hlit : (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
-      HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
     (hpass : QueryPass s.env params (.DefEq a b) n t st ck (.Ok (.DefEq res)) ck' none) :
     Model.Answers k.entries (.defEq ps aTm bTm n.val) (.flag res) := by
   unfold Model.Answers
@@ -3199,11 +3200,11 @@ theorem query_answer_defeq_sound {s : parse.Input} {k : Model.K} {g : RepGhost} 
     dsimp only [Model.Query.params, Model.Query.n, Model.Query.arg1] at peelA Ξ ⊢
     intro bindersB bodyB peelB x y T readA readB tyA tyB
     obtain ⟨opened, ls, bs, ra, rb, openRun, bodies, defeqRun, sem⟩ :=
-      defeq_pass_sound nativeAuthorizedFrame hpass (g := queryGen s hrep.2.2.1.core.keys) (rows := g.rows) (kn := kn)
+      defeq_pass_sound hpass (g := queryGen s hrep.2.2.1.core.keys) (rows := g.rows) (kn := kn)
     obtain ⟨G, storeInv⟩ := hstate.inv
     obtain ⟨envEq, ctx, known, nodes, levels, _, store, levelWF, inst, Δ, sound⟩ :=
       sem G hstate.store hstate.levels hstate.inst hstate.env hkn
-        (hstate.nat authorizedNatReserved ck.en hkn) storeInv
+        (hstate.nat hkn) storeInv
         (queryOperandBound hstate.store hext.1 hdenA) (queryOperandBound hstate.store hext.1 hdenB)
     obtain ⟨grow, envOK, coupled⟩ := queryPassCoupled hrep hkn hstate hext envEq ctx known store nodes levels pred
     let keys := hrep.2.2.1.core.keys
@@ -3286,15 +3287,15 @@ theorem query_answer_sound {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
   cases q <;> cases mq <;> cases ans <;> cases mans <;> try contradiction
   case Whnf.whnf.Term.term =>
     obtain ⟨den, rfl⟩ := hq
-    exact query_answer_whnf_sound hrep hinv hquiesc hps hnd hkn hstate hext den hnoFree hlit hpass hdenAns
+    exact query_answer_whnf_sound hrep hinv hps hnd hkn hstate hext den hpass hdenAns
   case Infer.infer.Term.term =>
     obtain ⟨den, rfl⟩ := hq
-    exact query_answer_infer_sound hrep hinv hquiesc hps hnd hkn hstate hext den hnoFree hlit hpass hdenAns
+    exact query_answer_infer_sound hrep hinv hps hnd hkn hstate hext den hnoFree hpass hdenAns
   case DefEq.defEq.DefEq.flag =>
     obtain ⟨da, db, rfl⟩ := hq
     obtain ⟨fa, fb⟩ := hnoFree
     cases hdenAns
-    exact query_answer_defeq_sound hrep hinv hquiesc hps hnd hkn hstate hext da db fa fb hlit hpass
+    exact query_answer_defeq_sound hrep hinv hps hnd hkn hstate hext da db hpass
 
 section QueryBacking
 
@@ -3479,7 +3480,7 @@ private theorem level_intern_universe_backing {a a' : verified_arena.Arena level
     (call : verified_level_store.intern a m n = .ok (o, a', m')) :
     UniverseBacking a m a' m' := by
   obtain ⟨aLeases, aBase, mLeases, _⟩ := level_intern_backing call
-  exact ⟨aLeases, aBase, mLeases, Layered.Session.level_store_intern_flat arcGetMutLaw call⟩
+  exact ⟨aLeases, aBase, mLeases, Layered.Session.level_store_intern_flat call⟩
 
 private theorem backing_of_store_eq {a b : term.Terms}
     (scope : b.scope = a.scope) (levels : b.u = a.u) : TermsBackingKept a b := by
