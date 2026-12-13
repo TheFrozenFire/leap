@@ -457,7 +457,7 @@ private theorem flush_repM_local
       (Twin.Body.Kernel.parse.Input.flush s).entry (used ++ rest) = .ok ((r, s'), rest) at hrun
     rw [Twin.Body.Kernel.parse.Input.flush.eq_body] at hrun
     exact hrun
-  have post := flush_with_order_simP entry rows hinv.base rfl legal hflWO
+  have post := flush_with_order_simP entry rows hinv.base legal hflWO
   cases r with
   | Ok u =>
     cases u
