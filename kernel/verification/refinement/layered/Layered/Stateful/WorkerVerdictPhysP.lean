@@ -43,7 +43,7 @@ abbrev WorkerVerdictPost (rows : U32 → Option env.Decl) (en en' : nbe.Engine) 
   WorkerEnginePhysRunPost rows en en' ∧ en'.t.scope.strs = en.t.scope.strs
 
 private theorem workerNames_to_engineNames {rows : U32 → Option env.Decl} {en en' : nbe.Engine}
-    (henv : en'.env = en.env) (hE : EngineNamesOK rows en) (hW : WorkerEngineNamesOK rows en') :
+    (hE : EngineNamesOK rows en) (hW : WorkerEngineNamesOK rows en') (henv : en'.env = en.env) :
     EngineNamesOK rows en' where
   tNames       := hW.tNames
   storeNames   := hW.storeNames
@@ -100,7 +100,7 @@ private theorem WorkerVerdictCorePost.toVerdictPost {rows : U32 → Option env.D
     (hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows en') :
     WorkerVerdictPost rows en en' :=
   ⟨⟨⟨hc.1, hc.2.1, hc.2.2.1, hc.2.2.2.1,
-     fun hE => workerNames_to_engineNames hc.2.2.1 hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+     fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) hc.2.2.1⟩,
     hW, hc.2.2.2.2.1, hc.2.2.2.2.2.1⟩, hc.2.2.2.2.2.2⟩
 
 private theorem WorkerVerdictCorePost.termLenLe {en en' : nbe.Engine}
@@ -188,7 +188,7 @@ private theorem WorkerVerdictPost.withTerms {rows : U32 → Option env.Decl} {en
   have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with t := t' } :=
     fun h => workerNames_withTerms h (htNames h)
   exact ⟨⟨⟨hp.withTerms ht' hpre, hpre, rfl, rfl,
-           fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+           fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
           hW, hwf', rfl⟩, hstrs⟩
 
 private theorem applyQuoteSpec {own : Option InputId} {rows : U32 → Option env.Decl}
@@ -360,8 +360,10 @@ private theorem terms_subst_levels_scope_eq {t t' : term.Terms} {ls ps us : Slic
   obtain ⟨iter, _, call⟩ := bind_eq_ok call
   obtain ⟨⟨tMid, keys⟩, loop, call⟩ := bind_eq_ok call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
+  have hgoal : tMid.scope = t.scope :=
+    terms_subst_levels_loop_scope_eq ps us iter t _ (tMid, keys) loop
   cases Result.ok_injective call
-  exact terms_subst_levels_loop_scope_eq ps us iter t _ (tMid, keys) loop
+  exact hgoal
 
 private theorem instantiateGo_strs_eq (ps us : Slice U32) :
     ∀ t e cache (out : U32 × term.Terms × std.collections.hash.map.HashMap U32 U32
@@ -758,9 +760,9 @@ private theorem restoreDiagnostic_workerPost {rows : U32 → Option env.Decl}
   cases Result.ok_injective h
   refine ⟨⟨⟨⟨⟨hp.terms, hp.storeTerms, hp.locals, hp.frozen, hp.failureExpr⟩,
             Layered.Check.TermsPrefix.refl _, rfl, rfl,
-            fun hE => workerNames_to_engineNames rfl hE
+            fun hE => workerNames_to_engineNames hE
               ⟨hE.tNames, hE.storeNames, hE.envRows, hE.envNames,
-               Layered.Stateful.NameKeysOK.flush hE.keys, hE.known, hE.ctxNames, hE.params, hE.failureNames⟩⟩,
+               Layered.Stateful.NameKeysOK.flush hE.keys, hE.known, hE.ctxNames, hE.params, hE.failureNames⟩ rfl⟩,
            fun hW => ⟨hW.tNames, hW.storeNames, hW.envRows, hW.envNames, hW.keys, hW.known,
              hW.ctxNames, hW.params, hW.failureNames⟩,
            evalTransferWF_of_same_arenas hwf rfl rfl rfl, rfl⟩, rfl⟩, rfl⟩
@@ -784,9 +786,18 @@ private theorem takeFailure_workerPost {rows : U32 → Option env.Decl}
     have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := none } :=
       fun h => workerNames_withFailure h (fun _ impossible => by cases impossible)
     exact ⟨⟨⟨⟨hp', Layered.Check.TermsPrefix.refl _, rfl, rfl,
-              fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+              fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
              hW, hwf', rfl⟩, rfl⟩,
       rfl, hp.failureExpr _ hf, fun h => h.failureNames _ hf⟩
+
+private theorem failureNames_of_str {names : verified_arena.Arena (alloc.sync.Arc Str)}
+    {msg : Str} {f : nbe.Failure}
+    (h : nbe.Failure.Insts.CoreConvertFromShared0Str.from msg = .ok f) :
+    FailureNamesOK f names := by
+  unfold nbe.Failure.Insts.CoreConvertFromShared0Str.from at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact trivial
 
 private theorem fail_str_workerPost {rows : U32 → Option env.Decl}
     {en out : nbe.Engine} {msg : Str} {f : nbe.Fail}
@@ -801,14 +812,12 @@ private theorem fail_str_workerPost {rows : U32 → Option env.Decl}
   obtain ⟨pending, hpending, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   change nbe.Failure.Insts.CoreConvertFromShared0Str.from msg = .ok pending at hpending
-  unfold nbe.Failure.Insts.CoreConvertFromShared0Str.from at hpending
-  obtain ⟨_, -, hpending⟩ := bind_eq_ok hpending
-  cases Result.ok_injective hpending
+  have hfn : FailureNamesOK pending en.env.names := failureNames_of_str hpending
   have hwf' := evalTransferWF_of_same_arenas (en' := { en with failure := some pending }) hwf rfl rfl rfl
   have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := some pending } :=
-    fun h => workerNames_withFailure h (fun _ hf => by cases Option.some.inj hf; trivial)
+    fun h => workerNames_withFailure h (fun _ hf => by cases Option.some.inj hf; exact hfn)
   exact ⟨⟨⟨⟨hp', hpre, rfl, rfl,
-            fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+            fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
            hW, hwf', rfl⟩, rfl⟩, rfl⟩
 
 private theorem lookup_workerPost {rows : U32 → Option env.Decl}
@@ -843,7 +852,7 @@ private theorem lookup_workerPost {rows : U32 → Option env.Decl}
     have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := some f } :=
       fun h => workerNames_withFailure h (fun _ hf => by cases Option.some.inj hf; exact hfn)
     exact ⟨⟨⟨⟨hp', hpre, rfl, rfl,
-              fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+              fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
              hW, hwf', rfl⟩, rfl⟩, rfl⟩
 
 private theorem exactVarsLoop_arenas (self : nbe.Engine) (t : term.Terms) (ev : env.Environment)
@@ -889,18 +898,18 @@ private theorem exactVars_workerPost {rows : U32 → Option env.Decl}
         known := h.known, ctxNames := h.ctxNames, params := h.params,
         failureNames := h.failureNames }
     exact ⟨⟨⟨⟨hp', hpre, rfl, rfl,
-              fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+              fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
              hW, hwf', rfl⟩, rfl⟩, rfl⟩
 
 private theorem binderFailure_workerPost {rows : U32 → Option env.Decl}
-    {en out : nbe.Engine} {dom : nbe.V} {state : nbe.diagnostic.DiagnosticState} {f : nbe.Fail}
+    {en out : nbe.Engine} {dom : nbe.V} {f : nbe.Fail}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (h : nbe.diagnostic.Engine.binder_failure en dom state = .ok (f, out)) :
+    (h : nbe.diagnostic.Engine.binder_failure en dom = .ok (f, out)) :
     WorkerVerdictPost rows en out ∧ out.t = en.t := by
   have hk := nbe.diagnostic.Engine.binder_failure.phys_kept en.t _ _ _ h hp.terms (toFixed hp)
   obtain ⟨hp', hpre⟩ := fromFixed hp hk.2
   unfold nbe.diagnostic.Engine.binder_failure at h
-  simp only [core.option.Option.as_mut] at h
+  simp only [nbe.diagnostic.Engine.diagnostic_state, bind_ok, core.option.Option.as_mut] at h
   rcases hf : en.failure with _ | pending
   · rw [hf] at h
     simp only [bind_ok] at h
@@ -908,7 +917,7 @@ private theorem binderFailure_workerPost {rows : U32 → Option env.Decl}
     have hwf' := evalTransferWF_of_same_arenas (en' := { en with failure := none }) hwf rfl rfl rfl
     have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := none } :=
       fun h => workerNames_withFailure h (fun _ impossible => by cases impossible)
-    exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+    exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
              hW, hwf', rfl⟩, rfl⟩, rfl⟩
   · rw [hf] at h
     simp only [bind_ok] at h
@@ -921,19 +930,20 @@ private theorem binderFailure_workerPost {rows : U32 → Option env.Decl}
       have hwf' := evalTransferWF_of_same_arenas (en' := { en with failure := some (.Error err) }) hwf rfl rfl rfl
       have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := some (.Error err) } :=
         fun h => workerNames_withFailure h (fun _ hf' => by cases Option.some.inj hf'; exact h.failureNames _ hf)
-      exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+      exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
                hW, hwf', rfl⟩, rfl⟩, rfl⟩
     | Diagnostic d =>
-      try dsimp only at h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      obtain ⟨v, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      have hwf' := evalTransferWF_of_same_arenas (en' := { en with failure := some (.Diagnostic _) }) hwf rfl rfl rfl
-      have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := some (.Diagnostic _) } :=
+      have hwf' := evalTransferWF_of_same_arenas
+        (en' := { en with failure := some (.Diagnostic { d with binders := v }) }) hwf rfl rfl rfl
+      have hW : WorkerEngineNamesOK rows en →
+          WorkerEngineNamesOK rows { en with failure := some (.Diagnostic { d with binders := v }) } :=
         fun h => workerNames_withFailure h (fun _ hf' => by
           cases Option.some.inj hf'
           change DiagKindNamesOK d.kind en.env.names
           exact h.failureNames _ hf)
-      exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+      exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
                hW, hwf', rfl⟩, rfl⟩, rfl⟩
 
 private theorem sourceBinder_workerPost {rows : U32 → Option env.Decl}
@@ -952,7 +962,7 @@ private theorem sourceBinder_workerPost {rows : U32 → Option env.Decl}
     have hwf' := evalTransferWF_of_same_arenas (en' := { en with failure := none }) hwf rfl rfl rfl
     have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := none } :=
       fun h => workerNames_withFailure h (fun _ impossible => by cases impossible)
-    exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+    exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
              hW, hwf', rfl⟩, rfl⟩, rfl⟩
   · rw [hf] at h
     simp only [bind_ok] at h
@@ -965,7 +975,7 @@ private theorem sourceBinder_workerPost {rows : U32 → Option env.Decl}
       have hwf' := evalTransferWF_of_same_arenas (en' := { en with failure := some (.Error err) }) hwf rfl rfl rfl
       have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := some (.Error err) } :=
         fun h => workerNames_withFailure h (fun _ hf' => by cases Option.some.inj hf'; exact h.failureNames _ hf)
-      exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+      exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
                hW, hwf', rfl⟩, rfl⟩, rfl⟩
     | Diagnostic d =>
       try dsimp only at h
@@ -979,13 +989,13 @@ private theorem sourceBinder_workerPost {rows : U32 → Option env.Decl}
             cases Option.some.inj hf'
             change DiagKindNamesOK d.kind en.env.names
             exact h.failureNames _ hf)
-        exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+        exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
                  hW, hwf', rfl⟩, rfl⟩, rfl⟩
       · cases Result.ok_injective h
         have hwf' := evalTransferWF_of_same_arenas (en' := { en with failure := some (.Diagnostic d) }) hwf rfl rfl rfl
         have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := some (.Diagnostic d) } :=
           fun h => workerNames_withFailure h (fun _ hf' => by cases Option.some.inj hf'; exact h.failureNames _ hf)
-        exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames rfl hE (hW (EvalPollSim.EngineNamesOK.toWorker hE))⟩,
+        exact ⟨⟨⟨⟨hp', hpre, rfl, rfl, fun hE => workerNames_to_engineNames hE (hW (EvalPollSim.EngineNamesOK.toWorker hE)) rfl⟩,
                  hW, hwf', rfl⟩, rfl⟩, rfl⟩
 
 /-! ### 4. `export_level` and `diagnostic_expr_loop0_loop0` physical run frames -/
@@ -1074,8 +1084,11 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
   rw [nbe.Engine.export_level.eq_def]
   obtain ⟨index, hi, run⟩ := bind_lift_ok run
   rw [hi, bind_ok]
-  obtain ⟨u, hu, run⟩ := bind_lift_ok run
-  rw [hu, bind_ok]
+  obtain ⟨u, _, hu, run⟩ := bind_body_ok run
+  have hidx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+      level_ast.Univ.Insts.Leap_kernelStoragePageRecord engine.s.u.levels index = .ok u :=
+    Leap.Host.Accessors.arena_index_transfer .Univ source.base legal hu
+  rw [hidx, bind_ok]
   cases u with
   | Zero | Param _ =>
     obtain ⟨⟨i, t⟩, _, write, run⟩ := bind_body_ok run
@@ -1253,8 +1266,7 @@ private theorem workerDiagnosticLevels_physP {own : Option InputId} {rows : U32 
     intro j hj hstart
     have hlen : iter.slice.len = iter.slice.val.length := rfl
     have hge : iter.slice.len ≤ iter.i := by
-      have := hdone
-      omega
+      simpa only [not_lt] using hdone
     omega
 
 /-! ### 5. `diagnostic_expr`, `diagnostic_term`, `build_diagnostic`, and `exception` physical run frames -/
@@ -1438,7 +1450,7 @@ private theorem workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U3
           hp2.wf.termLevelsWF hp2.wf.termLevelMapFlat legalAfterLevels instantiateRun
         have he2 : e.val < termLen en2.t.scope := Nat.lt_of_lt_of_le he (hp2.termLenLe hp)
         obtain ⟨ht2, hpre2, hb2⟩ := terms_instantiate_levels_terms_frame hp2.phys.terms he2 hlevels' hInstSrc
-        have hp3 := WorkerVerdictPost.withTerms hp2.wf hp2.phys ht2 hpre2
+        have hp3 := WorkerVerdictPost.withTerms (rows := rows) hp2.wf hp2.phys ht2 hpre2
           (instantiate_levels_mapKeep arcGetMutLaw hInstSrc) (terms_instantiate_levels_strs_eq hInstSrc)
           (fun hW => (terms_instantiate_levels_phys_frame hp2.phys.terms hW.tNames he2 hlevels' hInstSrc).2.1)
         obtain ⟨_, cutI⟩ := body_prefix _ _ instantiateRun
@@ -1455,7 +1467,7 @@ private theorem workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U3
       simpa only [alloc.vec.Vec.deref, Slice.from_val, alloc.vec.Vec.val] using hv
     obtain ⟨ht2, hpre2, hb2⟩ := terms_subst_many_terms_frame hp1.phys.terms he1 hvals1 hSubSrc
     obtain ⟨hstrs2, hu2⟩ := terms_subst_many_strs_u_eq hSubSrc
-    have hp2 := WorkerVerdictPost.withTerms hp1.wf hp1.phys ht2 hpre2
+    have hp2 := WorkerVerdictPost.withTerms (rows := rows) hp1.wf hp1.phys ht2 hpre2
       (MapKeep.of_u hu2) hstrs2
       (fun hW => (terms_subst_many_phys_frame hp1.phys.terms hW.tNames he1 hvals1 hSubSrc).2.1)
     obtain ⟨_, cutSub⟩ := body_prefix _ _ substRun
@@ -1535,7 +1547,7 @@ private theorem workerDiagnosticExprLoop_physP {own : Option InputId} {rows : U3
       obtain ⟨values', push, run⟩ := bind_lift_ok run
       have hvals' : ∀ v ∈ values'.val, v.val < termLen en1.t.scope := by
         intro v hv
-        rw [Layered.Terms.vec_push_val push, List.mem_append] at hv
+        rw [Layered.Check.vec_push_val push, List.mem_append] at hv
         rcases hv with old | new
         · exact Nat.lt_of_lt_of_le (hvals v old) (hp1.termLenLe hp)
         · obtain rfl := List.mem_singleton.mp new
@@ -1572,7 +1584,7 @@ private theorem workerDiagnosticExpr_physP {own : Option InputId} {rows : U32 �
     obtain ⟨⟨_, out⟩, hfail, done⟩ := bind_eq_ok done
     cases Result.ok_injective done
     obtain ⟨hp2, _⟩ := fail_str_workerPost (rows := rows) hp1.wf hp1.phys hfail
-    exact ⟨hp1.trans hp2, fun _ h => nomatch h, legal1⟩
+    exact ⟨hp1.trans hp2, (fun _ h => by cases h), legal1⟩
   · replace run := (body_dite_neg hloose).symm.trans run
     obtain ⟨_, _, run⟩ := body_bind_lift_ok run
     obtain ⟨_, _, run⟩ := body_bind_lift_ok run
@@ -1583,7 +1595,7 @@ private theorem workerDiagnosticExpr_physP {own : Option InputId} {rows : U32 �
     cases loopOut with
     | inl pair =>
       cases Result.ok_injective done
-      exact ⟨hp1.trans hLoop.1, fun _ h => by cases h; exact hLoop.2, legalLoop⟩
+      exact ⟨hp1.trans hLoop.1, (fun _ h => by cases h; exact hLoop.2), legalLoop⟩
     | inr pair =>
       cases Result.ok_injective done
       exact ⟨hp1.trans hLoop.1, hLoop.2, legalLoop⟩
@@ -1616,7 +1628,7 @@ private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 �
     | Err _ =>
       obtain ⟨done, rfl⟩ := body_lift_ok run
       cases Result.ok_injective done
-      exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, fun _ h => nomatch h, legal1⟩
+      exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, (fun _ h => by cases h), legal1⟩
     | Ok f =>
       obtain ⟨⟨r2, en2⟩, q2, qRun2, run⟩ := body_bind_ok run
       obtain ⟨hp2, _, legal2⟩ := applyQuoteSpec (rows := rows) hQuote hp1.wf hp1.phys legal1 qRun2
@@ -1624,14 +1636,14 @@ private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 �
       | Err _ =>
         obtain ⟨done, rfl⟩ := body_lift_ok run
         cases Result.ok_injective done
-        exact ⟨(hp1.trans hp2).core, fun _ hW => (hp1.trans hp2).1.2.1 hW, fun _ h => nomatch h, legal2⟩
+        exact ⟨(hp1.trans hp2).core, fun _ hW => (hp1.trans hp2).1.2.1 hW, (fun _ h => by cases h), legal2⟩
       | Ok a =>
         obtain ⟨⟨e, t'⟩, q3, appRun, run⟩ := body_bind_ok run
         obtain ⟨done, rfl⟩ := body_lift_ok run
         cases Result.ok_injective done
         obtain ⟨hp3, hb3, legal3⟩ := workerTerms_app_post (rows := rows) hp2.wf hp2.phys legal2 appRun
         have hpAll := (hp1.trans hp2).trans hp3
-        exact ⟨hpAll.core, fun _ hW => hpAll.1.2.1 hW, fun _ h => by cases h; exact hb3, legal3⟩
+        exact ⟨hpAll.core, fun _ hW => hpAll.1.2.1 hW, (fun _ h => by cases h; exact hb3), legal3⟩
   | Projection v ctorName idx =>
     obtain ⟨⟨r1, en1⟩, q1, qRun1, run⟩ := body_bind_ok run
     obtain ⟨hp1, _, legal1⟩ := applyQuoteSpec (rows := rows) hQuote hwf hp legal qRun1
@@ -1639,7 +1651,7 @@ private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 �
     | Err _ =>
       obtain ⟨done, rfl⟩ := body_lift_ok run
       cases Result.ok_injective done
-      exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, fun _ h => nomatch h, legal1⟩
+      exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, (fun _ h => by cases h), legal1⟩
     | Ok e =>
       obtain ⟨⟨outE, t'⟩, q2, nodeRun, run⟩ := body_bind_ok run
       obtain ⟨done, rfl⟩ := body_lift_ok run
@@ -1667,7 +1679,7 @@ private theorem workerDiagnosticTerm_physP {own : Option InputId} {rows : U32 �
       have hcore2 : WorkerVerdictCorePost en1 { en1 with t := t' } :=
         ⟨hp1.phys.withTerms ht' hpre, hpre, rfl, rfl, hwf2, rfl,
           terms_node_strs_eq (fun _ h => by cases h) hsrc⟩
-      refine ⟨hp1.core.trans hcore2, fun hproj hW => ?_, fun _ h => by cases h; exact hb2,
+      refine ⟨hp1.core.trans hcore2, fun hproj hW => ?_, (fun _ h => by cases h; exact hb2),
         allReplies_suffix (cut2 ▸ legal1)⟩
       have hW1 := hp1.1.2.1 hW
       exact workerNames_withTerms hW1 (htn _ hW1.tNames (by rw [hp1.envEq]; exact hproj))
@@ -1751,7 +1763,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
     | Err _ =>
       obtain ⟨done, rfl⟩ := body_lift_ok run
       cases Result.ok_injective done
-      exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, fun _ h => by cases h, legal1⟩
+      exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, (fun _ h => by cases h), legal1⟩
     | Ok _ =>
       obtain ⟨⟨r2, en2⟩, q2, run2, run⟩ := body_bind_ok run
       obtain ⟨hp2, _, legal2⟩ := applyQuoteSpec (rows := rows) hQuote hp1.wf hp1.phys legal1 run2
@@ -1760,7 +1772,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
       | Err _ =>
         obtain ⟨done, rfl⟩ := body_lift_ok run
         cases Result.ok_injective done
-        exact ⟨hp12.core, fun _ hW => hp12.1.2.1 hW, fun _ h => by cases h, legal2⟩
+        exact ⟨hp12.core, fun _ hW => hp12.1.2.1 hW, (fun _ h => by cases h), legal2⟩
       | Ok _ =>
         obtain ⟨⟨r3, en3⟩, q3, run3, run⟩ := body_bind_ok run
         obtain ⟨hp3, legal3⟩ := applyTyValueSpec (rows := rows) hTyValue hp2.wf hp2.phys legal2 run3
@@ -1769,7 +1781,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
         | Err _ =>
           obtain ⟨done, rfl⟩ := body_lift_ok run
           cases Result.ok_injective done
-          exact ⟨hp13.core, fun _ hW => hp13.1.2.1 hW, fun _ h => by cases h, legal3⟩
+          exact ⟨hp13.core, fun _ hW => hp13.1.2.1 hW, (fun _ h => by cases h), legal3⟩
         | Ok _ =>
           obtain ⟨⟨r4, en4⟩, q4, run4, run⟩ := body_bind_ok run
           obtain ⟨hp4, _, legal4⟩ := applyQuoteSpec (rows := rows) hQuote hp3.wf hp3.phys legal3 run4
@@ -1778,7 +1790,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
           | Err _ =>
             obtain ⟨done, rfl⟩ := body_lift_ok run
             cases Result.ok_injective done
-            exact ⟨hp14.core, fun _ hW => hp14.1.2.1 hW, fun _ h => by cases h, legal4⟩
+            exact ⟨hp14.core, fun _ hW => hp14.1.2.1 hW, (fun _ h => by cases h), legal4⟩
           | Ok _ =>
             obtain ⟨appRoot, q5, prefixRun, run⟩ := body_bind_ok run
             have hpref := Leap.Host.Transfer.nbe.diagnostic.build_diagnostic_loop_src
@@ -1795,7 +1807,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
             cases r5 with
             | Err _ =>
               cases Result.ok_injective done
-              exact ⟨hp15.core, fun _ hW => hp15.1.2.1 hW, fun _ h => by cases h, legal6⟩
+              exact ⟨hp15.core, fun _ hW => hp15.1.2.1 hW, (fun _ h => by cases h), legal6⟩
             | Ok _ =>
               obtain ⟨err, herr, done⟩ := bind_eq_ok done
               have hno := error.ErrorDiagnostic.with_presentation.phys_kept en5.t _ _ _ herr hp5.phys.terms
@@ -1810,7 +1822,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
     cases r1 with
     | Err _ =>
       cases Result.ok_injective done
-      exact ⟨hc1, hW1, fun _ h => by cases h, legal1⟩
+      exact ⟨hc1, hW1, (fun _ h => by cases h), legal1⟩
     | Ok _ =>
       obtain ⟨err', herr, done⟩ := bind_eq_ok done
       cases Result.ok_injective done
@@ -1823,7 +1835,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
     cases r1 with
     | Err _ =>
       cases Result.ok_injective done
-      exact ⟨hc1, hW1, fun _ h => by cases h, legal1⟩
+      exact ⟨hc1, hW1, (fun _ h => by cases h), legal1⟩
     | Ok _ =>
       obtain ⟨err, herr, done⟩ := bind_eq_ok done
       have hno := error.ErrorDiagnostic.structured.phys_kept en1.t _ _ _ _ herr hc1.1.terms
@@ -1836,7 +1848,7 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
     | Err _ =>
       obtain ⟨done, rfl⟩ := body_lift_ok run
       cases Result.ok_injective done
-      exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, fun _ h => by cases h, legal1⟩
+      exact ⟨hp1.core, fun _ hW => hp1.1.2.1 hW, (fun _ h => by cases h), legal1⟩
     | Ok _ =>
       obtain ⟨⟨r2, en2⟩, q2, run2, run⟩ := body_bind_ok run
       obtain ⟨hp2, _, legal2⟩ := applyQuoteSpec (rows := rows) hQuote hp1.wf hp1.phys legal1 run2
@@ -1845,14 +1857,14 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
       cases r2 with
       | Err _ =>
         cases Result.ok_injective done
-        exact ⟨hp12.core, fun _ hW => hp12.1.2.1 hW, fun _ h => by cases h, legal2⟩
+        exact ⟨hp12.core, fun _ hW => hp12.1.2.1 hW, (fun _ h => by cases h), legal2⟩
       | Ok _ =>
         obtain ⟨err, herr, done⟩ := bind_eq_ok done
         have hno := error.ErrorDiagnostic.structured.phys_kept en2.t _ _ _ _ herr hp2.phys.terms
         cases Result.ok_injective done
         exact ⟨hp12.core, fun _ hW => hp12.1.2.1 hW,
           fun _ h => core.result.Result.Ok.inj h ▸ hno, legal2⟩
-  | AppTypeMismatch de _ _ =>
+  | AppTypeMismatch de g1 g2 =>
     obtain ⟨⟨r1, en1⟩, q1, termRun, run⟩ := body_bind_ok run
     obtain ⟨hc1, hW1, _, legal1⟩ := workerDiagnosticTerm_physP (rows := rows) hQuote hwf hp
       hkindExpr legal termRun
@@ -1860,43 +1872,43 @@ private theorem workerBuildDiagnostic_physP {own : Option InputId} {rows : U32 �
     | Err _ =>
       obtain ⟨done, rfl⟩ := body_lift_ok run
       cases Result.ok_injective done
-      exact ⟨hc1, hW1, fun _ h => by cases h, legal1⟩
+      exact ⟨hc1, hW1, (fun _ h => by cases h), legal1⟩
     | Ok _ =>
       obtain ⟨⟨r2, en2⟩, q2, run2, run⟩ := body_bind_ok run
       obtain ⟨hp2, legal2⟩ := applyTyValueSpec (rows := rows) hTyValue hc1.2.2.2.2.1 hc1.1 legal1 run2
       have hc12 := hc1.trans hp2.core
-      have hW12 : DiagKindNamesOK (.AppTypeMismatch de _ _) en.env.names →
+      have hW12 : DiagKindNamesOK (.AppTypeMismatch de g1 g2) en.env.names →
           WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows en2 :=
         fun hk hW => hp2.1.2.1 (hW1 hk hW)
       cases r2 with
       | Err _ =>
         obtain ⟨done, rfl⟩ := body_lift_ok run
         cases Result.ok_injective done
-        exact ⟨hc12, hW12, fun _ h => by cases h, legal2⟩
+        exact ⟨hc12, hW12, (fun _ h => by cases h), legal2⟩
       | Ok _ =>
         obtain ⟨⟨r3, en3⟩, q3, run3, run⟩ := body_bind_ok run
         obtain ⟨hp3, _, legal3⟩ := applyQuoteSpec (rows := rows) hQuote hp2.wf hp2.phys legal2 run3
         have hc13 := hc12.trans hp3.core
-        have hW13 : DiagKindNamesOK (.AppTypeMismatch de _ _) en.env.names →
+        have hW13 : DiagKindNamesOK (.AppTypeMismatch de g1 g2) en.env.names →
             WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows en3 :=
           fun hk hW => hp3.1.2.1 (hW12 hk hW)
         cases r3 with
         | Err _ =>
           obtain ⟨done, rfl⟩ := body_lift_ok run
           cases Result.ok_injective done
-          exact ⟨hc13, hW13, fun _ h => by cases h, legal3⟩
+          exact ⟨hc13, hW13, (fun _ h => by cases h), legal3⟩
         | Ok _ =>
           obtain ⟨⟨r4, en4⟩, q4, run4, run⟩ := body_bind_ok run
           obtain ⟨hp4, _, legal4⟩ := applyQuoteSpec (rows := rows) hQuote hp3.wf hp3.phys legal3 run4
           have hc14 := hc13.trans hp4.core
-          have hW14 : DiagKindNamesOK (.AppTypeMismatch de _ _) en.env.names →
+          have hW14 : DiagKindNamesOK (.AppTypeMismatch de g1 g2) en.env.names →
               WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows en4 :=
             fun hk hW => hp4.1.2.1 (hW13 hk hW)
           obtain ⟨done, rfl⟩ := body_lift_ok run
           cases r4 with
           | Err _ =>
             cases Result.ok_injective done
-            exact ⟨hc14, hW14, fun _ h => by cases h, legal4⟩
+            exact ⟨hc14, hW14, (fun _ h => by cases h), legal4⟩
           | Ok _ =>
             obtain ⟨err, herr, done⟩ := bind_eq_ok done
             have hno := error.ErrorDiagnostic.structured.phys_kept en4.t _ _ _ _ herr hp4.phys.terms
@@ -1957,7 +1969,7 @@ private theorem workerExceptionBinders_physP {own : Option InputId} {rows : U32 
           cases quoted with
           | Err _ =>
             cases Result.ok_injective done
-            exact ⟨hp1.trans hpQ, fun _ h => by cases h, legalQ⟩
+            exact ⟨hp1.trans hpQ, (fun _ h => by cases h), legalQ⟩
           | Ok _ =>
             obtain ⟨⟨localCtx', back'⟩, hctx', done⟩ := bind_eq_ok done
             obtain ⟨⟨_, _⟩, _, done⟩ := bind_eq_ok done
@@ -1976,7 +1988,7 @@ private theorem workerExceptionBinders_physP {own : Option InputId} {rows : U32 
         cases source with
         | none =>
           cases Result.ok_injective done
-          exact ⟨hp1.trans hpF, fun _ h => by cases h, legal⟩
+          exact ⟨hp1.trans hpF, (fun _ h => by cases h), legal⟩
         | some eSrc =>
           obtain ⟨⟨_, enS⟩, hsrc, done⟩ := bind_eq_ok done
           cases Result.ok_injective done
@@ -1984,7 +1996,7 @@ private theorem workerExceptionBinders_physP {own : Option InputId} {rows : U32 
             rw [htF, ht1]
             exact hBinders (st, dom, some eSrc) (hrem ▸ List.mem_cons_self ..) eSrc rfl
           obtain ⟨hpS, _⟩ := sourceBinder_workerPost (rows := rows) hpF.wf hpF.phys heSrc hsrc
-          exact ⟨(hp1.trans hpF).trans hpS, fun _ h => by cases h, legal⟩
+          exact ⟨(hp1.trans hpF).trans hpS, (fun _ h => by cases h), legal⟩
     obtain ⟨hp2, hNo2, legalMid⟩ := hStep
     have hBinders' : BinderTermsIn iter' en2.t := fun b hb eSrc heSrc =>
       Nat.lt_of_lt_of_le (hBinders b (hrem ▸ List.mem_cons_of_mem _ hb) eSrc heSrc)
@@ -2174,10 +2186,10 @@ theorem diagnostic_verdict_phys_frameP {α : Type}
         unfold error.Diagnostic.new at hdiag
         cases Result.ok_injective hdiag
         rfl
-      refine ⟨hp1.1, hp1.2, hp1.termStrings, fun _ h => by cases h, fun _ err he => ?_⟩
+      refine ⟨hp1.1, hp1.2, hp1.termStrings, (fun _ h => by cases h), fun _ err he => ?_⟩
       cases he
-      exact ⟨fun _ hs => by rw [hno] at hs; cases hs,
-        fun _ _ hs => by rw [hno] at hs; cases hs⟩
+      exact ⟨(fun _ hs => by rw [hno] at hs; cases hs),
+        (fun _ _ hs => by rw [hno] at hs; cases hs)⟩
     · replace run := (body_dite_neg hw).symm.trans run
       obtain ⟨⟨err, en2⟩, afterExc, excRun, run⟩ := body_bind_ok run
       obtain ⟨hc2, hW2, hNo2, legalExc⟩ := workerException_physP (rows := rows) hQuote hTyValue
@@ -2196,13 +2208,13 @@ theorem diagnostic_verdict_phys_frameP {α : Type}
           WorkerEnginePhysRunPost rows en en' ∧
             en'.t.scope.strs = en.t.scope.strs ∧
             (TermStringsUtf8 en.t → TermStringsUtf8 en'.t) ∧
-            (∀ a, r' = .Ok a → core.result.Result.Err _ = .Ok a ∧ en' = en) ∧
+            (∀ a, r' = .Ok a → core.result.Result.Err attached = .Ok a ∧ en' = en) ∧
             (WorkerEngineNamesOK rows en → ∀ e, r' = .Err e →
               ErrorPhysOK e en'.env.names ∧
               (TermStringsUtf8 en.t → ∀ storage, errorStorage e = some storage →
                 TermStringsUtf8 storage.terms)) := by
         cases Result.ok_injective hout
-        refine ⟨hp12.1, hp12.2, hp12.termStrings, fun _ h => by cases h, fun hW e he => ?_⟩
+        refine ⟨hp12.1, hp12.2, hp12.termStrings, (fun _ h => by cases h), fun hW e he => ?_⟩
         cases he
         have hW2 := hp12.1.2.1 hW
         have hprior : ErrorPhysOK (back next) en2.env.names :=
