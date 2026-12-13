@@ -215,7 +215,7 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
   have mkModel : RepMarksModelM k.flushed g := old.marks.model.of_flushed
   have mkOut := h.moduleMarks (k' := k.flushed) old.marks hrootView rfl mkModel
   refine ⟨ready.notFailed, h.modulePhysical old.packed, ready.partialShape, ready.live,
-    moduleViews_flushed (h.moduleViews old hrootView), mkOut ?_, ready.caches, ?_, ?_⟩
+    moduleViews_flushed (h.moduleViews old hrootView), mkOut ?_, ready.caches, ?_, ?_, ?_⟩
   · intro i m mk hm hmk
     have oldMk : k.marks[i]? = some mk := hmk
     obtain ⟨cur, saved⟩ := old.marks.markViews i m mk hm oldMk
@@ -248,6 +248,10 @@ theorem FlushFrame.moduleReady {s out : parse.Input} {k : Model.KM} {g : RepGhos
         exact ⟨{ e with checked := true }, List.mem_map.mpr ⟨e, he, rfl⟩, sig, v, hd, hsig⟩
       | Inductive _ _ _ _ _ _ _ _ => exact h0
       | Constructor _ _ _ _ => exact h0
+  · exact PrefixSafeRowRefs.of_all_checked fun e he => by
+      simp only [Model.KM.toK_flushed, Model.K.flushed, List.mem_map] at he
+      obtain ⟨e0, _, rfl⟩ := he
+      rfl
 
 theorem FlushFrame.modulePoisoned {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (h : FlushFrame s out g) (old : RepM s k g ctr)

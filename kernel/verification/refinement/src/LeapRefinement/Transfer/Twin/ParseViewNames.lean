@@ -767,12 +767,12 @@ private theorem writeViewName_replay {α : Type} {src : parse.Input} {original c
   obtain ⟨refreshed, _, refreshRun, h⟩ := body_bind_ok h
   let changed := { src with views := { src.views with «local» := localMap, minted := minted, generation := generation } }
   have refreshEq : parse.views.Input.refresh_context changed false = ok refreshed := by
-    refine parse.views.Input.refresh_context_src ?_ ?_ ?_ hclosure legalLocal refreshRun
+    refine parse.views.Input.refresh_context_src ?_ ?_ ?_ (fun _ _ => hclosure) legalLocal refreshRun
     · intro map hm fm hf
       unfold env.Environment.impl.name_map at hm
       cases Result.ok_injective hm
       exact hmap fm hf
-    · intro fm hf
+    · intro _ _ _ fm hf
       exact hlocal fm (localFlat.symm.trans hf)
     · intro map hm fm hf
       unfold env.Environment.impl.decls at hm

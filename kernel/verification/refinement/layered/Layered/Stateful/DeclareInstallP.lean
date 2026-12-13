@@ -1030,7 +1030,11 @@ theorem parse.Input.insert_decl_arc_idle_of_frame_src
   obtain ⟨_, getRow, run⟩ := body_bind_lift_ok run
   rw [getRow, bind_ok]
   obtain ⟨⟨verdict, ev⟩, _, insert, run⟩ := body_bind_ok run
-  have source := env.Environment.insert_arc_unpacked_src unpackedDecls names legal insert
+  have source := env.Environment.insert_arc_src
+    (by
+      intro fm flat
+      have impossible : none = some fm := unpackedDecls.symm.trans flat
+      cases impossible) names legal insert
   simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
   cases verdict with
   | Err err => exact (body_lift_ok run).1
