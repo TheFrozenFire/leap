@@ -104,7 +104,8 @@ private theorem mutual_lower_loop_src {s : parse.Input} {iter : BuildIter}
         cases accepted
         dsimp only at lower
         obtain ⟨sig, _, checked, lower⟩ := bind_body_ok lower
-        have source := declaration.Signature.into_decl_src names wf legal checked
+        have source := declaration.Signature.into_decl_flat_src names wf.packed.base wf.extra.base
+          wf.wide_masks.base wf.free_bounds.base legal checked
         have eq := (MBody.evalWith_lift_ok lower).1
         cases sig with
         | Err err => exact .inl ⟨err, (Result.ok_injective eq).symm⟩
@@ -137,7 +138,8 @@ private theorem mutual_lower_loop_src {s : parse.Input} {iter : BuildIter}
         cases accepted
         dsimp only at lower ⊢
         obtain ⟨sig, _, checked, lower⟩ := bind_body_ok lower
-        rw [declaration.Signature.into_decl_src names wf legal checked, bind_ok]
+        rw [declaration.Signature.into_decl_flat_src names wf.packed.base wf.extra.base
+          wf.wide_masks.base wf.free_bounds.base legal checked, bind_ok]
         exact (MBody.evalWith_lift_ok lower).1
     let finish (next : Sum Verdict (parse.Input × declaration.Safety × Bool × Bool × DeclRows × BuildIter))
         : Result BuildOut :=
