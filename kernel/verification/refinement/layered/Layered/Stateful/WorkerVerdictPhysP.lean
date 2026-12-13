@@ -981,10 +981,13 @@ private theorem sourceBinder_workerPost {rows : U32 → Option env.Decl}
       try dsimp only at h
       split at h
       · simp only [lift, bind_ok] at h
-        obtain ⟨⟨⟨_, _, _⟩, _⟩, -, h⟩ := bind_eq_ok h
+        obtain ⟨⟨⟨ds, vv, oo⟩, back⟩, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have hwf' := evalTransferWF_of_same_arenas (en' := { en with failure := some (.Diagnostic _) }) hwf rfl rfl rfl
-        have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with failure := some (.Diagnostic _) } :=
+        have hwf' := evalTransferWF_of_same_arenas
+          (en' := { en with failure := some (.Diagnostic { d with binders := back (ds, vv, some e) }) })
+          hwf rfl rfl rfl
+        have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows
+            { en with failure := some (.Diagnostic { d with binders := back (ds, vv, some e) }) } :=
           fun h => workerNames_withFailure h (fun _ hf' => by
             cases Option.some.inj hf'
             change DiagKindNamesOK d.kind en.env.names
@@ -1065,6 +1068,15 @@ private theorem exportLevel_workerPost_src (rows : U32 → Option env.Decl) :
       (terms_level_mapKeep arcGetMutLaw hl) (by rw [hsc])
       (fun hW => htn _ hW.tNames trivial)), hb, hsc.trans (hsc2.trans hsc1)⟩
 
+/-- `term.Terms.level` only interns one level, so the level arena stays well formed. -/
+private theorem termsLevelArenaWF {t t' : term.Terms} {n : level_ast.Univ} {i : U32}
+    (hw : ArenaWF t.u.levels) (hf : Layered.Nbe.LevelMapFlatOK t.u)
+    (hl : term.Terms.level t n = .ok (i, t')) : ArenaWF t'.u.levels := by
+  unfold term.Terms.level at hl
+  obtain ⟨⟨index, u⟩, hu, hl⟩ := bind_eq_ok hl
+  cases Result.ok_injective hl
+  exact (Leap.Host.Transfer.term.Universes.level_wf hw hf hu).1
+
 private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pureSignature}
     {en : nbe.Engine} {l : U32} {out : U32 × nbe.Engine}
     (source : ArenaWF en.s.u.levels) (target : ArenaWF en.t.u.levels)
@@ -1074,33 +1086,43 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
       (Twin.Body.Kernel.nbe.Engine.export_level en l).entry q = .ok (out, rest)) :
     nbe.Engine.export_level en l = .ok out := by
   rw [Twin.Body.Kernel.nbe.Engine.export_level.eq_body] at run
-  refine Body.mutual_spec
-    (spec := fun (_ : Unit) (p : nbe.Engine × U32) qc (out : U32 × nbe.Engine) _ =>
-      ArenaWF p.1.s.u.levels → ArenaWF p.1.t.u.levels → Layered.Nbe.LevelMapFlatOK p.1.t.u →
+  refine (Body.mutual_spec
+    (spec := fun (_ : Unit) (p : nbe.Engine × U32) qc (out : U32 × nbe.Engine) tail =>
+      (∃ pre : Cursor pureSignature, qc = pre ++ tail) ∧
+      (ArenaWF p.1.s.u.levels → ArenaWF p.1.t.u.levels → Layered.Nbe.LevelMapFlatOK p.1.t.u →
         AllReplies (LegalReply pureClosures own) qc →
-        nbe.Engine.export_level p.1 p.2 = .ok out)
-    _ ?_ () (en, l) q out rest run source target flat legal
-  intro _ ⟨engine, level⟩ calls ih q out rest run source target flat legal
+        nbe.Engine.export_level p.1 p.2 = .ok out))
+    _ ?_ () (en, l) q out rest run).2 source target flat legal
+  intro _ ⟨engine, level⟩ calls ih q out rest run
+  refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
+  intro source target flat legal
+  dsimp only at run ⊢
   rw [nbe.Engine.export_level.eq_def]
   obtain ⟨index, hi, run⟩ := bind_lift_ok run
   rw [hi, bind_ok]
-  obtain ⟨u, _, hu, run⟩ := bind_body_ok run
+  obtain ⟨u, afterIdx, hu, run⟩ := bind_body_ok run
   have hidx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       level_ast.Univ.Insts.Leap_kernelStoragePageRecord engine.s.u.levels index = .ok u :=
     Leap.Host.Accessors.arena_index_transfer .Univ source.base legal hu
   rw [hidx, bind_ok]
+  obtain ⟨_, cutIdx⟩ := body_prefix _ _ hu
+  have legalIdx := allReplies_suffix (cutIdx ▸ legal)
   cases u with
   | Zero | Param _ =>
     obtain ⟨⟨i, t⟩, _, write, run⟩ := bind_body_ok run
-    have writeEq := Leap.Host.Transfer.term.Terms.level_src target flat legal write
+    have writeEq := Leap.Host.Transfer.term.Terms.level_src target flat legalIdx write
     rw [writeEq, bind_ok]
     exact (MBody.evalWith_lift_ok run).1
   | Succ a =>
+    dsimp only
     obtain ⟨⟨i, mid⟩, after, step, run⟩ := MBody.evalWith_bind_ok run
-    have stepEq := ih () (engine, a) q (i, mid) after (MBody.evalWith_call_ok step) source target flat legal
+    have hrec := ih () (engine, a) afterIdx (i, mid) after (MBody.evalWith_call_ok step)
+    have stepEq := hrec.2 source target flat legalIdx
+    dsimp only at stepEq
     rw [stepEq, bind_ok]
-    obtain ⟨_, cut⟩ := body_prefix _ _ (MBody.evalWith_call_ok step)
-    have nextLegal := allReplies_suffix (cut ▸ legal)
+    try dsimp only
+    obtain ⟨_, cut⟩ := hrec.1
+    have nextLegal := allReplies_suffix (cut ▸ legalIdx)
     have ⟨wf, base⟩ : ArenaWF mid.t.u.levels ∧ Layered.Nbe.LevelMapFlatOK mid.t.u := by
       have go : ∀ (e0 : nbe.Engine) (x : U32) (res : U32 × nbe.Engine),
           nbe.Engine.export_level e0 x = .ok res →
@@ -1115,14 +1137,14 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
           obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
           have mk := terms_level_mapKeep arcGetMutLaw hl
-          exact ⟨(terms_level_arena_wf wf0 hl), fun fm hfm => f0 fm (mk.symm.trans hfm)⟩
+          exact ⟨(termsLevelArenaWF wf0 f0 hl), fun fm hfm => f0 fm (mk.symm.trans hfm)⟩
         | Succ a0 =>
           obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
           obtain ⟨wf1, f1⟩ := ih' e0 a0 _ h1 wf0 f0
           obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
           have mk := terms_level_mapKeep arcGetMutLaw hl
-          exact ⟨terms_level_arena_wf wf1 hl, fun fm hfm => f1 fm (mk.symm.trans hfm)⟩
+          exact ⟨termsLevelArenaWF wf1 f1 hl, fun fm hfm => f1 fm (mk.symm.trans hfm)⟩
         | Max a0 b0 | IMax a0 b0 =>
           obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
           obtain ⟨wf1, f1⟩ := ih' e0 a0 _ h1 wf0 f0
@@ -1131,18 +1153,24 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
           obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
           have mk := terms_level_mapKeep arcGetMutLaw hl
-          exact ⟨terms_level_arena_wf wf2 hl, fun fm hfm => f2 fm (mk.symm.trans hfm)⟩
+          exact ⟨termsLevelArenaWF wf2 f2 hl, fun fm hfm => f2 fm (mk.symm.trans hfm)⟩
       exact go engine a (i, mid) stepEq target flat
     obtain ⟨⟨j, t⟩, _, write, run⟩ := bind_body_ok run
     have writeEq := Leap.Host.Transfer.term.Terms.level_src wf base nextLegal write
-    rw [writeEq, bind_ok]
+    -- the goal still holds the pure `let (i1, self1) := (i, mid)` from the recursive call
+    try rw [writeEq, bind_ok]
+    try simp only [writeEq, bind_ok]
     exact (MBody.evalWith_lift_ok run).1
   | Max a b | IMax a b =>
+    dsimp only
     obtain ⟨⟨i, mid⟩, after, step, run⟩ := MBody.evalWith_bind_ok run
-    have stepEq := ih () (engine, a) q (i, mid) after (MBody.evalWith_call_ok step) source target flat legal
+    have hrec := ih () (engine, a) afterIdx (i, mid) after (MBody.evalWith_call_ok step)
+    have stepEq := hrec.2 source target flat legalIdx
+    dsimp only at stepEq
     rw [stepEq, bind_ok]
-    obtain ⟨_, cut⟩ := body_prefix _ _ (MBody.evalWith_call_ok step)
-    have nextLegal := allReplies_suffix (cut ▸ legal)
+    try dsimp only
+    obtain ⟨_, cut⟩ := hrec.1
+    have nextLegal := allReplies_suffix (cut ▸ legalIdx)
     have go : ∀ (e0 : nbe.Engine) (x : U32) (res : U32 × nbe.Engine),
         nbe.Engine.export_level e0 x = .ok res →
         ArenaWF e0.s.u.levels → ArenaWF e0.t.u.levels → Layered.Nbe.LevelMapFlatOK e0.t.u →
@@ -1156,14 +1184,14 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
         obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         have mk := terms_level_mapKeep arcGetMutLaw hl
-        exact ⟨s0, terms_level_arena_wf wf0 hl, fun fm hfm => f0 fm (mk.symm.trans hfm)⟩
+        exact ⟨s0, termsLevelArenaWF wf0 f0 hl, fun fm hfm => f0 fm (mk.symm.trans hfm)⟩
       | Succ a0 =>
         obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
         obtain ⟨s1, wf1, f1⟩ := ih' e0 a0 _ h1 s0 wf0 f0
         obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         have mk := terms_level_mapKeep arcGetMutLaw hl
-        exact ⟨s1, terms_level_arena_wf wf1 hl, fun fm hfm => f1 fm (mk.symm.trans hfm)⟩
+        exact ⟨s1, termsLevelArenaWF wf1 f1 hl, fun fm hfm => f1 fm (mk.symm.trans hfm)⟩
       | Max a0 b0 | IMax a0 b0 =>
         obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
         obtain ⟨s1, wf1, f1⟩ := ih' e0 a0 _ h1 s0 wf0 f0
@@ -1172,17 +1200,21 @@ private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pu
         obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         have mk := terms_level_mapKeep arcGetMutLaw hl
-        exact ⟨s2, terms_level_arena_wf wf2 hl, fun fm hfm => f2 fm (mk.symm.trans hfm)⟩
+        exact ⟨s2, termsLevelArenaWF wf2 f2 hl, fun fm hfm => f2 fm (mk.symm.trans hfm)⟩
     obtain ⟨s1, wf1, f1⟩ := go engine a (i, mid) stepEq source target flat
     obtain ⟨⟨j, mid2⟩, after2, step2, run⟩ := MBody.evalWith_bind_ok run
-    have step2Eq := ih () (mid, b) after (j, mid2) after2 (MBody.evalWith_call_ok step2) s1 wf1 f1 nextLegal
+    have hrec2 := ih () (mid, b) after (j, mid2) after2 (MBody.evalWith_call_ok step2)
+    have step2Eq := hrec2.2 s1 wf1 f1 nextLegal
+    dsimp only at step2Eq
     rw [step2Eq, bind_ok]
-    obtain ⟨_, cut2⟩ := body_prefix _ _ (MBody.evalWith_call_ok step2)
+    try dsimp only
+    obtain ⟨_, cut2⟩ := hrec2.1
     have afterLegal := allReplies_suffix (cut2 ▸ nextLegal)
     obtain ⟨_, wf2, f2⟩ := go mid b (j, mid2) step2Eq s1 wf1 f1
     obtain ⟨⟨k, t⟩, _, write, run⟩ := bind_body_ok run
     have writeEq := Leap.Host.Transfer.term.Terms.level_src wf2 f2 afterLegal write
-    rw [writeEq, bind_ok]
+    dsimp only at writeEq
+    try simp only [writeEq, bind_ok]
     exact (MBody.evalWith_lift_ok run).1
 
 private abbrev LevelIter := core.slice.iter.IterMut U32
@@ -2167,7 +2199,7 @@ theorem diagnostic_verdict_phys_frameP {α : Type}
     have hrefl := WorkerVerdictPost.refl (rows := rows) hwf hp
     exact ⟨hrefl.1, hrefl.2, hrefl.termStrings, fun _ h => ⟨by cases h; rfl, rfl⟩,
       fun _ _ h => by cases h⟩
-  | Err _ =>
+  | Err failR =>
     obtain ⟨⟨f, en1⟩, htake, run⟩ := body_bind_lift_ok run
     obtain ⟨hp1, _, hfExpr, hfNames⟩ := takeFailure_workerPost (rows := rows) hwf hp htake
     obtain ⟨wanted, _, run⟩ := body_bind_lift_ok run
@@ -2199,31 +2231,31 @@ theorem diagnostic_verdict_phys_frameP {α : Type}
       obtain ⟨⟨localCtx, back⟩, hctx, run⟩ := body_bind_lift_ok run
       have hback := contextBackNoStorage hNo2 hctx
       have finish {next : Option error.LocalContext} {attached : error_ast.Error error.Diagnostic}
-          {qA : Cursor pureSignature}
+          {qA w : Cursor pureSignature}
           (legalA : AllReplies (LegalReply pureClosures own) qA)
           (ha : (Twin.Body.Kernel.error.ErrorDiagnostic.attach (back next) en2.t en2.env).eval
             (Twin.Body.Kernel.error.ErrorDiagnostic.attach (back next) en2.t en2.env).entry qA =
-            .ok (attached, rest))
+            .ok (attached, w))
           (hout : Result.ok (.Err attached, en2) = Result.ok (r', en')) :
           WorkerEnginePhysRunPost rows en en' ∧
             en'.t.scope.strs = en.t.scope.strs ∧
             (TermStringsUtf8 en.t → TermStringsUtf8 en'.t) ∧
-            (∀ a, r' = .Ok a → core.result.Result.Err attached = .Ok a ∧ en' = en) ∧
+            (∀ a, r' = .Ok a → core.result.Result.Err failR = .Ok a ∧ en' = en) ∧
             (WorkerEngineNamesOK rows en → ∀ e, r' = .Err e →
               ErrorPhysOK e en'.env.names ∧
               (TermStringsUtf8 en.t → ∀ storage, errorStorage e = some storage →
                 TermStringsUtf8 storage.terms)) := by
         cases Result.ok_injective hout
         refine ⟨hp12.1, hp12.2, hp12.termStrings, (fun _ h => by cases h), fun hW e he => ?_⟩
-        cases he
         have hW2 := hp12.1.2.1 hW
-        have hprior : ErrorPhysOK (back next) en2.env.names :=
+        have hprior : ErrorPhysOK (back next) en'.env.names :=
           fun _ hs => by rw [hback next] at hs; cases hs
-        have hstrPrior : TermStringsUtf8 en2.t → ∀ st, errorStorage (back next) = some st →
+        have hstrPrior : TermStringsUtf8 en'.t → ∀ st, errorStorage (back next) = some st →
             TermStringsUtf8 st.terms :=
           fun _ _ hs => by rw [hback next] at hs; cases hs
         obtain ⟨hErrOK, hErrStr⟩ := error_attach_phys_frameP hp12.phys.terms hW2.tNames
           hprior hstrPrior legalA ha
+        cases he
         exact ⟨hErrOK, fun hUtf8 => hErrStr (hp12.termStrings hUtf8)⟩
       cases localCtx with
       | none =>
