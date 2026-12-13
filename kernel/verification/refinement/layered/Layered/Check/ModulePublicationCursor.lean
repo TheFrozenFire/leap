@@ -728,8 +728,8 @@ theorem block_publication_calls {block : BlockReader} {number : U32}
     {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : Reader}
     (call : block.read_block_loop0 number input reader group size start declarations size =
-      Result.ok (.Ok (), output, tail)) : tail = reader ∧
-    BlockPublication input output group declarations reader tail start := by
+      Result.ok (.Ok (), output, tail)) :
+    tail = reader ∧ BlockPublication input output group declarations reader tail start := by
   obtain ⟨same, publication, _⟩ := block_publication_calls_with_registration call
   exact ⟨same, publication⟩
 

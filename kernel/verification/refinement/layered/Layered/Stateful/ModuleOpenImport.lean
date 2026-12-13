@@ -359,6 +359,18 @@ private theorem import_close_owner_of_logical {k : Model.KM}
   | some e =>
     simpa [Option.isSome_iff_ne_none] using owned e (List.mem_of_find?_eq_some entry)
 
+private theorem import_closed_prefix_no_module {k : Model.KM} {M : Model.ModuleArg}
+    (inv : Model.KM.Inv k) (inactive : k.view = none)
+    (unpublished : k.artifactOf M.index = none) :
+    k.flushed.entries.filter (·.owner == some M.index) = [] := by
+  apply List.filter_eq_nil_iff.mpr
+  intro e mem
+  obtain ⟨before, inPrior, rfl⟩ := List.mem_map.mp mem
+  intro eq
+  have owner : before.owner = some M.index := by simpa using eq
+  rcases inv.ownersClosed before inPrior M.index owner with artifact | active
+  · simp [unpublished] at artifact
+  · simp [inactive] at active
 private theorem import_close_owned_entries {k₀ kClosed k : Model.KM}
     {M : Model.ModuleArg} {σ : Model.ASection}
     {ν : Nat → Model.Name} {new : List Model.MEntry}
@@ -373,16 +385,54 @@ private theorem import_close_owned_entries {k₀ kClosed k : Model.KM}
     intro e mem
     simp [(realized.2.2.2.2.2.2.2.1 e mem).2.1]
   rw [included]
-  have prior : k₀.flushed.entries.filter (·.owner == some M.index) = [] := by
-    apply List.filter_eq_nil_iff.mpr
+  rw [import_closed_prefix_no_module (M := M) inv inactive unpublished, List.nil_append]
+
+private theorem import_open_jobs_empty {s : parse.Input} {k₀ k : Model.KM}
+    {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
+    (inv : OpenImportInv k₀ k M) (rep : RepM s k g ctr) : s.jobs.val = [] := by
+  apply List.length_eq_zero_iff.mp
+  rw [rep.jobs.model.lenEq]
+  have noDeferred : deferredIndices k.toK.entries = [] := by
+    apply deferredIndices_eq_nil_iff.mpr
+    rw [inv.2.2.2.2.2.2.2]
     intro e mem
-    obtain ⟨before, inPrior, rfl⟩ := List.mem_map.mp mem
-    intro eq
-    have owner : before.owner = some M.index := by simpa using eq
-    rcases inv.ownersClosed before inPrior M.index owner with artifact | active
-    · simp [unpublished] at artifact
-    · simp [inactive] at active
-  rw [prior, List.nil_append]
+    simp only [Model.KM.toK, Model.KM.flushed, List.map_map, List.mem_map, Function.comp_apply] at mem
+    obtain ⟨entry, _, rfl⟩ := mem
+    rfl
+  simp [noDeferred]
+
+private theorem import_replay_close_fields
+    {opened replayed : parse.Input} {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {reader : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {M : Model.ModuleArg} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
+    (call : ModuleCodec.ReplayBinds opened replayed reader arg tag rows addresses) :
+    replayed.jobs.val = [] ∧ replayed.views.installed_blocks = alloc.vec.Vec.new _ ∧
+      ∃ curOrd, replayed.views.current = some curOrd := by
+  obtain ⟨_, _, _, _, viewFields, _, work⟩ := call.registration_frame rep.packed.envRows
+  have emptyWork : replayed.jobs.val = [] :=
+    (congrArg alloc.vec.Vec.val work).trans (import_open_jobs_empty inv rep)
+  obtain ⟨baseInv, _, inactive, _, native, unpublished, _, openedModel⟩ := inv
+  let view : Model.View := ⟨M.index, Model.closureOf k₀ M, false⟩
+  have active : k.view = some view := by rw [openedModel]; rfl
+  have nativeHere : (k.nativeNameOf view.module).isSome := by
+    change (k.nativeNameOf M.index).isSome
+    rw [openedModel]
+    change (k₀.nativeNameOf M.index).isSome
+    rw [native]; rfl
+  obtain ⟨ord, _, current, _, _, _, _, _, blocks⟩ := rep.views.viewMatch.2.2.1 view active
+  have noneOwned : k.entries.filter (·.owner == some view.module) = [] := by
+    rw [openedModel]
+    exact import_closed_prefix_no_module (M := M) baseInv inactive unpublished
+  have noBlocks : opened.views.installed_blocks = alloc.vec.Vec.new _ := by
+    have lengthColumns := (blocks nativeHere).1
+    rw [noneOwned] at lengthColumns
+    apply alloc.vec.Vec.ext
+    apply List.length_eq_zero_iff.mp
+    simpa only [List.length_map] using congrArg List.length lengthColumns
+  exact ⟨emptyWork, (congrArg (fun fields => fields.2.2.2) viewFields).trans noBlocks,
+    ord, (congrArg (fun fields => fields.2.1) viewFields).trans current⟩
 
 section
 open Leap.Host (AllReplies)
