@@ -1009,7 +1009,7 @@ theorem stepGraph_sim_newInput {st : HostState} {ev : CallEvent}
   rw [hmsEq]
   exact ⟨trivial, trivial, fun _ _ => meaning_le_refl _, fun _ _ => rfl, trivial, trivial⟩
 
-private theorem abi_strToUTF8_eq (s : String) (hs : s.toUTF8.size ≤ Usize.max) :
+theorem abi_strToUTF8_eq (s : String) (hs : s.toUTF8.size ≤ Usize.max) :
     strToUTF8? (stringToStr s hs) = some s := by
   apply Layered.Session.strToUTF8_of_bytes
   simp only [stringToStr, Layered.Session.bv, Layered.Session.sbv, Slice.from_val,

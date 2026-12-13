@@ -3676,84 +3676,6 @@ structure HostSimM6 (emitted : List (List UInt8)) (st : Layered.Host.SimpleState
 
 /-! ### 4. Single-site DAG simulation lemmas (connecting `Module.lean` and `Model.DagTransition`) -/
 
-private theorem import_ok_preconditions {s s' : parse.Input} {rawMod : parse.artifact.Module}
-    {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
-    {rp : parse.artifact.manifest.Provenance} {used rest : Cursor pureSignature}
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
-      s rawMod rawBytes rawHash) used rest (.Ok rp, s')) :
-    s.transaction_failed = false ∧ s.views.current = none ∧
-      parse.views.Input.has_unowned_declarations s = .ok false := by
-  rw [BodyRun, Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact.eq_body,
-    Leap.Host.Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body] at hrun
-  obtain ⟨_, _, hrun⟩ := BodyRun.lift_bind hrun
-  obtain ⟨b, _, hrun⟩ := BodyRun.lift_bind hrun
-  cases b with
-  | true =>
-    simp only [↓reduceDIte] at hrun
-    obtain ⟨hres, _⟩ := BodyRun.lift hrun
-    obtain ⟨_, _, hres⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hres
-    cases (Prod.mk.inj (Result.ok_injective hres)).1
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceDIte] at hrun
-    obtain ⟨r, _, _, _, _, hrun⟩ := BodyRun.bind hrun
-    cases r with
-    | Err _ => cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift hrun).1)).1
-    | Ok imports =>
-      obtain ⟨_, _, hrun⟩ := BodyRun.lift_bind hrun
-      obtain ⟨⟨rm, rdr⟩, _, hrun⟩ := BodyRun.lift_bind hrun
-      cases rm with
-      | Err _ => cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift hrun).1)).1
-      | Ok prov =>
-        obtain ⟨⟨openRes, out1⟩, _, _, _, openRun, tailRun⟩ := BodyRun.bind hrun
-        cases openRes with
-        | Err _ => cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift tailRun).1)).1
-        | Ok mcp =>
-          rw [BodyRun, Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact.eq_body] at openRun
-          obtain ⟨resReady, hready, openRun⟩ := BodyRun.lift_bind openRun
-          cases resReady with
-          | Err _ => cases (Prod.mk.inj (Result.ok_injective (BodyRun.lift openRun).1)).1
-          | Ok _ =>
-            have htf : s.transaction_failed = false := by
-              cases h : s.transaction_failed
-              · rfl
-              · unfold parse.transaction.Input.transaction_ready at hready
-                simp only [h, ↓reduceIte] at hready
-                obtain ⟨_, _, hready⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hready
-                cases Result.ok_injective hready
-            obtain ⟨inMod, hinMod, openRun⟩ := BodyRun.lift_bind openRun
-            cases inMod with
-            | true =>
-              simp only [↓reduceDIte] at openRun
-              obtain ⟨hres, _⟩ := BodyRun.lift openRun
-              obtain ⟨_, _, hres⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hres
-              cases (Prod.mk.inj (Result.ok_injective hres)).1
-            | false =>
-              have hinact : s.views.current = none := by
-                unfold parse.views.Input.in_module at hinMod
-                cases hc : s.views.current with
-                | none => rfl
-                | some _ => simp [hc, core.option.Option.is_some] at hinMod
-              simp only [Bool.false_eq_true, ↓reduceDIte] at openRun
-              obtain ⟨_, _, _, _, _, openRun⟩ := BodyRun.bind openRun
-              obtain ⟨b1, _, openRun⟩ := BodyRun.lift_bind openRun
-              cases b1 with
-              | true =>
-                simp only [↓reduceDIte] at openRun
-                obtain ⟨hres, _⟩ := BodyRun.lift openRun
-                obtain ⟨_, _, hres⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hres
-                cases (Prod.mk.inj (Result.ok_injective hres)).1
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceDIte] at openRun
-                obtain ⟨b2, hb2, openRun⟩ := BodyRun.lift_bind openRun
-                cases b2 with
-                | true =>
-                  simp only [↓reduceDIte] at openRun
-                  obtain ⟨hres, _⟩ := BodyRun.lift openRun
-                  obtain ⟨_, _, hres⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hres
-                  cases (Prod.mk.inj (Result.ok_injective hres)).1
-                | false =>
-                  exact ⟨htf, hinact, hb2⟩
-
 /-- Certified module import step (`import_realizes` + `CertReg.sections` + `Model.Module.ImportSound`):
 from an earlier commit at `src` (`W.lt src cur`) with `stateAt src = kAt src.run src.step iidJ`,
 produces `φ : Model.Renaming`, steps `Model.DagTransition.importFrom` with the exact renamed
@@ -3826,23 +3748,16 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
     rfl
   have hclosWF : ∀ o, o ∈ Model.closureOfAt kW.flushed MW.index ↔ o ∈ Model.closureOf kW.flushed MW :=
     hclosW
-  obtain ⟨_, hinact, hnoUn⟩ := import_ok_preconditions hrun
+  obtain ⟨_, hinact, hnoUn⟩ := import_ok_guards hq hrun
   have healthy : k.failed = false := hrep.notFailed.2
   have inactive : k.view = none := hrep.views.viewMatch.1.mp hinact
   have owned : Model.NoUnowned k := hrep.views.ownersMatch.1.mp hnoUn
   obtain ⟨ν, decoded, g', _, flushed, refs, realized, noncopy, growth, marks, publish⟩ :=
     import_realizes hrep hinv hmod hctr hq hcertS.hashEq hencW hrun
-  have hinvFlushed := Model.KM.inv_flushed hinv flushed
-  have hcertFlushed := hcert.of_flushed
-  obtain ⟨bijection, _, readback, parents⟩ :=
-    Model.deps_correspond hinvWF hinvFlushed hcertWF hcertFlushed hsecW refs realized
-  obtain ⟨φ, extending, _⟩ := Model.renaming_of_partial bijection parents
-  have wire := (readback φ extending).2
-  have installed := Model.import_realized_transfer hsecW realized wire
-  have identities := Model.import_identities_agree hinvWF hinvFlushed hcertWF hcertFlushed hsecW refs extending
-  have safe := Model.import_reserved_safe (M_W := MW) (M_R := M) (φ := φ) hinvWF
-  have copies := Model.import_noncopy_transfer (M_R := M) wire noncopy
-  have valid := Model.import_entries_valid hinvWF hinv hcertWF hcert hcheckedWF hclosWF hsecW refs realized extending
+  obtain ⟨φ, extending, installed, identities, safe, hquot', hstep⟩ :=
+    certified_import_entries hinv hinvWF hquot hquotWF hnotRootWF hcert hcertWF
+      hcheckedWF hclosWF hsecW healthy inactive owned flushed hcertS.hashEq hencW
+      refs realized noncopy
   let new := (kW.flushed.entries.filter (·.owner == some MW.index)).map
     (Model.MEntry.renameForImport φ M.index)
   let k' : Model.KM := { k.flushed with
@@ -3850,8 +3765,6 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
     artifacts := (M.index, k.flushed.entries.length + new.length,
       ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
         M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts }
-  have hstep : Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash)) .ok k' :=
-    .importModule healthy inactive owned flushed hcertS.hashEq hencW refs installed copies valid
   have hdecls : new.map (·.decl) =
       (moduleDecls (acceptedDagState F W ms importRen src.run src.step iidJ) cpJ).map (·.rename φ) := by
     rw [← hdeclsW]
@@ -3863,24 +3776,6 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
       (hstateSrc ▸ hclosW) (hstateSrc ▸ hsecW) hencW hcertS.hashEq
       inactive owned flushed refs realized noncopy
       ⟨φ, hstateSrc ▸ extending, by rw [hstateSrc]⟩
-  have hquot' : QuotEqNameM6 k' := by
-    intro e he r hr qk fam eqName hq'
-    rcases List.mem_append.mp he with hold | hnew
-    · obtain ⟨e₀, he₀, rfl⟩ := List.mem_map.mp hold
-      exact hquot e₀ he₀ r hr qk fam eqName hq'
-    · obtain ⟨eW, memberW, rfl⟩ := List.mem_map.mp hnew
-      obtain ⟨rowW, rowMemW, rfl⟩ := List.mem_map.mp hr
-      cases kindW : rowW.kind <;>
-        simp only [Model.Row.rename, Model.Kind.rename, kindW, Model.Kind.quotient.injEq] at hq' <;>
-        try contradiction
-      case quotient kind₀ fam₀ eq₀ =>
-        obtain ⟨rfl, rfl, rfl⟩ := hq'
-        have validW := hquotWF eW (List.mem_filter.mp memberW).1 rowW rowMemW kind₀ fam₀ eq₀ kindW
-        simp only [hnotRootWF, Bool.false_eq_true, ↓reduceIte] at validW
-        obtain ⟨rfl, rfl⟩ := validW
-        have quotFixed := φ.fixed `Quot (by simp [Model.fixedNames])
-        have eqFixed := φ.fixed `Eq (by simp [Model.fixedNames])
-        cases k.isRoot <;> simp [k', Model.KM.flushed, quotFixed, eqFixed, IsEqName]
   refine ⟨φ, MW, σ, k', g', rfl, hdecls, htr, Model.KM.inv_step hinv hstep, hquot',
     Model.ArtifactsCertified.of_importModule hinv inactive hcert refs installed hsecHash,
     growth, marks, publish new installed identities safe⟩
@@ -4390,13 +4285,6 @@ private theorem bytesOfU8List_abiBytes (bs : List UInt8) (h : bs.length ≤ Usiz
   have hid : (fun b : UInt8 => UInt8.ofNat b.toNat) = id := funext fun _ => UInt8.ofNat_toNat
   rw [hid, List.map_id]
 
-private theorem abi_strToUTF8_eq' (s : String) (hs : s.toUTF8.size ≤ Usize.max) :
-    strToUTF8? (stringToStr s hs) = some s := by
-  apply Layered.Session.strToUTF8_of_bytes
-  simp only [stringToStr, Layered.Session.bv, Layered.Session.sbv, Slice.from_val,
-    List.map_map, String.toUTF8_eq_toByteArray, Layered.Check.byteArray_toList]
-  exact List.map_congr_left (fun _ _ => rfl)
-
 private theorem ownerMap_owner_some_implies_lookup {om : storage.packed.OwnerMap} {h ord : U32}
     (ho : storage.packed.OwnerMap.owner om h = .ok (some ord)) :
     om.lookup_entry h ≠ .ok none := by
@@ -4435,7 +4323,7 @@ private theorem denotesModuleArg_of_atABI {s : parse.Input} {k : Model.KM} {g : 
     (arg.imports.map fun p => (UInt32.ofNat p.1.val, p.2)) (arg.partialAxioms.map f), ?_⟩
   refine
     { indexEq := rfl
-      nameEq := abi_strToUTF8_eq' arg.name hn
+      nameEq := abi_strToUTF8_eq arg.name hn
       toolchainEq := digestOfArray_abiDigest arg.toolchain
       importsEq := by
         simp [abiSlice, Slice.from_val, List.map_map, Function.comp_def, digestOfArray_abiDigest]
@@ -4463,34 +4351,6 @@ private theorem checkedPrefix_all_checked (l : List Model.Entry)
     have ha : a.checked = true := h a List.mem_cons_self
     simp only [Model.checkedPrefix, List.takeWhile_cons, ha, ↓reduceIte]
     exact congrArg (a :: ·) (ih fun e he => h e (List.mem_cons_of_mem _ he))
-
-private theorem checkedPrefix_length_le' (l : List Model.Entry) :
-    (Model.checkedPrefix l).length ≤ l.length :=
-  List.Sublist.length_le (List.takeWhile_sublist _)
-
-private theorem take_flushed_eq_of_le_checkedPrefix (es : List Model.MEntry) {sc : Nat}
-    (hsc : sc ≤ (Model.checkedPrefix (es.map (·.toEntry))).length) :
-    (es.map (fun e => { e with checked := true }.toEntry)).take sc =
-      (es.map (·.toEntry)).take sc := by
-  induction es generalizing sc with
-  | nil => simp
-  | cons a t ih =>
-    cases sc with
-    | zero => rfl
-    | succ sc =>
-      simp only [List.map_cons, Model.checkedPrefix, List.takeWhile_cons] at hsc ⊢
-      cases hac : a.checked with
-      | false =>
-        have htc : a.toEntry.checked = false := hac
-        simp only [htc, Bool.false_eq_true, ↓reduceIte, List.length_nil] at hsc
-        omega
-      | true =>
-        have htc : a.toEntry.checked = true := hac
-        simp only [htc, ↓reduceIte, List.length_cons] at hsc
-        simp only [List.take_succ_cons]
-        have haEq : ({ a with checked := true } : Model.MEntry).toEntry = a.toEntry := by
-          cases a with | mk toEntry _ _ => cases toEntry; simp_all
-        exact congrArg₂ List.cons haEq (ih (Nat.le_of_succ_le_succ hsc))
 
 private theorem clearMarkDeps_meaning (m : SavedMark) :
     meaningOfInput (EnterViewProof.clearMarkDeps m).inpC = meaningOfInput m.inpC := by
@@ -4520,21 +4380,21 @@ private theorem acceptedSyncM6_of_flushed {k : Model.KM} {st : AcceptedStateM6}
       settledPrefix := hsync.settledPrefix
       settledLeChecked := by
         rw [hcp, hlenEq]
-        exact hsync.settledLeChecked.trans (checkedPrefix_length_le' _)
+        exact hsync.settledLeChecked.trans (Leap.Statement.checkedPrefix_length_le _)
       savedLen := hsync.savedLen
       savedAt := fun r hr => by
         obtain ⟨htag, htake, htrue, hle⟩ := hsync.savedAt r hr
         have htake' : k.flushed.toK.entries.take (k.marks[r]'hr).len =
             k.toK.entries.take (k.marks[r]'hr).len := by
-          simp only [Model.KM.toK, Model.KM.flushed, List.map_map, Function.comp_def]
-          exact take_flushed_eq_of_le_checkedPrefix k.entries hle
+          rw [Model.KM.toK_flushed]
+          exact Leap.Statement.flushed_take_of_le hle
         refine ⟨htag, ?_, htrue, ?_⟩
         · change (st.saved[r]'(hsync.savedLen ▸ hr)).2.map Prod.fst =
               (k.flushed.toK.entries.take (k.marks[r]'hr).len).map (·.decl)
           rw [htake']
           exact htake
         · rw [hcp, hlenEq]
-          exact hle.trans (checkedPrefix_length_le' _) }
+          exact hle.trans (Leap.Statement.checkedPrefix_length_le _) }
 
 private theorem acceptedSyncM6_of_import {k k' : Model.KM} {st : AcceptedStateM6}
     {new : List Model.MEntry} {newDecls : List Model.Decl} {arts' : List (Model.ModIdx × Nat × Model.Installed)}
@@ -4586,13 +4446,17 @@ private theorem acceptedSyncM6_of_import {k k' : Model.KM} {st : AcceptedStateM6
         have hmkEq : k'.marks[r]'hr = k.marks[r]'hr' := by
           simp only [hk', Model.KM.flushed]
         have hleK : (k.marks[r]'hr').len ≤ k.toK.entries.length :=
-          hle.trans (checkedPrefix_length_le' _)
+          hle.trans (Leap.Statement.checkedPrefix_length_le _)
         have htake' : (k'.toK.entries.take (k.marks[r]'hr').len).map (·.decl) =
             (k.toK.entries.take (k.marks[r]'hr').len).map (·.decl) := by
-          rw [hk']
-          simp only [Model.KM.toK, Model.KM.flushed, List.map_append, List.map_map, Function.comp_def]
-          rw [List.take_append_of_le_length (by simpa only [Model.KM.toK, List.length_map] using hleK)]
-          rw [take_flushed_eq_of_le_checkedPrefix k.entries hle]
+          have htakeFl : k.flushed.toK.entries.take (k.marks[r]'hr').len =
+              k.toK.entries.take (k.marks[r]'hr').len := by
+            rw [Model.KM.toK_flushed]
+            exact Leap.Statement.flushed_take_of_le hle
+          have happ : k'.toK.entries = k.flushed.toK.entries ++ new.map (·.toEntry) := by
+            rw [hk']; simp [Model.KM.toK, Model.KM.flushed]
+          rw [happ, List.take_append_of_le_length (by simpa only [Model.KM.toK, Model.KM.flushed, List.length_map] using hleK),
+            htakeFl]
         refine ⟨?_, ?_, htrue, ?_⟩
         · simpa only [AcceptedStateM6.settle, hmkEq] using htag
         · simpa only [AcceptedStateM6.settle, hmkEq, htake'] using htake
@@ -5068,9 +4932,8 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
       refine ⟨le_rfl, ?_⟩
       rcases hentries' with hEq | hFl
       · rw [hEq]
-      · rw [hFl]
-        simpa only [Model.KM.toK, Model.KM.flushed, List.map_map, Function.comp_def] using
-          (take_flushed_eq_of_le_checkedPrefix (kPre j).entries (hsync j).settledLeChecked).symm
+      · rw [hFl, Model.KM.toK_flushed]
+        exact (Leap.Statement.flushed_take_of_le (hsync j).settledLeChecked).symm
     · rw [Function.update_of_ne hxj]; exact ⟨le_rfl, rfl⟩
   · intro _ _ _ _ _ _ h; cases h
   · intro _ _ _ _ _ h; cases h
@@ -5728,7 +5591,7 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
   subst hev
   obtain ⟨s, rawMod, hbs, s', rp, used, rs', live, hat, replies, postDraws, run, hp, hpost⟩ :=
     import_step_run hstep
-  obtain ⟨htf, hinact, _⟩ := import_ok_preconditions run
+  obtain ⟨htf, hinact, _⟩ := import_ok_guards replies run
   have hnotFailed : (kPre j).failed = false := by
     have hl := hsim.liveInv j s live
     cases hf : (kPre j).failed with
@@ -6014,12 +5877,18 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
         exact hscPreLe.trans (Nat.le_add_right _ _)
       · have hleCP := (hsync j).settledLeChecked
         have hleK : settledCount (acceptedDagState F W ms ren k i j).decls ≤ (kPre j).entries.length := by
-          have := hleCP.trans (checkedPrefix_length_le' _)
+          have := hleCP.trans (Leap.Statement.checkedPrefix_length_le _)
           simpa only [Model.KM.toK, List.length_map] using this
-        rw [hk']
-        simp only [Model.KM.toK, Model.KM.flushed, List.map_append, List.map_map, Function.comp_def]
-        rw [List.take_append_of_le_length (by simpa only [Model.KM.toK, List.length_map] using hleK)]
-        exact (take_flushed_eq_of_le_checkedPrefix (kPre j).entries hleCP).symm
+        have htakeFl : (kPre j).flushed.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
+            (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) := by
+          rw [Model.KM.toK_flushed]
+          exact Leap.Statement.flushed_take_of_le hleCP
+        have happ : k'.toK.entries = (kPre j).flushed.toK.entries ++
+            (((kAt src.run src.step iidJ).flushed.entries.filter (·.owner == some MW.index)).map
+              (Model.MEntry.renameForImport φ M.index)).map (·.toEntry) := by
+          rw [hk']; simp [Model.KM.toK, Model.KM.flushed]
+        rw [happ, List.take_append_of_le_length (by simpa only [Model.KM.toK, Model.KM.flushed, List.length_map] using hleK),
+          htakeFl]
     · rw [Function.update_of_ne hxj, haccOther x hxj]
       exact ⟨le_rfl, rfl⟩
   · intro _ _ _ _ _ _ h; cases h
