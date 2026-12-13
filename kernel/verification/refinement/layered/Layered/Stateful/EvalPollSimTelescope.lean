@@ -792,110 +792,85 @@ private theorem inductive_recursive_argument_false_poll_sim_gen
   have hfalseS0 := allFalsePolls_split_left hfalse1 preTail2
   have hleg2 := allReplies_suffix (pre2 ▸ hleg1)
   have hfalse2 := allFalsePolls_split_right hfalse1 pre2
-  have hs0 : (match r1 with
-      | core.result.Result.Ok val => do
-        let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref (withTokenChecker tok₀ ck1).en.t
-        let nv ← scope_backend.Storage.view_node s1 val
-        match nv with
-        | scope_backend.NodeView.Pi a b =>
-          let (a1, ck2) ← inductive.unannotated (withTokenChecker tok₀ ck1) a
-          let (r2, ck3) ← check.Checker.checked_local ck2 a1 (some val)
-          match r2 with
-          | core.result.Result.Ok val1 =>
-            let xs1 ← alloc.vec.Vec.push xs0 val1
-            let (e2, t) ← term.Terms.subst ck3.en.t b val1
-            Result.ok (Sum.inr ({ ck3 with en := { ck3.en with t } }, e2, xs1, ev0, ctx0))
-          | core.result.Result.Err e2 =>
-            Result.ok (Sum.inl (core.result.Result.Err e2, ck3))
-        | _ =>
-          let (o, ck2) ← inductive.ind_app (withTokenChecker tok₀ ck1) val inds0 params0 levels0
-          let o1 ← core.option.Option.map
-            inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32
-            o (val, xs0)
-          Result.ok (Sum.inl (core.result.Result.Ok o1, ck2))
-      | core.result.Result.Err e2 =>
-        Result.ok (Sum.inl (core.result.Result.Err e2, withTokenChecker tok₀ ck1))) =
-      Result.ok (match s0 with
-        | Sum.inl (rOut, ckOut) => Sum.inl (rOut, withTokenChecker tok₀ ckOut)
-        | Sum.inr (ckOut, e2, xs1, ev1, ctx1) => Sum.inr (withTokenChecker tok₀ ckOut, e2, xs1, ev1, ctx1)) ∧
-    (match s0 with
-      | Sum.inl (_, ckOut) => EvalTransferWF ckOut.en ∧ EngineStepFrame ck1.en ckOut.en ∧
-          (RecordedModeOK ck1.en → RecordedModeOK ckOut.en)
-      | Sum.inr (ckOut, _, _, _, _) => EvalTransferWF ckOut.en ∧ EngineStepFrame ck1.en ckOut.en ∧
-          (RecordedModeOK ck1.en → RecordedModeOK ckOut.en)) := by
-    cases r1 with
-    | Err e2 =>
-      have fin := (MBody.evalWith_lift_ok s0Run).1
-      cases Result.ok_injective fin
-      exact ⟨rfl, hwf1, EngineStepFrame.refl _, id⟩
-    | Ok val =>
-      dsimp only at s0Run ⊢
-      obtain ⟨sc, hsc, s0Run⟩ := bind_lift_ok s0Run
-      change Result.ok ck1.en.t.scope = Result.ok sc at hsc; cases Result.ok_injective hsc
-      obtain ⟨nv, midA, vRun, s0Run⟩ := bind_body_ok s0Run
-      obtain ⟨uA, preA⟩ := body_prefix _ _ vRun
-      have hv := scope_backend.Storage.view_node_src hwf1.storeWF.packed hwf1.storeWF.extra hleg1 vRun
-      have hlegA := allReplies_suffix (preA ▸ hleg1)
-      have hfalseA := allFalsePolls_split_right hfalseS0 preA
-      rw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref (withTokenChecker tok₀ ck1).en.t = Result.ok ck1.en.t.scope from rfl, bind_ok,
-        hv, bind_ok]
-      cases nv with
-      | Pi a b =>
-        dsimp only at s0Run ⊢
-        obtain ⟨⟨a1, ck2⟩, midB, uRun, s0Run⟩ := bind_body_ok s0Run
-        obtain ⟨uB, preB⟩ := body_prefix _ _ uRun
-        obtain ⟨huSrc, hck2en⟩ := inductive_unannotated_flat_src hwf1 hlegA uRun
-        have huTok := (inductive_unannotated_tok tok₀ ck1 ck2 a a1 huSrc).1
-        have hlegB := allReplies_suffix (preB ▸ hlegA)
-        have hfalseB := allFalsePolls_split_right hfalseA preB
-        obtain ⟨⟨r2, ck3⟩, midC, clRun, s0Run⟩ := bind_body_ok s0Run
-        obtain ⟨uC, preC⟩ := body_prefix _ _ clRun
-        obtain ⟨uTailC, preTailC⟩ := member_prefix consumed _ _ s0Run
-        obtain ⟨clSrc, hwf3, hfr3, hrec3⟩ :=
-          checker_checked_local_false_poll_sim_gen tok₀ (hck2en.symm ▸ hwf1) hlegB
-            (allFalsePolls_split_left hfalseB preTailC) clRun
-        have hlegC := allReplies_suffix (preC ▸ hlegB)
-        rw [huTok, bind_ok]
-        simp only [Aeneas.Std.uncurry_apply_pair]
-        rw [clSrc, bind_ok]
-        simp only [Aeneas.Std.uncurry_apply_pair]
-        cases r2 with
-        | Err e2 =>
-          have fin := (MBody.evalWith_lift_ok s0Run).1
-          cases Result.ok_injective fin
-          exact ⟨rfl, hwf3, hck2en ▸ hfr3, hck2en ▸ hrec3⟩
-        | Ok val1 =>
-          dsimp only at s0Run ⊢
-          obtain ⟨xs1, hxs1, s0Run⟩ := bind_lift_ok s0Run
-          obtain ⟨⟨e2, t2⟩, midD, subRun, s0Run⟩ := bind_body_ok s0Run
-          obtain ⟨subSrc, ht2, hu2, hpre2⟩ := terms_subst_flat_src (TermsFlatWF.of_evalTransferWF hwf3) hlegC subRun
-          have fin := (MBody.evalWith_lift_ok s0Run).1
-          cases Result.ok_injective fin
-          rw [hxs1, bind_ok]
-          erw [subSrc, bind_ok]
-          simp only [Aeneas.Std.uncurry_apply_pair]
-          exact ⟨rfl, evalTransferWF_withTerms_ck hwf3 ht2 hu2,
-            (hck2en ▸ hfr3).trans (stepFrame_withTerms hpre2), hck2en ▸ hrec3⟩
-      | _ =>
-        dsimp only at s0Run ⊢
-        obtain ⟨o1, ck2, rfl, hres, hwf2, hfr2, hrec2⟩ := recursive_arg_non_pi tok₀ hwf1 hlegA s0Run
-        exact ⟨hres, hwf2, hfr2, hrec2⟩
-  have hs0_1 := hs0.1
-  dsimp only at hs0_1
-  erw [hs0_1, bind_ok]
-  cases s0 with
-  | inl p =>
-    rcases p with ⟨rOut, ckOut⟩
+  -- Split `r1` on the goal itself: the generated matcher reduces on each constructor, so no
+  -- restated copy of the branch is needed.
+  cases r1 with
+  | Err e2 =>
+    have fin0 := (MBody.evalWith_lift_ok s0Run).1
+    cases Result.ok_injective fin0
     have fin := (MBody.evalWith_lift_ok run).1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-    exact ⟨rfl, hs0.2.1, hfr1.trans hs0.2.2.1, fun h => hs0.2.2.2 (hrec1 h)⟩
-  | inr t =>
-    rcases t with ⟨ckOut, e2, xs1, ev1, ctx1⟩
-    obtain ⟨hwfOut, hfrOut, hrecOut⟩ := hs0.2
-    obtain ⟨ihSrc, hwfEnd, hfrEnd, hrecEnd⟩ :=
-      (ih () (inds0, params0, levels0, ckOut, e2, xs1, ev1, ctx1) mid2 (resV, ckV) finish
-        (MBody.evalWith_call_ok run)).2 hwfOut hleg2 hfalse2
-    exact ⟨ihSrc, hwfEnd, (hfr1.trans hfrOut).trans hfrEnd, fun h => hrecEnd (hrecOut (hrec1 h))⟩
+    exact ⟨by simp only [bind_ok], hwf1, hfr1, hrec1⟩
+  | Ok val =>
+    dsimp only at s0Run ⊢
+    obtain ⟨sc, hsc, s0Run⟩ := bind_lift_ok s0Run
+    change Result.ok ck1.en.t.scope = Result.ok sc at hsc; cases Result.ok_injective hsc
+    obtain ⟨nv, midA, vRun, s0Run⟩ := bind_body_ok s0Run
+    obtain ⟨uA, preA⟩ := body_prefix _ _ vRun
+    have hv := scope_backend.Storage.view_node_src hwf1.storeWF.packed hwf1.storeWF.extra hleg1 vRun
+    have hlegA := allReplies_suffix (preA ▸ hleg1)
+    have hfalseA := allFalsePolls_split_right hfalseS0 preA
+    rw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref (withTokenChecker tok₀ ck1).en.t = Result.ok ck1.en.t.scope from rfl, bind_ok,
+      hv, bind_ok]
+    cases nv with
+    | Pi a b =>
+      dsimp only at s0Run ⊢
+      obtain ⟨⟨a1, ck2⟩, midB, uRun, s0Run⟩ := bind_body_ok s0Run
+      obtain ⟨uB, preB⟩ := body_prefix _ _ uRun
+      obtain ⟨huSrc, hck2en⟩ := inductive_unannotated_flat_src hwf1 hlegA uRun
+      have huTok := (inductive_unannotated_tok tok₀ ck1 ck2 a a1 huSrc).1
+      have hlegB := allReplies_suffix (preB ▸ hlegA)
+      have hfalseB := allFalsePolls_split_right hfalseA preB
+      obtain ⟨⟨r2, ck3⟩, midC, clRun, s0Run⟩ := bind_body_ok s0Run
+      obtain ⟨uC, preC⟩ := body_prefix _ _ clRun
+      obtain ⟨uTailC, preTailC⟩ := member_prefix consumed _ _ s0Run
+      obtain ⟨clSrc, hwf3, hfr3, hrec3⟩ :=
+        checker_checked_local_false_poll_sim_gen tok₀ (hck2en.symm ▸ hwf1) hlegB
+          (allFalsePolls_split_left hfalseB preTailC) clRun
+      have hlegC := allReplies_suffix (preC ▸ hlegB)
+      have hfr3' : EngineStepFrame ck1.en ck3.en := hck2en ▸ hfr3
+      have hrec3' : RecordedModeOK ck1.en → RecordedModeOK ck3.en := hck2en ▸ hrec3
+      rw [huTok, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      rw [clSrc, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      cases r2 with
+      | Err e2 =>
+        have fin0 := (MBody.evalWith_lift_ok s0Run).1
+        cases Result.ok_injective fin0
+        have fin := (MBody.evalWith_lift_ok run).1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+        exact ⟨by simp only [bind_ok], hwf3, hfr1.trans hfr3', fun h => hrec3' (hrec1 h)⟩
+      | Ok val1 =>
+        dsimp only at s0Run ⊢
+        obtain ⟨xs1, hxs1, s0Run⟩ := bind_lift_ok s0Run
+        obtain ⟨⟨e2, t2⟩, midD, subRun, s0Run⟩ := bind_body_ok s0Run
+        obtain ⟨subSrc, ht2, hu2, hpre2⟩ := terms_subst_flat_src (TermsFlatWF.of_evalTransferWF hwf3) hlegC subRun
+        have fin0 := (MBody.evalWith_lift_ok s0Run).1
+        cases Result.ok_injective fin0
+        rw [hxs1, bind_ok]
+        erw [subSrc, bind_ok]
+        simp only [Aeneas.Std.uncurry_apply_pair]
+        obtain ⟨ihSrc, hwfEnd, hfrEnd, hrecEnd⟩ :=
+          (ih () _ mid2 (resV, ckV) finish (MBody.evalWith_call_ok run)).2
+            (evalTransferWF_withTerms_ck hwf3 ht2 hu2) hleg2 hfalse2
+        exact ⟨by simp only [bind_ok]; exact ihSrc, hwfEnd,
+          (hfr1.trans (hfr3'.trans (stepFrame_withTerms hpre2))).trans hfrEnd,
+          fun h => hrecEnd (hrec3' (hrec1 h))⟩
+    | _ =>
+      dsimp only at s0Run ⊢
+      obtain ⟨⟨o, ck2⟩, _, iaRun, s0Run⟩ := bind_body_ok s0Run
+      obtain ⟨hiaSrc, hck2eq⟩ := inductive_ind_app_flat_src tok₀ hwf1 hlegA iaRun
+      have fin1 := (MBody.evalWith_lift_ok s0Run).1
+      obtain ⟨o1, ho1, fin1⟩ := bind_eq_ok fin1
+      cases Result.ok_injective fin1
+      rw [hiaSrc, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      rw [ho1, bind_ok]
+      have fin := (MBody.evalWith_lift_ok run).1
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+      exact ⟨by simp only [bind_ok], hck2eq ▸ hwf1, hfr1.trans (hck2eq ▸ EngineStepFrame.refl _),
+        fun h => hck2eq ▸ hrec1 h⟩
 
 set_option maxHeartbeats 800000 in
 -- `positive_loop` has six diagnostic/reduction branches inside `Body.mutual_spec`.
