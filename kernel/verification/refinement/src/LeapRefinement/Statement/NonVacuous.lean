@@ -5,6 +5,7 @@ public import LeapRefinement.Statement.Soundness
 public import LeapRefinement.EndStatement.Statement
 public import Model.Host
 public import LeapRefinement.Host.WorkerProgram
+import all Aeneas.Std.Core.Core
 
 /-!
 # Concrete non-vacuity witness decomposition (`NonVacuous (Runs b)`, `kernel-end-statement-leap.md` §1.4 item 0)
@@ -2030,83 +2031,87 @@ def witnessInp0 : parse.Input :=
     clique := none, views := emptyModuleViews, fingerprints := emptyFingerprints,
     root := false, root_view := none }
 
+theorem quietEval_initUniverses {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p} :
+    QuietEval h tls Body.Kernel.term.Universes.Insts.CoreDefaultDefault.default initUniverses := by
+  unfold Body.Kernel.term.Universes.Insts.CoreDefaultDefault.default
+  apply QuietEval.bind (QuietEval.lift (arena_default_ok level_ast.Univ))
+  apply QuietEval.bind (QuietEval.lift (interner_default_ok level_ast.Univ U32))
+  apply QuietEval.bind
+  · unfold Body.Kernel.term.Universes.level Body.Kernel.verified_level_store.intern
+    apply QuietEval.bind (a := (some 0#u32, initUnivArena, initUnivInterner))
+    · apply QuietEval.bind (a := 0#usize)
+      · exact QuietEval.lift (by
+          simp only [emptyArena, emptyBase, verified_arena.Arena.len, storage.Base.impl.len,
+            alloc.sync.Arc.deref, lift, alloc.vec.Vec.len, bind_ok]
+          exact congrArg Result.ok (usize_wrapping_add_eq (by
+            simp only [Usize.ofNatCore_val_eq, vec_new_val]; simp)))
+      · apply QuietEval.bind (QuietEval.lift (v := true) (by simp [verified_level_store.fits]))
+        rw [dite_eq_left_of_eq_true (eq_true rfl)]
+        apply QuietEval.bind (a := none)
+        · unfold Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Generated.Bodies.L000_12
+          apply QuietEval.bind (QuietEval.lift (v := none) (by
+            simp [emptyInterner, emptyHashMap, std.collections.hash.map.HashMap.get,
+              KernelModel.FiniteMap.search, KernelModel.FiniteMap.empty, bind_ok]))
+          apply QuietEval.bind (QuietEval.lift (v := emptyMap level_ast.Univ U32) (by
+            simp [emptyInterner, alloc.sync.Arc.deref, lift]))
+          unfold Body.Kernel.storage.Map.get.i3831598900.LeapRefinement.Host.Generated.Bodies.L000_12
+          apply QuietEval.bind (QuietEval.lift (v := none) (by
+            simp [emptyMap, emptyHashMap, std.collections.hash.map.HashMap.get,
+              KernelModel.FiniteMap.search, KernelModel.FiniteMap.empty, bind_ok]))
+          dsimp only
+          rw [dite_eq_left_of_eq_true (by simp [emptyMap, core.option.Option.is_none])]
+          exact QuietEval.lift rfl
+        · dsimp only
+          apply QuietEval.bind (QuietEval.lift (v := Sum.inl ()) rfl)
+          dsimp only
+          have hne : ¬ (0#usize = core.num.Usize.MAX) := by
+            intro heq; simp only [core.num.Usize.MAX] at heq; scalar_tac
+          have hgt : ¬ (0#usize > UScalar.cast UScalarTy.Usize core.num.U32.MAX) := by
+            simp only [GT.gt, not_lt]; scalar_tac
+          rw [dite_eq_right_of_eq_false (eq_false hne)]
+          apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize core.num.U32.MAX) rfl)
+          rw [dite_eq_right_of_eq_false (eq_false hgt)]
+          apply QuietEval.bind (QuietEval.lift (v := 0#u32) (by
+            simp only [lift]; exact congrArg Result.ok (cast_usize_to_u32_eq rfl)))
+          apply QuietEval.bind (QuietEval.lift (v := initUnivArena) (by
+            unfold verified_arena.Arena.push emptyArena initUnivArena
+            rw [vec_push_eq (h := by rw [vec_new_val]; simp; scalar_tac), bind_ok]; simp))
+          apply QuietEval.bind
+          · unfold Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Generated.Bodies.L000_12
+            have hp : ¬ ((emptyInterner level_ast.Univ U32).private = true) := by simp [emptyInterner]
+            rw [dite_eq_right_of_eq_false (eq_false hp)]
+            apply QuietEval.bind (QuietEval.lift (v := true) (by
+              simp [emptyInterner, emptyHashMap, std.collections.hash.map.HashMap.is_empty,
+                KernelModel.FiniteMap.empty]))
+            rw [dite_eq_left_of_eq_true (eq_true rfl)]
+            have hl : ¬ ((emptyInterner level_ast.Univ U32).leases > 0#usize) := by
+              simp [emptyInterner, GT.gt]
+            rw [dite_eq_right_of_eq_false (eq_false hl)]
+            apply QuietEval.bind (by
+              unfold Body.Kernel.verified_exclusive.arc_exclusive_mut.i780701875.LeapRefinement.Host.Generated.Bodies.L000_12
+              exact QuietEval.arcExclusiveMut .levelInterner (emptyMap level_ast.Univ U32) _)
+            apply QuietEval.bind
+            · unfold Body.Kernel.storage.Map.insert.i3060476890.LeapRefinement.Host.Generated.Bodies.L000_12
+              apply QuietEval.bind (QuietEval.lift (v := Sum.inr (singletonMap level_ast.Univ.Zero 0#u32)) (by
+                unfold emptyMap singletonMap singletonHashMap putHashMap std.collections.hash.map.HashMap.insert
+                  KernelModel.FiniteMap.search
+                simp only [emptyHashMap, KernelModel.FiniteMap.empty, core.option.Option.is_none,
+                  Option.isNone, ↓reduceIte, bind_ok]
+                rw [withContents_eq _ _ (by simp [KernelModel.FiniteMap.put, KernelModel.FiniteMap.erase]; scalar_tac),
+                  bind_ok, bind_ok]; rfl))
+              exact QuietEval.lift rfl
+            · exact QuietEval.lift (v := initUnivInterner) rfl
+          · exact QuietEval.lift (v := (some 0#u32, initUnivArena, initUnivInterner)) rfl
+    · exact QuietEval.lift (v := (0#u32, initUniverses)) (by
+        simp [core.option.Option.expect, initUniverses])
+  · exact QuietEval.lift (v := initUniverses) rfl
+
 theorem quietEval_terms_new {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p} :
     QuietEval h tls Body.Kernel.term.Terms.new initTerms := by
   unfold Body.Kernel.term.Terms.new Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default
   apply QuietEval.bind (QuietEval.lift storage_default_ok)
   apply QuietEval.bind
-  · unfold Body.Kernel.term.Universes.Insts.CoreDefaultDefault.default
-    apply QuietEval.bind (QuietEval.lift (arena_default_ok level_ast.Univ))
-    apply QuietEval.bind (QuietEval.lift (interner_default_ok level_ast.Univ U32))
-    apply QuietEval.bind
-    · unfold Body.Kernel.term.Universes.level Body.Kernel.verified_level_store.intern
-      apply QuietEval.bind (a := (some 0#u32, initUnivArena, initUnivInterner))
-      · apply QuietEval.bind (a := 0#usize)
-        · exact QuietEval.lift (by
-            simp only [emptyArena, emptyBase, verified_arena.Arena.len, storage.Base.impl.len,
-              alloc.sync.Arc.deref, lift, alloc.vec.Vec.len, bind_ok]
-            exact congrArg Result.ok (usize_wrapping_add_eq (by
-              simp only [Usize.ofNatCore_val_eq, vec_new_val]; simp)))
-        · apply QuietEval.bind (QuietEval.lift (v := true) (by simp [verified_level_store.fits]))
-          rw [dite_eq_left_of_eq_true (eq_true rfl)]
-          apply QuietEval.bind (a := none)
-          · unfold Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Generated.Bodies.L000_12
-            apply QuietEval.bind (QuietEval.lift (v := none) (by
-              simp [emptyInterner, emptyHashMap, std.collections.hash.map.HashMap.get,
-                KernelModel.FiniteMap.search, KernelModel.FiniteMap.empty, bind_ok]))
-            apply QuietEval.bind (QuietEval.lift (v := emptyMap level_ast.Univ U32) (by
-              simp [emptyInterner, alloc.sync.Arc.deref, lift]))
-            unfold Body.Kernel.storage.Map.get.i3831598900.LeapRefinement.Host.Generated.Bodies.L000_12
-            apply QuietEval.bind (QuietEval.lift (v := none) (by
-              simp [emptyMap, emptyHashMap, std.collections.hash.map.HashMap.get,
-                KernelModel.FiniteMap.search, KernelModel.FiniteMap.empty, bind_ok]))
-            dsimp only
-            rw [dite_eq_left_of_eq_true (by simp [emptyMap, core.option.Option.is_none])]
-            exact QuietEval.lift rfl
-          · dsimp only
-            apply QuietEval.bind (QuietEval.lift (v := Sum.inl ()) rfl)
-            dsimp only
-            have hne : ¬ (0#usize = core.num.Usize.MAX) := by
-              intro heq; simp only [core.num.Usize.MAX] at heq; scalar_tac
-            have hgt : ¬ (0#usize > UScalar.cast UScalarTy.Usize core.num.U32.MAX) := by
-              simp only [GT.gt, not_lt]; scalar_tac
-            rw [dite_eq_right_of_eq_false (eq_false hne)]
-            apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize core.num.U32.MAX) rfl)
-            rw [dite_eq_right_of_eq_false (eq_false hgt)]
-            apply QuietEval.bind (QuietEval.lift (v := 0#u32) (by
-              simp only [lift]; exact congrArg Result.ok (cast_usize_to_u32_eq rfl)))
-            apply QuietEval.bind (QuietEval.lift (v := initUnivArena) (by
-              unfold verified_arena.Arena.push emptyArena initUnivArena
-              rw [vec_push_eq (h := by rw [vec_new_val]; simp; scalar_tac), bind_ok]; simp))
-            apply QuietEval.bind
-            · unfold Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Generated.Bodies.L000_12
-              have hp : ¬ ((emptyInterner level_ast.Univ U32).private = true) := by simp [emptyInterner]
-              rw [dite_eq_right_of_eq_false (eq_false hp)]
-              apply QuietEval.bind (QuietEval.lift (v := true) (by
-                simp [emptyInterner, emptyHashMap, std.collections.hash.map.HashMap.is_empty,
-                  KernelModel.FiniteMap.empty]))
-              rw [dite_eq_left_of_eq_true (eq_true rfl)]
-              have hl : ¬ ((emptyInterner level_ast.Univ U32).leases > 0#usize) := by
-                simp [emptyInterner, GT.gt]
-              rw [dite_eq_right_of_eq_false (eq_false hl)]
-              apply QuietEval.bind (by
-                unfold Body.Kernel.verified_exclusive.arc_exclusive_mut.i780701875.LeapRefinement.Host.Generated.Bodies.L000_12
-                exact QuietEval.arcExclusiveMut .levelInterner (emptyMap level_ast.Univ U32) _)
-              apply QuietEval.bind
-              · unfold Body.Kernel.storage.Map.insert.i3060476890.LeapRefinement.Host.Generated.Bodies.L000_12
-                apply QuietEval.bind (QuietEval.lift (v := Sum.inr (singletonMap level_ast.Univ.Zero 0#u32)) (by
-                  unfold emptyMap singletonMap singletonHashMap putHashMap std.collections.hash.map.HashMap.insert
-                    KernelModel.FiniteMap.search
-                  simp only [emptyHashMap, KernelModel.FiniteMap.empty, core.option.Option.is_none,
-                    Option.isNone, ↓reduceIte, bind_ok]
-                  rw [withContents_eq _ _ (by simp [KernelModel.FiniteMap.put, KernelModel.FiniteMap.erase]; scalar_tac),
-                    bind_ok, bind_ok]; rfl))
-                exact QuietEval.lift rfl
-              · exact QuietEval.lift (v := initUnivInterner) rfl
-            · exact QuietEval.lift (v := (some 0#u32, initUnivArena, initUnivInterner)) rfl
-      · exact QuietEval.lift (v := (0#u32, initUniverses)) (by
-          simp [core.option.Option.expect, initUniverses])
-    · exact QuietEval.lift (v := initUniverses) rfl
+  · exact quietEval_initUniverses
   · exact QuietEval.lift (v := initTerms) (by
       simp only [hashMap_default_ok, alloc.vec.Vec.Insts.CoreDefaultDefault.default, bind_ok]; rfl)
 
@@ -4269,6 +4274,1187 @@ theorem callerSerial_snoc_entry {b : BuildIdentity} {pref : RustPrefix} {σ : Co
       (sessionArmWitness c args ret out) q :=
     (sessionEntry_eval_iff (serialEvent (endState pref) c ret post delta) args out q List.nil).mp hqEval
   exact callerSerial_snoc_quiet hs hret hargs hleave hbody hqCur
+
+/-! ### Step 7: Concrete flush worker & 2-lane concurrent replay -/
+
+theorem QuietEval.read_storeSize {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    (s : nbe.Store) :
+    QuietEval h tls (Body.read (σ := Generated.signature) Site.storeSize s) 0#usize := by
+  intro rest
+  refine ⟨[⟨Site.storeSize, s, 0#usize, 0⟩], ?_, ?_⟩
+  · intro r hr; simp only [List.mem_singleton] at hr; subst hr; trivial
+  · have := congrFun (Body.read_eval (σ := Generated.signature) Site.storeSize s)
+      ([⟨Site.storeSize, s, 0#usize, 0⟩] ++ rest)
+    rw [this]; simp [takeReply]; rfl
+
+theorem QuietEval.read_atomicBoolLoad_never {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    (a : Arg Site.atomicBoolLoad)
+    (hnever : Flag.ofCell (p := p) a.1.cell = some .never) :
+    QuietEval h tls (Body.read (σ := Generated.signature) Site.atomicBoolLoad a) false := by
+  intro rest
+  refine ⟨[⟨Site.atomicBoolLoad, a, false, 0⟩], ?_, ?_⟩
+  · intro r hr; simp only [List.mem_singleton] at hr; subst hr; exact ⟨hnever, rfl⟩
+  · have := congrFun (Body.read_eval (σ := Generated.signature) Site.atomicBoolLoad a)
+      ([⟨Site.atomicBoolLoad, a, false, 0⟩] ++ rest)
+    rw [this]; simp [takeReply]
+
+/-- Helper for total `Result` bind chaining. -/
+private theorem res_bind_total {α β : Type} {m : Result α} {f : α → Result β}
+    (hm : ∃ a, m = Result.ok a) (hf : ∀ a, m = Result.ok a → ∃ b, f a = Result.ok b) :
+    ∃ b, Std.bind m f = Result.ok b := by
+  obtain ⟨a, ha⟩ := hm
+  obtain ⟨b, hb⟩ := hf a ha
+  exact ⟨b, by rw [ha]; exact (Aeneas.Std.bind_ok _ _).trans hb⟩
+
+private theorem res_bind_step {α β : Type} {m : Result α} {a : α} {f : α → Result β}
+    (hm : m = Result.ok a) (hf : ∃ b, f a = Result.ok b) :
+    ∃ b, Std.bind m f = Result.ok b :=
+  res_bind_total ⟨a, hm⟩ fun _ h => by rw [hm] at h; cases Result.ok_injective h; exact hf
+
+/-- Concrete slot index in a 1024-slot `table.Table` (`shift = 54#u32`). -/
+def tableHome1024 (key : U64) : Usize :=
+  UScalar.cast .Usize (Std.U64.wrapping_shr (core.num.U64.wrapping_mul key 11400714819323198485#u64) 54#u32)
+
+theorem tableHome1024_lt (key : U64) : (tableHome1024 key).val < 1024 := by
+  unfold tableHome1024
+  have hlt : (Std.U64.wrapping_shr (core.num.U64.wrapping_mul key 11400714819323198485#u64) 54#u32).val < 1024 := by
+    have hbv : (Std.U64.wrapping_shr (core.num.U64.wrapping_mul key 11400714819323198485#u64) 54#u32).bv =
+        (core.num.U64.wrapping_mul key 11400714819323198485#u64).bv >>> (54 % 64) := rfl
+    change (Std.U64.wrapping_shr (core.num.U64.wrapping_mul key 11400714819323198485#u64) 54#u32).bv.toNat < 1024
+    rw [hbv, BitVec.toNat_ushiftRight]
+    have h64 : (core.num.U64.wrapping_mul key 11400714819323198485#u64).bv.toNat < 2 ^ 64 := BitVec.isLt _
+    have h54 : (54 % 64 : Nat) = 54 := rfl
+    change (core.num.U64.wrapping_mul key 11400714819323198485#u64).bv.toNat >>> 54 < 1024
+    rw [Nat.shiftRight_eq_div_pow]
+    exact Nat.div_lt_of_lt_mul (by omega)
+  have hcast : (UScalar.cast .Usize (Std.U64.wrapping_shr (core.num.U64.wrapping_mul key 11400714819323198485#u64) 54#u32)).val =
+      (Std.U64.wrapping_shr (core.num.U64.wrapping_mul key 11400714819323198485#u64) 54#u32).val := by
+    simp only [UScalar.cast, UScalar.val, BitVec.toNat_setWidth, UScalarTy.numBits]
+    have hpow : 1024 ≤ 2 ^ System.Platform.numBits := by
+      cases System.Platform.numBits_eq <;> simp_all
+    exact Nat.mod_eq_of_lt (lt_of_lt_of_le hlt hpow)
+  rw [hcast]; exact hlt
+
+/-- `table.words key` as a pure value. -/
+def tableWordsVal (key : U64) : Array U32 2#usize :=
+  Array.make 2#usize (List.cons (UScalar.cast .U32 (Std.UScalar.wrapping_shr_IScalar key 32#i32))
+    (List.cons (UScalar.cast .U32 key) List.nil))
+
+theorem table_words_eq (key : U64) : table.words key = Result.ok (tableWordsVal key) := by
+  unfold table.words tableWordsVal; simp [lift, bind_ok]
+
+theorem table_get_len_zero {T : Type} (C : core.marker.Copy T) (D : core.default.Default T)
+    (t : table.Table T) (h0 : t.len = 0#usize) (key : U64) :
+    table.Table.get C D t key = Result.ok none := by
+  unfold table.Table.get; simp [h0]
+
+theorem table_grow_empty_ok {T : Type} (C : core.marker.Copy T) (D : core.default.Default T)
+    (t : table.Table T) (hcl : ∀ x : T, C.cloneInst.clone x = Result.ok x)
+    (hs0 : t.slots.val = []) :
+    ∃ t' : table.Table T,
+      table.Table.grow C D t = Result.ok t' ∧
+      t'.slots.val = List.replicate 1024 { key := table.EMPTY, value := t.filler } ∧
+      t'.len = t.len ∧ t'.limit = 784#usize ∧ t'.shift = 54#u32 ∧ t'.filler = t.filler := by
+  unfold table.Table.grow
+  have hlen0 : t.slots.len = 0#usize := by
+    apply uscalar_eq_of_val; simp [alloc.vec.Vec.len, hs0, Usize.ofNatCore_val_eq]
+  have hmin : table.MIN_SLOTS = Result.ok 1024#usize := by
+    unfold table.MIN_SLOTS
+    have hlt : (10#i32).val < UScalarTy.Usize.numBits := by
+      have hnb := System.Platform.numBits_eq
+      change (10 : Int) < (System.Platform.numBits : Int)
+      rcases hnb with h | h <;> simp [h]
+    have hsp := UScalar.ShiftLeft_IScalar_spec 1#usize 10#i32 (UScalar.size .Usize) (by decide) hlt rfl
+    cases hs : (1#usize <<< 10#i32 : Result Usize) with
+    | ret z =>
+      change _ = Result.ok z at hs; rw [hs] at hsp
+      have hz := (WP.spec_ok z).mp hsp
+      refine congrArg Result.ok (uscalar_eq_of_val ?_)
+      rw [hz.1]
+      have hnb := System.Platform.numBits_eq
+      have h1024 : (1024#usize).val = 1024 := by scalar_tac
+      have h1v : (1#usize).val = 1 := by scalar_tac
+      have h10v : (10#i32).toNat = 10 := by decide
+      rw [h1024, h1v, h10v]
+      simp only [UScalar.size, UScalarTy.numBits, ShiftLeft.shiftLeft, Nat.shiftLeft_eq]
+      rcases hnb with h | h <;> simp [h]
+    | vis e k => rw [hs] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
+    | div => rw [hs] at hsp; exact False.elim (WP.spec_div.mp hsp)
+  have hsz : core.cmp.impls.OrdUsize.max (Usize.wrapping_mul 2#usize 0#usize) 1024#usize = 1024#usize := by
+    apply uscalar_eq_of_val
+    rw [core.cmp.impls.OrdUsize.max_val]
+    have hm0 : (Usize.wrapping_mul 2#usize 0#usize).val = 0 := by
+      simp [Usize.wrapping_mul, UScalar.val]
+    rw [hm0]
+    rfl
+  have h1024 : (1024#usize).val = 1024 := rfl
+  have hfe : ∃ v : alloc.vec.Vec (table.Slot T),
+      v.val = List.replicate 1024 { key := table.EMPTY, value := t.filler } ∧
+      alloc.vec.from_elem (table.Slot.Insts.CoreCloneClone C.cloneInst)
+        { key := table.EMPTY, value := t.filler } 1024#usize = Result.ok v := by
+    unfold alloc.vec.from_elem
+    have hclSlot : ∀ sl ∈ List.replicate (1024#usize).val ({ key := table.EMPTY, value := t.filler } : table.Slot T),
+        (table.Slot.Insts.CoreCloneClone C.cloneInst).clone sl = Result.ok sl := by
+      intro sl _; unfold table.Slot.Insts.CoreCloneClone table.Slot.Insts.CoreCloneClone.clone
+      simp only [core.array.CloneArray.clone, core.clone.CloneU32, hcl, bind_ok]
+      have har : ∀ (a : Array U32 2#usize),
+          Array.clone (fun x => Result.ok (core.clone.impls.CloneU32.clone x)) a = Result.ok a := by
+        intro a
+        have hsp := Array.clone_spec (clone := fun x => Result.ok (core.clone.impls.CloneU32.clone x)) (s := a)
+          (fun _ _ => rfl)
+        cases hc : Array.clone (fun x => Result.ok (core.clone.impls.CloneU32.clone x)) a with
+        | ret a' =>
+          change _ = Result.ok a' at hc; rw [hc] at hsp
+          have h1 := (WP.spec_ok a').mp hsp
+          exact congrArg Result.ok h1
+        | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
+        | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
+      rw [har]; simp [bind_ok]
+    have hsp := List.clone_spec hclSlot
+    cases hclL : List.clone (table.Slot.Insts.CoreCloneClone C.cloneInst).clone
+        (List.replicate (1024#usize).val ({ key := table.EMPTY, value := t.filler } : table.Slot T)) with
+    | ret l' =>
+      change _ = Result.ok l' at hclL; rw [hclL] at hsp
+      have hl := (WP.spec_ok l').mp hsp
+      have hlen_le : l'.val.length ≤ Usize.max := by rw [hl.1, List.length_replicate, h1024]; scalar_tac
+      refine ⟨alloc.vec.Vec.from l'.val hlen_le, ?_, ?_⟩
+      · rw [vec_from_val, hl.1, h1024]
+      · exact (Aeneas.Std.bind_ok _ _).trans (congrArg Result.ok (by
+          unfold alloc.vec.Vec.from Slice.from; rfl))
+    | vis e k => rw [hclL] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
+    | div => rw [hclL] at hsp; exact False.elim (WP.spec_div.mp hsp)
+  rcases hfe with ⟨v, hv_val, hfe_eq⟩
+  have htz : core.num.Usize.trailing_zeros 1024#usize = Result.ok 10#u32 := by
+    unfold core.num.Usize.trailing_zeros
+    dsimp only
+    have hnb : System.Platform.numBits = 32 ∨ System.Platform.numBits = 64 := System.Platform.numBits_eq
+    rcases hnb with h32 | h64
+    · simp only [Usize.numBits, UScalarTy.numBits, h32, h1024]
+      split
+      · rename_i hc
+        refine congrArg Result.ok (uscalar_eq_of_val ?_)
+        rw [U32.ofNatCore_val_eq]; decide
+      · rename_i hc; exfalso; exact hc (by decide)
+    · simp only [Usize.numBits, UScalarTy.numBits, h64, h1024]
+      split
+      · rename_i hc
+        refine congrArg Result.ok (uscalar_eq_of_val ?_)
+        rw [U32.ofNatCore_val_eq]; decide
+      · rename_i hc; exfalso; exact hc (by decide)
+  have hdiv : (1024#usize / 64#usize : Result Usize) = Result.ok 16#usize := by
+    have hsp := UScalar.div_spec (x := 1024#usize) (y := 64#usize) (by decide)
+    rcases hsp with ⟨q, hq, hqv⟩
+    have hq16 : q = 16#usize := uscalar_eq_of_val (by rw [hqv]; rfl)
+    rw [hq, hq16]
+  have h64sub : U32.wrapping_sub 64#u32 10#u32 = 54#u32 := by decide
+  have hmul : Usize.wrapping_mul 16#usize 49#usize = 784#usize := by
+    apply uscalar_eq_of_val; simp [Usize.wrapping_mul, UScalar.val]
+  refine ⟨{ t with slots := v, limit := 784#usize, shift := 54#u32 }, ?_, hv_val, rfl, rfl, rfl, rfl⟩
+  rw [hlen0]
+  simp only [lift, bind_ok]
+  rw [hmin, bind_ok]
+  simp only [lift, bind_ok, hsz]
+  rw [hfe_eq, bind_ok]
+  simp only [core.mem.replace, htz, lift, h64sub, hdiv, hmul, bind_ok, alloc.vec.IntoIteratorVec.into_iter]
+  refine (Aeneas.Std.bind_ok _ _).trans ?_
+  erw [table.Table.grow_loop0.eq_1]
+  have hnext : alloc.vec.into_iter.IteratorIntoIter.next t.slots = Result.ok (none, t.slots) := by
+    unfold alloc.vec.into_iter.IteratorIntoIter.next
+    split
+    · rfl
+    · rename_i hc; rw [hs0] at hc; cases hc
+  rw [hnext]; exact Aeneas.Std.bind_ok _ _
+
+theorem partialEqArray2_u32_eq (a b : Array U32 2#usize) :
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU32 a b = Result.ok (decide (a = b)) := by
+  have ha : a.val.length = 2 := by simpa using a.property
+  have hb : b.val.length = 2 := by simpa using b.property
+  unfold core.array.equality.PartialEqArray.eq
+  simp only [Array.length, ha, hb, ↓reduceIte]
+  rcases h1 : a.val with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [h1] at ha
+  rcases h2 : b.val with _ | ⟨b0, _ | ⟨b1, _ | ⟨_, _⟩⟩⟩ <;> simp [h2] at hb
+  have hab : a = b ↔ a0 = b0 ∧ a1 = b1 := by
+    constructor
+    · intro h; subst h; rw [h1] at h2; injection h2 with e0 e1; injection e1 with e1' _; exact ⟨e0, e1'⟩
+    · rintro ⟨rfl, rfl⟩; exact Aeneas.Std.Array.ext a b (by rw [h1, h2])
+  simp only [List.zip, List.allM_cons, List.allM_nil, core.cmp.PartialEqU32,
+    core.cmp.PartialEq.ne.trait_default, core.cmp.impls.PartialEqU32.eq, bind_ok]
+  by_cases hc0 : a0 = b0 <;> by_cases hc1 : a1 = b1
+  · have hEq : a = b := hab.mpr ⟨hc0, hc1⟩
+    simp [hc0, hc1, hEq, bind_ok]; rfl
+  · have hNe : a ≠ b := fun h => hc1 (hab.mp h).2
+    have hNeV : a1.val ≠ b1.val := fun h => hc1 (uscalar_eq_of_val h)
+    simp [hc0, hNe, hNeV, bind_ok]; change (fun _ => false) <$> pure true = _; rw [map_pure]; rfl
+  · have hNe : a ≠ b := fun h => hc0 (hab.mp h).1
+    have hNeV : a0.val ≠ b0.val := fun h => hc0 (uscalar_eq_of_val h)
+    simp [hNe, hNeV, bind_ok]; rfl
+  · have hNe : a ≠ b := fun h => hc0 (hab.mp h).1
+    have hNeV : a0.val ≠ b0.val := fun h => hc0 (uscalar_eq_of_val h)
+    simp [hNe, hNeV, bind_ok]; rfl
+
+theorem table_get_slot_empty {T : Type} (C : core.marker.Copy T) (D : core.default.Default T)
+    (t : table.Table T) (key : U64)
+    (h1024 : t.slots.val.length = 1024) (hshift : t.shift = 54#u32)
+    (hemp : (t.slots.val[(tableHome1024 key).val]'(by rw [h1024]; exact tableHome1024_lt key)).key = table.EMPTY) :
+    table.Table.get C D t key = Result.ok none := by
+  unfold table.Table.get
+  by_cases h0 : t.len = 0#usize
+  · simp [h0]
+  · simp only [h0, ↓reduceIte]
+    have hhome : table.Table.home C D t key = Result.ok (tableHome1024 key) := by
+      unfold table.Table.home tableHome1024; rw [hshift]; simp [lift, bind_ok]
+    simp only [lift, bind_ok]
+    rw [hhome, bind_ok, table_words_eq, bind_ok, table.Table.get_loop.eq_1]
+    have hlt := tableHome1024_lt key
+    rw [vec_index_ok t.slots (tableHome1024 key) (by rw [h1024]; exact hlt), bind_ok, hemp]
+    have heq : core.array.equality.PartialEqArray.eq core.cmp.PartialEqU32 table.EMPTY table.EMPTY = Result.ok true := by
+      rw [partialEqArray2_u32_eq]; simp
+    rw [heq, bind_ok]; simp [bind_ok]
+
+theorem table_get_slot_hit {T : Type} (C : core.marker.Copy T) (D : core.default.Default T)
+    (t : table.Table T) (key : U64) (val : T)
+    (h1024 : t.slots.val.length = 1024) (hshift : t.shift = 54#u32) (hne0 : t.len ≠ 0#usize)
+    (hneEmpty : tableWordsVal key ≠ table.EMPTY)
+    (hhit : t.slots.val[(tableHome1024 key).val]'(by rw [h1024]; exact tableHome1024_lt key) =
+      { key := tableWordsVal key, value := val }) :
+    table.Table.get C D t key = Result.ok (some val) := by
+  unfold table.Table.get
+  simp only [hne0, ↓reduceIte, lift, bind_ok]
+  have hhome : table.Table.home C D t key = Result.ok (tableHome1024 key) := by
+    unfold table.Table.home tableHome1024; rw [hshift]; simp [lift, bind_ok]
+  rw [hhome, bind_ok, table_words_eq, bind_ok, table.Table.get_loop.eq_1]
+  have hlt := tableHome1024_lt key
+  rw [vec_index_ok t.slots (tableHome1024 key) (by rw [h1024]; exact hlt), bind_ok, hhit]
+  have hne : core.array.equality.PartialEqArray.eq core.cmp.PartialEqU32 (tableWordsVal key) table.EMPTY = Result.ok false := by
+    rw [partialEqArray2_u32_eq]; simp [hneEmpty]
+  have heq : core.array.equality.PartialEqArray.eq core.cmp.PartialEqU32 (tableWordsVal key) (tableWordsVal key) = Result.ok true := by
+    rw [partialEqArray2_u32_eq]; simp
+  rw [hne, bind_ok]; simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [heq, bind_ok]; simp [bind_ok]
+
+theorem table_insert_slot_empty {T : Type} (C : core.marker.Copy T) (D : core.default.Default T)
+    (t : table.Table T) (key : U64) (val : T)
+    (h1024 : t.slots.val.length = 1024) (hshift : t.shift = 54#u32) (hlim : t.limit = 784#usize)
+    (hltLim : t.len.val < 784)
+    (hemp : (t.slots.val[(tableHome1024 key).val]'(by rw [h1024]; exact tableHome1024_lt key)).key = table.EMPTY) :
+    ∃ t' : table.Table T,
+      table.Table.insert C D t key val = Result.ok t' ∧
+      t'.slots.val = t.slots.val.set (tableHome1024 key).val { key := tableWordsVal key, value := val } ∧
+      t'.slots.val.length = 1024 ∧
+      t'.len = Usize.wrapping_add t.len 1#usize ∧
+      t'.limit = 784#usize ∧ t'.shift = 54#u32 ∧ t'.filler = t.filler := by
+  unfold table.Table.insert
+  have hnotge : ¬ (t.len ≥ t.limit) := by
+    rw [hlim]; intro h; have : t.len.val ≥ (784#usize).val := h; change t.len.val ≥ 784 at this; omega
+  rw [if_neg hnotge, bind_ok]
+  simp only [lift, bind_ok]
+  have hhome : table.Table.home C D t key = Result.ok (tableHome1024 key) := by
+    unfold table.Table.home tableHome1024; rw [hshift]; simp [lift, bind_ok]
+  rw [hhome, bind_ok, table_words_eq, bind_ok, table.Table.insert_loop.eq_1]
+  have hlt := tableHome1024_lt key
+  rw [vec_index_ok t.slots (tableHome1024 key) (by rw [h1024]; exact hlt), bind_ok, hemp]
+  have heq : core.array.equality.PartialEqArray.eq core.cmp.PartialEqU32 table.EMPTY table.EMPTY = Result.ok true := by
+      rw [partialEqArray2_u32_eq]; simp
+  rw [heq, bind_ok]; simp only [↓reduceIte]
+  unfold table.Table.insert_at
+  rw [table_words_eq, bind_ok]
+  rcases vec_index_mut_ok t.slots (tableHome1024 key) (by rw [h1024]; exact hlt) with ⟨back, him, hback⟩
+  rw [him, bind_ok]
+  refine ⟨{ t with slots := back { key := tableWordsVal key, value := val }, len := Usize.wrapping_add t.len 1#usize },
+    by simp [lift, bind_ok], hback _, ?_, rfl, hlim, hshift, rfl⟩
+  rw [hback, List.length_set, h1024]
+
+
+theorem table_empty_insert_ok {T : Type} (C : core.marker.Copy T) (D : core.default.Default T)
+    (t : table.Table T) (hcl : ∀ x : T, C.cloneInst.clone x = Result.ok x)
+    (hs0 : t.slots.val = []) (hlen0 : t.len = 0#usize) (hlim0 : t.limit = 0#usize)
+    (key : U64) (val : T) :
+    ∃ t' : table.Table T,
+      table.Table.insert C D t key val = Result.ok t' ∧
+      t'.slots.val = (List.replicate 1024 { key := table.EMPTY, value := t.filler }).set
+        (tableHome1024 key).val { key := tableWordsVal key, value := val } ∧
+      t'.slots.val.length = 1024 ∧
+      t'.len = 1#usize ∧ t'.limit = 784#usize ∧ t'.shift = 54#u32 ∧ t'.filler = t.filler := by
+  unfold table.Table.insert
+  simp only [hlen0, hlim0, le_refl, ↓reduceIte, bind_ok]
+  obtain ⟨tg, hgrow, hgslots, hglen, hglim, hgshift, hgfill⟩ := table_grow_empty_ok C D t hcl hs0
+  rw [hgrow, bind_ok]
+  simp only [lift, bind_ok]
+  have hhome : table.Table.home C D tg key = Result.ok (tableHome1024 key) := by
+    unfold table.Table.home tableHome1024; rw [hgshift]; simp [lift, bind_ok]
+  rw [hhome, bind_ok, table_words_eq, bind_ok, table.Table.insert_loop.eq_1]
+  have hlt := tableHome1024_lt key
+  have hg1024 : tg.slots.val.length = 1024 := by rw [hgslots, List.length_replicate]
+  have hemp : (tg.slots.val[(tableHome1024 key).val]'(by rw [hg1024]; exact hlt)).key = table.EMPTY := by
+    simp only [hgslots, List.getElem_replicate]
+  rw [vec_index_ok tg.slots (tableHome1024 key) (by rw [hg1024]; exact hlt), bind_ok, hemp]
+  have heq : core.array.equality.PartialEqArray.eq core.cmp.PartialEqU32 table.EMPTY table.EMPTY = Result.ok true := by
+      rw [partialEqArray2_u32_eq]; simp
+  rw [heq, bind_ok]; simp only [↓reduceIte]
+  unfold table.Table.insert_at
+  rw [table_words_eq, bind_ok]
+  rcases vec_index_mut_ok tg.slots (tableHome1024 key) (by rw [hg1024]; exact hlt) with ⟨back, him, hback⟩
+  rw [him, bind_ok]
+  have h1 : Usize.wrapping_add tg.len 1#usize = 1#usize := by
+    rw [hglen, hlen0]; apply uscalar_eq_of_val; simp [Usize.wrapping_add, UScalar.val]
+  refine ⟨{ tg with slots := back { key := tableWordsVal key, value := val }, len := Usize.wrapping_add tg.len 1#usize },
+    by simp [lift, bind_ok], ?_, ?_, h1, hglim, hgshift, hgfill⟩
+  · rw [hback, hgslots]
+  · rw [hback, List.length_set, hg1024]
+
+/-- Key structural fields of a fresh `nbe.Store` returned by `Store::default()`. -/
+def StoreInitFields (s : nbe.Store) : Prop :=
+  s.u = initUniverses ∧
+  s.vals.val = List.cons ({ val := nbe.Val.Unused, whnf_or_domain := nbe.NONE, red := nbe.NONE } : nbe.Slot) List.nil ∧
+  s.envs.val = List.cons (nbe.EnvNode.mk nbe.ROOT 0#u32 0#u32 nbe.NONE nbe.ROOT nbe.ROOT 0#u64) List.nil ∧
+  s.sorts.len = 0#usize ∧ s.sorts.slots.val = [] ∧ s.sorts.limit = 0#usize ∧
+  s.imported.len = 0#usize ∧ s.imported.slots.val = [] ∧ s.imported.limit = 0#usize ∧
+  s.consts.len = 0#usize ∧ s.consts.slots.val = [] ∧ s.consts.limit = 0#usize ∧
+  s.level_eqs = emptyHashMap (U32 × U32) Bool ∧
+  s.prop_val = nbe.UNUSED ∧
+  s.scopes = emptyHashMap (alloc.vec.Vec U32 × Bool × Bool) U32 ∧
+  s.last_scope = (alloc.vec.Vec.new U32, false, false, 0#u32) ∧
+  s.generation = none ∧
+  s.verdict_known = nbe.Known.NONE ∧
+  s.native = emptyHashMap U32 Bool ∧
+  (s.equal.val[0]'(by simp [Array.length])).len = 0#usize ∧
+  (s.unequal.val[0]'(by simp [Array.length])).len = 0#usize ∧
+  (s.unequal.val[0]'(by simp [Array.length])).slots.val = [] ∧
+  (s.unequal.val[0]'(by simp [Array.length])).limit = 0#usize
+
+private theorem default_table_eq {T : Type} (C : core.marker.Copy T) (D : core.default.Default T)
+    {v : T} (hd : D.default = Result.ok v) :
+    table.Table.Insts.CoreDefaultDefault.default C D =
+      Result.ok { slots := alloc.vec.Vec.new (table.Slot T), len := 0#usize, limit := 0#usize, shift := 64#u32, filler := v } := by
+  unfold table.Table.Insts.CoreDefaultDefault.default; rw [hd, bind_ok]
+
+private theorem default_hashmap_eq (K V : Type) :
+    std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default K V
+      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok (emptyHashMap K V) := by
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+    rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+    rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default emptyHashMap
+  exact Aeneas.Std.bind_ok _ _
+
+private theorem default_vec_eq (T : Type) :
+    alloc.vec.Vec.Insts.CoreDefaultDefault.default T = Result.ok (alloc.vec.Vec.new T) := rfl
+
+private theorem default_idIndex_ok {T : Type} (I : nbe.env_index.NonZeroId T) :
+    ∃ x, nbe.env_index.IdIndex.Insts.CoreDefaultDefault.default I = Result.ok x :=
+  ⟨_, rfl⟩
+
+private theorem default_prunedCache_ok :
+    ∃ x, nbe.PrunedCache.Insts.CoreDefaultDefault.default = Result.ok x :=
+  ⟨_, by unfold nbe.PrunedCache.Insts.CoreDefaultDefault.default; exact Aeneas.Std.bind_ok _ _⟩
+
+private theorem default_lossy_ok (n : U32) :
+    ∃ x, table.Lossy.Insts.CoreDefaultDefault.default n = Result.ok x :=
+  ⟨_, rfl⟩
+
+private def emptyUnitTable : table.Table Unit :=
+  { slots := alloc.vec.Vec.new (table.Slot Unit), len := 0#usize, limit := 0#usize, shift := 64#u32, filler := () }
+
+private theorem default_array_unitTable_eq :
+    core.default.DefaultArray.default 2#usize
+      (table.Table.Insts.CoreDefaultDefault (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault) =
+      Result.ok (Array.repeat 2#usize emptyUnitTable) := by
+  unfold core.default.DefaultArray.default table.Table.Insts.CoreDefaultDefault emptyUnitTable
+  change Std.bind (table.Table.Insts.CoreDefaultDefault.default (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault) _ = _
+  rw [default_table_eq (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault (v := ()) rfl]
+  exact Aeneas.Std.bind_ok _ _
+
+theorem store_default_quiet {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p} :
+    ∃ s : nbe.Store,
+      QuietEval h tls Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default s ∧
+      StoreInitFields s := by
+  obtain ⟨ii0, hii0⟩ := default_idIndex_ok nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId
+  obtain ⟨ii1, hii1⟩ := default_idIndex_ok nbe.V.Insts.Leap_kernelNbeEnv_indexNonZeroId
+  obtain ⟨pc0, hpc0⟩ := default_prunedCache_ok
+  obtain ⟨lo0, hlo0⟩ := default_lossy_ok 16#u32
+  have htU32 := default_table_eq core.marker.CopyU32 core.default.DefaultU32 (v := 0#u32) rfl
+  have htV := default_table_eq nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault (v := 0#u32) rfl
+  have htEnv := default_table_eq nbe.EnvId.Insts.CoreMarkerCopy nbe.EnvId.Insts.CoreDefaultDefault (v := 0#u32) rfl
+  have htUnit := default_table_eq (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault (v := ()) rfl
+  have htList := default_table_eq nbe.List.Insts.CoreMarkerCopy nbe.List.Insts.CoreDefaultDefault (v := 0#u32) rfl
+  have htPair := default_table_eq (BuiltinCopy (nbe.V × U32))
+    (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault core.default.DefaultU32)
+    (v := (0#u32, 0#u32)) (by
+      unfold Pair.Insts.CoreDefaultDefault Pair.Insts.CoreDefaultDefault.default
+        nbe.V.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault.default
+        core.default.DefaultU32 core.default.DefaultU32.default
+      exact (Aeneas.Std.bind_ok _ _).trans (Aeneas.Std.bind_ok _ _))
+  have htTriple := default_table_eq (BuiltinCopy (nbe.V × nbe.List × U32))
+    (TupleVUT.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault nbe.List.Insts.CoreDefaultDefault core.default.DefaultU32)
+    (v := (0#u32, 0#u32, 0#u32)) (by
+      unfold TupleVUT.Insts.CoreDefaultDefault TupleVUT.Insts.CoreDefaultDefault.default
+        nbe.V.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault.default
+        nbe.List.Insts.CoreDefaultDefault nbe.List.Insts.CoreDefaultDefault.default
+        core.default.DefaultU32 core.default.DefaultU32.default
+      exact (Aeneas.Std.bind_ok _ _).trans ((Aeneas.Std.bind_ok _ _).trans (Aeneas.Std.bind_ok _ _)))
+  have hinit : ∀ (base : nbe.Store),
+      base.vals = alloc.vec.Vec.new nbe.Slot →
+      base.spines = alloc.vec.Vec.new nbe.Spine →
+      base.envs = alloc.vec.Vec.new nbe.EnvNode →
+      base.lists = alloc.vec.Vec.new (Slice U32) →
+      base.list_ids = emptyHashMap (Slice U32) nbe.List →
+      ∃ s : nbe.Store, base.init = Result.ok s ∧
+        s.u = base.u ∧
+        s.vals.val = List.cons ({ val := nbe.Val.Unused, whnf_or_domain := nbe.NONE, red := nbe.NONE } : nbe.Slot) List.nil ∧
+        s.envs.val = List.cons (nbe.EnvNode.mk nbe.ROOT 0#u32 0#u32 nbe.NONE nbe.ROOT nbe.ROOT 0#u64) List.nil ∧
+        s.sorts = base.sorts ∧ s.imported = base.imported ∧ s.consts = base.consts ∧
+        s.level_eqs = base.level_eqs ∧ s.prop_val = base.prop_val ∧ s.scopes = base.scopes ∧
+        s.last_scope = base.last_scope ∧ s.generation = base.generation ∧
+        s.verdict_known = base.verdict_known ∧ s.native = base.native ∧
+        s.equal = base.equal ∧ s.unequal = base.unequal := by
+    intro base hvals hspines henvs hlists hlistids
+    unfold nbe.Store.init nbe.Slot.new
+    rw [hvals, hspines, henvs, hlists, hlistids]
+    simp only [bind_ok]
+    rw [vec_push_eq (h := by simp [vec_new_val]; scalar_tac), bind_ok]
+    rw [vec_push_eq (h := by simp [vec_new_val]; scalar_tac), bind_ok]
+    rw [vec_push_eq (h := by simp [vec_new_val]; scalar_tac), bind_ok]
+    simp only [lift, bind_ok]
+    rw [vec_push_eq (h := by simp [vec_new_val]; scalar_tac), bind_ok]
+    unfold emptyHashMap std.collections.hash.map.HashMap.insert KernelModel.FiniteMap.search
+    simp only [KernelModel.FiniteMap.empty, core.option.Option.is_none, Option.isNone, ↓reduceIte, bind_ok]
+    rw [withContents_eq _ _ (by simp [KernelModel.FiniteMap.put, KernelModel.FiniteMap.erase]; scalar_tac),
+      bind_ok, bind_ok]
+    exact ⟨_, rfl, rfl, by simp [vec_new_val, vec_from_val], by simp [vec_new_val, vec_from_val],
+      rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  let base : nbe.Store :=
+    { u := initUniverses, level_eqs := emptyHashMap _ _,
+      imported := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      vals := alloc.vec.Vec.new _, spines := alloc.vec.Vec.new _, spine_args := alloc.vec.Vec.new _,
+      envs := alloc.vec.Vec.new _, frame_values := alloc.vec.Vec.new _, frame_ids := ii0,
+      pruned_cache := pc0, exact_vars := emptyHashMap _ _, sparse_envs := emptyHashMap _ _,
+      sparse_keys := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      complete_envs := emptyUnitTable,
+      sparse_bytes := 0#usize, lists := alloc.vec.Vec.new _, lists_bytes := 0#usize,
+      list1 := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      list2 := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      list_ids := emptyHashMap _ _, nats := alloc.vec.Vec.new _, nat_ids := emptyHashMap _ _,
+      substs := alloc.vec.Vec.new _, locals := alloc.vec.Vec.new _, neus := ii1,
+      heads := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      vars := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      insts := lo0,
+      sorts := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      prop_val := nbe.UNUSED, extended := ii0,
+      subst_ids := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      local_ids := emptyHashMap _ _, context := 0#u32, literals := emptyHashMap _ _,
+      subst_levels := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      subst_lists := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      eval := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      consts := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      const_infer := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := (0#u32, 0#u32, 0#u32) },
+      const_lists := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      const_subst_lists := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      const_types := emptyHashMap _ _, unfolded := emptyHashMap _ _, rules := emptyHashMap _ _,
+      infer := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := (0#u32, 0#u32) },
+      types := emptyHashMap _ _,
+      checked := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
+      props := emptyHashMap _ _, closed := alloc.vec.Vec.new _,
+      equal := Array.repeat 2#usize emptyUnitTable,
+      unequal := Array.repeat 2#usize emptyUnitTable,
+      incongruent := Array.repeat 2#usize emptyUnitTable,
+      scopes := emptyHashMap _ _, last_scope := (alloc.vec.Vec.new U32, false, false, 0#u32),
+      native := emptyHashMap _ _, signatures := emptyHashMap _ _, generation := none, verdict_known := nbe.Known.NONE }
+  obtain ⟨s, hs_eq, hsu, hsvals, hsenvs, hssorts, hsimp, hsconsts, hsleq, hsprop, hsscopes, hslast, hsgen, hsvk, hsnat, hseq, hsun⟩ :=
+    hinit base rfl rfl rfl rfl rfl
+  refine ⟨s, ?_, ?_⟩
+  · unfold Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default
+    apply QuietEval.bind quietEval_initUniverses
+    apply QuietEval.lift
+    simp only [default_hashmap_eq, default_vec_eq, hii0, hii1, hpc0, hlo0,
+      default_array_unitTable_eq,
+      htU32, htV, htEnv, htUnit, htList, htPair, htTriple, bind_ok]
+    exact hs_eq
+  · exact ⟨hsu, hsvals, hsenvs,
+      by rw [hssorts], by rw [hssorts]; exact vec_new_val _, by rw [hssorts],
+      by rw [hsimp], by rw [hsimp]; exact vec_new_val _, by rw [hsimp],
+      by rw [hsconsts], by rw [hsconsts]; exact vec_new_val _, by rw [hsconsts],
+      hsleq, hsprop, hsscopes, hslast, hsgen, hsvk, hsnat,
+      by have h1 : s.equal.val = (Array.repeat 2#usize emptyUnitTable).val := congrArg (fun x => x.val) hseq; simp [h1, Array.repeat, emptyUnitTable],
+      by have h1 : s.unequal.val = (Array.repeat 2#usize emptyUnitTable).val := congrArg (fun x => x.val) hsun; simp [h1, Array.repeat, emptyUnitTable],
+      by have h1 : s.unequal.val = (Array.repeat 2#usize emptyUnitTable).val := congrArg (fun x => x.val) hsun; simp [h1, Array.repeat, emptyUnitTable, vec_new_val],
+      by have h1 : s.unequal.val = (Array.repeat 2#usize emptyUnitTable).val := congrArg (fun x => x.val) hsun; simp [h1, Array.repeat, emptyUnitTable]⟩
+
+
+private theorem res_bind_ok {α β : Type} (a : α) (f : α → Result β) : (Bind.bind (Result.ok a) f) = f a := Aeneas.Std.bind_ok a f
+
+theorem nbe_store_live_size_ok (hsize : ∀ T : Type, ∃ n, _root_.core.mem.size_of T = Result.ok n)
+    (s : nbe.Store) :
+    ∃ n, nbe.Store.live_size s = Result.ok n := by
+  -- Helper: any finite iterator of length k over total `fn` sums cleanly!
+  have hsum6 : ∀ (a1 a2 a3 : Array (table.Table Unit) 2#usize),
+      ∃ n, StdModel.sumLoop
+        (StdModel.mapIterator
+          (core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator
+            (core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator
+              (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit))
+              (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit)))
+            (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit)))
+          (nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
+            (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault))
+        ⟨⟨some ⟨some ⟨a1.to_slice, 0⟩, ⟨a2.to_slice, 0⟩⟩, ⟨a3.to_slice, 0⟩⟩, ()⟩ 0#usize = Result.ok n := by
+    intro a1 a2 a3
+    obtain ⟨sz, hsz⟩ := hsize (table.Slot Unit)
+    have hstep : ∀ (t : table.Table Unit),
+        nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut
+          (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault () t =
+          Result.ok (Usize.wrapping_mul t.len sz, ()) := by
+      intro t
+      unfold nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut
+        nbe.Store.live_size.table table.Table.live_size
+      rw [hsz, bind_ok]; simp [bind_ok]
+    -- Unfold 7 steps of sumLoop (6 elements + final none) directly!
+    have hlen1 : a1.to_slice.val.length = 2 := by simp [Array.to_slice]
+    have hlen2 : a2.to_slice.val.length = 2 := by simp [Array.to_slice]
+    have hlen3 : a3.to_slice.val.length = 2 := by simp [Array.to_slice]
+    have hnext_lt : ∀ (sl : Slice (table.Table Unit)) (i : Nat) (hi : i < sl.val.length),
+        core.slice.iter.IteratorSliceIter.next ⟨sl, i⟩ = Result.ok (some (sl.val[i]'hi), ⟨sl, i + 1⟩) := by
+      intro sl i hi; unfold core.slice.iter.IteratorSliceIter.next; simp [hi, Slice.getElem_Nat_eq]; rfl
+    have hnext_end : ∀ (sl : Slice (table.Table Unit)) (i : Nat) (hi : ¬ i < sl.val.length),
+        core.slice.iter.IteratorSliceIter.next ⟨sl, i⟩ = Result.ok (none, ⟨sl, i⟩) := by
+      intro sl i hi; unfold core.slice.iter.IteratorSliceIter.next; simp [hi]
+    have hstep_sum : ∀ {I : Type} (IT : core.iter.traits.iterator.Iterator I (table.Table Unit))
+        (it it' : I) (t : table.Table Unit) (acc : Usize),
+        IT.next it = Result.ok (some t, it') →
+        StdModel.sumLoop (StdModel.mapIterator IT
+          (nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
+            (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault)) ⟨it, ()⟩ acc =
+        StdModel.sumLoop (StdModel.mapIterator IT
+          (nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
+            (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault)) ⟨it', ()⟩
+          (Usize.wrapping_add acc (Usize.wrapping_mul t.len sz)) := by
+      intro I IT it it' t acc hn
+      have hmn : StdModel.mapNext IT
+          (nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
+            (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault) ⟨it, ()⟩ =
+          Result.ok (some (Usize.wrapping_mul t.len sz), ⟨it', ()⟩) := by
+        unfold StdModel.mapNext
+        rw [hn]
+        erw [Aeneas.Std.bind_ok]
+        simp only [nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize, hstep]
+        exact Aeneas.Std.bind_ok _ _
+      rw [StdModel.sumLoop.eq_def]
+      simp only [StdModel.mapIterator, hmn]
+      exact Aeneas.Std.bind_ok _ _
+    have hdone_sum : ∀ {I : Type} (IT : core.iter.traits.iterator.Iterator I (table.Table Unit))
+        (it it' : I) (acc : Usize),
+        IT.next it = Result.ok (none, it') →
+        StdModel.sumLoop (StdModel.mapIterator IT
+          (nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
+            (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault)) ⟨it, ()⟩ acc = Result.ok acc := by
+      intro I IT it it' acc hn
+      rw [StdModel.sumLoop.eq_def]
+      simp only [StdModel.mapIterator, StdModel.mapNext, hn]
+      repeat (first | erw [Aeneas.Std.bind_ok] | rfl)
+    have hc_next : ∀ (s1 : Option (core.iter.adapters.chain.Chain (core.slice.iter.Iter (table.Table Unit)) (core.slice.iter.Iter (table.Table Unit))))
+        (s2 : core.slice.iter.Iter (table.Table Unit)),
+        (core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator
+          (core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator
+            (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit))
+            (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit)))
+          (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit))).next ⟨s1, s2⟩ =
+        StdModel.chainNext
+          (core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator
+            (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit))
+            (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit)))
+          (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit)) ⟨s1, s2⟩ := fun _ _ => rfl
+    rw [hstep_sum _ _ _ _ _ (by
+      rw [hc_next]; simp only [StdModel.chainNext, core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator,
+        core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
+        core.iter.traits.iterator.IteratorSliceIter, hnext_lt a1.to_slice 0 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
+    rw [hstep_sum _ _ _ _ _ (by
+      rw [hc_next]; simp only [StdModel.chainNext, core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator,
+        core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
+        core.iter.traits.iterator.IteratorSliceIter, hnext_lt a1.to_slice 1 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
+    rw [hstep_sum _ _ _ _ _ (by
+      rw [hc_next]; simp only [StdModel.chainNext, core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator,
+        core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
+        core.iter.traits.iterator.IteratorSliceIter, hnext_end a1.to_slice 2 (by omega),
+        hnext_lt a2.to_slice 0 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
+    rw [hstep_sum _ _ _ _ _ (by
+      rw [hc_next]; simp only [StdModel.chainNext, core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator,
+        core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
+        core.iter.traits.iterator.IteratorSliceIter, hnext_lt a2.to_slice 1 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
+    rw [hstep_sum _ _ _ _ _ (by
+      rw [hc_next]; simp only [StdModel.chainNext, core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator,
+        core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
+        core.iter.traits.iterator.IteratorSliceIter, hnext_end a2.to_slice 2 (by omega),
+        hnext_lt a3.to_slice 0 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
+    rw [hstep_sum _ _ _ _ _ (by
+      rw [hc_next]; simp only [StdModel.chainNext, core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator,
+        core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
+        core.iter.traits.iterator.IteratorSliceIter, hnext_lt a3.to_slice 1 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))]
+    exact ⟨_, hdone_sum _ _ _ _ (by
+      rw [hc_next]; simp only [StdModel.chainNext, core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator,
+        core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next, StdModel.chainIterator,
+        core.iter.traits.iterator.IteratorSliceIter, hnext_end a3.to_slice 2 (by omega)]; repeat (first | erw [Aeneas.Std.bind_ok] | rfl))⟩
+  have h1 : ∃ p, verified_interner.Interner.entry_counts level_ast.Univ.Insts.CoreHashHash
+      level_ast.Univ.Insts.CoreCmpEq level_ast.Univ.Insts.Leap_kernelStorageStableHash s.u.map = Result.ok p := by
+    unfold verified_interner.Interner.entry_counts storage.Map.impl.len
+    simp only [alloc.sync.Arc.deref, lift, bind_ok]
+    split <;> (simp only [std.collections.hash.map.HashMap.len, bind_ok]; exact ⟨_, rfl⟩)
+  have h2 : ∃ n, verified_arena.Arena.len s.u.levels = Result.ok n := by
+    unfold verified_arena.Arena.len storage.Base.impl.len
+    simp [alloc.sync.Arc.deref, lift, bind_ok]
+  obtain ⟨⟨b0, b1⟩, hb⟩ := h1
+  obtain ⟨al, hal⟩ := h2
+  obtain ⟨nsum, hnsum⟩ := hsum6 s.equal s.unequal s.incongruent
+  have hszEx : ∃ szFn : Type → Usize, ∀ T : Type, _root_.core.mem.size_of T = Result.ok (szFn T) :=
+    ⟨fun T => (hsize T).choose, fun T => (hsize T).choose_spec⟩
+  obtain ⟨szFn, hsz⟩ := hszEx
+  unfold nbe.Store.live_size
+  simp only [nbe.Store.live_size.map, nbe.Store.live_size.vec, nbe.Store.live_size.table,
+    table.Table.live_size, nbe.env_index.IdIndex.live_size,
+    std.collections.hash.map.HashMap.len,
+    core.slice.Slice.iter, core.iter.traits.iterator.Iterator.chain.default,
+    core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain,
+    core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.map,
+    core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.sum,
+    SharedArray.Insts.CoreIterTraitsCollectIntoIteratorSharedIter,
+    SharedArray.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter,
+    Usize.Insts.CoreIterTraitsAccumSumUsize, Usize.Insts.CoreIterTraitsAccumSumUsize.sum,
+    hb, hal, hsz, lift, bind_ok]
+  erw [hnsum]
+  simp only [bind_ok]
+  exact ⟨_, rfl⟩
+
+theorem checking_budget_decide_ok (b : parse.CheckingBudget) (lb ls cs : Usize) :
+    ∃ action b', parse.CheckingBudget.decide b lb ls cs = Result.ok (action, b') := by
+  suffices h : ∃ r, parse.CheckingBudget.decide b lb ls cs = Result.ok r by
+    obtain ⟨⟨a, b'⟩, hr⟩ := h; exact ⟨a, b', hr⟩
+  unfold parse.CheckingBudget.decide
+  have hmul2 : ∃ x, core.num.Usize.saturating_mul (core.num.Usize.saturating_sub ls lb) 2#usize = Result.ok x :=
+    ⟨_, by unfold core.num.Usize.saturating_mul; rfl⟩
+  have hdiv2 : ∀ x : Usize, ∃ q, (x / 2#usize : Result Usize) = Result.ok q := fun x =>
+    let ⟨q, hq, _⟩ := UScalar.div_spec x (y := 2#usize) (by decide); ⟨q, hq⟩
+  have hmul3 : ∀ x : Usize, ∃ y, core.num.Usize.saturating_mul x 3#usize = Result.ok y := fun x =>
+    ⟨_, by unfold core.num.Usize.saturating_mul; rfl⟩
+  simp only [lift, bind_ok]
+  obtain ⟨m2, hm2⟩ := hmul2
+  rw [hm2, bind_ok]
+  refine res_bind_total ?_ fun ⟨i, i1⟩ _ => ?_
+  · split
+    · exact ⟨_, rfl⟩
+    · obtain ⟨q1, hq1⟩ := hdiv2 b.base
+      rw [hq1, bind_ok]
+      split
+      · exact ⟨_, rfl⟩
+      · split
+        · split
+          · obtain ⟨q2, hq2⟩ := hdiv2 b.bytes
+            rw [hq2, bind_ok]; exact ⟨_, rfl⟩
+          · exact ⟨_, rfl⟩
+        · exact ⟨_, rfl⟩
+  · obtain ⟨m3, hm3⟩ := hmul3 i
+    change ∃ r, Std.bind (core.num.Usize.saturating_mul i 3#usize) _ = Result.ok r
+    rw [hm3, bind_ok]
+    split
+    · exact ⟨_, rfl⟩
+    · split
+      · exact ⟨_, rfl⟩
+      · exact ⟨_, rfl⟩
+
+/-! ### Step 7 Block B: Concrete `nbe.Engine` Sort checking -/
+
+theorem tableHome1024_0 : tableHome1024 0#u64 = 0#usize :=
+  cast_u64_to_usize_eq (by
+    have h1 : ((core.num.U64.wrapping_mul 0#u64 11400714819323198485#u64).wrapping_shr 54#u32).val = 0 := by decide
+    have h2 : (0#usize).val = 0 := by scalar_tac
+    omega)
+
+theorem tableHome1024_1 : tableHome1024 1#u64 = 632#usize :=
+  cast_u64_to_usize_eq (by
+    have h1 : ((core.num.U64.wrapping_mul 1#u64 11400714819323198485#u64).wrapping_shr 54#u32).val = 632 := by decide
+    have h2 : (632#usize).val = 632 := by scalar_tac
+    omega)
+
+theorem tableHome1024_2 : tableHome1024 2#u64 = 241#usize :=
+  cast_u64_to_usize_eq (by
+    have h1 : ((core.num.U64.wrapping_mul 2#u64 11400714819323198485#u64).wrapping_shr 54#u32).val = 241 := by decide
+    have h2 : (241#usize).val = 241 := by scalar_tac
+    omega)
+
+theorem tableWordsVal_ne_empty_of_lt {key : U64} (h : key.val < 2 ^ 32) :
+    tableWordsVal key ≠ table.EMPTY := by
+  intro heq
+  have h0 := congrArg (fun a => (a.val[0]'(by simp [Array.length])).val) heq
+  have hlo : (UScalar.cast UScalarTy.U32 (UScalar.wrapping_shr_IScalar key 32#i32)).val = 0 := by
+    have hshr : (UScalar.wrapping_shr_IScalar key 32#i32).val = 0 := by
+      have : key.bv.ushiftRight 32 = 0#64 := by
+        apply BitVec.eq_of_toNat_eq
+        simp [BitVec.toNat_ushiftRight]
+        have hk : key.bv.toNat = key.val := rfl
+        omega
+      change (key.bv.ushiftRight 32).toNat = 0
+      rw [this]; rfl
+    have hc : (UScalar.cast UScalarTy.U32 (UScalar.wrapping_shr_IScalar key 32#i32)).val =
+        (UScalar.wrapping_shr_IScalar key 32#i32).val % 2 ^ 32 := by
+      change (BitVec.setWidth 32 (UScalar.wrapping_shr_IScalar key 32#i32).bv).toNat = _
+      rw [BitVec.toNat_setWidth]; rfl
+    omega
+  have hmax : (table.EMPTY.val[0]'(by simp [Array.length])).val = 4294967295 := by
+    unfold table.EMPTY; decide
+  simp only [tableWordsVal, Array.make_val, List.getElem_cons_zero] at h0
+  omega
+
+private theorem clone_array2_u32 (a : Array U32 2#usize) :
+    core.array.CloneArray.clone core.clone.CloneU32 a = Result.ok a := by
+  unfold core.array.CloneArray.clone
+  have hsp := Array.clone_spec (s := a) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
+  cases hc : Array.clone core.clone.CloneU32.clone a with
+  | ret v =>
+    change _ = Result.ok v at hc; rw [hc] at hsp
+    have hv := (WP.spec_ok v).mp hsp; subst hv; rfl
+  | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
+  | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
+
+theorem table_slot_clone_u32 :
+    ∀ s : table.Slot U32,
+      (table.Slot.Insts.CoreCloneClone core.clone.CloneU32).clone s = Result.ok s := by
+  intro s
+  unfold table.Slot.Insts.CoreCloneClone
+  dsimp only
+  unfold table.Slot.Insts.CoreCloneClone.clone
+  rw [clone_array2_u32]
+  simp [core.clone.CloneU32, core.clone.impls.CloneU32.clone, bind_ok]
+
+theorem table_slot_clone_v :
+    ∀ s : table.Slot nbe.V,
+      (table.Slot.Insts.CoreCloneClone nbe.V.Insts.CoreCloneClone).clone s = Result.ok s := by
+  intro s
+  unfold table.Slot.Insts.CoreCloneClone
+  dsimp only
+  unfold table.Slot.Insts.CoreCloneClone.clone
+  rw [clone_array2_u32]
+  simp [nbe.V.Insts.CoreCloneClone, nbe.V.Insts.CoreCloneClone.clone, bind_ok]
+
+theorem table_slot_clone_unit :
+    ∀ s : table.Slot Unit,
+      (table.Slot.Insts.CoreCloneClone (BuiltinClone Unit)).clone s = Result.ok s := by
+  intro s
+  unfold table.Slot.Insts.CoreCloneClone
+  dsimp only
+  unfold table.Slot.Insts.CoreCloneClone.clone
+  rw [clone_array2_u32, bind_ok]
+  unfold BuiltinClone; simp [bind_ok]
+
+theorem nbe_view_val_eq (vw : nbe.View) (v : nbe.V) (slot : nbe.Slot)
+    (hlen : v.val < vw.s.vals.val.length)
+    (hat : vw.s.vals.val[v.val]'hlen = slot) :
+    nbe.View.val vw v = Result.ok slot.val := by
+  unfold nbe.View.val
+  have hcast : (UScalar.cast UScalarTy.Usize v).val = v.val := by scalar_tac
+  simp only [lift, bind_ok]
+  rw [vec_index_ok vw.s.vals (UScalar.cast UScalarTy.Usize v) (by rw [hcast]; exact hlen), bind_ok]
+  simp only [hcast, hat]
+
+theorem nbe_id_eq (len : Usize) (hlen : len.val < 4294967294) :
+    nbe.id len = Result.ok (U32.ofNatCore len.val (by scalar_tac)) := by
+  unfold nbe.id nbe.STUCK
+  have htry : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from len =
+      Result.ok (core.result.Result.Ok (U32.ofNatCore len.val (by scalar_tac))) := by
+    have hsp := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec len
+    cases hc : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from len with
+    | ret r =>
+      change _ = Result.ok r at hc; rw [hc] at hsp
+      have ⟨h1, _⟩ := (WP.spec_ok r).mp hsp
+      obtain ⟨x, rfl, hxv⟩ := h1 (by scalar_tac)
+      congr 2; apply uscalar_eq_of_val; simp [U32.ofNatCore_val_eq, hxv]
+    | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
+    | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
+  have hstuck : (core.num.U32.MAX - 1#u32 : Result U32) = Result.ok 4294967294#u32 := by
+    have hsp := UScalar.sub_spec (x := core.num.U32.MAX) (y := 1#u32) (by decide)
+    cases hc : (core.num.U32.MAX - 1#u32 : Result U32) with
+    | ret z =>
+      change _ = Result.ok z at hc; rw [hc] at hsp
+      have hz := (WP.spec_ok z).mp hsp
+      congr 1; apply uscalar_eq_of_val
+      have hm : core.num.U32.MAX.val = 4294967295 := by decide
+      have h1 : (1#u32).val = 1 := by decide
+      have h4 : (4294967294#u32).val = 4294967294 := by decide
+      omega
+    | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
+    | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
+  have hltStuck : U32.ofNatCore len.val (by scalar_tac) < 4294967294#u32 := by
+    change (U32.ofNatCore len.val (by scalar_tac)).val < (4294967294#u32).val
+    have h4 : (4294967294#u32).val = 4294967294 := by decide
+    simp [U32.ofNatCore_val_eq]; omega
+  rw [htry, bind_ok]
+  dsimp only
+  rw [hstuck, bind_ok]
+  simp only [massert, hltStuck, ↓reduceIte, bind_ok]
+
+theorem nbe_engine_push_ok (en : nbe.Engine) (val : nbe.Val)
+    (hlen : en.s.vals.val.length < 4294967294) :
+    ∃ (vals' : alloc.vec.Vec nbe.Slot),
+      vals'.val = en.s.vals.val ++ List.cons ({ val := val, whnf_or_domain := nbe.NONE, red := nbe.NONE } : nbe.Slot) List.nil ∧
+      nbe.Engine.push en val = Result.ok (U32.ofNatCore en.s.vals.val.length (by scalar_tac),
+        { en with s := { en.s with vals := vals' } }) := by
+  have hpush : alloc.vec.Vec.push en.s.vals ({ val := val, whnf_or_domain := nbe.NONE, red := nbe.NONE } : nbe.Slot) =
+      Result.ok (alloc.vec.Vec.from (en.s.vals.val.concat ({ val := val, whnf_or_domain := nbe.NONE, red := nbe.NONE } : nbe.Slot))
+        (by simp; scalar_tac)) :=
+    vec_push_eq en.s.vals _ (by scalar_tac)
+  refine ⟨alloc.vec.Vec.from (en.s.vals.val.concat ({ val := val, whnf_or_domain := nbe.NONE, red := nbe.NONE } : nbe.Slot)) (by simp; scalar_tac),
+    by rw [vec_from_val]; exact List.concat_eq_append, ?_⟩
+  unfold nbe.Engine.push nbe.Slot.new
+  have hlenEq : (alloc.vec.Vec.len en.s.vals).val = en.s.vals.val.length := by
+    simp [alloc.vec.Vec.len]
+  have hid := nbe_id_eq (alloc.vec.Vec.len en.s.vals) (by omega)
+  have huEq : U32.ofNatCore (alloc.vec.Vec.len en.s.vals).val (by scalar_tac) =
+      U32.ofNatCore en.s.vals.val.length (by scalar_tac) := by
+    apply uscalar_eq_of_val; simp [U32.ofNatCore_val_eq, hlenEq]
+  rw [huEq] at hid
+  dsimp only
+  rw [hid, bind_ok, bind_ok, hpush, bind_ok]
+
+theorem nbe_engine_sort_hit (en : nbe.Engine) (l : U32) (v : nbe.V)
+    (hget : table.Table.get nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
+      en.s.sorts (core.convert.num.FromU64U32.from l) = Result.ok (some v)) :
+    nbe.Engine.sort en l = Result.ok (v, en) := by
+  unfold nbe.Engine.sort
+  simp only [lift, bind_ok]
+  rw [hget, bind_ok]
+
+theorem nbe_engine_sort_miss (en : nbe.Engine) (l : U32) (t' : table.Table nbe.V)
+    (hlen : en.s.vals.val.length < 4294967294)
+    (hget : table.Table.get nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
+      en.s.sorts (core.convert.num.FromU64U32.from l) = Result.ok none)
+    (hins : table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
+      en.s.sorts (core.convert.num.FromU64U32.from l) (U32.ofNatCore en.s.vals.val.length (by scalar_tac)) = Result.ok t') :
+    ∃ vals' : alloc.vec.Vec nbe.Slot,
+      vals'.val = en.s.vals.val ++ List.cons ({ val := nbe.Val.Sort l, whnf_or_domain := nbe.NONE, red := nbe.NONE } : nbe.Slot) List.nil ∧
+      nbe.Engine.sort en l = Result.ok (U32.ofNatCore en.s.vals.val.length (by scalar_tac),
+        { en with s := { en.s with vals := vals', sorts := t' } }) := by
+  obtain ⟨vals', hval, hpush⟩ := nbe_engine_push_ok en (nbe.Val.Sort l) hlen
+  refine ⟨vals', hval, ?_⟩
+  unfold nbe.Engine.sort
+  simp only [lift, bind_ok]
+  rw [hget, bind_ok]
+  exact (congrArg (fun m => Std.bind m _) hpush).trans
+    ((Aeneas.Std.bind_ok _ _).trans
+      ((congrArg (fun m => Std.bind m _) hins).trans (Aeneas.Std.bind_ok _ _)))
+
+theorem quietEval_engine_whnf_sort {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    (en : nbe.Engine) (v : nbe.V) (l : U32)
+    (hlen : v.val < en.s.vals.val.length)
+    (hat : en.s.vals.val[v.val]'hlen = { val := nbe.Val.Sort l, whnf_or_domain := nbe.NONE, red := nbe.NONE }) :
+    QuietEval h tls (Body.Kernel.nbe.Engine.whnf en v) (core.result.Result.Ok v, en) := by
+  rw [Body.Kernel.nbe.Engine.whnf.eq_body]
+  apply QuietEval.ofMutual
+  change MQuietEval h tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
+    (Body.Kernel.nbe.Engine.whnf.member (en, v)) _
+  unfold Body.Kernel.nbe.Engine.whnf.member
+  let vw : nbe.View := { t := en.t, s := en.s, packed := en.packed, extra := en.extra, decl_meta := en.decl_meta, env := en.env, known := en.known }
+  apply MQuietEval.bind (MQuietEval.lift (v := vw) rfl)
+  apply MQuietEval.bind (MQuietEval.lift (v := nbe.Val.Sort l) (nbe_view_val_eq vw v _ hlen hat))
+  apply MQuietEval.bind (MQuietEval.lift (v := false) rfl)
+  exact MQuietEval.lift (by simp)
+
+theorem quietEval_engine_sort_level_sort {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    (en : nbe.Engine) (v : nbe.V) (l : U32)
+    (hlen : v.val < en.s.vals.val.length)
+    (hat : en.s.vals.val[v.val]'hlen = { val := nbe.Val.Sort l, whnf_or_domain := nbe.NONE, red := nbe.NONE }) :
+    QuietEval h tls (Body.Kernel.nbe.Engine.sort_level en v) (core.result.Result.Ok l, en) := by
+  rw [Body.Kernel.nbe.Engine.sort_level.eq_body]
+  apply QuietEval.ofMutual
+  change MQuietEval h tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
+    (Body.Kernel.nbe.Engine.sort_level.member (en, v)) _
+  unfold Body.Kernel.nbe.Engine.sort_level.member
+  apply MQuietEval.bind (MQuietEval.call (quietEval_engine_whnf_sort en v l hlen hat))
+  exact MQuietEval.lift (by
+    change (do
+      let v1 ← nbe.Engine.view en
+      let v2 ← nbe.View.val v1 v
+      match v2 with
+      | nbe.Val.Sort l => Result.ok (core.result.Result.Ok l, en)
+      | _ => _) = Result.ok (core.result.Result.Ok l, en)
+    unfold nbe.Engine.view
+    simp only [bind_ok]
+    rw [nbe_view_val_eq _ v _ hlen hat, bind_ok])
+
+theorem quietEval_engine_subst_level_root {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    (en : nbe.Engine) (l : U32)
+    (henv : en.s.envs.val[0]? = some (nbe.EnvNode.mk nbe.ROOT 0#u32 0#u32 nbe.NONE nbe.ROOT nbe.ROOT 0#u64)) :
+    QuietEval h tls (Body.Kernel.nbe.Engine.subst_level en nbe.ROOT l) (l, en) := by
+  rw [Body.Kernel.nbe.Engine.subst_level.eq_body]
+  have hlt : 0 < en.s.envs.val.length := by
+    cases h0 : en.s.envs.val with
+    | nil => simp [h0] at henv
+    | cons _ _ => simp
+  have hat : en.s.envs.val[0]'hlt = nbe.EnvNode.mk nbe.ROOT 0#u32 0#u32 nbe.NONE nbe.ROOT nbe.ROOT 0#u64 := by
+    rw [List.getElem?_eq_getElem hlt] at henv; exact Option.some.inj henv
+  have hcast : UScalar.cast UScalarTy.Usize nbe.ROOT = 0#usize := by
+    unfold nbe.ROOT; exact cast_u32_to_usize_eq (by scalar_tac)
+  apply QuietEval.bind (QuietEval.lift (v := 0#usize) (by simp only [lift, hcast]))
+  apply QuietEval.bind (QuietEval.lift (v := nbe.EnvNode.mk nbe.ROOT 0#u32 0#u32 nbe.NONE nbe.ROOT nbe.ROOT 0#u64) (by
+    rw [vec_index_ok en.s.envs 0#usize hlt]
+    have h0 : (0#usize).val = 0 := by scalar_tac
+    simp only [h0, hat]))
+  exact QuietEval.of_eq (dite_eq_left rfl) (QuietEval.lift rfl)
+
+theorem quietEval_engine_conv_types_eq {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    (en : nbe.Engine) (x : nbe.V) :
+    QuietEval h tls (Body.Kernel.nbe.Engine.conv_types en x x) (core.result.Result.Ok true, en) := by
+  rw [Body.Kernel.nbe.Engine.conv_types.eq_body]
+  apply QuietEval.ofMutual
+  change MQuietEval h tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
+    (Body.Kernel.nbe.Engine.conv_types.member (en, x, x)) _
+  unfold Body.Kernel.nbe.Engine.conv_types.member
+  apply MQuietEval.bind (MQuietEval.lift (v := true) (by
+    unfold nbe.V.Insts.CoreCmpPartialEqV.eq; simp))
+  exact MQuietEval.lift rfl
+
+theorem quietEval_view_packed_hit {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    (v : nbe.View) (e : U32) (pn : scope_backend.PackedNode)
+    (hlen : e.val < v.packed.val.length)
+    (hat : v.packed.val[e.val]'hlen = pn) :
+    QuietEval h tls (Body.Kernel.nbe.View.impl.packed v e) pn := by
+  rw [Body.Kernel.nbe.View.impl.packed.eq_body]
+  have hcast : (UScalar.cast UScalarTy.Usize e).val = e.val := by scalar_tac
+  have hget : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice scope_backend.PackedNode)
+      v.packed (UScalar.cast UScalarTy.Usize e) = Result.ok (some pn) := by
+    unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice
+    dsimp only
+    unfold core.slice.index.Usize.get
+    have hlt : (UScalar.cast UScalarTy.Usize e).val < v.packed.val.length := by rw [hcast]; exact hlen
+    have hget? : v.packed[(UScalar.cast UScalarTy.Usize e)]? = some pn := by
+      change v.packed.val[(UScalar.cast UScalarTy.Usize e).val]? = some pn
+      rw [List.getElem?_eq_getElem hlt]; simp only [hcast, hat]
+    rw [hget?]
+  apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) rfl)
+  apply QuietEval.bind (QuietEval.lift (v := some pn) hget)
+  exact QuietEval.lift rfl
+
+theorem quietEval_engine_new {p : Nat} {h : WorkerHeap p} {tls : ThreadLocal p}
+    (t : term.Terms) (frozen : term.Frozen) (env1 : env.Environment)
+    (s : nbe.Store) (hs : StoreInitFields s)
+    (packedSlice : Slice scope_backend.PackedNode)
+    (extraSlice : Slice (Array U32 2#usize))
+    (hpack : storage.Base.contiguous (alloc.sync.Arc.deref frozen.packed) = Result.ok packedSlice)
+    (hextra : storage.Base.contiguous (alloc.sync.Arc.deref frozen.extra) = Result.ok extraSlice)
+    (hcc : ∃ dm, env.Environment.impl.checking_cache env1 = Result.ok dm) :
+    ∃ en : nbe.Engine,
+      QuietEval h tls
+        (Body.Kernel.nbe.Engine.new t (some frozen) env1 initContext s (alloc.vec.Vec.new U32) false false)
+        en ∧
+      en.t = t ∧ en.env = env1 ∧ en.context = initContext ∧
+      en.packed = packedSlice ∧ en.extra = extraSlice ∧
+      en.params = alloc.vec.Vec.new U32 ∧ en.unsafe_ = false ∧
+      en.d = 0#u32 ∧ en.depth = 0#u32 ∧ en.depth_limit = nbe.DEPTH_LIMIT ∧
+      en.eager = false ∧ en.wanted = none ∧ en.probe = none ∧ en.aborted = false ∧
+      en.failure = none ∧ en.s.u = initUniverses ∧
+      en.s.vals = s.vals ∧ en.s.envs = s.envs ∧
+      en.s.sorts = s.sorts ∧ en.s.imported = s.imported ∧ en.s.consts = s.consts ∧
+      en.s.level_eqs = s.level_eqs ∧ en.s.prop_val = nbe.UNUSED ∧
+      en.s.equal = s.equal ∧ en.s.unequal = s.unequal := by
+  rcases hs with ⟨hsu, hsvals, hsenvs, hsorts, hss, hsl, himp, hims, himl, hcon, hcs, hcl,
+    hle, hprop, hscopes, hlast, hgen, hvk, hnat, heq0, hun0, huns0, hunl0⟩
+  obtain ⟨dm, hdm⟩ := hcc
+  have hlen0 : std.collections.hash.map.HashMap.len s.scopes = Result.ok 0#usize := by
+    rw [hscopes]; rfl
+  have hid0 : nbe.id 0#usize = Result.ok 0#u32 := by
+    have h := nbe_id_eq 0#usize (by scalar_tac)
+    have h0 : U32.ofNatCore (0#usize).val (by scalar_tac) = 0#u32 := by
+      apply uscalar_eq_of_val; scalar_tac
+    rw [h0] at h; exact h
+  have hclv : alloc.vec.CloneVec.clone core.clone.CloneU32 (alloc.vec.Vec.new U32) =
+      Result.ok (alloc.vec.Vec.new U32) := by
+    unfold alloc.vec.CloneVec.clone
+    have hsp := Slice.clone_spec (clone := core.clone.CloneU32.clone)
+      (s := (alloc.vec.Vec.new U32).slice) (fun _ _ => rfl)
+    cases hc : Slice.clone core.clone.CloneU32.clone (alloc.vec.Vec.new U32).slice with
+    | ret s' =>
+      change _ = Result.ok s' at hc; rw [hc] at hsp
+      have hs' := (WP.spec_ok s').mp hsp; subst hs'
+      simp [bind_ok]
+    | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
+    | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
+  have hext : alloc.vec.Vec.extend_from_slice core.clone.CloneU32
+      (alloc.vec.Vec.new U32) (alloc.vec.Vec.deref (alloc.vec.Vec.new U32)) =
+      Result.ok (alloc.vec.Vec.new U32) := by
+    unfold alloc.vec.Vec.extend_from_slice
+    have hle : (alloc.vec.Vec.new U32).length + (alloc.vec.Vec.deref (alloc.vec.Vec.new U32)).length ≤ Usize.max := by
+      simp [alloc.vec.Vec.deref, alloc.vec.Vec.length, Slice.length]
+    rw [dite_eq_left hle]
+    have hsp := List.clone_spec (clone := core.clone.CloneU32.clone)
+      (l := (alloc.vec.Vec.deref (alloc.vec.Vec.new U32)).val) (fun _ _ => rfl)
+    cases hc : List.clone core.clone.CloneU32.clone (alloc.vec.Vec.deref (alloc.vec.Vec.new U32)).val with
+    | ret s' =>
+      change _ = Result.ok s' at hc; rw [hc] at hsp
+      have hs' := (WP.spec_ok s').mp hsp
+      change (pure s' >>= _) = _; rw [pure_bind]; congr 1; apply alloc.vec.Vec.ext; simp [vec_from_val, hs'.1, alloc.vec.Vec.deref]
+    | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
+    | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
+  have h1 : U32.wrapping_add 0#u32 1#u32 = 1#u32 := by decide
+  have hclr : alloc.vec.Vec.clear alloc.alloc.Global (alloc.vec.Vec.new U32) =
+      Result.ok (alloc.vec.Vec.new U32) := rfl
+  obtain ⟨hm, hhm⟩ : ∃ hm,
+      (do
+        let (e, entry_back) ←
+          std.collections.hash.map.HashMap.entry (TupleVUT.Insts.CoreCmpEq
+            (alloc.vec.Vec.Insts.CoreCmpEq alloc.alloc.Global core.cmp.EqU32)
+            Bool.Insts.CoreCmpEq Bool.Insts.CoreCmpEq)
+            (TupleTBC.Insts.CoreHashHash (alloc.vec.Vec.Insts.CoreHashHash
+            alloc.alloc.Global U32.Insts.CoreHashHash) Bool.Insts.CoreHashHash
+            Bool.Insts.CoreHashHash)
+            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+            s.scopes (alloc.vec.Vec.new U32, false, false)
+        let (scope2, or_insert_back) ← std.collections.hash.map.Entry.or_insert e 1#u32
+        let v2 ← alloc.vec.Vec.clear alloc.alloc.Global (alloc.vec.Vec.new U32)
+        let s3 := alloc.vec.Vec.deref (alloc.vec.Vec.new U32)
+        let v3 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU32 v2 s3
+        let e1 := or_insert_back scope2
+        let hm := entry_back e1
+        Result.ok (some frozen, env1, initContext,
+          { s with scopes := hm, last_scope := (v3, false, false, scope2) }, scope2)) =
+      Result.ok (some frozen, env1, initContext,
+        { s with scopes := hm, last_scope := (alloc.vec.Vec.new U32, false, false, 1#u32) }, 1#u32) := by
+    rw [hscopes]
+    unfold std.collections.hash.map.HashMap.entry KernelModel.FiniteMap.search
+    have hle1 : ([] : List ((alloc.vec.Vec U32 × Bool × Bool) × U32)).length + 1 ≤ Usize.max := by
+      simp; scalar_tac
+    simp only [emptyHashMap, KernelModel.FiniteMap.empty, hle1, ↓reduceDIte, bind_ok,
+      std.collections.hash.map.Entry.or_insert, hclr, hext]
+    exact ⟨_, Aeneas.Std.bind_ok _ _⟩
+  let s2 : nbe.Store := { s with scopes := hm, last_scope := (alloc.vec.Vec.new U32, false, false, 1#u32) }
+  have hkeep : nbe.Store.keep_verdicts_for s2 initContext.known = Result.ok s2 := by
+    unfold nbe.Store.keep_verdicts_for
+    have hneq : core.cmp.PartialEq.ne.trait_default nbe.Known.Insts.CoreCmpPartialEqKnown
+        s2.verdict_known initContext.known = Result.ok false := by
+      have hvk2 : s2.verdict_known = nbe.Known.NONE := hvk
+      have hk : initContext.known = nbe.Known.NONE := rfl
+      rw [hvk2, hk]
+      have heq : nbe.Known.Insts.CoreCmpPartialEqKnown.eq nbe.Known.NONE nbe.Known.NONE = Result.ok true := by
+        unfold nbe.Known.Insts.CoreCmpPartialEqKnown.eq nbe.Known.NONE
+        simp only [core.option.Option.Insts.CoreCmpPartialEqOption.eq, bind_ok, ↓reduceIte]
+      have hsp := core.cmp.PartialEq.ne.trait_default.spec
+        (PartialEqInst := nbe.Known.Insts.CoreCmpPartialEqKnown)
+        nbe.Known.NONE nbe.Known.NONE (by have h0 : Result.ok true ⦃ b => b = true ↔ nbe.Known.NONE = nbe.Known.NONE ⦄ := (WP.spec_ok true).mpr (by simp); rw [← heq] at h0; exact h0)
+      cases hc : core.cmp.PartialEq.ne.trait_default nbe.Known.Insts.CoreCmpPartialEqKnown
+          nbe.Known.NONE nbe.Known.NONE with
+      | ret b =>
+        change _ = Result.ok b at hc; rw [hc] at hsp
+        have hb := (WP.spec_ok b).mp hsp
+        cases b with
+        | false => rfl
+        | true => exact absurd rfl (hb.mp rfl)
+      | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
+      | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
+    rw [hneq, bind_ok]; exact ite_eq_right (by decide)
+  obtain ⟨s9, hs9⟩ : ∃ s9 : Slice env.DeclMeta,
+      (do
+        let o ← env.Environment.impl.checking_cache env1
+        let o1 ←
+          core.option.Option.and_then
+            nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta
+            o ()
+        let s8 ← lift (Array.to_slice (Std.Array.empty env.DeclMeta))
+        lift (core.option.Option.unwrap_or o1 s8)) = Result.ok s9 := by
+    rw [hdm, bind_ok]
+    cases dm with
+    | none => exact ⟨(Array.to_slice (Std.Array.empty env.DeclMeta)), by simp [core.option.Option.and_then, core.option.Option.unwrap_or, lift, bind_ok]⟩
+    | some cc =>
+      unfold core.option.Option.and_then
+        nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta
+        nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta.call_once
+      simp only [lift, bind_ok]
+      cases hcc2 : cc.decl_meta with
+      | none => exact ⟨(Array.to_slice (Std.Array.empty env.DeclMeta)), by simp [core.option.Option.as_deref, core.option.Option.unwrap_or, bind_ok]⟩
+      | some v => exact ⟨v.deref, by simp [core.option.Option.as_deref, core.option.Option.unwrap_or, bind_ok]⟩
+  let t0 : table.Table nbe.V :=
+    { slots := alloc.vec.Vec.new (table.Slot nbe.V), len := 0#usize, limit := 0#usize,
+      shift := 64#u32, filler := 0#u32 }
+  have htV : table.Table.Insts.CoreDefaultDefault.default nbe.V.Insts.CoreMarkerCopy
+      nbe.V.Insts.CoreDefaultDefault = Result.ok t0 :=
+    default_table_eq _ _ (v := 0#u32) rfl
+  let a : nbe.reduction.Admission :=
+    { head := none, observe_at := core.num.Usize.saturating_add (alloc.vec.Vec.len s2.vals)
+        (Usize.wrapping_mul 128#usize 1024#usize) }
+  let b_unlim : limits.Budget := { left := core.num.U64.MAX, cancel := { flag := { cell := 1, init := false } }, reached := none }
+  let en : nbe.Engine :=
+    { t := t, packed := packedSlice, extra := extraSlice, decl_meta := s9,
+      env := env1, context := initContext, s := s2,
+      params := alloc.vec.Vec.new U32,
+      locals := alloc.vec.Vec.new (U32 × Option U32),
+      local_binders := alloc.vec.Vec.new (U32 × U32),
+      local_infer := t0, local_eval := t0,
+      local_values := alloc.vec.Vec.new (Option nbe.V),
+      scope := 1#u32, unsafe_ := false, known := initContext.known,
+      string_expansion_supported := none,
+      eager := false, native := nbe.Native.Recorded, wanted := none,
+      d := 0#u32, depth := 0#u32, depth_limit := nbe.DEPTH_LIMIT,
+      budget := b_unlim,
+      admission := a, in_whnf := false, first_trial_env := nbe.NONE,
+      trial_evals := alloc.vec.Vec.new nbe.reduction.Evaluation,
+      probe := none, aborted := false, failure := none }
+  have hok_inj : ∀ {α : Type} {x y : α}, Result.ok x = Result.ok y → x = y := fun {α} {x} {y} h => by
+    have h1 : Result.ok x ⦃ z => z = x ⦄ := (WP.spec_ok x).mpr rfl
+    rw [h] at h1; exact ((WP.spec_ok y).mp h1).symm
+  have hnever : limits.NEVER = Result.ok { cell := 1, init := false } := rfl
+  have hadm : nbe.reduction.Admission.new (alloc.vec.Vec.len s2.vals) = Result.ok a := by
+    unfold nbe.reduction.Admission.new; simp [lift, bind_ok, a]
+  have hunlim : limits.Budget.unlimited = Result.ok b_unlim := by
+    unfold limits.Budget.unlimited limits.CancelToken.never
+    rw [hnever, bind_ok, bind_ok]
+  refine ⟨en, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    hsu, rfl, rfl, rfl, rfl, rfl, rfl, hprop, rfl, rfl⟩
+  rw [Body.Kernel.nbe.Engine.new.eq_body]
+  apply QuietEval.bind (QuietEval.lift (v := Sum.inl ()) (by
+    rw [hlast]; exact ite_eq_right (by decide)))
+  apply QuietEval.bind (QuietEval.lift (v := (some frozen, env1, initContext, s2, 1#u32)) (by
+    rw [hlast]; dsimp only
+    rw [hlen0, bind_ok, hid0, bind_ok]
+    simp only [lift, h1, bind_ok]
+    rw [hclv, bind_ok]
+    exact hhm))
+  apply QuietEval.bind (a := initContext.known)
+  · rw [Body.Kernel.nbe.Known.new.eq_body, Body.Kernel.synthetic.known.eq_body]
+    dsimp only [initContext]; exact QuietEval.of_eq (dite_eq_right (show ¬ (false = true) by decide)) (QuietEval.lift rfl)
+  · exact QuietEval.lift (by
+      dsimp only
+      rw [hkeep, bind_ok]
+      have hmo1 : core.option.Option.map_or
+          nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode
+          (some frozen) (Array.to_slice (Std.Array.empty scope_backend.PackedNode)) () =
+          Result.ok packedSlice := by
+        unfold core.option.Option.map_or
+          nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode
+          nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode.call_once
+          term.Frozen.impl.packed
+        simp only [bind_ok]; exact hpack
+      have hmo2 : core.option.Option.map_or
+          nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322
+          (some frozen) (Array.to_slice (Std.Array.empty (Array U32 2#usize))) () =
+          Result.ok extraSlice := by
+        unfold core.option.Option.map_or
+          nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322
+          nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322.call_once
+          term.Frozen.impl.extra
+        simp only [bind_ok]; exact hextra
+      simp only [lift, bind_ok]
+      rw [hmo1, bind_ok, hmo2, bind_ok]
+      rw [hdm, bind_ok] at hs9 ⊢
+      cases dm with
+      | none =>
+        simp only [core.option.Option.and_then, lift, bind_ok, core.option.Option.unwrap_or] at hs9 ⊢
+        have hs9' := hok_inj hs9; rw [hs9']
+        rw [hadm, bind_ok, htV, bind_ok, bind_ok, hunlim, bind_ok]
+      | some cc =>
+        simp only [core.option.Option.and_then,
+          nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta.call_once,
+          lift, bind_ok] at hs9 ⊢
+        cases hcc2 : cc.decl_meta with
+        | none =>
+          simp only [hcc2, core.option.Option.as_deref, bind_ok, core.option.Option.unwrap_or] at hs9 ⊢
+          have hs9' := hok_inj hs9; rw [hs9']
+          rw [hadm, bind_ok, htV, bind_ok, bind_ok, hunlim, bind_ok]
+        | some v =>
+          simp only [hcc2, core.option.Option.as_deref, bind_ok, core.option.Option.unwrap_or] at hs9 ⊢
+          have hs9' := hok_inj hs9; rw [hs9']
+          rw [hadm, bind_ok, htV, bind_ok, bind_ok, hunlim, bind_ok])
 
 /-- Step 7a (`flush` on `def D : Type := Prop`): from the good run's reached concrete state, the flush
 returns `.Ok ()` (its checking worker verifying `Prop : Type` cleanly) and extends the caller serial
