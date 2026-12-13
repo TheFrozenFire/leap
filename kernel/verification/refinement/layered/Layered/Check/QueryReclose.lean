@@ -337,39 +337,32 @@ theorem exprDenotes_reclose {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ 
 
 #print axioms exprDenotes_reclose
 
-/-- The opening direction of `exprDenotes_reclose`: a written body that denotes `b'` under the
-telescope, with no free variable, denotes the same expression once its binders are opened to the
-free variables `ids`, read through the stack that maps them back to the telescope's variables. The
-opened body has no loose bound variable (closing is not injective otherwise). -/
+/-- Depth-zero specialization of `exprDenotes_openFree_aux`: opening a written term's `n`
+outermost bound variables to distinct free variables `ids` preserves its reading and projection
+telescope validity under the stack mapping `ids` back to the telescope's variables. -/
 theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
-    {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {b eCl : U32}
+    {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {body opened : U32}
     {b' : Expr L.ζ L.ps.length n} {rb : RawTerm}
-    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) eCl b')
-    (hpt : ExprProjTeleOK L.E L.B L.nodes eCl b') (hrb : RawTermDenotes L.nodes b rb) (hcl : rb.maxBound = 0)
-    (heCl : RawTermDenotes L.nodes eCl (closeStack rb ids.reverse 0)) :
+    (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body b')
+    (hpt : ExprProjTeleOK L.E L.B L.nodes body b')
+    (hrb : RawTermDenotes L.nodes body rb)
+    (hopen : RawTermDenotes L.nodes opened (rb.substBlock (ids.map .free) 0)) :
     ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ
       (fun fv => (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv).map
-        (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) b b' ∧
-      ExprProjTeleOK L.E L.B L.nodes b b' := by
-  sorry
-
-/-- A term denoted with no free variable in scope (`φ = fun _ => none`) reads as a raw term with no
-free variable. -/
-theorem exprDenotes_none_noFree {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
-    {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
-    {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
-    {e : U32} {e' : Expr ζ ps.length n}
-    (h : ExprDenotes E K B nodes levels ps hnodup Ξ (fun _ => none) e e') :
-    ∀ {r : RawTerm}, RawTermDenotes nodes e r → ∀ i, ¬ FreeIn i r := by
-  sorry
-
-open Layered.Nbe in
-/-- A term whose raw reading has no loose bound variable avoids every de Bruijn index. -/
-theorem avoids_of_closed {W : Layered.Nbe.World} {nodes : Nat → Option expr_ast.Node}
-    (hnodes : ∀ k : U32, nodes k.val = W.node k) {e : U32} {r : RawTerm}
-    (hden : RawTermDenotes nodes e r) (hcl : r.maxBound = 0) : ∀ i, Avoids W e i := by
-  sorry
+        (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) opened b' ∧
+      ExprProjTeleOK L.E L.B L.nodes opened b' := by
+  have hmb := exprDenotes_maxBound hden hrb
+  obtain ⟨hd, hp⟩ := exprDenotes_openFree_aux (k := 0) (fun _ => none) ids (fun _ _ => rfl) hnd hden hpt
+    0 (by omega) (fun fv => by simp [liftFreeN, liftFreeN_apply]) hrb (by omega) hopen
+  refine ⟨?_, hp⟩
+  have hφ : (fun fv => (liftFreeN 0 (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse) fv).map
+      (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) =
+      (fun fv => (extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv).map
+        (fun v => (⟨v.val, by have := v.isLt; have := revLen ids; omega⟩ : Var n))) := by
+    funext fv
+    simp only [liftFreeN_apply, Option.map_map]
+    cases extendFreeStack (fun _ => (none : Option (Var 0))) ids.reverse fv <;> rfl
+  rwa [hφ] at hd
 
 /-- The domains `ds` of reclosed binders read, each in the entries of `Ξ` before it, as the type of
 the corresponding entry of `Ξ`. -/
@@ -674,12 +667,8 @@ theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
     Nat.le_zero.mp (maxBound_substBlock_free ids tbA 0 (by omega))
   have hclB : (tbB.substBlock (ids.map .free) 0).maxBound = 0 :=
     Nat.le_zero.mp (maxBound_substBlock_free ids tbB 0 (by omega))
-  have heClA : RawTermDenotes L.nodes bodyA (closeStack (tbA.substBlock (ids.map .free) 0) ids.reverse 0) := by
-    rw [closeStack_substBlock_free hnodup tbA 0 (exprDenotes_none_noFree hdenA hbAL) (by omega)]; exact hbAL
-  have heClB : RawTermDenotes L.nodes bodyB (closeStack (tbB.substBlock (ids.map .free) 0) ids.reverse 0) := by
-    rw [closeStack_substBlock_free hnodup tbB 0 (exprDenotes_none_noFree hdenB hbBL) (by omega)]; exact hbBL
-  obtain ⟨hdenA', hptA'⟩ := exprDenotes_open hlen hnodup hdenA hptA hrA hclA heClA
-  obtain ⟨hdenB', hptB'⟩ := exprDenotes_open hlen hnodup hdenB hptB hrB hclB heClB
+  obtain ⟨hdenA', hptA'⟩ := exprDenotes_open hlen hnodup hdenA hptA hbAL hrA
+  obtain ⟨hdenB', hptB'⟩ := exprDenotes_open hlen hnodup hdenB hptB hbBL hrB
   -- the telescope of the opened locals
   obtain ⟨ρ, hΓ, hEnvT, hrig, -, hfree, hlocOK⟩ := openedTele_sound (T := G''.locals) (Δ := Δ) hL.knownMatch hL hnd
     (zsF := ({ c1.en with t := t1 } : nbe.Engine).locals.val)
@@ -691,8 +680,8 @@ theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
     ((hob.mono hxA).congr hnd'') (by show zs <+: c1.en.locals.val; rw [hloc1])
   exact (checker_defeq_sound hL.knownMatch hEvA hEvB hConv L (hL.of_sub fun c hc => .inl hc) 0 Ξ.toCtx ρ Ξ _
     Ξ.letSubst e₁ e₂ T T hΓ hEnvT (fun lvl hne => absurd (hrig lvl) hne) hlocOK hfree
-    (fun i _ => avoids_of_closed (nodes := termCell t2.scope) (fun _ => rfl) (hrawA.mono hxB.cells) hclA i)
-    (fun i _ => avoids_of_closed (nodes := termCell t2.scope) (fun _ => rfl) hrawB hclB i)
+    (fun i _ => avoids_of_maxBound (nodes := termCell t2.scope) (fun _ => rfl) (hrawA.mono hxB.cells) hclA.le (Nat.zero_le i))
+    (fun i _ => avoids_of_maxBound (nodes := termCell t2.scope) (fun _ => rfl) hrawB hclB.le (Nat.zero_le i))
     hdenA' hptA' hdenB' hptB' htyA htyB).1
 
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
