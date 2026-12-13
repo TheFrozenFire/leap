@@ -12,7 +12,7 @@ namespace Layered.Check
 
 /-- The native operation at an existing name index is preserved by name-arena growth. -/
 theorem staticWorld_natOp_back_of_lt {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
-    {kn kn' : nbe.Known} {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows)
+    {kn kn' : nbe.Known} {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows)
     (hxNm : ArenaExtends ev.names ev'.names) (m : U32) (op : native.Op)
     (hmLt : m.val < arenaLen ev.names)
     (hnop : (staticWorld t' ev' ctx' kn').natOp m = some op) :
@@ -63,7 +63,7 @@ theorem staticWorld_natOp_back {t t' : term.Terms} {ev ev' : env.Environment} {c
   | none => rw [hr] at hdne; exact (hdne rfl).elim
   | some d =>
     have hmLt : m.val < arenaLen ev.names := hE.rowsNamed m d hr
-    exact staticWorld_natOp_back_of_lt hE hE' hxNm m op hmLt hnop
+    exact staticWorld_natOp_back_of_lt hE hxNm m op hmLt hnop
 
 theorem view_class_rows_congr {t t' : term.Terms} {ev ev' : env.Environment} {ctx ctx' : synthetic.Context}
     {rows : U32 → Option env.Decl} (hE : EnvOK t ev ctx rows) (hE' : EnvOK t' ev' ctx' rows) {vw : nbe.View}
