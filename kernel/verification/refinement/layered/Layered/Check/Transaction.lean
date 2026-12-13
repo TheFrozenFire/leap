@@ -745,7 +745,7 @@ theorem input_new_env {threads : core.num.nonzero.NonZero Usize core.num.niche_t
 checkpoint, builder calls, the inner commit, builder calls and the rollback of the outer checkpoint, the
 input reads the static world it read right after the outer checkpoint, keeps its invariants and is
 outside any transaction again. -/
-theorem nested_transaction_trace (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
+theorem nested_transaction_trace
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {i0 i1 i2 i3 i4 i5 i6 i7 : parse.Input} {cp cq : parse.transaction.Checkpoint} {kn0 kn : nbe.Known}
     (hnew : parse.Input.new threads = Result.ok i0) (hkn0 : nbe.Known.new i0.env i0.context = Result.ok kn0)
