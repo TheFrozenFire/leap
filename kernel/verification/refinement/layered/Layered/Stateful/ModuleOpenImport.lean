@@ -1064,11 +1064,11 @@ private theorem import_replay_no_fixed_copy {opened after : parse.Input}
   obtain ⟨_, _, _, originalName, _, known, _⟩ := prior.displayRouting.1 actual disp old
   have same := DenotesName.functional (known.mono growth) named
   subst originalName
-  obtain ⟨v, name, active, _, owned⟩ := prior.fixedSupportCopyOwner disp actual nm old distinct known fixed
+  obtain ⟨v, copiedName, active, _, owned⟩ := prior.fixedSupportCopyOwner disp actual nm old distinct known fixed
   have current : k.view = some ⟨M.index, Model.closureOf k₀ M, false⟩ := by
     rw [openInv.2.2.2.2.2.2.2]
-  cases Option.some.inj (active.symm.trans current)
-  exact openInv.owner_ne name owned
+  have viewEq := Option.some.inj (active.symm.trans current)
+  exact openInv.owner_ne copiedName (viewEq ▸ owned)
 
 private theorem import_replay_root_eq_candidates {before replayed : parse.Input}
     {k : Model.KM} {oldRows newRows : U32 → Option env.Decl} {installed : List U32}
