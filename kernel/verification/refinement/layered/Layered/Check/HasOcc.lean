@@ -246,7 +246,6 @@ theorem has_occ_walk_false {t : term.Terms} {ev : env.Environment} {names : Slic
     {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {out : Bool × alloc.vec.Vec U32 ×
       std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (hw : TermStoreWF t.scope)
     (hs : std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
       U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok seen)
     (h : inductive.has_occ_walk t ev todo seen names = Result.ok out)
@@ -281,7 +280,7 @@ theorem has_occ_false {t : term.Terms} {ev : env.Environment} {e : U32}
   peel h as ⟨p, hwlk⟩
   obtain ⟨b, todo', seen'⟩ := p
   have hb : b = false := Result.ok_injective h
-  exact has_occ_walk_false hw hs hwlk hb (by
+  exact has_occ_walk_false hs hwlk hb (by
     intro x hx
     change x ∈ [e] at hx
     obtain rfl := List.mem_singleton.mp hx
