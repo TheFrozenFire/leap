@@ -1735,31 +1735,6 @@ end
 section
 open Layered.Check.ModuleCodec
 
-private theorem import_replay_partial_shape
-    {opened replayed : parse.Input} {arg : parse.artifact.Module}
-    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
-    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
-    {prior : U32 → Option env.Decl}
-    (call : ReplayBinds opened replayed reader arg tag rows addresses)
-    (table : EnvRows opened.env prior) (partialShape : PartialShape opened.env) :
-    PartialShape replayed.env := by
-  obtain ⟨declarations, trace, _, installed, _, _, _⟩ := call.registration_frame table
-  intro key row lookup partialFlag
-  have found := Result.ok_injective ((installed.map key).symm.trans lookup)
-  unfold installedByKey at found
-  cases selected : declarations.flatten.find? (fun candidate => candidate.name == key) with
-  | none =>
-    rw [selected, Option.orElse_none] at found
-    exact partialShape key row ((table.map key).trans (congrArg Result.ok found)) partialFlag
-  | some decoded =>
-    rw [selected, Option.orElse_some] at found
-    have same := Option.some.inj found
-    subst row
-    obtain ⟨value, hints, kind⟩ :=
-      trace.partial_definitions decoded (List.mem_of_find?_eq_some selected) partialFlag
-    rw [kind]
-    trivial
-
 private theorem import_replay_close_backing
     {opened replayed : parse.Input} {arg : parse.artifact.Module}
     {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
@@ -1778,11 +1753,8 @@ private theorem import_replay_close_backing
     (rootKept : replayed.root = opened.root)
     (kept : ∀ h d, g.rows h = some d → after h = some d)
     (origins : ∀ h d, after h = some d → g.rows h = some d ∨ h ∈ rows.declarations.val)
-    (noCopy : ∀ e ∈ installed, ∀ r ∈ e.rows, ∀ fixed ∈ Model.fixedNames, ¬ Model.IsCopyOf fixed r.name)
-    (safe : ∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
-      r.unsafeFlag = false ∧ r.partialFlag = false) :
-    EnvOK replayed.t replayed.env synthetic.Context.LIVE after ∧
-      RepCaches replayed { g with rows := after } ∧
+    (noCopy : ∀ e ∈ installed, ∀ r ∈ e.rows, ∀ fixed ∈ Model.fixedNames, ¬ Model.IsCopyOf fixed r.name) :
+    RepCaches replayed { g with rows := after } ∧
       RepViewsCloseInput replayed { k with entries := k.entries ++ installed } M after := by
   sorry
 
@@ -1975,9 +1947,10 @@ theorem import_realizes
   have root : run.replayed.root = run.opened.root :=
     (rollbackMarks.constant innerMark (show innerMark ∈ ({ openedGhost with rows := replayRows } : RepGhost).marks
       from headMark)).2.1.symm.trans (openedRep.marks.constant innerMark headMark).2.1
-  have partialShape := import_replay_partial_shape call openedRep.packed.envRows openedRep.partialShape
-  obtain ⟨live, caches, views⟩ := import_replay_close_backing call openedInv openedRep
-    growReplay packed installedOpen coverage fixedDisplays root kept origins installedNoCopy safe
+  obtain ⟨partialShape, live⟩ :=
+    import_replay_env_invariants call openedRep growReplay packed coverage origins safe
+  obtain ⟨caches, views⟩ := import_replay_close_backing call openedInv openedRep
+    growReplay packed installedOpen coverage fixedDisplays root kept origins installedNoCopy
   obtain ⟨fixedRoutes, eqCandidates⟩ := import_replay_fixed_routes_and_eq call openedRep openedInv
     growReplay root origins fixedDisplays
   let kClosed : Model.KM := { k.flushed with
