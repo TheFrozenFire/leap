@@ -79,7 +79,7 @@ structure ViewsIdle (inp : parse.Input) (k : Nat) : Prop where
   copyMapsUnpacked : inp.views.minted.flat = none ∧ inp.views.copy_of.flat = none
   /-- The local view map holds no flat table while no module is open. -/
   localFlatNone : inp.views.«local».flat = none
-  /-- The copy-source map holds no flat table while no module is open. -/
+  /-- The map from a display name to its copies holds no flat table while no module is open. -/
   copiesFlatNone : inp.views.copies.flat = none
   /-- The closure table is unpacked, with as many values as its length. -/
   closuresUnpacked : inp.views.closures.flat = none ∧
