@@ -8,6 +8,7 @@ import Layered.Check.InputShape
 import Layered.Check.GenerationVerdicts
 import Layered.Check.ModuleDeclareFacts
 import Layered.Stateful.CheckerFrames
+import Layered.Stateful.PackedPhys
 
 /-!
 # Milestone 3 inductive block decomposition (`inductive.rs`, `stateful-layer-m3-inductive.md`)
@@ -7082,6 +7083,80 @@ theorem BlockStageInv.failCore {s cur : parse.Input} {k : Model.K} {g : RepGhost
     {ds : List env.Decl} {checks : nbe.Store} (h : BlockStageInv s k g ctr ds cur checks) :
     IndFailCore s k g ctr cur :=
   ⟨h.unpoisoned, h.arenas, rowsAfter g.rows ds, h.phys, h.rowsForward, h.marks, h.caches⟩
+
+/-- m3-inductive §2.4: the physical stage of a block started at `s₀`, in either storage representation. `cur`
+grew from `s₀`, keeps its packed storage, and carries the common core at the table with the stage rows `ds`
+inserted, where the caller's `rows` still denote. The marks, views, root and transaction are as the entry left them,
+and the lookups the checkers read stay total. -/
+structure BlockStageCore (s₀ : parse.Input) (g : RepGhost) (rows : List Model.Row) (ds : List env.Decl)
+    (cur : parse.Input) (checks : nbe.Store) : Prop where
+  unpoisoned : cur.transaction_failed = false
+  arenas : ArenasExtend s₀ cur
+  store : RepStoreCore cur (rowsAfter g.rows ds)
+  packed : BlockPackedFrame s₀ cur
+  forward : ∀ r ∈ rows, ∃ h raw, rowsAfter g.rows ds h = some raw ∧ DenotesRow cur raw r
+  caches : RepCachesFailed cur
+  frame : BlockFrame s₀ cur
+  kept : BlockMarksKept s₀ cur
+  marks : BlockMarksReads cur g
+  views : BlockViewReads cur
+  nameMapTotal : NameMapTotal cur.env
+  spellingRoute : SpellingRouteTotal cur
+  context : CachedContextOK cur
+  checksPhys : StorePhysOK checks cur.t.scope cur.env.names
+
+/-- m3-inductive §2.4: a stage of an accepted safe block, in either storage representation: the physical stage
+together with the semantic handoff of `BlockStageInv`. -/
+structure BlockStageNeutral (s₀ : parse.Input) (g : RepGhost) (rows : List Model.Row) (ds : List env.Decl)
+    (cur : parse.Input) (checks : nbe.Store) : Prop extends BlockStageCore s₀ g rows ds cur checks where
+  fresh : ∀ d ∈ ds, g.rows d.name = none
+  stageRows : ∀ d ∈ ds, DeclNamesIn (arenaLen cur.env.names) d ∧ DeclHandlesIn cur.t d
+  stageFacts : ∀ d ∈ ds, Check.DeclFacts cur.t cur.env d
+  stageLive : EnvOK cur.t cur.env synthetic.Context.LIVE (rowsAfter g.rows ds)
+  holder : HolderOK cur.t cur.env checks.verdict_known checks.native
+  storeInv : ∃ (W : Layered.Nbe.World) (G : Layered.Nbe.Physical.Ghost),
+    Layered.Nbe.Physical.StoreInv W G checks cur.env ∧
+    ((checks.generation = none ∨ checks.generation = some cur.context.generation) →
+      ∀ kn, nbe.Known.new cur.env cur.context = .ok kn →
+        Layered.Nbe.WorldExtends W (staticWorld cur.t cur.env cur.context kn))
+  progress : ContextProgress cur s₀
+
+/-- m3-inductive §2.4: the marks of a session entry, carried to a physical stage. -/
+theorem BlockStageCore.repMarks {s₀ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {rows : List Model.Row} {ds : List env.Decl} {checks : nbe.Store}
+    (h : BlockStageCore s₀ g rows ds cur checks) (marks : RepMarks s₀ k g ctr) (rows' : U32 → Option env.Decl) :
+    RepMarks cur k { g with rows := rows' } ctr := by
+  obtain ⟨viewsEq, rootEq, -, -⟩ := h.frame
+  obtain ⟨baseEq, threadsEq⟩ := h.kept
+  have old := marks.chain
+  rw [List.pairwise_append] at old
+  have chain : (g.marks.reverse.map (·.inpC.t) ++ [cur.t]).Pairwise TermsPrefix := by
+    rw [List.pairwise_append]
+    refine ⟨old.1, List.pairwise_singleton _ _, ?_⟩
+    intro x hx y hy
+    rw [List.mem_singleton] at hy
+    subst y
+    exact (old.2.2 x hx s₀.t (List.mem_singleton_self _)).trans h.arenas.1
+  exact
+    { mark := marks.mark, views := marks.views.congr viewsEq rootEq, readers := h.marks.readers,
+      transaction := h.marks.transaction, parents := marks.parents, owners := marks.owners,
+      journaled := h.marks.journaled, chain := chain,
+      nameChain := pairwise_snoc_extend marks.nameChain h.arenas.2.1, depUndo := h.marks.depUndo,
+      outermost := h.marks.outermost, depUndoDesc := marks.depUndoDesc, outermostUndo := marks.outermostUndo,
+      constant := fun m hm => by
+        obtain ⟨b, r, t⟩ := marks.constant m hm
+        exact ⟨b.trans baseEq.symm, r.trans rootEq.symm, t.trans threadsEq.symm⟩,
+      model := ⟨marks.model.lenEq, marks.model.markBounds, marks.model.markDesc, marks.model.markRows,
+        marks.model.markChecked⟩ }
+
+/-- m3-inductive §2.4: in the session specialization a physical stage gives the failed core a refusing stage hands to
+the frames. -/
+theorem BlockStageCore.failCore {s₀ cur : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {ds : List env.Decl} {checks : nbe.Store}
+    (h : BlockStageCore s₀ g (Model.allRows k.entries) ds cur checks)
+    (phys : RepPhysFailed s₀ g.rows) (marks : RepMarks s₀ k g ctr) : IndFailCore s₀ k g ctr cur :=
+  ⟨h.unpoisoned, h.arenas, rowsAfter g.rows ds, phys.of_core_frame h.store h.packed, h.forward,
+    h.repMarks marks _, h.caches⟩
 
 /-- m3-inductive §2.4 with §1.5: inside `with_saved_decls` (N3), entered at `s₁` from a stage of the block started at
 `s₀`, the stage invariant of the expanded block's rows with the save held in the mode the declaration-map borrow chose

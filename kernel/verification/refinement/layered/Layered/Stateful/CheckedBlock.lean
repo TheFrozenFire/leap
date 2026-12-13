@@ -18,38 +18,6 @@ open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
 
-/-- m3-inductive §1.8: the reads the block makes of the views. The S0 literal check and the S7 dependency walks read a
-flat local map when it is nonempty and the closure table when a view is current; the copy-name screening reads the
-copy maps. -/
-structure BlockViewReads (s : parse.Input) : Prop where
-  localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-    ∀ fm, s.views.«local».flat = some fm →
-      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
-  closures : ∀ current, s.views.current = some current →
-    FlatBaseOK GetKind.VecU64.kind.record s.views.closures
-  copyMapsUnpacked : s.views.minted.flat = none ∧ s.views.copy_of.flat = none
-
-/-- m3-inductive §1.8: the reads of the marks that the block makes. -/
-structure BlockMarksReads (s : parse.Input) (g : RepGhost) : Prop where
-  holders : s.env.decls_ledger.holders.val = []
-  savedUndo : s.env.saved_decls_undo = 0#usize
-  journaled : EnvJournaled s.env (g.marks.reverse.map (·.e0))
-  readers : IndexIdle s.names ([0#u32]) g.marks.length ∧
-    IndexIdle s.levels ([0#u32]) g.marks.length ∧
-    IndexIdle s.exprs ([]) g.marks.length
-  transaction : s.transaction = g.marks.head?.map (·.cp.owner)
-  depUndo : ∀ m ∈ g.marks, DepUndoAt s m
-  outermost : g.marks = [] → s.dependency_undo.val = []
-
-/-- m3-inductive §1.8: the input fields the block does not write. -/
-def BlockFrame (s s' : parse.Input) : Prop :=
-  s'.views = s.views ∧ s'.root = s.root ∧ s'.root_view = s.root_view ∧ s'.transaction = s.transaction
-
-/-- m3-inductive §1.8: the mark constants kept from the entry `s` to `s'`. -/
-def BlockMarksKept (s s' : parse.Input) : Prop :=
-  s'.base_verdicts = s.base_verdicts ∧ s'.threads = s.threads
-
 /-- m3-inductive §1.8: the resolutions and dependency witnesses of an accepted block at its output `out`, for the
 module caller's view obligations. Rows at the entry `s` are told apart from the installed block rows. -/
 structure BlockResolutionWitness (s out : parse.Input) (rows : U32 → Option env.Decl) (b : Model.BlockDecl)
