@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Run on Boat after building TransferProofs and the mapping's modules.
+"""On Boat, run lake build TransferProofs Layered.Stateful.EvalPollSimBind and
+build the mapping's modules before running this script.
 
 Run python3 scripts/other_site_contracts.py to report run statements over the
 current OTHER set. A contract entry lists its theorems under a canonical Twin

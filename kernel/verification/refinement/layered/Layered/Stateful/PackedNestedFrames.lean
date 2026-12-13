@@ -436,12 +436,14 @@ private theorem checker_bind_abstractEdit {ck ck' : check.Checker}
     cases Result.ok_injective h
     first | exact abstractEditRefl _ | assumption | apply abstractEditTrans <;> assumption
 
-theorem nested_bind_packed_frame {nst : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl} {e value : U32} {lambda : Bool}
-    (phys : RepStoreCore s rows)
-    (bounds : NestedTermsWF nst s.t) (body : e.val < termLen s.t.scope)
+/-- Binding a nested term keeps the term-store backing and transports the name and string bounds. -/
+theorem nested_bind_storage_frame {nst : inductive.Nested} {s s' : parse.Input}
+    {e value : U32} {lambda : Bool}
+    (terms : TermsPhysOK s.t) (bounds : NestedTermsWF nst s.t) (body : e.val < termLen s.t.scope)
     (run : inductive.Nested.bind nst s e lambda = .ok (value, s')) :
-    RepStoreCore s' rows ∧ ArenasExtend s s' ∧ BlockPackedFrame s s' ∧
+    s' = { s with t := s'.t } ∧ TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
+      TermsBackingKept s.t s'.t ∧ Layered.Session.TermsBackingKept s.t s'.t ∧
+      (StrsUtf8 s.t → StrsUtf8 s'.t) ∧ (TermNamesIn s.t s.env.names → TermNamesIn s'.t s.env.names) ∧
       value.val < termLen s'.t.scope := by
   unfold inductive.Nested.bind at run
   obtain ⟨context, captured, run⟩ := bind_eq_ok run
@@ -457,7 +459,7 @@ theorem nested_bind_packed_frame {nst : inductive.Nested} {s s' : parse.Input}
   obtain ⟨ck, started, run⟩ := bind_eq_ok run
   unfold check.Checker.new at started
   have freshPhys : StorePhysOK st s.t.scope s.env.names := storePhysOK_default fresh
-  obtain ⟨start, sameTerms, _⟩ := checker_with_safety_terms_phys_ok phys.terms freshPhys.termsIn started
+  obtain ⟨start, sameTerms, _⟩ := checker_with_safety_terms_phys_ok terms freshPhys.termsIn started
   obtain ⟨_, clone, run⟩ := bind_eq_ok run
   rw [vec_clone_ok (fun _ => rfl)] at clone
   cases Result.ok_injective clone
@@ -478,35 +480,48 @@ theorem nested_bind_packed_frame {nst : inductive.Nested} {s s' : parse.Input}
   have termPrefix : TermsPrefix s.t finish.en.t := sameTerms ▸ extension
   have bindKept := checker_bind_backing bindRun
   have kept : TermsBackingKept s.t finish.en.t := sameTerms ▸ bindKept
-  have names : TermNamesIn finish.en.t s.env.names := keptNames (sameTerms.symm ▸ phys.termNames)
   have sameU : finish.en.t.u = s.t.u :=
     (checker_bind_scopeOnly bindRun).u.trans (congrArg term.Terms.u sameTerms)
-  have post := phys.of_terms_growth step.terms names termPrefix kept (by rw [sameU])
-  have shape : finish.en.t = { s.t with scope := finish.en.t.scope } :=
-    sameTerms ▸ checker_bind_scopeOnly (ck := next) bindRun
   have edit : AbstractEdit s.t finish.en.t := sameTerms ▸ checker_bind_abstractEdit (ck := next) bindRun
-  have utf8 : StrsUtf8 s.t → StrsUtf8 { s.t with scope := finish.en.t.scope } := by
-    intro keep
-    change ∀ i value, arenaCell finish.en.t.scope.strs i = some value → _
-    rw [edit.2]
-    exact keep
-  have hints := step.terms.store.hints
-  have frame := BlockPackedFrame.of_scope_growth phys (shape ▸ step.terms) (shape ▸ termPrefix)
-    (shape ▸ kept) edit.1 utf8 (fun _ => ⟨hints.headsIn, hints.prevDown, hints.prevKeysIn, hints.prevInj,
-      hints.headNotPrev, hints.headsInj, hints.headsListed⟩)
-  rw [← shape] at frame
+  have bases : Layered.Session.TermsBackingKept s.t finish.en.t :=
+    ⟨congrArg (·.flat) edit.1.packed, congrArg (·.flat) edit.1.extra,
+      congrArg (·.flat) edit.1.levelArgs, congrArg (·.flat) edit.1.wideMasks,
+      congrArg (·.flat) edit.1.nats, congrArg (·.flat) edit.1.strs, congrArg (·.flat) edit.1.freeBounds,
+      congrArg (fun u : term.Universes => u.levels.base.flat) sameU,
+      congrArg (fun u : term.Universes => u.map.base.flat) sameU⟩
+  have utf8 : StrsUtf8 s.t → StrsUtf8 finish.en.t := by
+    intro keep i value read
+    apply keep i value
+    rwa [edit.2] at read
   simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at run
   cases Result.ok_injective run
-  exact ⟨post, arenasExtend_terms_of_prefix phys.terms step.terms termPrefix, frame, valueBound⟩
+  exact ⟨rfl, step.terms, termPrefix, kept, bases, utf8,
+    fun names => keptNames (sameTerms.symm ▸ names), valueBound⟩
 
-private theorem termsSubstOneCore {s : parse.Input} {t' : term.Terms} {body arg value : U32}
-    {rows : U32 → Option env.Decl} (core : RepStoreCore s rows)
-    (bodyIn : body.val < termLen s.t.scope) (argIn : arg.val < termLen s.t.scope)
-    (call : term.Terms.subst s.t body arg = .ok (value, t')) :
-    ArenasExtend s { s with t := t' } ∧ RepStoreCore { s with t := t' } rows ∧
-      BlockPackedFrame s { s with t := t' } ∧ value.val < termLen t'.scope := by
+theorem nested_bind_packed_frame {nst : inductive.Nested} {s s' : parse.Input}
+    {rows : U32 → Option env.Decl} {e value : U32} {lambda : Bool}
+    (phys : RepStoreCore s rows)
+    (bounds : NestedTermsWF nst s.t) (body : e.val < termLen s.t.scope)
+    (run : inductive.Nested.bind nst s e lambda = .ok (value, s')) :
+    RepStoreCore s' rows ∧ ArenasExtend s s' ∧ BlockPackedFrame s s' ∧
+      value.val < termLen s'.t.scope := by
+  obtain ⟨shape, terms, pre, kept, bases, utf8, names, bounded⟩ :=
+    nested_bind_storage_frame phys.terms bounds body run
+  have core := phys.of_terms_growth terms (names phys.termNames) pre kept bases.2.2.2.2.2.2.2.2
+  have growth := arenasExtend_terms_of_prefix (s := s) phys.terms terms pre
+  have frame := BlockPackedFrame.of_terms_growth (s := s) phys.terms terms pre kept bases utf8
+  rw [← shape] at core growth frame
+  exact ⟨core, growth, frame, bounded⟩
+
+/-- Single substitution grows the term store and carries its exact flat bases and leases. -/
+theorem terms_subst_storage_frame {t t' : term.Terms} {body arg value : U32}
+    (phys : TermsPhysOK t) (bodyIn : body.val < termLen t.scope) (argIn : arg.val < termLen t.scope)
+    (call : term.Terms.subst t body arg = .ok (value, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsBackingKept t t' ∧
+      Layered.Session.TermsBackingKept t t' ∧ (StrsUtf8 t → StrsUtf8 t') ∧
+      (∀ {names}, TermNamesIn t names → TermNamesIn t' names) ∧ value.val < termLen t'.scope := by
   let singleton : Slice U32 := { leng := 1, list := .cons arg .nil, bound := by scalar_tac }
-  have many : term.Terms.subst_many s.t body singleton = .ok (value, t') := by
+  have many : term.Terms.subst_many t body singleton = .ok (value, t') := by
     have len : Slice.len singleton = 1#usize := by
       apply UScalar.eq_of_val_eq
       rfl
@@ -515,33 +530,44 @@ private theorem termsSubstOneCore {s : parse.Input} {t' : term.Terms} {body arg 
     unfold term.Terms.subst_many term.scope_adapter.many
     rw [len, ite_eq_left rfl, index, bind_ok]
     exact call
-  obtain ⟨terms, names, pre, bound⟩ :=
-    terms_subst_phys_frame core.terms core.termNames bodyIn argIn call
-  obtain ⟨nodes, extra, levels, masks, nats, strs, bounds, u⟩ := terms_subst_many_bases many
-  have kept := terms_subst_many_backing many
-  have hints := terms.store.hints
-  have packedHints : t'.scope.hints.packed = s.t.scope.hints.packed := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, eq, _, _, _, _, _, _⟩ := kept
-    exact eq
-  have bases : ScopePageBasesKept s.t.scope t'.scope :=
-    ⟨nodes, extra, levels, masks, nats, strs, bounds, packedHints⟩
-  have shape : t' = { s.t with scope := t'.scope } := by
-    unfold term.Terms.subst term.Terms.subst_at term.scope_adapter.single at call
-    obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
-    obtain ⟨_, _, call⟩ := bind_eq_ok call
-    cases Result.ok_injective call
-    rfl
-  have utf8 : StrsUtf8 s.t → StrsUtf8 { s.t with scope := t'.scope } := by
-    intro h
-    change ∀ i value, arenaCell t'.scope.strs i = some value → _
-    rw [terms_subst_strs call]
-    exact h
-  have frame := BlockPackedFrame.of_scope_growth core (shape ▸ terms) (shape ▸ pre) (shape ▸ kept) bases
-    utf8 (fun _ => ⟨hints.headsIn, hints.prevDown, hints.prevKeysIn, hints.prevInj, hints.headNotPrev,
-      hints.headsInj, hints.headsListed⟩)
-  rw [← shape] at frame
+  obtain ⟨_, bodyRead⟩ := phys.store.terms.decodes body bodyIn
+  obtain ⟨_, argRead⟩ := phys.store.terms.decodes arg argIn
+  obtain ⟨shape, store, grow, decoded⟩ := terms_subst_ok phys.store bodyRead argRead call
+  obtain ⟨nodes, extra, levels, masks, nats, strs, bounds, sameU⟩ := terms_subst_many_bases many
+  have post : TermsPhysOK t' := ⟨store, sameU.symm ▸ phys.levels, phys.inst.scope_grow shape grow⟩
+  have a := phys.store.terms.store
+  have b := store.terms.store
+  have pre : TermsPrefix t t' :=
+    ⟨arenaVals_prefix_of_extends a.packed b.packed grow.packed,
+      arenaVals_prefix_of_extends a.extra b.extra grow.extra,
+      arenaVals_prefix_of_extends a.level_args b.level_args grow.level_args,
+      arenaVals_prefix_of_extends a.wide_masks b.wide_masks grow.wide_masks,
+      arenaVals_prefix_of_extends a.nats b.nats grow.nats,
+      arenaVals_prefix_of_extends a.strs b.strs grow.strs, by rw [sameU]⟩
+  have bases : Layered.Session.TermsBackingKept t t' :=
+    ⟨congrArg (·.flat) nodes, congrArg (·.flat) extra, congrArg (·.flat) levels,
+      congrArg (·.flat) masks, congrArg (·.flat) nats, congrArg (·.flat) strs,
+      congrArg (·.flat) bounds, congrArg (fun u : term.Universes => u.levels.base.flat) sameU,
+      congrArg (fun u : term.Universes => u.map.base.flat) sameU⟩
+  obtain ⟨_, read⟩ := rawTermDenotes_cell decoded
+  refine ⟨post, pre, terms_subst_many_backing many, bases, ?_, ?_, termCell_some_lt b.packed read⟩
+  · intro utf8 i str cell
+    apply utf8 i str
+    rwa [terms_subst_strs call] at cell
+  · intro names bounded
+    exact (terms_subst_phys_frame phys bounded bodyIn argIn call).2.1
+
+private theorem termsSubstOneCore {s : parse.Input} {t' : term.Terms} {body arg value : U32}
+    {rows : U32 → Option env.Decl} (core : RepStoreCore s rows)
+    (bodyIn : body.val < termLen s.t.scope) (argIn : arg.val < termLen s.t.scope)
+    (call : term.Terms.subst s.t body arg = .ok (value, t')) :
+    ArenasExtend s { s with t := t' } ∧ RepStoreCore { s with t := t' } rows ∧
+      BlockPackedFrame s { s with t := t' } ∧ value.val < termLen t'.scope := by
+  obtain ⟨terms, pre, kept, bases, utf8, names, bound⟩ :=
+    terms_subst_storage_frame core.terms bodyIn argIn call
   exact ⟨arenasExtend_terms_of_prefix core.terms terms pre,
-    core.of_terms_growth terms names pre kept (by rw [u]), frame, bound⟩
+    core.of_terms_growth terms (names core.termNames) pre kept bases.2.2.2.2.2.2.2.2,
+    BlockPackedFrame.of_terms_growth (s := s) core.terms terms pre kept bases utf8, bound⟩
 
 private abbrev InstantiateParamsOut :=
   core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input
