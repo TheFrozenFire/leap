@@ -77,13 +77,46 @@ structure ViewsIdle (inp : parse.Input) (k : Nat) : Prop where
     | none => k = 0
     | some u => 0 < k ∧ u.entries.val = [] ∧ u.checkpoints.val = List.replicate k (0#usize, 0#usize)
   copyMapsUnpacked : inp.views.minted.flat = none ∧ inp.views.copy_of.flat = none
+  /-- The local view map holds no flat table while no module is open. -/
+  localFlatNone : inp.views.«local».flat = none
+  /-- The map from a display name to its copies holds no flat table while no module is open. -/
+  copiesFlatNone : inp.views.copies.flat = none
+  /-- The closure table is unpacked, with as many values as its length. -/
+  closuresUnpacked : inp.views.closures.flat = none ∧
+    inp.views.closures.values.val.length = inp.views.closures.len.val
 
 theorem ViewsIdle.congr {inp inp' : parse.Input} {k : Nat} (h : ViewsIdle inp k) (hv : inp'.views = inp.views)
     (hr : inp'.root = inp.root) : ViewsIdle inp' k := by
-  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, copyMaps⟩ := h
+  obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, copyMaps, localFlat, copiesFlat, closuresUp⟩ := h
   exact ⟨by rw [hr]; exact v1, by rw [hv]; exact v2, by rw [hv]; exact v3, by rw [hv]; exact v4,
     by rw [hv]; exact v5, by rw [hv]; exact v6, by rw [hv]; exact v7, by rw [hv]; exact v8, by rw [hv]; exact v9,
-    by rw [hv]; exact v10, by rw [hv]; exact v11, by rw [hv]; exact v12, by rw [hv]; exact v13, by rw [hv]; exact copyMaps⟩
+    by rw [hv]; exact v10, by rw [hv]; exact v11, by rw [hv]; exact v12, by rw [hv]; exact v13, by rw [hv]; exact copyMaps,
+    by rw [hv]; exact localFlat, by rw [hv]; exact copiesFlat, by rw [hv]; exact closuresUp⟩
+
+/-- The default views have no closure table and no materialized closures. -/
+theorem views_default_closures {mv : parse.views.ModuleViews}
+    (h : parse.views.ModuleViews.Insts.CoreDefaultDefault.default = Result.ok mv) :
+    mv.closures.flat = none ∧ mv.closures.values.val.length = mv.closures.len.val := by
+  unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at h
+  iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+  iterate 15 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at hb2
+  cases Result.ok_injective hb2
+  exact ⟨rfl, rfl⟩
+
+/-- Truncating an unpacked base keeps it unpacked, with as many values as its length. -/
+theorem base_truncate_unpacked {T : Type} {b b' : storage.Base T} {n : Usize}
+    (h : storage.Base.truncate b n = Result.ok b')
+    (hu : b.flat = none) (hlen : b.values.val.length = b.len.val) :
+    b'.flat = none ∧ b'.values.val.length = b'.len.val := by
+  simp only [storage.Base.truncate, hu, alloc.vec.Vec.truncate, bind_ok, lift,
+    core.cmp.impls.OrdUsize.min] at h
+  cases Result.ok_injective h
+  refine ⟨rfl, ?_⟩
+  simp only [alloc.vec.Vec.from_val, List.length_take, hlen]
+  split <;> simp_all [UScalar.lt_equiv] <;> omega
 
 /-- Every occupied cell of `a` is occupied by the same value in `b`. -/
 def CellsKept {α : Type} (a b : Nat → Option α) : Prop := ∀ i x, a i = some x → b i = some x
