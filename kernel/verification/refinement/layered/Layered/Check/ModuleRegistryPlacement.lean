@@ -75,13 +75,13 @@ theorem WriterBinds.after_registry_universes {H : Type} {inst : parse.artifact.S
   obtain ⟨rows, table⟩ := ready.rows
   have inputs := call.decoderInputs_of_ready arc mapErr mapErrOk table ready.names ready.artifacts
     ready.store ready.levels ready.inst
-  obtain ⟨wf, growth, valid⟩ := call.closed_universes arc mapErr mapErrOk ready.store ready.levels
+  obtain ⟨wf, growth, valid⟩ := call.closed_universes mapErr mapErrOk ready.store ready.levels
     ready.inst ready.names inputs
   obtain ⟨jobs, inactive⟩ := call.inner_idle mapErrOk mark
-  obtain ⟨_, _, _, termsAt, _⟩ := call.publish.committed arc mapErr mapErrOk jobs inactive
+  obtain ⟨_, _, _, termsAt, _⟩ := call.publish.committed arc mapErrOk jobs inactive
   intro moduleIndex entry index key flag found read
   rw [termsAt]
-  rw [call.registry_lookup arc mapErr mapErrOk mark moduleIndex] at found
+  rw [call.registry_lookup arc mapErrOk mark moduleIndex] at found
   by_cases same : moduleIndex = arg.index
   · simp only [same, ↓reduceIte] at found
     cases Option.some.inj (Result.ok_injective found)
@@ -438,7 +438,7 @@ the newly numbered local directory as the returned entry. -/
 theorem RegistryOwnership.after_import {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} {a : Acq p} {epoch : Nat}
     (l : ReceiverLocalAt I a epoch) (prior : RegistryOwnership l.before)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (unmasked : l.before.views.partial_definitions.val = []) (zero : l.before.views.next_row.val = 0)
@@ -464,7 +464,7 @@ theorem RegistryOwnership.after_import {LaterOp : Type → Type} {b : BuildIdent
   obtain ⟨_, _, _, ready, mask, active⟩ := l.bind.opened_rows_registry arc mapErrOk l.preRows unmasked
   obtain ⟨_, closed, jobs, _, _, _⟩ :=
     l.bind.close_payload_rows arc mapErrOk ready mask active l.reads l.declarationKeys
-  have entryAt := (l.bind.publish.committed arc mapErr mapErrOk jobs closed).1 l.module.index
+  have entryAt := (l.bind.publish.committed arc mapErrOk jobs closed).1 l.module.index
   simp only [eq_self, ↓reduceIte] at entryAt
   have publishedName : alloc.sync.Arc.as_ref l.bind.publish.moduleName = l.module.name := by
     have read := l.bind.publish.ownName
@@ -509,7 +509,7 @@ theorem RegistryOwnership.after_writer {H : Type} {inst : parse.artifact.Section
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) (prior : RegistryOwnership before)
@@ -528,7 +528,7 @@ theorem RegistryOwnership.after_writer {H : Type} {inst : parse.artifact.Section
     have read := call.publish.ownName
     unfold alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from at read
     exact congrArg alloc.sync.Arc.as_ref (Result.ok_injective read).symm
-  have registry := call.registry_lookup arc mapErr mapErrOk mark
+  have registry := call.registry_lookup arc mapErrOk mark
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro i text registered
     rw [nativeIndex]
@@ -553,7 +553,7 @@ theorem RegistryOwnership.after_writer {H : Type} {inst : parse.artifact.Section
   · intro i entry slot key found selected
     by_cases same : i = arg.index
     · subst i
-      obtain ⟨published, registered, packed⟩ := call.tables_at arc mapErr mapErrOk mark
+      obtain ⟨published, registered, packed⟩ := call.tables_at arc mapErrOk mark
       have entryEq := Option.some.inj (Result.ok_injective (found.symm.trans registered))
       subst entry
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, keys, _, _⟩ := packed
@@ -841,15 +841,15 @@ theorem input_new_root_artifact_facts
 
 /-- The source prefix starts with the physical writer invariants and an empty
 history. Root creation changes the root flag of the same freshly allocated input. -/
-theorem input_new_writer_ready (arc : ArcGetMutLaw)
+theorem input_new_writer_ready
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {input : parse.Input} (call : parse.Input.new threads = .ok input) :
     WriterEntryReady input ∧ SourcePartialDefinitions input := by
-  have core := Layered.Session.input_new_core arc call
+  have core := Layered.Session.input_new_core call
   exact ⟨⟨⟨_, core.rows⟩, core.keys, (input_new_artifact_facts call).1, core.store, core.levels, core.inst, core.compactNone⟩,
     fun key row found _ => by cases (env_get_rows core.rows key row).mp found⟩
 
-theorem input_new_root_writer_ready (arc : ArcGetMutLaw)
+theorem input_new_root_writer_ready
     {threads : core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner}
     {input : parse.Input} (call : parse.Input.new_root threads = .ok input) :
     WriterEntryReady input ∧ SourcePartialDefinitions input := by
@@ -858,7 +858,7 @@ theorem input_new_root_writer_ready (arc : ArcGetMutLaw)
   unfold parse.Input.into_root at call
   cases Result.ok_injective call
   obtain ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst, comp⟩, partialRows⟩ :=
-    input_new_writer_ready arc created
+    input_new_writer_ready created
   exact ⟨⟨rows, names, ⟨registry, quotients, definitions, groups⟩, store, levels, inst, comp⟩, partialRows⟩
 
 /-- At one event, assign the fresh physical keys their indices in the actual
@@ -973,19 +973,19 @@ theorem RegistryHistoryAt.after_writer {H : Type} {inst : parse.artifact.Section
     {hasher : H} {before after : parse.Input} {cp : parse.artifact.ModuleCheckpoint}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance} {event : Nat}
     {product : parse.artifact.Section} (call : WriterBinds inst hasher before after cp arg tag product)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (mark : cp.module.views.current = none) (prior : RegistryHistoryAt before event)
     (recorded : ∀ key ∈ before.views.installed_blocks.val.flatMap (·.val), ∀ row,
       env.Environment.get call.closed.env key = Result.ok (.Ok row) → ∃ o, prior.byKey key = some o) :
     ∃ next : RegistryHistoryAt after (event + 1), next.byKey = prior.byKey := by
-  have registry := call.registry_lookup arc mapErr mapErrOk mark
+  have registry := call.registry_lookup arc mapErrOk mark
   refine ⟨⟨prior.byKey, prior.injective, fun read => (prior.earlier read).trans (Nat.lt_succ_self _), ?_⟩, rfl⟩
   intro i entry slot key found selected
   by_cases same : i = arg.index
   · subst i
-    obtain ⟨published, registered, packed⟩ := call.tables_at arc mapErr mapErrOk mark
+    obtain ⟨published, registered, packed⟩ := call.tables_at arc mapErrOk mark
     have entryEq := Option.some.inj (Result.ok_injective (found.symm.trans registered))
     subst entry
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, keys, _, _⟩ := packed
@@ -1003,7 +1003,7 @@ theorem RegistryHistoryAt.after_writer {H : Type} {inst : parse.artifact.Section
 occurrences, deriving the qualified address lookup and its exact domain. -/
 theorem receiver_at_return_of_history {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (reachable : ∀ before, a.before = some before →
@@ -1011,7 +1011,7 @@ theorem receiver_at_return_of_history {LaterOp : Type → Type} {b : BuildIdenti
         ClosureOrder before.views ∧ RegistryOwnership before)
     (history : ∀ before, a.before = some before → Nonempty (RegistryHistoryAt before a.event.val)) :
     Nonempty (ReceiverAt I a) := by
-  apply receiver_at_return_of_ready run a arc mapErr mapErrOk
+  apply receiver_at_return_of_ready run a arc mapErrOk
   · intro before read
     obtain ⟨rows, unmasked, closure, _⟩ := reachable before read
     exact ⟨rows, unmasked, closure⟩
