@@ -1,5 +1,6 @@
 import Layered.Check.VerifierEngineP
 import Layered.Check.VerifierSchemaP
+import Layered.Check.StrengthenCore
 import Layered.Stateful.Native.FixOps
 import Layered.Check.VerdictProvenance
 
@@ -344,12 +345,14 @@ theorem verifier_init_state_world {t built : term.Terms} {ev : env.Environment}
 
 /-- Single-call soundness of the generated `native.verify` (`native.rs:165-225`): by strong induction on
 `(opToNatBinOp op).rank` (with cached verdicts already satisfying `VerifiedClosed`), any
-positive verifier receipt on a safe root `n`
-establishes `Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`, preserves `hvs` on `vs'`,
-and preserves `VerifyPhysOK`, `termCell` equality (via `t.rewind`), and `ArenaExtends` on levels
-for the multi-dependency loop and `native.authorized`/`native.record` callers. -/
+positive verifier receipt on a kept safe root `n` under a closed mask `S_drop`
+establishes `Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`, preserves `hvs` on `vs'`
+in the masked world, and preserves `VerifyPhysOK`, `termCell` equality (via `t.rewind`), and
+`ArenaExtends` on levels for the multi-dependency loop and `native.authorized`/`native.record`
+callers. -/
 theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {g : GenContextC} {K₀ : U32 → Prop}
+    {S_drop : U32 → Bool}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {vs vs' : std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global}
     {n : U32} {op : native.Op} {hOp : Expr L.ζ 0 0}
@@ -358,35 +361,39 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
     (hkn : nbe.Known.new ev ctx = Result.ok kn)
     (hLps : L.ps = List.nil) (hLsafe : L.unsafe_ = false)
     (hLsrc : L.srcLevels = arenaCell t.u.levels)
-    (hLagrees : WorldAgreesC (natFreeWorld t ev kn) g K₀ (withTerms L t))
+    (hsub : Layered.Check.WorldSubClosed
+      (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) (natFreeWorld t ev kn) S_drop)
+    (hclean : Layered.Check.KnownClean (natFreeWorld t ev kn) S_drop)
+    (hkept : S_drop n = false)
+    (hLagrees : WorldAgreesC (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ (withTerms L t))
     (hsp : opOfSpelling ev n op)
-    (hfoot : CFootprint (natFreeWorld t ev kn) g K₀ n)
-    (hrootSafe : ∀ d, (natFreeWorld t ev kn).decl n = some d → d.Safe)
+    (hfoot : CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ n)
+    (hrootSafe : ∀ d, (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop).decl n = some d → d.Safe)
     (hhead : DenotesHead L n 0 hOp)
     (hPeano : ∀ nat zero succ, kn.nat = some nat → kn.nat_zero = some zero →
       kn.nat_succ = some succ →
-      CFootprint (natFreeWorld t ev kn) g K₀ nat ∧
-      CFootprint (natFreeWorld t ev kn) g K₀ zero ∧
-      CFootprint (natFreeWorld t ev kn) g K₀ succ ∧
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ nat ∧
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ zero ∧
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ succ ∧
       DenotesHead L nat 0 P.nat ∧ DenotesHead L zero 0 P.zero ∧
       DenotesHead L succ 0 P.succ ∧ ∀ k, litN L.E L.B k = some (P.lit k))
     (hBools : ∀ b ff tt, native.boolean ev kn = Result.ok (some (b, ff, tt)) →
       ∃ B, Bl = some B ∧
-        CFootprint (natFreeWorld t ev kn) g K₀ b ∧
-        CFootprint (natFreeWorld t ev kn) g K₀ ff ∧
-        CFootprint (natFreeWorld t ev kn) g K₀ tt ∧
+        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ b ∧
+        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ ff ∧
+        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ tt ∧
         DenotesHead L b 0 B.bool ∧ DenotesHead L ff 0 B.ff ∧ DenotesHead L tt 0 B.tt)
     (hvs : ∀ m opM, (m, true) ∈ vs.contents.entries →
-      CFootprint (natFreeWorld t ev kn) g K₀ m →
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ m →
       opOfSpelling ev m opM →
-      (∃ d, (natFreeWorld t ev kn).decl m = some d ∧ d.Safe) →
+      (∃ d, (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop).decl m = some d ∧ d.Safe) →
       ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM)
     (hcall : Layered.Check.NativeVerifierRun t ev ctx vs n t' vs' owner used) :
     VerifiedClosed P Bl (opToNatBinOp op) hOp ∧
     (∀ m opM, (m, true) ∈ vs'.contents.entries →
-      CFootprint (natFreeWorld t' ev kn) g K₀ m →
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t' ev kn) S_drop) g K₀ m →
       opOfSpelling ev m opM →
-      (∃ d, (natFreeWorld t' ev kn).decl m = some d ∧ d.Safe) →
+      (∃ d, (Layered.Check.maskWorld (natFreeWorld t' ev kn) S_drop).decl m = some d ∧ d.Safe) →
       ∃ hM : Expr L.ζ 0 0, DenotesHead L m 0 hM ∧ VerifiedClosed P Bl (opToNatBinOp opM) hM) ∧
     VerifyPhysOK t' ev ctx kn ∧
     (∀ i, termCell t'.scope i = termCell t.scope i) ∧
@@ -401,12 +408,14 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
 
 /-- End-to-end induction over `Layered.Check.NativeMatch` (`.run`, `.grow`, `.shrink`):
 interprets any `NativeMatch t ev ctx n` receipt at the caller's current `LogicalWorld` `L`
-(`L.ps = []`, `L.unsafe_ = false`), yielding `Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`.
+(`L.ps = []`, `L.unsafe_ = false`) under a closed mask `S_drop`, yielding
+`Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`.
 In `.run` it invokes `native_verify_verifiedClosed`; in `.grow` it restricts `L.B` to origin safe
 rows (so `resolveSafe` holds at the origin environment); in `.shrink` it keeps the origin's
 term/level tables with the preserved binding coordinates. -/
 theorem nativeMatch_verifiedClosed {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {g : GenContextC} {K₀ : U32 → Prop}
+    {S_drop : U32 → Bool}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {n : U32} {op : native.Op} {hOp : Expr L.ζ 0 0}
     (hnm : Layered.Check.NativeMatch t ev ctx n)
@@ -414,23 +423,27 @@ theorem nativeMatch_verifiedClosed {t : term.Terms} {ev : env.Environment}
     (hkn : nbe.Known.new ev ctx = Result.ok kn)
     (hLps : L.ps = List.nil) (hLsafe : L.unsafe_ = false)
     (hLsrc : L.srcLevels = arenaCell t.u.levels)
-    (hLagrees : WorldAgreesC (natFreeWorld t ev kn) g K₀ (withTerms L t))
+    (hsub : Layered.Check.WorldSubClosed
+      (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) (natFreeWorld t ev kn) S_drop)
+    (hclean : Layered.Check.KnownClean (natFreeWorld t ev kn) S_drop)
+    (hkept : S_drop n = false)
+    (hLagrees : WorldAgreesC (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ (withTerms L t))
     (hsp : opOfSpelling ev n op)
-    (hfoot : CFootprint (natFreeWorld t ev kn) g K₀ n)
-    (hrootSafe : ∀ d, (natFreeWorld t ev kn).decl n = some d → d.Safe)
+    (hfoot : CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ n)
+    (hrootSafe : ∀ d, (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop).decl n = some d → d.Safe)
     (hhead : DenotesHead L n 0 hOp)
     (hPeano : ∀ nat zero succ, kn.nat = some nat → kn.nat_zero = some zero →
       kn.nat_succ = some succ →
-      CFootprint (natFreeWorld t ev kn) g K₀ nat ∧
-      CFootprint (natFreeWorld t ev kn) g K₀ zero ∧
-      CFootprint (natFreeWorld t ev kn) g K₀ succ ∧
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ nat ∧
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ zero ∧
+      CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ succ ∧
       DenotesHead L nat 0 P.nat ∧ DenotesHead L zero 0 P.zero ∧
       DenotesHead L succ 0 P.succ ∧ ∀ k, litN L.E L.B k = some (P.lit k))
     (hBools : ∀ b ff tt, native.boolean ev kn = Result.ok (some (b, ff, tt)) →
       ∃ B, Bl = some B ∧
-        CFootprint (natFreeWorld t ev kn) g K₀ b ∧
-        CFootprint (natFreeWorld t ev kn) g K₀ ff ∧
-        CFootprint (natFreeWorld t ev kn) g K₀ tt ∧
+        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ b ∧
+        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ ff ∧
+        CFootprint (Layered.Check.maskWorld (natFreeWorld t ev kn) S_drop) g K₀ tt ∧
         DenotesHead L b 0 B.bool ∧ DenotesHead L ff 0 B.ff ∧ DenotesHead L tt 0 B.tt) :
     VerifiedClosed P Bl (opToNatBinOp op) hOp := by
   sorry
