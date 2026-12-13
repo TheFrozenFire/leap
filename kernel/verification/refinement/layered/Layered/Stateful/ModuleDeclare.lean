@@ -4656,10 +4656,10 @@ theorem inductive_add_typed_repM_refusal {blake3 : List UInt8 → Model.Digest}
         exact ⟨hfail.caches.baseHolder, hfail.caches.constant⟩
       localFlatNone := by rw [hs'Eq, hfail.frame.1]; exact hrep.views.localFlatNone }
 
-/-- Acceptance path from `inductive_checked_block_runP` under an inactive view (`k.view = none`)
-through `finish_package` and `transaction_result`, exercising `RepPacked.of_blockPackedFrame`,
-`effectiveRows_room_at_output_names`, the conditional `mapLen` clause of
-`inductive_checked_block_runP`, and `append_inactive_block_views_grow`. -/
+/-- Acceptance path from `inductive_checked_block_runP` under an inactive (`k.view = none`),
+non-root (`s.root = false`) view through `finish_package` and `transaction_result`, exercising
+`RepPacked.of_blockPackedFrame`, `effectiveRows_room_at_output_names`, the conditional `mapLen`
+clause of `inductive_checked_block_runP`, and `append_inactive_block_views_grow`. -/
 theorem inductive_add_typed_repM_inactive_success {blake3 : List UInt8 → Model.Digest}
     {s s₁ s₂ s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {block : declaration.InductiveBlock}

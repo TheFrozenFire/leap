@@ -92,7 +92,7 @@ private theorem list_mapM_option_iff {α β : Type} (f : α → Option β) :
             have := (list_mapM_option_iff f).mpr h2
             rw [hxs] at this; cases this; rfl
 
-theorem meaningOfInput_name_iff_plain {s : parse.Input} {h : U32} {nm : Model.Name} :
+theorem meaningOfInput_name_iff {s : parse.Input} {h : U32} {nm : Model.Name} :
     (meaningOfInput s).name h = some nm ↔ DenotesName s h nm := by
   unfold meaningOfInput; dsimp only
   split
@@ -102,12 +102,7 @@ theorem meaningOfInput_name_iff_plain {s : parse.Input} {h : U32} {nm : Model.Na
   · rename_i hnex
     exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨nm, hden⟩ hnex⟩
 
-theorem meaningOfInput_name_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {h : U32} {nm : Model.Name} :
-    (meaningOfInput s).name h = some nm ↔ DenotesName s h nm :=
-  meaningOfInput_name_iff_plain
-
-theorem meaningOfInput_level_iff_plain {s : parse.Input} {h : U32} {u : Model.ULevel} :
+theorem meaningOfInput_level_iff {s : parse.Input} {h : U32} {u : Model.ULevel} :
     (meaningOfInput s).level h = some u ↔ DenotesLevel s h u := by
   unfold meaningOfInput; dsimp only
   split
@@ -117,12 +112,7 @@ theorem meaningOfInput_level_iff_plain {s : parse.Input} {h : U32} {u : Model.UL
   · rename_i hnex
     exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨u, hden⟩ hnex⟩
 
-theorem meaningOfInput_level_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {h : U32} {u : Model.ULevel} :
-    (meaningOfInput s).level h = some u ↔ DenotesLevel s h u :=
-  meaningOfInput_level_iff_plain
-
-theorem meaningOfInput_term_iff_plain {s : parse.Input} {h : U32} {t : Model.Term} :
+theorem meaningOfInput_term_iff {s : parse.Input} {h : U32} {t : Model.Term} :
     (meaningOfInput s).term h = some t ↔ DenotesTerm s h t := by
   unfold meaningOfInput; dsimp only
   split
@@ -132,20 +122,15 @@ theorem meaningOfInput_term_iff_plain {s : parse.Input} {h : U32} {t : Model.Ter
   · rename_i hnex
     exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨t, hden⟩ hnex⟩
 
-theorem meaningOfInput_term_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {h : U32} {t : Model.Term} :
-    (meaningOfInput s).term h = some t ↔ DenotesTerm s h t :=
-  meaningOfInput_term_iff_plain
-
 theorem meaningOfInput_base {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) :
     (meaningOfInput s).name 0#u32 = some .anonymous ∧
     (meaningOfInput s).level 0#u32 = some .zero := by
-  refine ⟨meaningOfInput_name_iff_plain.mpr ?_, meaningOfInput_level_iff_plain.mpr ?_⟩
+  refine ⟨meaningOfInput_name_iff.mpr ?_, meaningOfInput_level_iff.mpr ?_⟩
   · exact .root hp.keys.tables.2.2.2.1
   · exact .zero hp.terms.levels.zeroAt0
 
-theorem meaningOfInput_readNameKey_iff_plain {s : parse.Input} {nk : env.NameKey} {nm : Model.Name} :
+theorem meaningOfInput_readNameKey_iff {s : parse.Input} {nk : env.NameKey} {nm : Model.Name} :
     (meaningOfInput s).readNameKey nk = some nm ↔
       match nk with
       | .Root => nm = .anonymous
@@ -157,24 +142,15 @@ theorem meaningOfInput_readNameKey_iff_plain {s : parse.Input} {nk : env.NameKey
     exact eq_comm
   | Str pfx str =>
     simp only [Meaning.readNameKey, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, meaningOfInput_name_iff_plain]
+      Option.some.injEq, meaningOfInput_name_iff]
     exact ⟨fun ⟨p, h1, s', h2, h3⟩ => ⟨p, s', h1, h2, h3.symm⟩,
       fun ⟨p, s', h1, h2, h3⟩ => ⟨p, h1, s', h2, h3.symm⟩⟩
   | Num pfx k =>
     simp only [Meaning.readNameKey, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, meaningOfInput_name_iff_plain]
+      Option.some.injEq, meaningOfInput_name_iff]
     exact ⟨fun ⟨p, h1, h2⟩ => ⟨p, h1, h2.symm⟩, fun ⟨p, h1, h2⟩ => ⟨p, h1, h2.symm⟩⟩
 
-theorem meaningOfInput_readNameKey_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {nk : env.NameKey} {nm : Model.Name} :
-    (meaningOfInput s).readNameKey nk = some nm ↔
-      match nk with
-      | .Root => nm = .anonymous
-      | .Str pfx str => ∃ p s', DenotesName s pfx p ∧ strToUTF8? str = some s' ∧ nm = .str p s'
-      | .Num pfx k => ∃ p, DenotesName s pfx p ∧ nm = .num p k.val :=
-  meaningOfInput_readNameKey_iff_plain
-
-theorem meaningOfInput_readUniv_iff_plain {s : parse.Input} {u : level_ast.Univ} {l : Model.ULevel} :
+theorem meaningOfInput_readUniv_iff {s : parse.Input} {u : level_ast.Univ} {l : Model.ULevel} :
     (meaningOfInput s).readUniv u = some l ↔
       match u with
       | .Zero => l = .zero
@@ -185,34 +161,23 @@ theorem meaningOfInput_readUniv_iff_plain {s : parse.Input} {u : level_ast.Univ}
   cases u with
   | Zero => simp only [Meaning.readUniv, Option.some.injEq]; exact eq_comm
   | Param n =>
-    simp only [Meaning.readUniv, Option.map_eq_some_iff, meaningOfInput_name_iff_plain]
+    simp only [Meaning.readUniv, Option.map_eq_some_iff, meaningOfInput_name_iff]
     exact ⟨fun ⟨nm, h1, h2⟩ => ⟨nm, h1, h2.symm⟩, fun ⟨nm, h1, h2⟩ => ⟨nm, h1, h2.symm⟩⟩
   | Succ a =>
-    simp only [Meaning.readUniv, Option.map_eq_some_iff, meaningOfInput_level_iff_plain]
+    simp only [Meaning.readUniv, Option.map_eq_some_iff, meaningOfInput_level_iff]
     exact ⟨fun ⟨la, h1, h2⟩ => ⟨la, h1, h2.symm⟩, fun ⟨la, h1, h2⟩ => ⟨la, h1, h2.symm⟩⟩
   | Max a b =>
     simp only [Meaning.readUniv, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_level_iff_plain]
+      meaningOfInput_level_iff]
     exact ⟨fun ⟨la, h1, lb, h2, h3⟩ => ⟨la, lb, h1, h2, h3.symm⟩,
       fun ⟨la, lb, h1, h2, h3⟩ => ⟨la, h1, lb, h2, h3.symm⟩⟩
   | IMax a b =>
     simp only [Meaning.readUniv, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_level_iff_plain]
+      meaningOfInput_level_iff]
     exact ⟨fun ⟨la, h1, lb, h2, h3⟩ => ⟨la, lb, h1, h2, h3.symm⟩,
       fun ⟨la, lb, h1, h2, h3⟩ => ⟨la, h1, lb, h2, h3.symm⟩⟩
 
-theorem meaningOfInput_readUniv_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {u : level_ast.Univ} {l : Model.ULevel} :
-    (meaningOfInput s).readUniv u = some l ↔
-      match u with
-      | .Zero => l = .zero
-      | .Param n => ∃ nm, DenotesName s n nm ∧ l = .param nm
-      | .Succ a => ∃ la, DenotesLevel s a la ∧ l = .succ la
-      | .Max a b => ∃ la lb, DenotesLevel s a la ∧ DenotesLevel s b lb ∧ l = .max la lb
-      | .IMax a b => ∃ la lb, DenotesLevel s a la ∧ DenotesLevel s b lb ∧ l = .imax la lb :=
-  meaningOfInput_readUniv_iff_plain
-
-theorem meaningOfInput_readNode_iff_plain {s : parse.Input} {nd : expr_ast.Node} {t : Model.Term} :
+theorem meaningOfInput_readNode_iff {s : parse.Input} {nd : expr_ast.Node} {t : Model.Term} :
     (meaningOfInput s).readNode nd = some t ↔
       match nd with
       | .Bound i => t = .bound i.val
@@ -235,62 +200,40 @@ theorem meaningOfInput_readNode_iff_plain {s : parse.Input} {nd : expr_ast.Node}
   | Bound i => simp only [Meaning.readNode, Option.some.injEq]; exact eq_comm
   | Free i => simp only [Meaning.readNode, Option.some.injEq]; exact eq_comm
   | «Sort» l =>
-    simp only [Meaning.readNode, Option.map_eq_some_iff, meaningOfInput_level_iff_plain]
+    simp only [Meaning.readNode, Option.map_eq_some_iff, meaningOfInput_level_iff]
     exact ⟨fun ⟨u, h1, h2⟩ => ⟨u, h1, h2.symm⟩, fun ⟨u, h1, h2⟩ => ⟨u, h1, h2.symm⟩⟩
   | Const n us =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_name_iff_plain, list_mapM_option_iff, meaningOfInput_level_iff_plain]
+      meaningOfInput_name_iff, list_mapM_option_iff, meaningOfInput_level_iff]
     exact ⟨fun ⟨nm, h1, ls, h2, h3⟩ => ⟨nm, ls, h1, h2, h3.symm⟩,
       fun ⟨nm, ls, h1, h2, h3⟩ => ⟨nm, h1, ls, h2, h3.symm⟩⟩
   | App f a =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_term_iff_plain]
+      meaningOfInput_term_iff]
     exact ⟨fun ⟨tf, h1, ta, h2, h3⟩ => ⟨tf, ta, h1, h2, h3.symm⟩,
       fun ⟨tf, ta, h1, h2, h3⟩ => ⟨tf, h1, ta, h2, h3.symm⟩⟩
   | Lam d b =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_term_iff_plain]
+      meaningOfInput_term_iff]
     exact ⟨fun ⟨td, h1, tb, h2, h3⟩ => ⟨td, tb, h1, h2, h3.symm⟩,
       fun ⟨td, tb, h1, h2, h3⟩ => ⟨td, h1, tb, h2, h3.symm⟩⟩
   | Pi d b =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_term_iff_plain]
+      meaningOfInput_term_iff]
     exact ⟨fun ⟨td, h1, tb, h2, h3⟩ => ⟨td, tb, h1, h2, h3.symm⟩,
       fun ⟨td, tb, h1, h2, h3⟩ => ⟨td, h1, tb, h2, h3.symm⟩⟩
   | Let ty v b =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_term_iff_plain]
+      meaningOfInput_term_iff]
     exact ⟨fun ⟨tty, h1, tv, h2, tb, h3, h4⟩ => ⟨tty, tv, tb, h1, h2, h3, h4.symm⟩,
       fun ⟨tty, tv, tb, h1, h2, h3, h4⟩ => ⟨tty, h1, tv, h2, tb, h3, h4.symm⟩⟩
   | Proj owner idx a =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_name_iff_plain, meaningOfInput_term_iff_plain]
+      meaningOfInput_name_iff, meaningOfInput_term_iff]
     exact ⟨fun ⟨nm, h1, ta, h2, h3⟩ => ⟨nm, ta, h1, h2, h3.symm⟩,
       fun ⟨nm, ta, h1, h2, h3⟩ => ⟨nm, h1, ta, h2, h3.symm⟩⟩
   | Nat k => simp only [Meaning.readNode, Option.some.injEq]; exact eq_comm
   | Str str => simp only [Meaning.readNode, Option.some.injEq]; exact eq_comm
-
-theorem meaningOfInput_readNode_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {nd : expr_ast.Node} {t : Model.Term} :
-    (meaningOfInput s).readNode nd = some t ↔
-      match nd with
-      | .Bound i => t = .bound i.val
-      | .Free i => t = .free i.val
-      | .«Sort» l => ∃ u, DenotesLevel s l u ∧ t = .sort u
-      | .Const n us =>
-          ∃ nm ls, DenotesName s n nm ∧
-            List.Forall₂ (DenotesLevel s) (UniverseArgs.toList us) ls ∧ t = .const nm ls
-      | .App f a => ∃ tf ta, DenotesTerm s f tf ∧ DenotesTerm s a ta ∧ t = .app tf ta
-      | .Lam d b => ∃ td tb, DenotesTerm s d td ∧ DenotesTerm s b tb ∧ t = .lam td tb
-      | .Pi d b => ∃ td tb, DenotesTerm s d td ∧ DenotesTerm s b tb ∧ t = .pi td tb
-      | .Let ty v b =>
-          ∃ tty tv tb, DenotesTerm s ty tty ∧ DenotesTerm s v tv ∧ DenotesTerm s b tb ∧
-            t = .letE tty tv tb
-      | .Proj owner idx a =>
-          ∃ nm ta, DenotesName s owner nm ∧ DenotesTerm s a ta ∧ t = .proj nm idx.val ta
-      | .Nat k => t = .natLit k.val
-      | .Str str => t = .strLit str :=
-  meaningOfInput_readNode_iff_plain
 
 private theorem readHints_eq (h : env.Hints) : Meaning.readHints h = hintsOfRaw h := by
   cases h <;> rfl
@@ -306,63 +249,63 @@ private theorem readQuotStr_eq (str : String) : Meaning.readQuotStr str = quotKi
   unfold Meaning.readQuotStr quotKindOfStr?
   rfl
 
-private theorem meaningOfInput_readSig_iff_plain {s : parse.Input}
+private theorem meaningOfInput_readSig_iff {s : parse.Input}
     {raw : declaration.Signature} {sig : Model.Signature} :
     (meaningOfInput s).readSig raw = some sig ↔ DenotesDeclSig s raw sig := by
   cases sig with
   | mk nm ps ty =>
     simp only [Meaning.readSig, DenotesDeclSig, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, Model.Signature.mk.injEq, meaningOfInput_name_iff_plain,
-      meaningOfInput_term_iff_plain, list_mapM_option_iff]
+      Option.some.injEq, Model.Signature.mk.injEq, meaningOfInput_name_iff,
+      meaningOfInput_term_iff, list_mapM_option_iff]
     constructor
     · rintro ⟨nm', h1, ps', h2, ty', h3, rfl, rfl, rfl⟩
       exact ⟨h1, h2, h3⟩
     · rintro ⟨h1, h2, h3⟩
       exact ⟨nm, h1, ps, h2, ty, h3, rfl, rfl, rfl⟩
 
-private theorem meaningOfInput_readCtorDecl_iff_plain {s : parse.Input}
+private theorem meaningOfInput_readCtorDecl_iff {s : parse.Input}
     {raw : declaration.Constructor} {c : Model.CtorDecl} :
     (meaningOfInput s).readCtorDecl raw = some c ↔ DenotesCtorDecl s raw c := by
   cases c with
   | mk sig fields uf =>
     simp only [Meaning.readCtorDecl, DenotesCtorDecl, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, Model.CtorDecl.mk.injEq, meaningOfInput_readSig_iff_plain]
+      Option.some.injEq, Model.CtorDecl.mk.injEq, meaningOfInput_readSig_iff]
     constructor
     · rintro ⟨sig', h1, rfl, h2, h3⟩; exact ⟨h1, h2, h3⟩
     · rintro ⟨h1, h2, h3⟩; exact ⟨sig, h1, rfl, h2, h3⟩
 
-private theorem meaningOfInput_readIndDecl_iff_plain {s : parse.Input}
+private theorem meaningOfInput_readIndDecl_iff {s : parse.Input}
     {raw : declaration.Inductive} {t : Model.IndDecl} :
     (meaningOfInput s).readIndDecl raw = some t ↔ DenotesIndDecl s raw t := by
   cases t with
   | mk sig idx ctors uf =>
     simp only [Meaning.readIndDecl, DenotesIndDecl, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, Model.IndDecl.mk.injEq, meaningOfInput_readSig_iff_plain,
-      list_mapM_option_iff, meaningOfInput_readCtorDecl_iff_plain]
+      Option.some.injEq, Model.IndDecl.mk.injEq, meaningOfInput_readSig_iff,
+      list_mapM_option_iff, meaningOfInput_readCtorDecl_iff]
     constructor
     · rintro ⟨sig', h1, ctors', h2, rfl, h3, rfl, h4⟩; exact ⟨h1, h3, h2, h4⟩
     · rintro ⟨h1, h3, h2, h4⟩; exact ⟨sig, h1, ctors, h2, rfl, h3, rfl, h4⟩
 
-private theorem meaningOfInput_readMutualDef_iff_plain {s : parse.Input}
+private theorem meaningOfInput_readMutualDef_iff {s : parse.Input}
     {raw : declaration.MutualDefinition} {md : Model.MutualDef} :
     (meaningOfInput s).readMutualDef raw = some md ↔ DenotesMutualDef s raw md := by
   cases md with
   | mk sig val h =>
     simp only [Meaning.readMutualDef, DenotesMutualDef, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, Model.MutualDef.mk.injEq, meaningOfInput_readSig_iff_plain,
-      meaningOfInput_term_iff_plain, readHints_eq]
+      Option.some.injEq, Model.MutualDef.mk.injEq, meaningOfInput_readSig_iff,
+      meaningOfInput_term_iff, readHints_eq]
     constructor
     · rintro ⟨sig', h1, val', h2, rfl, rfl, h3⟩; exact ⟨h1, h2, h3⟩
     · rintro ⟨h1, h2, h3⟩; exact ⟨sig, h1, val, h2, rfl, rfl, h3⟩
 
-theorem meaningOfInput_readDecl_iff_plain {s : parse.Input}
+theorem meaningOfInput_readDecl_iff {s : parse.Input}
     {raw : declaration.Declaration} {d : Model.Decl} :
     (meaningOfInput s).readDecl raw = some d ↔ DenotesDeclaration s raw d := by
   cases raw <;> cases d <;>
     simp only [Meaning.readDecl, DenotesDeclaration, DenotesInductiveBlock, Option.bind_eq_bind,
       Option.bind_eq_some_iff, Pure.pure, Option.some.injEq, reduceCtorEq,
-      meaningOfInput_readSig_iff_plain, meaningOfInput_term_iff_plain, list_mapM_option_iff,
-      meaningOfInput_readIndDecl_iff_plain, meaningOfInput_readMutualDef_iff_plain,
+      meaningOfInput_readSig_iff, meaningOfInput_term_iff, list_mapM_option_iff,
+      meaningOfInput_readIndDecl_iff, meaningOfInput_readMutualDef_iff,
       readHints_eq, readSafety_eq, readQuotKind_eq,
       Model.Decl.axiom.injEq, Model.Decl.definition.injEq, Model.Decl.theorem.injEq,
       Model.Decl.opaque.injEq, Model.Decl.inductive.injEq, Model.Decl.quotient.injEq,
@@ -384,82 +327,67 @@ theorem meaningOfInput_readDecl_iff_plain {s : parse.Input}
          | (rintro ⟨h1, h2, h3⟩; exact ⟨_, h1, _, h2, rfl, rfl, h3⟩)
          | (rintro ⟨h2, h1⟩; exact ⟨_, h1, h2, rfl⟩))
 
-theorem meaningOfInput_readDecl_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {raw : declaration.Declaration} {d : Model.Decl} :
-    (meaningOfInput s).readDecl raw = some d ↔ DenotesDeclaration s raw d :=
-  meaningOfInput_readDecl_iff_plain
-
-private theorem meaningOfInput_readRule_of_denotes_plain {s : parse.Input}
+private theorem meaningOfInput_readRule_of_denotes {s : parse.Input}
     {raw : env.Rule} {r : Model.Rule} (hd : DenotesRule s raw r) :
     (meaningOfInput s).readRule raw = some r := by
   cases r with
   | mk ctor nf rhs =>
     obtain ⟨h1, h2, h3⟩ := hd
     simp only [Meaning.readRule, Bind.bind, Option.bind, Pure.pure,
-      meaningOfInput_name_iff_plain.mpr h1, meaningOfInput_term_iff_plain.mpr h3, h2]
+      meaningOfInput_name_iff.mpr h1, meaningOfInput_term_iff.mpr h3, h2]
 
-private theorem meaningOfInput_readKind_of_denotes_plain {s : parse.Input}
+private theorem meaningOfInput_readKind_of_denotes {s : parse.Input}
     {raw : env.Kind} {k : Model.Kind} (hd : DenotesKind s raw k) :
     (meaningOfInput s).readKind raw = some (eraseQuotMetaKind k) := by
   cases raw <;> cases k <;> simp only [DenotesKind] at hd
   · rfl
   · obtain ⟨h1, h2⟩ := hd
     simp only [Meaning.readKind, eraseQuotMetaKind, Bind.bind, Option.bind, Pure.pure,
-      meaningOfInput_term_iff_plain.mpr h1, readHints_eq, h2]
+      meaningOfInput_term_iff.mpr h1, readHints_eq, h2]
   · rfl
   · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hd
     have hctors := (list_mapM_option_iff (meaningOfInput s).name).mpr
-      (h3.imp fun _ _ hn => meaningOfInput_name_iff_plain.mpr hn)
+      (h3.imp fun _ _ hn => meaningOfInput_name_iff.mpr hn)
     have hall := (list_mapM_option_iff (meaningOfInput s).name).mpr
-      (h7.imp fun _ _ hn => meaningOfInput_name_iff_plain.mpr hn)
+      (h7.imp fun _ _ hn => meaningOfInput_name_iff.mpr hn)
     simp only [Meaning.readKind, eraseQuotMetaKind, Bind.bind, Option.bind, Pure.pure,
-      h1, h2, hctors, h4, h5, h6, hall, meaningOfInput_level_iff_plain.mpr h8,
-      meaningOfInput_level_iff_plain.mpr h9]
+      h1, h2, hctors, h4, h5, h6, hall, meaningOfInput_level_iff.mpr h8,
+      meaningOfInput_level_iff.mpr h9]
   · obtain ⟨h1, h2, h3⟩ := hd
     simp only [Meaning.readKind, eraseQuotMetaKind, Bind.bind, Option.bind, Pure.pure,
-      meaningOfInput_name_iff_plain.mpr h1, h2, h3]
+      meaningOfInput_name_iff.mpr h1, h2, h3]
   · obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hd
     have hrules := (list_mapM_option_iff (meaningOfInput s).readRule).mpr
-      (h5.imp fun _ _ hr => meaningOfInput_readRule_of_denotes_plain hr)
+      (h5.imp fun _ _ hr => meaningOfInput_readRule_of_denotes hr)
     simp only [Meaning.readKind, eraseQuotMetaKind, Bind.bind, Option.bind, Pure.pure,
-      h1, h2, h3, h4, hrules, h6, meaningOfInput_name_iff_plain.mpr h7]
+      h1, h2, h3, h4, hrules, h6, meaningOfInput_name_iff.mpr h7]
   · simp only [Meaning.readKind, eraseQuotMetaKind, Bind.bind, Option.bind, Pure.pure,
       readQuotStr_eq, hd]
 
-theorem meaningOfInput_readRow_of_denotes_plain {s : parse.Input}
+/-- `DenotesRow` yields exact `Meaning.readRow` up to `eraseQuotMetaRow` (Flag 2a-6):
+`Kernel.env.Kind.Quot` stores only the quotient kind string, not `family`/`eqName`. -/
+theorem meaningOfInput_readRow_of_denotes {s : parse.Input}
     {raw : env.Decl} {r : Model.Row} (hd : DenotesRow s raw r) :
     (meaningOfInput s).readRow raw = some (eraseQuotMetaRow r) := by
   have hps := (list_mapM_option_iff (meaningOfInput s).name).mpr
-    (hd.params.imp fun _ _ hn => meaningOfInput_name_iff_plain.mpr hn)
+    (hd.params.imp fun _ _ hn => meaningOfInput_name_iff.mpr hn)
   simp only [Meaning.readRow, eraseQuotMetaRow, Bind.bind, Option.bind, Pure.pure,
-    meaningOfInput_name_iff_plain.mpr hd.name, hps,
-    meaningOfInput_term_iff_plain.mpr hd.type,
-    meaningOfInput_readKind_of_denotes_plain hd.kind, hd.unsafeEq, hd.partialEq]
-
-/-- `DenotesRow` yields exact `Meaning.readRow` up to `eraseQuotMetaRow` (Flag 2a-6):
-`Kernel.env.Kind.Quot` stores only the quotient kind string, not `family`/`eqName`. -/
-theorem meaningOfInput_readRow_of_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {raw : env.Decl} {r : Model.Row}
-    (hd : DenotesRow s raw r) :
-    (meaningOfInput s).readRow raw = some (eraseQuotMetaRow r) :=
-  meaningOfInput_readRow_of_denotes_plain hd
+    meaningOfInput_name_iff.mpr hd.name, hps,
+    meaningOfInput_term_iff.mpr hd.type,
+    meaningOfInput_readKind_of_denotes hd.kind, hd.unsafeEq, hd.partialEq]
 
 theorem meaningOfInput_le_of_arenasExtend {s₀ s : parse.Input}
-    {rows₀ rows : U32 → Option env.Decl}
-    (hp₀ : RepPhysFailed s₀ rows₀) (hp : RepPhysFailed s rows)
     (hext : ArenasExtend s₀ s) :
     meaningOfInput s₀ ≤ meaningOfInput s :=
-  ⟨fun _ _ h => (meaningOfInput_name_iff hp).mpr (DenotesName.mono hext ((meaningOfInput_name_iff hp₀).mp h)),
-   fun _ _ h => (meaningOfInput_level_iff hp).mpr (DenotesLevel.mono hext ((meaningOfInput_level_iff hp₀).mp h)),
-   fun _ _ h => (meaningOfInput_term_iff hp).mpr (DenotesTerm.mono hext ((meaningOfInput_term_iff hp₀).mp h))⟩
+  ⟨fun _ _ h => meaningOfInput_name_iff.mpr (DenotesName.mono hext (meaningOfInput_name_iff.mp h)),
+   fun _ _ h => meaningOfInput_level_iff.mpr (DenotesLevel.mono hext (meaningOfInput_level_iff.mp h)),
+   fun _ _ h => meaningOfInput_term_iff.mpr (DenotesTerm.mono hext (meaningOfInput_term_iff.mp h))⟩
 
 theorem meaningOfInput_eq_of_mutual_arenasExtend {s₀ s : parse.Input}
-    {rows₀ rows : U32 → Option env.Decl}
-    (hp₀ : RepPhysFailed s₀ rows₀) (hp : RepPhysFailed s rows)
     (hext₁ : ArenasExtend s₀ s) (hext₂ : ArenasExtend s s₀) :
     meaningOfInput s₀ = meaningOfInput s := by
-  have h₁ := meaningOfInput_le_of_arenasExtend hp₀ hp hext₁
-  have h₂ := meaningOfInput_le_of_arenasExtend hp hp₀ hext₂
+  have h₁ := meaningOfInput_le_of_arenasExtend hext₁
+  have h₂ := meaningOfInput_le_of_arenasExtend hext₂
   have optEq : ∀ {α : Type} {f g : U32 → Option α},
       (∀ h v, f h = some v → g h = some v) →
       (∀ h v, g h = some v → f h = some v) → f = g := by
@@ -534,7 +462,7 @@ theorem meaningOfInput_new {threads : NonZeroUsize} {s : parse.Input}
       cases hres : (meaningOfInput s).name h with
       | none => rfl
       | some nm =>
-        have hden := (meaningOfInput_name_iff hp).mp hres
+        have hden := meaningOfInput_name_iff.mp hres
         have hcell : ∃ k, arenaCell s.env.name_keys h.val = some k := by
           cases hden with
           | root hc => exact ⟨_, hc⟩
@@ -551,7 +479,7 @@ theorem meaningOfInput_new {threads : NonZeroUsize} {s : parse.Input}
       cases hres : (meaningOfInput s).level h with
       | none => rfl
       | some u =>
-        have hden := (meaningOfInput_level_iff hp).mp hres
+        have hden := meaningOfInput_level_iff.mp hres
         have hcell : ∃ lv, arenaCell s.t.u.levels h.val = some lv := by
           cases hden with
           | zero hc => exact ⟨_, hc⟩
@@ -572,7 +500,7 @@ theorem meaningOfInput_new {threads : NonZeroUsize} {s : parse.Input}
     cases hres : (meaningOfInput s).term h with
     | none => rfl
     | some t =>
-      have hden := (meaningOfInput_term_iff hp).mp hres
+      have hden := meaningOfInput_term_iff.mp hres
       have hcell : ∃ nd, termCell s.t.scope h.val = some nd := by
         cases hden <;> exact ⟨_, by assumption⟩
       obtain ⟨nd, hnd⟩ := hcell
@@ -1266,7 +1194,7 @@ private theorem level_fits_children {u : level_ast.Univ} {len : Usize}
 
 private theorem terms_level_builder_agrees {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {u : level_ast.Univ} {res : U32}
-    (hp : RepPhysFailed s rows) (hp' : RepPhysFailed s' rows) (hext : ArenasExtend s s')
+    (hp : RepPhysFailed s rows) (hext : ArenasExtend s s')
     (hu : UnivNamesIn (arenaLen s.env.names) u)
     (hl : term.Terms.level s.t u = Result.ok (res, s'.t)) :
     ∃ l, (meaningOfInput s).readUniv u = some l ∧ (meaningOfInput s').level res = some l := by
@@ -1295,26 +1223,26 @@ private theorem terms_level_builder_agrees {s s' : parse.Input} {rows : U32 → 
   rw [hlenEq] at hch
   cases u with
   | Zero =>
-    exact ⟨.zero, (meaningOfInput_readUniv_iff hp).mpr rfl,
-      (meaningOfInput_level_iff hp').mpr (.zero hcell)⟩
+    exact ⟨.zero, meaningOfInput_readUniv_iff.mpr rfl,
+      meaningOfInput_level_iff.mpr (.zero hcell)⟩
   | Param nm =>
     obtain ⟨p, hpn⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hu)
-    exact ⟨.param p, (meaningOfInput_readUniv_iff hp).mpr ⟨p, hpn, rfl⟩,
-      (meaningOfInput_level_iff hp').mpr (.param hcell (DenotesName.mono hext hpn))⟩
+    exact ⟨.param p, meaningOfInput_readUniv_iff.mpr ⟨p, hpn, rfl⟩,
+      meaningOfInput_level_iff.mpr (.param hcell (DenotesName.mono hext hpn))⟩
   | Succ a =>
     obtain ⟨la, hla⟩ := denotesLevel_total_of_wf hp hch
-    exact ⟨.succ la, (meaningOfInput_readUniv_iff hp).mpr ⟨la, hla, rfl⟩,
-      (meaningOfInput_level_iff hp').mpr (.succ hcell (DenotesLevel.mono hext hla))⟩
+    exact ⟨.succ la, meaningOfInput_readUniv_iff.mpr ⟨la, hla, rfl⟩,
+      meaningOfInput_level_iff.mpr (.succ hcell (DenotesLevel.mono hext hla))⟩
   | Max a b =>
     obtain ⟨la, hla⟩ := denotesLevel_total_of_wf hp hch.1
     obtain ⟨lb, hlb⟩ := denotesLevel_total_of_wf hp hch.2
-    exact ⟨.max la lb, (meaningOfInput_readUniv_iff hp).mpr ⟨la, lb, hla, hlb, rfl⟩,
-      (meaningOfInput_level_iff hp').mpr (.max hcell (DenotesLevel.mono hext hla) (DenotesLevel.mono hext hlb))⟩
+    exact ⟨.max la lb, meaningOfInput_readUniv_iff.mpr ⟨la, lb, hla, hlb, rfl⟩,
+      meaningOfInput_level_iff.mpr (.max hcell (DenotesLevel.mono hext hla) (DenotesLevel.mono hext hlb))⟩
   | IMax a b =>
     obtain ⟨la, hla⟩ := denotesLevel_total_of_wf hp hch.1
     obtain ⟨lb, hlb⟩ := denotesLevel_total_of_wf hp hch.2
-    exact ⟨.imax la lb, (meaningOfInput_readUniv_iff hp).mpr ⟨la, lb, hla, hlb, rfl⟩,
-      (meaningOfInput_level_iff hp').mpr (.imax hcell (DenotesLevel.mono hext hla) (DenotesLevel.mono hext hlb))⟩
+    exact ⟨.imax la lb, meaningOfInput_readUniv_iff.mpr ⟨la, lb, hla, hlb, rfl⟩,
+      meaningOfInput_level_iff.mpr (.imax hcell (DenotesLevel.mono hext hla) (DenotesLevel.mono hext hlb))⟩
 
 private theorem children_before_true {nd : expr_ast.Node} {len : Usize}
     (h : verified_node_eq.children_before nd len = Result.ok true) :
@@ -1355,7 +1283,7 @@ private theorem children_before_true {nd : expr_ast.Node} {len : Usize}
 
 private theorem terms_node_builder_agrees {s s' : parse.Input} {rows : U32 → Option env.Decl}
     {nd : expr_ast.Node} {res : U32}
-    (hp : RepPhysFailed s rows) (hp' : RepPhysFailed s' rows) (hext : ArenasExtend s s')
+    (hp : RepPhysFailed s rows) (hext : ArenasExtend s s')
     (hnd : NodeNamesIn (arenaLen s.env.names) nd)
     (hn : term.Terms.node s.t nd = Result.ok (res, s'.t)) :
     ∃ t, (meaningOfInput s).readNode nd = some t ∧ (meaningOfInput s').term res = some t := by
@@ -1399,15 +1327,15 @@ private theorem terms_node_builder_agrees {s s' : parse.Input} {rows : U32 → O
   obtain ⟨hlv, hch⟩ := hbounds
   cases nd <;> cases old <;> simp only [NodeSame] at hsame
   · subst hsame
-    exact ⟨.bound _, (meaningOfInput_readNode_iff hp).mpr rfl,
-      (meaningOfInput_term_iff hp').mpr (.bound hcell)⟩
+    exact ⟨.bound _, meaningOfInput_readNode_iff.mpr rfl,
+      meaningOfInput_term_iff.mpr (.bound hcell)⟩
   · subst hsame
-    exact ⟨.free _, (meaningOfInput_readNode_iff hp).mpr rfl,
-      (meaningOfInput_term_iff hp').mpr (.free hcell)⟩
+    exact ⟨.free _, meaningOfInput_readNode_iff.mpr rfl,
+      meaningOfInput_term_iff.mpr (.free hcell)⟩
   · subst hsame
     obtain ⟨u, hu⟩ := denotesLevel_total_of_wf hp hlv
-    exact ⟨.sort u, (meaningOfInput_readNode_iff hp).mpr ⟨u, hu, rfl⟩,
-      (meaningOfInput_term_iff hp').mpr (.sort hcell (DenotesLevel.mono hext hu))⟩
+    exact ⟨.sort u, meaningOfInput_readNode_iff.mpr ⟨u, hu, rfl⟩,
+      meaningOfInput_term_iff.mpr (.sort hcell (DenotesLevel.mono hext hu))⟩
   · obtain ⟨rfl, hus⟩ := hsame
     rename_i ndUs nm oldUs
     obtain ⟨nmM, hnm⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hnd)
@@ -1425,39 +1353,39 @@ private theorem terms_node_builder_agrees {s s' : parse.Input} {rows : U32 → O
     have hls' : List.Forall₂ (DenotesLevel s') (UniverseArgs.toList oldUs) ls := by
       rw [hus]
       exact hls.imp (fun _ _ h => DenotesLevel.mono hext h)
-    exact ⟨.const nmM ls, (meaningOfInput_readNode_iff hp).mpr ⟨nmM, ls, hnm, hls, rfl⟩,
-      (meaningOfInput_term_iff hp').mpr (.const hcell (DenotesName.mono hext hnm) hls')⟩
+    exact ⟨.const nmM ls, meaningOfInput_readNode_iff.mpr ⟨nmM, ls, hnm, hls, rfl⟩,
+      meaningOfInput_term_iff.mpr (.const hcell (DenotesName.mono hext hnm) hls')⟩
   · obtain ⟨rfl, rfl⟩ := hsame
     obtain ⟨tf, htf⟩ := denotesTerm_total_of_wf hp hch.1
     obtain ⟨ta, hta⟩ := denotesTerm_total_of_wf hp hch.2
-    exact ⟨.app tf ta, (meaningOfInput_readNode_iff hp).mpr ⟨tf, ta, htf, hta, rfl⟩,
-      (meaningOfInput_term_iff hp').mpr (.app hcell (DenotesTerm.mono hext htf) (DenotesTerm.mono hext hta))⟩
+    exact ⟨.app tf ta, meaningOfInput_readNode_iff.mpr ⟨tf, ta, htf, hta, rfl⟩,
+      meaningOfInput_term_iff.mpr (.app hcell (DenotesTerm.mono hext htf) (DenotesTerm.mono hext hta))⟩
   · obtain ⟨rfl, rfl⟩ := hsame
     obtain ⟨td, htd⟩ := denotesTerm_total_of_wf hp hch.1
     obtain ⟨tb, htb⟩ := denotesTerm_total_of_wf hp hch.2
-    exact ⟨.lam td tb, (meaningOfInput_readNode_iff hp).mpr ⟨td, tb, htd, htb, rfl⟩,
-      (meaningOfInput_term_iff hp').mpr (.lam hcell (DenotesTerm.mono hext htd) (DenotesTerm.mono hext htb))⟩
+    exact ⟨.lam td tb, meaningOfInput_readNode_iff.mpr ⟨td, tb, htd, htb, rfl⟩,
+      meaningOfInput_term_iff.mpr (.lam hcell (DenotesTerm.mono hext htd) (DenotesTerm.mono hext htb))⟩
   · obtain ⟨rfl, rfl⟩ := hsame
     obtain ⟨td, htd⟩ := denotesTerm_total_of_wf hp hch.1
     obtain ⟨tb, htb⟩ := denotesTerm_total_of_wf hp hch.2
-    exact ⟨.pi td tb, (meaningOfInput_readNode_iff hp).mpr ⟨td, tb, htd, htb, rfl⟩,
-      (meaningOfInput_term_iff hp').mpr (.pi hcell (DenotesTerm.mono hext htd) (DenotesTerm.mono hext htb))⟩
+    exact ⟨.pi td tb, meaningOfInput_readNode_iff.mpr ⟨td, tb, htd, htb, rfl⟩,
+      meaningOfInput_term_iff.mpr (.pi hcell (DenotesTerm.mono hext htd) (DenotesTerm.mono hext htb))⟩
   · obtain ⟨rfl, rfl, rfl⟩ := hsame
     obtain ⟨tty, htty⟩ := denotesTerm_total_of_wf hp hch.1
     obtain ⟨tv, htv⟩ := denotesTerm_total_of_wf hp hch.2.1
     obtain ⟨tb, htb⟩ := denotesTerm_total_of_wf hp hch.2.2
-    exact ⟨.letE tty tv tb, (meaningOfInput_readNode_iff hp).mpr ⟨tty, tv, tb, htty, htv, htb, rfl⟩,
-      (meaningOfInput_term_iff hp').mpr (.letE hcell (DenotesTerm.mono hext htty)
+    exact ⟨.letE tty tv tb, meaningOfInput_readNode_iff.mpr ⟨tty, tv, tb, htty, htv, htb, rfl⟩,
+      meaningOfInput_term_iff.mpr (.letE hcell (DenotesTerm.mono hext htty)
         (DenotesTerm.mono hext htv) (DenotesTerm.mono hext htb))⟩
   · obtain ⟨rfl, rfl, rfl⟩ := hsame
     obtain ⟨nm, hnm⟩ := denotesName_total_of_wf hp.keys (by rw [← hp.keys.tables.2.2.1]; exact hnd)
     obtain ⟨ta, hta⟩ := denotesTerm_total_of_wf hp hch
-    exact ⟨.proj nm _ ta, (meaningOfInput_readNode_iff hp).mpr ⟨nm, ta, hnm, hta, rfl⟩,
-      (meaningOfInput_term_iff hp').mpr (.proj hcell (DenotesName.mono hext hnm) (DenotesTerm.mono hext hta))⟩
-  · exact ⟨.natLit _, (meaningOfInput_readNode_iff hp).mpr rfl,
-      (meaningOfInput_term_iff hp').mpr (by rw [← hsame]; exact .natLit hcell)⟩
-  · exact ⟨.strLit _, (meaningOfInput_readNode_iff hp).mpr rfl,
-      (meaningOfInput_term_iff hp').mpr (by rw [← hsame]; exact .strLit hcell)⟩
+    exact ⟨.proj nm _ ta, meaningOfInput_readNode_iff.mpr ⟨nm, ta, hnm, hta, rfl⟩,
+      meaningOfInput_term_iff.mpr (.proj hcell (DenotesName.mono hext hnm) (DenotesTerm.mono hext hta))⟩
+  · exact ⟨.natLit _, meaningOfInput_readNode_iff.mpr rfl,
+      meaningOfInput_term_iff.mpr (by rw [← hsame]; exact .natLit hcell)⟩
+  · exact ⟨.strLit _, meaningOfInput_readNode_iff.mpr rfl,
+      meaningOfInput_term_iff.mpr (by rw [← hsame]; exact .strLit hcell)⟩
 
 private theorem stepSimPost_of_builder {c : Call} {st pre post : HostState}
     {ret : CallReturn c} {obs : HostObs c}
@@ -1470,7 +1398,6 @@ private theorem stepSimPost_of_builder {c : Call} {st pre post : HostState}
     (hframe : HostFrameBetween st obs pre) (hms : MeaningMatchesState st msPre)
     (hsimPre : HostSim pre k g tids ownerOf ctr)
     (hinp : pre.inputs iid = some inp) (hf : FrameUpdateInput pre post iid inp')
-    (hp : RepPhysFailed inp (g iid).rows) (hp' : RepPhysFailed inp' (g iid).rows)
     (hext : ArenasExtend inp inp')
     (hlive' : if (k iid).failed then RepFailed inp' (k iid) (g iid) (ctr iid)
               else Rep inp' (k iid) (g iid) (ctr iid))
@@ -1486,7 +1413,7 @@ private theorem stepSimPost_of_builder {c : Call} {st pre post : HostState}
       have hpost : stepMeaningPost msPre post j = meaningOfInput inp' := by
         unfold stepMeaningPost; rw [hf.1 j]; simp
       rw [hpre, hpost]
-      exact meaningOfInput_le_of_arenasExtend hp hp' hext
+      exact meaningOfInput_le_of_arenasExtend hext
     · rw [stepMeaningPost_other_of_frame hframe hms hf hj]
       exact meaning_le_refl _
   have hother : ∀ j, (⟨c, ret⟩ : Event).input ≠ j → stepMeaningPost msPre post j = msPre j := by
@@ -1553,9 +1480,9 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
         unfold stepMeaningPost; rw [hf.1 iid]; simp
       dsimp only [BuilderAgrees]
       rw [hpre, hpost]
-      exact ⟨p, (meaningOfInput_name_iff hp).mpr hpfx, (meaningOfInput_name_iff hpf').mpr hden'⟩
+      exact ⟨p, meaningOfInput_name_iff.mpr hpfx, meaningOfInput_name_iff.mpr hden'⟩
     exact stepSimPost_of_builder rfl (by simp [Event.IsOkRollback]) trivial hframe hms hsimPre hinp hf
-      hp hpf' hext hlive' hbuilt
+      hext hlive' hbuilt
   | numName iid pfx num =>
     obtain ⟨hframe, inp, inp', hinp, hop, hf⟩ := hstep
     have hsimPre := hostSim_frame_between hsim hframe
@@ -1597,9 +1524,9 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
         unfold stepMeaningPost; rw [hf.1 iid]; simp
       dsimp only [BuilderAgrees]
       rw [hpre, hpost]
-      exact ⟨p, (meaningOfInput_name_iff hp).mpr hpfx, (meaningOfInput_name_iff hpf').mpr hden'⟩
+      exact ⟨p, meaningOfInput_name_iff.mpr hpfx, meaningOfInput_name_iff.mpr hden'⟩
     exact stepSimPost_of_builder rfl (by simp [Event.IsOkRollback]) trivial hframe hms hsimPre hinp hf
-      hp hpf' hext hlive' hbuilt
+      hext hlive' hbuilt
   | level iid u =>
     obtain ⟨hframe, inp, inp', hinp, hop, hf⟩ := hstep
     have hsimPre := hostSim_frame_between hsim hframe
@@ -1624,9 +1551,9 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
         unfold stepMeaningPost; rw [hf.1 iid]; simp
       dsimp only [BuilderAgrees]
       rw [hpre, hpost]
-      exact terms_level_builder_agrees hp hpf' hext hu htl
+      exact terms_level_builder_agrees hp hext hu htl
     exact stepSimPost_of_builder rfl (by simp [Event.IsOkRollback]) trivial hframe hms hsimPre hinp hf
-      hp hpf' hext hlive' hbuilt
+      hext hlive' hbuilt
   | node iid nd =>
     obtain ⟨hframe, inp, inp', hinp, hop, hf⟩ := hstep
     have hsimPre := hostSim_frame_between hsim hframe
@@ -1651,9 +1578,9 @@ theorem stepGraph_sim_builders {st : HostState} {ev : CallEvent}
         unfold stepMeaningPost; rw [hf.1 iid]; simp
       dsimp only [BuilderAgrees]
       rw [hpre, hpost]
-      exact terms_node_builder_agrees hp hpf' hext hnd htn
+      exact terms_node_builder_agrees hp hext hnd htn
     exact stepSimPost_of_builder rfl (by simp [Event.IsOkRollback]) trivial hframe hms hsimPre hinp hf
-      hp hpf' hext hlive' hbuilt
+      hext hlive' hbuilt
   | _ => exact hcall.elim
 
 /-- All 11 `InspectOp` arms: `getDecl` (via `get_decl_rep_sim`/`get_decl_failed_sim` + 2a-6
@@ -1701,8 +1628,8 @@ theorem stepGraph_sim_inspect {st : HostState} {ev : CallEvent}
           | false =>
             simp only [hfail, Bool.false_eq_true, ↓reduceIte] at hlive
             obtain ⟨nm, hdn, row, hmem, hden, hnm⟩ := get_decl_rep_sim hlive hop
-            refine ⟨nm, eraseQuotMetaRow row, (meaningOfInput_name_iff hp).mpr hdn,
-              meaningOfInput_readRow_of_denotes hp hden, hnm, ?_, fun _ => ⟨row, hmem, hnm⟩⟩
+            refine ⟨nm, eraseQuotMetaRow row, meaningOfInput_name_iff.mpr hdn,
+              meaningOfInput_readRow_of_denotes hden, hnm, ?_, fun _ => ⟨row, hmem, hnm⟩⟩
             intro r hr hrnm
             obtain ⟨h, raw', hraw', hden'⟩ := hlive.2.2.2.1.complete r hr
             have hdh : DenotesName inp h nm := by
@@ -1710,17 +1637,17 @@ theorem stepGraph_sim_inspect {st : HostState} {ev : CallEvent}
             have hhit := (env_get_rows hlive.2.2.2.1.envRows rawName rawRow).mp hop
             rw [DenotesName.inj hp.keys hdh hdn, hhit] at hraw'
             cases Option.some.inj hraw'
-            have h1 := meaningOfInput_readRow_of_denotes hp hden
-            have h2 := meaningOfInput_readRow_of_denotes hp hden'
+            have h1 := meaningOfInput_readRow_of_denotes hden
+            have h2 := meaningOfInput_readRow_of_denotes hden'
             exact Option.some.inj (h1.symm.trans h2)
           | true =>
             simp only [hfail, ↓reduceIte] at hlive
             obtain ⟨nm, row, hdn, hden, hnm, hall⟩ := get_decl_failed_sim hlive hop
-            refine ⟨nm, eraseQuotMetaRow row, (meaningOfInput_name_iff hp).mpr hdn,
-              meaningOfInput_readRow_of_denotes hp hden, hnm, ?_, fun h => by cases h⟩
+            refine ⟨nm, eraseQuotMetaRow row, meaningOfInput_name_iff.mpr hdn,
+              meaningOfInput_readRow_of_denotes hden, hnm, ?_, fun h => by cases h⟩
             intro r hr hrnm
-            have h1 := meaningOfInput_readRow_of_denotes hp hden
-            have h2 := meaningOfInput_readRow_of_denotes hp (hall r hr hrnm)
+            have h1 := meaningOfInput_readRow_of_denotes hden
+            have h2 := meaningOfInput_readRow_of_denotes (hall r hr hrnm)
             exact Option.some.inj (h1.symm.trans h2)
       | _ => simp [ModelEventSim, Call.targetInput]
     · simp only [ModelEventSim, Call.targetInput, ne_eq, Option.some.injEq, Ne.symm hj,
@@ -1733,7 +1660,7 @@ theorem stepGraph_sim_inspect {st : HostState} {ev : CallEvent}
       simp only [InspectionAgrees, hmsIid]
       obtain ⟨hcell, hlt⟩ := name_key_phys_sim hp hop
       obtain ⟨nm, hdn⟩ := denotesName_total_of_wf hp.keys hlt
-      refine ⟨nm, (meaningOfInput_readNameKey_iff hp).mpr ?_, (meaningOfInput_name_iff hp).mpr hdn⟩
+      refine ⟨nm, meaningOfInput_readNameKey_iff.mpr ?_, meaningOfInput_name_iff.mpr hdn⟩
       cases hdn with
       | root hc => rw [hcell] at hc; cases hc; rfl
       | str hc hs hp' => rw [hcell] at hc; cases hc; exact ⟨_, _, hp', hs, rfl⟩
@@ -1742,7 +1669,7 @@ theorem stepGraph_sim_inspect {st : HostState} {ev : CallEvent}
       simp only [InspectionAgrees, hmsIid]
       obtain ⟨hcell, -⟩ := get_level_phys_sim hp hop
       obtain ⟨lv, hdl⟩ := denotesLevel_total_of_wf hp (hp.terms.levels.mem.some_lt hcell)
-      refine ⟨lv, (meaningOfInput_readUniv_iff hp).mpr ?_, (meaningOfInput_level_iff hp).mpr hdl⟩
+      refine ⟨lv, meaningOfInput_readUniv_iff.mpr ?_, meaningOfInput_level_iff.mpr hdl⟩
       cases hdl with
       | zero hc => rw [hcell] at hc; cases hc; rfl
       | param hc hn => rw [hcell] at hc; cases hc; exact ⟨_, hn, rfl⟩
@@ -1753,7 +1680,7 @@ theorem stepGraph_sim_inspect {st : HostState} {ev : CallEvent}
       simp only [InspectionAgrees, hmsIid]
       obtain ⟨hcell, -⟩ := get_node_phys_sim hp hop
       obtain ⟨tm, hdt⟩ := denotesTerm_total_of_wf hp (termCell_some_lt hp.terms.store.terms.store.packed hcell)
-      refine ⟨tm, (meaningOfInput_readNode_iff hp).mpr ?_, (meaningOfInput_term_iff hp).mpr hdt⟩
+      refine ⟨tm, meaningOfInput_readNode_iff.mpr ?_, meaningOfInput_term_iff.mpr hdt⟩
       cases hdt with
       | bound hc => rw [hcell] at hc; cases hc; rfl
       | free hc => rw [hcell] at hc; cases hc; rfl
@@ -1868,16 +1795,8 @@ theorem stepGraph_sim_memory {st : HostState} {ev : CallEvent}
       unfold parse.Input.take_large_checking_release core.mem.take Bool.Insts.CoreDefaultDefault at hop
       simp only [core.default.DefaultBool.default, bind_ok] at hop
       exact (Prod.mk.inj (Result.ok_injective hop)).2.symm
-    have hmeq : meaningOfInput inp' = meaningOfInput inp := by
-      have hp : RepPhysFailed inp (g iid).rows := by
-        split at hlive
-        · exact hlive.2.2.1
-        · exact hlive.2.2.1.core
-      have hp' : RepPhysFailed inp' (g iid).rows := by
-        split at hlive'
-        · exact hlive'.2.2.1
-        · exact hlive'.2.2.1.core
-      exact meaningOfInput_eq_of_mutual_arenasExtend hp' hp
+    have hmeq : meaningOfInput inp' = meaningOfInput inp :=
+      meaningOfInput_eq_of_mutual_arenasExtend
         (by rw [hshape]; exact ArenasExtend.refl inp)
         (by rw [hshape]; exact ArenasExtend.refl inp)
     have hsimPost := hostSim_frameUpdateInput hsimPre hinp hf hlive'
@@ -1919,7 +1838,7 @@ theorem stepGraph_sim_memory {st : HostState} {ev : CallEvent}
             · rw [hshape]; reframe_rep h5 with [ArenasExtend.refl inp]
             · rw [hshape]; reframe_rep h7 with [ArenasExtend.refl inp]
           have hmeq : meaningOfInput inp' = meaningOfInput inp :=
-            meaningOfInput_eq_of_mutual_arenasExtend hp'.core hlive.2.2.1.core
+            meaningOfInput_eq_of_mutual_arenasExtend
               (by rw [hshape]; exact ArenasExtend.refl inp)
               (by rw [hshape]; exact ArenasExtend.refl inp)
           exact ⟨hrep', hmeq⟩
