@@ -24015,8 +24015,6 @@ theorem nameMapOfSameFlat {m m' : storage.Map (alloc.sync.Arc Str) U32}
     (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
     (f := alloc.sync.Arc.as_ref) (fun _ => rfl) Str.Insts.CoreHashHash lawfulEq_str, bind_ok]
   split
-  · rename_i val _
-    exact ⟨some val, rfl⟩
   · simp only [core.option.Option.is_none]
     cases backed : m.flat with
     | none => exact ⟨none, by simp only [flat, backed, Option.isNone_none, ↓reduceIte]⟩
@@ -24059,6 +24057,7 @@ theorem nameMapOfSameFlat {m m' : storage.Map (alloc.sync.Arc Str) U32}
         simp only [flatOnlyMap, KernelModel.FiniteMap.empty, List.find?_nil, Option.isSome_none,
           Bool.false_eq_true, ↓reduceIte] at call
         exact ⟨o, (get_base_flat _ _ _ _ _ _ _ _ (flat.trans backed) key).trans call⟩
+  · exact ⟨_, rfl⟩
 
 /-- Same-flat preservation of `FlatMapOK` for `env.name_intern` (`lookupNameKeyMap`) on
 `NameKeyHashable` keys. -/
