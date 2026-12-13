@@ -104,9 +104,8 @@ private theorem stage_store_run_generation {self : parse.Input} {st : nbe.Store}
 /-- §1.4 S0 on the generated run: the store `take_package_store` records is selected at the context's generation
 (`stage_store` runs `nbe.Store.for_context`, and `native::record` changes only the native verdicts), and the
 recorded input keeps the context. -/
-theorem package_store_tagP {s₁ s : parse.Input} {checks : nbe.Store} {o : Option InputId}
+theorem package_store_tagP {s₁ s : parse.Input} {checks : nbe.Store}
     {q rest : Cursor pureSignature}
-    (legal : AllReplies (LegalReply pureClosures o) q)
     (run : let body := Twin.Body.Kernel.parse.Input.take_package_store s₁
       body.eval body.entry q = .ok ((checks, s), rest)) :
     checks.generation = some s.context.generation := by
@@ -364,7 +363,7 @@ theorem package_store_split_runP {s₀ s₁ s : parse.Input} {k : Model.K} {g : 
   obtain ⟨grow, rewind, store, storeInv, core⟩ :=
     package_store_backingP hs hl hi envOK cached closed package base hext₀ hrep legal run
   exact ⟨⟨empty, shape⟩, known, record, holder,
-    package_store_tagP legal run,
+    package_store_tagP run,
     grow, rewind, store, storeInv, core⟩
 
 /-- m3-inductive §1.8: the marks of a session input stay valid after one more checked entry: the saved cuts are
