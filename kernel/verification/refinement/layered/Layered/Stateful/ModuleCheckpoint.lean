@@ -4,6 +4,8 @@ set_option autoImplicit false
 
 namespace Layered.Stateful
 
+open ModuleRollbackProof (basePages)
+
 section ModuleCheckpointSection
 
 open Aeneas Aeneas.Std Result Kernel KernelModel
@@ -1385,8 +1387,6 @@ private theorem checkpoint_after_flush_err_eq
       iterate 7 obtain ⟨_, _, output⟩ := bind_eq_ok output
       cases (Prod.mk.inj (Result.ok_injective output)).1
 
-private def basePages {T : Type} (b : storage.Base T) :=
-  b.flat.bind (·.pages)
 
 private theorem arenaFreezePages {T : Type} [ArenaRecord T] {a a' : verified_arena.Arena T}
     {flag : Bool} (wf : ArenaWF a) (call : a.freeze = .ok (flag, a')) :

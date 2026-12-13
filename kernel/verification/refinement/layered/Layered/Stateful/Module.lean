@@ -1138,8 +1138,9 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
          (rows hPar).isSome ∧ parse.views.ModuleViews.visible s.views hPar = .ok false)))
   /-- Every relocated declaration whose display is a fixed support name (`fixedSupportNames`)
   is owned by an active current view (`k.view = some v`). Closed native views have no such copy
-  because `encode` checks `check_relocation` before the view commits (and import replay checks
-  `check_relocation` on decode); root views stay open so their copies remain owned by the root. -/
+  because the encoder checks relocation after the inner checkpoint closes the view and before the
+  artifact is published. Import replay checks relocation while decoding. Root views stay open, so
+  their copies remain owned by the root. -/
   fixedSupportCopyOwner : ∀ disp actual nm,
     lookupModU32 s.views.copy_of actual = .ok (some disp) →
     actual ≠ disp →
@@ -24375,7 +24376,8 @@ namespace ModuleRollbackProof
 open Result KernelModel Leap.Refinement.Terms Leap.Refinement.Fixpoint
 open Layered.Terms
 
-private def basePages {T : Type} (b : storage.Base T) :=
+/-- The page cache attached to the flat backing of a base. -/
+def basePages {T : Type} (b : storage.Base T) :=
   b.flat.bind (·.pages)
 
 private theorem truncateBasePages {T : Type} {b b' : storage.Base T} {n : Usize}
@@ -25732,7 +25734,8 @@ private theorem replaceChainEnd {T : Type} {R : T → T → Prop} {xs : List T} 
   obtain rfl := List.mem_singleton.mp hy
   exact step x hx (nested x hx a (by simp))
 
-private def rollbackModel (k : Model.KM) (mk : Model.Mark) (ms : List Model.Mark) : Model.KM :=
+/-- The model state restored to a saved checkpoint and its remaining mark stack. -/
+def rollbackModel (k : Model.KM) (mk : Model.Mark) (ms : List Model.Mark) : Model.KM :=
   { k with
     entries := k.entries.take mk.len
     marks := ms
