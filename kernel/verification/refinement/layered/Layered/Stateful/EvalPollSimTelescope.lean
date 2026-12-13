@@ -1241,7 +1241,7 @@ private theorem inductive_positive_false_poll_sim_gen
             have fin := (MBody.evalWith_lift_ok s2R4).1
             rcases arg0 with ⟨argN, argI⟩
             dsimp only at hi2 hi3 fin ⊢
-            simp only [hi2, bind_ok]
+            rw [hi2, bind_ok]
             erw [show env.Environment.impl.names (withTokenChecker tok₀ ck1).en.env = Result.ok ck1.en.env.names from rfl,
               bind_ok, hi3, bind_ok, hix, bind_ok]
             obtain ⟨a3, ha3, fin⟩ := bind_eq_ok fin
