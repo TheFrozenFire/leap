@@ -26729,6 +26729,33 @@ theorem rollbackPackedOwned {s out : parse.Input} {k : Model.KM} {ctr : Nat}
     restorePackedMarks packed marks stack active call, restoredCaches, .of_empty jobs restoredJobs, identityOK',
     prefixSafe'⟩
 
+/-- Recover a saved idle view from the physical replay state. The saved marks
+provide the semantic rows even if the replay stopped before certifying new rows. -/
+theorem rollbackPackedOwned_inactive {s out : parse.Input} {k : Model.KM} {ctr : Nat}
+    {m : SavedMark} {rest : List SavedMark} {rows : U32 → Option env.Decl}
+    {mk : Model.Mark} {ms : List Model.Mark}
+    (packed : RepPacked s rows) (marks : RepMarksM s k ⟨rows, m :: rest⟩ ctr) (caches : RepCachesFailed s)
+    (inactive : ∀ mark ∈ k.marks, mark.view = none ∧ mark.masked = [])
+    (stack : k.marks = mk :: ms)
+    (call : parse.transaction.Input.rollback s m.cp = .ok (.Ok (), out)) :
+    ArenasExtend m.inpC out ∧
+      RepM out
+        { k with
+          entries := k.entries.take mk.len
+          marks := ms
+          artifacts := k.artifactsAt mk.artLen
+          view := mk.view
+          masked := mk.masked
+          failed := false }
+        ⟨m.rowsC, rest⟩ ctr := by
+  let valid : RollbackMarksValid k := ⟨fun mark mem _ => (inactive mark mem).2,
+    fun _ mark atMark active => by
+      rw [(inactive mark (List.mem_of_getElem? atMark)).1] at active
+      cases active⟩
+  have core := packedRollbackCore packed marks (marks.savedBaseLen m List.mem_cons_self) call
+  exact ⟨(packedRollbackReads (marks.mark 0 m rfl).packed core).1,
+    rollbackPackedOwned packed marks caches valid stack call⟩
+
 end ModuleRollbackProof
 
 open ModuleRollbackProof in

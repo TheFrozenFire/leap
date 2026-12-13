@@ -3,6 +3,7 @@ import Layered.Stateful.DagHost
 import Layered.Host.PureProgramM6
 import Layered.Stateful.Module
 import Layered.Stateful.ModuleDeclare
+import Layered.Stateful.ModuleOpenImport
 import Layered.Stateful.StepSim
 import Layered.Check.Unwind
 import LeapRefinement.Statement.Runs

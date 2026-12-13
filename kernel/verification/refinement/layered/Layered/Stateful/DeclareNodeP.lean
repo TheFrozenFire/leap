@@ -218,6 +218,19 @@ private theorem scope_backend.Storage.node_src
       · exact (body_lift_ok run).1
       · nodeInsert (Layered.Check.HintUnpacked.storage_try_push_inline_unpacked inlineSource bases)
 
+/-- Replay an artifact node write with scratch hint maps and an optional packed hint index. -/
+theorem scope_backend.Storage.construct_artifact_src
+    {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+    {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
+    (wf : TermStoreWF s) (hints : HintBasesUnpacked s.hints)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.construct_artifact s node leaf).eval
+      (Twin.Body.Kernel.scope_backend.Storage.construct_artifact s node leaf).entry q =
+        Result.ok (out, rest)) :
+    s.construct_artifact node leaf = Result.ok out := by
+  rw [Twin.Body.Kernel.scope_backend.Storage.construct_artifact.eq_body] at run
+  exact scope_backend.Storage.node_src wf hints legal run
+
 private theorem scope_backend.Storage.construct_src {s : scope_backend.Storage} {node : expr_ast.Node}
     {source : verified_arena.Arena level_ast.Univ}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Option U32 × scope_backend.Storage}
