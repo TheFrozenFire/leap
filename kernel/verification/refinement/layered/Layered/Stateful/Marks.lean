@@ -13,6 +13,7 @@ import Layered.Session.BlockDeps
 import Layered.Session.ReadyRows
 import Layered.Check.ValidateAllDeps
 import Layered.Check.QueryRetry
+import Layered.Check.EnvNewLive
 
 /-!
 # Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
@@ -402,77 +403,6 @@ private theorem universes_default_leases {u : term.Universes}
   obtain ⟨h1, h2⟩ := intern_leases hi1
   exact ⟨by rw [h1, arena_default_leases ha], by rw [h2, interner_default_leases hi]⟩
 
-private theorem initMapFlat {K V : Type} {m : storage.Map K V}
-    (h : storage.Map.Insts.CoreDefaultDefault.default K V = .ok m) : m.flat = none := by
-  unfold storage.Map.Insts.CoreDefaultDefault.default at h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases Result.ok_injective h
-  rfl
-
-private theorem initDeclMap {m : storage.Map U32 (alloc.sync.Arc env.Decl)}
-    (h : storage.Map.Insts.CoreDefaultDefault.default U32 (alloc.sync.Arc env.Decl) = .ok m)
-    (n : U32) : lookupDeclInMap m n = .ok none := by
-  unfold storage.Map.Insts.CoreDefaultDefault.default at h
-  obtain ⟨hm, hhm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases Result.ok_injective h
-  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at hhm
-  obtain ⟨_, -, hhm⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hhm
-  cases Result.ok_injective hhm
-  unfold lookupDeclInMap storage.Map.get
-  rw [hashmap_get _ _ _ (f := id) (fun _ => rfl) _ lawfulEq_u32]
-  simp [KernelModel.FiniteMap.empty, core.option.Option.is_none]
-
-private theorem initEnvMaps {ev : env.Environment} (h : env.Environment.new = .ok ev) :
-    (∀ n, lookupDeclInMap ev.decls n = .ok none) ∧ ev.name_map.flat = none ∧
-    ev.name_intern.flat = none ∧ ev.decls.flat = none := by
-  unfold env.Environment.new at h
-  obtain ⟨ev0, newRun, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  simp only [alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, intern, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨⟨_, back⟩, mapMut, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  obtain ⟨_, names, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  cases (Result.ok_injective h).symm
-  unfold env.Environment.name_map_mut alloc.sync.Arc.make_mut at mapMut
-  obtain ⟨⟨_, _⟩, _, mapMut⟩ := Leap.Refinement.Fixpoint.bind_eq_ok mapMut
-  simp only [bind_ok] at mapMut
-  rcases Prod.mk.inj (Result.ok_injective mapMut) with ⟨rfl, rfl⟩
-  unfold env.Environment.Insts.CoreDefaultDefault.default at newRun
-  obtain ⟨decls, declsRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  obtain ⟨nameMap, mapRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  obtain ⟨_, internRun, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  iterate 5 obtain ⟨_, _, newRun⟩ := Leap.Refinement.Fixpoint.bind_eq_ok newRun
-  cases (Result.ok_injective newRun).symm
-  unfold alloc.sync.Arc.default at declsRun mapRun
-  exact ⟨initDeclMap declsRun, (map_insert_flat names).trans (initMapFlat mapRun),
-    (map_insert_flat intern).trans (initMapFlat internRun), initMapFlat declsRun⟩
-
-private theorem initLiveEnv {t : term.Terms} {ev : env.Environment}
-    (h : env.Environment.new = .ok ev) (tables : NameTablesOK ev)
-    (decls : ∀ n, lookupDeclInMap ev.decls n = .ok none)
-    (hfd : ev.decls.flat = none) (hfm : ev.name_map.flat = none) :
-    EnvOK t ev synthetic.Context.LIVE (fun _ => none) := by
-  have emptyRows : EnvRows ev (fun _ => none) := by
-    constructor
-    · exact decls
-    all_goals simp [env_new_cache h]
-  refine ⟨emptyRows, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, tables.1,
-    (by intro fm h; simp [alloc.sync.Arc.deref, hfd] at h),
-    (by intro fm h; simp [alloc.sync.Arc.deref, hfm] at h), ?_⟩
-  all_goals
-    first
-    | simp
-    | (intro text n _ hr
-       rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at hr
-       obtain ⟨o, ho, hr⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hr
-       cases Result.ok_injective hr
-       exact tables.2.2.2.2.2.1 text n ho)
-
 /-- `Input::new` establishes full `Rep` at `K.init` with empty ghost rows and marks. -/
 theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
     (hcall : parse.Input.new threads = .ok s) :
@@ -485,8 +415,8 @@ theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
   obtain ⟨packedLease, extraLease, argsLease, maskLease, natsLease, strsLease, freeLease,
     headsLease, prevLease, levelsLease, mapLease, packedFlat, extraFlat, argsFlat, maskFlat,
     natsFlat, strsFlat, freeFlat, levelsFlat, mapFlat, hints, base, hintBases⟩ := terms_new_rep terms
-  obtain ⟨decls, nameMapFlat, internFlat, declsFlat⟩ := initEnvMaps env
-  have live := initLiveEnv (t := s.t) env keys.tables decls declsFlat nameMapFlat
+  obtain ⟨decls, nameMapFlat, internFlat, declsFlat, -⟩ := initEnvMaps env
+  have live := initLiveEnv (t := s.t) env keys.tables
   have names : TermNamesIn s.t s.env.names := by
     constructor
     · intro i u read
@@ -596,7 +526,7 @@ theorem rep_phys_strName {s s' : parse.Input} {rows : U32 → Option env.Decl}
   · intro n d hd hpart
     rw [hdecl] at hd
     exact hr.partialShape n d hd hpart
-  · exact (input_str_name_sound hp.keys.tables hr.live hcall').2.2.2.2.2.2.2.1
+  · exact (input_str_name_sound hp.keys.tables hp.compactNone hr.live hcall').2.2.2.2.2.2.2.1
 
 /-- `num_name` preserves `RepPhysFailed`/`RepPhys` and establishes `DenotesName` for `.num`. -/
 theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -647,7 +577,7 @@ theorem rep_phys_numName {s s' : parse.Input} {rows : U32 → Option env.Decl}
   · intro n d hd hpart
     rw [hdecl] at hd
     exact hr.partialShape n d hd hpart
-  · exact (input_num_name_sound hp.keys.tables hr.live hcall').2.2.2.2.2.2.2.1
+  · exact (input_num_name_sound hp.keys.tables hp.compactNone hr.live hcall').2.2.2.2.2.2.2.1
 
 /-- `level` preserves `RepPhysFailed`/`RepPhys` and grows `s.t` monotonically. -/
 theorem rep_phys_level {s s' : parse.Input} {rows : U32 → Option env.Decl}
@@ -1652,17 +1582,25 @@ private theorem views_commit_fields {v mv : parse.views.ModuleViews} {mark : par
   cases Result.ok_injective h
   exact ⟨rfl, hcur.symm, rfl⟩
 
-/-- An idle reader map holds only its initial handles, so it satisfies any predicate they do. Route: `IndexIdle` gives
-`dense = init.drop identity` and an empty sparse map; `List.mem_of_mem_drop`. -/
+/-- An idle reader map holds only its initial handles, so it satisfies any predicate they do: `IndexIdle` gives
+`dense = init.drop identity`, an empty sparse map, and the identity prefix of `init`. -/
 theorem indexMapOK_of_idle {P : U32 → Prop} {m : parse.IndexMap} {init : List U32} {k : Nat}
     (hi : IndexIdle m init k) (hP : ∀ v ∈ init, P v) : IndexMapOK P m := by
-  refine ⟨fun v hv => hP v ?_, fun k v hk => ?_⟩
+  refine ⟨fun v hv => hP v ?_, fun k v hk => ?_, fun j hj => ?_⟩
   · rw [hi.2.2.1] at hv
     exact List.mem_of_mem_drop hv
   · have h0 := hi.2.2.2.1 k
     simp only [fmLook, KernelModel.FiniteMap.lookup] at hk h0
     rw [h0] at hk
     cases hk
+  · obtain ⟨x, hx, hxv⟩ := Option.map_eq_some_iff.mp (hi.2.1 j.val hj)
+    have : UScalar.cast .U32 j = x := UScalar.eq_of_val_eq (by
+      simp only [UScalar.cast_val_eq]
+      have := x.hBounds
+      simp [UScalarTy.numBits] at *
+      omega)
+    rw [this]
+    exact hP x (List.mem_of_getElem? hx)
 
 /-- `IndexMap::commit` only closes a journal frame. -/
 private theorem indexMap_commit_ok {P : U32 → Prop} {m m' : parse.IndexMap}

@@ -2534,7 +2534,7 @@ private theorem nameRecord_packed {s s' : parse.Input} {arows : parse.artifact.a
     exact ⟨rfl, prior⟩
   | str pre part =>
     obtain ⟨_, _, _, _, _, _, _, call, rfl⟩ := record
-    obtain ⟨_, _, intern⟩ := str_name_intern_local prior.compactNone call
+    obtain ⟨_, _, intern⟩ := str_name_intern prior.compactNone call
     exact tableNamePacked prior keys grow (by intro eq; cases eq) intern
   | num pre part =>
     obtain ⟨_, _, _, _, _, _, _, _, _, call, rfl⟩ := record
@@ -2736,7 +2736,7 @@ private theorem ReplayEnvBacking.of_intern {ev ev' : env.Environment} {key : env
 private theorem ReplayEnvBacking.of_str {ev ev' : env.Environment} {pre n : U32} {part : Str}
     (compact : ev.compact_name_intern = none)
     (call : ev.str_name pre part = .ok (n, ev')) : ReplayEnvBacking ev ev' := by
-  obtain ⟨_, _, intern⟩ := str_name_intern_local compact call
+  obtain ⟨_, _, intern⟩ := str_name_intern compact call
   exact .of_intern (by intro eq; cases eq) intern
 
 private theorem ReplayEnvBacking.of_num {ev ev' : env.Environment} {pre n : U32}
@@ -3073,7 +3073,7 @@ private theorem tableStrNameDenotes {s : parse.Input} {ev : env.Environment}
       DenotesName { s with env := ev } key (.str base suffix) := by
   obtain ⟨keys, names, structural, cell, _, _⟩ :=
     str_name_keys prior.keys.keys prior.compactNone (denotedNameIn prior.keys.keys parent) ⟨_, utf⟩ call
-  obtain ⟨_, _, intern⟩ := str_name_intern_local prior.compactNone call
+  obtain ⟨_, _, intern⟩ := str_name_intern prior.compactNone call
   have grow := namesArenaStep prior.keys.keys keys names structural
   exact ⟨grow, (tableNamePacked prior keys grow (by intro eq; cases eq) intern).2, .str cell utf (parent.mono grow)⟩
 
