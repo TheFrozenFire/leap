@@ -8,7 +8,7 @@ namespace Layered.Stateful.EvalPollSim
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
-open Leap.Statement Leap.EndStatement Leap.EndStatement
+open Leap.Statement Leap.EndStatement
 open Layered.Check Layered.Stateful.EvalPollSim.Rec
 open Layered.Stateful.EvalPollSim.WF Layered.Stateful.EvalPollSim.RecL014
 
