@@ -20,7 +20,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Check
 namespace Layered.Session
 
 /-- Interning universe levels is a step of the frame. -/
-theorem LevelSteps.typed (hArc : ArcGetMutLaw) {inp : parse.Input} {t' : term.Terms} (h : LevelSteps inp.t t') :
+theorem LevelSteps.typed {inp : parse.Input} {t' : term.Terms} (h : LevelSteps inp.t t') :
     TypedFrame { inp with t := t' } inp :=
   TypedFrame.ofTerms fun hok hlw hinst hmap => by
     obtain ⟨hsc, hok', hlw', hinst', hxL⟩ := h.ok hok hlw hinst
@@ -29,10 +29,10 @@ theorem LevelSteps.typed (hArc : ArcGetMutLaw) {inp : parse.Input} {t' : term.Te
     · rw [hsc]; exact TermArenasExtend.refl _
     · exact ⟨by rw [hg.scope.packed.base], by rw [hg.scope.extra.base], by rw [hg.scope.level_args.base],
         by rw [hg.scope.wide_masks.base], by rw [hg.scope.nats.base], by rw [hg.scope.strs.base],
-        by rw [hg.scope.freeBounds], by rw [hg.levels.base], LevelSteps.mapKeep hArc h⟩
+        by rw [hg.scope.freeBounds], by rw [hg.levels.base], LevelSteps.mapKeep h⟩
 
 /-- `block_header` (`inductive.rs:493-507`) interns the parameters' levels, or refuses an empty block untouched. -/
-theorem block_header_typed (hArc : ArcGetMutLaw) {s s' : parse.Input} {inds : Slice inductive.Ind}
+theorem block_header_typed {s s' : parse.Input} {inds : Slice inductive.Ind}
     {r : core.result.Result inductive.BlockHeader (error_ast.Error error.Diagnostic)}
     (h : inductive.block_header s inds = Result.ok (r, s')) : TypedFrame s' s := by
   unfold inductive.block_header at h
@@ -43,11 +43,11 @@ theorem block_header_typed (hArc : ArcGetMutLaw) {s s' : parse.Input} {inds : Sl
     exact TypedFrame.refl _
   · unwind h
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact LevelSteps.typed hArc (terms_param_levels_steps ‹_›)
+    exact LevelSteps.typed (terms_param_levels_steps ‹_›)
 
 /-- The loop of `add_typed` over the block's types: the signatures are read without writing the input, and the
 input reaches `check_block` through `block_header`. -/
-theorem add_typed_loop_typed (hArc : ArcGetMutLaw)
+theorem add_typed_loop_typed
     (hCB : ∀ (s out : parse.Input) inds ctors hd r,
       inductive.check_block s inds ctors hd .Generated = Result.ok (r, out) → TypedFrame out s)
     (input : parse.Input) (i : U32) (names : alloc.vec.Vec U32) :
@@ -58,7 +58,7 @@ theorem add_typed_loop_typed (hArc : ArcGetMutLaw)
   rcases res with ⟨r, out⟩
   have bh : ∀ {s s' : parse.Input} {inds : Slice inductive.Ind}
       {r : core.result.Result inductive.BlockHeader (error_ast.Error error.Diagnostic)},
-      inductive.block_header s inds = Result.ok (r, s') → TypedFrame s' s := block_header_typed hArc
+      inductive.block_header s inds = Result.ok (r, s') → TypedFrame s' s := block_header_typed
   unwind hl
   all_goals first
     | exact ih _ _ _ _ hl
@@ -67,7 +67,7 @@ theorem add_typed_loop_typed (hArc : ArcGetMutLaw)
     | (obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hl); exact bh ‹_›)
 
 /-- `add_typed` keeps the frame on every outcome, given that `check_block` does. -/
-theorem add_typed_typed (hArc : ArcGetMutLaw)
+theorem add_typed_typed
     (hCB : ∀ (s out : parse.Input) inds ctors hd r,
       inductive.check_block s inds ctors hd .Generated = Result.ok (r, out) → TypedFrame out s)
     {inp out : parse.Input} {blk : declaration.InductiveBlock}
@@ -75,7 +75,7 @@ theorem add_typed_typed (hArc : ArcGetMutLaw)
     (h : inductive.add_typed inp blk = Result.ok (r, out)) : TypedFrame out inp := by
   unfold inductive.add_typed at h
   unwind h
-  exact add_typed_loop_typed hArc hCB _ _ _ _ _ _ (r, out) h
+  exact add_typed_loop_typed hCB _ _ _ _ _ _ (r, out) h
 
 /-! ### Steps that write none of the frame's fields -/
 
