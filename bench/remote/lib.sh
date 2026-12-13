@@ -1049,6 +1049,18 @@ sync_packages() {
   echo "$sig" > "$R/shared/$id-$key"
 }
 
+# vm_push ID REPO SHA REF: commit SHA of REPO pushed to ref REF of the VM's clone. A push whose connection drops (the
+# VM's receive-pack ends mid-stream: "unexpected disconnect while reading sideband packet") is tried again, three
+# times in all: a session's VM, minutes of setup in, would otherwise be lost to one dropped connection.
+vm_push() {
+  local id=$1 repo=$2 sha=$3 ref=$4 i
+  for i in 1 2 3; do
+    GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:$ref" && return 0
+    [ "$i" = 3 ] || { say "$id: the push of ${sha:0:12} failed; trying again"; sleep 10; }
+  done
+  return 1
+}
+
 # vm_tree ID REPO SHA TREE TARGET: commit SHA of REPO checked out at TREE on the VM (a worktree of its clone, cleaned),
 # with elab/target a link to TARGET, where the builds' artifacts persist across checkouts. Fails unless TREE ends at
 # SHA (a push that failed would leave the clone's ref at an older revision).
@@ -1056,7 +1068,7 @@ vm_tree() {
   local id=$1 repo=$2 sha=$3 tree=$4 target=$5 ref
   ref=refs/remote-run/$(basename "$tree")
   sha=$(git -C "$repo" rev-parse --verify "$sha^{commit}") || return 1
-  GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$repo" push -q -f "$id:/home/agent/code/leap" "$sha:$ref" || return 1
+  vm_push "$id" "$repo" "$sha" "$ref" || return 1
   vm_ssh "$id" bash -s -- "$tree" "$ref" "$target" "$sha" <<'SH'
 set -euo pipefail
 tree=$1 ref=$2 target=$3 sha=$4
