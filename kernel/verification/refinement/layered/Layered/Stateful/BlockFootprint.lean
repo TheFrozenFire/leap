@@ -464,7 +464,7 @@ theorem block_installed_syntax_safe_refs : BlockInstalledSyntaxSafeRefs := by
   have hEnvOut : EnvRows out.env (rowsAfter R ds) := by rw [hout]; exact hEnvCur'
   have hrowsEq : g'.rows = rowsAfter R ds := EnvRows.unique hEnvG' hEnvOut
   have hcurT : cur'.t = cur.t := by rw [hcur']
-  have hgrow := ValidateChain.grow builtinsValidateFrame hchain
+  have hgrow := ValidateChain.grow hchain
   rw [hcurT] at hgrow
   obtain ⟨-, -, -, hxN, -⟩ := hgrow hmid.phys.terms.store hmid.phys.terms.levels hmid.phys.terms.inst
   -- The flags of a row after S7 at a name the route reads as a safe row.
