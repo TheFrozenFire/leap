@@ -72,7 +72,7 @@ theorem derives_stage_world {W : World} {C : List Model.Row}
       h hLoc hin).2
 
 /-- The stage heads' own rows: safe, closed terms whose names are kept, and whose `all` lists name
-heads only. A head's constructor names are undeclared (`Stage1World`), hence kept. -/
+heads only. A head's listed constructor names are undeclared in `W` itself, hence kept. -/
 structure StageHeadsClosed (W : World) (C : List Model.Row)
     (decodeName : U32 → Option Model.Name) (heads : List U32) : Prop where
   safe : ∀ h ∈ heads, ∀ d, W.decl h = some d → d.Safe
@@ -83,6 +83,8 @@ structure StageHeadsClosed (W : World) (C : List Model.Row)
     StringKnownKept W (keepOfStage W C decodeName heads)
   allHeads : ∀ h ∈ heads, ∀ d np ni ctors rec refl nst all res idx, W.decl h = some d →
     d.kind = .Inductive np ni ctors rec refl nst all res idx → ∀ m ∈ all.val, m ∈ heads
+  ctorsUndeclared : ∀ h ∈ heads, ∀ d np ni ctors rec refl nst all res idx, W.decl h = some d →
+    d.kind = .Inductive np ni ctors rec refl nst all res idx → ∀ c ∈ ctors.val, W.decl c = none
 
 /-- The stage restriction is a closed subworld: the cone by `ConeRefsClosed`, coupled in `W` with
 the heads masked, and the heads by `StageHeadsClosed` and `Stage1World`. -/
@@ -120,7 +122,7 @@ agrees with the family-axiom world `fe.expEnv` read through `expAxRoles`. The bi
 exactly the kept cone rows and the heads, each at its own occurrence, and reads a cone row at its
 renamed name and the `j`-th head at `expNamesFn b syn priv j`. `b` is the block at the host.
 
-The head premises: the heads are distinct bare formers outside the cone, a primary head decodes to
+The head premises: the heads are distinct safe bare formers outside the cone, a primary head decodes to
 the host block's former name under `ν`, and each head's type reads as the former type `fe.A j` over
 the block's universe parameters. -/
 theorem stage_world_agrees {P : Model.Pred} {ν : Model.Renaming} {W : World} {g : GenContextC}
@@ -138,6 +140,7 @@ theorem stage_world_agrees {P : Model.Pred} {ν : Model.Renaming} {W : World} {g
     (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
     (hNatVer : ConeNativeVerified P ν (maskWorld W (headSet (List.ofFn headOf))) g decodeName C hc)
     (hheadInj : Function.Injective headOf)
+    (hheadSafe : ∀ j d, W.decl (headOf j) = some d → d.Safe)
     (hheadsOut : ∀ j, keepOfCone C decodeName (headOf j) = false)
     (hpubName : ∀ s : Fin b.types.length, ∃ nm,
       decodeName (headOf (Fin.castAdd syn.registry.length s)) = some nm ∧
@@ -191,6 +194,7 @@ theorem stage_world_agrees_pub {P : Model.Pred} {ν : Model.Renaming} {W : World
     (hHosts : Model.Hosts P ν C) (hClosed : ConeRefsClosed C)
     (hNatVer : ConeNativeVerified P ν (maskWorld W (headSet (List.ofFn headOf))) g decodeName C hc)
     (hheadInj : Function.Injective headOf)
+    (hheadSafe : ∀ s d, W.decl (headOf s) = some d → d.Safe)
     (hheadsOut : ∀ s, keepOfCone C decodeName (headOf s) = false)
     (hpubName : ∀ s : Fin b.types.length, ∃ nm,
       decodeName (headOf s) = some nm ∧ ν.f nm = (b.types[s]).sig.name)
