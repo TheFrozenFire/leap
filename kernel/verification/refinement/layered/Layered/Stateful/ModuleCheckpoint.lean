@@ -14,14 +14,6 @@ open Leap.Host.Occurrence (Body MBody)
 
 attribute [local instance] Classical.propDecidable
 
-private theorem cursor_after {α : Type} {own : Option InputId} {b : Body pureSignature α}
-    {q mid : Cursor pureSignature} {r : α}
-    (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : b.eval b.entry q = .ok (r, mid)) :
-    AllReplies (LegalReply pureClosures own) mid := by
-  obtain ⟨u, hu⟩ := body_prefix _ _ h
-  exact allReplies_suffix (hu ▸ hq)
-
 private theorem bodyRun_of_evalWith_ofBody_local {I : Type} {In Out : I → Type} {α : Type}
     {cc : ∀ i, In i → Cursor pureSignature → Result (Out i × Cursor pureSignature)}
     {b : Body pureSignature α} {q rest : Cursor pureSignature} {a : α}
@@ -2394,11 +2386,7 @@ private theorem checkpoint_repCaches {s s' : parse.Input} {g : RepGhost} {owner 
         · dsimp only; rw [hnamesCell]; exact hcell
         · rw [spelling_agree_checkpoint (a := s) hag hloc hcur hcl hOwnEq]; exact hsp1
         · dsimp only; rw [lookupDeclInMap_agree hag]; exact hdecl
-        · exact hdn.mono ⟨⟨by simp [hTE.packed], by simp [hTE.extra], by simp [hTE.level_args],
-              by simp [hTE.wide_masks], by simp [hTE.nats], by simp [hTE.strs], by simp [hLV]⟩,
-            ⟨by simp [hag.2.2.2.2.2.2.1], by simp [hag.2.2.2.2.2.2.2]⟩,
-            fun i v hv => by dsimp only; rw [hcells]; exact hv, hxL,
-            fun i v hv => by dsimp only; rw [hnamesCell]; exact hv, hxK⟩,
+        · exact NameKeyDenotes.mono hxK hdn,
        fun e x hdm htc => hc.stringPackageSafe.2 e x hdm (by rw [← hcells]; exact htc)⟩
     declsClosed := declsClosed_of_agree hc.declsClosed hcells (lookupDeclInMap_agree hag)
       hspelled (hpsF hpart)
@@ -2915,8 +2903,10 @@ theorem checkpoint_repM_sim_strong
           obtain ⟨_, _, _, _, _, _, _, _, mv, _, _, _, _, _, _, _, _, hvb, _, _, hs'Eq, _⟩ :=
             checkpoint_after_flush_steps hsrc
           have hvbS := views_begin_steps hvb
-          have hModGet := map_get_eq_of_undo (map_begin_frame hvbS.modules)
-          have hCopGet := map_get_eq_of_undo (map_begin_frame hvbS.copies)
+          have hModGet : ∀ q, lookupModU32 mv.modules q = lookupModU32 s1.views.modules q :=
+            map_get_eq_of_undo (map_begin_frame hvbS.modules)
+          have hCopGet : ∀ q, lookupCopiesMap mv.copies q = lookupCopiesMap s1.views.copies q :=
+            map_get_eq_of_undo (map_begin_frame hvbS.copies)
           obtain ⟨_, _, hOwnEq, _, _⟩ := owner_map_begin_ops hvbS.owners
           intro p h
           rw [hs'Eq]
@@ -3879,10 +3869,7 @@ private theorem repCaches_commit_open
         · dsimp only; rw [hnamesEq]; exact hcell
         · rw [hspell]; exact hsp1
         · dsimp only; rw [lookupDeclInMap_agree hagEnv]; exact hdecl
-        · exact hdn.mono ⟨Layered.Check.TermsPrefix.refl _, ⟨by simp [hnamesEq], by simp [hkeysEq]⟩,
-            fun _ _ hv => hv, ArenaExtends.refl _,
-            fun i v hv => by rw [hnamesEq]; exact hv,
-            fun i v hv => by rw [hkeysEq]; exact hv⟩,
+        · unfold DenotesName at hdn ⊢; dsimp only; rw [hkeysEq]; exact hdn,
        fun e x hdm htc => hc.stringPackageSafe.2 e x hdm htc⟩
     declsClosed := declsClosed_of_agree hc.declsClosed rfl (lookupDeclInMap_agree hagEnv) hspelled hpsE
     fingerprints := FingerprintsValidFor.mono hc.fingerprints hfpAgree

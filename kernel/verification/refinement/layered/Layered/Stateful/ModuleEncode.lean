@@ -1076,7 +1076,9 @@ private theorem levelWriteSteps_levelParamsClosed {before final : parse.artifact
       | Zero => exact .zero cell
       | Param _ => simp [bind_ok] at paramAt
       | Succ child =>
-        obtain ⟨b, hb, paramAt⟩ := bind_eq_ok paramAt
+        obtain ⟨s, hs, paramAt⟩ := bind_eq_ok paramAt
+        obtain ⟨b, hb, hs⟩ := bind_eq_ok hs
+        cases Result.ok_injective hs
         cases Result.ok_injective paramAt
         exact .succ cell (levelChildFlag_closed memoW hclosedW hb)
       | Max left right =>
