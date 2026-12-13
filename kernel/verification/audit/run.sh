@@ -37,6 +37,10 @@ python3 -I ../audit/fixtures/statement-files.py >"$out/build/statement-controls.
   fail "Statement-file control failed; see build/statement-controls.log" 1
 python3 -I ../audit/check-statement-files.py HEAD >"$out/build/statement-files.log" 2>&1 ||
   fail "Statement files differ from the reviewed declarations; see build/statement-files.log" 1
+python3 -I ../audit/fixtures/closure-stamp.py >"$out/build/closure-stamp-controls.log" 2>&1 ||
+  fail "Closure-stamp control failed; see build/closure-stamp-controls.log" 1
+python3 -I ../audit/check-closure-stamp.py HEAD >"$out/build/closure-stamp.log" 2>&1 ||
+  fail "The closure stamp is not current; see build/closure-stamp.log" 1
 bash ../aeneas/extract-refinement.sh --setup-only >"$out/build/setup.log" 2>&1 ||
   fail "Could not prepare the pinned Aeneas backend" 2
 lake build >"$log" 2>&1

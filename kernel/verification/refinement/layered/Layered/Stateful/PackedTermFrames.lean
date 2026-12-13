@@ -323,7 +323,7 @@ theorem terms_node_storage_call {t t' : term.Terms} {node : expr_ast.Node} {out 
 theorem BlockPackedFrame.of_terms_growth {s : parse.Input} {t : term.Terms}
     (entry : TermsPhysOK s.t)
     (terms : TermsPhysOK t) (termPrefix : TermsPrefix s.t t)
-    (backing : TermsBackingKept s.t t) (bases : Layered.Session.TermsBackingKept s.t t)
+    (backing : TermsBackingKept s.t t) (bases : Layered.Session.TermsFlatBasesKept s.t t)
     (utf8 : StrsUtf8 s.t → StrsUtf8 t) :
     BlockPackedFrame s { s with t } := by
   have grow : ArenasExtend s { s with t } := arenasExtend_terms_of_prefix entry terms termPrefix
@@ -348,7 +348,7 @@ theorem BlockPackedFrame.of_terms_growth {s : parse.Input} {t : term.Terms}
 theorem terms_node_storage_frame {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
     (phys : TermsPhysOK t) (call : term.Terms.node t node = .ok (out, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsBackingKept t t' ∧
-      Layered.Session.TermsBackingKept t t' ∧ (StrsUtf8 t → StrsUtf8 t') ∧
+      Layered.Session.TermsFlatBasesKept t t' ∧ (StrsUtf8 t → StrsUtf8 t') ∧
       (∀ {names}, TermNamesIn t names → NodeNamesIn (arenaLen names) node → TermNamesIn t' names) ∧
       out.val < termLen t'.scope := by
   obtain ⟨store, growth, sameU, ⟨_, value, _⟩⟩ := terms_node_store_ok phys.store call
@@ -365,7 +365,7 @@ theorem terms_node_storage_frame {t t' : term.Terms} {node : expr_ast.Node} {out
       arenaVals_prefix_of_extends a.nats b.nats growth.nats,
       arenaVals_prefix_of_extends a.strs b.strs growth.strs, by rw [sameU]⟩
   have bases := terms_node_page_bases call
-  have exactBases : Layered.Session.TermsBackingKept t t' :=
+  have exactBases : Layered.Session.TermsFlatBasesKept t t' :=
     ⟨congrArg (·.flat) bases.packed, congrArg (·.flat) bases.extra,
       congrArg (·.flat) bases.levelArgs, congrArg (·.flat) bases.wideMasks,
       congrArg (·.flat) bases.nats, congrArg (·.flat) bases.strs, congrArg (·.flat) bases.freeBounds,

@@ -203,8 +203,9 @@ theorem fingerprintsAgree_of_cells {a b : parse.Input} {ka kb : Nat} (hcl : Inpu
     obtain ⟨x', hx'⟩ := hcl.decls n x hx
     exact (declaration_identity_idle hvb n).mpr ⟨rfl, x', hx'⟩
 
-/-- Every term, metadata, level and level-map arena keeps its backing (`base.flat`) across a terms rewrite. -/
-def TermsBackingKept (a b : term.Terms) : Prop :=
+/-- The nine exact flat parts of a term store: every term, metadata, level and level-map arena keeps its backing
+(`base.flat`) across a terms rewrite. -/
+def TermsFlatBasesKept (a b : term.Terms) : Prop :=
   b.scope.packed.base.flat = a.scope.packed.base.flat ∧
   b.scope.extra.base.flat = a.scope.extra.base.flat ∧
   b.scope.level_args.base.flat = a.scope.level_args.base.flat ∧
@@ -215,11 +216,11 @@ def TermsBackingKept (a b : term.Terms) : Prop :=
   b.u.levels.base.flat = a.u.levels.base.flat ∧
   b.u.map.base.flat = a.u.map.base.flat
 
-theorem TermsBackingKept.refl (a : term.Terms) : TermsBackingKept a a :=
+theorem TermsFlatBasesKept.refl (a : term.Terms) : TermsFlatBasesKept a a :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-theorem TermsBackingKept.trans {a b c : term.Terms}
-    (h1 : TermsBackingKept a b) (h2 : TermsBackingKept b c) : TermsBackingKept a c :=
+theorem TermsFlatBasesKept.trans {a b c : term.Terms}
+    (h1 : TermsFlatBasesKept a b) (h2 : TermsFlatBasesKept b c) : TermsFlatBasesKept a c :=
   ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1,
    h2.2.2.2.1.trans h1.2.2.2.1, h2.2.2.2.2.1.trans h1.2.2.2.2.1,
    h2.2.2.2.2.2.1.trans h1.2.2.2.2.2.1, h2.2.2.2.2.2.2.1.trans h1.2.2.2.2.2.2.1,

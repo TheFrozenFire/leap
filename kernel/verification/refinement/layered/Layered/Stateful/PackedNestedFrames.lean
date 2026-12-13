@@ -442,7 +442,7 @@ theorem nested_bind_storage_frame {nst : inductive.Nested} {s s' : parse.Input}
     (terms : TermsPhysOK s.t) (bounds : NestedTermsWF nst s.t) (body : e.val < termLen s.t.scope)
     (run : inductive.Nested.bind nst s e lambda = .ok (value, s')) :
     s' = { s with t := s'.t } ∧ TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧
-      TermsBackingKept s.t s'.t ∧ Layered.Session.TermsBackingKept s.t s'.t ∧
+      TermsBackingKept s.t s'.t ∧ Layered.Session.TermsFlatBasesKept s.t s'.t ∧
       (StrsUtf8 s.t → StrsUtf8 s'.t) ∧ (TermNamesIn s.t s.env.names → TermNamesIn s'.t s.env.names) ∧
       value.val < termLen s'.t.scope := by
   unfold inductive.Nested.bind at run
@@ -483,7 +483,7 @@ theorem nested_bind_storage_frame {nst : inductive.Nested} {s s' : parse.Input}
   have sameU : finish.en.t.u = s.t.u :=
     (checker_bind_scopeOnly bindRun).u.trans (congrArg term.Terms.u sameTerms)
   have edit : AbstractEdit s.t finish.en.t := sameTerms ▸ checker_bind_abstractEdit (ck := next) bindRun
-  have bases : Layered.Session.TermsBackingKept s.t finish.en.t :=
+  have bases : Layered.Session.TermsFlatBasesKept s.t finish.en.t :=
     ⟨congrArg (·.flat) edit.1.packed, congrArg (·.flat) edit.1.extra,
       congrArg (·.flat) edit.1.levelArgs, congrArg (·.flat) edit.1.wideMasks,
       congrArg (·.flat) edit.1.nats, congrArg (·.flat) edit.1.strs, congrArg (·.flat) edit.1.freeBounds,
@@ -518,7 +518,7 @@ theorem terms_subst_storage_frame {t t' : term.Terms} {body arg value : U32}
     (phys : TermsPhysOK t) (bodyIn : body.val < termLen t.scope) (argIn : arg.val < termLen t.scope)
     (call : term.Terms.subst t body arg = .ok (value, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsBackingKept t t' ∧
-      Layered.Session.TermsBackingKept t t' ∧ (StrsUtf8 t → StrsUtf8 t') ∧
+      Layered.Session.TermsFlatBasesKept t t' ∧ (StrsUtf8 t → StrsUtf8 t') ∧
       (∀ {names}, TermNamesIn t names → TermNamesIn t' names) ∧ value.val < termLen t'.scope := by
   let singleton : Slice U32 := { leng := 1, list := .cons arg .nil, bound := by scalar_tac }
   have many : term.Terms.subst_many t body singleton = .ok (value, t') := by
@@ -544,7 +544,7 @@ theorem terms_subst_storage_frame {t t' : term.Terms} {body arg value : U32}
       arenaVals_prefix_of_extends a.wide_masks b.wide_masks grow.wide_masks,
       arenaVals_prefix_of_extends a.nats b.nats grow.nats,
       arenaVals_prefix_of_extends a.strs b.strs grow.strs, by rw [sameU]⟩
-  have bases : Layered.Session.TermsBackingKept t t' :=
+  have bases : Layered.Session.TermsFlatBasesKept t t' :=
     ⟨congrArg (·.flat) nodes, congrArg (·.flat) extra, congrArg (·.flat) levels,
       congrArg (·.flat) masks, congrArg (·.flat) nats, congrArg (·.flat) strs,
       congrArg (·.flat) bounds, congrArg (fun u : term.Universes => u.levels.base.flat) sameU,
@@ -1319,7 +1319,7 @@ private theorem terms_instantiate_levels_strs {t t' : term.Terms} {e r : U32} {p
 
 private theorem exactTermBasesOfGrowth {before after : term.Terms}
     (growth : TermArenaGrowth before after) (levelMap : MapKeep before after) :
-    Layered.Session.TermsBackingKept before after :=
+    Layered.Session.TermsFlatBasesKept before after :=
   ⟨congrArg (·.flat) growth.scope.packed.base, congrArg (·.flat) growth.scope.extra.base,
     congrArg (·.flat) growth.scope.level_args.base, congrArg (·.flat) growth.scope.wide_masks.base,
     congrArg (·.flat) growth.scope.nats.base, congrArg (·.flat) growth.scope.strs.base,
@@ -1333,11 +1333,11 @@ private theorem termLevelExactMap {t t' : term.Terms} {node : level_ast.Univ} {l
   cases Result.ok_injective call
   exact universes_level_flat arcGetMutLaw made
 
-private theorem checkerPackedBases : CheckerTermFrame Layered.Session.TermsBackingKept where
+private theorem checkerPackedBases : CheckerTermFrame Layered.Session.TermsFlatBasesKept where
   sameStores := by
     intro a b scope levels
-    simp [Layered.Session.TermsBackingKept, scope, levels]
-  trans := Layered.Session.TermsBackingKept.trans
+    simp [Layered.Session.TermsFlatBasesKept, scope, levels]
+  trans := Layered.Session.TermsFlatBasesKept.trans
   node := fun run => exactTermBasesOfGrowth (term_node_arena_growth run)
     (congrArg (fun u : term.Universes => u.map.base.flat) (terms_node_scope run).u)
   level := fun run => exactTermBasesOfGrowth (term_level_arena_growth run) (termLevelExactMap run)
@@ -1375,20 +1375,20 @@ private theorem checkerUtf8Frame : CheckerTermFrame (fun a b => StrsUtf8 a → S
 theorem recursorRulesPackedBacking {ck : check.Checker} {d : env.Decl}
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
     (call : inductive.recursor_rules_preserve_types ck d = .ok out) :
-    Layered.Session.TermsBackingKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
+    Layered.Session.TermsFlatBasesKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
   ⟨recursorRulesPreserveTypesFrame checkerPackedBases call,
     recursorRulesPreserveTypesFrame checkerUtf8Frame call⟩
 
 /-- Allocating parameter levels keeps the exact packed term bases. -/
 theorem termsParamLevelsPackedBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
-    (call : term.Terms.param_levels t ps = .ok out) : Layered.Session.TermsBackingKept t out.2 :=
+    (call : term.Terms.param_levels t ps = .ok out) : Layered.Session.TermsFlatBasesKept t out.2 :=
   termsParamLevelsFrame checkerPackedBases call
 
 /-- Opening parameter locals preserves the packed term bases and validity of all string cells. -/
 theorem paramLocalsPackedBacking {ck : check.Checker} {ty : U32} {count : Usize}
     {out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker}
     (call : inductive.param_locals ck ty count = .ok out) :
-    Layered.Session.TermsBackingKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
+    Layered.Session.TermsFlatBasesKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
   ⟨paramLocalsFrame checkerPackedBases call, paramLocalsFrame checkerUtf8Frame call⟩
 
 end Layered.Stateful

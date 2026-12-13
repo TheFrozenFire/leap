@@ -96,10 +96,10 @@ private theorem free_bounds_flat_at_checkpoint {entry built out : scope_backend.
 /-- Rewinding a scratch store whose mapped bases agree with the checkpoint keeps those bases. -/
 theorem terms_rewind_exact_bases {entry built out : term.Terms} {cp : term.TermsCheckpoint}
     (entryOK : TermsPhysOK entry) (builtOK : TermsPhysOK built)
-    (bases : Layered.Session.TermsBackingKept entry built)
+    (bases : Layered.Session.TermsFlatBasesKept entry built)
     (checkpoint : term.Terms.checkpoint entry = .ok cp)
     (call : term.Terms.rewind built cp = .ok out) :
-    Layered.Session.TermsBackingKept entry out := by
+    Layered.Session.TermsFlatBasesKept entry out := by
   have levelMap := (Layered.Session.terms_rewind_map_flat arcGetMutLaw call).trans bases.2.2.2.2.2.2.2.2
   obtain ⟨hp, he, ha, hw, hn, hs, hl⟩ :=
     verifier_checkpoint_coords entryOK.store.terms.store entryOK.levels.mem checkpoint

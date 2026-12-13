@@ -645,7 +645,7 @@ theorem nested_bind_terms_frame {nst : inductive.Nested} {s s' : parse.Input}
   sorry
 
 private theorem termsMeta_of_backings {t t' : term.Terms}
-    (kept : Layered.Stateful.TermsBackingKept t t') (bases : Layered.Session.TermsBackingKept t t') :
+    (kept : Layered.Stateful.TermsBackingKept t t') (bases : Layered.Session.TermsFlatBasesKept t t') :
     TermsMetaKept t t' := by
   obtain ⟨packed, extra, args, masks, nats, strs, bounds, levels, levelMap⟩ := bases
   obtain ⟨pL, eL, aL, wL, nL, sL, fL, _, _, _, _, _, _, _, heads, prev, hints, base, vL, _, mL, _, hintKeep⟩ :=
@@ -681,7 +681,7 @@ private theorem terms_subst_name_blind {t t' : term.Terms} {body arg out : U32}
      arenaVals_prefix_of_extends a.strs b.strs grow.strs,
      by rw [sameU]⟩
   obtain ⟨p, e, a, w, n, s, f, u⟩ := terms_subst_many_bases many
-  have exactBases : Layered.Session.TermsBackingKept t t' :=
+  have exactBases : Layered.Session.TermsFlatBasesKept t t' :=
     ⟨congrArg (·.flat) p, congrArg (·.flat) e, congrArg (·.flat) a, congrArg (·.flat) w,
      congrArg (·.flat) n, congrArg (·.flat) s, congrArg (·.flat) f,
      congrArg (fun u : term.Universes => u.levels.base.flat) u,
