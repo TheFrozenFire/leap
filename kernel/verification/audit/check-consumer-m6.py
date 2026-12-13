@@ -995,12 +995,165 @@ def verify_indirect_sites(
     return report
 
 
+EXPECTED_CROSS_WATCHED_LABELS: tuple[str, ...] = (
+    "Rt::load_native",
+    "Rt::call_native",
+    "n_apply",
+    "call_foreign",
+    "capi::call_c",
+    "Dynlib::load (capi load)",
+    "symbol_address",
+    "Rt::call (interpreter entry)",
+    "leap_call_export",
+)
+
+# Manually reconciled unmatched worker leaf pinned to AUDITED_KERNEL_TREE (Astra, 2026-12-13):
+# leap-elab 459014 <-> leap-kernel 11051 (item 3882, storage.rs:200, leaf comparing Chunk.start and i,
+# modulo term.rs:22 re-export of level_ast::Univ). Valid ONLY for AUDITED_KERNEL_TREE; does NOT
+# certify the normalizer or full reach.
+MANUALLY_RECONCILED_UNMATCHED_WORKER_NODES: dict[str, set[tuple[str, str]]] = {
+    AUDITED_KERNEL_TREE: {
+        ("leap-elab", "leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0}"),
+    },
+}
+
+
+def load_cross_crate_evidence(
+    cross_dir: Path | None,
+    kernel_tree: str | None,
+) -> tuple[dict | None, list[str]]:
+    """Load and validate LP's instance-preserving cross-crate per-process coverage (`cross/`)."""
+    errs: list[str] = []
+    if cross_dir is None:
+        return None, ["no --cross-dir supplied (LP instance-preserving cross-crate evidence not evaluated)"]
+    kw_path = cross_dir / "kernel-worker.json"
+    sum_path = cross_dir / "summary.json"
+    kw_jsonl = cross_dir / 'Some("kernel-worker").jsonl'
+    kw_nodes = cross_dir / "kernel-worker-nodes.tsv"
+    for req in (kw_path, sum_path, kw_jsonl, kw_nodes):
+        if not req.exists():
+            errs.append(f"cross-crate evidence missing required file: {req}")
+    if errs:
+        return None, errs
+
+    kw = json.loads(kw_path.read_text())
+    sm = json.loads(sum_path.read_text())
+    if kw.get("root") != 'Some("kernel-worker")':
+        errs.append(f"kernel-worker.json root {kw.get('root')!r} != 'Some(\"kernel-worker\")'")
+
+    ks = kw.get("summary") or {}
+    watched = ks.get("watched") or {}
+    watched_report: dict[str, dict] = {}
+    for label in EXPECTED_CROSS_WATCHED_LABELS:
+        entry = watched.get(label)
+        if not isinstance(entry, dict):
+            errs.append(f"cross-crate kernel-worker.json missing watched entry {label!r}")
+            continue
+        ident = entry.get("identified") or []
+        if not ident:
+            errs.append(f"cross-crate positive identification failed (0 matches) for watched function {label!r}")
+        watched_report[label] = {
+            "identified_count": len(ident),
+            "reached": entry.get("reached"),
+            "witness": entry.get("witness"),
+            "reachedSitesWithoutCandidates": entry.get("reachedSitesWithoutCandidates"),
+            "reachedSitesWithoutAdmittedCandidates": entry.get("reachedSitesWithoutAdmittedCandidates"),
+            "reachedUnmatchedNodes": entry.get("reachedUnmatchedNodes"),
+        }
+        if entry.get("reached", 0) != 0:
+            errs.append(f"cross-crate worker reached watched function {label!r} (reached={entry.get('reached')})")
+
+    unmatched_nodes = kw.get("unmatchedNodes") or []
+    reconciled_set = MANUALLY_RECONCILED_UNMATCHED_WORKER_NODES.get(kernel_tree or "", set())
+    manually_explained = []
+    unexplained = []
+    for node in unmatched_nodes:
+        key = (str(node.get("crate", "")), str(node.get("symbol", "")))
+        if key in reconciled_set:
+            manually_explained.append(f"({node.get('crate')}, {node.get('index')}) {node.get('symbol')} @ {node.get('span')}")
+        else:
+            unexplained.append(f"({node.get('crate')}, {node.get('index')}) {node.get('symbol')} @ {node.get('span')}")
+    if unexplained:
+        errs.append(f"cross-crate worker has {len(unexplained)} unexplained unmatched node(s): {unexplained[:5]}")
+
+    open_sites = ks.get("sitesWithoutCandidates", -1)
+    unadmitted_sites = ks.get("sitesWithoutAdmittedCandidates", -1)
+    if open_sites != 0:
+        errs.append(f"cross-crate worker has {open_sites} indirect/virtual site(s) without candidates")
+    if unadmitted_sites != 0:
+        errs.append(f"cross-crate worker has {unadmitted_sites} indirect/virtual site(s) without admitted candidates")
+
+    bodies_not_examined = kw.get("bodiesNotExamined") or {}
+    not_examined_counts = {k: len(v) for k, v in bodies_not_examined.items()}
+    unsafe_map = kw.get("unsafe") or {}
+    unsafe_summary = {
+        crate: [f"{u.get('function')} ({u.get('body')})" for u in items]
+        for crate, items in unsafe_map.items()
+    }
+    in_house_c = kw.get("inHouseC") or {}
+    in_house_c_reached = [
+        f"{c.get('declaration')} [{c.get('file')}]" for c in (in_house_c.get("reached") or [])
+    ]
+    foreign_items = kw.get("foreignItemsReached") or {}
+    foreign_count = sum(len(v) for v in foreign_items.values())
+
+    client_roots_summary = {}
+    for cr in ("leap", "lake", "lean", 'Some("build")', 'Some("build-worker")', 'Some("lsp-worker")'):
+        if cr in sm:
+            cs = sm[cr]
+            client_roots_summary[cr] = {
+                "reachedNodes": cs.get("reachedNodes"),
+                "indirectSites": cs.get("indirectSites"),
+                "sitesWithoutCandidates": cs.get("sitesWithoutCandidates"),
+                "sitesWithoutAdmittedCandidates": cs.get("sitesWithoutAdmittedCandidates"),
+                "unmatched": (cs.get("nodesWithoutRows") or {}).get("unmatched"),
+                "spawnsProcesses": cs.get("spawnsProcesses", []),
+            }
+
+    return {
+        "cross_dir": str(cross_dir),
+        "kernel_worker_json_sha256": sha256_file(kw_path),
+        "summary_json_sha256": sha256_file(sum_path),
+        "graph_diagnostic_only_note": (
+            "Graph diagnostic only: RTA's reachedNodesWithoutForeignCandidates comparison is redundant "
+            "(every reached address-taker already has an unconditional traversal edge to its target); "
+            "neither this diagnostic nor manual leaf reconciliation certifies the normalizer or full reach."
+        ),
+        "processRoot": kw.get("processRoot"),
+        "seeds": ks.get("seeds"),
+        "reachedNodes": ks.get("reachedNodes"),
+        "indirectSites": ks.get("indirectSites"),
+        "byCrate": ks.get("byCrate"),
+        "sitesWithoutCandidates": open_sites,
+        "sitesWithoutAdmittedCandidates": unadmitted_sites,
+        "crossCrateJoins": kw.get("crossCrateJoins"),
+        "nodesWithoutRows": ks.get("nodesWithoutRows"),
+        "raw_unmatched_count": len(unmatched_nodes),
+        "manually_explained_unmatched": manually_explained,
+        "unexplained_unmatched": unexplained,
+        "normalisationSelfCheck": kw.get("normalisationSelfCheck"),
+        "spawnsProcesses": ks.get("spawnsProcesses", []),
+        "watched": watched_report,
+        "inHouseC_reached": in_house_c_reached,
+        "unsafe_in_house": unsafe_summary,
+        "foreign_items_reached_count": foreign_count,
+        "foreign_items_reached": foreign_items,
+        "reachedByDefiningCrate_crates": sorted((kw.get("reachedByDefiningCrate") or {}).keys()),
+        "bodiesNotExamined_counts": not_examined_counts,
+        "bodiesNotExamined": bodies_not_examined,
+        "limits": kw.get("limits", []),
+        "client_roots_summary": client_roots_summary,
+    }, errs
+
+
 def analyze_worker_and_client_processes(
     manifests: dict[str, dict],
     elab_si: dict | None,
     mono_graphs: dict,
     components: list[dict],
     blockers: list[str],
+    cross_dir: Path | None = None,
+    kernel_tree: str | None = None,
 ) -> dict:
     """Per-process worker verdict assessment (Fable/Astra reconciled structure, M6 §1).
 
@@ -1167,6 +1320,10 @@ def analyze_worker_and_client_processes(
             summary["client_virtual_sites_in_leap_elab"] = len(c_virts)
             summary["client_to_worker_dispatch_edges"] = sorted(set(c_to_serve))
 
+    # 2b. Consume LP's corrected instance-preserving cross-crate coverage (cross/) when provided.
+    cross_report, cross_errs = load_cross_crate_evidence(cross_dir, kernel_tree)
+    summary["cross_crate_evidence"] = cross_report
+
     # 3. Emit the FIVE blocking worker obligations, each on its own line.
     ob1_reasons = [
         f"DIRECT-EDGES-ONLY DIAGNOSTIC (NOT CLOSURE) on leap-elab/mono.tsv from {summary['worker_root']}: "
@@ -1174,16 +1331,72 @@ def analyze_worker_and_client_processes(
         f"{len(summary['worker_route_a_direct_hits'])} Route-A hits, {len(summary['worker_route_b_direct_hits'])} Route-B hits, "
         f"{len(summary['worker_interp_direct_hits'])} interpreter hits, {len(summary['worker_lean_rt_region_hits'])} lean_rt::region hits, "
         f"{summary['worker_indirect_sites_in_leap_elab']} worker indirect sites, "
-        f"{summary.get('worker_virtual_sites_in_leap_elab', 0)} worker virtual sites (slot targets unaudited)",
-        "UNREACHABILITY CANNOT BE CONCLUDED YET: direct-edge walk does not close indirect/virtual/cross-crate edges; "
-        "capture omits cross-crate indirects from summaries (19 raw lean-rt/mono.tsv capi.rs:254,:265,:388-404 sites) "
-        "and awaits LP's corrected instance-preserving cross-crate evidence",
+        f"{summary.get('worker_virtual_sites_in_leap_elab', 0)} worker virtual sites",
     ]
+    if cross_report is not None:
+        nwr = cross_report.get("nodesWithoutRows") or {}
+        ne_total = sum(cross_report["bodiesNotExamined_counts"].values())
+        ob1_reasons.append(
+            f"LP CROSS-CRATE RTA GRAPH DIAGNOSTIC ONLY (Some(\"kernel-worker\")): "
+            f"{cross_report['reachedNodes']} nodes, {cross_report['indirectSites']} sites "
+            f"({cross_report['byCrate']}), {cross_report['sitesWithoutCandidates']} open, "
+            f"{cross_report['sitesWithoutAdmittedCandidates']} unadmitted, 0/{len(EXPECTED_CROSS_WATCHED_LABELS)} watched reached, "
+            f"{cross_report['crossCrateJoins']} cross-crate joins; "
+            f"raw unmatched={cross_report['raw_unmatched_count']} "
+            f"(manually explained={len(cross_report['manually_explained_unmatched'])}, "
+            f"unexplained={len(cross_report['unexplained_unmatched'])}), "
+            f"external={nwr.get('external')}, bodiesNotExamined={ne_total} ({cross_report['bodiesNotExamined_counts']}); "
+            f"NOTE: RTA without-foreign comparison is redundant and manual leaf reconciliation does NOT certify the normalizer or full reach"
+        )
+    else:
+        ob1_reasons.append(
+            "UNREACHABILITY CANNOT BE CONCLUDED YET: direct-edge walk does not close indirect/virtual/cross-crate edges; "
+            "capture omits cross-crate indirects from summaries (19 raw lean-rt/mono.tsv capi.rs:254,:265,:388-404 sites)"
+        )
+    if cross_errs:
+        ob1_reasons.extend(cross_errs)
     if contam:
         ob1_reasons.append(f"REJECTED summarize.py:230-245 cross-process attribution: {'; '.join(contam)}")
     if summary["worker_n2_missing_direct_edges"]:
         ob1_reasons.append(f"worker N2 missing direct edges: {summary['worker_n2_missing_direct_edges'][:5]}")
     ob1_reasons.extend(worker_errs_extra)
+
+    ob2_detail = (
+        "Worker Obligation 2 (Process inputs, startup & isolation): unverified — executable dispatch "
+        "main 0 -> stack::run 255600 (main.rs:39), command 255474 -> leap_sys::allocator::configure_build_allocator 255507 "
+        "(main.rs:58 -> leap-sys/src/allocator.rs:26 -> in-house C leap_configure_build_allocator), "
+        "main.rs:64 -> /proc/self/exe kernel-worker -> kernel::worker::serve; "
+        "dynamic link inputs, .init_array static initialisers before main, inherited env/descriptors, "
+        "initialization before serve hardening, request pipes/fork/cancellation sockets, threads/forks/restarts "
+        "(elf-review/ establishes identities only)"
+    )
+    if cross_report is not None:
+        ob2_detail += (
+            f"; LP processRoot records spawnsProcesses={cross_report['spawnsProcesses']}, "
+            f"inHouseC reached={cross_report['inHouseC_reached']}, "
+            f"programNameBranches={cross_report.get('processRoot', {}).get('programNameBranches')}"
+        )
+
+    ob5_detail = (
+        "Worker Obligation 5 (Worker-reachable unsafe Rust, extern & linked C/C++): unverified — "
+        "effect bounds on reachable unsafe/extern/linked C code remain open"
+    )
+    ob5_meta: dict = {}
+    if cross_report is not None:
+        u_counts = {k: len(v) for k, v in cross_report["unsafe_in_house"].items()}
+        ne_counts = cross_report["bodiesNotExamined_counts"]
+        ob5_detail += (
+            f"; LP worker scan lists in-house unsafe={u_counts} ({cross_report['unsafe_in_house']}), "
+            f"inHouseC={cross_report['inHouseC_reached']}, foreignItems={cross_report['foreign_items_reached_count']}, "
+            f"bodiesNotExamined (std macro spans)={ne_counts}, "
+            f"plus unscanned std/third-party crates ({len(cross_report['reachedByDefiningCrate_crates'])} defining crates total)"
+        )
+        ob5_meta = {
+            "unsafe_in_house_counts": u_counts,
+            "inHouseC_reached": cross_report["inHouseC_reached"],
+            "foreign_items_reached_count": cross_report["foreign_items_reached_count"],
+            "bodiesNotExamined_counts": ne_counts,
+        }
 
     obligations = [
         (
@@ -1191,7 +1404,7 @@ def analyze_worker_and_client_processes(
             "Worker Obligation 1 (Worker reach & complete indirects): " + "; ".join(ob1_reasons),
             {
                 "worker_root": summary["worker_root"],
-                "walk_scope": "direct_edges_only_diagnostic_not_closure",
+                "walk_scope": "direct_edges_only_diagnostic_plus_lp_rta_diagnostic" if cross_report else "direct_edges_only_diagnostic_not_closure",
                 "worker_nodes": summary["worker_reachable_nodes"],
                 "worker_kernel_ops": len(summary["worker_kernel_ops"]),
                 "binary_watched_identifications": summary.get("binary_watched_identifications", {}),
@@ -1202,14 +1415,26 @@ def analyze_worker_and_client_processes(
                 "worker_virtuals": summary.get("worker_virtual_sites_in_leap_elab", 0),
                 "worker_n1_addr_edges": summary["worker_n1_addr_edges_to_kernel"],
                 "summarize_py_contaminated": bool(contam),
+                "cross_crate_worker": None if cross_report is None else {
+                    "reachedNodes": cross_report["reachedNodes"],
+                    "indirectSites": cross_report["indirectSites"],
+                    "sitesWithoutCandidates": cross_report["sitesWithoutCandidates"],
+                    "sitesWithoutAdmittedCandidates": cross_report["sitesWithoutAdmittedCandidates"],
+                    "raw_unmatched": cross_report["raw_unmatched_count"],
+                    "manually_explained_unmatched": len(cross_report["manually_explained_unmatched"]),
+                    "unexplained_unmatched": len(cross_report["unexplained_unmatched"]),
+                    "bodiesNotExamined_counts": cross_report["bodiesNotExamined_counts"],
+                    "watched_reached_total": sum((v.get("reached") or 0) for v in cross_report["watched"].values()),
+                },
             },
         ),
         (
             "worker_obligation_2_process_inputs",
-            "Worker Obligation 2 (Process inputs, startup & isolation): unverified — executable dispatch main.rs:64 -> "
-            "/proc/self/exe kernel-worker -> kernel::worker::serve, dynamic link inputs, inherited env/descriptors, "
-            "initialization before serve hardening, request pipes/fork/cancellation sockets, threads/forks/restarts (elf-review/ establishes identities only)",
-            {"dispatch_edges": summary["client_to_worker_dispatch_edges"]},
+            ob2_detail,
+            {
+                "dispatch_edges": summary["client_to_worker_dispatch_edges"],
+                "inHouseC_reached": [] if cross_report is None else cross_report["inHouseC_reached"],
+            },
         ),
         (
             "worker_obligation_3_ipc_and_provenance",
@@ -1228,9 +1453,8 @@ def analyze_worker_and_client_processes(
         ),
         (
             "worker_obligation_5_worker_unsafe",
-            "Worker Obligation 5 (Worker-reachable unsafe Rust): unverified — unsafe consumer Rust reachable from "
-            "kernel::worker::serve is not yet enumerated or bounded",
-            {},
+            ob5_detail,
+            ob5_meta,
         ),
     ]
     for cname, msg, meta in obligations:
@@ -1578,6 +1802,7 @@ def evaluate_capture(
     archive_path: Path | None = None,
     check_data_script: Path | None = None,
     dist_bin: Path | None = None,
+    cross_dir: Path | None = None,
     emit_lean_path: Path | None = None,
     emit_diagnostic_lean: bool = False,
 ) -> tuple[bool, dict]:
@@ -1651,7 +1876,10 @@ def evaluate_capture(
         elab_si, mono_graphs, op_to_abi, kernel_src_files, components, blockers,
     )
     indirect_report = verify_indirect_sites(capture_root, mono_graphs, components, blockers)
-    process_report = analyze_worker_and_client_processes(manifests, elab_si, mono_graphs, components, blockers)
+    process_report = analyze_worker_and_client_processes(
+        manifests, elab_si, mono_graphs, components, blockers,
+        cross_dir=cross_dir, kernel_tree=kernel_tree,
+    )
 
     # Lean module emission runs LAST: positive emission is strictly forbidden unless ALL
     # identities, modes, graphs, indirects, and worker obligations passed with zero blockers.
@@ -1937,6 +2165,45 @@ def run_self_test(repo: Path) -> int:
                 raised = True
             assert raised, f"9/{label} failed: load_lean_abi_mapping did not reject tampered TSV"
 
+        # 10. LP cross-crate evidence loader fails closed on missing files, empty watched identification,
+        #     unexplained unmatched node (or wrong kernelTree), open sites, or positive watched hit.
+        _, c_errs = load_cross_crate_evidence(None, AUDITED_KERNEL_TREE)
+        assert any("no --cross-dir" in x for x in c_errs), f"10a failed: {c_errs}"
+        cdir = root / "cross_test"
+        cdir.mkdir()
+        (cdir / "summary.json").write_text(json.dumps({}))
+        (cdir / 'Some("kernel-worker").jsonl').write_text("")
+        (cdir / "kernel-worker-nodes.tsv").write_text("")
+        good_watched = {
+            lbl: {"identified": [{"crate": "lean-rt", "index": 1}], "reached": 0, "witness": None,
+                  "reachedSitesWithoutCandidates": 0, "reachedSitesWithoutAdmittedCandidates": 0, "reachedUnmatchedNodes": 1}
+            for lbl in EXPECTED_CROSS_WATCHED_LABELS
+        }
+        good_kw = {
+            "root": 'Some("kernel-worker")',
+            "processRoot": {"programNameBranches": "excluded"},
+            "summary": {
+                "seeds": 16, "reachedNodes": 100, "indirectSites": 5, "byCrate": {},
+                "sitesWithoutCandidates": 0, "sitesWithoutAdmittedCandidates": 0,
+                "nodesWithoutRows": {"external": 10, "unmatched": 1},
+                "spawnsProcesses": [], "watched": good_watched,
+            },
+            "unmatchedNodes": [{"crate": "leap-elab", "index": 459014, "symbol": "leap_kernel[435e]::storage::{impl#1}::get_packed::{closure#0}", "span": "storage.rs:200"}],
+            "inHouseC": {"reached": []}, "unsafe": {}, "foreignItemsReached": {},
+            "reachedByDefiningCrate": {}, "bodiesNotExamined": {"leap-elab": ["a"]}, "limits": [], "crossCrateJoins": 1,
+        }
+        (cdir / "kernel-worker.json").write_text(json.dumps(good_kw))
+        rep_ok, errs_ok = load_cross_crate_evidence(cdir, AUDITED_KERNEL_TREE)
+        assert rep_ok is not None and not errs_ok and rep_ok["raw_unmatched_count"] == 1 and len(rep_ok["manually_explained_unmatched"]) == 1, f"10b failed: {errs_ok}"
+        _, errs_wrong_tree = load_cross_crate_evidence(cdir, "0000000000")
+        assert any("unexplained unmatched" in x for x in errs_wrong_tree), f"10c failed: {errs_wrong_tree}"
+        bad_kw = copy.deepcopy(good_kw)
+        bad_kw["summary"]["watched"]["Rt::call (interpreter entry)"]["identified"] = []
+        bad_kw["summary"]["sitesWithoutCandidates"] = 2
+        (cdir / "kernel-worker.json").write_text(json.dumps(bad_kw))
+        _, errs_bad = load_cross_crate_evidence(cdir, AUDITED_KERNEL_TREE)
+        assert any("positive identification failed" in x for x in errs_bad) and any("without candidates" in x for x in errs_bad), f"10d failed: {errs_bad}"
+
     print("check-consumer-m6.py --self-test: ALL END-TO-END POSITIVE & CORRUPTED-EVIDENCE CHECKS PASSED")
     return 0
 
@@ -1949,6 +2216,7 @@ def main() -> int:
     ap.add_argument("--archive", type=Path, help="Path to original .tar.zst archive")
     ap.add_argument("--check-data", type=Path, help="Path to LP's tools/check-data.py")
     ap.add_argument("--dist-bin", type=Path, help="Path to unpacked release dist/bin directory")
+    ap.add_argument("--cross-dir", type=Path, help="Path to LP's instance-preserving cross-crate coverage directory (runtime-coverage/cross)")
     ap.add_argument("--emit-lean", type=Path, help="Emit concrete Lean BuildIdentity proof module (complete inventories only unless --emit-diagnostic-lean)")
     ap.add_argument("--emit-diagnostic-lean", action="store_true", help="Emit DIAGNOSTIC-ONLY Lean module on incomplete inventories (no positive InventoryModeledM6 theorem)")
     ap.add_argument("--json", action="store_true", help="Emit full JSON report")
@@ -1967,6 +2235,7 @@ def main() -> int:
         archive_path=args.archive,
         check_data_script=args.check_data,
         dist_bin=args.dist_bin,
+        cross_dir=args.cross_dir,
         emit_lean_path=args.emit_lean,
         emit_diagnostic_lean=args.emit_diagnostic_lean,
     )
