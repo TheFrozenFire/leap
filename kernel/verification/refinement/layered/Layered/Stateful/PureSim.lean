@@ -323,7 +323,7 @@ theorem flush_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ �
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.flush s) used rest (r, s')) :
     FlushSimPost s k g ctr r s' := by
   obtain ⟨entry, rows⟩ := session_supplier hrep
-  exact session_flush_post hrep (flush_with_order_simP entry rows hinv hσ hq hrun)
+  exact session_flush_post hrep (flush_with_order_simP entry rows hinv hq hrun)
 
 /-- A successful `checkpoint_after_flush` hands out the identity it was given. -/
 theorem checkpoint_after_flush_owner {s s' : parse.Input} {o : U64} {q rest : Cursor pureSignature}
