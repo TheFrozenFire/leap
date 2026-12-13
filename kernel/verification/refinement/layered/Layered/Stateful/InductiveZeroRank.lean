@@ -92,32 +92,158 @@ def ZeroRankFamilyHandlesIn (t : term.Terms)
 
 /-! ### Pure/read-only Row N4 helpers (`inductive.rs:3350-3567`) -/
 
+private theorem collectTmplCtorTysLoop (parent : U32) :
+    ∀ it acc out, inductive.collect_tmpl_ctor_tys_loop it parent acc = .ok out →
+      out.val = acc.val ++ ((sliceRest it).filter (fun c => c.induct == parent)).map (fun c => c.d.ty) := by
+  partial_induct inductive.collect_tmpl_ctor_tys_loop
+  intro loop ih it acc out call
+  obtain ⟨⟨step, it'⟩, iter, call⟩ := bind_eq_ok call
+  obtain ⟨head, tail⟩ := slice_next_rest iter
+  cases src : sliceRest it with
+  | nil =>
+    simp only [src, List.head?_nil] at head
+    subst step
+    cases Result.ok_injective call
+    simp
+  | cons c cs =>
+    simp only [src, List.head?_cons, List.tail_cons] at head tail
+    subst step
+    change (if c.induct = parent then alloc.vec.Vec.push acc c.d.ty >>= loop it'
+      else loop it' acc) = .ok out at call
+    split at call
+    · rename_i same
+      obtain ⟨acc', push, call⟩ := bind_eq_ok call
+      rw [ih _ _ _ call, tail, Layered.Check.vec_push_val push]
+      simp [same, List.append_assoc]
+    · rename_i other
+      rw [ih _ _ _ call, tail]
+      simp [other]
+
 /-- `collect_tmpl_ctor_tys`: filters `ctors` to those with `c.induct == induct` and projects `c.d.ty`. -/
 theorem collect_tmpl_ctor_tys_spec {ctors : Slice inductive.Ctor} {induct : U32}
     {out : alloc.vec.Vec U32}
     (hcall : inductive.collect_tmpl_ctor_tys ctors induct = .ok out) :
     out.val = (ctors.val.filter (fun c => c.induct == induct)).map (fun c => c.d.ty) := by
-  sorry
+  unfold inductive.collect_tmpl_ctor_tys at hcall
+  obtain ⟨it, start, call⟩ := bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at start
+  cases Result.ok_injective start
+  simpa [sliceRest, alloc.vec.Vec.new] using collectTmplCtorTysLoop induct _ _ _ call
+
+private theorem ctorClone {c c' : inductive.Ctor}
+    (call : inductive.Ctor.Insts.CoreCloneClone.clone c = .ok c') : c' = c := by
+  unfold inductive.Ctor.Insts.CoreCloneClone.clone at call
+  obtain ⟨decl, clone, call⟩ := bind_eq_ok call
+  have eq := decl_clone_eq clone
+  subst decl
+  simp only [core.clone.impls.CloneU32.clone, core.clone.impls.CloneUsize.clone, lift, bind_ok] at call
+  cases Result.ok_injective call
+  cases c
+  rfl
+
+private theorem collectBlockCtorsLoop (parent : U32) :
+    ∀ it acc out, inductive.collect_block_ctors_loop it parent acc = .ok out →
+      out.val = acc.val ++ (sliceRest it).filter (fun c => c.induct == parent) := by
+  partial_induct inductive.collect_block_ctors_loop
+  intro loop ih it acc out call
+  obtain ⟨⟨step, it'⟩, iter, call⟩ := bind_eq_ok call
+  obtain ⟨head, tail⟩ := slice_next_rest iter
+  cases src : sliceRest it with
+  | nil =>
+    simp only [src, List.head?_nil] at head
+    subst step
+    cases Result.ok_injective call
+    simp
+  | cons c cs =>
+    simp only [src, List.head?_cons, List.tail_cons] at head tail
+    subst step
+    change (if c.induct = parent then
+      inductive.Ctor.Insts.CoreCloneClone.clone c >>= fun c' =>
+        alloc.vec.Vec.push acc c' >>= loop it'
+      else loop it' acc) = .ok out at call
+    split at call
+    · rename_i same
+      obtain ⟨c', clone, call⟩ := bind_eq_ok call
+      obtain ⟨acc', push, call⟩ := bind_eq_ok call
+      have collected := ih _ _ _ call
+      rw [ctorClone clone] at push
+      rw [collected, tail, Layered.Check.vec_push_val push]
+      simp [same, List.append_assoc]
+    · rename_i other
+      rw [ih _ _ _ call, tail]
+      simp [other]
 
 /-- `collect_block_ctors`: filters `ctors` to those with `c.induct == induct`. -/
 theorem collect_block_ctors_spec {ctors : Slice inductive.Ctor} {induct : U32}
     {out : alloc.vec.Vec inductive.Ctor}
     (hcall : inductive.collect_block_ctors ctors induct = .ok out) :
     out.val = ctors.val.filter (fun c => c.induct == induct) := by
-  sorry
+  unfold inductive.collect_block_ctors at hcall
+  obtain ⟨it, start, call⟩ := bind_eq_ok hcall
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at start
+  cases Result.ok_injective start
+  simpa [sliceRest, alloc.vec.Vec.new] using collectBlockCtorsLoop induct _ _ _ call
+
+private theorem findNestedKeyLoop (mapping : Slice (U32 × U32)) (t : term.Terms) (inst_occ : U32) :
+    ∀ i out, inductive.find_nested_key_loop mapping t inst_occ i = .ok out →
+      (∀ aux, out = some aux →
+        ∃ (j : Nat), ∃ cand, mapping.val[j]? = some (aux, cand) ∧
+          term.Terms.same_nested_key t cand inst_occ = .ok true) ∧
+      (out = none →
+        ∀ p ∈ mapping.val.drop i.val, term.Terms.same_nested_key t p.2 inst_occ = .ok false) := by
+  partial_induct inductive.find_nested_key_loop
+  intro loop ih i out call
+  dsimp only at call
+  split at call
+  · rename_i inRange
+    obtain ⟨⟨aux, cand⟩, auxRead, call⟩ := bind_eq_ok call
+    obtain ⟨⟨aux', cand'⟩, candRead, call⟩ := bind_eq_ok call
+    have same := Prod.mk.inj (Result.ok_injective (auxRead.symm.trans candRead))
+    obtain ⟨rfl, rfl⟩ := same
+    have read := Layered.Nbe.slice_index_usize_eq auxRead
+    obtain ⟨equal, compare, call⟩ := bind_eq_ok call
+    split at call
+    · rename_i success
+      cases Result.ok_injective call
+      refine ⟨?_, by simp⟩
+      intro named eq
+      cases Option.some.inj eq
+      exact ⟨i.val, cand, read, by simpa [success] using compare⟩
+    · rename_i different
+      obtain ⟨next, increment, call⟩ := bind_eq_ok call
+      have below : i.val < mapping.val.length := by simpa [Slice.len] using inRange
+      have nextVal : next.val = i.val + 1 := by
+        rw [← Result.ok_injective increment]
+        exact Leap.Refinement.Models.usize_wrapping_add_val _ _ (by have bound := mapping.bound; scalar_tac)
+      have drop : mapping.val.drop i.val = (aux, cand) :: mapping.val.drop next.val := by
+        rw [nextVal, ← List.cons_getElem_drop_succ (h := below)]
+        have entry : mapping.val[i.val] = (aux, cand) := by
+          apply Option.some.inj
+          rw [← List.getElem?_eq_getElem below]
+          exact read
+        rw [entry]
+      obtain ⟨someKey, noKey⟩ := ih _ _ call
+      refine ⟨someKey, fun missing p mem => ?_⟩
+      rw [drop, List.mem_cons] at mem
+      rcases mem with rfl | rest
+      · simpa [Bool.eq_false_of_not_eq_true different] using compare
+      · exact noKey missing p rest
+  · rename_i notInRange
+    cases Result.ok_injective call
+    have le : mapping.val.length ≤ i.val := by
+      exact Nat.le_of_not_gt (by simpa [Slice.len] using notInRange)
+    simp [List.drop_eq_nil_of_le le]
 
 /-- `find_nested_key`: linear search over `mapping` using `Terms.same_nested_key`. -/
 theorem find_nested_key_spec {mapping : Slice (U32 × U32)} {t : term.Terms}
     {inst_occ : U32} {res : Option U32}
-    (ht : TermsPhysOK t) (hinst : inst_occ.val < termLen t.scope)
-    (hmap : ∀ p ∈ mapping.val, p.2.val < termLen t.scope)
     (hcall : inductive.find_nested_key mapping t inst_occ = .ok res) :
     (∀ aux, res = some aux →
       ∃ (i : Nat), ∃ cand_occ, mapping.val[i]? = some (aux, cand_occ) ∧
         term.Terms.same_nested_key t cand_occ inst_occ = .ok true) ∧
     (res = none →
       ∀ p ∈ mapping.val, term.Terms.same_nested_key t p.2 inst_occ = .ok false) := by
-  sorry
+  simpa using findNestedKeyLoop mapping t inst_occ 0#usize res hcall
 
 /-- Syntactic peeling of `k` leading `Pi` binders from `cur` to `body` in `sc`. -/
 inductive PeelsPis (sc : scope_backend.Storage) : Nat → U32 → U32 → Prop where
@@ -677,6 +803,175 @@ theorem nested_replace_ctors_terms_frame {nst nst' : inductive.Nested} {s s' : p
     NestedTermsWF nst' s'.t ∧ nst'.local_names.isSome := by
   sorry
 
+private abbrev FamilyEntry := Usize × alloc.vec.Vec U32 × alloc.vec.Vec inductive.Ctor
+
+private def OrdinaryEntry (nst : inductive.Nested) (rows : U32 → Option env.Decl)
+    (k_np : Usize) (j block_aux : U32) (entry : FamilyEntry) : Prop :=
+  entry.1 = k_np ∧
+  entry.2.2.val = nst.ctors.val.filter (fun c => c.induct == block_aux) ∧
+  ∃ jd cs, rows j = some jd ∧
+    (∃ p ix rec refl nstC all res lv,
+      jd.kind = .Inductive p ix cs rec refl nstC all res lv) ∧
+    entry.2.1.val.length = cs.val.length ∧
+    ∀ (cidx : Nat) cn ty, cs.val[cidx]? = some cn → entry.2.1.val[cidx]? = some ty →
+      ∃ cd, rows cn = some cd ∧ cd.ty = ty
+
+private theorem ordinaryCtorTypes (rows : U32 → Option env.Decl) (inp : parse.Input)
+    (envRows : EnvRows inp.env rows) :
+    ∀ (it : alloc.vec.into_iter.IntoIter U32) (acc : alloc.vec.Vec U32) out,
+      inductive.Nested.zero_rank_ordinary_family_loop0_loop0 it inp acc = .ok out →
+      (∀ value, out = .inl value → value.1 = inp ∧ ∃ types : List U32, value.2.val = acc.val ++ types ∧
+        List.Forall₂ (fun cn ty => ∃ cd, rows cn = some cd ∧ cd.ty = ty) it.val types) ∧
+      (∀ family, out ≠ .inr (core.result.Result.Ok family)) := by
+  partial_induct inductive.Nested.zero_rank_ordinary_family_loop0_loop0
+  intro loop ih it acc out call
+  obtain ⟨⟨step, it'⟩, iter, call⟩ := bind_eq_ok call
+  rcases intoIter_next iter with ⟨rfl, empty⟩ | ⟨cn, rfl, next⟩
+  · cases Result.ok_injective call
+    refine ⟨?_, by simp⟩
+    intro val eq
+    cases eq
+    exact ⟨rfl, [], by simp, by rw [empty]; exact .nil⟩
+  · obtain ⟨row, get, call⟩ := bind_eq_ok call
+    cases row with
+    | Err _ =>
+      cases Result.ok_injective call
+      simp
+    | Ok cd =>
+      obtain ⟨acc', push, call⟩ := bind_eq_ok call
+      obtain ⟨okValues, rejects⟩ := ih _ _ _ call
+      refine ⟨?_, rejects⟩
+      intro val eq
+      obtain ⟨same, types, vals, reads⟩ := okValues val eq
+      refine ⟨same, cd.ty :: types, ?_, ?_⟩
+      · rw [vals, Layered.Check.vec_push_val push, List.append_assoc]
+        rfl
+      · rw [next]
+        exact .cons ⟨cd, (env_get_rows envRows _ _).mp get, rfl⟩ reads
+
+private theorem ordinaryCtorTypeBounds {s : parse.Input} {rows : U32 → Option env.Decl}
+    {cs types : List U32} (envHandles : EnvHandlesIn s.t rows)
+    (links : List.Forall₂ (fun cn ty => ∃ cd, rows cn = some cd ∧ cd.ty = ty) cs types) :
+    ∀ ty ∈ types, ty.val < termLen s.t.scope := by
+  induction links with
+  | nil => simp
+  | cons link _ ih =>
+    intro ty ht
+    rcases List.mem_cons.mp ht with rfl | later
+    · obtain ⟨_, row, rfl⟩ := link
+      exact (envHandles _ _ row).1
+    · exact ih ty later
+
+private theorem ordinaryFamilyLoop (nst : inductive.Nested) (s : parse.Input) (rows : U32 → Option env.Decl)
+    (k_np : Usize) (k_all g_auxs : Slice U32)
+    (her : EnvRows s.env rows) (heh : EnvHandlesIn s.t rows) (hnst : NestedTermsWF nst s.t) :
+    ∀ (it : core.ops.range.Range Usize) (acc family : alloc.vec.Vec FamilyEntry),
+      inductive.Nested.zero_rank_ordinary_family_loop0 k_all g_auxs it nst s k_np acc = .ok (.Ok family) →
+      acc.val.length = it.start.val → it.start.val ≤ it.«end».val →
+      ZeroRankFamilyHandlesIn s.t acc.val →
+      (∀ (pos : Nat) j aux entry, k_all.val[pos]? = some j → g_auxs.val[pos]? = some aux →
+        acc.val[pos]? = some entry → OrdinaryEntry nst rows k_np j aux entry) →
+      family.val.length = it.«end».val ∧ ZeroRankFamilyHandlesIn s.t family.val ∧
+      ∀ (pos : Nat) j aux entry, k_all.val[pos]? = some j → g_auxs.val[pos]? = some aux →
+        family.val[pos]? = some entry → OrdinaryEntry nst rows k_np j aux entry := by
+  intro it acc family
+  generalize sizeEq : it.«end».val - it.start.val = size
+  induction size using Nat.strong_induction_on generalizing it acc family
+  rename_i size ih
+  intro call len beforeEnd bounds entries
+  rw [inductive.Nested.zero_rank_ordinary_family_loop0.eq_def] at call
+  obtain ⟨⟨step, it'⟩, iter, call⟩ := bind_eq_ok call
+  rcases range_next_cases iter with ⟨endReached, rfl, _⟩ | ⟨valid, rfl, bumped, endEq⟩
+  · cases Result.ok_injective call
+    exact ⟨by omega, bounds, entries⟩
+  · obtain ⟨j, base, call⟩ := bind_eq_ok call
+    obtain ⟨aux, auxiliary, call⟩ := bind_eq_ok call
+    obtain ⟨d, row, call⟩ := bind_eq_ok call
+    cases d with
+    | Err _ => cases Result.ok_injective call
+    | Ok decl =>
+      obtain ⟨jd, cloned, afterClone⟩ := bind_eq_ok call
+      have rowHit : rows j = some jd := by
+        rw [decl_clone_eq cloned]
+        exact (env_get_rows her _ _).mp row
+      cases kind : jd.kind
+      all_goals simp only [kind] at afterClone
+      case Inductive p ix cs rec refl nest all res lv =>
+        obtain ⟨itC, into, call⟩ := bind_eq_ok afterClone
+        obtain ⟨types, read, afterRead⟩ := bind_eq_ok call
+        obtain ⟨okValues, rejects⟩ := ordinaryCtorTypes rows s her _ _ _ read
+        cases types with
+        | inr err =>
+          have accepted : err = .Ok family := Result.ok_injective afterRead
+          exact (rejects family (congrArg Sum.inr accepted)).elim
+        | inl vals =>
+          obtain ⟨same, rest, valsEq, links⟩ := okValues vals rfl
+          obtain ⟨mid, template⟩ := vals
+          change mid = s at same
+          change (inductive.collect_block_ctors (alloc.vec.Vec.deref nst.ctors) aux >>= fun ctors =>
+            alloc.vec.Vec.push acc (k_np, template, ctors) >>= fun acc' =>
+            inductive.Nested.zero_rank_ordinary_family_loop0 k_all g_auxs it' nst mid k_np acc') =
+              .ok (.Ok family) at afterRead
+          rw [same] at afterRead
+          unfold alloc.vec.IntoIteratorVec.into_iter at into
+          rw [← Result.ok_injective into] at links
+          simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new] at valsEq
+          obtain ⟨ctors, collect, afterCollect⟩ := bind_eq_ok afterRead
+          obtain ⟨acc', push, stepCall⟩ := bind_eq_ok afterCollect
+          have collectEq : ctors.val = nst.ctors.val.filter (fun c => c.induct == aux) := by
+            simpa only [vec_deref_val] using
+              collect_block_ctors_spec (ctors := alloc.vec.Vec.deref nst.ctors) collect
+          have valsBounds : ∀ ty ∈ template.val, ty.val < termLen s.t.scope := by
+            rw [valsEq]
+            exact ordinaryCtorTypeBounds heh links
+          have newEntry : OrdinaryEntry nst rows k_np j aux (k_np, template, ctors) := by
+            refine ⟨rfl, collectEq, jd, cs, rowHit,
+              ⟨p, ix, rec, refl, nest, all, res, lv, kind⟩, ?_, ?_⟩
+            · rw [valsEq]
+              exact links.length_eq.symm
+            · intro cidx cn ty cnAt tyAt
+              rw [valsEq] at tyAt
+              obtain ⟨hc, hcEq⟩ := List.getElem?_eq_some_iff.mp cnAt
+              obtain ⟨ht, htEq⟩ := List.getElem?_eq_some_iff.mp tyAt
+              have link := forall₂_getElem' links cidx hc ht
+              rwa [hcEq, htEq] at link
+          have accEq := Layered.Check.vec_push_val push
+          have accLen : acc'.val.length = it'.start.val := by
+            rw [accEq, List.length_append, List.length_singleton, len, bumped]
+          have accBounds : ZeroRankFamilyHandlesIn s.t acc'.val := by
+            intro entry member
+            rw [accEq, List.mem_append, List.mem_singleton] at member
+            rcases member with old | rfl
+            · exact bounds _ old
+            · exact ⟨valsBounds, fun c hc => hnst.ctors c (List.mem_filter.mp (collectEq ▸ hc)).1⟩
+          have accEntries : ∀ (pos : Nat) j' aux' entry, k_all.val[pos]? = some j' → g_auxs.val[pos]? = some aux' →
+              acc'.val[pos]? = some entry → OrdinaryEntry nst rows k_np j' aux' entry := by
+            intro pos j' aux' entry jAt auxAt entryAt
+            rw [accEq] at entryAt
+            by_cases old : pos < acc.val.length
+            · rw [List.getElem?_append_left old] at entryAt
+              exact entries _ _ _ _ jAt auxAt entryAt
+            · have inAcc := (List.getElem?_eq_some_iff.mp entryAt).1
+              rw [List.length_append, List.length_singleton] at inAcc
+              have pEq : pos = it.start.val := by omega
+              subst pos
+              have jEq := Option.some.inj ((Layered.Nbe.slice_index_usize_eq base).symm.trans jAt)
+              have auxEq := Option.some.inj ((Layered.Nbe.slice_index_usize_eq auxiliary).symm.trans auxAt)
+              subst j'
+              subst aux'
+              rw [List.getElem?_append_right (by omega), len, Nat.sub_self] at entryAt
+              cases Option.some.inj entryAt
+              exact newEntry
+          have smaller : it'.«end».val - it'.start.val < size := by
+            rw [endEq, bumped, ← sizeEq]
+            omega
+          have exit := ih _ smaller it' acc' family rfl stepCall accLen (by rw [endEq, bumped]; omega)
+            accBounds accEntries
+          simpa only [endEq] using exit
+      all_goals
+        obtain ⟨_, _, call⟩ := bind_eq_ok afterClone
+        cases Result.ok_injective call
+
 /-- `Nested.zero_rank_ordinary_family`: read-only assembly of `(k_np, tmpl_tys, block_ctors)` for
 an ordinary container group `g` (`k_nested = 0`). -/
 theorem zero_rank_ordinary_family_spec {nst : inductive.Nested} {s : parse.Input}
@@ -697,7 +992,12 @@ theorem zero_rank_ordinary_family_spec {nst : inductive.Nested} {s : parse.Input
         entry.2.1.val.length = cs.val.length ∧
         ∀ (cidx : Nat) cn ty, cs.val[cidx]? = some cn → entry.2.1.val[cidx]? = some ty →
           ∃ cd, rows cn = some cd ∧ cd.ty = ty := by
-  sorry
+  unfold inductive.Nested.zero_rank_ordinary_family at hcall
+  obtain ⟨len, bounds, entries⟩ := ordinaryFamilyLoop nst s rows k_np k_all g_auxs her heh hnst
+    _ _ _ hcall (by rfl) (by scalar_tac)
+    (by simp [ZeroRankFamilyHandlesIn, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
+    (by simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new])
+  exact ⟨by simpa [Slice.len] using len, bounds, entries⟩
 
 /-- Group-membership map built by `check_zero_rank_inner_loop0` (`inductive.rs:2522-2527`):
 auxiliary handle `aux` belongs to group `g < nst.groups.val.length` when it sits in the slice
