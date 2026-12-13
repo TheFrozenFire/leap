@@ -1,4 +1,5 @@
 import Layered.Stateful.EvalPollSimL014
+import Layered.Nbe.TableHas
 import Layered.Stateful.EvalPollSimRecBase
 import LeapRefinement.Host.Twin.Bodies.L020_1
 import LeapRefinement.Host.Twin.Bodies.L021_1
@@ -1115,5 +1116,296 @@ private theorem charge_probe_cancel_post
     obtain ⟨terminal, rfl, ready', reached, exactError⟩ :=
       charge_probe_true_poll_exact run ready cursor truePoll
     exact ⟨terminal, rfl, ready', reached, exactError⟩
+
+private abbrev ExcLoop00In :=
+  alloc.vec.into_iter.IntoIter (nbe.diagnostic.DiagnosticState × nbe.V × Option U32) ×
+  nbe.Engine × nbe.diagnostic.DiagnosticState × nbe.diagnostic.DiagnosticState ×
+  core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail ×
+  env.Environment × synthetic.Context ×
+  Slice scope_backend.PackedNode × Slice (Array U32 2#usize) × Slice env.DeclMeta ×
+  env.Environment × synthetic.Context ×
+  Slice scope_backend.PackedNode × Slice (Array U32 2#usize) × Slice env.DeclMeta ×
+  env.Environment × synthetic.Context
+
+/-- After diagnostic readback has failed with an interruption, restoring the captured
+binder states cannot start another quote. The outer exception loop restores its own
+saved state after all these binders are processed. -/
+private theorem exception_binders_interrupted_suffix
+    {q rest : Cursor pureSignature}
+    {it : alloc.vec.into_iter.IntoIter (nbe.diagnostic.DiagnosticState × nbe.V × Option U32)}
+    {en : nbe.Engine} {ds saved : nbe.diagnostic.DiagnosticState}
+    {e : env.Environment} {c : synthetic.Context}
+    {s : Slice scope_backend.PackedNode} {s1 : Slice (Array U32 2#usize)} {s2 : Slice env.DeclMeta}
+    {e1 : env.Environment} {c1 : synthetic.Context}
+    {s3 : Slice scope_backend.PackedNode} {s4 : Slice (Array U32 2#usize)} {s5 : Slice env.DeclMeta}
+    {e2 : env.Environment} {c2 : synthetic.Context}
+    {res : nbe.Engine × core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail}
+    (interrupted : InterruptedFailure en)
+    (run : (Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0
+      it en ds saved (.Err ()) e c s s1 s2 e1 c1 s3 s4 s5 e2 c2).eval
+      (Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0
+      it en ds saved (.Err ()) e c s s1 s2 e1 c1 s3 s4 s5 e2 c2).entry q = Result.ok (res, rest)) :
+    q = rest ∧ res.2 = .Err () ∧ res.1.failure = en.failure ∧ res.1.budget = en.budget := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0.eq_body] at run
+  let spec (_ : Unit) (p : ExcLoop00In) (start : Cursor pureSignature)
+      (out : nbe.Engine × core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail)
+      (finish : Cursor pureSignature) : Prop :=
+    p.2.2.2.2.1 = .Err () → InterruptedFailure p.2.1 →
+      start = finish ∧ out.2 = .Err () ∧ out.1.failure = p.2.1.failure ∧
+        out.1.budget = p.2.1.budget
+  apply (Body.mutual_spec (spec := spec) _ ?_ ()
+    (it, en, ds, saved, .Err (), e, c, s, s1, s2, e1, c1, s3, s4, s5, e2, c2) q res rest run)
+    rfl interrupted
+  intro _ p calls ih start out finish run
+  rcases p with ⟨it, en, ds, saved, result, e, c, s, s₁, s₂, ev₁, c₁, s₃, s₄, s₅, ev₂, c₂⟩
+  intro refused interrupted
+  change result = .Err () at refused
+  subst result
+  dsimp only at run ⊢
+  obtain ⟨⟨next, it'⟩, _, run⟩ := bind_lift_ok run
+  cases next with
+  | none =>
+    obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective finish
+    exact ⟨same.symm, rfl, rfl, rfl⟩
+  | some next =>
+    rcases next with ⟨state, dom, binder⟩
+    obtain ⟨en₁, restore, run⟩ := bind_lift_ok run
+    have unchanged : en₁.failure = en.failure ∧ en₁.budget = en.budget := by
+      unfold nbe.diagnostic.Engine.restore_diagnostic_state at restore
+      cases Result.ok_injective restore
+      exact ⟨rfl, rfl⟩
+    have interrupted₁ : InterruptedFailure en₁ := by
+      obtain ⟨d, witness, known⟩ := interrupted
+      exact ⟨d, witness, unchanged.1.trans known⟩
+    obtain ⟨⟨en₂, res₁⟩, mid, step, run⟩ := MBody.evalWith_bind_ok run
+    obtain ⟨finish₁, same⟩ := MBody.evalWith_lift_ok step
+    subst mid
+    obtain ⟨⟨_, en₃⟩, fail, finish₁⟩ := bind_eq_ok finish₁
+    rw [interrupted_binder_failure interrupted₁ dom] at fail
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fail)
+    have result : res₁ = .Err () ∧ en₂ = en₁ := by
+      cases binder with
+      | none =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish₁)
+        exact ⟨rfl, rfl⟩
+      | some binder =>
+        obtain ⟨⟨_, _⟩, annotate, finish₁⟩ := bind_eq_ok finish₁
+        rw [interrupted_source_binder interrupted₁ binder] at annotate
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective annotate)
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish₁)
+        exact ⟨rfl, rfl⟩
+    obtain ⟨resultEq, engineEq⟩ := result
+    subst res₁
+    subst en₂
+    obtain ⟨noRead, failure, sameFailure₁, sameBudget₁⟩ :=
+      ih () (it', en₁, ds, saved, .Err (), e, c, s, s₁, s₂, ev₁, c₁, s₃, s₄, s₅, ev₂, c₂)
+        start out finish (MBody.evalWith_call_ok run) rfl interrupted₁
+    exact ⟨noRead, failure, sameFailure₁.trans unchanged.1, sameBudget₁.trans unchanged.2⟩
+
+
+private theorem take_failure_control
+    {en en' : nbe.Engine} {failure : nbe.Failure}
+    (run : nbe.Engine.take_failure en = .ok (failure, en')) :
+    en'.aborted = en.aborted ∧ en'.probe = en.probe ∧
+      en'.budget = en.budget ∧ en.failure = some failure := by
+  unfold nbe.Engine.take_failure at run
+  dsimp only [core.option.Option.take] at run
+  simp only [Aeneas.Std.uncurry_apply_pair] at run
+  cases h : en.failure with
+  | none => rw [h] at run; simp [core.option.Option.expect, ofOption] at run
+  | some _ =>
+    rw [h] at run
+    dsimp only [core.option.Option.expect, ofOption] at run
+    rw [bind_ok] at run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Diagnostic readback restores the outer probe and abort flag on every returning run. -/
+private theorem exception_restore_control
+    {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {failure : nbe.Failure} {ev : env.Environment} {ctx : synthetic.Context}
+    {err : error_ast.Error error.Diagnostic}
+    (run : (Twin.Body.Kernel.nbe.diagnostic.exception_loop0 en failure ev ctx).eval
+      (Twin.Body.Kernel.nbe.diagnostic.exception_loop0 en failure ev ctx).entry q =
+        Result.ok ((err, en'), rest)) :
+    en'.aborted = en.aborted ∧ en'.probe = en.probe := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.exception_loop0.eq_body] at run
+  let spec (_ : Unit) (p : nbe.Engine × nbe.Failure × env.Environment × synthetic.Context)
+      (_ : Cursor pureSignature) (out : error_ast.Error error.Diagnostic × nbe.Engine)
+      (_ : Cursor pureSignature) : Prop :=
+    out.2.aborted = p.1.aborted ∧ out.2.probe = p.1.probe
+  apply Body.mutual_spec (spec := spec) _ ?_ () (en, failure, ev, ctx) q (err, en') rest run
+  intro _ ⟨en, failure, ev, ctx⟩ calls ih start out finish run
+  dsimp only at run ⊢
+  obtain ⟨res, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  let nextEngine := res.elim Prod.snd Prod.fst
+  have stepPost : nextEngine.aborted = en.aborted ∧ nextEngine.probe = en.probe := by
+    cases failure with
+    | Error _ =>
+      have eq := Result.ok_injective (MBody.evalWith_lift_ok step).1
+      subst res
+      exact ⟨rfl, rfl⟩
+    | Diagnostic pending =>
+      obtain ⟨saved, save, step⟩ := bind_lift_ok step
+      obtain ⟨en₁, _, step⟩ := bind_lift_ok step
+      obtain ⟨⟨r, en₂⟩, mid₂, _, step⟩ := bind_body_ok step
+      obtain ⟨_, _, step⟩ := bind_lift_ok step
+      obtain ⟨⟨en₃, r₁⟩, _, _, step⟩ := bind_body_ok step
+      obtain ⟨en₄, restore, finish⟩ := bind_eq_ok (MBody.evalWith_lift_ok step).1
+      have restored : en₄.aborted = en.aborted ∧ en₄.probe = en.probe := by
+        unfold nbe.diagnostic.Engine.diagnostic_state at save
+        cases Result.ok_injective save
+        unfold nbe.diagnostic.Engine.restore_diagnostic_state at restore
+        cases Result.ok_injective restore
+        exact ⟨rfl, rfl⟩
+      cases r₁ with
+      | Ok _ =>
+        have eq := Result.ok_injective finish
+        subst res
+        exact restored
+      | Err _ =>
+        obtain ⟨⟨_, _⟩, take, finish⟩ := bind_eq_ok finish
+        have eq := Result.ok_injective finish
+        subst res
+        have take := take_failure_control take
+        exact ⟨take.1.trans restored.1, take.2.1.trans restored.2⟩
+  rcases res with ⟨_, _⟩ | ⟨en₁, failure₁, ev₁, ctx₁⟩
+  · have eq := Result.ok_injective (MBody.evalWith_lift_ok run).1
+    subst out
+    exact stepPost
+  · have tail := ih () (en₁, failure₁, ev₁, ctx₁) mid out finish (MBody.evalWith_call_ok run)
+    exact ⟨tail.1.trans stepPost.1, tail.2.trans stepPost.2⟩
+
+
+/-- A pending diagnostic only resumes evaluation from captured non-aborted states. -/
+private def DiagnosticSnapshotsReady : Option nbe.Failure → Prop
+  | some (.Diagnostic p) =>
+    p.state.aborted = false ∧ ∀ x ∈ p.binders.val, x.1.aborted = false
+  | _ => True
+
+private theorem diagnostic_capture_ready {en en' : nbe.Engine} {kind : nbe.diagnostic.DiagnosticKind}
+    (ready : en.aborted = false)
+    (run : nbe.diagnostic.Engine.diagnostic en kind = .ok ((), en')) :
+    DiagnosticSnapshotsReady en'.failure := by
+  simp only [nbe.diagnostic.Engine.diagnostic, nbe.diagnostic.Engine.diagnostic_state,
+    nbe.Engine.fail, core.convert.IntoFrom.into, bind_ok] at run
+  cases Result.ok_injective run
+  exact ⟨ready, fun _ h => nomatch h⟩
+
+private theorem binder_failure_capture_ready {en en' : nbe.Engine} {dom : nbe.V}
+    (ready : en.aborted = false) (known : DiagnosticSnapshotsReady en.failure)
+    (run : nbe.diagnostic.Engine.binder_failure en dom = .ok ((), en')) :
+    DiagnosticSnapshotsReady en'.failure := by
+  unfold nbe.diagnostic.Engine.binder_failure nbe.diagnostic.Engine.diagnostic_state at run
+  cases h : en.failure with
+  | none =>
+    rw [h] at run
+    simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+    cases Result.ok_injective run
+    trivial
+  | some failure =>
+    cases failure with
+    | Error err =>
+      rw [h] at run
+      simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair, Option.getD_some] at run
+      cases Result.ok_injective run
+      trivial
+    | Diagnostic pending =>
+      rw [h] at run known
+      simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+      obtain ⟨_, pushed, finish⟩ := bind_eq_ok run
+      cases Result.ok_injective finish
+      refine ⟨known.1, ?_⟩
+      intro entry mem
+      rw [Layered.Nbe.vec_push pushed] at mem
+      exact (List.mem_append.mp mem).elim (known.2 entry) (fun singleton => by
+        cases List.mem_singleton.mp singleton
+        exact ready)
+
+
+private theorem diagnostic_next_snapshot_ready
+    {it it' : alloc.vec.into_iter.IntoIter (nbe.diagnostic.DiagnosticState × nbe.V × Option U32)}
+    {state : nbe.diagnostic.DiagnosticState} {dom : nbe.V} {binder : Option U32}
+    (known : ∀ x ∈ it.val, x.1.aborted = false)
+    (step : alloc.vec.into_iter.IteratorIntoIter.next it = .ok (some (state, dom, binder), it')) :
+    state.aborted = false ∧ ∀ x ∈ it'.val, x.1.aborted = false := by
+  unfold alloc.vec.into_iter.IteratorIntoIter.next at step
+  split at step
+  · have impossible := (Prod.mk.inj (Result.ok_injective step)).1
+    cases impossible
+  · rename_i head tail shape
+    obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective step)
+    obtain rfl := Option.some.inj same
+    have knownHead := known (state, dom, binder)
+    rw [shape] at known knownHead
+    exact ⟨knownHead List.mem_cons_self, fun x present => known x (List.mem_cons_of_mem _ (by simpa only [alloc.vec.Vec.from_val] using present))⟩
+
+
+private theorem source_binder_preserves_snapshots {en en' : nbe.Engine} {binder : U32}
+    (known : DiagnosticSnapshotsReady en.failure)
+    (run : nbe.diagnostic.Engine.source_binder en binder = .ok ((), en')) :
+    DiagnosticSnapshotsReady en'.failure := by
+  unfold nbe.diagnostic.Engine.source_binder at run
+  cases h : en.failure with
+  | none =>
+    rw [h] at run
+    simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+    cases Result.ok_injective run
+    trivial
+  | some failure =>
+    cases failure with
+    | Error err =>
+      rw [h] at run
+      simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair, Option.getD_some] at run
+      cases Result.ok_injective run
+      trivial
+    | Diagnostic pending =>
+      rw [h] at run known
+      simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+      split at run
+      · obtain ⟨_, _, run⟩ := bind_eq_ok run
+        obtain ⟨⟨⟨state, dom, origin⟩, back⟩, read, finish⟩ := bind_eq_ok run
+        cases Result.ok_injective finish
+        refine ⟨known.1, ?_⟩
+        intro entry mem
+        rcases Layered.Nbe.vec_index_mut_mem read _ _ mem with rfl | old
+        · exact known.2 (state, dom, origin) (List.mem_of_getElem? (Layered.Nbe.vec_index_mut_val read).1)
+        · exact known.2 entry old
+      · cases Result.ok_injective run
+        exact known
+
+private theorem replace_invalid_proj_preserves_snapshots
+    {en en' : nbe.Engine} {e : U32} {env₁ : nbe.EnvId}
+    (ready : en.aborted = false) (known : DiagnosticSnapshotsReady en.failure)
+    (run : nbe.diagnostic.Engine.replace_invalid_proj en env₁ e = .ok en') :
+    DiagnosticSnapshotsReady en'.failure := by
+  unfold nbe.diagnostic.Engine.replace_invalid_proj nbe.diagnostic.Engine.diagnostic_state at run
+  cases h : en.failure with
+  | none =>
+    rw [h] at run
+    simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+    cases Result.ok_injective run
+    trivial
+  | some failure =>
+    cases failure with
+    | Error err =>
+      rw [h] at run
+      simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair, Option.getD_some] at run
+      cases Result.ok_injective run
+      trivial
+    | Diagnostic pending =>
+      rw [h] at run known
+      simp only [core.option.Option.as_mut, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
+      cases hk : pending.kind <;> rw [hk] at run
+      all_goals try
+        cases Result.ok_injective run
+        exact known
+      obtain ⟨_, cleared, finish⟩ := bind_eq_ok run
+      cases Result.ok_injective finish
+      unfold alloc.vec.Vec.clear at cleared
+      cases Result.ok_injective cleared
+      exact ⟨ready, fun _ mem => nomatch mem⟩
+
 
 end Layered.Stateful.EvalPollSim
