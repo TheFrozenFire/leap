@@ -1014,12 +1014,6 @@ theorem QuotientReplay.quotientSourceRest
 
 open QuotientReplay
 
-private theorem quotientBindPost {α β : Type} {x : Result α} {f : α → Result β} {a : α} {b : β}
-    {P : Prop} (head : x = .ok a ∧ P) (tail : P → f a = .ok b) :
-    Aeneas.Std.bind x f = .ok b := by
-  rw [head.1, bind_ok]
-  exact tail head.2
-
 /-- Replay the application loop of `Terms::apps` under `TermsFlatWF`. -/
 theorem QuotientReplay.quotientAppsLoopFlatSrc {t : term.Terms} {f : U32}
     {iter : core.slice.iter.Iter U32} {out : U32 × term.Terms}
@@ -2675,8 +2669,8 @@ private theorem quotientDeclareReplay {s s' : parse.Input} {k : Model.K} {g : Re
     legal₉, ?_⟩
   obtain ⟨gate₄, cursor, gate₄Run, run⟩ := body_bind_ok run
   have legal₁₁ := quotientSourceRest legal₁₀ gate₄Run
-  refine quotientBindPost (a := gate₄)
-    (P := ∀ x, gate₄ = .inl x → x = { { { input₂ with env := ev₃ } with env := ev₅ } with t := t₆ }) ?_ ?_
+  refine Layered.Check.bind_ok_step (a := gate₄)
+    (P := fun step => ∀ x, step = .inl x → x = { { { input₂ with env := ev₃ } with env := ev₅ } with t := t₆ }) ?_ ?_
   · by_cases member : notType = true
     · simp only [member, ↓reduceIte]
       replace gate₄Run := (body_dite_pos member).symm.trans gate₄Run
