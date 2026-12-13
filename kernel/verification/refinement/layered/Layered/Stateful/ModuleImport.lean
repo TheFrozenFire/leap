@@ -1,5 +1,4 @@
 import Layered.Stateful.ModuleReplayTransfer
-import Layered.Stateful.EvalPollSimRun
 import LeapRefinement.Transfer.Twin.InductiveDeclare
 import LeapRefinement.Transfer.Twin.ParseViewsLoops
 import Layered.Check.ModuleReplayNames
