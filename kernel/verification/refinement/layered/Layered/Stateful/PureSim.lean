@@ -420,7 +420,7 @@ theorem checkpoint_simP {iid : InputId} {used rest : Cursor pureSignature} {σ �
         Result.ok (r, s') := BodyRun.bodyAt (rest := rest) hc₂
     cases r with
     | Err err =>
-      obtain ⟨hrep', hext₂⟩ := rep_checkpoint_after_flush_errP hrep₁ hjobs hlegal hat
+      obtain ⟨hrep', hext₂⟩ := rep_checkpoint_after_flush_errP hrep₁ hat
       refine ⟨⟨k.flushed, g, hext₁.trans hext₂, ?_, ?_⟩, ?_⟩
       · intro cp h; simp at h
       · intro err' _
@@ -1954,7 +1954,7 @@ theorem simple_rollback_step {draws draws' : Draws} {pre post : SimpleState} {ev
     have hr : ret = .Err err := (Prod.mk.inj (Result.ok_injective hf)).1.symm
     subst ret
     have ho := rep_rollback_wrong_ownerP hm ((owns_checkpoint_iff hm hown).2 err rfl)
-      (SimpleReplies.allLegal replies) (bodyAt_of hbody)
+      (bodyAt_of hbody)
     subst out
     exact rollback_refused_step (Option.some.inj hleave) hsim hms hdraw
       (SimpleReplies.draws_sub replies) hin
