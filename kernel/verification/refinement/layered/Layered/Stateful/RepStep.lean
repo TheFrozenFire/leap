@@ -1010,22 +1010,6 @@ theorem input_new_root_eq {threads : NonZeroUsize} {s : parse.Input}
 
 /-! ### Name interning preserves the session representation -/
 
-theorem str_name_intern_local {ev ev' : env.Environment} {pre n : U32} {part : Str}
-    (hc : ev.compact_name_intern = none)
-    (h : env.Environment.str_name ev pre part = Result.ok (n, ev')) :
-    ∃ buf buf', env.Environment.intern_name_in ev (.Str pre part) buf true = Result.ok (n, ev', buf') := by
-  unfold env.Environment.str_name env.Environment.str_name_in at h
-  obtain ⟨buf, -, h⟩ := bind_eq_ok h
-  cases ev with
-  | mk f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 =>
-    dsimp only at hc
-    subst hc
-    simp only [core.option.Option.as_mut, core.convert.IntoFrom.into,
-      alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from, bind_ok] at h
-    obtain ⟨⟨n1, e1, b1⟩, hint, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨buf, b1, hint⟩
-
 /-- A name-table extension preserving declarations and visibility carries the session representation. -/
 theorem rep_after_name_builder {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hshape : s' = { s with env := s'.env })
@@ -1420,7 +1404,7 @@ theorem env_str_name_rep_frame {s : parse.Input} {ev : env.Environment} {k : Mod
     rfl
   obtain ⟨after, grow, _, meaning, physical⟩ := rep_phys_strName phys utf parent call
   obtain ⟨_, _, _, _, _, _, _, fields, cache, _⟩ := str_name_frame phys.compactNone run
-  obtain ⟨_, _, intern⟩ := str_name_intern_local phys.compactNone run
+  obtain ⟨_, _, intern⟩ := str_name_intern phys.compactNone run
   have decls : ev.decls = s.env.decls := by rw [fields]
   have written : ev.written = s.env.written := by rw [fields]
   have cache' : ev.checking_cache = s.env.checking_cache ∨ ev.checking_cache = none := by
@@ -1432,7 +1416,7 @@ theorem env_str_name_rep_frame {s : parse.Input} {ev : env.Environment} {k : Mod
   have framed := rep_after_name_builder (k := k) (g := g) (ctr := ctr) rfl after grow decls cache' written
     (fun h => str_name_journaled h phys.keys.tables.1 phys.keys.tables.2.1 run)
     physical (Layered.Check.intern_name_grow intern) afterKeys.2.2.2.2.2
-    (fun rows ctx hE => (input_str_name_sound phys.keys.tables hE call).2.2.2.2.2.2.2.1)
+    (fun rows ctx hE => (input_str_name_sound phys.keys.tables phys.compactNone hE call).2.2.2.2.2.2.2.1)
   exact ⟨grow, framed.2 rep, meaning⟩
 
 end Layered.Stateful

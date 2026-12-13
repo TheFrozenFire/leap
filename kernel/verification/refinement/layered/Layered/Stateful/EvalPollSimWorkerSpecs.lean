@@ -9,9 +9,10 @@ import LeapRefinement.Transfer.Twin.NbeViewImpl
 /-!
 # Step 4 Worker Pre-Verdict Physical Run Theorems (`EvalPollSimWorkerSpecs`)
 
-Open public theorem heads and proved run-bound helpers for the seven pre-verdict `nbe.Engine`
-calls made by `WorkerTypedP` (`nbe.rs:6650-6858`) and `nbe.diagnostic.exception_loop0`
-(`Funs.lean:49034, 49121`), called directly by M4 worker proofs:
+Open public theorem heads and proved run-bound helper for the eight pre-verdict `nbe.Engine`
+calls made by `WorkerTypedP` (`nbe.rs:6650-6858`), `nbe.diagnostic.exception_loop0`
+(`Funs.lean:49034, 49121`), and `Checker.reduce` → `weak_head` (`query_loop_simP`), called
+directly by M4 worker and query proofs:
 
 1. `nbe.Engine.eval` (`engine_eval_worker_phys_runP` — expression bound recovered from the run)
 2. `nbe.Engine.infer` (`engine_infer_worker_phys_runP` — expression bound premise)
@@ -22,8 +23,9 @@ calls made by `WorkerTypedP` (`nbe.rs:6650-6858`) and `nbe.diagnostic.exception_
 6. `nbe.Engine.check_value` (`engine_check_value_worker_phys_runP`)
 7. `nbe.Engine.ty_value` (`engine_ty_value_worker_phys_runP` — split `.Value` identity vs `.Term`
    delegating directly to `engine_eval_worker_phys_runP`)
+8. `nbe.Engine.whnf` (`engine_whnf_worker_phys_runP` — weak-head reduction for `Checker.reduce`)
 
-Design invariants agreed with review:
+Design invariants:
 - **Interner-free worker names (`WorkerEngineNamesOK`)**: mirrors `EngineNamesOK` (`EngineFrame.lean:51-61`)
   except `keys : FlushNameKeysOK en.env` (`Flush.lean:23-34`) in place of `NameKeysOK en.env`,
   because checking snapshots leave `name_intern` empty. Signed `EnginePhysRunPost` is preserved
@@ -33,10 +35,10 @@ Design invariants agreed with review:
   Value/environment handle bounds come from `Inv` + `ReadsVal`/`EnvRep` on the same `WorkerTypedP` subrun.
 - **No `ErrorImportP` / `ErrorPhysOK` / `TermStringsUtf8` coupling**: `quote` preserves `scope.strs`,
   and the caller composes `ErrorImportP.error_attach_phys_frameP` across `nbe.diagnostic.verdict`.
-- **Unconditional on `.Ok`/`.Err` with no `AllFalsePolls`**: every spec holds on any returning run
+- **Unconditional on `.Ok`/`.Err` with no `AllFalsePolls`**: each theorem holds on any returning run
   over a legal cursor `used` (covering both normal and cancelled exits).
 - **Direct theorem heads (no `…Spec` hypothesis passing)**: callers apply these
-  seven theorems directly so the proof audit tracks the open supplier dependency.
+  eight theorems directly so the proof audit tracks the open supplier dependency.
 -/
 
 set_option autoImplicit false
@@ -80,7 +82,7 @@ theorem EngineNamesOK.toWorker {rows : U32 → Option env.Decl} {en : nbe.Engine
   params       := h.params
   failureNames := h.failureNames
 
-/-- Shared both-exit postcondition for the seven pre-verdict worker physical run frames:
+/-- Shared both-exit postcondition for the eight pre-verdict worker physical run frames:
 keeps signed `EnginePhysRunPost` unchanged and adds the interner-free `WorkerEngineNamesOK`
 implication, `EvalTransferWF en'`, and `NamesKey.of en' = NamesKey.of en`. -/
 def WorkerEnginePhysRunPost (rows : U32 → Option env.Decl) (en en' : nbe.Engine) : Prop :=
@@ -115,7 +117,7 @@ theorem engine_eval_bound_of_run {own : Option InputId} {q rest : Cursor pureSig
     (hv.1 ▸ hp.terms.store.terms.store.packed) hleg hpn
   exact hp.terms.store.terms.store.packed.some_lt (view_packed_cell hsrc hv hp.terms)
 
-/-! ### 3. The seven pre-verdict worker physical run theorems -/
+/-! ### 3. The eight pre-verdict worker physical run theorems -/
 
 /-- Worker pre-verdict physical run frame for `nbe.Engine.eval en env1 e` (`stateful-layer-plan.md` §4 row 4–5).
 Drops the `e.val < termLen en.t.scope` premise (supplied unconditionally from any returning run
@@ -238,5 +240,18 @@ theorem engine_ty_value_worker_phys_runP {own : Option InputId} {used : Cursor p
     obtain ⟨hpost, ht⟩ := engine_eval_worker_phys_runP (rows := rows) hwf hp hleg
       (by rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.eq_body]; exact hcall)
     exact ⟨hpost, ht, fun _ hv => by cases hv⟩
+
+/-- Worker pre-verdict physical run frame for `nbe.Engine.whnf en v` (`stateful-layer-plan.md` §4 row 4–5,
+called by `Checker.reduce` → `weak_head` in `query_loop_simP`).
+Leaves `en.t` unchanged; makes no blanket `nbe.V` slot claim. -/
+theorem engine_whnf_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
+    {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {v : nbe.V}
+    {res : core.result.Result nbe.V nbe.Fail}
+    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (hleg : AllReplies (LegalReply pureClosures own) used)
+    (hrun : (Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf en v).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf en v).entry used = .ok ((res, en'), [])) :
+    WorkerEnginePhysRunPost rows en en' ∧ en'.t = en.t := by
+  sorry
 
 end Layered.Stateful.EvalPollSim

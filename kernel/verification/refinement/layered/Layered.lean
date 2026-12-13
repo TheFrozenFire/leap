@@ -2,6 +2,7 @@ import Layered.Builtins.Validate
 import Layered.Host.PureM6
 import Layered.Host.FineProgramM6
 import Layered.Check.AddTyped
+import Layered.Check.AddTypedRecords
 import Layered.Check.AddTypedFlat
 import Layered.Check.ArenaShrink
 import Layered.Check.BuiltinsValidateFrame
@@ -286,6 +287,8 @@ import Layered.Stateful.ModuleCommit
 import Layered.Stateful.WorkerSoundP
 import Layered.Stateful.WorkerVerdictPhysP
 import Layered.Stateful.WorkerPhysWiringP
+import Layered.Stateful.QueryQuoteSoundP
+import Layered.Stateful.QueryLoopP
 import Layered.Stateful.ModuleOpenImport
 import Layered.Stateful.EvalPollSimEntry
 import Layered.Stateful.EvalPollSimChecker

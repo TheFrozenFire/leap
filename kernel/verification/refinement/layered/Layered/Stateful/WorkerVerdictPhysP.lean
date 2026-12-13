@@ -313,7 +313,7 @@ private theorem storage_node_strs_eq {s : scope_backend.Storage} {node : expr_as
       cases Result.ok_injective call
       rfl
 
-private theorem terms_node_strs_eq {t t' : term.Terms} {node : expr_ast.Node} {e : U32}
+theorem terms_node_strs_eq {t t' : term.Terms} {node : expr_ast.Node} {e : U32}
     (hne : ∀ str, node ≠ .Str str)
     (call : t.node node = .ok (e, t')) : t'.scope.strs = t.scope.strs := by
   unfold term.Terms.node scope_backend.Storage.construct at call
@@ -608,7 +608,7 @@ private theorem internBinary_strs {s : scope_backend.Storage} {kind : scope_back
       have h := binaryLoop_strs s kind binder tw a b len _ _ _ isBin _ res hloop
       cases res <;> (cases Result.ok_injective call; exact h)
 
-private theorem storageIntern_strs {s : scope_backend.Storage} {shape : scope_store.Shape}
+theorem storageIntern_strs {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32 × scope_backend.Storage}
     (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = .ok out) :
     out.2.strs = s.strs := by
@@ -692,7 +692,7 @@ private theorem subst_strs (v : U32) :
     try cases Result.ok_injective call
     first | rfl | (simp_all)
 
-private theorem terms_subst_many_strs_u_eq {t t' : term.Terms} {e r : U32} {vs : Slice U32}
+theorem terms_subst_many_strs_u_eq {t t' : term.Terms} {e r : U32} {vs : Slice U32}
     (call : t.subst_many e vs = .ok (r, t')) :
     t'.scope.strs = t.scope.strs ∧ t'.u = t.u := by
   unfold term.Terms.subst_many term.scope_adapter.many at call
@@ -790,7 +790,7 @@ private theorem failureNames_of_str {names : verified_arena.Arena (alloc.sync.Ar
   cases Result.ok_injective h
   exact trivial
 
-private theorem fail_str_workerPost {rows : U32 → Option env.Decl}
+theorem fail_str_workerPost {rows : U32 → Option env.Decl}
     {en out : nbe.Engine} {msg : Str} {f : nbe.Fail}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (h : nbe.Engine.fail
@@ -1057,157 +1057,21 @@ private theorem exportLevel_workerPost_src (rows : U32 → Option env.Decl) :
       (terms_level_mapKeep arcGetMutLaw hl) (by rw [hsc])
       (fun hW => htn _ hW.tNames trivial)), hb, hsc.trans (hsc2.trans hsc1)⟩
 
-/-- `term.Terms.level` only interns one level, so the level arena stays well formed. -/
-private theorem termsLevelArenaWF {t t' : term.Terms} {n : level_ast.Univ} {i : U32}
-    (hw : ArenaWF t.u.levels) (hf : Layered.Nbe.LevelMapFlatOK t.u)
-    (hl : term.Terms.level t n = .ok (i, t')) : ArenaWF t'.u.levels := by
-  unfold term.Terms.level at hl
-  obtain ⟨⟨index, u⟩, hu, hl⟩ := bind_eq_ok hl
-  cases Result.ok_injective hl
-  exact (Leap.Host.Transfer.term.Universes.level_wf hw hf hu).1
-
-private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pureSignature}
-    {en : nbe.Engine} {l : U32} {out : U32 × nbe.Engine}
-    (source : ArenaWF en.s.u.levels) (target : ArenaWF en.t.u.levels)
-    (flat : Layered.Nbe.LevelMapFlatOK en.t.u)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.Engine.export_level en l).eval
-      (Twin.Body.Kernel.nbe.Engine.export_level en l).entry q = .ok (out, rest)) :
-    nbe.Engine.export_level en l = .ok out := by
-  rw [Twin.Body.Kernel.nbe.Engine.export_level.eq_body] at run
-  refine (Body.mutual_spec
-    (spec := fun (_ : Unit) (p : nbe.Engine × U32) qc (out : U32 × nbe.Engine) tail =>
-      (∃ pre : Cursor pureSignature, qc = pre ++ tail) ∧
-      (ArenaWF p.1.s.u.levels → ArenaWF p.1.t.u.levels → Layered.Nbe.LevelMapFlatOK p.1.t.u →
-        AllReplies (LegalReply pureClosures own) qc →
-        nbe.Engine.export_level p.1 p.2 = .ok out))
-    _ ?_ () (en, l) q out rest run).2 source target flat legal
-  intro _ ⟨engine, level⟩ calls ih q out rest run
-  refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
-  intro source target flat legal
-  dsimp only at run ⊢
-  rw [nbe.Engine.export_level.eq_def]
-  obtain ⟨index, hi, run⟩ := bind_lift_ok run
-  rw [hi, bind_ok]
-  obtain ⟨u, afterIdx, hu, run⟩ := bind_body_ok run
-  have hidx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      level_ast.Univ.Insts.Leap_kernelStoragePageRecord engine.s.u.levels index = .ok u :=
-    Leap.Host.Accessors.arena_index_transfer .Univ source.base legal hu
-  rw [hidx, bind_ok]
-  obtain ⟨_, cutIdx⟩ := body_prefix _ _ hu
-  have legalIdx := allReplies_suffix (cutIdx ▸ legal)
-  cases u with
-  | Zero | Param _ =>
-    obtain ⟨⟨i, t⟩, _, write, run⟩ := bind_body_ok run
-    have writeEq := Leap.Host.Transfer.term.Terms.level_src target flat legalIdx write
-    rw [writeEq, bind_ok]
-    exact (MBody.evalWith_lift_ok run).1
-  | Succ a =>
-    dsimp only
-    obtain ⟨⟨i, mid⟩, after, step, run⟩ := MBody.evalWith_bind_ok run
-    have hrec := ih () (engine, a) afterIdx (i, mid) after (MBody.evalWith_call_ok step)
-    have stepEq := hrec.2 source target flat legalIdx
-    dsimp only at stepEq
-    rw [stepEq, bind_ok]
-    obtain ⟨_, cut⟩ := hrec.1
-    have nextLegal := allReplies_suffix (cut ▸ legalIdx)
-    have ⟨wf, base⟩ : ArenaWF mid.t.u.levels ∧ Layered.Nbe.LevelMapFlatOK mid.t.u := by
-      have go : ∀ (e0 : nbe.Engine) (x : U32) (res : U32 × nbe.Engine),
-          nbe.Engine.export_level e0 x = .ok res →
-          ArenaWF e0.t.u.levels → Layered.Nbe.LevelMapFlatOK e0.t.u →
-          ArenaWF res.2.t.u.levels ∧ Layered.Nbe.LevelMapFlatOK res.2.t.u := by
-        partial_induct nbe.Engine.export_level
-        intro _ ih' e0 x res h wf0 f0
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨u0, _, h⟩ := bind_eq_ok h
-        cases u0 with
-        | Zero | Param _ =>
-          obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          have mk := terms_level_mapKeep arcGetMutLaw hl
-          exact ⟨(termsLevelArenaWF wf0 f0 hl), fun fm hfm => f0 fm (mk.symm.trans hfm)⟩
-        | Succ a0 =>
-          obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
-          obtain ⟨wf1, f1⟩ := ih' e0 a0 _ h1 wf0 f0
-          obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          have mk := terms_level_mapKeep arcGetMutLaw hl
-          exact ⟨termsLevelArenaWF wf1 f1 hl, fun fm hfm => f1 fm (mk.symm.trans hfm)⟩
-        | Max a0 b0 | IMax a0 b0 =>
-          obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
-          obtain ⟨wf1, f1⟩ := ih' e0 a0 _ h1 wf0 f0
-          obtain ⟨⟨_, e2⟩, h2, h⟩ := bind_eq_ok h
-          obtain ⟨wf2, f2⟩ := ih' e1 b0 _ h2 wf1 f1
-          obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          have mk := terms_level_mapKeep arcGetMutLaw hl
-          exact ⟨termsLevelArenaWF wf2 f2 hl, fun fm hfm => f2 fm (mk.symm.trans hfm)⟩
-      exact go engine a (i, mid) stepEq target flat
-    obtain ⟨⟨j, t⟩, _, write, run⟩ := bind_body_ok run
-    have writeEq := Leap.Host.Transfer.term.Terms.level_src wf base nextLegal write
-    change Std.bind (mid.t.level (level_ast.Univ.Succ i)) _ = Result.ok out
-    rw [writeEq, bind_ok]
-    exact (MBody.evalWith_lift_ok run).1
-  | Max a b | IMax a b =>
-    dsimp only
-    obtain ⟨⟨i, mid⟩, after, step, run⟩ := MBody.evalWith_bind_ok run
-    have hrec := ih () (engine, a) afterIdx (i, mid) after (MBody.evalWith_call_ok step)
-    have stepEq := hrec.2 source target flat legalIdx
-    dsimp only at stepEq
-    rw [stepEq, bind_ok]
-    obtain ⟨_, cut⟩ := hrec.1
-    have nextLegal := allReplies_suffix (cut ▸ legalIdx)
-    have go : ∀ (e0 : nbe.Engine) (x : U32) (res : U32 × nbe.Engine),
-        nbe.Engine.export_level e0 x = .ok res →
-        ArenaWF e0.s.u.levels → ArenaWF e0.t.u.levels → Layered.Nbe.LevelMapFlatOK e0.t.u →
-        ArenaWF res.2.s.u.levels ∧ ArenaWF res.2.t.u.levels ∧ Layered.Nbe.LevelMapFlatOK res.2.t.u := by
-      partial_induct nbe.Engine.export_level
-      intro _ ih' e0 x res h s0 wf0 f0
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨u0, _, h⟩ := bind_eq_ok h
-      cases u0 with
-      | Zero | Param _ =>
-        obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        have mk := terms_level_mapKeep arcGetMutLaw hl
-        exact ⟨s0, termsLevelArenaWF wf0 f0 hl, fun fm hfm => f0 fm (mk.symm.trans hfm)⟩
-      | Succ a0 =>
-        obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
-        obtain ⟨s1, wf1, f1⟩ := ih' e0 a0 _ h1 s0 wf0 f0
-        obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        have mk := terms_level_mapKeep arcGetMutLaw hl
-        exact ⟨s1, termsLevelArenaWF wf1 f1 hl, fun fm hfm => f1 fm (mk.symm.trans hfm)⟩
-      | Max a0 b0 | IMax a0 b0 =>
-        obtain ⟨⟨_, e1⟩, h1, h⟩ := bind_eq_ok h
-        obtain ⟨s1, wf1, f1⟩ := ih' e0 a0 _ h1 s0 wf0 f0
-        obtain ⟨⟨_, e2⟩, h2, h⟩ := bind_eq_ok h
-        obtain ⟨s2, wf2, f2⟩ := ih' e1 b0 _ h2 s1 wf1 f1
-        obtain ⟨⟨_, t⟩, hl, h⟩ := bind_eq_ok h
-        cases Result.ok_injective h
-        have mk := terms_level_mapKeep arcGetMutLaw hl
-        exact ⟨s2, termsLevelArenaWF wf2 f2 hl, fun fm hfm => f2 fm (mk.symm.trans hfm)⟩
-    obtain ⟨s1, wf1, f1⟩ := go engine a (i, mid) stepEq source target flat
-    obtain ⟨⟨j, mid2⟩, after2, step2, run⟩ := MBody.evalWith_bind_ok run
-    have hrec2 := ih () (mid, b) after (j, mid2) after2 (MBody.evalWith_call_ok step2)
-    have step2Eq := hrec2.2 s1 wf1 f1 nextLegal
-    dsimp only at step2Eq
-    change Std.bind (mid.export_level b) _ = Result.ok out
-    rw [step2Eq, bind_ok]
-    obtain ⟨_, cut2⟩ := hrec2.1
-    have afterLegal := allReplies_suffix (cut2 ▸ nextLegal)
-    obtain ⟨_, wf2, f2⟩ := go mid b (j, mid2) step2Eq s1 wf1 f1
-    obtain ⟨⟨k, t⟩, _, write, run⟩ := bind_body_ok run
-    have writeEq := Leap.Host.Transfer.term.Terms.level_src wf2 f2 afterLegal write
-    dsimp only at writeEq
-    change Std.bind (mid2.t.level _) _ = Result.ok out
-    rw [writeEq, bind_ok]
-    exact (MBody.evalWith_lift_ok run).1
-
 private abbrev LevelIter := core.slice.iter.IterMut U32
 
 private def LevelIterTailIn (N start : Nat) (iter : LevelIter) : Prop :=
   ∀ j (hj : j < iter.slice.val.length), start ≤ j → (iter.slice.val[j]'hj).val < N
+
+theorem workerExportLevel_physP {own : Option InputId} {rows : U32 → Option env.Decl}
+    {q rest : Cursor pureSignature} {en en' : nbe.Engine} {l out : U32}
+    (wf : EvalTransferWF en) (phys : EngineTermsPhysOK en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.export_level en l).eval
+      (Twin.Body.Kernel.nbe.Engine.export_level en l).entry q = .ok ((out, en'), rest)) :
+    WorkerVerdictPost rows en en' ∧ out.val < arenaLen en'.t.u.levels ∧ en'.t.scope = en.t.scope := by
+  obtain ⟨_, _, _, _, _, source⟩ :=
+    workerExportLevel_src wf.storeLevelsWF wf.termLevelsWF wf.termLevelMapFlat legal run
+  exact exportLevel_workerPost_src rows en l (out, en') source wf phys
 
 private theorem workerDiagnosticLevels_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     {q rest : Cursor pureSignature}
@@ -1251,8 +1115,7 @@ private theorem workerDiagnosticLevels_physP {own : Option InputId} {rows : U32 
   · rename_i hvalid
     cases Result.ok_injective step
     obtain ⟨⟨u, en'⟩, after, exportRun, run⟩ := bind_body_ok run
-    have hexp := workerExportLevel_src hwf.storeLevelsWF hwf.termLevelsWF hwf.termLevelMapFlat legal exportRun
-    obtain ⟨hp1, hu, _⟩ := exportLevel_workerPost_src rows engine _ (u, en') hexp hwf hp
+    obtain ⟨hp1, hu, _⟩ := workerExportLevel_physP (rows := rows) hwf hp legal exportRun
     obtain ⟨_, cut⟩ := body_prefix _ _ exportRun
     have legalAfter := allReplies_suffix (cut ▸ legal)
     have stepBack : ∀ N, arenaLen en'.t.u.levels ≤ N → ∀ it,
@@ -2121,37 +1984,11 @@ private theorem workerException_physP {own : Option InputId} {rows : U32 → Opt
 
 /-! ### 6. Public `workerVerdictBody` and `diagnostic_verdict_phys_frameP` -/
 
-/-- Generated Twin body shared by `nbe.diagnostic.verdict` (both its monomorphized call in
-`nbe.Engine.infer_term` and its inlined tail in `eval_term`, `types_agree`, `read_back`,
-`check_decl_type`, and `check_decl_value`). -/
-noncomputable def workerVerdictBody {α : Type} (en : nbe.Engine) (r : core.result.Result α nbe.Fail) :
-    Body pureSignature (core.result.Result α (error_ast.Error error.Diagnostic) × nbe.Engine) :=
-  core.result.Result.casesOn r
-    (fun a => Body.lift (.ok (.Ok a, en))) fun _ =>
-    (Body.lift en.take_failure).bind fun taken =>
-      (Body.lift (nbe.Engine.impl.wanted taken.2)).bind fun wanted =>
-        if core.option.Option.is_some wanted = true then
-          Body.lift do
-            let d ← core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromShared0Str
-                (toStr "stopped for a native verdict")
-            .ok (.Err (.Unsupported d), taken.2)
-        else
-          (Twin.Body.Kernel.nbe.diagnostic.exception taken.2 taken.1).bind fun failure =>
-            (Body.lift (error.ErrorDiagnostic.local_context_mut failure.1)).bind fun localCtx =>
-              Option.casesOn localCtx.1
-                ((Twin.Body.Kernel.error.ErrorDiagnostic.attach (localCtx.2 none) failure.2.t failure.2.env).bind
-                  fun err => Body.lift (.ok (.Err err, failure.2)))
-                fun value =>
-                  (Body.lift (nbe.diagnostic.Engine.diagnostic_context failure.2)).bind fun ctx =>
-                    (Twin.Body.Kernel.error.ErrorDiagnostic.attach
-                      (localCtx.2 (some { locals := ctx.locals, bound := value.bound })) failure.2.t failure.2.env).bind
-                        fun err => Body.lift (.ok (.Err err, failure.2))
-
 /-- frame §4.1, plan §4 row 4: Physical, transfer, interner-free worker names, `NamesKey`,
 string-arena, and error-attachment run frame for `nbe.diagnostic.verdict` on both `.Ok` and
 `.Err` verdicts (including `take_failure`, native-stop, every iteration of `exception`, and
-both `error.ErrorDiagnostic.attach` sites), parameterized over HostRef's signed `quote` and
-`ty_value` worker specs. -/
+both `error.ErrorDiagnostic.attach` sites), calling HostRef's `engine_quote_worker_phys_runP`
+and `engine_ty_value_worker_phys_runP` directly. -/
 theorem diagnostic_verdict_phys_frameP {α : Type}
     {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {r : core.result.Result α nbe.Fail}

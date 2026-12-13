@@ -1,6 +1,7 @@
 import Layered.Stateful.EvalPollSimTermFrame
 import Layered.Stateful.EvalPollSimArbitrary
 import Layered.Stateful.EvalPollSimCancel
+import Layered.Stateful.WorkerPhysWiringP
 
 set_option autoImplicit false
 set_option maxRecDepth 4000
@@ -1573,10 +1574,5 @@ theorem checker_infer_sort_true_poll_refusal : CheckerInferSortTruePollRefusalSp
   obtain ⟨_, refused, ready', reached, recorded⟩ :=
     checker_infer_sort_cancel_control wf ready legal run used (List.append_nil _).symm polled
   exact ⟨refused, ready', reached, recorded, frame.1, frame.2⟩
-
-/-- Inference preserves the physical frame on every returning verdict. -/
-theorem checker_infer_sort_phys_run : CheckerInferSortPhysRunSpec := by
-  sorry
-
 
 end Layered.Stateful.EvalPollSim

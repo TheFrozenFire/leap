@@ -1,4 +1,5 @@
 import Layered.Check.Query
+import Layered.Check.NativeMatches
 
 /-!
 # Reclosing Opened Queries (`check.rs:266-302`)
@@ -575,50 +576,43 @@ theorem nodes_eq_of_agrees {W : Nbe.World} {g : GenContextC} {K : U32 → Prop} 
 
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
   Leap.Refinement.Levels in
-/-- Soundness of the final defeq pass over the checker's input world. -/
-theorem defeq_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
-    {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
-    {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {a b : U32} {n : Usize}
-    (pass : QueryPass ev params (.DefEq a b) n t s ck (.Ok (.DefEq true)) ck' none) :
-    ∃ (ck1 : check.Checker) (ls bs : alloc.vec.Vec U32) (ra rb : U32),
-      OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs ∧
-      bs.val = [ra, rb] ∧ check.Checker.defeq ck1 ra rb = Result.ok (.Ok true, ck') ∧
-      ∀ G, (StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
-        EnvOK t ev synthetic.Context.LIVE rows →
-        nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn →
-        (∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
-          NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn)) →
-        StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev →
-        a.val < termLen t.scope → b.val < termLen t.scope →
-        ck1.en.env = ev ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
-        TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
-        ck'.en.t = ck1.en.t ∧ StoreOK ck1.en.t.u.levels ck1.en.t.scope ∧
-        LevelArenaWF ck1.en.t.u.levels ∧ InstOK ck1.en.t ∧
-        ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
-          WorldAgreesC (engineWorld ck1.en) g (fun c => OpenPairNames (engineWorld ck1.en) Δfin ra rb c ∨
-            ∃ z ∈ ck1.en.locals.val, CTermNames (engineWorld ck1.en).node z.1 c) L →
-          ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
-            peelWrittenBinders L.nodes n.val a = some (bs₁, body₁) →
-          ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
-          ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
-            peelWrittenBinders L.nodes n.val b = some (bs₂, body₂) →
-          ∀ (e₁ e₂ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
-            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
-            ExprProjTeleOK L.E L.B L.nodes body₁ e₁ →
-            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₂ e₂ →
-            ExprProjTeleOK L.E L.B L.nodes body₂ e₂ →
-            (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) → (L.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
-            L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T) := by
-  obtain ⟨hq, answer, _⟩ := pass
-  obtain ⟨ck1, ls, bs, ra, rb, hrun, hbs, hdef⟩ := answer_defeq answer
-  refine ⟨ck1, ls, bs, ra, rb, hrun, hbs, hdef, ?_⟩
-  intro G hok hlw hinst hE hK hNat hst hav hbv
-  obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, -, -, -, -⟩ :=
-    query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
-  obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hav)
-  obtain ⟨tb, htb⟩ := ho.decodes (by rw [ht]; exact hbv)
-  obtain ⟨hpost, -⟩ := openRun_post hF hrun hinv ho (.cons hta (.cons htb .nil)) .nil .nil (fun h => absurd rfl h)
-  obtain ⟨G'', va, vb, hep, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hpost.inv hdef
+/-- Soundness of an opened defeq pass given a verified `EnginePost` and replay witnesses for `defeq`
+returning `true`. Used by both `defeq_pass_sound` (source body) and Twin-body query soundness. -/
+theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
+    {kn : nbe.Known} {ev : env.Environment} {t : term.Terms} {ck ck1 ck' : check.Checker}
+    {ls bs : alloc.vec.Vec U32} {a b ra rb : U32} {n : Usize}
+    {G' G'' : Ghost} {Δ : Ctx} {ta tb : RawTerm} {va vb : CVal}
+    (hrun : OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs)
+    (hbs : bs.val = [ra, rb])
+    (hinv : Inv (engineWorld ck.en) G' Δ ck.en) (ho : OuterOK rows ck.en)
+    (ht : ck.en.t = t) (henv : ck.en.env = ev) (hctx : ck.en.context = synthetic.Context.LIVE)
+    (hkn : ck.en.known = kn) (hloc : ck.en.locals.val = [])
+    (hta : RawTermDenotes (termCell ck.en.t.scope) a ta)
+    (htb : RawTermDenotes (termCell ck.en.t.scope) b tb)
+    (hpost : QuotePost rows G' Δ ck.en ck1.en G')
+    (hep : EnginePost (engineWorld ck1.en) G' Δ ck1.en ck'.en G'')
+    (hEvA : Replays (engineWorld ck1.en) G''.locals Δ (.eval CEnv.empty ra va))
+    (hEvB : Replays (engineWorld ck1.en) G''.locals Δ (.eval CEnv.empty rb vb))
+    (hConv : ConvReplays (engineWorld ck1.en) G''.locals Δ va vb) :
+    ck1.en.env = ev ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
+    TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
+    ck'.en.t = ck1.en.t ∧ StoreOK ck1.en.t.u.levels ck1.en.t.scope ∧
+    LevelArenaWF ck1.en.t.u.levels ∧ InstOK ck1.en.t ∧
+    ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+      WorldAgreesC (engineWorld ck1.en) g (fun c => OpenPairNames (engineWorld ck1.en) Δfin ra rb c ∨
+        ∃ z ∈ ck1.en.locals.val, CTermNames (engineWorld ck1.en).node z.1 c) L →
+      ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
+        peelWrittenBinders L.nodes n.val a = some (bs₁, body₁) →
+      ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+      ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
+        peelWrittenBinders L.nodes n.val b = some (bs₂, body₂) →
+      ∀ (e₁ e₂ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
+        ExprProjTeleOK L.E L.B L.nodes body₁ e₁ →
+        ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₂ e₂ →
+        ExprProjTeleOK L.E L.B L.nodes body₂ e₂ →
+        (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) → (L.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
+        L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T := by
   refine ⟨hpost.env.trans henv, hpost.context.trans hctx, hpost.known.trans hkn, ht ▸ hpost.xN, ht ▸ hpost.xL,
     hep.sameT, hpost.outer.store, hpost.outer.levels, hpost.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
   intro L hL bs₁ body₁ hpeel1 m Ξ hP hWF bs₂ body₂ hpeel2 e₁ e₂ T hdenA hptA hdenB hptB htyA htyB
@@ -635,21 +629,21 @@ theorem defeq_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   obtain ⟨rfl, rfl⟩ : rA = ra ∧ rB = rb := by simpa using hbs
   -- first operand: opened binders
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first hF hsA hinv ho hta .nil (fun h => absurd rfl h) rfl
+    openSteps_first nativeAuthorizedFrame hsA hinv ho hta .nil (fun h => absurd rfl h) rfl
   rw [hloc, List.nil_append] at hloc1
   rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hF hsA hinv ho hta .nil (fun h => absurd rfl h)
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post nativeAuthorizedFrame hsA hinv ho hta .nil (fun h => absurd rfl h)
   have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
   have hdv1 : (alloc.vec.Vec.deref ls1).val = ls1.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
+  obtain ⟨hqA, hrawA⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
     (by rw [hdv1]; exact hl1) hbA (by rw [hdv1]; exact hfs1) hsubA
   -- second operand: no new binders, same locals
   have hq1 : q' ≠ 0#usize := fun h0 => by rw [h0] at hq'; simp at hq'
   obtain ⟨rfl, rfl, bsB, hpeelB⟩ := openSteps_later hsB hq1 hqA.outer.store.terms.store
   obtain ⟨hp2, -, hl2, tbB, fs2, hbB, hfs2⟩ :=
-    openSteps_post hF hsB hqA.inv hqA.outer (htb.mono (hp1.xN.trans hqA.xN).cells)
+    openSteps_post nativeAuthorizedFrame hsB hqA.inv hqA.outer (htb.mono (hp1.xN.trans hqA.xN).cells)
       (hfs1.imp fun _ _ h => h.mono hqA.xN.cells) hl1
-  obtain ⟨hqB, hrawB⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hp2.inv hp2.outer
+  obtain ⟨hqB, hrawB⟩ := subst_many_post nativeAuthorizedFrame (values := alloc.vec.Vec.deref ls) hp2.inv hp2.outer
     (by rw [hdv1]; exact hl2) hbB (by rw [hdv1]; exact hfs2) hsubB
   -- the final store and the logical world's nodes
   have hxA := hqA.xN.trans (hp2.xN.trans hqB.xN)
@@ -700,6 +694,54 @@ theorem defeq_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
     (fun i _ => avoids_of_closed (nodes := termCell t2.scope) (fun _ => rfl) (hrawA.mono hxB.cells) hclA i)
     (fun i _ => avoids_of_closed (nodes := termCell t2.scope) (fun _ => rfl) hrawB hclB i)
     hdenA' hptA' hdenB' hptB' htyA htyB).1
+
+open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
+  Leap.Refinement.Levels in
+/-- Soundness of the final defeq pass over the checker's input world. -/
+theorem defeq_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+    {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
+    {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {a b : U32} {n : Usize}
+    (pass : QueryPass ev params (.DefEq a b) n t s ck (.Ok (.DefEq true)) ck' none) :
+    ∃ (ck1 : check.Checker) (ls bs : alloc.vec.Vec U32) (ra rb : U32),
+      OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs ∧
+      bs.val = [ra, rb] ∧ check.Checker.defeq ck1 ra rb = Result.ok (.Ok true, ck') ∧
+      ∀ G, (StoreOK t.u.levels t.scope → LevelArenaWF t.u.levels → InstOK t →
+        EnvOK t ev synthetic.Context.LIVE rows →
+        nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn →
+        (∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
+          NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn)) →
+        StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev →
+        a.val < termLen t.scope → b.val < termLen t.scope →
+        ck1.en.env = ev ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
+        TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
+        ck'.en.t = ck1.en.t ∧ StoreOK ck1.en.t.u.levels ck1.en.t.scope ∧
+        LevelArenaWF ck1.en.t.u.levels ∧ InstOK ck1.en.t ∧
+        ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+          WorldAgreesC (engineWorld ck1.en) g (fun c => OpenPairNames (engineWorld ck1.en) Δfin ra rb c ∨
+            ∃ z ∈ ck1.en.locals.val, CTermNames (engineWorld ck1.en).node z.1 c) L →
+          ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
+            peelWrittenBinders L.nodes n.val a = some (bs₁, body₁) →
+          ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+          ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
+            peelWrittenBinders L.nodes n.val b = some (bs₂, body₂) →
+          ∀ (e₁ e₂ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
+            ExprProjTeleOK L.E L.B L.nodes body₁ e₁ →
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₂ e₂ →
+            ExprProjTeleOK L.E L.B L.nodes body₂ e₂ →
+            (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) → (L.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
+            L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T) := by
+  obtain ⟨hq, answer, _⟩ := pass
+  obtain ⟨ck1, ls, bs, ra, rb, hrun, hbs, hdef⟩ := answer_defeq answer
+  refine ⟨ck1, ls, bs, ra, rb, hrun, hbs, hdef, ?_⟩
+  intro G hok hlw hinst hE hK hNat hst hav hbv
+  obtain ⟨G', Δ, hinv, ho, -, -, ht, henv, hctx, hkn, hloc, -, -, -, -⟩ :=
+    query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
+  obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hav)
+  obtain ⟨tb, htb⟩ := ho.decodes (by rw [ht]; exact hbv)
+  obtain ⟨hpost, -⟩ := openRun_post hF hrun hinv ho (.cons hta (.cons htb .nil)) .nil .nil (fun h => absurd rfl h)
+  obtain ⟨G'', va, vb, hep, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hpost.inv hdef
+  exact defeq_of_true hrun hbs hinv ho ht henv hctx hkn hloc hta htb hpost hep hEvA hEvB hConv
 
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
   Leap.Refinement.Levels in

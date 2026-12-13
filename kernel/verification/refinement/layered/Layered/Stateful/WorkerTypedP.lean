@@ -1,4 +1,5 @@
 import Layered.Stateful.WorkerSubstituteP
+import Layered.Check.VerifierHoldsP
 import LeapRefinement.Transfer.Twin.TermLevels
 import Layered.Stateful.ErrorImportP
 import Layered.Stateful.DeclareNodeP
@@ -50,7 +51,7 @@ open Leap.Host.Occurrence (Body)
 
 set_option maxHeartbeats 1500000
 
-private abbrev WorkerBodyFrame {α : Type} (o : Option InputId) (rows : U32 → Option env.Decl)
+abbrev WorkerBodyFrame {α : Type} (o : Option InputId) (rows : U32 → Option env.Decl)
     (en : nbe.Engine) (G : Ghost) (Δ : Ctx) (body : Body pureSignature (α × nbe.Engine))
     (fact : Ghost → nbe.Engine → α → Prop) : Prop :=
   ∀ {q rest out}, AllReplies (LegalReply pureSessionProgram.closures o) q →
@@ -61,7 +62,7 @@ private abbrev WorkerLevelResult (_ : Ghost) (en : nbe.Engine)
     (r : core.result.Result U32 (error_ast.Error error.Diagnostic)) : Prop :=
   ∀ n, r = .Ok n → ∃ u, (EngineRd en).LvlReads n u
 
-private abbrev WorkerValueResult (Δ : Ctx) (G : Ghost) (en : nbe.Engine)
+abbrev WorkerValueResult (Δ : Ctx) (G : Ghost) (en : nbe.Engine)
     (r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)) : Prop :=
   ∀ v, r = .Ok v → ValAt G Δ (EngineRd en) en.d v
 
@@ -259,14 +260,14 @@ private theorem workerCheckTyped_readbackP {o : Option InputId} {rows : U32 → 
 
 open Leap.Refinement.Terms
 
-private abbrev WorkerExceptionReadback (o : Option InputId) (rows : U32 → Option env.Decl) : Prop :=
+abbrev WorkerExceptionReadback (o : Option InputId) (rows : U32 → Option env.Decl) : Prop :=
   ∀ (en : nbe.Engine) (G : Ghost) (Δ : Ctx) (failure : nbe.Failure),
     Inv (engineWorld en) G Δ en → OuterOK rows en → LevelMapBaseOK en.t →
     FailureOK G Δ (EngineRd en) (fun x => x.val < termLen en.t.scope) failure →
     WorkerBodyFrame o rows en G Δ (Twin.Body.Kernel.nbe.diagnostic.exception en failure)
       (fun _ _ _ => True)
 
-private theorem workerInfer_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerInfer_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
     (exceptionFrame : WorkerExceptionReadback o rows)
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {e : U32}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t) :
@@ -549,7 +550,7 @@ private abbrev WorkerDiagnosticTerm (o : Option InputId) (rows : U32 → Option 
       (fun G' out r => (∀ x, r = .Ok x → x.val < termLen out.t.scope) ∧
         ∀ f, r = .Err f → FailureAt G' Δ out f)
 
-private abbrev WorkerDiagnosticExpr (o : Option InputId) (rows : U32 → Option env.Decl) : Prop :=
+abbrev WorkerDiagnosticExpr (o : Option InputId) (rows : U32 → Option env.Decl) : Prop :=
   ∀ (en : nbe.Engine) (G : Ghost) (Δ : Ctx) (i : nbe.EnvId) (e : U32),
     Inv (engineWorld en) G Δ en → OuterOK rows en → LevelMapBaseOK en.t → EnvAt G Δ (EngineRd en) en.d i →
     e.val < termLen en.t.scope →
@@ -708,7 +709,7 @@ private theorem workerBuildDiagnostic_frameP {o : Option InputId} {rows : U32 �
             cases Result.ok_injective done
             exact ⟨G₄, p₁₃.trans p₄, fun _ no => by cases no⟩
 
-private theorem workerTerms_app_src {o : Option InputId} {q rest : Cursor pureSignature}
+theorem workerTerms_app_src {o : Option InputId} {q rest : Cursor pureSignature}
     {t out : term.Terms} {f a i : U32}
     (terms : TermsPhysOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.term.Terms.app t f a
@@ -780,11 +781,11 @@ private theorem workerDiagnosticTerm_frameP {o : Option InputId} {rows : U32 →
         (n := .Proj n i val) ⟨rv, rfl, rvRead⟩ (fun _ hv => by cases hv) node
       exact ⟨G', frame.trans nodeFrame, (fun _ hit => by cases hit; exact nodeBound), fun _ no => by cases no⟩
 
-private abbrev QuoteIn := Twin.Body.Kernel.nbe.Engine.quote.In
-private abbrev QuoteResult := Twin.Body.Kernel.nbe.Engine.quote.Out
-private noncomputable abbrev quoteMembers := Twin.Body.Kernel.nbe.Engine.quote.members
+abbrev QuoteIn := Twin.Body.Kernel.nbe.Engine.quote.In
+abbrev QuoteResult := Twin.Body.Kernel.nbe.Engine.quote.Out
+noncomputable abbrev quoteMembers := Twin.Body.Kernel.nbe.Engine.quote.members
 
-private def quoteInputTerms (i : Fin 4) (x : QuoteIn i) : term.Terms :=
+def quoteInputTerms (i : Fin 4) (x : QuoteIn i) : term.Terms :=
   match i, x with
   | ⟨0, _⟩, x => x.1.t
   | ⟨1, _⟩, x => x.2.t
@@ -1029,14 +1030,14 @@ private theorem workerQuote_member3 {o : Option InputId} {rows : U32 → Option 
         · rw [hp12.d]; exact hb'
         · rw [hp12.ghost.valOrigin hr']; exact ha'
 
-private theorem workerExportLevel_frameP {o : Option InputId} {q rest : Cursor pureSignature}
+theorem workerExportLevel_src {o : Option InputId} {q rest : Cursor pureSignature}
     {en : nbe.Engine} {l : U32} {out : U32 × nbe.Engine}
     (source : ArenaWF en.s.u.levels) (target : ArenaWF en.t.u.levels)
     (base : LevelMapBaseOK en.t)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.nbe.Engine.export_level en l
       body.eval body.entry q = .ok (out, rest)) :
-    ∃ t, out.2 = {en with t := t} ∧ LevelSteps en.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t := by
+    ∃ t, out.2 = {en with t := t} ∧ LevelSteps en.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t ∧ nbe.Engine.export_level en l = .ok out := by
   dsimp only at run
   rw [Twin.Body.Kernel.nbe.Engine.export_level.eq_body] at run
   have result := Body.mutual_spec
@@ -1044,14 +1045,20 @@ private theorem workerExportLevel_frameP {o : Option InputId} {q rest : Cursor p
       (∃ pre : Cursor pureSignature, qc = pre ++ tail) ∧
       (ArenaWF p.1.s.u.levels → ArenaWF p.1.t.u.levels → LevelMapBaseOK p.1.t →
       AllReplies (LegalReply pureSessionProgram.closures o) qc →
-      ∃ t, out.2 = {p.1 with t := t} ∧ LevelSteps p.1.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t))
+      ∃ t, out.2 = {p.1 with t := t} ∧ LevelSteps p.1.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t ∧ nbe.Engine.export_level p.1 p.2 = .ok out))
     _ ?_ () _ q out rest run
   · exact result.2 source target base legal
   · intro _ ⟨en, l⟩ calls ih q out rest run
     refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
     intro source target base legal
-    obtain ⟨i, _, run⟩ := bind_lift_ok run
+    rw [nbe.Engine.export_level.eq_def]
+    obtain ⟨i, index, run⟩ := bind_lift_ok run
     obtain ⟨node, mid, read, run⟩ := bind_body_ok run
+    have readEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+        level_ast.Univ.Insts.Leap_kernelStoragePageRecord en.s.u.levels i = .ok node :=
+      Leap.Host.Accessors.arena_index_transfer .Univ source.base legal read
+    rw [index, bind_ok, readEq, bind_ok]
+    dsimp only
     obtain ⟨_, cut⟩ := body_prefix _ _ read
     have legal := allReplies_suffix (cut ▸ legal)
     have extend {a b : term.Terms} {node : level_ast.Univ} {idx : U32}
@@ -1067,10 +1074,11 @@ private theorem workerExportLevel_frameP {o : Option InputId} {q rest : Cursor p
       have writeEq := Leap.Host.Transfer.term.Terms.level_src target base legal write
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
       cases Result.ok_injective finish
-      exact ⟨t, rfl, .step .refl writeEq, extend target base writeEq⟩
+      exact ⟨t, rfl, .step .refl writeEq, (extend target base writeEq).1, (extend target base writeEq).2,
+        by simp only [writeEq, bind_ok]; rfl⟩
     | Succ n =>
       obtain ⟨⟨idx, en₁⟩, next, rec, run⟩ := bind_call_ok run
-      obtain ⟨t₁, shape, step, wf, flat⟩ := (ih () _ mid (idx, en₁) next rec).2 source target base legal
+      obtain ⟨t₁, shape, step, wf, flat, recEq⟩ := (ih () _ mid (idx, en₁) next rec).2 source target base legal
       obtain ⟨_, cut⟩ := (ih () _ mid (idx, en₁) next rec).1
       have nextLegal := allReplies_suffix (cut ▸ legal)
       have eq : en₁ = {en with t := t₁} := shape
@@ -1079,17 +1087,18 @@ private theorem workerExportLevel_frameP {o : Option InputId} {q rest : Cursor p
       have writeEq := Leap.Host.Transfer.term.Terms.level_src wf flat nextLegal write
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
       cases Result.ok_injective finish
-      exact ⟨t, rfl, .step step writeEq, extend wf flat writeEq⟩
+      exact ⟨t, rfl, .step step writeEq, (extend wf flat writeEq).1, (extend wf flat writeEq).2,
+        by dsimp only at recEq ⊢; rw [recEq, bind_ok]; try dsimp! (config := {zeta := true, iota := true, proj := true}) only; rw [writeEq, bind_ok]; rfl⟩
     | Max a b | IMax a b =>
       obtain ⟨⟨idx, en₁⟩, next, rec, run⟩ := bind_call_ok run
-      obtain ⟨t₁, shape, step₁, wf, flat⟩ := (ih () _ mid (idx, en₁) next rec).2 source target base legal
+      obtain ⟨t₁, shape, step₁, wf, flat, recEq₁⟩ := (ih () _ mid (idx, en₁) next rec).2 source target base legal
       obtain ⟨_, cut⟩ := (ih () _ mid (idx, en₁) next rec).1
       have nextLegal := allReplies_suffix (cut ▸ legal)
       have eq : en₁ = {en with t := t₁} := shape
       subst en₁
       have legal := nextLegal
       obtain ⟨⟨idx', en₂⟩, after, rec, run⟩ := bind_call_ok run
-      obtain ⟨t₂, shape, step₂, wf, flat⟩ := (ih () _ next (idx', en₂) after rec).2 source wf flat legal
+      obtain ⟨t₂, shape, step₂, wf, flat, recEq₂⟩ := (ih () _ next (idx', en₂) after rec).2 source wf flat legal
       obtain ⟨_, cut⟩ := (ih () _ next (idx', en₂) after rec).1
       have afterLegal := allReplies_suffix (cut ▸ legal)
       have eq : en₂ = {en with t := t₂} := shape
@@ -1098,9 +1107,10 @@ private theorem workerExportLevel_frameP {o : Option InputId} {q rest : Cursor p
       have writeEq := Leap.Host.Transfer.term.Terms.level_src wf flat afterLegal write
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
       cases Result.ok_injective finish
-      exact ⟨t, rfl, .step (step₁.trans step₂) writeEq, extend wf flat writeEq⟩
+      exact ⟨t, rfl, .step (step₁.trans step₂) writeEq, (extend wf flat writeEq).1, (extend wf flat writeEq).2,
+        by dsimp only at recEq₁ recEq₂ ⊢; rw [recEq₁, bind_ok]; try dsimp! (config := {zeta := true, iota := true, proj := true}) only; rw [recEq₂, bind_ok]; try dsimp! (config := {zeta := true, iota := true, proj := true}) only; rw [writeEq, bind_ok]; rfl⟩
 
-private theorem workerQuoteLevels_frameP {o : Option InputId} {q rest : Cursor pureSignature}
+theorem workerQuoteLevels_src {o : Option InputId} {q rest : Cursor pureSignature}
     {iter : core.ops.range.Range Usize} {v : nbe.V} {en : nbe.Engine} {hd : nbe.Head}
     {sp n : U32} {levels : nbe.List} {kind : nbe.Class} {sp₁ n₁ : U32} {levels₁ : nbe.List}
     {acc : alloc.vec.Vec U32} {env : env.Environment} {ctx : synthetic.Context}
@@ -1111,7 +1121,9 @@ private theorem workerQuoteLevels_frameP {o : Option InputId} {q rest : Cursor p
     (run : let body := (Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
         iter v en hd sp n levels kind sp₁ n₁ levels₁ acc env ctx)
       body.eval body.entry q = .ok (out, rest)) :
-    ∃ t, out.1 = {en with t := t} ∧ LevelSteps en.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t := by
+    ∃ t, out.1 = {en with t := t} ∧ LevelSteps en.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t ∧
+      nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
+        iter v en hd sp n levels kind sp₁ n₁ levels₁ acc env ctx = .ok out := by
   dsimp only at run
   rw [Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0.eq_body] at run
   have result := Body.mutual_spec
@@ -1119,31 +1131,45 @@ private theorem workerQuoteLevels_frameP {o : Option InputId} {q rest : Cursor p
       (∃ pre : Cursor pureSignature, qc = pre ++ tail) ∧
       (ArenaWF p.2.2.1.s.u.levels → ArenaWF p.2.2.1.t.u.levels → LevelMapBaseOK p.2.2.1.t →
         AllReplies (LegalReply pureSessionProgram.closures o) qc →
-        ∃ t, out.1 = {p.2.2.1 with t := t} ∧ LevelSteps p.2.2.1.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t))
+        ∃ t, out.1 = {p.2.2.1 with t := t} ∧ LevelSteps p.2.2.1.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t ∧
+          nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
+            p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.1
+            p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.1
+            p.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2 = .ok out))
     _ ?_ () _ q out rest run
   · exact result.2 source target base legal
   · intro _ ⟨iter, v, en, hd, sp, n, levels, kind, sp₁, n₁, levels₁, acc, env, ctx⟩ calls ih q out rest run
     refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
     intro source target base legal
-    obtain ⟨⟨next, iter'⟩, _, run⟩ := bind_lift_ok run
+    dsimp only at run ⊢
+    rw [nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0.eq_def]
+    obtain ⟨⟨next, iter'⟩, hnext, run⟩ := bind_lift_ok run
+    rw [hnext, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
     cases next with
     | none =>
       obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
       cases Result.ok_injective finish
-      exact ⟨en.t, by cases en; rfl, .refl, target, base⟩
+      exact ⟨en.t, by cases en; rfl, .refl, target, base, rfl⟩
     | some index =>
-      obtain ⟨lvl, _, run⟩ := bind_lift_ok run
+      obtain ⟨lvl, hlvl, run⟩ := bind_lift_ok run
+      dsimp only
+      rw [hlvl, bind_ok]
       obtain ⟨⟨lvl', en'⟩, after, exportRun, run⟩ := bind_body_ok run
-      obtain ⟨t₁, shape, step, wf, flat⟩ := workerExportLevel_frameP source target base legal exportRun
+      obtain ⟨t₁, shape, step, wf, flat, expEq⟩ := workerExportLevel_src source target base legal exportRun
+      rw [expEq, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
       obtain ⟨_, cut⟩ := body_prefix _ _ exportRun
       have legal := allReplies_suffix (cut ▸ legal)
       have eq : en' = {en with t := t₁} := shape
       subst en'
-      obtain ⟨⟨_, restore⟩, _, run⟩ := bind_lift_ok run
-      obtain ⟨t, shape, step', wf, flat⟩ :=
+      obtain ⟨⟨_, restore⟩, hrest, run⟩ := bind_lift_ok run
+      rw [hrest, bind_ok]
+      simp only [Aeneas.Std.uncurry_apply_pair]
+      obtain ⟨t, shape, step', wf, flat, recEq⟩ :=
         (ih () (iter', v, _, hd, sp, n, levels, kind, sp₁, n₁, levels₁, restore lvl', env, ctx)
           after out rest (MBody.evalWith_call_ok run)).2 source wf flat legal
-      exact ⟨t, shape, step.trans step', wf, flat⟩
+      exact ⟨t, shape, step.trans step', wf, flat, recEq⟩
 
 private theorem quote_fail_str_post {rows : U32 → Option env.Decl} {A : Bool} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {msg : Str} {f : nbe.Fail} (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
@@ -1285,7 +1311,7 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
         obtain ⟨_, _, hs⟩ := bind_lift_ok hs
         obtain ⟨_, _, hs⟩ := bind_lift_ok hs
         obtain ⟨⟨exported, levels⟩, after, loopRun, hs⟩ := bind_body_ok hs
-        obtain ⟨t1, shape, hls, wf, flat₁⟩ := workerQuoteLevels_frameP hinv.levels.mem ho.levels.mem flat legal loopRun
+        obtain ⟨t1, shape, hls, wf, flat₁, _⟩ := workerQuoteLevels_src hinv.levels.mem ho.levels.mem flat legal loopRun
         obtain ⟨_, cut⟩ := body_prefix _ _ loopRun
         have afterLegal := allReplies_suffix (cut ▸ legal)
         have eq : exported = {en with t := t1} := shape
@@ -1361,7 +1387,7 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
         fun W T F hX hT hW hL hP => hli1 W T F hX hT hW hL hP.1, hfa1⟩
   case «Sort» l =>
     obtain ⟨⟨l1, en1⟩, after, exportRun, h⟩ := bind_body_ok h
-    obtain ⟨t1, shape, hls, wf, flat₁⟩ := workerExportLevel_frameP hinv.levels.mem ho.levels.mem flat legal exportRun
+    obtain ⟨t1, shape, hls, wf, flat₁, _⟩ := workerExportLevel_src hinv.levels.mem ho.levels.mem flat legal exportRun
     obtain ⟨_, cut⟩ := body_prefix _ _ exportRun
     have afterLegal := allReplies_suffix (cut ▸ legal)
     have eq : en1 = {en with t := t1} := shape
@@ -1561,7 +1587,7 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
           rw [hscope]
           exact binder_failure_failureOK (en := { en4 with d := i1 }) (hfa4 f0 rfl) hdom hbf
 
-private theorem workerQuote_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerQuote_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {v : nbe.V}
     (flat : LevelMapBaseOK en.t) (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
     (value : ValAt G Δ (EngineRd en) en.d v) :
@@ -1582,7 +1608,7 @@ private theorem workerQuote_frameP {o : Option InputId} {rows : U32 → Option e
     post.2 legal flat inv (outer.toIn true) read bound allows (Knot.point_self _ _)
   exact ⟨G', frame, bound, refused⟩
 
-private theorem workerException_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerException_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
     (diagnosticExpr : WorkerDiagnosticExpr o rows) : WorkerExceptionReadback o rows := by
   have quote : WorkerQuoteFrame o rows := fun en G Δ v inv outer flat value =>
     workerQuote_frameP flat inv outer value
@@ -1590,30 +1616,9 @@ private theorem workerException_frameP {o : Option InputId} {rows : U32 → Opti
     (workerBuildDiagnostic_frameP quote (workerDiagnosticTerm_frameP quote diagnosticExpr) diagnosticExpr)
     (workerException_bindersP quote)
 
-private noncomputable def workerVerdictBody {α : Type} (en : nbe.Engine) (r : core.result.Result α nbe.Fail) :
-    Body pureSignature (core.result.Result α (error_ast.Error error.Diagnostic) × nbe.Engine) :=
-  core.result.Result.casesOn r
-    (fun a => Body.lift (.ok (.Ok a, en))) fun _ =>
-    (Body.lift en.take_failure).bind fun taken =>
-      (Body.lift (nbe.Engine.impl.wanted taken.2)).bind fun wanted =>
-        if core.option.Option.is_some wanted = true then
-          Body.lift do
-            let d ← core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromShared0Str
-                (toStr "stopped for a native verdict")
-            .ok (.Err (.Unsupported d), taken.2)
-        else
-          (Twin.Body.Kernel.nbe.diagnostic.exception taken.2 taken.1).bind fun failure =>
-            (Body.lift (error.ErrorDiagnostic.local_context_mut failure.1)).bind fun localCtx =>
-              Option.casesOn localCtx.1
-                ((Twin.Body.Kernel.error.ErrorDiagnostic.attach (localCtx.2 none) failure.2.t failure.2.env).bind
-                  fun err => Body.lift (.ok (.Err err, failure.2)))
-                fun value =>
-                  (Body.lift (nbe.diagnostic.Engine.diagnostic_context failure.2)).bind fun ctx =>
-                    (Twin.Body.Kernel.error.ErrorDiagnostic.attach
-                      (localCtx.2 (some { locals := ctx.locals, bound := value.bound })) failure.2.t failure.2.env).bind
-                        fun err => Body.lift (.ok (.Err err, failure.2))
+export Layered.Stateful.VerifierHoldsImpl (workerVerdictBody)
 
-private theorem workerVerdict_frameP {α : Type} {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerVerdict_frameP {α : Type} {o : Option InputId} {rows : U32 → Option env.Decl}
     (exceptionFrame : WorkerExceptionReadback o rows)
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {r : core.result.Result α nbe.Fail}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t)
@@ -1657,7 +1662,7 @@ private theorem workerVerdict_frameP {α : Type} {o : Option InputId} {rows : U3
         cases Result.ok_injective finish
         exact ⟨G', clearPost.trans frame, fun _ no => by cases no⟩
 
-private theorem workerEval_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerEval_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
     (exceptionFrame : WorkerExceptionReadback o rows)
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {e : U32}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t) :
@@ -1690,7 +1695,7 @@ private theorem workerEval_readbackP {o : Option InputId} {rows : U32 → Option
     rw [corePost.ghost.envOrigin root]; exact allows
   exact valAt_post verdict ⟨a, read, bound _ CEnv.Below.root, use Δ (evalOrigin_allows_of_env allowed)⟩
 
-private theorem workerTypesAgree_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerTypesAgree_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
     (exceptionFrame : WorkerExceptionReadback o rows)
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {x y : nbe.V}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t)
@@ -1715,7 +1720,7 @@ private theorem workerTypesAgree_readbackP {o : Option InputId} {rows : U32 → 
     (flat.of_mapKeep (frame.map arcGetMutLaw)) failure legal run
   exact ⟨G₂, frame.trans verdict, trivial⟩
 
-private theorem workerReadBack_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerReadBack_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
     (exceptionFrame : WorkerExceptionReadback o rows)
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {v : nbe.V}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t)
@@ -3293,86 +3298,6 @@ private theorem workerTyped_of_diagnosticExprP {o : Option InputId} {rows : U32 
       exact ⟨G', frame, fun _ _ => True.intro, failed⟩)
     inv outer flat legal run
 
-private theorem workerExportLevel_src {o : Option InputId} {q rest : Cursor pureSignature}
-    {en : nbe.Engine} {l : U32} {out : U32 × nbe.Engine}
-    (source : ArenaWF en.s.u.levels) (target : ArenaWF en.t.u.levels)
-    (base : LevelMapBaseOK en.t)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let body := Twin.Body.Kernel.nbe.Engine.export_level en l
-      body.eval body.entry q = .ok (out, rest)) :
-    ∃ t, out.2 = {en with t := t} ∧ LevelSteps en.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t ∧ nbe.Engine.export_level en l = .ok out := by
-  dsimp only at run
-  rw [Twin.Body.Kernel.nbe.Engine.export_level.eq_body] at run
-  have result := Body.mutual_spec
-    (spec := fun (_ : Unit) (p : nbe.Engine × U32) qc (out : U32 × nbe.Engine) tail =>
-      (∃ pre : Cursor pureSignature, qc = pre ++ tail) ∧
-      (ArenaWF p.1.s.u.levels → ArenaWF p.1.t.u.levels → LevelMapBaseOK p.1.t →
-      AllReplies (LegalReply pureSessionProgram.closures o) qc →
-      ∃ t, out.2 = {p.1 with t := t} ∧ LevelSteps p.1.t t ∧ ArenaWF t.u.levels ∧ LevelMapBaseOK t ∧ nbe.Engine.export_level p.1 p.2 = .ok out))
-    _ ?_ () _ q out rest run
-  · exact result.2 source target base legal
-  · intro _ ⟨en, l⟩ calls ih q out rest run
-    refine ⟨member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ run, ?_⟩
-    intro source target base legal
-    rw [nbe.Engine.export_level.eq_def]
-    obtain ⟨i, index, run⟩ := bind_lift_ok run
-    obtain ⟨node, mid, read, run⟩ := bind_body_ok run
-    have readEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        level_ast.Univ.Insts.Leap_kernelStoragePageRecord en.s.u.levels i = .ok node :=
-      Leap.Host.Accessors.arena_index_transfer .Univ source.base legal read
-    rw [index, bind_ok, readEq, bind_ok]
-    dsimp only
-    obtain ⟨_, cut⟩ := body_prefix _ _ read
-    have legal := allReplies_suffix (cut ▸ legal)
-    have extend {a b : term.Terms} {node : level_ast.Univ} {idx : U32}
-        (wf : ArenaWF a.u.levels) (base : LevelMapBaseOK a) (step : a.level node = .ok (idx, b)) :
-        ArenaWF b.u.levels ∧ LevelMapBaseOK b := by
-      unfold term.Terms.level at step
-      obtain ⟨⟨index, uv⟩, level, step⟩ := bind_eq_ok step
-      cases Result.ok_injective step
-      exact Leap.Host.Transfer.term.Universes.level_wf wf base level
-    cases node with
-    | Zero | Param _ =>
-      obtain ⟨⟨idx, t⟩, _, write, run⟩ := bind_body_ok run
-      have writeEq := Leap.Host.Transfer.term.Terms.level_src target base legal write
-      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
-      cases Result.ok_injective finish
-      exact ⟨t, rfl, .step .refl writeEq, (extend target base writeEq).1, (extend target base writeEq).2,
-        by simp only [writeEq, bind_ok]; rfl⟩
-    | Succ n =>
-      obtain ⟨⟨idx, en₁⟩, next, rec, run⟩ := bind_call_ok run
-      obtain ⟨t₁, shape, step, wf, flat, recEq⟩ := (ih () _ mid (idx, en₁) next rec).2 source target base legal
-      obtain ⟨_, cut⟩ := (ih () _ mid (idx, en₁) next rec).1
-      have nextLegal := allReplies_suffix (cut ▸ legal)
-      have eq : en₁ = {en with t := t₁} := shape
-      subst en₁
-      obtain ⟨⟨idx', t⟩, _, write, run⟩ := bind_body_ok run
-      have writeEq := Leap.Host.Transfer.term.Terms.level_src wf flat nextLegal write
-      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
-      cases Result.ok_injective finish
-      exact ⟨t, rfl, .step step writeEq, (extend wf flat writeEq).1, (extend wf flat writeEq).2,
-        by dsimp only at recEq ⊢; rw [recEq, bind_ok]; try dsimp! (config := {zeta := true, iota := true, proj := true}) only; rw [writeEq, bind_ok]; rfl⟩
-    | Max a b | IMax a b =>
-      obtain ⟨⟨idx, en₁⟩, next, rec, run⟩ := bind_call_ok run
-      obtain ⟨t₁, shape, step₁, wf, flat, recEq₁⟩ := (ih () _ mid (idx, en₁) next rec).2 source target base legal
-      obtain ⟨_, cut⟩ := (ih () _ mid (idx, en₁) next rec).1
-      have nextLegal := allReplies_suffix (cut ▸ legal)
-      have eq : en₁ = {en with t := t₁} := shape
-      subst en₁
-      have legal := nextLegal
-      obtain ⟨⟨idx', en₂⟩, after, rec, run⟩ := bind_call_ok run
-      obtain ⟨t₂, shape, step₂, wf, flat, recEq₂⟩ := (ih () _ next (idx', en₂) after rec).2 source wf flat legal
-      obtain ⟨_, cut⟩ := (ih () _ next (idx', en₂) after rec).1
-      have afterLegal := allReplies_suffix (cut ▸ legal)
-      have eq : en₂ = {en with t := t₂} := shape
-      subst en₂
-      obtain ⟨⟨idx'', t⟩, _, write, run⟩ := bind_body_ok run
-      have writeEq := Leap.Host.Transfer.term.Terms.level_src wf flat afterLegal write
-      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
-      cases Result.ok_injective finish
-      exact ⟨t, rfl, .step (step₁.trans step₂) writeEq, (extend wf flat writeEq).1, (extend wf flat writeEq).2,
-        by dsimp only at recEq₁ recEq₂ ⊢; rw [recEq₁, bind_ok]; try dsimp! (config := {zeta := true, iota := true, proj := true}) only; rw [recEq₂, bind_ok]; try dsimp! (config := {zeta := true, iota := true, proj := true}) only; rw [writeEq, bind_ok]; rfl⟩
-
 private theorem workerDiagnosticLevels_src {o : Option InputId} {q rest : Cursor pureSignature}
     {iter : core.slice.iter.IterMut U32} {back : core.slice.iter.IterMut U32 → core.slice.iter.IterMut U32}
     {engine : nbe.Engine} {i e len : U32} {vars : alloc.vec.Vec U32} {mentioned : Usize}
@@ -3675,7 +3600,7 @@ private theorem workerDiagnosticLoop_frameP {o : Option InputId} {rows : U32 →
         G' frame.inv frame.outer (flat.of_mapKeep (frame.map arcGetMutLaw))
         (by rw [frame.d]; exact EnvAt.mono frame.ext frame.ghost envAt) (frame.lt outer expr) valuesAt legal)
 
-private theorem workerDiagnosticExpr_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerDiagnosticExpr_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
     : WorkerDiagnosticExpr o rows := by
   intro en G Δ env e inv outer flat envAt expr q rest out legal run
   rw [Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr.eq_body] at run
@@ -3732,7 +3657,37 @@ theorem workerCheckTyped_frameP {o : Option InputId} {rows : U32 → Option env.
     workerTyped_of_diagnosticExprP workerDiagnosticExpr_frameP inv outer flat legal run
   exact ⟨G', frame⟩
 
-private theorem workerVerdict_ok_eqP {α : Type} {en out : nbe.Engine}
+/-- Readback frame for `nbe.Engine.weak_head`, composing `Knot.engine_whnf_soundP` with
+`workerVerdict_frameP`. -/
+theorem workerWeakHead_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
+    {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {v : nbe.V}
+    (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t)
+    (hv : ValAt G Δ (EngineRd en) en.d v) :
+    WorkerBodyFrame o rows en G Δ (Twin.Body.Kernel.nbe.Engine.weak_head en v)
+      (WorkerValueResult Δ) := by
+  intro q rest out legal run
+  rw [Twin.Body.Kernel.nbe.Engine.weak_head.eq_body] at run
+  obtain ⟨⟨reduced, mid⟩, after, whnfRun, run⟩ := body_bind_ok run
+  obtain ⟨a, read0, bound0, allows0⟩ := hv
+  obtain ⟨G₁, corePost, read⟩ := Knot.engine_whnf_soundP (engineWorld en) o q legal
+    inv read0 bound0 allows0 (bodyAt_of whnfRun)
+  have frame := ReadbackPostIn.of_engine (outer.toIn true) corePost
+  obtain ⟨_, cut⟩ := body_prefix _ _ whnfRun
+  have legal := allReplies_suffix (cut ▸ legal)
+  have failure : ∀ f, reduced = .Err f → ∀ e, mid.failure = some e →
+      FailureOK G₁ Δ (EngineRd mid) (fun x => x.val < termLen mid.t.scope) e := by
+    intro f hit failure has
+    rw [hit] at read
+    exact FailureAt.of_engineIn (outer.toIn true) corePost read failure has
+  obtain ⟨G₂, verdict, success⟩ := workerVerdict_frameP (workerException_frameP workerDiagnosticExpr_frameP)
+    frame.inv frame.outer.toOuter (flat.of_mapKeep (frame.map arcGetMutLaw)) failure legal run
+  refine ⟨G₂, frame.trans verdict, ?_⟩
+  intro w hit
+  rw [success w hit] at read
+  obtain ⟨b, readB, boundB, useB, _⟩ := read
+  exact valAt_post verdict ⟨b, readB, by rw [corePost.sameD]; exact boundB _ bound0, useB Δ allows0⟩
+
+theorem workerVerdict_ok_eqP {α : Type} {en out : nbe.Engine}
     {r : core.result.Result α nbe.Fail} {a : α} {q rest : Cursor pureSignature}
     (run : (workerVerdictBody en r).eval (workerVerdictBody en r).entry q = .ok ((.Ok a, out), rest)) :
     r = .Ok a ∧ out = en := by

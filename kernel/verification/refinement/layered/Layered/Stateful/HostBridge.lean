@@ -3363,7 +3363,7 @@ private theorem defeq_cast_sort_cancel {ζ : Sigs} {E : Env ζ} {a b : Nat} (h :
 private theorem level_zero_cast {a b : Nat} (h : b = a) : (h ▸ (Level.zero : Level b) : Level a) = .zero := by
   subst h; rfl
 
-/-- End-to-end constant checking bridge (feeds `check_typed_soundP` and `Declare.quotient_declare_sim`):
+/-- End-to-end constant checking bridge (feeds `WorkerSoundP.worker_declDerivesCert_sound` and `Declare.quotient_declare_sim`):
 a worker certificate for a safe declaration `d` in `W` gives `Model.ConstCheckEv` in any host
 `(P, ν)` of a `ConeRefsClosed` cone `C` that holds every safe name `d` mentions and, when `d` has a
 `Nat` or `String` literal, the constants that literal reads through. The route is

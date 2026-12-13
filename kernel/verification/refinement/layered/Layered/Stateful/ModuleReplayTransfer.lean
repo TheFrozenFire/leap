@@ -710,7 +710,7 @@ private theorem ReplayDirectoryOK.transport {s out : parse.Input} (prior : Repla
 private theorem ReplayDirectoryOK.str_name {s : parse.Input} {pre key : U32}
     {text : Str} {out : env.Environment} (prior : ReplayDirectoryOK s)
     (call : s.env.str_name pre text = .ok (key, out)) : ReplayDirectoryOK { s with env := out } := by
-  obtain ⟨_, _, intern⟩ := str_name_intern_local prior.1 call
+  obtain ⟨_, _, intern⟩ := Layered.Check.str_name_intern prior.1 call
   obtain ⟨_, _, _, _, _, _, _, rfl, _, _, names, _, keys, display, interner, _⟩ :=
     Layered.Check.intern_name_in_frame (by intro eq; cases eq) intern
   exact prior.transport (Layered.Check.str_name_compact prior.1 call)

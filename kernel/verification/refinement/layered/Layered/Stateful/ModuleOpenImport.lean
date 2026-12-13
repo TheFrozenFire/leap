@@ -843,9 +843,23 @@ private theorem open_module_artifact_ok_guards
           subst hbUnF
           exact ⟨hnf, hcur, hbUn⟩
 
+/-- A successful `import_module_artifact` run establishes that the input had not failed,
+was outside any active module view, and had no unowned declarations. -/
+theorem import_ok_guards
+    {s out : parse.Input} {arg : parse.artifact.Module}
+    {bytes : Slice U8} {hash : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
+    {iid : InputId} {rs rs' : ReplyState} {used rest : Cursor pureSignature}
+    (replies : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
+    (ran : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
+      s arg bytes hash) used rest (.Ok tag, out)) :
+    s.transaction_failed = false ∧ s.views.current = none ∧
+      parse.views.Input.has_unowned_declarations s = .ok false := by
+  obtain ⟨observed⟩ := import_success_run replies ran
+  exact open_module_artifact_ok_guards observed.openModule
+
 /-- The decoded reader rows determine the renamed writer entries and their
 declaration identities and reserved-name safety. -/
-private theorem certified_import_entries
+theorem certified_import_entries
     {k kW : Model.KM} {M MW : Model.ModuleArg} {σ : Model.ASection}
     {ν : Nat → Model.Name} {decoded : List Model.MEntry}
     {secOfHash : Model.Digest → Option Model.ASection} {bytes : List UInt8} {hash : Model.Digest}
@@ -869,6 +883,7 @@ private theorem certified_import_entries
           artifacts := (M.index, k.flushed.entries.length + installed.length,
             ⟨M.name, hash, M.toolchain, σ.provenance, M.imports.map Prod.fst,
               Model.rowNamesOf installed⟩) :: k.artifacts }
+      (∀ p ∈ Model.correspPairs kW k.flushed MW σ ν, φ.f p.1 = p.2) ∧
       Model.Realized k.flushed M σ ν installed ∧
       σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed ∧
       (∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
@@ -885,7 +900,7 @@ private theorem certified_import_entries
   have safe := Model.import_reserved_safe (M_W := MW) (M_R := M) (φ := φ) hinvW
   have copies := Model.import_noncopy_transfer (M_R := M) wire noncopy
   have valid := Model.import_entries_valid hinvW hinv certW cert checkedW closureW sectionW refs realized extending
-  refine ⟨φ, installed, identities, safe, ?_,
+  refine ⟨φ, extending, installed, identities, safe, ?_,
     .importModule healthy inactive owned flushed hashAt encoding refs installed copies valid⟩
   intro e member row rowMem kind family eqName quot
   rcases List.mem_append.mp member with old | new
@@ -2346,8 +2361,7 @@ theorem import_module_artifact_sim
   · intro prov kW MW σ returned invW notRootW quotW certW checkedW closureW sectionW
       hash encoding _certified
     subst r
-    obtain ⟨observed⟩ := import_success_run hq hrun
-    obtain ⟨ready, current, noUnowned⟩ := open_module_artifact_ok_guards observed.openModule
+    obtain ⟨ready, current, noUnowned⟩ := import_ok_guards hq hrun
     have healthy : k.failed = false := by
       cases failed : k.failed
       · rfl
@@ -2359,7 +2373,7 @@ theorem import_module_artifact_sim
     have owned := hrep.views.ownersMatch.1.mp noUnowned
     obtain ⟨ν, decoded, postGhost, _, flushed, refs, realized, noncopy, growth, marks, publish⟩ :=
       import_realizes hrep hinv hmod hctr hq encoding hrun
-    obtain ⟨φ, installed, identities, safe, quot, step⟩ :=
+    obtain ⟨φ, _, installed, identities, safe, quot, step⟩ :=
       certified_import_entries hinv invW hquot quotW notRootW hcertR certW checkedW closureW sectionW
         healthy inactive owned flushed hash encoding refs realized noncopy
     exact ⟨φ, _, postGhost, rfl, growth, quot, marks, step, publish _ installed identities safe⟩

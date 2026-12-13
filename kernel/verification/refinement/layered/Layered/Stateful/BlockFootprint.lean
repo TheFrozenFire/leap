@@ -232,49 +232,6 @@ theorem rowsAfter_of_mem {rows : U32 → Option env.Decl} :
     · exact (rowsAfter_not_mem (rows := Function.update rows d.«name» (some d)) L hnd.1).trans (by simp)
     · exact ih (rows := Function.update rows x.«name» (some x)) hnd.2 d hd
 
-/-- Each name a denoted model term mentions is denoted by a name handle mentioned below the handle. -/
-theorem denotesTerm_mentions_handle {s : parse.Input} {e : U32} {tm : Model.Term} (hden : DenotesTerm s e tm) :
-    ∀ nm ∈ tm.mentions, ∃ h, MentionsName s.t e h ∧ DenotesName s h nm := by
-  induction hden with
-  | bound _ | free _ | sort _ _ | natLit _ | strLit _ =>
-    intro nm hm; simp [Model.Term.mentions] at hm
-  | const cell named _ =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_singleton] at hm
-    subst hm
-    exact ⟨_, .const cell, named⟩
-  | app cell _ _ ihf iha =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_append] at hm
-    rcases hm with hm | hm
-    · obtain ⟨h, m, d⟩ := ihf nm hm; exact ⟨h, .appL cell m, d⟩
-    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .appR cell m, d⟩
-  | lam cell _ _ iht ihb =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_append] at hm
-    rcases hm with hm | hm
-    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .lamT cell m, d⟩
-    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .lamB cell m, d⟩
-  | pi cell _ _ iht ihb =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_append] at hm
-    rcases hm with hm | hm
-    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .piT cell m, d⟩
-    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .piB cell m, d⟩
-  | letE cell _ _ _ iht ihv ihb =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_append] at hm
-    rcases hm with (hm | hm) | hm
-    · obtain ⟨h, m, d⟩ := iht nm hm; exact ⟨h, .letT cell m, d⟩
-    · obtain ⟨h, m, d⟩ := ihv nm hm; exact ⟨h, .letV cell m, d⟩
-    · obtain ⟨h, m, d⟩ := ihb nm hm; exact ⟨h, .letB cell m, d⟩
-  | proj cell named _ iha =>
-    intro nm hm
-    simp only [Model.Term.mentions, List.mem_cons] at hm
-    rcases hm with rfl | hm
-    · exact ⟨_, .projOwner cell, named⟩
-    · obtain ⟨h, m, d⟩ := iha nm hm; exact ⟨h, .projArg cell m, d⟩
-
 /-- A name mentioned below a handle in a grown term store is mentioned there in the store the handle
 already decodes in. -/
 theorem mentionsName_shrink {t t' : term.Terms}
