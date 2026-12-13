@@ -1,4 +1,4 @@
-import Layered.Stateful.DeclareNodeP
+import Layered.Stateful.EvalPollSimBind
 import Layered.Stateful.CallFrames
 import LeapRefinement.Transfer.Twin.TermLevels
 import LeapRefinement.Transfer.Twin.ProjectionReplay
@@ -441,8 +441,12 @@ theorem TermReplayOK.named_const_src {ck : check.Checker} {nm : Str} {us : Slice
     (run : (Twin.Body.Kernel.check.Checker.named_const ck nm us).eval
       (Twin.Body.Kernel.check.Checker.named_const ck nm us).entry q = Result.ok (out, rest)) :
     ck.named_const nm us = Result.ok out ∧ TermReplayOK out.2.en.t ∧ out.2.en.env = ck.en.env := by
-  have source := check.Checker.named_const_unpacked_src names unpackedNames unpackedDecls
-    pre.phys.store.terms.store pre.phys.levels.mem pre.packedHints pre.hints legal run
+  obtain ⟨source, _, _, _⟩ := check.Checker.named_const_flat_src names
+    (fun fm flat => by change ck.en.env.name_map.flat = some fm at flat; rw [unpackedNames] at flat; cases flat)
+    (fun fm flat => by change ck.en.env.decls.flat = some fm at flat; rw [unpackedDecls] at flat; cases flat)
+    pre.phys.store.terms.store pre.phys.levels.mem
+    (fun _ flat => by rw [pre.hints.1] at flat; cases flat)
+    (fun _ flat => by rw [pre.hints.2] at flat; cases flat) legal run
   refine ⟨source, ?_⟩
   rw [check.Checker.named_const.eq_def] at source
   obtain ⟨resolved, _, source⟩ := bind_eq_ok source

@@ -1,5 +1,7 @@
 import Layered.Stateful.EvalPollSim
-import Layered.Stateful.DeclareExpectedP
+import Layered.Stateful.DeclareNodeP
+import Layered.Stateful.CallFrames
+import LeapRefinement.Transfer.Twin.TermLevels
 import Layered.Check.InputPrefix
 
 /-! Row-T transfer proofs for `term.Terms.{node, constant, abstract_range, abstract_free}`
@@ -526,6 +528,58 @@ theorem term_constant_flat_src {t : term.Terms} {nm : U32} {us : Slice U32}
   obtain ⟨_, args, run⟩ := body_bind_lift_ok run
   rw [args, bind_ok]
   exact term_node_flat_src pre legal run
+
+/-- Replay both verdicts of a named constant lookup, including mapped name, declaration and hint reads. -/
+theorem _root_.Leap.Host.Transfer.check.Checker.named_const_flat_src
+    {ck : check.Checker} {nm : Str} {us : Slice U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (names : ArenaWF ck.en.env.names)
+    (nameMap : ∀ fm, (alloc.sync.Arc.deref ck.en.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (decls : ∀ fm, (alloc.sync.Arc.deref ck.en.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (terms : TermStoreWF ck.en.t.scope) (levels : ArenaWF ck.en.t.u.levels)
+    (heads : ∀ fm, (alloc.sync.Arc.deref ck.en.t.scope.hints.heads.base).flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (previous : ∀ fm, (alloc.sync.Arc.deref ck.en.t.scope.hints.previous.base).flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.check.Checker.named_const ck nm us).eval
+      (Twin.Body.Kernel.check.Checker.named_const ck nm us).entry q = Result.ok (out, rest)) :
+    ck.named_const nm us = Result.ok out ∧ TermsFlatWF out.2.en.t ∧ out.2.en.t.u = ck.en.t.u ∧
+      EngineStepFrame ck.en out.2.en ∧ out.2.en.s = ck.en.s := by
+  let pre : TermsFlatWF ck.en.t := ⟨terms, levels, ⟨heads, previous⟩⟩
+  rw [Twin.Body.Kernel.check.Checker.named_const.eq_body] at run
+  rw [check.Checker.named_const.eq_def]
+  obtain ⟨resolved, _, resolve, run⟩ := body_bind_ok run
+  rw [synthetic.require_src (fun m get fm flat => by
+    have eq : m = ck.en.env.name_map := (Result.ok_injective get).symm
+    subst m
+    exact nameMap fm flat) names legal resolve, bind_ok]
+  cases resolved with
+  | Err err =>
+    cases Result.ok_injective (body_lift_ok run).1
+    exact ⟨rfl, pre, rfl, ⟨rfl, rfl, TermsPrefix.refl _⟩, rfl⟩
+  | Ok resolved =>
+    dsimp only
+    obtain ⟨_, preResolve⟩ := body_prefix _ _ resolve
+    have legalResolve := allReplies_suffix (preResolve ▸ legal)
+    obtain ⟨decl, _, lookup, run⟩ := body_bind_ok run
+    rw [env.Environment.get_src decls names legalResolve lookup, bind_ok]
+    cases decl with
+    | Err err =>
+      cases Result.ok_injective (body_lift_ok run).1
+      exact ⟨rfl, pre, rfl, ⟨rfl, rfl, TermsPrefix.refl _⟩, rfl⟩
+    | Ok decl =>
+      dsimp only
+      obtain ⟨_, preDecl⟩ := body_prefix _ _ lookup
+      obtain ⟨⟨_, _⟩, _, constant, run⟩ := body_bind_ok run
+      obtain ⟨source, post, universes, hPrefix⟩ :=
+        term_constant_flat_src pre (allReplies_suffix (preDecl ▸ legalResolve)) constant
+      rw [source, bind_ok]
+      cases Result.ok_injective (body_lift_ok run).1
+      exact ⟨rfl, post, universes, ⟨rfl, rfl, hPrefix⟩, rfl⟩
 
 /-! ### `Storage.Insts.Leap_kernelScope_storeStore.intern` under `ScopeFlatWF` -/
 
