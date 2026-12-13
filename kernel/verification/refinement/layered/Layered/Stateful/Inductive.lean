@@ -19896,9 +19896,9 @@ theorem IndFailCore.of_rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
 the failed core into `RepFailed` of the poisoned model state. -/
 theorem repFailed_of_indFailCore {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (h : IndFailCore s₀ k g ctr s) :
-    ∃ g', RepFailed { s with transaction_failed := true } { k with failed := true } g' ctr := by
+    ∃ g', g'.marks = g.marks ∧ RepFailed { s with transaction_failed := true } { k with failed := true } g' ctr := by
   obtain ⟨_, _, rows, phys, forward, marks, caches⟩ := h
-  refine ⟨{ g with rows }, rfl, rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩⟩
+  refine ⟨{ g with rows }, rfl, rfl, rfl, ?_, ?_, ?_, ⟨caches.baseHolder, caches.constant⟩⟩
   · cases phys
     constructor <;> assumption
   · intro row member
