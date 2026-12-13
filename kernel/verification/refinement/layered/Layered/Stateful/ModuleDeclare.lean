@@ -1558,8 +1558,9 @@ private theorem mutual_declaration_success {blake3 : List UInt8 → Model.Digest
   obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
   obtain ⟨next, nextCount, length⟩ : ∃ next, mapLen before.env.decls = .ok next ∧
         next.val = k.effectiveRows.length + modelRows.length := by
-    have fits := effectiveRows_room_at_fresh_keys rep inv unique
+    have fits := effectiveRows_room_at_fresh_keys rep (Model.KM.allRows_names_nodup inv) unique
       (fun key mem => by obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem; exact (valid q found).1)
+      le_rfl rep.packed.bounded.names
       (fun key mem => by obtain ⟨q, found, rfl⟩ := List.mem_map.mp mem; exact (members q found).1.names.1)
     rcases mutual_scan_start arenas.terms arenas.keys.tables flagged inserted with ⟨_, impossible, _⟩ |
       ⟨names, scope, mid, iter, outcome, _, _, frame, atMembers, insertion, returned⟩

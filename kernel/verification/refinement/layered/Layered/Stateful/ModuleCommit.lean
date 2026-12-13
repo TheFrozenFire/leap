@@ -1074,7 +1074,8 @@ private theorem restore_partial_definitions_unmask_full
     {sFl sFl0 s2_0 : parse.Input} {kFl : Model.KM} {g : RepGhost}
     (packed : RepPacked sFl g.rows) (partialShape : PartialShape sFl.env)
     (live : EnvOK sFl.t sFl.env synthetic.Context.LIVE g.rows)
-    (caches : RepCaches sFl g) (identity : DeclIdentityOK sFl kFl.toK.entries g.rows)
+    (context : ContextWellFormed sFl) (declsClosed : DeclsClosed sFl.t sFl.env)
+    (identity : DeclIdentityOK sFl kFl.toK.entries g.rows)
     (localFlat : sFl.views.«local».flat = none)
     (closures : FlatBaseOK GetKind.VecU64.kind.record sFl.views.closures)
     (maskedNodup : (sFl.views.partial_definitions.val.map (·.«name»)).Nodup)
@@ -1113,7 +1114,7 @@ private theorem restore_partial_definitions_unmask_full
     EnvNamesIn rows2 (arenaLen s2_0.env.names) ∧
     QuotKindValid rows2 ∧
     DeclIdentityOK s2_0 kFl.toK.entries rows2 ∧
-    CachedContextOK s2_0 ∧
+    ContextWellFormed s2_0 ∧
     sFl.generations.val ≤ s2_0.generations.val ∧
     ((s2_0.env = sFl.env ∧ s2_0.context = sFl.context ∧ s2_0.generations = sFl.generations) ∨
       (sFl.generations.val < s2_0.context.generation.val ∧ s2_0.context.generation = s2_0.generations)) := by
@@ -1168,23 +1169,18 @@ private theorem restore_partial_definitions_unmask_full
     have hrows2Eq : rows2 = g.rows := by
       funext h; simp [rows2, unmaskedRows, hpdsNil]
     subst hs2Eq
-    have hcached0 : CachedContextOK { sFl with views := { sFl.views with installed_blocks := alloc.vec.Vec.new _ } } := by
-      refine ⟨caches.cached.1, caches.cached.2.1, caches.cached.2.2.1, fun text ht o hs => ?_⟩
-      exact caches.cached.2.2.2 text ht o (by
-        unfold parse.views.Input.spelling parse.views.ModuleViews.visible parse.views.ModuleViews.includes at hs ⊢
-        exact hs)
     refine ⟨rfl, hpdsNil, by show EnvRows sFl.env rows2; rw [hrows2Eq]; exact packed.envRows,
       EnvNonDeclEq.refl _, packed.keys.keys, fun _ h => h, rfl,
       fun m d hd => ⟨d, hd, RowKept.refl d⟩,
       partialShape, by show EnvOK sFl.t sFl.env synthetic.Context.LIVE rows2; rw [hrows2Eq]; exact live,
-      caches.declsClosed,
+      declsClosed,
       by show EnvHandlesIn sFl.t rows2; rw [hrows2Eq]; exact packed.envHandles,
       by show EnvNamesIn rows2 (arenaLen sFl.env.names); rw [hrows2Eq]; exact packed.envNames,
       by show QuotKindValid rows2; rw [hrows2Eq]; exact packed.quotValid,
       by show DeclIdentityOK { sFl with views := { sFl.views with installed_blocks := alloc.vec.Vec.new _ } } kFl.toK.entries rows2
          rw [hrows2Eq]
          exact DeclIdentityOK.of_arenasExtend (s₀ := sFl) (arenasExtend_of_eq rfl rfl rfl).1 identity,
-      hcached0, le_refl _, .inl ⟨rfl, rfl, rfl⟩⟩
+      context, le_refl _, .inl ⟨rfl, rfl, rfl⟩⟩
   | true =>
     simp only [hbVal, ↓reduceDIte] at hrun
     obtain ⟨⟨mv1, e1⟩, u1, u2, rfl, hrestRun, hccRun⟩ := BodyRun.bind hrun
@@ -1406,7 +1402,7 @@ private theorem restore_partial_definitions_unmask_full
           exact ⟨d1, by rw [hrows1.map n, hd1]⟩
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          obtain ⟨d0, hd0⟩ := caches.declsClosed.consts m d
+          obtain ⟨d0, hd0⟩ := declsClosed.consts m d
             (by rw [packed.envRows.map m, hrm]) root hroot n hreach
           rw [packed.envRows.map n] at hd0
           have hnSome : (g.rows n).isSome := by rw [Result.ok_injective hd0]; rfl
@@ -1422,7 +1418,7 @@ private theorem restore_partial_definitions_unmask_full
           cases hk : d0.kind <;> rw [hk] at hp <;> simp [declMeta, plainKind, hk] at hp hn
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          obtain ⟨d0, hd0⟩ := caches.declsClosed.blockMeta m d
+          obtain ⟨d0, hd0⟩ := declsClosed.blockMeta m d
             (by rw [packed.envRows.map m, hrm]) n hn
           rw [packed.envRows.map n] at hd0
           have hnSome : (g.rows n).isSome := by rw [Result.ok_injective hd0]; rfl
@@ -1437,7 +1433,7 @@ private theorem restore_partial_definitions_unmask_full
           exact hspelled1 nm ((maskedDeclOK d0 hd0).nat root hroot e k hbel hcell nm hnm)
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          exact hspelled1 nm (caches.declsClosed.nat m d
+          exact hspelled1 nm (declsClosed.nat m d
             (by rw [packed.envRows.map m, hrm]) root hroot e k hbel hcell nm hnm)
       · intro m d hd root hroot e x hbel hcell nm hnm
         rw [hrows1.map m] at hd
@@ -1448,7 +1444,7 @@ private theorem restore_partial_definitions_unmask_full
           exact hspelled1 nm ((maskedDeclOK d0 hd0).str root hroot e x hbel hcell nm hnm)
         · push Not at hmem
           rw [hrows2_not_mem m hmem] at hrm
-          exact hspelled1 nm (caches.declsClosed.str m d
+          exact hspelled1 nm (declsClosed.str m d
             (by rw [packed.envRows.map m, hrm]) root hroot e x hbel hcell nm hnm)
     have hhandles1 : EnvHandlesIn sFl.t rows2 := by
       intro n d hd
@@ -1518,7 +1514,7 @@ private theorem restore_partial_definitions_unmask_full
       by rw [hs2Env]; exact hlen1, by rw [hs2Env]; exact hkept,
       by rw [hs2Env]; exact hps1, by rw [hs2Env]; exact hlive1,
       by rw [hs2Env]; exact hdc1, hhandles1, by rw [hs2Env]; exact hnames1,
-      hquot1, hid2, hcached2, by rw [← hgenEq]; omega, .inr ⟨hgenGt, hgenEq⟩⟩
+      hquot1, hid2, .of_cached hcached2, by rw [← hgenEq]; omega, .inr ⟨hgenGt, hgenEq⟩⟩
 
 private theorem repPacked_commit_close
     {sFl s2 sOut : parse.Input} {rows1 rows2 : U32 → Option env.Decl}
@@ -2522,10 +2518,26 @@ private theorem repMarks_commit_close
     rootView := fun i m' mk' _ hmk' hv => by
       rw [htailViewNone i mk' hmk'] at hv; cases hv }
 
+/-- Cache data read between the empty-queue flush and the context refresh at module close. -/
+structure ModuleCloseCaches (s : parse.Input) (g : RepGhost) : Prop where
+  context : ContextWellFormed s
+  declsClosed : DeclsClosed s.t s.env
+  rollback : RepCachesFailed s
+  packageHolder : HolderOK s.t s.env s.package_verdicts.1 s.package_verdicts.2
+  pool : ∀ st ∈ s.stores.val, StorePoolEntryOK s g.rows st
+  poolPhys : ∀ st ∈ s.stores.val, StorePhysOK st s.t.scope s.env.names
+  entry : EntryPhys s
+  fingerprints : FingerprintsValidFor s s.fingerprints
+
+private theorem ModuleCloseCaches.of_caches {s : parse.Input} {g : RepGhost}
+    (caches : RepCaches s g) : ModuleCloseCaches s g :=
+  ⟨.of_cached caches.cached, caches.declsClosed, ⟨caches.baseHolder, caches.constant⟩,
+    caches.packageHolder, caches.pool, caches.poolPhys, caches.entry, caches.fingerprints⟩
+
 private theorem repCaches_commit_close
     {sFl s2 sOut : parse.Input} {g : RepGhost}
     {rows2 : U32 → Option env.Decl} {marks' : List SavedMark}
-    (packedFl : RepPacked sFl g.rows) (cachesFl : RepCaches sFl g)
+    (packedFl : RepPacked sFl g.rows) (cachesFl : ModuleCloseCaches sFl g)
     (htEq : sOut.t = sFl.t)
     (hnd2 : EnvNonDeclEq s2.env sFl.env)
     (hag5 : EnvAgrees sOut.env s2.env)
@@ -2617,7 +2629,7 @@ private theorem repCaches_commit_close
   refine {
     cached := hcachedOut
     packageHolder := by rw [hfieldsSame.2.1]; exact hHold hc.packageHolder
-    baseHolder := by rw [hfieldsSame.2.2.1]; exact hHold hc.baseHolder
+    baseHolder := by rw [hfieldsSame.2.2.1]; exact hHold hc.rollback.baseHolder
     pool := fun st hst => by
       rw [hfieldsSame.1] at hst
       rcases hc.pool st hst with ⟨hg0, hh, hall⟩ | ⟨tag, hg0, hl0, hle, hh, hnb, hread⟩
@@ -2673,7 +2685,7 @@ private theorem repCaches_commit_close
     natLitVisible := NatLiteralVisibleOK.of_all_false hrecFalse hdepFalse
     declsClosed := by rw [htEq]; exact hdcOut
     fingerprints := by rw [hfieldsSame.2.2.2.1]; exact FingerprintsValidFor.mono hc.fingerprints hfpAgree
-    constant := ⟨hrecFalse, by rw [hfieldsSame.2.2.2.2.2]; exact hc.constant.2⟩ }
+    constant := ⟨hrecFalse, by rw [hfieldsSame.2.2.2.2.2]; exact hc.rollback.constant.2⟩ }
 
 /-- Helper: `refresh_context` only passes `transaction_failed` through untouched on `.ok` runs. -/
 private theorem refresh_context_congr_failed_ok {s s' : parse.Input} {force : Bool} (b : Bool)
@@ -3249,7 +3261,7 @@ theorem commit_close_after_flush_core
     {uRest rRest uCt rCt uClose rClose : Cursor pureSignature}
     (packed : RepPacked sFl g.rows) (partialShape : PartialShape sFl.env)
     (live : EnvOK sFl.t sFl.env synthetic.Context.LIVE g.rows)
-    (caches : RepCaches sFl g) (declIdentity : DeclIdentityOK sFl kFl.toK.entries g.rows)
+    (caches : ModuleCloseCaches sFl g) (declIdentity : DeclIdentityOK sFl kFl.toK.entries g.rows)
     (marks : RepMarksM sFl kFl g ctr) (closeViews : RepViewsCloseInput sFl kFl M g.rows)
     (hnotFailed : kFl.failed = false)
     (hnoDeferred : deferredIndices kFl.toK.entries = [])
@@ -3314,8 +3326,8 @@ theorem commit_close_after_flush_core
     exact hty
   -- Step A: `restore_partial_definitions_unmask_full`
   obtain ⟨hs2Shape, hs2PdsEmpty, hrows2, hnd2, hkeys2, hj2, hlen2, hkept2, hps2, hlive2,
-      hdc2, hhandles2, hnames2, hquot2, hid2, hcached2, hgenLe2, hcompat2⟩ :=
-    restore_partial_definitions_unmask_full packed partialShape live caches declIdentity
+      hdc2, hhandles2, hnames2, hquot2, hid2, context2, hgenLe2, hcompat2⟩ :=
+    restore_partial_definitions_unmask_full packed partialShape live caches.context caches.declsClosed declIdentity
       hlocalFlat closeViews.viewsBases.2 closeViews.maskedNodup closeViews.maskedExact closeViews.maskedDeclOK
       maskedFlags rfl hMaskedIdFl hMaskedTy hqRest hrestRun
 
@@ -3413,13 +3425,8 @@ theorem commit_close_after_flush_core
     refresh_context_packed_src hfmN4 hfmL4 hfmD4 hclo4 hqClose (BodyRun.truncate hrcRun)
   obtain ⟨hs3Shape, _, hgenLe3, hctx3⟩ := refresh_context_progress hrcSrc4
   have hcached3 : CachedContextOK s3 := by
-    have hlive4 : s4.context.live = false := by rw [hs4Eq]; exact hcached2.2.1
-    have hgen4 : s4.context.generation.val ≤ s4.generations.val := by rw [hs4Eq]; exact hcached2.2.2.1
-    have hkr4 : ∀ ev, KnownResolutions ev s4.context s4.context.known := by
-      intro ev i text o ht hkn
-      rw [EnterViewProof.synthetic_resolve_dead_eq ev s2_0.env hlive4 text]
-      rw [hs4Eq] at hkn ⊢; exact hcached2.1 i text o ht hkn
-    exact refresh_context_cached_of_wf hkr4 hlive4 hgen4 hrcSrc4
+    exact refresh_context_cached_of_wf (by rw [hs4Eq]; exact context2.1)
+      (by rw [hs4Eq]; exact context2.2.1) (by rw [hs4Eq]; exact context2.2.2) hrcSrc4
   -- Define final output state `sOut` (which is definitionally the post-state!)
   let sOut : parse.Input := { s3 with transaction := smIn.cp.parent, transaction_failed := false }
   have hsOutT : sOut.t = sFl.t := by dsimp only [sOut]; rw [hs3Shape, hs4Eq, hs2Shape]
@@ -4498,7 +4505,7 @@ private theorem commit_module_inner_for_encode_sim_strong
         exact List.eq_nil_of_length_eq_zero h0.symm
       dsimp only at hrestRun hrcRun
       obtain ⟨hrepOut, hextraFl, hExtFlOut, hkeysOut, hlookArt, _, hdomSame⟩ :=
-        commit_close_after_flush_core hrepFl.packed hrepFl.partialShape hrepFl.live hrepFl.caches
+        commit_close_after_flush_core hrepFl.packed hrepFl.partialShape hrepFl.live (.of_caches hrepFl.caches)
           hrepFl.identityOK hrepFl.marks (repViewsCloseInput_of_views hrepFl.views hnative hkv hvMod)
           hrepFl.notFailed.2 hnoDeferred hJobsFlEmpty hrepFl.views.localFlatNone
           hartNoneM hmaskedFind hmaskedFlags (Model.KM.allRows_names_nodup hinvFl) hnative
@@ -5957,7 +5964,7 @@ theorem commit_import_inner_physical
     {smIn smOut : SavedMark} {srest : List SavedMark}
     (packed : RepPacked s g.rows) (partialShape : PartialShape s.env)
     (live : EnvOK s.t s.env synthetic.Context.LIVE g.rows)
-    (caches : RepCaches s g) (declIdentity : DeclIdentityOK s k.toK.entries g.rows)
+    (caches : ModuleCloseCaches s g) (declIdentity : DeclIdentityOK s k.toK.entries g.rows)
     (marks : RepMarksM s k g ctr) (closeViews : RepViewsCloseInput s k M g.rows)
     (healthy : s.transaction_failed = false) (modelHealthy : k.failed = false)
     (empty : s.jobs.val = []) (complete : s.clique = none)
