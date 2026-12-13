@@ -123,12 +123,12 @@ theorem compare_sound (source : Kernel.verified_arena.Arena Kernel.level_ast.Uni
     intro ρ n m hn hm
     exact Nat.le_of_eq (hn.functional hm)
   · obtain ⟨left, hl, h⟩ := bind_eq_ok h
-    have hl' := normalize_spec source cs hw a left hl
+    have hl' := normalize_spec source cs a left hl
     cases left with
     | none => simp at h
     | some left =>
       obtain ⟨right, hr, h⟩ := bind_eq_ok h
-      have hr' := normalize_spec source cs hw b right hr
+      have hr' := normalize_spec source cs b right hr
       cases right with
       | none => simp at h
       | some right =>
@@ -206,7 +206,6 @@ def LevelArenaEarlier (source : Kernel.verified_arena.Arena Kernel.level_ast.Uni
 /-- `verified_universe.definitely_positive` returning `true` implies `0 < u.eval ν` at every valuation. -/
 theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {a : U32} {u : Level ps.length}
-    (hw : ArenaWF source)
     (hu : UnivDenotes (arenaCell source) ps hnodup a u)
     (h : Kernel.verified_universe.definitely_positive source a = ok true) :
     ∀ ν, 0 < u.eval ν := by
@@ -277,7 +276,7 @@ theorem definitely_positive_sound {source : Kernel.verified_arena.Arena Kernel.l
 at the all-zero valuation, refuting universal positivity. -/
 theorem definitely_not_positive_zero {source : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {a : U32} {u : Level ps.length}
-    (hw : ArenaWF source) (hearl : LevelArenaEarlier source)
+    (hearl : LevelArenaEarlier source)
     (hu : UnivDenotes (arenaCell source) ps hnodup a u)
     (h : Kernel.verified_universe.definitely_positive source a = ok false) :
     u.eval (fun _ => 0) = 0 := by
@@ -389,7 +388,7 @@ private theorem contains_list_u32 (xs : List U32) (p : U32) :
 /-- `verified_level_scope.allowed` returning `true` certifies `SafeScopedUniv` directly
 (no preexisting reading hypothesis required). -/
 theorem allowed_safe_scoped (source : Kernel.verified_arena.Arena Kernel.level_ast.Univ)
-    (ps : Slice U32) (hw : ArenaWF source) :
+    (ps : Slice U32) :
     ∀ index, Kernel.verified_level_scope.allowed source index ps = ok true →
       SafeScopedUniv (arenaCell source) ps.val index := by
   partial_induct Kernel.verified_level_scope.allowed
@@ -464,7 +463,7 @@ theorem allowed_univ_denotes {source : Kernel.verified_arena.Arena Kernel.level_
     {ps : Slice U32} (hw : ArenaWF source) (hnodup : ps.val.Nodup) {index : U32}
     (h : Kernel.verified_level_scope.allowed source index ps = ok true) :
     ∃ u : Level ps.val.length, UnivDenotes (arenaCell source) ps.val hnodup index u := by
-  obtain ⟨r, hr⟩ := SafeScopedUniv.toRawUnivDenotes hnodup (allowed_safe_scoped source ps hw index h)
+  obtain ⟨r, hr⟩ := SafeScopedUniv.toRawUnivDenotes hnodup (allowed_safe_scoped source ps index h)
   exact ⟨⟦r⟧, r, hr, rfl⟩
 
 /-! ### First-match parameter lookup and identity check (`verified_level_subst`) -/
@@ -535,7 +534,7 @@ theorem lookup_spec {ps args n out}
 argument slot decodes to `.Param params[k]` in `source`. -/
 theorem identity_loop_spec (params args : Slice U32)
     (source : Kernel.verified_arena.Arena Kernel.level_ast.Univ)
-    (hw : ArenaWF source) (hlen : params.val.length = args.val.length) :
+    (hlen : params.val.length = args.val.length) :
     ∀ i, Kernel.verified_level_subst.identity_loop params args source i = ok (Sum.inr ()) →
       ∀ (k : Nat) (hk : k < params.val.length), i.val ≤ k →
         arenaCell source (args.val[k]'(by omega)).val = some (.Param (params.val[k]'hk)) := by
@@ -610,6 +609,6 @@ theorem identity_sound {source : Kernel.verified_arena.Arena Kernel.level_ast.Un
         simp only [bne_iff_ne, ne_eq, not_not] at hnotne
         simpa [Slice.len] using congrArg UScalar.val hnotne
       refine ⟨hlen, fun i => ?_⟩
-      exact identity_loop_spec params args source hw hlen 0#usize hs i.val i.isLt (Nat.zero_le _)
+      exact identity_loop_spec params args source hlen 0#usize hs i.val i.isLt (Nat.zero_le _)
 
 end Leap.Refinement.Levels
