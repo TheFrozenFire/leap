@@ -1353,4 +1353,16 @@ theorem recursorRulesPackedBacking {ck : check.Checker} {d : env.Decl}
   ⟨recursorRulesPreserveTypesFrame checkerPackedBases call,
     recursorRulesPreserveTypesFrame checkerUtf8Frame call⟩
 
+/-- Allocating parameter levels keeps the exact packed term bases. -/
+theorem termsParamLevelsPackedBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
+    (call : term.Terms.param_levels t ps = .ok out) : Layered.Session.TermsBackingKept t out.2 :=
+  termsParamLevelsFrame checkerPackedBases call
+
+/-- Opening parameter locals preserves the packed term bases and validity of all string cells. -/
+theorem paramLocalsPackedBacking {ck : check.Checker} {ty : U32} {count : Usize}
+    {out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker}
+    (call : inductive.param_locals ck ty count = .ok out) :
+    Layered.Session.TermsBackingKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
+  ⟨paramLocalsFrame checkerPackedBases call, paramLocalsFrame checkerUtf8Frame call⟩
+
 end Layered.Stateful
