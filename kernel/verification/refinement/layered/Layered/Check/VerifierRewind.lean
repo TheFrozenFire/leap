@@ -86,7 +86,7 @@ private theorem arenaTruncatePast {T : Type} [ArenaRecord T] {a out : verified_a
 
 /-- Rewinding an extended verifier store to its entry checkpoint restores the entry's cells and keeps
 every fork field. -/
-theorem verifier_rewind_frame (arc : ArcBaseGetMutLaw) {entry built out : term.Terms} {cp : term.TermsCheckpoint}
+theorem verifier_rewind_frame {entry built out : term.Terms} {cp : term.TermsCheckpoint}
     (store : StoreOK entry.u.levels entry.scope) (levels : LevelArenaWF entry.u.levels)
     (inst : InstOK entry) (checkpoint : term.Terms.checkpoint entry = Result.ok cp) (ext : TermsPrivExt entry built)
     (call : term.Terms.rewind built cp = Result.ok out) :
