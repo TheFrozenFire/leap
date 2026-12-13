@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""List a gated round's unused variables, discarded bindings or direct-rule premises, each site by its declaration.
+
+Usage: binder-sites.py unused HEAD LOG... | binder-sites.py discarded HEAD | binder-sites.py premises HEAD
+
+Sources are read at commit HEAD from the package directories of PACKAGES; a file is named by its path relative to its
+package, as Lake prints it, and must lie in exactly one of them.
+
+unused: a site is one `Variable name `x` is not explicitly referenced.` warning of Lean's unused-variables linter in
+the logs, identified by file, line, column and variable; a site several logs report counts once. The token at its
+position must be the variable. Its row is `file <TAB> declaration <TAB> variable <TAB> kind:part`, where kind is the
+enclosing command's keyword and part is `signature` for a position before the command's `:=`, `where` or first `|`
+alternative (a `let` or `have` in the statement keeps its own `:=`) and `body` after it.
+
+discarded: a site is a `have _ := x`, `have _ : T := x`, `let _ := x` or `let _ : T := x` binding whose right-hand side
+is the single name `x`, which keeps a hypothesis referenced without using it, in any Lean file of the packages. Its row
+is `file <TAB> declaration <TAB> x <TAB> form`.
+
+premises: a site is each name of a binder group `(x y : F ...)` (or `{`, `⦃`, `[`) in any Lean file of the packages
+whose type is a family F of premise-families.txt (named by its last component) applied to names or bracketed terms.
+Its row is `file <TAB> declaration <TAB> x <TAB> F:part`.
+
+The declaration is the full name of a theorem, lemma, def, abbrev, instance, structure, class, inductive, opaque or
+axiom, qualified by the enclosing namespaces, `#audit_export NAME` or `check_definition_pinned NAME` for those
+commands, or `variable` for a `variable` command. The output is the line `HEAD <sha>` followed by the rows, sorted, one
+row per site: a declaration with the same name at two sites has two equal rows. A site in any other command, in an
+anonymous instance or example, or at a position that does not hold its variable fails: the problems are printed to
+stderr and the exit status is 1.
+"""
+import bisect
+import posixpath
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+AUDIT = Path(__file__).resolve().parent
+# The refinement project and its path dependency.
+PACKAGES = ("kernel/verification/refinement", "kernel/verification/metalean")
+SITE = re.compile(r"warning: (\S+\.lean):([0-9]+):([0-9]+): Variable name `([^`]+)` is not explicitly referenced\.")
+DISCARD = re.compile(r"(?:have|let)\s+_\s*:")
+FAMILIES = {l for l in (AUDIT / "premise-families.txt").read_text().splitlines() if l and not l.startswith("#")}
+BINDER_OPEN = {"(", "{", "⦃", "["}
+DECLARATIONS = {"theorem", "lemma", "def", "abbrev", "instance", "structure", "class", "inductive", "opaque", "axiom",
+                "example"}
+NAMED_COMMANDS = {"#audit_export", "check_definition_pinned"}
+MODIFIERS = {"private", "protected", "noncomputable", "partial", "unsafe", "nonrec", "public", "meta", "scoped",
+             "local"}
+# Column-0 words that continue the command before them.
+CONTINUATIONS = {"where", "with", "termination_by", "decreasing_by", "in", "then", "else", "do", "by", "fun", "at",
+                 "using", "generalizing", "from", "extends"}
+OPEN = {"(", "[", "{", "⟨", "⦃", "‹", "@[", "#[", "%["}
+CLOSE = {")", "]", "}", "⟩", "⦄", "›"}
+BINDING = {"let", "have", "letI", "haveI"}
+# Words after `:=` that begin a term rather than name one.
+TERM_KEYWORDS = {"by", "fun", "match", "if", "show", "do", "let", "have", "calc", "sorry", "nomatch", "nofun", "open",
+                 "set_option"}
+ATOM = r"(?:«[^»]*»|(?![λΠΣ])[^\W\d][\w'!?₀-ₜᵢ-ᵪ]*)"
+# Block comments nest; LEXEME matches them up to four levels deep and an unmatched `/-` fails.
+COMMENT_TEXT = r"(?:[^/-]|/(?!-)|-(?!/))"
+COMMENT = rf"/-(?:{COMMENT_TEXT}|/-(?:{COMMENT_TEXT}|/-(?:{COMMENT_TEXT}|/-{COMMENT_TEXT}*-/)*-/)*-/)*-/"
+LEXEME = re.compile(rf"""\s+|--[^\n]*|(?P<comment>{COMMENT})|(?P<unmatched>/-)
+    |(?P<string>r(?P<hashes>\#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*")|(?P<char>'(?:\\[^']*|[^\\])')
+    |(?P<word>\#?{ATOM}(?:\.{ATOM})*)|(?P<symbol>:=|=>|@\[|\#\[|%\[|.)""", re.VERBOSE | re.DOTALL)
+
+
+class Token:
+    __slots__ = ("line", "col", "text", "depth", "word", "first")
+
+    def __init__(self, line, col, text, depth, word, first):
+        self.line, self.col, self.text, self.depth, self.word, self.first = line, col, text, depth, word, first
+
+
+def lex(text):
+    """The code tokens of Lean source, without comments; each with its bracket depth and whether it starts its line."""
+    starts = [0] + [m.end() for m in re.finditer("\n", text)]
+    out, depth, last_line = [], 0, 0
+    for match in LEXEME.finditer(text):
+        kind = match.lastgroup
+        if kind is None or kind == "comment":
+            continue
+        begin = match.start()
+        line = bisect.bisect_right(starts, begin)
+        if kind == "unmatched":
+            raise ValueError(f"line {line}: a block comment that does not close within four levels")
+        token = match.group()
+        if token in CLOSE:
+            depth -= 1
+        out.append(Token(line, begin - starts[line - 1], token, depth, kind == "word", last_line != line))
+        last_line = line
+        if token in OPEN:
+            depth += 1
+    return out
+
+
+def head(tokens, k, end):
+    """The keyword and name a command starting at token k states; its name is None when it has none."""
+    while k < end:
+        t = tokens[k].text
+        if t == "@[":
+            depth = tokens[k].depth
+            k += 1
+            while k < end and not (tokens[k].text == "]" and tokens[k].depth == depth):
+                k += 1
+            k += 1
+        elif t in MODIFIERS:
+            k += 1
+        elif t in ("open", "set_option", "omit", "include") and any(
+                tokens[j].text == "in" and tokens[j].depth == tokens[k].depth for j in range(k, end)):
+            k = next(j for j in range(k, end) if tokens[j].text == "in" and tokens[j].depth == tokens[k].depth) + 1
+        else:
+            break
+    if k >= end:
+        return None, None, k
+    keyword = tokens[k].text
+    k += 1
+    if keyword == "class" and k < end and tokens[k].text == "inductive":
+        k += 1
+    if keyword == "instance" and k < end and tokens[k].text == "(":
+        depth = tokens[k].depth
+        k += 1
+        while k < end and not (tokens[k].text == ")" and tokens[k].depth == depth):
+            k += 1
+        k += 1
+    name = None
+    named = (DECLARATIONS - {"example"}) | NAMED_COMMANDS | {"namespace", "section", "end"}
+    if keyword in named and k < end and tokens[k].word and tokens[k].line == tokens[k - 1].line:
+        name = tokens[k].text
+        k += 1
+    return keyword, name, k
+
+
+def part(tokens, k, site):
+    """Whether token `site` lies before or after the header of the declaration whose name ends at token k."""
+    bindings = matches = 0
+    for j in range(k, site):
+        t = tokens[j]
+        if t.depth != 0:
+            continue
+        if t.text in BINDING:
+            bindings += 1
+        elif t.text == "match" or (t.text == "fun" and j + 1 < len(tokens) and tokens[j + 1].text == "|"):
+            matches += 1
+        elif t.text == "with" and matches:
+            matches -= 1
+        elif t.text == ":=" and bindings:
+            bindings -= 1
+        elif t.text in (":=", "where") or (t.text == "|" and t.first and not matches):
+            return "body"
+    return "signature"
+
+
+def commands(path, tokens):
+    """Each top-level command as (first token, keyword, declaration or None, end of its name), and scope problems."""
+    starts = [k for k, t in enumerate(tokens) if t.col == 0 and t.depth == 0 and (t.word or t.text == "@[")
+              and t.text not in CONTINUATIONS
+              and not (t.text == "deriving" and not (k + 1 < len(tokens) and tokens[k + 1].text == "instance"))]
+    found, scopes, problems = [], [], []
+    for index, k in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(tokens)
+        keyword, name, after = head(tokens, k, end)
+        qualified = None
+        # `namespace A.B` and `section A.B` open a scope per component, and `end A.B` closes them.
+        if keyword in ("namespace", "section"):
+            scopes += [(keyword, part) for part in (name.split(".") if name else [None])]
+        elif keyword == "mutual":
+            scopes.append((keyword, None))
+        elif keyword == "end":
+            for part in reversed(name.split(".") if name else [None]):
+                if not scopes or scopes[-1][1] != part:
+                    problems.append(f"{path}:{tokens[k].line}: `end {name or ''}` closes no open scope")
+                    break
+                scopes.pop()
+        elif keyword in NAMED_COMMANDS and name:
+            qualified = f"{keyword} {name}"
+        elif keyword == "variable":
+            qualified = keyword
+        elif keyword in DECLARATIONS and name:
+            namespace = ".".join(n for kind, n in scopes if kind == "namespace")
+            qualified = name[len("_root_."):] if name.startswith("_root_.") else \
+                f"{namespace}.{name}" if namespace else name
+        found.append((k, keyword, qualified, after))
+    return found, problems
+
+
+def enclosing(path, tokens, found, k):
+    """The command containing token k as (keyword, declaration, end of its name), or the problem why there is none."""
+    before = [c for c in found if c[0] <= k]
+    if before and before[-1][2] is not None:
+        return before[-1][1:]
+    what = f"a `{before[-1][1]}` command" if before else "the file header"
+    return f"{path}:{tokens[k].line}:{tokens[k].col}: `{tokens[k].text}` lies in {what}, not a named declaration"
+
+
+def unused(path, source, sites):
+    """The rows of a file's unused-variable sites, and the problems."""
+    tokens = lex(source)
+    found, problems = commands(path, tokens)
+    index = {(t.line, t.col): k for k, t in enumerate(tokens)}
+    rows = []
+    for line, col, variable in sites:
+        k = index.get((line, col))
+        if k is None or tokens[k].text.strip("«»") != variable:
+            problems.append(f"{path}:{line}:{col}: the source at HEAD does not hold `{variable}` there")
+            continue
+        command = enclosing(path, tokens, found, k)
+        if isinstance(command, str):
+            problems.append(command)
+            continue
+        keyword, qualified, after = command
+        rows.append(f"{path}\t{qualified}\t{variable}\t{keyword}:{part(tokens, after, k)}")
+    return rows, problems
+
+
+def discarded(path, source):
+    """The rows of a file's discarded bindings, and the problems."""
+    tokens = lex(source)
+    found, problems = commands(path, tokens)
+    rows = []
+    for k, t in enumerate(tokens[:-3]):
+        if t.text not in ("have", "let") or tokens[k + 1].text != "_":
+            continue
+        j = k + 2
+        if tokens[j].text == ":":
+            while j < len(tokens) and tokens[j].depth >= t.depth and not (
+                    tokens[j].text == ":=" and tokens[j].depth == t.depth):
+                j += 1
+        if j + 1 >= len(tokens) or tokens[j].text != ":=":
+            continue
+        value = tokens[j + 1]
+        following = tokens[j + 2] if j + 2 < len(tokens) else None
+        if not value.word or value.text in TERM_KEYWORDS or not (
+                following is None or following.line > value.line or following.text in (";", "in")
+                or following.depth < value.depth):
+            continue
+        command = enclosing(path, tokens, found, k)
+        if isinstance(command, str):
+            problems.append(command)
+            continue
+        form = f"{t.text} _ : T :=" if tokens[k + 2].text == ":" else f"{t.text} _ :="
+        rows.append(f"{path}\t{command[1]}\t{value.text}\t{form}")
+    return rows, problems
+
+
+def premises(path, source):
+    """The rows of a file's direct-rule premises, and the problems."""
+    tokens = lex(source)
+    found, problems = commands(path, tokens)
+    rows = []
+    for k, t in enumerate(tokens[:-1]):
+        family = tokens[k + 1].text.rsplit(".", 1)[-1]
+        if t.text != ":" or family not in FAMILIES:
+            continue
+        j = k
+        while j > 0 and tokens[j - 1].word and tokens[j - 1].depth == t.depth:
+            j -= 1
+        if j == k or tokens[j - 1].text not in BINDER_OPEN or tokens[j - 1].depth != t.depth - 1:
+            continue
+        # The type is the family applied to arguments: names and bracketed terms up to the binder's closing bracket.
+        i = k + 2
+        while i < len(tokens) and tokens[i].depth >= t.depth and (tokens[i].depth > t.depth or tokens[i].word):
+            i += 1
+        if i == len(tokens) or tokens[i].depth != t.depth - 1 or tokens[i].text not in CLOSE:
+            continue
+        command = enclosing(path, tokens, found, j)
+        if isinstance(command, str):
+            problems.append(command)
+            continue
+        keyword, qualified, after = command
+        rows += [f"{path}\t{qualified}\t{tokens[n].text}\t{family}:{part(tokens, after, n)}" for n in range(j, k)]
+    return rows, problems
+
+
+def git(*args, data=None):
+    return subprocess.run(["git", "-C", str(AUDIT), *args], input=data, capture_output=True, check=True).stdout
+
+
+def blobs(commit, paths):
+    """The text of each path at commit (paths relative to the repository root), read by one Git process."""
+    out = git("cat-file", "--batch", data="".join(f"{commit}:{p}\n" for p in paths).encode())
+    texts, pos = [], 0
+    for p in paths:
+        header_end = out.index(b"\n", pos)
+        fields = out[pos:header_end].split()
+        if fields[-1] == b"missing":
+            texts.append(None)
+            pos = header_end + 1
+            continue
+        size = int(fields[2])
+        texts.append(out[header_end + 1:header_end + 1 + size].decode())
+        pos = header_end + 2 + size
+    return texts
+
+
+def main(mode, head_rev, logs):
+    commit = git("rev-parse", "--verify", f"{head_rev}^{{commit}}").decode().strip()
+    rows, problems = [], []
+    if mode == "unused" and logs:
+        sites = {}
+        for log in logs:
+            for line in Path(log).read_text().splitlines():
+                if "is not explicitly referenced" not in line:
+                    continue
+                match = SITE.fullmatch(line)
+                if not match:
+                    problems.append(f"{log}: unrecognised warning line: {line}")
+                    continue
+                path, row, col, variable = match.groups()
+                sites.setdefault(path, set()).add((int(row), int(col), variable))
+        paths = sorted(sites)
+        texts = blobs(commit, [posixpath.normpath(posixpath.join(p, path)) for path in paths for p in PACKAGES])
+        for i, path in enumerate(paths):
+            sources = [t for t in texts[i * len(PACKAGES):(i + 1) * len(PACKAGES)] if t is not None]
+            if len(sources) != 1:
+                problems.append(f"{path}: in {len(sources)} package directories at {commit}, not one")
+                continue
+            found, failed = unused(path, sources[0], sorted(sites[path]))
+            rows += found
+            problems += failed
+    elif mode in ("discarded", "premises") and not logs:
+        # Only a file this test accepts can hold a site.
+        scan, candidate = {"discarded": (discarded, DISCARD.search),
+                           "premises": (premises, lambda text: any(f in text for f in FAMILIES))}[mode]
+        files = [f for f in git("ls-tree", "-r", "-z", "--full-tree", "--name-only", commit, "--",
+                                *(p + "/" for p in PACKAGES)).decode().split("\0") if f.endswith(".lean")]
+        for file, text in zip(files, blobs(commit, files)):
+            if candidate(text):
+                package = next(p for p in PACKAGES if file.startswith(p + "/"))
+                found, failed = scan(posixpath.relpath(file, package), text)
+                rows += found
+                problems += failed
+    else:
+        sys.exit(__doc__)
+    if problems:
+        sys.exit("\n".join(problems))
+    print(f"HEAD {commit}")
+    print("".join(r + "\n" for r in sorted(rows)), end="")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    main(sys.argv[1], sys.argv[2], sys.argv[3:])

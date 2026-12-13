@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """gate.sh passes a complete round and fails each planted defect of a build, report, replay, tree or baseline.
 
-Each case runs gate.sh in a temporary worktree of HEAD. Lake, the Aeneas setup and the report scripts are replaced by
-stand-ins that print the case's output; prebuild.sh's checks run for real.
+Each case runs gate.sh in a temporary worktree of HEAD, on a commit with the case's sources over a base commit with
+the previous round's. Lake, the Aeneas setup and the report scripts are replaced by stand-ins that print the case's
+output; prebuild.sh's checks run for real, and gate-baseline.sh derives the previous round's baseline from its logs
+and the base commit. The unused-variable warnings are lines of round 22b's build log (built at d2a011119a) with the
+path of a fixture file holding that file's source at d2a011119a.
 """
 import json
 import os
@@ -18,16 +21,57 @@ PYTHON = shutil.which("python3")
 BASH = shutil.which("bash")
 OPEN = ["A.first", "A.second"]
 AT = "audit/ReleaseAudit/TransferImports.lean:8:0"
+REFINEMENT = "kernel/verification/refinement"
+SOURCES = "d2a011119a"
+UNUSED = "warning: {}:{}:{}: Variable name `{}` is not explicitly referenced."
 
 
-def build_log(open_names=OPEN, axioms="propext,\n Classical.choice, sorryAx", extra=""):
+def show(revision, path):
+    return subprocess.check_output(["git", "-C", top, "show", f"{revision}:{REFINEMENT}/{path}"], text=True)
+
+
+def required_warnings():
+    """The unused-variable warnings of the required binders, at their positions in HEAD's sources."""
+    lines = []
+    for row in (audit / "required-binders.tsv").read_text().splitlines()[1:]:
+        path, command, variable, count = row.split("\t")
+        assert count == "1"
+        source = show("HEAD", path).split("\n")
+        start = next(i for i, l in enumerate(source) if l.startswith(command + " "))
+        line = next(i for i in range(start, len(source)) if f"({variable} :" in source[i])
+        lines.append(UNUSED.format(path, line + 1, source[line].index(f"({variable} :") + 1, variable))
+    return lines
+
+
+REQUIRED = required_warnings()
+# Round 22b's warnings for two files, as `GateSchema.lean` and `GateConcurrent.lean` (their sources at SOURCES).
+SCHEMA = [l.replace("layered/Layered/Check/StringSchema.lean", "GateSchema.lean") for l in [
+    "warning: layered/Layered/Check/StringSchema.lean:87:27: Variable name `hwf` is not explicitly referenced.",
+    "warning: layered/Layered/Check/StringSchema.lean:94:49: Variable name `hwf` is not explicitly referenced.",
+    "warning: layered/Layered/Check/StringSchema.lean:116:49: Variable name `hwf` is not explicitly referenced.",
+    "warning: layered/Layered/Check/StringSchema.lean:137:19: Variable name `hwf` is not explicitly referenced.",
+    "warning: layered/Layered/Check/StringSchema.lean:199:5: Variable name `hwf` is not explicitly referenced.",
+    "warning: layered/Layered/Check/StringSchema.lean:701:35: Variable name `hn` is not explicitly referenced."]]
+CONCURRENT = [l.replace("src/LeapRefinement/Host/Concurrent.lean", "GateConcurrent.lean") for l in [
+    "warning: src/LeapRefinement/Host/Concurrent.lean:242:11: Variable name `args` is not explicitly referenced.",
+    "warning: src/LeapRefinement/Host/Concurrent.lean:243:9: Variable name `call` is not explicitly referenced.",
+    "warning: src/LeapRefinement/Host/Concurrent.lean:243:14: Variable name `args` is not explicitly referenced.",
+    "warning: src/LeapRefinement/Host/Concurrent.lean:243:19: Variable name `ret` is not explicitly referenced.",
+    "warning: src/LeapRefinement/Host/Concurrent.lean:243:23: Variable name `outputs` is not explicitly referenced.",
+    "warning: src/LeapRefinement/Host/Concurrent.lean:244:9: Variable name `call` is not explicitly referenced.",
+    "warning: src/LeapRefinement/Host/Concurrent.lean:244:14: Variable name `args` is not explicitly referenced.",
+    "warning: src/LeapRefinement/Host/Concurrent.lean:245:9: Variable name `x` is not explicitly referenced."]]
+BINDERS = SCHEMA + CONCURRENT
+
+
+def build_log(open_names=OPEN, axioms="propext,\n Classical.choice, sorryAx", extra="", warnings=REQUIRED):
     lines = [f"info: {AT}: Checked 9 refinement theorems against the library axiom boundary.",
              "info: audit/ReleaseAudit/Statement.lean:22:0: Checked the semantic contracts of 1 registered exports.",
              "info: audit/ReleaseAudit/DagStatement.lean:20:0: Checked the semantic contracts of 1 registered exports.",
              "info: audit/ReleaseAudit/Claims.lean:94:0: Checked the semantic contracts of 5 registered exports.",
              *(f"info: {AT}: {n} reaches sorryAx" for n in open_names),
              f"info: x.lean:1:0: 'A.first' depends on axioms: [{axioms}]",
-             "warning: layered/L.lean:3:2: declaration uses `sorry`", extra]
+             "warning: layered/L.lean:3:2: declaration uses `sorry`", *warnings, extra]
     if open_names:
         lines += [f"error: {AT}: {len(open_names)} refinement theorems reach sorryAx.", "error: build failed"]
     else:
@@ -95,46 +139,61 @@ sys.exit("unexpected stand-in call: " + name + " " + " ".join(args))
 """
 
 
-def run(name, changes, expect, tree=None):
+def commit(work, message):
+    subprocess.run(["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                    "--allow-empty", "-m", message], check=True)
+
+
+def run(name, changes, expect, tree=None, prev_tree=None, prev=BUILD, listed=()):
+    """Run a case. expect is None for a pass, the checks a fail must name, or "setup" for gate.sh's exit 2."""
     case = dict(BASELINE, **changes)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         work = tmp / "work"
         subprocess.run(["git", "-C", top, "worktree", "add", "-q", "--detach", str(work), "HEAD"], check=True)
         try:
+            if prev_tree:
+                prev_tree(work)
+            commit(work, "previous round")
+            base = subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD"], text=True).strip()
             if tree:
                 tree(work)
+            commit(work, "round")
             bin_ = tmp / "bin"
             bin_.mkdir()
             text = STANDIN.format(python=PYTHON, real_python=PYTHON, real_bash=BASH)
             for tool in ("lake", "python3", "bash"):
                 (bin_ / tool).write_text(text)
                 (bin_ / tool).chmod(0o755)
-            prev = tmp / "prev"
-            prev.mkdir()
-            base = subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD~1"], text=True).strip()
-            (prev / "status").write_text(f"HEAD {base}\nopen-count={len(OPEN)}\n")
-            (prev / "open-names.txt").write_text("".join(n + "\n" for n in OPEN))
-            (prev / "axioms.txt").write_text("Classical.choice\npropext\nsorryAx\n")
-            (prev / "warnings.txt").write_text("layered/L.lean: declaration uses `sorry`\n")
-            (prev / "sorry.txt").write_text("layered/L.lean:3\n")
-            (prev / "imports.log").write_text(case.pop("prev_imports", IMPORTS))
-            (prev / "inventory.tsv").write_text(INVENTORY)
+            previous = tmp / "prev"
+            previous.mkdir()
+            (previous / "status").write_text(f"HEAD {base}\nopen-count={len(OPEN)}\n")
+            (previous / "default.log").write_text(prev)
+            (previous / "extra.log").write_text(prev)
+            subprocess.run([BASH, str(work / "kernel/verification/audit/gate-baseline.sh"), str(previous)], check=True)
+            (previous / "imports.log").write_text(case.pop("prev_imports", IMPORTS))
+            (previous / "inventory.tsv").write_text(INVENTORY)
+            for path, text in case.pop("prev_files", {}).items():
+                (previous / path).write_text(text) if text is not None else (previous / path).unlink()
             env = dict(os.environ, PATH=f"{bin_}:{os.environ['PATH']}", GATE_CASE=json.dumps(case),
                        GATE_OUT=str(tmp / "out"))
             result = subprocess.run([BASH, str(work / "kernel/verification/audit/gate.sh"), str(tmp / "out"),
-                                     str(prev)], env=env, capture_output=True, text=True,
+                                     str(previous)], env=env, capture_output=True, text=True,
                                     cwd=work / "kernel/verification/refinement")
             verdict_file = tmp / "out" / "verdict"
             verdict = verdict_file.read_text().strip() if verdict_file.exists() else ""
+            missing = [(f, t) for f, t in listed
+                       if not (tmp / "out" / f).exists() or t not in (tmp / "out" / f).read_text()]
         finally:
             subprocess.run(["git", "-C", top, "worktree", "remove", "--force", str(work)], check=True)
     checks = verdict.split(": ", 1)[1].split() if ": " in verdict else []
-    ok = (result.returncode == 0 and verdict.startswith("PASS") if expect is None else
-          result.returncode == 1 and verdict.startswith("FAIL") and all(c in checks for c in expect))
+    ok = (result.returncode == 2 and not verdict if expect == "setup" else
+          result.returncode == 0 and verdict.startswith("PASS") if expect is None else
+          result.returncode == 1 and verdict.startswith("FAIL") and all(c in checks for c in expect)) and not missing
     print(f"{name}: exit {result.returncode}, {verdict.split(' ')[0]} {' '.join(checks)}")
     if not ok:
-        sys.exit(f"{name}: expected {'PASS' if expect is None else expect}\n{result.stdout}\n{result.stderr}")
+        sys.exit(f"{name}: expected {'PASS' if expect is None else expect}, listed {missing}\n{result.stdout}\n"
+                 f"{result.stderr}")
 
 
 def stale_stamp(work):
@@ -154,6 +213,43 @@ def touch(path):
         subprocess.run(["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "t"],
                        check=True)
     return edit
+
+
+def write(files):
+    """Commit files of the refinement project: a path and its text, or a function of the text at HEAD."""
+    def edit(work):
+        for path, text in files.items():
+            f = work / REFINEMENT / path
+            f.write_text(text(f.read_text()) if callable(text) else text)
+            subprocess.run(["git", "-C", str(work), "add", str(f)], check=True)
+        commit(work, "sources")
+    return edit
+
+
+# The fixture files outside every Lake library, with their sources at SOURCES.
+GATE_FILES = {"GateSchema.lean": show(SOURCES, "layered/Layered/Check/StringSchema.lean"),
+              "GateConcurrent.lean": show(SOURCES, "src/LeapRefinement/Host/Concurrent.lean")}
+SHIFT = 3
+
+
+def shifted(line):
+    kind, path, row, rest = line.split(":", 3)
+    return f"{kind}:{path}:{int(row) + SHIFT}:{rest}"
+
+
+def log(binders, extra=""):
+    return build_log(warnings=REQUIRED + binders, extra=extra)
+
+
+def statement(old, new, append=""):
+    return write({"audit/ReleaseAudit/Statement.lean": lambda text: text.replace(old, new) + append})
+
+
+def warning_at(path, text, needle, variable):
+    """The unused-variable warning of `variable` at the first line of `text` containing `needle`."""
+    lines = text.split("\n")
+    row = next(i for i, l in enumerate(lines) if needle in l)
+    return UNUSED.format(path, row + 1, lines[row].index(needle) + needle.index(variable), variable)
 
 
 def dirty(work):
@@ -188,8 +284,6 @@ run("DAG export check twice", {"extra": (1, BUILD + [l for l in BUILD.split("\n"
     ["extra-exports:DagStatement"])
 run("DAG replay failure", {"leanchecker": ["ReleaseAudit.DagStatement"]}, ["replay:ReleaseAudit.DagStatement"])
 run("new audit warning", {"default": (1, build_log(extra="warning: audit/R.lean:1:0: something new"))}, ["warnings"])
-run("unused variable", {"default": (1, build_log(extra="warning: layered/M.lean:1:0: unused variable `h`"))},
-    ["warnings"])
 run("empty report", {"othersite": (0, "", "")}, ["othersite"])
 run("report without its marker", {"endwalk": (0, "HEAD\tx\n", "")}, ["endwalk"])
 run("contract failure row", {"othersite": (0, "SUMMARY\tstatements_by_source\t1\nBAD\tx\n", "")}, ["contracts"])
@@ -222,3 +316,49 @@ run("replay control failure", {"replaycontrol": (1, "Bad: exit 0, UNEXPECTED\n")
 run("changed module replay failure", {"leanchecker": ["Layered.Check.NdjsonTables"]},
     ["replay:Layered.Check.NdjsonTables"], tree=touch("layered/Layered/Check/NdjsonTables.lean"))
 run("dirty tree", {}, ["dirty-tree-before", "dirty-tree-after"], tree=dirty)
+
+# Unused variables and discarded bindings, by file, declaration and name.
+run("required binders listed", {}, None, listed=[("binders-required.txt", "\thost\t1\n")])
+run("unchanged binder list", {"default": (1, log(BINDERS)), "extra": (1, log(BINDERS))}, None,
+    prev_tree=write(GATE_FILES), prev=log(BINDERS))
+run("shrunk binder list", {"default": (1, log(BINDERS[1:])), "extra": (1, log(BINDERS[2:]))}, None,
+    prev_tree=write(GATE_FILES), prev=log(BINDERS))
+run("binder list across a line shift", {"default": (1, log([shifted(l) for l in BINDERS])),
+                                         "extra": (1, log([shifted(l) for l in BINDERS]))}, None,
+    prev_tree=write(GATE_FILES), tree=write({p: lambda t: "\n" * SHIFT + t for p in GATE_FILES}), prev=log(BINDERS))
+SCHEMA_NODE = warning_at("GateSchema.lean", GATE_FILES["GateSchema.lean"], "theorem syn_node (hwf", "hwf")
+run("same name unused in another declaration", {"default": (1, log(BINDERS + [SCHEMA_NODE]))}, ["unused-variables"],
+    prev_tree=write(GATE_FILES), prev=log(BINDERS), listed=[("unused-variables-new.txt", "syn_node\thwf")])
+run("higher multiplicity in one declaration", {"default": (1, log(BINDERS))}, ["unused-variables"],
+    prev_tree=write(GATE_FILES), prev=log([l for l in BINDERS if l != CONCURRENT[2]]),
+    listed=[("unused-variables-new.txt", "ocStep\targs")])
+EXAMPLE = "\nexample (hx : True) : True := trivial\n"
+run("unused variable outside a named declaration", {
+    "default": (1, log(BINDERS + [warning_at("GateSchema.lean", GATE_FILES["GateSchema.lean"] + EXAMPLE,
+                                             "example (hx", "hx")]))},
+    ["status:baseline", "unused-variables"], prev_tree=write(GATE_FILES),
+    tree=write({"GateSchema.lean": lambda t: t + EXAMPLE}), prev=log(BINDERS))
+run("absent binder baseline", {"prev_files": {"unused-variables.txt": None}}, "setup")
+run("empty discard baseline", {"prev_files": {"discarded-bindings.txt": ""}}, "setup")
+for form in ("have _ := h", "have _ : True := h", "let _ := h"):
+    run(f"new discarded binding `{form}`", {}, ["discarded-bindings"],
+        tree=write({"GateDiscard.lean": f"theorem gateDiscard (h : True) : True :=\n  {form}\n  trivial\n"}),
+        listed=[("discarded-bindings-new.txt", "GateDiscard.lean\tgateDiscard\th\t")])
+run("new direct-rule premise is listed", {}, None,
+    tree=write({"GatePremise.lean": "theorem gatePremise (arc : ArcGetMutLaw) : True := trivial\n"}),
+    listed=[("premises-new.txt", "GatePremise.lean\tgatePremise\tarc\tArcGetMutLaw:signature")])
+# The required binders: each must occur once, and any other site in their files is new.
+STATEMENT = show("HEAD", "audit/ReleaseAudit/Statement.lean")
+HOST = "(host : ExtractionAndHostPremises b)"
+run("required binder twice in its command", {"default": (1, log([warning_at(
+    "audit/ReleaseAudit/Statement.lean", STATEMENT.replace(HOST, HOST + " (host : True)"), "(host : True)", "host")]))},
+    ["unused-variables"], tree=statement(HOST, HOST + " (host : True)"))
+run("other variable in a required binder's command", {"default": (1, log([warning_at(
+    "audit/ReleaseAudit/Statement.lean", STATEMENT.replace(HOST, HOST + " (hx : True)"), "(hx : True)", "hx")]))},
+    ["unused-variables", "warnings"], tree=statement(HOST, HOST + " (hx : True)"))
+OTHER = "\ntheorem gateHost (host : True) : True := trivial\n"
+run("required binder's name in another declaration", {"default": (1, log([warning_at(
+    "audit/ReleaseAudit/Statement.lean", STATEMENT + OTHER, "(host : True)", "host")]))},
+    ["unused-variables"], tree=statement(HOST, HOST, OTHER), listed=[("unused-variables-new.txt", "gateHost\thost")])
+run("required binder missing", {"default": (1, build_log(warnings=REQUIRED[:1])),
+                                "extra": (1, build_log(warnings=REQUIRED[:1]))}, ["unused-variables"])
