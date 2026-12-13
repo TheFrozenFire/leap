@@ -1752,45 +1752,49 @@ structure RepViewsCloseInput (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
       ∀ rawArt art, o = some rawArt → k.artifactOf (UInt32.ofNat idx.val) = some art →
         InstalledArtifactMatches s rawArt art
   registryMatch :
-    s.views.names.len = s.views.parents.len ∧
     s.views.names.len = s.views.closures.len ∧
-    s.views.names.len = s.views.identities.len ∧
+    s.views.parents.len = s.views.closures.len ∧
+    s.views.identities.len = s.views.closures.len ∧
     (∃ n, Layered.Session.mapLen s.views.artifacts = .ok n ∧ n.val = k.artifacts.length) ∧
     (∃ n, Layered.Session.mapLen s.views.modules = .ok n ∧
       n.val = k.artifacts.length + (if k.view.isSome then 1 else 0)) ∧
     (∀ idx : U32,
-      (∃ ord, lookupModU32 s.views.modules idx = .ok (some ord)) ↔
+      (∃ ord : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
+        ord.val < s.views.closures.len.val) ↔
       ((k.artifactOf (UInt32.ofNat idx.val)).isSome ∨
         ∃ v, k.view = some v ∧ v.module = UInt32.ofNat idx.val)) ∧
     (∀ idx₁ idx₂ ord₁ ord₂ : U32,
       lookupModU32 s.views.modules idx₁ = .ok (some ord₁) →
       lookupModU32 s.views.modules idx₂ = .ok (some ord₂) →
-      (ord₁ = ord₂ → idx₁ = idx₂) ∧
+      (ord₁ = ord₂ ↔ idx₁ = idx₂) ∧
       (parse.views.ModuleViews.includes s.views ord₁ ord₂ = .ok true ↔
         UInt32.ofNat idx₂.val ∈ Model.closureOfAt k (UInt32.ofNat idx₁.val))) ∧
-    (∀ idx ord art,
+    (∀ (idx ord : U32) (art : Model.Installed),
       lookupModU32 s.views.modules idx = .ok (some ord) →
       k.artifactOf (UInt32.ofNat idx.val) = some art →
-      ∃ rawNm, storage.Base.get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
-        s.views.names (UScalar.cast .Usize ord) = .ok (some rawNm) ∧
+      ∃ rawNm,
+        storage.Base.get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+          s.views.names ⟨BitVec.ofNat System.Platform.numBits ord.val⟩ = .ok (some rawNm) ∧
         strToUTF8? rawNm = some art.name ∧
         lookupStrU32 s.views.ordinals_by_name rawNm = .ok (some ord)) ∧
-    (∀ v nm idx ord,
-      k.view = some v → k.nativeNameOf v.module = some nm →
+    (∀ (v : Model.View) (nm : String) (idx curOrd : U32),
+      k.view = some v →
+      k.nativeNameOf v.module = some nm →
       UInt32.ofNat idx.val = v.module →
-      lookupModU32 s.views.modules idx = .ok (some ord) →
-      ∃ rawNm, storage.Base.get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
-        s.views.names (UScalar.cast .Usize ord) = .ok (some rawNm) ∧
+      lookupModU32 s.views.modules idx = .ok (some curOrd) →
+      ∃ rawNm,
+        storage.Base.get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+          s.views.names ⟨BitVec.ofNat System.Platform.numBits curOrd.val⟩ = .ok (some rawNm) ∧
         strToUTF8? rawNm = some nm ∧
-        lookupStrU32 s.views.ordinals_by_name rawNm = .ok (some ord))
+        lookupStrU32 s.views.ordinals_by_name rawNm = .ok (some curOrd))
   ownersMatch :
     (parse.views.Input.has_unowned_declarations s = .ok false ↔ Model.NoUnowned k) ∧
-    (∀ h raw r, rows h = some raw → DenotesRow s raw r →
+    ∀ h raw r, rows h = some raw → DenotesRow s raw r →
       ∃ o, storage.packed.OwnerMap.owner s.views.owners h = .ok o ∧
-        (o = none → k.ownerOf r.name = none) ∧
+        (o = none ↔ k.ownerOf r.name = none) ∧
         (∀ ord, o = some ord →
           ∃ idx : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
-            k.ownerOf r.name = some (UInt32.ofNat idx.val)))
+            k.ownerOf r.name = some (UInt32.ofNat idx.val))
   effectiveForward : ∀ r ∈ k.effectiveRows, ∃ h raw, rows h = some raw ∧ DenotesRow s raw r
   effectiveBackward : ∀ h raw, rows h = some raw →
     ∃ r ∈ k.effectiveRows, DenotesRow s raw r
@@ -2025,7 +2029,6 @@ theorem repViewsPrePublish_commit_close_core
         have hnmEq := DenotesName.functional hdenNm (hrowNames h raw hrow ▸ hden.«name»)
         exact hmasked m (List.getElem_mem hlt) hnmEq
       have hdenOut := hden.mono hExtF
-      dsimp only at hrow
       exact ⟨h, raw, hrowNames h raw hrow ▸ hdenOut.«name»,
         by rw [hrows2Def, unmaskedRows_of_not_mem hout, hrow], hdenOut⟩
   -- Registry helper: `kFl.closureOfAt` agrees with `if idx = M.index then ... else k'.closureOfAt`
@@ -2245,7 +2248,7 @@ theorem repViewsPrePublish_commit_close_core
       rw [huOm]
       apply hv.ownerSupport h
       cases h0 : rows h with
-      | none => dsimp only; exact h0
+      | none => rfl
       | some d =>
         have hsome := (hdomSame h).mpr (by simp [h0])
         rw [hr2] at hsome; cases hsome
@@ -2303,7 +2306,8 @@ private theorem repViewsPrePublish_commit_close
     RepViewsPrePublish sOut k' M rows2 ∧
     InnerCommitPostExtra sFl sOut k' ⟨rows2, gMarks'⟩ := by
   have hv := hrepFl.views
-  obtain ⟨hkv, hvMod, _, _⟩ := hview
+  have hkv := hview.1
+  have hvMod := hview.2.1
   have hartNoneM : kFl.artifactOf M.index = none := by
     cases ha : kFl.artifactOf M.index with
     | none => rfl
@@ -2322,7 +2326,7 @@ private theorem repViewsPrePublish_commit_close
     have hvok := hinvFl.viewOK; rw [hkv] at hvok
     obtain ⟨r, hfind, hreq, _, _⟩ := hvok.2.2.2.2 m hm
     rw [List.take_length] at hfind
-    exact ⟨r, hfind, hreq⟩
+    exact ⟨r, hfind, hreq.symm⟩
   have hcloseIn : RepViewsCloseInput sFl kFl M rows :=
     { rootEq := hv.rootEq
       nativesByIdx := hv.nativesByIdx
@@ -6206,14 +6210,12 @@ private theorem repViews_publish_open
     mapLen_insert_u32_fresh PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord
       hartNone0 hnArt hltMax hins
   obtain ⟨hcloM, hcloOther⟩ := closureOfAt_publish_eq hArtClosed hfreshFl hnewArtDir hkfView hkfArt
-  have hcloK1 : ∀ o, o ∈ Model.closureOf' k1 (M.imports.map Prod.fst) ↔
-      o ∈ Model.closureOf' k1 (M.imports.map Prod.fst) := fun _ => Iff.rfl
   have hcloAtK1 : ∀ idx, idx ≠ M.index →
       ∀ o, o ∈ Model.closureOfAt kFinal idx ↔ o ∈ Model.closureOfAt k1 idx := by
     intro idx hne o
     rw [hcloOther idx hne o]
     unfold Model.closureOfAt
-    rw [hrep1.views.viewClosed.2]; rfl
+    rw [hrep1.views.viewClosed.2]
   have hUnownedEq : parse.views.Input.has_unowned_declarations sPub =
       parse.views.Input.has_unowned_declarations s1 := rfl
   refine {
@@ -6262,7 +6264,6 @@ private theorem repViews_publish_open
         rw [hinc]
         by_cases hEq : UInt32.ofNat idx₁.val = M.index
         · rw [if_pos hEq, hEq, hcloM]
-          simp only [hcloK1]
         · rw [if_neg hEq]
           exact (hcloAtK1 _ hEq _).symm
       · intro idx ord art h1 h2
@@ -6320,7 +6321,7 @@ private theorem repViews_publish_open
       have hlog1 : ∃ r ∈ Model.logical k1.toK.entries, r.name = fam ∧ r.kind = .quotient .type fam eqName := by
         simpa only [Model.KM.toK, hkfEnt] using hlog
       have hown1 : k1.ownerOf fam = none := by
-        rw [hkfView] at hown; simpa only [hkfOwn] using hown
+        rw [hkfView] at hown; simpa only [hkfOwn, Option.map_none] using hown
       obtain ⟨disp, key, dEq, hdd, hdk, hvc, hrow, hna, hno, hvis, hco⟩ :=
         hRootTether hr fam eqName hlog1 hown1
       exact ⟨disp, key, dEq, hdd.mono hExt1Pub, hdk.mono hExt1Pub, hvc, hrow, hna, hno, hvis, hco⟩
@@ -6362,7 +6363,7 @@ private theorem repViews_publish_open
       refine ⟨idx₂, h2, ?_⟩
       by_cases hEq : UInt32.ofNat idx₁.val = M.index
       · rw [if_pos hEq] at hcond
-        rw [hEq, hcloM]; simpa only [← hcloK1] using hcond
+        rw [hEq, hcloM]; exact hcond
       · rw [if_neg hEq] at hcond
         exact (hcloAtK1 _ hEq _).mpr hcond
     copyOfInstalled := hrep1.views.copyOfInstalled
