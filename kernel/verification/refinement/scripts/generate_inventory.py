@@ -39,6 +39,28 @@ def sha256(p: pathlib.Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+def closure_digest_names(models: list[str], patches: list[str]) -> list[str]:
+    """The files whose SHA-256 digests `inventory/m1-closure.stamp` records, relative to the refinement root: the
+    generated kernel and its stamp, both external templates and the reviewed external declarations, the model root,
+    the two inventory tables, every model file in `models` and every Aeneas patch in `patches`, which shape the backend
+    the closure is elaborated against."""
+    return [
+        "generated/Kernel/Generated.stamp",
+        "generated/Kernel/Types.lean",
+        "generated/Kernel/Funs.lean",
+        "generated/Kernel/Monotonicity.lean",
+        "generated/Kernel/TypesExternal_Template.lean",
+        "generated/Kernel/FunsExternal_Template.lean",
+        "generated/Kernel/TypesExternal.lean",
+        "generated/Kernel/FunsExternal.lean",
+        "models/KernelModel.lean",
+        "inventory/m1-closure.tsv",
+        "inventory/m1-callsites.tsv",
+        *models,
+        *patches,
+    ]
+
+
 def parse_dump(
     path: pathlib.Path,
 ) -> tuple[
@@ -412,22 +434,11 @@ def main() -> int:
     stamp_lines.append("")
     stamp_lines.append("[sha256]")
     digest_files = sorted(
-        [
-            GEN / "Generated.stamp",
-            GEN / "Types.lean",
-            GEN / "Funs.lean",
-            GEN / "Monotonicity.lean",
-            GEN / "TypesExternal_Template.lean",
-            GEN / "FunsExternal_Template.lean",
-            GEN / "TypesExternal.lean",
-            GEN / "FunsExternal.lean",
-            ROOT / "models" / "KernelModel.lean",
-            tsv_path,
-            callsites_path,
-        ]
-        + list(MODELS.glob("*.lean"))
-        # The Aeneas patches shape the backend the closure is elaborated against.
-        + list((ROOT.parent / "aeneas" / "patches").glob("*-aeneas-pp-*.patch"))
+        pathlib.Path(os.path.normpath(ROOT / name))
+        for name in closure_digest_names(
+            [os.path.relpath(p, ROOT) for p in MODELS.glob("*.lean")],
+            [os.path.relpath(p, ROOT) for p in (ROOT.parent / "aeneas" / "patches").glob("*-aeneas-pp-*.patch")],
+        )
     )
     for p in digest_files:
         stamp_lines.append(f"{sha256(p)}  {os.path.relpath(p, ROOT)}")
