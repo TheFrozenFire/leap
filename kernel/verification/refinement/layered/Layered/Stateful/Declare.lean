@@ -5969,7 +5969,7 @@ private theorem quotientInferSortFrame {rows : U32 → Option env.Decl} {ck post
       exact ⟨p3, (pref1.trans pref2).trans pref3, ev3.trans (ev2.trans ev1),
         (backing1.trans backing2).trans (queryExportLevelBacking en' lv (ret, en'') exported)⟩
 
-private structure QuotBuild (rows : U32 → Option env.Decl) (start ck : check.Checker) (roots : List U32) : Prop where
+structure QuotBuild (rows : U32 → Option env.Decl) (start ck : check.Checker) (roots : List U32) : Prop where
   phys : EnginePhysOK rows ck.en
   pref : TermsPrefix start.en.t ck.en.t
   env : ck.en.env = start.en.env
@@ -5995,13 +5995,13 @@ private theorem QuotBuild.write {rows : U32 → Option env.Decl} {start ck : che
   pre.add ⟨pre.phys.terms.withTerms phys.1 phys.2.2.1, pre.phys.names.withTerms phys.2.1⟩
     phys.2.2.1 rfl backing phys.2.2.2
 
-private theorem QuotBuild.sort {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+theorem QuotBuild.sort {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
     {t : term.Terms} {u root : U32} (pre : QuotBuild rows start ck roots)
     (run : term.Terms.node ck.en.t (.Sort u) = .ok (root,t)) :
     QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) :=
   pre.write (terms_node_phys_frame pre.phys.terms.terms pre.phys.names.tNames (nd := .Sort u) trivial run) (terms_node_backing run).2
 
-private theorem QuotBuild.constant {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+theorem QuotBuild.constant {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
     {t : term.Terms} {n root : U32} {levels : Slice U32} (pre : QuotBuild rows start ck roots)
     (bound : n.val < arenaLen start.en.env.names) (run : term.Terms.constant ck.en.t n levels = .ok (root,t)) :
     QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) := by
@@ -6011,13 +6011,13 @@ private theorem QuotBuild.constant {rows : U32 → Option env.Decl} {start ck : 
     exact (terms_node_backing run).2
   exact pre.write (terms_constant_phys_frame pre.phys.terms.terms pre.phys.names.tNames (pre.env.symm ▸ bound) run) keep
 
-private theorem QuotBuild.app {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+theorem QuotBuild.app {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
     {t : term.Terms} {fn arg root : U32} (pre : QuotBuild rows start ck roots)
     (run : term.Terms.app ck.en.t fn arg = .ok (root,t)) :
     QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) :=
   pre.write (terms_app_phys_frame pre.phys.terms.terms pre.phys.names.tNames run) (terms_node_backing (nd := .App fn arg) run).2
 
-private theorem QuotBuild.apps {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
+theorem QuotBuild.apps {rows : U32 → Option env.Decl} {start ck : check.Checker} {roots : List U32}
     {t : term.Terms} {fn root : U32} {args : Slice U32} (pre : QuotBuild rows start ck roots)
     (found : fn ∈ roots) (run : term.Terms.apps ck.en.t fn args = .ok (root,t)) :
     QuotBuild rows start { ck with en := { ck.en with t } } (root :: roots) := by
@@ -6025,13 +6025,13 @@ private theorem QuotBuild.apps {rows : U32 → Option env.Decl} {start ck : chec
     quotientAppsFrame pre.phys.terms.terms pre.phys.names.tNames (pre.inRange fn found) run
   exact pre.write ⟨phys, names, pref, bound⟩ keep
 
-private theorem QuotBuild.local_ {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
+theorem QuotBuild.local_ {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
     {ty out : U32} (pre : QuotBuild rows start ck roots) (found : ty ∈ roots)
     (run : check.Checker.local ck ty none none = .ok (out,next)) : QuotBuild rows start next (out :: roots) := by
   obtain ⟨phys, pref, env, bound⟩ := quotientLocalFrame pre.phys (pre.inRange ty found) run
   exact pre.add phys pref env (queryCheckerLocalBacking run) bound
 
-private theorem QuotBuild.bind {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
+theorem QuotBuild.bind {rows : U32 → Option env.Decl} {start ck next : check.Checker} {roots : List U32}
     {vars : Slice U32} {body out : U32} (pre : QuotBuild rows start ck roots) (found : body ∈ roots)
     (members : ∀ v ∈ vars.val, v ∈ roots) (run : check.Checker.bind ck vars body false = .ok (out,next)) :
     QuotBuild rows start next (out :: roots) := by
