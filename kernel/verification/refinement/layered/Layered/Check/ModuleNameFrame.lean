@@ -43,9 +43,9 @@ abbrev decodeOwnerFields (views : parse.views.ModuleViews) :=
 abbrev envNameFields (environment : env.Environment) :=
   (environment.names, environment.name_map, environment.name_keys, environment.name_intern)
 
-/-- Work queued by the host, separate from the cells that replay installs. -/
-abbrev queuedWork (input : parse.Input) :=
-  input.jobs
+/-- Job queue, clique and transaction failure state, preserved by replay registration. -/
+abbrev replayControlFields (input : parse.Input) :=
+  (input.jobs, input.clique, input.transaction_failed)
 
 def DeclarationFrame (before after : parse.Input) : Prop :=
   DeclsKept before.env after.env ∧
@@ -53,7 +53,7 @@ def DeclarationFrame (before after : parse.Input) : Prop :=
     (moduleViewFields before.views, decodeOwnerFields before.views)) ∧
   (NameTablesOK before.env → before.env.compact_name_intern = none →
     NameTablesOK after.env ∧ after.env.compact_name_intern = none) ∧
-  queuedWork after = queuedWork before ∧
+  replayControlFields after = replayControlFields before ∧
   DecoderNameSteps before.env after.env
 
 theorem DeclarationFrame.refl (input : parse.Input) : DeclarationFrame input input :=

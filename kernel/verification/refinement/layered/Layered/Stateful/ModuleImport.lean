@@ -14856,7 +14856,7 @@ private theorem replay_read_blocks_run {owner : Option InputId}
   replay_blocks_loop_run packed views bounds legal run
 
 
-/-- Source execution of an accepting artifact replay. -/
+/-- An accepting replay agrees with the source body and returns an unpacked local map. -/
 theorem import_replay_success_src {owner : Option InputId}
     {input : parse.Input} {reader : parse.artifact.wire.Reader}
     {arg : parse.artifact.Module} {prov : parse.artifact.manifest.Provenance}
@@ -14864,20 +14864,20 @@ theorem import_replay_success_src {owner : Option InputId}
     ∀ q rest result output, AllReplies (LegalReply pureClosures owner) q →
       (Twin.Body.Kernel.parse.artifact.replay input reader arg prov).eval
         (Twin.Body.Kernel.parse.artifact.replay input reader arg prov).entry q = .ok ((.Ok result, output), rest) →
-      parse.artifact.replay input reader arg prov = .ok (.Ok result, output) := by
+      parse.artifact.replay input reader arg prov = .ok (.Ok result, output) ∧ output.views.«local».flat = none := by
   intro q rest result output legal run
   rw [Twin.Body.Kernel.parse.artifact.replay.eq_body] at run
   rw [parse.artifact.replay.eq_1]
   obtain ⟨⟨read, afterRefs⟩, _, refsRun, run⟩ := body_bind_ok run
   have refsAt := replay_read_references rep.views legal refsRun
   have legal := replay_source_replies legal refsRun
-  refine replay_source_bind refsAt ?_
+  apply And.imp (replay_source_bind refsAt) id
   cases read with
-  | Err err => exact (body_lift_ok run).1
+  | Err _ => cases Result.ok_injective (body_lift_ok run).1
   | Ok refs =>
     obtain ⟨imported, importedAt, run⟩ := body_bind_lift_ok run
     obtain ⟨initial, init, run⟩ := body_bind_lift_ok run
-    refine replay_source_bind importedAt (replay_source_bind init ?_)
+    apply And.imp (fun tail => replay_source_bind importedAt (replay_source_bind init tail)) id
     have mapped : imported.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows) := by
       simpa [alloc.vec.Vec.with_capacity] using
         replay_loop_spec refs (alloc.vec.Vec.with_capacity _ _) 0#usize imported importedAt
@@ -14889,9 +14889,9 @@ theorem import_replay_success_src {owner : Option InputId}
     obtain ⟨⟨read, afterTables, tableTail, tableRows⟩, _, tablesRun, run⟩ := body_bind_ok run
     have tablesAt := ImportTransfer.read_tables_src rep.packed _ _ _ legal tablesRun
     have legal := replay_source_replies legal tablesRun
-    refine replay_source_bind tablesAt ?_
+    apply And.imp (replay_source_bind tablesAt) id
     cases read with
-    | Err err => exact (body_lift_ok run).1
+    | Err _ => cases Result.ok_injective (body_lift_ok run).1
     | Ok done =>
       obtain ⟨growTables, packedTables, journalTables, namesTables, depNameTables, levelsTables, depLevelTables,
         tablesShape, declsTables, termsTables, _, _, _⟩ :=
@@ -14907,9 +14907,9 @@ theorem import_replay_success_src {owner : Option InputId}
       obtain ⟨dirAt, localDir, mintedDir, copyDir, closureDir⟩ :=
         ImportTransfer.read_directory_src packedTables loc mint copies closures legal dirRun
       have legal := replay_source_replies legal dirRun
-      refine replay_source_bind dirAt ?_
+      apply And.imp (replay_source_bind dirAt) id
       cases read with
-      | Err err => exact (body_lift_ok run).1
+      | Err _ => cases Result.ok_injective (body_lift_ok run).1
       | Ok d =>
         have lengthTables := nameArena_le rep.packed packedTables growTables
         have localRoute := rep.views.localNameRoute.transport rep.packed.keys.keys growTables lengthTables
@@ -14937,9 +14937,9 @@ theorem import_replay_success_src {owner : Option InputId}
         obtain ⟨⟨read, afterTerms, termTail, termRows⟩, _, termsRun, run⟩ := body_bind_ok run
         have termsAt := ImportTransfer.read_terms_src packedDir _ _ _ legal termsRun
         have legal := replay_source_replies legal termsRun
-        refine replay_source_bind termsAt ?_
+        apply And.imp (replay_source_bind termsAt) id
         cases read with
-        | Err err => exact (body_lift_ok run).1
+        | Err _ => cases Result.ok_injective (body_lift_ok run).1
         | Ok found =>
           obtain ⟨needs, required⟩ := found
           obtain ⟨growTerms, packedTerms, termShape, termsNames, termsLevels, _, termsDecls, termBound, _⟩ :=
@@ -14980,10 +14980,13 @@ theorem import_replay_success_src {owner : Option InputId}
             cases done
             obtain ⟨blocksAt, success⟩ := replay_read_blocks_src packedTerms blockViews blockBounds legal blocksRun rfl
             have legal := replay_source_replies legal blocksRun
-            refine replay_source_bind blocksAt ?_
             obtain ⟨_, packedBlocks, blockViews⟩ := success rfl
             have localBlocks := blockViews.localFlat
             have closureBlocks := blockViews.closures
+            have outputEq : output = afterBlocks := replay_post_block_input
+              (status := .Ok ()) (rows := termRows) (addresses := d.addresses)
+              (literals := required) run
+            refine ⟨replay_source_bind blocksAt ?_, outputEq.symm ▸ localBlocks⟩
             obtain ⟨read, endAt, run⟩ := body_bind_lift_ok run
             refine replay_source_bind endAt ?_
             cases read with
