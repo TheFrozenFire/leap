@@ -281,4 +281,37 @@ theorem Leap.Host.Twin.Body.Kernel.nbe.Engine.check_decl_value.backing_body_fram
   have quoteBacking : QuoteBacking o := quoteBackingFromScope o scopeBacking
   keep_backing_body run legal
 
+theorem Leap.Host.Twin.Body.Kernel.nbe.Engine.is_level_zero.backing_body_frame :
+    body_backing_spec Leap.Host.Twin.Body.Kernel.nbe.Engine.is_level_zero := by
+  intro o key en l q rest out legal run held
+  rw [Twin.Body.Kernel.nbe.Engine.is_level_zero.eq_body] at run
+  exact Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq.backing_body_frame
+    o key en l 0#u32 q rest out legal run held
+
+set_option maxHeartbeats 2000000 in
+-- Unfolding `check.check_typed` across its type, theorem-level, value, and diagnostic branches.
+theorem Leap.Host.Twin.Body.Kernel.check.check_typed.backing_body_frame :
+    body_backing_spec Leap.Host.Twin.Body.Kernel.check.check_typed := by
+  intro o key en d value isThm q rest out legal run held
+  keep_backing_body run legal
+
 end Layered.Stateful.BackingKey
+
+namespace Layered.Stateful
+
+/-- Any returning run of `check.check_typed` on a legal cursor preserves term-store backing and
+exact level-map flat backing, unconditionally on the verdict. -/
+theorem check_typed_backingP
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {d : env.Decl} {value : Option U32} {isThm : Bool}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : let b := Twin.Body.Kernel.check.check_typed en d value isThm
+      b.eval b.entry q = .ok ((r, en'), rest)) :
+    Layered.Stateful.TermsBackingKept en.t en'.t ∧ Layered.Session.MapKeep en.t en'.t := by
+  have fit := BackingKey.Leap.Host.Twin.Body.Kernel.check.check_typed.backing_body_frame
+    o (BackingKey.termsBackingKey en.t) en d value isThm q rest (r, en') legal run
+    (BackingKey.TermsFit.self en.t)
+  exact BackingKey.TermsFit.to_kept_map fit.2
+
+end Layered.Stateful
