@@ -2019,7 +2019,7 @@ theorem rollback_body_packed_src {o : Option InputId} {used rest : Cursor pureSi
     have frozenSource : term.Terms.freeze s.t = .ok frozen := terms_freeze_packed_src hp hq frozenRun
     have frozenPhysical := (terms_freeze_phys_frame hp.terms.phys hp.termNames frozenSource).1
     have frozenMapFlat : frozen.u.map.base.flat = s.t.u.map.base.flat :=
-      Layered.Session.terms_freeze_map_flat arcGetMutLaw frozenSource
+      Layered.Session.terms_freeze_map_flat frozenSource
     have frozenLevelsOK : ∀ fm, frozen.u.map.base.flat = some fm →
         FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
       fun fm hfm => (hp.levelMapFlat.flatOK fm (frozenMapFlat ▸ hfm)).1
@@ -2087,7 +2087,7 @@ theorem rollback_body_packed_src {o : Option InputId} {used rest : Cursor pureSi
       rw [hmk0.names, ← hmk0.agrees.2.2.2.2.2.2.1, arenaVals_length hst0.1]
     have hnkLen0 : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
       rw [hmk0.names, hst0.2.2.1, ← hmk0.agrees.2.2.2.2.2.2.2, arenaVals_length hst0.2.1]
-    obtain ⟨_, hag0, _, _, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv0
+    obtain ⟨_, hag0, _, _, _⟩ := env_rollback_journaled hjEnv0
       (by rw [scratchEnv]; exact hp.keys.keys.tables.1)
       (by rw [scratchEnv]; exact hp.keys.keys.tables.2.1)
       hnmLen0 hnkLen0 rollEnvSource
@@ -2195,7 +2195,7 @@ private theorem rollback_body_packed_src_raw {o : Option InputId} {used rest : C
       terms_freeze_packed_src_raw hPacked hHints hLevelMap hq frozenRun
     have frozenPhysical := (terms_freeze_phys_frame hTerms hTermNames frozenSource).1
     have frozenMapFlat : frozen.u.map.base.flat = s.t.u.map.base.flat :=
-      Layered.Session.terms_freeze_map_flat arcGetMutLaw frozenSource
+      Layered.Session.terms_freeze_map_flat frozenSource
     have frozenLevelsOK : ∀ fm, frozen.u.map.base.flat = some fm →
         FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
       fun fm hfm => hLevelMap fm (frozenMapFlat ▸ hfm)
@@ -2251,7 +2251,7 @@ private theorem rollback_body_packed_src_raw {o : Option InputId} {used rest : C
       rw [hmk0.names, ← hmk0.agrees.2.2.2.2.2.2.1, arenaVals_length hst0.1]
     have hnkLen0 : m.cp.names.val = (arenaVals m.e0.name_keys).length := by
       rw [hmk0.names, hst0.2.2.1, ← hmk0.agrees.2.2.2.2.2.2.2, arenaVals_length hst0.2.1]
-    obtain ⟨_, hag0, _, _, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv0
+    obtain ⟨_, hag0, _, _, _⟩ := env_rollback_journaled hjEnv0
       (by rw [scratchEnv]; exact hNamesWF) (by rw [scratchEnv]; exact hKeysWF)
       hnmLen0 hnkLen0 rollEnvSource
     have hdeclsFlat : ev.decls.flat = s.env.decls.flat :=
@@ -2323,8 +2323,8 @@ theorem rollback_body_packed_src_after_one {o : Option InputId} {used rest : Cur
     terms_rewind_phys_frame old hmkIn.packed.termNames frozenTerms
       (TermsPrefix.of_arenasEq hpreIn frozenValues frozenLevels) hbound hmkIn.terms hrw
   have hLevelMap1 : s1.t.u.map.base.flat = s.t.u.map.base.flat :=
-    (Layered.Session.terms_rewind_map_flat arcGetMutLaw hrw).trans
-      (Layered.Session.terms_freeze_map_flat arcGetMutLaw hfz)
+    (Layered.Session.terms_rewind_map_flat hrw).trans
+      (Layered.Session.terms_freeze_map_flat hfz)
   have hjIn : EnvJournaled s.env ((smOut :: srest).reverse.map (·.e0) ++ [smIn.e0]) := by
     simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using hm.journaled
   have hstIn := hmkIn.packed.keys.keys.tables
@@ -2333,7 +2333,7 @@ theorem rollback_body_packed_src_after_one {o : Option InputId} {used rest : Cur
   have hnkLenIn : smIn.cp.names.val = (arenaVals smIn.e0.name_keys).length := by
     rw [hmkIn.names, hstIn.2.2.1, ← hmkIn.agrees.2.2.2.2.2.2.2, arenaVals_length hstIn.2.1]
   obtain ⟨hj1, hsnap1, hNamesWF1, hKeysWF1, _⟩ :=
-    env_rollback_journaled arcGetMutLaw hjIn hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 hnmLenIn hnkLenIn henv
+    env_rollback_journaled hjIn hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 hnmLenIn hnkLenIn henv
   have hjOut : EnvJournaled s1.env (srest.reverse.map (·.e0) ++ [smOut.e0]) := by
     simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using hj1
   have hEnvAgree1 := hsnap1.trans hmkIn.agrees.symm
@@ -2498,7 +2498,7 @@ theorem arenaFreezePages_local {T : Type} [ArenaRecord T] {a a' : verified_arena
   split at call
   · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
   obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-  obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+  obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
   obtain ⟨⟨next, tail⟩, append, call⟩ := bind_eq_ok call
   cases (Prod.mk.inj (Result.ok_injective call)).2
   change basePages (back next) = basePages a.base
@@ -2521,7 +2521,7 @@ theorem arenaTruncatePages_local {T : Type} {a a' : verified_arena.Arena T} {n :
   · split at call
     · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
     obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     split at call
     · obtain ⟨_, cut, call⟩ := bind_eq_ok call
@@ -2544,7 +2544,7 @@ theorem arenaDrainPages_local {T : Type} {a a' : verified_arena.Arena T} {n : Us
   · split at call
     · cases (Prod.mk.inj (Result.ok_injective call)).2; rfl
     obtain ⟨⟨base, back⟩, borrow, call⟩ := bind_eq_ok call
-    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcGetMutLaw.base borrow
+    obtain ⟨rfl, restore⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw borrow
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     split at call
     · obtain ⟨⟨_, _⟩, cut, call⟩ := bind_eq_ok call
@@ -2677,7 +2677,7 @@ private theorem rollback_singleBaseImage {s out : parse.Input} {k : Model.KM} {c
     rw [hmk.names, ← hmk.agrees.2.2.2.2.2.2.1, arenaVals_length hst.1]
   have hnkLen : sm.cp.names.val = (arenaVals sm.e0.name_keys).length := by
     rw [hmk.names, hst.2.2.1, ← hmk.agrees.2.2.2.2.2.2.2, arenaVals_length hst.2.1]
-  obtain ⟨_, hagOut, _, _, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv
+  obtain ⟨_, hagOut, _, _, _⟩ := env_rollback_journaled hjEnv
     hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 hnmLen hnkLen henv
   have hdeclsFlat : out.env.decls.flat = s.env.decls.flat :=
     hagOut.2.1.trans (hm.journaled.2.1 sm.e0 (by simp [List.reverse_cons]))
@@ -2686,8 +2686,8 @@ private theorem rollback_singleBaseImage {s out : parse.Input} {k : Model.KM} {c
   have hniFlat : out.env.name_intern.flat = s.env.name_intern.flat :=
     hagOut.2.2.2.2.2.1.trans (hm.journaled.2.2.2.2.2.1 sm.e0 (by simp [List.reverse_cons]))
   have hlmFlat : out.t.u.map.base.flat = s.t.u.map.base.flat :=
-    (Layered.Session.terms_rewind_map_flat arcGetMutLaw hrw).trans
-      (Layered.Session.terms_freeze_map_flat arcGetMutLaw hfz)
+    (Layered.Session.terms_rewind_map_flat hrw).trans
+      (Layered.Session.terms_freeze_map_flat hfz)
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, frozenHints, _⟩ := terms_freeze_backing hfz
   have hintsAt : out.t.scope.hints.packed = s.t.scope.hints.packed :=
     (terms_rewind_backing hrw).2.1.trans frozenHints
@@ -2767,7 +2767,7 @@ theorem rollback_arenas_extend {s out : parse.Input} {k : Model.KM} {ctr : Nat}
     rw [hmk.names, ← hmk.agrees.2.2.2.2.2.2.1, arenaVals_length hst.1]
   have hnkLen : sm.cp.names.val = (arenaVals sm.e0.name_keys).length := by
     rw [hmk.names, hst.2.2.1, ← hmk.agrees.2.2.2.2.2.2.2, arenaVals_length hst.2.1]
-  obtain ⟨_, hagOut, hOutNWF, hOutKWF, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv
+  obtain ⟨_, hagOut, hOutNWF, hOutKWF, _⟩ := env_rollback_journaled hjEnv
     hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 hnmLen hnkLen henv
   have hnmEq : arenaVals out.env.names = arenaVals sm.inpC.env.names :=
     hagOut.2.2.2.2.2.2.1.trans hmk.agrees.2.2.2.2.2.2.1.symm
@@ -2962,7 +2962,7 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
     rw [hmk.names, ← hmk.agrees.2.2.2.2.2.2.1, arenaVals_length hst.1]
   have hnkLen : sm.cp.names.val = (arenaVals sm.e0.name_keys).length := by
     rw [hmk.names, hst.2.2.1, ← hmk.agrees.2.2.2.2.2.2.2, arenaVals_length hst.2.1]
-  obtain ⟨hEnvJ, _, _, _, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv
+  obtain ⟨hEnvJ, _, _, _, _⟩ := env_rollback_journaled hjEnv
     hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 hnmLen hnkLen henv
   obtain ⟨hModJ, hOrdJ, hArtJ, hCopJ, hCofJ, hOwnJ, hCloEq, hIdEq, hNmEq, hParEq, hRepEq, hBlkEq,
     hNatMod, hNatIdx⟩ := rollback_views_maps_journaled hm rfl rfl hidle hviewsRb
@@ -3098,7 +3098,7 @@ theorem rollback_session_exact {blake3 : List UInt8 → Model.Digest}
           (List.pairwise_cons.mp hm.depUndoDesc).1 _ (List.mem_map_of_mem hmem)
         exact depUndoAt_rollback_outer (hm.depUndo m (List.mem_cons_of_mem _ hmem))
           (hm.depUndo sm List.mem_cons_self) hdesc hmk.memoLen hmk.packed.depsTail
-          (hm.mark (j + 1) m hj).packed.depsTail hp.depsTail hdrain hloop htrunc
+          hp.depsTail hdrain hloop htrunc
       outermost := fun hnil => by
         change srest = [] at hnil
         subst hnil
