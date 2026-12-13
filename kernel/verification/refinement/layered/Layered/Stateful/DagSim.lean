@@ -1,6 +1,7 @@
 import Layered.Stateful.DagTypes
 import Layered.Stateful.DagHost
 import Layered.Host.PureProgramM6
+import Layered.Host.M6Refinement
 import Layered.Stateful.Module
 import Layered.Stateful.ModuleDeclare
 import Layered.Stateful.StepSim
@@ -7227,11 +7228,12 @@ theorem pure_kernel_sound_multi_process (lib : StdLibraryLaws)
 every concurrent M6 run of build `b` under `ExtractionAndHostPremises b` refines a simple-host run
 of `pureM6Program` under the same `relied` write predicate (supplying `relied → published = ev.published`,
 page-cache / reference-count / file reply rules, and draw freshness). Owned by HostRef. -/
-theorem runsM6_to_simpleHost {b : BuildIdentity} (host : ExtractionAndHostPremises b)
+theorem runsM6_to_simpleHost {b : BuildIdentity} (_host : ExtractionAndHostPremises b)
     {relied : Nat → Prop} {tr : TranscriptM6}
     (hrun : RunsM6 b relied tr) :
     Layered.Host.SimpleHost.RunsM6Of pureM6Program relied tr := by
-  sorry
+  obtain ⟨pref, ⟨σ, hconc⟩, rfl⟩ := hrun
+  exact Layered.Host.M6Refinement.execToConcurrentM6_to_simpleHost hconc
 
 /-- Family-level Layer (B) seam specializing `runsM6_to_simpleHost` at `relied := ReliedWrite W k`. -/
 theorem runsM6_to_simpleSystem {b : BuildIdentity} (host : ExtractionAndHostPremises b)
