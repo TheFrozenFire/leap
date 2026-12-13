@@ -5,7 +5,6 @@ import Layered.Stateful.EvalPollSimIndHelpers
 import Layered.Check.Unwind
 import Layered.Check.VerifierEngineP
 import Layered.Check.InstallFrame
-import LeapRefinement.Transfer.Twin.Synthetic
 import LeapRefinement.Transfer.Twin.Env
 import LeapRefinement.Transfer.Twin.ScopeBackend
 import LeapRefinement.Terms.Store
@@ -93,55 +92,6 @@ theorem parse.validate_signature_of_src
     exact (body_lift_ok run).1
   · rw [ite_eq_right diff]
     exact (body_lift_ok ((body_dite_neg diff).symm.trans run)).1
-
-private theorem known_lookup_src {ev : env.Environment} {nm : Str}
-    {out : Option U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (unpacked : ev.name_map.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev nm).eval
-      (Twin.Body.Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev nm).entry q =
-        Result.ok (out, rest)) :
-    synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev nm = Result.ok out := by
-  rw [Twin.Body.Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call.eq_body] at run
-  rw [synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call.eq_def]
-  obtain ⟨m, get, run⟩ := body_bind_lift_ok run
-  have eq : m = ev.name_map := (Result.ok_injective get).symm
-  subst m
-  rw [get, bind_ok]
-  obtain ⟨_, _, lookup, run⟩ := body_bind_ok run
-  rw [mapGet_Arc_Str_U32_Global_ArcStr_BorrowArc_PairArcStrU32
-    (fun fm flat => by rw [unpacked] at flat; cases flat) legal lookup, bind_ok]
-  exact (body_lift_ok run).1
-
-private theorem synthetic_known_src {ev : env.Environment} {ctx : synthetic.Context}
-    {out : nbe.Known} {o : Option InputId} {q rest : Cursor pureSignature}
-    (unpacked : ev.name_map.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.synthetic.known ev ctx).eval
-      (Twin.Body.Kernel.synthetic.known ev ctx).entry q = Result.ok (out, rest)) :
-    synthetic.known ev ctx = Result.ok out := by
-  rw [Twin.Body.Kernel.synthetic.known.eq_body] at run
-  rw [synthetic.known.eq_def]
-  by_cases live : ctx.live = true
-  · rw [ite_eq_left live, nbe.Known.resolved.eq_def]
-    replace run := (body_dite_pos live).symm.trans run
-    rw [Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
-    dsimp only [synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32]
-    iterate 14
-      obtain ⟨_, _, lookup, run⟩ := body_bind_ok run
-      rw [known_lookup_src unpacked legal lookup, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ lookup
-      replace legal := allReplies_suffix (pre ▸ legal)
-    exact (body_lift_ok run).1
-  · rw [ite_eq_right live]
-    exact (body_lift_ok ((body_dite_neg live).symm.trans run)).1
-
-theorem nbe.Known.new_unpacked_src {ev : env.Environment} {ctx : synthetic.Context}
-    {out : nbe.Known} {o : Option InputId} {q rest : Cursor pureSignature}
-    (unpacked : ev.name_map.flat = none) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.Known.new ev ctx).eval
-      (Twin.Body.Kernel.nbe.Known.new ev ctx).entry q = Result.ok (out, rest)) :
-    nbe.Known.new ev ctx = Result.ok out := by
-  rw [Twin.Body.Kernel.nbe.Known.new.eq_body] at run
-  exact synthetic_known_src unpacked legal run
 
 private def sourceBudget : limits.Budget :=
   { left := core.num.U64.MAX, cancel := ⟨⟨1, false⟩⟩, reached := none }
