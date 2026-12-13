@@ -148,7 +148,7 @@ private theorem range_next_cases {iter iter' : core.ops.range.Range Usize} {o : 
     obtain ⟨ho, hi'⟩ := hs.2 hge
     exact .inl ⟨hge, ho, hi'.symm⟩
 
-private theorem enumerate_next_cases {α : Type}
+theorem enumerate_next_cases {α : Type}
     {iter iter' : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter α)}
     {o : Option (Usize × α)}
     (h : core.iter.adapters.enumerate.IteratorEnumerate.next
