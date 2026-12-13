@@ -190,7 +190,7 @@ theorem checker_telescope_ctor_fields_false_poll_sim
     rcases cbOut' with ⟨r1', c1', nxt1'⟩
     have hcbFin := MBody.evalWith_lift_ok cbFin
     have hmid2 : mid2' = mid2 := hcbFin.2.symm
-    subst hmid2
+    subst mid2'
     have hcbEq := (Result.ok_injective hcbFin.1).symm
     obtain ⟨hcb1, rfl⟩ := Prod.mk.inj hcbEq
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj hcb1
@@ -357,14 +357,14 @@ private theorem param_domains_cb_false_poll_sim
           exact ⟨rfl, hwf2, hfr1.trans hfr2, fun h => hrec2 (hrec1 h)⟩
         · rw [ite_eq_right hb]
           replace run := (body_dite_neg hb).symm.trans run
-          obtain ⟨i1, hi1, run⟩ := body_bind_lift_ok run
-          obtain ⟨a1, ha1, run⟩ := body_bind_lift_ok run
-          obtain ⟨i2, hi2, run⟩ := body_bind_lift_ok run
-          obtain ⟨a2, _, ixRun, run⟩ := body_bind_ok run
+          obtain ⟨i1, hi1, run1⟩ := body_bind_lift_ok run
+          obtain ⟨a1, ha1, run2⟩ := body_bind_lift_ok run1
+          obtain ⟨i2, hi2, run3⟩ := body_bind_lift_ok run2
+          obtain ⟨a2, _, ixRun, run4⟩ := body_bind_ok run3
           have ha1' : env.Environment.impl.names ck2.en.env = Result.ok a1 := ha1
           unfold env.Environment.impl.names at ha1'; cases Result.ok_injective ha1'
           have hix := arena_index_transfer .ArcStr hwf2.namesWF.base hleg3 ixRun
-          have fin := (body_lift_ok run).1
+          have fin := (body_lift_ok run4).1
           rw [hi1, bind_ok]
           erw [show env.Environment.impl.names (withTokenChecker tok₀ ck2).en.env = Result.ok ck2.en.env.names from rfl,
             bind_ok, hi2, bind_ok, hix, bind_ok]
@@ -449,7 +449,7 @@ theorem checker_telescope_param_domains_false_poll_sim
     rcases cbOut' with ⟨r1', c1', nxt1'⟩
     have hcbFin := MBody.evalWith_lift_ok cbFin
     have hmid2 : mid2' = mid2 := hcbFin.2.symm
-    subst hmid2
+    subst mid2'
     have hcbEq := (Result.ok_injective hcbFin.1).symm
     obtain ⟨hcb1, rfl⟩ := Prod.mk.inj hcbEq
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj hcb1
@@ -627,7 +627,7 @@ theorem checker_telescope_minor_premise_false_poll_sim
     rcases cbOut' with ⟨r1', c1', nxt1'⟩
     have hcbFin := MBody.evalWith_lift_ok cbFin
     have hmid2 : mid2' = mid2 := hcbFin.2.symm
-    subst hmid2
+    subst mid2'
     have hcbEq := (Result.ok_injective hcbFin.1).symm
     obtain ⟨hcb1, rfl⟩ := Prod.mk.inj hcbEq
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj hcb1
@@ -708,12 +708,16 @@ private theorem recursive_arg_non_pi
           Result.ok (Sum.inl (core.result.Result.Ok o1, ck2)))).entry q = Result.ok (s0, rest)) :
     ∃ o1 ck2,
       s0 = Sum.inl (core.result.Result.Ok o1, ck2) ∧
-      (do
+      ((do
         let (o, ck2) ← inductive.ind_app (withTokenChecker tok₀ ck1) val inds0 params0 levels0
         let o1 ← core.option.Option.map
           inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32
           o (val, xs0)
-        Result.ok (Sum.inl (core.result.Result.Ok o1, ck2))) =
+        Result.ok (Sum.inl (core.result.Result.Ok o1, ck2))) :
+        Result (_root_.Sum
+          (core.result.Result (Option (U32 × alloc.vec.Vec U32)) (error_ast.Error error.Diagnostic) ×
+            check.Checker)
+          (check.Checker × U32 × alloc.vec.Vec U32 × env.Environment × synthetic.Context))) =
         Result.ok (Sum.inl (core.result.Result.Ok o1, withTokenChecker tok₀ ck2)) ∧
       EvalTransferWF ck2.en ∧ EngineStepFrame ck1.en ck2.en ∧
       (RecordedModeOK ck1.en → RecordedModeOK ck2.en) := by
@@ -1227,14 +1231,14 @@ private theorem inductive_positive_false_poll_sim_gen
           by_cases hb1 : b1 = true
           · rw [ite_eq_left hb1]
             replace s2Run := (evalWith_dite_pos hb1).symm.trans s2Run
-            obtain ⟨i2, hi2, s2Run⟩ := bind_lift_ok s2Run
-            obtain ⟨a1, ha1, s2Run⟩ := bind_lift_ok s2Run
-            obtain ⟨i3, hi3, s2Run⟩ := bind_lift_ok s2Run
-            obtain ⟨a2, _, ixRun, s2Run⟩ := bind_body_ok s2Run
+            obtain ⟨i2, hi2, s2R1⟩ := bind_lift_ok s2Run
+            obtain ⟨a1, ha1, s2R2⟩ := bind_lift_ok s2R1
+            obtain ⟨i3, hi3, s2R3⟩ := bind_lift_ok s2R2
+            obtain ⟨a2, _, ixRun, s2R4⟩ := bind_body_ok s2R3
             have ha1' : env.Environment.impl.names ck1.en.env = Result.ok a1 := ha1
             unfold env.Environment.impl.names at ha1'; cases Result.ok_injective ha1'
             have hix := arena_index_transfer .ArcStr hwf1.namesWF.base hlegB ixRun
-            have fin := (MBody.evalWith_lift_ok s2Run).1
+            have fin := (MBody.evalWith_lift_ok s2R4).1
             rcases arg0 with ⟨argN, argI⟩
             dsimp only at hi2 hi3 fin ⊢
             rw [hi2, bind_ok]
@@ -1598,14 +1602,14 @@ private theorem check_ctor_cb_false_poll_sim
           exact ⟨rfl, hwf2, hfr1.trans hfr2, fun h => hrec2 (hrec1 h)⟩
         · rw [ite_eq_right hb]
           replace run := (body_dite_neg hb).symm.trans run
-          obtain ⟨i2, hi2, run⟩ := body_bind_lift_ok run
-          obtain ⟨a1, ha1, run⟩ := body_bind_lift_ok run
-          obtain ⟨i3, hi3, run⟩ := body_bind_lift_ok run
-          obtain ⟨a2, _, ixRun, run⟩ := body_bind_ok run
+          obtain ⟨i2, hi2, run1⟩ := body_bind_lift_ok run
+          obtain ⟨a1, ha1, run2⟩ := body_bind_lift_ok run1
+          obtain ⟨i3, hi3, run3⟩ := body_bind_lift_ok run2
+          obtain ⟨a2, _, ixRun, run4⟩ := body_bind_ok run3
           have ha1' : env.Environment.impl.names ck2.en.env = Result.ok a1 := ha1
           unfold env.Environment.impl.names at ha1'; cases Result.ok_injective ha1'
           have hix := arena_index_transfer .ArcStr hwf2.namesWF.base hleg3 ixRun
-          have fin := (body_lift_ok run).1
+          have fin := (body_lift_ok run4).1
           rw [hi2, bind_ok]
           erw [show env.Environment.impl.names (withTokenChecker tok₀ ck2).en.env = Result.ok ck2.en.env.names from rfl,
             bind_ok, hi3, bind_ok, hix, bind_ok]
