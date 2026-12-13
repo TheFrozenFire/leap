@@ -305,7 +305,7 @@ theorem verified_level_store_make_imax_frameP {src src' : Levels} {hints hints' 
             have hEq : Lvl.max ua ub = Lvl.imax ua ub := by
               funext φ; have := hgt φ; simp [Lvl.max, Lvl.imax, show ub φ ≠ 0 by omega]
             rw [← hEq]; exact semL ua ub ha hb
-          · have hvpos := definitely_positive_sound hw.mem hb (hp ▸ hpos)
+          · have hvpos := definitely_positive_sound hb (hp ▸ hpos)
             have hEq : u.max v = u.imax v := by
               apply Level.ext; intro ν; have := hvpos ν
               simp [Nat.imax, show v.eval ν ≠ 0 by omega]
