@@ -2002,6 +2002,11 @@ private theorem terms_node_scope_key {t : term.Terms} {nd : expr_ast.Node} {out 
   cases Result.ok_injective run
   exact construct_key construct
 
+/-- Constructing a term node keeps the scope's page-reading bases. -/
+theorem terms_node_page_bases {t : term.Terms} {nd : expr_ast.Node} {out : U32 × term.Terms}
+    (run : term.Terms.node t nd = .ok out) : ScopePageBasesKept t.scope out.2.scope :=
+  scope_page_bases_of_key (terms_node_scope_key run)
+
 private theorem apps_loop_page_key :
     ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (f : U32) (out : U32 × term.Terms),
       term.Terms.apps_loop iter t f = .ok out → scopeKey out.2.scope = scopeKey t.scope ∧ out.2.u = t.u := by

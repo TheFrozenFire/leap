@@ -10773,78 +10773,6 @@ open Leap.Refinement.Fixpoint
 
 attribute [local instance] Classical.propDecidable
 
-private theorem formatStrDisplay_utf8 {ev : env.Environment} {pre : U32}
-    {part : alloc.sync.Arc Str} {out : alloc.sync.Arc Str} {buf buf' : String}
-    (utf : (strToUTF8? part).isSome)
-    (call : env.format_str_display ev.names pre part buf = .ok (out, buf')) :
-    (strToUTF8? out).isSome := by
-  unfold env.format_str_display at call
-  simp only [lift, bind_ok, alloc.sync.Arc.deref, alloc.sync.Arc.clone,
-    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at call
-  split at call
-  · peel call as ⟨escaped, escapedCall⟩
-    split at call
-    · iterate 4 obtain ⟨_, -, call⟩ := bind_eq_ok call
-      peel call as ⟨display, converted⟩
-      cases Result.ok_injective call
-      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
-    · cases Result.ok_injective call
-      exact utf
-  · iterate 5 obtain ⟨_, -, call⟩ := bind_eq_ok call
-    split at call
-    · iterate 3 obtain ⟨_, -, call⟩ := bind_eq_ok call
-      peel call as ⟨display, converted⟩
-      cases Result.ok_injective call
-      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
-    · peel call as ⟨suffix, suffixCall⟩
-      peel call as ⟨display, converted⟩
-      cases Result.ok_injective call
-      exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
-
-private theorem formatNumDisplay_utf8 {ev : env.Environment} {pre : U32}
-    {part : num_bigint.biguint.BigUint} {out : alloc.sync.Arc Str} {buf buf' : String}
-    (call : env.format_num_display ev.names pre part buf = .ok (out, buf')) :
-    (strToUTF8? out).isSome := by
-  unfold env.format_num_display at call
-  simp only [lift, bind_ok, alloc.sync.Arc.deref,
-    alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from] at call
-  peel call as ⟨scratch, scratchCall⟩
-  split at call
-  · iterate 5 obtain ⟨_, -, call⟩ := bind_eq_ok call
-    peel call as ⟨display, converted⟩
-    cases Result.ok_injective call
-    exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
-  · iterate 2 obtain ⟨_, -, call⟩ := bind_eq_ok call
-    peel call as ⟨display, converted⟩
-    cases Result.ok_injective call
-    exact Option.isSome_iff_exists.mpr ⟨_, strToUTF8_of_bytes (bv_strOfString converted)⟩
-
-/-- Consistent structural/display name tables contain only UTF-8 display cells. -/
-theorem displayUtf8_of_keys {ev : env.Environment} (keys : NameKeysOK ev) :
-    ∀ (i : Nat) (nm : alloc.sync.Arc Str),
-      arenaCell ev.names i = some nm → (strToUTF8? nm).isSome := by
-  intro i display cell
-  by_cases root : i = 0
-  · subst i
-    rw [keys.tables.2.2.2.2.1] at cell
-    cases Option.some.inj cell
-    exact Option.isSome_iff_exists.mpr ⟨"", strToUTF8_of_bytes (by rw [bv, toStr_ascii (lit_fits _ (by decide)) (by simp), sbv_empty]; rfl)⟩
-  · have inside := keys.tables.1.some_lt cell
-    obtain ⟨key, atKey⟩ := keys.tables.2.1.cells i (keys.tables.2.2.1 ▸ inside)
-    obtain ⟨expect, built, eq⟩ := keys.tables.2.2.2.2.2.2.2.2 i key (Nat.pos_of_ne_zero root) atKey
-    rw [cell] at eq
-    cases Option.some.inj eq
-    cases key with
-    | Root => cases Result.ok_injective built
-    | Str pre part =>
-      obtain ⟨⟨text, _⟩, formatted, rest⟩ := bind_eq_ok built
-      cases Option.some.inj (Result.ok_injective rest)
-      exact formatStrDisplay_utf8 (Option.isSome_iff_exists.mpr (keys.utf8 _ _ _ atKey)) formatted
-    | Num pre part =>
-      obtain ⟨⟨text, _⟩, formatted, rest⟩ := bind_eq_ok built
-      cases Option.some.inj (Result.ok_injective rest)
-      exact formatNumDisplay_utf8 formatted
-
 private theorem cell_lt_len {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
     (hwf : ArenaWF a) {i : Nat} {x : α} (h : arenaCell a i = some x) : i < arenaLen a := by
   rw [arenaCell_eq_vals hwf] at h
@@ -11149,7 +11077,7 @@ theorem intern_name_packed {s : parse.Input} {ev : env.Environment}
   obtain ⟨img, paired, base⟩ := prior.baseCoherence
   refine ⟨rfl, { prior with
     envRows := prior.envRows.of_declsKept ⟨rfl, cache⟩
-    keys := ⟨keys, displayUtf8_of_keys keys⟩
+    keys := ⟨keys, displaysUtf8_of_keys keys⟩
     bounded := { prior.bounded with names := keys.tables.1.bounded, nameKeys := keys.tables.2.1.bounded }
     termNames := termNamesIn_mono_names prior.keys.keys.tables.1 keys.tables.1 prior.termNames grow.2.1
     envNames := envNamesIn_mono_names prior.keys.keys.tables.1 keys.tables.1 prior.envNames grow.2.1
