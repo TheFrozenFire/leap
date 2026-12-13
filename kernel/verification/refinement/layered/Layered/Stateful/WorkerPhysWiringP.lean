@@ -118,7 +118,7 @@ theorem engine_is_level_zero_worker_phys_runP
 /-! ### 2. Pre-verdict + verdict wrapper frames for the six `nbe.Engine` methods called by `check_typed` -/
 
 /-- Shared postcondition for every `nbe.Engine` wrapper returning `Result α (Error Diagnostic)`. -/
-private abbrev WorkerMethodPost {α : Type} (rows : U32 → Option env.Decl)
+abbrev WorkerMethodPost {α : Type} (rows : U32 → Option env.Decl)
     (en en' : nbe.Engine) (r : core.result.Result α (error_ast.Error error.Diagnostic)) : Prop :=
   WorkerVerdictPost rows en en' ∧
     (WorkerEngineNamesOK rows en → ∀ err, r = .Err err →
@@ -204,7 +204,7 @@ private theorem workerCheckDeclValue_physP {own : Option InputId} {rows : U32 �
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1581052555.LeapRefinement.Host.Twin.Bodies.L021_0.eq_body] at vRun
   exact composeVerdict ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
-private theorem workerInferTerm_physP {own : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerInferTerm_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {checked : Bool} {e : U32}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
@@ -224,7 +224,7 @@ private theorem workerInferTerm_physP {own : Option InputId} {rows : U32 → Opt
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
   exact composeVerdict ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
-private theorem workerEvalTerm_physP {own : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerEvalTerm_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {e : U32}
     {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
@@ -244,7 +244,29 @@ private theorem workerEvalTerm_physP {own : Option InputId} {rows : U32 → Opti
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
   exact composeVerdict ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
-private theorem workerTypesAgree_physP {own : Option InputId} {rows : U32 → Option env.Decl}
+/-- Physical, transfer, worker-names, and error-attachment frame for `nbe.Engine.weak_head`,
+composing `engine_whnf_worker_phys_runP` with `diagnostic_verdict_phys_frameP`. -/
+theorem workerWeakHead_physP {own : Option InputId} {rows : U32 → Option env.Decl}
+    {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
+    {q rest : Cursor pureSignature}
+    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.weak_head en v).eval
+      (Twin.Body.Kernel.nbe.Engine.weak_head en v).entry q = .ok ((r, en'), rest)) :
+    WorkerMethodPost rows en en' r ∧ AllReplies (LegalReply pureClosures own) rest := by
+  rw [Twin.Body.Kernel.nbe.Engine.weak_head.eq_body] at run
+  obtain ⟨⟨r0, mid⟩, after, whnfRun, vRun⟩ := body_bind_ok run
+  obtain ⟨used, rfl⟩ := body_prefix _ _ whnfRun
+  have hlegU : AllReplies (LegalReply pureClosures own) used :=
+    fun x hx => legal x (List.mem_append_left _ hx)
+  have hlegA : AllReplies (LegalReply pureClosures own) after :=
+    fun x hx => legal x (List.mem_append_right _ hx)
+  obtain ⟨hpost1, ht1⟩ := engine_whnf_worker_phys_runP (rows := rows) hwf hp hlegU (body_truncate _ whnfRun)
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
+  exact composeVerdict ⟨hpost1, by rw [ht1]⟩ hlegA vRun
+
+theorem workerTypesAgree_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {x y : nbe.V}
     {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
@@ -264,7 +286,7 @@ private theorem workerTypesAgree_physP {own : Option InputId} {rows : U32 → Op
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1581052555.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
   exact composeVerdict ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
-private theorem workerReadBack_physP {own : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerReadBack_physP {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {v : nbe.V}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
