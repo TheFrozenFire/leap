@@ -7209,6 +7209,7 @@ theorem nested_replace_uncached_sim {nst nst' : inductive.Nested} {s s' : parse.
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
   exact nestedReplaceUncachedNeutral nst s e (r, nst', s') rows hcall hp hnst he
 
+open Leap.Refinement.Fixpoint (bind_eq_ok) in
 /-- N1.3 `Nested.replace_ctors` (non-template `local_names = none`): top-down discovery loop
 (`ReplaceQueueAt`) replacing nested container applications with auxiliary formers and never
 rewriting `Node.Proj` owners (`no_priv_in_proj_owner`). -/
