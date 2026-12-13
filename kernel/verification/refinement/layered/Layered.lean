@@ -278,7 +278,16 @@ import Layered.Check.HintUnpacked
 import Layered.Stateful.TermsBackingP
 import Layered.Stateful.EngineBackingKeyP
 import Layered.Stateful.NativeBackingP
+import Layered.Stateful.ModuleCheckpoint
+import Layered.Stateful.ModuleEncode
+import Layered.Stateful.ModuleBegin
+import Layered.Stateful.ModuleCommit
 import Layered.Stateful.WorkerSoundP
+import Layered.Stateful.EvalPollSimEntry
+import Layered.Stateful.EvalPollSimChecker
+import Layered.Stateful.EvalPollSimSubst
+import Layered.Stateful.EvalPollSimIndHelpers
+import Layered.Stateful.EvalPollSimTelescope
 
 /-!
 # Layered Verification Root Target

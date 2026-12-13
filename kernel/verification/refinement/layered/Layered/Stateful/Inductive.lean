@@ -6150,17 +6150,17 @@ theorem param_locals_phys {rows : U32 → Option env.Decl} {ck ck' : check.Check
     CkStep rows ck ck' ∧ ∀ ps, r = .Ok ps → ∀ p ∈ ps.val, p.val < termLen ck'.en.t.scope :=
   param_locals_loop_phys _ _ _ _ _ run phys bound (by simp [alloc.vec.Vec.new])
 
-/-- N1.1 `Nested.new`: opens the block's global parameter locals, preserving `RepPhysFailed`,
-`ArenasExtend`, `s'.env = s.env`, and establishing `NestedWF` on `.Ok`. -/
+/-- N1.1 `Nested.new`: opens the block's global parameter locals, preserving the common store core,
+packed backing, and environment on both verdicts and establishing `NestedWF` on `.Ok`. -/
 theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
     {rows : U32 → Option env.Decl}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {r : core.result.Result inductive.Nested (error_ast.Error error.Diagnostic)}
-    (hp : RepPhysFailed s rows) (hwf : BlockInputsWF s inds.val ctors.val)
+    (hp : RepStoreCore s rows) (hwf : BlockInputsWF s inds.val ctors.val)
     (hctx : ContextNamesIn s.context s.env.names)
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (hcall : inductive.Nested.new s checks inds ctors = .ok (r, s', checks')) :
-    ArenasExtend s s' ∧ s'.env = s.env ∧ RepPhysFailed s' rows ∧
+    ArenasExtend s s' ∧ s'.env = s.env ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧
     StorePhysOK checks' s'.t.scope s'.env.names ∧
     (HolderOK s.t s.env checks.verdict_known checks.native →
       HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2 →
@@ -6220,10 +6220,21 @@ theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
   have termPrefix : TermsPrefix s.t finish.en.t := levelPrefix.trans (initialTerms ▸ step.2.1)
   have backing : TermsBackingKept s.t finish.en.t :=
     (termsParamLevelsBacking parameterLevels).trans (initialTerms ▸ paramLocalsBacking opened)
+  obtain ⟨localBases, localStrings⟩ := paramLocalsPackedBacking opened
+  have bases := (termsParamLevelsPackedBacking parameterLevels).trans (initialTerms ▸ localBases)
+  have strings : StrsUtf8 s.t → StrsUtf8 finish.en.t := by
+    intro valid
+    have initialValid : StrsUtf8 ck.en.t := by
+      unfold StrsUtf8 at valid ⊢
+      rw [initialTerms, scopeEq]
+      exact valid
+    exact localStrings initialValid
   let out : parse.Input := { s with t := finish.en.t }
-  have phys : RepPhysFailed out rows :=
-    hp.of_terms_backing step.1.terms.terms (envEq ▸ step.1.names.tNames) termPrefix backing
-  have grow := arenasExtend_of_prefix_wf hp phys termPrefix (NamesPrefix.refl _)
+  have phys : RepStoreCore out rows :=
+    hp.of_terms_growth step.1.terms.terms (envEq ▸ step.1.names.tNames) termPrefix backing
+      bases.2.2.2.2.2.2.2.2
+  have grow := arenasExtend_terms_of_prefix hp.terms step.1.terms.terms termPrefix
+  have frame := BlockPackedFrame.of_terms_growth hp step.1.terms.terms termPrefix backing bases strings
   have storeOut : StorePhysOK finish.en.s out.t.scope out.env.names :=
     ⟨step.1.terms.storeTerms, envEq ▸ step.1.names.storeNames⟩
   have holderOut (hold : HolderOK s.t s.env checks.verdict_known checks.native)
@@ -6237,7 +6248,7 @@ theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
   cases answer with
   | Err err =>
     cases Result.ok_injective hcall
-    exact ⟨grow, rfl, phys, storeOut, holderOut, fun _ impossible => by cases impossible⟩
+    exact ⟨grow, rfl, phys, frame, storeOut, holderOut, fun _ impossible => by cases impossible⟩
   | Ok args =>
     obtain ⟨families, familyClone, hcall⟩ := bind_eq_ok hcall
     obtain ⟨iter, iterRead, hcall⟩ := bind_eq_ok hcall
@@ -6250,7 +6261,7 @@ theorem nested_new_sim {s s' : parse.Input} {checks checks' : nbe.Store}
     obtain ⟨constructors, ctorClone, hcall⟩ := bind_eq_ok hcall
     obtain ⟨memo, memoRun, hcall⟩ := bind_eq_ok hcall
     cases Result.ok_injective hcall
-    refine ⟨grow, rfl, phys, storeOut, holderOut, ?_⟩
+    refine ⟨grow, rfl, phys, frame, storeOut, holderOut, ?_⟩
     intro nested same
     cases same
     have locs := sliceCloneFromEq (fun _ _ h => (Result.ok_injective h).symm) localClone
@@ -8112,7 +8123,9 @@ theorem nested_new_stage_phys {s₀ s s' : parse.Input} {k : Model.K} {g : RepGh
   have route := SpellingRouteTotal.idle hstage.marks.views.current hstage.marks.views.localMap.1
   have total := NameMapTotal.of_unpacked hstage.phys.unpacked.2.2.2.2.2.2.2.2.2.2.2.1
   have ctx := cached_context_names_in hstage.context hstage.phys.envRows hstage.phys.keys.tables total route
-  obtain ⟨grow, _, phys, store, _, nested⟩ := nested_new_sim hstage.phys hwf ctx hstage.store hcall
+  obtain ⟨grow, _, core, frame, store, _, nested⟩ :=
+    nested_new_sim hstage.phys.storeCore hwf ctx hstage.store hcall
+  have phys := hstage.phys.of_core_frame core frame
   exact ⟨grow, hstage.of_terms_growth phys (nested_new_terms_only hcall) grow store, nested⟩
 
 end
