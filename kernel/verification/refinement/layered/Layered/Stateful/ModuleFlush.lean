@@ -18,7 +18,8 @@ theorem module_supplier {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : N
   have levelMap : LevelMapBaseOK s.t := fun fm hit => (p.levelMapFlat.flatOK fm hit).1
   exact ⟨⟨h.notFailed,
     ⟨p.terms.phys, p.termNames, p.envRows, p.keys.keys, p.envNames, p.envHandles, p.quotValid,
-      p.unleased, p.compactNone, levelMap, p.hintsOK, p.depsTail⟩,
+      p.unleased, p.compactNone, levelMap, p.hintsOK, p.depsTail,
+      (fun fm hit => (p.nameMapFlat.flatOK fm hit).1), (fun fm hit => (p.declsFlat.flatOK fm hit).1), h.views.localFlatNone, fun _ _ => h.views.viewsBases.2⟩,
     h.partialShape, h.live, h.marks.journaled, h.caches, h.jobs⟩,
     SafeRowsFor.of_rows h.views.effectiveForward h.views.effectiveBackward (Model.KM.inv_effectiveRows_safe_eq inv)⟩
 

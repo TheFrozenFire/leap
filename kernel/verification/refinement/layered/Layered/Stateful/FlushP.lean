@@ -11,6 +11,9 @@ import Layered.Check.DeclsFrame
 import Layered.Check.WriterDecodes
 import LeapRefinement.Host.SessionPoolHandles
 import LeapRefinement.Transfer.Twin.ParseInstallM4
+import LeapRefinement.Transfer.Twin.Declaration
+import LeapRefinement.Transfer.Twin.DeclarationM4
+import LeapRefinement.Transfer.Twin.StringSchemaM4
 import LeapRefinement.Transfer.Twin.NbeStore
 import Layered.Stateful.DeclareRewindP
 import Layered.Stateful.EngineVerdictKeyP
@@ -184,6 +187,13 @@ structure FlushPhysical (s : parse.Input) (rows : U32 → Option env.Decl) : Pro
   levelMapBase : LevelMapBaseOK s.t
   hintIndex : HintIndexOK s.t.scope.hints s.t.scope s.env.names
   depsTail : MemoTailClear s.dependencies
+  nameMapFlat : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+    FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+  declsFlat : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+    FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries
+  localFlatNone : s.views.«local».flat = none
+  closuresFlat : ∀ current, s.views.current = some current →
+    FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures
 
 structure FlushInput (s : parse.Input) (k : Model.K) (g : RepGhost) : Prop where
   notFailed : s.transaction_failed = false ∧ k.failed = false
@@ -232,7 +242,7 @@ theorem session_supplier {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : N
     (h : Rep s k g ctr) : FlushInput s k g ∧ SafeRowsFor s k g := by
   obtain ⟨ready, good, phys, rows, marks, caches, jobs⟩ := h
   have p := phys.core
-  obtain ⟨_, _, _, _, _, _, _, _, map, _⟩ := p.unpacked
+  obtain ⟨_, _, _, _, _, _, _, _, map, _, _, nmFlat, _, declFlat⟩ := p.unpacked
   have levelMap : LevelMapBaseOK s.t := by
     intro fm hf
     rw [map] at hf
@@ -241,9 +251,21 @@ theorem session_supplier {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : N
     intro hi hh
     rw [p.freshBase.1] at hh
     cases hh
+  have nameMapFlat : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    intro fm hf
+    change s.env.name_map.flat = some fm at hf
+    rw [nmFlat] at hf; cases hf
+  have declsFlat : ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
+    intro fm hf
+    change s.env.decls.flat = some fm at hf
+    rw [declFlat] at hf; cases hf
   exact ⟨⟨⟨ready, good⟩,
     ⟨p.terms, p.termNames, p.envRows, p.keys, p.envNames, p.envHandles, p.quotValid,
-      p.unleased, p.compactNone, levelMap, hintIndex, p.depsTail⟩,
+      p.unleased, p.compactNone, levelMap, hintIndex, p.depsTail,
+      nameMapFlat, declsFlat, marks.views.localFlatNone,
+      fun _ hc => by rw [marks.views.current] at hc; cases hc⟩,
     phys.partialShape, phys.live, marks.journaled, caches, jobs⟩,
     SafeRowsFor.of_rows rows.complete rows.sound rfl⟩
 
@@ -4764,7 +4786,9 @@ private theorem releasedBatch_post {s₀ s out : parse.Input} {k : Model.K}
   have physical : FlushPhysical out g.rows :=
     ⟨act.termsPhys, termNames, envRows, keys, releasedNameLen.symm ▸ act.envNames, act.envHandles,
       act.quotValid, unleased, compact, pre.levelMapBase.of_mapKeep act.levelMap,
-      hints, sameDeps.symm ▸ pre.depsTail⟩
+      hints, sameDeps.symm ▸ pre.depsTail,
+      maps.2.symm ▸ pre.nameMapFlat, maps.1.symm ▸ pre.declsFlat,
+      sameView.symm ▸ pre.localFlatNone, sameView.symm ▸ pre.closuresFlat⟩
   have moveHolder {key vs} (holder : HolderOK s₀.t s₀.env key vs) :
       HolderOK out.t out.env key vs :=
     Layered.Session.HolderOK.agree holder forward.2.2.1 forward.2.2.2.1 agree
@@ -7151,138 +7175,6 @@ theorem queryLoopRecordUpdate {s out : parse.Input} {params : alloc.vec.Vec U32}
     obtain ⟨_, _, _, run⟩ := bind_body_ok run
     exact ih () _ _ result rest (MBody.evalWith_call_ok run)
 
-/-! ### The queries -/
-
-/-- m1a §6.5, plan §4 row 5: the query loop's body run on a legal cursor. -/
-theorem query_loop_simP
-    {o : Option InputId} {qc : Cursor pureSignature}
-    {s s' : parse.Input}
-    {k : Model.K}
-    {g : RepGhost}
-    {params : alloc.vec.Vec U32}
-    {q : parse.query.Query}
-    {n : Usize}
-    {st : nbe.Store}
-    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
-    {ps : List Model.Name} {kn : nbe.Known}
-    (hrep : FlushInput s k g) (hsafe : SafeRowsFor s k g)
-    (hinv : Model.Inv k)
-    (hquiesc : s.jobs.val = [])
-    (hps : List.Forall₂ (DenotesName s) params.val ps)
-    (hnd : ps.Nodup)
-    (hst : StorePhysOK st s.t.scope s.env.names)
-    (hhold : HolderOK s.t s.env st.verdict_known st.native)
-    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
-    (hkr : KnownResolutions s.env synthetic.Context.LIVE kn)
-    (hstate : QueryState g.rows s.env kn s.t st)
-    (hq : match (generalizing := false) q with
-      | .Whnf e | .Infer e => e.val < termLen s.t.scope
-      | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope)
-    (hnoFree : match (generalizing := false) q with
-      | .Whnf e | .Infer e => scope_backend.Storage.has_free_at s.t.scope e = .ok false
-      | .DefEq a b =>
-          scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
-          scope_backend.Storage.has_free_at s.t.scope b = .ok false)
-    (hlit : match (generalizing := false) q with
-      | .Whnf e | .Infer e =>
-          HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true
-      | .DefEq a b =>
-          (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
-           HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
-    (hq : AllReplies (LegalReply pureSessionProgram.closures o) qc)
-    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st) qc = .ok (r, s')) :
-    QueryLoopPost s s' k g q n ps r := by
-  sorry
-
-/-- m1a §6.5: what a `query` run from `s` to `s'` with result `r` establishes: on an answer, the parameters and the
-query's operands denote a model query whose answer the result denotes, and the model steps to it; on a refusal, the
-model refuses, poisoned or not. The saved marks are unchanged. -/
-def QuerySimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (params : alloc.vec.Vec U32)
-    (qry : parse.query.Query) (n : Usize)
-    (r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
-  ∃ k' g',
-    g'.marks = g.marks ∧ ArenasExtend s s' ∧
-    (∀ ans, r = .Ok ans →
-      ∃ (ps : List Model.Name) (mq : Model.Query) (mans : Model.QueryAnswer),
-        List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
-        (match qry, mq with
-          | .Whnf e, .whnf ps' tm m => ps' = ps ∧ DenotesTerm s' e tm ∧ m = n.val
-          | .Infer e, .infer ps' tm m => ps' = ps ∧ DenotesTerm s' e tm ∧ m = n.val
-          | .DefEq a b, .defEq ps' ta tb m =>
-              ps' = ps ∧ DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧ m = n.val
-          | _, _ => False) ∧
-        (match ans, mans with
-          | .Term e, .term tm => DenotesTerm s' e tm
-          | .DefEq b, .flag b' => b = b'
-          | _, _ => False) ∧
-        Model.Step k (.query mq) (.answer mans) k' ∧
-        Rep s' k' g' ctr) ∧
-    (∀ err, r = .Err err →
-      (∃ q, Model.Step k (.query q) .err k') ∧
-      (k'.failed = false → Rep s' k' g' ctr) ∧
-      (k'.failed = true → RepFailed s' k' g' ctr))
-
-/-- m1a §6.5, rep §4, plan §4 row 5: a query on a represented input, run on replies that obey the simple host's rules
-from a state without handles. The body validates the parameters and operands, flushes (`flush_with_order_simP`
-through the nested run), checks the parameters for duplicates and runs the query loop (`query_loop_simP`). -/
-theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
-    {s s' : parse.Input} {k : Model.K} {g : RepGhost}
-    {params : alloc.vec.Vec U32} {qry : parse.query.Query} {n : Usize}
-    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
-    (hrep : FlushInput s k g) (hsafe : SafeRowsFor s k g) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
-    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query s params qry n) used rest (r, s')) :
-    QueryPost s s' k g params qry n r := by
-  sorry
-
-theorem session_query_refusal {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    (entry : Rep s k g ctr) (refusal : QueryRefusal s out k g) (q : Model.Query) :
-    ∃ k', Model.Step k (.query q) .err k' ∧
-      (k'.failed = false → Rep out k' g ctr) ∧ (k'.failed = true → RepFailed out k' g ctr) := by
-  cases refusal with
-  | beforeFlush same =>
-    subst out
-    exact ⟨k, .refusedBefore (.query q) (Or.inl ⟨q, rfl⟩), fun _ => entry,
-      fun bad => by rw [entry.2.1] at bad; cases bad⟩
-  | inFlush frame poison =>
-    exact ⟨{ k with failed := true }, .refusedInFlush (.query q) (Or.inl ⟨q, rfl⟩),
-      (fun bad => by cases bad), fun _ => frame.sessionPoisoned entry poison⟩
-  | afterFlush frame checks state =>
-    exact ⟨k.flushed, .refusedAfter (.query q) (Or.inl ⟨q, rfl⟩) entry.2.1 checks,
-      fun _ => frame.sessionReady entry state,
-      fun bad => by change k.failed = true at bad; rw [entry.2.1] at bad; cases bad⟩
-
-theorem session_query_answer {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize} {a : parse.query.Answer}
-    (entry : Rep s k g ctr) (post : QueryPost s out k g params q n (.Ok a)) :
-    ∃ ps mq ma,
-      List.Forall₂ (DenotesName out) params.val ps ∧ ps.Nodup ∧
-      QueryDenotes out ps n q mq ∧ AnswerDenotes out a ma ∧
-      Model.Step k (.query mq) (.answer ma) k.flushed ∧ Rep out k.flushed g ctr := by
-  obtain ⟨frame, checks, ready, ps, mq, ma, paramsDenote, distinct, qDenotes, aDenotes, answers⟩ :=
-    post.answer a rfl
-  exact ⟨ps, mq, ma, paramsDenote, distinct, qDenotes, aDenotes,
-    .query entry.2.1 checks answers, frame.sessionReady entry ready⟩
-
-theorem session_query_post {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
-    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
-    (entry : Rep s k g ctr) (post : QueryPost s out k g params q n r) :
-    QuerySimPost s k g ctr params q n r out := by
-  cases r with
-  | Ok a =>
-    exact ⟨k.flushed, g, rfl, post.growth,
-      fun ans eq => by cases eq; exact session_query_answer entry post,
-      (fun _ bad => by cases bad)⟩
-  | Err err =>
-    let fallback : Model.Query := .whnf [] (.sort .zero) 0
-    obtain ⟨k', step, ready, poison⟩ := session_query_refusal entry (post.refusal err rfl) fallback
-    exact ⟨k', g, rfl, post.growth,
-      (fun _ bad => by cases bad), fun _ _ => ⟨⟨fallback, step⟩, ready, poison⟩⟩
-
-/-! ### Framing the caller’s pool -/
-
 private theorem fileStep_handles_replace {σ σ' : ReplyState} {isOk : Bool} {step : Sink → Option Sink}
     {hs : List (WorkHandle × parse.Work)}
     (hf : FileStep σ σ' isOk step) :
@@ -7479,5 +7371,1007 @@ theorem poolHandleFrame
   subst consumed
   obtain ⟨projected, kept⟩ := simpleReplies_handle_frame handles replies
   exact ⟨kept, projected⟩
+
+/-! ### The queries -/
+
+/-- m1a §6.5, plan §4 row 5: the query loop's body run on a legal cursor. -/
+theorem query_loop_simP
+    {o : Option InputId} {qc : Cursor pureSignature}
+    {s s' : parse.Input}
+    {k : Model.K}
+    {g : RepGhost}
+    {params : alloc.vec.Vec U32}
+    {q : parse.query.Query}
+    {n : Usize}
+    {st : nbe.Store}
+    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
+    {ps : List Model.Name} {kn : nbe.Known}
+    (hrep : FlushInput s k g) (hsafe : SafeRowsFor s k g)
+    (hinv : Model.Inv k)
+    (hquiesc : s.jobs.val = [])
+    (hps : List.Forall₂ (DenotesName s) params.val ps)
+    (hnd : ps.Nodup)
+    (hst : StorePhysOK st s.t.scope s.env.names)
+    (hhold : HolderOK s.t s.env st.verdict_known st.native)
+    (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
+    (hkr : KnownResolutions s.env synthetic.Context.LIVE kn)
+    (hstate : QueryState g.rows s.env kn s.t st)
+    (hq : match (generalizing := false) q with
+      | .Whnf e | .Infer e => e.val < termLen s.t.scope
+      | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope)
+    (hnoFree : match (generalizing := false) q with
+      | .Whnf e | .Infer e => scope_backend.Storage.has_free_at s.t.scope e = .ok false
+      | .DefEq a b =>
+          scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
+          scope_backend.Storage.has_free_at s.t.scope b = .ok false)
+    (hlit : match (generalizing := false) q with
+      | .Whnf e | .Infer e =>
+          HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e → s.string_package = true
+      | .DefEq a b =>
+          (HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) a ∨
+           HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) b) → s.string_package = true)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) qc)
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st) qc = .ok (r, s')) :
+    QueryLoopPost s s' k g q n ps r := by
+  sorry
+
+/-- m1a §6.5: what a `query` run from `s` to `s'` with result `r` establishes: on an answer, the parameters and the
+query's operands denote a model query whose answer the result denotes, and the model steps to it; on a refusal, the
+model refuses, poisoned or not. The saved marks are unchanged. -/
+def QuerySimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (params : alloc.vec.Vec U32)
+    (qry : parse.query.Query) (n : Usize)
+    (r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
+  ∃ k' g',
+    g'.marks = g.marks ∧ ArenasExtend s s' ∧
+    (∀ ans, r = .Ok ans →
+      ∃ (ps : List Model.Name) (mq : Model.Query) (mans : Model.QueryAnswer),
+        List.Forall₂ (DenotesName s') params.val ps ∧ ps.Nodup ∧
+        (match qry, mq with
+          | .Whnf e, .whnf ps' tm m => ps' = ps ∧ DenotesTerm s' e tm ∧ m = n.val
+          | .Infer e, .infer ps' tm m => ps' = ps ∧ DenotesTerm s' e tm ∧ m = n.val
+          | .DefEq a b, .defEq ps' ta tb m =>
+              ps' = ps ∧ DenotesTerm s' a ta ∧ DenotesTerm s' b tb ∧ m = n.val
+          | _, _ => False) ∧
+        (match ans, mans with
+          | .Term e, .term tm => DenotesTerm s' e tm
+          | .DefEq b, .flag b' => b = b'
+          | _, _ => False) ∧
+        Model.Step k (.query mq) (.answer mans) k' ∧
+        Rep s' k' g' ctr) ∧
+    (∀ err, r = .Err err →
+      (∃ q, Model.Step k (.query q) .err k') ∧
+      (k'.failed = false → Rep s' k' g' ctr) ∧
+      (k'.failed = true → RepFailed s' k' g' ctr))
+
+/-- m1a §6.5, rep §4, plan §4 row 5: a query on a represented input, run on replies that obey the simple host's rules
+from a state without handles. The body validates the parameters and operands, flushes (`flush_with_order_simP`
+through the nested run), checks the parameters for duplicates and runs the query loop (`query_loop_simP`). -/
+private theorem query_validName_denotes {s : parse.Input} {nm : U32}
+    (keys : NameKeysOK s.env) (hcall : declaration.Input.valid_name s nm = .ok (.Ok ())) :
+    ∃ n, DenotesName s nm n := by
+  unfold declaration.Input.valid_name at hcall
+  simp only [env.Environment.impl.names, lift, bind_ok] at hcall
+  obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases o with
+  | none =>
+    simp only [core.option.Option.is_none] at hcall
+    obtain ⟨e, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+  | some x =>
+    have hcell : Leap.EndStatement.arenaCell s.env.names nm.val = some x := by
+      rw [← arenaCell_of_try_get ho]
+      simp
+    have hlenN : nm.val < Leap.EndStatement.arenaLen s.env.names :=
+      keys.tables.1.some_lt hcell
+    exact denotesName_total_of_wf keys (by rw [← keys.tables.2.2.1]; exact hlenN)
+
+private theorem query_validExpr_bound {s : parse.Input} {rows : U32 → Option env.Decl} {e : U32}
+    (phys : FlushPhysical s rows) (hcall : declaration.Input.valid_expr s e = .ok (.Ok ())) :
+    e.val < termLen s.t.scope := by
+  unfold declaration.Input.valid_expr at hcall
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
+  obtain ⟨o, ho, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+  cases o with
+  | none =>
+    simp only [core.option.Option.is_none] at hcall
+    obtain ⟨err, -, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
+    cases Result.ok_injective hcall
+  | some v =>
+    unfold scope_backend.Storage.try_view_node at ho
+    simp only [lift, bind_ok] at ho
+    obtain ⟨p, hp0, ho⟩ := Leap.Refinement.Fixpoint.bind_eq_ok ho
+    cases p with
+    | none =>
+      simp only [core.option.Option.map] at ho
+      cases Result.ok_injective ho
+    | some pn =>
+      have hcell : Leap.EndStatement.arenaCell s.t.scope.packed e.val = some pn := by
+        rw [← arenaCell_of_try_get hp0]
+        simp
+      exact phys.terms.store.terms.store.packed.some_lt hcell
+
+private theorem query_forall_denotesName {s : parse.Input} :
+    ∀ (xs : List U32), (∀ x ∈ xs, ∃ nm, DenotesName s x nm) →
+      ∃ ps : List Model.Name, List.Forall₂ (DenotesName s) xs ps
+  | [], _ => ⟨[], .nil⟩
+  | x :: xs, h => by
+    obtain ⟨nm, hnm⟩ := h x (by simp)
+    obtain ⟨ps, hps⟩ := query_forall_denotesName xs (fun y hy => h y (by simp [hy]))
+    exact ⟨nm :: ps, .cons hnm hps⟩
+
+private theorem query_params_nodup_denotes {s : parse.Input} (keys : NameKeysOK s.env) :
+    ∀ {xs : List U32} {ps : List Model.Name},
+      List.Forall₂ (DenotesName s) xs ps → xs.Nodup → ps.Nodup
+  | [], [], .nil, _ => .nil
+  | x :: xs, p :: ps, .cons hp htail, hnd => by
+    obtain ⟨hx, hnd'⟩ := List.nodup_cons.mp hnd
+    refine List.nodup_cons.mpr ⟨?_, query_params_nodup_denotes keys htail hnd'⟩
+    intro hmem
+    obtain ⟨x', hx', hp'⟩ := Layered.Check.forall₂_mem_right_mem htail p hmem
+    exact hx ((DenotesName.inj keys hp hp') ▸ hx')
+
+private theorem flushPhysical_denotationArenas {s : parse.Input} {rows : U32 → Option env.Decl}
+    (hp : FlushPhysical s rows) : DenotationArenasOK s :=
+  ⟨hp.keys, hp.terms, hp.termNames⟩
+
+private theorem flushInput_stringFlag {s : parse.Input} {k : Model.K} {g : RepGhost}
+    (flag : Bool) (hrep : FlushInput s k g)
+    (cached : flag = true → ∀ nm ∈ strLitNames, Spelled s.env nm)
+    (admitted : flag = true → StringPackageAdmitted s)
+    (mono : s.string_package = true → flag = true) :
+    FlushInput { s with string_package := flag } k g ∧
+      FlushFrame s { s with string_package := flag } g := by
+  let out : parse.Input := { s with string_package := flag }
+  have hphys : FlushPhysical out g.rows := {
+    terms := hrep.phys.terms
+    termNames := hrep.phys.termNames
+    envRows := hrep.phys.envRows
+    keys := hrep.phys.keys
+    envNames := hrep.phys.envNames
+    envHandles := hrep.phys.envHandles
+    quotValid := hrep.phys.quotValid
+    unleased := hrep.phys.unleased
+    compactNone := hrep.phys.compactNone
+    levelMapBase := hrep.phys.levelMapBase
+    hintIndex := hrep.phys.hintIndex
+    depsTail := hrep.phys.depsTail
+    nameMapFlat := hrep.phys.nameMapFlat
+    declsFlat := hrep.phys.declsFlat
+    localFlatNone := hrep.phys.localFlatNone
+    closuresFlat := hrep.phys.closuresFlat
+  }
+  have lit : LiteralAdmission out := ⟨cached, hrep.caches.literals.memo⟩
+  have spOK : StringPackageOK out :=
+    ⟨fun hf nm hnm => admitted hf nm hnm,
+     fun e x hmark hcell => mono (hrep.caches.stringPackageSafe.2 e x hmark hcell)⟩
+  have hx : ArenasExtend s out := ArenasExtend.refl s
+  have fp : FingerprintsAgree s out := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+    fun n d h => by rw [declaration_identity_congr n rfl rfl rfl rfl]; exact h⟩
+  have fp' : FingerprintsValidFor out out.fingerprints := hrep.caches.fingerprints.mono fp
+  have caches : RepCaches out g := by
+    have c := hrep.caches
+    reframe_rep c with [hx, lit, spOK, fp']
+  have jobs : RepJobs out k g := by
+    have j := hrep.jobs
+    reframe_rep j with [hx, fp]
+  have hrep' : FlushInput out k g :=
+    ⟨hrep.notFailed, hphys, hrep.partialShape, hrep.live, hrep.journaled, caches, jobs⟩
+  have hframe : FlushFrame s out g := {
+    growth := ArenasExtend.refl _
+    physical := hphys
+    termsBacking := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, id⟩
+    envBacking := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    mapKeep := rfl
+    env := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    decls := rfl
+    nameMap := rfl
+    nameIntern := rfl
+    views := rfl
+    journals := hrep.journaled
+    transaction := rfl
+    readers := ⟨rfl, rfl, rfl⟩
+    dependencyUndo := rfl
+    dependencies := rfl
+    root := rfl
+    threads := rfl
+    baseVerdicts := rfl
+    recordingDeps := rfl
+    written := rfl
+    baseHolder := hrep.caches.baseHolder
+    hintChains := id
+    image := fun _ => id
+    extendsImage := fun _ _ ⟨w⟩ => ⟨{ w with all := w.all }⟩
+    strings := id
+  }
+  exact ⟨hrep', hframe⟩
+
+private theorem query_checkStringLiterals_step {o : Option InputId} {q rest : Cursor pureSignature}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost} {e : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : FlushInput s k g)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.check_string_literals s e).eval
+      (Twin.Body.Kernel.parse.Input.check_string_literals s e).entry q = .ok ((r, s'), rest)) :
+    s' = { s with string_package := s'.string_package } ∧
+    FlushInput s' k g ∧ FlushFrame s s' g ∧
+    (s.string_package = true → s'.string_package = true) ∧
+    (r = .Ok () → HostBridge.TermHasStr (fun u => termCell s.t.scope u.val) e →
+      s'.string_package = true) := by
+  have wf := hrep.phys.terms.store.terms.store
+  have hsrc : s.check_string_literals e = .ok (r, s') :=
+    Leap.Host.Transfer.parse.Input.check_string_literals_src wf.packed wf.extra wf.level_args
+      hrep.phys.terms.levels.mem hrep.phys.keys.tables.1 hrep.phys.nameMapFlat hrep.phys.declsFlat
+      (fun _ _ _ _ hf => by rw [hrep.phys.localFlatNone] at hf; cases hf)
+      hrep.phys.closuresFlat legal run
+  obtain ⟨same, ready, admitted, mono, okStr⟩ :=
+    check_string_literals_flag hrep.phys.keys.tables hrep.phys.terms.store.terms
+      hrep.caches.literals.cached hrep.caches.stringPackageSafe.1 hsrc
+  obtain ⟨hrep', hframe⟩ := flushInput_stringFlag s'.string_package hrep ready admitted mono
+  rw [← same] at hrep' hframe
+  exact ⟨same, hrep', hframe, mono, okStr⟩
+
+private theorem safeRows_flushed_mono {s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    (hsafe : SafeRowsFor s k g) (hext : ArenasExtend s s') :
+    SafeRowsFor s' k.flushed g := by
+  have hlog : Model.logical k.flushed.entries = Model.logical k.entries := by
+    simp only [Model.K.flushed, Model.logical, List.flatMap_map]
+  refine ⟨fun r hr => ?_, fun h d hd hu hp => ?_⟩
+  · rw [hlog] at hr
+    obtain ⟨h, d, hd, hden⟩ := hsafe.complete r hr
+    exact ⟨h, d, hd, hden.mono hext⟩
+  · obtain ⟨r, hr, hden⟩ := hsafe.sound h d hd hu hp
+    exact ⟨r, hlog.symm ▸ hr, hden.mono hext⟩
+
+private theorem query_liveKnown_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {s : parse.Input} {kn : nbe.Known}
+    (nameMapFlat : ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.live_known s).eval
+      (Twin.Body.Kernel.parse.Input.live_known s).entry q = .ok (kn, rest)) :
+    nbe.Known.new s.env synthetic.Context.LIVE = .ok kn := by
+  rw [Twin.Body.Kernel.parse.Input.live_known.eq_body] at run
+  exact Leap.Host.Transfer.nbe.Known.new_src nameMapFlat legal run
+
+private theorem query_withVerdicts_src {o : Option InputId} {q rest : Cursor pureSignature}
+    {kn : nbe.Known}
+    {hm : std.collections.hash.map.HashMap U32 Bool rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {st : nbe.Store}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.nbe.Store.with_verdicts kn hm).eval
+      (Twin.Body.Kernel.nbe.Store.with_verdicts kn hm).entry q = .ok (st, rest)) :
+    nbe.Store.with_verdicts kn hm = .ok st := by
+  rw [Twin.Body.Kernel.nbe.Store.with_verdicts.eq_body] at run
+  obtain ⟨fresh, _, hdefRun, run⟩ := body_bind_ok run
+  have hdef := Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src legal hdefRun
+  obtain ⟨done, _⟩ := body_lift_ok run
+  unfold nbe.Store.with_verdicts
+  rw [hdef, bind_ok]
+  exact done
+
+/-- m1a §6.5, rep §4, plan §4 row 5: a query on a represented input, run on replies that obey the simple host's rules
+from a state without handles. The body validates the parameters and operands, flushes (`flush_with_order_simP`
+through the nested run), checks the parameters for duplicates and runs the query loop (`query_loop_simP`). -/
+theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
+    {s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    {params : alloc.vec.Vec U32} {qry : parse.query.Query} {n : Usize}
+    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
+    (hrep : FlushInput s k g) (hsafe : SafeRowsFor s k g) (hinv : Model.Inv k)
+    (hσ : σ.handles = [])
+    (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query s params qry n) used rest (r, s')) :
+    QueryPost s s' k g params qry n r := by
+  let _ := hσ
+  dsimp only [BodyRun] at hrun
+  rw [Twin.Body.Kernel.parse.query.Input.query.eq_body] at hrun
+  obtain ⟨iter0, hiter0, hrun⟩ := body_bind_lift_ok hrun
+  have hiter0Slice : iter0.slice.val = params.val ∧ iter0.i = 0 := by
+    unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+      core.slice.Slice.iter at hiter0
+    cases Result.ok_injective hiter0
+    exact ⟨rfl, rfl⟩
+  rw [Twin.Body.Kernel.parse.query.Input.query_loop0.eq_body] at hrun
+  refine (Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (arg : core.slice.iter.Iter U32 × parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize)
+      qc (out : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) tail =>
+      (∃ pre : Cursor pureSignature, qc = pre ++ tail) ∧
+      (∀ (used : Cursor pureSignature) (σ σ' : ReplyState),
+        qc = used ++ tail →
+        SimpleReplies pureSessionProgram.closures o σ used σ' →
+        arg.2.1 = s → arg.2.2.1 = params → arg.2.2.2.1 = qry → arg.2.2.2.2 = n →
+        arg.1.slice.val = params.val →
+        (∀ x ∈ params.val.take arg.1.i, ∃ nm, DenotesName s x nm) →
+        QueryPost s out.2 k g params qry n out.1))
+    _ ?_ () (iter0, s, params, qry, n) (used ++ rest) (r, s') rest hrun).2
+    used σ σ' rfl hq rfl rfl rfl rfl hiter0Slice.1 (by simp [hiter0Slice.2])
+  intro _ ⟨iter, self, params', qry', n'⟩ calls ih qc out tail run
+  have hpre : ∀ i x q w mid, calls i x q = .ok (w, mid) → ∃ pre, q = pre ++ mid :=
+    fun i x q w mid call => (ih i x q w mid call).1
+  refine ⟨member_prefix hpre _ _ run, ?_⟩
+  intro used σ σ' hqc hq hself hparams hqry hn hslice hseen
+  dsimp only at hself hparams hqry hn hslice hseen
+  cases hself; cases hparams; cases hqry; cases hn; cases hqc
+  dsimp only at run
+  obtain ⟨⟨opt, iter1⟩, hnext, run0⟩ := bind_lift_ok run
+  rcases out with ⟨outR, outS⟩
+  cases opt with
+  | some param =>
+    dsimp only at run0
+    have hstep : ∃ hlt : iter.i < params.val.length, param = params.val[iter.i]'hlt ∧
+        iter1.slice.val = params.val ∧ iter1.i = iter.i + 1 := by
+      unfold core.slice.iter.IteratorSliceIter.next at hnext
+      split at hnext
+      · rename_i hlt
+        obtain ⟨h1, h2⟩ := Prod.mk.inj (Result.ok_injective hnext)
+        have hlt' : iter.i < params.val.length := by simpa [Slice.len, hslice] using hlt
+        have hp' : param = iter.slice.val[iter.i]'(by simpa [hslice] using hlt') :=
+          (Option.some.inj h1).symm
+        refine ⟨hlt', ?_, by rw [← h2]; exact hslice, by rw [← h2]⟩
+        simpa [hslice] using hp'
+      · cases (Prod.mk.inj (Result.ok_injective hnext)).1
+    obtain ⟨hlt, hparamEq, hslice1, hi1⟩ := hstep
+    obtain ⟨vRes, mid, vRun, run1⟩ := bind_body_ok run0
+    obtain ⟨uV, hmid⟩ := body_prefix _ _ vRun
+    obtain ⟨uRest, hrest⟩ := member_prefix hpre _ _ run1
+    have hused : used = uV ++ uRest :=
+      List.append_cancel_right (by simpa [List.append_assoc, hrest] using hmid)
+    subst hused
+    obtain ⟨σMid, hqV, hqRest⟩ := SimpleReplies.split hq
+    cases vRes with
+    | Err err =>
+      dsimp only at run1
+      obtain ⟨done, _⟩ := MBody.evalWith_lift_ok run1
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
+      exact ⟨ArenasExtend.refl s, (fun _ h => by cases h), fun _ _ => .beforeFlush rfl⟩
+    | Ok u =>
+      cases u
+      dsimp only at run1
+      have hvSrc := Leap.Host.Transfer.declaration.Input.valid_name_src
+        hrep.phys.keys.tables.1 (SimpleReplies.allLegal hqV) (body_truncate _ (hmid ▸ vRun))
+      obtain ⟨nm, hnm⟩ := query_validName_denotes hrep.phys.keys hvSrc
+      have hseen1 : ∀ x ∈ params.val.take iter1.i, ∃ nm, DenotesName s x nm := by
+        rw [hi1, List.take_add_one]
+        intro x hx
+        rw [List.mem_append] at hx
+        rcases hx with hx | hx
+        · exact hseen x hx
+        · rw [List.getElem?_eq_getElem hlt] at hx
+          simp only [Option.toList_some, List.mem_singleton] at hx
+          exact ⟨nm, hx ▸ hparamEq ▸ hnm⟩
+      exact (ih () (iter1, s, params, qry, n) mid (outR, outS) tail (MBody.evalWith_call_ok run1)).2
+        uRest σMid σ' hrest hqRest rfl rfl rfl rfl hslice1 hseen1
+  | none =>
+    dsimp only at run0
+    have hge : params.val.length ≤ iter.i := by
+      unfold core.slice.iter.IteratorSliceIter.next at hnext
+      split at hnext
+      · cases (Prod.mk.inj (Result.ok_injective hnext)).1
+      · rename_i hnot
+        have : ¬ (iter.i < params.val.length) := by simpa [Slice.len, hslice] using hnot
+        omega
+    obtain ⟨ps, hps⟩ := query_forall_denotesName params.val (by
+      simpa [List.take_of_length_le hge] using hseen)
+    obtain ⟨s0, q0, s0Run, run1⟩ := MBody.evalWith_bind_ok run0
+    obtain ⟨u0, hq0⟩ := member_prefix hpre _ _ s0Run
+    obtain ⟨uAfter0, hafter0⟩ := member_prefix hpre _ _ run1
+    have hused0 : used = u0 ++ uAfter0 :=
+      List.append_cancel_right (by simpa [List.append_assoc, hafter0] using hq0)
+    subst hused0
+    obtain ⟨σ0, hqS0, hqAfter0⟩ := SimpleReplies.split hq
+    obtain ⟨s1, q1, s1Run, run2⟩ := MBody.evalWith_bind_ok run1
+    obtain ⟨u1, hq1⟩ := member_prefix hpre _ _ s1Run
+    obtain ⟨uAfter1, hafter1⟩ := member_prefix hpre _ _ run2
+    have hused1 : uAfter0 = u1 ++ uAfter1 :=
+      List.append_cancel_right (by simpa [List.append_assoc, hafter1, hafter0] using hq1)
+    subst hused1
+    obtain ⟨σ1, hqS1, hqAfter1⟩ := SimpleReplies.split hqAfter0
+    have hS1 : (∀ q', s1 = .inl q' → q' = qry ∧
+          match (generalizing := false) qry with
+          | .Whnf e | .Infer e => e.val < termLen s.t.scope
+          | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope) ∧
+        (∀ res out1, s1 = .inr (res, out1) → out1 = s ∧ ∃ err, res = .Err err) := by
+      have wfS := hrep.phys.terms.store.terms.store
+      have hlegal0 := SimpleReplies.allLegal hqS0
+      have hlegal1 := SimpleReplies.allLegal hqS1
+      have hSingle {e : U32} (hs0 : s0 = .inl (qry, e))
+          (hqryE : match (generalizing := false) qry with | .Whnf e' | .Infer e' => e' = e | .DefEq _ _ => False) :
+          (∀ q', s1 = .inl q' → q' = qry ∧
+            match (generalizing := false) qry with
+            | .Whnf e | .Infer e => e.val < termLen s.t.scope
+            | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope) ∧
+          (∀ res out1, s1 = .inr (res, out1) → out1 = s ∧ ∃ err, res = .Err err) := by
+        subst hs0
+        dsimp only at s1Run
+        obtain ⟨vr, midV, vRun, s1Run⟩ := bind_body_ok s1Run
+        obtain ⟨uV, hmidV⟩ := body_prefix _ _ vRun
+        obtain ⟨uVRest, hvRest⟩ := member_prefix hpre _ _ s1Run
+        have hu1 : u1 = uV ++ uVRest :=
+          List.append_cancel_right (by simpa [List.append_assoc, hvRest, hafter1, hq1] using hmidV)
+        subst hu1
+        have hlegV : AllReplies (LegalReply pureSessionProgram.closures o) uV :=
+          fun x hx => hlegal1 x (List.mem_append_left _ hx)
+        cases vr with
+        | Err err =>
+          dsimp only at s1Run
+          obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s1Run
+          cases Result.ok_injective done
+          exact ⟨(fun _ h => by cases h), (fun _ _ h => by cases h; exact ⟨rfl, err, rfl⟩)⟩
+        | Ok u =>
+          cases u
+          dsimp only at s1Run
+          obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s1Run
+          cases Result.ok_injective done
+          have hsrc := Leap.Host.Transfer.declaration.Input.valid_expr_src wfS hlegV (body_truncate _ (hmidV ▸ vRun))
+          have hbd := query_validExpr_bound hrep.phys hsrc
+          refine ⟨fun _ h => ?_, (fun _ _ h => by cases h)⟩
+          cases h
+          refine ⟨rfl, ?_⟩
+          cases qry with
+          | Whnf _ | Infer _ => dsimp only at hqryE; subst hqryE; exact hbd
+          | DefEq _ _ => cases hqryE
+      cases qry with
+      | Whnf e =>
+        obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s0Run
+        exact hSingle (Result.ok_injective done).symm rfl
+      | Infer e =>
+        obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s0Run
+        exact hSingle (Result.ok_injective done).symm rfl
+      | DefEq a b =>
+        dsimp only at s0Run
+        obtain ⟨vr1, mid1, vRun1, s0Run⟩ := bind_body_ok s0Run
+        obtain ⟨uA, hmidA⟩ := body_prefix _ _ vRun1
+        obtain ⟨uARest, haRest⟩ := member_prefix hpre _ _ s0Run
+        have hu0 : u0 = uA ++ uARest :=
+          List.append_cancel_right (by simpa [List.append_assoc, haRest, hq0] using hmidA)
+        subst hu0
+        have hlegA : AllReplies (LegalReply pureSessionProgram.closures o) uA :=
+          fun x hx => hlegal0 x (List.mem_append_left _ hx)
+        have hlegARest : AllReplies (LegalReply pureSessionProgram.closures o) uARest :=
+          fun x hx => hlegal0 x (List.mem_append_right _ hx)
+        cases vr1 with
+        | Err err =>
+          dsimp only at s0Run
+          obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s0Run
+          cases Result.ok_injective done
+          dsimp only at s1Run
+          obtain ⟨done1, _⟩ := MBody.evalWith_lift_ok s1Run
+          cases Result.ok_injective done1
+          exact ⟨(fun _ h => by cases h), (fun _ _ h => by cases h; exact ⟨rfl, err, rfl⟩)⟩
+        | Ok u =>
+          cases u
+          have hsrcA := Leap.Host.Transfer.declaration.Input.valid_expr_src wfS hlegA (body_truncate _ (hmidA ▸ vRun1))
+          have hbdA := query_validExpr_bound hrep.phys hsrcA
+          dsimp only at s0Run
+          obtain ⟨vr2, mid2, vRun2, s0Run⟩ := bind_body_ok s0Run
+          obtain ⟨uB, hmidB⟩ := body_prefix _ _ vRun2
+          obtain ⟨uBRest, hbRest⟩ := member_prefix hpre _ _ s0Run
+          have huARest : uARest = uB ++ uBRest :=
+            List.append_cancel_right (by simpa [List.append_assoc, hbRest, haRest] using hmidB)
+          subst huARest
+          have hlegB : AllReplies (LegalReply pureSessionProgram.closures o) uB :=
+            fun x hx => hlegARest x (List.mem_append_left _ hx)
+          cases vr2 with
+          | Err err =>
+            dsimp only at s0Run
+            obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s0Run
+            cases Result.ok_injective done
+            dsimp only at s1Run
+            obtain ⟨done1, _⟩ := MBody.evalWith_lift_ok s1Run
+            cases Result.ok_injective done1
+            exact ⟨(fun _ h => by cases h), (fun _ _ h => by cases h; exact ⟨rfl, err, rfl⟩)⟩
+          | Ok u =>
+            cases u
+            dsimp only at s0Run
+            obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s0Run
+            cases Result.ok_injective done
+            dsimp only at s1Run
+            obtain ⟨done1, _⟩ := MBody.evalWith_lift_ok s1Run
+            cases Result.ok_injective done1
+            have hsrcB := Leap.Host.Transfer.declaration.Input.valid_expr_src wfS hlegB (body_truncate _ (hmidB ▸ vRun2))
+            have hbdB := query_validExpr_bound hrep.phys hsrcB
+            exact ⟨(fun _ h => by cases h; exact ⟨rfl, hbdA, hbdB⟩), (fun _ _ h => by cases h)⟩
+    cases s1 with
+    | inr p =>
+      rcases p with ⟨res1, out1⟩
+      dsimp only at run2
+      obtain ⟨done, _⟩ := MBody.evalWith_lift_ok run2
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
+      obtain ⟨hout1, err, herr⟩ := hS1.2 res1 out1 rfl
+      subst out1; subst herr
+      exact ⟨ArenasExtend.refl s, (fun _ h => by cases h), fun _ _ => .beforeFlush rfl⟩
+    | inl query1 =>
+      dsimp only at run2
+      obtain ⟨hq1eq, hqBound⟩ := hS1.1 query1 rfl
+      subst query1
+      obtain ⟨⟨rFlush, self1⟩, qFlush, flushRun, run3⟩ := bind_body_ok run2
+      obtain ⟨uFlush, hqFlush⟩ := body_prefix _ _ flushRun
+      obtain ⟨uTail, htail⟩ := member_prefix hpre _ _ run3
+      have huAfter1 : uAfter1 = uFlush ++ uTail :=
+        List.append_cancel_right (by simpa [List.append_assoc, htail, hafter1] using hqFlush)
+      subst huAfter1
+      obtain ⟨σFlush, hqFlushRep, hqTailRep⟩ := SimpleReplies.split hqAfter1
+      have hflushRunBody : BodyRun (Twin.Body.Kernel.parse.Input.flush s) uFlush qFlush (rFlush, self1) := by
+        simpa only [BodyRun, hqFlush] using flushRun
+      have hflushLegal := (poolHandleFrame (flush_balanced s) hflushRunBody hqFlushRep).2
+      have hflushOrd : BodyRun (Twin.Body.Kernel.parse.Input.flush_with_order s false) uFlush qFlush (rFlush, self1) := by
+        dsimp only [BodyRun] at hflushRunBody ⊢
+        rwa [Twin.Body.Kernel.parse.Input.flush.eq_body] at hflushRunBody
+      have fpost := flush_with_order_simP hrep hsafe hinv rfl hflushLegal hflushOrd
+      cases rFlush with
+      | Err err =>
+        dsimp only at run3
+        obtain ⟨done, _⟩ := MBody.evalWith_lift_ok run3
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
+        exact ⟨fpost.frame.growth, (fun _ h => by cases h),
+          fun _ _ => .inFlush fpost.frame (fpost.refusal err rfl)⟩
+      | Ok u =>
+        cases u
+        dsimp only at run3
+        obtain ⟨hflushOK, _, hjobs1, hrep1⟩ := fpost.success rfl
+        have hinv1 : Model.Inv k.flushed := Model.inv_step hinv (.flush hrep.notFailed.2 hflushOK)
+        have hsafe1 : SafeRowsFor self1 k.flushed g := safeRows_flushed_mono hsafe fpost.frame.growth
+        have hps1 : List.Forall₂ (DenotesName self1) params.val ps :=
+          hps.imp fun _ _ h => h.mono fpost.frame.growth
+        have hlenLe : termLen s.t.scope ≤ termLen self1.t.scope :=
+          termLen_le_of_prefix hrep.phys.terms.store.terms.store hrep1.phys.terms.store.terms.store
+            fpost.frame.growth.1
+        have hqBound1 : match (generalizing := false) qry with
+            | .Whnf e | .Infer e => e.val < termLen self1.t.scope
+            | .DefEq a b => a.val < termLen self1.t.scope ∧ b.val < termLen self1.t.scope := by
+          cases qry with
+          | Whnf e | Infer e => exact Nat.lt_of_lt_of_le hqBound hlenLe
+          | DefEq a b => exact ⟨Nat.lt_of_lt_of_le hqBound.1 hlenLe, Nat.lt_of_lt_of_le hqBound.2 hlenLe⟩
+        have hlegalTail : AllReplies (LegalReply pureSessionProgram.closures o) uTail :=
+          SimpleReplies.allLegal hqTailRep
+        -- Decompose s2 (duplicate universe parameter check)
+        obtain ⟨s2, q2, s2Run, run4⟩ := MBody.evalWith_bind_ok run3
+        obtain ⟨u2, hq2⟩ := member_prefix hpre _ _ s2Run
+        obtain ⟨uAfter2, hafter2⟩ := member_prefix hpre _ _ run4
+        have huTail : uTail = u2 ++ uAfter2 :=
+          List.append_cancel_right (by simpa [List.append_assoc, hafter2, htail] using hq2)
+        subst huTail
+        have hlegalAfter2 : AllReplies (LegalReply pureSessionProgram.closures o) uAfter2 :=
+          fun x hx => hlegalTail x (List.mem_append_right _ hx)
+        have hS2 : (∀ self2, s2 = .inl self2 → self2 = self1 ∧ ps.Nodup) ∧
+            (∀ res out2, s2 = .inr (res, out2) → out2 = self1 ∧ ∃ err, res = .Err err) := by
+          by_cases hlen : alloc.vec.Vec.len params > 1#usize
+          · replace s2Run := (evalWith_dite_pos hlen).symm.trans s2Run
+            obtain ⟨b, hb, s2Run⟩ := bind_lift_ok s2Run
+            by_cases hbt : b = true
+            · replace s2Run := (evalWith_dite_pos hbt).symm.trans s2Run
+              obtain ⟨e, _, _, s2Run⟩ := bind_body_ok s2Run
+              obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s2Run
+              cases Result.ok_injective done
+              exact ⟨(fun _ h => by cases h), (fun _ _ h => by cases h; exact ⟨rfl, e, rfl⟩)⟩
+            · replace s2Run := (evalWith_dite_neg hbt).symm.trans s2Run
+              obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s2Run
+              cases Result.ok_injective done
+              have hbF : b = false := Bool.eq_false_iff.mpr hbt
+              have hndU : params.val.Nodup := by
+                have h := has_duplicates_false (hbF ▸ hb)
+                simpa only [vec_deref_val] using h
+              exact ⟨(fun _ h => by cases h; exact ⟨rfl, query_params_nodup_denotes hrep1.phys.keys hps1 hndU⟩),
+                (fun _ _ h => by cases h)⟩
+          · replace s2Run := (evalWith_dite_neg hlen).symm.trans s2Run
+            obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s2Run
+            cases Result.ok_injective done
+            have hndU : params.val.Nodup := by
+              have hle : params.val.length ≤ 1 := by
+                have : ¬ (1 < params.val.length) := by simpa [alloc.vec.Vec.len] using hlen
+                omega
+              cases hlst : params.val with
+              | nil => exact List.nodup_nil
+              | cons a tl =>
+                cases tl with
+                | nil => exact List.nodup_singleton a
+                | cons b tl' => rw [hlst] at hle; simp at hle
+            exact ⟨(fun _ h => by cases h; exact ⟨rfl, query_params_nodup_denotes hrep1.phys.keys hps1 hndU⟩),
+              (fun _ _ h => by cases h)⟩
+        cases s2 with
+        | inr p =>
+          rcases p with ⟨res2, out2⟩
+          dsimp only at run4
+          obtain ⟨done, _⟩ := MBody.evalWith_lift_ok run4
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
+          obtain ⟨hout2, err, herr⟩ := hS2.2 res2 out2 rfl
+          subst out2; subst herr
+          exact ⟨fpost.frame.growth, (fun _ h => by cases h), fun _ _ => .afterFlush fpost.frame hflushOK hrep1⟩
+        | inl self2 =>
+          dsimp only at run4
+          obtain ⟨hself2, hnd⟩ := hS2.1 self2 rfl
+          subst self2
+          -- Decompose s3 and s4 (has_free_at + check_string_literals)
+          obtain ⟨s3, q3, s3Run, run5⟩ := MBody.evalWith_bind_ok run4
+          obtain ⟨u3, hq3⟩ := member_prefix hpre _ _ s3Run
+          obtain ⟨uAfter3, hafter3⟩ := member_prefix hpre _ _ run5
+          have huAfter2 : uAfter2 = u3 ++ uAfter3 :=
+            List.append_cancel_right (by simpa [List.append_assoc, hafter3, hafter2] using hq3)
+          subst huAfter2
+          have hlegal3 : AllReplies (LegalReply pureSessionProgram.closures o) u3 :=
+            fun x hx => hlegalAfter2 x (List.mem_append_left _ hx)
+          have hlegalAfter3 : AllReplies (LegalReply pureSessionProgram.closures o) uAfter3 :=
+            fun x hx => hlegalAfter2 x (List.mem_append_right _ hx)
+          obtain ⟨s4, q4, s4Run, run6⟩ := MBody.evalWith_bind_ok run5
+          obtain ⟨u4, hq4⟩ := member_prefix hpre _ _ s4Run
+          obtain ⟨uAfter4, hafter4⟩ := member_prefix hpre _ _ run6
+          have huAfter3 : uAfter3 = u4 ++ uAfter4 :=
+            List.append_cancel_right (by simpa [List.append_assoc, hafter4, hafter3] using hq4)
+          subst huAfter3
+          have hlegal4 : AllReplies (LegalReply pureSessionProgram.closures o) u4 :=
+            fun x hx => hlegalAfter3 x (List.mem_append_left _ hx)
+          have hlegalAfter4 : AllReplies (LegalReply pureSessionProgram.closures o) uAfter4 :=
+            fun x hx => hlegalAfter3 x (List.mem_append_right _ hx)
+          have hS4 :
+              (∀ self3 query2, s4 = .inl (self3, query2) →
+                query2 = qry ∧
+                self3 = { self1 with string_package := self3.string_package } ∧
+                FlushInput self3 k.flushed g ∧ FlushFrame self1 self3 g ∧
+                (match (generalizing := false) qry with
+                  | .Whnf e | .Infer e => scope_backend.Storage.has_free_at self3.t.scope e = .ok false
+                  | .DefEq a b =>
+                      scope_backend.Storage.has_free_at self3.t.scope a = .ok false ∧
+                      scope_backend.Storage.has_free_at self3.t.scope b = .ok false) ∧
+                (match (generalizing := false) qry with
+                  | .Whnf e | .Infer e =>
+                      HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) e → self3.string_package = true
+                  | .DefEq a b =>
+                      (HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) a ∨
+                       HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) b) → self3.string_package = true)) ∧
+              (∀ res out4, s4 = .inr (res, out4) →
+                FlushInput out4 k.flushed g ∧ FlushFrame self1 out4 g ∧ ∃ err, res = .Err err) := by
+            have hSingle {e : U32} (hs3 : s3 = .inl (qry, e))
+                (hqryE : match (generalizing := false) qry with | .Whnf e' | .Infer e' => e' = e | .DefEq _ _ => False) :
+                (∀ self3 query2, s4 = .inl (self3, query2) →
+                  query2 = qry ∧
+                  self3 = { self1 with string_package := self3.string_package } ∧
+                  FlushInput self3 k.flushed g ∧ FlushFrame self1 self3 g ∧
+                  (match (generalizing := false) qry with
+                    | .Whnf e | .Infer e => scope_backend.Storage.has_free_at self3.t.scope e = .ok false
+                    | .DefEq a b =>
+                        scope_backend.Storage.has_free_at self3.t.scope a = .ok false ∧
+                        scope_backend.Storage.has_free_at self3.t.scope b = .ok false) ∧
+                  (match (generalizing := false) qry with
+                    | .Whnf e | .Infer e =>
+                        HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) e → self3.string_package = true
+                    | .DefEq a b =>
+                        (HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) a ∨
+                         HostBridge.TermHasStr (fun u => termCell self3.t.scope u.val) b) → self3.string_package = true)) ∧
+                (∀ res out4, s4 = .inr (res, out4) →
+                  FlushInput out4 k.flushed g ∧ FlushFrame self1 out4 g ∧ ∃ err, res = .Err err) := by
+              subst hs3
+              dsimp only at s4Run
+              obtain ⟨sc, hsc, s4Run⟩ := bind_lift_ok s4Run
+              change Result.ok self1.t.scope = .ok sc at hsc
+              cases Result.ok_injective hsc
+              obtain ⟨b, qFree, freeRun, s4Run⟩ := bind_body_ok s4Run
+              obtain ⟨uFree, hqFree⟩ := body_prefix _ _ freeRun
+              obtain ⟨uFreeRest, hfreeRest⟩ := member_prefix hpre _ _ s4Run
+              have hu4 : u4 = uFree ++ uFreeRest :=
+                List.append_cancel_right (by simpa [List.append_assoc, hfreeRest, hafter4, hq4] using hqFree)
+              subst hu4
+              have hlegFree : AllReplies (LegalReply pureSessionProgram.closures o) uFree :=
+                fun x hx => hlegal4 x (List.mem_append_left _ hx)
+              have hlegFreeRest : AllReplies (LegalReply pureSessionProgram.closures o) uFreeRest :=
+                fun x hx => hlegal4 x (List.mem_append_right _ hx)
+              have hfreeSrc := Leap.Host.Transfer.scope_backend.Storage.has_free_at_src
+                hrep1.phys.terms.store.terms.store.packed.base hlegFree (body_truncate _ (hqFree ▸ freeRun))
+              by_cases hbt : b = true
+              · replace s4Run := (evalWith_dite_pos hbt).symm.trans s4Run
+                obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s4Run
+                obtain ⟨e1, _, done⟩ := bind_eq_ok done
+                cases Result.ok_injective done
+                exact ⟨(fun _ _ h => by cases h),
+                  (fun _ _ h => by cases h; exact ⟨hrep1, FlushFrame.refl hrep1, e1, rfl⟩)⟩
+              · replace s4Run := (evalWith_dite_neg hbt).symm.trans s4Run
+                have hbF : b = false := Bool.eq_false_iff.mpr hbt
+                rw [hbF] at hfreeSrc
+                obtain ⟨⟨r1, s3'⟩, qLit, litRun, s4Run⟩ := bind_body_ok s4Run
+                obtain ⟨uLit, hqLit⟩ := body_prefix _ _ litRun
+                obtain ⟨uLitRest, hlitRest⟩ := member_prefix hpre _ _ s4Run
+                have huFreeRest : uFreeRest = uLit ++ uLitRest :=
+                  List.append_cancel_right (by simpa [List.append_assoc, hlitRest, hfreeRest] using hqLit)
+                subst huFreeRest
+                have hlegLit : AllReplies (LegalReply pureSessionProgram.closures o) uLit :=
+                  fun x hx => hlegFreeRest x (List.mem_append_left _ hx)
+                obtain ⟨same3, hrep3, hframe3, _, okStr⟩ :=
+                  query_checkStringLiterals_step hrep1 hlegLit (body_truncate _ (hqLit ▸ litRun))
+                obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s4Run
+                cases r1 with
+                | Err e1 =>
+                  cases Result.ok_injective done
+                  exact ⟨(fun _ _ h => by cases h),
+                    (fun _ _ h => by cases h; exact ⟨hrep3, hframe3, e1, rfl⟩)⟩
+                | Ok _ =>
+                  cases Result.ok_injective done
+                  refine ⟨fun _ _ h => ?_, (fun _ _ h => by cases h)⟩
+                  cases h
+                  have ht3 : s3'.t = self1.t := by have := congrArg parse.Input.t same3; exact this
+                  refine ⟨rfl, same3, hrep3, hframe3, ?_, ?_⟩
+                  · cases qry with
+                    | Whnf _ | Infer _ =>
+                      dsimp only at hqryE; subst hqryE
+                      rwa [ht3]
+                    | DefEq _ _ => cases hqryE
+                  · cases qry with
+                    | Whnf _ | Infer _ =>
+                      dsimp only at hqryE; subst hqryE
+                      intro hstr
+                      exact okStr rfl (ht3 ▸ hstr)
+                    | DefEq _ _ => cases hqryE
+            cases qry with
+            | Whnf e =>
+              obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s3Run
+              exact hSingle (Result.ok_injective done).symm rfl
+            | Infer e =>
+              obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s3Run
+              exact hSingle (Result.ok_injective done).symm rfl
+            | DefEq a b =>
+              dsimp only at s3Run
+              obtain ⟨sc1, hsc1, s3Run⟩ := bind_lift_ok s3Run
+              change Result.ok self1.t.scope = .ok sc1 at hsc1
+              cases Result.ok_injective hsc1
+              obtain ⟨b1, qFree1, freeRun1, s3Run⟩ := bind_body_ok s3Run
+              obtain ⟨uF1, hqF1⟩ := body_prefix _ _ freeRun1
+              obtain ⟨uF1Rest, hf1Rest⟩ := member_prefix hpre _ _ s3Run
+              have hu3 : u3 = uF1 ++ uF1Rest :=
+                List.append_cancel_right (by simpa [List.append_assoc, hf1Rest, hq3] using hqF1)
+              subst hu3
+              have hlegF1 : AllReplies (LegalReply pureSessionProgram.closures o) uF1 :=
+                fun x hx => hlegal3 x (List.mem_append_left _ hx)
+              have hlegF1Rest : AllReplies (LegalReply pureSessionProgram.closures o) uF1Rest :=
+                fun x hx => hlegal3 x (List.mem_append_right _ hx)
+              have hfree1 := Leap.Host.Transfer.scope_backend.Storage.has_free_at_src
+                hrep1.phys.terms.store.terms.store.packed.base hlegF1 (body_truncate _ (hqF1 ▸ freeRun1))
+              by_cases hb1 : b1 = true
+              · replace s3Run := (evalWith_dite_pos hb1).symm.trans s3Run
+                obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s3Run
+                obtain ⟨e1, _, done⟩ := bind_eq_ok done
+                cases Result.ok_injective done
+                dsimp only at s4Run
+                obtain ⟨done4, _⟩ := MBody.evalWith_lift_ok s4Run
+                cases Result.ok_injective done4
+                exact ⟨(fun _ _ h => by cases h),
+                  (fun _ _ h => by cases h; exact ⟨hrep1, FlushFrame.refl hrep1, e1, rfl⟩)⟩
+              · replace s3Run := (evalWith_dite_neg hb1).symm.trans s3Run
+                have hb1F : b1 = false := Bool.eq_false_iff.mpr hb1
+                rw [hb1F] at hfree1
+                obtain ⟨sc2, hsc2, s3Run⟩ := bind_lift_ok s3Run
+                change Result.ok self1.t.scope = .ok sc2 at hsc2
+                cases Result.ok_injective hsc2
+                obtain ⟨b2, qFree2, freeRun2, s3Run⟩ := bind_body_ok s3Run
+                obtain ⟨uF2, hqF2⟩ := body_prefix _ _ freeRun2
+                obtain ⟨uF2Rest, hf2Rest⟩ := member_prefix hpre _ _ s3Run
+                have huF1Rest : uF1Rest = uF2 ++ uF2Rest :=
+                  List.append_cancel_right (by simpa [List.append_assoc, hf2Rest, hf1Rest] using hqF2)
+                subst huF1Rest
+                have hlegF2 : AllReplies (LegalReply pureSessionProgram.closures o) uF2 :=
+                  fun x hx => hlegF1Rest x (List.mem_append_left _ hx)
+                have hlegF2Rest : AllReplies (LegalReply pureSessionProgram.closures o) uF2Rest :=
+                  fun x hx => hlegF1Rest x (List.mem_append_right _ hx)
+                have hfree2 := Leap.Host.Transfer.scope_backend.Storage.has_free_at_src
+                  hrep1.phys.terms.store.terms.store.packed.base hlegF2 (body_truncate _ (hqF2 ▸ freeRun2))
+                by_cases hb2 : b2 = true
+                · replace s3Run := (evalWith_dite_pos hb2).symm.trans s3Run
+                  obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s3Run
+                  obtain ⟨e2, _, done⟩ := bind_eq_ok done
+                  cases Result.ok_injective done
+                  dsimp only at s4Run
+                  obtain ⟨done4, _⟩ := MBody.evalWith_lift_ok s4Run
+                  cases Result.ok_injective done4
+                  exact ⟨(fun _ _ h => by cases h),
+                    (fun _ _ h => by cases h; exact ⟨hrep1, FlushFrame.refl hrep1, e2, rfl⟩)⟩
+                · replace s3Run := (evalWith_dite_neg hb2).symm.trans s3Run
+                  have hb2F : b2 = false := Bool.eq_false_iff.mpr hb2
+                  rw [hb2F] at hfree2
+                  obtain ⟨⟨r1, s3'⟩, qLit1, litRun1, s3Run⟩ := bind_body_ok s3Run
+                  obtain ⟨uL1, hqL1⟩ := body_prefix _ _ litRun1
+                  obtain ⟨uL1Rest, hl1Rest⟩ := member_prefix hpre _ _ s3Run
+                  have huF2Rest : uF2Rest = uL1 ++ uL1Rest :=
+                    List.append_cancel_right (by simpa [List.append_assoc, hl1Rest, hf2Rest] using hqL1)
+                  subst huF2Rest
+                  have hlegL1 : AllReplies (LegalReply pureSessionProgram.closures o) uL1 :=
+                    fun x hx => hlegF2Rest x (List.mem_append_left _ hx)
+                  have hlegL1Rest : AllReplies (LegalReply pureSessionProgram.closures o) uL1Rest :=
+                    fun x hx => hlegF2Rest x (List.mem_append_right _ hx)
+                  obtain ⟨same3, hrep3, hframe3, _, okStr1⟩ :=
+                    query_checkStringLiterals_step hrep1 hlegL1 (body_truncate _ (hqL1 ▸ litRun1))
+                  cases r1 with
+                  | Err e1 =>
+                    dsimp only at s3Run
+                    obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s3Run
+                    cases Result.ok_injective done
+                    dsimp only at s4Run
+                    obtain ⟨done4, _⟩ := MBody.evalWith_lift_ok s4Run
+                    cases Result.ok_injective done4
+                    exact ⟨(fun _ _ h => by cases h),
+                      (fun _ _ h => by cases h; exact ⟨hrep3, hframe3, e1, rfl⟩)⟩
+                  | Ok _ =>
+                    dsimp only at s3Run
+                    obtain ⟨⟨r2, s4'⟩, qLit2, litRun2, s3Run⟩ := bind_body_ok s3Run
+                    obtain ⟨uL2, hqL2⟩ := body_prefix _ _ litRun2
+                    obtain ⟨uL2Rest, hl2Rest⟩ := member_prefix hpre _ _ s3Run
+                    have huL1Rest : uL1Rest = uL2 ++ uL2Rest :=
+                      List.append_cancel_right (by simpa [List.append_assoc, hl2Rest, hl1Rest] using hqL2)
+                    subst huL1Rest
+                    have hlegL2 : AllReplies (LegalReply pureSessionProgram.closures o) uL2 :=
+                      fun x hx => hlegL1Rest x (List.mem_append_left _ hx)
+                    obtain ⟨same4, hrep4, hframe4, mono4, okStr2⟩ :=
+                      query_checkStringLiterals_step hrep3 hlegL2 (body_truncate _ (hqL2 ▸ litRun2))
+                    have same14 : s4' = { self1 with string_package := s4'.string_package } := by
+                      rw [same4, same3]
+                    obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s3Run
+                    cases r2 with
+                    | Err e2 =>
+                      cases Result.ok_injective done
+                      dsimp only at s4Run
+                      obtain ⟨done4, _⟩ := MBody.evalWith_lift_ok s4Run
+                      cases Result.ok_injective done4
+                      exact ⟨(fun _ _ h => by cases h),
+                        (fun _ _ h => by cases h; exact ⟨hrep4, hframe3.trans hframe4, e2, rfl⟩)⟩
+                    | Ok _ =>
+                      cases Result.ok_injective done
+                      dsimp only at s4Run
+                      obtain ⟨done4, _⟩ := MBody.evalWith_lift_ok s4Run
+                      cases Result.ok_injective done4
+                      refine ⟨fun _ _ h => ?_, (fun _ _ h => by cases h)⟩
+                      cases h
+                      have ht14 : s4'.t = self1.t := by have := congrArg parse.Input.t same14; exact this
+                      have ht34 : s4'.t = s3'.t := by have := congrArg parse.Input.t same4; exact this
+                      refine ⟨rfl, same14, hrep4, hframe3.trans hframe4,
+                        ⟨ht14.symm ▸ hfree1, ht14.symm ▸ hfree2⟩, ?_⟩
+                      intro hstr
+                      rcases hstr with ha | hb
+                      · exact mono4 (okStr1 rfl (ht14 ▸ ha))
+                      · exact okStr2 rfl (ht34 ▸ hb)
+          cases s4 with
+          | inr p =>
+            rcases p with ⟨res4, out4⟩
+            dsimp only at run6
+            obtain ⟨done, _⟩ := MBody.evalWith_lift_ok run6
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
+            obtain ⟨hrep4, hframe4, err, herr⟩ := hS4.2 res4 out4 rfl
+            subst herr
+            have hfr := fpost.frame.trans hframe4
+            exact ⟨hfr.growth, (fun _ h => by cases h), fun _ _ => .afterFlush hfr hflushOK hrep4⟩
+          | inl p =>
+            rcases p with ⟨self3, query2⟩
+            dsimp only at run6
+            obtain ⟨hq2eq, same3, hrep3, hframe3, hnoFree3, hlit3⟩ := hS4.1 self3 query2 rfl
+            subst query2
+            have hfr13 : FlushFrame s self3 g := fpost.frame.trans hframe3
+            obtain ⟨known, qKn, knRun, run7⟩ := bind_body_ok run6
+            obtain ⟨uKn, hqKn⟩ := body_prefix _ _ knRun
+            obtain ⟨uAfterKn, hafterKn⟩ := member_prefix hpre _ _ run7
+            have huAfter4 : uAfter4 = uKn ++ uAfterKn :=
+              List.append_cancel_right (by simpa [List.append_assoc, hafterKn, hafter4] using hqKn)
+            subst huAfter4
+            have hlegKn : AllReplies (LegalReply pureSessionProgram.closures o) uKn :=
+              fun x hx => hlegalAfter4 x (List.mem_append_left _ hx)
+            have hlegAfterKn : AllReplies (LegalReply pureSessionProgram.closures o) uAfterKn :=
+              fun x hx => hlegalAfter4 x (List.mem_append_right _ hx)
+            have hkn := query_liveKnown_src hrep3.phys.nameMapFlat hlegKn (body_truncate _ (hqKn ▸ knRun))
+            have hliveKn : self3.live_known = .ok known := hkn
+            have hkr := knownResolutions_of_live_known hliveKn
+            obtain ⟨hm, hpool, run8⟩ := bind_lift_ok run7
+            obtain ⟨store, qSt, stRun, run9⟩ := bind_body_ok run8
+            obtain ⟨uSt, hqSt⟩ := body_prefix _ _ stRun
+            obtain ⟨uLoop, hloopTail⟩ := member_prefix hpre _ _ run9
+            have huAfterKn : uAfterKn = uSt ++ uLoop :=
+              List.append_cancel_right (by simpa [List.append_assoc, hloopTail, hafterKn] using hqSt)
+            subst huAfterKn
+            have hlegSt : AllReplies (LegalReply pureSessionProgram.closures o) uSt :=
+              fun x hx => hlegAfterKn x (List.mem_append_left _ hx)
+            have hlegLoop : AllReplies (LegalReply pureSessionProgram.closures o) uLoop :=
+              fun x hx => hlegAfterKn x (List.mem_append_right _ hx)
+            have hstSrc := query_withVerdicts_src hlegSt (body_truncate _ (hqSt ▸ stRun))
+            have hstPhys : StorePhysOK store self3.t.scope self3.env.names := storePhysOK_with_verdicts hstSrc
+            obtain ⟨_, hreceipts, hhold⟩ := query_store_verdicts hrep3.caches.baseHolder
+              (fun st mem => (hrep3.caches.pool st mem).holder) hliveKn hpool hstSrc
+            have hstate : QueryState g.rows self3.env known self3.t store :=
+              ⟨hrep3.phys.terms.store, hrep3.phys.terms.levels, hrep3.phys.terms.inst,
+               hrep3.live, hrep3.caches.declsClosed, hreceipts, Ghost.init,
+               with_verdicts_storeInv hstSrc (VerdictsOK.nativeOK_static hreceipts)⟩
+            have hsafe3 : SafeRowsFor self3 k.flushed g := safeRows_flushed_mono hsafe hfr13.growth
+            have hjobs3 : self3.jobs.val = [] := by have := congrArg (fun x => x.jobs.val) same3; exact this.trans hjobs1
+            have htSelf3 : self3.t = self1.t := by have := congrArg parse.Input.t same3; exact this
+            have hps3 : List.Forall₂ (DenotesName self3) params.val ps :=
+              hps1.imp fun _ _ h => h.mono hframe3.growth
+            have hqBound3 : match (generalizing := false) qry with
+                | .Whnf e | .Infer e => e.val < termLen self3.t.scope
+                | .DefEq a b => a.val < termLen self3.t.scope ∧ b.val < termLen self3.t.scope := by
+              rw [htSelf3]; exact hqBound1
+            have hloopBody := MBody.evalWith_ofBody_ok run9
+            have qlp := query_loop_simP hrep3 hsafe3 hinv1 hjobs3 hps3 hnd hstPhys hhold hkn hkr hstate
+              hqBound3 hnoFree3 hlit3 hlegLoop (bodyAt_of (body_truncate _ (hloopTail ▸ hloopBody)))
+            have hfrAll : FlushFrame s outS g := hfr13.trans qlp.toFlushFrame
+            refine ⟨hfrAll.growth, ?_, ?_⟩
+            · intro a ha
+              refine ⟨hfrAll, hflushOK, qlp.state, ps, ?_⟩
+              have hpsOut : List.Forall₂ (DenotesName outS) params.val ps :=
+                hps3.imp fun _ _ h => h.mono qlp.growth
+              have hma : ∃ ma, AnswerDenotes outS a ma := by
+                cases a with
+                | Term e =>
+                  obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas
+                    (flushPhysical_denotationArenas qlp.state.phys) (qlp.bounds e ha)
+                  exact ⟨.term tm, htm⟩
+                | DefEq b => exact ⟨.flag b, rfl⟩
+              obtain ⟨ma, hma⟩ := hma
+              cases qry with
+              | Whnf e =>
+                obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas
+                  (flushPhysical_denotationArenas hrep3.phys) hqBound3
+                have hqDen : QueryDenotes self3 ps n (.Whnf e) (.whnf ps tm n.val) := ⟨rfl, htm, rfl⟩
+                exact ⟨.whnf ps tm n.val, ma, hpsOut, hnd,
+                  ⟨rfl, htm.mono qlp.growth, rfl⟩, hma, qlp.answer a ha _ ma hqDen hma⟩
+              | Infer e =>
+                obtain ⟨tm, htm⟩ := denotesTerm_total_of_arenas
+                  (flushPhysical_denotationArenas hrep3.phys) hqBound3
+                have hqDen : QueryDenotes self3 ps n (.Infer e) (.infer ps tm n.val) := ⟨rfl, htm, rfl⟩
+                exact ⟨.infer ps tm n.val, ma, hpsOut, hnd,
+                  ⟨rfl, htm.mono qlp.growth, rfl⟩, hma, qlp.answer a ha _ ma hqDen hma⟩
+              | DefEq a0 b0 =>
+                obtain ⟨ta, hta⟩ := denotesTerm_total_of_arenas
+                  (flushPhysical_denotationArenas hrep3.phys) hqBound3.1
+                obtain ⟨tb, htb⟩ := denotesTerm_total_of_arenas
+                  (flushPhysical_denotationArenas hrep3.phys) hqBound3.2
+                have hqDen : QueryDenotes self3 ps n (.DefEq a0 b0) (.defEq ps ta tb n.val) :=
+                  ⟨rfl, hta, htb, rfl⟩
+                exact ⟨.defEq ps ta tb n.val, ma, hpsOut, hnd,
+                  ⟨rfl, hta.mono qlp.growth, htb.mono qlp.growth, rfl⟩, hma,
+                  qlp.answer a ha _ ma hqDen hma⟩
+            · intro err herr
+              subst herr
+              exact .afterFlush hfrAll hflushOK qlp.state
+
+theorem session_query_refusal {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    (entry : Rep s k g ctr) (refusal : QueryRefusal s out k g) (q : Model.Query) :
+    ∃ k', Model.Step k (.query q) .err k' ∧
+      (k'.failed = false → Rep out k' g ctr) ∧ (k'.failed = true → RepFailed out k' g ctr) := by
+  cases refusal with
+  | beforeFlush same =>
+    subst out
+    exact ⟨k, .refusedBefore (.query q) (Or.inl ⟨q, rfl⟩), fun _ => entry,
+      fun bad => by rw [entry.2.1] at bad; cases bad⟩
+  | inFlush frame poison =>
+    exact ⟨{ k with failed := true }, .refusedInFlush (.query q) (Or.inl ⟨q, rfl⟩),
+      (fun bad => by cases bad), fun _ => frame.sessionPoisoned entry poison⟩
+  | afterFlush frame checks state =>
+    exact ⟨k.flushed, .refusedAfter (.query q) (Or.inl ⟨q, rfl⟩) entry.2.1 checks,
+      fun _ => frame.sessionReady entry state,
+      fun bad => by change k.failed = true at bad; rw [entry.2.1] at bad; cases bad⟩
+
+theorem session_query_answer {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize} {a : parse.query.Answer}
+    (entry : Rep s k g ctr) (post : QueryPost s out k g params q n (.Ok a)) :
+    ∃ ps mq ma,
+      List.Forall₂ (DenotesName out) params.val ps ∧ ps.Nodup ∧
+      QueryDenotes out ps n q mq ∧ AnswerDenotes out a ma ∧
+      Model.Step k (.query mq) (.answer ma) k.flushed ∧ Rep out k.flushed g ctr := by
+  obtain ⟨frame, checks, ready, ps, mq, ma, paramsDenote, distinct, qDenotes, aDenotes, answers⟩ :=
+    post.answer a rfl
+  exact ⟨ps, mq, ma, paramsDenote, distinct, qDenotes, aDenotes,
+    .query entry.2.1 checks answers, frame.sessionReady entry ready⟩
+
+theorem session_query_post {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize}
+    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
+    (entry : Rep s k g ctr) (post : QueryPost s out k g params q n r) :
+    QuerySimPost s k g ctr params q n r out := by
+  cases r with
+  | Ok a =>
+    exact ⟨k.flushed, g, rfl, post.growth,
+      fun ans eq => by cases eq; exact session_query_answer entry post,
+      (fun _ bad => by cases bad)⟩
+  | Err err =>
+    let fallback : Model.Query := .whnf [] (.sort .zero) 0
+    obtain ⟨k', step, ready, poison⟩ := session_query_refusal entry (post.refusal err rfl) fallback
+    exact ⟨k', g, rfl, post.growth,
+      (fun _ bad => by cases bad), fun _ _ => ⟨⟨fallback, step⟩, ready, poison⟩⟩
+
+/-! ### Framing the caller’s pool -/
+
 
 end Layered.Stateful
