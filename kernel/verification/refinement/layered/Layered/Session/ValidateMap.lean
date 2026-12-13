@@ -78,11 +78,11 @@ elab "ite_split " h:ident : tactic => withMainContext do
 set_option maxHeartbeats 3000000 in
 -- Unwinding `expected_type` takes more than the default budget: it has a branch per reserved name.
 /-- `builtins.expected_type` keeps the level map unpacked on every return. -/
-theorem expected_type_mapKeep (hArc : ArcGetMutLaw) {ck ck' : check.Checker} {nm : Str} {u : U32}
+theorem expected_type_mapKeep {ck ck' : check.Checker} {nm : Str} {u : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (h : builtins.expected_type ck nm u = Result.ok (r, ck')) : MapKeep ck.en.t ck'.en.t := by
   have succ : ∀ {t t' : term.Terms} {a i : U32}, term.Terms.succ t a = Result.ok (i, t') → MapKeep t t' :=
-    fun h => terms_succ_mapKeep hArc h
+    fun h => terms_succ_mapKeep h
   unfold builtins.expected_type at h
   repeat' (first
     | ite_split h
@@ -101,12 +101,12 @@ theorem into_parts_terms {ck : check.Checker} {t : term.Terms} {s : nbe.Store}
   exact (Prod.mk.inj (Result.ok_injective h)).1.symm
 
 /-- `builtins.check_signature` keeps the level map unpacked on every return. -/
-theorem check_signature_mapKeep (hArc : ArcGetMutLaw) {ck ck' : check.Checker} {nm : Str} {u ty : U32}
+theorem check_signature_mapKeep {ck ck' : check.Checker} {nm : Str} {u ty : U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : builtins.check_signature ck nm u ty = Result.ok (r, ck')) : MapKeep ck.en.t ck'.en.t := by
   unfold builtins.check_signature at h
   obtain ⟨⟨r0, ck1⟩, hexp, h⟩ := bind_eq_ok h
-  have hk := expected_type_mapKeep hArc hexp
+  have hk := expected_type_mapKeep hexp
   cases r0 with
   | Err _ => cases Result.ok_injective h; exact hk
   | Ok val =>
@@ -119,15 +119,15 @@ theorem check_signature_mapKeep (hArc : ArcGetMutLaw) {ck ck' : check.Checker} {
 set_option maxHeartbeats 3000000 in
 -- Unwinding `validate` takes more than the default budget: it has a branch per reserved shape.
 /-- `builtins.validate` keeps the level map unpacked on every verdict. -/
-theorem validate_mapKeep (hArc : ArcGetMutLaw) {t t' : term.Terms} {ev : env.Environment}
+theorem validate_mapKeep {t t' : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {d : env.Decl} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (h : builtins.validate t ev ctx d = Result.ok (r, t')) : MapKeep t t' := by
   have level : ∀ {t t' : term.Terms} {n : level_ast.Univ} {i : U32}, term.Terms.level t n = Result.ok (i, t') →
-      MapKeep t t' := fun h => terms_level_mapKeep hArc h
+      MapKeep t t' := fun h => terms_level_mapKeep h
   have sig : ∀ {ck ck' : check.Checker} {nm : Str} {u ty : U32}
       {r : core.result.Result Unit (error_ast.Error error.Diagnostic)},
       builtins.check_signature ck nm u ty = Result.ok (r, ck') → MapKeep ck.en.t ck'.en.t :=
-    fun h => check_signature_mapKeep hArc h
+    fun h => check_signature_mapKeep h
   unfold builtins.validate at h
   repeat' (first
     | ite_split h
