@@ -1296,7 +1296,7 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
       hp.core.terms.store, hp.core.terms.levels, hp.core.terms.inst, hp.core.unpacked, hv, hc.fingerprints⟩
     exact hcore.fingerprintsTo ⟨fun i x h => by rw [hcells]; exact h, fun i x h => by rw [hcL]; exact h,
       fun i x h => by rw [hkeys]; exact h, fun m d h => ⟨d, by rw [lookupDeclInMap_agree hag]; exact h⟩⟩ rfl
-      ((hv.begin hvb).congr rfl rfl) htP.store
+      ((hv.begin hvb).congr rfl rfl)
 
 /-- The input `checkpoint_after_flush` returns, with the checkpoint it records and the environment
 before the call, is a well-formed mark `n` frames deep. -/
@@ -1721,7 +1721,7 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
   · have hcore : InputCore s1 rows (rest.length + 1) := ⟨hp.core.envRows, hp.partialShape, hp.core.keys,
       hp.core.compactNone, hp.core.terms.store, hp.core.terms.levels, hp.core.terms.inst, hp.core.unpacked, hm.views, hc.fingerprints⟩
     exact hcore.fingerprintsTo ⟨fun _ _ h => h, fun _ _ h => h, fun i x h => by rw [hkeys]; exact h,
-      fun n d h => ⟨d, by rw [lookupDeclInMap_agree hag]; exact h⟩⟩ rfl hv' hp.core.terms.store
+      fun n d h => ⟨d, by rw [lookupDeclInMap_agree hag]; exact h⟩⟩ rfl hv'
 
 /-! ### `checkpoint`, `commit_checkpoint`, and `rollback` frames -/
 
