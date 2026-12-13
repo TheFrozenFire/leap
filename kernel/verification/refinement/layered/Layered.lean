@@ -288,6 +288,7 @@ import Layered.Stateful.EvalPollSimChecker
 import Layered.Stateful.EvalPollSimSubst
 import Layered.Stateful.EvalPollSimIndHelpers
 import Layered.Stateful.EvalPollSimTelescope
+import Layered.Stateful.EvalPollSimArbitrary
 
 /-!
 # Layered Verification Root Target
