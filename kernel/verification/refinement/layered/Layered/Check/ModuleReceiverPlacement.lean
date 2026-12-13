@@ -250,7 +250,7 @@ structure ReceiverAt {LaterOp : Type → Type} {b : BuildIdentity}
 
 theorem receiver_at_return_of_ready {LaterOp : Type → Type} {b : BuildIdentity}
     {I : ArtifactInterpretation b} {p : EndPrefix LaterOp} (run : ModuleExec I p) (a : Acq p)
-    (arc : ArcGetMutLaw) (mapErr : MapErrOkLaw)
+    (arc : ArcGetMutLaw)
     (mapErrOk : ∀ r t t', core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1 r t =
       Result.ok (.Ok (), t') → r = .Ok ())
     (reachable : ∀ before, a.before = some before →
@@ -258,7 +258,7 @@ theorem receiver_at_return_of_ready {LaterOp : Type → Type} {b : BuildIdentity
     (directory : ∀ l : ReceiverLocalAt I a a.value.input, ∃ byKey,
       Nonempty (PredecessorAddresses l.before l.bind.imports.direct.val a.event.val l.sectionId byKey)) :
     Nonempty (ReceiverAt I a) := by
-  obtain ⟨l⟩ := receiver_local_at_return run a a.value.input arc mapErr mapErrOk (fun before read =>
+  obtain ⟨l⟩ := receiver_local_at_return run a a.value.input arc mapErrOk (fun before read =>
     ⟨(reachable before read).1, (reachable before read).2.1⟩)
   obtain ⟨_, ⟨prior⟩⟩ := directory l
   obtain ⟨placed⟩ := l.placement prior
