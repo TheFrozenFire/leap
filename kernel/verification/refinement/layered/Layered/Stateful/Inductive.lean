@@ -6675,19 +6675,22 @@ private abbrev ReplacePost (s : parse.Input) (rows : U32 → Option env.Decl) (o
   ArenasExtend s out.2.2 ∧ RepStoreCore out.2.2 rows ∧ BlockPackedFrame s out.2.2 ∧
     NestedWF out.2.1 out.2.2 ∧ ∀ value, out.1 = .Ok value → value.val < termLen out.2.2.t.scope
 
-private abbrev AddAuxFrame (rows : U32 → Option env.Decl) : Prop :=
-  ∀ (nst : inductive.Nested) (s : parse.Input) (n : U32) (us params : Slice U32) (out : ReplaceResult),
-    inductive.Nested.add_auxiliary nst s n us params = .ok out →
-    RepStoreCore s rows → NestedWF nst s →
-    (∀ l ∈ us.val, l.val < arenaLen s.t.u.levels) →
-    (∀ p ∈ params.val, p.val < termLen s.t.scope) →
-    ArenasExtend s out.2.2 ∧ RepStoreCore out.2.2 rows ∧ BlockPackedFrame s out.2.2 ∧
-      NestedWF out.2.1 out.2.2 ∧ ∀ value, out.1 = .Ok value → value.val < arenaLen out.2.2.env.names
+/-- N1.2 `Nested.add_auxiliary` (non-template `local_names = none`): specializes one container
+inductive family via `nested_add_auxiliary_ctor_sim` and appends `(aux, nested)` to `mapping`. -/
+theorem nested_add_auxiliary_sim {nst nst' : inductive.Nested} {s s' : parse.Input}
+    {rows : U32 → Option env.Decl} {j : U32} {us params : Slice U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
+    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
+    (hus : ∀ l ∈ us.val, l.val < arenaLen s.t.u.levels)
+    (hps : ∀ p ∈ params.val, p.val < termLen s.t.scope)
+    (hcall : inductive.Nested.add_auxiliary nst s j us params = .ok (r, nst', s')) :
+    ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' ∧
+    ∀ aux, r = .Ok aux → aux.val < arenaLen s'.env.names := by
+  sorry
 
 set_option maxHeartbeats 1500000 in
 -- The induction exposes the generated loop's saved arguments and both verdicts.
 private theorem nested_replace_uncached_loop_neutral {rows : U32 → Option env.Decl}
-    (addAux : AddAuxFrame rows)
     (e f n : U32) (empty : Bool) (np : Usize) (f1 n1 : U32)
     (empty1 : Bool) (np1 : Usize) (args : small_args.Arguments) (d : alloc.sync.Arc env.Decl)
     (all : alloc.vec.Vec U32) (i : U32) (v : alloc.vec.Vec U32) (i1 : U32) (i2 i3 : Usize) (v1 : alloc.vec.Vec U32)
@@ -6717,7 +6720,7 @@ private theorem nested_replace_uncached_loop_neutral {rows : U32 → Option env.
       rwa [Layered.Nbe.Physical.smallvec_deref_val readLv]
     obtain ⟨⟨r, first, mid⟩, auxCall, branch⟩ := bind_eq_ok branch
     obtain ⟨extend, core1, frame, wf1, auxIn⟩ :=
-      addAux _ _ _ _ _ _ auxCall core wf lvOK paramIn
+      nested_add_auxiliary_sim core wf lvOK paramIn auxCall
     have termsLe := arenaLen_le_of_extends core.terms.store.terms.store.packed
       core1.terms.store.terms.store.packed extend.2.2.1.packed
     cases r with
@@ -6822,8 +6825,7 @@ private theorem nested_container_hit_reads {T : Type} {fn : core.ops.function.Fn
           · cases Result.ok_injective run
         · cases Result.ok_injective run
 
-private theorem nestedReplaceUncachedNeutral
-    (auxFrame : ∀ rows, AddAuxFrame rows) :
+private theorem nestedReplaceUncachedNeutral :
     NestedReplaceNeutral inductive.Nested.replace_uncached := by
   refine inductive.Nested.replace_uncached.fixpoint_induct NestedReplaceNeutral NestedReplaceNeutral
     (by unfold NestedReplaceNeutral; admissible_call_eq_ok)
@@ -6874,7 +6876,7 @@ private theorem nestedReplaceUncachedNeutral
             have groupWF : NestedWF { st with groups } { input with t := t1 } :=
               { wf1 with terms := { wf1.terms with groups := groupsBound } }
             obtain ⟨grow, phys, kept, state, resultIn⟩ :=
-              nested_replace_uncached_loop_neutral (auxFrame rows) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+              nested_replace_uncached_loop_neutral _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
                 argsOK _ _ _ _ _ run core1 groupWF
                 (fun a mem => (argsIn a mem).trans_le (terms_prefix_lens core.terms core1.terms grow1.1).1)
                 (fun l mem => (lvlBound l mem).trans_le (terms_prefix_lens core.terms core1.terms grow1.1).2)
@@ -6901,19 +6903,6 @@ private theorem nestedReplaceUncachedNeutral
 
 end
 
-/-- N1.2 `Nested.add_auxiliary` (non-template `local_names = none`): specializes one container
-inductive family via `nested_add_auxiliary_ctor_sim` and appends `(aux, nested)` to `mapping`. -/
-theorem nested_add_auxiliary_sim {nst nst' : inductive.Nested} {s s' : parse.Input}
-    {rows : U32 → Option env.Decl} {j : U32} {us params : Slice U32}
-    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
-    (hus : ∀ l ∈ us.val, l.val < arenaLen s.t.u.levels)
-    (hps : ∀ p ∈ params.val, p.val < termLen s.t.scope)
-    (hcall : inductive.Nested.add_auxiliary nst s j us params = .ok (r, nst', s')) :
-    ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' ∧
-    ∀ aux, r = .Ok aux → aux.val < arenaLen s'.env.names := by
-  sorry
-
 /-- N1.2b `Nested.replace_uncached` (non-template `local_names = none`): top-down nested
 occurrence rewriter (hits outer container first, calls `add_auxiliary` on new occurrences),
 preserving `ArenasExtend`, `RepStoreCore` with the packed-storage frame, and `NestedWF`. -/
@@ -6924,9 +6913,7 @@ theorem nested_replace_uncached_sim {nst nst' : inductive.Nested} {s s' : parse.
     (hcall : inductive.Nested.replace_uncached nst s e = .ok (r, nst', s')) :
     ArenasExtend s s' ∧ RepStoreCore s' rows ∧ BlockPackedFrame s s' ∧ NestedWF nst' s' ∧
     ∀ e', r = .Ok e' → e'.val < termLen s'.t.scope := by
-  apply nestedReplaceUncachedNeutral _ _ _ _ _ _ hcall hp hnst he
-  intro rows st input n levels params ⟨result, st', next⟩ run phys wf levelBounds paramBounds
-  exact nested_add_auxiliary_sim phys wf levelBounds paramBounds run
+  exact nestedReplaceUncachedNeutral _ _ _ _ _ _ hcall hp hnst he
 
 /-- N1.3 `Nested.replace_ctors` (non-template `local_names = none`): top-down discovery loop
 (`ReplaceQueueAt`) replacing nested container applications with auxiliary formers and never
