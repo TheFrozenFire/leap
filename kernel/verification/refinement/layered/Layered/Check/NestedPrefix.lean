@@ -3620,7 +3620,8 @@ private theorem nestedReplacePrepared (rows : U32 → Option env.Decl) (pqs : Li
       · exact False.elim (vis_not_ok run)
 
 
-private theorem cloneCtorEq {a b : inductive.Ctor}
+/-- A successful clone of a constructor returns the same constructor. -/
+theorem cloneCtorEq {a b : inductive.Ctor}
     (h : inductive.Ctor.Insts.CoreCloneClone.clone a = .ok b) : b = a := by
   unfold inductive.Ctor.Insts.CoreCloneClone.clone at h
   obtain ⟨d, clone, h⟩ := bind_eq_ok h
@@ -3629,7 +3630,8 @@ private theorem cloneCtorEq {a b : inductive.Ctor}
   simp only [lift, bind_ok, core.clone.impls.CloneU32.clone, core.clone.impls.CloneUsize.clone] at h
   exact (Result.ok_injective h).symm
 
-private theorem cloneIndEq {a b : inductive.Ind}
+/-- A successful clone of a former returns the same former. -/
+theorem cloneIndEq {a b : inductive.Ind}
     (h : inductive.Ind.Insts.CoreCloneClone.clone a = .ok b) : b = a := by
   unfold inductive.Ind.Insts.CoreCloneClone.clone at h
   obtain ⟨d, clone, h⟩ := bind_eq_ok h
@@ -3642,7 +3644,8 @@ private theorem cloneIndEq {a b : inductive.Ind}
   simp only [bind_ok] at h
   exact (Result.ok_injective h).symm
 
-private theorem sliceCloneFromEq {α : Type} {inst : core.clone.Clone α} {s : Slice α}
+/-- Cloning a slice into a vector keeps the elements when every successful clone is exact. -/
+theorem sliceCloneFromEq {α : Type} {inst : core.clone.Clone α} {s : Slice α}
     {v : alloc.vec.Vec α} (clone : ∀ a b, inst.clone a = .ok b → b = a)
     (h : alloc.slice.Slice.to_vec inst s = .ok v) : v.val = s.val := by
   have work : ∀ l copy, List.clone inst.clone l = .ok copy → copy.val = l := by

@@ -67,7 +67,8 @@ private theorem declare_constant_lowerP {s s' : parse.Input} {k : Model.K}
   cases raw with
   | Axiom sig flag =>
     obtain ⟨lowered, q₁, lower, afterLower⟩ := body_bind_ok run
-    have sourceLower := declaration.Signature.into_decl_src phys.keys.tables.1 wf legalMid lower
+    have sourceLower := declaration.Signature.into_decl_flat_src phys.keys.tables.1 wf.packed.base wf.extra.base
+      wf.wide_masks.base wf.free_bounds.base legalMid lower
     cases lowered with
     | Err _ => exact LoweredConstant.refused afterLower
     | Ok row =>
@@ -96,7 +97,8 @@ private theorem declare_constant_lowerP {s s' : parse.Input} {k : Model.K}
       obtain ⟨checkedPrefix, hChecked⟩ := body_prefix _ _ valid
       have legalValue := allReplies_suffix (hChecked ▸ legalMid)
       obtain ⟨lowered, q₁, lower, afterLower⟩ := body_bind_ok run
-      have sourceLower := declaration.Signature.into_decl_src phys.keys.tables.1 wf legalValue lower
+      have sourceLower := declaration.Signature.into_decl_flat_src phys.keys.tables.1 wf.packed.base wf.extra.base
+        wf.wide_masks.base wf.free_bounds.base legalValue lower
       cases lowered with
       | Err _ => exact LoweredConstant.refused afterLower
       | Ok row =>
@@ -121,7 +123,8 @@ private theorem declare_constant_lowerP {s s' : parse.Input} {k : Model.K}
       obtain ⟨checkedPrefix, hChecked⟩ := body_prefix _ _ valid
       have legalValue := allReplies_suffix (hChecked ▸ legalMid)
       obtain ⟨lowered, q₁, lower, afterLower⟩ := body_bind_ok run
-      have sourceLower := declaration.Signature.into_decl_src phys.keys.tables.1 wf legalValue lower
+      have sourceLower := declaration.Signature.into_decl_flat_src phys.keys.tables.1 wf.packed.base wf.extra.base
+        wf.wide_masks.base wf.free_bounds.base legalValue lower
       cases lowered with
       | Err _ => exact LoweredConstant.refused afterLower
       | Ok row =>
@@ -145,7 +148,8 @@ private theorem declare_constant_lowerP {s s' : parse.Input} {k : Model.K}
       obtain ⟨checkedPrefix, hChecked⟩ := body_prefix _ _ valid
       have legalValue := allReplies_suffix (hChecked ▸ legalMid)
       obtain ⟨lowered, q₁, lower, afterLower⟩ := body_bind_ok run
-      have sourceLower := declaration.Signature.into_decl_src phys.keys.tables.1 wf legalValue lower
+      have sourceLower := declaration.Signature.into_decl_flat_src phys.keys.tables.1 wf.packed.base wf.extra.base
+        wf.wide_masks.base wf.free_bounds.base legalValue lower
       cases lowered with
       | Err _ => exact LoweredConstant.refused afterLower
       | Ok row =>
@@ -1030,7 +1034,11 @@ theorem parse.Input.insert_decl_arc_idle_of_frame_src
   obtain ⟨_, getRow, run⟩ := body_bind_lift_ok run
   rw [getRow, bind_ok]
   obtain ⟨⟨verdict, ev⟩, _, insert, run⟩ := body_bind_ok run
-  have source := env.Environment.insert_arc_unpacked_src unpackedDecls names legal insert
+  have source := env.Environment.insert_arc_src
+    (by
+      intro fm flat
+      have impossible : none = some fm := unpackedDecls.symm.trans flat
+      cases impossible) names legal insert
   simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
   cases verdict with
   | Err err => exact (body_lift_ok run).1

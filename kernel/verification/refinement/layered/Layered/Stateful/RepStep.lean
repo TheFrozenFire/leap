@@ -172,6 +172,22 @@ theorem RepPhysFailed.of_repFields {s s' : parse.Input} {rows : U32 → Option e
   · rw [hf.dependencies]; exact h.depsTail
   · rw [hf.t]; exact h.hintBasesUnpacked
 
+
+/-- Updating only the terms preserves the failed-input representation when their arenas and backing are kept. -/
+theorem RepPhysFailed.of_terms_backing {s : parse.Input} {t : term.Terms} {rows : U32 → Option env.Decl}
+    (phys : RepPhysFailed s rows) (terms : TermsPhysOK t) (names : TermNamesIn t s.env.names)
+    (termsPrefix : TermsPrefix s.t t) (kept : TermsBackingKept s.t t) :
+    RepPhysFailed { s with t } rows := by
+  have envKept : EnvBackingKept s.env ({ s with t } : parse.Input).env := by simp [EnvBackingKept]
+  have fresh : t.scope.hints.packed = none ∧ t.scope.base_len = 0#usize := by
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hints, len, _, _, _, _, _⟩ := kept
+    exact ⟨hints.trans phys.freshBase.1, len.trans phys.freshBase.2⟩
+  exact ⟨phys.envRows, phys.keys, terms, names, phys.envNames,
+    envHandlesIn_mono_terms phys.terms.store.terms.store terms.store.terms.store
+      phys.terms.levels.mem terms.levels.mem phys.envHandles termsPrefix,
+    phys.quotValid, InputUnpacked.of_backing phys.unpacked envKept kept, fresh, phys.compactNone,
+    Unleased.of_backing phys.unleased envKept kept, phys.depsTail, kept.hintBasesUnpacked phys.hintBasesUnpacked⟩
+
 theorem RepPhys.of_repFields {s s' : parse.Input} {rows : U32 → Option env.Decl}
     (h : RepPhys s rows) (hf : RepFieldsEq s s') : RepPhys s' rows :=
   ⟨h.core.of_repFields hf, by rw [hf.env]; exact h.partialShape, by rw [hf.t, hf.env]; exact h.live⟩

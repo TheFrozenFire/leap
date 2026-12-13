@@ -1,4 +1,5 @@
 import Layered.Stateful.DeclareInstallP
+import Layered.Stateful.NativeBackingP
 
 /-!
 # The inductive arm on the generated run (m3-inductive §1.4, §1.7)
@@ -33,6 +34,7 @@ namespace Layered.Stateful
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.PureRun Leap.Host.Transfer
+open Leap.Refinement.Terms
 open Leap.Statement Leap.EndStatement Layered.Sim Layered.Session Layered.Check
 
 private theorem stage_store_loop_generation :
@@ -154,7 +156,69 @@ theorem package_store_backingP {s₀ s₁ s : parse.Input} {k : Model.K} {g : Re
         ∀ kn, nbe.Known.new s.env s.context = .ok kn →
           Layered.Nbe.WorldExtends W (staticWorld s.t s.env s.context kn))) ∧
     IndFailCore s₀ k g ctr s := by
-  sorry
+  obtain ⟨ctx, empty, seeded, staged, _, _, _, _, _, _, capture, ⟨_, seedRun⟩,
+    selectRun, selectLegal, recordLegal, recorded, storeEq, shape⟩ := take_package_store_fieldsP legal run
+  obtain ⟨sameEnv, sameCtx, _, _, post, _⟩ :=
+    take_package_store_frameP hs hl hi envOK cached closed package base legal run
+  have captureEq : ctx = s₁.context := by
+    unfold parse.views.Input.context at capture
+    exact (Result.ok_injective capture).symm
+  subst ctx
+  have selected := stage_store_replayP selectLegal selectRun
+  obtain ⟨fresh, freshDefault, stagedShape⟩ := stage_store_fresh_fieldsP legal seedRun selected
+  have storeShape : checks = { fresh with
+      native := checks.native
+      verdict_known := checks.verdict_known
+      generation := checks.generation } := by
+    rw [storeEq, stagedShape]
+  let world := staticWorld s.t s.env s.context s.context.known
+  have native : Layered.Nbe.Physical.NativeOK world ⟨checks, s.env⟩ :=
+    VerdictsOK.nativeOK_static (sameEnv.symm ▸ sameCtx.symm ▸ post.verdicts)
+  have storeInv : Layered.Nbe.Physical.StoreInv world Layered.Nbe.Physical.Ghost.init checks s.env := by
+    rw [storeShape] at native ⊢
+    have inv := (Layered.Nbe.Physical.store_default_inv (W := world) (env := s.env) freshDefault).1
+    exact inv.transport (hnat := native) (by cases inv.clearable; constructor <;> assumption)
+      (fun _ _ h => h) rfl rfl (fun _ _ h => h) inv.cache.scopes inv.scopesValid inv.scopesBound inv.lastScopeValid
+  have physStore : StorePhysOK checks s.t.scope s.env.names := by
+    obtain ⟨⟨t1, t2⟩, ⟨n1, n2⟩⟩ := storePhysOK_default (sc := s.t.scope) (names := s.env.names) freshDefault
+    rw [storeShape]
+    exact ⟨⟨t1, t2⟩, ⟨n1, n2⟩⟩
+  have postKnown : nbe.Known.new s.env s.context = .ok s.context.known := by
+    rw [sameEnv, sameCtx]
+    simp [nbe.Known.new, synthetic.known, cached.2.1]
+  have nextLevels := arenaVals_eq_of_cells hl.mem post.levels.mem (congrFun post.levelCells)
+  let changed := { s₁ with t := s.t }
+  have grow : ArenasExtend s₁ changed := by
+    exact ⟨Layered.Stateful.TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl _) post.arenas nextLevels,
+      NamesPrefix.refl _, post.arenas.symm.extends hs.terms.store post.store.terms.store,
+      fun i u h => congrFun post.levelCells i ▸ h, ArenaExtends.refl _, ArenaExtends.refl _⟩
+  have rewind : ArenasExtend changed s₁ := by
+    exact ⟨Layered.Stateful.TermsPrefix.of_arenasEq (Layered.Check.TermsPrefix.refl _) post.arenas.symm nextLevels.symm,
+      NamesPrefix.refl _, post.arenas.extends post.store.terms.store hs.terms.store,
+      fun i u h => congrFun post.levelCells.symm i ▸ h, ArenaExtends.refl _, ArenaExtends.refl _⟩
+  have kept : Layered.Stateful.TermsBackingKept s₁.t s.t := by
+    refine nativeRecord_frameP (P := fun next _ => Layered.Stateful.TermsBackingKept s₁.t next)
+      (fun first legal call => first.trans (native_authorized_backingP legal call).1)
+      (by simp [Layered.Stateful.TermsBackingKept]) recordLegal recorded
+  have oldPhys := hrep.2.2.1.core
+  have names : TermNamesIn s.t s₁.env.names := by
+    exact ⟨fun i u read => oldPhys.termNames.levels i u (post.levelCells ▸ read),
+      fun i node read => oldPhys.termNames.nodes i node (post.nodes ▸ read)⟩
+  have phys : RepPhysFailed changed g.rows :=
+    oldPhys.of_terms_backing ⟨post.store, post.levels, post.inst⟩ names grow.1 kept
+  have framed := (IndFailCore.of_rep_extend hext₀ hrep).of_terms_growth phys rfl rfl grow
+  refine ⟨?_, ?_, physStore, ⟨world, Layered.Nbe.Physical.Ghost.init, storeInv, ?_⟩, ?_⟩
+  · rw [shape]
+    exact grow.trans (arenasExtend_of_packageVerdicts (s := changed))
+  · rw [shape]
+    exact (show ArenasExtend { changed with package_verdicts := (nbe.Known.NONE, empty) } changed from
+      ArenasExtend.refl changed).trans rewind
+  · intro _ kn known
+    have same := Result.ok_injective (known.symm.trans postKnown)
+    subst kn
+    exact Layered.Nbe.WorldExtends.refl _
+  · rw [shape]
+    exact framed.of_packageVerdicts
 
 /-- §1.4 S0 on the generated run, the supplier of `PackageStoreSplit`: the `take_package_store` prefix of a
 `check_block` run on a legal cursor, at a represented input reached from the entry `s₀`, gives the split of the

@@ -3,6 +3,7 @@ module
 public import LeapRefinement.Terms.Store
 public import LeapRefinement.Transfer.Twin.Declaration
 public import LeapRefinement.Transfer.Twin.Env
+public import LeapRefinement.Transfer.Twin.ProjectionReplay
 public import LeapRefinement.Transfer.Twin.ScopeBackendM4
 
 /-! Source transfers for the checks that lower and validate declarations. -/
@@ -138,24 +139,35 @@ private theorem duplicate_universe_src {ev : env.Environment} {params : Slice U3
 private abbrev LoweredDecl := core.result.Result env.Decl (error_ast.Error error.Diagnostic)
 private abbrev DeclLowerResult := Sum LoweredDecl (U32 × U32 × Bool × Bool)
 
-private theorem into_decl_loop_src {s : parse.Input} {sig : declaration.Signature}
+/-- Replay signature validation from the backing of the arenas it reads. -/
+theorem declaration.Signature.into_decl_loop_flat_src {s : parse.Input} {sig : declaration.Signature}
     {iter : core.slice.iter.Iter U32} {unsafety partialFlag : Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature} {out : DeclLowerResult}
-    (names : ArenaWF s.env.names) (wf : TermStoreWF s.t.scope)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {out : Sum (core.result.Result env.Decl (error_ast.Error error.Diagnostic)) (U32 × U32 × Bool × Bool)}
+    (names : ArenaWF s.env.names)
+    (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.t.scope.packed.base)
+    (extra : FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record s.t.scope.extra.base)
+    (wide : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord s.t.scope.wide_masks.base)
+    (free : FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record s.t.scope.free_bounds.base)
+    (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.declaration.Signature.into_decl_loop iter sig s unsafety partialFlag).eval
       (Twin.Body.Kernel.declaration.Signature.into_decl_loop iter sig s unsafety partialFlag).entry q =
-        ok (out, rest)) :
-    declaration.Signature.into_decl_loop iter sig s unsafety partialFlag = ok out := by
+        .ok (out, rest)) :
+    declaration.Signature.into_decl_loop iter sig s unsafety partialFlag = .ok out := by
   rw [Twin.Body.Kernel.declaration.Signature.into_decl_loop.eq_body] at run
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : core.slice.iter.Iter U32 × declaration.Signature × parse.Input × Bool × Bool)
       q (out : DeclLowerResult) (_ : Cursor pureSignature) =>
-      ArenaWF p.2.2.1.env.names → TermStoreWF p.2.2.1.t.scope →
-      AllReplies (LegalReply pureSessionProgram.closures o) q →
+      ArenaWF p.2.2.1.env.names →
+      FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord p.2.2.1.t.scope.packed.base →
+      FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record p.2.2.1.t.scope.extra.base →
+      FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord p.2.2.1.t.scope.wide_masks.base →
+      FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record p.2.2.1.t.scope.free_bounds.base →
+      AllReplies (LegalReply pureClosures own) q →
       declaration.Signature.into_decl_loop p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 = ok out)
-    _ ?_ () (iter, sig, s, unsafety, partialFlag) q out rest run names wf legal
-  intro _ ⟨iter, sig, s, unsafety, partialFlag⟩ cc ih cursor out tail run names wf legal
+    _ ?_ () (iter, sig, s, unsafety, partialFlag) q out rest run names packed extra wide free legal
+  intro _ ⟨iter, sig, s, unsafety, partialFlag⟩ cc ih cursor out tail run
+    names packed extra wide free legal
   obtain ⟨⟨item, it⟩, iterRun, afterIter⟩ := bind_lift_ok run
   rw [declaration.Signature.into_decl_loop.eq_def, iterRun, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
@@ -171,7 +183,8 @@ private theorem into_decl_loop_src {s : parse.Input} {sig : declaration.Signatur
       exact (MBody.evalWith_lift_ok finish).1
     · replace afterDup := (evalWith_dite_neg duplicate).symm.trans afterDup
       obtain ⟨_, _, valid, finish⟩ := bind_body_ok afterDup
-      rw [ite_eq_right duplicate, declaration.Input.valid_expr_src wf legal valid, bind_ok]
+      rw [ite_eq_right duplicate,
+        declaration.Input.valid_expr_flat_src packed extra wide free legal valid, bind_ok]
       exact (MBody.evalWith_lift_ok finish).1
   | some param =>
     obtain ⟨valid, mid, validRun, finish⟩ := bind_body_ok afterIter
@@ -180,22 +193,27 @@ private theorem into_decl_loop_src {s : parse.Input} {sig : declaration.Signatur
     cases valid with
     | Err _ => exact (MBody.evalWith_lift_ok finish).1
     | Ok _ =>
-      have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
+      have legalMid : AllReplies (LegalReply pureClosures own) mid := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ validRun
         exact allReplies_suffix legal
       exact ih () (it, sig, s, unsafety, partialFlag) _ _ _ (MBody.evalWith_call_ok finish)
-        names wf legalMid
+        names packed extra wide free legalMid
 
-/-- Replay declaration signature lowering, including name and universe validation. -/
-theorem declaration.Signature.into_decl_src {s : parse.Input} {sig : declaration.Signature}
+/-- Replay signature lowering from the backing of the arenas it reads. -/
+theorem declaration.Signature.into_decl_flat_src {s : parse.Input} {sig : declaration.Signature}
     {kind : env.Kind} {unsafety partialFlag : Bool}
-    {o : Option InputId} {q rest : Cursor pureSignature}
+    {own : Option InputId} {q rest : Cursor pureSignature}
     {out : core.result.Result env.Decl (error_ast.Error error.Diagnostic)}
-    (names : ArenaWF s.env.names) (wf : TermStoreWF s.t.scope)
-    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (names : ArenaWF s.env.names)
+    (packed : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.t.scope.packed.base)
+    (extra : FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record s.t.scope.extra.base)
+    (wide : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord s.t.scope.wide_masks.base)
+    (free : FlatBaseOK Leap.Host.Generated.PageRecordKind.ArrayU322.record s.t.scope.free_bounds.base)
+    (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.declaration.Signature.into_decl sig s kind unsafety partialFlag).eval
-      (Twin.Body.Kernel.declaration.Signature.into_decl sig s kind unsafety partialFlag).entry q = ok (out, rest)) :
-    sig.into_decl s kind unsafety partialFlag = ok out := by
+      (Twin.Body.Kernel.declaration.Signature.into_decl sig s kind unsafety partialFlag).entry q =
+        .ok (out, rest)) :
+    sig.into_decl s kind unsafety partialFlag = .ok out := by
   rw [Twin.Body.Kernel.declaration.Signature.into_decl.eq_body] at run
   rw [declaration.Signature.into_decl.eq_def]
   obtain ⟨valid, mid, validRun, afterValid⟩ := body_bind_ok run
@@ -203,13 +221,14 @@ theorem declaration.Signature.into_decl_src {s : parse.Input} {sig : declaration
   cases valid with
   | Err _ => exact (body_lift_ok afterValid).1
   | Ok _ =>
-    have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
+    have legalMid : AllReplies (LegalReply pureClosures own) mid := by
       obtain ⟨_, rfl⟩ := body_prefix _ _ validRun
       exact allReplies_suffix legal
     obtain ⟨_, iterRun, afterIter⟩ := body_bind_lift_ok afterValid
     obtain ⟨_, _, lower, finish⟩ := body_bind_ok afterIter
     dsimp only
-    rw [iterRun, bind_ok, into_decl_loop_src names wf legalMid lower, bind_ok]
+    rw [iterRun, bind_ok,
+      declaration.Signature.into_decl_loop_flat_src names packed extra wide free legalMid lower, bind_ok]
     exact (body_lift_ok finish).1
 
 private theorem has_free_at_src {s : scope_backend.Storage} {root : U32}
@@ -299,7 +318,7 @@ theorem env.Environment.has_root_src {s : env.Environment} {n : U32} {root : Str
       (Twin.Body.Kernel.env.Environment.has_root s n root).entry q = ok (out, rest)) :
     s.has_root n root = ok out := by
   rw [Twin.Body.Kernel.env.Environment.has_root.eq_body] at run
-  exact has_root_loop_src keys legal run
+  exact Leap.Host.Transfer.has_root_loop_src keys legal run
 
 theorem scope_backend.Storage.polymorphic_at_src {s : scope_backend.Storage} {root : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : Bool}
