@@ -7540,6 +7540,10 @@ theorem nested_recursor_names_sim {nst : inductive.Nested} {s s' : parse.Input}
   · simp at tailCall
 
 
+section
+
+open Leap.Refinement.Fixpoint
+
 private def ContainerLevelBacking (names : Nat) (a b : term.Terms) : Prop :=
   b.scope = a.scope ∧ TermsBackingKept a b ∧ Layered.Session.TermsBackingKept a b ∧
   LevelArenaWF b.u.levels ∧ LevelNamesIn names b.u.levels
@@ -7665,6 +7669,8 @@ theorem nested_check_container_levels_sim {entry s s' : parse.Input} {saved : en
   have frame := BlockPackedFrame.of_terms_growth (s := s) hp.terms terms pre kept bases strings
   rw [← shape] at arenas core frame
   exact ⟨shape, arenas, core, frame⟩
+
+end
 
 /-- N3.2 `Nested.restore`: replaces auxiliary type, constructor, and recursor heads by their
 nested occurrences via `Nested.bind` + `Terms::subst`, leaving all non-`t` fields unchanged and
