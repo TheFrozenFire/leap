@@ -1893,7 +1893,7 @@ private theorem install_immediate_pass {s s' : parse.Input} {k : Model.K} {g : R
     have hnt := ha.2.1.2.2.1.core.keys.tables
     have hwf := ha.2.1.2.2.1.core.terms.store.terms.store
     have hlit := ha.2.1.2.2.2.2.2.1.literals.cached
-    obtain ⟨_, _, hreach, hlits⟩ := uninterp_ok hnt hwf hlit call
+    obtain ⟨_, _, hreach, hlits⟩ := uninterp_ok hnt hlit call
     have ht := ha.2.2.1
     have he := ha.2.2.2.1
     have hv := ha.2.2.2.2
