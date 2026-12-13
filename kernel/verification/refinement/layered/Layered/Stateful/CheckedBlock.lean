@@ -85,6 +85,8 @@ structure BlockInputNeutral (s : parse.Input) (k : Model.K) (g : RepGhost) (rows
   marks : BlockMarksReads s g
   context : ContextWellFormed s
   views : BlockViewReads s
+  nameMapTotal : NameMapTotal s.env
+  spellingRoute : SpellingRouteTotal s
 
 /-- m3-inductive §1.8: the failed core without the views. `rows` are the caller's model rows, whose witnesses are
 kept. -/
