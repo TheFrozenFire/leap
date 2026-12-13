@@ -2373,8 +2373,11 @@ fn ir_type_eq(a: Ref<'_>, b: Ref<'_>) -> bool {
     }
 }
 
+/// The arity of an IR declaration of the environment by its name, `None` when the environment has no IR for it
+/// (`Lean.IR.findEnvDecl'`'s lookup outside the declarations checked together).
+type EnvArity<'f> = dyn FnMut(Ref<'_, Name>) -> R<Option<Option<usize>>> + 'f;
+
 struct IrChecker<'a> {
-    env_obj: Ref<'a>,
     local_decls: FxHashMap<u64, SmallVec<[(Ref<'a, Name>, usize); 1]>>,
     env_arity_cache: FxHashMap<u64, SmallVec<[(Obj<Name>, Option<usize>); 1]>>,
     found_vars_fast: Vec<bool>,
@@ -2390,7 +2393,7 @@ struct IrChecker<'a> {
 }
 
 impl<'a> IrChecker<'a> {
-    fn new(env_obj: Ref<'a>, decls: Ref<'a>) -> R<Self> {
+    fn new(decls: Ref<'a>) -> R<Self> {
         let n = decls.array_size();
         let mut local_decls: FxHashMap<u64, SmallVec<[(Ref<'a, Name>, usize); 1]>> = FxHashMap::default();
         for i in 0..n {
@@ -2404,7 +2407,6 @@ impl<'a> IrChecker<'a> {
             }
         }
         Ok(Self {
-            env_obj,
             local_decls,
             env_arity_cache: FxHashMap::default(),
             found_vars_fast: Vec::new(),
@@ -2575,7 +2577,7 @@ impl<'a> IrChecker<'a> {
         true
     }
 
-    fn get_decl_arity<C: Core>(&mut self, rt: &mut Rt<H<C>>, name: Ref<'_, Name>) -> R<Option<usize>> {
+    fn get_decl_arity(&mut self, env_arity: &mut EnvArity<'_>, name: Ref<'_, Name>) -> R<Option<usize>> {
         let h = lean_rt::name::hash(name);
         if let Some(bucket) = self.local_decls.get(&h) {
             for &(k, arity) in bucket {
@@ -2591,14 +2593,14 @@ impl<'a> IrChecker<'a> {
                 }
             }
         }
-        let Some(opt_arity) = env::compiler::lookup_ir_decl_arity_in_env(rt, self.env_obj, name)? else {
+        let Some(opt_arity) = env_arity(name)? else {
             return Ok(None);
         };
         self.env_arity_cache.entry(h).or_default().push((name.to_owned(), opt_arity));
         Ok(opt_arity)
     }
 
-    fn check_expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, ty: Ref<'a>, e: Ref<'a>) -> R<bool> {
+    fn check_expr(&mut self, env_arity: &mut EnvArity<'_>, ty: Ref<'a>, e: Ref<'a>) -> R<bool> {
         if e.is_scalar() {
             return Ok(false);
         }
@@ -2653,13 +2655,13 @@ impl<'a> IrChecker<'a> {
             6 => {
                 let f = as_name(e.field(0))?;
                 let ys = e.field(1);
-                let Some(arity) = self.get_decl_arity(rt, f)? else { return Ok(false); };
+                let Some(arity) = self.get_decl_arity(env_arity, f)? else { return Ok(false); };
                 Ok(ys.array_size() == arity && self.check_args(ys))
             }
             7 => {
                 let f = as_name(e.field(0))?;
                 let ys = e.field(1);
-                let Some(arity) = self.get_decl_arity(rt, f)? else { return Ok(false); };
+                let Some(arity) = self.get_decl_arity(env_arity, f)? else { return Ok(false); };
                 Ok(ys.array_size() < arity && self.check_args(ys) && ir_type_is_obj(ty))
             }
             8 => Ok(self.check_obj_var(e.field(0)) && self.check_args(e.field(1)) && ir_type_is_obj(ty)),
@@ -2697,7 +2699,7 @@ impl<'a> IrChecker<'a> {
         true
     }
 
-    fn check_fn_body<C: Core>(&mut self, rt: &mut Rt<H<C>>, mut body: Ref<'a>) -> R<bool> {
+    fn check_fn_body(&mut self, env_arity: &mut EnvArity<'_>, mut body: Ref<'a>) -> R<bool> {
         let var_mark = self.var_trail.len();
         let jp_mark = self.jp_trail.len();
         let ok = loop {
@@ -2709,7 +2711,7 @@ impl<'a> IrChecker<'a> {
                     let Some(x_id) = raw_nat_u64(body.field(0)) else { break false; };
                     let t = body.field(1);
                     let v = body.field(2);
-                    if !self.check_expr(rt, t, v)? {
+                    if !self.check_expr(env_arity, t, v)? {
                         break false;
                     }
                     if !self.mark_var(x_id) {
@@ -2725,7 +2727,7 @@ impl<'a> IrChecker<'a> {
                     }
                     let v_var_mark = self.var_trail.len();
                     let v_jp_mark = self.jp_trail.len();
-                    let v_ok = self.bind_params(body.field(1)) && self.check_fn_body(rt, body.field(2))?;
+                    let v_ok = self.bind_params(body.field(1)) && self.check_fn_body(env_arity, body.field(2))?;
                     self.unwind(v_var_mark, v_jp_mark);
                     if !v_ok {
                         break false;
@@ -2778,7 +2780,7 @@ impl<'a> IrChecker<'a> {
                     for i in 0..alts.array_size() {
                         let alt = alts.array_get(i);
                         let alt_body = if alt.tag() == 0 { alt.field(1) } else { alt.field(0) };
-                        if !self.check_fn_body(rt, alt_body)? {
+                        if !self.check_fn_body(env_arity, alt_body)? {
                             all_ok = false;
                             break;
                         }
@@ -2797,14 +2799,14 @@ impl<'a> IrChecker<'a> {
         Ok(ok)
     }
 
-    fn check_decl<C: Core>(&mut self, rt: &mut Rt<H<C>>, decl: Ref<'a>) -> R<bool> {
+    fn check_decl(&mut self, env_arity: &mut EnvArity<'_>, decl: Ref<'a>) -> R<bool> {
         self.reset_for_decl();
         let var_mark = self.var_trail.len();
         let jp_mark = self.jp_trail.len();
         let ok = if !self.bind_params(decl.field(1)) {
             false
         } else if decl.tag() == 0 {
-            self.check_fn_body(rt, decl.field(3))?
+            self.check_fn_body(env_arity, decl.field(3))?
         } else {
             true
         };
@@ -2827,8 +2829,9 @@ fn ir_check_decl<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     if !env::elaborates_natively(rt, checked_env) {
         return rt.fallback(args);
     }
-    let mut checker = IrChecker::new(env_obj.borrow(), decls_raw)?;
-    if !checker.check_decl(rt, decl_raw)? {
+    let mut checker = IrChecker::new(decls_raw)?;
+    let env = env_obj.borrow();
+    if !checker.check_decl(&mut |name| env::compiler::lookup_ir_decl_arity_in_env(rt, env, name), decl_raw)? {
         return rt.fallback(args);
     }
     Ok(Obj::ctor(0, [Obj::scalar(0)], 0).into_raw() as u64)
@@ -2847,11 +2850,18 @@ fn ir_check_decls<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     if !env::elaborates_natively(rt, checked_env) {
         return rt.fallback(args);
     }
-    let mut checker = IrChecker::new(env_obj.borrow(), decls_raw)?;
+    let mut checker = IrChecker::new(decls_raw)?;
+    let env = env_obj.borrow();
+    let mut env_arity = |name: Ref<'_, Name>| env::compiler::lookup_ir_decl_arity_in_env(rt, env, name);
+    let mut checked = true;
     for i in 0..decls_raw.array_size() {
-        if !checker.check_decl(rt, decls_raw.array_get(i))? {
-            return rt.fallback(args);
+        if !checker.check_decl(&mut env_arity, decls_raw.array_get(i))? {
+            checked = false;
+            break;
         }
+    }
+    if !checked {
+        return rt.fallback(args);
     }
     Ok(Obj::ctor(0, [Obj::scalar(0)], 0).into_raw() as u64)
 }
@@ -2861,4 +2871,95 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("_private.Lean.Compiler.LCNF.InferBorrow.0.Lean.Compiler.LCNF.infer", lcnf_infer_borrow::<C>, Own::Borrow);
     rt.over("Lean.IR.checkDecls", ir_check_decls::<C>, Own::Borrow);
     rt.over("Lean.IR.checkDecl", ir_check_decl::<C>, Own::Borrow);
+}
+
+#[cfg(test)]
+mod ir_checker_tests {
+    use super::*;
+
+    // `Lean.IR` values as the runtime lays them out: an index (`VarId`, `JoinPointId`) is its `Nat`, `IRType`'s
+    // constructors without fields are scalars, and every declaration here is named `[anonymous]`.
+    const U8: usize = 1;
+    const ERASED_ARG: usize = 1;
+
+    fn index(i: usize) -> Obj {
+        Obj::scalar(i)
+    }
+    fn array(items: Vec<Obj>) -> Obj {
+        Obj::array(items.into_iter())
+    }
+    fn param(x: usize) -> Obj {
+        Obj::ctor(0, [index(x), Obj::scalar(U8)], 1)
+    }
+    fn var(x: usize) -> Obj {
+        Obj::ctor(0, [index(x)], 0)
+    }
+    /// `let x : u8 := n; b`
+    fn vdecl(x: usize, n: usize, b: Obj) -> Obj {
+        let lit = Obj::ctor(11, [Obj::ctor(0, [Obj::scalar(n)], 0)], 0);
+        Obj::ctor(0, [index(x), Obj::scalar(U8), lit, b], 0)
+    }
+    /// `block_j (ps : u8) := v; b`
+    fn jdecl(j: usize, ps: &[usize], v: Obj, b: Obj) -> Obj {
+        Obj::ctor(1, [index(j), array(ps.iter().map(|&p| param(p)).collect()), v, b], 0)
+    }
+    fn ret(arg: Obj) -> Obj {
+        Obj::ctor(10, [arg], 0)
+    }
+    fn jmp(j: usize, args: Vec<Obj>) -> Obj {
+        Obj::ctor(11, [index(j), array(args)], 0)
+    }
+    /// `case x of` with a default alternative per body.
+    fn case(x: usize, bodies: Vec<Obj>) -> Obj {
+        let alts = bodies.into_iter().map(|b| Obj::ctor(1, [b], 0)).collect();
+        Obj::ctor(9, [Obj::scalar(0), index(x), Obj::scalar(U8), array(alts)], 0)
+    }
+    fn fdecl(ps: &[usize], body: Obj) -> Obj {
+        Obj::ctor(0, [Obj::scalar(0), array(ps.iter().map(|&p| param(p)).collect()), Obj::scalar(U8), body, Obj::scalar(0)], 0)
+    }
+
+    /// Whether the native check accepts `decl` without falling back to Lean's `checkDecl`.
+    fn accepts(decl: Obj) -> bool {
+        let decls = array(vec![decl.clone()]);
+        let mut checker = IrChecker::new(decls.borrow()).unwrap();
+        checker.check_decl(&mut |_| Ok(None), decl.borrow()).unwrap()
+    }
+
+    #[test]
+    fn variables_and_join_points_number_apart() {
+        // Lean's checker keeps variable and join point indices in separate sets (`foundVars`, `foundJPs`) and contexts
+        // (`LocalContext.vars`, `.jps`): `x_1` and `block_1` are both fine.
+        let body = vdecl(1, 0, jdecl(1, &[2], ret(var(2)), jmp(1, vec![var(1)])));
+        assert!(accepts(fdecl(&[], body)));
+        // A parameter is a variable: `block_1`'s parameter may reuse no variable index, a join point's may.
+        assert!(accepts(fdecl(&[1], jdecl(1, &[2], ret(var(2)), jmp(1, vec![var(1)])))));
+        assert!(!accepts(fdecl(&[1], jdecl(2, &[1], ret(var(1)), jmp(2, vec![var(1)])))));
+    }
+
+    #[test]
+    fn a_variable_is_no_join_point_and_a_join_point_no_variable() {
+        // `x_1` declares no `block_1`, and `block_1` no `x_1`.
+        assert!(!accepts(fdecl(&[], vdecl(1, 0, jmp(1, vec![])))));
+        assert!(!accepts(fdecl(&[], jdecl(1, &[], ret(Obj::scalar(ERASED_ARG)), ret(var(1))))));
+    }
+
+    #[test]
+    fn indices_are_used_once_per_declaration_across_alternatives() {
+        // `markVar`/`markJP` record every index of the declaration, across `case` alternatives.
+        let twice = |b: fn(usize) -> Obj| fdecl(&[1], case(1, vec![b(0), b(1)]));
+        assert!(!accepts(twice(|n| vdecl(2, n, ret(var(2))))));
+        assert!(!accepts(twice(|_| jdecl(2, &[], ret(var(1)), jmp(2, vec![])))));
+        assert!(accepts(fdecl(&[1], case(1, vec![vdecl(2, 0, ret(var(2))), vdecl(3, 1, ret(var(3)))]))));
+    }
+
+    #[test]
+    fn scopes_end_with_their_bodies() {
+        // A join point's parameter is not in scope after its declaration, nor a variable of one alternative in another.
+        assert!(!accepts(fdecl(&[], jdecl(1, &[2], ret(var(2)), ret(var(2))))));
+        assert!(!accepts(fdecl(&[1], case(1, vec![vdecl(2, 0, ret(var(2))), ret(var(2))]))));
+        // A join point declared inside another's body is not in scope after it.
+        let inner = jdecl(2, &[], ret(var(1)), jmp(2, vec![]));
+        assert!(accepts(fdecl(&[1], jdecl(1, &[], inner.clone(), jmp(1, vec![])))));
+        assert!(!accepts(fdecl(&[1], jdecl(1, &[], inner, jmp(2, vec![])))));
+    }
 }
