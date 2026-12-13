@@ -1574,4 +1574,20 @@ theorem checker_infer_sort_true_poll_refusal : CheckerInferSortTruePollRefusalSp
     checker_infer_sort_cancel_control wf ready legal run used (List.append_nil _).symm polled
   exact ⟨refused, ready', reached, recorded, frame.1, frame.2⟩
 
+/-- An accepting inference from a recorded checker replays with the source token, preserving the checker postcondition. -/
+theorem checker_infer_sort_accepted_replay
+    {ck source ck' : check.Checker} {e level : U32} {checked : Bool}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    (wf : EvalTransferWF ck.en) (mode : RecordedModeOK ck.en)
+    (related : CheckerEqModToken ck source) (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : let body := Twin.Body.Kernel.check.Checker.infer_sort ck e checked
+      body.eval body.entry q = .ok ((.Ok level, ck'), rest)) :
+    CheckerFalsePollPost ck ck' (.Ok level) (check.Checker.infer_sort source e checked) := by
+  obtain ⟨consumed, _, legalConsumed, exactRun⟩ :=
+    eval_to_consumed (Twin.Body.Kernel.check.Checker.infer_sort ck e checked) legal run
+  rcases allFalsePolls_or_hasTruePoll consumed with noCancellation | cancelled
+  · exact checker_infer_sort_false_poll_sim wf related legalConsumed exactRun noCancellation
+  · obtain ⟨_, refused⟩ := (checker_infer_sort_true_poll_refusal wf mode.1 legalConsumed exactRun cancelled).1
+    cases refused
+
 end Layered.Stateful.EvalPollSim

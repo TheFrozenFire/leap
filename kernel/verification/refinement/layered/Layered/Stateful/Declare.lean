@@ -6173,7 +6173,7 @@ private theorem quotientWireString {s : String} (short : s.length ≤ 1000)
   apply strToUTF8_of_bytes
   rw [bv, toStr_ascii (lit_fits _ short) bytes, sbv_ascii bytes]
 
-private theorem quotientWireStrings :
+theorem quotientWireStrings :
     strToUTF8? (toStr "type") = some "type" ∧ strToUTF8? (toStr "ctor") = some "ctor" ∧
       strToUTF8? (toStr "lift") = some "lift" ∧ strToUTF8? (toStr "ind") = some "ind" := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> exact quotientWireString (by decide) (by decide)
@@ -6231,7 +6231,7 @@ private theorem quotient_type_meaning {s : parse.Input} {ck ck' : check.Checker}
     rw [same] at read
     exact DenotesTerm.functional hdTy (decode _ read)
 
-private theorem quotientNameBound {s : parse.Input} {n : U32} {nm : Model.Name}
+theorem quotientNameBound {s : parse.Input} {n : U32} {nm : Model.Name}
     (keys : NameKeysOK s.env) (den : DenotesName s n nm) : n.val < arenaLen s.env.names := by
   rw [keys.tables.2.2.1]
   cases den <;> exact keys.tables.2.1.some_lt ‹_›
@@ -6566,7 +6566,7 @@ structure QuotTerms (base : parse.Input) (t : term.Terms) : Prop where
   pref : TermsPrefix base.t t
   backing : TermsBackingKept base.t t
 
-private theorem QuotTerms.start {s : parse.Input}
+theorem QuotTerms.start {s : parse.Input}
     (terms : TermsPhysOK s.t) (names : TermNamesIn s.t s.env.names) :
     QuotTerms s s.t := ⟨terms, names, Layered.Check.TermsPrefix.refl _, by simp [TermsBackingKept]⟩
 
@@ -6575,7 +6575,7 @@ private abbrev SafeQuotientRows (s : parse.Input) (rows : U32 → Option env.Dec
   ∀ key row, rows key = some row → row.unsafe_ = false →
     ∃ r ∈ Model.allRows entries, DenotesRow s row r
 
-private theorem QuotTerms.advance {s : parse.Input} {t out : term.Terms} (state : QuotTerms s t)
+theorem QuotTerms.advance {s : parse.Input} {t out : term.Terms} (state : QuotTerms s t)
     (phys : TermsPhysOK out) (names : TermNamesIn out s.env.names)
     (pref : TermsPrefix t out) (backing : TermsBackingKept t out) : QuotTerms s out :=
   ⟨phys, names, state.pref.trans pref, state.backing.trans backing⟩
@@ -6588,7 +6588,7 @@ private theorem QuotTerms.param {s : parse.Input} {t out : term.Terms} {p l : U3
   obtain ⟨_, _, _, _, _, cell⟩ := terms_level_ok state.terms.store state.terms.levels state.terms.inst run
   exact ⟨state.advance phys names pref (terms_level_backing run).2, .param cell denName⟩
 
-private theorem QuotTerms.rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {t : term.Terms}
+theorem QuotTerms.rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat} {t : term.Terms}
     (state : QuotTerms s t) (hrep : Rep s k g ctr) :
     ArenasExtend s { s with t } ∧ Rep { s with t } k g ctr := by
   obtain ⟨notFailed, modelOK, phys, rows, marks, caches, jobs⟩ := hrep
@@ -6602,7 +6602,7 @@ private theorem QuotTerms.rep {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
   have ext := arenasExtend_of_prefix_wf phys.core out.core state.pref ⟨List.prefix_refl _, List.prefix_refl _⟩
   exact ⟨ext, notFailed, modelOK, out, rows.of_arenasExtend ext rows.envRows, marks', caches', jobs'⟩
 
-private theorem quotientFailCore {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem quotientFailCore {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (ext : ArenasExtend s out) (rep : Rep out k g ctr) : IndFailCore s k g ctr out := by
   obtain ⟨notFailed, _, phys, rows, marks, caches, _⟩ := rep
   exact ⟨notFailed, ext, g.rows, phys.core, rows.complete, marks, caches.baseHolder, caches.constant⟩
@@ -7398,7 +7398,7 @@ theorem quotient_plain_name_loop {s : parse.Input} {ev : env.Environment} {key :
   have pos : 0 < (toStr text).val.length := by omega
   exact (name_loop_plain _ _ _ _ _ _ _ run rfl noDot pos).2 (by scalar_tac) rfl rfl
 
-private theorem quotient_plain_name {s : parse.Input} {ev : env.Environment} {key : U32}
+theorem quotient_plain_name {s : parse.Input} {ev : env.Environment} {key : U32}
     {k : Model.K} {g : RepGhost} {ctr : Nat} {text : String}
     (rep : Rep s k g ctr) (fixed : Lean.Name.str .anonymous text ∈ fixedSpellings)
     (short : text.length ≤ 1000)
@@ -7430,7 +7430,7 @@ private theorem quotient_plain_name {s : parse.Input} {ev : env.Environment} {ke
     exact env_str_name_rep_frame (pre := 0#u32) rep (.root rep.2.2.1.core.keys.tables.2.2.2.1)
       (quotient_ascii_decode short ascii) (quotient_plain_name_loop short ascii chars nonempty rest)
 
-private theorem quotient_mk_name {s : parse.Input} {ev : env.Environment} {key : U32}
+theorem quotient_mk_name {s : parse.Input} {ev : env.Environment} {key : U32}
     {k : Model.K} {g : RepGhost} {ctr : Nat} (rep : Rep s k g ctr)
     (run : env.Environment.name s.env (toStr "Quot.mk") = .ok (key, ev)) :
     ArenasExtend s { s with env := ev } ∧ Rep { s with env := ev } k g ctr ∧
@@ -7684,12 +7684,6 @@ private theorem quotientBuiltinDenotes {s : parse.Input} {key : U32}
     cases qk <;> rfl
   exact display_denotes tables plain nonempty read bytes
 
-set_option maxHeartbeats 6500000 in
-/-- Immediate quotient declaration (`quotient.declare`, all four kinds `.type`, `.ctor`, `.lift`,
-`.ind`): chains `check_closed`, `primitive_name`, `prerequisite`, `quotient_check_primitive_sim`,
-`check_quotient_member`, `builtins::validate`, and `insert_decl` to establish `Model.RowsOf` and
-`Model.Checks` (`Model.Step.declareNow`) on `Ok`, and `IndFailCore` on `Err`. The checked primitive supplies the canonical signature and
-its prerequisite rows. The quotient typing rules establish `Model.Checks` in each host. -/
 private def quotTermNoLit : Model.Term → Prop
   | .natLit _ | .strLit _ => False
   | .app f a | .lam f a | .pi f a => quotTermNoLit f ∧ quotTermNoLit a
@@ -7697,8 +7691,186 @@ private def quotTermNoLit : Model.Term → Prop
   | .proj _ _ a => quotTermNoLit a
   | _ => True
 
+/-- `quotient.declare` (`quotient.rs:44-70`) with the primitive check `prim` in place of `quotient.check_primitive` and
+the membership check `member` in place of `parse.views.Input.check_quotient_member`. -/
+noncomputable def quotientDeclareWith
+  (prim : parse.Input → env.Decl → Str → Std.U32 → Std.U32 → Option Std.U32 →
+    Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input))
+  (member : parse.Input → Std.U32 → Str → Std.U32 →
+    Result (core.result.Result Unit (error_ast.Error error.Diagnostic)))
+  (input : parse.Input) (d : env.Decl) (kind : Str) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let r ← parse.Input.check_closed input d.name d.ty
+  match r with
+  | core.result.Result.Ok _ =>
+    let r1 ← quotient.primitive_name kind
+    match r1 with
+    | core.result.Result.Ok val =>
+      let b ← parse.Input.is_root input
+      let (input1, display) ←
+        if b
+        then
+          do
+          let (display1, input2) ← parse.views.Input.display_name input d.name
+          Result.ok (input2, display1)
+        else Result.ok (input, d.name)
+      let a ← env.Environment.impl.names input1.env
+      let i ← lift (UScalar.cast .Usize display)
+      let a1 ←
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+          alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord a i
+      let s ← lift (alloc.sync.Arc.as_ref a1)
+      let b1 ←
+        core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr s val
+      if b1
+      then
+        let e ←
+          core.convert.IntoFrom.into
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+            "invalid quotient name")
+        Result.ok (core.result.Result.Err e, input1)
+      else
+        let b2 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "type")
+        let (input2, quot) ←
+          if b2
+          then Result.ok (input1, d.name)
+          else
+            do
+            let (quot1, input3) ← quotient.prerequisite input1 (toStr "Quot")
+            Result.ok (input3, quot1)
+        let (mk, input3) ← quotient.prerequisite input2 (toStr "Quot.mk")
+        let b3 ←
+          core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr kind
+            (toStr "type")
+        let s1 ←
+          if b3
+          then
+            do
+            let r2 ← parse.views.Input.check_dependency_visibility input3 quot
+            match r2 with
+            | core.result.Result.Ok _ => Result.ok (Sum.inl input3)
+            | core.result.Result.Err _ => Result.ok (Sum.inr (r2, input3))
+          else Result.ok (Sum.inl input3)
+        match s1 with
+        | Sum.inl input4 =>
+          let b4 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "lift")
+          let b5 ←
+            if b4
+            then Result.ok true
+            else
+              do
+              let b6 ← Str.Insts.CoreCmpPartialEqStr.eq kind (toStr "ind")
+              if b6
+              then Result.ok true
+              else Result.ok false
+          let s2 ←
+            if b5
+            then
+              do
+              let r2 ← parse.views.Input.check_dependency_visibility input4 mk
+              match r2 with
+              | core.result.Result.Ok _ => Result.ok (Sum.inl ())
+              | core.result.Result.Err _ => Result.ok (Sum.inr (r2, input4))
+            else Result.ok (Sum.inl ())
+          match s2 with
+          | Sum.inl _ =>
+            let (eq, input5) ← quotient.prerequisite input4 (toStr "Eq")
+            let r2 ← parse.views.Input.check_dependency_visibility input5 eq
+            match r2 with
+            | core.result.Result.Ok _ =>
+              let o ← quotient.first_constructor input5 eq
+              let s3 ←
+                match o with
+                | none => Result.ok (Sum.inl ())
+                | some ctor =>
+                  do
+                  let r3 ←
+                    parse.views.Input.check_dependency_visibility input5 ctor
+                  match r3 with
+                  | core.result.Result.Ok _ => Result.ok (Sum.inl ())
+                  | core.result.Result.Err _ => Result.ok (Sum.inr (r3, input5))
+              match s3 with
+              | Sum.inl _ =>
+                let (r3, input6) ←
+                  prim input5 d kind quot mk (some eq)
+                match r3 with
+                | core.result.Result.Ok _ =>
+                  let b6 ←
+                    core.cmp.impls.PartialEqShared.ne
+                      Str.Insts.CoreCmpPartialEqStr kind (toStr "type")
+                  let s4 ←
+                    if b6
+                    then
+                      do
+                      let b7 ← quotient.member_rule
+                      if b7
+                      then
+                        let r4 ←
+                          member input6 quot kind display
+                        match r4 with
+                        | core.result.Result.Ok _ => Result.ok (Sum.inl input6)
+                        | core.result.Result.Err _ => Result.ok (Sum.inr (r4, input6))
+                      else Result.ok (Sum.inl input6)
+                    else Result.ok (Sum.inl input6)
+                  match s4 with
+                  | Sum.inl input7 =>
+                    let (r4, t) ←
+                      builtins.validate input7.t input7.env
+                        synthetic.Context.LIVE d
+                    match r4 with
+                    | core.result.Result.Ok _ =>
+                      parse.Input.insert_decl { input7 with t } d
+                    | core.result.Result.Err _ => Result.ok (r4, { input7 with t })
+                  | Sum.inr refused => Result.ok refused
+                | core.result.Result.Err _ => Result.ok (r3, input6)
+              | Sum.inr refused => Result.ok refused
+            | core.result.Result.Err _ => Result.ok (r2, input5)
+          | Sum.inr refused => Result.ok refused
+        | Sum.inr refused => Result.ok refused
+    | core.result.Result.Err refusal => Result.ok (core.result.Result.Err refusal, input)
+  | core.result.Result.Err _ => Result.ok (r, input)
+
+/-- The conclusion of `quotient_check_primitive_sim` and `quotient_primitive_prerequisites` for a primitive check
+`prim` on every input it covers. -/
+def QuotientPrimitiveSound
+    (prim : parse.Input → env.Decl → Str → U32 → U32 → Option U32 →
+      Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input)) : Prop :=
+  ∀ {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
+    {sig : Model.Signature} {qk : Model.QuotKind} {quotNm mkNm : Model.Name}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)},
+    Rep s k g ctr → Model.Inv k → DenotesSig s d sig →
+    (DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d) →
+    DenotesName s quot quotNm → DenotesName s mk mkNm →
+    (∀ e, eq = some e → e.val < arenaLen s.env.names) →
+    strToUTF8? kind = some (match qk with
+      | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind") →
+    prim s d kind quot mk eq = .ok (r, s') →
+    ArenasExtend s s' ∧ s'.env = s.env ∧
+    (r = .Ok () →
+      Rep s' k g ctr ∧
+      sig.params.length = Model.quotArity qk ∧
+      (∀ e eqNm, eq = some e → DenotesName s e eqNm →
+        Model.HasCanonicalEqAt eqNm (Model.logical k.entries) ∧
+        sig.type = Model.canonicalQuotTypeAt qk quotNm mkNm eqNm sig.params) ∧
+      (kind ≠ toStr "type" → ∃ q, g.rows quot = some q ∧ q.kind = .Quot "type" ∧
+        q.unsafe_ = false ∧ q.«partial» = false) ∧
+      ((kind = toStr "lift" ∨ kind = toStr "ind") → ∃ q, g.rows mk = some q ∧ q.kind = .Quot "ctor" ∧
+        q.unsafe_ = false ∧ q.«partial» = false)) ∧
+    (∀ err, r = .Err err → IndFailCore s k g ctr s')
+
 set_option maxHeartbeats 800000 in
+/-- Immediate quotient declaration (`quotient.declare`, all four kinds `.type`, `.ctor`, `.lift`,
+`.ind`): with a primitive check `prim` satisfying `QuotientPrimitiveSound` and any membership check `member`: chains `check_closed`, `primitive_name`, `prerequisite`, `prim`,
+`check_quotient_member`, `builtins::validate`, and `insert_decl` to establish `Model.RowsOf` and
+`Model.Checks` (`Model.Step.declareNow`) on `Ok`, and `IndFailCore` on `Err`. The checked primitive supplies the canonical signature and
+its prerequisite rows. The quotient typing rules establish `Model.Checks` in each host. -/
 theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {prim : parse.Input → env.Decl → Str → U32 → U32 → Option U32 →
+      Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) × parse.Input)}
+    {member : parse.Input → U32 → Str → U32 → Result (core.result.Result Unit (error_ast.Error error.Diagnostic))}
     {rawRow : env.Decl} {kindStr : Str} {sig : Model.Signature} {qk : Model.QuotKind}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
@@ -7711,7 +7883,8 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     (hkind : strToUTF8? kindStr = some (match qk with
       | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
     (hidentity : rawRow.identity = none)
-    (hcall : quotient.declare s rawRow kindStr = .ok (r, s')) :
+    (hprim : QuotientPrimitiveSound prim)
+    (hcall : quotientDeclareWith prim member s rawRow kindStr = .ok (r, s')) :
     ArenasExtend s s' ∧
     (r = .Ok () →
       sig.name = Model.quotName qk ∧
@@ -7719,6 +7892,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
         sp ⊆ Model.spelledNames ∧
         Model.RowsOf k.entries (.quotient sig qk) rs ∧
         Model.Checks sp k.entries (.quotient sig qk) rs ∧
+        g'.marks = g.marks ∧
         Rep s' { k with entries := k.entries ++ [⟨.quotient sig qk, rs, true, sp⟩] } g' ctr) ∧
     (∀ err, r = .Err err → IndFailCore s k g ctr s') := by
   have phys := hrep.2.2.1.core
@@ -7731,12 +7905,13 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
             sp ⊆ Model.spelledNames ∧
             Model.RowsOf k.entries (.quotient sig qk) rs ∧
             Model.Checks sp k.entries (.quotient sig qk) rs ∧
+            g'.marks = g.marks ∧
             Rep x { k with entries := k.entries ++ [⟨.quotient sig qk, rs, true, sp⟩] } g' ctr) ∧
         (∀ e, (.Err err : DeclareVerdict) = .Err e → IndFailCore s k g ctr x) :=
     ⟨ext, (fun impossible => by cases impossible), fun _ _ => fail⟩
   have reject {x : parse.Input} {err} (ext : ArenasExtend s x) (rep : Rep x k g ctr) :=
     rejected (err := err) ext (quotientFailCore ext rep)
-  unfold quotient.declare at hcall
+  unfold quotientDeclareWith at hcall
   obtain ⟨verdict, closedCall, hcall⟩ := bind_eq_ok hcall
   cases verdict with
   | Err err =>
@@ -7868,9 +8043,9 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     rw [hrowKind]
     trivial
   obtain ⟨⟨result, checked⟩, primitive, hcall⟩ := bind_eq_ok hcall
-  change quotient.check_primitive before rawRow kindStr quot mk (some eq) = .ok (result, checked) at primitive
+  change prim before rawRow kindStr quot mk (some eq) = .ok (result, checked) at primitive
   obtain ⟨growCheck, envCheck, accepted, refused⟩ :=
-    quotient_check_primitive_sim (qk := qk) repEq hinv denSig ⟨handles, nameBounds⟩
+    hprim (qk := qk) repEq hinv denSig ⟨handles, nameBounds⟩
       (denQ.mono (growMk.trans growEq)) (denMk.mono growEq)
       (by rintro _ ⟨⟩; exact quotientNameBound keys denEq) (by cases qk <;> exact hkind) primitive
   have growth := growNames.trans growCheck
@@ -7881,7 +8056,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     exact rejected growth ⟨no, growth, core⟩
   | Ok done =>
   cases done
-  obtain ⟨checkedRep, arity, signatureInfo⟩ := accepted rfl
+  obtain ⟨checkedRep, arity, signatureInfo, existsQ, existsMk⟩ := accepted rfl
   obtain ⟨canonicalEq, schema⟩ := signatureInfo eq `Eq rfl denEq
   simp only [quotient.member_rule, bind_ok, ↓reduceIte] at hcall
   obtain ⟨stage, gate, hcall⟩ := bind_eq_ok hcall
@@ -7916,8 +8091,6 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
       rw [hrowKind] at kind
       cases kind
       cases qk <;> exact ⟨_, strOfString_toStr (lit_fits _ (by decide))⟩
-    obtain ⟨existsQ, existsMk⟩ :=
-      quotient_primitive_prerequisites (inp := before) repEq.2.2.1.core.envRows primitive
     have logicalQuot {raw : env.Decl} {key : U32} {nm : Model.Name} {tag : String} {kind : Model.QuotKind}
         (read : g.rows key = some raw) (text : raw.kind = .Quot tag) (code : quotKindOfStr? tag = some kind)
         (safe : raw.unsafe_ = false ∧ raw.«partial» = false) (nameDen : DenotesName before key nm) :
@@ -8186,7 +8359,8 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
             | nil => simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
             | cons v tl2 => cases tl2 <;> simp [ps, Model.canonicalQuotTypeAt, Model.TermHasStrTree] at htyStr
         · simp [row] at hkdStr) hdcOut
-    exact ⟨growth.trans outGrow, fun _ => ⟨canonicalName, _, _, _, fun _ a => a, layout, checks, post⟩,
+    exact ⟨growth.trans outGrow, fun _ => ⟨canonicalName, _, _,
+      { g with rows := Function.update g.rows rawRow.name (some rawRow) }, fun _ a => a, layout, checks, rfl, post⟩,
       fun _ impossible => by cases impossible⟩
 
 end Layered.Stateful
