@@ -2318,6 +2318,139 @@ private theorem import_replay_close_views
       · exact rep.views.copyRoutesDistinct.1 c disp before
       · exact different }, oldIdentity, oldDeclared, spellings⟩
 
+private theorem replay_term_const {s : parse.Input} {root key : U32} {tm : Model.Term}
+    (denotes : DenotesTerm s root tm) (reach : ConstReach (termCell s.t.scope) root key) :
+    ∃ nm ∈ tm.mentions, DenotesName s key nm := by
+  induction reach generalizing tm with
+  | here atCell found =>
+    cases denotes <;> simp_all only [Option.some.injEq, nodeConsts,       List.not_mem_nil, Model.Term.mentions, List.mem_cons]
+    all_goals aesop
+  | @child u c n node atCell child next ih =>
+    cases denotes <;> rename_i cell <;>
+      have same := Option.some.inj (atCell.symm.trans cell) <;> subst node
+    all_goals simp_all only [nodeChildren, List.mem_cons,
+      List.not_mem_nil, or_false, Model.Term.mentions, List.mem_append]
+    all_goals repeat' first | (rcases child with rfl | child) | (cases child)
+    all_goals
+      obtain ⟨nm, named, read⟩ := ih (by assumption)
+      exact ⟨nm, by tauto, read⟩
+
+private theorem section_term_ref {own : Nat → Model.Name} {deps : Nat → Nat → Model.Name}
+    {tm : Model.STerm} {nm : Model.Name} (member : nm ∈ (tm.inst own deps).mentions) :
+    ∃ ref ∈ tm.refs, ref.inst own deps = nm := by
+  induction tm <;> simp_all only [Model.STerm.inst, Model.STerm.refs, Model.Term.mentions,
+    List.mem_cons, List.not_mem_nil, or_false, List.mem_append]
+  all_goals aesop
+
+private theorem replay_decl_const {s : parse.Input} {d : env.Decl} {row : Model.SRow}
+    {own : Nat → Model.Name} {deps : Nat → Nat → Model.Name} {i : Nat} {root key : U32}
+    (denotes : DenotesRow s d (row.inst own deps i))
+    (member : root ∈ declRoots d)
+    (reach : ConstReach (termCell s.t.scope) root key) :
+    ∃ ref ∈ row.refs, DenotesName s key (ref.inst own deps) := by
+  have item {tm : Model.STerm} (inRow : ∀ ref ∈ tm.refs, ref ∈ row.refs)
+      (named : DenotesTerm s root (tm.inst own deps)) :
+      ∃ ref ∈ row.refs, DenotesName s key (ref.inst own deps) := by
+    obtain ⟨nm, mentions, atKey⟩ := replay_term_const named reach
+    obtain ⟨ref, found, rfl⟩ := section_term_ref mentions
+    exact ⟨ref, inRow ref found, atKey⟩
+  rw [declRoots, List.mem_cons] at member
+  rcases member with rfl | member
+  · exact item (fun _ found => List.mem_append_left _ (List.mem_append_left _ found)) denotes.type
+  have kind := denotes.kind
+  change DenotesKind s d.kind (row.kind.inst own deps) at kind
+  cases h : d.kind <;> simp only [h, List.not_mem_nil] at member kind
+  all_goals cases sk : row.kind <;> simp only [sk, Model.SKind.inst, DenotesKind] at kind
+  · cases List.mem_singleton.mp member
+    exact item (fun ref found => by simp [Model.SRow.refs, sk, Model.SKind.refs, found]) kind.1
+  · obtain ⟨rule, inRules, rfl⟩ := List.mem_map.mp member
+    obtain ⟨rl, rlMem, read⟩ := Model.forall₂_mem_left kind.2.2.2.2.1 inRules
+    obtain ⟨source, sourceMem, rfl⟩ := List.mem_map.mp rlMem
+    apply item (tm := source.rhs) ?_ read.2.2
+    intro ref found
+    apply List.mem_append_left _ (List.mem_append_right _ ?_)
+    rw [sk, Model.SKind.refs]
+    exact List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨source, sourceMem, List.mem_cons_of_mem _ found⟩)
+
+private theorem replay_decl_constants
+    {opened replayed : parse.Input} {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {M : Model.ModuleArg} {σ : Model.ASection} {ν : Nat → Model.Name}
+    {installed : List Model.MEntry} {keys : List U32} {after : U32 → Option env.Decl}
+    (inv : OpenImportInv k₀ k M) (rep : RepM opened k g ctr)
+    (growth : ArenasExtend opened replayed) (packed : RepPacked replayed after)
+    (view : RepViewsCloseInput replayed { k with entries := k.entries ++ installed } M after)
+    (realized : Model.Realized k M σ ν installed)
+    (coverage : List.Forall₂ (fun h (row : Model.Row) => DenotesName replayed h row.name ∧
+      ∃ d, after h = some d ∧ DenotesRow replayed d row)
+      keys (installed.flatMap (·.wireRows)))
+    (kept : ∀ h d, g.rows h = some d → after h = some d)
+    (origins : ∀ h d, after h = some d → g.rows h = some d ∨ h ∈ keys) :
+    ∀ h d, lookupDeclInMap replayed.env.decls h = .ok (some d) → ∀ root ∈ declRoots d, ∀ key,
+      ConstReach (termCell replayed.t.scope) root key →
+      ∃ d', lookupDeclInMap replayed.env.decls key = .ok (some d') := by
+  let extended : Model.KM := { k with entries := k.entries ++ installed }
+  have beforeRegistry : k.artifacts = k₀.flushed.artifacts := by rw [inv.2.2.2.2.2.2.2]
+  have beforeEntries : k.toK.entries = k₀.flushed.toK.entries := by
+    simp only [inv.2.2.2.2.2.2.2, Model.KM.toK]
+  have allRows : Model.allRows extended.toK.entries =
+      Model.allRows k.toK.entries ++ installed.flatMap (·.rows) := by
+    simp only [extended, Model.allRows_toK, List.flatMap_append]
+  have resolvesRef (ref : Model.DRef) (member : ref ∈ σ.refs) :
+      ∃ row ∈ Model.allRows extended.toK.entries, row.name = ref.inst ν (Model.depRowOf k σ) := by
+    cases ref with
+    | self i =>
+      have within := realized.1.1 i member
+      have atRow := Model.ASection.inst_getElem? σ ν (Model.depRowOf k σ) i within
+      rw [← realized.2.2.2.2.2.1] at atRow
+      rw [allRows]
+      exact ⟨_, List.mem_append_right _ ((Model.flatMap_wireRows_perm installed).mem_iff.mp
+        (List.mem_of_getElem? atRow)), rfl⟩
+    | dep slot i =>
+      obtain ⟨nm, hash, idx, art, source, resolved, within⟩ := realized.1.2 slot i member
+      obtain ⟨stamp, registry, _⟩ := Model.KM.artifactByName_some resolved
+      rw [beforeRegistry] at registry
+      have present := Model.KM.artifact_rows_mem (Model.KM.inv_flushed inv.1 inv.2.2.2.2.2.2.1)
+        registry (art.rows[i]'within) (List.getElem_mem within)
+      rw [← beforeEntries] at present
+      obtain ⟨row, found, named⟩ := List.mem_map.mp present
+      refine ⟨row, allRows.symm ▸ List.mem_append_left _ found, ?_⟩
+      simpa only [Model.DRef.inst, Model.depRowOf, source, resolved, List.getElem?_eq_getElem within,
+        Option.getD_some] using named
+  intro h d lookup root inRoots key reach
+  have row := Result.ok_injective ((packed.envRows.map h).symm.trans lookup)
+  rcases origins h d row with old | new
+  · have oldLookup := (rep.packed.envRows.map h).trans (congrArg Result.ok old)
+    have closed := rep.caches.declsClosed.grow rep.live growth.2.2.1
+    obtain ⟨d', found⟩ := closed.consts h d oldLookup root inRoots key reach
+    have oldRow := Result.ok_injective ((rep.packed.envRows.map key).symm.trans found)
+    exact ⟨d', (packed.envRows.map key).trans (congrArg Result.ok (kept key d' oldRow))⟩
+  · obtain ⟨i, atKey⟩ := List.mem_iff_getElem?.mp new
+    obtain ⟨left, equal⟩ := List.getElem?_eq_some_iff.mp atKey
+    obtain ⟨length, pair⟩ := List.forall₂_iff_get.mp coverage
+    have right : i < (installed.flatMap (·.wireRows)).length := length ▸ left
+    have within : i < σ.rowCount := by
+      rwa [realized.2.2.2.2.2.1, Model.ASection.inst_length] at right
+    obtain ⟨_, raw, found, denotes⟩ := pair i left right
+    have installedAt : after keys[i] = some d := by rwa [equal]
+    have same : raw = d := Option.some.inj (found.symm.trans installedAt)
+    subst raw
+    have source := Model.ASection.inst_getElem? σ ν (Model.depRowOf k σ) i within
+    rw [← realized.2.2.2.2.2.1, List.getElem?_eq_getElem right] at source
+    change DenotesRow replayed d ((installed.flatMap Model.MEntry.wireRows)[i]'right) at denotes
+    rw [Option.some.inj source] at denotes
+    obtain ⟨ref, inRow, named⟩ := replay_decl_const denotes inRoots reach
+    have flat : σ.flatRows[i]'within ∈ σ.flatRows := List.getElem_mem within
+    obtain ⟨model, present, keyName⟩ := resolvesRef ref (List.mem_flatMap.mpr ⟨_, flat, inRow⟩)
+    obtain ⟨actual, d', atActual, relation⟩ := view.effectiveForward (Model.maskRow k.masked model)
+      (show Model.maskRow k.masked model ∈ extended.effectiveRows from List.mem_map_of_mem present)
+    have preserves : (Model.maskRow k.masked model).name = ref.inst ν (Model.depRowOf k σ) := by
+      unfold Model.maskRow
+      split <;> exact keyName
+    have sameName : DenotesName replayed actual (ref.inst ν (Model.depRowOf k σ)) :=
+      preserves ▸ (packed.envRows.names actual d' atActual ▸ relation.name)
+    have keyEq := DenotesName.inj packed.keys.keys sameName named
+    exact ⟨d', (packed.envRows.map key).trans (congrArg Result.ok (keyEq ▸ atActual))⟩
+
 private theorem import_replay_close_backing
     {opened replayed : parse.Input} {arg : parse.artifact.Module}
     {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
@@ -2329,6 +2462,11 @@ private theorem import_replay_close_backing
     (growth : ArenasExtend opened replayed) (packed : RepPacked replayed after)
     (live : EnvOK replayed.t replayed.env synthetic.Context.LIVE after)
     (partialShape : PartialShape replayed.env)
+    (consts : ∀ h d, lookupDeclInMap replayed.env.decls h = .ok (some d) → ∀ root ∈ declRoots d, ∀ key,
+      ConstReach (termCell replayed.t.scope) root key →
+      ∃ d', lookupDeclInMap replayed.env.decls key = .ok (some d'))
+    (blockMeta : ∀ h d, lookupDeclInMap replayed.env.decls h = .ok (some d) → ∀ n ∈ declMeta d,
+      ∃ d', lookupDeclInMap replayed.env.decls n = .ok (some d'))
     (view : RepViewsCloseInput replayed { k with entries := k.entries ++ installed } M after)
     (kept : ∀ h d, g.rows h = some d → after h = some d)
     (origins : ∀ h d, after h = some d → g.rows h = some d ∨ h ∈ rows.declarations.val)
@@ -2434,7 +2572,7 @@ private theorem import_replay_close_backing
         exact closed.mono_declared fun _ h => h
     literals := ⟨literalCache, literalMemo⟩
     stringPackageSafe := ⟨?stringPackageSafe, stringMemo⟩
-    declsClosed := ?declsClosed
+    declsClosed := ⟨partialShape, consts, blockMeta, ?declsNat, ?declsStr⟩
     fingerprints := by
       have fingerprints : replayed.fingerprints = opened.fingerprints := congrArg (·.2.2.1) data
       rw [fingerprints]
@@ -2634,16 +2772,18 @@ theorem import_realizes
   have root : run.replayed.root = run.opened.root :=
     (rollbackMarks.constant innerMark (show innerMark ∈ ({ openedGhost with rows := replayRows } : RepGhost).marks
       from headMark)).2.1.symm.trans (openedRep.marks.constant innerMark headMark).2.1
-  obtain ⟨partialShape, live⟩ :=
-    import_replay_env_invariants call openedRep growReplay packed coverage origins safe
+  obtain ⟨partialShape, live, blockMeta⟩ :=
+    import_replay_env_invariants call openedInv openedRep growReplay packed kept coverage origins safe
   obtain ⟨fixedRoutes, eqCandidates, copySource, candidates⟩ :=
     import_replay_fixed_routes_and_eq call openedRep openedInv growReplay root origins fixedDisplays
   have quotientNames r (member : r ∈ installed.flatMap Model.MEntry.wireRows) :=
     canonical r (sameWireRows ▸ member)
   obtain ⟨views, oldIdentity, oldDeclared, oldSpellings⟩ := import_replay_close_views call openedInv openedRep
     growReplay packed installedOpen coverage copySource candidates quotientNames root kept origins installedNoCopy
+  have consts := replay_decl_constants openedInv openedRep growReplay packed views
+    installedOpen coverage kept origins
   have caches := import_replay_close_backing call openedInv openedRep growReplay packed live
-    partialShape views kept origins rollbackCaches cacheData oldIdentity oldDeclared oldSpellings contextProgress keepString literalCache idle noClique
+    partialShape consts blockMeta views kept origins rollbackCaches cacheData oldIdentity oldDeclared oldSpellings contextProgress keepString literalCache idle noClique
   let kClosed : Model.KM := { k.flushed with
     entries := k.flushed.entries ++ installed
     marks := importMark k .modOuter :: k.marks }

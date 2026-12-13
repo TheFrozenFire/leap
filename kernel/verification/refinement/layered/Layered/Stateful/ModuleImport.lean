@@ -6384,15 +6384,15 @@ private theorem blockTermIn {br : parse.artifact.decls.BlockReader} {s : parse.I
   have cast : (UScalar.cast .Usize key).val = key.val := by scalar_tac
   rwa [cast] at inBounds
 
-private theorem resolvedColumnBound {arows : parse.artifact.arena.Rows}
+private theorem resolvedColumn {arows : parse.artifact.arena.Rows}
     {imports : Slice parse.artifact.InstalledRows} {table : parse.artifact.arena.Table}
-    {ref : ModuleWire.WireRow} {key : U32} {limit : Nat}
-    (localBound : ∀ column, arows.table table = .ok column → ∀ h ∈ column.val, h.val < limit)
+    {ref : ModuleWire.WireRow} {key : U32} {P : U32 → Prop}
+    (localBound : ∀ column, arows.table table = .ok column → ∀ h ∈ column.val, P h)
     (importBound : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
       imports.val[slot]? = some ir →
-      ir.get table i = .ok (some h) → h.val < limit)
+      ir.get table i = .ok (some h) → P h)
     (read : WireRefResolves arows imports table ref key) :
-    key.val < limit := by
+    P key := by
   obtain ⟨raw, _, read⟩ := read
   rcases resolve_fields read with ⟨_, column, selected, h⟩ | ⟨_, ir, selected, h⟩
   · exact localBound column selected key (List.mem_of_getElem? h)
@@ -6405,21 +6405,21 @@ private theorem resolvedNamesIn {arows : parse.artifact.arena.Rows}
       imports.val[slot]? = some ir →
       storage.packed.MappedArtifactRows.name ir i = .ok (some h) → h.val < limit)
     (read : WireRefResolves arows imports .Names ref key) : key.val < limit := by
-  refine resolvedColumnBound (table := .Names) ?_ ?_ read
+  refine resolvedColumn (P := fun h => h.val < limit) (table := .Names) ?_ ?_ read
   · intro column selected h mem
     cases Result.ok_injective selected
     exact localBound h (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using mem)
   · intro slot ir i h found lookup
     exact importBound slot ir i h found (by simpa only [parse.artifact.InstalledRows.get] using lookup)
 
-private theorem resolvedDeclsIn {arows : parse.artifact.arena.Rows}
-    {imports : Slice parse.artifact.InstalledRows} {ref : ModuleWire.WireRow} {key : U32} {limit : Nat}
-    (localBound : ∀ h ∈ arows.declarations.val, h.val < limit)
+private theorem resolvedDeclOperand {arows : parse.artifact.arena.Rows}
+    {imports : Slice parse.artifact.InstalledRows} {ref : ModuleWire.WireRow} {key : U32} {P : U32 → Prop}
+    (localBound : ∀ h ∈ arows.declarations.val, P h)
     (importBound : ∀ (slot : Nat) (ir : parse.artifact.InstalledRows) (i : Usize) (h : U32),
       imports.val[slot]? = some ir →
-      storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) → h.val < limit)
-    (read : WireRefResolves arows imports .Declarations ref key) : key.val < limit := by
-  refine resolvedColumnBound (table := .Declarations) ?_ ?_ read
+      storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) → P h)
+    (read : WireRefResolves arows imports .Declarations ref key) : P key := by
+  refine resolvedColumn (table := .Declarations) ?_ ?_ read
   · intro column selected h mem
     cases Result.ok_injective selected
     exact localBound h (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using mem)
@@ -6433,7 +6433,7 @@ private theorem resolvedLevelsIn {arows : parse.artifact.arena.Rows}
       imports.val[slot]? = some ir →
       storage.packed.MappedArtifactRows.level ir i = .ok (some (h, poly)) → h.val < limit)
     (read : WireRefResolves arows imports .Levels ref key) : key.val < limit := by
-  refine resolvedColumnBound (table := .Levels) ?_ ?_ read
+  refine resolvedColumn (P := fun h => h.val < limit) (table := .Levels) ?_ ?_ read
   · intro column selected h mem
     cases Result.ok_injective selected
     exact localBound h (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using mem)
@@ -6491,7 +6491,7 @@ private theorem readPackedDecl {br : parse.artifact.decls.BlockReader}
   obtain ⟨payload, _, _, _, paramReads, _, kindRead, _⟩ := declaration_payload_decoded call
   obtain ⟨⟨tyRef, tyAllowed, tyRead⟩, termReads⟩ := declaration_payload_term_reads call
   have refs {w h} (read : WireRefResolves br.rows br.imported .Declarations w h) :
-      h.val < arenaLen s.env.names := resolvedDeclsIn decls depD read
+      h.val < arenaLen s.env.names := resolvedDeclOperand decls depD read
   have univs {w h} (read : WireRefResolves br.rows br.imported .Levels w h) :
       h.val < arenaLen s.t.u.levels := resolvedLevelsIn levels depL read
   refine ⟨⟨decls _ (List.mem_of_getElem? (vector_index_at nameAt)),
@@ -14035,7 +14035,8 @@ private theorem replayImportedMatches {s : parse.Input} {k : Model.KM}
     (columns : imported.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows))
     {slot : Nat} {layout : parse.artifact.InstalledRows}
     (selected : imported.val[slot]? = some layout) :
-    ∃ raw art, (alloc.sync.Arc.deref raw).rows = layout ∧ InstalledArtifactMatches s raw art := by
+    ∃ idx raw art, (alloc.sync.Arc.deref raw).rows = layout ∧
+      k.artifactOf idx = some art ∧ InstalledArtifactMatches s raw art := by
   obtain ⟨observed, _, refsAt, _, properties⟩ := read_references_fields read
   rw [columns, refsAt, List.map_map, List.getElem?_map] at selected
   cases h : observed[slot]? with
@@ -14050,7 +14051,7 @@ private theorem replayImportedMatches {s : parse.Input} {k : Model.KM}
     have modelPresent : (k.artifactOf (UInt32.ofNat entry.2.1.val)).isSome :=
       present.mp (by simp [same])
     obtain ⟨art, artAt⟩ := Option.isSome_iff_exists.mp modelPresent
-    exact ⟨entry.2.2, art, equal, coupled _ _ same artAt⟩
+    exact ⟨_, entry.2.2, art, equal, artAt, coupled _ _ same artAt⟩
 
 private theorem replayImportedBounds {s : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} {rd tail : parse.artifact.wire.Reader}
@@ -14064,8 +14065,9 @@ private theorem replayImportedBounds {s : parse.Input} {k : Model.KM}
   have coupled : ∀ (slot : Nat) (layout : parse.artifact.InstalledRows), imported.deref.val[slot]? = some layout →
       ∃ raw art, (alloc.sync.Arc.deref raw).rows = layout ∧ InstalledArtifactMatches s raw art := by
     intro slot layout atSlot
-    exact replayImportedMatches views read columns
+    obtain ⟨_, raw, art, rowsEq, _, linked⟩ := replayImportedMatches views read columns
       (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using atSlot)
+    exact ⟨raw, art, rowsEq, linked⟩
   refine ⟨?_, ?_, ?_⟩
   · intro slot layout index key atSlot observed
     obtain ⟨raw, art, rfl, _, _, _, _, _, ⟨_, _, _, _, _, bound, _⟩, _⟩ := coupled slot layout atSlot
@@ -14077,6 +14079,63 @@ private theorem replayImportedBounds {s : parse.Input} {k : Model.KM}
   · intro slot layout index key flag atSlot observed
     obtain ⟨raw, art, rfl, _, _, _, _, _, ⟨_, _, _, _, _, _, bound⟩, _⟩ := coupled slot layout atSlot
     exact bound index key flag observed
+
+private theorem replay_imported_decl
+    {s : parse.Input} {k₀ k : Model.KM} {g : RepGhost} {ctr : Nat} {M : Model.ModuleArg}
+    {rd tail : parse.artifact.wire.Reader} {arg : parse.artifact.Module}
+    {refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
+    {imported : alloc.vec.Vec parse.artifact.InstalledRows}
+    (inv : OpenImportInv k₀ k M) (rep : RepM s k g ctr)
+    (read : parse.artifact.manifest.read_references rd s arg = .ok (.Ok refs, tail))
+    (columns : imported.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows))
+    {slot : Nat} {layout : parse.artifact.InstalledRows} {i : Usize} {key : U32}
+    (selected : imported.deref.val[slot]? = some layout)
+    (atKey : storage.packed.MappedArtifactRows.declaration layout i = .ok (some key)) :
+    ∃ d, g.rows key = some d := by
+  obtain ⟨idx, raw, art, rfl, registered, linked⟩ := replayImportedMatches rep.views read columns
+    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected)
+  obtain ⟨_, _, _, _, _, ⟨_, _, _, _, readDecl, _, _⟩, _⟩ := linked
+  obtain ⟨nm, nameAt, denotes, _⟩ := readDecl i key atKey
+  obtain ⟨stamp, inRegistry⟩ := Model.KM.artifactOf_some registered
+  have beforeRegistry : k.artifacts = k₀.flushed.artifacts := by rw [inv.2.2.2.2.2.2.2]
+  have beforeEntries : k.toK.entries = k₀.flushed.toK.entries := by
+    simp only [inv.2.2.2.2.2.2.2, Model.KM.toK]
+  rw [beforeRegistry] at inRegistry
+  have member := Model.KM.artifact_rows_mem (Model.KM.inv_flushed inv.1 inv.2.2.2.2.2.2.1)
+    inRegistry nm (List.mem_of_getElem? nameAt)
+  rw [← beforeEntries] at member
+  obtain ⟨row, present, named⟩ := List.mem_map.mp member
+  obtain ⟨h, d, found, denotesRow⟩ :=
+    rep.views.effectiveForward (Model.maskRow k.masked row) (List.mem_map_of_mem present)
+  have nameEq : (Model.maskRow k.masked row).name = nm := by
+    unfold Model.maskRow
+    split <;> exact named
+  have hDenotes : DenotesName s h nm := nameEq ▸ (rep.packed.envRows.names h d found ▸ denotesRow.name)
+  exact ⟨d, DenotesName.inj rep.packed.keys.keys hDenotes denotes ▸ found⟩
+
+private theorem replay_payload_meta
+    {arows : parse.artifact.arena.Rows} {imports : Slice parse.artifact.InstalledRows}
+    {d : env.Decl} {record : ModuleWire.PayloadRec} {P : U32 → Prop}
+    (fields : PayloadFieldsRead arows imports record d)
+    (resolve : ∀ {w h}, WireRefResolves arows imports .Declarations w h → P h) :
+    ∀ h ∈ declMeta d, P h := by
+  have kindRead := fields.2.2.2.2.1
+  cases kind : d.kind <;> simp only [declMeta, kind, List.not_mem_nil, false_implies] at kindRead ⊢
+  all_goals try exact fun _ => True.intro
+  all_goals cases wire : record.kind <;> simp only [wire, PayloadKindRead] at kindRead
+  · intro h mem
+    rcases List.mem_append.mp mem with left | right
+    · exact payloadForall₂_right kindRead.2.2.2.2.2.1 (fun _ _ read => resolve read) h left
+    · exact payloadForall₂_right kindRead.2.2.2.2.2.2.1 (fun _ _ read => resolve read) h right
+  · intro h mem
+    cases List.mem_singleton.mp mem
+    exact resolve kindRead.1
+  · intro h mem
+    rcases List.mem_cons.mp mem with rfl | ruleMem
+    · exact resolve kindRead.2.2.2.2.2.1
+    · obtain ⟨rule, member, rfl⟩ := List.mem_map.mp ruleMem
+      exact payloadForall₂_right kindRead.2.2.2.2.2.2
+        (fun _ r read => show P r.ctor from resolve read.1) rule member
 
 private theorem reserved_display_name {text : Str} (member : text ∈ reservedTexts) :
     ∃ nm : Model.Name, nm ∈ fixedSpellings ∧ Model.isReservedName nm = true ∧ bv text = joinBytes nm := by
@@ -14129,15 +14188,20 @@ theorem import_replay_env_invariants
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {after : U32 → Option env.Decl}
     {installed : List Model.MEntry}
     (call : ReplayBinds opened replayed reader arg tag rows addresses)
+    {k₀ : Model.KM} {M : Model.ModuleArg}
+    (inv : OpenImportInv k₀ k M)
     (rep : RepM opened k g ctr) (growth : ArenasExtend opened replayed)
     (packed : RepPacked replayed after)
+    (kept : ∀ h d, g.rows h = some d → after h = some d)
     (coverage : List.Forall₂ (fun h (row : Model.Row) => DenotesName replayed h row.name ∧
       ∃ d, after h = some d ∧ DenotesRow replayed d row)
       rows.declarations.val (installed.flatMap (·.wireRows)))
     (origins : ∀ h d, after h = some d → g.rows h = some d ∨ h ∈ rows.declarations.val)
     (safe : ∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
       r.unsafeFlag = false ∧ r.partialFlag = false) :
-    PartialShape replayed.env ∧ EnvOK replayed.t replayed.env synthetic.Context.LIVE after := by
+    PartialShape replayed.env ∧ EnvOK replayed.t replayed.env synthetic.Context.LIVE after ∧
+      (∀ h d, lookupDeclInMap replayed.env.decls h = .ok (some d) → ∀ n ∈ declMeta d,
+        ∃ d', lookupDeclInMap replayed.env.decls n = .ok (some d')) := by
   obtain ⟨_, _, imported⟩ := replayImportedBounds rep.views call.readRefs call.importedRows
   obtain ⟨store, levels, inst, _, decodedGrowth, _⟩ := call.syntax_store rep.packed.terms.phys.store
     rep.packed.terms.phys.levels rep.packed.terms.phys.inst imported
@@ -14179,7 +14243,7 @@ theorem import_replay_env_invariants
     declsFlat := fun fm read => (packed.declsFlat.flatOK fm read).1
     nameMapFlat := fun fm read => (packed.nameMapFlat.flatOK fm read).1
     quotKind := fun h d q read kind => ?_
-  }⟩
+  }, ?_⟩
   · rcases fromInput h d read with old | new
     · exact closed_at_growing_nodes (rep.live.valueClosed h d val hints old kind) growth.2.2.1.cells
     · exact (decodedRows d new).value val hints kind
@@ -14201,6 +14265,29 @@ theorem import_replay_env_invariants
     unfold quotKindOfStr? at valid
     split at valid <;> try contradiction
     all_goals exact ⟨_, strOfString_toStr (lit_fits _ (by decide))⟩
+
+  · intro h d lookup n member
+    have read := Result.ok_injective ((packed.envRows.map h).symm.trans lookup)
+    have preserve {key : U32} (found : ∃ raw, g.rows key = some raw) :
+        ∃ raw, lookupDeclInMap replayed.env.decls key = .ok (some raw) := by
+      obtain ⟨raw, row⟩ := found
+      exact ⟨raw, (packed.envRows.map key).trans (congrArg Result.ok (kept key raw row))⟩
+    rcases fromInput h d read with old | new
+    · have oldLookup := (rep.packed.envRows.map h).trans (congrArg Result.ok old)
+      obtain ⟨raw, found⟩ := rep.caches.declsClosed.blockMeta h d oldLookup n member
+      exact preserve ⟨raw, Result.ok_injective ((rep.packed.envRows.map n).symm.trans found)⟩
+    · obtain ⟨_, _, _, decoded⟩ := trace.decoded
+      let Present (key : U32) := ∃ raw, lookupDeclInMap replayed.env.decls key = .ok (some raw)
+      have resolved {wire key} (ref : WireRefResolves rows call.imported.deref .Declarations wire key) :
+          Present key := by
+        refine resolvedDeclOperand (P := Present) ?_ ?_ ref
+        · intro key localMember
+          obtain ⟨_, _, _, raw, found, _⟩ := Model.forall₂_mem_left coverage localMember
+          exact ⟨raw, (packed.envRows.map key).trans (congrArg Result.ok found)⟩
+        · intro slot layout i key selected atKey
+          exact preserve (replay_imported_decl inv rep call.readRefs call.importedRows selected atKey)
+      exact payloadForall₂_right (P := fun row => ∀ key ∈ declMeta row, Present key) decoded
+        (fun _ _ fields => replay_payload_meta fields resolved) d new n member
 
 private theorem replay_physical_frame {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {reader : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module}
