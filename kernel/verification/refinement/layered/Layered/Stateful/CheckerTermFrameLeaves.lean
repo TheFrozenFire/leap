@@ -14,9 +14,9 @@ and transitivity. Each lemma below turns a *generated* worker run of one store w
 equation (through the corresponding `_src` transfer) and hands that equation to the frame; the
 heartbeat, `charge_probe` and `ty_value (.Value _)` leaves need no store write at all.
 
-The two substitution leaves inherit the `HintBasesUnpacked` premise of their transfers and are named
-`..._unpackedHints` to keep that restriction visible: they do not cover an arbitrary
-`EvalTransferWF` input.
+The `node`, `instantiate_levels` and `subst_many` leaves inherit the `HintBasesUnpacked` premise of
+their transfers and are named `..._unpackedHints` to keep that restriction visible: they do not cover
+an arbitrary `EvalTransferWF` input.
 -/
 
 namespace Layered.Stateful
