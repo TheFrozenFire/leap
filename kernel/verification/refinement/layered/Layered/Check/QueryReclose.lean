@@ -576,7 +576,7 @@ theorem nodes_eq_of_agrees {W : Nbe.World} {g : GenContextC} {K : U32 → Prop} 
 open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Sound Layered.Nbe.Physical
   Leap.Refinement.Levels in
 /-- Soundness of the final defeq pass over the checker's input world. -/
-theorem defeq_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem defeq_pass_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck ck' : check.Checker} {a b : U32} {n : Usize}
     (pass : QueryPass ev params (.DefEq a b) n t s ck (.Ok (.DefEq true)) ck' none) :
@@ -617,7 +617,7 @@ theorem defeq_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
     query_checker_ok (rows := rows) hq hok hlw hinst hE hK hNat hst
   obtain ⟨ta, hta⟩ := ho.decodes (by rw [ht]; exact hav)
   obtain ⟨tb, htb⟩ := ho.decodes (by rw [ht]; exact hbv)
-  obtain ⟨hpost, -⟩ := openRun_post hF hrun hinv ho (.cons hta (.cons htb .nil)) .nil .nil (fun h => absurd rfl h)
+  obtain ⟨hpost, -⟩ := openRun_post hrun hinv ho (.cons hta (.cons htb .nil)) .nil .nil (fun h => absurd rfl h)
   obtain ⟨G'', va, vb, hep, -, hEvA, hEvB, hConv⟩ := checker_defeq_true _ hpost.inv hdef
   refine ⟨hpost.env.trans henv, hpost.context.trans hctx, hpost.known.trans hkn, ht ▸ hpost.xN, ht ▸ hpost.xL,
     hep.sameT, hpost.outer.store, hpost.outer.levels, hpost.outer.inst, { Δ with locals := G''.locals Δ.context }, ?_⟩
@@ -635,21 +635,21 @@ theorem defeq_pass_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : 
   obtain ⟨rfl, rfl⟩ : rA = ra ∧ rB = rb := by simpa using hbs
   -- first operand: opened binders
   obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hloc1, hxs, hob⟩ :=
-    openSteps_first hF hsA hinv ho hta .nil (fun h => absurd rfl h) rfl
+    openSteps_first hsA hinv ho hta .nil (fun h => absurd rfl h) rfl
   rw [hloc, List.nil_append] at hloc1
   rw [hnil, List.nil_append] at hls1
-  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hF hsA hinv ho hta .nil (fun h => absurd rfl h)
+  obtain ⟨hp1, -, hl1, tbA, fs1, hbA, hfs1⟩ := openSteps_post hsA hinv ho hta .nil (fun h => absurd rfl h)
   have hfsE : fs1 = ids.map .free := freeArgs_eq hxs (by rw [hls1] at hfs1; exact hfs1)
   have hdv1 : (alloc.vec.Vec.deref ls1).val = ls1.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-  obtain ⟨hqA, hrawA⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
+  obtain ⟨hqA, hrawA⟩ := subst_many_post (values := alloc.vec.Vec.deref ls1) hp1.inv hp1.outer
     (by rw [hdv1]; exact hl1) hbA (by rw [hdv1]; exact hfs1) hsubA
   -- second operand: no new binders, same locals
   have hq1 : q' ≠ 0#usize := fun h0 => by rw [h0] at hq'; simp at hq'
   obtain ⟨rfl, rfl, bsB, hpeelB⟩ := openSteps_later hsB hq1 hqA.outer.store.terms.store
   obtain ⟨hp2, -, hl2, tbB, fs2, hbB, hfs2⟩ :=
-    openSteps_post hF hsB hqA.inv hqA.outer (htb.mono (hp1.xN.trans hqA.xN).cells)
+    openSteps_post hsB hqA.inv hqA.outer (htb.mono (hp1.xN.trans hqA.xN).cells)
       (hfs1.imp fun _ _ h => h.mono hqA.xN.cells) hl1
-  obtain ⟨hqB, hrawB⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hp2.inv hp2.outer
+  obtain ⟨hqB, hrawB⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hp2.inv hp2.outer
     (by rw [hdv1]; exact hl2) hbB (by rw [hdv1]; exact hfs2) hsubB
   -- the final store and the logical world's nodes
   have hxA := hqA.xN.trans (hp2.xN.trans hqB.xN)
@@ -712,7 +712,7 @@ local frame. The opened checker keeps the pass's environment, context and known 
 terms, which the returned input keeps with their invariants. The store invariant's native field
 is the receipt for the store's verdict map; `VerdictsOK` of that map at the pass's terms gives it
 (`VerdictsOK.nativeOK_static`). -/
-theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+theorem is_def_eq_under_sound {g : GenContextC} {rows : U32 → Option env.Decl}
     {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
     (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
     ∃ (ready : parse.Input) (store s : nbe.Store) (t : term.Terms) (ck ck1 ck' : check.Checker)
@@ -749,7 +749,7 @@ theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {ro
             L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T) := by
   obtain ⟨ready, store, t, s, ck, ck', start, passes, pass, hout⟩ :=
     query_last_pass (is_def_eq_under_query h)
-  obtain ⟨ck1, ls, bs, ra, rb, hrun, hbs, hdef, sound⟩ := defeq_pass_sound hF pass (g := g) (rows := rows) (kn := kn)
+  obtain ⟨ck1, ls, bs, ra, rb, hrun, hbs, hdef, sound⟩ := defeq_pass_sound pass (g := g) (rows := rows) (kn := kn)
   refine ⟨ready, store, s, t, ck, ck1, ck', ls, bs, ra, rb, start, passes, pass.1, hrun, hbs, hdef, pass.2.2, hout, ?_⟩
   intro G hok hlw hinst hE hK hNat hst ha hb
   obtain ⟨env, ctx, known, nodes, levels, terms, storeOK, levelWF, inst, semantics⟩ :=
