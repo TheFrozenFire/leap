@@ -2135,6 +2135,7 @@ theorem queryAuthorized_stepP
     {o : Option InputId} {q rest : Cursor pureSignature}
     (phys : TermsPhysOK t) (flat : LevelMapBaseOK t)
     (envOK : EnvOK t ev synthetic.Context.LIVE rows)
+    (keysBase : FlatBaseOK env.NameKey.Insts.Leap_kernelStoragePageRecord ev.name_keys.base)
     (knownNew : nbe.Known.new ev synthetic.Context.LIVE = .ok kn)
     (knownRes : KnownResolutions ev synthetic.Context.LIVE kn)
     (closed : DeclsClosed t ev) (holder : HolderOK t ev s.verdict_known s.native)
@@ -2155,7 +2156,7 @@ theorem queryAuthorized_stepP
       termCell terms.scope = termCell t.scope := by
   have prior : VerdictsOK t ev synthetic.Context.LIVE s.native := (key ▸ holder) synthetic.Context.LIVE knownRes.headsAt
   obtain ⟨post, _⟩ :=
-    authorized_verdictsP phys.store phys.levels phys.inst envOK knownNew knownRes closed prior legal run
+    authorized_verdictsP phys.store phys.levels phys.inst envOK keysBase knownNew knownRes closed prior legal run
   obtain ⟨backing, mapKeep⟩ := native_authorized_backingP legal run
   have termsPhys : TermsPhysOK terms := ⟨post.store, post.levels, post.inst⟩
   have levelVals : arenaVals terms.u.levels = arenaVals t.u.levels :=

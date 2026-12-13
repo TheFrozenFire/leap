@@ -158,7 +158,7 @@ theorem package_store_backingP {s₀ s₁ s : parse.Input} {k : Model.K} {g : Re
   obtain ⟨ctx, empty, seeded, staged, _, _, _, _, _, _, capture, ⟨_, seedRun⟩,
     selectRun, selectLegal, recordLegal, recorded, storeEq, shape⟩ := take_package_store_fieldsP legal run
   obtain ⟨sameEnv, sameCtx, _, _, post, _⟩ :=
-    take_package_store_frameP hs hl hi envOK cached closed package base legal run
+    take_package_store_frameP hs hl hi envOK hrep.2.2.1.core.keys.tables.2.1.base cached closed package base legal run
   have captureEq : ctx = s₁.context := by
     unfold parse.views.Input.context at capture
     exact (Result.ok_injective capture).symm
@@ -292,7 +292,7 @@ theorem package_store_packed_backingP {s₁ s : parse.Input}
   obtain ⟨ctx, empty, seeded, staged, _, _, _, _, _, _, capture, ⟨_, seedRun⟩,
     selectRun, selectLegal, recordLegal, recorded, storeEq, shape⟩ := take_package_store_fieldsP legal run
   obtain ⟨sameEnv, sameCtx, _, _, post, _⟩ :=
-    take_package_store_frameP phys.terms.store phys.terms.levels phys.terms.inst envOK cached closed package base legal run
+    take_package_store_frameP phys.terms.store phys.terms.levels phys.terms.inst envOK phys.keys.tables.2.1.base cached closed package base legal run
   have captureEq : ctx = s₁.context := by
     unfold parse.views.Input.context at capture
     exact (Result.ok_injective capture).symm
@@ -360,7 +360,7 @@ theorem package_store_split_runP {s₀ s₁ s : parse.Input} {k : Model.K} {g : 
     PackageStoreSplit s₀ k g ctr rows s₁ s checks := by
   obtain ⟨_, empty, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, shape⟩ := take_package_store_fieldsP legal run
   obtain ⟨-, -, -, known, record, holder⟩ :=
-    take_package_store_frameP hs hl hi envOK cached closed package base legal run
+    take_package_store_frameP hs hl hi envOK hrep.2.2.1.core.keys.tables.2.1.base cached closed package base legal run
   obtain ⟨grow, rewind, store, storeInv, core⟩ :=
     package_store_backingP hs hl hi envOK cached closed package base hext₀ hrep legal run
   exact ⟨⟨empty, shape⟩, known, record, holder,

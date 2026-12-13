@@ -165,10 +165,6 @@ private theorem vread_wk_cast {L : LogicalWorld} {v : native.Verifier} {S_drop :
     eq_of_heq ((by simp [eq_mpr_eq_cast] : HEq _ E_e.wk).trans hE)
   exact hEq ▸ VRead.wk (D := D) h hfresh hp
 
-private theorem cast_var_eq {ζ : Sigs} {k m : Nat} (h : k = m) (i : Fin k) :
-    h ▸ (Expr.var i : Expr ζ 0 k) = Expr.var (i.cast h) := by
-  subst h; rfl
-
 private theorem v_app2sP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
@@ -6458,22 +6454,6 @@ theorem verifier_fix_common_soundP {v w : native.Verifier} {G : Ghost} {Δ : Lay
     hLM.of_vext hxAll, hFM.of_vext hxAll, hXM.of_vext hxAll, hbeqGet,
     hFuelSch, hFixSch, hDecSch, hDiteSch, hDecBoolSch⟩
 
-private theorem avoids_vext' {v₁ v₂ : native.Verifier} (hx : VExt v₁ v₂) {e : U32} {i : Nat}
-    (h : Avoids (natFreeWorld v₁.en.t v₁.en.env v₁.en.known) e i) :
-    Avoids (natFreeWorld v₂.en.t v₂.en.env v₂.en.known) e i := by
-  induction h with
-  | bound hc hj => exact .bound (hx.cells _ _ hc) hj
-  | free hc => exact .free (hx.cells _ _ hc)
-  | sort hc => exact .sort (hx.cells _ _ hc)
-  | const hc => exact .const (hx.cells _ _ hc)
-  | nat hc => exact .nat (hx.cells _ _ hc)
-  | str hc => exact .str (hx.cells _ _ hc)
-  | app hc _ _ ih1 ih2 => exact .app (hx.cells _ _ hc) ih1 ih2
-  | lam hc _ _ ih1 ih2 => exact .lam (hx.cells _ _ hc) ih1 ih2
-  | pi hc _ _ ih1 ih2 => exact .pi (hx.cells _ _ hc) ih1 ih2
-  | letE hc _ _ _ ih1 ih2 ih3 => exact .letE (hx.cells _ _ hc) ih1 ih2 ih3
-  | proj hc _ ih => exact .proj (hx.cells _ _ hc) ih
-
 private theorem not_hasFree_of_clean {W : Layered.Nbe.World} {e : U32}
     (hc : ∀ i, Layered.Check.CTermFrees W.node e i → False) : ¬ HasFree W e := by
   intro hf
@@ -6880,13 +6860,17 @@ private theorem typed_closed_readP {v w : native.Verifier} {G : Ghost} {Δ : Lay
     | letBody hc _ ih => exact .letB hc ih
   have hgClean : Layered.Check.CleanTerm (maskedNatFree v S_drop) S_drop (fun _ => False) gv :=
     ⟨fun c hc => (hgFoot c hc).2, fun i hf => hgNF (hFreesOfNF gv i hf), hgStr⟩
-  have hcertMasked := schemaCert_strengthen hW.subClosed hW.knownClean stW.empty_table certPhys
-    hty.cleanTerm_nil hgClean hgClean
-  have hAgreesK := worldAgreesC_weaken_keys hW.agrees (K₁ := fun c =>
-      CTermNames (maskedNatFree v S_drop).node ty c ∨ CTermNames (maskedNatFree v S_drop).node gv c) fun c hc => by
+  obtain ⟨knW, hExtW, hSubW, hCleanW, hAgW⟩ := hW.world
+  have hcertMasked := schemaCert_mono_known hExtW
+    (schemaCert_strengthen (worldSubClosed_of_knownExtends hExtW hSubW)
+      (knownClean_of_knownExtends hExtW hCleanW) stW.empty_table certPhys
+      hty.cleanTerm_nil hgClean hgClean)
+  have hAgreesK := worldAgreesC_weaken_keys hAgW (K₁ := fun c =>
+      CTermNames (maskedNatFreeAt v S_drop knW).node ty c ∨
+      CTermNames (maskedNatFreeAt v S_drop knW).node gv c) fun c hc => by
     rcases hc with h1 | h2
-    · exact (hty.2.2.2.1 c h1).1
-    · exact (hgFoot c h2).1
+    · exact cfootprint_of_known_eq.mpr (hty.2.2.2.1 c h1).1
+    · exact cfootprint_of_known_eq.mpr (hgFoot c h2).1
   have hpsL : (withTerms L v.en.t).ps = Δ.params := by
     change L.ps = Δ.params; rw [hW.psEmpty, hst.closed.1]
   have hpsEq : L.ps = [] := hW.psEmpty
@@ -6900,11 +6884,12 @@ private theorem typed_closed_readP {v w : native.Verifier} {G : Ghost} {Δ : Lay
     obtain ⟨typeCheck, left, -⟩ := hcertMasked
     let d : env.Decl := ⟨0#u32, alloc.vec.Vec.new U32, ty, .Axiom, false, false, none⟩
     obtain ⟨τ, u, checked⟩ := typeCheck
-    have cert : Layered.Check.DeclCertificate (maskedNatFree v S_drop) G'.locals Δ d (some gv) false :=
+    have cert : Layered.Check.DeclCertificate (maskedNatFreeAt v S_drop knW) G'.locals Δ d (some gv) false :=
       ⟨τ, u, checked, (fun h => by cases h), fun _ h => Option.some.inj h ▸ left⟩
     have frame : ScopeFrame G'.locals Δ {Δ with locals := G'.locals Δ.context} :=
       ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩
-    have atD : WorldAgreesC (maskedNatFree v S_drop) g (Layered.Check.DeclInputNames (maskedNatFree v S_drop) d (some gv))
+    have atD : WorldAgreesC (maskedNatFreeAt v S_drop knW) g
+        (Layered.Check.DeclInputNames (maskedNatFreeAt v S_drop knW) d (some gv))
         (withTerms ⟨ζ, E, hE, pre, B, nodes, srcLevels, [], hnodup, unsafe_, partial_⟩ v.en.t) :=
       hAgreesK.of_sub fun c h => by
         rcases h with hp | ⟨w0, hw0, hv0⟩
@@ -6964,7 +6949,7 @@ theorem verifier_unfolds_to_fix_soundP {v w : native.Verifier} {G : Ghost} {Δ :
     (hX.of_vext hx1) (hF.of_vext hx1) ⟨List.nodup_nil, by simp⟩ (by rw [hn1]; omega) l1 hfty
   have hx12 := hx1.trans hx2
   have hgAv2 : ∀ i, Avoids (natFreeWorld v2.en.t v2.en.env v2.en.known) gv i :=
-    fun i => avoids_vext' hx12 (hgAv i)
+    fun i => avoids_vext hx12 (hgAv i)
   have hgNF2 : ¬ HasFree (natFreeWorld v2.en.t v2.en.env v2.en.known) gv :=
     fun hf => hgNF (hasFree_back_of_vext hx12 ⟨0, hgAv 0⟩ hf)
   have hgFoot2 : ∀ c, CTermNames (fun x => termCell v2.en.t.scope x.val) gv c →
@@ -7213,9 +7198,10 @@ theorem fix_functional_closed_readP {v : native.Verifier} {G : Ghost} {Δ : Laye
   have hdeclMask : (maskedNatFree v S_drop).decl unary = some (Layered.Check.declInfo d) := by
     simpa [maskedNatFree, Layered.Check.maskWorld, hkept] using hdeclPhys
   have hdSafe : (Layered.Check.declInfo d).Safe := hsafe _ hdeclMask
-  have hvalClean := hW.subClosed.decl_def_clean unary _ val hints hdeclMask hdSafe (by simp [Layered.Check.declInfo, hkind])
-  obtain ⟨occ, hres⟩ := hW.agrees.resolvesSafeFoot unary _ hfoot hdeclMask hdSafe
-  obtain ⟨rc, hnd, ty₀, u, _, _, _, _, _, hdef, _, _, _, _⟩ := hW.agrees.declSound unary _ occ hdeclMask hres
+  obtain ⟨_, _, _, _, hAgW⟩ := hW.world
+  have hvalClean := hW.subClosed₀.decl_def_clean unary _ val hints hdeclMask hdSafe (by simp [Layered.Check.declInfo, hkind])
+  obtain ⟨occ, hres⟩ := hAgW.resolvesSafeFoot unary _ (cfootprint_of_known_eq.mpr hfoot) hdeclMask hdSafe
+  obtain ⟨rc, hnd, ty₀, u, _, _, _, _, _, hdef, _, _, _, _⟩ := hAgW.declSound unary _ occ hdeclMask hres
   obtain ⟨v₀, hvDen, _, _, _⟩ := hdef val hints (by simp [Layered.Check.declInfo, hkind]) hdSafe
   have havVal : ∀ i, Avoids (natFreeWorld v.en.t v.en.env v.en.known) val i := fun i =>
     exprDenotes_avoids (L := withTerms L v.en.t) (W := natFreeWorld v.en.t v.en.env v.en.known)
@@ -7253,9 +7239,10 @@ private theorem fix_functional_wrapped_aux {v w : native.Verifier}
     (Layered.Check.CTermHasStr (fun x => termCell w.en.t.scope x.val) wrapped →
       Layered.Check.StringKnownClean (maskedNatFree w S_drop) S_drop) := by
   have hdSafe : (Layered.Check.declInfo d).Safe := hsafe _ hdeclMask
-  have hvalClean := hW.subClosed.decl_def_clean unary _ val hints hdeclMask hdSafe (show (Layered.Check.declInfo d).kind = .Definition val hints from hkind)
-  obtain ⟨occ, hres⟩ := hW.agrees.resolvesSafeFoot unary _ hfoot hdeclMask hdSafe
-  obtain ⟨rc, hnd, ty₀, u, _, _, _, _, _, hdef, _, _, _, _⟩ := hW.agrees.declSound unary _ occ hdeclMask hres
+  obtain ⟨_, _, _, _, hAgW⟩ := hW.world
+  have hvalClean := hW.subClosed₀.decl_def_clean unary _ val hints hdeclMask hdSafe (show (Layered.Check.declInfo d).kind = .Definition val hints from hkind)
+  obtain ⟨occ, hres⟩ := hAgW.resolvesSafeFoot unary _ (cfootprint_of_known_eq.mpr hfoot) hdeclMask hdSafe
+  obtain ⟨rc, hnd, ty₀, u, _, _, _, _, _, hdef, _, _, _, _⟩ := hAgW.declSound unary _ occ hdeclMask hres
   obtain ⟨v₀, hvDen, _, _, _⟩ := hdef val hints (show (Layered.Check.declInfo d).kind = .Definition val hints from hkind) hdSafe
   have havVal : ∀ i, Avoids (natFreeWorld v.en.t v.en.env v.en.known) val i := fun i =>
     exprDenotes_avoids (L := withTerms L v.en.t) (W := natFreeWorld v.en.t v.en.env v.en.known)
@@ -7276,7 +7263,7 @@ private theorem fix_functional_wrapped_aux {v w : native.Verifier}
     | bound hc _ | free hc | sort hc | const hc | nat hc | str hc | lam hc _ _ | pi hc _ _ | letE hc _ _ _ | proj hc _ =>
       change termCell v.en.t.scope _ = _ at hc; rw [happ] at hc; cases hc
   refine ⟨fun i => ?_, ?_, fun c hc => ?_, fun hs => ?_⟩
-  · exact .lam hcellW (avoids_vext' hxW (havDom i)) (avoids_vext' hxW (havFunc i))
+  · exact .lam hcellW (avoids_vext hxW (havDom i)) (avoids_vext hxW (havFunc i))
   · refine not_hasFree_of_clean fun k hcf => ?_
     cases hcf with
     | lamDom hc1 hcd =>
@@ -7405,9 +7392,10 @@ theorem bitwise_function_closed_readP {v : native.Verifier} {G : Ghost} {Δ : La
     simpa [maskedNatFree, Layered.Check.maskWorld, hkept] using hdeclPhys
   have hdSafe : (Layered.Check.declInfo d).Safe := hsafe _ hdeclMask
   have hdParams : (Layered.Check.declInfo d).params = [] := hparams _ hdeclMask
-  have hvalClean := hW.subClosed.decl_def_clean op _ val hints hdeclMask hdSafe (by simp [Layered.Check.declInfo, hkind])
-  obtain ⟨occ, hres⟩ := hW.agrees.resolvesSafeFoot op _ hfoot hdeclMask hdSafe
-  obtain ⟨rc, hnd, ty₀, u, _, _, _, _, _, hdef, _, _, _, _⟩ := hW.agrees.declSound op _ occ hdeclMask hres
+  obtain ⟨_, _, _, _, hAgW⟩ := hW.world
+  have hvalClean := hW.subClosed₀.decl_def_clean op _ val hints hdeclMask hdSafe (by simp [Layered.Check.declInfo, hkind])
+  obtain ⟨occ, hres⟩ := hAgW.resolvesSafeFoot op _ (cfootprint_of_known_eq.mpr hfoot) hdeclMask hdSafe
+  obtain ⟨rc, hnd, ty₀, u, _, _, _, _, _, hdef, _, _, _, _⟩ := hAgW.declSound op _ occ hdeclMask hres
   obtain ⟨v₀, hvDen, hvProj, hvTyped, _⟩ := hdef val hints (by simp [Layered.Check.declInfo, hkind]) hdSafe
   have havVal : ∀ i, Avoids (natFreeWorld v.en.t v.en.env v.en.known) val i := fun i =>
     exprDenotes_avoids (L := withTerms L v.en.t) (W := natFreeWorld v.en.t v.en.env v.en.known)
@@ -8230,7 +8218,7 @@ theorem verifier_gcd_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nb
   have hx12 := hx1.trans hx2
   have hW2 := hst.vworld_mono hW hx12
   have hgAv2 : ∀ i, Avoids (natFreeWorld v2.en.t v2.en.env v2.en.known) gv i :=
-    fun i => avoids_vext' hx2 (hgAv i)
+    fun i => avoids_vext hx2 (hgAv i)
   have hgNF2 : ¬ HasFree (natFreeWorld v2.en.t v2.en.env v2.en.known) gv :=
     fun hf => hgNF (hasFree_back_of_vext hx2 ⟨0, hgAv 0⟩ hf)
   have hgFoot2 : ∀ c, CTermNames (fun x => termCell v2.en.t.scope x.val) gv c →
@@ -9779,7 +9767,7 @@ theorem verifier_bitwise_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layere
   have hfn2 := hfn1'.mono hx2
   -- Closed/free-free/in-footprint/clean-string facts for `gv = App func1 fn` at `v2`
   have hgvAv : ∀ i, Avoids (natFreeWorld v2.en.t v2.en.env v2.en.known) gv i := fun i =>
-    .app hgvCell (avoids_vext' hx2 (hfunc1Av i)) (hfn2.2.2.1 i)
+    .app hgvCell (avoids_vext hx2 (hfunc1Av i)) (hfn2.2.2.1 i)
   have hgvNF : ¬ HasFree (natFreeWorld v2.en.t v2.en.env v2.en.known) gv := by
     intro hf
     cases hf with
@@ -9842,7 +9830,7 @@ theorem verifier_bitwise_soundP {v w : native.Verifier} {G : Ghost} {Δ : Layere
   have hx1_3 := hx1_2.trans hx3
   have hW3 := hst.vworld_mono hW hx1_3
   have hgvAv3 : ∀ i, Avoids (natFreeWorld v3.en.t v3.en.env v3.en.known) gv i :=
-    fun i => avoids_vext' hx3 (hgvAv i)
+    fun i => avoids_vext hx3 (hgvAv i)
   have hgvNF3 : ¬ HasFree (natFreeWorld v3.en.t v3.en.env v3.en.known) gv :=
     fun hf => hgvNF (hasFree_back_of_vext hx3 ⟨0, hgvAv 0⟩ hf)
   have hgvFoot3 : ∀ c0, CTermNames (fun x => termCell v3.en.t.scope x.val) gv c0 →
