@@ -428,11 +428,9 @@ private theorem group_order_init (n : inductive.Nested) (input : parse.Input) (n
       subst count
       simp [usersSpec.1, alloc.vec.Vec.new]
 
-set_option linter.unusedVariables false in
 /-- An accepted nested group order contains distinct, in-range group indices. -/
 theorem nested_group_order_sim {nst : inductive.Nested} {s : parse.Input}
-    {rows : U32 → Option env.Decl} {order : alloc.vec.Vec Usize}
-    (hp : RepStoreCore s rows) (hnst : NestedWF nst s)
+    {order : alloc.vec.Vec Usize}
     (hcall : inductive.Nested.group_order nst s = .ok (.Ok order)) :
     order.val.Nodup ∧ ∀ g ∈ order.val, g.val < nst.groups.val.length := by
   unfold inductive.Nested.group_order at hcall
