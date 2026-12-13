@@ -377,7 +377,7 @@ theorem constant_src {en : nbe.Engine} {n : U32} {levels : nbe.List}
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.constant en n levels).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.constant en n levels).entry q = Result.ok (r, rest)) :
     nbe.Engine.constant en n levels = Result.ok r :=
-  nbe.Engine.constant_src hwf.declsFlat hwf.namesWF hq h
+  nbe.Engine.constant_src hwf.declsFlat hq h
 
 theorem decl_src {en : nbe.Engine} {n : U32} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : core.result.Result env.Decl nbe.Fail × nbe.Engine}
@@ -500,7 +500,7 @@ theorem major_function_expected_src {en : nbe.Engine} {n : U32} {levels : nbe.Li
     (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.major_function_expected en n levels args).eval
       (Leap.Host.Twin.Body.Kernel.nbe.Engine.major_function_expected en n levels args).entry q = Result.ok (r, rest)) :
     nbe.Engine.major_function_expected en n levels args = Result.ok r :=
-  nbe.Engine.major_function_expected_src hwf.declsFlat hwf.namesWF hq h
+  nbe.Engine.major_function_expected_src hwf.declsFlat hq h
 
 theorem named_src {en : nbe.Engine} {n : U32} {levels : Slice U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : nbe.V × nbe.Engine}
