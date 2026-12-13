@@ -635,3 +635,10 @@ fn exporting_scopes_hide_definitions() {
 fn exporting_lean_callback_hides_definitions() {
     check_project(&[("CompPoly", include_str!("../fixtures/exporting_lean_callback.lean"))]);
 }
+
+/// Consecutive `let` and `have` declarations, which elaborate as one chain, elaborate as stock's: plain ones, with
+/// binders, anonymous, dependent, under a lambda, in a proof and an instance, and where a chain stops and resumes.
+#[test]
+fn let_have_chains() {
+    check_project(&[("CompPoly", include_str!("../fixtures/let_have_chains.lean"))]);
+}
