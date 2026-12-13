@@ -156,7 +156,7 @@ private theorem mutual_lower_loop_src {s : parse.Input} {iter : BuildIter}
     cases verdict <;> exact (Leap.Host.Accessors.bind_ok_of (f := finish) source).trans replay
 
 set_option maxHeartbeats 1500000 in
-private theorem mutual_block_src {s : parse.Input} {defs : alloc.vec.Vec declaration.MutualDefinition}
+theorem mutual_block_src {s : parse.Input} {defs : alloc.vec.Vec declaration.MutualDefinition}
     {safety : declaration.Safety} {out : Verdict × parse.Input} {o : Option InputId} {q rest : Cursor pureSignature}
     (names : ArenaWF s.env.names) (wf : TermStoreWF s.t.scope)
     (install : MutualInvokeReplay s o) (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
@@ -603,6 +603,31 @@ theorem mutual_definitions_packed_src {s out : parse.Input} {o : Option InputId}
   mutual_definitions_src ⟨names, keys, terms, levels, nameMap, declMap, localMap, closures⟩
     minted copies (fun legal diagnostic => duplicate_mutual_src names legal diagnostic)
     definitions legal run
+
+/-- Replay lowering, validation, and insertion of a mutual definition block under packed active views. -/
+theorem mutual_definition_block_packed_src {s out : parse.Input} {o : Option InputId}
+    {defs : alloc.vec.Vec declaration.MutualDefinition} {safety : declaration.Safety}
+    {status : core.result.Result Unit (error_ast.Error error.Diagnostic)} {q rest : Cursor pureSignature}
+    (names : ArenaWF s.env.names) (keys : ArenaWF s.env.name_keys)
+    (terms : TermStoreWF s.t.scope) (levels : ArenaWF s.t.u.levels)
+    (nameMap : ∀ fm, s.env.name_map.deref.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
+    (minted : s.views.minted.flat = none) (copies : s.views.copy_of.flat = none)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.declaration.Input.mutual_definition_block s defs safety).eval
+      (Twin.Body.Kernel.declaration.Input.mutual_definition_block s defs safety).entry q = .ok ((status, out), rest)) :
+    declaration.Input.mutual_definition_block s defs safety = .ok (status, out) :=
+  mutual_block_src names terms
+    (mutual_definitions_packed_src names keys terms levels nameMap declMap localMap closures minted copies)
+    legal run
 
 /-- Replay lowering, validation, and insertion for an unsafe or partial mutual definition block. -/
 theorem declare_mutual_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}

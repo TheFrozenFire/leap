@@ -16617,7 +16617,7 @@ theorem declare_identical_repM_sim {blake3 : List UInt8 → Model.Digest}
   exact ⟨d, denotes, .declareIdentical rep.notFailed.2 same, ArenasExtend.refl s,
     fun _ _ _ _ _ hit _ _ => hit, rep⟩
 
-private theorem poisonRepM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+theorem poisonRepM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (rep : RepM s k g ctr) (sp : Bool) :
     RepMFailed { s with transaction_failed := true, string_package := sp }
       { k with failed := true } g ctr := by
@@ -24123,29 +24123,25 @@ theorem register_checked_block {s before out : parse.Input}
       identity.of_arenasExtend growthBefore,
       by simpa [k', Model.KM.toK] using prefixSafe⟩⟩
 
-theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
-    {reply : env.Environment → DeclMapReply} {s out : parse.Input}
+theorem flagged_declaration_inner_success_repM {blake3 : List UInt8 → Model.Digest}
+    {reply : env.Environment → DeclMapReply} {s before out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
+    {names types : alloc.vec.Vec U32}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
     (flagged : FlaggedSingle raw)
     (fresh : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false))
-    (call : declareReply reply s raw = .ok (.Ok (), out)) :
-    ∃ k' g' d, DenotesDeclaration s raw d ∧ Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧
+    (named : declaration.Declaration.names raw = .ok (names, types))
+    (hroot : s.root = true → (∀ key ∈ names.val, g.rows key = none) →
+      declaration.Input.root_declaration s (alloc.vec.Vec.deref names) true = .ok (.Ok ()))
+    (hscreen : ∀ key ∈ names.val, parse.views.Input.screen_copy_name s key = .ok (.Ok ()))
+    (inner : declareInnerReply reply s raw = .ok (.Ok (), before))
+    (hregActive : before.views.current.isSome → (∀ key ∈ names.val, g.rows key = none) →
+      (∀ rows', RepPacked before rows' → before.views = s.views →
+        parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out))
+    (hregInactive : before.views.current = none → out = before) :
+    ∃ k' g' d, g'.marks = g.marks ∧ DenotesDeclaration s raw d ∧
+      Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧
       ArenasExtend s out ∧ QuotEqNameM6 k' ∧ EqRoutePreserved s out g.rows ∧ RepM out k' g' ctr := by
-  rcases declareReplyStages call with ⟨_, impossible, _⟩ | ⟨names, types, flag, screen, verdict, body,
-    published, named, vacancy, rootActive, screened, dispatched, registered, finish⟩
-  · cases impossible
-  obtain ⟨verdictEq, returned⟩ := transaction_result_eq finish
-  subst verdict
-  rcases declare_and_then_reply_cases dispatched with ⟨_, impossible, _⟩ | inner
-  · cases impossible
-  have screenOK : screen = .Ok () := by
-    cases screen with
-    | Ok value => cases value; rfl
-    | Err error =>
-      simp only [declareAndThenReply, bind_ok] at dispatched
-      cases (Prod.mk.inj (Result.ok_injective dispatched)).1
-  let before := body.2.2.1
   let arenas : DenotationArenasOK s :=
     ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
   obtain ⟨d, lowered, val, denotes, installDen, immediate, namesAt, typesAt, install⟩ :=
@@ -24173,16 +24169,6 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
   obtain ⟨vacant, _, namesKept, _, keysKept, _⟩ := env_insert_rows rep.packed.envRows insertedEnv
   have notDeclared : lookupDeclInMap s.env.decls rawRow.name = .ok none := by
     rw [rep.packed.envRows.map, vacant]
-  have flagTrue : flag = true := vacancy.mpr (by
-    intro key atName
-    rw [namesAt, List.mem_singleton] at atName
-    exact atName.symm ▸ notDeclared)
-  have registered' :
-      if before.views.current.isSome then
-        parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out
-      else out = before := by
-    change out = published at returned
-    simpa only [declareSucceeded, flagTrue, Bool.true_eq, true_and, returned] using registered
   have counted' : before = { inserted with count := before.count } := counted
   have constructionView : before.views = s.views := by
     rw [counted', (insert_decl_frame put).1, checkedShape]
@@ -24215,9 +24201,26 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
     rowDen.name (s' := { s with env := inserted.env }) insertedEnv
   have reserved := flagged_model_reserved (before := Model.allRows k.toK.entries)
     rep.packed.keys.keys.tables rowDen.name rowFlags validAt
+  have hallFresh : ∀ key ∈ names.val, g.rows key = none := by
+    intro key atName
+    rw [namesAt, List.mem_singleton] at atName
+    exact atName ▸ vacant
+  have rootActive : s.root = true → s.views.current.isSome = true := by
+    intro hr
+    have hrc := hroot hr hallFresh
+    unfold declaration.Input.root_declaration at hrc
+    obtain ⟨b, hb, hrc⟩ := bind_eq_ok hrc
+    unfold parse.views.Input.in_module core.option.Option.is_some at hb
+    cases hcur : s.views.current with
+    | none =>
+      simp only [hcur] at hb
+      have hbf : b = false := (Result.ok_injective hb).symm
+      subst hbf; simp only [Bool.false_eq_true, ↓reduceIte] at hrc
+      obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc; cases Result.ok_injective hrc
+    | some _ => rfl
   have rootView : k.isRoot = true → k.view.isSome := by
     intro root
-    have someView := (rootActive (rep.views.rootEq.trans root)).1
+    have someView := rootActive (rep.views.rootEq.trans root)
     cases view : k.view with
     | some _ => rfl
     | none =>
@@ -24268,8 +24271,7 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
   cases view : k.view with
   | none =>
     have idle := rep.views.viewMatch.1.mpr view
-    have outEq : out = before := by
-      simpa only [constructionView, idle, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] using registered'
+    have outEq : out = before := hregInactive (by rw [constructionView, idle])
     rw [outEq]
     obtain ⟨growth, healthy, packed, partialShape, live, marks, caches, jobs, identity⟩ := insertFrame
     have views : RepViews before k' g'.rows := by
@@ -24282,7 +24284,7 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
         (by
           cases hr : s.root
           · rfl
-          · have active := (rootActive hr).1
+          · have active := rootActive hr
             rw [idle] at active
             cases active)
       obtain ⟨nd, no, rd, ro, count, bound⟩ := rep.views.declarationCounts
@@ -24295,14 +24297,14 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
         have hmem : r ∈ entry.rows := hr
         rw [List.mem_singleton.mp hmem] at huns hpar
         simp [Model.Row.safe, huns, hpar] at neverSafe
-    exact ⟨k', g', d, denotes, step, growth, newQuot, (fun active => by simp [idle] at active),
+    exact ⟨k', g', d, rfl, denotes, step, growth, newQuot, (fun active => by simp [idle] at active),
       ⟨⟨healthy, rep.notFailed.2⟩, packed, partialShape, live, views, marks, caches, jobs, identity,
         by simpa [k', Model.KM.toK] using hprefixSafe⟩⟩
   | some v =>
     obtain ⟨ordinal, _, active, _⟩ := rep.views.viewMatch.2.2.1 v view
     have register :
-        parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out := by
-      simpa only [constructionView, active, Option.isSome_some, ↓reduceIte] using registered'
+        parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out :=
+      hregActive (by rw [constructionView, active]; rfl) hallFresh g'.rows insertFrame.2.2.1 constructionView
     have namesEq : (alloc.vec.Vec.deref names).val = [rawRow.name] := by
       rw [Layered.Check.vec_deref_val]
       exact namesAt
@@ -24334,11 +24336,71 @@ theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
         simp [Model.Row.safe, huns, hpar] at neverSafe
     obtain ⟨growth, eqRoute, post⟩ := register_checked_single entry rep inv view rowDen
       (fun _ _ _ _ _ kind other => (other (noMember out _ _ _ kind)).elim) noRecursor noMask rfl
-      wire owned scope put counted' (screen_copy_singleton namesEq (by simpa only [screenOK] using screened))
-      (fun hr => root_declaration_singleton_unprotected namesEq (flagTrue ▸ (rootActive hr).2))
+      wire owned scope put counted'
+      (hscreen rawRow.name (by rw [namesAt]; exact List.mem_singleton_self _))
+      (fun hr => root_declaration_singleton_unprotected namesEq (hroot hr hallFresh))
       (fun _ _ hk => (rowNotQuot _ _ _ hk).elim)
       namesEq typesEq register hprefixSafe insertFrame
-    exact ⟨k', g', d, denotes, step, growth, newQuot, eqRoute, post⟩
+    exact ⟨k', g', d, rfl, denotes, step, growth, newQuot, eqRoute, post⟩
+
+theorem flagged_declaration_reply_success {blake3 : List UInt8 → Model.Digest}
+    {reply : env.Environment → DeclMapReply} {s out : parse.Input}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Declaration}
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
+    (flagged : FlaggedSingle raw)
+    (fresh : declaration.identical.Input.identical_redeclaration s raw = .ok (.Ok false))
+    (call : declareReply reply s raw = .ok (.Ok (), out)) :
+    ∃ k' g' d, DenotesDeclaration s raw d ∧ Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧
+      ArenasExtend s out ∧ QuotEqNameM6 k' ∧ EqRoutePreserved s out g.rows ∧ RepM out k' g' ctr := by
+  rcases declareReplyStages call with ⟨_, impossible, _⟩ | ⟨names, types, flag, screen, verdict, body,
+    published, named, vacancy, rootActive, screened, dispatched, registered, finish⟩
+  · cases impossible
+  obtain ⟨verdictEq, returned⟩ := transaction_result_eq finish
+  subst verdict
+  rcases declare_and_then_reply_cases dispatched with ⟨_, impossible, _⟩ | inner
+  · cases impossible
+  have screenOK : screen = .Ok () := by
+    cases screen with
+    | Ok value => cases value; rfl
+    | Err error =>
+      simp only [declareAndThenReply, bind_ok] at dispatched
+      cases (Prod.mk.inj (Result.ok_injective dispatched)).1
+  let arenas : DenotationArenasOK s :=
+    ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
+  obtain ⟨d, lowered, val, _, installDen, immediate, namesAt, _, install⟩ :=
+    flagged_declaration_inner_success arenas flagged fresh named inner
+  obtain ⟨identity, flags, _, ordinary, _, opaqueValue, _, _, _, _, _⟩ :=
+    immediate_install_model rep.packed.keys.keys installDen immediate
+  let rawRow := immediateRow lowered val false
+  obtain ⟨_, _, _, _, checked, inserted, scope, _, _, put, _⟩ :=
+    flagged_install_success rep.packed.keys.keys.tables rep.packed.terms.phys.store.terms.store
+      rep.caches.constant.1 rep.caches.literals flags identity ordinary opaqueValue install
+  have ⟨_, checkedShape⟩ := scope
+  have insertedEnv : s.env.insert rawRow = .ok (.Ok (), inserted.env) := by
+    have eq := congrArg (·.env) checkedShape
+    simpa only [eq] using insert_decl_env put
+  obtain ⟨vacant, _, _, _, _, _⟩ := env_insert_rows rep.packed.envRows insertedEnv
+  have flagTrue : flag = true := vacancy.mpr (by
+    intro key atName
+    rw [namesAt, List.mem_singleton] at atName
+    exact atName.symm ▸ (rep.packed.envRows.map rawRow.name).trans (congrArg Result.ok vacant))
+  have registered' :
+      if body.2.2.1.views.current.isSome then
+        parse.views.Input.register_installed body.2.2.1 (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out
+      else out = body.2.2.1 := by
+    change out = published at returned
+    simpa only [declareSucceeded, flagTrue, Bool.true_eq, true_and, returned] using registered
+  have hscr : ∀ key ∈ names.val, parse.views.Input.screen_copy_name s key = .ok (.Ok ()) := by
+    intro key hmem
+    rw [namesAt, List.mem_singleton] at hmem
+    subst hmem
+    exact screen_copy_singleton (by rw [Layered.Check.vec_deref_val, namesAt]) (by simpa only [screenOK] using screened)
+  obtain ⟨k', g', d', _, hden, hstep, hgrow, hquot', hroute, hrep'⟩ :=
+    flagged_declaration_inner_success_repM (blake3 := blake3) rep inv quot flagged fresh named
+      (fun hr _ => flagTrue ▸ (rootActive hr).2) hscr inner
+      (fun hcur _ _ _ _ => by simpa only [hcur, ↓reduceIte] using registered')
+      (fun hnone => by simpa only [hnone, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] using registered')
+  exact ⟨k', g', d', hden, hstep, hgrow, hquot', hroute, hrep'⟩
 
 end
 

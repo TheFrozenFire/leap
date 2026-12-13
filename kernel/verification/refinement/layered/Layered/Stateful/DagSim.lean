@@ -8960,7 +8960,6 @@ private theorem dag_step_local_session_inspect {F : List TranscriptM6} {W : DagW
                   Layered.Host.simplePackM6, Layered.Host.SimpleOutputM6, simplePack, SimpleOutput] using run
               have hop : parse.Input.get_level s l = .ok ret :=
                 Leap.Host.Transfer.parse.Input.get_level_src hpacked.terms.phys.levels.mem hlegal hrun'
-              unfold parse.Input.get_level at hop
               obtain ⟨i1, hi1, hop⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hop
               have hi1Eq : i1 = UScalar.cast .Usize l := (Result.ok_injective hi1).symm
               subst hi1Eq
@@ -8988,7 +8987,6 @@ private theorem dag_step_local_session_inspect {F : List TranscriptM6} {W : DagW
                     cases Result.ok_injective hst
                     exact ⟨hts.packed, hts.extra, hts.level_args, hts.nats, hts.strs⟩)
                   hlegal hrun'
-              unfold parse.Input.get_node at hop
               obtain ⟨sc1, hsc1, hop⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hop
               have hsc1Eq : sc1 = s.t.scope := (Result.ok_injective hsc1).symm
               subst hsc1Eq
