@@ -50,7 +50,7 @@ open Leap.Host.Occurrence (Body)
 
 set_option maxHeartbeats 1500000
 
-private abbrev WorkerBodyFrame {α : Type} (o : Option InputId) (rows : U32 → Option env.Decl)
+abbrev WorkerBodyFrame {α : Type} (o : Option InputId) (rows : U32 → Option env.Decl)
     (en : nbe.Engine) (G : Ghost) (Δ : Ctx) (body : Body pureSignature (α × nbe.Engine))
     (fact : Ghost → nbe.Engine → α → Prop) : Prop :=
   ∀ {q rest out}, AllReplies (LegalReply pureSessionProgram.closures o) q →
@@ -61,7 +61,7 @@ private abbrev WorkerLevelResult (_ : Ghost) (en : nbe.Engine)
     (r : core.result.Result U32 (error_ast.Error error.Diagnostic)) : Prop :=
   ∀ n, r = .Ok n → ∃ u, (EngineRd en).LvlReads n u
 
-private abbrev WorkerValueResult (Δ : Ctx) (G : Ghost) (en : nbe.Engine)
+abbrev WorkerValueResult (Δ : Ctx) (G : Ghost) (en : nbe.Engine)
     (r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)) : Prop :=
   ∀ v, r = .Ok v → ValAt G Δ (EngineRd en) en.d v
 
@@ -259,14 +259,14 @@ private theorem workerCheckTyped_readbackP {o : Option InputId} {rows : U32 → 
 
 open Leap.Refinement.Terms
 
-private abbrev WorkerExceptionReadback (o : Option InputId) (rows : U32 → Option env.Decl) : Prop :=
+abbrev WorkerExceptionReadback (o : Option InputId) (rows : U32 → Option env.Decl) : Prop :=
   ∀ (en : nbe.Engine) (G : Ghost) (Δ : Ctx) (failure : nbe.Failure),
     Inv (engineWorld en) G Δ en → OuterOK rows en → LevelMapBaseOK en.t →
     FailureOK G Δ (EngineRd en) (fun x => x.val < termLen en.t.scope) failure →
     WorkerBodyFrame o rows en G Δ (Twin.Body.Kernel.nbe.diagnostic.exception en failure)
       (fun _ _ _ => True)
 
-private theorem workerInfer_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerInfer_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
     (exceptionFrame : WorkerExceptionReadback o rows)
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {e : U32}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t) :
@@ -549,7 +549,7 @@ private abbrev WorkerDiagnosticTerm (o : Option InputId) (rows : U32 → Option 
       (fun G' out r => (∀ x, r = .Ok x → x.val < termLen out.t.scope) ∧
         ∀ f, r = .Err f → FailureAt G' Δ out f)
 
-private abbrev WorkerDiagnosticExpr (o : Option InputId) (rows : U32 → Option env.Decl) : Prop :=
+abbrev WorkerDiagnosticExpr (o : Option InputId) (rows : U32 → Option env.Decl) : Prop :=
   ∀ (en : nbe.Engine) (G : Ghost) (Δ : Ctx) (i : nbe.EnvId) (e : U32),
     Inv (engineWorld en) G Δ en → OuterOK rows en → LevelMapBaseOK en.t → EnvAt G Δ (EngineRd en) en.d i →
     e.val < termLen en.t.scope →
@@ -780,9 +780,9 @@ private theorem workerDiagnosticTerm_frameP {o : Option InputId} {rows : U32 →
         (n := .Proj n i val) ⟨rv, rfl, rvRead⟩ (fun _ hv => by cases hv) node
       exact ⟨G', frame.trans nodeFrame, (fun _ hit => by cases hit; exact nodeBound), fun _ no => by cases no⟩
 
-private abbrev QuoteIn := Twin.Body.Kernel.nbe.Engine.quote.In
-private abbrev QuoteResult := Twin.Body.Kernel.nbe.Engine.quote.Out
-private noncomputable abbrev quoteMembers := Twin.Body.Kernel.nbe.Engine.quote.members
+abbrev QuoteIn := Twin.Body.Kernel.nbe.Engine.quote.In
+abbrev QuoteResult := Twin.Body.Kernel.nbe.Engine.quote.Out
+noncomputable abbrev quoteMembers := Twin.Body.Kernel.nbe.Engine.quote.members
 
 private def quoteInputTerms (i : Fin 4) (x : QuoteIn i) : term.Terms :=
   match i, x with
@@ -1561,7 +1561,7 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
           rw [hscope]
           exact binder_failure_failureOK (en := { en4 with d := i1 }) (hfa4 f0 rfl) hdom hbf
 
-private theorem workerQuote_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerQuote_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {v : nbe.V}
     (flat : LevelMapBaseOK en.t) (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
     (value : ValAt G Δ (EngineRd en) en.d v) :
@@ -1582,7 +1582,7 @@ private theorem workerQuote_frameP {o : Option InputId} {rows : U32 → Option e
     post.2 legal flat inv (outer.toIn true) read bound allows (Knot.point_self _ _)
   exact ⟨G', frame, bound, refused⟩
 
-private theorem workerException_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerException_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
     (diagnosticExpr : WorkerDiagnosticExpr o rows) : WorkerExceptionReadback o rows := by
   have quote : WorkerQuoteFrame o rows := fun en G Δ v inv outer flat value =>
     workerQuote_frameP flat inv outer value
@@ -1590,7 +1590,7 @@ private theorem workerException_frameP {o : Option InputId} {rows : U32 → Opti
     (workerBuildDiagnostic_frameP quote (workerDiagnosticTerm_frameP quote diagnosticExpr) diagnosticExpr)
     (workerException_bindersP quote)
 
-private noncomputable def workerVerdictBody {α : Type} (en : nbe.Engine) (r : core.result.Result α nbe.Fail) :
+noncomputable def workerVerdictBody {α : Type} (en : nbe.Engine) (r : core.result.Result α nbe.Fail) :
     Body pureSignature (core.result.Result α (error_ast.Error error.Diagnostic) × nbe.Engine) :=
   core.result.Result.casesOn r
     (fun a => Body.lift (.ok (.Ok a, en))) fun _ =>
@@ -1613,7 +1613,7 @@ private noncomputable def workerVerdictBody {α : Type} (en : nbe.Engine) (r : c
                       (localCtx.2 (some { locals := ctx.locals, bound := value.bound })) failure.2.t failure.2.env).bind
                         fun err => Body.lift (.ok (.Err err, failure.2))
 
-private theorem workerVerdict_frameP {α : Type} {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerVerdict_frameP {α : Type} {o : Option InputId} {rows : U32 → Option env.Decl}
     (exceptionFrame : WorkerExceptionReadback o rows)
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {r : core.result.Result α nbe.Fail}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t)
@@ -1657,7 +1657,7 @@ private theorem workerVerdict_frameP {α : Type} {o : Option InputId} {rows : U3
         cases Result.ok_injective finish
         exact ⟨G', clearPost.trans frame, fun _ no => by cases no⟩
 
-private theorem workerEval_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerEval_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
     (exceptionFrame : WorkerExceptionReadback o rows)
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {e : U32}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t) :
@@ -1690,7 +1690,38 @@ private theorem workerEval_readbackP {o : Option InputId} {rows : U32 → Option
     rw [corePost.ghost.envOrigin root]; exact allows
   exact valAt_post verdict ⟨a, read, bound _ CEnv.Below.root, use Δ (evalOrigin_allows_of_env allowed)⟩
 
-private theorem workerTypesAgree_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
+/-- Readback frame for `nbe.Engine.weak_head`, composing `Knot.engine_whnf_soundP` with
+`workerVerdict_frameP`. -/
+theorem workerWeakHead_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
+    (exceptionFrame : WorkerExceptionReadback o rows)
+    {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {v : nbe.V}
+    (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t)
+    (hv : ValAt G Δ (EngineRd en) en.d v) :
+    WorkerBodyFrame o rows en G Δ (Twin.Body.Kernel.nbe.Engine.weak_head en v)
+      (WorkerValueResult Δ) := by
+  intro q rest out legal run
+  rw [Twin.Body.Kernel.nbe.Engine.weak_head.eq_body] at run
+  obtain ⟨⟨reduced, mid⟩, after, whnfRun, run⟩ := body_bind_ok run
+  obtain ⟨a, read0, bound0, allows0⟩ := hv
+  obtain ⟨G₁, corePost, read⟩ := Knot.engine_whnf_soundP (engineWorld en) o q legal
+    inv read0 bound0 allows0 (bodyAt_of whnfRun)
+  have frame := ReadbackPostIn.of_engine (outer.toIn true) corePost
+  obtain ⟨_, cut⟩ := body_prefix _ _ whnfRun
+  have legal := allReplies_suffix (cut ▸ legal)
+  have failure : ∀ f, reduced = .Err f → ∀ e, mid.failure = some e →
+      FailureOK G₁ Δ (EngineRd mid) (fun x => x.val < termLen mid.t.scope) e := by
+    intro f hit failure has
+    rw [hit] at read
+    exact FailureAt.of_engineIn (outer.toIn true) corePost read failure has
+  obtain ⟨G₂, verdict, success⟩ := workerVerdict_frameP exceptionFrame frame.inv frame.outer.toOuter
+    (flat.of_mapKeep (frame.map arcGetMutLaw)) failure legal run
+  refine ⟨G₂, frame.trans verdict, ?_⟩
+  intro w hit
+  rw [success w hit] at read
+  obtain ⟨b, readB, boundB, useB, _⟩ := read
+  exact valAt_post verdict ⟨b, readB, by rw [corePost.sameD]; exact boundB _ bound0, useB Δ allows0⟩
+
+theorem workerTypesAgree_readbackP {o : Option InputId} {rows : U32 → Option env.Decl}
     (exceptionFrame : WorkerExceptionReadback o rows)
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {x y : nbe.V}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t)
@@ -1715,7 +1746,7 @@ private theorem workerTypesAgree_readbackP {o : Option InputId} {rows : U32 → 
     (flat.of_mapKeep (frame.map arcGetMutLaw)) failure legal run
   exact ⟨G₂, frame.trans verdict, trivial⟩
 
-private theorem workerReadBack_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerReadBack_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
     (exceptionFrame : WorkerExceptionReadback o rows)
     {en : nbe.Engine} {G : Ghost} {Δ : Ctx} {v : nbe.V}
     (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en) (flat : LevelMapBaseOK en.t)
@@ -3293,7 +3324,7 @@ private theorem workerTyped_of_diagnosticExprP {o : Option InputId} {rows : U32 
       exact ⟨G', frame, fun _ _ => True.intro, failed⟩)
     inv outer flat legal run
 
-private theorem workerExportLevel_src {o : Option InputId} {q rest : Cursor pureSignature}
+theorem workerExportLevel_src {o : Option InputId} {q rest : Cursor pureSignature}
     {en : nbe.Engine} {l : U32} {out : U32 × nbe.Engine}
     (source : ArenaWF en.s.u.levels) (target : ArenaWF en.t.u.levels)
     (base : LevelMapBaseOK en.t)
@@ -3675,7 +3706,7 @@ private theorem workerDiagnosticLoop_frameP {o : Option InputId} {rows : U32 →
         G' frame.inv frame.outer (flat.of_mapKeep (frame.map arcGetMutLaw))
         (by rw [frame.d]; exact EnvAt.mono frame.ext frame.ghost envAt) (frame.lt outer expr) valuesAt legal)
 
-private theorem workerDiagnosticExpr_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
+theorem workerDiagnosticExpr_frameP {o : Option InputId} {rows : U32 → Option env.Decl}
     : WorkerDiagnosticExpr o rows := by
   intro en G Δ env e inv outer flat envAt expr q rest out legal run
   rw [Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr.eq_body] at run
@@ -3732,7 +3763,7 @@ theorem workerCheckTyped_frameP {o : Option InputId} {rows : U32 → Option env.
     workerTyped_of_diagnosticExprP workerDiagnosticExpr_frameP inv outer flat legal run
   exact ⟨G', frame⟩
 
-private theorem workerVerdict_ok_eqP {α : Type} {en out : nbe.Engine}
+theorem workerVerdict_ok_eqP {α : Type} {en out : nbe.Engine}
     {r : core.result.Result α nbe.Fail} {a : α} {q rest : Cursor pureSignature}
     (run : (workerVerdictBody en r).eval (workerVerdictBody en r).entry q = .ok ((.Ok a, out), rest)) :
     r = .Ok a ∧ out = en := by

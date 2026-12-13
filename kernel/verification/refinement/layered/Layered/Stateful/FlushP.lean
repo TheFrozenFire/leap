@@ -5,6 +5,7 @@ import Layered.Stateful.WorkerSoundP
 import Layered.Stateful.NativeBackingP
 import Layered.Stateful.EvalPollSim
 import Layered.Stateful.WorkerPhysWiringP
+import Layered.Stateful.QueryLoopP
 import Layered.Check.NativeVerdicts
 import Layered.Check.VerifierNatRows
 import Layered.Check.WorkerRetry
@@ -8754,6 +8755,250 @@ theorem poolHandleFrame
 
 /-! ### The queries -/
 
+private theorem extendingBase_of_prefix {s : parse.Input} {t : term.Terms}
+    {img : alloc.sync.Arc flat.Image}
+    (old : TermsPhysOK s.t) (new : TermsPhysOK t)
+    (grow : ArenasExtend s { s with t := t })
+    (before : ExtendingBaseOK s img) : ExtendingBaseOK { s with t := t } img := by
+  obtain ⟨w⟩ := before
+  have cell := grow.2.2.1
+  let wf := old.store.terms.store
+  let wf' := new.store.terms.store
+  refine ⟨{
+    all := w.all
+    baseFmt := w.baseFmt
+    baseDir := w.baseDir
+    baseV := w.baseV
+    loaded := w.loaded
+    decoded := w.decoded
+    derived := w.derived
+    tables := w.tables
+    packedLe := w.packedLe.trans (arenaLen_le_of_extends wf.packed wf'.packed cell.packed)
+    extraLe := w.extraLe.trans (arenaLen_le_of_extends wf.extra wf'.extra cell.extra)
+    levelArgsLe := w.levelArgsLe.trans (arenaLen_le_of_extends wf.level_args wf'.level_args cell.level_args)
+    wideMasksLe := w.wideMasksLe.trans (arenaLen_le_of_extends wf.wide_masks wf'.wide_masks cell.wide_masks)
+    natsLe := w.natsLe.trans (arenaLen_le_of_extends wf.nats wf'.nats cell.nats)
+    strsLe := w.strsLe.trans (arenaLen_le_of_extends wf.strs wf'.strs cell.strs)
+    levelsLe := w.levelsLe.trans (arenaLen_le_of_extends old.levels.mem new.levels.mem grow.2.2.2.1)
+    namesLe := w.namesLe
+    prefixKeys := w.prefixKeys
+    prefixDisplay := w.prefixDisplay
+    prefixLevels := ?_
+    prefixNodes := ?_
+    prefixPacked := ?_
+    prefixExtra := ?_
+    prefixLevelArgs := ?_
+    prefixWideMasks := ?_
+    prefixNats := ?_
+    prefixStrs := ?_
+    declsFlat := w.declsFlat }⟩
+  · intro i hi
+    have read := w.prefixLevels i hi
+    cases atOld : arenaCell s.t.u.levels i with
+    | none => simp [atOld] at read
+    | some level =>
+      rw [atOld] at read
+      rw [grow.2.2.2.1 i level atOld]
+      exact read
+  · intro i hi
+    have read := w.prefixNodes i hi
+    cases atOld : termCell s.t.scope i with
+    | none => simp [atOld] at read
+    | some node =>
+      rw [atOld] at read
+      rw [cell.node atOld]
+      exact read
+  · intro i hi p raw atNew enc
+    rw [arenaCell_eq_of_extension wf.packed cell.packed (hi.trans_le w.packedLe)] at atNew
+    exact w.prefixPacked i hi p raw atNew enc
+  · intro i hi val atNew
+    rw [arenaCell_eq_of_extension wf.extra cell.extra (hi.trans_le w.extraLe)] at atNew
+    exact w.prefixExtra i hi val atNew
+  · intro i hi val atNew
+    rw [arenaCell_eq_of_extension wf.level_args cell.level_args (hi.trans_le w.levelArgsLe)] at atNew
+    exact w.prefixLevelArgs i hi val atNew
+  · intro i hi val atNew
+    rw [arenaCell_eq_of_extension wf.wide_masks cell.wide_masks (hi.trans_le w.wideMasksLe)] at atNew
+    exact w.prefixWideMasks i hi val atNew
+  · intro i hi val atNew
+    rw [arenaCell_eq_of_extension wf.nats cell.nats (hi.trans_le w.natsLe)] at atNew
+    exact w.prefixNats i hi val atNew
+  · intro i hi val atNew
+    rw [arenaCell_eq_of_extension wf.strs cell.strs (hi.trans_le w.strsLe)] at atNew
+    exact w.prefixStrs i hi val atNew
+
+private theorem singleBaseImage_of_packing {s : parse.Input} {t' : term.Terms}
+    {img : Option (alloc.sync.Arc flat.Image)}
+    (hpk : PackingKeep s.t t') (hbk : TermsBackingKept s.t t')
+    (hmap : Layered.Session.MapKeep s.t t')
+    (himg : SingleBaseImage s img) : SingleBaseImage { s with t := t' } img := by
+  simpa only [SingleBaseImage, hpk.packed, hpk.extra, hpk.level_args, hpk.wide_masks,
+    hpk.nats, hpk.strs, hpk.free_bounds, hpk.levels,
+    (show t'.u.map.base.flat = s.t.u.map.base.flat from hmap), packedHintsKept hbk] using himg
+
+private theorem flushInput_of_query_terms {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {t' : term.Terms}
+    (hrep : FlushInput s k g) (hquiesc : s.jobs.val = [])
+    (hp' : TermsPhysOK t') (hnames' : TermNamesIn t' s.env.names)
+    (hpre : TermsPrefix s.t t') (hbk : TermsBackingKept s.t t')
+    (hmap : Layered.Session.MapKeep s.t t')
+    (henv' : EnvOK t' s.env synthetic.Context.LIVE g.rows) :
+    FlushInput { s with t := t' } k g ∧ ArenasExtend s { s with t := t' } := by
+  let out : parse.Input := { s with t := t' }
+  have before := hrep.phys
+  have grow : ArenasExtend s out := arenasExtend_terms_of_prefix before.terms hp' hpre
+  have hxN : TermArenasExtend s.t.scope t'.scope := grow.2.2.1
+  have hxL : ArenaExtends s.t.u.levels t'.u.levels := grow.2.2.2.1
+  have hintIndex : HintIndexOK t'.scope.hints t'.scope s.env.names :=
+    HintIndexOK.of_backing_prefix before.hintIndex before.terms hp' hpre hbk
+  have hphys : FlushPhysical out g.rows :=
+    { before with
+      terms := hp'
+      termNames := hnames'
+      envHandles := envHandlesIn_mono_terms before.terms.store.terms.store hp'.store.terms.store
+        before.terms.levels.mem hp'.levels.mem before.envHandles hpre
+      unleased := before.unleased.of_backing
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hbk
+      levelMapBase := before.levelMapBase.of_mapKeep hmap
+      hintIndex := hintIndex }
+  have preCaches := hrep.caches
+  have moveHolder {key vs} (holder : HolderOK s.t s.env key vs) : HolderOK t' s.env key vs :=
+    holder.grow hxN hxL (.refl _) (.refl _) (fun _ d hd => ⟨d, hd, .refl d⟩)
+  have hpool : ∀ st ∈ out.stores.val, StorePoolEntryOK out g.rows st := by
+    intro st mem
+    rcases preCaches.pool st mem with ⟨gen, hold, vals⟩ | ⟨tag, gen, dead, bound, hold, named, read⟩
+    · exact .inl ⟨gen, moveHolder hold, vals⟩
+    · refine .inr ⟨tag, gen, dead, bound, moveHolder hold, named, ?_⟩
+      intro reader ctx reads hgen
+      have reads0 : PoolEligible s reader ctx := by
+        cases reads with
+        | queued hq => simp [out, hquiesc] at hq
+        | captured => exact .captured
+      obtain ⟨same, jobRows, G, hrows, known, env0, inv0, locs⟩ := read reader ctx reads0 hgen
+      have env1 : EnvOK t' reader ctx jobRows :=
+        env0.grow hxN before.terms.levels.mem hp'.levels.mem hxL
+      have hWext := staticWorld_extends_grow (kn := ctx.known) (by rw [← same]; exact dead) env0 env1 hxN hxL
+        (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h)
+      exact ⟨same, jobRows, G, hrows, known, env1, inv0.mono_world hWext (fun _ _ _ h => h), locs⟩
+  have hpoolPhys : ∀ st ∈ out.stores.val, StorePhysOK st t'.scope s.env.names := fun st mem =>
+    storePhysOK_mono before.terms.store.terms.store hp'.store.terms.store
+      before.keys.tables.1 before.keys.tables.1 (preCaches.poolPhys st mem) grow.1 grow.2.1
+  have hentry : EntryPhys out := by
+    obtain ⟨⟨⟨namesOK, levelsOK, exprsOK⟩, off, closed⟩, idle⟩ := preCaches.entry
+    refine ⟨⟨⟨namesOK, ?_, ?_⟩, off, ?_⟩, idle⟩
+    · exact levelsOK.mono fun _ ⟨u, hu⟩ => ⟨u, hxL _ _ hu⟩
+    · exact exprsOK.mono fun _ ⟨raw, hraw, hfb⟩ => ⟨raw, hraw.mono hxN.cells, hfb⟩
+    · unfold Layered.Check.DepClosed at closed ⊢
+      simp only [out, off, Bool.false_eq_true, ↓reduceIte] at closed ⊢
+      refine ⟨fun u x hm hx => ?_, fun u hm => ?_, closed.tail⟩
+      · rcases closed.present u hm with h | ⟨y, hy⟩
+        · cases h
+        · have hxy : y = x := Option.some.inj ((hxN.cells _ _ hy).symm.trans hx)
+          subst hxy
+          exact closed.closed u y hm hy
+      · rcases closed.present u hm with h | ⟨y, hy⟩
+        · cases h
+        · exact .inr ⟨y, hxN.cells _ _ hy⟩
+  have hlit : LiteralAdmission out := by
+    refine ⟨preCaches.literals.cached, fun u nm hm hl => ?_⟩
+    obtain ⟨y, hy⟩ := preCaches.entry.1.2.2.present hm
+    obtain ⟨raw, hraw⟩ := before.terms.store.terms.decodes u
+      (termCell_some_lt before.terms.store.terms.store.packed hy)
+    obtain ⟨e, below, needs⟩ := hl
+    obtain ⟨below', x, hx'⟩ := nodeBelow_back hxN hraw below
+    have hcell : ∀ z, termCell t'.scope e.val = some z → termCell s.t.scope e.val = some z :=
+      fun z hz => by rw [hx', Option.some.inj ((hxN.cells _ _ hx').symm.trans hz)]
+    have needs' : ((∃ k, termCell s.t.scope e.val = some (.Nat k)) ∧ nm ∈ natLitNames) ∨
+        ((∃ str, termCell s.t.scope e.val = some (.Str str)) ∧ nm ∈ strLitNames) := by
+      rcases needs with ⟨⟨k, cell⟩, mem⟩ | ⟨⟨str, cell⟩, mem⟩
+      · exact .inl ⟨⟨k, hcell _ cell⟩, mem⟩
+      · exact .inr ⟨⟨str, hcell _ cell⟩, mem⟩
+    exact preCaches.literals.memo u nm hm ⟨e, below', needs'⟩
+  have hspOK : StringPackageOK out := by
+    refine ⟨fun hf nm hnm => ?_, fun e x hm hc => ?_⟩
+    · obtain ⟨text, h, d, hsp, hcell, hspell, hdecl, hu, hp, hden⟩ := preCaches.stringPackageSafe.1 hf nm hnm
+      exact ⟨text, h, d, hsp, hcell, hspell, hdecl, hu, hp, hden.mono grow⟩
+    · obtain ⟨y, hy⟩ := preCaches.entry.1.2.2.present hm
+      have hyx : y = .Str x := Option.some.inj ((hxN.cells _ _ hy).symm.trans hc)
+      subst hyx
+      exact preCaches.stringPackageSafe.2 e x hm hy
+  have hclosed : DeclsClosed t' s.env := preCaches.declsClosed.grow hrep.live hxN
+  have hfp : FingerprintsValidFor out out.fingerprints :=
+    preCaches.fingerprints.mono (FingerprintsAgree.of_arenaExtends
+      hxN hxL grow.2.2.2.2.2
+      before.terms.store.terms.store hp'.store.terms.store
+      before.terms.levels.mem hp'.levels.mem before.keys.tables.2.1 before.keys.tables.2.1
+      (fun _ _ h => h))
+  have hcaches : RepCaches out g :=
+    ⟨preCaches.cached, moveHolder preCaches.packageHolder, moveHolder preCaches.baseHolder,
+     hpool, hpoolPhys, hentry, hlit, hspOK, hclosed, hfp, preCaches.constant⟩
+  have hjobs : RepJobs out k g := by
+    have jm := hrep.jobs.model
+    have hfpAg := FingerprintsAgree.of_arenaExtends
+      hxN hxL grow.2.2.2.2.2
+      before.terms.store.terms.store hp'.store.terms.store
+      before.terms.levels.mem hp'.levels.mem before.keys.tables.2.1 before.keys.tables.2.1
+      (fun _ _ h => h)
+    have jm' : RepJobsModel out k g := by reframe_rep jm with [grow, hfpAg]
+    exact RepJobs.of_empty hquiesc jm'
+  exact ⟨⟨hrep.notFailed, hphys, hrep.partialShape, henv', hrep.journaled, hcaches, hjobs⟩, grow⟩
+
+private theorem queryLoopPost_of_step {s out : parse.Input} {t1 : term.Terms}
+    {k : Model.K} {g : RepGhost} {q : parse.query.Query} {n : Usize} {ps : List Model.Name}
+    {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
+    (hp0 : TermsPhysOK s.t) (hp1 : TermsPhysOK t1)
+    (hgrow1 : ArenasExtend s { s with t := t1 })
+    (hbk1 : TermsBackingKept s.t t1) (hmap1 : Layered.Session.MapKeep s.t t1)
+    (hpk1 : PackingKeep s.t t1) (hstr1 : TermStringsUtf8 s.t → TermStringsUtf8 t1)
+    (hnext : QueryLoopPost { s with t := t1 } out k g q n ps r) :
+    QueryLoopPost s out k g q n ps r where
+  state := hnext.state
+  growth := hgrow1.trans hnext.growth
+  recordUpdate := hnext.recordUpdate
+  backing := hbk1.trans hnext.backing
+  mapKeep := hmap1.trans hnext.mapKeep
+  hintChains := fun _ =>
+    let h := hnext.state.phys.terms.store.hints
+    ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj, h.headsListed⟩
+  image := fun img himg => hnext.image img (singleBaseImage_of_packing hpk1 hbk1 hmap1 himg)
+  extendsImage := fun img himg hext =>
+    hnext.extendsImage img (singleBaseImage_of_packing hpk1 hbk1 hmap1 himg)
+      (extendingBase_of_prefix hp0 hp1 hgrow1 hext)
+  strings := fun hutf8 => hnext.strings (hstr1 hutf8)
+  bounds := hnext.bounds
+  answer := fun a ha mq ma hqDen haDen => by
+    have hqDen1 : QueryDenotes { s with t := t1 } ps n q mq := by
+      cases q <;> cases mq <;> try exact False.elim hqDen
+      · exact ⟨hqDen.1, hqDen.2.1.mono hgrow1, hqDen.2.2⟩
+      · exact ⟨hqDen.1, hqDen.2.1.mono hgrow1, hqDen.2.2⟩
+      · exact ⟨hqDen.1, hqDen.2.1.mono hgrow1, hqDen.2.2.1.mono hgrow1, hqDen.2.2.2⟩
+    exact hnext.answer a ha mq ma hqDen1 haDen
+
+private theorem enginePhysOK_of_eqModToken {rows : U32 → Option env.Decl}
+    {en₁ en₂ : nbe.Engine} (heq : EvalPollSim.EngineEqModToken en₁ en₂)
+    (hp : EnginePhysOK rows en₂) : EnginePhysOK rows en₁ := by
+  unfold EvalPollSim.EngineEqModToken at heq
+  rw [heq]
+  exact ⟨⟨hp.terms.terms, hp.terms.storeTerms, hp.terms.locals, hp.terms.frozen, hp.terms.failureExpr⟩,
+    ⟨hp.names.tNames, hp.names.storeNames, hp.names.envRows, hp.names.envNames, hp.names.keys,
+     hp.names.known, hp.names.ctxNames, hp.names.params, hp.names.failureNames⟩⟩
+
+private theorem query_inv_of_eqModToken {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx}
+    {en₁ en₂ : nbe.Engine} (heq : EvalPollSim.EngineEqModToken en₁ en₂)
+    (hinv : Inv W G Δ en₂) : Inv W G Δ en₁ := by
+  unfold EvalPollSim.EngineEqModToken at heq
+  exact (hinv.of_control (en' := en₁) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+    (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+    (by rw [heq]) (by rw [heq]) (by rw [heq]; exact hinv.trialEvals)
+    (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])).inv
+
+private theorem query_outerOK_of_eqModToken {rows : U32 → Option env.Decl}
+    {en₁ en₂ : nbe.Engine} (heq : EvalPollSim.EngineEqModToken en₁ en₂)
+    (ho : OuterOK rows en₂) : OuterOK rows en₁ := by
+  unfold EvalPollSim.EngineEqModToken at heq
+  rw [heq]
+  exact ⟨ho.store, ho.levels, ho.inst, ho.nodes, ho.declMeta, ho.env, ho.known, ho.nat⟩
+
 /-- m1a §6.5, plan §4 row 5: the query loop's body run on a legal cursor. -/
 theorem query_loop_simP
     {o : Option InputId} {qc : Cursor pureSignature}
@@ -8776,7 +9021,7 @@ theorem query_loop_simP
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hkr : KnownResolutions s.env synthetic.Context.LIVE kn)
     (hstate : QueryState g.rows s.env kn s.t st)
-    (hq : match (generalizing := false) q with
+    (hqBound : match (generalizing := false) q with
       | .Whnf e | .Infer e => e.val < termLen s.t.scope
       | .DefEq a b => a.val < termLen s.t.scope ∧ b.val < termLen s.t.scope)
     (hnoFree : match (generalizing := false) q with
@@ -8793,7 +9038,351 @@ theorem query_loop_simP
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) qc)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st) qc = .ok (r, s')) :
     QueryLoopPost s s' k g q n ps r := by
-  sorry
+  unfold bodyAt at hrun
+  obtain ⟨⟨⟨r', s''⟩, rest0⟩, hrun, hret⟩ := bind_eq_ok hrun
+  obtain ⟨hrEq, hsEq⟩ := Prod.mk.inj (Result.ok_injective hret)
+  subst r'; subst s''
+  rw [Twin.Body.Kernel.parse.query.Input.query_loop0_loop0.eq_body] at hrun
+  refine Body.mutual_spec
+    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store)
+      (qc : Cursor pureSignature)
+      (result : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input)
+      (_ : Cursor pureSignature) =>
+      ∀ (k : Model.K) (g : RepGhost) (ps : List Model.Name) (kn : nbe.Known),
+        FlushInput p.1 k g → SafeRowsFor p.1 k g → Model.Inv k → p.1.jobs.val = [] →
+        List.Forall₂ (DenotesName p.1) p.2.1.val ps → ps.Nodup →
+        StorePhysOK p.2.2.2.2 p.1.t.scope p.1.env.names →
+        HolderOK p.1.t p.1.env p.2.2.2.2.verdict_known p.2.2.2.2.native →
+        nbe.Known.new p.1.env synthetic.Context.LIVE = .ok kn →
+        KnownResolutions p.1.env synthetic.Context.LIVE kn →
+        QueryState g.rows p.1.env kn p.1.t p.2.2.2.2 →
+        (match (generalizing := false) p.2.2.1 with
+          | .Whnf e | .Infer e => e.val < termLen p.1.t.scope
+          | .DefEq a b => a.val < termLen p.1.t.scope ∧ b.val < termLen p.1.t.scope) →
+        (match (generalizing := false) p.2.2.1 with
+          | .Whnf e | .Infer e => scope_backend.Storage.has_free_at p.1.t.scope e = .ok false
+          | .DefEq a b =>
+              scope_backend.Storage.has_free_at p.1.t.scope a = .ok false ∧
+              scope_backend.Storage.has_free_at p.1.t.scope b = .ok false) →
+        AllReplies (LegalReply pureSessionProgram.closures o) qc →
+        QueryLoopPost p.1 result.2 k g p.2.2.1 p.2.2.2.1 ps result.1)
+    _ ?_ () (s, params, q, n, st) qc (r, s') rest0 hrun
+    k g ps kn hrep hsafe hinv hquiesc hps hnd hst hhold hkn hkr hstate hqBound hnoFree hq
+  intro _ ⟨s, params, q, n, st⟩ calls ih qc ⟨r, out⟩ rest run
+    k g ps kn hrep hsafe hinv hquiesc hps hnd hst hhold hkn hkr hstate hqBound hnoFree hleg
+  dsimp only at run ⊢
+  -- Step 1: core.mem.take s.t
+  obtain ⟨⟨t0, _⟩, mid0, hTake, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨_, mid0a, hDef, hTakeRet⟩ := bind_body_ok hTake
+  obtain ⟨_, hcutDef⟩ := body_prefix _ _ hDef
+  have hTakeLift := MBody.evalWith_lift_ok hTakeRet
+  have hlegAfterTake : AllReplies (LegalReply pureSessionProgram.closures o) mid0 := by
+    rw [hTakeLift.2]
+    exact allReplies_suffix (hcutDef ▸ hleg)
+  have ht0 : t0 = s.t := (Prod.mk.inj (Result.ok_injective hTakeLift.1)).1.symm
+  subst ht0
+  -- Step 2: clone params
+  obtain ⟨v, hClone, run⟩ := bind_lift_ok run
+  -- Step 3: check.Checker.new
+  obtain ⟨ck, mid1, hNew, run⟩ := bind_body_ok run
+  obtain ⟨uNew, hcutNew⟩ := body_prefix _ _ hNew
+  have hlegNew : AllReplies (LegalReply pureSessionProgram.closures o) uNew :=
+    fun x hx => hlegAfterTake x (hcutNew ▸ List.mem_append_left _ hx)
+  have hlegAfterNew : AllReplies (LegalReply pureSessionProgram.closures o) mid1 :=
+    allReplies_suffix (hcutNew ▸ hlegAfterTake)
+  have hNewTrunc := body_truncate _ (hcutNew ▸ hNew)
+  obtain ⟨ck₀, hNewSrc, hMod0, _, hckT, hckEnv⟩ :=
+    EvalPollSim.checker_new_sim (fun _ => hrep.phys.nameMapFlat) hlegNew hNewTrunc
+  -- Step 4: nbe.Engine.native_on_demand ck.en
+  obtain ⟨e1, hOnDemand, run⟩ := bind_lift_ok run
+  unfold nbe.Engine.native_on_demand at hOnDemand
+  have he1 : e1 = { ck.en with native := .OnDemand } := (Result.ok_injective hOnDemand).symm
+  subst he1
+  let ck1 : check.Checker := { ck with en := { ck.en with native := .OnDemand } }
+  let ck1₀ : check.Checker := { ck₀ with en := { ck₀.en with native := .OnDemand } }
+  have hqc : QueryChecker s.env params s.t st ck1₀ := ⟨v, ck₀, hClone, hNewSrc, rfl⟩
+  have hMod1 : EvalPollSim.CheckerEqModToken ck1 ck1₀ := by
+    refine ⟨?_, hMod0.2⟩
+    have h1 := hMod0.1
+    unfold EvalPollSim.EngineEqModToken at h1 ⊢
+    change { ck.en with native := .OnDemand } =
+      { { ck₀.en with native := .OnDemand } with
+        budget := { ck₀.en.budget with cancel := ck.en.budget.cancel } }
+    rw [h1]
+  -- Derive physical, Inv, OuterOK, EvalTransferWF on ck1
+  obtain ⟨G0, storeInv0⟩ := hstate.inv
+  have hnat0 := hstate.nat authorizedNatReserved ck1₀.en hkn
+  obtain ⟨G', Δ, hinv₀, ho₀, -, -, ht₀, henv₀, hctx₀, hkn₀, hloc₀, -, -, -, -⟩ :=
+    query_checker_ok (rows := g.rows) hqc hstate.store hstate.levels hstate.inst hstate.env hkn hnat0 storeInv0
+  have hinv1 : Inv (engineWorld ck1.en) G' Δ ck1.en := by
+    have hwEq : engineWorld ck1.en = engineWorld ck1₀.en := by
+      have h1 := hMod1.1; unfold EvalPollSim.EngineEqModToken at h1; rw [h1]; rfl
+    rw [hwEq]; exact query_inv_of_eqModToken hMod1.1 hinv₀
+  have ho1 : OuterOK g.rows ck1.en := query_outerOK_of_eqModToken hMod1.1 ho₀
+  have hck1T : ck1.en.t = s.t := hckT
+  have hck1Env : ck1.en.env = s.env := hckEnv
+  have hck1Ctx : ck1.en.context = synthetic.Context.LIVE := by
+    have h1 := hMod1.1; unfold EvalPollSim.EngineEqModToken at h1; rw [h1]; exact hctx₀
+  have hck1Kn : ck1.en.known = kn := by
+    have h1 := hMod1.1; unfold EvalPollSim.EngineEqModToken at h1; rw [h1]; exact hkn₀
+  have hck1Loc : ck1.en.locals.val = [] := by
+    have h1 := hMod1.1; unfold EvalPollSim.EngineEqModToken at h1; rw [h1]; exact hloc₀
+  have hck1Wanted : ck1.en.wanted = none := by
+    have h1 := hMod1.1; unfold EvalPollSim.EngineEqModToken at h1; rw [h1]; exact hqc.wanted
+  have hck₀Phys : EnginePhysOK g.rows ck₀.en := by
+    have hparamsIn : ∀ p ∈ v.val, p.val < arenaLen s.env.names := by
+      intro p hp
+      rw [quotientCloneParams hClone] at hp
+      have hmem : ∃ nm, DenotesName s p nm := by
+        clear hnd
+        generalize hl : params.val = l at hps hp
+        clear hl
+        induction hps with
+        | nil => cases hp
+        | cons h1 _ ih =>
+          rcases List.mem_cons.mp hp with rfl | hp'
+          · exact ⟨_, h1⟩
+          · exact ih hp'
+      obtain ⟨_, hden⟩ := hmem
+      have hcell : ∃ k, arenaCell s.env.name_keys p.val = some k := by
+        cases hden <;> exact ⟨_, ‹_›⟩
+      obtain ⟨_, hk⟩ := hcell
+      rw [hrep.phys.keys.tables.2.2.1, ← arenaVals_length hrep.phys.keys.tables.2.1]
+      rw [arenaCell_eq_vals hrep.phys.keys.tables.2.1] at hk
+      exact (List.getElem?_eq_some_iff.mp hk).1
+    have hctxNames : ContextNamesIn synthetic.Context.LIVE s.env.names := by
+      simp [ContextNamesIn, synthetic.Context.LIVE, KnownNamesIn, nbe.Known.NONE, Array.repeat]
+    unfold check.Checker.new check.Checker.with_safety at hNewSrc
+    obtain ⟨st1, hSt1, hNewSrc⟩ := bind_eq_ok hNewSrc
+    obtain ⟨en, hEn, hNewSrc⟩ := bind_eq_ok hNewSrc
+    cases Result.ok_injective hNewSrc
+    have hSt1Phys : StorePhysOK st1 s.t.scope s.env.names := by
+      unfold nbe.Store.new_local_context at hSt1
+      obtain ⟨_, _, hSt1⟩ := bind_eq_ok hSt1
+      obtain ⟨_, _, hSt1⟩ := bind_eq_ok hSt1
+      obtain ⟨_, _, hSt1⟩ := bind_eq_ok hSt1
+      cases Result.ok_injective hSt1
+      exact ⟨⟨hst.termsIn.1, hst.termsIn.2⟩, ⟨hst.names.lvlNames, hst.names.valNames⟩⟩
+    exact engine_new_phys_ok hrep.phys.terms hrep.phys.termNames hrep.phys.envRows
+      hrep.phys.envNames hrep.phys.keys hctxNames hSt1Phys hparamsIn
+      (fun _ impossible => by cases impossible) hEn
+  have hck1₀Phys : EnginePhysOK g.rows ck1₀.en :=
+    ⟨⟨hck₀Phys.terms.terms, hck₀Phys.terms.storeTerms, hck₀Phys.terms.locals,
+      hck₀Phys.terms.frozen, hck₀Phys.terms.failureExpr⟩,
+     ⟨hck₀Phys.names.tNames, hck₀Phys.names.storeNames, hck₀Phys.names.envRows,
+      hck₀Phys.names.envNames, hck₀Phys.names.keys, hck₀Phys.names.known,
+      hck₀Phys.names.ctxNames, hck₀Phys.names.params, hck₀Phys.names.failureNames⟩⟩
+  have hck1Phys : EnginePhysOK g.rows ck1.en := enginePhysOK_of_eqModToken hMod1.1 hck1₀Phys
+  have hck1WF : EvalPollSim.EvalTransferWF ck1.en :=
+    { storeWF := hck1T ▸ hrep.phys.terms.store.terms.store
+      termLevelsWF := hck1T ▸ hrep.phys.terms.levels.mem
+      termLevelMapFlat := fun fm hfm => by
+        rw [hck1T] at hfm; exact hrep.phys.levelMapBase fm hfm
+      hintHeadsFlat := fun fm hfm => by
+        rw [hck1T] at hfm
+        change s.t.scope.hints.heads.base.flat = some fm at hfm
+        rw [hrep.phys.terms.store.hints.headsFlat] at hfm; cases hfm
+      hintPrevFlat := fun fm hfm => by
+        rw [hck1T] at hfm
+        change s.t.scope.hints.previous.base.flat = some fm at hfm
+        rw [hrep.phys.terms.store.hints.prevFlat] at hfm; cases hfm
+      namesWF := hck1Env ▸ hrep.phys.keys.tables.1
+      declsFlat := hck1Env ▸ hrep.phys.declsFlat
+      nameMapFlat := hck1Env ▸ hrep.phys.nameMapFlat
+      storeLevelsWF := hinv1.levels.mem
+      storeLevelMapFlat := hinv1.clearable.uFlat }
+  have hck1Flat : LevelMapBaseOK ck1.en.t := hck1T ▸ hrep.phys.levelMapBase
+  have hck1Vk : ck1.en.s.verdict_known = kn := by
+    have h1 := hMod1.1; unfold EvalPollSim.EngineEqModToken at h1; rw [h1]
+    change ck₀.en.s.verdict_known = kn
+    unfold check.Checker.new check.Checker.with_safety at hNewSrc
+    obtain ⟨_, _, hNewSrc⟩ := bind_eq_ok hNewSrc
+    obtain ⟨en, hEn, hNewSrc⟩ := bind_eq_ok hNewSrc
+    cases Result.ok_injective hNewSrc
+    obtain ⟨_, _, _, hKnEn, _, _, _, _, hVk, _, _, _⟩ := engine_new_fields hEn
+    exact hVk.trans (Result.ok_injective (hKnEn.symm.trans hkn))
+  have hck1Hold : HolderOK s.t s.env ck1.en.s.verdict_known ck1.en.s.native := by
+    have h1 := hMod1.1; unfold EvalPollSim.EngineEqModToken at h1; rw [h1]
+    change HolderOK s.t s.env ck₀.en.s.verdict_known ck₀.en.s.native
+    unfold check.Checker.new check.Checker.with_safety at hNewSrc
+    obtain ⟨st1, hSt1, hNewSrc⟩ := bind_eq_ok hNewSrc
+    obtain ⟨en, hEn, hNewSrc⟩ := bind_eq_ok hNewSrc
+    cases Result.ok_injective hNewSrc
+    have hSt1Eq : st1.verdict_known = st.verdict_known ∧ st1.native = st.native := by
+      unfold nbe.Store.new_local_context at hSt1
+      obtain ⟨_, _, hSt1⟩ := bind_eq_ok hSt1
+      obtain ⟨_, _, hSt1⟩ := bind_eq_ok hSt1
+      obtain ⟨_, _, hSt1⟩ := bind_eq_ok hSt1
+      cases Result.ok_injective hSt1
+      exact ⟨rfl, rfl⟩
+    obtain ⟨_, _, _, _, _, _, _, _, hVk, hKeep, hClear, _⟩ := engine_new_fields hEn
+    by_cases hsame : st1.verdict_known = en.known
+    · rw [hVk, hKeep hsame, ← hsame, hSt1Eq.1, hSt1Eq.2]
+      exact hhold
+    · intro ctx' _
+      have hempty := hClear hsame
+      intro n hmem
+      rw [hempty] at hmem
+      cases hmem
+  have hops : ∀ x ∈ queryOperands q, x.val < termLen ck1.en.t.scope := by
+    rw [hck1T]
+    cases q with
+    | Whnf e | Infer e =>
+      intro x hx; simp [queryOperands] at hx; subst hx; exact hqBound
+    | DefEq a b =>
+      intro x hx; simp [queryOperands] at hx
+      rcases hx with rfl | rfl
+      · exact hqBound.1
+      · exact hqBound.2
+  -- Step 5: parse.query.answer ck1 q n
+  obtain ⟨⟨ansR, ck2⟩, mid2, hAns, run⟩ := bind_body_ok run
+  obtain ⟨uAns, hcutAns⟩ := body_prefix _ _ hAns
+  have hlegAns : AllReplies (LegalReply pureSessionProgram.closures o) uAns :=
+    fun x hx => hlegAfterNew x (hcutAns ▸ List.mem_append_left _ hx)
+  have hlegAfterAns : AllReplies (LegalReply pureSessionProgram.closures o) mid2 :=
+    allReplies_suffix (hcutAns ▸ hlegAfterNew)
+  obtain ⟨hp2, hwf2, hpre2, hstr2, henv2, hctx2, hkn2, hvk2, hnat2, hbk2, hmap2, hpk2, hretry2, hbd2⟩ :=
+    query_answer_frameP hck1WF hck1Phys hinv1 ho1 hck1Flat hck1Loc hck1Wanted hops hlegAfterNew hAns
+  rw [hck1T] at hpre2 hstr2 hbk2 hmap2 hpk2
+  rw [hck1Env] at henv2
+  rw [hck1Ctx] at hctx2
+  rw [hck1Kn] at hkn2
+  -- Step 6: wanted + into_parts
+  obtain ⟨wanted, hWanted, run⟩ := bind_lift_ok run
+  unfold nbe.Engine.impl.wanted at hWanted
+  have hwEq : wanted = ck2.en.wanted := (Result.ok_injective hWanted).symm
+  subst hwEq
+  obtain ⟨⟨t1, st1⟩, hParts, run⟩ := bind_lift_ok run
+  unfold check.Checker.into_parts nbe.Engine.into_parts at hParts
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hParts)
+  -- Common post-answer terms facts
+  have hnames1 : TermNamesIn ck2.en.t s.env.names := henv2 ▸ hp2.names.tNames
+  have hgrow1_tmp : ArenasExtend s { s with t := ck2.en.t } :=
+    arenasExtend_terms_of_prefix hrep.phys.terms hp2.terms.terms hpre2
+  have henvOK1 : EnvOK ck2.en.t s.env synthetic.Context.LIVE g.rows :=
+    hrep.live.grow hgrow1_tmp.2.2.1 hrep.phys.terms.levels.mem hp2.terms.terms.levels.mem hgrow1_tmp.2.2.2.1
+  revert run
+  cases hW : ck2.en.wanted with
+  | none =>
+    intro run
+    dsimp only at run
+    obtain ⟨fin, _⟩ := MBody.evalWith_lift_ok run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+    obtain ⟨hrep1, hgrow1⟩ := flushInput_of_query_terms hrep hquiesc hp2.terms.terms hnames1
+      hpre2 hbk2 hmap2 henvOK1
+    refine {
+      state := hrep1
+      growth := hgrow1
+      recordUpdate := rfl
+      backing := hbk2
+      mapKeep := hmap2
+      hintChains := fun _ =>
+        let h := hp2.terms.terms.store.hints
+        ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj, h.headsListed⟩
+      image := fun img himg => singleBaseImage_of_packing hpk2 hbk2 hmap2 himg
+      extendsImage := fun img _ hext => extendingBase_of_prefix hrep.phys.terms hp2.terms.terms hgrow1 hext
+      strings := fun hutf8 => by unfold TermStringsUtf8 at hutf8 ⊢; rw [hstr2]; exact hutf8
+      bounds := fun e he => hbd2 e he
+      answer := fun a ha mq ma hqDen haDen => ?_ }
+    subst ha
+    have hqRows : QuerySafeRows s k g := ⟨hrep.phys.envRows, hsafe.complete, hsafe.sound⟩
+    have hAnsTrunc := body_truncate _ (hcutAns ▸ hAns)
+    cases q <;> cases mq <;> try exact False.elim hqDen
+    all_goals
+      obtain ⟨hpsEq, hqMatch⟩ := hqDen
+      have hpsMq : List.Forall₂ (DenotesName s) params.val _ := hpsEq.symm ▸ hps
+      have hndMq : List.Nodup _ := hpsEq.symm ▸ hnd
+      cases a <;> cases ma <;> try exact False.elim haDen
+      all_goals
+        exact query_answer_soundP hrep.phys.keys hrep.phys.terms.store hqRows hinv hpsMq hndMq hkn
+          hstate ⟨.refl _, fun _ _ h => h⟩ hqc hMod1 hck1WF hck1Phys hck1Flat
+          hqMatch hnoFree hlegAns hAnsTrunc hW haDen
+  | some op =>
+    intro run
+    dsimp only at run
+    obtain ⟨⟨hm, vback⟩, hVerd, run⟩ := bind_lift_ok run
+    unfold nbe.Store.verdicts at hVerd
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hVerd)
+    obtain ⟨⟨accepted, t2, hm1⟩, mid3, hAuth, run⟩ := bind_body_ok run
+    obtain ⟨_, hcutAuth⟩ := body_prefix _ _ hAuth
+    have hlegAfterAuth : AllReplies (LegalReply pureSessionProgram.closures o) mid3 :=
+      allReplies_suffix (hcutAuth ▸ hlegAfterAns)
+    -- Extract StoreInv on ck2.en.s from hretry2 op hW
+    obtain ⟨G2, hqp2⟩ := hretry2 op hW
+    have hstoreInv2 : StoreInv (staticWorld ck2.en.t s.env synthetic.Context.LIVE kn) G2 ck2.en.s s.env := by
+      have hw2 : engineWorld ck2.en = staticWorld ck2.en.t s.env synthetic.Context.LIVE kn :=
+        engineWorld_eq_staticWorld rfl henv2 hctx2 hkn2
+      have hsi := hqp2.inv.toStoreInv (W := engineWorld ck2.en)
+      rw [hw2, henv2] at hsi
+      exact hsi
+    have hclosed1 : DeclsClosed ck2.en.t s.env := hrep.caches.declsClosed.grow hrep.live hgrow1_tmp.2.2.1
+    have hhold1 : HolderOK ck2.en.t s.env ck2.en.s.verdict_known ck2.en.s.native := by
+      rw [hvk2, hnat2]
+      exact hck1Hold.grow hgrow1_tmp.2.2.1 hgrow1_tmp.2.2.2.1 (.refl _) (.refl _)
+        (fun _ d hd => ⟨d, hd, .refl d⟩)
+    have hvk1Eq : ck2.en.s.verdict_known = kn := hvk2.trans hck1Vk
+    have hflat1 : LevelMapBaseOK ck2.en.t := hrep.phys.levelMapBase.of_mapKeep hmap2
+    obtain ⟨hp3, hpre3, hbk3, hmap3, hpk3, _, henvOK2, hclosed2, hhold2, _, hstoreInv3,
+        harenas3, hlevels3, hnodes3⟩ :=
+      queryAuthorized_stepP hp2.terms.terms hflat1 henvOK1 hkn hkr hclosed1 hhold1 hvk1Eq
+        hstoreInv2 hlegAfterAns hAuth
+    have hnames2 : TermNamesIn t2 s.env.names :=
+      ⟨fun i u hu => hnames1.levels i u (hlevels3 ▸ hu),
+       fun i nd hn => hnames1.nodes i nd (hnodes3 ▸ hn)⟩
+    have hpre12 : TermsPrefix s.t t2 := hpre2.trans hpre3
+    have hbk12 : TermsBackingKept s.t t2 := hbk2.trans hbk3
+    have hmap12 : Layered.Session.MapKeep s.t t2 := hmap2.trans hmap3
+    have hpk12 : PackingKeep s.t t2 := hpk2.trans hpk3
+    obtain ⟨hrep2, hgrow2⟩ := flushInput_of_query_terms hrep hquiesc hp3 hnames2
+      hpre12 hbk12 hmap12 henvOK2
+    have hsafe2 : SafeRowsFor { s with t := t2 } k g :=
+      ⟨fun row hr => let ⟨h, d, hd, hden⟩ := hsafe.complete row hr; ⟨h, d, hd, hden.mono hgrow2⟩,
+       fun h d hd hu hp => let ⟨row, hr, hden⟩ := hsafe.sound h d hd hu hp; ⟨row, hr, hden.mono hgrow2⟩⟩
+    have hps2 : List.Forall₂ (DenotesName { s with t := t2 }) params.val ps :=
+      hps.imp fun _ _ h => h.mono hgrow2
+    have hst1Phys : StorePhysOK { ck2.en.s with native := hm1 } ck2.en.t.scope s.env.names :=
+      ⟨⟨hp2.terms.storeTerms.1, hp2.terms.storeTerms.2⟩,
+       ⟨henv2 ▸ hp2.names.storeNames.lvlNames, henv2 ▸ hp2.names.storeNames.valNames⟩⟩
+    have hst2Phys : StorePhysOK { ck2.en.s with native := hm1 } t2.scope s.env.names :=
+      storePhysOK_mono hp2.terms.terms.store.terms.store hp3.store.terms.store
+        hrep.phys.keys.tables.1 hrep.phys.keys.tables.1 hst1Phys hpre3 (NamesPrefix.refl _)
+    have hhold2' : HolderOK t2 s.env ({ ck2.en.s with native := hm1 }).verdict_known hm1 := by
+      change HolderOK t2 s.env ck2.en.s.verdict_known hm1
+      rw [hvk1Eq]; exact hhold2
+    have hstate2 : QueryState g.rows s.env kn t2 { ck2.en.s with native := hm1 } :=
+      ⟨hp3.store, hp3.levels, hp3.inst, henvOK2, hclosed2, hhold2 synthetic.Context.LIVE hkr.headsAt,
+       G2, hstoreInv3⟩
+    have hlenLe : termLen s.t.scope ≤ termLen t2.scope :=
+      termLen_le_of_prefix hrep.phys.terms.store.terms.store hp3.store.terms.store hpre12
+    have hqBound2 : match (generalizing := false) q with
+        | .Whnf e | .Infer e => e.val < termLen t2.scope
+        | .DefEq a b => a.val < termLen t2.scope ∧ b.val < termLen t2.scope := by
+      cases q with
+      | Whnf e | Infer e => exact Nat.lt_of_lt_of_le hqBound hlenLe
+      | DefEq a b => exact ⟨Nat.lt_of_lt_of_le hqBound.1 hlenLe, Nat.lt_of_lt_of_le hqBound.2 hlenLe⟩
+    have hnoFree2 : match (generalizing := false) q with
+        | .Whnf e | .Infer e => scope_backend.Storage.has_free_at t2.scope e = .ok false
+        | .DefEq a b =>
+            scope_backend.Storage.has_free_at t2.scope a = .ok false ∧
+            scope_backend.Storage.has_free_at t2.scope b = .ok false := by
+      cases q with
+      | Whnf e | Infer e =>
+        exact has_free_at_of_extends hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree
+      | DefEq a b =>
+        exact ⟨has_free_at_of_extends hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree.1,
+          has_free_at_of_extends hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree.2⟩
+    have hnext := ih () ({ s with t := t2 }, params, q, n, { ck2.en.s with native := hm1 })
+      mid3 (r, out) rest (MBody.evalWith_call_ok run)
+      k g ps kn hrep2 hsafe2 hinv hquiesc hps2 hnd hst2Phys hhold2' hkn hkr hstate2
+      hqBound2 hnoFree2 hlegAfterAuth
+    have hstr12 : TermStringsUtf8 s.t → TermStringsUtf8 t2 := by
+      intro hutf8 i str hcell
+      have hcell1 : arenaCell ck2.en.t.scope.strs i = some str := by
+        rw [arenaCell_agree hp3.store.terms.store.strs hp2.terms.terms.store.terms.store.strs harenas3.strs.symm]
+        exact hcell
+      rw [hstr2] at hcell1
+      exact hutf8 i str hcell1
+    exact queryLoopPost_of_step hrep.phys.terms hp3 hgrow2 hbk12 hmap12 hpk12 hstr12 hnext
 
 /-- m1a §6.5: what a `query` run from `s` to `s'` with result `r` establishes: on an answer, the parameters and the
 query's operands denote a model query whose answer the result denotes, and the model steps to it; on a refusal, the

@@ -313,7 +313,7 @@ private theorem storage_node_strs_eq {s : scope_backend.Storage} {node : expr_as
       cases Result.ok_injective call
       rfl
 
-private theorem terms_node_strs_eq {t t' : term.Terms} {node : expr_ast.Node} {e : U32}
+theorem terms_node_strs_eq {t t' : term.Terms} {node : expr_ast.Node} {e : U32}
     (hne : ∀ str, node ≠ .Str str)
     (call : t.node node = .ok (e, t')) : t'.scope.strs = t.scope.strs := by
   unfold term.Terms.node scope_backend.Storage.construct at call
@@ -608,7 +608,7 @@ private theorem internBinary_strs {s : scope_backend.Storage} {kind : scope_back
       have h := binaryLoop_strs s kind binder tw a b len _ _ _ isBin _ res hloop
       cases res <;> (cases Result.ok_injective call; exact h)
 
-private theorem storageIntern_strs {s : scope_backend.Storage} {shape : scope_store.Shape}
+theorem storageIntern_strs {s : scope_backend.Storage} {shape : scope_store.Shape}
     {out : Option U32 × scope_backend.Storage}
     (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s shape = .ok out) :
     out.2.strs = s.strs := by
@@ -692,7 +692,7 @@ private theorem subst_strs (v : U32) :
     try cases Result.ok_injective call
     first | rfl | (simp_all)
 
-private theorem terms_subst_many_strs_u_eq {t t' : term.Terms} {e r : U32} {vs : Slice U32}
+theorem terms_subst_many_strs_u_eq {t t' : term.Terms} {e r : U32} {vs : Slice U32}
     (call : t.subst_many e vs = .ok (r, t')) :
     t'.scope.strs = t.scope.strs ∧ t'.u = t.u := by
   unfold term.Terms.subst_many term.scope_adapter.many at call
@@ -1066,7 +1066,7 @@ private theorem termsLevelArenaWF {t t' : term.Terms} {n : level_ast.Univ} {i : 
   cases Result.ok_injective hl
   exact (Leap.Host.Transfer.term.Universes.level_wf hw hf hu).1
 
-private theorem workerExportLevel_src {own : Option InputId} {q rest : Cursor pureSignature}
+private theorem verdictExportLevel_src {own : Option InputId} {q rest : Cursor pureSignature}
     {en : nbe.Engine} {l : U32} {out : U32 × nbe.Engine}
     (source : ArenaWF en.s.u.levels) (target : ArenaWF en.t.u.levels)
     (flat : Layered.Nbe.LevelMapFlatOK en.t.u)
@@ -1251,7 +1251,7 @@ private theorem workerDiagnosticLevels_physP {own : Option InputId} {rows : U32 
   · rename_i hvalid
     cases Result.ok_injective step
     obtain ⟨⟨u, en'⟩, after, exportRun, run⟩ := bind_body_ok run
-    have hexp := workerExportLevel_src hwf.storeLevelsWF hwf.termLevelsWF hwf.termLevelMapFlat legal exportRun
+    have hexp := verdictExportLevel_src hwf.storeLevelsWF hwf.termLevelsWF hwf.termLevelMapFlat legal exportRun
     obtain ⟨hp1, hu, _⟩ := exportLevel_workerPost_src rows engine _ (u, en') hexp hwf hp
     obtain ⟨_, cut⟩ := body_prefix _ _ exportRun
     have legalAfter := allReplies_suffix (cut ▸ legal)
@@ -2121,37 +2121,11 @@ private theorem workerException_physP {own : Option InputId} {rows : U32 → Opt
 
 /-! ### 6. Public `workerVerdictBody` and `diagnostic_verdict_phys_frameP` -/
 
-/-- Generated Twin body shared by `nbe.diagnostic.verdict` (both its monomorphized call in
-`nbe.Engine.infer_term` and its inlined tail in `eval_term`, `types_agree`, `read_back`,
-`check_decl_type`, and `check_decl_value`). -/
-noncomputable def workerVerdictBody {α : Type} (en : nbe.Engine) (r : core.result.Result α nbe.Fail) :
-    Body pureSignature (core.result.Result α (error_ast.Error error.Diagnostic) × nbe.Engine) :=
-  core.result.Result.casesOn r
-    (fun a => Body.lift (.ok (.Ok a, en))) fun _ =>
-    (Body.lift en.take_failure).bind fun taken =>
-      (Body.lift (nbe.Engine.impl.wanted taken.2)).bind fun wanted =>
-        if core.option.Option.is_some wanted = true then
-          Body.lift do
-            let d ← core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromShared0Str
-                (toStr "stopped for a native verdict")
-            .ok (.Err (.Unsupported d), taken.2)
-        else
-          (Twin.Body.Kernel.nbe.diagnostic.exception taken.2 taken.1).bind fun failure =>
-            (Body.lift (error.ErrorDiagnostic.local_context_mut failure.1)).bind fun localCtx =>
-              Option.casesOn localCtx.1
-                ((Twin.Body.Kernel.error.ErrorDiagnostic.attach (localCtx.2 none) failure.2.t failure.2.env).bind
-                  fun err => Body.lift (.ok (.Err err, failure.2)))
-                fun value =>
-                  (Body.lift (nbe.diagnostic.Engine.diagnostic_context failure.2)).bind fun ctx =>
-                    (Twin.Body.Kernel.error.ErrorDiagnostic.attach
-                      (localCtx.2 (some { locals := ctx.locals, bound := value.bound })) failure.2.t failure.2.env).bind
-                        fun err => Body.lift (.ok (.Err err, failure.2))
-
 /-- frame §4.1, plan §4 row 4: Physical, transfer, interner-free worker names, `NamesKey`,
 string-arena, and error-attachment run frame for `nbe.diagnostic.verdict` on both `.Ok` and
 `.Err` verdicts (including `take_failure`, native-stop, every iteration of `exception`, and
-both `error.ErrorDiagnostic.attach` sites), parameterized over HostRef's signed `quote` and
-`ty_value` worker specs. -/
+both `error.ErrorDiagnostic.attach` sites), calling HostRef's `engine_quote_worker_phys_runP`
+and `engine_ty_value_worker_phys_runP` directly. -/
 theorem diagnostic_verdict_phys_frameP {α : Type}
     {own : Option InputId} {rows : U32 → Option env.Decl}
     {en en' : nbe.Engine} {r : core.result.Result α nbe.Fail}
