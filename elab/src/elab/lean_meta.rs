@@ -159,6 +159,9 @@ pub struct MetaHost<C: Core> {
     ident_raws: Box<[(u32, Option<Obj<lean_rt::views::SubstringRaw>>)]>,
     /// The current module's text (a persistent Lean string), which source information spans.
     source: Obj<lean_rt::view::Str>,
+    /// A native text found equal to `source` (the parser view's), with the `source` it was compared with: syntax in
+    /// expression metadata over the module's text shares these instead of copying the text at each conversion.
+    source_text: Option<(std::rc::Rc<str>, Obj<lean_rt::view::Str>)>,
     diagnostic_file: Option<Obj<messages::DiagnosticFile>>,
     /// The LeapMeta functions building Lean's info trees, and the number of info tree conversions so far.
     /// The term primitives' Lean functions, resolved at load.
@@ -1945,6 +1948,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         ident_raws: vec![(0, None); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         source: persistent_source(""),
+        source_text: None,
         diagnostic_file: None,
         term_fns: None,
         info_epoch: 0,
