@@ -31,7 +31,7 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms
 namespace Layered.Check
 
 /-- A successful `Arena::drain_from` keeps the first `n` cells of an in-memory arena. -/
-theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hArc : ArcBaseGetMutLaw) {a a' : verified_arena.Arena α} {n : Usize}
+theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] {a a' : verified_arena.Arena α} {n : Usize}
     {rem : alloc.vec.Vec α} (hwf : ArenaWF a)
     (h : verified_arena.Arena.drain_from a n = Result.ok (some rem, a')) :
     ArenaWF a' ∧ arenaVals a' = (arenaVals a).take n.val := by
@@ -74,7 +74,7 @@ theorem arena_drain_from_vals {α : Type} [Leap.EndStatement.ArenaRecord α] (hA
         split at h
         · cases Result.ok_injective h
         · obtain ⟨⟨base, back⟩, hex, h⟩ := bind_eq_ok h
-          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok hArc hex
+          obtain ⟨rfl, hback⟩ := arc_exclusive_mut_ok arcBaseGetMutLaw hex
           obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
           split at h
           · rename_i hb2t
@@ -168,7 +168,7 @@ theorem settle_batch_loop_empty (b : parse.Batch) :
   sorry
 
 /-- `Input::flush` (`parse.rs`) on a drained input keeps its terms, environment, views and transaction. -/
-theorem flush_idle (hMapErr : MapErrOkLaw)
+theorem flush_idle
     {inp inp' : parse.Input} (hj : inp.jobs.val = [])
     (h : parse.Input.flush inp = Result.ok (.Ok (), inp')) :
     inp'.t = inp.t ∧ inp'.env = inp.env ∧ inp'.jobs.val = [] ∧
@@ -180,7 +180,7 @@ theorem flush_idle (hMapErr : MapErrOkLaw)
 /-- `Input::rollback` (`parse/transaction.rs:558-588`) with no batch in flight, to a checkpoint
 whose terms `t0` and environment `e0` the current ones extend, restores `t0`'s arenas and term-store
 invariants and an environment that agrees with `e0`, closing the checkpoint. -/
-theorem input_rollback_restores (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw) {inp inp' : parse.Input}
+theorem input_rollback_restores {inp inp' : parse.Input}
     {cp : parse.transaction.Checkpoint} {t0 : term.Terms} {e0 : env.Environment}
     {snaps : List env.Environment}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
@@ -618,7 +618,6 @@ when the target checking cache is empty or agrees with the source. -/
 theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok : StoreOK t.u.levels t.scope) (hok' : StoreOK t'.u.levels t'.scope)
-    (hlw : LevelArenaWF t.u.levels) (hlw' : LevelArenaWF t'.u.levels)
     (hterms : TermArenasEq t'.scope t.scope)
     (hcL : arenaCell t'.u.levels = arenaCell t.u.levels) (hE : EnvAgrees ev' ev)
     (hc : ev'.checking_cache = none ∨ ev'.checking_cache = ev.checking_cache) (hrows : EnvRows ev rows)
@@ -666,7 +665,7 @@ theorem staticWorld_agree {t t' : term.Terms} {ev ev' : env.Environment}
 static world, environment invariant, name tables and term-store invariants, with the checkpoint closed
 (`parse/transaction.rs:558-588`). The checkpoint's journal entry `e0` agrees with `inpC`'s environment,
 as `env_begin_journaled` gives. -/
-theorem input_rollback_world (hArc : ArcGetMutLaw) (hMapErr : MapErrOkLaw)
+theorem input_rollback_world
     {inp inpC inp' : parse.Input} {cp : parse.transaction.Checkpoint} {e0 : env.Environment}
     {snaps : List env.Environment} {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
