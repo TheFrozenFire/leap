@@ -263,6 +263,7 @@ import Layered.Stateful.RecursorDependencyWalk
 import Layered.Stateful.BlockFootprint
 import Layered.Stateful.SaveDeclsBorrow
 import Layered.Stateful.WorkerSubstituteP
+import Layered.Stateful.CheckerTermFrameLeaves
 import Layered.Nbe.Physical.Knot
 import Layered.Check.TermArenasEq
 import Layered.Check.VerifierLevelP
