@@ -2705,8 +2705,8 @@ private theorem repCaches_commit_close
             have hwK : ArenaWF sOut.env.name_keys := by rw [hkeysOut]; exact p.keys.keys.tables.2.1
             have hsiOut : StoreInv (staticWorld sOut.t sOut.env sFl.context sFl.context.known) G st sOut.env := by
               rw [htEq]
-              exact storeInv_staticWorld_agree p.terms.phys.store p.terms.phys.store p.terms.phys.levels
-                p.terms.phys.levels (TermArenasEq.refl _) rfl hag (.inr hcc) p.envRows
+              exact storeInv_staticWorld_agree p.terms.phys.store p.terms.phys.store
+                (TermArenasEq.refl _) rfl hag (.inr hcc) p.envRows
                 p.keys.keys.tables.1 hwN p.keys.keys.tables.2.1 hwK hsi
             refine ⟨htag', rows2, G, fun _ => rfl,
               fun slot text hmem => by rw [resolve_agree hag]; exact hkn slot text hmem,
@@ -3398,7 +3398,7 @@ theorem commit_close_after_flush_core
     rw [hgMarks] at h0
     exact hj2 _ (by simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using h0)
   obtain ⟨hjourEnv, hagEnv5, hnames5, hkeys5, hcc5⟩ :=
-    env_commit_journaled Layered.Check.arcGetMutLaw hjEnv2 hctSrc
+    env_commit_journaled hjEnv2 hctSrc
   obtain ⟨_, -, hkF5, hrF5, hpsF5, heF5⟩ := env_commit_frame (rows := rows2) hctSrc
   have hrows5 : EnvRows e5 rows2 := hrF5 hrows2
   have hkeys5OK : NameKeysOK e5 := hkF5 hkeys2
@@ -3714,7 +3714,7 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
     rw [hmk1.names, ← hmk1.agrees.2.2.2.2.2.2.1, arenaVals_length hst1.1]
   have hnkLen1 : smIn.cp.names.val = (arenaVals smIn.e0.name_keys).length := by
     rw [hmk1.names, hst1.2.2.1, ← hmk1.agrees.2.2.2.2.2.2.2, arenaVals_length hst1.2.1]
-  obtain ⟨hEnvJ1, hag1, hwNm2, hwNk2, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv0
+  obtain ⟨hEnvJ1, hag1, hwNm2, hwNk2, _⟩ := env_rollback_journaled hjEnv0
     hp.keys.keys.tables.1 hp.keys.keys.tables.2.1 hnmLen1 hnkLen1 henv1
   obtain ⟨hModJ1, hOrdJ1, hArtJ1, hCopJ1, hCofJ1, hOwnJ1, hClo1, hId1, hNm1, hPar1, hRep1, hBlk1,
     hNatMod1, hNatIdx1⟩ := rollback_views_maps_journaled hm' rfl rfl hidleIn hviewsRb1
@@ -3730,7 +3730,7 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
     rw [hmk2.names, ← hmk2.agrees.2.2.2.2.2.2.1, arenaVals_length hst2.1]
   have hnkLen2 : smOut.cp.names.val = (arenaVals smOut.e0.name_keys).length := by
     rw [hmk2.names, hst2.2.2.1, ← hmk2.agrees.2.2.2.2.2.2.2, arenaVals_length hst2.2.1]
-  obtain ⟨hEnvJ2, hag2, hwNmSf, hwNkSf, _⟩ := env_rollback_journaled arcGetMutLaw hjEnv1
+  obtain ⟨hEnvJ2, hag2, hwNmSf, hwNkSf, _⟩ := env_rollback_journaled hjEnv1
     hwNm2 hwNk2 hnmLen2 hnkLen2 henv2
   -- Extract view-map rollbacks for Step 2 (`s2 → sf`) directly from `hviewsRb2`!
   have hvpOutIn : ViewPrefixes smOut.inpC.views smIn.inpC.views := by
@@ -3905,8 +3905,8 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
     have hniFlat : s2.env.name_intern.flat = s.env.name_intern.flat :=
       hag1.2.2.2.2.2.1.trans (hjEnv0.2.2.2.2.2.1 smIn.e0 (by simp))
     have hlmFlat : s2.t.u.map.base.flat = s.t.u.map.base.flat :=
-      (Layered.Session.terms_rewind_map_flat arcGetMutLaw hrw1_call).trans
-        (Layered.Session.terms_freeze_map_flat arcGetMutLaw hfz1_call)
+      (Layered.Session.terms_rewind_map_flat hrw1_call).trans
+        (Layered.Session.terms_freeze_map_flat hfz1_call)
     have hintsAt : s2.t.scope.hints.packed = s.t.scope.hints.packed :=
       hrw1Back.2.1.trans hfz1Back.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
     obtain ⟨p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15⟩ := himg
@@ -3937,8 +3937,8 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
     have hniFlat : sf.env.name_intern.flat = s2.env.name_intern.flat :=
       hag2.2.2.2.2.2.1.trans (hjEnv1.2.2.2.2.2.1 smOut.e0 (by simp))
     have hlmFlat : sf.t.u.map.base.flat = s2.t.u.map.base.flat :=
-      (Layered.Session.terms_rewind_map_flat arcGetMutLaw hrw2).trans
-        (Layered.Session.terms_freeze_map_flat arcGetMutLaw hfz2)
+      (Layered.Session.terms_rewind_map_flat hrw2).trans
+        (Layered.Session.terms_freeze_map_flat hfz2)
     have hintsAt : sf.t.scope.hints.packed = s2.t.scope.hints.packed :=
       hrw2Back.2.1.trans hfz2Back.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
     obtain ⟨p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15⟩ := himg
@@ -4052,13 +4052,13 @@ private theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Di
       have hdu1Out : DepUndoAt s2 smOut :=
         depUndoAt_rollback_outer (hm'.depUndo smOut (List.mem_cons_of_mem _ List.mem_cons_self))
           (hm'.depUndo smIn List.mem_cons_self) hdesc1 hmk1.memoLen hmk1.packed.depsTail
-          hmk2.packed.depsTail hp.depsTail hdrain1 hloop1 htrunc1
+          hp.depsTail hdrain1 hloop1 htrunc1
       have hdu1M : DepUndoAt s2 m :=
         depUndoAt_rollback_outer (hm'.depUndo m (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hm0)))
           (hm'.depUndo smIn List.mem_cons_self) (le_trans hdesc2 hdesc1) hmk1.memoLen hmk1.packed.depsTail
-          (hm'.mark (j + 2) m hj).packed.depsTail hp.depsTail hdrain1 hloop1 htrunc1
+          hp.depsTail hdrain1 hloop1 htrunc1
       exact depUndoAt_rollback_outer hdu1M hdu1Out hdesc2 hmk2.memoLen hmk2.packed.depsTail
-        (hm'.mark (j + 2) m hj).packed.depsTail hdepsTail2 hdrain2 hloop2 htrunc2
+        hdepsTail2 hdrain2 hloop2 htrunc2
     outermost := fun hnil => by
       dsimp only at hnil
       have hgNil : gOut.marks = [] :=
@@ -6998,14 +6998,14 @@ private theorem repCaches_commit_open_transport
           refine ⟨htag', jobRows, G, fun _ => rfl,
             fun slot text hmem => by dsimp only [sOut]; rw [resolve_agree hagEnv5]; exact hkn slot text hmem,
             heF5 _ _ henv,
-            storeInv_staticWorld_agree p.terms.phys.store p.terms.phys.store p.terms.phys.levels
-              p.terms.phys.levels (TermArenasEq.refl _) rfl hagEnv5 (.inr hcc5) p.envRows
+            storeInv_staticWorld_agree p.terms.phys.store p.terms.phys.store
+              (TermArenasEq.refl _) rfl hagEnv5 (.inr hcc5) p.envRows
               p.keys.keys.tables.1 hwN p.keys.keys.tables.2.1 hwK hsi, hlocs⟩
     poolPhys := fun st hst => let ⟨hin, hnm⟩ := hc.poolPhys st hst; ⟨hin, by dsimp only [sOut]; rw [hnames5]; exact hnm⟩
     entry := ⟨⟨⟨(indexMap_commit_ok_local him hT.1).mono fun _ h => NameOK.mono hxK h,
         indexMap_commit_ok_local him1 hT.2.1, indexMap_commit_ok_local him2 hT.2.2⟩,
       hc.entry.1.2.1,
-      DepClosed.grow hc.entry.1.2.2 p.terms.phys.store hxN (fun n ⟨d, hn⟩ => by
+      DepClosed.grow hc.entry.1.2.2 hxN (fun n ⟨d, hn⟩ => by
         refine ⟨d, ?_⟩
         unfold parse.views.Input.get_dependency parse.views.Input.check_dependency_visibility at hn ⊢
         dsimp only [sOut]
@@ -7418,7 +7418,7 @@ theorem commit_outer_publication_sim
     rw [hg1M'] at h0
     simpa only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] using h0
   obtain ⟨hjourEnv, hagEnv5, hnames5, hkeys5, hcc5⟩ :=
-    env_commit_journaled Layered.Check.arcGetMutLaw hjEnv0 hctSrc
+    env_commit_journaled hjEnv0 hctSrc
   obtain ⟨_, -, hkF5, hrF5, hpsF5, heF5⟩ := env_commit_frame (rows := g1.rows) hctSrc
   have hrows5 : EnvRows e5 g1.rows := hrF5 hrep1.packed.envRows
   have hkeys5OK : NameKeysOK e5 := hkF5 hrep1.packed.keys.keys
