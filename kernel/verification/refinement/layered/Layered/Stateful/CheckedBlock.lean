@@ -154,14 +154,26 @@ private theorem BlockResolutionWitness.of_lowered {s s₁ out : parse.Input} {ro
   · obtain ⟨h, d0, den, row, u, p, vis⟩ := w.strLit hn nm hnm
     exact ⟨h, d0, den, row, u, p, views ▸ vis⟩
 
-/-- m3-inductive §1.7: the source facts of a successful lowering of `block` at `s`. The lowered types and the
-constructors, in submission order, are what `Signature::into_decl` reads; `block_header` gives the header and the
-input `s₁` with the header's levels interned; `ordered_ctors` orders the constructors by family. -/
+/-- m3-inductive §1.7: the records a successful lowering of `block` at `s` builds (`inductive.rs:724-759`). Each type
+gives an `Ind` whose declaration is `Signature::into_decl` of its signature, with the block's parameters, the type's
+indices, its constructor names in submission order and the names of all the block's types; each constructor, in
+submission order, gives a `Ctor` whose declaration is `Signature::into_decl` of its signature, with its type's name
+and its position among that type's constructors. `block_header` gives the header and the input `s₁` with the header's
+levels interned; `ordered_ctors` orders the constructors by family. -/
 structure LoweredBlock (s : parse.Input) (block : declaration.InductiveBlock) (inds : alloc.vec.Vec inductive.Ind)
     (ctors0 ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader) (s₁ : parse.Input) : Prop where
-  types : List.Forall₂ (IndFromBlock s block.params) block.types.val inds.val
-  submitted : List.Forall₂ (fun p c => CtorFromBlock s block.params p.1.signature.name p.2 c)
-    (block.types.val.flatMap fun t => t.constructors.val.map (t, ·)) ctors0.val
+  types : List.Forall₂ (fun (tyb : declaration.Inductive) (ind : inductive.Ind) =>
+      declaration.Signature.into_decl tyb.signature s .Axiom tyb.unsafe_ false = .ok (.Ok ind.d) ∧
+      ind.params.val = block.params.val ∧ ind.indices.val = tyb.indices.val ∧
+      ind.ctors.val = tyb.constructors.val.map (·.signature.name) ∧ ind.nested.val = 0 ∧
+      ind.recursive = false ∧ ind.reflexive = false ∧ ind.all.val = block.types.val.map (·.signature.name))
+    block.types.val inds.val
+  submitted : List.Forall₂
+    (fun (p : declaration.Inductive × Nat × declaration.Constructor) (c : inductive.Ctor) =>
+      declaration.Signature.into_decl p.2.2.signature s .Axiom p.2.2.unsafe_ false = .ok (.Ok c.d) ∧
+      c.induct = p.1.signature.name ∧ c.index.val = p.2.1 ∧ c.params.val = block.params.val ∧
+      c.fields.val = p.2.2.fields.val)
+    (block.types.val.flatMap fun t => t.constructors.val.zipIdx.map fun (cb, j) => (t, j, cb)) ctors0.val
   header : inductive.block_header s (alloc.vec.Vec.deref inds) = .ok (.Ok header, s₁)
   ordered : inductive.ordered_ctors (alloc.vec.Vec.deref inds) ctors0 = .ok (.Ok ctors)
 
