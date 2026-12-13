@@ -62,9 +62,11 @@ theorem import_open_module_artifact_sim
     open_module_artifact_checked hrep hinv hmod himps.1 hctr hq hrun
   refine ⟨k', g', ctr', bound, growth, ?_, refused⟩
   intro mcp returned
-  obtain ⟨freshOut, freshIn, order, outDrawn, inDrawn, counter, inv, marks, _, rep⟩ :=
+  obtain ⟨freshOut, freshIn, order, outDrawn, inDrawn, counter, inv,
+    ⟨smIn, smOut, hgm, hcpIn, hcpOut, heOut, _, _, _, hrows⟩, _, rep⟩ :=
     opened mcp returned
-  exact ⟨freshOut, freshIn, order, outDrawn, inDrawn, counter, inv, marks, rep⟩
+  exact ⟨freshOut, freshIn, order, outDrawn, inDrawn, counter, inv,
+    ⟨smIn, smOut, hgm, hcpIn, hcpOut, heOut, hrows⟩, rep⟩
 
 private def importMark (k : Model.KM) (kind : Model.MarkKind) : Model.Mark :=
   ⟨k.entries.length, k.artifacts.length, kind, k.view, k.masked⟩
@@ -901,7 +903,6 @@ theorem certified_import_entries
           artifacts := (M.index, k.flushed.entries.length + installed.length,
             ⟨M.name, hash, M.toolchain, σ.provenance, M.imports.map Prod.fst,
               Model.rowNamesOf installed⟩) :: k.artifacts }
-      (∀ p ∈ Model.correspPairs kW k.flushed MW σ ν, φ.f p.1 = p.2) ∧
       Model.Realized k.flushed M σ ν installed ∧
       σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed ∧
       (∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
@@ -918,7 +919,7 @@ theorem certified_import_entries
   have safe := Model.import_reserved_safe (M_W := MW) (M_R := M) (φ := φ) hinvW
   have copies := Model.import_noncopy_transfer (M_R := M) wire noncopy
   have valid := Model.import_entries_valid hinvW hinv certW cert checkedW closureW sectionW refs realized extending
-  refine ⟨φ, extending, installed, identities, safe, ?_,
+  refine ⟨φ, installed, identities, safe, ?_,
     .importModule healthy inactive owned flushed hashAt encoding refs installed copies valid⟩
   intro e member row rowMem kind family eqName quot
   rcases List.mem_append.mp member with old | new
@@ -1899,7 +1900,7 @@ theorem import_realizes
   obtain ⟨openedModel, openedGhost, openedCtr, _, growOpen, openOk, _⟩ :=
     open_module_artifact_checked hrep hinv hmod imports.1 counter run.openLegal run.openModule
   obtain ⟨_, _, _, _, _, _, openedInv,
-    ⟨innerMark, publicationMark, openMarks, innerToken, publicationToken, _, _⟩, validMask, openedRep⟩ :=
+    ⟨innerMark, publicationMark, openMarks, innerToken, publicationToken, _, _, _, _, _⟩, validMask, openedRep⟩ :=
       openOk run.checkpoint rfl
   obtain ⟨header, parsed, matchingName, matchingToolchain, tag, direct⟩ :=
     import_manifest_at_payload hmod imports.2 run.initReader run.manifest
@@ -2387,7 +2388,7 @@ theorem import_module_artifact_sim
     have owned := hrep.views.ownersMatch.1.mp noUnowned
     obtain ⟨ν, decoded, postGhost, _, flushed, refs, realized, noncopy, growth, marks, publish⟩ :=
       import_realizes hrep hinv hmod hctr hq encoding hrun
-    obtain ⟨φ, _, installed, identities, safe, quot, step⟩ :=
+    obtain ⟨φ, installed, identities, safe, quot, step⟩ :=
       certified_import_entries hinv invW hquot quotW notRootW hcertR certW checkedW closureW sectionW
         healthy inactive owned flushed hash encoding refs realized noncopy
     exact ⟨φ, _, postGhost, rfl, growth, quot, marks, step, publish _ installed identities safe⟩
