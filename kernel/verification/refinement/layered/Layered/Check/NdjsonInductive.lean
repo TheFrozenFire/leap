@@ -294,7 +294,7 @@ theorem VisibleOK.with_t {inp : parse.Input} {t' : term.Terms} (hV : VisibleOK i
 `check_block`'s run with the supplied recursors on the input with the header's universe levels interned,
 which satisfies the invariants required by the block front; the safe records it reads have the facts that
 make them admissible, and every supplied recursor is total with distinct universe parameters. -/
-theorem add_export_block_ok (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
+theorem add_export_block_ok {rows : U32 → Option env.Decl}
     {input out : parse.Input} {v : json.Value} {kn : nbe.Known}
     (hokI : StoreOK input.t.u.levels input.t.scope) (hlwI : LevelArenaWF input.t.u.levels)
     (hinstI : InstOK input.t) (hEI : EnvOK input.t input.env synthetic.Context.LIVE rows)
