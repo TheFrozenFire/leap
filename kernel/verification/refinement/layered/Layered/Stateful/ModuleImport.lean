@@ -17,6 +17,7 @@ import Layered.Stateful.Module
 import Layered.Check.ModuleTableDecode
 import Layered.Check.ModuleDirectory
 import Layered.Check.ModulePayloadReads
+import Layered.Check.ModulePayloadStore
 import Layered.Check.Unwind
 import Layered.Terms.Hints
 import Layered.Check.ModuleDeclarationReads
@@ -13968,6 +13969,130 @@ private theorem replayImportedBounds {s : parse.Input} {k : Model.KM}
   · intro slot layout index key flag atSlot observed
     obtain ⟨raw, art, rfl, _, _, _, _, _, ⟨_, _, _, _, _, _, bound⟩, _⟩ := coupled slot layout atSlot
     exact bound index key flag observed
+
+private theorem reserved_display_name {text : Str} (member : text ∈ reservedTexts) :
+    ∃ nm : Model.Name, nm ∈ fixedSpellings ∧ Model.isReservedName nm = true ∧ bv text = joinBytes nm := by
+  simp only [reservedTexts, List.mem_cons, List.not_mem_nil, or_false] at member
+  rcases member with h | h | h | h | h <;> subst text
+  · exact ⟨`Nat, by decide, by decide, bv_lit (by decide) (ascii_of (by decide)) (by decide)⟩
+  · exact ⟨`Nat.zero, by decide, by decide, bv_lit (by decide) (ascii_of (by decide)) (by decide)⟩
+  · exact ⟨`Nat.succ, by decide, by decide, bv_lit (by decide) (ascii_of (by decide)) (by decide)⟩
+  · exact ⟨`Bool.true, by decide, by decide, bv_lit (by decide) (ascii_of (by decide)) (by decide)⟩
+  · exact ⟨`Bool.false, by decide, by decide, bv_lit (by decide) (ascii_of (by decide)) (by decide)⟩
+
+private theorem import_replay_reserved_safe
+    {opened replayed : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {keys : List U32} {installed : List Model.MEntry} {after : U32 → Option env.Decl}
+    (rep : RepM opened k g ctr) (growth : ArenasExtend opened replayed)
+    (packed : RepPacked replayed after)
+    (coverage : List.Forall₂ (fun h (row : Model.Row) => DenotesName replayed h row.name ∧
+      ∃ d, after h = some d ∧ DenotesRow replayed d row)
+      keys (installed.flatMap (·.wireRows)))
+    (origins : ∀ h d, after h = some d → g.rows h = some d ∨ h ∈ keys)
+    (safe : ∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
+      r.unsafeFlag = false ∧ r.partialFlag = false) :
+    ∀ h d text, after h = some d → arenaCell replayed.env.names h.val = some text → text ∈ reservedTexts →
+      d.unsafe_ = false ∧ d.«partial» = false := by
+  intro h d text row cells reserved
+  rcases origins h d row with old | new
+  · obtain ⟨prev, oldAt⟩ := arenaCell_of_lt rep.live.namesWF (rep.live.rowsNamed h d old)
+    have same := Option.some.inj ((growth.2.2.2.2.1 _ _ oldAt).symm.trans cells)
+    subst prev
+    exact rep.live.reservedSafe h d text old oldAt reserved
+  · obtain ⟨model, atRow, named, raw, found, denotes⟩ := Model.forall₂_mem_left coverage new
+    cases Option.some.inj (found.symm.trans row)
+    obtain ⟨nm, fixed, isReserved, display⟩ := reserved_display_name reserved
+    obtain ⟨plain, notAnonymous⟩ := fixed_plain nm fixed
+    have nameAt : DenotesName replayed h nm :=
+      display_denotes packed.keys.keys.tables plain notAnonymous cells display
+    have modelReserved : Model.isReservedName model.name = true :=
+      (DenotesName.functional nameAt named) ▸ isReserved
+    have member := (Model.flatMap_wireRows_perm installed).mem_iff.mp atRow
+    obtain ⟨entry, present, inside⟩ := List.mem_flatMap.mp member
+    obtain ⟨unsafeCleared, partialCleared⟩ := safe entry present model inside modelReserved
+    exact ⟨denotes.unsafeEq.trans unsafeCleared, denotes.partialEq.trans partialCleared⟩
+
+
+/-- Accepted replay preserves the live environment invariant at the actual installed rows. -/
+theorem import_replay_env_invariants
+    {opened replayed : parse.Input} {arg : parse.artifact.Module}
+    {reader : parse.artifact.wire.Reader} {tag : parse.artifact.manifest.Provenance}
+    {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
+    {k : Model.KM} {g : RepGhost} {ctr : Nat} {after : U32 → Option env.Decl}
+    {installed : List Model.MEntry}
+    (call : ReplayBinds opened replayed reader arg tag rows addresses)
+    (rep : RepM opened k g ctr) (growth : ArenasExtend opened replayed)
+    (packed : RepPacked replayed after)
+    (coverage : List.Forall₂ (fun h (row : Model.Row) => DenotesName replayed h row.name ∧
+      ∃ d, after h = some d ∧ DenotesRow replayed d row)
+      rows.declarations.val (installed.flatMap (·.wireRows)))
+    (origins : ∀ h d, after h = some d → g.rows h = some d ∨ h ∈ rows.declarations.val)
+    (safe : ∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
+      r.unsafeFlag = false ∧ r.partialFlag = false) :
+    PartialShape replayed.env ∧ EnvOK replayed.t replayed.env synthetic.Context.LIVE after := by
+  obtain ⟨_, _, imported⟩ := replayImportedBounds rep.views call.readRefs call.importedRows
+  obtain ⟨store, levels, inst, _, decodedGrowth, _⟩ := call.syntax_store rep.packed.terms.phys.store
+    rep.packed.terms.phys.levels rep.packed.terms.phys.inst imported
+  obtain ⟨decls, trace, keyOrder, installedRows, _, _, _⟩ := call.registration_frame rep.packed.envRows
+  obtain ⟨prepared, distinct⟩ := call.payload_prefix_fresh
+  have preparatoryTypes h d (read : g.rows h = some d) : TermClosed call.afterTerms.t d.ty :=
+    closed_at_growing_nodes (rep.live.tyClosed h d read) decodedGrowth.cells
+  obtain ⟨_, _, _, types, decodedRows⟩ :=
+    trace.preserves_store (rep.packed.envRows.kept prepared.1.1) ⟨store, levels, inst⟩
+      preparatoryTypes (keyOrder.symm ▸ distinct)
+  have byKey h : after h = installedByKey decls.flatten g.rows h :=
+    Result.ok_injective ((packed.envRows.map h).symm.trans (installedRows.map h))
+  have fromInput h d (read : after h = some d) : g.rows h = some d ∨ d ∈ decls.flatten := by
+    rw [byKey h, installedByKey] at read
+    cases selected : decls.flatten.find? (fun row => row.name == h) with
+    | none => exact .inl (by simpa only [selected, Option.orElse_none] using read)
+    | some row =>
+      have equal : row = d := Option.some.inj (by simpa only [selected, Option.orElse_some] using read)
+      exact .inr (equal ▸ List.mem_of_find?_eq_some selected)
+  have partialShape : PartialShape replayed.env := by
+    intro h d lookup flag
+    have read := Result.ok_injective ((packed.envRows.map h).symm.trans lookup)
+    rcases fromInput h d read with old | new
+    · exact rep.partialShape h d ((rep.packed.envRows.map h).trans (congrArg Result.ok old)) flag
+    · obtain ⟨value, hints, kind⟩ := trace.partial_definitions d new flag
+      rw [kind]
+      trivial
+  refine ⟨partialShape, {
+    table := packed.envRows
+    tyClosed := fun h d read => types h d ((byKey h).symm ▸ read)
+    valueClosed := fun h d val hints read kind => ?_
+    rhsClosed := fun h d np ni nm nmin rules kindFlag ind rule read kind mem => ?_
+    resLevel := fun h d np ni ctors rec refl nst all res idx read kind => ?_
+    ctorFields := fun h d parent params fields read kind => ?_
+    reservedSafe := import_replay_reserved_safe rep growth packed coverage origins safe
+    reservedNamed := fun text h _ read => ?_
+    rowsNamed := fun h d read => packed.envRows.names h d read ▸ (packed.envNames h d read).1
+    namesWF := packed.keys.keys.tables.1
+    declsFlat := fun fm read => (packed.declsFlat.flatOK fm read).1
+    nameMapFlat := fun fm read => (packed.nameMapFlat.flatOK fm read).1
+    quotKind := fun h d q read kind => ?_
+  }⟩
+  · rcases fromInput h d read with old | new
+    · exact closed_at_growing_nodes (rep.live.valueClosed h d val hints old kind) growth.2.2.1.cells
+    · exact (decodedRows d new).value val hints kind
+  · rcases fromInput h d read with old | new
+    · exact closed_at_growing_nodes
+        (rep.live.rhsClosed h d np ni nm nmin rules kindFlag ind rule old kind mem) growth.2.2.1.cells
+    · exact (decodedRows d new).rhs np ni nm nmin rules kindFlag ind rule kind mem
+  · have handles := (packed.envHandles h d read).2
+    rw [kind] at handles
+    exact handles.1
+  · rcases fromInput h d read with old | new
+    · exact rep.live.ctorFields h d parent params fields old kind
+    · exact (decodedRows d new).ctorFields parent params fields kind
+  · rw [resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE])] at read
+    obtain ⟨_, lookup, same⟩ := bind_eq_ok read
+    cases Result.ok_injective same
+    exact (packed.keys.nameMapOK lookup).2
+  · obtain ⟨tag, valid⟩ := Option.isSome_iff_exists.mp (packed.quotValid h d q read kind)
+    unfold quotKindOfStr? at valid
+    split at valid <;> try contradiction
+    all_goals exact ⟨_, strOfString_toStr (lit_fits _ (by decide))⟩
 
 private theorem replay_physical_frame {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {reader : parse.artifact.wire.Reader} {rawMod : parse.artifact.Module}
