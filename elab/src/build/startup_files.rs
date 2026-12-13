@@ -12,10 +12,10 @@
 //!
 //! A build that finds a list reads its ranges at its start, in pieces of up to 8 MiB on parallel threads, before it
 //! maps any of them, and keeps the list as it is: what the page cache holds after such a startup is no longer what the
-//! startup read. A listed file that is gone, is no longer a regular file, or has another size, device or inode (leap
-//! replaces its files by renaming a new one into place) counts as changed: it is not read, and the build records the
-//! list again, as it does after a list it cannot read whole. Reading only fills the page cache, so a stale list costs
-//! reads and never changes what the build does. A list no build has used for [`KEEP`] is removed.
+//! startup read. A list it cannot read whole, or with a listed file that is gone, is no longer a regular file, or has
+//! another size, device or inode (leap replaces its files by renaming a new one into place), it does not use: its
+//! startup runs as without a list and records a new one. Reading only fills the page cache, so a list costs reads and
+//! never changes what the build does. A list no build has used for [`KEEP`] is removed.
 
 #![forbid(unsafe_code)]
 
@@ -238,8 +238,11 @@ pub(super) fn prefetch(inputs: &super::Inputs) -> Started {
     let _ = std::fs::File::options().append(true).open(&list).and_then(|f| f.set_modified(std::time::SystemTime::now()));
     let (files, whole) = parse(&text);
     let (pieces, changed) = pieces(&files);
+    // A list that no longer holds is not used: the startup runs as without it, cold from a cold page cache, and records
+    // a new one. Read in part, it would make the startup warm enough to never record one again.
+    if !whole || changed || files.is_empty() { return Started { found: false, faults }; }
     read(&files, &pieces);
-    Started { found: whole && !changed && !files.is_empty(), faults }
+    Started { found: true, faults }
 }
 
 /// At the end of the startup of a build of `inputs` that `started`: record its list if it started without a usable one
