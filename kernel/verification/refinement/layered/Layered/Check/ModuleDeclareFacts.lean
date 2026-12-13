@@ -1192,7 +1192,7 @@ private theorem register_installed_loop0_facts (types : Slice U32) :
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
     have hSt := NameStep.of_str hnt hc hStr
-    have hFl := env_str_name_flat hnt hStr
+    have hFl := env_str_name_flat hStr
     have hc1 := str_name_compact hc hStr
     obtain ⟨st, fl, hc2, ht, hv, hd, hsp, hj, hb⟩ := ih { inp with env := e } _ _ p hSt.2.2.1 hc1 h
     exact ⟨hSt.trans st, fl.trans hFl, hc2, ht, hv, hd, hsp, hj, hb⟩
@@ -1220,7 +1220,7 @@ private theorem register_installed_loop1_facts (i1 : Usize) (first first1 : U32)
     obtain ⟨⟨_, e⟩, hStr, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     have hSt := NameStep.of_str hnt hc hStr
-    have hFl := env_str_name_flat hnt hStr
+    have hFl := env_str_name_flat hStr
     have hc1 := str_name_compact hc hStr
     obtain ⟨st, fl, hc2, ht, hv, hd, hsp, hj, hb⟩ := ih { inp with env := e } _ _ p hSt.2.2.1 hc1 h
     exact ⟨hSt.trans st, fl.trans hFl, hc2, ht, hv, hd, hsp, hj, hb⟩
