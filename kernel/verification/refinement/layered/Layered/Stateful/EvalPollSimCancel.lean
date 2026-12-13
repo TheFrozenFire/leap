@@ -271,14 +271,13 @@ private theorem interrupted_replace_invalid_proj {en : nbe.Engine}
     Aeneas.Std.uncurry_apply_pair, Option.getD_some]
   rw [← failure]
 
-private theorem plain_exception_consumes_no_replies
+private theorem plain_exception_loop_consumes_no_replies
     {en en' : nbe.Engine} {err res : error_ast.Error error.Diagnostic}
-    {q rest : Cursor pureSignature}
-    (run : (Twin.Body.Kernel.nbe.diagnostic.exception en (.Error err)).eval
-      (Twin.Body.Kernel.nbe.diagnostic.exception en (.Error err)).entry q = .ok ((res, en'), rest)) :
+    {q rest : Cursor pureSignature} {ev : env.Environment} {ctx : synthetic.Context}
+    (run : (Twin.Body.Kernel.nbe.diagnostic.exception_loop0 en (.Error err) ev ctx).eval
+      (Twin.Body.Kernel.nbe.diagnostic.exception_loop0 en (.Error err) ev ctx).entry q = .ok ((res, en'), rest)) :
     q = rest ∧ res = err ∧ en' = en := by
-  rw [Twin.Body.Kernel.nbe.diagnostic.exception.eq_body,
-    Twin.Body.Kernel.nbe.diagnostic.exception_loop0.eq_body] at run
+  rw [Twin.Body.Kernel.nbe.diagnostic.exception_loop0.eq_body] at run
   obtain ⟨calls, _, step⟩ := Body.mutual_local_run _ run
   dsimp only at step
   obtain ⟨_, returned, step⟩ := bind_lift_ok step
@@ -286,6 +285,15 @@ private theorem plain_exception_consumes_no_replies
   obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok step
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
   exact ⟨same.symm, rfl, rfl⟩
+
+private theorem plain_exception_consumes_no_replies
+    {en en' : nbe.Engine} {err res : error_ast.Error error.Diagnostic}
+    {q rest : Cursor pureSignature}
+    (run : (Twin.Body.Kernel.nbe.diagnostic.exception en (.Error err)).eval
+      (Twin.Body.Kernel.nbe.diagnostic.exception en (.Error err)).entry q = .ok ((res, en'), rest)) :
+    q = rest ∧ res = err ∧ en' = en := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.exception.eq_body] at run
+  exact plain_exception_loop_consumes_no_replies run
 
 private theorem attach_reads_no_poll
     (err : error_ast.Error error.Diagnostic) (t : term.Terms) (ev : env.Environment) :
@@ -1748,6 +1756,281 @@ private theorem checker_refusal_of_sort_cancelled
       (allReplies_suffix (inferCut ▸ legal)) ⟨inferredPost.1.2, trivial⟩
       true ⟨inferredPost.2.2, trivial⟩
   exact Rec.HasRecMode.toRecordedModeOK stoppedPost.2.2
+
+
+private theorem l014_cancel_as_nat_step (own : Option InputId) (x : In (146 : Fin 147)) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own (146 : Fin 147) x) (members (146 : Fin 147) x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, v⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change (Twin.Body.Kernel.nbe.Engine.as_nat.member (en, v)).evalWith calls _ q =
+    .ok (out, rest) at run
+  unfold Twin.Body.Kernel.nbe.Engine.as_nat.member at run
+  obtain ⟨⟨r, en₁⟩, mid, step, run⟩ := bind_call_ok run
+  have first := (ih _ _ _ _ _ step)
+  have post := first.2 legal ready
+  cases r with
+  | Err _ =>
+    obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+    subst mid
+    rw [← Result.ok_injective finish]
+    exact post
+  | Ok _ =>
+    obtain ⟨pre, cut⟩ := first.1
+    have next := ih _ _ _ _ _ (MBody.evalWith_call_ok run)
+    exact cancel_compose_after_false cut (post.false_of_success cut rfl) next.1
+      (next.2 (allReplies_suffix (cut ▸ legal)) (post.1 rfl))
+
+
+private theorem l014_cancel_pi_domain_step (own : Option InputId) (x : In (57 : Fin 147)) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own (57 : Fin 147) x) (members (57 : Fin 147) x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, pi⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change (Twin.Body.Kernel.nbe.Engine.pi_domain.member (en, pi)).evalWith calls _ q =
+    .ok (out, rest) at run
+  unfold Twin.Body.Kernel.nbe.Engine.pi_domain.member at run
+  cases pi <;> exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ready
+
+private theorem l014_cancel_nat_from_whnf_step (own : Option InputId) (x : In (144 : Fin 147)) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own (144 : Fin 147) x) (members (144 : Fin 147) x) := by
+  intro calls ih q out rest run
+  rcases x with ⟨en, v⟩
+  change (Twin.Body.Kernel.nbe.Engine.nat_from_whnf.member (en, v)).evalWith calls _ q =
+    .ok (out, rest) at run
+  unfold Twin.Body.Kernel.nbe.Engine.nat_from_whnf.member at run
+  exact ih (145 : Fin 147) (en, v, 0#u64) q out rest (MBody.evalWith_call_ok run)
+
+private theorem l014_cancel_ty_pi_step (own : Option InputId) (x : In (58 : Fin 147)) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own (58 : Fin 147) x) (members (58 : Fin 147) x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, ty⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change (Twin.Body.Kernel.nbe.Engine.ty_pi.member (en, ty)).evalWith calls _ q =
+    .ok (out, rest) at run
+  unfold Twin.Body.Kernel.nbe.Engine.ty_pi.member at run
+  obtain ⟨route, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  have early : ∃ pre, q = pre ++ mid ∧ AllFalsePolls pre ∧
+      (route.elim (fun _ => True) (fun out => out.2.aborted = false)) := by
+    cases ty with
+    | Value _ =>
+      obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok step
+      rw [← Result.ok_injective finish]
+      exact ⟨[], same.symm, (fun _ mem => nomatch mem), trivial⟩
+    | Term env₁ e =>
+      obtain ⟨view, _, step⟩ := bind_lift_ok step
+      obtain ⟨packed, _, read, step⟩ := bind_body_ok step
+      have sites : (Twin.Body.Kernel.nbe.View.impl.packed view e).ReadsWithin
+          (fun site : PureSite => site ≠ .cancelPoll) := by reads_within
+      obtain ⟨pre, cut, noPoll⟩ := sites.eval_consumed read
+      obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok step
+      refine ⟨pre, same ▸ cut, (allFalsePolls_iff_not_hasTruePoll _).mpr (no_true_poll_of_no_poll noPoll), ?_⟩
+      obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+      obtain ⟨isPi, _, finish⟩ := bind_eq_ok finish
+      by_cases yes : isPi = true
+      · rw [ite_eq_left yes] at finish
+        obtain ⟨⟨_, _⟩, _, finish⟩ := bind_eq_ok finish
+        rw [← Result.ok_injective finish]
+        exact ready
+      · rw [ite_eq_right yes] at finish
+        rw [← Result.ok_injective finish]
+        trivial
+  obtain ⟨pre, cut, preFalse, routeReady⟩ := early
+  have legal₁ := allReplies_suffix (cut ▸ legal)
+  refine cancel_compose_after_false cut preFalse (member_prefix consumed _ _ run) ?_
+  cases route with
+  | inr out' =>
+    obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+    rw [← Result.ok_injective finish]
+    exact .noReads (fun _ => routeReady) same.symm
+  | inl ty =>
+    obtain ⟨⟨r, en₁⟩, after, call, run⟩ := bind_call_ok run
+    have result := ih _ _ _ _ _ call
+    have post := result.2 legal₁ ready
+    cases r with
+    | Err _ =>
+      obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+      subst after
+      rw [← Result.ok_injective finish]
+      exact post
+    | Ok _ =>
+      obtain ⟨read, readCut⟩ := result.1
+      have legal₂ := allReplies_suffix (readCut ▸ legal₁)
+      refine cancel_compose_after_false readCut (post.false_of_success readCut rfl)
+        (member_prefix consumed _ _ run) ?_
+      obtain ⟨⟨r, en₂⟩, normalAt, normalize, run⟩ := bind_call_ok run
+      have post := (ih _ _ _ _ _ normalize).2 legal₂ (post.1 rfl)
+      obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+      subst normalAt
+      cases r with
+      | Err _ =>
+        rw [← Result.ok_injective finish]
+        exact post
+      | Ok _ =>
+        obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+        obtain ⟨shape, _, finish⟩ := bind_eq_ok finish
+        cases shape <;> rw [← Result.ok_injective finish] <;> exact post
+
+
+private theorem l014_cancel_type_level_step (own : Option InputId) (x : In (45 : Fin 147)) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own (45 : Fin 147) x) (members (45 : Fin 147) x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, v⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change (Twin.Body.Kernel.nbe.Engine.type_level.member (en, v)).evalWith calls _ q =
+    .ok (out, rest) at run
+  unfold Twin.Body.Kernel.nbe.Engine.type_level.member at run
+  obtain ⟨depth, _, run⟩ := bind_lift_ok run
+  by_cases overflow : depth > en.depth_limit
+  · replace run := (evalWith_dite_pos overflow).symm.trans run
+    obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+    obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+    obtain ⟨⟨_, _⟩, _, finish⟩ := bind_eq_ok finish
+    rw [← Result.ok_injective finish]
+    exact .noReads (fun impossible => by cases impossible) same.symm
+  · replace run := (evalWith_dite_neg overflow).symm.trans run
+    obtain ⟨⟨r, en₁⟩, mid, step, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ step).2 legal ready
+    obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
+    obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+    subst mid
+    rw [← Result.ok_injective finish]
+    exact post
+
+
+/-- If building a pending diagnostic consumes the terminal poll, the remaining
+binder steps and the plain-error retry consume no more replies. -/
+private theorem exception_after_build_cancelled
+    {en restored stopped en' : nbe.Engine} {pending : nbe.diagnostic.PendingDiagnostic}
+    {q afterBuild rest : Cursor pureSignature} {d : error.Diagnostic}
+    {err : error_ast.Error error.Diagnostic}
+    (restore : nbe.diagnostic.Engine.restore_diagnostic_state en pending.state = .ok restored)
+    (build : (Twin.Body.Kernel.nbe.diagnostic.build_diagnostic restored pending.kind).eval
+      (Twin.Body.Kernel.nbe.diagnostic.build_diagnostic restored pending.kind).entry q =
+        .ok ((.Err (), stopped), afterBuild))
+    (exactError : limits.exceeded .Cancelled = .ok (.Unsupported d))
+    (failure : stopped.failure = some (.Error (.Unsupported d)))
+    (run : (Twin.Body.Kernel.nbe.diagnostic.exception en (.Diagnostic pending)).eval
+      (Twin.Body.Kernel.nbe.diagnostic.exception en (.Diagnostic pending)).entry q =
+        .ok ((err, en'), rest)) :
+    afterBuild = rest ∧ err = .Unsupported d ∧ en'.budget = stopped.budget ∧
+      en'.aborted = en.aborted ∧ en'.probe = en.probe := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.exception.eq_body,
+    Twin.Body.Kernel.nbe.diagnostic.exception_loop0.eq_body] at run
+  obtain ⟨calls, actual, run⟩ := Body.mutual_local_run _ run
+  dsimp only at run
+  obtain ⟨first, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨saved, save, step⟩ := bind_lift_ok step
+  obtain ⟨restored₀, restore₀, step⟩ := bind_lift_ok step
+  have restoreEq := Result.ok_injective (restore₀.symm.trans restore)
+  subst restored₀
+  obtain ⟨⟨r, stopped₀⟩, mid₂, build₀, step⟩ := bind_body_ok step
+  obtain ⟨built, cursor⟩ := Prod.mk.inj (Result.ok_injective (build₀.symm.trans build))
+  obtain ⟨resultEq, engineEq⟩ := Prod.mk.inj built
+  subst r
+  subst stopped₀
+  subst mid₂
+  obtain ⟨_, _, step⟩ := bind_lift_ok step
+  obtain ⟨⟨bound, outcome⟩, afterBinders, binders, step⟩ := bind_body_ok step
+  obtain ⟨noRead, failureOutcome, keptFailure, keptBudget⟩ :=
+    exception_binders_interrupted_suffix ⟨d, exactError, failure⟩ binders
+  subst afterBinders
+  change outcome = .Err () at failureOutcome
+  subst outcome
+  obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok step
+  subst mid
+  obtain ⟨outer, restoreOuter, finish⟩ := bind_eq_ok finish
+  obtain ⟨⟨error, consumed⟩, take, finish⟩ := bind_eq_ok finish
+  have stateEq := Result.ok_injective finish
+  subst first
+  have frames : outer.failure = bound.failure ∧ outer.budget = bound.budget ∧
+      outer.aborted = en.aborted ∧ outer.probe = en.probe := by
+    unfold nbe.diagnostic.Engine.diagnostic_state at save
+    cases Result.ok_injective save
+    unfold nbe.diagnostic.Engine.restore_diagnostic_state at restoreOuter
+    cases Result.ok_injective restoreOuter
+    exact ⟨rfl, rfl, rfl, rfl⟩
+  have clear := take_failure_control take
+  have errorEq := Option.some.inj (clear.2.2.2.symm.trans (frames.1.trans (keptFailure.trans failure)))
+  subst error
+  have retry : (Twin.Body.Kernel.nbe.diagnostic.exception_loop0 consumed (.Error (.Unsupported d))
+      en.env en.context).eval
+      (Twin.Body.Kernel.nbe.diagnostic.exception_loop0 consumed (.Error (.Unsupported d))
+      en.env en.context).entry afterBuild = .ok ((err, en'), rest) := by
+    rw [Twin.Body.Kernel.nbe.diagnostic.exception_loop0.eq_body]
+    exact actual _ _ _ _ _ (MBody.evalWith_call_ok run)
+  obtain ⟨same, rfl, rfl⟩ := plain_exception_loop_consumes_no_replies retry
+  exact ⟨same, rfl, clear.2.2.1.trans (frames.2.1.trans keptBudget),
+    clear.1.trans frames.2.2.1, clear.2.1.trans frames.2.2.2⟩
+
+
+/-- If the current binder quote is interrupted, the binder loop runs only its
+pure error-annotation continuation. -/
+private theorem exception_after_binder_quote_cancelled
+    {q afterQuote rest : Cursor pureSignature}
+    {it it' : alloc.vec.into_iter.IntoIter (nbe.diagnostic.DiagnosticState × nbe.V × Option U32)}
+    {en restored stopped : nbe.Engine} {ds saved state : nbe.diagnostic.DiagnosticState}
+    {dom : nbe.V} {binder : Option U32}
+    {incoming : error_ast.Error error.Diagnostic}
+    {ctx : error.LocalContext} {writeback : Option error.LocalContext → error_ast.Error error.Diagnostic}
+    {e : env.Environment} {c : synthetic.Context}
+    {s : Slice scope_backend.PackedNode} {s1 : Slice (Array U32 2#usize)} {s2 : Slice env.DeclMeta}
+    {e1 : env.Environment} {c1 : synthetic.Context}
+    {s3 : Slice scope_backend.PackedNode} {s4 : Slice (Array U32 2#usize)} {s5 : Slice env.DeclMeta}
+    {e2 : env.Environment} {c2 : synthetic.Context}
+    {res : nbe.Engine × core.result.Result (error_ast.Error error.Diagnostic) nbe.Fail}
+    (next : alloc.vec.into_iter.IteratorIntoIter.next it = .ok (some (state, dom, binder), it'))
+    (restore : nbe.diagnostic.Engine.restore_diagnostic_state en state = .ok restored)
+    (present : error.ErrorDiagnostic.local_context_mut incoming = .ok (some ctx, writeback))
+    (quote : (Twin.Body.Kernel.nbe.Engine.quote restored dom).eval
+      (Twin.Body.Kernel.nbe.Engine.quote restored dom).entry q = .ok ((.Err (), stopped), afterQuote))
+    (interrupted : InterruptedFailure stopped)
+    (run : (Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0
+      it en ds saved (.Ok incoming) e c s s1 s2 e1 c1 s3 s4 s5 e2 c2).eval
+      (Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0
+      it en ds saved (.Ok incoming) e c s s1 s2 e1 c1 s3 s4 s5 e2 c2).entry q = Result.ok (res, rest)) :
+    afterQuote = rest ∧ res.2 = .Err () ∧ res.1.failure = stopped.failure ∧
+      res.1.budget = stopped.budget := by
+  rw [Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0.eq_body] at run
+  obtain ⟨calls, actual, run⟩ := Body.mutual_local_run _ run
+  dsimp only at run
+  obtain ⟨next', nextEq, run⟩ := bind_lift_ok run
+  have nextEq := Result.ok_injective (nextEq.symm.trans next)
+  subst next'
+  obtain ⟨restored₀, restore₀, run⟩ := bind_lift_ok run
+  have restoreEq := Result.ok_injective (restore₀.symm.trans restore)
+  subst restored₀
+  obtain ⟨⟨en₁, result⟩, mid, step, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨current, currentEq, step⟩ := bind_lift_ok step
+  have currentEq := Result.ok_injective (currentEq.symm.trans present)
+  subst current
+  replace step := (evalWith_dite_pos (show core.option.Option.is_some0Mut1T0 (some ctx) = true from rfl)).symm.trans step
+  obtain ⟨⟨r, stopped₀⟩, mid₂, quote₀, step⟩ := bind_body_ok step
+  obtain ⟨eq, midEq⟩ := Prod.mk.inj (Result.ok_injective (quote₀.symm.trans quote))
+  obtain ⟨resEq, enEq⟩ := Prod.mk.inj eq
+  subst r
+  subst stopped₀
+  subst mid₂
+  obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok step
+  obtain ⟨enEq, resultEq⟩ := Prod.mk.inj (Result.ok_injective finish)
+  subst en₁
+  subst result
+  subst mid
+  apply exception_binders_interrupted_suffix interrupted
+  rw [Twin.Body.Kernel.nbe.diagnostic.exception_loop0_loop0.eq_body]
+  exact actual _ _ _ _ _ (MBody.evalWith_call_ok run)
 
 
 end Layered.Stateful.EvalPollSim
