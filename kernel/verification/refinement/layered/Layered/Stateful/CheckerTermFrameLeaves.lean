@@ -114,4 +114,25 @@ theorem charge_probe_frame {c : PureClosures} {o : Option InputId} {q rest : Cur
   have ht : en'.t = en.t := by rw [same]
   exact laws.sameStores (a := en.t) (b := en'.t) (by rw [ht]) (by rw [ht])
 
+/-! ### 3. `ty_value` on a `.Value` argument -/
+
+/-- A returning generated run of `nbe.Engine.ty_value` on a `.Value` returns that value unchanged
+and leaves the engine, hence the terms, untouched. -/
+theorem ty_value_value_frame
+    {en : nbe.Engine} {v : nbe.V} {q rest : Cursor pureSignature}
+    {out : core.result.Result nbe.V nbe.Fail × nbe.Engine}
+    (laws : CheckerTermFrame keeps)
+    (run : (Twin.Body.Kernel.nbe.Engine.ty_value en (.Value v)).eval
+      (Twin.Body.Kernel.nbe.Engine.ty_value en (.Value v)).entry q = Result.ok (out, rest)) :
+    out.1 = .Ok v ∧ out.2.t = en.t := by
+  rw [Twin.Body.Kernel.nbe.Engine.ty_value.eq_body] at run
+  obtain ⟨calls, -, ran⟩ := Body.mutual_local_run _ run
+  change (Twin.Body.Kernel.nbe.Engine.ty_value.member (en, nbe.Ty.Value v)).evalWith calls
+    (Twin.Body.Kernel.nbe.Engine.ty_value.member (en, nbe.Ty.Value v)).entry q = _ at ran
+  rw [Twin.Body.Kernel.nbe.Engine.ty_value.member.eq_body] at ran
+  dsimp only at ran
+  obtain ⟨value, -⟩ := Occurrence.MBody.evalWith_lift_ok ran
+  cases Result.ok_injective value
+  exact ⟨rfl, rfl⟩
+
 end Layered.Stateful
