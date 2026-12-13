@@ -264,6 +264,7 @@ import Layered.Stateful.RecursorDependencyWalk
 import Layered.Stateful.BlockFootprint
 import Layered.Stateful.SaveDeclsBorrow
 import Layered.Stateful.WorkerSubstituteP
+import Layered.Stateful.CheckerTermFrameLeaves
 import Layered.Nbe.Physical.Knot
 import Layered.Check.TermArenasEq
 import Layered.Check.VerifierLevelP
@@ -283,6 +284,11 @@ import Layered.Stateful.ModuleBegin
 import Layered.Stateful.ModuleCommit
 import Layered.Stateful.WorkerSoundP
 import Layered.Stateful.ModuleOpenImport
+import Layered.Stateful.EvalPollSimEntry
+import Layered.Stateful.EvalPollSimChecker
+import Layered.Stateful.EvalPollSimSubst
+import Layered.Stateful.EvalPollSimIndHelpers
+import Layered.Stateful.EvalPollSimTelescope
 
 /-!
 # Layered Verification Root Target
