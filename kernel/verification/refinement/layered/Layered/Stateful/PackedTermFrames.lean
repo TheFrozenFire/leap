@@ -11,7 +11,7 @@ set_option autoImplicit false
 
 open Classical KernelModel
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.EndStatement Leap.Refinement.Terms
+open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
@@ -319,33 +319,74 @@ theorem terms_node_storage_call {t t' : term.Terms} {node : expr_ast.Node} {out 
       exact ⟨leaf, actual⟩
     · cases Result.ok_injective construct
 
+/-- A terms-only edit with exact bases and valid strings carries the packed stage frame. -/
+theorem BlockPackedFrame.of_terms_growth {s : parse.Input} {t : term.Terms}
+    (entry : TermsPhysOK s.t)
+    (terms : TermsPhysOK t) (termPrefix : TermsPrefix s.t t)
+    (backing : TermsBackingKept s.t t) (bases : Layered.Session.TermsFlatBasesKept s.t t)
+    (utf8 : StrsUtf8 s.t → StrsUtf8 t) :
+    BlockPackedFrame s { s with t } := by
+  have grow : ArenasExtend s { s with t } := arenasExtend_terms_of_prefix entry terms termPrefix
+  have nodesLe := arenaLen_le_of_extends entry.store.terms.store.packed terms.store.terms.store.packed
+    grow.2.2.1.packed
+  have levelsLe := arenaLen_le_of_extends entry.levels.mem terms.levels.mem grow.2.2.2.1
+  have kept := backing
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, packed, _⟩ := kept
+  have hints := terms.store.hints
+  refine ⟨backing, bases, (BlockPackedFrame.refl _).envBases, utf8, id, ?_,
+    fun _ => ⟨hints.headsIn, hints.prevDown, hints.prevKeysIn, hints.prevInj, hints.headNotPrev,
+      hints.headsInj, hints.headsListed⟩, ?_⟩
+  · intro valid hi hit
+    rw [packed] at hit
+    obtain ⟨nodesIn, namesIn, sections⟩ := valid hi hit
+    exact ⟨nodesIn.trans nodesLe, namesIn, sections⟩
+  · intro img
+    exact extendingBase_of_arena_growth entry.store.terms.store terms.store.terms.store
+      grow.2.2.1 grow.2.2.2.1 (ArenaExtends.refl _) (ArenaExtends.refl _) levelsLe le_rfl rfl
+
+/-- A node write preserves the term-store backing and transports its name and string bounds. -/
+theorem terms_node_storage_frame {t t' : term.Terms} {node : expr_ast.Node} {out : U32}
+    (phys : TermsPhysOK t) (call : term.Terms.node t node = .ok (out, t')) :
+    TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsBackingKept t t' ∧
+      Layered.Session.TermsFlatBasesKept t t' ∧ (StrsUtf8 t → StrsUtf8 t') ∧
+      (∀ {names}, TermNamesIn t names → NodeNamesIn (arenaLen names) node → TermNamesIn t' names) ∧
+      out.val < termLen t'.scope := by
+  obtain ⟨store, growth, sameU, ⟨_, value, _⟩⟩ := terms_node_store_ok phys.store call
+  have shape : ScopeOnly t t' := terms_node_scope call
+  have levels : LevelArenaWF t'.u.levels := sameU.symm ▸ phys.levels
+  have terms : TermsPhysOK t' := ⟨store, levels, phys.inst.scope_grow shape growth⟩
+  have a := phys.store.terms.store
+  have b := store.terms.store
+  have pre : TermsPrefix t t' :=
+    ⟨arenaVals_prefix_of_extends a.packed b.packed growth.packed,
+      arenaVals_prefix_of_extends a.extra b.extra growth.extra,
+      arenaVals_prefix_of_extends a.level_args b.level_args growth.level_args,
+      arenaVals_prefix_of_extends a.wide_masks b.wide_masks growth.wide_masks,
+      arenaVals_prefix_of_extends a.nats b.nats growth.nats,
+      arenaVals_prefix_of_extends a.strs b.strs growth.strs, by rw [sameU]⟩
+  have bases := terms_node_page_bases call
+  have exactBases : Layered.Session.TermsFlatBasesKept t t' :=
+    ⟨congrArg (·.flat) bases.packed, congrArg (·.flat) bases.extra,
+      congrArg (·.flat) bases.levelArgs, congrArg (·.flat) bases.wideMasks,
+      congrArg (·.flat) bases.nats, congrArg (·.flat) bases.strs, congrArg (·.flat) bases.freeBounds,
+      congrArg (fun u : term.Universes => u.levels.base.flat) sameU,
+      congrArg (fun u : term.Universes => u.map.base.flat) sameU⟩
+  obtain ⟨_, made⟩ := terms_node_storage_call call
+  exact ⟨terms, pre, (terms_node_backing call).2, exactBases,
+    fun old => Layered.Check.ModuleCodec.storage_node_strs_utf8 a old made,
+    fun old nodeNames => (terms_node_phys_frame phys old nodeNames call).2.1, termCell_some_lt b.packed value⟩
+
 theorem terms_node_store_core {s : parse.Input} {t' : term.Terms} {node : expr_ast.Node} {out : U32}
     {rows : U32 → Option env.Decl} (core : RepStoreCore s rows)
     (names : NodeNamesIn (arenaLen s.env.names) node)
     (call : term.Terms.node s.t node = .ok (out, t')) :
     ArenasExtend s { s with t := t' } ∧ RepStoreCore { s with t := t' } rows ∧
       BlockPackedFrame s { s with t := t' } ∧ out.val < termLen t'.scope := by
-  obtain ⟨terms, termNames, termPrefix, resultBound⟩ := terms_node_phys_frame core.terms core.termNames names call
-  obtain ⟨sameU, backing⟩ := terms_node_backing call
-  have post := core.of_terms_growth terms termNames termPrefix backing (by rw [sameU])
-  have grow := arenasExtend_terms_of_prefix core.terms terms termPrefix
-  have scope : t' = { s.t with scope := t'.scope } := terms_node_scope call
-  have bases := terms_node_page_bases call
-  obtain ⟨_, made⟩ := terms_node_storage_call call
-  have wf := core.terms.store.terms.store
-  have utf8 : StrsUtf8 s.t → StrsUtf8 { s.t with scope := t'.scope } := by
-    intro prior
-    exact Layered.Check.ModuleCodec.storage_node_strs_utf8 wf prior made
-  have hints := terms.store.hints
-  have chains : Layered.Check.HintChainsOK t'.scope :=
-    ⟨hints.headsIn, hints.prevDown, hints.prevKeysIn, hints.prevInj, hints.headNotPrev,
-      hints.headsInj, hints.headsListed⟩
-  refine ⟨grow, post, ?_, resultBound⟩
-  have keep : BlockPackedFrame s { s with t := { s.t with scope := t'.scope } } :=
-    BlockPackedFrame.of_scope_growth core (scope ▸ terms) (scope ▸ termPrefix) (scope ▸ backing) bases utf8 (fun _ => chains)
-  change BlockPackedFrame s { s with t := { s.t with scope := t'.scope } } at keep
-  rw [← scope] at keep
-  exact keep
+  obtain ⟨terms, pre, kept, bases, utf8, termNames, bounded⟩ :=
+    terms_node_storage_frame core.terms call
+  exact ⟨arenasExtend_terms_of_prefix core.terms terms pre,
+    core.of_terms_growth terms (termNames core.termNames names) pre kept bases.2.2.2.2.2.2.2.2,
+    BlockPackedFrame.of_terms_growth (s := s) core.terms terms pre kept bases utf8, bounded⟩
 
 /-- Building a constant uses the packed frame of the underlying node write. -/
 theorem terms_constant_store_core {s : parse.Input} {t' : term.Terms} {n out : U32}
@@ -538,29 +579,5 @@ theorem replace_prefix_store_core {s : parse.Input} {ev : env.Environment}
       ∀ value, ans = some value → value.val < arenaLen ev.names :=
   replacePrefixStoreCore rows s.env old new n (ans, ev) run s rfl phys target
 
-/-- A terms-only edit with exact bases and valid strings carries the packed stage frame. -/
-theorem BlockPackedFrame.of_terms_growth {s : parse.Input} {t : term.Terms}
-    {rows : U32 → Option env.Decl} (core : RepStoreCore s rows)
-    (terms : TermsPhysOK t) (termPrefix : TermsPrefix s.t t)
-    (backing : TermsBackingKept s.t t) (bases : Layered.Session.TermsBackingKept s.t t)
-    (utf8 : StrsUtf8 s.t → StrsUtf8 t) :
-    BlockPackedFrame s { s with t } := by
-  have grow : ArenasExtend s { s with t } := arenasExtend_terms_of_prefix core.terms terms termPrefix
-  have nodesLe := arenaLen_le_of_extends core.terms.store.terms.store.packed terms.store.terms.store.packed
-    grow.2.2.1.packed
-  have levelsLe := arenaLen_le_of_extends core.terms.levels.mem terms.levels.mem grow.2.2.2.1
-  have kept := backing
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, packed, _⟩ := kept
-  have hints := terms.store.hints
-  refine ⟨backing, bases, (BlockPackedFrame.refl _).envBases, utf8, id, ?_,
-    fun _ => ⟨hints.headsIn, hints.prevDown, hints.prevKeysIn, hints.prevInj, hints.headNotPrev,
-      hints.headsInj, hints.headsListed⟩, ?_⟩
-  · intro valid hi hit
-    rw [packed] at hit
-    obtain ⟨nodesIn, namesIn, sections⟩ := valid hi hit
-    exact ⟨nodesIn.trans nodesLe, namesIn, sections⟩
-  · intro img
-    exact extendingBase_of_arena_growth core.terms.store.terms.store terms.store.terms.store
-      grow.2.2.1 grow.2.2.2.1 (ArenaExtends.refl _) (ArenaExtends.refl _) levelsLe le_rfl rfl
 
 end Layered.Stateful

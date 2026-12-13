@@ -2,6 +2,9 @@ import Layered.Stateful.StepSim
 import Layered.Host.Refinement
 import Layered.Stateful.Flush
 import Layered.Stateful.FlushP
+import Layered.Stateful.DeclareInstallP
+import Layered.Stateful.DeclareMutualP
+import Layered.Stateful.InductiveRunP
 import LeapRefinement.EndStatement.ToSimple
 import LeapRefinement.Host.Twin.Program
 import LeapRefinement.Host.PureRun
@@ -209,6 +212,49 @@ theorem SimpleReplies.draws_sub {c : PureClosures} {o : Option InputId} {σ σ' 
 
 /-! ### Milestone 3 and 4 simulations over pure runs -/
 
+/-- Dispatches `declare_inner` across identical redeclaration and the seven declaration arms. -/
+private theorem declare_inner_simP {o : Option InputId} {q : Cursor pureSignature}
+    {s s₁ : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+    {raw : declaration.Declaration}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hrep : Rep s k g ctr) (hinv : Model.Inv k)
+    (hstdQuot : Leap.Statement.StandardQuots k.entries)
+    (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.declaration.Input.declare_inner s raw) q = .ok (result, s₁)) :
+    DeclareInnerPost s k g ctr raw result s₁ := by
+  obtain ⟨rest, run⟩ := of_bodyAt hrun
+  rw [Twin.Body.Kernel.declaration.Input.declare_inner.eq_body] at run
+  obtain ⟨answer, _, duplicate, run⟩ := body_bind_ok run
+  have hid := identical_redeclaration_src hrep hq duplicate
+  cases answer with
+  | Err err =>
+    dsimp only at run
+    obtain ⟨eq, _⟩ := Leap.Host.PureRun.body_lift_ok run
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
+    exact ⟨ArenasExtend.refl s, (fun bad => by cases bad), fun _ _ => IndFailCore.of_rep hrep⟩
+  | Ok same =>
+    dsimp only at run
+    cases same with
+    | true =>
+      replace run := (body_dite_pos (show (true : Bool) = true from rfl)).symm.trans run
+      obtain ⟨eq, _⟩ := Leap.Host.PureRun.body_lift_ok run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
+      obtain ⟨d, hden, hident⟩ := identical_redeclaration_sound hrep hid
+      exact ⟨ArenasExtend.refl s,
+        fun _ => ⟨d, k, g, hden,
+          fun sig qk hd => identical_quotient_name hinv hstdQuot (hd ▸ hident),
+          .declareIdentical hrep.2.1 hident, rfl, hrep⟩,
+        fun _ bad => by cases bad⟩
+    | false =>
+      cases raw with
+      | Axiom signature unsafe_ => exact declare_axiom_armP hrep hinv hid hq hrun
+      | Definition signature value hints safety => exact declare_definition_armP hrep hinv hid hq hrun
+      | Theorem signature value => exact declare_theorem_armP hrep hinv hid hq hrun
+      | Opaque signature value unsafe_ => exact declare_opaque_armP hrep hinv hid hq hrun
+      | Quotient sig qk => exact declare_quotient_armP hrep hinv hstdQuot hid hq hrun
+      | MutualDefinitions defs safety => exact declare_mutual_armP hrep hinv hid hq hrun
+      | Inductive block => exact declare_inductive_armP hrep hinv hid hq hrun
+
 /-- m1a §6, m3-inductive §1, end §1.3 (A): the declaration simulation for the public declare's body run on the
 generated program's replies. Declare reaches no pool, catch or draw site, so each reply is legal on its own. -/
 theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
@@ -220,7 +266,35 @@ theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.declaration.Input.declare s raw) q = .ok (r, s')) :
     DeclareSimPost s k g ctr raw r s' := by
-  sorry
+  obtain ⟨result, s₁, hinner, hfinish⟩ := declare_wrapperP hrep hrun
+  have hpost : DeclareInnerPost s k g ctr raw result s₁ := by
+    rcases hinner with ⟨err, hres, hs1⟩ | ⟨pre, q₁, hqeq, hinnerRun⟩
+    · rw [hres, hs1]
+      exact ⟨ArenasExtend.refl s, (fun bad => by cases bad), fun _ _ => IndFailCore.of_rep hrep⟩
+    · exact declare_inner_simP hrep hinv hstdQuot (allReplies_suffix (hqeq ▸ hq)) hinnerRun
+  cases result with
+  | Ok u =>
+    cases u
+    obtain ⟨d, k', g', hden, hquot, hstep, hmarks, hrep'⟩ := hpost.2.1 rfl
+    have hnoMod : parse.views.Input.in_module s₁ = .ok false := by
+      simp [parse.views.Input.in_module, core.option.Option.is_some, hrep'.2.2.2.2.1.views.current]
+    have htr := hfinish hnoMod
+    simp only [parse.transaction.Input.transaction_result, core.result.Result.is_err, bind_ok] at htr
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htr)
+    exact ⟨k', g', hmarks, hpost.1, fun _ => ⟨d, hden, hquot, hstep, hrep'⟩,
+      fun _ bad => by cases bad⟩
+  | Err err =>
+    have hcore := hpost.2.2 err rfl
+    have hnoMod : parse.views.Input.in_module s₁ = .ok false := by
+      obtain ⟨_, _, _, _, _, hmarks, _⟩ := hcore
+      simp [parse.views.Input.in_module, core.option.Option.is_some, hmarks.views.current]
+    have htr := hfinish hnoMod
+    simp only [parse.transaction.Input.transaction_result, core.result.Result.is_err, bind_ok] at htr
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective htr)
+    obtain ⟨g', hmarks, hfail⟩ := repFailed_of_indFailCore hcore
+    exact ⟨{ k with failed := true }, g', hmarks, ArenasExtend.failOn hpost.1,
+      (fun bad => by cases bad),
+      fun _ _ => ⟨⟨.axiom ⟨.anonymous, [], .sort .zero⟩ false, .declareRefused⟩, rfl, hfail⟩⟩
 
 theorem session_flush_post {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -658,21 +732,19 @@ theorem DefEqSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
   obtain ⟨k', g', -, h⟩ := h
   exact ⟨k', g', h⟩
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated weak-head normalization query on a legal reply derivation from a
-state without outstanding handles (the query's flush reaches the pool and a catch site). -/
+/-- m1a §6.5, end §1.3 (A): Simulate the generated weak-head normalization query on a legal reply derivation. -/
 theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under s params e n) used rest (r, s')) :
     WhnfSimPost s k g ctr params e n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -700,21 +772,19 @@ theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} 
       cases hr
       exact herr _ rfl
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated type-inference query on a legal reply derivation from a
-state without outstanding handles. -/
+/-- m1a §6.5, end §1.3 (A): Simulate the generated type-inference query on a legal reply derivation. -/
 theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under s params e n) used rest (r, s')) :
     InferSimPost s k g ctr params e n r s' := by
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -742,14 +812,12 @@ theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature}
       cases hr
       exact herr _ rfl
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated definitional-equality query on a legal reply derivation
-from a state without outstanding handles. -/
+/-- m1a §6.5, end §1.3 (A): Simulate the generated definitional-equality query on a legal reply derivation. -/
 theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
     {r : core.result.Result Bool (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr) (hinv : Model.Inv k)
-    (hσ : σ.handles = [])
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under s params a b n) used rest
       (r, s')) :
@@ -757,7 +825,7 @@ theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignat
   obtain ⟨⟨rq, sq⟩, hb, hf⟩ := BodyRun.bind_lift hrun
   obtain ⟨entry, rows⟩ := session_supplier hrep
   obtain ⟨k', g', hm, hext, hok, herr⟩ :=
-    session_query_post hrep (query_simP entry rows hinv hσ hq hb)
+    session_query_post hrep (query_simP entry rows hinv hq hb)
   cases rq with
   | Ok ans =>
     cases ans with
@@ -2100,7 +2168,7 @@ theorem simple_whnf_step_of_P {draws draws' : Draws} {pre post : SimpleState} {e
       subst out
       exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
         fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
-    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 replies hrun
   obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
   cases ret with
   | Err err =>
@@ -2181,7 +2249,7 @@ theorem simple_infer_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
       subst out
       exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
         fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
-    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 replies hrun
   obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
   cases ret with
   | Err err =>
@@ -2262,7 +2330,7 @@ theorem simple_defEq_step_of_P {draws draws' : Draws} {pre post : SimpleState} {
       subst out
       exact ⟨k iid, g iid, rfl, ArenasExtend.refl inp, (fun _ h => by cases h),
         fun _ _ => ⟨modelQueryRefused _, (fun h => by rw [hfail] at h; cases h), fun _ => failed⟩⟩
-    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 rfl replies hrun
+    · exact hP (by simpa [hfail] using hrep) (hsim.allInv iid).1 replies hrun
   obtain ⟨nextK, nextG, hmarks, hext, hok, herr⟩ := postSim
   cases ret with
   | Err err =>
@@ -3029,7 +3097,7 @@ private theorem simpleSteps_trace_fold {tr rest : Transcript} {st : SimpleState}
     exact ih (prior ++ [ev]) (by simpa [List.append_assoc] using split) (by simpa using extended)
 
 /-- end §1.3 (A): a run of the simple host gives the meaning sequence and the per-input model trajectories that
-`pure_kernel_sound` assembles into `SoundTranscript tr` (the simple-host counterpart of `execToConcurrent_trace_sim`). -/
+`pure_kernel_sound` assembles into `SoundTranscript tr`. -/
 theorem pure_session_trace_sim (lib : StdLibraryLaws) {tr : Transcript}
     (hrun : SimpleHost.RunsOf pureSessionProgram tr) :
     ∃ ms : Nat → InputId → Meaning,

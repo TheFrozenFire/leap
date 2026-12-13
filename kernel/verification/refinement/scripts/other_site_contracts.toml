@@ -23,6 +23,7 @@ theorems = [
   { theorem = "Leap.Host.Transfer.builtins.validate_axiom_of_signature_src" },
   { theorem = "Leap.Host.Transfer.builtins.validate_axiom_unpacked_src" },
   { theorem = "Leap.Host.Transfer.builtins.validate_plain_src" },
+  { theorem = "Leap.Host.Transfer.builtins.validate_inductive_flat_src" },
 ]
 
 [contracts."Kernel.check.Checker.new"]
@@ -52,21 +53,17 @@ theorems = [
 ]
 
 [contracts."Kernel.inductive.add_typed"]
-theorems = [{ theorem = "Layered.Stateful.inductive_add_typed_runP" }]
+theorems = [
+  { theorem = "Layered.Stateful.add_typed_lowering_runP" },
+  { theorem = "Layered.Stateful.inductive_add_typed_runP" },
+  { theorem = "Layered.Stateful.inductive_checked_block_runP" },
+]
 
 [contracts."Kernel.inductive.check_block"]
 theorems = [
   { theorem = "Layered.Check.check_block_recorded_holderP" },
-  { theorem = "Layered.Stateful.block_installed_refs_in_cone_runP" },
-  { theorem = "Layered.Stateful.block_installed_syntax_safe_refs_runP" },
-  { theorem = "Layered.Stateful.check_block_frame_runP" },
-  { theorem = "Layered.Stateful.check_block_route_runP" },
-  { theorem = "Layered.Stateful.check_block_safe_runP" },
-  { theorem = "Layered.Stateful.check_block_unsafe_runP" },
+  { theorem = "Layered.Stateful.check_block_neutral_runP" },
 ]
-
-[contracts."Kernel.inductive.validate_all"]
-theorems = [{ theorem = "Layered.Stateful.validate_all_frame_runP" }]
 
 [contracts."Kernel.native.Verifier.holds"]
 theorems = [{ theorem = "Layered.Check.nativeHolds_positive_callsP" }]

@@ -5,6 +5,7 @@ public import LeapRefinement.Statement.Soundness
 public import LeapRefinement.EndStatement.Statement
 public import Model.Host
 public import LeapRefinement.Host.WorkerProgram
+public import LeapRefinement.Host.RunBridge
 import all Aeneas.Std.Core.Core
 import all Aeneas.Std.Scalar.EqOrd
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -13499,7 +13500,7 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
   refine ⟨oneThread, 0, 1#u32, 1#u32, 0#u32, 1#u32, ?_⟩
   dsimp only
   rw [hdecl_eq]
-  exact ⟨_, hexec, by simp [serialEvent]⟩
+  simpa [serialEvent] using runs_of_execPinnedConcurrent hexec
 
 /-- Right conjunct of `NonVacuous (Runs b)` (5-call rejecting run `D : Prop := Prop`), assembled via
 `callerSerial_nil`, four concrete `callerSerial_snoc_entry` steps, and `step_flush_bad`. -/
@@ -13543,7 +13544,7 @@ theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
   refine ⟨oneThread, 0, 1#u32, 0#u32, err, ?_⟩
   dsimp only
   rw [hdecl_eq]
-  exact ⟨_, hexec, by simp [serialEvent]⟩
+  simpa [serialEvent] using runs_of_execPinnedConcurrent hexec
 
 /-- Full `NonVacuous (Runs b)` assembly directly from `(host : ExtractionAndHostPremises b)`. -/
 theorem non_vacuous_of_host {b : BuildIdentity} (host : ExtractionAndHostPremises b) :

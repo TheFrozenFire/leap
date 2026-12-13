@@ -284,7 +284,7 @@ theorem StepFrame.ofTerms {C : parse.Input → Prop} {U : U32 → Prop} (hC : Ca
       inp.t.u.map.base.flat = none →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
         TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧
-        TermsBackingKept inp.t t') :
+        TermsFlatBasesKept inp.t t') :
     StepFrame C C U { inp with t := t' } inp := fun rows k hc => by
   obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := hc.unpacked
   obtain ⟨hok, hlw, hinst, hxN, hxL, hbk⟩ := h hc.store hc.levels hc.inst u9
@@ -319,7 +319,7 @@ theorem TypedFrame.ofTerms {inp : parse.Input} {t' : term.Terms}
       inp.t.u.map.base.flat = none →
       StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
         TermArenasExtend inp.t.scope t'.scope ∧ ArenaExtends inp.t.u.levels t'.u.levels ∧
-        TermsBackingKept inp.t t') :
+        TermsFlatBasesKept inp.t t') :
     TypedFrame { inp with t := t' } inp :=
   StepFrame.ofTerms cachedContextOK_congr h
 

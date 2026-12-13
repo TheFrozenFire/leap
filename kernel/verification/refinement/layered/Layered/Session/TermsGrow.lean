@@ -302,7 +302,7 @@ theorem validate_growth {t t' : term.Terms} {ev : env.Environment} {ctx : synthe
 /-- Arena growth plus an unpacked level map gives the term backings: growth fixes every arena's base, and `MapKeep`
 fixes the level map's. -/
 theorem termArenaGrowth_backing {t t' : term.Terms} (hg : TermArenaGrowth t t') (hm : MapKeep t t') :
-    TermsBackingKept t t' :=
+    TermsFlatBasesKept t t' :=
   ⟨by rw [hg.scope.packed.base], by rw [hg.scope.extra.base], by rw [hg.scope.level_args.base],
    by rw [hg.scope.wide_masks.base], by rw [hg.scope.nats.base], by rw [hg.scope.strs.base],
    by rw [hg.scope.freeBounds], by rw [hg.levels.base], hm⟩

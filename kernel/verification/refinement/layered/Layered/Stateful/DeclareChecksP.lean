@@ -4,7 +4,7 @@ import LeapRefinement.Transfer.Twin.Error
 import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 import Layered.Check.InstallFrame
 
-/-! Replay declaration structural checks in an idle module view. -/
+/-! Replay declaration structural checks against the current module view. -/
 
 namespace Leap.Host.Transfer
 
@@ -18,49 +18,23 @@ private structure DepsReads (s : parse.Input) : Prop where
   terms : TermStoreWF s.t.scope
   levels : ArenaWF s.t.u.levels
   names : ArenaWF s.env.names
-  idle : s.views.current = none
-  empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-    U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok 0#usize
-  unpackedNames : s.env.name_map.flat = none
-  unpackedDecls : s.env.decls.flat = none
-
-private theorem DepsReads.nameMap {s : parse.Input} (wf : DepsReads s) :
-    ∀ fm, (alloc.sync.Arc.deref s.env.name_map).flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-  intro fm hf
-  change s.env.name_map.flat = some fm at hf
-  rw [wf.unpackedNames] at hf
-  cases hf
-
-private theorem DepsReads.declMap {s : parse.Input} (wf : DepsReads s) :
-    ∀ fm, (alloc.sync.Arc.deref s.env.decls).flat = some fm →
-      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-  intro fm hf
-  change s.env.decls.flat = some fm at hf
-  rw [wf.unpackedDecls] at hf
-  cases hf
-
-private theorem DepsReads.localMap {s : parse.Input} (wf : DepsReads s) :
-    ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+  nameMap : ∀ fm, s.env.name_map.deref.flat = some fm →
+    FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries
+  declMap : ∀ fm, s.env.decls.deref.flat = some fm →
+    FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries
+  localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
-      ∀ fm, s.views.«local».flat = some fm →
-        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-  intro len hlen nonzero
-  exact False.elim (nonzero (Result.ok_injective (hlen.symm.trans wf.empty)))
-
-private theorem DepsReads.closures {s : parse.Input} (wf : DepsReads s) :
-    ∀ current, s.views.current = some current →
-      FlatBaseOK GetKind.VecU64.kind.record s.views.closures := by
-  intro current hc
-  rw [wf.idle] at hc
-  cases hc
+    ∀ fm, s.views.«local».flat = some fm →
+      FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries
+  closures : ∀ current, s.views.current = some current →
+    FlatBaseOK GetKind.VecU64.kind.record s.views.closures
 
 private theorem DepsReads.congr {s t : parse.Input} (wf : DepsReads s)
     (terms : t.t = s.t) (env : t.env = s.env) (views : t.views = s.views) :
-    DepsReads t := by
-  exact ⟨terms.symm ▸ wf.terms, terms.symm ▸ wf.levels, env.symm ▸ wf.names,
-    views.symm ▸ wf.idle, views.symm ▸ wf.empty, env.symm ▸ wf.unpackedNames,
-    env.symm ▸ wf.unpackedDecls⟩
+    DepsReads t :=
+  ⟨terms.symm ▸ wf.terms, terms.symm ▸ wf.levels, env.symm ▸ wf.names,
+    env.symm ▸ wf.nameMap, env.symm ▸ wf.declMap, views.symm ▸ wf.localMap,
+    views.symm ▸ wf.closures⟩
 
 private theorem string_support_reads {s t : parse.Input} {r : DepsResult}
     (wf : DepsReads s) (run : parse.Input.string_literal_support s = .ok (r, t)) :
@@ -517,15 +491,21 @@ private theorem uninterpreted_loop_src {params : Slice U32} {scope : ScopeMap} {
         (MBody.evalWith_call_ok ((evalWith_dite_neg new).symm.trans run))).2 wf legal
 
 
-/-- Replay the structural expression scan under the idle declaration and spelling lookups. -/
-theorem parse.Input.check_uninterpreted_expr_idle_src {s out : parse.Input}
+/-- Replay the structural expression scan using the backing for its declaration and spelling lookups. -/
+theorem parse.Input.check_uninterpreted_expr_src {s out : parse.Input}
     {root : U32} {params : Slice U32} {scope : ScopeMap} {rejectsUnsafe : Bool}
     {r : DepsResult} {o : Option InputId} {q rest : Cursor pureSignature}
     (terms : TermStoreWF s.t.scope) (levels : ArenaWF s.t.u.levels) (names : ArenaWF s.env.names)
-    (idle : s.views.current = none)
-    (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = Result.ok 0#usize)
-    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+    (nameMap : ∀ fm, s.env.name_map.deref.flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (declMap : ∀ fm, s.env.decls.deref.flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (localMap : ∀ len, storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash s.views.«local» = .ok len → len ≠ 0#usize →
+      ∀ fm, s.views.«local».flat = some fm →
+        FlatBaseOK PairU32U32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
+    (closures : ∀ current, s.views.current = some current →
+      FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.parse.Input.check_uninterpreted_expr s root params scope rejectsUnsafe).eval
       (Twin.Body.Kernel.parse.Input.check_uninterpreted_expr s root params scope rejectsUnsafe).entry q =
@@ -561,9 +541,38 @@ theorem parse.Input.check_uninterpreted_expr_idle_src {s out : parse.Input}
   obtain ⟨status, endStatus, walk, run⟩ := body_bind_ok run
   obtain ⟨_, pre⟩ := body_prefix _ _ inspect
   have legalInspect := allReplies_suffix (pre ▸ legal)
-  have wf : DepsReads s := ⟨terms, levels, names, idle, empty, unpackedNames, unpackedDecls⟩
+  have wf : DepsReads s := ⟨terms, levels, names, nameMap, declMap, localMap, closures⟩
   rw [uninterpreted_loop_src wf legalInspect walk, bind_ok]
   exact (body_lift_ok run).1
+
+/-- Replay an uninterpreted-expression check in an idle, unpacked view. -/
+theorem parse.Input.check_uninterpreted_expr_idle_src {s out : parse.Input}
+    {root : U32} {params : Slice U32} {scope : ScopeMap} {rejectsUnsafe : Bool}
+    {r : DepsResult} {o : Option InputId} {q rest : Cursor pureSignature}
+    (terms : TermStoreWF s.t.scope) (levels : ArenaWF s.t.u.levels) (names : ArenaWF s.env.names)
+    (idle : s.views.current = none)
+    (empty : storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.views.«local» = Result.ok 0#usize)
+    (unpackedNames : s.env.name_map.flat = none) (unpackedDecls : s.env.decls.flat = none)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (run : (Twin.Body.Kernel.parse.Input.check_uninterpreted_expr s root params scope rejectsUnsafe).eval
+      (Twin.Body.Kernel.parse.Input.check_uninterpreted_expr s root params scope rejectsUnsafe).entry q =
+        Result.ok ((r, out), rest)) :
+    s.check_uninterpreted_expr root params scope rejectsUnsafe = Result.ok (r, out) := by
+  refine parse.Input.check_uninterpreted_expr_src terms levels names ?_ ?_ ?_ ?_ legal run
+  · intro fm hf
+    change s.env.name_map.flat = some fm at hf
+    rw [unpackedNames] at hf
+    cases hf
+  · intro fm hf
+    change s.env.decls.flat = some fm at hf
+    rw [unpackedDecls] at hf
+    cases hf
+  · intro len lenAt nonempty
+    exact (nonempty (Result.ok_injective (lenAt.symm.trans empty))).elim
+  · intro current hc
+    rw [idle] at hc
+    cases hc
 
 set_option maxHeartbeats 1500000 in
 /-- Replay declaration universe checking given the fast parameter test. -/

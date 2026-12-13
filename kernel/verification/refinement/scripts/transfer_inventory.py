@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""On Boat, run lake build TransferProofs && python3 scripts/transfer_inventory.py [--check].
+"""On Boat, run lake build TransferProofs Layered.Stateful.EvalPollSimBind before
+python3 scripts/transfer_inventory.py [--check].
 
 The TSV lists body instantiations and source names. BODY levels are the longest
 call paths above Accessors, counting a recursive component once. A SOURCE
 level is the maximum across its instantiations. OTHER lists each reached site
 outside the row-T boundary separately. A conditional equation adds premises
-beyond cursor legality and the flat-base or arena invariants. AUXILIARY rows
+beyond cursor legality and the flat-base, arena or term-store invariants. AUXILIARY rows
 are local mutual members and dispatchers, which contribute edges and sites.
 UNREACHED_SPECIALIZATION lists extra instances of a reached equation.
 UNREACHED_PROOF lists equations whose instances are all outside the walk.

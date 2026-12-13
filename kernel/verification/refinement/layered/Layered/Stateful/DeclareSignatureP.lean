@@ -1,6 +1,7 @@
 import LeapRefinement.Transfer.Twin.BuiltinsM4
 import LeapRefinement.Transfer.Twin.NbeStore
 import Layered.Stateful.DeclareExpectedP
+import Layered.Stateful.EvalPollSimIndHelpers
 import Layered.Check.Unwind
 import Layered.Check.VerifierEngineP
 import Layered.Check.InstallFrame
@@ -149,13 +150,15 @@ private def sourceBudget : limits.Budget :=
 theorem check.Checker.new_fresh_normalize_budget_src {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
     {out : check.Checker} {o : Option InputId} {q rest : Cursor pureSignature}
-    (fresh : store.last_scope.2.2.2 = 0#u32) (unpacked : ev.name_map.flat = none)
+    (fresh : store.last_scope.2.2.2 = 0#u32)
+    (flat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
+      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : (Twin.Body.Kernel.check.Checker.new t ev ctx store params).eval
       (Twin.Body.Kernel.check.Checker.new t ev ctx store params).entry q = Result.ok (out, rest)) :
     check.Checker.new t ev ctx store params =
       Result.ok { out with en := { out.en with budget := sourceBudget } } ∧
-    out.en.t = t ∧ out.en.env = ev := by
+    out.en.t = t ∧ out.en.env = ev ∧ out.en.s.u = store.u := by
   rw [Twin.Body.Kernel.check.Checker.new.eq_body, Twin.Body.Kernel.check.Checker.with_safety.eq_body] at run
   rw [check.Checker.new.eq_def, check.Checker.with_safety.eq_def]
   obtain ⟨store', create, run⟩ := body_bind_lift_ok run
@@ -165,19 +168,18 @@ theorem check.Checker.new_fresh_normalize_budget_src {t : term.Terms} {ev : env.
     iterate 3 obtain ⟨_, _, creation⟩ := bind_eq_ok creation
     cases Result.ok_injective creation
     exact fresh
+  have storeUniverses : store'.u = store.u := by
+    rw [nbe.Store.new_local_context.eq_def] at create
+    iterate 3 obtain ⟨_, _, create⟩ := bind_eq_ok create
+    cases Result.ok_injective create
+    rfl
   rw [create, bind_ok]
   obtain ⟨engine, _, engineRun, run⟩ := body_bind_ok run
-  have flat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
-      FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
-    intro fm mapped
-    change ev.name_map.flat = some fm at mapped
-    rw [unpacked] at mapped
-    cases mapped
-  obtain ⟨source, terms, environment⟩ :=
+  obtain ⟨source, terms, environment, universes⟩ :=
     Layered.Check.engine_new_fresh_budget_normalizedP fresh' flat legal engineRun
   rw [source, bind_ok]
   cases Result.ok_injective (body_lift_ok run).1
-  exact ⟨rfl, terms, environment⟩
+  exact ⟨rfl, terms, environment, universes.trans storeUniverses⟩
 
 private def withBudget (ck : check.Checker) (budget : limits.Budget) : check.Checker :=
   { ck with en := { ck.en with budget } }
@@ -375,8 +377,10 @@ theorem builtins.validate_axiom_of_signature_src {t : term.Terms} {ev : env.Envi
       obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
       rw [copied, bind_ok]
       obtain ⟨ck, _, mk, run⟩ := body_bind_ok run
-      obtain ⟨source, terms, environment⟩ :=
-        check.Checker.new_fresh_normalize_budget_src (fresh_default_store store) unpacked legal mk
+      obtain ⟨source, terms, environment, _⟩ :=
+        check.Checker.new_fresh_normalize_budget_src (fresh_default_store store)
+          (fun fm flat => by change ev.name_map.flat = some fm at flat; rw [unpacked] at flat; cases flat)
+          legal mk
       change check.Checker.new t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
       rw [source, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ mk
@@ -775,5 +779,437 @@ theorem builtins.validate_axiom_unpacked_src {t : term.Terms} {ev : env.Environm
   have ⟨eq, post⟩ := expected_reserved_axiom_src (budget := sourceBudget) shape TermReplayOK.abstract_free_src
     (sameEnv.symm ▸ names) (sameEnv.symm ▸ unpackedNames) (sameEnv.symm ▸ unpackedDecls) wf legal expected
   exact ⟨eq, fun _ _ => post.phys.store.terms.store⟩
+
+
+section MappedInductiveSignature
+
+open Layered.Stateful.EvalPollSim
+open Layered.Check (TermsPrefix)
+open Leap.Refinement.Levels (LevelArenaWF)
+
+private theorem universes_step_prefix {t t' : term.Terms}
+    (scope : t'.scope = t.scope) (old : ArenaWF t.u.levels) (next : ArenaWF t'.u.levels)
+    (growth : ArenaExtends t.u.levels t'.u.levels) : TermsPrefix t t' := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, Layered.Check.arenaVals_prefix_of_extends old next growth⟩ <;>
+    rw [scope]
+
+private theorem expected_succ_flat_src {ck : check.Checker} {out : U32 × term.Terms}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (pre : EvalTransferWF ck.en) (levels : LevelArenaWF ck.en.t.u.levels)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.term.Terms.succ ck.en.t 0#u32).eval
+      (Twin.Body.Kernel.term.Terms.succ ck.en.t 0#u32).entry q = Result.ok (out, rest)) :
+    ck.en.t.succ 0#u32 = Result.ok out ∧ EvalTransferWF { ck.en with t := out.2 } ∧
+      EngineStepFrame ck.en { ck.en with t := out.2 } := by
+  rw [Twin.Body.Kernel.term.Terms.succ.eq_body] at run
+  rw [term.Terms.succ.eq_def]
+  obtain ⟨⟨_, _⟩, _, succ, run⟩ := body_bind_ok run
+  have source := term.Universes.succ_src pre.termLevelsWF pre.termLevelMapFlat legal succ
+  rw [source, bind_ok]
+  cases Result.ok_injective (body_lift_ok run).1
+  have levelCall : term.Universes.level ck.en.t.u (.Succ 0#u32) = _ := source
+  obtain ⟨nextLevels, growth, _⟩ := Layered.Nbe.universes_level_spec levels levelCall
+  have flat := Layered.Nbe.universes_level_uFlat pre.termLevelMapFlat levelCall
+  exact ⟨rfl, { pre with termLevelsWF := nextLevels.mem, termLevelMapFlat := flat },
+    rfl, rfl, universes_step_prefix rfl levels.mem nextLevels.mem growth⟩
+
+private theorem named_const_eval_wf {ck : check.Checker}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    (pre : EvalTransferWF ck.en) (next : TermsFlatWF out.2.en.t)
+    (levels : out.2.en.t.u = ck.en.t.u) (frame : EngineStepFrame ck.en out.2.en)
+    (store : out.2.en.s = ck.en.s) : EvalTransferWF out.2.en :=
+  ⟨next.storeWF, next.levelsWF, levels ▸ pre.termLevelMapFlat, next.hints.heads, next.hints.previous,
+    frame.1.symm ▸ pre.namesWF, frame.1.symm ▸ pre.declsFlat, frame.1.symm ▸ pre.nameMapFlat,
+    store.symm ▸ pre.storeLevelsWF, store.symm ▸ pre.storeLevelMapFlat⟩
+
+private theorem expected_app_flat_src {t : term.Terms} {f a : U32} {out : U32 × term.Terms}
+    {o : Option InputId} {q rest : Cursor pureSignature} (pre : TermsFlatWF t)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.term.Terms.app t f a).eval
+      (Twin.Body.Kernel.term.Terms.app t f a).entry q = Result.ok (out, rest)) :
+    t.app f a = Result.ok out ∧ TermsFlatWF out.2 ∧ out.2.u = t.u ∧ TermsPrefix t out.2 := by
+  rw [Twin.Body.Kernel.term.Terms.app.eq_body] at run
+  exact term_node_flat_src pre legal run
+
+private theorem expected_term_step {en : nbe.Engine} {t : term.Terms}
+    (pre : EvalTransferWF en) (post : TermsFlatWF t) (universes : t.u = en.t.u)
+    (growth : TermsPrefix en.t t) :
+    EvalTransferWF { en with t } ∧ EngineStepFrame en { en with t } :=
+  ⟨pre.withTerms post universes, rfl, rfl, growth⟩
+
+open Lean Elab Tactic in
+local elab "strictReplay " steps:tacticSeq : tactic =>
+  withoutRecover (evalTactic steps)
+
+set_option hygiene false in
+local macro "expectMappedTerm " transfer:term : tactic => `(tactic| (
+  obtain ⟨⟨_, _⟩, _, call, run⟩ := body_bind_ok run
+  have ⟨source, post, universes, hPrefix⟩ := ($transfer) (TermsFlatWF.of_evalTransferWF pre) legal call
+  erw [source, bind_ok]
+  try simp only [Aeneas.Std.uncurry_apply_pair]
+  try dsimp only
+  obtain ⟨_, front⟩ := body_prefix _ _ call
+  replace legal := allReplies_suffix (front ▸ legal)
+  have ⟨next, stepFrame⟩ := expected_term_step pre post universes hPrefix
+  replace frame := EngineStepFrame.trans frame stepFrame
+  replace pre := next
+))
+
+set_option hygiene false in
+local macro "expectMappedChecker " transfer:term:max " with " normalize:term : tactic => `(tactic| (
+  obtain ⟨⟨_, _⟩, _, call, run⟩ := body_bind_ok run
+  obtain ⟨_, front, consumedLegal, consumed⟩ := eval_to_consumed _ legal call
+  have ⟨source, next, stepFrame⟩ := ($transfer) (by exact pre) consumedLegal consumed
+  have normalized := $normalize (budget := budget) source
+  erw [normalized, bind_ok]
+  try simp only [Aeneas.Std.uncurry_apply_pair]
+  replace legal := allReplies_suffix (front ▸ legal)
+  replace frame := EngineStepFrame.trans frame stepFrame
+  replace pre := next
+))
+
+private theorem expected_named_const_flat_src {ck : check.Checker} {nm : Str} {us : Slice U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    {o : Option InputId} {q rest : Cursor pureSignature} {budget : limits.Budget}
+    (pre : EvalTransferWF ck.en) (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.check.Checker.named_const ck nm us).eval
+      (Twin.Body.Kernel.check.Checker.named_const ck nm us).entry q = Result.ok (out, rest)) :
+    (withBudget ck budget).named_const nm us = Result.ok (out.1, withBudget out.2 budget) ∧
+      EvalTransferWF out.2.en ∧ EngineStepFrame ck.en out.2.en := by
+  obtain ⟨source, post, universes, frame, store⟩ := check.Checker.named_const_flat_src
+    pre.namesWF pre.nameMapFlat pre.declsFlat pre.storeWF pre.termLevelsWF pre.hintHeadsFlat
+    pre.hintPrevFlat legal run
+  exact ⟨checker_named_const_budget source,
+    named_const_eval_wf (ck := ck) (out := out) pre post universes frame store, frame⟩
+
+set_option hygiene false in
+local macro "finishMappedNamed" : tactic => `(tactic| (
+  have ⟨source, next, stepFrame⟩ := expected_named_const_flat_src (budget := budget)
+    (by exact pre) legal run
+  exact ⟨source, next, EngineStepFrame.trans frame stepFrame⟩
+))
+
+set_option hygiene false in
+local macro "expectMappedNamed" : tactic => `(tactic| (
+  obtain ⟨⟨verdict, _⟩, _, call, run⟩ := body_bind_ok run
+  have ⟨normalized, next, stepFrame⟩ := expected_named_const_flat_src (budget := budget)
+    (by exact pre) legal call
+  erw [normalized, bind_ok]
+  try simp only [Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨_, front⟩ := body_prefix _ _ call
+  replace legal := allReplies_suffix (front ▸ legal)
+  replace frame := EngineStepFrame.trans frame stepFrame
+  replace pre := next
+  cases verdict <;> try dsimp only at run ⊢
+))
+
+/-- The reserved type-former and constructor names recognized by `builtins.reserved_shape`. -/
+def builtins.ReservedInductiveName (nm : Str) : Prop :=
+  nm ∈ (["False", "True", "True.intro", "Eq", "Eq.refl", "Nat", "Nat.zero", "Nat.succ",
+    "Bool", "Bool.false", "Bool.true", "Nonempty", "Nonempty.intro", "Iff", "Iff.intro"].map toStr)
+
+instance (nm : Str) : Decidable (builtins.ReservedInductiveName nm) := by
+  unfold builtins.ReservedInductiveName
+  infer_instance
+
+set_option maxHeartbeats 14000000 in
+set_option pp.maxSteps 500 in
+/-- Replay the expected type of a reserved former or constructor on a mapped store. -/
+theorem builtins.expected_type_inductive_flat_src {ck : check.Checker} {nm : Str} {u : U32}
+    {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
+    {o : Option InputId} {q rest : Cursor pureSignature} {budget : limits.Budget}
+    (shape : builtins.ReservedInductiveName nm)
+    (pre : EvalTransferWF ck.en) (levels : LevelArenaWF ck.en.t.u.levels)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.builtins.expected_type ck nm u).eval
+      (Twin.Body.Kernel.builtins.expected_type ck nm u).entry q = Result.ok (out, rest)) :
+    builtins.expected_type (withBudget ck budget) nm u =
+      Result.ok (out.1, withBudget out.2 budget) ∧ EvalTransferWF out.2.en ∧
+      EngineStepFrame ck.en out.2.en := by
+  rw [Twin.Body.Kernel.builtins.expected_type.eq_body] at run
+  rw [builtins.expected_type.eq_def]
+  dsimp only at run ⊢
+  obtain ⟨⟨_, _⟩, _, succ, run⟩ := body_bind_ok run
+  obtain ⟨source, next, frame⟩ := expected_succ_flat_src pre levels legal succ
+  erw [source, bind_ok]
+  try simp only [Aeneas.Std.uncurry_apply_pair]
+  try dsimp only
+  obtain ⟨_, front⟩ := body_prefix _ _ succ
+  replace legal := allReplies_suffix (front ▸ legal)
+  replace pre := next
+  iterate 3 expectMappedTerm term_node_flat_src
+  simp only [builtins.ReservedInductiveName, List.map_cons, List.map_nil, List.mem_cons,
+    List.not_mem_nil, or_false] at shape
+  rcases shape with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals
+    strictReplay
+      repeat' first
+        | (obtain ⟨finish, _⟩ := body_lift_ok run
+           obtain rfl := Result.ok_injective finish
+           exact ⟨rfl, pre, frame⟩)
+        | expectMappedChecker checker_local_transfer with checker_local_budget
+        | expectMappedChecker checker_bind_transfer with checker_bind_budget
+        | expectMappedTerm terms_apps_flat_src
+        | expectMappedTerm expected_app_flat_src
+        | finishMappedNamed
+        | expectMappedNamed
+        | expectKnownLift
+        | expectLiteralEq
+        | expectLift
+        | expectAssoc run
+        | replace run := bodyBindFalse run
+        | replace run := bodyBindTrue run
+        | (replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
+           try simp only [Bool.false_eq_true, ↓reduceIte])
+        | (replace run := (body_dite_pos (show true = true from rfl)).symm.trans run
+           try simp only [↓reduceIte])
+        | dsimp only at run ⊢
+        | simp only [Aeneas.Std.bind_assoc, bind_ok, Aeneas.Std.uncurry_apply_pair,
+            Bool.false_eq_true, ↓reduceIte]
+
+
+private theorem reserved_inductive_name_of_shape {nm : Str} {arity : Usize} {shape : builtins.Shape}
+    (call : builtins.reserved_shape nm = Result.ok (some (arity, shape)))
+    (inductiveShape : shape ≠ .Axiom) : builtins.ReservedInductiveName nm := by
+  have nameEq := fun {n : Str} (eq : Str.Insts.CoreCmpPartialEqStr.eq nm n = Result.ok true) => by
+    change Str.Insts.CoreCmpEq.partialEqInst.eq nm n = Result.ok true at eq
+    rw [Layered.Check.lawfulEq_str] at eq
+    exact of_decide_eq_true (Result.ok_injective eq)
+  unfold builtins.reserved_shape at call
+  simp only [builtins.ReservedInductiveName, List.map_cons, List.map_nil, List.mem_cons,
+    List.not_mem_nil, or_false]
+  iterate 15 (
+    obtain ⟨same, eq, call⟩ := bind_eq_ok call
+    cases same
+    swap
+    · first | exact Or.inl (nameEq eq) | exact nameEq eq
+    simp only [Bool.false_eq_true, ↓reduceIte] at call
+    try right)
+  iterate 4 (
+    obtain ⟨same, _, call⟩ := bind_eq_ok call
+    cases same
+    swap
+    · simp only [↓reduceIte] at call
+      exact (inductiveShape (Prod.mk.inj (Option.some.inj (Result.ok_injective call))).2.symm).elim
+    simp only [Bool.false_eq_true, ↓reduceIte] at call)
+  cases Result.ok_injective call
+
+private theorem expected_parameter_flat_src {t : term.Terms} {node : level_ast.Univ}
+    {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
+    (levels : LevelArenaWF t.u.levels) (levelMap : Layered.Nbe.LevelMapFlatOK t.u)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.term.Terms.level t node).eval
+      (Twin.Body.Kernel.term.Terms.level t node).entry q = Result.ok (out, rest)) :
+    t.level node = Result.ok out ∧ out.2.scope = t.scope ∧
+      LevelArenaWF out.2.u.levels ∧ Layered.Nbe.LevelMapFlatOK out.2.u := by
+  rw [Twin.Body.Kernel.term.Terms.level.eq_body] at run
+  rw [term.Terms.level.eq_def]
+  obtain ⟨⟨_, _⟩, _, level, run⟩ := body_bind_ok run
+  have source := term.Universes.level_src levels.mem levelMap legal level
+  rw [source, bind_ok]
+  cases Result.ok_injective (body_lift_ok run).1
+  exact ⟨rfl, rfl, (Layered.Nbe.universes_level_spec levels source).1,
+    Layered.Nbe.universes_level_uFlat levelMap source⟩
+
+open Lean Elab Tactic Meta in
+local elab "guardShapeBind " run:ident : tactic => withMainContext do
+  let decl ← getLocalDeclFromUserName run.getId
+  let some (_, lhs, _) := (← instantiateMVars decl.type).eq? | throwError "expected a run"
+  unless lhs.isAppOf ``Body.eval do throwError "expected a body evaluation"
+  let body := (lhs.getArg! (lhs.getAppNumArgs - 3)).consumeMData
+  unless body.isAppOf ``Body.bind do throwError "expected a bound body"
+
+set_option hygiene false in
+local macro "expectPackageShape" : tactic => `(tactic| (
+  strictReplay
+    repeat' first
+      | exact (body_lift_ok run).1
+      | (guardShapeBind run
+         obtain ⟨_, _, ctors, run⟩ := body_bind_ok run
+         rw [builtins.ctors_match_src names legal ctors, bind_ok]
+         obtain ⟨_, front⟩ := body_prefix _ _ ctors
+         replace legal := allReplies_suffix (front ▸ legal))
+      | (guardShapeBind run
+         obtain ⟨_, _, readName, run⟩ := body_bind_ok run
+         erw [arena_index_transfer .ArcStr names.base legal readName, bind_ok]
+         obtain ⟨_, front⟩ := body_prefix _ _ readName
+         replace legal := allReplies_suffix (front ▸ legal))
+      | (guardShapeBind run
+         obtain ⟨pool, lifted, run⟩ := body_bind_lift_ok run
+         have eq : ev.names = pool := Result.ok_injective lifted
+         subst pool
+         simp only [env.Environment.impl.names, bind_ok])
+      | (guardShapeBind run
+         obtain ⟨_, lifted, run⟩ := body_bind_lift_ok run
+         erw [lifted, bind_ok])
+      | (split
+         all_goals first
+           | replace run := (body_dite_pos (by assumption)).symm.trans run
+           | replace run := (body_dite_neg (by assumption)).symm.trans run)
+      | dsimp only at run ⊢
+))
+
+set_option maxHeartbeats 8000000 in
+set_option pp.maxSteps 500 in
+/-- Replay validation of a non-axiom row with guarded reads of the mapped store. -/
+theorem builtins.validate_inductive_flat_src {t : term.Terms} {ev : env.Environment}
+    {ctx : synthetic.Context} {row : env.Decl} {out : ReservedVerdict × term.Terms}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (kind : row.kind ≠ .Axiom)
+    (names : ArenaWF ev.names) (nameMap : NameMapFlatOK ev)
+    (declMap : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
+      FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
+    (terms : TermStoreWF t.scope) (levels : LevelArenaWF t.u.levels)
+    (levelMap : Layered.Nbe.LevelMapFlatOK t.u)
+    (hints : HintBasesFlatOK t.scope.hints)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.builtins.validate t ev ctx row).eval
+      (Twin.Body.Kernel.builtins.validate t ev ctx row).entry q = Result.ok (out, rest)) :
+    builtins.validate t ev ctx row = Result.ok out := by
+  rw [Twin.Body.Kernel.builtins.validate.eq_body] at run
+  rw [builtins.validate.eq_def]
+  obtain ⟨pool, getNames, run⟩ := body_bind_lift_ok run
+  have nameEq : ev.names = pool := Result.ok_injective getNames
+  subst pool
+  rw [getNames, bind_ok]
+  obtain ⟨_, castName, run⟩ := body_bind_lift_ok run
+  rw [castName, bind_ok]
+  obtain ⟨_, _, inspect, run⟩ := body_bind_ok run
+  erw [arena_index_transfer .ArcStr names.base legal inspect, bind_ok]
+  obtain ⟨_, front⟩ := body_prefix _ _ inspect
+  replace legal := allReplies_suffix (front ▸ legal)
+  obtain ⟨nm, nameRef, run⟩ := body_bind_lift_ok run
+  rw [nameRef, bind_ok]
+  obtain ⟨_, quotientRun, run⟩ := body_bind_lift_ok run
+  rw [quotientRun, bind_ok]
+  obtain ⟨shapeFound, shapeRun, run⟩ := body_bind_lift_ok run
+  rw [shapeRun, bind_ok]
+  obtain ⟨route, fromShape, run⟩ := body_bind_lift_ok run
+  rw [fromShape, bind_ok]
+  cases route with
+  | inr _ => exact (body_lift_ok run).1
+  | inl shape =>
+    dsimp only at run ⊢
+    by_cases unsafeFlag : row.unsafe_ = true
+    · rw [ite_eq_left unsafeFlag]
+      exact (body_lift_ok ((body_dite_pos unsafeFlag).symm.trans run)).1
+    rw [ite_eq_right unsafeFlag]
+    replace run := (body_dite_neg unsafeFlag).symm.trans run
+    by_cases partialFlag : row.partial = true
+    · rw [ite_eq_left partialFlag]
+      exact (body_lift_ok ((body_dite_pos partialFlag).symm.trans run)).1
+    rw [ite_eq_right partialFlag]
+    replace run := (body_dite_neg partialFlag).symm.trans run
+    cases shape with
+    | none => exact (body_lift_ok run).1
+    | some shape =>
+      obtain ⟨arity, shape⟩ := shape
+      simp only [Aeneas.Std.uncurry_apply_pair] at run ⊢
+      by_cases arityMismatch : (row.params.len != arity) = true
+      · erw [ite_eq_left arityMismatch]
+        exact (body_lift_ok ((body_dite_pos arityMismatch).symm.trans run)).1
+      erw [ite_eq_right arityMismatch]
+      replace run := (body_dite_neg arityMismatch).symm.trans run
+      obtain ⟨step, _, shapeMatch, run⟩ := body_bind_ok run
+      suffices shapeSource : _ = Result.ok step by
+        refine (bind_ok_of shapeSource).trans ?_
+        obtain ⟨_, front⟩ := body_prefix _ _ shapeMatch
+        replace legal := allReplies_suffix (front ▸ legal)
+        cases step with
+        | inr _ => exact (body_lift_ok run).1
+        | inl _ =>
+          have nonAxiom : shape ≠ .Axiom := by
+            intro h
+            subst shape
+            cases hKind : row.kind
+            all_goals try (exact kind hKind)
+            all_goals
+              unwind shapeSource
+              cases Result.ok_injective shapeSource
+          have shapeMain : builtins.ReservedInductiveName nm := by
+            apply reserved_inductive_name_of_shape (shape := shape) (arity := arity) _ nonAxiom
+            have eq : shapeFound = some (arity, shape) := by
+              unwind fromShape
+              all_goals cases Result.ok_injective fromShape <;> rfl
+            exact shapeRun.trans (congrArg Result.ok eq)
+          obtain ⟨⟨t', u⟩, _, build, run⟩ := body_bind_ok run
+          have ⟨universeSource, scope, nextLevels, nextMap⟩ :
+              (if arity = 1#usize then do
+                let i ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) row.params 0#usize
+                let (u, t) ← t.level (.Param i)
+                Result.ok (t, u)
+              else Result.ok (t, 0#u32)) = Result.ok (t', u) ∧ t'.scope = t.scope ∧
+                LevelArenaWF t'.u.levels ∧ Layered.Nbe.LevelMapFlatOK t'.u := by
+            by_cases one : arity = 1#usize
+            · rw [ite_eq_left one]
+              have build := (body_dite_pos one).symm.trans build
+              obtain ⟨_, read, run⟩ := body_bind_lift_ok build
+              erw [read, bind_ok]
+              obtain ⟨⟨_, _⟩, _, level, run⟩ := body_bind_ok run
+              have ⟨source, scope, nextLevels, nextMap⟩ := expected_parameter_flat_src levels levelMap legal level
+              rw [source, bind_ok]
+              have eq := (body_lift_ok run).1
+              cases Result.ok_injective eq
+              exact ⟨rfl, scope, nextLevels, nextMap⟩
+            · rw [ite_eq_right one]
+              have eq := (body_lift_ok ((body_dite_neg one).symm.trans build)).1
+              cases Result.ok_injective eq
+              exact ⟨rfl, rfl, levels, levelMap⟩
+          erw [universeSource, bind_ok]
+          obtain ⟨_, front⟩ := body_prefix _ _ build
+          replace legal := allReplies_suffix (front ▸ legal)
+          obtain ⟨⟨base, spare⟩, _, taken, run⟩ := body_bind_ok run
+          obtain ⟨_, _, reset, takeDone⟩ := body_bind_ok taken
+          have times := (body_lift_ok takeDone).1
+          have takeSource : core.mem.take term.Terms.Insts.CoreDefaultDefault t' =
+              Result.ok (base, spare) := by
+            unfold core.mem.take
+            exact (bind_ok_of (term.Terms.Insts.CoreDefaultDefault.default_src legal reset)).trans times
+          refine (bind_ok_of takeSource).trans ?_
+          have baseEq : base = t' := (Prod.mk.inj (Result.ok_injective times)).1.symm
+          subst base
+          simp only [Aeneas.Std.uncurry_apply_pair]
+          obtain ⟨_, front⟩ := body_prefix _ _ taken
+          replace legal := allReplies_suffix (front ▸ legal)
+          obtain ⟨st, _, create, run⟩ := body_bind_ok run
+          have store := nbe.Store.Insts.CoreDefaultDefault.default_src legal create
+          rw [store, bind_ok]
+          obtain ⟨_, front⟩ := body_prefix _ _ create
+          replace legal := allReplies_suffix (front ▸ legal)
+          obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
+          rw [copied, bind_ok]
+          obtain ⟨ck, _, mk, run⟩ := body_bind_ok run
+          obtain ⟨source, initialTerms, initialEnv, initialUniverses⟩ :=
+            check.Checker.new_fresh_normalize_budget_src (fresh_default_store store) nameMap legal mk
+          change check.Checker.new t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
+          rw [source, bind_ok]
+          obtain ⟨_, front⟩ := body_prefix _ _ mk
+          replace legal := allReplies_suffix (front ▸ legal)
+          obtain ⟨⟨verdict, checked⟩, _, signatureRun, run⟩ := body_bind_ok run
+          have storeScope := congrArg term.Terms.scope initialTerms |>.trans scope
+          have hints' : HintBasesFlatOK ck.en.t.scope.hints := by rw [storeScope]; exact hints
+          have wf : EvalTransferWF ck.en :=
+            ⟨storeScope.symm ▸ terms, initialTerms.symm ▸ nextLevels.mem, initialTerms.symm ▸ nextMap,
+              hints'.heads, hints'.previous, initialEnv.symm ▸ names, initialEnv.symm ▸ declMap,
+              initialEnv.symm ▸ nameMap, initialUniverses.symm ▸ (Layered.Nbe.Physical.store_default_levels store).mem,
+              initialUniverses.symm ▸ (Layered.Nbe.store_default_spec store).1.clearable.uFlat⟩
+          have signature :=
+            check_signature_for_budget_of_expected_src (budget := sourceBudget) (fun legal expected => by
+              obtain ⟨eq, post, _⟩ := builtins.expected_type_inductive_flat_src
+                (budget := sourceBudget) shapeMain wf (initialTerms.symm ▸ nextLevels) legal expected
+              exact ⟨eq, fun _ _ => post.storeWF⟩) legal signatureRun
+          rw [signature, bind_ok]
+          simp only [Aeneas.Std.uncurry_apply_pair, check.Checker.into_parts.eq_def, nbe.Engine.into_parts.eq_def, bind_ok]
+          have returned := (body_lift_ok run).1
+          change Aeneas.Std.bind (checked.into_parts) (fun p => Result.ok (verdict, p.1)) = _ at returned
+          rw [check.Checker.into_parts.eq_def, nbe.Engine.into_parts.eq_def, bind_ok] at returned
+          exact returned
+
+      clear run
+      revert shapeMatch
+      cases shape <;> cases hKind : row.kind <;> intro run <;> dsimp only at run ⊢
+      all_goals first | exact (kind hKind).elim | exact (kind rfl).elim | expectPackageShape
+
+end MappedInductiveSignature
 
 end Leap.Host.Transfer
