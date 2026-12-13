@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""On Boat, run lake build TransferProofs && python3 scripts/transfer_inventory.py [--check].
+"""On Boat, run lake build TransferProofs Layered.Stateful.EvalPollSimBind before
+python3 scripts/transfer_inventory.py [--check].
 
 The TSV lists body instantiations and source names. BODY levels are the longest
 call paths above Accessors, counting a recursive component once. A SOURCE
