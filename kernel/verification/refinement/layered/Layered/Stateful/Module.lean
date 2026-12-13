@@ -790,10 +790,10 @@ private theorem nodeBelow_back_cells {n₁ n₂ : Nat → Option expr_ast.Node}
     obtain ⟨rc, hrc⟩ := Layered.Check.RawTermDenotes.child_raw hp hx₀ hch
     exact ⟨.child p hx₀ hch, rc, hrc⟩
 
-theorem MaskedDeclOK.mono {s s' : parse.Input} {rows rows' : U32 → Option env.Decl} {d : env.Decl}
+theorem MaskedDeclOK.mono_lits {s s' : parse.Input} {rows rows' : U32 → Option env.Decl} {d : env.Decl}
     (h : MaskedDeclOK s.t s.env rows d) (grow : ArenasExtend s s')
     (hrows : ∀ n, (rows n).isSome → (rows' n).isSome)
-    (hspelled : ∀ nm, Spelled s.env nm → Spelled s'.env nm) :
+    (hspelled : ∀ nm ∈ strLitNames, Spelled s.env nm → Spelled s'.env nm) :
     MaskedDeclOK s'.t s'.env rows' d := by
   have hsub : ∀ i x, termCell s.t.scope i = some x → termCell s'.t.scope i = some x :=
     fun i x hx => grow.2.2.1.node hx
@@ -830,17 +830,24 @@ theorem MaskedDeclOK.mono {s s' : parse.Input} {rows rows' : U32 → Option env.
       obtain ⟨hb0, x0, hx0⟩ := nodeBelow_back_cells hsub hr hbelow
       have heq := Option.some.inj ((hsub _ _ hx0).symm.trans hcell)
       subst heq
-      exact hspelled nm (h.nat root hmem e k hb0 hx0 nm hnm)
+      exact hspelled nm (List.mem_append_right _ hnm) (h.nat root hmem e k hb0 hx0 nm hnm)
     str := fun root hmem e x hbelow hcell nm hnm => by
       obtain ⟨raw, hr, _⟩ := hrootClosed root hmem
       obtain ⟨hb0, x0, hx0⟩ := nodeBelow_back_cells hsub hr hbelow
       have heq := Option.some.inj ((hsub _ _ hx0).symm.trans hcell)
       subst heq
-      exact hspelled nm (h.str root hmem e x hb0 hx0 nm hnm)
+      exact hspelled nm hnm (h.str root hmem e x hb0 hx0 nm hnm)
     nameText := by
       obtain ⟨text, hcell, hnot⟩ := h.nameText
       exact ⟨text, grow.2.2.2.2.1 _ _ hcell, hnot⟩
     identity := h.identity }
+
+theorem MaskedDeclOK.mono {s s' : parse.Input} {rows rows' : U32 → Option env.Decl} {d : env.Decl}
+    (h : MaskedDeclOK s.t s.env rows d) (grow : ArenasExtend s s')
+    (hrows : ∀ n, (rows n).isSome → (rows' n).isSome)
+    (hspelled : ∀ nm, Spelled s.env nm → Spelled s'.env nm) :
+    MaskedDeclOK s'.t s'.env rows' d :=
+  h.mono_lits grow hrows fun nm _ => hspelled nm
 
 /-- The 13 fixed spelling names needed for demanded constructor and literal support
 (`Nat`/`Bool` constructors and `Nat`/`String` literal support). Every 2-component name in this list
@@ -11841,7 +11848,7 @@ private theorem envOK_nameStep {t : term.Terms} {ev ev' : env.Environment} {ctx 
     exact hE.nameMapFlat fm hfm
   quotKind := hE.quotKind
 
-private theorem artifactMatches_grow {s s' : parse.Input} {raw : parse.artifact.Installed}
+theorem artifactMatches_grow {s s' : parse.Input} {raw : parse.artifact.Installed}
     {art : Model.Installed} (h : InstalledArtifactMatches s raw art) (grow : ArenasExtend s s')
     (views : s'.views = s.views)
     (names : arenaLen s.env.names ≤ arenaLen s'.env.names)
@@ -17553,6 +17560,331 @@ theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
       rw [absent] at present
       cases present
 
+/-- Forward-growth version of `append_inactive_block_views` (`stateful-layer-m6.md` §5.2):
+appends an unowned block under `k.view = none` while arenas extend (`ArenasExtend s out`),
+transporting old rows, display-routing witnesses, and installed artifacts forward instead of
+requiring equal arenas. -/
+theorem append_inactive_block_views_grow {s out : parse.Input} {k : Model.KM}
+    {rows afterRows : U32 → Option env.Decl} {raws : List env.Decl} {entry : Model.MEntry}
+    (prior : RepViews s k rows) (beforeRows : EnvRows s.env rows) (outKeys : NameKeysOK out.env)
+    (inv : Model.KM.Inv k) (inactive : k.view = none)
+    (kept : out.views = s.views) (root : out.root = s.root)
+    (grow : ArenasExtend s out)
+    (namesLe : arenaLen s.env.names ≤ arenaLen out.env.names)
+    (levelsLe : arenaLen s.t.u.levels ≤ arenaLen out.t.u.levels)
+    (vacant : ∀ raw ∈ raws, rows raw.name = none)
+    (ordered : List.Forall₂ (DenotesRow out) raws entry.rows)
+    (newMember : ∀ raw ∈ raws, ∀ q fam eq, DenotesKind out raw.kind (.quotient q fam eq) → q ≠ .type →
+      DenotesName out raw.name (Model.quotName q) ∧ QuotientCandidate out raw.name raw.name)
+    (lookup : ∀ h d, afterRows h = some d ↔ rows h = some d ∨ (d ∈ raws ∧ d.name = h))
+    (unowned : entry.owner = none)
+    (nonRoot : s.root = false)
+    (counts : ∃ nd no,
+      Layered.Session.mapLen out.env.decls = .ok nd ∧
+      storage.packed.OwnerMap.impl.len out.views.owners = .ok no ∧
+      nd.val = k.effectiveRows.length + entry.rows.length ∧ no.val < nd.val) :
+    RepViews out { k with entries := k.entries ++ [entry] } afterRows := by
+  let k' : Model.KM := { k with entries := k.entries ++ [entry] }
+  have current := prior.viewMatch.1.mpr inactive
+  have masked : k.masked = [] := by simpa [Model.ViewOK, inactive] using inv.viewOK
+  have noMask (row : Model.Row) : Model.maskRow k.masked row = row := by
+    simp [Model.maskRow, masked]
+  have effective : k'.effectiveRows = k.effectiveRows ++ entry.rows := by
+    simp only [Model.KM.effectiveRows, Model.allRows_toK, k', List.flatMap_append, List.flatMap_cons,
+      List.flatMap_nil, List.append_nil, List.map_append]
+    congr 1
+    calc
+      _ = entry.rows.map id := List.map_congr_left fun r _ => noMask r
+      _ = _ := List.map_id _
+  have modelKeys : (k.effectiveRows.map Model.Row.name) = (Model.allRows k.toK.entries).map Model.Row.name := by
+    simp [Model.KM.effectiveRows, Model.maskRow, masked]
+  have keeps (h : U32) (d : env.Decl) (found : rows h = some d) : afterRows h = some d :=
+    (lookup h d).mpr (.inl found)
+  have fromOld {h d} (found : afterRows h = some d) :
+      (d ∈ raws ∧ d.name = h) ∨ rows h = some d :=
+    ((lookup h d).mp found).symm
+  have newOwner (n : Model.Name) : k'.ownerOf n = k.ownerOf n := by
+    by_cases mem : n ∈ (Model.allRows k.toK.entries).map Model.Row.name
+    · exact Model.KM.ownerOf_append_of_mem rfl mem
+    · have h := Model.KM.ownerOf_append_of_not_mem (k' := k) (new := []) (by simp) mem
+      refine (Model.KM.ownerOf_append_of_not_mem (k' := k') (new := [entry]) rfl mem).trans ?_
+      rw [h]
+      simp only [List.find?_nil, Option.bind_none, List.find?_cons]
+      split <;> simp [unowned]
+  have ownRead {h d r} (found : afterRows h = some d) (den : DenotesRow out d r) :
+      ∃ o, s.views.owners.owner h = .ok o ∧ (o = none ↔ k'.ownerOf r.name = none) ∧
+        ∀ ord, o = some ord → ∃ idx : U32, lookupModU32 s.views.modules idx = .ok (some ord) ∧
+          k'.ownerOf r.name = some (UInt32.ofNat idx.val) := by
+    rw [newOwner]
+    rcases fromOld found with ⟨member, rfl⟩ | old
+    · have missing := vacant d member
+      have readNone := prior.ownerSupport _ missing
+      have modelAbsent : r.name ∉ (Model.allRows k.toK.entries).map Model.Row.name := by
+        rw [← modelKeys]
+        intro member
+        obtain ⟨oldRow, oldMem, sameName⟩ := List.mem_map.mp member
+        obtain ⟨key, old, found, read⟩ := prior.effectiveForward oldRow oldMem
+        have atKey : DenotesName s key r.name :=
+          sameName ▸ (beforeRows.names key old found ▸ read.name)
+        have eq := DenotesName.inj outKeys (atKey.mono grow) den.name
+        rw [eq, missing] at found
+        cases found
+      have ownerNone : k.ownerOf r.name = none := by
+        simpa using Model.KM.ownerOf_append_of_not_mem (k' := k) (new := []) (by simp) modelAbsent
+      refine ⟨none, ?_, by simp [ownerNone], fun _ h => by cases h⟩
+      simp [storage.packed.OwnerMap.owner, readNone, core.option.Option.map]
+    · obtain ⟨r₀, _, d₀⟩ := prior.effectiveBackward h d old
+      have sameNm := (d₀.name.mono grow).functional den.name
+      rw [← sameNm]
+      exact prior.ownersMatch.2 _ _ _ old d₀
+  have seen (h : U32) : parse.views.ModuleViews.visible out.views h = .ok true := by
+    rw [kept]
+    simp [parse.views.ModuleViews.visible, current]
+  obtain ⟨nd, no, declLen, ownerLen, ndCount, bound⟩ := counts
+  change RepViews out k' afterRows
+  refine {
+    rootEq := root.trans prior.rootEq
+    nativesByIdx := by simpa only [parse.views.Input.native_module_name, kept, k', Model.KM.nativeNameOf] using prior.nativesByIdx
+    nativesByName := by simpa only [parse.views.Input.native_module_index, kept, k', Model.KM.nativeIdxOf] using prior.nativesByName
+    artifactsMatch := fun idx => by
+      obtain ⟨e0, get, existsIff, coupled⟩ := prior.artifactsMatch idx
+      refine ⟨e0, by rwa [kept], existsIff, fun raw art got matched => ?_⟩
+      exact DisplayNameProof.artifactMatches_grow (coupled raw art got matched)
+        grow kept namesLe levelsLe
+    registryMatch := by
+      simpa only [k', kept, Model.KM.artifactOf, Model.KM.nativeNameOf, Model.closureOfAt]
+        using prior.registryMatch
+    ownersMatch := ?_
+    viewMatch := ?_
+    displayRouting := ?_
+    quotientDisplay := ?_
+    quotientCopyOwners := by
+      have present {key} (h : (rows key).isSome) : (afterRows key).isSome := by
+        obtain ⟨raw, atRow⟩ := Option.isSome_iff_exists.mp h
+        exact Option.isSome_iff_exists.mpr ⟨raw, keeps key raw atRow⟩
+      constructor
+      · intro key cs found
+        rw [kept] at found
+        obtain ⟨hbd, dn, denoted, supported⟩ := prior.quotientCopyOwners.1 key cs found
+        exact ⟨hbd.trans_le namesLe, dn, denoted.mono grow, fun hr qk other same =>
+          (supported (root.symm.trans hr) qk other same).imp present
+            (fun owned => by rwa [newOwner])⟩
+      · intro hr disp actual qk route distinct den
+        rw [kept] at route
+        have hdispOld : ∃ dn, DenotesName s disp dn := by
+          rcases route with h1 | h2 | h3
+          · rcases (prior.displayRouting.2.1 disp actual h1).2.1 with rfl | hc | hm
+            · exact (distinct rfl).elim
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.1 actual disp hc; exact ⟨dn, hdn⟩
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.2.2.1 actual disp hm; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.2.2.1 actual disp h2; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.1 actual disp h3; exact ⟨dn, hdn⟩
+        obtain ⟨dn, hdn⟩ := hdispOld
+        exact (prior.quotientCopyOwners.2 (root.symm.trans hr) disp actual qk route distinct
+          ((hdn.mono grow).functional den ▸ hdn)).imp present (fun ⟨other, owned⟩ => ⟨other, by rwa [newOwner]⟩)
+    eqCopyIsEqName := fun c disp cn hrt hdisp hc => by
+      rw [kept] at hrt
+      rcases hrt with hcof | hmin | hloc
+      · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := prior.displayRouting.1 c disp hcof
+        exact prior.eqCopyIsEqName c disp cn (.inl hcof)
+          ((hdn0.mono grow).functional hdisp ▸ hdn0) ((hcn0.mono grow).functional hc ▸ hcn0)
+      · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := prior.displayRouting.2.2.1 c disp hmin
+        exact prior.eqCopyIsEqName c disp cn (.inr (.inl hmin))
+          ((hdn0.mono grow).functional hdisp ▸ hdn0) ((hcn0.mono grow).functional hc ▸ hcn0)
+      · rcases (prior.displayRouting.2.1 disp c hloc).2.1 with rfl | hcof | hmin
+        · exact .inl (hc.functional hdisp)
+        · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := prior.displayRouting.1 c disp hcof
+          exact prior.eqCopyIsEqName c disp cn (.inl hcof)
+            ((hdn0.mono grow).functional hdisp ▸ hdn0) ((hcn0.mono grow).functional hc ▸ hcn0)
+        · obtain ⟨_, _, cn0, dn0, hcn0, hdn0, _⟩ := prior.displayRouting.2.2.1 c disp hmin
+          exact prior.eqCopyIsEqName c disp cn (.inr (.inl hmin))
+            ((hdn0.mono grow).functional hdisp ▸ hdn0) ((hcn0.mono grow).functional hc ▸ hcn0)
+    anonNotCopied := fun disp actual hrt hne hden => by
+      rw [kept] at hrt
+      have hdispOld : ∃ dn, DenotesName s disp dn := by
+        rcases hrt with h1 | h2 | h3
+        · rcases (prior.displayRouting.2.1 disp actual h1).2.1 with rfl | hc | hm
+          · exact (hne rfl).elim
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.1 actual disp hc; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.2.2.1 actual disp hm; exact ⟨dn, hdn⟩
+        · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.2.2.1 actual disp h2; exact ⟨dn, hdn⟩
+        · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.1 actual disp h3; exact ⟨dn, hdn⟩
+      obtain ⟨dn, hdn⟩ := hdispOld
+      exact prior.anonNotCopied disp actual hrt hne ((hdn.mono grow).functional hden ▸ hdn)
+    rootQuotEqTether := fun hr => by rw [root, nonRoot] at hr; cases hr
+    eqMintedInstalledCopyOf := fun c disp hmi hdisp _ => by
+      rw [kept] at hmi
+      obtain ⟨_, _, _, nm, _, denOld, _⟩ := prior.displayRouting.2.2.1 c disp hmi
+      have hact := (prior.eqMintedLocal c disp hmi ((denOld.mono grow).functional hdisp ▸ denOld)).1
+      rw [current] at hact; cases hact
+    repeatedFlatOK := by rw [kept]; exact prior.repeatedFlatOK
+    copiesRepeated := by rw [kept]; exact prior.copiesRepeated
+    inactiveLocalEmpty := by rw [kept]; exact prior.inactiveLocalEmpty
+    rootEqCandidates := fun hr => by rw [root, nonRoot] at hr; cases hr
+    effectiveForward := ?_
+    effectiveBackward := ?_
+    maskedExact := ?_
+    maskOwners := by simp [k', inactive]
+    fixedUnrelocated := ?_
+    writerDisplay := by simp [k', inactive]
+    viewsBases := by simpa only [kept] using prior.viewsBases
+    localFlatNone := by simpa only [kept] using prior.localFlatNone
+    copyMapsUnpacked := by simpa only [kept] using prior.copyMapsUnpacked
+    nativeIndicesFlatNone := by simpa only [kept] using prior.nativeIndicesFlatNone
+    identitiesFlatOK := by simpa only [kept] using prior.identitiesFlatOK
+    closureSupport := by simpa only [k', kept, Model.closureOfAt] using prior.closureSupport
+    copyOfInstalled := ?_
+    copyOfMintedAgree := by simpa only [kept] using prior.copyOfMintedAgree
+    mintedStrRelocated := prior.mintedStrRelocated_transport grow
+      (fun _ _ h => by rwa [kept]) (fun _ _ h => by rwa [kept] at h) (fun _ _ h => by rwa [kept])
+    mintedDirtyDirect := prior.mintedDirtyDirect_transport grow (fun _ _ h => by rwa [kept] at h)
+    recDisplaySuffix := fun x _ _ _ _ _ _ _ _ hmem => by
+      rw [kept, (prior.viewMatch.2.1 inactive).2] at hmem; cases hmem
+    activeIdentity := by simp [k', inactive]
+    eqMintedLocal := ?_
+    declarationCounts := ⟨nd, no, declLen, ownerLen, by rw [effective, List.length_append]; exact ndCount,
+      Nat.le_of_lt bound⟩
+    copyRoutesDistinct := by simpa only [kept] using prior.copyRoutesDistinct
+    ownerSupport := ?_
+    rootViewMatch := fun v hv _ => by simp [k', inactive] at hv
+    maskedNodup := by simpa only [kept] using prior.maskedNodup
+    maskedDeclOK := fun d hd => by
+      rw [kept] at hd
+      have hemp : s.views.partial_definitions.val = [] := by
+        have hme := prior.maskedExact
+        rw [masked, List.forall₂_nil_right_iff] at hme
+        exact hme
+      rw [hemp] at hd; cases hd
+    nativesValid := by simpa only [parse.views.Input.native_module_name, kept] using prior.nativesValid
+    fixedSupportLocal := fun disp actual nm hroute hne hden hmem => by
+      rw [kept] at hroute
+      have hdenOld : DenotesName s disp nm := by
+        obtain ⟨dn, hdn⟩ : ∃ dn, DenotesName s disp dn := by
+          rcases hroute with hloc | hmi | ⟨hco, _⟩
+          · rcases (prior.displayRouting.2.1 disp actual hloc).2.1 with rfl | hco | hmi
+            · exact (hne rfl).elim
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.1 actual disp hco; exact ⟨dn, hdn⟩
+            · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.2.2.1 actual disp hmi; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.2.2.1 actual disp hmi; exact ⟨dn, hdn⟩
+          · obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.1 actual disp hco; exact ⟨dn, hdn⟩
+        exact ((hdn.mono grow).functional hden) ▸ hdn
+      have hcur : s.views.current.isSome :=
+        (prior.fixedSupportLocal disp actual nm hroute hne hdenOld hmem).1
+      rw [current] at hcur; cases hcur
+    fixedSupportCopyOwner := fun disp actual nm hco hne hden hmem => by
+      rw [kept] at hco
+      obtain ⟨_, _, _, dn, _, hdn, _⟩ := prior.displayRouting.1 actual disp hco
+      have hdenOld : DenotesName s disp nm := ((hdn.mono grow).functional hden) ▸ hdn
+      have hcur : s.views.current.isSome :=
+        (prior.fixedSupportLocal disp actual nm (.inr (.inr ⟨hco, .inl current⟩)) hne hdenOld
+          (List.mem_cons_of_mem _ hmem)).1
+      rw [current] at hcur; cases hcur }
+  · refine ⟨?_, ?_⟩
+    · have noOwner : ¬ Model.NoUnowned k' := by
+        intro h
+        have invited := h entry (by simp [k'])
+        simp [unowned] at invited
+      have noCount : parse.views.Input.has_unowned_declarations out ≠ .ok false := by
+        unfold parse.views.Input.has_unowned_declarations env.Environment.impl.decls
+        simp only [alloc.sync.Arc.deref, bind_ok, show storage.Map.impl.len U32.Insts.CoreHashHash
+          core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash out.env.decls = .ok nd from declLen, ownerLen]
+        intro h
+        have eq := bne_eq_false_iff_eq.mp (Result.ok_injective h)
+        rw [eq] at bound
+        exact (Nat.lt_irrefl _ bound)
+      exact ⟨fun h => (noCount h).elim, fun h => (noOwner h).elim⟩
+    · intro h d r found den
+      rw [kept]
+      exact ownRead found den
+  · refine ⟨by simp [kept, current, k', inactive], ?_, by simp [k', inactive], ?_⟩
+    · intro _
+      simpa only [kept] using prior.viewMatch.2.1 inactive
+    · intro h nm present meaning
+      simp [seen, Model.Visible, k', inactive]
+  · rw [kept]
+    refine ⟨?_, ?_, ?_, ?_⟩
+    · intro c disp get
+      obtain ⟨hc, hd, cn, dn, n1, n2, place⟩ := prior.displayRouting.1 c disp get
+      exact ⟨hc.trans_le namesLe, hd.trans_le namesLe, cn, dn, n1.mono grow, n2.mono grow, place⟩
+    · intro display h atRoute
+      obtain ⟨hbd, routes, _⟩ := prior.displayRouting.2.1 display h atRoute
+      exact ⟨hbd.trans_le namesLe, routes, fun _ => by simpa [kept] using seen h⟩
+    · intro c disp get
+      obtain ⟨hc, hd, cn, dn, n1, n2, place⟩ := prior.displayRouting.2.2.1 c disp get
+      exact ⟨hc.trans_le namesLe, hd.trans_le namesLe, cn, dn, n1.mono grow, n2.mono grow, place⟩
+    · intro disp cs get c member
+      obtain ⟨inside, route⟩ := prior.displayRouting.2.2.2 disp cs get c member
+      exact ⟨inside.trans_le namesLe, route⟩
+  · intro h d r q fam eq atRow den someQuot other
+    rcases fromOld atRow with ⟨member, rfl⟩ | old
+    · have x := den.kind
+      rw [someQuot] at x
+      obtain ⟨shown, candidate⟩ := newMember d member q fam eq x other
+      rcases candidate with ⟨_, empty⟩ | ⟨cs, table, atKey⟩
+      · exact .inl ⟨shown, empty⟩
+      · exact .inr ⟨d.name, cs, shown, table, atKey⟩
+    · obtain ⟨r₀, _, d₀⟩ := prior.effectiveBackward h d old
+      have rawQuot : ∃ tag, d.kind = .Quot tag ∧ quotKindOfStr? tag = some q := by
+        have hd := den.kind
+        rw [someQuot] at hd
+        cases hk : d.kind <;> rw [hk] at hd <;> try contradiction
+        exact ⟨_, rfl, hd⟩
+      obtain ⟨tag, tagEq, named⟩ := rawQuot
+      have oldQuot : ∃ fam' eq', r₀.kind = .quotient q fam' eq' := by
+        have hd := d₀.kind
+        rw [tagEq] at hd
+        cases hk : r₀.kind <;> rw [hk] at hd <;> try contradiction
+        rename_i q' fam' eq'
+        have hq : q' = q := Option.some.inj (hd.symm.trans named)
+        exact ⟨fam', eq', by rw [hq]⟩
+      obtain ⟨fam', eq', oldKind⟩ := oldQuot
+      rcases prior.quotientDisplay h d r₀ q fam' eq' old d₀ oldKind other with
+        ⟨hdisp, hnone⟩ | ⟨disp, cs, hdisp, hget, hmem⟩
+      · exact .inl ⟨hdisp.mono grow, by rwa [kept]⟩
+      · exact .inr ⟨disp, cs, hdisp.mono grow, by rwa [kept], hmem⟩
+  · intro r mem
+    rw [effective] at mem
+    rcases List.mem_append.mp mem with old | new
+    · obtain ⟨h, d, found, den⟩ := prior.effectiveForward r old
+      exact ⟨h, d, keeps h d found, den.mono grow⟩
+    · obtain ⟨d, member, den⟩ := Model.forall₂_mem_right ordered new
+      exact ⟨d.name, d, (lookup _ _).mpr (.inr ⟨member, rfl⟩), den⟩
+  · intro h d atRow
+    rw [effective]
+    rcases fromOld atRow with ⟨member, rfl⟩ | old
+    · obtain ⟨r, mem, den⟩ := Model.forall₂_mem_left ordered member
+      exact ⟨r, List.mem_append_right _ mem, den⟩
+    · obtain ⟨r, mem, den⟩ := prior.effectiveBackward h d old
+      exact ⟨r, List.mem_append_left _ mem, den.mono grow⟩
+  · have noMasked : s.views.partial_definitions.val = [] := by
+      have h := prior.maskedExact.length_eq
+      simpa [masked] using h
+    simp only [kept, k', masked, noMasked]
+    exact .nil
+  · intro e mem ord owned installed r rowMem fn fixed
+    rcases List.mem_append.mp mem with old | new
+    · exact prior.fixedUnrelocated e old ord owned installed r rowMem fn fixed
+    · cases List.mem_singleton.mp new
+      rw [unowned] at owned
+      cases owned
+  · intro c disp route
+    rw [kept] at route
+    obtain ⟨d, found⟩ := Option.isSome_iff_exists.mp (prior.copyOfInstalled c disp route)
+    exact Option.isSome_iff_exists.mpr ⟨d, keeps _ _ found⟩
+  · intro c disp route den
+    rw [kept] at route ⊢
+    obtain ⟨_, _, _, nm, _, denOld, _⟩ := prior.displayRouting.2.2.1 c disp route
+    exact prior.eqMintedLocal c disp route ((denOld.mono grow).functional den ▸ denOld)
+  · intro h absent
+    rw [kept]
+    apply prior.ownerSupport
+    cases hit : rows h with
+    | none => rfl
+    | some row =>
+      have present := keeps h row hit
+      rw [absent] at present
+      cases present
+
 theorem append_inactive_views {s out : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} {raw : env.Decl} {row : Model.Row} {entry : Model.MEntry}
     (prior : RepViews s k rows) (beforeRows : EnvRows s.env rows) (nameKeys : NameKeysOK s.env) (inv : Model.KM.Inv k)
@@ -17733,6 +18065,75 @@ theorem effectiveRows_room_at_fresh_keys {s : parse.Input} {k : Model.KM}
   rw [List.toFinset_card_of_nodup pairwise, Finset.card_range] at lengths
   simpa only [used, new, names, List.length_append, List.length_map] using
     lengths.trans rep.packed.bounded.names
+
+/-- Output-arena counting bound for fresh declaration handles (`stateful-layer-m6.md` §5.2):
+generalizes `effectiveRows_room_at_fresh_keys` to handles bounded by a grown output name arena
+(e.g. generated recursors interned during inductive checking). -/
+theorem effectiveRows_room_at_output_names {s out : parse.Input} {k : Model.KM}
+    {g : RepGhost} {ctr : Nat} {keys : List U32}
+    (rep : RepM s k g ctr) (inv : Model.KM.Inv k)
+    (hnamesLe : arenaLen s.env.names ≤ arenaLen out.env.names)
+    (houtBound : arenaLen out.env.names ≤ Usize.max)
+    (distinct : keys.Nodup)
+    (vacant : ∀ key ∈ keys, g.rows key = none)
+    (bound : ∀ key ∈ keys, key.val < arenaLen out.env.names) :
+    k.effectiveRows.length + keys.length ≤ Usize.max := by
+  classical
+  let names := k.effectiveRows.map Model.Row.name
+  have maskName (r : Model.Row) : (Model.maskRow k.masked r).name = r.name := by
+    unfold Model.maskRow
+    split <;> rfl
+  have namesNodup : names.Nodup := by
+    dsimp only [names, Model.KM.effectiveRows]
+    rw [List.map_map]
+    simpa only [Function.comp_def, maskName] using Model.KM.allRows_names_nodup inv
+  have actual : ∀ nm ∈ names, ∃ h raw, g.rows h = some raw ∧ DenotesName s h nm ∧
+      h.val < arenaLen out.env.names := by
+    intro nm mem
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp mem
+    obtain ⟨h, raw, got, denotes⟩ := rep.views.effectiveForward r hr
+    have nameAt := rep.packed.envRows.names h raw got
+    have hbound := (rep.packed.envNames h raw got).1
+    exact ⟨h, raw, got, nameAt ▸ denotes.name, (nameAt ▸ hbound).trans_le hnamesLe⟩
+  let handle (nm : Model.Name) : U32 :=
+    if h : nm ∈ names then Classical.choose (actual nm h) else 0#u32
+  have handles (nm : Model.Name) (mem : nm ∈ names) :
+      ∃ raw, g.rows (handle nm) = some raw ∧ DenotesName s (handle nm) nm ∧
+        (handle nm).val < arenaLen out.env.names := by
+    simpa only [handle, dite_eq_left mem] using Classical.choose_spec (actual nm mem)
+  let used := names.map fun nm => (handle nm).val
+  have usedNodup : used.Nodup := by
+    refine namesNodup.map_on ?_
+    intro x hx y hy same
+    have keyEq := UScalar.eq_of_val_eq same
+    obtain ⟨_, _, denX, _⟩ := handles x hx
+    obtain ⟨_, _, denY, _⟩ := handles y hy
+    exact denX.functional (keyEq.symm ▸ denY)
+  let new := keys.map (·.val)
+  have different : ∀ a ∈ used, ∀ b ∈ new, a ≠ b := by
+    intro n old _ more eq
+    subst eq
+    obtain ⟨nm, mem, named⟩ := List.mem_map.mp old
+    obtain ⟨key, newer, same⟩ := List.mem_map.mp more
+    obtain ⟨raw, atKey, _, _⟩ := handles nm mem
+    have eq := UScalar.eq_of_val_eq (named.trans same.symm)
+    rw [eq, vacant _ newer] at atKey
+    cases atKey
+  have counting : (used ++ new).toFinset ⊆ Finset.range (arenaLen out.env.names) := by
+    intro n member
+    rw [List.mem_toFinset, List.mem_append] at member
+    rw [Finset.mem_range]
+    rcases member with old | more
+    · obtain ⟨nm, mem, rfl⟩ := List.mem_map.mp old
+      exact (handles nm mem).choose_spec.2.2
+    · obtain ⟨key, newer, rfl⟩ := List.mem_map.mp more
+      exact bound _ newer
+  have pairwise : (used ++ new).Nodup :=
+    List.nodup_append.mpr ⟨usedNodup, distinct.map_on (fun _ _ _ _ h => UScalar.eq_of_val_eq h), different⟩
+  have lengths := Finset.card_le_card counting
+  rw [List.toFinset_card_of_nodup pairwise, Finset.card_range] at lengths
+  simpa only [used, new, names, List.length_append, List.length_map] using
+    lengths.trans houtBound
 
 /-- A fresh in-bounds handle leaves one slot beyond the distinct installed rows. -/
 theorem effectiveRows_room_at_fresh_key {s : parse.Input} {k : Model.KM}
