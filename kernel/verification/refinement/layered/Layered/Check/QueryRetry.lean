@@ -457,7 +457,7 @@ private theorem openedBinders_varOK {sc : scope_backend.Storage} {L : alloc.vec.
 
 /-- Opening a query's single operand: its body lies in the opened store, and closing a later checker's term over the
 opened locals is a checker step. -/
-theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck ck1 : check.Checker} {e : U32}
+theorem retry_open_first {G : Ghost} {Δ : Ctx} {ck ck1 : check.Checker} {e : U32}
     {n : Usize} {ls bs : alloc.vec.Vec U32} {ta : RawTerm}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hloc : ck.en.locals.val = []) (hta : RawTermDenotes (termCell ck.en.t.scope) e ta)
@@ -467,9 +467,9 @@ theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck
         QuotePost rows G Δ ck1.en ck2.en G2 → ck2.en.locals = ck1.en.locals → w0.val < termLen ck2.en.t.scope → ls.val ≠ [] →
         check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 lam = Result.ok (w, ck3) →
         QuotePost rows G2 Δ ck2.en ck3.en G2 := by
-  have hn : n.val < 2 ^ 32 := OpenRun.count_lt hF hinv ho hta hrun
+  have hn : n.val < 2 ^ 32 := OpenRun.count_lt hinv ho hta hrun
   obtain ⟨hpost, -, fs', gs', -, hgs'⟩ :=
-    openRun_post hF hrun hinv ho (.cons hta .nil) .nil .nil (fun h => absurd rfl h)
+    openRun_post hrun hinv ho (.cons hta .nil) .nil .nil (fun h => absurd rfl h)
   cases hrun with
   | @cons _ _ _ _ _ _ q' c1 ls1 body r t1 bs1 _ _ _ hs hsub hpush _ hrest =>
     have hbs : bs1.val = [r] := by rw [Leap.Refinement.Models.vec_push_val hpush]; rfl
@@ -483,12 +483,12 @@ theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck
     refine ⟨r, hbs, hpost, hlt, ?_⟩
     intro G2 ck2 ck3 w0 w lam hq2 hl2 hw0 hlsne hb
     obtain ⟨hp1, -, hl1, tb, fs1, hb1, hfs1⟩ :=
-      openSteps_post hF hs hinv ho hta .nil (fun h => absurd rfl h)
+      openSteps_post hs hinv ho hta .nil (fun h => absurd rfl h)
     have hdv : (alloc.vec.Vec.deref ls).val = ls.val := by simp [alloc.vec.Vec.deref, Slice.from_val]
-    obtain ⟨hq, -⟩ := subst_many_post hF (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
+    obtain ⟨hq, -⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hp1.inv hp1.outer
       (by rw [hdv]; exact hl1) hb1 (by rw [hdv]; exact hfs1) hsub
     obtain ⟨bs0, xs, ids, zs, -, hls1, hloc1, hxs, hob⟩ :=
-      openSteps_first hF hs hinv ho hta .nil (fun h => absurd rfl h) rfl
+      openSteps_first hs hinv ho hta .nil (fun h => absurd rfl h) rfl
     rw [hloc] at hob hloc1
     simp only [List.nil_append] at hloc1
     have hnew : (alloc.vec.Vec.new U32).val = [] := rfl
@@ -519,7 +519,7 @@ theorem retry_open_first (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck
 
 /-- A pass that requests an authorization is a checker step, whatever its answer. Its `open` requests nothing, so
 it opened its operands, and every later step is a checker step on every verdict. -/
-theorem answer_retry_post (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
+theorem answer_retry_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     {q : parse.query.Query} {n : Usize} {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     {op : U32} (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hloc : ck.en.locals.val = []) (hw : ck.en.wanted = none)
     (hops : ∀ x ∈ queryOperands q, x.val < termLen ck.en.t.scope)
@@ -544,7 +544,7 @@ theorem answer_retry_post (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {c
       rw [hslv] at hrun
       obtain ⟨ta, hta⟩ := ho.decodes (hops a (by simp [queryOperands]))
       obtain ⟨tb, htb⟩ := ho.decodes (hops b (by simp [queryOperands]))
-      obtain ⟨hp1, -, -, -⟩ := openRun_post hF hrun hinv ho (tes := [ta, tb]) (.cons hta (.cons htb .nil))
+      obtain ⟨hp1, -, -, -⟩ := openRun_post hrun hinv ho (tes := [ta, tb]) (.cons hta (.cons htb .nil))
         .nil .nil (fun h => absurd rfl h)
       obtain ⟨_, -, h3⟩ := bind_eq_ok h2
       obtain ⟨_, -, h4⟩ := bind_eq_ok h3
@@ -570,7 +570,7 @@ theorem answer_retry_post (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {c
         rfl
       rw [hslv] at hrun
       obtain ⟨ta, hta⟩ := ho.decodes (hops e (by simp [queryOperands]))
-      obtain ⟨r1, hbs, hp1, hr1, hbindF⟩ := retry_open_first hF hinv ho hloc hta hrun
+      obtain ⟨r1, hbs, hp1, hr1, hbindF⟩ := retry_open_first hinv ho hloc hta hrun
       obtain ⟨i2, hi2, h3⟩ := bind_eq_ok h2
       have e2 := vec_index_usize_val hi2
       rw [hbs] at e2
@@ -632,15 +632,6 @@ structure QueryState (rows : U32 → Option env.Decl) (ev : env.Environment) (kn
   closed : DeclsClosed t ev
   receipts : VerdictsOK t ev synthetic.Context.LIVE s.native
   inv : ∃ G, StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev
-
-/-- Reserved safety at the world read off a pass's terms. -/
-theorem QueryState.nat (hNR : AuthorizedNatReserved) {ev : env.Environment} {kn : nbe.Known} {t : term.Terms}
-    {s : nbe.Store} (st : QueryState rows ev kn t s) (en : nbe.Engine)
-    (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn) :
-    ∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
-      NatReservedOK (staticWorld t ev synthetic.Context.LIVE kn) := by
-  have h := hNR { en with t := t, env := ev, context := synthetic.Context.LIVE, known := kn } rows st.env rfl hK
-  rwa [engineWorld_eq_staticWorld rfl rfl rfl rfl] at h
 
 /-- A store seeded with a verdict map satisfies the store invariant in every world that authorizes the map. -/
 theorem with_verdicts_storeInv {known : nbe.Known} {hm : NativeVerdicts} {s : nbe.Store}
