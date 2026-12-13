@@ -542,7 +542,7 @@ theorem replace_prefix_store_core {s : parse.Input} {ev : env.Environment}
 theorem BlockPackedFrame.of_terms_growth {s : parse.Input} {t : term.Terms}
     {rows : U32 → Option env.Decl} (core : RepStoreCore s rows)
     (terms : TermsPhysOK t) (termPrefix : TermsPrefix s.t t)
-    (backing : TermsBackingKept s.t t) (bases : Layered.Session.TermsBackingKept s.t t)
+    (backing : TermsBackingKept s.t t) (bases : Layered.Session.TermsFlatBasesKept s.t t)
     (utf8 : StrsUtf8 s.t → StrsUtf8 t) :
     BlockPackedFrame s { s with t } := by
   have grow : ArenasExtend s { s with t } := arenasExtend_terms_of_prefix core.terms terms termPrefix

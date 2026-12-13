@@ -5584,7 +5584,7 @@ theorem check_recursor_rules_phys_frame {s s' : parse.Input} {checks checks' : n
   have pre : TermsPrefix s.t finish.en.t := sameTerms ▸ extended
   have backing : TermsBackingKept s.t finish.en.t := sameTerms ▸ recursorRulesPreserveTypesBacking checked
   let out : parse.Input := { s with t := finish.en.t }
-  obtain ⟨bases, strings⟩ : Layered.Session.TermsBackingKept s.t finish.en.t ∧
+  obtain ⟨bases, strings⟩ : Layered.Session.TermsFlatBasesKept s.t finish.en.t ∧
       (StrsUtf8 s.t → StrsUtf8 finish.en.t) :=
     sameTerms ▸ recursorRulesPackedBacking checked
   have hphys : RepStoreCore out rows :=

@@ -25,7 +25,7 @@ structure TermsRun (t t' : term.Terms) : Prop where
   xN : TermArenasExtend t.scope t'.scope
   xL : ArenaExtends t.u.levels t'.u.levels
   map : MapKeep t t'
-  backing : TermsBackingKept t t'
+  backing : TermsFlatBasesKept t t'
 
 theorem TermsRun.trans {a b c : term.Terms} (h₁ : TermsRun a b) (h₂ : TermsRun b c) : TermsRun a c where
   store := h₂.store

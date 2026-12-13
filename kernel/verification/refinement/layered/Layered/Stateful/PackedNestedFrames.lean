@@ -1293,7 +1293,7 @@ private theorem terms_instantiate_levels_strs {t t' : term.Terms} {e r : U32} {p
 
 private theorem exactTermBasesOfGrowth {before after : term.Terms}
     (growth : TermArenaGrowth before after) (levelMap : MapKeep before after) :
-    Layered.Session.TermsBackingKept before after :=
+    Layered.Session.TermsFlatBasesKept before after :=
   ⟨congrArg (·.flat) growth.scope.packed.base, congrArg (·.flat) growth.scope.extra.base,
     congrArg (·.flat) growth.scope.level_args.base, congrArg (·.flat) growth.scope.wide_masks.base,
     congrArg (·.flat) growth.scope.nats.base, congrArg (·.flat) growth.scope.strs.base,
@@ -1307,11 +1307,11 @@ private theorem termLevelExactMap {t t' : term.Terms} {node : level_ast.Univ} {l
   cases Result.ok_injective call
   exact universes_level_flat arcGetMutLaw made
 
-private theorem checkerPackedBases : CheckerTermFrame Layered.Session.TermsBackingKept where
+private theorem checkerPackedBases : CheckerTermFrame Layered.Session.TermsFlatBasesKept where
   sameStores := by
     intro a b scope levels
-    simp [Layered.Session.TermsBackingKept, scope, levels]
-  trans := Layered.Session.TermsBackingKept.trans
+    simp [Layered.Session.TermsFlatBasesKept, scope, levels]
+  trans := Layered.Session.TermsFlatBasesKept.trans
   node := fun run => exactTermBasesOfGrowth (term_node_arena_growth run)
     (congrArg (fun u : term.Universes => u.map.base.flat) (terms_node_scope run).u)
   level := fun run => exactTermBasesOfGrowth (term_level_arena_growth run) (termLevelExactMap run)
@@ -1349,20 +1349,20 @@ private theorem checkerUtf8Frame : CheckerTermFrame (fun a b => StrsUtf8 a → S
 theorem recursorRulesPackedBacking {ck : check.Checker} {d : env.Decl}
     {out : core.result.Result Unit (error_ast.Error error.Diagnostic) × check.Checker}
     (call : inductive.recursor_rules_preserve_types ck d = .ok out) :
-    Layered.Session.TermsBackingKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
+    Layered.Session.TermsFlatBasesKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
   ⟨recursorRulesPreserveTypesFrame checkerPackedBases call,
     recursorRulesPreserveTypesFrame checkerUtf8Frame call⟩
 
 /-- Allocating parameter levels keeps the exact packed term bases. -/
 theorem termsParamLevelsPackedBacking {t : term.Terms} {ps : Slice U32} {out : alloc.vec.Vec U32 × term.Terms}
-    (call : term.Terms.param_levels t ps = .ok out) : Layered.Session.TermsBackingKept t out.2 :=
+    (call : term.Terms.param_levels t ps = .ok out) : Layered.Session.TermsFlatBasesKept t out.2 :=
   termsParamLevelsFrame checkerPackedBases call
 
 /-- Opening parameter locals preserves the packed term bases and validity of all string cells. -/
 theorem paramLocalsPackedBacking {ck : check.Checker} {ty : U32} {count : Usize}
     {out : core.result.Result (alloc.vec.Vec U32) (error_ast.Error error.Diagnostic) × check.Checker}
     (call : inductive.param_locals ck ty count = .ok out) :
-    Layered.Session.TermsBackingKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
+    Layered.Session.TermsFlatBasesKept ck.en.t out.2.en.t ∧ (StrsUtf8 ck.en.t → StrsUtf8 out.2.en.t) :=
   ⟨paramLocalsFrame checkerPackedBases call, paramLocalsFrame checkerUtf8Frame call⟩
 
 end Layered.Stateful
