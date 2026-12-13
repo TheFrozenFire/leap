@@ -164,7 +164,7 @@ theorem uninterp_loop_inr (params : Slice U32) (scope : Slice (U32 × Usize)) (r
 root, and the input differs from the start only in its string-package flag, which is set only after the string
 support was checked. -/
 theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slice (U32 × Usize)) (root : U32)
-    (rej : Bool) (m : scope_backend.Meta) (hnt : NameTablesOK inp0.env) (hwf : TermStoreWF inp0.t.scope) :
+    (rej : Bool) (m : scope_backend.Meta) (hnt : NameTablesOK inp0.env) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (seen : USeen)
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rej m seen = Result.ok res →
@@ -430,7 +430,7 @@ theorem uninterp_ok {self self' : parse.Input} {root : U32} {params : Slice U32}
         cases he
       | inl self1 =>
         cases Result.ok_injective h
-        obtain ⟨hsp, hc', seen', hcl, hm⟩ := uninterp_loop_ok self params scope root rej mt hnt hwf _ self s0 _ hres _ rfl
+        obtain ⟨hsp, hc', seen', hcl, hm⟩ := uninterp_loop_ok self params scope root rej mt hnt _ self s0 _ hres _ rfl
           (SPOnly.refl self) hc (fun u hu => absurd hu (hemp u)) (.inr hroot)
         exact ⟨hsp, hc', fun n hr => hcl.reach hr hm, fun nm hl => hcl.literal hm hl⟩
 
@@ -625,7 +625,7 @@ theorem settle_map_err_ok {r : core.result.Result Unit (error_ast.Error error.Di
 
 /-- Checking the queued jobs (`parse.rs`) keeps the three facts: it keeps the cells, the declarations, the name
 tables and the views, may only reset the stream memo, and keeps the string-package flag. -/
-theorem check_queued_facts (hArc : ArcBaseGetMutLaw) {a b : parse.Input} {budgets : Usize × Usize}
+theorem check_queued_facts {a b : parse.Input} {budgets : Usize × Usize}
     {useNsLex : Bool}
     (hok : StoreOK a.t.u.levels a.t.scope) (hlw : LevelArenaWF a.t.u.levels) (hinst : InstOK a.t)
     (hnt : FlushNameTablesOK a.env) (hdc : DeclsClosed a.t a.env) (hdep : DepClosed a) (hlit : LiteralAdmission a)
@@ -647,7 +647,7 @@ theorem fingerprint_flag {self self' : parse.Input} {e : U32}
 support: the installed row's type and value were walked, its kind is plain and holds the walked value, and a
 definition's body may name the row itself only on the structural walk of an unsafe or partial row, where the
 inserted row declares it. -/
-theorem install_declsClosed (hArc : ArcBaseGetMutLaw) {inp out : parse.Input} {d : env.Decl} {value : Option U32}
+theorem install_declsClosed {inp out : parse.Input} {d : env.Decl} {value : Option U32}
     {thm fp : Bool} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
     (hnt : NameTablesOK inp.env) (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
     (hinst : InstOK inp.t) (henv : EnvOK inp.t inp.env ctx rows)
