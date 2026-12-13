@@ -7641,9 +7641,7 @@ private theorem checkContainerLevelsBacking (indexLevels : Slice U32) (nst : ind
 theorem nested_check_container_levels_sim {entry s s' : parse.Input} {saved : env.SavedDecls}
     {nst : inductive.Nested} {rows : U32 → Option env.Decl} {result : U32} {indexLevels : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hp : RepStoreCoreDuringSave entry saved s rows) (_hnst : NestedWF nst s)
-    (_hres : result.val < arenaLen s.t.u.levels)
-    (_hidx : ∀ l ∈ indexLevels.val, l.val < arenaLen s.t.u.levels)
+    (hp : RepStoreCoreDuringSave entry saved s rows)
     (hcall : inductive.Nested.check_container_levels nst s result indexLevels = .ok (r, s')) :
     s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧
       RepStoreCoreDuringSave entry saved s' rows ∧ BlockPackedFrame s s' := by
@@ -9726,16 +9724,27 @@ theorem BlockStageInvDuringSave.stage_store_inv {s₀ s s₁ cur inp : parse.Inp
   obtain ⟨W, G, hs, hX⟩ := h.storeInv
   exact storeInv_stage_store ⟨W, G, hs, fun kept => hX kept kn hkn⟩ hsel native nativeOld
 
-/-- m3-inductive §2.4, N4: between `Nested::new_template` and the rewind at `inductive.rs:2513`, template constants
-carry names counted down from `u32::MAX`, so only the name-blind half holds: the terms grew from `cur₀`'s by a
-prefix and are physically well formed, the scratch store reads only those terms, and nothing but the term store
-changed. Private to the proof of `check_zero_rank_restores_stage`. -/
-private structure BlockTemplateWindow (cur₀ cur : parse.Input) (scratch : nbe.Store) : Prop where
-  termsPrefix : TermsPrefix cur₀.t cur.t
-  metaKept : TermsMetaKept cur₀.t cur.t
-  terms : TermsPhysOK cur.t
-  storeTerms : StoreTermsIn scratch cur.t.scope
-  rest : cur = { cur₀ with t := cur.t }
+/-- m3-inductive §2.2 N4 and §2.4: rewinding the template terms restores the physical stage. -/
+theorem check_zero_rank_restores_stage_phys {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
+    {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store} {nst : inductive.Nested} {res : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hstage : BlockStagePhys s₀ k g ctr ds s checks)
+    (hnst : NestedTermsWF nst s.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
+    (_hres : res.val < arenaLen s.t.u.levels)
+    (hcall : inductive.Nested.check_zero_rank nst s res = .ok (r, s')) :
+    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧
+      BlockStagePhys s₀ k g ctr ds s' checks := by
+  obtain ⟨shape, grow, back, core, frame⟩ :=
+    check_zero_rank_core_frame hstage.phys.storeCore hnst hnd hcall
+  have phys := hstage.phys.of_core_frame core frame
+  have sameNames : s'.env.names = s.env.names := by rw [shape]
+  have len := arenaLen_le_of_extends hstage.phys.terms.store.terms.store.packed
+    phys.terms.store.terms.store.packed grow.2.2.1.packed
+  have store : StorePhysOK checks s'.t.scope s'.env.names := by
+    rw [sameNames]
+    exact ⟨hstage.store.termsIn.mono len, hstage.store.names⟩
+  exact ⟨shape, grow, back, hstage.of_terms_growth phys shape grow store⟩
+
 
 /-- m3-inductive §2.4, N4: `check_zero_rank` takes a checkpoint, runs the template groups in the name-blind window
 and rewinds the term store to the checkpoint on `Ok` and on `Err`: only the term store differs, its arenas are those
@@ -9751,28 +9760,52 @@ theorem check_zero_rank_restores_stage {s cur cur' : parse.Input} {k : Model.K} 
     (hcall : inductive.Nested.check_zero_rank nst cur result = .ok (r, cur')) :
     cur' = { cur with t := cur'.t } ∧ ArenasExtend cur cur' ∧ ArenasExtend cur' cur ∧
       BlockStageInv s k g ctr ds cur' checks := by
-  sorry
-
-/-- m3-inductive §2.2 N4 and §2.4: rewinding the template terms restores the physical stage. -/
-theorem check_zero_rank_restores_stage_phys {s₀ s s' : parse.Input} {k : Model.K} {g : RepGhost}
-    {ctr : Nat} {ds : List env.Decl} {checks : nbe.Store} {nst : inductive.Nested} {res : U32}
-    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hstage : BlockStagePhys s₀ k g ctr ds s checks)
-    (hnst : NestedTermsWF nst s.t) (hnd : (nst.mapping.val.map Prod.fst).Nodup)
-    (hres : res.val < arenaLen s.t.u.levels)
-    (hcall : inductive.Nested.check_zero_rank nst s res = .ok (r, s')) :
-    s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ ArenasExtend s' s ∧
-      BlockStagePhys s₀ k g ctr ds s' checks := by
-  obtain ⟨shape, grow, back, phys, _, _⟩ :=
-    check_zero_rank_frame hstage.failCore hstage.phys hnst hnd hres hcall
-  have sameNames : s'.env.names = s.env.names := by rw [shape]
-  have len := arenaLen_le_of_extends hstage.phys.terms.store.terms.store.packed
-    phys.terms.store.terms.store.packed grow.2.2.1.packed
-  have store : StorePhysOK checks s'.t.scope s'.env.names := by
-    rw [sameNames]
-    exact ⟨hstage.store.termsIn.mono len, hstage.store.names⟩
-  exact ⟨shape, grow, back, hstage.of_terms_growth phys shape grow store⟩
-
+  obtain ⟨shape, grow, back, post⟩ :=
+    check_zero_rank_restores_stage_phys h.toPhys hnst hnd hres hcall
+  refine ⟨shape, grow, back, ?_⟩
+  let next := cur'.t
+  have eq : cur' = { cur with t := next } := shape
+  rw [eq] at grow back post ⊢
+  have old := h.phys.terms
+  have new := post.phys.terms
+  have termLenLe := arenaLen_le_of_extends old.store.terms.store.packed
+    new.store.terms.store.packed grow.2.2.1.packed
+  have levelLenLe := arenaLen_le_of_extends old.levels.mem new.levels.mem grow.2.2.2.1
+  have arenas : TermArenasEq next.scope cur.t.scope :=
+    ⟨back.1.packed.eq_of_length_le grow.1.packed.length_le,
+      back.1.extra.eq_of_length_le grow.1.extra.length_le,
+      back.1.level_args.eq_of_length_le grow.1.level_args.length_le,
+      back.1.wide_masks.eq_of_length_le grow.1.wide_masks.length_le,
+      back.1.nats.eq_of_length_le grow.1.nats.length_le,
+      back.1.strs.eq_of_length_le grow.1.strs.length_le⟩
+  have levelCells : arenaCell next.u.levels = arenaCell cur.t.u.levels := by
+    funext i
+    have newLevels : ArenaWF next.u.levels := new.levels.mem
+    rw [arenaCell_eq_vals newLevels, arenaCell_eq_vals old.levels.mem,
+      back.1.levels.eq_of_length_le grow.1.levels.length_le]
+  refine
+    { arenas := post.arenas
+      phys := post.phys
+      rowsForward := post.rowsForward
+      marks := post.marks
+      caches := post.caches
+      fresh := h.fresh
+      stageRows := fun d hd =>
+        ⟨(h.stageRows d hd).1, DeclHandlesIn.grow_bounds termLenLe levelLenLe (h.stageRows d hd).2⟩
+      stageFacts := fun d hd => (h.stageFacts d hd).grow grow.2.2.1
+        h.phys.keys.tables.1 h.phys.keys.tables.1 (ArenaExtends.refl _)
+      stageLive := h.stageLive.grow grow.2.2.1 old.levels.mem new.levels.mem grow.2.2.2.1
+      store := post.store
+      holder := h.holder.grow grow.2.2.1 grow.2.2.2.1
+        (IndexExtends.refl _) (IndexExtends.refl _) (rowsKept_refl _)
+      storeInv := ?_
+      context := post.context
+      progress := h.progress
+      unpoisoned := post.unpoisoned }
+  obtain ⟨W, G, inv, worldExtends⟩ := h.storeInv
+  refine ⟨W, G, inv, fun kept kn known => ?_⟩
+  rw [staticWorld_of_cells arenas old.store.terms.store new.store.terms.store levelCells]
+  exact worldExtends kept kn known
 
 /-! ### Flat/nested generation and the body-level `save_decls` chain (§§2.4–2.6) -/
 
@@ -10515,7 +10548,7 @@ private theorem generate_auxiliary_existing_lookup {s₀ s s₁ s₂ : parse.Inp
       simp [Model.allRows] at hr
     obtain ⟨midCore, _, _, success⟩ := inductive_generate_during_save_phys_frame
       hact hcore hctx hstore wellformed haux ⟨fun _ _ => fresh, fun _ _ => fresh, fun _ _ => fresh⟩ hgen
-    obtain ⟨recsIn, resIn, idxIn⟩ := success _ _ _ _ _ rfl
+    obtain ⟨recsIn, _, _⟩ := success _ _ _ _ _ rfl
     have grow := midCore.2.1
     obtain ⟨midRows, midPhys, _, _, _⟩ := midCore.2.2.2
     have termLe : termLen s₁.t.scope ≤ termLen mid.t.scope :=
@@ -10524,8 +10557,7 @@ private theorem generate_auxiliary_existing_lookup {s₀ s s₁ s₂ : parse.Inp
     have nameLe := arenaLen_le_of_extends phys.keys.tables.1 midPhys.keys.tables.1 grow.2.2.2.2.1
     have nestedMid := hnst.grow_bounds termLe levelLe nameLe
     obtain ⟨⟨container, checked⟩, hlevels, run⟩ := bind_eq_ok run
-    obtain ⟨shape, hx, checkedCore, _⟩ := nested_check_container_levels_sim
-      midPhys.storeCore nestedMid resIn (by simpa only [vec_deref_val] using idxIn) hlevels
+    obtain ⟨shape, hx, checkedCore, _⟩ := nested_check_container_levels_sim midPhys.storeCore hlevels
     have sameEnv : checked.env = mid.env := by rw [shape]
     cases container with
     | Err e =>
@@ -11553,7 +11585,7 @@ private theorem generate_auxiliary_success_effects {s₀ s entry mid : parse.Inp
       simp [Model.allRows] at hr
     obtain ⟨levelCore, _, _, success⟩ := inductive_generate_during_save_phys_frame
       hact hcore hctx hstore wellformed haux ⟨fun _ _ => fresh, fun _ _ => fresh, fun _ _ => fresh⟩ hgen
-    obtain ⟨recsIn, resIn, idxIn⟩ := success _ _ _ _ _ rfl
+    obtain ⟨recsIn, _, _⟩ := success _ _ _ _ _ rfl
     have grow := levelCore.2.1
     obtain ⟨_, levelPhys, _, _, _⟩ := levelCore.2.2.2
     have termLe := arenaLen_le_of_extends phys.terms.store.terms.store.packed
@@ -11562,8 +11594,7 @@ private theorem generate_auxiliary_success_effects {s₀ s entry mid : parse.Inp
     have nameLe := arenaLen_le_of_extends phys.keys.tables.1 levelPhys.keys.tables.1 grow.2.2.2.2.1
     have nestedLevels := hnst.grow_bounds termLe levelLe nameLe
     obtain ⟨⟨container, checked⟩, hlevels, run⟩ := bind_eq_ok run
-    obtain ⟨shape, hx, checkedCore, _⟩ := nested_check_container_levels_sim
-      levelPhys.storeCore nestedLevels resIn (by simpa only [vec_deref_val] using idxIn) hlevels
+    obtain ⟨shape, hx, checkedCore, _⟩ := nested_check_container_levels_sim levelPhys.storeCore hlevels
     cases container with
     | Err e => cases Result.ok_injective run
     | Ok value =>
