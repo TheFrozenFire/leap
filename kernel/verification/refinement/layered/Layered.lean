@@ -276,6 +276,7 @@ import Layered.Check.HintUnpacked
 import Layered.Stateful.TermsBackingP
 import Layered.Stateful.EngineBackingKeyP
 import Layered.Stateful.NativeBackingP
+import Layered.Stateful.WorkerSoundP
 
 /-!
 # Layered Verification Root Target
