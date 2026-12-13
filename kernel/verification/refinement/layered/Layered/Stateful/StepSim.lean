@@ -92,8 +92,7 @@ private theorem list_mapM_option_iff {α β : Type} (f : α → Option β) :
             have := (list_mapM_option_iff f).mpr h2
             rw [hxs] at this; cases this; rfl
 
-theorem meaningOfInput_name_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {h : U32} {nm : Model.Name} :
+theorem meaningOfInput_name_iff_plain {s : parse.Input} {h : U32} {nm : Model.Name} :
     (meaningOfInput s).name h = some nm ↔ DenotesName s h nm := by
   unfold meaningOfInput; dsimp only
   split
@@ -103,8 +102,12 @@ theorem meaningOfInput_name_iff {s : parse.Input} {rows : U32 → Option env.Dec
   · rename_i hnex
     exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨nm, hden⟩ hnex⟩
 
-theorem meaningOfInput_level_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {h : U32} {u : Model.ULevel} :
+theorem meaningOfInput_name_iff {s : parse.Input} {rows : U32 → Option env.Decl}
+    (_hp : RepPhysFailed s rows) {h : U32} {nm : Model.Name} :
+    (meaningOfInput s).name h = some nm ↔ DenotesName s h nm :=
+  meaningOfInput_name_iff_plain
+
+theorem meaningOfInput_level_iff_plain {s : parse.Input} {h : U32} {u : Model.ULevel} :
     (meaningOfInput s).level h = some u ↔ DenotesLevel s h u := by
   unfold meaningOfInput; dsimp only
   split
@@ -114,8 +117,12 @@ theorem meaningOfInput_level_iff {s : parse.Input} {rows : U32 → Option env.De
   · rename_i hnex
     exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨u, hden⟩ hnex⟩
 
-theorem meaningOfInput_term_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (_hp : RepPhysFailed s rows) {h : U32} {t : Model.Term} :
+theorem meaningOfInput_level_iff {s : parse.Input} {rows : U32 → Option env.Decl}
+    (_hp : RepPhysFailed s rows) {h : U32} {u : Model.ULevel} :
+    (meaningOfInput s).level h = some u ↔ DenotesLevel s h u :=
+  meaningOfInput_level_iff_plain
+
+theorem meaningOfInput_term_iff_plain {s : parse.Input} {h : U32} {t : Model.Term} :
     (meaningOfInput s).term h = some t ↔ DenotesTerm s h t := by
   unfold meaningOfInput; dsimp only
   split
@@ -125,16 +132,20 @@ theorem meaningOfInput_term_iff {s : parse.Input} {rows : U32 → Option env.Dec
   · rename_i hnex
     exact ⟨(fun heq => nomatch heq), fun hden => absurd ⟨t, hden⟩ hnex⟩
 
+theorem meaningOfInput_term_iff {s : parse.Input} {rows : U32 → Option env.Decl}
+    (_hp : RepPhysFailed s rows) {h : U32} {t : Model.Term} :
+    (meaningOfInput s).term h = some t ↔ DenotesTerm s h t :=
+  meaningOfInput_term_iff_plain
+
 theorem meaningOfInput_base {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : RepPhysFailed s rows) :
     (meaningOfInput s).name 0#u32 = some .anonymous ∧
     (meaningOfInput s).level 0#u32 = some .zero := by
-  refine ⟨(meaningOfInput_name_iff hp).mpr ?_, (meaningOfInput_level_iff hp).mpr ?_⟩
+  refine ⟨meaningOfInput_name_iff_plain.mpr ?_, meaningOfInput_level_iff_plain.mpr ?_⟩
   · exact .root hp.keys.tables.2.2.2.1
   · exact .zero hp.terms.levels.zeroAt0
 
-theorem meaningOfInput_readNameKey_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {nk : env.NameKey} {nm : Model.Name} :
+theorem meaningOfInput_readNameKey_iff_plain {s : parse.Input} {nk : env.NameKey} {nm : Model.Name} :
     (meaningOfInput s).readNameKey nk = some nm ↔
       match nk with
       | .Root => nm = .anonymous
@@ -146,16 +157,24 @@ theorem meaningOfInput_readNameKey_iff {s : parse.Input} {rows : U32 → Option 
     exact eq_comm
   | Str pfx str =>
     simp only [Meaning.readNameKey, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, meaningOfInput_name_iff hp]
+      Option.some.injEq, meaningOfInput_name_iff_plain]
     exact ⟨fun ⟨p, h1, s', h2, h3⟩ => ⟨p, s', h1, h2, h3.symm⟩,
       fun ⟨p, s', h1, h2, h3⟩ => ⟨p, h1, s', h2, h3.symm⟩⟩
   | Num pfx k =>
     simp only [Meaning.readNameKey, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, meaningOfInput_name_iff hp]
+      Option.some.injEq, meaningOfInput_name_iff_plain]
     exact ⟨fun ⟨p, h1, h2⟩ => ⟨p, h1, h2.symm⟩, fun ⟨p, h1, h2⟩ => ⟨p, h1, h2.symm⟩⟩
 
-theorem meaningOfInput_readUniv_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {u : level_ast.Univ} {l : Model.ULevel} :
+theorem meaningOfInput_readNameKey_iff {s : parse.Input} {rows : U32 → Option env.Decl}
+    (_hp : RepPhysFailed s rows) {nk : env.NameKey} {nm : Model.Name} :
+    (meaningOfInput s).readNameKey nk = some nm ↔
+      match nk with
+      | .Root => nm = .anonymous
+      | .Str pfx str => ∃ p s', DenotesName s pfx p ∧ strToUTF8? str = some s' ∧ nm = .str p s'
+      | .Num pfx k => ∃ p, DenotesName s pfx p ∧ nm = .num p k.val :=
+  meaningOfInput_readNameKey_iff_plain
+
+theorem meaningOfInput_readUniv_iff_plain {s : parse.Input} {u : level_ast.Univ} {l : Model.ULevel} :
     (meaningOfInput s).readUniv u = some l ↔
       match u with
       | .Zero => l = .zero
@@ -166,24 +185,34 @@ theorem meaningOfInput_readUniv_iff {s : parse.Input} {rows : U32 → Option env
   cases u with
   | Zero => simp only [Meaning.readUniv, Option.some.injEq]; exact eq_comm
   | Param n =>
-    simp only [Meaning.readUniv, Option.map_eq_some_iff, meaningOfInput_name_iff hp]
+    simp only [Meaning.readUniv, Option.map_eq_some_iff, meaningOfInput_name_iff_plain]
     exact ⟨fun ⟨nm, h1, h2⟩ => ⟨nm, h1, h2.symm⟩, fun ⟨nm, h1, h2⟩ => ⟨nm, h1, h2.symm⟩⟩
   | Succ a =>
-    simp only [Meaning.readUniv, Option.map_eq_some_iff, meaningOfInput_level_iff hp]
+    simp only [Meaning.readUniv, Option.map_eq_some_iff, meaningOfInput_level_iff_plain]
     exact ⟨fun ⟨la, h1, h2⟩ => ⟨la, h1, h2.symm⟩, fun ⟨la, h1, h2⟩ => ⟨la, h1, h2.symm⟩⟩
   | Max a b =>
     simp only [Meaning.readUniv, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_level_iff hp]
+      meaningOfInput_level_iff_plain]
     exact ⟨fun ⟨la, h1, lb, h2, h3⟩ => ⟨la, lb, h1, h2, h3.symm⟩,
       fun ⟨la, lb, h1, h2, h3⟩ => ⟨la, h1, lb, h2, h3.symm⟩⟩
   | IMax a b =>
     simp only [Meaning.readUniv, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_level_iff hp]
+      meaningOfInput_level_iff_plain]
     exact ⟨fun ⟨la, h1, lb, h2, h3⟩ => ⟨la, lb, h1, h2, h3.symm⟩,
       fun ⟨la, lb, h1, h2, h3⟩ => ⟨la, h1, lb, h2, h3.symm⟩⟩
 
-theorem meaningOfInput_readNode_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {nd : expr_ast.Node} {t : Model.Term} :
+theorem meaningOfInput_readUniv_iff {s : parse.Input} {rows : U32 → Option env.Decl}
+    (_hp : RepPhysFailed s rows) {u : level_ast.Univ} {l : Model.ULevel} :
+    (meaningOfInput s).readUniv u = some l ↔
+      match u with
+      | .Zero => l = .zero
+      | .Param n => ∃ nm, DenotesName s n nm ∧ l = .param nm
+      | .Succ a => ∃ la, DenotesLevel s a la ∧ l = .succ la
+      | .Max a b => ∃ la lb, DenotesLevel s a la ∧ DenotesLevel s b lb ∧ l = .max la lb
+      | .IMax a b => ∃ la lb, DenotesLevel s a la ∧ DenotesLevel s b lb ∧ l = .imax la lb :=
+  meaningOfInput_readUniv_iff_plain
+
+theorem meaningOfInput_readNode_iff_plain {s : parse.Input} {nd : expr_ast.Node} {t : Model.Term} :
     (meaningOfInput s).readNode nd = some t ↔
       match nd with
       | .Bound i => t = .bound i.val
@@ -206,40 +235,62 @@ theorem meaningOfInput_readNode_iff {s : parse.Input} {rows : U32 → Option env
   | Bound i => simp only [Meaning.readNode, Option.some.injEq]; exact eq_comm
   | Free i => simp only [Meaning.readNode, Option.some.injEq]; exact eq_comm
   | «Sort» l =>
-    simp only [Meaning.readNode, Option.map_eq_some_iff, meaningOfInput_level_iff hp]
+    simp only [Meaning.readNode, Option.map_eq_some_iff, meaningOfInput_level_iff_plain]
     exact ⟨fun ⟨u, h1, h2⟩ => ⟨u, h1, h2.symm⟩, fun ⟨u, h1, h2⟩ => ⟨u, h1, h2.symm⟩⟩
   | Const n us =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_name_iff hp, list_mapM_option_iff, meaningOfInput_level_iff hp]
+      meaningOfInput_name_iff_plain, list_mapM_option_iff, meaningOfInput_level_iff_plain]
     exact ⟨fun ⟨nm, h1, ls, h2, h3⟩ => ⟨nm, ls, h1, h2, h3.symm⟩,
       fun ⟨nm, ls, h1, h2, h3⟩ => ⟨nm, h1, ls, h2, h3.symm⟩⟩
   | App f a =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_term_iff hp]
+      meaningOfInput_term_iff_plain]
     exact ⟨fun ⟨tf, h1, ta, h2, h3⟩ => ⟨tf, ta, h1, h2, h3.symm⟩,
       fun ⟨tf, ta, h1, h2, h3⟩ => ⟨tf, h1, ta, h2, h3.symm⟩⟩
   | Lam d b =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_term_iff hp]
+      meaningOfInput_term_iff_plain]
     exact ⟨fun ⟨td, h1, tb, h2, h3⟩ => ⟨td, tb, h1, h2, h3.symm⟩,
       fun ⟨td, tb, h1, h2, h3⟩ => ⟨td, h1, tb, h2, h3.symm⟩⟩
   | Pi d b =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_term_iff hp]
+      meaningOfInput_term_iff_plain]
     exact ⟨fun ⟨td, h1, tb, h2, h3⟩ => ⟨td, tb, h1, h2, h3.symm⟩,
       fun ⟨td, tb, h1, h2, h3⟩ => ⟨td, h1, tb, h2, h3.symm⟩⟩
   | Let ty v b =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_term_iff hp]
+      meaningOfInput_term_iff_plain]
     exact ⟨fun ⟨tty, h1, tv, h2, tb, h3, h4⟩ => ⟨tty, tv, tb, h1, h2, h3, h4.symm⟩,
       fun ⟨tty, tv, tb, h1, h2, h3, h4⟩ => ⟨tty, h1, tv, h2, tb, h3, h4.symm⟩⟩
   | Proj owner idx a =>
     simp only [Meaning.readNode, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq,
-      meaningOfInput_name_iff hp, meaningOfInput_term_iff hp]
+      meaningOfInput_name_iff_plain, meaningOfInput_term_iff_plain]
     exact ⟨fun ⟨nm, h1, ta, h2, h3⟩ => ⟨nm, ta, h1, h2, h3.symm⟩,
       fun ⟨nm, ta, h1, h2, h3⟩ => ⟨nm, h1, ta, h2, h3.symm⟩⟩
   | Nat k => simp only [Meaning.readNode, Option.some.injEq]; exact eq_comm
   | Str str => simp only [Meaning.readNode, Option.some.injEq]; exact eq_comm
+
+theorem meaningOfInput_readNode_iff {s : parse.Input} {rows : U32 → Option env.Decl}
+    (_hp : RepPhysFailed s rows) {nd : expr_ast.Node} {t : Model.Term} :
+    (meaningOfInput s).readNode nd = some t ↔
+      match nd with
+      | .Bound i => t = .bound i.val
+      | .Free i => t = .free i.val
+      | .«Sort» l => ∃ u, DenotesLevel s l u ∧ t = .sort u
+      | .Const n us =>
+          ∃ nm ls, DenotesName s n nm ∧
+            List.Forall₂ (DenotesLevel s) (UniverseArgs.toList us) ls ∧ t = .const nm ls
+      | .App f a => ∃ tf ta, DenotesTerm s f tf ∧ DenotesTerm s a ta ∧ t = .app tf ta
+      | .Lam d b => ∃ td tb, DenotesTerm s d td ∧ DenotesTerm s b tb ∧ t = .lam td tb
+      | .Pi d b => ∃ td tb, DenotesTerm s d td ∧ DenotesTerm s b tb ∧ t = .pi td tb
+      | .Let ty v b =>
+          ∃ tty tv tb, DenotesTerm s ty tty ∧ DenotesTerm s v tv ∧ DenotesTerm s b tb ∧
+            t = .letE tty tv tb
+      | .Proj owner idx a =>
+          ∃ nm ta, DenotesName s owner nm ∧ DenotesTerm s a ta ∧ t = .proj nm idx.val ta
+      | .Nat k => t = .natLit k.val
+      | .Str str => t = .strLit str :=
+  meaningOfInput_readNode_iff_plain
 
 private theorem readHints_eq (h : env.Hints) : Meaning.readHints h = hintsOfRaw h := by
   cases h <;> rfl
@@ -255,63 +306,63 @@ private theorem readQuotStr_eq (str : String) : Meaning.readQuotStr str = quotKi
   unfold Meaning.readQuotStr quotKindOfStr?
   rfl
 
-private theorem meaningOfInput_readSig_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {raw : declaration.Signature} {sig : Model.Signature} :
+private theorem meaningOfInput_readSig_iff_plain {s : parse.Input}
+    {raw : declaration.Signature} {sig : Model.Signature} :
     (meaningOfInput s).readSig raw = some sig ↔ DenotesDeclSig s raw sig := by
   cases sig with
   | mk nm ps ty =>
     simp only [Meaning.readSig, DenotesDeclSig, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, Model.Signature.mk.injEq, meaningOfInput_name_iff hp,
-      meaningOfInput_term_iff hp, list_mapM_option_iff]
+      Option.some.injEq, Model.Signature.mk.injEq, meaningOfInput_name_iff_plain,
+      meaningOfInput_term_iff_plain, list_mapM_option_iff]
     constructor
     · rintro ⟨nm', h1, ps', h2, ty', h3, rfl, rfl, rfl⟩
       exact ⟨h1, h2, h3⟩
     · rintro ⟨h1, h2, h3⟩
       exact ⟨nm, h1, ps, h2, ty, h3, rfl, rfl, rfl⟩
 
-private theorem meaningOfInput_readCtorDecl_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {raw : declaration.Constructor} {c : Model.CtorDecl} :
+private theorem meaningOfInput_readCtorDecl_iff_plain {s : parse.Input}
+    {raw : declaration.Constructor} {c : Model.CtorDecl} :
     (meaningOfInput s).readCtorDecl raw = some c ↔ DenotesCtorDecl s raw c := by
   cases c with
   | mk sig fields uf =>
     simp only [Meaning.readCtorDecl, DenotesCtorDecl, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, Model.CtorDecl.mk.injEq, meaningOfInput_readSig_iff hp]
+      Option.some.injEq, Model.CtorDecl.mk.injEq, meaningOfInput_readSig_iff_plain]
     constructor
     · rintro ⟨sig', h1, rfl, h2, h3⟩; exact ⟨h1, h2, h3⟩
     · rintro ⟨h1, h2, h3⟩; exact ⟨sig, h1, rfl, h2, h3⟩
 
-private theorem meaningOfInput_readIndDecl_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {raw : declaration.Inductive} {t : Model.IndDecl} :
+private theorem meaningOfInput_readIndDecl_iff_plain {s : parse.Input}
+    {raw : declaration.Inductive} {t : Model.IndDecl} :
     (meaningOfInput s).readIndDecl raw = some t ↔ DenotesIndDecl s raw t := by
   cases t with
   | mk sig idx ctors uf =>
     simp only [Meaning.readIndDecl, DenotesIndDecl, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, Model.IndDecl.mk.injEq, meaningOfInput_readSig_iff hp,
-      list_mapM_option_iff, meaningOfInput_readCtorDecl_iff hp]
+      Option.some.injEq, Model.IndDecl.mk.injEq, meaningOfInput_readSig_iff_plain,
+      list_mapM_option_iff, meaningOfInput_readCtorDecl_iff_plain]
     constructor
     · rintro ⟨sig', h1, ctors', h2, rfl, h3, rfl, h4⟩; exact ⟨h1, h3, h2, h4⟩
     · rintro ⟨h1, h3, h2, h4⟩; exact ⟨sig, h1, ctors, h2, rfl, h3, rfl, h4⟩
 
-private theorem meaningOfInput_readMutualDef_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {raw : declaration.MutualDefinition} {md : Model.MutualDef} :
+private theorem meaningOfInput_readMutualDef_iff_plain {s : parse.Input}
+    {raw : declaration.MutualDefinition} {md : Model.MutualDef} :
     (meaningOfInput s).readMutualDef raw = some md ↔ DenotesMutualDef s raw md := by
   cases md with
   | mk sig val h =>
     simp only [Meaning.readMutualDef, DenotesMutualDef, Option.bind_eq_bind, Option.bind_eq_some_iff, Pure.pure,
-      Option.some.injEq, Model.MutualDef.mk.injEq, meaningOfInput_readSig_iff hp,
-      meaningOfInput_term_iff hp, readHints_eq]
+      Option.some.injEq, Model.MutualDef.mk.injEq, meaningOfInput_readSig_iff_plain,
+      meaningOfInput_term_iff_plain, readHints_eq]
     constructor
     · rintro ⟨sig', h1, val', h2, rfl, rfl, h3⟩; exact ⟨h1, h2, h3⟩
     · rintro ⟨h1, h2, h3⟩; exact ⟨sig, h1, val, h2, rfl, rfl, h3⟩
 
-theorem meaningOfInput_readDecl_iff {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {raw : declaration.Declaration} {d : Model.Decl} :
+theorem meaningOfInput_readDecl_iff_plain {s : parse.Input}
+    {raw : declaration.Declaration} {d : Model.Decl} :
     (meaningOfInput s).readDecl raw = some d ↔ DenotesDeclaration s raw d := by
   cases raw <;> cases d <;>
     simp only [Meaning.readDecl, DenotesDeclaration, DenotesInductiveBlock, Option.bind_eq_bind,
       Option.bind_eq_some_iff, Pure.pure, Option.some.injEq, reduceCtorEq,
-      meaningOfInput_readSig_iff hp, meaningOfInput_term_iff hp, list_mapM_option_iff,
-      meaningOfInput_readIndDecl_iff hp, meaningOfInput_readMutualDef_iff hp,
+      meaningOfInput_readSig_iff_plain, meaningOfInput_term_iff_plain, list_mapM_option_iff,
+      meaningOfInput_readIndDecl_iff_plain, meaningOfInput_readMutualDef_iff_plain,
       readHints_eq, readSafety_eq, readQuotKind_eq,
       Model.Decl.axiom.injEq, Model.Decl.definition.injEq, Model.Decl.theorem.injEq,
       Model.Decl.opaque.injEq, Model.Decl.inductive.injEq, Model.Decl.quotient.injEq,
@@ -333,57 +384,65 @@ theorem meaningOfInput_readDecl_iff {s : parse.Input} {rows : U32 → Option env
          | (rintro ⟨h1, h2, h3⟩; exact ⟨_, h1, _, h2, rfl, rfl, h3⟩)
          | (rintro ⟨h2, h1⟩; exact ⟨_, h1, h2, rfl⟩))
 
-private theorem meaningOfInput_readRule_of_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {raw : env.Rule} {r : Model.Rule}
-    (hd : DenotesRule s raw r) :
+theorem meaningOfInput_readDecl_iff {s : parse.Input} {rows : U32 → Option env.Decl}
+    (_hp : RepPhysFailed s rows) {raw : declaration.Declaration} {d : Model.Decl} :
+    (meaningOfInput s).readDecl raw = some d ↔ DenotesDeclaration s raw d :=
+  meaningOfInput_readDecl_iff_plain
+
+private theorem meaningOfInput_readRule_of_denotes_plain {s : parse.Input}
+    {raw : env.Rule} {r : Model.Rule} (hd : DenotesRule s raw r) :
     (meaningOfInput s).readRule raw = some r := by
   cases r with
   | mk ctor nf rhs =>
     obtain ⟨h1, h2, h3⟩ := hd
     simp only [Meaning.readRule, Bind.bind, Option.bind, Pure.pure,
-      (meaningOfInput_name_iff hp).mpr h1, (meaningOfInput_term_iff hp).mpr h3, h2]
+      meaningOfInput_name_iff_plain.mpr h1, meaningOfInput_term_iff_plain.mpr h3, h2]
 
-private theorem meaningOfInput_readKind_of_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {raw : env.Kind} {k : Model.Kind}
-    (hd : DenotesKind s raw k) :
+private theorem meaningOfInput_readKind_of_denotes_plain {s : parse.Input}
+    {raw : env.Kind} {k : Model.Kind} (hd : DenotesKind s raw k) :
     (meaningOfInput s).readKind raw = some (eraseQuotMetaKind k) := by
   cases raw <;> cases k <;> simp only [DenotesKind] at hd
   · rfl
   · obtain ⟨h1, h2⟩ := hd
     simp only [Meaning.readKind, eraseQuotMetaKind, Bind.bind, Option.bind, Pure.pure,
-      (meaningOfInput_term_iff hp).mpr h1, readHints_eq, h2]
+      meaningOfInput_term_iff_plain.mpr h1, readHints_eq, h2]
   · rfl
   · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hd
     have hctors := (list_mapM_option_iff (meaningOfInput s).name).mpr
-      (h3.imp fun _ _ hn => (meaningOfInput_name_iff hp).mpr hn)
+      (h3.imp fun _ _ hn => meaningOfInput_name_iff_plain.mpr hn)
     have hall := (list_mapM_option_iff (meaningOfInput s).name).mpr
-      (h7.imp fun _ _ hn => (meaningOfInput_name_iff hp).mpr hn)
+      (h7.imp fun _ _ hn => meaningOfInput_name_iff_plain.mpr hn)
     simp only [Meaning.readKind, eraseQuotMetaKind, Bind.bind, Option.bind, Pure.pure,
-      h1, h2, hctors, h4, h5, h6, hall, (meaningOfInput_level_iff hp).mpr h8,
-      (meaningOfInput_level_iff hp).mpr h9]
+      h1, h2, hctors, h4, h5, h6, hall, meaningOfInput_level_iff_plain.mpr h8,
+      meaningOfInput_level_iff_plain.mpr h9]
   · obtain ⟨h1, h2, h3⟩ := hd
     simp only [Meaning.readKind, eraseQuotMetaKind, Bind.bind, Option.bind, Pure.pure,
-      (meaningOfInput_name_iff hp).mpr h1, h2, h3]
+      meaningOfInput_name_iff_plain.mpr h1, h2, h3]
   · obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hd
     have hrules := (list_mapM_option_iff (meaningOfInput s).readRule).mpr
-      (h5.imp fun _ _ hr => meaningOfInput_readRule_of_denotes hp hr)
+      (h5.imp fun _ _ hr => meaningOfInput_readRule_of_denotes_plain hr)
     simp only [Meaning.readKind, eraseQuotMetaKind, Bind.bind, Option.bind, Pure.pure,
-      h1, h2, h3, h4, hrules, h6, (meaningOfInput_name_iff hp).mpr h7]
+      h1, h2, h3, h4, hrules, h6, meaningOfInput_name_iff_plain.mpr h7]
   · simp only [Meaning.readKind, eraseQuotMetaKind, Bind.bind, Option.bind, Pure.pure,
       readQuotStr_eq, hd]
+
+theorem meaningOfInput_readRow_of_denotes_plain {s : parse.Input}
+    {raw : env.Decl} {r : Model.Row} (hd : DenotesRow s raw r) :
+    (meaningOfInput s).readRow raw = some (eraseQuotMetaRow r) := by
+  have hps := (list_mapM_option_iff (meaningOfInput s).name).mpr
+    (hd.params.imp fun _ _ hn => meaningOfInput_name_iff_plain.mpr hn)
+  simp only [Meaning.readRow, eraseQuotMetaRow, Bind.bind, Option.bind, Pure.pure,
+    meaningOfInput_name_iff_plain.mpr hd.name, hps,
+    meaningOfInput_term_iff_plain.mpr hd.type,
+    meaningOfInput_readKind_of_denotes_plain hd.kind, hd.unsafeEq, hd.partialEq]
 
 /-- `DenotesRow` yields exact `Meaning.readRow` up to `eraseQuotMetaRow` (Flag 2a-6):
 `Kernel.env.Kind.Quot` stores only the quotient kind string, not `family`/`eqName`. -/
 theorem meaningOfInput_readRow_of_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
-    (hp : RepPhysFailed s rows) {raw : env.Decl} {r : Model.Row}
+    (_hp : RepPhysFailed s rows) {raw : env.Decl} {r : Model.Row}
     (hd : DenotesRow s raw r) :
-    (meaningOfInput s).readRow raw = some (eraseQuotMetaRow r) := by
-  have hps := (list_mapM_option_iff (meaningOfInput s).name).mpr
-    (hd.params.imp fun _ _ hn => (meaningOfInput_name_iff hp).mpr hn)
-  simp only [Meaning.readRow, eraseQuotMetaRow, Bind.bind, Option.bind, Pure.pure,
-    (meaningOfInput_name_iff hp).mpr hd.name, hps,
-    (meaningOfInput_term_iff hp).mpr hd.type,
-    meaningOfInput_readKind_of_denotes hp hd.kind, hd.unsafeEq, hd.partialEq]
+    (meaningOfInput s).readRow raw = some (eraseQuotMetaRow r) :=
+  meaningOfInput_readRow_of_denotes_plain hd
 
 theorem meaningOfInput_le_of_arenasExtend {s₀ s : parse.Input}
     {rows₀ rows : U32 → Option env.Decl}
