@@ -2,6 +2,7 @@ import LeapRefinement.Transfer.Twin.ScopeBackend
 import LeapRefinement.Terms.Store
 import Layered.Check.Unwind
 import Layered.Stateful.DeclareSignatureP
+import Layered.Stateful.PackedPhys
 import Layered.Stateful.DeclareRewindP
 import Layered.Stateful.Query
 import Layered.Check.BuiltinsValidateFrame
@@ -184,5 +185,29 @@ theorem parse.validate_signature_constant_src {s : parse.Input} {row : env.Decl}
       Option.isNone_iff_eq_none.mp (map.trans (Option.isNone_iff_eq_none.mpr (TermReplayOK.fromPhys phys).universeMap))
     exact term.Terms.rewind_unpacked_src grow.1.terms.store hints levels legal rewind
   · exact parse.validate_signature_noncomputing_src (.inr plain) phys.keys.tables.1 legal run
+
+/-- The reserved block-row check preserves the neutral term backing on both returned verdicts. -/
+theorem builtins.validate_inductive_core_frameP {s : parse.Input} {rows : U32 → Option env.Decl}
+    {ctx : synthetic.Context} {row : env.Decl} {out : ValidationResult}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (core : RepStoreCore s rows) (kind : row.kind ≠ .Axiom)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : (Twin.Body.Kernel.builtins.validate s.t s.env ctx row).eval
+      (Twin.Body.Kernel.builtins.validate s.t s.env ctx row).entry q = Result.ok (out, rest)) :
+    builtins.validate s.t s.env ctx row = Result.ok out ∧ TermsPrivExt s.t out.2 ∧
+      Layered.Stateful.TermsBackingKept s.t out.2 := by
+  have hints : Layered.Stateful.EvalPollSim.HintBasesFlatOK s.t.scope.hints := by
+    refine ⟨?_, ?_⟩
+    · intro _ flat
+      rw [core.hintBasesUnpacked.1] at flat
+      cases flat
+    · intro _ flat
+      rw [core.hintBasesUnpacked.2] at flat
+      cases flat
+  have source := builtins.validate_inductive_flat_src kind core.keys.tables.1 core.nameMap core.declMap
+    core.terms.store.terms.store core.terms.levels core.levelMap hints legal run
+  obtain ⟨verdict, checked⟩ := out
+  exact ⟨source, builtins_validate_priv_ext core.terms.store core.terms.levels core.terms.inst source,
+    builtins_validate_backing source⟩
 
 end Leap.Host.Transfer
